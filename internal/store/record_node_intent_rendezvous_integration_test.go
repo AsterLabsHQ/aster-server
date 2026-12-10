@@ -116,6 +116,9 @@ func TestRecordNodeIntentPrivateReviewRendezvousOnPostgres(t *testing.T) {
 	form := map[string]json.RawMessage{"extended": json.RawMessage("false"), "evidence": json.RawMessage(`"validated protected evidence"`)}
 	firstInput := command(first, "go", form)
 	firstConsent := enqueue(first, "first-private-vote", firstInput)
+	if !firstConsent.ExpiresAt.IsZero() {
+		t.Fatalf("round-bound vote advertises a processing deadline: %v", firstConsent.ExpiresAt)
+	}
 	run()
 	private()
 	state(firstConsent, "pending", "node_intent_waiting_for_countersignatures")
@@ -133,6 +136,7 @@ func TestRecordNodeIntentPrivateReviewRendezvousOnPostgres(t *testing.T) {
 
 	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, first.MemberID, "viewer")
 	must(t, err)
+	state(firstConsent, "revoked", "intent_authority_changed")
 	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, first.MemberID, "editor")
 	must(t, err)
 	revised := enqueue(second, "second-pass", command(second, "go", nil))
@@ -140,10 +144,17 @@ func TestRecordNodeIntentPrivateReviewRendezvousOnPostgres(t *testing.T) {
 	private()
 	state(revised, "pending", "node_intent_waiting_for_countersignatures")
 	state(failed, "revoked", "superseded")
+	var durable bool
+	must(t, db.QueryRowContext(ctx, `UPDATE record_node_intents SET accepted_at = accepted_at - interval '2 years'
+		WHERE (tenant_id,project_id,id)=($1,$2,$3)
+		RETURNING expires_at = 'infinity'::timestamptz`, admin.TenantID, project.ID, revised.ID).Scan(&durable))
+	if !durable {
+		t.Fatal("the prior consent must remain valid for the current node round")
+	}
 
 	replacement := enqueue(first, "first-grant-reissued", command(first, "go", form))
 	run()
-	state(firstConsent, "revoked", "superseded")
+	state(firstConsent, "revoked", "intent_authority_changed")
 	state(revised, "applied", "")
 	state(replacement, "applied", "")
 	view, err := repo.RecordNodeFlow(ctx, admin, project.ID, record.ID)

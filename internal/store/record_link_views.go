@@ -7,6 +7,7 @@ import (
 
 	"ones.local/backend/internal/authzsql"
 	"ones.local/backend/internal/crossspacekit"
+	"ones.local/backend/internal/definitionkit/configengine"
 )
 
 type RecordLinkViewColumn = crossspacekit.RecordLinkViewColumn
@@ -44,10 +45,10 @@ func (view *recordLinkView) fieldFilterPredicateWithReadAccess(bind func(any) st
 		return "", nil
 	}
 	filter := view.source.Filter
-	fields := make(map[string]recordFilterField)
-	for _, id := range collectRecordFilterFields(*filter, nil) {
+	fields := make(map[string]configengine.RecordFilterField)
+	for _, id := range configengine.CollectRecordFilterFields(*filter, nil) {
 		field := view.fields[id]
-		fields[id] = relatedViewFilterField(field.Kind, field.Options)
+		fields[id] = configengine.RelatedViewFilterField(field.Kind, field.Options)
 	}
 	statement, err := recordFilterPredicateWithReadAccess(*filter, fields, bind, readableSQL)
 	if err != nil {
@@ -104,9 +105,9 @@ func findConfiguredDetailLinkView(ctx context.Context, access recordAccess, reco
 	for _, tab := range form.DetailLayout.Tabs {
 		for _, view := range tab.RelatedViews {
 			if view.ID == viewID {
-				if slices.ContainsFunc(view.Columns, isRelatedViewAggregateColumn) {
+				if slices.ContainsFunc(view.Columns, configengine.IsRelatedViewAggregateColumn) {
 					relations := indexBy(config.Relations, func(relation Relation) string { return relation.ID })
-					view, err = resolveProjectRelatedViewAggregateColumns(view, kind.ID, relations, projectAggregateFieldsByID(config.AggregateFields))
+					view, err = configengine.ResolveProjectRelatedViewAggregateColumns(view, kind.ID, relations, configengine.ProjectAggregateFieldsByID(config.AggregateFields))
 					if err != nil {
 						return configuredDetailLinkView{}, fmt.Errorf("resolve published related view aggregate columns: %w", err)
 					}
@@ -138,7 +139,7 @@ func projectConfiguredLocalLinkView(configured configuredDetailLinkView, source 
 	if relationIndex < 0 {
 		return nil, recordLinkViewUnavailable()
 	}
-	_, counterpart := relatedViewEndpoint(source, config.Relations[relationIndex])
+	_, counterpart := configengine.RelatedViewEndpoint(source, config.Relations[relationIndex])
 	return projectLocalDetailReadScope(configured, source, counterpart)
 }
 

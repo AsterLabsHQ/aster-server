@@ -8,6 +8,7 @@ import (
 	"errors"
 	"slices"
 
+	"ones.local/backend/internal/definitionkit/configengine"
 	"ones.local/backend/internal/viewskit"
 )
 
@@ -335,7 +336,7 @@ func resolveMetricBoardPanoramaSource(ctx context.Context, tx *sql.Tx, actor Pri
 		if validPanoramaDefaultOperations(wanted, operationKinds) {
 			effective = wanted
 			filter := wanted.Filter
-			ids := collectRecordFilterFields(*filter, nil)
+			ids := configengine.CollectRecordFilterFields(*filter, nil)
 			columns, err := panoramaOperationColumns(ids, operationKinds)
 			if err != nil {
 				return metricBoardResolvedSource{}, err

@@ -266,3 +266,18 @@ func TestPanoramaWorkloadRevisionFollowsEffectiveSourcesAndPreferences(t *testin
 		t.Fatal("effective preference change did not affect the workload revision")
 	}
 }
+
+func TestPanoramaSourceFilterUsesOnlyPublicFields(t *testing.T) {
+	fields := []fieldDef{
+		{ID: "public", Kind: "text"},
+		{ID: "private", Kind: "text", ReadGroupIDs: []string{"reviewers"}},
+	}
+	filter := RecordQueryFilter{FieldID: "public", Operator: "contains", Value: json.RawMessage("\"ready\"")}
+	nodes, err := compileSourceFilter(filter, fields)
+	if err != nil || len(nodes) != 1 || nodes[0].FieldID != "public" || nodes[0].ValueText != "ready" {
+		t.Fatalf("public filter = %+v, %v", nodes, err)
+	}
+	filter.FieldID = "private"
+	_, err = compileSourceFilter(filter, fields)
+	assertPanoramaError(t, err, "invalid_record_filter")
+}

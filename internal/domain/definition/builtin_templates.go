@@ -3,6 +3,8 @@ package definition
 import (
 	"embed"
 	"slices"
+
+	"ones.local/backend/internal/definitionkit/configengine"
 )
 
 // Built-in templates are stored in the same snapshot format as custom template versions: each
@@ -21,10 +23,10 @@ var builtinProjectTemplates = []builtinProjectTemplate{
 	{id: "content", name: "内容制作", description: "镜头、资产和制作任务，包含角色与道具关联"},
 }
 
-func builtinTemplates(runtime ConfigRuntime) []Template {
+func builtinTemplates() []Template {
 	templates := make([]Template, len(builtinProjectTemplates))
 	for i, definition := range builtinProjectTemplates {
-		templates[i] = definition.metadata(runtime)
+		templates[i] = definition.metadata()
 	}
 	return templates
 }
@@ -37,22 +39,22 @@ func findBuiltinProjectTemplate(id string) (builtinProjectTemplate, bool) {
 	return builtinProjectTemplates[index], true
 }
 
-func (template builtinProjectTemplate) metadata(runtime ConfigRuntime) Template {
+func (template builtinProjectTemplate) metadata() Template {
 	return Template{
 		ID:                  template.id,
 		Name:                template.name,
 		Description:         template.description,
 		Revision:            1,
-		SampleDataAvailable: runtime.TemplateOffersSamples(template.id),
+		SampleDataAvailable: configengine.TemplateOffersSamples(template.id),
 	}
 }
 
-func (template builtinProjectTemplate) contents(runtime ConfigRuntime) (projectTemplateContents, error) {
+func (template builtinProjectTemplate) contents() (projectTemplateContents, error) {
 	raw, err := builtinTemplateSnapshots.ReadFile("builtin_templates/" + template.id + ".json")
 	if err != nil {
 		return projectTemplateContents{}, err
 	}
-	contents, err := decodeProjectTemplateSnapshot(runtime, raw)
+	contents, err := decodeProjectTemplateSnapshot(raw)
 	if err != nil {
 		return projectTemplateContents{}, err
 	}

@@ -11,7 +11,6 @@ import (
 	"mime"
 	"net/http"
 	"net/url"
-	"regexp"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -22,6 +21,7 @@ import (
 	domainsearch "ones.local/backend/internal/domain/search"
 	"ones.local/backend/internal/platform/errs"
 	platformid "ones.local/backend/internal/platform/id"
+	"ones.local/backend/internal/platform/validate"
 	querysearch "ones.local/backend/internal/query/search"
 )
 
@@ -32,7 +32,7 @@ const (
 	scopeProjectsRead       = "projects:read"
 )
 
-var identifierPattern = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,128}$`)
+var identifierPattern = validate.ConfigIdentifierPattern
 
 // Reader is the narrow read-only query interface required by the search HTTP adapter.
 type Reader interface {

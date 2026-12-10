@@ -18,6 +18,7 @@ import (
 
 	"ones.local/backend/internal/authz"
 	"ones.local/backend/internal/authzsql"
+	"ones.local/backend/internal/definitionkit/configengine"
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/platform/errs"
 )
@@ -415,7 +416,7 @@ func normalizePortableFilterNode(node PortableFilter, depth int, nodes *int) (Po
 		}
 	case "eq", "ne", "lt", "lte", "gt", "gte", "contains":
 		var err error
-		node.Value, err = normalizeRecordFilterValue(node.Value)
+		node.Value, err = configengine.NormalizeRecordFilterValue(node.Value)
 		if err != nil {
 			return PortableFilter{}, err
 		}
@@ -429,19 +430,19 @@ func normalizePortableFilterNode(node PortableFilter, depth int, nodes *int) (Po
 }
 
 func portableFilterOperand(filter PortableFilter) (jsonKind string, valueRaw json.RawMessage, valueText string, err error) {
-	field := recordFilterField{kind: filter.FieldKind}
+	field := configengine.RecordFilterField{Kind: filter.FieldKind, MaxTagValues: maxFilterTagValues}
 	input := RecordQueryFilter{Operator: filter.Operator, Value: filter.Value}
-	if (field.kind != "select" && field.kind != "multi_select") || filter.Operator == "is_empty" || filter.Operator == "is_set" {
-		return recordFilterOperand(input, field)
+	if (field.Kind != "select" && field.Kind != "multi_select") || filter.Operator == "is_empty" || filter.Operator == "is_set" {
+		return configengine.CompileRecordFilterOperand(input, field)
 	}
 	const optionLabelMax = 120
-	if field.kind == "select" && (filter.Operator == "eq" || filter.Operator == "ne") {
+	if field.Kind == "select" && (filter.Operator == "eq" || filter.Operator == "ne") {
 		var label string
 		if json.Unmarshal(filter.Value, &label) == nil && configText(label, optionLabelMax) && strings.TrimSpace(label) == label {
 			return "string", slices.Clone(filter.Value), "", nil
 		}
 	}
-	if field.kind == "multi_select" {
+	if field.Kind == "multi_select" {
 		switch filter.Operator {
 		case "eq", "ne":
 			var labels []string
@@ -811,7 +812,7 @@ const (
 				EXISTS (
 					SELECT 1 FROM field_defs portable_field
 					WHERE (portable_field.tenant_id, portable_field.project_id, portable_field.type_id) = (r.tenant_id, r.project_id, r.type_id)
-					  AND portable_field.kind = n.field_kind
+					  AND portable_field.Kind = n.field_kind
 					  AND portable_field.key = CASE
 						WHEN n.type_field_keys = '{}'::jsonb THEN n.default_field_key
 						ELSE COALESCE((
@@ -854,7 +855,7 @@ const (
 		WHERE NOT EXISTS (
 			SELECT 1 FROM field_defs portable_field
 			WHERE (portable_field.tenant_id, portable_field.project_id, portable_field.type_id) = (r.tenant_id, r.project_id, r.type_id)
-			  AND portable_field.kind = n.field_kind
+			  AND portable_field.Kind = n.field_kind
 			  AND portable_field.key = CASE
 				WHEN n.type_field_keys = '{}'::jsonb THEN n.default_field_key
 				ELSE COALESCE((
@@ -1567,7 +1568,7 @@ const (
 		LEFT JOIN record_field_clocks clock ON (clock.tenant_id,clock.project_id,clock.record_id,clock.field_id)
 			=(sort_field.tenant_id,sort_field.project_id,r.id,sort_field.id)
 		WHERE (sort_field.tenant_id, sort_field.project_id, sort_field.type_id) = (r.tenant_id, r.project_id, r.type_id)
-		  AND sort_field.kind = $14::text
+		  AND sort_field.Kind = $14::text
 		  AND sort_field.key = CASE
 			WHEN $16::jsonb = '{}'::jsonb THEN $15::text
 			ELSE COALESCE((
@@ -1583,7 +1584,7 @@ const (
 		LEFT JOIN record_field_clocks clock ON (clock.tenant_id,clock.project_id,clock.record_id,clock.field_id)
 			=(sort_field.tenant_id,sort_field.project_id,r.id,sort_field.id)
 		WHERE (sort_field.tenant_id, sort_field.project_id, sort_field.type_id) = (r.tenant_id, r.project_id, r.type_id)
-		  AND sort_field.kind = $9::text
+		  AND sort_field.Kind = $9::text
 		  AND sort_field.key = CASE
 			WHEN $11::jsonb = '{}'::jsonb THEN $10::text
 			ELSE COALESCE((

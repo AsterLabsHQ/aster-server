@@ -37,10 +37,6 @@ func checkTemplateUpgradeViewRevisions(current []viewskit.SavedView, revisions m
 func (scope configScope) writeTemplateUpgradeViews(ctx context.Context, actor Actor, next []ProjectTemplateSharedView,
 	previous []viewskit.SavedView, target *ProjectDefinition,
 ) error {
-	runtime, err := scope.service.requireConfigRuntime()
-	if err != nil {
-		return err
-	}
 	viewsWriter, err := scope.service.requireViewsWriter()
 	if err != nil {
 		return err
@@ -64,7 +60,7 @@ func (scope configScope) writeTemplateUpgradeViews(ctx context.Context, actor Ac
 			prevCopy := old
 			prevPtr = &prevCopy
 		}
-		encoded, err := runtime.PrepareSharedViewSettings(target, prevPtr, candidate.ViewInput)
+		encoded, err := prepareSharedViewSettings(target, prevPtr, candidate.ViewInput)
 		if err != nil {
 			return err
 		}

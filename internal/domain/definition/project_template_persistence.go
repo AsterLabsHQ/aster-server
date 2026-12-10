@@ -11,7 +11,7 @@ type projectTemplateDraftState struct {
 	snapshot []byte
 }
 
-func (draft projectTemplateDraftState) preview(ctx context.Context, runtime ConfigRuntime, tx *sql.Tx, actor Actor,
+func (draft projectTemplateDraftState) preview(ctx context.Context, tx *sql.Tx, actor Actor,
 	contents *projectTemplateContents,
 ) (ProjectTemplateDraft, error) {
 	// Only direct administrators of an active source project can see its capture provenance.
@@ -24,7 +24,7 @@ func (draft projectTemplateDraftState) preview(ctx context.Context, runtime Conf
 			draft.ProjectID, draft.SourceProjectConfigRevision = "", 0
 		}
 	}
-	config, space, views := contents.preview(runtime, true)
+	config, space, views := contents.preview(true)
 	return ProjectTemplateDraft{
 		ProjectTemplateDraftSummary: draft.ProjectTemplateDraftSummary,
 		Configuration:               config,
@@ -40,17 +40,17 @@ type storedProjectTemplateRelease struct {
 	sourceProjectConfigRevision int64
 }
 
-func (stored storedProjectTemplateRelease) preview(runtime ConfigRuntime, includeRestricted bool) (ProjectTemplateRelease, error) {
-	contents, err := decodeProjectTemplateSnapshot(runtime, stored.snapshot)
+func (stored storedProjectTemplateRelease) preview(includeRestricted bool) (ProjectTemplateRelease, error) {
+	contents, err := decodeProjectTemplateSnapshot(stored.snapshot)
 	if err != nil {
 		return ProjectTemplateRelease{}, err
 	}
-	return stored.previewContents(runtime, &contents, includeRestricted), nil
+	return stored.previewContents(&contents, includeRestricted), nil
 }
 
-func (stored storedProjectTemplateRelease) previewContents(runtime ConfigRuntime, contents *projectTemplateContents, includeRestricted bool) ProjectTemplateRelease {
+func (stored storedProjectTemplateRelease) previewContents(contents *projectTemplateContents, includeRestricted bool) ProjectTemplateRelease {
 	release := stored.ProjectTemplateRelease
-	release.Configuration, release.Definition, release.SharedViews = contents.preview(runtime, includeRestricted)
+	release.Configuration, release.Definition, release.SharedViews = contents.preview(includeRestricted)
 	return release
 }
 
@@ -210,15 +210,11 @@ func writeProjectTemplateRelease(ctx context.Context, tx *sql.Tx, tenantID strin
 }
 
 func (s *Service) Templates(ctx context.Context, actor Actor) ([]Template, error) {
-	runtime, err := s.requireConfigRuntime()
-	if err != nil {
-		return nil, err
-	}
 	return readSpaceValue(ctx, s, func(tx *sql.Tx) ([]Template, error) {
 		if err := requireTenantMember(ctx, tx, actor); err != nil {
 			return nil, err
 		}
-		result := builtinTemplates(runtime)
+		result := builtinTemplates()
 		rows, err := tx.QueryContext(ctx, `SELECT t.id, published.name, published.description, published.space_id, published.revision, t.lifecycle_revision
 			FROM project_templates t JOIN project_template_revisions published
 				ON (published.tenant_id, published.template_id, published.revision) = (t.tenant_id, t.id, t.current_revision)
@@ -237,16 +233,12 @@ func (s *Service) Templates(ctx context.Context, actor Actor) ([]Template, error
 }
 
 func (s *Service) TemplateReleases(ctx context.Context, actor Actor, templateID string) ([]Template, error) {
-	runtime, err := s.requireConfigRuntime()
-	if err != nil {
-		return nil, err
-	}
 	return readSpaceValue(ctx, s, func(tx *sql.Tx) ([]Template, error) {
 		if builtin, ok := findBuiltinProjectTemplate(templateID); ok {
 			if err := requireTenantMember(ctx, tx, actor); err != nil {
 				return nil, err
 			}
-			return []Template{builtin.metadata(runtime)}, nil
+			return []Template{builtin.metadata()}, nil
 		}
 		root, err := loadProjectTemplateRoot(ctx, tx, actor, templateID, false, false)
 		if err != nil {
@@ -263,10 +255,6 @@ func (s *Service) TemplateReleases(ctx context.Context, actor Actor, templateID 
 }
 
 func (s *Service) TemplateRelease(ctx context.Context, actor Actor, templateID string, revision int64) (ProjectTemplateRelease, error) {
-	runtime, err := s.requireConfigRuntime()
-	if err != nil {
-		return ProjectTemplateRelease{}, err
-	}
 	if revision < 1 {
 		return ProjectTemplateRelease{}, invalid("invalid_revision", "请提供有效的模板发布版本号")
 	}
@@ -275,15 +263,15 @@ func (s *Service) TemplateRelease(ctx context.Context, actor Actor, templateID s
 			if err := requireTenantMember(ctx, tx, actor); err != nil {
 				return ProjectTemplateRelease{}, err
 			}
-			metadata := builtin.metadata(runtime)
+			metadata := builtin.metadata()
 			if revision != metadata.Revision {
 				return ProjectTemplateRelease{}, missing("template_release_not_found", "模板发布版本不存在或无法访问")
 			}
-			contents, err := builtin.contents(runtime)
+			contents, err := builtin.contents()
 			if err != nil {
 				return ProjectTemplateRelease{}, err
 			}
-			preview, definition, views := contents.preview(runtime, true)
+			preview, definition, views := contents.preview(true)
 			return ProjectTemplateRelease{Template: metadata, Configuration: preview, Definition: definition, SharedViews: views}, nil
 		}
 		root, err := loadProjectTemplateRoot(ctx, tx, actor, templateID, false, false)
@@ -303,12 +291,12 @@ func (s *Service) TemplateRelease(ctx context.Context, actor Actor, templateID s
 			return ProjectTemplateRelease{}, err
 		}
 		stored.LifecycleRevision = root.LifecycleRevision
-		result, err := stored.preview(runtime, includeRestricted)
+		result, err := stored.preview(includeRestricted)
 		if err != nil {
 			return ProjectTemplateRelease{}, err
 		}
 		if !includeRestricted {
-			if err := runtime.FilterTemplateReleaseMemberVisibility(ctx, tx, actor, root.SpaceID, &result); err != nil {
+			if err := filterTemplateReleaseMemberVisibility(ctx, tx, actor, root.SpaceID, &result); err != nil {
 				return ProjectTemplateRelease{}, err
 			}
 		}

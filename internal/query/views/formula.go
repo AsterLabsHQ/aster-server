@@ -9,7 +9,6 @@ import (
 	"ones.local/backend/internal/authzread"
 	"ones.local/backend/internal/definitionkit/configmodel"
 	"ones.local/backend/internal/formulakit"
-	"ones.local/backend/internal/platform/validate"
 	"ones.local/backend/internal/workitemkit"
 )
 
@@ -274,27 +273,4 @@ func (access readAccess) projectedFormulaRollups(ctx context.Context, rows []for
 		}
 	}
 	return values, nil
-}
-
-// Pure field operand validation helpers delegated to shared packages.
-
-func validFieldJSON(raw []byte) bool { return validate.ValidFieldJSON(raw) }
-
-func validTagLabel(value string) bool { return validate.ValidTagLabel(value) }
-
-func parseFieldDateRange(raw json.RawMessage) (validate.FieldDateRange, error) {
-	return validate.ParseFieldDateRange(raw)
-}
-
-func validateSnapshotFieldValue(field fieldDef, raw json.RawMessage) error {
-	modelField := configmodel.Field{
-		ID:       field.ID,
-		Kind:     field.Kind,
-		Required: field.Required,
-		Formula:  field.Formula,
-	}
-	for _, option := range field.Options {
-		modelField.Options = append(modelField.Options, configmodel.Option{ID: option.ID})
-	}
-	return workitemkit.ValidateSnapshotFieldValue(modelField, raw)
 }

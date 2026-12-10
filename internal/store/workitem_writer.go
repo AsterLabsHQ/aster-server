@@ -11,6 +11,7 @@ import (
 
 	"ones.local/backend/internal/authz"
 	"ones.local/backend/internal/crossspacekit"
+	"ones.local/backend/internal/definitionkit/configengine"
 	"ones.local/backend/internal/platform/errs"
 	"ones.local/backend/internal/workitemkit"
 )
@@ -322,8 +323,8 @@ func WorkItemLinkCollaborators(_ *Store) workitemkit.LinkCollaborators {
 				return workitemkit.RecordTreePage{}, err
 			}
 			access.admin = input.Admin
-			view := SavedView{ID: input.View.ID, ViewInput: relatedTreeViewInput(input.View, input.AnchorTypeID)}
-			tree, _, err := projectTreeViewDefinition(&input.Config, view.ViewInput)
+			view := SavedView{ID: input.View.ID, ViewInput: configengine.RelatedTreeViewInput(input.View, input.AnchorTypeID)}
+			tree, _, err := configengine.ProjectTreeViewDefinition(&input.Config, view.ViewInput)
 			if err != nil {
 				return workitemkit.RecordTreePage{}, conflict("stale_related_tree_view", "详情树或其层级已更改，请重新打开详情")
 			}
@@ -450,7 +451,6 @@ func recordDefaults(values map[string]json.RawMessage, config ProjectDefinition,
 }
 
 func validFieldJSON(raw []byte) bool                { return workitemkit.ValidFieldJSON(raw) }
-func validTagLabel(value string) bool               { return workitemkit.ValidTagLabel(value) }
 func recordValueCleared(value json.RawMessage) bool { return workitemkit.RecordValueCleared(value) }
 func parseFieldIDList(raw json.RawMessage) ([]string, error) {
 	ids, err := workitemkit.ParseFieldIDList(raw)
@@ -478,10 +478,6 @@ func recordNodeAssigneePhaseEditable(node ProjectWorkflowNode, record Record, fl
 }
 func containsNodeRole(roleIDs []string, roles map[string][]string, memberID string) bool {
 	return workitemkit.ContainsNodeRole(roleIDs, roles, memberID)
-}
-func effectiveInactiveRecordRoleIDs(kind ProjectWorkItemType, overrides map[string]bool, businessLineKey string, values map[string]json.RawMessage) ([]string, error) {
-	res, err := workitemkit.EffectiveInactiveRecordRoleIDs(kind, overrides, businessLineKey, values)
-	return res, storeWorkItemErr(err)
 }
 func applyRecordFlowSnapshot(flow recordFlowSnapshot, record *Record, workflowID string) {
 	rec := workItemRecordFrom(*record)

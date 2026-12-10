@@ -666,11 +666,7 @@ func (s *Service) writeRecordNodeAssigneesWithAudit(ctx context.Context, access 
 		}
 	}
 	if len(removedAssignees) > 0 {
-		attemptNum := 0
-		if phase == nodeActive {
-			attemptNum = state.Attempts[current].Attempt
-		}
-		return s.notifyRevokedCosignSubmittersTx(ctx, tx, actor, projectID, record.ID, nodeID, attemptNum, recordNodeAssigneesEvent, removedAssignees)
+		return writeRevokedConsentNotices(ctx, tx, s.notifications, actor.TenantID(), removedAssignees)
 	}
 	return nil
 }
@@ -1214,12 +1210,8 @@ func (s *Service) persistRecordNodeLedgerAndEvents(ctx context.Context, access r
 			if err != nil {
 				return err
 			}
-			if len(revoked) > 0 {
-				returnedNodeID, _ := mutation.data["nodeId"].(string)
-				returnedAttempt, _ := mutation.data["attempt"].(int)
-				if err := s.notifyRevokedCosignSubmittersTx(ctx, tx, actor, projectID, record.ID, returnedNodeID, returnedAttempt, "work_item.node_returned", revoked); err != nil {
-					return err
-				}
+			if err := writeRevokedConsentNotices(ctx, tx, s.notifications, actor.TenantID(), revoked); err != nil {
+				return err
 			}
 		}
 	}

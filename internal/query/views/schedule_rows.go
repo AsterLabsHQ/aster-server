@@ -10,6 +10,7 @@ import (
 
 	"ones.local/backend/internal/authz"
 	"ones.local/backend/internal/authzsql"
+	"ones.local/backend/internal/definitionkit/configengine"
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/platform/errs"
 )
@@ -63,17 +64,17 @@ const (
 )
 
 type scheduleListSpec struct {
-	TypeID              string               `json:"typeId,omitempty"`
-	FixedViewID         string               `json:"fixedViewId,omitempty"`
-	StatusID            string               `json:"statusId,omitempty"`
-	AssigneeID          string               `json:"assigneeId,omitempty"`
-	InputSearch         string               `json:"inputSearch,omitempty"`
-	Searches            []string             `json:"searches,omitempty"`
-	HasBusinessLine     bool                 `json:"hasBusinessLine,omitempty"`
-	BusinessLineIDs     []string             `json:"businessLineIds,omitempty"`
-	IncludeUnassignedBL bool                 `json:"includeUnassignedBl,omitempty"`
-	HasFilter           bool                 `json:"hasFilter,omitempty"`
-	FilterNodes         []compiledFilterNode `json:"filterNodes,omitempty"`
+	TypeID              string                                  `json:"typeId,omitempty"`
+	FixedViewID         string                                  `json:"fixedViewId,omitempty"`
+	StatusID            string                                  `json:"statusId,omitempty"`
+	AssigneeID          string                                  `json:"assigneeId,omitempty"`
+	InputSearch         string                                  `json:"inputSearch,omitempty"`
+	Searches            []string                                `json:"searches,omitempty"`
+	HasBusinessLine     bool                                    `json:"hasBusinessLine,omitempty"`
+	BusinessLineIDs     []string                                `json:"businessLineIds,omitempty"`
+	IncludeUnassignedBL bool                                    `json:"includeUnassignedBl,omitempty"`
+	HasFilter           bool                                    `json:"hasFilter,omitempty"`
+	FilterNodes         []configengine.CompiledRecordFilterNode `json:"filterNodes,omitempty"`
 }
 
 // QueryScheduleBaseRowsTx authorizes caller for project_view.query_schedule,
@@ -226,7 +227,7 @@ func readScheduleListRows(
 	if view.Filter != nil || view.FormulaSort != nil {
 		var fieldIDs []string
 		if view.Filter != nil {
-			fieldIDs = collectRecordFilterFields(*view.Filter, nil)
+			fieldIDs = configengine.CollectRecordFilterFields(*view.Filter, nil)
 		}
 		if view.FormulaSort != nil {
 			if view.TypeID == "" {
@@ -240,20 +241,20 @@ func readScheduleListRows(
 		if err != nil {
 			return TreePage{}, err
 		}
-		if view.FormulaSort != nil && !fields[view.FormulaSort.FieldID].formula {
+		if view.FormulaSort != nil && !fields[view.FormulaSort.FieldID].Formula {
 			return TreePage{}, errs.Invalid("invalid_record_formula_sort", "排序字段须为当前工作项类型的公式字段")
 		}
-		formulaIDs := slices.DeleteFunc(slices.Clone(fieldIDs), func(id string) bool { return !fields[id].formula })
+		formulaIDs := slices.DeleteFunc(slices.Clone(fieldIDs), func(id string) bool { return !fields[id].Formula })
 		if len(formulaIDs) > 0 {
 			formulaCandidateSpec = spec
-			var computedNodes []compiledFilterNode
+			var computedNodes []configengine.CompiledRecordFilterNode
 			hasComputed := false
 			if view.Filter != nil {
-				candidateNodes, err := compileFilterNode(*view.Filter, fields, filterModeCandidate)
+				candidateNodes, err := configengine.CompileRecordFilter(*view.Filter, fields, configengine.RecordFilterCandidate)
 				if err != nil {
 					return TreePage{}, err
 				}
-				computedNodes, err = compileFilterNode(*view.Filter, fields, filterModeComputed)
+				computedNodes, err = configengine.CompileRecordFilter(*view.Filter, fields, configengine.RecordFilterComputed)
 				if err != nil {
 					return TreePage{}, err
 				}
@@ -271,7 +272,7 @@ func readScheduleListRows(
 				hasComputed: hasComputed,
 			}
 		} else if view.Filter != nil {
-			nodes, err := compileFilterNode(*view.Filter, fields, filterModeNative)
+			nodes, err := configengine.CompileRecordFilter(*view.Filter, fields, configengine.RecordFilterNative)
 			if err != nil {
 				return TreePage{}, err
 			}

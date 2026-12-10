@@ -10,30 +10,6 @@ const (
 	metricChartSnapshotMode = "snapshot"
 )
 
-func validateMetricChartRef(ref MetricChartRef) error {
-	if ValidMetricChartID(ref.ChartID) {
-		switch ref.Kind {
-		case metricChartPanoramaViewOwner:
-			if configIdentifier.MatchString(ref.ViewID) && ref.ProjectID == "" && ref.BoardID == "" && ref.RecordID == "" {
-				return nil
-			}
-		case metricChartProjectViewOwner:
-			if configIdentifier.MatchString(ref.ViewID) && configIdentifier.MatchString(ref.ProjectID) && ref.BoardID == "" && ref.RecordID == "" {
-				return nil
-			}
-		case metricChartBoardOwner:
-			if ValidMetricBoardID(ref.BoardID) && ref.ProjectID == "" && ref.ViewID == "" && ref.RecordID == "" {
-				return nil
-			}
-		case metricChartDetailOwner:
-			if ValidWorkItemID(ref.RecordID) && configIdentifier.MatchString(ref.ProjectID) && ref.ViewID == "" && ref.BoardID == "" {
-				return nil
-			}
-		}
-	}
-	return invalid("invalid_metric_chart_ref", "请选择有效的图表及其归属")
-}
-
 func normalizeMetricChartUpdateMode(mode string) (string, error) {
 	switch mode {
 	case "", metricChartLiveMode:

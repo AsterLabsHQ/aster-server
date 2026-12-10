@@ -7,6 +7,7 @@ import (
 	"errors"
 	"slices"
 
+	"ones.local/backend/internal/definitionkit/configengine"
 	"ones.local/backend/internal/workitemkit"
 )
 
@@ -107,46 +108,14 @@ func definitionRecordForm(config ProjectDefinition, formID string) *ProjectForm 
 	return nil
 }
 
-func validateCreateFormFields(config ProjectDefinition, kind ProjectWorkItemType, values map[string]json.RawMessage) error {
-	return validateCreateFormFieldsWithInputs(config, kind, values, nil)
-}
-
-func validateCreateFormFieldsWithInputs(config ProjectDefinition, kind ProjectWorkItemType, values map[string]json.RawMessage, runtimeInputs []string) error {
-	form := definitionRecordForm(config, kind.CreateFormID)
-	if form == nil {
-		return nil
-	}
-	fields := projectTypeFields(config, kind)
-	for _, field := range form.Fields {
-		canBecomeRequired := field.RequiredWhen != nil && slices.Contains(runtimeInputs, field.RequiredWhen.FieldID)
-		if (field.Required || canBecomeRequired || projectFormConditionMatches(field.RequiredWhen, values)) &&
-			!slices.Contains(runtimeInputs, field.FieldID) && !recordFormHasRequiredValue(fields[field.FieldID], values[field.FieldID]) {
-			return invalid("create_form_required_field", "请填写创建表单的必填字段")
-		}
-	}
-	return nil
-}
-
-func validateCreateFormRoles(config ProjectDefinition, kind ProjectWorkItemType, assignments map[string][]string, inactiveRoleIDs ...string) error {
-	form := definitionRecordForm(config, kind.CreateFormID)
-	if form != nil {
-		for _, roleID := range form.RequiredRoleIDs {
-			if !slices.Contains(inactiveRoleIDs, roleID) && len(assignments[roleID]) == 0 {
-				return invalid("create_form_required_role", "请为创建表单的必填角色分配人员")
-			}
-		}
-	}
-	return nil
-}
-
 func recordFormHasRequiredValue(field Field, value json.RawMessage) bool {
 	field.Required = true
 	return len(value) > 0 && validateRecordFieldValue(field, value) == nil
 }
 
 func taskTemplateRequiresCrossSpaceField(kind ProjectWorkItemType, entry TaskTemplateItem, values map[string]json.RawMessage) bool {
-	businessLineKey := generatedBusinessLineRoutingKey(kind)
-	primary := selectRecordCreationWorkflowForBusinessLine(kind, entry.WorkflowID, values, businessLineKey)
+	businessLineKey := configengine.GeneratedBusinessLineRoutingKey(kind)
+	primary := configengine.SelectRecordCreationWorkflowForBusinessLine(kind, entry.WorkflowID, values, businessLineKey)
 	if hasRequiredCrossSpaceField(kind, primary) {
 		return true
 	}

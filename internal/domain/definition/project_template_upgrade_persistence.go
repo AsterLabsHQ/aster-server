@@ -32,13 +32,9 @@ func (scope configScope) saveProjectTemplateBindings(ctx context.Context, views,
 }
 
 func loadProjectTemplateUpgradeDraft(ctx context.Context, scope configScope, draftRevision int64) (*projectTemplateUpgradeDraft, error) {
-	runtime, err := scope.service.requireConfigRuntime()
-	if err != nil {
-		return nil, err
-	}
 	var draft projectTemplateUpgradeDraft
 	var snapshot, conflicts, viewIDs, viewRevisions []byte
-	err = scope.tx.QueryRowContext(ctx, `SELECT template_id,template_revision,base_project_revision,snapshot,conflicts,view_ids,view_base_revisions
+	err := scope.tx.QueryRowContext(ctx, `SELECT template_id,template_revision,base_project_revision,snapshot,conflicts,view_ids,view_base_revisions
 		FROM project_template_upgrade_drafts WHERE (tenant_id,project_id,draft_revision)=($1,$2,$3)`,
 		scope.args(draftRevision)...).Scan(&draft.TemplateID, &draft.TemplateRevision, &draft.BaseProjectRevision,
 		&snapshot, &conflicts, &viewIDs, &viewRevisions)
@@ -57,7 +53,7 @@ func loadProjectTemplateUpgradeDraft(ctx context.Context, scope configScope, dra
 			return nil, err
 		}
 	}
-	draft.Contents = projectTemplateContentsFor(runtime, portable.Definition, portable.Modules, portable.TaskTemplates,
+	draft.Contents = projectTemplateContentsFor(portable.Definition, portable.Modules, portable.TaskTemplates,
 		portable.AutomationTemplates, portable.RecordNumberSeries, portable.SharedViews)
 	return &draft, nil
 }

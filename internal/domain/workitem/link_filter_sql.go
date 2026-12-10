@@ -5,77 +5,21 @@ import (
 
 	"ones.local/backend/internal/authzsql"
 	"ones.local/backend/internal/crossspacekit"
+	"ones.local/backend/internal/definitionkit/configengine"
 	"ones.local/backend/internal/definitionkit/configmodel"
 )
-
-type compiledLocalFilterNode struct {
-	Idx       int             `json:"idx"`
-	Parent    int             `json:"parent"`
-	Depth     int             `json:"depth"`
-	Op        string          `json:"op"`
-	FieldID   string          `json:"fieldId,omitempty"`
-	FieldKind string          `json:"fieldKind,omitempty"`
-	JSONKind  string          `json:"jsonKind,omitempty"`
-	Operator  string          `json:"operator,omitempty"`
-	Value     json.RawMessage `json:"value,omitempty"`
-	ValueText string          `json:"valueText,omitempty"`
-}
 
 func compileLocalFilterNodes(filter *RecordQueryFilter, fields map[string]configmodel.Field) (any, error) {
 	if filter == nil {
 		return nil, nil
 	}
-	resolved := make(map[string]recordFilterField)
-	for _, id := range collectRecordFilterFields(*filter, nil) {
+	resolved := make(map[string]configengine.RecordFilterField)
+	for _, id := range configengine.CollectRecordFilterFields(*filter, nil) {
 		field := fields[id]
-		resolved[id] = relatedViewFilterField(field.Kind, field.Options)
+		resolved[id] = configengine.RelatedViewFilterField(field.Kind, field.Options)
 	}
-	var nodes []compiledLocalFilterNode
-	var walk func(node RecordQueryFilter, parent, depth int) error
-	walk = func(node RecordQueryFilter, parent, depth int) error {
-		idx := len(nodes)
-		if node.All != nil || node.Any != nil {
-			op := "all"
-			children := node.All
-			if node.Any != nil {
-				op = "any"
-				children = node.Any
-			}
-			nodes = append(nodes, compiledLocalFilterNode{Idx: idx, Parent: parent, Depth: depth, Op: op})
-			for _, child := range children {
-				if err := walk(child, idx, depth+1); err != nil {
-					return err
-				}
-			}
-			return nil
-		}
-		field, ok := resolved[node.FieldID]
-		if !ok {
-			return invalidRecordFilter("字段不属于当前工作项类型")
-		}
-		if node.AnchorFieldID != "" {
-			nodes = append(nodes, compiledLocalFilterNode{Idx: idx, Parent: parent, Depth: depth, Op: "false"})
-			return nil
-		}
-		jsonKind, value, err := recordFilterOperand(node, field)
-		if err != nil {
-			return err
-		}
-		leaf := compiledLocalFilterNode{
-			Idx: idx, Parent: parent, Depth: depth, Op: "leaf",
-			FieldID: node.FieldID, FieldKind: field.kind, JSONKind: jsonKind, Operator: node.Operator,
-		}
-		if node.Operator != "is_empty" && node.Operator != "is_set" {
-			if node.Operator == "contains" || (field.kind == "date" && (node.Operator == "lt" || node.Operator == "lte" || node.Operator == "gt" || node.Operator == "gte")) {
-				leaf.ValueText = value
-			} else {
-				leaf.Value = json.RawMessage(value)
-			}
-		}
-		nodes = append(nodes, leaf)
-		return nil
-	}
-	if err := walk(*filter, -1, 1); err != nil {
+	nodes, err := configengine.CompileRecordFilter(*filter, resolved, configengine.RecordFilterNative)
+	if err != nil {
 		return nil, err
 	}
 	raw, err := json.Marshal(nodes)

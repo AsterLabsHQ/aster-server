@@ -5,6 +5,9 @@ import (
 	"database/sql"
 	"maps"
 	"slices"
+
+	"ones.local/backend/internal/definitionkit/configengine"
+	"ones.local/backend/internal/platform/validate"
 )
 
 const maxMetricSnapshotRecords = 10000
@@ -58,7 +61,7 @@ func authorizeMetricSnapshotPlan(plan *panoramaMetricPlan, tenantID string, proj
 	projects := slices.Clone(projectIDs)
 	slices.Sort(projects)
 	plan.publicMetricScope = &metricSnapshotPlanScope{tenantID: tenantID, proof: metricSnapshotProof{
-		ProjectIDs: sliceOrEmpty(slices.Compact(projects)),
+		ProjectIDs: validate.SliceOrEmpty(slices.Compact(projects)),
 	}}
 }
 
@@ -132,12 +135,12 @@ func provePublicMetricSourceFields(ctx context.Context, tx *sql.Tx, tenantID str
 ) error {
 	var requested []string
 	if source.source.Filter != nil {
-		requested = collectRecordFilterFields(*source.source.Filter, requested)
+		requested = configengine.CollectRecordFilterFields(*source.source.Filter, requested)
 	}
 	viewSearch := false
 	if criteria := source.projectViewCriteria; criteria != nil {
 		if criteria.view.Filter != nil {
-			requested = collectRecordFilterFields(*criteria.view.Filter, requested)
+			requested = configengine.CollectRecordFilterFields(*criteria.view.Filter, requested)
 		}
 		viewSearch = criteria.view.Search != "" && criteria.view.Search != plan.input.Search
 	}
@@ -218,7 +221,7 @@ func provePublicMetricDetailScope(ctx context.Context, tx *sql.Tx, tenantID stri
 }
 
 func sortedMetricSnapshotFields(fields map[metricSnapshotField]bool) []metricSnapshotField {
-	return sliceOrEmpty(slices.SortedFunc(maps.Keys(fields), func(a, b metricSnapshotField) int {
+	return validate.SliceOrEmpty(slices.SortedFunc(maps.Keys(fields), func(a, b metricSnapshotField) int {
 		return slices.Compare([]string{a.ProjectID, a.TypeID, a.FieldID}, []string{b.ProjectID, b.TypeID, b.FieldID})
 	}))
 }

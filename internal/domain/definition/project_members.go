@@ -6,6 +6,7 @@ import (
 	"errors"
 
 	"ones.local/backend/internal/authz"
+	"ones.local/backend/internal/authzsql"
 )
 
 type ProjectMember struct {
@@ -167,7 +168,8 @@ func (s *Service) RemoveProjectMember(ctx context.Context, actor Actor, projectI
 		var soleActiveNodeAssignee bool
 		err = tx.QueryRowContext(ctx, `SELECT EXISTS (
 			SELECT 1 FROM record_node_assignees na
-			JOIN records r ON (r.tenant_id, r.project_id, r.id) = (na.tenant_id, na.project_id, na.record_id)
+			JOIN records r ON (r.tenant_id, r.project_id, r.id, r.flow_config_revision, r.flow_key) =
+				(na.tenant_id, na.project_id, na.record_id, na.flow_config_revision, na.flow_key)
 			JOIN record_node_attempts n ON (n.tenant_id, n.project_id, n.record_id, n.node_id)
 				= (na.tenant_id, na.project_id, na.record_id, na.node_id)
 			WHERE na.tenant_id = $1 AND na.project_id = $2 AND na.member_id = $3
@@ -175,9 +177,15 @@ func (s *Service) RemoveProjectMember(ctx context.Context, actor Actor, projectI
 				AND n.current_node_id IS NOT NULL AND n.snapshot->>'state' = 'active'
 				AND NOT EXISTS (
 					SELECT 1 FROM record_node_assignees other
-					WHERE (other.tenant_id, other.project_id, other.record_id, other.node_id)
-						= (na.tenant_id, na.project_id, na.record_id, na.node_id)
-						AND other.member_id <> na.member_id
+					JOIN project_members pm ON (pm.tenant_id, pm.project_id, pm.member_id) =
+						(other.tenant_id, other.project_id, other.member_id)
+					JOIN tenant_members member ON (member.tenant_id, member.id) = (pm.tenant_id, pm.member_id)
+					LEFT JOIN users u ON u.id = member.user_id
+					WHERE (other.tenant_id, other.project_id, other.record_id, other.node_id, other.flow_config_revision, other.flow_key)
+						= (na.tenant_id, na.project_id, na.record_id, na.node_id, na.flow_config_revision, na.flow_key)
+						AND other.member_id <> na.member_id AND pm.role IN ('admin', 'editor')
+						AND member.disabled_at IS NULL AND (member.user_id IS NULL OR u.status = 'active')
+						AND `+authzsql.RowVisible(authzsql.Table("r"), authzsql.Ref("pm.member_id"), authzsql.Ref("pm.role='admin'"), authzsql.NotDeleted)+`
 				)
 		)`, actor.TenantID(), projectID, memberID).Scan(&soleActiveNodeAssignee)
 		if err != nil {
@@ -189,6 +197,9 @@ func (s *Service) RemoveProjectMember(ctx context.Context, actor Actor, projectI
 		if s.projectMemberWorkItemCleanup == nil {
 			return errors.New("definition service has no project member work-item cleanup collaborator")
 		}
+		if err := s.projectMemberWorkItemCleanup.InvalidateMemberNodeVotes(ctx, tx, actor, projectID, memberID); err != nil {
+			return err
+		}
 		if err := s.projectMemberWorkItemCleanup.ClearInactiveMemberAssignments(ctx, tx, actor, projectID, memberID); err != nil {
 			return err
 		}
@@ -196,9 +207,6 @@ func (s *Service) RemoveProjectMember(ctx context.Context, actor Actor, projectI
 			return err
 		}
 		if err := s.projectMemberWorkItemCleanup.ClearMemberNodeAssignees(ctx, tx, actor, projectID, memberID); err != nil {
-			return err
-		}
-		if err := s.projectMemberWorkItemCleanup.InvalidateMemberNodeVotes(ctx, tx, actor, projectID, memberID); err != nil {
 			return err
 		}
 		if err := s.projectMemberWorkItemCleanup.ClearProjectRoleDefaultMember(ctx, tx, actor.TenantID(), projectID, memberID); err != nil {

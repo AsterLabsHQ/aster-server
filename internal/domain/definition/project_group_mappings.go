@@ -1,14 +1,18 @@
 package definition
 
-import "slices"
+import (
+	"slices"
+
+	"ones.local/backend/internal/definitionkit/configengine"
+)
 
 // Group mappings apply once, when a project copies a definition from a template of another
 // space: the copied definition and modules refer to the target space's groups from then on.
-func remapProjectDefinitionGroups(runtime ConfigRuntime, definition *ProjectDefinition, mappings map[string]string) {
+func remapProjectDefinitionGroups(definition *ProjectDefinition, mappings map[string]string) {
 	if len(mappings) == 0 {
 		return
 	}
-	for _, groups := range definitionGroupReferences(runtime, definition) {
+	for _, groups := range definitionGroupReferences(definition) {
 		if len(*groups) > 0 {
 			*groups = remappedGroupIDs(*groups, mappings)
 		}
@@ -28,13 +32,13 @@ func remapTemplateModuleGroups(modules []Module, mappings map[string]string) {
 
 // definitionGroupReferences copies every group reference list of the definition's types so the
 // caller can rewrite them without touching a shared original.
-func definitionGroupReferences(runtime ConfigRuntime, definition *ProjectDefinition) []*[]string {
+func definitionGroupReferences(definition *ProjectDefinition) []*[]string {
 	definition.Types = slices.Clone(definition.Types)
 	var references []*[]string
 	for i := range definition.Types {
 		kind := &definition.Types[i]
 		references = append(references, &kind.ReadGroupIDs)
-		kind.VisibilityRules = runtime.CloneWorkItemVisibilityRules(kind.VisibilityRules)
+		kind.VisibilityRules = configengine.CloneWorkItemVisibilityRules(kind.VisibilityRules)
 		for j := range kind.VisibilityRules {
 			references = append(references, &kind.VisibilityRules[j].GroupIDs)
 		}

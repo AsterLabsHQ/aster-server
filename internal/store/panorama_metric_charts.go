@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+
+	"ones.local/backend/internal/definitionkit/configengine"
 )
 
 const applicationPanoramaMetricVisibilitySQL = `v.deleted_at IS NULL AND v.visibility='shared' AND v.access_mode='space'`
@@ -124,7 +126,7 @@ func projectPanoramaMetricChart(ctx context.Context, tx *sql.Tx, actor Principal
 	query, err := normalizePanoramaMetricQuery(*chart.Query)
 	var display MetricChartDisplay
 	if err == nil {
-		display, err = normalizeMetricChartDisplay(*chart.Display, query)
+		display, err = configengine.NormalizeMetricChartDisplay(*chart.Display, query)
 	}
 	if err == nil {
 		var kinds map[string]string

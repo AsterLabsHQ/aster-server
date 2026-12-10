@@ -3,13 +3,13 @@ package importexport
 import (
 	"context"
 	"database/sql"
-	"regexp"
 
 	"ones.local/backend/internal/importexportkit"
 	"ones.local/backend/internal/platform/clock"
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/platform/errs"
 	platformid "ones.local/backend/internal/platform/id"
+	"ones.local/backend/internal/platform/validate"
 )
 
 type (
@@ -48,7 +48,7 @@ func NewService(tx *platformdb.TxManager, collaborators Collaborators) *Service 
 	}
 }
 
-var configIdentifier = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,128}$`)
+var configIdentifier = validate.ConfigIdentifierPattern
 
 const (
 	maxRecordHierarchyDepth = 10

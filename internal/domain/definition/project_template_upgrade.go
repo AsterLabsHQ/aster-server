@@ -82,17 +82,13 @@ func (s *Service) ApplyTemplateUpgrade(ctx context.Context, actor Actor, templat
 func (s *Service) planTemplateUpgradeBatch(ctx context.Context, actor Actor, templateID string,
 	input ProjectTemplateUpgradeInput,
 ) (ProjectTemplateUpgradeResult, []plannedProjectTemplateUpgrade, error) {
-	runtime, err := s.requireConfigRuntime()
-	if err != nil {
-		return ProjectTemplateUpgradeResult{}, nil, err
-	}
 	if err := validateProjectTemplateUpgradeInput(input); err != nil {
 		return ProjectTemplateUpgradeResult{}, nil, err
 	}
 	var result ProjectTemplateUpgradeResult
 	var plans []plannedProjectTemplateUpgrade
-	err = s.tx.ReadOnly(ctx, func(tx *sql.Tx) error {
-		template, target, incoming, err := loadTemplateUpgradeTarget(ctx, runtime, tx, actor, templateID, input.TemplateRevision)
+	err := s.tx.ReadOnly(ctx, func(tx *sql.Tx) error {
+		template, target, incoming, err := loadTemplateUpgradeTarget(ctx, tx, actor, templateID, input.TemplateRevision)
 		if err != nil {
 			return err
 		}
@@ -104,7 +100,7 @@ func (s *Service) planTemplateUpgradeBatch(ctx context.Context, actor Actor, tem
 		plans = make([]plannedProjectTemplateUpgrade, 0, len(input.Projects))
 		digests := make([]string, 0, len(input.Projects))
 		for _, selected := range input.Projects {
-			plan, err := s.planProjectTemplateUpgrade(ctx, runtime, tx, actor, template, target, incoming, selected, false)
+			plan, err := s.planProjectTemplateUpgrade(ctx, tx, actor, template, target, incoming, selected, false)
 			if err != nil && !blockTemplateUpgradeEntry(&plan.entry, err) {
 				return err
 			}
@@ -123,7 +119,7 @@ func (s *Service) planTemplateUpgradeBatch(ctx context.Context, actor Actor, tem
 	return result, plans, err
 }
 
-func loadTemplateUpgradeTarget(ctx context.Context, runtime ConfigRuntime, tx *sql.Tx, actor Actor, templateID string,
+func loadTemplateUpgradeTarget(ctx context.Context, tx *sql.Tx, actor Actor, templateID string,
 	revision int64,
 ) (Template, int64, projectTemplateContents, error) {
 	template, err := loadProjectTemplateRoot(ctx, tx, actor, templateID, false, false)
@@ -133,11 +129,11 @@ func loadTemplateUpgradeTarget(ctx context.Context, runtime ConfigRuntime, tx *s
 	if revision == 0 {
 		revision = template.Revision
 	}
-	contents, err := readTemplateUpgradeRelease(ctx, runtime, tx, actor.TenantID(), template.ID, revision)
+	contents, err := readTemplateUpgradeRelease(ctx, tx, actor.TenantID(), template.ID, revision)
 	return template, revision, contents, err
 }
 
-func readTemplateUpgradeRelease(ctx context.Context, runtime ConfigRuntime, tx *sql.Tx, tenantID, templateID string, revision int64) (projectTemplateContents, error) {
+func readTemplateUpgradeRelease(ctx context.Context, tx *sql.Tx, tenantID, templateID string, revision int64) (projectTemplateContents, error) {
 	var raw []byte
 	err := tx.QueryRowContext(ctx, `SELECT snapshot FROM project_template_revisions
 		WHERE (tenant_id,template_id,revision)=($1,$2,$3)`, tenantID, templateID, revision).Scan(&raw)
@@ -147,7 +143,7 @@ func readTemplateUpgradeRelease(ctx context.Context, runtime ConfigRuntime, tx *
 	if err != nil {
 		return projectTemplateContents{}, err
 	}
-	return decodeProjectTemplateSnapshot(runtime, raw)
+	return decodeProjectTemplateSnapshot(raw)
 }
 
 func validateProjectTemplateUpgradeInput(input ProjectTemplateUpgradeInput) error {

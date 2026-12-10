@@ -10,6 +10,8 @@ import (
 	"github.com/google/uuid"
 
 	platformid "ones.local/backend/internal/platform/id"
+
+	"ones.local/backend/internal/definitionkit/configengine"
 )
 
 type workItemTypeReuseState struct {
@@ -97,10 +99,6 @@ func normalizeWorkItemTypeReuseInput(input *CreateWorkItemTypeReuseInput) error 
 }
 
 func (s *Service) CreateWorkItemTypeReuse(ctx context.Context, actor Actor, projectID string, input CreateWorkItemTypeReuseInput) (WorkItemTypeReuse, error) {
-	runtime, err := s.requireConfigRuntime()
-	if err != nil {
-		return WorkItemTypeReuse{}, err
-	}
 	if actor.IsApplication() {
 		return WorkItemTypeReuse{}, applicationOperationForbidden()
 	}
@@ -133,7 +131,7 @@ func (s *Service) CreateWorkItemTypeReuse(ctx context.Context, actor Actor, proj
 				SourceTypeID:     input.SourceTypeID,
 			},
 		}
-		sourceSpace, _, source, err := loadWorkItemTypeReuseSource(ctx, runtime, tx, actor, request)
+		sourceSpace, _, source, err := loadWorkItemTypeReuseSource(ctx, tx, actor, request)
 		if err != nil {
 			return WorkItemTypeReuse{}, err
 		}
@@ -211,7 +209,7 @@ func (scope configScope) checkWorkItemTypeReuseCycle(ctx context.Context, source
 	return nil
 }
 
-func loadWorkItemTypeReuseSource(ctx context.Context, runtime ConfigRuntime, tx *sql.Tx, actor Actor, item workItemTypeReuseState) (string, int64, ProjectDefinition, error) {
+func loadWorkItemTypeReuseSource(ctx context.Context, tx *sql.Tx, actor Actor, item workItemTypeReuseState) (string, int64, ProjectDefinition, error) {
 	var space string
 	var revision int64
 	var canReadRestricted bool
@@ -229,7 +227,7 @@ func loadWorkItemTypeReuseSource(ctx context.Context, runtime ConfigRuntime, tx 
 		if err != nil {
 			return "", 0, definition, err
 		}
-		contents, err := decodeProjectTemplateSnapshot(runtime, release.snapshot)
+		contents, err := decodeProjectTemplateSnapshot(release.snapshot)
 		if err != nil {
 			return "", 0, definition, err
 		}
@@ -267,13 +265,13 @@ func loadWorkItemTypeReuseSource(ctx context.Context, runtime ConfigRuntime, tx 
 	if item.SourceSpaceID != "" && item.SourceSpaceID != space {
 		return "", 0, definition, conflict("work_item_type_reuse_source_changed", "来源空间已经变更")
 	}
-	portable, err := runtime.ExtractWorkItemTypeReuseClosure(definition, item.SourceTypeID)
+	portable, err := configengine.ExtractWorkItemTypeReuseClosure(definition, item.SourceTypeID)
 	if err != nil {
 		return "", 0, definition, err
 	}
 	if !canReadRestricted {
-		if err := authorizeProjectTemplateUse(ctx, runtime, tx, actor, CreateProjectInput{SpaceID: space},
-			projectTemplateContents{definition: portable, config: runtime.MaterializeProjectDefinition(portable)}, true); err != nil {
+		if err := authorizeProjectTemplateUse(ctx, tx, actor, CreateProjectInput{SpaceID: space},
+			projectTemplateContents{definition: portable, config: configengine.MaterializeProjectDefinition(portable)}, true); err != nil {
 			return "", 0, definition, err
 		}
 	}
@@ -355,10 +353,6 @@ func (s *Service) IncomingWorkItemTypeReuses(ctx context.Context, actor Actor, s
 }
 
 func (s *Service) ApproveWorkItemTypeReuse(ctx context.Context, actor Actor, projectID, id string) (WorkItemTypeReuse, error) {
-	runtime, err := s.requireConfigRuntime()
-	if err != nil {
-		return WorkItemTypeReuse{}, err
-	}
 	if actor.IsApplication() {
 		return WorkItemTypeReuse{}, applicationOperationForbidden()
 	}
@@ -401,7 +395,7 @@ func (s *Service) ApproveWorkItemTypeReuse(ctx context.Context, actor Actor, pro
 			}
 			return WorkItemTypeReuse{}, conflict("work_item_type_reuse_not_pending", "当前复用关系无需审批")
 		}
-		_, _, source, err := loadWorkItemTypeReuseSource(ctx, runtime, tx, actor, item)
+		_, _, source, err := loadWorkItemTypeReuseSource(ctx, tx, actor, item)
 		if err != nil {
 			return WorkItemTypeReuse{}, err
 		}

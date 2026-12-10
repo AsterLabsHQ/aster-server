@@ -672,12 +672,12 @@ func (scope recordWorkflowMigrationScope) persistEntry(ctx context.Context, entr
 	if err := scope.service.appendProjectEvent(ctx, tx, actor, projectID, "work_item.workflow_migrated", recordResource(entry.after), data); err != nil {
 		return err
 	}
-	if revoked, err := revokePendingCosignIntentsTx(ctx, tx, actor.TenantID(), projectID, entry.after.ID, "", 0, "workflow_migrated"); err != nil {
+	revoked, err := revokePendingCosignIntentsTx(ctx, tx, actor.TenantID(), projectID, entry.after.ID, "", 0, "workflow_migrated")
+	if err != nil {
 		return err
-	} else if len(revoked) > 0 {
-		if err := scope.service.notifyRevokedCosignSubmittersTx(ctx, tx, actor, projectID, entry.after.ID, "", 0, "work_item.workflow_migrated", revoked); err != nil {
-			return err
-		}
+	}
+	if err := writeRevokedConsentNotices(ctx, tx, scope.service.notifications, actor.TenantID(), revoked); err != nil {
+		return err
 	}
 	source, required := scope.migrationDeliverableSource(entry)
 	if !required {

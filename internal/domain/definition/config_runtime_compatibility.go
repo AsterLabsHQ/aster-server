@@ -12,16 +12,6 @@ import (
 	"ones.local/backend/internal/workitemkit"
 )
 
-type runtimeConfigScope struct {
-	tx      *sql.Tx
-	tenant  string
-	project string
-}
-
-func (scope runtimeConfigScope) args(args ...any) []any {
-	return append([]any{scope.tenant, scope.project}, args...)
-}
-
 func requireNoMatchRow(row *sql.Row, code, message string) error {
 	var exists bool
 	if err := row.Scan(&exists); err != nil {
@@ -33,7 +23,7 @@ func requireNoMatchRow(row *sql.Row, code, message string) error {
 	return nil
 }
 
-func (scope runtimeConfigScope) checkCompatibility(ctx context.Context, previous, next ProjectConfig) error {
+func (scope configScope) checkCompatibility(ctx context.Context, previous, next ProjectConfig) error {
 	kinds := indexBy(next.Types, func(kind Type) string { return kind.ID })
 	keys := indexBy(next.Types, func(kind Type) string { return kind.Key })
 	var nodeTrackingDisabled []string
@@ -83,7 +73,7 @@ func (scope runtimeConfigScope) checkCompatibility(ctx context.Context, previous
 	return scope.checkRecordHierarchyPublication(ctx, previous.Relations, next.Relations)
 }
 
-func (scope runtimeConfigScope) checkFields(ctx context.Context, previous, next Type) error {
+func (scope configScope) checkFields(ctx context.Context, previous, next Type) error {
 	fields := indexBy(next.Fields, func(field Field) string { return field.ID })
 	keys := indexBy(next.Fields, func(field Field) string { return field.Key })
 	oldFields := indexBy(previous.Fields, func(field Field) string { return field.ID })
@@ -167,7 +157,7 @@ func (scope runtimeConfigScope) checkFields(ctx context.Context, previous, next 
 	return nil
 }
 
-func (scope runtimeConfigScope) checkCompoundField(ctx context.Context, typeID string, previous, current Field) error {
+func (scope configScope) checkCompoundField(ctx context.Context, typeID string, previous, current Field) error {
 	if !compoundFieldConstraintsChanged(previous, current) {
 		return nil
 	}
@@ -228,7 +218,7 @@ func compoundFieldConstraintsChanged(previous, current Field) bool {
 	return false
 }
 
-func (scope runtimeConfigScope) checkPinnedNodeConditionField(ctx context.Context, typeID, fieldID string) error {
+func (scope configScope) checkPinnedNodeConditionField(ctx context.Context, typeID, fieldID string) error {
 	return requireNoMatchRow(scope.tx.QueryRowContext(ctx,
 		`SELECT EXISTS (SELECT 1 FROM project_record_flows flow
 			WHERE flow.tenant_id = $1 AND flow.project_id = $2 AND flow.type_id = $3
@@ -240,7 +230,7 @@ func (scope runtimeConfigScope) checkPinnedNodeConditionField(ctx context.Contex
 		scope.args(typeID, fieldID)...), "restricted_pinned_node_condition_field", "已有工作项的固定节点流使用此字段作为分支或默认负责人条件，无法新增读取限制")
 }
 
-func (scope runtimeConfigScope) checkHistoricalField(ctx context.Context, typeID string, field Field) error {
+func (scope configScope) checkHistoricalField(ctx context.Context, typeID string, field Field) error {
 	const code, message = "historical_field_incompatible", "重新绑定的字段须兼容旧实例中的字段键、数据类型、选项和子字段"
 	childKinds := make(map[string]string, len(field.Children))
 	for _, child := range field.Children {
@@ -277,13 +267,13 @@ func (scope runtimeConfigScope) checkHistoricalField(ctx context.Context, typeID
 	return nil
 }
 
-func (scope runtimeConfigScope) storedFieldValuesMatch(ctx context.Context, typeID string, field Field, onlyPresent bool) (bool, error) {
+func (scope configScope) storedFieldValuesMatch(ctx context.Context, typeID string, field Field, onlyPresent bool) (bool, error) {
 	return scope.storedFieldValuesMatchWith(ctx, typeID, field.ID, onlyPresent, func(raw json.RawMessage) bool {
 		return workitemkit.ValidateSnapshotFieldValue(field, raw) == nil
 	})
 }
 
-func (scope runtimeConfigScope) storedFieldValuesMatchWith(ctx context.Context, typeID, fieldID string, onlyPresent bool, valid func(json.RawMessage) bool) (bool, error) {
+func (scope configScope) storedFieldValuesMatchWith(ctx context.Context, typeID, fieldID string, onlyPresent bool, valid func(json.RawMessage) bool) (bool, error) {
 	var rows *sql.Rows
 	var err error
 	if onlyPresent {
@@ -311,7 +301,7 @@ func (scope runtimeConfigScope) storedFieldValuesMatchWith(ctx context.Context, 
 	return true, rows.Err()
 }
 
-func (scope runtimeConfigScope) checkRelation(ctx context.Context, previous, next Relation) error {
+func (scope configScope) checkRelation(ctx context.Context, previous, next Relation) error {
 	if next.TargetFieldID != "" && (previous.TargetFieldID != next.TargetFieldID || previous.TargetOptionID != next.TargetOptionID) {
 		if err := requireNoMatchRow(scope.tx.QueryRowContext(ctx,
 			`SELECT EXISTS (SELECT 1 FROM record_links l
@@ -341,7 +331,7 @@ func (scope runtimeConfigScope) checkRelation(ctx context.Context, previous, nex
 	return nil
 }
 
-func (scope runtimeConfigScope) checkPinnedAttachmentForms(ctx context.Context, typeID, retiringFieldID, restoringRecordID string) error {
+func (scope configScope) checkPinnedAttachmentForms(ctx context.Context, typeID, retiringFieldID, restoringRecordID string) error {
 	rows, err := scope.tx.QueryContext(ctx, `SELECT flow.snapshot, r.status, blocked.forms,
 		COALESCE((SELECT jsonb_agg(jsonb_build_object('nodeId', attempt.node_id, 'state', attempt.snapshot->'state',
 			'selectedSuccessorIds', attempt.snapshot->'selectedSuccessorIds')) FROM record_node_attempts attempt
@@ -402,7 +392,7 @@ func (scope runtimeConfigScope) checkPinnedAttachmentForms(ctx context.Context, 
 	return rows.Err()
 }
 
-func (scope runtimeConfigScope) checkPinnedNodeWorkTimeTracking(ctx context.Context, typeIDs []string) error {
+func (scope configScope) checkPinnedNodeWorkTimeTracking(ctx context.Context, typeIDs []string) error {
 	if len(typeIDs) == 0 {
 		return nil
 	}
@@ -415,7 +405,7 @@ func (scope runtimeConfigScope) checkPinnedNodeWorkTimeTracking(ctx context.Cont
 		scope.args(typeIDs)...), "work_time_tracking_required_by_pinned_flow", "已有工作项的固定节点流程要求登记实际工时，不能关闭节点工时登记")
 }
 
-func (scope runtimeConfigScope) checkRecordHierarchyPublication(ctx context.Context, previous, next []Relation) error {
+func (scope configScope) checkRecordHierarchyPublication(ctx context.Context, previous, next []Relation) error {
 	old := indexBy(previous, func(relation Relation) string { return relation.ID })
 	var hierarchical []string
 	var promoted bool
@@ -479,7 +469,7 @@ func scanSavedViewRow(row scanner, withAccessMode bool) (viewskit.SavedView, err
 	return view, nil
 }
 
-func readTemplateUpgradeProjectViewsTx(ctx context.Context, scope runtimeConfigScope) ([]viewskit.SavedView, error) {
+func readTemplateUpgradeProjectViewsTx(ctx context.Context, scope configScope) ([]viewskit.SavedView, error) {
 	rows, err := scope.tx.QueryContext(ctx, `SELECT id, revision, settings, access_mode FROM project_views
 		WHERE (tenant_id,project_id)=($1,$2) AND visibility='shared' AND deleted_at IS NULL ORDER BY id`, scope.args()...)
 	return querySpaceRows(rows, err, func(row scanner) (viewskit.SavedView, error) {
@@ -570,7 +560,7 @@ func historicalViewStatusesTx(ctx context.Context, tx *sql.Tx, tenantID, project
 	return result, nil
 }
 
-func (scope runtimeConfigScope) checkModuleDefaultViews(ctx context.Context, previous, next ProjectConfig, prior, target *ProjectDefinition) error {
+func (scope configScope) checkModuleDefaultViews(ctx context.Context, previous, next ProjectConfig, prior, target *ProjectDefinition) error {
 	ids := configengine.ModuleDefaultViewIDs(next.Modules)
 	if len(ids) == 0 {
 		return nil
@@ -628,7 +618,7 @@ func (scope runtimeConfigScope) checkModuleDefaultViews(ctx context.Context, pre
 	return nil
 }
 
-func (scope runtimeConfigScope) checkDefinitionViews(ctx context.Context, previous, next ProjectConfig, prior, target *ProjectDefinition) error {
+func (scope configScope) checkDefinitionViews(ctx context.Context, previous, next ProjectConfig, prior, target *ProjectDefinition) error {
 	rows, err := scope.tx.QueryContext(ctx, `SELECT id, revision, settings FROM project_views
 		WHERE tenant_id = $1 AND project_id = $2 AND visibility = 'shared' AND deleted_at IS NULL
 		ORDER BY id`, scope.args()...)
@@ -667,7 +657,7 @@ func (scope runtimeConfigScope) checkDefinitionViews(ctx context.Context, previo
 	return nil
 }
 
-func (scope runtimeConfigScope) checkTemplateUpgradeViews(ctx context.Context, previousConfig, nextConfig ProjectConfig,
+func (scope configScope) checkTemplateUpgradeViews(ctx context.Context, previousConfig, nextConfig ProjectConfig,
 	prior, target *ProjectDefinition, previous []viewskit.SavedView, nextViews []TemplateViewSnapshot,
 ) error {
 	previousByID := indexBy(previous, func(view viewskit.SavedView) string { return view.ID })
@@ -738,7 +728,7 @@ func (scope runtimeConfigScope) checkTemplateUpgradeViews(ctx context.Context, p
 	return nil
 }
 
-func (scope runtimeConfigScope) checkTemplateUpgradeViewRetirements(ctx context.Context, previous []viewskit.SavedView, next map[string]viewskit.SavedView) error {
+func (scope configScope) checkTemplateUpgradeViewRetirements(ctx context.Context, previous []viewskit.SavedView, next map[string]viewskit.SavedView) error {
 	var retiring []string
 	for _, view := range previous {
 		if next[view.ID].ID != "" {
@@ -766,7 +756,7 @@ type reuseComponentState struct {
 	claimed       bool
 }
 
-func (scope runtimeConfigScope) retainRetiredReviewComponents(ctx context.Context, primaryTypeID string,
+func (scope configScope) retainRetiredReviewComponents(ctx context.Context, primaryTypeID string,
 	current, source map[ProjectTemplateImportReference]configengine.ImportComponent, mappings []reuseComponentState,
 ) (map[ProjectTemplateImportReference]bool, error) {
 	offClosure := make(map[ProjectTemplateImportReference]bool)

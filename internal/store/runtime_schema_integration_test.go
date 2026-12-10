@@ -22,6 +22,18 @@ func TestRuntimeSchemaReadinessOnPostgres(t *testing.T) {
 	db := openProjectModelTestDB(t, ctx)
 	must(t, store.CheckRuntimeSchema(ctx, db))
 
+	t.Run("project member removal cannot cascade node assignees", func(t *testing.T) {
+		var deleteAction string
+		must(t, db.QueryRowContext(t.Context(), `SELECT confdeltype::text FROM pg_constraint
+			WHERE contype = 'f'
+				AND conrelid = 'record_node_assignees'::regclass
+				AND confrelid = 'project_members'::regclass
+				AND conname = 'record_node_assignees_tenant_id_project_id_member_id_fkey'`).Scan(&deleteAction))
+		if deleteAction != "a" {
+			t.Fatalf("node assignee member foreign key has delete action %q, want NO ACTION", deleteAction)
+		}
+	})
+
 	t.Run("does not use a later schema", func(t *testing.T) {
 		ctx := t.Context()
 		var schema string
@@ -134,6 +146,30 @@ func TestRuntimeSchemaReadinessOnPostgres(t *testing.T) {
 			}
 			assertRuntimeMutationDenied(t, runtime, "UPDATE "+tableSQL+" SET "+revision+" = "+revision+" WHERE false")
 			assertRuntimeMutationDenied(t, runtime, "DELETE FROM "+tableSQL+" WHERE false")
+		}
+		for _, relation := range []struct{ table, column string }{
+			{"record_workflow_migrations", "record_revision"},
+			{"record_plan_revisions", "revision"},
+			{"record_node_personal_plan_revisions", "revision"},
+			{"cross_space_event_authorizations", "event_id"},
+		} {
+			t.Run(relation.table+" runtime permissions", func(t *testing.T) {
+				ctx := t.Context()
+				var appendOnly bool
+				must(t, runtime.QueryRowContext(ctx, `SELECT update_column IS NULL
+					FROM runtime_table_write_policy WHERE relation_name = $1`, relation.table).Scan(&appendOnly))
+				if !appendOnly {
+					t.Fatalf("%s is missing its append-only runtime policy", relation.table)
+				}
+				table := pgx.Identifier{relation.table}.Sanitize()
+				column := pgx.Identifier{relation.column}.Sanitize()
+				_, err := runtime.ExecContext(ctx, "SELECT * FROM "+table+" WHERE false")
+				must(t, err)
+				_, err = runtime.ExecContext(ctx, "INSERT INTO "+table+" SELECT * FROM "+table+" WHERE false")
+				must(t, err)
+				assertRuntimeMutationDenied(t, runtime, "UPDATE "+table+" SET "+column+" = "+column+" WHERE false")
+				assertRuntimeMutationDenied(t, runtime, "DELETE FROM "+table+" WHERE false")
+			})
 		}
 		_, err = runtime.ExecContext(ctx, `UPDATE event_outbox SET cross_space_authorizations_captured=cross_space_authorizations_captured WHERE false`)
 		must(t, err)

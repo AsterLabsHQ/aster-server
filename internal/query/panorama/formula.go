@@ -11,13 +11,10 @@ import (
 	"ones.local/backend/internal/definitionkit/configmodel"
 	"ones.local/backend/internal/formulakit"
 	"ones.local/backend/internal/platform/validate"
-	"ones.local/backend/internal/workitemkit"
 )
 
 const (
 	formulaFieldKind                = formulakit.FieldKind
-	attachmentFieldKind             = workitemkit.AttachmentFieldKind
-	compoundFieldKind               = workitemkit.CompoundFieldKind
 	formulaRollupProjectionPageSize = 100
 )
 
@@ -292,22 +289,6 @@ func (access readAccess) projectedFormulaRollups(ctx context.Context, rows []for
 
 func validScheduleDate(value string) bool { return validate.ValidScheduleDate(value) }
 
-func validFieldJSON(raw []byte) bool { return validate.ValidFieldJSON(raw) }
-
-func validTagLabel(value string) bool { return validate.ValidTagLabel(value) }
-
 func parseFieldDateRange(raw json.RawMessage) (validate.FieldDateRange, error) {
 	return validate.ParseFieldDateRange(raw)
-}
-
-func validateSnapshotFieldValue(field fieldDef, raw json.RawMessage) error {
-	modelField := configmodel.Field{
-		ID:      field.ID,
-		Kind:    field.Kind,
-		Formula: field.Formula,
-	}
-	for _, option := range field.Options {
-		modelField.Options = append(modelField.Options, configmodel.Option{ID: option.ID})
-	}
-	return workitemkit.ValidateSnapshotFieldValue(modelField, raw)
 }

@@ -7,6 +7,7 @@ import (
 
 	"ones.local/backend/internal/authz"
 	"ones.local/backend/internal/importexportkit"
+	"ones.local/backend/internal/planningkit"
 	"ones.local/backend/internal/platform/errs"
 	"ones.local/backend/internal/workitemkit"
 )
@@ -23,7 +24,7 @@ func ImportExportProjectCollaborators(pipelines ...workitemkit.RecordPipeline) i
 			NormalizeTitle:     normalizeTitle,
 			NormalizeAssignees: normalizeAssignees,
 			NormalizeSchedule: func(schedule *importexportkit.Schedule) (*importexportkit.Schedule, error) {
-				normalized, err := normalizeSchedule((*Schedule)(schedule))
+				normalized, err := planningkit.NormalizeSchedule((*planningkit.Schedule)(schedule))
 				return (*importexportkit.Schedule)(normalized), err
 			},
 		},
@@ -165,7 +166,7 @@ func bindImportExportProjectAccess(access recordAccess, pipeline workitemkit.Rec
 			fields := projectTypeFields(definition, kind)
 			var missingFields []string
 			for _, item := range form.Fields {
-				if (item.Required || projectFormConditionMatches(item.RequiredWhen, merged)) &&
+				if (item.Required || workitemkit.ProjectFormConditionMatches(item.RequiredWhen, merged)) &&
 					!recordFormHasRequiredValue(fields[item.FieldID], merged[item.FieldID]) {
 					missingFields = append(missingFields, item.FieldID)
 				}

@@ -416,7 +416,7 @@ func (s *Service) appendRecordRolesChangedFrom(ctx context.Context, tx *sql.Tx, 
 		}
 	}
 	if len(removedRoleMembers) > 0 {
-		return s.notifyRevokedCosignSubmittersTx(ctx, tx, actor, projectID, record.ID, "", 0, recordRolesChangedEvent, removedRoleMembers)
+		return writeRevokedConsentNotices(ctx, tx, s.notifications, actor.TenantID(), removedRoleMembers)
 	}
 	return nil
 }

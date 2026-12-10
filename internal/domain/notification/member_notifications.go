@@ -7,7 +7,6 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
-	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -16,11 +15,13 @@ import (
 
 	"ones.local/backend/internal/authzsql"
 	"ones.local/backend/internal/eventkit"
+	"ones.local/backend/internal/notificationkit"
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/platform/errs"
+	"ones.local/backend/internal/platform/validate"
 )
 
-var validInboxIdentifier = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,128}$`)
+var validInboxIdentifier = validate.ConfigIdentifierPattern
 
 const memberNotificationColumns = `notification.id, notification.kind, COALESCE(access.space_id,''),
 	COALESCE(access.request_id,''), COALESCE(request.status, CASE WHEN record_import.notification_id IS NOT NULL THEN import_session.status END, ''), COALESCE(notification_project.id,''),
@@ -93,6 +94,7 @@ const memberNotificationVisibilityStart = `(notification.tenant_id,notification.
 	AND (access.space_id IS NULL OR EXISTS (SELECT 1 FROM active_spaces space
 		WHERE (space.tenant_id,space.id)=(access.tenant_id,access.space_id)))
 	AND ((notification.kind='space_access_result' AND request.applicant_member_id=notification.recipient_member_id)
+		OR notification.kind='` + notificationkit.NodeConsentRevokedKind + `'
 		OR (notification.kind='space_access_review' AND EXISTS (
 			SELECT 1 FROM space_access_policy_approvers approver
 			JOIN space_effective_members member ON (member.tenant_id,member.space_id,member.member_id)=
@@ -140,6 +142,9 @@ func scanMemberNotification(row platformdb.RowScanner) (MemberNotification, erro
 		if item.Kind == recordImportNotificationKind {
 			item.Content = recordImportNotificationContent(item.ProjectID, item.ImportID, item.Status, importFileName,
 				importTotal, importCreated, importFailed, importSkipped)
+		}
+		if item.Kind == notificationkit.NodeConsentRevokedKind {
+			item.Content = &NotificationContent{Title: nodeConsentRevokedTitle}
 		}
 	}
 	return item, err

@@ -2,12 +2,12 @@ package definitionkit
 
 import (
 	"cmp"
-	"regexp"
 	"slices"
 	"strings"
 	"unicode/utf8"
 
 	"ones.local/backend/internal/platform/errs"
+	"ones.local/backend/internal/platform/validate"
 )
 
 const (
@@ -15,7 +15,7 @@ const (
 	MaxBusinessLineDepth = 32
 )
 
-var businessLineIdentifier = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,128}$`)
+var businessLineIdentifier = validate.ConfigIdentifierPattern
 
 type BusinessLineDefinition struct {
 	ID         string `json:"id"`

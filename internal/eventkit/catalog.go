@@ -15,6 +15,7 @@ import (
 
 	"ones.local/backend/internal/platform/errs"
 	platformid "ones.local/backend/internal/platform/id"
+	"ones.local/backend/internal/platform/validate"
 )
 
 type EventType struct {
@@ -70,7 +71,7 @@ const (
 	RecordNodeAssigneesChangedEvent  = "work_item.node_assignees_changed"
 )
 
-var configIdentifier = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,128}$`)
+var configIdentifier = validate.ConfigIdentifierPattern
 var recordDisplayCode = regexp.MustCompile(`^[A-Z][A-Z0-9]{0,11}-[1-9][0-9]{0,18}$`)
 
 func validRoleIDs(roles []string) bool {

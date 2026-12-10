@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+
+	"ones.local/backend/internal/definitionkit/configengine"
 )
 
 const maxProjectDefinitionBytes = 1 << 20
@@ -40,8 +42,8 @@ func materializeProjectDefinition(definition ProjectDefinition) ProjectConfig {
 		materialized := Type{ID: kind.ID, Key: kind.Key, Name: kind.Name, IsTask: kind.IsTask, Disabled: kind.Disabled, Visibility: kind.Visibility,
 			ReadGroupIDs: slices.Clone(kind.ReadGroupIDs), ActionPolicy: kind.ActionPolicy,
 			WorkTimeTracking: kind.WorkTimeTracking,
-			OverallSchedule:  cloneWorkItemOverallSchedule(kind.OverallSchedule),
-			VisibilityRules:  cloneWorkItemVisibilityRules(kind.VisibilityRules),
+			OverallSchedule:  configengine.CloneWorkItemOverallSchedule(kind.OverallSchedule),
+			VisibilityRules:  configengine.CloneWorkItemVisibilityRules(kind.VisibilityRules),
 			Fields:           make([]Field, 0, len(kind.FieldBindings)), Workflow: defaultWorkflow()}
 		for _, binding := range kind.FieldBindings {
 			materialized.Fields = append(materialized.Fields, binding.AsProjectField(fields[binding.FieldID]))

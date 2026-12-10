@@ -9,6 +9,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"ones.local/backend/internal/definitionkit/configengine"
 	"ones.local/backend/internal/viewskit"
 )
 
@@ -141,7 +142,7 @@ func normalizeRecordQuery(input *RecordQueryInput) error {
 	if input.Limit < 1 || input.Limit > 100 {
 		return invalid("invalid_record_query", "每页须查询 1 至 100 条工作项")
 	}
-	input.Filter, err = normalizeRecordQueryFilter(input.Filter)
+	input.Filter, err = configengine.NormalizeRecordQueryFilter(input.Filter)
 	return err
 }
 

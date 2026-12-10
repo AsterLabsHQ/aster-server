@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"math/big"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -12,6 +13,7 @@ import (
 	"github.com/google/uuid"
 
 	"ones.local/backend/internal/authz"
+	"ones.local/backend/internal/definitionkit/configengine"
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/platform/errs"
 )
@@ -96,9 +98,9 @@ func TestNormalizeRecordQueryAndCursors(t *testing.T) {
 }
 
 func TestExtractFlatAndLeaves(t *testing.T) {
-	fields := map[string]recordFilterField{
-		"f_num":  {kind: "number"},
-		"f_text": {kind: "text"},
+	fields := map[string]configengine.RecordFilterField{
+		"f_num":  {Kind: "number"},
+		"f_text": {Kind: "text"},
 	}
 	flatFilter := RecordQueryFilter{
 		All: []RecordQueryFilter{
@@ -106,7 +108,7 @@ func TestExtractFlatAndLeaves(t *testing.T) {
 			{FieldID: "f_text", Operator: "contains", Value: json.RawMessage(`"hello"`)},
 		},
 	}
-	nodes, err := compileFilterNode(flatFilter, fields, filterModeNative)
+	nodes, err := configengine.CompileRecordFilter(flatFilter, fields, configengine.RecordFilterNative)
 	if err != nil {
 		t.Fatalf("compile flat filter: %v", err)
 	}
@@ -121,12 +123,29 @@ func TestExtractFlatAndLeaves(t *testing.T) {
 			{FieldID: "f_num", Operator: "eq", Value: json.RawMessage("2")},
 		},
 	}
-	orNodes, err := compileFilterNode(orFilter, fields, filterModeNative)
+	orNodes, err := configengine.CompileRecordFilter(orFilter, fields, configengine.RecordFilterNative)
 	if err != nil {
 		t.Fatalf("compile OR filter: %v", err)
 	}
 	if _, isFlat := extractFlatAndLeaves(orNodes); isFlat {
 		t.Fatal("OR filter must not be treated as flat AND")
+	}
+}
+
+func TestPortableFilterOperandPreservesTagLimit(t *testing.T) {
+	tags := make([]string, 21)
+	for i := range tags {
+		tags[i] = strconv.Itoa(i)
+	}
+	for _, size := range []int{20, 21} {
+		raw, err := json.Marshal(tags[:size])
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _, _, err = portableFilterOperand(PortableFilter{FieldKind: "tags", Operator: "eq", Value: raw})
+		if (err == nil) != (size == 20) {
+			t.Fatalf("portable filter with %d tags: %v", size, err)
+		}
 	}
 }
 

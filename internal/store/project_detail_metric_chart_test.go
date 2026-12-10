@@ -3,6 +3,8 @@ package store
 import (
 	"errors"
 	"testing"
+
+	"ones.local/backend/internal/definitionkit/configengine"
 )
 
 func TestProjectDetailMetricChartDefinition(t *testing.T) {
@@ -24,7 +26,7 @@ func TestProjectDetailMetricChartDefinition(t *testing.T) {
 		}},
 		Display: MetricChartDisplay{Type: "table"},
 	}
-	charts, err := normalizeProjectDetailMetricCharts([]ProjectDetailMetricChart{base})
+	charts, err := configengine.NormalizeProjectDetailMetricCharts([]ProjectDetailMetricChart{base})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -59,16 +61,16 @@ func TestProjectDetailMetricChartDefinition(t *testing.T) {
 		t.Run(fixture.name, func(t *testing.T) {
 			chart := charts[0]
 			chart.Source = fixture.source
-			assertCode(t, validatePublishedProjectDetailMetricChart(definition, anchor, chart), fixture.code)
+			assertCode(t, configengine.ValidatePublishedProjectDetailMetricChart(definition, anchor, chart), fixture.code)
 		})
 	}
-	_, err = normalizeProjectDetailMetricCharts([]ProjectDetailMetricChart{base, base})
+	_, err = configengine.NormalizeProjectDetailMetricCharts([]ProjectDetailMetricChart{base, base})
 	assertCode(t, err, "invalid_project_detail_metric_chart")
 	base.Query = PanoramaMetricQueryInput{Object: "subtask", Measures: []PanoramaMetricMeasure{{ID: "count", Operation: "count"}}}
-	_, err = normalizeProjectDetailMetricCharts([]ProjectDetailMetricChart{base})
+	_, err = configengine.NormalizeProjectDetailMetricCharts([]ProjectDetailMetricChart{base})
 	assertCode(t, err, "invalid_project_detail_metric_chart")
 	base.Query.Object = ""
 	base.Source = ProjectDetailMetricSource{Kind: projectDetailMetricHierarchyChildren}
 	definition.Relations = nil
-	assertCode(t, validatePublishedProjectDetailMetricChart(definition, anchor, base), "")
+	assertCode(t, configengine.ValidatePublishedProjectDetailMetricChart(definition, anchor, base), "")
 }

@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"slices"
 
+	"ones.local/backend/internal/definitionkit/configengine"
 	"ones.local/backend/internal/viewskit"
 )
 
@@ -68,12 +69,12 @@ func (projection projectViewSettingsProjection) validateSubmittedTreeLevels(ctx 
 	if input.Tree == nil || len(input.Tree.Levels) == 0 {
 		return nil
 	}
-	tree, _, err := projectTreeViewDefinition(projection.catalog.definition, input)
+	tree, _, err := configengine.ProjectTreeViewDefinition(projection.catalog.Definition, input)
 	if err != nil {
 		return err
 	}
 	for _, level := range input.Tree.Levels {
-		fields, visible, err := projection.treeLevelFields(ctx, projectTreeLevelType(tree, level.Level))
+		fields, visible, err := projection.treeLevelFields(ctx, configengine.ProjectTreeLevelType(tree, level.Level))
 		if err != nil {
 			return err
 		}
@@ -93,7 +94,7 @@ func (projection projectViewSettingsProjection) validateTreeSelection(ctx contex
 		return nil
 	}
 	unavailable := invalid("invalid_tree_view_reference", "所选层级树不存在或无法访问")
-	tree, _, err := projectTreeViewDefinition(projection.catalog.definition, input)
+	tree, _, err := configengine.ProjectTreeViewDefinition(projection.catalog.Definition, input)
 	if err != nil {
 		return unavailable
 	}
@@ -110,7 +111,7 @@ func (projection projectViewSettingsProjection) validateTreeSelection(ctx contex
 }
 
 func savedViewFilterHasUnreadableField(filter RecordQueryFilter, readable map[string]bool) bool {
-	return slices.ContainsFunc(collectRecordFilterFields(filter, nil), func(id string) bool { return !readable[id] })
+	return slices.ContainsFunc(configengine.CollectRecordFilterFields(filter, nil), func(id string) bool { return !readable[id] })
 }
 
 func projectViewCriteriaForbidden() error {
@@ -122,7 +123,7 @@ func (projection projectViewSettingsProjection) prepareTreeViewUpdate(ctx contex
 		return "", projectViewCriteriaForbidden()
 	}
 	if input.Mode != projectViewModeTree || replace {
-		return bindProjectTreeView(projection.catalog.definition, *input)
+		return configengine.BindProjectTreeView(projection.catalog.Definition, *input)
 	}
 	if input.Tree == nil {
 		input.Tree = stored.Tree
@@ -132,7 +133,7 @@ func (projection projectViewSettingsProjection) prepareTreeViewUpdate(ctx contex
 		input.Tree.RootSort != stored.Tree.RootSort || input.Tree.HideEmptyAncestors != stored.Tree.HideEmptyAncestors {
 		return "", projectViewCriteriaForbidden()
 	}
-	tree, err := resolveProjectTreeView(projection.catalog.definition, stored)
+	tree, err := configengine.ResolveProjectTreeView(projection.catalog.Definition, stored)
 	if err != nil {
 		if len(input.Tree.Levels) != 0 && !reflect.DeepEqual(input.Tree.Levels, visible.Tree.Levels) {
 			return "", projectViewCriteriaForbidden()
@@ -156,7 +157,7 @@ func (projection projectViewSettingsProjection) prepareTreeViewUpdate(ctx contex
 		if projection.access.admin {
 			oldLevel.Columns = level.Columns
 		} else {
-			fields, allowed, err := projection.treeLevelFields(ctx, projectTreeLevelType(tree, level.Level))
+			fields, allowed, err := projection.treeLevelFields(ctx, configengine.ProjectTreeLevelType(tree, level.Level))
 			if err != nil {
 				return "", err
 			}
@@ -175,7 +176,7 @@ func (projection projectViewSettingsProjection) prepareTreeViewUpdate(ctx contex
 			merged.Levels[index] = oldLevel
 		}
 	}
-	input.Tree, err = normalizeProjectTreeViewSettings(&merged, input.FormulaSort)
+	input.Tree, err = configengine.NormalizeProjectTreeViewSettings(&merged, input.FormulaSort)
 	return stored.TreeBinding, err
 }
 

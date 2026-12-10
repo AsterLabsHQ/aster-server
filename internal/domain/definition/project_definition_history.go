@@ -9,6 +9,7 @@ import (
 	"github.com/google/uuid"
 
 	"ones.local/backend/internal/authzsql"
+	"ones.local/backend/internal/definitionkit/configengine"
 )
 
 // A definition version is a configuration revision that changed the definition: the project's
@@ -118,10 +119,6 @@ func loadProjectDefinitionRelease(ctx context.Context, tx *sql.Tx, tenantID, pro
 }
 
 func (s *Service) CompareProjectDefinitionReleases(ctx context.Context, actor Actor, projectID string, fromRevision, toRevision int64) (ProjectDefinitionReleaseComparison, error) {
-	runtime, err := s.requireConfigRuntime()
-	if err != nil {
-		return ProjectDefinitionReleaseComparison{}, err
-	}
 	if fromRevision < 1 || toRevision < 1 {
 		return ProjectDefinitionReleaseComparison{}, invalid("invalid_revision", "请提供两个有效的项目定义版本号")
 	}
@@ -137,7 +134,7 @@ func (s *Service) CompareProjectDefinitionReleases(ctx context.Context, actor Ac
 		if err != nil {
 			return ProjectDefinitionReleaseComparison{}, err
 		}
-		changes, err := runtime.CompareProjectDefinitionHistory(previous.Configuration, next.Configuration)
+		changes, err := configengine.CompareProjectDefinitionHistory(previous.Configuration, next.Configuration)
 		if err != nil {
 			return ProjectDefinitionReleaseComparison{}, err
 		}

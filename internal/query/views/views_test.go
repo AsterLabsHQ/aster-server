@@ -100,50 +100,6 @@ func TestNormalizeTreeQueryBounds(t *testing.T) {
 	assertErrCode(t, normalizeTreeQuery(&badSearch, 3), http.StatusBadRequest, "invalid_record_query")
 }
 
-func TestCompileFilterNodeASTAndModes(t *testing.T) {
-	fields := map[string]recordFilterField{
-		"score":   {kind: "number", formula: true},
-		"status":  {kind: "select", options: []string{"open", "done"}},
-		"comment": {kind: "text"},
-	}
-	rawFilter := &RecordQueryFilter{
-		All: []RecordQueryFilter{
-			{FieldID: "status", Operator: "eq", Value: json.RawMessage(`"open"`)},
-			{Any: []RecordQueryFilter{
-				{FieldID: "score", Operator: "gt", Value: json.RawMessage(`10`)},
-				{FieldID: "comment", Operator: "contains", Value: json.RawMessage(`"urgent"`)},
-			}},
-		},
-	}
-	normalized, err := normalizeRecordQueryFilter(rawFilter)
-	if err != nil {
-		t.Fatalf("normalize filter: %v", err)
-	}
-
-	// Native mode rejects formula field
-	if _, err := compileFilterNode(*normalized, fields, filterModeNative); err == nil {
-		t.Fatal("expected native mode to reject formula field")
-	}
-
-	// Candidate mode replaces formula leaf with "true"
-	cand, err := compileFilterNode(*normalized, fields, filterModeCandidate)
-	if err != nil {
-		t.Fatalf("candidate compile: %v", err)
-	}
-	if len(cand) != 5 || cand[0].Op != "all" || cand[2].Op != "any" || cand[3].Op != "true" || cand[4].Op != "leaf" {
-		t.Fatalf("unexpected candidate AST: %+v", cand)
-	}
-
-	// Computed mode keeps formula leaf marked Formula: true
-	comp, err := compileFilterNode(*normalized, fields, filterModeComputed)
-	if err != nil {
-		t.Fatalf("computed compile: %v", err)
-	}
-	if len(comp) != 5 || !comp[3].Formula || comp[3].Op != "leaf" || comp[3].FieldID != "score" {
-		t.Fatalf("unexpected computed AST: %+v", comp)
-	}
-}
-
 func TestEvaluateFormulaFieldsRespectsFieldReadability(t *testing.T) {
 	fields := []fieldDef{
 		{ID: "price", Kind: "number"},

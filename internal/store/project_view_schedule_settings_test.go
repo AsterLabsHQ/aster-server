@@ -3,6 +3,8 @@ package store
 import (
 	"slices"
 	"testing"
+
+	"ones.local/backend/internal/definitionkit/configengine"
 )
 
 func TestProjectViewScheduleSettingsValidationAndPortability(t *testing.T) {
@@ -10,14 +12,14 @@ func TestProjectViewScheduleSettingsValidationAndPortability(t *testing.T) {
 	filter := &ProjectViewScheduleNodeFilter{Name: "  Implement  ", Statuses: []string{nodeCompleted, nodeActive}, AssigneeIDs: []string{"staff-b", "staff-a"}}
 	settings := &ProjectViewScheduleSettings{Columns: &columns, NodeFilter: filter,
 		Levels: []ProjectViewScheduleLevel{{Level: 3, Columns: &columns}, {Level: 2, Columns: &columns}}}
-	normalized, err := normalizeProjectViewScheduleSettings(settings, projectViewModeTree)
+	normalized, err := configengine.NormalizeProjectViewScheduleSettings(settings, projectViewModeTree)
 	if err != nil || normalized.Levels[0].Level != 2 || normalized.NodeFilter.Name != "Implement" ||
 		!slices.Equal(normalized.NodeFilter.Statuses, []string{nodeActive, nodeCompleted}) ||
 		!slices.Equal(normalized.NodeFilter.AssigneeIDs, []string{"staff-a", "staff-b"}) || settings.Levels[0].Level != 3 || filter.Name != "  Implement  " {
 		t.Fatalf("schedule settings did not normalize independently: %+v, %v", normalized, err)
 	}
 	for _, mode := range []string{"list", "board", "metrics"} {
-		if _, err := normalizeProjectViewScheduleSettings(settings, mode); err == nil {
+		if _, err := configengine.NormalizeProjectViewScheduleSettings(settings, mode); err == nil {
 			t.Errorf("a %s view accepted tree-only schedule levels", mode)
 		}
 	}
@@ -25,17 +27,17 @@ func TestProjectViewScheduleSettingsValidationAndPortability(t *testing.T) {
 		{{Level: 1, Columns: &columns}}, {{Level: 11, Columns: &columns}}, {{Level: 2}},
 		{{Level: 2, Columns: &columns}, {Level: 2, Columns: &columns}},
 	} {
-		if _, err := normalizeProjectViewScheduleSettings(&ProjectViewScheduleSettings{Levels: levels}, projectViewModeTree); err == nil {
+		if _, err := configengine.NormalizeProjectViewScheduleSettings(&ProjectViewScheduleSettings{Levels: levels}, projectViewModeTree); err == nil {
 			t.Errorf("invalid schedule levels accepted: %+v", levels)
 		}
 	}
 	for _, statuses := range [][]string{{"done"}, {nodeCompleted, nodeCompleted}} {
-		if _, err := normalizeProjectViewScheduleSettings(&ProjectViewScheduleSettings{NodeFilter: &ProjectViewScheduleNodeFilter{Statuses: statuses}}, "list"); err == nil {
+		if _, err := configengine.NormalizeProjectViewScheduleSettings(&ProjectViewScheduleSettings{NodeFilter: &ProjectViewScheduleNodeFilter{Statuses: statuses}}, "list"); err == nil {
 			t.Errorf("invalid node status selection accepted: %+v", statuses)
 		}
 	}
-	catalog := viewCatalog{members: map[string]bool{"staff-a": true}}
-	if err := catalog.validateSchedule(normalized, ProjectHierarchyTree{}, nil); err == nil {
+	catalog := configengine.ViewCatalog{Members: map[string]bool{"staff-a": true}}
+	if err := catalog.ValidateSchedule(normalized, ProjectHierarchyTree{}, nil); err == nil {
 		t.Fatal("node assignee outside the project was accepted")
 	}
 	if err := validateTemplateViewPortability(ViewInput{Mode: "list", Schedule: normalized}, catalog); err == nil {
@@ -43,14 +45,14 @@ func TestProjectViewScheduleSettingsValidationAndPortability(t *testing.T) {
 	}
 	definition := &ProjectDefinition{HierarchyTrees: []ProjectHierarchyTree{{ID: "delivery", RootTypeID: "issue",
 		Levels: []ProjectHierarchyTreeLevel{{Kind: "hierarchy", TypeID: "issue"}, {Kind: "hierarchy", TypeID: "issue"}}}}}
-	catalog.definition, catalog.types = definition, map[string]Type{"issue": {ID: "issue"}}
+	catalog.Definition, catalog.Types = definition, map[string]Type{"issue": {ID: "issue"}}
 	input := ViewInput{TypeID: "issue", Mode: projectViewModeTree, Tree: &ProjectTreeViewSettings{TreeID: "delivery", Depth: 2},
 		Schedule: &ProjectViewScheduleSettings{Levels: []ProjectViewScheduleLevel{{Level: 3, Columns: &columns}}}}
-	if err := catalog.validate(input); err == nil {
+	if err := catalog.Validate(input); err == nil {
 		t.Fatal("a schedule level defined in the tree but outside the view's selected depth was accepted")
 	}
 	input.Tree.Depth = 3
-	if err := catalog.validate(input); err != nil {
+	if err := catalog.Validate(input); err != nil {
 		t.Fatalf("a schedule level within the view's selected depth was rejected: %v", err)
 	}
 }

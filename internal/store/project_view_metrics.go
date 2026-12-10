@@ -9,6 +9,8 @@ import (
 	"strings"
 
 	"ones.local/backend/internal/authzsql"
+	"ones.local/backend/internal/definitionkit/configengine"
+	"ones.local/backend/internal/platform/validate"
 )
 
 type projectViewMetricCriteria struct {
@@ -119,7 +121,7 @@ func (plan panoramaMetricPlan) prepareProjectViewSourceCriteria(ctx context.Cont
 	if plan.input.Object == "" && plan.input.Filter != nil {
 		// The chart predicate narrows candidates before loading formula operands.
 		// Object filters apply to expanded child objects instead.
-		filter := panoramaMetricViewFilter{filter: plan.input.Filter, ids: collectRecordFilterFields(*plan.input.Filter, nil), columns: plan.columns}
+		filter := panoramaMetricViewFilter{filter: plan.input.Filter, ids: configengine.CollectRecordFilterFields(*plan.input.Filter, nil), columns: plan.columns}
 		if err := source.addMappedMetricFilter(query, &filter); err != nil {
 			return projectViewMetricSourceState{}, err
 		}
@@ -128,7 +130,7 @@ func (plan panoramaMetricPlan) prepareProjectViewSourceCriteria(ctx context.Cont
 	if err != nil {
 		return projectViewMetricSourceState{}, err
 	}
-	ids = sliceOrEmpty(ids)
+	ids = validate.SliceOrEmpty(ids)
 	source.projectViewCriteria.formulaIDs = &ids
 	state.FormulaRecords = recordQueryChecksum([]byte(strings.Join(ids, "\n")))
 	return state, nil

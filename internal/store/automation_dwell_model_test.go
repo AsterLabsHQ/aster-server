@@ -4,6 +4,9 @@ import (
 	"encoding/json"
 	"errors"
 	"testing"
+
+	"ones.local/backend/internal/automationkit"
+	"ones.local/backend/internal/definitionkit/configengine"
 )
 
 func TestAutomationDwellDefinition(t *testing.T) {
@@ -54,9 +57,9 @@ func TestAutomationDwellDefinition(t *testing.T) {
 			if test.legacy {
 				current = nil
 			}
-			err := validateAutomationTriggerShape(trigger, nil, action)
+			err := configengine.ValidateAutomationTriggerShape(trigger, nil, action)
 			if err == nil {
-				err = validateAutomationReferences(kinds, current, trigger, nil, action)
+				err = configengine.ValidateAutomationReferences(kinds, current, trigger, nil, action)
 			}
 			if test.valid {
 				if err != nil {
@@ -74,14 +77,14 @@ func TestAutomationDwellDefinition(t *testing.T) {
 
 func TestAutomationDwellDoesNotChangeEventRuleValidation(t *testing.T) {
 	trigger := AutomationTrigger{EventType: "work_item.updated", TypeID: "issue", FieldID: "marker"}
-	if isAutomationScheduledTrigger(trigger) {
+	if automationkit.IsScheduledTrigger(trigger) {
 		t.Fatal("ordinary update event became scheduled")
 	}
-	if err := validateAutomationTriggerShape(trigger, nil, AutomationAction{}); err != nil {
+	if err := configengine.ValidateAutomationTriggerShape(trigger, nil, AutomationAction{}); err != nil {
 		t.Fatal(err)
 	}
 	trigger.Dwell = &AutomationDwell{Source: automationDwellStatus, DurationMinutes: 1}
-	if err := validateAutomationTriggerShape(trigger, nil, AutomationAction{}); err == nil {
+	if err := configengine.ValidateAutomationTriggerShape(trigger, nil, AutomationAction{}); err == nil {
 		t.Fatal("ordinary event accepted a dwell configuration")
 	}
 }

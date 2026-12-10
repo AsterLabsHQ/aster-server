@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"ones.local/backend/internal/authzsql"
+	"ones.local/backend/internal/platform/validate"
 )
 
 // Refresh callers use one repeatable-read transaction for the public plan,
@@ -134,15 +135,15 @@ func captureMetricSnapshotProof(ctx context.Context, tx *sql.Tx, plan panoramaMe
 	if err != nil {
 		return metricSnapshotProof{}, err
 	}
-	proof.Records = sliceOrEmpty(slices.SortedFunc(maps.Keys(records), func(a, b metricSnapshotRecord) int {
+	proof.Records = validate.SliceOrEmpty(slices.SortedFunc(maps.Keys(records), func(a, b metricSnapshotRecord) int {
 		return slices.Compare([]string{a.ProjectID, a.TypeID, a.RecordID}, []string{b.ProjectID, b.TypeID, b.RecordID})
 	}))
 	if fixed {
-		proof.FixedMembers = sliceOrEmpty(slices.SortedFunc(maps.Keys(members), func(a, b PanoramaViewRecordRef) int {
+		proof.FixedMembers = validate.SliceOrEmpty(slices.SortedFunc(maps.Keys(members), func(a, b PanoramaViewRecordRef) int {
 			return slices.Compare([]string{a.ProjectID, a.RecordID}, []string{b.ProjectID, b.RecordID})
 		}))
 	}
-	proof.Nodes = sliceOrEmpty(append(slices.Clone(proof.Nodes), nodes...))
+	proof.Nodes = validate.SliceOrEmpty(append(slices.Clone(proof.Nodes), nodes...))
 	slices.SortFunc(proof.Nodes, func(a, b metricSnapshotNode) int {
 		return slices.Compare([]string{a.ProjectID, a.RecordID, a.NodeID}, []string{b.ProjectID, b.RecordID, b.NodeID})
 	})

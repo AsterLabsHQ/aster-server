@@ -10,6 +10,7 @@ import (
 
 	"ones.local/backend/internal/definitionkit/configmodel"
 	"ones.local/backend/internal/domain/planning"
+	"ones.local/backend/internal/viewskit"
 )
 
 const (
@@ -62,14 +63,7 @@ func (revision WorkItemRevision) Valid() bool {
 }
 
 // RecordQueryFilter represents a boolean tree of work item or mapped-column filter predicates.
-type RecordQueryFilter struct {
-	All           []RecordQueryFilter `json:"all,omitempty"`
-	Any           []RecordQueryFilter `json:"any,omitempty"`
-	FieldID       string              `json:"fieldId,omitempty"`
-	Operator      string              `json:"operator,omitempty"`
-	Value         json.RawMessage     `json:"value,omitempty"`
-	AnchorFieldID string              `json:"anchorFieldId,omitempty"`
-}
+type RecordQueryFilter = viewskit.RecordQueryFilter
 
 // ViewOperations specifies mapped-column filtering, sorting, and grouping for a panorama view.
 type ViewOperations struct {

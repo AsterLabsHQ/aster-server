@@ -9,6 +9,7 @@ import (
 
 	"ones.local/backend/internal/definitionkit/configmodel"
 	"ones.local/backend/internal/eventkit"
+	"ones.local/backend/internal/notificationkit"
 	"ones.local/backend/internal/workitemkit"
 )
 
@@ -106,9 +107,9 @@ func ClearInactiveMemberAssignmentsTx(ctx context.Context, tx *sql.Tx, events wo
 	return nil
 }
 
-// ClearMemberRecordRolesTx removes a project member's record role assignments
-// using set-based revision updates, invalidating active node votes only on
-// records that actually have active node attempts.
+// ClearMemberRecordRolesTx removes a project member's role assignments with
+// one revision update for the affected records. InvalidateMemberNodeVotesTx
+// must first run while the membership's assignment rows are still present.
 func ClearMemberRecordRolesTx(ctx context.Context, tx *sql.Tx, events workitemkit.ProjectEventWriter, actor Actor, projectID, memberID string) error {
 	if events == nil {
 		return errors.New("workitem project event writer is required")
@@ -140,44 +141,11 @@ func ClearMemberRecordRolesTx(ctx context.Context, tx *sql.Tx, events workitemki
 	if err != nil {
 		return err
 	}
-	// Pre-filter to records that actually have active node attempts before revoking votes.
-	activeRows, err := tx.QueryContext(ctx, `SELECT DISTINCT record_id::text FROM record_node_attempts
-		WHERE tenant_id = $1 AND project_id = $2 AND record_id = ANY($3::uuid[])
-			AND current_node_id IS NOT NULL AND snapshot->>'state' = 'active'`,
-		actor.TenantID(), projectID, recordIDs)
-	activeIDs, err := scanRows(activeRows, err, func(row scanner) (string, error) {
-		var id string
-		err := row.Scan(&id)
-		return id, err
-	})
-	if err != nil {
-		return err
-	}
-	hasActiveAttempt := make(map[string]bool, len(activeIDs))
-	for _, id := range activeIDs {
-		hasActiveAttempt[id] = true
-	}
 	for _, item := range changes {
-		var attempts []recordNodeAttemptRef
-		if hasActiveAttempt[item.RecordID] {
-			attempts, err = invalidateRecordNodeMemberVotes(ctx, tx, actor.TenantID(), projectID, item.RecordID, memberID)
-			if err != nil {
-				return err
-			}
-		}
-		if _, err := revokeMemberPendingCosignIntentsTx(ctx, tx, actor.TenantID(), projectID, item.RecordID, "", 0, memberID, "role_removed"); err != nil {
-			return err
-		}
 		resource := ProjectEventResource{Type: "work_item", ID: item.RecordID, Revision: revisions[item.RecordID]}
 		if err := events.AppendProjectEvent(ctx, tx, actor, projectID, eventkit.RecordRolesChangedEvent, resource,
 			map[string][]string{"roleIds": item.RoleIDs}); err != nil {
 			return err
-		}
-		if len(attempts) > 0 {
-			if err := events.AppendProjectEvent(ctx, tx, actor, projectID, "work_item.node_confirmations_revoked", resource,
-				map[string][]recordNodeAttemptRef{"attempts": attempts}); err != nil {
-				return err
-			}
 		}
 	}
 	return nil
@@ -238,9 +206,6 @@ func ClearMemberNodeAssigneesTx(ctx context.Context, tx *sql.Tx, events workitem
 		return err
 	}
 	for _, item := range removals {
-		if _, err := revokeMemberPendingCosignIntentsTx(ctx, tx, actor.TenantID(), projectID, item.recordID, item.nodeID, 0, memberID, "node_assignee_removed"); err != nil {
-			return err
-		}
 		remaining := slices.DeleteFunc(slices.Clone(item.before), func(id string) bool { return id == memberID })
 		if remaining == nil {
 			remaining = []string{}
@@ -266,6 +231,10 @@ func InvalidateMemberNodeVotesTx(ctx context.Context, tx *sql.Tx, events workite
 		return errors.New("workitem project event writer is required")
 	}
 	tenantID := actor.TenantID()
+	revoked, err := revokeMemberPendingCosignIntentsTx(ctx, tx, tenantID, projectID, "", "", 0, memberID, "intent_authority_changed")
+	if err != nil {
+		return err
+	}
 	rows, err := tx.QueryContext(ctx, `SELECT a.record_id FROM (
 		SELECT record_id FROM record_role_assignments WHERE (tenant_id,project_id,member_id)=($1,$2,$3)
 		UNION
@@ -288,6 +257,7 @@ func InvalidateMemberNodeVotesTx(ctx context.Context, tx *sql.Tx, events workite
 			return err
 		}
 		if len(attempts) > 0 {
+			revoked = append(revoked, memberID)
 			record := Record{ID: id}
 			record.Revision, err = recordCommandWriter{}.IncrementRecordRevisionTx(ctx, tx, tenantID, projectID, id)
 			if err != nil {
@@ -300,5 +270,5 @@ func InvalidateMemberNodeVotesTx(ctx context.Context, tx *sql.Tx, events workite
 			}
 		}
 	}
-	return nil
+	return writeRevokedConsentNotices(ctx, tx, notificationkit.Writer{}, tenantID, revoked)
 }

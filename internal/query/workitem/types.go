@@ -10,6 +10,7 @@ import (
 
 	"ones.local/backend/internal/authz"
 	platformid "ones.local/backend/internal/platform/id"
+	"ones.local/backend/internal/platform/validate"
 	queryviews "ones.local/backend/internal/query/views"
 )
 
@@ -34,9 +35,8 @@ const (
 	recordQueryTitleDesc     = "title_desc"
 	recordDisplayCodePattern = `^[A-Z][A-Z0-9]{0,11}-[1-9][0-9]{0,18}$`
 
-	maxBusinessLineFilterSelectors = 40
-	maxBusinessLines               = 2000
-	maxBusinessLineDepth           = 32
+	maxBusinessLines     = 2000
+	maxBusinessLineDepth = 32
 
 	maxFormulaQueryCandidates       = 2000
 	maxFormulaQueryBytes            = 16 << 20
@@ -78,7 +78,7 @@ const (
 )
 
 var (
-	configIdentifier       = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,128}$`)
+	configIdentifier       = validate.ConfigIdentifierPattern
 	recordDisplayCodeRegex = regexp.MustCompile(recordDisplayCodePattern)
 )
 

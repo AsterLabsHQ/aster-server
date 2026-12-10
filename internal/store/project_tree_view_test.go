@@ -4,12 +4,14 @@ import (
 	"encoding/json"
 	"slices"
 	"testing"
+
+	"ones.local/backend/internal/definitionkit/configengine"
 )
 
 func TestProjectTreeViewNormalizesSparseChildLevels(t *testing.T) {
 	settings := &ProjectTreeViewSettings{TreeID: "delivery", Depth: 3, RootSort: recordQueryTitleAsc,
 		Levels: []ProjectTreeViewLevel{{Level: 3, Sort: recordQueryCreatedDesc}, {Level: 2}}}
-	normalized, err := normalizeProjectTreeViewSettings(settings, nil)
+	normalized, err := configengine.NormalizeProjectTreeViewSettings(settings, nil)
 	if err != nil || normalized.Levels[0].Level != 2 || settings.Levels[0].Level != 3 {
 		t.Fatalf("normalization should sort an independent copy of the configured levels: %+v, %v", normalized, err)
 	}
@@ -22,11 +24,11 @@ func TestProjectTreeViewNormalizesSparseChildLevels(t *testing.T) {
 	} {
 		candidate := *settings
 		candidate.Levels = levels
-		if _, err := normalizeProjectTreeViewSettings(&candidate, nil); err == nil {
+		if _, err := configengine.NormalizeProjectTreeViewSettings(&candidate, nil); err == nil {
 			t.Errorf("invalid child-level settings were accepted: %+v", levels)
 		}
 	}
-	if _, err := normalizeProjectTreeViewSettings(settings, &RecordFormulaSort{FieldID: "amount", Direction: "asc"}); err == nil {
+	if _, err := configengine.NormalizeProjectTreeViewSettings(settings, &RecordFormulaSort{FieldID: "amount", Direction: "asc"}); err == nil {
 		t.Fatal("root sort and formula sort cannot be combined")
 	}
 }

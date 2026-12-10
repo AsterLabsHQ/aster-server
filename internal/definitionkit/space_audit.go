@@ -3,11 +3,11 @@ package definitionkit
 import (
 	"crypto/sha256"
 	"encoding/base64"
-	"regexp"
 	"strings"
 	"time"
 
 	"ones.local/backend/internal/platform/errs"
+	"ones.local/backend/internal/platform/validate"
 )
 
 type SpaceAuditQuery struct {
@@ -45,7 +45,7 @@ type SpaceAuditDetail struct {
 	Details map[string]any `json:"details"`
 }
 
-var spaceIdentifier = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,128}$`)
+var spaceIdentifier = validate.ConfigIdentifierPattern
 
 func NormalizeSpaceAuditQuery(query SpaceAuditQuery) (SpaceAuditQuery, error) {
 	if query.Limit == 0 {

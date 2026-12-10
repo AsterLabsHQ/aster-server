@@ -9,13 +9,13 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
-	"regexp"
 	"strconv"
 	"strings"
 
 	"ones.local/backend/internal/authz"
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/platform/errs"
+	"ones.local/backend/internal/platform/validate"
 )
 
 const (
@@ -24,7 +24,7 @@ const (
 	applicationTokenTTL     = 900
 )
 
-var configIdentifier = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,128}$`)
+var configIdentifier = validate.ConfigIdentifierPattern
 
 type ApplicationAccessToken struct {
 	AccessToken string `json:"access_token"`

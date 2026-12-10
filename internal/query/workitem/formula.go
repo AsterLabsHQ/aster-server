@@ -11,6 +11,7 @@ import (
 
 	"ones.local/backend/internal/authzread"
 	"ones.local/backend/internal/authzsql"
+	"ones.local/backend/internal/definitionkit/configengine"
 	"ones.local/backend/internal/definitionkit/configmodel"
 	"ones.local/backend/internal/formulakit"
 	platformdb "ones.local/backend/internal/platform/db"
@@ -361,10 +362,10 @@ func (access readAccess) projectedFormulaRollups(ctx context.Context, rows []for
 type formulaQueryPlan struct {
 	filter      *RecordQueryFilter
 	sort        *RecordFormulaSort
-	fields      map[string]recordFilterField
+	fields      map[string]configengine.RecordFilterField
 	ids         []string
 	typeID      string
-	computed    []compiledFilterNode
+	computed    []configengine.CompiledRecordFilterNode
 	hasComputed bool
 }
 
@@ -434,7 +435,7 @@ func formulaRankedRecordIDsSQL(ctx context.Context, access readAccess, fplan *fo
 			WHERE r.tenant_id = $1 AND r.project_id = $2 AND ` + visibleR
 		if fplan.sort != nil {
 			sortFieldID := fplan.sort.FieldID
-			kind := fplan.fields[sortFieldID].kind
+			kind := fplan.fields[sortFieldID].Kind
 			desc := fplan.sort.Direction == "desc"
 			switch {
 			case kind == "number" && desc:
@@ -508,7 +509,7 @@ func formulaRankedRecordIDsSQL(ctx context.Context, access readAccess, fplan *fo
 
 	if fplan.sort != nil {
 		sortFieldID := fplan.sort.FieldID
-		kind := fplan.fields[sortFieldID].kind
+		kind := fplan.fields[sortFieldID].Kind
 		desc := fplan.sort.Direction == "desc"
 		switch {
 		case kind == "number" && desc:

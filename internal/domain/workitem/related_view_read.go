@@ -13,6 +13,7 @@ import (
 
 	"ones.local/backend/internal/authzsql"
 	"ones.local/backend/internal/crossspacekit"
+	"ones.local/backend/internal/definitionkit/configengine"
 	"ones.local/backend/internal/definitionkit/configmodel"
 	"ones.local/backend/internal/platform/errs"
 	"ones.local/backend/internal/workitemkit"
@@ -546,7 +547,7 @@ func readRecordRelatedViewSettings(ctx context.Context, anchor crossSpaceLinkRea
 }
 
 func normalizeRecordRelatedViewOperations(input RecordRelatedViewQuery) (RecordRelatedViewOperations, error) {
-	filter, err := normalizeRecordQueryFilter(input.Filter)
+	filter, err := configengine.NormalizeRecordQueryFilter(input.Filter)
 	if err != nil {
 		return RecordRelatedViewOperations{}, err
 	}
@@ -581,7 +582,7 @@ type relatedViewOperationColumn struct {
 func recordRelatedViewOperationsColumns(operations RecordRelatedViewOperations, available []RecordRelatedViewColumn) ([]relatedViewOperationColumn, error) {
 	var ids []string
 	if operations.Filter != nil {
-		ids = collectRecordFilterFields(*operations.Filter, nil)
+		ids = configengine.CollectRecordFilterFields(*operations.Filter, nil)
 	}
 	for _, id := range []string{operations.SortColumnID, operations.GroupColumnID} {
 		if id != "" && !slices.Contains(ids, id) {

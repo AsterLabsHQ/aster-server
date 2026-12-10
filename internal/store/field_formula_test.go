@@ -5,6 +5,8 @@ import (
 	"errors"
 	"reflect"
 	"testing"
+
+	"ones.local/backend/internal/definitionkit/configengine"
 )
 
 func formulaTestRef(id string) FormulaExpression {
@@ -117,7 +119,7 @@ func TestFieldFormulaAutomationReferences(t *testing.T) {
 	action := AutomationAction{Kind: "set_fields", Values: map[string]json.RawMessage{plain.ID: json.RawMessage(`1`)}}
 	check := func(candidate AutomationTrigger, conditions []AutomationCondition, writes AutomationAction, want string) {
 		t.Helper()
-		if err := validateAutomationReferences(map[string]Type{kind.ID: kind}, nil, candidate, conditions, writes); formulaTestErrCode(err) != want {
+		if err := configengine.ValidateAutomationReferences(map[string]Type{kind.ID: kind}, nil, candidate, conditions, writes); formulaTestErrCode(err) != want {
 			t.Fatalf("rule validation: got %v, want %q", err, want)
 		}
 		preset := AutomationTemplate{ID: "rule", Name: "更新报价", Trigger: candidate, Conditions: conditions, Action: writes}

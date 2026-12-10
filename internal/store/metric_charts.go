@@ -7,6 +7,7 @@ import (
 	"errors"
 	"strings"
 
+	"ones.local/backend/internal/definitionkit/configengine"
 	"ones.local/backend/internal/viewskit"
 )
 
@@ -113,7 +114,7 @@ func normalizeMetricChart(input MetricChartInput) (MetricChart, error) {
 	if err != nil {
 		return MetricChart{}, err
 	}
-	display, err := normalizeMetricChartDisplay(input.Display, query)
+	display, err := configengine.NormalizeMetricChartDisplay(input.Display, query)
 	if err != nil {
 		return MetricChart{}, err
 	}

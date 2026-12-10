@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"slices"
 
+	"ones.local/backend/internal/definitionkit/configengine"
 	"ones.local/backend/internal/planningkit"
 	platformid "ones.local/backend/internal/platform/id"
 	"ones.local/backend/internal/platform/validate"
@@ -34,10 +35,6 @@ var (
 	errMissingTemplateSampleSeeder     = errors.New("definition service has no template sample seeder")
 	errMissingCrossSpaceWriter         = errors.New("definition service has no cross-space writer")
 )
-
-func (s *Service) requireConfigRuntime() (ConfigRuntime, error) {
-	return definitionConfigRuntime{service: s}, nil
-}
 
 func (s *Service) requireViewsWriter() (viewskit.Writer, error) {
 	if s.viewsWriter == nil {
@@ -208,10 +205,6 @@ func (scope configScope) persistProjectDetailMetricChartIDs(ctx context.Context,
 // Materialize each available flow when the definition is published. Read paths can compare
 // the exact pinned snapshots without parsing configuration or depending on revision numbers alone.
 func (scope configScope) persistDefinitionRecordFlows(ctx context.Context, revision int64, definition ProjectDefinition) error {
-	runtime, err := scope.service.requireConfigRuntime()
-	if err != nil {
-		return err
-	}
 	type definitionFlow struct {
 		TypeID   string          `json:"type_id"`
 		FlowKey  string          `json:"flow_key"`
@@ -224,7 +217,7 @@ func (scope configScope) persistDefinitionRecordFlows(ctx context.Context, revis
 			workflowIDs = []string{""}
 		}
 		for _, id := range workflowIDs {
-			flow, err := runtime.BuildRecordFlowSnapshot(definition, kind, id)
+			flow, err := configengine.BuildRecordFlowSnapshot(definition, kind, id)
 			if err != nil {
 				return err
 			}

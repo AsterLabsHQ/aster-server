@@ -7,6 +7,8 @@ import (
 	"maps"
 	"slices"
 	"strings"
+
+	"ones.local/backend/internal/definitionkit/configengine"
 )
 
 const MaxPanoramaSources = 200
@@ -59,7 +61,7 @@ func normalizePanoramaSourceMappings(inputSources []PanoramaViewSource, inputCol
 			return nil, nil, invalid("invalid_panorama_view_source", "每个工作项来源须有有效且唯一的项目和类型")
 		}
 		sources[key] = true
-		filter, err := normalizeRecordQueryFilter(source.Filter)
+		filter, err := configengine.NormalizeRecordQueryFilter(source.Filter)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -107,9 +109,9 @@ func validPanoramaFilter(filter *RecordQueryFilter, fields []Field) bool {
 	return err == nil
 }
 
-func panoramaPublicFilterFields(filter *RecordQueryFilter, fields []Field) map[string]recordFilterField {
-	names := collectRecordFilterFields(*filter, nil)
-	filterFields := make(map[string]recordFilterField, len(names))
+func panoramaPublicFilterFields(filter *RecordQueryFilter, fields []Field) map[string]configengine.RecordFilterField {
+	names := configengine.CollectRecordFilterFields(*filter, nil)
+	filterFields := make(map[string]configengine.RecordFilterField, len(names))
 	for _, field := range fields {
 		if field.HasReadRestrictions() || !slices.Contains(names, field.ID) {
 			continue
@@ -118,7 +120,7 @@ func panoramaPublicFilterFields(filter *RecordQueryFilter, fields []Field) map[s
 		for _, option := range field.Options {
 			options = append(options, option.ID)
 		}
-		filterFields[field.ID] = recordFilterField{kind: field.Kind, options: options}
+		filterFields[field.ID] = configengine.RecordFilterField{Kind: field.Kind, Options: options}
 	}
 	return filterFields
 }

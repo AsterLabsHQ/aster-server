@@ -11,25 +11,26 @@ import (
 
 	"ones.local/backend/internal/authz"
 	"ones.local/backend/internal/authzsql"
+	"ones.local/backend/internal/definitionkit/configengine"
 	platformdb "ones.local/backend/internal/platform/db"
 )
 
 type treeLevelSpec struct {
-	Level               int                  `json:"level"`
-	TypeID              string               `json:"typeId"`
-	EdgeKind            string               `json:"edgeKind,omitempty"`
-	RelationID          string               `json:"relationId,omitempty"`
-	FixedViewID         string               `json:"fixedViewId,omitempty"`
-	StatusID            string               `json:"statusId,omitempty"`
-	AssigneeID          string               `json:"assigneeId,omitempty"`
-	Searches            []string             `json:"searches,omitempty"`
-	HasBusinessLine     bool                 `json:"hasBusinessLine,omitempty"`
-	BusinessLineIDs     []string             `json:"businessLineIds,omitempty"`
-	IncludeUnassignedBL bool                 `json:"includeUnassignedBl,omitempty"`
-	HasFilter           bool                 `json:"hasFilter,omitempty"`
-	FilterNodes         []compiledFilterNode `json:"filterNodes,omitempty"`
-	HasFormulaMatches   bool                 `json:"hasFormulaMatches,omitempty"`
-	FormulaMatchIDs     []string             `json:"formulaMatchIds,omitempty"`
+	Level               int                                     `json:"level"`
+	TypeID              string                                  `json:"typeId"`
+	EdgeKind            string                                  `json:"edgeKind,omitempty"`
+	RelationID          string                                  `json:"relationId,omitempty"`
+	FixedViewID         string                                  `json:"fixedViewId,omitempty"`
+	StatusID            string                                  `json:"statusId,omitempty"`
+	AssigneeID          string                                  `json:"assigneeId,omitempty"`
+	Searches            []string                                `json:"searches,omitempty"`
+	HasBusinessLine     bool                                    `json:"hasBusinessLine,omitempty"`
+	BusinessLineIDs     []string                                `json:"businessLineIds,omitempty"`
+	IncludeUnassignedBL bool                                    `json:"includeUnassignedBl,omitempty"`
+	HasFilter           bool                                    `json:"hasFilter,omitempty"`
+	FilterNodes         []configengine.CompiledRecordFilterNode `json:"filterNodes,omitempty"`
+	HasFormulaMatches   bool                                    `json:"hasFormulaMatches,omitempty"`
+	FormulaMatchIDs     []string                                `json:"formulaMatchIds,omitempty"`
 }
 
 type repeatedRootRule struct {
@@ -1454,7 +1455,7 @@ func (plan *treePlan) formulaRankedRecordIDsSQL(ctx context.Context, fplan *form
 	tenantID, projectID, memberID, admin := plan.access.caller.Subject.TenantID(), plan.access.projectID, plan.access.memberID(), plan.access.admin
 	var rows *sql.Rows
 	if sort := fplan.sort; sort != nil {
-		kind := fplan.fields[sort.FieldID].kind
+		kind := fplan.fields[sort.FieldID].Kind
 		switch {
 		case kind == "number" && sort.Direction == "desc":
 			rows, err = plan.access.tx.QueryContext(ctx, base+` ORDER BY (computed.values->>$8::text)::numeric DESC NULLS LAST, r.id ASC`,

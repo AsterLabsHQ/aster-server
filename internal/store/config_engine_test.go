@@ -69,24 +69,10 @@ func rewriteImportedTemplateAutomation(preset AutomationTemplate, id, name strin
 	return configengine.RewriteImportedTemplateAutomation(preset, id, name, rewrite)
 }
 
-func validateProjectTemplateView(view *ProjectTemplateSharedView, catalog viewCatalog, views map[string]ViewInput) error {
-	return configengine.ValidateProjectTemplateView(view, configengine.ViewCatalog{
-		Definition:       catalog.definition,
-		Types:            catalog.types,
-		Members:          catalog.members,
-		BusinessLineIDs:  catalog.businessLineIDs,
-		WorkflowStatuses: catalog.workflowStatuses,
-		Historical:       catalog.historical,
-	}, views)
+func validateProjectTemplateView(view *ProjectTemplateSharedView, catalog configengine.ViewCatalog, views map[string]ViewInput) error {
+	return configengine.ValidateProjectTemplateView(view, catalog, views)
 }
 
-func validateTemplateViewPortability(input ViewInput, catalog viewCatalog) error {
-	return configengine.ValidateTemplateViewPortability(input, configengine.ViewCatalog{
-		Definition:       catalog.definition,
-		Types:            catalog.types,
-		Members:          catalog.members,
-		BusinessLineIDs:  catalog.businessLineIDs,
-		WorkflowStatuses: catalog.workflowStatuses,
-		Historical:       catalog.historical,
-	})
+func validateTemplateViewPortability(input ViewInput, catalog configengine.ViewCatalog) error {
+	return configengine.ValidateTemplateViewPortability(input, catalog)
 }

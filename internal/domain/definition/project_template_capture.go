@@ -10,15 +10,11 @@ import (
 )
 
 func (s *Service) PreviewProjectTemplateCapture(ctx context.Context, actor Actor, projectID string) (ProjectTemplateCapturePreview, error) {
-	runtime, err := s.requireConfigRuntime()
-	if err != nil {
-		return ProjectTemplateCapturePreview{}, err
-	}
 	if !configIdentifier.MatchString(projectID) {
 		return ProjectTemplateCapturePreview{}, invalid("invalid_project", "请选择有效的来源项目")
 	}
 	return readSpaceValue(ctx, s, func(tx *sql.Tx) (ProjectTemplateCapturePreview, error) {
-		template, contents, err := captureProjectTemplate(ctx, runtime, tx, actor, projectID, false)
+		template, contents, err := captureProjectTemplate(ctx, tx, actor, projectID, false)
 		if err != nil {
 			return ProjectTemplateCapturePreview{}, err
 		}
@@ -31,11 +27,11 @@ func (s *Service) PreviewProjectTemplateCapture(ctx context.Context, actor Actor
 			return ProjectTemplateCapturePreview{}, err
 		}
 		// Read the same portable shape that template draft detail will decode.
-		portable, err := decodeProjectTemplateSnapshot(runtime, snapshot)
+		portable, err := decodeProjectTemplateSnapshot(snapshot)
 		if err != nil {
 			return ProjectTemplateCapturePreview{}, err
 		}
-		config, definition, views := portable.preview(runtime, true)
+		config, definition, views := portable.preview(true)
 		return ProjectTemplateCapturePreview{
 			ProjectID:                   projectID,
 			SourceProjectConfigRevision: contents.sourceProjectConfigRevision,

@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"errors"
 	"testing"
+
+	"ones.local/backend/internal/definitionkit/configengine"
 )
 
 func TestAutomationNodeDeadlineDefinition(t *testing.T) {
@@ -45,12 +47,12 @@ func TestAutomationNodeDeadlineDefinition(t *testing.T) {
 			if trigger.Deadline == nil {
 				trigger.Deadline = &AutomationDeadline{Source: automationDeadlineNodePlannedStart, LocalTime: "09:00", TimeZone: "UTC"}
 			}
-			err := validateAutomationTriggerShape(trigger, nil, action)
+			err := configengine.ValidateAutomationTriggerShape(trigger, nil, action)
 			if (err != nil) != test.invalidShape {
 				t.Fatalf("unexpected trigger shape result: %v", err)
 			}
 			if err == nil {
-				err = validateAutomationReferences(kinds, definition, trigger, nil, action)
+				err = configengine.ValidateAutomationReferences(kinds, definition, trigger, nil, action)
 			}
 			if test.valid {
 				if err != nil {
@@ -73,14 +75,14 @@ func TestAutomationNodeDeadlineExecutionPreservesCurrentFieldAccess(t *testing.T
 	action := AutomationAction{Kind: "set_fields", Values: map[string]json.RawMessage{"marker": json.RawMessage(`"ready"`)}}
 	kind := Type{ID: typeID, Fields: []Field{{ID: "marker", Kind: "text"}}}
 	kinds := map[string]Type{typeID: kind}
-	if err := validateAutomationReferences(kinds, nil, trigger, nil, action); err == nil {
+	if err := configengine.ValidateAutomationReferences(kinds, nil, trigger, nil, action); err == nil {
 		t.Fatal("an author must select a node workflow in the current definitions")
 	}
-	if err := validateAutomationReferencesWithWorkflowCheck(kinds, nil, trigger, nil, action, false); err != nil {
+	if err := configengine.ValidateAutomationReferencesWithWorkflowCheck(kinds, nil, trigger, nil, action, false); err != nil {
 		t.Fatalf("current workflow definitions rejected an already matched pinned node: %v", err)
 	}
 	kind.Fields[0].WriteGroupIDs = []string{"restricted"}
-	if err := validateAutomationReferencesWithWorkflowCheck(kinds, nil, trigger, nil, action, false); err == nil {
+	if err := configengine.ValidateAutomationReferencesWithWorkflowCheck(kinds, nil, trigger, nil, action, false); err == nil {
 		t.Fatal("pinned node execution bypassed a current action field restriction")
 	}
 }

@@ -7,12 +7,14 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"ones.local/backend/internal/definitionkit/configengine"
 )
 
 func TestNormalizeRecordQueryFilter(t *testing.T) {
 	leaf := RecordQueryFilter{FieldID: "measure", Operator: "eq", Value: json.RawMessage(`0.0900719925474099300e17`)}
 	input := RecordQueryFilter{All: []RecordQueryFilter{{Any: []RecordQueryFilter{leaf}}}}
-	result, err := normalizeRecordQueryFilter(&input)
+	result, err := configengine.NormalizeRecordQueryFilter(&input)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -44,7 +46,7 @@ func TestNormalizeRecordQueryFilter(t *testing.T) {
 	}
 	for name, test := range tests {
 		t.Run(name, func(t *testing.T) {
-			_, err := normalizeRecordQueryFilter(&test)
+			_, err := configengine.NormalizeRecordQueryFilter(&test)
 			var domain *Error
 			if !errors.As(err, &domain) || domain.Code != "invalid_record_filter" {
 				t.Fatalf("error = %v", err)
@@ -59,7 +61,7 @@ func TestRecordQueryFilterPredicateGuardsLeaves(t *testing.T) {
 		{FieldID: "text", Operator: "contains", Value: json.RawMessage(`"_%'Hello"`)},
 		{FieldID: "number", Operator: "gt", Value: json.RawMessage(`9007199254740993`)},
 	}}
-	fields := map[string]recordFilterField{"sensitive": {kind: "boolean"}, "text": {kind: "text"}, "number": {kind: "number"}}
+	fields := map[string]configengine.RecordFilterField{"sensitive": {Kind: "boolean"}, "text": {Kind: "text"}, "number": {Kind: "number"}}
 	var args []any
 	statement, err := recordFilterPredicate(filter, fields, func(value any) string {
 		args = append(args, value)
@@ -77,25 +79,25 @@ func TestRecordQueryFilterPredicateGuardsLeaves(t *testing.T) {
 		t.Fatalf("unexpected filter SQL: %s", statement)
 	}
 	for _, test := range []struct {
-		field    recordFilterField
+		field    configengine.RecordFilterField
 		operator string
 		value    json.RawMessage
 	}{
-		{recordFilterField{kind: "select", options: []string{"current"}}, "eq", json.RawMessage(`"retired"`)},
-		{recordFilterField{kind: "select", options: []string{"current"}}, "contains", json.RawMessage(`"current"`)},
-		{recordFilterField{kind: "boolean"}, "gt", json.RawMessage(`false`)},
-		{recordFilterField{kind: "boolean"}, "eq", json.RawMessage(`"false"`)},
-		{recordFilterField{kind: "number"}, "lte", json.RawMessage(`"14"`)},
-		{recordFilterField{kind: attachmentFieldKind}, "contains", json.RawMessage(`"file-id"`)},
-		{recordFilterField{kind: attachmentFieldKind}, "eq", json.RawMessage(`["file-id"]`)},
+		{configengine.RecordFilterField{Kind: "select", Options: []string{"current"}}, "eq", json.RawMessage(`"retired"`)},
+		{configengine.RecordFilterField{Kind: "select", Options: []string{"current"}}, "contains", json.RawMessage(`"current"`)},
+		{configengine.RecordFilterField{Kind: "boolean"}, "gt", json.RawMessage(`false`)},
+		{configengine.RecordFilterField{Kind: "boolean"}, "eq", json.RawMessage(`"false"`)},
+		{configengine.RecordFilterField{Kind: "number"}, "lte", json.RawMessage(`"14"`)},
+		{configengine.RecordFilterField{Kind: attachmentFieldKind}, "contains", json.RawMessage(`"file-id"`)},
+		{configengine.RecordFilterField{Kind: attachmentFieldKind}, "eq", json.RawMessage(`["file-id"]`)},
 	} {
-		_, _, err := recordFilterOperand(RecordQueryFilter{Operator: test.operator, Value: test.value}, test.field)
+		_, _, err := configengine.RecordFilterOperand(RecordQueryFilter{Operator: test.operator, Value: test.value}, test.field)
 		if err == nil {
-			t.Fatalf("accepted invalid %s comparison for %s with %s", test.operator, test.field.kind, test.value)
+			t.Fatalf("accepted invalid %s comparison for %s with %s", test.operator, test.field.Kind, test.value)
 		}
 	}
 	for _, operator := range []string{"is_set", "is_empty"} {
-		kind, value, err := recordFilterOperand(RecordQueryFilter{Operator: operator}, recordFilterField{kind: attachmentFieldKind})
+		kind, value, err := configengine.RecordFilterOperand(RecordQueryFilter{Operator: operator}, configengine.RecordFilterField{Kind: attachmentFieldKind})
 		if err != nil || kind != "array" || value != "" {
 			t.Fatalf("attachment %s returned kind %q, value %q, error %v", operator, kind, value, err)
 		}

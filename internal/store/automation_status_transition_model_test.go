@@ -4,12 +4,14 @@ import (
 	"encoding/json"
 	"slices"
 	"testing"
+
+	"ones.local/backend/internal/definitionkit/configengine"
 )
 
 func TestAutomationStatusTransitionActionShape(t *testing.T) {
 	trigger := AutomationTrigger{EventType: "work_item.created", TypeID: "issue"}
 	valid := AutomationAction{Kind: automationTransitionStatus, WorkflowID: "flow", FromStatusID: "open", ToStatusID: "closed"}
-	if err := validateAutomationTriggerShape(trigger, nil, valid); err != nil {
+	if err := configengine.ValidateAutomationTriggerShape(trigger, nil, valid); err != nil {
 		t.Fatalf("valid action: %v", err)
 	}
 	for _, test := range []struct {
@@ -28,7 +30,7 @@ func TestAutomationStatusTransitionActionShape(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			action := valid
 			test.change(&action)
-			if err := validateAutomationTriggerShape(trigger, nil, action); automationDomainCode(err) != "invalid_automation_definition" {
+			if err := configengine.ValidateAutomationTriggerShape(trigger, nil, action); automationDomainCode(err) != "invalid_automation_definition" {
 				t.Fatalf("expected an invalid automation action, got %v", err)
 			}
 		})
@@ -90,14 +92,14 @@ func TestAutomationStatusTransitionTriggerCompatibility(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			trigger := test.trigger
 			trigger.TypeID = "issue"
-			if err := validateAutomationTriggerShape(trigger, nil, AutomationAction{Kind: "set_fields"}); err != nil {
+			if err := configengine.ValidateAutomationTriggerShape(trigger, nil, AutomationAction{Kind: "set_fields"}); err != nil {
 				t.Fatalf("test trigger itself is invalid: %v", err)
 			}
 			testAction := action
 			if test.legacy {
 				testAction.WorkflowID = ""
 			}
-			if err := validateAutomationTriggerShape(trigger, nil, testAction); (err == nil) != test.valid {
+			if err := configengine.ValidateAutomationTriggerShape(trigger, nil, testAction); (err == nil) != test.valid {
 				t.Fatalf("expected compatible=%t, got %v", test.valid, err)
 			}
 		})
@@ -108,11 +110,11 @@ func TestAutomationStatusTransitionPublication(t *testing.T) {
 	trigger := AutomationTrigger{EventType: "work_item.created", TypeID: "issue"}
 	kinds := map[string]Type{"issue": {ID: "issue", Workflow: defaultWorkflow()}}
 	legacy := AutomationAction{Kind: automationTransitionStatus, FromStatusID: "todo", ToStatusID: "in_progress"}
-	if err := validateAutomationReferences(kinds, nil, trigger, nil, legacy); err != nil {
+	if err := configengine.ValidateAutomationReferences(kinds, nil, trigger, nil, legacy); err != nil {
 		t.Fatalf("legacy state flow: %v", err)
 	}
 	legacy.ToStatusID = "done"
-	if err := validateAutomationReferences(kinds, nil, trigger, nil, legacy); automationDomainCode(err) != "invalid_automation_definition" {
+	if err := configengine.ValidateAutomationReferences(kinds, nil, trigger, nil, legacy); automationDomainCode(err) != "invalid_automation_definition" {
 		t.Fatalf("legacy definition accepted two-hop transition: %v", err)
 	}
 
@@ -153,11 +155,11 @@ func TestAutomationStatusTransitionPublication(t *testing.T) {
 			}
 			action := AutomationAction{Kind: automationTransitionStatus, WorkflowID: "flow", FromStatusID: "open", ToStatusID: "closed"}
 			test.change(&config, &action)
-			err := validateAutomationReferences(kinds, &config, trigger, nil, action)
+			err := configengine.ValidateAutomationReferences(kinds, &config, trigger, nil, action)
 			if (err == nil) != test.valid {
 				t.Fatalf("current definition, valid=%v: %v", test.valid, err)
 			}
-			if err := validateAutomationReferencesWithWorkflowCheck(kinds, &config, trigger, nil, action, true); err != nil {
+			if err := configengine.ValidateAutomationReferencesWithWorkflowCheck(kinds, &config, trigger, nil, action, true); err != nil {
 				t.Fatalf("execution preflight must defer to the record's pinned state edge: %v", err)
 			}
 		})

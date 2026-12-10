@@ -1,162 +1,20 @@
 package panorama
 
 import (
-	"bytes"
 	"encoding/json"
 	"slices"
-	"strings"
 
+	"ones.local/backend/internal/definitionkit/configengine"
 	"ones.local/backend/internal/platform/errs"
-	"ones.local/backend/internal/platform/validate"
 )
 
 func invalidRecordFilter(message string) error {
 	return errs.Invalid("invalid_record_filter", message)
 }
 
-func normalizeRecordQueryFilter(input *RecordQueryFilter) (*RecordQueryFilter, error) {
-	if input == nil {
-		return nil, nil
-	}
-	nodes := 0
-	result, err := normalizeRecordFilterNode(*input, 1, &nodes)
-	if err != nil {
-		return nil, err
-	}
-	return &result, nil
-}
-
-func normalizeRecordFilterNode(input RecordQueryFilter, depth int, nodes *int) (RecordQueryFilter, error) {
-	(*nodes)++
-	if depth > 4 || *nodes > 32 {
-		return RecordQueryFilter{}, invalidRecordFilter("筛选条件最多 4 层、32 个节点")
-	}
-	if input.All != nil || input.Any != nil {
-		if (input.All != nil && input.Any != nil) || input.FieldID != "" || input.Operator != "" || input.Value != nil || input.AnchorFieldID != "" {
-			return RecordQueryFilter{}, invalidRecordFilter("每个筛选节点只能是一个条件组或字段条件")
-		}
-		children, target := input.All, &input.All
-		if input.Any != nil {
-			children, target = input.Any, &input.Any
-		}
-		if len(children) == 0 || len(children) > 32-*nodes {
-			return RecordQueryFilter{}, invalidRecordFilter("筛选条件组不能为空或超出节点数量上限")
-		}
-		group := make([]RecordQueryFilter, len(children))
-		for i, child := range children {
-			var err error
-			group[i], err = normalizeRecordFilterNode(child, depth+1, nodes)
-			if err != nil {
-				return RecordQueryFilter{}, err
-			}
-		}
-		*target = group
-		return input, nil
-	}
-	if !configIdentifier.MatchString(input.FieldID) {
-		return RecordQueryFilter{}, invalidRecordFilter("字段筛选条件需要有效的字段标识")
-	}
-	if input.AnchorFieldID != "" {
-		return RecordQueryFilter{}, errs.Invalid("invalid_related_view_filter", "关联视图锚点筛选条件无效")
-	}
-	switch input.Operator {
-	case "is_empty", "is_set":
-		if input.Value != nil {
-			return RecordQueryFilter{}, invalidRecordFilter("为空和有值条件无需提供比较值")
-		}
-	case "eq", "ne", "lt", "lte", "gt", "gte", "contains":
-		var err error
-		input.Value, err = normalizeRecordFilterValue(input.Value)
-		if err != nil {
-			return RecordQueryFilter{}, err
-		}
-	default:
-		return RecordQueryFilter{}, invalidRecordFilter("筛选运算符不受支持")
-	}
-	return input, nil
-}
-
-func normalizeRecordFilterValue(raw json.RawMessage) (json.RawMessage, error) {
-	value := bytes.TrimSpace(raw)
-	if !validFieldJSON(value) {
-		return nil, invalidRecordFilter("筛选比较值必须是有效的 JSON")
-	}
-	switch value[0] {
-	case '"':
-		var str string
-		if err := json.Unmarshal(value, &str); err != nil || strings.ContainsRune(str, 0) {
-			return nil, invalidRecordFilter("筛选文本值无效")
-		}
-		return json.Marshal(str)
-	case 't', 'f':
-		return bytes.Clone(value), nil
-	case '[':
-		var entries []*string
-		if json.Unmarshal(value, &entries) != nil || len(entries) > 100 {
-			return nil, invalidRecordFilter("多值筛选须使用最多 100 项的文本列表")
-		}
-		items := make([]string, 0, len(entries))
-		for _, item := range entries {
-			if item == nil || strings.ContainsRune(*item, 0) {
-				return nil, invalidRecordFilter("多值筛选须使用有效文本")
-			}
-			items = append(items, *item)
-		}
-		return json.Marshal(items)
-	case '{':
-		dates, err := parseFieldDateRange(value)
-		if err != nil {
-			return nil, invalidRecordFilter("日期区间筛选需要有效的开始和结束日期")
-		}
-		return json.Marshal(dates)
-	case 'n':
-		return nil, invalidRecordFilter("筛选比较值不能为 null")
-	default:
-		return normalizeRecordFilterNumber(string(value))
-	}
-}
-
-func normalizeRecordFilterNumber(number string) (json.RawMessage, error) {
-	return validate.NormalizeFilterNumberRaw(number)
-}
-
-func collectRecordFilterFields(filter RecordQueryFilter, fields []string) []string {
-	for _, child := range filter.All {
-		fields = collectRecordFilterFields(child, fields)
-	}
-	for _, child := range filter.Any {
-		fields = collectRecordFilterFields(child, fields)
-	}
-	if filter.FieldID != "" && !slices.Contains(fields, filter.FieldID) {
-		fields = append(fields, filter.FieldID)
-	}
-	return fields
-}
-
-type recordFilterField struct {
-	kind    string
-	formula bool
-	options []string
-}
-
-// compiledFilterNode is one node of a flattened, topologically indexed filter
-// AST evaluated by static PostgreSQL SQL without dynamic SQL assembly.
-type compiledFilterNode struct {
-	Idx       int             `json:"idx"`
-	Parent    int             `json:"parent"`
-	Depth     int             `json:"depth"`
-	Op        string          `json:"op"`
-	FieldID   string          `json:"fieldId,omitempty"`
-	FieldKind string          `json:"fieldKind,omitempty"`
-	JSONKind  string          `json:"jsonKind,omitempty"`
-	Operator  string          `json:"operator,omitempty"`
-	Value     json.RawMessage `json:"value,omitempty"`
-	ValueText string          `json:"valueText,omitempty"`
-}
-
-func panoramaPublicFilterFields(filter *RecordQueryFilter, fields []fieldDef) map[string]recordFilterField {
-	names := collectRecordFilterFields(*filter, nil)
-	filterFields := make(map[string]recordFilterField, len(names))
+func panoramaPublicFilterFields(filter RecordQueryFilter, fields []fieldDef) map[string]configengine.RecordFilterField {
+	names := configengine.CollectRecordFilterFields(filter, nil)
+	filterFields := make(map[string]configengine.RecordFilterField, len(names))
 	for _, field := range fields {
 		if field.hasReadRestrictions() || !slices.Contains(names, field.ID) {
 			continue
@@ -165,7 +23,7 @@ func panoramaPublicFilterFields(filter *RecordQueryFilter, fields []fieldDef) ma
 		for _, option := range field.Options {
 			options = append(options, option.ID)
 		}
-		filterFields[field.ID] = recordFilterField{kind: field.Kind, options: options}
+		filterFields[field.ID] = configengine.RecordFilterField{Kind: field.Kind, Options: options}
 	}
 	return filterFields
 }
@@ -178,8 +36,8 @@ func validPanoramaFilter(filter *RecordQueryFilter, fields []fieldDef) bool {
 	return err == nil
 }
 
-func compileSourceFilter(filter RecordQueryFilter, catalogFields []fieldDef) ([]compiledFilterNode, error) {
-	return compileFilterNodes(filter, panoramaPublicFilterFields(&filter, catalogFields))
+func compileSourceFilter(filter RecordQueryFilter, catalogFields []fieldDef) ([]configengine.CompiledRecordFilterNode, error) {
+	return configengine.CompileRecordFilter(filter, panoramaPublicFilterFields(filter, catalogFields), configengine.RecordFilterNative)
 }
 
 func compileSourceFilterJSON(filter *RecordQueryFilter, catalogFields []fieldDef) (any, error) {
@@ -195,148 +53,6 @@ func compileSourceFilterJSON(filter *RecordQueryFilter, catalogFields []fieldDef
 		return nil, err
 	}
 	return string(raw), nil
-}
-
-func compileFilterNodes(filter RecordQueryFilter, fields map[string]recordFilterField) ([]compiledFilterNode, error) {
-	var nodes []compiledFilterNode
-	var visit func(node RecordQueryFilter, parent, depth int) error
-	visit = func(node RecordQueryFilter, parent, depth int) error {
-		idx := len(nodes)
-		if node.All != nil || node.Any != nil {
-			op := "all"
-			children := node.All
-			if node.Any != nil {
-				op = "any"
-				children = node.Any
-			}
-			nodes = append(nodes, compiledFilterNode{Idx: idx, Parent: parent, Depth: depth, Op: op})
-			for _, child := range children {
-				if err := visit(child, idx, depth+1); err != nil {
-					return err
-				}
-			}
-			return nil
-		}
-		field, ok := fields[node.FieldID]
-		if !ok {
-			return invalidRecordFilter("字段不属于当前工作项类型")
-		}
-		if node.AnchorFieldID != "" {
-			nodes = append(nodes, compiledFilterNode{Idx: idx, Parent: parent, Depth: depth, Op: "false"})
-			return nil
-		}
-		if field.formula {
-			return invalidRecordFilter("此筛选范围不支持公式字段")
-		}
-		jsonKind, valueRaw, valueText, err := recordFilterOperand(node, field)
-		if err != nil {
-			return err
-		}
-		nodes = append(nodes, compiledFilterNode{
-			Idx:       idx,
-			Parent:    parent,
-			Depth:     depth,
-			Op:        "leaf",
-			FieldID:   node.FieldID,
-			FieldKind: field.kind,
-			JSONKind:  jsonKind,
-			Operator:  node.Operator,
-			Value:     valueRaw,
-			ValueText: valueText,
-		})
-		return nil
-	}
-	if err := visit(filter, -1, 1); err != nil {
-		return nil, err
-	}
-	return nodes, nil
-}
-
-func recordFilterOperand(filter RecordQueryFilter, field recordFilterField) (jsonKind string, valueRaw json.RawMessage, valueText string, err error) {
-	switch field.kind {
-	case "text", "rich_text", "select", "date", "url", "member":
-		jsonKind = "string"
-	case "number", "boolean":
-		jsonKind = field.kind
-	case "percentage":
-		jsonKind = "number"
-	case "multi_select", "multi_member", "tags":
-		jsonKind = "array"
-	case attachmentFieldKind:
-		if filter.Operator == "is_empty" || filter.Operator == "is_set" {
-			return "array", nil, "", nil
-		}
-		return "", nil, "", invalidRecordFilter("附件字段支持为空和有值条件")
-	case compoundFieldKind:
-		if filter.Operator == "is_empty" || filter.Operator == "is_set" {
-			return "array", nil, "", nil
-		}
-		return "", nil, "", invalidRecordFilter("复合字段支持为空和有值条件")
-	case formulaFieldKind:
-		return "", nil, "", invalidRecordFilter("公式字段目前不支持服务端筛选")
-	case "date_range":
-		jsonKind = "object"
-	default:
-		return "", nil, "", invalidRecordFilter("字段类型不支持筛选")
-	}
-	comparisonKind := field.kind
-	textOperand := false
-	switch filter.Operator {
-	case "is_empty", "is_set":
-		return jsonKind, nil, "", nil
-	case "contains":
-		textOperand = true
-		switch field.kind {
-		case "text", "url":
-			comparisonKind = "text"
-		case "rich_text":
-			comparisonKind = "rich_text"
-		case "multi_select":
-			comparisonKind = "select"
-		case "multi_member":
-			comparisonKind = "member"
-		case "tags":
-			var label string
-			if json.Unmarshal(filter.Value, &label) != nil || !validTagLabel(label) {
-				return "", nil, "", invalidRecordFilter("标签包含条件须使用一个有效标签")
-			}
-			return jsonKind, nil, label, nil
-		default:
-			return "", nil, "", invalidRecordFilter("包含条件只支持文本、网址和多值字段")
-		}
-	case "lt", "lte", "gt", "gte":
-		if field.kind != "number" && field.kind != "percentage" && field.kind != "date" {
-			return "", nil, "", invalidRecordFilter("大小比较只支持数字、百分比和日期字段")
-		}
-		textOperand = field.kind == "date"
-	case "eq", "ne":
-	default:
-		return "", nil, "", invalidRecordFilter("筛选运算符不受支持")
-	}
-	if len(filter.Value) == 0 {
-		return "", nil, "", invalidRecordFilter("筛选比较值不能为空")
-	}
-	raw := string(filter.Value)
-	if comparisonKind == "number" {
-		if raw[0] != '-' && (raw[0] < '0' || raw[0] > '9') {
-			return "", nil, "", invalidRecordFilter("筛选比较值须为数字")
-		}
-	} else {
-		definition := fieldDef{Kind: comparisonKind}
-		for _, id := range field.options {
-			definition.Options = append(definition.Options, optionDef{ID: id})
-		}
-		if err := validateSnapshotFieldValue(definition, filter.Value); err != nil {
-			return "", nil, "", invalidRecordFilter("筛选比较值与字段类型或当前选项不匹配")
-		}
-	}
-	if textOperand {
-		if err := json.Unmarshal(filter.Value, &valueText); err != nil {
-			return "", nil, "", invalidRecordFilter("筛选比较值须为文本或标识")
-		}
-		return jsonKind, nil, valueText, nil
-	}
-	return jsonKind, bytes.Clone(filter.Value), "", nil
 }
 
 // Static SQL filter evaluation CTE fragments for table alias "r".

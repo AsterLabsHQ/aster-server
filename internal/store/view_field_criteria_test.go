@@ -3,6 +3,8 @@ package store
 import (
 	"encoding/json"
 	"testing"
+
+	"ones.local/backend/internal/definitionkit/configengine"
 )
 
 func TestSavedViewFieldCriteriaUseCurrentTypeCatalog(t *testing.T) {
@@ -13,7 +15,7 @@ func TestSavedViewFieldCriteriaUseCurrentTypeCatalog(t *testing.T) {
 	validSort := &RecordFormulaSort{FieldID: "total", Direction: "desc"}
 	fields := []Field{formulaTestField("total", "number", formulaTestLiteral("number", `1`)),
 		{ID: "priority", Kind: "select", Options: []Option{{ID: "high"}}}}
-	catalog := viewCatalog{types: map[string]Type{"issue": {ID: "issue", Fields: fields}}}
+	catalog := configengine.ViewCatalog{Types: map[string]Type{"issue": {ID: "issue", Fields: fields}}}
 	for _, test := range []struct {
 		name, typeID string
 		filter       *RecordQueryFilter
@@ -32,7 +34,7 @@ func TestSavedViewFieldCriteriaUseCurrentTypeCatalog(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			view := ViewInput{Name: "Criteria", Visibility: "shared", Mode: "list", TypeID: test.typeID,
 				Filter: test.filter, FormulaSort: test.sort, CriteriaAudience: projectViewCriteriaReaders}
-			if err := catalog.validate(view); (err != nil && test.want == "") || formulaTestErrCode(err) != test.want {
+			if err := catalog.Validate(view); (err != nil && test.want == "") || formulaTestErrCode(err) != test.want {
 				t.Fatalf("validate error %v, want %q", err, test.want)
 			}
 			if test.filter == validFilter && string(validFilter.All[0].Value) != `1000.0` {

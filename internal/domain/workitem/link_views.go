@@ -12,6 +12,7 @@ import (
 
 	"ones.local/backend/internal/authzsql"
 	"ones.local/backend/internal/crossspacekit"
+	"ones.local/backend/internal/definitionkit/configengine"
 	"ones.local/backend/internal/definitionkit/configmodel"
 )
 
@@ -403,17 +404,17 @@ func resolveRelatedViewAnchorOperands(ctx context.Context, access recordAccess, 
 		if len(item.value) == 0 || recordValueCleared(item.value) || !supportsRelatedViewAnchorKind(item.kind) {
 			continue
 		}
-		if _, _, err := recordFilterOperand(RecordQueryFilter{Operator: "eq", Value: item.value}, recordFilterField{kind: item.kind}); err != nil {
+		if _, _, err := configengine.RecordFilterOperand(RecordQueryFilter{Operator: "eq", Value: item.value}, configengine.RecordFilterField{Kind: item.kind}); err != nil {
 			continue
 		}
-		if normalized, err := normalizeRecordFilterValue(item.value); err == nil {
+		if normalized, err := configengine.NormalizeRecordFilterValue(item.value); err == nil {
 			values[item.id] = normalized
 		}
 	}
 	view.Sources = slices.Clone(view.Sources)
 	for i := range view.Sources {
 		source := &view.Sources[i]
-		source.Filter = cloneRecordFilter(source.Filter)
+		source.Filter = configengine.CloneRecordFilter(source.Filter, nil)
 		visitRelatedViewLocalAnchorOperands(source.Filter, func(filter *RecordQueryFilter) {
 			if value := values[filter.AnchorFieldID]; value != nil {
 				filter.AnchorFieldID, filter.Value = "", value

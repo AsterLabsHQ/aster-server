@@ -9,12 +9,13 @@ import (
 
 	"ones.local/backend/internal/authz"
 	"ones.local/backend/internal/authzsql"
+	"ones.local/backend/internal/definitionkit/configengine"
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/platform/errs"
 )
 
 func normalizePanoramaOperations(input ViewOperations) (ViewOperations, error) {
-	filter, err := normalizeRecordQueryFilter(input.Filter)
+	filter, err := configengine.NormalizeRecordQueryFilterForRead(input.Filter)
 	if err != nil {
 		return ViewOperations{}, err
 	}
@@ -75,7 +76,7 @@ func panoramaOperationKinds(view storedPanoramaView, sources []panoramaQuerySour
 func panoramaOperationColumnIDs(operations ViewOperations) []string {
 	var ids []string
 	if operations.Filter != nil {
-		ids = collectRecordFilterFields(*operations.Filter, nil)
+		ids = configengine.CollectRecordFilterFields(*operations.Filter, nil)
 	}
 	for _, id := range []string{operations.GroupColumnID, operations.SortColumnID} {
 		if id != "" && !slices.Contains(ids, id) {
@@ -147,7 +148,7 @@ func compilePanoramaOperationFilter(filter RecordQueryFilter, kinds map[string]s
 			}
 			validateKind = "text"
 		}
-		_, valueRaw, valueText, err := recordFilterOperand(node, recordFilterField{kind: validateKind})
+		_, valueRaw, valueText, err := configengine.CompileRecordFilterOperand(node, configengine.RecordFilterField{Kind: validateKind})
 		if err != nil {
 			return err
 		}
@@ -515,7 +516,7 @@ func queryPanoramaOperationCandidates(ctx context.Context, tx *sql.Tx, subject a
 			return nil, err
 		}
 		opFilterJSON = string(raw)
-		filterColumnIDs = collectRecordFilterFields(*operations.Filter, nil)
+		filterColumnIDs = configengine.CollectRecordFilterFields(*operations.Filter, nil)
 	}
 	fixedViewID := sources[0].fixedViewID
 	groupKind := kinds[operations.GroupColumnID]

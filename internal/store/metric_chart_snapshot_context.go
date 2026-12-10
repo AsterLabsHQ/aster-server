@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+
+	"ones.local/backend/internal/definitionkit/configengine"
 )
 
 type metricSnapshotChart struct {
@@ -143,7 +145,7 @@ func newMetricSnapshotChart(actor Principal, scope metricSnapshotScope, chart Me
 ) (metricSnapshotChart, error) {
 	result := metricSnapshotChart{scope: scope, chart: chart, plan: plan}
 	if prepareErr == nil {
-		_, displayErr := normalizeMetricChartDisplay(*chart.Display, plan.input)
+		_, displayErr := configengine.NormalizeMetricChartDisplay(*chart.Display, plan.input)
 		prepareErr = panoramaMetricChartQueryError(displayErr)
 	}
 	if prepareErr != nil {

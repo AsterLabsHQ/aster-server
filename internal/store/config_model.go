@@ -2,11 +2,11 @@ package store
 
 import (
 	"encoding/json"
-	"regexp"
 	"strings"
 	"unicode/utf8"
 
 	"ones.local/backend/internal/definitionkit/configengine"
+	"ones.local/backend/internal/platform/validate"
 )
 
 func defaultWorkflow() *Workflow {
@@ -21,7 +21,7 @@ func decodeWorkflow(raw []byte) (*Workflow, error) {
 	return &result, json.Unmarshal(raw, &result)
 }
 
-var configIdentifier = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,128}$`)
+var configIdentifier = validate.ConfigIdentifierPattern
 
 const participantsRecordVisibility = "participants"
 

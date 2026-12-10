@@ -19,6 +19,7 @@ import (
 	"ones.local/backend/internal/platform/errs"
 	platformid "ones.local/backend/internal/platform/id"
 	"ones.local/backend/internal/testworld/searchfixture"
+	"ones.local/backend/internal/testworld/viewsfixture"
 )
 
 type recordedProjectEvent struct {
@@ -28,10 +29,11 @@ type recordedProjectEvent struct {
 }
 
 type recordingWorkItemCleanup struct {
-	inactiveCleared []string
-	rolesCleared    []string
-	votesInvalid    []string
-	defaultsCleared []string
+	inactiveCleared  []string
+	rolesCleared     []string
+	votesInvalid     []string
+	defaultsCleared  []string
+	voteCleanupOrder []string
 }
 
 func (r *recordingWorkItemCleanup) ClearInactiveMemberAssignments(_ context.Context, _ *sql.Tx, _ definition.Actor, projectID, memberID string) error {
@@ -44,8 +46,14 @@ func (r *recordingWorkItemCleanup) ClearMemberRecordRoles(_ context.Context, _ *
 	return nil
 }
 
+func (r *recordingWorkItemCleanup) ClearMemberNodeAssignees(_ context.Context, _ *sql.Tx, _ definition.Actor, projectID, memberID string) error {
+	r.voteCleanupOrder = append(r.voteCleanupOrder, "clear:"+projectID+":"+memberID)
+	return nil
+}
+
 func (r *recordingWorkItemCleanup) InvalidateMemberNodeVotes(_ context.Context, _ *sql.Tx, _ definition.Actor, projectID, memberID string) error {
 	r.votesInvalid = append(r.votesInvalid, projectID+":"+memberID)
+	r.voteCleanupOrder = append(r.voteCleanupOrder, "invalidate:"+projectID+":"+memberID)
 	return nil
 }
 
@@ -69,6 +77,7 @@ func TestDefinitionProjectGovernanceOnPostgres(t *testing.T) {
 	svc := definition.NewService(
 		platformdb.NewTxManager(db),
 		definition.WithSearchWriter(searchfixture.Writer()),
+		definition.WithViewsWriter(viewsfixture.Writer()),
 		definition.WithProjectEventAppender(func(ctx context.Context, tx *sql.Tx, actor definition.Actor, projectID, eventType string, resource definitionkit.SpaceEventResource, data any) error {
 			events = append(events, recordedProjectEvent{projectID: projectID, eventType: eventType, resource: resource})
 			id, err := platformid.NewString()
@@ -90,9 +99,9 @@ func TestDefinitionProjectGovernanceOnPostgres(t *testing.T) {
 
 	space, err := svc.CreateSpace(ctx, admin, "Project Governance Space")
 	mustDefinition(t, err)
-	projectID := "proj-gov-1"
-	execDefinition(t, db, `INSERT INTO projects (tenant_id, id, space_id, name, current_config_revision) VALUES ('tenant-a', $1, $2, 'Project Alpha', 1)`, projectID, space.ID)
-	execDefinition(t, db, `INSERT INTO project_members (tenant_id, project_id, member_id, role) VALUES ('tenant-a', $1, 'admin-a', 'admin')`, projectID)
+	project, err := svc.CreateProject(ctx, admin, definition.CreateProjectInput{Name: "Project Alpha", SpaceID: space.ID})
+	mustDefinition(t, err)
+	projectID := project.ID
 
 	// 1. Projects list for member & OAuth application identities.
 	projects, err := svc.Projects(ctx, admin)
@@ -107,8 +116,8 @@ func TestDefinitionProjectGovernanceOnPostgres(t *testing.T) {
 	rawToken := "test-app-bearer-token-value"
 	digest := sha256.Sum256([]byte(rawToken))
 	execDefinition(t, db, `INSERT INTO applications (id, tenant_id, name, visibility, scopes) VALUES ('app-a', 'tenant-a', 'App A', 'private', ARRAY['projects:read'])`)
-	execDefinition(t, db, `INSERT INTO application_installations (tenant_id, id, application_id, client_id, client_secret_hash, authorized_scopes, credential_revision)
-		VALUES ('tenant-a', 'inst-a', 'app-a', 'client-a', '\x00', ARRAY['projects:read'], 1)`)
+	execDefinition(t, db, `INSERT INTO application_installations (tenant_id, id, application_id, secret_digest, authorized_scopes, credential_revision)
+		VALUES ('tenant-a', 'inst-a', 'app-a', $1, ARRAY['projects:read'], 1)`, digest[:])
 	execDefinition(t, db, `INSERT INTO application_access_tokens (digest, tenant_id, installation_id, scopes, credential_revision, expires_at)
 		VALUES ($1, 'tenant-a', 'inst-a', ARRAY['projects:read'], 1, now() + interval '1 hour')`, digest[:])
 	execDefinition(t, db, `INSERT INTO application_project_grants (tenant_id, project_id, installation_id, role) VALUES ('tenant-a', $1, 'inst-a', 'viewer')`, projectID)
@@ -139,8 +148,13 @@ func TestDefinitionProjectGovernanceOnPostgres(t *testing.T) {
 	if !slices.Contains(cleanup.votesInvalid, projectID+":editor-a") {
 		t.Fatalf("demoting editor to viewer did not invalidate votes: %+v", cleanup)
 	}
+	cleanup.voteCleanupOrder = nil
 	if err := svc.RemoveProjectMember(ctx, admin, projectID, editor.MemberID()); err != nil {
 		t.Fatal(err)
+	}
+	wantVoteCleanupOrder := []string{"invalidate:" + projectID + ":" + editor.MemberID(), "clear:" + projectID + ":" + editor.MemberID()}
+	if !slices.Equal(cleanup.voteCleanupOrder, wantVoteCleanupOrder) {
+		t.Fatalf("project member vote cleanup order = %v, want %v", cleanup.voteCleanupOrder, wantVoteCleanupOrder)
 	}
 	if !slices.Contains(cleanup.inactiveCleared, projectID+":editor-a") ||
 		!slices.Contains(cleanup.rolesCleared, projectID+":editor-a") ||
@@ -172,7 +186,7 @@ func TestDefinitionProjectGovernanceOnPostgres(t *testing.T) {
 		t.Fatalf("unexpected deleted project entry: %+v", deleted)
 	}
 	var indexedCount int
-	mustDefinition(t, db.QueryRowContext(ctx, `SELECT count(*) FROM search_documents WHERE tenant_id = 'tenant-a' AND project_id = $1 AND kind = 'project' AND entity_id = $1`, projectID).Scan(&indexedCount))
+	mustDefinition(t, db.QueryRowContext(ctx, `SELECT count(*) FROM search_documents WHERE tenant_id = 'tenant-a' AND project_id = $1 AND object_kind = 'project' AND object_id = $1`, projectID).Scan(&indexedCount))
 	if indexedCount != 0 {
 		t.Fatalf("expected deleted project catalog search row cleared, got %d", indexedCount)
 	}
@@ -192,9 +206,9 @@ func TestDefinitionProjectGovernanceOnPostgres(t *testing.T) {
 		t.Fatalf("unexpected restored project entry: %+v", restored)
 	}
 	var indexedTitle string
-	mustDefinition(t, db.QueryRowContext(ctx, `SELECT content FROM search_documents WHERE tenant_id = 'tenant-a' AND project_id = $1 AND kind = 'project' AND entity_id = $1`, projectID).Scan(&indexedTitle))
-	if indexedTitle != "Project Alpha" {
-		t.Fatalf("expected restored project catalog search title 'Project Alpha', got %q", indexedTitle)
+	mustDefinition(t, db.QueryRowContext(ctx, `SELECT content FROM search_documents WHERE tenant_id = 'tenant-a' AND project_id = $1 AND object_kind = 'project' AND object_id = $1`, projectID).Scan(&indexedTitle))
+	if indexedTitle != "project alpha" {
+		t.Fatalf("expected restored project catalog search title 'project alpha', got %q", indexedTitle)
 	}
 
 	// 5. Project configuration audit list & detail projection.

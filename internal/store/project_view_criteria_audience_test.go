@@ -3,6 +3,8 @@ package store
 import (
 	"encoding/json"
 	"testing"
+
+	"ones.local/backend/internal/definitionkit/configengine"
 )
 
 func TestProjectViewCriteriaAudienceRequiresReadableFormulaAndRelationDependencies(t *testing.T) {
@@ -12,8 +14,8 @@ func TestProjectViewCriteriaAudienceRequiresReadableFormulaAndRelationDependenci
 	rollup := ProjectRollup{ID: "amounts", SourceTypeID: rootType.ID, Operation: rollupSum, FieldID: "amount",
 		Path: []ProjectRollupHop{{RelationID: rel.ID}}}
 	definition := ProjectDefinition{Types: []ProjectWorkItemType{rootType, childType}, Relations: []Relation{rel}, Rollups: []ProjectRollup{rollup}}
-	criteria := func() viewCatalog {
-		return viewCatalog{definition: &definition, types: map[string]Type{
+	criteria := func() configengine.ViewCatalog {
+		return configengine.ViewCatalog{Definition: &definition, Types: map[string]Type{
 			rootType.ID: {ID: rootType.ID, Fields: []Field{
 				formulaTestField("outer", "number", FormulaExpression{Op: "field", FieldID: "score"}),
 				formulaTestField("score", "number", FormulaExpression{Op: "rollup", RollupID: rollup.ID}),
@@ -25,7 +27,7 @@ func TestProjectViewCriteriaAudienceRequiresReadableFormulaAndRelationDependenci
 	}
 	view := ViewInput{Visibility: "shared", TypeID: rootType.ID, CriteriaAudience: projectViewCriteriaReaders,
 		Filter: &RecordQueryFilter{FieldID: "outer", Operator: "gt", Value: json.RawMessage("1")}}
-	if err := criteria().validateCriteriaAudience(view); err != nil {
+	if err := criteria().ValidateCriteriaAudience(view); err != nil {
 		t.Fatalf("fully readable local relation formula was refused: %v", err)
 	}
 	for _, test := range []struct {
@@ -38,15 +40,15 @@ func TestProjectViewCriteriaAudienceRequiresReadableFormulaAndRelationDependenci
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			catalog := criteria()
-			child := catalog.types[childType.ID]
+			child := catalog.Types[childType.ID]
 			test.hide(&child)
-			catalog.types[childType.ID] = child
-			if code := formulaTestErrCode(catalog.validateCriteriaAudience(view)); code != "project_view_criteria_audience_conflict" {
+			catalog.Types[childType.ID] = child
+			if code := formulaTestErrCode(catalog.ValidateCriteriaAudience(view)); code != "project_view_criteria_audience_conflict" {
 				t.Fatalf("protected dependency was not rejected: %q", code)
 			}
 			admins := view
 			admins.CriteriaAudience = projectViewCriteriaAdmins
-			if err := catalog.validateCriteriaAudience(admins); err != nil {
+			if err := catalog.ValidateCriteriaAudience(admins); err != nil {
 				t.Fatalf("complete audience lost its protected criteria: %v", err)
 			}
 		})
@@ -63,14 +65,14 @@ func TestProjectViewCriteriaEligibilityNarrowingRequiresDirectProjectAdministrat
 		{FieldID: "amount", ReadRoleIDs: []string{"approver"}},
 	}}}
 	for _, role := range []string{"", "editor"} {
-		if code := formulaTestErrCode(requireProjectViewCriteriaPolicyChange(role, &public, &restricted)); code != "project_admin_required" {
+		if code := formulaTestErrCode(configengine.RequireProjectViewCriteriaPolicyChange(role, &public, &restricted)); code != "project_admin_required" {
 			t.Fatalf("configuration authority without the direct role %q could narrow criteria: %q", role, code)
 		}
-		if err := requireProjectViewCriteriaPolicyChange(role, &restricted, &public); err != nil {
+		if err := configengine.RequireProjectViewCriteriaPolicyChange(role, &restricted, &public); err != nil {
 			t.Fatalf("widening was not allowed for the configuration role %q: %v", role, err)
 		}
 	}
-	if err := requireProjectViewCriteriaPolicyChange("admin", &public, &restricted); err != nil {
+	if err := configengine.RequireProjectViewCriteriaPolicyChange("admin", &public, &restricted); err != nil {
 		t.Fatalf("direct project admin could not inspect conflicts for the proposed change: %v", err)
 	}
 }

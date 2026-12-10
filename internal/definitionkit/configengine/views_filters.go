@@ -3,6 +3,8 @@ package configengine
 import (
 	"bytes"
 	"cmp"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"regexp"
@@ -183,19 +185,31 @@ func NormalizeRecordQueryFilter(input *RecordQueryFilter) (*RecordQueryFilter, e
 	return NormalizeRecordQueryFilterWithAnchor(input, false)
 }
 
+// NormalizeRecordQueryFilterForRead validates a work-item, saved-view, or
+// panorama query. Query filters reject anchors with the read API's error code.
+func NormalizeRecordQueryFilterForRead(input *RecordQueryFilter) (*RecordQueryFilter, error) {
+	return normalizeRecordQueryFilter(input, false, func() error {
+		return invalid("invalid_related_view_filter", "关联视图锚点筛选条件无效")
+	})
+}
+
 func NormalizeRecordQueryFilterWithAnchor(input *RecordQueryFilter, allowAnchor bool) (*RecordQueryFilter, error) {
+	return normalizeRecordQueryFilter(input, allowAnchor, invalidRelatedViewAnchorOperand)
+}
+
+func normalizeRecordQueryFilter(input *RecordQueryFilter, allowAnchor bool, anchorError func() error) (*RecordQueryFilter, error) {
 	if input == nil {
 		return nil, nil
 	}
 	nodes := 0
-	result, err := normalizeRecordFilterNode(*input, 1, &nodes, allowAnchor)
+	result, err := normalizeRecordFilterNode(*input, 1, &nodes, allowAnchor, anchorError)
 	if err != nil {
 		return nil, err
 	}
 	return &result, nil
 }
 
-func normalizeRecordFilterNode(input RecordQueryFilter, depth int, nodes *int, allowAnchor bool) (RecordQueryFilter, error) {
+func normalizeRecordFilterNode(input RecordQueryFilter, depth int, nodes *int, allowAnchor bool, anchorError func() error) (RecordQueryFilter, error) {
 	(*nodes)++
 	if depth > 4 || *nodes > 32 {
 		return RecordQueryFilter{}, invalidRecordFilter("筛选条件最多 4 层、32 个节点")
@@ -214,7 +228,7 @@ func normalizeRecordFilterNode(input RecordQueryFilter, depth int, nodes *int, a
 		group := make([]RecordQueryFilter, len(children))
 		for i, child := range children {
 			var err error
-			group[i], err = normalizeRecordFilterNode(child, depth+1, nodes, allowAnchor)
+			group[i], err = normalizeRecordFilterNode(child, depth+1, nodes, allowAnchor, anchorError)
 			if err != nil {
 				return RecordQueryFilter{}, err
 			}
@@ -227,7 +241,7 @@ func normalizeRecordFilterNode(input RecordQueryFilter, depth int, nodes *int, a
 	}
 	if input.AnchorFieldID != "" {
 		if !allowAnchor || !ValidRelatedViewAnchorOperand(input.AnchorFieldID, input.Operator, input.Value) {
-			return RecordQueryFilter{}, invalidRelatedViewAnchorOperand()
+			return RecordQueryFilter{}, anchorError()
 		}
 		return input, nil
 	}
@@ -289,9 +303,10 @@ func NormalizeRecordFilterValue(raw json.RawMessage) (json.RawMessage, error) {
 }
 
 type RecordFilterField struct {
-	Kind    string
-	Formula bool
-	Options []string
+	Kind         string
+	Formula      bool
+	Options      []string
+	MaxTagValues int
 }
 
 type RecordFormulaQueryPredicateMode uint8
@@ -504,6 +519,11 @@ func RecordFilterOperand(filter RecordQueryFilter, field RecordFilterField) (kin
 		if value[0] != '-' && (value[0] < '0' || value[0] > '9') {
 			return "", "", invalidRecordFilter("筛选比较值须为数字")
 		}
+	} else if comparisonKind == "tags" && field.MaxTagValues > 0 {
+		tags, err := workitemkit.ParseTagList(filter.Value)
+		if err != nil || len(tags) > field.MaxTagValues {
+			return "", "", invalidRecordFilter("筛选比较值与字段类型或当前选项不匹配")
+		}
 	} else {
 		definition := Field{Kind: comparisonKind}
 		for _, id := range field.Options {
@@ -619,14 +639,22 @@ func ProjectTreeViewDefinition(definition *ProjectDefinition, input ViewInput) (
 		return ProjectHierarchyTree{}, "", invalid("invalid_tree_view_reference", "所选层级树须与视图根类型和显示深度相符")
 	}
 	tree.Levels = tree.Levels[:settings.Depth-1]
+	binding, err := ProjectTreeBinding(tree)
+	return tree, binding, err
+}
+
+// ProjectTreeBinding fingerprints a tree's selected levels for both saved-view
+// writes and query validation.
+func ProjectTreeBinding(tree ProjectHierarchyTree) (string, error) {
 	encoded, err := json.Marshal(struct {
 		ID, RootTypeID string
 		Levels         []ProjectHierarchyTreeLevel
 	}{tree.ID, tree.RootTypeID, sliceOrEmpty(tree.Levels)})
 	if err != nil {
-		return ProjectHierarchyTree{}, "", err
+		return "", err
 	}
-	return tree, RecordQueryChecksum(encoded), nil
+	digest := sha256.Sum256(encoded)
+	return base64.RawURLEncoding.EncodeToString(digest[:]), nil
 }
 
 func ResolveProjectTreeView(definition *ProjectDefinition, view SavedView) (ProjectHierarchyTree, error) {

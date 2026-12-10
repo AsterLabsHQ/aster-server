@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"ones.local/backend/internal/authz"
+	"ones.local/backend/internal/viewskit"
 )
 
 // Caller identifies the authenticated principal executing a view query.
@@ -78,20 +79,10 @@ type BusinessLineFilter struct {
 }
 
 // RecordQueryFilter represents a boolean tree of field filter predicates.
-type RecordQueryFilter struct {
-	All           []RecordQueryFilter `json:"all,omitempty"`
-	Any           []RecordQueryFilter `json:"any,omitempty"`
-	FieldID       string              `json:"fieldId,omitempty"`
-	Operator      string              `json:"operator,omitempty"`
-	Value         json.RawMessage     `json:"value,omitempty"`
-	AnchorFieldID string              `json:"anchorFieldId,omitempty"`
-}
+type RecordQueryFilter = viewskit.RecordQueryFilter
 
 // RecordFormulaSort specifies sorting by a formula field.
-type RecordFormulaSort struct {
-	FieldID   string `json:"fieldId"`
-	Direction string `json:"direction"`
-}
+type RecordFormulaSort = viewskit.RecordFormulaSort
 
 // ProjectTreeViewSettings configures the hierarchy tree and level overrides for a tree view.
 type ProjectTreeViewSettings struct {

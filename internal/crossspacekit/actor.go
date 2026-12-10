@@ -2,12 +2,11 @@
 package crossspacekit
 
 import (
-	"regexp"
-
 	"ones.local/backend/internal/authz"
+	"ones.local/backend/internal/platform/validate"
 )
 
-var identifier = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,128}$`)
+var identifier = validate.ConfigIdentifierPattern
 
 // ValidIdentifier reports whether a configuration identifier is well formed.
 func ValidIdentifier(value string) bool {

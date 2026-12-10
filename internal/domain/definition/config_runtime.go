@@ -18,90 +18,14 @@ import (
 	"ones.local/backend/internal/viewskit"
 )
 
-type definitionConfigRuntime struct {
-	service *Service
-}
-
-func (r definitionConfigRuntime) NormalizeProjectDefinition(definition *ProjectDefinition) error {
-	return configengine.NormalizeProjectDefinition(definition)
-}
-
-func (r definitionConfigRuntime) NormalizeConfigWithCatalog(config ProjectConfig, definition *ProjectDefinition) (ProjectConfig, error) {
-	return configengine.NormalizeConfigWithCatalog(config, definition)
-}
-
-func (r definitionConfigRuntime) NormalizeRecordNumberSeries(series []RecordNumberSeries, projectTypes map[string]Type) ([]RecordNumberSeries, error) {
-	return configengine.NormalizeRecordNumberSeries(series, projectTypes)
-}
-
-func (r definitionConfigRuntime) NormalizeAutomationTemplates(templates []AutomationTemplate) error {
-	return configengine.NormalizeAutomationTemplates(templates)
-}
-
-func (r definitionConfigRuntime) NormalizeTaskTemplateDraftEdits(templates []TaskTemplate) error {
-	return configengine.NormalizeTaskTemplateDraftEdits(templates)
-}
-
-func (r definitionConfigRuntime) MaterializeProjectDefinition(definition ProjectDefinition) ProjectConfig {
-	return configengine.MaterializeProjectDefinition(definition)
-}
-
-func (r definitionConfigRuntime) MaterializeTaskTemplateResources(templates []TaskTemplate, definition *ProjectDefinition, resolve bool) ([]TaskTemplate, error) {
-	return configengine.MaterializeTaskTemplateResources(templates, definition, resolve)
-}
-
-func (r definitionConfigRuntime) LoadTaskTemplates(ctx context.Context, tx *sql.Tx, tenantID, projectID string, revision int64) ([]TaskTemplate, error) {
-	return loadTaskTemplatesTx(ctx, tx, tenantID, projectID, revision)
-}
-
-func (r definitionConfigRuntime) ValidateTaskTemplateCreateForms(definition ProjectDefinition, templates []TaskTemplate) error {
-	return configengine.ValidateTaskTemplateCreateForms(definition, templates)
-}
-
-func (r definitionConfigRuntime) ValidateAutomationTemplates(templates []AutomationTemplate, types []Type, definition *ProjectDefinition) error {
-	return configengine.ValidateAutomationTemplates(templates, types, definition)
-}
-
-func (r definitionConfigRuntime) CaptureProjectAutomationTemplates(ctx context.Context, tx *sql.Tx, tenantID, projectID string, config ProjectConfig, definition *ProjectDefinition) ([]AutomationTemplate, error) {
-	return captureProjectAutomationTemplatesTx(ctx, tx, tenantID, projectID, config, definition)
-}
-
-func (r definitionConfigRuntime) ValidateProjectPublicationInScope(ctx context.Context, tx *sql.Tx, tenantID, spaceID string, definition ProjectDefinition) error {
+func validateProjectPublicationInScope(ctx context.Context, tx *sql.Tx, tenantID, spaceID string, definition ProjectDefinition) error {
 	if err := configengine.ValidateProjectPublication(definition); err != nil {
 		return err
 	}
 	return configengine.ValidateSpacePermissionGroupReferences(definition, spaceGroupLookupTx(ctx, tx, tenantID, spaceID))
 }
 
-func (r definitionConfigRuntime) CollectProjectTemplatePublicationIssues(ctx context.Context, tx *sql.Tx, tenantID, spaceID string, definition ProjectDefinition, visit func(error, TemplatePublicationLocation)) error {
-	return configengine.CollectProjectTemplatePublicationIssues(definition, spaceGroupLookupTx(ctx, tx, tenantID, spaceID), visit)
-}
-
-func (r definitionConfigRuntime) CollectProjectTemplateSectionIssues(ctx context.Context, tx *sql.Tx, tenantID, spaceID string, bundle configmodel.TemplateBundle, visit func(error, TemplatePublicationLocation)) error {
-	return configengine.CollectProjectTemplateSectionIssues(bundle, spaceGroupLookupTx(ctx, tx, tenantID, spaceID), visit)
-}
-
-func (r definitionConfigRuntime) CheckConfigCompatibility(ctx context.Context, tx *sql.Tx, tenantID, projectID string, previous, next ProjectConfig) error {
-	return (runtimeConfigScope{tx: tx, tenant: tenantID, project: projectID}).checkCompatibility(ctx, previous, next)
-}
-
-func (r definitionConfigRuntime) CheckModuleDefaultViews(ctx context.Context, tx *sql.Tx, tenantID, projectID string, previous, next ProjectConfig, prior, target *ProjectDefinition) error {
-	return (runtimeConfigScope{tx: tx, tenant: tenantID, project: projectID}).checkModuleDefaultViews(ctx, previous, next, prior, target)
-}
-
-func (r definitionConfigRuntime) CheckDefinitionViews(ctx context.Context, tx *sql.Tx, tenantID, projectID string, previous, next ProjectConfig, prior, target *ProjectDefinition) error {
-	return (runtimeConfigScope{tx: tx, tenant: tenantID, project: projectID}).checkDefinitionViews(ctx, previous, next, prior, target)
-}
-
-func (r definitionConfigRuntime) RequireProjectViewCriteriaPolicyChange(role string, prior, target *ProjectDefinition) error {
-	return configengine.RequireProjectViewCriteriaPolicyChange(role, prior, target)
-}
-
-func (r definitionConfigRuntime) BuildRecordFlowSnapshot(definition ProjectDefinition, kind ProjectWorkItemType, workflowID string) ([]byte, error) {
-	return configengine.BuildRecordFlowSnapshot(definition, kind, workflowID)
-}
-
-func (r definitionConfigRuntime) SnapshotSharedViews(ctx context.Context, tx *sql.Tx, tenantID, projectID string, config ProjectConfig, definition *ProjectDefinition) ([]configmodel.TemplateViewSnapshot, error) {
+func snapshotSharedViews(ctx context.Context, tx *sql.Tx, tenantID, projectID string, config ProjectConfig, definition *ProjectDefinition) ([]configmodel.TemplateViewSnapshot, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT id, revision, settings FROM project_views
 		WHERE tenant_id = $1 AND project_id = $2 AND visibility = 'shared' AND access_mode = 'project' AND deleted_at IS NULL
 		ORDER BY settings->>'name', id`, tenantID, projectID)
@@ -114,31 +38,7 @@ func (r definitionConfigRuntime) SnapshotSharedViews(ctx context.Context, tx *sq
 	return configengine.FilterPortableSharedViews(views, config, definition), nil
 }
 
-func (r definitionConfigRuntime) NormalizeTemplateViewSnapshots(views []configmodel.TemplateViewSnapshot) error {
-	return configengine.NormalizeTemplateViewSnapshots(views)
-}
-
-func (r definitionConfigRuntime) NormalizeTemplateViewScope(input *ViewInput) error {
-	return configengine.NormalizeTemplateViewScope(input)
-}
-
-func (r definitionConfigRuntime) NormalizeTemplateDraftSharedViews(views []configmodel.TemplateViewSnapshot) error {
-	return configengine.NormalizeTemplateDraftSharedViews(views)
-}
-
-func (r definitionConfigRuntime) ValidateTemplateCreationViews(config ProjectConfig, definition *ProjectDefinition, views []configmodel.TemplateViewSnapshot) error {
-	return configengine.ValidateTemplateCreationViews(config, definition, views)
-}
-
-func (r definitionConfigRuntime) ValidateTemplatePublicationViews(config ProjectConfig, definition *ProjectDefinition, views []configmodel.TemplateViewSnapshot) error {
-	return configengine.ValidateTemplatePublicationViews(config, definition, views)
-}
-
-func (r definitionConfigRuntime) RedactTemplatePreview(includeRestricted bool, bundle configmodel.TemplateBundle) (ProjectConfig, *ProjectDefinition, []configmodel.TemplateViewSnapshot) {
-	return configengine.RedactTemplatePreview(includeRestricted, bundle)
-}
-
-func (r definitionConfigRuntime) FilterTemplateReleaseMemberVisibility(ctx context.Context, tx *sql.Tx, actor configmodel.Actor, spaceID string, release *ProjectTemplateRelease) error {
+func filterTemplateReleaseMemberVisibility(ctx context.Context, tx *sql.Tx, actor configmodel.Actor, spaceID string, release *ProjectTemplateRelease) error {
 	var groups []string
 	if actor.Kind() != authz.Installation {
 		var err error
@@ -152,7 +52,7 @@ func (r definitionConfigRuntime) FilterTemplateReleaseMemberVisibility(ctx conte
 	return nil
 }
 
-func (r definitionConfigRuntime) PrepareSharedViewSettings(definition *ProjectDefinition, previous *viewskit.SavedView, input ViewInput) (string, error) {
+func prepareSharedViewSettings(definition *ProjectDefinition, previous *viewskit.SavedView, input ViewInput) (string, error) {
 	var binding string
 	var err error
 	if previous != nil {
@@ -170,19 +70,7 @@ func (r definitionConfigRuntime) PrepareSharedViewSettings(definition *ProjectDe
 	return string(encoded), nil
 }
 
-func (r definitionConfigRuntime) ReadTemplateUpgradeProjectViews(ctx context.Context, tx *sql.Tx, tenantID, projectID string) ([]viewskit.SavedView, error) {
-	return readTemplateUpgradeProjectViewsTx(ctx, runtimeConfigScope{tx: tx, tenant: tenantID, project: projectID})
-}
-
-func (r definitionConfigRuntime) CheckTemplateUpgradeViews(ctx context.Context, tx *sql.Tx, tenantID, projectID string,
-	previousConfig, nextConfig ProjectConfig, prior, target *ProjectDefinition,
-	previousViews []viewskit.SavedView, nextViews []configmodel.TemplateViewSnapshot,
-) error {
-	return (runtimeConfigScope{tx: tx, tenant: tenantID, project: projectID}).checkTemplateUpgradeViews(
-		ctx, previousConfig, nextConfig, prior, target, previousViews, nextViews)
-}
-
-func (r definitionConfigRuntime) PreviewCrossProjectDateRuleBindings(ctx context.Context, tx *sql.Tx, actor configmodel.Actor,
+func (s *Service) previewCrossProjectDateRuleBindings(ctx context.Context, tx *sql.Tx, actor configmodel.Actor,
 	definition *ProjectDefinition, bindings []ProjectCrossProjectDateRuleBinding, write bool,
 ) ([]ProjectCrossProjectDateRuleSlot, []planningkit.DateRuleBindingVersion, *ConfigurationIssue, error) {
 	slots := configengine.ProjectCrossProjectDateRuleSlots(definition)
@@ -192,8 +80,9 @@ func (r definitionConfigRuntime) PreviewCrossProjectDateRuleBindings(ctx context
 	if len(bindings) == 0 {
 		return slots, []planningkit.DateRuleBindingVersion{}, nil, nil
 	}
-	if r.service == nil || r.service.planningWriter == nil {
-		return nil, nil, nil, errors.New("definition service has no planning writer")
+	planningWriter, err := s.requirePlanningWriter()
+	if err != nil {
+		return nil, nil, nil, err
 	}
 	planActor := planningActor(actor)
 	versions := make([]planningkit.DateRuleBindingVersion, 0, len(bindings))
@@ -203,7 +92,7 @@ func (r definitionConfigRuntime) PreviewCrossProjectDateRuleBindings(ctx context
 		version, cached := seen[ref]
 		if !cached {
 			var err error
-			version, err = r.service.planningWriter.VerifyEndpoint(ctx, tx, planActor, ref, write)
+			version, err = planningWriter.VerifyEndpoint(ctx, tx, planActor, ref, write)
 			if planningkit.IsProjectCrossProjectDateRuleBindingUnavailable(err) {
 				issue := planningkit.ProjectCrossProjectDateRuleBindingUnavailable()
 				return slots, nil, &ConfigurationIssue{Code: issue.Code, Message: issue.Message}, nil
@@ -218,15 +107,7 @@ func (r definitionConfigRuntime) PreviewCrossProjectDateRuleBindings(ctx context
 	return slots, versions, nil, nil
 }
 
-func (r definitionConfigRuntime) TemplateOffersSamples(templateID string) bool {
-	return configengine.TemplateOffersSamples(templateID)
-}
-
-func (r definitionConfigRuntime) TemplateSampleTypeIssues(templateID string, types []Type) []ConfigurationIssue {
-	return configengine.TemplateSampleTypeIssues(templateID, types)
-}
-
-func (r definitionConfigRuntime) SimulateProjectDefinition(ctx context.Context, tx *sql.Tx, tenantID, projectID, _ string,
+func simulateProjectDefinition(ctx context.Context, tx *sql.Tx, tenantID, projectID string,
 	draft ProjectDefinitionDraft, input ProjectDefinitionSimulationInput,
 ) (ProjectDefinitionSimulationResult, error) {
 	var spaceID string
@@ -280,7 +161,7 @@ func (r definitionConfigRuntime) SimulateProjectDefinition(ctx context.Context, 
 	}, nil
 }
 
-func (r definitionConfigRuntime) SimulateTemplateDraft(ctx context.Context, tx *sql.Tx, tenantID, spaceID string,
+func simulateTemplateDraft(ctx context.Context, tx *sql.Tx, tenantID, spaceID string,
 	bundle configmodel.TemplateBundle, input TemplateSimulationInput,
 ) (TemplateSimulationResult, error) {
 	return configengine.ReplayDefinitionSimulation(bundle, input, configengine.SimulationOptions{
@@ -288,31 +169,11 @@ func (r definitionConfigRuntime) SimulateTemplateDraft(ctx context.Context, tx *
 	})
 }
 
-func (r definitionConfigRuntime) ValidateTemplateSimulationInput(input TemplateSimulationInput) error {
-	return configengine.ValidateTemplateSimulationInput(input)
-}
-
-func (r definitionConfigRuntime) DiffProjectDefinitions(previous, proposed ProjectDefinition) ([]ProjectDefinitionPublishChange, map[string]bool, map[string]bool) {
-	return configengine.DiffProjectDefinitions(previous, proposed)
-}
-
-func (r definitionConfigRuntime) CompareProjectDefinitionHistory(previous, next ProjectDefinition) ([]ProjectDefinitionReleaseChange, error) {
-	return configengine.CompareProjectDefinitionHistory(previous, next)
-}
-
-func (r definitionConfigRuntime) CheckWorkItemTypeReuseClaims(current, proposed ProjectDefinition, claims []configmodel.ReuseComponentMapping) error {
-	return configengine.CheckWorkItemTypeReuseClaims(current, proposed, claims)
-}
-
-func (r definitionConfigRuntime) ExtractWorkItemTypeReuseClosure(definition ProjectDefinition, typeID string) (ProjectDefinition, error) {
-	return configengine.ExtractWorkItemTypeReuseClosure(definition, typeID)
-}
-
-func (r definitionConfigRuntime) PrepareWorkItemTypeReuseDefinition(ctx context.Context, tx *sql.Tx, tenantID, projectID string,
+func prepareWorkItemTypeReuseDefinition(ctx context.Context, tx *sql.Tx, tenantID, projectID string,
 	current, source ProjectDefinition, sourceTypeID string, groupMappings map[string]string, existing []configmodel.ReuseComponentMapping,
 ) (ProjectDefinition, []configmodel.ReuseComponentMapping, string, bool, error) {
 	var result ProjectDefinition
-	scope := runtimeConfigScope{tx: tx, tenant: tenantID, project: projectID}
+	scope := configScope{tx: tx, tenant: tenantID, project: projectID}
 	mappings := make([]reuseComponentState, len(existing))
 	mappedBySource := make(map[ProjectTemplateImportReference]reuseComponentState, len(existing))
 	mappedByLocal := make(map[ProjectTemplateImportReference]reuseComponentState, len(existing))
@@ -396,26 +257,6 @@ func (r definitionConfigRuntime) PrepareWorkItemTypeReuseDefinition(ctx context.
 	}
 	targetTypeID := ids[ProjectTemplateImportReference{Kind: configengine.ProjectDefinitionType, ID: sourceTypeID}]
 	return result, selected, targetTypeID, changed, nil
-}
-
-func (r definitionConfigRuntime) PlanProjectTemplateImport(source, target configmodel.TemplateBundle,
-	selections []ProjectTemplateImportReference, renames []ProjectTemplateImportRename,
-) (configmodel.TemplateBundle, []ProjectTemplateImportItem, error) {
-	return configengine.PlanProjectTemplateImport(source, target, selections, renames)
-}
-
-func (r definitionConfigRuntime) ProjectTemplateImportSubset(merged configmodel.TemplateBundle, items []ProjectTemplateImportItem) configmodel.TemplateBundle {
-	return configengine.ProjectTemplateImportSubset(merged, items)
-}
-
-func (r definitionConfigRuntime) MergeTemplateUpgradeContents(base, local, incoming configmodel.TemplateBundle,
-	resolutions map[string]string, protected map[string]bool,
-) (configmodel.TemplateBundle, []ProjectTemplateUpgradeChange, error) {
-	return configengine.MergeTemplateUpgradeContents(base, local, incoming, resolutions, protected)
-}
-
-func (r definitionConfigRuntime) CloneWorkItemVisibilityRules(rules []WorkItemVisibilityRule) []WorkItemVisibilityRule {
-	return configengine.CloneWorkItemVisibilityRules(rules)
 }
 
 func remapReuseDefinitionGroups(definition *ProjectDefinition, mappings map[string]string) {

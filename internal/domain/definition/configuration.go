@@ -8,6 +8,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"ones.local/backend/internal/definitionkit/configengine"
 	"ones.local/backend/internal/planningkit"
 	platformid "ones.local/backend/internal/platform/id"
 )
@@ -72,7 +73,7 @@ func manageProjectConfiguration(ctx context.Context, tx *sql.Tx, actor Actor, pr
 	return revision, memberRole, nil
 }
 
-func readConfig(ctx context.Context, runtime ConfigRuntime, tx *sql.Tx, tenantID, projectID string, revision int64) (ProjectConfig, error) {
+func readConfig(ctx context.Context, tx *sql.Tx, tenantID, projectID string, revision int64) (ProjectConfig, error) {
 	types, err := loadProjectTypes(ctx, tx, tenantID, projectID)
 	if err != nil {
 		return ProjectConfig{}, err
@@ -87,7 +88,7 @@ func readConfig(ctx context.Context, runtime ConfigRuntime, tx *sql.Tx, tenantID
 	if err != nil {
 		return ProjectConfig{}, err
 	}
-	taskTemplates, err := runtime.LoadTaskTemplates(ctx, tx, tenantID, projectID, revision)
+	taskTemplates, err := loadTaskTemplatesTx(ctx, tx, tenantID, projectID, revision)
 	if err != nil {
 		return ProjectConfig{}, err
 	}
@@ -123,24 +124,16 @@ func readConfig(ctx context.Context, runtime ConfigRuntime, tx *sql.Tx, tenantID
 }
 
 func (s *Service) Config(ctx context.Context, actor Actor, projectID string) (ProjectConfig, error) {
-	runtime, err := s.requireConfigRuntime()
-	if err != nil {
-		return ProjectConfig{}, err
-	}
 	return readSpaceValue(ctx, s, func(tx *sql.Tx) (ProjectConfig, error) {
 		revision, _, err := manageProjectConfiguration(ctx, tx, actor, projectID, false)
 		if err != nil {
 			return ProjectConfig{}, err
 		}
-		return readConfig(ctx, runtime, tx, actor.TenantID(), projectID, revision)
+		return readConfig(ctx, tx, actor.TenantID(), projectID, revision)
 	})
 }
 
 func (s *Service) PublishConfig(ctx context.Context, actor Actor, projectID string, input ProjectContentInput) (ProjectConfig, error) {
-	runtime, err := s.requireConfigRuntime()
-	if err != nil {
-		return ProjectConfig{}, err
-	}
 	return writeSpaceValue(ctx, s, func(tx *sql.Tx) (ProjectConfig, error) {
 		revision, _, err := manageProjectConfiguration(ctx, tx, actor, projectID, true)
 		if err != nil {
@@ -149,7 +142,7 @@ func (s *Service) PublishConfig(ctx context.Context, actor Actor, projectID stri
 		if input.Revision != revision {
 			return ProjectConfig{}, conflict("stale_config_revision", "项目配置已更新，请刷新后再发布")
 		}
-		previous, err := readConfig(ctx, runtime, tx, actor.TenantID(), projectID, revision)
+		previous, err := readConfig(ctx, tx, actor.TenantID(), projectID, revision)
 		if err != nil {
 			return ProjectConfig{}, err
 		}
@@ -170,25 +163,25 @@ func (s *Service) PublishConfig(ctx context.Context, actor Actor, projectID stri
 		if input.RecordNumberSeries != nil {
 			next.RecordNumberSeries = input.RecordNumberSeries
 		}
-		next.TaskTemplates, err = runtime.MaterializeTaskTemplateResources(next.TaskTemplates, &definition, true)
+		next.TaskTemplates, err = configengine.MaterializeTaskTemplateResources(next.TaskTemplates, &definition, true)
 		if err != nil {
 			return ProjectConfig{}, err
 		}
-		next, err = runtime.NormalizeConfigWithCatalog(next, &definition)
+		next, err = configengine.NormalizeConfigWithCatalog(next, &definition)
 		if err != nil {
 			return ProjectConfig{}, err
 		}
-		if err := runtime.ValidateTaskTemplateCreateForms(definition, next.TaskTemplates); err != nil {
+		if err := configengine.ValidateTaskTemplateCreateForms(definition, next.TaskTemplates); err != nil {
 			return ProjectConfig{}, err
 		}
-		if err := runtime.ValidateAutomationTemplates(next.AutomationTemplates, next.Types, &definition); err != nil {
+		if err := configengine.ValidateAutomationTemplates(next.AutomationTemplates, next.Types, &definition); err != nil {
 			return ProjectConfig{}, err
 		}
-		if err := runtime.CheckModuleDefaultViews(ctx, tx, actor.TenantID(), projectID, previous, next, &definition, &definition); err != nil {
+		scope := configScope{service: s, tx: tx, tenant: actor.TenantID(), project: projectID}
+		if err := scope.checkModuleDefaultViews(ctx, previous, next, &definition, &definition); err != nil {
 			return ProjectConfig{}, err
 		}
 		next.Revision++
-		scope := configScope{service: s, tx: tx, tenant: actor.TenantID(), project: projectID}
 		if err := scope.persist(ctx, previous, next, definition, definitionPublication{}); err != nil {
 			return ProjectConfig{}, err
 		}
@@ -202,11 +195,7 @@ func (s *Service) PublishConfig(ctx context.Context, actor Actor, projectID stri
 }
 
 func (s *Service) CreateProject(ctx context.Context, actor Actor, input CreateProjectInput) (Project, error) {
-	runtime, err := s.requireConfigRuntime()
-	if err != nil {
-		return Project{}, err
-	}
-	if err := normalizeProjectCreation(runtime, &input); err != nil {
+	if err := normalizeProjectCreation(&input); err != nil {
 		return Project{}, err
 	}
 	// Replays must see a successful prior creation after waiting for its key lock.
@@ -219,11 +208,11 @@ func (s *Service) CreateProject(ctx context.Context, actor Actor, input CreatePr
 		}
 		var requestHash [32]byte
 		if input.IdempotencyKey != "" {
-			var replay Project
-			replay, requestHash, err = projectCreationReplay(ctx, tx, actor, input)
+			replay, hash, err := projectCreationReplay(ctx, tx, actor, input)
 			if err != nil {
 				return Project{}, err
 			}
+			requestHash = hash
 			if replay.ID != "" {
 				return replay, nil
 			}
@@ -248,7 +237,7 @@ func (s *Service) CreateProject(ctx context.Context, actor Actor, input CreatePr
 				return Project{}, err
 			}
 		}
-		plan, err := s.prepareProjectCreation(ctx, tx, runtime, actor, input, true)
+		plan, err := s.prepareProjectCreation(ctx, tx, actor, input, true)
 		if err != nil {
 			return Project{}, err
 		}
@@ -256,7 +245,7 @@ func (s *Service) CreateProject(ctx context.Context, actor Actor, input CreatePr
 			return Project{}, invalid("project_creation_group_mapping_preview_required", "使用权限组映射建项时须重新预检并提交摘要")
 		}
 		if input.PreviewHash != "" {
-			preview, err := plan.preview(ctx, s, runtime, tx, actor, input, true)
+			preview, err := plan.preview(ctx, s, tx, actor, input, true)
 			if err != nil {
 				return Project{}, err
 			}
@@ -298,7 +287,7 @@ func (s *Service) CreateProject(ctx context.Context, actor Actor, input CreatePr
 			return Project{}, err
 		}
 		scope := configScope{service: s, tx: tx, tenant: actor.TenantID(), project: result.ID}
-		viewIDs, err := s.restoreSharedViews(ctx, tx, runtime, actor, result.ID, plan.sharedViews, plan.definition)
+		viewIDs, err := s.restoreSharedViews(ctx, tx, actor, result.ID, plan.sharedViews, plan.definition)
 		if err != nil {
 			return Project{}, err
 		}
@@ -313,7 +302,7 @@ func (s *Service) CreateProject(ctx context.Context, actor Actor, input CreatePr
 		if err := scope.persist(ctx, ProjectConfig{}, config, *plan.definition, definitionPublication{}); err != nil {
 			return Project{}, err
 		}
-		if err := runtime.CheckModuleDefaultViews(ctx, tx, actor.TenantID(), result.ID, ProjectConfig{}, config, nil, plan.definition); err != nil {
+		if err := scope.checkModuleDefaultViews(ctx, ProjectConfig{}, config, nil, plan.definition); err != nil {
 			return Project{}, err
 		}
 		createdData := map[string]any{"spaceId": result.SpaceID}
@@ -384,9 +373,9 @@ type projectTemplateSource struct {
 	revision int64
 }
 
-func loadProjectTemplate(ctx context.Context, runtime ConfigRuntime, tx *sql.Tx, actor Actor, input CreateProjectInput) (projectTemplateSource, error) {
+func loadProjectTemplate(ctx context.Context, tx *sql.Tx, actor Actor, input CreateProjectInput) (projectTemplateSource, error) {
 	if builtin, ok := findBuiltinProjectTemplate(input.TemplateID); ok {
-		contents, err := builtin.contents(runtime)
+		contents, err := builtin.contents()
 		return projectTemplateSource{contents: contents}, err
 	}
 	var raw []byte
@@ -409,11 +398,11 @@ func loadProjectTemplate(ctx context.Context, runtime ConfigRuntime, tx *sql.Tx,
 	if input.SpaceID != spaceID {
 		return projectTemplateSource{}, invalid("space_template_scope_mismatch", "空间项目模板只能在其所属空间内使用")
 	}
-	contents, err := decodeProjectTemplateSnapshot(runtime, raw)
+	contents, err := decodeProjectTemplateSnapshot(raw)
 	return projectTemplateSource{contents: contents, revision: revision}, err
 }
 
-func (s *Service) restoreSharedViews(ctx context.Context, tx *sql.Tx, runtime ConfigRuntime, actor Actor, projectID string,
+func (s *Service) restoreSharedViews(ctx context.Context, tx *sql.Tx, actor Actor, projectID string,
 	views []ProjectTemplateSharedView, definition *ProjectDefinition,
 ) (map[string]string, error) {
 	ids := make(map[string]string, len(views))
@@ -430,10 +419,10 @@ func (s *Service) restoreSharedViews(ctx context.Context, tx *sql.Tx, runtime Co
 		if input.Visibility != "shared" {
 			continue
 		}
-		if err := runtime.NormalizeTemplateViewScope(&input); err != nil {
+		if err := configengine.NormalizeTemplateViewScope(&input); err != nil {
 			return nil, err
 		}
-		settings, err := runtime.PrepareSharedViewSettings(definition, nil, input)
+		settings, err := prepareSharedViewSettings(definition, nil, input)
 		if err != nil {
 			return nil, err
 		}

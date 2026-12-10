@@ -18,11 +18,13 @@ import (
 	"ones.local/backend/internal/crossspacekit"
 	"ones.local/backend/internal/definitionkit"
 	"ones.local/backend/internal/domain/definition"
+	domainnotification "ones.local/backend/internal/domain/notification"
 	domainplanning "ones.local/backend/internal/domain/planning"
 	domainsearch "ones.local/backend/internal/domain/search"
 	domainviews "ones.local/backend/internal/domain/views"
 	domainworkitem "ones.local/backend/internal/domain/workitem"
 	"ones.local/backend/internal/identitycontract"
+	"ones.local/backend/internal/notificationkit"
 	"ones.local/backend/internal/planningkit"
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/platform/errs"
@@ -156,6 +158,7 @@ func (c definitionProjectMemberCleanup) InvalidateMemberNodeVotes(ctx context.Co
 	events := workitemkit.ProjectEventWriterFunc(func(ctx context.Context, tx *sql.Tx, _ workitemkit.Actor, projectID, eventType string, resource workitemkit.ProjectEventResource, data any) error {
 		return store.AppendDefinitionProjectEventTx(ctx, tx, c.repo, principal, projectID, eventType, resource.Type, resource.ID, resource.Revision, data)
 	})
+	ctx = notificationkit.WithWriter(ctx, domainnotification.Writer())
 	return domainworkitem.InvalidateMemberNodeVotesTx(ctx, tx, events, workitemkit.Actor{
 		Subject:   actor.Subject,
 		Bearer:    actor.Bearer,

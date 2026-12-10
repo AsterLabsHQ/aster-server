@@ -6,6 +6,7 @@ import (
 	"slices"
 
 	"ones.local/backend/internal/crossspacekit"
+	"ones.local/backend/internal/definitionkit/configengine"
 )
 
 type crossSpaceFlowCatalog struct {
@@ -54,8 +55,8 @@ func projectCrossSpaceFlowWorkflow(workflow ProjectWorkflow, target bool) CrossS
 	result := CrossSpaceFlowWorkflow{ID: workflow.ID, Name: workflow.Name}
 	if workflow.NodeFlow != nil {
 		for _, node := range workflow.NodeFlow.Nodes {
-			if crossSpaceFlowAutomaticNode(node) || (!target && !node.Restricted &&
-				(node.Completion != automaticNodeCompletion || validProjectAutomaticNode(node))) {
+			if configengine.CrossSpaceFlowAutomaticNode(node) || (!target && !node.Restricted &&
+				(node.Completion != automaticNodeCompletion || configengine.ValidProjectAutomaticNode(node))) {
 				result.Nodes = append(result.Nodes, CrossSpaceFlowItem{ID: node.ID, Name: node.Name, Automatic: node.Completion == automaticNodeCompletion})
 			}
 		}
@@ -83,7 +84,7 @@ func projectCrossSpaceFlowPrerequisiteTarget(workflow ProjectWorkflow) CrossSpac
 	}
 	result := CrossSpaceFlowWorkflow{ID: workflow.ID, Name: workflow.Name}
 	for _, node := range workflow.NodeFlow.Nodes {
-		result.Nodes = append(result.Nodes, CrossSpaceFlowItem{ID: node.ID, Name: node.Name, Automatic: validProjectAutomaticNode(node)})
+		result.Nodes = append(result.Nodes, CrossSpaceFlowItem{ID: node.ID, Name: node.Name, Automatic: configengine.ValidProjectAutomaticNode(node)})
 	}
 	return result
 }

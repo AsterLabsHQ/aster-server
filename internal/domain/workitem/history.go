@@ -326,18 +326,6 @@ func projectRecordHistoryEntry(ctx context.Context, access recordAccess, record 
 	if entry.Type == eventkit.RecordReviewIssueRaisedEvent {
 		return projectRecordReviewIssueHistory(ctx, access, record, entry)
 	}
-	if entry.Type == eventkit.RecordNodeAssigneesChangedEvent {
-		var step struct {
-			NodeID     string `json:"nodeId"`
-			WorkflowID string `json:"workflowId"`
-		}
-		if err := json.Unmarshal(entry.Data, &step); err != nil {
-			return err
-		}
-		var err error
-		entry.Data, err = json.Marshal(step)
-		return err
-	}
 	if readable != nil {
 		entry.Changes = slices.DeleteFunc(entry.Changes, func(change RecordHistoryChange) bool {
 			if change.FieldID == "" {
@@ -357,27 +345,62 @@ func projectRecordHistoryEntry(ctx context.Context, access recordAccess, record 
 	return projectRecordHistoryData(ctx, access, readable, redactPersonalOpinion, entry)
 }
 
+// History is a display projection. Audit details may acquire additional fields
+// independently of the history API, so only display fields can cross this boundary.
+var recordHistoryFields = map[string][]string{
+	"work_item.created":                       {"typeId", "ownerId", "workflowId", "businessLineId", "displayCode", "origin", "importId"},
+	"work_item.updated":                       {"titleChanged", "fieldIds"},
+	"work_item.status_changed":                {"previousStatus", "status"},
+	"work_item.workflow_migrated":             {"previousWorkflowId", "workflowId", "previousStatus", "status", "previousProjectRevision", "projectRevision", "previousSpaceReleaseRevision", "spaceReleaseRevision", "previousDefinitionSource", "definitionTemplateRevision"},
+	"work_item.schedule_changed":              {"previousSchedule", "schedule"},
+	"work_item.assignees_changed":             {"previousAssigneeIds", "assigneeIds"},
+	"task.assignees_changed":                  {"previousAssigneeIds", "assigneeIds"},
+	eventkit.RecordBusinessLineChangedEvent:   {"previousBusinessLineId", "businessLineId"},
+	eventkit.RecordRolesChangedEvent:          {"roleIds"},
+	eventkit.RecordRoleAppearanceChangedEvent: {"activatedRoleIds", "deactivatedRoleIds"},
+	"work_item.archived":                      {"archivedAt"},
+	"work_item.restored":                      {"previousArchivedAt"},
+	eventkit.RecordDeletedEvent:               {"deletedAt"},
+	eventkit.RecordRecoveredEvent:             {"previousDeletedAt"},
+	eventkit.RecordPlanBaselineCreatedEvent:   {"baselineId"},
+	eventkit.RecordPlanBaselineDeletedEvent:   {"baselineId"},
+	"work_item.linked":                        {"relationId", "sourceId", "targetId"},
+	"work_item.unlinked":                      {"relationId", "sourceId", "targetId"},
+	"work_item.comment_created":               {"recordId", "commentId", "commentRevision"},
+	"work_item.comment_updated":               {"recordId", "commentId", "commentRevision"},
+	"work_item.comment_deleted":               {"recordId", "commentId", "commentRevision"},
+	"work_item.node_activated":                {"nodeId", "attempt", "workflowId"},
+	"work_item.node_confirmed":                {"nodeId", "attempt", "workflowId", "completed", "conclusionId", "conclusionRevised", "conclusionBlocked"},
+	"work_item.node_completed":                {"nodeId", "attempt", "workflowId", "selectedSuccessorIds", "confirmationOverridden", "completionTrigger", "conclusionId", "conclusionOutcome", "conclusionSource"},
+	"work_item.node_returned":                 {"nodeId", "attempt", "workflowId", "targetNodeId", "targetAttempt", "delegated"},
+	eventkit.RecordNodeAssigneesChangedEvent:  {"nodeId", "workflowId"},
+}
+
 func projectRecordHistoryData(ctx context.Context, access recordAccess, readable map[string]bool, redactPersonalOpinion bool, entry *RecordHistoryEntry) error {
-	if len(entry.Data) == 0 {
+	fields := recordHistoryFields[entry.Type]
+	if len(fields) == 0 || len(entry.Data) == 0 {
+		entry.Data = json.RawMessage("{}")
 		return nil
 	}
-	var data map[string]json.RawMessage
-	if err := json.Unmarshal(entry.Data, &data); err != nil {
+	data, err := selectRecordHistoryFields(entry.Data, fields)
+	if err != nil {
 		return err
 	}
-	// Never expose raw internal records.revision in history details.
-	delete(data, "recordRevision")
 	switch entry.Type {
+	case "work_item.schedule_changed":
+		for _, name := range []string{"previousSchedule", "schedule"} {
+			if err := projectRecordHistoryObject(data, name, "startDate", "dueDate", "estimateMinutes"); err != nil {
+				return err
+			}
+		}
+	case "work_item.workflow_migrated":
+		if err := projectRecordHistoryObject(data, "previousDefinitionSource", "templateRevision"); err != nil {
+			return err
+		}
 	case "work_item.node_confirmed":
 		if redactPersonalOpinion {
 			delete(data, "conclusionId")
 			delete(data, "conclusionRevised")
-		}
-	case "work_item.task_dependencies_updated", "work_item.plan_activity_dependencies_updated",
-		"work_item.plan_draft_dependencies_updated", "work_item.cross_project_plan_dependencies_updated":
-		if readable != nil {
-			entry.Data = json.RawMessage("{}")
-			return nil
 		}
 	case "work_item.created", "work_item.updated":
 		if readable != nil {
@@ -406,8 +429,34 @@ func projectRecordHistoryData(ctx context.Context, access recordAccess, readable
 			}
 		}
 	}
-	var err error
 	entry.Data, err = json.Marshal(data)
+	return err
+}
+
+func selectRecordHistoryFields(raw json.RawMessage, fields []string) (map[string]json.RawMessage, error) {
+	var details map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &details); err != nil {
+		return nil, err
+	}
+	data := make(map[string]json.RawMessage, len(fields))
+	for _, field := range fields {
+		if value, ok := details[field]; ok {
+			data[field] = value
+		}
+	}
+	return data, nil
+}
+
+func projectRecordHistoryObject(data map[string]json.RawMessage, field string, allowed ...string) error {
+	raw, ok := data[field]
+	if !ok || string(raw) == "null" {
+		return nil
+	}
+	item, err := selectRecordHistoryFields(raw, allowed)
+	if err != nil {
+		return err
+	}
+	data[field], err = json.Marshal(item)
 	return err
 }
 

@@ -11,6 +11,7 @@ import (
 	"ones.local/backend/internal/authz"
 	"ones.local/backend/internal/authzread"
 	"ones.local/backend/internal/authzsql"
+	"ones.local/backend/internal/definitionkit/configengine"
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/platform/errs"
 )
@@ -457,7 +458,7 @@ func scanAccessibleView(row platformdb.RowScanner) (SavedView, error) {
 	}
 	item.ViewInput, item.treeBinding = settings.ViewInput, settings.TreeBinding
 	item.RecordIDs, item.Access = nil, nil
-	if filter, err := normalizeRecordQueryFilter(item.Filter); err == nil {
+	if filter, err := configengine.NormalizeRecordQueryFilterForRead(item.Filter); err == nil {
 		item.Filter = filter
 	}
 	if tree, err := normalizeProjectTreeViewSettings(item.Tree, item.FormulaSort); err == nil {

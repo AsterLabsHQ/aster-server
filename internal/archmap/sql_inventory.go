@@ -108,6 +108,11 @@ type SQLForeignKey struct {
 	Source            string   `yaml:"source"`
 }
 
+// MutatesRows reports whether a parent update or delete writes child rows.
+func (key SQLForeignKey) MutatesRows() bool {
+	return mutatingSQLAction(key.OnDelete) || mutatingSQLAction(key.OnUpdate)
+}
+
 func WriteSQLInventory(sourceRoot string, output io.Writer) error {
 	inventory, err := InspectSQLInventory(sourceRoot)
 	if err != nil {
@@ -273,7 +278,7 @@ func InspectSQLInventory(sourceRoot string) (SQLInventory, error) {
 			if key.Owner != key.ReferencedOwner {
 				inventory.Counts.CrossDomain++
 			}
-			if mutatingSQLAction(key.OnDelete) || mutatingSQLAction(key.OnUpdate) {
+			if key.MutatesRows() {
 				inventory.Counts.Referential++
 			}
 		}

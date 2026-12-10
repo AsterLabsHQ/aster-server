@@ -3,6 +3,8 @@ package store
 import (
 	"context"
 	"strings"
+
+	"ones.local/backend/internal/platform/validate"
 )
 
 // Only formula filters require advance evaluation of reachable work items.
@@ -79,7 +81,7 @@ func (plan *recordTreePlan) computeFormulaMatches(ctx context.Context, query *re
 	query.predicates = append(query.predicates, "r.id = ANY("+query.bind(ids)+"::uuid[])")
 	matches, err := query.formulaRecordIDs(ctx, plan.access, plan.layers[level].order)
 	if err == nil {
-		plan.formulaMatches[level] = sliceOrEmpty(matches)
+		plan.formulaMatches[level] = validate.SliceOrEmpty(matches)
 	}
 	return err
 }

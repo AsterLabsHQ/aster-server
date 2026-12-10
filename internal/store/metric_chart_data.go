@@ -8,6 +8,7 @@ import (
 	"strconv"
 
 	"ones.local/backend/internal/authz"
+	"ones.local/backend/internal/definitionkit/configengine"
 )
 
 type savedMetricChartData struct {
@@ -39,7 +40,7 @@ func readSavedMetricChartData(ctx context.Context, tx *sql.Tx, holidays Regional
 			}
 			return savedMetricChartData{name: chart.Name, query: *chart.Query, buckets: snapshot.Result.Buckets, snapshot: &snapshot.MetricChartSnapshotSummary}, nil
 		}
-		display, err := normalizeMetricChartDisplay(*chart.Display, *chart.Query)
+		display, err := configengine.NormalizeMetricChartDisplay(*chart.Display, *chart.Query)
 		if err != nil {
 			return savedMetricChartData{}, panoramaMetricChartQueryError(err)
 		}
@@ -71,7 +72,7 @@ func readSavedMetricChartData(ctx context.Context, tx *sql.Tx, holidays Regional
 		if err != nil {
 			return savedMetricChartData{}, projectViewMetricChartQueryError(err)
 		}
-		display, err := normalizeMetricChartDisplay(*chart.Display, plan.input)
+		display, err := configengine.NormalizeMetricChartDisplay(*chart.Display, plan.input)
 		if err != nil {
 			return savedMetricChartData{}, projectViewMetricChartQueryError(err)
 		}

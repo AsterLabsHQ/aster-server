@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+
+	"ones.local/backend/internal/definitionkit/configengine"
 )
 
 func findProjectViewMetricChart(ctx context.Context, tx *sql.Tx, actor Principal, projectID, viewID, chartID string) (SavedView, MetricChart, error) {
@@ -71,7 +73,7 @@ func findProjectViewMetricOwner(ctx context.Context, tx *sql.Tx, actor Principal
 }
 
 func projectViewMetricChartMetadata(ctx context.Context, tx *sql.Tx, actor Principal, projectID string, view SavedView, chart *MetricChart) error {
-	display, err := normalizeMetricChartDisplay(*chart.Display, *chart.Query)
+	display, err := configengine.NormalizeMetricChartDisplay(*chart.Display, *chart.Query)
 	if err == nil {
 		err = validateProjectViewMetricQuery(ctx, tx, actor, projectID, view, *chart.Query)
 	}

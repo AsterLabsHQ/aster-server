@@ -9,19 +9,19 @@ import (
 )
 
 func TestSavedViewBusinessLineReferencesAreSpaceScoped(t *testing.T) {
-	catalog := viewCatalog{businessLineIDs: map[string]bool{"retired-local": true}}
+	catalog := configengine.ViewCatalog{BusinessLineIDs: map[string]bool{"retired-local": true}}
 	view := ViewInput{Name: "Design", Visibility: "shared", Mode: "list", CriteriaAudience: projectViewCriteriaReaders}
 	view.BusinessLineFilter = &BusinessLineFilter{LineIDs: []string{"retired-local"}}
-	if err := catalog.validate(view); err != nil {
+	if err := catalog.Validate(view); err != nil {
 		t.Fatalf("an existing retired line must remain usable: %v", err)
 	}
 	view.BusinessLineFilter = &BusinessLineFilter{LineIDs: []string{"other-space"}, IncludeUnassigned: true}
 	var domain *Error
-	if err := catalog.validate(view); !errors.As(err, &domain) || domain.Code != "unknown_view_business_line" {
+	if err := catalog.Validate(view); !errors.As(err, &domain) || domain.Code != "unknown_view_business_line" {
 		t.Fatalf("foreign local line reference was accepted: %v", err)
 	}
 	view.BusinessLineFilter = &BusinessLineFilter{RoutingKeys: []string{"unmapped"}}
-	if err := catalog.validate(view); err != nil {
+	if err := catalog.Validate(view); err != nil {
 		t.Fatalf("portable filters may refer to a key before its destination config exists: %v", err)
 	}
 }
@@ -31,7 +31,7 @@ func TestProjectTemplateViewBusinessLineFilterIsPortableAndCanonical(t *testing.
 		Name: "Delivery", Visibility: "shared", Mode: "board",
 		BusinessLineFilter: &BusinessLineFilter{LineIDs: []string{"local"}},
 	}}
-	catalog := viewCatalog{businessLineIDs: map[string]bool{"local": true}}
+	catalog := configengine.ViewCatalog{BusinessLineIDs: map[string]bool{"local": true}}
 	var domain *Error
 	if err := validateProjectTemplateView(&view, catalog, map[string]ViewInput{}); !errors.As(err, &domain) || domain.Code != "invalid_template_shared_view" {
 		t.Fatalf("a reusable view accepted a local line identifier: %v", err)
@@ -45,7 +45,7 @@ func TestProjectTemplateViewBusinessLineFilterIsPortableAndCanonical(t *testing.
 	}
 	view.BusinessLineFilter = original
 	mapped := map[string]ViewInput{}
-	if err := validateProjectTemplateView(&view, viewCatalog{}, mapped); err != nil {
+	if err := validateProjectTemplateView(&view, configengine.ViewCatalog{}, mapped); err != nil {
 		t.Fatalf("a portable condition was rejected: %v", err)
 	}
 	if captured := mapped[view.SourceID].BusinessLineFilter; captured == nil ||

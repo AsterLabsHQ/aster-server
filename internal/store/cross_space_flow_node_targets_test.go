@@ -4,6 +4,8 @@ import (
 	"errors"
 	"slices"
 	"testing"
+
+	"ones.local/backend/internal/definitionkit/configengine"
 )
 
 func requireFlowTargetErrorCode(t *testing.T, err error, code string) {
@@ -158,7 +160,7 @@ func TestAutomaticDeliverableNodeConfigurationAndCrossSpaceTargets(t *testing.T)
 	}
 	workflow := valid.Workflows[0]
 	node := workflow.NodeFlow.Nodes[1]
-	if crossSpaceFlowAutomaticNode(node) {
+	if configengine.CrossSpaceFlowAutomaticNode(node) {
 		t.Fatal("delivery-driven node passed the external completion runtime guard")
 	}
 	external := projectCrossSpaceFlowWorkflow(workflow, true)

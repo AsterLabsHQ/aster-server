@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"ones.local/backend/internal/authz"
+	"ones.local/backend/internal/definitionkit/configengine"
 	"ones.local/backend/internal/platform/errs"
 	platformid "ones.local/backend/internal/platform/id"
 )
@@ -186,11 +187,11 @@ type treeLayer struct {
 type formulaLayerPlan struct {
 	filter      *RecordQueryFilter
 	sort        *RecordFormulaSort
-	fields      map[string]recordFilterField
+	fields      map[string]configengine.RecordFilterField
 	ids         []string
 	typeID      string
 	candidate   treeLevelSpec
-	computed    []compiledFilterNode
+	computed    []configengine.CompiledRecordFilterNode
 	hasComputed bool
 }
 
@@ -454,14 +455,14 @@ func (plan *treePlan) compileLayerSpec(ctx context.Context, level int, layer tre
 	if view.Filter == nil {
 		return spec, nil, dirRev, nil
 	}
-	fieldIDs := collectRecordFilterFields(*view.Filter, nil)
+	fieldIDs := configengine.CollectRecordFilterFields(*view.Filter, nil)
 	fields, err := loadRecordFilterFields(ctx, plan.access, layer.definition.TypeID, fieldIDs)
 	if err != nil {
 		return treeLevelSpec{}, nil, nil, err
 	}
-	formulaIDs := slices.DeleteFunc(slices.Clone(fieldIDs), func(id string) bool { return !fields[id].formula })
+	formulaIDs := slices.DeleteFunc(slices.Clone(fieldIDs), func(id string) bool { return !fields[id].Formula })
 	if len(formulaIDs) == 0 {
-		nodes, err := compileFilterNode(*view.Filter, fields, filterModeNative)
+		nodes, err := configengine.CompileRecordFilter(*view.Filter, fields, configengine.RecordFilterNative)
 		if err != nil {
 			return treeLevelSpec{}, nil, nil, err
 		}
@@ -469,11 +470,11 @@ func (plan *treePlan) compileLayerSpec(ctx context.Context, level int, layer tre
 		spec.FilterNodes = nodes
 		return spec, nil, dirRev, nil
 	}
-	candidateNodes, err := compileFilterNode(*view.Filter, fields, filterModeCandidate)
+	candidateNodes, err := configengine.CompileRecordFilter(*view.Filter, fields, configengine.RecordFilterCandidate)
 	if err != nil {
 		return treeLevelSpec{}, nil, nil, err
 	}
-	computedNodes, err := compileFilterNode(*view.Filter, fields, filterModeComputed)
+	computedNodes, err := configengine.CompileRecordFilter(*view.Filter, fields, configengine.RecordFilterComputed)
 	if err != nil {
 		return treeLevelSpec{}, nil, nil, err
 	}
@@ -587,7 +588,7 @@ func (plan *treePlan) formulaSortedPicks(ctx context.Context, level int, parents
 	if err != nil {
 		return nil, err
 	}
-	if !fields[layer.view.FormulaSort.FieldID].formula {
+	if !fields[layer.view.FormulaSort.FieldID].Formula {
 		return nil, errs.Invalid("invalid_record_formula_sort", "排序字段须为当前工作项类型的公式字段")
 	}
 	fplan := &formulaLayerPlan{

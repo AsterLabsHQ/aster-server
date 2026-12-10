@@ -348,20 +348,9 @@ func EnteredRecordDone(before, after Record) bool {
 	return StatusCategory(before.Workflow, before.Status) != "done" && StatusCategory(after.Workflow, after.Status) == "done"
 }
 
-// ProjectFormConditionMatches evaluates one form/rule equality condition against values.
+// ProjectFormConditionMatches reports whether an explicit select or boolean condition matches.
 func ProjectFormConditionMatches(condition *configmodel.ProjectFormCondition, values map[string]json.RawMessage) bool {
-	if condition == nil {
-		return true
-	}
-	raw, exists := values[condition.FieldID]
-	if !exists || len(raw) == 0 {
-		return false
-	}
-	var actual, expected any
-	if json.Unmarshal(raw, &actual) != nil || json.Unmarshal(condition.Equals, &expected) != nil {
-		return false
-	}
-	return actual == expected
+	return condition != nil && NodeConditionMatches(configmodel.ProjectNodeCondition(*condition), values)
 }
 
 // RecordCreationRuleMatches checks business-line routing key and all field equality conditions.

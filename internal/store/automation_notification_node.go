@@ -6,6 +6,9 @@ import (
 	"errors"
 	"math"
 	"slices"
+
+	"ones.local/backend/internal/automationkit"
+	"ones.local/backend/internal/definitionkit/configengine"
 )
 
 type automationNotificationNodeOrigin struct {
@@ -14,64 +17,6 @@ type automationNotificationNodeOrigin struct {
 	nodeID     string
 	workflowID string
 	attempt    int
-}
-
-func validateAutomationNotificationNodeTrigger(trigger AutomationTrigger) error {
-	if trigger.EventType != "work_item.node_completed" && trigger.EventType != "work_item.node_activated" &&
-		!isAutomationNodeDeadline(trigger) && !isAutomationNodeDwell(trigger) {
-		return invalidAutomationDefinition("通知触发节点负责人须使用节点计划日期、节点停留、节点开始或节点完成触发器")
-	}
-	if !configIdentifier.MatchString(trigger.WorkflowID) ||
-		(trigger.NodeID != "" && !configIdentifier.MatchString(trigger.NodeID)) ||
-		(trigger.EventType != "work_item.node_activated" && trigger.NodeID == "" && len(trigger.NodeIDs) == 0) {
-		return invalidAutomationDefinition("通知节点负责人须明确选择工作流和节点")
-	}
-	return nil
-}
-
-func validateAutomationNotificationNodeWorkflow(definition *ProjectDefinition, trigger AutomationTrigger) error {
-	// The common trigger validator already verified the type's workflow and
-	// node bindings. Separately require every selected node to be notifyable.
-	if definition == nil {
-		return invalidAutomationNotificationNode()
-	}
-	index := slices.IndexFunc(definition.Workflows, func(workflow ProjectWorkflow) bool { return workflow.ID == trigger.WorkflowID })
-	if index < 0 || definition.Workflows[index].NodeFlow == nil {
-		return invalidAutomationNotificationNode()
-	}
-	flow := definition.Workflows[index].NodeFlow
-	selected := trigger.NodeIDs
-	if trigger.NodeID != "" {
-		selected = []string{trigger.NodeID}
-	}
-	for _, id := range selected {
-		if _, ok := automationNotificationNode(flow, id); !ok {
-			return invalidAutomationNotificationNode()
-		}
-	}
-	if len(selected) == 0 && !slices.ContainsFunc(flow.Nodes, func(node ProjectWorkflowNode) bool {
-		return notificationNodeSupported(node)
-	}) {
-		return invalidAutomationNotificationNode()
-	}
-	return nil
-}
-
-func invalidAutomationNotificationNode() error {
-	return invalidAutomationDefinition("通知节点负责人仅支持当前工作流中未受限的人工节点")
-}
-
-func automationNotificationNode(flow *ProjectNodeFlow, nodeID string) (ProjectWorkflowNode, bool) {
-	index := slices.IndexFunc(flow.Nodes, func(node ProjectWorkflowNode) bool { return node.ID == nodeID })
-	if index < 0 {
-		return ProjectWorkflowNode{}, false
-	}
-	node := flow.Nodes[index]
-	return node, notificationNodeSupported(node)
-}
-
-func notificationNodeSupported(node ProjectWorkflowNode) bool {
-	return !node.Restricted && (node.Completion == "any" || node.Completion == "all")
 }
 
 func automationNotificationNodeCandidates(ctx context.Context, access recordAccess, source Record, action AutomationAction,
@@ -130,7 +75,7 @@ func notificationTriggerOwnerNode(ctx context.Context, access recordAccess, sour
 		origin.attempt < 1 || origin.attempt > math.MaxInt32 || !origin.selectsNode() {
 		return ProjectWorkflowNode{}, automationNotificationNodeMismatch()
 	}
-	node, supported := automationNotificationNode(flow, origin.nodeID)
+	node, supported := configengine.AutomationNotificationNode(flow, origin.nodeID)
 	if !supported || (origin.trigger.EventType != "work_item.node_completed" && source.Status == flow.CompletedStatusID) {
 		return ProjectWorkflowNode{}, automationNotificationNodeMismatch()
 	}
@@ -142,7 +87,7 @@ func automationNotificationNodeOwners(source Record, node ProjectWorkflowNode, a
 		return nil
 	}
 	explicit := assignments[node.ID]
-	switch effectiveNodeAssigneeMode(node) {
+	switch configengine.EffectiveNodeAssigneeMode(node) {
 	case NodeAssigneeModeRoleLinked:
 		var out []string
 		for _, role := range node.RoleIDs {
@@ -203,13 +148,13 @@ func requireAutomationNotificationNodeAttempt(ctx context.Context, access record
 
 func (origin automationNotificationNodeOrigin) matchesAttempt(current, latest int, state string) bool {
 	switch {
-	case isAutomationNodeDeadline(origin.trigger):
+	case automationkit.IsNodeDeadline(origin.trigger):
 		// Match the scheduler's future attempt number for unopened nodes.
 		if current == 0 {
 			return latest < math.MaxInt32 && origin.attempt == latest+1
 		}
 		return origin.attempt == current && (state == nodeInactive || state == nodeWaiting || state == nodeActive)
-	case isAutomationNodeDwell(origin.trigger) || origin.trigger.EventType == "work_item.node_activated":
+	case automationkit.IsNodeDwell(origin.trigger) || origin.trigger.EventType == "work_item.node_activated":
 		return origin.attempt == current && state == nodeActive
 	case origin.trigger.EventType == "work_item.node_completed":
 		return origin.attempt == current && state == nodeCompleted

@@ -17,7 +17,6 @@ import (
 	"time"
 
 	"ones.local/backend/internal/authz"
-	"ones.local/backend/internal/authzsql"
 	"ones.local/backend/internal/definitionkit/configmodel"
 	"ones.local/backend/internal/notificationkit"
 	"ones.local/backend/internal/platform/errs"
@@ -90,6 +89,7 @@ type nodeIntentJob struct {
 	itemCount       int
 	failures        int
 	expired         bool
+	durableConsent  bool
 }
 
 type nodeIntentItem struct {
@@ -386,9 +386,11 @@ func (s *Service) WithdrawRecordNodeIntent(ctx context.Context, actor Actor, pro
 		if err := authorizeNodeIntentWithdrawal(ctx, tx, actor, projectID); err != nil {
 			return err
 		}
-		err := tx.QueryRowContext(ctx, `SELECT id::text,accepted_at,expires_at FROM record_node_intents
+		var expiresAt sql.NullTime
+		err := tx.QueryRowContext(ctx, `SELECT id::text,accepted_at,NULLIF(expires_at,'infinity'::timestamptz) FROM record_node_intents
         WHERE (tenant_id,project_id,id,actor_member_id)=($1,$2,$3,$4) FOR UPDATE`, actor.TenantID(), projectID, id, actor.MemberID()).
-			Scan(&receipt.ID, &receipt.AcceptedAt, &receipt.ExpiresAt)
+			Scan(&receipt.ID, &receipt.AcceptedAt, &expiresAt)
+		receipt.ExpiresAt = expiresAt.Time
 		if errors.Is(err, sql.ErrNoRows) {
 			return missing("node_intent_not_found", "节点提交不存在或无法访问")
 		}
@@ -459,12 +461,12 @@ func (s *Service) consumeNodeIntent(ctx context.Context, candidate nodeIntentCla
 		}
 		job := nodeIntentJob{nodeIntentClaim: candidate}
 		err = tx.QueryRowContext(ctx, `SELECT operation,project_config_revision,member_fence,item_count,failures,
-            expires_at <= clock_timestamp()
+            expires_at <= clock_timestamp(), expires_at = 'infinity'::timestamptz
         FROM record_node_intents
         WHERE (tenant_id,project_id,id,actor_member_id)=($1,$2,$3,$4)
             AND state='pending' AND next_attempt_at <= statement_timestamp()
         FOR UPDATE`, candidate.tenantID, candidate.projectID, candidate.id, candidate.memberID).
-			Scan(&job.operation, &job.projectRevision, &job.memberFence, &job.itemCount, &job.failures, &job.expired)
+			Scan(&job.operation, &job.projectRevision, &job.memberFence, &job.itemCount, &job.failures, &job.expired, &job.durableConsent)
 		if errors.Is(err, sql.ErrNoRows) {
 			return errNodeIntentScopeBusy
 		}
@@ -486,6 +488,11 @@ func (s *Service) consumeNodeIntent(ctx context.Context, candidate nodeIntentCla
 		}
 		if err := persistNodeIntentOutcome(ctx, tx, job, state, code, runErr != nil); err != nil {
 			return errors.Join(runErr, err)
+		}
+		if state == "revoked" && job.durableConsent {
+			if err := writeRevokedConsentNotices(ctx, tx, s.notifications, job.tenantID, []string{job.memberID}); err != nil {
+				return err
+			}
 		}
 		processed = true
 		return nil
@@ -546,6 +553,11 @@ func (s *Service) applyClaimedNodeIntent(ctx context.Context, access recordAcces
 		if err := persistNodeIntentOutcome(ctx, tx, peerErr.peer, "revoked", problem.Code, false); err != nil {
 			return "", "", err
 		}
+		if peerErr.peer.durableConsent {
+			if err := writeRevokedConsentNotices(ctx, tx, s.notifications, peerErr.peer.tenantID, []string{peerErr.peer.memberID}); err != nil {
+				return "", "", err
+			}
+		}
 		return "pending", "node_intent_waiting_for_countersignatures", nil
 	}
 	if errors.As(runErr, &problem) && nodeIntentDomainError(problem) {
@@ -554,7 +566,7 @@ func (s *Service) applyClaimedNodeIntent(ctx context.Context, access recordAcces
 		}
 		return "revoked", problem.Code, nil
 	}
-	if job.failures+1 >= maxNodeIntentFailures {
+	if job.failures+1 >= maxNodeIntentFailures && !job.durableConsent {
 		return "blocked", "intent_technical_failure_limit", runErr
 	}
 	return "pending", "intent_technical_failure", runErr
@@ -681,64 +693,19 @@ func (s *Service) prepareNodeIntentItem(ctx context.Context, rootAccess recordAc
 	return preparedNodeIntent{access: winner.access, action: action, winner: winner.job, consumed: consumed}, nil
 }
 
-// notifyRevokedCosignSubmittersTx delivers an in-app notification to each active
-// submitter whose pending cosign confirmation was invalidated by an event.
-func (s *Service) notifyRevokedCosignSubmittersTx(ctx context.Context, tx *sql.Tx, actor Actor, projectID, recordID, nodeID string, attempt int, eventType string, revokedMemberIDs []string) error {
-	if len(revokedMemberIDs) == 0 {
+// writeRevokedConsentNotices issues a recipient-only notice. The recipient
+// might have lost access to the work item in the same transaction.
+func writeRevokedConsentNotices(ctx context.Context, tx *sql.Tx, writer notificationkit.Writer, tenantID string, memberIDs []string) error {
+	if len(memberIDs) == 0 {
 		return nil
 	}
-	writer := s.notifications
-	if writer.WriteFollowerNotifications == nil {
-		if ctxWriter, ok := notificationkit.WriterFrom(ctx); ok {
-			writer = ctxWriter
-		}
+	if writer.NotifyNodeConsentRevoked == nil {
+		writer, _ = notificationkit.WriterFrom(ctx)
 	}
-	if writer.WriteFollowerNotifications == nil {
+	if writer.NotifyNodeConsentRevoked == nil {
 		return nil
 	}
-	var eventID string
-	var occurredAt time.Time
-	err := tx.QueryRowContext(ctx, `SELECT id, occurred_at FROM audit_events
-		WHERE tenant_id = $1 AND project_id = $2 AND resource_type = 'work_item' AND resource_id = $3 AND event_type = $4
-		ORDER BY occurred_at DESC, id DESC LIMIT 1`,
-		actor.TenantID(), projectID, recordID, eventType).Scan(&eventID, &occurredAt)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	rows, err := tx.QueryContext(ctx, `SELECT pm.member_id FROM unnest($4::text[]) candidate(member_id)
-		JOIN project_members pm ON (pm.tenant_id, pm.project_id, pm.member_id) = ($1, $2, candidate.member_id)
-		JOIN tenant_members tm ON (tm.tenant_id, tm.id) = (pm.tenant_id, pm.member_id)
-		LEFT JOIN users u ON u.id = tm.user_id
-		JOIN records item ON (item.tenant_id, item.project_id, item.id) = ($1, $2, $3::uuid)
-		WHERE pm.member_id <> $5 AND tm.disabled_at IS NULL AND (tm.user_id IS NULL OR u.status = 'active')
-			AND project_scope_is_active($1, $2)
-			AND `+authzsql.RowVisible(authzsql.Table("item"), authzsql.Ref("pm.member_id"), authzsql.Ref("pm.role='admin'"), authzsql.NotDeleted)+`
-		ORDER BY pm.member_id COLLATE "C"`,
-		actor.TenantID(), projectID, recordID, revokedMemberIDs, actor.MemberID())
-	recipients, err := scanRows(rows, err, func(row scanner) (string, error) {
-		var id string
-		err := row.Scan(&id)
-		return id, err
-	})
-	if err != nil || len(recipients) == 0 {
-		return err
-	}
-	return writer.WriteFollowerNotifications(ctx, tx, notificationkit.FollowerWrite{
-		Event: notificationkit.NotificationEvent{
-			ID:            eventID,
-			Type:          eventType,
-			TenantID:      actor.TenantID(),
-			ProjectID:     projectID,
-			ActorMemberID: actor.MemberID(),
-			OccurredAt:    occurredAt,
-		},
-		RecordID: recordID,
-		NodeID:   nodeID,
-		Attempt:  attempt,
-	}, recipients)
+	return writer.NotifyNodeConsentRevoked(ctx, tx, tenantID, memberIDs)
 }
 
 func countersignaturesMissing() error {
@@ -749,7 +716,7 @@ func gatherNodeIntentConsents(ctx context.Context, primary admittedNodeIntent, i
 	eligible := slices.Sorted(maps.Keys(primary.admission.eligible))
 	rows, err := primary.access.tx.QueryContext(ctx, `SELECT DISTINCT ON (intent.actor_member_id)
             intent.id::text,intent.actor_member_id,intent.project_config_revision,intent.member_fence,
-            item.authorization_fence,item.input
+            item.authorization_fence,item.input,intent.expires_at = 'infinity'::timestamptz
         FROM record_node_intent_items item
         JOIN record_node_intents intent ON (intent.tenant_id,intent.project_id,intent.id)=(item.tenant_id,item.project_id,item.intent_id)
         WHERE (item.tenant_id,item.project_id,item.record_id,item.node_id,item.attempt)=($1,$2,$3,$4,$5)
@@ -762,7 +729,7 @@ func gatherNodeIntentConsents(ctx context.Context, primary admittedNodeIntent, i
 		var peer nodeIntentPeer
 		var raw []byte
 		err := row.Scan(&peer.job.id, &peer.job.memberID, &peer.job.projectRevision, &peer.job.memberFence,
-			&peer.item.fence, &raw)
+			&peer.item.fence, &raw, &peer.job.durableConsent)
 		if err != nil {
 			return nodeIntentPeer{}, err
 		}
@@ -873,9 +840,19 @@ func nodeIntentDomainError(err error) bool {
 func persistNodeIntentOutcome(ctx context.Context, tx *sql.Tx, job nodeIntentJob, state, diagnostic string, technical bool) error {
 	failures := 0
 	delay := 30
+	if job.durableConsent && diagnostic == "node_intent_waiting_for_countersignatures" {
+		// New submissions check their peers immediately. Revisit a waiting
+		// signature only to catch changes outside direct invalidation hooks.
+		delay = 300
+	}
 	if technical {
-		failures = job.failures + 1
+		failures = min(maxNodeIntentFailures, job.failures+1)
 		delay = min(120, 1<<min(failures, 7))
+		if job.durableConsent && failures == maxNodeIntentFailures {
+			// An execution outage cannot erase an otherwise valid vote.
+			// Another participant can still finish the round on a fresh job.
+			delay = 300
+		}
 	}
 	return recordNodeIntentWriter{}.PersistNodeIntentOutcomeTx(ctx, tx, workitemkit.NodeIntentOutcome{
 		TenantID: job.tenantID, ProjectID: job.projectID, ID: job.id,

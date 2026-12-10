@@ -2,11 +2,7 @@ package configengine
 
 import (
 	"encoding/json"
-	"reflect"
-	"slices"
 	"testing"
-
-	"ones.local/backend/internal/testworld/workitemfixture"
 )
 
 func TestNodeAssigneeDefaultsValidation(t *testing.T) {
@@ -88,36 +84,4 @@ func TestNodeAssigneeDefaultConditionChecksEveryBoundType(t *testing.T) {
 	config.Types = nil
 	config.Fields = nil
 	assertNodeAssigneeModeError(t, validateProjectPublication(config), "invalid_node_assignee_default_condition")
-}
-
-func TestNodeAssigneeDefaultsImportAndProjectBindings(t *testing.T) {
-	workflow := ProjectWorkflow{ID: "delivery", NodeFlow: &ProjectNodeFlow{Nodes: []ProjectWorkflowNode{
-		{ID: "start", AssigneeMode: NodeAssigneeModeDirect, AssigneeDefaults: &NodeAssigneeDefaults{
-			Mode: NodeAssigneeDefaultsFirstMatch, Rules: []NodeAssigneeDefaultRule{{ID: "match", BusinessLineKey: "mobile", BindingKey: "team",
-				Conditions: []ProjectFormCondition{{FieldID: "audience", Equals: json.RawMessage(`"ios"`)}}}},
-			Fallback: &NodeAssigneeDefaultSource{BindingKey: "shared"},
-		}},
-		{ID: "review", AssigneeMode: NodeAssigneeModeRoleScope, RoleIDs: []string{"reviewer"}, AssigneeDefaults: &NodeAssigneeDefaults{
-			Mode: NodeAssigneeDefaultsUnion, Rules: []NodeAssigneeDefaultRule{{ID: "match", BusinessLineKey: "web", RoleIDs: []string{"reviewer"}}},
-			Fallback: &NodeAssigneeDefaultSource{RoleIDs: []string{"reviewer"}},
-		}},
-	}}}
-	component := projectImportComponent{Ref: ProjectTemplateImportReference{Kind: projectDefinitionWorkflow, ID: "delivery"}, Definition: workflow}
-	field := ProjectTemplateImportReference{Kind: projectDefinitionField, ID: "audience"}
-	role := ProjectTemplateImportReference{Kind: projectDefinitionRole, ID: "reviewer"}
-	if dependencies := rewriteProjectImportComponent(component, nil, "delivery", "Delivery").Dependencies; !slices.Contains(dependencies, field) || !slices.Contains(dependencies, role) {
-		t.Fatalf("node default dependencies lost during import: %v", dependencies)
-	}
-	imported := rewriteProjectImportComponent(component, map[ProjectTemplateImportReference]string{field: "new-field", role: "new-role"}, "delivery", "Delivery").Definition.(ProjectWorkflow)
-	first, second := imported.NodeFlow.Nodes[0].AssigneeDefaults, imported.NodeFlow.Nodes[1].AssigneeDefaults
-	if first.Rules[0].Conditions[0].FieldID != "new-field" || first.Rules[0].BusinessLineKey != "mobile" || first.Rules[0].BindingKey != "team" ||
-		first.Fallback.BindingKey != "shared" || !slices.Equal(second.Fallback.RoleIDs, []string{"new-role"}) ||
-		!slices.Equal(second.Rules[0].RoleIDs, []string{"new-role"}) || workflow.NodeFlow.Nodes[0].AssigneeDefaults.Rules[0].Conditions[0].FieldID != field.ID {
-		t.Fatalf("rewritten defaults = %+v, %+v", first, second)
-	}
-	release := ProjectDefinition{Workflows: []ProjectWorkflow{workflow}, Roles: []ProjectRoleDefinition{{ID: "reviewer"}},
-		Types: []ProjectWorkItemType{{RoleDefaultRules: []RoleDefaultRule{{RoleID: "reviewer", BindingKey: "shared"}}}}}
-	if got := workitemfixture.ProjectRoleDefaultKeyLimits(&release); !reflect.DeepEqual(got, map[string]int{"team": 50, "shared": 1}) {
-		t.Fatalf("project binding limits = %v", got)
-	}
 }

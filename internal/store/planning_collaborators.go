@@ -11,6 +11,7 @@ import (
 
 	"ones.local/backend/internal/authz"
 	"ones.local/backend/internal/authzsql"
+	"ones.local/backend/internal/definitionkit/configengine"
 	"ones.local/backend/internal/planningkit"
 )
 
@@ -217,7 +218,7 @@ func LoadRecordNodePersonalPlanContextTx(ctx context.Context, tx *sql.Tx, actor 
 		return planningkit.PersonalPlanContext{}, err
 	}
 	return planningkit.PersonalPlanContext{
-		ConfiguredMode:   effectiveNodeScheduleMode(node),
+		ConfiguredMode:   configengine.EffectiveNodeScheduleMode(node),
 		RecordRevision:   record.Revision,
 		WorkItemRevision: planningkit.WorkItemRevision(workItemRevision),
 		Owners:           owners,
@@ -484,7 +485,7 @@ func validateRecordTaskOwnerNode(ctx context.Context, access recordAccess, paren
 		return planningkit.RecordNodeTaskNotFound()
 	}
 	var explicit []string
-	if effectiveNodeAssigneeMode(node) != NodeAssigneeModeRoleLinked {
+	if configengine.EffectiveNodeAssigneeMode(node) != NodeAssigneeModeRoleLinked {
 		sets, err := loadRecordNodeAssigneeSets(ctx, access.tx, access.actor.TenantID, access.projectID, parent.ID)
 		if err != nil {
 			return err

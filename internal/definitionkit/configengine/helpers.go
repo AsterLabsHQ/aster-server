@@ -4,8 +4,6 @@
 package configengine
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"regexp"
 
@@ -224,11 +222,6 @@ func workItemTypeDisabled() error {
 
 func fieldWriteForbidden() error {
 	return forbidden("field_write_forbidden", "当前成员没有该字段的编辑权限")
-}
-
-func RecordQueryChecksum(payload []byte) string {
-	sum := sha256.Sum256(payload)
-	return hex.EncodeToString(sum[:])
 }
 
 func normalizePresetScheduleLink(value *bool) *bool {

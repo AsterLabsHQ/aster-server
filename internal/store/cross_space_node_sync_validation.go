@@ -7,6 +7,7 @@ import (
 	"slices"
 
 	"ones.local/backend/internal/crossspacekit"
+	"ones.local/backend/internal/definitionkit/configengine"
 )
 
 type crossSpaceNodeSyncCatalog struct {
@@ -26,7 +27,7 @@ func loadCrossSpaceNodeSyncCatalog(ctx context.Context, tx *sql.Tx, tenantID str
 	if kind.Disabled {
 		return crossSpaceNodeSyncCatalog{revision: revision}, nil
 	}
-	resolveProjectNodeResources(&definition)
+	configengine.ResolveProjectNodeResources(&definition)
 	roles := indexBy(definition.Roles, func(role ProjectRoleDefinition) string { return role.ID })
 	workflows := indexBy(definition.Workflows, func(flow ProjectWorkflow) string { return flow.ID })
 	var nodes []CrossSpaceNodeSyncCatalogNode
@@ -42,7 +43,7 @@ func loadCrossSpaceNodeSyncCatalog(ctx context.Context, tx *sql.Tx, tenantID str
 			}
 			entry := CrossSpaceNodeSyncCatalogNode{
 				CrossSpaceNodeSyncNodeRef: CrossSpaceNodeSyncNodeRef{WorkflowID: workflowID, NodeID: node.ID},
-				WorkflowName:              workflow.Name, NodeName: node.Name, AssigneeMode: effectiveNodeAssigneeMode(node), Milestone: node.Milestone,
+				WorkflowName:              workflow.Name, NodeName: node.Name, AssigneeMode: configengine.EffectiveNodeAssigneeMode(node), Milestone: node.Milestone,
 			}
 			entry.Assignment.Mode = entry.AssigneeMode
 			entry.Assignment.Milestone = node.Milestone

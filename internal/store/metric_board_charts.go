@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 
+	"ones.local/backend/internal/definitionkit/configengine"
 	"ones.local/backend/internal/viewskit"
 )
 
@@ -29,7 +30,7 @@ func prepareSavedMetricBoardChart(ctx context.Context, tx *sql.Tx, holidays Regi
 	if err != nil {
 		return panoramaMetricPlan{}, MetricChartDisplay{}, metricBoardChartQueryError(err)
 	}
-	display, err := normalizeMetricChartDisplay(*chart.Display, plan.input)
+	display, err := configengine.NormalizeMetricChartDisplay(*chart.Display, plan.input)
 	return plan, display, metricBoardChartQueryError(err)
 }
 

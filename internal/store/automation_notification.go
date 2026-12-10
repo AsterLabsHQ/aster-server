@@ -8,18 +8,19 @@ import (
 
 	"ones.local/backend/internal/authzsql"
 	"ones.local/backend/internal/automationkit"
+	"ones.local/backend/internal/definitionkit/configengine"
 )
 
 const (
-	automationSendNotification                   = "send_notification"
-	automationNotificationMembers                = "members"
-	automationNotificationRoles                  = "roles"
-	automationNotificationRecordAssignees        = "record_assignees"
-	automationNotificationTriggerNodeAssignees   = "trigger_node_assignees"
-	automationNotificationActiveNodeAssignees    = "active_node_assignees"
-	automationNotificationFollowers              = "followers"
-	automationNotificationCreator                = "creator"
-	automationNotificationTriggerActor           = "trigger_actor"
+	automationSendNotification                   = configengine.AutomationSendNotification
+	automationNotificationMembers                = configengine.AutomationNotificationMembers
+	automationNotificationRoles                  = configengine.AutomationNotificationRoles
+	automationNotificationRecordAssignees        = configengine.AutomationNotificationRecordAssignees
+	automationNotificationTriggerNodeAssignees   = configengine.AutomationNotificationTriggerNodeAssignees
+	automationNotificationActiveNodeAssignees    = configengine.AutomationNotificationActiveNodeAssignees
+	automationNotificationFollowers              = configengine.AutomationNotificationFollowers
+	automationNotificationCreator                = configengine.AutomationNotificationCreator
+	automationNotificationTriggerActor           = configengine.AutomationNotificationTriggerActor
 	automationNotificationSourceNodeMismatchCode = "automation_notification_source_node_mismatch"
 )
 
@@ -28,86 +29,6 @@ type AutomationNotificationRecipient = automationkit.AutomationNotificationRecip
 type AutomationNotificationRecipientSkip = automationkit.AutomationNotificationRecipientSkip
 
 type AutomationNotificationRecipientResolution = automationkit.AutomationNotificationRecipientResolution
-
-func validateAutomationNotificationAction(trigger AutomationTrigger, action AutomationAction) error {
-	if action.TypeID != "" || action.Title != "" || action.Values != nil ||
-		action.WorkflowID != "" || action.FromStatusID != "" || action.ToStatusID != "" {
-		return invalidAutomationDefinition("发送通知动作仅填写收件人和通知模板")
-	}
-	if err := validateNotificationTemplate(action.NotificationTemplate, nil, false); err != nil {
-		return err
-	}
-	return ValidateAutomationNotificationRecipients(trigger, action.Recipients)
-}
-
-// ValidateAutomationNotificationRecipients checks selector shape and whether
-// the trigger has the context needed to resolve each selector.
-func ValidateAutomationNotificationRecipients(trigger AutomationTrigger, recipients []AutomationNotificationRecipient) error {
-	if len(recipients) < 1 || len(recipients) > 8 {
-		return invalidAutomationDefinition("请选择 1 至 8 种通知收件人")
-	}
-	seen := make(map[string]bool, len(recipients))
-	for _, selector := range recipients {
-		if seen[selector.Kind] {
-			return invalidAutomationDefinition("通知收件人类别不能重复")
-		}
-		seen[selector.Kind] = true
-		if err := validateAutomationNotificationRecipient(trigger, selector); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func validateAutomationNotificationRecipient(trigger AutomationTrigger, selector AutomationNotificationRecipient) error {
-	if selector.AddedOnly && (selector.Kind != automationNotificationRecordAssignees || trigger.EventType != recordAssigneesChangedEvent) {
-		return invalidAutomationDefinition("仅通知新增负责人须使用工作项负责人变更触发器")
-	}
-	switch selector.Kind {
-	case automationNotificationMembers:
-		if selector.RoleIDs == nil && len(selector.MemberIDs) > 0 && validDefinitionIDs(selector.MemberIDs, 50) {
-			return nil
-		}
-		return invalidAutomationDefinition("指定成员须填写 1 至 50 个不同的成员标识")
-	case automationNotificationRoles:
-		if selector.MemberIDs == nil && len(selector.RoleIDs) > 0 && validDefinitionIDs(selector.RoleIDs, 50) {
-			return nil
-		}
-		return invalidAutomationDefinition("指定角色须填写 1 至 50 个不同的角色标识")
-	}
-	if selector.MemberIDs != nil || selector.RoleIDs != nil {
-		return invalidAutomationDefinition("只有指定成员和角色可以填写相应的标识")
-	}
-	switch selector.Kind {
-	case automationNotificationTriggerNodeAssignees:
-		return validateAutomationNotificationNodeTrigger(trigger)
-	case automationNotificationTriggerActor:
-		if trigger.EventType == "work_item.created" || isAutomationScheduledTrigger(trigger) {
-			return invalidAutomationDefinition("创建工作项和定时触发器不能通知规则触发人")
-		}
-	case automationNotificationRecordAssignees, automationNotificationActiveNodeAssignees,
-		automationNotificationFollowers, automationNotificationCreator:
-	default:
-		return invalidAutomationDefinition("请选择支持的通知收件人类别")
-	}
-	return nil
-}
-
-func validateAutomationNotificationRoleReferences(definition *ProjectDefinition, typeID string, action AutomationAction) error {
-	for _, selector := range action.Recipients {
-		if selector.Kind != automationNotificationRoles {
-			continue
-		}
-		if definition != nil {
-			kind, err := configuredProjectType(*definition, typeID)
-			if err == nil && !slices.ContainsFunc(selector.RoleIDs, func(id string) bool { return !slices.Contains(kind.RoleIDs, id) }) {
-				continue
-			}
-		}
-		return invalidAutomationDefinition("通知收件人须引用触发工作项类型的角色")
-	}
-	return nil
-}
 
 type automationNotificationPlan struct {
 	recipients []string

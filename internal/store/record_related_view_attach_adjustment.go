@@ -8,6 +8,7 @@ import (
 
 	"ones.local/backend/internal/authzsql"
 	"ones.local/backend/internal/crossspacekit"
+	"ones.local/backend/internal/definitionkit/configengine"
 	"ones.local/backend/internal/workitemkit"
 )
 
@@ -157,8 +158,8 @@ func sameRelatedViewAdjustmentValue(before, after json.RawMessage) bool {
 	if bytes.Equal(before, after) {
 		return true
 	}
-	first, firstErr := normalizeRecordFilterValue(before)
-	second, secondErr := normalizeRecordFilterValue(after)
+	first, firstErr := configengine.NormalizeRecordFilterValue(before)
+	second, secondErr := configengine.NormalizeRecordFilterValue(after)
 	return firstErr == nil && secondErr == nil && bytes.Equal(first, second)
 }
 

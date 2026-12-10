@@ -15,6 +15,7 @@ import (
 
 	"ones.local/backend/internal/authz"
 	"ones.local/backend/internal/authzsql"
+	"ones.local/backend/internal/definitionkit/configengine"
 	"ones.local/backend/internal/definitionkit/configmodel"
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/platform/errs"
@@ -175,18 +176,10 @@ type relationDef struct {
 	Hierarchy     bool   `json:"hierarchy,omitempty"`
 }
 
-type hierarchyTreeLevel struct {
-	Kind       string `json:"kind"`
-	TypeID     string `json:"typeId"`
-	RelationID string `json:"relationId,omitempty"`
-}
-
-type hierarchyTree struct {
-	ID         string               `json:"id"`
-	Name       string               `json:"name"`
-	RootTypeID string               `json:"rootTypeId"`
-	Levels     []hierarchyTreeLevel `json:"levels"`
-}
+type (
+	hierarchyTreeLevel = configmodel.ProjectHierarchyTreeLevel
+	hierarchyTree      = configmodel.ProjectHierarchyTree
+)
 
 type projectWorkflowDef struct {
 	ID       string           `json:"id"`
@@ -912,11 +905,11 @@ func normalizeProjectTreeViewSettings(settings *ProjectTreeViewSettings, rootFor
 		if !validProjectTreeViewSort(level.Sort, level.FormulaSort) {
 			return nil, errs.Invalid("invalid_tree_view_sort", "子层的常规排序和公式排序只能选择一种")
 		}
-		if err := normalizeRecordFormulaSort(level.FormulaSort); err != nil {
+		if err := configengine.NormalizeRecordFormulaSort(level.FormulaSort); err != nil {
 			return nil, err
 		}
 		var err error
-		level.Filter, err = normalizeRecordQueryFilter(level.Filter)
+		level.Filter, err = configengine.NormalizeRecordQueryFilterForRead(level.Filter)
 		if err != nil {
 			return nil, err
 		}
@@ -1012,14 +1005,8 @@ func projectTreeViewDefinition(definition *projectDefinition, input ViewInput) (
 		return hierarchyTree{}, "", errs.Invalid("invalid_tree_view_reference", "所选层级树须与视图根类型和显示深度相符")
 	}
 	tree.Levels = tree.Levels[:settings.Depth-1]
-	encoded, err := json.Marshal(struct {
-		ID, RootTypeID string
-		Levels         []hierarchyTreeLevel
-	}{tree.ID, tree.RootTypeID, sliceOrEmpty(tree.Levels)})
-	if err != nil {
-		return hierarchyTree{}, "", err
-	}
-	return tree, recordQueryChecksum(encoded), nil
+	binding, err := configengine.ProjectTreeBinding(tree)
+	return tree, binding, err
 }
 
 func resolveProjectTreeView(definition *projectDefinition, view SavedView) (hierarchyTree, error) {
@@ -1174,12 +1161,12 @@ func validateViewFieldCriteria(input ViewInput, fields map[string]fieldDef) erro
 			return errs.Invalid("record_formula_sort_requires_type", "按公式排序时请为视图选择一个工作项类型")
 		}
 	}
-	filter, err := normalizeRecordQueryFilter(input.Filter)
+	filter, err := configengine.NormalizeRecordQueryFilterForRead(input.Filter)
 	if err != nil {
 		return err
 	}
 	input.Filter = filter
-	if err := normalizeRecordFormulaSort(input.FormulaSort); err != nil {
+	if err := configengine.NormalizeRecordFormulaSort(input.FormulaSort); err != nil {
 		return err
 	}
 	if sort := input.FormulaSort; sort != nil {
@@ -1189,23 +1176,23 @@ func validateViewFieldCriteria(input ViewInput, fields map[string]fieldDef) erro
 		}
 	}
 	if input.Filter != nil {
-		ids := collectRecordFilterFields(*input.Filter, nil)
-		filterFields := make(map[string]recordFilterField, len(ids))
+		ids := configengine.CollectRecordFilterFields(*input.Filter, nil)
+		filterFields := make(map[string]configengine.RecordFilterField, len(ids))
 		for _, id := range ids {
 			field, exists := fields[id]
 			if !exists {
 				continue
 			}
-			definition := recordFilterField{kind: field.Kind, formula: field.Kind == formulaFieldKind}
-			if definition.formula && field.Formula != nil && isFormulaResultKind(field.Formula.ResultKind) {
-				definition.kind = field.Formula.ResultKind
+			definition := configengine.RecordFilterField{Kind: field.Kind, Formula: field.Kind == formulaFieldKind}
+			if definition.Formula && field.Formula != nil && isFormulaResultKind(field.Formula.ResultKind) {
+				definition.Kind = field.Formula.ResultKind
 			}
 			for _, option := range field.Options {
-				definition.options = append(definition.options, option.ID)
+				definition.Options = append(definition.Options, option.ID)
 			}
 			filterFields[id] = definition
 		}
-		_, err := compileFilterNode(*input.Filter, filterFields, filterModeCandidate)
+		_, err := configengine.CompileRecordFilter(*input.Filter, filterFields, configengine.RecordFilterCandidate)
 		return err
 	}
 	return nil
@@ -1225,7 +1212,7 @@ func validProjectViewCriteriaAudience(input ViewInput) bool {
 func projectViewExplicitCriteria(input ViewInput) []string {
 	var ids []string
 	if input.Filter != nil {
-		ids = collectRecordFilterFields(*input.Filter, ids)
+		ids = configengine.CollectRecordFilterFields(*input.Filter, ids)
 	}
 	if input.FormulaSort != nil {
 		ids = append(ids, input.FormulaSort.FieldID)

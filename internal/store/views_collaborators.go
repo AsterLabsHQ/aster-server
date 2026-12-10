@@ -7,6 +7,8 @@ import (
 	"reflect"
 
 	"ones.local/backend/internal/authz"
+	"ones.local/backend/internal/definitionkit/configengine"
+	"ones.local/backend/internal/platform/validate"
 	"ones.local/backend/internal/viewskit"
 )
 
@@ -82,17 +84,17 @@ func CalculateMetricChartSnapshotTx(holidays RegionalHolidayReader) viewskit.Sna
 		if err != nil {
 			return viewskit.SnapshotCalculation{}, err
 		}
-		display, err := normalizeMetricChartDisplay(*chart.chart.Display, plan.input)
+		display, err := configengine.NormalizeMetricChartDisplay(*chart.chart.Display, plan.input)
 		if err != nil {
 			return viewskit.SnapshotCalculation{}, err
 		}
 		if err := applyMetricChartDisplay(display, &metrics); err != nil {
 			return viewskit.SnapshotCalculation{}, err
 		}
-		proof.ProjectIDs = sliceOrEmpty(proof.ProjectIDs)
-		proof.Fields = sliceOrEmpty(proof.Fields)
-		proof.Records = sliceOrEmpty(proof.Records)
-		proof.Nodes = sliceOrEmpty(proof.Nodes)
+		proof.ProjectIDs = validate.SliceOrEmpty(proof.ProjectIDs)
+		proof.Fields = validate.SliceOrEmpty(proof.Fields)
+		proof.Records = validate.SliceOrEmpty(proof.Records)
+		proof.Nodes = validate.SliceOrEmpty(proof.Nodes)
 		proofJSON, err := json.Marshal(proof)
 		if err != nil {
 			return viewskit.SnapshotCalculation{}, err
@@ -140,17 +142,17 @@ func viewsProjectViewCollaborators() viewskit.ProjectViewCollaborators {
 			if err := projection.validateSubmittedFields(ctx, view.ViewInput); err != nil {
 				return "", err
 			}
-			if err := catalog.validate(view.ViewInput); err != nil {
+			if err := catalog.Validate(view.ViewInput); err != nil {
 				return "", err
 			}
-			view.TreeBinding, err = bindProjectTreeView(catalog.definition, view.ViewInput)
+			view.TreeBinding, err = configengine.BindProjectTreeView(catalog.Definition, view.ViewInput)
 			if err != nil {
 				return "", err
 			}
 			if err := projection.validateSubmittedScheduleColumns(ctx, input, input.Schedule, view.TreeBinding); err != nil {
 				return "", err
 			}
-			data, err := marshalProjectViewSettings(input, view.TreeBinding)
+			data, err := configengine.MarshalProjectViewSettings(input, view.TreeBinding)
 			if err != nil {
 				return "", err
 			}
@@ -228,7 +230,7 @@ func viewsProjectViewCollaborators() viewskit.ProjectViewCollaborators {
 			}
 			validationView := candidate
 			validationView.ViewInput = validation
-			if err := catalog.validateSaved(validationView); err != nil && (edit.ReplaceCriteria || !isStaleProjectTreeView(err)) {
+			if err := catalog.ValidateSaved(validationView); err != nil && (edit.ReplaceCriteria || !configengine.IsStaleProjectTreeView(err)) {
 				return viewskit.ProjectViewUpdatePlan{}, err
 			}
 			input.Revision = item.Revision
@@ -240,7 +242,7 @@ func viewsProjectViewCollaborators() viewskit.ProjectViewCollaborators {
 			}
 			candidate.ViewInput = input
 			input.Revision = 0
-			data, err := marshalProjectViewSettings(input, candidate.TreeBinding)
+			data, err := configengine.MarshalProjectViewSettings(input, candidate.TreeBinding)
 			if err != nil {
 				return viewskit.ProjectViewUpdatePlan{}, err
 			}
@@ -296,12 +298,12 @@ func viewsProjectViewCollaborators() viewskit.ProjectViewCollaborators {
 			if err != nil {
 				return err
 			}
-			if err := catalog.validateCriteriaAudience(view.ViewInput); err != nil {
+			if err := catalog.ValidateCriteriaAudience(view.ViewInput); err != nil {
 				return err
 			}
 			if view.Mode == projectViewModeTree {
-				if tree, err := resolveProjectTreeView(catalog.definition, view); err == nil {
-					if err := catalog.validateTreeCriteriaAudience(tree, view.ViewInput); err != nil {
+				if tree, err := configengine.ResolveProjectTreeView(catalog.Definition, view); err == nil {
+					if err := catalog.ValidateTreeCriteriaAudience(tree, view.ViewInput); err != nil {
 						return err
 					}
 				}

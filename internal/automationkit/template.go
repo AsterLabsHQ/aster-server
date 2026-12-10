@@ -2,16 +2,16 @@ package automationkit
 
 import (
 	"errors"
-	"regexp"
 	"strings"
 	"unicode/utf8"
 
 	"ones.local/backend/internal/platform/errs"
+	"ones.local/backend/internal/platform/validate"
 )
 
 const MaxAutomationTemplates = 80
 
-var identifier = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,128}$`)
+var identifier = validate.ConfigIdentifierPattern
 
 func ValidIdentifier(value string) bool {
 	return identifier.MatchString(value)

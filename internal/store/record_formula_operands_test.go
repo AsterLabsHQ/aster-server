@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"ones.local/backend/internal/definitionkit/configengine"
 )
 
 func TestRecordFormulaFilterPredicateModes(t *testing.T) {
@@ -16,8 +18,8 @@ func TestRecordFormulaFilterPredicateModes(t *testing.T) {
 			{FieldID: "native", Operator: "eq", Value: json.RawMessage(`false`)},
 		}},
 	}}
-	fields := map[string]recordFilterField{
-		"computed-empty": {kind: "text", formula: true}, "computed-number": {kind: "number", formula: true}, "native": {kind: "boolean"},
+	fields := map[string]configengine.RecordFilterField{
+		"computed-empty": {Kind: "text", Formula: true}, "computed-number": {Kind: "number", Formula: true}, "native": {Kind: "boolean"},
 	}
 	query := newRecordQueryStatement(recordAccess{})
 	baseArgs := len(query.args)

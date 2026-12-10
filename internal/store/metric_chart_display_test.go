@@ -5,6 +5,8 @@ import (
 	"errors"
 	"reflect"
 	"testing"
+
+	"ones.local/backend/internal/definitionkit/configengine"
 )
 
 func TestMetricChartDisplayNormalizesAndValidatesMappings(t *testing.T) {
@@ -20,7 +22,7 @@ func TestMetricChartDisplayNormalizesAndValidatesMappings(t *testing.T) {
 	index0, index1 := 0, 1
 	for _, kind := range []string{"bar", "line", "horizontal_bar", "area", "table"} {
 		t.Run(kind, func(t *testing.T) {
-			got, err := normalizeMetricChartDisplay(MetricChartDisplay{Type: kind}, grouped)
+			got, err := configengine.NormalizeMetricChartDisplay(MetricChartDisplay{Type: kind}, grouped)
 			if err != nil || !reflect.DeepEqual(got.Dimensions, []int{0, 1}) ||
 				!reflect.DeepEqual(got.MeasureIDs, []string{"count", "sum"}) {
 				t.Fatalf("display defaults changed query order: %+v, %v", got, err)
@@ -29,13 +31,13 @@ func TestMetricChartDisplayNormalizesAndValidatesMappings(t *testing.T) {
 	}
 	for _, kind := range []string{"donut", "funnel"} {
 		t.Run(kind, func(t *testing.T) {
-			got, err := normalizeMetricChartDisplay(MetricChartDisplay{Type: kind}, legacy)
+			got, err := configengine.NormalizeMetricChartDisplay(MetricChartDisplay{Type: kind}, legacy)
 			if err != nil || !reflect.DeepEqual(got.Dimensions, []int{0}) || !reflect.DeepEqual(got.MeasureIDs, []string{"count"}) {
 				t.Fatalf("single-dimension query did not supply mappings: %+v, %v", got, err)
 			}
 		})
 	}
-	if got, err := normalizeMetricChartDisplay(MetricChartDisplay{Type: "indicator"}, total); err != nil ||
+	if got, err := configengine.NormalizeMetricChartDisplay(MetricChartDisplay{Type: "indicator"}, total); err != nil ||
 		len(got.Dimensions) != 0 || !reflect.DeepEqual(got.MeasureIDs, []string{"count"}) {
 		t.Fatalf("unexpected indicator mapping: %+v, %v", got, err)
 	}
@@ -73,7 +75,7 @@ func TestMetricChartDisplayNormalizesAndValidatesMappings(t *testing.T) {
 			Pivot: &MetricChartPivot{RowDimensions: []int{0}, ColumnDimensions: []int{1}}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := normalizeMetricChartDisplay(tc.display, tc.query)
+			_, err := configengine.NormalizeMetricChartDisplay(tc.display, tc.query)
 			var domain *Error
 			if !errors.As(err, &domain) || domain.Code != "invalid_metric_chart_display" {
 				t.Fatalf("invalid display yielded %v", err)
@@ -83,7 +85,7 @@ func TestMetricChartDisplayNormalizesAndValidatesMappings(t *testing.T) {
 	input := MetricChartDisplay{Type: "pivot", Dimensions: []int{1, 0}, MeasureIDs: []string{"sum"},
 		Pivot: &MetricChartPivot{RowDimensions: []int{1}, ColumnDimensions: []int{0}},
 		Sort:  &MetricChartSort{Dimension: &index1, Direction: "desc"}, TopN: maxPanoramaMetricBuckets, ShowValues: true}
-	got, err := normalizeMetricChartDisplay(input, grouped)
+	got, err := configengine.NormalizeMetricChartDisplay(input, grouped)
 	if err != nil || !reflect.DeepEqual(got, input) {
 		t.Fatalf("authored mappings not retained: %+v, %v", got, err)
 	}

@@ -3754,7 +3754,7 @@ CREATE TABLE relation_defs (
 CREATE VIEW runtime_table_write_policy AS
  SELECT relation_name,
     update_column
-   FROM ( VALUES ('application_management_audit'::name,NULL::name), ('audit_events'::name,NULL::name), ('automation_rule_revisions'::name,NULL::name), ('event_outbox'::name,'cross_space_authorizations_captured'::name), ('member_oidc_session_revocations'::name,NULL::name), ('project_config_revisions'::name,NULL::name), ('project_record_flows'::name,NULL::name), ('project_template_lifecycle_audit'::name,NULL::name), ('project_template_revisions'::name,NULL::name), ('space_audit_events'::name,NULL::name), ('space_event_outbox'::name,NULL::name), ('tenant_member_audit_events'::name,NULL::name), ('tenant_organization_directory_events'::name,NULL::name), ('tenant_permission_group_events'::name,NULL::name), ('tenant_planning_team_events'::name,NULL::name), ('tenant_work_calendar_revisions'::name,NULL::name), ('user_account_audit_events'::name,NULL::name)) policy(relation_name, update_column);
+   FROM ( VALUES ('application_management_audit'::name,NULL::name), ('audit_events'::name,NULL::name), ('automation_rule_revisions'::name,NULL::name), ('cross_space_event_authorizations'::name,NULL::name), ('event_outbox'::name,'cross_space_authorizations_captured'::name), ('member_oidc_session_revocations'::name,NULL::name), ('project_config_revisions'::name,NULL::name), ('project_record_flows'::name,NULL::name), ('project_template_lifecycle_audit'::name,NULL::name), ('project_template_revisions'::name,NULL::name), ('record_node_personal_plan_revisions'::name,NULL::name), ('record_plan_revisions'::name,NULL::name), ('record_workflow_migrations'::name,NULL::name), ('space_audit_events'::name,NULL::name), ('space_event_outbox'::name,NULL::name), ('tenant_member_audit_events'::name,NULL::name), ('tenant_organization_directory_events'::name,NULL::name), ('tenant_permission_group_events'::name,NULL::name), ('tenant_planning_team_events'::name,NULL::name), ('tenant_work_calendar_revisions'::name,NULL::name), ('user_account_audit_events'::name,NULL::name)) policy(relation_name, update_column);
 
 CREATE VIEW runtime_schema_status WITH (security_barrier='true', security_invoker='false') AS
  WITH ledger AS (
@@ -6128,7 +6128,7 @@ ALTER TABLE ONLY record_node_assignees
     ADD CONSTRAINT record_node_assignees_tenant_id_project_id_flow_config_rev_fkey FOREIGN KEY (tenant_id, project_id, flow_config_revision, type_id, flow_key) REFERENCES project_record_flows(tenant_id, project_id, config_revision, type_id, flow_key);
 
 ALTER TABLE ONLY record_node_assignees
-    ADD CONSTRAINT record_node_assignees_tenant_id_project_id_member_id_fkey FOREIGN KEY (tenant_id, project_id, member_id) REFERENCES project_members(tenant_id, project_id, member_id) ON DELETE CASCADE;
+    ADD CONSTRAINT record_node_assignees_tenant_id_project_id_member_id_fkey FOREIGN KEY (tenant_id, project_id, member_id) REFERENCES project_members(tenant_id, project_id, member_id) ON DELETE NO ACTION;
 
 ALTER TABLE ONLY record_node_assignees
     ADD CONSTRAINT record_node_assignees_tenant_id_project_id_record_id_recor_fkey FOREIGN KEY (tenant_id, project_id, record_id) REFERENCES records(tenant_id, project_id, id);

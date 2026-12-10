@@ -9,6 +9,7 @@ func Writer() notificationkit.Writer {
 		CancelRuleChannelDeliveries: CancelRuleChannelDeliveriesTx,
 		AppendFollowerNotifications: AppendFollowerNotificationsTx,
 		WriteFollowerNotifications:  WriteFollowerNotificationsTx,
+		NotifyNodeConsentRevoked:    NotifyNodeConsentRevokedTx,
 		AppendCommentMention:        AppendCommentMentionNotificationsTx,
 		AppendReviewIssue:           AppendReviewIssueNotificationsTx,
 		AppendRecordImport:          AppendRecordImportNotificationTx,
