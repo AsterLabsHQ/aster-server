@@ -8,8 +8,23 @@ import "ones.local/backend/internal/authz"
 // planning service boundary.
 type Actor struct {
 	authz.Subject
-	Bearer    authz.InstallationBearer
-	RequestID string
+	SystemTenantID string
+	Bearer         authz.InstallationBearer
+	RequestID      string
+}
+
+// IsSystem reports whether the actor represents an internal tenant-scoped
+// system worker identity without a member or installation subject.
+func (actor Actor) IsSystem() bool {
+	return actor.Subject == (authz.Subject{}) && actor.SystemTenantID != ""
+}
+
+// TenantID returns the actor's tenant ID from its verified subject or system scope.
+func (actor Actor) TenantID() string {
+	if actor.IsSystem() {
+		return actor.SystemTenantID
+	}
+	return actor.Subject.TenantID()
 }
 
 // IsApplication reports whether the actor represents an application

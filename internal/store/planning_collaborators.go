@@ -150,6 +150,9 @@ func PlanningActor(principal Principal) planningkit.Actor {
 // PrincipalFromPlanningActor converts a planningkit.Actor back into a legacy
 // Principal for transaction-bound read collaborators and event emission.
 func PrincipalFromPlanningActor(actor planningkit.Actor) Principal {
+	if actor.IsSystem() {
+		return Principal{TenantID: actor.SystemTenantID, RequestID: actor.RequestID}
+	}
 	if actor.IsApplication() {
 		if principal, err := PrincipalFromInstallationBearer(actor.Bearer); err == nil {
 			principal.RequestID = actor.RequestID

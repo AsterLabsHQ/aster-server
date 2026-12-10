@@ -65,6 +65,9 @@ func planCoreWriterFrom(ctx context.Context) (planningkit.PlanCoreWriter, error)
 }
 
 func planningActorFromPrincipal(principal Principal) (planningkit.Actor, error) {
+	if principal.MemberID == "" && principal.InstallationID == "" && principal.AppID == "" && principal.TenantID != "" {
+		return planningkit.Actor{SystemTenantID: principal.TenantID, RequestID: principal.RequestID}, nil
+	}
 	subject, err := principal.AuthorizationSubject()
 	if err != nil {
 		return planningkit.Actor{}, err
