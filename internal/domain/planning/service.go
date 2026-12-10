@@ -7,12 +7,9 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"regexp"
 	"slices"
-	"strings"
 	"sync"
 	"time"
-	"unicode/utf8"
 
 	"ones.local/backend/internal/authz"
 	"ones.local/backend/internal/crossspacekit"
@@ -20,6 +17,7 @@ import (
 	"ones.local/backend/internal/planningkit"
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/platform/errs"
+	"ones.local/backend/internal/platform/validate"
 	"ones.local/backend/internal/workitemkit"
 )
 
@@ -245,7 +243,7 @@ const (
 
 const tenantManagePermission = "tenant.manage"
 
-var configIdentifier = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,128}$`)
+var configIdentifier = validate.ConfigIdentifierPattern
 
 // WorkTimeCollaborators supplies transaction-bound authorization, idempotency
 // receipt persistence, and outbox emission owned by peer bounded contexts.
@@ -505,30 +503,12 @@ func requireSpaceReadTx(ctx context.Context, tx *sql.Tx, subject authz.Subject, 
 	return nil
 }
 
-func validScheduleDate(value string) bool {
-	if value == "" {
-		return true
-	}
-	date, err := time.Parse(time.DateOnly, value)
-	return err == nil && date.Year() > 0 && date.Format(time.DateOnly) == value
-}
+func validScheduleDate(value string) bool { return validate.ValidScheduleDate(value) }
 
-func configText(value string, maxRunes int) bool {
-	return strings.TrimSpace(value) != "" && !strings.ContainsRune(value, 0) && utf8.RuneCountInString(value) <= maxRunes
-}
+func configText(value string, maxRunes int) bool { return validate.ConfigText(value, maxRunes) }
 
 func validDefinitionIDs(ids []string, limit int) bool {
-	if len(ids) > limit {
-		return false
-	}
-	seen := make(map[string]bool, len(ids))
-	for _, id := range ids {
-		if !configIdentifier.MatchString(id) || seen[id] {
-			return false
-		}
-		seen[id] = true
-	}
-	return true
+	return validate.ValidDefinitionIDs(ids, limit)
 }
 
 func sortedDifference(all, other []string) []string {
@@ -541,12 +521,7 @@ func sortedDifference(all, other []string) []string {
 	return difference
 }
 
-func sliceOrEmpty[T any](items []T) []T {
-	if items == nil {
-		return []T{}
-	}
-	return items
-}
+func sliceOrEmpty[T any](items []T) []T { return validate.SliceOrEmpty(items) }
 
 type scanner interface {
 	Scan(dest ...any) error

@@ -16,6 +16,7 @@ import (
 
 	"ones.local/backend/internal/domain/planning"
 	"ones.local/backend/internal/platform/errs"
+	"ones.local/backend/internal/platform/validate"
 	querypanorama "ones.local/backend/internal/query/panorama"
 )
 
@@ -61,18 +62,11 @@ type ProjectDetailMetricSource struct {
 }
 
 func indexBy[T any](items []T, key func(T) string) map[string]T {
-	result := make(map[string]T, len(items))
-	for _, item := range items {
-		result[key(item)] = item
-	}
-	return result
+	return validate.IndexBy(items, key)
 }
 
 func sliceOrEmpty[T any](items []T) []T {
-	if items == nil {
-		return []T{}
-	}
-	return items
+	return validate.SliceOrEmpty(items)
 }
 
 func recordQueryChecksum(raw []byte) string {
@@ -110,8 +104,7 @@ func normalizeSearch(value string) (string, bool) {
 }
 
 func validScheduleDate(value string) bool {
-	parsed, err := time.Parse(time.DateOnly, value)
-	return err == nil && parsed.Year() >= 1 && parsed.Format(time.DateOnly) == value
+	return validate.ValidRequiredDate(value)
 }
 
 func panoramaMetricAllocationDates(start, end string) (int64, int64, bool) {

@@ -5,7 +5,6 @@ package metrics
 import (
 	"crypto/sha256"
 	"encoding/hex"
-	"regexp"
 	"time"
 
 	"github.com/google/uuid"
@@ -13,11 +12,13 @@ import (
 	"ones.local/backend/internal/authz"
 	"ones.local/backend/internal/notificationkit"
 	platformid "ones.local/backend/internal/platform/id"
+	"ones.local/backend/internal/platform/validate"
 	querypanorama "ones.local/backend/internal/query/panorama"
 	queryviews "ones.local/backend/internal/query/views"
+	"ones.local/backend/internal/viewskit"
 )
 
-var configIdentifier = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,128}$`)
+var configIdentifier = validate.ConfigIdentifierPattern
 
 const (
 	MaxPanoramaSources = querypanorama.MaxSources
@@ -177,17 +178,7 @@ func validPlanningTeamID(id string) bool {
 }
 
 func validDefinitionIDs(ids []string, limit int) bool {
-	if len(ids) > limit {
-		return false
-	}
-	seen := make(map[string]bool, len(ids))
-	for _, id := range ids {
-		if !configIdentifier.MatchString(id) || seen[id] {
-			return false
-		}
-		seen[id] = true
-	}
-	return true
+	return validate.ValidDefinitionIDs(ids, limit)
 }
 
 // PanoramaMetricQueryInput specifies grouping, measures, filters, and object options for a metric query.
@@ -220,17 +211,10 @@ type PanoramaMetricMeasure struct {
 }
 
 // PanoramaMetricFormula defines binary arithmetic over measures or decimal constants.
-type PanoramaMetricFormula struct {
-	Operator string                       `json:"operator"`
-	Left     PanoramaMetricFormulaOperand `json:"left"`
-	Right    PanoramaMetricFormulaOperand `json:"right"`
-}
+type PanoramaMetricFormula = viewskit.PanoramaMetricFormula
 
 // PanoramaMetricFormulaOperand references either another measure ID or a decimal literal.
-type PanoramaMetricFormulaOperand struct {
-	MeasureID string  `json:"measureId,omitempty"`
-	Value     *string `json:"value,omitempty"`
-}
+type PanoramaMetricFormulaOperand = viewskit.PanoramaMetricFormulaOperand
 
 // PanoramaMetricBucket holds one grouped aggregate row.
 type PanoramaMetricBucket struct {

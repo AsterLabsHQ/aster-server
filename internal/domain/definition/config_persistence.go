@@ -12,6 +12,7 @@ import (
 
 	"ones.local/backend/internal/planningkit"
 	platformid "ones.local/backend/internal/platform/id"
+	"ones.local/backend/internal/platform/validate"
 	"ones.local/backend/internal/searchkit"
 	"ones.local/backend/internal/viewskit"
 )
@@ -551,11 +552,7 @@ func decodeWorkflow(raw []byte) (*Workflow, error) {
 }
 
 func indexBy[T any](items []T, id func(T) string) map[string]T {
-	result := make(map[string]T, len(items))
-	for _, item := range items {
-		result[id(item)] = item
-	}
-	return result
+	return validate.IndexBy(items, id)
 }
 
 func sameDefinition[T any](a, b T) bool {
@@ -565,17 +562,7 @@ func sameDefinition[T any](a, b T) bool {
 }
 
 func validDefinitionIDs(ids []string, limit int) bool {
-	if len(ids) > limit {
-		return false
-	}
-	seen := make(map[string]bool, len(ids))
-	for _, id := range ids {
-		if !configIdentifier.MatchString(id) || seen[id] {
-			return false
-		}
-		seen[id] = true
-	}
-	return true
+	return validate.ValidDefinitionIDs(ids, limit)
 }
 
 func templatePublicationProblem(err error) (*Error, bool) {

@@ -4,10 +4,10 @@ import (
 	"bytes"
 	"encoding/json"
 	"slices"
-	"strconv"
 	"strings"
 
 	"ones.local/backend/internal/platform/errs"
+	"ones.local/backend/internal/platform/validate"
 )
 
 func invalidRecordFilter(message string) error {
@@ -117,34 +117,7 @@ func normalizeRecordFilterValue(raw json.RawMessage) (json.RawMessage, error) {
 }
 
 func normalizeRecordFilterNumber(number string) (json.RawMessage, error) {
-	var exponent int64
-	if i := strings.IndexAny(number, "eE"); i != -1 {
-		var err error
-		exponent, err = strconv.ParseInt(number[i+1:], 10, 32)
-		if err != nil {
-			return nil, invalidRecordFilter("筛选数字超出支持范围")
-		}
-		number = number[:i]
-	}
-	sign := ""
-	if strings.HasPrefix(number, "-") {
-		sign, number = "-", number[1:]
-	}
-	whole, fraction, _ := strings.Cut(number, ".")
-	exponent -= int64(len(fraction))
-	digits := strings.TrimLeft(whole+fraction, "0")
-	if digits == "" {
-		return json.RawMessage("0"), nil
-	}
-	significant := strings.TrimRight(digits, "0")
-	exponent += int64(len(digits) - len(significant))
-	if int64(len(significant))+exponent > 131072 || exponent < -16383 {
-		return nil, invalidRecordFilter("筛选数字超出支持范围")
-	}
-	if exponent == 0 {
-		return json.RawMessage(sign + significant), nil
-	}
-	return json.RawMessage(sign + significant + "e" + strconv.FormatInt(exponent, 10)), nil
+	return validate.NormalizeFilterNumberRaw(number)
 }
 
 func collectRecordFilterFields(filter RecordQueryFilter, fields []string) []string {

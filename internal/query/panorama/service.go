@@ -7,7 +7,6 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
-	"regexp"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -19,9 +18,10 @@ import (
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/platform/errs"
 	platformid "ones.local/backend/internal/platform/id"
+	"ones.local/backend/internal/platform/validate"
 )
 
-var configIdentifier = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,128}$`)
+var configIdentifier = validate.ConfigIdentifierPattern
 
 // Service executes read-only panorama view, workload timeline, workload navigation,
 // and workload source options queries.
@@ -115,17 +115,7 @@ func validPlanningTeamID(id string) bool {
 }
 
 func validDefinitionIDs(ids []string, limit int) bool {
-	if len(ids) > limit {
-		return false
-	}
-	seen := make(map[string]bool, len(ids))
-	for _, id := range ids {
-		if !configIdentifier.MatchString(id) || seen[id] {
-			return false
-		}
-		seen[id] = true
-	}
-	return true
+	return validate.ValidDefinitionIDs(ids, limit)
 }
 
 func normalizeSearch(value string) (string, bool) {
@@ -134,11 +124,7 @@ func normalizeSearch(value string) (string, bool) {
 }
 
 func indexBy[T any](items []T, key func(T) string) map[string]T {
-	result := make(map[string]T, len(items))
-	for _, item := range items {
-		result[key(item)] = item
-	}
-	return result
+	return validate.IndexBy(items, key)
 }
 
 func recordQueryChecksum(raw []byte) string {

@@ -5,9 +5,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"regexp"
-	"strings"
-	"unicode/utf8"
 
 	"ones.local/backend/internal/authz"
 	"ones.local/backend/internal/crossspacekit"
@@ -16,6 +13,7 @@ import (
 	"ones.local/backend/internal/platform/clock"
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/platform/errs"
+	"ones.local/backend/internal/platform/validate"
 	"ones.local/backend/internal/searchkit"
 	"ones.local/backend/internal/viewskit"
 )
@@ -99,13 +97,11 @@ type scanner = platformdb.RowScanner
 type Error = errs.Error
 
 var (
-	configIdentifier           = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,128}$`)
+	configIdentifier           = validate.ConfigIdentifierPattern
 	errSpaceUserGroupLocksBusy = errors.New("space user groups are locked")
 )
 
-func configText(value string, max int) bool {
-	return strings.TrimSpace(value) != "" && !strings.ContainsRune(value, 0) && utf8.RuneCountInString(value) <= max
-}
+func configText(value string, max int) bool { return validate.ConfigText(value, max) }
 
 func invalid(code, message string) error   { return errs.Invalid(code, message) }
 func missing(code, message string) error   { return errs.NotFound(code, message) }

@@ -9,52 +9,29 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
-	"unicode/utf8"
 
 	"ones.local/backend/internal/authz"
 	"ones.local/backend/internal/authzsql"
+	"ones.local/backend/internal/definitionkit/configmodel"
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/platform/errs"
+	"ones.local/backend/internal/platform/validate"
 )
 
-var configIdentifier = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,128}$`)
+var configIdentifier = validate.ConfigIdentifierPattern
 
-func configText(value string, maxLen int) bool {
-	return strings.TrimSpace(value) != "" && !strings.ContainsRune(value, 0) && utf8.RuneCountInString(value) <= maxLen
-}
+func configText(value string, maxLen int) bool { return validate.ConfigText(value, maxLen) }
 
 func validDefinitionIDs(ids []string, limit int) bool {
-	if len(ids) > limit {
-		return false
-	}
-	seen := make(map[string]bool, len(ids))
-	for _, id := range ids {
-		if !configIdentifier.MatchString(id) || seen[id] {
-			return false
-		}
-		seen[id] = true
-	}
-	return true
+	return validate.ValidDefinitionIDs(ids, limit)
 }
 
-func sliceOrEmpty[T any](items []T) []T {
-	if items == nil {
-		return []T{}
-	}
-	return items
-}
+func sliceOrEmpty[T any](items []T) []T { return validate.SliceOrEmpty(items) }
 
-func indexBy[T any](items []T, key func(T) string) map[string]T {
-	result := make(map[string]T, len(items))
-	for _, item := range items {
-		result[key(item)] = item
-	}
-	return result
-}
+func indexBy[T any](items []T, key func(T) string) map[string]T { return validate.IndexBy(items, key) }
 
 func recordQueryChecksum(raw []byte) string {
 	checksum := sha256.Sum256(raw)
@@ -223,21 +200,10 @@ type projectWorkItemTypeDef struct {
 	WorkflowIDs []string `json:"workflowIds"`
 }
 
-type projectRollup struct {
-	ID           string             `json:"id"`
-	SourceTypeID string             `json:"sourceTypeId"`
-	Path         []projectRollupHop `json:"path"`
-	Operation    string             `json:"operation"`
-	FieldID      string             `json:"fieldId,omitempty"`
-}
-
-type projectRollupHop struct {
-	Kind        string   `json:"kind,omitempty"`
-	RelationID  string   `json:"relationId,omitempty"`
-	RelationIDs []string `json:"relationIds,omitempty"`
-	Direction   string   `json:"direction,omitempty"`
-	TypeID      string   `json:"typeId,omitempty"`
-}
+type (
+	projectRollup    = configmodel.ProjectRollup
+	projectRollupHop = configmodel.ProjectRollupHop
+)
 
 type projectDefinition struct {
 	Revision       int64                    `json:"revision"`

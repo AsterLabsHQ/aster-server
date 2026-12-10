@@ -13,10 +13,8 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"regexp"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"ones.local/backend/internal/authz"
 	"ones.local/backend/internal/definitionkit"
@@ -24,6 +22,7 @@ import (
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/platform/errs"
 	platformid "ones.local/backend/internal/platform/id"
+	"ones.local/backend/internal/platform/validate"
 	"ones.local/backend/internal/viewskit"
 )
 
@@ -185,11 +184,9 @@ func NewService(tx *platformdb.TxManager, collaborators Collaborators) *Service 
 type scanner = platformdb.RowScanner
 type Error = errs.Error
 
-var configIdentifier = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,128}$`)
+var configIdentifier = validate.ConfigIdentifierPattern
 
-func configText(value string, max int) bool {
-	return strings.TrimSpace(value) != "" && !strings.ContainsRune(value, 0) && utf8.RuneCountInString(value) <= max
-}
+func configText(value string, max int) bool { return validate.ConfigText(value, max) }
 
 func invalid(code, message string) error   { return errs.Invalid(code, message) }
 func missing(code, message string) error   { return errs.NotFound(code, message) }
@@ -229,20 +226,9 @@ func validRecordIDs(ids []string, limit int) bool {
 	return true
 }
 
-func sliceOrEmpty[T any](items []T) []T {
-	if items == nil {
-		return []T{}
-	}
-	return items
-}
+func sliceOrEmpty[T any](items []T) []T { return validate.SliceOrEmpty(items) }
 
-func indexBy[T any](items []T, key func(T) string) map[string]T {
-	indexed := make(map[string]T, len(items))
-	for _, item := range items {
-		indexed[key(item)] = item
-	}
-	return indexed
-}
+func indexBy[T any](items []T, key func(T) string) map[string]T { return validate.IndexBy(items, key) }
 
 func sameDefinition(a, b any) bool {
 	left, leftErr := json.Marshal(a)

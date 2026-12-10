@@ -4,10 +4,10 @@
 package schedule
 
 import (
-	"regexp"
 	"time"
 
 	"ones.local/backend/internal/platform/errs"
+	"ones.local/backend/internal/platform/validate"
 	queryviews "ones.local/backend/internal/query/views"
 )
 
@@ -30,7 +30,7 @@ const (
 	dependencyFinishToFinish = "finish_to_finish"
 )
 
-var configIdentifier = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,128}$`)
+var configIdentifier = validate.ConfigIdentifierPattern
 
 // Query specifies the time window and pagination/expansion options for a
 // project view schedule (Gantt) query.
@@ -120,11 +120,7 @@ func ValidateWindow(start, end string) error {
 }
 
 func validScheduleDate(value string) bool {
-	if value == "" {
-		return true
-	}
-	date, err := time.Parse(time.DateOnly, value)
-	return err == nil && date.Year() > 0 && date.Format(time.DateOnly) == value
+	return validate.ValidScheduleDate(value)
 }
 
 func (bar Bar) endpoint() Endpoint {

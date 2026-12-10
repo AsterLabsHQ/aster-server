@@ -10,11 +10,7 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"encoding/json"
-	"regexp"
-	"strings"
 	"time"
-	"unicode"
-	"unicode/utf8"
 
 	"ones.local/backend/internal/crossspacekit"
 	"ones.local/backend/internal/definitionkit"
@@ -22,6 +18,7 @@ import (
 	"ones.local/backend/internal/eventkit"
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/platform/errs"
+	"ones.local/backend/internal/platform/validate"
 	"ones.local/backend/internal/reviewkit"
 	"ones.local/backend/internal/searchkit"
 	"ones.local/backend/internal/workitemkit"
@@ -129,7 +126,7 @@ var (
 	ValidateRecordCommentMentionIDs = workitemkit.ValidateRecordCommentMentionIDs
 )
 
-var configIdentifier = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,128}$`)
+var configIdentifier = validate.ConfigIdentifierPattern
 
 type scanner = platformdb.RowScanner
 
@@ -459,11 +456,7 @@ func scanRows[T any](rows *sql.Rows, err error, scan func(scanner) (T, error)) (
 }
 
 func indexBy[T any](items []T, key func(T) string) map[string]T {
-	result := make(map[string]T, len(items))
-	for _, item := range items {
-		result[key(item)] = item
-	}
-	return result
+	return validate.IndexBy(items, key)
 }
 
 func validRecordIDs(ids []string, limit int) bool {
@@ -481,28 +474,9 @@ func validRecordIDs(ids []string, limit int) bool {
 }
 
 func validDefinitionIDs(ids []string, limit int) bool {
-	if len(ids) > limit {
-		return false
-	}
-	seen := make(map[string]bool, len(ids))
-	for _, id := range ids {
-		if !configIdentifier.MatchString(id) || seen[id] {
-			return false
-		}
-		seen[id] = true
-	}
-	return true
+	return validate.ValidDefinitionIDs(ids, limit)
 }
 
 func configText(value string, max int) bool {
-	return strings.TrimSpace(value) != "" && utf8.ValidString(value) && utf8.RuneCountInString(value) <= max &&
-		!strings.ContainsFunc(value, func(r rune) bool { return unicode.IsControl(r) || r == '\u2028' || r == '\u2029' })
-}
-
-func validScheduleDate(value string) bool {
-	if len(value) != len("2006-01-02") {
-		return false
-	}
-	parsed, err := time.Parse("2006-01-02", value)
-	return err == nil && parsed.Format("2006-01-02") == value
+	return validate.StrictConfigText(value, max)
 }

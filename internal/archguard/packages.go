@@ -73,6 +73,14 @@ type importEdge struct{ target, kind string }
 type packagePair struct{ source, target string }
 
 var sameLayerEdges = map[packagePair]string{
+	{"internal/platform/validate", "internal/platform/errs"}:            "shared validation helpers return typed domain validation errors",
+	{"internal/formulakit", "internal/definitionkit/configmodel"}:       "formula engine compiles and evaluates project field and rollup definitions",
+	{"internal/formulakit", "internal/viewskit"}:                        "formula engine compiles and evaluates panorama metric formulas",
+	{"internal/authzread", "internal/authz"}:                            "shared read-only authorization helpers inspect authenticated subjects",
+	{"internal/authzread", "internal/authzsql"}:                         "shared read-only authorization helpers compose static authz SQL fragments",
+	{"internal/authzread", "internal/definitionkit"}:                    "shared read-only authorization helpers return project summaries",
+	{"internal/authzread", "internal/definitionkit/configmodel"}:        "shared read-only authorization helpers load formula and rollup definitions",
+	{"internal/authzread", "internal/formulakit"}:                       "shared read-only formula projection helpers evaluate formula fields",
 	{"internal/definitionkit/configmodel", "internal/authz"}:            "definition configuration collaborators carry authenticated subjects and installation proof",
 	{"internal/definitionkit/configmodel", "internal/automationkit"}:    "definition configuration models include automation templates and runtime attempt causation",
 	{"internal/definitionkit/configmodel", "internal/crossspacekit"}:    "definition configuration models include cross-space fields, options, and related-view filters",
@@ -296,10 +304,14 @@ func classifyPackage(path string) (packagePolicy, bool) {
 		return packagePolicy{role: testSupportPackage, sql: SQLUnmanaged}, true
 	case "cmd/archmap", "cmd/permission-docs", "internal/archmap", "internal/archguard":
 		return packagePolicy{role: buildToolPackage, sql: SQLUnmanaged}, true
+	case "internal/platform/validate":
+		return packagePolicy{layer: 1, sql: SQLForbidden}, true
 	case "internal/eventbus", "internal/kafkaevents", "internal/memberoidc", "internal/webhook":
 		return packagePolicy{layer: 1, sql: SQLForbidden}, true
-	case "api", "internal/notificationkit", "internal/identitycontract", "internal/automationkit", "internal/crossspacekit", "internal/importexportkit", "internal/definitionkit", "internal/definitionkit/configmodel", "internal/planningkit", "internal/reviewkit", "internal/searchkit", "internal/viewskit", "internal/workitemkit":
+	case "api", "internal/formulakit", "internal/notificationkit", "internal/identitycontract", "internal/automationkit", "internal/crossspacekit", "internal/importexportkit", "internal/definitionkit", "internal/definitionkit/configmodel", "internal/planningkit", "internal/reviewkit", "internal/searchkit", "internal/viewskit", "internal/workitemkit":
 		return packagePolicy{layer: 2, sql: SQLForbidden}, true
+	case "internal/authzread":
+		return packagePolicy{layer: 2, sql: SQLReadOnly}, true
 	case "cmd/ones", "internal/api", "internal/bench":
 		return packagePolicy{layer: 5, sql: SQLUnmanaged}, true
 	}

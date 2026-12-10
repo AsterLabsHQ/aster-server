@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"maps"
 	"slices"
+
+	"ones.local/backend/internal/formulakit"
 )
 
 const formulaRollupProjectionPageSize = 100
@@ -319,22 +321,5 @@ func (access recordAccess) projectedFormulaRollups(ctx context.Context, rows []r
 }
 
 func decodeProjectedRollupValue(operation string, ref formulaRollupRef, raw json.RawMessage) (formulaValue, bool) {
-	if operation == rollupStatusCount {
-		var counts map[string]json.RawMessage
-		if err := json.Unmarshal(raw, &counts); err != nil {
-			return formulaValue{}, false
-		}
-		category := ref.StatusCategory
-		if category == "in_progress" {
-			category = "inProgress"
-		}
-		raw = counts[category]
-	} else if ref.StatusCategory != "" {
-		return formulaValue{}, false
-	}
-	if operation == rollupSum && string(raw) == "null" {
-		return formulaValue{}, true
-	}
-	value := decodeFormulaValue("number", raw)
-	return value, value.kind == "number"
+	return formulakit.DecodeProjectedRollupJSON(operation, ref, raw)
 }

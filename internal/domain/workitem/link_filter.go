@@ -4,19 +4,16 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/json"
-	"io"
-	"net/netip"
-	"net/url"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
-	"unicode"
-	"unicode/utf16"
 	"unicode/utf8"
 
 	"ones.local/backend/internal/crossspacekit"
 	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/platform/validate"
+	"ones.local/backend/internal/workitemkit"
 )
 
 const (
@@ -131,34 +128,7 @@ func normalizeRecordFilterValue(raw json.RawMessage) (json.RawMessage, error) {
 }
 
 func normalizeRecordFilterNumber(number string) (json.RawMessage, error) {
-	var exponent int64
-	if i := strings.IndexAny(number, "eE"); i != -1 {
-		var err error
-		exponent, err = strconv.ParseInt(number[i+1:], 10, 32)
-		if err != nil {
-			return nil, invalidRecordFilter("筛选数字超出支持范围")
-		}
-		number = number[:i]
-	}
-	sign := ""
-	if strings.HasPrefix(number, "-") {
-		sign, number = "-", number[1:]
-	}
-	whole, fraction, _ := strings.Cut(number, ".")
-	exponent -= int64(len(fraction))
-	digits := strings.TrimLeft(whole+fraction, "0")
-	if digits == "" {
-		return json.RawMessage("0"), nil
-	}
-	significant := strings.TrimRight(digits, "0")
-	exponent += int64(len(digits) - len(significant))
-	if int64(len(significant))+exponent > 131072 || exponent < -16383 {
-		return nil, invalidRecordFilter("筛选数字超出支持范围")
-	}
-	if exponent == 0 {
-		return json.RawMessage(sign + significant), nil
-	}
-	return json.RawMessage(sign + significant + "e" + strconv.FormatInt(exponent, 10)), nil
+	return validate.NormalizeFilterNumberRaw(number)
 }
 
 type recordFilterField struct {
@@ -326,179 +296,31 @@ func recordValueCleared(value json.RawMessage) bool {
 	return bytes.Equal(bytes.TrimSpace(value), []byte("null"))
 }
 
-func validFieldJSON(raw []byte) bool {
-	return utf8.Valid(raw) && json.Valid(raw) && validFieldJSONEscapes(raw)
-}
+func validFieldJSON(raw []byte) bool { return validate.ValidFieldJSON(raw) }
 
-func validTagLabel(value string) bool {
-	return value != "" && utf8.ValidString(value) && utf8.RuneCountInString(value) <= 64 &&
-		strings.TrimSpace(value) == value && !strings.ContainsFunc(value, unicode.IsControl)
-}
+func validTagLabel(value string) bool { return validate.ValidTagLabel(value) }
 
-func parseTagList(raw json.RawMessage) ([]string, error) {
-	badTags := invalid("invalid_field_value", "标签须为不重复的文本数组，最多 50 个，每个 1 至 64 字且首尾无空白或控制字符")
-	var tags []string
-	if !validFieldJSON(raw) || json.Unmarshal(raw, &tags) != nil || tags == nil || len(tags) > 50 {
-		return nil, badTags
-	}
-	seen := make(map[string]bool, len(tags))
-	for _, tag := range tags {
-		if !validTagLabel(tag) || seen[tag] {
-			return nil, badTags
-		}
-		seen[tag] = true
-	}
-	return tags, nil
-}
-
-func validFieldJSONEscapes(raw []byte) bool {
-	for {
-		index := bytes.IndexByte(raw, '\\')
-		if index < 0 {
-			return true
-		}
-		raw = raw[index+1:]
-		if raw[0] != 'u' {
-			raw = raw[1:]
-			continue
-		}
-		first, _ := strconv.ParseUint(string(raw[1:5]), 16, 16)
-		raw = raw[5:]
-		if !utf16.IsSurrogate(rune(first)) {
-			continue
-		}
-		if first >= 0xdc00 || len(raw) < 6 || raw[0] != '\\' || raw[1] != 'u' {
-			return false
-		}
-		second, _ := strconv.ParseUint(string(raw[2:6]), 16, 16)
-		if second < 0xdc00 || second > 0xdfff {
-			return false
-		}
-		raw = raw[6:]
-	}
-}
+func parseTagList(raw json.RawMessage) ([]string, error) { return workitemkit.ParseTagList(raw) }
 
 func choiceFieldOptions(field configmodel.Field, value json.RawMessage) []string {
-	if recordValueCleared(value) {
-		return nil
-	}
-	switch field.Kind {
-	case "select":
-		var id string
-		if json.Unmarshal(value, &id) == nil {
-			return []string{id}
-		}
-	case "multi_select":
-		var ids []string
-		if json.Unmarshal(value, &ids) == nil {
-			return ids
-		}
-	}
-	return nil
+	return workitemkit.ChoiceFieldOptions(field, value)
 }
 
 func parseFieldIDList(raw json.RawMessage) ([]string, error) {
-	var ids []string
-	if json.Unmarshal(raw, &ids) != nil || ids == nil || !validDefinitionIDs(ids, 100) {
-		return nil, invalid("invalid_field_value", "多值字段需要由最多 100 个不同标识组成的数组")
-	}
-	return ids, nil
+	return workitemkit.ParseFieldIDList(raw)
 }
 
-type fieldDateRange struct {
-	StartDate string `json:"startDate"`
-	EndDate   string `json:"endDate"`
-}
+type fieldDateRange = validate.FieldDateRange
 
 func parseFieldDateRange(raw json.RawMessage) (fieldDateRange, error) {
-	var result fieldDateRange
-	badRange := invalid("invalid_field_value", "日期范围需要有效的 startDate 和 endDate，结束日期不能早于开始日期")
-	decoder := json.NewDecoder(bytes.NewReader(raw))
-	if start, err := decoder.Token(); err != nil || start != json.Delim('{') {
-		return result, badRange
-	}
-	for decoder.More() {
-		key, err := decoder.Token()
-		if err != nil {
-			return result, badRange
-		}
-		var dest *string
-		switch key {
-		case "startDate":
-			dest = &result.StartDate
-		case "endDate":
-			dest = &result.EndDate
-		default:
-			return result, badRange
-		}
-		if *dest != "" || decoder.Decode(dest) != nil || *dest == "" || !validScheduleDate(*dest) {
-			return result, badRange
-		}
-	}
-	if end, err := decoder.Token(); err != nil || end != json.Delim('}') {
-		return result, badRange
-	}
-	if _, err := decoder.Token(); err != io.EOF {
-		return result, badRange
-	}
-	if result.StartDate == "" || result.EndDate == "" || result.StartDate > result.EndDate {
-		return result, badRange
-	}
-	return result, nil
+	return validate.ParseFieldDateRange(raw)
 }
 
 func validFieldDecimal(value json.Number, percentage bool) bool {
-	if !percentage {
-		if _, err := value.Float64(); err != nil {
-			return false
-		}
-	}
-	number := string(value)
-	var exponent int64
-	if i := strings.IndexAny(number, "eE"); i >= 0 {
-		var err error
-		exponent, err = strconv.ParseInt(number[i+1:], 10, 31)
-		if err != nil || exponent == 1<<30-1 {
-			return false
-		}
-		number = number[:i]
-	}
-	negative := strings.HasPrefix(number, "-")
-	whole, fraction, _ := strings.Cut(strings.TrimPrefix(number, "-"), ".")
-	digits := strings.TrimLeft(whole+fraction, "0")
-	scale := int64(len(fraction)) - exponent
-	integerDigits := int64(len(digits)) - scale
-	if scale > 16383 || (digits != "" && integerDigits > 131072) {
-		return false
-	}
-	if !percentage || digits == "" {
-		return true
-	}
-	return !negative && (integerDigits < 3 || (integerDigits == 3 && strings.TrimRight(digits, "0") == "1"))
+	return validate.ValidFieldDecimal(value, percentage)
 }
 
-func validFieldURL(value string) bool {
-	if strings.ContainsFunc(value, func(r rune) bool { return r == '\\' || unicode.IsControl(r) || unicode.IsSpace(r) }) {
-		return false
-	}
-	parsed, err := url.Parse(value)
-	if err != nil || parsed.User != nil || parsed.Opaque != "" || parsed.Hostname() == "" ||
-		(parsed.Scheme != "http" && parsed.Scheme != "https") {
-		return false
-	}
-	if strings.HasPrefix(parsed.Host, "[") {
-		address, err := netip.ParseAddr(parsed.Hostname())
-		if err != nil || !address.Is6() || address.Zone() != "" {
-			return false
-		}
-	}
-	if port := parsed.Port(); port != "" {
-		if _, err := strconv.ParseUint(port, 10, 16); err != nil {
-			return false
-		}
-	}
-	return true
-}
+func validFieldURL(value string) bool { return validate.ValidFieldURL(value) }
 
 func panoramaDisplayValue(field configmodel.Field, value json.RawMessage) (string, bool) {
 	if (field.Kind == "number" || field.Kind == "percentage") && len(value) > 0 &&

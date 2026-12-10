@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"time"
 
+	"ones.local/backend/internal/definitionkit/configmodel"
 	"ones.local/backend/internal/domain/planning"
 )
 
@@ -505,21 +506,10 @@ type projectWorkItemTypeDef struct {
 	WorkflowIDs       []string `json:"workflowIds"`
 }
 
-type projectRollup struct {
-	ID           string             `json:"id"`
-	SourceTypeID string             `json:"sourceTypeId"`
-	Path         []projectRollupHop `json:"path"`
-	Operation    string             `json:"operation"`
-	FieldID      string             `json:"fieldId,omitempty"`
-}
-
-type projectRollupHop struct {
-	Kind        string   `json:"kind,omitempty"`
-	RelationID  string   `json:"relationId,omitempty"`
-	RelationIDs []string `json:"relationIds,omitempty"`
-	Direction   string   `json:"direction,omitempty"`
-	TypeID      string   `json:"typeId,omitempty"`
-}
+type (
+	projectRollup    = configmodel.ProjectRollup
+	projectRollupHop = configmodel.ProjectRollupHop
+)
 
 type projectDefinition struct {
 	Revision  int64                    `json:"revision"`

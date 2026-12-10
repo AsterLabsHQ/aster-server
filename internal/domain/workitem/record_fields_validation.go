@@ -6,15 +6,13 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"io"
 	"maps"
-	"math/big"
 	"slices"
 	"strings"
-	"time"
 	"unicode"
 
 	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/platform/validate"
 	"ones.local/backend/internal/workitemkit"
 )
 
@@ -51,11 +49,7 @@ func normalizeSchedule(schedule *Schedule) (*Schedule, error) {
 }
 
 func validOptionalScheduleDate(value string) bool {
-	if value == "" {
-		return true
-	}
-	date, err := time.Parse(time.DateOnly, value)
-	return err == nil && date.Year() > 0 && date.Format(time.DateOnly) == value
+	return validate.ValidScheduleDate(value)
 }
 
 func scheduleColumns(schedule *Schedule) (string, string, *int) {
@@ -782,98 +776,11 @@ func recordFieldKind(ctx context.Context, tx *sql.Tx, tenantID, projectID, typeI
 }
 
 func jsonValuesEqual(a, b json.RawMessage) bool {
-	if bytes.Equal(a, b) {
-		return true
-	}
-	if len(a) == 0 || len(b) == 0 {
-		return false
-	}
-	va, okA := decodeCanonicalJSON(a)
-	vb, okB := decodeCanonicalJSON(b)
-	if !okA || !okB {
-		return false
-	}
-	return jsonCanonicalEqual(va, vb)
-}
-
-func decodeCanonicalJSON(raw json.RawMessage) (any, bool) {
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.UseNumber()
-	var val any
-	if err := dec.Decode(&val); err != nil {
-		return nil, false
-	}
-	var trailing any
-	if err := dec.Decode(&trailing); !errors.Is(err, io.EOF) {
-		return nil, false
-	}
-	return val, true
-}
-
-func jsonCanonicalEqual(a, b any) bool {
-	if a == nil || b == nil {
-		return a == nil && b == nil
-	}
-	switch va := a.(type) {
-	case bool:
-		vb, ok := b.(bool)
-		return ok && va == vb
-	case string:
-		vb, ok := b.(string)
-		return ok && va == vb
-	case json.Number:
-		vb, ok := b.(json.Number)
-		if !ok {
-			return false
-		}
-		if va == vb {
-			return true
-		}
-		ra, okA := new(big.Rat).SetString(string(va))
-		rb, okB := new(big.Rat).SetString(string(vb))
-		return okA && okB && ra.Cmp(rb) == 0
-	case []any:
-		vb, ok := b.([]any)
-		if !ok || len(va) != len(vb) {
-			return false
-		}
-		for i := range va {
-			if !jsonCanonicalEqual(va[i], vb[i]) {
-				return false
-			}
-		}
-		return true
-	case map[string]any:
-		vb, ok := b.(map[string]any)
-		if !ok || len(va) != len(vb) {
-			return false
-		}
-		for k, elemA := range va {
-			elemB, exists := vb[k]
-			if !exists || !jsonCanonicalEqual(elemA, elemB) {
-				return false
-			}
-		}
-		return true
-	default:
-		return false
-	}
+	return validate.JSONValuesEqual(a, b)
 }
 
 func changedRecordFields(before, after map[string]json.RawMessage) []string {
-	changed := []string{}
-	for id, value := range before {
-		if !jsonValuesEqual(value, after[id]) {
-			changed = append(changed, id)
-		}
-	}
-	for id := range after {
-		if _, exists := before[id]; !exists {
-			changed = append(changed, id)
-		}
-	}
-	slices.Sort(changed)
-	return changed
+	return validate.ChangedRecordFields(before, after)
 }
 
 func recordContentChanges(before, after Record, fieldIDs []string) []RecordHistoryChange {

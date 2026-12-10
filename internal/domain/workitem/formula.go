@@ -4,26 +4,24 @@ import (
 	"context"
 	"encoding/json"
 	"maps"
-	"math/big"
-	"regexp"
 	"slices"
-	"strconv"
-	"strings"
-	"time"
 
 	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/formulakit"
+	"ones.local/backend/internal/platform/validate"
 )
 
-const (
-	maxFormulaDecimals              = 24
-	maxFormulaNumberBits            = 4096
-	maxFormulaTextBytes             = 32768
-	formulaRollupProjectionPageSize = 100
-)
+const formulaRollupProjectionPageSize = 100
 
-type formulaRollupRef struct {
-	ID             string
-	StatusCategory string
+type formulaRollupRef = formulakit.RollupRef
+type formulaValue = formulakit.Value
+
+func formulaReadability(fields map[string]configmodel.Field, canRead func(string) bool) func(string) bool {
+	specs := make(map[string]formulakit.FieldSpec, len(fields))
+	for id, field := range fields {
+		specs[id] = formulakit.FieldSpec{ID: field.ID, Kind: field.Kind, Formula: field.Formula}
+	}
+	return formulakit.Readability(specs, canRead)
 }
 
 type recordFormulaAccess struct {
@@ -122,10 +120,10 @@ func (access recordAccess) projectFormulaRows(ctx context.Context, rows []record
 	if len(rows) == 0 {
 		return nil
 	}
-	fieldsByType := make(map[string][]configmodel.Field)
+	fieldsByType := make(map[string][]formulakit.FieldSpec)
 	for _, row := range rows {
 		if _, ok := fieldsByType[row.typeID]; !ok {
-			fieldsByType[row.typeID] = kinds[row.typeID]
+			fieldsByType[row.typeID] = formulakit.SpecsFromFields(kinds[row.typeID])
 		}
 	}
 	rollups, err := access.projectedFormulaRollups(ctx, rows, fieldsByType)
@@ -138,42 +136,15 @@ func (access recordAccess) projectFormulaRows(ctx context.Context, rows []record
 	return nil
 }
 
-func projectFormulaFields(fields []configmodel.Field, values map[string]json.RawMessage, canRead func(string) bool,
+func projectFormulaFields(fields []formulakit.FieldSpec, values map[string]json.RawMessage, canRead func(string) bool,
 	rollups map[formulaRollupRef]formulaValue) {
 	for _, field := range fields {
-		if field.Kind == formulaFieldKind {
+		if field.Kind == formulakit.FieldKind {
 			delete(values, field.ID)
 		}
 	}
-	computed := evaluateFormulaFieldsWithRollups(fields, values, canRead, rollups)
+	computed := formulakit.EvaluateFieldsWithRollups(fields, values, canRead, rollups)
 	maps.Copy(values, computed)
-}
-
-func readableFormulaRollupRefs(fields []configmodel.Field, canRead func(string) bool) map[formulaRollupRef]bool {
-	byID := indexBy(fields, func(field configmodel.Field) string { return field.ID })
-	readable := formulaReadability(byID, canRead)
-	visited := make(map[string]bool)
-	refs := make(map[formulaRollupRef]bool)
-	var collect func(string) bool
-	collect = func(id string) bool {
-		field := byID[id]
-		if field.Formula == nil || visited[id] {
-			return true
-		}
-		visited[id] = true
-		walkFormulaRollups(field.Formula.Expression, func(ref formulaRollupRef) bool {
-			refs[ref] = true
-			return true
-		})
-		walkFormulaFields(field.Formula.Expression, collect)
-		return true
-	}
-	for _, field := range fields {
-		if field.Formula != nil && readable(field.ID) {
-			collect(field.ID)
-		}
-	}
-	return refs
 }
 
 func (access recordAccess) formulaRollupDefinitions(ctx context.Context) (map[string]configmodel.ProjectRollup, error) {
@@ -190,20 +161,20 @@ func (access recordAccess) formulaRollupDefinitions(ctx context.Context) (map[st
 	if err != nil {
 		return nil, err
 	}
-	definitions := indexBy(definition.Rollups, func(rollup configmodel.ProjectRollup) string { return rollup.ID })
+	definitions := validate.IndexBy(definition.Rollups, func(rollup configmodel.ProjectRollup) string { return rollup.ID })
 	if cache != nil {
 		cache.rollups = definitions
 	}
 	return definitions, nil
 }
 
-func (access recordAccess) projectedFormulaRollups(ctx context.Context, rows []recordFormulaProjectionRow, kinds map[string][]configmodel.Field) (map[string]map[formulaRollupRef]formulaValue, error) {
+func (access recordAccess) projectedFormulaRollups(ctx context.Context, rows []recordFormulaProjectionRow, kinds map[string][]formulakit.FieldSpec) (map[string]map[formulaRollupRef]formulaValue, error) {
 	targets := make(map[string]map[string][]formulaRollupRef)
 	for _, row := range rows {
 		if row.archived {
 			continue
 		}
-		for ref := range readableFormulaRollupRefs(kinds[row.typeID], row.canRead) {
+		for ref := range formulakit.ReadableRollupRefs(kinds[row.typeID], row.canRead, nil) {
 			if targets[ref.ID] == nil {
 				targets[ref.ID] = make(map[string][]formulaRollupRef)
 			}
@@ -237,7 +208,7 @@ func (access recordAccess) projectedFormulaRollups(ctx context.Context, rows []r
 					continue
 				}
 				for _, ref := range byRecord[result.id] {
-					value, available := decodeProjectedRollupValue(definition.Operation, ref, result.value)
+					value, available := formulakit.DecodeProjectedRollupJSON(definition.Operation, ref, result.value)
 					if available {
 						if values[result.id] == nil {
 							values[result.id] = make(map[formulaRollupRef]formulaValue)
@@ -249,369 +220,4 @@ func (access recordAccess) projectedFormulaRollups(ctx context.Context, rows []r
 		}
 	}
 	return values, nil
-}
-
-func decodeProjectedRollupValue(operation string, ref formulaRollupRef, raw json.RawMessage) (formulaValue, bool) {
-	if operation == rollupStatusCount {
-		var counts map[string]json.RawMessage
-		if err := json.Unmarshal(raw, &counts); err != nil {
-			return formulaValue{}, false
-		}
-		category := ref.StatusCategory
-		if category == "in_progress" {
-			category = "inProgress"
-		}
-		raw = counts[category]
-	} else if ref.StatusCategory != "" {
-		return formulaValue{}, false
-	}
-	if operation == rollupSum && string(raw) == "null" {
-		return formulaValue{}, true
-	}
-	value := decodeFormulaValue("number", raw)
-	return value, value.kind == "number"
-}
-
-func isFormulaResultKind(kind string) bool {
-	return kind == "number" || kind == "date" || kind == "text" || kind == "boolean"
-}
-
-func formulaOperatorArity(op string) int {
-	switch op {
-	case "not":
-		return 1
-	case "if":
-		return 3
-	case "add", "subtract", "multiply", "divide", "min", "max", "round", "eq", "gt", "gte", "lt", "lte", "and", "or", "concat", "coalesce", "daysBetween", "addDays":
-		return 2
-	}
-	return 0
-}
-
-func fieldFormulaKind(field configmodel.Field) string {
-	switch field.Kind {
-	case formulaFieldKind:
-		if field.Formula != nil {
-			return field.Formula.ResultKind
-		}
-	case "percentage":
-		return "number"
-	case "rich_text":
-		return "text"
-	default:
-		if isFormulaResultKind(field.Kind) {
-			return field.Kind
-		}
-	}
-	return ""
-}
-
-func walkFormulaFields(node configmodel.FormulaExpression, visit func(string) bool) bool {
-	if node.Op == "field" {
-		return visit(node.FieldID)
-	}
-	for _, arg := range node.Args {
-		if !walkFormulaFields(arg, visit) {
-			return false
-		}
-	}
-	return true
-}
-
-func walkFormulaRollups(node configmodel.FormulaExpression, visit func(formulaRollupRef) bool) bool {
-	if node.Op == "rollup" {
-		return visit(formulaRollupRef{ID: node.RollupID, StatusCategory: node.StatusCategory})
-	}
-	for _, arg := range node.Args {
-		if !walkFormulaRollups(arg, visit) {
-			return false
-		}
-	}
-	return true
-}
-
-func formulaReadability(fields map[string]configmodel.Field, canRead func(string) bool) func(string) bool {
-	return formulaReadabilityWithRollups(fields, canRead, nil)
-}
-
-func formulaReadabilityWithRollups(fields map[string]configmodel.Field, canRead func(string) bool, canReadRollup func(formulaRollupRef) bool) func(string) bool {
-	checked := make(map[string]bool)
-	var readable func(string) bool
-	readable = func(id string) bool {
-		if allowed, exists := checked[id]; exists {
-			return allowed
-		}
-		checked[id] = false
-		field, defined := fields[id]
-		if !defined || !canRead(id) {
-			return false
-		}
-		allowed := field.Kind != formulaFieldKind || field.Formula != nil && walkFormulaFields(field.Formula.Expression, readable) &&
-			(canReadRollup == nil || walkFormulaRollups(field.Formula.Expression, canReadRollup))
-		checked[id] = allowed
-		return allowed
-	}
-	return readable
-}
-
-type formulaValue struct {
-	kind   string
-	number *big.Rat
-	text   string
-	flag   bool
-}
-
-var formulaNumberPattern = regexp.MustCompile(`^-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?$`)
-
-func validFormulaDate(value string) bool {
-	if value == "" {
-		return false
-	}
-	date, err := time.Parse(time.DateOnly, value)
-	return err == nil && date.Year() > 0 && date.Format(time.DateOnly) == value
-}
-
-func decodeFormulaValue(kind string, raw json.RawMessage) formulaValue {
-	value := strings.TrimSpace(string(raw))
-	if value == "" || value == "null" || !validFieldJSON(raw) {
-		return formulaValue{}
-	}
-	switch kind {
-	case "number":
-		if value[0] == '"' && json.Unmarshal(raw, &value) != nil {
-			return formulaValue{}
-		}
-		if len(value) > 256 || !formulaNumberPattern.MatchString(value) {
-			return formulaValue{}
-		}
-		if exponent := strings.IndexAny(value, "eE"); exponent >= 0 {
-			power, err := strconv.Atoi(value[exponent+1:])
-			if err != nil || power < -256 || power > 256 {
-				return formulaValue{}
-			}
-		}
-		if number, ok := new(big.Rat).SetString(value); ok {
-			return makeFormulaNumber(number)
-		}
-	case "date", "text":
-		var decoded string
-		if json.Unmarshal(raw, &decoded) == nil && len(decoded) <= maxFormulaTextBytes && !strings.ContainsRune(decoded, 0) && (kind != "date" || validFormulaDate(decoded)) {
-			return formulaValue{kind: kind, text: decoded}
-		}
-	case "boolean":
-		if value == "true" || value == "false" {
-			return formulaBool(value == "true")
-		}
-	}
-	return formulaValue{}
-}
-
-func makeFormulaNumber(n *big.Rat) formulaValue {
-	if n.Num().BitLen() > maxFormulaNumberBits || n.Denom().BitLen() > maxFormulaNumberBits {
-		return formulaValue{}
-	}
-	return formulaValue{kind: "number", number: n}
-}
-
-func formulaBool(v bool) formulaValue { return formulaValue{kind: "boolean", flag: v} }
-
-func evaluateFormulaFieldsWithRollups(fields []configmodel.Field, values map[string]json.RawMessage, canRead func(string) bool,
-	rollups map[formulaRollupRef]formulaValue,
-) map[string]json.RawMessage {
-	outputs := make(map[string]json.RawMessage)
-	for id, value := range evaluateFormulaFieldValues(fields, values, canRead, rollups) {
-		if value.kind != "" {
-			outputs[id] = encodeFormulaValue(value)
-		}
-	}
-	return outputs
-}
-
-func evaluateFormulaFieldValues(fields []configmodel.Field, values map[string]json.RawMessage, canRead func(string) bool,
-	rollups map[formulaRollupRef]formulaValue,
-) map[string]formulaValue {
-	byID := indexBy(fields, func(field configmodel.Field) string { return field.ID })
-	readable := formulaReadabilityWithRollups(byID, canRead, func(ref formulaRollupRef) bool {
-		value, available := rollups[ref]
-		return available && (value.kind == "" || (value.kind == "number" && value.number != nil))
-	})
-	memo := make(map[string]formulaValue)
-	var lookup func(string) formulaValue
-	lookup = func(id string) formulaValue {
-		if result, ok := memo[id]; ok {
-			return result
-		}
-		if !readable(id) {
-			return formulaValue{}
-		}
-		field := byID[id]
-		var result formulaValue
-		if field.Formula != nil {
-			result = evaluateFormulaExpression(field.Formula.Expression, lookup, rollups)
-		} else {
-			result = decodeFormulaValue(fieldFormulaKind(field), values[id])
-		}
-		memo[id] = result
-		return result
-	}
-	outputs := make(map[string]formulaValue)
-	for _, field := range fields {
-		if field.Formula == nil || !readable(field.ID) {
-			continue
-		}
-		result := lookup(field.ID)
-		if result.kind != field.Formula.ResultKind {
-			result = formulaValue{}
-		}
-		outputs[field.ID] = result
-	}
-	return outputs
-}
-
-func encodeFormulaValue(value formulaValue) json.RawMessage {
-	switch value.kind {
-	case "":
-		return json.RawMessage("null")
-	case "number":
-		number := strings.TrimRight(strings.TrimRight(value.number.FloatString(maxFormulaDecimals), "0"), ".")
-		if number == "-0" {
-			number = "0"
-		}
-		raw, _ := json.Marshal(number)
-		return raw
-	case "boolean":
-		raw, _ := json.Marshal(value.flag)
-		return raw
-	default:
-		raw, _ := json.Marshal(value.text)
-		return raw
-	}
-}
-
-func evaluateFormulaExpression(node configmodel.FormulaExpression, lookup func(string) formulaValue, rollups map[formulaRollupRef]formulaValue) formulaValue {
-	switch node.Op {
-	case "field":
-		return lookup(node.FieldID)
-	case "rollup":
-		return rollups[formulaRollupRef{ID: node.RollupID, StatusCategory: node.StatusCategory}]
-	case "literal":
-		return decodeFormulaValue(node.Kind, node.Value)
-	}
-	if len(node.Args) != formulaOperatorArity(node.Op) || len(node.Args) == 0 {
-		return formulaValue{}
-	}
-	a := evaluateFormulaExpression(node.Args[0], lookup, rollups)
-	if node.Op == "coalesce" {
-		if a.kind != "" {
-			return a
-		}
-		return evaluateFormulaExpression(node.Args[1], lookup, rollups)
-	}
-	if a.kind == "" {
-		return formulaValue{}
-	}
-	switch node.Op {
-	case "if":
-		index := 2
-		if a.flag {
-			index = 1
-		}
-		return evaluateFormulaExpression(node.Args[index], lookup, rollups)
-	case "not":
-		return formulaBool(!a.flag)
-	case "and":
-		if !a.flag {
-			return a
-		}
-	case "or":
-		if a.flag {
-			return a
-		}
-	}
-	b := evaluateFormulaExpression(node.Args[1], lookup, rollups)
-	if b.kind == "" {
-		return formulaValue{}
-	}
-	switch node.Op {
-	case "and", "or":
-		return b
-	case "eq", "gt", "gte", "lt", "lte":
-		return compareFormulaValues(node.Op, a, b)
-	case "concat":
-		if len(a.text)+len(b.text) <= maxFormulaTextBytes {
-			return formulaValue{kind: "text", text: a.text + b.text}
-		}
-	case "daysBetween":
-		start, err1 := time.Parse(time.DateOnly, a.text)
-		end, err2 := time.Parse(time.DateOnly, b.text)
-		if err1 == nil && err2 == nil {
-			return makeFormulaNumber(new(big.Rat).SetInt64((end.Unix() - start.Unix()) / 86400))
-		}
-	case "addDays":
-		date, err := time.Parse(time.DateOnly, a.text)
-		if err == nil && b.number != nil && b.number.IsInt() && b.number.Num().IsInt64() {
-			if days := b.number.Num().Int64(); days >= -3652058 && days <= 3652058 {
-				next := date.AddDate(0, 0, int(days)).Format(time.DateOnly)
-				if validFormulaDate(next) {
-					return formulaValue{kind: "date", text: next}
-				}
-			}
-		}
-	default:
-		return evaluateFormulaNumbers(node.Op, a.number, b.number)
-	}
-	return formulaValue{}
-}
-
-func compareFormulaValues(op string, a, b formulaValue) formulaValue {
-	cmp := 0
-	switch a.kind {
-	case "number":
-		if b.number == nil {
-			return formulaValue{}
-		}
-		cmp = a.number.Cmp(b.number)
-	case "boolean":
-		return formulaBool(a.flag == b.flag)
-	default:
-		cmp = strings.Compare(a.text, b.text)
-	}
-	return formulaBool(op == "eq" && cmp == 0 || op == "gt" && cmp > 0 || op == "gte" && cmp >= 0 || op == "lt" && cmp < 0 || op == "lte" && cmp <= 0)
-}
-
-func evaluateFormulaNumbers(op string, a, b *big.Rat) formulaValue {
-	if a == nil || b == nil {
-		return formulaValue{}
-	}
-	var n big.Rat
-	switch op {
-	case "add":
-		n.Add(a, b)
-	case "subtract":
-		n.Sub(a, b)
-	case "multiply":
-		n.Mul(a, b)
-	case "divide":
-		if b.Sign() == 0 {
-			return formulaValue{}
-		}
-		n.Quo(a, b)
-	case "min", "max":
-		if op == "min" && a.Cmp(b) <= 0 || op == "max" && a.Cmp(b) >= 0 {
-			return makeFormulaNumber(a)
-		}
-		return makeFormulaNumber(b)
-	case "round":
-		if !b.IsInt() || !b.Num().IsInt64() {
-			return formulaValue{}
-		}
-		if digits := b.Num().Int64(); digits >= 0 && digits <= maxFormulaDecimals {
-			n.SetString(a.FloatString(int(digits)))
-			return makeFormulaNumber(&n)
-		}
-		return formulaValue{}
-	default:
-		return formulaValue{}
-	}
-	return makeFormulaNumber(&n)
 }

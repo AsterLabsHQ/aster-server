@@ -7,7 +7,6 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"net/url"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -15,6 +14,7 @@ import (
 
 	"ones.local/backend/internal/authz"
 	"ones.local/backend/internal/platform/errs"
+	"ones.local/backend/internal/platform/validate"
 )
 
 const (
@@ -37,7 +37,7 @@ const (
 var (
 	searchCategories  = []string{SearchWorkItems, SearchViews, SearchCharts, SearchProjects}
 	searchMatchScopes = []string{"title", "description", "comment"}
-	configIdentifier  = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,128}$`)
+	configIdentifier  = validate.ConfigIdentifierPattern
 )
 
 // Caller identifies the authenticated principal executing a search query.
@@ -213,17 +213,7 @@ func normalizeGlobalSearchInput(input *GlobalSearchInput, suggest bool) error {
 }
 
 func validDefinitionIDs(ids []string, limit int) bool {
-	if len(ids) > limit {
-		return false
-	}
-	seen := make(map[string]bool, len(ids))
-	for _, id := range ids {
-		if !configIdentifier.MatchString(id) || seen[id] {
-			return false
-		}
-		seen[id] = true
-	}
-	return true
+	return validate.ValidDefinitionIDs(ids, limit)
 }
 
 func normalizeSearchChoices(values, allowed []string) ([]string, error) {

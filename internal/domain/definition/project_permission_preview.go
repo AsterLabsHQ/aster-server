@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"ones.local/backend/internal/authzsql"
+	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/formulakit"
 	platformid "ones.local/backend/internal/platform/id"
 )
 
@@ -93,25 +95,15 @@ type previewActionRule struct {
 	GroupIDs       []string `json:"groupIds,omitempty"`
 }
 
-type previewFormulaDefinition struct {
-	Expression previewFormulaExpression `json:"expression"`
-}
-
-type previewFormulaExpression struct {
-	Op      string                     `json:"op"`
-	FieldID string                     `json:"fieldId,omitempty"`
-	Args    []previewFormulaExpression `json:"args,omitempty"`
-}
-
 type previewFieldDef struct {
-	ID            string                    `json:"id"`
-	Name          string                    `json:"name"`
-	Kind          string                    `json:"kind"`
-	Formula       *previewFormulaDefinition `json:"formula,omitempty"`
-	ReadRoleIDs   []string                  `json:"readRoleIds,omitempty"`
-	WriteRoleIDs  []string                  `json:"writeRoleIds,omitempty"`
-	ReadGroupIDs  []string                  `json:"readGroupIds,omitempty"`
-	WriteGroupIDs []string                  `json:"writeGroupIds,omitempty"`
+	ID            string                         `json:"id"`
+	Name          string                         `json:"name"`
+	Kind          string                         `json:"kind"`
+	Formula       *configmodel.FormulaDefinition `json:"formula,omitempty"`
+	ReadRoleIDs   []string                       `json:"readRoleIds,omitempty"`
+	WriteRoleIDs  []string                       `json:"writeRoleIds,omitempty"`
+	ReadGroupIDs  []string                       `json:"readGroupIds,omitempty"`
+	WriteGroupIDs []string                       `json:"writeGroupIds,omitempty"`
 }
 
 type previewTypeDef struct {
@@ -820,34 +812,11 @@ func previewRecordActionPermissions(ctx context.Context, access *previewRecordAc
 }
 
 func previewFormulaReadability(fields map[string]previewFieldDef, canRead func(string) bool) func(string) bool {
-	checked := make(map[string]bool)
-	var readable func(string) bool
-	readable = func(id string) bool {
-		if allowed, exists := checked[id]; exists {
-			return allowed
-		}
-		checked[id] = false
-		field, defined := fields[id]
-		if !defined || !canRead(id) {
-			return false
-		}
-		allowed := field.Kind != previewFormulaFieldKind || (field.Formula != nil && walkPreviewFormulaFields(field.Formula.Expression, readable))
-		checked[id] = allowed
-		return allowed
+	specs := make(map[string]formulakit.FieldSpec, len(fields))
+	for id, field := range fields {
+		specs[id] = formulakit.FieldSpec{ID: field.ID, Kind: field.Kind, Formula: field.Formula}
 	}
-	return readable
-}
-
-func walkPreviewFormulaFields(node previewFormulaExpression, visit func(string) bool) bool {
-	if node.Op == "field" {
-		return visit(node.FieldID)
-	}
-	for _, arg := range node.Args {
-		if !walkPreviewFormulaFields(arg, visit) {
-			return false
-		}
-	}
-	return true
+	return formulakit.Readability(specs, canRead)
 }
 
 func permissionPreviewDecision(err error) (ProjectPermissionDecision, error) {

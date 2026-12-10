@@ -3,21 +3,14 @@ package workitemkit
 import (
 	"bytes"
 	"encoding/json"
-	"io"
 	"maps"
-	"net/netip"
-	"net/url"
-	"regexp"
 	"slices"
-	"strconv"
 	"strings"
-	"time"
 	"unicode"
-	"unicode/utf16"
-	"unicode/utf8"
 
 	"ones.local/backend/internal/definitionkit/configmodel"
 	"ones.local/backend/internal/platform/errs"
+	"ones.local/backend/internal/platform/validate"
 )
 
 const (
@@ -30,29 +23,7 @@ const (
 	MaxRichTextBytes     = 32 * 1024
 )
 
-var fieldConfigIdentifier = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,128}$`)
-
-func validFieldDefinitionIDs(ids []string, limit int) bool {
-	if len(ids) > limit {
-		return false
-	}
-	seen := make(map[string]bool, len(ids))
-	for _, id := range ids {
-		if !fieldConfigIdentifier.MatchString(id) || seen[id] {
-			return false
-		}
-		seen[id] = true
-	}
-	return true
-}
-
-func validFieldScheduleDate(value string) bool {
-	if len(value) != len("2006-01-02") {
-		return false
-	}
-	parsed, err := time.Parse("2006-01-02", value)
-	return err == nil && parsed.Year() >= 1 && parsed.Format("2006-01-02") == value
-}
+var fieldConfigIdentifier = validate.ConfigIdentifierPattern
 
 func readOnlyFormulaError() error {
 	return errs.Invalid("formula_field_read_only", "计算字段为只读字段，由系统自动计算")
@@ -161,21 +132,9 @@ func RecordTransitionBranchValues(values map[string]json.RawMessage, submissionO
 	return branchValues
 }
 
-// ChangedRecordFields returns sorted field IDs whose JSON bytes differ between before and after.
+// ChangedRecordFields returns sorted field IDs whose semantic JSON values differ between before and after.
 func ChangedRecordFields(before, after map[string]json.RawMessage) []string {
-	changed := []string{}
-	for id, value := range before {
-		if !bytes.Equal(value, after[id]) {
-			changed = append(changed, id)
-		}
-	}
-	for id := range after {
-		if _, exists := before[id]; !exists {
-			changed = append(changed, id)
-		}
-	}
-	slices.Sort(changed)
-	return changed
+	return validate.ChangedRecordFields(before, after)
 }
 
 // RecordFormHasRequiredValue reports whether raw satisfies a required form field.
@@ -262,7 +221,7 @@ func ValidateFieldValue(field configmodel.Field, raw json.RawMessage) (string, e
 		}
 		return str, nil
 	case "member":
-		if !isString || !fieldConfigIdentifier.MatchString(str) {
+		if !isString || !validate.ConfigIdentifier(str) {
 			return "", errs.Invalid("invalid_field_value", "成员字段需要有效的成员标识")
 		}
 	case "multi_select", "multi_member":
@@ -274,7 +233,7 @@ func ValidateFieldValue(field configmodel.Field, raw json.RawMessage) (string, e
 			return "", errs.Invalid("required_field", "请填写所有必填字段")
 		}
 	case "date":
-		if !isString || str == "" || !validFieldScheduleDate(str) {
+		if !isString || !validate.ValidRequiredDate(str) {
 			return "", errs.Invalid("invalid_field_value", "日期字段需要有效的 YYYY-MM-DD 日期")
 		}
 	case "date_range":
@@ -293,13 +252,12 @@ func ValidateFieldValue(field configmodel.Field, raw json.RawMessage) (string, e
 
 // ValidFieldJSON checks UTF-8, JSON validity, and surrogate escape safety for PostgreSQL JSONB.
 func ValidFieldJSON(raw []byte) bool {
-	return utf8.Valid(raw) && json.Valid(raw) && ValidFieldJSONEscapes(raw)
+	return validate.ValidFieldJSON(raw)
 }
 
 // ValidTagLabel checks one tag string.
 func ValidTagLabel(value string) bool {
-	return value != "" && utf8.ValidString(value) && utf8.RuneCountInString(value) <= 64 &&
-		strings.TrimSpace(value) == value && !strings.ContainsFunc(value, unicode.IsControl)
+	return validate.ValidTagLabel(value)
 }
 
 // ParseTagList parses and validates a tags field value.
@@ -321,30 +279,7 @@ func ParseTagList(raw json.RawMessage) ([]string, error) {
 
 // ValidFieldJSONEscapes rejects lone UTF-16 surrogates that PostgreSQL JSONB rejects.
 func ValidFieldJSONEscapes(raw []byte) bool {
-	for {
-		index := bytes.IndexByte(raw, '\\')
-		if index < 0 {
-			return true
-		}
-		raw = raw[index+1:]
-		if raw[0] != 'u' {
-			raw = raw[1:]
-			continue
-		}
-		first, _ := strconv.ParseUint(string(raw[1:5]), 16, 16)
-		raw = raw[5:]
-		if !utf16.IsSurrogate(rune(first)) {
-			continue
-		}
-		if first >= 0xdc00 || len(raw) < 6 || raw[0] != '\\' || raw[1] != 'u' {
-			return false
-		}
-		second, _ := strconv.ParseUint(string(raw[2:6]), 16, 16)
-		if second < 0xdc00 || second > 0xdfff {
-			return false
-		}
-		raw = raw[6:]
-	}
+	return validate.ValidFieldJSONEscapes(raw)
 }
 
 // ValidateSnapshotFieldValue validates value against field and its inline options.
@@ -393,109 +328,28 @@ func FieldReferenceValues(field configmodel.Field, value json.RawMessage, single
 // ParseFieldIDList parses a JSON array of up to 100 distinct config identifiers.
 func ParseFieldIDList(raw json.RawMessage) ([]string, error) {
 	var ids []string
-	if json.Unmarshal(raw, &ids) != nil || ids == nil || !validFieldDefinitionIDs(ids, 100) {
+	if json.Unmarshal(raw, &ids) != nil || ids == nil || !validate.ValidDefinitionIDs(ids, 100) {
 		return nil, errs.Invalid("invalid_field_value", "多值字段需要由最多 100 个不同标识组成的数组")
 	}
 	return ids, nil
 }
 
 // FieldDateRange is the JSON representation of a date_range field value.
-type FieldDateRange struct {
-	StartDate string `json:"startDate"`
-	EndDate   string `json:"endDate"`
-}
+type FieldDateRange = validate.FieldDateRange
 
 // ParseFieldDateRange parses and validates a date_range JSON object.
 func ParseFieldDateRange(raw json.RawMessage) (FieldDateRange, error) {
-	var result FieldDateRange
-	badRange := errs.Invalid("invalid_field_value", "日期范围需要有效的 startDate 和 endDate，结束日期不能早于开始日期")
-	decoder := json.NewDecoder(bytes.NewReader(raw))
-	if start, err := decoder.Token(); err != nil || start != json.Delim('{') {
-		return result, badRange
-	}
-	for decoder.More() {
-		key, err := decoder.Token()
-		if err != nil {
-			return result, badRange
-		}
-		var dest *string
-		switch key {
-		case "startDate":
-			dest = &result.StartDate
-		case "endDate":
-			dest = &result.EndDate
-		default:
-			return result, badRange
-		}
-		if *dest != "" || decoder.Decode(dest) != nil || *dest == "" || !validFieldScheduleDate(*dest) {
-			return result, badRange
-		}
-	}
-	if end, err := decoder.Token(); err != nil || end != json.Delim('}') {
-		return result, badRange
-	}
-	if _, err := decoder.Token(); err != io.EOF {
-		return result, badRange
-	}
-	if result.StartDate == "" || result.EndDate == "" || result.StartDate > result.EndDate {
-		return result, badRange
-	}
-	return result, nil
+	return validate.ParseFieldDateRange(raw)
 }
 
 // ValidFieldDecimal checks numeric range and PostgreSQL JSONB decimal bounds.
 func ValidFieldDecimal(value json.Number, percentage bool) bool {
-	if !percentage {
-		if _, err := value.Float64(); err != nil {
-			return false
-		}
-	}
-	number := string(value)
-	var exponent int64
-	if i := strings.IndexAny(number, "eE"); i >= 0 {
-		var err error
-		exponent, err = strconv.ParseInt(number[i+1:], 10, 31)
-		if err != nil || exponent == 1<<30-1 {
-			return false
-		}
-		number = number[:i]
-	}
-	negative := strings.HasPrefix(number, "-")
-	whole, fraction, _ := strings.Cut(strings.TrimPrefix(number, "-"), ".")
-	digits := strings.TrimLeft(whole+fraction, "0")
-	scale := int64(len(fraction)) - exponent
-	integerDigits := int64(len(digits)) - scale
-	if scale > 16383 || (digits != "" && integerDigits > 131072) {
-		return false
-	}
-	if !percentage || digits == "" {
-		return true
-	}
-	return !negative && (integerDigits < 3 || (integerDigits == 3 && strings.TrimRight(digits, "0") == "1"))
+	return validate.ValidFieldDecimal(value, percentage)
 }
 
 // ValidFieldURL validates an absolute HTTP(S) URL for url fields and help links.
 func ValidFieldURL(value string) bool {
-	if strings.ContainsFunc(value, func(r rune) bool { return r == '\\' || unicode.IsControl(r) || unicode.IsSpace(r) }) {
-		return false
-	}
-	parsed, err := url.Parse(value)
-	if err != nil || parsed.User != nil || parsed.Opaque != "" || parsed.Hostname() == "" ||
-		(parsed.Scheme != "http" && parsed.Scheme != "https") {
-		return false
-	}
-	if strings.HasPrefix(parsed.Host, "[") {
-		address, err := netip.ParseAddr(parsed.Hostname())
-		if err != nil || !address.Is6() || address.Zone() != "" {
-			return false
-		}
-	}
-	if port := parsed.Port(); port != "" {
-		if _, err := strconv.ParseUint(port, 10, 16); err != nil {
-			return false
-		}
-	}
-	return true
+	return validate.ValidFieldURL(value)
 }
 
 // ParseCompoundFieldRows parses a compound field's JSON array of non-empty row objects.

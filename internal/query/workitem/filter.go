@@ -6,20 +6,15 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"io"
-	"net/netip"
-	"net/url"
 	"slices"
-	"strconv"
 	"strings"
-	"time"
-	"unicode"
-	"unicode/utf16"
-	"unicode/utf8"
 
 	"ones.local/backend/internal/authzsql"
+	"ones.local/backend/internal/definitionkit/configmodel"
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/platform/errs"
+	"ones.local/backend/internal/platform/validate"
+	"ones.local/backend/internal/workitemkit"
 )
 
 func invalidRecordFilter(message string) error {
@@ -129,34 +124,7 @@ func normalizeRecordFilterValue(raw json.RawMessage) (json.RawMessage, error) {
 }
 
 func normalizeRecordFilterNumber(number string) (json.RawMessage, error) {
-	var exponent int64
-	if i := strings.IndexAny(number, "eE"); i != -1 {
-		var err error
-		exponent, err = strconv.ParseInt(number[i+1:], 10, 32)
-		if err != nil {
-			return nil, invalidRecordFilter("筛选数字超出支持范围")
-		}
-		number = number[:i]
-	}
-	sign := ""
-	if strings.HasPrefix(number, "-") {
-		sign, number = "-", number[1:]
-	}
-	whole, fraction, _ := strings.Cut(number, ".")
-	exponent -= int64(len(fraction))
-	digits := strings.TrimLeft(whole+fraction, "0")
-	if digits == "" {
-		return json.RawMessage("0"), nil
-	}
-	significant := strings.TrimRight(digits, "0")
-	exponent += int64(len(digits) - len(significant))
-	if int64(len(significant))+exponent > 131072 || exponent < -16383 {
-		return nil, invalidRecordFilter("筛选数字超出支持范围")
-	}
-	if exponent == 0 {
-		return json.RawMessage(sign + significant), nil
-	}
-	return json.RawMessage(sign + significant + "e" + strconv.FormatInt(exponent, 10)), nil
+	return validate.NormalizeFilterNumberRaw(number)
 }
 
 func normalizeRecordFormulaSort(sort *RecordFormulaSort) error {
@@ -560,17 +528,7 @@ func orderBusinessLineTree(definitions []businessLineDef) ([]businessLineDef, er
 // Pure field value validation helpers (exact parity with internal/store).
 
 func validDefinitionIDs(ids []string, maxCount int) bool {
-	if len(ids) > maxCount {
-		return false
-	}
-	seen := make(map[string]bool, len(ids))
-	for _, id := range ids {
-		if !configIdentifier.MatchString(id) || seen[id] {
-			return false
-		}
-		seen[id] = true
-	}
-	return true
+	return validate.ValidDefinitionIDs(ids, maxCount)
 }
 
 func validRecordIDs(ids []string, maxCount int) bool {
@@ -587,228 +545,36 @@ func validRecordIDs(ids []string, maxCount int) bool {
 	return true
 }
 
-func configText(text string, limit int) bool {
-	return text != "" && utf8.ValidString(text) && utf8.RuneCountInString(text) <= limit && !strings.ContainsRune(text, 0)
-}
+func configText(text string, limit int) bool { return validate.FilterText(text, limit) }
 
-func validScheduleDate(value string) bool {
-	if value == "" {
-		return true
-	}
-	date, err := time.Parse(time.DateOnly, value)
-	return err == nil && date.Year() > 0 && date.Format(time.DateOnly) == value
-}
+func validFieldJSON(raw []byte) bool { return validate.ValidFieldJSON(raw) }
 
-func validFieldJSON(raw []byte) bool {
-	return utf8.Valid(raw) && json.Valid(raw) && validFieldJSONEscapes(raw)
-}
+func validTagLabel(value string) bool { return validate.ValidTagLabel(value) }
 
-func validFieldJSONEscapes(raw []byte) bool {
-	for {
-		index := bytes.IndexByte(raw, '\\')
-		if index < 0 {
-			return true
-		}
-		raw = raw[index+1:]
-		if raw[0] != 'u' {
-			raw = raw[1:]
-			continue
-		}
-		first, _ := strconv.ParseUint(string(raw[1:5]), 16, 16)
-		raw = raw[5:]
-		if !utf16.IsSurrogate(rune(first)) {
-			continue
-		}
-		if first >= 0xdc00 || len(raw) < 6 || raw[0] != '\\' || raw[1] != 'u' {
-			return false
-		}
-		second, _ := strconv.ParseUint(string(raw[2:6]), 16, 16)
-		if second < 0xdc00 || second > 0xdfff {
-			return false
-		}
-		raw = raw[6:]
-	}
-}
-
-func validTagLabel(value string) bool {
-	return value != "" && utf8.ValidString(value) && utf8.RuneCountInString(value) <= 64 &&
-		strings.TrimSpace(value) == value && !strings.ContainsFunc(value, unicode.IsControl)
-}
-
-type fieldDateRange struct {
-	StartDate string `json:"startDate"`
-	EndDate   string `json:"endDate"`
-}
+type fieldDateRange = validate.FieldDateRange
 
 func parseFieldDateRange(raw json.RawMessage) (fieldDateRange, error) {
-	var result fieldDateRange
-	badRange := errs.Invalid("invalid_field_value", "日期范围需要有效的 startDate 和 endDate，结束日期不能早于开始日期")
-	decoder := json.NewDecoder(bytes.NewReader(raw))
-	if start, err := decoder.Token(); err != nil || start != json.Delim('{') {
-		return result, badRange
-	}
-	for decoder.More() {
-		key, err := decoder.Token()
-		if err != nil {
-			return result, badRange
-		}
-		var dest *string
-		switch key {
-		case "startDate":
-			dest = &result.StartDate
-		case "endDate":
-			dest = &result.EndDate
-		default:
-			return result, badRange
-		}
-		if *dest != "" || decoder.Decode(dest) != nil || *dest == "" || !validScheduleDate(*dest) {
-			return result, badRange
-		}
-	}
-	if end, err := decoder.Token(); err != nil || end != json.Delim('}') {
-		return result, badRange
-	}
-	if _, err := decoder.Token(); err != io.EOF {
-		return result, badRange
-	}
-	if result.StartDate == "" || result.EndDate == "" || result.StartDate > result.EndDate {
-		return result, badRange
-	}
-	return result, nil
-}
-
-func validFieldDecimal(value json.Number, percentage bool) bool {
-	if !percentage {
-		if _, err := value.Float64(); err != nil {
-			return false
-		}
-	}
-	number := string(value)
-	var exponent int64
-	if i := strings.IndexAny(number, "eE"); i >= 0 {
-		var err error
-		exponent, err = strconv.ParseInt(number[i+1:], 10, 31)
-		if err != nil || exponent == 1<<30-1 {
-			return false
-		}
-		number = number[:i]
-	}
-	negative := strings.HasPrefix(number, "-")
-	whole, fraction, _ := strings.Cut(strings.TrimPrefix(number, "-"), ".")
-	digits := strings.TrimLeft(whole+fraction, "0")
-	scale := int64(len(fraction)) - exponent
-	integerDigits := int64(len(digits)) - scale
-	if scale > 16383 || (digits != "" && integerDigits > 131072) {
-		return false
-	}
-	if !percentage || digits == "" {
-		return true
-	}
-	return !negative && (integerDigits < 3 || (integerDigits == 3 && strings.TrimRight(digits, "0") == "1"))
-}
-
-func validFieldURL(value string) bool {
-	if strings.ContainsFunc(value, func(r rune) bool { return r == '\\' || unicode.IsControl(r) || unicode.IsSpace(r) }) {
-		return false
-	}
-	parsed, err := url.Parse(value)
-	if err != nil || parsed.User != nil || parsed.Opaque != "" || parsed.Hostname() == "" ||
-		(parsed.Scheme != "http" && parsed.Scheme != "https") {
-		return false
-	}
-	if strings.HasPrefix(parsed.Host, "[") {
-		address, err := netip.ParseAddr(parsed.Hostname())
-		if err != nil || !address.Is6() || address.Zone() != "" {
-			return false
-		}
-	}
-	if port := parsed.Port(); port != "" {
-		if _, err := strconv.ParseUint(port, 10, 16); err != nil {
-			return false
-		}
-	}
-	return true
+	return validate.ParseFieldDateRange(raw)
 }
 
 func validateFilterFieldValue(kind string, options []string, raw json.RawMessage) error {
 	if kind == "tags" {
 		var entries []*string
-		if !validFieldJSON(raw) || json.Unmarshal(raw, &entries) != nil || entries == nil || len(entries) > 20 {
+		if !validate.ValidFieldJSON(raw) || json.Unmarshal(raw, &entries) != nil || entries == nil || len(entries) > 20 {
 			return errs.Invalid("invalid_field_value", "标签字段需要最多 20 个有效标签")
 		}
 		seen := make(map[string]bool, len(entries))
 		for _, item := range entries {
-			if item == nil || !validTagLabel(*item) || seen[*item] {
+			if item == nil || !validate.ValidTagLabel(*item) || seen[*item] {
 				return errs.Invalid("invalid_field_value", "标签字段包含无效或重复标签")
 			}
 			seen[*item] = true
 		}
 		return nil
 	}
-	decoder := json.NewDecoder(bytes.NewReader(raw))
-	decoder.UseNumber()
-	var value any
-	if !validFieldJSON(raw) || decoder.Decode(&value) != nil {
-		return errs.Invalid("invalid_field_value", "字段值不是有效的 JSON")
+	field := configmodel.Field{Kind: kind}
+	for _, id := range options {
+		field.Options = append(field.Options, configmodel.Option{ID: id})
 	}
-	str, isString := value.(string)
-	switch kind {
-	case "text":
-		if !isString || strings.ContainsRune(str, 0) {
-			return errs.Invalid("invalid_field_value", "文本字段需要文本值")
-		}
-	case "rich_text":
-		if !isString || len(str) > maxRichTextBytes || strings.ContainsFunc(str, func(r rune) bool {
-			return unicode.IsControl(r) && r != '\r' && r != '\n' && r != '\t'
-		}) {
-			return errs.Invalid("invalid_field_value", "Markdown 源文本无效")
-		}
-	case "number", "percentage":
-		number, ok := value.(json.Number)
-		if !ok || !validFieldDecimal(number, kind == "percentage") {
-			return errs.Invalid("invalid_field_value", "数字字段需要有效数字")
-		}
-	case "boolean":
-		if _, ok := value.(bool); !ok {
-			return errs.Invalid("invalid_field_value", "开关字段需要布尔值")
-		}
-	case "select":
-		if !isString || strings.ContainsRune(str, 0) {
-			return errs.Invalid("invalid_field_value", "选择字段需要选项标识")
-		}
-		if !slices.Contains(options, str) {
-			return errs.Invalid("invalid_field_option", "字段选项无效")
-		}
-	case "member":
-		if !isString || !configIdentifier.MatchString(str) {
-			return errs.Invalid("invalid_field_value", "成员字段需要有效的成员标识")
-		}
-	case "multi_select", "multi_member":
-		var ids []string
-		if json.Unmarshal(raw, &ids) != nil || ids == nil || !validDefinitionIDs(ids, 100) {
-			return errs.Invalid("invalid_field_value", "多值字段需要由最多 100 个不同标识组成的数组")
-		}
-		if kind == "multi_select" {
-			for _, id := range ids {
-				if !slices.Contains(options, id) {
-					return errs.Invalid("invalid_field_option", "字段选项无效")
-				}
-			}
-		}
-	case "date":
-		if !isString || str == "" || !validScheduleDate(str) {
-			return errs.Invalid("invalid_field_value", "日期字段需要有效的 YYYY-MM-DD 日期")
-		}
-	case "date_range":
-		if _, err := parseFieldDateRange(raw); err != nil {
-			return err
-		}
-	case "url":
-		if !isString || !validFieldURL(str) {
-			return errs.Invalid("invalid_field_value", "链接字段需要有效的 HTTP 或 HTTPS 绝对链接")
-		}
-	default:
-		return errs.Invalid("invalid_field_kind", "字段类型无效")
-	}
-	return nil
+	return workitemkit.ValidateSnapshotFieldValue(field, raw)
 }
