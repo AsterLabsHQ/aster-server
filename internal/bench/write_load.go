@@ -15,13 +15,14 @@ import (
 
 	"github.com/jackc/pgx/v5/pgconn"
 	"ones.local/backend/internal/api"
-	"ones.local/backend/internal/authz"
 	"ones.local/backend/internal/domain/notification"
 	"ones.local/backend/internal/domain/openplatform"
+	"ones.local/backend/internal/domain/planning"
 	domainworkitem "ones.local/backend/internal/domain/workitem"
 	platformdb "ones.local/backend/internal/platform/db"
-	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/platform/errs"
 	"ones.local/backend/internal/usecase/nodecomplete"
+	"ones.local/backend/internal/workitemkit"
 )
 
 const WriteTargetP95Ms = 300.0
@@ -385,7 +386,7 @@ func (b *opBucket) recordError(err error) {
 		b.mu.Unlock()
 		return
 	}
-	var domainErr *store.Error
+	var domainErr *errs.Error
 	if errors.As(err, &domainErr) && domainErr.Status == 409 {
 		b.mu.Lock()
 		b.expectedConflicts++
@@ -427,7 +428,6 @@ func (b *opBucket) stats(name string) OpLatencyStats {
 }
 
 func executeWriteScenario(ctx context.Context, db *sql.DB, m Manifest, name, label string, writers int, projectIDs []string, duration, drainTimeout time.Duration) (WriteScenarioResult, error) {
-	repo := newBenchStore(db)
 	automations := api.NewAutomationService(db)
 
 	// Drain any leftover automation events before taking baseline counters.
@@ -439,13 +439,9 @@ func executeWriteScenario(ctx context.Context, db *sql.DB, m Manifest, name, lab
 	}
 
 	txManager := platformdb.NewTxManager(db)
-	workItems := api.NewWorkItemService(txManager, repo)
+	workItems := api.NewWorkItemService(txManager, api.NewCrossSpaceService(db).Hooks())
 	nodeCompletion := nodecomplete.New(txManager, workItems)
-	adminSubject, err := m.Admin.AuthorizationSubject()
-	if err != nil {
-		return WriteScenarioResult{}, fmt.Errorf("admin subject: %w", err)
-	}
-	adminWorkItemActor := domainworkitem.Actor{Subject: adminSubject, RequestID: m.Admin.RequestID}
+	adminWorkItemActor := m.Admin
 
 	// Pre-seed per-project writable pools with a few freshly created requirement-node-flow records
 	// so writers can immediately update, transition nodes, and comment from t=0 without empty pools.
@@ -464,10 +460,10 @@ func executeWriteScenario(ctx context.Context, db *sql.DB, m Manifest, name, lab
 					"requirement_category": json.RawMessage(`"feature"`),
 					"requirement_score":    json.RawMessage(`500`),
 				},
-				AssigneeIDs: []string{m.Admin.MemberID},
+				AssigneeIDs: []string{m.Admin.MemberID()},
 				RoleAssignments: map[string][]string{
-					"requirement-planner":   {m.Admin.MemberID},
-					"requirement-developer": {m.RestrictedMember.MemberID},
+					"requirement-planner":   {m.Admin.MemberID()},
+					"requirement-developer": {m.RestrictedMember.MemberID()},
 				},
 			}, "")
 			if err != nil {
@@ -527,7 +523,7 @@ func executeWriteScenario(ctx context.Context, db *sql.DB, m Manifest, name, lab
 	}
 
 	// Notification & webhook delivery worker goroutine
-	channels := api.NewNotificationService(txManager, notification.ChannelConfig{}, benchRegionalHolidayReader)
+	channels := api.NewNotificationService(txManager, notification.ChannelConfig{}, planning.LoadRegionalHolidayLookupTx, workItems.Pipeline())
 	channelSender := notification.NewNotificationChannelSender()
 	platform := openplatform.NewService(txManager)
 	workerWG.Add(1)
@@ -603,13 +599,12 @@ func executeWriteScenario(ctx context.Context, db *sql.DB, m Manifest, name, lab
 			pid := projectIDs[workerID%len(projectIDs)]
 			pool := pools[pid]
 			actor := m.Admin
-			mentionTarget := m.RestrictedMember.MemberID
+			mentionTarget := m.RestrictedMember.MemberID()
 			if workerID%2 == 1 {
 				actor = m.RestrictedMember
-				mentionTarget = m.Admin.MemberID
+				mentionTarget = m.Admin.MemberID()
 			}
-			actorSubject, _ := actor.AuthorizationSubject()
-			workItemActor := domainworkitem.Actor{Subject: actorSubject, RequestID: actor.RequestID}
+			workItemActor := actor
 			seq := 0
 			for time.Now().Before(loadDeadline) && ctx.Err() == nil {
 				seq++
@@ -626,14 +621,14 @@ func executeWriteScenario(ctx context.Context, db *sql.DB, m Manifest, name, lab
 							"requirement_category": json.RawMessage(`"feature"`),
 							"requirement_score":    json.RawMessage(fmt.Sprintf("%d", 100+rng.IntN(900))),
 						},
-						AssigneeIDs: []string{m.Admin.MemberID},
+						AssigneeIDs: []string{m.Admin.MemberID()},
 					}
-					isNodeRec := actor.MemberID == m.Admin.MemberID
+					isNodeRec := actor.MemberID() == m.Admin.MemberID()
 					if isNodeRec {
 						createInput.WorkflowID = "requirement-node-flow"
 						createInput.RoleAssignments = map[string][]string{
-							"requirement-planner":   {m.Admin.MemberID},
-							"requirement-developer": {m.RestrictedMember.MemberID},
+							"requirement-planner":   {m.Admin.MemberID()},
+							"requirement-developer": {m.RestrictedMember.MemberID()},
 						}
 					}
 					t0 := time.Now()
@@ -666,10 +661,8 @@ func executeWriteScenario(ctx context.Context, db *sql.DB, m Manifest, name, lab
 					if err != nil {
 						buckets["update_record"].recordError(err)
 						// Refresh latest revision on stale_revision conflict so pool stays fresh.
-						if adminSubject, sErr := m.Admin.AuthorizationSubject(); sErr == nil {
-							if latest, rErr := workItems.Record(ctx, domainworkitem.Actor{Subject: adminSubject, RequestID: m.Admin.RequestID}, pid, rec.id); rErr == nil {
-								pool.updateRevision(rec.id, latest.Revision, "", 0)
-							}
+						if latest, rErr := workItems.Record(ctx, m.Admin, pid, rec.id); rErr == nil {
+							pool.updateRevision(rec.id, latest.Revision, "", 0)
 						}
 					} else {
 						buckets["update_record"].recordSuccess(d)
@@ -683,7 +676,7 @@ func executeWriteScenario(ctx context.Context, db *sql.DB, m Manifest, name, lab
 						continue
 					}
 					nodeActor := m.Admin
-					nodeInput := store.RecordNodeActionInput{
+					nodeInput := workitemkit.RecordNodeActionInput{
 						Attempt: rec.attempt,
 						Action:  "confirm",
 					}
@@ -695,12 +688,7 @@ func executeWriteScenario(ctx context.Context, db *sql.DB, m Manifest, name, lab
 					}
 					// The precondition belongs to the acting member, so resolve
 					// the current round for that member outside the write timer.
-					nodeSubject, sErr := nodeActor.AuthorizationSubject()
-					if sErr != nil {
-						buckets["node_submission"].recordError(sErr)
-						continue
-					}
-					nodeWorkItemActor := domainworkitem.Actor{Subject: nodeSubject, RequestID: nodeActor.RequestID}
+					nodeWorkItemActor := nodeActor
 					nodeFlow, err := workItems.RecordNodeSubmissionFlow(ctx, nodeWorkItemActor, pid, rec.id)
 					if err != nil {
 						buckets["node_submission"].recordError(err)
@@ -738,7 +726,7 @@ func executeWriteScenario(ctx context.Context, db *sql.DB, m Manifest, name, lab
 					if !ok {
 						continue
 					}
-					commentSubject, _ := authz.NewMemberSubject(actor.TenantID, actor.MemberID)
+					commentSubject := actor.Subject
 					commentActor := domainworkitem.Actor{Subject: commentSubject, RequestID: actor.RequestID}
 					t0 := time.Now()
 					_, err := workItems.CreateRecordComment(ctx, commentActor, pid, rec.id, domainworkitem.CreateRecordCommentInput{

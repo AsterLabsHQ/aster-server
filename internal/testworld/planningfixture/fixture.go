@@ -244,3 +244,5 @@ func Subject(tenantID, memberID, appID, installationID string) authz.Subject {
 func ScheduleCommands(conn *sql.DB, svc *Service) *planschedule.Commands {
 	return planschedule.New(platformdb.NewTxManager(conn), svc)
 }
+
+var NodePersonalPlanCollaborators = planning.NodePersonalPlanCollaborators

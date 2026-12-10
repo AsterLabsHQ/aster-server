@@ -9,18 +9,19 @@ import (
 	"time"
 
 	"ones.local/backend/internal/authz"
-	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/platform/errs"
+	"ones.local/backend/internal/testworld"
 	"ones.local/backend/internal/viewskit"
 )
 
 type panoramaWorkloadPinsHTTPStore struct {
 	testStore
 	viewsWriteTestService
-	actor  store.Principal
+	actor  testworld.Actor
 	target string
 	calls  int
-	items  []store.PanoramaWorkloadViewPin
-	pin    store.PanoramaWorkloadViewPin
+	items  []viewskit.PanoramaWorkloadViewPin
+	pin    viewskit.PanoramaWorkloadViewPin
 	err    error
 }
 
@@ -28,17 +29,17 @@ func (s *panoramaWorkloadPinsHTTPStore) ResolveApplicationToken(ctx context.Cont
 	return (&applicationHTTPTestStore{}).ResolveApplicationToken(ctx, token)
 }
 
-func (s *panoramaWorkloadPinsHTTPStore) capture(actor store.Principal, target string) {
+func (s *panoramaWorkloadPinsHTTPStore) capture(actor testworld.Actor, target string) {
 	s.actor, s.target = actor, target
 	s.calls++
 }
 
-func (s *panoramaWorkloadPinsHTTPStore) PanoramaWorkloadViewPins(_ context.Context, actor viewskit.Actor, spaceID string) ([]store.PanoramaWorkloadViewPin, error) {
+func (s *panoramaWorkloadPinsHTTPStore) PanoramaWorkloadViewPins(_ context.Context, actor viewskit.Actor, spaceID string) ([]viewskit.PanoramaWorkloadViewPin, error) {
 	s.capture(viewsActorPrincipal(actor), spaceID)
 	return s.items, s.err
 }
 
-func (s *panoramaWorkloadPinsHTTPStore) PinPanoramaWorkloadView(_ context.Context, actor viewskit.Actor, viewID string) (store.PanoramaWorkloadViewPin, error) {
+func (s *panoramaWorkloadPinsHTTPStore) PinPanoramaWorkloadView(_ context.Context, actor viewskit.Actor, viewID string) (viewskit.PanoramaWorkloadViewPin, error) {
 	s.capture(viewsActorPrincipal(actor), viewID)
 	return s.pin, s.err
 }
@@ -52,7 +53,7 @@ func TestPanoramaWorkloadViewPinTransport(t *testing.T) {
 	const listPath = "/open/v1/spaces/production/workload-view-pins"
 	const pinPath = testPanoramaMetricView + "/workload-pin"
 	pinnedAt := time.Date(2026, time.November, 28, 9, 0, 0, 0, time.UTC)
-	pin := store.PanoramaWorkloadViewPin{ViewID: "portfolio", SpaceID: "production", Name: "Personnel schedule", PinnedAt: pinnedAt}
+	pin := viewskit.PanoramaWorkloadViewPin{ViewID: "portfolio", SpaceID: "production", Name: "Personnel schedule", PinnedAt: pinnedAt}
 	data := &panoramaWorkloadPinsHTTPStore{pin: pin}
 	server := testServer(t, data)
 	for _, route := range []struct{ method, path string }{
@@ -85,19 +86,19 @@ func TestPanoramaWorkloadViewPinTransport(t *testing.T) {
 	if !strings.Contains(response.Body.String(), `"items":[]`) || data.target != "production" || data.actor.MemberID != "member" {
 		t.Fatalf("empty list or caller scope was lost: %s", response.Body)
 	}
-	data.items = []store.PanoramaWorkloadViewPin{pin}
+	data.items = []viewskit.PanoramaWorkloadViewPin{pin}
 	response = sendPanoramaMetricRequest(t, server, http.MethodGet, listPath, "", testToken, http.StatusOK)
-	var list itemList[store.PanoramaWorkloadViewPin]
+	var list itemList[viewskit.PanoramaWorkloadViewPin]
 	if err := json.Unmarshal(response.Body.Bytes(), &list); err != nil || len(list.Items) != 1 || list.Items[0] != pin {
 		t.Fatalf("personal shortcuts lost their wire fields: %v %s", err, response.Body)
 	}
 
 	response = sendPanoramaMetricRequest(t, server, http.MethodPut, pinPath, "", testToken, http.StatusOK)
-	var result store.PanoramaWorkloadViewPin
+	var result viewskit.PanoramaWorkloadViewPin
 	if err := json.Unmarshal(response.Body.Bytes(), &result); err != nil || result != pin || data.target != "portfolio" {
 		t.Fatalf("pin changed view identity or timestamp: %v %s", err, response.Body)
 	}
-	for _, issue := range []*store.Error{
+	for _, issue := range []*errs.Error{
 		{Status: http.StatusNotFound, Code: "panorama_view_not_found"},
 		{Status: http.StatusConflict, Code: "panorama_workload_defaults_unavailable"},
 	} {

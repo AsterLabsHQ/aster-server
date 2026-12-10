@@ -3,10 +3,21 @@ package api_test
 import (
 	"context"
 	"net/http"
+	"testing"
 
+	"ones.local/backend/internal/definitionkit"
+	"ones.local/backend/internal/definitionkit/configmodel"
 	"ones.local/backend/internal/domain/definition"
-	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld"
+	"ones.local/backend/internal/testworld/projectfixture"
 )
+
+func projectContent(config configmodel.ProjectConfig) configmodel.ProjectContentInput {
+	return configmodel.ProjectContentInput{
+		Revision: config.Revision, Modules: config.Modules, TaskTemplates: config.TaskTemplates,
+		AutomationTemplates: config.AutomationTemplates, RecordNumberSeries: config.RecordNumberSeries,
+	}
+}
 
 // definitionDraftHTTP edits one project's definition draft over HTTP.
 type definitionDraftHTTP struct {
@@ -15,61 +26,82 @@ type definitionDraftHTTP struct {
 	path string
 }
 
+func publishAPITestTemplate(t *testing.T, world *projectfixture.World, actor testworld.Actor, spaceID string, configuration configmodel.ProjectDefinition) configmodel.Template {
+	t.Helper()
+	template, err := projectfixture.PublishTemplate(t.Context(), world.Definition, definitionActorForAPITest(t, actor), spaceID, configuration)
+	must(t, err)
+	return template
+}
+
+func createAPITestProjectFromTemplate(t *testing.T, ctx context.Context, world *projectfixture.World, actor testworld.Actor, input configmodel.CreateProjectInput, template configmodel.Template) (definitionkit.Project, error) {
+	t.Helper()
+	input.TemplateID, input.TemplateRevision = template.ID, template.Revision
+	return world.Definition.CreateProject(ctx, definitionActorForAPITest(t, actor), input)
+}
+
 func (h configurationHTTP) definitionDraft(auth, projectID string) definitionDraftHTTP {
 	return definitionDraftHTTP{h: h, auth: auth, path: "/open/v1/projects/" + projectID + "/definition-draft"}
 }
 
-func (d definitionDraftHTTP) read() store.ProjectDefinitionDraft {
+func (d definitionDraftHTTP) read() configmodel.ProjectDefinitionDraft {
 	d.h.t.Helper()
-	return configurationHTTPDecode[store.ProjectDefinitionDraft](d.h, http.MethodGet, d.path, d.auth, nil, http.StatusOK)
+	return configurationHTTPDecode[configmodel.ProjectDefinitionDraft](d.h, http.MethodGet, d.path, d.auth, nil, http.StatusOK)
 }
 
 // input addresses the given draft state with a replacement definition.
-func (d definitionDraftHTTP) input(draft store.ProjectDefinitionDraft, definition store.ProjectDefinition) store.SaveProjectDefinitionDraftInput {
+func (d definitionDraftHTTP) input(draft configmodel.ProjectDefinitionDraft, definition configmodel.ProjectDefinition) configmodel.SaveProjectDefinitionDraftInput {
 	definition.Revision = 0
-	return store.SaveProjectDefinitionDraftInput{Revision: draft.Revision, BaseProjectRevision: draft.BaseProjectRevision, Configuration: definition}
+	return configmodel.SaveProjectDefinitionDraftInput{Revision: draft.Revision, BaseProjectRevision: draft.BaseProjectRevision, Configuration: definition}
 }
 
 // save replaces the current draft with the definition.
-func (d definitionDraftHTTP) save(definition store.ProjectDefinition) store.ProjectDefinitionDraft {
+func (d definitionDraftHTTP) save(definition configmodel.ProjectDefinition) configmodel.ProjectDefinitionDraft {
 	d.h.t.Helper()
-	return configurationHTTPDecode[store.ProjectDefinitionDraft](d.h, http.MethodPut, d.path, d.auth, d.input(d.read(), definition), http.StatusOK)
+	return configurationHTTPDecode[configmodel.ProjectDefinitionDraft](d.h, http.MethodPut, d.path, d.auth, d.input(d.read(), definition), http.StatusOK)
 }
 
-func (d definitionDraftHTTP) publish(draft store.ProjectDefinitionDraft) store.ProjectConfig {
+func (d definitionDraftHTTP) publish(draft configmodel.ProjectDefinitionDraft) configmodel.ProjectConfig {
 	d.h.t.Helper()
-	return configurationHTTPDecode[store.ProjectConfig](d.h, http.MethodPost, d.path+":publish", d.auth,
-		store.PublishProjectDefinitionDraftInput{Revision: draft.Revision, BaseProjectRevision: draft.BaseProjectRevision}, http.StatusOK)
+	return configurationHTTPDecode[configmodel.ProjectConfig](d.h, http.MethodPost, d.path+":publish", d.auth,
+		configmodel.PublishProjectDefinitionDraftInput{Revision: draft.Revision, BaseProjectRevision: draft.BaseProjectRevision}, http.StatusOK)
 }
 
 // createDefinedProject creates a blank project over HTTP and publishes the definition as its own.
-func (h configurationHTTP) createDefinedProject(auth string, input store.CreateProjectInput, definition store.ProjectDefinition) store.Project {
+func (h configurationHTTP) createDefinedProject(auth string, input configmodel.CreateProjectInput, definition configmodel.ProjectDefinition) definitionkit.Project {
 	h.t.Helper()
-	project := configurationHTTPDecode[store.Project](h, http.MethodPost, "/open/v1/projects", auth, input, http.StatusCreated)
+	project := configurationHTTPDecode[definitionkit.Project](h, http.MethodPost, "/open/v1/projects", auth, input, http.StatusCreated)
 	draft := h.definitionDraft(auth, project.ID)
 	draft.publish(draft.save(definition))
 	return project
 }
 
 // createDefinedProject creates a blank project in Definition and publishes the definition as its own.
-func createDefinedProject(ctx context.Context, definitions *definition.Service, actor definition.Actor, input store.CreateProjectInput, def store.ProjectDefinition) (store.Project, error) {
+func createDefinedProject(ctx context.Context, definitions *definition.Service, actor definition.Actor, input configmodel.CreateProjectInput, def configmodel.ProjectDefinition) (definitionkit.Project, error) {
 	project, err := definitions.CreateProject(ctx, actor, input)
 	if err != nil {
-		return store.Project{}, err
+		return definitionkit.Project{}, err
 	}
-	current, err := definitions.ProjectDefinitionDraft(ctx, actor, project.ID)
+	_, err = publishAPITestDefinition(ctx, definitions, actor, project.ID, def)
+	return project, err
+}
+
+func publishAPITestDefinition(ctx context.Context, definitions *definition.Service, actor definition.Actor, projectID string, def configmodel.ProjectDefinition) (configmodel.ProjectConfig, error) {
+	current, err := definitions.ProjectDefinitionDraft(ctx, actor, projectID)
 	if err != nil {
-		return store.Project{}, err
+		return configmodel.ProjectConfig{}, err
+	}
+	config, err := definitions.Config(ctx, actor, projectID)
+	if err != nil {
+		return configmodel.ProjectConfig{}, err
 	}
 	def.Revision = 0
-	draft, err := definitions.SaveProjectDefinitionDraft(ctx, actor, project.ID, store.SaveProjectDefinitionDraftInput{
-		Revision: current.Revision, BaseProjectRevision: current.BaseProjectRevision, Configuration: def,
+	draft, err := definitions.SaveProjectDefinitionDraft(ctx, actor, projectID, configmodel.SaveProjectDefinitionDraftInput{
+		Revision: current.Revision, BaseProjectRevision: config.Revision, Configuration: def,
 	})
 	if err != nil {
-		return store.Project{}, err
+		return configmodel.ProjectConfig{}, err
 	}
-	_, err = definitions.PublishProjectDefinitionDraft(ctx, actor, project.ID, store.PublishProjectDefinitionDraftInput{
+	return definitions.PublishProjectDefinitionDraft(ctx, actor, projectID, configmodel.PublishProjectDefinitionDraftInput{
 		Revision: draft.Revision, BaseProjectRevision: draft.BaseProjectRevision,
 	})
-	return project, err
 }

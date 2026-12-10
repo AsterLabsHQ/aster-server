@@ -8,33 +8,35 @@ import (
 	"testing"
 
 	workitemapi "ones.local/backend/internal/api/workitem"
+	"ones.local/backend/internal/definitionkit/configmodel"
 	"ones.local/backend/internal/domain/definition"
 	domainworkitem "ones.local/backend/internal/domain/workitem"
-	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/platform/errs"
+	"ones.local/backend/internal/workitemkit"
 )
 
 type configurationTestStore struct {
 	definitionTestService
 	workitemapi.Service
-	published   store.ProjectContentInput
-	newProject  store.CreateProjectInput
-	preview     store.CreateProjectInput
-	newTemplate store.CreateTemplateInput
-	deleted     store.Link
+	published   configmodel.ProjectContentInput
+	newProject  configmodel.CreateProjectInput
+	preview     configmodel.CreateProjectInput
+	newTemplate configmodel.CreateTemplateInput
+	deleted     workitemkit.Link
 	updated     domainworkitem.UpdateWorkItemInput
 }
 
 func (s *configurationTestStore) Config(_ context.Context, _ definition.Actor, projectID string) (definition.ProjectConfig, error) {
 	if projectID == "member-only" {
-		return definition.ProjectConfig{}, &store.Error{Status: http.StatusForbidden, Code: "project_admin_required", Message: "administrator only"}
+		return definition.ProjectConfig{}, &errs.Error{Status: http.StatusForbidden, Code: "project_admin_required", Message: "administrator only"}
 	}
-	return definition.ProjectConfig{Revision: 2, Types: []store.Type{}, Relations: []store.Relation{}}, nil
+	return definition.ProjectConfig{Revision: 2, Types: []configmodel.Type{}, Relations: []configmodel.Relation{}}, nil
 }
 
 func (s *configurationTestStore) PublishConfig(_ context.Context, _ definition.Actor, _ string, input definition.ProjectContentInput) (definition.ProjectConfig, error) {
 	s.published = input
 	if input.Revision != 2 {
-		return definition.ProjectConfig{}, &store.Error{Status: http.StatusConflict, Code: "stale_config_revision", Message: "reload configuration"}
+		return definition.ProjectConfig{}, &errs.Error{Status: http.StatusConflict, Code: "stale_config_revision", Message: "reload configuration"}
 	}
 	return definition.ProjectConfig{Revision: input.Revision + 1, Modules: input.Modules, AutomationTemplates: input.AutomationTemplates}, nil
 }
@@ -110,7 +112,7 @@ func TestProjectCreationGroupMappingsRoutes(t *testing.T) {
 			t.Fatalf("%s %s: got HTTP %d %s, want %d", tc.path, tc.body, response.Code, response.Body, tc.status)
 		}
 	}
-	for _, received := range []store.CreateProjectInput{data.preview, data.newProject} {
+	for _, received := range []configmodel.CreateProjectInput{data.preview, data.newProject} {
 		if len(received.GroupMappings) != 2 || received.GroupMappings["group-A"] != "target" ||
 			received.GroupMappings["group-a"] != "different" {
 			t.Fatalf("permission-group mappings lost: %+v", received)
@@ -136,7 +138,7 @@ func TestCreateTemplateFromPublishedRevisionRoute(t *testing.T) {
 		{`{"spaceId":"space-a","name":"变体","draftOnly":true,"projectId":"other-project","sourceTemplateId":"source-template","sourceTemplateRevision":2}`, http.StatusBadRequest},
 	}
 	for _, tc := range cases {
-		data.newTemplate = store.CreateTemplateInput{}
+		data.newTemplate = configmodel.CreateTemplateInput{}
 		request := httptest.NewRequest(http.MethodPost, "/open/v1/templates", strings.NewReader(tc.body))
 		request.Header.Set("Content-Type", "application/json")
 		response := httptest.NewRecorder()
@@ -154,7 +156,7 @@ func TestCreateTemplateFromPublishedRevisionRoute(t *testing.T) {
 	}
 }
 
-func (s *configurationTestStore) DeleteLink(_ context.Context, _ domainworkitem.Actor, _ string, link store.Link) error {
+func (s *configurationTestStore) DeleteLink(_ context.Context, _ domainworkitem.Actor, _ string, link workitemkit.Link) error {
 	s.deleted = link
 	return nil
 }
@@ -204,7 +206,7 @@ func TestConfigurationAndTemplateRoutes(t *testing.T) {
 	if len(data.published.Modules) != 1 || data.published.Modules[0].TypeID != "story" {
 		t.Fatalf("project content input lost: %#v", data.published)
 	}
-	if data.deleted != (store.Link{RelationID: "implements", SourceID: httpTestRecordID, TargetID: httpTestPeerRecordID}) {
+	if data.deleted != (workitemkit.Link{RelationID: "implements", SourceID: httpTestRecordID, TargetID: httpTestPeerRecordID}) {
 		t.Fatalf("unexpected link: %#v", data.deleted)
 	}
 	if data.updated.Status == nil || *data.updated.Status != "awaiting-review" || string(data.updated.Values["priority"]) != "null" {

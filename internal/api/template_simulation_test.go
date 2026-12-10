@@ -10,8 +10,8 @@ import (
 	"strings"
 	"testing"
 
+	"ones.local/backend/internal/definitionkit/configmodel"
 	"ones.local/backend/internal/domain/definition"
-	"ones.local/backend/internal/store"
 )
 
 type templateSimulationTestStore struct {
@@ -79,12 +79,12 @@ func TestSimulationWorkTimeRegisteredTransport(t *testing.T) {
 	for _, tc := range []struct {
 		name, path, projectFields string
 		repo                      any
-		steps                     func() []store.TemplateSimulationStep
+		steps                     func() []configmodel.TemplateSimulationStep
 	}{
 		{"template", "/open/v1/templates/allowed/draft:simulate", "", template,
-			func() []store.TemplateSimulationStep { return template.input.Steps }},
+			func() []configmodel.TemplateSimulationStep { return template.input.Steps }},
 		{"project", "/open/v1/projects/allowed/definition-draft:simulate", `,"baseProjectRevision":4`, project,
-			func() []store.TemplateSimulationStep { return project.input.Steps }},
+			func() []configmodel.TemplateSimulationStep { return project.input.Steps }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			server := testServer(t, tc.repo)
@@ -115,12 +115,12 @@ func TestSimulationReviewConclusionTransport(t *testing.T) {
 	for _, tc := range []struct {
 		name, path, projectFields string
 		repo                      any
-		input                     func() store.TemplateSimulationInput
+		input                     func() configmodel.TemplateSimulationInput
 	}{
 		{"template", "/open/v1/templates/allowed/draft:simulate", "", template,
-			func() store.TemplateSimulationInput { return template.input }},
+			func() configmodel.TemplateSimulationInput { return template.input }},
 		{"project", "/open/v1/projects/allowed/definition-draft:simulate", `,"baseProjectRevision":4`, project,
-			func() store.TemplateSimulationInput { return project.input.TemplateSimulationInput }},
+			func() configmodel.TemplateSimulationInput { return project.input.TemplateSimulationInput }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			server := testServer(t, tc.repo)

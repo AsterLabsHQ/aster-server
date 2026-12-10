@@ -9,16 +9,17 @@ import (
 	"testing"
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
+
 	identityapi "ones.local/backend/internal/api/identity"
 	"ones.local/backend/internal/authz"
 	domainidentity "ones.local/backend/internal/domain/identity"
-	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld"
 )
 
 type resolvedSubjectHTTPStore struct {
 	testStore
 	identityapi.Service
-	member, installation store.Principal
+	member, installation testworld.Actor
 	session              domainidentity.MemberSession
 }
 
@@ -43,18 +44,18 @@ func (s *resolvedSubjectHTTPStore) ResolveMemberSession(context.Context, string)
 }
 
 func TestAuthorizationHTTPRejectsMismatchedCredentialSubjects(t *testing.T) {
-	member := store.Principal{TenantID: "tenant", MemberID: "member"}
-	installation := store.Principal{TenantID: "tenant", AppID: "app", InstallationID: "install"}
+	member := testworld.Actor{TenantID: "tenant", MemberID: "member"}
+	installation := testworld.Actor{TenantID: "tenant", AppID: "app", InstallationID: "install"}
 	for _, test := range []struct {
 		name, token  string
-		actor        store.Principal
+		actor        testworld.Actor
 		wantAccepted bool
 	}{
 		{"member token bound to an installation", testToken, installation, false},
 		{"installation token bound to a member", oauthTestAccessToken, member, false},
-		{"installation without installation coordinate", oauthTestAccessToken, store.Principal{TenantID: "tenant", AppID: "app"}, false},
-		{"mixed coordinates", oauthTestAccessToken, store.Principal{TenantID: "tenant", MemberID: "member", AppID: "app", InstallationID: "install"}, false},
-		{"member without tenant coordinate", testToken, store.Principal{MemberID: "member"}, false},
+		{"installation without installation coordinate", oauthTestAccessToken, testworld.Actor{TenantID: "tenant", AppID: "app"}, false},
+		{"mixed coordinates", oauthTestAccessToken, testworld.Actor{TenantID: "tenant", MemberID: "member", AppID: "app", InstallationID: "install"}, false},
+		{"member without tenant coordinate", testToken, testworld.Actor{MemberID: "member"}, false},
 		{"valid member", testToken, member, true},
 		{"valid installation", oauthTestAccessToken, installation, true},
 	} {
@@ -86,8 +87,8 @@ func TestAuthorizationHTTPRejectsMismatchedCredentialSubjects(t *testing.T) {
 
 func TestAuthorizationHTTPPreservesPathCSRFAndSessionOrdering(t *testing.T) {
 	data := &resolvedSubjectHTTPStore{
-		member:       store.Principal{TenantID: "tenant", MemberID: "member"},
-		installation: store.Principal{TenantID: "tenant", AppID: "app", InstallationID: "install"},
+		member:       testworld.Actor{TenantID: "tenant", MemberID: "member"},
+		installation: testworld.Actor{TenantID: "tenant", AppID: "app", InstallationID: "install"},
 		session:      domainidentity.MemberSession{TenantID: "tenant", MemberID: "member"},
 	}
 	server := kratoshttp.NewServer()

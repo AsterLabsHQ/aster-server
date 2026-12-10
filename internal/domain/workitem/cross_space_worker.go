@@ -15,6 +15,7 @@ import (
 	"ones.local/backend/internal/authzsql"
 	"ones.local/backend/internal/automationkit"
 	"ones.local/backend/internal/crossspacekit"
+	"ones.local/backend/internal/definitionkit/configengine"
 	"ones.local/backend/internal/definitionkit/configmodel"
 	"ones.local/backend/internal/eventkit"
 	"ones.local/backend/internal/reviewkit"
@@ -169,9 +170,9 @@ func loadCrossSpaceWorkerRecord(ctx context.Context, tx *sql.Tx, tenantID, proje
 			result.Fields[id] = syncWorkerField(field)
 		}
 	} else {
-		result.AdoptedSource = projectCrossSpaceFlowWorkflow(record.workflow, false)
-		result.AdoptedTarget = projectCrossSpaceFlowWorkflow(record.workflow, true)
-		result.AdoptedPrerequisite = projectCrossSpaceFlowPrerequisiteTarget(record.workflow)
+		result.AdoptedSource = configengine.ProjectCrossSpaceFlowWorkflow(record.workflow, false)
+		result.AdoptedTarget = configengine.ProjectCrossSpaceFlowWorkflow(record.workflow, true)
+		result.AdoptedPrerequisite = configengine.ProjectCrossSpaceFlowPrerequisiteTarget(record.workflow)
 	}
 	return result, nil
 }
@@ -305,9 +306,9 @@ func loadCrossSpaceWorkerPin(ctx context.Context, tx *sql.Tx, tenantID, projectI
 	workflow := crossSpaceFlowPinnedDefinition(pin, workflowID)
 	result := crossspacekit.SyncWorkflowProjection{
 		Present:            true,
-		Source:             projectCrossSpaceFlowWorkflow(workflow, false),
-		Target:             projectCrossSpaceFlowWorkflow(workflow, true),
-		PrerequisiteTarget: projectCrossSpaceFlowPrerequisiteTarget(workflow),
+		Source:             configengine.ProjectCrossSpaceFlowWorkflow(workflow, false),
+		Target:             configengine.ProjectCrossSpaceFlowWorkflow(workflow, true),
+		PrerequisiteTarget: configengine.ProjectCrossSpaceFlowPrerequisiteTarget(workflow),
 	}
 	if pin.NodeFlow != nil && nodeID != "" {
 		result.DeliverableNode = slices.ContainsFunc(pin.NodeFlow.Nodes, func(node configmodel.ProjectWorkflowNode) bool {
@@ -650,7 +651,7 @@ func (s *Service) completeCrossSpaceNode(ctx context.Context, command crossSpace
 		return false, err
 	}
 	nodeIndex := slices.IndexFunc(flow.NodeFlow.Nodes, func(node configmodel.ProjectWorkflowNode) bool { return node.ID == command.node.NodeID })
-	if nodeIndex < 0 || flow.NodeFlow.Nodes[nodeIndex].AutoCompleteOnDeliverables || !crossSpaceFlowAutomaticNode(flow.NodeFlow.Nodes[nodeIndex]) {
+	if nodeIndex < 0 || flow.NodeFlow.Nodes[nodeIndex].AutoCompleteOnDeliverables || !configengine.CrossSpaceFlowAutomaticNode(flow.NodeFlow.Nodes[nodeIndex]) {
 		return false, conflict("node_attempt_conflict", "此节点未配置为可联动的自动节点")
 	}
 	current := state.CurrentAttempts()

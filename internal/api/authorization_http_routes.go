@@ -32,7 +32,6 @@ import (
 	querysearch "ones.local/backend/internal/query/search"
 	queryviews "ones.local/backend/internal/query/views"
 	queryworkitem "ones.local/backend/internal/query/workitem"
-	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/viewskit"
 	"ones.local/backend/internal/workitemkit"
 )
@@ -41,8 +40,6 @@ type authorizationHTTPBinding struct {
 	entry   authz.HTTPEntry
 	handler kratoshttp.HandlerFunc
 }
-
-type authorizationHTTPHandler func(kratoshttp.Context, store.Principal, string) error
 
 // AuthorizationHTTPEntries returns the same declarations used by Register, in router order.
 func AuthorizationHTTPEntries() []authz.HTTPEntry {
@@ -108,12 +105,8 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 	mountPlanning := func(route planningapi.Route) authorizationHTTPBinding {
 		return authorizationHTTPBinding{
 			entry: route.Entry,
-			handler: svc.authorize(route.Entry, func(ctx kratoshttp.Context, actor store.Principal, _ string) error {
-				subject, err := actor.AuthorizationSubject()
-				if err != nil {
-					return svc.storeError(ctx, actor.RequestID, err)
-				}
-				return route.Handler(ctx, subject, actor.RequestID)
+			handler: svc.authorizeAuthenticated(route.Entry, func(ctx kratoshttp.Context, request authenticatedHTTPRequest, subject authz.Subject) error {
+				return route.Handler(ctx, subject, request.requestID)
 			}),
 		}
 	}
@@ -121,16 +114,7 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 		return authorizationHTTPBinding{
 			entry: route.Entry,
 			handler: svc.authorizeAuthenticated(route.Entry, func(ctx kratoshttp.Context, authenticated authenticatedHTTPRequest, subject authz.Subject) error {
-				requestID := authenticated.actor.RequestID
-				actor := planningkit.Actor{Subject: subject, RequestID: requestID}
-				if authenticated.credential == authz.CredentialInstallationToken {
-					var err error
-					actor.Bearer, err = authz.NewInstallationBearer(subject, authenticated.installationTokenDigest)
-					if err != nil {
-						return svc.storeError(ctx, requestID, invalidPlanningApplicationToken())
-					}
-				}
-				return route.Handler(ctx, actor)
+				return route.Handler(ctx, planningkit.Actor{Subject: subject, RequestID: authenticated.requestID, Bearer: authenticated.bearer})
 			}),
 		}
 	}
@@ -145,11 +129,11 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 			handler: svc.authorizeAuthenticated(route.Entry, func(ctx kratoshttp.Context, authenticated authenticatedHTTPRequest, subject authz.Subject) error {
 				var caller queryviews.Caller
 				if authenticated.credential == authz.CredentialInstallationToken {
-					caller = queryviews.InstallationCaller(subject, authenticated.installationTokenDigest)
+					caller = queryviews.InstallationCaller(subject, authenticated.bearer.TokenDigest())
 				} else {
 					caller = queryviews.MemberCaller(subject)
 				}
-				return route.Handler(ctx, caller, authenticated.actor.RequestID)
+				return route.Handler(ctx, caller, authenticated.requestID)
 			}),
 		}
 	}
@@ -165,11 +149,11 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 			handler: svc.authorizeAuthenticated(route.Entry, func(ctx kratoshttp.Context, authenticated authenticatedHTTPRequest, subject authz.Subject) error {
 				var caller querysearch.Caller
 				if authenticated.credential == authz.CredentialInstallationToken {
-					caller = querysearch.InstallationCaller(subject, authenticated.installationTokenDigest)
+					caller = querysearch.InstallationCaller(subject, authenticated.bearer.TokenDigest())
 				} else {
 					caller = querysearch.MemberCaller(subject)
 				}
-				return route.Handler(ctx, caller, authenticated.actor.RequestID)
+				return route.Handler(ctx, caller, authenticated.requestID)
 			}),
 		}
 	}
@@ -189,11 +173,11 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 			handler: svc.authorizeAuthenticated(route.Entry, func(ctx kratoshttp.Context, authenticated authenticatedHTTPRequest, subject authz.Subject) error {
 				var caller queryworkitem.Caller
 				if authenticated.credential == authz.CredentialInstallationToken {
-					caller = queryworkitem.InstallationCaller(subject, authenticated.installationTokenDigest)
+					caller = queryworkitem.InstallationCaller(subject, authenticated.bearer.TokenDigest())
 				} else {
 					caller = queryworkitem.MemberCaller(subject)
 				}
-				return route.Handler(ctx, caller, authenticated.actor.RequestID)
+				return route.Handler(ctx, caller, authenticated.requestID)
 			}),
 		}
 	}
@@ -203,11 +187,11 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 			handler: svc.authorizeAuthenticated(route.Entry, func(ctx kratoshttp.Context, authenticated authenticatedHTTPRequest, subject authz.Subject) error {
 				var caller queryviews.Caller
 				if authenticated.credential == authz.CredentialInstallationToken {
-					caller = queryviews.InstallationCaller(subject, authenticated.installationTokenDigest)
+					caller = queryviews.InstallationCaller(subject, authenticated.bearer.TokenDigest())
 				} else {
 					caller = queryviews.MemberCaller(subject)
 				}
-				return route.Handler(ctx, caller, authenticated.actor.RequestID)
+				return route.Handler(ctx, caller, authenticated.requestID)
 			}),
 		}
 	}
@@ -220,7 +204,7 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 		return authorizationHTTPBinding{
 			entry: route.Entry,
 			handler: svc.authorizeAuthenticated(route.Entry, func(ctx kratoshttp.Context, authenticated authenticatedHTTPRequest, subject authz.Subject) error {
-				return route.Handler(ctx, subject, authenticated.actor.RequestID)
+				return route.Handler(ctx, subject, authenticated.requestID)
 			}),
 		}
 	}
@@ -235,19 +219,19 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 			handler: svc.authorizeAuthenticated(route.Entry, func(ctx kratoshttp.Context, authenticated authenticatedHTTPRequest, subject authz.Subject) error {
 				var caller querymetrics.Caller
 				if authenticated.credential == authz.CredentialInstallationToken {
-					caller = querymetrics.InstallationCaller(subject, authenticated.installationTokenDigest)
+					caller = querymetrics.InstallationCaller(subject, authenticated.bearer.TokenDigest())
 				} else {
 					caller = querymetrics.MemberCaller(subject)
 				}
-				return route.Handler(ctx, caller, authenticated.actor.RequestID)
+				return route.Handler(ctx, caller, authenticated.requestID)
 			}),
 		}
 	}
 
-	projectsRead := []string{store.ApplicationScopeProjectsRead}
-	workItemsRead := []string{store.ApplicationScopeWorkItemsRead}
-	workItemsWrite := []string{store.ApplicationScopeWorkItemsWrite}
-	workItemsReadWrite := []string{store.ApplicationScopeWorkItemsRead, store.ApplicationScopeWorkItemsWrite}
+	projectsRead := []string{domainopenplatform.ApplicationScopeProjectsRead}
+	workItemsRead := []string{domainopenplatform.ApplicationScopeWorkItemsRead}
+	workItemsWrite := []string{domainopenplatform.ApplicationScopeWorkItemsWrite}
+	workItemsReadWrite := []string{domainopenplatform.ApplicationScopeWorkItemsRead, domainopenplatform.ApplicationScopeWorkItemsWrite}
 	platformHandler := openplatformapi.NewHandler(svc.openPlatform, svc.webhookKey, openplatformapi.Hooks{
 		ReadJSON: func(ctx kratoshttp.Context, target any) bool {
 			return readJSONInto(ctx, maxJSONBody, validateObject, target)
@@ -258,7 +242,7 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 		WriteOAuthError:  writeOAuthError,
 		ObserveErrorCode: captureAccessLogErrorCode,
 		ObserveInstallation: func(ctx context.Context, installationID string) {
-			captureAccessLogActor(ctx, store.Principal{InstallationID: installationID})
+			captureAccessLogInstallation(ctx, "", "", installationID)
 		},
 		LogFailure: logRequestFailure,
 	})
@@ -276,7 +260,7 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 		ReportError:             svc.storeError,
 		ObserveErrorCode:        captureAccessLogErrorCode,
 		ObserveMember: func(ctx context.Context, tenantID, memberID string) {
-			captureAccessLogActor(ctx, store.Principal{TenantID: tenantID, MemberID: memberID})
+			captureAccessLogMember(ctx, tenantID, memberID)
 		},
 		LogFailure: logRequestFailure,
 	})
@@ -286,9 +270,9 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 	}
 	meHandler := svc.authorizeAuthenticated(meEntry, func(ctx kratoshttp.Context, authenticated authenticatedHTTPRequest, subject authz.Subject) error {
 		if subject.Kind() == authz.Installation {
-			return svc.applicationIdentity(ctx, authenticated.actor)
+			return svc.applicationIdentity(ctx, authenticated)
 		}
-		return identityHandler.Me(ctx, subject, authenticated.actor.RequestID)
+		return identityHandler.Me(ctx, subject, authenticated.requestID)
 	})
 	oauthEntry, oauthHandler := platformHandler.TokenRoute()
 	notificationHandler := notificationapi.NewHandler(svc.notifications, notificationapi.Hooks{
@@ -346,7 +330,7 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 		ValidateFieldAssignments: validateFieldAssignmentsJSON,
 		ValidIdentifier:          validIdentifier,
 		ValidUniqueIdentifiers:   validUniqueIdentifiers,
-		ValidWorkItemID:          store.ValidWorkItemID,
+		ValidWorkItemID:          workitemkit.ValidWorkItemID,
 		WriteError:               writeError,
 		HandleError:              svc.storeError,
 	})
@@ -361,11 +345,8 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 			bindings = append(bindings, authorizationHTTPBinding{
 				entry: route.Entry,
 				handler: svc.authorizeAuthenticated(route.Entry, func(ctx kratoshttp.Context, authenticated authenticatedHTTPRequest, subject authz.Subject) error {
-					credentialContext, err := crossSpaceAuthenticatedContext(ctx, authenticated.actor, subject)
-					if err != nil {
-						return svc.storeError(ctx, authenticated.actor.RequestID, err)
-					}
-					return route.Handler(credentialContext, subject, authenticated.actor.RequestID)
+					credentialContext := crossSpaceAuthenticatedContext(ctx, subject, authenticated.bearer)
+					return route.Handler(credentialContext, subject, authenticated.requestID)
 				}),
 			})
 		}
@@ -374,7 +355,7 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 		handler := route.Raw
 		if handler == nil {
 			handler = svc.authorizeAuthenticated(route.Entry, func(ctx kratoshttp.Context, authenticated authenticatedHTTPRequest, subject authz.Subject) error {
-				return route.Authorized(ctx, subject, authenticated.actor.RequestID, authenticated.sessionToken)
+				return route.Authorized(ctx, subject, authenticated.requestID, authenticated.sessionToken)
 			})
 		}
 		bindings = append(bindings, authorizationHTTPBinding{entry: route.Entry, handler: handler})
@@ -387,7 +368,7 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 			bindings = append(bindings, authorizationHTTPBinding{
 				entry: route.Entry,
 				handler: svc.authorizeAuthenticated(route.Entry, func(ctx kratoshttp.Context, authenticated authenticatedHTTPRequest, subject authz.Subject) error {
-					return route.Handler(ctx, subject, authenticated.actor.RequestID)
+					return route.Handler(ctx, subject, authenticated.requestID)
 				}),
 			})
 		}
@@ -409,19 +390,9 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 	for _, route := range platformHandler.Routes() {
 		bindings = append(bindings, authorizationHTTPBinding{
 			entry: route.Entry,
-			handler: svc.authorize(route.Entry, func(ctx kratoshttp.Context, actor store.Principal, _ string) error {
-				subject, err := actor.AuthorizationSubject()
-				if err != nil {
-					return svc.storeError(ctx, actor.RequestID, err)
-				}
-				platformActor := domainopenplatform.EventActor{Subject: subject}
-				if subject.Kind() == authz.Installation {
-					platformActor.Bearer, err = actor.InstallationBearer()
-					if err != nil {
-						return svc.storeError(ctx, actor.RequestID, err)
-					}
-				}
-				return route.Handler(ctx, platformActor, actor.RequestID)
+			handler: svc.authorizeAuthenticated(route.Entry, func(ctx kratoshttp.Context, request authenticatedHTTPRequest, subject authz.Subject) error {
+				platformActor := domainopenplatform.EventActor{Subject: subject, Bearer: request.bearer}
+				return route.Handler(ctx, platformActor, request.requestID)
 			}),
 		})
 	}
@@ -655,14 +626,7 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 		bindings = append(bindings, authorizationHTTPBinding{
 			entry: route.Entry,
 			handler: svc.authorizeAuthenticated(route.Entry, func(ctx kratoshttp.Context, request authenticatedHTTPRequest, subject authz.Subject) error {
-				actor := domainimportexport.Actor{Subject: subject, RequestID: request.actor.RequestID}
-				if subject.Kind() == authz.Installation {
-					bearer, err := request.actor.InstallationBearer()
-					if err != nil {
-						return svc.storeError(ctx, actor.RequestID, err)
-					}
-					actor.Bearer = bearer
-				}
+				actor := domainimportexport.Actor{Subject: subject, RequestID: request.requestID, Bearer: request.bearer}
 				return route.Handler(ctx, actor)
 			}),
 		})
@@ -698,14 +662,7 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 		bindings = append(bindings, authorizationHTTPBinding{
 			entry: route.Entry,
 			handler: svc.authorizeAuthenticated(route.Entry, func(ctx kratoshttp.Context, request authenticatedHTTPRequest, subject authz.Subject) error {
-				actor := domainreview.Actor{Subject: subject, RequestID: request.actor.RequestID}
-				if subject.Kind() == authz.Installation {
-					bearer, err := request.actor.InstallationBearer()
-					if err != nil {
-						return svc.storeError(ctx, actor.RequestID, err)
-					}
-					actor.Bearer = bearer
-				}
+				actor := domainreview.Actor{Subject: subject, RequestID: request.requestID, Bearer: request.bearer}
 				return route.Handler(ctx, actor)
 			}),
 		})
@@ -747,7 +704,7 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 			bindings = append(bindings, authorizationHTTPBinding{
 				entry: route.Entry,
 				handler: svc.authorizeAuthenticated(route.Entry, func(ctx kratoshttp.Context, authenticated authenticatedHTTPRequest, subject authz.Subject) error {
-					return route.Handler(ctx, subject, authenticated.actor.RequestID)
+					return route.Handler(ctx, subject, authenticated.requestID)
 				}),
 			})
 		}

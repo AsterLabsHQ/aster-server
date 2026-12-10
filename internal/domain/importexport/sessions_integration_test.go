@@ -2,13 +2,10 @@ package importexport
 
 import (
 	"context"
-	"crypto/sha256"
 	"database/sql"
 	"encoding/csv"
 	"encoding/json"
-	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -20,6 +17,7 @@ import (
 	"ones.local/backend/internal/importexportkit"
 	platformdb "ones.local/backend/internal/platform/db"
 	platformid "ones.local/backend/internal/platform/id"
+	platformschema "ones.local/backend/internal/platform/schema"
 )
 
 func TestRecordImportSessionDomainOnPostgres(t *testing.T) {
@@ -174,24 +172,7 @@ func openImportExportTestDB(t *testing.T) *sql.DB {
 	db := stdlib.OpenDB(*cfg)
 	t.Cleanup(func() { _ = db.Close() })
 
-	baseline, err := os.ReadFile(filepath.Join("..", "..", "store", "migrations", "0001_baseline.sql"))
-	mustImportFixture(t, err)
-	tx, err := db.BeginTx(t.Context(), nil)
-	mustImportFixture(t, err)
-	defer tx.Rollback()
-	// Match the migration lock used by other tests that may initialize shared extensions.
-	_, err = tx.ExecContext(t.Context(), `SELECT pg_advisory_xact_lock(49464612282)`)
-	mustImportFixture(t, err)
-	_, err = tx.ExecContext(t.Context(), `CREATE TABLE schema_migrations (
-		name text PRIMARY KEY, checksum text NOT NULL, applied_at timestamptz NOT NULL DEFAULT now()
-	)`)
-	mustImportFixture(t, err)
-	_, err = tx.ExecContext(t.Context(), string(baseline))
-	mustImportFixture(t, err)
-	_, err = tx.ExecContext(t.Context(), `INSERT INTO schema_migrations (name,checksum) VALUES ($1,$2)`,
-		"0001_baseline.sql", fmt.Sprintf("%x", sha256.Sum256(baseline)))
-	mustImportFixture(t, err)
-	mustImportFixture(t, tx.Commit())
+	mustImportFixture(t, platformschema.Migrate(t.Context(), db))
 	return db
 }
 

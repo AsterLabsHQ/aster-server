@@ -9,12 +9,13 @@ import (
 	"testing"
 
 	domainworkitem "ones.local/backend/internal/domain/workitem"
-	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/platform/errs"
+	"ones.local/backend/internal/testworld"
 )
 
 type recordBatchLifecycleTestStore struct {
 	applicationHTTPTestStore
-	actor   store.Principal
+	actor   testworld.Actor
 	project string
 	input   domainworkitem.RecordBatchLifecycleInput
 	calls   int
@@ -49,7 +50,7 @@ func (s *recordBatchLifecycleTestStore) ApplyRecordBatchLifecycle(_ context.Cont
 	s.actor, s.project, s.input = workItemActorPrincipal(actor), projectID, input
 	s.calls++
 	if s.missing {
-		return domainworkitem.RecordBatchLifecycleResult{}, &store.Error{Code: "record_not_found", Status: http.StatusNotFound}
+		return domainworkitem.RecordBatchLifecycleResult{}, &errs.Error{Code: "record_not_found", Status: http.StatusNotFound}
 	}
 	return domainworkitem.RecordBatchLifecycleResult{
 		Action: input.Action, ConfigRevision: 2, Items: []domainworkitem.WorkItemBatchItem{{ID: "issue", Revision: "4444444444444444444444444444444444444444444444444444444444444444"}},

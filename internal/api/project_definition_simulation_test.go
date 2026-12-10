@@ -8,8 +8,9 @@ import (
 	"strings"
 	"testing"
 
+	"ones.local/backend/internal/definitionkit/configmodel"
 	"ones.local/backend/internal/domain/definition"
-	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/platform/errs"
 )
 
 type projectDefinitionSimulationHTTPStore struct {
@@ -24,13 +25,13 @@ func (s *projectDefinitionSimulationHTTPStore) SimulateProjectDefinitionDraft(_ 
 	input definition.ProjectDefinitionSimulationInput) (definition.ProjectDefinitionSimulationResult, error) {
 	s.actor, s.projectID, s.input = actor, projectID, input
 	if input.BaseProjectRevision == 3 {
-		return store.ProjectDefinitionSimulationResult{}, &store.Error{Status: http.StatusConflict, Code: "stale_config_revision", Message: "the project configuration changed"}
+		return configmodel.ProjectDefinitionSimulationResult{}, &errs.Error{Status: http.StatusConflict, Code: "stale_config_revision", Message: "the project configuration changed"}
 	}
 	if input.DraftRevision == 1 {
-		return store.ProjectDefinitionSimulationResult{}, &store.Error{Status: http.StatusConflict, Code: "stale_project_definition_draft", Message: "the project definition draft changed"}
+		return configmodel.ProjectDefinitionSimulationResult{}, &errs.Error{Status: http.StatusConflict, Code: "stale_project_definition_draft", Message: "the project definition draft changed"}
 	}
-	return store.ProjectDefinitionSimulationResult{
-		TemplateSimulationResult: store.TemplateSimulationResult{DraftRevision: input.DraftRevision, TypeID: input.TypeID, TaskTemplateID: "draft-tasks", Mode: "status"},
+	return configmodel.ProjectDefinitionSimulationResult{
+		TemplateSimulationResult: configmodel.TemplateSimulationResult{DraftRevision: input.DraftRevision, TypeID: input.TypeID, TaskTemplateID: "draft-tasks", Mode: "status"},
 		ProjectID:                projectID,
 		BaseProjectRevision:      input.BaseProjectRevision,
 		RoleDefaultsRevision:     0,

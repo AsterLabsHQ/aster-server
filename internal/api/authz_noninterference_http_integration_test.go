@@ -17,6 +17,8 @@ import (
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 
 	"ones.local/backend/internal/api"
+	"ones.local/backend/internal/definitionkit"
+	"ones.local/backend/internal/definitionkit/configmodel"
 	"ones.local/backend/internal/domain/definition"
 	domainidentity "ones.local/backend/internal/domain/identity"
 	domainimportexport "ones.local/backend/internal/domain/importexport"
@@ -28,24 +30,24 @@ import (
 	querypanorama "ones.local/backend/internal/query/panorama"
 	querysearch "ones.local/backend/internal/query/search"
 	queryworkitem "ones.local/backend/internal/query/workitem"
-	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/testworld"
+	"ones.local/backend/internal/viewskit"
+	"ones.local/backend/internal/workitemkit"
 )
 
 type authzWorkItemWorld struct {
 	ctx         context.Context
 	db          *sql.DB
-	repo        *store.Store
 	definitions *definition.Service
 	identity    *domainidentity.Service
 	importer    *domainimportexport.Service
 	workItems   *domainworkitem.Service
 	planning    *domainplanning.Service
 	platform    *domain.Service
-	admin       store.Principal
+	admin       testworld.Actor
 	adminActor  definition.Actor
-	editor      store.Principal
-	project     store.Project
+	editor      testworld.Actor
+	project     definitionkit.Project
 	owner       string
 	reader      string
 	readOnly    string
@@ -57,42 +59,42 @@ func newAuthzWorkItemWorld(t *testing.T, options ...kratoshttp.ServerOption) aut
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
 	t.Cleanup(cancel)
 	db := workItemConfigurationHTTPDB(t, ctx)
-	repo, identity := newIdentityTestRepository(db)
-	importer := api.NewImportExportService(platformdb.NewTxManager(db), repo)
-	workItems := newWorkItemTestService(db, repo)
+	identity := newIdentityTestService(db)
+	workItems := newWorkItemTestService(db)
+	importer := api.NewImportExportService(platformdb.NewTxManager(db), workItems, api.NewCrossSpaceService(db).Hooks())
 	platform := newOpenPlatformTestService(db)
 	tenant := authzWorldResult(identity.CreateTenant(ctx, domainidentity.CreateTenantInput{
 		Slug: "noninterference", Name: "授权观察测试", AdminLogin: "world-admin", AdminName: "测试管理员",
 	})).require(t)
-	admin := store.Principal{TenantID: tenant.TenantID, MemberID: tenant.Setup.MemberID}
-	addMember := func(name string) store.Principal {
+	admin := testworld.Actor{TenantID: tenant.TenantID, MemberID: tenant.Setup.MemberID}
+	addMember := func(name string) testworld.Actor {
 		t.Helper()
 		member := authzWorldResult(identity.CreateTenantMember(ctx, identityTestSubject(t, admin), admin.RequestID, domainidentity.CreateTenantMemberInput{
 			Kind: "human", Name: name, Login: name,
 		})).require(t)
-		return store.Principal{TenantID: admin.TenantID, MemberID: member.ID}
+		return testworld.Actor{TenantID: admin.TenantID, MemberID: member.ID}
 	}
 	editor, viewer := addMember("world-editor"), addMember("world-viewer")
-	definitions := newDefinitionTestService(db, identity, api.WithDefinitionStore(repo))
+	definitions := newDefinitionTestService(db, identity)
 	adminActor := definitionActorForAPITest(t, admin)
 	space := authzWorldResult(definitions.CreateSpace(ctx, adminActor, "授权观察空间")).require(t)
 	projectDef := workItemDeliveryDefinition("world", "交付条目", "公开填写说明")
-	projectDef.Types[0].ActionPolicy = &store.WorkItemActionPolicy{
-		Export: &store.WorkItemActionRule{ProjectEditors: true}, Recover: &store.WorkItemActionRule{ProjectEditors: true},
+	projectDef.Types[0].ActionPolicy = &configmodel.WorkItemActionPolicy{
+		Export: &configmodel.WorkItemActionRule{ProjectEditors: true}, Recover: &configmodel.WorkItemActionRule{ProjectEditors: true},
 	}
 	projectDef.Types = append(projectDef.Types,
-		store.ProjectWorkItemType{ID: "public-plan-task", Key: "public-plan-task", Name: "公开工序", IsTask: true},
-		store.ProjectWorkItemType{ID: "private-plan-task", Key: "private-plan-task", Name: "隐私工序", IsTask: true, Visibility: "participants"},
+		configmodel.ProjectWorkItemType{ID: "public-plan-task", Key: "public-plan-task", Name: "公开工序", IsTask: true},
+		configmodel.ProjectWorkItemType{ID: "private-plan-task", Key: "private-plan-task", Name: "隐私工序", IsTask: true, Visibility: "participants"},
 	)
-	project := authzWorldResult(createDefinedProject(ctx, definitions, adminActor, store.CreateProjectInput{Name: "授权观察项目", SpaceID: space.ID}, projectDef)).require(t)
+	project := authzWorldResult(createDefinedProject(ctx, definitions, adminActor, configmodel.CreateProjectInput{Name: "授权观察项目", SpaceID: space.ID}, projectDef)).require(t)
 	for _, grant := range []struct {
-		actor store.Principal
+		actor testworld.Actor
 		role  string
 	}{{editor, "editor"}, {viewer, "viewer"}} {
 		authzWorldResult(definitions.SetSpaceMember(ctx, definitionActorForAPITest(t, admin), space.ID, grant.actor.MemberID, "member")).require(t)
 		authzWorldResult(definitions.SetProjectMember(ctx, definitionActorForAPITest(t, admin), project.ID, grant.actor.MemberID, grant.role)).require(t)
 	}
-	auth := func(actor store.Principal) string {
+	auth := func(actor testworld.Actor) string {
 		t.Helper()
 		token := authzWorldResult(identity.IssueMemberAccessToken(ctx, identityTestSubject(t, actor), actor.MemberID, domainidentity.IssueMemberAccessTokenInput{
 			Name: "Authorization observation fixture",
@@ -111,14 +113,14 @@ func newAuthzWorkItemWorld(t *testing.T, options ...kratoshttp.ServerOption) aut
 		Schedule: api.NewScheduleReader(db), Search: api.NewSearchReader(db), SearchWriter: api.NewSearchWriter(db),
 		Panorama: api.NewPanoramaReader(db), Metrics: api.NewMetricsReader(db),
 		WorkItemQuery: api.NewWorkItemQueryReader(db), WorkItem: workItems, ImportExport: importer,
-		Review: api.NewReviewService(platformdb.NewTxManager(db), repo),
+		Review: api.NewReviewService(platformdb.NewTxManager(db), workItems),
 	}); err != nil {
 		t.Fatal(err)
 	}
 	server := httptest.NewServer(handler)
 	t.Cleanup(server.Close)
 	return authzWorkItemWorld{
-		ctx: ctx, db: db, repo: repo, definitions: definitions, identity: identity, importer: importer, workItems: workItems, planning: planningSvc, platform: platform, admin: admin, adminActor: adminActor, editor: editor, project: project,
+		ctx: ctx, db: db, definitions: definitions, identity: identity, importer: importer, workItems: workItems, planning: planningSvc, platform: platform, admin: admin, adminActor: adminActor, editor: editor, project: project,
 		owner: auth(admin), reader: auth(editor), readOnly: auth(viewer), http: configurationHTTP{t, ctx, server},
 	}
 }
@@ -140,9 +142,9 @@ func (call authzWorldCall[T]) require(t *testing.T) T {
 	return call.value
 }
 
-func (world authzWorkItemWorld) ticket(title, note, rank string, hidden bool) store.Record {
+func (world authzWorkItemWorld) ticket(title, note, rank string, hidden bool) workitemkit.Record {
 	world.http.t.Helper()
-	return authzWorldResult(createAPITestRecord(world.http.t, world.workItems, world.ctx, world.admin, world.project.ID, store.CreateRecordInput{
+	return authzWorldResult(createAPITestRecord(world.http.t, world.workItems, world.ctx, world.admin, world.project.ID, workitemkit.CreateWorkItemInput{
 		TypeID: "ticket-world", Title: title,
 		Values: map[string]json.RawMessage{
 			"state-world":   json.RawMessage(`"done-world"`),
@@ -153,7 +155,7 @@ func (world authzWorkItemWorld) ticket(title, note, rank string, hidden bool) st
 	}, "")).require(world.http.t)
 }
 
-func (world authzWorkItemWorld) delete(record store.Record) {
+func (world authzWorkItemWorld) delete(record workitemkit.Record) {
 	world.http.t.Helper()
 	adminActor := workItemActorForAPITest(world.http.t, world.admin)
 	current := authzWorldResult(world.workItems.Record(world.ctx, adminActor, world.project.ID, record.ID)).require(world.http.t)
@@ -260,16 +262,16 @@ func TestAuthorizationWorkItemHTTPNoninterferenceOnPostgres(t *testing.T) {
 	world.ticket("共同前缀 omega", "", "3", false)
 	world.delete(world.ticket("已删除的可见条目 1", "", "1", false))
 	world.delete(world.ticket("已删除的可见条目 2", "", "1", false))
-	panorama := authzWorldResult(newViewsTestService(world.db).CreatePanoramaView(world.ctx, viewsActorForAPITest(t, world.admin), store.PanoramaViewInput{
+	panorama := authzWorldResult(newViewsTestService(world.db).CreatePanoramaView(world.ctx, viewsActorForAPITest(t, world.admin), viewskit.PanoramaViewInput{
 		Name: "授权观察全景", SpaceID: world.project.SpaceID, Visibility: "shared",
-		Sources: []store.PanoramaViewSource{{ProjectID: world.project.ID, TypeID: "ticket-world"}},
+		Sources: []viewskit.PanoramaViewSource{{ProjectID: world.project.ID, TypeID: "ticket-world"}},
 	})).require(t)
 	panoramaPath := "/open/v1/panorama-views/" + panorama.ID
 	world.http.request(http.MethodPost, "/open/v1/me/recent-items", world.reader,
 		domainsearch.RecentSearchItemRef{Kind: "work_item", ProjectID: world.project.ID, ID: first.ID}, http.StatusNoContent)
 	recordList := func(auth string) testworld.Query {
 		return world.query(http.MethodPost, auth, "nextCursor", func(cursor string) (string, any) {
-			return projectPath + "/records:query", store.RecordQueryInput{FieldIDs: &[]string{"notes-world", "state-world"}, Limit: 1, Cursor: cursor, Sort: "title_asc"}
+			return projectPath + "/records:query", queryworkitem.RecordQueryInput{FieldIDs: &[]string{"notes-world", "state-world"}, Limit: 1, Cursor: cursor, Sort: "title_asc"}
 		})
 	}
 	search := func(text string, match []string) testworld.Query {
@@ -358,7 +360,7 @@ func TestAuthorizationPlanDraftHTTPReadOnlyNoninterferenceOnPostgres(t *testing.
 	readerQuery := world.get(world.readOnly, path)
 	before := captureAuthzWorld(t, "read-only draft before hidden change", readerQuery, http.StatusOK, 1)
 
-	task := authzWorldResult(createAPITestRecord(world.http.t, world.workItems, world.ctx, world.admin, world.project.ID, store.CreateRecordInput{
+	task := authzWorldResult(createAPITestRecord(world.http.t, world.workItems, world.ctx, world.admin, world.project.ID, workitemkit.CreateWorkItemInput{
 		TypeID: "private-plan-task", Title: "不可读的隐藏计划行", OwnerID: root.ID,
 	}, "")).require(t)
 	ownerDraft := configurationHTTPDecode[domainplanning.RecordPlanDraft](world.http, http.MethodGet, path, world.owner, nil, http.StatusOK)

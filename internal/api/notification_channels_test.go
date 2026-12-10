@@ -11,7 +11,7 @@ import (
 	notificationapi "ones.local/backend/internal/api/notification"
 	"ones.local/backend/internal/authz"
 	"ones.local/backend/internal/domain/notification"
-	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/platform/errs"
 )
 
 const (
@@ -190,14 +190,14 @@ func TestNotificationChannelRejectsInvalidRequests(t *testing.T) {
 	if data.calls != 0 {
 		t.Fatalf("invalid channel requests reached Store: %d calls", data.calls)
 	}
-	data.err = &store.Error{Status: http.StatusConflict, Code: "stale_revision", Message: "渠道已更新，请刷新后重试"}
+	data.err = &errs.Error{Status: http.StatusConflict, Code: "stale_revision", Message: "渠道已更新，请刷新后重试"}
 	response := sendPanoramaMetricRequest(t, server, http.MethodPatch, spaceNotificationChannelPath,
 		`{"expectedRevision":2,"enabled":false}`, testToken, http.StatusConflict)
 	if !strings.Contains(response.Body.String(), `"code":"stale_revision"`) {
 		t.Fatalf("channel revision conflict did not propagate: %s", response.Body)
 	}
 	for _, code := range []string{"notification_channel_signing_unavailable", "notification_channel_link_unavailable"} {
-		data.err = &store.Error{Status: http.StatusServiceUnavailable, Code: code, Message: "通知渠道配置不可用"}
+		data.err = &errs.Error{Status: http.StatusServiceUnavailable, Code: code, Message: "通知渠道配置不可用"}
 		response = sendPanoramaMetricRequest(t, server, http.MethodPost, spaceNotificationChannelsPath,
 			`{"name":"机器人","kind":"feishu_bot","endpointUrl":"https://push.example.org/private"}`, testToken, http.StatusServiceUnavailable)
 		if !strings.Contains(response.Body.String(), `"code":"`+code+`"`) {

@@ -80,6 +80,9 @@ func checkSQLRegistry(root string) (writeRegistry, error) {
 	if err := applyActiveSchemaRegister(&expected, activeRegister.Schema); err != nil {
 		return writeRegistry{}, err
 	}
+	if err := relocateSchemaInventory(&expected); err != nil {
+		return writeRegistry{}, err
+	}
 	active, err := archmap.InspectSQLInventory(root)
 	if err != nil {
 		return writeRegistry{}, fmt.Errorf("active SQL inventory: %w", err)
@@ -163,8 +166,33 @@ func retireTierC(expected *archmap.SQLInventory) error {
 	return nil
 }
 
+// The freeze archive keeps its original layout. The active comparison allows
+// only these relocations, while preserving the schema fingerprint and effects.
+func relocateSchemaInventory(expected *archmap.SQLInventory) error {
+	if expected.SQLFile != archmap.FrozenBaselineSQL {
+		return fmt.Errorf("unexpected frozen baseline path %q", expected.SQLFile)
+	}
+	expected.SQLFile = archmap.ActiveBaselineSQL
+	for index := range expected.WritePaths {
+		path := &expected.WritePaths[index]
+		switch {
+		case path.Kind == "maintenance" && path.Entry == "migrate" &&
+			path.Function == "Migrate" && path.Source == archmap.FrozenSchemaPath+"/migrate.go":
+			path.Source = archmap.ActiveSchemaPath + "/migrate.go"
+		case path.Kind == "maintenance" && path.Entry == "seed-demo" &&
+			path.Function == "SeedDemo" && path.Source == archmap.FrozenSchemaPath+"/demo.sql":
+			path.Source = archmap.ActiveSchemaPath + "/demo.sql"
+		case path.Kind == "maintenance" && path.Entry == "seed-demo" &&
+			path.Function == "ensureFixtureTenantAdmin" && path.Source == archmap.FrozenSchemaPath+"/application_management.go":
+			path.Source = archmap.ActiveSchemaPath + "/migrate.go"
+		}
+	}
+	return nil
+}
+
 func validateMigrationFiles(root string) error {
-	files, err := os.ReadDir(filepath.Join(root, "internal", "store", "migrations"))
+	directory := filepath.Dir(filepath.FromSlash(archmap.ActiveBaselineSQL))
+	files, err := os.ReadDir(filepath.Join(root, directory))
 	if err != nil {
 		return err
 	}
@@ -174,7 +202,7 @@ func validateMigrationFiles(root string) error {
 			migrations = append(migrations, file.Name())
 		}
 	}
-	if !slices.Equal(migrations, []string{"0001_baseline.sql"}) {
+	if !slices.Equal(migrations, []string{filepath.Base(archmap.ActiveBaselineSQL)}) {
 		return fmt.Errorf("unexpected active migration files %v during the baseline freeze", migrations)
 	}
 	return nil

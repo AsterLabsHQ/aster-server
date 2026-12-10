@@ -8,6 +8,7 @@ import (
 	"slices"
 
 	"ones.local/backend/internal/authz"
+	"ones.local/backend/internal/authzread"
 	"ones.local/backend/internal/automationkit"
 	"ones.local/backend/internal/definitionkit/configmodel"
 	"ones.local/backend/internal/notificationkit"
@@ -31,39 +32,16 @@ func automationCommandMatchesProject(command *automationkit.ActionExecution, tx 
 	return command.MatchesProject(tx, automationContractActor(actor), projectID)
 }
 
-type automationGrant struct {
-	appID           string
-	authorizationID int64
-	projectRevision int64
-}
-
-const automationGrantFrom = ` FROM projects p JOIN application_project_grants g ON (g.tenant_id, g.project_id) = (p.tenant_id, p.id)
-	JOIN application_installations i ON (i.tenant_id, i.id) = (g.tenant_id, g.installation_id)
-	WHERE p.tenant_id = $1 AND p.id = $2 AND project_scope_is_active(p.tenant_id, p.id)
-	AND i.revoked_at IS NULL AND g.role = 'editor' AND $3::text[] <@ i.authorized_scopes`
-
-func readAutomationGrant(ctx context.Context, tx *sql.Tx, tenantID, projectID, installationID string, authorizationID int64) (automationGrant, error) {
-	var grant automationGrant
-	err := tx.QueryRowContext(ctx, `SELECT i.application_id, g.authorization_id, COALESCE(p.current_config_revision, 0)`+automationGrantFrom+
-		` AND i.id = $4 AND ($5::bigint = 0 OR g.authorization_id = $5)`,
-		tenantID, projectID, automationkit.ExecutorScopes(), installationID, authorizationID).
-		Scan(&grant.appID, &grant.authorizationID, &grant.projectRevision)
-	if errors.Is(err, sql.ErrNoRows) {
-		return automationGrant{}, automationkit.AuthorityUnavailable()
-	}
-	return grant, err
-}
-
 func automationProjectAccess(ctx context.Context, execution *automationkit.InstallationExecution, tx *sql.Tx, actor Actor, projectID, scope string) (int64, error) {
 	if !execution.MatchesProject(tx, automationContractActor(actor), projectID) ||
 		(scope != "" && scope != applicationScopeWorkItemsRead && scope != applicationScopeWorkItemsWrite) {
 		return 0, automationkit.AuthorityUnavailable()
 	}
-	grant, err := readAutomationGrant(ctx, tx, actor.TenantID(), projectID, actor.InstallationID(), execution.AuthorizationID)
-	if err == nil && grant.appID != actor.ApplicationID() {
+	grant, err := authzread.ReadApplicationProjectEditorGrant(ctx, tx, actor.TenantID(), projectID, actor.InstallationID(), automationkit.ExecutorScopes(), execution.AuthorizationID, false)
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && grant.ApplicationID != actor.ApplicationID()) {
 		return 0, automationkit.AuthorityUnavailable()
 	}
-	return grant.projectRevision, err
+	return grant.ProjectRevision, err
 }
 
 func requireAutomationAction(access recordAccess, source Record, kind string, dryRun bool, ctx context.Context) (*automationkit.ActionExecution, error) {
@@ -168,7 +146,7 @@ func automationWorkerSourceFromRecord(source Record) automationkit.WorkerSource 
 	return item
 }
 
-func (s *Service) loadAutomationActionWorkItem(ctx context.Context, tx *sql.Tx, input automationkit.WorkItemMutationInput) (recordAccess, Record, error) {
+func loadAutomationActionWorkItem(ctx context.Context, tx *sql.Tx, input automationkit.WorkItemMutationInput) (recordAccess, Record, error) {
 	actor, err := actorFromAutomationActor(input.Actor)
 	if err != nil {
 		return recordAccess{}, Record{}, err
@@ -185,7 +163,7 @@ func (s *Service) loadAutomationActionWorkItem(ctx context.Context, tx *sql.Tx, 
 // through the workitem domain inside the caller's transaction.
 func (s *Service) TransitionAutomationWorkItemTx(ctx context.Context, tx *sql.Tx, input automationkit.WorkItemMutationInput) (string, error) {
 	ctx = notificationkit.WithWriter(ctx, input.Notifications)
-	access, source, err := s.loadAutomationActionWorkItem(ctx, tx, input)
+	access, source, err := loadAutomationActionWorkItem(ctx, tx, input)
 	if err != nil {
 		return "", err
 	}
@@ -207,7 +185,7 @@ func (s *Service) TransitionAutomationWorkItemTx(ctx context.Context, tx *sql.Tx
 // through the workitem domain inside the caller's transaction.
 func (s *Service) UpdateAutomationWorkItemFieldsTx(ctx context.Context, tx *sql.Tx, input automationkit.WorkItemMutationInput) (string, error) {
 	ctx = notificationkit.WithWriter(ctx, input.Notifications)
-	access, source, err := s.loadAutomationActionWorkItem(ctx, tx, input)
+	access, source, err := loadAutomationActionWorkItem(ctx, tx, input)
 	if err != nil {
 		return "", err
 	}
@@ -223,7 +201,7 @@ func (s *Service) UpdateAutomationWorkItemFieldsTx(ctx context.Context, tx *sql.
 // through the workitem domain inside the caller's transaction.
 func (s *Service) CreateAutomationWorkItemTx(ctx context.Context, tx *sql.Tx, input automationkit.WorkItemMutationInput) (string, error) {
 	ctx = notificationkit.WithWriter(ctx, input.Notifications)
-	access, source, err := s.loadAutomationActionWorkItem(ctx, tx, input)
+	access, source, err := loadAutomationActionWorkItem(ctx, tx, input)
 	if err != nil {
 		return "", err
 	}

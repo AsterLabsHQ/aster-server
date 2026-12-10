@@ -9,12 +9,15 @@ import (
 	"time"
 
 	"gopkg.in/yaml.v3"
+
 	contract "ones.local/backend/api"
 	"ones.local/backend/internal/authz"
 	"ones.local/backend/internal/automationkit"
 	"ones.local/backend/internal/domain/notification"
+	"ones.local/backend/internal/notificationkit"
+	"ones.local/backend/internal/platform/errs"
 	querymetrics "ones.local/backend/internal/query/metrics"
-	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld"
 )
 
 const testMetricDigestProjectChart = `{"kind":"project_view","chartId":"` + testMetricChartID + `","projectId":"delivery","viewId":"release"}`
@@ -117,8 +120,8 @@ type metricDigestHTTPStore struct {
 	metricsReaderStub
 	content     notification.NotificationContent
 	detailID    string
-	chart       store.MetricChartRef
-	exportActor store.Principal
+	chart       notificationkit.MetricChartRef
+	exportActor testworld.Actor
 	detailErr   error
 	exportErr   error
 }
@@ -189,7 +192,7 @@ func TestMemberMetricDigestTransport(t *testing.T) {
 	data.content = notification.NotificationContent{Title: "Weekly report", MetricDigest: &notification.MetricDigestContent{
 		ScheduledFor: scheduled,
 		Charts: []notification.MetricDigestChart{
-			{Available: true, Name: "Delivery", Chart: &store.MetricChartRef{Kind: "project_view", ChartID: testMetricChartID,
+			{Available: true, Name: "Delivery", Chart: &notificationkit.MetricChartRef{Kind: "project_view", ChartID: testMetricChartID,
 				ProjectID: "delivery", ViewID: "release"}, Columns: []string{"row_count", "metric:effort"}, Rows: [][]*string{{&count, &metric}}},
 			{Available: false, Name: "Unavailable"},
 		},
@@ -215,7 +218,7 @@ func TestMemberMetricDigestTransport(t *testing.T) {
 		!strings.Contains(body, `{"available":false,"name":"Unavailable"}`) {
 		t.Fatalf("digest detail lost schedule, aggregate or placeholders: %s", body)
 	}
-	data.detailErr = &store.Error{Code: "member_notification_not_found", Status: http.StatusNotFound}
+	data.detailErr = &errs.Error{Code: "member_notification_not_found", Status: http.StatusNotFound}
 	denied := sendPanoramaMetricRequest(t, server, http.MethodGet, detail, "", testToken, http.StatusNotFound)
 	if !strings.Contains(denied.Body.String(), `"code":"member_notification_not_found"`) || strings.Contains(denied.Body.String(), `"metricDigest"`) {
 		t.Fatalf("inaccessible digest did not return a generic missing error: %s", denied.Body)
@@ -250,7 +253,7 @@ func TestMetricChartCSVTransport(t *testing.T) {
 			t.Fatalf("incorrect CSV attachment for %s: %s %v", chart.kind, response.Body, header)
 		}
 	}
-	data.exportErr = &store.Error{Code: "metric_chart_snapshot_unavailable", Status: http.StatusConflict}
+	data.exportErr = &errs.Error{Code: "metric_chart_snapshot_unavailable", Status: http.StatusConflict}
 	unavailable := sendPanoramaMetricRequest(t, server, http.MethodPost, path, `{"chart":`+testMetricDigestProjectChart+`}`, testToken, http.StatusConflict)
 	if unavailable.Header().Get("Content-Disposition") != "" || !strings.Contains(unavailable.Body.String(), `"code":"metric_chart_snapshot_unavailable"`) {
 		t.Fatalf("export lost the chart read error: %s", unavailable.Body)

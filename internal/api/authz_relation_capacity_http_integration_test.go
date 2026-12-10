@@ -4,8 +4,9 @@ import (
 	"net/http"
 	"testing"
 
-	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/definitionkit/configmodel"
 	"ones.local/backend/internal/testworld"
+	"ones.local/backend/internal/workitemkit"
 )
 
 func TestAuthorizationBoundedLinkCreateHTTPNoninterferenceOnPostgres(t *testing.T) {
@@ -15,14 +16,14 @@ func TestAuthorizationBoundedLinkCreateHTTPNoninterferenceOnPostgres(t *testing.
 	draft := authzWorldResult(world.definitions.ProjectDefinitionDraft(world.ctx, world.adminActor, world.project.ID)).require(t)
 	definition := draft.Configuration
 	definition.Relations = append(definition.Relations,
-		store.Relation{ID: outbound, Name: "单目标关联", ReverseName: "来源", SourceTypeID: "ticket-world", TargetTypeID: "ticket-world", SourceMax: &one},
-		store.Relation{ID: inbound, Name: "去向", ReverseName: "单来源关联", SourceTypeID: "ticket-world", TargetTypeID: "ticket-world", TargetMax: &one},
-		store.Relation{ID: unlimited, Name: "普通关联", ReverseName: "关联来源", SourceTypeID: "ticket-world", TargetTypeID: "ticket-world"},
+		configmodel.Relation{ID: outbound, Name: "单目标关联", ReverseName: "来源", SourceTypeID: "ticket-world", TargetTypeID: "ticket-world", SourceMax: &one},
+		configmodel.Relation{ID: inbound, Name: "去向", ReverseName: "单来源关联", SourceTypeID: "ticket-world", TargetTypeID: "ticket-world", TargetMax: &one},
+		configmodel.Relation{ID: unlimited, Name: "普通关联", ReverseName: "关联来源", SourceTypeID: "ticket-world", TargetTypeID: "ticket-world"},
 	)
 	draft = authzWorldResult(world.definitions.SaveProjectDefinitionDraft(world.ctx, world.adminActor, world.project.ID,
-		store.SaveProjectDefinitionDraftInput{Revision: draft.Revision, BaseProjectRevision: draft.BaseProjectRevision, Configuration: definition})).require(t)
+		configmodel.SaveProjectDefinitionDraftInput{Revision: draft.Revision, BaseProjectRevision: draft.BaseProjectRevision, Configuration: definition})).require(t)
 	authzWorldResult(world.definitions.PublishProjectDefinitionDraft(world.ctx, world.adminActor, world.project.ID,
-		store.PublishProjectDefinitionDraftInput{Revision: draft.Revision, BaseProjectRevision: draft.BaseProjectRevision})).require(t)
+		configmodel.PublishProjectDefinitionDraftInput{Revision: draft.Revision, BaseProjectRevision: draft.BaseProjectRevision})).require(t)
 
 	projectPath := "/open/v1/projects/" + world.project.ID
 	path := projectPath + "/links"
@@ -39,8 +40,8 @@ func TestAuthorizationBoundedLinkCreateHTTPNoninterferenceOnPostgres(t *testing.
 			anchor := world.ticket("公开关联锚点", "", "1", false)
 			peer := world.ticket("公开候选工作项", "", "2", false)
 			concealed := world.ticket("受限工作项", "", "3", true)
-			linkFor := func(relation, peerID string) store.Link {
-				link := store.Link{RelationID: relation, SourceID: anchor.ID, TargetID: peerID}
+			linkFor := func(relation, peerID string) workitemkit.Link {
+				link := workitemkit.Link{RelationID: relation, SourceID: anchor.ID, TargetID: peerID}
 				if test.direction == "inbound" {
 					link.SourceID, link.TargetID = link.TargetID, link.SourceID
 				}

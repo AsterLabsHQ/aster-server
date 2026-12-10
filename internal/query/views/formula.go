@@ -239,10 +239,12 @@ func (access readAccess) projectedFormulaRollups(ctx context.Context, rows []for
 		return nil, err
 	}
 	scope := authzread.RollupScope{
-		TenantID:  access.caller.Subject.TenantID(),
-		ProjectID: access.projectID,
-		MemberID:  access.memberID(),
-		Admin:     access.admin,
+		TenantID:         access.caller.Subject.TenantID(),
+		ProjectID:        access.projectID,
+		MemberID:         access.memberID(),
+		Admin:            access.admin,
+		Public:           access.publicMetricRead,
+		CaptureTraversal: access.rollupCapture != nil,
 	}
 	values := make(map[string]map[formulaRollupRef]formulaValue)
 	for _, id := range slices.Sorted(maps.Keys(targets)) {
@@ -257,6 +259,11 @@ func (access readAccess) projectedFormulaRollups(ctx context.Context, rows []for
 				return nil, err
 			}
 			for _, result := range results {
+				if access.rollupCapture != nil {
+					if err := access.rollupCapture(result.ID, result.TraversedIDs, result.Withheld, result.Overflow, result.TraversalOverflow); err != nil {
+						return nil, err
+					}
+				}
 				if result.Overflow || result.Withheld {
 					continue
 				}

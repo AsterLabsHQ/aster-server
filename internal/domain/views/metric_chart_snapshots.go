@@ -64,6 +64,9 @@ func (s *Service) refreshMetricChartSnapshot(ctx context.Context, actor Actor, i
 	}
 	var snapshot MetricChartSnapshot
 	err := s.tx.WithTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead}, func(tx *sql.Tx) error {
+		if err := s.authorizeSnapshotHost(ctx, tx, actor, input.Chart); err != nil {
+			return err
+		}
 		calculation, err := s.collaborators.SnapshotCalculator.CalculateSnapshot(ctx, tx, actor, input)
 		if err != nil {
 			return err
@@ -72,6 +75,22 @@ func (s *Service) refreshMetricChartSnapshot(ctx context.Context, actor Actor, i
 		return err
 	})
 	return snapshot, err
+}
+
+func (s *Service) authorizeSnapshotHost(ctx context.Context, tx *sql.Tx, actor Actor, ref MetricChartRef) error {
+	switch ref.Kind {
+	case metricChartPanoramaOwner:
+		_, err := s.lockPanoramaMetricChartView(ctx, tx, actor, ref.ViewID, false)
+		return err
+	case metricChartProjectOwner:
+		_, err := s.findProjectViewMetricOwner(ctx, tx, actor, ref.ProjectID, ref.ViewID, true)
+		return err
+	case metricChartBoardOwner:
+		_, err := s.findMetricBoard(ctx, tx, actor, ref.BoardID, true)
+		return err
+	default:
+		return nil
+	}
 }
 
 // PersistMetricSnapshotTx writes a captured metric chart snapshot inside the

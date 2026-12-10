@@ -8,11 +8,13 @@ import (
 	"strings"
 	"testing"
 
+	"ones.local/backend/internal/crossspacekit"
+	"ones.local/backend/internal/definitionkit/configmodel"
 	domainidentity "ones.local/backend/internal/domain/identity"
 	domainimportexport "ones.local/backend/internal/domain/importexport"
 	queryworkitem "ones.local/backend/internal/query/workitem"
-	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/testworld"
+	"ones.local/backend/internal/workitemkit"
 )
 
 func TestAuthorizationExportHeadersIgnoreUnreadableTypesOnPostgres(t *testing.T) {
@@ -25,50 +27,50 @@ func TestAuthorizationExportHeadersIgnoreUnreadableTypesOnPostgres(t *testing.T)
 	group := authzWorldResult(world.identity.CreateTenantPermissionGroup(world.ctx, identityTestSubject(t, world.admin), world.admin.RequestID, domainidentity.CreateTenantPermissionGroupInput{
 		Name: "导出表头私有类型", MemberIDs: []string{world.admin.MemberID},
 	})).require(t)
-	publish := func(change func(*store.ProjectDefinition)) {
+	publish := func(change func(*configmodel.ProjectDefinition)) {
 		t.Helper()
 		draft := authzWorldResult(world.definitions.ProjectDefinitionDraft(world.ctx, world.adminActor, world.project.ID)).require(t)
 		definition := draft.Configuration
 		change(&definition)
 		draft = authzWorldResult(world.definitions.SaveProjectDefinitionDraft(world.ctx, world.adminActor, world.project.ID,
-			store.SaveProjectDefinitionDraftInput{Revision: draft.Revision, BaseProjectRevision: draft.BaseProjectRevision, Configuration: definition})).require(t)
+			configmodel.SaveProjectDefinitionDraftInput{Revision: draft.Revision, BaseProjectRevision: draft.BaseProjectRevision, Configuration: definition})).require(t)
 		authzWorldResult(world.definitions.PublishProjectDefinitionDraft(world.ctx, world.adminActor, world.project.ID,
-			store.PublishProjectDefinitionDraftInput{Revision: draft.Revision, BaseProjectRevision: draft.BaseProjectRevision})).require(t)
+			configmodel.PublishProjectDefinitionDraftInput{Revision: draft.Revision, BaseProjectRevision: draft.BaseProjectRevision})).require(t)
 	}
-	publish(func(definition *store.ProjectDefinition) {
+	publish(func(definition *configmodel.ProjectDefinition) {
 		definition.Fields = append(definition.Fields,
-			store.ProjectField{ID: publicField, Key: publicField, Name: "可读字段标签", Kind: "text"},
-			store.ProjectField{ID: hiddenField, Key: hiddenField, Name: "隐藏字段初始标签", Kind: "text"},
-			store.ProjectField{ID: selector, Key: selector, Name: "公开分类", Kind: "select",
-				Options: []store.Option{{ID: "eligible", Label: "可关联"}}},
+			configmodel.ProjectField{ID: publicField, Key: publicField, Name: "可读字段标签", Kind: "text"},
+			configmodel.ProjectField{ID: hiddenField, Key: hiddenField, Name: "隐藏字段初始标签", Kind: "text"},
+			configmodel.ProjectField{ID: selector, Key: selector, Name: "公开分类", Kind: "select",
+				Options: []crossspacekit.CandidateFieldOption{{ID: "eligible", Label: "可关联"}}},
 		)
 		definition.Types = append(definition.Types,
-			store.ProjectWorkItemType{ID: publicType, Key: publicType, Name: "公开导出类型",
-				FieldBindings: []store.ProjectFieldBinding{{FieldID: publicField}, {FieldID: selector}}},
-			store.ProjectWorkItemType{ID: hiddenType, Key: hiddenType, Name: "受限导出类型", ReadGroupIDs: []string{group.ID},
-				FieldBindings: []store.ProjectFieldBinding{{FieldID: hiddenField}}},
+			configmodel.ProjectWorkItemType{ID: publicType, Key: publicType, Name: "公开导出类型",
+				FieldBindings: []configmodel.ProjectFieldBinding{{FieldID: publicField}, {FieldID: selector}}},
+			configmodel.ProjectWorkItemType{ID: hiddenType, Key: hiddenType, Name: "受限导出类型", ReadGroupIDs: []string{group.ID},
+				FieldBindings: []configmodel.ProjectFieldBinding{{FieldID: hiddenField}}},
 		)
 		definition.Relations = append(definition.Relations,
-			store.Relation{ID: publicRelation, Name: "可读关系标签", ReverseName: "公开反向关系",
+			configmodel.Relation{ID: publicRelation, Name: "可读关系标签", ReverseName: "公开反向关系",
 				SourceTypeID: publicType, TargetTypeID: publicType, TargetFieldID: selector, TargetOptionID: "eligible"},
-			store.Relation{ID: hiddenSource, Name: "隐藏正向初始标签", ReverseName: "隐藏来源反向",
+			configmodel.Relation{ID: hiddenSource, Name: "隐藏正向初始标签", ReverseName: "隐藏来源反向",
 				SourceTypeID: hiddenType, TargetTypeID: publicType},
-			store.Relation{ID: hiddenTarget, Name: "隐藏目标正向", ReverseName: "隐藏反向初始标签",
+			configmodel.Relation{ID: hiddenTarget, Name: "隐藏目标正向", ReverseName: "隐藏反向初始标签",
 				SourceTypeID: publicType, TargetTypeID: hiddenType},
 		)
 	})
-	create := func(input store.CreateRecordInput) store.Record {
+	create := func(input workitemkit.CreateWorkItemInput) workitemkit.Record {
 		t.Helper()
 		return authzWorldResult(createAPITestRecord(world.http.t, world.workItems, world.ctx, world.admin, world.project.ID, input, "")).require(t)
 	}
-	anchor := create(store.CreateRecordInput{TypeID: publicType, Title: "公开导出条目",
+	anchor := create(workitemkit.CreateWorkItemInput{TypeID: publicType, Title: "公开导出条目",
 		Values: map[string]json.RawMessage{publicField: json.RawMessage(`"导出字段值"`)}})
-	peer := create(store.CreateRecordInput{TypeID: publicType, Title: "公开关联条目",
+	peer := create(workitemkit.CreateWorkItemInput{TypeID: publicType, Title: "公开关联条目",
 		Values: map[string]json.RawMessage{selector: json.RawMessage(`"eligible"`)}})
-	hidden := create(store.CreateRecordInput{TypeID: hiddenType, Title: "不可读导出条目",
+	hidden := create(workitemkit.CreateWorkItemInput{TypeID: hiddenType, Title: "不可读导出条目",
 		Values: map[string]json.RawMessage{hiddenField: json.RawMessage(`"受限字段值"`)}})
 	authzWorldResult(world.workItems.CreateLink(world.ctx, workItemActorForAPITest(t, world.admin), world.project.ID,
-		store.CreateLinkInput{RelationID: publicRelation, SourceID: anchor.ID, TargetID: peer.ID})).require(t)
+		workitemkit.CreateLinkInput{RelationID: publicRelation, SourceID: anchor.ID, TargetID: peer.ID})).require(t)
 
 	project := "/open/v1/projects/" + world.project.ID
 	assertHidden := func() {
@@ -85,9 +87,9 @@ func TestAuthorizationExportHeadersIgnoreUnreadableTypesOnPostgres(t *testing.T)
 		importable bool
 	}
 	formats := []format{
-		{"importable CSV", store.RecordImportFormatCSV, true},
-		{"importable XLSX", store.RecordImportFormatXLSX, true},
-		{"ordinary XLSX", store.RecordImportFormatXLSX, false},
+		{"importable CSV", domainimportexport.RecordImportFormatCSV, true},
+		{"importable XLSX", domainimportexport.RecordImportFormatXLSX, true},
+		{"ordinary XLSX", domainimportexport.RecordImportFormatXLSX, false},
 	}
 	capture := func(t *testing.T, auth string, variant format) ([]testworld.Response, [][]string) {
 		t.Helper()
@@ -95,9 +97,9 @@ func TestAuthorizationExportHeadersIgnoreUnreadableTypesOnPostgres(t *testing.T)
 			Format: variant.kind, Importable: variant.importable}
 		query := world.query(http.MethodPost, auth, "", func(string) (string, any) { return project + "/records:export", request })
 		pages := captureAuthzWorld(t, variant.name, query, http.StatusOK, 1)
-		contentType := store.RecordImportContentTypeCSV
-		if variant.kind == store.RecordImportFormatXLSX {
-			contentType = store.RecordImportContentTypeXLSX
+		contentType := domainimportexport.RecordImportContentTypeCSV
+		if variant.kind == domainimportexport.RecordImportFormatXLSX {
+			contentType = domainimportexport.RecordImportContentTypeXLSX
 		}
 		if !strings.HasPrefix(pages[0].ContentType, contentType) {
 			t.Fatalf("wrong content type for %s: %s", variant.name, pages[0].ContentType)
@@ -115,7 +117,7 @@ func TestAuthorizationExportHeadersIgnoreUnreadableTypesOnPostgres(t *testing.T)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if variant.kind == store.RecordImportFormatXLSX {
+		if variant.kind == domainimportexport.RecordImportFormatXLSX {
 			// Compare every workbook cell through the real import reader. ZIP metadata
 			// is independent of the displayed values and may vary per response.
 			pages[0].Body = authzWorldResult(json.Marshal(data)).require(t)
@@ -128,7 +130,7 @@ func TestAuthorizationExportHeadersIgnoreUnreadableTypesOnPostgres(t *testing.T)
 		before[i], _ = capture(t, world.reader, variant)
 	}
 	_, ownerBefore := capture(t, world.owner, formats[0])
-	publish(func(definition *store.ProjectDefinition) {
+	publish(func(definition *configmodel.ProjectDefinition) {
 		for i := range definition.Fields {
 			if definition.Fields[i].ID == hiddenField {
 				definition.Fields[i].Name = "隐藏字段新标签"

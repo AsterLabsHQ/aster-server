@@ -3,6 +3,7 @@ package crossspacekit
 
 import (
 	"ones.local/backend/internal/authz"
+	"ones.local/backend/internal/platform/errs"
 	"ones.local/backend/internal/platform/validate"
 )
 
@@ -35,4 +36,21 @@ func (actor Actor) AuthorizationSubject() (authz.Subject, error) {
 		return authz.Subject{}, authz.ErrInvalidSubject
 	}
 	return authz.NewInstallationSubject(actor.TenantID, actor.AppID, actor.InstallationID)
+}
+
+// Credentials reconstructs the typed subject and optional installation credential.
+// The receiving operation still checks its live access and token scope.
+func (actor Actor) Credentials() (authz.Subject, authz.InstallationBearer, error) {
+	subject, err := actor.AuthorizationSubject()
+	if err != nil {
+		if actor.IsApplication() {
+			return authz.Subject{}, authz.InstallationBearer{}, errs.Unauthorized("invalid_token", "应用访问令牌无效或已过期")
+		}
+		return authz.Subject{}, authz.InstallationBearer{}, errs.Forbidden("tenant_membership_required", "需要组织成员权限")
+	}
+	if actor.TokenDigest == [32]byte{} {
+		return subject, authz.InstallationBearer{}, nil
+	}
+	bearer, err := authz.NewInstallationBearer(subject, actor.TokenDigest)
+	return subject, bearer, err
 }

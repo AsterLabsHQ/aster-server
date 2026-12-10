@@ -8,10 +8,11 @@ import (
 	"testing"
 
 	"gopkg.in/yaml.v3"
+
 	contract "ones.local/backend/api"
 	domainplanning "ones.local/backend/internal/domain/planning"
 	"ones.local/backend/internal/planningkit"
-	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/platform/errs"
 )
 
 type recordPlanCriticalPathHTTPStore struct {
@@ -75,7 +76,7 @@ func TestRecordPlanCriticalPathTransport(t *testing.T) {
 	}
 
 	// Cycle error preserves details.rowIds.
-	repo.err = &store.Error{
+	repo.err = &errs.Error{
 		Code: "plan_dependency_cycle", Message: "cycle", Status: http.StatusConflict,
 		Details: map[string]any{"rowIds": []string{"record:" + httpTestRecordID}},
 	}

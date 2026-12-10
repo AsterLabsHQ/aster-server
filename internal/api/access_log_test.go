@@ -18,12 +18,14 @@ import (
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
+
 	identityapi "ones.local/backend/internal/api/identity"
 	"ones.local/backend/internal/authz"
 	domainidentity "ones.local/backend/internal/domain/identity"
 	domainworkitem "ones.local/backend/internal/domain/workitem"
+	"ones.local/backend/internal/platform/errs"
 	"ones.local/backend/internal/platform/telemetry"
-	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld"
 )
 
 type accessLogHTTPStore struct {
@@ -38,7 +40,7 @@ func (data *accessLogHTTPStore) Record(ctx context.Context, actor domainworkitem
 		return domainworkitem.Record{}, errors.New("hidden-driver-message")
 	}
 	if recordID == httpTestMissingRecordID {
-		return domainworkitem.Record{}, &store.Error{Code: "record_not_found", Message: "hidden-domain-message", Status: http.StatusNotFound}
+		return domainworkitem.Record{}, &errs.Error{Code: "record_not_found", Message: "hidden-domain-message", Status: http.StatusNotFound}
 	}
 	return domainworkitem.Record{ID: recordID, Title: "hidden-response-content"}, nil
 }
@@ -95,7 +97,7 @@ func TestAccessLogFilterCoversMatchedAndUnmatchedRequests(t *testing.T) {
 	} {
 		t.Run(trial.name, func(t *testing.T) {
 			logOutput.Reset()
-			data.actor = store.Principal{}
+			data.actor = testworld.Actor{}
 			request := httptest.NewRequest(trial.method, trial.path, strings.NewReader(trial.body))
 			request.Header.Set("Authorization", "Bearer "+trial.credential)
 			request.Header.Set("Content-Type", "application/json")

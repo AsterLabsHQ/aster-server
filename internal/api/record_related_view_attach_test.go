@@ -10,7 +10,8 @@ import (
 	"ones.local/backend/internal/authz"
 	"ones.local/backend/internal/crossspacekit"
 	domainworkitem "ones.local/backend/internal/domain/workitem"
-	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/platform/errs"
+	"ones.local/backend/internal/workitemkit"
 )
 
 type recordRelatedViewAttachTestStore struct {
@@ -18,7 +19,7 @@ type recordRelatedViewAttachTestStore struct {
 	crossSpaceTestService
 	workItemActor domainworkitem.Actor
 	local         domainworkitem.RecordLinkViewAttachGuard
-	cross         store.CrossSpaceRelatedViewGuard
+	cross         crossspacekit.CrossSpaceRelatedViewGuard
 	crossActor    crossspacekit.Actor
 	ids           []string
 	targets       []domainworkitem.RelatedViewAttachTarget
@@ -35,15 +36,15 @@ func (s *recordRelatedViewAttachTestStore) PreviewLocalRelatedViewAttach(_ conte
 }
 
 func (s *recordRelatedViewAttachTestStore) ConfirmLocalRelatedViewAttach(ctx context.Context, actor domainworkitem.Actor, project, record string,
-	guard domainworkitem.RecordLinkViewAttachGuard, ids []string, hash string) ([]store.Link, error) {
+	guard domainworkitem.RecordLinkViewAttachGuard, ids []string, hash string) ([]workitemkit.Link, error) {
 	s.hash = hash
 	return s.BatchCreateRecordLinksFromView(ctx, actor, project, record, guard, ids)
 }
 
 func (s *recordRelatedViewAttachTestStore) BatchCreateRecordLinksFromView(_ context.Context, actor domainworkitem.Actor, project, record string,
-	guard domainworkitem.RecordLinkViewAttachGuard, ids []string) ([]store.Link, error) {
+	guard domainworkitem.RecordLinkViewAttachGuard, ids []string) ([]workitemkit.Link, error) {
 	s.workItemActor, s.project, s.record, s.local, s.ids = actor, project, record, guard, ids
-	links := make([]store.Link, len(ids))
+	links := make([]workitemkit.Link, len(ids))
 	for i := range links {
 		links[i].RelationID = "related"
 	}
@@ -51,10 +52,10 @@ func (s *recordRelatedViewAttachTestStore) BatchCreateRecordLinksFromView(_ cont
 }
 
 func (s *recordRelatedViewAttachTestStore) BatchCreateCrossSpaceLinksFromView(ctx context.Context, subject authz.Subject, requestID string, project, record string,
-	guard store.CrossSpaceRelatedViewGuard, targets []domainworkitem.RelatedViewAttachTarget) ([]store.CrossSpaceRecordLink, error) {
+	guard crossspacekit.CrossSpaceRelatedViewGuard, targets []domainworkitem.RelatedViewAttachTarget) ([]crossspacekit.CrossSpaceRecordLink, error) {
 	s.crossActor = crossSpaceHTTPActor(ctx, subject, requestID)
 	s.project, s.record, s.cross, s.targets = project, record, guard, targets
-	return []store.CrossSpaceRecordLink{{RelationID: "release", ID: "cross-1"}, {RelationID: "release", ID: "cross-2"}}, s.err
+	return []crossspacekit.CrossSpaceRecordLink{{RelationID: "release", ID: "cross-1"}, {RelationID: "release", ID: "cross-2"}}, s.err
 }
 
 func TestRecordRelatedViewAttachRoute(t *testing.T) {
@@ -120,7 +121,7 @@ func TestRecordRelatedViewAttachRoute(t *testing.T) {
 		len(data.targets) != 2 || data.cross.ViewID != "detail" || data.cross.SourceID != "selected" || data.cross.ExpectedRelationRevision != 5 {
 		t.Fatalf("cross-space attachments lost order, scope or guard: %+v / %d %s", data, response.Code, response.Body)
 	}
-	data.err = &store.Error{Status: 409, Code: "stale_record_link_view", Message: "reload the source"}
+	data.err = &errs.Error{Status: 409, Code: "stale_record_link_view", Message: "reload the source"}
 	response = serveBusinessLineRequest(server, http.MethodPost, path, oauthTestAccessToken, localBatch)
 	if response.Code != 409 || !strings.Contains(response.Body.String(), "stale_record_link_view") || strings.Contains(response.Body.String(), `"items"`) {
 		t.Fatalf("batch error should never return partial items: %d %s", response.Code, response.Body)

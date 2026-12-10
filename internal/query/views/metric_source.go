@@ -205,6 +205,8 @@ func PrepareProjectViewMetricCriteriaTx(
 	access := newReadAccess(tx, caller, projectID)
 	access.admin = admin
 	access.projectEditor = projectEditor
+	access.publicMetricRead = publicMetricRead
+	access.rollupCapture = rollupCapture
 
 	var out MetricViewCriteria
 	spec := scheduleListSpec{
@@ -364,7 +366,6 @@ func PrepareProjectViewMetricCriteriaTx(
 			return MetricViewCriteria{}, err
 		}
 	}
-	_ = rollupCapture
 	ranked = sliceOrEmpty(ranked)
 	out.HasFormulaFilter = true
 	out.FormulaRecordIDs = ranked

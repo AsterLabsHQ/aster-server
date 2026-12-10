@@ -6,9 +6,11 @@ import (
 	"slices"
 	"testing"
 
+	"ones.local/backend/internal/crossspacekit"
+	"ones.local/backend/internal/definitionkit/configmodel"
 	domainworkitem "ones.local/backend/internal/domain/workitem"
-	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/testworld"
+	"ones.local/backend/internal/workitemkit"
 )
 
 func TestAuthorizationBoundedRelationCommandsHTTPNoninterferenceOnPostgres(t *testing.T) {
@@ -19,11 +21,11 @@ func TestAuthorizationBoundedRelationCommandsHTTPNoninterferenceOnPostgres(t *te
 	draft := authzWorldResult(world.definitions.ProjectDefinitionDraft(world.ctx, world.adminActor, world.project.ID)).require(t)
 	definition := draft.Configuration
 	definition.Relations = append(definition.Relations,
-		store.Relation{ID: singleSource, Name: "单目标", ReverseName: "来源", SourceTypeID: "ticket-world", TargetTypeID: "ticket-world", SourceMax: &one},
-		store.Relation{ID: bothBounded, Name: "配对目标", ReverseName: "配对来源", SourceTypeID: "ticket-world", TargetTypeID: "ticket-world",
+		configmodel.Relation{ID: singleSource, Name: "单目标", ReverseName: "来源", SourceTypeID: "ticket-world", TargetTypeID: "ticket-world", SourceMax: &one},
+		configmodel.Relation{ID: bothBounded, Name: "配对目标", ReverseName: "配对来源", SourceTypeID: "ticket-world", TargetTypeID: "ticket-world",
 			SourceMax: &one, TargetMax: &one},
 	)
-	form := slices.IndexFunc(definition.Forms, func(form store.ProjectForm) bool { return form.ID == formID })
+	form := slices.IndexFunc(definition.Forms, func(form configmodel.ProjectForm) bool { return form.ID == formID })
 	if form < 0 {
 		t.Fatalf("missing fixture detail form %s", formID)
 	}
@@ -32,18 +34,18 @@ func TestAuthorizationBoundedRelationCommandsHTTPNoninterferenceOnPostgres(t *te
 	for _, field := range detailForm.Fields {
 		fieldIDs = append(fieldIDs, field.FieldID)
 	}
-	detailForm.DetailLayout = &store.ProjectDetailLayout{Tabs: []store.ProjectDetailLayoutTab{{
+	detailForm.DetailLayout = &configmodel.ProjectDetailLayout{Tabs: []configmodel.ProjectDetailLayoutTab{{
 		ID: "relationships", Name: "关联",
-		Groups: []store.ProjectDetailLayoutGroup{{ID: "details", Name: "详情字段", FieldIDs: fieldIDs}},
-		RelatedViews: []store.ProjectDetailRelatedView{{
-			ID: viewID, Name: "限定关联", Columns: []store.ProjectRelatedViewColumn{{Kind: "title"}},
-			Sources: []store.ProjectDetailRelatedViewSource{{ID: sourceID, Name: "工作项", RelationID: singleSource, Direction: "outbound"}},
+		Groups: []configmodel.ProjectDetailLayoutGroup{{ID: "details", Name: "详情字段", FieldIDs: fieldIDs}},
+		RelatedViews: []configmodel.ProjectDetailRelatedView{{
+			ID: viewID, Name: "限定关联", Columns: []configmodel.ProjectRelatedViewColumn{{Kind: "title"}},
+			Sources: []configmodel.ProjectDetailRelatedViewSource{{ID: sourceID, Name: "工作项", RelationID: singleSource, Direction: "outbound"}},
 		}},
 	}}}
 	draft = authzWorldResult(world.definitions.SaveProjectDefinitionDraft(world.ctx, world.adminActor, world.project.ID,
-		store.SaveProjectDefinitionDraftInput{Revision: draft.Revision, BaseProjectRevision: draft.BaseProjectRevision, Configuration: definition})).require(t)
+		configmodel.SaveProjectDefinitionDraftInput{Revision: draft.Revision, BaseProjectRevision: draft.BaseProjectRevision, Configuration: definition})).require(t)
 	published := authzWorldResult(world.definitions.PublishProjectDefinitionDraft(world.ctx, world.adminActor, world.project.ID,
-		store.PublishProjectDefinitionDraftInput{Revision: draft.Revision, BaseProjectRevision: draft.BaseProjectRevision})).require(t)
+		configmodel.PublishProjectDefinitionDraftInput{Revision: draft.Revision, BaseProjectRevision: draft.BaseProjectRevision})).require(t)
 
 	projectPath := "/open/v1/projects/" + world.project.ID
 	linkPath := projectPath + "/links"
@@ -80,12 +82,12 @@ func TestAuthorizationBoundedRelationCommandsHTTPNoninterferenceOnPostgres(t *te
 		anchorPath := projectPath + "/records/" + anchor.ID
 		ownerAnchor := configurationHTTPDecode[domainworkitem.WorkItemSnapshot](world.http, http.MethodGet, anchorPath, world.owner, nil, http.StatusOK)
 		body := map[string]any{
-			"items": []store.RelatedViewAttachTarget{{ProjectID: world.project.ID, RecordID: peer.ID}},
+			"items": []crossspacekit.RelatedViewAttachTarget{{ProjectID: world.project.ID, RecordID: peer.ID}},
 			"localGuard": map[string]any{
 				"expectedConfigRevision": published.Revision, "expectedFormId": formID, "expectedAnchorRevision": ownerAnchor.Revision,
 			},
 		}
-		ownerPreview := configurationHTTPDecode[store.RelatedViewAttachPreview](world.http, http.MethodPost, path+":preview-attach", world.owner, body, http.StatusOK)
+		ownerPreview := configurationHTTPDecode[crossspacekit.RelatedViewAttachPreview](world.http, http.MethodPost, path+":preview-attach", world.owner, body, http.StatusOK)
 		if ownerPreview.PreviewHash == "" || len(ownerPreview.Items) != 1 {
 			t.Fatalf("preview fixture did not reach guarded planning: %+v", ownerPreview)
 		}
@@ -109,7 +111,7 @@ func TestAuthorizationBoundedRelationCommandsHTTPNoninterferenceOnPostgres(t *te
 		}
 		listPath := recordLinks(anchor.ID, singleSource, "outbound")
 		visibleBefore := captureAuthzWorld(t, "editor links before protected attach", world.get(world.reader, listPath), http.StatusOK, 1)
-		protected := store.Link{RelationID: singleSource, SourceID: anchor.ID, TargetID: hidden.ID}
+		protected := workitemkit.Link{RelationID: singleSource, SourceID: anchor.ID, TargetID: hidden.ID}
 		world.http.request(http.MethodPost, linkPath, world.owner, protected, http.StatusCreated)
 		visibleAfter := captureAuthzWorld(t, "editor links after protected attach", world.get(world.reader, listPath), http.StatusOK, 1)
 		assertParity(t, "readable association list", visibleBefore, visibleAfter)
@@ -132,7 +134,7 @@ func TestAuthorizationBoundedRelationCommandsHTTPNoninterferenceOnPostgres(t *te
 		next := world.ticket("Readable replacement peer", "", "3", false)
 		hidden := world.ticket("Unreadable occupant of target slot", "", "4", true)
 		world.http.expectProblem(http.MethodGet, projectPath+"/records/"+hidden.ID, world.reader, nil, http.StatusNotFound, "record_not_found")
-		old := store.Link{RelationID: bothBounded, SourceID: anchor.ID, TargetID: previous.ID}
+		old := workitemkit.Link{RelationID: bothBounded, SourceID: anchor.ID, TargetID: previous.ID}
 		world.http.request(http.MethodPost, linkPath, world.owner, old, http.StatusCreated)
 		replacePath := linkPath + "/" + bothBounded + ":replace"
 		replace := domainworkitem.ReplaceLinkInput{Direction: "outbound", AnchorID: anchor.ID, PreviousID: previous.ID,
@@ -150,7 +152,7 @@ func TestAuthorizationBoundedRelationCommandsHTTPNoninterferenceOnPostgres(t *te
 		}
 		listPath := recordLinks(next.ID, bothBounded, "inbound")
 		visibleBefore := captureAuthzWorld(t, "editor inbound links before protected link", world.get(world.reader, listPath), http.StatusOK, 1)
-		protected := store.Link{RelationID: bothBounded, SourceID: hidden.ID, TargetID: next.ID}
+		protected := workitemkit.Link{RelationID: bothBounded, SourceID: hidden.ID, TargetID: next.ID}
 		world.http.request(http.MethodPost, linkPath, world.owner, protected, http.StatusCreated)
 		visibleAfter := captureAuthzWorld(t, "editor inbound links after protected link", world.get(world.reader, listPath), http.StatusOK, 1)
 		assertParity(t, "replacement target link list", visibleBefore, visibleAfter)
@@ -167,9 +169,9 @@ func TestAuthorizationBoundedRelationCommandsHTTPNoninterferenceOnPostgres(t *te
 		world := world
 		world.http.t = t
 		peer := world.ticket("Readable uncapped initial-link peer", "", "1", false)
-		input := store.CreateRecordInput{TypeID: "ticket-world", Title: "Fresh bounded position",
+		input := workitemkit.CreateWorkItemInput{TypeID: "ticket-world", Title: "Fresh bounded position",
 			Values:       map[string]json.RawMessage{"state-world": json.RawMessage(`"done-world"`)},
-			InitialLinks: []store.CreateRecordInitialLink{{RelationID: singleSource, Direction: "forward", RecordID: peer.ID}},
+			InitialLinks: []workitemkit.CreateRecordInitialLink{{RelationID: singleSource, Direction: "forward", RecordID: peer.ID}},
 		}
 		fresh := configurationHTTPDecode[domainworkitem.WorkItemSnapshot](world.http, http.MethodPost, projectPath+"/records", world.reader, input, http.StatusCreated)
 		listPath := recordLinks(fresh.ID, singleSource, "outbound")
@@ -180,8 +182,8 @@ func TestAuthorizationBoundedRelationCommandsHTTPNoninterferenceOnPostgres(t *te
 		next := world.ticket("Readable uncapped replacement peer", "", "2", false)
 		replace := domainworkitem.ReplaceLinkInput{Direction: "outbound", AnchorID: fresh.ID, PreviousID: peer.ID,
 			ReplacementID: next.ID, ExpectedConfigRevision: published.Revision}
-		link := configurationHTTPDecode[store.Link](world.http, http.MethodPost, linkPath+"/"+singleSource+":replace", world.reader, replace, http.StatusOK)
-		if link != (store.Link{RelationID: singleSource, SourceID: fresh.ID, TargetID: next.ID}) {
+		link := configurationHTTPDecode[workitemkit.Link](world.http, http.MethodPost, linkPath+"/"+singleSource+":replace", world.reader, replace, http.StatusOK)
+		if link != (workitemkit.Link{RelationID: singleSource, SourceID: fresh.ID, TargetID: next.ID}) {
 			t.Fatalf("known single-slot replacement lost the uncapped new edge: %+v", link)
 		}
 	})

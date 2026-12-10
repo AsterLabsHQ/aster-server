@@ -14,7 +14,7 @@ import (
 	notificationapi "ones.local/backend/internal/api/notification"
 	"ones.local/backend/internal/authz"
 	"ones.local/backend/internal/domain/notification"
-	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/platform/errs"
 )
 
 type memberNotificationHTTPStore struct {
@@ -140,7 +140,7 @@ func TestMemberNotificationTransport(t *testing.T) {
 		strings.Contains(res.Body.String(), `"readAt"`) {
 		t.Fatalf("inbox lost projected fields, unread count or filters: %+v %d %s", data.query, res.Code, res.Body)
 	}
-	data.err = &store.Error{Status: http.StatusBadRequest, Code: "invalid_cursor"}
+	data.err = &errs.Error{Status: http.StatusBadRequest, Code: "invalid_cursor"}
 	assertError(request(http.MethodGet, list+"?cursor=invalid-scope", testToken, nil), http.StatusBadRequest, "invalid_cursor")
 	data.err = nil
 
@@ -158,7 +158,7 @@ func TestMemberNotificationTransport(t *testing.T) {
 			t.Fatalf("single mark lost ID or read time: %d %s", res.Code, res.Body)
 		}
 	}
-	data.err = &store.Error{Status: http.StatusNotFound, Code: "member_notification_not_found"}
+	data.err = &errs.Error{Status: http.StatusNotFound, Code: "member_notification_not_found"}
 	assertError(request(http.MethodPost, markOne, testToken, nil), http.StatusNotFound, "member_notification_not_found")
 	data.err = nil
 	data.marked = 9

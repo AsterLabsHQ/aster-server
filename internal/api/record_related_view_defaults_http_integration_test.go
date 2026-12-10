@@ -15,18 +15,23 @@ import (
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 
 	"ones.local/backend/internal/api"
+	"ones.local/backend/internal/crossspacekit"
+	"ones.local/backend/internal/definitionkit"
+	"ones.local/backend/internal/definitionkit/configmodel"
 	domainidentity "ones.local/backend/internal/domain/identity"
 	domain "ones.local/backend/internal/domain/openplatform"
 	domainworkitem "ones.local/backend/internal/domain/workitem"
 	queryworkitem "ones.local/backend/internal/query/workitem"
-	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld"
+	"ones.local/backend/internal/viewskit"
+	"ones.local/backend/internal/workitemkit"
 )
 
 func TestRecordRelatedViewDefaultsHTTPOnPostgres(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 75*time.Second)
 	defer cancel()
 	db := workItemConfigurationHTTPDB(t, ctx)
-	repo, identity := newIdentityTestRepository(db)
+	identity := newIdentityTestService(db)
 	tenant, err := identity.CreateTenant(ctx, domainidentity.CreateTenantInput{
 		Slug: "view-defaults", Name: "交付视图验收", AdminLogin: "view-defaults-admin", AdminName: "视图管理员",
 	})
@@ -35,7 +40,7 @@ func TestRecordRelatedViewDefaultsHTTPOnPostgres(t *testing.T) {
 	}
 	authFor := func(memberID string) string {
 		t.Helper()
-		actor := store.Principal{TenantID: tenant.TenantID, MemberID: memberID}
+		actor := testworld.Actor{TenantID: tenant.TenantID, MemberID: memberID}
 		credential, err := identity.IssueMemberAccessToken(ctx, identityTestSubject(t, actor), memberID, domainidentity.IssueMemberAccessTokenInput{Name: "视图验收凭据"})
 		if err != nil {
 			t.Fatal(err)
@@ -49,7 +54,7 @@ func TestRecordRelatedViewDefaultsHTTPOnPostgres(t *testing.T) {
 		OpenPlatform:  newOpenPlatformTestService(db),
 		ViewsWrite:    newViewsTestService(db),
 		WorkItemQuery: api.NewWorkItemQueryReader(db),
-		WorkItem:      newWorkItemTestService(db, repo),
+		WorkItem:      newWorkItemTestService(db),
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -64,33 +69,33 @@ func TestRecordRelatedViewDefaultsHTTPOnPostgres(t *testing.T) {
 	collaboratorAuth := authFor(collaborator.ID)
 
 	const spaces, projects, templates = "/open/v1/spaces", "/open/v1/projects", "/open/v1/templates"
-	space := configurationHTTPDecode[store.Space](h, http.MethodPost, spaces, admin, map[string]string{"name": "交付空间"}, http.StatusCreated)
-	project := configurationHTTPDecode[store.Project](h, http.MethodPost, projects, admin,
-		store.CreateProjectInput{Name: "项目自有定义", SpaceID: space.ID}, http.StatusCreated)
+	space := configurationHTTPDecode[definitionkit.Space](h, http.MethodPost, spaces, admin, map[string]string{"name": "交付空间"}, http.StatusCreated)
+	project := configurationHTTPDecode[definitionkit.Project](h, http.MethodPost, projects, admin,
+		configmodel.CreateProjectInput{Name: "项目自有定义", SpaceID: space.ID}, http.StatusCreated)
 	projectPath := projects + "/" + project.ID
 	definitionDraft := h.definitionDraft(admin, project.ID)
 	published := definitionDraft.save(relatedViewDefaultsHTTPConfiguration(0))
 	definitionDraft.publish(published)
 	assertRelatedViewDefaultsHTTPAuthoring(t, published.Configuration)
-	capture := configurationHTTPDecode[store.ProjectTemplateCapturePreview](h, http.MethodGet,
+	capture := configurationHTTPDecode[configmodel.ProjectTemplateCapturePreview](h, http.MethodGet,
 		projectPath+"/template-capture-preview", admin, nil, http.StatusOK)
 	if capture.Definition == nil {
 		t.Fatalf("capture did not supply the project definition: %+v", capture)
 	}
 	assertRelatedViewDefaultsHTTPAuthoring(t, *capture.Definition)
-	template := configurationHTTPDecode[store.Template](h, http.MethodPost, templates, admin,
-		store.CreateTemplateInput{ProjectID: project.ID, Name: "交付视图模板", DraftOnly: true,
+	template := configurationHTTPDecode[configmodel.Template](h, http.MethodPost, templates, admin,
+		configmodel.CreateTemplateInput{ProjectID: project.ID, Name: "交付视图模板", DraftOnly: true,
 			CapturePreviewHash: capture.PreviewHash}, http.StatusCreated)
 	templatePath := templates + "/" + template.ID + "/draft"
-	definition := configurationHTTPDecode[store.ProjectTemplateDraft](h, http.MethodGet, templatePath, admin, nil, http.StatusOK)
+	definition := configurationHTTPDecode[configmodel.ProjectTemplateDraft](h, http.MethodGet, templatePath, admin, nil, http.StatusOK)
 	if definition.Definition == nil {
 		t.Fatalf("captured template lacks its own definition: %+v", definition)
 	}
 	assertRelatedViewDefaultsHTTPAuthoring(t, *definition.Definition)
-	version := configurationHTTPDecode[store.ProjectTemplateRelease](h, http.MethodPost, templatePath+":publish", admin,
+	version := configurationHTTPDecode[configmodel.ProjectTemplateRelease](h, http.MethodPost, templatePath+":publish", admin,
 		map[string]int64{"draftRevision": definition.DraftRevision}, http.StatusOK)
-	templateProject := configurationHTTPDecode[store.Project](h, http.MethodPost, projects, admin,
-		store.CreateProjectInput{Name: "模板项目", SpaceID: space.ID, TemplateID: template.ID, TemplateRevision: version.Revision}, http.StatusCreated)
+	templateProject := configurationHTTPDecode[definitionkit.Project](h, http.MethodPost, projects, admin,
+		configmodel.CreateProjectInput{Name: "模板项目", SpaceID: space.ID, TemplateID: template.ID, TemplateRevision: version.Revision}, http.StatusCreated)
 
 	type viewFixture struct {
 		anchor, high, low, other domainworkitem.WorkItemSnapshot
@@ -109,7 +114,7 @@ func TestRecordRelatedViewDefaultsHTTPOnPostgres(t *testing.T) {
 				values["private-review"] = json.RawMessage(`"private-ready-marker"`)
 			}
 			return configurationHTTPDecode[domainworkitem.WorkItemSnapshot](h, http.MethodPost, path+"/records", admin,
-				store.CreateRecordInput{TypeID: "delivery", Title: title, Values: values, RoleAssignments: assignments}, http.StatusCreated)
+				workitemkit.CreateWorkItemInput{TypeID: "delivery", Title: title, Values: values, RoleAssignments: assignments}, http.StatusCreated)
 		}
 		anchor := create("待处理锚点", "waiting", "b", "5", false, map[string][]string{"reviewer": {collaborator.ID}})
 		low := create("A 组较低优先级", "ready", "a", "2", false, nil)
@@ -140,12 +145,12 @@ func TestRecordRelatedViewDefaultsHTTPOnPostgres(t *testing.T) {
 			}
 		}
 		assertPage(configurationHTTPDecode[defaultsPage](h, http.MethodPost, root+primaryView+":query", member,
-			store.RecordRelatedViewQuery{}, http.StatusOK), true, fixture.high.ID, fixture.low.ID, fixture.other.ID)
+			workitemkit.RecordRelatedViewQuery{}, http.StatusOK), true, fixture.high.ID, fixture.low.ID, fixture.other.ID)
 		skip := configurationHTTPDecode[defaultsPage](h, http.MethodPost, root+primaryView+":query", member,
-			store.RecordRelatedViewQuery{SkipViewDefaults: true}, http.StatusOK)
+			workitemkit.RecordRelatedViewQuery{SkipViewDefaults: true}, http.StatusOK)
 		assertPage(skip, false, fixture.high.ID, fixture.other.ID, fixture.low.ID, fixture.anchor.ID)
 		override := configurationHTTPDecode[defaultsPage](h, http.MethodPost, root+primaryView+":query", member,
-			store.RecordRelatedViewQuery{SortColumnID: "priority", SortDirection: "asc"}, http.StatusOK)
+			workitemkit.RecordRelatedViewQuery{SortColumnID: "priority", SortDirection: "asc"}, http.StatusOK)
 		assertPage(override, false, fixture.low.ID, fixture.anchor.ID, fixture.high.ID, fixture.other.ID)
 		if slices.ContainsFunc(override.Items, func(item domainworkitem.RecordRelatedViewItem) bool { return item.GroupKey != nil }) {
 			t.Fatal("explicit sorting retained the authored default grouping")
@@ -166,10 +171,10 @@ func TestRecordRelatedViewDefaultsHTTPOnPostgres(t *testing.T) {
 			}
 		}
 		privateSkip := configurationHTTPDecode[defaultsPage](h, http.MethodPost, root+privateView+":query", member,
-			store.RecordRelatedViewQuery{SkipViewDefaults: true}, http.StatusOK)
+			workitemkit.RecordRelatedViewQuery{SkipViewDefaults: true}, http.StatusOK)
 		assertPage(privateSkip, false, fixture.high.ID, fixture.other.ID, fixture.low.ID, fixture.anchor.ID)
-		if slices.ContainsFunc(privateSkip.Columns, func(column store.RecordRelatedViewColumn) bool { return column.ID == "review" }) ||
-			slices.ContainsFunc(privateSkip.OperationColumns, func(column store.RecordRelatedViewColumn) bool { return column.ID == "review" }) {
+		if slices.ContainsFunc(privateSkip.Columns, func(column workitemkit.RecordRelatedViewColumn) bool { return column.ID == "review" }) ||
+			slices.ContainsFunc(privateSkip.OperationColumns, func(column workitemkit.RecordRelatedViewColumn) bool { return column.ID == "review" }) {
 			t.Fatalf("baseline bypass exposed the protected mapped column: %+v", privateSkip)
 		}
 		assertPage(configurationHTTPDecode[defaultsPage](h, http.MethodGet, root+privateView, admin, nil, http.StatusOK), true, fixture.high.ID)
@@ -200,8 +205,8 @@ func TestRecordRelatedViewDefaultsHTTPOnPostgres(t *testing.T) {
 	}
 	continuation := viewPath + "?cursor=" + url.QueryEscape(first.NextCursor)
 	assertPage(configurationHTTPDecode[defaultsPage](h, http.MethodGet, continuation, member, nil, http.StatusOK), true, shared.low.ID, shared.other.ID)
-	h.expectProblem(http.MethodPost, viewPath+":query", member, store.RecordRelatedViewQuery{
-		RecordPageQuery: store.RecordPageQuery{Cursor: first.NextCursor}, SkipViewDefaults: true,
+	h.expectProblem(http.MethodPost, viewPath+":query", member, workitemkit.RecordRelatedViewQuery{
+		RecordPageQuery: viewskit.RecordPageQuery{Cursor: first.NextCursor}, SkipViewDefaults: true,
 	}, http.StatusBadRequest, "invalid_cursor")
 
 	changed := published.Configuration
@@ -211,7 +216,7 @@ func TestRecordRelatedViewDefaultsHTTPOnPostgres(t *testing.T) {
 	definitionDraft.publish(changedDraft)
 	h.expectProblem(http.MethodGet, continuation, member, nil, http.StatusConflict, "stale_query_cursor")
 	assertPage(configurationHTTPDecode[defaultsPage](h, http.MethodGet, viewPath, member, nil, http.StatusOK), true, shared.anchor.ID)
-	h.expectProblem(http.MethodPut, viewPath+"/settings", collaboratorAuth, store.RecordRelatedViewSettingsInput{
+	h.expectProblem(http.MethodPut, viewPath+"/settings", collaboratorAuth, viewskit.RecordRelatedViewSettingsInput{
 		ExpectedConfigRevision: resetSettings.ConfigRevision, ExpectedFormID: resetSettings.FormID,
 		ExpectedRevision: resetSettings.Revision, ResetToDefaults: true,
 	}, http.StatusConflict, "stale_config_revision")
@@ -222,15 +227,15 @@ func TestRecordRelatedViewDefaultsHTTPOnPostgres(t *testing.T) {
 
 func assertRelatedViewSettingsHTTP(h configurationHTTP, admin, member, collaborator, application, path, sibling, template string,
 	defaults, ascending, baseline []string, templateReviewedID string,
-) store.RecordRelatedViewSettings {
+) viewskit.RecordRelatedViewSettings {
 	h.t.Helper()
-	get := func(path, auth string) store.RecordRelatedViewSettings {
+	get := func(path, auth string) viewskit.RecordRelatedViewSettings {
 		h.t.Helper()
-		return configurationHTTPDecode[store.RecordRelatedViewSettings](h, http.MethodGet, path+"/settings", auth, nil, http.StatusOK)
+		return configurationHTTPDecode[viewskit.RecordRelatedViewSettings](h, http.MethodGet, path+"/settings", auth, nil, http.StatusOK)
 	}
-	set := func(path, auth string, settings store.RecordRelatedViewSettings, operations *store.RecordRelatedViewOperations) store.RecordRelatedViewSettings {
+	set := func(path, auth string, settings viewskit.RecordRelatedViewSettings, operations *viewskit.RecordRelatedViewOperations) viewskit.RecordRelatedViewSettings {
 		h.t.Helper()
-		return configurationHTTPDecode[store.RecordRelatedViewSettings](h, http.MethodPut, path+"/settings", auth, store.RecordRelatedViewSettingsInput{
+		return configurationHTTPDecode[viewskit.RecordRelatedViewSettings](h, http.MethodPut, path+"/settings", auth, viewskit.RecordRelatedViewSettingsInput{
 			ExpectedConfigRevision: settings.ConfigRevision, ExpectedFormID: settings.FormID, ExpectedRevision: settings.Revision,
 			Operations: operations, ResetToDefaults: operations == nil,
 		}, http.StatusOK)
@@ -248,7 +253,7 @@ func assertRelatedViewSettingsHTTP(h configurationHTTP, admin, member, collabora
 	read := func(path, auth string) domainworkitem.RecordRelatedViewPage {
 		return configurationHTTPDecode[domainworkitem.RecordRelatedViewPage](h, http.MethodGet, path, auth, nil, http.StatusOK)
 	}
-	query := func(input store.RecordRelatedViewQuery) domainworkitem.RecordRelatedViewPage {
+	query := func(input workitemkit.RecordRelatedViewQuery) domainworkitem.RecordRelatedViewPage {
 		return configurationHTTPDecode[domainworkitem.RecordRelatedViewPage](h, http.MethodPost, path+":query", member, input, http.StatusOK)
 	}
 	initial := get(path, collaborator)
@@ -266,8 +271,8 @@ func assertRelatedViewSettingsHTTP(h configurationHTTP, admin, member, collabora
 	if !templateInitial.CanEdit || templateInitial.HasOverride || templateInitial.Operations != nil {
 		h.t.Fatalf("independent template lost selected roles or had an unexpected override: %+v", templateInitial)
 	}
-	operations := &store.RecordRelatedViewOperations{SortColumnID: "priority", SortDirection: "asc"}
-	newSettings := store.RecordRelatedViewSettingsInput{
+	operations := &viewskit.RecordRelatedViewOperations{SortColumnID: "priority", SortDirection: "asc"}
+	newSettings := viewskit.RecordRelatedViewSettingsInput{
 		ExpectedConfigRevision: initial.ConfigRevision, ExpectedFormID: initial.FormID, ExpectedRevision: initial.Revision,
 		Operations: operations,
 	}
@@ -298,18 +303,18 @@ func assertRelatedViewSettingsHTTP(h configurationHTTP, admin, member, collabora
 	}
 	continuation := path + "?cursor=" + url.QueryEscape(first.NextCursor)
 	assertRuntime(read(continuation, member), true, false, ascending[1:]...)
-	assertRuntime(query(store.RecordRelatedViewQuery{SkipViewDefaults: true}), false, false, baseline...)
+	assertRuntime(query(workitemkit.RecordRelatedViewQuery{SkipViewDefaults: true}), false, false, baseline...)
 	descending := slices.Clone(ascending)
 	slices.Reverse(descending)
-	assertRuntime(query(store.RecordRelatedViewQuery{SortColumnID: "priority", SortDirection: "desc"}), false, false, descending...)
+	assertRuntime(query(workitemkit.RecordRelatedViewQuery{SortColumnID: "priority", SortDirection: "desc"}), false, false, descending...)
 	if current := get(path, collaborator); current.Revision != saved.Revision || current.Operations == nil || current.Operations.SortDirection != "asc" {
 		h.t.Fatalf("temporary query changed saved settings: %+v", current)
 	}
 
-	protected := &store.RecordRelatedViewOperations{Filter: &store.RecordQueryFilter{
+	protected := &viewskit.RecordRelatedViewOperations{Filter: &viewskit.RecordQueryFilter{
 		FieldID: "review", Operator: "eq", Value: json.RawMessage(`"private-ready-marker"`),
 	}}
-	h.expectProblem(http.MethodPut, path+"/settings", collaborator, store.RecordRelatedViewSettingsInput{
+	h.expectProblem(http.MethodPut, path+"/settings", collaborator, viewskit.RecordRelatedViewSettingsInput{
 		ExpectedConfigRevision: saved.ConfigRevision, ExpectedFormID: saved.FormID, ExpectedRevision: saved.Revision, Operations: protected,
 	}, http.StatusBadRequest, "invalid_related_view_column")
 	templateSaved := set(template, admin, templateInitial, protected)
@@ -320,7 +325,7 @@ func assertRelatedViewSettingsHTTP(h configurationHTTP, admin, member, collabora
 	assertRuntime(read(template, admin), true, false, templateReviewedID)
 	set(template, admin, templateSaved, nil)
 
-	updated := set(path, collaborator, saved, &store.RecordRelatedViewOperations{SortColumnID: "priority", SortDirection: "desc"})
+	updated := set(path, collaborator, saved, &viewskit.RecordRelatedViewOperations{SortColumnID: "priority", SortDirection: "desc"})
 	assertRuntime(read(path, member), true, false, descending...)
 	h.expectProblem(http.MethodGet, continuation, member, nil, http.StatusConflict, "stale_query_cursor")
 	reset := set(path, collaborator, updated, nil)
@@ -340,8 +345,8 @@ func assertRelatedViewSettingsWritesHTTP(h configurationHTTP, admin, editor, pro
 	anchorPath := projectPath + "/records/" + anchor.ID
 	viewPath := anchorPath + "/related-views/" + viewID
 	sourcePath := viewPath + "/sources/" + sourceID
-	inputFor := func(title, phase, lane string) store.CreateRecordInput {
-		return store.CreateRecordInput{TypeID: counterpartType, Title: title, Values: map[string]json.RawMessage{
+	inputFor := func(title, phase, lane string) workitemkit.CreateWorkItemInput {
+		return workitemkit.CreateWorkItemInput{TypeID: counterpartType, Title: title, Values: map[string]json.RawMessage{
 			"phase": json.RawMessage(`"` + phase + `"`), "lane": json.RawMessage(`"` + lane + `"`),
 		}}
 	}
@@ -357,7 +362,7 @@ func assertRelatedViewSettingsWritesHTTP(h configurationHTTP, admin, editor, pro
 	outside := create("可调整候选（就绪）", "ready", "b")
 	create("可调整候选（未就绪）", "waiting", "b")
 	previewTarget := create("用于确认预览的就绪候选", "ready", "a")
-	h.request(http.MethodPost, projectPath+"/links", admin, store.CreateLinkInput{RelationID: relationID, SourceID: anchor.ID, TargetID: seed.ID}, http.StatusCreated)
+	h.request(http.MethodPost, projectPath+"/links", admin, workitemkit.CreateLinkInput{RelationID: relationID, SourceID: anchor.ID, TargetID: seed.ID}, http.StatusCreated)
 	readView := func() domainworkitem.RecordRelatedViewPage {
 		h.t.Helper()
 		return configurationHTTPDecode[domainworkitem.RecordRelatedViewPage](h, http.MethodGet, viewPath, editor, nil, http.StatusOK)
@@ -386,22 +391,22 @@ func assertRelatedViewSettingsWritesHTTP(h configurationHTTP, admin, editor, pro
 			h.t.Fatalf("unexpected persisted links after guarded command: ids=%v, want %v", ids, want)
 		}
 	}
-	operations := func(value string) *store.RecordRelatedViewOperations {
-		return &store.RecordRelatedViewOperations{Filter: &store.RecordQueryFilter{
+	operations := func(value string) *viewskit.RecordRelatedViewOperations {
+		return &viewskit.RecordRelatedViewOperations{Filter: &viewskit.RecordQueryFilter{
 			FieldID: "state", Operator: "eq", Value: json.RawMessage(`"` + value + `"`),
 		}}
 	}
-	set := func(auth string, settings store.RecordRelatedViewSettings, operations *store.RecordRelatedViewOperations) store.RecordRelatedViewSettings {
+	set := func(auth string, settings viewskit.RecordRelatedViewSettings, operations *viewskit.RecordRelatedViewOperations) viewskit.RecordRelatedViewSettings {
 		h.t.Helper()
-		return configurationHTTPDecode[store.RecordRelatedViewSettings](h, http.MethodPut, viewPath+"/settings", auth, store.RecordRelatedViewSettingsInput{
+		return configurationHTTPDecode[viewskit.RecordRelatedViewSettings](h, http.MethodPut, viewPath+"/settings", auth, viewskit.RecordRelatedViewSettingsInput{
 			ExpectedConfigRevision: settings.ConfigRevision, ExpectedFormID: settings.FormID, ExpectedRevision: settings.Revision,
 			Operations: operations, ResetToDefaults: operations == nil,
 		}, http.StatusOK)
 	}
 	baseline := readView()
 	assertItems(baseline, seed.ID)
-	initial := configurationHTTPDecode[store.RecordRelatedViewSettings](h, http.MethodGet, viewPath+"/settings", editor, nil, http.StatusOK)
-	readyInLane := &store.RecordRelatedViewOperations{Filter: &store.RecordQueryFilter{All: []store.RecordQueryFilter{
+	initial := configurationHTTPDecode[viewskit.RecordRelatedViewSettings](h, http.MethodGet, viewPath+"/settings", editor, nil, http.StatusOK)
+	readyInLane := &viewskit.RecordRelatedViewOperations{Filter: &viewskit.RecordQueryFilter{All: []viewskit.RecordQueryFilter{
 		*operations("就绪").Filter, {FieldID: "queue", Operator: "eq", Value: json.RawMessage(`"A"`)},
 	}}}
 	current := set(editor, initial, readyInLane)
@@ -409,9 +414,9 @@ func assertRelatedViewSettingsWritesHTTP(h configurationHTTP, admin, editor, pro
 		h.t.Fatal("the guarded relationship view did not apply its saved setting")
 	}
 	payload := func(ids ...string) map[string]any {
-		targets := make([]store.RelatedViewAttachTarget, 0, len(ids))
+		targets := make([]crossspacekit.RelatedViewAttachTarget, 0, len(ids))
 		for _, id := range ids {
-			targets = append(targets, store.RelatedViewAttachTarget{ProjectID: projectID, RecordID: id})
+			targets = append(targets, crossspacekit.RelatedViewAttachTarget{ProjectID: projectID, RecordID: id})
 		}
 		return map[string]any{"items": targets, "localGuard": map[string]any{
 			"expectedConfigRevision": baseline.ConfigRevision, "expectedFormId": baseline.FormID, "expectedAnchorRevision": baseline.AnchorRevision,
@@ -459,14 +464,14 @@ func assertRelatedViewSettingsWritesHTTP(h configurationHTTP, admin, editor, pro
 	if !adjustable.AdjustmentSearchAvailable || !adjustable.Items[0].RequiresAdjustment {
 		h.t.Fatalf("authorized source adjustment did not project into the saved mapped lane: %+v", adjustable)
 	}
-	adjustedPreview := configurationHTTPDecode[store.RelatedViewAttachPreview](h, http.MethodPost, sourcePath+":preview-attach", editor, payload(outside.ID), http.StatusOK)
+	adjustedPreview := configurationHTTPDecode[crossspacekit.RelatedViewAttachPreview](h, http.MethodPost, sourcePath+":preview-attach", editor, payload(outside.ID), http.StatusOK)
 	if len(adjustedPreview.Items) != 1 || len(adjustedPreview.Items[0].Changes) != 1 || adjustedPreview.Items[0].Changes[0].FieldID != "lane" {
 		h.t.Fatalf("eligible adjustable candidate did not produce the same attach preview: %+v", adjustedPreview)
 	}
 	h.expectProblem(http.MethodPost, sourcePath+":attach", editor, payload(outside.ID), http.StatusConflict, "record_link_view_filter_mismatch")
 	h.expectProblem(http.MethodPost, sourcePath+":attach", editor, payload(good.ID, bad.ID), http.StatusConflict, mismatch)
 	assertLinks(seed.ID)
-	for _, query := range []store.RecordRelatedViewQuery{{SkipViewDefaults: true}, {Filter: operations("待处理").Filter}} {
+	for _, query := range []workitemkit.RecordRelatedViewQuery{{SkipViewDefaults: true}, {Filter: operations("待处理").Filter}} {
 		configurationHTTPDecode[domainworkitem.RecordRelatedViewPage](h, http.MethodPost, viewPath+":query", editor, query, http.StatusOK)
 		assertCandidates(readCandidates(editor, "", false, 0, ""), good.ID, previewTarget.ID)
 		h.expectProblem(http.MethodPost, sourcePath+":attach", editor, payload(bad.ID), http.StatusConflict, mismatch)
@@ -479,10 +484,10 @@ func assertRelatedViewSettingsWritesHTTP(h configurationHTTP, admin, editor, pro
 	if options.TypeID != counterpartType {
 		h.t.Fatalf("guarded source returned an unexpected create type: %+v", options)
 	}
-	createInView := func(title, phase string) store.CreateRecordInput {
+	createInView := func(title, phase string) workitemkit.CreateWorkItemInput {
 		input := inputFor(title, phase, "a")
 		input.ExpectedConfigRevision = &options.ExpectedConfigRevision
-		input.InitialLinks = []store.CreateRecordInitialLink{options.InitialLink}
+		input.InitialLinks = []workitemkit.CreateRecordInitialLink{options.InitialLink}
 		return input
 	}
 	h.expectProblem(http.MethodPost, projectPath+"/records", editor, createInView(deniedTitle, "waiting"), http.StatusConflict, mismatch)
@@ -496,7 +501,7 @@ func assertRelatedViewSettingsWritesHTTP(h configurationHTTP, admin, editor, pro
 	assertItems(readView(), seed.ID, good.ID, created.ID)
 
 	request := payload(previewTarget.ID)
-	preview := configurationHTTPDecode[store.RelatedViewAttachPreview](h, http.MethodPost, sourcePath+":preview-attach", editor, request, http.StatusOK)
+	preview := configurationHTTPDecode[crossspacekit.RelatedViewAttachPreview](h, http.MethodPost, sourcePath+":preview-attach", editor, request, http.StatusOK)
 	if preview.PreviewHash == "" {
 		h.t.Fatal("guarded preview returned an empty confirmation hash")
 	}
@@ -520,7 +525,7 @@ func assertRelatedViewSettingsWritesHTTP(h configurationHTTP, admin, editor, pro
 	assertItems(readView(), seed.ID, good.ID, created.ID, previewTarget.ID)
 
 	privateCandidate := create("受字段权限保护的候选", "ready", "a")
-	privateSetting := &store.RecordRelatedViewOperations{Filter: &store.RecordQueryFilter{
+	privateSetting := &viewskit.RecordRelatedViewOperations{Filter: &viewskit.RecordQueryFilter{
 		FieldID: "private-decision", Operator: "eq", Value: json.RawMessage(`"guarded-hidden-review-marker"`),
 	}}
 	current = set(admin, current, privateSetting)
@@ -556,68 +561,68 @@ func assertRelatedViewSettingsWritesHTTP(h configurationHTTP, admin, editor, pro
 	}
 }
 
-func relatedViewDefaultsHTTPConfiguration(revision int64) store.ProjectDefinition {
+func relatedViewDefaultsHTTPConfiguration(revision int64) configmodel.ProjectDefinition {
 	const sourceID = "delivery-records"
-	column := func(id, name, kind, fieldID string) store.ProjectRelatedViewColumn {
-		return store.ProjectRelatedViewColumn{Kind: "field", ID: id, Name: name, FieldKind: kind,
-			Mappings: []store.ProjectRelatedViewColumnMapping{{SourceID: sourceID, FieldID: fieldID}}}
+	column := func(id, name, kind, fieldID string) configmodel.ProjectRelatedViewColumn {
+		return configmodel.ProjectRelatedViewColumn{Kind: "field", ID: id, Name: name, FieldKind: kind,
+			Mappings: []configmodel.ProjectRelatedViewColumnMapping{{SourceID: sourceID, FieldID: fieldID}}}
 	}
-	source := store.ProjectDetailRelatedViewSource{ID: sourceID, Name: "交付工作项", TypeID: "delivery"}
-	public := store.ProjectDetailRelatedView{ID: "default-deliveries", Name: "就绪交付", Sources: []store.ProjectDetailRelatedViewSource{source},
-		Columns: []store.ProjectRelatedViewColumn{{Kind: "title"}, column("state", "阶段", "select", "phase"),
+	source := configmodel.ProjectDetailRelatedViewSource{ID: sourceID, Name: "交付工作项", TypeID: "delivery"}
+	public := configmodel.ProjectDetailRelatedView{ID: "default-deliveries", Name: "就绪交付", Sources: []configmodel.ProjectDetailRelatedViewSource{source},
+		Columns: []configmodel.ProjectRelatedViewColumn{{Kind: "title"}, column("state", "阶段", "select", "phase"),
 			column("queue", "分组", "select", "lane"), column("priority", "优先级", "number", "rank"),
 			column("review", "内部评审映射", "text", "private-review")},
-		Collaborators: &store.ProjectRelatedViewCollaborators{RoleIDs: []string{"reviewer"}},
-		DefaultOperations: &store.RecordRelatedViewOperations{SortColumnID: "priority", SortDirection: "desc", GroupColumnID: "queue",
-			Filter: &store.RecordQueryFilter{FieldID: "state", Operator: "eq", Value: json.RawMessage(`"就绪"`)}},
+		Collaborators: &configmodel.ProjectRelatedViewCollaborators{RoleIDs: []string{"reviewer"}},
+		DefaultOperations: &viewskit.RecordRelatedViewOperations{SortColumnID: "priority", SortDirection: "desc", GroupColumnID: "queue",
+			Filter: &viewskit.RecordQueryFilter{FieldID: "state", Operator: "eq", Value: json.RawMessage(`"就绪"`)}},
 	}
-	private := store.ProjectDetailRelatedView{ID: "restricted-review", Name: "内部审核视图", Sources: []store.ProjectDetailRelatedViewSource{source},
-		Columns: []store.ProjectRelatedViewColumn{{Kind: "title"}, column("review", "内部评审映射", "text", "private-review")},
-		DefaultOperations: &store.RecordRelatedViewOperations{
-			Filter: &store.RecordQueryFilter{FieldID: "review", Operator: "eq", Value: json.RawMessage(`"private-ready-marker"`)}},
+	private := configmodel.ProjectDetailRelatedView{ID: "restricted-review", Name: "内部审核视图", Sources: []configmodel.ProjectDetailRelatedViewSource{source},
+		Columns: []configmodel.ProjectRelatedViewColumn{{Kind: "title"}, column("review", "内部评审映射", "text", "private-review")},
+		DefaultOperations: &viewskit.RecordRelatedViewOperations{
+			Filter: &viewskit.RecordQueryFilter{FieldID: "review", Operator: "eq", Value: json.RawMessage(`"private-ready-marker"`)}},
 	}
-	guarded := store.ProjectDetailRelatedView{ID: "guarded-deliveries", Name: "关联交付", Collaborators: &store.ProjectRelatedViewCollaborators{RoleIDs: []string{"reviewer"}},
-		Sources: []store.ProjectDetailRelatedViewSource{{ID: "followups", Name: "关联交付附件", RelationID: "delivery-followups", Direction: "outbound",
-			Filter: &store.RecordQueryFilter{FieldID: "lane", Operator: "eq", Value: json.RawMessage(`"a"`)},
+	guarded := configmodel.ProjectDetailRelatedView{ID: "guarded-deliveries", Name: "关联交付", Collaborators: &configmodel.ProjectRelatedViewCollaborators{RoleIDs: []string{"reviewer"}},
+		Sources: []configmodel.ProjectDetailRelatedViewSource{{ID: "followups", Name: "关联交付附件", RelationID: "delivery-followups", Direction: "outbound",
+			Filter: &viewskit.RecordQueryFilter{FieldID: "lane", Operator: "eq", Value: json.RawMessage(`"a"`)},
 		}},
-		Columns: []store.ProjectRelatedViewColumn{{Kind: "title"},
-			{Kind: "field", ID: "state", Name: "阶段", FieldKind: "select", Mappings: []store.ProjectRelatedViewColumnMapping{{SourceID: "followups", FieldID: "phase"}}},
-			{Kind: "field", ID: "queue", Name: "分组", FieldKind: "select", Mappings: []store.ProjectRelatedViewColumnMapping{{SourceID: "followups", FieldID: "lane"}}},
-			{Kind: "field", ID: "private-decision", Name: "内部关联判定", FieldKind: "text", Mappings: []store.ProjectRelatedViewColumnMapping{{SourceID: "followups", FieldID: "private-review"}}},
+		Columns: []configmodel.ProjectRelatedViewColumn{{Kind: "title"},
+			{Kind: "field", ID: "state", Name: "阶段", FieldKind: "select", Mappings: []configmodel.ProjectRelatedViewColumnMapping{{SourceID: "followups", FieldID: "phase"}}},
+			{Kind: "field", ID: "queue", Name: "分组", FieldKind: "select", Mappings: []configmodel.ProjectRelatedViewColumnMapping{{SourceID: "followups", FieldID: "lane"}}},
+			{Kind: "field", ID: "private-decision", Name: "内部关联判定", FieldKind: "text", Mappings: []configmodel.ProjectRelatedViewColumnMapping{{SourceID: "followups", FieldID: "private-review"}}},
 		},
-		DefaultOperations: &store.RecordRelatedViewOperations{Filter: &store.RecordQueryFilter{FieldID: "state", Operator: "eq", Value: json.RawMessage(`"就绪"`)}},
+		DefaultOperations: &viewskit.RecordRelatedViewOperations{Filter: &viewskit.RecordQueryFilter{FieldID: "state", Operator: "eq", Value: json.RawMessage(`"就绪"`)}},
 	}
-	return store.ProjectDefinition{Revision: revision,
-		Types: []store.ProjectWorkItemType{
+	return configmodel.ProjectDefinition{Revision: revision,
+		Types: []configmodel.ProjectWorkItemType{
 			{ID: "delivery", Key: "delivery", Name: "交付", DetailFormID: "delivery-detail", RoleIDs: []string{"reviewer", "review-reader"},
 				WorkflowIDs: []string{},
-				FieldBindings: []store.ProjectFieldBinding{{FieldID: "phase"}, {FieldID: "lane"}, {FieldID: "rank"},
+				FieldBindings: []configmodel.ProjectFieldBinding{{FieldID: "phase"}, {FieldID: "lane"}, {FieldID: "rank"},
 					{FieldID: "private-review", ReadRoleIDs: []string{"review-reader"}}},
 			},
 			{ID: "delivery-attachment", Key: "delivery-attachment", Name: "交付附件", RoleIDs: []string{"review-reader"}, WorkflowIDs: []string{},
-				FieldBindings: []store.ProjectFieldBinding{{FieldID: "phase"}, {FieldID: "lane"}, {FieldID: "private-review", ReadRoleIDs: []string{"review-reader"}}},
+				FieldBindings: []configmodel.ProjectFieldBinding{{FieldID: "phase"}, {FieldID: "lane"}, {FieldID: "private-review", ReadRoleIDs: []string{"review-reader"}}},
 			},
 		},
-		Roles: []store.ProjectRoleDefinition{{ID: "reviewer", Key: "reviewer", Name: "视图评审人"}, {ID: "review-reader", Key: "review-reader", Name: "内部评审读取人"}},
-		Fields: []store.ProjectField{
-			{ID: "phase", Key: "phase", Name: "阶段", Kind: "select", Options: []store.Option{{ID: "ready", Label: "就绪"}, {ID: "waiting", Label: "待处理"}}},
-			{ID: "lane", Key: "lane", Name: "分组", Kind: "select", Options: []store.Option{{ID: "a", Label: "A"}, {ID: "b", Label: "B"}}},
+		Roles: []configmodel.ProjectRoleDefinition{{ID: "reviewer", Key: "reviewer", Name: "视图评审人"}, {ID: "review-reader", Key: "review-reader", Name: "内部评审读取人"}},
+		Fields: []configmodel.ProjectField{
+			{ID: "phase", Key: "phase", Name: "阶段", Kind: "select", Options: []crossspacekit.CandidateFieldOption{{ID: "ready", Label: "就绪"}, {ID: "waiting", Label: "待处理"}}},
+			{ID: "lane", Key: "lane", Name: "分组", Kind: "select", Options: []crossspacekit.CandidateFieldOption{{ID: "a", Label: "A"}, {ID: "b", Label: "B"}}},
 			{ID: "rank", Key: "rank", Name: "优先级", Kind: "number"},
 			{ID: "private-review", Key: "private-review", Name: "内部评审", Kind: "text"},
 		},
-		Relations: []store.Relation{{ID: "delivery-followups", Name: "后续交付", ReverseName: "来源交付", SourceTypeID: "delivery", TargetTypeID: "delivery-attachment"}},
-		Workflows: []store.ProjectWorkflow{},
-		Forms: []store.ProjectForm{{ID: "delivery-detail", Key: "delivery-detail", Name: "详情", Context: "detail", TypeID: "delivery",
-			Fields: []store.ProjectFormField{{FieldID: "phase"}, {FieldID: "lane"}, {FieldID: "rank"}, {FieldID: "private-review"}},
-			DetailLayout: &store.ProjectDetailLayout{Tabs: []store.ProjectDetailLayoutTab{{ID: "delivery", Name: "交付",
-				Groups:       []store.ProjectDetailLayoutGroup{{ID: "details", Name: "详情", FieldIDs: []string{"phase", "lane", "rank", "private-review"}}},
-				RelatedViews: []store.ProjectDetailRelatedView{public, private, guarded},
+		Relations: []configmodel.Relation{{ID: "delivery-followups", Name: "后续交付", ReverseName: "来源交付", SourceTypeID: "delivery", TargetTypeID: "delivery-attachment"}},
+		Workflows: []configmodel.ProjectWorkflow{},
+		Forms: []configmodel.ProjectForm{{ID: "delivery-detail", Key: "delivery-detail", Name: "详情", Context: "detail", TypeID: "delivery",
+			Fields: []configmodel.ProjectFormField{{FieldID: "phase"}, {FieldID: "lane"}, {FieldID: "rank"}, {FieldID: "private-review"}},
+			DetailLayout: &configmodel.ProjectDetailLayout{Tabs: []configmodel.ProjectDetailLayoutTab{{ID: "delivery", Name: "交付",
+				Groups:       []configmodel.ProjectDetailLayoutGroup{{ID: "details", Name: "详情", FieldIDs: []string{"phase", "lane", "rank", "private-review"}}},
+				RelatedViews: []configmodel.ProjectDetailRelatedView{public, private, guarded},
 			}}},
 		}},
 	}
 }
 
-func assertRelatedViewDefaultsHTTPAuthoring(t *testing.T, config store.ProjectDefinition) {
+func assertRelatedViewDefaultsHTTPAuthoring(t *testing.T, config configmodel.ProjectDefinition) {
 	t.Helper()
 	if len(config.Forms) != 1 || config.Forms[0].DetailLayout == nil || len(config.Forms[0].DetailLayout.Tabs) != 1 ||
 		len(config.Forms[0].DetailLayout.Tabs[0].RelatedViews) != 3 {

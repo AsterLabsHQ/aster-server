@@ -2,77 +2,23 @@ package openplatform_test
 
 import (
 	"context"
-	"crypto/sha256"
 	"database/sql"
-	"encoding/hex"
 	"net/http"
 	"os"
-	"path/filepath"
 	"slices"
-	"strings"
 	"testing"
 	"time"
-
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/stdlib"
 
 	"ones.local/backend/internal/authz"
 	"ones.local/backend/internal/domain/openplatform"
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/platform/errs"
 	platformid "ones.local/backend/internal/platform/id"
+	"ones.local/backend/internal/testworld/pgfixture"
 )
 
-func openOpenPlatformTestDB(t *testing.T, ctx context.Context) *sql.DB {
-	t.Helper()
-	dsn := os.Getenv("ONES_TEST_DATABASE_URL")
-	if dsn == "" {
-		t.Skip("set ONES_TEST_DATABASE_URL to enable OpenPlatform PostgreSQL integration tests")
-	}
-	cfg, err := pgx.ParseConfig(dsn)
-	mustOpenPlatform(t, err)
-	admin := stdlib.OpenDB(*cfg.Copy())
-	t.Cleanup(func() { _ = admin.Close() })
-
-	id, err := platformid.NewString()
-	mustOpenPlatform(t, err)
-	schema := pgx.Identifier{"ones_openplatform_" + strings.ReplaceAll(id, "-", "")}.Sanitize()
-	execOpenPlatform(t, ctx, admin, `CREATE SCHEMA `+schema)
-	t.Cleanup(func() {
-		cleanupCtx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-		defer cancel()
-		if _, err := admin.ExecContext(cleanupCtx, `DROP SCHEMA `+schema+` CASCADE`); err != nil {
-			t.Errorf("drop isolated OpenPlatform schema: %v", err)
-		}
-	})
-
-	scoped := cfg.Copy()
-	if scoped.RuntimeParams == nil {
-		scoped.RuntimeParams = make(map[string]string)
-	}
-	scoped.RuntimeParams["search_path"] = schema + ",extensions,public"
-	db := stdlib.OpenDB(*scoped)
-	t.Cleanup(func() { _ = db.Close() })
-
-	ddl, err := os.ReadFile(filepath.Join("..", "..", "store", "migrations", "0001_baseline.sql"))
-	mustOpenPlatform(t, err)
-	tx, err := db.BeginTx(ctx, nil)
-	mustOpenPlatform(t, err)
-	defer tx.Rollback()
-	// Match the schema migration's serialization when tests share the extension.
-	_, err = tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(49464612282)`)
-	mustOpenPlatform(t, err)
-	_, err = tx.ExecContext(ctx, `CREATE TABLE schema_migrations (
-		name text PRIMARY KEY, checksum text NOT NULL, applied_at timestamptz NOT NULL DEFAULT now()
-	)`)
-	mustOpenPlatform(t, err)
-	_, err = tx.ExecContext(ctx, string(ddl))
-	mustOpenPlatform(t, err)
-	checksum := sha256.Sum256(ddl)
-	_, err = tx.ExecContext(ctx, `INSERT INTO schema_migrations (name,checksum) VALUES ($1,$2)`, "0001_baseline.sql", hex.EncodeToString(checksum[:]))
-	mustOpenPlatform(t, err)
-	mustOpenPlatform(t, tx.Commit())
-	return db
+func TestMain(m *testing.M) {
+	os.Exit(pgfixture.Run(m))
 }
 
 func mustOpenPlatform(t *testing.T, err error) {
@@ -127,7 +73,7 @@ func seedOpenPlatformProject(t *testing.T, ctx context.Context, db *sql.DB, owne
 func TestApplicationLifecycleAndGrantRevocationOnPostgres(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
 	defer cancel()
-	conn := openOpenPlatformTestDB(t, ctx)
+	conn := pgfixture.Open(t, ctx)
 	service := openplatform.NewService(platformdb.NewTxManager(conn))
 
 	const tenantID, otherTenantID, projectID = "openplatform-home", "openplatform-other", "openplatform-project"

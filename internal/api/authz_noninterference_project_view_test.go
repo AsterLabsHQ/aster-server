@@ -8,8 +8,8 @@ import (
 	"testing"
 
 	domainworkitem "ones.local/backend/internal/domain/workitem"
-	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/testworld"
+	"ones.local/backend/internal/viewskit"
 )
 
 func TestAuthorizationSavedViewProtectedSettingsHTTPNoninterferenceOnPostgres(t *testing.T) {
@@ -25,14 +25,14 @@ func TestAuthorizationSavedViewProtectedSettingsHTTPNoninterferenceOnPostgres(t 
 	}
 
 	view := configurationHTTPDecode[struct {
-		ID      string                   `json:"id"`
-		Filter  *store.RecordQueryFilter `json:"filter"`
-		Columns *[]string                `json:"columns"`
-	}](world.http, http.MethodPost, projectPath+"/views", world.owner, store.ViewInput{
+		ID      string                      `json:"id"`
+		Filter  *viewskit.RecordQueryFilter `json:"filter"`
+		Columns *[]string                   `json:"columns"`
+	}](world.http, http.MethodPost, projectPath+"/views", world.owner, viewskit.ViewInput{
 		Name: "Shared launch review", Visibility: "shared", TypeID: "ticket-world", Mode: "list", CriteriaAudience: "project_administrators",
 		Columns: &[]string{visibleField, protectedField},
-		Filter:  &store.RecordQueryFilter{FieldID: protectedField, Operator: "contains", Value: authzWorldResult(json.Marshal(beforeValue)).require(t)},
-		Access: &store.ViewAccessSettings{Mode: "project", Grants: []store.ViewAccessGrant{
+		Filter:  &viewskit.RecordQueryFilter{FieldID: protectedField, Operator: "contains", Value: authzWorldResult(json.Marshal(beforeValue)).require(t)},
+		Access: &viewskit.ViewAccessSettings{Mode: "project", Grants: []viewskit.ViewAccessGrant{
 			{MemberID: world.editor.MemberID, Role: "collaborator"},
 		}},
 	}, http.StatusCreated)
@@ -40,9 +40,9 @@ func TestAuthorizationSavedViewProtectedSettingsHTTPNoninterferenceOnPostgres(t 
 	assertOwner := func(value string) {
 		t.Helper()
 		current := configurationHTTPDecode[struct {
-			ID      string                   `json:"id"`
-			Filter  *store.RecordQueryFilter `json:"filter"`
-			Columns *[]string                `json:"columns"`
+			ID      string                      `json:"id"`
+			Filter  *viewskit.RecordQueryFilter `json:"filter"`
+			Columns *[]string                   `json:"columns"`
 		}](world.http, http.MethodGet, detailPath, world.owner, nil, http.StatusOK)
 		want := authzWorldResult(json.Marshal(value)).require(t)
 		if current.Filter == nil || current.Filter.FieldID != protectedField ||
@@ -97,9 +97,9 @@ func TestAuthorizationSavedViewProtectedSettingsHTTPNoninterferenceOnPostgres(t 
 		t.Fatalf("fixture updated %d views, want one", affected)
 	}
 	current := configurationHTTPDecode[struct {
-		ID      string                   `json:"id"`
-		Filter  *store.RecordQueryFilter `json:"filter"`
-		Columns *[]string                `json:"columns"`
+		ID      string                      `json:"id"`
+		Filter  *viewskit.RecordQueryFilter `json:"filter"`
+		Columns *[]string                   `json:"columns"`
 	}](world.http, http.MethodGet, detailPath, world.owner, nil, http.StatusOK)
 	if current.Filter != nil || current.Columns == nil || !slices.Equal(*current.Columns, []string{visibleField}) {
 		t.Fatalf("owner control did not read the same view with only visible settings: %+v", current)

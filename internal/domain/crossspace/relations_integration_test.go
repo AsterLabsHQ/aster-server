@@ -131,7 +131,7 @@ func openCrossSpaceIntegrationDB(t *testing.T) *sql.DB {
 	db := stdlib.OpenDB(*cfg)
 	t.Cleanup(func() { _ = db.Close() })
 
-	baseline, err := os.ReadFile(filepath.Join("..", "..", "store", "migrations", "0001_baseline.sql"))
+	baseline, err := os.ReadFile(filepath.Join("..", "..", "platform", "schema", "migrations", "0001_baseline.sql"))
 	mustCrossSpaceTest(t, err)
 	ctx := t.Context()
 	tx, err := db.BeginTx(ctx, nil)

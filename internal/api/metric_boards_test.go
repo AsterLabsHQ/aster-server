@@ -9,10 +9,11 @@ import (
 	"testing"
 
 	"gopkg.in/yaml.v3"
+
 	contract "ones.local/backend/api"
 	"ones.local/backend/internal/platform/errs"
 	querymetrics "ones.local/backend/internal/query/metrics"
-	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld"
 	"ones.local/backend/internal/viewskit"
 )
 
@@ -25,44 +26,44 @@ const testMetricBoardSourceRevision = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
 
 type metricBoardHTTPStore struct {
 	panoramaMetricsHTTPStore
-	scope         store.MetricBoardScope
+	scope         viewskit.MetricBoardScope
 	boardID       string
-	boardInput    store.MetricBoardInput
-	boardChart    store.MetricBoardChartInput
+	boardInput    viewskit.MetricBoardInput
+	boardChart    viewskit.MetricBoardChartInput
 	drilldown     querymetrics.MetricBoardChartDrilldownInput
 	boardRevision int64
 	calls         int
 }
 
-func (s *metricBoardHTTPStore) captureBoardRequest(actor store.Principal, boardID, chartID string) {
+func (s *metricBoardHTTPStore) captureBoardRequest(actor testworld.Actor, boardID, chartID string) {
 	s.actor, s.boardID, s.chartID = actor, boardID, chartID
 	s.calls++
 }
 
-func (s *metricBoardHTTPStore) MetricBoards(_ context.Context, actor viewskit.Actor, scope store.MetricBoardScope) ([]store.MetricBoard, error) {
+func (s *metricBoardHTTPStore) MetricBoards(_ context.Context, actor viewskit.Actor, scope viewskit.MetricBoardScope) ([]viewskit.MetricBoard, error) {
 	s.captureBoardRequest(viewsActorPrincipal(actor), "", "")
 	s.scope = scope
 	return nil, nil
 }
 
-func (s *metricBoardHTTPStore) MetricBoard(_ context.Context, actor viewskit.Actor, boardID string) (store.MetricBoard, error) {
+func (s *metricBoardHTTPStore) MetricBoard(_ context.Context, actor viewskit.Actor, boardID string) (viewskit.MetricBoard, error) {
 	s.captureBoardRequest(viewsActorPrincipal(actor), boardID, "")
-	return store.MetricBoard{MetricBoardScope: store.MetricBoardScope{SpaceID: "business", ProjectID: "delivery"},
+	return viewskit.MetricBoard{MetricBoardScope: viewskit.MetricBoardScope{SpaceID: "business", ProjectID: "delivery"},
 		ID: boardID, Name: "Review", AccessMode: "project", Revision: 4}, nil
 }
 
-func (s *metricBoardHTTPStore) CreateMetricBoard(_ context.Context, actor viewskit.Actor, scope store.MetricBoardScope,
-	input store.MetricBoardInput,
-) (store.MetricBoard, error) {
+func (s *metricBoardHTTPStore) CreateMetricBoard(_ context.Context, actor viewskit.Actor, scope viewskit.MetricBoardScope,
+	input viewskit.MetricBoardInput,
+) (viewskit.MetricBoard, error) {
 	s.captureBoardRequest(viewsActorPrincipal(actor), "", "")
 	s.scope, s.boardInput = scope, input
-	return store.MetricBoard{MetricBoardScope: scope, ID: testMetricBoardID, Name: input.Name, Filters: input.Filters,
+	return viewskit.MetricBoard{MetricBoardScope: scope, ID: testMetricBoardID, Name: input.Name, Filters: input.Filters,
 		Revision: 1, AccessMode: "space", CanEdit: true, CanDelete: true, CanManageAccess: true}, nil
 }
 
 func (s *metricBoardHTTPStore) UpdateMetricBoardAccess(_ context.Context, actor viewskit.Actor, boardID string,
-	input store.ViewAccessInput,
-) (store.ViewAccessInput, error) {
+	input viewskit.ViewAccessInput,
+) (viewskit.ViewAccessInput, error) {
 	s.captureBoardRequest(viewsActorPrincipal(actor), boardID, "")
 	s.boardRevision = input.Revision
 	input.Revision++
@@ -70,19 +71,19 @@ func (s *metricBoardHTTPStore) UpdateMetricBoardAccess(_ context.Context, actor 
 }
 
 func (s *metricBoardHTTPStore) MetricBoardChartRecycleBin(_ context.Context, actor viewskit.Actor, boardID string,
-	input store.RecordPageQuery,
-) (store.MetricChartRecycleBinPage, error) {
+	input viewskit.RecordPageQuery,
+) (viewskit.MetricChartRecycleBinPage, error) {
 	s.captureBoardRequest(viewsActorPrincipal(actor), boardID, "")
-	return store.MetricChartRecycleBinPage{NextCursor: input.Cursor}, nil
+	return viewskit.MetricChartRecycleBinPage{NextCursor: input.Cursor}, nil
 }
 
 func (s *metricBoardHTTPStore) CreateMetricBoardChart(_ context.Context, actor viewskit.Actor, boardID string,
-	input store.MetricBoardChartInput,
-) (store.MetricBoardChart, error) {
+	input viewskit.MetricBoardChartInput,
+) (viewskit.MetricBoardChart, error) {
 	s.captureBoardRequest(viewsActorPrincipal(actor), boardID, "")
 	s.boardChart = input
-	return store.MetricBoardChart{MetricChart: store.MetricChart{ID: testMetricChartID, Name: input.Name,
-		Owner: store.MetricChartOwner{Kind: "metric_board", ID: boardID}, Revision: 1, Available: true,
+	return viewskit.MetricBoardChart{MetricChart: viewskit.MetricChart{ID: testMetricChartID, Name: input.Name,
+		Owner: viewskit.MetricChartOwner{Kind: "metric_board", ID: boardID}, Revision: 1, Available: true,
 		Query: &input.Query, Display: &input.Display}, Source: &input.Source, Layout: input.Layout}, nil
 }
 
@@ -146,13 +147,13 @@ func TestMetricBoardRoutesAndStrictBodies(t *testing.T) {
 		return sendPanoramaMetricRequest(t, server, method, path, body, token, status).Body.String()
 	}
 	if body := send(http.MethodGet, project, "", oauthTestAccessToken, http.StatusOK); strings.TrimSpace(body) != `{"items":[]}` ||
-		data.scope != (store.MetricBoardScope{ProjectID: "delivery"}) || !data.actor.IsApplication() {
+		data.scope != (viewskit.MetricBoardScope{ProjectID: "delivery"}) || !data.actor.IsApplication() {
 		t.Fatalf("project board listing lost its owner, app identity, or empty items: %s", body)
 	}
 	created := sendPanoramaMetricRequest(t, server, http.MethodPost, space,
 		`{"name":"Review","access":{"mode":"space","grants":[]},"filters":{"createdFrom":"2026-10-20T08:00:00+08:00","assigneeMemberIds":["member"],"workItemTypes":[{"projectId":"delivery","typeId":"issue"}]}}`,
 		testToken, http.StatusCreated)
-	if created.Header().Get("Location") != testMetricBoardPath || data.scope != (store.MetricBoardScope{SpaceID: "business"}) ||
+	if created.Header().Get("Location") != testMetricBoardPath || data.scope != (viewskit.MetricBoardScope{SpaceID: "business"}) ||
 		data.boardInput.Access == nil || data.boardInput.Access.Mode != "space" || data.boardInput.Filters.CreatedFrom == nil ||
 		len(data.boardInput.Filters.WorkItemTypes) != 1 || !slices.Equal(data.boardInput.Filters.AssigneeMemberIDs, []string{"member"}) {
 		t.Fatalf("board creation lost filter/scope data or canonical location: %s", created.Body)

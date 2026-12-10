@@ -9,9 +9,11 @@ import (
 	"time"
 
 	"gopkg.in/yaml.v3"
+
 	contract "ones.local/backend/api"
+	"ones.local/backend/internal/notificationkit"
+	"ones.local/backend/internal/platform/errs"
 	querymetrics "ones.local/backend/internal/query/metrics"
-	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/viewskit"
 )
 
@@ -20,20 +22,20 @@ const testMetricChartSnapshotID = "019951e3-2c18-7000-8000-000000000051"
 
 type metricChartSnapshotsHTTPStore struct {
 	panoramaMetricsHTTPStore
-	ref       store.MetricChartRef
+	ref       notificationkit.MetricChartRef
 	revision  int64
 	snapshot  string
 	calls     int
 	history   []querymetrics.MetricChartSnapshot
-	result    store.MetricChartSnapshot
-	readError *store.Error
+	result    viewskit.MetricChartSnapshot
+	readError *errs.Error
 }
 
-func (s *metricChartSnapshotsHTTPStore) RefreshMetricChartSnapshot(_ context.Context, actor viewskit.Actor, input store.MetricChartSnapshotRefreshInput) (store.MetricChartSnapshot, error) {
+func (s *metricChartSnapshotsHTTPStore) RefreshMetricChartSnapshot(_ context.Context, actor viewskit.Actor, input viewskit.MetricChartSnapshotRefreshInput) (viewskit.MetricChartSnapshot, error) {
 	s.calls++
 	s.actor, s.ref, s.revision = viewsActorPrincipal(actor), input.Chart, input.ChartRevision
 	if input.ChartRevision != s.result.ChartRevision {
-		return store.MetricChartSnapshot{}, &store.Error{Code: "stale_metric_chart_revision", Status: http.StatusConflict}
+		return viewskit.MetricChartSnapshot{}, &errs.Error{Code: "stale_metric_chart_revision", Status: http.StatusConflict}
 	}
 	return s.result, nil
 }
@@ -71,14 +73,14 @@ func TestMetricChartSnapshotTransport(t *testing.T) {
 	const chart = `"chart":{"kind":"project_view","chartId":"` + testMetricChartID + `","projectId":"delivery","viewId":"release"}`
 	const refOnly = `{` + chart + `}`
 	const capture = `{` + chart + `,"chartRevision":4}`
-	ref := store.MetricChartRef{Kind: "project_view", ChartID: testMetricChartID, ProjectID: "delivery", ViewID: "release"}
-	summary := store.MetricChartSnapshotSummary{ID: testMetricChartSnapshotID, ChartRevision: 4, CapturedAt: time.Date(2026, 11, 24, 8, 0, 0, 0, time.UTC)}
+	ref := notificationkit.MetricChartRef{Kind: "project_view", ChartID: testMetricChartID, ProjectID: "delivery", ViewID: "release"}
+	summary := notificationkit.MetricChartSnapshotSummary{ID: testMetricChartSnapshotID, ChartRevision: 4, CapturedAt: time.Date(2026, 11, 24, 8, 0, 0, 0, time.UTC)}
 	count, total := "1", "9007199254740993.01"
-	data := &metricChartSnapshotsHTTPStore{result: store.MetricChartSnapshot{
+	data := &metricChartSnapshotsHTTPStore{result: viewskit.MetricChartSnapshot{
 		MetricChartSnapshotSummary: summary, Chart: ref, Available: true,
-		Result: &store.MetricChartSnapshotResult{
-			Buckets: []store.PanoramaMetricBucket{{RowCount: 1, Values: map[string]*string{"count": &count, "effort": &total, "missing": nil}}},
-			Display: store.MetricChartDisplay{Type: "table"},
+		Result: &viewskit.MetricChartSnapshotResult{
+			Buckets: []viewskit.PanoramaMetricBucket{{RowCount: 1, Values: map[string]*string{"count": &count, "effort": &total, "missing": nil}}},
+			Display: viewskit.MetricChartDisplay{Type: "table"},
 		},
 	}}
 	server := testServer(t, data)
@@ -117,15 +119,15 @@ func TestMetricChartSnapshotTransport(t *testing.T) {
 
 	for _, tc := range []struct {
 		body string
-		ref  store.MetricChartRef
+		ref  notificationkit.MetricChartRef
 	}{
 		{refOnly, ref},
 		{`{"chart":{"kind":"panorama_view","chartId":"` + testMetricChartID + `","viewId":"portfolio"}}`,
-			store.MetricChartRef{Kind: "panorama_view", ChartID: testMetricChartID, ViewID: "portfolio"}},
+			notificationkit.MetricChartRef{Kind: "panorama_view", ChartID: testMetricChartID, ViewID: "portfolio"}},
 		{`{"chart":{"kind":"metric_board","chartId":"` + testMetricChartID + `","boardId":"` + testMetricBoardID + `"}}`,
-			store.MetricChartRef{Kind: "metric_board", ChartID: testMetricChartID, BoardID: testMetricBoardID}},
+			notificationkit.MetricChartRef{Kind: "metric_board", ChartID: testMetricChartID, BoardID: testMetricBoardID}},
 		{`{"chart":{"kind":"work_item_type_detail","chartId":"` + testMetricChartID + `","projectId":"delivery","recordId":"` + testDetailChartRecordID + `"}}`,
-			store.MetricChartRef{Kind: "work_item_type_detail", ChartID: testMetricChartID, ProjectID: "delivery", RecordID: testDetailChartRecordID}},
+			notificationkit.MetricChartRef{Kind: "work_item_type_detail", ChartID: testMetricChartID, ProjectID: "delivery", RecordID: testDetailChartRecordID}},
 	} {
 		if body := send(http.MethodPost, history, tc.body, oauthTestAccessToken, http.StatusOK); strings.TrimSpace(body) != `{"items":[]}` ||
 			!data.actor.IsApplication() || data.ref != tc.ref {
@@ -156,7 +158,7 @@ func TestMetricChartSnapshotTransport(t *testing.T) {
 		strings.Contains(body, `"result"`) {
 		t.Fatalf("unavailable snapshot exposed its payload: %s", body)
 	}
-	data.readError = &store.Error{Code: "insufficient_scope", Status: http.StatusForbidden}
+	data.readError = &errs.Error{Code: "insufficient_scope", Status: http.StatusForbidden}
 	denied := sendPanoramaMetricRequest(t, server, http.MethodGet, get, "", oauthTestAccessToken, http.StatusForbidden)
 	if denied.Header().Get("WWW-Authenticate") != `Bearer error="insufficient_scope"` || !strings.Contains(denied.Body.String(), `"code":"insufficient_scope"`) {
 		t.Fatalf("snapshot lost the application authorization error: %s", denied.Body)

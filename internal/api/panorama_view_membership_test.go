@@ -10,7 +10,8 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/authz"
-	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/platform/errs"
+	"ones.local/backend/internal/testworld"
 	"ones.local/backend/internal/viewskit"
 )
 
@@ -20,40 +21,40 @@ const panoramaPinsThird = "ccccccccccccccccccccccccccccccccccccccccccccccccccccc
 
 type panoramaMembershipHTTPStore struct {
 	panoramaQueryTestStore
-	view       store.PanoramaView
-	actor      store.Principal
-	membership *store.PanoramaViewMembershipInput
+	view       viewskit.PanoramaView
+	actor      testworld.Actor
+	membership *viewskit.PanoramaViewMembershipInput
 }
 
 func (s *panoramaMembershipHTTPStore) ResolveApplicationToken(ctx context.Context, token string) (authz.InstallationBearer, error) {
 	return (&applicationHTTPTestStore{}).ResolveApplicationToken(ctx, token)
 }
 
-func (s *panoramaMembershipHTTPStore) CreatePanoramaView(_ context.Context, actor viewskit.Actor, input store.PanoramaViewInput) (store.PanoramaView, error) {
+func (s *panoramaMembershipHTTPStore) CreatePanoramaView(_ context.Context, actor viewskit.Actor, input viewskit.PanoramaViewInput) (viewskit.PanoramaView, error) {
 	s.actor, s.viewInput = viewsActorPrincipal(actor), input
 	input.Records = nil
-	s.view = store.PanoramaView{PanoramaViewInput: input, ID: "portfolio", Revision: panoramaPinsFirst, CanEdit: true, CanDelete: true}
+	s.view = viewskit.PanoramaView{PanoramaViewInput: input, ID: "portfolio", Revision: panoramaPinsFirst, CanEdit: true, CanDelete: true}
 	return s.view, nil
 }
 
-func (s *panoramaMembershipHTTPStore) UpdatePanoramaView(_ context.Context, actor viewskit.Actor, viewID string, input store.PanoramaViewEditInput) (store.PanoramaView, error) {
+func (s *panoramaMembershipHTTPStore) UpdatePanoramaView(_ context.Context, actor viewskit.Actor, viewID string, input viewskit.PanoramaViewEditInput) (viewskit.PanoramaView, error) {
 	s.actor = viewsActorPrincipal(actor)
 	if viewID != s.view.ID || input.Revision != s.view.Revision {
-		return store.PanoramaView{}, &store.Error{Code: "stale_panorama_view_revision", Status: http.StatusConflict}
+		return viewskit.PanoramaView{}, &errs.Error{Code: "stale_panorama_view_revision", Status: http.StatusConflict}
 	}
 	return s.view, nil
 }
 
-func (s *panoramaMembershipHTTPStore) UpdatePanoramaViewMembership(_ context.Context, actor viewskit.Actor, viewID string, input store.PanoramaViewMembershipInput) (store.PanoramaView, error) {
+func (s *panoramaMembershipHTTPStore) UpdatePanoramaViewMembership(_ context.Context, actor viewskit.Actor, viewID string, input viewskit.PanoramaViewMembershipInput) (viewskit.PanoramaView, error) {
 	s.actor, s.membership = viewsActorPrincipal(actor), &input
 	if viewID != s.view.ID {
-		return store.PanoramaView{}, &store.Error{Code: "panorama_view_not_found", Status: http.StatusNotFound}
+		return viewskit.PanoramaView{}, &errs.Error{Code: "panorama_view_not_found", Status: http.StatusNotFound}
 	}
 	if s.view.Scope != "fixed" {
-		return store.PanoramaView{}, &store.Error{Code: "panorama_view_not_fixed", Status: http.StatusConflict}
+		return viewskit.PanoramaView{}, &errs.Error{Code: "panorama_view_not_fixed", Status: http.StatusConflict}
 	}
 	if input.Revision != s.view.Revision {
-		return store.PanoramaView{}, &store.Error{Code: "stale_panorama_view_revision", Status: http.StatusConflict}
+		return viewskit.PanoramaView{}, &errs.Error{Code: "stale_panorama_view_revision", Status: http.StatusConflict}
 	}
 	if s.view.Revision == panoramaPinsFirst {
 		s.view.Revision = panoramaPinsSecond
@@ -119,9 +120,9 @@ func TestFixedPanoramaViewMembershipTransport(t *testing.T) {
 		t.Fatalf("fixed create did not roundtrip the scope and isolate the seed: %+v %s", data.viewInput, created.Body)
 	}
 
-	rows := make([]store.PanoramaViewRecordRef, 500)
+	rows := make([]viewskit.PanoramaViewRecordRef, 500)
 	for i := range rows {
-		rows[i] = store.PanoramaViewRecordRef{ProjectID: strings.Repeat("x", 128), RecordID: fmt.Sprintf("01961409-0ed9-720a-902a-%012x", i+100)}
+		rows[i] = viewskit.PanoramaViewRecordRef{ProjectID: strings.Repeat("x", 128), RecordID: fmt.Sprintf("01961409-0ed9-720a-902a-%012x", i+100)}
 	}
 	fullBatch, err := json.Marshal(rows)
 	if err != nil {

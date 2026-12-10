@@ -8,19 +8,19 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/authz"
-	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/crossspacekit"
 )
 
 type crossSpaceCandidatePreviewTestStore struct {
 	crossSpaceTestService
 	path  [3]string
-	input store.CrossSpaceFieldCandidateQueryInput
+	input crossspacekit.CrossSpaceFieldCandidateQueryInput
 }
 
-func (s *crossSpaceCandidatePreviewTestStore) CrossSpaceFieldCandidates(_ context.Context, _ authz.Subject, _ string, projectID, typeID, fieldID string, input store.CrossSpaceFieldCandidateQueryInput) (store.CrossSpaceCandidatePage, error) {
+func (s *crossSpaceCandidatePreviewTestStore) CrossSpaceFieldCandidates(_ context.Context, _ authz.Subject, _ string, projectID, typeID, fieldID string, input crossspacekit.CrossSpaceFieldCandidateQueryInput) (crossspacekit.CrossSpaceCandidatePage, error) {
 	s.path = [3]string{projectID, typeID, fieldID}
 	s.input = input
-	return store.CrossSpaceCandidatePage{Items: []store.CrossSpaceRecordEndpoint{}}, nil
+	return crossspacekit.CrossSpaceCandidatePage{Items: []crossspacekit.CrossSpaceRecordEndpoint{}}, nil
 }
 
 func TestCrossSpaceFieldCandidatePreviewTransport(t *testing.T) {

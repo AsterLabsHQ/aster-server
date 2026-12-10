@@ -1,0 +1,124 @@
+package planning_test
+
+import (
+	"net/http"
+	"testing"
+
+	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/domain/planning"
+	"ones.local/backend/internal/planningkit"
+	"ones.local/backend/internal/platform/schema"
+	"ones.local/backend/internal/testworld"
+	"ones.local/backend/internal/testworld/pgfixture"
+	"ones.local/backend/internal/testworld/projectfixture"
+	"ones.local/backend/internal/workitemkit"
+)
+
+func TestRecordScheduleFormTargetAndExactDraftOnPostgres(t *testing.T) {
+	ctx := t.Context()
+	repo := projectfixture.New(pgfixture.Open(t, ctx))
+	admin := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID}
+	editor := testworld.Actor{TenantID: admin.TenantID, MemberID: "chen"}
+	viewer := testworld.Actor{TenantID: admin.TenantID, MemberID: "zhou"}
+	space, err := repo.Definition.CreateSpace(ctx, definitionActorForTest(admin), "表单排期配置")
+	must(t, err)
+	config := projectfixture.NodeFlowDefinition()
+	config.Types = append(config.Types,
+		configmodel.ProjectWorkItemType{ID: "public-task", Key: "public-task", Name: "协作任务", IsTask: true},
+		configmodel.ProjectWorkItemType{ID: "private-parent", Key: "private-parent", Name: "受限父项", Visibility: "participants"},
+		configmodel.ProjectWorkItemType{ID: "locked-parent", Key: "locked-parent", Name: "只读父项",
+			ActionPolicy: &configmodel.WorkItemActionPolicy{Update: &configmodel.WorkItemActionRule{Creator: true}}},
+	)
+	release := publishPlanTemplate(t, repo, admin, space.ID, config)
+	project, err := repo.Definition.CreateProject(ctx, definitionActorForTest(admin), configmodel.CreateProjectInput{
+		Name: "表单联动", SpaceID: space.ID, TemplateID: release.ID, TemplateRevision: release.Revision})
+	must(t, err)
+	_, err = repo.Definition.SetProjectMember(ctx, definitionActorForTest(admin), project.ID, editor.MemberID, "editor")
+	must(t, err)
+	_, err = repo.Definition.SetProjectMember(ctx, definitionActorForTest(admin), project.ID, viewer.MemberID, "viewer")
+	must(t, err)
+	create := func(kind, owner, title string) workitemkit.Record {
+		t.Helper()
+		record, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemkit.CreateWorkItemInput{
+			TypeID: kind, OwnerID: owner, Title: title,
+		}, "")
+		must(t, err)
+		return record
+	}
+	form := func(actor testworld.Actor, record workitemkit.Record) workitemkit.RecordForm {
+		t.Helper()
+		result, err := repo.WorkItems.RecordDetailForm(ctx, workItemActor(actor), project.ID, record.ID)
+		must(t, err)
+		return result
+	}
+	root := create("delivery", "", "父计划")
+	parent := create("public-task", root.ID, "中间任务")
+	child := create("public-task", parent.ID, "可编辑任务")
+	standalone := create("public-task", "", "独立任务")
+	hidden := create("private-parent", "", "隐蔽父项")
+	hiddenChild := create("public-task", hidden.ID, "可读任务")
+	locked := create("locked-parent", "", "无父项编辑权限")
+	lockedChild := create("public-task", locked.ID, "归属只读父项")
+	for _, test := range []struct {
+		actor  testworld.Actor
+		record workitemkit.Record
+		want   string
+	}{
+		{editor, child, root.ID}, {editor, standalone, standalone.ID}, {editor, root, ""},
+		{editor, hiddenChild, ""}, {editor, lockedChild, ""}, {viewer, child, ""},
+	} {
+		if got := form(test.actor, test.record).SchedulePlanRootID; got != test.want {
+			t.Fatalf("%s task %q plan root = %q, want %q", test.actor.MemberID, test.record.Title, got, test.want)
+		}
+	}
+
+	stale := form(editor, child)
+	staleRecord, err := repo.WorkItems.Record(ctx, workItemActor(editor), project.ID, child.ID)
+	must(t, err)
+	if stale.RecordRevision != staleRecord.WorkItemRevision {
+		t.Fatal("task detail did not issue the same scoped revision as the work item")
+	}
+	editedTitle := "同步修改任务"
+	changed, err := repo.WorkItems.UpdateWorkItem(ctx, workItemActor(editor), project.ID, child.ID, workitemkit.UpdateWorkItemInput{
+		Revision: stale.RecordRevision, Title: &editedTitle,
+	})
+	must(t, err)
+	estimate := 0
+	input := planning.RecordPlanScheduleInput{Direction: "forward", Change: &planning.RecordPlanScheduleChange{
+		RowID: "record:" + child.ID, ExpectedRecordRevision: &staleRecord.Revision,
+		Schedule: &planningkit.Schedule{StartDate: "2026-12-04", DueDate: "2026-12-08", EstimateMinutes: &estimate},
+	}}
+	_, err = repo.Planning.PreviewRecordPlanSchedule(ctx, planningActor(admin), project.ID, root.ID, input)
+	requireDomainError(t, err, http.StatusConflict, "stale_record_plan_schedule_draft")
+	input.Change.ExpectedRecordRevision = &changed.Revision
+	preview, err := repo.Planning.PreviewRecordPlanSchedule(ctx, planningActor(admin), project.ID, root.ID, input)
+	must(t, err)
+	if len(preview.Items) != 1 || preview.Items[0].Workdays != 3 {
+		t.Fatalf("unexpected exact task preview: %+v", preview)
+	}
+	applied, err := repo.Planning.ApplyRecordPlanSchedule(ctx, planningActor(admin), project.ID, root.ID, planning.ApplyRecordPlanScheduleInput{
+		RecordPlanScheduleInput: input, PreviewHash: preview.PreviewHash,
+	})
+	must(t, err)
+	saved, err := repo.WorkItems.Record(ctx, workItemActor(editor), project.ID, child.ID)
+	must(t, err)
+	if applied.ChangedCount != 1 || applied.ApplicationID == "" || saved.Title != editedTitle || saved.Schedule == nil ||
+		saved.Schedule.StartDate != "2026-12-04" || saved.Schedule.DueDate != "2026-12-08" ||
+		saved.Schedule.EstimateMinutes == nil || *saved.Schedule.EstimateMinutes != 0 {
+		t.Fatalf("exact task apply lost draft values: %+v %+v", applied, saved)
+	}
+
+	changedPlan, err := repo.Planning.UpdateRecordPlan(ctx, planningActor(admin), project.ID, root.ID, planning.UpdateRecordPlanInput{
+		RecordRevision: planRootRevisionFixture(t, repo, admin, project.ID, root.ID), SettingsRevision: planSettingsRevisionFixture(t, repo, admin, project.ID, root.ID),
+		RecordPlanSettings: planning.RecordPlanSettings{
+			Milestones: []planning.RecordPlanMilestone{{ID: "release", Title: "发布", Date: "2026-12-11"}},
+		},
+	})
+	must(t, err)
+	stalePlanRevision := changedPlan.Revision - 1
+	input.Change.RowID = "node:" + root.ID + ":intake"
+	input.Change.ExpectedRecordRevision = &root.Revision
+	input.Change.ExpectedPlanRevision = &stalePlanRevision
+	_, err = repo.Planning.PreviewRecordPlanSchedule(ctx, planningActor(admin), project.ID, root.ID, input)
+	requireDomainError(t, err, http.StatusConflict, "stale_record_plan_schedule_draft")
+}

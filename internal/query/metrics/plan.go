@@ -18,10 +18,14 @@ import (
 	"ones.local/backend/internal/platform/errs"
 	"ones.local/backend/internal/platform/validate"
 	querypanorama "ones.local/backend/internal/query/panorama"
+	queryviews "ones.local/backend/internal/query/views"
 )
 
 type metricPlan struct {
 	projectViewCriteriaAudience string
+	projectView                 *queryviews.SavedView
+	publicOnly                  bool
+	publicCapture               *metricPublicCapture
 	input                       PanoramaMetricQueryInput
 	sources                     []querypanorama.MetricSource
 	displaySources              []querypanorama.MetricSource

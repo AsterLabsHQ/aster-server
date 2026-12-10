@@ -9,7 +9,6 @@ import (
 
 	domainplanning "ones.local/backend/internal/domain/planning"
 	"ones.local/backend/internal/planningkit"
-	"ones.local/backend/internal/store"
 )
 
 type recordPlanDateRuleTestStore struct {
@@ -37,7 +36,7 @@ func TestRecordPlanDateRulesHTTP(t *testing.T) {
 		}
 	}
 	request(`{"recordRevision":"1111111111111111111111111111111111111111111111111111111111111111","revision":"2222222222222222222222222222222222222222222222222222222222222222","rules":null}`, http.StatusOK)
-	if data.input.Rules != nil || data.input.Revision != store.PlanSettingsRevision(strings.Repeat("2", 64)) {
+	if data.input.Rules != nil || data.input.Revision != planningkit.PlanSettingsRevision(strings.Repeat("2", 64)) {
 		t.Fatalf("inheritance must preserve a null rule pointer: %+v", data.input)
 	}
 	request(`{"recordRevision":"1111111111111111111111111111111111111111111111111111111111111111","revision":"3333333333333333333333333333333333333333333333333333333333333333","rules":[]}`, http.StatusOK)

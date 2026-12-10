@@ -27,15 +27,17 @@ import (
 	domain "ones.local/backend/internal/domain/openplatform"
 	domainsearch "ones.local/backend/internal/domain/search"
 	domainworkitem "ones.local/backend/internal/domain/workitem"
-	"ones.local/backend/internal/store"
+	platformschema "ones.local/backend/internal/platform/schema"
+	"ones.local/backend/internal/testworld"
+	"ones.local/backend/internal/workitemkit"
 )
 
 func TestNativeWorkItemHTTPOnPostgres(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
 	defer cancel()
 	db := nativeHTTPTestDB(t, ctx)
-	repo, identity := newIdentityTestRepository(db)
-	principal := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
+	identity := newIdentityTestService(db)
+	principal := testworld.Actor{TenantID: platformschema.DemoTenantID, MemberID: platformschema.DemoMemberID}
 	if err := identity.GrantTenantAdmin(ctx, principal.TenantID, principal.MemberID); err != nil {
 		t.Fatal(err)
 	}
@@ -49,7 +51,7 @@ func TestNativeWorkItemHTTPOnPostgres(t *testing.T) {
 	var accessLogs bytes.Buffer
 	logger := slog.New(slog.NewJSONHandler(&accessLogs, nil)).With("service", "ones", "component", "api")
 	handler := kratoshttp.NewServer(kratoshttp.Timeout(10*time.Second), kratoshttp.Filter(api.AccessLogFilter(logger)))
-	if err := api.Register(handler, api.Config{Identity: identity, OpenPlatform: newOpenPlatformTestService(db), WorkItem: newWorkItemTestService(db, repo)}); err != nil {
+	if err := api.Register(handler, api.Config{Identity: identity, OpenPlatform: newOpenPlatformTestService(db), WorkItem: newWorkItemTestService(db)}); err != nil {
 		t.Fatal(err)
 	}
 	server := httptest.NewServer(handler)
@@ -120,7 +122,7 @@ func TestNativeWorkItemHTTPOnPostgres(t *testing.T) {
 		}
 	}
 
-	const projectID = store.DemoProjectID
+	const projectID = platformschema.DemoProjectID
 	member := "Bearer " + memberToken
 	const records = "/open/v1/projects/" + projectID + "/records"
 	scopes := []string{domain.ApplicationScopeWorkItemsRead, domain.ApplicationScopeEventsRead, domain.ApplicationScopeEventsManage}
@@ -160,7 +162,7 @@ func TestNativeWorkItemHTTPOnPostgres(t *testing.T) {
 		t.Fatal("HTTP create replay changed identity or revision")
 	}
 	const taskTitle = "private HTTP deletion fixture title"
-	read(send(http.MethodPost, records, member, body(store.CreateRecordInput{
+	read(send(http.MethodPost, records, member, body(workitemkit.CreateWorkItemInput{
 		TypeID: "task", Title: taskTitle, OwnerID: root.ID,
 	}), nil, http.StatusCreated), &child)
 	read(send(http.MethodPost, records, member, `{"typeId":"shot","title":"HTTP peer shot"}`, nil, http.StatusCreated), &peer)
@@ -204,10 +206,10 @@ func TestNativeWorkItemHTTPOnPostgres(t *testing.T) {
 		Revision: replay.Revision, Title: &title,
 	}), nil, http.StatusConflict), "stale_revision")
 	linksPath := "/open/v1/projects/" + projectID + "/links"
-	problem(send(http.MethodPost, linksPath, member, body(store.CreateLinkInput{
+	problem(send(http.MethodPost, linksPath, member, body(workitemkit.CreateLinkInput{
 		RelationID: "shot_reference", SourceID: "HTTP-001", TargetID: peer.ID,
 	}), nil, http.StatusBadRequest), "invalid_identifier")
-	send(http.MethodPost, linksPath, member, body(store.CreateLinkInput{
+	send(http.MethodPost, linksPath, member, body(workitemkit.CreateLinkInput{
 		RelationID: "shot_reference", SourceID: root.ID, TargetID: peer.ID,
 	}), nil, http.StatusCreated)
 	var links recordLinkHTTPPage
@@ -220,7 +222,7 @@ func TestNativeWorkItemHTTPOnPostgres(t *testing.T) {
 	read(send(http.MethodGet, records+"/"+child.ID, member, "", nil, http.StatusOK), &memberChild)
 	var childLifecycleRevision int64
 	if err := db.QueryRowContext(ctx, `SELECT revision FROM records WHERE (tenant_id,project_id,id)=($1,$2,$3)`,
-		store.DemoTenantID, projectID, child.ID).Scan(&childLifecycleRevision); err != nil {
+		platformschema.DemoTenantID, projectID, child.ID).Scan(&childLifecycleRevision); err != nil {
 		t.Fatal(err)
 	}
 	childRevisionBeforeDelete := childDetail.Revision
@@ -237,15 +239,15 @@ func TestNativeWorkItemHTTPOnPostgres(t *testing.T) {
 		JOIN event_outbox o ON (o.tenant_id,o.project_id,o.event_id)=(a.tenant_id,a.project_id,a.id)
 		WHERE (a.tenant_id,a.project_id,a.resource_type,a.resource_id,a.resource_revision,a.request_id)=($1,$2,'work_item',$3,$4,$5)
 		AND a.event_type='work_item.deleted' AND o.event_type=a.event_type AND o.customer_visible
-		AND o.customer_payload->>'event_id'=a.id`, store.DemoTenantID, projectID, child.ID, childLifecycleRevision+1, requestID).
-		Scan(&deleteEventID, &deleteActor); err != nil || deleteActor != store.DemoMemberID || deleteEventID == "" {
+		AND o.customer_payload->>'event_id'=a.id`, platformschema.DemoTenantID, projectID, child.ID, childLifecycleRevision+1, requestID).
+		Scan(&deleteEventID, &deleteActor); err != nil || deleteActor != platformschema.DemoMemberID || deleteEventID == "" {
 		t.Fatalf("delete request did not correlate with the durable audit and customer outbox: actor=%q err=%v", deleteActor, err)
 	}
 	send(http.MethodGet, records+"/"+child.ID, app, "", nil, http.StatusNotFound)
 	var restored domainworkitem.RecordRecycleBinEntry
 	var recycled domainworkitem.RecordRecycleBinPage
 	read(send(http.MethodGet, "/open/v1/projects/"+projectID+"/record-recycle-bin", member, "", nil, http.StatusOK), &recycled)
-	var recoveryRevision store.WorkItemRevision
+	var recoveryRevision workitemkit.WorkItemRevision
 	for _, item := range recycled.Items {
 		if item.ID == child.ID {
 			recoveryRevision = item.Revision
@@ -256,7 +258,7 @@ func TestNativeWorkItemHTTPOnPostgres(t *testing.T) {
 		t.Fatal("recycle bin omitted the eligible work item's recovery precondition")
 	}
 	read(send(http.MethodPost, "/open/v1/projects/"+projectID+"/record-recycle-bin/"+child.ID+":restore",
-		member, body(map[string]store.WorkItemRevision{"revision": recoveryRevision}), nil, http.StatusOK), &restored)
+		member, body(map[string]workitemkit.WorkItemRevision{"revision": recoveryRevision}), nil, http.StatusOK), &restored)
 	read(send(http.MethodGet, records+"/"+child.ID, member, "", nil, http.StatusOK), &memberChild)
 	if restored.ID != child.ID || !restored.Revision.Valid() || restored.Revision != memberChild.Revision {
 		t.Fatal("HTTP recycle recovery changed identity or left an incorrect revision")
@@ -276,7 +278,7 @@ func TestNativeWorkItemHTTPOnPostgres(t *testing.T) {
 	for _, event := range emitted.Items {
 		if event.Type == "work_item.deleted" {
 			var deletedAt time.Time
-			if event.ID != deleteEventID || event.TenantID != store.DemoTenantID || event.ProjectID != projectID ||
+			if event.ID != deleteEventID || event.TenantID != platformschema.DemoTenantID || event.ProjectID != projectID ||
 				event.Resource.Revision != 0 || len(event.Data) != 1 ||
 				json.Unmarshal(event.Data["deletedAt"], &deletedAt) != nil || deletedAt.IsZero() {
 				t.Fatal("subscribed deletion did not match the durable audit event or lifecycle metadata")
@@ -304,7 +306,7 @@ func TestNativeWorkItemHTTPOnPostgres(t *testing.T) {
 		[]string{deletePath, "?revision=", memberToken, token.AccessToken, callerRequestID, taskTitle})
 	var storedID, storageType string
 	if err := db.QueryRowContext(ctx, `SELECT id, pg_typeof(id)::text FROM records WHERE (tenant_id,project_id,id)=($1,$2,$3)`,
-		store.DemoTenantID, projectID, child.ID).Scan(&storedID, &storageType); err != nil || storedID != child.ID || storageType != "uuid" {
+		platformschema.DemoTenantID, projectID, child.ID).Scan(&storedID, &storageType); err != nil || storedID != child.ID || storageType != "uuid" {
 		t.Fatalf("work item did not retain native database identity: type=%q err=%v", storageType, err)
 	}
 }
@@ -329,7 +331,7 @@ func assertNativeDeleteAccessLog(t *testing.T, raw []byte, requestID, projectID,
 		if entry["service"] != "ones" || entry["component"] != "api" || entry["event"] != "http.request.completed" ||
 			entry["method"] != http.MethodDelete || entry["route"] != "/open/v1/projects/{projectId}/records/{recordId}" ||
 			entry["status"] != float64(http.StatusNoContent) || entry["actor_kind"] != "member" ||
-			entry["member_id"] != store.DemoMemberID || entry["tenant_id"] != store.DemoTenantID ||
+			entry["member_id"] != platformschema.DemoMemberID || entry["tenant_id"] != platformschema.DemoTenantID ||
 			entry["project_id"] != projectID || entry["record_id"] != recordID {
 			t.Fatal("correlated DELETE access log has incorrect route, status, actor, or typed resource fields")
 		}
@@ -400,16 +402,16 @@ func nativeHTTPTestDB(t *testing.T, ctx context.Context) *sql.DB {
 	config.RuntimeParams["search_path"] = schema
 	db := stdlib.OpenDB(*config)
 	t.Cleanup(func() { db.Close() })
-	if err := store.Migrate(ctx, db); err != nil {
+	if err := platformschema.Migrate(ctx, db); err != nil {
 		t.Fatal(err)
 	}
 	searchWriter := domainsearch.Writer()
-	if err := store.SeedDemo(ctx, db,
+	if err := platformschema.SeedDemo(ctx, db,
 		func(ctx context.Context, tx *sql.Tx) error {
-			return searchWriter.SeedDemoRecordDocuments(ctx, tx, store.DemoTenantID, store.DemoProjectID)
+			return searchWriter.SeedDemoRecordDocuments(ctx, tx, platformschema.DemoTenantID, platformschema.DemoProjectID)
 		},
 		func(ctx context.Context, tx *sql.Tx) error {
-			return searchWriter.SeedDemoCatalogDocuments(ctx, tx, store.DemoTenantID, store.DemoProjectID)
+			return searchWriter.SeedDemoCatalogDocuments(ctx, tx, platformschema.DemoTenantID, platformschema.DemoProjectID)
 		},
 	); err != nil {
 		t.Fatal(err)

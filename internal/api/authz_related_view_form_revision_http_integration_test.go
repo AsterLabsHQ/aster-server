@@ -6,9 +6,10 @@ import (
 	"slices"
 	"testing"
 
+	"ones.local/backend/internal/definitionkit/configmodel"
 	domainworkitem "ones.local/backend/internal/domain/workitem"
-	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/testworld"
+	"ones.local/backend/internal/workitemkit"
 )
 
 func TestDetailFormAndRelatedViewRevisionsIgnoreHiddenEditsOnPostgres(t *testing.T) {
@@ -16,10 +17,10 @@ func TestDetailFormAndRelatedViewRevisionsIgnoreHiddenEditsOnPostgres(t *testing
 	const formID, viewID, sourceID, relationID = "ticket-detail", "revision-links", "linked-tickets", "revision-related"
 	draft := authzWorldResult(world.definitions.ProjectDefinitionDraft(world.ctx, world.adminActor, world.project.ID)).require(t)
 	definition := draft.Configuration
-	definition.Relations = append(definition.Relations, store.Relation{
+	definition.Relations = append(definition.Relations, configmodel.Relation{
 		ID: relationID, Name: "关联工作项", ReverseName: "被关联工作项", SourceTypeID: "ticket-world", TargetTypeID: "ticket-world",
 	})
-	formIndex := slices.IndexFunc(definition.Forms, func(form store.ProjectForm) bool { return form.ID == formID })
+	formIndex := slices.IndexFunc(definition.Forms, func(form configmodel.ProjectForm) bool { return form.ID == formID })
 	if formIndex < 0 {
 		t.Fatalf("missing detail form %q", formID)
 	}
@@ -28,18 +29,18 @@ func TestDetailFormAndRelatedViewRevisionsIgnoreHiddenEditsOnPostgres(t *testing
 	for _, field := range detail.Fields {
 		fieldIDs = append(fieldIDs, field.FieldID)
 	}
-	detail.DetailLayout = &store.ProjectDetailLayout{Tabs: []store.ProjectDetailLayoutTab{{
+	detail.DetailLayout = &configmodel.ProjectDetailLayout{Tabs: []configmodel.ProjectDetailLayoutTab{{
 		ID: "relationships", Name: "关联",
-		Groups: []store.ProjectDetailLayoutGroup{{ID: "details", Name: "详情字段", FieldIDs: fieldIDs}},
-		RelatedViews: []store.ProjectDetailRelatedView{{
-			ID: viewID, Name: "关联工作项", Columns: []store.ProjectRelatedViewColumn{{Kind: "title"}},
-			Sources: []store.ProjectDetailRelatedViewSource{{ID: sourceID, Name: "关联工作项", RelationID: relationID, Direction: "outbound"}},
+		Groups: []configmodel.ProjectDetailLayoutGroup{{ID: "details", Name: "详情字段", FieldIDs: fieldIDs}},
+		RelatedViews: []configmodel.ProjectDetailRelatedView{{
+			ID: viewID, Name: "关联工作项", Columns: []configmodel.ProjectRelatedViewColumn{{Kind: "title"}},
+			Sources: []configmodel.ProjectDetailRelatedViewSource{{ID: sourceID, Name: "关联工作项", RelationID: relationID, Direction: "outbound"}},
 		}},
 	}}}
 	draft = authzWorldResult(world.definitions.SaveProjectDefinitionDraft(world.ctx, world.adminActor, world.project.ID,
-		store.SaveProjectDefinitionDraftInput{Revision: draft.Revision, BaseProjectRevision: draft.BaseProjectRevision, Configuration: definition})).require(t)
+		configmodel.SaveProjectDefinitionDraftInput{Revision: draft.Revision, BaseProjectRevision: draft.BaseProjectRevision, Configuration: definition})).require(t)
 	authzWorldResult(world.definitions.PublishProjectDefinitionDraft(world.ctx, world.adminActor, world.project.ID,
-		store.PublishProjectDefinitionDraftInput{Revision: draft.Revision, BaseProjectRevision: draft.BaseProjectRevision})).require(t)
+		configmodel.PublishProjectDefinitionDraftInput{Revision: draft.Revision, BaseProjectRevision: draft.BaseProjectRevision})).require(t)
 
 	anchor := world.ticket("Visible anchor", "Hidden anchor input", "1", false)
 	first := world.ticket("First linked ticket", "Hidden row input", "2", false)
@@ -49,7 +50,7 @@ func TestDetailFormAndRelatedViewRevisionsIgnoreHiddenEditsOnPostgres(t *testing
 	projectPath := "/open/v1/projects/" + world.project.ID
 	for _, id := range []string{first.ID, second.ID} {
 		world.http.request(http.MethodPost, projectPath+"/links", world.owner,
-			store.Link{RelationID: relationID, SourceID: anchor.ID, TargetID: id}, http.StatusCreated)
+			workitemkit.Link{RelationID: relationID, SourceID: anchor.ID, TargetID: id}, http.StatusCreated)
 	}
 	anchorPath := projectPath + "/records/" + anchor.ID
 	formPath, relatedPath := anchorPath+"/detail-form", anchorPath+"/related-views/"+viewID
@@ -77,7 +78,7 @@ func TestDetailFormAndRelatedViewRevisionsIgnoreHiddenEditsOnPostgres(t *testing
 			t.Fatalf("related item used a different revision than its visible detail: %+v", row)
 		}
 	}
-	var form store.RecordForm
+	var form workitemkit.RecordForm
 	if err := json.Unmarshal(beforeForm[0].Body, &form); err != nil || form.RecordRevision != readerAnchor.Revision {
 		t.Fatalf("form did not return the scoped work item revision: %v, %s", err, beforeForm[0].Body)
 	}
@@ -112,7 +113,7 @@ func TestDetailFormAndRelatedViewRevisionsIgnoreHiddenEditsOnPostgres(t *testing
 
 	edited := configurationHTTPDecode[domainworkitem.WorkItemSnapshot](world.http, http.MethodPatch, anchorPath, world.reader,
 		map[string]any{"revision": readerAnchor.Revision, "title": "Visible changed anchor"}, http.StatusOK)
-	afterForm := configurationHTTPDecode[store.RecordForm](world.http, http.MethodGet, formPath, world.reader, nil, http.StatusOK)
+	afterForm := configurationHTTPDecode[workitemkit.RecordForm](world.http, http.MethodGet, formPath, world.reader, nil, http.StatusOK)
 	afterPage := configurationHTTPDecode[domainworkitem.RecordRelatedViewPage](world.http, http.MethodGet, relatedPath+"?limit=1", world.reader, nil, http.StatusOK)
 	if edited.Revision == readerAnchor.Revision || afterForm.RecordRevision != edited.Revision || afterPage.AnchorRevision != edited.Revision {
 		t.Fatal("visible title update did not advance the form and related view revisions")

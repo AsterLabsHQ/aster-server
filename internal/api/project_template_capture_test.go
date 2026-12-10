@@ -7,8 +7,9 @@ import (
 	"strings"
 	"testing"
 
+	"ones.local/backend/internal/definitionkit/configmodel"
 	"ones.local/backend/internal/domain/definition"
-	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/platform/errs"
 )
 
 const templateCaptureTestHash = "a16e66e215d2976197aa1f3056c68e5cb1c5d9857d9d7c99789007bf7c9e9fed"
@@ -26,10 +27,10 @@ type projectTemplateCaptureHTTPStore struct {
 func (s *projectTemplateCaptureHTTPStore) PreviewProjectTemplateCapture(_ context.Context, actor definition.Actor, projectID string) (definition.ProjectTemplateCapturePreview, error) {
 	s.caller, s.operation, s.projectID = actor, "preview", projectID
 	if projectID == "member-only" {
-		return definition.ProjectTemplateCapturePreview{}, &store.Error{Status: 403, Code: "project_admin_required", Message: "project administrator required"}
+		return definition.ProjectTemplateCapturePreview{}, &errs.Error{Status: 403, Code: "project_admin_required", Message: "project administrator required"}
 	}
 	return definition.ProjectTemplateCapturePreview{ProjectID: projectID, SourceProjectConfigRevision: 8,
-		PreviewHash: templateCaptureTestHash, SpaceID: "production", Definition: &store.ProjectDefinition{Revision: 1}}, nil
+		PreviewHash: templateCaptureTestHash, SpaceID: "production", Definition: &configmodel.ProjectDefinition{Revision: 1}}, nil
 }
 
 func (s *projectTemplateCaptureHTTPStore) CreateTemplate(_ context.Context, actor definition.Actor, input definition.CreateTemplateInput) (definition.Template, error) {
@@ -41,7 +42,7 @@ func (s *projectTemplateCaptureHTTPStore) CreateTemplate(_ context.Context, acto
 
 func (s *projectTemplateCaptureHTTPStore) SaveTemplateDraft(_ context.Context, actor definition.Actor, _ string, input definition.SaveProjectTemplateDraftInput) (definition.ProjectTemplateDraft, error) {
 	s.caller, s.operation, s.projectID, s.hash = actor, "save", input.ProjectID, input.CapturePreviewHash
-	return definition.ProjectTemplateDraft{ProjectTemplateDraftSummary: store.ProjectTemplateDraftSummary{
+	return definition.ProjectTemplateDraft{ProjectTemplateDraftSummary: configmodel.ProjectTemplateDraftSummary{
 		ProjectID: input.ProjectID, SourceProjectConfigRevision: 8, DraftRevision: input.DraftRevision + 1,
 	}}, captureConfirmationFixtureError(input.ProjectID, input.CapturePreviewHash)
 }
@@ -51,10 +52,10 @@ func captureConfirmationFixtureError(projectID, hash string) error {
 		return nil
 	}
 	if projectID == "" {
-		return &store.Error{Status: 400, Code: "invalid_template_capture_preview", Message: "a source project is required"}
+		return &errs.Error{Status: 400, Code: "invalid_template_capture_preview", Message: "a source project is required"}
 	}
 	if hash != templateCaptureTestHash {
-		return &store.Error{Status: 409, Code: "stale_template_capture_preview", Message: "the project capture preview changed"}
+		return &errs.Error{Status: 409, Code: "stale_template_capture_preview", Message: "the project capture preview changed"}
 	}
 	return nil
 }

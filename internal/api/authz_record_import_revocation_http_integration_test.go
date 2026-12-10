@@ -9,9 +9,10 @@ import (
 	"testing"
 
 	"github.com/xuri/excelize/v2"
+
+	"ones.local/backend/internal/definitionkit/configmodel"
 	domainidentity "ones.local/backend/internal/domain/identity"
 	domainimportexport "ones.local/backend/internal/domain/importexport"
-	"ones.local/backend/internal/store"
 )
 
 func TestAuthorizationRecordImportRevokedMetadataHTTPOnPostgres(t *testing.T) {
@@ -33,18 +34,18 @@ func TestAuthorizationRecordImportRevokedMetadataHTTPOnPostgres(t *testing.T) {
 			kind.FieldBindings[i].ReadGroupIDs = []string{group.ID}
 		}
 	}
-	definition.Fields = append(definition.Fields, store.ProjectField{ID: warningID, Key: warningID, Name: "当前内部标签", Kind: "text"})
-	kind.FieldBindings = append(kind.FieldBindings, store.ProjectFieldBinding{FieldID: warningID, ReadGroupIDs: []string{group.ID}})
+	definition.Fields = append(definition.Fields, configmodel.ProjectField{ID: warningID, Key: warningID, Name: "当前内部标签", Kind: "text"})
+	kind.FieldBindings = append(kind.FieldBindings, configmodel.ProjectFieldBinding{FieldID: warningID, ReadGroupIDs: []string{group.ID}})
 	for i := range definition.Forms {
 		if definition.Forms[i].ID == kind.CreateFormID {
-			definition.Forms[i].Fields = append(definition.Forms[i].Fields, store.ProjectFormField{FieldID: warningID})
+			definition.Forms[i].Fields = append(definition.Forms[i].Fields, configmodel.ProjectFormField{FieldID: warningID})
 		}
 	}
-	definition.Types = append(definition.Types, store.ProjectWorkItemType{
+	definition.Types = append(definition.Types, configmodel.ProjectWorkItemType{
 		ID: "import-protected-type", Key: "import-protected-type", Name: "受限关联工作项", ReadGroupIDs: []string{group.ID},
-		FieldBindings: []store.ProjectFieldBinding{}, RoleIDs: []string{}, WorkflowIDs: []string{},
+		FieldBindings: []configmodel.ProjectFieldBinding{}, RoleIDs: []string{}, WorkflowIDs: []string{},
 	})
-	definition.Relations = append(definition.Relations, store.Relation{
+	definition.Relations = append(definition.Relations, configmodel.Relation{
 		ID: "import-protected-relation", Name: "受限关联列", ReverseName: "反向导入关系",
 		SourceTypeID: "ticket-world", TargetTypeID: "import-protected-type",
 	})
@@ -137,7 +138,7 @@ func TestAuthorizationRecordImportRevokedMetadataHTTPOnPostgres(t *testing.T) {
 		t.Helper()
 		req := authzImportRequest{method: http.MethodGet, path: path + "/errors?format=" + format}
 		response := captureAuthzWorld(t, "record import error report", req.query(world.http, authorization), http.StatusOK, 1)[0]
-		if format == store.RecordImportFormatCSV {
+		if format == domainimportexport.RecordImportFormatCSV {
 			return authzWorldResult(csv.NewReader(bytes.NewReader(response.Body)).ReadAll()).require(t)
 		}
 		workbook := authzWorldResult(excelize.OpenReader(bytes.NewReader(response.Body))).require(t)
@@ -147,7 +148,7 @@ func TestAuthorizationRecordImportRevokedMetadataHTTPOnPostgres(t *testing.T) {
 	for _, test := range []struct {
 		path   string
 		format string
-	}{{pendingPath, store.RecordImportFormatCSV}, {finishedPath, store.RecordImportFormatXLSX}} {
+	}{{pendingPath, domainimportexport.RecordImportFormatCSV}, {finishedPath, domainimportexport.RecordImportFormatXLSX}} {
 		rows := report(world.reader, test.path, test.format)
 		want := [][]string{
 			{"__title", "state-world", "sheet-order", warningID, "sheet-relation", "__import_error"},

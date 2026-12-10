@@ -53,7 +53,7 @@ func openIdentityTestDB(t *testing.T, ctx context.Context, tracers ...pgx.QueryT
 	db := stdlib.OpenDB(*scoped)
 	t.Cleanup(func() { _ = db.Close() })
 
-	ddl, err := os.ReadFile(filepath.Join("..", "..", "store", "migrations", "0001_baseline.sql"))
+	ddl, err := os.ReadFile(filepath.Join("..", "..", "platform", "schema", "migrations", "0001_baseline.sql"))
 	mustIdentity(t, err)
 	tx, err := db.BeginTx(ctx, nil)
 	mustIdentity(t, err)

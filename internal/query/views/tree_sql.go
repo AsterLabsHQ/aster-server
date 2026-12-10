@@ -561,7 +561,7 @@ func (plan *treePlan) canUseFastPath(level int) bool {
 	if plan.hideEmpty || plan.hasMatchesCriteria(level) {
 		return false
 	}
-	if level == 0 && plan.repeatedRoot {
+	if level == 0 && (plan.repeatedRoot || plan.anchorID != "") {
 		return false
 	}
 	return true
@@ -871,6 +871,7 @@ func (plan *treePlan) picksFilteredRoot(ctx context.Context, limit int, position
 		  AND r.type_id = (($5::jsonb -> $6::int)->>'typeId')
 		  AND ` + scopeRoots + `
 		  AND (NOT $10::boolean OR mat.is_match)
+		  AND (NULLIF($11, '')::uuid IS NULL OR r.id = NULLIF($11, '')::uuid)
 		  AND (CASE WHEN $6::int = $7::int THEN mat.is_match WHEN $8::boolean THEN ` + branchExists + ` ELSE (mat.is_match OR ` + branchExists + `) END)`
 
 	tenantID, projectID, memberID, admin := plan.access.caller.Subject.TenantID(), plan.access.projectID, plan.access.memberID(), plan.access.admin
@@ -880,32 +881,32 @@ func (plan *treePlan) picksFilteredRoot(ctx context.Context, limit int, position
 	if position.ID == "" {
 		switch order.sort {
 		case recordQueryCreatedAsc:
-			rows, err = plan.access.tx.QueryContext(ctx, base+` ORDER BY r.created_at ASC, r.id ASC LIMIT $11`,
-				tenantID, projectID, memberID, admin, levelsJSON, 0, maxLevel, plan.hideEmpty, rootRulesJSON, plan.repeatedRoot, limit)
+			rows, err = plan.access.tx.QueryContext(ctx, base+` ORDER BY r.created_at ASC, r.id ASC LIMIT $12`,
+				tenantID, projectID, memberID, admin, levelsJSON, 0, maxLevel, plan.hideEmpty, rootRulesJSON, plan.repeatedRoot, plan.anchorID, limit)
 		case recordQueryTitleAsc:
-			rows, err = plan.access.tx.QueryContext(ctx, base+` ORDER BY lower(r.title) COLLATE "C" ASC, r.id ASC LIMIT $11`,
-				tenantID, projectID, memberID, admin, levelsJSON, 0, maxLevel, plan.hideEmpty, rootRulesJSON, plan.repeatedRoot, limit)
+			rows, err = plan.access.tx.QueryContext(ctx, base+` ORDER BY lower(r.title) COLLATE "C" ASC, r.id ASC LIMIT $12`,
+				tenantID, projectID, memberID, admin, levelsJSON, 0, maxLevel, plan.hideEmpty, rootRulesJSON, plan.repeatedRoot, plan.anchorID, limit)
 		case recordQueryTitleDesc:
-			rows, err = plan.access.tx.QueryContext(ctx, base+` ORDER BY lower(r.title) COLLATE "C" DESC, r.id DESC LIMIT $11`,
-				tenantID, projectID, memberID, admin, levelsJSON, 0, maxLevel, plan.hideEmpty, rootRulesJSON, plan.repeatedRoot, limit)
+			rows, err = plan.access.tx.QueryContext(ctx, base+` ORDER BY lower(r.title) COLLATE "C" DESC, r.id DESC LIMIT $12`,
+				tenantID, projectID, memberID, admin, levelsJSON, 0, maxLevel, plan.hideEmpty, rootRulesJSON, plan.repeatedRoot, plan.anchorID, limit)
 		default:
-			rows, err = plan.access.tx.QueryContext(ctx, base+` ORDER BY r.created_at DESC, r.id DESC LIMIT $11`,
-				tenantID, projectID, memberID, admin, levelsJSON, 0, maxLevel, plan.hideEmpty, rootRulesJSON, plan.repeatedRoot, limit)
+			rows, err = plan.access.tx.QueryContext(ctx, base+` ORDER BY r.created_at DESC, r.id DESC LIMIT $12`,
+				tenantID, projectID, memberID, admin, levelsJSON, 0, maxLevel, plan.hideEmpty, rootRulesJSON, plan.repeatedRoot, plan.anchorID, limit)
 		}
 	} else {
 		switch order.sort {
 		case recordQueryCreatedAsc:
-			rows, err = plan.access.tx.QueryContext(ctx, base+` AND (r.created_at, r.id) > ($11::timestamptz, $12::uuid) ORDER BY r.created_at ASC, r.id ASC LIMIT $13`,
-				tenantID, projectID, memberID, admin, levelsJSON, 0, maxLevel, plan.hideEmpty, rootRulesJSON, plan.repeatedRoot, *position.At, position.ID, limit)
+			rows, err = plan.access.tx.QueryContext(ctx, base+` AND (r.created_at, r.id) > ($12::timestamptz, $13::uuid) ORDER BY r.created_at ASC, r.id ASC LIMIT $14`,
+				tenantID, projectID, memberID, admin, levelsJSON, 0, maxLevel, plan.hideEmpty, rootRulesJSON, plan.repeatedRoot, plan.anchorID, *position.At, position.ID, limit)
 		case recordQueryTitleAsc:
-			rows, err = plan.access.tx.QueryContext(ctx, base+` AND (lower(r.title) COLLATE "C", r.id) > ($11::text COLLATE "C", $12::uuid) ORDER BY lower(r.title) COLLATE "C" ASC, r.id ASC LIMIT $13`,
-				tenantID, projectID, memberID, admin, levelsJSON, 0, maxLevel, plan.hideEmpty, rootRulesJSON, plan.repeatedRoot, *position.Title, position.ID, limit)
+			rows, err = plan.access.tx.QueryContext(ctx, base+` AND (lower(r.title) COLLATE "C", r.id) > ($12::text COLLATE "C", $13::uuid) ORDER BY lower(r.title) COLLATE "C" ASC, r.id ASC LIMIT $14`,
+				tenantID, projectID, memberID, admin, levelsJSON, 0, maxLevel, plan.hideEmpty, rootRulesJSON, plan.repeatedRoot, plan.anchorID, *position.Title, position.ID, limit)
 		case recordQueryTitleDesc:
-			rows, err = plan.access.tx.QueryContext(ctx, base+` AND (lower(r.title) COLLATE "C", r.id) < ($11::text COLLATE "C", $12::uuid) ORDER BY lower(r.title) COLLATE "C" DESC, r.id DESC LIMIT $13`,
-				tenantID, projectID, memberID, admin, levelsJSON, 0, maxLevel, plan.hideEmpty, rootRulesJSON, plan.repeatedRoot, *position.Title, position.ID, limit)
+			rows, err = plan.access.tx.QueryContext(ctx, base+` AND (lower(r.title) COLLATE "C", r.id) < ($12::text COLLATE "C", $13::uuid) ORDER BY lower(r.title) COLLATE "C" DESC, r.id DESC LIMIT $14`,
+				tenantID, projectID, memberID, admin, levelsJSON, 0, maxLevel, plan.hideEmpty, rootRulesJSON, plan.repeatedRoot, plan.anchorID, *position.Title, position.ID, limit)
 		default:
-			rows, err = plan.access.tx.QueryContext(ctx, base+` AND (r.created_at, r.id) < ($11::timestamptz, $12::uuid) ORDER BY r.created_at DESC, r.id DESC LIMIT $13`,
-				tenantID, projectID, memberID, admin, levelsJSON, 0, maxLevel, plan.hideEmpty, rootRulesJSON, plan.repeatedRoot, *position.At, position.ID, limit)
+			rows, err = plan.access.tx.QueryContext(ctx, base+` AND (r.created_at, r.id) < ($12::timestamptz, $13::uuid) ORDER BY r.created_at DESC, r.id DESC LIMIT $14`,
+				tenantID, projectID, memberID, admin, levelsJSON, 0, maxLevel, plan.hideEmpty, rootRulesJSON, plan.repeatedRoot, plan.anchorID, *position.At, position.ID, limit)
 		}
 	}
 	if err != nil {
@@ -1223,6 +1224,9 @@ func (plan *treePlan) rootOf(ctx context.Context, id string, level int) (string,
 }
 
 func (plan *treePlan) requireScopedTreeRecordUnfiltered(ctx context.Context, id string, level int) error {
+	if level == 0 && plan.anchorID != "" && id != plan.anchorID {
+		return invisibleRecord()
+	}
 	tenantID, projectID, memberID, admin := plan.access.caller.Subject.TenantID(), plan.access.projectID, plan.access.memberID(), plan.access.admin
 	typeID := plan.layers[level].definition.TypeID
 	var visible bool

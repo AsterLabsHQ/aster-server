@@ -25,6 +25,20 @@ type DateRuleBindingsCollaborators struct {
 	VerifyEndpoint func(ctx context.Context, tx *sql.Tx, actor Actor, endpoint CrossProjectPlanEndpoint, write bool) (DateRuleBindingVersion, error)
 }
 
+// PersonalPlanAuthority is the authorized work-item and pinned node state
+// needed to project a personal plan in the caller's transaction.
+type PersonalPlanAuthority struct {
+	ConfiguredMode   string
+	RecordRevision   int64
+	WorkItemRevision WorkItemRevision
+	Owners           []string
+	IsOwner          bool
+	ProjectAdmin     bool
+	CanChangeMode    func(ctx context.Context, phase string) (bool, error)
+}
+
+type PersonalPlanAuthorizer func(ctx context.Context, tx *sql.Tx, actor Actor, projectID, recordID, nodeID string, write bool) (PersonalPlanAuthority, error)
+
 // PersonalPlanContext carries authorized work-item, workflow-node, and plan
 // projection callbacks loaded inside the caller's transaction.
 type PersonalPlanContext struct {

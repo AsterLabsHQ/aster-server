@@ -8,16 +8,16 @@ import (
 	"strings"
 	"testing"
 
+	"ones.local/backend/internal/definitionkit/configmodel"
 	"ones.local/backend/internal/domain/definition"
-	"ones.local/backend/internal/store"
 )
 
 type templateUpgradeTestStore struct {
 	definitionTestService
 	actor      definition.Actor
 	templateID string
-	preview    store.ProjectTemplateUpgradeInput
-	apply      store.ApplyProjectTemplateUpgradeInput
+	preview    configmodel.ProjectTemplateUpgradeInput
+	apply      configmodel.ApplyProjectTemplateUpgradeInput
 	calls      int
 }
 
@@ -32,7 +32,7 @@ func (s *templateUpgradeTestStore) PreviewTemplateUpgrade(_ context.Context, act
 	s.calls++
 	return definition.ProjectTemplateUpgradeResult{
 		TemplateID: templateID, TemplateRevision: input.TemplateRevision, PreviewHash: strings.Repeat("a", 64),
-		Projects: []store.ProjectTemplateUpgradeEntry{{ProjectID: input.Projects[0].ProjectID, Status: "conflicts"}},
+		Projects: []configmodel.ProjectTemplateUpgradeEntry{{ProjectID: input.Projects[0].ProjectID, Status: "conflicts"}},
 	}, nil
 }
 
@@ -41,7 +41,7 @@ func (s *templateUpgradeTestStore) ApplyTemplateUpgrade(_ context.Context, actor
 	s.calls++
 	return definition.ProjectTemplateUpgradeResult{
 		TemplateID: templateID, TemplateRevision: input.TemplateRevision,
-		Projects: []store.ProjectTemplateUpgradeEntry{{ProjectID: input.Projects[0].ProjectID, Status: "drafted"}},
+		Projects: []configmodel.ProjectTemplateUpgradeEntry{{ProjectID: input.Projects[0].ProjectID, Status: "drafted"}},
 	}, nil
 }
 
@@ -95,7 +95,7 @@ func TestProjectTemplateUpgradeTransport(t *testing.T) {
 func TestProjectTemplateUpgradeProjectLimit(t *testing.T) {
 	data := &templateUpgradeTestStore{}
 	server := signedInTestServer(t, data)
-	projects := make([]string, store.MaxProjectTemplateUpgradeProjects+1)
+	projects := make([]string, configmodel.MaxProjectTemplateUpgradeProjects+1)
 	for i := range projects {
 		projects[i] = fmt.Sprintf(`{"projectId":"project-%d"}`, i)
 	}

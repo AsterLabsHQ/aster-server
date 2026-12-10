@@ -6,10 +6,11 @@ import (
 	"strings"
 	"testing"
 
+	"ones.local/backend/internal/definitionkit/configmodel"
 	domainworkitem "ones.local/backend/internal/domain/workitem"
 	queryworkitem "ones.local/backend/internal/query/workitem"
-	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/testworld"
+	"ones.local/backend/internal/workitemkit"
 )
 
 type recordLinkHTTPPage struct {
@@ -30,7 +31,7 @@ func TestWorkItemRevisionCoreHTTPNoninterferenceOnPostgres(t *testing.T) {
 	draft := world.http.definitionDraft(world.owner, world.project.ID)
 	projectDefinition := draft.read().Configuration
 	kindID := projectDefinition.Types[0].ID
-	relation := store.Relation{ID: "revision-peers", Name: "Related", ReverseName: "Related from", SourceTypeID: kindID, TargetTypeID: kindID}
+	relation := configmodel.Relation{ID: "revision-peers", Name: "Related", ReverseName: "Related from", SourceTypeID: kindID, TargetTypeID: kindID}
 	projectDefinition.Relations = append(projectDefinition.Relations, relation)
 	draft.publish(draft.save(projectDefinition))
 	first := world.ticket("Visible revision target", "private first", "1", false)
@@ -42,11 +43,11 @@ func TestWorkItemRevisionCoreHTTPNoninterferenceOnPostgres(t *testing.T) {
 		"revision": ownerView.Revision, "assigneeIds": []string{world.editor.MemberID},
 	}, http.StatusOK)
 	authzWorldResult(world.workItems.CreateLink(world.ctx, workItemActorForAPITest(t, world.admin), world.project.ID,
-		store.Link{RelationID: relation.ID, SourceID: second.ID, TargetID: first.ID})).require(t)
+		workitemkit.Link{RelationID: relation.ID, SourceID: second.ID, TargetID: first.ID})).require(t)
 
 	itemQuery := world.get(world.reader, itemPath)
 	listQuery := world.query(http.MethodPost, world.reader, "nextCursor", func(cursor string) (string, any) {
-		return projectPath + "/records:query", store.RecordQueryInput{FieldIDs: &[]string{}, Limit: 1, Cursor: cursor, Sort: "title_desc"}
+		return projectPath + "/records:query", queryworkitem.RecordQueryInput{FieldIDs: &[]string{}, Limit: 1, Cursor: cursor, Sort: "title_desc"}
 	})
 	crossSortedQuery := world.query(http.MethodPost, world.reader, "nextCursor", func(cursor string) (string, any) {
 		return "/open/v1/records:query", queryworkitem.CrossProjectRecordQueryInput{

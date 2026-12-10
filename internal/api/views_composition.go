@@ -1,6 +1,8 @@
 package api
 
 import (
+	"context"
+	"database/sql"
 	"encoding/json"
 	"net/http"
 
@@ -9,25 +11,41 @@ import (
 	panoramaapi "ones.local/backend/internal/api/panorama"
 	viewsapi "ones.local/backend/internal/api/views"
 	"ones.local/backend/internal/authz"
+	"ones.local/backend/internal/crossspacekit"
 	"ones.local/backend/internal/domain/definition"
+	"ones.local/backend/internal/domain/identity"
+	"ones.local/backend/internal/domain/planning"
 	domainsearch "ones.local/backend/internal/domain/search"
 	domainviews "ones.local/backend/internal/domain/views"
+	"ones.local/backend/internal/domain/workitem"
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/platform/errs"
-	"ones.local/backend/internal/store"
+	querymetrics "ones.local/backend/internal/query/metrics"
+	querypanorama "ones.local/backend/internal/query/panorama"
 	"ones.local/backend/internal/viewskit"
+	"ones.local/backend/internal/workitemkit"
 )
 
 const maxPanoramaViewJSONBody = 1 << 20
 
-// NewViewsService constructs the L3 views write domain service wired with
-// definition space audit writers, domain/search catalog title writer, and
-// legacy read/metrics collaborators.
-func NewViewsService(tx *platformdb.TxManager, holidays store.RegionalHolidayReader) *domainviews.Service {
-	collaborators := store.ViewsCollaborators(holidays)
-	collaborators.SpaceAudit = definition.AppendSpaceEventTx
-	collaborators.CatalogSearchTitle = viewskit.CatalogSearchTitleWriterFunc(domainsearch.Writer().WriteCatalogTitle)
-	return domainviews.NewService(tx, collaborators)
+// NewViewsService connects view commands with the definition, work-item,
+// panorama, and metrics owners inside the caller's write transaction.
+func NewViewsService(tx *platformdb.TxManager, holidays func(context.Context, *sql.Tx, string) (*planning.RegionalHolidayLookup, error), hooks crossspacekit.Hooks) *domainviews.Service {
+	events := newProjectEvents(hooks)
+	return domainviews.NewService(tx, viewskit.Collaborators{
+		SpaceAudit:         definition.AppendSpaceEventTx,
+		CatalogSearchTitle: viewskit.CatalogSearchTitleWriterFunc(domainsearch.Writer().WriteCatalogTitle),
+		ProjectEvents: viewskit.ProjectEventWriterFunc(func(ctx context.Context, tx *sql.Tx, actor viewskit.Actor, projectID, eventType, resourceType, resourceID string, revision int64, details any) error {
+			return events.AppendProjectEvent(ctx, tx, workitemkit.Actor{Subject: actor.Subject, Bearer: actor.Bearer, RequestID: actor.RequestID},
+				projectID, eventType, workitemkit.ProjectEventResource{Type: resourceType, ID: resourceID, Revision: revision}, details)
+		}),
+		SnapshotCalculator: querymetrics.SnapshotCalculator(holidays, definition.AuthorizeDetailMetricSnapshotTx),
+		ProjectViews:       domainviews.ProjectViewCommands(definition.ReadProjectViewCatalogTx, identity.RequireTenantAdminTx),
+		PanoramaViews:      querypanorama.ViewCommands(domainviews.CheckPanoramaViewRecordsTx),
+		Metrics: querymetrics.ViewCommands(workitem.AuthorizeViewInstallationTx, workitem.AuthorizeViewInstallationProjectTx,
+			domainviews.FindPanoramaMetricCommandSourceTx),
+		RelatedViewSettings: workitem.RelatedViewSettingsCommands(),
+	})
 }
 
 func viewsValidationOnlyHooks() viewsapi.Hooks {
@@ -82,11 +100,11 @@ func (svc service) bindViews(method, path string, credentials authz.CredentialSe
 	return authorizationHTTPBinding{
 		entry: entry,
 		handler: svc.authorizeAuthenticated(entry, func(ctx kratoshttp.Context, authenticated authenticatedHTTPRequest, subject authz.Subject) error {
-			requestID := authenticated.actor.RequestID
+			requestID := authenticated.requestID
 			actor := viewskit.Actor{Subject: subject, RequestID: requestID}
 			if authenticated.credential == authz.CredentialInstallationToken {
 				var err error
-				actor.Bearer, err = authz.NewInstallationBearer(subject, authenticated.installationTokenDigest)
+				actor.Bearer, err = authz.NewInstallationBearer(subject, authenticated.bearer.TokenDigest())
 				if err != nil {
 					return svc.storeError(ctx, requestID, invalidViewsApplicationToken())
 				}

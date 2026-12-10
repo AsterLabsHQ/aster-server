@@ -6,7 +6,7 @@ import (
 	"strings"
 
 	planningapi "ones.local/backend/internal/api/planning"
-	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/definitionkit/configmodel"
 )
 
 func validateDefinitionWorkPolicies(raw []byte) error {
@@ -128,7 +128,7 @@ func validateOverallScheduleJSON(raw json.RawMessage) error {
 	if err := validateObjectProperties(raw, "dateRangeFieldId", "estimateFieldId", "roleIds"); err != nil {
 		return err
 	}
-	var schedule store.WorkItemOverallSchedule
+	var schedule configmodel.WorkItemOverallSchedule
 	if err := json.Unmarshal(raw, &schedule); err != nil {
 		return err
 	}

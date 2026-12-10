@@ -8,12 +8,12 @@ import (
 	"testing"
 
 	domainworkitem "ones.local/backend/internal/domain/workitem"
-	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld"
 )
 
 type workItemFlowTestStore struct {
 	workItemTestService
-	actor   store.Principal
+	actor   testworld.Actor
 	project string
 	item    domainworkitem.CreateWorkItemInput
 	changed domainworkitem.UpdateWorkItemInput

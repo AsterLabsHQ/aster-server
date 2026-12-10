@@ -226,6 +226,13 @@ func projectRevisionForScope(ctx context.Context, tx *sql.Tx, actor Actor, proje
 	return revision, err
 }
 
+// AuthorizeProjectWorkItemsReadTx checks project membership or the live work
+// item read scope and project grant in an existing transaction.
+func AuthorizeProjectWorkItemsReadTx(ctx context.Context, tx *sql.Tx, actor Actor, projectID string) error {
+	_, err := projectRevisionForScope(ctx, tx, actor, projectID, applicationScopeWorkItemsRead, false)
+	return err
+}
+
 func projectRecordReadAccess(ctx context.Context, tx *sql.Tx, actor Actor, projectID string) (int64, bool, error) {
 	var revision int64
 	var role string

@@ -148,26 +148,32 @@ type (
 )
 
 var (
-	NewNativeNodeFixture             = domainworkitem.NewNativeNodeFixture
-	WithSearchWriter                 = domainworkitem.WithSearchWriter
-	WithRecordFlowWriter             = domainworkitem.WithRecordFlowWriter
-	WithReviewWriter                 = domainworkitem.WithReviewWriter
-	WithCrossSpaceHooks              = domainworkitem.WithCrossSpaceHooks
-	WithPlanningHooks                = domainworkitem.WithPlanningHooks
-	WithProjectEvents                = domainworkitem.WithProjectEvents
-	WithLinkCollaborators            = domainworkitem.WithLinkCollaborators
-	WithNotificationIntentReader     = domainworkitem.WithNotificationIntentReader
-	WithNotificationWriter           = domainworkitem.WithNotificationWriter
-	ValidRecordCommentID             = domainworkitem.ValidRecordCommentID
-	ValidWorkItemID                  = domainworkitem.ValidWorkItemID
-	ValidateRecordCommentMentionIDs  = domainworkitem.ValidateRecordCommentMentionIDs
-	ProjectRoleDefaultKeyLimits      = domainworkitem.ProjectRoleDefaultKeyLimits
-	ClearProjectRoleDefaultMemberTx  = domainworkitem.ClearProjectRoleDefaultMemberTx
-	PersistRecordNumberSeriesTx      = domainworkitem.PersistRecordNumberSeriesTx
-	ClearInactiveMemberAssignmentsTx = domainworkitem.ClearInactiveMemberAssignmentsTx
-	ClearMemberRecordRolesTx         = domainworkitem.ClearMemberRecordRolesTx
-	ClearMemberNodeAssigneesTx       = domainworkitem.ClearMemberNodeAssigneesTx
-	InvalidateMemberNodeVotesTx      = domainworkitem.InvalidateMemberNodeVotesTx
+	AuthorizeWorkTimeRecordReadTx     = domainworkitem.AuthorizeWorkTimeRecordReadTx
+	AuthorizeWorkTimeSummaryReadTx    = domainworkitem.AuthorizeWorkTimeSummaryReadTx
+	AuthorizeWorkTimeWriteTx          = domainworkitem.AuthorizeWorkTimeWriteTx
+	LookupWorkTimeIdempotencyTx       = domainworkitem.LookupWorkTimeIdempotencyTx
+	SaveWorkTimeIdempotencyTx         = domainworkitem.SaveWorkTimeIdempotencyTx
+	AuthorizeRecordNodePersonalPlanTx = domainworkitem.AuthorizeRecordNodePersonalPlanTx
+	NewNativeNodeFixture              = domainworkitem.NewNativeNodeFixture
+	WithSearchWriter                  = domainworkitem.WithSearchWriter
+	WithRecordFlowWriter              = domainworkitem.WithRecordFlowWriter
+	WithReviewWriter                  = domainworkitem.WithReviewWriter
+	WithCrossSpaceHooks               = domainworkitem.WithCrossSpaceHooks
+	WithPlanningHooks                 = domainworkitem.WithPlanningHooks
+	WithProjectEvents                 = domainworkitem.WithProjectEvents
+	WithLinkCollaborators             = domainworkitem.WithLinkCollaborators
+	WithNotificationIntentReader      = domainworkitem.WithNotificationIntentReader
+	WithNotificationWriter            = domainworkitem.WithNotificationWriter
+	ValidRecordCommentID              = domainworkitem.ValidRecordCommentID
+	ValidWorkItemID                   = domainworkitem.ValidWorkItemID
+	ValidateRecordCommentMentionIDs   = domainworkitem.ValidateRecordCommentMentionIDs
+	ProjectRoleDefaultKeyLimits       = domainworkitem.ProjectRoleDefaultKeyLimits
+	ClearProjectRoleDefaultMemberTx   = domainworkitem.ClearProjectRoleDefaultMemberTx
+	PersistRecordNumberSeriesTx       = domainworkitem.PersistRecordNumberSeriesTx
+	ClearInactiveMemberAssignmentsTx  = domainworkitem.ClearInactiveMemberAssignmentsTx
+	ClearMemberRecordRolesTx          = domainworkitem.ClearMemberRecordRolesTx
+	ClearMemberNodeAssigneesTx        = domainworkitem.ClearMemberNodeAssigneesTx
+	InvalidateMemberNodeVotesTx       = domainworkitem.InvalidateMemberNodeVotesTx
 )
 
 // New constructs a workitem Service backed by conn with domain/search comment indexing wired.

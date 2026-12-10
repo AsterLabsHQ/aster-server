@@ -11,7 +11,8 @@ import (
 	"ones.local/backend/internal/authz"
 	domainplanning "ones.local/backend/internal/domain/planning"
 	"ones.local/backend/internal/planningkit"
-	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/platform/errs"
+	"ones.local/backend/internal/testworld"
 )
 
 const crossProjectScheduleApplicationID = "96cc5edf-efe1-44f9-b8ff-a0a8fad6c56c"
@@ -25,7 +26,7 @@ type crossProjectScheduleTestStore struct {
 	preview                  domainplanning.CrossProjectPlanSchedulePreview
 	undoCalls                int
 	undoApplicationID        string
-	undoActor                store.Principal
+	undoActor                testworld.Actor
 	undoError                error
 }
 
@@ -216,7 +217,7 @@ func TestCrossProjectPlanScheduleUndoHTTP(t *testing.T) {
 		!strings.Contains(response.Body.String(), `"code":"application_operation_forbidden"`) {
 		t.Fatalf("application reached schedule undo: %d %s", response.Code, response.Body)
 	}
-	data.undoError = &store.Error{Status: http.StatusConflict, Code: "stale_cross_project_plan_schedule_application"}
+	data.undoError = &errs.Error{Status: http.StatusConflict, Code: "stale_cross_project_plan_schedule_application"}
 	if response := post(testToken, valid); response.Code != http.StatusConflict ||
 		!strings.Contains(response.Body.String(), `"code":"stale_cross_project_plan_schedule_application"`) {
 		t.Fatalf("stale undo: %d %s", response.Code, response.Body)

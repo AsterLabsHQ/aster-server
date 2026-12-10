@@ -429,7 +429,7 @@ func openReviewTestDB(t *testing.T) *sql.DB {
 	db := stdlib.OpenDB(*cfg)
 	t.Cleanup(func() { _ = db.Close() })
 
-	baseline, err := os.ReadFile(filepath.Join("..", "..", "store", "migrations", "0001_baseline.sql"))
+	baseline, err := os.ReadFile(filepath.Join("..", "..", "platform", "schema", "migrations", "0001_baseline.sql"))
 	mustReviewFixture(t, err)
 	tx, err := db.BeginTx(t.Context(), nil)
 	mustReviewFixture(t, err)

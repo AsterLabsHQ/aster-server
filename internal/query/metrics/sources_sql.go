@@ -478,6 +478,7 @@ func prepareProjectViewMetricPlan(
 	}
 	plan.permissionFiltered = !admin
 	plan.projectViewCriteriaAudience = view.CriteriaAudience
+	plan.projectView = &view
 	project, spaceName, editor, err := projectViewMetricProjectTx(ctx, tx, caller, projectID)
 	if err != nil {
 		return metricPlan{}, err
@@ -552,9 +553,13 @@ func (plan metricPlan) applyProjectViewSourceCriteria(
 		chartOpColFieldsJSON = string(rawFields)
 		chartOpColOptsJSON = string(rawOpts)
 	}
+	var captureRollup func(string, []string, bool, bool, bool) error
+	if plan.publicCapture != nil {
+		captureRollup = plan.publicCapture.rollupRecorder(source.ProjectID())
+	}
 	criteria, err := queryviews.PrepareProjectViewMetricCriteriaTx(
 		ctx, tx, caller.viewsCaller(), source.ProjectID(), source.TypeID(),
-		source.Admin(), source.Editor(), false, nil, view, plan.input.Search,
+		source.Admin(), source.Editor(), plan.publicOnly, captureRollup, view, plan.input.Search,
 		chartOpFilterJSON, chartOpColFieldsJSON, chartOpColOptsJSON, execute,
 	)
 	if err != nil {
@@ -648,6 +653,7 @@ func prepareMetricBoardChartPlan(
 		return metricPlan{}, err
 	}
 	plan.projectViewCriteriaAudience = resolved.projectViewCriteriaAudience
+	plan.projectView = resolved.projectView
 	plan.boardScope = &metricBoardDrilldownScope{SpaceID: board.SpaceID, ProjectID: board.ProjectID, Filters: filters}
 	plan.permissionFiltered = resolved.permissionFiltered || caller.isApplication()
 	state := []any{source.Kind, source.ProjectID, source.ViewID, resolved.projectViewRevision, resolved.panoramaState}

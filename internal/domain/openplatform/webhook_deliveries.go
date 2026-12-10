@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"ones.local/backend/internal/authz"
+	"ones.local/backend/internal/eventkit"
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/platform/errs"
 )
@@ -49,14 +50,15 @@ const crossSpaceDeliveryMemberAccessSQL = `(d.event_type NOT IN ('work_item.cros
 		(d.tenant_id, $6, d.payload #>> '{data,sourceProjectId}')
 	AND target_member.project_id = d.payload #>> '{data,targetProjectId}'))`
 
-// d is the queued projection, while s supplies its scoped project. The source outbox row retains emit-time suppression.
-const webhookDeliveryCustomerPayloadSQL = `CASE WHEN EXISTS (SELECT 1 FROM event_outbox o
+// The send-time access check starts from the sealed source envelope. The queued
+// projection must still identify the same source event and data.
+const webhookDeliveryCustomerPayloadSQL = `(SELECT subscription_customer_event(
+		o.tenant_id, o.project_id, o.event_type, ` + eventkit.CustomerOutboxSnapshotSQL + `, s.installation_id)
+	FROM event_outbox o
 	WHERE (o.tenant_id, o.project_id, o.event_id, o.position, o.event_type)
 	= (d.tenant_id, s.project_id, d.event_id, d.outbox_position, d.event_type) AND o.customer_visible
-	AND (d.event_type NOT IN ` + customerSnapshotRequiredEventTypesSQL + ` OR (
-		o.customer_payload->'event_id' = to_jsonb(d.event_id) AND d.payload->'event_id' = to_jsonb(d.event_id)
-		AND d.payload->'resource' = o.customer_payload->'resource' AND d.payload->'data' = o.customer_payload->'data')))
-	THEN subscription_customer_event(d.tenant_id, s.project_id, d.event_type, d.payload, s.installation_id) END`
+	AND d.payload->'event_id' = to_jsonb(d.event_id)
+	AND d.payload->'resource' = o.customer_payload->'resource' AND d.payload->'data' = o.customer_payload->'data')`
 
 type webhookDeliveryRow struct {
 	WebhookDelivery

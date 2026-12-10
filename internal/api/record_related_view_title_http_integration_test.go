@@ -13,16 +13,19 @@ import (
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 
 	"ones.local/backend/internal/api"
+	"ones.local/backend/internal/definitionkit"
+	"ones.local/backend/internal/definitionkit/configmodel"
 	domainidentity "ones.local/backend/internal/domain/identity"
 	domainworkitem "ones.local/backend/internal/domain/workitem"
-	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld"
+	"ones.local/backend/internal/workitemkit"
 )
 
 func TestRecordRelatedViewTitleHTTPOnPostgres(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
 	db := workItemConfigurationHTTPDB(t, ctx)
-	repo, identity := newIdentityTestRepository(db)
+	identity := newIdentityTestService(db)
 	tenant, err := identity.CreateTenant(ctx, domainidentity.CreateTenantInput{
 		Slug: "view-title", Name: "关联视图标题验收", AdminLogin: "view-title-admin", AdminName: "视图管理员",
 	})
@@ -31,7 +34,7 @@ func TestRecordRelatedViewTitleHTTPOnPostgres(t *testing.T) {
 	}
 	authFor := func(memberID string) string {
 		t.Helper()
-		actor := store.Principal{TenantID: tenant.TenantID, MemberID: memberID}
+		actor := testworld.Actor{TenantID: tenant.TenantID, MemberID: memberID}
 		credential, err := identity.IssueMemberAccessToken(ctx, identityTestSubject(t, actor), memberID, domainidentity.IssueMemberAccessTokenInput{Name: "标题验收凭据"})
 		if err != nil {
 			t.Fatal(err)
@@ -40,7 +43,7 @@ func TestRecordRelatedViewTitleHTTPOnPostgres(t *testing.T) {
 	}
 	admin := authFor(tenant.Setup.MemberID)
 	handler := kratoshttp.NewServer(kratoshttp.Timeout(10 * time.Second))
-	if err := api.Register(handler, api.Config{Identity: identity, Definition: newDefinitionTestService(db, identity), WorkItem: newWorkItemTestService(db, repo)}); err != nil {
+	if err := api.Register(handler, api.Config{Identity: identity, Definition: newDefinitionTestService(db, identity), WorkItem: newWorkItemTestService(db)}); err != nil {
 		t.Fatal(err)
 	}
 	server := httptest.NewServer(handler)
@@ -58,16 +61,16 @@ func TestRecordRelatedViewTitleHTTPOnPostgres(t *testing.T) {
 	const projects, spaces, templates = "/open/v1/projects", "/open/v1/spaces", "/open/v1/templates"
 	const viewID, fallback = "default-deliveries", "固定交付视图"
 	const marker, changedMarker = "private-view-title-marker", "changed-view-title-marker"
-	nameParts := func(prefix string) []store.ProjectRelatedViewNamePart {
-		return []store.ProjectRelatedViewNamePart{{Text: prefix}, {RecordTitle: true}, {Text: " / "}, {FieldID: "phase"},
+	nameParts := func(prefix string) []configmodel.ProjectRelatedViewNamePart {
+		return []configmodel.ProjectRelatedViewNamePart{{Text: prefix}, {RecordTitle: true}, {Text: " / "}, {FieldID: "phase"},
 			{Text: " / "}, {FieldID: "private-review"}}
 	}
-	setTitle := func(config store.ProjectDefinition, prefix string) store.ProjectDefinition {
+	setTitle := func(config configmodel.ProjectDefinition, prefix string) configmodel.ProjectDefinition {
 		view := &config.Forms[0].DetailLayout.Tabs[0].RelatedViews[0]
 		view.Name, view.NameTemplate = fallback, nameParts(prefix)
 		return config
 	}
-	assertDefinition := func(config *store.ProjectDefinition, prefix string) {
+	assertDefinition := func(config *configmodel.ProjectDefinition, prefix string) {
 		t.Helper()
 		if config == nil || len(config.Forms) != 1 || config.Forms[0].DetailLayout == nil ||
 			len(config.Forms[0].DetailLayout.Tabs) != 1 || len(config.Forms[0].DetailLayout.Tabs[0].RelatedViews) == 0 {
@@ -78,18 +81,18 @@ func TestRecordRelatedViewTitleHTTPOnPostgres(t *testing.T) {
 			t.Fatalf("authoring configuration did not retain the template: %+v", view)
 		}
 	}
-	space := configurationHTTPDecode[store.Space](h, http.MethodPost, spaces, admin, map[string]string{"name": "标题配置空间"}, http.StatusCreated)
-	createProject := func(name, templateID string, templateRevision int64) store.Project {
+	space := configurationHTTPDecode[definitionkit.Space](h, http.MethodPost, spaces, admin, map[string]string{"name": "标题配置空间"}, http.StatusCreated)
+	createProject := func(name, templateID string, templateRevision int64) definitionkit.Project {
 		t.Helper()
-		project := configurationHTTPDecode[store.Project](h, http.MethodPost, projects, admin,
-			store.CreateProjectInput{Name: name, SpaceID: space.ID, TemplateID: templateID, TemplateRevision: templateRevision}, http.StatusCreated)
+		project := configurationHTTPDecode[definitionkit.Project](h, http.MethodPost, projects, admin,
+			configmodel.CreateProjectInput{Name: name, SpaceID: space.ID, TemplateID: templateID, TemplateRevision: templateRevision}, http.StatusCreated)
 		h.request(http.MethodPut, projects+"/"+project.ID+"/members/"+allowed.ID, admin, map[string]string{"role": "viewer"}, http.StatusOK)
 		return project
 	}
 	project := createProject("工作项目", "", 0)
 	projectPath := projects + "/" + project.ID
 	definitionDraft := h.definitionDraft(admin, project.ID)
-	saveTitle := func(config store.ProjectDefinition, prefix string) store.ProjectDefinitionDraft {
+	saveTitle := func(config configmodel.ProjectDefinition, prefix string) configmodel.ProjectDefinitionDraft {
 		t.Helper()
 		draft := definitionDraft.save(setTitle(config, prefix))
 		assertDefinition(&draft.Configuration, prefix)
@@ -109,16 +112,16 @@ func TestRecordRelatedViewTitleHTTPOnPostgres(t *testing.T) {
 			values["private-review"] = raw
 		}
 		return configurationHTTPDecode[domainworkitem.WorkItemSnapshot](h, http.MethodPost, projects+"/"+projectID+"/records", admin,
-			store.CreateRecordInput{TypeID: "delivery", Title: title, Values: values, RoleAssignments: map[string][]string{"review-reader": {allowed.ID}}},
+			workitemkit.CreateWorkItemInput{TypeID: "delivery", Title: title, Values: values, RoleAssignments: map[string][]string{"review-reader": {allowed.ID}}},
 			http.StatusCreated)
 	}
-	assertRuntime := func(projectID string, record domainworkitem.WorkItemSnapshot, auth, want string, forbidden ...string) store.RecordForm {
+	assertRuntime := func(projectID string, record domainworkitem.WorkItemSnapshot, auth, want string, forbidden ...string) workitemkit.RecordForm {
 		t.Helper()
 		path := projects + "/" + projectID + "/records/" + record.ID
 		viewPath := path + "/related-views/" + viewID
 		detailRaw := h.request(http.MethodGet, path+"/detail-form", auth, nil, http.StatusOK)
 		pageRaw := h.request(http.MethodGet, viewPath, auth, nil, http.StatusOK)
-		queryRaw := h.request(http.MethodPost, viewPath+":query", auth, store.RecordRelatedViewQuery{SkipViewDefaults: true}, http.StatusOK)
+		queryRaw := h.request(http.MethodPost, viewPath+":query", auth, workitemkit.RecordRelatedViewQuery{SkipViewDefaults: true}, http.StatusOK)
 		for _, raw := range [][]byte{detailRaw, pageRaw, queryRaw} {
 			for _, key := range append([]string{`"nameTemplate"`, `"recordTitle"`}, forbidden...) {
 				if bytes.Contains(raw, []byte(key)) {
@@ -126,7 +129,7 @@ func TestRecordRelatedViewTitleHTTPOnPostgres(t *testing.T) {
 				}
 			}
 		}
-		var detail store.RecordForm
+		var detail workitemkit.RecordForm
 		if err := json.Unmarshal(detailRaw, &detail); err != nil {
 			t.Fatal(err)
 		}
@@ -163,20 +166,20 @@ func TestRecordRelatedViewTitleHTTPOnPostgres(t *testing.T) {
 
 	second := saveTitle(definitionDraft.read().Configuration, projectV2)
 	assertRuntime(project.ID, anchor, allowedAuth, projectV1+newTitle+" / 待处理 / "+changedMarker)
-	preview := configurationHTTPDecode[store.ProjectTemplateCapturePreview](h, http.MethodGet,
+	preview := configurationHTTPDecode[configmodel.ProjectTemplateCapturePreview](h, http.MethodGet,
 		projectPath+"/template-capture-preview", admin, nil, http.StatusOK)
 	assertDefinition(preview.Definition, projectV1)
-	template := configurationHTTPDecode[store.Template](h, http.MethodPost, templates, admin,
-		store.CreateTemplateInput{ProjectID: project.ID, Name: "标题配置模板", DraftOnly: true,
+	template := configurationHTTPDecode[configmodel.Template](h, http.MethodPost, templates, admin,
+		configmodel.CreateTemplateInput{ProjectID: project.ID, Name: "标题配置模板", DraftOnly: true,
 			CapturePreviewHash: preview.PreviewHash}, http.StatusCreated)
 	templatePath := templates + "/" + template.ID + "/draft"
-	readTemplate := func() store.ProjectTemplateDraft {
+	readTemplate := func() configmodel.ProjectTemplateDraft {
 		t.Helper()
-		return configurationHTTPDecode[store.ProjectTemplateDraft](h, http.MethodGet, templatePath, admin, nil, http.StatusOK)
+		return configurationHTTPDecode[configmodel.ProjectTemplateDraft](h, http.MethodGet, templatePath, admin, nil, http.StatusOK)
 	}
-	publishTemplate := func(draft store.ProjectTemplateDraft) store.ProjectTemplateRelease {
+	publishTemplate := func(draft configmodel.ProjectTemplateDraft) configmodel.ProjectTemplateRelease {
 		t.Helper()
-		return configurationHTTPDecode[store.ProjectTemplateRelease](h, http.MethodPost, templatePath+":publish", admin,
+		return configurationHTTPDecode[configmodel.ProjectTemplateRelease](h, http.MethodPost, templatePath+":publish", admin,
 			map[string]int64{"draftRevision": draft.DraftRevision}, http.StatusOK)
 	}
 	captured := readTemplate()
@@ -188,8 +191,8 @@ func TestRecordRelatedViewTitleHTTPOnPostgres(t *testing.T) {
 
 	templateDraft := readTemplate()
 	changed := setTitle(*templateDraft.Definition, templateV2)
-	savedTemplate := configurationHTTPDecode[store.ProjectTemplateDraft](h, http.MethodPut, templatePath, admin,
-		store.SaveProjectTemplateDraftInput{DraftRevision: templateDraft.DraftRevision, Name: template.Name, Definition: &changed}, http.StatusOK)
+	savedTemplate := configurationHTTPDecode[configmodel.ProjectTemplateDraft](h, http.MethodPut, templatePath, admin,
+		configmodel.SaveProjectTemplateDraftInput{DraftRevision: templateDraft.DraftRevision, Name: template.Name, Definition: &changed}, http.StatusOK)
 	assertDefinition(savedTemplate.Definition, templateV2)
 	templateSecond := publishTemplate(savedTemplate)
 	newTemplateProject := createProject("模板新版项目", template.ID, templateSecond.Revision)

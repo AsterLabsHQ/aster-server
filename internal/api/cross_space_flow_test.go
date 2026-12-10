@@ -8,18 +8,18 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/authz"
-	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/crossspacekit"
 )
 
 type crossSpaceFlowHTTPTestStore struct {
 	crossSpaceTestService
 	path  [3]string
-	rules store.CrossSpaceFlowRulesInput
+	rules crossspacekit.CrossSpaceFlowRulesInput
 }
 
-func (s *crossSpaceFlowHTTPTestStore) SetCrossSpaceFlowRules(_ context.Context, _ authz.Subject, _ string, spaceID, relationID, direction string, input store.CrossSpaceFlowRulesInput) (store.CrossSpaceFlowDirection, error) {
+func (s *crossSpaceFlowHTTPTestStore) SetCrossSpaceFlowRules(_ context.Context, _ authz.Subject, _ string, spaceID, relationID, direction string, input crossspacekit.CrossSpaceFlowRulesInput) (crossspacekit.CrossSpaceFlowDirection, error) {
 	s.path, s.rules = [3]string{spaceID, relationID, direction}, input
-	return store.CrossSpaceFlowDirection{}, nil
+	return crossspacekit.CrossSpaceFlowDirection{}, nil
 }
 
 func TestCrossSpaceFlowTriggerTransport(t *testing.T) {

@@ -7,15 +7,16 @@ import (
 	"strings"
 	"testing"
 
+	"ones.local/backend/internal/definitionkit/configmodel"
 	"ones.local/backend/internal/domain/definition"
-	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/platform/errs"
 )
 
 type projectTemplateTestStore struct {
 	configurationTestStore
 	actor         definition.Actor
 	template      string
-	draft         store.SaveProjectTemplateDraftInput
+	draft         configmodel.SaveProjectTemplateDraftInput
 	published     int64
 	publishedAuto bool
 	previewed     int64
@@ -47,9 +48,9 @@ func (s *projectTemplateTestStore) PublishTemplateDraft(_ context.Context, actor
 func (s *projectTemplateTestStore) ValidateTemplateDraftPublication(_ context.Context, actor definition.Actor, template string, revision int64) (definition.ProjectTemplatePublicationPreview, error) {
 	s.actor, s.template, s.validated = actor, template, revision
 	return definition.ProjectTemplatePublicationPreview{DraftRevision: revision, CanPublish: false,
-		Issues: []store.TemplatePublicationIssue{
-			{Code: "invalid_module_type", Message: "Missing type", Location: &store.TemplatePublicationLocation{Section: "modules", ID: "project-nav", Name: "Project nav"}},
-			{Code: "invalid_workflow_role", Message: "Missing role", Location: &store.TemplatePublicationLocation{Section: "workflows", ID: "review", ItemID: "verification"}},
+		Issues: []configmodel.TemplatePublicationIssue{
+			{Code: "invalid_module_type", Message: "Missing type", Location: &configmodel.TemplatePublicationLocation{Section: "modules", ID: "project-nav", Name: "Project nav"}},
+			{Code: "invalid_workflow_role", Message: "Missing role", Location: &configmodel.TemplatePublicationLocation{Section: "workflows", ID: "review", ItemID: "verification"}},
 		}}, s.validationErr
 }
 
@@ -274,7 +275,7 @@ func TestProjectTemplatePublicationValidationRoute(t *testing.T) {
 		{"missing revision", `{}`, `invalid_revision`, http.StatusBadRequest, 0, nil},
 		{"unknown property", `{"draftRevision":3,"publish":true}`, `invalid_json`, http.StatusBadRequest, 0, nil},
 		{"stale revision", `{"draftRevision":1}`, `stale_template_draft`, http.StatusConflict, 1,
-			&store.Error{Status: http.StatusConflict, Code: "stale_template_draft", Message: "Draft was updated"}},
+			&errs.Error{Status: http.StatusConflict, Code: "stale_template_draft", Message: "Draft was updated"}},
 		{"publication blockers", `{"draftRevision":3}`, `"canPublish":false,"issues":[{"code":"invalid_module_type","message":"Missing type","location":{"section":"modules","id":"project-nav","name":"Project nav"}},{"code":"invalid_workflow_role","message":"Missing role","location":{"section":"workflows","id":"review","itemId":"verification"}}]`, http.StatusOK, 3, nil},
 	} {
 		t.Run(test.name, func(t *testing.T) {

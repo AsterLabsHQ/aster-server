@@ -8,8 +8,9 @@ import (
 	"testing"
 	"time"
 
+	"ones.local/backend/internal/definitionkit/configmodel"
 	domainworkitem "ones.local/backend/internal/domain/workitem"
-	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld"
 )
 
 const (
@@ -19,7 +20,7 @@ const (
 
 type nodeFlowTestStore struct {
 	workItemTestService
-	actor                             store.Principal
+	actor                             testworld.Actor
 	project                           string
 	record                            string
 	node                              string
@@ -28,9 +29,9 @@ type nodeFlowTestStore struct {
 	key, notificationToken, withdrawn string
 }
 
-func (s *nodeFlowTestStore) RecordNodeSubmissionFlow(_ context.Context, actor domainworkitem.Actor, projectID, recordID string) (store.RecordNodeFlow, error) {
+func (s *nodeFlowTestStore) RecordNodeSubmissionFlow(_ context.Context, actor domainworkitem.Actor, projectID, recordID string) (configmodel.RecordNodeFlow, error) {
 	s.actor, s.project, s.record = workItemActorPrincipal(actor), projectID, recordID
-	return store.RecordNodeFlow{RecordID: recordID, Revision: 4, SubmissionProfile: "standard", Nodes: []store.RecordNode{
+	return configmodel.RecordNodeFlow{RecordID: recordID, Revision: 4, SubmissionProfile: "standard", Nodes: []configmodel.RecordNode{
 		{NodeID: "review", SubmissionRevision: initialNodeFlowRevision},
 	}}, nil
 }
@@ -59,9 +60,9 @@ func fixtureNodeIntentReceipt() domainworkitem.RecordNodeIntentReceipt {
 	return domainworkitem.RecordNodeIntentReceipt{ID: httpTestRecordID, AcceptedAt: accepted, ExpiresAt: accepted.Add(time.Minute)}
 }
 
-func (s *nodeFlowTestStore) SetRecordNodeAssignees(_ context.Context, actor domainworkitem.Actor, projectID, recordID, nodeID string, input domainworkitem.SetRecordNodeAssigneesInput) (store.RecordNodeFlow, error) {
+func (s *nodeFlowTestStore) SetRecordNodeAssignees(_ context.Context, actor domainworkitem.Actor, projectID, recordID, nodeID string, input domainworkitem.SetRecordNodeAssigneesInput) (configmodel.RecordNodeFlow, error) {
 	s.actor, s.project, s.record, s.node, s.owners = workItemActorPrincipal(actor), projectID, recordID, nodeID, input
-	return store.RecordNodeFlow{RecordID: recordID, Revision: 5}, nil
+	return configmodel.RecordNodeFlow{RecordID: recordID, Revision: 5}, nil
 }
 
 func TestNodeFlowAssigneeReplacementContract(t *testing.T) {

@@ -12,9 +12,10 @@ import (
 	"time"
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
+
 	"ones.local/backend/internal/authz"
+	"ones.local/backend/internal/platform/errs"
 	querysearch "ones.local/backend/internal/query/search"
-	"ones.local/backend/internal/store"
 )
 
 type globalSearchHTTPStore struct {
@@ -175,7 +176,7 @@ func TestSuggestSearchHTTPTransportAndApplicationIdentity(t *testing.T) {
 	if res := request("?q=secret", ""); res.Code != http.StatusUnauthorized || repo.suggestCalls != 3 {
 		t.Fatalf("unauthenticated suggestion request reached storage: %d %s", res.Code, res.Body)
 	}
-	repo.err = &store.Error{Code: "insufficient_scope", Message: "application scope required", Status: http.StatusForbidden}
+	repo.err = &errs.Error{Code: "insufficient_scope", Message: "application scope required", Status: http.StatusForbidden}
 	if res := request("?q=secret", oauthTestAccessToken); res.Code != http.StatusForbidden ||
 		!strings.Contains(res.Body.String(), `"code":"insufficient_scope"`) || strings.Contains(res.Body.String(), "secret") {
 		t.Fatalf("suggestion storage error was not mapped: %d %s", res.Code, res.Body)

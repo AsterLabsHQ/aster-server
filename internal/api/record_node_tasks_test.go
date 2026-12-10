@@ -10,14 +10,14 @@ import (
 	"ones.local/backend/internal/authz"
 	domainplanning "ones.local/backend/internal/domain/planning"
 	"ones.local/backend/internal/planningkit"
-	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld"
 )
 
 const testTaskNodeBindingRevision = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 
 type recordNodeTaskHTTPStore struct {
 	testStore
-	actor  store.Principal
+	actor  testworld.Actor
 	node   string
 	input  domainplanning.SetRecordTaskNodeInput
 	writes int

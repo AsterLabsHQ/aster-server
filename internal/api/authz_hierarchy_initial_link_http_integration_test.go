@@ -6,9 +6,10 @@ import (
 	"net/http"
 	"testing"
 
+	"ones.local/backend/internal/definitionkit/configmodel"
 	domainworkitem "ones.local/backend/internal/domain/workitem"
-	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/testworld"
+	"ones.local/backend/internal/workitemkit"
 )
 
 func TestAuthorizationHierarchyInitialLinkHTTPOnPostgres(t *testing.T) {
@@ -18,28 +19,28 @@ func TestAuthorizationHierarchyInitialLinkHTTPOnPostgres(t *testing.T) {
 	draft := authzWorldResult(world.definitions.ProjectDefinitionDraft(world.ctx, world.adminActor, world.project.ID)).require(t)
 	definition := draft.Configuration
 	definition.Types = append(definition.Types,
-		store.ProjectWorkItemType{ID: rootType, Key: rootType, Name: "层级根类型"},
-		store.ProjectWorkItemType{ID: leafType, Key: leafType, Name: "层级叶类型"},
+		configmodel.ProjectWorkItemType{ID: rootType, Key: rootType, Name: "层级根类型"},
+		configmodel.ProjectWorkItemType{ID: leafType, Key: leafType, Name: "层级叶类型"},
 	)
 	definition.Relations = append(definition.Relations,
-		store.Relation{ID: bounded, Name: "层级叶子", ReverseName: "有限父项", SourceTypeID: rootType, TargetTypeID: leafType, Hierarchy: true},
-		store.Relation{ID: recursive, Name: "递归子项", ReverseName: "递归父项", SourceTypeID: "ticket-world", TargetTypeID: "ticket-world", Hierarchy: true},
+		configmodel.Relation{ID: bounded, Name: "层级叶子", ReverseName: "有限父项", SourceTypeID: rootType, TargetTypeID: leafType, Hierarchy: true},
+		configmodel.Relation{ID: recursive, Name: "递归子项", ReverseName: "递归父项", SourceTypeID: "ticket-world", TargetTypeID: "ticket-world", Hierarchy: true},
 	)
 	draft = authzWorldResult(world.definitions.SaveProjectDefinitionDraft(world.ctx, world.adminActor, world.project.ID,
-		store.SaveProjectDefinitionDraftInput{Revision: draft.Revision, BaseProjectRevision: draft.BaseProjectRevision, Configuration: definition})).require(t)
+		configmodel.SaveProjectDefinitionDraftInput{Revision: draft.Revision, BaseProjectRevision: draft.BaseProjectRevision, Configuration: definition})).require(t)
 	authzWorldResult(world.definitions.PublishProjectDefinitionDraft(world.ctx, world.adminActor, world.project.ID,
-		store.PublishProjectDefinitionDraftInput{Revision: draft.Revision, BaseProjectRevision: draft.BaseProjectRevision})).require(t)
+		configmodel.PublishProjectDefinitionDraftInput{Revision: draft.Revision, BaseProjectRevision: draft.BaseProjectRevision})).require(t)
 
 	projectPath := "/open/v1/projects/" + world.project.ID
 	recordsPath, linksPath := projectPath+"/records", projectPath+"/links"
-	makeRoot := func(title string) store.Record {
+	makeRoot := func(title string) workitemkit.Record {
 		t.Helper()
 		return authzWorldResult(createAPITestRecord(world.http.t, world.workItems, world.ctx, world.admin, world.project.ID,
-			store.CreateRecordInput{TypeID: rootType, Title: title}, "")).require(t)
+			workitemkit.CreateWorkItemInput{TypeID: rootType, Title: title}, "")).require(t)
 	}
 	parent, other := makeRoot("可见父项"), makeRoot("另一可见父项")
-	input := store.CreateRecordInput{TypeID: leafType, Title: "管理员新建层级项",
-		InitialLinks: []store.CreateRecordInitialLink{{RelationID: bounded, Direction: "reverse", RecordID: parent.ID}}}
+	input := workitemkit.CreateWorkItemInput{TypeID: leafType, Title: "管理员新建层级项",
+		InitialLinks: []workitemkit.CreateRecordInitialLink{{RelationID: bounded, Direction: "reverse", RecordID: parent.ID}}}
 	child := configurationHTTPDecode[domainworkitem.WorkItemSnapshot](world.http, http.MethodPost, recordsPath, world.owner, input, http.StatusCreated)
 	assertParent := func(id string) {
 		t.Helper()
@@ -50,7 +51,7 @@ func TestAuthorizationHierarchyInitialLinkHTTPOnPostgres(t *testing.T) {
 	}
 	assertParent(parent.ID)
 	world.http.request(http.MethodPost, linksPath, world.reader,
-		store.Link{RelationID: bounded, SourceID: parent.ID, TargetID: child.ID}, http.StatusCreated)
+		workitemkit.Link{RelationID: bounded, SourceID: parent.ID, TargetID: child.ID}, http.StatusCreated)
 	schema := configurationHTTPDecode[domainworkitem.ProjectRecordSchema](world.http, http.MethodGet, projectPath+"/record-schema", world.reader, nil, http.StatusOK)
 	move := domainworkitem.ReplaceLinkInput{Direction: "inbound", AnchorID: child.ID, PreviousID: parent.ID,
 		ReplacementID: other.ID, ExpectedConfigRevision: schema.ConfigRevision}
@@ -61,9 +62,9 @@ func TestAuthorizationHierarchyInitialLinkHTTPOnPostgres(t *testing.T) {
 	assertParent(other.ID)
 
 	candidate := world.ticket("看不到祖先的递归父项", "", "1", false)
-	recursiveInput := store.CreateRecordInput{TypeID: "ticket-world", Title: "递归子项",
+	recursiveInput := workitemkit.CreateWorkItemInput{TypeID: "ticket-world", Title: "递归子项",
 		Values:       map[string]json.RawMessage{"state-world": json.RawMessage(`"done-world"`)},
-		InitialLinks: []store.CreateRecordInitialLink{{RelationID: recursive, Direction: "reverse", RecordID: candidate.ID}}}
+		InitialLinks: []workitemkit.CreateRecordInitialLink{{RelationID: recursive, Direction: "reverse", RecordID: candidate.ID}}}
 	command := world.query(http.MethodPost, world.reader, "", func(string) (string, any) { return recordsPath, recursiveInput })
 	before := captureAuthzWorld(t, "recursive parent without a retained ancestry", command, http.StatusForbidden, 1)
 	candidateDetail := world.get(world.reader, recordsPath+"/"+candidate.ID)
@@ -72,7 +73,7 @@ func TestAuthorizationHierarchyInitialLinkHTTPOnPostgres(t *testing.T) {
 	for i := 1; i <= 10; i++ {
 		hidden := world.ticket(fmt.Sprintf("受限祖先 %d", i), "", "2", true)
 		world.http.request(http.MethodPost, linksPath, world.owner,
-			store.Link{RelationID: recursive, SourceID: hidden.ID, TargetID: current.ID}, http.StatusCreated)
+			workitemkit.Link{RelationID: recursive, SourceID: hidden.ID, TargetID: current.ID}, http.StatusCreated)
 		current = hidden
 	}
 	world.http.expectProblem(http.MethodGet, recordsPath+"/"+current.ID, world.reader, nil, http.StatusNotFound, "record_not_found")

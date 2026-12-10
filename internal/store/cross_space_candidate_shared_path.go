@@ -1,6 +1,0 @@
-package store
-
-import "ones.local/backend/internal/crossspacekit"
-
-type CrossSpaceCandidateSharedPath = crossspacekit.CrossSpaceCandidateSharedPath
-type CrossSpaceCandidateSharedPathOption = crossspacekit.CrossSpaceCandidateSharedPathOption

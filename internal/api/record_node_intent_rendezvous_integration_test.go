@@ -1,0 +1,380 @@
+package api_test
+
+import (
+	"database/sql"
+	"encoding/json"
+	"net/http"
+	"slices"
+	"testing"
+
+	"ones.local/backend/internal/definitionkit/configmodel"
+	platformdb "ones.local/backend/internal/platform/db"
+	"ones.local/backend/internal/platform/schema"
+	"ones.local/backend/internal/testworld"
+	"ones.local/backend/internal/testworld/pgfixture"
+	"ones.local/backend/internal/testworld/projectfixture"
+	"ones.local/backend/internal/usecase/nodecomplete"
+	"ones.local/backend/internal/workitemkit"
+)
+
+func TestRecordNodeIntentPrivateReviewRendezvousOnPostgres(t *testing.T) {
+	ctx := t.Context()
+	db := pgfixture.Open(t, ctx)
+	world := projectfixture.New(db)
+	nodeWorker := nodecomplete.New(platformdb.NewTxManager(db), world.WorkItems)
+	admin := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID}
+	first := testworld.Actor{TenantID: admin.TenantID, MemberID: "zhou"}
+	second := testworld.Actor{TenantID: admin.TenantID, MemberID: "chen"}
+	space, err := world.Definition.CreateSpace(ctx, definitionActorForAPITest(t, admin), "私有会签")
+	must(t, err)
+	config := projectfixture.ReviewConclusionDefinition()
+	flow := config.Workflows[0].NodeFlow
+	intake := &flow.Nodes[0]
+	intake.Completion, intake.RoleIDs, intake.Conclusion = "all", []string{"lead", "developer"}, flow.Nodes[2].Conclusion
+	intake.Conclusion.Rules[0].Comparison, intake.Conclusion.Rules[0].Percent = workitemkit.NodeConclusionVeto, nil
+	flow.Nodes[2].Conclusion = nil
+	config.Types[0].FieldBindings[1].ReadRoleIDs = []string{"lead"}
+	config.Types[0].FieldBindings[1].WriteRoleIDs = []string{"lead"}
+	config.Forms[0].Fields = append(config.Forms[0].Fields, configmodel.ProjectFormField{FieldID: "evidence"})
+	single := projectfixture.ReviewConclusionDefinition().Workflows[0]
+	single.ID, single.Key, single.Name = "single-review", "single-review", "任选负责人评审"
+	single.NodeFlow.Nodes[0].Conclusion = single.NodeFlow.Nodes[2].Conclusion
+	single.NodeFlow.Nodes[0].Conclusion.Overall = ""
+	single.NodeFlow.Nodes[0].Conclusion.Rules = nil
+	single.NodeFlow.Nodes[0].Conclusion.FallbackOptionID = ""
+	single.NodeFlow.Nodes[2].Conclusion = nil
+	config.Workflows = append(config.Workflows, single)
+	config.Types[0].WorkflowIDs = append(config.Types[0].WorkflowIDs, single.ID)
+	release := publishAPITestTemplate(t, world, admin, space.ID, config)
+	project, err := createAPITestProjectFromTemplate(t, ctx, world, admin, configmodel.CreateProjectInput{Name: "私有会签", SpaceID: space.ID}, release)
+	must(t, err)
+	for _, member := range []testworld.Actor{first, second} {
+		_, err := world.Definition.SetProjectMember(ctx, definitionActorForAPITest(t, admin), project.ID, member.MemberID, "editor")
+		must(t, err)
+	}
+	record, err := createAPITestRecord(t, world.WorkItems, ctx, admin, project.ID, workitemkit.CreateWorkItemInput{TypeID: "delivery", Title: "需要会签",
+		Values:          map[string]json.RawMessage{"extended": json.RawMessage("true")},
+		RoleAssignments: map[string][]string{"lead": {first.MemberID}, "developer": {second.MemberID}, "qa": {second.MemberID}}}, "")
+	must(t, err)
+
+	command := func(member testworld.Actor, conclusion string, values map[string]json.RawMessage) workitemkit.RecordNodeActionInput {
+		t.Helper()
+		view, err := world.WorkItems.RecordNodeSubmissionFlow(ctx, workItemActorForAPITest(t, member), project.ID, record.ID)
+		must(t, err)
+		node := requireNodeState(t, view, "intake", "active")
+		if !node.CanSubmit || !node.SubmissionRevision.Valid() {
+			t.Fatalf("owner lacks admission: %+v", node)
+		}
+		return workitemkit.RecordNodeActionInput{Revision: node.SubmissionRevision, Attempt: node.Attempt,
+			Action: "confirm", ConclusionID: conclusion, Comment: member.MemberID + "-opinion", Values: values}
+	}
+	enqueue := func(member testworld.Actor, key string, input workitemkit.RecordNodeActionInput) workitemkit.RecordNodeIntentReceipt {
+		t.Helper()
+		receipt, err := world.WorkItems.EnqueueRecordNodeIntent(ctx, workItemActorForAPITest(t, member), project.ID, record.ID, "intake", key, input)
+		must(t, err)
+		return receipt
+	}
+	run := func() {
+		t.Helper()
+		worked, err := nodeWorker.RunNextRecordNodeIntent(ctx)
+		must(t, err)
+		if !worked {
+			t.Fatal("expected a due intent")
+		}
+	}
+	auditVoters := func() []string {
+		t.Helper()
+		rows, err := db.QueryContext(ctx, `SELECT actor_member_id FROM audit_events
+            WHERE (tenant_id,project_id,resource_id)=($1,$2,$3) AND event_type='work_item.node_confirmed'
+            ORDER BY actor_member_id`, admin.TenantID, project.ID, record.ID)
+		must(t, err)
+		defer rows.Close()
+		var voters []string
+		for rows.Next() {
+			var memberID string
+			must(t, rows.Scan(&memberID))
+			voters = append(voters, memberID)
+		}
+		must(t, rows.Err())
+		return voters
+	}
+	private := func() {
+		t.Helper()
+		view, err := world.Nodes.RecordNodeFlow(ctx, workItemActorForAPITest(t, admin), project.ID, record.ID)
+		must(t, err)
+		if node := requireNodeState(t, view, "intake", "active"); len(node.ConfirmedMemberIDs) != 0 || node.Conclusion != nil {
+			t.Fatalf("provisional review facts reached the active attempt: %+v", node)
+		}
+		if got := auditVoters(); len(got) != 0 {
+			t.Fatalf("provisional opinions reached the public transition ledger: %v", got)
+		}
+	}
+	state := func(receipt workitemkit.RecordNodeIntentReceipt, want, diagnostic string) {
+		t.Helper()
+		var got string
+		var code sql.NullString
+		must(t, db.QueryRowContext(ctx, `SELECT state,diagnostic_code FROM record_node_intents WHERE (tenant_id,project_id,id)=($1,$2,$3)`,
+			admin.TenantID, project.ID, receipt.ID).Scan(&got, &code))
+		if got != want || (diagnostic != "" && code.String != diagnostic) {
+			t.Fatalf("private intent state %s / %s, want %s / %s", got, code.String, want, diagnostic)
+		}
+	}
+
+	form := map[string]json.RawMessage{"extended": json.RawMessage("false"), "evidence": json.RawMessage(`"validated protected evidence"`)}
+	firstInput := command(first, "go", form)
+	firstConsent := enqueue(first, "first-private-vote", firstInput)
+	if !firstConsent.ExpiresAt.IsZero() {
+		t.Fatalf("round-bound vote advertises a processing deadline: %v", firstConsent.ExpiresAt)
+	}
+	run()
+	private()
+	state(firstConsent, "pending", "node_intent_waiting_for_countersignatures")
+
+	_, err = world.WorkItems.EnqueueRecordNodeIntent(ctx, workItemActorForAPITest(t, second), project.ID, record.ID, "intake", "forbidden-form", command(second, "go", form))
+	requireDomainError(t, err, http.StatusForbidden, "field_write_forbidden")
+	failedInput := command(second, "nogo", nil)
+	failed := enqueue(second, "second-veto", failedInput)
+	run()
+	private()
+	state(failed, "pending", "")
+	if replay := enqueue(second, "second-veto", failedInput); replay != failed {
+		t.Fatalf("review veto changed its accepted receipt: %+v", replay)
+	}
+
+	_, err = world.Definition.SetProjectMember(ctx, definitionActorForAPITest(t, admin), project.ID, first.MemberID, "viewer")
+	must(t, err)
+	state(firstConsent, "revoked", "intent_authority_changed")
+	_, err = world.Definition.SetProjectMember(ctx, definitionActorForAPITest(t, admin), project.ID, first.MemberID, "editor")
+	must(t, err)
+	revised := enqueue(second, "second-pass", command(second, "go", nil))
+	run()
+	private()
+	state(revised, "pending", "node_intent_waiting_for_countersignatures")
+	state(failed, "revoked", "superseded")
+	var durable bool
+	must(t, db.QueryRowContext(ctx, `UPDATE record_node_intents SET accepted_at = accepted_at - interval '2 years'
+		WHERE (tenant_id,project_id,id)=($1,$2,$3)
+		RETURNING expires_at = 'infinity'::timestamptz`, admin.TenantID, project.ID, revised.ID).Scan(&durable))
+	if !durable {
+		t.Fatal("the prior consent must remain valid for the current node round")
+	}
+
+	replacement := enqueue(first, "first-grant-reissued", command(first, "go", form))
+	run()
+	state(firstConsent, "revoked", "intent_authority_changed")
+	state(revised, "applied", "")
+	state(replacement, "applied", "")
+	view, err := world.Nodes.RecordNodeFlow(ctx, workItemActorForAPITest(t, admin), project.ID, record.ID)
+	must(t, err)
+	node := requireNodeState(t, view, "intake", "completed")
+	if !slices.Equal(node.ConfirmedMemberIDs, []string{second.MemberID, first.MemberID}) ||
+		node.Conclusion == nil || node.Conclusion.Outcome != workitemkit.NodeConclusionPassed || node.Conclusion.DecidedByMemberID != first.MemberID {
+		t.Fatalf("wrong final reviewer, votes or conclusion: %+v", node)
+	}
+	if got := auditVoters(); !slices.Equal(got, []string{second.MemberID, first.MemberID}) {
+		t.Fatalf("native audit lost actual authors: %v", got)
+	}
+	row, err := world.WorkItems.Record(ctx, workItemActorForAPITest(t, admin), project.ID, record.ID)
+	must(t, err)
+	if string(row.Values["extended"]) != "false" || string(row.Values["evidence"]) != `"validated protected evidence"` {
+		t.Fatalf("winning form did not apply its controlled branch and protected value: %+v", row.Values)
+	}
+	peerRow, err := world.WorkItems.Record(ctx, workItemActorForAPITest(t, second), project.ID, record.ID)
+	must(t, err)
+	if peerRow.Values["evidence"] != nil || string(peerRow.Values["extended"]) != "false" {
+		t.Fatalf("the other reviewer did not retain the projected branch only: %+v", peerRow.Values)
+	}
+	// The any-owner path can retry a veto without materializing the earlier
+	// negative opinion or needing a peer in the rendezvous.
+	record, err = createAPITestRecord(t, world.WorkItems, ctx, admin, project.ID, workitemkit.CreateWorkItemInput{
+		TypeID: "delivery", WorkflowID: single.ID, Title: "任选负责人评审",
+		RoleAssignments: map[string][]string{"lead": {first.MemberID}, "developer": {second.MemberID}, "qa": {second.MemberID}},
+	}, "")
+	must(t, err)
+	oneVeto := enqueue(first, "any-veto", command(first, "nogo", form))
+	run()
+	private()
+	state(oneVeto, "pending", "")
+	onePass := enqueue(first, "any-pass", command(first, "go", form))
+	run()
+	state(oneVeto, "revoked", "superseded")
+	state(onePass, "applied", "")
+	view, err = world.Nodes.RecordNodeFlow(ctx, workItemActorForAPITest(t, admin), project.ID, record.ID)
+	must(t, err)
+	node = requireNodeState(t, view, "intake", "completed")
+	if !slices.Equal(node.ConfirmedMemberIDs, []string{first.MemberID}) || node.Conclusion == nil ||
+		node.Conclusion.DecidedByMemberID != first.MemberID || node.Conclusion.Outcome != workitemkit.NodeConclusionPassed {
+		t.Fatalf("any-owner retry did not complete with the current authorized opinion: %+v", node)
+	}
+}
+
+func TestRecordNodeIntentUnfencedRecursiveAudiencesFailClosedOnPostgres(t *testing.T) {
+	ctx := t.Context()
+	db := pgfixture.Open(t, ctx)
+	world := projectfixture.New(db)
+	nodeWorker := nodecomplete.New(platformdb.NewTxManager(db), world.WorkItems)
+	admin := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID}
+	member := testworld.Actor{TenantID: admin.TenantID, MemberID: "chen"}
+	for _, kind := range []string{"related", "manager"} {
+		t.Run(kind, func(t *testing.T) {
+			space, err := world.Definition.CreateSpace(ctx, definitionActorForAPITest(t, admin), kind+"-intent-scope")
+			must(t, err)
+			config := projectfixture.NodeFlowDefinition()
+			rule := configmodel.WorkItemVisibilityRule{ID: kind, Name: kind, Match: "all", Conditions: []configmodel.WorkItemVisibilityCondition{
+				{FieldID: "extended", Operator: "equals", Value: json.RawMessage("true")},
+			}}
+			if kind == "related" {
+				config.Relations = []configmodel.Relation{{ID: "peer", Name: "Peer", ReverseName: "Peer root",
+					SourceTypeID: "delivery", TargetTypeID: "delivery"}}
+				rule.RelatedParticipants = []configmodel.WorkItemRelatedParticipant{{RelationID: "peer", Direction: "forward"}}
+			} else {
+				rule.ManagersOf = []configmodel.WorkItemManagerAudience{{Source: "creator", Scope: "chain"}}
+			}
+			config.Types[0].VisibilityRules = []configmodel.WorkItemVisibilityRule{rule}
+			release := publishAPITestTemplate(t, world, admin, space.ID, config)
+			project, err := createAPITestProjectFromTemplate(t, ctx, world, admin, configmodel.CreateProjectInput{Name: kind + "-intent-scope", SpaceID: space.ID}, release)
+			must(t, err)
+			_, err = world.Definition.SetProjectMember(ctx, definitionActorForAPITest(t, admin), project.ID, member.MemberID, "editor")
+			must(t, err)
+			record, err := createAPITestRecord(t, world.WorkItems, ctx, admin, project.ID, workitemkit.CreateWorkItemInput{
+				TypeID: "delivery", Title: kind, Values: map[string]json.RawMessage{"extended": json.RawMessage("false")},
+				RoleAssignments: map[string][]string{"lead": {member.MemberID}, "developer": {member.MemberID}, "qa": {member.MemberID}},
+			}, "")
+			must(t, err)
+			view, err := world.WorkItems.RecordNodeSubmissionFlow(ctx, workItemActorForAPITest(t, member), project.ID, record.ID)
+			must(t, err)
+			active := requireNodeState(t, view, "intake", "active")
+			if view.SubmissionProfile != "direct_project_administrator" || active.CanSubmit || active.SubmissionRevision.Valid() {
+				t.Fatalf("declared durable profile and issued capability disagree: %+v", view)
+			}
+			input := workitemkit.RecordNodeActionInput{Revision: workitemkit.RecordNodeRevision("ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"),
+				Attempt: active.Attempt, Action: "confirm"}
+			_, err = world.WorkItems.EnqueueRecordNodeIntent(ctx, workItemActorForAPITest(t, member), project.ID, record.ID, "intake", "safe-admission", input)
+			requireDomainError(t, err, http.StatusForbidden, "node_intent_profile_requires_project_admin")
+			var count int
+			must(t, db.QueryRowContext(ctx, `SELECT count(*) FROM record_node_intents WHERE (tenant_id,project_id)=($1,$2)`,
+				admin.TenantID, project.ID).Scan(&count))
+			if count != 0 {
+				t.Fatal("unsupported admission queued work")
+			}
+
+			privileged, err := createAPITestRecord(t, world.WorkItems, ctx, admin, project.ID, workitemkit.CreateWorkItemInput{
+				TypeID: "delivery", Title: "direct admin",
+				Values:          map[string]json.RawMessage{"extended": json.RawMessage("false")},
+				RoleAssignments: map[string][]string{"lead": {admin.MemberID}, "developer": {admin.MemberID}, "qa": {admin.MemberID}},
+			}, "")
+			must(t, err)
+			view, err = world.WorkItems.RecordNodeSubmissionFlow(ctx, workItemActorForAPITest(t, admin), project.ID, privileged.ID)
+			must(t, err)
+			current := requireNodeState(t, view, "intake", "active")
+			if view.SubmissionProfile != "direct_project_administrator" || !current.CanSubmit || !current.SubmissionRevision.Valid() {
+				t.Fatal("the direct project administrator did not retain ordinary authority")
+			}
+			input.Revision, input.Attempt = current.SubmissionRevision, current.Attempt
+			_, err = world.WorkItems.EnqueueRecordNodeIntent(ctx, workItemActorForAPITest(t, admin), project.ID, privileged.ID, "intake", "complete-authority", input)
+			must(t, err)
+			worked, err := nodeWorker.RunNextRecordNodeIntent(ctx)
+			must(t, err)
+			if !worked {
+				t.Fatal("direct administrator intent was not due")
+			}
+			view, err = world.WorkItems.RecordNodeSubmissionFlow(ctx, workItemActorForAPITest(t, admin), project.ID, privileged.ID)
+			must(t, err)
+			requireNodeState(t, view, "intake", "completed")
+		})
+	}
+}
+
+func TestRecordNodeIntentRendezvousDoesNotSplitBatchesOnPostgres(t *testing.T) {
+	ctx := t.Context()
+	db := pgfixture.Open(t, ctx)
+	world := projectfixture.New(db)
+	nodeWorker := nodecomplete.New(platformdb.NewTxManager(db), world.WorkItems)
+	admin := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID}
+	primary := testworld.Actor{TenantID: admin.TenantID, MemberID: "zhou"}
+	peer := testworld.Actor{TenantID: admin.TenantID, MemberID: "chen"}
+	space, err := world.Definition.CreateSpace(ctx, definitionActorForAPITest(t, admin), "批量会签")
+	must(t, err)
+	config := projectfixture.NodeFlowDefinition()
+	config.Workflows[0].NodeFlow.Nodes[0].Completion = "all"
+	config.Workflows[0].NodeFlow.Nodes[0].RoleIDs = []string{"lead", "developer"}
+	release := publishAPITestTemplate(t, world, admin, space.ID, config)
+	project, err := createAPITestProjectFromTemplate(t, ctx, world, admin, configmodel.CreateProjectInput{Name: "批量会签", SpaceID: space.ID}, release)
+	must(t, err)
+	for _, actor := range []testworld.Actor{primary, peer} {
+		_, err := world.Definition.SetProjectMember(ctx, definitionActorForAPITest(t, admin), project.ID, actor.MemberID, "editor")
+		must(t, err)
+	}
+	definition, err := world.Definition.Config(ctx, definitionActorForAPITest(t, admin), project.ID)
+	must(t, err)
+	var targets []workitemkit.Record
+	for _, title := range []string{"批量会签甲", "批量会签乙"} {
+		record, err := createAPITestRecord(t, world.WorkItems, ctx, admin, project.ID, workitemkit.CreateWorkItemInput{TypeID: "delivery", Title: title,
+			Values:          map[string]json.RawMessage{"extended": json.RawMessage("false")},
+			RoleAssignments: map[string][]string{"lead": {primary.MemberID}, "developer": {peer.MemberID}, "qa": {peer.MemberID}}},
+			"")
+		must(t, err)
+		targets = append(targets, record)
+	}
+	item := func(actor testworld.Actor, record workitemkit.Record) workitemkit.RecordBatchNodeActionItem {
+		t.Helper()
+		view, err := world.WorkItems.RecordNodeSubmissionFlow(ctx, workItemActorForAPITest(t, actor), project.ID, record.ID)
+		must(t, err)
+		node := requireNodeState(t, view, "intake", "active")
+		return workitemkit.RecordBatchNodeActionItem{ID: record.ID, NodeID: node.NodeID,
+			RecordNodeActionInput: workitemkit.RecordNodeActionInput{Revision: node.SubmissionRevision, Attempt: node.Attempt, Action: "confirm"}}
+	}
+	batch := func(actor testworld.Actor, key string) workitemkit.RecordNodeIntentReceipt {
+		t.Helper()
+		input := workitemkit.RecordBatchNodeActionInput{ExpectedConfigRevision: definition.Revision, IdempotencyKey: key,
+			Items: []workitemkit.RecordBatchNodeActionItem{item(actor, targets[0]), item(actor, targets[1])}}
+		preview, err := world.WorkItems.PreviewRecordNodeIntentBatch(ctx, workItemActorForAPITest(t, actor), project.ID, input)
+		must(t, err)
+		if !preview.CanApply {
+			t.Fatalf("batch did not pass visible admission: %+v", preview)
+		}
+		input.PreviewHash = preview.PreviewHash
+		receipt, err := world.WorkItems.EnqueueRecordNodeIntentBatch(ctx, workItemActorForAPITest(t, actor), project.ID, input)
+		must(t, err)
+		return receipt
+	}
+	run := func() {
+		t.Helper()
+		worked, err := nodeWorker.RunNextRecordNodeIntent(ctx)
+		must(t, err)
+		if !worked {
+			t.Fatal("expected a due intent")
+		}
+	}
+	assertRound := func(want string, voters int) {
+		t.Helper()
+		for _, record := range targets {
+			view, err := world.Nodes.RecordNodeFlow(ctx, workItemActorForAPITest(t, admin), project.ID, record.ID)
+			must(t, err)
+			node := requireNodeState(t, view, "intake", want)
+			if len(node.ConfirmedMemberIDs) != voters {
+				t.Fatalf("batch leaked a partial vote: %+v", node)
+			}
+		}
+	}
+	primaryBatch := batch(primary, "primary-group")
+	peerBatch := batch(peer, "peer-group")
+	run()
+	run()
+	assertRound("active", 0)
+	_, err = world.WorkItems.WithdrawRecordNodeIntent(ctx, workItemActorForAPITest(t, peer), project.ID, peerBatch.ID)
+	must(t, err)
+	for index, record := range targets {
+		command := item(peer, record)
+		_, err := world.WorkItems.EnqueueRecordNodeIntent(ctx, workItemActorForAPITest(t, peer), project.ID, record.ID, command.NodeID,
+			[]string{"standalone-first", "standalone-second"}[index], command.RecordNodeActionInput)
+		must(t, err)
+		run()
+		assertRound("active", 0)
+	}
+	_, err = db.ExecContext(ctx, `UPDATE record_node_intents SET next_attempt_at=LEAST(expires_at,statement_timestamp())
+        WHERE (tenant_id,project_id,id)=($1,$2,$3)`, admin.TenantID, project.ID, primaryBatch.ID)
+	must(t, err)
+	run()
+	assertRound("completed", 2)
+}

@@ -15,7 +15,8 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/stdlib"
 
-	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/viewskit"
 )
 
 const copyBatchLimit = 10_000
@@ -24,7 +25,7 @@ const copyBatchLimit = 10_000
 type SeedOptions struct {
 	Scale Scale
 	Seed  int64
-	// Reset drops and recreates the public schema and runs store.Migrate before seeding.
+	// Reset drops and recreates the public schema and runs schema.Migrate before seeding.
 	// Enabled by default for `ones bench-seed`.
 	Reset bool
 	// Verify runs post-seed business API and permission spot-checks.
@@ -498,15 +499,15 @@ func seedDatabase(ctx context.Context, db *sql.DB, opts SeedOptions) (SeedReport
 					return err
 				}
 				planClosedAt := planRootTs.Add(2 * time.Hour)
-				planSnap, _ := json.Marshal(store.RecordNodeAttempt{
+				planSnap, _ := json.Marshal(configmodel.RecordNodeAttempt{
 					NodeID: "plan", Attempt: 1, State: "completed",
-					Votes:                []store.RecordNodeVote{{MemberID: memberIDs[0], ConfirmedAt: planClosedAt}},
+					Votes:                []configmodel.RecordNodeVote{{MemberID: memberIDs[0], ConfirmedAt: planClosedAt}},
 					SelectedSuccessorIDs: []string{"implement"},
 					OpenedAt:             planRootTs, ClosedAt: &planClosedAt,
 				})
-				implSnap, _ := json.Marshal(store.RecordNodeAttempt{
+				implSnap, _ := json.Marshal(configmodel.RecordNodeAttempt{
 					NodeID: "implement", Attempt: 1, State: "active",
-					Votes: []store.RecordNodeVote{}, SelectedSuccessorIDs: []string{},
+					Votes: []configmodel.RecordNodeVote{}, SelectedSuccessorIDs: []string{},
 					OpenedAt: planClosedAt,
 				})
 				if err := nodeAttemptsCopy.add(ctx, pgxConn, tenantID, pid, planRootRecordID, "plan", int32(1), string(planSnap)); err != nil {
@@ -796,15 +797,15 @@ func seedDatabase(ctx context.Context, db *sql.DB, opts SeedOptions) (SeedReport
 					if status == "released" {
 						c1 := ts.Add(time.Hour)
 						c2 := ts.Add(2 * time.Hour)
-						s1, _ := json.Marshal(store.RecordNodeAttempt{
+						s1, _ := json.Marshal(configmodel.RecordNodeAttempt{
 							NodeID: "plan", Attempt: 1, State: "completed",
-							Votes:                []store.RecordNodeVote{{MemberID: planner, ConfirmedAt: c1}},
+							Votes:                []configmodel.RecordNodeVote{{MemberID: planner, ConfirmedAt: c1}},
 							SelectedSuccessorIDs: []string{"implement"},
 							OpenedAt:             ts, ClosedAt: &c1,
 						})
-						s2, _ := json.Marshal(store.RecordNodeAttempt{
+						s2, _ := json.Marshal(configmodel.RecordNodeAttempt{
 							NodeID: "implement", Attempt: 1, State: "completed",
-							Votes:                []store.RecordNodeVote{{MemberID: developer, ConfirmedAt: c2}},
+							Votes:                []configmodel.RecordNodeVote{{MemberID: developer, ConfirmedAt: c2}},
 							SelectedSuccessorIDs: []string{},
 							OpenedAt:             c1, ClosedAt: &c2,
 						})
@@ -812,24 +813,24 @@ func seedDatabase(ctx context.Context, db *sql.DB, opts SeedOptions) (SeedReport
 						nodeAttemptsCopy.addBuffered(tenantID, pid, recID, "implement", int32(1), string(s2))
 					} else if rng.float64() < 0.50 {
 						// Active at plan
-						s1, _ := json.Marshal(store.RecordNodeAttempt{
+						s1, _ := json.Marshal(configmodel.RecordNodeAttempt{
 							NodeID: "plan", Attempt: 1, State: "active",
-							Votes: []store.RecordNodeVote{}, SelectedSuccessorIDs: []string{},
+							Votes: []configmodel.RecordNodeVote{}, SelectedSuccessorIDs: []string{},
 							OpenedAt: ts,
 						})
 						nodeAttemptsCopy.addBuffered(tenantID, pid, recID, "plan", int32(1), string(s1))
 					} else {
 						// plan completed, implement active
 						c1 := ts.Add(time.Hour)
-						s1, _ := json.Marshal(store.RecordNodeAttempt{
+						s1, _ := json.Marshal(configmodel.RecordNodeAttempt{
 							NodeID: "plan", Attempt: 1, State: "completed",
-							Votes:                []store.RecordNodeVote{{MemberID: planner, ConfirmedAt: c1}},
+							Votes:                []configmodel.RecordNodeVote{{MemberID: planner, ConfirmedAt: c1}},
 							SelectedSuccessorIDs: []string{"implement"},
 							OpenedAt:             ts, ClosedAt: &c1,
 						})
-						s2, _ := json.Marshal(store.RecordNodeAttempt{
+						s2, _ := json.Marshal(configmodel.RecordNodeAttempt{
 							NodeID: "implement", Attempt: 1, State: "active",
-							Votes: []store.RecordNodeVote{}, SelectedSuccessorIDs: []string{},
+							Votes: []configmodel.RecordNodeVote{}, SelectedSuccessorIDs: []string{},
 							OpenedAt: c1,
 						})
 						nodeAttemptsCopy.addBuffered(tenantID, pid, recID, "plan", int32(1), string(s1))
@@ -1041,16 +1042,16 @@ func seedDatabase(ctx context.Context, db *sql.DB, opts SeedOptions) (SeedReport
 func seedAnalyticsAndAutomation(ctx context.Context, conn *pgx.Conn, rng *seedRNG, tenantID, adminID, instID, space0 string, projectIDs []string, scale Scale) error {
 	// A. Panorama view with scale.PanoramaSources sources + mapped columns
 	srcCount := min(scale.PanoramaSources, len(projectIDs))
-	sources := make([]store.PanoramaViewSource, srcCount)
-	prioMaps := make([]store.PanoramaViewColumnMapping, srcCount)
-	catMaps := make([]store.PanoramaViewColumnMapping, srcCount)
-	scoreMaps := make([]store.PanoramaViewColumnMapping, srcCount)
+	sources := make([]viewskit.PanoramaViewSource, srcCount)
+	prioMaps := make([]viewskit.PanoramaViewColumnMapping, srcCount)
+	catMaps := make([]viewskit.PanoramaViewColumnMapping, srcCount)
+	scoreMaps := make([]viewskit.PanoramaViewColumnMapping, srcCount)
 	for i := 0; i < srcCount; i++ {
 		pid := projectIDs[i]
-		sources[i] = store.PanoramaViewSource{ProjectID: pid, TypeID: "requirement"}
-		prioMaps[i] = store.PanoramaViewColumnMapping{ProjectID: pid, TypeID: "requirement", FieldID: "requirement_priority"}
-		catMaps[i] = store.PanoramaViewColumnMapping{ProjectID: pid, TypeID: "requirement", FieldID: "requirement_category"}
-		scoreMaps[i] = store.PanoramaViewColumnMapping{ProjectID: pid, TypeID: "requirement", FieldID: "requirement_score"}
+		sources[i] = viewskit.PanoramaViewSource{ProjectID: pid, TypeID: "requirement"}
+		prioMaps[i] = viewskit.PanoramaViewColumnMapping{ProjectID: pid, TypeID: "requirement", FieldID: "requirement_priority"}
+		catMaps[i] = viewskit.PanoramaViewColumnMapping{ProjectID: pid, TypeID: "requirement", FieldID: "requirement_category"}
+		scoreMaps[i] = viewskit.PanoramaViewColumnMapping{ProjectID: pid, TypeID: "requirement", FieldID: "requirement_score"}
 	}
 	panoramaID := "bench-panorama-view"
 	panoramaSettings := map[string]any{
@@ -1059,7 +1060,7 @@ func seedAnalyticsAndAutomation(ctx context.Context, conn *pgx.Conn, rng *seedRN
 		"visibility": "shared",
 		"sort":       "created_desc",
 		"sources":    sources,
-		"columns": []store.PanoramaViewColumn{
+		"columns": []viewskit.PanoramaViewColumn{
 			{ID: "col_priority", Name: "优先级", Mappings: prioMaps, OperationsKind: "select"},
 			{ID: "col_category", Name: "需求分类", Mappings: catMaps, OperationsKind: "select"},
 			{ID: "col_score", Name: "价值分", Mappings: scoreMaps, OperationsKind: "number"},
@@ -1082,7 +1083,7 @@ func seedAnalyticsAndAutomation(ctx context.Context, conn *pgx.Conn, rng *seedRN
 	}
 
 	// Panorama metric charts (2D grouped pivot + bar)
-	insertChart := func(ownerKind string, panID, projID, pvID any, boardID any, name string, query store.PanoramaMetricQueryInput, display store.MetricChartDisplay, boardSettings any) error {
+	insertChart := func(ownerKind string, panID, projID, pvID any, boardID any, name string, query viewskit.PanoramaMetricQueryInput, display viewskit.MetricChartDisplay, boardSettings any) error {
 		qJSON, err := json.Marshal(query)
 		if err != nil {
 			return err
@@ -1110,35 +1111,35 @@ func seedAnalyticsAndAutomation(ctx context.Context, conn *pgx.Conn, rng *seedRN
 	}
 
 	if err := insertChart("panorama_view", panoramaID, nil, nil, nil, "Panorama 2D Category x Priority Pivot",
-		store.PanoramaMetricQueryInput{
-			Dimensions: []store.PanoramaMetricDimension{
+		viewskit.PanoramaMetricQueryInput{
+			Dimensions: []viewskit.PanoramaMetricDimension{
 				{Kind: "column", ColumnID: "col_category"},
 				{Kind: "column", ColumnID: "col_priority"},
 			},
-			Measures: []store.PanoramaMetricMeasure{
+			Measures: []viewskit.PanoramaMetricMeasure{
 				{ID: "total", Operation: "count"},
 			},
 		},
-		store.MetricChartDisplay{
+		viewskit.MetricChartDisplay{
 			Type:       "pivot",
 			Dimensions: []int{0, 1},
 			MeasureIDs: []string{"total"},
-			Pivot:      &store.MetricChartPivot{RowDimensions: []int{0}, ColumnDimensions: []int{1}},
+			Pivot:      &viewskit.MetricChartPivot{RowDimensions: []int{0}, ColumnDimensions: []int{1}},
 		}, nil); err != nil {
 		return fmt.Errorf("insert panorama chart 1: %w", err)
 	}
 	if err := insertChart("panorama_view", panoramaID, nil, nil, nil, "Panorama 2D Category x Priority Score",
-		store.PanoramaMetricQueryInput{
-			Dimensions: []store.PanoramaMetricDimension{
+		viewskit.PanoramaMetricQueryInput{
+			Dimensions: []viewskit.PanoramaMetricDimension{
 				{Kind: "column", ColumnID: "col_category"},
 				{Kind: "column", ColumnID: "col_priority"},
 			},
-			Measures: []store.PanoramaMetricMeasure{
+			Measures: []viewskit.PanoramaMetricMeasure{
 				{ID: "total", Operation: "count"},
 				{ID: "sum_score", Operation: "sum", ColumnID: "col_score"},
 			},
 		},
-		store.MetricChartDisplay{
+		viewskit.MetricChartDisplay{
 			Type:       "bar",
 			Dimensions: []int{0, 1},
 			MeasureIDs: []string{"total", "sum_score"},
@@ -1169,41 +1170,41 @@ func seedAnalyticsAndAutomation(ctx context.Context, conn *pgx.Conn, rng *seedRN
 	}
 	pvCharts := []struct {
 		name    string
-		query   store.PanoramaMetricQueryInput
-		display store.MetricChartDisplay
+		query   viewskit.PanoramaMetricQueryInput
+		display viewskit.MetricChartDisplay
 	}{
 		{
 			name: "PV-01 Count by Priority",
-			query: store.PanoramaMetricQueryInput{
-				Dimensions: []store.PanoramaMetricDimension{{Kind: "column", ColumnID: "requirement_priority"}},
-				Measures:   []store.PanoramaMetricMeasure{{ID: "total", Operation: "count"}},
+			query: viewskit.PanoramaMetricQueryInput{
+				Dimensions: []viewskit.PanoramaMetricDimension{{Kind: "column", ColumnID: "requirement_priority"}},
+				Measures:   []viewskit.PanoramaMetricMeasure{{ID: "total", Operation: "count"}},
 			},
-			display: store.MetricChartDisplay{Type: "bar", Dimensions: []int{0}, MeasureIDs: []string{"total"}},
+			display: viewskit.MetricChartDisplay{Type: "bar", Dimensions: []int{0}, MeasureIDs: []string{"total"}},
 		},
 		{
 			name: "PV-02 Priority x Category",
-			query: store.PanoramaMetricQueryInput{
-				Dimensions: []store.PanoramaMetricDimension{
+			query: viewskit.PanoramaMetricQueryInput{
+				Dimensions: []viewskit.PanoramaMetricDimension{
 					{Kind: "column", ColumnID: "requirement_priority"},
 					{Kind: "column", ColumnID: "requirement_category"},
 				},
-				Measures: []store.PanoramaMetricMeasure{{ID: "total", Operation: "count"}},
+				Measures: []viewskit.PanoramaMetricMeasure{{ID: "total", Operation: "count"}},
 			},
-			display: store.MetricChartDisplay{
+			display: viewskit.MetricChartDisplay{
 				Type: "pivot", Dimensions: []int{0, 1}, MeasureIDs: []string{"total"},
-				Pivot: &store.MetricChartPivot{RowDimensions: []int{0}, ColumnDimensions: []int{1}},
+				Pivot: &viewskit.MetricChartPivot{RowDimensions: []int{0}, ColumnDimensions: []int{1}},
 			},
 		},
 		{
 			name: "PV-03 Score Sum & Avg by Category",
-			query: store.PanoramaMetricQueryInput{
-				Dimensions: []store.PanoramaMetricDimension{{Kind: "column", ColumnID: "requirement_category"}},
-				Measures: []store.PanoramaMetricMeasure{
+			query: viewskit.PanoramaMetricQueryInput{
+				Dimensions: []viewskit.PanoramaMetricDimension{{Kind: "column", ColumnID: "requirement_category"}},
+				Measures: []viewskit.PanoramaMetricMeasure{
 					{ID: "sum_score", Operation: "sum", ColumnID: "requirement_score"},
 					{ID: "avg_score", Operation: "avg", ColumnID: "requirement_score"},
 				},
 			},
-			display: store.MetricChartDisplay{Type: "bar", Dimensions: []int{0}, MeasureIDs: []string{"sum_score", "avg_score"}},
+			display: viewskit.MetricChartDisplay{Type: "bar", Dimensions: []int{0}, MeasureIDs: []string{"sum_score", "avg_score"}},
 		},
 	}
 	for _, ch := range pvCharts {
@@ -1220,100 +1221,100 @@ func seedAnalyticsAndAutomation(ctx context.Context, conn *pgx.Conn, rng *seedRN
 		tenantID, boardID, space0, proj0, benchBaseTime, adminID); err != nil {
 		return fmt.Errorf("insert metric board: %w", err)
 	}
-	projSource := store.MetricBoardChartSource{
+	projSource := viewskit.MetricBoardChartSource{
 		Kind:      "project",
 		ProjectID: proj0,
 	}
-	pvSource := store.MetricBoardChartSource{
+	pvSource := viewskit.MetricBoardChartSource{
 		Kind:      "project_view",
 		ProjectID: proj0,
 		ViewID:    pvID,
 	}
 	crossCount := min(5, len(projectIDs))
-	crossSources := make([]store.PanoramaViewSource, crossCount)
-	crossPrioMaps := make([]store.PanoramaViewColumnMapping, crossCount)
+	crossSources := make([]viewskit.PanoramaViewSource, crossCount)
+	crossPrioMaps := make([]viewskit.PanoramaViewColumnMapping, crossCount)
 	for i := 0; i < crossCount; i++ {
-		crossSources[i] = store.PanoramaViewSource{ProjectID: projectIDs[i], TypeID: "requirement"}
-		crossPrioMaps[i] = store.PanoramaViewColumnMapping{ProjectID: projectIDs[i], TypeID: "requirement", FieldID: "requirement_priority"}
+		crossSources[i] = viewskit.PanoramaViewSource{ProjectID: projectIDs[i], TypeID: "requirement"}
+		crossPrioMaps[i] = viewskit.PanoramaViewColumnMapping{ProjectID: projectIDs[i], TypeID: "requirement", FieldID: "requirement_priority"}
 	}
-	crossSource := store.MetricBoardChartSource{
+	crossSource := viewskit.MetricBoardChartSource{
 		Kind:    "cross_project",
 		Sources: crossSources,
-		Columns: []store.PanoramaViewColumn{
+		Columns: []viewskit.PanoramaViewColumn{
 			{ID: "col_priority", Name: "优先级", Mappings: crossPrioMaps, OperationsKind: "select"},
 		},
 	}
 
 	boardCharts := []struct {
 		name    string
-		source  store.MetricBoardChartSource
-		query   store.PanoramaMetricQueryInput
-		display store.MetricChartDisplay
+		source  viewskit.MetricBoardChartSource
+		query   viewskit.PanoramaMetricQueryInput
+		display viewskit.MetricChartDisplay
 	}{
 		{
 			name: "Board-01 Count by Priority", source: projSource,
-			query:   store.PanoramaMetricQueryInput{Dimensions: []store.PanoramaMetricDimension{{Kind: "column", ColumnID: "requirement_priority"}}, Measures: []store.PanoramaMetricMeasure{{ID: "c", Operation: "count"}}},
-			display: store.MetricChartDisplay{Type: "bar", Dimensions: []int{0}, MeasureIDs: []string{"c"}},
+			query:   viewskit.PanoramaMetricQueryInput{Dimensions: []viewskit.PanoramaMetricDimension{{Kind: "column", ColumnID: "requirement_priority"}}, Measures: []viewskit.PanoramaMetricMeasure{{ID: "c", Operation: "count"}}},
+			display: viewskit.MetricChartDisplay{Type: "bar", Dimensions: []int{0}, MeasureIDs: []string{"c"}},
 		},
 		{
 			name: "Board-02 Count by Category", source: projSource,
-			query:   store.PanoramaMetricQueryInput{Dimensions: []store.PanoramaMetricDimension{{Kind: "column", ColumnID: "requirement_category"}}, Measures: []store.PanoramaMetricMeasure{{ID: "c", Operation: "count"}}},
-			display: store.MetricChartDisplay{Type: "bar", Dimensions: []int{0}, MeasureIDs: []string{"c"}},
+			query:   viewskit.PanoramaMetricQueryInput{Dimensions: []viewskit.PanoramaMetricDimension{{Kind: "column", ColumnID: "requirement_category"}}, Measures: []viewskit.PanoramaMetricMeasure{{ID: "c", Operation: "count"}}},
+			display: viewskit.MetricChartDisplay{Type: "bar", Dimensions: []int{0}, MeasureIDs: []string{"c"}},
 		},
 		{
 			name: "Board-03 Sum Score by Category", source: projSource,
-			query:   store.PanoramaMetricQueryInput{Dimensions: []store.PanoramaMetricDimension{{Kind: "column", ColumnID: "requirement_category"}}, Measures: []store.PanoramaMetricMeasure{{ID: "s", Operation: "sum", ColumnID: "requirement_score"}}},
-			display: store.MetricChartDisplay{Type: "bar", Dimensions: []int{0}, MeasureIDs: []string{"s"}},
+			query:   viewskit.PanoramaMetricQueryInput{Dimensions: []viewskit.PanoramaMetricDimension{{Kind: "column", ColumnID: "requirement_category"}}, Measures: []viewskit.PanoramaMetricMeasure{{ID: "s", Operation: "sum", ColumnID: "requirement_score"}}},
+			display: viewskit.MetricChartDisplay{Type: "bar", Dimensions: []int{0}, MeasureIDs: []string{"s"}},
 		},
 		{
 			name: "Board-04 Avg Score by Priority", source: projSource,
-			query:   store.PanoramaMetricQueryInput{Dimensions: []store.PanoramaMetricDimension{{Kind: "column", ColumnID: "requirement_priority"}}, Measures: []store.PanoramaMetricMeasure{{ID: "a", Operation: "avg", ColumnID: "requirement_score"}}},
-			display: store.MetricChartDisplay{Type: "bar", Dimensions: []int{0}, MeasureIDs: []string{"a"}},
+			query:   viewskit.PanoramaMetricQueryInput{Dimensions: []viewskit.PanoramaMetricDimension{{Kind: "column", ColumnID: "requirement_priority"}}, Measures: []viewskit.PanoramaMetricMeasure{{ID: "a", Operation: "avg", ColumnID: "requirement_score"}}},
+			display: viewskit.MetricChartDisplay{Type: "bar", Dimensions: []int{0}, MeasureIDs: []string{"a"}},
 		},
 		{
 			name: "Board-05 Min Max Score by Priority", source: projSource,
-			query: store.PanoramaMetricQueryInput{
-				Dimensions: []store.PanoramaMetricDimension{{Kind: "column", ColumnID: "requirement_priority"}},
-				Measures: []store.PanoramaMetricMeasure{
+			query: viewskit.PanoramaMetricQueryInput{
+				Dimensions: []viewskit.PanoramaMetricDimension{{Kind: "column", ColumnID: "requirement_priority"}},
+				Measures: []viewskit.PanoramaMetricMeasure{
 					{ID: "mn", Operation: "min", ColumnID: "requirement_score"},
 					{ID: "mx", Operation: "max", ColumnID: "requirement_score"},
 				},
 			},
-			display: store.MetricChartDisplay{Type: "bar", Dimensions: []int{0}, MeasureIDs: []string{"mn", "mx"}},
+			display: viewskit.MetricChartDisplay{Type: "bar", Dimensions: []int{0}, MeasureIDs: []string{"mn", "mx"}},
 		},
 		{
 			name: "Board-06 Priority x Category Pivot", source: projSource,
-			query: store.PanoramaMetricQueryInput{
-				Dimensions: []store.PanoramaMetricDimension{{Kind: "column", ColumnID: "requirement_priority"}, {Kind: "column", ColumnID: "requirement_category"}},
-				Measures:   []store.PanoramaMetricMeasure{{ID: "c", Operation: "count"}},
+			query: viewskit.PanoramaMetricQueryInput{
+				Dimensions: []viewskit.PanoramaMetricDimension{{Kind: "column", ColumnID: "requirement_priority"}, {Kind: "column", ColumnID: "requirement_category"}},
+				Measures:   []viewskit.PanoramaMetricMeasure{{ID: "c", Operation: "count"}},
 			},
-			display: store.MetricChartDisplay{Type: "pivot", Dimensions: []int{0, 1}, MeasureIDs: []string{"c"}, Pivot: &store.MetricChartPivot{RowDimensions: []int{0}, ColumnDimensions: []int{1}}},
+			display: viewskit.MetricChartDisplay{Type: "pivot", Dimensions: []int{0, 1}, MeasureIDs: []string{"c"}, Pivot: &viewskit.MetricChartPivot{RowDimensions: []int{0}, ColumnDimensions: []int{1}}},
 		},
 		{
 			name: "Board-07 Priority x Category Sum", source: projSource,
-			query: store.PanoramaMetricQueryInput{
-				Dimensions: []store.PanoramaMetricDimension{{Kind: "column", ColumnID: "requirement_priority"}, {Kind: "column", ColumnID: "requirement_category"}},
-				Measures:   []store.PanoramaMetricMeasure{{ID: "s", Operation: "sum", ColumnID: "requirement_score"}},
+			query: viewskit.PanoramaMetricQueryInput{
+				Dimensions: []viewskit.PanoramaMetricDimension{{Kind: "column", ColumnID: "requirement_priority"}, {Kind: "column", ColumnID: "requirement_category"}},
+				Measures:   []viewskit.PanoramaMetricMeasure{{ID: "s", Operation: "sum", ColumnID: "requirement_score"}},
 			},
-			display: store.MetricChartDisplay{Type: "bar", Dimensions: []int{0, 1}, MeasureIDs: []string{"s"}},
+			display: viewskit.MetricChartDisplay{Type: "bar", Dimensions: []int{0, 1}, MeasureIDs: []string{"s"}},
 		},
 		{
 			name: "Board-08 ProjectView Category Count", source: pvSource,
-			query:   store.PanoramaMetricQueryInput{Dimensions: []store.PanoramaMetricDimension{{Kind: "column", ColumnID: "requirement_category"}}, Measures: []store.PanoramaMetricMeasure{{ID: "c", Operation: "count"}}},
-			display: store.MetricChartDisplay{Type: "bar", Dimensions: []int{0}, MeasureIDs: []string{"c"}},
+			query:   viewskit.PanoramaMetricQueryInput{Dimensions: []viewskit.PanoramaMetricDimension{{Kind: "column", ColumnID: "requirement_category"}}, Measures: []viewskit.PanoramaMetricMeasure{{ID: "c", Operation: "count"}}},
+			display: viewskit.MetricChartDisplay{Type: "bar", Dimensions: []int{0}, MeasureIDs: []string{"c"}},
 		},
 		{
 			name: "Board-09 ProjectView Priority Avg", source: pvSource,
-			query:   store.PanoramaMetricQueryInput{Dimensions: []store.PanoramaMetricDimension{{Kind: "column", ColumnID: "requirement_priority"}}, Measures: []store.PanoramaMetricMeasure{{ID: "a", Operation: "avg", ColumnID: "requirement_score"}}},
-			display: store.MetricChartDisplay{Type: "bar", Dimensions: []int{0}, MeasureIDs: []string{"a"}},
+			query:   viewskit.PanoramaMetricQueryInput{Dimensions: []viewskit.PanoramaMetricDimension{{Kind: "column", ColumnID: "requirement_priority"}}, Measures: []viewskit.PanoramaMetricMeasure{{ID: "a", Operation: "avg", ColumnID: "requirement_score"}}},
+			display: viewskit.MetricChartDisplay{Type: "bar", Dimensions: []int{0}, MeasureIDs: []string{"a"}},
 		},
 		{
 			name: "Board-10 CrossProject Priority Count", source: crossSource,
-			query: store.PanoramaMetricQueryInput{
-				Dimensions: []store.PanoramaMetricDimension{{Kind: "project"}, {Kind: "column", ColumnID: "col_priority"}},
-				Measures:   []store.PanoramaMetricMeasure{{ID: "c", Operation: "count"}},
+			query: viewskit.PanoramaMetricQueryInput{
+				Dimensions: []viewskit.PanoramaMetricDimension{{Kind: "project"}, {Kind: "column", ColumnID: "col_priority"}},
+				Measures:   []viewskit.PanoramaMetricMeasure{{ID: "c", Operation: "count"}},
 			},
-			display: store.MetricChartDisplay{Type: "bar", Dimensions: []int{0, 1}, MeasureIDs: []string{"c"}},
+			display: viewskit.MetricChartDisplay{Type: "bar", Dimensions: []int{0, 1}, MeasureIDs: []string{"c"}},
 		},
 	}
 	for idx, ch := range boardCharts {

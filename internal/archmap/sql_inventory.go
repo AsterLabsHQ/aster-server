@@ -13,8 +13,11 @@ import (
 )
 
 const (
-	sqlBaseline = "internal/store/migrations/0001_baseline.sql"
-	sqlFreeze   = "0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5"
+	FrozenSchemaPath  = "internal/store"
+	ActiveSchemaPath  = "internal/platform/schema"
+	FrozenBaselineSQL = FrozenSchemaPath + "/migrations/0001_baseline.sql"
+	ActiveBaselineSQL = ActiveSchemaPath + "/migrations/0001_baseline.sql"
+	sqlFreeze         = "0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5"
 )
 
 type SQLInventory struct {
@@ -143,8 +146,13 @@ func writeSQLInventory(sourceRoot string, output io.Writer, frozen bool) error {
 
 type sqlDefinition struct {
 	name   string
+	file   string
 	tokens []sqlToken
 	start  int
+}
+
+func (definition sqlDefinition) location(line int) string {
+	return sqlFileAt(definition.file, line)
 }
 
 func InspectSQLInventory(sourceRoot string) (SQLInventory, error) {
@@ -152,7 +160,11 @@ func InspectSQLInventory(sourceRoot string) (SQLInventory, error) {
 }
 
 func inspectSQLInventory(sourceRoot string, frozen bool) (SQLInventory, error) {
-	source, err := os.ReadFile(filepath.Join(sourceRoot, filepath.FromSlash(sqlBaseline)))
+	schemaPath, baselinePath := ActiveSchemaPath, ActiveBaselineSQL
+	if frozen {
+		schemaPath, baselinePath = FrozenSchemaPath, FrozenBaselineSQL
+	}
+	source, err := os.ReadFile(filepath.Join(sourceRoot, filepath.FromSlash(baselinePath)))
 	if err != nil {
 		return SQLInventory{}, err
 	}
@@ -184,7 +196,7 @@ func inspectSQLInventory(sourceRoot string, frozen bool) (SQLInventory, error) {
 		}
 	}
 	inventory := SQLInventory{
-		Version: 1, Baseline: sqlFreeze, SQLFile: sqlBaseline,
+		Version: 1, Baseline: sqlFreeze, SQLFile: baselinePath,
 		SQLSHA256:  fmt.Sprintf("%x", sha256.Sum256([]byte(canonicalSQL))),
 		TierPolicy: sqlTriggerTierDescriptions,
 		Counts:     SQLCounts{TriggerTier: map[string]int{"A": 0, "B": 0, "C": 0}},
@@ -224,9 +236,9 @@ func inspectSQLInventory(sourceRoot string, frozen bool) (SQLInventory, error) {
 		if destinations != nil {
 			name, next := sqlNameAt(statement, nameIndex)
 			if name == "" {
-				return SQLInventory{}, fmt.Errorf("%s: missing SQL object name", sqlBaselineAt(statement[0].line))
+				return SQLInventory{}, fmt.Errorf("%s: missing SQL object name", sqlFileAt(baselinePath, statement[0].line))
 			}
-			*destinations = append(*destinations, sqlDefinition{sqlBaseName(name), statement, next})
+			*destinations = append(*destinations, sqlDefinition{name: sqlBaseName(name), file: baselinePath, tokens: statement, start: next})
 		}
 	}
 	knownTables := make(map[string]bool)
@@ -237,7 +249,7 @@ func inspectSQLInventory(sourceRoot string, frozen bool) (SQLInventory, error) {
 		}
 		knownTables[definition.name] = true
 		inventory.Tables = append(inventory.Tables, SQLTable{
-			Name: definition.name, Owner: owner, Source: sqlBaselineAt(definition.tokens[0].line),
+			Name: definition.name, Owner: owner, Source: definition.location(definition.tokens[0].line),
 		})
 	}
 	if err := verifySQLPolicy(knownTables, tableOwners, "table"); err != nil {
@@ -252,7 +264,7 @@ func inspectSQLInventory(sourceRoot string, frozen bool) (SQLInventory, error) {
 	}
 	for _, definition := range views {
 		inventory.Views = append(inventory.Views, SQLView{
-			Name: definition.name, Source: sqlBaselineAt(definition.tokens[0].line),
+			Name: definition.name, Source: definition.location(definition.tokens[0].line),
 			Reads: sqlReads(definition.tokens[definition.start:], knownRelations),
 		})
 	}
@@ -317,7 +329,7 @@ func inspectSQLInventory(sourceRoot string, frozen bool) (SQLInventory, error) {
 	slices.SortFunc(inventory.Tables, func(a, b SQLTable) int { return strings.Compare(a.Name, b.Name) })
 	slices.SortFunc(inventory.Functions, func(a, b SQLFunction) int { return strings.Compare(a.Signature, b.Signature) })
 	slices.SortFunc(inventory.Triggers, func(a, b SQLTrigger) int { return strings.Compare(a.Name, b.Name) })
-	inventory.Ledger, inventory.WritePaths, err = inspectSQLWritePaths(sourceRoot)
+	inventory.Ledger, inventory.WritePaths, err = inspectSQLWritePaths(sourceRoot, schemaPath)
 	if err != nil {
 		return SQLInventory{}, err
 	}
@@ -387,8 +399,8 @@ func sortedUnique(values []string) []string {
 	return slices.Compact(values)
 }
 
-func sqlBaselineAt(line int) string {
-	return fmt.Sprintf("%s:%d", sqlBaseline, line)
+func sqlFileAt(path string, line int) string {
+	return fmt.Sprintf("%s:%d", path, line)
 }
 
 func sqlDefinitionHash(tokens []sqlToken) string {

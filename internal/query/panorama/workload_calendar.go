@@ -24,7 +24,9 @@ func defaultTenantWorkCalendar() tenantWorkCalendar {
 	}
 }
 
-func loadTenantWorkCalendar(ctx context.Context, tx *sql.Tx, tenantID string) (tenantWorkCalendar, error) {
+type RegionalHolidayReader func(context.Context, *sql.Tx, string) (*planning.RegionalHolidayLookup, error)
+
+func loadTenantWorkCalendar(ctx context.Context, tx *sql.Tx, tenantID string, readers ...RegionalHolidayReader) (tenantWorkCalendar, error) {
 	var calendar tenantWorkCalendar
 	var settings []byte
 	var revision int64
@@ -44,7 +46,11 @@ func loadTenantWorkCalendar(ctx context.Context, tx *sql.Tx, tenantID string) (t
 	}
 	calendar.Revision = revision
 	if calendar.HolidayRegion != "" {
-		calendar.holidays, err = planning.LoadRegionalHolidayLookupTx(ctx, tx, calendar.HolidayRegion)
+		read := planning.LoadRegionalHolidayLookupTx
+		if len(readers) != 0 && readers[0] != nil {
+			read = readers[0]
+		}
+		calendar.holidays, err = read(ctx, tx, calendar.HolidayRegion)
 		if err != nil {
 			return tenantWorkCalendar{}, err
 		}

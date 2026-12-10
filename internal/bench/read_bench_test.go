@@ -137,10 +137,7 @@ func TestRunReadBenchEndToEndOnPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	subject, err := m.RestrictedMember.AuthorizationSubject()
-	if err != nil {
-		t.Fatal(err)
-	}
+	subject := m.RestrictedMember.Subject
 	tracer.reset(true)
 	if _, err := newBenchNotificationService(tracedDB).CountUnreadMemberNotifications(ctx, subject, "", ""); err != nil {
 		t.Fatal(err)

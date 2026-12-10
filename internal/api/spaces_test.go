@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"ones.local/backend/internal/definitionkit/configmodel"
 	"ones.local/backend/internal/domain/definition"
-	"ones.local/backend/internal/store"
 )
 
 type spaceTestStore struct {
@@ -48,18 +48,18 @@ func TestAggregateFieldDraftTransport(t *testing.T) {
 		name, path string
 		server     http.Handler
 		body       func(string) string
-		received   func() *store.ProjectDefinition
+		received   func() *configmodel.ProjectDefinition
 	}{
 		{"project", "/open/v1/projects/project/definition-draft", signedInTestServer(t, definition),
 			func(value string) string {
 				return `{"revision":0,"baseProjectRevision":1,"configuration":` + value + `}`
 			},
-			func() *store.ProjectDefinition { return &definition.save.Configuration }},
+			func() *configmodel.ProjectDefinition { return &definition.save.Configuration }},
 		{"template", "/open/v1/templates/tpl/draft", signedInTestServer(t, template),
 			func(value string) string {
 				return `{"name":"制作","draftRevision":1,"definition":` + value + `}`
 			},
-			func() *store.ProjectDefinition { return template.draft.Definition }},
+			func() *configmodel.ProjectDefinition { return template.draft.Definition }},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			for _, malformed := range []string{

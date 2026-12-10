@@ -7,27 +7,29 @@ import (
 	"slices"
 	"testing"
 
+	"ones.local/backend/internal/definitionkit/configengine"
+	"ones.local/backend/internal/definitionkit/configmodel"
 	domainplanning "ones.local/backend/internal/domain/planning"
 	"ones.local/backend/internal/planningkit"
 	platformdb "ones.local/backend/internal/platform/db"
-	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/testworld"
 	"ones.local/backend/internal/testworld/workitemfixture"
 	"ones.local/backend/internal/usecase/nodecomplete"
+	"ones.local/backend/internal/workitemkit"
 )
 
 func TestAuthorizationReviewElementRollupsHTTPNoninterferenceOnPostgres(t *testing.T) {
 	world := newAuthzWorkItemWorld(t)
 	draft := authzWorldResult(world.definitions.ProjectDefinitionDraft(world.ctx, world.adminActor, world.project.ID)).require(t)
 	saved := authzWorldResult(world.definitions.SaveProjectDefinitionDraft(world.ctx, world.adminActor, world.project.ID,
-		store.SaveProjectDefinitionDraftInput{Revision: draft.Revision, BaseProjectRevision: draft.BaseProjectRevision,
+		configmodel.SaveProjectDefinitionDraftInput{Revision: draft.Revision, BaseProjectRevision: draft.BaseProjectRevision,
 			Configuration: authzReviewElementDefinition()})).require(t)
 	authzWorldResult(world.definitions.PublishProjectDefinitionDraft(world.ctx, world.adminActor, world.project.ID,
-		store.PublishProjectDefinitionDraftInput{Revision: saved.Revision, BaseProjectRevision: saved.BaseProjectRevision})).require(t)
+		configmodel.PublishProjectDefinitionDraftInput{Revision: saved.Revision, BaseProjectRevision: saved.BaseProjectRevision})).require(t)
 	projectPath := "/open/v1/projects/" + world.project.ID
-	createReview := func(t *testing.T, title string, visible json.RawMessage) store.Record {
+	createReview := func(t *testing.T, title string, visible json.RawMessage) workitemkit.Record {
 		t.Helper()
-		return authzWorldResult(createAPITestRecord(world.http.t, world.workItems, world.ctx, world.admin, world.project.ID, store.CreateRecordInput{
+		return authzWorldResult(createAPITestRecord(world.http.t, world.workItems, world.ctx, world.admin, world.project.ID, workitemkit.CreateWorkItemInput{
 			TypeID: "review-spec", Title: title, Values: map[string]json.RawMessage{"include-visible": visible},
 			RoleAssignments: map[string][]string{"reviewer": {world.admin.MemberID}},
 		}, "")).require(t)
@@ -42,16 +44,16 @@ func TestAuthorizationReviewElementRollupsHTTPNoninterferenceOnPostgres(t *testi
 		}
 		adminActor := workItemActorForAPITest(t, world.admin)
 		visible := authzWorldResult(world.workItems.Record(world.ctx, adminActor, world.project.ID, visibleID)).require(t)
-		authzWorldResult(updateAPITestRecord(world.http.t, world.workItems, world.ctx, world.admin, world.project.ID, visibleID, store.UpdateRecordInput{
+		authzWorldResult(updateAPITestRecord(world.http.t, world.workItems, world.ctx, world.admin, world.project.ID, visibleID, workitemkit.UpdateRecordTxInput{
 			Revision: visible.Revision, RoleAssignments: map[string][]string{"decider": {world.admin.MemberID}},
 		})).require(t)
 		flow := authzWorldResult(world.workItems.RecordNodeSubmissionFlow(world.ctx, adminActor, world.project.ID, visibleID)).require(t)
-		index := slices.IndexFunc(flow.Nodes, func(node store.RecordNode) bool { return node.NodeID == "decide" })
+		index := slices.IndexFunc(flow.Nodes, func(node configmodel.RecordNode) bool { return node.NodeID == "decide" })
 		if index < 0 || !flow.Nodes[index].SubmissionRevision.Valid() {
 			t.Fatalf("visible deliverable did not expose its submission revision: %+v", flow.Nodes)
 		}
 		authzWorldResult(world.workItems.EnqueueRecordNodeIntent(world.ctx, adminActor, world.project.ID, visibleID, "decide", visibleID,
-			store.RecordNodeActionInput{Revision: flow.Nodes[index].SubmissionRevision, Attempt: flow.Nodes[index].Attempt,
+			workitemkit.RecordNodeActionInput{Revision: flow.Nodes[index].SubmissionRevision, Attempt: flow.Nodes[index].Attempt,
 				Action: "confirm", ConclusionID: "approve"})).require(t)
 		worker := nodecomplete.New(platformdb.NewTxManager(world.db), world.workItems)
 		if !authzWorldResult(worker.RunNextRecordNodeIntent(world.ctx)).require(t) {
@@ -122,7 +124,7 @@ func TestAuthorizationReviewElementRollupsHTTPNoninterferenceOnPostgres(t *testi
 		adminBefore := captureAuthzWorld(t, "admin with passing pinned outcome", adminQuery, http.StatusOK, 1)
 		adminRow := authzReviewNode(t, adminBefore[0].Body)
 		requireAuthzReviewRollup(t, adminRow, 2, 1, 0)
-		requireAuthzPinnedOutcome(t, adminRow, store.NodeConclusionPassed, planningkit.PlanDeliverableGateSatisfied)
+		requireAuthzPinnedOutcome(t, adminRow, configengine.NodeConclusionPassed, planningkit.PlanDeliverableGateSatisfied)
 
 		// Vary only the restricted conclusion. The completed element and its
 		// source stay in the same public states, with unchanged clocks/revisions.
@@ -131,7 +133,7 @@ func TestAuthorizationReviewElementRollupsHTTPNoninterferenceOnPostgres(t *testi
 				jsonb_build_object('optionId','decline','outcome',$4::text))
 			WHERE (tenant_id,project_id,record_id,current_node_id)=($1,$2,$3,'decide')
 				AND snapshot->'conclusion'->>'optionId'='approve'`,
-			world.admin.TenantID, world.project.ID, visibleID, store.NodeConclusionFailed)).require(t)
+			world.admin.TenantID, world.project.ID, visibleID, configengine.NodeConclusionFailed)).require(t)
 		if count := authzWorldResult(updated.RowsAffected()).require(t); count != 1 {
 			t.Fatalf("changed %d private conclusions, want one", count)
 		}
@@ -143,7 +145,7 @@ func TestAuthorizationReviewElementRollupsHTTPNoninterferenceOnPostgres(t *testi
 		adminAfter := captureAuthzWorld(t, "admin with failing pinned outcome", adminQuery, http.StatusOK, 1)
 		adminRow = authzReviewNode(t, adminAfter[0].Body)
 		requireAuthzReviewRollup(t, adminRow, 2, 0, 1)
-		requireAuthzPinnedOutcome(t, adminRow, store.NodeConclusionFailed, planningkit.PlanDeliverableGateUnmet)
+		requireAuthzPinnedOutcome(t, adminRow, configengine.NodeConclusionFailed, planningkit.PlanDeliverableGateUnmet)
 
 		// Keep the pin, its failed outcome, and all readable data fixed. An
 		// unreadable conclusion requirement must not control field presence.
@@ -152,7 +154,7 @@ func TestAuthorizationReviewElementRollupsHTTPNoninterferenceOnPostgres(t *testi
 			WHERE (tenant_id,project_id,source_id,source_node_id,binding_id,deliverable_id)
 				=($1,$2,$3,'review','visible-slot',$4)
 				AND require_conclusion=$5`, world.admin.TenantID, world.project.ID, root.ID, visibleID,
-			store.PlanDeliverableConclusionPassed)).require(t)
+			configengine.PlanDeliverableConclusionPassed)).require(t)
 		if count := authzWorldResult(unrequired.RowsAffected()).require(t); count != 1 {
 			t.Fatalf("cleared %d private conclusion requirements, want one", count)
 		}
@@ -163,7 +165,7 @@ func TestAuthorizationReviewElementRollupsHTTPNoninterferenceOnPostgres(t *testi
 		adminWithoutRequirement := captureAuthzWorld(t, "admin without the conclusion requirement", adminQuery, http.StatusOK, 1)
 		adminRow = authzReviewNode(t, adminWithoutRequirement[0].Body)
 		requireAuthzReviewRollup(t, adminRow, 2, 1, 0)
-		requireAuthzPinnedOutcome(t, adminRow, store.NodeConclusionFailed, planningkit.PlanDeliverableGateSatisfied)
+		requireAuthzPinnedOutcome(t, adminRow, configengine.NodeConclusionFailed, planningkit.PlanDeliverableGateSatisfied)
 	})
 
 	t.Run("editor sees the public archived gate without the restricted conclusion", func(t *testing.T) {
@@ -193,53 +195,53 @@ func TestAuthorizationReviewElementRollupsHTTPNoninterferenceOnPostgres(t *testi
 		adminPlan := captureAuthzWorld(t, "admin plan with the archived element", world.get(world.owner, path), http.StatusOK, 1)
 		adminRow := authzReviewNode(t, adminPlan[0].Body)
 		requireAuthzReviewRollup(t, adminRow, 2, 0, 1)
-		requireAuthzPinnedOutcome(t, adminRow, store.NodeConclusionPassed, planningkit.PlanDeliverableGateUnmet)
+		requireAuthzPinnedOutcome(t, adminRow, configengine.NodeConclusionPassed, planningkit.PlanDeliverableGateUnmet)
 	})
 }
 
-func authzReviewElementDefinition() store.ProjectDefinition {
-	statuses := []store.WorkflowStatus{
+func authzReviewElementDefinition() configmodel.ProjectDefinition {
+	statuses := []configmodel.WorkflowStatus{
 		{ID: "queued", Name: "待处理", Category: "todo"},
 		{ID: "running", Name: "处理中", Category: "in_progress"},
 		{ID: "done", Name: "完成", Category: "done"},
 	}
-	return store.ProjectDefinition{
-		Types: []store.ProjectWorkItemType{
+	return configmodel.ProjectDefinition{
+		Types: []configmodel.ProjectWorkItemType{
 			{ID: "review-spec", Key: "review-spec", Name: "评审工作项", RoleIDs: []string{"reviewer"},
 				WorkflowIDs: []string{"review-flow"}, DefaultWorkflowID: "review-flow",
-				FieldBindings: []store.ProjectFieldBinding{{FieldID: "include-visible"}}},
+				FieldBindings: []configmodel.ProjectFieldBinding{{FieldID: "include-visible"}}},
 			{ID: "visible-element", Key: "visible-element", Name: "公开要素", RoleIDs: []string{"decider"},
 				WorkflowIDs: []string{"decide-flow"}, DefaultWorkflowID: "decide-flow"},
 			{ID: "hidden-element", Key: "hidden-element", Name: "私密要素", Visibility: "participants", RoleIDs: []string{"decider"},
 				WorkflowIDs: []string{"decide-flow"}, DefaultWorkflowID: "decide-flow"},
 		},
-		Fields: []store.ProjectField{{ID: "include-visible", Key: "include-visible", Name: "生成公开要素", Kind: "boolean"}},
-		Roles: []store.ProjectRoleDefinition{
+		Fields: []configmodel.ProjectField{{ID: "include-visible", Key: "include-visible", Name: "生成公开要素", Kind: "boolean"}},
+		Roles: []configmodel.ProjectRoleDefinition{
 			{ID: "reviewer", Key: "reviewer", Name: "评审负责人"},
 			{ID: "decider", Key: "decider", Name: "结论负责人"},
 		},
-		Workflows: []store.ProjectWorkflow{
+		Workflows: []configmodel.ProjectWorkflow{
 			{ID: "review-flow", Key: "review-flow", Name: "评审流程", InitialStatusID: "queued", Statuses: statuses,
-				NodeFlow: &store.ProjectNodeFlow{
+				NodeFlow: &configmodel.ProjectNodeFlow{
 					StartNodeID: "review", InProgressStatusID: "running", CompletedStatusID: "done",
-					Nodes: []store.ProjectWorkflowNode{{
+					Nodes: []configmodel.ProjectWorkflowNode{{
 						ID: "review", Name: "公开评审节点", Completion: "any", RoleIDs: []string{"reviewer"},
-						PlanDeliverables: &store.ProjectPlanDeliverables{Generate: []store.ProjectPlanDeliverableGeneration{
+						PlanDeliverables: &configmodel.ProjectPlanDeliverables{Generate: []configmodel.ProjectPlanDeliverableGeneration{
 							{ID: "hidden-slot", TargetTypeID: "hidden-element", Title: "私密生成要素"},
 							{ID: "visible-slot", TargetTypeID: "visible-element", WorkflowID: "decide-flow", Title: "公开生成要素",
-								RequireCompletion: true, ConclusionNodeID: "decide", RequireConclusion: store.PlanDeliverableConclusionPassed,
-								Conditions: []store.ProjectNodeCondition{{FieldID: "include-visible", Equals: json.RawMessage("true")}}},
+								RequireCompletion: true, ConclusionNodeID: "decide", RequireConclusion: configengine.PlanDeliverableConclusionPassed,
+								Conditions: []configmodel.ProjectNodeCondition{{FieldID: "include-visible", Equals: json.RawMessage("true")}}},
 						}},
 					}},
 				}},
 			{ID: "decide-flow", Key: "decide-flow", Name: "结论流程", InitialStatusID: "queued", Statuses: statuses,
-				NodeFlow: &store.ProjectNodeFlow{
+				NodeFlow: &configmodel.ProjectNodeFlow{
 					StartNodeID: "decide", InProgressStatusID: "running", CompletedStatusID: "done",
-					Nodes: []store.ProjectWorkflowNode{{
+					Nodes: []configmodel.ProjectWorkflowNode{{
 						ID: "decide", Name: "受限结论节点", Completion: "any", RoleIDs: []string{"decider"}, Restricted: true,
-						Conclusion: &store.ProjectNodeConclusion{Options: []store.ProjectNodeConclusionOption{
-							{ID: "approve", Name: "同意", Outcome: store.NodeConclusionPassed},
-							{ID: "decline", Name: "拒绝", Outcome: store.NodeConclusionFailed},
+						Conclusion: &configmodel.ProjectNodeConclusion{Options: []configmodel.ProjectNodeConclusionOption{
+							{ID: "approve", Name: "同意", Outcome: configengine.NodeConclusionPassed},
+							{ID: "decline", Name: "拒绝", Outcome: configengine.NodeConclusionFailed},
 						}},
 					}},
 				}},

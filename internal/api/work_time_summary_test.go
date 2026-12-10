@@ -10,7 +10,8 @@ import (
 
 	"ones.local/backend/internal/authz"
 	domainplanning "ones.local/backend/internal/domain/planning"
-	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/platform/errs"
+	"ones.local/backend/internal/testworld"
 )
 
 type workTimeSummaryHTTPStore struct {
@@ -22,7 +23,7 @@ type workTimeSummaryHTTPStore struct {
 }
 
 func (s *workTimeSummaryHTTPStore) WorkTimeSummary(_ context.Context, subject authz.Subject, projectID, recordID string, input domainplanning.WorkTimeSummaryInput) (domainplanning.WorkTimeSummary, error) {
-	s.actor = store.Principal{TenantID: subject.TenantID(), MemberID: subject.MemberID()}
+	s.actor = testworld.Actor{TenantID: subject.TenantID(), MemberID: subject.MemberID()}
 	s.projectID, s.recordID, s.input = projectID, recordID, input
 	s.summaryGets++
 	if s.summaryErr != nil {
@@ -98,7 +99,7 @@ func TestWorkTimeSummaryTransport(t *testing.T) {
 		}
 	}
 
-	for _, expected := range []*store.Error{
+	for _, expected := range []*errs.Error{
 		{Status: http.StatusBadRequest, Code: "invalid_work_time_summary"},
 		{Status: http.StatusBadRequest, Code: "work_time_summary_group_limit"},
 		{Status: http.StatusForbidden, Code: "work_time_summary_forbidden"},

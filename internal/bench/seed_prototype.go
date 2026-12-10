@@ -10,10 +10,11 @@ import (
 
 	"ones.local/backend/internal/api"
 	"ones.local/backend/internal/authz"
+	"ones.local/backend/internal/crossspacekit"
+	"ones.local/backend/internal/definitionkit/configmodel"
 	"ones.local/backend/internal/domain/definition"
 	"ones.local/backend/internal/domain/identity"
 	platformdb "ones.local/backend/internal/platform/db"
-	"ones.local/backend/internal/store"
 )
 
 type prototypeEntityType struct {
@@ -101,7 +102,6 @@ func buildPrototypeProjectConfig(ctx context.Context, db *sql.DB) (prototypeProj
 	if err := truncateBenchTables(ctx, db); err != nil {
 		return prototypeProjectConfig{}, err
 	}
-	repo := newBenchStore(db)
 	tx := platformdb.NewTxManager(db)
 	identities := identity.NewService(tx)
 	created, err := identities.CreateTenant(ctx, identity.CreateTenantInput{
@@ -113,18 +113,17 @@ func buildPrototypeProjectConfig(ctx context.Context, db *sql.DB) (prototypeProj
 	if err != nil {
 		return prototypeProjectConfig{}, fmt.Errorf("create prototype tenant: %w", err)
 	}
-	admin := store.Principal{TenantID: created.TenantID, MemberID: created.Setup.MemberID}
-	subject, err := authz.NewMemberSubject(admin.TenantID, admin.MemberID)
+	subject, err := authz.NewMemberSubject(created.TenantID, created.Setup.MemberID)
 	if err != nil {
 		return prototypeProjectConfig{}, fmt.Errorf("create prototype space actor: %w", err)
 	}
 	actor := definition.Actor{Subject: subject}
-	definitions := api.NewDefinitionService(tx, identities, api.WithDefinitionStore(repo))
+	definitions := api.NewDefinitionService(tx, identities, api.NewCrossSpaceService(db).Hooks())
 	space, err := definitions.CreateSpace(ctx, actor, "Prototype Space")
 	if err != nil {
 		return prototypeProjectConfig{}, fmt.Errorf("create prototype space: %w", err)
 	}
-	project, err := definitions.CreateProject(ctx, actor, store.CreateProjectInput{
+	project, err := definitions.CreateProject(ctx, actor, configmodel.CreateProjectInput{
 		Name:       "Prototype Software",
 		SpaceID:    space.ID,
 		TemplateID: "software",
@@ -141,32 +140,32 @@ func buildPrototypeProjectConfig(ctx context.Context, db *sql.DB) (prototypeProj
 	// sorting, panorama mappings, and metric aggregations) and restrict bug visibility to
 	// participants so normal members and apps experience real permission filtering.
 	def.Fields = append(def.Fields,
-		store.ProjectField{
+		configmodel.ProjectField{
 			ID:   "requirement_score",
 			Key:  "score",
 			Name: "价值分",
 			Kind: "number",
 		},
-		store.ProjectField{
+		configmodel.ProjectField{
 			ID:   "requirement_category",
 			Key:  "category",
 			Name: "需求分类",
 			Kind: "select",
-			Options: []store.Option{
+			Options: []crossspacekit.CandidateFieldOption{
 				{ID: "feature", Label: "新功能"},
 				{ID: "enhancement", Label: "体验优化"},
 				{ID: "tech_debt", Label: "技术债务"},
 				{ID: "ops", Label: "运维保障"},
 			},
 		},
-		store.ProjectField{
+		configmodel.ProjectField{
 			ID:   "requirement_weighted_score",
 			Key:  "weighted_score",
 			Name: "综合评分",
 			Kind: "formula",
-			Formula: &store.FormulaDefinition{
+			Formula: &configmodel.FormulaDefinition{
 				ResultKind: "number",
-				Expression: store.FormulaExpression{
+				Expression: configmodel.FormulaExpression{
 					Op:      "field",
 					FieldID: "requirement_score",
 				},
@@ -177,16 +176,16 @@ func buildPrototypeProjectConfig(ctx context.Context, db *sql.DB) (prototypeProj
 		switch def.Types[i].ID {
 		case "requirement":
 			def.Types[i].FieldBindings = append(def.Types[i].FieldBindings,
-				store.ProjectFieldBinding{FieldID: "requirement_score"},
-				store.ProjectFieldBinding{FieldID: "requirement_category"},
-				store.ProjectFieldBinding{FieldID: "requirement_weighted_score"},
+				configmodel.ProjectFieldBinding{FieldID: "requirement_score"},
+				configmodel.ProjectFieldBinding{FieldID: "requirement_category"},
+				configmodel.ProjectFieldBinding{FieldID: "requirement_weighted_score"},
 			)
 		case "bug":
 			def.Types[i].Visibility = "participants"
 		}
 	}
 	addBenchTreeDefinition(&def)
-	savedDraft, err := definitions.SaveProjectDefinitionDraft(ctx, actor, project.ID, store.SaveProjectDefinitionDraftInput{
+	savedDraft, err := definitions.SaveProjectDefinitionDraft(ctx, actor, project.ID, configmodel.SaveProjectDefinitionDraftInput{
 		Revision:            draft.Revision,
 		BaseProjectRevision: draft.BaseProjectRevision,
 		Configuration:       def,
@@ -194,14 +193,14 @@ func buildPrototypeProjectConfig(ctx context.Context, db *sql.DB) (prototypeProj
 	if err != nil {
 		return prototypeProjectConfig{}, fmt.Errorf("save prototype definition draft: %w", err)
 	}
-	preview, err := definitions.PreviewProjectDefinitionDraft(ctx, actor, project.ID, store.PreviewProjectDefinitionDraftInput{
+	preview, err := definitions.PreviewProjectDefinitionDraft(ctx, actor, project.ID, configmodel.PreviewProjectDefinitionDraftInput{
 		Revision:            savedDraft.Revision,
 		BaseProjectRevision: savedDraft.BaseProjectRevision,
 	})
 	if err != nil {
 		return prototypeProjectConfig{}, fmt.Errorf("preview prototype definition draft: %w", err)
 	}
-	published, err := definitions.PublishProjectDefinitionDraft(ctx, actor, project.ID, store.PublishProjectDefinitionDraftInput{
+	published, err := definitions.PublishProjectDefinitionDraft(ctx, actor, project.ID, configmodel.PublishProjectDefinitionDraftInput{
 		Revision:            savedDraft.Revision,
 		BaseProjectRevision: savedDraft.BaseProjectRevision,
 		PreviewHash:         preview.PreviewHash,
@@ -214,7 +213,7 @@ func buildPrototypeProjectConfig(ctx context.Context, db *sql.DB) (prototypeProj
 	if err != nil {
 		return prototypeProjectConfig{}, err
 	}
-	proto.treeViewSettings, proto.scheduleViewSettings, err = buildBenchTreeViewSettings(ctx, db, admin, project.ID)
+	proto.treeViewSettings, proto.scheduleViewSettings, err = buildBenchTreeViewSettings(ctx, db, subject, project.ID)
 	if err != nil {
 		return prototypeProjectConfig{}, fmt.Errorf("build prototype tree and schedule views: %w", err)
 	}

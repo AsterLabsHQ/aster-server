@@ -9,7 +9,7 @@ import (
 func inspectSQLFunction(definition sqlDefinition, owner string, relations, routines map[string]bool) (SQLFunction, error) {
 	tokens := definition.tokens
 	bodyStart := sqlGroupEnd(tokens, definition.start)
-	source := sqlBaselineAt(tokens[0].line)
+	source := definition.location(tokens[0].line)
 	if !sqlIs(tokens, definition.start, "(") || bodyStart >= len(tokens) {
 		return SQLFunction{}, fmt.Errorf("%s: cannot resolve signature of %s", source, definition.name)
 	}
@@ -49,7 +49,7 @@ func inspectSQLFunction(definition sqlDefinition, owner string, relations, routi
 		if !token.is("execute") {
 			continue
 		}
-		dynamic, writes, err := inspectDynamicSQL(body, index, relations, routines)
+		dynamic, writes, err := inspectDynamicSQL(definition.file, body, index, relations, routines)
 		if err != nil {
 			return SQLFunction{}, fmt.Errorf("%s: %w", definition.name, err)
 		}
@@ -62,20 +62,20 @@ func inspectSQLFunction(definition sqlDefinition, owner string, relations, routi
 	routine.Calls = sortedUnique(routine.Calls)
 	for _, write := range routine.Writes {
 		if !relations[sqlBaseName(write.Table)] {
-			return SQLFunction{}, fmt.Errorf("%s: function %s has unresolved write target %q", sqlBaselineAt(write.Line), definition.name, write.Table)
+			return SQLFunction{}, fmt.Errorf("%s: function %s has unresolved write target %q", definition.location(write.Line), definition.name, write.Table)
 		}
 	}
 	return routine, nil
 }
 
-func inspectDynamicSQL(body []sqlToken, index int, relations, routines map[string]bool) (SQLDynamic, []SQLWrite, error) {
+func inspectDynamicSQL(path string, body []sqlToken, index int, relations, routines map[string]bool) (SQLDynamic, []SQLWrite, error) {
 	templateIndex := index + 1
 	if sqlIs(body, templateIndex, "format", "(") {
 		templateIndex += 2
 	}
 	line := body[index].line
 	if templateIndex >= len(body) || body[templateIndex].kind != sqlLiteral {
-		return SQLDynamic{}, nil, fmt.Errorf("%s: EXECUTE has no statically inspectable template", sqlBaselineAt(line))
+		return SQLDynamic{}, nil, fmt.Errorf("%s: EXECUTE has no statically inspectable template", sqlFileAt(path, line))
 	}
 	template := body[templateIndex]
 	tokens, err := tokenizeSQL(sqlFormatObject(template), template.line)
@@ -94,7 +94,7 @@ func inspectDynamicSQL(body []sqlToken, index int, relations, routines map[strin
 			write.Table = dynamicProjectionName(body, index)
 		}
 		if !relations[sqlBaseName(write.Table)] {
-			return SQLDynamic{}, nil, fmt.Errorf("%s: unresolved dynamic write in %s", sqlBaselineAt(line), entry.Template)
+			return SQLDynamic{}, nil, fmt.Errorf("%s: unresolved dynamic write in %s", sqlFileAt(path, line), entry.Template)
 		}
 		entry.Writes = append(entry.Writes, write.Table)
 	}
@@ -147,7 +147,7 @@ func collectSQLRoutineWrites(functions []SQLFunction) map[string][]string {
 func inspectSQLTrigger(definition sqlDefinition, tables, routines, tiers map[string]string, allWrites map[string][]string, newRowWrites map[string]bool) (SQLTrigger, error) {
 	tokens := definition.tokens
 	trigger := SQLTrigger{
-		Name: definition.name, Tier: tiers[definition.name], Source: sqlBaselineAt(tokens[0].line),
+		Name: definition.name, Tier: tiers[definition.name], Source: definition.location(tokens[0].line),
 		DefinitionSHA256: sqlDefinitionHash(tokens), Scope: "statement",
 	}
 	for index := definition.start; index < len(tokens); index++ {
@@ -187,7 +187,7 @@ func inspectSQLForeignKeys(definition sqlDefinition, owners map[string]string) (
 	depth := 0
 	for index := start; index <= end; index++ {
 		if index == end || depth == 0 && sqlIs(tokens, index, ",") {
-			items, err := inspectSQLForeignKeyPart(definition.name, tokens[start:index], owners)
+			items, err := inspectSQLForeignKeyPart(definition, tokens[start:index], owners)
 			if err != nil {
 				return nil, err
 			}
@@ -202,7 +202,7 @@ func inspectSQLForeignKeys(definition sqlDefinition, owners map[string]string) (
 	return keys, nil
 }
 
-func inspectSQLForeignKeyPart(table string, tokens []sqlToken, owners map[string]string) ([]SQLForeignKey, error) {
+func inspectSQLForeignKeyPart(definition sqlDefinition, tokens []sqlToken, owners map[string]string) ([]SQLForeignKey, error) {
 	var keys []SQLForeignKey
 	var constraint string
 	var columns []string
@@ -217,7 +217,7 @@ func inspectSQLForeignKeyPart(table string, tokens []sqlToken, owners map[string
 				column, _ := sqlNameAt(tokens, 0)
 				columns = []string{column}
 			}
-			key, err := inspectSQLForeignKeyReference(table, constraint, columns, tokens[index:], owners)
+			key, err := inspectSQLForeignKeyReference(definition, constraint, columns, tokens[index:], owners)
 			if err != nil {
 				return nil, err
 			}
@@ -227,17 +227,17 @@ func inspectSQLForeignKeyPart(table string, tokens []sqlToken, owners map[string
 	return keys, nil
 }
 
-func inspectSQLForeignKeyReference(table, constraint string, columns []string, tokens []sqlToken, owners map[string]string) (SQLForeignKey, error) {
+func inspectSQLForeignKeyReference(definition sqlDefinition, constraint string, columns []string, tokens []sqlToken, owners map[string]string) (SQLForeignKey, error) {
 	referenced, next := sqlNameAt(tokens, 1)
 	referenced = sqlBaseName(referenced)
 	refColumns, next := sqlColumnList(tokens, next)
 	key := SQLForeignKey{
-		Table: table, Owner: owners[table], Columns: slices.Clone(columns), Constraint: constraint,
+		Table: definition.name, Owner: owners[definition.name], Columns: slices.Clone(columns), Constraint: constraint,
 		Referenced: referenced, ReferencedOwner: owners[referenced], ReferencedColumns: refColumns,
-		OnDelete: "no action", OnUpdate: "no action", Source: sqlBaselineAt(tokens[0].line),
+		OnDelete: "no action", OnUpdate: "no action", Source: definition.location(tokens[0].line),
 	}
 	if key.Owner == "" || key.ReferencedOwner == "" || slices.Contains(columns, "") {
-		return SQLForeignKey{}, fmt.Errorf("%s: unresolved foreign key %s → %s", key.Source, table, referenced)
+		return SQLForeignKey{}, fmt.Errorf("%s: unresolved foreign key %s → %s", key.Source, definition.name, referenced)
 	}
 	for index := next; index < len(tokens); index++ {
 		switch {

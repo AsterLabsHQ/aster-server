@@ -7,19 +7,21 @@ import (
 	"slices"
 	"testing"
 
+	"ones.local/backend/internal/definitionkit/configmodel"
 	querypanorama "ones.local/backend/internal/query/panorama"
-	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/testworld"
+	"ones.local/backend/internal/viewskit"
+	"ones.local/backend/internal/workitemkit"
 )
 
 type authzPanoramaSettings struct {
-	ID                string                         `json:"id"`
-	Name              string                         `json:"name"`
-	Revision          store.PanoramaSettingsRevision `json:"revision"`
-	CanEdit           bool                           `json:"canEdit"`
-	Sources           []store.PanoramaViewSource     `json:"sources"`
-	Columns           []store.PanoramaViewColumn     `json:"columns"`
-	DefaultOperations *store.PanoramaViewOperations  `json:"defaultOperations"`
+	ID                string                            `json:"id"`
+	Name              string                            `json:"name"`
+	Revision          viewskit.PanoramaSettingsRevision `json:"revision"`
+	CanEdit           bool                              `json:"canEdit"`
+	Sources           []viewskit.PanoramaViewSource     `json:"sources"`
+	Columns           []viewskit.PanoramaViewColumn     `json:"columns"`
+	DefaultOperations *viewskit.PanoramaViewOperations  `json:"defaultOperations"`
 }
 
 type authzPanoramaSettingsPage struct {
@@ -35,31 +37,31 @@ func TestAuthorizationPanoramaSettingsHTTPHiddenDonorWritesOnPostgres(t *testing
 	hiddenSpace := authzWorldResult(newDefinitionTestService(world.db, world.identity).CreateSpace(world.ctx, definitionActorForAPITest(t, world.admin), "Private panorama donor space")).require(t)
 	hiddenWorld := world
 	hiddenWorld.project = authzWorldResult(createDefinedProject(world.ctx, world.definitions, world.adminActor,
-		store.CreateProjectInput{Name: "Private panorama donor", SpaceID: hiddenSpace.ID},
+		configmodel.CreateProjectInput{Name: "Private panorama donor", SpaceID: hiddenSpace.ID},
 		workItemDeliveryDefinition("world", "Private donor item", "Private donor help"))).require(t)
 	hidden := hiddenWorld.ticket("B unreadable settings row", "", "2", false)
 	world.http.expectProblem(http.MethodGet, "/open/v1/projects/"+hiddenWorld.project.ID+"/record-schema",
 		world.reader, nil, http.StatusNotFound, "project_not_found")
 
 	const collection, initialName, updatedName = "/open/v1/panorama-views", "Shared authoring projection", "Shared authoring projection revised"
-	visibleSource := store.PanoramaViewSource{ProjectID: world.project.ID, TypeID: "ticket-world"}
-	hiddenSource := store.PanoramaViewSource{ProjectID: hiddenWorld.project.ID, TypeID: "ticket-world",
-		Filter: &store.RecordQueryFilter{FieldID: "rank-world", Operator: "gte", Value: json.RawMessage("2")}}
-	visibleMapping := store.PanoramaViewColumnMapping{ProjectID: visibleSource.ProjectID, TypeID: visibleSource.TypeID, FieldID: "rank-world"}
-	hiddenMapping := store.PanoramaViewColumnMapping{ProjectID: hiddenSource.ProjectID, TypeID: hiddenSource.TypeID, FieldID: "rank-world"}
-	defaults := store.PanoramaViewOperations{SortColumnID: "rank", SortDirection: "asc"}
-	columns := func(mappings ...store.PanoramaViewColumnMapping) []store.PanoramaViewColumn {
-		return []store.PanoramaViewColumn{{ID: "rank", Name: "Rank", Mappings: mappings}}
+	visibleSource := viewskit.PanoramaViewSource{ProjectID: world.project.ID, TypeID: "ticket-world"}
+	hiddenSource := viewskit.PanoramaViewSource{ProjectID: hiddenWorld.project.ID, TypeID: "ticket-world",
+		Filter: &viewskit.RecordQueryFilter{FieldID: "rank-world", Operator: "gte", Value: json.RawMessage("2")}}
+	visibleMapping := viewskit.PanoramaViewColumnMapping{ProjectID: visibleSource.ProjectID, TypeID: visibleSource.TypeID, FieldID: "rank-world"}
+	hiddenMapping := viewskit.PanoramaViewColumnMapping{ProjectID: hiddenSource.ProjectID, TypeID: hiddenSource.TypeID, FieldID: "rank-world"}
+	defaults := viewskit.PanoramaViewOperations{SortColumnID: "rank", SortDirection: "asc"}
+	columns := func(mappings ...viewskit.PanoramaViewColumnMapping) []viewskit.PanoramaViewColumn {
+		return []viewskit.PanoramaViewColumn{{ID: "rank", Name: "Rank", Mappings: mappings}}
 	}
-	create := store.PanoramaViewInput{
+	create := viewskit.PanoramaViewInput{
 		Name: initialName, SpaceID: world.project.SpaceID, Visibility: "shared", Sort: "title_asc",
-		Sources: []store.PanoramaViewSource{visibleSource}, Columns: columns(visibleMapping), DefaultOperations: &defaults,
-		Access: &store.ViewAccessSettings{
-			Mode: "space", Grants: []store.ViewAccessGrant{{MemberID: world.editor.MemberID, Role: "collaborator"}},
+		Sources: []viewskit.PanoramaViewSource{visibleSource}, Columns: columns(visibleMapping), DefaultOperations: &defaults,
+		Access: &viewskit.ViewAccessSettings{
+			Mode: "space", Grants: []viewskit.ViewAccessGrant{{MemberID: world.editor.MemberID, Role: "collaborator"}},
 		},
 	}
 	ownerBefore := configurationHTTPDecode[authzPanoramaSettings](world.http, http.MethodPost, collection, world.owner, create, http.StatusCreated)
-	requireAuthzPanoramaSettings(t, ownerBefore, initialName, defaults, []store.PanoramaViewSource{visibleSource}, visibleMapping)
+	requireAuthzPanoramaSettings(t, ownerBefore, initialName, defaults, []viewskit.PanoramaViewSource{visibleSource}, visibleMapping)
 	path := collection + "/" + ownerBefore.ID
 	queryPath := path + "/records:query"
 	recordsQuery := func(auth string) testworld.Query {
@@ -67,7 +69,7 @@ func TestAuthorizationPanoramaSettingsHTTPHiddenDonorWritesOnPostgres(t *testing
 			return queryPath, querypanorama.ViewQueryInput{Limit: 1, Cursor: cursor}
 		})
 	}
-	checkRows := func(auth, label string, want ...store.Record) ([]testworld.Response, string) {
+	checkRows := func(auth, label string, want ...workitemkit.Record) ([]testworld.Response, string) {
 		t.Helper()
 		pages := captureAuthzWorld(t, label, recordsQuery(auth), http.StatusOK, len(want))
 		var firstCursor string
@@ -117,22 +119,22 @@ func TestAuthorizationPanoramaSettingsHTTPHiddenDonorWritesOnPostgres(t *testing
 	}
 
 	editorBefore := observe(world.reader, "collaborator before", true)
-	requireAuthzPanoramaSettings(t, editorBefore.view, initialName, defaults, []store.PanoramaViewSource{visibleSource}, visibleMapping)
+	requireAuthzPanoramaSettings(t, editorBefore.view, initialName, defaults, []viewskit.PanoramaViewSource{visibleSource}, visibleMapping)
 	viewerBefore := observe(world.readOnly, "viewer before", false)
 	checkRows(world.owner, "owner records before", first, last)
 	deniedRequest := world.query(http.MethodPut, world.readOnly, "", func(string) (string, any) {
 		name := updatedName
-		return path, store.PanoramaViewEditInput{Revision: viewerBefore.view.Revision, Name: &name}
+		return path, viewskit.PanoramaViewEditInput{Revision: viewerBefore.view.Revision, Name: &name}
 	})
 	deniedBefore := captureAuthzWorld(t, "noncollaborator edit before", deniedRequest, http.StatusForbidden, 1)
 
 	// Publish the hidden change through the owner's real settings PUT. This
 	// also advances storage revision. Only the other reader's visible scope is fixed.
-	ownerSources := []store.PanoramaViewSource{visibleSource, hiddenSource}
+	ownerSources := []viewskit.PanoramaViewSource{visibleSource, hiddenSource}
 	ownerColumns := columns(visibleMapping, hiddenMapping)
-	ownerWrite := store.PanoramaViewEditInput{Revision: ownerBefore.Revision, Sources: &ownerSources, Columns: &ownerColumns}
+	ownerWrite := viewskit.PanoramaViewEditInput{Revision: ownerBefore.Revision, Sources: &ownerSources, Columns: &ownerColumns}
 	ownerAfter := configurationHTTPDecode[authzPanoramaSettings](world.http, http.MethodPut, path, world.owner, ownerWrite, http.StatusOK)
-	requireAuthzPanoramaSettings(t, ownerAfter, initialName, defaults, []store.PanoramaViewSource{visibleSource, hiddenSource}, visibleMapping, hiddenMapping)
+	requireAuthzPanoramaSettings(t, ownerAfter, initialName, defaults, []viewskit.PanoramaViewSource{visibleSource, hiddenSource}, visibleMapping, hiddenMapping)
 	if ownerBefore.Revision == ownerAfter.Revision {
 		t.Fatal("the owner revision did not advance after a change to the owner's visible settings")
 	}
@@ -158,19 +160,19 @@ func TestAuthorizationPanoramaSettingsHTTPHiddenDonorWritesOnPostgres(t *testing
 	// The collaborator deliberately sends their pre-change revision and their
 	// own visible source/mapping. Omitted hidden entries must survive the edit.
 	editedSource := visibleSource
-	editedSource.Filter = &store.RecordQueryFilter{FieldID: "rank-world", Operator: "gte", Value: json.RawMessage("3")}
+	editedSource.Filter = &viewskit.RecordQueryFilter{FieldID: "rank-world", Operator: "gte", Value: json.RawMessage("3")}
 	editorName := updatedName
-	editorSources := []store.PanoramaViewSource{editedSource}
+	editorSources := []viewskit.PanoramaViewSource{editedSource}
 	editorColumns := columns(visibleMapping)
-	editorWrite := store.PanoramaViewEditInput{Revision: editorBefore.view.Revision, Name: &editorName,
+	editorWrite := viewskit.PanoramaViewEditInput{Revision: editorBefore.view.Revision, Name: &editorName,
 		Sources: &editorSources, Columns: &editorColumns}
 	editorSaved := configurationHTTPDecode[authzPanoramaSettings](world.http, http.MethodPut, path, world.reader, editorWrite, http.StatusOK)
-	requireAuthzPanoramaSettings(t, editorSaved, updatedName, defaults, []store.PanoramaViewSource{editedSource}, visibleMapping)
+	requireAuthzPanoramaSettings(t, editorSaved, updatedName, defaults, []viewskit.PanoramaViewSource{editedSource}, visibleMapping)
 	if editorBefore.view.Revision == editorSaved.Revision {
 		t.Fatal("a visible settings change did not advance the collaborator revision")
 	}
 	ownerSaved := configurationHTTPDecode[authzPanoramaSettings](world.http, http.MethodGet, path, world.owner, nil, http.StatusOK)
-	requireAuthzPanoramaSettings(t, ownerSaved, updatedName, defaults, []store.PanoramaViewSource{editedSource, hiddenSource}, visibleMapping, hiddenMapping)
+	requireAuthzPanoramaSettings(t, ownerSaved, updatedName, defaults, []viewskit.PanoramaViewSource{editedSource, hiddenSource}, visibleMapping, hiddenMapping)
 	checkRows(world.reader, "collaborator after own source edit", last)
 	checkRows(world.owner, "owner after collaborator source edit", hidden, last)
 	world.http.expectProblem(http.MethodPut, path, world.reader, editorWrite, http.StatusConflict, "stale_panorama_view_revision")
@@ -178,18 +180,18 @@ func TestAuthorizationPanoramaSettingsHTTPHiddenDonorWritesOnPostgres(t *testing
 		http.StatusConflict, "stale_query_cursor")
 }
 
-func requireAuthzPanoramaSettings(t *testing.T, view authzPanoramaSettings, name string, defaults store.PanoramaViewOperations,
-	wantSources []store.PanoramaViewSource, wantMappings ...store.PanoramaViewColumnMapping,
+func requireAuthzPanoramaSettings(t *testing.T, view authzPanoramaSettings, name string, defaults viewskit.PanoramaViewOperations,
+	wantSources []viewskit.PanoramaViewSource, wantMappings ...viewskit.PanoramaViewColumnMapping,
 ) {
 	t.Helper()
-	if view.ID == "" || view.Name != name || !store.ValidPanoramaSettingsRevision(view.Revision) || !view.CanEdit ||
+	if view.ID == "" || view.Name != name || !viewskit.ValidPanoramaSettingsRevision(view.Revision) || !view.CanEdit ||
 		len(view.Sources) != len(wantSources) || len(view.Columns) != 1 || view.Columns[0].ID != "rank" ||
 		len(view.Columns[0].Mappings) != len(wantMappings) || view.DefaultOperations == nil ||
 		view.DefaultOperations.SortColumnID != defaults.SortColumnID || view.DefaultOperations.SortDirection != defaults.SortDirection {
 		t.Fatalf("unexpected panorama settings or authority: %+v", view)
 	}
 	for _, want := range wantSources {
-		if !slices.ContainsFunc(view.Sources, func(source store.PanoramaViewSource) bool {
+		if !slices.ContainsFunc(view.Sources, func(source viewskit.PanoramaViewSource) bool {
 			if source.ProjectID != want.ProjectID || source.TypeID != want.TypeID {
 				return false
 			}

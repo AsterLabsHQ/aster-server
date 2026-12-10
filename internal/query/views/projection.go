@@ -40,13 +40,15 @@ func recordQueryChecksum(raw []byte) string {
 }
 
 type readAccess struct {
-	tx            *sql.Tx
-	caller        Caller
-	projectID     string
-	admin         bool
-	projectEditor bool
-	groupAccess   *groupAccessCache
-	formulaAccess *formulaAccessCache
+	tx               *sql.Tx
+	caller           Caller
+	projectID        string
+	admin            bool
+	projectEditor    bool
+	publicMetricRead bool
+	rollupCapture    func(id string, traversedIDs []string, withheld, overflow, evidenceOverflow bool) error
+	groupAccess      *groupAccessCache
+	formulaAccess    *formulaAccessCache
 }
 
 type groupAccessCache struct {

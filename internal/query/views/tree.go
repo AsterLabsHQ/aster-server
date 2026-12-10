@@ -197,7 +197,7 @@ type formulaLayerPlan struct {
 
 type treePlan struct {
 	access            readAccess
-	viewID            string
+	viewID, anchorID  string
 	search            string
 	hideEmpty         bool
 	repeatedRoot      bool
@@ -253,17 +253,22 @@ func normalizeTreeQuery(input *TreeQuery, depth int) error {
 func queryRecordTree(ctx context.Context, access readAccess, tree hierarchyTree, view SavedView,
 	configRevision int64, viewRevision ProjectViewReadRevision, input TreeQuery,
 ) (TreePage, error) {
-	return queryRecordTreeWithScope(ctx, access, tree, view, configRevision, viewRevision, view.ID, input)
+	return queryRecordTreeWithScope(ctx, access, tree, view, configRevision, viewRevision, view.ID, "", input)
 }
 
 func queryRecordTreeWithScope(ctx context.Context, access readAccess, tree hierarchyTree, view SavedView,
-	configRevision int64, viewRevision ProjectViewReadRevision, cursorViewID string, input TreeQuery,
+	configRevision int64, viewRevision ProjectViewReadRevision, cursorViewID, anchorID string, input TreeQuery,
 ) (TreePage, error) {
 	if view.Tree == nil {
 		return TreePage{}, errs.Invalid("invalid_tree_view", "请选择树形视图")
 	}
 	plan := newTreePlan(access, tree, view, configRevision, viewRevision)
 	plan.viewID = cursorViewID
+	plan.anchorID = anchorID
+	if anchorID != "" {
+		plan.repeatedRoot = false
+		plan.rootRules = nil
+	}
 	if err := normalizeTreeQuery(&input, len(plan.layers)); err != nil {
 		return TreePage{}, err
 	}
@@ -394,10 +399,14 @@ func (plan *treePlan) prepareLevels(ctx context.Context, parentID string, parent
 	level := max(parentLevel, 0)
 	ids := []string{parentID}
 	if parentID == "" {
-		var err error
-		ids, err = plan.formulaCandidateIDs(ctx, 0, nil)
-		if err != nil {
-			return err
+		if plan.anchorID != "" {
+			ids = []string{plan.anchorID}
+		} else {
+			var err error
+			ids, err = plan.formulaCandidateIDs(ctx, 0, nil)
+			if err != nil {
+				return err
+			}
 		}
 	}
 	for ; level <= last; level++ {
@@ -644,7 +653,7 @@ func (plan *treePlan) cursorScope(parentID string, level int) (string, error) {
 		Search   string
 	}{
 		[5]string{subject.TenantID(), plan.access.projectID, memberID, appID, installationID},
-		plan.viewID, "", parentID, level, plan.search,
+		plan.viewID, plan.anchorID, parentID, level, plan.search,
 	})
 	return recordQueryChecksum(append([]byte("record-tree:v1\x00"), raw...)), err
 }

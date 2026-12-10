@@ -7,13 +7,16 @@ import (
 	"slices"
 	"testing"
 
+	"ones.local/backend/internal/definitionkit"
+	"ones.local/backend/internal/definitionkit/configmodel"
 	domainplanning "ones.local/backend/internal/domain/planning"
 	domainworkitem "ones.local/backend/internal/domain/workitem"
 	"ones.local/backend/internal/planningkit"
 	queryschedule "ones.local/backend/internal/query/schedule"
 	queryviews "ones.local/backend/internal/query/views"
-	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/testworld"
+	"ones.local/backend/internal/viewskit"
+	"ones.local/backend/internal/workitemkit"
 )
 
 const ganttOverallField = "schedule-window"
@@ -33,12 +36,12 @@ func TestProjectViewScheduleDragCommandsHTTPOnPostgres(t *testing.T) {
 	parent := world.ticket("Portfolio item", "", "1", false)
 	child := world.ticket("Actual plan root", "", "1", false)
 	world.http.request(http.MethodPost, projectPath+"/links", world.owner,
-		store.Link{RelationID: "schedule-hierarchy", SourceID: parent.ID, TargetID: child.ID}, http.StatusCreated)
+		workitemkit.Link{RelationID: "schedule-hierarchy", SourceID: parent.ID, TargetID: child.ID}, http.StatusCreated)
 	childPath := projectPath + "/records/" + child.ID
 	current := configurationHTTPDecode[domainworkitem.WorkItemSnapshot](world.http, http.MethodGet, childPath, world.owner, nil, http.StatusOK)
 	setScheduleHTTPOverall(t, world, childPath, current.Revision, "2026-06-01", "2026-06-05")
 	estimate := 60
-	setGanttNodeSchedule(t, world, world.project.ID, child.ID, store.Schedule{StartDate: "2026-06-01", DueDate: "2026-06-02", EstimateMinutes: &estimate})
+	setGanttNodeSchedule(t, world, world.project.ID, child.ID, planningkit.Schedule{StartDate: "2026-06-01", DueDate: "2026-06-02", EstimateMinutes: &estimate})
 	task := createGanttTask(t, world, world.project.ID, child.ID, "public-plan-task", "Implementation", "2026-06-03", "2026-06-04")
 	window := queryschedule.Query{StartDate: "2026-06-01", EndDate: "2026-06-20", TreeQuery: queryviews.TreeQuery{ExpandDepth: 2}}
 	read := func(t *testing.T) scheduleHTTPPage {
@@ -56,7 +59,7 @@ func TestProjectViewScheduleDragCommandsHTTPOnPostgres(t *testing.T) {
 	if !overall.WorkItemRevision.Valid() || overall.DateRangeFieldID != ganttOverallField || overall.EndDate != "2026-06-05" {
 		t.Fatalf("overall bar lacks the PATCH field, dates, or opaque revision: %+v", overall)
 	}
-	setScheduleHTTPOverall(t, world, childPath, store.WorkItemRevision(overall.WorkItemRevision), "2026-06-02", "2026-06-08")
+	setScheduleHTTPOverall(t, world, childPath, workitemkit.WorkItemRevision(overall.WorkItemRevision), "2026-06-02", "2026-06-08")
 	if bar := requireGanttBar(t, read(t).Bars, "work_item", child.ID); bar.StartDate != "2026-06-02" || bar.EndDate != "2026-06-08" {
 		t.Fatalf("the existing work item PATCH did not change the overall bar: %+v", bar)
 	}
@@ -168,7 +171,7 @@ func TestAuthorizationGanttHiddenDatesDependenciesAndPeersHTTPOnPostgres(t *test
 	ownerPage := func() scheduleHTTPPage {
 		return configurationHTTPDecode[scheduleHTTPPage](world.http, http.MethodPost, queryPath, world.owner, window, http.StatusOK)
 	}
-	setScheduleHTTPOverall(t, world, rootPath, store.WorkItemRevision(requireGanttBar(t, ownerPage().Bars, "work_item", root.ID).WorkItemRevision), "2026-06-08", "2026-06-09")
+	setScheduleHTTPOverall(t, world, rootPath, workitemkit.WorkItemRevision(requireGanttBar(t, ownerPage().Bars, "work_item", root.ID).WorkItemRevision), "2026-06-08", "2026-06-09")
 	assertUnchanged("real hidden date field PATCH", ganttOverallField, "2026-06-08")
 	if bar := requireGanttBar(t, ownerPage().Bars, "work_item", root.ID); bar.StartDate != "2026-06-08" {
 		t.Fatalf("owner did not see the hidden date positive control: %+v", bar)
@@ -187,18 +190,18 @@ func TestAuthorizationGanttHiddenDatesDependenciesAndPeersHTTPOnPostgres(t *test
 	assertExternalGanttPeer(t, world, queryPath, window, root, local, query(world.reader))
 }
 
-func assertExternalGanttPeer(t *testing.T, world authzWorkItemWorld, queryPath string, window queryschedule.Query, root, local store.Record, localReader testworld.Query) {
+func assertExternalGanttPeer(t *testing.T, world authzWorkItemWorld, queryPath string, window queryschedule.Query, root, local workitemkit.Record, localReader testworld.Query) {
 	t.Helper()
 	definitions := newDefinitionTestService(world.db, world.identity)
 	authzWorldResult(definitions.SetProjectMember(world.ctx, definitionActorForAPITest(t, world.admin), world.project.ID, world.editor.MemberID, "admin")).require(t)
 	definition := workItemDeliveryDefinition("donor", "External delivery", "")
-	definition.Types = append(definition.Types, store.ProjectWorkItemType{ID: "public-plan-task", Key: "public-plan-task", Name: "External task", IsTask: true})
+	definition.Types = append(definition.Types, configmodel.ProjectWorkItemType{ID: "public-plan-task", Key: "public-plan-task", Name: "External task", IsTask: true})
 	configureGanttWorkflow(&definition.Workflows[0], "External intake")
-	donor := authzWorldResult(createDefinedProject(world.ctx, world.definitions, world.adminActor, store.CreateProjectInput{Name: "External schedule", SpaceID: world.project.SpaceID}, definition)).require(t)
-	donorRoot := authzWorldResult(createAPITestRecord(world.http.t, world.workItems, world.ctx, world.admin, donor.ID, store.CreateRecordInput{
+	donor := authzWorldResult(createDefinedProject(world.ctx, world.definitions, world.adminActor, configmodel.CreateProjectInput{Name: "External schedule", SpaceID: world.project.SpaceID}, definition)).require(t)
+	donorRoot := authzWorldResult(createAPITestRecord(world.http.t, world.workItems, world.ctx, world.admin, donor.ID, workitemkit.CreateWorkItemInput{
 		TypeID: "ticket-donor", Title: "External plan", Values: map[string]json.RawMessage{"state-donor": json.RawMessage(`"done-donor"`)},
 	}, "")).require(t)
-	setGanttNodeSchedule(t, world, donor.ID, donorRoot.ID, store.Schedule{StartDate: "2026-06-08", DueDate: "2026-06-09"})
+	setGanttNodeSchedule(t, world, donor.ID, donorRoot.ID, planningkit.Schedule{StartDate: "2026-06-08", DueDate: "2026-06-09"})
 	donorTask := createGanttTask(t, world, donor.ID, donorRoot.ID, "public-plan-task", "External successor", "2026-06-05", "2026-06-08")
 	before := captureAuthzWorld(t, "local administrator without a peer edge", localReader, http.StatusOK, 1)
 	var localPage scheduleHTTPPage
@@ -239,13 +242,13 @@ func assertExternalGanttPeer(t *testing.T, world authzWorkItemWorld, queryPath s
 	assertFilteredGanttPeerNode(t, world, window, root, local, donor, donorRoot, read)
 }
 
-func assertFilteredGanttPeerNode(t *testing.T, world authzWorkItemWorld, window queryschedule.Query, root, local store.Record,
-	donor store.Project, donorRoot store.Record, readUnfiltered func(string) scheduleHTTPPage,
+func assertFilteredGanttPeerNode(t *testing.T, world authzWorkItemWorld, window queryschedule.Query, root, local workitemkit.Record,
+	donor definitionkit.Project, donorRoot workitemkit.Record, readUnfiltered func(string) scheduleHTTPPage,
 ) {
 	t.Helper()
 	donorNode := "node:" + donorRoot.ID + ":intake"
 	proof := authzWorldResult(world.planning.RecordPlanActivityRevision(world.ctx, planningActorForAPITest(t, world.admin), donor.ID, donorRoot.ID, donorNode)).require(t)
-	predecessor := store.CrossProjectPlanEndpoint{ProjectID: world.project.ID, RootRecordID: root.ID, ActivityID: "record:" + local.ID}
+	predecessor := planningkit.CrossProjectPlanEndpoint{ProjectID: world.project.ID, RootRecordID: root.ID, ActivityID: "record:" + local.ID}
 	offset := 1
 	rulePath := "/open/v1/projects/" + donor.ID + "/records/" + donorRoot.ID + "/plan/cross-project-date-rules"
 	world.http.request(http.MethodPatch, rulePath, world.owner, domainplanning.UpdateCrossProjectPlanDateRuleInput{
@@ -268,9 +271,9 @@ func assertFilteredGanttPeerNode(t *testing.T, world authzWorkItemWorld, window 
 		t.Fatalf("expected authorized start-to-finish edge and limited critical path: %+v", before)
 	}
 	projectPath := "/open/v1/projects/" + world.project.ID
-	filtered := configurationHTTPDecode[store.ProjectViewSettings](world.http, http.MethodPost, projectPath+"/views", world.owner, store.ViewInput{
+	filtered := configurationHTTPDecode[viewskit.ProjectViewSettings](world.http, http.MethodPost, projectPath+"/views", world.owner, viewskit.ViewInput{
 		Name: "Gantt without external intake", Visibility: "shared", TypeID: "ticket-world", Mode: "list",
-		Schedule: &store.ProjectViewScheduleSettings{ShowTasks: true, ShowDependencies: true, NodeFilter: &store.ProjectViewScheduleNodeFilter{Name: "Other intake"}},
+		Schedule: &viewskit.ProjectViewScheduleSettings{ShowTasks: true, ShowDependencies: true, NodeFilter: &viewskit.ProjectViewScheduleNodeFilter{Name: "Other intake"}},
 	}, http.StatusCreated)
 	after := configurationHTTPDecode[scheduleHTTPPage](world.http, http.MethodPost, projectPath+"/views/"+filtered.ID+"/records:query-schedule", world.reader, window, http.StatusOK)
 	if slices.ContainsFunc(after.PeerBars, func(bar queryschedule.Bar) bool { return bar.ActivityID == donorNode }) ||
@@ -287,44 +290,44 @@ func saveScheduleHTTPView(t *testing.T, world authzWorkItemWorld, tree, restrict
 	t.Helper()
 	draft := authzWorldResult(world.definitions.ProjectDefinitionDraft(world.ctx, world.adminActor, world.project.ID)).require(t)
 	definition := draft.Configuration
-	definition.Fields = append(definition.Fields, store.ProjectField{ID: ganttOverallField, Key: ganttOverallField, Name: "Overall schedule", Kind: "date_range"})
-	binding := store.ProjectFieldBinding{FieldID: ganttOverallField}
+	definition.Fields = append(definition.Fields, configmodel.ProjectField{ID: ganttOverallField, Key: ganttOverallField, Name: "Overall schedule", Kind: "date_range"})
+	binding := configmodel.ProjectFieldBinding{FieldID: ganttOverallField}
 	if restrictedDate {
 		binding.ReadRoleIDs = []string{"review-lead"}
 	}
 	definition.Types[0].FieldBindings = append(definition.Types[0].FieldBindings, binding)
-	definition.Types[0].OverallSchedule = &store.WorkItemOverallSchedule{DateRangeFieldID: ganttOverallField, EstimateFieldID: "rank-world", RoleIDs: []string{"review-lead"}}
+	definition.Types[0].OverallSchedule = &configmodel.WorkItemOverallSchedule{DateRangeFieldID: ganttOverallField, EstimateFieldID: "rank-world", RoleIDs: []string{"review-lead"}}
 	for i := range definition.Forms {
-		definition.Forms[i].Fields = append(definition.Forms[i].Fields, store.ProjectFormField{FieldID: ganttOverallField})
+		definition.Forms[i].Fields = append(definition.Forms[i].Fields, configmodel.ProjectFormField{FieldID: ganttOverallField})
 	}
 	configureGanttWorkflow(&definition.Workflows[0], "Intake")
-	input := store.ViewInput{Name: "Gantt schedule", Visibility: "shared", TypeID: "ticket-world", Mode: "list",
-		Schedule: &store.ProjectViewScheduleSettings{ShowTasks: true, ShowDependencies: true}}
+	input := viewskit.ViewInput{Name: "Gantt schedule", Visibility: "shared", TypeID: "ticket-world", Mode: "list",
+		Schedule: &viewskit.ProjectViewScheduleSettings{ShowTasks: true, ShowDependencies: true}}
 	if tree {
-		definition.Relations = append(definition.Relations, store.Relation{ID: "schedule-hierarchy", Name: "Child work items", ReverseName: "Parent work item",
+		definition.Relations = append(definition.Relations, configmodel.Relation{ID: "schedule-hierarchy", Name: "Child work items", ReverseName: "Parent work item",
 			SourceTypeID: "ticket-world", TargetTypeID: "ticket-world", Hierarchy: true})
-		definition.HierarchyTrees = []store.ProjectHierarchyTree{{ID: "gantt-tree", Name: "Delivery tree", RootTypeID: "ticket-world",
-			Levels: []store.ProjectHierarchyTreeLevel{{Kind: "hierarchy", RelationID: "schedule-hierarchy", TypeID: "ticket-world"}}}}
-		input.Mode, input.Tree = "tree", &store.ProjectTreeViewSettings{TreeID: "gantt-tree", Depth: 2}
+		definition.HierarchyTrees = []configmodel.ProjectHierarchyTree{{ID: "gantt-tree", Name: "Delivery tree", RootTypeID: "ticket-world",
+			Levels: []configmodel.ProjectHierarchyTreeLevel{{Kind: "hierarchy", RelationID: "schedule-hierarchy", TypeID: "ticket-world"}}}}
+		input.Mode, input.Tree = "tree", &viewskit.ProjectTreeViewSettings{TreeID: "gantt-tree", Depth: 2}
 	}
 	draft = authzWorldResult(world.definitions.SaveProjectDefinitionDraft(world.ctx, world.adminActor, world.project.ID,
-		store.SaveProjectDefinitionDraftInput{Revision: draft.Revision, BaseProjectRevision: draft.BaseProjectRevision, Configuration: definition})).require(t)
+		configmodel.SaveProjectDefinitionDraftInput{Revision: draft.Revision, BaseProjectRevision: draft.BaseProjectRevision, Configuration: definition})).require(t)
 	authzWorldResult(world.definitions.PublishProjectDefinitionDraft(world.ctx, world.adminActor, world.project.ID,
-		store.PublishProjectDefinitionDraftInput{Revision: draft.Revision, BaseProjectRevision: draft.BaseProjectRevision})).require(t)
+		configmodel.PublishProjectDefinitionDraftInput{Revision: draft.Revision, BaseProjectRevision: draft.BaseProjectRevision})).require(t)
 	projectPath := "/open/v1/projects/" + world.project.ID
-	view := configurationHTTPDecode[store.ProjectViewSettings](world.http, http.MethodPost, projectPath+"/views", world.owner, input, http.StatusCreated)
+	view := configurationHTTPDecode[viewskit.ProjectViewSettings](world.http, http.MethodPost, projectPath+"/views", world.owner, input, http.StatusCreated)
 	return projectPath + "/views/" + view.ID + "/records:query-schedule"
 }
 
-func configureGanttWorkflow(workflow *store.ProjectWorkflow, nodeName string) {
+func configureGanttWorkflow(workflow *configmodel.ProjectWorkflow, nodeName string) {
 	workflow.Transitions = nil
-	workflow.Statuses = append(workflow.Statuses, store.WorkflowStatus{ID: "working", Name: "In progress", Category: "in_progress"})
-	workflow.NodeFlow = &store.ProjectNodeFlow{StartNodeID: "intake", InProgressStatusID: "working", CompletedStatusID: "released",
-		Nodes: []store.ProjectWorkflowNode{{ID: "intake", Name: nodeName, Completion: "any", RoleIDs: []string{"review-lead"}, ScheduleRequired: true}},
+	workflow.Statuses = append(workflow.Statuses, configmodel.WorkflowStatus{ID: "working", Name: "In progress", Category: "in_progress"})
+	workflow.NodeFlow = &configmodel.ProjectNodeFlow{StartNodeID: "intake", InProgressStatusID: "working", CompletedStatusID: "released",
+		Nodes: []configmodel.ProjectWorkflowNode{{ID: "intake", Name: nodeName, Completion: "any", RoleIDs: []string{"review-lead"}, ScheduleRequired: true}},
 	}
 }
 
-func setGanttNodeSchedule(t *testing.T, world authzWorkItemWorld, projectID, recordID string, schedule store.Schedule) {
+func setGanttNodeSchedule(t *testing.T, world authzWorkItemWorld, projectID, recordID string, schedule planningkit.Schedule) {
 	t.Helper()
 	adminActor := planningActorForAPITest(t, world.admin)
 	plan := authzWorldResult(world.planning.RecordPlan(world.ctx, adminActor, projectID, recordID)).require(t)
@@ -339,7 +342,7 @@ func setGanttNodeSchedule(t *testing.T, world authzWorkItemWorld, projectID, rec
 	})).require(t)
 }
 
-func setScheduleHTTPOverall(t *testing.T, world authzWorkItemWorld, path string, revision store.WorkItemRevision, start, end string) {
+func setScheduleHTTPOverall(t *testing.T, world authzWorkItemWorld, path string, revision workitemkit.WorkItemRevision, start, end string) {
 	t.Helper()
 	if !revision.Valid() {
 		t.Fatal("overall date update requires the caller's opaque work item revision")
@@ -349,10 +352,10 @@ func setScheduleHTTPOverall(t *testing.T, world authzWorkItemWorld, path string,
 	}, http.StatusOK)
 }
 
-func createGanttTask(t *testing.T, world authzWorkItemWorld, projectID, rootID, kind, title, start, end string) store.Record {
+func createGanttTask(t *testing.T, world authzWorkItemWorld, projectID, rootID, kind, title, start, end string) workitemkit.Record {
 	t.Helper()
-	return authzWorldResult(createAPITestRecord(world.http.t, world.workItems, world.ctx, world.admin, projectID, store.CreateRecordInput{
-		TypeID: kind, Title: title, OwnerID: rootID, Schedule: &store.Schedule{StartDate: start, DueDate: end},
+	return authzWorldResult(createAPITestRecord(world.http.t, world.workItems, world.ctx, world.admin, projectID, workitemkit.CreateWorkItemInput{
+		TypeID: kind, Title: title, OwnerID: rootID, Schedule: &workitemkit.Schedule{StartDate: start, DueDate: end},
 	}, "")).require(t)
 }
 

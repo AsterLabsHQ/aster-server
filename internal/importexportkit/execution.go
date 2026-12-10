@@ -59,11 +59,11 @@ type QueuedAuthorization struct {
 type LockedInstallation func(context.Context, *sql.Tx, QueuedAuthorization, map[string]bool) (context.Context, error)
 
 type Completion struct {
-	ImportID    string
-	TypeID      string
-	Status      string
-	TotalRows   int
-	CreatedRows int
-	FailedRows  int
-	SkippedRows int
+	ImportID    string `json:"importId"`
+	TypeID      string `json:"typeId"`
+	Status      string `json:"status"`
+	TotalRows   int    `json:"totalRows"`
+	CreatedRows int    `json:"createdRows"`
+	FailedRows  int    `json:"failedRows"`
+	SkippedRows int    `json:"skippedRows"`
 }

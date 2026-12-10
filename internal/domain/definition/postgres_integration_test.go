@@ -50,7 +50,7 @@ func openDefinitionTestDB(t *testing.T) *sql.DB {
 	db := stdlib.OpenDB(*cfg)
 	t.Cleanup(func() { _ = db.Close() })
 
-	ddl, err := os.ReadFile(filepath.Join("..", "..", "store", "migrations", "0001_baseline.sql"))
+	ddl, err := os.ReadFile(filepath.Join("..", "..", "platform", "schema", "migrations", "0001_baseline.sql"))
 	mustDefinition(t, err)
 	tx, err := db.BeginTx(ctx, nil)
 	mustDefinition(t, err)

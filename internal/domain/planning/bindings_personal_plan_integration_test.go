@@ -15,6 +15,7 @@ import (
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/platform/errs"
 	platformid "ones.local/backend/internal/platform/id"
+	platformschema "ones.local/backend/internal/platform/schema"
 )
 
 func TestDateRuleBindingsAndPersonalPlanDomainOnPostgres(t *testing.T) {
@@ -22,7 +23,7 @@ func TestDateRuleBindingsAndPersonalPlanDomainOnPostgres(t *testing.T) {
 	defer cancel()
 
 	conn := openPlanningTestDB(t, ctx)
-	if err := applyMigrationWithSeed(ctx, conn, baselineSQL(t), planning.SeedBuiltinHolidayCalendars); err != nil {
+	if err := platformschema.Migrate(ctx, conn, planning.SeedBuiltinHolidayCalendars); err != nil {
 		t.Fatalf("migrate planning test db: %v", err)
 	}
 

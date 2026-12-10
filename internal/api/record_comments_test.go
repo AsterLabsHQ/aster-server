@@ -14,7 +14,7 @@ import (
 
 	"ones.local/backend/internal/authz"
 	domainworkitem "ones.local/backend/internal/domain/workitem"
-	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/platform/errs"
 )
 
 const (
@@ -263,7 +263,7 @@ func TestRecordCommentValidationAndErrors(t *testing.T) {
 		{http.MethodPatch, recordCommentItemPath, `{"body":"a","revision":1}`, "stale_revision", http.StatusConflict},
 		{http.MethodDelete, recordCommentItemPath + "?revision=1", "", "stale_revision", http.StatusConflict},
 	} {
-		data.err = &store.Error{Status: failure.status, Code: failure.code}
+		data.err = &errs.Error{Status: failure.status, Code: failure.code}
 		response := sendPanoramaMetricRequest(t, server, failure.method, failure.path, failure.body, testToken, failure.status)
 		if !strings.Contains(response.Body.String(), `"code":"`+failure.code+`"`) {
 			t.Fatalf("Store domain error was lost: %s", response.Body)

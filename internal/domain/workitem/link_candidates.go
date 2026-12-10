@@ -87,7 +87,7 @@ func (s *Service) ListRecordLinkCandidates(ctx context.Context, actor Actor, pro
 		if view.anchorOperandState != "" {
 			scopeParts = append(scopeParts, view.anchorOperandState)
 		}
-		available := relatedViewAdjustmentSearchAvailable(view.source.Filter, view.fields)
+		available := relatedViewAdjustmentSearchAvailable(view.source.Filter, nil, view.fields)
 		scanLimit := limit
 		if input.Adjustable {
 			scopeParts = append(scopeParts, "adjustable")
@@ -197,7 +197,7 @@ func (s *Service) ListRecordLinkCandidates(ctx context.Context, actor Actor, pro
 
 func (s *Service) planLocalLinkCandidateAdjustment(ctx context.Context, access recordAccess, revision int64,
 	view *recordLinkView, row recordLinkCandidateRow) (RelatedViewAttachPreviewItem, bool, error) {
-	item, err := s.planRelatedViewFieldAdjustments(ctx, access, revision, row.ID, view.source.Filter, true)
+	item, err := s.planRelatedViewFieldAdjustments(ctx, access, revision, row.ID, view.source.Filter, nil, true)
 	if err != nil {
 		if skipRelatedViewAdjustmentCandidate(err) {
 			return RelatedViewAttachPreviewItem{}, false, nil
@@ -214,7 +214,7 @@ func (s *Service) planLocalLinkCandidateAdjustment(ctx context.Context, access r
 			}
 		}
 	}
-	matches, err := relatedViewProspectiveFilterMatches(ctx, access, item, view)
+	matches, err := relatedViewProspectiveFilterMatches(ctx, access, item, view, nil)
 	return item, matches, err
 }
 

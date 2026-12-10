@@ -8,14 +8,14 @@ import (
 	"testing"
 
 	domainworkitem "ones.local/backend/internal/domain/workitem"
-	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld"
 )
 
 const migrationRevision = "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
 
 type recordWorkflowMigrationTestStore struct {
 	workItemTestService
-	actor   store.Principal
+	actor   testworld.Actor
 	project string
 	input   domainworkitem.RecordWorkflowMigrationInput
 	hash    string

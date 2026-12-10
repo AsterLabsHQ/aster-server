@@ -1,0 +1,194 @@
+package api_test
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"testing"
+	"time"
+
+	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/platform/schema"
+	"ones.local/backend/internal/testworld"
+	"ones.local/backend/internal/testworld/projectfixture"
+	"ones.local/backend/internal/workitemkit"
+)
+
+func TestConfigurationOnPostgres(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Second)
+	defer cancel()
+	db := openViewIntegrationDB(t, ctx)
+	repo := projectfixture.New(db)
+	actor := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID, RequestID: "configuration-integration"}
+	editor := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: "zhou"}
+
+	templates, err := repo.Definition.Templates(ctx, definitionActorForAPITest(t, actor))
+	must(t, err)
+	if len(templates) != 3 {
+		t.Fatalf("expected three built-in templates, got %+v", templates)
+	}
+	_, err = repo.Definition.Config(ctx, definitionActorForAPITest(t, editor), schema.DemoProjectID)
+	requireViewStatus(t, err, http.StatusForbidden)
+
+	content, err := viewFixtureCurrentDefinition(ctx, repo, definitionActorForAPITest(t, actor), schema.DemoProjectID)
+	must(t, err)
+	for i := range content.Relations {
+		if content.Relations[i].ID == "cast" {
+			one := 1
+			content.Relations[i].SourceMax = &one
+		}
+	}
+	_, err = publishAPITestDefinition(ctx, repo.Definition, definitionActorForAPITest(t, actor), schema.DemoProjectID, content)
+	requireViewStatus(t, err, http.StatusConflict)
+
+	source, err := viewFixtureProject(t, repo, ctx, actor, configmodel.CreateProjectInput{Name: "研发源项目", TemplateID: "software"})
+	must(t, err)
+	version1, err := repo.Definition.Config(ctx, definitionActorForAPITest(t, actor), source.ID)
+	must(t, err)
+	if version1.Revision != 1 || len(version1.Types) != 4 {
+		t.Fatalf("unexpected software configuration: %+v", version1)
+	}
+	var requirement *configmodel.Type
+	for i := range version1.Types {
+		if version1.Types[i].ID == "requirement" {
+			requirement = &version1.Types[i]
+		}
+	}
+	if requirement == nil || requirement.Workflow.InitialStatusID != "backlog" {
+		t.Fatalf("expected requirements workflow: %+v", requirement)
+	}
+	original, err := createAPITestRecord(t, repo.WorkItems, ctx, actor, source.ID, workitemkit.CreateWorkItemInput{TypeID: requirement.ID, Title: "业务原记录"}, "")
+	must(t, err)
+	draft, err := repo.Definition.ProjectDefinitionDraft(ctx, definitionActorForAPITest(t, actor), source.ID)
+	must(t, err)
+	for i := range draft.Configuration.Types {
+		if draft.Configuration.Types[i].ID == requirement.ID {
+			draft.Configuration.Types[i].Name = "功能需求"
+		}
+	}
+	for i := range draft.Configuration.Workflows {
+		workflow := &draft.Configuration.Workflows[i]
+		if workflow.ID == "requirement-flow" {
+			workflow.InitialStatusID = "review"
+			// All statuses stay reachable; review can no longer move directly back to backlog.
+			workflow.Transitions = []configmodel.ProjectWorkflowTransition{
+				{From: "review", To: "development"}, {From: "development", To: "released"}, {From: "released", To: "backlog"},
+			}
+		}
+	}
+	published, err := publishAPITestDefinition(ctx, repo.Definition, definitionActorForAPITest(t, actor), source.ID, draft.Configuration)
+	must(t, err)
+	if published.Revision != 2 || len(published.AutomationTemplates) != 3 {
+		t.Fatalf("expected revision 2 with all three presets, got revision=%d presets=%+v", published.Revision, published.AutomationTemplates)
+	}
+	_, err = repo.Definition.SaveProjectDefinitionDraft(ctx, definitionActorForAPITest(t, actor), source.ID, configmodel.SaveProjectDefinitionDraftInput{
+		Revision: draft.Revision, BaseProjectRevision: draft.BaseProjectRevision, Configuration: draft.Configuration,
+	})
+	requireViewStatus(t, err, http.StatusConflict)
+	after, err := createAPITestRecord(t, repo.WorkItems, ctx, actor, source.ID, workitemkit.CreateWorkItemInput{TypeID: requirement.ID, Title: "新流程记录"}, "")
+	must(t, err)
+	if original.Status != "backlog" || after.Status != "review" {
+		t.Fatalf("workflow initial states were not isolated: %s and %s", original.Status, after.Status)
+	}
+	review, backlog := "review", "backlog"
+	oldMove, err := updateAPITestRecord(t, repo.WorkItems, ctx, actor, source.ID, original.ID, workitemkit.UpdateRecordTxInput{Revision: original.Revision, Status: &review})
+	must(t, err)
+	_, err = updateAPITestRecord(t, repo.WorkItems, ctx, actor, source.ID, oldMove.ID, workitemkit.UpdateRecordTxInput{Revision: oldMove.Revision, Status: &backlog})
+	must(t, err)
+	_, err = updateAPITestRecord(t, repo.WorkItems, ctx, actor, source.ID, after.ID, workitemkit.UpdateRecordTxInput{Revision: after.Revision, Status: &backlog})
+	requireViewStatus(t, err, http.StatusConflict)
+
+	custom, err := repo.Definition.CreateTemplate(ctx, definitionActorForAPITest(t, actor), configmodel.CreateTemplateInput{ProjectID: source.ID, Name: "研发定制模板"})
+	must(t, err)
+	clone, err := repo.Definition.CreateProject(ctx, definitionActorForAPITest(t, actor), configmodel.CreateProjectInput{Name: "研发复用项目", SpaceID: source.SpaceID, TemplateID: custom.ID})
+	must(t, err)
+	workspace, err := repo.WorkItems.Workspace(ctx, workItemActorForAPITest(t, actor), clone.ID)
+	must(t, err)
+	if len(workspace.Records) != 0 || len(workspace.Members) != 1 {
+		t.Fatalf("template unexpectedly copied business records or membership: %+v", workspace)
+	}
+	cloneConfig, err := repo.Definition.Config(ctx, definitionActorForAPITest(t, actor), clone.ID)
+	must(t, err)
+	renamedType := cloneConfig.Types[0].ID
+	_, err = editViewFixtureDefinition(t, ctx, repo, actor, clone.ID, func(definition *configmodel.ProjectDefinition) {
+		for i := range definition.Types {
+			if definition.Types[i].ID == renamedType {
+				definition.Types[i].Name = "冲刺"
+			}
+		}
+	})
+	must(t, err)
+	unchanged, err := repo.Definition.Config(ctx, definitionActorForAPITest(t, actor), source.ID)
+	must(t, err)
+	for _, kind := range unchanged.Types {
+		if kind.ID == renamedType && kind.Name == "冲刺" {
+			t.Fatal("changes to cloned project modified the template source")
+		}
+	}
+	var writeEvents int
+	must(t, db.QueryRowContext(ctx, `
+		SELECT count(*) FROM event_outbox WHERE tenant_id = $1 AND project_id = $2
+		AND event_type IN ('project.created', 'project.config_published', 'project.template_created')
+	`, actor.TenantID, source.ID).Scan(&writeEvents))
+	if writeEvents != 3 {
+		t.Fatalf("expected project creation, one config publish, and template creation events, got %d", writeEvents)
+	}
+
+	t.Run("blank project defines a new industry workflow", func(t *testing.T) {
+		project, err := viewFixtureProject(t, repo, ctx, actor, configmodel.CreateProjectInput{Name: "采购交付"})
+		must(t, err)
+		config, err := repo.Definition.Config(ctx, definitionActorForAPITest(t, actor), project.ID)
+		must(t, err)
+		if len(config.Types) != 0 || len(config.Relations) != 0 || len(config.TaskTemplates) != 0 {
+			t.Fatalf("unexpected initial business configuration: %+v", config)
+		}
+		definition := configmodel.ProjectDefinition{
+			Types: []configmodel.ProjectWorkItemType{
+				{ID: "order", Key: "order", Name: "采购单", WorkflowIDs: []string{"order-flow"}, DefaultWorkflowID: "order-flow"},
+				{ID: "supplier", Key: "supplier", Name: "供应商", FieldBindings: []configmodel.ProjectFieldBinding{{FieldID: "region", Required: true}}},
+			},
+			Fields: []configmodel.ProjectField{{ID: "region", Key: "region", Name: "归属区域", Kind: "text"}},
+			Workflows: []configmodel.ProjectWorkflow{{
+				ID: "order-flow", Key: "order-flow", Name: "采购流程", InitialStatusID: "draft",
+				Statuses: []configmodel.WorkflowStatus{
+					{ID: "draft", Name: "待提交", Category: "todo"},
+					{ID: "received", Name: "已收货", Category: "done"},
+				},
+				Transitions: []configmodel.ProjectWorkflowTransition{{From: "draft", To: "received"}},
+			}},
+			Relations: []configmodel.Relation{{ID: "purchase_source", Name: "供货方", ReverseName: "供货单",
+				SourceTypeID: "order", TargetTypeID: "supplier"}},
+		}
+		_, err = publishAPITestDefinition(ctx, repo.Definition, definitionActorForAPITest(t, actor), project.ID, definition)
+		must(t, err)
+		order, err := createAPITestRecord(t, repo.WorkItems, ctx, actor, project.ID, workitemkit.CreateWorkItemInput{TypeID: "order", Title: "办公用品"}, "")
+		must(t, err)
+		if order.Status != "draft" {
+			t.Fatalf("purchase order used unexpected initial status %q", order.Status)
+		}
+		supplier, err := createAPITestRecord(t, repo.WorkItems, ctx, actor, project.ID, workitemkit.CreateWorkItemInput{
+			TypeID: "supplier", Title: "本地供应商", Values: map[string]json.RawMessage{"region": json.RawMessage(`"华东"`)},
+		}, "")
+		must(t, err)
+		edge := workitemkit.Link{RelationID: "purchase_source", SourceID: order.ID, TargetID: supplier.ID}
+		_, err = repo.WorkItems.CreateLink(ctx, workItemActorForAPITest(t, actor), project.ID, edge)
+		must(t, err)
+		received := "received"
+		updated, err := updateAPITestRecord(t, repo.WorkItems, ctx, actor, project.ID, order.ID, workitemkit.UpdateRecordTxInput{Revision: order.Revision, Status: &received})
+		must(t, err)
+		workspace, err := repo.WorkItems.Workspace(ctx, workItemActorForAPITest(t, actor), project.ID)
+		must(t, err)
+		if updated.Status != received || len(workspace.Links) != 1 || workspace.Links[0] != edge || len(workspace.Types) != 2 {
+			t.Fatalf("configured status or relationship was not projected: record=%+v links=%+v", updated, workspace.Links)
+		}
+		template, err := repo.Definition.CreateTemplate(ctx, definitionActorForAPITest(t, actor), configmodel.CreateTemplateInput{ProjectID: project.ID, Name: "采购交付模板"})
+		must(t, err)
+		copiedProject, err := repo.Definition.CreateProject(ctx, definitionActorForAPITest(t, actor), configmodel.CreateProjectInput{Name: "采购交付二期", SpaceID: project.SpaceID, TemplateID: template.ID})
+		must(t, err)
+		copied, err := repo.WorkItems.Workspace(ctx, workItemActorForAPITest(t, actor), copiedProject.ID)
+		must(t, err)
+		if len(copied.Types) != 2 || len(copied.Relations) != 1 || len(copied.Records) != 0 || len(copied.Links) != 0 {
+			t.Fatalf("template copied unexpected content: %+v", copied)
+		}
+	})
+}

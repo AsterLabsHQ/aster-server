@@ -27,9 +27,8 @@ type EventCheckpoint struct {
 }
 
 const (
-	crossSpaceLinkEventTypesSQL           = eventkit.CrossSpaceLinkEventTypesSQL
-	customerSnapshotRequiredEventTypesSQL = eventkit.CustomerSnapshotRequiredEventTypesSQL
-	subscriptionOutboxPayloadPrefixSQL    = `CASE WHEN o.customer_visible THEN subscription_customer_event(
+	crossSpaceLinkEventTypesSQL        = eventkit.CrossSpaceLinkEventTypesSQL
+	subscriptionOutboxPayloadPrefixSQL = `CASE WHEN o.customer_visible THEN subscription_customer_event(
         o.tenant_id, o.project_id, o.event_type, ` + eventkit.CustomerOutboxSnapshotSQL + `, `
 	feedSubscriptionOutboxPayloadSQL    = subscriptionOutboxPayloadPrefixSQL + `$5) END`
 	webhookSubscriptionOutboxPayloadSQL = subscriptionOutboxPayloadPrefixSQL + `s.installation_id) END`

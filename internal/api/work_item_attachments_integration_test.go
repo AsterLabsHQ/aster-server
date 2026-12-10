@@ -1,0 +1,543 @@
+package api_test
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"slices"
+	"testing"
+
+	"ones.local/backend/internal/definitionkit"
+	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/platform/schema"
+	"ones.local/backend/internal/testworld"
+	"ones.local/backend/internal/testworld/pgfixture"
+	"ones.local/backend/internal/testworld/projectfixture"
+	"ones.local/backend/internal/workitemkit"
+)
+
+const restrictedAttachmentField = "internal"
+
+func makeLegacyAttachmentProject(t *testing.T, repo *projectfixture.World, actor testworld.Actor, name string) definitionkit.Project {
+	t.Helper()
+	ctx := t.Context()
+	project, err := createAPITestProjectInOwnSpace(t, repo, actor, configmodel.CreateProjectInput{Name: name})
+	must(t, err)
+	definition := configmodel.ProjectDefinition{
+		Types: []configmodel.ProjectWorkItemType{{ID: attachmentTypeID, Key: attachmentTypeID, Name: "带附件的工作项",
+			FieldBindings: []configmodel.ProjectFieldBinding{{FieldID: requiredAttachmentField, Required: true}, {FieldID: optionalAttachmentField}}}},
+		Fields: []configmodel.ProjectField{
+			{ID: requiredAttachmentField, Key: requiredAttachmentField, Name: "文档", Kind: "attachment"},
+			{ID: optionalAttachmentField, Key: optionalAttachmentField, Name: "补充材料", Kind: "attachment"},
+		},
+	}
+	_, err = publishAPITestDefinition(ctx, repo.Definition, definitionActorForAPITest(t, actor), project.ID, definition)
+	must(t, err)
+	return project
+}
+
+func makeAdoptedAttachmentProject(t *testing.T, repo *projectfixture.World, admin testworld.Actor) (definitionkit.Project, configmodel.ProjectDefinition) {
+	t.Helper()
+	ctx := t.Context()
+	space, err := repo.Definition.CreateSpace(ctx, definitionActorForAPITest(t, admin), "附件字段空间")
+	must(t, err)
+	draft := configmodel.ProjectDefinition{}
+	draft.Fields = []configmodel.ProjectField{
+		{ID: requiredAttachmentField, Key: requiredAttachmentField, Name: "文档", Kind: "attachment"},
+		{ID: optionalAttachmentField, Key: optionalAttachmentField, Name: "补充材料", Kind: "attachment"},
+		{ID: restrictedAttachmentField, Key: restrictedAttachmentField, Name: "内部材料", Kind: "attachment"},
+	}
+	draft.Roles = []configmodel.ProjectRoleDefinition{{ID: "reviewer", Key: "reviewer", Name: "内部审核"}}
+	draft.Types = []configmodel.ProjectWorkItemType{{ID: attachmentTypeID, Key: attachmentTypeID, Name: "材料归档", RoleIDs: []string{"reviewer"},
+		FieldBindings: []configmodel.ProjectFieldBinding{{FieldID: requiredAttachmentField, Required: true}, {FieldID: optionalAttachmentField},
+			{FieldID: restrictedAttachmentField, ReadRoleIDs: []string{"reviewer"}, WriteRoleIDs: []string{"reviewer"}}}}}
+	release := publishAPITestTemplate(t, repo, admin, space.ID, draft)
+	project, err := createAPITestProjectFromTemplate(t, ctx, repo, admin, configmodel.CreateProjectInput{Name: "空间项目附件", SpaceID: space.ID}, release)
+	must(t, err)
+	return project, fieldTemplateDefinition(t, repo, admin, release)
+}
+
+func assertAttachmentTestMissing(t *testing.T, repo *projectfixture.World, actor testworld.Actor, projectID, recordID, attachmentID string) {
+	t.Helper()
+	metadata, body, err := repo.WorkItems.DownloadWorkItemAttachment(t.Context(), workItemActorForAPITest(t, actor), projectID, recordID, attachmentID)
+	requireDomainError(t, err, http.StatusNotFound, "attachment_not_found")
+	if metadata.ID != "" || len(body) != 0 {
+		t.Fatalf("unauthorized attachment download returned metadata or %d bytes", len(body))
+	}
+}
+
+func TestAttachmentClaimAtomicityOnPostgres(t *testing.T) {
+	db := pgfixture.Open(t, t.Context())
+	repo := projectfixture.New(db)
+	admin := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID}
+	ctx := t.Context()
+	project := makeLegacyAttachmentProject(t, repo, admin, "测试附件上传和绑定")
+	other := makeLegacyAttachmentProject(t, repo, admin, "隔离项目附件")
+	foreign := otherTenantAdmin(t, db)
+	foreignProject := makeLegacyAttachmentProject(t, repo, foreign, "隔离租户附件")
+	editor := testworld.Actor{TenantID: admin.TenantID, MemberID: "zhou"}
+	viewer := testworld.Actor{TenantID: admin.TenantID, MemberID: "chen"}
+	_, err := repo.Definition.SetProjectMember(ctx, definitionActorForAPITest(t, admin), project.ID, editor.MemberID, "editor")
+	must(t, err)
+	_, err = repo.Definition.SetProjectMember(ctx, definitionActorForAPITest(t, admin), project.ID, viewer.MemberID, "viewer")
+	must(t, err)
+	firstBody := []byte("项目素材\r\n\x00\xff附件内容")
+	secondBody := []byte("另一份材料\n")
+	first := uploadAPITestAttachment(t, repo, admin, project.ID, "镜头 甲.bin", firstBody)
+	second := uploadAPITestAttachment(t, repo, admin, project.ID, "镜头乙.bin", secondBody)
+	editorFile := uploadAPITestAttachment(t, repo, editor, project.ID, "成员拥有的文件.txt", []byte("成员文件"))
+	wrongProject := uploadAPITestAttachment(t, repo, admin, other.ID, "属于另一项目.txt", []byte("同租户"))
+	wrongTenant := uploadAPITestAttachment(t, repo, foreign, foreignProject.ID, "属于另一租户.txt", []byte("异租户"))
+	_, err = repo.WorkItems.UploadWorkItemAttachment(ctx, workItemActorForAPITest(t, viewer), project.ID, "只读成员.txt", []byte("viewer"))
+	requireDomainError(t, err, http.StatusForbidden, "project_read_only")
+	_, err = repo.WorkItems.UploadWorkItemAttachment(ctx, workItemActorForAPITest(t, admin), project.ID, "../path.txt", []byte("invalid path"))
+	requireDomainError(t, err, http.StatusBadRequest, "invalid_attachment_filename")
+	_, err = repo.WorkItems.UploadWorkItemAttachment(ctx, workItemActorForAPITest(t, admin), project.ID, "empty.txt", nil)
+	requireDomainError(t, err, http.StatusBadRequest, "invalid_attachment_size")
+	_, err = repo.WorkItems.UploadWorkItemAttachment(ctx, workItemActorForAPITest(t, admin), project.ID, "oversized.bin", make([]byte, (10<<20)+1))
+	requireDomainError(t, err, http.StatusRequestEntityTooLarge, "attachment_too_large")
+
+	form, err := repo.WorkItems.CreateRecordForm(ctx, workItemActorForAPITest(t, editor), project.ID, attachmentTypeID)
+	must(t, err)
+	fields := map[string]workitemkit.RecordFormField{}
+	for _, field := range form.Fields {
+		fields[field.ID] = field
+	}
+	if fields[requiredAttachmentField].Kind != "attachment" || !fields[requiredAttachmentField].Required || fields[optionalAttachmentField].Required {
+		t.Fatalf("attachment field definitions are missing from create form: %+v", form.Fields)
+	}
+	create := func(actor testworld.Actor, title string, values map[string]json.RawMessage, key string) (workitemkit.Record, error) {
+		return repo.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, actor), project.ID, workitemkit.CreateWorkItemInput{TypeID: attachmentTypeID, Title: title, Values: values}, key)
+	}
+	_, err = create(admin, "缺少必填材料", nil, "")
+	requireDomainError(t, err, http.StatusBadRequest, "required_field")
+	_, err = create(admin, "提供空附件列表", map[string]json.RawMessage{requiredAttachmentField: attachmentFieldValue(t)}, "")
+	requireDomainError(t, err, http.StatusBadRequest, "required_field")
+	tooMany := make([]string, 21)
+	for i := range tooMany {
+		tooMany[i] = fmt.Sprintf("syntactic-file-id-%d", i)
+	}
+	for _, value := range []json.RawMessage{attachmentFieldValue(t, first.ID, first.ID), attachmentFieldValue(t, tooMany...), json.RawMessage(`"a-string"`)} {
+		_, err = create(admin, "附件列表形状无效", map[string]json.RawMessage{requiredAttachmentField: value}, "")
+		requireDomainError(t, err, http.StatusBadRequest, "invalid_field_value")
+	}
+	for _, id := range []string{"missing-attachment", wrongProject.ID, wrongTenant.ID, editorFile.ID} {
+		_, err = create(admin, "回滚部分附件绑定", map[string]json.RawMessage{requiredAttachmentField: attachmentFieldValue(t, first.ID, id)}, "atomic-claim")
+		requireDomainError(t, err, http.StatusBadRequest, "invalid_attachment_reference")
+	}
+	_, err = create(editor, "成员不能绑定其他上传人的附件", map[string]json.RawMessage{requiredAttachmentField: attachmentFieldValue(t, first.ID)}, "")
+	requireDomainError(t, err, http.StatusBadRequest, "invalid_attachment_reference")
+	_, err = create(admin, "文件只能绑定到一个字段", map[string]json.RawMessage{
+		requiredAttachmentField: attachmentFieldValue(t, first.ID), optionalAttachmentField: attachmentFieldValue(t, first.ID),
+	}, "")
+	requireDomainError(t, err, http.StatusBadRequest, "invalid_attachment_reference")
+	var claimed int
+	must(t, db.QueryRowContext(ctx, `SELECT count(*) FROM project_attachments WHERE (tenant_id,project_id) = ($1,$2)
+		AND id IN ($3,$4) AND (record_id IS NOT NULL OR field_id IS NOT NULL)`, admin.TenantID, project.ID, first.ID, second.ID).Scan(&claimed))
+	if claimed != 0 {
+		t.Fatalf("rejected record creation left %d attachment claims", claimed)
+	}
+	values := map[string]json.RawMessage{requiredAttachmentField: attachmentFieldValue(t, second.ID, first.ID)}
+	item, err := create(admin, "原有附件按顺序绑定", values, "atomic-claim")
+	must(t, err)
+	assertAttachmentIDs(t, item, requiredAttachmentField, second.ID, first.ID)
+	refetched, err := repo.WorkItems.Record(ctx, workItemActorForAPITest(t, editor), project.ID, item.ID)
+	must(t, err)
+	assertAttachmentIDs(t, refetched, requiredAttachmentField, second.ID, first.ID)
+	retry, err := create(admin, "原有附件按顺序绑定", values, "atomic-claim")
+	must(t, err)
+	if retry.ID != item.ID {
+		t.Fatalf("attachment create idempotency created another record: %+v", retry)
+	}
+	assertAttachmentTestDownload(t, repo, viewer, project.ID, item.ID, first, firstBody)
+	assertAttachmentTestDownload(t, repo, editor, project.ID, item.ID, second, secondBody)
+	assertAttachmentTestMissing(t, repo, editor, project.ID, item.ID, editorFile.ID)
+	assertAttachmentTestMissing(t, repo, admin, project.ID, item.ID, wrongProject.ID)
+	assertAttachmentTestMissing(t, repo, admin, project.ID, item.ID, wrongTenant.ID)
+	_, err = create(admin, "不能从之前的工作项借用文件", map[string]json.RawMessage{requiredAttachmentField: attachmentFieldValue(t, first.ID)}, "")
+	requireDomainError(t, err, http.StatusBadRequest, "invalid_attachment_reference")
+
+	valid := uploadAPITestAttachment(t, repo, editor, project.ID, "合法补充附件.txt", []byte("预期回滚后可绑定"))
+	_, err = repo.WorkItems.UpdateRecord(ctx, workItemActorForAPITest(t, editor), project.ID, item.ID, workitemkit.UpdateRecordTxInput{Revision: item.Revision,
+		Values: map[string]json.RawMessage{optionalAttachmentField: attachmentFieldValue(t, valid.ID, first.ID)},
+	})
+	requireDomainError(t, err, http.StatusBadRequest, "invalid_attachment_reference")
+	refetched, err = repo.WorkItems.Record(ctx, workItemActorForAPITest(t, editor), project.ID, item.ID)
+	must(t, err)
+	if refetched.Values[optionalAttachmentField] != nil || refetched.Revision != item.Revision {
+		t.Fatalf("failed update changed attachment state or record revision: %+v", refetched)
+	}
+	companion, err := create(editor, "使用失败更新里未绑定的文件", map[string]json.RawMessage{requiredAttachmentField: attachmentFieldValue(t, valid.ID)}, "")
+	must(t, err)
+	assertAttachmentIDs(t, companion, requiredAttachmentField, valid.ID)
+	assertAttachmentTestMissing(t, repo, admin, project.ID, companion.ID, first.ID)
+
+	// Set both timestamps so the row still satisfies the original 24h staging lifetime.
+	_, err = db.ExecContext(ctx, `UPDATE project_attachments
+		SET uploaded_at=clock_timestamp() - interval '25 hours', expires_at=clock_timestamp() - interval '1 hour'
+		WHERE (tenant_id,project_id)=($1,$2) AND id IN ($3,$4)`, admin.TenantID, project.ID, editorFile.ID, first.ID)
+	must(t, err)
+	_, err = create(editor, "过期上传不能绑定", map[string]json.RawMessage{requiredAttachmentField: attachmentFieldValue(t, editorFile.ID)}, "")
+	requireDomainError(t, err, http.StatusBadRequest, "invalid_attachment_reference")
+	uploadAPITestAttachment(t, repo, editor, project.ID, "清理过期的未绑定上传.txt", []byte("新的内容"))
+	var expired, kept bool
+	must(t, db.QueryRowContext(ctx, `SELECT
+		EXISTS (SELECT 1 FROM project_attachments WHERE (tenant_id,project_id,id)=($1,$2,$3)),
+		EXISTS (SELECT 1 FROM project_attachments WHERE (tenant_id,project_id,id)=($1,$2,$4) AND record_id=$5)`,
+		admin.TenantID, project.ID, editorFile.ID, first.ID, item.ID).Scan(&expired, &kept))
+	if expired || !kept {
+		t.Fatalf("staging cleanup did not retain only the bound file: expired=%v bound=%v", expired, kept)
+	}
+	_, retainedBytes, err := repo.WorkItems.DownloadWorkItemAttachment(ctx, workItemActorForAPITest(t, viewer), project.ID, item.ID, first.ID)
+	must(t, err)
+	if !bytes.Equal(retainedBytes, firstBody) {
+		t.Fatal("staging deadline affected the contents of a bound attachment")
+	}
+}
+
+func TestAttachmentAccessOnPostgres(t *testing.T) {
+	db := pgfixture.Open(t, t.Context())
+	repo := projectfixture.New(db)
+	admin := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID}
+	ctx := t.Context()
+	project, draft := makeAdoptedAttachmentProject(t, repo, admin)
+	editor := testworld.Actor{TenantID: admin.TenantID, MemberID: "zhou"}
+	reviewer := testworld.Actor{TenantID: admin.TenantID, MemberID: "chen"}
+	for _, actor := range []testworld.Actor{editor, reviewer} {
+		_, err := repo.Definition.SetProjectMember(ctx, definitionActorForAPITest(t, admin), project.ID, actor.MemberID, "editor")
+		must(t, err)
+	}
+	publicBody, sideBody, internalBody := []byte("公开材料"), []byte("可补充的文档"), []byte("仅供审核的内容")
+	public := uploadAPITestAttachment(t, repo, admin, project.ID, "普通附件.txt", publicBody)
+	side := uploadAPITestAttachment(t, repo, admin, project.ID, "补充附件.txt", sideBody)
+	internal := uploadAPITestAttachment(t, repo, admin, project.ID, "内部附件.txt", internalBody)
+	item, err := repo.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, workitemkit.CreateWorkItemInput{TypeID: attachmentTypeID, Title: "供成员编辑",
+		Values: map[string]json.RawMessage{
+			requiredAttachmentField:   attachmentFieldValue(t, public.ID),
+			optionalAttachmentField:   attachmentFieldValue(t, side.ID),
+			restrictedAttachmentField: attachmentFieldValue(t, internal.ID),
+		}, RoleAssignments: map[string][]string{"reviewer": {reviewer.MemberID}},
+	}, "")
+	must(t, err)
+	assertAttachmentTestDownload(t, repo, admin, project.ID, item.ID, internal, internalBody)
+	assertAttachmentTestDownload(t, repo, reviewer, project.ID, item.ID, internal, internalBody)
+	assertAttachmentTestMissing(t, repo, editor, project.ID, item.ID, internal.ID)
+	projected, err := repo.WorkItems.Record(ctx, workItemActorForAPITest(t, editor), project.ID, item.ID)
+	must(t, err)
+	if projected.Values[restrictedAttachmentField] != nil {
+		t.Fatalf("nonparticipant received attachment field metadata: %+v", projected.Values)
+	}
+	_, err = repo.WorkItems.UpdateRecord(ctx, workItemActorForAPITest(t, editor), project.ID, item.ID, workitemkit.UpdateRecordTxInput{Revision: item.Revision,
+		Values: map[string]json.RawMessage{restrictedAttachmentField: attachmentFieldValue(t, internal.ID)},
+	})
+	requireDomainError(t, err, http.StatusForbidden, "field_write_forbidden")
+	saved, err := repo.WorkItems.UpdateRecord(ctx, workItemActorForAPITest(t, editor), project.ID, item.ID, workitemkit.UpdateRecordTxInput{Revision: item.Revision,
+		Values: map[string]json.RawMessage{requiredAttachmentField: attachmentFieldValue(t, public.ID), optionalAttachmentField: attachmentFieldValue(t)},
+	})
+	must(t, err)
+	assertAttachmentIDs(t, saved, requiredAttachmentField, public.ID)
+	assertAttachmentTestDownload(t, repo, editor, project.ID, item.ID, public, publicBody)
+	assertAttachmentTestMissing(t, repo, admin, project.ID, item.ID, side.ID)
+	item, err = repo.WorkItems.UpdateRecord(ctx, workItemActorForAPITest(t, editor), project.ID, item.ID, workitemkit.UpdateRecordTxInput{Revision: saved.Revision,
+		Values: map[string]json.RawMessage{optionalAttachmentField: attachmentFieldValue(t, side.ID)},
+	})
+	must(t, err)
+	assertAttachmentTestDownload(t, repo, editor, project.ID, item.ID, side, sideBody)
+	_, err = repo.WorkItems.UpdateRecord(ctx, workItemActorForAPITest(t, editor), project.ID, item.ID, workitemkit.UpdateRecordTxInput{Revision: item.Revision,
+		Values: map[string]json.RawMessage{requiredAttachmentField: attachmentFieldValue(t, public.ID, side.ID)},
+	})
+	requireDomainError(t, err, http.StatusBadRequest, "invalid_attachment_reference")
+	item, err = repo.WorkItems.SetRecordArchived(ctx, workItemActorForAPITest(t, admin), project.ID, item.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, item.ID), true)
+	must(t, err)
+	assertAttachmentTestMissing(t, repo, admin, project.ID, item.ID, public.ID)
+	assertAttachmentTestMissing(t, repo, reviewer, project.ID, item.ID, internal.ID)
+	item, err = repo.WorkItems.SetRecordArchived(ctx, workItemActorForAPITest(t, admin), project.ID, item.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, item.ID), false)
+	must(t, err)
+	assertAttachmentTestDownload(t, repo, editor, project.ID, item.ID, public, publicBody)
+	assertAttachmentTestDownload(t, repo, reviewer, project.ID, item.ID, internal, internalBody)
+
+	credential := installAutomationApp(t, repo, admin, project, "附件读写应用", "viewer",
+		[]string{"work_items:read", "work_items:write"})
+	appRead := issueReviewSubscriber(t, repo.OpenPlatform, credential, []string{"work_items:read"})
+	appWrite := issueReviewSubscriber(t, repo.OpenPlatform, credential, []string{"work_items:write"})
+	assertAttachmentTestDownload(t, repo, appRead, project.ID, item.ID, public, publicBody)
+	assertAttachmentTestMissing(t, repo, appRead, project.ID, item.ID, internal.ID)
+	_, _, err = repo.WorkItems.DownloadWorkItemAttachment(ctx, workItemActorForAPITest(t, appWrite), project.ID, item.ID, public.ID)
+	requireDomainError(t, err, http.StatusForbidden, "insufficient_scope")
+	_, err = repo.WorkItems.UploadWorkItemAttachment(ctx, workItemActorForAPITest(t, appWrite), project.ID, "无项目编辑授权.txt", []byte("不应写入"))
+	requireDomainError(t, err, http.StatusForbidden, "project_read_only")
+	_, err = repo.OpenPlatform.SetApplicationProjectGrant(ctx, identityTestSubject(t, admin), admin.RequestID, credential.Installation.ID, project.ID, "editor")
+	must(t, err)
+	_, err = repo.WorkItems.UploadWorkItemAttachment(ctx, workItemActorForAPITest(t, appRead), project.ID, "没有写入令牌范围.txt", []byte("只读令牌"))
+	requireDomainError(t, err, http.StatusForbidden, "insufficient_scope")
+	appBody := []byte("应用只绑定自己的暂存文件")
+	appFile := uploadAPITestAttachment(t, repo, appWrite, project.ID, "应用上传.bin", appBody)
+	assertAttachmentTestMissing(t, repo, appRead, project.ID, item.ID, appFile.ID)
+	_, err = repo.WorkItems.UpdateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, item.ID, workitemkit.UpdateRecordTxInput{Revision: item.Revision,
+		Values: map[string]json.RawMessage{requiredAttachmentField: attachmentFieldValue(t, public.ID, appFile.ID)},
+	})
+	requireDomainError(t, err, http.StatusBadRequest, "invalid_attachment_reference")
+	item, err = repo.WorkItems.UpdateRecord(ctx, workItemActorForAPITest(t, appWrite), project.ID, item.ID, workitemkit.UpdateRecordTxInput{Revision: item.Revision,
+		Values: map[string]json.RawMessage{requiredAttachmentField: attachmentFieldValue(t, public.ID, appFile.ID)},
+	})
+	must(t, err)
+	assertAttachmentIDs(t, item, requiredAttachmentField, public.ID, appFile.ID)
+	assertAttachmentTestDownload(t, repo, appRead, project.ID, item.ID, appFile, appBody)
+	_, err = db.ExecContext(ctx, `UPDATE records SET deleted_at=now(),deleted_by_member_id=$4
+		WHERE (tenant_id,project_id,id)=($1,$2,$3)`, admin.TenantID, project.ID, item.ID, admin.MemberID)
+	must(t, err)
+	assertAttachmentTestMissing(t, repo, admin, project.ID, item.ID, public.ID)
+	assertAttachmentTestMissing(t, repo, appRead, project.ID, item.ID, appFile.ID)
+	_, err = db.ExecContext(ctx, `UPDATE records SET deleted_at=NULL,deleted_by_member_id=NULL
+		WHERE (tenant_id,project_id,id)=($1,$2,$3)`, admin.TenantID, project.ID, item.ID)
+	must(t, err)
+	assertAttachmentTestDownload(t, repo, appRead, project.ID, item.ID, appFile, appBody)
+
+	draft.Types[0].FieldBindings = slices.DeleteFunc(draft.Types[0].FieldBindings,
+		func(binding configmodel.ProjectFieldBinding) bool { return binding.FieldID == optionalAttachmentField })
+	draft.Types[0].Visibility = "participants"
+	release := publishAPITestTemplate(t, repo, admin, project.SpaceID, draft)
+	config, err := repo.Definition.Config(ctx, definitionActorForAPITest(t, admin), project.ID)
+	must(t, err)
+	_, err = adoptFieldTemplate(t, ctx, repo, admin, project.ID, config.Revision, release)
+	must(t, err)
+	assertAttachmentTestMissing(t, repo, admin, project.ID, item.ID, side.ID)
+	assertAttachmentTestDownload(t, repo, admin, project.ID, item.ID, public, publicBody)
+	assertAttachmentTestDownload(t, repo, reviewer, project.ID, item.ID, public, publicBody)
+	assertAttachmentTestMissing(t, repo, editor, project.ID, item.ID, public.ID)
+	assertAttachmentTestMissing(t, repo, appRead, project.ID, item.ID, appFile.ID)
+	must(t, repo.OpenPlatform.RemoveApplicationProjectGrant(ctx, identityTestSubject(t, admin), admin.RequestID, credential.Installation.ID, project.ID))
+	_, _, err = repo.WorkItems.DownloadWorkItemAttachment(ctx, workItemActorForAPITest(t, appRead), project.ID, item.ID, appFile.ID)
+	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
+}
+
+func TestPinnedAttachmentCompatibilityOnPostgres(t *testing.T) {
+	db := pgfixture.Open(t, t.Context())
+	repo := projectfixture.New(db)
+	admin := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID}
+	for _, tc := range []struct {
+		name                          string
+		node, archived, deleted, join bool
+	}{{name: "archived status flow requires a restorable attachment binding", archived: true},
+		{name: "recycled status flow requires a restorable attachment binding", deleted: true},
+		{name: "active node flow prevents retyping required attachment", node: true},
+		{name: "pending join can return to completed required attachment form", node: true, join: true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			const fieldID, formID, typeID = "proof", "review", "entry"
+			const todo, progressing, done = "waiting", "reviewing", "approved"
+			space, err := repo.Definition.CreateSpace(ctx, definitionActorForAPITest(t, admin), tc.name)
+			must(t, err)
+			draft := configmodel.ProjectDefinition{}
+			draft.Fields = []configmodel.ProjectField{{ID: fieldID, Key: fieldID, Name: "必需证据", Kind: "attachment"}}
+			draft.Types = []configmodel.ProjectWorkItemType{{ID: typeID, Key: typeID, Name: "有固定审核表单的工作项", WorkflowIDs: []string{"review-flow"},
+				DefaultWorkflowID: "review-flow", FieldBindings: []configmodel.ProjectFieldBinding{{FieldID: fieldID}}, RoleIDs: []string{"reviewer"}}}
+			draft.Roles = []configmodel.ProjectRoleDefinition{{ID: "reviewer", Key: "reviewer", Name: "审核人"}}
+			draft.Forms = []configmodel.ProjectForm{{ID: formID, Key: formID, Name: "审核材料", Context: "transition", TypeID: typeID,
+				Fields: []configmodel.ProjectFormField{{FieldID: fieldID, Required: true}}}}
+			workflow := configmodel.ProjectWorkflow{ID: "review-flow", Key: "review-flow", Name: "审核", InitialStatusID: todo,
+				Statuses:    []configmodel.WorkflowStatus{{ID: todo, Name: "待审核", Category: "todo"}, {ID: done, Name: "通过", Category: "done"}},
+				Transitions: []configmodel.ProjectWorkflowTransition{{From: todo, To: done, FormID: formID}}}
+			if tc.node {
+				workflow.Statuses = append(workflow.Statuses, configmodel.WorkflowStatus{ID: progressing, Name: "审核中", Category: "in_progress"})
+				workflow.Transitions = nil
+				workflow.NodeFlow = &configmodel.ProjectNodeFlow{StartNodeID: "verify", InProgressStatusID: progressing, CompletedStatusID: done,
+					Nodes: []configmodel.ProjectWorkflowNode{{ID: "verify", Name: "完成审核", Completion: "any", RoleIDs: []string{"reviewer"}, FormID: formID}}}
+			}
+			if tc.join {
+				workflow.NodeFlow.StartNodeID = "start"
+				workflow.NodeFlow.Nodes = append(workflow.NodeFlow.Nodes,
+					configmodel.ProjectWorkflowNode{ID: "start", Name: "分发", Completion: "any", RoleIDs: []string{"reviewer"}},
+					configmodel.ProjectWorkflowNode{ID: "other", Name: "并行分支", Completion: "any", RoleIDs: []string{"reviewer"}},
+					configmodel.ProjectWorkflowNode{ID: "join", Name: "汇合", Completion: "any", RoleIDs: []string{"reviewer"}, ReturnToNodeIDs: []string{"verify"}})
+				workflow.NodeFlow.Edges = []configmodel.ProjectNodeEdge{{From: "start", To: "verify"}, {From: "start", To: "other"},
+					{From: "verify", To: "join"}, {From: "other", To: "join"}}
+			}
+			draft.Workflows = []configmodel.ProjectWorkflow{workflow}
+			initialRelease := publishAPITestTemplate(t, repo, admin, space.ID, draft)
+			saved := fieldTemplateDefinition(t, repo, admin, initialRelease)
+			project, err := createAPITestProjectFromTemplate(t, ctx, repo, admin, configmodel.CreateProjectInput{Name: tc.name, SpaceID: space.ID}, initialRelease)
+			must(t, err)
+			item, err := repo.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, workitemkit.CreateWorkItemInput{TypeID: typeID, Title: "仍待提交附件的固定表单",
+				RoleAssignments: map[string][]string{"reviewer": {admin.MemberID}}}, "")
+			must(t, err)
+			act := func(node string, attempt int, action string, values map[string]json.RawMessage) (configmodel.RecordNodeFlow, error) {
+				input := workitemkit.RecordNodeActionInput{Revision: automationNodeActionRevision(t, repo, admin, project.ID, item.ID, node), Attempt: attempt, Action: action, Values: values}
+				if action == "return" {
+					input.TargetNodeID, input.Reason = "verify", "重新提交分支材料"
+				}
+				return repo.Nodes.ActOnRecordNode(ctx, workItemActorForAPITest(t, admin), project.ID, item.ID, node, input)
+			}
+			if tc.join {
+				initial := uploadAPITestAttachment(t, repo, admin, project.ID, "第一次提交.txt", []byte("第一个尝试"))
+				flow, err := act("start", 1, "confirm", nil)
+				must(t, err)
+				item.Revision = flow.Revision
+				flow, err = act("verify", 1, "confirm", map[string]json.RawMessage{fieldID: attachmentFieldValue(t, initial.ID)})
+				must(t, err)
+				item, err = repo.WorkItems.UpdateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, item.ID, workitemkit.UpdateRecordTxInput{Revision: flow.Revision,
+					Values: map[string]json.RawMessage{fieldID: json.RawMessage(`null`)},
+				})
+				must(t, err)
+			}
+			var prefilled workitemkit.Record
+			var retainedAttachment workitemkit.WorkItemAttachment
+			if tc.archived {
+				retainedAttachment = uploadAPITestAttachment(t, repo, admin, project.ID, "历史表单已上传.txt", []byte("归档前的材料"))
+				prefilled, err = repo.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, workitemkit.CreateWorkItemInput{TypeID: typeID, Title: "归档前已填写审核附件",
+					Values: map[string]json.RawMessage{fieldID: attachmentFieldValue(t, retainedAttachment.ID)}}, "")
+				must(t, err)
+				prefilled, err = repo.WorkItems.SetRecordArchived(ctx, workItemActorForAPITest(t, admin), project.ID, prefilled.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, prefilled.ID), true)
+				must(t, err)
+				item, err = repo.WorkItems.SetRecordArchived(ctx, workItemActorForAPITest(t, admin), project.ID, item.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, item.ID), true)
+				must(t, err)
+			}
+			if tc.node {
+				// The active record has not populated proof, so generic field-in-use checks do not catch this retype.
+				saved.Fields[0].Kind = "text"
+			} else {
+				saved.Types[0].FieldBindings = nil
+				saved.Forms = nil
+				saved.Workflows[0].Transitions[0].FormID = ""
+			}
+			candidate := publishAPITestTemplate(t, repo, admin, space.ID, saved)
+			preview, err := previewFieldTemplate(t, ctx, repo, admin, project.ID, candidate)
+			must(t, err)
+			const blockedCode = "pinned_attachment_field_in_use"
+			restoreAttachmentBinding := func(projectRevision int64) {
+				compatible := fieldTemplateDefinition(t, repo, admin, candidate)
+				compatible.Types[0].FieldBindings = []configmodel.ProjectFieldBinding{{FieldID: fieldID}}
+				compatible.Forms = []configmodel.ProjectForm{{ID: formID, Key: formID, Name: "审核材料", Context: "transition", TypeID: typeID,
+					Fields: []configmodel.ProjectFormField{{FieldID: fieldID, Required: true}}}}
+				compatible.Workflows[0].Transitions[0].FormID = formID
+				compatibleRelease := publishAPITestTemplate(t, repo, admin, space.ID, compatible)
+				_, err = adoptFieldTemplate(t, ctx, repo, admin, project.ID, projectRevision, compatibleRelease)
+				must(t, err)
+			}
+			if tc.archived {
+				if len(preview.Issues) != 0 {
+					t.Fatalf("archived records alone block release adoption: %+v", preview)
+				}
+				adopted, err := adoptFieldTemplate(t, ctx, repo, admin, project.ID, preview.BaseProjectRevision, candidate)
+				must(t, err)
+				_, err = repo.WorkItems.SetRecordArchived(ctx, workItemActorForAPITest(t, admin), project.ID, item.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, item.ID), false)
+				requireDomainError(t, err, http.StatusConflict, blockedCode)
+				prefilled, err = repo.WorkItems.SetRecordArchived(ctx, workItemActorForAPITest(t, admin), project.ID, prefilled.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, prefilled.ID), false)
+				must(t, err)
+				assertAttachmentTestMissing(t, repo, admin, project.ID, prefilled.ID, retainedAttachment.ID)
+				next := done
+				_, err = repo.WorkItems.UpdateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, prefilled.ID, workitemkit.UpdateRecordTxInput{Revision: prefilled.Revision, Status: &next,
+					TransitionValues: map[string]json.RawMessage{fieldID: json.RawMessage(`null`)},
+				})
+				requireDomainError(t, err, http.StatusBadRequest, "invalid_attachment_reference")
+				completed, err := repo.WorkItems.UpdateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, prefilled.ID, workitemkit.UpdateRecordTxInput{Revision: prefilled.Revision, Status: &next})
+				must(t, err)
+				if completed.Status != done {
+					t.Fatalf("retired pinned form did not accept the previously bound attachment: %+v", completed)
+				}
+
+				restoreAttachmentBinding(adopted.Revision)
+				item, err = repo.WorkItems.SetRecordArchived(ctx, workItemActorForAPITest(t, admin), project.ID, item.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, item.ID), false)
+				must(t, err)
+			} else {
+				if !slices.ContainsFunc(preview.Issues, func(issue configmodel.ProjectDefinitionPublishIssue) bool { return issue.Code == blockedCode }) {
+					t.Fatalf("preview allows publishing a release that strands a required pinned attachment form: %+v", preview)
+				}
+				_, err = adoptFieldTemplate(t, ctx, repo, admin, project.ID, preview.BaseProjectRevision, candidate)
+				requireDomainError(t, err, http.StatusConflict, blockedCode)
+				current, err := repo.Definition.Config(ctx, definitionActorForAPITest(t, admin), project.ID)
+				must(t, err)
+				if current.Revision != preview.BaseProjectRevision {
+					t.Fatalf("blocked adoption replaced the project revision: %+v", current)
+				}
+				if tc.deleted {
+					must(t, repo.WorkItems.DeleteRecord(ctx, workItemActorForAPITest(t, admin), project.ID, item.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, item.ID)))
+					bin, err := repo.WorkItems.RecordRecycleBin(ctx, workItemActorForAPITest(t, admin), project.ID, workitemkit.RecordPageQuery{})
+					must(t, err)
+					if len(bin.Items) != 1 || bin.Items[0].ID != item.ID || !bin.Items[0].Revision.Valid() || bin.Items[0].ArchivedAt != nil {
+						t.Fatalf("delete did not create the expected non-archived tombstone: %+v", bin.Items)
+					}
+					deleted := bin.Items[0]
+					preview, err = previewFieldTemplate(t, ctx, repo, admin, project.ID, candidate)
+					must(t, err)
+					if len(preview.Issues) != 0 {
+						t.Fatalf("recycled record blocks release adoption: %+v", preview)
+					}
+					adopted, err := adoptFieldTemplate(t, ctx, repo, admin, project.ID, preview.BaseProjectRevision, candidate)
+					must(t, err)
+					_, err = repo.WorkItems.RestoreRecordFromRecycleBin(ctx, workItemActorForAPITest(t, admin), project.ID, item.ID, deleted.Revision)
+					requireDomainError(t, err, http.StatusConflict, blockedCode)
+					bin, err = repo.WorkItems.RecordRecycleBin(ctx, workItemActorForAPITest(t, admin), project.ID, workitemkit.RecordPageQuery{})
+					must(t, err)
+					if len(bin.Items) != 1 || bin.Items[0] != deleted {
+						t.Fatalf("blocked recovery changed the tombstone: before %+v, after %+v", deleted, bin.Items)
+					}
+					restoreAttachmentBinding(adopted.Revision)
+					recovered, err := repo.WorkItems.RestoreRecordFromRecycleBin(ctx, workItemActorForAPITest(t, admin), project.ID, item.ID, deleted.Revision)
+					must(t, err)
+					item, err = repo.WorkItems.Record(ctx, workItemActorForAPITest(t, admin), project.ID, item.ID)
+					must(t, err)
+					if recovered.Revision == deleted.Revision || item.WorkItemRevision != recovered.Revision || item.ArchivedAt != nil {
+						t.Fatalf("compatible recovery did not reactivate the original revision lineage: %+v, %+v", recovered, item)
+					}
+					history, err := repo.WorkItems.RecordHistory(ctx, workItemActorForAPITest(t, admin), project.ID, item.ID, workitemkit.RecordPageQuery{})
+					must(t, err)
+					var recoveredEvents int
+					for _, event := range history.Items {
+						if event.Type == "work_item.recovered" {
+							recoveredEvents++
+							body, err := json.Marshal(event)
+							must(t, err)
+							var projected map[string]json.RawMessage
+							must(t, json.Unmarshal(body, &projected))
+							if _, exists := projected["revision"]; exists {
+								t.Fatalf("history exposed the internal recovery revision: %s", body)
+							}
+						}
+					}
+					if recoveredEvents != 1 {
+						t.Fatalf("expected one recovery event after rejecting an earlier attempt, got %d", recoveredEvents)
+					}
+				}
+			}
+			body := []byte("用于旧版流程的附件")
+			file := uploadAPITestAttachment(t, repo, admin, project.ID, "流程提交.txt", body)
+			values := map[string]json.RawMessage{fieldID: attachmentFieldValue(t, file.ID)}
+			if tc.node {
+				attempt := 1
+				if tc.join {
+					flow, err := act("other", 1, "confirm", nil)
+					must(t, err)
+					item.Revision = flow.Revision
+					flow, err = act("join", 1, "return", nil)
+					must(t, err)
+					item.Revision, attempt = flow.Revision, 2
+				}
+				_, err = act("verify", attempt, "confirm", nil)
+				requireDomainError(t, err, http.StatusBadRequest, "transition_required_field")
+				flow, err := act("verify", attempt, "confirm", values)
+				must(t, err)
+				if tc.join {
+					item.Revision = flow.Revision
+					_, err = act("join", 2, "confirm", nil)
+					must(t, err)
+				}
+			} else {
+				next := done
+				_, err = repo.WorkItems.UpdateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, item.ID, workitemkit.UpdateRecordTxInput{Revision: item.Revision, Status: &next})
+				requireDomainError(t, err, http.StatusBadRequest, "transition_required_field")
+				_, err = repo.WorkItems.UpdateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, item.ID,
+					workitemkit.UpdateRecordTxInput{Revision: item.Revision, Status: &next, TransitionValues: values})
+				must(t, err)
+			}
+			final, err := repo.WorkItems.Record(ctx, workItemActorForAPITest(t, admin), project.ID, item.ID)
+			must(t, err)
+			if final.Status != done {
+				t.Fatalf("pinned form could not complete with a valid uploaded attachment: %+v", final)
+			}
+			assertAttachmentIDs(t, final, fieldID, file.ID)
+			assertAttachmentTestDownload(t, repo, admin, project.ID, final.ID, file, body)
+		})
+	}
+}

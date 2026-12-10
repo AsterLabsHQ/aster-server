@@ -1,45 +1,39 @@
 package api
 
 import (
+	"context"
+	"database/sql"
+
+	"ones.local/backend/internal/domain/automation"
 	"ones.local/backend/internal/domain/definition"
+	"ones.local/backend/internal/domain/identity"
 	"ones.local/backend/internal/domain/notification"
+	"ones.local/backend/internal/domain/planning"
+	"ones.local/backend/internal/domain/workitem"
 	platformdb "ones.local/backend/internal/platform/db"
-	"ones.local/backend/internal/store"
+	querymetrics "ones.local/backend/internal/query/metrics"
+	queryworkitem "ones.local/backend/internal/query/workitem"
+	"ones.local/backend/internal/workitemkit"
 )
 
-// NotificationServiceOption customizes notification domain composition.
-type NotificationServiceOption func(*notification.ChannelCollaborators)
-
-// WithNotificationStore binds a Store's workitem pipeline onto notification action minting.
-func WithNotificationStore(repo *store.Store) NotificationServiceOption {
-	return func(c *notification.ChannelCollaborators) {
-		c.Inbox.MintActions = store.MintMemberNotificationActionsForStore(repo)
-	}
-}
-
 // NewNotificationService connects the notification domain to transaction-bound
-// authority and projection owned by the remaining legacy packages.
-func NewNotificationService(tx *platformdb.TxManager, config notification.ChannelConfig, holidays store.RegionalHolidayReader, opts ...NotificationServiceOption) *notification.Service {
-	collaborators := notification.ChannelCollaborators{
-		AuthorizeSpace:       store.AuthorizeSpaceNotificationChannelsTx,
-		AuthorizeProject:     store.AuthorizeProjectNotificationChannelsTx,
+// authority and projection owned by the corresponding domains and queries.
+func NewNotificationService(tx *platformdb.TxManager, config notification.ChannelConfig, holidays func(context.Context, *sql.Tx, string) (*planning.RegionalHolidayLookup, error), workItems workitemkit.RecordPipeline) *notification.Service {
+	digests := querymetrics.NotificationDigestRenderer{RegionalHolidays: holidays}
+	return notification.NewService(tx, config, notification.ChannelCollaborators{
+		AuthorizeSpace:       definition.AuthorizeSpaceNotificationChannelsTx,
+		AuthorizeProject:     definition.AuthorizeProjectNotificationChannelsTx,
 		AppendAudit:          definition.AppendNotificationChannelAuditTx,
-		CheckAutomationGrant: store.CheckNotificationAutomationGrantTx,
-		LoadMetricDigest:     store.LoadNotificationMetricDigestTx(holidays),
-		ReadPublicFormulas:   store.ReadNotificationChannelFormulasTx,
+		CheckAutomationGrant: automation.CheckNotificationAutomationGrantTx,
+		LoadMetricDigest:     digests.LoadChannelTx,
+		ReadPublicFormulas:   queryworkitem.ReadNotificationChannelFormulasTx,
 		Inbox: notification.InboxCollaborators{
-			Authorize:          store.AuthorizeMemberNotificationTx,
-			ProjectFields:      store.ProjectNotificationFieldsTx,
-			NodeLinkVisible:    store.NotificationNodeLinkVisibleTx,
-			RecycleLinkVisible: store.NotificationRecycleLinkVisibleTx,
-			MintActions:        store.MintMemberNotificationActionsTx,
-			RenderMetricDigest: store.RenderMemberNotificationMetricDigestTx(holidays),
+			Authorize:          identity.AuthorizeMemberNotificationTx,
+			ProjectFields:      queryworkitem.ProjectNotificationFieldsTx,
+			NodeLinkVisible:    workitem.NotificationNodeLinkVisibleTx,
+			RecycleLinkVisible: workitem.NotificationRecycleLinkVisibleTx,
+			MintActions:        workitem.MintNotificationActions(workItems),
+			RenderMetricDigest: digests.RenderInboxTx,
 		},
-	}
-	for _, opt := range opts {
-		if opt != nil {
-			opt(&collaborators)
-		}
-	}
-	return notification.NewService(tx, config, collaborators)
+	})
 }

@@ -55,6 +55,35 @@ func requireTenantAdmin(ctx context.Context, tx *sql.Tx, subject authz.Subject) 
 	return err
 }
 
+// RequireTenantAdminTx authorizes a direct tenant administrator. Write callers
+// also bind membership, account status, and the grant against revocation.
+func RequireTenantAdminTx(ctx context.Context, tx *sql.Tx, subject authz.Subject, lock bool) error {
+	if !lock {
+		return requireTenantAdmin(ctx, tx, subject)
+	}
+	if subject.Kind() != authz.Member {
+		return tenantAdminRequired()
+	}
+	if err := lockTenantDirectory(ctx, tx, subject.TenantID(), false); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `SELECT account.id FROM tenant_members member
+		JOIN users account ON account.id=member.user_id
+		WHERE (member.tenant_id,member.id)=($1,$2) FOR SHARE OF account`, subject.TenantID(), subject.MemberID()); err != nil {
+		return err
+	}
+	var memberID string
+	err := tx.QueryRowContext(ctx, `SELECT member_id FROM tenant_admins
+		WHERE (tenant_id,member_id)=($1,$2) FOR SHARE`, subject.TenantID(), subject.MemberID()).Scan(&memberID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return tenantAdminRequired()
+	}
+	if err != nil {
+		return err
+	}
+	return requireTenantAdmin(ctx, tx, subject)
+}
+
 func requireTenantManagement(ctx context.Context, tx *sql.Tx, subject authz.Subject) error {
 	if err := requireTenantAdmin(ctx, tx, subject); err != nil {
 		return err

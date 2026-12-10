@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 
-	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/definitionkit/configengine"
 )
 
 func validateDefinitionDetailMetricChartsJSON(raw json.RawMessage) error {
@@ -12,7 +12,7 @@ func validateDefinitionDetailMetricChartsJSON(raw json.RawMessage) error {
 	if err := json.Unmarshal(raw, &charts); err != nil || charts == nil {
 		return errors.New("detailMetricCharts must be an array")
 	}
-	if len(charts) > store.MaxProjectDetailMetricCharts {
+	if len(charts) > configengine.MaxProjectDetailMetricCharts {
 		return errors.New("a work item type supports at most 50 detail metric charts")
 	}
 	seen := make(map[string]struct{}, len(charts))

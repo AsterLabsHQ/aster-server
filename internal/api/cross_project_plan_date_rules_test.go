@@ -12,7 +12,7 @@ import (
 	"ones.local/backend/internal/authz"
 	domainplanning "ones.local/backend/internal/domain/planning"
 	"ones.local/backend/internal/planningkit"
-	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/platform/errs"
 )
 
 type crossProjectPlanDateRuleTestStore struct {
@@ -155,7 +155,7 @@ func TestApplyRecordPlanCrossProjectDateRulePresetsHTTP(t *testing.T) {
 	if got.Key != "upstream" || got.Revision != "7777777777777777777777777777777777777777777777777777777777777777" || got.CrossProjectPlanEndpoint != (domainplanning.CrossProjectPlanEndpoint{ProjectID: "peer", RootRecordID: httpTestPeerRecordID, ActivityID: "node:" + httpTestPeerRecordID + ":review"}) {
 		t.Fatalf("unexpected peer binding: %+v", got)
 	}
-	data.writeError = &store.Error{Status: http.StatusConflict, Code: "cross_project_date_rule_preset_conflict"}
+	data.writeError = &errs.Error{Status: http.StatusConflict, Code: "cross_project_date_rule_preset_conflict"}
 	response = request(oauthTestAccessToken, valid)
 	if response.Code != http.StatusConflict || data.presetCalls != 2 || data.actor.InstallationID() != "installation" ||
 		!strings.Contains(response.Body.String(), `"code":"cross_project_date_rule_preset_conflict"`) {
@@ -243,7 +243,7 @@ func TestCrossProjectPlanDateRulesHTTP(t *testing.T) {
 		!data.update.Remove || data.update.OffsetWorkdays != nil || data.update.Plans != nil {
 		t.Fatalf("unexpected remove response %d: %s, captured %+v", response.Code, response.Body, data.update)
 	}
-	data.writeError = &store.Error{Status: http.StatusConflict, Code: "record_plan_schedule_cycle"}
+	data.writeError = &errs.Error{Status: http.StatusConflict, Code: "record_plan_schedule_cycle"}
 	response = request(http.MethodPatch, "", testToken, set)
 	if response.Code != http.StatusConflict || !strings.Contains(response.Body.String(), `"code":"record_plan_schedule_cycle"`) {
 		t.Fatalf("unexpected cycle response %d: %s", response.Code, response.Body)

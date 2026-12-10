@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"net/http"
 	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -19,6 +18,7 @@ import (
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/platform/errs"
 	platformid "ones.local/backend/internal/platform/id"
+	platformschema "ones.local/backend/internal/platform/schema"
 )
 
 func openPlanningTestDB(t *testing.T, ctx context.Context) *sql.DB {
@@ -60,47 +60,6 @@ func openPlanningTestDB(t *testing.T, ctx context.Context) *sql.DB {
 	return conn
 }
 
-func baselineSQL(t *testing.T) string {
-	t.Helper()
-	raw, err := os.ReadFile(filepath.Join("..", "..", "store", "migrations", "0001_baseline.sql"))
-	if err != nil {
-		t.Fatalf("read baseline SQL: %v", err)
-	}
-	return string(raw)
-}
-
-func applyMigrationWithSeed(ctx context.Context, conn *sql.DB, ddl string, seed func(context.Context, *sql.Tx) error) error {
-	tx, err := conn.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(49464612282)`); err != nil {
-		return err
-	}
-	if _, err := tx.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS schema_migrations (
-		name text PRIMARY KEY, checksum text NOT NULL, applied_at timestamptz NOT NULL DEFAULT now()
-	)`); err != nil {
-		return err
-	}
-	var applied string
-	err = tx.QueryRowContext(ctx, `SELECT checksum FROM schema_migrations WHERE name = '0001_baseline.sql'`).Scan(&applied)
-	if err == sql.ErrNoRows {
-		if _, err := tx.ExecContext(ctx, ddl); err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO schema_migrations (name, checksum) VALUES ('0001_baseline.sql', 'test')`); err != nil {
-			return err
-		}
-	} else if err != nil {
-		return err
-	}
-	if err := seed(ctx, tx); err != nil {
-		return err
-	}
-	return tx.Commit()
-}
-
 func requireDomainError(t *testing.T, err error, status int, code string) {
 	t.Helper()
 	got, ok := errs.As(err)
@@ -114,10 +73,9 @@ func TestHolidayCalendarMigrationContractCRUDRBACAndSnapshotOnPostgres(t *testin
 	defer cancel()
 
 	conn := openPlanningTestDB(t, ctx)
-	ddl := baselineSQL(t)
 
 	// M3: Seed failure inside migration tx rolls back BOTH schema_migrations and tables atomically.
-	err := applyMigrationWithSeed(ctx, conn, ddl, func(ctx context.Context, tx *sql.Tx) error {
+	err := platformschema.Migrate(ctx, conn, func(ctx context.Context, tx *sql.Tx) error {
 		if err := planning.SeedBuiltinHolidayCalendars(ctx, tx); err != nil {
 			return err
 		}
@@ -135,7 +93,7 @@ func TestHolidayCalendarMigrationContractCRUDRBACAndSnapshotOnPostgres(t *testin
 	}
 
 	// M3: First migration on empty DB seeds built-in CN 2026 & 2027 calendars in the same transaction.
-	if err := applyMigrationWithSeed(ctx, conn, ddl, planning.SeedBuiltinHolidayCalendars); err != nil {
+	if err := platformschema.Migrate(ctx, conn, planning.SeedBuiltinHolidayCalendars); err != nil {
 		t.Fatalf("initial migration with seed failed: %v", err)
 	}
 
@@ -224,7 +182,7 @@ func TestHolidayCalendarMigrationContractCRUDRBACAndSnapshotOnPostgres(t *testin
 	}
 
 	// M3: Re-running migration skips existing CN 2026 without bumping revision or overwriting edits.
-	if err := applyMigrationWithSeed(ctx, conn, ddl, planning.SeedBuiltinHolidayCalendars); err != nil {
+	if err := platformschema.Migrate(ctx, conn, planning.SeedBuiltinHolidayCalendars); err != nil {
 		t.Fatalf("repeat migration failed: %v", err)
 	}
 	stillCN2026, err := svc.HolidayCalendar(ctx, ordinary, "CN", 2026)

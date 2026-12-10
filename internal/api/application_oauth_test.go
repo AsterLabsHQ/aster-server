@@ -11,10 +11,11 @@ import (
 
 	"ones.local/backend/internal/api/openplatform"
 	"ones.local/backend/internal/authz"
+	"ones.local/backend/internal/definitionkit/configmodel"
 	domain "ones.local/backend/internal/domain/openplatform"
 	domainworkitem "ones.local/backend/internal/domain/workitem"
 	"ones.local/backend/internal/platform/errs"
-	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld"
 )
 
 const oauthTestAccessToken = "ones_app_fake_for_http_tests"
@@ -22,7 +23,7 @@ const oauthTestAccessToken = "ones_app_fake_for_http_tests"
 type applicationHTTPTestStore struct {
 	openplatform.Service
 	workItemTestService
-	actor   store.Principal
+	actor   testworld.Actor
 	project string
 	record  string
 	client  string
@@ -32,7 +33,7 @@ type applicationHTTPTestStore struct {
 func (s *applicationHTTPTestStore) IssueApplicationToken(_ context.Context, clientID, secret string, scopes []string) (domain.ApplicationAccessToken, error) {
 	s.client, s.scopes = clientID, scopes
 	if secret != "fixture-only-secret" {
-		return domain.ApplicationAccessToken{}, &store.Error{Status: 401, Code: "invalid_client"}
+		return domain.ApplicationAccessToken{}, &errs.Error{Status: 401, Code: "invalid_client"}
 	}
 	return domain.ApplicationAccessToken{AccessToken: oauthTestAccessToken, TokenType: "Bearer", ExpiresIn: 900, Scope: strings.Join(scopes, " ")}, nil
 }
@@ -59,8 +60,8 @@ func (s *applicationHTTPTestStore) ApplicationIdentity(_ context.Context, bearer
 	}, nil
 }
 
-func workItemTestPrincipal(actor domainworkitem.Actor) store.Principal {
-	return store.Principal{
+func workItemTestPrincipal(actor domainworkitem.Actor) testworld.Actor {
+	return testworld.Actor{
 		TenantID:       actor.TenantID(),
 		MemberID:       actor.MemberID(),
 		AppID:          actor.ApplicationID(),
@@ -76,7 +77,7 @@ func (s *applicationHTTPTestStore) Record(_ context.Context, actor domainworkite
 
 func (s *applicationHTTPTestStore) ProjectRecordSchema(_ context.Context, actor domainworkitem.Actor, projectID string) (domainworkitem.ProjectRecordSchema, error) {
 	s.actor, s.project = workItemTestPrincipal(actor), projectID
-	return domainworkitem.ProjectRecordSchema{ConfigRevision: 7, Types: []domainworkitem.RecordSchemaType{}, Relations: []store.Relation{}}, nil
+	return domainworkitem.ProjectRecordSchema{ConfigRevision: 7, Types: []domainworkitem.RecordSchemaType{}, Relations: []configmodel.Relation{}}, nil
 }
 
 func TestApplicationTokenExchange(t *testing.T) {

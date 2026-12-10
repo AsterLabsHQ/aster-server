@@ -102,6 +102,9 @@ func checkSQLFile(root string, pkg *packages.Package, file *ast.File, unit Manag
 		if selected.Kind() == types.MethodExpr {
 			sink.argument++ // Method expressions take the receiver as their first argument.
 		}
+		if approvedSchemaSQL(root, pkg, file, expressions, call, selector, unit, sink) {
+			return true
+		}
 		if err := checkSQLCall(expressions, call, unit, sink, registry); err != nil {
 			problems = append(problems, fmt.Errorf("%s: %s: %w", sqlCallLocation(root, pkg, selector), selector.Sel.Name, err))
 		}

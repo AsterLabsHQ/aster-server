@@ -2,14 +2,12 @@ package bench
 
 import (
 	"context"
-	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
 
 	"ones.local/backend/internal/api"
-	"ones.local/backend/internal/authz"
 	"ones.local/backend/internal/domain/notification"
 	domainworkitem "ones.local/backend/internal/domain/workitem"
 	"ones.local/backend/internal/planningkit"
@@ -45,25 +43,15 @@ func VerifySeededData(ctx context.Context, db *sql.DB) error {
 	if err != nil {
 		return fmt.Errorf("load manifest: %w", err)
 	}
-	repo := newBenchStore(db)
 	txMgr := platformdb.NewTxManager(db)
 	workItemSvc := queryworkitem.NewService(txMgr)
 
-	adminSub, err := m.Admin.AuthorizationSubject()
-	if err != nil {
-		return fmt.Errorf("verify admin identity: %w", err)
-	}
+	adminSub := m.Admin.Subject
 	adminCaller := queryworkitem.MemberCaller(adminSub)
-	restrictedSub, err := m.RestrictedMember.AuthorizationSubject()
-	if err != nil {
-		return fmt.Errorf("verify restricted member identity: %w", err)
-	}
+	restrictedSub := m.RestrictedMember.Subject
 	restrictedCaller := queryworkitem.MemberCaller(restrictedSub)
-	appSub, err := m.App.AuthorizationSubject()
-	if err != nil {
-		return fmt.Errorf("verify app identity: %w", err)
-	}
-	appCaller := queryworkitem.InstallationCaller(appSub, sha256.Sum256([]byte(BenchAppAccessToken)))
+	appSub := m.App.Subject
+	appCaller := queryworkitem.InstallationCaller(appSub, m.App.Bearer.TokenDigest())
 
 	// 1. Single-project QueryRecords: verify admin, restricted member, and app permissions on bug (participants) vs requirement (project).
 	adminReqs, err := workItemSvc.QueryRecords(ctx, adminCaller, m.LargestProjectID, queryworkitem.RecordQueryInput{
@@ -155,12 +143,9 @@ func VerifySeededData(ctx context.Context, db *sql.DB) error {
 	}
 
 	// 4. Record detail, history, comments, and plan with criticalPath=true
-	workItems := api.NewWorkItemService(txMgr, repo)
-	adminWorkItemSubject, err := m.Admin.AuthorizationSubject()
-	if err != nil {
-		return fmt.Errorf("verify admin workitem identity: %w", err)
-	}
-	adminWorkItemActor := domainworkitem.Actor{Subject: adminWorkItemSubject, RequestID: m.Admin.RequestID}
+	workItems := api.NewWorkItemService(txMgr, api.NewCrossSpaceService(db).Hooks())
+	adminWorkItemSubject := m.Admin.Subject
+	adminWorkItemActor := m.Admin
 	if _, err := workItems.Record(ctx, adminWorkItemActor, m.LargestProjectID, m.DetailRecordID); err != nil {
 		return fmt.Errorf("verify detail record: %w", err)
 	}
@@ -182,10 +167,7 @@ func VerifySeededData(ctx context.Context, db *sql.DB) error {
 	}
 
 	// 5. Panorama view query & 2D metrics
-	restrictedSubject, err := m.RestrictedMember.AuthorizationSubject()
-	if err != nil {
-		return fmt.Errorf("verify panorama member identity: %w", err)
-	}
+	restrictedSubject := m.RestrictedMember.Subject
 	panPage, err := querypanorama.NewService(txMgr).QueryPanoramaView(ctx, restrictedSubject, m.PanoramaViewID, querypanorama.ViewQueryInput{Limit: 20})
 	if err != nil {
 		return fmt.Errorf("verify panorama view query: %w", err)
@@ -198,16 +180,10 @@ func VerifySeededData(ctx context.Context, db *sql.DB) error {
 	}
 	metricsSvc := querymetrics.NewService(txMgr)
 	restrictedMetricsCaller := querymetrics.MemberCaller(restrictedSubject)
-	adminSubject, err := m.Admin.AuthorizationSubject()
-	if err != nil {
-		return fmt.Errorf("verify admin identity: %w", err)
-	}
+	adminSubject := m.Admin.Subject
 	adminMetricsCaller := querymetrics.MemberCaller(adminSubject)
-	appSubject, err := m.App.AuthorizationSubject()
-	if err != nil {
-		return fmt.Errorf("verify app identity: %w", err)
-	}
-	appMetricsCaller := querymetrics.InstallationCaller(appSubject, sha256.Sum256([]byte(BenchAppAccessToken)))
+	appSubject := m.App.Subject
+	appMetricsCaller := querymetrics.InstallationCaller(appSubject, m.App.Bearer.TokenDigest())
 	for _, cid := range m.PanoramaChartIDs {
 		panMetric, err := metricsSvc.QueryPanoramaMetricChart(ctx, restrictedMetricsCaller, m.PanoramaViewID, cid)
 		if err != nil {
@@ -266,20 +242,13 @@ func VerifySeededData(ctx context.Context, db *sql.DB) error {
 	}
 
 	// Verify app is properly rejected from member-only endpoints
-	appWorkItemBearer, err := authz.NewInstallationBearer(appSubject, sha256.Sum256([]byte(BenchAppAccessToken)))
-	if err != nil {
-		return fmt.Errorf("verify app workitem bearer: %w", err)
-	}
-	appWorkItemActor := domainworkitem.Actor{Subject: appSubject, Bearer: appWorkItemBearer, RequestID: m.App.RequestID}
+	appWorkItemActor := m.App
 	if _, err := workItems.MyWork(ctx, appWorkItemActor, domainworkitem.MyWorkQuery{Limit: 10}); err == nil {
 		return errors.New("expected app principal to be rejected from MyWork")
 	}
-	applicationSubject, err := m.App.AuthorizationSubject()
-	if err != nil {
-		return fmt.Errorf("verify notification application identity: %w", err)
-	}
+	applicationSubject := m.App.Subject
 	if _, err := notifications.CountUnreadMemberNotifications(ctx, applicationSubject, "", ""); err == nil {
 		return errors.New("expected app principal to be rejected from CountUnreadMemberNotifications")
 	}
-	return verifyBenchTreeViews(ctx, repo, queryviews.NewService(txMgr), queryschedule.NewService(txMgr), m)
+	return verifyBenchTreeViews(ctx, queryviews.NewService(txMgr), queryschedule.NewService(txMgr), m)
 }

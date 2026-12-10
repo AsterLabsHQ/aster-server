@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
+	"ones.local/backend/internal/definitionkit/configmodel"
 	domainreview "ones.local/backend/internal/domain/review"
-	"ones.local/backend/internal/store"
 )
 
 type recordReviewElementHTTPStore struct {
@@ -25,14 +25,14 @@ func (s *recordReviewElementHTTPStore) TrimRecordReviewElement(_ context.Context
 	s.actor, s.projectID, s.recordID, s.node = actor, projectID, recordID, nodeID
 	s.trim = input
 	s.changes++
-	return json.Marshal(store.RecordNodeFlow{RecordID: recordID})
+	return json.Marshal(configmodel.RecordNodeFlow{RecordID: recordID})
 }
 
 func (s *recordReviewElementHTTPStore) AddRecordReviewElement(_ context.Context, actor domainreview.Actor, projectID, recordID, nodeID string, input domainreview.AddRecordReviewElementInput) (json.RawMessage, error) {
 	s.actor, s.projectID, s.recordID, s.node = actor, projectID, recordID, nodeID
 	s.add = input
 	s.changes++
-	return json.Marshal(store.RecordNodeFlow{RecordID: recordID})
+	return json.Marshal(configmodel.RecordNodeFlow{RecordID: recordID})
 }
 
 func (s *recordReviewElementHTTPStore) RaiseRecordReviewIssue(_ context.Context, _ domainreview.Actor, _, _, _ string, _ domainreview.RaiseRecordReviewIssueInput) (domainreview.RaisedRecordReviewIssue, error) {

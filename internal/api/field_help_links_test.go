@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/definitionkit/configmodel"
 )
 
 func TestFieldHelpLinksConfigurationRoutes(t *testing.T) {
@@ -30,11 +30,11 @@ func TestFieldHelpLinksConfigurationRoutes(t *testing.T) {
 		strings.Replace(fields, childLinks, `"HelpLinks":[]`, 1),
 	}
 	type transportedLinks struct {
-		parent, child []store.FieldHelpLink
+		parent, child []configmodel.FieldHelpLink
 	}
 	template := &projectTemplateTestStore{}
 	project := &projectDefinitionDraftHTTPStore{}
-	spaceLinks := func(config *store.ProjectDefinition) transportedLinks {
+	spaceLinks := func(config *configmodel.ProjectDefinition) transportedLinks {
 		if config == nil || len(config.Fields) != 1 || len(config.Fields[0].Children) != 1 {
 			return transportedLinks{}
 		}
@@ -67,9 +67,9 @@ func TestFieldHelpLinksConfigurationRoutes(t *testing.T) {
 				t.Fatalf("valid help links returned %d: %s", response.Code, response.Body)
 			}
 			received := route.received()
-			if !slices.Equal(received.parent, []store.FieldHelpLink{
+			if !slices.Equal(received.parent, []configmodel.FieldHelpLink{
 				{Label: "填写指南", URL: "https://docs.example.test/guide"}, {Label: "参考样例", URL: "http://docs.example.test/example"},
-			}) || !slices.Equal(received.child, []store.FieldHelpLink{{Label: "子字段指南", URL: "https://docs.example.test/child"}}) {
+			}) || !slices.Equal(received.child, []configmodel.FieldHelpLink{{Label: "子字段指南", URL: "https://docs.example.test/child"}}) {
 				t.Fatalf("help link values or order changed in transport: %+v", received)
 			}
 		})

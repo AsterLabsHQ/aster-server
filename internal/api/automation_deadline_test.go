@@ -13,7 +13,7 @@ import (
 
 	"ones.local/backend/internal/authz"
 	"ones.local/backend/internal/automationkit"
-	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/platform/errs"
 )
 
 const automationCollectionScheduled = "automation.collection_scheduled"
@@ -36,7 +36,7 @@ func (s *deadlineAutomationTestStore) PutAutomationRule(_ context.Context, _ aut
 
 func (s *deadlineAutomationTestStore) PreviewAutomationRule(_ context.Context, _ authz.Subject, _ string, _, _ string, input automationkit.AutomationPreviewInput) (automationkit.AutomationPreview, error) {
 	if s.previewResult.ActionKind != automationSendMetricDigest && input.EventID == "" && input.RecordID == "" {
-		return automationkit.AutomationPreview{}, &store.Error{Code: "invalid_automation_preview_selector", Status: http.StatusBadRequest}
+		return automationkit.AutomationPreview{}, &errs.Error{Code: "invalid_automation_preview_selector", Status: http.StatusBadRequest}
 	}
 	s.preview = input
 	return s.previewResult, nil

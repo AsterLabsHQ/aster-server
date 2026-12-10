@@ -52,7 +52,7 @@ func WriteLockInventory(sourceRoot, sourceURL string, output io.Writer) error {
 			return err
 		}
 	}
-	const baseline = "internal/store/migrations/0001_baseline.sql"
+	const baseline = FrozenBaselineSQL
 	ddl, err := os.ReadFile(filepath.Join(sourceRoot, filepath.FromSlash(baseline)))
 	if err != nil {
 		return err

@@ -10,10 +10,11 @@ import (
 	"testing"
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
+
 	"ones.local/backend/internal/authz"
 	"ones.local/backend/internal/platform/errs"
 	querymetrics "ones.local/backend/internal/query/metrics"
-	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld"
 	"ones.local/backend/internal/viewskit"
 )
 
@@ -22,23 +23,23 @@ type panoramaMetricsHTTPStore struct {
 	viewsWriteTestService
 	adHoc      *querymetrics.PanoramaMetricQueryInput
 	adHocError error
-	chart      store.MetricChart
-	actor      store.Principal
+	chart      viewskit.MetricChart
+	actor      testworld.Actor
 	viewID     string
 	chartID    string
 	queryRun   int
 	pivot      *querymetrics.MetricChartPivotResult
 }
 
-func metricsCallerPrincipal(caller querymetrics.Caller) store.Principal {
+func metricsCallerPrincipal(caller querymetrics.Caller) testworld.Actor {
 	if caller.Subject.Kind() == authz.Installation {
-		return store.Principal{
+		return testworld.Actor{
 			TenantID:       caller.Subject.TenantID(),
 			AppID:          caller.Subject.ApplicationID(),
 			InstallationID: caller.Subject.InstallationID(),
 		}
 	}
-	return store.Principal{
+	return testworld.Actor{
 		TenantID: caller.Subject.TenantID(),
 		MemberID: caller.Subject.MemberID(),
 	}
@@ -60,7 +61,7 @@ func toQueryMetricsInput(v any) *querymetrics.PanoramaMetricQueryInput {
 }
 
 func metricsTestErr(err error) error {
-	var se *store.Error
+	var se *errs.Error
 	if errors.As(err, &se) {
 		return errs.New(se.Status, se.Code, se.Message)
 	}
@@ -124,39 +125,39 @@ func (s *panoramaMetricsHTTPStore) ExportMetricChartCSV(context.Context, queryme
 	return querymetrics.ExportResult{}, nil
 }
 
-func (s *panoramaMetricsHTTPStore) PanoramaMetricCharts(_ context.Context, actor viewskit.Actor, viewID string) ([]store.MetricChart, error) {
+func (s *panoramaMetricsHTTPStore) PanoramaMetricCharts(_ context.Context, actor viewskit.Actor, viewID string) ([]viewskit.MetricChart, error) {
 	s.actor, s.viewID = viewsActorPrincipal(actor), viewID
 	if s.chart.ID == "" {
 		return nil, nil
 	}
-	return []store.MetricChart{s.chart}, nil
+	return []viewskit.MetricChart{s.chart}, nil
 }
 
-func (s *panoramaMetricsHTTPStore) PanoramaMetricChart(_ context.Context, actor viewskit.Actor, viewID, chartID string) (store.MetricChart, error) {
+func (s *panoramaMetricsHTTPStore) PanoramaMetricChart(_ context.Context, actor viewskit.Actor, viewID, chartID string) (viewskit.MetricChart, error) {
 	s.actor, s.viewID, s.chartID = viewsActorPrincipal(actor), viewID, chartID
 	if chartID != s.chart.ID {
-		return store.MetricChart{}, &store.Error{Code: "metric_chart_not_found", Status: http.StatusNotFound}
+		return viewskit.MetricChart{}, &errs.Error{Code: "metric_chart_not_found", Status: http.StatusNotFound}
 	}
 	return s.chart, nil
 }
 
-func (s *panoramaMetricsHTTPStore) CreatePanoramaMetricChart(_ context.Context, actor viewskit.Actor, viewID string, input store.MetricChartInput) (store.MetricChart, error) {
+func (s *panoramaMetricsHTTPStore) CreatePanoramaMetricChart(_ context.Context, actor viewskit.Actor, viewID string, input viewskit.MetricChartInput) (viewskit.MetricChart, error) {
 	s.actor, s.viewID = viewsActorPrincipal(actor), viewID
-	s.chart = store.MetricChart{ID: testMetricChartID, Name: input.Name, Revision: 1, Query: &input.Query, Display: &input.Display, Available: true,
-		Owner: store.MetricChartOwner{Kind: "panorama_view", ID: viewID}, UpdateMode: input.UpdateMode}
+	s.chart = viewskit.MetricChart{ID: testMetricChartID, Name: input.Name, Revision: 1, Query: &input.Query, Display: &input.Display, Available: true,
+		Owner: viewskit.MetricChartOwner{Kind: "panorama_view", ID: viewID}, UpdateMode: input.UpdateMode}
 	if s.chart.UpdateMode == "" {
 		s.chart.UpdateMode = "live"
 	}
 	return s.chart, nil
 }
 
-func (s *panoramaMetricsHTTPStore) UpdatePanoramaMetricChart(ctx context.Context, actor viewskit.Actor, viewID, chartID string, input store.MetricChartInput) (store.MetricChart, error) {
+func (s *panoramaMetricsHTTPStore) UpdatePanoramaMetricChart(ctx context.Context, actor viewskit.Actor, viewID, chartID string, input viewskit.MetricChartInput) (viewskit.MetricChart, error) {
 	chart, err := s.PanoramaMetricChart(ctx, actor, viewID, chartID)
 	if err != nil {
-		return store.MetricChart{}, err
+		return viewskit.MetricChart{}, err
 	}
 	if chart.Revision != input.Revision {
-		return store.MetricChart{}, &store.Error{Code: "stale_metric_chart_revision", Status: http.StatusConflict}
+		return viewskit.MetricChart{}, &errs.Error{Code: "stale_metric_chart_revision", Status: http.StatusConflict}
 	}
 	chart.Name, chart.Query, chart.Display, chart.Revision = input.Name, &input.Query, &input.Display, input.Revision+1
 	chart.UpdateMode = input.UpdateMode
@@ -173,9 +174,9 @@ func (s *panoramaMetricsHTTPStore) DeletePanoramaMetricChart(ctx context.Context
 		return err
 	}
 	if chart.Revision != revision {
-		return &store.Error{Code: "stale_metric_chart_revision", Status: http.StatusConflict}
+		return &errs.Error{Code: "stale_metric_chart_revision", Status: http.StatusConflict}
 	}
-	s.chart = store.MetricChart{}
+	s.chart = viewskit.MetricChart{}
 	return nil
 }
 
@@ -606,7 +607,7 @@ func TestPanoramaMetricAllocationTransport(t *testing.T) {
 	if data.adHoc != nil || data.chart.ID != "" || data.input != nil {
 		t.Fatal("malformed metric date range reached storage")
 	}
-	data.adHocError = &store.Error{Code: "invalid_panorama_metric_date_range", Status: http.StatusBadRequest}
+	data.adHocError = &errs.Error{Code: "invalid_panorama_metric_date_range", Status: http.StatusBadRequest}
 	invalidDate := sendPanoramaMetricRequest(t, server, http.MethodPost, metrics, rangeStart+`{"startDate":"2024-02-30","endDate":"2024-03-01"}`+rangeEnd, testToken, http.StatusBadRequest)
 	if data.adHoc == nil || data.adHoc.DateRange == nil || data.adHoc.DateRange.StartDate != "2024-02-30" ||
 		!strings.Contains(invalidDate.Body.String(), `"invalid_panorama_metric_date_range"`) {
@@ -670,7 +671,7 @@ func TestPanoramaMetricActualTimeTransport(t *testing.T) {
 	if data.adHoc != nil || data.chart.ID != "" || data.input != nil {
 		t.Fatal("malformed actual range reached metric storage")
 	}
-	data.adHocError = &store.Error{Code: "invalid_panorama_metric_actual_date_range", Status: http.StatusBadRequest}
+	data.adHocError = &errs.Error{Code: "invalid_panorama_metric_actual_date_range", Status: http.StatusBadRequest}
 	invalid := sendPanoramaMetricRequest(t, server, http.MethodPost, metrics, queryStart+`{"startDate":"2024-02-30","endDate":"2024-03-01"}`+queryEnd, testToken, http.StatusBadRequest)
 	if data.adHoc == nil || data.adHoc.ActualDateRange == nil || data.adHoc.ActualDateRange.StartDate != "2024-02-30" ||
 		!strings.Contains(invalid.Body.String(), `"code":"invalid_panorama_metric_actual_date_range"`) {
@@ -740,7 +741,7 @@ func TestPanoramaMetricContributorTransport(t *testing.T) {
 	if data.adHoc != nil {
 		t.Fatal("invalid contributor query reached Store")
 	}
-	data.adHocError = &store.Error{Code: "panorama_metric_contributor_limit", Status: http.StatusBadRequest}
+	data.adHocError = &errs.Error{Code: "panorama_metric_contributor_limit", Status: http.StatusBadRequest}
 	overflow := sendPanoramaMetricRequest(t, server, http.MethodPost, metrics, nodeQuery, testToken, http.StatusBadRequest)
 	if !strings.Contains(overflow.Body.String(), `"code":"panorama_metric_contributor_limit"`) {
 		t.Fatalf("Store pair limit was masked: %s", overflow.Body)
@@ -836,7 +837,7 @@ func TestPanoramaMetricDirectSubtaskExpansionTransport(t *testing.T) {
 	if data.adHoc != nil || data.input != nil || data.chart.Query != nil {
 		t.Fatal("malformed expansion flag reached storage")
 	}
-	data.adHocError = &store.Error{Code: "invalid_panorama_metric_query", Status: http.StatusBadRequest}
+	data.adHocError = &errs.Error{Code: "invalid_panorama_metric_query", Status: http.StatusBadRequest}
 	response := sendPanoramaMetricRequest(t, server, http.MethodPost, metrics, `{"includeDirectSubtasks":true`+queryTail, testToken, http.StatusBadRequest)
 	if data.adHoc == nil || !data.adHoc.IncludeDirectSubtasks || !strings.Contains(response.Body.String(), `"code":"invalid_panorama_metric_query"`) {
 		t.Fatalf("transport masked the unsupported-object error: %s", response.Body)
@@ -913,7 +914,7 @@ func testPanoramaMetricScheduledTransport(t *testing.T, kind, objectID, memberID
 		{`"allocatedMinutes"`, `"actualMinutes"`, "invalid_panorama_view_column"},
 		{`"allocatedMinutes"`, `"entryCount"`, "invalid_panorama_view_column"},
 	} {
-		data.adHocError = &store.Error{Code: invalid.code, Status: http.StatusBadRequest}
+		data.adHocError = &errs.Error{Code: invalid.code, Status: http.StatusBadRequest}
 		body := strings.Replace(query, invalid.from, invalid.to, 1)
 		response := sendPanoramaMetricRequest(t, server, http.MethodPost, metrics, body, testToken, http.StatusBadRequest)
 		if data.adHoc == nil || data.adHoc.Object != kind || !strings.Contains(response.Body.String(), `"code":"`+invalid.code+`"`) {

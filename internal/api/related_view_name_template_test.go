@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/definitionkit/configmodel"
 )
 
 func TestRelatedViewNameTemplateConfigurationRoutes(t *testing.T) {
@@ -43,14 +43,14 @@ func TestRelatedViewNameTemplateConfigurationRoutes(t *testing.T) {
 		name, path string
 		data       any
 		body       func(string) string
-		saved      func() *store.ProjectDefinition
+		saved      func() *configmodel.ProjectDefinition
 	}{
 		{"template", "/open/v1/templates/tpl/draft", template, func(parts string) string {
 			return `{"name":"制作","draftRevision":1,"definition":` + definition(parts) + `}`
-		}, func() *store.ProjectDefinition { return template.draft.Definition }},
+		}, func() *configmodel.ProjectDefinition { return template.draft.Definition }},
 		{"project definition", "/open/v1/projects/allowed/definition-draft", project, func(parts string) string {
 			return `{"revision":0,"baseProjectRevision":4,"configuration":` + definition(parts) + `}`
-		}, func() *store.ProjectDefinition { return &project.save.Configuration }},
+		}, func() *configmodel.ProjectDefinition { return &project.save.Configuration }},
 	} {
 		t.Run(route.name, func(t *testing.T) {
 			server := signedInTestServer(t, route.data)
@@ -60,10 +60,10 @@ func TestRelatedViewNameTemplateConfigurationRoutes(t *testing.T) {
 					t.Fatalf("malformed name template %s returned %d: %s", bad, response.Code, response.Body)
 				}
 			}
-			want := []store.ProjectRelatedViewNamePart{{RecordTitle: true}, {Text: " · "}, {FieldID: "episode"}, {Text: " 　"}}
+			want := []configmodel.ProjectRelatedViewNamePart{{RecordTitle: true}, {Text: " · "}, {FieldID: "episode"}, {Text: " 　"}}
 			for _, scenario := range []struct {
 				parts string
-				want  []store.ProjectRelatedViewNamePart
+				want  []configmodel.ProjectRelatedViewNamePart
 			}{{mixedTemplate, want}, {unset, nil}} {
 				response := serveBusinessLineRequest(server, http.MethodPut, route.path, "", route.body(scenario.parts))
 				if response.Code != http.StatusOK {

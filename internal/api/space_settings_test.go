@@ -9,7 +9,7 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/domain/definition"
-	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/platform/errs"
 )
 
 type spaceSettingsHTTPStore struct {
@@ -28,7 +28,7 @@ func (s *spaceSettingsHTTPStore) SpaceSettings(_ context.Context, actor definiti
 func (s *spaceSettingsHTTPStore) UpdateSpaceSettings(_ context.Context, actor definition.Actor, spaceID string, input definition.UpdateSpaceSettingsInput) (definition.SpaceSettings, error) {
 	s.actor, s.spaceID, s.input = actor, spaceID, input
 	if input.ExpectedRevision != 1 {
-		return definition.SpaceSettings{}, &store.Error{Status: http.StatusConflict, Code: "stale_space_settings_revision"}
+		return definition.SpaceSettings{}, &errs.Error{Status: http.StatusConflict, Code: "stale_space_settings_revision"}
 	}
 	return definition.SpaceSettings{
 		SpaceID: spaceID, Name: input.Name, IconKey: input.IconKey, BaseTimeZone: input.BaseTimeZone,

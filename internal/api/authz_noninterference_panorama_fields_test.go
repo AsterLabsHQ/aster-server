@@ -9,8 +9,9 @@ import (
 
 	domainworkitem "ones.local/backend/internal/domain/workitem"
 	querypanorama "ones.local/backend/internal/query/panorama"
-	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/testworld"
+	"ones.local/backend/internal/viewskit"
+	"ones.local/backend/internal/workitemkit"
 )
 
 func TestAuthorizationPanoramaProtectedFieldMappingHTTPNoninterferenceOnPostgres(t *testing.T) {
@@ -27,42 +28,42 @@ func TestAuthorizationPanoramaProtectedFieldMappingHTTPNoninterferenceOnPostgres
 	}
 
 	const collection, initialName, renamed = "/open/v1/panorama-views", "Readable donor projection", "Renamed readable donor projection"
-	source := store.PanoramaViewSource{ProjectID: world.project.ID, TypeID: "ticket-world"}
-	makeColumn := func(id, name, field string) store.PanoramaViewColumn {
-		return store.PanoramaViewColumn{ID: id, Name: name, Mappings: []store.PanoramaViewColumnMapping{
+	source := viewskit.PanoramaViewSource{ProjectID: world.project.ID, TypeID: "ticket-world"}
+	makeColumn := func(id, name, field string) viewskit.PanoramaViewColumn {
+		return viewskit.PanoramaViewColumn{ID: id, Name: name, Mappings: []viewskit.PanoramaViewColumnMapping{
 			{ProjectID: source.ProjectID, TypeID: source.TypeID, FieldID: field},
 		}}
 	}
 	publicColumn := makeColumn("rank", "Rank", "rank-world")
 	protectedColumn := makeColumn("private-notes", "Private notes", "notes-world")
 	type viewSettings struct {
-		ID       string                         `json:"id"`
-		Name     string                         `json:"name"`
-		Revision store.PanoramaSettingsRevision `json:"revision"`
-		CanEdit  bool                           `json:"canEdit"`
-		Sources  []store.PanoramaViewSource     `json:"sources"`
-		Columns  []store.PanoramaViewColumn     `json:"columns"`
+		ID       string                            `json:"id"`
+		Name     string                            `json:"name"`
+		Revision viewskit.PanoramaSettingsRevision `json:"revision"`
+		CanEdit  bool                              `json:"canEdit"`
+		Sources  []viewskit.PanoramaViewSource     `json:"sources"`
+		Columns  []viewskit.PanoramaViewColumn     `json:"columns"`
 	}
-	checkView := func(view viewSettings, name string, columns ...store.PanoramaViewColumn) {
+	checkView := func(view viewSettings, name string, columns ...viewskit.PanoramaViewColumn) {
 		t.Helper()
-		if view.Name != name || !view.CanEdit || !store.ValidPanoramaSettingsRevision(view.Revision) ||
+		if view.Name != name || !view.CanEdit || !viewskit.ValidPanoramaSettingsRevision(view.Revision) ||
 			len(view.Sources) != 1 || view.Sources[0].ProjectID != source.ProjectID || view.Sources[0].TypeID != source.TypeID ||
 			len(view.Columns) != len(columns) {
 			t.Fatalf("expected named view %q to retain its readable donor and %d columns, got %+v", name, len(columns), view)
 		}
 		for _, want := range columns {
-			if !slices.ContainsFunc(view.Columns, func(column store.PanoramaViewColumn) bool {
+			if !slices.ContainsFunc(view.Columns, func(column viewskit.PanoramaViewColumn) bool {
 				return column.ID == want.ID && column.Name == want.Name && slices.Equal(column.Mappings, want.Mappings)
 			}) {
 				t.Fatalf("missing or modified column %s in %+v", want.ID, view.Columns)
 			}
 		}
 	}
-	create := store.PanoramaViewInput{
+	create := viewskit.PanoramaViewInput{
 		Name: initialName, SpaceID: world.project.SpaceID, Visibility: "shared", Sort: "title_asc",
-		Sources: []store.PanoramaViewSource{source}, Columns: []store.PanoramaViewColumn{publicColumn},
-		Access: &store.ViewAccessSettings{
-			Mode: "space", Grants: []store.ViewAccessGrant{{MemberID: world.editor.MemberID, Role: "collaborator"}},
+		Sources: []viewskit.PanoramaViewSource{source}, Columns: []viewskit.PanoramaViewColumn{publicColumn},
+		Access: &viewskit.ViewAccessSettings{
+			Mode: "space", Grants: []viewskit.ViewAccessGrant{{MemberID: world.editor.MemberID, Role: "collaborator"}},
 		},
 	}
 	created := configurationHTTPDecode[viewSettings](world.http, http.MethodPost, collection, world.owner, create, http.StatusCreated)
@@ -98,8 +99,8 @@ func TestAuthorizationPanoramaProtectedFieldMappingHTTPNoninterferenceOnPostgres
 	rowsBefore := observeRows(world.reader, "collaborator rows before protected mapping", false)
 
 	protectedColumn.ID = ""
-	ownerColumns := []store.PanoramaViewColumn{publicColumn, protectedColumn}
-	ownerWrite := store.PanoramaViewEditInput{Revision: created.Revision, Columns: &ownerColumns}
+	ownerColumns := []viewskit.PanoramaViewColumn{publicColumn, protectedColumn}
+	ownerWrite := viewskit.PanoramaViewEditInput{Revision: created.Revision, Columns: &ownerColumns}
 	configurationHTTPDecode[viewSettings](world.http, http.MethodPut, path, world.owner, ownerWrite, http.StatusOK)
 	ownerMapped := configurationHTTPDecode[viewSettings](world.http, http.MethodGet, path, world.owner, nil, http.StatusOK)
 	for _, column := range ownerMapped.Columns {
@@ -107,7 +108,7 @@ func TestAuthorizationPanoramaProtectedFieldMappingHTTPNoninterferenceOnPostgres
 			protectedColumn.ID = column.ID
 		}
 	}
-	if !store.ValidWorkItemID(protectedColumn.ID) {
+	if !workitemkit.ValidWorkItemID(protectedColumn.ID) {
 		t.Fatalf("new column did not receive a system UUIDv7: %+v", ownerMapped.Columns)
 	}
 	checkView(ownerMapped, initialName, publicColumn, protectedColumn)
@@ -122,7 +123,7 @@ func TestAuthorizationPanoramaProtectedFieldMappingHTTPNoninterferenceOnPostgres
 	}
 
 	name := renamed
-	editorWrite := store.PanoramaViewEditInput{Revision: editorBefore.Revision, Name: &name}
+	editorWrite := viewskit.PanoramaViewEditInput{Revision: editorBefore.Revision, Name: &name}
 	editorSaved := configurationHTTPDecode[viewSettings](world.http, http.MethodPut, path, world.reader, editorWrite, http.StatusOK)
 	checkView(editorSaved, renamed, publicColumn)
 	ownerSaved := configurationHTTPDecode[viewSettings](world.http, http.MethodGet, path, world.owner, nil, http.StatusOK)
