@@ -8,7 +8,7 @@ func TestRecordBatchLifecycleReportsDependencyCycle(t *testing.T) {
 		"owner": {ID: "owner", Workflow: workflow, Status: "in_progress", PredecessorIDs: []string{"task"}},
 		"task":  {ID: "task", Workflow: workflow, Status: "in_progress", OwnerID: "owner"},
 	}
-	svc := NewService(nil)
+	svc := NewService(nil, RecordWriteCollaborators{})
 	for _, archived := range []bool{false, true} {
 		plan := recordBatchLifecyclePlan{
 			changes: changes,

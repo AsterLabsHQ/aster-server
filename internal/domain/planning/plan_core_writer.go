@@ -36,11 +36,11 @@ func (w planCoreWriter) effectiveWorkItem(ctx context.Context) workitemkit.Write
 }
 
 func (w planCoreWriter) accessFrom(ctx context.Context, tx *sql.Tx, ctxAccess planningkit.PlanAccessContext) planAccess {
-	return planAccessFromContext(tx, ctxAccess, w.effectiveWorkItem(ctx), w.service.projectEvents)
+	return planAccessFromContext(tx, ctxAccess, w.effectiveWorkItem(ctx), w.service.projectEvents, w.service.automationDates)
 }
 
 func (w planCoreWriter) systemAccess(ctx context.Context, tx *sql.Tx, tenantID, projectID string) planAccess {
-	return newSystemPlanAccess(tx, tenantID, projectID, w.effectiveWorkItem(ctx), w.service.projectEvents)
+	return newSystemPlanAccess(tx, tenantID, projectID, w.effectiveWorkItem(ctx), w.service.projectEvents, w.service.automationDates)
 }
 
 func planRowCoreFrom(row RecordPlanRow) planningkit.PlanRowCore {
@@ -170,7 +170,7 @@ func (w planCoreWriter) SaveRecordTaskNodeBindingTx(ctx context.Context, tx *sql
 }
 
 func (w planCoreWriter) AppendRecordTaskNodeChangedTx(ctx context.Context, tx *sql.Tx, actor Actor, projectID, recordID, taskID string, taskRevision int64, before, after string) error {
-	access := newPlanAccess(tx, actor, projectID, w.effectiveWorkItem(ctx), w.service.projectEvents)
+	access := newPlanAccess(tx, actor, projectID, w.effectiveWorkItem(ctx), w.service.projectEvents, w.service.automationDates)
 	return appendRecordTaskNodeChanged(ctx, access, recordID, taskID, taskRevision, before, after)
 }
 
@@ -380,7 +380,7 @@ func (w planCoreWriter) BumpPlanDependencyRevisionTx(ctx context.Context, tx *sq
 }
 
 func (w planCoreWriter) RefreshPlanDependencyRevisionAfterDeliverablesTx(ctx context.Context, tx *sql.Tx, actor Actor, projectID, recordID string, currentRevision int64) (int64, error) {
-	access := newPlanAccess(tx, actor, projectID, w.effectiveWorkItem(ctx), w.service.projectEvents)
+	access := newPlanAccess(tx, actor, projectID, w.effectiveWorkItem(ctx), w.service.projectEvents, w.service.automationDates)
 	record := workitemkit.Record{ID: recordID, Revision: currentRevision}
 	if err := refreshPlanDependencyRevisionAfterDeliverables(ctx, access, &record); err != nil {
 		return 0, err
@@ -601,7 +601,7 @@ func (w planCoreWriter) StageCrossProjectDateRulePresetsTx(ctx context.Context, 
 }
 
 func (w planCoreWriter) AppendCrossProjectPlanDateRuleEventTx(ctx context.Context, tx *sql.Tx, actor Actor, projectID string, recordID string, recordRevision int64, input UpdateCrossProjectPlanDateRuleInput, operation string, offset int) error {
-	access := newPlanAccess(tx, actor, projectID, w.effectiveWorkItem(ctx), w.service.projectEvents)
+	access := newPlanAccess(tx, actor, projectID, w.effectiveWorkItem(ctx), w.service.projectEvents, w.service.automationDates)
 	return appendCrossProjectPlanDateRuleEvent(ctx, access, workitemkit.Record{ID: recordID, Revision: recordRevision}, input, operation, offset)
 }
 

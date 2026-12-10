@@ -102,7 +102,7 @@ func (s *Service) applyCrossProjectDateRulePresetsInTransaction(ctx context.Cont
 	bumped := make(map[CrossProjectPlanReference]bool)
 	for _, change := range changes {
 		target := records[change.Target]
-		targetAccess := newPlanAccess(tx, actor, change.Target.ProjectID, s.workItemWriter(), s.projectEvents)
+		targetAccess := newPlanAccess(tx, actor, change.Target.ProjectID, s.workItemWriter(), s.projectEvents, s.automationDates)
 		if !bumped[change.Target] {
 			if err := bumpPlanDependencyRevision(ctx, targetAccess, &target); err != nil {
 				return RecordPlanCrossProjectDateRulePresetsResult{}, err

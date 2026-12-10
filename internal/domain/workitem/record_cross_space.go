@@ -172,10 +172,17 @@ func resolveCrossSpaceViewAttachment(ctx context.Context, access recordAccess, _
 	}, nil
 }
 
-func (s *Service) writeRecordWithCrossSpaceProjects(ctx context.Context, actor Actor, projectID string,
+// RecordCreationScope is the authorization lock result for an open create transaction.
+type RecordCreationScope struct {
+	tx              *sql.Tx
+	revision        int64
+	targetsLocked   bool
+	dateRulesLocked bool
+}
+
+func (s *Service) lockRecordCreationScope(ctx context.Context, tx *sql.Tx, actor Actor, projectID string,
 	values map[string][]workitemkit.CrossSpaceFieldValue, viewAnchorProject string, dateRuleProjects []string,
-	fn func(*sql.Tx, int64, bool, bool) error,
-) error {
+) (RecordCreationScope, error) {
 	targets := make(map[string]bool)
 	for _, endpoints := range values {
 		for _, endpoint := range endpoints {
@@ -186,54 +193,48 @@ func (s *Service) writeRecordWithCrossSpaceProjects(ctx context.Context, actor A
 		targets[viewAnchorProject] = true
 	}
 	if len(targets) == 0 && len(dateRuleProjects) == 0 {
-		return s.writeProjectWithTenantGuard(ctx, actor, projectID, applicationScopeWorkItemsWrite, true, func(tx *sql.Tx, revision int64) error {
-			return fn(tx, revision, true, true)
-		})
+		revision, err := lockProjectWriteRevision(ctx, tx, actor, projectID, applicationScopeWorkItemsWrite, true)
+		return RecordCreationScope{tx: tx, revision: revision, targetsLocked: true, dateRulesLocked: true}, err
 	}
 	if automationExecutionForActor(ctx, actor) != nil {
-		return applicationOperationForbidden()
+		return RecordCreationScope{}, applicationOperationForbidden()
 	}
-	return s.tx.ReadWrite(ctx, func(tx *sql.Tx) error {
-		if err := lockTenantDirectory(ctx, tx, actor.TenantID(), false); err != nil {
-			return err
+	if err := lockTenantDirectory(ctx, tx, actor.TenantID(), false); err != nil {
+		return RecordCreationScope{}, err
+	}
+	if len(dateRuleProjects) != 0 && s.planningHooks.RecordPendingDateRuleOnCreate.LockMemberAccount != nil {
+		if err := s.planningHooks.RecordPendingDateRuleOnCreate.LockMemberAccount(ctx, tx, actor); err != nil {
+			return RecordCreationScope{}, err
 		}
-		if len(dateRuleProjects) != 0 && s.planningHooks.RecordPendingDateRuleOnCreate.LockMemberAccount != nil {
-			if err := s.planningHooks.RecordPendingDateRuleOnCreate.LockMemberAccount(ctx, tx, actor); err != nil {
-				return err
-			}
-		}
-		locked, err := lockRecordCreationProjects(ctx, tx, actor, projectID, targets, dateRuleProjects)
+	}
+	locked, err := lockRecordCreationProjects(ctx, tx, actor, projectID, targets, dateRuleProjects)
+	if err != nil {
+		return RecordCreationScope{}, err
+	}
+	if !locked[projectID] {
+		revision, _, err := authorizeRecordForm(ctx, tx, actor, projectID, true)
 		if err != nil {
-			return err
-		}
-		if !locked[projectID] {
-			revision, _, err := authorizeRecordForm(ctx, tx, actor, projectID, true)
-			if err != nil {
-				return err
-			}
-			if revision == 0 {
-				return conflict("project_unpublished", "项目配置尚未发布")
-			}
-			return missing("project_not_found", "项目不存在或无法访问")
-		}
-		revision, err := projectRevisionForScope(ctx, tx, actor, projectID, applicationScopeWorkItemsWrite, true)
-		if err != nil {
-			return err
+			return RecordCreationScope{}, err
 		}
 		if revision == 0 {
-			return conflict("project_unpublished", "项目配置尚未发布")
+			return RecordCreationScope{}, conflict("project_unpublished", "项目配置尚未发布")
 		}
-		fieldsLocked := true
-		for peer := range targets {
-			fieldsLocked = fieldsLocked && locked[peer]
-		}
-		dateRulesLocked := true
-		for _, peer := range dateRuleProjects {
-			_, admitted := locked[peer]
-			dateRulesLocked = dateRulesLocked && admitted
-		}
-		return fn(tx, revision, fieldsLocked, dateRulesLocked)
-	})
+		return RecordCreationScope{}, missing("project_not_found", "项目不存在或无法访问")
+	}
+	revision, err := lockProjectWriteRevision(ctx, tx, actor, projectID, applicationScopeWorkItemsWrite, false)
+	if err != nil {
+		return RecordCreationScope{}, err
+	}
+	fieldsLocked := true
+	for peer := range targets {
+		fieldsLocked = fieldsLocked && locked[peer]
+	}
+	dateRulesLocked := true
+	for _, peer := range dateRuleProjects {
+		_, admitted := locked[peer]
+		dateRulesLocked = dateRulesLocked && admitted
+	}
+	return RecordCreationScope{tx: tx, revision: revision, targetsLocked: fieldsLocked, dateRulesLocked: dateRulesLocked}, nil
 }
 
 const (

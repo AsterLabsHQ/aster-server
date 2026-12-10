@@ -16,7 +16,8 @@ func TestEventRelayQueueOnPostgres(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
 	db := openProjectModelTestDB(t, ctx)
-	events := eventkit.NewService(platformdb.NewTxManager(db))
+	transactions := platformdb.NewTxManager(db)
+	events := eventkit.NewService(transactions)
 	const tenantID = store.DemoTenantID
 	const firstProject = store.DemoProjectID
 	const secondProject = "relay-second-project"
@@ -26,16 +27,31 @@ func TestEventRelayQueueOnPostgres(t *testing.T) {
 		tenantID, secondProject, spaceID)
 	must(t, err)
 	when := time.Date(2026, 3, 1, 8, 0, 0, 123456000, time.UTC)
-	projectEvent := func(exec eventRelayExecer, projectID, eventID string) {
+	projectEvent := func(tx *sql.Tx, projectID, eventID string) error {
+		return eventkit.AppendProjectAuditAndOutboxTx(ctx, tx, eventkit.ProjectAuditAndOutboxEntry{
+			EventID: eventID, TenantID: tenantID, ProjectID: projectID, ActorMemberID: store.DemoMemberID,
+			RequestID: "relay-test", EventType: "work_item.updated", SchemaVersion: 2,
+			ResourceType: "work_item", ResourceID: "private-resource", OccurredAt: when,
+			Details: []byte(`{"secret":"audit"}`), Payload: []byte(`{"secret":"payload"}`),
+		})
+	}
+	commitProjectEvent := func(projectID, eventID string) {
 		t.Helper()
-		_, err := exec.ExecContext(ctx, `INSERT INTO audit_events
-			(id, tenant_id, project_id, actor_member_id, request_id, event_type, resource_type, resource_id, details, occurred_at)
-			VALUES ($1, $2, $3, $4, 'relay-test', 'work_item.updated', 'work_item', 'private-resource', '{"secret":"audit"}', $5)`,
-			eventID, tenantID, projectID, store.DemoMemberID, when)
-		must(t, err)
-		_, err = exec.ExecContext(ctx, `INSERT INTO event_outbox (event_id, tenant_id, project_id, event_type, schema_version, payload, occurred_at, customer_visible)
-			VALUES ($1, $2, $3, 'work_item.updated', 2, '{"secret":"payload"}', $4, false)`, eventID, tenantID, projectID, when)
-		must(t, err)
+		must(t, transactions.ReadWrite(ctx, func(tx *sql.Tx) error {
+			return projectEvent(tx, projectID, eventID)
+		}))
+	}
+	spaceEvent := func(tx *sql.Tx, eventID string) error {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO space_audit_events
+			(id, tenant_id, space_id, actor_member_id, request_id, event_type, details, occurred_at)
+			VALUES ($1, $2, $3, $4, 'relay-test', 'space.config_copied', '{"secret":"audit"}', $5)`,
+			eventID, tenantID, spaceID, store.DemoMemberID, when); err != nil {
+			return err
+		}
+		return eventkit.AppendSpaceEventOutbox(ctx, tx, eventkit.SpaceOutboxEntry{
+			EventID: eventID, TenantID: tenantID, SpaceID: spaceID, EventType: "space.config_copied",
+			SchemaVersion: 2, Payload: []byte(`{"secret":"payload"}`), OccurredAt: when,
+		})
 	}
 	lease := func(kind, scopeID, eventID, eventType string, sequence int64, attempt int) eventbus.Lease {
 		t.Helper()
@@ -77,23 +93,18 @@ func TestEventRelayQueueOnPostgres(t *testing.T) {
 	first, err := db.BeginTx(ctx, nil)
 	must(t, err)
 	defer first.Rollback()
-	projectEvent(first, firstProject, "relay-first-1")
-	projectEvent(first, firstProject, "relay-first-2")
-	projectEvent(db, secondProject, "relay-second-1")
+	must(t, projectEvent(first, firstProject, "relay-first-1"))
+	must(t, projectEvent(first, firstProject, "relay-first-2"))
+	commitProjectEvent(secondProject, "relay-second-1")
 	complete(lease(eventbus.ProjectScope, secondProject, "relay-second-1", "work_item.updated", 1, 1), true)
 	assertIdle()
 	must(t, first.Commit())
 
 	// The space has the same ID as the first project. Its independent sequence
 	// is eligible even while the project's first event is locked by another relay.
-	_, err = db.ExecContext(ctx, `INSERT INTO space_audit_events
-		(id, tenant_id, space_id, actor_member_id, request_id, event_type, details, occurred_at)
-		VALUES ('relay-first-1', $1, $2, $3, 'relay-test', 'space.config_copied', '{"secret":"audit"}', $4)`,
-		tenantID, spaceID, store.DemoMemberID, when)
-	must(t, err)
-	_, err = db.ExecContext(ctx, `INSERT INTO space_event_outbox (event_id, tenant_id, space_id, event_type, schema_version, payload, occurred_at)
-		VALUES ('relay-first-1', $1, $2, 'space.config_copied', 2, '{"secret":"payload"}', $3)`, tenantID, spaceID, when)
-	must(t, err)
+	must(t, transactions.ReadWrite(ctx, func(tx *sql.Tx) error {
+		return spaceEvent(tx, "relay-first-1")
+	}))
 	locked, err := db.BeginTx(ctx, nil)
 	must(t, err)
 	defer locked.Rollback()
@@ -143,21 +154,45 @@ func TestEventRelayQueueOnPostgres(t *testing.T) {
 	rolledBack, err := db.BeginTx(ctx, nil)
 	must(t, err)
 	defer rolledBack.Rollback()
-	projectEvent(rolledBack, firstProject, "relay-rolled-back")
+	must(t, projectEvent(rolledBack, firstProject, "relay-rolled-back"))
 	must(t, rolledBack.Rollback())
 	assertIdle()
 	var rollbackClean bool
 	must(t, db.QueryRowContext(ctx, `SELECT NOT EXISTS (SELECT 1 FROM event_relay_queue WHERE event_id = 'relay-rolled-back')
-		AND NOT EXISTS (SELECT 1 FROM event_outbox WHERE event_id = 'relay-rolled-back')`).Scan(&rollbackClean))
+		AND NOT EXISTS (SELECT 1 FROM event_outbox WHERE event_id = 'relay-rolled-back')
+		AND NOT EXISTS (SELECT 1 FROM audit_events WHERE id = 'relay-rolled-back')`).Scan(&rollbackClean))
 	if !rollbackClean {
 		t.Fatal("source transaction rollback leaked an event")
 	}
-	projectEvent(db, firstProject, "relay-first-3")
+	commitProjectEvent(firstProject, "relay-first-3")
 	complete(lease(eventbus.ProjectScope, firstProject, "relay-first-3", "work_item.updated", 3, 1), true)
 	assertIdle()
 
-	projectEvent(db, firstProject, "relay-invalid-head")
-	projectEvent(db, firstProject, "relay-ordered-after-invalid")
+	saved, err := db.BeginTx(ctx, nil)
+	must(t, err)
+	defer saved.Rollback()
+	_, err = saved.ExecContext(ctx, `SAVEPOINT discarded_events`)
+	must(t, err)
+	must(t, projectEvent(saved, firstProject, "relay-project-discarded"))
+	must(t, spaceEvent(saved, "relay-space-discarded"))
+	_, err = saved.ExecContext(ctx, `ROLLBACK TO SAVEPOINT discarded_events`)
+	must(t, err)
+	must(t, spaceEvent(saved, "relay-space-retained"))
+	assertIdle()
+	must(t, saved.Commit())
+	complete(lease(eventbus.SpaceScope, spaceID, "relay-space-retained", "space.config_copied", 2, 1), true)
+	must(t, db.QueryRowContext(ctx, `SELECT
+		NOT EXISTS (SELECT 1 FROM event_relay_queue WHERE event_id IN ('relay-project-discarded', 'relay-space-discarded'))
+		AND NOT EXISTS (SELECT 1 FROM event_outbox WHERE event_id = 'relay-project-discarded')
+		AND NOT EXISTS (SELECT 1 FROM space_event_outbox WHERE event_id = 'relay-space-discarded')
+		AND NOT EXISTS (SELECT 1 FROM audit_events WHERE id = 'relay-project-discarded')
+		AND NOT EXISTS (SELECT 1 FROM space_audit_events WHERE id = 'relay-space-discarded')`).Scan(&rollbackClean))
+	if !rollbackClean {
+		t.Fatal("savepoint rollback leaked an audit, outbox, or relay entry")
+	}
+
+	commitProjectEvent(firstProject, "relay-invalid-head")
+	commitProjectEvent(firstProject, "relay-ordered-after-invalid")
 	poison := lease(eventbus.ProjectScope, firstProject, "relay-invalid-head", "work_item.updated", 4, 1)
 	changed, err := events.BlockEventRelay(ctx, poison)
 	must(t, err)
@@ -169,7 +204,7 @@ func TestEventRelayQueueOnPostgres(t *testing.T) {
 	if changed {
 		t.Fatal("settled lease could block an event again")
 	}
-	projectEvent(db, secondProject, "relay-other-stream-continues")
+	commitProjectEvent(secondProject, "relay-other-stream-continues")
 	complete(lease(eventbus.ProjectScope, secondProject, "relay-other-stream-continues", "work_item.updated", 2, 1), true)
 	assertIdle()
 	var blocked bool
@@ -178,8 +213,4 @@ func TestEventRelayQueueOnPostgres(t *testing.T) {
 	if !blocked {
 		t.Fatal("blocking did not persist inspectable event metadata")
 	}
-}
-
-type eventRelayExecer interface {
-	ExecContext(context.Context, string, ...any) (sql.Result, error)
 }

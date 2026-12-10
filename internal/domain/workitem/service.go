@@ -190,6 +190,8 @@ func WithNotificationWriter(writer notificationkit.Writer) Option {
 // @-mentions, followers), project attachments, project role default bindings,
 // record links, and local related views.
 type Service struct {
+	recordWrites       RecordWriteCollaborators
+	recordCreation     RecordCreationCommand
 	tx                 *platformdb.TxManager
 	searchWriter       searchkit.Writer
 	recordFlowWriter   definitionkit.ProjectRecordFlowWriter
@@ -203,8 +205,8 @@ type Service struct {
 }
 
 // NewService constructs a workitem Service backed by tx and options.
-func NewService(tx *platformdb.TxManager, opts ...Option) *Service {
-	svc := &Service{tx: tx}
+func NewService(tx *platformdb.TxManager, writes RecordWriteCollaborators, opts ...Option) *Service {
+	svc := &Service{tx: tx, recordWrites: writes}
 	for _, opt := range opts {
 		if opt != nil {
 			opt(svc)
@@ -215,27 +217,27 @@ func NewService(tx *platformdb.TxManager, opts ...Option) *Service {
 
 // Writer returns the transaction-bound write contracts owned by workitem for
 // injection into legacy Store and cross-domain collaborators.
-func Writer() workitemkit.Writer {
+func Writer(writes RecordWriteCollaborators) workitemkit.Writer {
 	return workitemkit.Writer{
 		AttachmentClaims:         attachmentClaimWriter{},
 		RoleDefaultBindings:      roleDefaultBindingsWriter{},
 		Links:                    linkWriter{},
-		RecordCommands:           recordCommandWriter{},
-		RecordLifecycle:          recordLifecycleWriter{},
+		RecordCommands:           recordCommandWriter{effects: writes},
+		RecordLifecycle:          recordLifecycleWriter{effects: writes},
 		RecordNumbering:          recordNumberingWriter{},
 		IdempotencyReceipts:      idempotencyReceiptWriter{},
 		RecordAssignments:        recordAssignmentWriter{},
-		RecordNodes:              recordNodeWriter{},
-		RecordNodeReads:          recordNodeReader{},
+		RecordNodes:              recordNodeWriter{nodeStarts: writes.NodeStarts},
+		RecordNodeReads:          NodeReader(writes.NodeStarts),
 		RecordNodeIntents:        recordNodeIntentWriter{},
-		RecordWorkflowMigrations: recordWorkflowMigrationWriter{},
+		RecordWorkflowMigrations: recordWorkflowMigrationWriter{effects: writes},
 	}
 }
 
 // Writer returns the workitem domain's write contracts bound to this Service's
 // transactional record pipeline.
 func (s *Service) Writer() workitemkit.Writer {
-	w := Writer()
+	w := Writer(s.recordWrites)
 	w.RecordPipeline = s.Pipeline()
 	return w
 }

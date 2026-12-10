@@ -139,9 +139,7 @@ func TestAutomationCollectionWorkflowFiltersOnPostgres(t *testing.T) {
 	maximum := createIssue("下一页日期窗口上界", day, true)
 	createIssue("日期窗口外", base.AddDate(0, 0, 1).Format(time.DateOnly), true)
 	brokenDate := createIssue("旧格式的错误日期", day, true)
-	_, err = db.ExecContext(ctx, `UPDATE records SET attributes=jsonb_set(attributes,'{launch}',to_jsonb('old-broken-date'::text))
-		WHERE (tenant_id,project_id,id)=($1,$2,$3)`, admin.TenantID, project.ID, brokenDate.ID)
-	must(t, err)
+	seedMalformedAutomationLaunchDate(t, ctx, db, admin.TenantID, project.ID, brokenDate.ID, "old-broken-date")
 
 	createDelivery := func(title, workflow, planned string) store.Record {
 		t.Helper()

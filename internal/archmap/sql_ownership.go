@@ -180,3 +180,11 @@ var sqlTriggerTierDescriptions = map[string]string{
 	"B": "授权、时间戳或版本安全护栏，写路径收敛前保留",
 	"C": "跨域副作用或跨域语义投影，随对应切片移入用例或事件层",
 }
+
+// These wrappers had no callers after the Tier C triggers moved into Go.
+// The frozen inventory still includes them for exact effect comparison.
+const retiredTierCRoutines = `
+	enqueue_cross_project_node_starts_from_attempt enqueue_cross_project_node_starts_from_task enqueue_event_relay
+	produce_space_access_result_notification produce_space_access_review_notifications set_search_metadata_changed_at
+	sync_automation_record_date_values sync_automation_record_node_dates sync_record_node_dwell_clock sync_record_status_dwell_clock
+`

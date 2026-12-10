@@ -9,9 +9,11 @@ import (
 
 	domainplanning "ones.local/backend/internal/domain/planning"
 	"ones.local/backend/internal/planningkit"
+	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/testworld"
 	"ones.local/backend/internal/testworld/workitemfixture"
+	"ones.local/backend/internal/usecase/nodecomplete"
 )
 
 func TestAuthorizationReviewElementRollupsHTTPNoninterferenceOnPostgres(t *testing.T) {
@@ -51,7 +53,8 @@ func TestAuthorizationReviewElementRollupsHTTPNoninterferenceOnPostgres(t *testi
 		authzWorldResult(world.workItems.EnqueueRecordNodeIntent(world.ctx, adminActor, world.project.ID, visibleID, "decide", visibleID,
 			store.RecordNodeActionInput{Revision: flow.Nodes[index].SubmissionRevision, Attempt: flow.Nodes[index].Attempt,
 				Action: "confirm", ConclusionID: "approve"})).require(t)
-		if !authzWorldResult(world.workItems.RunNextRecordNodeIntent(world.ctx)).require(t) {
+		worker := nodecomplete.New(platformdb.NewTxManager(world.db), world.workItems)
+		if !authzWorldResult(worker.RunNextRecordNodeIntent(world.ctx)).require(t) {
 			t.Fatal("review element confirmation intent was not due")
 		}
 		return authzWorldResult(world.workItems.Record(world.ctx, adminActor, world.project.ID, visibleID)).require(t)

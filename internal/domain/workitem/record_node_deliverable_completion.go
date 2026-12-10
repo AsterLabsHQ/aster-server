@@ -281,7 +281,7 @@ func (s *Service) persistDeliverableNodeCompletion(ctx context.Context, command 
 	state recordNodeState, mutation *recordNodeMutation,
 ) error {
 	var err error
-	mutation.record.Revision, err = recordCommandWriter{}.UpdateDeliverableNodeStatusTx(ctx, command.tx,
+	mutation.record.Revision, err = (recordCommandWriter{effects: s.recordWrites}).UpdateDeliverableNodeStatusTx(ctx, command.tx,
 		command.tenantID, command.projectID, command.recordID, mutation.record.Status, command.recordRevision, command.workflowID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return conflict("stale_revision", "工作项已更新，请刷新后重试")

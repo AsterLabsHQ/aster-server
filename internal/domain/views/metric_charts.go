@@ -853,14 +853,11 @@ func (s *Service) updateMetricChart(ctx context.Context, tx *sql.Tx, tenantID st
 	var err error
 	switch chart.Owner.Kind {
 	case metricChartProjectOwner:
-		err = tx.QueryRowContext(ctx, `UPDATE metric_charts SET name=$6,query_definition=$7,display=$8,board_settings=$9,update_mode=$10,revision=revision+1
-			WHERE `+metricChartOwnerProjectViewWhereSQL+` AND (id,revision)=($4,$5) AND deleted_at IS NULL RETURNING revision`, args...).Scan(&chart.Revision)
+		err = tx.QueryRowContext(ctx, updateMetricChartSQL+metricChartOwnerProjectViewWhereSQL+` AND (id,revision)=($4,$5) AND deleted_at IS NULL RETURNING revision`, args...).Scan(&chart.Revision)
 	case metricChartBoardOwner:
-		err = tx.QueryRowContext(ctx, `UPDATE metric_charts SET name=$6,query_definition=$7,display=$8,board_settings=$9,update_mode=$10,revision=revision+1
-			WHERE `+metricChartOwnerBoardWhereSQL+` AND (id,revision)=($4,$5) AND deleted_at IS NULL RETURNING revision`, args...).Scan(&chart.Revision)
+		err = tx.QueryRowContext(ctx, updateMetricChartSQL+metricChartOwnerBoardWhereSQL+` AND (id,revision)=($4,$5) AND deleted_at IS NULL RETURNING revision`, args...).Scan(&chart.Revision)
 	default:
-		err = tx.QueryRowContext(ctx, `UPDATE metric_charts SET name=$6,query_definition=$7,display=$8,board_settings=$9,update_mode=$10,revision=revision+1
-			WHERE `+metricChartOwnerPanoramaWhereSQL+` AND (id,revision)=($4,$5) AND deleted_at IS NULL RETURNING revision`, args...).Scan(&chart.Revision)
+		err = tx.QueryRowContext(ctx, updateMetricChartSQL+metricChartOwnerPanoramaWhereSQL+` AND (id,revision)=($4,$5) AND deleted_at IS NULL RETURNING revision`, args...).Scan(&chart.Revision)
 	}
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, staleMetricChartRevision()
@@ -876,6 +873,17 @@ func (s *Service) updateMetricChart(ctx context.Context, tx *sql.Tx, tenantID st
 	return true, nil
 }
 
+const (
+	updateMetricChartSQL = `UPDATE metric_charts SET name=$6,query_definition=$7,display=$8,board_settings=$9,update_mode=$10,revision=revision+1,
+		search_metadata_changed_at=CASE WHEN name IS DISTINCT FROM $6
+			THEN ` + searchMetadataChangeClockSQL + ` ELSE search_metadata_changed_at END
+		WHERE `
+	deleteMetricChartSQL = `UPDATE metric_charts SET deleted_at=clock_timestamp(),deleted_by_member_id=$6,revision=revision+1,
+		search_metadata_changed_at=` + searchMetadataChangeClockSQL + ` WHERE `
+	restoreMetricChartSQL = `UPDATE metric_charts SET deleted_at=NULL,deleted_by_member_id=NULL,revision=revision+1,
+		search_metadata_changed_at=` + searchMetadataChangeClockSQL + ` WHERE `
+)
+
 func (s *Service) deleteMetricChart(ctx context.Context, tx *sql.Tx, actor Actor, owner MetricChartOwner, chartID string, revision int64) (MetricChart, error) {
 	chart, err := findMetricChart(ctx, tx, actor.TenantID(), owner, chartID)
 	if err != nil {
@@ -887,14 +895,11 @@ func (s *Service) deleteMetricChart(ctx context.Context, tx *sql.Tx, actor Actor
 	args := metricChartOwnerArgs(owner, actor.TenantID(), chartID, revision, actor.MemberID())
 	switch owner.Kind {
 	case metricChartProjectOwner:
-		err = tx.QueryRowContext(ctx, `UPDATE metric_charts SET deleted_at=clock_timestamp(),deleted_by_member_id=$6,revision=revision+1
-			WHERE `+metricChartOwnerProjectViewWhereSQL+` AND (id,revision)=($4,$5) AND deleted_at IS NULL RETURNING revision`, args...).Scan(&chart.Revision)
+		err = tx.QueryRowContext(ctx, deleteMetricChartSQL+metricChartOwnerProjectViewWhereSQL+` AND (id,revision)=($4,$5) AND deleted_at IS NULL RETURNING revision`, args...).Scan(&chart.Revision)
 	case metricChartBoardOwner:
-		err = tx.QueryRowContext(ctx, `UPDATE metric_charts SET deleted_at=clock_timestamp(),deleted_by_member_id=$6,revision=revision+1
-			WHERE `+metricChartOwnerBoardWhereSQL+` AND (id,revision)=($4,$5) AND deleted_at IS NULL RETURNING revision`, args...).Scan(&chart.Revision)
+		err = tx.QueryRowContext(ctx, deleteMetricChartSQL+metricChartOwnerBoardWhereSQL+` AND (id,revision)=($4,$5) AND deleted_at IS NULL RETURNING revision`, args...).Scan(&chart.Revision)
 	default:
-		err = tx.QueryRowContext(ctx, `UPDATE metric_charts SET deleted_at=clock_timestamp(),deleted_by_member_id=$6,revision=revision+1
-			WHERE `+metricChartOwnerPanoramaWhereSQL+` AND (id,revision)=($4,$5) AND deleted_at IS NULL RETURNING revision`, args...).Scan(&chart.Revision)
+		err = tx.QueryRowContext(ctx, deleteMetricChartSQL+metricChartOwnerPanoramaWhereSQL+` AND (id,revision)=($4,$5) AND deleted_at IS NULL RETURNING revision`, args...).Scan(&chart.Revision)
 	}
 	if errors.Is(err, sql.ErrNoRows) {
 		return MetricChart{}, staleMetricChartRevision()
@@ -972,14 +977,11 @@ func (s *Service) restoreMetricChart(ctx context.Context, tx *sql.Tx, tenantID s
 	updateArgs := metricChartOwnerArgs(owner, tenantID, chartID, revision)
 	switch owner.Kind {
 	case metricChartProjectOwner:
-		err = tx.QueryRowContext(ctx, `UPDATE metric_charts SET deleted_at=NULL,deleted_by_member_id=NULL,revision=revision+1
-			WHERE `+metricChartOwnerProjectViewWhereSQL+` AND (id,revision)=($4,$5) AND deleted_at IS NOT NULL RETURNING revision`, updateArgs...).Scan(&entry.Revision)
+		err = tx.QueryRowContext(ctx, restoreMetricChartSQL+metricChartOwnerProjectViewWhereSQL+` AND (id,revision)=($4,$5) AND deleted_at IS NOT NULL RETURNING revision`, updateArgs...).Scan(&entry.Revision)
 	case metricChartBoardOwner:
-		err = tx.QueryRowContext(ctx, `UPDATE metric_charts SET deleted_at=NULL,deleted_by_member_id=NULL,revision=revision+1
-			WHERE `+metricChartOwnerBoardWhereSQL+` AND (id,revision)=($4,$5) AND deleted_at IS NOT NULL RETURNING revision`, updateArgs...).Scan(&entry.Revision)
+		err = tx.QueryRowContext(ctx, restoreMetricChartSQL+metricChartOwnerBoardWhereSQL+` AND (id,revision)=($4,$5) AND deleted_at IS NOT NULL RETURNING revision`, updateArgs...).Scan(&entry.Revision)
 	default:
-		err = tx.QueryRowContext(ctx, `UPDATE metric_charts SET deleted_at=NULL,deleted_by_member_id=NULL,revision=revision+1
-			WHERE `+metricChartOwnerPanoramaWhereSQL+` AND (id,revision)=($4,$5) AND deleted_at IS NOT NULL RETURNING revision`, updateArgs...).Scan(&entry.Revision)
+		err = tx.QueryRowContext(ctx, restoreMetricChartSQL+metricChartOwnerPanoramaWhereSQL+` AND (id,revision)=($4,$5) AND deleted_at IS NOT NULL RETURNING revision`, updateArgs...).Scan(&entry.Revision)
 	}
 	if errors.Is(err, sql.ErrNoRows) {
 		return MetricChartRecycleBinEntry{}, staleMetricChartRevision()

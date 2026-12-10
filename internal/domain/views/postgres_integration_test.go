@@ -351,6 +351,48 @@ func seedViewsWorld(t *testing.T, db *sql.DB, prefix string) *viewsWorld {
 	return w
 }
 
+func TestSharedProjectViewCatalogClockRollsBackOnPostgres(t *testing.T) {
+	ctx := t.Context()
+	db := openViewsTestDB(t)
+	world := seedViewsWorld(t, db, "catalog-clock")
+	writer := domainviews.Writer()
+	const viewID = "catalog-view"
+
+	readClock := func(query interface {
+		QueryRowContext(context.Context, string, ...any) *sql.Row
+	}) sql.NullTime {
+		t.Helper()
+		var changedAt sql.NullTime
+		mustViews(t, query.QueryRowContext(ctx, `SELECT search_metadata_changed_at FROM project_views
+			WHERE (tenant_id, project_id, id)=($1,$2,$3)`, world.tenantID, world.projectID, viewID).Scan(&changedAt))
+		return changedAt
+	}
+	const initial = `{"name":"Catalog original","mode":"list","visibility":"shared","criteriaAudience":"view_readers"}`
+	const settingsOnly = `{"name":"Catalog original","mode":"board","visibility":"shared","criteriaAudience":"view_readers"}`
+	const renamed = `{"name":"Catalog renamed","mode":"board","visibility":"shared","criteriaAudience":"view_readers"}`
+	tx, err := db.BeginTx(ctx, nil)
+	mustViews(t, err)
+	defer tx.Rollback()
+	mustViews(t, writer.InsertSharedProjectView(ctx, tx, world.tenantID, world.projectID, viewID, world.admin.MemberID(), initial))
+	mustViews(t, writer.UpdateSharedProjectView(ctx, tx, world.tenantID, world.projectID, viewID, settingsOnly, 2))
+	if clock := readClock(tx); clock.Valid {
+		t.Fatalf("settings-only update changed catalog clock to %v", clock.Time)
+	}
+	mustViews(t, tx.Commit())
+
+	rename, err := db.BeginTx(ctx, nil)
+	mustViews(t, err)
+	defer rename.Rollback()
+	mustViews(t, writer.UpdateSharedProjectView(ctx, rename, world.tenantID, world.projectID, viewID, renamed, 3))
+	if clock := readClock(rename); !clock.Valid {
+		t.Fatal("rename did not advance catalog clock inside transaction")
+	}
+	mustViews(t, rename.Rollback())
+	if clock := readClock(db); clock.Valid {
+		t.Fatalf("rolled-back rename left catalog clock %v", clock.Time)
+	}
+}
+
 func TestViewsDomainEndToEndAndTwoWorldNonInterferenceOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openViewsTestDB(t)

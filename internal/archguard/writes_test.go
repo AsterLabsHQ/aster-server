@@ -99,14 +99,14 @@ func insert(ctx context.Context, tx *sql.Tx) *sql.Row {
 	if err != nil {
 		t.Fatal(err)
 	}
-	before := "relay_event_outbox_insert AFTER INSERT ON event_outbox"
-	after := "relay_event_outbox_insert BEFORE INSERT ON event_outbox"
+	before := "records_sync_field_clocks AFTER INSERT OR UPDATE OF attributes ON records"
+	after := "records_sync_field_clocks BEFORE INSERT OR UPDATE OF attributes ON records"
 	if !strings.Contains(string(migration), before) {
 		t.Fatalf("trigger for drift fixture is missing")
 	}
 	writePackageFixture(t, root, pathSQL, strings.Replace(string(migration), before, after, 1))
 	check("active internal/store/migrations/0001_baseline.sql differs from the registered schema digest",
-		"active trigger event_outbox.relay_event_outbox_insert differs from the register")
+		"active trigger records.records_sync_field_clocks differs from the register")
 }
 
 func copyArchitectureFixture(t *testing.T) string {
@@ -118,7 +118,7 @@ func copyArchitectureFixture(t *testing.T) string {
 			t.Fatal(err)
 		}
 	}
-	for _, file := range []string{"go.mod", "go.sum", tableRegistryPath, activeWritePathsPath} {
+	for _, file := range []string{"go.mod", "go.sum", tableRegistryPath, activeTableRegistryPath, activeWritePathsPath} {
 		data, err := os.ReadFile(filepath.Join(source, filepath.FromSlash(file)))
 		if err != nil {
 			t.Fatal(err)
@@ -191,7 +191,7 @@ func queueRequests(pipeline *pgconn.Pipeline) {
 	pipeline.SendQueryPrepared("probe", nil, nil, nil)
 }
 `)
-	frozen, err := readSQLRegistry(filepath.Join("..", ".."))
+	frozen, err := readSQLRegistry(filepath.Join("..", ".."), activeTableRegistryPath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -228,7 +228,7 @@ func queueRequests(pipeline *pgconn.Pipeline) {
 }
 
 func TestSQLRegistryDetectsChangedEffectsWithoutCountChanges(t *testing.T) {
-	frozen, err := readSQLRegistry(filepath.Join("..", ".."))
+	frozen, err := readSQLRegistry(filepath.Join("..", ".."), activeTableRegistryPath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -305,7 +305,7 @@ func illegalRead(ctx context.Context, db *sql.DB) *sql.Row {
 	return db.QueryRowContext(ctx, "SELECT 1")
 }
 `)
-		frozen, err := readSQLRegistry(filepath.Join("..", ".."))
+		frozen, err := readSQLRegistry(filepath.Join("..", ".."), activeTableRegistryPath)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -337,7 +337,7 @@ func illegalRead(ctx context.Context, db *sql.DB) *sql.Row {
 	return db.QueryRowContext(ctx, "SELECT 1")
 }
 `)
-		frozen, err := readSQLRegistry(filepath.Join("..", ".."))
+		frozen, err := readSQLRegistry(filepath.Join("..", ".."), activeTableRegistryPath)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -373,7 +373,7 @@ func illegalOpaque(ctx context.Context, tx *sql.Tx, dynamic string) *sql.Row {
 	return tx.QueryRowContext(ctx, dynamic)
 }
 `)
-		frozen, err := readSQLRegistry(filepath.Join("..", ".."))
+		frozen, err := readSQLRegistry(filepath.Join("..", ".."), activeTableRegistryPath)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -405,7 +405,7 @@ func illegalRead(ctx context.Context, db *sql.DB) *sql.Row {
 	return db.QueryRowContext(ctx, "SELECT 1")
 }
 `)
-		frozen, err := readSQLRegistry(filepath.Join("..", ".."))
+		frozen, err := readSQLRegistry(filepath.Join("..", ".."), activeTableRegistryPath)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -441,7 +441,7 @@ func illegalOpaque(ctx context.Context, tx *sql.Tx, dynamic string) *sql.Row {
 	return tx.QueryRowContext(ctx, dynamic)
 }
 `)
-		frozen, err := readSQLRegistry(filepath.Join("..", ".."))
+		frozen, err := readSQLRegistry(filepath.Join("..", ".."), activeTableRegistryPath)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -473,7 +473,7 @@ func illegalRead(ctx context.Context, db *sql.DB) *sql.Row {
 	return db.QueryRowContext(ctx, "SELECT 1")
 }
 `)
-		frozen, err := readSQLRegistry(filepath.Join("..", ".."))
+		frozen, err := readSQLRegistry(filepath.Join("..", ".."), activeTableRegistryPath)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -509,7 +509,7 @@ func illegalOpaque(ctx context.Context, tx *sql.Tx, dynamic string) *sql.Row {
 	return tx.QueryRowContext(ctx, dynamic)
 }
 `)
-		frozen, err := readSQLRegistry(filepath.Join("..", ".."))
+		frozen, err := readSQLRegistry(filepath.Join("..", ".."), activeTableRegistryPath)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -541,7 +541,7 @@ func illegalRead(ctx context.Context, db *sql.DB) *sql.Row {
 	return db.QueryRowContext(ctx, "SELECT 1")
 }
 `)
-		frozen, err := readSQLRegistry(filepath.Join("..", ".."))
+		frozen, err := readSQLRegistry(filepath.Join("..", ".."), activeTableRegistryPath)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -577,7 +577,7 @@ func illegalOpaque(ctx context.Context, tx *sql.Tx, dynamic string) *sql.Row {
 	return tx.QueryRowContext(ctx, dynamic)
 }
 `)
-		frozen, err := readSQLRegistry(filepath.Join("..", ".."))
+		frozen, err := readSQLRegistry(filepath.Join("..", ".."), activeTableRegistryPath)
 		if err != nil {
 			t.Fatal(err)
 		}

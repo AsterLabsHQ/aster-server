@@ -1,5 +1,5 @@
 # Active maintenance and dynamic Go SQL write-path migrations relative to the
-# frozen baseline register in docs/arch/table-ownership.yaml.
+# frozen baseline register in docs/arch/table-ownership-frozen.yaml.
 # Cross-space transactional writes are statically checked at their active sources
 # in internal/domain/crossspace (relations.go, *_configuration.go, field_bindings.go,
 # link_writes.go, sync_producer.go, flow_target_wakeup.go, event_hooks.go and worker.go).
@@ -14,7 +14,7 @@
 version: 1
 baseline: 0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5
 active_schema:
-  sql_sha256: 71b551160f296ae2bff64598cd60feb3e40b65d4a72bbc2a66669d6e00341660
+  sql_sha256: b7ce4df4de718536bc6bfe8dcc02f514df39e5d2246abb4f5ff813000476933a
   foreign_key_delete_actions:
     - table: record_node_assignees
       constraint: record_node_assignees_tenant_id_project_id_member_id_fkey

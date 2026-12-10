@@ -39,12 +39,12 @@ func TestReviewValidationGuards(t *testing.T) {
 		}
 	}
 
-	_, err = svc.TrimRecordReviewElement(ctx, member, "proj", unitTestRecordID, "review", TrimRecordReviewElementInput{
+	_, err = svc.PrepareTrimReviewElement(member, "proj", unitTestRecordID, "review", TrimRecordReviewElementInput{
 		Revision: unitTestRevision, Attempt: 1, DeliverableID: "not-a-uuid",
 	})
 	requireErr(t, err, http.StatusBadRequest, "invalid_review_element_record")
 
-	_, err = svc.TrimRecordReviewElement(ctx, app, "proj", unitTestRecordID, "review", TrimRecordReviewElementInput{
+	_, err = svc.PrepareTrimReviewElement(app, "proj", unitTestRecordID, "review", TrimRecordReviewElementInput{
 		Revision: unitTestRevision, Attempt: 1, DeliverableID: unitTestDeliverableID,
 	})
 	requireErr(t, err, http.StatusForbidden, "application_operation_forbidden")
@@ -59,12 +59,12 @@ func TestReviewValidationGuards(t *testing.T) {
 	})
 	requireErr(t, err, http.StatusBadRequest, "invalid_review_element_action")
 
-	_, err = svc.RaiseRecordReviewIssue(ctx, app, "proj", unitTestRecordID, "review", RaiseRecordReviewIssueInput{
+	_, err = svc.PrepareRaiseReviewIssue(app, "proj", unitTestRecordID, "review", RaiseRecordReviewIssueInput{
 		Revision: unitTestRevision, Attempt: 1, Title: "Finding",
 	})
 	requireErr(t, err, http.StatusForbidden, "application_operation_forbidden")
 
-	_, err = svc.RaiseRecordReviewIssue(ctx, member, "proj", unitTestRecordID, "review", RaiseRecordReviewIssueInput{
+	_, err = svc.PrepareRaiseReviewIssue(member, "proj", unitTestRecordID, "review", RaiseRecordReviewIssueInput{
 		Revision: unitTestRevision, Attempt: 0, Title: "Finding",
 	})
 	requireErr(t, err, http.StatusBadRequest, "invalid_review_issue")

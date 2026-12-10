@@ -30,7 +30,7 @@ func workItemActorFromPlanning(actor Actor) workitemkit.Actor {
 }
 
 func (s *Service) hookAccess(ctx context.Context, tx *sql.Tx, actor workitemkit.Actor, projectID string, admin, writing bool) planAccess {
-	access := newPlanAccess(tx, planningActorFromWorkItem(actor), projectID, s.effectiveWorkItem(ctx), s.projectEvents)
+	access := newPlanAccess(tx, planningActorFromWorkItem(actor), projectID, s.effectiveWorkItem(ctx), s.projectEvents, s.automationDates)
 	access.admin = admin
 	access.projectEditor = !admin
 	access.writing = writing

@@ -434,15 +434,6 @@ func seedDatabase(ctx context.Context, db *sql.DB, opts SeedOptions) (SeedReport
 		taskStatuses := []string{"todo", "in_progress", "done"}
 		taskStatusWeights := []float64{0.25, 0.45, 0.30}
 
-		// Disable per-row dynamic-SQL date-attribute trigger during bulk COPY, then re-enable
-		// and run a single set-based sync so the projection table stays 100% consistent.
-		if _, err := pgxConn.Exec(ctx, `ALTER TABLE records DISABLE TRIGGER records_sync_automation_date_values`); err != nil {
-			return fmt.Errorf("disable date projection trigger: %w", err)
-		}
-		defer func() {
-			_, _ = pgxConn.Exec(context.Background(), `ALTER TABLE records ENABLE TRIGGER records_sync_automation_date_values`)
-		}()
-
 		flushRecordTables := func() error {
 			// Respect FK dependency order: records -> tasks/links/assignees/followers/node_attempts/role_assignments/comments/audit -> task_dependencies
 			for _, ct := range []*copyTable{recordsCopy, tasksCopy, taskDepsCopy, linksCopy, assigneesCopy, followersCopy, nodeAttemptsCopy, nodeAssigneesCopy, roleAssignCopy, commentsCopy, auditCopy} {
@@ -886,9 +877,6 @@ func seedDatabase(ctx context.Context, db *sql.DB, opts SeedOptions) (SeedReport
 		if err := flushRecordTables(); err != nil {
 			return err
 		}
-		if _, err := pgxConn.Exec(ctx, `ALTER TABLE records ENABLE TRIGGER records_sync_automation_date_values`); err != nil {
-			return fmt.Errorf("re-enable date projection trigger: %w", err)
-		}
 		if _, err := pgxConn.Exec(ctx, `INSERT INTO automation_record_date_values (tenant_id, project_id, type_id, record_id, field_id, value_date)
 			SELECT r.tenant_id, r.project_id, r.type_id, r.id, dates.field_id, dates.value_date
 			FROM records r
@@ -896,6 +884,16 @@ func seedDatabase(ctx context.Context, db *sql.DB, opts SeedOptions) (SeedReport
 			WHERE r.tenant_id = $1 AND r.archived_at IS NULL AND r.deleted_at IS NULL AND r.attributes <> '{}'::jsonb
 			ON CONFLICT DO NOTHING`, tenantID); err != nil {
 			return fmt.Errorf("sync automation date projection: %w", err)
+		}
+		if _, err := pgxConn.Exec(ctx, `WITH clocks AS MATERIALIZED (
+			SELECT project_id, record_id, node_id, attempt, automation_active_node_dwell_opened_at(snapshot) AS opened_at
+			FROM record_node_attempts WHERE tenant_id = $1
+		)
+		UPDATE record_node_attempts a SET dwell_opened_at = clocks.opened_at FROM clocks
+		WHERE (a.tenant_id, a.project_id, a.record_id, a.node_id, a.attempt) =
+		      ($1, clocks.project_id, clocks.record_id, clocks.node_id, clocks.attempt)
+		  AND clocks.opened_at IS NOT NULL`, tenantID); err != nil {
+			return fmt.Errorf("sync automation node dwell clocks: %w", err)
 		}
 		markPhase("records_and_children")
 

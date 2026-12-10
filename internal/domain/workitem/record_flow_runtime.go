@@ -14,6 +14,7 @@ import (
 	"ones.local/backend/internal/automationkit"
 	"ones.local/backend/internal/definitionkit/configmodel"
 	"ones.local/backend/internal/eventkit"
+	"ones.local/backend/internal/planningkit"
 	"ones.local/backend/internal/workitemkit"
 )
 
@@ -498,7 +499,7 @@ func scanRecordNodeAttempts(rows *sql.Rows, err error) (recordNodeState, error) 
 	return recordNodeState{Attempts: attempts}, err
 }
 
-func saveRecordNodeState(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string, state recordNodeState) error {
+func saveRecordNodeState(ctx context.Context, tx *sql.Tx, nodeStarts planningkit.NodeStartWriter, tenantID, projectID, recordID string, state recordNodeState) error {
 	if len(state.Attempts) == 0 {
 		return nil
 	}
@@ -506,7 +507,7 @@ func saveRecordNodeState(ctx context.Context, tx *sql.Tx, tenantID, projectID, r
 	if err != nil {
 		return err
 	}
-	return recordNodeWriter{}.SaveRecordNodeAttemptsTx(ctx, tx, tenantID, projectID, recordID, string(raw))
+	return (recordNodeWriter{nodeStarts: nodeStarts}).SaveRecordNodeAttemptsTx(ctx, tx, tenantID, projectID, recordID, string(raw))
 }
 
 func invalidateRecordNodeAttemptVotes(attempt *configmodel.RecordNodeAttempt, memberID string) bool {
@@ -527,7 +528,7 @@ func invalidateRecordNodeAttemptVotes(attempt *configmodel.RecordNodeAttempt, me
 
 type recordNodeAttemptRef = workitemkit.RecordNodeAttemptRef
 
-func invalidateRecordNodeRoleVotes(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string, before, after map[string][]string) ([]recordNodeAttemptRef, error) {
+func invalidateRecordNodeRoleVotes(ctx context.Context, tx *sql.Tx, nodeStarts planningkit.NodeStartWriter, tenantID, projectID, recordID string, before, after map[string][]string) ([]recordNodeAttemptRef, error) {
 	state, err := loadActiveRecordNodeAttempts(ctx, tx, tenantID, projectID, recordID)
 	if err != nil || len(state.Attempts) == 0 {
 		return nil, err
@@ -557,10 +558,10 @@ func invalidateRecordNodeRoleVotes(ctx context.Context, tx *sql.Tx, tenantID, pr
 	if len(refs) == 0 {
 		return nil, nil
 	}
-	return refs, saveRecordNodeState(ctx, tx, tenantID, projectID, recordID, state)
+	return refs, saveRecordNodeState(ctx, tx, nodeStarts, tenantID, projectID, recordID, state)
 }
 
-func invalidateRecordNodeMemberVotes(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID, memberID string) ([]recordNodeAttemptRef, error) {
+func invalidateRecordNodeMemberVotes(ctx context.Context, tx *sql.Tx, nodeStarts planningkit.NodeStartWriter, tenantID, projectID, recordID, memberID string) ([]recordNodeAttemptRef, error) {
 	state, err := loadActiveRecordNodeAttempts(ctx, tx, tenantID, projectID, recordID)
 	if err != nil {
 		return nil, err
@@ -575,7 +576,7 @@ func invalidateRecordNodeMemberVotes(ctx context.Context, tx *sql.Tx, tenantID, 
 	if len(refs) == 0 {
 		return nil, nil
 	}
-	return refs, saveRecordNodeState(ctx, tx, tenantID, projectID, recordID, state)
+	return refs, saveRecordNodeState(ctx, tx, nodeStarts, tenantID, projectID, recordID, state)
 }
 
 func (s *Service) appendRecordNodeActivated(ctx context.Context, tx *sql.Tx, actor Actor, projectID string, record Record, attempt configmodel.RecordNodeAttempt) error {

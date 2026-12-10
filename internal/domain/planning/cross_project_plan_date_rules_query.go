@@ -57,7 +57,7 @@ func (s *Service) ListCrossProjectPlanDateRules(ctx context.Context, actor Actor
 		if err != nil {
 			return maskCrossProjectPlanDateRuleMissing(err)
 		}
-		access := newPlanAccess(tx, actor, projectID, s.workItemWriter(), s.projectEvents)
+		access := newPlanAccess(tx, actor, projectID, s.workItemWriter(), s.projectEvents, s.automationDates)
 		access.admin = admin
 		if err := access.requireRecordVisibility(ctx, rootID, true); err != nil {
 			return maskCrossProjectPlanDateRuleMissing(err)

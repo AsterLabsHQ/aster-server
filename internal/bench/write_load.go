@@ -21,6 +21,7 @@ import (
 	domainworkitem "ones.local/backend/internal/domain/workitem"
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/usecase/nodecomplete"
 )
 
 const WriteTargetP95Ms = 300.0
@@ -439,6 +440,7 @@ func executeWriteScenario(ctx context.Context, db *sql.DB, m Manifest, name, lab
 
 	txManager := platformdb.NewTxManager(db)
 	workItems := api.NewWorkItemService(txManager, repo)
+	nodeCompletion := nodecomplete.New(txManager, workItems)
 	adminSubject, err := m.Admin.AuthorizationSubject()
 	if err != nil {
 		return WriteScenarioResult{}, fmt.Errorf("admin subject: %w", err)
@@ -513,7 +515,7 @@ func executeWriteScenario(ctx context.Context, db *sql.DB, m Manifest, name, lab
 					continue
 				}
 				advancedJob, _ := planningSvc.RunNextCrossProjectNodeStart(workerCtx)
-				advancedIntent, _ := workItems.RunNextRecordNodeIntent(workerCtx)
+				advancedIntent, _ := nodeCompletion.RunNextRecordNodeIntent(workerCtx)
 				if !advanced && !advancedJob && !advancedIntent {
 					select {
 					case <-workerCtx.Done():

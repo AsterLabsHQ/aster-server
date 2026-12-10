@@ -7,9 +7,11 @@ import (
 
 	"ones.local/backend/internal/authz"
 	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/domain/automation"
 	"ones.local/backend/internal/domain/planning"
 	"ones.local/backend/internal/planningkit"
 	platformdb "ones.local/backend/internal/platform/db"
+	"ones.local/backend/internal/usecase/planschedule"
 	"ones.local/backend/internal/workitemkit"
 )
 
@@ -183,7 +185,8 @@ type (
 )
 
 func New(conn *sql.DB, collaborators WorkTimeCollaborators, opts ...ServiceOption) *Service {
-	return planning.NewService(platformdb.NewTxManager(conn), collaborators, opts...)
+	options := append([]ServiceOption{planning.WithAutomationWriter(automation.Writer())}, opts...)
+	return planning.NewService(platformdb.NewTxManager(conn), collaborators, options...)
 }
 
 func WithWorkItemWriter(writer workitemkit.Writer) ServiceOption {
@@ -235,4 +238,9 @@ func Subject(tenantID, memberID, appID, installationID string) authz.Subject {
 		return subject
 	}
 	return authz.Subject{}
+}
+
+// ScheduleCommands exposes the production plan publication and apply use cases.
+func ScheduleCommands(conn *sql.DB, svc *Service) *planschedule.Commands {
+	return planschedule.New(platformdb.NewTxManager(conn), svc)
 }

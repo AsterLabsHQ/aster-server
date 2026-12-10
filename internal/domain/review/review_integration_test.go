@@ -1,10 +1,11 @@
-package review
+package review_test
 
 import (
 	"context"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -17,10 +18,12 @@ import (
 	"github.com/jackc/pgx/v5/stdlib"
 
 	"ones.local/backend/internal/authz"
+	"ones.local/backend/internal/domain/review"
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/platform/errs"
 	platformid "ones.local/backend/internal/platform/id"
 	"ones.local/backend/internal/reviewkit"
+	"ones.local/backend/internal/testworld/reviewfixture"
 )
 
 func TestReviewDomainLifecycleGatesAndNonInterferenceOnPostgres(t *testing.T) {
@@ -87,31 +90,32 @@ func TestReviewDomainLifecycleGatesAndNonInterferenceOnPostgres(t *testing.T) {
 	mustReviewFixture(t, err)
 	viewerSubject, err := authz.NewMemberSubject(tenantID, viewerID)
 	mustReviewFixture(t, err)
-	adminActor := Actor{Subject: adminSubject, RequestID: "review-req-1"}
-	viewerActor := Actor{Subject: viewerSubject, RequestID: "review-req-2"}
+	adminActor := review.Actor{Subject: adminSubject, RequestID: "review-req-1"}
+	viewerActor := review.Actor{Subject: viewerSubject, RequestID: "review-req-2"}
 
-	currentStamp := func(purpose RevisionPurpose) RecordNodeRevision {
+	currentStamp := func(purpose review.RevisionPurpose) review.RecordNodeRevision {
 		var stamp string
 		err := db.QueryRowContext(ctx, `SELECT COALESCE((SELECT stamp::text FROM record_node_review_stamps
 			WHERE (tenant_id,project_id,record_id,node_id,attempt,member_id,purpose)=($1,$2,$3,'review',1,$4,$5)), 'initial')`,
 			tenantID, projectID, sourceID, adminID, purpose).Scan(&stamp)
 		mustReviewFixture(t, err)
 		sum := sha256.Sum256([]byte(string(purpose) + ":" + stamp))
-		return RecordNodeRevision(fmt.Sprintf("%x", sum))
+		return review.RecordNodeRevision(fmt.Sprintf("%x", sum))
 	}
 
 	var trimmedEvents, addedEvents, raisedEvents []string
 	var createdDeliverableID string
-	svc := NewService(platformdb.NewTxManager(db), Collaborators{
+	var trimFailure, issueFailure error
+	svc := reviewfixture.New(db, review.Collaborators{
 		NormalizeTitle:     func(v string) (string, error) { return strings.TrimSpace(v), nil },
 		NormalizeAssignees: func(ids []string) ([]string, error) { return ids, nil },
-		BeginCompleteReviewNodeWrite: func(ctx context.Context, tx *sql.Tx, actor Actor, projID, recID, nodeID string, attempt int, purpose RevisionPurpose) (reviewkit.ReviewNodeWriteScope, error) {
+		BeginCompleteReviewNodeWrite: func(ctx context.Context, tx *sql.Tx, actor review.Actor, projID, recID, nodeID string, attempt int, purpose review.RevisionPurpose) (reviewkit.ReviewNodeWriteScope, error) {
 			return reviewkit.ReviewNodeWriteScope{
 				SourceID: recID, SourceTypeID: sourceType, SourceWorkflowID: sourceFlow,
 				FlowConfigRevision: 1, WorkflowEpoch: 0, MemberID: actor.MemberID(), Admin: true,
 				RequireRecordVisibility: func(context.Context, string, bool) error { return nil },
 				CheckRecordVisibility:   func(context.Context, string, bool) error { return nil },
-				RequireReviewRevision: func(_ context.Context, expected RecordNodeRevision) error {
+				RequireReviewRevision: func(_ context.Context, expected review.RecordNodeRevision) error {
 					var stamp string
 					if err := tx.QueryRowContext(ctx, `SELECT COALESCE((SELECT stamp::text FROM record_node_review_stamps
 						WHERE (tenant_id,project_id,record_id,node_id,attempt,member_id,purpose)=($1,$2,$3,$4,$5,$6,$7)), 'initial')`,
@@ -119,16 +123,19 @@ func TestReviewDomainLifecycleGatesAndNonInterferenceOnPostgres(t *testing.T) {
 						return err
 					}
 					sum := sha256.Sum256([]byte(string(purpose) + ":" + stamp))
-					if RecordNodeRevision(fmt.Sprintf("%x", sum)) != expected {
+					if review.RecordNodeRevision(fmt.Sprintf("%x", sum)) != expected {
 						return errs.Conflict("stale_revision", "stale revision")
 					}
 					return nil
 				},
-				PrepareTrimDeliverable: func(_ context.Context, id string) (func(context.Context) error, error) {
-					return func(ctx context.Context) error {
-						_, err := tx.ExecContext(ctx, `UPDATE record_plan_generated_deliverables SET binding_state='trimmed',trimmed_node_attempt=$4
-							WHERE (tenant_id,project_id,deliverable_id)=($1,$2,$3)`, actor.TenantID(), projID, id, attempt)
-						return err
+				PrepareTrimDeliverable: func(_ context.Context, id string) (reviewkit.PreparedReviewElementTrim, error) {
+					return reviewkit.PreparedReviewElementTrim{
+						TrimBinding: func(ctx context.Context) error {
+							_, err := tx.ExecContext(ctx, `UPDATE record_plan_generated_deliverables SET binding_state='trimmed',trimmed_node_attempt=$4
+								WHERE (tenant_id,project_id,deliverable_id)=($1,$2,$3)`, actor.TenantID(), projID, id, attempt)
+							return err
+						},
+						DeleteDeliverable: func(context.Context) error { return trimFailure },
 					}, nil
 				},
 				PrepareAddReviewElement: func(_ context.Context, elementKey string) (reviewkit.PreparedReviewElementAdd, error) {
@@ -162,24 +169,24 @@ func TestReviewDomainLifecycleGatesAndNonInterferenceOnPostgres(t *testing.T) {
 				},
 			}, nil
 		},
-		BeginReviewIssueWrite: func(ctx context.Context, tx *sql.Tx, actor Actor, projID, recID, nodeID string, attempt int) (reviewkit.ReviewNodeWriteScope, error) {
-			readStamp := func() (RecordNodeRevision, error) {
+		BeginReviewIssueWrite: func(ctx context.Context, tx *sql.Tx, actor review.Actor, projID, recID, nodeID string, attempt int) (reviewkit.ReviewNodeWriteScope, error) {
+			readStamp := func() (review.RecordNodeRevision, error) {
 				var stamp string
 				err := tx.QueryRowContext(ctx, `SELECT COALESCE((SELECT stamp::text FROM record_node_review_stamps
 					WHERE (tenant_id,project_id,record_id,node_id,attempt,member_id,purpose)=($1,$2,$3,$4,$5,$6,$7)), 'initial')`,
-					actor.TenantID(), projID, recID, nodeID, attempt, actor.MemberID(), RevisionPurposeIssue).Scan(&stamp)
+					actor.TenantID(), projID, recID, nodeID, attempt, actor.MemberID(), review.RevisionPurposeIssue).Scan(&stamp)
 				if err != nil {
 					return "", err
 				}
-				sum := sha256.Sum256([]byte(string(RevisionPurposeIssue) + ":" + stamp))
-				return RecordNodeRevision(fmt.Sprintf("%x", sum)), nil
+				sum := sha256.Sum256([]byte(string(review.RevisionPurposeIssue) + ":" + stamp))
+				return review.RecordNodeRevision(fmt.Sprintf("%x", sum)), nil
 			}
 			return reviewkit.ReviewNodeWriteScope{
 				SourceID: recID, SourceTypeID: sourceType, SourceWorkflowID: sourceFlow,
 				FlowConfigRevision: 1, WorkflowEpoch: 0, MemberID: actor.MemberID(), Admin: true,
 				IssueConfig:             &reviewkit.ReviewIssueConfig{TypeID: issueType, RelationID: relID},
 				RequireRecordVisibility: func(context.Context, string, bool) error { return nil },
-				RequireReviewRevision: func(_ context.Context, expected RecordNodeRevision) error {
+				RequireReviewRevision: func(_ context.Context, expected review.RecordNodeRevision) error {
 					got, err := readStamp()
 					if err != nil {
 						return err
@@ -189,7 +196,7 @@ func TestReviewDomainLifecycleGatesAndNonInterferenceOnPostgres(t *testing.T) {
 					}
 					return nil
 				},
-				CurrentReviewRevision: func(context.Context) (RecordNodeRevision, error) { return readStamp() },
+				CurrentReviewRevision: func(context.Context) (review.RecordNodeRevision, error) { return readStamp() },
 				PrepareIssueRecord: func(_ context.Context, input reviewkit.CreateIssueRecordInput) (reviewkit.PreparedReviewIssueRecord, error) {
 					if input.Direction != "forward" {
 						return reviewkit.PreparedReviewIssueRecord{}, fmt.Errorf("expected forward direction, got %q", input.Direction)
@@ -216,6 +223,9 @@ func TestReviewDomainLifecycleGatesAndNonInterferenceOnPostgres(t *testing.T) {
 							return issueID, nil
 						},
 						FinishAndEmitEvent: func(_ context.Context) error {
+							if issueFailure != nil {
+								return issueFailure
+							}
 							raisedEvents = append(raisedEvents, issueID)
 							return nil
 						},
@@ -223,7 +233,7 @@ func TestReviewDomainLifecycleGatesAndNonInterferenceOnPostgres(t *testing.T) {
 				},
 			}, nil
 		},
-		AuthorizeReviewIssueRead: func(_ context.Context, _ *sql.Tx, actor Actor, _, _ string) (reviewkit.ReviewIssueReadScope, error) {
+		AuthorizeReviewIssueRead: func(_ context.Context, _ *sql.Tx, actor review.Actor, _, _ string) (reviewkit.ReviewIssueReadScope, error) {
 			return reviewkit.ReviewIssueReadScope{
 				MemberID: actor.MemberID(),
 				Admin:    actor.MemberID() == adminID,
@@ -236,67 +246,94 @@ func TestReviewDomainLifecycleGatesAndNonInterferenceOnPostgres(t *testing.T) {
 	})
 
 	// 1. Add and trim review elements, verifying stamp consumption and stale-revision conflict.
-	initialAddRev := currentStamp(RevisionPurposeAdd)
-	addedRaw, err := svc.AddRecordReviewElement(ctx, adminActor, projectID, sourceID, "review", AddRecordReviewElementInput{
+	initialAddRev := currentStamp(review.RevisionPurposeAdd)
+	addedRaw, err := svc.AddRecordReviewElement(ctx, adminActor, projectID, sourceID, "review", review.AddRecordReviewElementInput{
 		Revision: initialAddRev, Attempt: 1, ElementKey: "supplement",
 	})
 	mustReviewFixture(t, err)
 	if !strings.Contains(string(addedRaw), sourceID) || len(addedEvents) != 1 || createdDeliverableID == "" {
 		t.Fatalf("unexpected add result: raw=%s events=%v", addedRaw, addedEvents)
 	}
-	if _, err := svc.AddRecordReviewElement(ctx, adminActor, projectID, sourceID, "review", AddRecordReviewElementInput{
+	if _, err := svc.AddRecordReviewElement(ctx, adminActor, projectID, sourceID, "review", review.AddRecordReviewElementInput{
 		Revision: initialAddRev, Attempt: 1, ElementKey: "other",
 	}); !errs.HasCode(err, "stale_revision") {
 		t.Fatalf("reusing consumed add stamp should conflict, got %v", err)
 	}
-	if _, err := svc.AddRecordReviewElement(ctx, adminActor, projectID, sourceID, "review", AddRecordReviewElementInput{
-		Revision: currentStamp(RevisionPurposeAdd), Attempt: 1, ElementKey: "supplement",
+	if _, err := svc.AddRecordReviewElement(ctx, adminActor, projectID, sourceID, "review", review.AddRecordReviewElementInput{
+		Revision: currentStamp(review.RevisionPurposeAdd), Attempt: 1, ElementKey: "supplement",
 	}); !errs.HasCode(err, "review_element_already_generated") {
 		t.Fatalf("duplicate element key should conflict, got %v", err)
 	}
 
-	trimRev := currentStamp(RevisionPurposeTrim)
-	_, err = svc.TrimRecordReviewElement(ctx, adminActor, projectID, sourceID, "review", TrimRecordReviewElementInput{
+	trimRev := currentStamp(review.RevisionPurposeTrim)
+	trimInput := review.TrimRecordReviewElementInput{
 		Revision: trimRev, Attempt: 1, DeliverableID: createdDeliverableID,
-	})
+	}
+	trimFailure = errors.New("deliverable cleanup failed")
+	if _, err := svc.TrimRecordReviewElement(ctx, adminActor, projectID, sourceID, "review", trimInput); !errors.Is(err, trimFailure) {
+		t.Fatalf("trim should return the cleanup failure, got %v", err)
+	}
+	var bindingState string
+	mustReviewFixture(t, db.QueryRowContext(ctx, `SELECT binding_state FROM record_plan_generated_deliverables
+		WHERE (tenant_id,project_id,deliverable_id)=($1,$2,$3)`, tenantID, projectID, createdDeliverableID).Scan(&bindingState))
+	if bindingState != "attached" || currentStamp(review.RevisionPurposeTrim) != trimRev || len(trimmedEvents) != 0 {
+		t.Fatal("failed trim changed the planning binding, revision, or events")
+	}
+	trimFailure = nil
+	_, err = svc.TrimRecordReviewElement(ctx, adminActor, projectID, sourceID, "review", trimInput)
 	mustReviewFixture(t, err)
 	if len(trimmedEvents) != 1 || trimmedEvents[0] != createdDeliverableID {
 		t.Fatalf("expected trim event for %s, got %v", createdDeliverableID, trimmedEvents)
 	}
-	if _, err := svc.TrimRecordReviewElement(ctx, adminActor, projectID, sourceID, "review", TrimRecordReviewElementInput{
+	if _, err := svc.TrimRecordReviewElement(ctx, adminActor, projectID, sourceID, "review", review.TrimRecordReviewElementInput{
 		Revision: trimRev, Attempt: 1, DeliverableID: deliverableID,
 	}); !errs.HasCode(err, "stale_revision") {
 		t.Fatalf("reusing consumed trim stamp should conflict, got %v", err)
 	}
 
 	// 2. Raise two review issues: one assigned to viewer (visible), one admin-only (hidden from viewer).
-	issueRev := currentStamp(RevisionPurposeIssue)
-	visibleIssue, err := svc.RaiseRecordReviewIssue(ctx, adminActor, projectID, sourceID, "review", RaiseRecordReviewIssueInput{
+	issueRev := currentStamp(review.RevisionPurposeIssue)
+	issueFailure = errors.New("review event write failed")
+	if _, err := svc.RaiseRecordReviewIssue(ctx, adminActor, projectID, sourceID, "review", review.RaiseRecordReviewIssueInput{
+		Revision: issueRev, Attempt: 1, Title: "Rolled-back finding",
+	}); !errors.Is(err, issueFailure) {
+		t.Fatalf("issue creation should return the event failure, got %v", err)
+	}
+	var issueRolledBack bool
+	mustReviewFixture(t, db.QueryRowContext(ctx, `SELECT
+		NOT EXISTS (SELECT 1 FROM records WHERE (tenant_id,project_id)=($1,$2) AND title='Rolled-back finding')
+		AND NOT EXISTS (SELECT 1 FROM record_review_issues WHERE (tenant_id,project_id,source_record_id)=($1,$2,$3))`,
+		tenantID, projectID, sourceID).Scan(&issueRolledBack))
+	if !issueRolledBack || currentStamp(review.RevisionPurposeIssue) != issueRev || len(raisedEvents) != 0 {
+		t.Fatal("failed event write left an issue, gate, revision, or event")
+	}
+	issueFailure = nil
+	visibleIssue, err := svc.RaiseRecordReviewIssue(ctx, adminActor, projectID, sourceID, "review", review.RaiseRecordReviewIssueInput{
 		Revision: issueRev, Attempt: 1, Title: "Visible finding", AssigneeIDs: []string{viewerID}, ElementRecordID: deliverableID,
 	})
 	mustReviewFixture(t, err)
 	if !visibleIssue.SourceNodeRevision.Valid() || visibleIssue.SourceNodeRevision == issueRev || visibleIssue.Issue.ElementRecordID != deliverableID || visibleIssue.Issue.Closed {
 		t.Fatalf("unexpected visible issue: %+v", visibleIssue)
 	}
-	beforeHiddenPage, err := svc.RecordReviewIssues(ctx, viewerActor, projectID, sourceID, "review", 1, RecordReviewIssueQuery{Limit: 10})
+	beforeHiddenPage, err := svc.RecordReviewIssues(ctx, viewerActor, projectID, sourceID, "review", 1, review.RecordReviewIssueQuery{Limit: 10})
 	mustReviewFixture(t, err)
 
 	// Two-world non-interference: raising an admin-only participants-scoped issue must not change viewer's page.
-	hiddenIssue, err := svc.RaiseRecordReviewIssue(ctx, adminActor, projectID, sourceID, "review", RaiseRecordReviewIssueInput{
+	hiddenIssue, err := svc.RaiseRecordReviewIssue(ctx, adminActor, projectID, sourceID, "review", review.RaiseRecordReviewIssueInput{
 		Revision: visibleIssue.SourceNodeRevision, Attempt: 1, Title: "Private admin finding",
 	})
 	mustReviewFixture(t, err)
-	afterHiddenPage, err := svc.RecordReviewIssues(ctx, viewerActor, projectID, sourceID, "review", 1, RecordReviewIssueQuery{Limit: 10})
+	afterHiddenPage, err := svc.RecordReviewIssues(ctx, viewerActor, projectID, sourceID, "review", 1, review.RecordReviewIssueQuery{Limit: 10})
 	mustReviewFixture(t, err)
 	if !reflect.DeepEqual(beforeHiddenPage, afterHiddenPage) || len(afterHiddenPage.Items) != 1 || afterHiddenPage.Items[0].RecordID != visibleIssue.Issue.RecordID {
 		t.Fatalf("two-world non-interference violated: before=%+v after=%+v", beforeHiddenPage, afterHiddenPage)
 	}
-	adminPage, err := svc.RecordReviewIssues(ctx, adminActor, projectID, sourceID, "review", 1, RecordReviewIssueQuery{Limit: 1})
+	adminPage, err := svc.RecordReviewIssues(ctx, adminActor, projectID, sourceID, "review", 1, review.RecordReviewIssueQuery{Limit: 1})
 	mustReviewFixture(t, err)
 	if len(adminPage.Items) != 1 || adminPage.Items[0].RecordID != hiddenIssue.Issue.RecordID || adminPage.NextCursor == "" {
 		t.Fatalf("admin should paginate newest hidden issue first: %+v", adminPage)
 	}
-	adminNext, err := svc.RecordReviewIssues(ctx, adminActor, projectID, sourceID, "review", 1, RecordReviewIssueQuery{Limit: 1, Cursor: adminPage.NextCursor})
+	adminNext, err := svc.RecordReviewIssues(ctx, adminActor, projectID, sourceID, "review", 1, review.RecordReviewIssueQuery{Limit: 1, Cursor: adminPage.NextCursor})
 	mustReviewFixture(t, err)
 	if len(adminNext.Items) != 1 || adminNext.Items[0].RecordID != visibleIssue.Issue.RecordID || adminNext.NextCursor != "" {
 		t.Fatalf("admin second page mismatch: %+v", adminNext)
@@ -308,7 +345,7 @@ func TestReviewDomainLifecycleGatesAndNonInterferenceOnPostgres(t *testing.T) {
 		var open bool
 		mustReviewFixture(t, txManager.ReadOnly(ctx, func(tx *sql.Tx) error {
 			var err error
-			open, err = HasOpenReviewIssuesTx(ctx, tx, tenantID, projectID, sourceID, node, attempt)
+			open, err = review.HasOpenReviewIssuesTx(ctx, tx, tenantID, projectID, sourceID, node, attempt)
 			return err
 		}))
 		return open
@@ -326,9 +363,9 @@ func TestReviewDomainLifecycleGatesAndNonInterferenceOnPostgres(t *testing.T) {
 	execReviewFixture(t, db, `INSERT INTO record_node_attempts (tenant_id,project_id,record_id,node_id,attempt,snapshot)
 		VALUES ($1,$2,$3,'assessment',1,'{"nodeId":"assessment","attempt":1,"state":"active"}'::jsonb)`, tenantID, projectID, sourceID)
 	mustReviewFixture(t, txManager.ReadWrite(ctx, func(tx *sql.Tx) error {
-		return MoveReviewIssueGatesTx(ctx, tx, MoveReviewIssueGatesInput{
+		return review.MoveReviewIssueGatesTx(ctx, tx, review.MoveReviewIssueGatesInput{
 			TenantID: tenantID, ProjectID: projectID, SourceRecordID: sourceID, NewWorkflowEpoch: 2,
-			Moves: []ReviewIssueGateMove{{SourceNodeID: "review", TargetNodeID: "assessment", FromAttempt: 1}},
+			Moves: []review.ReviewIssueGateMove{{SourceNodeID: "review", TargetNodeID: "assessment", FromAttempt: 1}},
 		})
 	}))
 	if checkOpen("review", 1) || !checkOpen("assessment", 1) {
@@ -342,14 +379,14 @@ func TestReviewDomainLifecycleGatesAndNonInterferenceOnPostgres(t *testing.T) {
 		t.Fatal("closed issues still blocked assessment attempt 1")
 	}
 	mustReviewFixture(t, txManager.ReadOnly(ctx, func(tx *sql.Tx) error {
-		sources, err := ClosedIssueSourcesTx(ctx, tx, tenantID, projectID, []string{visibleIssue.Issue.RecordID})
+		sources, err := review.ClosedIssueSourcesTx(ctx, tx, tenantID, projectID, []string{visibleIssue.Issue.RecordID})
 		if err != nil {
 			return err
 		}
 		if len(sources) != 1 || sources[0] != sourceID {
 			t.Fatalf("ClosedIssueSourcesTx = %v, want [%s]", sources, sourceID)
 		}
-		gate, err := LoadClosedReviewGateTx(ctx, tx, tenantID, projectID, visibleIssue.Issue.RecordID)
+		gate, err := review.LoadClosedReviewGateTx(ctx, tx, tenantID, projectID, visibleIssue.Issue.RecordID)
 		if err != nil {
 			return err
 		}

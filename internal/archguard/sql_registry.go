@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -17,8 +18,9 @@ import (
 )
 
 const (
-	tableRegistryPath    = "docs/arch/table-ownership.yaml"
-	activeWritePathsPath = "docs/arch/active-write-paths.yaml"
+	tableRegistryPath       = "docs/arch/table-ownership-frozen.yaml"
+	activeTableRegistryPath = "docs/arch/table-ownership.yaml"
+	activeWritePathsPath    = "docs/arch/active-write-paths.yaml"
 )
 
 type activeWritePathsRegister struct {
@@ -63,7 +65,7 @@ func checkSQLRegistry(root string) (writeRegistry, error) {
 	if err := validateMigrationFiles(root); err != nil {
 		return writeRegistry{}, err
 	}
-	frozen, err := readSQLRegistry(root)
+	frozen, err := readSQLRegistry(root, tableRegistryPath)
 	if err != nil {
 		return writeRegistry{}, err
 	}
@@ -85,13 +87,17 @@ func checkSQLRegistry(root string) (writeRegistry, error) {
 	if err := compareSQLInventory(expected, active); err != nil {
 		return writeRegistry{}, err
 	}
-	return indexSQLRegistry(frozen), nil
+	published, err := readSQLRegistry(root, activeTableRegistryPath)
+	if err != nil {
+		return writeRegistry{}, err
+	}
+	if err := compareSQLInventory(published, active); err != nil {
+		return writeRegistry{}, fmt.Errorf("%s: %w", activeTableRegistryPath, err)
+	}
+	return indexSQLRegistry(active), nil
 }
 
 func applyActiveSchemaRegister(expected *archmap.SQLInventory, schema activeSchemaRegister) error {
-	if schema.SQLSHA256 == "" && len(schema.ForeignKeyDeleteActions) == 0 {
-		return nil
-	}
 	decoded, err := hex.DecodeString(schema.SQLSHA256)
 	if err != nil || len(decoded) != 32 || schema.SQLSHA256 != strings.ToLower(schema.SQLSHA256) {
 		return errors.New("active_schema requires a lowercase SHA-256 digest")
@@ -111,6 +117,49 @@ func applyActiveSchemaRegister(expected *archmap.SQLInventory, schema activeSche
 			expected.Counts.Referential--
 		}
 	}
+	return retireTierC(expected)
+}
+
+// Only the frozen Tier C trigger definitions and their dedicated functions can
+// disappear. The regular inventory comparison still checks every survivor.
+func retireTierC(expected *archmap.SQLInventory) error {
+	wrappers := make(map[string]bool)
+	retainedTriggers := make([]archmap.SQLTrigger, 0, len(expected.Triggers))
+	for _, trigger := range expected.Triggers {
+		if trigger.Tier == "C" {
+			wrappers[trigger.Function] = true
+			continue
+		}
+		retainedTriggers = append(retainedTriggers, trigger)
+	}
+	removedTriggers := len(expected.Triggers) - len(retainedTriggers)
+	if removedTriggers != 15 || len(wrappers) != 10 || expected.Counts.TriggerTier["C"] != removedTriggers {
+		return fmt.Errorf("unexpected frozen Tier C inventory: %d triggers and %d functions", removedTriggers, len(wrappers))
+	}
+	retainedFunctions := make([]archmap.SQLFunction, 0, len(expected.Functions)-len(wrappers))
+	for _, routine := range expected.Functions {
+		if !wrappers[routine.Name] {
+			retainedFunctions = append(retainedFunctions, routine)
+		}
+	}
+	for _, trigger := range retainedTriggers {
+		if wrappers[trigger.Function] {
+			return fmt.Errorf("retained trigger %s references a retired Tier C function", trigger.Name)
+		}
+	}
+	for _, routine := range retainedFunctions {
+		for _, callee := range routine.Calls {
+			if wrappers[callee] {
+				return fmt.Errorf("retained function %s calls retired Tier C function %s", routine.Name, callee)
+			}
+		}
+	}
+	expected.Counts.Functions -= len(expected.Functions) - len(retainedFunctions)
+	expected.Counts.Triggers -= removedTriggers
+	expected.Counts.TriggerTier = maps.Clone(expected.Counts.TriggerTier)
+	expected.Counts.TriggerTier["C"] = 0
+	expected.Functions = retainedFunctions
+	expected.Triggers = retainedTriggers
 	return nil
 }
 
@@ -131,9 +180,9 @@ func validateMigrationFiles(root string) error {
 	return nil
 }
 
-func readSQLRegistry(root string) (archmap.SQLInventory, error) {
+func readSQLRegistry(root, path string) (archmap.SQLInventory, error) {
 	var inventory archmap.SQLInventory
-	file, err := os.Open(filepath.Join(root, filepath.FromSlash(tableRegistryPath)))
+	file, err := os.Open(filepath.Join(root, filepath.FromSlash(path)))
 	if err != nil {
 		return inventory, err
 	}
@@ -141,14 +190,14 @@ func readSQLRegistry(root string) (archmap.SQLInventory, error) {
 	decoder := yaml.NewDecoder(file)
 	decoder.KnownFields(true)
 	if err := decoder.Decode(&inventory); err != nil {
-		return inventory, fmt.Errorf("%s: %w", tableRegistryPath, err)
+		return inventory, fmt.Errorf("%s: %w", path, err)
 	}
 	var extra any
 	if err := decoder.Decode(&extra); err != io.EOF {
-		return inventory, fmt.Errorf("%s must contain one valid YAML document", tableRegistryPath)
+		return inventory, fmt.Errorf("%s must contain one valid YAML document", path)
 	}
 	if inventory.Version != 1 {
-		return inventory, fmt.Errorf("%s has unsupported version %d", tableRegistryPath, inventory.Version)
+		return inventory, fmt.Errorf("%s has unsupported version %d", path, inventory.Version)
 	}
 	return inventory, nil
 }

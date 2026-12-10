@@ -111,42 +111,45 @@ type recordGroupAccess struct {
 }
 
 type planAccess struct {
-	tx             *sql.Tx
-	actor          Actor
-	tenantOverride string
-	projectID      string
-	admin          bool
-	projectEditor  bool
-	writing        bool
-	fieldCache     *authzread.FieldPolicyCache
-	groupAccess    *recordGroupAccess
-	workItem       workitemkit.Writer
-	events         planningkit.ProjectEventWriter
+	automationDates automationkit.Writer
+	tx              *sql.Tx
+	actor           Actor
+	tenantOverride  string
+	projectID       string
+	admin           bool
+	projectEditor   bool
+	writing         bool
+	fieldCache      *authzread.FieldPolicyCache
+	groupAccess     *recordGroupAccess
+	workItem        workitemkit.Writer
+	events          planningkit.ProjectEventWriter
 }
 
-func newPlanAccess(tx *sql.Tx, actor Actor, projectID string, workItem workitemkit.Writer, events planningkit.ProjectEventWriter) planAccess {
+func newPlanAccess(tx *sql.Tx, actor Actor, projectID string, workItem workitemkit.Writer, events planningkit.ProjectEventWriter, automationDates automationkit.Writer) planAccess {
 	return planAccess{
-		tx:          tx,
-		actor:       actor,
-		projectID:   projectID,
-		fieldCache:  authzread.NewFieldPolicyCache(),
-		groupAccess: &recordGroupAccess{},
-		workItem:    workItem,
-		events:      events,
+		tx:              tx,
+		actor:           actor,
+		projectID:       projectID,
+		fieldCache:      authzread.NewFieldPolicyCache(),
+		groupAccess:     &recordGroupAccess{},
+		workItem:        workItem,
+		events:          events,
+		automationDates: automationDates,
 	}
 }
 
-func newSystemPlanAccess(tx *sql.Tx, tenantID, projectID string, workItem workitemkit.Writer, events planningkit.ProjectEventWriter) planAccess {
+func newSystemPlanAccess(tx *sql.Tx, tenantID, projectID string, workItem workitemkit.Writer, events planningkit.ProjectEventWriter, automationDates automationkit.Writer) planAccess {
 	return planAccess{
-		tx:             tx,
-		actor:          Actor{SystemTenantID: tenantID},
-		tenantOverride: tenantID,
-		projectID:      projectID,
-		admin:          true,
-		fieldCache:     authzread.NewFieldPolicyCache(),
-		groupAccess:    &recordGroupAccess{},
-		workItem:       workItem,
-		events:         events,
+		tx:              tx,
+		actor:           Actor{SystemTenantID: tenantID},
+		tenantOverride:  tenantID,
+		projectID:       projectID,
+		admin:           true,
+		fieldCache:      authzread.NewFieldPolicyCache(),
+		groupAccess:     &recordGroupAccess{},
+		workItem:        workItem,
+		events:          events,
+		automationDates: automationDates,
 	}
 }
 
@@ -157,8 +160,8 @@ func (access planAccess) tenantID() string {
 	return access.actor.TenantID()
 }
 
-func planAccessFromContext(tx *sql.Tx, ctxAccess planningkit.PlanAccessContext, workItem workitemkit.Writer, events planningkit.ProjectEventWriter) planAccess {
-	access := newPlanAccess(tx, ctxAccess.Actor, ctxAccess.ProjectID, workItem, events)
+func planAccessFromContext(tx *sql.Tx, ctxAccess planningkit.PlanAccessContext, workItem workitemkit.Writer, events planningkit.ProjectEventWriter, automationDates automationkit.Writer) planAccess {
+	access := newPlanAccess(tx, ctxAccess.Actor, ctxAccess.ProjectID, workItem, events, automationDates)
 	access.admin = ctxAccess.Admin
 	access.projectEditor = ctxAccess.ProjectEditor
 	access.writing = ctxAccess.Writing
@@ -394,7 +397,7 @@ func recordAuthorizationContext(tx *sql.Tx, actor Actor, projectID, permissionID
 }
 
 func (s *Service) loadPlanAccess(ctx context.Context, tx *sql.Tx, actor Actor, projectID string) (planAccess, error) {
-	access := newPlanAccess(tx, actor, projectID, s.workItemWriter(), s.projectEvents)
+	access := newPlanAccess(tx, actor, projectID, s.workItemWriter(), s.projectEvents, s.automationDates)
 	if actor.IsApplication() {
 		_, err := applicationProjectRevision(ctx, tx, actor, projectID, "", false)
 		return access, err
@@ -416,7 +419,7 @@ func (s *Service) authorizeRecordResourceRead(ctx context.Context, tx *sql.Tx, a
 	if err != nil {
 		return planAccess{}, 0, err
 	}
-	access := newPlanAccess(scope.Transaction(), actor, scope.ProjectID(), s.workItemWriter(), s.projectEvents)
+	access := newPlanAccess(scope.Transaction(), actor, scope.ProjectID(), s.workItemWriter(), s.projectEvents, s.automationDates)
 	if scope.Subject().Kind() == authz.Installation {
 		revision, err := applicationProjectRevision(ctx, tx, actor, projectID, scope.Permission().InstallationScope, false)
 		return access, revision, err
@@ -429,20 +432,28 @@ func (s *Service) authorizeRecordResourceRead(ctx context.Context, tx *sql.Tx, a
 
 func (s *Service) writeProjectWithTenantGuard(ctx context.Context, actor Actor, projectID, applicationScope string, guardTenant bool, fn func(*sql.Tx, int64) error) error {
 	return s.tx.ReadWrite(ctx, func(tx *sql.Tx) error {
-		if guardTenant {
-			if err := lockTenantDirectoryTx(ctx, tx, actor.TenantID(), false); err != nil {
-				return err
-			}
-		}
-		revision, err := projectRevisionForScope(ctx, tx, actor, projectID, applicationScope, true)
+		revision, err := lockPlanProjectRevision(ctx, tx, actor, projectID, applicationScope, guardTenant)
 		if err != nil {
 			return err
 		}
-		if revision == 0 {
-			return conflict("project_unpublished", "项目配置尚未发布")
-		}
 		return fn(tx, revision)
 	})
+}
+
+func lockPlanProjectRevision(ctx context.Context, tx *sql.Tx, actor Actor, projectID, applicationScope string, guardTenant bool) (int64, error) {
+	if guardTenant {
+		if err := lockTenantDirectoryTx(ctx, tx, actor.TenantID(), false); err != nil {
+			return 0, err
+		}
+	}
+	revision, err := projectRevisionForScope(ctx, tx, actor, projectID, applicationScope, true)
+	if err != nil {
+		return 0, err
+	}
+	if revision == 0 {
+		return 0, conflict("project_unpublished", "项目配置尚未发布")
+	}
+	return revision, nil
 }
 
 func lockTenantAdminSubject(ctx context.Context, tx *sql.Tx, actor Actor) (authz.Subject, error) {
@@ -512,7 +523,7 @@ func (s *Service) writeCompleteProject(ctx context.Context, actor Actor, project
 		if err != nil {
 			return err
 		}
-		access := newPlanAccess(tx, actor, projectID, s.workItemWriter(), s.projectEvents)
+		access := newPlanAccess(tx, actor, projectID, s.workItemWriter(), s.projectEvents, s.automationDates)
 		access.admin, access.writing = true, true
 		return command(access, revision)
 	})
@@ -965,7 +976,7 @@ func (reader crossProjectPlanEndpointReader) visible(ctx context.Context, ref Cr
 	if visible, cached := reader.visibility[ref]; cached {
 		return visible, nil
 	}
-	access := newPlanAccess(reader.tx, reader.actor, ref.ProjectID, reader.workItem, reader.events)
+	access := newPlanAccess(reader.tx, reader.actor, ref.ProjectID, reader.workItem, reader.events, nil)
 	access.admin = admin
 	err := requireCrossProjectPlanEndpoint(ctx, access, ref.RootRecordID, endpoint)
 	var domain *errs.Error
@@ -1233,7 +1244,7 @@ func (s *Service) authorizePlanRecordRead(ctx context.Context, tx *sql.Tx, actor
 	if err != nil {
 		return planAccess{}, recordFormAccess{}, err
 	}
-	access := newPlanAccess(scope.Transaction(), actor, scope.ProjectID(), s.workItemWriter(), s.projectEvents)
+	access := newPlanAccess(scope.Transaction(), actor, scope.ProjectID(), s.workItemWriter(), s.projectEvents, s.automationDates)
 	access.admin, access.projectEditor = form.role == "admin", form.role == "editor"
 	return access, form, nil
 }

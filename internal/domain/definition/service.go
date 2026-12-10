@@ -10,6 +10,7 @@ import (
 	"ones.local/backend/internal/authzsql"
 	"ones.local/backend/internal/crossspacekit"
 	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/notificationkit"
 	"ones.local/backend/internal/planningkit"
 	"ones.local/backend/internal/platform/clock"
 	platformdb "ones.local/backend/internal/platform/db"
@@ -30,6 +31,7 @@ type Service struct {
 	searchWriter                  searchkit.Writer
 	viewsWriter                   viewskit.Writer
 	planningWriter                planningkit.DateRuleBindingsWriter
+	appendSpaceAccessNotification func(context.Context, *sql.Tx, notificationkit.SpaceAccessNotificationWrite) error
 	crossSpaceHooks               crossspacekit.Hooks
 	recordNumberSeriesWriter      RecordNumberSeriesWriter
 	templateSampleSeeder          TemplateSampleSeeder
@@ -51,6 +53,10 @@ func WithViewsWriter(writer viewskit.Writer) Option {
 
 func WithPlanningWriter(writer planningkit.DateRuleBindingsWriter) Option {
 	return func(service *Service) { service.planningWriter = writer }
+}
+
+func WithNotificationWriter(writer notificationkit.Writer) Option {
+	return func(service *Service) { service.appendSpaceAccessNotification = writer.AppendSpaceAccess }
 }
 
 func WithCrossSpaceHooks(hooks crossspacekit.Hooks) Option {

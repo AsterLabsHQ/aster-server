@@ -165,7 +165,7 @@ func TestHolidayCalendarMigrationAndHTTPOnPostgres(t *testing.T) {
 	appAuth := "Bearer " + appToken.AccessToken
 
 	handler := kratoshttp.NewServer(kratoshttp.Timeout(10 * time.Second))
-	if err := api.Register(handler, api.Config{Identity: identity, HolidayCalendars: planningSvc, Planning: planningSvc, OpenPlatform: platform}); err != nil {
+	if err := api.Register(handler, api.Config{Identity: identity, HolidayCalendars: planningSvc, Planning: api.NewPlanningHTTPService(platformdb.NewTxManager(db), planningSvc), OpenPlatform: platform}); err != nil {
 		t.Fatal(err)
 	}
 	server := httptest.NewServer(handler)

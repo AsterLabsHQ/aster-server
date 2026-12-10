@@ -8,32 +8,62 @@ import (
 	"time"
 
 	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/planningkit"
 	"ones.local/backend/internal/workitemkit"
 )
 
 // recordNodeWriter owns record_node_attempts snapshots and
 // record_node_assignees sets.
-type recordNodeWriter struct{}
+type recordNodeWriter struct{ nodeStarts planningkit.NodeStartWriter }
 
 // The locked project serializes node commands. Only changed attempts are rewritten;
 // inserting a later attempt never removes or reorders the earlier ones.
-func (recordNodeWriter) SaveRecordNodeAttemptsTx(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID, attempts string) error {
-	_, err := tx.ExecContext(ctx, `WITH supplied AS MATERIALIZED (
+func (writer recordNodeWriter) SaveRecordNodeAttemptsTx(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID, attempts string) error {
+	rows, err := tx.QueryContext(ctx, `WITH supplied AS MATERIALIZED (
 		SELECT entry->>'nodeId' AS node_id, (entry->>'attempt')::integer AS attempt, entry, position
 		FROM jsonb_array_elements($4::jsonb) WITH ORDINALITY AS items(entry, position)
+	), existing AS MATERIALIZED (
+		SELECT prior.node_id, prior.attempt, prior.current_node_id, prior.snapshot
+		FROM record_node_attempts prior JOIN supplied USING (node_id, attempt)
+		WHERE (prior.tenant_id, prior.project_id, prior.record_id) = ($1, $2, $3)
 	), changed AS (
-		UPDATE record_node_attempts prior SET snapshot = supplied.entry FROM supplied
+		UPDATE record_node_attempts prior SET snapshot = supplied.entry,
+			dwell_opened_at = automation_active_node_dwell_opened_at(supplied.entry)
+		FROM supplied JOIN existing USING (node_id, attempt)
 		WHERE prior.tenant_id = $1 AND prior.project_id = $2 AND prior.record_id = $3
 		AND (prior.node_id, prior.attempt) = (supplied.node_id, supplied.attempt)
 		AND prior.snapshot IS DISTINCT FROM supplied.entry
+		RETURNING prior.current_node_id, prior.snapshot->>'state' AS state,
+			existing.current_node_id = prior.current_node_id
+				AND existing.snapshot->>'state' = 'completed' AS already_completed
+	), inserted AS (
+		INSERT INTO record_node_attempts (tenant_id, project_id, record_id, node_id, attempt, snapshot, dwell_opened_at)
+		SELECT $1, $2, $3, supplied.node_id, supplied.attempt, supplied.entry,
+			automation_active_node_dwell_opened_at(supplied.entry)
+		FROM supplied
+		WHERE NOT EXISTS (SELECT 1 FROM existing WHERE (existing.node_id, existing.attempt) = (supplied.node_id, supplied.attempt))
+		ORDER BY supplied.position
+		RETURNING current_node_id, snapshot->>'state' AS state
 	)
-	INSERT INTO record_node_attempts (tenant_id, project_id, record_id, node_id, attempt, snapshot)
-	SELECT $1, $2, $3, supplied.node_id, supplied.attempt, supplied.entry FROM supplied
-	WHERE NOT EXISTS (SELECT 1 FROM record_node_attempts prior
-		WHERE prior.tenant_id = $1 AND prior.project_id = $2 AND prior.record_id = $3
-		AND (prior.node_id, prior.attempt) = (supplied.node_id, supplied.attempt))
-	ORDER BY supplied.position`, tenantID, projectID, recordID, attempts)
-	return err
+	SELECT current_node_id FROM changed
+	WHERE current_node_id IS NOT NULL AND state = 'completed' AND already_completed IS NOT TRUE
+	UNION ALL
+	SELECT current_node_id FROM inserted WHERE current_node_id IS NOT NULL AND state = 'completed'`,
+		tenantID, projectID, recordID, attempts)
+	completed, err := scanRows(rows, err, func(row scanner) (string, error) {
+		var nodeID string
+		err := row.Scan(&nodeID)
+		return nodeID, err
+	})
+	if err != nil {
+		return err
+	}
+	for _, nodeID := range completed {
+		if err := enqueueDependentNodeStarts(ctx, writer.nodeStarts, tx, tenantID, projectID, recordID, nodeID); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (recordNodeWriter) InsertRecordNodeAssigneeSetsTx(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string, sets map[string][]string) error {
@@ -197,21 +227,31 @@ func (writer recordNodeIntentWriter) PersistNodeIntentOutcomeTx(ctx context.Cont
 
 // recordWorkflowMigrationWriter owns records workflow re-pins and the
 // record_workflow_migrations receipts.
-type recordWorkflowMigrationWriter struct{}
+type recordWorkflowMigrationWriter struct{ effects RecordWriteCollaborators }
 
-func (recordWorkflowMigrationWriter) RepinRecordWorkflowTx(ctx context.Context, tx *sql.Tx, row workitemkit.RecordWorkflowMigrationRow) (string, error) {
+func (writer recordWorkflowMigrationWriter) RepinRecordWorkflowTx(ctx context.Context, tx *sql.Tx, row workitemkit.RecordWorkflowMigrationRow) (string, error) {
 	var sourceWorkflowID string
+	var pinChanged bool
 	result := tx.QueryRowContext(ctx, `WITH previous AS MATERIALIZED (
-		SELECT flow_key FROM records WHERE (tenant_id, project_id, id, revision) = ($1, $2, $3, $7)
+		SELECT status, flow_key, flow_config_revision FROM records
+		WHERE (tenant_id, project_id, id, revision) = ($1, $2, $3, $7)
 	), changed AS (
-		UPDATE records SET flow_key = $4, flow_revision_override = $5, status = $6, inactive_role_ids = $9, revision = revision + 1
+		UPDATE records SET flow_key = $4, flow_revision_override = $5, status = $6, inactive_role_ids = $9, revision = revision + 1,
+			status_entered_at = CASE WHEN (status, flow_key, flow_config_revision) IS DISTINCT FROM ($6::text, $4::text, $5::bigint)
+				THEN clock_timestamp() ELSE status_entered_at END,
+			status_entered_revision = CASE WHEN (status, flow_key, flow_config_revision) IS DISTINCT FROM ($6::text, $4::text, $5::bigint)
+				THEN revision + 1 ELSE status_entered_revision END
 		WHERE (tenant_id, project_id, id, revision) = ($1, $2, $3, $7) AND archived_at IS NULL
-		RETURNING revision
+		RETURNING revision, status, flow_key, flow_config_revision
 	)
-	SELECT previous.flow_key FROM previous CROSS JOIN changed WHERE changed.revision = $8`,
+	SELECT previous.flow_key, (previous.status, previous.flow_key, previous.flow_config_revision)
+		IS DISTINCT FROM (changed.status, changed.flow_key, changed.flow_config_revision)
+	FROM previous CROSS JOIN changed WHERE changed.revision = $8`,
 		row.TenantID, row.ProjectID, row.RecordID, row.TargetWorkflowID, row.TargetConfigRevision, row.TargetStatusID, row.ExpectedRevision, row.RecordRevision, row.InactiveRoleIDs)
-	err := result.Scan(&sourceWorkflowID)
-	return sourceWorkflowID, err
+	if err := result.Scan(&sourceWorkflowID, &pinChanged); err != nil {
+		return "", err
+	}
+	return sourceWorkflowID, writer.effects.refreshRecordEffects(ctx, tx, row.TenantID, row.ProjectID, row.RecordID, pinChanged, false)
 }
 
 func (recordWorkflowMigrationWriter) InsertRecordWorkflowMigrationTx(ctx context.Context, tx *sql.Tx, row workitemkit.RecordWorkflowMigrationRow, sourceWorkflowID string) error {
@@ -226,7 +266,12 @@ func (recordWorkflowMigrationWriter) InsertRecordWorkflowMigrationTx(ctx context
 
 // recordNodeReader exposes transaction-bound reads of pinned node flows,
 // attempts, assignees, role defaults, and business-line node grants owned by workitem.
-type recordNodeReader struct{}
+type recordNodeReader struct{ nodeStarts planningkit.NodeStartWriter }
+
+// NodeReader exposes transaction-bound node state reads and scoped persistence.
+func NodeReader(nodeStarts planningkit.NodeStartWriter) workitemkit.RecordNodeReader {
+	return recordNodeReader{nodeStarts: nodeStarts}
+}
 
 func (recordNodeReader) RecordNodeFlowTx(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string) (*workitemkit.RecordFlowSnapshot, error) {
 	return recordNodeFlow(ctx, tx, tenantID, projectID, recordID)
@@ -244,8 +289,8 @@ func (recordNodeReader) LoadActiveRecordNodeAttemptsTx(ctx context.Context, tx *
 	return loadActiveRecordNodeAttempts(ctx, tx, tenantID, projectID, recordID)
 }
 
-func (recordNodeReader) SaveRecordNodeStateTx(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string, state workitemkit.RecordNodeState) error {
-	return saveRecordNodeState(ctx, tx, tenantID, projectID, recordID, state)
+func (reader recordNodeReader) SaveRecordNodeStateTx(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string, state workitemkit.RecordNodeState) error {
+	return saveRecordNodeState(ctx, tx, reader.nodeStarts, tenantID, projectID, recordID, state)
 }
 
 func (recordNodeReader) LoadRecordNodeAssigneeSetsTx(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string) (map[string][]string, error) {

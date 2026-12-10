@@ -332,7 +332,7 @@ func (s *Service) writeRecordDeleted(ctx context.Context, access recordAccess, r
 	tx, actor, projectID := access.tx, access.actor, access.projectID
 	var deletedAt time.Time
 	var err error
-	record.Revision, deletedAt, err = recordLifecycleWriter{}.MarkRecordDeletedTx(ctx, tx, actor.TenantID(), projectID, record.ID, record.Revision, actor.MemberID())
+	record.Revision, deletedAt, err = (recordLifecycleWriter{effects: s.recordWrites}).MarkRecordDeletedTx(ctx, tx, actor.TenantID(), projectID, record.ID, record.Revision, actor.MemberID())
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, staleRecordRecycleRevision()
 	}
@@ -361,7 +361,7 @@ func (s *Service) writeRecordRecovered(ctx context.Context, access recordAccess,
 		return RecordRecycleBinEntry{}, err
 	}
 	entry := scanned.entry
-	record.Revision, err = recordLifecycleWriter{}.MarkRecordRecoveredTx(ctx, tx, actor.TenantID(), projectID, record.ID, record.Revision)
+	record.Revision, err = (recordLifecycleWriter{effects: s.recordWrites}).MarkRecordRecoveredTx(ctx, tx, actor.TenantID(), projectID, record.ID, record.Revision)
 	if errors.Is(err, sql.ErrNoRows) {
 		return RecordRecycleBinEntry{}, staleRecordRecycleRevision()
 	}

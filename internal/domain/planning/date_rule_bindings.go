@@ -68,7 +68,7 @@ func verifyCrossProjectDateRuleBindingEndpointTx(ctx context.Context, tx *sql.Tx
 	if form.revision == 0 {
 		return result, planningkit.ProjectCrossProjectDateRuleBindingUnavailable()
 	}
-	access := newPlanAccess(tx, actor, ref.ProjectID, workitemkit.Writer{RecordNodeReads: nodes}, nil)
+	access := newPlanAccess(tx, actor, ref.ProjectID, workitemkit.Writer{RecordNodeReads: nodes}, nil, nil)
 	access.admin, access.projectEditor, access.writing = form.role == "admin", form.role == "editor", write
 	if err := requireCrossProjectPlanEndpoint(ctx, access, ref.RootRecordID, endpoint); err != nil {
 		return result, err

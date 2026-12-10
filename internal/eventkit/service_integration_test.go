@@ -209,6 +209,28 @@ func TestAppendProjectAuditAndOutboxTxAndPipelineLifecycleOnPostgres(t *testing.
 		t.Fatalf("failed outbox insert leaked %d audit_events rows", leakedAudit)
 	}
 
+	failedRelay := entry
+	failedRelay.EventID = "evt-eventkit-invalid-relay"
+	if _, err := db.ExecContext(ctx, `ALTER TABLE event_relay_queue ADD CONSTRAINT test_reject_relay
+		CHECK (event_id <> 'evt-eventkit-invalid-relay')`); err != nil {
+		t.Fatalf("add relay test constraint: %v", err)
+	}
+	if err := txManager.ReadWrite(ctx, func(tx *sql.Tx) error {
+		return eventkit.AppendProjectAuditAndOutboxTx(ctx, tx, failedRelay)
+	}); err == nil {
+		t.Fatal("expected relay insert to fail")
+	}
+	var relayRolledBack bool
+	if err := db.QueryRowContext(ctx, `SELECT NOT EXISTS (SELECT 1 FROM audit_events WHERE id = $1)
+		AND NOT EXISTS (SELECT 1 FROM event_outbox WHERE event_id = $1)
+		AND (SELECT last_sequence = 1 FROM event_relay_streams
+			WHERE (tenant_id, scope_kind, scope_id) = ($2, 'project', $3))`, failedRelay.EventID, tenantID, projectID).Scan(&relayRolledBack); err != nil {
+		t.Fatalf("verify relay rollback: %v", err)
+	}
+	if !relayRolledBack {
+		t.Fatal("failed relay insert changed the audit, outbox, or stream sequence")
+	}
+
 	// Exercise Service end-to-end: relay -> broker projection/offsets -> rebuild -> inspect -> backlog.
 	svc := eventkit.NewService(txManager)
 	backlogBefore, err := svc.EventBacklogSnapshot(ctx)
@@ -216,7 +238,7 @@ func TestAppendProjectAuditAndOutboxTxAndPipelineLifecycleOnPostgres(t *testing.
 		t.Fatalf("EventBacklogSnapshot before relay: %v", err)
 	}
 	if backlogBefore.Relay.Count != 1 {
-		t.Fatalf("expected 1 pending relay event from trigger, got %+v", backlogBefore)
+		t.Fatalf("expected 1 pending relay event, got %+v", backlogBefore)
 	}
 
 	lease, err := svc.LeaseEventRelay(ctx)

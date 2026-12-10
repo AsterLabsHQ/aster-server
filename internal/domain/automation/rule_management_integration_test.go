@@ -6,9 +6,12 @@ import (
 	"errors"
 	"net/http"
 	"testing"
+	"time"
 
 	"ones.local/backend/internal/automationkit"
+	"ones.local/backend/internal/eventkit"
 	"ones.local/backend/internal/notificationkit"
+	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/platform/errs"
 )
 
@@ -27,16 +30,22 @@ func TestRuleManagementTransactionOnPostgres(t *testing.T) {
         VALUES ($1,'install','app',ARRAY['work_items:write'],decode(repeat('00',32),'hex'))`, tenant)
 	execAutomation(t, db, `INSERT INTO application_project_grants (tenant_id,installation_id,project_id,role)
         VALUES ($1,'install',$2,'editor')`, tenant, project)
-	for _, event := range []struct {
-		id      string
-		visible bool
-	}{{"visible", true}, {"internal", false}} {
-		execAutomation(t, db, `INSERT INTO audit_events (id,tenant_id,project_id,actor_member_id,request_id,event_type,resource_type,resource_id,details)
-            VALUES ($1,$2,$3,$4,'rule-management-test','project.config_published','project_config',$3,'{}')`,
-			event.id, tenant, project, actor.MemberID)
-		execAutomation(t, db, `INSERT INTO event_outbox (event_id,tenant_id,project_id,event_type,schema_version,payload,customer_visible)
-            VALUES ($1,$2,$3,'project.config_published',1,'{}',$4)`, event.id, tenant, project, event.visible)
-	}
+	mustAutomation(t, platformdb.NewTxManager(db).ReadWrite(ctx, func(tx *sql.Tx) error {
+		for _, event := range []struct {
+			id              string
+			customerPayload []byte
+		}{{"visible", []byte(`{"event_id":"visible"}`)}, {"internal", nil}} {
+			if err := eventkit.AppendProjectAuditAndOutboxTx(ctx, tx, eventkit.ProjectAuditAndOutboxEntry{
+				EventID: event.id, TenantID: tenant, ProjectID: project, ActorMemberID: actor.MemberID,
+				RequestID: "rule-management-test", EventType: "project.config_published", SchemaVersion: 1,
+				ResourceType: "project_config", ResourceID: project, OccurredAt: time.Now().UTC(),
+				Details: []byte(`{}`), Payload: []byte(`{}`), CustomerPayload: event.customerPayload,
+			}); err != nil {
+				return err
+			}
+		}
+		return nil
+	}))
 
 	cancellationFailed := errors.New("cancel delivery fixture")
 	var allowCancellation bool

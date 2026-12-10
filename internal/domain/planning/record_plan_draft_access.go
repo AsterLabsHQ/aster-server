@@ -23,7 +23,7 @@ func (s *Service) readRecordPlanDraft(ctx context.Context, actor Actor, projectI
 		if err != nil {
 			return err
 		}
-		access := newPlanAccess(scope.Transaction(), actor, scope.ProjectID(), s.workItemWriter(), s.projectEvents)
+		access := newPlanAccess(scope.Transaction(), actor, scope.ProjectID(), s.workItemWriter(), s.projectEvents, s.automationDates)
 		access.admin = form.role == "admin"
 		access.projectEditor = form.role == "editor"
 		authority, err := loadRecordPlanDraftAccess(ctx, scope, access, form.revision, recordID, form.canEdit)
@@ -73,89 +73,113 @@ func (draft recordPlanDraftAccess) loadDraftState(ctx context.Context, complete 
 	return recordPlanDraftState{head: head, scope: scope, edits: edits, revision: revision}, nil
 }
 
-func (s *Service) writeRecordPlanDraft(ctx context.Context, actor Actor, projectID, recordID string, revision RecordPlanDraftRevision,
-	command planDraftCommand, run func(context.Context, recordPlanDraftAccess, recordPlanDraftState) error,
-) error {
+func validateRecordPlanDraftWriter(actor Actor, revision RecordPlanDraftRevision) error {
 	if !revision.Valid() {
 		return invalidRecordPlanDraft()
 	}
-	subject := actor.Subject
-	if subject == (authz.Subject{}) {
+	if actor.Subject == (authz.Subject{}) {
 		if actor.IsApplication() {
 			return invalidApplicationToken()
 		}
 		return missing("project_not_found", "项目不存在或无法访问")
 	}
+	return nil
+}
+
+func (s *Service) writeRecordPlanDraft(ctx context.Context, actor Actor, projectID, recordID string, revision RecordPlanDraftRevision,
+	command planDraftCommand, run func(context.Context, recordPlanDraftAccess, recordPlanDraftState) error,
+) error {
+	if err := validateRecordPlanDraftWriter(actor, revision); err != nil {
+		return err
+	}
+	return s.tx.ReadWrite(ctx, func(tx *sql.Tx) error {
+		ctx, draft, state, err := s.loadRecordPlanDraftWrite(ctx, tx, actor, projectID, recordID, revision, command)
+		if err != nil {
+			return err
+		}
+		return run(ctx, draft, state)
+	})
+}
+
+func (s *Service) loadRecordPlanDraftWrite(ctx context.Context, tx *sql.Tx, actor Actor, projectID, recordID string,
+	revision RecordPlanDraftRevision, command planDraftCommand,
+) (context.Context, recordPlanDraftAccess, recordPlanDraftState, error) {
+	failure := func(err error) (context.Context, recordPlanDraftAccess, recordPlanDraftState, error) {
+		return ctx, recordPlanDraftAccess{}, recordPlanDraftState{}, err
+	}
+	if err := validateRecordPlanDraftWriter(actor, revision); err != nil {
+		return failure(err)
+	}
+	subject := actor.Subject
 	const permissionID = "record_plan_draft.edit"
 	edit, ok := authz.PermissionByID(permissionID)
 	if !ok || edit.InstallationScope == "" || edit.AdditionalInstallationScope == "" {
-		return authz.ErrInvalidContext
+		return failure(authz.ErrInvalidContext)
 	}
-	execute := func(ctx context.Context, scope authz.Context, access planAccess, configRevision int64) error {
-		if command == savePlanDraft {
-			if err := access.lockPlanDraftPermissionGroups(ctx); err != nil {
-				return err
-			}
-		}
-		authority, err := loadRecordPlanDraftAccess(ctx, scope, access, configRevision, recordID, true)
-		if err != nil {
-			return err
-		}
-		switch command {
-		case publishPlanDraft:
-			if err := authority.requireDraftAdminCommand("record_plan_draft.publish", recordPlanDraftPublishForbidden()); err != nil {
-				return err
-			}
-			if err := requirePlanTopology(ctx, scope.Transaction(), scope.Subject().TenantID()); err != nil {
-				return err
-			}
-		case resetPlanDraft:
-			if err := authority.requireDraftAdminCommand("record_plan_draft.reset", recordPlanDraftEditForbidden()); err != nil {
-				return err
-			}
-		default:
-			if !authority.canEdit {
-				return recordPlanDraftEditForbidden()
-			}
-		}
-		state, err := authority.loadDraftState(ctx, command != savePlanDraft)
-		if err != nil {
-			return err
-		}
-		if err := state.requireRevision(revision); err != nil {
-			return err
-		}
-		return run(ctx, authority, state)
-	}
+	var configRevision int64
+	var access planAccess
+	var err error
 	if command == publishPlanDraft && subject.Kind() == authz.Member {
-		return s.writePlanTopologyProject(ctx, actor, projectID, recordPlanDraftPublishForbidden(),
-			func(ctx context.Context, access planAccess, configRevision int64) error {
-				scope, err := authz.NewProjectContext(access.tx, subject, actor.TenantID(), projectID, permissionID)
-				if err != nil {
-					return err
-				}
-				return execute(ctx, scope, access, configRevision)
-			})
+		ctx, access, configRevision, err = s.lockPlanTopologyProject(ctx, tx, actor, projectID, recordPlanDraftPublishForbidden())
+	} else {
+		configRevision, err = lockPlanProjectRevision(ctx, tx, actor, projectID, edit.InstallationScope, true)
 	}
-	return s.writeProjectWithTenantGuard(ctx, actor, projectID, edit.InstallationScope, true, func(tx *sql.Tx, configRevision int64) error {
-		scope, err := authz.NewProjectContext(tx, subject, actor.TenantID(), projectID, permissionID)
-		if err != nil {
-			return err
+	if err != nil {
+		return failure(err)
+	}
+	scope, err := authz.NewProjectContext(tx, subject, actor.TenantID(), projectID, permissionID)
+	if err != nil {
+		return failure(err)
+	}
+	switch {
+	case command == publishPlanDraft && subject.Kind() == authz.Member:
+		// Complete topology authority is already locked above.
+	case subject.Kind() == authz.Installation:
+		if err := appInstallationAccess(ctx, tx, actor, scope.Permission().AdditionalInstallationScope, false); err != nil {
+			return failure(err)
 		}
-		access := newPlanAccess(scope.Transaction(), actor, scope.ProjectID(), s.workItemWriter(), s.projectEvents)
+		access = newPlanAccess(scope.Transaction(), actor, scope.ProjectID(), s.workItemWriter(), s.projectEvents, s.automationDates)
 		access.writing = true
-		if scope.Subject().Kind() == authz.Installation {
-			if err := appInstallationAccess(ctx, tx, actor, scope.Permission().AdditionalInstallationScope, false); err != nil {
-				return err
-			}
-		} else {
-			access, err = s.loadPlanWriteAccess(ctx, scope.Transaction(), actor, scope.ProjectID())
-			if err != nil {
-				return err
-			}
+	default:
+		access, err = s.loadPlanWriteAccess(ctx, scope.Transaction(), actor, scope.ProjectID())
+		if err != nil {
+			return failure(err)
 		}
-		return execute(ctx, scope, access, configRevision)
-	})
+	}
+	if command == savePlanDraft {
+		if err := access.lockPlanDraftPermissionGroups(ctx); err != nil {
+			return failure(err)
+		}
+	}
+	draft, err := loadRecordPlanDraftAccess(ctx, scope, access, configRevision, recordID, true)
+	if err != nil {
+		return failure(err)
+	}
+	switch command {
+	case publishPlanDraft:
+		if err := draft.requireDraftAdminCommand("record_plan_draft.publish", recordPlanDraftPublishForbidden()); err != nil {
+			return failure(err)
+		}
+		if err := requirePlanTopology(ctx, scope.Transaction(), scope.Subject().TenantID()); err != nil {
+			return failure(err)
+		}
+	case resetPlanDraft:
+		if err := draft.requireDraftAdminCommand("record_plan_draft.reset", recordPlanDraftEditForbidden()); err != nil {
+			return failure(err)
+		}
+	default:
+		if !draft.canEdit {
+			return failure(recordPlanDraftEditForbidden())
+		}
+	}
+	state, err := draft.loadDraftState(ctx, command != savePlanDraft)
+	if err != nil {
+		return failure(err)
+	}
+	if err := state.requireRevision(revision); err != nil {
+		return failure(err)
+	}
+	return ctx, draft, state, nil
 }
 
 func loadRecordPlanDraftAccess(ctx context.Context, scope authz.Context, access planAccess, configRevision int64, rootID string, canWrite bool) (recordPlanDraftAccess, error) {

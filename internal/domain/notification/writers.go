@@ -13,6 +13,7 @@ func Writer() notificationkit.Writer {
 		AppendCommentMention:        AppendCommentMentionNotificationsTx,
 		AppendReviewIssue:           AppendReviewIssueNotificationsTx,
 		AppendRecordImport:          AppendRecordImportNotificationTx,
+		AppendSpaceAccess:           appendSpaceAccessNotificationsTx,
 		WriteAutomationInbox:        WriteAutomationNotificationsTx,
 		EnqueueMetricDigestInbox:    EnqueueMemberMetricDigestTx,
 	}

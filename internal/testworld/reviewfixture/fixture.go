@@ -8,10 +8,11 @@ import (
 	"ones.local/backend/internal/domain/review"
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/reviewkit"
+	"ones.local/backend/internal/usecase/reviewaction"
 )
 
 type (
-	Service                      = review.Service
+	Service                      = reviewaction.Service
 	Actor                        = review.Actor
 	RecordNodeRevision           = review.RecordNodeRevision
 	TrimRecordReviewElementInput = review.TrimRecordReviewElementInput
@@ -26,7 +27,8 @@ type (
 )
 
 func New(conn *sql.DB, collaborators Collaborators) *Service {
-	return review.NewService(platformdb.NewTxManager(conn), collaborators)
+	tx := platformdb.NewTxManager(conn)
+	return reviewaction.NewService(tx, review.NewService(tx, collaborators))
 }
 
 func DomainWriter() Writer {

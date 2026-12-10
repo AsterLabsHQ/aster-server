@@ -60,100 +60,109 @@ const selectPinnedReviewIssueNodePrefix = `SELECT configured.item FROM record_re
 		AND configured.item->>'id'=q.source_node_id
 		AND ($8::boolean OR `
 
-func (s *Service) RaiseRecordReviewIssue(ctx context.Context, actor Actor, projectID, recordID, nodeID string,
+// ReviewIssueCommand is an admitted request ready to acquire review locks.
+type ReviewIssueCommand struct {
+	service                     *Service
+	actor                       Actor
+	projectID, recordID, nodeID string
+	input                       RaiseRecordReviewIssueInput
+	title                       string
+	assignees                   []string
+}
+
+func (s *Service) PrepareRaiseReviewIssue(actor Actor, projectID, recordID, nodeID string,
 	input RaiseRecordReviewIssueInput,
-) (RaisedRecordReviewIssue, error) {
-	ctx = s.withEventHooks(ctx)
+) (ReviewIssueCommand, error) {
 	if actor.IsApplication() {
-		return RaisedRecordReviewIssue{}, applicationOperationForbidden()
+		return ReviewIssueCommand{}, applicationOperationForbidden()
 	}
 	if !platformid.IsValidUUIDv7(recordID) || !configIdentifier.MatchString(nodeID) || !input.Revision.Valid() || input.Attempt < 1 ||
 		(input.ElementRecordID != "" && !platformid.IsValidUUIDv7(input.ElementRecordID)) || len(input.Values) > 80 || len(input.AssigneeIDs) > 50 {
-		return RaisedRecordReviewIssue{}, errs.Invalid("invalid_review_issue", "请提供有效的评审工作项、节点轮次和问题内容")
+		return ReviewIssueCommand{}, errs.Invalid("invalid_review_issue", "请提供有效的评审工作项、节点轮次和问题内容")
 	}
 	if s.collaborators.BeginReviewIssueWrite == nil || s.collaborators.NormalizeTitle == nil || s.collaborators.NormalizeAssignees == nil {
-		return RaisedRecordReviewIssue{}, errCollaboratorsRequired
+		return ReviewIssueCommand{}, errCollaboratorsRequired
 	}
 	title, err := s.collaborators.NormalizeTitle(input.Title)
 	if err != nil {
-		return RaisedRecordReviewIssue{}, err
+		return ReviewIssueCommand{}, err
 	}
 	assignees, err := s.collaborators.NormalizeAssignees(input.AssigneeIDs)
 	if err != nil {
-		return RaisedRecordReviewIssue{}, err
+		return ReviewIssueCommand{}, err
 	}
-	var result RaisedRecordReviewIssue
-	err = s.tx.ReadWrite(ctx, func(tx *sql.Tx) error {
-		scope, err := s.collaborators.BeginReviewIssueWrite(ctx, tx, actor, projectID, recordID, nodeID, input.Attempt)
-		if err != nil {
-			return err
-		}
-		issueID, err := raiseReviewIssueTx(ctx, tx, scope, actor.TenantID(), projectID, nodeID, input.Attempt, title, assignees, input)
-		if err != nil {
-			return err
-		}
-		result.SourceNodeRevision, err = scope.CurrentReviewRevision(ctx)
-		if err != nil {
-			return err
-		}
-		selectOne := reviewIssuesSelectPrefix +
-			authzsql.RowVisible(authzsql.Table("element"), authzsql.Param(5), authzsql.Param(6), authzsql.NotDeleted) +
-			reviewIssuesSelectSuffix + `
-			WHERE (q.tenant_id,q.project_id,q.source_record_id,q.source_node_id,q.issue_record_id)=($1,$2,$3,$4,$7)
-				AND ` + authzsql.RowVisible(authzsql.Table("issue"), authzsql.Param(5), authzsql.Param(6), authzsql.NotDeleted)
-		result.Issue, err = scanRecordReviewIssue(tx.QueryRowContext(ctx, selectOne,
-			actor.TenantID(), projectID, recordID, nodeID, scope.MemberID, scope.Admin, issueID))
-		if errors.Is(err, sql.ErrNoRows) {
-			return invisibleRecord()
-		}
-		return err
-	})
-	if err != nil {
-		return RaisedRecordReviewIssue{}, err
-	}
-	return result, nil
+	return ReviewIssueCommand{
+		service: s, actor: actor, projectID: projectID, recordID: recordID, nodeID: nodeID,
+		input: input, title: title, assignees: assignees,
+	}, nil
 }
 
-func raiseReviewIssueTx(ctx context.Context, tx *sql.Tx, scope reviewkit.ReviewNodeWriteScope,
-	tenantID, projectID, nodeID string, attempt int, title string, assignees []string, input RaiseRecordReviewIssueInput,
-) (string, error) {
+// ReviewIssueWrite holds the validated issue creation and gate binding.
+type ReviewIssueWrite struct {
+	Record  reviewkit.PreparedReviewIssueRecord
+	tx      *sql.Tx
+	command ReviewIssueCommand
+	scope   reviewkit.ReviewNodeWriteScope
+}
+
+func (c ReviewIssueCommand) Begin(ctx context.Context, tx *sql.Tx) (ReviewIssueWrite, error) {
+	tenantID, projectID, nodeID, input := c.actor.TenantID(), c.projectID, c.nodeID, c.input
+	scope, err := c.service.collaborators.BeginReviewIssueWrite(ctx, tx, c.actor, projectID, c.recordID, nodeID, input.Attempt)
+	if err != nil {
+		return ReviewIssueWrite{}, err
+	}
 	config := scope.IssueConfig
 	if config == nil {
-		return "", errs.Conflict("review_issues_not_configured", "当前节点未配置评审问题")
+		return ReviewIssueWrite{}, errs.Conflict("review_issues_not_configured", "当前节点未配置评审问题")
 	}
 	if input.ElementRecordID != "" {
 		if err := requireReviewIssueElementTx(ctx, tx, scope, tenantID, projectID, nodeID, input.ElementRecordID); err != nil {
-			return "", err
+			return ReviewIssueWrite{}, err
 		}
 	}
 	direction, err := reviewIssueLinkDirectionTx(ctx, tx, tenantID, projectID, scope.SourceTypeID, config)
 	if err != nil {
-		return "", err
+		return ReviewIssueWrite{}, err
 	}
 	prepared, err := scope.PrepareIssueRecord(ctx, reviewkit.CreateIssueRecordInput{
-		TypeID: config.TypeID, Title: title, Values: input.Values, AssigneeIDs: assignees,
+		TypeID: config.TypeID, Title: c.title, Values: input.Values, AssigneeIDs: c.assignees,
 		RelationID: config.RelationID, Direction: direction,
 	})
 	if err != nil {
-		return "", err
+		return ReviewIssueWrite{}, err
 	}
-	if err := consumeReviewRevisionStampTx(ctx, tx, scope, tenantID, projectID, nodeID, attempt, RevisionPurposeIssue, input.Revision); err != nil {
-		return "", err
+	if err := consumeReviewRevisionStampTx(ctx, tx, scope, tenantID, projectID, nodeID, input.Attempt, RevisionPurposeIssue, input.Revision); err != nil {
+		return ReviewIssueWrite{}, err
 	}
-	issueID, err := prepared.StageRecordAndLinks(ctx)
+	return ReviewIssueWrite{Record: prepared, tx: tx, command: c, scope: scope}, nil
+}
+
+func (w ReviewIssueWrite) BindGate(ctx context.Context, issueID string) error {
+	c, scope := w.command, w.scope
+	_, err := w.tx.ExecContext(ctx, insertReviewIssueSQL,
+		c.actor.TenantID(), c.projectID, issueID, scope.SourceID, c.nodeID, c.input.Attempt,
+		scope.FlowConfigRevision, scope.SourceWorkflowID, scope.WorkflowEpoch, scope.IssueConfig.RelationID,
+		sql.NullString{String: c.input.ElementRecordID, Valid: c.input.ElementRecordID != ""}, scope.MemberID)
+	return err
+}
+
+func (w ReviewIssueWrite) Result(ctx context.Context, issueID string) (RaisedRecordReviewIssue, error) {
+	revision, err := w.scope.CurrentReviewRevision(ctx)
 	if err != nil {
-		return "", err
+		return RaisedRecordReviewIssue{}, err
 	}
-	if _, err := tx.ExecContext(ctx, insertReviewIssueSQL,
-		tenantID, projectID, issueID, scope.SourceID, nodeID, attempt,
-		scope.FlowConfigRevision, scope.SourceWorkflowID, scope.WorkflowEpoch, config.RelationID,
-		sql.NullString{String: input.ElementRecordID, Valid: input.ElementRecordID != ""}, scope.MemberID); err != nil {
-		return "", err
+	selectOne := reviewIssuesSelectPrefix +
+		authzsql.RowVisible(authzsql.Table("element"), authzsql.Param(5), authzsql.Param(6), authzsql.NotDeleted) +
+		reviewIssuesSelectSuffix + `
+		WHERE (q.tenant_id,q.project_id,q.source_record_id,q.source_node_id,q.issue_record_id)=($1,$2,$3,$4,$7)
+			AND ` + authzsql.RowVisible(authzsql.Table("issue"), authzsql.Param(5), authzsql.Param(6), authzsql.NotDeleted)
+	c := w.command
+	issue, err := scanRecordReviewIssue(w.tx.QueryRowContext(ctx, selectOne,
+		c.actor.TenantID(), c.projectID, c.recordID, c.nodeID, w.scope.MemberID, w.scope.Admin, issueID))
+	if errors.Is(err, sql.ErrNoRows) {
+		return RaisedRecordReviewIssue{}, invisibleRecord()
 	}
-	if err := prepared.FinishAndEmitEvent(ctx); err != nil {
-		return "", err
-	}
-	return issueID, nil
+	return RaisedRecordReviewIssue{Issue: issue, SourceNodeRevision: revision}, err
 }
 
 func requireReviewIssueElementTx(ctx context.Context, tx *sql.Tx, scope reviewkit.ReviewNodeWriteScope,

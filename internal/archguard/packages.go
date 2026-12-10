@@ -153,6 +153,7 @@ var buildToolEdges = map[packagePair]string{
 	{"internal/testworld/definitionfixture", "internal/domain/crossspace"}:         "integration fixtures attach cross-space field binding writers",
 	{"internal/testworld/definitionfixture", "internal/domain/definition"}:         "integration fixtures exercise Definition services",
 	{"internal/testworld/definitionfixture", "internal/domain/identity"}:           "integration fixtures attach Identity permission group commands",
+	{"internal/testworld/definitionfixture", "internal/domain/notification"}:       "integration fixtures attach space access notification writers",
 	{"internal/testworld/definitionfixture", "internal/domain/planning"}:           "integration fixtures attach planning date-rule binding writers",
 	{"internal/testworld/definitionfixture", "internal/domain/search"}:             "integration fixtures attach search catalog title writers",
 	{"internal/testworld/definitionfixture", "internal/domain/views"}:              "integration fixtures attach views writers",
@@ -188,12 +189,15 @@ var buildToolEdges = map[packagePair]string{
 	{"internal/testworld/metricsfixture", "internal/authz"}:                        "integration fixtures construct metrics query callers",
 	{"internal/testworld/metricsfixture", "internal/notificationkit"}:              "integration fixtures share metric chart reference types",
 	{"internal/testworld/planningfixture", "internal/domain/planning"}:             "integration fixtures exercise the planning service",
+	{"internal/testworld/planningfixture", "internal/domain/automation"}:           "planning fixtures attach the automation plan-date writer",
+	{"internal/testworld/planningfixture", "internal/usecase/planschedule"}:        "planning fixtures use the production schedule coordinator",
 	{"internal/testworld/planningfixture", "internal/planningkit"}:                 "integration fixtures share planning transaction contracts",
 	{"internal/testworld/planningfixture", "internal/workitemkit"}:                 "integration fixtures wire work-item transactional pipelines into planning",
 	{"internal/testworld/planningfixture", "internal/definitionkit/configmodel"}:   "integration fixtures share task template and plan configuration models",
 	{"internal/testworld/planningfixture", "internal/platform/db"}:                 "integration fixtures use the domain transaction manager",
 	{"internal/testworld/planningfixture", "internal/authz"}:                       "integration fixtures construct planning subjects",
 	{"internal/testworld/reviewfixture", "internal/domain/review"}:                 "integration fixtures exercise the review service",
+	{"internal/testworld/reviewfixture", "internal/usecase/reviewaction"}:          "integration fixtures exercise the review write transaction orchestration",
 	{"internal/testworld/reviewfixture", "internal/reviewkit"}:                     "integration fixtures share review transaction contracts",
 	{"internal/testworld/reviewfixture", "internal/platform/db"}:                   "integration fixtures use the domain transaction manager",
 	{"internal/testworld/reviewfixture", "internal/authz"}:                         "integration fixtures construct review subjects",
@@ -202,6 +206,10 @@ var buildToolEdges = map[packagePair]string{
 	{"internal/testworld/workitemqueryfixture", "internal/platform/db"}:            "integration fixtures use the work-item query transaction manager",
 	{"internal/testworld/workitemqueryfixture", "internal/authz"}:                  "integration fixtures construct work-item query subjects",
 	{"internal/testworld/workitemfixture", "internal/domain/workitem"}:             "integration fixtures exercise the work-item domain service",
+	{"internal/testworld/workitemfixture", "internal/domain/automation"}:           "work-item fixtures attach the automation record-date writer",
+	{"internal/testworld/workitemfixture", "internal/domain/planning"}:             "work-item fixtures attach the planning node-start writer",
+	{"internal/testworld/workitemfixture", "internal/usecase/workitemcreate"}:      "work-item fixtures use the production creation coordinator",
+	{"internal/testworld/workitemfixture", "internal/usecase/nodecomplete"}:        "node-intent fixtures run the production worker coordinator",
 	{"internal/testworld/workitemfixture", "internal/domain/search"}:               "integration fixtures attach search comment index writers",
 	{"internal/testworld/workitemfixture", "internal/workitemkit"}:                 "integration fixtures share work-item transaction contracts",
 	{"internal/testworld/workitemfixture", "internal/definitionkit/configmodel"}:   "integration fixtures share project definition role default models",
@@ -338,7 +346,9 @@ func classifyPackage(path string) (packagePolicy, bool) {
 	case strings.HasPrefix(path, "internal/domain/"):
 		owner, _, _ := strings.Cut(strings.TrimPrefix(path, "internal/domain/"), "/")
 		return packagePolicy{layer: 3, sql: SQLOwned, owner: owner}, true
-	case packageBelow(path, "internal/query"), packageBelow(path, "internal/usecase"):
+	case packageBelow(path, "internal/usecase"):
+		return packagePolicy{layer: 4, sql: SQLForbidden}, true
+	case packageBelow(path, "internal/query"):
 		return packagePolicy{layer: 4, sql: SQLReadOnly}, true
 	case strings.HasPrefix(path, "internal/api/"):
 		return packagePolicy{layer: 5, sql: SQLForbidden}, true

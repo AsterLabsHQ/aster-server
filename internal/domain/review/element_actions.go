@@ -37,60 +37,47 @@ const selectExistingReviewElementSQL = `SELECT r.id, r.deleted_at IS NOT NULL
 	JOIN records r ON (r.tenant_id,r.project_id,r.id)=(g.tenant_id,g.project_id,g.deliverable_id)
 	WHERE (g.tenant_id,g.project_id,g.source_id,g.source_workflow_epoch,g.source_node_id,g.element_key)=($1,$2,$3,$4,$5,$6)`
 
-func (s *Service) TrimRecordReviewElement(ctx context.Context, actor Actor, projectID, recordID, nodeID string,
+// ReviewElementTrimCommand is an admitted trim request ready to acquire review locks.
+type ReviewElementTrimCommand struct {
+	service                     *Service
+	actor                       Actor
+	projectID, recordID, nodeID string
+	input                       TrimRecordReviewElementInput
+}
+
+func (s *Service) PrepareTrimReviewElement(actor Actor, projectID, recordID, nodeID string,
 	input TrimRecordReviewElementInput,
-) (json.RawMessage, error) {
-	ctx = s.withEventHooks(ctx)
+) (ReviewElementTrimCommand, error) {
 	if !platformid.IsValidUUIDv7(input.DeliverableID) {
-		return nil, errs.Invalid("invalid_review_element_record", "请选择有效的要素工作项")
+		return ReviewElementTrimCommand{}, errs.Invalid("invalid_review_element_record", "请选择有效的要素工作项")
 	}
-	return s.writeRecordReviewElement(ctx, actor, projectID, recordID, nodeID, input.Revision, input.Attempt,
-		RevisionPurposeTrim, eventkit.RecordReviewElementTrimmedEvent,
-		func(tx *sql.Tx, scope reviewkit.ReviewNodeWriteScope) (string, error) {
-			return input.DeliverableID, trimReviewElementTx(ctx, tx, scope, actor.TenantID(), projectID, nodeID, input.Attempt, input.Revision, input.DeliverableID)
-		})
+	if err := s.validateReviewElementCommand(actor, recordID, nodeID, input.Revision, input.Attempt); err != nil {
+		return ReviewElementTrimCommand{}, err
+	}
+	return ReviewElementTrimCommand{service: s, actor: actor, projectID: projectID, recordID: recordID, nodeID: nodeID, input: input}, nil
 }
 
 func (s *Service) AddRecordReviewElement(ctx context.Context, actor Actor, projectID, recordID, nodeID string,
 	input AddRecordReviewElementInput,
 ) (json.RawMessage, error) {
-	ctx = s.withEventHooks(ctx)
+	ctx = s.EventContext(ctx)
 	if !configIdentifier.MatchString(input.ElementKey) {
 		return nil, errs.Invalid("invalid_review_element_key", "请选择有效的共享评审要素")
 	}
-	return s.writeRecordReviewElement(ctx, actor, projectID, recordID, nodeID, input.Revision, input.Attempt,
-		RevisionPurposeAdd, eventkit.RecordReviewElementAddedEvent,
-		func(tx *sql.Tx, scope reviewkit.ReviewNodeWriteScope) (string, error) {
-			return addReviewElementTx(ctx, tx, scope, actor.TenantID(), projectID, nodeID, input.Attempt, input.Revision, input.ElementKey)
-		})
-}
-
-func (s *Service) writeRecordReviewElement(ctx context.Context, actor Actor, projectID, recordID, nodeID string,
-	revision RecordNodeRevision, attempt int, purpose RevisionPurpose, eventType string,
-	apply func(*sql.Tx, reviewkit.ReviewNodeWriteScope) (string, error),
-) (json.RawMessage, error) {
-	if actor.IsApplication() {
-		return nil, applicationOperationForbidden()
-	}
-	if !platformid.IsValidUUIDv7(recordID) || !configIdentifier.MatchString(nodeID) || !revision.Valid() || attempt < 1 {
-		return nil, errs.Invalid("invalid_review_element_action", "请提供有效的工作项、节点、评审操作修订号和节点轮次")
-	}
-	if s.collaborators.BeginCompleteReviewNodeWrite == nil {
-		return nil, errCollaboratorsRequired
+	if err := s.validateReviewElementCommand(actor, recordID, nodeID, input.Revision, input.Attempt); err != nil {
+		return nil, err
 	}
 	var result json.RawMessage
-	// Add examines protected generation state. Trim deletes a work item and
-	// must evaluate the complete lifecycle graph before modifying the binding.
 	err := s.tx.ReadWrite(ctx, func(tx *sql.Tx) error {
-		scope, err := s.collaborators.BeginCompleteReviewNodeWrite(ctx, tx, actor, projectID, recordID, nodeID, attempt, purpose)
+		scope, err := s.collaborators.BeginCompleteReviewNodeWrite(ctx, tx, actor, projectID, recordID, nodeID, input.Attempt, RevisionPurposeAdd)
 		if err != nil {
 			return err
 		}
-		deliverableID, err := apply(tx, scope)
+		deliverableID, err := addReviewElementTx(ctx, tx, scope, actor.TenantID(), projectID, nodeID, input.Attempt, input.Revision, input.ElementKey)
 		if err != nil {
 			return err
 		}
-		result, err = scope.FinalizeReviewElementWrite(ctx, eventType, deliverableID)
+		result, err = scope.FinalizeReviewElementWrite(ctx, eventkit.RecordReviewElementAddedEvent, deliverableID)
 		return err
 	})
 	if err != nil {
@@ -99,35 +86,63 @@ func (s *Service) writeRecordReviewElement(ctx context.Context, actor Actor, pro
 	return result, nil
 }
 
-func trimReviewElementTx(ctx context.Context, tx *sql.Tx, scope reviewkit.ReviewNodeWriteScope,
-	tenantID, projectID, nodeID string, attempt int, expectedRevision RecordNodeRevision, deliverableID string,
-) error {
+func (s *Service) validateReviewElementCommand(actor Actor, recordID, nodeID string, revision RecordNodeRevision, attempt int) error {
+	if actor.IsApplication() {
+		return applicationOperationForbidden()
+	}
+	if !platformid.IsValidUUIDv7(recordID) || !configIdentifier.MatchString(nodeID) || !revision.Valid() || attempt < 1 {
+		return errs.Invalid("invalid_review_element_action", "请提供有效的工作项、节点、评审操作修订号和节点轮次")
+	}
+	if s.collaborators.BeginCompleteReviewNodeWrite == nil {
+		return errCollaboratorsRequired
+	}
+	return nil
+}
+
+// ReviewElementTrimWrite holds the admitted work item, planning binding, and completion event.
+type ReviewElementTrimWrite struct {
+	Deliverable   reviewkit.PreparedReviewElementTrim
+	scope         reviewkit.ReviewNodeWriteScope
+	deliverableID string
+}
+
+func (c ReviewElementTrimCommand) Begin(ctx context.Context, tx *sql.Tx) (ReviewElementTrimWrite, error) {
+	tenantID, projectID, nodeID, input := c.actor.TenantID(), c.projectID, c.nodeID, c.input
+	scope, err := c.service.collaborators.BeginCompleteReviewNodeWrite(ctx, tx, c.actor, projectID, c.recordID, nodeID, input.Attempt, RevisionPurposeTrim)
+	if err != nil {
+		return ReviewElementTrimWrite{}, err
+	}
+	deliverableID := input.DeliverableID
 	if err := scope.RequireRecordVisibility(ctx, deliverableID, false); err != nil {
-		return err
+		return ReviewElementTrimWrite{}, err
 	}
 	var trimmable, concluded bool
-	err := tx.QueryRowContext(ctx, selectTrimDeliverableStateSQL, tenantID, projectID, scope.SourceID,
+	err = tx.QueryRowContext(ctx, selectTrimDeliverableStateSQL, tenantID, projectID, scope.SourceID,
 		nodeID, scope.FlowConfigRevision, scope.SourceWorkflowID, scope.WorkflowEpoch, deliverableID).Scan(&trimmable, &concluded)
 	if errors.Is(err, sql.ErrNoRows) {
-		return errs.NotFound("review_element_not_found", "当前节点没有此评审要素")
+		return ReviewElementTrimWrite{}, errs.NotFound("review_element_not_found", "当前节点没有此评审要素")
 	}
 	if err != nil {
-		return err
+		return ReviewElementTrimWrite{}, err
 	}
 	if !trimmable {
-		return errs.Conflict("review_element_not_trimmable", "此评审要素不允许裁剪")
+		return ReviewElementTrimWrite{}, errs.Conflict("review_element_not_trimmable", "此评审要素不允许裁剪")
 	}
 	if concluded {
-		return errs.Conflict("review_element_already_concluded", "已有评审结论的要素不能裁剪")
+		return ReviewElementTrimWrite{}, errs.Conflict("review_element_already_concluded", "已有评审结论的要素不能裁剪")
 	}
-	applyTrim, err := scope.PrepareTrimDeliverable(ctx, deliverableID)
+	deliverable, err := scope.PrepareTrimDeliverable(ctx, deliverableID)
 	if err != nil {
-		return err
+		return ReviewElementTrimWrite{}, err
 	}
-	if err := consumeReviewRevisionStampTx(ctx, tx, scope, tenantID, projectID, nodeID, attempt, RevisionPurposeTrim, expectedRevision); err != nil {
-		return err
+	if err := consumeReviewRevisionStampTx(ctx, tx, scope, tenantID, projectID, nodeID, input.Attempt, RevisionPurposeTrim, input.Revision); err != nil {
+		return ReviewElementTrimWrite{}, err
 	}
-	return applyTrim(ctx)
+	return ReviewElementTrimWrite{Deliverable: deliverable, scope: scope, deliverableID: deliverableID}, nil
+}
+
+func (w ReviewElementTrimWrite) Finalize(ctx context.Context) (json.RawMessage, error) {
+	return w.scope.FinalizeReviewElementWrite(ctx, eventkit.RecordReviewElementTrimmedEvent, w.deliverableID)
 }
 
 func addReviewElementTx(ctx context.Context, tx *sql.Tx, scope reviewkit.ReviewNodeWriteScope,

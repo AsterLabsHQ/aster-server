@@ -3,10 +3,12 @@ package definition_test
 import (
 	"net/http"
 	"testing"
+	"time"
 
 	"ones.local/backend/internal/domain/definition"
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/platform/errs"
+	"ones.local/backend/internal/testworld/notificationfixture"
 )
 
 func TestDefinitionApprovalRollsBackMembershipAndNotificationWithOutboxOnPostgres(t *testing.T) {
@@ -18,7 +20,7 @@ func TestDefinitionApprovalRollsBackMembershipAndNotificationWithOutboxOnPostgre
 	reviewer := seedDefinitionMember(t, db, tenantID, "reviewer")
 	applicant := seedDefinitionMember(t, db, tenantID, "applicant")
 	outsider := seedDefinitionMember(t, db, tenantID, "outsider")
-	service := definition.NewService(platformdb.NewTxManager(db))
+	service := definition.NewService(platformdb.NewTxManager(db), definition.WithNotificationWriter(notificationfixture.Writer()))
 
 	space, err := service.CreateSpace(ctx, owner, "Approval workspace")
 	mustDefinition(t, err)
@@ -31,9 +33,30 @@ func TestDefinitionApprovalRollsBackMembershipAndNotificationWithOutboxOnPostgre
 	})
 	mustDefinition(t, err)
 
-	request, err := service.SubmitSpaceAccessRequest(ctx, applicant, space.ID, "request-access",
-		definition.SubmitSpaceAccessRequestInput{Reason: "Private approval reason"})
+	submit := definition.SubmitSpaceAccessRequestInput{Reason: "Private approval reason"}
+	execDefinition(t, db, `ALTER TABLE space_event_outbox ADD CONSTRAINT reject_definition_access_submission
+		CHECK (event_type <> 'space.access_request_submitted') NOT VALID`)
+	if _, err := service.SubmitSpaceAccessRequest(ctx, applicant, space.ID, "request-access", submit); err == nil {
+		t.Fatal("submission succeeded after its outbox insert was rejected")
+	}
+	var leakedRows int
+	mustDefinition(t, db.QueryRowContext(ctx, `SELECT
+		(SELECT count(*) FROM space_access_requests WHERE (tenant_id,space_id)=($1,$2)) +
+		(SELECT count(*) FROM space_access_request_recipients WHERE (tenant_id,space_id)=($1,$2)) +
+		(SELECT count(*) FROM member_space_access_notifications WHERE (tenant_id,space_id)=($1,$2)) +
+		(SELECT count(*) FROM member_notifications WHERE tenant_id=$1)`, tenantID, space.ID).Scan(&leakedRows))
+	if leakedRows != 0 {
+		t.Fatalf("failed submission left %d request, recipient, or notification rows", leakedRows)
+	}
+	execDefinition(t, db, `ALTER TABLE space_event_outbox DROP CONSTRAINT reject_definition_access_submission`)
+
+	request, err := service.SubmitSpaceAccessRequest(ctx, applicant, space.ID, "request-access", submit)
 	mustDefinition(t, err)
+	replayedRequest, err := service.SubmitSpaceAccessRequest(ctx, applicant, space.ID, "request-access", submit)
+	mustDefinition(t, err)
+	if request.ID != replayedRequest.ID {
+		t.Fatalf("request idempotency replay returned %q, want %q", replayedRequest.ID, request.ID)
+	}
 	_, err = service.SpaceAccessRequestDetail(ctx, outsider, space.ID, request.ID)
 	domainErr, ok := errs.As(err)
 	if !ok || domainErr.Status != http.StatusNotFound || domainErr.Code != "space_access_request_not_found" {
@@ -57,6 +80,19 @@ func TestDefinitionApprovalRollsBackMembershipAndNotificationWithOutboxOnPostgre
 	if notifications(reviewer.MemberID(), "space_access_review") != 1 {
 		t.Fatal("submission did not produce exactly one review notification")
 	}
+	checkNotificationTime := func(kind string, want time.Time) {
+		t.Helper()
+		var createdAt, latestAt time.Time
+		mustDefinition(t, db.QueryRowContext(ctx, `SELECT header.created_at, header.latest_at
+			FROM member_notifications header JOIN member_space_access_notifications detail
+			ON (header.tenant_id,header.id)=(detail.tenant_id,detail.notification_id)
+			WHERE (detail.tenant_id,detail.space_id,detail.request_id,detail.kind)=($1,$2,$3,$4)`,
+			tenantID, space.ID, request.ID, kind).Scan(&createdAt, &latestAt))
+		if !createdAt.Equal(want) || !latestAt.Equal(want) {
+			t.Fatalf("%s timestamps = %v, %v, want %v", kind, createdAt, latestAt, want)
+		}
+	}
+	checkNotificationTime("space_access_review", request.CreatedAt)
 
 	execDefinition(t, db, `ALTER TABLE space_event_outbox ADD CONSTRAINT reject_definition_access_decision
 		CHECK (event_type <> 'space.access_request_decided') NOT VALID`)
@@ -82,6 +118,7 @@ func TestDefinitionApprovalRollsBackMembershipAndNotificationWithOutboxOnPostgre
 		if decision.ID != request.ID || decision.Status != "approved" || decision.DecidedByMemberID != reviewer.MemberID() {
 			t.Fatalf("approval or replay returned an unexpected decision: %+v", decision)
 		}
+		checkNotificationTime("space_access_result", *decision.DecidedAt)
 	}
 	_, err = service.SpaceMembers(ctx, applicant, space.ID)
 	mustDefinition(t, err)

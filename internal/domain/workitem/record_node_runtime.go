@@ -627,7 +627,7 @@ func (s *Service) writeRecordNodeAssigneesWithAudit(ctx context.Context, access 
 			}
 		}
 		if changed {
-			if err := saveRecordNodeState(ctx, tx, actor.TenantID(), projectID, record.ID, *state); err != nil {
+			if err := saveRecordNodeState(ctx, tx, s.recordWrites.NodeStarts, actor.TenantID(), projectID, record.ID, *state); err != nil {
 				return err
 			}
 			revoked := []recordNodeAttemptRef{{NodeID: nodeID, Attempt: attempt.Attempt}}
@@ -1143,7 +1143,7 @@ func (s *Service) persistRecordNodeMutation(ctx context.Context, access recordAc
 	if err != nil {
 		return err
 	}
-	record.Revision, err = recordCommandWriter{}.UpdateRecordNodeOutcomeTx(ctx, tx, actor.TenantID(), projectID, record.ID, record.Status, string(attributes), before.Revision)
+	record.Revision, err = (recordCommandWriter{effects: s.recordWrites}).UpdateRecordNodeOutcomeTx(ctx, tx, actor.TenantID(), projectID, record.ID, record.Status, string(attributes), before.Revision)
 	if errors.Is(err, sql.ErrNoRows) {
 		return conflict("stale_revision", "工作项已更新，请刷新后重试")
 	}
@@ -1165,7 +1165,7 @@ func (s *Service) persistRecordNodeLedgerAndEvents(ctx context.Context, access r
 ) error {
 	tx, actor, projectID := access.tx, access.actor, access.projectID
 	record := &mutation.record
-	if err := saveRecordNodeState(ctx, tx, actor.TenantID(), projectID, record.ID, state); err != nil {
+	if err := saveRecordNodeState(ctx, tx, s.recordWrites.NodeStarts, actor.TenantID(), projectID, record.ID, state); err != nil {
 		return err
 	}
 	eventCause := automationkit.CauseFrom(ctx, tx, actor.TenantID())

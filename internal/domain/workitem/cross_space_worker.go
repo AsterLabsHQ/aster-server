@@ -435,7 +435,7 @@ func (s *Service) applyCrossSpaceFieldWrite(ctx context.Context, write crossSpac
 	if err != nil {
 		return invalid("invalid_fields", "字段值不是有效的 JSON")
 	}
-	result.Revision, err = (recordCommandWriter{}).UpdateActiveRecordAttributesTx(ctx, tx, actor.TenantID(), projectID, recordID, string(attributes), before.Revision)
+	result.Revision, err = (recordCommandWriter{effects: s.recordWrites}).UpdateActiveRecordAttributesTx(ctx, tx, actor.TenantID(), projectID, recordID, string(attributes), before.Revision)
 	if errors.Is(err, sql.ErrNoRows) {
 		return conflict("stale_revision", "工作项已更新，请刷新后重试")
 	}
@@ -1531,7 +1531,7 @@ func (s *Service) applyCrossSpaceNodeAssignmentRole(ctx context.Context, command
 	if err != nil {
 		return err
 	}
-	revoked, err := invalidateRecordNodeRoleVotes(ctx, tx, actor.TenantID(), projectID, record.ID, before.RoleAssignments, assignments)
+	revoked, err := invalidateRecordNodeRoleVotes(ctx, tx, s.recordWrites.NodeStarts, actor.TenantID(), projectID, record.ID, before.RoleAssignments, assignments)
 	if err != nil {
 		return err
 	}

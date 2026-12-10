@@ -10,6 +10,7 @@ import (
 	"ones.local/backend/internal/definitionkit/configmodel"
 	"ones.local/backend/internal/eventkit"
 	"ones.local/backend/internal/notificationkit"
+	"ones.local/backend/internal/planningkit"
 	"ones.local/backend/internal/workitemkit"
 )
 
@@ -226,7 +227,7 @@ func ClearMemberNodeAssigneesTx(ctx context.Context, tx *sql.Tx, events workitem
 
 // InvalidateMemberNodeVotesTx invalidates active node votes for a demoted,
 // removed, or deactivated project member inside the caller's transaction.
-func InvalidateMemberNodeVotesTx(ctx context.Context, tx *sql.Tx, events workitemkit.ProjectEventWriter, actor Actor, projectID, memberID string) error {
+func InvalidateMemberNodeVotesTx(ctx context.Context, tx *sql.Tx, events workitemkit.ProjectEventWriter, nodeStarts planningkit.NodeStartWriter, actor Actor, projectID, memberID string) error {
 	if events == nil {
 		return errors.New("workitem project event writer is required")
 	}
@@ -252,7 +253,7 @@ func InvalidateMemberNodeVotesTx(ctx context.Context, tx *sql.Tx, events workite
 		return err
 	}
 	for _, id := range ids {
-		attempts, err := invalidateRecordNodeMemberVotes(ctx, tx, tenantID, projectID, id, memberID)
+		attempts, err := invalidateRecordNodeMemberVotes(ctx, tx, nodeStarts, tenantID, projectID, id, memberID)
 		if err != nil {
 			return err
 		}

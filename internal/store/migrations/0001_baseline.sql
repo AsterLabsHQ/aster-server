@@ -379,62 +379,6 @@ CREATE FUNCTION enqueue_cross_project_node_start_jobs(source_tenant text, source
         ));
 $$;
 
-CREATE FUNCTION enqueue_cross_project_node_starts_from_attempt() RETURNS trigger
-    LANGUAGE plpgsql
-    AS $$
-BEGIN
-    IF TG_OP = 'UPDATE' THEN
-        IF OLD.current_node_id = NEW.current_node_id AND OLD.snapshot->>'state' = 'completed' THEN
-            RETURN NEW;
-        END IF;
-    END IF;
-
-    PERFORM enqueue_cross_project_node_start_jobs(NEW.tenant_id, NEW.project_id, NEW.record_id, NEW.current_node_id);
-    RETURN NEW;
-END;
-$$;
-
-CREATE FUNCTION enqueue_cross_project_node_starts_from_task() RETURNS trigger
-    LANGUAGE plpgsql
-    AS $$
-BEGIN
-    PERFORM enqueue_cross_project_node_start_jobs(NEW.tenant_id, NEW.project_id, NEW.id, '');
-    RETURN NEW;
-END;
-$$;
-
-CREATE FUNCTION enqueue_event_relay() RETURNS trigger
-    LANGUAGE plpgsql
-    AS $$
-DECLARE
-    relay_scope_kind text := TG_ARGV[0];
-    relay_scope_id text;
-BEGIN
-    IF relay_scope_kind = 'project' THEN
-        relay_scope_id := NEW.project_id;
-    ELSE
-        relay_scope_id := NEW.space_id;
-    END IF;
-
-    -- A scope row is locked through the producer commit, so a later sequence
-    -- cannot become visible first. Rollbacks also roll back the allocation.
-    WITH allocated AS (
-        INSERT INTO event_relay_streams AS stream (tenant_id, scope_kind, scope_id, last_sequence)
-        VALUES (NEW.tenant_id, relay_scope_kind, relay_scope_id, 1)
-        ON CONFLICT (tenant_id, scope_kind, scope_id) DO UPDATE
-        SET last_sequence = stream.last_sequence + 1
-        RETURNING last_sequence
-    )
-    INSERT INTO event_relay_queue (tenant_id, scope_kind, scope_id, stream_sequence,
-        event_id, event_type, schema_version, occurred_at)
-    SELECT NEW.tenant_id, relay_scope_kind, relay_scope_id, last_sequence,
-        NEW.event_id, NEW.event_type, NEW.schema_version, NEW.occurred_at
-    FROM allocated;
-
-    RETURN NEW;
-END;
-$$;
-
 CREATE FUNCTION parse_work_item_uuid(value text) RETURNS uuid
     LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE
     AS $_$
@@ -477,53 +421,6 @@ BEGIN
         RAISE EXCEPTION 'project view scope and fixed view type are immutable' USING ERRCODE = '23514';
     END IF;
     RETURN NEW;
-END;
-$$;
-
-CREATE FUNCTION produce_space_access_result_notification() RETURNS trigger
-    LANGUAGE plpgsql
-    AS $$
-BEGIN
-    WITH inserted AS (
-        INSERT INTO member_notifications (tenant_id, id, recipient_member_id, kind, created_at, latest_at)
-        SELECT NEW.tenant_id, gen_random_uuid()::text, NEW.applicant_member_id, 'space_access_result', NEW.decided_at, NEW.decided_at
-        WHERE NOT EXISTS (
-            SELECT 1 FROM member_space_access_notifications n
-            WHERE (n.tenant_id, n.space_id, n.request_id, n.recipient_member_id, n.kind) =
-                (NEW.tenant_id, NEW.space_id, NEW.id, NEW.applicant_member_id, 'space_access_result')
-        )
-        RETURNING tenant_id, id, recipient_member_id
-    )
-    INSERT INTO member_space_access_notifications (tenant_id, notification_id, space_id, request_id, recipient_member_id, kind)
-    SELECT tenant_id, id, NEW.space_id, NEW.id, recipient_member_id, 'space_access_result' FROM inserted;
-    RETURN NULL;
-END;
-$$;
-
-CREATE FUNCTION produce_space_access_review_notifications() RETURNS trigger
-    LANGUAGE plpgsql
-    AS $$
-BEGIN
-    WITH candidates AS MATERIALIZED (
-        SELECT gen_random_uuid()::text AS id, r.tenant_id, r.space_id, r.id AS request_id,
-               recipient.member_id, r.created_at
-        FROM submitted_recipients recipient
-        JOIN space_access_requests r
-            ON (r.tenant_id, r.space_id, r.id) = (recipient.tenant_id, recipient.space_id, recipient.request_id)
-        WHERE NOT EXISTS (
-            SELECT 1 FROM member_space_access_notifications n
-            WHERE (n.tenant_id, n.space_id, n.request_id, n.recipient_member_id, n.kind) =
-                (r.tenant_id, r.space_id, r.id, recipient.member_id, 'space_access_review')
-        )
-    ), inserted AS (
-        INSERT INTO member_notifications (tenant_id, id, recipient_member_id, kind, created_at, latest_at)
-        SELECT tenant_id, id, member_id, 'space_access_review', created_at, created_at FROM candidates
-        RETURNING tenant_id, id
-    )
-    INSERT INTO member_space_access_notifications (tenant_id, notification_id, space_id, request_id, recipient_member_id, kind)
-    SELECT c.tenant_id, c.id, c.space_id, c.request_id, c.member_id, 'space_access_review'
-    FROM candidates c JOIN inserted i ON (i.tenant_id, i.id) = (c.tenant_id, c.id);
-    RETURN NULL;
 END;
 $$;
 
@@ -1169,15 +1066,6 @@ $$;
 -- Catalog entries have independent clocks for their searchable metadata.
 -- Creation is the initial position. The per-table triggers below advance this
 -- clock when the title, direct ownership or deletion state changes.
-CREATE FUNCTION set_search_metadata_changed_at() RETURNS trigger
-    LANGUAGE plpgsql
-    AS $$
-BEGIN
-    NEW.search_metadata_changed_at := GREATEST(statement_timestamp(), OLD.search_metadata_changed_at, NEW.created_at);
-    RETURN NEW;
-END;
-$$;
-
 -- A direct, observable header change has its own clock. Whole-row revision and
 -- updated_at remain internal and also advance for private or child mutations.
 
@@ -1430,93 +1318,6 @@ CREATE FUNCTION subscription_customer_event(scope_tenant text, scope_project tex
           AND installation.revoked_at IS NULL AND 'events:read' = ANY(installation.authorized_scopes)
     ) ELSE project_customer_event(scope_tenant, scope_project, source_type, event_payload) END
     WHERE customer_event_project_scopes_active(scope_tenant, scope_project, source_type, event_payload)
-$$;
-
-CREATE FUNCTION sync_automation_record_date_values() RETURNS trigger
-    LANGUAGE plpgsql
-    SET search_path TO 'pg_catalog'
-    AS $_$
-DECLARE
-    projection text := format('%I.automation_record_date_values', TG_TABLE_SCHEMA);
-BEGIN
-    IF TG_OP = 'UPDATE' THEN
-        IF (OLD.attributes, OLD.type_id, (OLD.archived_at IS NULL AND OLD.deleted_at IS NULL))
-            IS NOT DISTINCT FROM (NEW.attributes, NEW.type_id, (NEW.archived_at IS NULL AND NEW.deleted_at IS NULL)) THEN
-            RETURN NEW;
-        END IF;
-        EXECUTE 'DELETE FROM ' || projection || ' WHERE (tenant_id, project_id, record_id) = ($1, $2, $3)'
-            USING NEW.tenant_id, NEW.project_id, NEW.id;
-    END IF;
-    IF NEW.archived_at IS NULL AND NEW.deleted_at IS NULL AND NEW.attributes <> '{}'::jsonb THEN
-        EXECUTE format('INSERT INTO %s (tenant_id, project_id, type_id, record_id, field_id, value_date)
-            SELECT $1, $2, $3, $4, dates.field_id, dates.value_date
-            FROM %I.automation_extract_iso_date_attributes($5) dates', projection, TG_TABLE_SCHEMA)
-            USING NEW.tenant_id, NEW.project_id, NEW.type_id, NEW.id, NEW.attributes;
-    END IF;
-    RETURN NEW;
-END;
-$_$;
-
-CREATE FUNCTION sync_automation_record_node_dates() RETURNS trigger
-    LANGUAGE plpgsql
-    SET search_path TO 'pg_catalog'
-    AS $_$
-DECLARE
-    projection text := format('%I.automation_record_node_dates', TG_TABLE_SCHEMA);
-    newer_plan_exists boolean;
-BEGIN
-    -- Normal plan writes hold the project lock. The record lock also orders
-    -- projection refreshes for direct inserts in the same record.
-    EXECUTE format('SELECT 1 FROM %I.records WHERE (tenant_id, project_id, id) = ($1, $2, $3) FOR NO KEY UPDATE', TG_TABLE_SCHEMA)
-        USING NEW.tenant_id, NEW.project_id, NEW.record_id;
-    EXECUTE format('SELECT EXISTS (SELECT 1 FROM %I.record_plan_revisions
-        WHERE (tenant_id, project_id, record_id) = ($1, $2, $3) AND revision > $4)', TG_TABLE_SCHEMA)
-        INTO newer_plan_exists USING NEW.tenant_id, NEW.project_id, NEW.record_id, NEW.revision;
-    IF newer_plan_exists THEN
-        RETURN NEW;
-    END IF;
-
-    EXECUTE 'DELETE FROM ' || projection || ' WHERE (tenant_id, project_id, record_id) = ($1, $2, $3)'
-        USING NEW.tenant_id, NEW.project_id, NEW.record_id;
-    IF NEW.flow_config_revision > 0 AND NEW.flow_key COLLATE "C" ~ '^[A-Za-z0-9_.-]{1,128}$' THEN
-        EXECUTE format('INSERT INTO %s
-            (tenant_id, project_id, record_id, plan_revision, flow_config_revision, flow_key, node_id, start_date, due_date)
-            SELECT $1, $2, $3, $4, $5, $6, dates.node_id, dates.start_date, dates.due_date
-            FROM %I.automation_extract_node_plan_dates($7) dates', projection, TG_TABLE_SCHEMA)
-            USING NEW.tenant_id, NEW.project_id, NEW.record_id, NEW.revision, NEW.flow_config_revision, NEW.flow_key, NEW.node_schedules;
-    END IF;
-    RETURN NEW;
-END;
-$_$;
-
-CREATE FUNCTION sync_record_node_dwell_clock() RETURNS trigger
-    LANGUAGE plpgsql
-    SET search_path TO 'pg_catalog'
-    AS $_$
-BEGIN
-    EXECUTE format('SELECT %I.automation_active_node_dwell_opened_at($1)', TG_TABLE_SCHEMA)
-        INTO NEW.dwell_opened_at USING NEW.snapshot;
-    RETURN NEW;
-END;
-$_$;
-
-CREATE FUNCTION sync_record_status_dwell_clock() RETURNS trigger
-    LANGUAGE plpgsql
-    SET search_path TO 'pg_catalog'
-    AS $$
-BEGIN
-    IF TG_OP = 'INSERT' THEN
-        NEW.status_entered_at := NEW.created_at;
-        NEW.status_entered_revision := NEW.revision;
-    -- BEFORE triggers use the pin inputs because flow_config_revision is generated after them.
-    ELSIF (OLD.status, OLD.type_id, OLD.flow_key, COALESCE(OLD.flow_revision_override, OLD.config_revision))
-        IS DISTINCT FROM
-        (NEW.status, NEW.type_id, NEW.flow_key, COALESCE(NEW.flow_revision_override, NEW.config_revision)) THEN
-        NEW.status_entered_at := clock_timestamp();
-        NEW.status_entered_revision := NEW.revision;
-    END IF;
-    RETURN NEW;
-END;
 $$;
 
 CREATE FUNCTION touch_member_oidc_identity() RETURNS trigger
@@ -5288,10 +5089,6 @@ CREATE INDEX work_time_entries_active_team_summary ON work_time_entries USING bt
 
 CREATE INDEX work_time_entries_current_node_attempt ON work_time_entries USING btree (tenant_id, project_id, record_id, node_id, workflow_config_revision, workflow_type_id, workflow_id, workflow_epoch, node_attempt) WHERE ((voided_at IS NULL) AND (node_attempt IS NOT NULL));
 
-CREATE TRIGGER cross_project_node_starts_after_node_completion AFTER INSERT OR UPDATE OF snapshot ON record_node_attempts FOR EACH ROW WHEN (((new.current_node_id IS NOT NULL) AND ((new.snapshot ->> 'state'::text) = 'completed'::text))) EXECUTE FUNCTION enqueue_cross_project_node_starts_from_attempt();
-
-CREATE TRIGGER cross_project_node_starts_after_task_change AFTER UPDATE OF status, flow_key, flow_revision_override, config_revision, type_id ON records FOR EACH ROW WHEN (((old.status IS DISTINCT FROM new.status) OR (old.flow_key IS DISTINCT FROM new.flow_key) OR (old.flow_config_revision IS DISTINCT FROM new.flow_config_revision) OR (old.config_revision IS DISTINCT FROM new.config_revision) OR (old.type_id IS DISTINCT FROM new.type_id))) EXECUTE FUNCTION enqueue_cross_project_node_starts_from_task();
-
 CREATE TRIGGER cross_space_link_project_endpoints BEFORE INSERT OR UPDATE OF tenant_id, relation_id, source_project_id, target_project_id, source_record_id, target_record_id ON cross_space_record_links FOR EACH ROW EXECUTE FUNCTION check_cross_space_link_project_endpoints();
 
 CREATE TRIGGER member_oidc_identities_revoke_sessions AFTER UPDATE OF revoked_at ON member_oidc_identities FOR EACH ROW WHEN (((old.revoked_at IS NULL) AND (new.revoked_at IS NOT NULL))) EXECUTE FUNCTION revoke_sessions_for_disabled_oidc_binding();
@@ -5300,27 +5097,11 @@ CREATE TRIGGER member_oidc_identities_touch BEFORE UPDATE ON member_oidc_identit
 
 CREATE TRIGGER metric_charts_touch_updated_at BEFORE UPDATE OF revision ON metric_charts FOR EACH ROW WHEN ((old.revision IS DISTINCT FROM new.revision)) EXECUTE FUNCTION set_core_entity_updated_at();
 
-CREATE TRIGGER metric_charts_touch_search_metadata BEFORE UPDATE OF name, owner_kind, project_id, project_view_id, panorama_view_id, metric_board_id, deleted_at ON metric_charts
-    FOR EACH ROW WHEN (
-        old.name IS DISTINCT FROM new.name OR old.owner_kind IS DISTINCT FROM new.owner_kind
-        OR old.project_id IS DISTINCT FROM new.project_id OR old.project_view_id IS DISTINCT FROM new.project_view_id
-        OR old.panorama_view_id IS DISTINCT FROM new.panorama_view_id OR old.metric_board_id IS DISTINCT FROM new.metric_board_id
-        OR (old.deleted_at IS NULL) IS DISTINCT FROM (new.deleted_at IS NULL)
-    ) EXECUTE FUNCTION set_search_metadata_changed_at();
 
 CREATE TRIGGER panorama_views_preserve_scope BEFORE UPDATE OF settings ON panorama_views FOR EACH ROW EXECUTE FUNCTION preserve_panorama_view_scope();
 
 CREATE TRIGGER panorama_views_touch_updated_at BEFORE UPDATE OF revision ON panorama_views FOR EACH ROW WHEN ((old.revision IS DISTINCT FROM new.revision)) EXECUTE FUNCTION set_core_entity_updated_at();
 
-CREATE TRIGGER panorama_views_touch_search_metadata BEFORE UPDATE OF settings, space_id, deleted_at ON panorama_views
-    FOR EACH ROW WHEN (
-        (old.settings->>'name') IS DISTINCT FROM (new.settings->>'name') OR old.space_id IS DISTINCT FROM new.space_id
-        OR (old.deleted_at IS NULL) IS DISTINCT FROM (new.deleted_at IS NULL)
-    ) EXECUTE FUNCTION set_search_metadata_changed_at();
-
-CREATE TRIGGER produce_space_access_result_notification AFTER UPDATE OF status ON space_access_requests FOR EACH ROW WHEN (((old.status = 'pending'::text) AND (new.status = ANY (ARRAY['approved'::text, 'rejected'::text])))) EXECUTE FUNCTION produce_space_access_result_notification();
-
-CREATE TRIGGER produce_space_access_review_notifications AFTER INSERT ON space_access_request_recipients REFERENCING NEW TABLE AS submitted_recipients FOR EACH STATEMENT EXECUTE FUNCTION produce_space_access_review_notifications();
 
 CREATE TRIGGER project_record_number_series_immutable_identity BEFORE UPDATE OF tenant_id, project_id, id, prefix ON project_record_number_series FOR EACH ROW WHEN (((old.tenant_id IS DISTINCT FROM new.tenant_id) OR (old.project_id IS DISTINCT FROM new.project_id) OR (old.id IS DISTINCT FROM new.id) OR (old.prefix IS DISTINCT FROM new.prefix))) EXECUTE FUNCTION reject_record_number_series_identity_change();
 
@@ -5332,29 +5113,11 @@ CREATE TRIGGER project_views_preserve_scope BEFORE UPDATE OF settings ON project
 
 CREATE TRIGGER project_views_touch_updated_at BEFORE UPDATE OF revision ON project_views FOR EACH ROW WHEN ((old.revision IS DISTINCT FROM new.revision)) EXECUTE FUNCTION set_core_entity_updated_at();
 
-CREATE TRIGGER project_views_touch_search_metadata BEFORE UPDATE OF settings, project_id, deleted_at ON project_views
-    FOR EACH ROW WHEN (
-        (old.settings->>'name') IS DISTINCT FROM (new.settings->>'name') OR old.project_id IS DISTINCT FROM new.project_id
-        OR (old.deleted_at IS NULL) IS DISTINCT FROM (new.deleted_at IS NULL)
-    ) EXECUTE FUNCTION set_search_metadata_changed_at();
 
 CREATE TRIGGER projects_touch_updated_at BEFORE UPDATE OF name, space_id, current_config_revision, template_id, template_revision ON projects FOR EACH ROW WHEN (((old.name IS DISTINCT FROM new.name) OR (old.space_id IS DISTINCT FROM new.space_id) OR (old.current_config_revision IS DISTINCT FROM new.current_config_revision) OR (old.template_id IS DISTINCT FROM new.template_id) OR (old.template_revision IS DISTINCT FROM new.template_revision))) EXECUTE FUNCTION set_core_entity_updated_at();
 
-CREATE TRIGGER projects_touch_search_metadata BEFORE UPDATE OF name, space_id, deleted_at ON projects
-    FOR EACH ROW WHEN (
-        old.name IS DISTINCT FROM new.name OR old.space_id IS DISTINCT FROM new.space_id
-        OR (old.deleted_at IS NULL) IS DISTINCT FROM (new.deleted_at IS NULL)
-    ) EXECUTE FUNCTION set_search_metadata_changed_at();
-
-CREATE TRIGGER record_node_attempts_sync_dwell_clock BEFORE INSERT OR UPDATE OF snapshot ON record_node_attempts FOR EACH ROW EXECUTE FUNCTION sync_record_node_dwell_clock();
-
-CREATE TRIGGER record_plan_revisions_sync_automation_node_dates AFTER INSERT ON record_plan_revisions FOR EACH ROW EXECUTE FUNCTION sync_automation_record_node_dates();
 
 CREATE TRIGGER records_immutable_collection_position BEFORE UPDATE OF collection_position ON records FOR EACH ROW WHEN ((old.collection_position IS DISTINCT FROM new.collection_position)) EXECUTE FUNCTION reject_record_collection_position_change();
-
-CREATE TRIGGER records_sync_automation_date_values AFTER INSERT OR UPDATE OF attributes, type_id, archived_at, deleted_at ON records FOR EACH ROW EXECUTE FUNCTION sync_automation_record_date_values();
-
-CREATE TRIGGER records_sync_status_dwell_clock BEFORE INSERT OR UPDATE OF status, type_id, flow_key, flow_revision_override, config_revision ON records FOR EACH ROW EXECUTE FUNCTION sync_record_status_dwell_clock();
 
 CREATE TRIGGER record_assignees_sync_assignment_clock AFTER INSERT OR DELETE ON record_assignees
     FOR EACH ROW EXECUTE FUNCTION sync_record_assignment_clock();
@@ -5388,8 +5151,6 @@ CREATE TRIGGER records_touch_header_clock BEFORE UPDATE OF title, type_id, statu
     ) EXECUTE FUNCTION touch_record_header_clock();
 
 CREATE TRIGGER records_touch_updated_at BEFORE UPDATE OF revision ON records FOR EACH ROW WHEN ((old.revision IS DISTINCT FROM new.revision)) EXECUTE FUNCTION set_core_entity_updated_at();
-
-CREATE TRIGGER relay_event_outbox_insert AFTER INSERT ON event_outbox FOR EACH ROW EXECUTE FUNCTION enqueue_event_relay('project');
 
 CREATE TRIGGER space_business_lines_touch_updated_at BEFORE UPDATE OF name, parent_id, sort_position, active, routing_key ON space_business_lines FOR EACH ROW WHEN (((old.name IS DISTINCT FROM new.name) OR (old.parent_id IS DISTINCT FROM new.parent_id) OR (old.sort_position IS DISTINCT FROM new.sort_position) OR (old.active IS DISTINCT FROM new.active) OR (old.routing_key IS DISTINCT FROM new.routing_key))) EXECUTE FUNCTION set_core_entity_updated_at();
 
@@ -6504,8 +6265,6 @@ CREATE INDEX space_audit_chronology ON space_audit_events USING btree (tenant_id
 
 CREATE INDEX space_event_outbox_by_space ON space_event_outbox USING btree (tenant_id, space_id, "position");
 
-CREATE TRIGGER relay_space_event_outbox_insert AFTER INSERT ON space_event_outbox FOR EACH ROW EXECUTE FUNCTION enqueue_event_relay('space');
-
 ALTER TABLE ONLY space_audit_events
     ADD CONSTRAINT space_audit_events_tenant_id_actor_member_id_fkey FOREIGN KEY (tenant_id, actor_member_id) REFERENCES tenant_members(tenant_id, id);
 
@@ -6582,11 +6341,6 @@ CREATE INDEX metric_boards_deleted_by_scope ON metric_boards (tenant_id, space_i
 CREATE TRIGGER metric_boards_touch_updated_at BEFORE UPDATE OF revision ON metric_boards
     FOR EACH ROW WHEN (old.revision IS DISTINCT FROM new.revision) EXECUTE FUNCTION set_core_entity_updated_at();
 
-CREATE TRIGGER metric_boards_touch_search_metadata BEFORE UPDATE OF name, project_id, space_id, deleted_at ON metric_boards
-    FOR EACH ROW WHEN (
-        old.name IS DISTINCT FROM new.name OR old.project_id IS DISTINCT FROM new.project_id OR old.space_id IS DISTINCT FROM new.space_id
-        OR (old.deleted_at IS NULL) IS DISTINCT FROM (new.deleted_at IS NULL)
-    ) EXECUTE FUNCTION set_search_metadata_changed_at();
 
 CREATE TABLE metric_board_member_grants (
     tenant_id text NOT NULL,

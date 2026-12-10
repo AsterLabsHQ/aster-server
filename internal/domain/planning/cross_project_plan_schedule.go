@@ -2,9 +2,7 @@ package planning
 
 import (
 	"context"
-	"crypto/sha256"
 	"database/sql"
-	"encoding/hex"
 	"slices"
 
 	"ones.local/backend/internal/planningkit"
@@ -61,74 +59,6 @@ func (s *Service) PreviewCrossProjectPlanSchedule(ctx context.Context, actor Act
 }
 
 // ApplyCrossProjectPlanSchedule verifies the preview hash, applies joint schedule changes, and persists an undo receipt.
-func (s *Service) ApplyCrossProjectPlanSchedule(ctx context.Context, actor Actor, input ApplyCrossProjectPlanScheduleInput) (CrossProjectPlanScheduleApplyResult, error) {
-	ctx = planningkit.WithWriter(ctx, s.Writer())
-	request, projects, err := normalizeCrossProjectPlanScheduleInput(input.CrossProjectPlanScheduleInput)
-	if err != nil {
-		return CrossProjectPlanScheduleApplyResult{}, err
-	}
-	hash, err := hex.DecodeString(input.PreviewHash)
-	if err != nil || len(hash) != sha256.Size || hex.EncodeToString(hash) != input.PreviewHash {
-		return CrossProjectPlanScheduleApplyResult{}, invalid("invalid_cross_project_plan_schedule_preview", "须提供有效的跨项目排期预览标识")
-	}
-	var result CrossProjectPlanScheduleApplyResult
-	err = s.tx.ReadWrite(ctx, func(tx *sql.Tx) error {
-		txCtx, err := authorizeScheduleTopology(ctx, tx, actor, true)
-		if err != nil {
-			return err
-		}
-		revisions, err := completeScheduleProjectRevisions(txCtx, tx, actor, projects, true)
-		if err != nil {
-			return err
-		}
-		snapshot, err := s.loadCrossProjectPlanScheduleSnapshot(txCtx, tx, actor, revisions, request.Plans, true)
-		if err != nil {
-			return err
-		}
-		if err := snapshot.requirePlanPublication(txCtx); err != nil {
-			return err
-		}
-		if err := snapshot.loadRequestedChangeContainment(txCtx, request); err != nil {
-			return err
-		}
-		currentHash, err := snapshot.previewHash(request)
-		if err != nil {
-			return err
-		}
-		if currentHash != input.PreviewHash {
-			return conflict("stale_cross_project_plan_schedule_preview", "跨项目排期预览已失效，请重新预览后再提交")
-		}
-		if err := snapshot.plan(txCtx, request); err != nil {
-			return err
-		}
-		if err := snapshot.validateMilestoneTaskDates(txCtx); err != nil {
-			return err
-		}
-		var changes []crossProjectPlanScheduleAppliedPlan
-		result, changes, err = snapshot.apply(txCtx)
-		if err != nil {
-			return err
-		}
-		if result.ChangedCount > 0 {
-			postApply, err := s.loadCrossProjectPlanScheduleSnapshot(txCtx, tx, actor, revisions, request.Plans, true)
-			if err != nil {
-				return err
-			}
-			if scope := snapshot.changeContainment; scope != nil {
-				if err := postApply.loadChangeContainment(txCtx, scope.Origin, scope.Direction); err != nil {
-					return err
-				}
-			}
-			result.ApplicationID, err = saveCrossProjectPlanScheduleApplication(txCtx, tx, actor, request.Plans[0].ProjectID, postApply, changes)
-			if err != nil {
-				return err
-			}
-		}
-		return nil
-	})
-	return result, err
-}
-
 func (snapshot crossProjectPlanScheduleSnapshot) requirePlanPublication(ctx context.Context) error {
 	for _, part := range snapshot.parts {
 		if err := requireRecordPlanLivePublication(ctx, part.access, part.snapshot.root, part.snapshot.scheduleFlow); err != nil {
