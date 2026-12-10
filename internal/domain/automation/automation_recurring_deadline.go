@@ -117,6 +117,7 @@ const automationRecurringDeadlineQueueSQL = `
 	WHERE (h.tenant_id, h.project_id) = (p.tenant_id, p.id)
 	AND r.enabled AND r.trigger_event_type = 'work_item.date_reached' AND r.recurrence_generation IS NOT NULL
 	AND ` + automationRecurringPublicStopFieldsSQL + `
+	AND ` + automationDeadlineNotSelfCreatedSQL + `
 	AND (source.started OR series_calendar.first_at >= r.recurrence_started_at)
 	AND slot.scheduled_for <= $1::timestamptz
 	ORDER BY slot.scheduled_for, r.rule_id, source.id, source.node_id COLLATE "C" LIMIT 1`
@@ -266,6 +267,7 @@ func automationRecurringDeadlinePreview(ctx context.Context, tx *sql.Tx, rule au
 		CROSS JOIN LATERAL (SELECT $7::timestamptz AS now_at) clock_input
 		`+automationRecurringClockSQL+`
 		WHERE (r.tenant_id, r.project_id, r.rule_id, r.revision) = ($1,$2,$3,$4)
+		AND `+automationDeadlineNotSelfCreatedSQL+`
 		AND (source.stopped OR (slot.scheduled_for IS NOT NULL AND (source.started OR
 			series_calendar.first_at >= COALESCE(r.recurrence_started_at,r.created_at))))
 		ORDER BY source.stopped, slot.scheduled_for, source.node_id COLLATE "C" LIMIT 1`,

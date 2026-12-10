@@ -31,9 +31,15 @@ func (h *Handler) passwordLogin(ctx kratoshttp.Context) error {
 	if err != nil {
 		return h.hooks.ReportError(ctx, requestID, err)
 	}
+	if !h.rateLimiter.allowIP(ctx.Request()) {
+		return h.hooks.WriteError(ctx, http.StatusTooManyRequests, "rate_limit_exceeded", "too many authentication attempts; try again later")
+	}
 	input, ok := readJSON[domain.PasswordLoginInput](h, ctx)
 	if !ok {
 		return nil
+	}
+	if !h.rateLimiter.allowLogin(input.Login) {
+		return h.hooks.WriteError(ctx, http.StatusTooManyRequests, "rate_limit_exceeded", "too many authentication attempts; try again later")
 	}
 	if input.TenantID != "" && !h.hooks.ValidIdentifier(input.TenantID) {
 		return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_identifier", "invalid tenant identifier")
@@ -58,6 +64,9 @@ func (h *Handler) inspectPasswordSetup(ctx kratoshttp.Context) error {
 	if err != nil {
 		return h.hooks.ReportError(ctx, requestID, err)
 	}
+	if !h.rateLimiter.allowIP(ctx.Request()) {
+		return h.hooks.WriteError(ctx, http.StatusTooManyRequests, "rate_limit_exceeded", "too many authentication attempts; try again later")
+	}
 	input, ok := readJSON[passwordSetupRequest](h, ctx)
 	if !ok {
 		return nil
@@ -76,6 +85,9 @@ func (h *Handler) completePasswordSetup(ctx kratoshttp.Context) error {
 	requestID, err := h.authResponseHeaders(ctx)
 	if err != nil {
 		return h.hooks.ReportError(ctx, requestID, err)
+	}
+	if !h.rateLimiter.allowIP(ctx.Request()) {
+		return h.hooks.WriteError(ctx, http.StatusTooManyRequests, "rate_limit_exceeded", "too many authentication attempts; try again later")
 	}
 	input, ok := readJSON[passwordSetupRequest](h, ctx)
 	if !ok {
