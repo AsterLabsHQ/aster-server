@@ -331,7 +331,7 @@ func runReadBenchOnDB(ctx context.Context, db *sql.DB, dsn string, opts ReadBenc
 			PlainHTTP:        true,
 			HealthCheck:      tx.Ping,
 			HolidayCalendars: planningSvc,
-			Planning:         planningSvc,
+			Planning:         api.NewPlanningHTTPService(tx, planningSvc),
 			Identity:         identityService,
 			Definition:       api.NewDefinitionService(tx, identityService, api.WithDefinitionStore(repo)),
 			OpenPlatform:     platform,

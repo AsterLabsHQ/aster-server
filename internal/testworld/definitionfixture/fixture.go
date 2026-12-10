@@ -7,6 +7,7 @@ import (
 
 	"ones.local/backend/internal/domain/definition"
 	"ones.local/backend/internal/domain/identity"
+	domainnotification "ones.local/backend/internal/domain/notification"
 	domainplanning "ones.local/backend/internal/domain/planning"
 	domainsearch "ones.local/backend/internal/domain/search"
 	domainviews "ones.local/backend/internal/domain/views"
@@ -68,11 +69,12 @@ type (
 
 func New(conn *sql.DB, access ProjectBusinessLineAccess, options ...Option) *Service {
 	tx := platformdb.NewTxManager(conn)
-	all := make([]Option, 0, len(options)+6)
+	all := make([]Option, 0, len(options)+7)
 	all = append(all,
 		definition.WithSpacePermissionGroupMutations(identity.NewService(tx)),
 		definition.WithProjectBusinessLineAccess(access),
 		definition.WithSearchWriter(domainsearch.Writer()),
+		definition.WithNotificationWriter(domainnotification.Writer()),
 		definition.WithViewsWriter(domainviews.Writer()),
 		definition.WithRecordNumberSeriesWriter(domainworkitem.PersistRecordNumberSeriesTx),
 		definition.WithProjectRoleDefaultCollaborator(domainworkitem.ProjectRoleDefaultCollaborator()),
@@ -82,7 +84,7 @@ func New(conn *sql.DB, access ProjectBusinessLineAccess, options ...Option) *Ser
 }
 
 func NewPlanningWriter(events planningkit.ProjectEventWriter) planningkit.DateRuleBindingsWriter {
-	return domainplanning.NewDateRuleBindingsWriter(events, domainworkitem.Writer().RecordNodeReads)
+	return domainplanning.NewDateRuleBindingsWriter(events, domainworkitem.NodeReader(domainplanning.NodeStartWriter()))
 }
 
 var (

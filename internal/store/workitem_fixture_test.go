@@ -409,7 +409,8 @@ func setWorkItemNodeAssignees(repo *store.Store, ctx context.Context, actor stor
 }
 
 func runNextWorkItemNodeIntent(repo *store.Store, ctx context.Context) (bool, error) {
-	ok, err := workItemServiceForTest(repo).RunNextRecordNodeIntent(ctx)
+	worker := workitemfixture.NodeCompletion(store.DefinitionDBForTest(repo), workItemServiceForTest(repo))
+	ok, err := worker.RunNextRecordNodeIntent(ctx)
 	return ok, workItemQueryTestError(err)
 }
 

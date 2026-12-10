@@ -13,33 +13,50 @@ import (
 
 // recordCommandWriter owns records row mutations executed inside the caller's
 // write transaction by legacy Store commands and cross-domain collaborators.
-type recordCommandWriter struct{}
+type recordCommandWriter struct{ effects RecordWriteCollaborators }
 
-func (recordCommandWriter) CreateRecordTx(ctx context.Context, tx *sql.Tx, row workitemkit.CreateRecordRow) error {
+func (writer recordCommandWriter) CreateRecordTx(ctx context.Context, tx *sql.Tx, row workitemkit.CreateRecordRow) error {
 	_, err := tx.ExecContext(ctx, `INSERT INTO records
 		(tenant_id, project_id, id, type_id, title, status, attributes, config_revision,
 		 planned_start_date, planned_due_date, estimate_minutes, flow_key, created_by_member_id, business_line_id, business_line_space_id, inactive_role_ids,
-		 number_series_id, record_number)
+		 number_series_id, record_number, status_entered_at, status_entered_revision)
 		VALUES ($1, $2, $3::uuid, $4, $5, $6, $7, $8, NULLIF($9, '')::date, NULLIF($10, '')::date, $11, $12,
-			NULLIF($13, ''), NULLIF($14, ''), NULLIF($15, ''), $16, NULLIF($17, ''), $18)`,
+			NULLIF($13, ''), NULLIF($14, ''), NULLIF($15, ''), $16, NULLIF($17, ''), $18, now(), 1)`,
 		row.TenantID, row.ProjectID, row.ID, row.TypeID, row.Title, row.Status, row.Attributes, row.ConfigRevision,
 		row.PlannedStartDate, row.PlannedDueDate, row.EstimateMinutes, row.FlowKey, row.CreatedByMemberID, row.BusinessLineID, row.BusinessLineSpaceID, row.InactiveRoleIDs,
 		row.NumberSeriesID, row.RecordNumber)
-	return err
+	if err != nil || row.Attributes == "{}" {
+		return err
+	}
+	if writer.effects.AutomationDates == nil {
+		return errAutomationDatesRequired
+	}
+	return writer.effects.AutomationDates.InsertRecordDatesTx(ctx, tx, row.TenantID, row.ProjectID, row.ID)
 }
 
-func (recordCommandWriter) UpdateRecordTx(ctx context.Context, tx *sql.Tx, row workitemkit.UpdateRecordRow) (int64, error) {
+func (writer recordCommandWriter) UpdateRecordTx(ctx context.Context, tx *sql.Tx, row workitemkit.UpdateRecordRow) (int64, error) {
 	var revision int64
-	err := tx.QueryRowContext(ctx, `UPDATE records SET status = $4, title = $5, attributes = $6, revision = revision + 1,
+	var statusChanged, datesChanged bool
+	err := tx.QueryRowContext(ctx, `UPDATE records r SET status = $4, title = $5, attributes = $6, revision = r.revision + 1,
+		status_entered_at = CASE WHEN r.status <> $4 THEN clock_timestamp() ELSE r.status_entered_at END,
+		status_entered_revision = CASE WHEN r.status <> $4 THEN r.revision + 1 ELSE r.status_entered_revision END,
 		planned_start_date = NULLIF($8, '')::date, planned_due_date = NULLIF($9, '')::date, estimate_minutes = $10,
-		business_line_id = CASE WHEN $11 THEN NULLIF($12, '') ELSE business_line_id END,
-		business_line_space_id = CASE WHEN $11 THEN NULLIF($13, '') ELSE business_line_space_id END,
-		inactive_role_ids = CASE WHEN $14 THEN $15::jsonb ELSE inactive_role_ids END, archived_at = $16
-		WHERE tenant_id = $1 AND project_id = $2 AND id = $3 AND revision = $7 RETURNING revision`,
+		business_line_id = CASE WHEN $11 THEN NULLIF($12, '') ELSE r.business_line_id END,
+		business_line_space_id = CASE WHEN $11 THEN NULLIF($13, '') ELSE r.business_line_space_id END,
+		inactive_role_ids = CASE WHEN $14 THEN $15::jsonb ELSE r.inactive_role_ids END, archived_at = $16
+		FROM records previous
+		WHERE (r.tenant_id, r.project_id, r.id, r.revision) = ($1, $2, $3, $7)
+		  AND (previous.tenant_id, previous.project_id, previous.id) = (r.tenant_id, r.project_id, r.id)
+		RETURNING r.revision, previous.status <> r.status,
+			(previous.attributes, (previous.archived_at IS NULL AND previous.deleted_at IS NULL))
+			IS DISTINCT FROM (r.attributes, (r.archived_at IS NULL AND r.deleted_at IS NULL))`,
 		row.TenantID, row.ProjectID, row.RecordID, row.Status, row.Title, row.Attributes, row.Revision,
 		row.PlannedStartDate, row.PlannedDueDate, row.EstimateMinutes, row.BusinessLineChanged, row.BusinessLineID, row.BusinessLineSpaceID, row.RoleAppearanceChanged, row.InactiveRoleIDs,
-		row.ArchivedAt).Scan(&revision)
-	return revision, err
+		row.ArchivedAt).Scan(&revision, &statusChanged, &datesChanged)
+	if err != nil {
+		return 0, err
+	}
+	return revision, writer.effects.refreshRecordEffects(ctx, tx, row.TenantID, row.ProjectID, row.RecordID, statusChanged, datesChanged)
 }
 
 func (recordCommandWriter) BumpRecordRevisionTx(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string, revision int64) (int64, error) {
@@ -63,61 +80,99 @@ func (recordCommandWriter) TouchRecordRevisionTx(ctx context.Context, tx *sql.Tx
 	return err
 }
 
-func (recordCommandWriter) UpdateActiveRecordAttributesTx(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID, attributes string, revision int64) (int64, error) {
+func (writer recordCommandWriter) UpdateActiveRecordAttributesTx(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID, attributes string, revision int64) (int64, error) {
 	var next int64
-	err := tx.QueryRowContext(ctx, `UPDATE records SET attributes=$4, revision=revision+1
-		WHERE (tenant_id,project_id,id,revision)=($1,$2,$3,$5) AND archived_at IS NULL AND deleted_at IS NULL
-		RETURNING revision`, tenantID, projectID, recordID, attributes, revision).Scan(&next)
-	return next, err
+	var datesChanged bool
+	err := tx.QueryRowContext(ctx, `UPDATE records r SET attributes=$4, revision=r.revision+1
+		FROM records previous WHERE (r.tenant_id,r.project_id,r.id,r.revision)=($1,$2,$3,$5)
+		  AND (previous.tenant_id,previous.project_id,previous.id)=(r.tenant_id,r.project_id,r.id)
+		  AND r.archived_at IS NULL AND r.deleted_at IS NULL
+		RETURNING r.revision, previous.attributes IS DISTINCT FROM r.attributes`,
+		tenantID, projectID, recordID, attributes, revision).Scan(&next, &datesChanged)
+	if err != nil {
+		return 0, err
+	}
+	return next, writer.effects.refreshRecordEffects(ctx, tx, tenantID, projectID, recordID, false, datesChanged)
 }
 
-func (recordCommandWriter) UpdateRecordNodeOutcomeTx(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID, status, attributes string, revision int64) (int64, error) {
+func (writer recordCommandWriter) UpdateRecordNodeOutcomeTx(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID, status, attributes string, revision int64) (int64, error) {
 	var next int64
-	err := tx.QueryRowContext(ctx, `UPDATE records SET status = $4, attributes = $5, revision = revision + 1
-		WHERE tenant_id = $1 AND project_id = $2 AND id = $3 AND revision = $6 AND archived_at IS NULL RETURNING revision`,
-		tenantID, projectID, recordID, status, attributes, revision).Scan(&next)
-	return next, err
+	var statusChanged, datesChanged bool
+	err := tx.QueryRowContext(ctx, `UPDATE records r SET status = $4, attributes = $5, revision = r.revision + 1,
+		status_entered_at = CASE WHEN r.status <> $4 THEN clock_timestamp() ELSE r.status_entered_at END,
+		status_entered_revision = CASE WHEN r.status <> $4 THEN r.revision + 1 ELSE r.status_entered_revision END
+		FROM records previous WHERE (r.tenant_id,r.project_id,r.id,r.revision)=($1,$2,$3,$6)
+		  AND (previous.tenant_id,previous.project_id,previous.id)=(r.tenant_id,r.project_id,r.id) AND r.archived_at IS NULL
+		RETURNING r.revision, previous.status <> r.status, previous.attributes IS DISTINCT FROM r.attributes`,
+		tenantID, projectID, recordID, status, attributes, revision).Scan(&next, &statusChanged, &datesChanged)
+	if err != nil {
+		return 0, err
+	}
+	return next, writer.effects.refreshRecordEffects(ctx, tx, tenantID, projectID, recordID, statusChanged, datesChanged)
 }
 
-func (recordCommandWriter) UpdateDeliverableNodeStatusTx(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID, status string, revision int64, workflowID string) (int64, error) {
+func (writer recordCommandWriter) UpdateDeliverableNodeStatusTx(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID, status string, revision int64, workflowID string) (int64, error) {
 	var next int64
-	err := tx.QueryRowContext(ctx, `UPDATE records r SET status=$4, revision=revision+1
+	var statusChanged bool
+	err := tx.QueryRowContext(ctx, `UPDATE records r SET status=$4, revision=r.revision+1,
+		status_entered_at = CASE WHEN r.status <> $4 THEN clock_timestamp() ELSE r.status_entered_at END,
+		status_entered_revision = CASE WHEN r.status <> $4 THEN r.revision + 1 ELSE r.status_entered_revision END
+		FROM records previous
 		WHERE (r.tenant_id,r.project_id,r.id)=($1,$2,$3) AND (r.revision,r.flow_key)=($5,$6) AND `+
-		authzsql.RecordLifecycle(authzsql.Table("r"), authzsql.Active)+` RETURNING r.revision`,
+		authzsql.RecordLifecycle(authzsql.Table("r"), authzsql.Active)+`
+		AND (previous.tenant_id,previous.project_id,previous.id)=(r.tenant_id,r.project_id,r.id)
+		RETURNING r.revision, previous.status <> r.status`,
 		tenantID, projectID, recordID, status, revision, workflowID).
-		Scan(&next)
-	return next, err
+		Scan(&next, &statusChanged)
+	if err != nil {
+		return 0, err
+	}
+	return next, writer.effects.refreshRecordEffects(ctx, tx, tenantID, projectID, recordID, statusChanged, false)
 }
 
 // recordLifecycleWriter owns archive, soft-delete, and recovery mutations.
-type recordLifecycleWriter struct{}
+type recordLifecycleWriter struct{ effects RecordWriteCollaborators }
 
-func (recordLifecycleWriter) SetRecordArchivedAtTx(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string, archivedAt *time.Time, revision int64) (int64, error) {
+func (writer recordLifecycleWriter) SetRecordArchivedAtTx(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string, archivedAt *time.Time, revision int64) (int64, error) {
 	var next int64
-	err := tx.QueryRowContext(ctx, `UPDATE records SET archived_at = $4, revision = revision + 1
-		WHERE tenant_id = $1 AND project_id = $2 AND id = $3 AND revision = $5 RETURNING revision`,
-		tenantID, projectID, recordID, archivedAt, revision).Scan(&next)
-	return next, err
+	var datesChanged bool
+	err := tx.QueryRowContext(ctx, `UPDATE records r SET archived_at = $4, revision = r.revision + 1
+		FROM records previous WHERE (r.tenant_id,r.project_id,r.id,r.revision)=($1,$2,$3,$5)
+		  AND (previous.tenant_id,previous.project_id,previous.id)=(r.tenant_id,r.project_id,r.id)
+		RETURNING r.revision, r.deleted_at IS NULL AND (previous.archived_at IS NULL) <> (r.archived_at IS NULL)`,
+		tenantID, projectID, recordID, archivedAt, revision).Scan(&next, &datesChanged)
+	if err != nil {
+		return 0, err
+	}
+	return next, writer.effects.refreshRecordEffects(ctx, tx, tenantID, projectID, recordID, false, datesChanged)
 }
 
-func (recordLifecycleWriter) MarkRecordDeletedTx(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string, revision int64, memberID string) (int64, time.Time, error) {
+func (writer recordLifecycleWriter) MarkRecordDeletedTx(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string, revision int64, memberID string) (int64, time.Time, error) {
 	var next int64
 	var deletedAt time.Time
+	var datesChanged bool
 	err := tx.QueryRowContext(ctx, `UPDATE records
 		SET deleted_at=clock_timestamp(),deleted_by_member_id=$5,revision=revision+1
 		WHERE (tenant_id,project_id,id,revision)=($1,$2,$3,$4) AND deleted_at IS NULL
-		RETURNING revision,deleted_at`, tenantID, projectID, recordID, revision, memberID).
-		Scan(&next, &deletedAt)
-	return next, deletedAt, err
+		RETURNING revision,deleted_at,archived_at IS NULL`, tenantID, projectID, recordID, revision, memberID).
+		Scan(&next, &deletedAt, &datesChanged)
+	if err != nil {
+		return 0, time.Time{}, err
+	}
+	return next, deletedAt, writer.effects.refreshRecordEffects(ctx, tx, tenantID, projectID, recordID, false, datesChanged)
 }
 
-func (recordLifecycleWriter) MarkRecordRecoveredTx(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string, revision int64) (int64, error) {
+func (writer recordLifecycleWriter) MarkRecordRecoveredTx(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string, revision int64) (int64, error) {
 	var next int64
+	var datesChanged bool
 	err := tx.QueryRowContext(ctx, `UPDATE records
 		SET deleted_at=NULL,deleted_by_member_id=NULL,revision=revision+1,recovered_revision=revision+1
-		WHERE (tenant_id,project_id,id,revision)=($1,$2,$3,$4) AND deleted_at IS NOT NULL RETURNING revision`,
-		tenantID, projectID, recordID, revision).Scan(&next)
-	return next, err
+		WHERE (tenant_id,project_id,id,revision)=($1,$2,$3,$4) AND deleted_at IS NOT NULL
+		RETURNING revision,archived_at IS NULL`, tenantID, projectID, recordID, revision).Scan(&next, &datesChanged)
+	if err != nil {
+		return 0, err
+	}
+	return next, writer.effects.refreshRecordEffects(ctx, tx, tenantID, projectID, recordID, false, datesChanged)
 }
 
 // recordNumberingWriter owns project_record_number_series counter issuance.

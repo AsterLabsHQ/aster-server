@@ -29,7 +29,7 @@ func (s *Service) PreviewRecordPlanSchedule(ctx context.Context, actor Actor, pr
 		if err != nil {
 			return err
 		}
-		access := newPlanAccess(tx, actor, projectID, s.workItemWriter(), s.projectEvents)
+		access := newPlanAccess(tx, actor, projectID, s.workItemWriter(), s.projectEvents, s.automationDates)
 		access.admin = true
 		snapshot, err := loadRecordPlanScheduleSnapshot(txCtx, access, configRevision, recordID, input)
 		if err != nil {

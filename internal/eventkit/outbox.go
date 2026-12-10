@@ -41,9 +41,8 @@ type ProjectAuditAndOutboxEntry struct {
 	OccurredAt                  time.Time
 }
 
-// AppendProjectAuditAndOutboxTx records a project audit row and its paired
-// outbox entry in the caller's transaction, emitting the event_outbox.append
-// producer span.
+// AppendProjectAuditAndOutboxTx records the project audit, outbox entry, and
+// relay queue entry in the caller's transaction.
 func AppendProjectAuditAndOutboxTx(ctx context.Context, tx *sql.Tx, entry ProjectAuditAndOutboxEntry) error {
 	var privateChanges, customerPayload any
 	if len(entry.PrivateChanges) > 0 {
@@ -75,9 +74,13 @@ func AppendProjectAuditAndOutboxTx(ctx context.Context, tx *sql.Tx, entry Projec
 			attribute.String("messaging.message.id", entry.EventID),
 		),
 	)
-	if _, err := tx.ExecContext(outboxCtx, `INSERT INTO event_outbox (event_id, tenant_id, project_id, event_type,
-		schema_version, payload, occurred_at, customer_visible, customer_payload)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+	if _, err := tx.ExecContext(outboxCtx, `WITH outgoing AS (
+		INSERT INTO event_outbox (event_id, tenant_id, project_id, event_type,
+			schema_version, payload, occurred_at, customer_visible, customer_payload)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+		RETURNING tenant_id, 'project'::text AS scope_kind, project_id AS scope_id,
+			event_id, event_type, schema_version, occurred_at
+	)`+enqueueRelaySQL,
 		entry.EventID, entry.TenantID, entry.ProjectID, entry.EventType,
 		entry.SchemaVersion, string(entry.Payload), entry.OccurredAt, entry.CustomerPayload != nil, customerPayload); err != nil {
 		outboxSpan.RecordError(err)
@@ -113,14 +116,33 @@ type SpaceOutboxEntry struct {
 	OccurredAt    time.Time
 }
 
-// AppendSpaceEventOutbox joins the caller's space audit transaction.
+// AppendSpaceEventOutbox records the outbox and relay entries in the caller's
+// space audit transaction.
 func AppendSpaceEventOutbox(ctx context.Context, tx *sql.Tx, event SpaceOutboxEntry) error {
-	_, err := tx.ExecContext(ctx, `INSERT INTO space_event_outbox
-		(event_id, tenant_id, space_id, event_type, schema_version, payload, occurred_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+	_, err := tx.ExecContext(ctx, `WITH outgoing AS (
+		INSERT INTO space_event_outbox
+			(event_id, tenant_id, space_id, event_type, schema_version, payload, occurred_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7)
+		RETURNING tenant_id, 'space'::text AS scope_kind, space_id AS scope_id,
+			event_id, event_type, schema_version, occurred_at
+	)`+enqueueRelaySQL,
 		event.EventID, event.TenantID, event.SpaceID, event.EventType, event.SchemaVersion, string(event.Payload), event.OccurredAt)
 	return err
 }
+
+// The stream row stays locked until commit. A rollback, including a rollback
+// to a savepoint, also rolls back the sequence allocation.
+const enqueueRelaySQL = `, allocated AS (
+	INSERT INTO event_relay_streams AS stream (tenant_id, scope_kind, scope_id, last_sequence)
+	SELECT tenant_id, scope_kind, scope_id, 1 FROM outgoing
+	ON CONFLICT (tenant_id, scope_kind, scope_id) DO UPDATE
+	SET last_sequence = stream.last_sequence + 1
+	RETURNING last_sequence
+)
+INSERT INTO event_relay_queue (tenant_id, scope_kind, scope_id, stream_sequence,
+	event_id, event_type, schema_version, occurred_at)
+SELECT tenant_id, scope_kind, scope_id, last_sequence, event_id, event_type, schema_version, occurred_at
+FROM outgoing CROSS JOIN allocated`
 
 const CrossSpaceLinkEventTypesSQL = `('work_item.cross_space_linked', 'work_item.cross_space_unlinked')`
 

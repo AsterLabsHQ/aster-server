@@ -15,6 +15,7 @@ import (
 	workitemapi "ones.local/backend/internal/api/workitem"
 	"ones.local/backend/internal/authz"
 	"ones.local/backend/internal/crossspacekit"
+	"ones.local/backend/internal/domain/automation"
 	"ones.local/backend/internal/domain/definition"
 	"ones.local/backend/internal/domain/notification"
 	domainplanning "ones.local/backend/internal/domain/planning"
@@ -26,8 +27,21 @@ import (
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/platform/errs"
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/usecase/workitemcreate"
 	"ones.local/backend/internal/workitemkit"
 )
+
+func workItemRecordWrites() domainworkitem.RecordWriteCollaborators {
+	return domainworkitem.RecordWriteCollaborators{
+		AutomationDates: automation.Writer(),
+		NodeStarts:      domainplanning.NodeStartWriter(),
+	}
+}
+
+// WorkItemWriter assembles the transaction-bound work-item commands.
+func WorkItemWriter() workitemkit.Writer {
+	return domainworkitem.Writer(workItemRecordWrites())
+}
 
 func newEmbeddedPlanningService(tx *platformdb.TxManager, crossSpace crossspacekit.Hooks) *domainplanning.Service {
 	var svc *domainplanning.Service
@@ -44,7 +58,8 @@ func newEmbeddedPlanningService(tx *platformdb.TxManager, crossSpace crossspacek
 			}
 			return store.AppendPlanningProjectEventTx(ctx, sqlTx, actor, projectID, eventType, resourceType, resourceID, revision, details)
 		})),
-		domainplanning.WithWorkItemWriter(domainworkitem.Writer()),
+		domainplanning.WithWorkItemWriter(WorkItemWriter()),
+		domainplanning.WithAutomationWriter(automation.Writer()),
 	)
 	return svc
 }
@@ -66,6 +81,7 @@ func NewWorkItemService(tx *platformdb.TxManager, repo *store.Store, opts ...dom
 	all := make([]domainworkitem.Option, 0, len(opts)+8)
 	all = append(all,
 		domainworkitem.WithSearchWriter(domainsearch.Writer()),
+		domainworkitem.WithRecordCreation(workitemcreate.New(tx)),
 		domainworkitem.WithRecordFlowWriter(definition.RecordFlowWriter()),
 		domainworkitem.WithReviewWriter(review.Writer()),
 		domainworkitem.WithProjectEvents(workItemProjectEventWriter{repo: repo}),
@@ -77,7 +93,7 @@ func NewWorkItemService(tx *platformdb.TxManager, repo *store.Store, opts ...dom
 		all = append(all, domainworkitem.WithCrossSpaceHooks(crossSpace))
 	}
 	all = append(all, opts...)
-	svc := domainworkitem.NewService(tx, all...)
+	svc := domainworkitem.NewService(tx, workItemRecordWrites(), all...)
 	embeddedPlanning.BindWorkItemWriter(svc.Writer())
 	if repo != nil {
 		repo.BindWorkItemPipeline(svc.Pipeline())
@@ -97,6 +113,7 @@ func newWorkItemPipelineService(tx *platformdb.TxManager, repo *store.Store, cro
 	linkCollabs.RequireDeliverableLinkPublication = planningSvc.RequireDeliverableLinkPublication
 	opts := []domainworkitem.Option{
 		domainworkitem.WithSearchWriter(domainsearch.Writer()),
+		domainworkitem.WithRecordCreation(workitemcreate.New(tx)),
 		domainworkitem.WithRecordFlowWriter(definition.RecordFlowWriter()),
 		domainworkitem.WithReviewWriter(review.Writer()),
 		domainworkitem.WithProjectEvents(workItemProjectEventWriter{repo: repo}),
@@ -107,7 +124,7 @@ func newWorkItemPipelineService(tx *platformdb.TxManager, repo *store.Store, cro
 	if crossSpace.Writer.WriteInitialLinks != nil || crossSpace.OnProjectEvent != nil {
 		opts = append(opts, domainworkitem.WithCrossSpaceHooks(crossSpace))
 	}
-	svc := domainworkitem.NewService(tx, opts...)
+	svc := domainworkitem.NewService(tx, workItemRecordWrites(), opts...)
 	planningSvc.BindWorkItemWriter(svc.Writer())
 	return svc
 }

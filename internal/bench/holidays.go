@@ -10,7 +10,6 @@ import (
 	"ones.local/backend/internal/domain/planning"
 	"ones.local/backend/internal/domain/review"
 	domainsearch "ones.local/backend/internal/domain/search"
-	domainworkitem "ones.local/backend/internal/domain/workitem"
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/store"
 )
@@ -31,7 +30,7 @@ func newBenchStore(db *sql.DB, opts ...store.StoreOption) *store.Store {
 		store.WithReviewWriter(review.Writer()),
 		store.WithProjectRecordFlowWriter(definition.RecordFlowWriter()),
 		store.WithSearchWriter(domainsearch.Writer()),
-		store.WithWorkItemWriter(domainworkitem.Writer()))
+		store.WithWorkItemWriter(api.WorkItemWriter()))
 	all = append(all, opts...)
 	return store.New(db, all...)
 }

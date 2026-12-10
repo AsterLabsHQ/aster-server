@@ -31,7 +31,7 @@ help:
 	@echo "  make lint-all         Audit pinned staticcheck (all rules)"
 	@echo "  make docs-check       Verify docs hygiene and relative links"
 	@echo "  make check-contracts  Verify OpenAPI, routes, permission catalog, and process catalog"
-	@echo "  make check-schema     Verify template0 double empty-DB baseline load, structural fingerprint, 71 function bodies, audit SQL, and provision-runtime.sql"
+	@echo "  make check-schema     Verify template0 double empty-DB baseline load, structural fingerprint, 61 function bodies, audit SQL, and provision-runtime.sql"
 	@echo "  make check-arch       Run strict architecture dependency and table-ownership guard tests (STRICT_ARCH=1 default)"
 	@echo "  make test-unit        Run fast non-DB Go unit tests"
 	@echo "  make test-pkg         Run package tests against Postgres (PKG=./internal/... RUN=Regex)"

@@ -27,6 +27,7 @@ import (
 	"ones.local/backend/internal/platform/errs"
 	platformid "ones.local/backend/internal/platform/id"
 	"ones.local/backend/internal/searchkit"
+	"ones.local/backend/internal/testworld/workitemfixture"
 	"ones.local/backend/internal/workitemkit"
 )
 
@@ -203,7 +204,7 @@ func TestWorkItemDomainCollabLifecycleOnPostgres(t *testing.T) {
 	searchSpy := &recordingSearchWriter{}
 	var events []string
 	svc := workitem.NewService(
-		platformdb.NewTxManager(db),
+		platformdb.NewTxManager(db), workitemfixture.RecordWrites(),
 		workitem.WithSearchWriter(searchSpy),
 		workitem.WithProjectEvents(workitemkit.ProjectEventWriterFunc(func(
 			_ context.Context, _ *sql.Tx, _ workitemkit.Actor, _ string, eventType string, _ workitemkit.ProjectEventResource, _ any,
@@ -263,7 +264,7 @@ func TestWorkItemDomainCollabLifecycleOnPostgres(t *testing.T) {
 	mustWI(t, err)
 	tx, err := db.BeginTx(ctx, nil)
 	mustWI(t, err)
-	mustWI(t, workitem.Writer().AttachmentClaims.ClaimRecordAttachments(ctx, tx, workitemkit.AttachmentClaimInput{
+	mustWI(t, workitemfixture.DomainWriter().AttachmentClaims.ClaimRecordAttachments(ctx, tx, workitemkit.AttachmentClaimInput{
 		TenantID: tenantID, ProjectID: projectID, RecordID: recordID, FieldID: fieldID,
 		MemberID: editor.MemberID(), AttachmentIDs: []string{att.ID},
 	}))
@@ -363,7 +364,7 @@ func TestWorkItemDomainLinksLifecycleOnPostgres(t *testing.T) {
 
 	var events []string
 	svc := workitem.NewService(
-		platformdb.NewTxManager(db),
+		platformdb.NewTxManager(db), workitemfixture.RecordWrites(),
 		workitem.WithProjectEvents(workitemkit.ProjectEventWriterFunc(func(
 			_ context.Context, _ *sql.Tx, _ workitemkit.Actor, _ string, eventType string, _ workitemkit.ProjectEventResource, _ any,
 		) error {
@@ -420,7 +421,7 @@ func TestWorkItemDomainLinksLifecycleOnPostgres(t *testing.T) {
 	mustWI(t, svc.DeleteLink(ctx, admin, projectID, workitem.Link{RelationID: "rel-plain", SourceID: recA, TargetID: recC}))
 	tx, err := db.BeginTx(ctx, nil)
 	mustWI(t, err)
-	inserted, err := workitem.Writer().Links.InsertLink(ctx, tx, workitemkit.InsertLinkInput{
+	inserted, err := workitemfixture.DomainWriter().Links.InsertLink(ctx, tx, workitemkit.InsertLinkInput{
 		Actor: admin, ProjectID: projectID, Admin: true,
 		Link:         workitemkit.Link{RelationID: "rel-plain", SourceID: recA, TargetID: recB},
 		SourceTypeID: typeID, TargetTypeID: typeID,
@@ -429,7 +430,7 @@ func TestWorkItemDomainLinksLifecycleOnPostgres(t *testing.T) {
 	if !inserted {
 		t.Fatal("expected LinkWriter.InsertLink to report inserted=true")
 	}
-	mustWI(t, workitem.Writer().Links.DeleteLink(ctx, tx, tenantID, projectID, workitemkit.Link{RelationID: "rel-plain", SourceID: recA, TargetID: recB}))
+	mustWI(t, workitemfixture.DomainWriter().Links.DeleteLink(ctx, tx, tenantID, projectID, workitemkit.Link{RelationID: "rel-plain", SourceID: recA, TargetID: recB}))
 	mustWI(t, tx.Commit())
 
 	for _, wantEvent := range []string{"work_item.linked", "work_item.unlinked"} {

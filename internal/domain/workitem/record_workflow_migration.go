@@ -742,7 +742,7 @@ func (s *Service) persistRecordWorkflowMigration(ctx context.Context, tx *sql.Tx
 		ActorMemberID:        actor.MemberID(),
 		Details:              string(details),
 	}
-	sourceWorkflowID, err := (recordWorkflowMigrationWriter{}).RepinRecordWorkflowTx(ctx, tx, row)
+	sourceWorkflowID, err := (recordWorkflowMigrationWriter{effects: s.recordWrites}).RepinRecordWorkflowTx(ctx, tx, row)
 	if errors.Is(err, sql.ErrNoRows) {
 		return conflict("stale_revision", "工作项已更新，请刷新后重试")
 	} else if err != nil {
@@ -753,7 +753,7 @@ func (s *Service) persistRecordWorkflowMigration(ctx context.Context, tx *sql.Tx
 	if err := (recordNodeWriter{}).ClearRecordNodeAssigneesTx(ctx, tx, actor.TenantID(), projectID, before.ID); err != nil {
 		return err
 	}
-	if err := saveRecordNodeState(ctx, tx, actor.TenantID(), projectID, before.ID, state); err != nil {
+	if err := saveRecordNodeState(ctx, tx, s.recordWrites.NodeStarts, actor.TenantID(), projectID, before.ID, state); err != nil {
 		return err
 	}
 	if targetFlow.NodeFlow != nil && s.planningHooks.InsertNodePresetDependencies != nil {

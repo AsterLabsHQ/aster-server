@@ -2,6 +2,7 @@ package store_test
 
 import (
 	"context"
+	"database/sql"
 	"net/http"
 	"testing"
 	"time"
@@ -135,6 +136,19 @@ func TestCrossProjectNodeStartsOnPostgres(t *testing.T) {
 		}
 	}
 
+	readStatusClock := func() (string, int64, time.Time) {
+		t.Helper()
+		var status string
+		var revision int64
+		var enteredAt time.Time
+		must(t, db.QueryRowContext(ctx, `SELECT status,status_entered_revision,status_entered_at FROM records
+			WHERE (tenant_id,project_id,id)=($1,$2,$3)`, admin.TenantID, upstream.ID, task.ID).Scan(&status, &revision, &enteredAt))
+		return status, revision, enteredAt
+	}
+	statusBefore, revisionBefore, enteredAtBefore := readStatusClock()
+	if statusBefore != inProgress || revisionBefore != task.Revision {
+		t.Fatalf("status transition did not stamp its revision: %q at %d", statusBefore, revisionBefore)
+	}
 	_, err = db.ExecContext(ctx, `ALTER TABLE audit_events ADD CONSTRAINT reject_node_start_source_event
 		CHECK (event_type <> 'work_item.status_changed' OR request_id <> 'reject-node-start-source')`)
 	must(t, err)
@@ -142,6 +156,9 @@ func TestCrossProjectNodeStartsOnPostgres(t *testing.T) {
 	rejectedActor.RequestID = "reject-node-start-source"
 	if _, err := changeStatus(rejectedActor, task, &done); err == nil {
 		t.Fatal("expected simulated source rollback")
+	}
+	if status, revision, enteredAt := readStatusClock(); status != statusBefore || revision != revisionBefore || !enteredAt.Equal(enteredAtBefore) {
+		t.Fatalf("rolled-back status transition left %q at revision %d entered %v", status, revision, enteredAt)
 	}
 	if jobs := drain(); jobs != 0 {
 		t.Fatalf("source rollback left %d jobs", jobs)
@@ -171,7 +188,41 @@ func TestCrossProjectNodeStartsOnPostgres(t *testing.T) {
 	}
 	assertWaiting()
 
-	source := confirm(upstreamEditor, upstream, sourceRoot, readFlow(upstreamEditor, upstream, sourceRoot), "prepare")
+	readDwellClock := func() sql.NullTime {
+		t.Helper()
+		var openedAt sql.NullTime
+		must(t, db.QueryRowContext(ctx, `SELECT dwell_opened_at FROM record_node_attempts
+			WHERE (tenant_id,project_id,record_id,node_id,attempt)=($1,$2,$3,'prepare',1)`,
+			admin.TenantID, upstream.ID, sourceRoot.ID).Scan(&openedAt))
+		return openedAt
+	}
+	dwellBefore := readDwellClock()
+	if !dwellBefore.Valid {
+		t.Fatal("an active node has no dwell clock")
+	}
+	flowBefore := readFlow(upstreamEditor, upstream, sourceRoot)
+	activePreparation := requireNodeState(t, flowBefore, "prepare", "active")
+	_, err = db.ExecContext(ctx, `ALTER TABLE audit_events ADD CONSTRAINT reject_node_start_completion
+		CHECK (event_type <> 'work_item.node_completed') NOT VALID`)
+	must(t, err)
+	if _, err := act(upstreamEditor, upstream, sourceRoot, "prepare", store.RecordNodeActionInput{
+		Revision: activePreparation.ActionRevision, Attempt: activePreparation.Attempt, Action: "confirm",
+	}); err == nil {
+		t.Fatal("node completion succeeded after its audit event was rejected")
+	}
+	if after := readDwellClock(); !after.Valid || !after.Time.Equal(dwellBefore.Time) {
+		t.Fatalf("rolled-back completion changed its dwell clock: before %v, after %v", dwellBefore, after)
+	}
+	if jobs := drain(); jobs != 0 {
+		t.Fatalf("rolled-back node completion left %d jobs", jobs)
+	}
+	requireNodeState(t, readFlow(upstreamEditor, upstream, sourceRoot), "prepare", "active")
+	_, err = db.ExecContext(ctx, `ALTER TABLE audit_events DROP CONSTRAINT reject_node_start_completion`)
+	must(t, err)
+	source := confirm(upstreamEditor, upstream, sourceRoot, flowBefore, "prepare")
+	if after := readDwellClock(); after.Valid {
+		t.Fatalf("completed node retained its dwell clock: %v", after.Time)
+	}
 	delivery := requireNodeState(t, source, "deliver", "active")
 	returned, err := act(upstreamEditor, upstream, sourceRoot, "deliver", store.RecordNodeActionInput{
 		Revision: delivery.ActionRevision, Attempt: delivery.Attempt, Action: "return", TargetNodeID: "prepare", Reason: "重新准备",

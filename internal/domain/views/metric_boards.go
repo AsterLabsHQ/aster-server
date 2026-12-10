@@ -457,7 +457,9 @@ func (s *Service) UpdateMetricBoard(ctx context.Context, actor Actor, id string,
 		if board.Name == input.Name && sameDefinition(board.Filters, input.Filters) {
 			return board, nil
 		}
-		err = tx.QueryRowContext(ctx, `UPDATE metric_boards SET name=$4,filters=$5,updated_by_member_id=$6,revision=revision+1
+		err = tx.QueryRowContext(ctx, `UPDATE metric_boards SET name=$4,filters=$5,updated_by_member_id=$6,revision=revision+1,
+			search_metadata_changed_at=CASE WHEN name IS DISTINCT FROM $4
+				THEN `+searchMetadataChangeClockSQL+` ELSE search_metadata_changed_at END
 			WHERE (tenant_id,id,revision)=($1,$2,$3) AND deleted_at IS NULL RETURNING revision`,
 			actor.TenantID(), id, board.Revision, input.Name, string(filters), actor.MemberID()).Scan(&board.Revision)
 		if errors.Is(err, sql.ErrNoRows) {
@@ -498,7 +500,7 @@ func (s *Service) DeleteMetricBoard(ctx context.Context, actor Actor, id string,
 			return staleMetricBoardRevision()
 		}
 		err = tx.QueryRowContext(ctx, `UPDATE metric_boards SET deleted_at=clock_timestamp(),deleted_by_member_id=$4,
-			updated_by_member_id=$4,revision=revision+1
+			updated_by_member_id=$4,revision=revision+1,search_metadata_changed_at=`+searchMetadataChangeClockSQL+`
 			WHERE (tenant_id,id,revision)=($1,$2,$3) AND deleted_at IS NULL RETURNING revision`,
 			actor.TenantID(), id, revision, actor.MemberID()).Scan(&board.Revision)
 		if errors.Is(err, sql.ErrNoRows) {
@@ -599,7 +601,8 @@ func (s *Service) RestoreMetricBoardFromRecycleBin(ctx context.Context, actor Ac
 		if entry.Revision != revision {
 			return MetricBoardRecycleBinEntry{}, staleMetricBoardRevision()
 		}
-		err = tx.QueryRowContext(ctx, `UPDATE metric_boards SET deleted_at=NULL,deleted_by_member_id=NULL,updated_by_member_id=$4,revision=revision+1
+		err = tx.QueryRowContext(ctx, `UPDATE metric_boards SET deleted_at=NULL,deleted_by_member_id=NULL,updated_by_member_id=$4,revision=revision+1,
+			search_metadata_changed_at=`+searchMetadataChangeClockSQL+`
 			WHERE (tenant_id,id,revision)=($1,$2,$3) AND deleted_at IS NOT NULL RETURNING revision`,
 			actor.TenantID(), id, revision, actor.MemberID()).Scan(&entry.Revision)
 		if errors.Is(err, sql.ErrNoRows) {

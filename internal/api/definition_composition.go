@@ -42,6 +42,7 @@ func NewDefinitionService(tx *platformdb.TxManager, identities definition.SpaceP
 		definition.WithSpacePermissionGroupMutations(identities),
 		definition.WithProjectBusinessLineAccess(authorizeDefinitionProjectBusinessLines),
 		definition.WithSearchWriter(domainsearch.Writer()),
+		definition.WithNotificationWriter(domainnotification.Writer()),
 		definition.WithViewsWriter(domainviews.Writer()),
 		definition.WithPlanningWriter(domainplanning.NewDateRuleBindingsWriter(planningkit.ProjectEventWriterFunc(store.AppendPlanningProjectEventTx), workItems.Writer().RecordNodeReads)),
 		definition.WithRecordNumberSeriesWriter(domainworkitem.PersistRecordNumberSeriesTx),
@@ -159,7 +160,7 @@ func (c definitionProjectMemberCleanup) InvalidateMemberNodeVotes(ctx context.Co
 		return store.AppendDefinitionProjectEventTx(ctx, tx, c.repo, principal, projectID, eventType, resource.Type, resource.ID, resource.Revision, data)
 	})
 	ctx = notificationkit.WithWriter(ctx, domainnotification.Writer())
-	return domainworkitem.InvalidateMemberNodeVotesTx(ctx, tx, events, workitemkit.Actor{
+	return domainworkitem.InvalidateMemberNodeVotesTx(ctx, tx, events, domainplanning.NodeStartWriter(), workitemkit.Actor{
 		Subject:   actor.Subject,
 		Bearer:    actor.Bearer,
 		RequestID: actor.RequestID,

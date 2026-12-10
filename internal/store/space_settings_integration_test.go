@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/automationfixture"
 	"ones.local/backend/internal/testworld/definitionfixture"
 )
 
@@ -231,14 +232,38 @@ func TestProjectNodeLateMarkersOnPostgres(t *testing.T) {
 				},
 			})
 			must(t, err)
+			_, err = db.ExecContext(ctx, `ALTER TABLE audit_events ADD CONSTRAINT reject_node_date_projection
+				CHECK (event_type <> 'work_item.plan_updated') NOT VALID`)
+			must(t, err)
+			if _, err := store.PlanningForTest(repo).UpdateRecordPlan(ctx, admin, project.ID, item.ID, store.UpdateRecordPlanInput{
+				RecordRevision: planRootRevisionFixture(t, repo, admin, project.ID, item.ID), SettingsRevision: planSettingsRevisionFixture(t, repo, admin, project.ID, item.ID), RecordPlanSettings: store.RecordPlanSettings{
+					NodeSchedules: []store.RecordPlanNodeSchedule{{NodeID: "intake", Schedule: store.Schedule{DueDate: cutoff.AddDate(0, 0, 2).Format(time.DateOnly)}}},
+				},
+			}); err == nil {
+				t.Fatal("node date update succeeded after its audit event was rejected")
+			}
+			var planRevision int64
+			var projectedDate string
+			must(t, db.QueryRowContext(ctx, `SELECT plan_revision,due_date::text FROM automation_record_node_dates
+				WHERE (tenant_id,project_id,record_id,node_id)=($1,$2,$3,'intake')`, admin.TenantID, project.ID, item.ID).Scan(&planRevision, &projectedDate))
+			if planRevision != plan.Revision || projectedDate != cutoff.Format(time.DateOnly) {
+				t.Fatalf("rolled-back plan update left date %s at revision %d", projectedDate, planRevision)
+			}
+			_, err = db.ExecContext(ctx, `ALTER TABLE audit_events DROP CONSTRAINT reject_node_date_projection`)
+			must(t, err)
 			// Insert a historical shape that the latest typed date projection must exclude.
-			_, err = db.ExecContext(ctx, `INSERT INTO record_plan_revisions
+			tx, err := db.BeginTx(ctx, nil)
+			must(t, err)
+			defer tx.Rollback()
+			_, err = tx.ExecContext(ctx, `INSERT INTO record_plan_revisions
 				(tenant_id, project_id, record_id, revision, record_revision, flow_config_revision, flow_key, node_schedules, milestones)
 				SELECT tenant_id, project_id, id, $4, revision, flow_config_revision, flow_key, $5::jsonb, '[]'::jsonb
 				FROM records WHERE (tenant_id, project_id, id) = ($1, $2, $3)`,
 				admin.TenantID, project.ID, item.ID, plan.Revision+1,
 				`[{"nodeId":"intake","schedule":{"dueDate":`+legacy.dueDate+`}}]`)
 			must(t, err)
+			must(t, automationfixture.RefreshPlanNodeDatesTx(ctx, tx, admin.TenantID, project.ID, item.ID, plan.Revision+1))
+			must(t, tx.Commit())
 			action, err := repo.ActOnRecordNode(ctx, admin, project.ID, item.ID, "intake", store.RecordNodeActionInput{
 				Revision: nodeActionFixtureRevision(t, repo, admin, project.ID, item.ID, "intake"), Attempt: 1, Action: "confirm",
 			})

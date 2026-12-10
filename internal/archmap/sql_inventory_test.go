@@ -37,30 +37,24 @@ DELETE FROM `
 	}
 }
 
-func TestFrozenSQLInventory(t *testing.T) {
+func TestActiveSQLInventory(t *testing.T) {
 	inventory, err := InspectSQLInventory("../..")
 	if err != nil {
 		t.Fatal(err)
 	}
 	counts := inventory.Counts
-	if counts.Tables != 178 || counts.Functions != 71 || counts.Triggers != 56 || counts.ForeignKeys != 387 ||
-		!reflect.DeepEqual(counts.TriggerTier, map[string]int{"A": 21, "B": 20, "C": 15}) ||
+	if counts.Tables != 178 || counts.Functions != 61 || counts.Triggers != 41 || counts.ForeignKeys != 387 ||
+		!reflect.DeepEqual(counts.TriggerTier, map[string]int{"A": 21, "B": 20, "C": 0}) ||
 		inventory.Ledger.Name != "schema_migrations" {
 		t.Fatalf("unexpected PostgreSQL inventory: %+v", counts)
 	}
-	var foundDynamicProjection, foundRelayEffects, foundDynamicGoWrite bool
+	var foundPlanningWrite, foundDynamicGoWrite bool
 	var foundHolidayCalSeed, foundHolidayDaysSeed bool
 	for _, function := range inventory.Functions {
-		if function.Name == "sync_automation_record_node_dates" &&
-			slices.Contains(function.TransitiveWrites, "automation_record_node_dates") &&
-			slices.Contains(function.Reads, "records") && len(function.Dynamic) == 4 {
-			foundDynamicProjection = true
-		}
-	}
-	for _, trigger := range inventory.Triggers {
-		if trigger.Name == "relay_event_outbox_insert" && trigger.Tier == "C" &&
-			slices.Equal(trigger.Writes, []string{"event_relay_queue", "event_relay_streams"}) {
-			foundRelayEffects = true
+		if function.Name == "enqueue_cross_project_node_start_jobs" &&
+			slices.Equal(function.TransitiveWrites, []string{"cross_project_node_start_jobs"}) &&
+			slices.Contains(function.Reads, "records") {
+			foundPlanningWrite = true
 		}
 	}
 	for _, path := range inventory.WritePaths {
@@ -76,9 +70,9 @@ func TestFrozenSQLInventory(t *testing.T) {
 			}
 		}
 	}
-	if !foundDynamicProjection || !foundRelayEffects || foundDynamicGoWrite || !foundHolidayCalSeed || !foundHolidayDaysSeed {
-		t.Fatalf("unexpected SQL inventory effects: dynamic projection=%t relay=%t dynamicGo=%t holiday seed=(%t,%t)",
-			foundDynamicProjection, foundRelayEffects, foundDynamicGoWrite, foundHolidayCalSeed, foundHolidayDaysSeed)
+	if !foundPlanningWrite || foundDynamicGoWrite || !foundHolidayCalSeed || !foundHolidayDaysSeed {
+		t.Fatalf("unexpected SQL inventory effects: planning write=%t dynamicGo=%t holiday seed=(%t,%t)",
+			foundPlanningWrite, foundDynamicGoWrite, foundHolidayCalSeed, foundHolidayDaysSeed)
 	}
 }
 

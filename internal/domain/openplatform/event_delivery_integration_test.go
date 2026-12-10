@@ -12,6 +12,7 @@ import (
 
 	"ones.local/backend/internal/authz"
 	"ones.local/backend/internal/domain/openplatform"
+	"ones.local/backend/internal/eventkit"
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/webhook"
 )
@@ -66,14 +67,22 @@ func (f eventTestFixture) publish(t *testing.T, eventID string, visible bool, oc
 		"data": map[string]int{"revision": 1},
 	})
 	mustOpenPlatform(t, err)
-	execOpenPlatform(t, f.ctx, f.db, `INSERT INTO audit_events
-		(id,tenant_id,project_id,actor_member_id,request_id,event_type,resource_type,resource_id,resource_revision,details)
-		VALUES ($1,$2,$3,$4,$1,$5,'project_config',$3,1,'{}')`,
-		eventID, f.owner.TenantID(), f.project, f.owner.MemberID(), publishedConfigEvent)
-	execOpenPlatform(t, f.ctx, f.db, `INSERT INTO event_outbox
-		(event_id,tenant_id,project_id,event_type,schema_version,payload,customer_visible,customer_payload)
-		VALUES ($1,$2,$3,$4,1,$5::jsonb,$6,$5::jsonb)`,
-		eventID, f.owner.TenantID(), f.project, publishedConfigEvent, string(event), visible)
+	mustOpenPlatform(t, platformdb.NewTxManager(f.db).ReadWrite(f.ctx, func(tx *sql.Tx) error {
+		if err := eventkit.AppendProjectAuditAndOutboxTx(f.ctx, tx, eventkit.ProjectAuditAndOutboxEntry{
+			EventID: eventID, TenantID: f.owner.TenantID(), ProjectID: f.project, ActorMemberID: f.owner.MemberID(),
+			RequestID: eventID, EventType: publishedConfigEvent, SchemaVersion: 1, ResourceType: "project_config",
+			ResourceID: f.project, ResourceRevision: 1, Details: []byte(`{}`), Payload: event, CustomerPayload: event,
+			OccurredAt: time.Now().UTC(),
+		}); err != nil {
+			return err
+		}
+		if visible {
+			return nil
+		}
+		// Preserve a valid customer snapshot to verify that visibility is checked independently.
+		_, err := tx.ExecContext(f.ctx, `UPDATE event_outbox SET customer_visible = false WHERE event_id = $1`, eventID)
+		return err
+	}))
 }
 func (f eventTestFixture) subscribe(t *testing.T, endpoint string) openplatform.EventSubscription {
 	t.Helper()

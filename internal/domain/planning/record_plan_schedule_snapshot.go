@@ -104,18 +104,27 @@ func (s *Service) writePlanTopologyProject(ctx context.Context, actor Actor, pro
 	command func(context.Context, planAccess, int64) error,
 ) error {
 	return s.tx.ReadWrite(ctx, func(tx *sql.Tx) error {
-		txCtx, err := authorizePlanTopologyForCommand(ctx, tx, actor, true, denied)
+		txCtx, access, revision, err := s.lockPlanTopologyProject(ctx, tx, actor, projectID, denied)
 		if err != nil {
 			return err
 		}
-		revision, err := requireCompleteProjectAdmin(txCtx, tx, actor, projectID, true, denied)
-		if err != nil {
-			return err
-		}
-		access := newPlanAccess(tx, actor, projectID, s.workItemWriter(), s.projectEvents)
-		access.admin, access.writing = true, true
 		return command(txCtx, access, revision)
 	})
+}
+
+func (s *Service) lockPlanTopologyProject(ctx context.Context, tx *sql.Tx, actor Actor, projectID string, denied error,
+) (context.Context, planAccess, int64, error) {
+	txCtx, err := authorizePlanTopologyForCommand(ctx, tx, actor, true, denied)
+	if err != nil {
+		return ctx, planAccess{}, 0, err
+	}
+	revision, err := requireCompleteProjectAdmin(txCtx, tx, actor, projectID, true, denied)
+	if err != nil {
+		return ctx, planAccess{}, 0, err
+	}
+	access := newPlanAccess(tx, actor, projectID, s.workItemWriter(), s.projectEvents, s.automationDates)
+	access.admin, access.writing = true, true
+	return txCtx, access, revision, nil
 }
 
 func lockCrossProjectWriteProjects(ctx context.Context, tx *sql.Tx, actor Actor, projects []string) (map[string]int64, error) {

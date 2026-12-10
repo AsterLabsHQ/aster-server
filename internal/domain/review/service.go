@@ -69,7 +69,8 @@ func Writer() reviewkit.Writer {
 	}
 }
 
-func (s *Service) withEventHooks(ctx context.Context) context.Context {
+// EventContext attaches review gates and the work item event hooks used by writes.
+func (s *Service) EventContext(ctx context.Context) context.Context {
 	if s.collaborators.WithEventHooks != nil {
 		ctx = s.collaborators.WithEventHooks(ctx)
 	}

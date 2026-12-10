@@ -274,12 +274,22 @@ func insertRecordPlanRevision(ctx context.Context, access planAccess, recordID s
 		}
 		rules = string(raw)
 	}
-	_, err = access.tx.ExecContext(ctx, `INSERT INTO record_plan_revisions
+	inserted, err := access.tx.ExecContext(ctx, `INSERT INTO record_plan_revisions
 		(tenant_id, project_id, record_id, revision, record_revision, flow_config_revision, flow_key, node_schedules, milestones, date_rules)
 	SELECT tenant_id, project_id, id, $4, revision, flow_config_revision, flow_key, $5, $6, $7
 	FROM records WHERE tenant_id = $1 AND project_id = $2 AND id = $3`,
 		access.tenantID(), access.projectID, recordID, settings.Revision, string(nodes), string(milestones), rules)
-	return err
+	if err != nil {
+		return err
+	}
+	count, err := inserted.RowsAffected()
+	if err != nil || count == 0 {
+		return err
+	}
+	if access.automationDates == nil {
+		return errors.New("automation plan node date writer not configured")
+	}
+	return access.automationDates.RefreshPlanNodeDatesTx(ctx, access.tx, access.tenantID(), access.projectID, recordID, settings.Revision)
 }
 
 func projectRecordPlanPlannedDurations(ctx context.Context, tx *sql.Tx, tenantID, projectID string, rows []RecordPlanRow) error {

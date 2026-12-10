@@ -188,9 +188,7 @@ func (s *Service) UpdateView(ctx context.Context, actor Actor, projectID, viewID
 		}
 		candidate := plan.Candidate
 		candidate.Revision++
-		if _, err := tx.ExecContext(ctx, `UPDATE project_views SET settings = $4, revision = $5
-			WHERE tenant_id = $1 AND project_id = $2 AND id = $3`,
-			actor.TenantID(), projectID, viewID, plan.SettingsJSON, candidate.Revision); err != nil {
+		if err := (viewsWriter{}).UpdateSharedProjectView(ctx, tx, actor.TenantID(), projectID, viewID, plan.SettingsJSON, candidate.Revision); err != nil {
 			return SavedView{}, err
 		}
 		if item.Name != candidate.Name {
@@ -392,7 +390,8 @@ func (s *Service) RestoreViewFromRecycleBin(ctx context.Context, actor Actor, pr
 				return ViewRecycleBinEntry{}, err
 			}
 		}
-		err = tx.QueryRowContext(ctx, `UPDATE project_views SET deleted_at=NULL,deleted_by_member_id=NULL,revision=revision+1,active_generation=active_generation+1
+		err = tx.QueryRowContext(ctx, `UPDATE project_views SET deleted_at=NULL,deleted_by_member_id=NULL,revision=revision+1,active_generation=active_generation+1,
+			search_metadata_changed_at=`+searchMetadataChangeClockSQL+`
 			WHERE (tenant_id,project_id,id,revision)=($1,$2,$3,$4) AND deleted_at IS NOT NULL RETURNING revision`,
 			actor.TenantID(), projectID, viewID, entry.RowRevision).Scan(&entry.RowRevision)
 		if errors.Is(err, sql.ErrNoRows) {

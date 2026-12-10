@@ -141,7 +141,7 @@ func (s *Service) ListCrossProjectPlanDependencies(ctx context.Context, actor Ac
 		if err != nil {
 			return err
 		}
-		access := newPlanAccess(tx, actor, projectID, s.workItemWriter(), s.projectEvents)
+		access := newPlanAccess(tx, actor, projectID, s.workItemWriter(), s.projectEvents, s.automationDates)
 		access.admin = admin
 		if err := access.requireRecordVisibility(ctx, rootID, true); err != nil {
 			return err

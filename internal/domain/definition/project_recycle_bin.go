@@ -150,6 +150,7 @@ func (s *Service) changeProjectLifecycle(ctx context.Context, actor Actor, proje
 		err = tx.QueryRowContext(ctx, `UPDATE projects SET
 			deleted_at = CASE WHEN $4 THEN statement_timestamp() END,
 			deleted_by_member_id = CASE WHEN $4 THEN $5::text END,
+			search_metadata_changed_at = GREATEST(statement_timestamp(), search_metadata_changed_at, created_at),
 			lifecycle_revision = lifecycle_revision + 1
 			WHERE (tenant_id, id, lifecycle_revision) = ($1, $2, $3) AND (deleted_at IS NULL) = $4
 			RETURNING lifecycle_revision, deleted_at, COALESCE(deleted_by_member_id, ''), statement_timestamp()`,

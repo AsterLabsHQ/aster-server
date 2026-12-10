@@ -568,7 +568,7 @@ func (h PlanningTestHarness) PreviewRecordPlanDraft(ctx context.Context, actor P
 }
 
 func (h PlanningTestHarness) PublishRecordPlanDraft(ctx context.Context, actor Principal, projectID, recordID string, input PublishRecordPlanDraftInput) (RecordPlanDraftPublishResult, error) {
-	return h.Service.PublishRecordPlanDraft(h.bindCtx(ctx), PlanningActorForTest(actor), projectID, recordID, input)
+	return planningfixture.ScheduleCommands(h.repo.db, h.Service).PublishRecordPlanDraft(h.bindCtx(ctx), PlanningActorForTest(actor), projectID, recordID, input)
 }
 
 func (h PlanningTestHarness) ListCrossProjectPlanDependencies(ctx context.Context, actor Principal, projectID, rootID string, input CrossProjectPlanDependencyQuery) (CrossProjectPlanDependencyPage, error) {
@@ -629,7 +629,7 @@ func (h PlanningTestHarness) PreviewCrossProjectPlanSchedule(ctx context.Context
 }
 
 func (h PlanningTestHarness) ApplyCrossProjectPlanSchedule(ctx context.Context, actor Principal, input ApplyCrossProjectPlanScheduleInput) (CrossProjectPlanScheduleApplyResult, error) {
-	return h.Service.ApplyCrossProjectPlanSchedule(h.bindCtx(ctx), PlanningActorForTest(actor), input)
+	return planningfixture.ScheduleCommands(h.repo.db, h.Service).ApplyCrossProjectPlanSchedule(h.bindCtx(ctx), PlanningActorForTest(actor), input)
 }
 
 func (h PlanningTestHarness) UndoCrossProjectPlanSchedule(ctx context.Context, actor Principal, applicationID string) (CrossProjectPlanScheduleApplyResult, error) {

@@ -2,6 +2,8 @@ package store_test
 
 import (
 	"bytes"
+	"context"
+	"database/sql"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -10,8 +12,23 @@ import (
 
 	"ones.local/backend/internal/automationkit"
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/automationfixture"
 	"ones.local/backend/internal/testworld/openplatformfixture"
 )
+
+// Seed an invalid historical date through the same projection writer used by
+// validated updates, using SQL only to bypass the current input validator.
+func seedMalformedAutomationLaunchDate(t *testing.T, ctx context.Context, db *sql.DB, tenantID, projectID, recordID, value string) {
+	t.Helper()
+	tx, err := db.BeginTx(ctx, nil)
+	must(t, err)
+	defer tx.Rollback()
+	_, err = tx.ExecContext(ctx, `UPDATE records SET attributes=jsonb_set(attributes,'{launch}',to_jsonb($4::text))
+		WHERE (tenant_id,project_id,id)=($1,$2,$3)`, tenantID, projectID, recordID, value)
+	must(t, err)
+	must(t, automationfixture.RefreshRecordDatesTx(ctx, tx, tenantID, projectID, recordID))
+	must(t, tx.Commit())
+}
 
 func TestDeadlineAutomationOnPostgres(t *testing.T) {
 	ctx := t.Context()
@@ -130,15 +147,12 @@ func TestDeadlineAutomationOnPostgres(t *testing.T) {
 	}
 	markDeleted := func() {
 		t.Helper()
-		_, err := db.ExecContext(ctx, `UPDATE records SET deleted_at=now(),deleted_by_member_id=$4
-			WHERE (tenant_id,project_id,id)=($1,$2,$3)`, admin.TenantID, project.ID, deleted.ID, admin.MemberID)
-		must(t, err)
+		must(t, deleteWorkItemRecord(repo, ctx, admin, project.ID, deleted.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, deleted.ID)))
 	}
 	assertDateProjection(1)
 	markDeleted()
 	assertDateProjection(0)
-	_, err = db.ExecContext(ctx, `UPDATE records SET deleted_at=NULL,deleted_by_member_id=NULL
-		WHERE (tenant_id,project_id,id)=($1,$2,$3)`, admin.TenantID, project.ID, deleted.ID)
+	_, err = restoreWorkItemFromRecycleBin(repo, ctx, admin, project.ID, deleted.ID, recycleFixtureRevision(t, repo, admin, project.ID, deleted.ID))
 	must(t, err)
 	assertDateProjection(1)
 	markDeleted()
@@ -313,6 +327,19 @@ func TestDeadlineAutomationOnPostgres(t *testing.T) {
 		}
 	}
 	projectedDate(customRecord.ID, date.Format(time.DateOnly))
+	_, err = db.ExecContext(ctx, `ALTER TABLE audit_events ADD CONSTRAINT reject_automation_date_write
+		CHECK (event_type <> 'work_item.updated') NOT VALID`)
+	must(t, err)
+	otherDate, err := json.Marshal(date.AddDate(0, 0, 4).Format(time.DateOnly))
+	must(t, err)
+	if _, err := updateRecordForTest(repo, ctx, admin, project.ID, customRecord.ID, store.UpdateRecordInput{
+		Revision: customRecord.Revision, Values: map[string]json.RawMessage{"launch": otherDate},
+	}); err == nil {
+		t.Fatal("date write succeeded after its audit event was rejected")
+	}
+	projectedDate(customRecord.ID, date.Format(time.DateOnly))
+	_, err = db.ExecContext(ctx, `ALTER TABLE audit_events DROP CONSTRAINT reject_automation_date_write`)
+	must(t, err)
 	cleared := newRecord("删除了日期", "", date.Format(time.DateOnly), "\"urgent\"")
 	cleared, err = setWorkItemArchived(repo, ctx, admin, project.ID, cleared.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, cleared.ID), true)
 	must(t, err)
@@ -325,9 +352,7 @@ func TestDeadlineAutomationOnPostgres(t *testing.T) {
 	})
 	must(t, err)
 	projectedDate(cleared.ID, "")
-	_, err = db.ExecContext(ctx, "UPDATE records SET attributes=jsonb_set(attributes,'{launch}',to_jsonb($4::text)) "+
-		"WHERE tenant_id=$1 AND project_id=$2 AND id=$3", admin.TenantID, project.ID, normal.ID, "2026-02-30")
-	must(t, err)
+	seedMalformedAutomationLaunchDate(t, ctx, db, admin.TenantID, project.ID, normal.ID, "2026-02-30")
 	projectedDate(normal.ID, "")
 	preview = automationkit.AutomationPreview{}
 	must(t, json.Unmarshal(request(http.MethodPost, custom.ID+":preview", map[string]string{"recordId": normal.ID}, http.StatusOK), &preview))

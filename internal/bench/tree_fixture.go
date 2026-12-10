@@ -131,9 +131,9 @@ func seedBenchTree(ctx context.Context, conn *pgx.Conn, proto prototypeProjectCo
 		pgx.CopyFromRows(edges)); err != nil {
 		return err
 	}
-	// Match each work item's pinned definition and use actual planned dates. The
-	// existing projection trigger maintains the automation node-date index.
-	if _, err := tx.Exec(ctx, `INSERT INTO record_plan_revisions
+	// Build the automation projection from the bulk-inserted pinned revisions.
+	if _, err := tx.Exec(ctx, `WITH seeded AS (
+		INSERT INTO record_plan_revisions
 		(tenant_id,project_id,record_id,revision,record_revision,flow_config_revision,flow_key,node_schedules,milestones)
 		SELECT r.tenant_id,r.project_id,r.id,1,r.revision,r.flow_config_revision,r.flow_key,
 			jsonb_build_array(jsonb_build_object('nodeId','plan','schedule',jsonb_build_object(
@@ -142,7 +142,15 @@ func seedBenchTree(ctx context.Context, conn *pgx.Conn, proto prototypeProjectCo
 				'startDate',$4::text::date+(fixture.ordinal%30)::integer+2,'dueDate',$4::text::date+(fixture.ordinal%30)::integer+5))),
 			'[]'::jsonb
 		FROM unnest($3::uuid[]) WITH ORDINALITY fixture(id,ordinal)
-		JOIN records r ON (r.tenant_id,r.project_id,r.id)=($1,$2,fixture.id)`,
+		JOIN records r ON (r.tenant_id,r.project_id,r.id)=($1,$2,fixture.id)
+		RETURNING tenant_id,project_id,record_id,revision,flow_config_revision,flow_key,node_schedules
+	)
+	INSERT INTO automation_record_node_dates
+		(tenant_id,project_id,record_id,plan_revision,flow_config_revision,flow_key,node_id,start_date,due_date)
+	SELECT p.tenant_id,p.project_id,p.record_id,p.revision,p.flow_config_revision,p.flow_key,
+		d.node_id,d.start_date,d.due_date
+	FROM seeded p CROSS JOIN LATERAL automation_extract_node_plan_dates(p.node_schedules) d
+	WHERE p.flow_config_revision > 0 AND p.flow_key COLLATE "C" ~ '^[A-Za-z0-9_.-]{1,128}$'`,
 		tenantID, projectID, nodeChildren, benchScheduleStartDate); err != nil {
 		return err
 	}

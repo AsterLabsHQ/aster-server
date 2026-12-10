@@ -13,6 +13,7 @@ import (
 
 	"ones.local/backend/internal/authz"
 	"ones.local/backend/internal/authzread"
+	"ones.local/backend/internal/automationkit"
 	"ones.local/backend/internal/crossspacekit"
 	"ones.local/backend/internal/definitionkit/configmodel"
 	"ones.local/backend/internal/planningkit"
@@ -283,12 +284,18 @@ func WithWorkItemWriter(writer workitemkit.Writer) ServiceOption {
 	}
 }
 
+// WithAutomationWriter sets the transaction-bound plan date projection writer.
+func WithAutomationWriter(writer automationkit.Writer) ServiceOption {
+	return func(s *Service) { s.automationDates = writer }
+}
+
 // Service owns the planning bounded context's regional holiday calendars,
 // tenant work calendars, planning teams, work-time entry ledgers, project
 // cross-project date-rule bindings, work-item node personal plans, task
 // templates, node task bindings, plan trees, dependencies, date rules, and
 // plan baselines.
 type Service struct {
+	automationDates automationkit.Writer
 	*HolidayCalendarService
 	tx               *platformdb.TxManager
 	workTime         WorkTimeCollaborators

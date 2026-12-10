@@ -136,7 +136,7 @@ func (c definitionProjectMemberCleanupForTest) InvalidateMemberNodeVotes(ctx con
 	events := workitemkit.ProjectEventWriterFunc(func(ctx context.Context, tx *sql.Tx, _ workitemkit.Actor, projectID, eventType string, resource workitemkit.ProjectEventResource, data any) error {
 		return AppendDefinitionProjectEventTx(ctx, tx, c.repo, principal, projectID, eventType, resource.Type, resource.ID, resource.Revision, data)
 	})
-	return workitemfixture.InvalidateMemberNodeVotesTx(ctx, tx, events, workitemkit.Actor{
+	return workitemfixture.InvalidateMemberNodeVotesTx(ctx, tx, events, workitemfixture.RecordWrites().NodeStarts, workitemkit.Actor{
 		Subject:   actor.Subject,
 		Bearer:    actor.Bearer,
 		RequestID: actor.RequestID,

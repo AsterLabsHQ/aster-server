@@ -96,7 +96,7 @@ func canEditRecordPlanBaseline(ctx context.Context, access planAccess, rootID st
 
 func captureRecordPlanBaselineRows(ctx context.Context, access planAccess, root workitemkit.Record) ([]storedPlanBaselineRow, error) {
 	tx, tenantID, projectID := access.tx, access.tenantID(), access.projectID
-	fullAccess := newSystemPlanAccess(tx, tenantID, projectID, access.workItem, access.events)
+	fullAccess := newSystemPlanAccess(tx, tenantID, projectID, access.workItem, access.events, access.automationDates)
 
 	settings, err := loadRecordPlanSettings(ctx, tx, tenantID, projectID, root.ID)
 	if err != nil {

@@ -10,7 +10,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"maps"
 	"slices"
 	"strings"
@@ -54,7 +53,7 @@ var pendingNodeIntentCodes = map[string]bool{
 	"node_overall_conclusion_required":                 true,
 }
 
-var errNodeIntentScopeBusy = errors.New("node intent worker scope is locked")
+var ErrNodeIntentScopeBusy = errors.New("node intent worker scope is locked")
 
 func isSingleNodeIntent(operation string) bool {
 	return operation == singleNodeIntent || operation == notificationNodeIntent
@@ -79,6 +78,19 @@ type nodeIntentClaim struct {
 	projectID string
 	id        string
 	memberID  string
+}
+
+// NodeIntentCandidate is a pending job identifier read from the queue. Its
+// member and project are revalidated when the worker obtains its locks.
+type NodeIntentCandidate struct {
+	claim nodeIntentClaim
+}
+
+// NodeIntentStep holds the transaction-bound commands for one item. Apply
+// obtains a fresh admission after the preflight of the entire group.
+type NodeIntentStep struct {
+	Preview func(map[string]string) error
+	Apply   func() error
 }
 
 type nodeIntentJob struct {
@@ -412,38 +424,31 @@ func (s *Service) WithdrawRecordNodeIntent(ctx context.Context, actor Actor, pro
 	return receipt, nil
 }
 
-// RunNextRecordNodeIntent executes at most one due member node intent. The
-// worker never borrows a worker or admin identity: the claimed row names a
-// pending member command, and that member's current same-transaction
-// authority and exact durable admission fences are still required.
-func (s *Service) RunNextRecordNodeIntent(ctx context.Context) (bool, error) {
+// DueNodeIntentCandidates reads a bounded candidate list in deterministic
+// order. Selecting candidates does not claim rows.
+func (s *Service) DueNodeIntentCandidates(ctx context.Context) ([]NodeIntentCandidate, error) {
 	rows, err := s.tx.DB().QueryContext(ctx, `SELECT tenant_id,project_id,id::text,actor_member_id FROM record_node_intents
         WHERE state='pending' AND next_attempt_at <= statement_timestamp()
         ORDER BY next_attempt_at,tenant_id,project_id,id LIMIT $1`, nodeIntentWorkerCandidateLimit)
-	candidates, err := scanRows(rows, err, func(row scanner) (nodeIntentClaim, error) {
-		var candidate nodeIntentClaim
+	return scanRows(rows, err, func(row scanner) (NodeIntentCandidate, error) {
+		var result NodeIntentCandidate
+		candidate := &result.claim
 		err := row.Scan(&candidate.tenantID, &candidate.projectID, &candidate.id, &candidate.memberID)
-		return candidate, err
+		return result, err
 	})
-	if err != nil {
-		return false, err
-	}
-	for _, candidate := range candidates {
-		processed, err := s.consumeNodeIntent(ctx, candidate)
-		if err != nil || processed {
-			return processed, err
-		}
-	}
-	return false, nil
 }
 
-func (s *Service) consumeNodeIntent(ctx context.Context, candidate nodeIntentClaim) (bool, error) {
-	var processed bool
-	var runErr error
-	err := s.tx.WithTx(ctx, nil, func(tx *sql.Tx) error {
+// ApplyNodeIntentTx revalidates the submitting member and exact admission
+// fences before applying a claimed job, writing the receipt in the same
+// transaction. Technical errors may have a durable retry outcome.
+func (s *Service) ApplyNodeIntentTx(ctx context.Context, tx *sql.Tx, selected NodeIntentCandidate,
+	executeBatch func([]NodeIntentStep) error,
+) (processed bool, runErr error, txErr error) {
+	candidate := selected.claim
+	txErr = func() error {
 		if err := lockNodeIntentWorkerScopes(ctx, tx, candidate); err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
-				return errNodeIntentScopeBusy
+				return ErrNodeIntentScopeBusy
 			}
 			return err
 		}
@@ -468,7 +473,7 @@ func (s *Service) consumeNodeIntent(ctx context.Context, candidate nodeIntentCla
         FOR UPDATE`, candidate.tenantID, candidate.projectID, candidate.id, candidate.memberID).
 			Scan(&job.operation, &job.projectRevision, &job.memberFence, &job.itemCount, &job.failures, &job.expired, &job.durableConsent)
 		if errors.Is(err, sql.ErrNoRows) {
-			return errNodeIntentScopeBusy
+			return ErrNodeIntentScopeBusy
 		}
 		if err != nil {
 			return err
@@ -481,7 +486,7 @@ func (s *Service) consumeNodeIntent(ctx context.Context, candidate nodeIntentCla
 		case memberError != nil || revision != job.projectRevision || !bytes.Equal(memberFence[:], job.memberFence):
 			state, code = "revoked", "intent_authority_changed"
 		default:
-			state, code, runErr = s.applyClaimedNodeIntent(ctx, access, job)
+			state, code, runErr = s.applyClaimedNodeIntent(ctx, access, job, executeBatch)
 			if state == "" {
 				return runErr
 			}
@@ -496,20 +501,8 @@ func (s *Service) consumeNodeIntent(ctx context.Context, candidate nodeIntentCla
 		}
 		processed = true
 		return nil
-	})
-	if errors.Is(err, errNodeIntentScopeBusy) {
-		return false, nil
-	}
-	if err != nil {
-		if processed {
-			return false, errors.Join(runErr, err)
-		}
-		return false, err
-	}
-	if runErr != nil {
-		return true, fmt.Errorf("node intent technical failure: %w", runErr)
-	}
-	return true, nil
+	}()
+	return processed, runErr, txErr
 }
 
 func memberActorForIntent(candidate nodeIntentClaim) (Actor, error) {
@@ -529,12 +522,17 @@ func lockNodeIntentWorkerScopes(ctx context.Context, tx *sql.Tx, candidate nodeI
 		candidate.tenantID, candidate.projectID).Scan(&id)
 }
 
-func (s *Service) applyClaimedNodeIntent(ctx context.Context, access recordAccess, job nodeIntentJob) (state, code string, technical error) {
+func (s *Service) applyClaimedNodeIntent(ctx context.Context, access recordAccess, job nodeIntentJob,
+	executeBatch func([]NodeIntentStep) error,
+) (state, code string, technical error) {
 	tx := access.tx
 	if _, err := tx.ExecContext(ctx, `SAVEPOINT apply_node_intent`); err != nil {
 		return "", "", err
 	}
-	runErr := s.executeClaimedNodeIntent(ctx, access, job)
+	steps, runErr := s.nodeIntentSteps(ctx, access, job)
+	if runErr == nil {
+		runErr = executeBatch(steps)
+	}
 	if runErr != nil {
 		if _, err := tx.ExecContext(ctx, `ROLLBACK TO SAVEPOINT apply_node_intent`); err != nil {
 			return "", "", errors.Join(runErr, err)
@@ -572,9 +570,9 @@ func (s *Service) applyClaimedNodeIntent(ctx context.Context, access recordAcces
 	return "pending", "intent_technical_failure", runErr
 }
 
-func (s *Service) executeClaimedNodeIntent(ctx context.Context, access recordAccess, job nodeIntentJob) error {
+func (s *Service) nodeIntentSteps(ctx context.Context, access recordAccess, job nodeIntentJob) ([]NodeIntentStep, error) {
 	if access.tx == nil || access.actor.TenantID() != job.tenantID || access.actor.MemberID() != job.memberID || access.projectID != job.projectID {
-		return errors.New("node intent does not match its transaction authority")
+		return nil, errors.New("node intent does not match its transaction authority")
 	}
 	rows, err := access.tx.QueryContext(ctx, `SELECT record_id::text,node_id,attempt,authorization_fence,input FROM record_node_intent_items
         WHERE (tenant_id,project_id,intent_id)=($1,$2,$3) ORDER BY record_id`, job.tenantID, job.projectID, job.id)
@@ -588,39 +586,51 @@ func (s *Service) executeClaimedNodeIntent(ctx context.Context, access recordAcc
 		return item, err
 	})
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if len(items) != job.itemCount || len(items) == 0 {
-		return errors.New("node intent has incomplete item scope")
+		return nil, errors.New("node intent has incomplete item scope")
 	}
-	attachments := make(map[string]string)
+	steps := make([]NodeIntentStep, 0, len(items))
 	for _, item := range items {
-		prepared, err := s.prepareNodeIntentItem(ctx, access, job, item)
-		if err != nil {
-			return err
-		}
-		if err := s.previewPreparedRecordNodeAction(ctx, prepared.access, prepared.action, attachments); err != nil {
-			if prepared.winner.id != "" && prepared.winner.id != job.id {
-				return nodeIntentPeerError{peer: prepared.winner, cause: err}
-			}
-			return err
-		}
+		steps = append(steps, NodeIntentStep{
+			Preview: func(attachments map[string]string) error {
+				return s.previewNodeIntentStep(ctx, access, job, item, attachments)
+			},
+			Apply: func() error {
+				return s.applyNodeIntentStep(ctx, access, job, item)
+			},
+		})
 	}
-	for _, item := range items {
-		prepared, err := s.prepareNodeIntentItem(ctx, access, job, item)
-		if err != nil {
-			return err
+	return steps, nil
+}
+
+func (s *Service) previewNodeIntentStep(ctx context.Context, access recordAccess, job nodeIntentJob, item nodeIntentItem, attachments map[string]string) error {
+	prepared, err := s.prepareNodeIntentItem(ctx, access, job, item)
+	if err != nil {
+		return err
+	}
+	err = s.previewPreparedRecordNodeAction(ctx, prepared.access, prepared.action, attachments)
+	if err != nil && prepared.winner.id != "" && prepared.winner.id != job.id {
+		return nodeIntentPeerError{peer: prepared.winner, cause: err}
+	}
+	return err
+}
+
+func (s *Service) applyNodeIntentStep(ctx context.Context, access recordAccess, job nodeIntentJob, item nodeIntentItem) error {
+	prepared, err := s.prepareNodeIntentItem(ctx, access, job, item)
+	if err != nil {
+		return err
+	}
+	if _, err := s.applyPreparedRecordNodeAction(ctx, prepared.access, prepared.action); err != nil {
+		if prepared.winner.id != "" && prepared.winner.id != job.id {
+			return nodeIntentPeerError{peer: prepared.winner, cause: err}
 		}
-		if _, err := s.applyPreparedRecordNodeAction(ctx, prepared.access, prepared.action); err != nil {
-			if prepared.winner.id != "" && prepared.winner.id != job.id {
-				return nodeIntentPeerError{peer: prepared.winner, cause: err}
-			}
+		return err
+	}
+	for _, consent := range prepared.consumed {
+		if err := persistNodeIntentOutcome(ctx, access.tx, consent, "applied", "", false); err != nil {
 			return err
-		}
-		for _, consent := range prepared.consumed {
-			if err := persistNodeIntentOutcome(ctx, access.tx, consent, "applied", "", false); err != nil {
-				return err
-			}
 		}
 	}
 	return nil

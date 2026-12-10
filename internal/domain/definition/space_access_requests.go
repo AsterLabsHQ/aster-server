@@ -9,6 +9,7 @@ import (
 	"unicode/utf8"
 
 	"ones.local/backend/internal/authz"
+	"ones.local/backend/internal/notificationkit"
 	platformid "ones.local/backend/internal/platform/id"
 )
 
@@ -106,11 +107,7 @@ func (s *Service) SubmitSpaceAccessRequest(ctx context.Context, actor Actor, spa
 			return SpaceAccessRequest{}, err
 		}
 
-		request, err := insertSpaceAccessRequest(ctx, tx, actor, spaceID, idempotencyKey, input, recipients)
-		if err != nil {
-			return SpaceAccessRequest{}, err
-		}
-		return request, nil
+		return s.insertSpaceAccessRequest(ctx, tx, actor, spaceID, idempotencyKey, input, recipients)
 	})
 }
 
@@ -141,7 +138,7 @@ func supersedeSpaceAccessRequest(ctx context.Context, tx *sql.Tx, actor Actor, s
 		spaceAccessRequestSuperseded, supersededAt)
 }
 
-func insertSpaceAccessRequest(ctx context.Context, tx *sql.Tx, actor Actor, spaceID, idempotencyKey string,
+func (s *Service) insertSpaceAccessRequest(ctx context.Context, tx *sql.Tx, actor Actor, spaceID, idempotencyKey string,
 	input SubmitSpaceAccessRequestInput, recipients []string,
 ) (SpaceAccessRequest, error) {
 	id, err := platformid.NewString()
@@ -158,6 +155,10 @@ func insertSpaceAccessRequest(ctx context.Context, tx *sql.Tx, actor Actor, spac
 	if _, err := tx.ExecContext(ctx, `INSERT INTO space_access_request_recipients (tenant_id,space_id,request_id,member_id)
 		SELECT $1,$2,$3,member_id FROM unnest($4::text[]) AS recipient(member_id)`,
 		actor.TenantID(), spaceID, id, recipients); err != nil {
+		return SpaceAccessRequest{}, err
+	}
+	if err := s.appendSpaceAccessNotifications(ctx, tx, actor.TenantID(), spaceID, result,
+		notificationkit.SpaceAccessReviewNotification, result.CreatedAt, recipients); err != nil {
 		return SpaceAccessRequest{}, err
 	}
 	if err := appendSpaceAccessRequestEvent(ctx, tx, actor, spaceID, id, "space.access_request_submitted",
@@ -224,11 +225,26 @@ func (s *Service) DecideSpaceAccessRequest(ctx context.Context, actor Actor, spa
 		if err != nil {
 			return SpaceAccessRequest{}, err
 		}
+		if err := s.appendSpaceAccessNotifications(ctx, tx, actor.TenantID(), spaceID, request,
+			notificationkit.SpaceAccessResultNotification, *request.DecidedAt, []string{request.ApplicantMemberID}); err != nil {
+			return SpaceAccessRequest{}, err
+		}
 		if err := appendSpaceAccessRequestEvent(ctx, tx, actor, spaceID, requestID, "space.access_request_decided",
 			request.Status, *request.DecidedAt); err != nil {
 			return SpaceAccessRequest{}, err
 		}
 		return request, nil
+	})
+}
+
+func (s *Service) appendSpaceAccessNotifications(ctx context.Context, tx *sql.Tx, tenantID, spaceID string, request SpaceAccessRequest,
+	kind notificationkit.SpaceAccessNotificationKind, occurredAt time.Time, recipients []string,
+) error {
+	if s.appendSpaceAccessNotification == nil {
+		return errors.New("space access notification writer is required")
+	}
+	return s.appendSpaceAccessNotification(ctx, tx, notificationkit.SpaceAccessNotificationWrite{
+		TenantID: tenantID, SpaceID: spaceID, RequestID: request.ID, Kind: kind, Recipients: recipients, OccurredAt: occurredAt,
 	})
 }
 

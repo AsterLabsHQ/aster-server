@@ -6,9 +6,12 @@ import (
 
 	"ones.local/backend/internal/authz"
 	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/domain/automation"
+	"ones.local/backend/internal/domain/planning"
 	domainsearch "ones.local/backend/internal/domain/search"
 	domainworkitem "ones.local/backend/internal/domain/workitem"
 	platformdb "ones.local/backend/internal/platform/db"
+	"ones.local/backend/internal/usecase/workitemcreate"
 	"ones.local/backend/internal/workitemkit"
 )
 
@@ -169,15 +172,24 @@ var (
 
 // New constructs a workitem Service backed by conn with domain/search comment indexing wired.
 func New(conn *sql.DB, opts ...Option) *Service {
-	all := make([]Option, 0, len(opts)+1)
-	all = append(all, domainworkitem.WithSearchWriter(domainsearch.Writer()))
+	tx := platformdb.NewTxManager(conn)
+	all := make([]Option, 0, len(opts)+2)
+	all = append(all, domainworkitem.WithSearchWriter(domainsearch.Writer()), domainworkitem.WithRecordCreation(workitemcreate.New(tx)))
 	all = append(all, opts...)
-	return domainworkitem.NewService(platformdb.NewTxManager(conn), all...)
+	return domainworkitem.NewService(tx, RecordWrites(), all...)
+}
+
+// RecordWrites connects the production date projection and node start writers.
+func RecordWrites() domainworkitem.RecordWriteCollaborators {
+	return domainworkitem.RecordWriteCollaborators{
+		AutomationDates: automation.Writer(),
+		NodeStarts:      planning.NodeStartWriter(),
+	}
 }
 
 // DomainWriter returns the workitem domain's transaction-bound write contracts.
 func DomainWriter() Writer {
-	return domainworkitem.Writer()
+	return domainworkitem.Writer(RecordWrites())
 }
 
 // ProjectRoleDefaultCollaborator returns the definition publication collaborator backed by domain/workitem.

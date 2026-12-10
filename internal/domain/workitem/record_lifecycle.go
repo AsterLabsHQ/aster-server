@@ -142,7 +142,7 @@ func (s *Service) writeLifecycleChange(ctx context.Context, access recordAccess,
 		eventDate, result.ArchivedAt = *record.ArchivedAt, nil
 	}
 	var err error
-	result.Revision, err = recordLifecycleWriter{}.SetRecordArchivedAtTx(ctx, access.tx, access.actor.TenantID(), access.projectID, record.ID, result.ArchivedAt, record.Revision)
+	result.Revision, err = (recordLifecycleWriter{effects: s.recordWrites}).SetRecordArchivedAtTx(ctx, access.tx, access.actor.TenantID(), access.projectID, record.ID, result.ArchivedAt, record.Revision)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Record{}, conflict("stale_revision", "工作项已更新，请刷新后重试")
 	}

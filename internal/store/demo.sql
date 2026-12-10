@@ -64,14 +64,14 @@ SELECT tenant_id, project_id, 1, id, '', '{
     ]
 }'::jsonb
 FROM entity_types WHERE (tenant_id, project_id) = ('demo', '019b76da-a800-7afb-8cc7-19e3a0ae7724');
-INSERT INTO records (tenant_id, project_id, id, type_id, title, status, attributes, config_revision, flow_key) VALUES
-    ('demo', '019b76da-a800-7afb-8cc7-19e3a0ae7724', '019b76da-a800-7e34-a779-9aa59db4f3b1', 'shot', '山路相遇', 'in_progress', '{"shot_code":"SH010","shot_frames":144}', 1, ''),
-    ('demo', '019b76da-a800-7afb-8cc7-19e3a0ae7724', '019b76da-a800-7943-939f-c3f841111e4d', 'shot', '灯下告别', 'todo', '{"shot_code":"SH020","shot_frames":96}', 1, ''),
-    ('demo', '019b76da-a800-7afb-8cc7-19e3a0ae7724', '019b76da-a800-7a7e-a72e-1a1db27d0a42', 'asset', '阿岚', 'in_progress', '{"asset_class":"character"}', 1, ''),
-    ('demo', '019b76da-a800-7afb-8cc7-19e3a0ae7724', '019b76da-a800-7e9f-b49c-114185129b7d', 'asset', '阿禾', 'todo', '{"asset_class":"character"}', 1, ''),
-    ('demo', '019b76da-a800-7afb-8cc7-19e3a0ae7724', '019b76da-a800-7355-a2cb-45c84153a2a1', 'asset', '油灯', 'done', '{"asset_class":"prop"}', 1, ''),
-    ('demo', '019b76da-a800-7afb-8cc7-19e3a0ae7724', '019b76da-a800-7ace-b016-428607d88f5c', 'task', '阿岚建模', 'in_progress', '{"task_step":"modeling"}', 1, ''),
-    ('demo', '019b76da-a800-7afb-8cc7-19e3a0ae7724', '019b76da-a800-753e-924a-1d5d2e72d1c7', 'task', '阿岚绑定', 'todo', '{"task_step":"rigging"}', 1, '');
+INSERT INTO records (tenant_id, project_id, id, type_id, title, status, attributes, config_revision, flow_key, status_entered_at, status_entered_revision) VALUES
+    ('demo', '019b76da-a800-7afb-8cc7-19e3a0ae7724', '019b76da-a800-7e34-a779-9aa59db4f3b1', 'shot', '山路相遇', 'in_progress', '{"shot_code":"SH010","shot_frames":144}', 1, '', now(), 1),
+    ('demo', '019b76da-a800-7afb-8cc7-19e3a0ae7724', '019b76da-a800-7943-939f-c3f841111e4d', 'shot', '灯下告别', 'todo', '{"shot_code":"SH020","shot_frames":96}', 1, '', now(), 1),
+    ('demo', '019b76da-a800-7afb-8cc7-19e3a0ae7724', '019b76da-a800-7a7e-a72e-1a1db27d0a42', 'asset', '阿岚', 'in_progress', '{"asset_class":"character"}', 1, '', now(), 1),
+    ('demo', '019b76da-a800-7afb-8cc7-19e3a0ae7724', '019b76da-a800-7e9f-b49c-114185129b7d', 'asset', '阿禾', 'todo', '{"asset_class":"character"}', 1, '', now(), 1),
+    ('demo', '019b76da-a800-7afb-8cc7-19e3a0ae7724', '019b76da-a800-7355-a2cb-45c84153a2a1', 'asset', '油灯', 'done', '{"asset_class":"prop"}', 1, '', now(), 1),
+    ('demo', '019b76da-a800-7afb-8cc7-19e3a0ae7724', '019b76da-a800-7ace-b016-428607d88f5c', 'task', '阿岚建模', 'in_progress', '{"task_step":"modeling"}', 1, '', now(), 1),
+    ('demo', '019b76da-a800-7afb-8cc7-19e3a0ae7724', '019b76da-a800-753e-924a-1d5d2e72d1c7', 'task', '阿岚绑定', 'todo', '{"task_step":"rigging"}', 1, '', now(), 1);
 INSERT INTO tasks (tenant_id, project_id, id, owner_id) VALUES
     ('demo', '019b76da-a800-7afb-8cc7-19e3a0ae7724', '019b76da-a800-7ace-b016-428607d88f5c', '019b76da-a800-7a7e-a72e-1a1db27d0a42'),
     ('demo', '019b76da-a800-7afb-8cc7-19e3a0ae7724', '019b76da-a800-753e-924a-1d5d2e72d1c7', '019b76da-a800-7a7e-a72e-1a1db27d0a42');

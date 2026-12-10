@@ -428,7 +428,9 @@ func (s *Service) UpdatePanoramaView(ctx context.Context, actor Actor, viewID st
 		if bytes.Equal(previous, data) {
 			return current, nil
 		}
-		err = tx.QueryRowContext(ctx, `UPDATE panorama_views SET settings=$5,revision=revision+1
+		err = tx.QueryRowContext(ctx, `UPDATE panorama_views SET settings=$5,revision=revision+1,
+			search_metadata_changed_at=CASE WHEN settings->>'name' IS DISTINCT FROM $5::jsonb->>'name'
+				THEN `+searchMetadataChangeClockSQL+` ELSE search_metadata_changed_at END
 			WHERE (tenant_id,space_id,id,revision)=($1,$2,$3,$4) AND deleted_at IS NULL RETURNING revision`,
 			actor.TenantID(), before.SpaceID, before.ID, before.RowRevision, string(data)).Scan(&next.RowRevision)
 		if errors.Is(err, sql.ErrNoRows) {
@@ -526,7 +528,8 @@ func (s *Service) DeletePanoramaView(ctx context.Context, actor Actor, viewID st
 		if visible.Revision != revision {
 			return stalePanoramaViewRevision()
 		}
-		err = tx.QueryRowContext(ctx, `UPDATE panorama_views SET deleted_at=clock_timestamp(),deleted_by_member_id=$5,revision=revision+1
+		err = tx.QueryRowContext(ctx, `UPDATE panorama_views SET deleted_at=clock_timestamp(),deleted_by_member_id=$5,revision=revision+1,
+			search_metadata_changed_at=`+searchMetadataChangeClockSQL+`
 			WHERE (tenant_id,space_id,id,revision)=($1,$2,$3,$4) AND deleted_at IS NULL RETURNING revision`,
 			actor.TenantID(), view.SpaceID, view.ID, view.RowRevision, actor.MemberID()).Scan(&view.RowRevision)
 		if errors.Is(err, sql.ErrNoRows) {
@@ -630,7 +633,8 @@ func (s *Service) RestorePanoramaViewFromRecycleBin(ctx context.Context, actor A
 			return PanoramaView{}, stalePanoramaViewRevision()
 		}
 		err = tx.QueryRowContext(ctx, `UPDATE panorama_views
-			SET deleted_at=NULL,deleted_by_member_id=NULL,revision=revision+1,active_generation=active_generation+1
+			SET deleted_at=NULL,deleted_by_member_id=NULL,revision=revision+1,active_generation=active_generation+1,
+				search_metadata_changed_at=`+searchMetadataChangeClockSQL+`
 			WHERE (tenant_id,space_id,id,revision)=($1,$2,$3,$4) AND deleted_at IS NOT NULL RETURNING revision`,
 			actor.TenantID(), spaceID, viewID, entry.rowRevision).Scan(&entry.rowRevision)
 		if errors.Is(err, sql.ErrNoRows) {

@@ -30,7 +30,6 @@ import (
 	"ones.local/backend/internal/authz"
 	domainidentity "ones.local/backend/internal/domain/identity"
 	domainopenplatform "ones.local/backend/internal/domain/openplatform"
-	domainplanning "ones.local/backend/internal/domain/planning"
 	domainsearch "ones.local/backend/internal/domain/search"
 	domainworkitem "ones.local/backend/internal/domain/workitem"
 	platformdb "ones.local/backend/internal/platform/db"
@@ -187,7 +186,7 @@ func Register(server *kratoshttp.Server, cfg Config) error {
 	if len(cfg.WebhookSigningKey) != 0 && len(cfg.WebhookSigningKey) != 32 {
 		return errors.New("api webhook signing key must contain 32 bytes")
 	}
-	if planningSvc, ok := cfg.Planning.(*domainplanning.Service); ok && planningSvc != nil {
+	if planningSvc, ok := cfg.Planning.(planningHTTPService); ok {
 		if workItemSvc, ok := cfg.WorkItem.(*domainworkitem.Service); ok && workItemSvc != nil {
 			planningSvc.BindWorkItemWriter(workItemSvc.Writer())
 		}

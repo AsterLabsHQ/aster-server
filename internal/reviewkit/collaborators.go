@@ -28,6 +28,12 @@ type PreparedReviewElementAdd struct {
 	CreateDeliverable func(ctx context.Context) (string, error)
 }
 
+// PreparedReviewElementTrim separates the planning binding from the work item lifecycle change.
+type PreparedReviewElementTrim struct {
+	TrimBinding       func(context.Context) error
+	DeleteDeliverable func(context.Context) error
+}
+
 // PreparedReviewIssueRecord holds a validated issue creation ready to stage and finalize
 // inside the caller's transaction around inserting the record_review_issues receipt.
 type PreparedReviewIssueRecord struct {
@@ -51,7 +57,7 @@ type ReviewNodeWriteScope struct {
 	CheckRecordVisibility      func(ctx context.Context, recordID string, deleted bool) error
 	RequireReviewRevision      func(ctx context.Context, expected RecordNodeRevision) error
 	CurrentReviewRevision      func(ctx context.Context) (RecordNodeRevision, error)
-	PrepareTrimDeliverable     func(ctx context.Context, deliverableID string) (func(context.Context) error, error)
+	PrepareTrimDeliverable     func(ctx context.Context, deliverableID string) (PreparedReviewElementTrim, error)
 	PrepareAddReviewElement    func(ctx context.Context, elementKey string) (PreparedReviewElementAdd, error)
 	FinalizeReviewElementWrite func(ctx context.Context, eventType, deliverableID string) (json.RawMessage, error)
 	PrepareIssueRecord         func(ctx context.Context, input CreateIssueRecordInput) (PreparedReviewIssueRecord, error)

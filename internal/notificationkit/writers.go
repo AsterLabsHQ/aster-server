@@ -37,6 +37,20 @@ type RecordImportWrite struct {
 	ImportID string
 }
 
+type SpaceAccessNotificationKind string
+
+const (
+	SpaceAccessReviewNotification SpaceAccessNotificationKind = "space_access_review"
+	SpaceAccessResultNotification SpaceAccessNotificationKind = "space_access_result"
+)
+
+type SpaceAccessNotificationWrite struct {
+	TenantID, SpaceID, RequestID string
+	Kind                         SpaceAccessNotificationKind
+	Recipients                   []string
+	OccurredAt                   time.Time
+}
+
 type AutomationInboxWrite struct {
 	TenantID, ProjectID, RunID, RecordID, NodeID string
 	Attempt                                      int
@@ -59,6 +73,7 @@ type Writer struct {
 	AppendCommentMention        func(context.Context, *sql.Tx, CommentMentionWrite) error
 	AppendReviewIssue           func(context.Context, *sql.Tx, ReviewIssueWrite) error
 	AppendRecordImport          func(context.Context, *sql.Tx, RecordImportWrite) error
+	AppendSpaceAccess           func(context.Context, *sql.Tx, SpaceAccessNotificationWrite) error
 	WriteAutomationInbox        func(context.Context, *sql.Tx, AutomationInboxWrite) error
 	EnqueueMetricDigestInbox    func(context.Context, *sql.Tx, MetricDigestInboxWrite) (int, error)
 }

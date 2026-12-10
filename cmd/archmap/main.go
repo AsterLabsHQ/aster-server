@@ -1,4 +1,4 @@
-// Command archmap regenerates the architecture inventories for the freeze commit.
+// Command archmap regenerates the active SQL and frozen architecture inventories.
 package main
 
 import (
@@ -54,20 +54,22 @@ func run(ctx context.Context, repo, output string, check bool) error {
 	}
 	reports := []struct {
 		file     string
+		source   string
 		generate func(string, io.Writer) error
 	}{
-		{"dependency-map.md", func(root string, writer io.Writer) error {
+		{"dependency-map.md", source, func(root string, writer io.Writer) error {
 			return archmap.WriteGoDependencyMap(ctx, root, frozenBaseline, writer)
 		}},
-		{"table-ownership.yaml", archmap.WriteSQLInventory},
-		{"lock-and-cursor-inventory.md", func(root string, writer io.Writer) error {
+		{"table-ownership-frozen.yaml", source, archmap.WriteFrozenSQLInventory},
+		{"table-ownership.yaml", repo, archmap.WriteSQLInventory},
+		{"lock-and-cursor-inventory.md", source, func(root string, writer io.Writer) error {
 			const sourceURL = "https://github.com/AsterLabsHQ/aster-server/blob/" + frozenBaseline + "/"
 			return archmap.WriteLockInventory(root, sourceURL, writer)
 		}},
 	}
 	for _, report := range reports {
 		var content bytes.Buffer
-		if err := report.generate(source, &content); err != nil {
+		if err := report.generate(report.source, &content); err != nil {
 			return fmt.Errorf("generate %s: %w", report.file, err)
 		}
 		if err := deliverReport(filepath.Join(output, report.file), content.Bytes(), check); err != nil {
@@ -136,7 +138,7 @@ func deliverReport(path string, generated []byte, check bool) error {
 	}
 	// Git checkouts may convert committed LF to CRLF on Windows.
 	if !bytes.Equal(bytes.ReplaceAll(current, []byte("\r\n"), []byte("\n")), generated) {
-		return fmt.Errorf("%s differs from the frozen inventory", path)
+		return fmt.Errorf("%s differs from the generated inventory", path)
 	}
 	return nil
 }

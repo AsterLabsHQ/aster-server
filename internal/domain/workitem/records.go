@@ -165,9 +165,6 @@ func (s *Service) createRecordCommand(ctx context.Context, actor Actor, projectI
 	if err != nil {
 		return Record{}, invalid("invalid_fields", "字段值不是有效的 JSON")
 	}
-	digest := sha256.Sum256(body)
-	receiptScope := newIdempotencyReceiptScope(actor, projectID, createRecordOperation, key)
-	var result Record
 	var dateRules workitemkit.DateRulePlan
 	var dateRuleProjects []string
 	if s.planningHooks.RecordPendingDateRuleOnCreate.Plan != nil {
@@ -176,83 +173,16 @@ func (s *Service) createRecordCommand(ctx context.Context, actor Actor, projectI
 			dateRuleProjects = dateRules.ProjectIDs()
 		}
 	}
-	err = s.writeRecordWithCrossSpaceProjects(ctx, actor, projectID, input.CrossSpaceFieldValues, viewAnchorProject, dateRuleProjects, func(tx *sql.Tx, configRevision int64, targetsLocked, dateRuleProjectsLocked bool) error {
-		access, err := loadRecordWriteAccess(ctx, tx, actor, projectID)
-		if err != nil {
-			return err
-		}
-		if (public || guardedInitialLinks || input.CrossSpaceRelatedView != nil) && actor.IsApplication() {
-			if err := appInstallationAccess(ctx, tx, actor, applicationScopeWorkItemsRead, public); err != nil {
-				return err
-			}
-		}
-		if key != "" {
-			accepted, err := lookupIdempotencyReceipt(ctx, tx, receiptScope)
-			if err != nil {
-				return err
-			}
-			if accepted != nil {
-				var previous createRecordReceipt
-				if err := json.Unmarshal(accepted.response, &previous); err != nil {
-					return err
-				}
-				result, err = s.projectRecordReplay(ctx, tx, access, actor.TenantID(), projectID, previous.Record, false, previous.TaskTemplateSelectorFieldID)
-				if err != nil {
-					return err
-				}
-				if err := accepted.requireHash(digest, idempotencyConflictMessage); err != nil {
-					return err
-				}
-				if public && !previous.WorkItemRevision.Valid() {
-					return errors.New("create work item receipt has no scoped revision")
-				}
-				result.WorkItemRevision = previous.WorkItemRevision
-				return nil
-			}
-		}
-		if input.ExpectedConfigRevision != nil && *input.ExpectedConfigRevision != configRevision {
-			return conflict("stale_config_revision", "项目配置已更新，请重新加载创建表单后再提交")
-		}
-		if err := access.checkExpectedRoleDefaultsRevision(ctx, input.ExpectedRoleDefaultsRevision); err != nil {
-			return err
-		}
-		if !targetsLocked {
-			return crossSpaceLinkUnavailable()
-		}
-		var opts recordCreationOptions
-		if guard := input.CrossSpaceRelatedView; guard != nil {
-			opts.crossSpaceViewAttachment, err = resolveCrossSpaceViewAttachment(ctx, access, configRevision, input.TypeID, *guard)
-			if err != nil {
-				return err
-			}
-		}
-
-		record, selectorFieldID, err := s.createRecordWithPipelineInTransaction(ctx, tx, access, actor, projectID, configRevision, input, opts, dateRules, dateRuleProjectsLocked)
-		if err != nil {
-			return err
-		}
-		receipt := createRecordReceipt{TaskTemplateSelectorFieldID: selectorFieldID}
-		result, err = access.projectRecord(ctx, record)
-		if err != nil {
-			return err
-		}
-		if public || key != "" {
-			result.WorkItemRevision, err = access.workItemRevision(ctx, result.ID, authzsql.NotDeleted)
-			if err != nil {
-				return err
-			}
-		}
-		if key != "" {
-			receipt.Record = recordReceipt(result, record.Values)
-			receipt.WorkItemRevision = result.WorkItemRevision
-			return saveIdempotencyReceipt(ctx, tx, receiptScope, digest, receipt)
-		}
-		return nil
-	})
-	if err != nil {
-		return Record{}, err
+	if s.recordCreation == nil {
+		return Record{}, errors.New("work item creation use case not configured")
 	}
-	return result, nil
+	return s.recordCreation.Create(ctx, &RecordCreationRequest{
+		service: s, actor: actor, projectID: projectID, input: input, public: public,
+		guardedInitialLinks: guardedInitialLinks, viewAnchorProject: viewAnchorProject,
+		dateRules: dateRules, dateRuleProjects: dateRuleProjects,
+		receiptScope: newIdempotencyReceiptScope(actor, projectID, createRecordOperation, key),
+		digest:       sha256.Sum256(body),
+	})
 }
 
 type createRecordReceipt struct {
@@ -500,64 +430,6 @@ func (s *Service) createRecordInTransaction(ctx context.Context, tx *sql.Tx, acc
 	return creation.Record, nil
 }
 
-func (s *Service) createRecordWithPipelineInTransaction(ctx context.Context, tx *sql.Tx, access recordAccess, actor Actor,
-	projectID string, configRevision int64, input CreateWorkItemInput, opts recordCreationOptions,
-	dateRules workitemkit.DateRulePlan, dateRuleProjectsLocked bool,
-) (Record, string, error) {
-	if automationExecutionForActor(ctx, actor) != nil {
-		return Record{}, "", automationkit.AuthorityUnavailable()
-	}
-	creation, initialLinks, err := s.stageRecordWithInitialLinks(ctx, tx, access, actor, projectID, configRevision, input, opts)
-	if err != nil {
-		return Record{}, "", err
-	}
-	record := creation.Record
-	var selected workitemkit.SelectedTaskTemplate
-	if s.planningHooks.PlanDeliverableAndSchedule.SelectCreateTaskTemplate != nil {
-		selected, err = s.planningHooks.PlanDeliverableAndSchedule.SelectCreateTaskTemplate(ctx, tx, actor, projectID, access.admin, access.writing, configRevision, record, input.TaskTemplate)
-		if err != nil {
-			return Record{}, "", err
-		}
-		if selected.Template != nil && selected.HoldsInitialNode && creation.flow != nil && creation.flow.NodeFlow != nil {
-			creation.holdInitialNode = true
-		}
-	}
-	if err := s.finishRecordWithInitialLinks(ctx, access, creation, initialLinks); err != nil {
-		return Record{}, "", err
-	}
-	var selectorFieldID string
-	if selected.Template != nil && s.planningHooks.PlanDeliverableAndSchedule.ApplyCreateTaskTemplate != nil {
-		record.TaskTemplateApplication, err = s.planningHooks.PlanDeliverableAndSchedule.ApplyCreateTaskTemplate(ctx, tx, actor, projectID, access.admin, access.writing, configRevision, record, selected, input.TaskTemplate)
-		if err != nil {
-			return Record{}, "", err
-		}
-		selectorFieldID = selected.SelectorFieldID
-	}
-	if s.planningHooks.RecordPendingDateRuleOnCreate.Apply != nil && creation.flow != nil && creation.flow.NodeFlow != nil {
-		record, err = s.planningHooks.RecordPendingDateRuleOnCreate.Apply(ctx, tx, actor, projectID, access.admin, access.writing, record, creation.flow.NodeFlow, dateRules, dateRuleProjectsLocked)
-		if err != nil {
-			return Record{}, "", err
-		}
-	}
-	seeds := []string{record.ID}
-	if record.TaskTemplateApplication != nil {
-		seeds = append(seeds, record.TaskTemplateApplication.TaskIDs...)
-	}
-	changed, err := s.reconcileDeliverableAutomaticNodes(ctx, tx, actor, projectID, seeds...)
-	if err != nil {
-		return Record{}, "", err
-	}
-	if len(changed) != 0 {
-		application := record.TaskTemplateApplication
-		record, err = findFullRecord(ctx, tx, actor.TenantID(), projectID, record.ID)
-		if err != nil {
-			return Record{}, "", err
-		}
-		record.TaskTemplateApplication = application
-	}
-	return record, selectorFieldID, nil
-}
-
 func (s *Service) stageRecordWithInitialLinks(ctx context.Context, tx *sql.Tx, access recordAccess, actor Actor, projectID string, configRevision int64,
 	input CreateWorkItemInput, opts recordCreationOptions,
 ) (recordCreation, []Link, error) {
@@ -652,7 +524,7 @@ func (s *Service) stagePreparedRecordCreation(ctx context.Context, tx *sql.Tx, a
 		return recordCreation{}, err
 	}
 	startDate, dueDate, estimateMinutes := scheduleColumns(result.Schedule)
-	if err := (recordCommandWriter{}).CreateRecordTx(ctx, tx, workitemkit.CreateRecordRow{
+	if err := (recordCommandWriter{effects: s.recordWrites}).CreateRecordTx(ctx, tx, workitemkit.CreateRecordRow{
 		TenantID: actor.TenantID(), ProjectID: projectID, ID: result.ID, TypeID: result.TypeID, Title: result.Title, Status: result.Status,
 		Attributes: string(attributes), ConfigRevision: configRevision,
 		PlannedStartDate: startDate, PlannedDueDate: dueDate, EstimateMinutes: estimateMinutes, FlowKey: result.WorkflowID,
@@ -702,7 +574,7 @@ func (s *Service) finishRecordCreation(ctx context.Context, access recordAccess,
 		}
 		if !creation.holdInitialNode {
 			state := newRecordNodeState(*creation.flow.NodeFlow)
-			if err := saveRecordNodeState(ctx, tx, actor.TenantID(), projectID, result.ID, state); err != nil {
+			if err := saveRecordNodeState(ctx, tx, s.recordWrites.NodeStarts, actor.TenantID(), projectID, result.ID, state); err != nil {
 				return err
 			}
 			startedNode = &state.Attempts[0]
@@ -1229,7 +1101,7 @@ func (s *Service) applyRecordUpdate(ctx context.Context, access recordAccess, co
 		}
 	}
 	startDate, dueDate, estimateMinutes := scheduleColumns(result.Schedule)
-	result.Revision, err = (recordCommandWriter{}).UpdateRecordTx(ctx, tx, workitemkit.UpdateRecordRow{
+	result.Revision, err = (recordCommandWriter{effects: s.recordWrites}).UpdateRecordTx(ctx, tx, workitemkit.UpdateRecordRow{
 		TenantID: actor.TenantID(), ProjectID: projectID, RecordID: recordID, Status: result.Status, Title: result.Title,
 		Attributes: string(attributes), Revision: before.Revision,
 		PlannedStartDate: startDate, PlannedDueDate: dueDate, EstimateMinutes: estimateMinutes,
@@ -1255,7 +1127,7 @@ func (s *Service) applyRecordUpdate(ctx context.Context, access recordAccess, co
 	}
 	var revokedAttempts []recordNodeAttemptRef
 	if len(changedRoleIDs) > 0 {
-		revokedAttempts, err = invalidateRecordNodeRoleVotes(ctx, tx, actor.TenantID(), projectID, recordID, before.RoleAssignments, result.RoleAssignments)
+		revokedAttempts, err = invalidateRecordNodeRoleVotes(ctx, tx, s.recordWrites.NodeStarts, actor.TenantID(), projectID, recordID, before.RoleAssignments, result.RoleAssignments)
 		if err != nil {
 			return Record{}, err
 		}
@@ -1419,7 +1291,7 @@ func (a recordPipelineAdapter) CreateRecordTx(ctx context.Context, tx *sql.Tx, r
 
 func (a recordPipelineAdapter) CreateRecordWithPipelineTx(ctx context.Context, tx *sql.Tx, req workitemkit.CreateRecordTxRequest, datePlan workitemkit.DateRulePlan, dateRuleProjectsLocked bool) (Record, string, error) {
 	access := recordAccessFromContext(tx, req.Access)
-	return a.service.createRecordWithPipelineInTransaction(ctx, tx, access, req.Access.Actor, req.Access.ProjectID, req.ConfigRevision, req.Input, creationOptionsFromRequest(req), datePlan, dateRuleProjectsLocked)
+	return a.service.runRecordCreation(ctx, access, req.ConfigRevision, req.Input, creationOptionsFromRequest(req), datePlan, dateRuleProjectsLocked)
 }
 
 func (a recordPipelineAdapter) PrepareRecordCreationTx(ctx context.Context, tx *sql.Tx, req workitemkit.CreateRecordTxRequest, write bool) (workitemkit.PreparedRecordCreation, error) {

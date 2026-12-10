@@ -2,8 +2,6 @@ package planning
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 
 	"ones.local/backend/internal/authz"
@@ -240,65 +238,6 @@ func (s *Service) PreviewRecordPlanDraft(ctx context.Context, actor Actor, proje
 			},
 		}
 		return nil
-	})
-	return result, err
-}
-
-// PublishRecordPlanDraft verifies the preview hash and commits all staged draft edits atomically.
-func (s *Service) PublishRecordPlanDraft(ctx context.Context, actor Actor, projectID, recordID string, input PublishRecordPlanDraftInput) (RecordPlanDraftPublishResult, error) {
-	ctx = planningkit.WithWriter(ctx, s.Writer())
-	decoded, err := hex.DecodeString(input.PreviewHash)
-	if !input.valid() || err != nil || len(decoded) != sha256.Size || hex.EncodeToString(decoded) != input.PreviewHash {
-		return RecordPlanDraftPublishResult{}, invalidRecordPlanDraft()
-	}
-	var result RecordPlanDraftPublishResult
-	err = s.writeRecordPlanDraft(ctx, actor, projectID, recordID, input.Revision, publishPlanDraft, func(ctx context.Context, draft recordPlanDraftAccess, state recordPlanDraftState) error {
-		head := state.head
-		if len(head.cells) == 0 {
-			return invalidRecordPlanDraft()
-		}
-		snapshot, err := draft.snapshot(ctx, head, input.Direction)
-		if err != nil {
-			return err
-		}
-		proposal, err := draft.preview(ctx, snapshot, head, input.Direction, input.PreviewHash)
-		if err != nil {
-			return err
-		}
-		applied, err := applyRecordPlanSchedule(ctx, draft.access, draft.configRevision, snapshot, proposal.items)
-		if err != nil {
-			return err
-		}
-		if err := draft.publishDetails(ctx, snapshot, head.edits(), proposal, &applied); err != nil {
-			return err
-		}
-		if err := draft.persistDraftCells(ctx, head.revision, nil, nil, nil); err != nil {
-			return err
-		}
-		revision, err := draft.visibleRevision(nil, state.scope.pin)
-		if err != nil {
-			return err
-		}
-		var createdBaseline *RecordPlanBaselineSummary
-		if input.CreateBaseline != nil {
-			refreshedRoot, err := findRecord(ctx, draft.access.tx, actor.TenantID(), projectID, recordID)
-			if err != nil {
-				return err
-			}
-			summary, err := createRecordPlanBaselineInTx(ctx, draft.access, draft.configRevision, refreshedRoot, *input.CreateBaseline)
-			if err != nil {
-				return err
-			}
-			createdBaseline = &summary
-		}
-		result = RecordPlanDraftPublishResult{
-			Revision:                      revision,
-			Baseline:                      createdBaseline,
-			RecordPlanScheduleApplyResult: applied.RecordPlanScheduleApplyResult,
-		}
-		return draft.access.appendEvent(ctx, planningkit.RecordPlanDraftPublishedEvent, "work_item_plan", recordID, head.revision+1, map[string]any{
-			"draftRevision": head.revision, "planRevision": result.PlanRevision, "recordRevision": result.RecordRevision, "changedCount": result.ChangedCount,
-		})
 	})
 	return result, err
 }

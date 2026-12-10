@@ -465,20 +465,28 @@ func (s *Service) writeProjectWithTenantGuard(ctx context.Context, actor Actor, 
 	guardTenant bool, fn func(*sql.Tx, int64) error,
 ) error {
 	return s.tx.ReadWrite(ctx, func(tx *sql.Tx) error {
-		if guardTenant {
-			if err := lockTenantDirectory(ctx, tx, actor.TenantID(), false); err != nil {
-				return err
-			}
-		}
-		revision, err := projectRevisionForScope(ctx, tx, actor, projectID, applicationScope, true)
+		revision, err := lockProjectWriteRevision(ctx, tx, actor, projectID, applicationScope, guardTenant)
 		if err != nil {
 			return err
 		}
-		if revision == 0 {
-			return conflict("project_unpublished", "项目配置尚未发布")
-		}
 		return fn(tx, revision)
 	})
+}
+
+func lockProjectWriteRevision(ctx context.Context, tx *sql.Tx, actor Actor, projectID, applicationScope string, guardTenant bool) (int64, error) {
+	if guardTenant {
+		if err := lockTenantDirectory(ctx, tx, actor.TenantID(), false); err != nil {
+			return 0, err
+		}
+	}
+	revision, err := projectRevisionForScope(ctx, tx, actor, projectID, applicationScope, true)
+	if err != nil {
+		return 0, err
+	}
+	if revision == 0 {
+		return 0, conflict("project_unpublished", "项目配置尚未发布")
+	}
+	return revision, nil
 }
 
 func activePermissionGroupIDs(ctx context.Context, tx *sql.Tx, actor Actor, projectID, spaceID string) ([]string, error) {

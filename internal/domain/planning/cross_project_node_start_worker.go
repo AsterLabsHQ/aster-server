@@ -129,7 +129,7 @@ func deferCrossProjectNodeStart(ctx context.Context, tx *sql.Tx, jobID int64, at
 }
 
 func (command nodeStartReconciliation) reconcile(ctx context.Context) error {
-	access := newSystemPlanAccess(command.tx, command.tenantID, command.projectID, command.service.effectiveWorkItem(ctx), command.service.projectEvents)
+	access := newSystemPlanAccess(command.tx, command.tenantID, command.projectID, command.service.effectiveWorkItem(ctx), command.service.projectEvents, command.service.automationDates)
 	return reconcileRecordNodeStartAttemptsWithCauses(ctx, access, command.recordID, false, true, &command)
 }
 
@@ -248,7 +248,7 @@ func (s *Service) wakePlanNodeStartsWithEvidence(ctx context.Context, tx *sql.Tx
 	if err != nil {
 		return nil, err
 	}
-	access := newPlanAccess(tx, actor, projectID, s.effectiveWorkItem(ctx), s.projectEvents)
+	access := newPlanAccess(tx, actor, projectID, s.effectiveWorkItem(ctx), s.projectEvents, s.automationDates)
 	for _, ownerID := range owners {
 		if internal {
 			command := nodeStartReconciliation{

@@ -230,22 +230,25 @@ func (s *Service) bindReviewNodeWriteScope(scope recordReviewNodeScope, flow rec
 			revisions, err := scope.loadRecordNodeRevisions(ctx, scope.source, []recordNodeRevisionRequest{request})
 			return revisions[request.recordNodeRevisionKey], err
 		},
-		PrepareTrimDeliverable: func(ctx context.Context, deliverableID string) (func(context.Context) error, error) {
+		PrepareTrimDeliverable: func(ctx context.Context, deliverableID string) (reviewkit.PreparedReviewElementTrim, error) {
 			child, err := findFullRecordIncludingArchived(ctx, tx, tenantID, projectID, deliverableID)
 			if err != nil {
-				return nil, err
+				return reviewkit.PreparedReviewElementTrim{}, err
 			}
-			return func(ctx context.Context) error {
-				if trim := s.planningHooks.PlanDeliverableAndSchedule.TrimReviewElementDeliverableBinding; trim != nil {
-					if err := trim(ctx, tx, tenantID, projectID, deliverableID, scope.attempt); err != nil {
+			return reviewkit.PreparedReviewElementTrim{
+				TrimBinding: func(ctx context.Context) error {
+					if trim := s.planningHooks.PlanDeliverableAndSchedule.TrimReviewElementDeliverableBinding; trim != nil {
+						return trim(ctx, tx, tenantID, projectID, deliverableID, scope.attempt)
+					}
+					return nil
+				},
+				DeleteDeliverable: func(ctx context.Context) error {
+					if err := s.checkRecordRecycleChange(ctx, scope.recordAccess, child, recordDeleteAction, nil, nil); err != nil {
 						return err
 					}
-				}
-				if err := s.checkRecordRecycleChange(ctx, scope.recordAccess, child, recordDeleteAction, nil, nil); err != nil {
+					_, err := s.writeRecordDeleted(ctx, scope.recordAccess, child)
 					return err
-				}
-				_, err := s.writeRecordDeleted(ctx, scope.recordAccess, child)
-				return err
+				},
 			}, nil
 		},
 		PrepareAddReviewElement: func(ctx context.Context, elementKey string) (reviewkit.PreparedReviewElementAdd, error) {

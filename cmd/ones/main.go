@@ -43,6 +43,7 @@ import (
 	queryviews "ones.local/backend/internal/query/views"
 	queryworkitem "ones.local/backend/internal/query/workitem"
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/usecase/nodecomplete"
 	"ones.local/backend/internal/workitemkit"
 )
 
@@ -251,7 +252,7 @@ func run(args []string) (runErr error) {
 		imports := api.NewImportExportService(txManager, repo)
 		workItems := api.NewWorkItemService(txManager, repo)
 		planningService.BindWorkItemWriter(workItems.Writer())
-		stopWorkers := startWorkflowJobs(processContext, planningService, crossSpace, definitions, imports, workItems)
+		stopWorkers := startWorkflowJobs(processContext, planningService, crossSpace, definitions, imports, nodecomplete.New(txManager, workItems))
 		<-processContext.Done()
 		stopWorkers()
 		return nil
@@ -274,7 +275,7 @@ func newStore(db *sql.DB, hooks crossspacekit.Hooks, opts ...store.StoreOption) 
 		store.WithReviewWriter(review.Writer()),
 		store.WithProjectRecordFlowWriter(definition.RecordFlowWriter()),
 		store.WithSearchWriter(domainsearch.Writer()),
-		store.WithWorkItemWriter(domainworkitem.Writer()))
+		store.WithWorkItemWriter(api.WorkItemWriter()))
 	all = append(all, opts...)
 	return store.New(db, all...)
 }
@@ -394,7 +395,7 @@ func serve(txManager *platformdb.TxManager, identities *identity.Service, crossS
 		MemberOIDC:        memberLogin,
 		Identity:          identities,
 		HolidayCalendars:  planningService,
-		Planning:          planningService,
+		Planning:          api.NewPlanningHTTPService(txManager, planningService),
 		OpenPlatform:      openPlatform,
 		Views:             viewsReader,
 		ViewsWrite:        api.NewViewsService(txManager, planningRegionalHolidayReader),
@@ -435,7 +436,7 @@ func serve(txManager *platformdb.TxManager, identities *identity.Service, crossS
 		kratos.StopTimeout(gracefulStopTimeout(cfg.HTTP.Timeout)),
 	}
 	if cfg.Serve.InlineWorkflowJobs {
-		stopRaw := startWorkflowJobs(context.Background(), planningService, crossSpace, definitions, imports, workItems)
+		stopRaw := startWorkflowJobs(context.Background(), planningService, crossSpace, definitions, imports, nodecomplete.New(txManager, workItems))
 		var stopOnce sync.Once
 		stopWorkers := func() { stopOnce.Do(stopRaw) }
 		defer stopWorkers()

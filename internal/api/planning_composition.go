@@ -9,9 +9,9 @@ import (
 	planningapi "ones.local/backend/internal/api/planning"
 	"ones.local/backend/internal/authz"
 	"ones.local/backend/internal/crossspacekit"
+	"ones.local/backend/internal/domain/automation"
 	"ones.local/backend/internal/domain/notification"
 	"ones.local/backend/internal/domain/planning"
-	domainworkitem "ones.local/backend/internal/domain/workitem"
 	"ones.local/backend/internal/notificationkit"
 	"ones.local/backend/internal/planningkit"
 	platformdb "ones.local/backend/internal/platform/db"
@@ -30,7 +30,7 @@ func NewPlanningService(tx *platformdb.TxManager) *planning.Service {
 		crossSpaceHooks = NewCrossSpaceService(tx.DB()).Hooks()
 	}
 	var svc *planning.Service
-	workItemWriter := domainworkitem.Writer()
+	workItemWriter := WorkItemWriter()
 	bindEventCtx := func(ctx context.Context) context.Context {
 		if _, ok := notificationkit.WriterFrom(ctx); !ok {
 			ctx = notificationkit.WithWriter(ctx, notification.Writer())
@@ -60,6 +60,7 @@ func NewPlanningService(tx *platformdb.TxManager) *planning.Service {
 			return store.AppendPlanningProjectEventTx(bindEventCtx(ctx), sqlTx, actor, projectID, eventType, resourceType, resourceID, revision, details)
 		})),
 		planning.WithWorkItemWriter(workItemWriter),
+		planning.WithAutomationWriter(automation.Writer()),
 		planning.WithDateRuleBindingsCollaborators(planningkit.DateRuleBindingsCollaborators{
 			VerifyEndpoint: func(ctx context.Context, tx *sql.Tx, actor planningkit.Actor, endpoint planningkit.CrossProjectPlanEndpoint, write bool) (planningkit.DateRuleBindingVersion, error) {
 				return svc.VerifyEndpoint(ctx, tx, actor, endpoint, write)
