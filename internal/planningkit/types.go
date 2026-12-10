@@ -6,13 +6,12 @@ import (
 	"encoding/hex"
 	"errors"
 	"net/http"
-	"regexp"
 	"slices"
 	"strings"
-	"time"
 
 	"ones.local/backend/internal/platform/errs"
 	platformid "ones.local/backend/internal/platform/id"
+	"ones.local/backend/internal/platform/validate"
 )
 
 const (
@@ -25,7 +24,7 @@ const (
 	NodeScheduleModeDynamic   = "dynamic"
 )
 
-var configIdentifier = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,128}$`)
+var configIdentifier = validate.ConfigIdentifierPattern
 
 // CrossProjectPlanEndpoint identifies a peer project plan activity endpoint.
 type CrossProjectPlanEndpoint struct {
@@ -140,11 +139,7 @@ func (schedule *Schedule) Equal(other *Schedule) bool {
 
 // ValidScheduleDate reports whether value is empty or a valid YYYY-MM-DD date.
 func ValidScheduleDate(value string) bool {
-	if value == "" {
-		return true
-	}
-	date, err := time.Parse(time.DateOnly, value)
-	return err == nil && date.Year() > 0 && date.Format(time.DateOnly) == value
+	return validate.ValidScheduleDate(value)
 }
 
 // NormalizeSchedule validates and normalizes a planned schedule value.

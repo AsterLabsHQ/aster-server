@@ -5,6 +5,9 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+
+	"ones.local/backend/internal/definitionkit/configengine"
+	"ones.local/backend/internal/platform/validate"
 )
 
 type recordDetailMetricContext struct {
@@ -83,7 +86,7 @@ func (detail recordDetailMetricContext) prepareChart(ctx context.Context, chart 
 	if plan.input.Object != "" {
 		return panoramaMetricPlan{}, MetricChartDisplay{}, recordDetailMetricUnavailable()
 	}
-	allowedTypes, err := projectDetailMetricSourceTypeIDs(detail.definition, detail.kind, chart.Source)
+	allowedTypes, err := configengine.ProjectDetailMetricSourceTypeIDs(detail.definition, detail.kind, chart.Source)
 	if err != nil {
 		return panoramaMetricPlan{}, MetricChartDisplay{}, recordDetailMetricUnavailable()
 	}
@@ -91,7 +94,7 @@ func (detail recordDetailMetricContext) prepareChart(ctx context.Context, chart 
 	if err != nil {
 		return panoramaMetricPlan{}, MetricChartDisplay{}, err
 	}
-	sources, kinds, err := loadProjectMetricSources(ctx, detail.access, detail.project, detail.spaceName, sliceOrEmpty(allowedTypes), detail.definitionRevision, plan.input)
+	sources, kinds, err := loadProjectMetricSources(ctx, detail.access, detail.project, detail.spaceName, validate.SliceOrEmpty(allowedTypes), detail.definitionRevision, plan.input)
 	if err != nil {
 		return panoramaMetricPlan{}, MetricChartDisplay{}, err
 	}
@@ -104,7 +107,7 @@ func (detail recordDetailMetricContext) prepareChart(ctx context.Context, chart 
 	if err := plan.resolveSources(ctx, detail.access.tx, detail.access.actor, detail.project.SpaceID, sources, kinds); err != nil {
 		return panoramaMetricPlan{}, MetricChartDisplay{}, recordDetailMetricChartQueryError(err)
 	}
-	display, err := normalizeMetricChartDisplay(chart.Display, plan.input)
+	display, err := configengine.NormalizeMetricChartDisplay(chart.Display, plan.input)
 	if err != nil {
 		return panoramaMetricPlan{}, MetricChartDisplay{}, recordDetailMetricChartQueryError(err)
 	}

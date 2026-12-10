@@ -6,17 +6,18 @@ import (
 	"slices"
 
 	"ones.local/backend/internal/authzsql"
+	"ones.local/backend/internal/definitionkit/configengine"
 )
 
 type projectViewSettingsProjection struct {
 	access       recordAccess
-	catalog      viewCatalog
+	catalog      configengine.ViewCatalog
 	readable     map[string]map[string]bool
 	visibleTypes map[string]bool
 	role         string
 }
 
-func newProjectViewSettingsProjection(access recordAccess, catalog viewCatalog, role string) projectViewSettingsProjection {
+func newProjectViewSettingsProjection(access recordAccess, catalog configengine.ViewCatalog, role string) projectViewSettingsProjection {
 	access.admin = role == "admin"
 	return projectViewSettingsProjection{
 		access: access, catalog: catalog, readable: make(map[string]map[string]bool), visibleTypes: make(map[string]bool), role: role,
@@ -48,7 +49,7 @@ func (projection projectViewSettingsProjection) metadata(ctx context.Context, vi
 	if view.CanDelete && !projection.access.actor.IsApplication() {
 		view.LifecycleRevision = projectViewLifecycleRevision(projection.access.actor, projection.access.projectID, view.ID, false, view.Revision)
 	}
-	view.Stale = projection.catalog.validateSaved(*view) != nil
+	view.Stale = projection.catalog.ValidateSaved(*view) != nil
 	if view.Mode == projectViewModeTree && view.Stale {
 		view.CanQuery = false
 	}
@@ -58,7 +59,7 @@ func (projection projectViewSettingsProjection) metadata(ctx context.Context, vi
 }
 
 func (projection projectViewSettingsProjection) projectTreeSettings(ctx context.Context, view *SavedView) error {
-	tree, err := resolveProjectTreeView(projection.catalog.definition, *view)
+	tree, err := configengine.ResolveProjectTreeView(projection.catalog.Definition, *view)
 	if err != nil {
 		view.TreeRevisionState = "stale"
 		if view.Tree != nil && !projection.access.admin {
@@ -121,7 +122,7 @@ func (projection projectViewSettingsProjection) treeLevelFields(ctx context.Cont
 	}
 	visible, cached := projection.visibleTypes[typeID]
 	if !cached {
-		kind, exists := projection.catalog.types[typeID]
+		kind, exists := projection.catalog.Types[typeID]
 		visible = exists && len(kind.ReadGroupIDs) == 0
 		if exists && !visible {
 			var err error
@@ -144,7 +145,7 @@ func (projection projectViewSettingsProjection) readableFields(ctx context.Conte
 	if cached, exists := projection.readable[typeID]; exists {
 		return cached, nil
 	}
-	fields := indexBy(projection.catalog.types[typeID].Fields, func(field Field) string { return field.ID })
+	fields := indexBy(projection.catalog.Types[typeID].Fields, func(field Field) string { return field.ID })
 	readable := make(map[string]bool, len(fields))
 	var groups []string
 	if projection.access.writing {

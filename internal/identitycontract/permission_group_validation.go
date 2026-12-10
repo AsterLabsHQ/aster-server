@@ -1,7 +1,6 @@
 package identitycontract
 
 import (
-	"regexp"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -9,11 +8,12 @@ import (
 	"github.com/google/uuid"
 
 	"ones.local/backend/internal/platform/errs"
+	"ones.local/backend/internal/platform/validate"
 )
 
 const maxPermissionGroupRoster = 1000
 
-var permissionGroupRosterID = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,128}$`)
+var permissionGroupRosterID = validate.ConfigIdentifierPattern
 
 func NormalizePermissionGroupInput(name string, members []string) (string, []string, error) {
 	name = strings.TrimSpace(name)

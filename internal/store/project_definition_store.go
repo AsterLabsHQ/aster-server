@@ -1,12 +1,13 @@
 package store
 
 import (
-	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"slices"
+
+	"ones.local/backend/internal/definitionkit/configengine"
 )
 
 const maxProjectDefinitionBytes = 1 << 20
@@ -41,8 +42,8 @@ func materializeProjectDefinition(definition ProjectDefinition) ProjectConfig {
 		materialized := Type{ID: kind.ID, Key: kind.Key, Name: kind.Name, IsTask: kind.IsTask, Disabled: kind.Disabled, Visibility: kind.Visibility,
 			ReadGroupIDs: slices.Clone(kind.ReadGroupIDs), ActionPolicy: kind.ActionPolicy,
 			WorkTimeTracking: kind.WorkTimeTracking,
-			OverallSchedule:  cloneWorkItemOverallSchedule(kind.OverallSchedule),
-			VisibilityRules:  cloneWorkItemVisibilityRules(kind.VisibilityRules),
+			OverallSchedule:  configengine.CloneWorkItemOverallSchedule(kind.OverallSchedule),
+			VisibilityRules:  configengine.CloneWorkItemVisibilityRules(kind.VisibilityRules),
 			Fields:           make([]Field, 0, len(kind.FieldBindings)), Workflow: defaultWorkflow()}
 		for _, binding := range kind.FieldBindings {
 			materialized.Fields = append(materialized.Fields, binding.AsProjectField(fields[binding.FieldID]))
@@ -58,26 +59,4 @@ func materializeProjectDefinition(definition ProjectDefinition) ProjectConfig {
 		config.Types = append(config.Types, materialized)
 	}
 	return config
-}
-
-// validateProjectPublicationInScope validates a definition before it is published, including its
-// references to the space's permission groups.
-func validateProjectPublicationInScope(ctx context.Context, tx *sql.Tx, tenantID, spaceID string, draft ProjectDefinition) error {
-	if err := validateProjectPublication(draft); err != nil {
-		return err
-	}
-	return validateSpacePermissionGroupReferences(ctx, tx, tenantID, spaceID, draft)
-}
-
-func validateSpacePermissionGroupReferences(ctx context.Context, tx *sql.Tx, tenantID, spaceID string, draft ProjectDefinition) error {
-	if err := validateSpaceActionPolicyGroups(ctx, tx, tenantID, spaceID, draft); err != nil {
-		return err
-	}
-	return validateSpaceReadWriteGroupReferences(ctx, tx, tenantID, spaceID, draft)
-}
-
-func sameDefinition[T any](a, b T) bool {
-	left, leftErr := json.Marshal(a)
-	right, rightErr := json.Marshal(b)
-	return leftErr == nil && rightErr == nil && bytes.Equal(left, right)
 }

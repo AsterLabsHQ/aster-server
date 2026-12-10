@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"ones.local/backend/internal/authz"
+	"ones.local/backend/internal/authzread"
 	"ones.local/backend/internal/eventkit"
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/platform/errs"
@@ -245,25 +246,8 @@ func requireEventInstallationScope(ctx context.Context, tx *sql.Tx, actor EventA
 }
 
 func requireEventProjectAdmin(ctx context.Context, tx *sql.Tx, subject authz.Subject, projectID string, lock bool) error {
-	if lock {
-		return lockProjectAdmin(ctx, tx, subject, projectID)
-	}
-	var role string
-	err := tx.QueryRowContext(ctx, `SELECT m.role
-        FROM projects p JOIN project_members m ON (m.tenant_id,m.project_id)=(p.tenant_id,p.id)
-        WHERE p.tenant_id=$1 AND p.id=$3 AND project_scope_is_active(p.tenant_id,p.id)
-        AND m.member_id=$2 AND `+tenantMemberActiveSQL,
-		subject.TenantID(), subject.MemberID(), projectID).Scan(&role)
-	if errors.Is(err, sql.ErrNoRows) {
-		return missingProject()
-	}
-	if err != nil {
-		return err
-	}
-	if role != "admin" {
-		return errs.Forbidden("project_admin_required", "需要项目管理员权限")
-	}
-	return nil
+	_, err := authzread.RequireConfigAdmin(ctx, tx, subject, projectID, lock)
+	return err
 }
 
 func lockEventProject(ctx context.Context, tx *sql.Tx, tenantID, projectID, installationID string) error {

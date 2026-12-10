@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"maps"
 	"slices"
+
+	"ones.local/backend/internal/definitionkit/configengine"
 )
 
 type publicFormulaFieldProof struct {
@@ -137,7 +139,7 @@ func publicFormulaRollupProof(projectID string, rollup ProjectRollup, types map[
 		slices.ContainsFunc(rollup.Path, func(hop ProjectRollupHop) bool { return hop.Kind == rollupChildrenHop }) {
 		return publicFormulaFieldProof{}, false
 	}
-	terminal, err := rollupTerminalTypes(rollup, types, relations)
+	terminal, err := configengine.RollupTerminalTypes(rollup, types, relations)
 	if err != nil {
 		return publicFormulaFieldProof{}, false
 	}

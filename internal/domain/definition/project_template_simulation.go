@@ -3,14 +3,12 @@ package definition
 import (
 	"context"
 	"database/sql"
+
+	"ones.local/backend/internal/definitionkit/configengine"
 )
 
 func (s *Service) SimulateTemplateDraft(ctx context.Context, actor Actor, templateID string, input TemplateSimulationInput) (TemplateSimulationResult, error) {
-	runtime, err := s.requireConfigRuntime()
-	if err != nil {
-		return TemplateSimulationResult{}, err
-	}
-	if err := runtime.ValidateTemplateSimulationInput(input); err != nil {
+	if err := configengine.ValidateTemplateSimulationInput(input); err != nil {
 		return TemplateSimulationResult{}, err
 	}
 	return readSpaceValue(ctx, s, func(tx *sql.Tx) (TemplateSimulationResult, error) {
@@ -18,10 +16,10 @@ func (s *Service) SimulateTemplateDraft(ctx context.Context, actor Actor, templa
 		if err != nil {
 			return TemplateSimulationResult{}, err
 		}
-		_, contents, err := loadProjectTemplatePublicationDraft(ctx, runtime, tx, actor.TenantID(), root, input.DraftRevision)
+		_, contents, err := loadProjectTemplatePublicationDraft(ctx, tx, actor.TenantID(), root, input.DraftRevision)
 		if err != nil {
 			return TemplateSimulationResult{}, err
 		}
-		return runtime.SimulateTemplateDraft(ctx, tx, actor.TenantID(), root.SpaceID, contents.bundle(), input)
+		return simulateTemplateDraft(ctx, tx, actor.TenantID(), root.SpaceID, contents.bundle(), input)
 	})
 }

@@ -8,6 +8,7 @@ import (
 
 	"ones.local/backend/internal/authz"
 	"ones.local/backend/internal/authzsql"
+	"ones.local/backend/internal/definitionkit/configengine"
 )
 
 // NotificationRecycleLinkVisibleTx reuses workitem recycle admission.
@@ -81,7 +82,7 @@ func memberNotificationNodeLinkVisible(ctx context.Context, access recordAccess,
 		return manages, err
 	}
 	var explicit []string
-	if effectiveNodeAssigneeMode(node) != NodeAssigneeModeRoleLinked {
+	if configengine.EffectiveNodeAssigneeMode(node) != NodeAssigneeModeRoleLinked {
 		sets, err := loadRecordNodeAssigneeSets(ctx, access.tx, access.actor.TenantID, access.projectID, recordID)
 		if err != nil {
 			return false, err

@@ -83,24 +83,26 @@ func (s *Service) DeleteLink(ctx context.Context, actor Actor, projectID string,
 
 func (s *Service) deleteAuthorizedLinkInTransaction(ctx context.Context, access recordAccess, link Link, revision int64) error {
 	tx, actor, projectID := access.tx, access.actor, access.projectID
-	var archived, deleted bool
-	err := tx.QueryRowContext(ctx, `SELECT source.archived_at IS NOT NULL OR target.archived_at IS NOT NULL,
-			source.deleted_at IS NOT NULL OR target.deleted_at IS NOT NULL
+	var sourceArchived, targetArchived, sourceDeleted, targetDeleted bool
+	err := tx.QueryRowContext(ctx, `SELECT source.archived_at IS NOT NULL, target.archived_at IS NOT NULL,
+			source.deleted_at IS NOT NULL, target.deleted_at IS NOT NULL
 			FROM record_links link
 			JOIN records source ON (source.tenant_id, source.project_id, source.id) = (link.tenant_id, link.project_id, link.source_id)
 			JOIN records target ON (target.tenant_id, target.project_id, target.id) = (link.tenant_id, link.project_id, link.target_id)
 			WHERE link.tenant_id = $1 AND link.project_id = $2 AND link.relation_id = $3 AND link.source_id = $4 AND link.target_id = $5`,
-		actor.TenantID(), projectID, link.RelationID, link.SourceID, link.TargetID).Scan(&archived, &deleted)
+		actor.TenantID(), projectID, link.RelationID, link.SourceID, link.TargetID).Scan(&sourceArchived, &targetArchived, &sourceDeleted, &targetDeleted)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}
 	if err != nil {
 		return err
 	}
-	if deleted {
+	// Non-admins cannot unlink soft-deleted records; admins may release a link whose
+	// counterpart is in the recycle bin while the other endpoint remains active.
+	if (sourceDeleted && targetDeleted) || (!access.admin && (sourceDeleted || targetDeleted)) {
 		return invisibleRecord()
 	}
-	if archived {
+	if (sourceArchived && !sourceDeleted) || (targetArchived && !targetDeleted) {
 		return conflict("record_link_archived", "关联包含已归档工作项，请先恢复再取消关联")
 	}
 	if err := s.requireDeliverableLinkPublication(ctx, access, revision, link); err != nil {

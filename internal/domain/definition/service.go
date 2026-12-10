@@ -5,17 +5,16 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"regexp"
-	"strings"
-	"unicode/utf8"
 
 	"ones.local/backend/internal/authz"
+	"ones.local/backend/internal/authzsql"
 	"ones.local/backend/internal/crossspacekit"
 	"ones.local/backend/internal/definitionkit/configmodel"
 	"ones.local/backend/internal/planningkit"
 	"ones.local/backend/internal/platform/clock"
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/platform/errs"
+	"ones.local/backend/internal/platform/validate"
 	"ones.local/backend/internal/searchkit"
 	"ones.local/backend/internal/viewskit"
 )
@@ -36,7 +35,6 @@ type Service struct {
 	templateSampleSeeder          TemplateSampleSeeder
 	roleDefaults                  ProjectRoleDefaultCollaborator
 	workflowUpgrades              WorkflowUpgradeBatchExecutor
-	configRuntime                 ConfigRuntime
 	projectBusinessLineAccess     ProjectBusinessLineAccess
 	projectEventAppender          ProjectEventAppender
 	projectMemberWorkItemCleanup  ProjectMemberWorkItemCleanup
@@ -75,10 +73,6 @@ func WithWorkflowUpgradeBatchExecutor(executor WorkflowUpgradeBatchExecutor) Opt
 	return func(service *Service) { service.workflowUpgrades = executor }
 }
 
-func WithConfigRuntime(runtime ConfigRuntime) Option {
-	return func(service *Service) { service.configRuntime = runtime }
-}
-
 func WithProjectEventAppender(appender ProjectEventAppender) Option {
 	return func(service *Service) { service.projectEventAppender = appender }
 }
@@ -99,13 +93,11 @@ type scanner = platformdb.RowScanner
 type Error = errs.Error
 
 var (
-	configIdentifier           = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,128}$`)
+	configIdentifier           = validate.ConfigIdentifierPattern
 	errSpaceUserGroupLocksBusy = errors.New("space user groups are locked")
 )
 
-func configText(value string, max int) bool {
-	return strings.TrimSpace(value) != "" && !strings.ContainsRune(value, 0) && utf8.RuneCountInString(value) <= max
-}
+func configText(value string, max int) bool { return validate.ConfigText(value, max) }
 
 func invalid(code, message string) error   { return errs.Invalid(code, message) }
 func missing(code, message string) error   { return errs.NotFound(code, message) }
@@ -120,8 +112,7 @@ func tenantMembershipRequired() error {
 	return forbidden("tenant_membership_required", "需要组织成员权限")
 }
 
-const tenantMemberActiveSQL = `EXISTS (SELECT 1 FROM tenant_members m LEFT JOIN users u ON u.id = m.user_id
-	WHERE m.tenant_id = $1 AND m.id = $2 AND m.disabled_at IS NULL AND (m.user_id IS NULL OR u.status = 'active'))`
+const tenantMemberActiveSQL = authzsql.TenantMemberActiveSQL
 
 func tenantMemberActive(ctx context.Context, tx *sql.Tx, tenantID, memberID string) (bool, error) {
 	var active bool

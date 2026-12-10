@@ -1,6 +1,7 @@
 package archguard
 
 import (
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -24,6 +25,19 @@ type activeWritePathsRegister struct {
 	Version    int                  `yaml:"version"`
 	Baseline   string               `yaml:"baseline"`
 	Migrations []writePathMigration `yaml:"migrations"`
+	Schema     activeSchemaRegister `yaml:"active_schema"`
+}
+
+type activeSchemaRegister struct {
+	SQLSHA256               string                         `yaml:"sql_sha256"`
+	ForeignKeyDeleteActions []foreignKeyDeleteActionChange `yaml:"foreign_key_delete_actions"`
+}
+
+type foreignKeyDeleteActionChange struct {
+	Table      string `yaml:"table"`
+	Constraint string `yaml:"constraint"`
+	From       string `yaml:"from"`
+	To         string `yaml:"to"`
 }
 
 type writePathMigration struct {
@@ -61,6 +75,9 @@ func checkSQLRegistry(root string) (writeRegistry, error) {
 	if err != nil {
 		return writeRegistry{}, err
 	}
+	if err := applyActiveSchemaRegister(&expected, activeRegister.Schema); err != nil {
+		return writeRegistry{}, err
+	}
 	active, err := archmap.InspectSQLInventory(root)
 	if err != nil {
 		return writeRegistry{}, fmt.Errorf("active SQL inventory: %w", err)
@@ -69,6 +86,32 @@ func checkSQLRegistry(root string) (writeRegistry, error) {
 		return writeRegistry{}, err
 	}
 	return indexSQLRegistry(frozen), nil
+}
+
+func applyActiveSchemaRegister(expected *archmap.SQLInventory, schema activeSchemaRegister) error {
+	if schema.SQLSHA256 == "" && len(schema.ForeignKeyDeleteActions) == 0 {
+		return nil
+	}
+	decoded, err := hex.DecodeString(schema.SQLSHA256)
+	if err != nil || len(decoded) != 32 || schema.SQLSHA256 != strings.ToLower(schema.SQLSHA256) {
+		return errors.New("active_schema requires a lowercase SHA-256 digest")
+	}
+	expected.SQLSHA256 = schema.SQLSHA256
+	for _, change := range schema.ForeignKeyDeleteActions {
+		index := slices.IndexFunc(expected.ForeignKeys, func(key archmap.SQLForeignKey) bool {
+			return key.Table == change.Table && key.Constraint == change.Constraint
+		})
+		if index < 0 || change.From != "cascade" || change.To != "no action" ||
+			expected.ForeignKeys[index].OnDelete != change.From {
+			return fmt.Errorf("active_schema: unrecognized foreign key delete action change for %s.%s", change.Table, change.Constraint)
+		}
+		key := &expected.ForeignKeys[index]
+		key.OnDelete = change.To
+		if !key.MutatesRows() {
+			expected.Counts.Referential--
+		}
+	}
+	return nil
 }
 
 func validateMigrationFiles(root string) error {

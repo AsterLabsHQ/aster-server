@@ -1,26 +1,14 @@
 package configmodel
 
 import (
-	"regexp"
 	"slices"
 
 	"ones.local/backend/internal/platform/errs"
+	"ones.local/backend/internal/platform/validate"
 )
 
-var planDraftConfigIdentifier = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,128}$`)
-
 func validPlanDraftDefinitionIDs(ids []string, limit int) bool {
-	if len(ids) > limit {
-		return false
-	}
-	seen := make(map[string]bool, len(ids))
-	for _, id := range ids {
-		if !planDraftConfigIdentifier.MatchString(id) || seen[id] {
-			return false
-		}
-		seen[id] = true
-	}
-	return true
+	return validate.ValidDefinitionIDs(ids, limit)
 }
 
 // NormalizeProjectPlanDraftPermissions validates and sorts the role ID lists on

@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"slices"
 	"testing"
+
+	"ones.local/backend/internal/definitionkit/configengine"
 )
 
 func TestWorkflowSelectionOrderAndFallback(t *testing.T) {
@@ -23,7 +25,7 @@ func TestWorkflowSelectionOrderAndFallback(t *testing.T) {
 		{"missing conditions", "", map[string]json.RawMessage{"classification": json.RawMessage(`null`)}, "ordinary"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := selectRecordCreationWorkflowForBusinessLine(kind, tc.explicit, tc.values, ""); got != tc.want {
+			if got := configengine.SelectRecordCreationWorkflowForBusinessLine(kind, tc.explicit, tc.values, ""); got != tc.want {
 				t.Fatalf("selected %q, expected %q", got, tc.want)
 			}
 		})
@@ -62,7 +64,7 @@ func TestWorkflowSelectionMatchesThePortableBusinessLineAndFieldConditions(t *te
 		{name: "manual choice wins", explicit: "ordinary", businessLineKey: "customer-delivery", values: urgent, want: "ordinary"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := selectRecordCreationWorkflowForBusinessLine(*kind, tc.explicit, tc.values, tc.businessLineKey); got != tc.want {
+			if got := configengine.SelectRecordCreationWorkflowForBusinessLine(*kind, tc.explicit, tc.values, tc.businessLineKey); got != tc.want {
 				t.Fatalf("selected %q, expected %q", got, tc.want)
 			}
 		})
@@ -185,7 +187,7 @@ func TestWorkflowSelectionForGeneratedTaskIgnoresUnreachableBusinessLine(t *test
 	config := workflowSelectionTestConfig()
 	config.Types[0] = kind
 	values := map[string]json.RawMessage{"classification": json.RawMessage(`"urgent"`), "requires-review": json.RawMessage(`true`)}
-	if err := validateAutomationCreation(&config, Type{ID: kind.ID}, values); err == nil {
+	if err := configengine.ValidateAutomationCreation(&config, Type{ID: kind.ID}, values); err == nil {
 		t.Fatal("automation accepted a default workflow that needs a cross-space form submission")
 	}
 	kind.BusinessLineForm = nil

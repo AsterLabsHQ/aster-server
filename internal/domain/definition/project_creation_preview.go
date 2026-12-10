@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 
+	"ones.local/backend/internal/definitionkit/configengine"
 	"ones.local/backend/internal/planningkit"
 )
 
@@ -25,7 +26,7 @@ type projectCreationPlan struct {
 
 const maxProjectCreationGroupMappings = 128
 
-func normalizeProjectCreation(runtime ConfigRuntime, input *CreateProjectInput) error {
+func normalizeProjectCreation(input *CreateProjectInput) error {
 	input.Name = strings.TrimSpace(input.Name)
 	if !configText(input.Name, 120) {
 		return invalid("invalid_project", "项目名称须为 1 至 120 字")
@@ -53,7 +54,7 @@ func normalizeProjectCreation(runtime ConfigRuntime, input *CreateProjectInput) 
 	if input.TemplateID == "" {
 		input.TemplateID = "blank"
 	}
-	if input.IncludeSampleData && !runtime.TemplateOffersSamples(input.TemplateID) {
+	if input.IncludeSampleData && !configengine.TemplateOffersSamples(input.TemplateID) {
 		return invalid("sample_data_unavailable", "只有软件研发或内容制作内置模板可以加入示例数据")
 	}
 	if len(input.GroupMappings) > maxProjectCreationGroupMappings {
@@ -81,17 +82,17 @@ func normalizeProjectCreation(runtime ConfigRuntime, input *CreateProjectInput) 
 	return nil
 }
 
-func (s *Service) prepareProjectCreation(ctx context.Context, tx *sql.Tx, runtime ConfigRuntime, actor Actor, input CreateProjectInput, write bool) (projectCreationPlan, error) {
+func (s *Service) prepareProjectCreation(ctx context.Context, tx *sql.Tx, actor Actor, input CreateProjectInput, write bool) (projectCreationPlan, error) {
 	space, err := spaceAccess(ctx, tx, actor, input.SpaceID, write)
 	if err != nil {
 		return projectCreationPlan{}, err
 	}
-	source, err := loadProjectTemplate(ctx, runtime, tx, actor, input)
+	source, err := loadProjectTemplate(ctx, tx, actor, input)
 	if err != nil {
 		return projectCreationPlan{}, err
 	}
 	if source.revision > 0 && space.Role != "admin" {
-		if err := authorizeProjectTemplateUse(ctx, runtime, tx, actor, input, source.contents, write); err != nil {
+		if err := authorizeProjectTemplateUse(ctx, tx, actor, input, source.contents, write); err != nil {
 			return projectCreationPlan{}, err
 		}
 	}
@@ -104,23 +105,23 @@ func (s *Service) prepareProjectCreation(ctx context.Context, tx *sql.Tx, runtim
 				return projectCreationPlan{}, invalid("invalid_project_creation_group_mapping", "权限组映射须使用实际带入的来源权限组")
 			}
 		}
-		remapProjectDefinitionGroups(runtime, plan.definition, input.GroupMappings)
+		remapProjectDefinitionGroups(plan.definition, input.GroupMappings)
 		remapTemplateModuleGroups(plan.config.Modules, input.GroupMappings)
-		plan.config.Types = runtime.MaterializeProjectDefinition(*plan.definition).Types
+		plan.config.Types = configengine.MaterializeProjectDefinition(*plan.definition).Types
 	}
 	if includesProjectTemplatePart(input.TemplateParts, templatePartTaskTemplates) {
-		if err := runtime.ValidateTaskTemplateCreateForms(*plan.definition, plan.config.TaskTemplates); err != nil {
+		if err := configengine.ValidateTaskTemplateCreateForms(*plan.definition, plan.config.TaskTemplates); err != nil {
 			return projectCreationPlan{}, err
 		}
 	}
-	config, err := runtime.NormalizeConfigWithCatalog(plan.config, plan.definition)
+	config, err := configengine.NormalizeConfigWithCatalog(plan.config, plan.definition)
 	if err != nil {
 		return projectCreationPlan{}, err
 	}
-	if err := runtime.ValidateAutomationTemplates(config.AutomationTemplates, config.Types, plan.definition); err != nil {
+	if err := configengine.ValidateAutomationTemplates(config.AutomationTemplates, config.Types, plan.definition); err != nil {
 		return projectCreationPlan{}, err
 	}
-	if err := runtime.ValidateTemplateCreationViews(config, plan.definition, plan.sharedViews); err != nil {
+	if err := configengine.ValidateTemplateCreationViews(config, plan.definition, plan.sharedViews); err != nil {
 		return projectCreationPlan{}, err
 	}
 	config.Revision = 1
@@ -131,7 +132,7 @@ func (s *Service) prepareProjectCreation(ctx context.Context, tx *sql.Tx, runtim
 // The creator becomes a project administrator who can read everything copied
 // into the project. A space member can instantiate only content their template
 // release projection already allows them to see.
-func authorizeProjectTemplateUse(ctx context.Context, runtime ConfigRuntime, tx *sql.Tx, actor Actor, input CreateProjectInput, contents projectTemplateContents, write bool) error {
+func authorizeProjectTemplateUse(ctx context.Context, tx *sql.Tx, actor Actor, input CreateProjectInput, contents projectTemplateContents, write bool) error {
 	if write {
 		groupIDs := projectCreationGroupIDs(contents.config)
 		groupIDs = slices.AppendSeq(groupIDs, maps.Values(input.GroupMappings))
@@ -143,10 +144,10 @@ func authorizeProjectTemplateUse(ctx context.Context, runtime ConfigRuntime, tx 
 			}
 		}
 	}
-	fullConfig, fullDefinition, fullViews := contents.preview(runtime, true)
-	config, definition, views := contents.preview(runtime, false)
+	fullConfig, fullDefinition, fullViews := contents.preview(true)
+	config, definition, views := contents.preview(false)
 	visible := ProjectTemplateRelease{Configuration: config, Definition: definition, SharedViews: views}
-	if err := runtime.FilterTemplateReleaseMemberVisibility(ctx, tx, actor, input.SpaceID, &visible); err != nil {
+	if err := filterTemplateReleaseMemberVisibility(ctx, tx, actor, input.SpaceID, &visible); err != nil {
 		return err
 	}
 	// Selecting sections may clear module references to omitted views.
@@ -162,26 +163,22 @@ func authorizeProjectTemplateUse(ctx context.Context, runtime ConfigRuntime, tx 
 }
 
 func (s *Service) PreviewProjectCreation(ctx context.Context, actor Actor, input CreateProjectInput) (ProjectCreationPreview, error) {
-	runtime, err := s.requireConfigRuntime()
-	if err != nil {
-		return ProjectCreationPreview{}, err
-	}
-	if err := normalizeProjectCreation(runtime, &input); err != nil {
+	if err := normalizeProjectCreation(&input); err != nil {
 		return ProjectCreationPreview{}, err
 	}
 	return readSpaceValue(ctx, s, func(tx *sql.Tx) (ProjectCreationPreview, error) {
 		if err := requireTenantMember(ctx, tx, actor); err != nil {
 			return ProjectCreationPreview{}, err
 		}
-		plan, err := s.prepareProjectCreation(ctx, tx, runtime, actor, input, false)
+		plan, err := s.prepareProjectCreation(ctx, tx, actor, input, false)
 		if err != nil {
 			return ProjectCreationPreview{}, err
 		}
-		return plan.preview(ctx, s, runtime, tx, actor, input, false)
+		return plan.preview(ctx, s, tx, actor, input, false)
 	})
 }
 
-func (plan projectCreationPlan) preview(ctx context.Context, s *Service, runtime ConfigRuntime, tx *sql.Tx, actor Actor,
+func (plan projectCreationPlan) preview(ctx context.Context, s *Service, tx *sql.Tx, actor Actor,
 	input CreateProjectInput, write bool,
 ) (ProjectCreationPreview, error) {
 	roleDefaults, err := s.requireRoleDefaults()
@@ -236,7 +233,7 @@ func (plan projectCreationPlan) preview(ctx context.Context, s *Service, runtime
 			})
 		}
 	}
-	slots, bindingVersions, unavailableIssue, err := runtime.PreviewCrossProjectDateRuleBindings(ctx, tx, actor, plan.definition, input.CrossProjectDateRuleBindings, write)
+	slots, bindingVersions, unavailableIssue, err := s.previewCrossProjectDateRuleBindings(ctx, tx, actor, plan.definition, input.CrossProjectDateRuleBindings, write)
 	if err != nil {
 		return ProjectCreationPreview{}, err
 	}
@@ -252,7 +249,7 @@ func (plan projectCreationPlan) preview(ctx context.Context, s *Service, runtime
 		})
 	}
 	if input.IncludeSampleData {
-		issues := runtime.TemplateSampleTypeIssues(input.TemplateID, plan.config.Types)
+		issues := configengine.TemplateSampleTypeIssues(input.TemplateID, plan.config.Types)
 		preview.Issues = append(preview.Issues, issues...)
 		preview.CanCreate = preview.CanCreate && len(issues) == 0
 	}

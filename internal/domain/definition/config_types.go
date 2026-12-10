@@ -193,7 +193,6 @@ type (
 	WorkflowUpgradeBatchExecutor   = configmodel.WorkflowUpgradeBatchExecutor
 	TemplateBundle                 = configmodel.TemplateBundle
 	ReuseComponentMapping          = configmodel.ReuseComponentMapping
-	ConfigRuntime                  = configmodel.ConfigRuntime
 )
 
 func planningActor(actor Actor) planningkit.Actor {

@@ -9,11 +9,13 @@ import (
 	"strings"
 
 	platformid "ones.local/backend/internal/platform/id"
+
+	"ones.local/backend/internal/definitionkit/configengine"
 )
 
 const templateUpgradeViewPrefix = "upgrade-view-"
 
-func (s *Service) planProjectTemplateUpgrade(ctx context.Context, runtime ConfigRuntime, tx *sql.Tx, actor Actor, template Template, target int64,
+func (s *Service) planProjectTemplateUpgrade(ctx context.Context, tx *sql.Tx, actor Actor, template Template, target int64,
 	incoming projectTemplateContents, selection ProjectTemplateUpgradeSelection, write bool,
 ) (plannedProjectTemplateUpgrade, error) {
 	projectID := selection.ProjectID
@@ -47,7 +49,7 @@ func (s *Service) planProjectTemplateUpgrade(ctx context.Context, runtime Config
 		return plan, err
 	}
 	if space.Role != "admin" {
-		if err := authorizeProjectTemplateUse(ctx, runtime, tx, actor, CreateProjectInput{SpaceID: template.SpaceID}, incoming, write); err != nil {
+		if err := authorizeProjectTemplateUse(ctx, tx, actor, CreateProjectInput{SpaceID: template.SpaceID}, incoming, write); err != nil {
 			return plan, err
 		}
 	}
@@ -68,7 +70,7 @@ func (s *Service) planProjectTemplateUpgrade(ctx context.Context, runtime Config
 		}
 	}
 	plan.entry.DraftRevision = currentDraft.Revision
-	base, err := readTemplateUpgradeRelease(ctx, runtime, tx, actor.TenantID(), template.ID, source)
+	base, err := readTemplateUpgradeRelease(ctx, tx, actor.TenantID(), template.ID, source)
 	if err != nil {
 		return plan, err
 	}
@@ -76,7 +78,7 @@ func (s *Service) planProjectTemplateUpgrade(ctx context.Context, runtime Config
 	if err != nil {
 		return plan, err
 	}
-	local, viewRevisions, err := readLocalProjectTemplateUpgradeContents(ctx, runtime, scope, revision)
+	local, viewRevisions, err := readLocalProjectTemplateUpgradeContents(ctx, scope, revision)
 	if err != nil {
 		return plan, err
 	}
@@ -92,11 +94,11 @@ func (s *Service) planProjectTemplateUpgrade(ctx context.Context, runtime Config
 			viewIDs[view.SourceID] = templateUpgradeViewPrefix + id
 		}
 	}
-	base, err = mapProjectTemplateUpgradeContents(runtime, base, viewIDs, groupMappings)
+	base, err = mapProjectTemplateUpgradeContents(base, viewIDs, groupMappings)
 	if err != nil {
 		return plan, err
 	}
-	incoming, err = mapProjectTemplateUpgradeContents(runtime, incoming, viewIDs, groupMappings)
+	incoming, err = mapProjectTemplateUpgradeContents(incoming, viewIDs, groupMappings)
 	if err != nil {
 		return plan, err
 	}
@@ -104,7 +106,7 @@ func (s *Service) planProjectTemplateUpgrade(ctx context.Context, runtime Config
 	if err != nil {
 		return plan, err
 	}
-	mergedBundle, changes, err := runtime.MergeTemplateUpgradeContents(base.bundle(), local.bundle(), incoming.bundle(), selection.Resolutions, protected)
+	mergedBundle, changes, err := configengine.MergeTemplateUpgradeContents(base.bundle(), local.bundle(), incoming.bundle(), selection.Resolutions, protected)
 	if err != nil {
 		return plan, err
 	}
@@ -136,7 +138,7 @@ func (s *Service) planProjectTemplateUpgrade(ctx context.Context, runtime Config
 			BaseProjectRevision: revision,
 			Configuration:       merged.definition,
 		}
-		if err := runtime.NormalizeProjectDefinition(&candidate.Configuration); err != nil {
+		if err := configengine.NormalizeProjectDefinition(&candidate.Configuration); err != nil {
 			return plan, err
 		}
 		preview := newProjectDefinitionPublishPreview(candidate)
@@ -177,17 +179,17 @@ func (scope configScope) templateUpgradeCurrentDraft(ctx context.Context) (Proje
 	return draft, !published, err
 }
 
-func readLocalProjectTemplateUpgradeContents(ctx context.Context, runtime ConfigRuntime, scope configScope, revision int64) (projectTemplateContents, map[string]int64, error) {
+func readLocalProjectTemplateUpgradeContents(ctx context.Context, scope configScope, revision int64) (projectTemplateContents, map[string]int64, error) {
 	definition, err := loadProjectDefinition(ctx, scope.tx, scope.tenant, scope.project, revision)
 	if err != nil {
 		return projectTemplateContents{}, nil, err
 	}
 	definition.Revision = 0
-	config, err := readConfig(ctx, runtime, scope.tx, scope.tenant, scope.project, revision)
+	config, err := readConfig(ctx, scope.tx, scope.tenant, scope.project, revision)
 	if err != nil {
 		return projectTemplateContents{}, nil, err
 	}
-	views, err := runtime.ReadTemplateUpgradeProjectViews(ctx, scope.tx, scope.tenant, scope.project)
+	views, err := readTemplateUpgradeProjectViewsTx(ctx, scope)
 	if err != nil {
 		return projectTemplateContents{}, nil, err
 	}
@@ -202,16 +204,16 @@ func readLocalProjectTemplateUpgradeContents(ctx context.Context, runtime Config
 	return projectTemplateContents{config: config, definition: definition, views: items}, versions, nil
 }
 
-func mapProjectTemplateUpgradeContents(runtime ConfigRuntime, contents projectTemplateContents, views, groups map[string]string) (projectTemplateContents, error) {
+func mapProjectTemplateUpgradeContents(contents projectTemplateContents, views, groups map[string]string) (projectTemplateContents, error) {
 	snapshot, err := contents.snapshot()
 	if err != nil {
 		return projectTemplateContents{}, err
 	}
-	mapped, err := decodeProjectTemplateSnapshot(runtime, snapshot)
+	mapped, err := decodeProjectTemplateSnapshot(snapshot)
 	if err != nil {
 		return projectTemplateContents{}, err
 	}
-	remapProjectDefinitionGroups(runtime, &mapped.definition, groups)
+	remapProjectDefinitionGroups(&mapped.definition, groups)
 	remapTemplateModuleGroups(mapped.config.Modules, groups)
 	for i, view := range mapped.views {
 		mapped.views[i].SourceID = views[view.SourceID]
@@ -324,17 +326,13 @@ func replaceTemplateUpgradeViewIDs(contents *projectTemplateContents, ids map[st
 func (s *Service) stageTemplateUpgrade(ctx context.Context, actor Actor, templateID string, target int64,
 	selection ProjectTemplateUpgradeSelection, digest string, publish bool,
 ) (ProjectTemplateUpgradeEntry, error) {
-	runtime, err := s.requireConfigRuntime()
-	if err != nil {
-		return ProjectTemplateUpgradeEntry{}, err
-	}
 	var entry ProjectTemplateUpgradeEntry
-	err = s.tx.ReadWrite(ctx, func(tx *sql.Tx) error {
-		template, revision, incoming, err := loadTemplateUpgradeTarget(ctx, runtime, tx, actor, templateID, target)
+	err := s.tx.ReadWrite(ctx, func(tx *sql.Tx) error {
+		template, revision, incoming, err := loadTemplateUpgradeTarget(ctx, tx, actor, templateID, target)
 		if err != nil {
 			return err
 		}
-		plan, err := s.planProjectTemplateUpgrade(ctx, runtime, tx, actor, template, revision, incoming, selection, true)
+		plan, err := s.planProjectTemplateUpgrade(ctx, tx, actor, template, revision, incoming, selection, true)
 		entry = plan.entry
 		if err != nil {
 			return err
@@ -353,7 +351,7 @@ func (s *Service) stageTemplateUpgrade(ctx context.Context, actor Actor, templat
 			BaseProjectRevision: plan.entry.ProjectRevision,
 			Configuration:       upgrade.Contents.definition,
 		}
-		if err := runtime.NormalizeProjectDefinition(&draft.Configuration); err != nil {
+		if err := configengine.NormalizeProjectDefinition(&draft.Configuration); err != nil {
 			return err
 		}
 		upgrade.Contents.definition = draft.Configuration

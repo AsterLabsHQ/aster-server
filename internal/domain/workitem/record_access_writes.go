@@ -28,7 +28,7 @@ func (access recordAccess) checkFieldWrites(ctx context.Context, record Record, 
 	if access.admin || len(values) == 0 {
 		return nil
 	}
-	fields, err := access.fieldPolicies(ctx, record.TypeID)
+	fields, err := access.fieldPoliciesFor(ctx, record.TypeID, mapKeys(values))
 	if err != nil {
 		return err
 	}

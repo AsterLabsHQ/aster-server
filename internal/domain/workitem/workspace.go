@@ -78,9 +78,18 @@ func (s *Service) Workspace(ctx context.Context, actor Actor, projectID string) 
 		if err := access.projectRecords(ctx, result.Records); err != nil {
 			return err
 		}
+		recordIDs := make([]string, len(result.Records))
+		for i := range result.Records {
+			recordIDs[i] = result.Records[i].ID
+		}
+		revisions, err := access.loadWorkItemRevisions(ctx, recordIDs, authzsql.Active)
+		if err != nil {
+			return err
+		}
 		visible := make(map[string]*Record, len(result.Records))
 		for i := range result.Records {
 			record := &result.Records[i]
+			record.WorkItemRevision = revisions[record.ID]
 			record.ChildCount = new(int64)
 			visible[record.ID] = record
 		}

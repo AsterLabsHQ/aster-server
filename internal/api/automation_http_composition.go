@@ -7,19 +7,22 @@ import (
 	viewsapi "ones.local/backend/internal/api/views"
 	"ones.local/backend/internal/authz"
 	"ones.local/backend/internal/automationkit"
+	"ones.local/backend/internal/definitionkit/configengine"
 	domain "ones.local/backend/internal/domain/automation"
-	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/notificationkit"
 )
 
 func automationAuthoringValidation() automationapi.AuthoringValidation {
 	return automationapi.AuthoringValidation{
-		ValidateObjectProperties:     validateObjectProperties,
-		ValidateObjectMembers:        validateObjectMembers,
-		ValidateFieldAssignments:     validateFieldAssignmentsJSON,
-		ValidateIdentifierList:       validatePlanningIdentifierList,
-		DecodeMetricChartRef:         viewsapi.DecodeMetricChartRefJSON,
-		ValidateRecipients:           store.ValidateAutomationNotificationRecipients,
-		ValidateNotificationTemplate: store.ValidateNotificationTemplate,
+		ValidateObjectProperties: validateObjectProperties,
+		ValidateObjectMembers:    validateObjectMembers,
+		ValidateFieldAssignments: validateFieldAssignmentsJSON,
+		ValidateIdentifierList:   validatePlanningIdentifierList,
+		DecodeMetricChartRef:     viewsapi.DecodeMetricChartRefJSON,
+		ValidateRecipients:       configengine.ValidateAutomationNotificationRecipients,
+		ValidateNotificationTemplate: func(template *notificationkit.NotificationTemplate) error {
+			return configengine.ValidateNotificationTemplate(template.Normalized(), nil, false)
+		},
 	}
 }
 

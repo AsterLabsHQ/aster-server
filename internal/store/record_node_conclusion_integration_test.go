@@ -224,6 +224,16 @@ func TestRecordNodeConclusionsOnPostgres(t *testing.T) {
 		visible := 0
 		var formPreserved bool
 		for _, entry := range history.Items {
+			if entry.Type == "work_item.node_confirmed" && reader.actor.MemberID != admin.MemberID && entry.Actor.ID != reader.actor.MemberID {
+				var data map[string]any
+				must(t, json.Unmarshal(entry.Data, &data))
+				if _, leaked := data["conclusionId"]; leaked {
+					t.Fatalf("member %s received %s's conclusionId in node_confirmed history: %s", reader.actor.MemberID, entry.Actor.ID, entry.Data)
+				}
+				if _, leaked := data["conclusionRevised"]; leaked {
+					t.Fatalf("member %s received %s's conclusionRevised in node_confirmed history: %s", reader.actor.MemberID, entry.Actor.ID, entry.Data)
+				}
+			}
 			for _, change := range entry.Changes {
 				if change.Field == "node_review_opinion" {
 					visible++

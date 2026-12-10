@@ -40,6 +40,15 @@ type WebhookDeliveryPage struct {
 const webhookDeliveryColumns = `d.id, d.event_id, d.event_type, d.status, d.attempt_count, d.created_at, d.occurred_at,
 	d.next_attempt_at, d.last_attempt_at, d.finished_at, COALESCE(d.last_status_code, 0), d.failure_reason`
 
+// crossSpaceDeliveryMemberAccessSQL enforces the same two-endpoint project membership
+// boundary as event_subscription_feed.go when a member inspects or replays deliveries.
+const crossSpaceDeliveryMemberAccessSQL = `(d.event_type NOT IN ('work_item.cross_space_linked', 'work_item.cross_space_unlinked') OR $5::boolean OR EXISTS (
+	SELECT 1 FROM project_members source_member JOIN project_members target_member
+	ON (target_member.tenant_id, target_member.member_id) = (source_member.tenant_id, source_member.member_id)
+	WHERE (source_member.tenant_id, source_member.member_id, source_member.project_id) =
+		(d.tenant_id, $6, d.payload #>> '{data,sourceProjectId}')
+	AND target_member.project_id = d.payload #>> '{data,targetProjectId}'))`
+
 // d is the queued projection, while s supplies its scoped project. The source outbox row retains emit-time suppression.
 const webhookDeliveryCustomerPayloadSQL = `CASE WHEN EXISTS (SELECT 1 FROM event_outbox o
 	WHERE (o.tenant_id, o.project_id, o.event_id, o.position, o.event_type)
@@ -111,11 +120,17 @@ func (s *Service) WebhookDeliveries(ctx context.Context, actor EventActor, subsc
 		if err != nil {
 			return err
 		}
+		isInstallation := actor.Subject.Kind() == authz.Installation
+		memberID := ""
+		if !isInstallation {
+			memberID = actor.Subject.MemberID()
+		}
 		rawRows, err := tx.QueryContext(ctx, `SELECT `+webhookDeliveryColumns+`, d.outbox_position
 			FROM event_webhook_deliveries d JOIN event_subscriptions s ON (s.tenant_id, s.id) = (d.tenant_id, d.subscription_id)
 			WHERE d.tenant_id = $1 AND d.subscription_id = $2 AND ($3::bigint = 0 OR d.outbox_position < $3)
 			AND (`+webhookDeliveryCustomerPayloadSQL+`) IS NOT NULL
-			ORDER BY d.outbox_position DESC LIMIT $4`, actor.Subject.TenantID(), subscriptionID, position, q.Limit+1)
+			AND `+crossSpaceDeliveryMemberAccessSQL+`
+			ORDER BY d.outbox_position DESC LIMIT $4`, actor.Subject.TenantID(), subscriptionID, position, q.Limit+1, isInstallation, memberID)
 		if err != nil {
 			return err
 		}
@@ -157,20 +172,38 @@ func (s *Service) ReplayWebhookDelivery(ctx context.Context, actor EventActor, s
 			return err
 		}
 		tenantID := actor.Subject.TenantID()
+		isInstallation := actor.Subject.Kind() == authz.Installation
+		memberID := ""
+		if !isInstallation {
+			memberID = actor.Subject.MemberID()
+		}
 		item, err := scanWebhookDelivery(tx.QueryRowContext(ctx, `UPDATE event_webhook_deliveries d
 			SET status = 'pending', next_attempt_at = clock_timestamp(), finished_at = NULL, deadline_at = NULL,
 				cycle_attempts = 0, last_status_code = NULL, failure_reason = ''
 			FROM event_subscriptions s
 			WHERE d.tenant_id = $1 AND d.subscription_id = $2 AND d.id = $3 AND d.status = 'failed'
 			AND (s.tenant_id, s.id) = (d.tenant_id, d.subscription_id) AND (`+webhookDeliveryCustomerPayloadSQL+`) IS NOT NULL
+			AND (d.event_type NOT IN ('work_item.cross_space_linked', 'work_item.cross_space_unlinked') OR $4::boolean OR EXISTS (
+				SELECT 1 FROM project_members source_member JOIN project_members target_member
+				ON (target_member.tenant_id, target_member.member_id) = (source_member.tenant_id, source_member.member_id)
+				WHERE (source_member.tenant_id, source_member.member_id, source_member.project_id) =
+					(d.tenant_id, $5, d.payload #>> '{data,sourceProjectId}')
+				AND target_member.project_id = d.payload #>> '{data,targetProjectId}'))
 			AND d.finished_at >= clock_timestamp() - interval '7 days'
-			RETURNING `+webhookDeliveryColumns+`, d.outbox_position`, tenantID, subscriptionID, deliveryID))
+			RETURNING `+webhookDeliveryColumns+`, d.outbox_position`, tenantID, subscriptionID, deliveryID, isInstallation, memberID))
 		if errors.Is(err, sql.ErrNoRows) {
 			var exists bool
 			if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM event_webhook_deliveries
 				d JOIN event_subscriptions s ON (s.tenant_id, s.id) = (d.tenant_id, d.subscription_id)
 				WHERE d.tenant_id = $1 AND d.subscription_id = $2 AND d.id = $3
-				AND (`+webhookDeliveryCustomerPayloadSQL+`) IS NOT NULL)`, tenantID, subscriptionID, deliveryID).Scan(&exists); err != nil {
+				AND (`+webhookDeliveryCustomerPayloadSQL+`) IS NOT NULL
+				AND (d.event_type NOT IN ('work_item.cross_space_linked', 'work_item.cross_space_unlinked') OR $4::boolean OR EXISTS (
+					SELECT 1 FROM project_members source_member JOIN project_members target_member
+					ON (target_member.tenant_id, target_member.member_id) = (source_member.tenant_id, source_member.member_id)
+					WHERE (source_member.tenant_id, source_member.member_id, source_member.project_id) =
+						(d.tenant_id, $5, d.payload #>> '{data,sourceProjectId}')
+					AND target_member.project_id = d.payload #>> '{data,targetProjectId}')))`,
+				tenantID, subscriptionID, deliveryID, isInstallation, memberID).Scan(&exists); err != nil {
 				return err
 			}
 			if !exists {

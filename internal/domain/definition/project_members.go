@@ -6,6 +6,7 @@ import (
 	"errors"
 
 	"ones.local/backend/internal/authz"
+	"ones.local/backend/internal/authzsql"
 )
 
 type ProjectMember struct {
@@ -20,6 +21,7 @@ type ProjectMember struct {
 type ProjectMemberWorkItemCleanup interface {
 	ClearInactiveMemberAssignments(ctx context.Context, tx *sql.Tx, actor Actor, projectID, memberID string) error
 	ClearMemberRecordRoles(ctx context.Context, tx *sql.Tx, actor Actor, projectID, memberID string) error
+	ClearMemberNodeAssignees(ctx context.Context, tx *sql.Tx, actor Actor, projectID, memberID string) error
 	InvalidateMemberNodeVotes(ctx context.Context, tx *sql.Tx, actor Actor, projectID, memberID string) error
 	ClearProjectRoleDefaultMember(ctx context.Context, tx *sql.Tx, tenantID, projectID, memberID string) error
 }
@@ -163,8 +165,40 @@ func (s *Service) RemoveProjectMember(ctx context.Context, actor Actor, projectI
 		if assigned {
 			return conflict("member_has_assignments", "请先移除或转交该成员名下的工作项指派")
 		}
+		var soleActiveNodeAssignee bool
+		err = tx.QueryRowContext(ctx, `SELECT EXISTS (
+			SELECT 1 FROM record_node_assignees na
+			JOIN records r ON (r.tenant_id, r.project_id, r.id, r.flow_config_revision, r.flow_key) =
+				(na.tenant_id, na.project_id, na.record_id, na.flow_config_revision, na.flow_key)
+			JOIN record_node_attempts n ON (n.tenant_id, n.project_id, n.record_id, n.node_id)
+				= (na.tenant_id, na.project_id, na.record_id, na.node_id)
+			WHERE na.tenant_id = $1 AND na.project_id = $2 AND na.member_id = $3
+				AND r.archived_at IS NULL AND r.deleted_at IS NULL
+				AND n.current_node_id IS NOT NULL AND n.snapshot->>'state' = 'active'
+				AND NOT EXISTS (
+					SELECT 1 FROM record_node_assignees other
+					JOIN project_members pm ON (pm.tenant_id, pm.project_id, pm.member_id) =
+						(other.tenant_id, other.project_id, other.member_id)
+					JOIN tenant_members member ON (member.tenant_id, member.id) = (pm.tenant_id, pm.member_id)
+					LEFT JOIN users u ON u.id = member.user_id
+					WHERE (other.tenant_id, other.project_id, other.record_id, other.node_id, other.flow_config_revision, other.flow_key)
+						= (na.tenant_id, na.project_id, na.record_id, na.node_id, na.flow_config_revision, na.flow_key)
+						AND other.member_id <> na.member_id AND pm.role IN ('admin', 'editor')
+						AND member.disabled_at IS NULL AND (member.user_id IS NULL OR u.status = 'active')
+						AND `+authzsql.RowVisible(authzsql.Table("r"), authzsql.Ref("pm.member_id"), authzsql.Ref("pm.role='admin'"), authzsql.NotDeleted)+`
+				)
+		)`, actor.TenantID(), projectID, memberID).Scan(&soleActiveNodeAssignee)
+		if err != nil {
+			return err
+		}
+		if soleActiveNodeAssignee {
+			return conflict("member_has_assignments", "请先移除或转交该成员名下的进行中节点指派")
+		}
 		if s.projectMemberWorkItemCleanup == nil {
 			return errors.New("definition service has no project member work-item cleanup collaborator")
+		}
+		if err := s.projectMemberWorkItemCleanup.InvalidateMemberNodeVotes(ctx, tx, actor, projectID, memberID); err != nil {
+			return err
 		}
 		if err := s.projectMemberWorkItemCleanup.ClearInactiveMemberAssignments(ctx, tx, actor, projectID, memberID); err != nil {
 			return err
@@ -172,7 +206,7 @@ func (s *Service) RemoveProjectMember(ctx context.Context, actor Actor, projectI
 		if err := s.projectMemberWorkItemCleanup.ClearMemberRecordRoles(ctx, tx, actor, projectID, memberID); err != nil {
 			return err
 		}
-		if err := s.projectMemberWorkItemCleanup.InvalidateMemberNodeVotes(ctx, tx, actor, projectID, memberID); err != nil {
+		if err := s.projectMemberWorkItemCleanup.ClearMemberNodeAssignees(ctx, tx, actor, projectID, memberID); err != nil {
 			return err
 		}
 		if err := s.projectMemberWorkItemCleanup.ClearProjectRoleDefaultMember(ctx, tx, actor.TenantID(), projectID, memberID); err != nil {

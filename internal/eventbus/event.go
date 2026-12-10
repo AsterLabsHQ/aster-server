@@ -5,11 +5,12 @@ import (
 	"fmt"
 	"math"
 	"net/url"
-	"regexp"
 	"strings"
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"ones.local/backend/internal/platform/validate"
 )
 
 const (
@@ -17,7 +18,7 @@ const (
 	SpaceScope   = "space"
 )
 
-var eventType = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,128}$`)
+var eventType = validate.ConfigIdentifierPattern
 
 // ErrBrokerEventConflict identifies contradictory immutable event metadata.
 var ErrBrokerEventConflict = errors.New("broker event identity conflict")

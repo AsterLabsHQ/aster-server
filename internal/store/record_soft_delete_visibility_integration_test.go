@@ -107,7 +107,9 @@ func TestRecordSoftDeleteVisibilityOnPostgres(t *testing.T) {
 		requireDomainError(t, err, http.StatusNotFound, "record_not_found")
 		_, err = workItemServiceForTest(repo).CreateLink(ctx, workItemActorForTest(actor), project.ID, outbound)
 		requireDomainError(t, err, http.StatusNotFound, "record_not_found")
-		requireDomainError(t, workItemServiceForTest(repo).DeleteLink(ctx, workItemActorForTest(actor), project.ID, outbound), http.StatusNotFound, "record_not_found")
+	}
+	for _, link := range []store.Link{outbound, inbound} {
+		requireDomainError(t, workItemServiceForTest(repo).DeleteLink(ctx, workItemActorForTest(editor), project.ID, link), http.StatusNotFound, "record_not_found")
 	}
 
 	var retainedID, title, assetClass, startDate, deletingMemberID string
@@ -127,12 +129,22 @@ func TestRecordSoftDeleteVisibilityOnPostgres(t *testing.T) {
 	if !retainedArchived {
 		t.Fatal("deletion changed the independently stored archive state")
 	}
-	var retainedLinks int
-	must(t, db.QueryRowContext(ctx, `SELECT count(*) FROM record_links
-		WHERE (tenant_id,project_id,relation_id)=($1,$2,'cast')
-		AND ((source_id,target_id)=($3,$4) OR (source_id,target_id)=($5,$6))`,
-		admin.TenantID, project.ID, outbound.SourceID, outbound.TargetID, inbound.SourceID, inbound.TargetID).Scan(&retainedLinks))
-	if retainedLinks != 2 {
+	retainedLinkCount := func() int {
+		t.Helper()
+		var count int
+		must(t, db.QueryRowContext(ctx, `SELECT count(*) FROM record_links
+			WHERE (tenant_id,project_id,relation_id)=($1,$2,'cast')
+			AND ((source_id,target_id)=($3,$4) OR (source_id,target_id)=($5,$6))`,
+			admin.TenantID, project.ID, outbound.SourceID, outbound.TargetID, inbound.SourceID, inbound.TargetID).Scan(&count))
+		return count
+	}
+	if retainedLinks := retainedLinkCount(); retainedLinks != 2 {
 		t.Fatalf("deletion or an ordinary relation command changed retained links: %d", retainedLinks)
+	}
+	for _, link := range []store.Link{outbound, inbound} {
+		must(t, workItemServiceForTest(repo).DeleteLink(ctx, workItemActorForTest(admin), project.ID, link))
+	}
+	if retainedLinks := retainedLinkCount(); retainedLinks != 0 {
+		t.Fatalf("project admin could not clear the recycled endpoint links: %d", retainedLinks)
 	}
 }

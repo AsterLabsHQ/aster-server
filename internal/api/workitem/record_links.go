@@ -45,7 +45,25 @@ func (h *Handler) ListRecordLinks(ctx kratoshttp.Context, actor domain.Actor) er
 	if err != nil {
 		return h.hooks.HandleError(ctx, actor.RequestID, err)
 	}
-	return ctx.JSON(http.StatusOK, page)
+	type endpointSnapshot struct {
+		domain.RecordLinkEndpoint
+		Revision string `json:"revision"`
+	}
+	type itemSnapshot struct {
+		domain.RecordLinkItem
+		Record endpointSnapshot `json:"record"`
+	}
+	items := make([]itemSnapshot, len(page.Items))
+	for i, item := range page.Items {
+		items[i] = itemSnapshot{
+			RecordLinkItem: item,
+			Record:         endpointSnapshot{RecordLinkEndpoint: item.Record, Revision: item.Record.WorkItemRevision},
+		}
+	}
+	return ctx.JSON(http.StatusOK, struct {
+		domain.RecordLinkPage
+		Items []itemSnapshot `json:"items"`
+	}{RecordLinkPage: page, Items: items})
 }
 
 func (h *Handler) CreateRecordLinkFromView(ctx kratoshttp.Context, actor domain.Actor) error {

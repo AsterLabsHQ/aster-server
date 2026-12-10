@@ -11,6 +11,7 @@ import (
 
 	"ones.local/backend/internal/authz"
 	"ones.local/backend/internal/crossspacekit"
+	"ones.local/backend/internal/definitionkit/configengine"
 	"ones.local/backend/internal/platform/errs"
 	"ones.local/backend/internal/workitemkit"
 )
@@ -322,8 +323,8 @@ func WorkItemLinkCollaborators(_ *Store) workitemkit.LinkCollaborators {
 				return workitemkit.RecordTreePage{}, err
 			}
 			access.admin = input.Admin
-			view := SavedView{ID: input.View.ID, ViewInput: relatedTreeViewInput(input.View, input.AnchorTypeID)}
-			tree, _, err := projectTreeViewDefinition(&input.Config, view.ViewInput)
+			view := SavedView{ID: input.View.ID, ViewInput: configengine.RelatedTreeViewInput(input.View, input.AnchorTypeID)}
+			tree, _, err := configengine.ProjectTreeViewDefinition(&input.Config, view.ViewInput)
 			if err != nil {
 				return workitemkit.RecordTreePage{}, conflict("stale_related_tree_view", "详情树或其层级已更改，请重新打开详情")
 			}
@@ -376,7 +377,6 @@ func WorkItemLinkCollaborators(_ *Store) workitemkit.LinkCollaborators {
 type (
 	recordFlowSnapshot                = workitemkit.RecordFlowSnapshot
 	recordNodeState                   = workitemkit.RecordNodeState
-	recordNodeGraph                   = workitemkit.RecordNodeGraph
 	RecordHistoryChange               = workitemkit.RecordHistoryChange
 	CreateRecordTaskTemplateInput     = workitemkit.CreateRecordTaskTemplateInput
 	TaskTemplateItemAssignments       = workitemkit.TaskTemplateItemAssignments
@@ -412,8 +412,6 @@ const (
 	installationReceiptSQL          = workitemkit.InstallationReceiptSQL
 )
 
-func nodeActionTime() time.Time { return time.Now().UTC().Truncate(time.Microsecond) }
-
 func storeWorkItemErr(err error) error {
 	if err == nil {
 		return nil
@@ -434,10 +432,6 @@ func projectTypeFields(config ProjectDefinition, kind ProjectWorkItemType) map[s
 	return workitemkit.ProjectTypeFields(config, kind)
 }
 
-func projectWorkflowRoleDefinitions(config ProjectDefinition, kind ProjectWorkItemType) []ProjectRoleDefinition {
-	return workitemkit.ProjectWorkflowRoleDefinitions(config, kind)
-}
-
 func validateRecordFieldValue(field Field, value json.RawMessage) error {
 	return storeWorkItemErr(workitemkit.ValidateRecordFieldValue(field, value))
 }
@@ -456,17 +450,8 @@ func recordDefaults(values map[string]json.RawMessage, config ProjectDefinition,
 	return res, storeWorkItemErr(err)
 }
 
-func recordDefaultsWithInputs(values map[string]json.RawMessage, config ProjectDefinition, kind ProjectWorkItemType, runtimeInputs []string) (map[string]json.RawMessage, error) {
-	res, err := workitemkit.RecordDefaultsWithInputs(values, config, kind, runtimeInputs)
-	return res, storeWorkItemErr(err)
-}
-
 func validFieldJSON(raw []byte) bool                { return workitemkit.ValidFieldJSON(raw) }
-func validFieldJSONEscapes(raw []byte) bool         { return workitemkit.ValidFieldJSONEscapes(raw) }
-func validFieldURL(value string) bool               { return workitemkit.ValidFieldURL(value) }
-func validTagLabel(value string) bool               { return workitemkit.ValidTagLabel(value) }
 func recordValueCleared(value json.RawMessage) bool { return workitemkit.RecordValueCleared(value) }
-func isMemberField(kind string) bool                { return workitemkit.IsMemberField(kind) }
 func parseFieldIDList(raw json.RawMessage) ([]string, error) {
 	ids, err := workitemkit.ParseFieldIDList(raw)
 	return ids, storeWorkItemErr(err)
@@ -478,23 +463,8 @@ func parseFieldDateRange(raw json.RawMessage) (fieldDateRange, error) {
 func choiceFieldOptions(field Field, value json.RawMessage) []string {
 	return workitemkit.ChoiceFieldOptions(field, value)
 }
-func memberFieldValues(field Field, value json.RawMessage) []string {
-	return workitemkit.MemberFieldValues(field, value)
-}
-func filterReleaseItems[T any](items []T, visible func(T) bool) []T {
-	return workitemkit.FilterReleaseItems(items, visible)
-}
 func matchesGroupIDs(active, required []string) bool {
 	return workitemkit.MatchesGroupIDs(active, required)
-}
-func compileRecordNodeGraph(flow ProjectNodeFlow) recordNodeGraph {
-	return workitemkit.CompileRecordNodeGraph(flow)
-}
-func newRecordNodeState(flow ProjectNodeFlow) recordNodeState {
-	return workitemkit.NewRecordNodeState(flow)
-}
-func nodeConditionMatches(condition ProjectNodeCondition, values map[string]json.RawMessage) bool {
-	return workitemkit.NodeConditionMatches(condition, values)
 }
 func recordNodeAssigneesFromEditors(roles map[string][]string, node ProjectWorkflowNode, explicit, editors []string) map[string]bool {
 	return workitemkit.RecordNodeAssigneesFromEditors(roles, node, explicit, editors)
@@ -509,50 +479,10 @@ func recordNodeAssigneePhaseEditable(node ProjectWorkflowNode, record Record, fl
 func containsNodeRole(roleIDs []string, roles map[string][]string, memberID string) bool {
 	return workitemkit.ContainsNodeRole(roleIDs, roles, memberID)
 }
-func normalizeRecordRoles(input map[string][]string) (map[string][]string, error) {
-	res, err := workitemkit.NormalizeRecordRoles(input)
-	return res, storeWorkItemErr(err)
-}
-func effectiveInactiveRecordRoleIDs(kind ProjectWorkItemType, overrides map[string]bool, businessLineKey string, values map[string]json.RawMessage) ([]string, error) {
-	res, err := workitemkit.EffectiveInactiveRecordRoleIDs(kind, overrides, businessLineKey, values)
-	return res, storeWorkItemErr(err)
-}
-func validateInactiveRoleAssignments(assignments map[string][]string, inactive []string) error {
-	return storeWorkItemErr(workitemkit.ValidateInactiveRoleAssignments(assignments, inactive))
-}
-func applyRecordRoleDefaultsFromBindings(kind ProjectWorkItemType, explicit map[string][]string, record *Record, bindings map[string][]string, businessLineKey string, ancestorRoutingKeys ...string) error {
-	rec := workItemRecordFrom(*record)
-	if err := workitemkit.ApplyRecordRoleDefaultsFromBindings(kind, explicit, &rec, bindings, businessLineKey, ancestorRoutingKeys...); err != nil {
-		return storeWorkItemErr(err)
-	}
-	record.RoleAssignments = rec.RoleAssignments
-	return nil
-}
-
-func buildRecordFlow(config ProjectDefinition, kind ProjectWorkItemType, workflowID string, fallback *Workflow) (recordFlowSnapshot, error) {
-	res, err := workitemkit.BuildRecordFlow(config, kind, workflowID, fallback)
-	return res, storeWorkItemErr(err)
-}
 func applyRecordFlowSnapshot(flow recordFlowSnapshot, record *Record, workflowID string) {
 	rec := workItemRecordFrom(*record)
 	flow.Apply(&rec, workflowID)
 	*record = storeRecordFromWorkItem(rec)
-}
-func withoutNodeDeliverableGeneration(flow *ProjectNodeFlow) *ProjectNodeFlow {
-	return workitemkit.WithoutNodeDeliverableGeneration(flow)
-}
-func withoutPlanDeliverableGeneration(plan *ProjectPlanDeliverables) *ProjectPlanDeliverables {
-	return workitemkit.WithoutPlanDeliverableGeneration(plan)
-}
-func authorizeRecordTransition(actor Principal, record Record, status string) (*RecordTransitionForm, error) {
-	res, err := workitemkit.AuthorizeRecordTransition(actor.MemberID, workItemRecordFrom(record), status)
-	return res, storeWorkItemErr(err)
-}
-func recordTransitionBranchValues(values map[string]json.RawMessage, submissionOnly []RecordHistoryChange) map[string]json.RawMessage {
-	return workitemkit.RecordTransitionBranchValues(values, submissionOnly)
-}
-func applyRecordTransitionForm(values map[string]json.RawMessage, currentFields map[string]Field, input map[string]json.RawMessage, form *RecordTransitionForm, members map[string]struct{}) ([]RecordHistoryChange, error) {
-	return workitemkit.ApplyRecordTransitionForm(values, currentFields, input, form, members)
 }
 func projectRecordNodeFlow(record Record, flow recordFlowSnapshot, state recordNodeState) RecordNodeFlow {
 	return workitemkit.ProjectRecordNodeFlow(workItemRecordFrom(record), flow, state)
@@ -568,29 +498,10 @@ func relatedViewSourceWorkflowSQL(ids []string, recordAlias string, bind func(an
 	return " AND " + recordAlias + ".flow_key = ANY(" + bind(ids) + "::text[])"
 }
 func safeRecordCSVText(value string) string { return workitemkit.SafeRecordCSVText(value) }
-func recordNodeOwnerRequired(node ProjectWorkflowNode) error {
-	return workitemkit.RecordNodeOwnerRequired(node)
-}
-func recordNodeRoleUnassigned() error { return workitemkit.RecordNodeRoleUnassigned() }
-func normalizeRecordNodeAction(input RecordNodeActionInput) RecordNodeActionInput {
-	return workitemkit.NormalizeRecordNodeAction(input)
-}
-func validateRecordNodeActionBody(input RecordNodeActionInput) error {
-	return workitemkit.ValidateRecordNodeActionBody(input)
-}
-func recordNodeWorkTimeRequired() error { return workitemkit.RecordNodeWorkTimeRequired() }
 func checkRecordNodeConfirmation(attempt RecordNodeAttempt, node ProjectWorkflowNode, memberID string, eligible map[string]bool,
 	input RecordNodeActionInput, overriding bool, now time.Time, evidence workitemkit.RecordNodeConclusionEvidence,
 ) (bool, bool, *RecordNodeConclusion, error) {
 	return workitemkit.CheckRecordNodeConfirmation(attempt, node, memberID, eligible, input, overriding, now, evidence)
-}
-func finishRecordNodeAttempt(attempt *RecordNodeAttempt, outgoing []ProjectNodeEdge, values map[string]json.RawMessage, now time.Time) {
-	workitemkit.FinishRecordNodeAttempt(attempt, outgoing, values, now)
-}
-func confirmRecordNodeAttempt(attempt *RecordNodeAttempt, memberID string, alreadyConfirmed, complete bool, input RecordNodeActionInput,
-	conclusion *RecordNodeConclusion, outgoing []ProjectNodeEdge, values map[string]json.RawMessage, now time.Time,
-) {
-	workitemkit.ConfirmRecordNodeAttempt(attempt, memberID, alreadyConfirmed, complete, input, conclusion, outgoing, values, now)
 }
 func newIdempotencyReceiptScope(actor Principal, projectID, operation, key string) idempotencyReceiptScope {
 	wiActor, _ := workItemActorFromPrincipal(actor)
@@ -659,14 +570,6 @@ func resolveRecordNodeAssignees(ctx context.Context, tx *sql.Tx, tenantID, proje
 		return nil, false, err
 	}
 	return reader.ResolveRecordNodeAssigneesTx(ctx, tx, tenantID, projectID, recordID, roles, node, explicit)
-}
-
-func loadProjectRoleDefaultBindings(ctx context.Context, tx *sql.Tx, tenantID, projectID string) (workitemkit.ProjectRoleDefaultBindings, error) {
-	reader, err := recordNodeReaderFrom(ctx)
-	if err != nil {
-		return workitemkit.ProjectRoleDefaultBindings{}, err
-	}
-	return reader.LoadProjectRoleDefaultBindingsTx(ctx, tx, tenantID, projectID)
 }
 
 func readHistoricalRecordBusinessLineRoutingKey(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string) (string, error) {

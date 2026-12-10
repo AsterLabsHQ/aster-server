@@ -202,10 +202,6 @@ func WithPersonalPlanCollaborators(collaborators PersonalPlanCollaborators) Serv
 	return planning.WithPersonalPlanCollaborators(collaborators)
 }
 
-func NewDateRuleBindingsWriter(events ProjectEventWriter) DateRuleBindingsWriter {
-	return planning.NewDateRuleBindingsWriter(events)
-}
-
 func SeedBuiltinHolidayCalendars(ctx context.Context, tx *sql.Tx) error {
 	return planning.SeedBuiltinHolidayCalendars(ctx, tx)
 }

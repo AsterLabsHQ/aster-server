@@ -82,7 +82,7 @@ func New(conn *sql.DB, access ProjectBusinessLineAccess, options ...Option) *Ser
 }
 
 func NewPlanningWriter(events planningkit.ProjectEventWriter) planningkit.DateRuleBindingsWriter {
-	return domainplanning.NewDateRuleBindingsWriter(events)
+	return domainplanning.NewDateRuleBindingsWriter(events, domainworkitem.Writer().RecordNodeReads)
 }
 
 var (
@@ -95,7 +95,6 @@ var (
 	WithTemplateSampleSeeder           = definition.WithTemplateSampleSeeder
 	WithProjectRoleDefaultCollaborator = definition.WithProjectRoleDefaultCollaborator
 	WithWorkflowUpgradeBatchExecutor   = definition.WithWorkflowUpgradeBatchExecutor
-	WithConfigRuntime                  = definition.WithConfigRuntime
 	WithProjectEventAppender           = definition.WithProjectEventAppender
 	WithProjectMemberWorkItemCleanup   = definition.WithProjectMemberWorkItemCleanup
 )

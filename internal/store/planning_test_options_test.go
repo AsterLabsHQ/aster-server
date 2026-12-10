@@ -187,7 +187,9 @@ func newBarePlanningServiceForTest(repo *Store) *planningfixture.Service {
 		})),
 		planningfixture.WithWorkItemWriter(workitemfixture.DomainWriter()),
 		planningfixture.WithDateRuleBindingsCollaborators(planningfixture.DateRuleBindingsCollaborators{
-			VerifyEndpoint: VerifyCrossProjectDateRuleBindingEndpointTx,
+			VerifyEndpoint: func(ctx context.Context, tx *sql.Tx, actor planningkit.Actor, endpoint planningkit.CrossProjectPlanEndpoint, write bool) (planningkit.DateRuleBindingVersion, error) {
+				return svc.VerifyEndpoint(ctx, tx, actor, endpoint, write)
+			},
 		}),
 		planningfixture.WithPersonalPlanCollaborators(planningfixture.PersonalPlanCollaborators{
 			LoadContext: LoadRecordNodePersonalPlanContextTx,

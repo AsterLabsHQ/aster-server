@@ -7,7 +7,6 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
-	"regexp"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -15,13 +14,15 @@ import (
 	"github.com/google/uuid"
 
 	"ones.local/backend/internal/authz"
+	"ones.local/backend/internal/authzread"
 	"ones.local/backend/internal/authzsql"
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/platform/errs"
 	platformid "ones.local/backend/internal/platform/id"
+	"ones.local/backend/internal/platform/validate"
 )
 
-var configIdentifier = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,128}$`)
+var configIdentifier = validate.ConfigIdentifierPattern
 
 // Service executes read-only panorama view, workload timeline, workload navigation,
 // and workload source options queries.
@@ -115,17 +116,7 @@ func validPlanningTeamID(id string) bool {
 }
 
 func validDefinitionIDs(ids []string, limit int) bool {
-	if len(ids) > limit {
-		return false
-	}
-	seen := make(map[string]bool, len(ids))
-	for _, id := range ids {
-		if !configIdentifier.MatchString(id) || seen[id] {
-			return false
-		}
-		seen[id] = true
-	}
-	return true
+	return validate.ValidDefinitionIDs(ids, limit)
 }
 
 func normalizeSearch(value string) (string, bool) {
@@ -134,11 +125,7 @@ func normalizeSearch(value string) (string, bool) {
 }
 
 func indexBy[T any](items []T, key func(T) string) map[string]T {
-	result := make(map[string]T, len(items))
-	for _, item := range items {
-		result[key(item)] = item
-	}
-	return result
+	return validate.IndexBy(items, key)
 }
 
 func recordQueryChecksum(raw []byte) string {
@@ -303,41 +290,22 @@ func projectRoleAccess(ctx context.Context, tx *sql.Tx, subject authz.Subject, p
 	if err := requireMemberSubject(subject, errs.Concealed("project_not_found", "项目不存在或无法访问")); err != nil {
 		return Project{}, 0, "", err
 	}
-	var project projectRow
-	var revision int64
-	var role string
-	query := `SELECT ` + projectRowColumns + `, COALESCE(p.current_config_revision, 0), m.role
-		FROM projects p
-		JOIN project_members m ON (m.tenant_id, m.project_id) = (p.tenant_id, p.id)
-		WHERE p.tenant_id = $1 AND p.id = $3 AND project_scope_is_active(p.tenant_id,p.id)
-		AND m.member_id = $2 AND ` + tenantMemberActiveSQL
-	err := tx.QueryRowContext(ctx, query, subject.TenantID(), subject.MemberID(), projectID).
-		Scan(append(project.targets(), &revision, &role)...)
-	if errors.Is(err, sql.ErrNoRows) {
-		return Project{}, 0, "", errs.Concealed("project_not_found", "项目不存在或无法访问")
-	}
+	project, revision, role, err := authzread.ProjectRoleAccessWithProject(ctx, tx, subject, projectID, false)
 	if err != nil {
 		return Project{}, 0, "", err
 	}
-	return project.value(), revision, role, nil
+	return Project{
+		ID:                project.ID,
+		Name:              project.Name,
+		SpaceID:           project.SpaceID,
+		TemplateID:        project.TemplateID,
+		TemplateRevision:  project.TemplateRevision,
+		LifecycleRevision: project.LifecycleRevision,
+	}, revision, role, nil
 }
 
 func activePermissionGroupIDs(ctx context.Context, tx *sql.Tx, subject authz.Subject, projectID string) ([]string, error) {
-	if subject.Kind() != authz.Member || subject.MemberID() == "" {
-		return nil, nil
-	}
-	rows, err := tx.QueryContext(ctx, `SELECT permission_group.id FROM tenant_permission_groups permission_group
-		JOIN tenant_permission_group_effective_members roster
-			ON (roster.tenant_id, roster.group_id) = (permission_group.tenant_id, permission_group.id)
-		JOIN tenant_members member ON (member.tenant_id, member.id) = (roster.tenant_id, roster.member_id)
-		WHERE roster.tenant_id = $1 AND roster.member_id = $2 AND permission_group.active AND member.disabled_at IS NULL
-		AND permission_group_space_allows(permission_group.tenant_id, permission_group.space_id,
-			NULLIF($3, ''), NULLIF($4, ''), roster.member_id)
-		ORDER BY permission_group.id`, subject.TenantID(), subject.MemberID(), projectID, "")
-	if err != nil {
-		return nil, err
-	}
-	return platformdb.ScanRows(rows, scanString)
+	return authzread.ActivePermissionGroupIDs(ctx, tx, subject, projectID, "")
 }
 
 func scanEntityTypeWithPrefix(row platformdb.RowScanner, prefix ...any) (entityTypeDef, error) {

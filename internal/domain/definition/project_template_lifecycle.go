@@ -12,10 +12,6 @@ import (
 // definition and content, a copy of another template version of the same space, or an empty
 // definition authored from scratch. A derived or blank template starts as a draft.
 func (s *Service) CreateTemplate(ctx context.Context, actor Actor, input CreateTemplateInput) (Template, error) {
-	runtime, err := s.requireConfigRuntime()
-	if err != nil {
-		return Template{}, err
-	}
 	if err := normalizeProjectTemplateTitle(&input.Name, &input.Description); err != nil {
 		return Template{}, err
 	}
@@ -42,23 +38,24 @@ func (s *Service) CreateTemplate(ctx context.Context, actor Actor, input CreateT
 		}
 		var template Template
 		var contents projectTemplateContents
+		var err error
 		if spaceAuthored {
 			if _, err := requireScopedSpaceAdmin(ctx, tx, actor, input.SpaceID, "project_template.manage", true); err != nil {
 				return Template{}, err
 			}
 			if derived {
-				contents, err = deriveProjectTemplateContents(ctx, runtime, tx, actor.TenantID(), input)
+				contents, err = deriveProjectTemplateContents(ctx, tx, actor.TenantID(), input)
 				if err != nil {
 					return Template{}, err
 				}
 			} else {
 				var definition ProjectDefinition
 				definition.InitializeLists()
-				contents = projectTemplateContentsFor(runtime, definition, []Module{}, nil, nil, nil, nil)
+				contents = projectTemplateContentsFor(definition, []Module{}, nil, nil, nil, nil)
 			}
 			template.SpaceID = input.SpaceID
 		} else {
-			template, contents, err = captureProjectTemplate(ctx, runtime, tx, actor, input.ProjectID, true)
+			template, contents, err = captureProjectTemplate(ctx, tx, actor, input.ProjectID, true)
 			if err != nil {
 				return Template{}, err
 			}
@@ -66,7 +63,7 @@ func (s *Service) CreateTemplate(ctx context.Context, actor Actor, input CreateT
 				return Template{}, err
 			}
 			if !input.DraftOnly {
-				if err := contents.validateForPublication(ctx, runtime, tx, actor.TenantID(), template.SpaceID); err != nil {
+				if err := contents.validateForPublication(ctx, tx, actor.TenantID(), template.SpaceID); err != nil {
 					return Template{}, err
 				}
 			}
@@ -107,7 +104,7 @@ func (s *Service) CreateTemplate(ctx context.Context, actor Actor, input CreateT
 	})
 }
 
-func deriveProjectTemplateContents(ctx context.Context, runtime ConfigRuntime, tx *sql.Tx, tenantID string, input CreateTemplateInput) (projectTemplateContents, error) {
+func deriveProjectTemplateContents(ctx context.Context, tx *sql.Tx, tenantID string, input CreateTemplateInput) (projectTemplateContents, error) {
 	// The caller holds the target space admin lock. Only a release belonging to
 	// that same space and tenant may supply the unfiltered authoring snapshot.
 	source, err := scanProjectTemplateRelease(tx.QueryRowContext(ctx, projectTemplateReleaseQuery+` AND revision = $3 AND space_id = $4
@@ -119,7 +116,7 @@ func deriveProjectTemplateContents(ctx context.Context, runtime ConfigRuntime, t
 	if err != nil {
 		return projectTemplateContents{}, err
 	}
-	contents, err := decodeProjectTemplateSnapshot(runtime, source.snapshot)
+	contents, err := decodeProjectTemplateSnapshot(source.snapshot)
 	if err != nil {
 		return projectTemplateContents{}, err
 	}
@@ -130,12 +127,12 @@ func deriveProjectTemplateContents(ctx context.Context, runtime ConfigRuntime, t
 
 // captureProjectTemplate copies a project's own definition and content into new template
 // contents, which belong to the project's space.
-func captureProjectTemplate(ctx context.Context, runtime ConfigRuntime, tx *sql.Tx, actor Actor, projectID string, write bool) (Template, projectTemplateContents, error) {
+func captureProjectTemplate(ctx context.Context, tx *sql.Tx, actor Actor, projectID string, write bool) (Template, projectTemplateContents, error) {
 	revision, err := requireConfigAdmin(ctx, tx, actor, projectID, write)
 	if err != nil {
 		return Template{}, projectTemplateContents{}, err
 	}
-	config, err := readConfig(ctx, runtime, tx, actor.TenantID(), projectID, revision)
+	config, err := readConfig(ctx, tx, actor.TenantID(), projectID, revision)
 	if err != nil {
 		return Template{}, projectTemplateContents{}, err
 	}
@@ -153,11 +150,11 @@ func captureProjectTemplate(ctx context.Context, runtime ConfigRuntime, tx *sql.
 	}
 	// A template's definition has no revision of its own: the draft revision tracks edits.
 	definition.Revision = 0
-	config.AutomationTemplates, err = runtime.CaptureProjectAutomationTemplates(ctx, tx, actor.TenantID(), projectID, config, &definition)
+	config.AutomationTemplates, err = captureProjectAutomationTemplatesTx(ctx, tx, actor.TenantID(), projectID, config, &definition)
 	if err != nil {
 		return Template{}, projectTemplateContents{}, err
 	}
-	views, err := runtime.SnapshotSharedViews(ctx, tx, actor.TenantID(), projectID, config, &definition)
+	views, err := snapshotSharedViews(ctx, tx, actor.TenantID(), projectID, config, &definition)
 	if err != nil {
 		return Template{}, projectTemplateContents{}, err
 	}
@@ -167,7 +164,7 @@ func captureProjectTemplate(ctx context.Context, runtime ConfigRuntime, tx *sql.
 			config.Modules[i].DefaultViewID = ""
 		}
 	}
-	contents := projectTemplateContentsFor(runtime, definition, config.Modules, config.TaskTemplates, config.AutomationTemplates,
+	contents := projectTemplateContentsFor(definition, config.Modules, config.TaskTemplates, config.AutomationTemplates,
 		config.RecordNumberSeries, views)
 	contents.sourceProjectConfigRevision = revision
 	return template, contents, nil
@@ -198,10 +195,6 @@ func (s *Service) TemplateDrafts(ctx context.Context, actor Actor) ([]ProjectTem
 }
 
 func (s *Service) TemplateDraft(ctx context.Context, actor Actor, templateID string) (ProjectTemplateDraft, error) {
-	runtime, err := s.requireConfigRuntime()
-	if err != nil {
-		return ProjectTemplateDraft{}, err
-	}
 	return readSpaceValue(ctx, s, func(tx *sql.Tx) (ProjectTemplateDraft, error) {
 		root, err := loadProjectTemplateRoot(ctx, tx, actor, templateID, true, false)
 		if err != nil {
@@ -211,21 +204,17 @@ func (s *Service) TemplateDraft(ctx context.Context, actor Actor, templateID str
 		if err != nil {
 			return ProjectTemplateDraft{}, err
 		}
-		contents, err := decodeProjectTemplateSnapshot(runtime, draft.snapshot)
+		contents, err := decodeProjectTemplateSnapshot(draft.snapshot)
 		if err != nil {
 			return ProjectTemplateDraft{}, err
 		}
-		return draft.preview(ctx, runtime, tx, actor, &contents)
+		return draft.preview(ctx, tx, actor, &contents)
 	})
 }
 
 // SaveTemplateDraft edits a template draft, or replaces its contents with a fresh copy of a
 // project of the template's space.
 func (s *Service) SaveTemplateDraft(ctx context.Context, actor Actor, templateID string, input SaveProjectTemplateDraftInput) (ProjectTemplateDraft, error) {
-	runtime, err := s.requireConfigRuntime()
-	if err != nil {
-		return ProjectTemplateDraft{}, err
-	}
 	if input.DraftRevision < 1 {
 		return ProjectTemplateDraft{}, invalid("invalid_revision", "请提供模板草稿的当前修订号")
 	}
@@ -253,7 +242,7 @@ func (s *Service) SaveTemplateDraft(ctx context.Context, actor Actor, templateID
 		var contents projectTemplateContents
 		if input.ProjectID != "" {
 			var source Template
-			source, contents, err = captureProjectTemplate(ctx, runtime, tx, actor, input.ProjectID, true)
+			source, contents, err = captureProjectTemplate(ctx, tx, actor, input.ProjectID, true)
 			if err != nil {
 				return ProjectTemplateDraft{}, err
 			}
@@ -268,12 +257,12 @@ func (s *Service) SaveTemplateDraft(ctx context.Context, actor Actor, templateID
 			if _, err := requireScopedSpaceAdmin(ctx, tx, actor, draft.SpaceID, "project_template.manage", true); err != nil {
 				return ProjectTemplateDraft{}, err
 			}
-			contents, err = decodeProjectTemplateSnapshot(runtime, draft.snapshot)
+			contents, err = decodeProjectTemplateSnapshot(draft.snapshot)
 			if err != nil {
 				return ProjectTemplateDraft{}, err
 			}
 		}
-		if err := contents.applyDraftEdits(runtime, input); err != nil {
+		if err := contents.applyDraftEdits(input); err != nil {
 			return ProjectTemplateDraft{}, err
 		}
 		if err := validateSpaceActionPolicyGroups(ctx, tx, actor.TenantID(), draft.SpaceID, contents.definition); err != nil {
@@ -294,15 +283,11 @@ func (s *Service) SaveTemplateDraft(ctx context.Context, actor Actor, templateID
 		if err := writeProjectTemplateDraft(ctx, tx, actor.TenantID(), draft); err != nil {
 			return ProjectTemplateDraft{}, err
 		}
-		return draft.preview(ctx, runtime, tx, actor, &contents)
+		return draft.preview(ctx, tx, actor, &contents)
 	})
 }
 
 func (s *Service) PublishTemplateDraft(ctx context.Context, actor Actor, templateID string, input PublishProjectTemplateDraftInput) (ProjectTemplateRelease, error) {
-	runtime, err := s.requireConfigRuntime()
-	if err != nil {
-		return ProjectTemplateRelease{}, err
-	}
 	draftRevision := input.DraftRevision
 	if draftRevision < 1 {
 		return ProjectTemplateRelease{}, invalid("invalid_revision", "请提供待发布模板草稿的修订号")
@@ -321,7 +306,7 @@ func (s *Service) PublishTemplateDraft(ctx context.Context, actor Actor, templat
 				return ProjectTemplateRelease{}, conflict("project_template_release_options_changed", "模板草稿已按不同的升级选项发布")
 			}
 			prior.LifecycleRevision = root.LifecycleRevision
-			result, err := prior.preview(runtime, true)
+			result, err := prior.preview(true)
 			if err != nil {
 				return ProjectTemplateRelease{}, err
 			}
@@ -333,11 +318,11 @@ func (s *Service) PublishTemplateDraft(ctx context.Context, actor Actor, templat
 		if !errors.Is(err, sql.ErrNoRows) {
 			return ProjectTemplateRelease{}, err
 		}
-		draft, contents, err := loadProjectTemplatePublicationDraft(ctx, runtime, tx, actor.TenantID(), root, draftRevision)
+		draft, contents, err := loadProjectTemplatePublicationDraft(ctx, tx, actor.TenantID(), root, draftRevision)
 		if err != nil {
 			return ProjectTemplateRelease{}, err
 		}
-		if err := contents.validateForPublication(ctx, runtime, tx, actor.TenantID(), draft.SpaceID); err != nil {
+		if err := contents.validateForPublication(ctx, tx, actor.TenantID(), draft.SpaceID); err != nil {
 			return ProjectTemplateRelease{}, err
 		}
 		draft.snapshot, err = contents.snapshot()
@@ -351,7 +336,7 @@ func (s *Service) PublishTemplateDraft(ctx context.Context, actor Actor, templat
 		if err := appendSpaceProjectTemplatePublished(ctx, tx, actor, stored.ProjectTemplateRelease); err != nil {
 			return ProjectTemplateRelease{}, err
 		}
-		result := stored.previewContents(runtime, &contents, true)
+		result := stored.previewContents(&contents, true)
 		if err := stored.addCaptureSource(ctx, tx, actor, true, &result); err != nil {
 			return ProjectTemplateRelease{}, err
 		}

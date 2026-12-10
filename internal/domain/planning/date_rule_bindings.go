@@ -10,23 +10,25 @@ import (
 
 	"ones.local/backend/internal/planningkit"
 	"ones.local/backend/internal/platform/errs"
+	"ones.local/backend/internal/workitemkit"
 )
 
 type dateRuleBindingsWriter struct {
 	events planningkit.ProjectEventWriter
+	nodes  workitemkit.RecordNodeReader
 }
 
 // NewDateRuleBindingsWriter returns a transaction-bound
-// planningkit.DateRuleBindingsWriter that locks peer projects and persists
-// project_cross_project_date_rule_bindings inside the caller's *sql.Tx.
-func NewDateRuleBindingsWriter(events planningkit.ProjectEventWriter) planningkit.DateRuleBindingsWriter {
-	return dateRuleBindingsWriter{events: events}
+// planningkit.DateRuleBindingsWriter for peer endpoint verification and
+// binding writes inside the caller's *sql.Tx.
+func NewDateRuleBindingsWriter(events planningkit.ProjectEventWriter, nodes workitemkit.RecordNodeReader) planningkit.DateRuleBindingsWriter {
+	return dateRuleBindingsWriter{events: events, nodes: nodes}
 }
 
 // DateRuleBindingsWriter returns a transaction-bound writer backed by s's
 // configured project event emitter.
 func (s *Service) DateRuleBindingsWriter() planningkit.DateRuleBindingsWriter {
-	return dateRuleBindingsWriter{events: s.projectEvents}
+	return NewDateRuleBindingsWriter(s.projectEvents, s.workItemWriter().RecordNodeReads)
 }
 
 // LockPeerProjects locks the tenant directory and all referenced projects in
@@ -40,6 +42,65 @@ func (w dateRuleBindingsWriter) LockPeerProjects(ctx context.Context, tx *sql.Tx
 // the project.cross_project_date_rule_bindings_updated event inside tx.
 func (w dateRuleBindingsWriter) PersistBindings(ctx context.Context, tx *sql.Tx, actor planningkit.Actor, projectID string, revision int64, bindings []planningkit.CrossProjectDateRuleBinding) error {
 	return persistDateRuleBindingsTx(ctx, tx, w.events, actor, projectID, revision, bindings)
+}
+
+// VerifyEndpoint checks peer project authorization, endpoint existence, and
+// update policy inside tx without performing any SQL writes.
+func (w dateRuleBindingsWriter) VerifyEndpoint(ctx context.Context, tx *sql.Tx, actor planningkit.Actor, endpoint planningkit.CrossProjectPlanEndpoint, write bool) (planningkit.DateRuleBindingVersion, error) {
+	return verifyCrossProjectDateRuleBindingEndpointTx(ctx, tx, w.nodes, actor, endpoint, write)
+}
+
+// VerifyEndpoint implements planningkit.DateRuleBindingsWriter on Service.
+func (s *Service) VerifyEndpoint(ctx context.Context, tx *sql.Tx, actor planningkit.Actor, endpoint planningkit.CrossProjectPlanEndpoint, write bool) (planningkit.DateRuleBindingVersion, error) {
+	return verifyCrossProjectDateRuleBindingEndpointTx(ctx, tx, s.workItemWriter().RecordNodeReads, actor, endpoint, write)
+}
+
+func verifyCrossProjectDateRuleBindingEndpointTx(ctx context.Context, tx *sql.Tx, nodes workitemkit.RecordNodeReader, actor planningkit.Actor, ref planningkit.CrossProjectPlanEndpoint, write bool) (planningkit.DateRuleBindingVersion, error) {
+	var result planningkit.DateRuleBindingVersion
+	endpoint, valid := planningkit.ParseActivityEndpoint(ref.ActivityID)
+	if !valid {
+		return result, planningkit.ProjectCrossProjectDateRuleBindingUnavailable()
+	}
+	form, err := authorizeRecordFormAccess(ctx, tx, actor, ref.ProjectID, applicationScopeWorkItemsWrite, true)
+	if err != nil {
+		return result, err
+	}
+	if form.revision == 0 {
+		return result, planningkit.ProjectCrossProjectDateRuleBindingUnavailable()
+	}
+	access := newPlanAccess(tx, actor, ref.ProjectID, workitemkit.Writer{RecordNodeReads: nodes}, nil)
+	access.admin, access.projectEditor, access.writing = form.role == "admin", form.role == "editor", write
+	if err := requireCrossProjectPlanEndpoint(ctx, access, ref.RootRecordID, endpoint); err != nil {
+		return result, err
+	}
+	root, err := requireRecordPlanScheduleRoot(ctx, access, ref.RootRecordID)
+	if err != nil {
+		return result, err
+	}
+	activity := root
+	if endpoint.RecordID != root.ID {
+		activity, err = findRecord(ctx, tx, actor.TenantID(), ref.ProjectID, endpoint.RecordID)
+		if err != nil {
+			return result, err
+		}
+		action, err := access.loadRecordActionAccess(ctx, activity.ID)
+		if err != nil {
+			return result, err
+		}
+		if err := action.require(ctx, access, activity, action.policy.Update, write); err != nil {
+			return result, err
+		}
+	}
+	plan, err := loadRecordPlanSettings(ctx, tx, actor.TenantID(), ref.ProjectID, ref.RootRecordID)
+	if err != nil {
+		return result, err
+	}
+	return planningkit.DateRuleBindingVersion{
+		ConfigRevision:   form.revision,
+		RootRevision:     root.Revision,
+		PlanRevision:     plan.Revision,
+		ActivityRevision: activity.Revision,
+	}, nil
 }
 
 // LockPeerProjects implements planningkit.DateRuleBindingsWriter on Service.

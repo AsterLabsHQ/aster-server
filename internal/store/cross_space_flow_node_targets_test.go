@@ -4,6 +4,8 @@ import (
 	"errors"
 	"slices"
 	"testing"
+
+	"ones.local/backend/internal/definitionkit/configengine"
 )
 
 func requireFlowTargetErrorCode(t *testing.T, err error, code string) {
@@ -158,7 +160,7 @@ func TestAutomaticDeliverableNodeConfigurationAndCrossSpaceTargets(t *testing.T)
 	}
 	workflow := valid.Workflows[0]
 	node := workflow.NodeFlow.Nodes[1]
-	if crossSpaceFlowAutomaticNode(node) {
+	if configengine.CrossSpaceFlowAutomaticNode(node) {
 		t.Fatal("delivery-driven node passed the external completion runtime guard")
 	}
 	external := projectCrossSpaceFlowWorkflow(workflow, true)
@@ -206,17 +208,4 @@ func TestAutomaticDeliverableNodeConfigurationAndCrossSpaceTargets(t *testing.T)
 			}
 		})
 	}
-}
-
-func TestAutomaticNodeRejectsManualSimulation(t *testing.T) {
-	automatic := recordFlowSnapshot{
-		NodeFlow: &ProjectNodeFlow{
-			StartNodeID: "start",
-			Nodes:       []ProjectWorkflowNode{{ID: "start", Name: "start", Completion: automaticNodeCompletion}},
-		},
-		Roles: []ProjectRoleDefinition{{ID: "qa", Key: "qa"}},
-	}
-	opened := recordNodeState{Attempts: []RecordNodeAttempt{{NodeID: "start", Attempt: 1, State: nodeActive}}}
-	err := templateSimulationNodeStep(&Record{}, automatic, nil, &opened, TemplateSimulationStep{NodeID: "start", Action: "confirm"}, nil, templateSimulationDeliverables{})
-	requireFlowTargetErrorCode(t, err, "node_automatic_completion_required")
 }

@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"slices"
 
+	"ones.local/backend/internal/platform/validate"
 	"ones.local/backend/internal/viewskit"
 )
 
@@ -23,7 +24,7 @@ func normalizePanoramaWorkloadTimelineNodeFilters(filters []PanoramaWorkloadTime
 		entry := &result[i]
 		key := [2]string{entry.ProjectID, entry.TypeID}
 		if seen[key] || !configIdentifier.MatchString(entry.ProjectID) || !configIdentifier.MatchString(entry.TypeID) ||
-			len(entry.NodeIDs) == 0 || !validDefinitionIDs(entry.NodeIDs, 100) {
+			len(entry.NodeIDs) == 0 || !validate.ValidDefinitionIDs(entry.NodeIDs, 100) {
 			return nil, invalidFilter
 		}
 		seen[key] = true

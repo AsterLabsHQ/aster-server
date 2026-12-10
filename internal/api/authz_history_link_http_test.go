@@ -56,9 +56,9 @@ func TestAuthorizationRecordHistoryRestrictedRelationSelectorOnPostgres(t *testi
 
 	project := "/open/v1/projects/" + world.project.ID
 	path := func(recordID string) string { return project + "/records/" + recordID }
-	linkList := func(recordID, credential string) domainworkitem.RecordLinkPage {
+	linkList := func(recordID, credential string) recordLinkHTTPPage {
 		t.Helper()
-		return authzImportDecode[domainworkitem.RecordLinkPage](t, world.get(credential, path(recordID)+"/links"), http.StatusOK)
+		return authzImportDecode[recordLinkHTTPPage](t, world.get(credential, path(recordID)+"/links"), http.StatusOK)
 	}
 	history := func(recordID string) testworld.Query {
 		return world.query(http.MethodGet, world.reader, "nextCursor", func(cursor string) (string, any) {
@@ -95,7 +95,7 @@ func TestAuthorizationRecordHistoryRestrictedRelationSelectorOnPostgres(t *testi
 
 	authzWorldResult(world.workItems.CreateLink(world.ctx, workItemActorForAPITest(t, world.admin), world.project.ID, hidden)).require(t)
 	if links := linkList(source.ID, world.owner); len(links.Items) != 2 ||
-		!slices.ContainsFunc(links.Items, func(item domainworkitem.RecordLinkItem) bool { return item.RelationID == restrictedRelation }) {
+		!slices.ContainsFunc(links.Items, func(item recordLinkHTTPItem) bool { return item.RelationID == restrictedRelation }) {
 		t.Fatalf("administrator could not see the added private edge: %+v", links)
 	}
 	assertSameHistory("history after adding a restricted edge")

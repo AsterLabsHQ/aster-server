@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"ones.local/backend/internal/authzsql"
+	"ones.local/backend/internal/crossspacekit"
 	"ones.local/backend/internal/definitionkit/configmodel"
 	"ones.local/backend/internal/platform/errs"
 	"ones.local/backend/internal/reviewkit"
@@ -486,6 +487,11 @@ func (scope recordWorkflowMigrationScope) planEntryState(ctx context.Context, en
 	if err != nil {
 		return entry.validationIssue(err)
 	}
+	for _, nodeID := range input.CompleteNodeIDs {
+		if _, err := checkCrossSpaceFlowPrerequisitesForFlow(ctx, scope.access, entry.before.ID, entry.after.WorkflowID, crossspacekit.CrossSpaceFlowTarget{NodeID: nodeID}, false); err != nil {
+			return entry.validationIssue(err)
+		}
+	}
 	if err := scope.planReviewIssueGateMoves(ctx, entry, state, input.NodeMappings); err != nil {
 		return entry.validationIssue(err)
 	}
@@ -664,6 +670,13 @@ func (scope recordWorkflowMigrationScope) persistEntry(ctx context.Context, entr
 		return err
 	}
 	if err := scope.service.appendProjectEvent(ctx, tx, actor, projectID, "work_item.workflow_migrated", recordResource(entry.after), data); err != nil {
+		return err
+	}
+	revoked, err := revokePendingCosignIntentsTx(ctx, tx, actor.TenantID(), projectID, entry.after.ID, "", 0, "workflow_migrated")
+	if err != nil {
+		return err
+	}
+	if err := writeRevokedConsentNotices(ctx, tx, scope.service.notifications, actor.TenantID(), revoked); err != nil {
 		return err
 	}
 	source, required := scope.migrationDeliverableSource(entry)

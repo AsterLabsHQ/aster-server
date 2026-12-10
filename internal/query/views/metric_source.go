@@ -9,6 +9,7 @@ import (
 
 	"ones.local/backend/internal/authz"
 	"ones.local/backend/internal/authzsql"
+	"ones.local/backend/internal/definitionkit/configengine"
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/platform/errs"
 )
@@ -248,14 +249,14 @@ func PrepareProjectViewMetricCriteriaTx(
 	if view.TypeID == "" {
 		return MetricViewCriteria{}, errs.Invalid("record_filter_requires_type", "按字段筛选时必须选择一个工作项类型")
 	}
-	fieldIDs := collectRecordFilterFields(*view.Filter, nil)
+	fieldIDs := configengine.CollectRecordFilterFields(*view.Filter, nil)
 	fields, err := loadRecordFilterFields(ctx, access, view.TypeID, fieldIDs)
 	if err != nil {
 		return MetricViewCriteria{}, err
 	}
-	formulaIDs := slices.DeleteFunc(slices.Clone(fieldIDs), func(id string) bool { return !fields[id].formula })
+	formulaIDs := slices.DeleteFunc(slices.Clone(fieldIDs), func(id string) bool { return !fields[id].Formula })
 	if len(formulaIDs) == 0 {
-		nodes, err := compileFilterNode(*view.Filter, fields, filterModeNative)
+		nodes, err := configengine.CompileRecordFilter(*view.Filter, fields, configengine.RecordFilterNative)
 		if err != nil {
 			return MetricViewCriteria{}, err
 		}
@@ -268,11 +269,11 @@ func PrepareProjectViewMetricCriteriaTx(
 		return out, nil
 	}
 
-	candidateNodes, err := compileFilterNode(*view.Filter, fields, filterModeCandidate)
+	candidateNodes, err := configengine.CompileRecordFilter(*view.Filter, fields, configengine.RecordFilterCandidate)
 	if err != nil {
 		return MetricViewCriteria{}, err
 	}
-	computedNodes, err := compileFilterNode(*view.Filter, fields, filterModeComputed)
+	computedNodes, err := configengine.CompileRecordFilter(*view.Filter, fields, configengine.RecordFilterComputed)
 	if err != nil {
 		return MetricViewCriteria{}, err
 	}

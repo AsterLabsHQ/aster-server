@@ -5,15 +5,11 @@ import (
 	"encoding/json"
 	"maps"
 	"slices"
-	"strconv"
 	"strings"
 
 	"ones.local/backend/internal/authzsql"
+	"ones.local/backend/internal/definitionkit/configengine"
 )
-
-func invalidRelatedViewAnchorOperand() error {
-	return invalidRecordFilter("当前工作项字段仅可用于同类型标量字段的相等比较，并且不能同时指定固定值")
-}
 
 func supportsRelatedViewAnchorKind(kind string) bool {
 	switch kind {
@@ -67,24 +63,8 @@ func relatedViewAnchorOperandIDs(sources []ProjectDetailRelatedViewSource) []str
 	return slices.Sorted(maps.Keys(ids))
 }
 
-func validateRelatedViewAnchorOperands(source ProjectDetailRelatedViewSource, anchorFields map[string]bool, fields map[string]ProjectField) error {
-	valid := func(id, kind string) bool {
-		return anchorFields[id] && supportsRelatedViewAnchorKind(kind) && fields[id].Kind == kind
-	}
-	var invalid bool
-	visitRelatedViewLocalAnchorOperands(source.Filter, func(filter *RecordQueryFilter) {
-		invalid = invalid || !valid(filter.AnchorFieldID, fields[filter.FieldID].Kind)
-	})
-	visitRelatedViewCrossAnchorOperands(source.CrossSpaceFilter, func(filter *CrossSpaceRelatedViewFilter) {
-		invalid = invalid || !valid(filter.AnchorFieldID, filter.FieldKind)
-	})
-	if invalid {
-		return invalidRelatedViewAnchorOperand()
-	}
-	return nil
-}
-
-func resolveRelatedViewAnchorOperands(ctx context.Context, access recordAccess, record Record, view ProjectDetailRelatedView,
+func resolveRelatedViewAnchorOperands(ctx context.Context, access recordAccess, record Record, anchorRevision WorkItemRevision,
+	view ProjectDetailRelatedView,
 ) (ProjectDetailRelatedView, string, error) {
 	ids := relatedViewAnchorOperandIDs(view.Sources)
 	if len(ids) == 0 {
@@ -116,17 +96,17 @@ func resolveRelatedViewAnchorOperands(ctx context.Context, access recordAccess, 
 		if len(item.value) == 0 || recordValueCleared(item.value) || !supportsRelatedViewAnchorKind(item.kind) {
 			continue
 		}
-		if _, _, err := recordFilterOperand(RecordQueryFilter{Operator: "eq", Value: item.value}, recordFilterField{kind: item.kind}); err != nil {
+		if _, _, err := configengine.RecordFilterOperand(RecordQueryFilter{Operator: "eq", Value: item.value}, configengine.RecordFilterField{Kind: item.kind}); err != nil {
 			continue
 		}
-		if normalized, err := normalizeRecordFilterValue(item.value); err == nil {
+		if normalized, err := configengine.NormalizeRecordFilterValue(item.value); err == nil {
 			values[item.id] = normalized
 		}
 	}
 	view.Sources = slices.Clone(view.Sources)
 	for i := range view.Sources {
 		source := &view.Sources[i]
-		source.Filter = cloneRecordFilter(source.Filter, nil)
+		source.Filter = configengine.CloneRecordFilter(source.Filter, nil)
 		visitRelatedViewLocalAnchorOperands(source.Filter, func(filter *RecordQueryFilter) {
 			if value := values[filter.AnchorFieldID]; value != nil {
 				filter.AnchorFieldID, filter.Value = "", value
@@ -139,9 +119,9 @@ func resolveRelatedViewAnchorOperands(ctx context.Context, access recordAccess, 
 			}
 		})
 	}
-	// Only availability and revision enter cursor/guard state; field data never does.
+	// Only availability and caller-scoped revision enter cursor/guard state; field data never does.
 	var stamp strings.Builder
-	stamp.WriteString(strconv.FormatInt(record.Revision, 10))
+	stamp.WriteString(string(anchorRevision))
 	stamp.WriteByte(0)
 	for _, id := range ids {
 		if values[id] != nil {

@@ -100,13 +100,20 @@ func (s *Service) MyWork(ctx context.Context, actor Actor, input MyWorkQuery) (M
 			}
 			projectItems := page.Items[start:end]
 			records := make([]Record, len(projectItems))
+			recordIDs := make([]string, len(projectItems))
 			for i, item := range projectItems {
 				records[i] = item.Record
+				recordIDs[i] = item.Record.ID
 			}
 			if err := access.projectRecords(ctx, records); err != nil {
 				return err
 			}
+			revisions, err := access.loadWorkItemRevisions(ctx, recordIDs, authzsql.Active)
+			if err != nil {
+				return err
+			}
 			for i, record := range records {
+				record.WorkItemRevision = revisions[record.ID]
 				projectItems[i].Record = record
 			}
 			start = end

@@ -10,6 +10,8 @@ import (
 	"unicode/utf8"
 
 	"ones.local/backend/internal/authzsql"
+	"ones.local/backend/internal/definitionkit/configengine"
+	"ones.local/backend/internal/platform/validate"
 	"ones.local/backend/internal/viewskit"
 )
 
@@ -71,10 +73,6 @@ func requireViewTypeWriteAccess(ctx context.Context, tx *sql.Tx, actor Principal
 	return err
 }
 
-func scanView(row scanner) (SavedView, error) {
-	return scanProjectView(row, false, false)
-}
-
 func scanAccessibleView(row scanner) (SavedView, error) {
 	return scanProjectView(row, true, true)
 }
@@ -93,7 +91,7 @@ func scanProjectView(row scanner, withMode, withGrant bool) (SavedView, error) {
 	if err := row.Scan(targets...); err != nil {
 		return SavedView{}, err
 	}
-	var settings storedProjectViewSettings
+	var settings configengine.StoredProjectViewSettings
 	if err := json.Unmarshal(data, &settings); err != nil {
 		return SavedView{}, err
 	}
@@ -107,13 +105,13 @@ func scanProjectView(row scanner, withMode, withGrant bool) (SavedView, error) {
 func normalizeStoredProjectView(item *SavedView) {
 	// JSONB rewrites numbers to decimal notation. Reapply the filter's
 	// canonical JSON so equivalent edits preserve the saved view revision.
-	if filter, err := normalizeRecordQueryFilter(item.Filter); err == nil {
+	if filter, err := configengine.NormalizeRecordQueryFilter(item.Filter); err == nil {
 		item.Filter = filter
 	}
-	if tree, err := normalizeProjectTreeViewSettings(item.Tree, item.FormulaSort); err == nil {
+	if tree, err := configengine.NormalizeProjectTreeViewSettings(item.Tree, item.FormulaSort); err == nil {
 		item.Tree = tree
 	}
-	if schedule, err := normalizeProjectViewScheduleSettings(item.Schedule, item.Mode); err == nil {
+	if schedule, err := configengine.NormalizeProjectViewScheduleSettings(item.Schedule, item.Mode); err == nil {
 		item.Schedule = schedule
 	}
 }
@@ -137,7 +135,7 @@ func normalizeView(input *ViewInput) error {
 			return invalid("invalid_view_filter", "视图筛选标识无效")
 		}
 	}
-	if err := normalizeProjectViewCriteriaAudience(input); err != nil {
+	if err := configengine.NormalizeProjectViewCriteriaAudience(input); err != nil {
 		return err
 	}
 	if err := normalizeViewScope(input); err != nil {
@@ -154,11 +152,11 @@ func normalizeView(input *ViewInput) error {
 	if input.Mode != projectViewModeTree && input.Tree != nil || input.Mode == projectViewModeTree && input.Scope == viewScopeFixed {
 		return invalid("invalid_tree_view_settings", "树形设置只能用于条件范围的树形视图")
 	}
-	input.Tree, err = normalizeProjectTreeViewSettings(input.Tree, input.FormulaSort)
+	input.Tree, err = configengine.NormalizeProjectTreeViewSettings(input.Tree, input.FormulaSort)
 	if err != nil {
 		return err
 	}
-	input.Schedule, err = normalizeProjectViewScheduleSettings(input.Schedule, input.Mode)
+	input.Schedule, err = configengine.NormalizeProjectViewScheduleSettings(input.Schedule, input.Mode)
 	if err != nil {
 		return err
 	}
@@ -173,10 +171,10 @@ func normalizeProjectViewColumns(input *[]string) (*[]string, error) {
 	if input == nil {
 		return nil, nil
 	}
-	if !validDefinitionIDs(*input, 84) {
+	if !validate.ValidDefinitionIDs(*input, 84) {
 		return nil, invalid("invalid_view_columns", "显示列最多 84 项，标识须有效且不重复")
 	}
-	columns := sliceOrEmpty(*input)
+	columns := validate.SliceOrEmpty(*input)
 	return &columns, nil
 }
 
@@ -189,7 +187,7 @@ func normalizeViewFieldCriteria(input *ViewInput) error {
 			return invalid("record_formula_sort_requires_type", "按公式排序时请为视图选择一个工作项类型")
 		}
 	}
-	filter, err := normalizeRecordQueryFilter(input.Filter)
+	filter, err := configengine.NormalizeRecordQueryFilter(input.Filter)
 	if err != nil {
 		return err
 	}

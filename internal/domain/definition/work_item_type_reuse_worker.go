@@ -20,10 +20,6 @@ const (
 // RunNextWorkItemTypeReuse processes one due link and pins both source and target
 // revisions. Every definition write shares the status and claim transaction.
 func (s *Service) RunNextWorkItemTypeReuse(ctx context.Context) (bool, error) {
-	runtime, err := s.requireConfigRuntime()
-	if err != nil {
-		return false, err
-	}
 	var worked bool
 	var returnErr error
 	txErr := s.tx.ReadWrite(ctx, func(tx *sql.Tx) error {
@@ -74,7 +70,7 @@ func (s *Service) RunNextWorkItemTypeReuse(ctx context.Context) (bool, error) {
 		current, projectRole, authorityErr := manageProjectConfiguration(runCtx, tx, actor, project, true)
 		next := item
 		if authorityErr == nil {
-			next, authorityErr = scope.applyWorkItemTypeReuse(runCtx, runtime, actor, item, current, projectRole)
+			next, authorityErr = scope.applyWorkItemTypeReuse(runCtx, actor, item, current, projectRole)
 		}
 		if authorityErr == nil {
 			next.consecutiveFailures = 0
@@ -133,7 +129,7 @@ func failedWorkItemTypeReuseAttempt(item workItemTypeReuseState) workItemTypeReu
 	return item
 }
 
-func (scope configScope) applyWorkItemTypeReuse(ctx context.Context, runtime ConfigRuntime, actor Actor, item workItemTypeReuseState,
+func (scope configScope) applyWorkItemTypeReuse(ctx context.Context, actor Actor, item workItemTypeReuseState,
 	current int64, projectRole string,
 ) (workItemTypeReuseState, error) {
 	if item.sourceApprover != "" {
@@ -157,7 +153,7 @@ func (scope configScope) applyWorkItemTypeReuse(ctx context.Context, runtime Con
 			return item, err
 		}
 	}
-	_, sourceRevision, source, err := loadWorkItemTypeReuseSource(ctx, runtime, scope.tx, actor, item)
+	_, sourceRevision, source, err := loadWorkItemTypeReuseSource(ctx, scope.tx, actor, item)
 	if err != nil {
 		return item, err
 	}
@@ -178,7 +174,7 @@ func (scope configScope) applyWorkItemTypeReuse(ctx context.Context, runtime Con
 	if err != nil {
 		return item, err
 	}
-	definition, mappings, targetType, changed, err := runtime.PrepareWorkItemTypeReuseDefinition(
+	definition, mappings, targetType, changed, err := prepareWorkItemTypeReuseDefinition(
 		ctx, scope.tx, scope.tenant, scope.project, currentDefinition, source, item.SourceTypeID, item.groupMappings, existing,
 	)
 	if err != nil {
@@ -210,7 +206,7 @@ func (scope configScope) applyWorkItemTypeReuse(ctx context.Context, runtime Con
 			return item, err
 		}
 		if item.SourceRevision != 0 {
-			automatic, err := scope.workItemTypeReuseAutoUpgradeRequested(ctx, runtime, item, sourceRevision, source)
+			automatic, err := scope.workItemTypeReuseAutoUpgradeRequested(ctx, item, sourceRevision, source)
 			if err != nil {
 				return item, err
 			}
@@ -229,7 +225,7 @@ func (scope configScope) applyWorkItemTypeReuse(ctx context.Context, runtime Con
 	return item, nil
 }
 
-func (scope configScope) workItemTypeReuseAutoUpgradeRequested(ctx context.Context, runtime ConfigRuntime, item workItemTypeReuseState, revision int64,
+func (scope configScope) workItemTypeReuseAutoUpgradeRequested(ctx context.Context, item workItemTypeReuseState, revision int64,
 	current ProjectDefinition,
 ) (bool, error) {
 	var rows *sql.Rows
@@ -260,7 +256,7 @@ func (scope configScope) workItemTypeReuseAutoUpgradeRequested(ctx context.Conte
 		}
 		var definition ProjectDefinition
 		if item.SourceTemplateID != "" {
-			contents, err := decodeProjectTemplateSnapshot(runtime, raw)
+			contents, err := decodeProjectTemplateSnapshot(raw)
 			if err != nil {
 				return false, err
 			}
@@ -268,7 +264,7 @@ func (scope configScope) workItemTypeReuseAutoUpgradeRequested(ctx context.Conte
 		} else if err := json.Unmarshal(raw, &definition); err != nil {
 			return false, err
 		}
-		same, err := sameTypeWorkflowUpgradeTarget(runtime, definition, current, item.SourceTypeID)
+		same, err := sameTypeWorkflowUpgradeTarget(definition, current, item.SourceTypeID)
 		if err != nil || !same {
 			return false, err
 		}

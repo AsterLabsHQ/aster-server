@@ -8,7 +8,7 @@ import (
 
 	domainidentity "ones.local/backend/internal/domain/identity"
 	domain "ones.local/backend/internal/domain/openplatform"
-	domainworkitem "ones.local/backend/internal/domain/workitem"
+
 	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/testworld"
 )
@@ -81,9 +81,9 @@ func TestAuthorizationRecordLinkDeleteSelectorOnPostgres(t *testing.T) {
 	}
 	contains := func(credential, relationID string) bool {
 		t.Helper()
-		page := authzImportDecode[domainworkitem.RecordLinkPage](t,
+		page := authzImportDecode[recordLinkHTTPPage](t,
 			world.get(credential, project+"/records/"+source.ID+"/links"), http.StatusOK)
-		return slices.ContainsFunc(page.Items, func(item domainworkitem.RecordLinkItem) bool { return item.RelationID == relationID })
+		return slices.ContainsFunc(page.Items, func(item recordLinkHTTPItem) bool { return item.RelationID == relationID })
 	}
 
 	captureAuthzWorld(t, "authorized remove of an absent restricted edge", remove(world.reader, restricted), http.StatusNoContent, 1)

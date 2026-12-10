@@ -255,11 +255,13 @@ func (access recordAccess) replayNodeIntent(ctx context.Context, operation, idem
 ) (RecordNodeIntentReceipt, bool, error) {
 	var receipt RecordNodeIntentReceipt
 	var prior []byte
-	err := access.tx.QueryRowContext(ctx, `SELECT id::text,accepted_at,expires_at,request_digest
+	var expiresAt sql.NullTime
+	err := access.tx.QueryRowContext(ctx, `SELECT id::text,accepted_at,NULLIF(expires_at,'infinity'::timestamptz),request_digest
         FROM record_node_intents
         WHERE (tenant_id,project_id,actor_member_id,operation,idempotency_key)=($1,$2,$3,$4,$5)`,
 		access.actor.TenantID(), access.projectID, access.actor.MemberID(), operation, idempotencyKey).
-		Scan(&receipt.ID, &receipt.AcceptedAt, &receipt.ExpiresAt, &prior)
+		Scan(&receipt.ID, &receipt.AcceptedAt, &expiresAt, &prior)
+	receipt.ExpiresAt = expiresAt.Time
 	if errors.Is(err, sql.ErrNoRows) {
 		return RecordNodeIntentReceipt{}, false, nil
 	}

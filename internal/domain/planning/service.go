@@ -7,19 +7,18 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"regexp"
 	"slices"
-	"strings"
 	"sync"
 	"time"
-	"unicode/utf8"
 
 	"ones.local/backend/internal/authz"
+	"ones.local/backend/internal/authzread"
 	"ones.local/backend/internal/crossspacekit"
 	"ones.local/backend/internal/definitionkit/configmodel"
 	"ones.local/backend/internal/planningkit"
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/platform/errs"
+	"ones.local/backend/internal/platform/validate"
 	"ones.local/backend/internal/workitemkit"
 )
 
@@ -230,22 +229,11 @@ const (
 	NodeScheduleModeNodeTotal = planningkit.NodeScheduleModeNodeTotal
 	NodeScheduleModePerPerson = planningkit.NodeScheduleModePerPerson
 	NodeScheduleModeDynamic   = planningkit.NodeScheduleModeDynamic
-
-	tenantMemberActiveSQL = `EXISTS (SELECT 1 FROM tenant_members tm LEFT JOIN users u ON u.id = tm.user_id
-		WHERE tm.tenant_id = $1 AND tm.id = $2 AND tm.disabled_at IS NULL AND (tm.user_id IS NULL OR u.status = 'active'))`
-
-	projectRoleAccessReadSQL = `SELECT COALESCE(p.current_config_revision, 0), m.role
-		FROM projects p
-		JOIN project_members m ON (m.tenant_id, m.project_id) = (p.tenant_id, p.id)
-		WHERE p.tenant_id = $1 AND p.id = $3 AND project_scope_is_active(p.tenant_id, p.id)
-		AND m.member_id = $2 AND ` + tenantMemberActiveSQL
-
-	projectRoleAccessLockSQL = projectRoleAccessReadSQL + ` FOR UPDATE OF p, m`
 )
 
 const tenantManagePermission = "tenant.manage"
 
-var configIdentifier = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,128}$`)
+var configIdentifier = validate.ConfigIdentifierPattern
 
 // WorkTimeCollaborators supplies transaction-bound authorization, idempotency
 // receipt persistence, and outbox emission owned by peer bounded contexts.
@@ -374,30 +362,7 @@ func actorMemberID(actor planningkit.Actor) string {
 }
 
 func projectRoleAccessTx(ctx context.Context, tx *sql.Tx, actor planningkit.Actor, projectID string, lock bool) (int64, string, error) {
-	if actor.IsApplication() {
-		return 0, "", applicationOperationForbidden()
-	}
-	var revision int64
-	var role string
-	var err error
-	if lock {
-		err = tx.QueryRowContext(ctx, projectRoleAccessLockSQL, actor.TenantID(), actor.MemberID(), projectID).Scan(&revision, &role)
-	} else {
-		err = tx.QueryRowContext(ctx, projectRoleAccessReadSQL, actor.TenantID(), actor.MemberID(), projectID).Scan(&revision, &role)
-	}
-	if err == nil && lock {
-		// The lock might have waited for a member or space lifecycle change after taking its statement snapshot.
-		var active bool
-		err = tx.QueryRowContext(ctx, `SELECT project_scope_is_active($1,$3) AND `+tenantMemberActiveSQL,
-			actor.TenantID(), actor.MemberID(), projectID).Scan(&active)
-		if err == nil && !active {
-			err = sql.ErrNoRows
-		}
-	}
-	if errors.Is(err, sql.ErrNoRows) {
-		return 0, "", errs.NotFound("project_not_found", "项目不存在或无法访问")
-	}
-	return revision, role, err
+	return authzread.ProjectRoleAccess(ctx, tx, actor.Subject, projectID, lock)
 }
 
 func projectAccessWithRoleTx(ctx context.Context, tx *sql.Tx, actor planningkit.Actor, projectID string, write bool) (int64, string, error) {
@@ -409,14 +374,7 @@ func projectAccessWithRoleTx(ctx context.Context, tx *sql.Tx, actor planningkit.
 }
 
 func requireConfigAdminTx(ctx context.Context, tx *sql.Tx, actor planningkit.Actor, projectID string, write bool) (int64, error) {
-	revision, role, err := projectAccessWithRoleTx(ctx, tx, actor, projectID, write)
-	if err != nil {
-		return 0, err
-	}
-	if role != "admin" {
-		return 0, errs.Forbidden("project_admin_required", "需要项目管理员权限")
-	}
-	return revision, nil
+	return authzread.RequireConfigAdmin(ctx, tx, actor.Subject, projectID, write)
 }
 
 func (s *Service) appendProjectEvent(ctx context.Context, tx *sql.Tx, actor planningkit.Actor, projectID, eventType, resourceType, resourceID string, revision int64, details any) error {
@@ -505,30 +463,12 @@ func requireSpaceReadTx(ctx context.Context, tx *sql.Tx, subject authz.Subject, 
 	return nil
 }
 
-func validScheduleDate(value string) bool {
-	if value == "" {
-		return true
-	}
-	date, err := time.Parse(time.DateOnly, value)
-	return err == nil && date.Year() > 0 && date.Format(time.DateOnly) == value
-}
+func validScheduleDate(value string) bool { return validate.ValidScheduleDate(value) }
 
-func configText(value string, maxRunes int) bool {
-	return strings.TrimSpace(value) != "" && !strings.ContainsRune(value, 0) && utf8.RuneCountInString(value) <= maxRunes
-}
+func configText(value string, maxRunes int) bool { return validate.ConfigText(value, maxRunes) }
 
 func validDefinitionIDs(ids []string, limit int) bool {
-	if len(ids) > limit {
-		return false
-	}
-	seen := make(map[string]bool, len(ids))
-	for _, id := range ids {
-		if !configIdentifier.MatchString(id) || seen[id] {
-			return false
-		}
-		seen[id] = true
-	}
-	return true
+	return validate.ValidDefinitionIDs(ids, limit)
 }
 
 func sortedDifference(all, other []string) []string {
@@ -541,12 +481,7 @@ func sortedDifference(all, other []string) []string {
 	return difference
 }
 
-func sliceOrEmpty[T any](items []T) []T {
-	if items == nil {
-		return []T{}
-	}
-	return items
-}
+func sliceOrEmpty[T any](items []T) []T { return validate.SliceOrEmpty(items) }
 
 type scanner interface {
 	Scan(dest ...any) error

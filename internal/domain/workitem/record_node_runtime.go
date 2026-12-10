@@ -646,10 +646,29 @@ func (s *Service) writeRecordNodeAssigneesWithAudit(ctx context.Context, access 
 		return err
 	}
 	if receipt != nil {
-		return s.appendProjectEventWithChanges(ctx, tx, actor, projectID, recordNodeAssigneesEvent, recordResource(*record),
-			workitemkit.RecordNodeAssigneesChangedData(record.WorkflowID, nodeID, before, members), nil, receipt)
+		if err := s.appendProjectEventWithChanges(ctx, tx, actor, projectID, recordNodeAssigneesEvent, recordResource(*record),
+			workitemkit.RecordNodeAssigneesChangedData(record.WorkflowID, nodeID, before, members), nil, receipt); err != nil {
+			return err
+		}
+	} else {
+		if err := s.appendRecordNodeAssigneesChanged(ctx, tx, actor, projectID, *record, nodeID, before, members); err != nil {
+			return err
+		}
 	}
-	return s.appendRecordNodeAssigneesChanged(ctx, tx, actor, projectID, *record, nodeID, before, members)
+	var removedAssignees []string
+	for _, id := range before {
+		if !slices.Contains(members, id) {
+			revoked, err := revokeMemberPendingCosignIntentsTx(ctx, tx, actor.TenantID(), projectID, record.ID, nodeID, 0, id, "node_assignee_removed")
+			if err != nil {
+				return err
+			}
+			removedAssignees = append(removedAssignees, revoked...)
+		}
+	}
+	if len(removedAssignees) > 0 {
+		return writeRevokedConsentNotices(ctx, tx, s.notifications, actor.TenantID(), removedAssignees)
+	}
+	return nil
 }
 
 type preparedRecordNodeAction struct {
@@ -1185,6 +1204,15 @@ func (s *Service) persistRecordNodeLedgerAndEvents(ctx context.Context, access r
 	if mutation.event != "" {
 		if err := s.appendProjectEventWithChanges(ctx, tx, actor, projectID, mutation.event, resource, mutation.data, mutation.eventChanges, nil); err != nil {
 			return err
+		}
+		if mutation.event == "work_item.node_returned" {
+			revoked, err := revokePendingCosignIntentsTx(ctx, tx, actor.TenantID(), projectID, record.ID, "", 0, "node_returned")
+			if err != nil {
+				return err
+			}
+			if err := writeRevokedConsentNotices(ctx, tx, s.notifications, actor.TenantID(), revoked); err != nil {
+				return err
+			}
 		}
 	}
 	if mutation.completionData != nil {

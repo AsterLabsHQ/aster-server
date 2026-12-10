@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"strings"
 
+	"ones.local/backend/internal/definitionkit/configengine"
 	"ones.local/backend/internal/viewskit"
 	"ones.local/backend/internal/workitemkit"
 )
@@ -32,7 +33,7 @@ func configuredRelatedViewColumns(definitions []ProjectRelatedViewColumn) []Reco
 }
 
 func normalizeRecordRelatedViewOperations(input RecordRelatedViewQuery) (RecordRelatedViewOperations, error) {
-	filter, err := normalizeRecordQueryFilter(input.Filter)
+	filter, err := configengine.NormalizeRecordQueryFilter(input.Filter)
 	if err != nil {
 		return RecordRelatedViewOperations{}, err
 	}
@@ -66,7 +67,7 @@ func (column relatedViewOperationColumn) readable() string { return column.alias
 func recordRelatedViewOperationsColumns(operations RecordRelatedViewOperations, available []RecordRelatedViewColumn) ([]relatedViewOperationColumn, error) {
 	var ids []string
 	if operations.Filter != nil {
-		ids = collectRecordFilterFields(*operations.Filter, nil)
+		ids = configengine.CollectRecordFilterFields(*operations.Filter, nil)
 	}
 	for _, id := range []string{operations.SortColumnID, operations.GroupColumnID} {
 		if id != "" && !slices.Contains(ids, id) {
@@ -114,6 +115,6 @@ func relatedViewMappedFilter(filter RecordQueryFilter, columns map[string]relate
 	if filter.Operator == "is_empty" || filter.Operator == "is_set" {
 		value = column.raw()
 	}
-	test := recordFilterValuePredicate(column.kind, filter.Operator, kind, value, "("+value+" #>> '{}')", operand, bind)
+	test := configengine.RecordFilterValuePredicate(column.kind, filter.Operator, kind, value, "("+value+" #>> '{}')", operand, bind)
 	return "(" + column.readable() + " AND (" + test + "))", nil
 }

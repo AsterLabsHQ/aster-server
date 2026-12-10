@@ -375,7 +375,7 @@ func assertRelatedViewSettingsWritesHTTP(h configurationHTTP, admin, editor, pro
 	}
 	assertLinks := func(want ...string) {
 		h.t.Helper()
-		page := configurationHTTPDecode[domainworkitem.RecordLinkPage](h, http.MethodGet,
+		page := configurationHTTPDecode[recordLinkHTTPPage](h, http.MethodGet,
 			anchorPath+"/links?relationId="+relationID+"&direction=outbound", editor, nil, http.StatusOK)
 		ids := make([]string, 0, len(page.Items))
 		for _, item := range page.Items {

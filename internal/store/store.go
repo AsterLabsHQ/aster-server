@@ -12,7 +12,6 @@ import (
 	"ones.local/backend/internal/reviewkit"
 	"ones.local/backend/internal/searchkit"
 	"ones.local/backend/internal/workitemkit"
-	"slices"
 )
 
 type Store struct {
@@ -147,68 +146,6 @@ func queryRows[T any](ctx context.Context, db queryer, fn func(scanner) (T, erro
 		return nil, err
 	}
 	return readRows(rows, fn)
-}
-
-// Bulk configuration responses lack a record or form context for evaluating
-// the caller's field roles. Scoped schema and form readers project this metadata.
-func redactUnscopedFieldMetadata(fields []Field) []Field {
-	if !slices.ContainsFunc(fields, func(field Field) bool {
-		return field.Formula != nil || field.HelpText != "" || len(field.HelpLinks) != 0 || compoundChildrenHaveHelp(field.Children)
-	}) {
-		return fields
-	}
-	fields = slices.Clone(fields)
-	for i := range fields {
-		fields[i].Formula = nil
-		fields[i].HelpText = ""
-		fields[i].HelpLinks = nil
-		fields[i].Children = redactCompoundChildHelp(fields[i].Children)
-	}
-	return fields
-}
-
-func redactRestrictedDefinitionData(definition *ProjectDefinition) {
-	redactProjectNodeResources(definition)
-	definition.TaskResources = nil
-	definition.ReviewElements = nil
-	definition.AggregateFields = nil
-	definition.Workflows = slices.Clone(definition.Workflows)
-	for i := range definition.Workflows {
-		workflow := &definition.Workflows[i]
-		workflow.NodeFlow = withoutNodeDeliverableGeneration(workflow.NodeFlow)
-	}
-	definition.Forms = slices.Clone(definition.Forms)
-	for i := range definition.Forms {
-		definition.Forms[i].DetailLayout = nil
-	}
-	definition.Fields = slices.Clone(definition.Fields)
-	for i := range definition.Fields {
-		definition.Fields[i].Formula = nil
-		definition.Fields[i].HelpText = ""
-		definition.Fields[i].HelpLinks = nil
-		definition.Fields[i].Children = redactCompoundChildHelp(definition.Fields[i].Children)
-	}
-	definition.Types = slices.Clone(definition.Types)
-	for i := range definition.Types {
-		kind := &definition.Types[i]
-		kind.VisibilityRules = nil
-		kind.PlanDeliverables = withoutPlanDeliverableGeneration(kind.PlanDeliverables)
-		if len(kind.ReadGroupIDs) != 0 {
-			kind.WorkflowSelectionRules = nil
-			kind.RoleDefaultRules = nil
-			kind.RoleDefaultBusinessLineModes = nil
-			kind.RoleAppearancePolicies = nil
-			kind.CrossSpaceFields = nil
-			kind.BusinessLineForm = nil
-		}
-		kind.FieldBindings = slices.Clone(kind.FieldBindings)
-		for j := range kind.FieldBindings {
-			binding := &kind.FieldBindings[j]
-			if len(kind.ReadGroupIDs) != 0 || binding.HasReadRestrictions() {
-				binding.DefaultValue = nil
-			}
-		}
-	}
 }
 
 func loadProjectTypes(ctx context.Context, tx *sql.Tx, tenantID, projectID string) ([]Type, error) {

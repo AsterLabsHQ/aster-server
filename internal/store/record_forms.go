@@ -5,9 +5,9 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"slices"
 
+	"ones.local/backend/internal/definitionkit/configengine"
 	"ones.local/backend/internal/workitemkit"
 )
 
@@ -108,116 +108,14 @@ func definitionRecordForm(config ProjectDefinition, formID string) *ProjectForm 
 	return nil
 }
 
-func validateCreateFormFields(config ProjectDefinition, kind ProjectWorkItemType, values map[string]json.RawMessage) error {
-	return validateCreateFormFieldsWithInputs(config, kind, values, nil)
-}
-
-func validateCreateFormFieldsWithInputs(config ProjectDefinition, kind ProjectWorkItemType, values map[string]json.RawMessage, runtimeInputs []string) error {
-	form := definitionRecordForm(config, kind.CreateFormID)
-	if form == nil {
-		return nil
-	}
-	fields := projectTypeFields(config, kind)
-	for _, field := range form.Fields {
-		canBecomeRequired := field.RequiredWhen != nil && slices.Contains(runtimeInputs, field.RequiredWhen.FieldID)
-		if (field.Required || canBecomeRequired || projectFormConditionMatches(field.RequiredWhen, values)) &&
-			!slices.Contains(runtimeInputs, field.FieldID) && !recordFormHasRequiredValue(fields[field.FieldID], values[field.FieldID]) {
-			return invalid("create_form_required_field", "请填写创建表单的必填字段")
-		}
-	}
-	return nil
-}
-
-func validateCreateFormRoles(config ProjectDefinition, kind ProjectWorkItemType, assignments map[string][]string, inactiveRoleIDs ...string) error {
-	form := definitionRecordForm(config, kind.CreateFormID)
-	if form != nil {
-		for _, roleID := range form.RequiredRoleIDs {
-			if !slices.Contains(inactiveRoleIDs, roleID) && len(assignments[roleID]) == 0 {
-				return invalid("create_form_required_role", "请为创建表单的必填角色分配人员")
-			}
-		}
-	}
-	return nil
-}
-
 func recordFormHasRequiredValue(field Field, value json.RawMessage) bool {
 	field.Required = true
 	return len(value) > 0 && validateRecordFieldValue(field, value) == nil
 }
 
-func validateTaskTemplateCreateForms(config ProjectDefinition, templates []TaskTemplate) error {
-	types := indexBy(config.Types, func(kind ProjectWorkItemType) string { return kind.ID })
-	workflows := indexBy(config.Workflows, func(workflow ProjectWorkflow) string { return workflow.ID })
-	for _, template := range templates {
-		parent := types[template.ParentTypeID]
-		if _, err := validateTaskTemplateOwnerNodes(template, parent, workflows); err != nil {
-			return err
-		}
-		if _, err := validateTaskTemplateNodeDependencies(template, parent, workflows); err != nil {
-			return err
-		}
-		for _, entry := range template.Items {
-			if err := validateTaskTemplateItemCreateForm(config, workflows, parent, template.ID, entry); err != nil {
-				return err
-			}
-		}
-	}
-	return nil
-}
-
-func validateTaskTemplateItemCreateForm(config ProjectDefinition, workflows map[string]ProjectWorkflow, parent ProjectWorkItemType, templateID string, entry TaskTemplateItem) error {
-	kind, err := configuredProjectType(config, entry.TypeID)
-	if err != nil {
-		return err
-	}
-	if entry.AssigneeRoleID != "" && !slices.Contains(parent.RoleIDs, entry.AssigneeRoleID) {
-		return invalidTaskTemplateAssigneeRole()
-	}
-	if entry.WorkflowID != "" {
-		workflow := workflows[entry.WorkflowID]
-		if workflow.ID == "" || !slices.Contains(kind.WorkflowIDs, workflow.ID) {
-			return invalidTaskTemplateWorkflow()
-		}
-	}
-	values, err := recordDefaultsWithInputs(entry.Values, config, kind, entry.InputFieldIDs)
-	if err == nil {
-		err = validateCreateFormFieldsWithInputs(config, kind, values, entry.InputFieldIDs)
-	}
-	if err != nil {
-		return invalid("task_template_create_form_incompatible", fmt.Sprintf("任务模板 %s 的子任务 %s 不符合创建字段要求", templateID, entry.ID))
-	}
-	if generatedRecordNeedsBusinessLine(kind.BusinessLineForm, values, entry.InputFieldIDs) {
-		return invalid("task_template_business_line_required", fmt.Sprintf("任务模板 %s 的子任务 %s 须配置业务线默认规则", templateID, entry.ID))
-	}
-	if taskTemplateRequiresCrossSpaceField(kind, entry, values) {
-		return invalid("task_template_cross_space_field_required", fmt.Sprintf("任务模板 %s 的子任务 %s 有必填的跨空间关联字段，需要单独创建", templateID, entry.ID))
-	}
-	if len(entry.DependsOn) > 0 {
-		workflowID := entry.WorkflowID
-		if workflowID == "" {
-			businessLineKey := generatedBusinessLineRoutingKey(kind)
-			// Runtime inputs can change the selected flow, so the applied batch
-			// validates the initial status of the resulting record as well.
-			for _, rule := range kind.WorkflowSelectionRules {
-				if (rule.BusinessLineKey == "" || rule.BusinessLineKey == businessLineKey) && slices.ContainsFunc(rule.Conditions, func(condition ProjectFormCondition) bool {
-					return slices.Contains(entry.InputFieldIDs, condition.FieldID)
-				}) {
-					return nil
-				}
-			}
-			workflowID = selectRecordCreationWorkflowForBusinessLine(kind, "", values, businessLineKey)
-		}
-		if workflowID != "" {
-			workflow := workflows[workflowID]
-			return validateTaskTemplateInitialStatus(entry, workflow.Statuses, workflow.InitialStatusID)
-		}
-	}
-	return nil
-}
-
 func taskTemplateRequiresCrossSpaceField(kind ProjectWorkItemType, entry TaskTemplateItem, values map[string]json.RawMessage) bool {
-	businessLineKey := generatedBusinessLineRoutingKey(kind)
-	primary := selectRecordCreationWorkflowForBusinessLine(kind, entry.WorkflowID, values, businessLineKey)
+	businessLineKey := configengine.GeneratedBusinessLineRoutingKey(kind)
+	primary := configengine.SelectRecordCreationWorkflowForBusinessLine(kind, entry.WorkflowID, values, businessLineKey)
 	if hasRequiredCrossSpaceField(kind, primary) {
 		return true
 	}

@@ -3,7 +3,6 @@ package store
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 )
 
 // A definition version is a configuration revision that changed the definition: the project's
@@ -27,45 +26,4 @@ func currentProjectDefinitionRevision(ctx context.Context, tx *sql.Tx, tenantID,
 	err := tx.QueryRowContext(ctx, `SELECT `+projectDefinitionRevisionSQL("$1", "$2", "$3"),
 		tenantID, projectID, projectRevision).Scan(&revision)
 	return revision, err
-}
-
-func compareProjectDefinitionHistory(previous, next ProjectDefinition) ([]ProjectDefinitionReleaseChange, error) {
-	changes, _, _ := diffProjectDefinitions(previous, next)
-	result := make([]ProjectDefinitionReleaseChange, 0, len(changes))
-	if len(changes) == 0 {
-		return result, nil
-	}
-	oldCatalog := definitionComponentIndex(projectImportComponents(previous))
-	newCatalog := definitionComponentIndex(projectImportComponents(next))
-	for _, change := range changes {
-		ref := ProjectTemplateImportReference{Kind: change.Kind, ID: change.ID}
-		switch ref.Kind {
-		case "node_resource":
-			ref.Kind = projectDefinitionNodeResource
-		case "task_resource":
-			ref.Kind = projectDefinitionTaskResource
-		case "review_element":
-			ref.Kind = projectDefinitionReviewElement
-		case "aggregate_field":
-			ref.Kind = projectDefinitionAggregateField
-		case "hierarchy_tree":
-			ref.Kind = projectDefinitionHierarchyTree
-		}
-		item := ProjectDefinitionReleaseChange{ProjectDefinitionPublishChange: change}
-		var err error
-		if old, exists := oldCatalog[ref]; exists {
-			item.Before, err = json.Marshal(old.Definition)
-			if err != nil {
-				return nil, err
-			}
-		}
-		if updated, exists := newCatalog[ref]; exists {
-			item.After, err = json.Marshal(updated.Definition)
-			if err != nil {
-				return nil, err
-			}
-		}
-		result = append(result, item)
-	}
-	return result, nil
 }

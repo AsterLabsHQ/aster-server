@@ -75,6 +75,19 @@ func (s *Service) ListRecordLinks(ctx context.Context, actor Actor, projectID, r
 			return err
 		}
 		page = RecordLinkPage{Items: items[:min(len(items), limit)], ConfigRevision: revision}
+		if len(page.Items) > 0 {
+			endpointIDs := make([]string, len(page.Items))
+			for i, item := range page.Items {
+				endpointIDs[i] = item.Record.ID
+			}
+			revisions, err := access.loadWorkItemRevisions(ctx, endpointIDs, authzsql.NotDeleted)
+			if err != nil {
+				return err
+			}
+			for i := range page.Items {
+				page.Items[i].Record.WorkItemRevision = string(revisions[page.Items[i].Record.ID])
+			}
+		}
 		if view != nil {
 			page.SourceID = input.SourceID
 			page.ViewColumns, err = projectRecordLinkView(ctx, access, *view, page.Items)

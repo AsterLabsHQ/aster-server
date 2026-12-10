@@ -113,7 +113,7 @@ func TestAuthorizationBoundedRelationCommandsHTTPNoninterferenceOnPostgres(t *te
 		world.http.request(http.MethodPost, linkPath, world.owner, protected, http.StatusCreated)
 		visibleAfter := captureAuthzWorld(t, "editor links after protected attach", world.get(world.reader, listPath), http.StatusOK, 1)
 		assertParity(t, "readable association list", visibleBefore, visibleAfter)
-		ownerLinks := configurationHTTPDecode[domainworkitem.RecordLinkPage](world.http, http.MethodGet, listPath, world.owner, nil, http.StatusOK)
+		ownerLinks := configurationHTTPDecode[recordLinkHTTPPage](world.http, http.MethodGet, listPath, world.owner, nil, http.StatusOK)
 		if len(ownerLinks.Items) != 1 || ownerLinks.Items[0].Link != protected {
 			t.Fatalf("owner did not see the occupied association: %+v", ownerLinks.Items)
 		}
@@ -156,7 +156,7 @@ func TestAuthorizationBoundedRelationCommandsHTTPNoninterferenceOnPostgres(t *te
 		assertParity(t, "replacement target link list", visibleBefore, visibleAfter)
 		world.http.expectProblem(http.MethodPost, replacePath, world.owner, replace, http.StatusConflict, "relation_limit")
 		assertParity(t, "replacement", before, captureMutation(t, query))
-		anchorLinks := configurationHTTPDecode[domainworkitem.RecordLinkPage](world.http, http.MethodGet,
+		anchorLinks := configurationHTTPDecode[recordLinkHTTPPage](world.http, http.MethodGet,
 			recordLinks(anchor.ID, bothBounded, "outbound"), world.reader, nil, http.StatusOK)
 		if len(anchorLinks.Items) != 1 || anchorLinks.Items[0].Link != old {
 			t.Fatalf("rejected replacement changed the visible old edge: %+v", anchorLinks.Items)
@@ -173,7 +173,7 @@ func TestAuthorizationBoundedRelationCommandsHTTPNoninterferenceOnPostgres(t *te
 		}
 		fresh := configurationHTTPDecode[domainworkitem.WorkItemSnapshot](world.http, http.MethodPost, projectPath+"/records", world.reader, input, http.StatusCreated)
 		listPath := recordLinks(fresh.ID, singleSource, "outbound")
-		initialLinks := configurationHTTPDecode[domainworkitem.RecordLinkPage](world.http, http.MethodGet, listPath, world.reader, nil, http.StatusOK)
+		initialLinks := configurationHTTPDecode[recordLinkHTTPPage](world.http, http.MethodGet, listPath, world.reader, nil, http.StatusOK)
 		if len(initialLinks.Items) != 1 || initialLinks.Items[0].TargetID != peer.ID {
 			t.Fatalf("new record did not keep its initial relation in its fresh bounded position: %+v", initialLinks.Items)
 		}

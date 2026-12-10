@@ -11488,7 +11488,7 @@ components:
       description: Scope notifications to one kind.
       schema:
         type: string
-        enum: [space_access_review, space_access_result, automation_work_item, followed_work_item, comment_mention, metric_digest, review_issue, record_import_completed]
+        enum: [space_access_review, space_access_result, automation_work_item, followed_work_item, comment_mention, metric_digest, review_issue, record_import_completed, node_consent_revoked]
   headers:
     RequestId:
       description: Server-issued identifier for request correlation.
@@ -12357,6 +12357,7 @@ components:
         - $ref: '#/components/schemas/MemberCommentMentionNotification'
         - $ref: '#/components/schemas/MemberMetricDigestNotification'
         - $ref: '#/components/schemas/MemberRecordImportNotification'
+        - $ref: '#/components/schemas/MemberNodeConsentRevokedNotification'
       discriminator:
         propertyName: kind
         mapping:
@@ -12367,6 +12368,7 @@ components:
           comment_mention: '#/components/schemas/MemberCommentMentionNotification'
           metric_digest: '#/components/schemas/MemberMetricDigestNotification'
           record_import_completed: '#/components/schemas/MemberRecordImportNotification'
+          node_consent_revoked: '#/components/schemas/MemberNodeConsentRevokedNotification'
     MemberSpaceAccessNotification:
       type: object
       additionalProperties: false
@@ -12502,6 +12504,24 @@ components:
         status: { type: string, enum: [succeeded, partially_succeeded, failed, canceled] }
         eventType: { type: string, const: work_item.import_completed }
         content: { $ref: '#/components/schemas/NotificationContent' }
+        actionable: { type: boolean, const: false }
+        createdAt: { type: string, format: date-time }
+        latestAt: { type: string, format: date-time }
+        mergeCount: { type: integer, const: 1 }
+        readAt: { type: string, format: date-time }
+    MemberNodeConsentRevokedNotification:
+      type: object
+      additionalProperties: false
+      required: [id, kind, content, actionable, createdAt, latestAt, mergeCount]
+      properties:
+        id: { $ref: '#/components/schemas/Id' }
+        kind: { type: string, const: node_consent_revoked }
+        content:
+          type: object
+          additionalProperties: false
+          required: [title]
+          properties:
+            title: { type: string }
         actionable: { type: boolean, const: false }
         createdAt: { type: string, format: date-time }
         latestAt: { type: string, format: date-time }
@@ -19122,7 +19142,7 @@ components:
             required: [project, record, typeName]
             properties:
               project: { $ref: '#/components/schemas/Project' }
-              record: { $ref: '#/components/schemas/Record' }
+              record: { $ref: '#/components/schemas/WorkItemSnapshot' }
               typeName: { type: string }
         nextCursor: { type: string }
     FieldOption:
@@ -19666,7 +19686,7 @@ components:
               projectId: { $ref: '#/components/schemas/Id' }
               recordId: { $ref: '#/components/schemas/WorkItemId' }
               title: { type: string }
-              revision: { $ref: '#/components/schemas/Revision' }
+              revision: { $ref: '#/components/schemas/WorkItemRevision' }
               configRevision: { $ref: '#/components/schemas/Revision' }
               changes:
                 type: array
@@ -19776,7 +19796,7 @@ components:
             typeId: { $ref: '#/components/schemas/Id' }
             title: { type: string }
             status: { $ref: '#/components/schemas/Id' }
-            revision: { $ref: '#/components/schemas/Revision' }
+            revision: { $ref: '#/components/schemas/WorkItemRevision' }
             statusLabel:
               type: string
               description: Status name from the counterpart's pinned workflow when the view includes a status column.
@@ -22011,11 +22031,11 @@ components:
     RecordNodeIntentReceipt:
       type: object
       additionalProperties: false
-      required: [id, acceptedAt, expiresAt]
+      required: [id, acceptedAt]
       properties:
         id: { $ref: '#/components/schemas/WorkItemId' }
         acceptedAt: { type: string, format: date-time }
-        expiresAt: { type: string, format: date-time, description: The fixed deadline to begin processing pending work. }
+        expiresAt: { type: string, format: date-time, description: The processing deadline for an expiring submission. Round-bound countersignatures omit this field. }
     RecordBatchLifecycleInput:
       type: object
       additionalProperties: false
@@ -25373,7 +25393,7 @@ components:
         types: { type: array, items: { $ref: '#/components/schemas/RecordType' } }
         modules: { type: array, items: { $ref: '#/components/schemas/ProjectModule' } }
         relations: { type: array, items: { $ref: '#/components/schemas/Relation' } }
-        records: { type: array, items: { $ref: '#/components/schemas/Record' } }
+        records: { type: array, items: { $ref: '#/components/schemas/WorkItemSnapshot' } }
         members: { type: array, items: { $ref: '#/components/schemas/Member' } }
         links: { type: array, items: { $ref: '#/components/schemas/Link' } }
     RecordImportColumn:

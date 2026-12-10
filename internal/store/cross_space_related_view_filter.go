@@ -7,6 +7,7 @@ import (
 
 	"ones.local/backend/internal/authzsql"
 	"ones.local/backend/internal/crossspacekit"
+	"ones.local/backend/internal/definitionkit/configengine"
 )
 
 type CrossSpaceRelatedViewFilter = crossspacekit.CrossSpaceRelatedViewFilter
@@ -17,11 +18,11 @@ func normalizeCrossSpaceRelatedViewFilter(filter *CrossSpaceRelatedViewFilter) (
 
 func normalizeCrossSpaceRelatedViewFilterWithAnchor(filter *CrossSpaceRelatedViewFilter, allowAnchor bool) (*CrossSpaceRelatedViewFilter, error) {
 	return crossspacekit.NormalizeRelatedViewFilter(filter, allowAnchor, crossspacekit.RelatedViewFilterPolicy{
-		SupportsField: supportsRelatedViewField,
+		SupportsField: configengine.SupportsRelatedViewField,
 		SupportsAnchor: func(node CrossSpaceRelatedViewFilter) bool {
 			return validRelatedViewAnchorOperand(node.AnchorFieldID, node.Operator, node.Value) && supportsRelatedViewAnchorKind(node.FieldKind)
 		},
-		NormalizeValue: normalizeRecordFilterValue,
+		NormalizeValue: configengine.NormalizeRecordFilterValue,
 		ValidateOperand: func(node CrossSpaceRelatedViewFilter) error {
 			_, _, err := crossSpaceRelatedFilterOperand(node)
 			return err
@@ -34,19 +35,19 @@ func cloneCrossSpaceRelatedViewFilter(input *CrossSpaceRelatedViewFilter) *Cross
 }
 
 func crossSpaceRelatedFilterOperand(filter CrossSpaceRelatedViewFilter) (string, string, error) {
-	field := recordFilterField{kind: filter.FieldKind}
+	field := configengine.RecordFilterField{Kind: filter.FieldKind}
 	input := RecordQueryFilter{Operator: filter.Operator, Value: filter.Value}
-	if (field.kind != "select" && field.kind != "multi_select") || filter.Operator == "is_empty" || filter.Operator == "is_set" {
-		return recordFilterOperand(input, field)
+	if (field.Kind != "select" && field.Kind != "multi_select") || filter.Operator == "is_empty" || filter.Operator == "is_set" {
+		return configengine.RecordFilterOperand(input, field)
 	}
 	const optionLabelMax = 120
-	if field.kind == "select" && (filter.Operator == "eq" || filter.Operator == "ne") {
+	if field.Kind == "select" && (filter.Operator == "eq" || filter.Operator == "ne") {
 		var label string
 		if json.Unmarshal(filter.Value, &label) == nil && configText(label, optionLabelMax) && strings.TrimSpace(label) == label {
 			return "string", string(filter.Value), nil
 		}
 	}
-	if field.kind == "multi_select" {
+	if field.Kind == "multi_select" {
 		switch filter.Operator {
 		case "eq", "ne":
 			var labels []string
@@ -117,7 +118,7 @@ func crossSpaceRelatedViewFilterPredicateWithFieldKey(filter *CrossSpaceRelatedV
 			bindOperand = func(any) string { return choiceOperandSQL(*filter, operand) }
 		}
 	}
-	test := recordFilterValuePredicate(filter.FieldKind, filter.Operator, jsonKind, value,
+	test := configengine.RecordFilterValuePredicate(filter.FieldKind, filter.Operator, jsonKind, value,
 		"(r.attributes->>portable_field.id)", operand, bindOperand)
 	return `EXISTS (SELECT 1 FROM field_defs portable_field` + joins + `
 		WHERE (portable_field.tenant_id, portable_field.project_id, portable_field.type_id) = (r.tenant_id, r.project_id, r.type_id)

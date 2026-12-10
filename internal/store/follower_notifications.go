@@ -8,7 +8,9 @@ import (
 	"slices"
 
 	"ones.local/backend/internal/authzsql"
+	"ones.local/backend/internal/definitionkit/configengine"
 	"ones.local/backend/internal/notificationkit"
+	"ones.local/backend/internal/platform/validate"
 	"ones.local/backend/internal/workitemkit"
 )
 
@@ -101,7 +103,7 @@ func followerLinkedNodeAssignmentChanged(ctx context.Context, tx *sql.Tx, event 
 		return false, err
 	}
 	affected := slices.DeleteFunc(slices.Clone(flow.NodeFlow.Nodes), func(node ProjectWorkflowNode) bool {
-		return node.Completion == automaticNodeCompletion || effectiveNodeAssigneeMode(node) == NodeAssigneeModeDirect ||
+		return node.Completion == automaticNodeCompletion || configengine.EffectiveNodeAssigneeMode(node) == NodeAssigneeModeDirect ||
 			!slices.ContainsFunc(node.RoleIDs, func(id string) bool { return slices.Contains(source.roleChange.RoleIDs, id) })
 	})
 	if len(affected) == 0 {
@@ -119,7 +121,7 @@ func followerLinkedNodeAssignmentChanged(ctx context.Context, tx *sql.Tx, event 
 	var selected map[string][]string
 	var previousScopedEditors []string
 	if slices.ContainsFunc(affected, func(node ProjectWorkflowNode) bool {
-		return effectiveNodeAssigneeMode(node) == NodeAssigneeModeRoleScope
+		return configengine.EffectiveNodeAssigneeMode(node) == NodeAssigneeModeRoleScope
 	}) {
 		selected, err = loadRecordNodeAssigneeSets(ctx, tx, event.TenantID, event.ProjectID, source.recordID)
 		if err != nil {
@@ -127,7 +129,7 @@ func followerLinkedNodeAssignmentChanged(ctx context.Context, tx *sql.Tx, event 
 		}
 		var candidates []string
 		for _, node := range affected {
-			if effectiveNodeAssigneeMode(node) == NodeAssigneeModeRoleScope {
+			if configengine.EffectiveNodeAssigneeMode(node) == NodeAssigneeModeRoleScope {
 				candidates = append(candidates, selected[node.ID]...)
 			}
 		}
@@ -139,7 +141,7 @@ func followerLinkedNodeAssignmentChanged(ctx context.Context, tx *sql.Tx, event 
 	}
 	for _, node := range affected {
 		var before map[string]bool
-		if effectiveNodeAssigneeMode(node) == NodeAssigneeModeRoleScope {
+		if configengine.EffectiveNodeAssigneeMode(node) == NodeAssigneeModeRoleScope {
 			before = recordNodeAssigneesFromEditors(beforeRecord.RoleAssignments, node, selected[node.ID], previousScopedEditors)
 		} else {
 			before, _, err = resolveRecordNodeAssignees(ctx, tx, event.TenantID, event.ProjectID, source.recordID,
@@ -189,7 +191,7 @@ func followerPreviousNodeAssignableEditors(ctx context.Context, tx *sql.Tx, tena
 				AND (kind.visibility='project' OR candidate.participant)
 				AND project_record_audience_path_allows_with_candidate(r.tenant_id,r.project_id,r.id,r.created_by_member_id,
 					$5::jsonb,kind.visibility_rules,pm.member_id,ARRAY[r.id],candidate.participant,$6::text[],$7::jsonb)))`,
-		tenantID, projectID, previous.ID, memberIDs, string(values), sliceOrEmpty(previous.AssigneeIDs), string(roles))
+		tenantID, projectID, previous.ID, memberIDs, string(values), validate.SliceOrEmpty(previous.AssigneeIDs), string(roles))
 }
 
 func scanFollowerMemberID(row scanner) (string, error) {

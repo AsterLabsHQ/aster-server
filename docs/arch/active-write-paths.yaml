@@ -13,6 +13,13 @@
 # The same transaction calls internal/eventkit/outbox.go:AppendSpaceEventOutbox.
 version: 1
 baseline: 0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5
+active_schema:
+  sql_sha256: 71b551160f296ae2bff64598cd60feb3e40b65d4a72bbc2a66669d6e00341660
+  foreign_key_delete_actions:
+    - table: record_node_assignees
+      constraint: record_node_assignees_tenant_id_project_id_member_id_fkey
+      from: cascade
+      to: no action
 migrations:
   - kind: maintenance
     entry: migrate

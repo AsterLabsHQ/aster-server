@@ -4,13 +4,11 @@ import (
 	"context"
 	"database/sql"
 	"strings"
+
+	"ones.local/backend/internal/definitionkit/configengine"
 )
 
 func (s *Service) ValidateTemplateDraftPublication(ctx context.Context, actor Actor, templateID string, draftRevision int64) (ProjectTemplatePublicationPreview, error) {
-	runtime, err := s.requireConfigRuntime()
-	if err != nil {
-		return ProjectTemplatePublicationPreview{}, err
-	}
 	if draftRevision < 1 {
 		return ProjectTemplatePublicationPreview{}, invalid("invalid_revision", "请提供待发布模板草稿的修订号")
 	}
@@ -19,7 +17,7 @@ func (s *Service) ValidateTemplateDraftPublication(ctx context.Context, actor Ac
 		if err != nil {
 			return ProjectTemplatePublicationPreview{}, err
 		}
-		draft, contents, err := loadProjectTemplatePublicationDraft(ctx, runtime, tx, actor.TenantID(), root, draftRevision)
+		draft, contents, err := loadProjectTemplatePublicationDraft(ctx, tx, actor.TenantID(), root, draftRevision)
 		if err != nil {
 			return ProjectTemplatePublicationPreview{}, err
 		}
@@ -29,13 +27,13 @@ func (s *Service) ValidateTemplateDraftPublication(ctx context.Context, actor Ac
 			Issues:        []TemplatePublicationIssue{},
 			Summary:       summarizeTemplateConfiguration(contents.config, &contents.definition, len(contents.views)),
 		}
-		if err := contents.validateForPublication(ctx, runtime, tx, actor.TenantID(), draft.SpaceID); err != nil {
+		if err := contents.validateForPublication(ctx, tx, actor.TenantID(), draft.SpaceID); err != nil {
 			issue, ok := templatePublicationProblem(err)
 			if !ok {
 				return ProjectTemplatePublicationPreview{}, err
 			}
 			result.CanPublish = false
-			result.Issues, result.IssuesTruncated, err = explainTemplatePublication(ctx, runtime, tx, actor.TenantID(), draft, issue)
+			result.Issues, result.IssuesTruncated, err = explainTemplatePublication(ctx, tx, actor.TenantID(), draft, issue)
 			if err != nil {
 				return ProjectTemplatePublicationPreview{}, err
 			}
@@ -44,11 +42,11 @@ func (s *Service) ValidateTemplateDraftPublication(ctx context.Context, actor Ac
 	})
 }
 
-func explainTemplatePublication(ctx context.Context, runtime ConfigRuntime, tx *sql.Tx, tenantID string, draft projectTemplateDraftState, primary *Error) ([]TemplatePublicationIssue, bool, error) {
+func explainTemplatePublication(ctx context.Context, tx *sql.Tx, tenantID string, draft projectTemplateDraftState, primary *Error) ([]TemplatePublicationIssue, bool, error) {
 	issues := []TemplatePublicationIssue{{Code: primary.Code, Message: primary.Message}}
 	// Publication normalization can mutate the decoded configuration. Diagnose the
 	// saved snapshot so locations and messages still refer to the original inputs.
-	contents, err := decodeProjectTemplateSnapshot(runtime, draft.snapshot)
+	contents, err := decodeProjectTemplateSnapshot(draft.snapshot)
 	if err != nil {
 		return nil, false, err
 	}
@@ -96,10 +94,10 @@ func explainTemplatePublication(ctx context.Context, runtime ConfigRuntime, tx *
 		issues = append(issues, detail)
 		seen[key] = true
 	}
-	if err := runtime.CollectProjectTemplatePublicationIssues(ctx, tx, tenantID, draft.SpaceID, contents.definition, add); err != nil {
+	if err := configengine.CollectProjectTemplatePublicationIssues(contents.definition, spaceGroupLookupTx(ctx, tx, tenantID, draft.SpaceID), add); err != nil {
 		return nil, false, err
 	}
-	if err := runtime.CollectProjectTemplateSectionIssues(ctx, tx, tenantID, draft.SpaceID, contents.bundle(), add); err != nil {
+	if err := configengine.CollectProjectTemplateSectionIssues(contents.bundle(), spaceGroupLookupTx(ctx, tx, tenantID, draft.SpaceID), add); err != nil {
 		return nil, false, err
 	}
 	return issues, truncated, diagnosticError
@@ -110,7 +108,7 @@ func validTemplatePublicationItemID(id string) bool {
 	return configIdentifier.MatchString(from) && (!edge || configIdentifier.MatchString(to))
 }
 
-func loadProjectTemplatePublicationDraft(ctx context.Context, runtime ConfigRuntime, tx *sql.Tx, tenantID string, root Template, draftRevision int64) (projectTemplateDraftState, projectTemplateContents, error) {
+func loadProjectTemplatePublicationDraft(ctx context.Context, tx *sql.Tx, tenantID string, root Template, draftRevision int64) (projectTemplateDraftState, projectTemplateContents, error) {
 	draft, err := readProjectTemplateDraft(ctx, tx, tenantID, root)
 	if err != nil {
 		return projectTemplateDraftState{}, projectTemplateContents{}, err
@@ -118,6 +116,6 @@ func loadProjectTemplatePublicationDraft(ctx context.Context, runtime ConfigRunt
 	if draft.DraftRevision != draftRevision {
 		return projectTemplateDraftState{}, projectTemplateContents{}, staleProjectTemplateDraft()
 	}
-	contents, err := decodeProjectTemplateSnapshot(runtime, draft.snapshot)
+	contents, err := decodeProjectTemplateSnapshot(draft.snapshot)
 	return draft, contents, err
 }

@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"slices"
 	"testing"
+
+	"ones.local/backend/internal/definitionkit/configengine"
 )
 
 func TestAutomationCollectionFilterModel(t *testing.T) {
@@ -44,11 +46,11 @@ func TestAutomationCollectionFilterModel(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			trigger.Collection.Filters = []AutomationCollectionFilter{test.filter}
-			if err := validateAutomationTriggerShape(trigger, nil, action); (err == nil) != test.validShape {
+			if err := configengine.ValidateAutomationTriggerShape(trigger, nil, action); (err == nil) != test.validShape {
 				t.Fatalf("shape: %v", err)
 			}
 			if test.validShape {
-				if err := validateAutomationReferences(kinds, test.definition, trigger, nil, action); (err == nil) != test.validRefs {
+				if err := configengine.ValidateAutomationReferences(kinds, test.definition, trigger, nil, action); (err == nil) != test.validRefs {
 					t.Fatalf("references: %v", err)
 				}
 			}
@@ -57,14 +59,14 @@ func TestAutomationCollectionFilterModel(t *testing.T) {
 	trigger.Collection.Filters = []AutomationCollectionFilter{
 		{Kind: automationCollectionFilterWorkflowNode, WorkflowID: "older-pinned-workflow", NodeIDs: []string{"review"}}, publicDate,
 	}
-	if err := validateAutomationReferencesWithWorkflowCheck(kinds, definition, trigger, nil, action, false); err != nil {
+	if err := configengine.ValidateAutomationReferencesWithWorkflowCheck(kinds, definition, trigger, nil, action, false); err != nil {
 		t.Fatalf("execution rejected pinned workflow selectors: %v", err)
 	}
 	kind.Fields[0].ReadGroupIDs = []string{"restricted"}
-	if err := validateAutomationReferencesWithWorkflowCheck(kinds, definition, trigger, nil, action, false); err == nil {
+	if err := configengine.ValidateAutomationReferencesWithWorkflowCheck(kinds, definition, trigger, nil, action, false); err == nil {
 		t.Fatal("execution granted access to a now-restricted date field")
 	}
-	if err := validateAutomationTriggerShape(trigger, make([]AutomationCondition, 19), action); err == nil {
+	if err := configengine.ValidateAutomationTriggerShape(trigger, make([]AutomationCondition, 19), action); err == nil {
 		t.Fatal("accepted more than 20 combined predicates")
 	}
 }

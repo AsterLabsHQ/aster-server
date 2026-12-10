@@ -210,7 +210,7 @@ func TestNativeWorkItemHTTPOnPostgres(t *testing.T) {
 	send(http.MethodPost, linksPath, member, body(store.CreateLinkInput{
 		RelationID: "shot_reference", SourceID: root.ID, TargetID: peer.ID,
 	}), nil, http.StatusCreated)
-	var links domainworkitem.RecordLinkPage
+	var links recordLinkHTTPPage
 	read(send(http.MethodGet, records+"/"+root.ID+"/links", app, "", nil, http.StatusOK), &links)
 	if len(links.Items) != 1 || links.Items[0].Record.ID != peer.ID {
 		t.Fatalf("wrong HTTP link result: %+v", links.Items)

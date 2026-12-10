@@ -12,12 +12,38 @@ import (
 	"ones.local/backend/internal/testworld"
 )
 
+type recordLinkHTTPPage struct {
+	domainworkitem.RecordLinkPage
+	Items []recordLinkHTTPItem `json:"items"`
+}
+
+type recordLinkHTTPItem struct {
+	domainworkitem.RecordLinkItem
+	Record struct {
+		domainworkitem.RecordLinkEndpoint
+		Revision domainworkitem.WorkItemRevision `json:"revision"`
+	} `json:"record"`
+}
+
 func TestWorkItemRevisionCoreHTTPNoninterferenceOnPostgres(t *testing.T) {
 	world := newAuthzWorkItemWorld(t)
+	draft := world.http.definitionDraft(world.owner, world.project.ID)
+	projectDefinition := draft.read().Configuration
+	kindID := projectDefinition.Types[0].ID
+	relation := store.Relation{ID: "revision-peers", Name: "Related", ReverseName: "Related from", SourceTypeID: kindID, TargetTypeID: kindID}
+	projectDefinition.Relations = append(projectDefinition.Relations, relation)
+	draft.publish(draft.save(projectDefinition))
 	first := world.ticket("Visible revision target", "private first", "1", false)
 	second := world.ticket("Visible revision peer", "", "2", false)
 	projectPath := "/open/v1/projects/" + world.project.ID
 	itemPath := projectPath + "/records/" + first.ID
+	ownerView := authzImportDecode[domainworkitem.WorkItemSnapshot](t, world.get(world.owner, itemPath), http.StatusOK)
+	world.http.request(http.MethodPatch, itemPath, world.owner, map[string]any{
+		"revision": ownerView.Revision, "assigneeIds": []string{world.editor.MemberID},
+	}, http.StatusOK)
+	authzWorldResult(world.workItems.CreateLink(world.ctx, workItemActorForAPITest(t, world.admin), world.project.ID,
+		store.Link{RelationID: relation.ID, SourceID: second.ID, TargetID: first.ID})).require(t)
+
 	itemQuery := world.get(world.reader, itemPath)
 	listQuery := world.query(http.MethodPost, world.reader, "nextCursor", func(cursor string) (string, any) {
 		return projectPath + "/records:query", store.RecordQueryInput{FieldIDs: &[]string{}, Limit: 1, Cursor: cursor, Sort: "title_desc"}
@@ -32,6 +58,12 @@ func TestWorkItemRevisionCoreHTTPNoninterferenceOnPostgres(t *testing.T) {
 	crossSortedBefore := captureAuthzWorld(t, "sorted work item query", crossSortedQuery, http.StatusOK, 2)
 	detailBefore := captureAuthzWorld(t, "visible item", itemQuery, http.StatusOK, 1)
 	listBefore := captureAuthzWorld(t, "sparse work item query", listQuery, http.StatusOK, 2)
+	workspaceQuery := world.get(world.reader, projectPath+"/workspace")
+	myWorkQuery := world.get(world.reader, "/open/v1/my-work")
+	linksQuery := world.get(world.reader, projectPath+"/records/"+second.ID+"/links")
+	workspaceBefore := captureAuthzWorld(t, "workspace before hidden patch", workspaceQuery, http.StatusOK, 1)
+	myWorkBefore := captureAuthzWorld(t, "my-work before hidden patch", myWorkQuery, http.StatusOK, 1)
+	linksBefore := captureAuthzWorld(t, "links before hidden patch", linksQuery, http.StatusOK, 1)
 	decode := func(raw []byte) domainworkitem.WorkItemSnapshot {
 		t.Helper()
 		var result domainworkitem.WorkItemSnapshot
@@ -41,6 +73,20 @@ func TestWorkItemRevisionCoreHTTPNoninterferenceOnPostgres(t *testing.T) {
 		return result
 	}
 	initial := decode(detailBefore[0].Body)
+	var assigned struct {
+		Items []struct {
+			Record domainworkitem.WorkItemSnapshot
+		}
+	}
+	if err := json.Unmarshal(myWorkBefore[0].Body, &assigned); err != nil || len(assigned.Items) != 1 ||
+		assigned.Items[0].Record.ID != first.ID || assigned.Items[0].Record.Revision != initial.Revision {
+		t.Fatalf("my-work did not return the assigned work item with its scoped revision: %v, %s", err, myWorkBefore[0].Body)
+	}
+	var links recordLinkHTTPPage
+	if err := json.Unmarshal(linksBefore[0].Body, &links); err != nil || len(links.Items) != 1 ||
+		links.Items[0].Record.ID != first.ID || links.Items[0].Record.Revision != initial.Revision {
+		t.Fatalf("link list did not return the peer work item with its scoped revision: %v, %s", err, linksBefore[0].Body)
+	}
 	var page queryworkitem.RecordQueryPage
 	if err := json.Unmarshal(listBefore[0].Body, &page); err != nil || len(page.Items) != 1 ||
 		page.Items[0].ID != first.ID || string(page.Items[0].WorkItemRevision) != string(initial.Revision) {
@@ -86,6 +132,29 @@ func TestWorkItemRevisionCoreHTTPNoninterferenceOnPostgres(t *testing.T) {
 	crossSortedAfter := captureAuthzWorld(t, "after hidden patch sorted query", crossSortedQuery, http.StatusOK, 2)
 	if err := testworld.Equal(crossSortedBefore, crossSortedAfter); err != nil {
 		t.Fatal(err)
+	}
+	workspaceAfter := captureAuthzWorld(t, "after hidden patch workspace", workspaceQuery, http.StatusOK, 1)
+	if err := testworld.Equal(workspaceBefore, workspaceAfter); err != nil {
+		t.Fatal(err)
+	}
+	myWorkAfter := captureAuthzWorld(t, "after hidden patch my-work", myWorkQuery, http.StatusOK, 1)
+	if err := testworld.Equal(myWorkBefore, myWorkAfter); err != nil {
+		t.Fatal(err)
+	}
+	linksAfter := captureAuthzWorld(t, "after hidden patch links", linksQuery, http.StatusOK, 1)
+	if err := testworld.Equal(linksBefore, linksAfter); err != nil {
+		t.Fatal(err)
+	}
+	var workspacePayload struct {
+		Records []domainworkitem.WorkItemSnapshot `json:"records"`
+	}
+	if err := json.Unmarshal(workspaceAfter[0].Body, &workspacePayload); err != nil || len(workspacePayload.Records) < 2 {
+		t.Fatalf("workspace did not return WorkItemSnapshot records: %v, %s", err, workspaceAfter[0].Body)
+	}
+	for _, rec := range workspacePayload.Records {
+		if !rec.Revision.Valid() {
+			t.Fatalf("workspace returned invalid scoped revision: %+v", rec.Revision)
+		}
 	}
 
 	checkCode(patch(world.reader, owner.Revision, "values", map[string]string{"notes-world": "attempt"}, http.StatusForbidden), "field_write_forbidden")

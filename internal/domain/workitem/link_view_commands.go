@@ -12,6 +12,7 @@ import (
 
 	"ones.local/backend/internal/authzsql"
 	"ones.local/backend/internal/crossspacekit"
+	"ones.local/backend/internal/definitionkit/configengine"
 	"ones.local/backend/internal/definitionkit/configmodel"
 	"ones.local/backend/internal/platform/errs"
 	"ones.local/backend/internal/workitemkit"
@@ -471,10 +472,15 @@ func (s *Service) planRelatedViewFieldAdjustments(ctx context.Context, access re
 	if err != nil {
 		return RelatedViewAttachPreviewItem{}, err
 	}
+	workItemRevision, err := access.workItemRevision(ctx, record.ID, authzsql.Active)
+	if err != nil {
+		return RelatedViewAttachPreviewItem{}, err
+	}
 	item := RelatedViewAttachPreviewItem{
 		RelatedViewAttachTarget: RelatedViewAttachTarget{ProjectID: access.projectID, RecordID: record.ID},
 		Title:                   record.Title,
-		Revision:                record.Revision,
+		Revision:                string(workItemRevision),
+		InternalRevision:        record.Revision,
 		ConfigRevision:          revision,
 		Changes:                 []RelatedViewFieldAdjustment{},
 	}
@@ -553,8 +559,8 @@ func sameRelatedViewAdjustmentValue(before, after json.RawMessage) bool {
 	if bytes.Equal(before, after) {
 		return true
 	}
-	first, firstErr := normalizeRecordFilterValue(before)
-	second, secondErr := normalizeRecordFilterValue(after)
+	first, firstErr := configengine.NormalizeRecordFilterValue(before)
+	second, secondErr := configengine.NormalizeRecordFilterValue(after)
 	return firstErr == nil && secondErr == nil && bytes.Equal(first, second)
 }
 
@@ -599,7 +605,7 @@ func (s *Service) writeRelatedViewFieldAdjustments(ctx context.Context, access r
 	}
 	configRev := item.ConfigRevision
 	update, err := normalizeRecordUpdate(access.actor, workitemkit.UpdateRecordTxInput{
-		Revision:               item.Revision,
+		Revision:               item.InternalRevision,
 		Values:                 values,
 		ExpectedConfigRevision: &configRev,
 	})

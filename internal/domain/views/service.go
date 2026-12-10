@@ -13,17 +13,18 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"regexp"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"ones.local/backend/internal/authz"
+	"ones.local/backend/internal/authzread"
+	"ones.local/backend/internal/authzsql"
 	"ones.local/backend/internal/definitionkit"
 	"ones.local/backend/internal/platform/clock"
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/platform/errs"
 	platformid "ones.local/backend/internal/platform/id"
+	"ones.local/backend/internal/platform/validate"
 	"ones.local/backend/internal/viewskit"
 )
 
@@ -185,11 +186,9 @@ func NewService(tx *platformdb.TxManager, collaborators Collaborators) *Service 
 type scanner = platformdb.RowScanner
 type Error = errs.Error
 
-var configIdentifier = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,128}$`)
+var configIdentifier = validate.ConfigIdentifierPattern
 
-func configText(value string, max int) bool {
-	return strings.TrimSpace(value) != "" && !strings.ContainsRune(value, 0) && utf8.RuneCountInString(value) <= max
-}
+func configText(value string, max int) bool { return validate.ConfigText(value, max) }
 
 func invalid(code, message string) error   { return errs.Invalid(code, message) }
 func missing(code, message string) error   { return errs.NotFound(code, message) }
@@ -229,20 +228,9 @@ func validRecordIDs(ids []string, limit int) bool {
 	return true
 }
 
-func sliceOrEmpty[T any](items []T) []T {
-	if items == nil {
-		return []T{}
-	}
-	return items
-}
+func sliceOrEmpty[T any](items []T) []T { return validate.SliceOrEmpty(items) }
 
-func indexBy[T any](items []T, key func(T) string) map[string]T {
-	indexed := make(map[string]T, len(items))
-	for _, item := range items {
-		indexed[key(item)] = item
-	}
-	return indexed
-}
+func indexBy[T any](items []T, key func(T) string) map[string]T { return validate.IndexBy(items, key) }
 
 func sameDefinition(a, b any) bool {
 	left, leftErr := json.Marshal(a)
@@ -305,8 +293,7 @@ func recycleBinCursor(scope, id string, deletedAt time.Time) (string, error) {
 	return base64.RawURLEncoding.EncodeToString(encoded), nil
 }
 
-const tenantMemberActiveSQL = `EXISTS (SELECT 1 FROM tenant_members m LEFT JOIN users u ON u.id = m.user_id
-	WHERE m.tenant_id = $1 AND m.id = $2 AND m.disabled_at IS NULL AND (m.user_id IS NULL OR u.status = 'active'))`
+const tenantMemberActiveSQL = authzsql.TenantMemberActiveSQL
 
 func tenantMemberActive(ctx context.Context, tx *sql.Tx, tenantID, memberID string) (bool, error) {
 	var active bool
@@ -342,39 +329,12 @@ type projectSummary struct {
 	SpaceID string
 }
 
-const projectRoleAccessQueryBase = `SELECT p.id, p.space_id, COALESCE(p.current_config_revision, 0), m.role
-	FROM projects p
-	JOIN project_members m ON (m.tenant_id, m.project_id) = (p.tenant_id, p.id)
-	WHERE p.tenant_id = $1 AND p.id = $3 AND project_scope_is_active(p.tenant_id,p.id)
-	AND m.member_id = $2 AND ` + tenantMemberActiveSQL
-
 func projectRoleAccess(ctx context.Context, tx *sql.Tx, actor Actor, projectID string, lock bool) (projectSummary, int64, string, error) {
-	if actor.IsApplication() {
-		return projectSummary{}, 0, "", applicationOperationForbidden()
+	project, revision, role, err := authzread.ProjectRoleAccessWithProject(ctx, tx, actor.Subject, projectID, lock)
+	if err != nil {
+		return projectSummary{}, 0, "", err
 	}
-	var project projectSummary
-	var revision int64
-	var role string
-	var err error
-	if lock {
-		err = tx.QueryRowContext(ctx, projectRoleAccessQueryBase+` FOR UPDATE OF p, m`,
-			actor.TenantID(), actor.MemberID(), projectID).Scan(&project.ID, &project.SpaceID, &revision, &role)
-	} else {
-		err = tx.QueryRowContext(ctx, projectRoleAccessQueryBase,
-			actor.TenantID(), actor.MemberID(), projectID).Scan(&project.ID, &project.SpaceID, &revision, &role)
-	}
-	if err == nil && lock {
-		var active bool
-		err = tx.QueryRowContext(ctx, `SELECT project_scope_is_active($1,$3) AND `+tenantMemberActiveSQL,
-			actor.TenantID(), actor.MemberID(), projectID).Scan(&active)
-		if err == nil && !active {
-			err = sql.ErrNoRows
-		}
-	}
-	if errors.Is(err, sql.ErrNoRows) {
-		err = missing("project_not_found", "项目不存在或无法访问")
-	}
-	return project, revision, role, err
+	return projectSummary{ID: project.ID, SpaceID: project.SpaceID}, revision, role, nil
 }
 
 type spaceSummary struct {
@@ -424,39 +384,8 @@ type permissionGroupScope struct {
 	spaceID   string
 }
 
-const matchPermissionGroupsSQL = ` FROM tenant_permission_groups g
-	WHERE g.tenant_id = $1 AND g.id = ANY($2::text[]) AND g.active
-	AND permission_group_space_allows(g.tenant_id, g.space_id, NULLIF($4, ''), NULLIF($5, ''), $3)
-	AND EXISTS (
-		SELECT 1 FROM tenant_permission_group_effective_members gm
-		JOIN tenant_members tm ON (tm.tenant_id, tm.id) = (gm.tenant_id, gm.member_id)
-		WHERE (gm.tenant_id, gm.group_id, gm.member_id) = (g.tenant_id, g.id, $3)
-		AND tm.disabled_at IS NULL)`
-
 func matchesPermissionGroup(ctx context.Context, tx *sql.Tx, actor Actor, scope permissionGroupScope, ids []string, lock bool) (bool, error) {
-	if actor.IsApplication() || actor.MemberID() == "" || len(ids) == 0 {
-		return false, nil
-	}
-	if lock {
-		rows, err := tx.QueryContext(ctx, `SELECT g.id`+matchPermissionGroupsSQL+` ORDER BY g.id FOR SHARE OF g`,
-			actor.TenantID(), ids, actor.MemberID(), scope.projectID, scope.spaceID)
-		if err != nil {
-			return false, err
-		}
-		locked, err := platformdb.ScanRows(rows, func(row scanner) (string, error) {
-			var id string
-			err := row.Scan(&id)
-			return id, err
-		})
-		if err != nil || len(locked) == 0 {
-			return false, err
-		}
-		ids = locked
-	}
-	var matches bool
-	err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1`+matchPermissionGroupsSQL+`)`,
-		actor.TenantID(), ids, actor.MemberID(), scope.projectID, scope.spaceID).Scan(&matches)
-	return matches, err
+	return authzread.MatchesPermissionGroup(ctx, tx, actor.Subject, scope.projectID, scope.spaceID, ids, lock)
 }
 
 func actorSubjectForProject(actor Actor) (authz.Subject, error) {

@@ -8,6 +8,7 @@ import (
 	"slices"
 
 	"ones.local/backend/internal/crossspacekit"
+	"ones.local/backend/internal/definitionkit/configengine"
 )
 
 const crossSpaceRelationColumns = `id, name, reverse_name,
@@ -16,11 +17,6 @@ const crossSpaceRelationColumns = `id, name, reverse_name,
 	source_max, target_max, state, revision`
 
 func (s *Service) ProjectDefinitionDraft(ctx context.Context, actor Actor, projectID string) (ProjectDefinitionDraft, error) {
-	runtime, err := s.requireConfigRuntime()
-	if err != nil {
-		return ProjectDefinitionDraft{}, err
-	}
-	_ = runtime
 	return readSpaceValue(ctx, s, func(tx *sql.Tx) (ProjectDefinitionDraft, error) {
 		current, _, err := manageProjectConfiguration(ctx, tx, actor, projectID, false)
 		if err != nil {
@@ -87,14 +83,10 @@ func loadProjectDefinitionDraft(ctx context.Context, tx *sql.Tx, tenantID, proje
 func (s *Service) SaveProjectDefinitionDraft(ctx context.Context, actor Actor, projectID string,
 	input SaveProjectDefinitionDraftInput,
 ) (ProjectDefinitionDraft, error) {
-	runtime, err := s.requireConfigRuntime()
-	if err != nil {
-		return ProjectDefinitionDraft{}, err
-	}
 	if input.Revision < 0 || input.BaseProjectRevision < 1 {
 		return ProjectDefinitionDraft{}, invalid("invalid_revision", "请提供项目配置及草稿的修订号")
 	}
-	if err := runtime.NormalizeProjectDefinition(&input.Configuration); err != nil {
+	if err := configengine.NormalizeProjectDefinition(&input.Configuration); err != nil {
 		return ProjectDefinitionDraft{}, err
 	}
 	return writeSpaceValue(ctx, s, func(tx *sql.Tx) (ProjectDefinitionDraft, error) {

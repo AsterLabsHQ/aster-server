@@ -285,6 +285,8 @@ func TestMemberIdentityOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = resolveIdentityTokenForTest(ctx, repo, newPersonToken.Token)
 	must(t, err)
+	humanPendingSetup, err := identityServiceForTest(repo).IssuePasswordSetup(ctx, identitySubjectForTest(admin), person.ID)
+	must(t, err)
 	_, err = identityServiceForTest(repo).SetTenantMemberActive(ctx, identitySubjectForTest(admin), admin.RequestID, person.ID, false)
 	must(t, err)
 	_, err = login("lin.chen", password, "")
@@ -292,6 +294,14 @@ func TestMemberIdentityOnPostgres(t *testing.T) {
 	_, err = identityServiceForTest(repo).IssuePasswordSetup(ctx, identitySubjectForTest(admin), person.ID)
 	requireDomainError(t, err, http.StatusConflict, "tenant_member_inactive")
 	rejectToken(newPersonToken.Token)
+	// Reactivating a human member must NOT revive previously revoked tokens or unused password setup links.
+	_, err = identityServiceForTest(repo).SetTenantMemberActive(ctx, identitySubjectForTest(admin), admin.RequestID, person.ID, true)
+	must(t, err)
+	rejectToken(newPersonToken.Token)
+	_, err = identityServiceForTest(repo).PasswordSetupInvitation(ctx, humanPendingSetup.Token)
+	requireDomainError(t, err, http.StatusNotFound, "invalid_password_setup")
+	_, err = identityServiceForTest(repo).SetTenantMemberActive(ctx, identitySubjectForTest(admin), admin.RequestID, person.ID, false)
+	must(t, err)
 
 	// Revocation is final and idempotent; expiry needs no action.
 	_, err = identityServiceForTest(repo).SetTenantMemberActive(ctx, identitySubjectForTest(admin), admin.RequestID, agent.ID, false)

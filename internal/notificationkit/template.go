@@ -3,14 +3,14 @@ package notificationkit
 import (
 	"encoding/json"
 	"maps"
-	"regexp"
 	"slices"
 	"strings"
 
 	"ones.local/backend/internal/platform/errs"
+	"ones.local/backend/internal/platform/validate"
 )
 
-var fieldIdentifier = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,128}$`)
+var fieldIdentifier = validate.ConfigIdentifierPattern
 
 func invalidTemplate(message string) error {
 	return errs.Invalid("invalid_automation_definition", message)

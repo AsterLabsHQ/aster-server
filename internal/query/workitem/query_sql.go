@@ -15,6 +15,7 @@ import (
 
 	"ones.local/backend/internal/authz"
 	"ones.local/backend/internal/authzsql"
+	"ones.local/backend/internal/definitionkit/configengine"
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/platform/errs"
 	queryviews "ones.local/backend/internal/query/views"
@@ -112,20 +113,21 @@ func normalizeRecordQuery(input *RecordQueryInput) error {
 		}
 	}
 	var err error
-	input.TypeIDs, err = normalizeRecordQueryIDs(input.TypeIDs, 80)
+	input.TypeIDs, err = configengine.NormalizeRecordQueryIDs(input.TypeIDs, 80)
 	if err != nil {
 		return err
 	}
-	input.StatusIDs, err = normalizeRecordQueryIDs(input.StatusIDs, 80)
+	input.StatusIDs, err = configengine.NormalizeRecordQueryIDs(input.StatusIDs, 80)
 	if err != nil {
 		return err
 	}
-	input.BusinessLineFilter, err = normalizeBusinessLineFilter(input.BusinessLineFilter)
+	businessLineFilter, err := configengine.NormalizeBusinessLineFilter((*configengine.BusinessLineFilter)(input.BusinessLineFilter))
+	input.BusinessLineFilter = (*BusinessLineFilter)(businessLineFilter)
 	if err != nil {
 		return err
 	}
 	if input.FieldIDs != nil {
-		fields, err := normalizeRecordQueryIDs(*input.FieldIDs, 84)
+		fields, err := configengine.NormalizeRecordQueryIDs(*input.FieldIDs, 84)
 		if err != nil {
 			return err
 		}
@@ -137,7 +139,7 @@ func normalizeRecordQuery(input *RecordQueryInput) error {
 	if input.FormulaSort != nil && input.Sort != "" {
 		return errs.Invalid("invalid_record_query", "公式排序和常规排序须单独使用")
 	}
-	if err := normalizeRecordFormulaSort(input.FormulaSort); err != nil {
+	if err := configengine.NormalizeRecordFormulaSort(input.FormulaSort); err != nil {
 		return err
 	}
 	switch input.Sort {
@@ -155,25 +157,8 @@ func normalizeRecordQuery(input *RecordQueryInput) error {
 	if input.Limit < 1 || input.Limit > 100 {
 		return errs.Invalid("invalid_record_query", "每页须查询 1 至 100 条工作项")
 	}
-	input.Filter, err = normalizeRecordQueryFilter(input.Filter)
+	input.Filter, err = configengine.NormalizeRecordQueryFilterForRead(input.Filter)
 	return err
-}
-
-func normalizeRecordQueryIDs(input []string, maxItems int) ([]string, error) {
-	if len(input) > maxItems {
-		return nil, errs.Invalid("invalid_record_query", "查询的类型、状态或字段数量超出限制")
-	}
-	if len(input) == 0 {
-		return nil, nil
-	}
-	for _, id := range input {
-		if !configIdentifier.MatchString(id) {
-			return nil, errs.Invalid("invalid_record_query", "查询标识无效")
-		}
-	}
-	ids := slices.Clone(input)
-	slices.Sort(ids)
-	return slices.Compact(ids), nil
 }
 
 type recordQueryOrder struct {
@@ -375,8 +360,8 @@ type projectRecordQuery struct {
 	typeIDs                       []string
 	statusIDs                     []string
 	spec                          queryCriteriaSpec
-	filterNodes                   []compiledFilterNode
-	flatAndLeaves                 []compiledFilterNode
+	filterNodes                   []configengine.CompiledRecordFilterNode
+	flatAndLeaves                 []configengine.CompiledRecordFilterNode
 	hasFlatAnd                    bool
 	hasTreeFilter                 bool
 	portableNodes                 []compiledPortableFilterNode
@@ -480,7 +465,7 @@ func (plan *projectRecordQuery) addBusinessLineCriteria(ctx context.Context, adH
 func (plan *projectRecordQuery) compileFieldCriteria(ctx context.Context, filter *RecordQueryFilter, sort *RecordFormulaSort) error {
 	var ids []string
 	if filter != nil {
-		ids = collectRecordFilterFields(*filter, nil)
+		ids = configengine.CollectRecordFilterFields(*filter, nil)
 	}
 	if sort != nil {
 		if len(plan.typeIDs) != 1 {
@@ -494,22 +479,22 @@ func (plan *projectRecordQuery) compileFieldCriteria(ctx context.Context, filter
 	if err != nil {
 		return err
 	}
-	if sort != nil && !fields[sort.FieldID].formula {
+	if sort != nil && !fields[sort.FieldID].Formula {
 		return errs.Invalid("invalid_record_formula_sort", "排序字段须为当前工作项类型的公式字段")
 	}
-	formulaIDs := slices.DeleteFunc(slices.Clone(ids), func(id string) bool { return !fields[id].formula })
+	formulaIDs := slices.DeleteFunc(slices.Clone(ids), func(id string) bool { return !fields[id].Formula })
 	if len(formulaIDs) > 0 {
-		var computedNodes []compiledFilterNode
+		var computedNodes []configengine.CompiledRecordFilterNode
 		hasComputed := false
 		if filter != nil {
-			filterHasFormula := slices.ContainsFunc(collectRecordFilterFields(*filter, nil), func(id string) bool { return fields[id].formula })
-			candidateNodes, err := compileFilterNode(*filter, fields, filterModeCandidate)
+			filterHasFormula := slices.ContainsFunc(configengine.CollectRecordFilterFields(*filter, nil), func(id string) bool { return fields[id].Formula })
+			candidateNodes, err := configengine.CompileRecordFilter(*filter, fields, configengine.RecordFilterCandidate)
 			if err != nil {
 				return err
 			}
 			plan.setCompiledFilter(candidateNodes)
 			if filterHasFormula {
-				computedNodes, err = compileFilterNode(*filter, fields, filterModeComputed)
+				computedNodes, err = configengine.CompileRecordFilter(*filter, fields, configengine.RecordFilterComputed)
 				if err != nil {
 					return err
 				}
@@ -528,7 +513,7 @@ func (plan *projectRecordQuery) compileFieldCriteria(ctx context.Context, filter
 		return nil
 	}
 	if filter != nil {
-		nodes, err := compileFilterNode(*filter, fields, filterModeNative)
+		nodes, err := configengine.CompileRecordFilter(*filter, fields, configengine.RecordFilterNative)
 		if err != nil {
 			return err
 		}
@@ -537,7 +522,7 @@ func (plan *projectRecordQuery) compileFieldCriteria(ctx context.Context, filter
 	return nil
 }
 
-func (plan *projectRecordQuery) setCompiledFilter(nodes []compiledFilterNode) {
+func (plan *projectRecordQuery) setCompiledFilter(nodes []configengine.CompiledRecordFilterNode) {
 	if leaves, flat := extractFlatAndLeaves(nodes); flat {
 		if len(leaves) > 0 {
 			plan.flatAndLeaves = leaves

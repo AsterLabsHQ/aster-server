@@ -3,6 +3,8 @@ package store
 import (
 	"context"
 	"slices"
+
+	"ones.local/backend/internal/definitionkit/configengine"
 )
 
 type recordManualNodeAccess struct {
@@ -37,7 +39,7 @@ func loadRecordManualNodeAccess(ctx context.Context, access recordAccess, record
 	}
 	node := flow.NodeFlow.Nodes[index]
 	var explicit []string
-	if effectiveNodeAssigneeMode(node) != NodeAssigneeModeRoleLinked {
+	if configengine.EffectiveNodeAssigneeMode(node) != NodeAssigneeModeRoleLinked {
 		sets, err := loadRecordNodeAssigneeSets(ctx, tx, tenantID, projectID, recordID)
 		if err != nil {
 			return result, err

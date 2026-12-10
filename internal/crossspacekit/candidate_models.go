@@ -37,13 +37,14 @@ type CrossSpaceFieldCandidateQueryInput struct {
 }
 
 type RecordLinkEndpoint struct {
-	ID          string                     `json:"id"`
-	TypeID      string                     `json:"typeId"`
-	Title       string                     `json:"title"`
-	Status      string                     `json:"status"`
-	StatusLabel string                     `json:"statusLabel,omitempty"`
-	Revision    int64                      `json:"revision"`
-	Values      map[string]json.RawMessage `json:"values,omitempty"`
+	ID               string                     `json:"id"`
+	TypeID           string                     `json:"typeId"`
+	Title            string                     `json:"title"`
+	Status           string                     `json:"status"`
+	StatusLabel      string                     `json:"statusLabel,omitempty"`
+	Revision         int64                      `json:"revision"`
+	WorkItemRevision string                     `json:"-"`
+	Values           map[string]json.RawMessage `json:"values,omitempty"`
 }
 
 type CrossSpaceRecordEndpoint struct {

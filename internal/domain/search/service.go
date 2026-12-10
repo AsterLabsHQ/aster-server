@@ -6,15 +6,15 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"regexp"
 
 	"ones.local/backend/internal/authz"
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/platform/errs"
+	"ones.local/backend/internal/platform/validate"
 	"ones.local/backend/internal/searchkit"
 )
 
-var configIdentifier = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,128}$`)
+var configIdentifier = validate.ConfigIdentifierPattern
 
 // Service executes search write commands (recent-item marks and search reindexing).
 type Service struct {

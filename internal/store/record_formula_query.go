@@ -7,6 +7,8 @@ import (
 	"maps"
 	"slices"
 	"strings"
+
+	"ones.local/backend/internal/definitionkit/configengine"
 )
 
 const (
@@ -23,7 +25,7 @@ var formulaRecordCursorOrder = recordQueryOrder{title: true}
 type recordFormulaQueryPlan struct {
 	filter *RecordQueryFilter
 	sort   *RecordFormulaSort
-	fields map[string]recordFilterField
+	fields map[string]configengine.RecordFilterField
 	ids    []string
 	typeID string
 }
@@ -35,7 +37,7 @@ func (query *recordQueryStatement) addFieldCriteria(ctx context.Context, access 
 	}
 	var ids []string
 	if filter != nil {
-		ids = collectRecordFilterFields(*filter, nil)
+		ids = configengine.CollectRecordFilterFields(*filter, nil)
 	}
 	if sort != nil {
 		if len(typeIDs) != 1 {
@@ -49,11 +51,11 @@ func (query *recordQueryStatement) addFieldCriteria(ctx context.Context, access 
 	if err != nil {
 		return err
 	}
-	if sort != nil && !fields[sort.FieldID].formula {
+	if sort != nil && !fields[sort.FieldID].Formula {
 		return invalid("invalid_record_formula_sort", "排序字段须为当前工作项类型的公式字段")
 	}
 	mode := recordFilterNative
-	ids = slices.DeleteFunc(ids, func(id string) bool { return !fields[id].formula })
+	ids = slices.DeleteFunc(ids, func(id string) bool { return !fields[id].Formula })
 	if len(ids) != 0 {
 		query.formulaPlan = &recordFormulaQueryPlan{filter: filter, sort: sort, fields: fields, ids: ids, typeID: typeIDs[0]}
 		mode = recordFilterCandidate
@@ -95,7 +97,7 @@ func (query *recordQueryStatement) formulaRecordIDs(ctx context.Context, access 
 	orderBy := order.key + " " + order.direction + ", r.id " + order.direction
 	if sort := plan.sort; sort != nil {
 		key := "(computed.values->>" + ranked.bind(sort.FieldID) + "::text)"
-		switch plan.fields[sort.FieldID].kind {
+		switch plan.fields[sort.FieldID].Kind {
 		case "number":
 			key += "::numeric"
 		case "boolean":

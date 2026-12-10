@@ -4,6 +4,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"ones.local/backend/internal/definitionkit/configengine"
 )
 
 func TestNotificationTemplateValidationAndFieldMapping(t *testing.T) {
@@ -12,7 +14,7 @@ func TestNotificationTemplateValidationAndFieldMapping(t *testing.T) {
 		Paragraphs: []string{"{{rule.name}} {{field.old}}", "节点：{{node}}"},
 		Fields:     []NotificationTemplateField{{Label: "次要", FieldID: "other"}},
 	}
-	if err := ValidateNotificationTemplate(template); err != nil {
+	if err := configengine.ValidateNotificationTemplate(template.Normalized(), nil, false); err != nil {
 		t.Fatalf("valid template: %v", err)
 	}
 	if ids := template.FieldIDs(); !slices.Equal(ids, []string{"old", "other"}) {
@@ -26,12 +28,12 @@ func TestNotificationTemplateValidationAndFieldMapping(t *testing.T) {
 	}
 	for _, invalid := range []*NotificationTemplate{
 		nil, {Title: " "}, {Title: "{{unknown}}"}, {Title: "{{field.completed"}, {Title: "extra }}"},
-		{Title: strings.Repeat("字", MaxNotificationTemplateCharacters+1)},
-		{Title: strings.Repeat("{{node}}", MaxNotificationTemplateReferences+1)},
+		{Title: strings.Repeat("字", configengine.MaxNotificationTemplateCharacters+1)},
+		{Title: strings.Repeat("{{node}}", configengine.MaxNotificationTemplateReferences+1)},
 		{Title: "valid", Paragraphs: []string{" "}},
 		{Title: "valid", Fields: []NotificationTemplateField{{Label: "Invalid field", FieldID: "not a field"}}},
 	} {
-		if err := ValidateNotificationTemplate(invalid); err == nil {
+		if err := configengine.ValidateNotificationTemplate(invalid.Normalized(), nil, false); err == nil {
 			t.Errorf("invalid notification template passed: %+v", invalid)
 		}
 	}

@@ -8,7 +8,11 @@ import (
 	"slices"
 	"time"
 
+	"ones.local/backend/internal/authz"
+	"ones.local/backend/internal/authzread"
 	"ones.local/backend/internal/authzsql"
+	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/formulakit"
 	platformid "ones.local/backend/internal/platform/id"
 )
 
@@ -93,25 +97,15 @@ type previewActionRule struct {
 	GroupIDs       []string `json:"groupIds,omitempty"`
 }
 
-type previewFormulaDefinition struct {
-	Expression previewFormulaExpression `json:"expression"`
-}
-
-type previewFormulaExpression struct {
-	Op      string                     `json:"op"`
-	FieldID string                     `json:"fieldId,omitempty"`
-	Args    []previewFormulaExpression `json:"args,omitempty"`
-}
-
 type previewFieldDef struct {
-	ID            string                    `json:"id"`
-	Name          string                    `json:"name"`
-	Kind          string                    `json:"kind"`
-	Formula       *previewFormulaDefinition `json:"formula,omitempty"`
-	ReadRoleIDs   []string                  `json:"readRoleIds,omitempty"`
-	WriteRoleIDs  []string                  `json:"writeRoleIds,omitempty"`
-	ReadGroupIDs  []string                  `json:"readGroupIds,omitempty"`
-	WriteGroupIDs []string                  `json:"writeGroupIds,omitempty"`
+	ID            string                         `json:"id"`
+	Name          string                         `json:"name"`
+	Kind          string                         `json:"kind"`
+	Formula       *configmodel.FormulaDefinition `json:"formula,omitempty"`
+	ReadRoleIDs   []string                       `json:"readRoleIds,omitempty"`
+	WriteRoleIDs  []string                       `json:"writeRoleIds,omitempty"`
+	ReadGroupIDs  []string                       `json:"readGroupIds,omitempty"`
+	WriteGroupIDs []string                       `json:"writeGroupIds,omitempty"`
 }
 
 type previewTypeDef struct {
@@ -143,12 +137,6 @@ type previewRecord struct {
 type previewFieldGrant struct {
 	roles  []string
 	groups []string
-}
-
-type previewFieldPolicy struct {
-	id    string
-	read  previewFieldGrant
-	write previewFieldGrant
 }
 
 type previewRecordAccess struct {
@@ -348,19 +336,11 @@ func (access *previewRecordAccess) activeGroupIDs(ctx context.Context) ([]string
 		access.groupsLoaded = true
 		return nil, nil
 	}
-	rows, err := access.tx.QueryContext(ctx, `SELECT permission_group.id FROM tenant_permission_groups permission_group
-		JOIN tenant_permission_group_effective_members roster
-			ON (roster.tenant_id, roster.group_id) = (permission_group.tenant_id, permission_group.id)
-		JOIN tenant_members member ON (member.tenant_id, member.id) = (roster.tenant_id, roster.member_id)
-		WHERE roster.tenant_id = $1 AND roster.member_id = $2 AND permission_group.active AND member.disabled_at IS NULL
-		AND permission_group_space_allows(permission_group.tenant_id, permission_group.space_id,
-			NULLIF($3, ''), NULLIF($4, ''), roster.member_id)
-		ORDER BY permission_group.id`, access.tenantID, access.memberID, access.projectID, "")
-	ids, err := querySpaceRows(rows, err, func(row scanner) (string, error) {
-		var id string
-		err := row.Scan(&id)
-		return id, err
-	})
+	subject, err := authz.NewMemberSubject(access.tenantID, access.memberID)
+	if err != nil {
+		return nil, err
+	}
+	ids, err := authzread.ActivePermissionGroupIDs(ctx, access.tx, subject, access.projectID, "")
 	if err != nil {
 		return nil, err
 	}
@@ -488,61 +468,22 @@ func (access *previewRecordAccess) allowsField(ctx context.Context, record previ
 	return access.matchesGroups(ctx, grant.groups)
 }
 
-const previewEffectiveFieldAccessQuery = `WITH active AS MATERIALIZED (
-	SELECT id, to_jsonb(read_role_ids) AS read_roles, to_jsonb(write_role_ids) AS write_roles,
-		to_jsonb(read_group_ids) AS read_groups, to_jsonb(write_group_ids) AS write_groups
-	FROM field_defs WHERE tenant_id = $1 AND project_id = $2 AND type_id = $3
-), retired AS (
-	SELECT DISTINCT ON (field->>'id') field->>'id' AS id,
-		COALESCE(field->'readRoleIds', '[]'::jsonb) AS read_roles, COALESCE(field->'writeRoleIds', '[]'::jsonb) AS write_roles,
-		COALESCE(field->'readGroupIds', '[]'::jsonb) AS read_groups, COALESCE(field->'writeGroupIds', '[]'::jsonb) AS write_groups
-	FROM project_config_revisions config
-	CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(config.snapshot->'types') = 'array'
-		THEN config.snapshot->'types' ELSE '[]'::jsonb END) kind
-	CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(kind.value->'fields') = 'array'
-		THEN kind.value->'fields' ELSE '[]'::jsonb END) field
-	WHERE config.tenant_id = $1 AND config.project_id = $2 AND kind.value->>'id' = $3 AND field->>'id' IS NOT NULL
-	AND NOT EXISTS (SELECT 1 FROM active WHERE id = field->>'id')
-	ORDER BY field->>'id', config.revision DESC
-)
-SELECT id, read_roles, write_roles, read_groups, write_groups FROM active
-UNION ALL SELECT id, read_roles, write_roles, read_groups, write_groups FROM retired`
-
 func (access *previewRecordAccess) readableFieldIDs(ctx context.Context, record previewRecord) (map[string]bool, error) {
 	if access.admin {
 		return nil, nil
 	}
-	rows, err := access.tx.QueryContext(ctx, previewEffectiveFieldAccessQuery, access.tenantID, access.projectID, record.typeID)
-	fields, err := querySpaceRows(rows, err, func(row scanner) (previewFieldPolicy, error) {
-		var field previewFieldPolicy
-		var readRoles, writeRoles, readGroups, writeGroups []byte
-		if err := row.Scan(&field.id, &readRoles, &writeRoles, &readGroups, &writeGroups); err != nil {
-			return previewFieldPolicy{}, err
-		}
-		for _, item := range []struct {
-			raw    []byte
-			target *[]string
-		}{
-			{readRoles, &field.read.roles}, {writeRoles, &field.write.roles},
-			{readGroups, &field.read.groups}, {writeGroups, &field.write.groups},
-		} {
-			if err := json.Unmarshal(item.raw, item.target); err != nil {
-				return previewFieldPolicy{}, err
-			}
-		}
-		return field, nil
-	})
+	fields, err := authzread.AllEffectiveFieldPolicies(ctx, access.tx, access.tenantID, access.projectID, record.typeID)
 	if err != nil {
 		return nil, err
 	}
 	readable := make(map[string]bool, len(fields))
-	for _, field := range fields {
-		allowed, err := access.allowsField(ctx, record, field.read)
+	for id, field := range fields {
+		allowed, err := access.allowsField(ctx, record, previewFieldGrant{roles: field.ReadRoles, groups: field.ReadGroups})
 		if err != nil {
 			return nil, err
 		}
 		if allowed {
-			readable[field.id] = true
+			readable[id] = true
 		}
 	}
 	return readable, nil
@@ -820,34 +761,11 @@ func previewRecordActionPermissions(ctx context.Context, access *previewRecordAc
 }
 
 func previewFormulaReadability(fields map[string]previewFieldDef, canRead func(string) bool) func(string) bool {
-	checked := make(map[string]bool)
-	var readable func(string) bool
-	readable = func(id string) bool {
-		if allowed, exists := checked[id]; exists {
-			return allowed
-		}
-		checked[id] = false
-		field, defined := fields[id]
-		if !defined || !canRead(id) {
-			return false
-		}
-		allowed := field.Kind != previewFormulaFieldKind || (field.Formula != nil && walkPreviewFormulaFields(field.Formula.Expression, readable))
-		checked[id] = allowed
-		return allowed
+	specs := make(map[string]formulakit.FieldSpec, len(fields))
+	for id, field := range fields {
+		specs[id] = formulakit.FieldSpec{ID: field.ID, Kind: field.Kind, Formula: field.Formula}
 	}
-	return readable
-}
-
-func walkPreviewFormulaFields(node previewFormulaExpression, visit func(string) bool) bool {
-	if node.Op == "field" {
-		return visit(node.FieldID)
-	}
-	for _, arg := range node.Args {
-		if !walkPreviewFormulaFields(arg, visit) {
-			return false
-		}
-	}
-	return true
+	return formulakit.Readability(specs, canRead)
 }
 
 func permissionPreviewDecision(err error) (ProjectPermissionDecision, error) {

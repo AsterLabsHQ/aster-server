@@ -4,19 +4,21 @@ import (
 	"context"
 	"maps"
 	"slices"
+
+	"ones.local/backend/internal/definitionkit/configengine"
 )
 
-func projectDefinitionImpact(ctx context.Context, scope configScope, runtime ConfigRuntime, previous, proposed ProjectDefinition) (
+func projectDefinitionImpact(ctx context.Context, scope configScope, previous, proposed ProjectDefinition) (
 	[]ProjectDefinitionPublishChange, []ProjectDefinitionPublishTypeImpact, error,
 ) {
-	changes, affectedTypes, affectedTaskResources := runtime.DiffProjectDefinitions(previous, proposed)
+	changes, affectedTypes, affectedTaskResources := configengine.DiffProjectDefinitions(previous, proposed)
 	if len(affectedTaskResources) > 0 {
 		var revision int64
 		if err := scope.tx.QueryRowContext(ctx, `SELECT current_config_revision FROM projects WHERE (tenant_id, id) = ($1, $2)`,
 			scope.args()...).Scan(&revision); err != nil {
 			return nil, nil, err
 		}
-		templates, err := runtime.LoadTaskTemplates(ctx, scope.tx, scope.tenant, scope.project, revision)
+		templates, err := loadTaskTemplatesTx(ctx, scope.tx, scope.tenant, scope.project, revision)
 		if err != nil {
 			return nil, nil, err
 		}

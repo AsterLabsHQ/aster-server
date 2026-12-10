@@ -11,7 +11,7 @@ import (
 
 	"ones.local/backend/internal/authz"
 	"ones.local/backend/internal/authzsql"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/definitionkit/configengine"
 	"ones.local/backend/internal/planningkit"
 )
 
@@ -185,13 +185,6 @@ func AppendPlanningProjectEventTx(ctx context.Context, tx *sql.Tx, actor plannin
 		eventResource{Type: resourceType, ID: resourceID, Revision: revision}, details)
 }
 
-// VerifyCrossProjectDateRuleBindingEndpointTx verifies that a peer project plan
-// activity endpoint exists, is published, and satisfies the actor's update
-// policy inside tx without performing any SQL writes.
-func VerifyCrossProjectDateRuleBindingEndpointTx(ctx context.Context, tx *sql.Tx, actor planningkit.Actor, endpoint planningkit.CrossProjectPlanEndpoint, write bool) (planningkit.DateRuleBindingVersion, error) {
-	return projectCrossProjectDateRuleBindingVersion(ctx, tx, PrincipalFromPlanningActor(actor), endpoint, write)
-}
-
 // LoadRecordNodePersonalPlanContextTx authorizes and loads read-only work-item,
 // workflow-node, editability, baseline, and dynamic-allocation callbacks inside tx.
 func LoadRecordNodePersonalPlanContextTx(ctx context.Context, tx *sql.Tx, actor planningkit.Actor, projectID, recordID, nodeID string, write bool) (planningkit.PersonalPlanContext, error) {
@@ -225,7 +218,7 @@ func LoadRecordNodePersonalPlanContextTx(ctx context.Context, tx *sql.Tx, actor 
 		return planningkit.PersonalPlanContext{}, err
 	}
 	return planningkit.PersonalPlanContext{
-		ConfiguredMode:   effectiveNodeScheduleMode(node),
+		ConfiguredMode:   configengine.EffectiveNodeScheduleMode(node),
 		RecordRevision:   record.Revision,
 		WorkItemRevision: planningkit.WorkItemRevision(workItemRevision),
 		Owners:           owners,
@@ -396,66 +389,6 @@ const (
 	maxRecordPlanWorkdays        = planningkit.MaxRecordPlanWorkdays
 )
 
-func scheduleLinkEnabled(linked *bool) bool {
-	return planningkit.ScheduleLinkEnabled(linked)
-}
-
-func validRecordPlanRuleDate(value string) bool {
-	return planningkit.ValidRecordPlanRuleDate(value)
-}
-
-func planDeliverableIncomplete() error {
-	return planningkit.PlanDeliverableIncomplete()
-}
-
-func planDeliverableConclusionUnmet() error {
-	return planningkit.PlanDeliverableConclusionUnmet()
-}
-
-func normalizeProjectPlanDraftPermissions(flow *ProjectNodeFlow) error {
-	return configmodel.NormalizeProjectPlanDraftPermissions(flow)
-}
-
-func validateProjectPlanDraftRoles(policy *ProjectPlanDraftPermissions, boundRoles map[string]bool) error {
-	return configmodel.ValidateProjectPlanDraftRoles(policy, boundRoles)
-}
-
-func validateDefinedProjectPlanDraftRoles(policy *ProjectPlanDraftPermissions, roles map[string]ProjectRoleDefinition) error {
-	return configmodel.ValidateDefinedProjectPlanDraftRoles(policy, roles)
-}
-
-func validateTaskTemplateInitialLinks(template TaskTemplate, items map[string]TaskTemplateItem, relations map[string]Relation) error {
-	return configmodel.ValidateTaskTemplateInitialLinks(template, items, relations)
-}
-
-func firstInvalidTaskTemplateInitialLink(template TaskTemplate, items map[string]TaskTemplateItem, relations map[string]Relation) (TaskTemplateItem, error) {
-	return configmodel.FirstInvalidTaskTemplateInitialLink(template, items, relations)
-}
-
-func validateTaskTemplateOwnerNodes(template TaskTemplate, parent ProjectWorkItemType, workflows map[string]ProjectWorkflow) (TaskTemplateItem, error) {
-	return configmodel.ValidateTaskTemplateOwnerNodes(template, parent, workflows)
-}
-
-func validateTaskTemplateNodeDependencies(template TaskTemplate, parent ProjectWorkItemType, workflows map[string]ProjectWorkflow) (TaskTemplateItem, error) {
-	return configmodel.ValidateTaskTemplateNodeDependencies(template, parent, workflows)
-}
-
-func validateTaskTemplateNodeDependencyShape(template TaskTemplate) error {
-	return configmodel.ValidateTaskTemplateNodeDependencyShape(template)
-}
-
-func normalizeTaskTemplateScheduleRules(template *TaskTemplate) error {
-	return configmodel.NormalizeTaskTemplateScheduleRules(template)
-}
-
-func invalidTaskTemplateOwnerNode() error {
-	return configmodel.InvalidTaskTemplateOwnerNode()
-}
-
-func hasDisabledTaskTemplateTarget(template TaskTemplate, disabled map[string]bool) bool {
-	return configmodel.HasDisabledTaskTemplateTarget(template, disabled)
-}
-
 func visibleRecordNodeTasksSQL() string {
 	return parameterizedVisibleRecordNodeTasksSQL("$1", "$2", "$3", "$4", "$5", "$6")
 }
@@ -552,7 +485,7 @@ func validateRecordTaskOwnerNode(ctx context.Context, access recordAccess, paren
 		return planningkit.RecordNodeTaskNotFound()
 	}
 	var explicit []string
-	if effectiveNodeAssigneeMode(node) != NodeAssigneeModeRoleLinked {
+	if configengine.EffectiveNodeAssigneeMode(node) != NodeAssigneeModeRoleLinked {
 		sets, err := loadRecordNodeAssigneeSets(ctx, access.tx, access.actor.TenantID, access.projectID, parent.ID)
 		if err != nil {
 			return err
@@ -574,58 +507,4 @@ func validateRecordTaskOwnerNode(ctx context.Context, access recordAccess, paren
 		return nil
 	}
 	return planningkit.RecordNodeTaskNotFound()
-}
-
-func requireRecordPlanScheduleRoot(ctx context.Context, access recordAccess, recordID string) (Record, error) {
-	if err := access.requireRecordVisibility(ctx, recordID, true); err != nil {
-		return Record{}, err
-	}
-	record, err := findRecord(ctx, access.tx, access.actor.TenantID, access.projectID, recordID)
-	if err != nil {
-		return Record{}, err
-	}
-	action, err := access.loadRecordActionAccess(ctx, recordID)
-	if err != nil {
-		return Record{}, err
-	}
-	if err := action.require(ctx, access, record, action.policy.Update, access.writing); err != nil {
-		return Record{}, err
-	}
-	return record, nil
-}
-
-func requireCrossProjectPlanEndpoint(ctx context.Context, access recordAccess, rootID string, endpoint planningkit.PlanActivityEndpoint) error {
-	if err := access.requireRecordVisibility(ctx, rootID, true); err != nil {
-		return err
-	}
-	if endpoint.RecordID != rootID {
-		var inPlan bool
-		err := access.tx.QueryRowContext(ctx, `WITH RECURSIVE tree AS (
-			SELECT id, 0 AS depth FROM records
-			WHERE (tenant_id,project_id,id)=($1,$2,$3) AND archived_at IS NULL AND deleted_at IS NULL
-			UNION ALL
-			SELECT r.id, t.depth+1 FROM tree t
-			JOIN tasks task ON (task.tenant_id,task.project_id,task.owner_id)=($1,$2,t.id)
-			JOIN records r ON (r.tenant_id,r.project_id,r.id)=(task.tenant_id,task.project_id,task.id)
-			WHERE t.depth < 16 AND r.archived_at IS NULL AND r.deleted_at IS NULL
-		) SELECT EXISTS (SELECT 1 FROM tree WHERE id=$4)`,
-			access.actor.TenantID, access.projectID, rootID, endpoint.RecordID).Scan(&inPlan)
-		if err != nil {
-			return err
-		}
-		if !inPlan {
-			return invisibleRecord()
-		}
-		if err := access.requireRecordVisibility(ctx, endpoint.RecordID, true); err != nil {
-			return err
-		}
-	}
-	if endpoint.NodeID != "" {
-		record, err := findRecord(ctx, access.tx, access.actor.TenantID, access.projectID, endpoint.RecordID)
-		if err != nil {
-			return err
-		}
-		return validateRecordTaskOwnerNode(ctx, access, record, endpoint.NodeID, false)
-	}
-	return nil
 }

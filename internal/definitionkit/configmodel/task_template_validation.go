@@ -2,11 +2,11 @@ package configmodel
 
 import (
 	"cmp"
-	"regexp"
 	"slices"
 
 	"ones.local/backend/internal/planningkit"
 	"ones.local/backend/internal/platform/errs"
+	"ones.local/backend/internal/platform/validate"
 )
 
 const (
@@ -16,7 +16,7 @@ const (
 	automaticNodeCompletionKind     = "automatic"
 )
 
-var taskTemplateConfigIdentifier = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,128}$`)
+var taskTemplateConfigIdentifier = validate.ConfigIdentifierPattern
 
 // InvalidTaskTemplateParentWorkflow returns the canonical 400 error when a task
 // template references an invalid or missing parent workflow.

@@ -63,7 +63,28 @@ func (access recordAccess) readableRecordFieldIDs(ctx context.Context, record Re
 	if access.admin {
 		return nil, nil
 	}
-	fields, err := access.fieldPolicies(ctx, record.TypeID)
+	fields, err := access.fieldPoliciesFor(ctx, record.TypeID, mapKeys(record.Values))
+	if err != nil {
+		return nil, err
+	}
+	readable := make(map[string]bool, len(fields))
+	for id, field := range fields {
+		allowed, err := access.allowsRecordField(ctx, record, field.read, false)
+		if err != nil {
+			return nil, err
+		}
+		if allowed {
+			readable[id] = true
+		}
+	}
+	return readable, nil
+}
+
+func (access recordAccess) readableAllRecordFieldIDs(ctx context.Context, record Record) (map[string]bool, error) {
+	if access.admin {
+		return nil, nil
+	}
+	fields, err := access.allFieldPolicies(ctx, record.TypeID)
 	if err != nil {
 		return nil, err
 	}

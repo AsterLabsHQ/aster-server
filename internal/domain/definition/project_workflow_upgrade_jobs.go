@@ -11,15 +11,12 @@ import (
 	"strconv"
 
 	"ones.local/backend/internal/authz"
+	"ones.local/backend/internal/definitionkit/configengine"
 )
 
 const maxWorkflowUpgradeAttempts = 10
 
 func (s *Service) RunNextProjectWorkflowUpgrade(ctx context.Context) (bool, error) {
-	runtime, err := s.requireConfigRuntime()
-	if err != nil {
-		return false, err
-	}
 	executor, err := s.requireWorkflowUpgrades()
 	if err != nil {
 		return false, err
@@ -51,7 +48,7 @@ func (s *Service) RunNextProjectWorkflowUpgrade(ctx context.Context) (bool, erro
 		if _, err := tx.ExecContext(ctx, "SAVEPOINT workflow_upgrade_batch"); err != nil {
 			return err
 		}
-		if err := scope.processProjectWorkflowUpgrade(ctx, runtime, executor, actor, target, after, typeID); err != nil {
+		if err := scope.processProjectWorkflowUpgrade(ctx, executor, actor, target, after, typeID); err != nil {
 			jobErr := fmt.Errorf("project %s definition %d workflow upgrade: %w", scope.project, target, err)
 			if _, rbErr := tx.ExecContext(ctx, "ROLLBACK TO SAVEPOINT workflow_upgrade_batch"); rbErr != nil {
 				return errors.Join(jobErr, rbErr)
@@ -74,7 +71,7 @@ func (s *Service) RunNextProjectWorkflowUpgrade(ctx context.Context) (bool, erro
 	return worked, errors.Join(returnErr, txErr)
 }
 
-func (scope configScope) processProjectWorkflowUpgrade(ctx context.Context, runtime ConfigRuntime, executor WorkflowUpgradeBatchExecutor,
+func (scope configScope) processProjectWorkflowUpgrade(ctx context.Context, executor WorkflowUpgradeBatchExecutor,
 	actor Actor, target int64, after, typeID string,
 ) error {
 	tx := scope.tx
@@ -102,7 +99,7 @@ func (scope configScope) processProjectWorkflowUpgrade(ctx context.Context, runt
 		if err != nil {
 			return err
 		}
-		same, err := sameWorkflowUpgradeTarget(runtime, definition, latest, typeID)
+		same, err := sameWorkflowUpgradeTarget(definition, latest, typeID)
 		if err != nil {
 			return err
 		}
@@ -136,12 +133,12 @@ func (scope configScope) processProjectWorkflowUpgrade(ctx context.Context, runt
 	return err
 }
 
-func sameWorkflowUpgradeTarget(runtime ConfigRuntime, previous, latest ProjectDefinition, typeID string) (bool, error) {
+func sameWorkflowUpgradeTarget(previous, latest ProjectDefinition, typeID string) (bool, error) {
 	if typeID != "" {
-		return sameTypeWorkflowUpgradeTarget(runtime, previous, latest, typeID)
+		return sameTypeWorkflowUpgradeTarget(previous, latest, typeID)
 	}
 	for _, kind := range previous.Types {
-		same, err := sameTypeWorkflowUpgradeTarget(runtime, previous, latest, kind.ID)
+		same, err := sameTypeWorkflowUpgradeTarget(previous, latest, kind.ID)
 		if err != nil || !same {
 			return false, err
 		}
@@ -149,7 +146,7 @@ func sameWorkflowUpgradeTarget(runtime ConfigRuntime, previous, latest ProjectDe
 	return true, nil
 }
 
-func sameTypeWorkflowUpgradeTarget(runtime ConfigRuntime, previous, latest ProjectDefinition, typeID string) (bool, error) {
+func sameTypeWorkflowUpgradeTarget(previous, latest ProjectDefinition, typeID string) (bool, error) {
 	find := func(definition ProjectDefinition) (ProjectWorkItemType, bool) {
 		for _, kind := range definition.Types {
 			if kind.ID == typeID {
@@ -168,11 +165,11 @@ func sameTypeWorkflowUpgradeTarget(runtime ConfigRuntime, previous, latest Proje
 		workflows = []string{before.DefaultWorkflowID}
 	}
 	for _, id := range workflows {
-		oldFlow, err := runtime.BuildRecordFlowSnapshot(previous, before, id)
+		oldFlow, err := configengine.BuildRecordFlowSnapshot(previous, before, id)
 		if err != nil {
 			return false, err
 		}
-		newFlow, err := runtime.BuildRecordFlowSnapshot(latest, after, id)
+		newFlow, err := configengine.BuildRecordFlowSnapshot(latest, after, id)
 		if err != nil || !bytes.Equal(oldFlow, newFlow) {
 			return false, err
 		}

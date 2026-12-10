@@ -228,7 +228,7 @@ type RecordBatchNodeActionInput struct {
 type RecordNodeIntentReceipt struct {
 	ID         string    `json:"id"`
 	AcceptedAt time.Time `json:"acceptedAt"`
-	ExpiresAt  time.Time `json:"expiresAt"`
+	ExpiresAt  time.Time `json:"expiresAt,omitzero"`
 }
 
 // SetRecordNodeAssigneesInput replaces one node's assignees or linked role members.

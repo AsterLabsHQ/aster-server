@@ -8,32 +8,26 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+
+	"ones.local/backend/internal/definitionkit/configengine"
 )
 
 const projectTemplateComponentsImported = "space.project_template_components_imported"
 
 func (s *Service) PreviewProjectTemplateImport(ctx context.Context, actor Actor, templateID string, input ProjectTemplateImportInput) (ProjectTemplateImportPreview, error) {
-	runtime, err := s.requireConfigRuntime()
-	if err != nil {
-		return ProjectTemplateImportPreview{}, err
-	}
 	return readSpaceValue(ctx, s, func(tx *sql.Tx) (ProjectTemplateImportPreview, error) {
-		_, preview, err := prepareProjectTemplateImport(ctx, runtime, tx, actor, templateID, input, false)
+		_, preview, err := prepareProjectTemplateImport(ctx, tx, actor, templateID, input, false)
 		return preview, err
 	})
 }
 
 func (s *Service) ImportProjectTemplate(ctx context.Context, actor Actor, templateID string, input ProjectTemplateImportInput, previewHash string) (ProjectTemplateDraft, error) {
-	runtime, err := s.requireConfigRuntime()
-	if err != nil {
-		return ProjectTemplateDraft{}, err
-	}
 	hash, err := hex.DecodeString(previewHash)
 	if err != nil || len(hash) != sha256.Size || strings.ToLower(previewHash) != previewHash {
 		return ProjectTemplateDraft{}, invalid("invalid_import_preview", "请提供有效的导入预览摘要")
 	}
 	return writeSpaceValue(ctx, s, func(tx *sql.Tx) (ProjectTemplateDraft, error) {
-		draft, preview, err := prepareProjectTemplateImport(ctx, runtime, tx, actor, templateID, input, true)
+		draft, preview, err := prepareProjectTemplateImport(ctx, tx, actor, templateID, input, true)
 		if err != nil {
 			return ProjectTemplateDraft{}, err
 		}
@@ -57,15 +51,15 @@ func (s *Service) ImportProjectTemplate(ctx context.Context, actor Actor, templa
 				return ProjectTemplateDraft{}, err
 			}
 		}
-		contents, err := decodeProjectTemplateSnapshot(runtime, draft.snapshot)
+		contents, err := decodeProjectTemplateSnapshot(draft.snapshot)
 		if err != nil {
 			return ProjectTemplateDraft{}, err
 		}
-		return draft.preview(ctx, runtime, tx, actor, &contents)
+		return draft.preview(ctx, tx, actor, &contents)
 	})
 }
 
-func prepareProjectTemplateImport(ctx context.Context, runtime ConfigRuntime, tx *sql.Tx, actor Actor, templateID string, input ProjectTemplateImportInput, write bool) (projectTemplateDraftState, ProjectTemplateImportPreview, error) {
+func prepareProjectTemplateImport(ctx context.Context, tx *sql.Tx, actor Actor, templateID string, input ProjectTemplateImportInput, write bool) (projectTemplateDraftState, ProjectTemplateImportPreview, error) {
 	if !configIdentifier.MatchString(templateID) || !configIdentifier.MatchString(input.SourceTemplateID) {
 		return projectTemplateDraftState{}, ProjectTemplateImportPreview{}, invalid("invalid_identifier", "请提供有效的目标模板和来源模板标识")
 	}
@@ -103,15 +97,15 @@ func prepareProjectTemplateImport(ctx context.Context, runtime ConfigRuntime, tx
 	if err != nil {
 		return projectTemplateDraftState{}, ProjectTemplateImportPreview{}, err
 	}
-	sourceContents, err := decodeProjectTemplateSnapshot(runtime, stored.snapshot)
+	sourceContents, err := decodeProjectTemplateSnapshot(stored.snapshot)
 	if err != nil {
 		return projectTemplateDraftState{}, ProjectTemplateImportPreview{}, err
 	}
-	targetContents, err := decodeProjectTemplateSnapshot(runtime, draft.snapshot)
+	targetContents, err := decodeProjectTemplateSnapshot(draft.snapshot)
 	if err != nil {
 		return projectTemplateDraftState{}, ProjectTemplateImportPreview{}, err
 	}
-	mergedBundle, items, err := runtime.PlanProjectTemplateImport(sourceContents.bundle(), targetContents.bundle(), input.Selections, input.Renames)
+	mergedBundle, items, err := configengine.PlanProjectTemplateImport(sourceContents.bundle(), targetContents.bundle(), input.Selections, input.Renames)
 	if err != nil {
 		return projectTemplateDraftState{}, ProjectTemplateImportPreview{}, err
 	}
@@ -126,7 +120,7 @@ func prepareProjectTemplateImport(ctx context.Context, runtime ConfigRuntime, tx
 		}
 	}
 	if len(projectTemplateImportAdded(items)) != 0 {
-		snapshot, err := validateProjectTemplateImport(ctx, runtime, tx, actor.TenantID(), draft, targetContents, merged, items)
+		snapshot, err := validateProjectTemplateImport(ctx, tx, actor.TenantID(), draft, targetContents, merged, items)
 		if issue, ok := templatePublicationProblem(err); ok {
 			preview.ValidationIssue = &ConfigurationIssue{Code: issue.Code, Message: issue.Message}
 			return draft, preview, nil
@@ -161,16 +155,16 @@ func projectTemplateImportAdded(items []ProjectTemplateImportItem) []map[string]
 	return added
 }
 
-func validateProjectTemplateImport(ctx context.Context, runtime ConfigRuntime, tx *sql.Tx, tenantID string, draft projectTemplateDraftState,
+func validateProjectTemplateImport(ctx context.Context, tx *sql.Tx, tenantID string, draft projectTemplateDraftState,
 	prior, merged projectTemplateContents, items []ProjectTemplateImportItem,
 ) ([]byte, error) {
 	// Check the imported dependency closure by itself so existing draft errors
 	// cannot hide a broken imported component.
-	imported := contentsFromBundle(runtime.ProjectTemplateImportSubset(merged.bundle(), items))
-	if err := imported.validateForPublication(ctx, runtime, tx, tenantID, draft.SpaceID); err != nil {
+	imported := contentsFromBundle(configengine.ProjectTemplateImportSubset(merged.bundle(), items))
+	if err := imported.validateForPublication(ctx, tx, tenantID, draft.SpaceID); err != nil {
 		return nil, err
 	}
-	if err := merged.applyDraftEdits(runtime, SaveProjectTemplateDraftInput{
+	if err := merged.applyDraftEdits(SaveProjectTemplateDraftInput{
 		DraftRevision:       draft.DraftRevision,
 		Definition:          &merged.definition,
 		SharedViews:         &merged.views,
@@ -182,21 +176,21 @@ func validateProjectTemplateImport(ctx context.Context, runtime ConfigRuntime, t
 	if err != nil {
 		return nil, err
 	}
-	if err := validateProjectTemplateImportMerge(ctx, runtime, tx, tenantID, draft.SpaceID, prior, merged); err != nil {
+	if err := validateProjectTemplateImportMerge(ctx, tx, tenantID, draft.SpaceID, prior, merged); err != nil {
 		return nil, err
 	}
 	return snapshot, nil
 }
 
-func validateProjectTemplateImportMerge(ctx context.Context, runtime ConfigRuntime, tx *sql.Tx, tenantID, spaceID string, prior, merged projectTemplateContents) error {
-	mergedErr := merged.validateForPublication(ctx, runtime, tx, tenantID, spaceID)
+func validateProjectTemplateImportMerge(ctx context.Context, tx *sql.Tx, tenantID, spaceID string, prior, merged projectTemplateContents) error {
+	mergedErr := merged.validateForPublication(ctx, tx, tenantID, spaceID)
 	if mergedErr == nil {
 		return nil
 	}
 	if _, ok := templatePublicationProblem(mergedErr); !ok {
 		return mergedErr
 	}
-	priorErr := prior.validateForPublication(ctx, runtime, tx, tenantID, spaceID)
+	priorErr := prior.validateForPublication(ctx, tx, tenantID, spaceID)
 	if priorErr == nil {
 		return mergedErr
 	}
@@ -205,11 +199,11 @@ func validateProjectTemplateImportMerge(ctx context.Context, runtime ConfigRunti
 	}
 	// Administrators can import into a work in progress, but the merge must not
 	// introduce new publication blockers elsewhere in the destination graph.
-	priorIssues, err := projectTemplateImportIssues(ctx, runtime, tx, tenantID, spaceID, prior, priorErr)
+	priorIssues, err := projectTemplateImportIssues(ctx, tx, tenantID, spaceID, prior, priorErr)
 	if err != nil {
 		return err
 	}
-	mergedIssues, err := projectTemplateImportIssues(ctx, runtime, tx, tenantID, spaceID, merged, mergedErr)
+	mergedIssues, err := projectTemplateImportIssues(ctx, tx, tenantID, spaceID, merged, mergedErr)
 	if err != nil {
 		return err
 	}
@@ -233,7 +227,7 @@ type projectTemplateImportIssue struct {
 	Location      TemplatePublicationLocation
 }
 
-func projectTemplateImportIssues(ctx context.Context, runtime ConfigRuntime, tx *sql.Tx, tenantID, spaceID string, contents projectTemplateContents,
+func projectTemplateImportIssues(ctx context.Context, tx *sql.Tx, tenantID, spaceID string, contents projectTemplateContents,
 	primary error,
 ) ([]projectTemplateImportIssue, error) {
 	var issues []projectTemplateImportIssue
@@ -245,10 +239,10 @@ func projectTemplateImportIssues(ctx context.Context, runtime ConfigRuntime, tx 
 			unexpected = err
 		}
 	}
-	if err := runtime.CollectProjectTemplatePublicationIssues(ctx, tx, tenantID, spaceID, contents.definition, add); err != nil {
+	if err := configengine.CollectProjectTemplatePublicationIssues(contents.definition, spaceGroupLookupTx(ctx, tx, tenantID, spaceID), add); err != nil {
 		return nil, err
 	}
-	if err := runtime.CollectProjectTemplateSectionIssues(ctx, tx, tenantID, spaceID, contents.bundle(), add); err != nil {
+	if err := configengine.CollectProjectTemplateSectionIssues(contents.bundle(), spaceGroupLookupTx(ctx, tx, tenantID, spaceID), add); err != nil {
 		return nil, err
 	}
 	problem, _ := templatePublicationProblem(primary)

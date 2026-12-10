@@ -7,6 +7,7 @@ import (
 	"ones.local/backend/internal/automationkit"
 	"ones.local/backend/internal/crossspacekit"
 	"ones.local/backend/internal/definitionkit"
+	"ones.local/backend/internal/definitionkit/configengine"
 	"ones.local/backend/internal/notificationkit"
 	"ones.local/backend/internal/reviewkit"
 	"ones.local/backend/internal/searchkit"
@@ -26,7 +27,7 @@ func automationWorkerCollaborators(crossSpace crossspacekit.Hooks, reviewWriter 
 		LoadSource:                   loadAutomationWorkerSource,
 		ValidateExecutionDefinition:  validateAutomationExecutionDefinition,
 		ValidateRecurrenceConditions: validateAutomationRecurrenceConditionsTx,
-		ValidateMetricDigest:         validateMetricDigestAutomation,
+		ValidateMetricDigest:         configengine.ValidateMetricDigestAutomation,
 		LoadNotificationRecipients:   loadAutomationWorkerRecipients,
 		LoadNotificationChannel:      loadAutomationWorkerChannel,
 		MetricDigestChannel:          metricDigestChannel,
@@ -58,7 +59,7 @@ func automationWorkerSource(source Record) automationkit.WorkerSource {
 		Revision: source.Revision, RecoveredRevision: source.recoveredRevision, ArchivedAt: source.ArchivedAt, HasNodeFlow: source.HasNodeFlow,
 	}
 	if source.Workflow != nil {
-		item.StatusCategory = workflowStatusCategory(source.Workflow.Statuses, source.Status)
+		item.StatusCategory = workitemkit.WorkflowStatusCategory(source.Workflow.Statuses, source.Status)
 	}
 	return item
 }
@@ -69,7 +70,7 @@ func validateAutomationRecurrenceConditionsTx(ctx context.Context, tx *sql.Tx, t
 		return err
 	}
 	kind := indexBy(types, func(kind Type) string { return kind.ID })[typeID]
-	return validateAutomationRecurrenceConditions(kind, conditions)
+	return configengine.ValidateAutomationRecurrenceConditions(kind, conditions)
 }
 
 func loadAutomationActionWorkItem(ctx context.Context, tx *sql.Tx, input automationkit.WorkItemMutationInput) (recordAccess, Record, error) {

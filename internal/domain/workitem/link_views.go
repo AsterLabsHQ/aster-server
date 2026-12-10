@@ -6,13 +6,13 @@ import (
 	"fmt"
 	"maps"
 	"slices"
-	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
 
 	"ones.local/backend/internal/authzsql"
 	"ones.local/backend/internal/crossspacekit"
+	"ones.local/backend/internal/definitionkit/configengine"
 	"ones.local/backend/internal/definitionkit/configmodel"
 )
 
@@ -158,11 +158,11 @@ func findConfiguredDetailLinkView(ctx context.Context, access recordAccess, reco
 						return configuredDetailLinkView{}, fmt.Errorf("resolve published related view aggregate columns: %w", err)
 					}
 				}
-				view, operandState, err := resolveRelatedViewAnchorOperands(ctx, access, record, view)
+				anchorRevision, err := access.workItemRevision(ctx, recordID, authzsql.Active)
 				if err != nil {
 					return configuredDetailLinkView{}, err
 				}
-				anchorRevision, err := access.workItemRevision(ctx, recordID, authzsql.Active)
+				view, operandState, err := resolveRelatedViewAnchorOperands(ctx, access, record, anchorRevision, view)
 				if err != nil {
 					return configuredDetailLinkView{}, err
 				}
@@ -370,7 +370,8 @@ func relatedViewAnchorOperandIDs(sources []configmodel.ProjectDetailRelatedViewS
 	return slices.Sorted(maps.Keys(ids))
 }
 
-func resolveRelatedViewAnchorOperands(ctx context.Context, access recordAccess, record linkRecord, view configmodel.ProjectDetailRelatedView,
+func resolveRelatedViewAnchorOperands(ctx context.Context, access recordAccess, record linkRecord, anchorRevision WorkItemRevision,
+	view configmodel.ProjectDetailRelatedView,
 ) (configmodel.ProjectDetailRelatedView, string, error) {
 	ids := relatedViewAnchorOperandIDs(view.Sources)
 	if len(ids) == 0 {
@@ -403,17 +404,17 @@ func resolveRelatedViewAnchorOperands(ctx context.Context, access recordAccess, 
 		if len(item.value) == 0 || recordValueCleared(item.value) || !supportsRelatedViewAnchorKind(item.kind) {
 			continue
 		}
-		if _, _, err := recordFilterOperand(RecordQueryFilter{Operator: "eq", Value: item.value}, recordFilterField{kind: item.kind}); err != nil {
+		if _, _, err := configengine.RecordFilterOperand(RecordQueryFilter{Operator: "eq", Value: item.value}, configengine.RecordFilterField{Kind: item.kind}); err != nil {
 			continue
 		}
-		if normalized, err := normalizeRecordFilterValue(item.value); err == nil {
+		if normalized, err := configengine.NormalizeRecordFilterValue(item.value); err == nil {
 			values[item.id] = normalized
 		}
 	}
 	view.Sources = slices.Clone(view.Sources)
 	for i := range view.Sources {
 		source := &view.Sources[i]
-		source.Filter = cloneRecordFilter(source.Filter)
+		source.Filter = configengine.CloneRecordFilter(source.Filter, nil)
 		visitRelatedViewLocalAnchorOperands(source.Filter, func(filter *RecordQueryFilter) {
 			if value := values[filter.AnchorFieldID]; value != nil {
 				filter.AnchorFieldID, filter.Value = "", value
@@ -426,9 +427,9 @@ func resolveRelatedViewAnchorOperands(ctx context.Context, access recordAccess, 
 			}
 		})
 	}
-	// Only availability and revision enter cursor/guard state; field data never does.
+	// Only availability and caller-scoped revision enter cursor/guard state; field data never does.
 	var stamp strings.Builder
-	stamp.WriteString(strconv.FormatInt(record.Revision, 10))
+	stamp.WriteString(string(anchorRevision))
 	stamp.WriteByte(0)
 	for _, id := range ids {
 		if values[id] != nil {

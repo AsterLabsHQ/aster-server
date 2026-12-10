@@ -85,9 +85,11 @@ type NodeActionCandidate struct {
 	Seed                                              []byte
 }
 
+const NodeConsentRevokedKind = "node_consent_revoked"
+
 func ValidMemberNotificationKind(kind string) bool {
 	switch kind {
-	case "space_access_review", "space_access_result", "automation_work_item", "followed_work_item", "comment_mention", "metric_digest", "review_issue", "record_import_completed":
+	case "space_access_review", "space_access_result", "automation_work_item", "followed_work_item", "comment_mention", "metric_digest", "review_issue", "record_import_completed", NodeConsentRevokedKind:
 		return true
 	default:
 		return false

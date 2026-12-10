@@ -12,6 +12,7 @@ import (
 
 	"ones.local/backend/internal/authz"
 	"ones.local/backend/internal/authzsql"
+	"ones.local/backend/internal/definitionkit/configengine"
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/platform/errs"
 )
@@ -726,7 +727,7 @@ func ValidDefaultOperations(operations ViewOperations, kinds map[string]string) 
 
 // NormalizeRecordQueryFilter validates and canonicalizes a RecordQueryFilter tree.
 func NormalizeRecordQueryFilter(input *RecordQueryFilter) (*RecordQueryFilter, error) {
-	return normalizeRecordQueryFilter(input)
+	return configengine.NormalizeRecordQueryFilterForRead(input)
 }
 
 // ValidateTaskOwnerNodeTx verifies that nodeID is an accessible manual node on recordID's current workflow.

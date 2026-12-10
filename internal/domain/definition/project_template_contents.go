@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"slices"
 	"strings"
+
+	"ones.local/backend/internal/definitionkit/configengine"
 )
 
 // projectTemplateSnapshot is a stored template version: its own definition plus project content.
@@ -64,33 +66,33 @@ func (contents projectTemplateContents) snapshot() ([]byte, error) {
 	})
 }
 
-func decodeProjectTemplateSnapshot(runtime ConfigRuntime, raw []byte) (projectTemplateContents, error) {
+func decodeProjectTemplateSnapshot(raw []byte) (projectTemplateContents, error) {
 	var snapshot projectTemplateSnapshot
 	if err := json.Unmarshal(raw, &snapshot); err != nil {
 		return projectTemplateContents{}, err
 	}
-	if err := runtime.NormalizeTemplateViewSnapshots(snapshot.SharedViews); err != nil {
+	if err := configengine.NormalizeTemplateViewSnapshots(snapshot.SharedViews); err != nil {
 		return projectTemplateContents{}, err
 	}
-	return projectTemplateContentsFor(runtime, snapshot.Definition, snapshot.Modules, snapshot.TaskTemplates,
+	return projectTemplateContentsFor(snapshot.Definition, snapshot.Modules, snapshot.TaskTemplates,
 		snapshot.AutomationTemplates, snapshot.RecordNumberSeries, snapshot.SharedViews), nil
 }
 
-func projectTemplateContentsFor(runtime ConfigRuntime, definition ProjectDefinition, modules []Module, tasks []TaskTemplate,
+func projectTemplateContentsFor(definition ProjectDefinition, modules []Module, tasks []TaskTemplate,
 	automations []AutomationTemplate, series []RecordNumberSeries, views []ProjectTemplateSharedView,
 ) projectTemplateContents {
-	config := runtime.MaterializeProjectDefinition(definition)
+	config := configengine.MaterializeProjectDefinition(definition)
 	config.Modules, config.TaskTemplates = modules, tasks
 	config.AutomationTemplates, config.RecordNumberSeries = automations, series
 	return projectTemplateContents{config: config, definition: definition, views: views}
 }
 
-func (contents *projectTemplateContents) applyDraftEdits(runtime ConfigRuntime, input SaveProjectTemplateDraftInput) error {
+func (contents *projectTemplateContents) applyDraftEdits(input SaveProjectTemplateDraftInput) error {
 	if input.Definition != nil {
 		// A template's definition has no revision of its own: the draft revision tracks edits.
 		definition := *input.Definition
 		definition.Revision = 0
-		if err := runtime.NormalizeProjectDefinition(&definition); err != nil {
+		if err := configengine.NormalizeProjectDefinition(&definition); err != nil {
 			return err
 		}
 		serialized, err := json.Marshal(definition)
@@ -100,7 +102,7 @@ func (contents *projectTemplateContents) applyDraftEdits(runtime ConfigRuntime, 
 		if len(serialized) > maxProjectDefinitionBytes {
 			return invalid("project_definition_limit", "模板定义草稿超出 1 MiB 上限")
 		}
-		*contents = projectTemplateContentsFor(runtime, definition, contents.config.Modules, contents.config.TaskTemplates,
+		*contents = projectTemplateContentsFor(definition, contents.config.Modules, contents.config.TaskTemplates,
 			contents.config.AutomationTemplates, contents.config.RecordNumberSeries, contents.views)
 	}
 	if input.Modules != nil {
@@ -108,7 +110,7 @@ func (contents *projectTemplateContents) applyDraftEdits(runtime ConfigRuntime, 
 	}
 	if input.TaskTemplates != nil {
 		contents.config.TaskTemplates = slices.Clone(*input.TaskTemplates)
-		if err := runtime.NormalizeTaskTemplateDraftEdits(contents.config.TaskTemplates); err != nil {
+		if err := configengine.NormalizeTaskTemplateDraftEdits(contents.config.TaskTemplates); err != nil {
 			return err
 		}
 	}
@@ -117,19 +119,19 @@ func (contents *projectTemplateContents) applyDraftEdits(runtime ConfigRuntime, 
 			return invalid("invalid_template_shared_views", "模板最多可编辑 160 个共享视图")
 		}
 		contents.views = slices.Clone(*input.SharedViews)
-		if err := runtime.NormalizeTemplateDraftSharedViews(contents.views); err != nil {
+		if err := configengine.NormalizeTemplateDraftSharedViews(contents.views); err != nil {
 			return err
 		}
 	}
 	if input.AutomationTemplates != nil {
 		contents.config.AutomationTemplates = slices.Clone(*input.AutomationTemplates)
-		if err := runtime.NormalizeAutomationTemplates(contents.config.AutomationTemplates); err != nil {
+		if err := configengine.NormalizeAutomationTemplates(contents.config.AutomationTemplates); err != nil {
 			return err
 		}
 	}
 	if input.RecordNumberSeries != nil {
 		var err error
-		contents.config.RecordNumberSeries, err = runtime.NormalizeRecordNumberSeries(*input.RecordNumberSeries, nil)
+		contents.config.RecordNumberSeries, err = configengine.NormalizeRecordNumberSeries(*input.RecordNumberSeries, nil)
 		if err != nil {
 			return err
 		}
@@ -137,36 +139,36 @@ func (contents *projectTemplateContents) applyDraftEdits(runtime ConfigRuntime, 
 	// Structural editing can temporarily leave references unresolved; publication validates the
 	// complete definition graph.
 	var err error
-	contents.config.TaskTemplates, err = runtime.MaterializeTaskTemplateResources(contents.config.TaskTemplates, &contents.definition, false)
+	contents.config.TaskTemplates, err = configengine.MaterializeTaskTemplateResources(contents.config.TaskTemplates, &contents.definition, false)
 	return err
 }
 
-func (contents *projectTemplateContents) validate(runtime ConfigRuntime) error {
+func (contents *projectTemplateContents) validate() error {
 	definition := &contents.definition
-	templates, err := runtime.MaterializeTaskTemplateResources(contents.config.TaskTemplates, definition, true)
+	templates, err := configengine.MaterializeTaskTemplateResources(contents.config.TaskTemplates, definition, true)
 	if err != nil {
 		return err
 	}
 	contents.config.TaskTemplates = templates
-	config, err := runtime.NormalizeConfigWithCatalog(contents.config, definition)
+	config, err := configengine.NormalizeConfigWithCatalog(contents.config, definition)
 	if err != nil {
 		return err
 	}
 	contents.config = config
-	if err := runtime.ValidateTaskTemplateCreateForms(contents.definition, config.TaskTemplates); err != nil {
+	if err := configengine.ValidateTaskTemplateCreateForms(contents.definition, config.TaskTemplates); err != nil {
 		return err
 	}
-	return runtime.ValidateTemplatePublicationViews(config, definition, contents.views)
+	return configengine.ValidateTemplatePublicationViews(config, definition, contents.views)
 }
 
-func (contents *projectTemplateContents) validateForPublication(ctx context.Context, runtime ConfigRuntime, tx *sql.Tx, tenantID, spaceID string) error {
-	if err := runtime.ValidateProjectPublicationInScope(ctx, tx, tenantID, spaceID, contents.definition); err != nil {
+func (contents *projectTemplateContents) validateForPublication(ctx context.Context, tx *sql.Tx, tenantID, spaceID string) error {
+	if err := validateProjectPublicationInScope(ctx, tx, tenantID, spaceID, contents.definition); err != nil {
 		return err
 	}
-	if err := contents.validate(runtime); err != nil {
+	if err := contents.validate(); err != nil {
 		return err
 	}
-	if err := runtime.ValidateAutomationTemplates(contents.config.AutomationTemplates, contents.config.Types, &contents.definition); err != nil {
+	if err := configengine.ValidateAutomationTemplates(contents.config.AutomationTemplates, contents.config.Types, &contents.definition); err != nil {
 		return err
 	}
 	return validateModuleVisibilityGroups(ctx, tx, tenantID, spaceID, contents.config.Modules)
@@ -221,6 +223,6 @@ func validateModuleVisibilityGroups(ctx context.Context, tx *sql.Tx, tenantID, s
 	return nil
 }
 
-func (contents projectTemplateContents) preview(runtime ConfigRuntime, includeRestricted bool) (ProjectConfig, *ProjectDefinition, []ProjectTemplateSharedView) {
-	return runtime.RedactTemplatePreview(includeRestricted, contents.bundle())
+func (contents projectTemplateContents) preview(includeRestricted bool) (ProjectConfig, *ProjectDefinition, []ProjectTemplateSharedView) {
+	return configengine.RedactTemplatePreview(includeRestricted, contents.bundle())
 }

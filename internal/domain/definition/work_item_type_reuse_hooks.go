@@ -3,6 +3,8 @@ package definition
 import (
 	"context"
 	"database/sql"
+
+	"ones.local/backend/internal/definitionkit/configengine"
 )
 
 func scanWorkItemTypeReuseComponent(row scanner) (ReuseComponentMapping, error) {
@@ -13,10 +15,6 @@ func scanWorkItemTypeReuseComponent(row scanner) (ReuseComponentMapping, error) 
 }
 
 func (scope configScope) checkWorkItemTypeReuseClaims(ctx context.Context, revision int64, definition ProjectDefinition) error {
-	runtime, err := scope.service.requireConfigRuntime()
-	if err != nil {
-		return err
-	}
 	rows, err := scope.tx.QueryContext(ctx, `SELECT kind,source_id,local_id,local_key,claimed
 		FROM work_item_type_reuse_components WHERE (tenant_id,target_project_id)=($1,$2)
 		AND claimed AND reuse_id IS DISTINCT FROM NULLIF($3,'')::uuid ORDER BY kind,local_id`, scope.args(scope.reuseWriteID)...)
@@ -28,7 +26,7 @@ func (scope configScope) checkWorkItemTypeReuseClaims(ctx context.Context, revis
 	if err != nil {
 		return err
 	}
-	return runtime.CheckWorkItemTypeReuseClaims(current, definition, claims)
+	return configengine.CheckWorkItemTypeReuseClaims(current, definition, claims)
 }
 
 // A new source release can resolve a reuse issue. A local publication can

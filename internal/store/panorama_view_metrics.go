@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"strings"
 
+	"ones.local/backend/internal/definitionkit/configengine"
+	"ones.local/backend/internal/platform/validate"
 	"ones.local/backend/internal/viewskit"
 )
 
@@ -79,7 +81,7 @@ func normalizePanoramaMetricQueryShape(input PanoramaMetricQueryInput) (Panorama
 		return PanoramaMetricQueryInput{}, invalid("invalid_panorama_metric_query", "仅工作项个人或团队工作量可纳入直接子任务")
 	}
 	if input.TeamIDs != nil {
-		if !panoramaMetricIsTeamWorkload(input.Object) || len(input.TeamIDs) == 0 || !validDefinitionIDs(input.TeamIDs, maxPanoramaMetricTeams) ||
+		if !panoramaMetricIsTeamWorkload(input.Object) || len(input.TeamIDs) == 0 || !validate.ValidDefinitionIDs(input.TeamIDs, maxPanoramaMetricTeams) ||
 			slices.ContainsFunc(input.TeamIDs, func(id string) bool { return !validPlanningTeamID(id) }) {
 			return PanoramaMetricQueryInput{}, invalid("invalid_panorama_metric_query", "团队工作量须使用 1 至 20 个不同且有效的团队标识")
 		}
@@ -151,7 +153,7 @@ func normalizePanoramaMetricQueryShape(input PanoramaMetricQueryInput) (Panorama
 		default:
 			return PanoramaMetricQueryInput{}, invalid("invalid_panorama_metric_query", "指标类型无效")
 		}
-		filter, err := normalizeRecordQueryFilter(measure.Filter)
+		filter, err := configengine.NormalizeRecordQueryFilter(measure.Filter)
 		if err != nil {
 			return PanoramaMetricQueryInput{}, err
 		}
@@ -255,7 +257,7 @@ func panoramaMetricKinds(view PanoramaView, sources []panoramaQuerySource, input
 func panoramaMetricColumnIDs(input PanoramaMetricQueryInput) []string {
 	var ids []string
 	if input.Filter != nil {
-		ids = collectRecordFilterFields(*input.Filter, nil)
+		ids = configengine.CollectRecordFilterFields(*input.Filter, nil)
 	}
 	for _, dimension := range metricDimensions(input) {
 		if dimension.Kind == "column" && !slices.Contains(ids, dimension.ColumnID) {
@@ -264,7 +266,7 @@ func panoramaMetricColumnIDs(input PanoramaMetricQueryInput) []string {
 	}
 	for _, measure := range input.Measures {
 		if measure.Filter != nil {
-			ids = collectRecordFilterFields(*measure.Filter, ids)
+			ids = configengine.CollectRecordFilterFields(*measure.Filter, ids)
 		}
 		if measure.ColumnID != "" && !slices.Contains(ids, measure.ColumnID) {
 			ids = append(ids, measure.ColumnID)

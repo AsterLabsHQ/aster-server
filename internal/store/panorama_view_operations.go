@@ -8,13 +8,14 @@ import (
 	"strconv"
 	"strings"
 
+	"ones.local/backend/internal/definitionkit/configengine"
 	"ones.local/backend/internal/viewskit"
 )
 
 type PanoramaViewOperations = viewskit.PanoramaViewOperations
 
 func normalizePanoramaOperations(input PanoramaViewOperations) (PanoramaViewOperations, error) {
-	filter, err := normalizeRecordQueryFilter(input.Filter)
+	filter, err := configengine.NormalizeRecordQueryFilter(input.Filter)
 	if err != nil {
 		return PanoramaViewOperations{}, err
 	}
@@ -75,7 +76,7 @@ func panoramaOperationKinds(view PanoramaView, sources []panoramaQuerySource) ma
 func panoramaOperationColumnIDs(operations PanoramaViewOperations) []string {
 	var ids []string
 	if operations.Filter != nil {
-		ids = collectRecordFilterFields(*operations.Filter, nil)
+		ids = configengine.CollectRecordFilterFields(*operations.Filter, nil)
 	}
 	for _, id := range []string{operations.GroupColumnID, operations.SortColumnID} {
 		if id != "" && !slices.Contains(ids, id) {
@@ -245,7 +246,7 @@ func panoramaOperationFilter(filter RecordQueryFilter, columns map[string]panora
 		}
 		kind = "text"
 	}
-	_, operand, err := recordFilterOperand(filter, recordFilterField{kind: kind})
+	_, operand, err := configengine.RecordFilterOperand(filter, configengine.RecordFilterField{Kind: kind})
 	if err != nil {
 		return "", err
 	}

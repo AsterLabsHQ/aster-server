@@ -9,6 +9,7 @@ import (
 	"errors"
 	"slices"
 
+	"ones.local/backend/internal/definitionkit/configengine"
 	"ones.local/backend/internal/viewskit"
 )
 
@@ -203,10 +204,6 @@ func planProjectDefinitionPublicationForUpgrade(ctx context.Context, scope confi
 	preview *ProjectDefinitionPublishPreview, upgrade *projectTemplateUpgradeDraft, projectRole string,
 ) (projectDefinitionPublication, error) {
 	var plan projectDefinitionPublication
-	runtime, err := scope.service.requireConfigRuntime()
-	if err != nil {
-		return plan, err
-	}
 	roleDefaults, err := scope.service.requireRoleDefaults()
 	if err != nil {
 		return plan, err
@@ -220,14 +217,14 @@ func planProjectDefinitionPublicationForUpgrade(ctx context.Context, scope confi
 		scope.args()...).Scan(&spaceID); err != nil {
 		return plan, err
 	}
-	definitionErr := runtime.ValidateProjectPublicationInScope(ctx, scope.tx, scope.tenant, spaceID, draft.Configuration)
+	definitionErr := validateProjectPublicationInScope(ctx, scope.tx, scope.tenant, spaceID, draft.Configuration)
 	if definitionErr != nil {
 		primary, problem := templatePublicationProblem(definitionErr)
 		if !problem {
 			return plan, definitionErr
 		}
 		var diagnosticErr error
-		if err := runtime.CollectProjectTemplatePublicationIssues(ctx, scope.tx, scope.tenant, spaceID, draft.Configuration,
+		if err := configengine.CollectProjectTemplatePublicationIssues(draft.Configuration, spaceGroupLookupTx(ctx, scope.tx, scope.tenant, spaceID),
 			func(err error, location TemplatePublicationLocation) {
 				if checked := checkProjectDefinitionPreview(preview, err, location); checked != nil && diagnosticErr == nil {
 					diagnosticErr = checked
@@ -249,7 +246,7 @@ func planProjectDefinitionPublicationForUpgrade(ctx context.Context, scope confi
 	if err := checkProjectDefinitionPreview(preview, scope.checkProjectDefinitionLinkScope(ctx, draft.Configuration), TemplatePublicationLocation{}); err != nil {
 		return plan, err
 	}
-	previous, err := readConfig(ctx, runtime, scope.tx, scope.tenant, scope.project, draft.BaseProjectRevision)
+	previous, err := readConfig(ctx, scope.tx, scope.tenant, scope.project, draft.BaseProjectRevision)
 	if err != nil {
 		return plan, err
 	}
@@ -258,18 +255,18 @@ func planProjectDefinitionPublicationForUpgrade(ctx context.Context, scope confi
 		return plan, err
 	}
 	if definitionErr == nil {
-		if err := runtime.RequireProjectViewCriteriaPolicyChange(projectRole, &prior, &draft.Configuration); err != nil {
+		if err := configengine.RequireProjectViewCriteriaPolicyChange(projectRole, &prior, &draft.Configuration); err != nil {
 			return plan, err
 		}
 	}
-	preview.Changes, preview.AffectedTypes, err = projectDefinitionImpact(ctx, scope, runtime, prior, draft.Configuration)
+	preview.Changes, preview.AffectedTypes, err = projectDefinitionImpact(ctx, scope, prior, draft.Configuration)
 	if err != nil || definitionErr != nil {
 		plan.invalid = definitionErr
 		return plan, err
 	}
 	revision := previous.Revision + 1
 	target := draft.Configuration
-	next := runtime.MaterializeProjectDefinition(target)
+	next := configengine.MaterializeProjectDefinition(target)
 	next.Revision, next.Modules, next.RecordNumberSeries = revision, previous.Modules, previous.RecordNumberSeries
 	next.AutomationTemplates = previous.AutomationTemplates
 	tasks := previous.TaskTemplates
@@ -287,17 +284,17 @@ func planProjectDefinitionPublicationForUpgrade(ctx context.Context, scope confi
 		next.AutomationTemplates = upgrade.Contents.config.AutomationTemplates
 		tasks = upgrade.Contents.config.TaskTemplates
 	}
-	next.TaskTemplates, err = runtime.MaterializeTaskTemplateResources(tasks, &draft.Configuration, true)
+	next.TaskTemplates, err = configengine.MaterializeTaskTemplateResources(tasks, &draft.Configuration, true)
 	if err != nil {
 		return plan, checkProjectDefinitionPreview(preview, err, TemplatePublicationLocation{})
 	}
-	next, err = runtime.NormalizeConfigWithCatalog(next, &draft.Configuration)
+	next, err = configengine.NormalizeConfigWithCatalog(next, &draft.Configuration)
 	if err != nil {
 		return plan, checkProjectDefinitionPreview(preview, err, TemplatePublicationLocation{})
 	}
 	plan = projectDefinitionPublication{previous: previous, next: next, roleDefaultLimits: roleDefaults.KeyLimits(&target), upgrade: upgrade}
 	if upgrade != nil {
-		plan.upgradePreviousViews, err = runtime.ReadTemplateUpgradeProjectViews(ctx, scope.tx, scope.tenant, scope.project)
+		plan.upgradePreviousViews, err = readTemplateUpgradeProjectViewsTx(ctx, scope)
 		if err != nil {
 			return plan, err
 		}
@@ -310,33 +307,35 @@ func planProjectDefinitionPublicationForUpgrade(ctx context.Context, scope confi
 	if err := checkProjectDefinitionPreview(preview, err, TemplatePublicationLocation{}); err != nil {
 		return plan, err
 	}
-	return plan, scope.checkProjectDefinitionPublication(ctx, runtime, roleDefaults, plan, &prior, &target, preview)
+	return plan, scope.checkProjectDefinitionPublication(ctx, roleDefaults, plan, &prior, &target, preview)
 }
 
-func (scope configScope) checkProjectDefinitionPublication(ctx context.Context, runtime ConfigRuntime, roleDefaults ProjectRoleDefaultCollaborator,
+func (scope configScope) checkProjectDefinitionPublication(ctx context.Context, roleDefaults ProjectRoleDefaultCollaborator,
 	plan projectDefinitionPublication, prior, target *ProjectDefinition, preview *ProjectDefinitionPublishPreview,
 ) error {
 	previous, next := plan.previous, plan.next
 	checks := []func() error{
 		func() error {
-			return runtime.CheckConfigCompatibility(ctx, scope.tx, scope.tenant, scope.project, previous, next)
+			return scope.checkCompatibility(ctx, previous, next)
 		},
-		func() error { return runtime.ValidateTaskTemplateCreateForms(*target, next.TaskTemplates) },
-		func() error { return runtime.ValidateAutomationTemplates(next.AutomationTemplates, next.Types, target) },
+		func() error { return configengine.ValidateTaskTemplateCreateForms(*target, next.TaskTemplates) },
+		func() error {
+			return configengine.ValidateAutomationTemplates(next.AutomationTemplates, next.Types, target)
+		},
 	}
 	if plan.upgrade != nil {
 		checks = append(checks, func() error {
-			return runtime.CheckTemplateUpgradeViews(ctx, scope.tx, scope.tenant, scope.project, previous, next, prior, target,
+			return scope.checkTemplateUpgradeViews(ctx, previous, next, prior, target,
 				plan.upgradePreviousViews, plan.upgrade.Contents.views)
 		})
 	} else {
 		// Keep the regular publication checks and their issue order.
 		checks = slices.Insert(checks, 1,
 			func() error {
-				return runtime.CheckModuleDefaultViews(ctx, scope.tx, scope.tenant, scope.project, previous, next, prior, target)
+				return scope.checkModuleDefaultViews(ctx, previous, next, prior, target)
 			},
 			func() error {
-				return runtime.CheckDefinitionViews(ctx, scope.tx, scope.tenant, scope.project, previous, next, prior, target)
+				return scope.checkDefinitionViews(ctx, previous, next, prior, target)
 			})
 	}
 	for _, check := range checks {

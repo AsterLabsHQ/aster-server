@@ -6,6 +6,7 @@ import (
 	"slices"
 
 	"ones.local/backend/internal/authzsql"
+	"ones.local/backend/internal/definitionkit/configengine"
 )
 
 type panoramaNodePersonalPlanMode struct {
@@ -269,7 +270,7 @@ func loadPanoramaPlanAssigneeSets(ctx context.Context, access recordAccess, reco
 	modes map[string]panoramaNodePersonalPlanMode,
 ) (map[string][]string, error) {
 	if !slices.ContainsFunc(nodes, func(node ProjectWorkflowNode) bool {
-		return modes[node.ID].mode != "" && effectiveNodeAssigneeMode(node) != NodeAssigneeModeRoleLinked
+		return modes[node.ID].mode != "" && configengine.EffectiveNodeAssigneeMode(node) != NodeAssigneeModeRoleLinked
 	}) {
 		return nil, nil
 	}
@@ -282,7 +283,7 @@ type panoramaNodePlanEditors struct {
 
 func (editors panoramaNodePlanEditors) owners(record Record, node ProjectWorkflowNode, explicit []string) []string {
 	relevant := editors.manual
-	if effectiveNodeAssigneeMode(node) == NodeAssigneeModeRoleLinked {
+	if configengine.EffectiveNodeAssigneeMode(node) == NodeAssigneeModeRoleLinked {
 		relevant = editors.linked
 	}
 	return slices.Sorted(maps.Keys(recordNodeAssigneesFromEditors(record.RoleAssignments, node, explicit, relevant)))
@@ -293,7 +294,7 @@ func loadPanoramaNodePlanEditors(ctx context.Context, access recordAccess, recor
 ) (panoramaNodePlanEditors, error) {
 	var linkedMembers, manualMembers []string
 	for _, node := range nodes {
-		if effectiveNodeAssigneeMode(node) == NodeAssigneeModeRoleLinked {
+		if configengine.EffectiveNodeAssigneeMode(node) == NodeAssigneeModeRoleLinked {
 			for _, role := range node.RoleIDs {
 				linkedMembers = append(linkedMembers, record.RoleAssignments[role]...)
 			}
@@ -325,7 +326,7 @@ func loadPanoramaNodePersonalPlanModes(ctx context.Context, access recordAccess,
 	for _, node := range definitions {
 		if recordNodeSupportsPersonalPlan(node) {
 			nodeIDs = append(nodeIDs, node.ID)
-			configuredModes = append(configuredModes, effectiveNodeScheduleMode(node))
+			configuredModes = append(configuredModes, configengine.EffectiveNodeScheduleMode(node))
 		}
 	}
 	if len(nodeIDs) == 0 {

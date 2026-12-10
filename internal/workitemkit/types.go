@@ -1,7 +1,6 @@
 package workitemkit
 
 import (
-	"regexp"
 	"slices"
 	"time"
 
@@ -9,6 +8,7 @@ import (
 
 	"ones.local/backend/internal/platform/errs"
 	platformid "ones.local/backend/internal/platform/id"
+	"ones.local/backend/internal/platform/validate"
 	"ones.local/backend/internal/viewskit"
 )
 
@@ -18,7 +18,7 @@ const (
 	MaxWorkItemAttachmentBytes = 10 << 20
 )
 
-var configIdentifier = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,128}$`)
+var configIdentifier = validate.ConfigIdentifierPattern
 
 // RecordPageQuery holds cursor pagination parameters for work-item lists.
 type RecordPageQuery = viewskit.RecordPageQuery

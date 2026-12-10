@@ -12,6 +12,7 @@ import (
 type DateRuleBindingsWriter interface {
 	LockPeerProjects(ctx context.Context, tx *sql.Tx, actor Actor, projectID string, bindings []CrossProjectDateRuleBinding) error
 	PersistBindings(ctx context.Context, tx *sql.Tx, actor Actor, projectID string, revision int64, bindings []CrossProjectDateRuleBinding) error
+	VerifyEndpoint(ctx context.Context, tx *sql.Tx, actor Actor, endpoint CrossProjectPlanEndpoint, write bool) (DateRuleBindingVersion, error)
 }
 
 // PlanAccessContext carries already-authorized caller access flags into

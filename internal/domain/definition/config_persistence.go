@@ -10,8 +10,10 @@ import (
 	"net/http"
 	"slices"
 
+	"ones.local/backend/internal/definitionkit/configengine"
 	"ones.local/backend/internal/planningkit"
 	platformid "ones.local/backend/internal/platform/id"
+	"ones.local/backend/internal/platform/validate"
 	"ones.local/backend/internal/searchkit"
 	"ones.local/backend/internal/viewskit"
 )
@@ -24,7 +26,6 @@ const (
 )
 
 var (
-	errMissingConfigRuntime            = errors.New("definition service has no config runtime")
 	errMissingViewsWriter              = errors.New("definition service has no views writer")
 	errMissingSearchWriter             = errors.New("definition service has no search writer")
 	errMissingPlanningWriter           = errors.New("definition service has no planning writer")
@@ -34,13 +35,6 @@ var (
 	errMissingTemplateSampleSeeder     = errors.New("definition service has no template sample seeder")
 	errMissingCrossSpaceWriter         = errors.New("definition service has no cross-space writer")
 )
-
-func (s *Service) requireConfigRuntime() (ConfigRuntime, error) {
-	if s.configRuntime == nil {
-		return nil, errMissingConfigRuntime
-	}
-	return s.configRuntime, nil
-}
 
 func (s *Service) requireViewsWriter() (viewskit.Writer, error) {
 	if s.viewsWriter == nil {
@@ -211,10 +205,6 @@ func (scope configScope) persistProjectDetailMetricChartIDs(ctx context.Context,
 // Materialize each available flow when the definition is published. Read paths can compare
 // the exact pinned snapshots without parsing configuration or depending on revision numbers alone.
 func (scope configScope) persistDefinitionRecordFlows(ctx context.Context, revision int64, definition ProjectDefinition) error {
-	runtime, err := scope.service.requireConfigRuntime()
-	if err != nil {
-		return err
-	}
 	type definitionFlow struct {
 		TypeID   string          `json:"type_id"`
 		FlowKey  string          `json:"flow_key"`
@@ -227,7 +217,7 @@ func (scope configScope) persistDefinitionRecordFlows(ctx context.Context, revis
 			workflowIDs = []string{""}
 		}
 		for _, id := range workflowIDs {
-			flow, err := runtime.BuildRecordFlowSnapshot(definition, kind, id)
+			flow, err := configengine.BuildRecordFlowSnapshot(definition, kind, id)
 			if err != nil {
 				return err
 			}
@@ -551,11 +541,7 @@ func decodeWorkflow(raw []byte) (*Workflow, error) {
 }
 
 func indexBy[T any](items []T, id func(T) string) map[string]T {
-	result := make(map[string]T, len(items))
-	for _, item := range items {
-		result[id(item)] = item
-	}
-	return result
+	return validate.IndexBy(items, id)
 }
 
 func sameDefinition[T any](a, b T) bool {
@@ -565,17 +551,7 @@ func sameDefinition[T any](a, b T) bool {
 }
 
 func validDefinitionIDs(ids []string, limit int) bool {
-	if len(ids) > limit {
-		return false
-	}
-	seen := make(map[string]bool, len(ids))
-	for _, id := range ids {
-		if !configIdentifier.MatchString(id) || seen[id] {
-			return false
-		}
-		seen[id] = true
-	}
-	return true
+	return validate.ValidDefinitionIDs(ids, limit)
 }
 
 func templatePublicationProblem(err error) (*Error, bool) {
