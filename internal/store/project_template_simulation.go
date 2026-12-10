@@ -244,13 +244,13 @@ func templateSimulationNodeAssignees(flow *ProjectNodeFlow, record Record, busin
 }
 
 func checkSimulatedTaskTemplateTargets(record Record, config ProjectConfig) (string, error) {
-	matches, defaults, _ := collectCreateRecordTaskTemplateCandidates(record, config.TaskTemplates, nil)
+	matches, defaults := collectSimulatedTaskTemplateCandidates(record, config.TaskTemplates)
 	template := defaults[0]
 	if template == nil {
 		template = defaults[1]
 	}
 	if len(matches) > 0 {
-		best := slices.MinFunc(matches, compareTaskTemplateCreateConditions)
+		best := slices.MinFunc(matches, compareSimulatedTaskTemplateConditions)
 		template = &best
 	}
 	if template == nil {
@@ -266,6 +266,40 @@ func checkSimulatedTaskTemplateTargets(record Record, config ProjectConfig) (str
 		return template.ID, conflict(workItemTypeDisabledCode, "自动匹配的任务模板「"+template.Name+"」包含已停用的子任务类型")
 	}
 	return template.ID, nil
+}
+
+func collectSimulatedTaskTemplateCandidates(parent Record, templates []TaskTemplate) ([]TaskTemplate, [2]*TaskTemplate) {
+	var defaults [2]*TaskTemplate
+	matches := make([]TaskTemplate, 0)
+	for _, template := range templates {
+		if template.ParentTypeID != parent.TypeID || !template.MatchesParentWorkflow(parent.WorkflowID) {
+			continue
+		}
+		if template.DefaultOnCreate {
+			if template.ParentWorkflowID != "" {
+				defaults[0] = &template
+			} else {
+				defaults[1] = &template
+			}
+			continue
+		}
+		condition := template.CreateCondition
+		if condition == nil {
+			continue
+		}
+		var option string
+		if json.Unmarshal(parent.Values[condition.FieldID], &option) == nil && option == condition.OptionID {
+			matches = append(matches, template)
+		}
+	}
+	return matches, defaults
+}
+
+func compareSimulatedTaskTemplateConditions(a, b TaskTemplate) int {
+	if delta := a.CreateCondition.Priority - b.CreateCondition.Priority; delta != 0 {
+		return delta
+	}
+	return len(b.ParentWorkflowID) - len(a.ParentWorkflowID)
 }
 
 func prepareTemplateSimulationRecord(record *Record, definition ProjectDefinition, kind ProjectWorkItemType, input TemplateSimulationInput) error {

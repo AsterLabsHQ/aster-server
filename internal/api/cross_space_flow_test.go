@@ -12,7 +12,6 @@ import (
 )
 
 type crossSpaceFlowHTTPTestStore struct {
-	Store
 	crossSpaceTestService
 	path  [3]string
 	rules store.CrossSpaceFlowRulesInput

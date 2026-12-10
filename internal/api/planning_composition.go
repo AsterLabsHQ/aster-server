@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"database/sql"
-	"encoding/json"
 	"net/http"
 
 	planningapi "ones.local/backend/internal/api/planning"
@@ -69,7 +68,7 @@ func NewPlanningService(tx *platformdb.TxManager) *planning.Service {
 		}),
 	)
 	if tx != nil && tx.DB() != nil {
-		workItems := newWorkItemPipelineService(tx, nil, crossSpaceHooks)
+		workItems := newWorkItemPipelineService(tx, nil, crossSpaceHooks, svc)
 		workItemWriter = workItems.Writer()
 		svc.BindWorkItemWriter(workItemWriter)
 	}
@@ -80,10 +79,6 @@ func invalidPlanningApplicationToken() error {
 	return &errs.Error{Status: http.StatusUnauthorized, Code: "invalid_token", Message: "应用访问令牌无效或已过期"}
 }
 
-func validPlanActivityID(value string) bool {
-	return planningapi.ValidPlanActivityID(value)
-}
-
-func validateRecordPlanArray(raw json.RawMessage, limit int, validate func(json.RawMessage) error) error {
-	return planningapi.ValidateRecordPlanArray(raw, limit, validate)
+func validRecordPlanPreviewHash(value string) bool {
+	return planningapi.ValidRecordPlanPreviewHash(value)
 }

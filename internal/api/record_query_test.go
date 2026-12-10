@@ -13,7 +13,6 @@ import (
 )
 
 type recordQueryTestStore struct {
-	Store
 	workitemqueryapi.Reader
 	input   queryworkitem.RecordQueryInput
 	project string

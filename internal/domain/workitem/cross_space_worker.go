@@ -1580,5 +1580,10 @@ func (s *Service) applyCrossSpaceNodeAssignmentSchedule(ctx context.Context, com
 	if apply == nil {
 		return errors.New("cross-space node schedule planning hook is not configured")
 	}
-	return apply(ctx, access.tx, access.actor, access.projectID, record, command.nodeID, command.planRevision, command.schedule, &receipt)
+	if err := apply(ctx, access.tx, access.actor, access.projectID, record, command.nodeID, command.planRevision, command.schedule, &receipt); err != nil {
+		return err
+	}
+	return s.appendProjectEventWithChanges(ctx, access.tx, access.actor, access.projectID, "work_item.plan_updated",
+		workitemkit.ProjectEventResource{Type: "work_item_plan", ID: record.ID, Revision: command.planRevision},
+		map[string]any{"planRevision": command.planRevision, "recordRevision": record.Revision}, nil, &receipt)
 }

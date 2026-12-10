@@ -29,10 +29,10 @@ import (
 	"ones.local/backend/internal/workitemkit"
 )
 
-func newEmbeddedPlanningService(repo *store.Store, crossSpace crossspacekit.Hooks) *domainplanning.Service {
+func newEmbeddedPlanningService(tx *platformdb.TxManager, crossSpace crossspacekit.Hooks) *domainplanning.Service {
 	var svc *domainplanning.Service
-	svc = domainplanning.NewService(nil, domainplanning.WorkTimeCollaborators{},
-		domainplanning.WithProjectEvents(planningkit.ProjectEventWriterFunc(func(ctx context.Context, tx *sql.Tx, actor planningkit.Actor, projectID, eventType, resourceType, resourceID string, revision int64, details any) error {
+	svc = domainplanning.NewService(tx, domainplanning.WorkTimeCollaborators{},
+		domainplanning.WithProjectEvents(planningkit.ProjectEventWriterFunc(func(ctx context.Context, sqlTx *sql.Tx, actor planningkit.Actor, projectID, eventType, resourceType, resourceID string, revision int64, details any) error {
 			if _, ok := notificationkit.WriterFrom(ctx); !ok {
 				ctx = notificationkit.WithWriter(ctx, notification.Writer())
 			}
@@ -42,20 +42,16 @@ func newEmbeddedPlanningService(repo *store.Store, crossSpace crossspacekit.Hook
 			if crossSpace.OnProjectEvent != nil && crossspacekit.HooksFrom(ctx).OnProjectEvent == nil {
 				ctx = crossspacekit.WithHooks(ctx, crossSpace)
 			}
-			return store.AppendPlanningProjectEventTx(ctx, tx, actor, projectID, eventType, resourceType, resourceID, revision, details)
+			return store.AppendPlanningProjectEventTx(ctx, sqlTx, actor, projectID, eventType, resourceType, resourceID, revision, details)
 		})),
 		domainplanning.WithWorkItemWriter(domainworkitem.Writer()),
 	)
-	if repo != nil {
-		// Ensure standalone repo callers also have planning contracts if not already set.
-		_ = repo
-	}
 	return svc
 }
 
 // NewWorkItemService connects the workitem domain directly to domain/search,
 // domain/definition record flow pinning, domain/review issue gates,
-// domain/crossspace hooks, and narrow unextracted planning hooks, and binds its
+// domain/crossspace hooks, and domain/planning hooks, and binds its
 // transactional RecordPipeline onto repo.
 func NewWorkItemService(tx *platformdb.TxManager, repo *store.Store, opts ...domainworkitem.Option) *domainworkitem.Service {
 	var crossSpace crossspacekit.Hooks
@@ -64,15 +60,17 @@ func NewWorkItemService(tx *platformdb.TxManager, repo *store.Store, opts ...dom
 	} else if tx != nil && tx.DB() != nil {
 		crossSpace = NewCrossSpaceService(tx.DB()).Hooks()
 	}
-	embeddedPlanning := newEmbeddedPlanningService(repo, crossSpace)
+	embeddedPlanning := newEmbeddedPlanningService(tx, crossSpace)
+	linkCollabs := store.WorkItemLinkCollaborators(repo)
+	linkCollabs.RequireDeliverableLinkPublication = embeddedPlanning.RequireDeliverableLinkPublication
 	all := make([]domainworkitem.Option, 0, len(opts)+8)
 	all = append(all,
 		domainworkitem.WithSearchWriter(domainsearch.Writer()),
 		domainworkitem.WithRecordFlowWriter(definition.RecordFlowWriter()),
 		domainworkitem.WithReviewWriter(review.Writer()),
 		domainworkitem.WithProjectEvents(workItemProjectEventWriter{repo: repo}),
-		domainworkitem.WithLinkCollaborators(store.WorkItemLinkCollaborators(repo, embeddedPlanning.Writer())),
-		domainworkitem.WithPlanningHooks(store.WorkItemPlanningHooks(repo, embeddedPlanning.Writer())),
+		domainworkitem.WithLinkCollaborators(linkCollabs),
+		domainworkitem.WithPlanningHooks(embeddedPlanning.WorkItemPlanningHooks()),
 	)
 	if crossSpace.Writer.WriteInitialLinks != nil || crossSpace.OnProjectEvent != nil {
 		all = append(all, domainworkitem.WithCrossSpaceHooks(crossSpace))
@@ -86,20 +84,29 @@ func NewWorkItemService(tx *platformdb.TxManager, repo *store.Store, opts ...dom
 	return svc
 }
 
-func newWorkItemPipelineService(tx *platformdb.TxManager, repo *store.Store, crossSpace crossspacekit.Hooks) *domainworkitem.Service {
-	embeddedPlanning := newEmbeddedPlanningService(repo, crossSpace)
+func newWorkItemPipelineService(tx *platformdb.TxManager, repo *store.Store, crossSpace crossspacekit.Hooks, planningServices ...*domainplanning.Service) *domainworkitem.Service {
+	var planningSvc *domainplanning.Service
+	if len(planningServices) > 0 {
+		planningSvc = planningServices[0]
+	}
+	if planningSvc == nil {
+		planningSvc = newEmbeddedPlanningService(tx, crossSpace)
+	}
+	linkCollabs := store.WorkItemLinkCollaborators(repo)
+	linkCollabs.RequireDeliverableLinkPublication = planningSvc.RequireDeliverableLinkPublication
 	opts := []domainworkitem.Option{
 		domainworkitem.WithSearchWriter(domainsearch.Writer()),
 		domainworkitem.WithRecordFlowWriter(definition.RecordFlowWriter()),
 		domainworkitem.WithReviewWriter(review.Writer()),
 		domainworkitem.WithProjectEvents(workItemProjectEventWriter{repo: repo}),
-		domainworkitem.WithPlanningHooks(store.WorkItemPlanningHooks(repo, embeddedPlanning.Writer())),
+		domainworkitem.WithLinkCollaborators(linkCollabs),
+		domainworkitem.WithPlanningHooks(planningSvc.WorkItemPlanningHooks()),
 	}
 	if crossSpace.Writer.WriteInitialLinks != nil || crossSpace.OnProjectEvent != nil {
 		opts = append(opts, domainworkitem.WithCrossSpaceHooks(crossSpace))
 	}
 	svc := domainworkitem.NewService(tx, opts...)
-	embeddedPlanning.BindWorkItemWriter(svc.Writer())
+	planningSvc.BindWorkItemWriter(svc.Writer())
 	return svc
 }
 

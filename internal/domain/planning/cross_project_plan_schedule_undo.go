@@ -1,4 +1,4 @@
-package store
+package planning
 
 import (
 	"context"
@@ -7,6 +7,9 @@ import (
 	"errors"
 
 	"github.com/google/uuid"
+
+	"ones.local/backend/internal/planningkit"
+	"ones.local/backend/internal/platform/errs"
 )
 
 type crossProjectPlanScheduleAppliedPlan struct {
@@ -20,7 +23,7 @@ type crossProjectPlanScheduleApplicationReceipt struct {
 	ChangeContainment *crossProjectPlanChangeContainment    `json:"changeContainment,omitempty"`
 }
 
-func saveCrossProjectPlanScheduleApplication(ctx context.Context, tx *sql.Tx, actor Principal, initiatingProjectID string, snapshot crossProjectPlanScheduleSnapshot,
+func saveCrossProjectPlanScheduleApplication(ctx context.Context, tx *sql.Tx, actor Actor, initiatingProjectID string, snapshot crossProjectPlanScheduleSnapshot,
 	plans []crossProjectPlanScheduleAppliedPlan) (string, error) {
 	fence, err := snapshot.undoFence()
 	if err != nil {
@@ -33,107 +36,101 @@ func saveCrossProjectPlanScheduleApplication(ctx context.Context, tx *sql.Tx, ac
 	id := uuid.NewString()
 	_, err = tx.ExecContext(ctx, `INSERT INTO cross_project_plan_schedule_applications
 		(tenant_id, id, actor_member_id, initiating_project_id, receipt)
-		VALUES ($1, $2, $3, $4, $5)`, actor.TenantID, id, actor.MemberID, initiatingProjectID, string(body))
+		VALUES ($1, $2, $3, $4, $5)`, actor.TenantID(), id, actorMemberID(actor), initiatingProjectID, string(body))
 	return id, err
 }
 
-func (s *Store) UndoCrossProjectPlanSchedule(ctx context.Context, actor Principal, applicationID string) (CrossProjectPlanScheduleApplyResult, error) {
-	ctx = s.withNotificationWriter(ctx)
+// UndoCrossProjectPlanSchedule reverts a previously applied joint schedule atomically and idempotently.
+func (s *Service) UndoCrossProjectPlanSchedule(ctx context.Context, actor Actor, applicationID string) (CrossProjectPlanScheduleApplyResult, error) {
+	ctx = planningkit.WithWriter(ctx, s.Writer())
 	id, err := uuid.Parse(applicationID)
 	if err != nil || id.String() != applicationID {
 		return CrossProjectPlanScheduleApplyResult{}, invalid("invalid_cross_project_plan_schedule_application", "须提供有效的联合排期应用标识")
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return CrossProjectPlanScheduleApplyResult{}, err
-	}
-	defer tx.Rollback()
-
-	ctx, err = authorizeScheduleTopology(ctx, tx, actor, true)
-	if err != nil {
-		return CrossProjectPlanScheduleApplyResult{}, err
-	}
-	initiatingProjectID, err := authorizeCrossProjectScheduleReceiptAnchor(ctx, tx, actor, applicationID)
-	if err != nil {
-		return CrossProjectPlanScheduleApplyResult{}, err
-	}
-	// Read the immutable scope before locking its projects in canonical order.
-	receipt, err := loadCrossProjectPlanScheduleApplication(ctx, tx, actor, applicationID, initiatingProjectID)
-	if err != nil {
-		return CrossProjectPlanScheduleApplyResult{}, err
-	}
-	plans := make([]CrossProjectPlanReference, 0, len(receipt.Plans))
-	projects := make([]string, 0, len(receipt.Plans))
-	for _, plan := range receipt.Plans {
-		plans = append(plans, plan.CrossProjectPlanReference)
-		projects = append(projects, plan.ProjectID)
-	}
-	revisions, err := completeScheduleProjectRevisions(ctx, tx, actor, projects, true)
-	if err != nil {
-		return CrossProjectPlanScheduleApplyResult{}, err
-	}
-	replay, err := loadCrossProjectPlanScheduleUndoResult(ctx, tx, actor, applicationID)
-	if err != nil {
-		return CrossProjectPlanScheduleApplyResult{}, err
-	}
-	if replay != nil {
-		if err := authorizeCrossProjectPlanScheduleUndoReplay(ctx, tx, actor, receipt); err != nil {
-			return CrossProjectPlanScheduleApplyResult{}, err
+	var result CrossProjectPlanScheduleApplyResult
+	err = s.tx.ReadWrite(ctx, func(tx *sql.Tx) error {
+		txCtx, err := authorizeScheduleTopology(ctx, tx, actor, true)
+		if err != nil {
+			return err
 		}
-		return *replay, tx.Commit()
-	}
+		initiatingProjectID, err := authorizeCrossProjectScheduleReceiptAnchor(txCtx, tx, actor, applicationID)
+		if err != nil {
+			return err
+		}
+		receipt, err := loadCrossProjectPlanScheduleApplication(txCtx, tx, actor, applicationID, initiatingProjectID)
+		if err != nil {
+			return err
+		}
+		plans := make([]CrossProjectPlanReference, 0, len(receipt.Plans))
+		projects := make([]string, 0, len(receipt.Plans))
+		for _, plan := range receipt.Plans {
+			plans = append(plans, plan.CrossProjectPlanReference)
+			projects = append(projects, plan.ProjectID)
+		}
+		revisions, err := completeScheduleProjectRevisions(txCtx, tx, actor, projects, true)
+		if err != nil {
+			return err
+		}
+		replay, err := loadCrossProjectPlanScheduleUndoResult(txCtx, tx, actor, applicationID)
+		if err != nil {
+			return err
+		}
+		if replay != nil {
+			if err := s.authorizeCrossProjectPlanScheduleUndoReplay(txCtx, tx, actor, receipt); err != nil {
+				return err
+			}
+			result = *replay
+			return nil
+		}
 
-	snapshot, err := s.loadCrossProjectPlanScheduleSnapshot(ctx, tx, actor, revisions, plans, true)
-	if err != nil {
-		return CrossProjectPlanScheduleApplyResult{}, crossProjectPlanScheduleUndoScopeError(err)
-	}
-	if err := snapshot.requirePlanPublication(ctx); err != nil {
-		return CrossProjectPlanScheduleApplyResult{}, err
-	}
-	if scope := receipt.ChangeContainment; scope != nil {
-		for index, part := range snapshot.parts {
-			if err := part.snapshot.requireAutoContainmentAccess(ctx, part.access, scope.NodeIDs[index]); err != nil {
-				return CrossProjectPlanScheduleApplyResult{}, crossProjectPlanScheduleUndoScopeError(err)
+		snapshot, err := s.loadCrossProjectPlanScheduleSnapshot(txCtx, tx, actor, revisions, plans, true)
+		if err != nil {
+			return crossProjectPlanScheduleUndoScopeError(err)
+		}
+		if err := snapshot.requirePlanPublication(txCtx); err != nil {
+			return err
+		}
+		if scope := receipt.ChangeContainment; scope != nil {
+			for index, part := range snapshot.parts {
+				if err := part.snapshot.requireAutoContainmentAccess(txCtx, part.access, scope.NodeIDs[index]); err != nil {
+					return crossProjectPlanScheduleUndoScopeError(err)
+				}
+			}
+			if err := snapshot.loadChangeContainment(txCtx, scope.Origin, scope.Direction); err != nil {
+				return crossProjectPlanScheduleUndoScopeError(err)
 			}
 		}
-		if err := snapshot.loadChangeContainment(ctx, scope.Origin, scope.Direction); err != nil {
-			return CrossProjectPlanScheduleApplyResult{}, crossProjectPlanScheduleUndoScopeError(err)
+		if err := snapshot.prepareUndo(txCtx, receipt.Plans); err != nil {
+			return err
 		}
-	}
-	if err := snapshot.prepareUndo(ctx, receipt.Plans); err != nil {
-		return CrossProjectPlanScheduleApplyResult{}, err
-	}
-	fence, err := snapshot.undoFence()
-	if err != nil {
-		return CrossProjectPlanScheduleApplyResult{}, err
-	}
-	if fence != receipt.Fence {
-		return CrossProjectPlanScheduleApplyResult{}, staleCrossProjectPlanScheduleApplication()
-	}
-	result, _, err := snapshot.apply(ctx)
-	if err != nil {
-		return CrossProjectPlanScheduleApplyResult{}, err
-	}
-	body, err := json.Marshal(result)
-	if err != nil {
-		return CrossProjectPlanScheduleApplyResult{}, err
-	}
-	if _, err := tx.ExecContext(ctx, `UPDATE cross_project_plan_schedule_applications SET undo_result = $3, undone_at = now()
-		WHERE (tenant_id, id) = ($1, $2)`, actor.TenantID, applicationID, string(body)); err != nil {
-		return CrossProjectPlanScheduleApplyResult{}, err
-	}
-	if err := tx.Commit(); err != nil {
-		return CrossProjectPlanScheduleApplyResult{}, err
-	}
-	return result, nil
+		fence, err := snapshot.undoFence()
+		if err != nil {
+			return err
+		}
+		if fence != receipt.Fence {
+			return staleCrossProjectPlanScheduleApplication()
+		}
+		result, _, err = snapshot.apply(txCtx)
+		if err != nil {
+			return err
+		}
+		body, err := json.Marshal(result)
+		if err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(txCtx, `UPDATE cross_project_plan_schedule_applications SET undo_result = $3, undone_at = now()
+			WHERE (tenant_id, id) = ($1, $2)`, actor.TenantID(), applicationID, string(body))
+		return err
+	})
+	return result, err
 }
 
-func authorizeCrossProjectScheduleReceiptAnchor(ctx context.Context, tx *sql.Tx, actor Principal, applicationID string) (string, error) {
+func authorizeCrossProjectScheduleReceiptAnchor(ctx context.Context, tx *sql.Tx, actor Actor, applicationID string) (string, error) {
 	var projectID string
 	err := tx.QueryRowContext(ctx, `SELECT a.initiating_project_id FROM cross_project_plan_schedule_applications a
 		JOIN project_members m ON (m.tenant_id,m.project_id,m.member_id)=(a.tenant_id,a.initiating_project_id,a.actor_member_id)
 		WHERE (a.tenant_id,a.id,a.actor_member_id)=($1,$2,$3) AND m.role='admin'
-		AND project_scope_is_active(a.tenant_id,a.initiating_project_id)`, actor.TenantID, applicationID, actor.MemberID).Scan(&projectID)
+		AND project_scope_is_active(a.tenant_id,a.initiating_project_id)`, actor.TenantID(), applicationID, actorMemberID(actor)).Scan(&projectID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", missingCrossProjectScheduleApplication()
 	}
@@ -144,12 +141,12 @@ func missingCrossProjectScheduleApplication() error {
 	return missing("cross_project_plan_schedule_application_not_found", "找不到可撤回的联合排期应用")
 }
 
-func loadCrossProjectPlanScheduleApplication(ctx context.Context, tx *sql.Tx, actor Principal, applicationID, initiatingProjectID string) (crossProjectPlanScheduleApplicationReceipt, error) {
+func loadCrossProjectPlanScheduleApplication(ctx context.Context, tx *sql.Tx, actor Actor, applicationID, initiatingProjectID string) (crossProjectPlanScheduleApplicationReceipt, error) {
 	var receipt crossProjectPlanScheduleApplicationReceipt
 	var body []byte
 	err := tx.QueryRowContext(ctx, `SELECT receipt FROM cross_project_plan_schedule_applications
 		WHERE (tenant_id,id,actor_member_id,initiating_project_id)=($1,$2,$3,$4)`,
-		actor.TenantID, applicationID, actor.MemberID, initiatingProjectID).Scan(&body)
+		actor.TenantID(), applicationID, actorMemberID(actor), initiatingProjectID).Scan(&body)
 	if errors.Is(err, sql.ErrNoRows) {
 		return receipt, missingCrossProjectScheduleApplication()
 	}
@@ -166,10 +163,10 @@ func loadCrossProjectPlanScheduleApplication(ctx context.Context, tx *sql.Tx, ac
 	return receipt, err
 }
 
-func loadCrossProjectPlanScheduleUndoResult(ctx context.Context, tx *sql.Tx, actor Principal, applicationID string) (*CrossProjectPlanScheduleApplyResult, error) {
+func loadCrossProjectPlanScheduleUndoResult(ctx context.Context, tx *sql.Tx, actor Actor, applicationID string) (*CrossProjectPlanScheduleApplyResult, error) {
 	var body []byte
 	err := tx.QueryRowContext(ctx, `SELECT undo_result FROM cross_project_plan_schedule_applications
-		WHERE (tenant_id, id) = ($1, $2) FOR UPDATE`, actor.TenantID, applicationID).Scan(&body)
+		WHERE (tenant_id, id) = ($1, $2) FOR UPDATE`, actor.TenantID(), applicationID).Scan(&body)
 	if err != nil || len(body) == 0 {
 		return nil, err
 	}
@@ -201,14 +198,12 @@ func (snapshot *crossProjectPlanScheduleSnapshot) prepareUndo(ctx context.Contex
 	return nil
 }
 
-func authorizeCrossProjectPlanScheduleUndoReplay(ctx context.Context, tx *sql.Tx, actor Principal, receipt crossProjectPlanScheduleApplicationReceipt) error {
+func (s *Service) authorizeCrossProjectPlanScheduleUndoReplay(ctx context.Context, tx *sql.Tx, actor Actor, receipt crossProjectPlanScheduleApplicationReceipt) error {
 	for index, plan := range receipt.Plans {
-		access, err := loadRecordWriteAccess(ctx, tx, actor, plan.ProjectID)
+		access, err := s.loadPlanWriteAccess(ctx, tx, actor, plan.ProjectID)
 		if err != nil {
 			return err
 		}
-		// Recheck access to the receipt's original activities. The result remains
-		// replayable even if later scheduling changes made its old graph obsolete.
 		snapshot, flow, err := loadRecordPlanSchedulePartRows(ctx, access, plan.RecordID)
 		if err != nil {
 			return crossProjectPlanScheduleUndoScopeError(err)
@@ -248,7 +243,7 @@ func authorizeCrossProjectPlanScheduleUndoReplay(ctx context.Context, tx *sql.Tx
 }
 
 func crossProjectPlanScheduleUndoScopeError(err error) error {
-	var domain *Error
+	var domain *errs.Error
 	if errors.As(err, &domain) && (domain.Code == "record_plan_schedule_incomplete_scope" || domain.Code == "invalid_record_plan_schedule") {
 		return staleCrossProjectPlanScheduleApplication()
 	}

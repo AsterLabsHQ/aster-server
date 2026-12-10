@@ -1,4 +1,4 @@
-package store
+package planning
 
 import (
 	"slices"
@@ -47,14 +47,14 @@ func TestRecordPlanScheduleChangeContainmentPreservesExactOriginAndKeep(t *testi
 	}
 	byID := indexBy(items, func(item RecordPlanScheduleItem) string { return item.RowID })
 	requested, owner, sibling, related := byID[origin], byID[parent], byID[kept], byID[next]
-	if !requested.Schedule.equal(&exact) || !requested.Changed || requested.Fixed || requested.Reason != "requested" {
+	if !requested.Schedule.Equal(&exact) || !requested.Changed || requested.Fixed || requested.Reason != "requested" {
 		t.Errorf("the exact requested interval or zero estimate was changed: %+v", requested)
 	}
 	if owner.Schedule.StartDate != "2026-12-07" || owner.Schedule.DueDate != "2026-12-11" || owner.Workdays != 5 ||
 		owner.Reason != "node_task_containment" || !slices.Equal(owner.RelatedRowIDs, []string{kept, origin}) {
 		t.Errorf("owner did not expand exactly to cover both members: %+v", owner)
 	}
-	if !sibling.Fixed || sibling.Changed || !sibling.Schedule.equal(rows[2].Schedule) {
+	if !sibling.Fixed || sibling.Changed || !sibling.Schedule.Equal(rows[2].Schedule) {
 		t.Errorf("kept sibling moved: %+v", sibling)
 	}
 	if related.Schedule.StartDate != "2026-12-15" || related.Schedule.DueDate != "2026-12-15" ||
@@ -71,7 +71,7 @@ func TestRecordPlanScheduleChangeContainmentPreservesExactOriginAndKeep(t *testi
 	estimateOnly.EstimateMinutes = &zero
 	change.Schedule, change.KeepRowIDs = &estimateOnly, nil
 	items, err = planRecordScheduleChangeWithContainment(t.Context(), working, rows, edges, change, 1, pairs)
-	if err != nil || len(items) != 1 || !items[0].Schedule.equal(&estimateOnly) {
+	if err != nil || len(items) != 1 || !items[0].Schedule.Equal(&estimateOnly) {
 		t.Fatalf("estimate-only request triggered containment: %+v, %v", items, err)
 	}
 }
@@ -101,7 +101,7 @@ func TestRecordPlanScheduleChangeContainmentBackward(t *testing.T) {
 		t.Fatalf("incorrect backward result: %+v, %v", items, err)
 	}
 	byID := indexBy(items, func(item RecordPlanScheduleItem) string { return item.RowID })
-	if requested := byID["origin"]; !requested.Schedule.equal(&exact) || requested.Workdays != 2 {
+	if requested := byID["origin"]; !requested.Schedule.Equal(&exact) || requested.Workdays != 2 {
 		t.Errorf("backward changed the exact request: %+v", requested)
 	}
 	if owner := byID["owner"]; owner.Schedule.StartDate != "2026-12-11" || owner.Schedule.DueDate != "2026-12-18" || owner.Workdays != 5 ||

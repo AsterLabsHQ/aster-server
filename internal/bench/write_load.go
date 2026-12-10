@@ -500,6 +500,8 @@ func executeWriteScenario(ctx context.Context, db *sql.DB, m Manifest, name, lab
 	var workerWG sync.WaitGroup
 
 	// 2 automation worker goroutines
+	planningSvc := api.NewPlanningService(txManager)
+	planningSvc.BindWorkItemWriter(workItems.Writer())
 	for w := 0; w < 2; w++ {
 		workerWG.Add(1)
 		go func() {
@@ -510,7 +512,7 @@ func executeWriteScenario(ctx context.Context, db *sql.DB, m Manifest, name, lab
 					time.Sleep(50 * time.Millisecond)
 					continue
 				}
-				advancedJob, _ := repo.RunNextCrossProjectNodeStart(workerCtx)
+				advancedJob, _ := planningSvc.RunNextCrossProjectNodeStart(workerCtx)
 				advancedIntent, _ := workItems.RunNextRecordNodeIntent(workerCtx)
 				if !advanced && !advancedJob && !advancedIntent {
 					select {

@@ -1,4 +1,4 @@
-package store
+package planning
 
 import (
 	"database/sql"
@@ -7,29 +7,29 @@ import (
 
 	"ones.local/backend/internal/authz"
 	"ones.local/backend/internal/planningkit"
+	"ones.local/backend/internal/platform/errs"
 )
 
 func TestPlanTopologyProofIsBoundToItsTransactionAndTenant(t *testing.T) {
-	actor := Principal{TenantID: "tenant", MemberID: "member"}
-	subject, err := actor.AuthorizationSubject()
+	subject, err := authz.NewMemberSubject("tenant", "member")
 	if err != nil {
 		t.Fatal(err)
 	}
 	tx := new(sql.Tx)
-	scope, err := authz.NewTenantContext(tx, subject, actor.TenantID, planTopologyManagePermission)
+	scope, err := authz.NewTenantContext(tx, subject, subject.TenantID(), planningkit.PlanTopologyManagePermission)
 	if err != nil {
 		t.Fatal(err)
 	}
 	authorized := planningkit.WithPlanTopologyContext(t.Context(), scope)
-	if err := requirePlanTopology(authorized, tx, actor.TenantID); err != nil {
+	if err := requirePlanTopology(authorized, tx, subject.TenantID()); err != nil {
 		t.Fatal(err)
 	}
 	for _, denied := range []error{
-		requirePlanTopology(t.Context(), tx, actor.TenantID),
-		requirePlanTopology(authorized, new(sql.Tx), actor.TenantID),
+		requirePlanTopology(t.Context(), tx, subject.TenantID()),
+		requirePlanTopology(authorized, new(sql.Tx), subject.TenantID()),
 		requirePlanTopology(authorized, tx, "other-tenant"),
 	} {
-		var problem *Error
+		var problem *errs.Error
 		if !errors.As(denied, &problem) || problem.Code != "record_plan_topology_admin_required" {
 			t.Fatalf("unexpected topology proof result: %v", denied)
 		}

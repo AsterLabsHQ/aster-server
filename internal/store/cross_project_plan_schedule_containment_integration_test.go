@@ -6,6 +6,7 @@ import (
 	"slices"
 	"testing"
 
+	"ones.local/backend/internal/planningkit"
 	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/testworld/planningfixture"
 )
@@ -88,14 +89,14 @@ func TestCrossProjectPlanScheduleChangeContainmentOnPostgres(t *testing.T) {
 	}
 	before := []store.RecordPlanRow{read(origin), read(kept), read(node), read(next), read(predecessor)}
 	zero := 0
-	requested := store.Schedule{StartDate: "2026-12-10", DueDate: "2026-12-11", EstimateMinutes: &zero}
+	requested := planningkit.Schedule{StartDate: "2026-12-10", DueDate: "2026-12-11", EstimateMinutes: &zero}
 	input := store.CrossProjectPlanScheduleInput{Direction: "forward", Plans: []store.CrossProjectPlanReference{
 		{ProjectID: left.ID, RecordID: owner.ID}, {ProjectID: right.ID, RecordID: publication.ID}},
 		Change: &store.CrossProjectPlanScheduleChange{CrossProjectPlanEndpoint: origin, Schedule: &requested,
 			ExpectedRecordRevision: &before[0].RecordRevision, Keep: []store.CrossProjectPlanEndpoint{kept}}}
-	_, err = repo.PreviewCrossProjectPlanSchedule(ctx, editor, input)
+	_, err = store.PlanningForTest(repo).PreviewCrossProjectPlanSchedule(ctx, editor, input)
 	requireDomainError(t, err, http.StatusForbidden, "record_plan_schedule_authority_required")
-	preview, err := repo.PreviewCrossProjectPlanSchedule(ctx, admin, input)
+	preview, err := store.PlanningForTest(repo).PreviewCrossProjectPlanSchedule(ctx, admin, input)
 	must(t, err)
 	items := make(map[string]store.CrossProjectPlanScheduleItem)
 	for _, plan := range preview.Plans {
@@ -110,16 +111,16 @@ func TestCrossProjectPlanScheduleChangeContainmentOnPostgres(t *testing.T) {
 		!slices.Contains(successorItem.RelatedActivities, node) || !reflect.DeepEqual(read(origin), before[0]) {
 		t.Fatalf("unexpected cross-project containment preview: %+v", preview)
 	}
-	applied, err := repo.ApplyCrossProjectPlanSchedule(ctx, admin, store.ApplyCrossProjectPlanScheduleInput{CrossProjectPlanScheduleInput: input, PreviewHash: preview.PreviewHash})
+	applied, err := store.PlanningForTest(repo).ApplyCrossProjectPlanSchedule(ctx, admin, store.ApplyCrossProjectPlanScheduleInput{CrossProjectPlanScheduleInput: input, PreviewHash: preview.PreviewHash})
 	must(t, err)
 	if applied.ChangedCount != 3 || applied.ApplicationID == "" || !reflect.DeepEqual(read(origin).Schedule, &requested) ||
 		!reflect.DeepEqual(read(node).Schedule, &parentItem.Schedule) || !reflect.DeepEqual(read(next).Schedule, &successorItem.Schedule) ||
 		!reflect.DeepEqual(read(kept).Schedule, before[1].Schedule) || !reflect.DeepEqual(read(predecessor).Schedule, before[4].Schedule) {
 		t.Fatalf("application diverged from preview: %+v", applied)
 	}
-	restored, err := repo.UndoCrossProjectPlanSchedule(ctx, admin, applied.ApplicationID)
+	restored, err := store.PlanningForTest(repo).UndoCrossProjectPlanSchedule(ctx, admin, applied.ApplicationID)
 	must(t, err)
-	replay, err := repo.UndoCrossProjectPlanSchedule(ctx, admin, applied.ApplicationID)
+	replay, err := store.PlanningForTest(repo).UndoCrossProjectPlanSchedule(ctx, admin, applied.ApplicationID)
 	must(t, err)
 	if restored.ChangedCount != 3 || !reflect.DeepEqual(restored, replay) {
 		t.Fatalf("unexpected undo receipt: %+v, %+v", restored, replay)

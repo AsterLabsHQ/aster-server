@@ -192,9 +192,9 @@ func TestRecordMilestoneDeadlineOnPostgres(t *testing.T) {
 	scheduleInput := store.RecordPlanScheduleInput{Direction: "forward", AnchorDate: "2026-12-07"}
 	exceeds := scheduleInput
 	exceeds.Durations = []store.RecordPlanScheduleDuration{{RowID: "record:" + visible.ID, Workdays: 6}}
-	_, err = repo.PreviewRecordPlanSchedule(ctx, admin, project.ID, root.ID, exceeds)
+	_, err = store.PlanningForTest(repo).PreviewRecordPlanSchedule(ctx, admin, project.ID, root.ID, exceeds)
 	conflict(err)
-	preview, err := repo.PreviewRecordPlanSchedule(ctx, admin, project.ID, root.ID, scheduleInput)
+	preview, err := store.PlanningForTest(repo).PreviewRecordPlanSchedule(ctx, admin, project.ID, root.ID, scheduleInput)
 	must(t, err)
 	found := false
 	for _, item := range preview.Items {
@@ -208,7 +208,7 @@ func TestRecordMilestoneDeadlineOnPostgres(t *testing.T) {
 	if !found {
 		t.Fatal("missing milestone node in schedule preview")
 	}
-	_, err = repo.ApplyRecordPlanSchedule(ctx, admin, project.ID, root.ID, store.ApplyRecordPlanScheduleInput{
+	_, err = store.PlanningForTest(repo).ApplyRecordPlanSchedule(ctx, admin, project.ID, root.ID, store.ApplyRecordPlanScheduleInput{
 		RecordPlanScheduleInput: scheduleInput, PreviewHash: preview.PreviewHash,
 	})
 	must(t, err)

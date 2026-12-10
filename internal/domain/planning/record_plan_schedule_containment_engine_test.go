@@ -1,4 +1,4 @@
-package store
+package planning
 
 import (
 	"slices"
@@ -38,13 +38,13 @@ func TestRecordPlanScheduleWithContainmentForwardAndBackward(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got := items[1]; !got.Schedule.equal(&Schedule{StartDate: "2026-12-01", DueDate: "2026-12-02", EstimateMinutes: &zero}) ||
+			if got := items[1]; !got.Schedule.Equal(&Schedule{StartDate: "2026-12-01", DueDate: "2026-12-02", EstimateMinutes: &zero}) ||
 				got.Workdays != 2 || got.Reason != "node_task_containment" || !slices.Equal(got.RelatedRowIDs, []string{task}) {
 				t.Fatalf("expected envelope node to span its two-day task across calendar exceptions: %+v", got)
 			}
-			if !items[2].Schedule.equal(&Schedule{StartDate: "2026-12-01", DueDate: "2026-12-02"}) || items[2].Workdays != 2 ||
-				!items[0].Schedule.equal(rows[0].Schedule) || !items[3].Schedule.equal(rows[3].Schedule) ||
-				!items[4].Schedule.equal(&Schedule{StartDate: "2026-12-03", DueDate: "2026-12-03"}) {
+			if !items[2].Schedule.Equal(&Schedule{StartDate: "2026-12-01", DueDate: "2026-12-02"}) || items[2].Workdays != 2 ||
+				!items[0].Schedule.Equal(rows[0].Schedule) || !items[3].Schedule.Equal(rows[3].Schedule) ||
+				!items[4].Schedule.Equal(&Schedule{StartDate: "2026-12-03", DueDate: "2026-12-03"}) {
 				t.Fatalf("expected task duration and fixed milestones to survive, and successor to follow envelope: %+v", items)
 			}
 			ordinary, err := planRecordScheduleWithContainment(t.Context(), calendar, rows, edges, input, nil)
@@ -71,7 +71,7 @@ func TestRecordPlanScheduleWithContainmentEndpointCycles(t *testing.T) {
 			input := RecordPlanScheduleInput{Direction: direction, AnchorDate: "2026-12-03"}
 			edges := []recordPlanScheduleEdge{{From: node, To: task, Kind: taskDependencyFinishToFinish}}
 			items, err := planRecordScheduleWithContainment(t.Context(), calendar, rows, edges, input, pairs)
-			if err != nil || !items[0].Schedule.equal(&items[1].Schedule) || items[0].Reason != "" || len(items[0].RelatedRowIDs) != 0 {
+			if err != nil || !items[0].Schedule.Equal(&items[1].Schedule) || items[0].Reason != "" || len(items[0].RelatedRowIDs) != 0 {
 				t.Fatalf("zero-offset endpoint cycle must remain feasible without claiming a span extension: %+v, %v", items, err)
 			}
 			edges[0].Kind = taskDependencyFinishToStart
@@ -90,7 +90,7 @@ func TestRecordPlanScheduleWithContainmentRespectsSpanLimit(t *testing.T) {
 	pairs := []recordPlanAutoContainmentPair{{NodeRowID: node, TaskRowID: late}}
 	calendar := defaultTenantWorkCalendar()
 	items, err := planRecordScheduleWithContainment(t.Context(), calendar, rows, nil, input, pairs)
-	if err != nil || items[0].Workdays != 1 || !items[0].Schedule.equal(rows[1].Schedule) || !items[1].Schedule.equal(rows[1].Schedule) {
+	if err != nil || items[0].Workdays != 1 || !items[0].Schedule.Equal(rows[1].Schedule) || !items[1].Schedule.Equal(rows[1].Schedule) {
 		t.Fatalf("movable start should advance to cover the late fixed child without extra days: %+v, %v", items, err)
 	}
 	const early = "record:early"
@@ -146,7 +146,7 @@ func TestRecordPlanScheduleWithContainmentLeavesCoveredDatesAlone(t *testing.T) 
 				if err != nil {
 					t.Fatal(err)
 				}
-				if got := items[1]; !got.Schedule.equal(&Schedule{StartDate: covered, DueDate: covered}) || !items[2].Schedule.equal(&got.Schedule) ||
+				if got := items[1]; !got.Schedule.Equal(&Schedule{StartDate: covered, DueDate: covered}) || !items[2].Schedule.Equal(&got.Schedule) ||
 					got.Workdays != 1 || got.Reason != "" || len(got.RelatedRowIDs) != 0 {
 					t.Fatalf("covered one-day node and task must keep their ordinary dates (mixed=%v): %+v", mixed, items)
 				}
@@ -172,7 +172,7 @@ func TestRecordPlanScheduleWithContainmentTightensToEarlyChild(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := items[1]; !got.Schedule.equal(&Schedule{StartDate: "2026-12-08", DueDate: "2026-12-11"}) || got.Workdays != 4 ||
+	if got := items[1]; !got.Schedule.Equal(&Schedule{StartDate: "2026-12-08", DueDate: "2026-12-11"}) || got.Workdays != 4 ||
 		got.Reason != "node_task_containment" || !slices.Equal(got.RelatedRowIDs, []string{task}) {
 		t.Fatalf("the independently fixed Friday finish should cover Tuesday's child without extending to Monday: %+v", got)
 	}
@@ -214,8 +214,8 @@ func TestRecordPlanScheduleWithContainmentIsolatesFixedConflictRecovery(t *testi
 			t.Fatalf("grouped recovery must preserve original row order: %+v", items)
 		}
 	}
-	if !items[2].Schedule.equal(&Schedule{StartDate: taskDay, DueDate: finishDay}) || !items[5].Schedule.equal(rows[5].Schedule) ||
-		!items[3].Schedule.equal(&Schedule{StartDate: finishDay, DueDate: finishDay}) || !items[4].Schedule.equal(&items[3].Schedule) || items[3].Reason != "" {
+	if !items[2].Schedule.Equal(&Schedule{StartDate: taskDay, DueDate: finishDay}) || !items[5].Schedule.Equal(rows[5].Schedule) ||
+		!items[3].Schedule.Equal(&Schedule{StartDate: finishDay, DueDate: finishDay}) || !items[4].Schedule.Equal(&items[3].Schedule) || items[3].Reason != "" {
 		t.Fatalf("recovery should widen review A and preserve review B and its child: %+v", items)
 	}
 }
@@ -248,7 +248,7 @@ func TestRecordPlanScheduleWithContainmentIsolatesSelectedEnvelopeRecovery(t *te
 		{NodeRowID: nodeC, TaskRowID: taskC}}
 	calendar := defaultTenantWorkCalendar()
 	ordinary, err := planRecordScheduleWithContainment(t.Context(), calendar, rows, edges, input, nil)
-	if err != nil || !ordinary[2].Schedule.equal(rows[3].Schedule) || ordinary[0].Schedule.DueDate != anchorDay {
+	if err != nil || !ordinary[2].Schedule.Equal(rows[3].Schedule) || ordinary[0].Schedule.DueDate != anchorDay {
 		t.Fatalf("ordinary planning should succeed and only miss review A's task range: %+v, %v", ordinary, err)
 	}
 	_, err = planRecordScheduleEnvelopes(t.Context(), calendar, rows, edges, input, pairs, map[string]bool{nodeA: true})
@@ -258,8 +258,8 @@ func TestRecordPlanScheduleWithContainmentIsolatesSelectedEnvelopeRecovery(t *te
 		t.Fatal(err)
 	}
 	span := &Schedule{StartDate: anchorDay, DueDate: dueDay}
-	if !items[0].Schedule.equal(span) || !items[2].Schedule.equal(span) || !items[3].Schedule.equal(rows[3].Schedule) ||
-		!items[5].Schedule.equal(&Schedule{StartDate: friday, DueDate: friday}) || !items[6].Schedule.equal(&items[5].Schedule) {
+	if !items[0].Schedule.Equal(span) || !items[2].Schedule.Equal(span) || !items[3].Schedule.Equal(rows[3].Schedule) ||
+		!items[5].Schedule.Equal(&Schedule{StartDate: friday, DueDate: friday}) || !items[6].Schedule.Equal(&items[5].Schedule) {
 		t.Fatalf("recovery should widen both connected reviews and preserve review C and its child: %+v", items)
 	}
 }

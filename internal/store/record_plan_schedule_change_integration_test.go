@@ -85,10 +85,10 @@ func TestRecordPlanActivityScheduleChangeOnPostgres(t *testing.T) {
 		return plan
 	}
 	preview := func(input store.RecordPlanScheduleInput) (store.RecordPlanSchedulePreview, error) {
-		return repo.PreviewRecordPlanSchedule(ctx, scheduler, project.ID, root.ID, input)
+		return store.PlanningForTest(repo).PreviewRecordPlanSchedule(ctx, scheduler, project.ID, root.ID, input)
 	}
 	apply := func(input store.RecordPlanScheduleInput, hash string) (store.RecordPlanScheduleApplyResult, error) {
-		return repo.ApplyRecordPlanSchedule(ctx, scheduler, project.ID, root.ID, store.ApplyRecordPlanScheduleInput{
+		return store.PlanningForTest(repo).ApplyRecordPlanSchedule(ctx, scheduler, project.ID, root.ID, store.ApplyRecordPlanScheduleInput{
 			RecordPlanScheduleInput: input, PreviewHash: hash,
 		})
 	}
@@ -148,7 +148,7 @@ func TestRecordPlanActivityScheduleChangeOnPostgres(t *testing.T) {
 	beforeBoundary.Change = &store.RecordPlanScheduleChange{RowID: rowID(source), Date: boundary.Schedule.DueDate}
 	_, err = preview(beforeBoundary)
 	requireDomainError(t, err, http.StatusConflict, "record_plan_schedule_change_conflict")
-	_, err = repo.PreviewRecordPlanSchedule(ctx, editor, project.ID, root.ID, store.RecordPlanScheduleInput{
+	_, err = store.PlanningForTest(repo).PreviewRecordPlanSchedule(ctx, editor, project.ID, root.ID, store.RecordPlanScheduleInput{
 		Direction: "forward",
 		Change:    &store.RecordPlanScheduleChange{RowID: rowID(unrelated), Date: unrelated.Schedule.StartDate},
 	})
@@ -202,7 +202,7 @@ func TestRecordPlanActivityScheduleChangeOnPostgres(t *testing.T) {
 		Direction: "forward",
 		Change:    &store.RecordPlanScheduleChange{RowID: rowID(source), Date: "2026-12-14"},
 	}
-	_, err = repo.PreviewRecordPlanSchedule(ctx, editor, project.ID, root.ID, restricted)
+	_, err = store.PlanningForTest(repo).PreviewRecordPlanSchedule(ctx, editor, project.ID, root.ID, restricted)
 	requireDomainError(t, err, http.StatusForbidden, "record_plan_schedule_authority_required")
 	if !reflect.DeepEqual(beforeForbidden, readPlan()) {
 		t.Fatal("rejected preview changed a record or plan revision")

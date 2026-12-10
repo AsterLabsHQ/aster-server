@@ -12,7 +12,6 @@ import (
 )
 
 type crossSpaceCandidatePreviewTestStore struct {
-	Store
 	crossSpaceTestService
 	path  [3]string
 	input store.CrossSpaceFieldCandidateQueryInput

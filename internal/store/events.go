@@ -11,8 +11,26 @@ import (
 
 	"ones.local/backend/internal/crossspacekit"
 	"ones.local/backend/internal/eventkit"
+	"ones.local/backend/internal/planningkit"
 	"ones.local/backend/internal/workitemkit"
 )
+
+func nodeStartEventAttribution(ctx context.Context, tx *sql.Tx, principal Principal, projectID, eventType string,
+	resource eventResource, data any, actor eventActor, requestID string) (eventActor, string, error) {
+	proof, ok := planningkit.NodeStartEventProofFrom(ctx)
+	if !ok {
+		return actor, requestID, nil
+	}
+	body, payloadOK := data.(map[string]any)
+	if tx == nil || proof.Tx != tx || principal.TenantID != proof.TenantID || projectID != proof.ProjectID ||
+		actor.Kind != "member" || principal.MemberID != "" || principal.IsApplication() ||
+		eventType != "work_item.node_activated" || resource.Type != "work_item" || resource.ID != proof.RecordID ||
+		resource.Revision != proof.Revision || !payloadOK || len(body) != 3 || body["nodeId"] != proof.NodeID ||
+		body["attempt"] != proof.Attempt || body["workflowId"] != proof.WorkflowID {
+		return eventActor{}, "", errors.New("node start event is outside reconciliation scope")
+	}
+	return eventActor{Kind: "system"}, planningkit.CrossProjectNodeStartActorID, nil
+}
 
 type eventResource = crossspacekit.EventResource
 type eventActor = crossspacekit.EventActor
@@ -25,10 +43,6 @@ func principalEventActor(principal Principal) eventActor {
 }
 
 type eventEnvelope = crossspacekit.Event
-
-func recordResource(record Record) eventResource {
-	return eventResource{Type: "work_item", ID: record.ID, Revision: record.Revision}
-}
 
 func appendEvent(ctx context.Context, tx *sql.Tx, principal Principal, projectID, eventType string, resource eventResource, data any) error {
 	return appendEventWithChanges(ctx, tx, principal, projectID, eventType, resource, data, nil)

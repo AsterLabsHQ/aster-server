@@ -56,13 +56,13 @@ func TestCrossProjectPlanScheduleOnPostgres(t *testing.T) {
 	}
 	changed := updateEdge(edit)
 	localInput := store.RecordPlanScheduleInput{AnchorDate: "2026-12-07", Direction: "forward"}
-	local, err := repo.PreviewRecordPlanSchedule(ctx, admin, target.ID, downstream.ID, localInput)
+	local, err := store.PlanningForTest(repo).PreviewRecordPlanSchedule(ctx, admin, target.ID, downstream.ID, localInput)
 	must(t, err)
 	edit.Revision, edit.ScheduleLinked = changed.ActivityRevision, &linked
 	changed = updateEdge(edit)
-	_, err = repo.PreviewRecordPlanSchedule(ctx, admin, target.ID, downstream.ID, localInput)
+	_, err = store.PlanningForTest(repo).PreviewRecordPlanSchedule(ctx, admin, target.ID, downstream.ID, localInput)
 	requireDomainError(t, err, http.StatusConflict, "record_plan_schedule_incomplete_scope")
-	_, err = repo.ApplyRecordPlanSchedule(ctx, admin, target.ID, downstream.ID, store.ApplyRecordPlanScheduleInput{
+	_, err = store.PlanningForTest(repo).ApplyRecordPlanSchedule(ctx, admin, target.ID, downstream.ID, store.ApplyRecordPlanScheduleInput{
 		RecordPlanScheduleInput: localInput, PreviewHash: local.PreviewHash,
 	})
 	requireDomainError(t, err, http.StatusConflict, "record_plan_schedule_incomplete_scope")
@@ -76,12 +76,12 @@ func TestCrossProjectPlanScheduleOnPostgres(t *testing.T) {
 	}
 	preview := func(actor store.Principal, input store.CrossProjectPlanScheduleInput) store.CrossProjectPlanSchedulePreview {
 		t.Helper()
-		result, err := repo.PreviewCrossProjectPlanSchedule(ctx, actor, input)
+		result, err := store.PlanningForTest(repo).PreviewCrossProjectPlanSchedule(ctx, actor, input)
 		must(t, err)
 		return result
 	}
 	apply := func(actor store.Principal, input store.CrossProjectPlanScheduleInput, hash string) (store.CrossProjectPlanScheduleApplyResult, error) {
-		return repo.ApplyCrossProjectPlanSchedule(ctx, actor, store.ApplyCrossProjectPlanScheduleInput{
+		return store.PlanningForTest(repo).ApplyCrossProjectPlanSchedule(ctx, actor, store.ApplyCrossProjectPlanScheduleInput{
 			CrossProjectPlanScheduleInput: input, PreviewHash: hash,
 		})
 	}
@@ -131,7 +131,7 @@ func TestCrossProjectPlanScheduleOnPostgres(t *testing.T) {
 	credential := installLinkTestApplication(t, repo, admin, source, "联合排期应用", "editor",
 		[]string{store.ApplicationScopeWorkItemsRead, store.ApplicationScopeWorkItemsWrite})
 	app := issueEventTestPrincipal(t, repo, credential, nil)
-	_, err = repo.PreviewCrossProjectPlanSchedule(ctx, app, input)
+	_, err = store.PlanningForTest(repo).PreviewCrossProjectPlanSchedule(ctx, app, input)
 	requireDomainError(t, err, http.StatusForbidden, "application_operation_forbidden")
 	_, err = openPlatformTestService(repo).SetApplicationProjectGrant(ctx, openPlatformSubject(admin), admin.RequestID, credential.Installation.ID, target.ID, "editor")
 	must(t, err)
@@ -200,7 +200,7 @@ func TestCrossProjectPlanScheduleOnPostgres(t *testing.T) {
 	updateEdge(store.UpdateCrossProjectPlanDependencyInput{
 		TargetID: build, Revision: planActivityRevisionFixture(t, repo, admin, target.ID, downstream.ID, build), Predecessor: peer(third, another), Kind: "finish_to_start", ScheduleLinked: &linked,
 	})
-	_, err = repo.PreviewCrossProjectPlanSchedule(ctx, admin, input)
+	_, err = store.PlanningForTest(repo).PreviewCrossProjectPlanSchedule(ctx, admin, input)
 	requireDomainError(t, err, http.StatusConflict, "record_plan_schedule_incomplete_scope")
 	input.Plans = append(input.Plans, store.CrossProjectPlanReference{ProjectID: third.ID, RecordID: another.ID})
 	if result := preview(admin, input); len(result.Plans) != 3 {
@@ -226,7 +226,7 @@ func TestCrossProjectPlanScheduleOnPostgres(t *testing.T) {
 		TargetID: branchBuild, Revision: planActivityRevisionFixture(t, repo, admin, third.ID, branch.ID, branchBuild), Predecessor: peer(source, external), Kind: "finish_to_start", ScheduleLinked: &linked,
 	})
 	must(t, err)
-	_, err = repo.PreviewRecordPlanSchedule(ctx, admin, third.ID, sibling.ID, localInput)
+	_, err = store.PlanningForTest(repo).PreviewRecordPlanSchedule(ctx, admin, third.ID, sibling.ID, localInput)
 	requireDomainError(t, err, http.StatusConflict, "record_plan_schedule_incomplete_scope")
 	siblingPlans := store.CrossProjectPlanScheduleInput{
 		Plans: []store.CrossProjectPlanReference{
@@ -234,7 +234,7 @@ func TestCrossProjectPlanScheduleOnPostgres(t *testing.T) {
 		},
 		AnchorDate: input.AnchorDate, Direction: input.Direction,
 	}
-	_, err = repo.PreviewCrossProjectPlanSchedule(ctx, admin, siblingPlans)
+	_, err = store.PlanningForTest(repo).PreviewCrossProjectPlanSchedule(ctx, admin, siblingPlans)
 	requireDomainError(t, err, http.StatusConflict, "record_plan_schedule_incomplete_scope")
 	siblingPlans.Plans = append(siblingPlans.Plans, store.CrossProjectPlanReference{ProjectID: third.ID, RecordID: sibling.ID})
 	siblingPreview := preview(admin, siblingPlans)
@@ -255,7 +255,7 @@ func TestCrossProjectPlanScheduleOnPostgres(t *testing.T) {
 	assertDiscoveredSiblingScope := func() {
 		t.Helper()
 		for _, seed := range siblingPlans.Plans {
-			scope, err := repo.DiscoverRecordPlanScheduleScope(ctx, admin, seed.ProjectID, seed.RecordID)
+			scope, err := store.PlanningForTest(repo).DiscoverRecordPlanScheduleScope(ctx, admin, seed.ProjectID, seed.RecordID)
 			must(t, err)
 			if scope.Mode != "joint" || len(scope.Plans) != 3 {
 				t.Fatalf("same-project sibling dependency did not expand from seed %+v: %+v", seed, scope)

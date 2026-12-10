@@ -13,7 +13,6 @@ import (
 )
 
 type collaborationTestStore struct {
-	Store
 	definitionTestService
 	workitemapi.Service
 	actor     domainworkitem.Actor

@@ -49,7 +49,7 @@ func TestNativeWorkItemHTTPOnPostgres(t *testing.T) {
 	var accessLogs bytes.Buffer
 	logger := slog.New(slog.NewJSONHandler(&accessLogs, nil)).With("service", "ones", "component", "api")
 	handler := kratoshttp.NewServer(kratoshttp.Timeout(10*time.Second), kratoshttp.Filter(api.AccessLogFilter(logger)))
-	if err := api.Register(handler, repo, api.Config{Identity: identity, OpenPlatform: newOpenPlatformTestService(db), WorkItem: newWorkItemTestService(db, repo)}); err != nil {
+	if err := api.Register(handler, api.Config{Identity: identity, OpenPlatform: newOpenPlatformTestService(db), WorkItem: newWorkItemTestService(db, repo)}); err != nil {
 		t.Fatal(err)
 	}
 	server := httptest.NewServer(handler)

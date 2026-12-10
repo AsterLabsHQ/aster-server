@@ -16,7 +16,3 @@ func withAutomationCause(ctx context.Context, tx *sql.Tx, tenantID string, cause
 func automationCauseFrom(ctx context.Context, tx *sql.Tx, tenantID string) automationCause {
 	return automationkit.CauseFrom(ctx, tx, tenantID)
 }
-
-func mergeAutomationCause(a, b automationCause) automationCause {
-	return automationkit.MergeCause(a, b)
-}

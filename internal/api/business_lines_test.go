@@ -17,7 +17,6 @@ import (
 )
 
 type businessLineHTTPStore struct {
-	Store
 	workItemTestService
 	workitemqueryapi.Reader
 	definitionapi.Service

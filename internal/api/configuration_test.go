@@ -14,7 +14,6 @@ import (
 )
 
 type configurationTestStore struct {
-	Store
 	definitionTestService
 	workitemapi.Service
 	published   store.ProjectContentInput

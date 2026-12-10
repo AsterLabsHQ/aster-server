@@ -112,7 +112,10 @@ func TestCreateWorkItemDateDefaultsRespectSourceVisibilityOnPostgres(t *testing.
 		t.Helper()
 		for _, row := range plan.Rows {
 			if row.NodeID == nodeID {
-				return row.Schedule
+				if row.Schedule == nil {
+					return nil
+				}
+				return &store.Schedule{StartDate: row.Schedule.StartDate, DueDate: row.Schedule.DueDate, EstimateMinutes: row.Schedule.EstimateMinutes}
 			}
 		}
 		t.Fatalf("missing %s activity", nodeID)

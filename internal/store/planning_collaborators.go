@@ -4,12 +4,14 @@ import (
 	"context"
 	"crypto/sha256"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"maps"
 	"slices"
 
 	"ones.local/backend/internal/authz"
 	"ones.local/backend/internal/authzsql"
+	"ones.local/backend/internal/definitionkit/configmodel"
 	"ones.local/backend/internal/planningkit"
 )
 
@@ -364,4 +366,266 @@ func (access recordAccess) requireTeamWorkTime(ctx context.Context, record Recor
 
 func workTimeSummaryForbidden() error {
 	return &Error{Code: "work_time_summary_forbidden", Message: "当前成员没有查看团队工时的权限", Status: 403}
+}
+
+// --- Read-only planning projection and configmodel validation helpers ---
+
+type (
+	CrossProjectPlanEndpoint = planningkit.CrossProjectPlanEndpoint
+	RecordPlanMilestone      = planningkit.RecordPlanMilestone
+	RecordPlanDateRule       = planningkit.RecordPlanDateRule
+	PlanSettingsRevision     = planningkit.PlanSettingsRevision
+)
+
+type RecordPlanNodeSchedule struct {
+	NodeID   string   `json:"nodeId"`
+	Schedule Schedule `json:"schedule"`
+}
+
+type RecordPlanSettings struct {
+	Revision      int64                    `json:"-"`
+	RevisionToken PlanSettingsRevision     `json:"revision,omitempty"`
+	NodeSchedules []RecordPlanNodeSchedule `json:"nodeSchedules"`
+	Milestones    []RecordPlanMilestone    `json:"milestones"`
+}
+
+const (
+	currentRecordTaskNodeScope   = planningkit.CurrentRecordTaskNodeScopeSQL
+	taskDependencyFinishToStart  = planningkit.TaskDependencyFinishToStart
+	taskDependencyFinishToFinish = planningkit.TaskDependencyFinishToFinish
+	maxRecordPlanWorkdays        = planningkit.MaxRecordPlanWorkdays
+)
+
+func scheduleLinkEnabled(linked *bool) bool {
+	return planningkit.ScheduleLinkEnabled(linked)
+}
+
+func validRecordPlanRuleDate(value string) bool {
+	return planningkit.ValidRecordPlanRuleDate(value)
+}
+
+func planDeliverableIncomplete() error {
+	return planningkit.PlanDeliverableIncomplete()
+}
+
+func planDeliverableConclusionUnmet() error {
+	return planningkit.PlanDeliverableConclusionUnmet()
+}
+
+func normalizeProjectPlanDraftPermissions(flow *ProjectNodeFlow) error {
+	return configmodel.NormalizeProjectPlanDraftPermissions(flow)
+}
+
+func validateProjectPlanDraftRoles(policy *ProjectPlanDraftPermissions, boundRoles map[string]bool) error {
+	return configmodel.ValidateProjectPlanDraftRoles(policy, boundRoles)
+}
+
+func validateDefinedProjectPlanDraftRoles(policy *ProjectPlanDraftPermissions, roles map[string]ProjectRoleDefinition) error {
+	return configmodel.ValidateDefinedProjectPlanDraftRoles(policy, roles)
+}
+
+func validateTaskTemplateInitialLinks(template TaskTemplate, items map[string]TaskTemplateItem, relations map[string]Relation) error {
+	return configmodel.ValidateTaskTemplateInitialLinks(template, items, relations)
+}
+
+func firstInvalidTaskTemplateInitialLink(template TaskTemplate, items map[string]TaskTemplateItem, relations map[string]Relation) (TaskTemplateItem, error) {
+	return configmodel.FirstInvalidTaskTemplateInitialLink(template, items, relations)
+}
+
+func validateTaskTemplateOwnerNodes(template TaskTemplate, parent ProjectWorkItemType, workflows map[string]ProjectWorkflow) (TaskTemplateItem, error) {
+	return configmodel.ValidateTaskTemplateOwnerNodes(template, parent, workflows)
+}
+
+func validateTaskTemplateNodeDependencies(template TaskTemplate, parent ProjectWorkItemType, workflows map[string]ProjectWorkflow) (TaskTemplateItem, error) {
+	return configmodel.ValidateTaskTemplateNodeDependencies(template, parent, workflows)
+}
+
+func validateTaskTemplateNodeDependencyShape(template TaskTemplate) error {
+	return configmodel.ValidateTaskTemplateNodeDependencyShape(template)
+}
+
+func normalizeTaskTemplateScheduleRules(template *TaskTemplate) error {
+	return configmodel.NormalizeTaskTemplateScheduleRules(template)
+}
+
+func invalidTaskTemplateOwnerNode() error {
+	return configmodel.InvalidTaskTemplateOwnerNode()
+}
+
+func hasDisabledTaskTemplateTarget(template TaskTemplate, disabled map[string]bool) bool {
+	return configmodel.HasDisabledTaskTemplateTarget(template, disabled)
+}
+
+func visibleRecordNodeTasksSQL() string {
+	return parameterizedVisibleRecordNodeTasksSQL("$1", "$2", "$3", "$4", "$5", "$6")
+}
+
+func parameterizedVisibleRecordNodeTasksSQL(tenantParam, projectParam, recordParam, nodeParam, memberParam, adminParam string) string {
+	return `FROM records r
+		JOIN record_node_task_bindings binding ON ` + currentRecordTaskNodeScope + `
+		JOIN records task ON (task.tenant_id,task.project_id,task.id)=(binding.tenant_id,binding.project_id,binding.task_id)
+		WHERE (r.tenant_id,r.project_id,r.id,binding.owner_node_id)=(` + tenantParam + `,` + projectParam + `,` + recordParam + `,` + nodeParam + `)
+			AND ` + authzsql.RowVisible(authzsql.Table("task"), authzsql.Ref(memberParam), authzsql.Ref(adminParam), authzsql.Active)
+}
+
+func loadTaskTemplates(ctx context.Context, tx *sql.Tx, tenantID, projectID string, revision int64) ([]TaskTemplate, error) {
+	items := []TaskTemplate{}
+	if revision == 0 {
+		return items, nil
+	}
+	var raw []byte
+	err := tx.QueryRowContext(ctx, `SELECT COALESCE(NULLIF(snapshot->'taskTemplates', 'null'::jsonb), '[]'::jsonb)
+		FROM project_config_revisions WHERE tenant_id = $1 AND project_id = $2 AND revision = $3`,
+		tenantID, projectID, revision).Scan(&raw)
+	if err != nil {
+		return nil, err
+	}
+	if err := json.Unmarshal(raw, &items); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+func loadRecordPlanSettings(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string) (RecordPlanSettings, error) {
+	var settings RecordPlanSettings
+	var nodes, milestones []byte
+	err := tx.QueryRowContext(ctx, `SELECT COALESCE(plan.revision, 0),
+		CASE WHEN plan.flow_config_revision = r.flow_config_revision AND plan.flow_key = r.flow_key
+			THEN plan.node_schedules ELSE '[]'::jsonb END,
+		COALESCE(plan.milestones, '[]'::jsonb)
+		FROM records r LEFT JOIN LATERAL (
+			SELECT revision, flow_config_revision, flow_key, node_schedules, milestones
+			FROM record_plan_revisions
+			WHERE tenant_id = r.tenant_id AND project_id = r.project_id AND record_id = r.id
+			ORDER BY revision DESC LIMIT 1
+		) plan ON true
+		WHERE r.tenant_id = $1 AND r.project_id = $2 AND r.id = $3`, tenantID, projectID, recordID).
+		Scan(&settings.Revision, &nodes, &milestones)
+	if errors.Is(err, sql.ErrNoRows) {
+		return RecordPlanSettings{}, invisibleRecord()
+	}
+	if err != nil {
+		return RecordPlanSettings{}, err
+	}
+	if err := json.Unmarshal(nodes, &settings.NodeSchedules); err != nil {
+		return RecordPlanSettings{}, err
+	}
+	if err := json.Unmarshal(milestones, &settings.Milestones); err != nil {
+		return RecordPlanSettings{}, err
+	}
+	return settings, nil
+}
+
+func validateRecordTaskOwnerNode(ctx context.Context, access recordAccess, parent Record, nodeID string, requireUpdate bool) error {
+	if !parent.HasNodeFlow {
+		return planningkit.RecordNodeTaskNotFound()
+	}
+	flow, err := recordNodeFlow(ctx, access.tx, access.actor.TenantID, access.projectID, parent.ID)
+	if err != nil {
+		return err
+	}
+	if flow == nil || flow.NodeFlow == nil {
+		return planningkit.RecordNodeTaskNotFound()
+	}
+	index := slices.IndexFunc(flow.NodeFlow.Nodes, func(node ProjectWorkflowNode) bool { return node.ID == nodeID })
+	if index < 0 {
+		return planningkit.RecordNodeTaskNotFound()
+	}
+	node := flow.NodeFlow.Nodes[index]
+	if node.Completion == automaticNodeCompletion {
+		return planningkit.RecordNodeTaskNotFound()
+	}
+	if !node.Restricted || access.admin {
+		return nil
+	}
+	if access.actor.IsApplication() {
+		return planningkit.RecordNodeTaskNotFound()
+	}
+	if requireUpdate {
+		delegation, err := resolveBusinessLineNodeGrant(ctx, access, parent)
+		if err != nil {
+			return err
+		}
+		if delegation == businessLineNodeSuperAdmin {
+			return nil
+		}
+		return planningkit.RecordNodeTaskNotFound()
+	}
+	var explicit []string
+	if effectiveNodeAssigneeMode(node) != NodeAssigneeModeRoleLinked {
+		sets, err := loadRecordNodeAssigneeSets(ctx, access.tx, access.actor.TenantID, access.projectID, parent.ID)
+		if err != nil {
+			return err
+		}
+		explicit = sets[nodeID]
+	}
+	eligible, _, err := resolveRecordNodeAssignees(ctx, access.tx, access.actor.TenantID, access.projectID, parent.ID, parent.RoleAssignments, node, explicit)
+	if err != nil {
+		return err
+	}
+	if eligible[access.memberID()] {
+		return nil
+	}
+	delegation, err := resolveBusinessLineNodeGrant(ctx, access, parent)
+	if err != nil {
+		return err
+	}
+	if delegation == businessLineNodeSuperAdmin {
+		return nil
+	}
+	return planningkit.RecordNodeTaskNotFound()
+}
+
+func requireRecordPlanScheduleRoot(ctx context.Context, access recordAccess, recordID string) (Record, error) {
+	if err := access.requireRecordVisibility(ctx, recordID, true); err != nil {
+		return Record{}, err
+	}
+	record, err := findRecord(ctx, access.tx, access.actor.TenantID, access.projectID, recordID)
+	if err != nil {
+		return Record{}, err
+	}
+	action, err := access.loadRecordActionAccess(ctx, recordID)
+	if err != nil {
+		return Record{}, err
+	}
+	if err := action.require(ctx, access, record, action.policy.Update, access.writing); err != nil {
+		return Record{}, err
+	}
+	return record, nil
+}
+
+func requireCrossProjectPlanEndpoint(ctx context.Context, access recordAccess, rootID string, endpoint planningkit.PlanActivityEndpoint) error {
+	if err := access.requireRecordVisibility(ctx, rootID, true); err != nil {
+		return err
+	}
+	if endpoint.RecordID != rootID {
+		var inPlan bool
+		err := access.tx.QueryRowContext(ctx, `WITH RECURSIVE tree AS (
+			SELECT id, 0 AS depth FROM records
+			WHERE (tenant_id,project_id,id)=($1,$2,$3) AND archived_at IS NULL AND deleted_at IS NULL
+			UNION ALL
+			SELECT r.id, t.depth+1 FROM tree t
+			JOIN tasks task ON (task.tenant_id,task.project_id,task.owner_id)=($1,$2,t.id)
+			JOIN records r ON (r.tenant_id,r.project_id,r.id)=(task.tenant_id,task.project_id,task.id)
+			WHERE t.depth < 16 AND r.archived_at IS NULL AND r.deleted_at IS NULL
+		) SELECT EXISTS (SELECT 1 FROM tree WHERE id=$4)`,
+			access.actor.TenantID, access.projectID, rootID, endpoint.RecordID).Scan(&inPlan)
+		if err != nil {
+			return err
+		}
+		if !inPlan {
+			return invisibleRecord()
+		}
+		if err := access.requireRecordVisibility(ctx, endpoint.RecordID, true); err != nil {
+			return err
+		}
+	}
+	if endpoint.NodeID != "" {
+		record, err := findRecord(ctx, access.tx, access.actor.TenantID, access.projectID, endpoint.RecordID)
+		if err != nil {
+			return err
+		}
+		return validateRecordTaskOwnerNode(ctx, access, record, endpoint.NodeID, false)
+	}
+	return nil
 }

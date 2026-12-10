@@ -58,13 +58,13 @@ func TestRecordPlanNodeContainmentOnPostgres(t *testing.T) {
 	}
 	input := store.RecordPlanScheduleInput{ContainNodeID: "intake"}
 	preview := func() (store.RecordPlanSchedulePreview, error) {
-		return repo.PreviewRecordPlanSchedule(ctx, admin, project.ID, root.ID, input)
+		return store.PlanningForTest(repo).PreviewRecordPlanSchedule(ctx, admin, project.ID, root.ID, input)
 	}
 	apply := func(p store.RecordPlanSchedulePreview) (store.RecordPlanScheduleApplyResult, error) {
-		return repo.ApplyRecordPlanSchedule(ctx, admin, project.ID, root.ID, store.ApplyRecordPlanScheduleInput{RecordPlanScheduleInput: input, PreviewHash: p.PreviewHash})
+		return store.PlanningForTest(repo).ApplyRecordPlanSchedule(ctx, admin, project.ID, root.ID, store.ApplyRecordPlanScheduleInput{RecordPlanScheduleInput: input, PreviewHash: p.PreviewHash})
 	}
 	undo := func(receipt string) (store.RecordPlanScheduleApplyResult, error) {
-		return repo.UndoRecordPlanSchedule(ctx, admin, project.ID, root.ID, receipt)
+		return store.PlanningForTest(repo).UndoRecordPlanSchedule(ctx, admin, project.ID, root.ID, receipt)
 	}
 	before := readPlan()
 	for _, row := range before.Rows {
@@ -88,7 +88,7 @@ func TestRecordPlanNodeContainmentOnPostgres(t *testing.T) {
 		*proposed.Items[0].Schedule.EstimateMinutes != 0 || !reflect.DeepEqual(readPlan(), before) {
 		t.Fatalf("wrong or mutating containment preview: %+v", proposed)
 	}
-	_, err = repo.PreviewRecordPlanSchedule(ctx, editor, project.ID, root.ID, store.RecordPlanScheduleInput{ContainNodeID: "build"})
+	_, err = store.PlanningForTest(repo).PreviewRecordPlanSchedule(ctx, editor, project.ID, root.ID, store.RecordPlanScheduleInput{ContainNodeID: "build"})
 	requireDomainError(t, err, http.StatusForbidden, "record_plan_schedule_authority_required")
 	applied, err := apply(proposed)
 	must(t, err)
@@ -168,6 +168,6 @@ func TestRecordPlanNodeContainmentOnPostgres(t *testing.T) {
 		t.Fatal("conflicting coverage changed current dates")
 	}
 	createTask("private-task", "调用者不可见的边界", "intake", "2026-12-01", "2026-12-30")
-	_, err = repo.PreviewRecordPlanSchedule(ctx, editor, project.ID, root.ID, store.RecordPlanScheduleInput{ContainNodeID: "intake"})
+	_, err = store.PlanningForTest(repo).PreviewRecordPlanSchedule(ctx, editor, project.ID, root.ID, store.RecordPlanScheduleInput{ContainNodeID: "intake"})
 	requireDomainError(t, err, http.StatusForbidden, "record_plan_schedule_authority_required")
 }

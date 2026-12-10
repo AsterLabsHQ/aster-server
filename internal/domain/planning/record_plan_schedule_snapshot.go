@@ -9,6 +9,7 @@ import (
 	"errors"
 	"slices"
 
+	"ones.local/backend/internal/authzsql"
 	"ones.local/backend/internal/planningkit"
 	"ones.local/backend/internal/platform/errs"
 	"ones.local/backend/internal/workitemkit"
@@ -17,18 +18,21 @@ import (
 const recordPlanScheduleAlgorithmVersion = 7
 
 type recordPlanScheduleSnapshot struct {
-	root                 workitemkit.Record
-	settings             RecordPlanSettings
-	calendar             TenantWorkCalendar
-	rows                 []RecordPlanRow
-	edges                []recordPlanScheduleEdge
-	containment          *recordPlanNodeContainment
-	autoContainment      *recordPlanAutoContainment
-	milestone            *recordPlanNodeContainment
-	otherMilestones      []*recordPlanNodeContainment
-	scheduleFlow         *workitemkit.RecordFlowSnapshot
-	scheduleParticipants map[string]bool
-	hash                 string
+	root                      workitemkit.Record
+	settings                  RecordPlanSettings
+	calendar                  TenantWorkCalendar
+	rows                      []RecordPlanRow
+	edges                     []recordPlanScheduleEdge
+	containment               *recordPlanNodeContainment
+	autoContainment           *recordPlanAutoContainment
+	milestone                 *recordPlanNodeContainment
+	otherMilestones           []*recordPlanNodeContainment
+	milestoneBoundaryTasks    map[string]bool
+	milestoneAuthorityNodeIDs []string
+	scheduleFlow              *workitemkit.RecordFlowSnapshot
+	scheduleParticipants      map[string]bool
+	changeContainment         *recordPlanScheduleChangeContainment
+	hash                      string
 }
 
 type recordPlanScheduleAppliedChange struct {
@@ -78,6 +82,22 @@ func completeScheduleProjectRevisions(ctx context.Context, tx *sql.Tx, actor Act
 		revisions[projectID] = revision
 	}
 	return revisions, nil
+}
+
+func authorizeScheduleTopology(ctx context.Context, tx *sql.Tx, actor Actor, write bool) (context.Context, error) {
+	if actor.IsApplication() {
+		return ctx, applicationOperationForbidden()
+	}
+	return authorizePlanTopologyForCommand(ctx, tx, actor, write, completeScheduleAuthorityRequired())
+}
+
+func (s *Service) writeCompleteRecordPlanSchedule(ctx context.Context, actor Actor, projectID string,
+	command func(context.Context, planAccess, int64) error,
+) error {
+	if actor.IsApplication() {
+		return applicationOperationForbidden()
+	}
+	return s.writePlanTopologyProject(ctx, actor, projectID, completeScheduleAuthorityRequired(), command)
 }
 
 func (s *Service) writePlanTopologyProject(ctx context.Context, actor Actor, projectID string, denied error,
@@ -153,12 +173,22 @@ func loadRecordPlanScheduleSnapshot(ctx context.Context, access planAccess, conf
 		return recordPlanScheduleSnapshot{}, err
 	}
 	autoContainment := input.MilestoneNodeID != "" || ((input.Direction == "forward" || input.Direction == "backward") && input.Change == nil && input.ContainNodeID == "")
-	snapshot, err := loadRecordPlanSchedulePartWithContainment(ctx, access, rootID, autoContainment)
+	snapshot, err := loadRecordPlanSchedulePartWithContainment(ctx, access, rootID, input.ContainNodeID, autoContainment)
 	if err != nil {
 		return recordPlanScheduleSnapshot{}, err
 	}
 	if err := requireRecordPlanScheduleEdgeScope(snapshot.rows, snapshot.edges); err != nil {
 		return recordPlanScheduleSnapshot{}, err
+	}
+	if input.MilestoneNodeID != "" {
+		snapshot.milestone, err = loadRecordPlanScheduleMilestone(ctx, access, snapshot, input.MilestoneNodeID)
+		if err != nil {
+			return recordPlanScheduleSnapshot{}, err
+		}
+		snapshot.otherMilestones, err = loadRecordPlanScheduleOtherMilestones(ctx, access, snapshot)
+		if err != nil {
+			return recordPlanScheduleSnapshot{}, err
+		}
 	}
 	var scope crossProjectScheduleCoordinates
 	scope.addRows(access.projectID, snapshot.rows)
@@ -173,16 +203,148 @@ func loadRecordPlanScheduleSnapshot(ctx context.Context, access planAccess, conf
 	if err != nil {
 		return recordPlanScheduleSnapshot{}, err
 	}
+	if input.Change != nil {
+		if err := snapshot.loadChangeContainment(ctx, access, input.Direction, *input.Change); err != nil {
+			return recordPlanScheduleSnapshot{}, err
+		}
+	}
 	snapshot.hash, err = snapshot.previewHash(access, configRevision, input)
 	return snapshot, err
 }
 
-func loadRecordPlanSchedulePart(ctx context.Context, access planAccess, rootID string) (recordPlanScheduleSnapshot, error) {
-	return loadRecordPlanSchedulePartWithContainment(ctx, access, rootID, false)
+func (snapshot *recordPlanScheduleSnapshot) loadChangeContainment(ctx context.Context, access planAccess, direction string, change RecordPlanScheduleChange) error {
+	if recordPlanScheduleHasUnchangedExactDates(snapshot.rows, change) {
+		return nil
+	}
+	containment, err := loadRecordPlanAutoContainmentWithParticipants(ctx, access, snapshot.root.ID,
+		snapshot.scheduleFlow, snapshot.rows, snapshot.scheduleParticipants)
+	if err != nil {
+		return err
+	}
+	step := recordPlanScheduleChangeStep(direction)
+	if containment != nil && recordPlanScheduleHasUnchangedAnchoredDates(ctx, snapshot.calendar, snapshot.rows, change, step) {
+		return nil
+	}
+	snapshot.changeContainment = &recordPlanScheduleChangeContainment{RowID: change.RowID, Direction: direction}
+	if containment == nil {
+		return nil
+	}
+	scope, err := selectRecordPlanChangeContainmentScope(snapshot.rows, snapshot.edges, change.RowID, step, containment.Pairs)
+	if err != nil {
+		return err
+	}
+	if len(scope.pairs) == 0 {
+		return nil
+	}
+	containment.Pairs = scope.pairs
+	snapshot.autoContainment = containment
+	snapshot.changeContainment.AuthorityNodeIDs = restrictedRecordPlanScheduleNodeIDs(snapshot.scheduleFlow, scope.relevantRowIDs)
+	return nil
 }
 
-func loadRecordPlanSchedulePartWithContainment(ctx context.Context, access planAccess, rootID string, autoContainment bool) (recordPlanScheduleSnapshot, error) {
-	snapshot, flow, err := loadRecordPlanSchedulePartRows(ctx, access, rootID)
+func recordPlanScheduleHasUnchangedExactDates(rows []RecordPlanRow, change RecordPlanScheduleChange) bool {
+	if change.Schedule == nil {
+		return false
+	}
+	index := slices.IndexFunc(rows, func(row RecordPlanRow) bool { return row.ID == change.RowID })
+	if index < 0 {
+		return false
+	}
+	start, due, _ := rows[index].Schedule.Columns()
+	return start == change.Schedule.StartDate && due == change.Schedule.DueDate
+}
+
+func recordPlanScheduleHasUnchangedAnchoredDates(ctx context.Context, calendar TenantWorkCalendar, rows []RecordPlanRow,
+	change RecordPlanScheduleChange, step int) bool {
+	if change.Schedule != nil || (change.Date == "" && change.Workdays == nil && change.PlannedDuration == nil) {
+		return false
+	}
+	index := slices.IndexFunc(rows, func(row RecordPlanRow) bool { return row.ID == change.RowID })
+	if index < 0 {
+		return false
+	}
+	item, _, err := prepareRecordPlanChange(ctx, newWorkCalendarEvaluator(calendar), rows[index], change, step)
+	return err == nil && !recordPlanChangeMovesDates(item)
+}
+
+func loadRecordPlanScheduleMilestone(ctx context.Context, access planAccess, snapshot recordPlanScheduleSnapshot, nodeID string) (*recordPlanNodeContainment, error) {
+	if err := validateRecordTaskOwnerNode(ctx, access, snapshot.root, nodeID, false); err != nil {
+		return nil, err
+	}
+	rows := indexBy(snapshot.rows, func(row RecordPlanRow) string { return row.ID })
+	anchor := (planningkit.PlanActivityEndpoint{RecordID: snapshot.root.ID, NodeID: nodeID}).ID()
+	if row := rows[anchor]; row.Kind != "node" || !row.IsMilestone {
+		return nil, invalid("invalid_record_milestone_schedule", "请选择当前计划表中的里程碑节点")
+	}
+	milestone, err := loadRecordPlanNodeContainment(ctx, access, snapshot.root.ID, nodeID)
+	if err != nil {
+		return nil, err
+	}
+	for _, task := range milestone.Tasks {
+		if rows[planningkit.RecordPlanRowID(task.ID)].Kind != "task" {
+			return nil, incompleteRecordPlanScheduleScope()
+		}
+	}
+	return milestone, nil
+}
+
+func loadRecordPlanScheduleOtherMilestones(ctx context.Context, access planAccess, snapshot recordPlanScheduleSnapshot) ([]*recordPlanNodeContainment, error) {
+	var nodeIDs []string
+	anchor := snapshot.milestone
+	for _, row := range snapshot.rows {
+		if row.Kind == "node" && row.IsMilestone && row.NodeID != anchor.NodeID && recordPlanScheduleRowBoundaryDate(row, "finish") != "" {
+			nodeIDs = append(nodeIDs, row.NodeID)
+		}
+	}
+	if len(nodeIDs) == 0 {
+		return nil, nil
+	}
+	slices.Sort(nodeIDs)
+	type boundTask struct {
+		nodeID string
+		task   recordPlanNodeContainmentTask
+	}
+	qRows, qErr := access.tx.QueryContext(ctx, `SELECT binding.owner_node_id,task.id,task.revision,
+		COALESCE(to_char(task.planned_start_date,'YYYY-MM-DD'),''),COALESCE(to_char(task.planned_due_date,'YYYY-MM-DD'),'')
+		FROM records r JOIN record_node_task_bindings binding ON `+planningkit.CurrentRecordTaskNodeScopeSQL+`
+		JOIN records task ON (task.tenant_id,task.project_id,task.id)=
+			(binding.tenant_id,binding.project_id,binding.task_id)
+		WHERE (r.tenant_id,r.project_id,r.id)=($1,$2,$3) AND binding.owner_node_id=ANY($4::text[])
+		AND `+authzsql.RowVisible(authzsql.Table("task"), authzsql.Param(5), authzsql.Param(6), authzsql.Active)+`
+		ORDER BY binding.owner_node_id COLLATE "C",task.id`, access.tenantID(), access.projectID,
+		snapshot.root.ID, nodeIDs, access.memberID(), access.admin)
+	bindings, err := scanRows(qRows, qErr, func(row scanner) (boundTask, error) {
+		var binding boundTask
+		err := row.Scan(&binding.nodeID, &binding.task.ID, &binding.task.Revision, &binding.task.StartDate, &binding.task.DueDate)
+		return binding, err
+	})
+	if err != nil {
+		return nil, err
+	}
+	rows := indexBy(snapshot.rows, func(row RecordPlanRow) string { return row.ID })
+	tasksByNode := make(map[string][]recordPlanNodeContainmentTask, len(nodeIDs))
+	for _, binding := range bindings {
+		if rows[planningkit.RecordPlanRowID(binding.task.ID)].Kind != "task" {
+			return nil, incompleteRecordPlanScheduleScope()
+		}
+		tasksByNode[binding.nodeID] = append(tasksByNode[binding.nodeID], binding.task)
+	}
+	result := make([]*recordPlanNodeContainment, 0, len(nodeIDs))
+	for _, nodeID := range nodeIDs {
+		result = append(result, &recordPlanNodeContainment{
+			NodeID: nodeID, WorkflowID: anchor.WorkflowID,
+			WorkflowRevision: anchor.WorkflowRevision, WorkflowEpoch: anchor.WorkflowEpoch, Tasks: tasksByNode[nodeID],
+		})
+	}
+	return result, nil
+}
+
+func loadRecordPlanSchedulePart(ctx context.Context, access planAccess, rootID string) (recordPlanScheduleSnapshot, error) {
+	return loadRecordPlanSchedulePartWithContainment(ctx, access, rootID, "", false)
+}
+
+func loadRecordPlanSchedulePartWithContainment(ctx context.Context, access planAccess, rootID, nodeID string, autoContainment bool) (recordPlanScheduleSnapshot, error) {
+	snapshot, flow, err := loadRecordPlanSchedulePartRowsWithContainment(ctx, access, rootID, nodeID)
 	if err != nil {
 		return recordPlanScheduleSnapshot{}, err
 	}
@@ -213,9 +375,18 @@ func loadRecordPlanSchedulePartWithContainment(ctx context.Context, access planA
 }
 
 func loadRecordPlanSchedulePartRows(ctx context.Context, access planAccess, rootID string) (recordPlanScheduleSnapshot, *workitemkit.RecordFlowSnapshot, error) {
+	return loadRecordPlanSchedulePartRowsWithContainment(ctx, access, rootID, "")
+}
+
+func loadRecordPlanSchedulePartRowsWithContainment(ctx context.Context, access planAccess, rootID, nodeID string) (recordPlanScheduleSnapshot, *workitemkit.RecordFlowSnapshot, error) {
 	root, err := requireRecordPlanScheduleRoot(ctx, access, rootID)
 	if err != nil {
 		return recordPlanScheduleSnapshot{}, nil, err
+	}
+	if nodeID != "" {
+		if err := validateRecordTaskOwnerNode(ctx, access, root, nodeID, false); err != nil {
+			return recordPlanScheduleSnapshot{}, nil, err
+		}
 	}
 	settings, err := loadRecordPlanSettings(ctx, access.tx, access.tenantID(), access.projectID, rootID)
 	if err != nil {
@@ -225,7 +396,14 @@ func loadRecordPlanSchedulePartRows(ctx context.Context, access planAccess, root
 	if err != nil {
 		return recordPlanScheduleSnapshot{}, nil, err
 	}
-	return recordPlanScheduleSnapshot{root: root, settings: settings, rows: rows}, flow, nil
+	snapshot := recordPlanScheduleSnapshot{root: root, settings: settings, rows: rows}
+	if nodeID != "" {
+		snapshot.containment, err = loadRecordPlanNodeContainment(ctx, access, rootID, nodeID)
+		if err != nil {
+			return recordPlanScheduleSnapshot{}, nil, err
+		}
+	}
+	return snapshot, flow, nil
 }
 
 func recordPlanScheduleChangeStep(direction string) int {

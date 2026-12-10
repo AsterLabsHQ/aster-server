@@ -314,7 +314,7 @@ func createAuthzEventRecord(t *testing.T, workItems *domainworkitem.Service, act
 func newAuthzEventHTTPProbe(t *testing.T, repo *store.Store, identity *domainidentity.Service, platform *domain.Service, notifications notificationapi.Service, token string) func(string, string) testworld.Fetch {
 	t.Helper()
 	handler := kratoshttp.NewServer(kratoshttp.Timeout(10 * time.Second))
-	requireAuthzEventSuccess(t, api.Register(handler, repo, api.Config{Identity: identity, OpenPlatform: platform, Notifications: notifications}))
+	requireAuthzEventSuccess(t, api.Register(handler, api.Config{Identity: identity, OpenPlatform: platform, Notifications: notifications}))
 	server := httptest.NewServer(handler)
 	t.Cleanup(server.Close)
 	h := configurationHTTP{t: t, ctx: t.Context(), server: server}

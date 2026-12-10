@@ -13,7 +13,6 @@ import (
 )
 
 type crossSpaceSyncHTTPTestStore struct {
-	Store
 	crossSpaceTestService
 	path  [3]string
 	grant store.CrossSpaceSyncGrantInput

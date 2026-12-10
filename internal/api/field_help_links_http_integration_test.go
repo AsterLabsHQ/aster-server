@@ -42,7 +42,7 @@ func TestFieldHelpLinksHTTPOnPostgres(t *testing.T) {
 	}
 	admin := memberAuth(tenant.Setup.MemberID)
 	handler := kratoshttp.NewServer(kratoshttp.Timeout(10 * time.Second))
-	if err := api.Register(handler, repo, api.Config{Identity: identity, Definition: newDefinitionTestService(db, identity), OpenPlatform: newOpenPlatformTestService(db), WorkItem: newWorkItemTestService(db, repo)}); err != nil {
+	if err := api.Register(handler, api.Config{Identity: identity, Definition: newDefinitionTestService(db, identity), OpenPlatform: newOpenPlatformTestService(db), WorkItem: newWorkItemTestService(db, repo)}); err != nil {
 		t.Fatal(err)
 	}
 	server := httptest.NewServer(handler)

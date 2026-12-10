@@ -1,7 +1,7 @@
-package api
+package planning
 
 import (
-	"encoding/hex"
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -9,83 +9,178 @@ import (
 	"time"
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
-	"ones.local/backend/internal/store"
+
+	"ones.local/backend/internal/authz"
+	domainplanning "ones.local/backend/internal/domain/planning"
+	"ones.local/backend/internal/planningkit"
 )
 
-func (s service) discoverRecordPlanScheduleScope(ctx kratoshttp.Context, actor store.Principal) error {
+// RecordPlanScheduleStore is the narrow domain interface for single-project and
+// cross-project smart scheduling, scope discovery, and undo routes.
+type RecordPlanScheduleStore interface {
+	DiscoverRecordPlanScheduleScope(ctx context.Context, actor planningkit.Actor, projectID, recordID string) (domainplanning.RecordPlanScheduleScope, error)
+	PreviewRecordPlanSchedule(ctx context.Context, actor planningkit.Actor, projectID, recordID string, input domainplanning.RecordPlanScheduleInput) (domainplanning.RecordPlanSchedulePreview, error)
+	ApplyRecordPlanSchedule(ctx context.Context, actor planningkit.Actor, projectID, recordID string, input domainplanning.ApplyRecordPlanScheduleInput) (domainplanning.RecordPlanScheduleApplyResult, error)
+	UndoRecordPlanSchedule(ctx context.Context, actor planningkit.Actor, projectID, recordID, applicationID string) (domainplanning.RecordPlanScheduleApplyResult, error)
+	PreviewCrossProjectPlanSchedule(ctx context.Context, actor planningkit.Actor, input domainplanning.CrossProjectPlanScheduleInput) (domainplanning.CrossProjectPlanSchedulePreview, error)
+	ApplyCrossProjectPlanSchedule(ctx context.Context, actor planningkit.Actor, input domainplanning.ApplyCrossProjectPlanScheduleInput) (domainplanning.CrossProjectPlanScheduleApplyResult, error)
+	UndoCrossProjectPlanSchedule(ctx context.Context, actor planningkit.Actor, applicationID string) (domainplanning.CrossProjectPlanScheduleApplyResult, error)
+}
+
+// ValidRecordPlanPreviewHash reports whether value is a canonical 64-char lowercase hex SHA-256 hash.
+func ValidRecordPlanPreviewHash(value string) bool {
+	return validRecordPlanPreviewHash(value)
+}
+
+// RecordPlanScheduleRoutes returns the 7 single-project and cross-project
+// schedule routes in exact router registration order.
+func (h *Handler) RecordPlanScheduleRoutes() []ActorRoute {
+	return []ActorRoute{
+		{
+			Entry: authz.HTTPEntry{
+				Method:      http.MethodPost,
+				Path:        "/open/v1/cross-project-plan-schedules:preview",
+				Credentials: authz.MemberCredentials,
+			},
+			Handler: h.previewCrossProjectPlanSchedule,
+		},
+		{
+			Entry: authz.HTTPEntry{
+				Method:      http.MethodPost,
+				Path:        "/open/v1/cross-project-plan-schedules:apply",
+				Credentials: authz.MemberCredentials,
+			},
+			Handler: h.applyCrossProjectPlanSchedule,
+		},
+		{
+			Entry: authz.HTTPEntry{
+				Method:      http.MethodPost,
+				Path:        "/open/v1/cross-project-plan-schedules:undo",
+				Credentials: authz.MemberCredentials,
+			},
+			Handler: h.undoCrossProjectPlanSchedule,
+		},
+		{
+			Entry: authz.HTTPEntry{
+				Method:      http.MethodGet,
+				Path:        "/open/v1/projects/{projectId}/records/{recordId}/plan/schedule-scope",
+				Credentials: authz.MemberCredentials,
+			},
+			Handler: h.discoverRecordPlanScheduleScope,
+		},
+		{
+			Entry: authz.HTTPEntry{
+				Method:      http.MethodPost,
+				Path:        "/open/v1/projects/{projectId}/records/{recordId}/plan/schedule:preview",
+				Credentials: authz.MemberCredentials,
+			},
+			Handler: h.previewRecordPlanSchedule,
+		},
+		{
+			Entry: authz.HTTPEntry{
+				Method:      http.MethodPost,
+				Path:        "/open/v1/projects/{projectId}/records/{recordId}/plan/schedule:apply",
+				Credentials: authz.MemberCredentials,
+			},
+			Handler: h.applyRecordPlanSchedule,
+		},
+		{
+			Entry: authz.HTTPEntry{
+				Method:      http.MethodPost,
+				Path:        "/open/v1/projects/{projectId}/records/{recordId}/plan/schedule:undo",
+				Credentials: authz.MemberCredentials,
+			},
+			Handler: h.undoRecordPlanSchedule,
+		},
+	}
+}
+
+func (h *Handler) discoverRecordPlanScheduleScope(ctx kratoshttp.Context, actor planningkit.Actor) error {
 	vars := ctx.Vars()
 	projectID, recordID := vars.Get("projectId"), vars.Get("recordId")
 	if !validIdentifier(projectID) || !validIdentifier(recordID) {
-		return writeError(ctx, http.StatusBadRequest, "invalid_identifier", "invalid project or work item identifier")
+		return h.writeError(ctx, http.StatusBadRequest, "invalid_identifier", "invalid project or work item identifier", nil)
 	}
 	if ctx.Request().URL.RawQuery != "" {
-		return writeError(ctx, http.StatusBadRequest, "invalid_query", "schedule scope discovery takes no query parameters")
+		return h.writeError(ctx, http.StatusBadRequest, "invalid_query", "schedule scope discovery takes no query parameters", nil)
 	}
-	scope, err := s.storage.DiscoverRecordPlanScheduleScope(ctx, actor, projectID, recordID)
+	if h.planSchedule == nil {
+		return h.handleError(ctx, actor.RequestID, errors.New("record plan schedule service not configured"))
+	}
+	scope, err := h.planSchedule.DiscoverRecordPlanScheduleScope(ctx, actor, projectID, recordID)
 	if err != nil {
-		return s.storeError(ctx, actor.RequestID, err)
+		return h.handleError(ctx, actor.RequestID, err)
 	}
 	return ctx.JSON(http.StatusOK, scope)
 }
 
-func (s service) previewRecordPlanSchedule(ctx kratoshttp.Context, actor store.Principal) error {
+func (h *Handler) previewRecordPlanSchedule(ctx kratoshttp.Context, actor planningkit.Actor) error {
 	vars := ctx.Vars()
 	projectID, recordID := vars.Get("projectId"), vars.Get("recordId")
 	if !validIdentifier(projectID) || !validIdentifier(recordID) {
-		return writeError(ctx, http.StatusBadRequest, "invalid_identifier", "invalid project or work item identifier")
+		return h.writeError(ctx, http.StatusBadRequest, "invalid_identifier", "invalid project or work item identifier", nil)
 	}
-	input, ok := readJSONWithValidator[store.RecordPlanScheduleInput](ctx, maxRecordValueJSONBody, func(raw []byte) error {
+	var input domainplanning.RecordPlanScheduleInput
+	if !h.readJSONWithValidator(ctx, maxRecordValueJSONBody, func(raw []byte) error {
 		return validateRecordPlanScheduleJSON(raw, false)
-	})
-	if !ok {
+	}, &input) {
 		return nil
 	}
-	preview, err := s.storage.PreviewRecordPlanSchedule(ctx, actor, projectID, recordID, input)
+	if h.planSchedule == nil {
+		return h.handleError(ctx, actor.RequestID, errors.New("record plan schedule service not configured"))
+	}
+	preview, err := h.planSchedule.PreviewRecordPlanSchedule(ctx, actor, projectID, recordID, input)
 	if err != nil {
-		return s.storeError(ctx, actor.RequestID, err)
+		return h.handleError(ctx, actor.RequestID, err)
 	}
 	return ctx.JSON(http.StatusOK, preview)
 }
 
-func (s service) applyRecordPlanSchedule(ctx kratoshttp.Context, actor store.Principal) error {
+func (h *Handler) applyRecordPlanSchedule(ctx kratoshttp.Context, actor planningkit.Actor) error {
 	vars := ctx.Vars()
 	projectID, recordID := vars.Get("projectId"), vars.Get("recordId")
 	if !validIdentifier(projectID) || !validIdentifier(recordID) {
-		return writeError(ctx, http.StatusBadRequest, "invalid_identifier", "invalid project or work item identifier")
+		return h.writeError(ctx, http.StatusBadRequest, "invalid_identifier", "invalid project or work item identifier", nil)
 	}
-	input, ok := readJSONWithValidator[store.ApplyRecordPlanScheduleInput](ctx, maxRecordValueJSONBody, func(raw []byte) error {
+	var input domainplanning.ApplyRecordPlanScheduleInput
+	if !h.readJSONWithValidator(ctx, maxRecordValueJSONBody, func(raw []byte) error {
 		return validateRecordPlanScheduleJSON(raw, true)
-	})
-	if !ok {
+	}, &input) {
 		return nil
 	}
-	result, err := s.storage.ApplyRecordPlanSchedule(ctx, actor, projectID, recordID, input)
+	if h.planSchedule == nil {
+		return h.handleError(ctx, actor.RequestID, errors.New("record plan schedule service not configured"))
+	}
+	result, err := h.planSchedule.ApplyRecordPlanSchedule(ctx, actor, projectID, recordID, input)
 	if err != nil {
-		return s.storeError(ctx, actor.RequestID, err)
+		return h.handleError(ctx, actor.RequestID, err)
 	}
 	return ctx.JSON(http.StatusOK, result)
 }
 
-func (s service) undoRecordPlanSchedule(ctx kratoshttp.Context, actor store.Principal) error {
+func (h *Handler) undoRecordPlanSchedule(ctx kratoshttp.Context, actor planningkit.Actor) error {
 	vars := ctx.Vars()
 	projectID, recordID := vars.Get("projectId"), vars.Get("recordId")
 	if !validIdentifier(projectID) || !validIdentifier(recordID) {
-		return writeError(ctx, http.StatusBadRequest, "invalid_identifier", "invalid project or work item identifier")
+		return h.writeError(ctx, http.StatusBadRequest, "invalid_identifier", "invalid project or work item identifier", nil)
 	}
-	input, ok := readJSONWithValidator[struct {
+	var input struct {
 		ApplicationID string `json:"applicationId"`
-	}](ctx, maxJSONBody, func(raw []byte) error {
+	}
+	if !h.readJSONWithValidator(ctx, maxPlanningJSONBody, func(raw []byte) error {
 		return validateObjectProperties(raw, "applicationId")
-	})
-	if !ok {
+	}, &input) {
 		return nil
 	}
 	if !validIdentifier(input.ApplicationID) {
-		return writeError(ctx, http.StatusBadRequest, "invalid_identifier", "invalid schedule application identifier")
+		return h.writeError(ctx, http.StatusBadRequest, "invalid_identifier", "invalid schedule application identifier", nil)
 	}
-	result, err := s.storage.UndoRecordPlanSchedule(ctx, actor, projectID, recordID, input.ApplicationID)
+	if h.planSchedule == nil {
+		return h.handleError(ctx, actor.RequestID, errors.New("record plan schedule service not configured"))
+	}
+	result, err := h.planSchedule.UndoRecordPlanSchedule(ctx, actor, projectID, recordID, input.ApplicationID)
 	if err != nil {
-		return s.storeError(ctx, actor.RequestID, err)
+		return h.handleError(ctx, actor.RequestID, err)
 	}
 	return ctx.JSON(http.StatusOK, result)
 }
@@ -148,22 +243,17 @@ func validateRecordPlanScheduleJSON(raw []byte, applying bool) error {
 		case "change":
 			return validateRecordPlanScheduleChangeJSON(value)
 		case "durations":
-			return validateRecordPlanArray(value, 551, validateRecordPlanScheduleDurationJSON)
+			return ValidateRecordPlanArray(value, 551, validateRecordPlanScheduleDurationJSON)
 		case "fixedRowIds":
-			return validateRecordPlanArray(value, 551, validateRecordPlanScheduleRowJSON)
+			return ValidateRecordPlanArray(value, 551, validateRecordPlanScheduleRowJSON)
 		}
 		return nil
 	})
 }
 
-func validRecordPlanPreviewHash(value string) bool {
-	_, err := hex.DecodeString(value)
-	return len(value) == 64 && strings.ToLower(value) == value && err == nil
-}
-
 func validateRecordPlanScheduleRowJSON(raw json.RawMessage) error {
 	var id string
-	if json.Unmarshal(raw, &id) != nil || !validPlanActivityID(id) {
+	if json.Unmarshal(raw, &id) != nil || !ValidPlanActivityID(id) {
 		return errors.New("invalid plan activity identifier")
 	}
 	return nil
@@ -192,14 +282,14 @@ func validateRecordPlanScheduleChangeJSON(raw []byte) error {
 		RowID      string          `json:"rowId"`
 		KeepRowIDs json.RawMessage `json:"keepRowIds"`
 	}
-	if json.Unmarshal(raw, &change) != nil || !validPlanActivityID(change.RowID) {
+	if json.Unmarshal(raw, &change) != nil || !ValidPlanActivityID(change.RowID) {
 		return errors.New("a valid plan activity row is required")
 	}
 	if err := change.validate(change.RowID); err != nil {
 		return err
 	}
 	if len(change.KeepRowIDs) > 0 {
-		return validateRecordPlanArray(change.KeepRowIDs, 550, validateRecordPlanScheduleRowJSON)
+		return ValidateRecordPlanArray(change.KeepRowIDs, 550, validateRecordPlanScheduleRowJSON)
 	}
 	return nil
 }
@@ -248,7 +338,7 @@ func validateRecordPlanScheduleExactJSON(raw []byte) error {
 	if err := validateObjectProperties(raw, "startDate", "dueDate", "estimateMinutes"); err != nil {
 		return err
 	}
-	var schedule store.Schedule
+	var schedule domainplanning.Schedule
 	if json.Unmarshal(raw, &schedule) != nil || !validRecordPlanDate(schedule.StartDate) ||
 		!validRecordPlanDate(schedule.DueDate) || schedule.DueDate < schedule.StartDate ||
 		(schedule.EstimateMinutes != nil && (*schedule.EstimateMinutes < 0 || *schedule.EstimateMinutes > 525600)) {
@@ -261,8 +351,8 @@ func validateRecordPlanScheduleDurationJSON(raw json.RawMessage) error {
 	if err := validateObjectProperties(raw, "rowId", "workdays"); err != nil {
 		return err
 	}
-	var input store.RecordPlanScheduleDuration
-	if json.Unmarshal(raw, &input) != nil || !validPlanActivityID(input.RowID) || input.Workdays < 1 || input.Workdays > 366 {
+	var input domainplanning.RecordPlanScheduleDuration
+	if json.Unmarshal(raw, &input) != nil || !ValidPlanActivityID(input.RowID) || input.Workdays < 1 || input.Workdays > 366 {
 		return errors.New("activity row and workdays between 1 and 366 are required")
 	}
 	return nil

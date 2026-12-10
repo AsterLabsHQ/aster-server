@@ -22,7 +22,7 @@ func TestProjectRecyclePreservesNodeStartQueueOnPostgres(t *testing.T) {
 		VALUES ($1, $2, $3) RETURNING id`, actor.TenantID, project.ID, record.ID).Scan(&jobID))
 	parked, err := definitionServiceForTest(repo).DeleteProject(ctx, definitionActorForTest(actor), project.ID, 1)
 	must(t, err)
-	worked, err := repo.RunNextCrossProjectNodeStart(ctx)
+	worked, err := store.PlanningForTest(repo).RunNextCrossProjectNodeStart(ctx)
 	must(t, err)
 	if worked {
 		t.Fatal("worker processed a wakeup for a recycled project")
@@ -35,7 +35,7 @@ func TestProjectRecyclePreservesNodeStartQueueOnPostgres(t *testing.T) {
 	_, err = definitionServiceForTest(repo).RestoreProjectFromRecycleBin(ctx, definitionActorForTest(actor), project.ID, parked.Revision)
 	must(t, err)
 	setWorkerSpaceRecycled(t, ctx, db, actor, project.SpaceID, true)
-	worked, err = repo.RunNextCrossProjectNodeStart(ctx)
+	worked, err = store.PlanningForTest(repo).RunNextCrossProjectNodeStart(ctx)
 	must(t, err)
 	if worked {
 		t.Fatal("worker processed a wakeup in a recycled space")
@@ -45,7 +45,7 @@ func TestProjectRecyclePreservesNodeStartQueueOnPostgres(t *testing.T) {
 		t.Fatalf("space recycling changed the wakeup attempt count: %d", attempts)
 	}
 	setWorkerSpaceRecycled(t, ctx, db, actor, project.SpaceID, false)
-	worked, err = repo.RunNextCrossProjectNodeStart(ctx)
+	worked, err = store.PlanningForTest(repo).RunNextCrossProjectNodeStart(ctx)
 	must(t, err)
 	if !worked {
 		t.Fatal("restore did not make the original wakeup eligible again")

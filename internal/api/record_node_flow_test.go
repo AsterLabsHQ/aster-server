@@ -18,7 +18,6 @@ const (
 )
 
 type nodeFlowTestStore struct {
-	Store
 	workItemTestService
 	actor                             store.Principal
 	project                           string

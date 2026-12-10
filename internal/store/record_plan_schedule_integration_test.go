@@ -80,13 +80,13 @@ func TestRecordPlanScheduleOnPostgres(t *testing.T) {
 	}
 	withoutFixed := input
 	withoutFixed.FixedRowIDs = nil
-	_, err = repo.PreviewRecordPlanSchedule(ctx, editor, project.ID, root.ID, withoutFixed)
+	_, err = store.PlanningForTest(repo).PreviewRecordPlanSchedule(ctx, editor, project.ID, root.ID, withoutFixed)
 	requireDomainError(t, err, http.StatusForbidden, "record_plan_schedule_authority_required")
-	before, err := repo.PreviewRecordPlanSchedule(ctx, scheduler, project.ID, root.ID, input)
+	before, err := store.PlanningForTest(repo).PreviewRecordPlanSchedule(ctx, scheduler, project.ID, root.ID, input)
 	must(t, err)
 	apply := func(actor store.Principal, request store.RecordPlanScheduleInput, hash string) (store.RecordPlanScheduleApplyResult, error) {
 		t.Helper()
-		return repo.ApplyRecordPlanSchedule(ctx, actor, project.ID, root.ID, store.ApplyRecordPlanScheduleInput{
+		return store.PlanningForTest(repo).ApplyRecordPlanSchedule(ctx, actor, project.ID, root.ID, store.ApplyRecordPlanScheduleInput{
 			RecordPlanScheduleInput: request, PreviewHash: hash,
 		})
 	}
@@ -102,7 +102,7 @@ func TestRecordPlanScheduleOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = apply(scheduler, input, before.PreviewHash)
 	requireDomainError(t, err, http.StatusConflict, "stale_record_plan_schedule_preview")
-	current, err := repo.PreviewRecordPlanSchedule(ctx, scheduler, project.ID, root.ID, input)
+	current, err := store.PlanningForTest(repo).PreviewRecordPlanSchedule(ctx, scheduler, project.ID, root.ID, input)
 	must(t, err)
 	items := make(map[string]store.RecordPlanScheduleItem, len(current.Items))
 	for _, item := range current.Items {
@@ -141,7 +141,7 @@ func TestRecordPlanScheduleOnPostgres(t *testing.T) {
 	}
 	_, err = apply(scheduler, input, current.PreviewHash)
 	requireDomainError(t, err, http.StatusConflict, "stale_record_plan_schedule_preview")
-	noOp, err := repo.PreviewRecordPlanSchedule(ctx, scheduler, project.ID, root.ID, input)
+	noOp, err := store.PlanningForTest(repo).PreviewRecordPlanSchedule(ctx, scheduler, project.ID, root.ID, input)
 	must(t, err)
 	untouched, err := apply(scheduler, input, noOp.PreviewHash)
 	must(t, err)
@@ -166,11 +166,11 @@ func TestRecordPlanScheduleOnPostgres(t *testing.T) {
 	_, err = db.ExecContext(ctx, `INSERT INTO task_dependencies(tenant_id,project_id,task_id,predecessor_id)
 		VALUES ($1,$2,$3,$4)`, admin.TenantID, project.ID, outside.ID, first.ID)
 	must(t, err)
-	_, err = repo.PreviewRecordPlanSchedule(ctx, scheduler, project.ID, root.ID, input)
+	_, err = store.PlanningForTest(repo).PreviewRecordPlanSchedule(ctx, scheduler, project.ID, root.ID, input)
 	requireDomainError(t, err, http.StatusConflict, "record_plan_schedule_incomplete_scope")
 	_, err = setWorkItemArchived(repo, ctx, admin, project.ID, outside.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, outside.ID), true)
 	must(t, err)
-	_, err = repo.PreviewRecordPlanSchedule(ctx, scheduler, project.ID, root.ID, input)
+	_, err = store.PlanningForTest(repo).PreviewRecordPlanSchedule(ctx, scheduler, project.ID, root.ID, input)
 	must(t, err)
 
 	nestedRoot := create("delivery", root.ID, "有独立节点的子任务", nil)
@@ -181,18 +181,18 @@ func TestRecordPlanScheduleOnPostgres(t *testing.T) {
 		Set: []store.PlanActivityDependency{{PredecessorID: nestedNodeID, Kind: "finish_to_start"}},
 	})
 	must(t, err)
-	_, err = repo.PreviewRecordPlanSchedule(ctx, scheduler, project.ID, root.ID, input)
+	_, err = store.PlanningForTest(repo).PreviewRecordPlanSchedule(ctx, scheduler, project.ID, root.ID, input)
 	requireDomainError(t, err, http.StatusConflict, "record_plan_schedule_incomplete_scope")
 	_, err = store.PlanningForTest(repo).UpdateRecordPlanActivityDependencies(ctx, admin, project.ID, nestedRoot.ID, store.UpdateRecordPlanActivityDependenciesInput{
 		TargetID: "record:" + nestedTarget.ID, Revision: nestedLink.ActivityRevision, Remove: []string{nestedNodeID},
 	})
 	must(t, err)
-	_, err = repo.PreviewRecordPlanSchedule(ctx, scheduler, project.ID, root.ID, input)
+	_, err = store.PlanningForTest(repo).PreviewRecordPlanSchedule(ctx, scheduler, project.ID, root.ID, input)
 	must(t, err)
 
 	hidden := create("private-task", root.ID, "无权限分支", nil)
 	create("public-task", hidden.ID, "隐藏父项下的任务", nil)
-	_, err = repo.PreviewRecordPlanSchedule(ctx, editor, project.ID, root.ID, input)
+	_, err = store.PlanningForTest(repo).PreviewRecordPlanSchedule(ctx, editor, project.ID, root.ID, input)
 	requireDomainError(t, err, http.StatusForbidden, "record_plan_schedule_authority_required")
 	_, err = apply(editor, input, noOp.PreviewHash)
 	requireDomainError(t, err, http.StatusForbidden, "record_plan_schedule_authority_required")

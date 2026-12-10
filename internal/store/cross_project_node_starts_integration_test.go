@@ -117,7 +117,7 @@ func TestCrossProjectNodeStartsOnPostgres(t *testing.T) {
 	drain := func() int {
 		t.Helper()
 		for processed := 0; processed < 10; processed++ {
-			worked, err := repo.RunNextCrossProjectNodeStart(ctx)
+			worked, err := store.PlanningForTest(repo).RunNextCrossProjectNodeStart(ctx)
 			must(t, err)
 			if !worked {
 				return processed
@@ -159,7 +159,7 @@ func TestCrossProjectNodeStartsOnPostgres(t *testing.T) {
 		store.UpdateRecordInput{Revision: task.Revision, Status: &done})
 	stopSource()
 	must(t, err)
-	worked, err := repo.RunNextCrossProjectNodeStart(ctx)
+	worked, err := store.PlanningForTest(repo).RunNextCrossProjectNodeStart(ctx)
 	must(t, err)
 	if worked {
 		t.Fatal("worker should leave a job whose target project is locked")

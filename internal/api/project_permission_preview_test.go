@@ -13,7 +13,6 @@ import (
 )
 
 type projectPermissionPreviewStore struct {
-	Store
 	definitionTestService
 	actor   definition.Actor
 	project string

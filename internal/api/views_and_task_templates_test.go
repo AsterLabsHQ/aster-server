@@ -23,7 +23,6 @@ import (
 const savedViewSettingsRevisionFixture = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 
 type viewsAndTemplatesTestStore struct {
-	Store
 	viewsWriteTestService
 	workItemTestService
 	taskTemplatesTestStore

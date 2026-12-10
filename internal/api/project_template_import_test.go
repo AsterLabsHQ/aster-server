@@ -12,7 +12,6 @@ import (
 )
 
 type projectTemplateImportTestStore struct {
-	Store
 	definitionTestService
 	actor  definition.Actor
 	target string

@@ -42,7 +42,6 @@ type itemList[T any] struct {
 }
 
 type testStore struct {
-	Store
 	definitionTestService
 	workItemTestService
 	projectPrincipal store.Principal
@@ -117,7 +116,7 @@ func TestHealthCheckUsesInjectedProbe(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			server := kratoshttp.NewServer()
-			if err := Register(server, &testStore{}, Config{HealthCheck: tc.probe}); err != nil {
+			if err := Register(server, Config{HealthCheck: tc.probe}); err != nil {
 				t.Fatal(err)
 			}
 			res := httptest.NewRecorder()
@@ -276,7 +275,7 @@ func TestConflictAndOpenAPI(t *testing.T) {
 }
 
 // testServer serves data to the fixture member, who presents testToken.
-func testServer(t *testing.T, data Store, options ...kratoshttp.ServerOption) *kratoshttp.Server {
+func testServer(t *testing.T, data any, options ...kratoshttp.ServerOption) *kratoshttp.Server {
 	t.Helper()
 	server := kratoshttp.NewServer(options...)
 	viewsReader, _ := data.(viewsapi.Reader)
@@ -298,6 +297,7 @@ func testServer(t *testing.T, data Store, options ...kratoshttp.ServerOption) *k
 	planBaselines, _ := data.(planningapi.PlanBaselinesStore)
 	recordPlanDraft, _ := data.(planningapi.RecordPlanDraftStore)
 	crossProjectPlan, _ := data.(planningapi.CrossProjectPlanStore)
+	recordPlanSchedule, _ := data.(planningapi.RecordPlanScheduleStore)
 	planningSvc, _ := data.(planningapi.Service)
 	workItemQueryReader, _ := data.(workitemqueryapi.Reader)
 	workItems, _ := data.(workitemapi.Service)
@@ -307,12 +307,12 @@ func testServer(t *testing.T, data Store, options ...kratoshttp.ServerOption) *k
 	imports, _ := data.(importexportapi.Service)
 	reviews, _ := data.(reviewapi.Service)
 	definition, _ := data.(definitionapi.Service)
-	if err := Register(server, data, Config{
+	if err := Register(server, Config{
 		Identity: testIdentity(data), OpenPlatform: testOpenPlatform(data),
 		HolidayCalendars: holidays, WorkCalendars: workCalendars, PlanningTeams: planningTeams, WorkTime: workTime,
 		DateRuleBindings: dateRuleBindings, PersonalPlan: personalPlan,
 		TaskTemplates: taskTemplates, NodeTasks: nodeTasks, RecordPlan: recordPlan, PlanBaselines: planBaselines,
-		RecordPlanDraft: recordPlanDraft, CrossProjectPlan: crossProjectPlan,
+		RecordPlanDraft: recordPlanDraft, CrossProjectPlan: crossProjectPlan, RecordPlanSchedule: recordPlanSchedule,
 		Planning: planningSvc,
 		Views:    viewsReader, ViewsWrite: viewsWrite, Schedule: scheduleReader, Search: searchReader, SearchWriter: searchWriter, Panorama: panoramaReader, Metrics: metricsReader, WorkItemQuery: workItemQueryReader, WorkItem: workItems,
 		Automation: automations, CrossSpace: crossSpace, Notifications: notifications, ImportExport: imports, Review: reviews, Definition: definition,
@@ -368,7 +368,7 @@ func (platform testResolverOnlyOpenPlatform) ResolveApplicationToken(ctx context
 	return platform.resolver.ResolveApplicationToken(ctx, token)
 }
 
-func testOpenPlatform(data Store) openplatform.Service {
+func testOpenPlatform(data any) openplatform.Service {
 	if platform, ok := data.(openplatform.Service); ok {
 		return platform
 	}
@@ -379,7 +379,7 @@ func testOpenPlatform(data Store) openplatform.Service {
 }
 
 // signedInTestServer sends every request that carries no credential as the fixture member.
-func signedInTestServer(t *testing.T, data Store) *kratoshttp.Server {
+func signedInTestServer(t *testing.T, data any) *kratoshttp.Server {
 	t.Helper()
 	return testServer(t, data, kratoshttp.Filter(func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
@@ -393,7 +393,7 @@ func signedInTestServer(t *testing.T, data Store) *kratoshttp.Server {
 
 // Most handler tests drive the route with a fixture PAT. Endpoints in the
 // identity service still use the test's own port implementation.
-func testIdentity(data Store) identityapi.Service {
+func testIdentity(data any) identityapi.Service {
 	identity, _ := data.(identityapi.Service)
 	return fixtureMemberIdentity{Service: identity}
 }

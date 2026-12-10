@@ -38,6 +38,212 @@ type recordPlanScheduleGraph struct {
 	incoming  []int
 }
 
+func normalizeRecordPlanScheduleInput(input RecordPlanScheduleInput) (RecordPlanScheduleInput, error) {
+	if input.MilestoneNodeID != "" {
+		if !configIdentifier.MatchString(input.MilestoneNodeID) || input.Direction != "" || input.AnchorDate != "" || input.Change != nil || input.ContainNodeID != "" {
+			return RecordPlanScheduleInput{}, invalid("invalid_record_plan_schedule", "里程碑排期须选择一个里程碑节点")
+		}
+		return normalizeRecordPlanBatchOptions(input)
+	}
+	if input.ContainNodeID != "" {
+		if !configIdentifier.MatchString(input.ContainNodeID) || input.Direction != "" || input.AnchorDate != "" ||
+			input.Change != nil || input.Durations != nil || input.FixedRowIDs != nil {
+			return RecordPlanScheduleInput{}, invalid("invalid_record_plan_schedule", "节点日期覆盖须指定节点，且不能混用其他排期参数")
+		}
+		return input, nil
+	}
+	if input.Direction != "forward" && input.Direction != "backward" {
+		return RecordPlanScheduleInput{}, invalid("invalid_record_plan_schedule", "须填写有效的排期基准日期，并选择正排或倒排")
+	}
+	if input.Change != nil {
+		change := *input.Change
+		endpoint, validRow := planningkit.ParseActivityEndpoint(change.RowID)
+		if !validRow || input.AnchorDate != "" || len(input.Durations) != 0 || len(input.FixedRowIDs) != 0 {
+			return RecordPlanScheduleInput{}, invalid("invalid_record_plan_schedule", "单项调整须指定活动和有效日期或 1 至 366 工作日的工期，且不能混用全表参数")
+		}
+		if err := normalizeRecordPlanChangeOrigin(&change, endpoint); err != nil {
+			return RecordPlanScheduleInput{}, err
+		}
+		if len(change.KeepRowIDs) > maxRecordPlanScheduleRows-1 {
+			return RecordPlanScheduleInput{}, invalid("invalid_record_plan_schedule", "保留日期的活动超出数量上限")
+		}
+		change.KeepRowIDs = append([]string(nil), change.KeepRowIDs...)
+		slices.Sort(change.KeepRowIDs)
+		for index, id := range change.KeepRowIDs {
+			if _, valid := planningkit.ParseActivityEndpoint(id); !valid || id == change.RowID ||
+				(index > 0 && id == change.KeepRowIDs[index-1]) {
+				return RecordPlanScheduleInput{}, invalid("invalid_record_plan_schedule", "保留日期须引用与发起活动不同且不重复的任务或流程节点")
+			}
+		}
+		return RecordPlanScheduleInput{Direction: input.Direction, Change: &change}, nil
+	}
+	if input.AnchorDate == "" || !validScheduleDate(input.AnchorDate) {
+		return RecordPlanScheduleInput{}, invalid("invalid_record_plan_schedule", "须填写有效的排期基准日期，并选择正排或倒排")
+	}
+	return normalizeRecordPlanBatchOptions(input)
+}
+
+func normalizeRecordPlanBatchOptions(input RecordPlanScheduleInput) (RecordPlanScheduleInput, error) {
+	if len(input.Durations)+len(input.FixedRowIDs) > maxRecordPlanScheduleRows {
+		return RecordPlanScheduleInput{}, invalid("invalid_record_plan_schedule", "排期设置超出计划表行数上限")
+	}
+	seen := make(map[string]bool, len(input.Durations)+len(input.FixedRowIDs))
+	for _, entry := range input.Durations {
+		if _, valid := planningkit.ParseActivityEndpoint(entry.RowID); !valid || seen[entry.RowID] || entry.Workdays < 1 || entry.Workdays > maxRecordPlanWorkdays {
+			return RecordPlanScheduleInput{}, invalid("invalid_record_plan_schedule", "每个计划表活动只能设置一个 1 至 366 工作日的工期")
+		}
+		seen[entry.RowID] = true
+	}
+	for _, id := range input.FixedRowIDs {
+		if _, valid := planningkit.ParseActivityEndpoint(id); !valid || seen[id] {
+			return RecordPlanScheduleInput{}, invalid("invalid_record_plan_schedule", "固定日期的活动须唯一且不允许同时指定工期")
+		}
+		seen[id] = true
+	}
+	input.Durations = append([]RecordPlanScheduleDuration(nil), input.Durations...)
+	input.FixedRowIDs = append([]string(nil), input.FixedRowIDs...)
+	slices.SortFunc(input.Durations, func(a, b RecordPlanScheduleDuration) int { return cmp.Compare(a.RowID, b.RowID) })
+	slices.Sort(input.FixedRowIDs)
+	return input, nil
+}
+
+func normalizeRecordPlanChangeOrigin(change *RecordPlanScheduleChange, endpoint planningkit.PlanActivityEndpoint) error {
+	if change.PlannedDuration != nil {
+		if !validScheduleDate(change.Date) || change.Workdays != nil || change.Schedule != nil ||
+			change.ExpectedRecordRevision != nil || change.ExpectedPlanRevision != nil {
+			return invalid("invalid_record_plan_schedule", "计划工期可与基准日期一起指定，须与临时工期或完整排期分别提交")
+		}
+		duration := *change.PlannedDuration
+		if duration.Workdays != nil {
+			workdays := *duration.Workdays
+			if workdays < 1 || workdays > maxRecordPlanWorkdays {
+				return invalid("invalid_record_plan_schedule", "计划工期须为 1 至 366 个工作日")
+			}
+			duration.Workdays = &workdays
+		}
+		change.PlannedDuration = &duration
+		return nil
+	}
+	if change.Schedule == nil {
+		if !validScheduleDate(change.Date) || (change.Date == "" && change.Workdays == nil) ||
+			(change.Workdays != nil && (*change.Workdays < 1 || *change.Workdays > maxRecordPlanWorkdays)) ||
+			change.ExpectedRecordRevision != nil || change.ExpectedPlanRevision != nil {
+			return invalid("invalid_record_plan_schedule", "单项调整须指定有效日期或 1 至 366 工作日的工期")
+		}
+		return nil
+	}
+	if change.Date != "" || change.Workdays != nil || change.Schedule.StartDate == "" || change.Schedule.DueDate == "" {
+		return invalid("invalid_record_plan_schedule", "按表单排期须指定完整的开始和截止日期，且须单独提交该日期范围")
+	}
+	if change.ExpectedRecordRevision == nil || *change.ExpectedRecordRevision < 1 ||
+		(endpoint.NodeID != "" && change.ExpectedPlanRevision == nil) ||
+		(change.ExpectedPlanRevision != nil && *change.ExpectedPlanRevision < 0) {
+		return invalid("invalid_record_plan_schedule", "按表单排期须提供有效的工作项或流程节点修订号")
+	}
+	normalized, err := normalizeSchedule(change.Schedule)
+	if err != nil {
+		return err
+	}
+	schedule := *normalized
+	if schedule.EstimateMinutes != nil {
+		minutes := *schedule.EstimateMinutes
+		schedule.EstimateMinutes = &minutes
+	}
+	change.Schedule = &schedule
+	recordRevision := *change.ExpectedRecordRevision
+	change.ExpectedRecordRevision = &recordRevision
+	if change.ExpectedPlanRevision != nil {
+		planRevision := *change.ExpectedPlanRevision
+		change.ExpectedPlanRevision = &planRevision
+	}
+	return nil
+}
+
+func planRecordSchedule(ctx context.Context, calendar TenantWorkCalendar, rows []RecordPlanRow, edges []recordPlanScheduleEdge,
+	input RecordPlanScheduleInput) ([]RecordPlanScheduleItem, error) {
+	input, err := normalizeRecordPlanScheduleInput(input)
+	if err != nil {
+		return nil, err
+	}
+	return planNormalizedRecordSchedule(ctx, calendar, rows, edges, input)
+}
+
+func planNormalizedRecordSchedule(ctx context.Context, calendar TenantWorkCalendar, rows []RecordPlanRow,
+	edges []recordPlanScheduleEdge, input RecordPlanScheduleInput) ([]RecordPlanScheduleItem, error) {
+	if len(rows) == 0 || len(rows) > maxRecordPlanScheduleRows {
+		return nil, invalid("invalid_record_plan_schedule", "计划表须包含活动，且活动数量不能超出排期上限")
+	}
+	working := newWorkCalendarEvaluator(calendar)
+	step := 1
+	if input.Direction == "backward" {
+		step = -1
+	}
+	if input.Change != nil {
+		return planRecordScheduleChange(ctx, working, rows, edges, *input.Change, step)
+	}
+	anchor, _ := time.Parse(time.DateOnly, input.AnchorDate)
+	anchor, err := seekRecordPlanWorkday(ctx, working, anchor, step, 1)
+	if err != nil {
+		return nil, err
+	}
+
+	graph, err := buildRecordPlanScheduleGraph(rows, edges, step)
+	if err != nil {
+		return nil, err
+	}
+	items, dates, err := prepareRecordPlanCalendarItems(ctx, working, rows, graph.positions, input)
+	if err != nil {
+		return nil, err
+	}
+	waiting := graph.incoming
+
+	bounds := make([]recordPlanDates, len(rows))
+	queue := make([]int, 0, len(rows))
+	latestDate := time.Date(9999, time.December, 31, 0, 0, 0, 0, time.UTC)
+	for index, count := range waiting {
+		if step > 0 {
+			bounds[index].start = anchor
+		} else {
+			bounds[index] = recordPlanDates{start: latestDate, finish: anchor}
+		}
+		if count == 0 {
+			queue = append(queue, index)
+		}
+	}
+	for head := 0; head < len(queue); head++ {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		index := queue[head]
+		item := &items[index]
+		if !item.Fixed {
+			dates[index], err = scheduleRecordPlanActivity(ctx, working, bounds[index], step, item.Workdays)
+			if err != nil {
+				return nil, err
+			}
+		} else if !dates[index].satisfies(bounds[index], step) {
+			return nil, recordPlanScheduleFixedConflict()
+		}
+		setRecordPlanScheduleDates(item, dates[index])
+		for _, neighbor := range graph.neighbors[index] {
+			if err := boundRecordPlanNeighbor(ctx, working, &bounds[neighbor.index], dates[index], neighbor.recordPlanScheduleConstraint, step); err != nil {
+				if items[neighbor.index].Fixed && isRecordPlanScheduleOutOfRange(err) {
+					return nil, recordPlanScheduleFixedConflict()
+				}
+				return nil, err
+			}
+			waiting[neighbor.index]--
+			if waiting[neighbor.index] == 0 {
+				queue = append(queue, neighbor.index)
+			}
+		}
+	}
+	if len(queue) != len(rows) {
+		return nil, conflict("record_plan_schedule_cycle", "计划表依赖存在循环，无法重排")
+	}
+	return items, nil
+}
+
 func buildRecordPlanScheduleGraph(rows []RecordPlanRow, edges []recordPlanScheduleEdge, step int) (recordPlanScheduleGraph, error) {
 	graph := recordPlanScheduleGraph{
 		positions: make(map[string]int, len(rows)),
@@ -87,7 +293,6 @@ func (edge recordPlanScheduleEdge) constraint() (recordPlanScheduleConstraint, b
 			return recordPlanScheduleConstraint{}, false
 		}
 		offset := rule.OffsetWorkdays
-		// Start is the opening of a workday and finish is its closing.
 		if rule.SourceDate != rule.TargetDate {
 			if rule.SourceDate == "finish" {
 				offset++
@@ -114,6 +319,40 @@ func (dates recordPlanDates) satisfies(bound recordPlanDates, step int) bool {
 
 func recordPlanScheduleFixedConflict() error {
 	return conflict("record_plan_schedule_fixed_conflict", "固定日期与排期基准或依赖约束冲突")
+}
+
+func prepareRecordPlanCalendarItems(ctx context.Context, calendar workCalendarEvaluator, rows []RecordPlanRow,
+	positions map[string]int, input RecordPlanScheduleInput) ([]RecordPlanScheduleItem, []recordPlanDates, error) {
+	items := make([]RecordPlanScheduleItem, len(rows))
+	dates := make([]recordPlanDates, len(rows))
+	for index, row := range rows {
+		items[index] = newRecordPlanScheduleItem(row)
+	}
+	for _, entry := range input.Durations {
+		index, found := positions[entry.RowID]
+		if !found {
+			return nil, nil, invalid("invalid_record_plan_schedule", "工期设置须引用当前计划表中的活动")
+		}
+		if items[index].IsMilestone {
+			return nil, nil, invalid("invalid_record_milestone_schedule", "里程碑只填写截止日")
+		}
+		items[index].Workdays = entry.Workdays
+	}
+	for _, rowID := range input.FixedRowIDs {
+		index, found := positions[rowID]
+		if !found {
+			return nil, nil, invalid("invalid_record_plan_schedule", "固定日期须引用当前计划表中的活动")
+		}
+		items[index].Fixed = true
+	}
+	for index := range items {
+		fixedDates, err := prepareRecordPlanCalendarItem(ctx, calendar, &items[index])
+		if err != nil {
+			return nil, nil, err
+		}
+		dates[index] = fixedDates
+	}
+	return items, dates, nil
 }
 
 func newRecordPlanScheduleItem(row RecordPlanRow) RecordPlanScheduleItem {
@@ -316,6 +555,10 @@ func compareCrossProjectPlanReferences(a, b CrossProjectPlanReference) int {
 	return cmp.Or(cmp.Compare(a.ProjectID, b.ProjectID), cmp.Compare(a.RecordID, b.RecordID))
 }
 
+func compareCrossProjectPlanEndpoints(a, b CrossProjectPlanEndpoint) int {
+	return cmp.Or(cmp.Compare(a.ProjectID, b.ProjectID), cmp.Compare(a.RootRecordID, b.RootRecordID), cmp.Compare(a.ActivityID, b.ActivityID))
+}
+
 func crossProjectPlanReference(endpoint CrossProjectPlanEndpoint) CrossProjectPlanReference {
 	return CrossProjectPlanReference{ProjectID: endpoint.ProjectID, RecordID: endpoint.RootRecordID}
 }
@@ -327,11 +570,15 @@ func orderCrossProjectPlanReferences(plans []CrossProjectPlanReference, invalidC
 	projects := make([]string, 0, len(ordered))
 	for _, plan := range ordered {
 		if !configIdentifier.MatchString(plan.ProjectID) || !validWorkItemID(plan.RecordID) || references[plan] {
-			return nil, nil, nil, invalid(invalidCode, "须提供不重复且有效的跨项目计划根标识")
+			return nil, nil, nil, invalid(invalidCode, "计划的项目和根工作项标识须有效且不重复")
 		}
 		references[plan] = true
-		projects = append(projects, plan.ProjectID)
+		if len(projects) == 0 || projects[len(projects)-1] != plan.ProjectID {
+			projects = append(projects, plan.ProjectID)
+		}
 	}
-	slices.Sort(projects)
-	return ordered, slices.Compact(projects), references, nil
+	if len(projects) < 2 {
+		return nil, nil, nil, invalid(invalidCode, "计划须至少来自两个项目")
+	}
+	return ordered, projects, references, nil
 }

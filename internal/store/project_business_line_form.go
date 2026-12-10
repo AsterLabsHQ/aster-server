@@ -29,26 +29,6 @@ type createBusinessLineSelection struct {
 	ancestorRoutingKeys []string
 }
 
-func (input CreateRecordInput) businessLineChoice() createBusinessLineChoice {
-	return createBusinessLineChoice{
-		lineID: input.BusinessLineID, skipDefault: input.SkipBusinessLineDefault,
-		expectedRevision: input.ExpectedBusinessLineDirectoryRevision,
-	}
-}
-
-func resolveProjectCreateBusinessLine(ctx context.Context, tx *sql.Tx, tenantID, projectID string,
-	policy *ProjectBusinessLineForm, values map[string]json.RawMessage, choice createBusinessLineChoice, write bool) (createBusinessLineSelection, error) {
-	if choice.lineID == "" && !choice.skipDefault && choice.expectedRevision == nil &&
-		(policy == nil || policy.DefaultRoutingKey == "") {
-		return createBusinessLineSelection{}, requireCreateBusinessLine(policy, values)
-	}
-	var spaceID string
-	if err := tx.QueryRowContext(ctx, `SELECT space_id FROM projects WHERE (tenant_id, id) = ($1, $2)`, tenantID, projectID).Scan(&spaceID); err != nil {
-		return createBusinessLineSelection{}, err
-	}
-	return resolveSpaceCreateBusinessLine(ctx, tx, tenantID, spaceID, policy, values, choice, write)
-}
-
 func resolveSpaceCreateBusinessLine(ctx context.Context, tx *sql.Tx, tenantID, spaceID string,
 	policy *ProjectBusinessLineForm, values map[string]json.RawMessage, choice createBusinessLineChoice, write bool) (createBusinessLineSelection, error) {
 	if policy != nil && policy.CreateMode == projectBusinessLineCreateHidden && (choice.lineID != "" || choice.skipDefault) {

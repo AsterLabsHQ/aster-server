@@ -61,7 +61,7 @@ func TestAuthorizationHTTPRejectsMismatchedCredentialSubjects(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			data := &resolvedSubjectHTTPStore{member: test.actor, installation: test.actor}
 			server := kratoshttp.NewServer()
-			if err := Register(server, data, Config{Identity: data, OpenPlatform: testOpenPlatform(data), Definition: data}); err != nil {
+			if err := Register(server, Config{Identity: data, OpenPlatform: testOpenPlatform(data), Definition: data}); err != nil {
 				t.Fatal(err)
 			}
 			req := httptest.NewRequest(http.MethodGet, "/open/v1/projects", nil)
@@ -91,7 +91,7 @@ func TestAuthorizationHTTPPreservesPathCSRFAndSessionOrdering(t *testing.T) {
 		session:      domainidentity.MemberSession{TenantID: "tenant", MemberID: "member"},
 	}
 	server := kratoshttp.NewServer()
-	if err := Register(server, data, Config{Identity: data, OpenPlatform: testOpenPlatform(data), Definition: data}); err != nil {
+	if err := Register(server, Config{Identity: data, OpenPlatform: testOpenPlatform(data), Definition: data}); err != nil {
 		t.Fatal(err)
 	}
 	const invalidPath = "/open/v1/tenant/members/invalid%20member/access-tokens"

@@ -12,7 +12,6 @@ import (
 )
 
 type projectRoleDefaultsHTTPStore struct {
-	Store
 	workitemapi.Service
 	project string
 	input   domainworkitem.ReplaceProjectRoleDefaultBindingsInput

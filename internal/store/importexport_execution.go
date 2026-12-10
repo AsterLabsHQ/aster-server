@@ -19,9 +19,6 @@ func (s *Store) ImportExportExecutionCollaborators() importexportkit.ExecutionCo
 		},
 		ProjectWriteRevision:               importExportProjectWriteRevision,
 		LoadWriteAccess:                    s.loadImportExportWriteAccess,
-		HasDateRuleDefaults:                importExportHasDateRuleDefaults,
-		PrepareDateRulePlanner:             prepareImportExportDateRulePlanner,
-		LockDateRuleMember:                 lockImportExportDateRuleMember,
 		LockCreationProjects:               lockImportExportCreationProjects,
 		SnapshotApplicationAuthorization:   snapshotImportExportApplicationAuthorization,
 		BindApplicationDiscovery:           bindImportExportApplicationDiscovery,
@@ -74,8 +71,11 @@ func (s *Store) loadImportExportWriteAccess(ctx context.Context, tx *sql.Tx, act
 					}
 				}
 			}
-			plan, _ := datePlan.(createRecordDateRulePlan)
-			dateProjectsLocked := !slices.ContainsFunc(plan.projects, func(id string) bool {
+			var dateRuleProjects []string
+			if datePlan != nil {
+				dateRuleProjects = datePlan.ProjectIDs()
+			}
+			dateProjectsLocked := !slices.ContainsFunc(dateRuleProjects, func(id string) bool {
 				_, locked := lockedProjects[id]
 				return !locked
 			})
@@ -84,68 +84,10 @@ func (s *Store) loadImportExportWriteAccess(ctx context.Context, tx *sql.Tx, act
 				ConfigRevision: revision,
 				Input:          normalized,
 				ImportID:       importID,
-			}, plan, dateProjectsLocked)
+			}, datePlan, dateProjectsLocked)
 			return record.ID, err
 		},
 	}, nil
-}
-
-func (plan createRecordDateRulePlan) ProjectIDs() []string {
-	return plan.projects
-}
-
-func importExportHasDateRuleDefaults(ctx context.Context, tx *sql.Tx, actor importexportkit.Actor, projectID string) (bool, error) {
-	principal, err := importExportPrincipal(actor)
-	if err != nil {
-		return false, err
-	}
-	return hasCreateRecordDateRuleDefaults(ctx, tx, principal, projectID, "")
-}
-
-func prepareImportExportDateRulePlanner(ctx context.Context, tx *sql.Tx, actor importexportkit.Actor, projectID string, revision int64, typeID string) (importexportkit.DateRulePlanner, error) {
-	principal, err := importExportPrincipal(actor)
-	if err != nil {
-		return nil, err
-	}
-	defaults, err := loadProjectCrossProjectDateRuleBindings(ctx, tx, actor.TenantID(), projectID)
-	if err != nil {
-		return nil, err
-	}
-	definition, err := loadProjectDefinition(ctx, tx, actor.TenantID(), projectID, revision)
-	if err != nil {
-		return nil, err
-	}
-	kind, err := configuredProjectType(definition, typeID)
-	if err != nil {
-		return nil, err
-	}
-	plans := make(map[string]createRecordDateRulePlan)
-	return func(ctx context.Context, row importexportkit.CreateRecordInput) importexportkit.DateRulePlan {
-		input := fromImportExportCreateInput(row)
-		values, err := recordDefaults(input.Values, definition, kind)
-		if err != nil {
-			return nil
-		}
-		selection, err := resolveProjectCreateBusinessLine(ctx, tx, actor.TenantID(), projectID, kind.BusinessLineForm, values, input.businessLineChoice(), false)
-		if err != nil {
-			return nil
-		}
-		workflowID := selectRecordCreationWorkflowForBusinessLine(kind, input.WorkflowID, values, selection.routingKey)
-		if plan, ok := plans[workflowID]; ok {
-			return plan
-		}
-		plan := planCreateRecordDateRuleSources(ctx, tx, principal, projectID, workflowID, definition.Workflows, defaults.Bindings)
-		plans[workflowID] = plan
-		return plan
-	}, nil
-}
-
-func lockImportExportDateRuleMember(ctx context.Context, tx *sql.Tx, actor importexportkit.Actor) error {
-	principal, err := importExportPrincipal(actor)
-	if err != nil {
-		return err
-	}
-	return lockCreateRecordDateRuleMemberAccount(ctx, tx, principal)
 }
 
 func lockImportExportCreationProjects(ctx context.Context, tx *sql.Tx, actor importexportkit.Actor, projectID string, targets map[string]bool, dateRuleProjects []string) (map[string]bool, error) {

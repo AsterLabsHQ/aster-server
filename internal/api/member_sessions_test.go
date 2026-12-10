@@ -48,7 +48,6 @@ func (*testMemberOIDC) VerifyLogout(_ context.Context, token string) (memberoidc
 }
 
 type memberSessionTestStore struct {
-	Store
 	identityapi.Service
 	definitionTestService
 	consumed        bool
@@ -100,7 +99,7 @@ func (s *memberSessionTestStore) RevokeMemberProviderSession(_ context.Context, 
 func TestMemberBackchannelLogoutAcquiresOnlyVerifiedProviderClaims(t *testing.T) {
 	data := &memberSessionTestStore{}
 	server := kratoshttp.NewServer()
-	if err := Register(server, data, Config{Identity: data, MemberOIDC: &testMemberOIDC{}}); err != nil {
+	if err := Register(server, Config{Identity: data, MemberOIDC: &testMemberOIDC{}}); err != nil {
 		t.Fatal(err)
 	}
 	const endpoint = "/open/v1/auth/oidc/backchannel-logout"
@@ -154,7 +153,7 @@ func TestMemberLoginBindsBrowserTenantAndMutation(t *testing.T) {
 	data := &memberSessionTestStore{info: domainidentity.MemberSession{TenantID: "real-tenant", MemberID: "real-member", Name: "Fixture", ExpiresAt: time.Now().Add(time.Hour)}}
 	provider := &testMemberOIDC{}
 	server := kratoshttp.NewServer()
-	if err := Register(server, data, Config{Identity: data, MemberOIDC: provider, Definition: data}); err != nil {
+	if err := Register(server, Config{Identity: data, MemberOIDC: provider, Definition: data}); err != nil {
 		t.Fatal(err)
 	}
 	start := httptest.NewRecorder()
@@ -236,7 +235,7 @@ func TestMemberLoginBindsBrowserTenantAndMutation(t *testing.T) {
 func TestWritesRequireMemberCredentials(t *testing.T) {
 	data := &memberSessionTestStore{}
 	server := kratoshttp.NewServer()
-	if err := Register(server, data, Config{Identity: data, PlainHTTP: true, Definition: data}); err != nil {
+	if err := Register(server, Config{Identity: data, PlainHTTP: true, Definition: data}); err != nil {
 		t.Fatal(err)
 	}
 	for _, authorization := range []string{"", "Bearer " + testToken} {
@@ -261,7 +260,7 @@ func TestHTMLMemberLoginReturnsOnlyToWorkbench(t *testing.T) {
 		TenantID: "real-tenant", MemberID: "real-member", Name: "Fixture", ExpiresAt: time.Now().Add(time.Hour),
 	}}
 	server := kratoshttp.NewServer()
-	if err := Register(server, data, Config{Identity: data, MemberOIDC: &testMemberOIDC{}}); err != nil {
+	if err := Register(server, Config{Identity: data, MemberOIDC: &testMemberOIDC{}}); err != nil {
 		t.Fatal(err)
 	}
 	request := httptest.NewRequest(http.MethodGet, "/open/v1/auth/oidc/start?tenantId=real-tenant", nil)

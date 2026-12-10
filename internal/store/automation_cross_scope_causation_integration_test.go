@@ -250,7 +250,7 @@ func TestAutomationCausationAcrossProjectFinishChainOnPostgres(t *testing.T) {
 			f.nodeState(t, middle, first, causeProofNode, "active")
 			f.nodeState(t, target, second, causeProofNode, "active")
 			for range 2 {
-				worked, err := f.RunNextCrossProjectNodeStart(ctx)
+				worked, err := store.PlanningForTest(f.Store).RunNextCrossProjectNodeStart(ctx)
 				must(t, err)
 				if !worked {
 					t.Fatal("one cross-project finish wake was lost")
@@ -290,7 +290,7 @@ func TestAutomationCausationAcrossProjectFinishChainOnPostgres(t *testing.T) {
 		must(t, err)
 		f.complete(t, source, reopened, false)
 		f.nodeState(t, middle, receiver, causeProofNode, "waiting")
-		worked, err := f.RunNextCrossProjectNodeStart(ctx)
+		worked, err := store.PlanningForTest(f.Store).RunNextCrossProjectNodeStart(ctx)
 		must(t, err)
 		var oldJobPresent bool
 		must(t, f.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM cross_project_node_start_jobs WHERE id=$1)`, oldJob).Scan(&oldJobPresent))
@@ -345,7 +345,7 @@ func TestAutomationCausationThroughLocalTaskDependencyOnPostgres(t *testing.T) {
 	f.nodeState(t, target, first, causeProofNode, "active")
 	f.nodeState(t, target, second, causeProofNode, "active")
 	upstreamRun := f.complete(t, source, upstream, true)
-	worked, err := f.RunNextCrossProjectNodeStart(ctx)
+	worked, err := store.PlanningForTest(f.Store).RunNextCrossProjectNodeStart(ctx)
 	must(t, err)
 	if !worked {
 		t.Fatal("upstream automation did not enqueue a cross-project finish wake")
@@ -400,7 +400,7 @@ func TestAutomationCausationAtMixedScopeStartGateOnPostgres(t *testing.T) {
 		upstreamRun := f.complete(t, source, automated, true)
 		consumeWake := func() {
 			t.Helper()
-			worked, err := f.RunNextCrossProjectNodeStart(ctx)
+			worked, err := store.PlanningForTest(f.Store).RunNextCrossProjectNodeStart(ctx)
 			must(t, err)
 			if !worked {
 				t.Fatal("expected a cross-project wake")

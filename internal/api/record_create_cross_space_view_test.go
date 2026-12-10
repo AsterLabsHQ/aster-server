@@ -14,7 +14,6 @@ import (
 )
 
 type crossSpaceViewCreateTestStore struct {
-	Store
 	crossSpaceTestService
 	workItemTestService
 	query    store.CrossSpaceLinkQueryInput

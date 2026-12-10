@@ -185,6 +185,10 @@ func advanceTemplateSimulationDeliverableNodes(record *Record, flow recordFlowSn
 
 func templateSimulationNodeFinishReady(flow ProjectNodeFlow, state recordNodeState, current map[string]int, nodeID string) bool {
 	return !slices.ContainsFunc(flow.ActivityDependencies, func(edge ProjectNodeActivityDependency) bool {
-		return edge.TargetNodeID == nodeID && edge.Kind == taskDependencyFinishToFinish && !presetNodeCompleted(state, current, edge.PredecessorNodeID)
+		if edge.TargetNodeID != nodeID || edge.Kind != taskDependencyFinishToFinish {
+			return false
+		}
+		index, exists := current[edge.PredecessorNodeID]
+		return !exists || state.Attempts[index].State != nodeCompleted
 	})
 }

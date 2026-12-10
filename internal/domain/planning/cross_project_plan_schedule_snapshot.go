@@ -2,9 +2,13 @@ package planning
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"net/http"
+	"strings"
 
 	"ones.local/backend/internal/planningkit"
 	"ones.local/backend/internal/platform/errs"
@@ -24,6 +28,8 @@ type crossProjectPlanScheduleSnapshot struct {
 	links                      []crossProjectPlanScheduleLink
 	dateRules                  []CrossProjectPlanDateRule
 	calendar                   TenantWorkCalendar
+	changeContainment          *crossProjectPlanChangeContainment
+	changePairs                []recordPlanAutoContainmentPair
 	discoveredProjectRevisions map[string]int64
 }
 
@@ -380,6 +386,123 @@ func (snapshot crossProjectPlanScheduleSnapshot) validateMilestoneTaskDates(ctx 
 		}
 	}
 	return nil
+}
+
+func (snapshot crossProjectPlanScheduleSnapshot) previewHash(input CrossProjectPlanScheduleInput) (string, error) {
+	return snapshot.fingerprint(input, recordPlanScheduleAlgorithmVersion)
+}
+
+func (snapshot crossProjectPlanScheduleSnapshot) undoFence() (string, error) {
+	return snapshot.fingerprint(CrossProjectPlanScheduleInput{}, 0)
+}
+
+func (snapshot crossProjectPlanScheduleSnapshot) fingerprint(input CrossProjectPlanScheduleInput, algorithmVersion int) (string, error) {
+	payload := struct {
+		Version   int
+		Input     CrossProjectPlanScheduleInput
+		Plans     []string
+		Links     []crossProjectPlanScheduleLink
+		DateRules []CrossProjectPlanDateRule `json:",omitempty"`
+	}{Version: 1, Input: input, Links: snapshot.links, DateRules: snapshot.dateRules}
+	for _, part := range snapshot.parts {
+		hash, err := part.snapshot.fingerprint(part.access, part.configRevision, RecordPlanScheduleInput{}, algorithmVersion)
+		if err != nil {
+			return "", err
+		}
+		payload.Plans = append(payload.Plans, hash)
+	}
+	body, err := json.Marshal(payload)
+	if err != nil {
+		return "", err
+	}
+	digest := sha256.Sum256(body)
+	return hex.EncodeToString(digest[:]), nil
+}
+
+func (snapshot *crossProjectPlanScheduleSnapshot) plan(ctx context.Context, input CrossProjectPlanScheduleInput) error {
+	rows := snapshot.qualifiedRows()
+	byID := indexBy(rows, func(row RecordPlanRow) string { return row.ID })
+	request, err := snapshot.planRequest(input, byID)
+	if err != nil {
+		return err
+	}
+	edges := snapshot.scheduleEdges()
+	var items []RecordPlanScheduleItem
+	if request.Change != nil && len(snapshot.changePairs) != 0 {
+		items, err = planRecordScheduleChangeWithContainment(ctx, newWorkCalendarEvaluator(snapshot.calendar), rows, edges,
+			*request.Change, recordPlanScheduleChangeStep(input.Direction), snapshot.changePairs)
+	} else {
+		items, err = planNormalizedRecordSchedule(ctx, snapshot.calendar, rows, edges, request)
+	}
+	if err != nil {
+		return err
+	}
+	for index := range snapshot.parts {
+		snapshot.parts[index].items = make([]RecordPlanScheduleItem, 0, len(snapshot.parts[index].snapshot.rows))
+	}
+	for _, item := range items {
+		row := byID[item.RowID]
+		if item.Changed && row.Kind == "task" && !row.CanEditTaskDependencies {
+			return recordActionForbidden()
+		}
+		part := &snapshot.parts[snapshot.positions[item.RowID]]
+		_, item.RowID, _ = strings.Cut(item.RowID, "/")
+		part.items = append(part.items, item)
+	}
+	return nil
+}
+
+func (snapshot crossProjectPlanScheduleSnapshot) planRequest(input CrossProjectPlanScheduleInput, rows map[string]RecordPlanRow) (RecordPlanScheduleInput, error) {
+	request := RecordPlanScheduleInput{AnchorDate: input.AnchorDate, Direction: input.Direction}
+	if change := input.Change; change != nil {
+		rowID, part, found := snapshot.locate(change.CrossProjectPlanEndpoint)
+		if !found {
+			return RecordPlanScheduleInput{}, invalid("invalid_record_plan_schedule", "单项调整须引用本次选择的活动和计划表")
+		}
+		local := crossProjectScheduleChangeToLocal(*change, rowID)
+		if err := requireRecordPlanScheduleChangeOrigin(rows[rowID], snapshot.parts[part].snapshot.settings.Revision, local); err != nil {
+			return RecordPlanScheduleInput{}, err
+		}
+		for _, endpoint := range change.Keep {
+			key, _, found := snapshot.locate(endpoint)
+			if !found {
+				return RecordPlanScheduleInput{}, invalid("invalid_record_plan_schedule", "保留日期须引用本次选择的活动和计划表")
+			}
+			local.KeepRowIDs = append(local.KeepRowIDs, key)
+		}
+		request.Change = &local
+		return request, nil
+	}
+	for _, duration := range input.Durations {
+		key, _, found := snapshot.locate(duration.CrossProjectPlanEndpoint)
+		if !found {
+			return RecordPlanScheduleInput{}, invalid("invalid_record_plan_schedule", "工期设置须引用本次选择的活动和计划表")
+		}
+		request.Durations = append(request.Durations, RecordPlanScheduleDuration{RowID: key, Workdays: duration.Workdays})
+	}
+	for _, endpoint := range input.Fixed {
+		key, _, found := snapshot.locate(endpoint)
+		if !found {
+			return RecordPlanScheduleInput{}, invalid("invalid_record_plan_schedule", "固定日期须引用本次选择的活动和计划表")
+		}
+		request.FixedRowIDs = append(request.FixedRowIDs, key)
+	}
+	return request, nil
+}
+
+func (snapshot crossProjectPlanScheduleSnapshot) previewItems(items []RecordPlanScheduleItem) []CrossProjectPlanScheduleItem {
+	result := make([]CrossProjectPlanScheduleItem, 0, len(items))
+	for _, item := range items {
+		var related []CrossProjectPlanEndpoint
+		for _, key := range item.RelatedRowIDs {
+			part := snapshot.parts[snapshot.positions[key]]
+			_, rowID, _ := strings.Cut(key, "/")
+			related = append(related, CrossProjectPlanEndpoint{ProjectID: part.ref.ProjectID, RootRecordID: part.ref.RecordID, ActivityID: rowID})
+		}
+		item.RelatedRowIDs = nil
+		result = append(result, CrossProjectPlanScheduleItem{RecordPlanScheduleItem: item, RelatedActivities: related})
+	}
+	return result
 }
 
 func (s *Service) discoverRecordPlanScheduleSnapshot(ctx context.Context, tx *sql.Tx, actor Actor, seed CrossProjectPlanReference) (crossProjectPlanScheduleSnapshot, error) {

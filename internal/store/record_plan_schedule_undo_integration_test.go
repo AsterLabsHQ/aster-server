@@ -74,16 +74,16 @@ func TestRecordPlanScheduleUndoOnPostgres(t *testing.T) {
 	}
 	apply := func() store.RecordPlanScheduleApplyResult {
 		t.Helper()
-		preview, err := repo.PreviewRecordPlanSchedule(ctx, scheduler, project.ID, root.ID, input)
+		preview, err := store.PlanningForTest(repo).PreviewRecordPlanSchedule(ctx, scheduler, project.ID, root.ID, input)
 		must(t, err)
-		result, err := repo.ApplyRecordPlanSchedule(ctx, scheduler, project.ID, root.ID, store.ApplyRecordPlanScheduleInput{
+		result, err := store.PlanningForTest(repo).ApplyRecordPlanSchedule(ctx, scheduler, project.ID, root.ID, store.ApplyRecordPlanScheduleInput{
 			RecordPlanScheduleInput: input, PreviewHash: preview.PreviewHash,
 		})
 		must(t, err)
 		return result
 	}
 	undo := func(actor store.Principal, applicationID string) (store.RecordPlanScheduleApplyResult, error) {
-		return repo.UndoRecordPlanSchedule(ctx, actor, project.ID, root.ID, applicationID)
+		return store.PlanningForTest(repo).UndoRecordPlanSchedule(ctx, actor, project.ID, root.ID, applicationID)
 	}
 	before := readPlan()
 	applied := apply()

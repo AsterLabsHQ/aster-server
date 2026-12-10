@@ -1,13 +1,15 @@
-package store
+package planning
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"slices"
+
+	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/workitemkit"
 )
 
-func normalizeCreateRecordTaskTemplate(actor Principal, selection *CreateRecordTaskTemplateInput) (*CreateRecordTaskTemplateInput, error) {
+func normalizeCreateRecordTaskTemplate(actor Actor, selection *workitemkit.CreateRecordTaskTemplateInput) (*workitemkit.CreateRecordTaskTemplateInput, error) {
 	if selection == nil {
 		return nil, nil
 	}
@@ -34,36 +36,64 @@ func normalizeCreateRecordTaskTemplate(actor Principal, selection *CreateRecordT
 		len(input.ItemAssignments) == 0 && len(input.ItemValues) == 0 && input.ExpectedBusinessLineDirectoryRevision == nil {
 		return nil, nil
 	}
-	return &CreateRecordTaskTemplateInput{
+	return &workitemkit.CreateRecordTaskTemplateInput{
 		ID: selection.ID, ExpectedTemplateID: selection.ExpectedTemplateID, AnchorDate: input.AnchorDate, AssigneeIDs: input.AssigneeIDs,
-		ItemAssignments: input.ItemAssignments, ItemValues: input.ItemValues, ScheduleDirection: input.ScheduleDirection,
+		ItemAssignments: workItemTaskTemplateAssignments(input.ItemAssignments), ItemValues: input.ItemValues, ScheduleDirection: input.ScheduleDirection,
 		ExpectedCalendarRevision:              input.ExpectedCalendarRevision,
 		ExpectedBusinessLineDirectoryRevision: input.ExpectedBusinessLineDirectoryRevision,
 	}, nil
 }
 
-func createRecordTaskTemplateApplyInput(input *CreateRecordTaskTemplateInput) ApplyTaskTemplateInput {
+func workItemTaskTemplateAssignments(src map[string]TaskTemplateItemAssignments) map[string]workitemkit.TaskTemplateItemAssignments {
+	if src == nil {
+		return nil
+	}
+	dst := make(map[string]workitemkit.TaskTemplateItemAssignments, len(src))
+	for k, v := range src {
+		dst[k] = workitemkit.TaskTemplateItemAssignments{
+			AssigneeIDs:     v.AssigneeIDs,
+			RoleAssignments: v.RoleAssignments,
+		}
+	}
+	return dst
+}
+
+func planningTaskTemplateAssignments(src map[string]workitemkit.TaskTemplateItemAssignments) map[string]TaskTemplateItemAssignments {
+	if src == nil {
+		return nil
+	}
+	dst := make(map[string]TaskTemplateItemAssignments, len(src))
+	for k, v := range src {
+		dst[k] = TaskTemplateItemAssignments{
+			AssigneeIDs:     v.AssigneeIDs,
+			RoleAssignments: v.RoleAssignments,
+		}
+	}
+	return dst
+}
+
+func createRecordTaskTemplateApplyInput(input *workitemkit.CreateRecordTaskTemplateInput) ApplyTaskTemplateInput {
 	if input == nil {
 		return ApplyTaskTemplateInput{}
 	}
 	return ApplyTaskTemplateInput{
 		AnchorDate: input.AnchorDate, AssigneeIDs: input.AssigneeIDs,
-		ItemAssignments: input.ItemAssignments, ItemValues: input.ItemValues, ScheduleDirection: input.ScheduleDirection,
+		ItemAssignments: planningTaskTemplateAssignments(input.ItemAssignments), ItemValues: input.ItemValues, ScheduleDirection: input.ScheduleDirection,
 		ExpectedCalendarRevision:              input.ExpectedCalendarRevision,
 		ExpectedBusinessLineDirectoryRevision: input.ExpectedBusinessLineDirectoryRevision,
 	}
 }
 
-func selectCreateRecordTaskTemplate(ctx context.Context, access recordAccess, configRevision int64, parent Record, selection *CreateRecordTaskTemplateInput) (*TaskTemplate, error) {
+func selectCreateRecordTaskTemplate(ctx context.Context, access planAccess, configRevision int64, parent workitemkit.Record, selection *workitemkit.CreateRecordTaskTemplateInput) (*configmodel.TaskTemplate, error) {
 	if selection != nil && selection.Skip {
 		return nil, nil
 	}
-	templates, err := loadTaskTemplates(ctx, access.tx, access.actor.TenantID, access.projectID, configRevision)
+	templates, err := loadTaskTemplates(ctx, access.tx, access.tenantID(), access.projectID, configRevision)
 	if err != nil {
 		return nil, err
 	}
 	if selection != nil && selection.ID != "" {
-		index := slices.IndexFunc(templates, func(template TaskTemplate) bool { return template.ID == selection.ID })
+		index := slices.IndexFunc(templates, func(template configmodel.TaskTemplate) bool { return template.ID == selection.ID })
 		if index < 0 {
 			return nil, taskTemplateNotFound()
 		}
@@ -90,8 +120,24 @@ func selectCreateRecordTaskTemplate(ctx context.Context, access recordAccess, co
 	return template, nil
 }
 
-func visibleCreateTaskTemplate(ctx context.Context, access recordAccess, template TaskTemplate, required bool) (*TaskTemplate, error) {
-	visible, err := filterVisibleTaskTemplates(ctx, access.tx, access.actor, access.projectID, []TaskTemplate{template})
+func filterVisibleTaskTemplates(ctx context.Context, access planAccess, templates []configmodel.TaskTemplate) ([]configmodel.TaskTemplate, error) {
+	if len(templates) == 0 || access.admin {
+		return templates, nil
+	}
+	visible, err := visibleTaskTemplateTypeIDs(ctx, access)
+	if err != nil {
+		return nil, err
+	}
+	filtered := slices.Clone(templates)
+	return slices.DeleteFunc(filtered, func(template configmodel.TaskTemplate) bool {
+		return !visible[template.ParentTypeID] || slices.ContainsFunc(template.Items, func(item configmodel.TaskTemplateItem) bool {
+			return !visible[item.TypeID] || (access.actor.IsApplication() && item.AssigneeRoleID != "")
+		})
+	}), nil
+}
+
+func visibleCreateTaskTemplate(ctx context.Context, access planAccess, template configmodel.TaskTemplate, required bool) (*configmodel.TaskTemplate, error) {
+	visible, err := filterVisibleTaskTemplates(ctx, access, []configmodel.TaskTemplate{template})
 	if err != nil {
 		return nil, err
 	}
@@ -104,14 +150,14 @@ func visibleCreateTaskTemplate(ctx context.Context, access recordAccess, templat
 	return &visible[0], nil
 }
 
-func matchCreateRecordTaskTemplate(ctx context.Context, access recordAccess, parent Record, templates []TaskTemplate, guarded bool) (*TaskTemplate, error) {
+func matchCreateRecordTaskTemplate(ctx context.Context, access planAccess, parent workitemkit.Record, templates []configmodel.TaskTemplate, guarded bool) (*configmodel.TaskTemplate, error) {
 	matches, defaults, err := collectCreateRecordTaskTemplateCandidates(parent, templates, func(fieldID string) (bool, error) {
 		return access.canReadTaskTemplateSelector(ctx, parent, fieldID, true)
 	})
 	if err != nil {
 		return nil, err
 	}
-	visible, err := filterVisibleTaskTemplates(ctx, access.tx, access.actor, access.projectID, matches)
+	visible, err := filterVisibleTaskTemplates(ctx, access, matches)
 	if err != nil {
 		return nil, err
 	}
@@ -136,9 +182,9 @@ func matchCreateRecordTaskTemplate(ctx context.Context, access recordAccess, par
 }
 
 // Defaults are ordered with the workflow-specific recipe before the type-wide recipe.
-func collectCreateRecordTaskTemplateCandidates(parent Record, templates []TaskTemplate, canRead func(string) (bool, error)) ([]TaskTemplate, [2]*TaskTemplate, error) {
-	var defaults [2]*TaskTemplate
-	matches := make([]TaskTemplate, 0)
+func collectCreateRecordTaskTemplateCandidates(parent workitemkit.Record, templates []configmodel.TaskTemplate, canRead func(string) (bool, error)) ([]configmodel.TaskTemplate, [2]*configmodel.TaskTemplate, error) {
+	var defaults [2]*configmodel.TaskTemplate
+	matches := make([]configmodel.TaskTemplate, 0)
 	for _, template := range templates {
 		if template.ParentTypeID != parent.TypeID || !template.MatchesParentWorkflow(parent.WorkflowID) {
 			continue
@@ -172,41 +218,9 @@ func collectCreateRecordTaskTemplateCandidates(parent Record, templates []TaskTe
 	return matches, defaults, nil
 }
 
-func compareTaskTemplateCreateConditions(a, b TaskTemplate) int {
+func compareTaskTemplateCreateConditions(a, b configmodel.TaskTemplate) int {
 	if delta := a.CreateCondition.Priority - b.CreateCondition.Priority; delta != 0 {
 		return delta
 	}
 	return len(b.ParentWorkflowID) - len(a.ParentWorkflowID)
-}
-
-func (access recordAccess) canReadTaskTemplateSelector(ctx context.Context, parent Record, fieldID string, lock bool) (bool, error) {
-	if access.admin {
-		return true, nil
-	}
-	fields, err := access.fieldPolicies(ctx, parent.TypeID)
-	if err != nil {
-		return false, err
-	}
-	field, exists := fields[fieldID]
-	if !exists {
-		return false, nil
-	}
-	return access.allowsField(ctx, parent, field.read, lock)
-}
-
-func (s *Store) applyCreateRecordTaskTemplate(ctx context.Context, tx *sql.Tx, access recordAccess, _ Principal, _ string, configRevision int64, parent Record, template TaskTemplate, options *CreateRecordTaskTemplateInput) (*CreatedTaskTemplateApplication, error) {
-	writer, err := planCoreWriterFrom(ctx)
-	if err != nil {
-		return nil, err
-	}
-	ctxAccess, err := planAccessContextFromRecordAccess(access)
-	if err != nil {
-		return nil, err
-	}
-	input := createRecordTaskTemplateApplyInput(options)
-	taskIDs, err := writer.ApplyCreateRecordTaskTemplateTx(ctx, tx, ctxAccess, configRevision, parent.ID, template.ID, toPlanningKitApplyTaskTemplateInput(input))
-	if err != nil {
-		return nil, err
-	}
-	return &CreatedTaskTemplateApplication{TemplateID: template.ID, TaskIDs: taskIDs}, nil
 }

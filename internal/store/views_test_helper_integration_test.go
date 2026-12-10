@@ -63,7 +63,7 @@ func newTestViewsReader(t *testing.T, db *sql.DB, repo *store.Store) testViewsRe
 
 func (r testViewsReader) do(ctx context.Context, actor store.Principal, method, path string, body any) (*httptest.ResponseRecorder, error) {
 	srv := kratoshttp.NewServer()
-	if err := api.Register(srv, r.repo, api.Config{
+	if err := api.Register(srv, api.Config{
 		PlainHTTP:    true,
 		Identity:     testViewsIdentity{Service: identityServiceForTest(r.repo), actor: actor},
 		OpenPlatform: testViewsOpenPlatform{Service: openplatformfixture.New(r.db), actor: actor},

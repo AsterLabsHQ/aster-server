@@ -158,6 +158,7 @@ func newPlanAccess(tx *sql.Tx, actor Actor, projectID string, workItem workitemk
 func newSystemPlanAccess(tx *sql.Tx, tenantID, projectID string, workItem workitemkit.Writer, events planningkit.ProjectEventWriter) planAccess {
 	return planAccess{
 		tx:             tx,
+		actor:          Actor{SystemTenantID: tenantID},
 		tenantOverride: tenantID,
 		projectID:      projectID,
 		admin:          true,

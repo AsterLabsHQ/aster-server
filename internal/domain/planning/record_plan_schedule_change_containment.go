@@ -2,8 +2,136 @@ package planning
 
 import (
 	"context"
+	"errors"
+	"slices"
 	"time"
+
+	"ones.local/backend/internal/platform/errs"
 )
+
+type recordPlanChangeContainmentScope struct {
+	graph          recordPlanScheduleGraph
+	order          []int
+	affected       []bool
+	affectedRowIDs map[string]bool
+	relevantRowIDs []string
+	pairs          []recordPlanAutoContainmentPair
+}
+
+func selectRecordPlanChangeContainmentScope(rows []RecordPlanRow, edges []recordPlanScheduleEdge, originID string, step int,
+	pairs []recordPlanAutoContainmentPair) (recordPlanChangeContainmentScope, error) {
+	graph, err := buildRecordPlanScheduleGraph(rows, edges, step)
+	if err != nil {
+		return recordPlanChangeContainmentScope{}, err
+	}
+	origin, found := graph.positions[originID]
+	if !found {
+		return recordPlanChangeContainmentScope{}, invalid("invalid_record_plan_schedule", "请选择本次计划表中的任务或流程节点")
+	}
+	order := recordPlanScheduleOrder(graph)
+	if len(order) != len(rows) {
+		return recordPlanChangeContainmentScope{}, conflict("record_plan_schedule_cycle", "计划表依赖存在循环，无法重排")
+	}
+	memberships := make([][]int, len(rows))
+	for _, pair := range pairs {
+		node, nodeFound := graph.positions[pair.NodeRowID]
+		task, taskFound := graph.positions[pair.TaskRowID]
+		if !nodeFound || !taskFound || rows[node].Kind != "node" || rows[node].IsMilestone || rows[task].Kind != "task" {
+			return recordPlanChangeContainmentScope{}, incompleteRecordPlanScheduleScope()
+		}
+		memberships[node] = append(memberships[node], task)
+		memberships[task] = append(memberships[task], node)
+	}
+	affected := make([]bool, len(rows))
+	affected[origin] = true
+	queue := []int{origin}
+	for head := 0; head < len(queue); head++ {
+		index := queue[head]
+		for _, next := range graph.neighbors[index] {
+			if !affected[next.index] {
+				affected[next.index] = true
+				queue = append(queue, next.index)
+			}
+		}
+		for _, member := range memberships[index] {
+			if !affected[member] {
+				affected[member] = true
+				queue = append(queue, member)
+			}
+		}
+	}
+	scope := recordPlanChangeContainmentScope{graph: graph, order: order, affected: affected, affectedRowIDs: make(map[string]bool, len(queue))}
+	for index, row := range rows {
+		relevant := affected[index]
+		if relevant {
+			scope.affectedRowIDs[row.ID] = true
+		} else {
+			relevant = slices.ContainsFunc(graph.neighbors[index], func(next recordPlanScheduleNeighbor) bool { return affected[next.index] })
+		}
+		if relevant {
+			scope.relevantRowIDs = append(scope.relevantRowIDs, row.ID)
+		}
+	}
+	for _, pair := range pairs {
+		if scope.affectedRowIDs[pair.NodeRowID] {
+			scope.pairs = append(scope.pairs, pair)
+		}
+	}
+	return scope, nil
+}
+
+func planRecordScheduleChangeWithContainment(ctx context.Context, calendar workCalendarEvaluator, rows []RecordPlanRow,
+	edges []recordPlanScheduleEdge, change RecordPlanScheduleChange, step int,
+	pairs []recordPlanAutoContainmentPair) ([]RecordPlanScheduleItem, error) {
+	if len(pairs) == 0 {
+		return planRecordScheduleChange(ctx, calendar, rows, edges, change, step)
+	}
+	if change.Schedule != nil {
+		for _, row := range rows {
+			if row.ID == change.RowID {
+				start, finish, _ := row.Schedule.Columns()
+				if start == change.Schedule.StartDate && finish == change.Schedule.DueDate {
+					return planRecordScheduleChange(ctx, calendar, rows, edges, change, step)
+				}
+				break
+			}
+		}
+	}
+	scope, err := selectRecordPlanChangeContainmentScope(rows, edges, change.RowID, step, pairs)
+	if err != nil {
+		return nil, err
+	}
+	if len(scope.pairs) == 0 {
+		return planRecordScheduleChange(ctx, calendar, rows, edges, change, step)
+	}
+	originIndex := scope.graph.positions[change.RowID]
+	origin, exact, err := prepareRecordPlanChange(ctx, calendar, rows[originIndex], change, step)
+	if err != nil {
+		return nil, err
+	}
+	if !recordPlanChangeMovesDates(origin) {
+		return planRecordScheduleChange(ctx, calendar, rows, edges, change, step)
+	}
+	kept, err := keptRecordPlanChangeDates(calendar, rows, scope.graph, scope.affected, change.KeepRowIDs)
+	if err != nil {
+		return nil, err
+	}
+	plan, err := prepareRecordPlanChangeContainment(ctx, calendar, rows, scope, origin, exact, kept, step)
+	if err != nil {
+		return nil, err
+	}
+	if err := plan.bounds.solve(ctx, calendar, plan.items); err != nil {
+		var domain *errs.Error
+		if errors.As(err, &domain) && domain.Code == "record_plan_schedule_fixed_conflict" {
+			if len(kept) > 0 {
+				return nil, recordPlanChangeKeepConflict()
+			}
+			return nil, recordPlanChangeConflict()
+		}
+		return nil, err
+	}
+	return plan.schedule(ctx, calendar, rows, scope, exact, originIndex, step)
+}
 
 type recordPlanChangeContainment struct {
 	bounds     recordPlanChangeEndpointBounds
@@ -11,6 +139,89 @@ type recordPlanChangeContainment struct {
 	children   [][]int
 	member     []bool
 	references [][]string
+}
+
+func prepareRecordPlanChangeContainment(ctx context.Context, calendar workCalendarEvaluator, rows []RecordPlanRow,
+	scope recordPlanChangeContainmentScope, origin RecordPlanScheduleItem, exact recordPlanDates, kept map[int]recordPlanDates,
+	step int) (recordPlanChangeContainment, error) {
+	bounds, err := newRecordPlanChangeEndpointBounds(ctx, calendar, len(rows))
+	if err != nil {
+		return recordPlanChangeContainment{}, err
+	}
+	plan := recordPlanChangeContainment{bounds: bounds, items: make([]RecordPlanScheduleItem, len(rows)),
+		children: make([][]int, len(rows)), member: make([]bool, len(rows)), references: make([][]string, len(rows))}
+	for _, pair := range scope.pairs {
+		node, task := scope.graph.positions[pair.NodeRowID], scope.graph.positions[pair.TaskRowID]
+		plan.children[node] = append(plan.children[node], task)
+		plan.member[task] = true
+		plan.bounds.add(node*2, task*2, 0)
+		plan.bounds.add(task*2+1, node*2+1, 0)
+	}
+	for index, row := range rows {
+		if scope.affected[index] {
+			item := newRecordPlanScheduleItem(row)
+			item.Reason = "dependency"
+			fixedDates, fixed := kept[index]
+			if row.ID == origin.RowID {
+				item, fixedDates, fixed = origin, exact, true
+			}
+			item.Fixed = fixed
+			plan.items[index] = item
+			start, finish := index*2, index*2+1
+			if fixed {
+				plan.bounds.fix(start, fixedDates.start)
+				plan.bounds.fix(finish, fixedDates.finish)
+			} else {
+				if _, err := prepareRecordPlanCalendarItem(ctx, calendar, &plan.items[index]); err != nil {
+					return recordPlanChangeContainment{}, err
+				}
+				workdays := plan.items[index].Workdays
+				longest := workdays
+				if len(plan.children[index]) > 0 {
+					longest = maxRecordPlanWorkdays
+				}
+				plan.bounds.add(start, finish, workdays-1)
+				plan.bounds.add(finish, start, 1-longest)
+			}
+		}
+		for _, next := range scope.graph.neighbors[index] {
+			if !scope.affected[next.index] {
+				continue
+			}
+			source := recordPlanEndpointIndex(index, next.sourceDate)
+			target := recordPlanEndpointIndex(next.index, next.targetDate)
+			if scope.affected[index] {
+				plan.references[next.index] = append(plan.references[next.index], row.ID)
+			} else {
+				boundary, ok := parseRecordPlanWorkingDate(calendar, recordPlanScheduleRowBoundaryDate(row, next.sourceDate))
+				if !ok {
+					return recordPlanChangeContainment{}, conflict("record_plan_schedule_change_boundary_required", "范围外的依赖活动须填写规则引用的工作日日期，才能调整本项排期")
+				}
+				if rows[next.index].ID == origin.RowID {
+					requested := exact.start
+					if next.targetDate == "finish" {
+						requested = exact.finish
+					}
+					bound := requested
+					err := boundRecordPlanEndpoint(ctx, calendar, &bound, boundary, next.offset, step)
+					if isRecordPlanScheduleOutOfRange(err) || !requested.Equal(bound) {
+						return recordPlanChangeContainment{}, recordPlanChangeConflict()
+					}
+					if err != nil {
+						return recordPlanChangeContainment{}, err
+					}
+				}
+				plan.bounds.fix(source, boundary)
+				plan.items[index].Fixed = true
+			}
+			if step < 0 {
+				plan.bounds.add(target, source, -next.offset)
+			} else {
+				plan.bounds.add(source, target, next.offset)
+			}
+		}
+	}
+	return plan, nil
 }
 
 type recordPlanChangeEndpointBounds struct {
@@ -104,6 +315,72 @@ func propagateRecordPlanChangePreference(ctx context.Context, calendar workCalen
 		}
 	}
 	return nil
+}
+
+func (plan recordPlanChangeContainment) schedule(ctx context.Context, calendar workCalendarEvaluator, rows []RecordPlanRow,
+	scope recordPlanChangeContainmentScope, origin recordPlanDates, originIndex, step int) ([]RecordPlanScheduleItem, error) {
+	anchor := origin.start
+	if step < 0 {
+		anchor = origin.finish
+	}
+	for _, index := range scope.order {
+		item := &plan.items[index]
+		if !plan.member[index] || item.Fixed || len(plan.references[index]) > 0 {
+			continue
+		}
+		start, finish, _ := item.Current.Columns()
+		if _, ok := parseRecordPlanWorkingDate(calendar, start); !ok {
+			continue
+		}
+		if _, ok := parseRecordPlanWorkingDate(calendar, finish); !ok {
+			continue
+		}
+		if err := plan.choose(ctx, calendar, index, anchor, step, true); err != nil {
+			return nil, err
+		}
+	}
+	ordinary := make([]bool, len(rows))
+	ordinary[originIndex] = true
+	recalculate := make([]bool, len(rows))
+	for _, index := range scope.order {
+		if !scope.affected[index] {
+			continue
+		}
+		if !plan.items[index].Fixed {
+			preserveDate := plan.member[index] || (!ordinary[index] && !recalculate[index])
+			if err := plan.choose(ctx, calendar, index, anchor, step, preserveDate); err != nil {
+				return nil, err
+			}
+		}
+		for _, next := range scope.graph.neighbors[index] {
+			ordinary[next.index] = ordinary[next.index] || ordinary[index]
+			endpoint := recordPlanEndpointIndex(index, next.sourceDate)
+			saved := recordPlanScheduleRowBoundaryDate(rows[index], next.sourceDate)
+			recalculate[next.index] = recalculate[next.index] || plan.bounds.earliest[endpoint].Format(time.DateOnly) != saved
+		}
+	}
+	result := make([]RecordPlanScheduleItem, 0, len(scope.affectedRowIDs))
+	requested := plan.items[originIndex]
+	requested.Fixed = false
+	result = append(result, requested)
+	for _, index := range scope.order {
+		if !scope.affected[index] || index == originIndex {
+			continue
+		}
+		item := plan.items[index]
+		dates := recordPlanDates{start: plan.bounds.earliest[index*2], finish: plan.bounds.earliest[index*2+1]}
+		setRecordPlanScheduleDates(&item, dates)
+		item.RelatedRowIDs = plan.references[index]
+		if len(plan.children[index]) > 0 && !item.Fixed {
+			if err := plan.describeParent(ctx, calendar, index, dates, &item); err != nil {
+				return nil, err
+			}
+		}
+		slices.Sort(item.RelatedRowIDs)
+		item.RelatedRowIDs = slices.Compact(item.RelatedRowIDs)
+		result = append(result, item)
+	}
+	return result, nil
 }
 
 func (plan recordPlanChangeContainment) choose(ctx context.Context, calendar workCalendarEvaluator, index int, anchor time.Time,
