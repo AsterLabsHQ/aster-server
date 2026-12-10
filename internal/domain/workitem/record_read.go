@@ -9,13 +9,14 @@ import (
 	"time"
 
 	"ones.local/backend/internal/authz"
+	"ones.local/backend/internal/authzread"
 	"ones.local/backend/internal/authzsql"
 	"ones.local/backend/internal/definitionkit"
 	"ones.local/backend/internal/definitionkit/configmodel"
 	"ones.local/backend/internal/workitemkit"
 )
 
-const projectRowColumns = `p.id, p.name, p.space_id, p.template_id, p.template_revision, p.lifecycle_revision`
+const projectRowColumns = authzsql.ProjectRowColumns
 
 type projectRow struct {
 	project          definitionkit.Project
@@ -40,20 +41,7 @@ func projectRoleAccessWithProject(ctx context.Context, tx *sql.Tx, actor Actor, 
 	if actor.Kind() != authz.Member {
 		return definitionkit.Project{}, 0, "", missing("project_not_found", "项目不存在或无法访问")
 	}
-	var project projectRow
-	var revision int64
-	var role string
-	err := tx.QueryRowContext(ctx, `SELECT `+projectRowColumns+`, COALESCE(p.current_config_revision, 0), m.role
-		FROM projects p
-		JOIN project_members m ON (m.tenant_id, m.project_id) = (p.tenant_id, p.id)
-		WHERE p.tenant_id = $1 AND p.id = $3 AND project_scope_is_active(p.tenant_id,p.id)
-		AND m.member_id = $2 AND `+tenantMemberActiveSQL,
-		actor.TenantID(), actor.MemberID(), projectID).
-		Scan(append(project.targets(), &revision, &role)...)
-	if errors.Is(err, sql.ErrNoRows) {
-		return definitionkit.Project{}, 0, "", missing("project_not_found", "项目不存在或无法访问")
-	}
-	return project.value(), revision, role, err
+	return authzread.ProjectRoleAccessWithProject(ctx, tx, actor.Subject, projectID, false)
 }
 
 const recordHasNewWorkflowVersionSQL = `EXISTS (

@@ -9,6 +9,8 @@ import (
 	"strings"
 
 	"ones.local/backend/internal/authz"
+	"ones.local/backend/internal/authzread"
+	"ones.local/backend/internal/authzsql"
 	"ones.local/backend/internal/definitionkit"
 	"ones.local/backend/internal/platform/errs"
 )
@@ -21,7 +23,7 @@ type ProjectEventAppender func(ctx context.Context, tx *sql.Tx, actor Actor, pro
 
 const (
 	applicationScopeProjectsRead = "projects:read"
-	projectRowColumns            = `p.id, p.name, p.space_id, p.template_id, p.template_revision, p.lifecycle_revision`
+	projectRowColumns            = authzsql.ProjectRowColumns
 )
 
 type projectRow struct {
@@ -113,15 +115,6 @@ func (s *Service) applicationProjects(ctx context.Context, actor Actor) ([]Proje
 	})
 }
 
-const (
-	projectRoleAccessBaseSQL = `SELECT ` + projectRowColumns + `, COALESCE(p.current_config_revision, 0), m.role
-		FROM projects p
-		JOIN project_members m ON (m.tenant_id, m.project_id) = (p.tenant_id, p.id)
-		WHERE p.tenant_id = $1 AND p.id = $3 AND project_scope_is_active(p.tenant_id,p.id)
-		AND m.member_id = $2 AND ` + tenantMemberActiveSQL
-	projectRoleAccessLockSQL = projectRoleAccessBaseSQL + ` FOR UPDATE OF p, m`
-)
-
 func projectAccess(ctx context.Context, tx *sql.Tx, actor Actor, projectID string, write bool) (Project, int64, error) {
 	project, revision, _, err := projectAccessWithRole(ctx, tx, actor, projectID, write)
 	return project, revision, err
@@ -136,46 +129,13 @@ func projectAccessWithRole(ctx context.Context, tx *sql.Tx, actor Actor, project
 }
 
 func projectRoleAccess(ctx context.Context, tx *sql.Tx, actor Actor, projectID string, lock bool) (Project, int64, string, error) {
-	if actor.IsApplication() {
-		return Project{}, 0, "", applicationOperationForbidden()
-	}
-	var project projectRow
-	var revision int64
-	var role string
-	var row *sql.Row
-	if lock {
-		// All writes take the project lock before checking mutable constraints or allocating outbox positions.
-		row = tx.QueryRowContext(ctx, projectRoleAccessLockSQL, actor.TenantID(), actor.MemberID(), projectID)
-	} else {
-		row = tx.QueryRowContext(ctx, projectRoleAccessBaseSQL, actor.TenantID(), actor.MemberID(), projectID)
-	}
-	err := row.Scan(append(project.targets(), &revision, &role)...)
-	if err == nil && lock {
-		// The lock might have waited for a member or space lifecycle change after taking its statement snapshot.
-		var active bool
-		err = tx.QueryRowContext(ctx, `SELECT project_scope_is_active($1,$3) AND `+tenantMemberActiveSQL,
-			actor.TenantID(), actor.MemberID(), projectID).Scan(&active)
-		if err == nil && !active {
-			err = sql.ErrNoRows
-		}
-	}
-	if errors.Is(err, sql.ErrNoRows) {
-		err = missing("project_not_found", "项目不存在或无法访问")
-	}
-	return project.value(), revision, role, err
+	return authzread.ProjectRoleAccessWithProject(ctx, tx, actor.Subject, projectID, lock)
 }
 
 // requireConfigAdmin requires a direct project administrator for commands
 // such as membership, permission preview, permission groups, and configuration audit.
 func requireConfigAdmin(ctx context.Context, tx *sql.Tx, actor Actor, projectID string, write bool) (int64, error) {
-	_, revision, role, err := projectAccessWithRole(ctx, tx, actor, projectID, write)
-	if err != nil {
-		return 0, err
-	}
-	if role != "admin" {
-		return 0, forbidden("project_admin_required", "需要项目管理员权限")
-	}
-	return revision, nil
+	return authzread.RequireConfigAdmin(ctx, tx, actor.Subject, projectID, write)
 }
 
 func projectAuthorizationContext(tx *sql.Tx, actor Actor, projectID, permissionID string) (authz.Context, error) {

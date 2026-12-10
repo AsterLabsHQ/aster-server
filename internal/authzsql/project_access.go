@@ -32,19 +32,17 @@ const ProjectRoleAccessWithProjectLockSQL = ProjectRoleAccessWithProjectReadSQL 
 // ProjectScopeAndMemberActiveSQL re-checks scope and member liveness after acquiring a row lock.
 const ProjectScopeAndMemberActiveSQL = `SELECT project_scope_is_active($1, $3) AND ` + TenantMemberActiveSQL
 
-// AccessibleProjectsMemberCTE projects active projects reachable by member $2 in tenant $1.
+// AccessibleProjectsMemberCTE projects active published projects reachable by member $2 in tenant $1.
 const AccessibleProjectsMemberCTE = `accessible_projects AS NOT MATERIALIZED (
-	SELECT p.id AS project_id, (m.role = 'admin') AS admin
-	FROM active_projects p
-	JOIN project_members m ON (m.tenant_id, m.project_id) = (p.tenant_id, p.id)
-	WHERE p.tenant_id = $1 AND m.member_id = $2 AND ` + TenantMemberActiveSQL + `)`
+	SELECT p.id, p.name, p.space_id, p.current_config_revision, m.role = 'admin' AS admin, m.role IN ('admin', 'editor') AS editor
+	FROM active_projects p JOIN project_members m ON (m.tenant_id, m.project_id) = (p.tenant_id, p.id)
+	WHERE p.tenant_id = $1 AND m.member_id = $2 AND p.current_config_revision IS NOT NULL)`
 
-// AccessibleProjectsAppCTE projects active projects granted permission $3 to installation $2 in tenant $1.
+// AccessibleProjectsAppCTE projects active published projects granted to installation $2 in tenant $1.
 const AccessibleProjectsAppCTE = `accessible_projects AS NOT MATERIALIZED (
-	SELECT p.id AS project_id, false AS admin
-	FROM active_projects p
-	JOIN application_installation_project_grants g ON (g.tenant_id, g.project_id) = (p.tenant_id, p.id)
-	WHERE p.tenant_id = $1 AND g.installation_id = $2 AND $3 = ANY(g.permissions))`
+	SELECT p.id, p.name, p.space_id, p.current_config_revision, false AS admin, g.role = 'editor' AS editor
+	FROM active_projects p JOIN application_project_grants g ON (g.tenant_id, g.project_id) = (p.tenant_id, p.id)
+	WHERE p.tenant_id = $1 AND g.installation_id = $2 AND p.current_config_revision IS NOT NULL)`
 
 // ActiveFieldPoliciesSQL selects current field read/write policies from field_defs without scanning history.
 const ActiveFieldPoliciesSQL = `SELECT id, to_jsonb(read_role_ids) AS read_roles, to_jsonb(write_role_ids) AS write_roles,

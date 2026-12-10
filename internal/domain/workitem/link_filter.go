@@ -316,12 +316,6 @@ func parseFieldDateRange(raw json.RawMessage) (fieldDateRange, error) {
 	return validate.ParseFieldDateRange(raw)
 }
 
-func validFieldDecimal(value json.Number, percentage bool) bool {
-	return validate.ValidFieldDecimal(value, percentage)
-}
-
-func validFieldURL(value string) bool { return validate.ValidFieldURL(value) }
-
 func panoramaDisplayValue(field configmodel.Field, value json.RawMessage) (string, bool) {
 	if (field.Kind == "number" || field.Kind == "percentage") && len(value) > 0 &&
 		(value[0] == '-' || (value[0] >= '0' && value[0] <= '9')) {

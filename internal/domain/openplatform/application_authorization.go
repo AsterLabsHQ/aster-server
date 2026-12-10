@@ -6,6 +6,8 @@ import (
 	"errors"
 
 	"ones.local/backend/internal/authz"
+	"ones.local/backend/internal/authzread"
+	"ones.local/backend/internal/authzsql"
 	"ones.local/backend/internal/platform/errs"
 )
 
@@ -22,8 +24,7 @@ func missingProject() error {
 	return errs.Concealed(errs.CodeProjectNotFound, "项目不存在或无法访问")
 }
 
-const tenantMemberActiveSQL = `EXISTS (SELECT 1 FROM tenant_members m LEFT JOIN users u ON u.id = m.user_id
-	WHERE m.tenant_id = $1 AND m.id = $2 AND m.disabled_at IS NULL AND (m.user_id IS NULL OR u.status = 'active'))`
+const tenantMemberActiveSQL = authzsql.TenantMemberActiveSQL
 
 func requireTenantAdmin(ctx context.Context, tx *sql.Tx, subject authz.Subject) error {
 	if subject.Kind() != authz.Member {
@@ -92,35 +93,6 @@ func authorizeApplicationManagement(ctx context.Context, tx *sql.Tx, subject aut
 }
 
 func lockProjectAdmin(ctx context.Context, tx *sql.Tx, subject authz.Subject, projectID string) error {
-	var role string
-	err := tx.QueryRowContext(ctx, `SELECT m.role
-		FROM projects p
-		JOIN project_members m ON (m.tenant_id, m.project_id) = (p.tenant_id, p.id)
-		WHERE p.tenant_id = $1 AND p.id = $3 AND project_scope_is_active(p.tenant_id,p.id)
-		AND m.member_id = $2 AND `+tenantMemberActiveSQL+` FOR UPDATE OF p, m`,
-		subject.TenantID(), subject.MemberID(), projectID).Scan(&role)
-	if errors.Is(err, sql.ErrNoRows) {
-		return missingProject()
-	}
-	if err != nil {
-		return err
-	}
-	// The statement might have waited for lifecycle or membership changes.
-	// Check the active scope and member again after taking the locks.
-	var active bool
-	if err := tx.QueryRowContext(ctx, `SELECT project_scope_is_active($1,$3) AND `+tenantMemberActiveSQL,
-		subject.TenantID(), subject.MemberID(), projectID).Scan(&active); err != nil {
-		return err
-	}
-	if !active {
-		return missingProject()
-	}
-	switch role {
-	case "admin":
-		return nil
-	case "viewer":
-		return errs.Forbidden(errs.CodeProjectReadOnly, "当前成员没有项目写权限")
-	default:
-		return errs.Forbidden("project_admin_required", "需要项目管理员权限")
-	}
+	_, err := authzread.RequireConfigAdmin(ctx, tx, subject, projectID, true)
+	return err
 }

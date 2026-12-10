@@ -56,7 +56,7 @@ func (s *Service) RecordHistory(ctx context.Context, actor Actor, projectID, rec
 		if err != nil {
 			return err
 		}
-		readable, err := access.readableRecordFieldIDs(ctx, record)
+		readable, err := access.readableAllRecordFieldIDs(ctx, record)
 		if err != nil {
 			return err
 		}

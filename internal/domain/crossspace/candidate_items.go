@@ -10,15 +10,9 @@ import (
 	platformdb "ones.local/backend/internal/platform/db"
 )
 
-const crossSpaceMemberProjectsSQL = `accessible_projects AS NOT MATERIALIZED (
-	SELECT p.id, p.name, p.space_id, p.current_config_revision, m.role = 'admin' AS admin, m.role IN ('admin', 'editor') AS editor
-	FROM active_projects p JOIN project_members m ON (m.tenant_id, m.project_id) = (p.tenant_id, p.id)
-	WHERE p.tenant_id = $1 AND m.member_id = $2 AND p.current_config_revision IS NOT NULL)`
+const crossSpaceMemberProjectsSQL = authzsql.AccessibleProjectsMemberCTE
 
-const crossSpaceApplicationProjectsSQL = `accessible_projects AS NOT MATERIALIZED (
-	SELECT p.id, p.name, p.space_id, p.current_config_revision, false AS admin, g.role = 'editor' AS editor
-	FROM active_projects p JOIN application_project_grants g ON (g.tenant_id, g.project_id) = (p.tenant_id, p.id)
-	WHERE p.tenant_id = $1 AND g.installation_id = $2 AND p.current_config_revision IS NOT NULL)`
+const crossSpaceApplicationProjectsSQL = authzsql.AccessibleProjectsAppCTE
 
 const candidateSelectSQL = `, anchor_record AS (
 	SELECT CASE WHEN $18::uuid IS NULL THEN NULLIF($19, '')::jsonb ELSE

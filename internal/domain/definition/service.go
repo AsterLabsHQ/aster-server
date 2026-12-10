@@ -7,6 +7,7 @@ import (
 	"errors"
 
 	"ones.local/backend/internal/authz"
+	"ones.local/backend/internal/authzsql"
 	"ones.local/backend/internal/crossspacekit"
 	"ones.local/backend/internal/definitionkit/configmodel"
 	"ones.local/backend/internal/planningkit"
@@ -116,8 +117,7 @@ func tenantMembershipRequired() error {
 	return forbidden("tenant_membership_required", "需要组织成员权限")
 }
 
-const tenantMemberActiveSQL = `EXISTS (SELECT 1 FROM tenant_members m LEFT JOIN users u ON u.id = m.user_id
-	WHERE m.tenant_id = $1 AND m.id = $2 AND m.disabled_at IS NULL AND (m.user_id IS NULL OR u.status = 'active'))`
+const tenantMemberActiveSQL = authzsql.TenantMemberActiveSQL
 
 func tenantMemberActive(ctx context.Context, tx *sql.Tx, tenantID, memberID string) (bool, error) {
 	var active bool

@@ -196,7 +196,7 @@ func validateFieldValue(field configmodel.Field, raw json.RawMessage) (string, e
 		if !ok {
 			return "", invalid("invalid_field_value", "数字字段需要数字")
 		}
-		if !validFieldDecimal(number, field.Kind == "percentage") {
+		if !validate.ValidFieldDecimal(number, field.Kind == "percentage") {
 			if field.Kind == "percentage" {
 				return "", invalid("invalid_field_value", "百分比须为 0 至 100 的有效数字")
 			}
@@ -232,7 +232,7 @@ func validateFieldValue(field configmodel.Field, raw json.RawMessage) (string, e
 			return "", err
 		}
 	case "url":
-		if !isString || !validFieldURL(str) {
+		if !isString || !validate.ValidFieldURL(str) {
 			return "", invalid("invalid_field_value", "链接字段需要有效的 HTTP 或 HTTPS 绝对链接")
 		}
 	default:

@@ -9,6 +9,8 @@ import (
 	"strings"
 
 	"ones.local/backend/internal/authz"
+	"ones.local/backend/internal/authzread"
+	"ones.local/backend/internal/authzsql"
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/platform/errs"
 )
@@ -24,8 +26,7 @@ func NewService(tx *platformdb.TxManager) *Service {
 	return &Service{tx: tx}
 }
 
-const tenantMemberActiveSQL = `EXISTS (SELECT 1 FROM tenant_members tm LEFT JOIN users u ON u.id = tm.user_id
-	WHERE tm.tenant_id = $1 AND tm.id = $2 AND tm.disabled_at IS NULL AND (tm.user_id IS NULL OR u.status = 'active'))`
+const tenantMemberActiveSQL = authzsql.TenantMemberActiveSQL
 
 type readAccess struct {
 	tx            *sql.Tx
@@ -36,7 +37,7 @@ type readAccess struct {
 	canEdit       bool
 	groupAccess   *groupAccessCache
 	formulaAccess *formulaAccessCache
-	fieldAccess   map[string]map[string]fieldAccessPolicy
+	fieldCache    *authzread.FieldPolicyCache
 }
 
 type groupAccessCache struct {
@@ -62,7 +63,7 @@ func newReadAccess(tx *sql.Tx, caller Caller, projectID string) readAccess {
 		projectID:     projectID,
 		groupAccess:   &groupAccessCache{},
 		formulaAccess: &formulaAccessCache{},
-		fieldAccess:   make(map[string]map[string]fieldAccessPolicy),
+		fieldCache:    authzread.NewFieldPolicyCache(),
 	}
 }
 
@@ -133,17 +134,7 @@ func authorizeProjectRead(ctx context.Context, tx *sql.Tx, caller Caller, projec
 	if subject.Kind() != authz.Member || subject.TenantID() == "" || subject.MemberID() == "" {
 		return readAccess{}, 0, projectNotFound()
 	}
-	var revision int64
-	var role string
-	err := tx.QueryRowContext(ctx, `SELECT COALESCE(p.current_config_revision, 0), m.role
-		FROM projects p
-		JOIN project_members m ON (m.tenant_id, m.project_id) = (p.tenant_id, p.id)
-		WHERE p.tenant_id = $1 AND p.id = $3 AND project_scope_is_active(p.tenant_id, p.id)
-		AND m.member_id = $2 AND `+tenantMemberActiveSQL,
-		subject.TenantID(), subject.MemberID(), projectID).Scan(&revision, &role)
-	if errors.Is(err, sql.ErrNoRows) {
-		return readAccess{}, 0, projectNotFound()
-	}
+	revision, role, err := authzread.ProjectRoleAccess(ctx, tx, subject, projectID, false)
 	if err != nil {
 		return readAccess{}, 0, err
 	}
@@ -186,19 +177,7 @@ func (access readAccess) matchesGroups(ctx context.Context, groups []string) (bo
 		return false, nil
 	}
 	if !access.groupAccess.loaded {
-		rows, err := access.tx.QueryContext(ctx, `SELECT permission_group.id FROM tenant_permission_groups permission_group
-			JOIN tenant_permission_group_effective_members roster
-				ON (roster.tenant_id, roster.group_id) = (permission_group.tenant_id, permission_group.id)
-			JOIN tenant_members member ON (member.tenant_id, member.id) = (roster.tenant_id, roster.member_id)
-			WHERE roster.tenant_id = $1 AND roster.member_id = $2 AND permission_group.active AND member.disabled_at IS NULL
-			AND permission_group_space_allows(permission_group.tenant_id, permission_group.space_id,
-				NULLIF($3, ''), NULLIF($4, ''), roster.member_id)
-			ORDER BY permission_group.id`,
-			access.tenantID(), access.memberID(), access.projectID, "")
-		if err != nil {
-			return false, err
-		}
-		ids, err := platformdb.ScanRows(rows, scanString)
+		ids, err := authzread.ActivePermissionGroupIDs(ctx, access.tx, access.caller.Subject, access.projectID, "")
 		if err != nil {
 			return false, err
 		}
@@ -222,52 +201,15 @@ func (access readAccess) allowsUnscopedFieldRead(ctx context.Context, readRoles,
 	return access.matchesGroups(ctx, readGroups)
 }
 
-const effectiveFieldAccessQuery = `WITH active AS MATERIALIZED (
-	SELECT id, to_jsonb(read_role_ids) AS read_roles, to_jsonb(read_group_ids) AS read_groups
-	FROM field_defs WHERE tenant_id = $1 AND project_id = $2 AND type_id = $3
-), retired AS (
-	SELECT DISTINCT ON (field->>'id') field->>'id' AS id,
-		COALESCE(field->'readRoleIds', '[]'::jsonb) AS read_roles,
-		COALESCE(field->'readGroupIds', '[]'::jsonb) AS read_groups
-	FROM project_config_revisions config
-	CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(config.snapshot->'types') = 'array'
-		THEN config.snapshot->'types' ELSE '[]'::jsonb END) kind
-	CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(kind.value->'fields') = 'array'
-		THEN kind.value->'fields' ELSE '[]'::jsonb END) field
-	WHERE config.tenant_id = $1 AND config.project_id = $2 AND kind.value->>'id' = $3 AND field->>'id' IS NOT NULL
-	AND NOT EXISTS (SELECT 1 FROM active WHERE id = field->>'id')
-	ORDER BY field->>'id', config.revision DESC
-)
-SELECT id, read_roles, read_groups FROM active
-UNION ALL SELECT id, read_roles, read_groups FROM retired`
-
 func (access readAccess) fieldPolicies(ctx context.Context, typeID string) (map[string]fieldAccessPolicy, error) {
-	if cached, ok := access.fieldAccess[typeID]; ok {
-		return cached, nil
-	}
-	rows, err := access.tx.QueryContext(ctx, effectiveFieldAccessQuery, access.tenantID(), access.projectID, typeID)
+	raw, err := authzread.ActiveFieldPolicies(ctx, access.tx, access.fieldCache, access.tenantID(), access.projectID, typeID)
 	if err != nil {
 		return nil, err
 	}
-	items, err := platformdb.ScanRows(rows, func(row platformdb.RowScanner) (fieldAccessPolicy, error) {
-		var policy fieldAccessPolicy
-		var readRoles, readGroups []byte
-		if err := row.Scan(&policy.id, &readRoles, &readGroups); err != nil {
-			return fieldAccessPolicy{}, err
-		}
-		if err := json.Unmarshal(readRoles, &policy.readRoles); err != nil {
-			return fieldAccessPolicy{}, err
-		}
-		if err := json.Unmarshal(readGroups, &policy.readGroups); err != nil {
-			return fieldAccessPolicy{}, err
-		}
-		return policy, nil
-	})
-	if err != nil {
-		return nil, err
+	byID := make(map[string]fieldAccessPolicy, len(raw))
+	for id, policy := range raw {
+		byID[id] = fieldAccessPolicy{id: id, readRoles: policy.ReadRoles, readGroups: policy.ReadGroups}
 	}
-	byID := indexBy(items, func(policy fieldAccessPolicy) string { return policy.id })
-	access.fieldAccess[typeID] = byID
 	return byID, nil
 }
 

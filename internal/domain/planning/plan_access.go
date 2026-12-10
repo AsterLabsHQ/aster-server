@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"ones.local/backend/internal/authz"
+	"ones.local/backend/internal/authzread"
 	"ones.local/backend/internal/authzsql"
 	"ones.local/backend/internal/automationkit"
 	"ones.local/backend/internal/definitionkit/configmodel"
@@ -67,26 +68,6 @@ const (
 			= (r.tenant_id, r.project_id, r.flow_config_revision, r.type_id, r.flow_key)`
 
 	recordQuery = `SELECT ` + recordColumns + recordFrom
-
-	effectiveRecordFieldAccessQuery = `WITH active AS MATERIALIZED (
-		SELECT id, to_jsonb(read_role_ids) AS read_roles, to_jsonb(write_role_ids) AS write_roles,
-			to_jsonb(read_group_ids) AS read_groups, to_jsonb(write_group_ids) AS write_groups
-		FROM field_defs WHERE tenant_id = $1 AND project_id = $2 AND type_id = $3
-	), retired AS (
-		SELECT DISTINCT ON (field->>'id') field->>'id' AS id,
-			COALESCE(field->'readRoleIds', '[]'::jsonb) AS read_roles, COALESCE(field->'writeRoleIds', '[]'::jsonb) AS write_roles,
-			COALESCE(field->'readGroupIds', '[]'::jsonb) AS read_groups, COALESCE(field->'writeGroupIds', '[]'::jsonb) AS write_groups
-		FROM project_config_revisions config
-		CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(config.snapshot->'types') = 'array'
-			THEN config.snapshot->'types' ELSE '[]'::jsonb END) kind
-		CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(kind.value->'fields') = 'array'
-			THEN kind.value->'fields' ELSE '[]'::jsonb END) field
-		WHERE config.tenant_id = $1 AND config.project_id = $2 AND kind.value->>'id' = $3 AND field->>'id' IS NOT NULL
-		AND NOT EXISTS (SELECT 1 FROM active WHERE id = field->>'id')
-		ORDER BY field->>'id', config.revision DESC
-	)
-	SELECT id, read_roles, write_roles, read_groups, write_groups FROM active
-	UNION ALL SELECT id, read_roles, write_roles, read_groups, write_groups FROM retired`
 )
 
 func workItemActor(actor Actor) workitemkit.Actor {
@@ -137,7 +118,7 @@ type planAccess struct {
 	admin          bool
 	projectEditor  bool
 	writing        bool
-	fieldAccess    map[string]map[string]recordFieldAccess
+	fieldCache     *authzread.FieldPolicyCache
 	groupAccess    *recordGroupAccess
 	workItem       workitemkit.Writer
 	events         planningkit.ProjectEventWriter
@@ -148,7 +129,7 @@ func newPlanAccess(tx *sql.Tx, actor Actor, projectID string, workItem workitemk
 		tx:          tx,
 		actor:       actor,
 		projectID:   projectID,
-		fieldAccess: make(map[string]map[string]recordFieldAccess),
+		fieldCache:  authzread.NewFieldPolicyCache(),
 		groupAccess: &recordGroupAccess{},
 		workItem:    workItem,
 		events:      events,
@@ -162,7 +143,7 @@ func newSystemPlanAccess(tx *sql.Tx, tenantID, projectID string, workItem workit
 		tenantOverride: tenantID,
 		projectID:      projectID,
 		admin:          true,
-		fieldAccess:    make(map[string]map[string]recordFieldAccess),
+		fieldCache:     authzread.NewFieldPolicyCache(),
 		groupAccess:    &recordGroupAccess{},
 		workItem:       workItem,
 		events:         events,
@@ -640,51 +621,11 @@ func (access planAccess) lockRecordVisibilityGroups(ctx context.Context, groups 
 }
 
 func activePermissionGroupIDs(ctx context.Context, tx *sql.Tx, actor Actor, projectID, spaceID string) ([]string, error) {
-	if actor.IsApplication() || actor.MemberID() == "" {
-		return nil, nil
-	}
-	_qRows, _qErr := tx.QueryContext(ctx, `SELECT permission_group.id FROM tenant_permission_groups permission_group
-		JOIN tenant_permission_group_effective_members roster
-			ON (roster.tenant_id, roster.group_id) = (permission_group.tenant_id, permission_group.id)
-		JOIN tenant_members member ON (member.tenant_id, member.id) = (roster.tenant_id, roster.member_id)
-		WHERE roster.tenant_id = $1 AND roster.member_id = $2 AND permission_group.active AND member.disabled_at IS NULL
-		AND permission_group_space_allows(permission_group.tenant_id, permission_group.space_id,
-			NULLIF($3, ''), NULLIF($4, ''), roster.member_id)
-		ORDER BY permission_group.id`, actor.TenantID(), actor.MemberID(), projectID, spaceID)
-	return scanRows(_qRows, _qErr, func(row scanner) (string, error) {
-		var id string
-		err := row.Scan(&id)
-		return id, err
-	})
+	return authzread.ActivePermissionGroupIDs(ctx, tx, actor.Subject, projectID, spaceID)
 }
 
 func matchesPermissionGroup(ctx context.Context, tx *sql.Tx, actor Actor, projectID, spaceID string, ids []string, lock bool) (bool, error) {
-	if actor.IsApplication() || actor.MemberID() == "" || len(ids) == 0 {
-		return false, nil
-	}
-	const matchGroups = ` FROM tenant_permission_groups g
-		WHERE g.tenant_id = $1 AND g.id = ANY($2::text[]) AND g.active
-		AND permission_group_space_allows(g.tenant_id, g.space_id, NULLIF($4, ''), NULLIF($5, ''), $3)
-		AND EXISTS (
-			SELECT 1 FROM tenant_permission_group_effective_members gm
-			JOIN tenant_members tm ON (tm.tenant_id, tm.id) = (gm.tenant_id, gm.member_id)
-			WHERE (gm.tenant_id, gm.group_id, gm.member_id) = (g.tenant_id, g.id, $3)
-			AND tm.disabled_at IS NULL)`
-	if lock {
-		_qRows, _qErr := tx.QueryContext(ctx, `SELECT g.id`+matchGroups+` ORDER BY g.id FOR SHARE OF g`, actor.TenantID(), ids, actor.MemberID(), projectID, spaceID)
-		locked, err := scanRows(_qRows, _qErr, func(row scanner) (string, error) {
-			var id string
-			err := row.Scan(&id)
-			return id, err
-		})
-		if err != nil || len(locked) == 0 {
-			return false, err
-		}
-		ids = locked
-	}
-	var matches bool
-	err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1`+matchGroups+`)`, actor.TenantID(), ids, actor.MemberID(), projectID, spaceID).Scan(&matches)
-	return matches, err
+	return authzread.MatchesPermissionGroup(ctx, tx, actor.Subject, projectID, spaceID, ids, lock)
 }
 
 func (access planAccess) matchesGroups(ctx context.Context, groups []string, lock bool) (bool, error) {
@@ -707,41 +648,32 @@ func (access planAccess) matchesGroups(ctx context.Context, groups []string, loc
 	return slices.ContainsFunc(groups, func(id string) bool { return slices.Contains(access.groupAccess.ids, id) }), nil
 }
 
+func convertPlanFieldPolicies(raw map[string]authzread.FieldPolicy) map[string]recordFieldAccess {
+	policy := make(map[string]recordFieldAccess, len(raw))
+	for id, item := range raw {
+		policy[id] = recordFieldAccess{
+			id:    id,
+			read:  recordFieldGrant{roles: item.ReadRoles, groups: item.ReadGroups},
+			write: recordFieldGrant{roles: item.WriteRoles, groups: item.WriteGroups},
+		}
+	}
+	return policy
+}
+
 func (access planAccess) fieldPolicies(ctx context.Context, typeID string) (map[string]recordFieldAccess, error) {
-	if access.fieldAccess == nil {
-		access.fieldAccess = make(map[string]map[string]recordFieldAccess)
-	}
-	if fields, exists := access.fieldAccess[typeID]; exists {
-		return fields, nil
-	}
-	_qRows, _qErr := access.tx.QueryContext(ctx, effectiveRecordFieldAccessQuery, access.actor.TenantID(), access.projectID, typeID)
-	fields, err := scanRows(_qRows, _qErr, func(row scanner) (recordFieldAccess, error) {
-		var field recordFieldAccess
-		var readRoles, writeRoles, readGroups, writeGroups []byte
-		if err := row.Scan(&field.id, &readRoles, &writeRoles, &readGroups, &writeGroups); err != nil {
-			return recordFieldAccess{}, err
-		}
-		for _, item := range []struct {
-			raw    []byte
-			target *[]string
-		}{
-			{readRoles, &field.read.roles},
-			{writeRoles, &field.write.roles},
-			{readGroups, &field.read.groups},
-			{writeGroups, &field.write.groups},
-		} {
-			if err := json.Unmarshal(item.raw, item.target); err != nil {
-				return recordFieldAccess{}, err
-			}
-		}
-		return field, nil
-	})
+	raw, err := authzread.ActiveFieldPolicies(ctx, access.tx, access.fieldCache, access.actor.TenantID(), access.projectID, typeID)
 	if err != nil {
 		return nil, err
 	}
-	policy := indexBy(fields, func(field recordFieldAccess) string { return field.id })
-	access.fieldAccess[typeID] = policy
-	return policy, nil
+	return convertPlanFieldPolicies(raw), nil
+}
+
+func (access planAccess) fieldPoliciesFor(ctx context.Context, typeID string, candidateIDs []string) (map[string]recordFieldAccess, error) {
+	raw, err := authzread.EffectiveFieldPolicies(ctx, access.tx, access.fieldCache, access.actor.TenantID(), access.projectID, typeID, candidateIDs)
+	if err != nil {
+		return nil, err
+	}
+	return convertPlanFieldPolicies(raw), nil
 }
 
 func (access planAccess) allowsField(ctx context.Context, record workitemkit.Record, grant recordFieldGrant, lock bool) (bool, error) {
@@ -769,7 +701,11 @@ func (access planAccess) readableFieldIDs(ctx context.Context, record workitemki
 	if access.admin {
 		return nil, nil
 	}
-	fields, err := access.fieldPolicies(ctx, record.TypeID)
+	keys := make([]string, 0, len(record.Values))
+	for id := range record.Values {
+		keys = append(keys, id)
+	}
+	fields, err := access.fieldPoliciesFor(ctx, record.TypeID, keys)
 	if err != nil {
 		return nil, err
 	}

@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"ones.local/backend/internal/authz"
+	"ones.local/backend/internal/authzread"
+	"ones.local/backend/internal/authzsql"
 	"ones.local/backend/internal/crossspacekit"
 	"ones.local/backend/internal/definitionkit/configmodel"
 	"ones.local/backend/internal/planningkit"
@@ -229,16 +231,7 @@ const (
 	NodeScheduleModePerPerson = planningkit.NodeScheduleModePerPerson
 	NodeScheduleModeDynamic   = planningkit.NodeScheduleModeDynamic
 
-	tenantMemberActiveSQL = `EXISTS (SELECT 1 FROM tenant_members tm LEFT JOIN users u ON u.id = tm.user_id
-		WHERE tm.tenant_id = $1 AND tm.id = $2 AND tm.disabled_at IS NULL AND (tm.user_id IS NULL OR u.status = 'active'))`
-
-	projectRoleAccessReadSQL = `SELECT COALESCE(p.current_config_revision, 0), m.role
-		FROM projects p
-		JOIN project_members m ON (m.tenant_id, m.project_id) = (p.tenant_id, p.id)
-		WHERE p.tenant_id = $1 AND p.id = $3 AND project_scope_is_active(p.tenant_id, p.id)
-		AND m.member_id = $2 AND ` + tenantMemberActiveSQL
-
-	projectRoleAccessLockSQL = projectRoleAccessReadSQL + ` FOR UPDATE OF p, m`
+	tenantMemberActiveSQL = authzsql.TenantMemberActiveSQL
 )
 
 const tenantManagePermission = "tenant.manage"
@@ -372,30 +365,7 @@ func actorMemberID(actor planningkit.Actor) string {
 }
 
 func projectRoleAccessTx(ctx context.Context, tx *sql.Tx, actor planningkit.Actor, projectID string, lock bool) (int64, string, error) {
-	if actor.IsApplication() {
-		return 0, "", applicationOperationForbidden()
-	}
-	var revision int64
-	var role string
-	var err error
-	if lock {
-		err = tx.QueryRowContext(ctx, projectRoleAccessLockSQL, actor.TenantID(), actor.MemberID(), projectID).Scan(&revision, &role)
-	} else {
-		err = tx.QueryRowContext(ctx, projectRoleAccessReadSQL, actor.TenantID(), actor.MemberID(), projectID).Scan(&revision, &role)
-	}
-	if err == nil && lock {
-		// The lock might have waited for a member or space lifecycle change after taking its statement snapshot.
-		var active bool
-		err = tx.QueryRowContext(ctx, `SELECT project_scope_is_active($1,$3) AND `+tenantMemberActiveSQL,
-			actor.TenantID(), actor.MemberID(), projectID).Scan(&active)
-		if err == nil && !active {
-			err = sql.ErrNoRows
-		}
-	}
-	if errors.Is(err, sql.ErrNoRows) {
-		return 0, "", errs.NotFound("project_not_found", "项目不存在或无法访问")
-	}
-	return revision, role, err
+	return authzread.ProjectRoleAccess(ctx, tx, actor.Subject, projectID, lock)
 }
 
 func projectAccessWithRoleTx(ctx context.Context, tx *sql.Tx, actor planningkit.Actor, projectID string, write bool) (int64, string, error) {
@@ -407,14 +377,7 @@ func projectAccessWithRoleTx(ctx context.Context, tx *sql.Tx, actor planningkit.
 }
 
 func requireConfigAdminTx(ctx context.Context, tx *sql.Tx, actor planningkit.Actor, projectID string, write bool) (int64, error) {
-	revision, role, err := projectAccessWithRoleTx(ctx, tx, actor, projectID, write)
-	if err != nil {
-		return 0, err
-	}
-	if role != "admin" {
-		return 0, errs.Forbidden("project_admin_required", "需要项目管理员权限")
-	}
-	return revision, nil
+	return authzread.RequireConfigAdmin(ctx, tx, actor.Subject, projectID, write)
 }
 
 func (s *Service) appendProjectEvent(ctx context.Context, tx *sql.Tx, actor planningkit.Actor, projectID, eventType, resourceType, resourceID string, revision int64, details any) error {

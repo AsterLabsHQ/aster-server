@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"ones.local/backend/internal/authz"
+	"ones.local/backend/internal/authzread"
 	"ones.local/backend/internal/authzsql"
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/platform/errs"
@@ -18,10 +19,9 @@ import (
 )
 
 const (
-	tenantMemberActiveSQL = `EXISTS (SELECT 1 FROM tenant_members m LEFT JOIN users u ON u.id = m.user_id
-		WHERE m.tenant_id = $1 AND m.id = $2 AND m.disabled_at IS NULL AND (m.user_id IS NULL OR u.status = 'active'))`
+	tenantMemberActiveSQL = authzsql.TenantMemberActiveSQL
 
-	projectRowColumnsSQL = `p.id, p.name, p.space_id, p.template_id, p.template_revision, p.lifecycle_revision`
+	projectRowColumnsSQL = authzsql.ProjectRowColumns
 
 	metricChartSelectColsSQL = `SELECT id, name, owner_kind, COALESCE(panorama_view_id,project_view_id,metric_board_id::text),
 		COALESCE(project_id,''), revision, query_definition, display, board_settings, update_mode FROM metric_charts WHERE `
@@ -293,32 +293,18 @@ func memberProjectAccessTx(ctx context.Context, tx *sql.Tx, subject authz.Subjec
 		projectID == "" || strings.TrimSpace(projectID) != projectID {
 		return querypanorama.Project{}, 0, "", errs.Concealed("project_not_found", "项目不存在或无法访问")
 	}
-	var proj querypanorama.Project
-	var templateID sql.NullString
-	var templateRev sql.NullInt64
-	var configRev int64
-	var role string
-	query := `SELECT ` + projectRowColumnsSQL + `, COALESCE(p.current_config_revision, 0), m.role
-		FROM projects p
-		JOIN project_members m ON (m.tenant_id, m.project_id) = (p.tenant_id, p.id)
-		WHERE p.tenant_id = $1 AND p.id = $3 AND project_scope_is_active(p.tenant_id,p.id)
-		AND m.member_id = $2 AND ` + tenantMemberActiveSQL
-	err := tx.QueryRowContext(ctx, query, subject.TenantID(), subject.MemberID(), projectID).Scan(
-		&proj.ID, &proj.Name, &proj.SpaceID, &templateID, &templateRev, &proj.LifecycleRevision, &configRev, &role,
-	)
-	if errors.Is(err, sql.ErrNoRows) {
-		return querypanorama.Project{}, 0, "", errs.Concealed("project_not_found", "项目不存在或无法访问")
-	}
+	project, configRev, role, err := authzread.ProjectRoleAccessWithProject(ctx, tx, subject, projectID, false)
 	if err != nil {
 		return querypanorama.Project{}, 0, "", err
 	}
-	if templateID.Valid {
-		proj.TemplateID = templateID.String
-	}
-	if templateRev.Valid {
-		proj.TemplateRevision = templateRev.Int64
-	}
-	return proj, configRev, role, nil
+	return querypanorama.Project{
+		ID:                project.ID,
+		Name:              project.Name,
+		SpaceID:           project.SpaceID,
+		TemplateID:        project.TemplateID,
+		TemplateRevision:  project.TemplateRevision,
+		LifecycleRevision: project.LifecycleRevision,
+	}, configRev, role, nil
 }
 
 func projectRecordReadAccessTx(ctx context.Context, tx *sql.Tx, caller Caller, projectID string) (int64, bool, error) {
