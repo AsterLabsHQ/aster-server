@@ -6,6 +6,7 @@ import (
 	"mime"
 	"net/http"
 	"net/url"
+	"time"
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 
@@ -29,6 +30,7 @@ func (h *Handler) UploadWorkItemAttachment(ctx kratoshttp.Context, actor domain.
 	if request.ContentLength > sizeLimit {
 		return h.attachmentBodyTooLarge(ctx)
 	}
+	_ = http.NewResponseController(ctx.Response()).SetReadDeadline(time.Now().Add(60 * time.Second))
 	reader := h.hooks.LimitRequestBody(ctx, sizeLimit)
 	defer reader.Close()
 	content, err := io.ReadAll(reader)

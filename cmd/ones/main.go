@@ -12,6 +12,7 @@ import (
 	"os/signal"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -410,6 +411,7 @@ func serve(txManager *platformdb.TxManager, identities *identity.Service, crossS
 
 	server := kratoshttp.NewServer(kratoshttp.Address(cfg.HTTP.Addr), kratoshttp.Timeout(cfg.HTTP.Timeout),
 		kratoshttp.Filter(api.AccessLogFilter(slog.Default().With("component", "api"))))
+	configureHTTPServerTimeouts(server, cfg.HTTP.Timeout)
 	definitions := api.NewDefinitionService(txManager, identities,
 		api.WithDefinitionStore(repo),
 		definition.WithCrossSpaceHooks(crossSpace.Hooks()),
@@ -427,10 +429,53 @@ func serve(txManager *platformdb.TxManager, identities *identity.Service, crossS
 	if err := api.Register(server, apiConfig); err != nil {
 		return processFailure{operation: "register_api", cause: err}
 	}
+	appOpts := []kratos.Option{
+		kratos.Name("ones-api"),
+		kratos.Server(server),
+		kratos.StopTimeout(gracefulStopTimeout(cfg.HTTP.Timeout)),
+	}
 	if cfg.Serve.InlineWorkflowJobs {
-		stopWorkers := startWorkflowJobs(context.Background(), planningService, crossSpace, definitions, imports, workItems)
+		stopRaw := startWorkflowJobs(context.Background(), planningService, crossSpace, definitions, imports, workItems)
+		var stopOnce sync.Once
+		stopWorkers := func() { stopOnce.Do(stopRaw) }
 		defer stopWorkers()
+		appOpts = append(appOpts, kratos.BeforeStop(func(context.Context) error {
+			stopWorkers()
+			return nil
+		}))
 	}
 	slog.LogAttrs(context.Background(), slog.LevelInfo, "process configured", cfg.LogAttrs()...)
-	return kratos.New(kratos.Name("ones-api"), kratos.Server(server)).Run()
+	return kratos.New(appOpts...).Run()
+}
+
+const (
+	defaultHTTPReadHeaderTimeout = 10 * time.Second
+	defaultHTTPIdleTimeout       = 60 * time.Second
+	minHTTPReadTimeout           = 15 * time.Second
+	minGracefulStopTimeout       = 15 * time.Second
+	maxGracefulStopTimeout       = 20 * time.Second
+)
+
+func configureHTTPServerTimeouts(server *kratoshttp.Server, requestTimeout time.Duration) {
+	if server == nil || server.Server == nil {
+		return
+	}
+	readTimeout := requestTimeout + 5*time.Second
+	if readTimeout < minHTTPReadTimeout {
+		readTimeout = minHTTPReadTimeout
+	}
+	server.ReadHeaderTimeout = defaultHTTPReadHeaderTimeout
+	server.ReadTimeout = readTimeout
+	server.IdleTimeout = defaultHTTPIdleTimeout
+}
+
+func gracefulStopTimeout(requestTimeout time.Duration) time.Duration {
+	timeout := requestTimeout + 5*time.Second
+	if timeout < minGracefulStopTimeout {
+		timeout = minGracefulStopTimeout
+	}
+	if timeout > maxGracefulStopTimeout {
+		timeout = maxGracefulStopTimeout
+	}
+	return timeout
 }

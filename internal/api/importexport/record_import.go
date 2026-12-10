@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"strings"
+	"time"
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 
@@ -69,6 +70,7 @@ func (h *Handler) createRecordImport(ctx kratoshttp.Context, actor domain.Actor)
 	if request.ContentLength > bodyLimit {
 		return h.hooks.WriteError(ctx, http.StatusRequestEntityTooLarge, "import_file_too_large", "导入文件超过 10 MB 上限，请拆分后重试")
 	}
+	_ = http.NewResponseController(ctx.Response()).SetReadDeadline(time.Now().Add(60 * time.Second))
 	limited := h.hooks.LimitRequestBody(ctx, bodyLimit)
 	defer limited.Close()
 
