@@ -8,45 +8,49 @@ import (
 	"strings"
 	"testing"
 
+	planningapi "ones.local/backend/internal/api/planning"
 	"ones.local/backend/internal/authz"
+	domainplanning "ones.local/backend/internal/domain/planning"
+	"ones.local/backend/internal/planningkit"
 	"ones.local/backend/internal/store"
 )
 
 type crossProjectPlanDateRuleTestStore struct {
 	testStore
-	actor         store.Principal
+	planningapi.CrossProjectPlanStore
+	actor         planningkit.Actor
 	project, root string
-	query         store.CrossProjectPlanDateRuleQuery
-	update        store.UpdateCrossProjectPlanDateRuleInput
-	presets       store.ApplyRecordPlanCrossProjectDateRulePresetsInput
-	page          store.CrossProjectPlanDateRulePage
+	query         domainplanning.CrossProjectPlanDateRuleQuery
+	update        domainplanning.UpdateCrossProjectPlanDateRuleInput
+	presets       domainplanning.ApplyRecordPlanCrossProjectDateRulePresetsInput
+	page          domainplanning.CrossProjectPlanDateRulePage
 	writeError    error
 	readCalls     int
 	writeCalls    int
 	presetCalls   int
 	pendingCalls  int
-	pending       store.PendingDateRuleRevision
+	pending       domainplanning.PendingDateRuleRevision
 }
 
-func (s *crossProjectPlanDateRuleTestStore) ListCrossProjectPlanDateRules(_ context.Context, actor store.Principal, projectID, rootID string, query store.CrossProjectPlanDateRuleQuery) (store.CrossProjectPlanDateRulePage, error) {
+func (s *crossProjectPlanDateRuleTestStore) ListCrossProjectPlanDateRules(_ context.Context, actor planningkit.Actor, projectID, rootID string, query domainplanning.CrossProjectPlanDateRuleQuery) (domainplanning.CrossProjectPlanDateRulePage, error) {
 	s.actor, s.project, s.root, s.query = actor, projectID, rootID, query
 	s.readCalls++
 	return s.page, nil
 }
 
-func (s *crossProjectPlanDateRuleTestStore) UpdateCrossProjectPlanDateRule(_ context.Context, actor store.Principal, projectID, rootID string, input store.UpdateCrossProjectPlanDateRuleInput) (store.RecordPlanActivityDependencyResult, error) {
+func (s *crossProjectPlanDateRuleTestStore) UpdateCrossProjectPlanDateRule(_ context.Context, actor planningkit.Actor, projectID, rootID string, input domainplanning.UpdateCrossProjectPlanDateRuleInput) (domainplanning.RecordPlanActivityDependencyResult, error) {
 	s.actor, s.project, s.root, s.update = actor, projectID, rootID, input
 	s.writeCalls++
-	return store.RecordPlanActivityDependencyResult{RecordID: httpTestTaskRecordID, ActivityRevision: updatedPlanActivityRevision}, s.writeError
+	return domainplanning.RecordPlanActivityDependencyResult{RecordID: httpTestTaskRecordID, ActivityRevision: updatedPlanActivityRevision}, s.writeError
 }
 
-func (s *crossProjectPlanDateRuleTestStore) ApplyRecordPlanCrossProjectDateRulePresets(_ context.Context, actor store.Principal, projectID, rootID string, input store.ApplyRecordPlanCrossProjectDateRulePresetsInput) (store.RecordPlanCrossProjectDateRulePresetsResult, error) {
+func (s *crossProjectPlanDateRuleTestStore) ApplyRecordPlanCrossProjectDateRulePresets(_ context.Context, actor planningkit.Actor, projectID, rootID string, input domainplanning.ApplyRecordPlanCrossProjectDateRulePresetsInput) (domainplanning.RecordPlanCrossProjectDateRulePresetsResult, error) {
 	s.actor, s.project, s.root, s.presets = actor, projectID, rootID, input
 	s.presetCalls++
-	return store.RecordPlanCrossProjectDateRulePresetsResult{RecordID: rootID, WorkItemRevision: updatedPlanActivityRevision, ChangedCount: 2}, s.writeError
+	return domainplanning.RecordPlanCrossProjectDateRulePresetsResult{RecordID: rootID, WorkItemRevision: updatedPlanActivityRevision, ChangedCount: 2}, s.writeError
 }
 
-func (s *crossProjectPlanDateRuleTestStore) ApplyRecordPlanPendingDateRules(_ context.Context, actor store.Principal, projectID, rootID string, revision store.PendingDateRuleRevision) error {
+func (s *crossProjectPlanDateRuleTestStore) ApplyRecordPlanPendingDateRules(_ context.Context, actor planningkit.Actor, projectID, rootID string, revision domainplanning.PendingDateRuleRevision) error {
 	s.actor, s.project, s.root, s.pending = actor, projectID, rootID, revision
 	s.pendingCalls++
 	return s.writeError
@@ -88,7 +92,7 @@ func TestApplyRecordPlanPendingDateRulesHTTP(t *testing.T) {
 	}
 	response := request(testToken, valid)
 	if response.Code != http.StatusNoContent || response.Body.Len() != 0 || data.pendingCalls != 1 ||
-		data.actor.MemberID != "member" || data.project != "project" || data.root != httpTestRecordID || string(data.pending) != revision {
+		data.actor.MemberID() != "member" || data.project != "project" || data.root != httpTestRecordID || string(data.pending) != revision {
 		t.Fatalf("unexpected pending rule apply result: %d %s", response.Code, response.Body)
 	}
 }
@@ -141,30 +145,30 @@ func TestApplyRecordPlanCrossProjectDateRulePresetsHTTP(t *testing.T) {
 		}
 	}
 	response := request(testToken, valid)
-	if response.Code != http.StatusOK || data.presetCalls != 1 || data.actor.MemberID != "member" || data.project != "project" || data.root != httpTestRecordID ||
+	if response.Code != http.StatusOK || data.presetCalls != 1 || data.actor.MemberID() != "member" || data.project != "project" || data.root != httpTestRecordID ||
 		!strings.Contains(response.Body.String(), `"recordId":"`+httpTestRecordID+`"`) || !strings.Contains(response.Body.String(), `"revision":"`+updatedPlanActivityRevision+`"`) ||
 		!strings.Contains(response.Body.String(), `"changedCount":2`) || data.presets.Revision != "5555555555555555555555555555555555555555555555555555555555555555" || len(data.presets.Bindings) != 1 ||
-		!slices.Equal(data.presets.Plans, []store.CrossProjectPlanReference{{ProjectID: "project", RecordID: httpTestRecordID}, {ProjectID: "peer", RecordID: httpTestPeerRecordID}}) {
+		!slices.Equal(data.presets.Plans, []domainplanning.CrossProjectPlanReference{{ProjectID: "project", RecordID: httpTestRecordID}, {ProjectID: "peer", RecordID: httpTestPeerRecordID}}) {
 		t.Fatalf("unexpected preset response %d: %s, captured %+v", response.Code, response.Body, data.presets)
 	}
 	got := data.presets.Bindings[0]
-	if got.Key != "upstream" || got.Revision != "7777777777777777777777777777777777777777777777777777777777777777" || got.CrossProjectPlanEndpoint != (store.CrossProjectPlanEndpoint{ProjectID: "peer", RootRecordID: httpTestPeerRecordID, ActivityID: "node:" + httpTestPeerRecordID + ":review"}) {
+	if got.Key != "upstream" || got.Revision != "7777777777777777777777777777777777777777777777777777777777777777" || got.CrossProjectPlanEndpoint != (domainplanning.CrossProjectPlanEndpoint{ProjectID: "peer", RootRecordID: httpTestPeerRecordID, ActivityID: "node:" + httpTestPeerRecordID + ":review"}) {
 		t.Fatalf("unexpected peer binding: %+v", got)
 	}
 	data.writeError = &store.Error{Status: http.StatusConflict, Code: "cross_project_date_rule_preset_conflict"}
 	response = request(oauthTestAccessToken, valid)
-	if response.Code != http.StatusConflict || data.presetCalls != 2 || data.actor.InstallationID != "installation" ||
+	if response.Code != http.StatusConflict || data.presetCalls != 2 || data.actor.InstallationID() != "installation" ||
 		!strings.Contains(response.Body.String(), `"code":"cross_project_date_rule_preset_conflict"`) {
 		t.Fatalf("unexpected app conflict %d: %s, actor %+v", response.Code, response.Body, data.actor)
 	}
 }
 
 func TestCrossProjectPlanDateRulesHTTP(t *testing.T) {
-	endpoint := store.CrossProjectPlanEndpoint{ProjectID: "peer", RootRecordID: httpTestPeerRecordID, ActivityID: "node:" + httpTestPeerRecordID + ":review"}
-	data := &crossProjectPlanDateRuleTestStore{page: store.CrossProjectPlanDateRulePage{
-		Items: []store.CrossProjectPlanDateRule{{
+	endpoint := domainplanning.CrossProjectPlanEndpoint{ProjectID: "peer", RootRecordID: httpTestPeerRecordID, ActivityID: "node:" + httpTestPeerRecordID + ":review"}
+	data := &crossProjectPlanDateRuleTestStore{page: domainplanning.CrossProjectPlanDateRulePage{
+		Items: []domainplanning.CrossProjectPlanDateRule{{
 			ID: "039fb297-f23e-47f4-9075-10f654ef2367", Source: endpoint, SourceDate: "finish", TargetDate: "start", OffsetWorkdays: 0,
-			Target: store.CrossProjectPlanEndpoint{ProjectID: "project", RootRecordID: httpTestRecordID, ActivityID: "record:" + httpTestTaskRecordID},
+			Target: domainplanning.CrossProjectPlanEndpoint{ProjectID: "project", RootRecordID: httpTestRecordID, ActivityID: "record:" + httpTestTaskRecordID},
 		}},
 		NextCursor: "later",
 	}}
@@ -193,7 +197,7 @@ func TestCrossProjectPlanDateRulesHTTP(t *testing.T) {
 	}
 	response := request(http.MethodGet, "?limit=3&cursor=next", oauthTestAccessToken, "")
 	if response.Code != http.StatusOK || data.readCalls != 1 || data.project != "project" || data.root != httpTestRecordID ||
-		data.actor.InstallationID != "installation" || data.query.Limit != 3 || data.query.Cursor != "next" ||
+		data.actor.InstallationID() != "installation" || data.query.Limit != 3 || data.query.Cursor != "next" ||
 		!strings.Contains(response.Body.String(), `"offsetWorkdays":0`) || !strings.Contains(response.Body.String(), `"nextCursor":"later"`) {
 		t.Fatalf("unexpected list response %d: %s, captured %+v", response.Code, response.Body, data)
 	}
@@ -227,15 +231,15 @@ func TestCrossProjectPlanDateRulesHTTP(t *testing.T) {
 		}
 	}
 	response = request(http.MethodPatch, "", testToken, set)
-	if response.Code != http.StatusOK || data.writeCalls != 1 || data.actor.MemberID != "member" || data.project != "project" || data.root != httpTestRecordID ||
+	if response.Code != http.StatusOK || data.writeCalls != 1 || data.actor.MemberID() != "member" || data.project != "project" || data.root != httpTestRecordID ||
 		data.update.Revision != "5555555555555555555555555555555555555555555555555555555555555555" || data.update.TargetID != "record:"+httpTestTaskRecordID || data.update.Source != endpoint ||
 		data.update.SourceDate != "finish" || data.update.TargetDate != "start" || data.update.OffsetWorkdays == nil || *data.update.OffsetWorkdays != 0 ||
-		!slices.Equal(data.update.Plans, []store.CrossProjectPlanReference{{ProjectID: "project", RecordID: httpTestRecordID}, {ProjectID: "peer", RecordID: httpTestPeerRecordID}}) ||
+		!slices.Equal(data.update.Plans, []domainplanning.CrossProjectPlanReference{{ProjectID: "project", RecordID: httpTestRecordID}, {ProjectID: "peer", RecordID: httpTestPeerRecordID}}) ||
 		!strings.Contains(response.Body.String(), `"revision":"`+updatedPlanActivityRevision+`"`) {
 		t.Fatalf("unexpected patch response %d: %s, captured %+v", response.Code, response.Body, data.update)
 	}
 	response = request(http.MethodPatch, "", oauthTestAccessToken, remove)
-	if response.Code != http.StatusOK || data.writeCalls != 2 || data.actor.InstallationID != "installation" ||
+	if response.Code != http.StatusOK || data.writeCalls != 2 || data.actor.InstallationID() != "installation" ||
 		!data.update.Remove || data.update.OffsetWorkdays != nil || data.update.Plans != nil {
 		t.Fatalf("unexpected remove response %d: %s, captured %+v", response.Code, response.Body, data.update)
 	}

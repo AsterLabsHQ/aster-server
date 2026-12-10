@@ -118,6 +118,27 @@ type PlanCoreWriter interface {
 	ListCompletedTaskPlanNodeWakeOwnersTx(ctx context.Context, tx *sql.Tx, tenantID, projectID string, completedTaskIDs []string) ([]string, error)
 	LoadTaskTemplatesRawTx(ctx context.Context, tx *sql.Tx, tenantID, projectID string, configRevision int64) ([]byte, error)
 	VisibleTaskTemplateTypeIDsTx(ctx context.Context, tx *sql.Tx, access PlanAccessContext) (map[string]bool, error)
+
+	// Phase 2 transitional seams for remaining Phase 3 schedule, create-date-rule,
+	// and workitem-hook paths (all removed in Phase 3).
+	RecordPlanDraftPermissionsTx(ctx context.Context, tx *sql.Tx, access PlanAccessContext, recordJSON, nodeFlowJSON []byte) (canEdit, canPublish bool, err error)
+	RequireRecordPlanLivePublicationTx(ctx context.Context, tx *sql.Tx, access PlanAccessContext, recordJSON, nodeFlowJSON []byte) error
+	RequireRecordSchedulePublicationTx(ctx context.Context, tx *sql.Tx, access PlanAccessContext, recordJSON []byte) error
+	RequireDeliverableFieldPublicationTx(ctx context.Context, tx *sql.Tx, access PlanAccessContext, configRevision int64, recordJSON []byte, fields []string) error
+	RequireDeliverableLinkPublicationTx(ctx context.Context, tx *sql.Tx, access PlanAccessContext, configRevision int64, relationID, sourceID, targetID string) error
+	GenerateRecordPlanDeliverablesAtEpochTx(ctx context.Context, tx *sql.Tx, access PlanAccessContext, source DeliverableSourcePayload, epoch int64) error
+	ValidatePlanDeliverableGenerationTx(ctx context.Context, tx *sql.Tx, access PlanAccessContext, source DeliverableSourcePayload, remaining *int, automation bool) error
+	PrepareAddReviewElementDeliverableTx(ctx context.Context, tx *sql.Tx, access PlanAccessContext, sourceJSON []byte, flowConfigRevision, workflowEpoch int64, nodeJSON []byte, elementKey string) (func(context.Context) (string, error), error)
+	RecoverTrimmedRecordReviewElementTx(ctx context.Context, tx *sql.Tx, access PlanAccessContext, deliverableID string) error
+	TrimReviewElementDeliverableBindingTx(ctx context.Context, tx *sql.Tx, tenantID, projectID, deliverableID string, attempt int) error
+	CheckPlanDeliverablesCompletedTx(ctx context.Context, tx *sql.Tx, tenantID, projectID string, recordID, nodeID string, taskDeliverablesJSON []byte, plannedCategories map[string]string, collectCause bool) (AutomationCause, error)
+	CheckTaskPlanDeliverablesCompletedTx(ctx context.Context, tx *sql.Tx, tenantID, projectID string, recordID, typeID string, plannedCategories map[string]string, collectCause bool) (AutomationCause, error)
+	RequireCrossProjectPlanEndpointTx(ctx context.Context, tx *sql.Tx, access PlanAccessContext, rootID string, endpoint PlanActivityEndpoint) error
+	RequireCrossProjectMilestoneRuleDateTx(ctx context.Context, tx *sql.Tx, tenantID, projectID string, endpoint PlanActivityEndpoint, date string) error
+	BindCrossProjectDateRulePresets(seed CrossProjectPlanReference, nodeFlowJSON []byte, bindings []RecordPlanCrossProjectDateRulePresetBinding) ([]CrossProjectPlanDateRule, error)
+	StageCrossProjectDateRulePresetsTx(ctx context.Context, tx *sql.Tx, tenantID string, rules []CrossProjectPlanDateRule) ([]StagedCrossProjectDateRuleChange, error)
+	AppendCrossProjectPlanDateRuleEventTx(ctx context.Context, tx *sql.Tx, actor Actor, projectID string, recordID string, recordRevision int64, input UpdateCrossProjectPlanDateRuleInput, operation string, offset int) error
+	MarkRecordCreateDateRulesPendingTx(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string) error
 }
 
 // Writer bundles transaction-bound planning write/read contracts injected into

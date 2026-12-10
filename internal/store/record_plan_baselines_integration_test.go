@@ -275,9 +275,9 @@ func TestRecordPlanBaselineDraftPublishAndBatchCreateOnPostgres(t *testing.T) {
 	must(t, err)
 
 	// Save plan draft changing t1 dates -> preview -> publish WITH createBaseline in same tx!
-	initialDraft, err := repo.RecordPlanDraft(ctx, admin, project.ID, r1.ID)
+	initialDraft, err := store.PlanningForTest(repo).RecordPlanDraft(ctx, admin, project.ID, r1.ID)
 	must(t, err)
-	draft, err := repo.SaveRecordPlanDraft(ctx, admin, project.ID, r1.ID, store.SaveRecordPlanDraftInput{
+	draft, err := store.PlanningForTest(repo).SaveRecordPlanDraft(ctx, admin, project.ID, r1.ID, store.SaveRecordPlanDraftInput{
 		Revision: initialDraft.Revision,
 		Changes: []store.RecordPlanDraftEdit{{
 			RowID: "record:" + t1.ID,
@@ -285,11 +285,11 @@ func TestRecordPlanBaselineDraftPublishAndBatchCreateOnPostgres(t *testing.T) {
 		}},
 	})
 	must(t, err)
-	preview, err := repo.PreviewRecordPlanDraft(ctx, admin, project.ID, r1.ID, store.PreviewRecordPlanDraftInput{
+	preview, err := store.PlanningForTest(repo).PreviewRecordPlanDraft(ctx, admin, project.ID, r1.ID, store.PreviewRecordPlanDraftInput{
 		Revision: draft.Revision,
 	})
 	must(t, err)
-	published, err := repo.PublishRecordPlanDraft(ctx, admin, project.ID, r1.ID, store.PublishRecordPlanDraftInput{
+	published, err := store.PlanningForTest(repo).PublishRecordPlanDraft(ctx, admin, project.ID, r1.ID, store.PublishRecordPlanDraftInput{
 		PreviewRecordPlanDraftInput: store.PreviewRecordPlanDraftInput{Revision: draft.Revision},
 		PreviewHash:                 preview.PreviewHash,
 		CreateBaseline:              &store.CreateRecordPlanBaselineInput{Name: "发布快照", Description: "随草稿发布"},
@@ -317,7 +317,7 @@ func TestRecordPlanBaselineDraftPublishAndBatchCreateOnPostgres(t *testing.T) {
 		})
 		must(t, err)
 	}
-	draft2, err := repo.SaveRecordPlanDraft(ctx, admin, project.ID, r1.ID, store.SaveRecordPlanDraftInput{
+	draft2, err := store.PlanningForTest(repo).SaveRecordPlanDraft(ctx, admin, project.ID, r1.ID, store.SaveRecordPlanDraftInput{
 		Revision: published.Revision,
 		Changes: []store.RecordPlanDraftEdit{{
 			RowID: "record:" + t1.ID,
@@ -325,11 +325,11 @@ func TestRecordPlanBaselineDraftPublishAndBatchCreateOnPostgres(t *testing.T) {
 		}},
 	})
 	must(t, err)
-	preview2, err := repo.PreviewRecordPlanDraft(ctx, admin, project.ID, r1.ID, store.PreviewRecordPlanDraftInput{
+	preview2, err := store.PlanningForTest(repo).PreviewRecordPlanDraft(ctx, admin, project.ID, r1.ID, store.PreviewRecordPlanDraftInput{
 		Revision: draft2.Revision,
 	})
 	must(t, err)
-	_, err = repo.PublishRecordPlanDraft(ctx, admin, project.ID, r1.ID, store.PublishRecordPlanDraftInput{
+	_, err = store.PlanningForTest(repo).PublishRecordPlanDraft(ctx, admin, project.ID, r1.ID, store.PublishRecordPlanDraftInput{
 		PreviewRecordPlanDraftInput: store.PreviewRecordPlanDraftInput{Revision: draft2.Revision},
 		PreviewHash:                 preview2.PreviewHash,
 		CreateBaseline:              &store.CreateRecordPlanBaselineInput{Name: "超限回滚"},
@@ -341,7 +341,7 @@ func TestRecordPlanBaselineDraftPublishAndBatchCreateOnPostgres(t *testing.T) {
 	if t1After.Schedule.StartDate != "2026-06-08" {
 		t.Fatalf("draft publish did not roll back when createBaseline failed: %+v", t1After.Schedule)
 	}
-	stillStaged, err := repo.RecordPlanDraft(ctx, admin, project.ID, r1.ID)
+	stillStaged, err := store.PlanningForTest(repo).RecordPlanDraft(ctx, admin, project.ID, r1.ID)
 	must(t, err)
 	if stillStaged.Revision != draft2.Revision || len(stillStaged.Changes) != 1 {
 		t.Fatalf("failed baseline creation discarded or modified the staged draft: %+v", stillStaged)

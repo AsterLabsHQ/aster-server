@@ -175,7 +175,7 @@ func TestProjectCrossProjectDateRuleBindingsOnPostgres(t *testing.T) {
 	}
 	rules := func(record store.Record) []store.CrossProjectPlanDateRule {
 		t.Helper()
-		listed, err := repo.ListCrossProjectPlanDateRules(ctx, admin, main.ID, record.ID, store.CrossProjectPlanDateRuleQuery{})
+		listed, err := store.PlanningForTest(repo).ListCrossProjectPlanDateRules(ctx, admin, main.ID, record.ID, store.CrossProjectPlanDateRuleQuery{})
 		must(t, err)
 		return listed.Items
 	}

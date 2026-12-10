@@ -47,11 +47,11 @@ func TestCrossProjectPlanDateRulesOnPostgres(t *testing.T) {
 	}
 	save := func(actor store.Principal, target store.CrossProjectPlanEndpoint, input store.UpdateCrossProjectPlanDateRuleInput) (store.RecordPlanActivityDependencyResult, error) {
 		input.TargetID = target.ActivityID
-		return repo.UpdateCrossProjectPlanDateRule(ctx, actor, target.ProjectID, target.RootRecordID, input)
+		return store.PlanningForTest(repo).UpdateCrossProjectPlanDateRule(ctx, actor, target.ProjectID, target.RootRecordID, input)
 	}
 	list := func(actor store.Principal, root store.CrossProjectPlanEndpoint, spec store.CrossProjectPlanDateRuleQuery) store.CrossProjectPlanDateRulePage {
 		t.Helper()
-		page, err := repo.ListCrossProjectPlanDateRules(ctx, actor, root.ProjectID, root.RootRecordID, spec)
+		page, err := store.PlanningForTest(repo).ListCrossProjectPlanDateRules(ctx, actor, root.ProjectID, root.RootRecordID, spec)
 		must(t, err)
 		return page
 	}

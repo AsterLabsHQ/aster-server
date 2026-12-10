@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"ones.local/backend/internal/authzsql"
+	"ones.local/backend/internal/crossspacekit"
 	"ones.local/backend/internal/definitionkit/configmodel"
 	"ones.local/backend/internal/planningkit"
 )
@@ -93,22 +94,26 @@ func planAccessContextFromRecordAccess(access recordAccess) (planningkit.PlanAcc
 
 // Type aliases to planningkit DTOs shared with remaining Phase 2/3 paths.
 type (
-	CreateRecordPlanBaselineInput      = planningkit.CreateRecordPlanBaselineInput
-	PlanActivityDependency             = planningkit.PlanActivityDependency
-	PlanActivityRevision               = planningkit.PlanActivityRevision
-	PlanSettingsRevision               = planningkit.PlanSettingsRevision
-	RecordPlanActivityDependencyResult = planningkit.RecordPlanActivityDependencyResult
-	RecordPlanBaselineSummary          = planningkit.RecordPlanBaselineSummary
-	RecordPlanDateRule                 = planningkit.RecordPlanDateRule
-	RecordPlanMilestone                = planningkit.RecordPlanMilestone
-	RecordPlanPlannedDuration          = planningkit.RecordPlanPlannedDuration
-	RecordPlanGeneratedDeliverable     = planningkit.RecordPlanGeneratedDeliverable
-	RecordPlanRowCriticalPath          = planningkit.RecordPlanRowCriticalPath
-	RecordTaskNodeBindingRevision      = planningkit.RecordTaskNodeBindingRevision
-	TaskDependency                     = planningkit.TaskDependency
-	projectedPlanDependency            = planningkit.ProjectedPlanDependency
-	taskTemplateOwnerNodeWorkflow      = planningkit.TaskTemplateOwnerNodeWorkflow
-	recordPlanAppliedDuration          = planningkit.RecordPlanAppliedDuration
+	CreateRecordPlanBaselineInput               = planningkit.CreateRecordPlanBaselineInput
+	CrossProjectPlanEndpoint                    = planningkit.CrossProjectPlanEndpoint
+	CrossProjectPlanDateRule                    = planningkit.CrossProjectPlanDateRule
+	PendingDateRuleRevision                     = planningkit.PendingDateRuleRevision
+	PlanActivityDependency                      = planningkit.PlanActivityDependency
+	PlanActivityRevision                        = planningkit.PlanActivityRevision
+	PlanSettingsRevision                        = planningkit.PlanSettingsRevision
+	RecordPlanActivityDependencyResult          = planningkit.RecordPlanActivityDependencyResult
+	RecordPlanBaselineSummary                   = planningkit.RecordPlanBaselineSummary
+	RecordPlanCrossProjectDateRulePresetBinding = planningkit.RecordPlanCrossProjectDateRulePresetBinding
+	RecordPlanDateRule                          = planningkit.RecordPlanDateRule
+	RecordPlanMilestone                         = planningkit.RecordPlanMilestone
+	RecordPlanPlannedDuration                   = planningkit.RecordPlanPlannedDuration
+	RecordPlanGeneratedDeliverable              = planningkit.RecordPlanGeneratedDeliverable
+	RecordPlanRowCriticalPath                   = planningkit.RecordPlanRowCriticalPath
+	RecordTaskNodeBindingRevision               = planningkit.RecordTaskNodeBindingRevision
+	TaskDependency                              = planningkit.TaskDependency
+	UpdateCrossProjectPlanDateRuleInput         = planningkit.UpdateCrossProjectPlanDateRuleInput
+	recordPlanPendingDateRuleProof              = planningkit.RecordPlanPendingDateRuleProof
+	recordPlanAppliedDuration                   = planningkit.RecordPlanAppliedDuration
 )
 
 type RecordPlanNodeSchedule struct {
@@ -182,6 +187,25 @@ type RecordPlanRow struct {
 	ElementsBlocking            *int `json:"elementsBlocking,omitempty"`
 }
 
+type RecordPlanDeliverableOptions struct {
+	Fields    []RecordPlanDeliverableField    `json:"fields,omitempty"`
+	Relations []RecordPlanDeliverableRelation `json:"relations,omitempty"`
+}
+
+type RecordPlanDeliverableField struct {
+	Field
+	Value   json.RawMessage `json:"value,omitempty"`
+	CanEdit bool            `json:"canEdit"`
+}
+
+type RecordPlanDeliverableRelation struct {
+	ProjectPlanDeliverableRelation
+	Name         string                             `json:"name"`
+	TargetTypeID string                             `json:"targetTypeId"`
+	Targets      []crossspacekit.RecordLinkEndpoint `json:"targets"`
+	CanEdit      bool                               `json:"canEdit"`
+}
+
 type planActivityEndpoint struct {
 	recordID string
 	nodeID   string
@@ -194,36 +218,6 @@ func (endpoint planActivityEndpoint) id() string {
 func parsePlanActivityEndpoint(id string) (planActivityEndpoint, bool) {
 	parsed, ok := planningkit.ParseActivityEndpoint(id)
 	return planActivityEndpoint{recordID: parsed.RecordID, nodeID: parsed.NodeID}, ok
-}
-
-type planActivityEdge struct {
-	predecessor    planActivityEndpoint
-	kind           string
-	scheduleLinked *bool
-}
-
-func toPlanningKitEndpoint(endpoint planActivityEndpoint) planningkit.PlanActivityEndpoint {
-	return planningkit.PlanActivityEndpoint{RecordID: endpoint.recordID, NodeID: endpoint.nodeID}
-}
-
-func toPlanningKitEndpoints(endpoints []planActivityEndpoint) []planningkit.PlanActivityEndpoint {
-	result := make([]planningkit.PlanActivityEndpoint, len(endpoints))
-	for i, ep := range endpoints {
-		result[i] = toPlanningKitEndpoint(ep)
-	}
-	return result
-}
-
-func toPlanningKitEdges(edges []planActivityEdge) []planningkit.PlanActivityEdge {
-	result := make([]planningkit.PlanActivityEdge, len(edges))
-	for i, edge := range edges {
-		result[i] = planningkit.PlanActivityEdge{
-			Predecessor:    toPlanningKitEndpoint(edge.predecessor),
-			Kind:           edge.kind,
-			ScheduleLinked: edge.scheduleLinked,
-		}
-	}
-	return result
 }
 
 func toPlanningKitSettings(settings RecordPlanSettings) planningkit.RecordPlanSettings {
@@ -376,9 +370,7 @@ func fromPlanningKitRows(rows []planningkit.PlanRowCore) []RecordPlanRow {
 
 func syncRowsFromPlanningKit(dst []RecordPlanRow, src []planningkit.PlanRowCore) {
 	for i := range dst {
-		deliverables := dst[i].PlanDeliverables
 		dst[i] = fromPlanningKitRowCore(src[i])
-		dst[i].PlanDeliverables = deliverables
 	}
 }
 
@@ -427,9 +419,6 @@ func parameterizedVisibleRecordNodeTasksSQL(tenant, project, record, node, membe
 		(binding.tenant_id,binding.project_id,binding.task_id)
 	WHERE (r.tenant_id,r.project_id,r.id,binding.owner_node_id)=(` + tenant + `,` + project + `,` + record + `,` + node + `)
 	AND task.archived_at IS NULL AND ` + authzsql.RowVisible(authzsql.Table("task"), authzsql.Ref(member), authzsql.Ref(admin), authzsql.NotDeleted)
-}
-func automationStatusOriginSelectSQL(recordAlias, condition string) string {
-	return planningkit.AutomationStatusOriginSelectSQL(recordAlias, condition)
 }
 func planActivityAutomationOriginSQL(nodeID, collect string) string {
 	return planningkit.PlanActivityAutomationOriginSQL(nodeID, collect)
@@ -675,22 +664,6 @@ func saveRecordPlanPlannedDuration(ctx context.Context, access recordAccess, row
 	return writer.SaveRecordPlanPlannedDurationTx(ctx, access.tx, access.actor.TenantID, access.projectID, row.RecordID, row.NodeID, days)
 }
 
-func writeTaskDependencyRows(ctx context.Context, tx *sql.Tx, tenantID, projectID, targetID string, set []TaskDependency, remove []string) error {
-	writer, err := planCoreWriterFrom(ctx)
-	if err != nil {
-		return err
-	}
-	return writer.WriteTaskDependencyRowsTx(ctx, tx, tenantID, projectID, targetID, set, remove)
-}
-
-func writePlanActivityDependencyRows(ctx context.Context, tx *sql.Tx, tenantID, projectID, rootID string, target planActivityEndpoint, set []planActivityEdge, remove []planActivityEndpoint) error {
-	writer, err := planCoreWriterFrom(ctx)
-	if err != nil {
-		return err
-	}
-	return writer.WritePlanActivityDependencyRowsTx(ctx, tx, tenantID, projectID, rootID, toPlanningKitEndpoint(target), toPlanningKitEdges(set), toPlanningKitEndpoints(remove))
-}
-
 func saveRecordTaskNodeBinding(ctx context.Context, access recordAccess, recordID string, task Record, nodeID string) error {
 	writer, err := planCoreWriterFrom(ctx)
 	if err != nil {
@@ -713,18 +686,6 @@ func appendRecordTaskNodeChanged(ctx context.Context, tx *sql.Tx, actor Principa
 		return err
 	}
 	return writer.AppendRecordTaskNodeChangedTx(ctx, tx, pActor, projectID, recordID, task.ID, task.Revision, before, after)
-}
-
-func createRecordPlanBaselineInTx(ctx context.Context, access recordAccess, _ RegionalHolidayReader, configRevision int64, root Record, input CreateRecordPlanBaselineInput) (RecordPlanBaselineSummary, error) {
-	writer, err := planCoreWriterFrom(ctx)
-	if err != nil {
-		return RecordPlanBaselineSummary{}, err
-	}
-	ctxAccess, err := planAccessContextFromRecordAccess(access)
-	if err != nil {
-		return RecordPlanBaselineSummary{}, err
-	}
-	return writer.CreateRecordPlanBaselineTx(ctx, access.tx, ctxAccess, configRevision, root.ID, root.TypeID, root.Revision, input)
 }
 
 func loadRecordPlanSettings(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string) (RecordPlanSettings, error) {
@@ -773,18 +734,6 @@ func checkTaskTemplateReplayNodeAccess(ctx context.Context, access recordAccess,
 		return err
 	}
 	return writer.CheckTaskTemplateReplayNodeAccessTx(ctx, access.tx, ctxAccess, parentID, templateID, requireUpdate)
-}
-
-func loadTaskTemplateOwnerNodeWorkflow(ctx context.Context, access recordAccess, parentID string) (taskTemplateOwnerNodeWorkflow, error) {
-	writer, err := planCoreWriterFrom(ctx)
-	if err != nil {
-		return taskTemplateOwnerNodeWorkflow{}, err
-	}
-	ctxAccess, err := planAccessContextFromRecordAccess(access)
-	if err != nil {
-		return taskTemplateOwnerNodeWorkflow{}, err
-	}
-	return writer.LoadTaskTemplateOwnerNodeWorkflowTx(ctx, access.tx, ctxAccess, parentID)
 }
 
 func selectRecordPlanRows(ctx context.Context, access recordAccess, rootID string) ([]RecordPlanRow, bool, error) {
@@ -891,54 +840,6 @@ func loadEffectiveRecordPlanDateRules(ctx context.Context, access recordAccess, 
 	return writer.LoadEffectiveRecordPlanDateRulesTx(ctx, access.tx, access.actor.TenantID, access.projectID, rootID, flowRules, override)
 }
 
-func (access recordAccess) planActivityRevision(ctx context.Context, rootID string, endpoint planActivityEndpoint) (PlanActivityRevision, error) {
-	writer, err := planCoreWriterFrom(ctx)
-	if err != nil {
-		return "", err
-	}
-	ctxAccess, err := planAccessContextFromRecordAccess(access)
-	if err != nil {
-		return "", err
-	}
-	return writer.PlanActivityRevisionTx(ctx, access.tx, ctxAccess, rootID, toPlanningKitEndpoint(endpoint))
-}
-
-func (access recordAccess) requirePlanActivityRevision(ctx context.Context, rootID string, endpoint planActivityEndpoint, expected PlanActivityRevision) error {
-	writer, err := planCoreWriterFrom(ctx)
-	if err != nil {
-		return err
-	}
-	ctxAccess, err := planAccessContextFromRecordAccess(access)
-	if err != nil {
-		return err
-	}
-	return writer.RequirePlanActivityRevisionTx(ctx, access.tx, ctxAccess, rootID, toPlanningKitEndpoint(endpoint), expected)
-}
-
-func (access recordAccess) requirePlanActivityEndpoints(ctx context.Context, rootID string, endpoints []planActivityEndpoint) error {
-	writer, err := planCoreWriterFrom(ctx)
-	if err != nil {
-		return err
-	}
-	ctxAccess, err := planAccessContextFromRecordAccess(access)
-	if err != nil {
-		return err
-	}
-	return writer.RequirePlanActivityEndpointsTx(ctx, access.tx, ctxAccess, rootID, toPlanningKitEndpoints(endpoints))
-}
-
-func (access recordAccess) requirePlanTaskEndpoints(ctx context.Context, rootID string, endpoints []string) error {
-	writer, err := planCoreWriterFrom(ctx)
-	if err != nil {
-		return err
-	}
-	ctxAccess, err := planAccessContextFromRecordAccess(access)
-	if err != nil {
-		return err
-	}
-	return writer.RequirePlanTaskEndpointsTx(ctx, access.tx, ctxAccess, rootID, endpoints)
-}
-
 func (access recordAccess) requirePlanTaskAncestorsVisible(ctx context.Context, ids []string) error {
 	writer, err := planCoreWriterFrom(ctx)
 	if err != nil {
@@ -951,85 +852,12 @@ func (access recordAccess) requirePlanTaskAncestorsVisible(ctx context.Context, 
 	return writer.RequirePlanTaskAncestorsVisibleTx(ctx, access.tx, ctxAccess, ids)
 }
 
-func (access recordAccess) requirePlanMutationReadScope(ctx context.Context) error {
-	writer, err := planCoreWriterFrom(ctx)
-	if err != nil {
-		return err
-	}
-	actor, err := planningActorFromPrincipal(access.actor)
-	if err != nil {
-		return err
-	}
-	return writer.RequirePlanMutationReadScopeTx(ctx, access.tx, actor)
-}
-
-func crossProjectPlanDependencyCycle(ctx context.Context, tx *sql.Tx, tenantID, targetProjectID string, target planActivityEndpoint, predecessorProjectID string, predecessor planActivityEndpoint) (bool, error) {
-	writer, err := planCoreWriterFrom(ctx)
-	if err != nil {
-		return false, err
-	}
-	return writer.CrossProjectPlanDependencyCycleTx(ctx, tx, tenantID, targetProjectID, toPlanningKitEndpoint(target), predecessorProjectID, toPlanningKitEndpoint(predecessor))
-}
-
-func planDependencyCycleProjected(ctx context.Context, tx *sql.Tx, tenantID, targetProjectID string, target planActivityEndpoint, predecessorProjectID string, added []planActivityEndpoint, projected []projectedPlanDependency) (bool, error) {
-	writer, err := planCoreWriterFrom(ctx)
-	if err != nil {
-		return false, err
-	}
-	return writer.PlanDependencyCycleProjectedTx(ctx, tx, tenantID, targetProjectID, toPlanningKitEndpoint(target), predecessorProjectID, toPlanningKitEndpoints(added), projected)
-}
-
-func validatePlanActivityBoundaries(ctx context.Context, tx *sql.Tx, tenantID, projectID string, target Record, nodeID string, set []planActivityEdge) error {
-	writer, err := planCoreWriterFrom(ctx)
-	if err != nil {
-		return err
-	}
-	return writer.ValidatePlanActivityBoundariesTx(ctx, tx, tenantID, projectID, target.ID, statusCategory(target.Workflow, target.Status), nodeID, toPlanningKitEdges(set))
-}
-
-func validateTaskDependencyBoundaries(ctx context.Context, tx *sql.Tx, tenantID, projectID string, target Record, set []TaskDependency) error {
-	writer, err := planCoreWriterFrom(ctx)
-	if err != nil {
-		return err
-	}
-	return writer.ValidateTaskDependencyBoundariesTx(ctx, tx, tenantID, projectID, statusCategory(target.Workflow, target.Status), set)
-}
-
-func requireTaskDependencyUpdate(ctx context.Context, access recordAccess, record Record) error {
-	writer, err := planCoreWriterFrom(ctx)
-	if err != nil {
-		return err
-	}
-	ctxAccess, err := planAccessContextFromRecordAccess(access)
-	if err != nil {
-		return err
-	}
-	return writer.RequireTaskDependencyUpdateTx(ctx, access.tx, ctxAccess, record.ID)
-}
-
 func bumpPlanDependencyRevision(ctx context.Context, tx *sql.Tx, tenantID, projectID string, target *Record) error {
 	writer, err := planCoreWriterFrom(ctx)
 	if err != nil {
 		return err
 	}
 	rev, err := writer.BumpPlanDependencyRevisionTx(ctx, tx, tenantID, projectID, target.ID, target.Revision)
-	if err != nil {
-		return err
-	}
-	target.Revision = rev
-	return nil
-}
-
-func refreshPlanDependencyRevisionAfterDeliverables(ctx context.Context, tx *sql.Tx, actor Principal, projectID string, target *Record) error {
-	writer, err := planCoreWriterFrom(ctx)
-	if err != nil {
-		return err
-	}
-	pActor, err := planningActorFromPrincipal(actor)
-	if err != nil {
-		return err
-	}
-	rev, err := writer.RefreshPlanDependencyRevisionAfterDeliverablesTx(ctx, tx, pActor, projectID, target.ID, target.Revision)
 	if err != nil {
 		return err
 	}
@@ -1067,14 +895,6 @@ func checkPlanActivityPredecessorsWithLocalNodes(ctx context.Context, tx *sql.Tx
 	}
 	cause, err := writer.CheckPlanActivityPredecessorsTx(ctx, tx, tenantID, projectID, recordID, nodeID, checkStart, checkFinish, collectCause, completedLocalNodes)
 	return automationCause{ProjectID: cause.ProjectID, RunID: cause.RunID}, err
-}
-
-func planActivityRecordDone(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID, nodeID string) (bool, error) {
-	writer, err := planCoreWriterFrom(ctx)
-	if err != nil {
-		return false, err
-	}
-	return writer.PlanActivityRecordDoneTx(ctx, tx, tenantID, projectID, recordID, nodeID)
 }
 
 func recordHasPlanNodeDependencies(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string) (bool, error) {
@@ -1122,4 +942,363 @@ func wakePlanNodeStartsWithEvidence(ctx context.Context, tx *sql.Tx, actor Princ
 		}
 	}
 	return owners, nil
+}
+
+// --- Phase 2 transitional forwarders to domain/planning (removed in Phase 3) ---
+
+const maxGeneratedPlanDeliverables = planningkit.MaxGeneratedPlanDeliverables
+
+type recordCreation struct {
+	Record
+	isTask            bool
+	configRevision    int64
+	flow              *recordFlowSnapshot
+	taskDeliverables  *ProjectPlanDeliverables
+	deliverableBudget *int
+}
+
+func normalizeProjectPlanDraftPermissions(flow *ProjectNodeFlow) error {
+	return configmodel.NormalizeProjectPlanDraftPermissions(flow)
+}
+
+func validateProjectPlanDraftRoles(policy *ProjectPlanDraftPermissions, boundRoles map[string]bool) error {
+	return configmodel.ValidateProjectPlanDraftRoles(policy, boundRoles)
+}
+
+func validateDefinedProjectPlanDraftRoles(policy *ProjectPlanDraftPermissions, roles map[string]ProjectRoleDefinition) error {
+	return configmodel.ValidateDefinedProjectPlanDraftRoles(policy, roles)
+}
+
+func planDeliverableIncomplete() error {
+	return planningkit.PlanDeliverableIncomplete()
+}
+
+func planDeliverableConclusionUnmet() error {
+	return planningkit.PlanDeliverableConclusionUnmet()
+}
+
+func missingCrossProjectPlanDateRule() error {
+	return planningkit.MissingCrossProjectPlanDateRule()
+}
+
+func encodeRecordJSON(record Record) ([]byte, error) {
+	wi := workItemRecordFrom(record)
+	return json.Marshal(struct {
+		Record          any      `json:"record"`
+		InactiveRoleIDs []string `json:"inactiveRoleIds,omitempty"`
+	}{Record: wi, InactiveRoleIDs: record.inactiveRoleIDs})
+}
+
+func encodeNodeFlowJSON(flow *recordFlowSnapshot) ([]byte, error) {
+	if flow == nil || flow.NodeFlow == nil {
+		return nil, nil
+	}
+	return json.Marshal(flow.NodeFlow)
+}
+
+func encodeDeliverableSourcePayload(source recordCreation) (planningkit.DeliverableSourcePayload, error) {
+	recJSON, err := encodeRecordJSON(source.Record)
+	if err != nil {
+		return planningkit.DeliverableSourcePayload{}, err
+	}
+	flowJSON, err := encodeNodeFlowJSON(source.flow)
+	if err != nil {
+		return planningkit.DeliverableSourcePayload{}, err
+	}
+	var tdJSON []byte
+	if source.taskDeliverables != nil {
+		tdJSON, err = json.Marshal(source.taskDeliverables)
+		if err != nil {
+			return planningkit.DeliverableSourcePayload{}, err
+		}
+	}
+	return planningkit.DeliverableSourcePayload{
+		RecordJSON:           recJSON,
+		IsTask:               source.isTask,
+		ConfigRevision:       source.configRevision,
+		NodeFlowJSON:         flowJSON,
+		TaskDeliverablesJSON: tdJSON,
+		DeliverableBudget:    source.deliverableBudget,
+	}, nil
+}
+
+func recordPlanDraftPermissions(ctx context.Context, access recordAccess, root Record, flow *recordFlowSnapshot) (bool, bool, error) {
+	writer, err := planCoreWriterFrom(ctx)
+	if err != nil {
+		return false, false, err
+	}
+	ctxAccess, err := planAccessContextFromRecordAccess(access)
+	if err != nil {
+		return false, false, err
+	}
+	recJSON, err := encodeRecordJSON(root)
+	if err != nil {
+		return false, false, err
+	}
+	flowJSON, err := encodeNodeFlowJSON(flow)
+	if err != nil {
+		return false, false, err
+	}
+	return writer.RecordPlanDraftPermissionsTx(ctx, access.tx, ctxAccess, recJSON, flowJSON)
+}
+
+func requireRecordPlanLivePublication(ctx context.Context, access recordAccess, root Record, flow *recordFlowSnapshot) error {
+	writer, err := planCoreWriterFrom(ctx)
+	if err != nil {
+		return err
+	}
+	ctxAccess, err := planAccessContextFromRecordAccess(access)
+	if err != nil {
+		return err
+	}
+	recJSON, err := encodeRecordJSON(root)
+	if err != nil {
+		return err
+	}
+	flowJSON, err := encodeNodeFlowJSON(flow)
+	if err != nil {
+		return err
+	}
+	return writer.RequireRecordPlanLivePublicationTx(ctx, access.tx, ctxAccess, recJSON, flowJSON)
+}
+
+func requireRecordSchedulePublication(ctx context.Context, access recordAccess, record Record) error {
+	writer, err := planCoreWriterFrom(ctx)
+	if err != nil {
+		return err
+	}
+	ctxAccess, err := planAccessContextFromRecordAccess(access)
+	if err != nil {
+		return err
+	}
+	recJSON, err := encodeRecordJSON(record)
+	if err != nil {
+		return err
+	}
+	return writer.RequireRecordSchedulePublicationTx(ctx, access.tx, ctxAccess, recJSON)
+}
+
+func requireDeliverableFieldPublication(ctx context.Context, access recordAccess, revision int64, record Record, fields []string) error {
+	writer, err := planCoreWriterFrom(ctx)
+	if err != nil {
+		return err
+	}
+	ctxAccess, err := planAccessContextFromRecordAccess(access)
+	if err != nil {
+		return err
+	}
+	recJSON, err := encodeRecordJSON(record)
+	if err != nil {
+		return err
+	}
+	return writer.RequireDeliverableFieldPublicationTx(ctx, access.tx, ctxAccess, revision, recJSON, fields)
+}
+
+func requireDeliverableLinkPublication(ctx context.Context, access recordAccess, revision int64, link Link) error {
+	writer, err := planCoreWriterFrom(ctx)
+	if err != nil {
+		return err
+	}
+	ctxAccess, err := planAccessContextFromRecordAccess(access)
+	if err != nil {
+		return err
+	}
+	return writer.RequireDeliverableLinkPublicationTx(ctx, access.tx, ctxAccess, revision, link.RelationID, link.SourceID, link.TargetID)
+}
+
+func generateRecordPlanDeliverables(ctx context.Context, access recordAccess, source recordCreation) error {
+	return generateRecordPlanDeliverablesAtEpoch(ctx, access, source, 0)
+}
+
+func generateRecordPlanDeliverablesAtEpoch(ctx context.Context, access recordAccess, source recordCreation, epoch int64) error {
+	writer, err := planCoreWriterFrom(ctx)
+	if err != nil {
+		return err
+	}
+	ctxAccess, err := planAccessContextFromRecordAccess(access)
+	if err != nil {
+		return err
+	}
+	payload, err := encodeDeliverableSourcePayload(source)
+	if err != nil {
+		return err
+	}
+	return writer.GenerateRecordPlanDeliverablesAtEpochTx(ctx, access.tx, ctxAccess, payload, epoch)
+}
+
+func validateAutomationPlanDeliverables(ctx context.Context, access recordAccess, source recordCreation, remaining *int) error {
+	return validatePlanDeliverableGeneration(ctx, access, source, remaining, true)
+}
+
+func validatePlanDeliverableGeneration(ctx context.Context, access recordAccess, source recordCreation, remaining *int, automation bool) error {
+	writer, err := planCoreWriterFrom(ctx)
+	if err != nil {
+		return err
+	}
+	ctxAccess, err := planAccessContextFromRecordAccess(access)
+	if err != nil {
+		return err
+	}
+	payload, err := encodeDeliverableSourcePayload(source)
+	if err != nil {
+		return err
+	}
+	return writer.ValidatePlanDeliverableGenerationTx(ctx, access.tx, ctxAccess, payload, remaining, automation)
+}
+
+func prepareAddReviewElementDeliverable(ctx context.Context, access recordAccess, source Record, flowConfigRevision, workflowEpoch int64,
+	node ProjectWorkflowNode, elementKey string,
+) (func(context.Context) (string, error), error) {
+	writer, err := planCoreWriterFrom(ctx)
+	if err != nil {
+		return nil, err
+	}
+	ctxAccess, err := planAccessContextFromRecordAccess(access)
+	if err != nil {
+		return nil, err
+	}
+	recJSON, err := encodeRecordJSON(source)
+	if err != nil {
+		return nil, err
+	}
+	nodeJSON, err := json.Marshal(node)
+	if err != nil {
+		return nil, err
+	}
+	return writer.PrepareAddReviewElementDeliverableTx(ctx, access.tx, ctxAccess, recJSON, flowConfigRevision, workflowEpoch, nodeJSON, elementKey)
+}
+
+func (access recordAccess) recoverTrimmedRecordReviewElement(ctx context.Context, deliverableID string) error {
+	writer, err := planCoreWriterFrom(ctx)
+	if err != nil {
+		return err
+	}
+	ctxAccess, err := planAccessContextFromRecordAccess(access)
+	if err != nil {
+		return err
+	}
+	return writer.RecoverTrimmedRecordReviewElementTx(ctx, access.tx, ctxAccess, deliverableID)
+}
+
+func trimReviewElementDeliverableBinding(ctx context.Context, tx *sql.Tx, tenantID, projectID, deliverableID string, attempt int) error {
+	writer, err := planCoreWriterFrom(ctx)
+	if err != nil {
+		return err
+	}
+	return writer.TrimReviewElementDeliverableBindingTx(ctx, tx, tenantID, projectID, deliverableID, attempt)
+}
+
+func requirePlanDeliverablesCompleted(ctx context.Context, tx *sql.Tx, tenantID, projectID string, source Record, nodeID string, plan *ProjectPlanDeliverables) error {
+	_, err := checkPlanDeliverablesCompleted(ctx, tx, tenantID, projectID, source, nodeID, plan, nil, false)
+	return err
+}
+
+func checkPlanDeliverablesCompleted(ctx context.Context, tx *sql.Tx, tenantID, projectID string, source Record,
+	nodeID string, plan *ProjectPlanDeliverables, plannedCategories map[string]string, collectCause bool) (automationCause, error) {
+	writer, err := planCoreWriterFrom(ctx)
+	if err != nil {
+		return automationCause{}, err
+	}
+	var planJSON []byte
+	if plan != nil {
+		planJSON, err = json.Marshal(plan)
+		if err != nil {
+			return automationCause{}, err
+		}
+	}
+	cause, err := writer.CheckPlanDeliverablesCompletedTx(ctx, tx, tenantID, projectID, source.ID, nodeID, planJSON, plannedCategories, collectCause)
+	return automationCause{ProjectID: cause.ProjectID, RunID: cause.RunID}, err
+}
+
+func requireTaskPlanDeliverablesCompletedWithStatuses(ctx context.Context, tx *sql.Tx, tenantID, projectID string, source Record, plannedCategories map[string]string) error {
+	_, err := checkTaskPlanDeliverablesCompleted(ctx, tx, tenantID, projectID, source, plannedCategories, false)
+	return err
+}
+
+func checkTaskPlanDeliverablesCompleted(ctx context.Context, tx *sql.Tx, tenantID, projectID string,
+	source Record, plannedCategories map[string]string, collectCause bool) (automationCause, error) {
+	writer, err := planCoreWriterFrom(ctx)
+	if err != nil {
+		return automationCause{}, err
+	}
+	cause, err := writer.CheckTaskPlanDeliverablesCompletedTx(ctx, tx, tenantID, projectID, source.ID, source.TypeID, plannedCategories, collectCause)
+	return automationCause{ProjectID: cause.ProjectID, RunID: cause.RunID}, err
+}
+
+func requireCrossProjectPlanEndpoint(ctx context.Context, access recordAccess, rootID string, endpoint planActivityEndpoint) error {
+	writer, err := planCoreWriterFrom(ctx)
+	if err != nil {
+		return err
+	}
+	ctxAccess, err := planAccessContextFromRecordAccess(access)
+	if err != nil {
+		return err
+	}
+	return writer.RequireCrossProjectPlanEndpointTx(ctx, access.tx, ctxAccess, rootID, planningkit.PlanActivityEndpoint{
+		RecordID: endpoint.recordID, NodeID: endpoint.nodeID,
+	})
+}
+
+func requireCrossProjectMilestoneRuleDate(ctx context.Context, tx *sql.Tx, tenantID, projectID string, endpoint planActivityEndpoint, date string) error {
+	writer, err := planCoreWriterFrom(ctx)
+	if err != nil {
+		return err
+	}
+	return writer.RequireCrossProjectMilestoneRuleDateTx(ctx, tx, tenantID, projectID, planningkit.PlanActivityEndpoint{
+		RecordID: endpoint.recordID, NodeID: endpoint.nodeID,
+	}, date)
+}
+
+func bindCrossProjectDateRulePresets(ctx context.Context, seed CrossProjectPlanReference, flow *ProjectNodeFlow,
+	bindings []RecordPlanCrossProjectDateRulePresetBinding) ([]CrossProjectPlanDateRule, error) {
+	writer, err := planCoreWriterFrom(ctx)
+	if err != nil {
+		return nil, err
+	}
+	flowJSON, err := json.Marshal(flow)
+	if err != nil {
+		return nil, err
+	}
+	return writer.BindCrossProjectDateRulePresets(seed, flowJSON, bindings)
+}
+
+type crossProjectDateRulePresetChange struct {
+	target CrossProjectPlanReference
+	input  UpdateCrossProjectPlanDateRuleInput
+}
+
+func stageCrossProjectDateRulePresets(ctx context.Context, tx *sql.Tx, tenantID string, rules []CrossProjectPlanDateRule) ([]crossProjectDateRulePresetChange, error) {
+	writer, err := planCoreWriterFrom(ctx)
+	if err != nil {
+		return nil, err
+	}
+	staged, err := writer.StageCrossProjectDateRulePresetsTx(ctx, tx, tenantID, rules)
+	if err != nil {
+		return nil, err
+	}
+	changes := make([]crossProjectDateRulePresetChange, len(staged))
+	for i, item := range staged {
+		changes[i] = crossProjectDateRulePresetChange{target: item.Target, input: item.Input}
+	}
+	return changes, nil
+}
+
+func appendCrossProjectPlanDateRuleEvent(ctx context.Context, tx *sql.Tx, actor Principal, projectID string, target Record, input UpdateCrossProjectPlanDateRuleInput, operation string, offset int) error {
+	writer, err := planCoreWriterFrom(ctx)
+	if err != nil {
+		return err
+	}
+	planningActor, err := planningActorFromPrincipal(actor)
+	if err != nil {
+		return err
+	}
+	return writer.AppendCrossProjectPlanDateRuleEventTx(ctx, tx, planningActor, projectID, target.ID, target.Revision, input, operation, offset)
+}
+
+func markRecordCreateDateRulesPending(ctx context.Context, access recordAccess, record Record) error {
+	writer, err := planCoreWriterFrom(ctx)
+	if err != nil {
+		return err
+	}
+	return writer.MarkRecordCreateDateRulesPendingTx(ctx, access.tx, access.actor.TenantID, access.projectID, record.ID)
 }

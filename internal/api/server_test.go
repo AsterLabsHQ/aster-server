@@ -296,6 +296,8 @@ func testServer(t *testing.T, data Store, options ...kratoshttp.ServerOption) *k
 	nodeTasks, _ := data.(planningapi.NodeTasksStore)
 	recordPlan, _ := data.(planningapi.RecordPlanStore)
 	planBaselines, _ := data.(planningapi.PlanBaselinesStore)
+	recordPlanDraft, _ := data.(planningapi.RecordPlanDraftStore)
+	crossProjectPlan, _ := data.(planningapi.CrossProjectPlanStore)
 	planningSvc, _ := data.(planningapi.Service)
 	workItemQueryReader, _ := data.(workitemqueryapi.Reader)
 	workItems, _ := data.(workitemapi.Service)
@@ -310,6 +312,7 @@ func testServer(t *testing.T, data Store, options ...kratoshttp.ServerOption) *k
 		HolidayCalendars: holidays, WorkCalendars: workCalendars, PlanningTeams: planningTeams, WorkTime: workTime,
 		DateRuleBindings: dateRuleBindings, PersonalPlan: personalPlan,
 		TaskTemplates: taskTemplates, NodeTasks: nodeTasks, RecordPlan: recordPlan, PlanBaselines: planBaselines,
+		RecordPlanDraft: recordPlanDraft, CrossProjectPlan: crossProjectPlan,
 		Planning: planningSvc,
 		Views:    viewsReader, ViewsWrite: viewsWrite, Schedule: scheduleReader, Search: searchReader, SearchWriter: searchWriter, Panorama: panoramaReader, Metrics: metricsReader, WorkItemQuery: workItemQueryReader, WorkItem: workItems,
 		Automation: automations, CrossSpace: crossSpace, Notifications: notifications, ImportExport: imports, Review: reviews, Definition: definition,

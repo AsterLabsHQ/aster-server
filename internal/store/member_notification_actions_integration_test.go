@@ -248,7 +248,7 @@ func TestMemberNotificationActionsUseLiveNodeAuthorizationOnPostgres(t *testing.
 	must(t, err)
 	current, err = readWorkItemRecord(repo, ctx, admin, project.ID, item.ID)
 	must(t, err)
-	_, err = repo.UpdateCrossProjectPlanDependency(ctx, admin, project.ID, item.ID, store.UpdateCrossProjectPlanDependencyInput{
+	_, err = store.PlanningForTest(repo).UpdateCrossProjectPlanDependency(ctx, admin, project.ID, item.ID, store.UpdateCrossProjectPlanDependencyInput{
 		TargetID: "record:" + item.ID, Revision: planActivityRevisionFixture(t, repo, admin, project.ID, item.ID, "record:"+item.ID), Kind: "finish_to_finish",
 		Predecessor: store.CrossProjectPlanEndpoint{ProjectID: originProject.ID, RootRecordID: upstream.ID, ActivityID: "record:" + upstream.ID},
 	})

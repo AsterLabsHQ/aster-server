@@ -338,12 +338,12 @@ func TestRecordRecycleBinDependencyBlocksOnPostgres(t *testing.T) {
 				ProjectID: sourceProject.ID, RootRecordID: source.ID, ActivityID: "node:" + source.ID + ":intake",
 			},
 		}
-		added, err := repo.UpdateCrossProjectPlanDependency(ctx, admin, targetProject.ID, target.ID, dependency)
+		added, err := store.PlanningForTest(repo).UpdateCrossProjectPlanDependency(ctx, admin, targetProject.ID, target.ID, dependency)
 		must(t, err)
 		requireDomainError(t, deleteWorkItemRecord(repo, ctx, admin, sourceProject.ID, source.ID, lifecycleFixtureRevision(t, repo, admin, sourceProject.ID, source.ID)), http.StatusConflict, "record_delete_blocked")
 		requireDomainError(t, deleteWorkItemRecord(repo, ctx, admin, targetProject.ID, target.ID, lifecycleFixtureRevision(t, repo, admin, targetProject.ID, target.ID)), http.StatusConflict, "record_delete_blocked")
 		dependency.Kind, dependency.Revision, dependency.Remove = "", added.ActivityRevision, true
-		_, err = repo.UpdateCrossProjectPlanDependency(ctx, admin, targetProject.ID, target.ID, dependency)
+		_, err = store.PlanningForTest(repo).UpdateCrossProjectPlanDependency(ctx, admin, targetProject.ID, target.ID, dependency)
 		must(t, err)
 
 		must(t, deleteWorkItemRecord(repo, ctx, admin, sourceProject.ID, source.ID, lifecycleFixtureRevision(t, repo, admin, sourceProject.ID, source.ID)))

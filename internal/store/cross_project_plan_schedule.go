@@ -7,14 +7,13 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"slices"
+
+	"ones.local/backend/internal/planningkit"
 )
 
 const maxCrossProjectSchedulePlans = 8
 
-type CrossProjectPlanReference struct {
-	ProjectID string `json:"projectId"`
-	RecordID  string `json:"recordId"`
-}
+type CrossProjectPlanReference = planningkit.CrossProjectPlanReference
 
 type CrossProjectPlanScheduleDuration struct {
 	CrossProjectPlanEndpoint

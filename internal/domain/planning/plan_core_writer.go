@@ -3,6 +3,7 @@ package planning
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 
 	"ones.local/backend/internal/automationkit"
 	"ones.local/backend/internal/definitionkit/configmodel"
@@ -420,4 +421,190 @@ func (w planCoreWriter) LoadTaskTemplatesRawTx(ctx context.Context, tx *sql.Tx, 
 
 func (w planCoreWriter) VisibleTaskTemplateTypeIDsTx(ctx context.Context, tx *sql.Tx, ctxAccess planningkit.PlanAccessContext) (map[string]bool, error) {
 	return visibleTaskTemplateTypeIDs(ctx, w.accessFrom(ctx, tx, ctxAccess))
+}
+
+type encodedRecordPayload struct {
+	Record          workitemkit.Record `json:"record"`
+	InactiveRoleIDs []string           `json:"inactiveRoleIds,omitempty"`
+}
+
+func decodeRecordJSON(raw []byte) (workitemkit.Record, error) {
+	var record workitemkit.Record
+	if len(raw) == 0 {
+		return record, nil
+	}
+	var payload encodedRecordPayload
+	if err := json.Unmarshal(raw, &payload); err != nil {
+		return record, err
+	}
+	payload.Record.SetInactiveRoleIDs(payload.InactiveRoleIDs)
+	return payload.Record, nil
+}
+
+func decodeNodeFlowJSON(raw []byte) (*workitemkit.RecordFlowSnapshot, error) {
+	if len(raw) == 0 {
+		return nil, nil
+	}
+	var flow configmodel.ProjectNodeFlow
+	if err := json.Unmarshal(raw, &flow); err != nil {
+		return nil, err
+	}
+	return &workitemkit.RecordFlowSnapshot{NodeFlow: &flow}, nil
+}
+
+func decodeDeliverableSourcePayload(payload planningkit.DeliverableSourcePayload) (deliverableSource, error) {
+	rec, err := decodeRecordJSON(payload.RecordJSON)
+	if err != nil {
+		return deliverableSource{}, err
+	}
+	source := deliverableSource{
+		record:            rec,
+		isTask:            payload.IsTask,
+		configRevision:    payload.ConfigRevision,
+		deliverableBudget: payload.DeliverableBudget,
+	}
+	if len(payload.NodeFlowJSON) > 0 {
+		var nf configmodel.ProjectNodeFlow
+		if err := json.Unmarshal(payload.NodeFlowJSON, &nf); err != nil {
+			return deliverableSource{}, err
+		}
+		source.nodeFlow = &nf
+	}
+	if len(payload.TaskDeliverablesJSON) > 0 {
+		var td configmodel.ProjectPlanDeliverables
+		if err := json.Unmarshal(payload.TaskDeliverablesJSON, &td); err != nil {
+			return deliverableSource{}, err
+		}
+		source.taskDeliverables = &td
+	}
+	return source, nil
+}
+
+func (w planCoreWriter) RecordPlanDraftPermissionsTx(ctx context.Context, tx *sql.Tx, ctxAccess planningkit.PlanAccessContext, recordJSON, nodeFlowJSON []byte) (bool, bool, error) {
+	rec, err := decodeRecordJSON(recordJSON)
+	if err != nil {
+		return false, false, err
+	}
+	flow, err := decodeNodeFlowJSON(nodeFlowJSON)
+	if err != nil {
+		return false, false, err
+	}
+	return recordPlanDraftPermissions(ctx, w.accessFrom(ctx, tx, ctxAccess), rec, flow)
+}
+
+func (w planCoreWriter) RequireRecordPlanLivePublicationTx(ctx context.Context, tx *sql.Tx, ctxAccess planningkit.PlanAccessContext, recordJSON, nodeFlowJSON []byte) error {
+	rec, err := decodeRecordJSON(recordJSON)
+	if err != nil {
+		return err
+	}
+	flow, err := decodeNodeFlowJSON(nodeFlowJSON)
+	if err != nil {
+		return err
+	}
+	return requireRecordPlanLivePublication(ctx, w.accessFrom(ctx, tx, ctxAccess), rec, flow)
+}
+
+func (w planCoreWriter) RequireRecordSchedulePublicationTx(ctx context.Context, tx *sql.Tx, ctxAccess planningkit.PlanAccessContext, recordJSON []byte) error {
+	rec, err := decodeRecordJSON(recordJSON)
+	if err != nil {
+		return err
+	}
+	return requireRecordSchedulePublication(ctx, w.accessFrom(ctx, tx, ctxAccess), rec)
+}
+
+func (w planCoreWriter) RequireDeliverableFieldPublicationTx(ctx context.Context, tx *sql.Tx, ctxAccess planningkit.PlanAccessContext, configRevision int64, recordJSON []byte, fields []string) error {
+	rec, err := decodeRecordJSON(recordJSON)
+	if err != nil {
+		return err
+	}
+	return requireDeliverableFieldPublication(ctx, w.accessFrom(ctx, tx, ctxAccess), configRevision, rec, fields)
+}
+
+func (w planCoreWriter) RequireDeliverableLinkPublicationTx(ctx context.Context, tx *sql.Tx, ctxAccess planningkit.PlanAccessContext, configRevision int64, relationID, sourceID, targetID string) error {
+	return requireDeliverableLinkPublication(ctx, w.accessFrom(ctx, tx, ctxAccess), configRevision, workitemkit.Link{
+		RelationID: relationID, SourceID: sourceID, TargetID: targetID,
+	})
+}
+
+func (w planCoreWriter) GenerateRecordPlanDeliverablesAtEpochTx(ctx context.Context, tx *sql.Tx, ctxAccess planningkit.PlanAccessContext, payload planningkit.DeliverableSourcePayload, epoch int64) error {
+	source, err := decodeDeliverableSourcePayload(payload)
+	if err != nil {
+		return err
+	}
+	return generateRecordPlanDeliverablesAtEpoch(ctx, w.accessFrom(ctx, tx, ctxAccess), source, epoch)
+}
+
+func (w planCoreWriter) ValidatePlanDeliverableGenerationTx(ctx context.Context, tx *sql.Tx, ctxAccess planningkit.PlanAccessContext, payload planningkit.DeliverableSourcePayload, remaining *int, automation bool) error {
+	source, err := decodeDeliverableSourcePayload(payload)
+	if err != nil {
+		return err
+	}
+	return validatePlanDeliverableGeneration(ctx, w.accessFrom(ctx, tx, ctxAccess), source, remaining, automation)
+}
+
+func (w planCoreWriter) PrepareAddReviewElementDeliverableTx(ctx context.Context, tx *sql.Tx, ctxAccess planningkit.PlanAccessContext, sourceJSON []byte, flowConfigRevision, workflowEpoch int64, nodeJSON []byte, elementKey string) (func(context.Context) (string, error), error) {
+	source, err := decodeRecordJSON(sourceJSON)
+	if err != nil {
+		return nil, err
+	}
+	var node configmodel.ProjectWorkflowNode
+	if err := json.Unmarshal(nodeJSON, &node); err != nil {
+		return nil, err
+	}
+	return prepareAddReviewElementDeliverable(ctx, w.accessFrom(ctx, tx, ctxAccess), source, flowConfigRevision, workflowEpoch, node, elementKey)
+}
+
+func (w planCoreWriter) RecoverTrimmedRecordReviewElementTx(ctx context.Context, tx *sql.Tx, ctxAccess planningkit.PlanAccessContext, deliverableID string) error {
+	return recoverTrimmedRecordReviewElement(ctx, w.accessFrom(ctx, tx, ctxAccess), deliverableID)
+}
+
+func (w planCoreWriter) TrimReviewElementDeliverableBindingTx(ctx context.Context, tx *sql.Tx, tenantID, projectID, deliverableID string, attempt int) error {
+	return trimReviewElementDeliverableBindingTx(ctx, tx, tenantID, projectID, deliverableID, attempt)
+}
+
+func (w planCoreWriter) CheckPlanDeliverablesCompletedTx(ctx context.Context, tx *sql.Tx, tenantID, projectID string, recordID, nodeID string, taskDeliverablesJSON []byte, plannedCategories map[string]string, collectCause bool) (planningkit.AutomationCause, error) {
+	var plan *configmodel.ProjectPlanDeliverables
+	if len(taskDeliverablesJSON) > 0 {
+		var parsed configmodel.ProjectPlanDeliverables
+		if err := json.Unmarshal(taskDeliverablesJSON, &parsed); err != nil {
+			return planningkit.AutomationCause{}, err
+		}
+		plan = &parsed
+	}
+	cause, err := checkPlanDeliverablesCompleted(ctx, tx, tenantID, projectID, recordID, nodeID, plan, plannedCategories, collectCause)
+	return planningCause(cause), err
+}
+
+func (w planCoreWriter) CheckTaskPlanDeliverablesCompletedTx(ctx context.Context, tx *sql.Tx, tenantID, projectID string, recordID, typeID string, plannedCategories map[string]string, collectCause bool) (planningkit.AutomationCause, error) {
+	cause, err := checkTaskPlanDeliverablesCompleted(ctx, tx, tenantID, projectID, recordID, typeID, plannedCategories, collectCause)
+	return planningCause(cause), err
+}
+
+func (w planCoreWriter) RequireCrossProjectPlanEndpointTx(ctx context.Context, tx *sql.Tx, ctxAccess planningkit.PlanAccessContext, rootID string, endpoint planningkit.PlanActivityEndpoint) error {
+	return requireCrossProjectPlanEndpoint(ctx, w.accessFrom(ctx, tx, ctxAccess), rootID, endpoint)
+}
+
+func (w planCoreWriter) RequireCrossProjectMilestoneRuleDateTx(ctx context.Context, tx *sql.Tx, tenantID, projectID string, endpoint planningkit.PlanActivityEndpoint, date string) error {
+	return requireCrossProjectMilestoneRuleDate(ctx, w.systemAccess(ctx, tx, tenantID, projectID), projectID, endpoint, date)
+}
+
+func (w planCoreWriter) BindCrossProjectDateRulePresets(seed CrossProjectPlanReference, nodeFlowJSON []byte, bindings []RecordPlanCrossProjectDateRulePresetBinding) ([]CrossProjectPlanDateRule, error) {
+	var flow configmodel.ProjectNodeFlow
+	if err := json.Unmarshal(nodeFlowJSON, &flow); err != nil {
+		return nil, err
+	}
+	return bindCrossProjectDateRulePresets(seed, &flow, bindings)
+}
+
+func (w planCoreWriter) StageCrossProjectDateRulePresetsTx(ctx context.Context, tx *sql.Tx, tenantID string, rules []CrossProjectPlanDateRule) ([]planningkit.StagedCrossProjectDateRuleChange, error) {
+	return stageCrossProjectDateRulePresets(ctx, w.systemAccess(ctx, tx, tenantID, ""), rules)
+}
+
+func (w planCoreWriter) AppendCrossProjectPlanDateRuleEventTx(ctx context.Context, tx *sql.Tx, actor Actor, projectID string, recordID string, recordRevision int64, input UpdateCrossProjectPlanDateRuleInput, operation string, offset int) error {
+	access := newPlanAccess(tx, actor, projectID, w.effectiveWorkItem(ctx), w.service.projectEvents)
+	return appendCrossProjectPlanDateRuleEvent(ctx, access, workitemkit.Record{ID: recordID, Revision: recordRevision}, input, operation, offset)
+}
+
+func (w planCoreWriter) MarkRecordCreateDateRulesPendingTx(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string) error {
+	return markRecordCreateDateRulesPendingTx(ctx, tx, tenantID, projectID, recordID)
 }

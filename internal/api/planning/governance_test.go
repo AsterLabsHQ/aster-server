@@ -21,6 +21,8 @@ type stubPlanningService struct {
 	NodeTasksStore
 	RecordPlanStore
 	PlanBaselinesStore
+	RecordPlanDraftStore
+	CrossProjectPlanStore
 	calendar         domainplanning.TenantWorkCalendar
 	team             domainplanning.PlanningTeam
 	entry            domainplanning.WorkTimeEntry

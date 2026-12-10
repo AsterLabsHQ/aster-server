@@ -96,7 +96,7 @@ func TestCrossProjectNodeStartsOnPostgres(t *testing.T) {
 	}
 	nodeID := func(record store.Record, node string) string { return "node:" + record.ID + ":" + node }
 	set := func(root store.Record, activity string, revision int64, predecessor store.CrossProjectPlanEndpoint, kind string, remove bool) (store.RecordPlanActivityDependencyResult, error) {
-		return repo.UpdateCrossProjectPlanDependency(ctx, admin, downstream.ID, root.ID, store.UpdateCrossProjectPlanDependencyInput{
+		return store.PlanningForTest(repo).UpdateCrossProjectPlanDependency(ctx, admin, downstream.ID, root.ID, store.UpdateCrossProjectPlanDependencyInput{
 			TargetID: nodeID(root, activity), Revision: planActivityRevisionFixture(t, repo, admin, downstream.ID, root.ID, nodeID(root, activity)), Predecessor: predecessor, Kind: kind, Remove: remove,
 		})
 	}

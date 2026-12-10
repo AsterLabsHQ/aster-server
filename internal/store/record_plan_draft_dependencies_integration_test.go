@@ -35,12 +35,12 @@ func TestRecordPlanDraftReplacesDependenciesAsOneGraphOnPostgres(t *testing.T) {
 	must(t, err)
 	save := func(revision store.RecordPlanDraftRevision, edits ...store.RecordPlanDraftEdit) store.RecordPlanDraft {
 		t.Helper()
-		result, err := repo.SaveRecordPlanDraft(ctx, actor, project.ID, root.ID, store.SaveRecordPlanDraftInput{Revision: revision, Changes: edits})
+		result, err := store.PlanningForTest(repo).SaveRecordPlanDraft(ctx, actor, project.ID, root.ID, store.SaveRecordPlanDraftInput{Revision: revision, Changes: edits})
 		must(t, err)
 		return result
 	}
 	preview := func(revision store.RecordPlanDraftRevision) (store.RecordPlanDraftPreview, error) {
-		return repo.PreviewRecordPlanDraft(ctx, actor, project.ID, root.ID, store.PreviewRecordPlanDraftInput{Revision: revision})
+		return store.PlanningForTest(repo).PreviewRecordPlanDraft(ctx, actor, project.ID, root.ID, store.PreviewRecordPlanDraftInput{Revision: revision})
 	}
 	load := func() store.RecordPlan {
 		t.Helper()
@@ -48,7 +48,7 @@ func TestRecordPlanDraftReplacesDependenciesAsOneGraphOnPostgres(t *testing.T) {
 		must(t, err)
 		return plan
 	}
-	initialDraft, err := repo.RecordPlanDraft(ctx, actor, project.ID, root.ID)
+	initialDraft, err := store.PlanningForTest(repo).RecordPlanDraft(ctx, actor, project.ID, root.ID)
 	must(t, err)
 	first := save(initialDraft.Revision, store.RecordPlanDraftEdit{
 		RowID: leftRow, Dependencies: &[]store.PlanActivityDependency{{PredecessorID: rightRow, Kind: finishToStart}},
@@ -63,7 +63,7 @@ func TestRecordPlanDraftReplacesDependenciesAsOneGraphOnPostgres(t *testing.T) {
 			t.Fatalf("draft preview changed the live graph: %+v", row.TaskDependencies)
 		}
 	}
-	published, err := repo.PublishRecordPlanDraft(ctx, actor, project.ID, root.ID, store.PublishRecordPlanDraftInput{
+	published, err := store.PlanningForTest(repo).PublishRecordPlanDraft(ctx, actor, project.ID, root.ID, store.PublishRecordPlanDraftInput{
 		PreviewRecordPlanDraftInput: store.PreviewRecordPlanDraftInput{Revision: second.Revision}, PreviewHash: proposal.PreviewHash,
 	})
 	must(t, err)
@@ -90,7 +90,7 @@ func TestRecordPlanDraftReplacesDependenciesAsOneGraphOnPostgres(t *testing.T) {
 	fourth := save(third.Revision, store.RecordPlanDraftEdit{RowID: rightRow, Dependencies: &[]store.PlanActivityDependency{{PredecessorID: intake, Kind: finishToStart, ScheduleLinked: &executionOnly}}})
 	proposal, err = preview(fourth.Revision)
 	must(t, err)
-	published, err = repo.PublishRecordPlanDraft(ctx, actor, project.ID, root.ID, store.PublishRecordPlanDraftInput{
+	published, err = store.PlanningForTest(repo).PublishRecordPlanDraft(ctx, actor, project.ID, root.ID, store.PublishRecordPlanDraftInput{
 		PreviewRecordPlanDraftInput: store.PreviewRecordPlanDraftInput{Revision: fourth.Revision}, PreviewHash: proposal.PreviewHash,
 	})
 	must(t, err)
@@ -117,7 +117,7 @@ func TestRecordPlanDraftReplacesDependenciesAsOneGraphOnPostgres(t *testing.T) {
 		store.RecordPlanDraftEdit{RowID: leftRow, Dependencies: &[]store.PlanActivityDependency{{PredecessorID: rightRow, Kind: finishToStart}}},
 		store.RecordPlanDraftEdit{RowID: rightRow, Dates: &store.RecordPlanDraftDates{StartDate: "2027-01-11", DueDate: "2027-01-11"}})
 	request := store.PreviewRecordPlanDraftInput{Revision: fifth.Revision, Direction: "forward"}
-	proposal, err = repo.PreviewRecordPlanDraft(ctx, actor, project.ID, root.ID, request)
+	proposal, err = store.PlanningForTest(repo).PreviewRecordPlanDraft(ctx, actor, project.ID, root.ID, request)
 	must(t, err)
 	if len(proposal.Items) != 2 {
 		t.Fatalf("linked preview did not include downstream draft dependency: %+v", proposal.Items)
@@ -127,7 +127,7 @@ func TestRecordPlanDraftReplacesDependenciesAsOneGraphOnPostgres(t *testing.T) {
 			t.Fatalf("staged predecessor did not move dependent date: %+v", item.Schedule)
 		}
 	}
-	_, err = repo.PublishRecordPlanDraft(ctx, actor, project.ID, root.ID, store.PublishRecordPlanDraftInput{
+	_, err = store.PlanningForTest(repo).PublishRecordPlanDraft(ctx, actor, project.ID, root.ID, store.PublishRecordPlanDraftInput{
 		PreviewRecordPlanDraftInput: request, PreviewHash: proposal.PreviewHash,
 	})
 	must(t, err)

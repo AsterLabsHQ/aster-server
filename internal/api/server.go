@@ -45,17 +45,6 @@ import (
 )
 
 type Store interface {
-	RecordPlanDraft(context.Context, store.Principal, string, string) (store.RecordPlanDraft, error)
-	SaveRecordPlanDraft(context.Context, store.Principal, string, string, store.SaveRecordPlanDraftInput) (store.RecordPlanDraft, error)
-	ResetRecordPlanDraft(context.Context, store.Principal, string, string, store.ResetRecordPlanDraftInput) (store.RecordPlanDraft, error)
-	PreviewRecordPlanDraft(context.Context, store.Principal, string, string, store.PreviewRecordPlanDraftInput) (store.RecordPlanDraftPreview, error)
-	PublishRecordPlanDraft(context.Context, store.Principal, string, string, store.PublishRecordPlanDraftInput) (store.RecordPlanDraftPublishResult, error)
-	ListCrossProjectPlanDependencies(context.Context, store.Principal, string, string, store.CrossProjectPlanDependencyQuery) (store.CrossProjectPlanDependencyPage, error)
-	UpdateCrossProjectPlanDependency(context.Context, store.Principal, string, string, store.UpdateCrossProjectPlanDependencyInput) (store.RecordPlanActivityDependencyResult, error)
-	ListCrossProjectPlanDateRules(context.Context, store.Principal, string, string, store.CrossProjectPlanDateRuleQuery) (store.CrossProjectPlanDateRulePage, error)
-	UpdateCrossProjectPlanDateRule(context.Context, store.Principal, string, string, store.UpdateCrossProjectPlanDateRuleInput) (store.RecordPlanActivityDependencyResult, error)
-	ApplyRecordPlanCrossProjectDateRulePresets(context.Context, store.Principal, string, string, store.ApplyRecordPlanCrossProjectDateRulePresetsInput) (store.RecordPlanCrossProjectDateRulePresetsResult, error)
-	ApplyRecordPlanPendingDateRules(context.Context, store.Principal, string, string, store.PendingDateRuleRevision) error
 	DiscoverRecordPlanScheduleScope(context.Context, store.Principal, string, string) (store.RecordPlanScheduleScope, error)
 	PreviewRecordPlanSchedule(context.Context, store.Principal, string, string, store.RecordPlanScheduleInput) (store.RecordPlanSchedulePreview, error)
 	ApplyRecordPlanSchedule(context.Context, store.Principal, string, string, store.ApplyRecordPlanScheduleInput) (store.RecordPlanScheduleApplyResult, error)
@@ -91,6 +80,8 @@ type Config struct {
 	NodeTasks        planningapi.NodeTasksStore
 	RecordPlan       planningapi.RecordPlanStore
 	PlanBaselines    planningapi.PlanBaselinesStore
+	RecordPlanDraft  planningapi.RecordPlanDraftStore
+	CrossProjectPlan planningapi.CrossProjectPlanStore
 	Planning         planningapi.Service
 	OpenPlatform     openplatformapi.Service
 	Automation       automationapi.Service
@@ -175,6 +166,8 @@ type service struct {
 	nodeTasks        planningapi.NodeTasksStore
 	recordPlan       planningapi.RecordPlanStore
 	planBaselines    planningapi.PlanBaselinesStore
+	recordPlanDraft  planningapi.RecordPlanDraftStore
+	crossProjectPlan planningapi.CrossProjectPlanStore
 	planning         planningapi.Service
 	views            viewsapi.Reader
 	viewsWrite       viewsapi.WriteService
@@ -224,6 +217,8 @@ func Register(server *kratoshttp.Server, storage Store, cfg Config) error {
 		nodeTasks:        cfg.NodeTasks,
 		recordPlan:       cfg.RecordPlan,
 		planBaselines:    cfg.PlanBaselines,
+		recordPlanDraft:  cfg.RecordPlanDraft,
+		crossProjectPlan: cfg.CrossProjectPlan,
 		planning:         cfg.Planning,
 		views:            cfg.Views,
 		viewsWrite:       cfg.ViewsWrite,

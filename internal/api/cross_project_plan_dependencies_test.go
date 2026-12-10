@@ -7,30 +7,33 @@ import (
 	"strings"
 	"testing"
 
-	"ones.local/backend/internal/store"
+	planningapi "ones.local/backend/internal/api/planning"
+	domainplanning "ones.local/backend/internal/domain/planning"
+	"ones.local/backend/internal/planningkit"
 )
 
 const updatedPlanActivityRevision = "6666666666666666666666666666666666666666666666666666666666666666"
 
 type crossProjectPlanDependencyTestStore struct {
 	testStore
+	planningapi.CrossProjectPlanStore
 	project, root string
-	query         store.CrossProjectPlanDependencyQuery
-	update        store.UpdateCrossProjectPlanDependencyInput
+	query         domainplanning.CrossProjectPlanDependencyQuery
+	update        domainplanning.UpdateCrossProjectPlanDependencyInput
 	writeCalls    int
 	readCalls     int
 }
 
-func (s *crossProjectPlanDependencyTestStore) ListCrossProjectPlanDependencies(_ context.Context, _ store.Principal, projectID, rootID string, query store.CrossProjectPlanDependencyQuery) (store.CrossProjectPlanDependencyPage, error) {
+func (s *crossProjectPlanDependencyTestStore) ListCrossProjectPlanDependencies(_ context.Context, _ planningkit.Actor, projectID, rootID string, query domainplanning.CrossProjectPlanDependencyQuery) (domainplanning.CrossProjectPlanDependencyPage, error) {
 	s.project, s.root, s.query = projectID, rootID, query
 	s.readCalls++
-	return store.CrossProjectPlanDependencyPage{Items: []store.CrossProjectPlanDependency{}}, nil
+	return domainplanning.CrossProjectPlanDependencyPage{Items: []domainplanning.CrossProjectPlanDependency{}}, nil
 }
 
-func (s *crossProjectPlanDependencyTestStore) UpdateCrossProjectPlanDependency(_ context.Context, _ store.Principal, projectID, rootID string, input store.UpdateCrossProjectPlanDependencyInput) (store.RecordPlanActivityDependencyResult, error) {
+func (s *crossProjectPlanDependencyTestStore) UpdateCrossProjectPlanDependency(_ context.Context, _ planningkit.Actor, projectID, rootID string, input domainplanning.UpdateCrossProjectPlanDependencyInput) (domainplanning.RecordPlanActivityDependencyResult, error) {
 	s.project, s.root, s.update = projectID, rootID, input
 	s.writeCalls++
-	return store.RecordPlanActivityDependencyResult{RecordID: httpTestTaskRecordID, ActivityRevision: updatedPlanActivityRevision}, nil
+	return domainplanning.RecordPlanActivityDependencyResult{RecordID: httpTestTaskRecordID, ActivityRevision: updatedPlanActivityRevision}, nil
 }
 
 const crossProjectPlanDependencyTestPath = "/open/v1/projects/project/records/" + httpTestRecordID + "/plan/cross-project-dependencies"
@@ -81,9 +84,9 @@ func TestCrossProjectPlanDependencyPatchHTTP(t *testing.T) {
 		}
 	}
 	response := patch(`{"revision":"5555555555555555555555555555555555555555555555555555555555555555","targetId":"record:` + httpTestTaskRecordID + `","kind":"finish_to_start",` + predecessor + `}`)
-	expected := store.UpdateCrossProjectPlanDependencyInput{
+	expected := domainplanning.UpdateCrossProjectPlanDependencyInput{
 		Revision: "5555555555555555555555555555555555555555555555555555555555555555", TargetID: "record:" + httpTestTaskRecordID, Kind: "finish_to_start",
-		Predecessor: store.CrossProjectPlanEndpoint{ProjectID: "peer", RootRecordID: httpTestPeerRecordID, ActivityID: "node:" + httpTestPeerRecordID + ":review"},
+		Predecessor: domainplanning.CrossProjectPlanEndpoint{ProjectID: "peer", RootRecordID: httpTestPeerRecordID, ActivityID: "node:" + httpTestPeerRecordID + ":review"},
 	}
 	if response.Code != http.StatusOK || data.writeCalls != 1 || data.project != "project" || data.root != httpTestRecordID ||
 		data.update != expected || !strings.Contains(response.Body.String(), `"revision":"`+updatedPlanActivityRevision+`"`) {

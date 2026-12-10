@@ -47,7 +47,7 @@ func TestRecordNodeIntentAtomicGroupAndGrantABAOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = readWorkItemRecord(repo, ctx, owner, source.ID, upstream.ID)
 	requireStatus(t, err, http.StatusNotFound)
-	_, err = repo.UpdateCrossProjectPlanDependency(ctx, admin, target.ID, last.ID, store.UpdateCrossProjectPlanDependencyInput{
+	_, err = store.PlanningForTest(repo).UpdateCrossProjectPlanDependency(ctx, admin, target.ID, last.ID, store.UpdateCrossProjectPlanDependencyInput{
 		TargetID: "node:" + last.ID + ":intake", Revision: planActivityRevisionFixture(t, repo, admin, target.ID, last.ID, "node:"+last.ID+":intake"), Kind: "finish_to_finish",
 		Predecessor: store.CrossProjectPlanEndpoint{ProjectID: source.ID, RootRecordID: upstream.ID, ActivityID: "record:" + upstream.ID},
 	})

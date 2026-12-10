@@ -135,14 +135,3 @@ func (access recordAccess) workItemRevision(ctx context.Context, recordID string
 	}
 	return revision, nil
 }
-
-func (access recordAccess) requireWorkItemRevision(ctx context.Context, recordID string, expected WorkItemRevision) error {
-	actual, err := access.workItemRevision(ctx, recordID, authzsql.Active)
-	if err != nil {
-		return err
-	}
-	if actual != expected {
-		return conflict("stale_revision", "工作项已更新，请刷新后重试")
-	}
-	return nil
-}

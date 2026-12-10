@@ -87,13 +87,13 @@ func TestPlanDraftDeliverablesOnPostgres(t *testing.T) {
 	}
 	getDraft := func(actor store.Principal) store.RecordPlanDraft {
 		t.Helper()
-		draft, err := repo.RecordPlanDraft(ctx, actor, project.ID, root.ID)
+		draft, err := store.PlanningForTest(repo).RecordPlanDraft(ctx, actor, project.ID, root.ID)
 		must(t, err)
 		return draft
 	}
 	stage := func(actor store.Principal, value store.RecordPlanDraftDeliverables) store.RecordPlanDraft {
 		t.Helper()
-		result, err := repo.SaveRecordPlanDraft(ctx, actor, project.ID, root.ID, store.SaveRecordPlanDraftInput{Revision: getDraft(actor).Revision,
+		result, err := store.PlanningForTest(repo).SaveRecordPlanDraft(ctx, actor, project.ID, root.ID, store.SaveRecordPlanDraftInput{Revision: getDraft(actor).Revision,
 			Changes: []store.RecordPlanDraftEdit{{RowID: rowID, Deliverables: &value}}})
 		must(t, err)
 		return result
@@ -111,9 +111,9 @@ func TestPlanDraftDeliverablesOnPostgres(t *testing.T) {
 		t.Fatalf("staging touched online fields: %+v", before.Values)
 	}
 	request := store.PreviewRecordPlanDraftInput{Revision: draft.Revision}
-	preview, err := repo.PreviewRecordPlanDraft(ctx, admin, project.ID, root.ID, request)
+	preview, err := store.PlanningForTest(repo).PreviewRecordPlanDraft(ctx, admin, project.ID, root.ID, request)
 	must(t, err)
-	_, err = repo.PublishRecordPlanDraft(ctx, admin, project.ID, root.ID, store.PublishRecordPlanDraftInput{PreviewRecordPlanDraftInput: request, PreviewHash: preview.PreviewHash})
+	_, err = store.PlanningForTest(repo).PublishRecordPlanDraft(ctx, admin, project.ID, root.ID, store.PublishRecordPlanDraftInput{PreviewRecordPlanDraftInput: request, PreviewHash: preview.PreviewHash})
 	must(t, err)
 	after, err := readWorkItemRecord(repo, ctx, admin, project.ID, root.ID)
 	must(t, err)
@@ -188,25 +188,25 @@ func TestPlanDraftDeliverablesReplaceVisibilityGrantOnPostgres(t *testing.T) {
 	storeReplacementTestLink(t, repo, admin, project.ID, relationID, first.ID, root.ID)
 	getDraft := func(actor store.Principal) store.RecordPlanDraft {
 		t.Helper()
-		draft, err := repo.RecordPlanDraft(ctx, actor, project.ID, root.ID)
+		draft, err := store.PlanningForTest(repo).RecordPlanDraft(ctx, actor, project.ID, root.ID)
 		must(t, err)
 		return draft
 	}
 	stageAndPreview := func(value *store.RecordPlanDraftDeliverables) (store.PublishRecordPlanDraftInput, store.RecordPlanDraftRevision) {
 		t.Helper()
-		staged, err := repo.SaveRecordPlanDraft(ctx, publisher, project.ID, root.ID, store.SaveRecordPlanDraftInput{Revision: getDraft(publisher).Revision,
+		staged, err := store.PlanningForTest(repo).SaveRecordPlanDraft(ctx, publisher, project.ID, root.ID, store.SaveRecordPlanDraftInput{Revision: getDraft(publisher).Revision,
 			Changes: []store.RecordPlanDraftEdit{{RowID: "node:" + root.ID + ":intake", Deliverables: value}},
 		})
 		must(t, err)
 		request := store.PreviewRecordPlanDraftInput{Revision: getDraft(admin).Revision}
-		preview, err := repo.PreviewRecordPlanDraft(ctx, admin, project.ID, root.ID, request)
+		preview, err := store.PlanningForTest(repo).PreviewRecordPlanDraft(ctx, admin, project.ID, root.ID, request)
 		must(t, err)
 		return store.PublishRecordPlanDraftInput{PreviewRecordPlanDraftInput: request, PreviewHash: preview.PreviewHash}, staged.Revision
 	}
 	publish := func(value *store.RecordPlanDraftDeliverables) {
 		t.Helper()
 		request, _ := stageAndPreview(value)
-		_, err := repo.PublishRecordPlanDraft(ctx, admin, project.ID, root.ID, request)
+		_, err := store.PlanningForTest(repo).PublishRecordPlanDraft(ctx, admin, project.ID, root.ID, request)
 		must(t, err)
 	}
 	publish(&store.RecordPlanDraftDeliverables{
@@ -237,7 +237,7 @@ func TestPlanDraftDeliverablesReplaceVisibilityGrantOnPostgres(t *testing.T) {
 	})
 	denied := request
 	denied.Revision = publisherRevision
-	_, err = repo.PublishRecordPlanDraft(ctx, publisher, project.ID, root.ID, denied)
+	_, err = store.PlanningForTest(repo).PublishRecordPlanDraft(ctx, publisher, project.ID, root.ID, denied)
 	requireDomainError(t, err, http.StatusForbidden, "record_plan_draft_publish_forbidden")
 
 	// The authorized operation writes its field and link changes before the
@@ -245,7 +245,7 @@ func TestPlanDraftDeliverablesReplaceVisibilityGrantOnPostgres(t *testing.T) {
 	_, err = db.ExecContext(ctx, `ALTER TABLE audit_events ADD CONSTRAINT reject_deliverable_draft_publication
 		CHECK (event_type <> 'work_item.plan_published') NOT VALID`)
 	must(t, err)
-	_, err = repo.PublishRecordPlanDraft(ctx, admin, project.ID, root.ID, request)
+	_, err = store.PlanningForTest(repo).PublishRecordPlanDraft(ctx, admin, project.ID, root.ID, request)
 	if err == nil || !strings.Contains(err.Error(), "reject_deliverable_draft_publication") {
 		t.Fatalf("publication did not reach the rollback fixture: %v", err)
 	}

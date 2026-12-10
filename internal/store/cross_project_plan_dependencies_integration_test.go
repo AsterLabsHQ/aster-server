@@ -67,11 +67,11 @@ func TestCrossProjectPlanDependenciesOnPostgres(t *testing.T) {
 	}
 	patch := func(actor store.Principal, input store.UpdateCrossProjectPlanDependencyInput) (store.RecordPlanActivityDependencyResult, error) {
 		t.Helper()
-		return repo.UpdateCrossProjectPlanDependency(ctx, actor, targetProject.ID, targetRoot.ID, input)
+		return store.PlanningForTest(repo).UpdateCrossProjectPlanDependency(ctx, actor, targetProject.ID, targetRoot.ID, input)
 	}
 	list := func(actor store.Principal, project store.Project, root store.Record, query store.CrossProjectPlanDependencyQuery) store.CrossProjectPlanDependencyPage {
 		t.Helper()
-		page, err := repo.ListCrossProjectPlanDependencies(ctx, actor, project.ID, root.ID, query)
+		page, err := store.PlanningForTest(repo).ListCrossProjectPlanDependencies(ctx, actor, project.ID, root.ID, query)
 		must(t, err)
 		return page
 	}
@@ -212,7 +212,7 @@ func TestCrossProjectPlanDependenciesOnPostgres(t *testing.T) {
 			t.Fatalf("private endpoint was exposed: %+v", edge)
 		}
 	}
-	_, err = repo.ListCrossProjectPlanDependencies(ctx, editor, predecessorProject.ID, predecessorRoot.ID,
+	_, err = store.PlanningForTest(repo).ListCrossProjectPlanDependencies(ctx, editor, predecessorProject.ID, predecessorRoot.ID,
 		store.CrossProjectPlanDependencyQuery{Cursor: first.NextCursor})
 	requireStatus(t, err, http.StatusBadRequest)
 	if page := list(app, targetProject, targetRoot, store.CrossProjectPlanDependencyQuery{}); len(page.Items) != 3 {

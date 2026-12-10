@@ -78,12 +78,12 @@ func TestDirectPlanTopologyRequiresCompleteAuthorityOnPostgres(t *testing.T) {
 		})
 	}
 	crossEdit := func(actor store.Principal, rev store.PlanActivityRevision, predecessor store.CrossProjectPlanEndpoint, scheduled *bool) (store.RecordPlanActivityDependencyResult, error) {
-		return repo.UpdateCrossProjectPlanDependency(ctx, actor, local.ID, root.ID, store.UpdateCrossProjectPlanDependencyInput{
+		return store.PlanningForTest(repo).UpdateCrossProjectPlanDependency(ctx, actor, local.ID, root.ID, store.UpdateCrossProjectPlanDependencyInput{
 			Revision: rev, TargetID: targetID, Predecessor: predecessor, Kind: kind, ScheduleLinked: scheduled,
 		})
 	}
 	dateEdit := func(actor store.Principal, rev store.PlanActivityRevision, sourceDate string, offset int) (store.RecordPlanActivityDependencyResult, error) {
-		return repo.UpdateCrossProjectPlanDateRule(ctx, actor, local.ID, root.ID, store.UpdateCrossProjectPlanDateRuleInput{
+		return store.PlanningForTest(repo).UpdateCrossProjectPlanDateRule(ctx, actor, local.ID, root.ID, store.UpdateCrossProjectPlanDateRuleInput{
 			Revision: rev, TargetID: targetID, Source: visibleEndpoint, SourceDate: sourceDate, TargetDate: "start",
 			OffsetWorkdays: &offset, Plans: plans,
 		})
@@ -143,7 +143,7 @@ func TestDirectPlanTopologyRequiresCompleteAuthorityOnPostgres(t *testing.T) {
 	// lies outside the named scheduling component.
 	offsetUpdate, err := dateEdit(app, proof(app), "start", 3)
 	must(t, err)
-	visibleRules, err := repo.ListCrossProjectPlanDateRules(ctx, editor, local.ID, root.ID, store.CrossProjectPlanDateRuleQuery{})
+	visibleRules, err := store.PlanningForTest(repo).ListCrossProjectPlanDateRules(ctx, editor, local.ID, root.ID, store.CrossProjectPlanDateRuleQuery{})
 	must(t, err)
 	if !offsetUpdate.ActivityRevision.Valid() || len(visibleRules.Items) != 1 || visibleRules.Items[0].OffsetWorkdays != 3 {
 		t.Fatalf("exact scoped offset edit failed: %+v / %+v", offsetUpdate, visibleRules)
@@ -155,11 +155,11 @@ func TestDirectPlanTopologyRequiresCompleteAuthorityOnPostgres(t *testing.T) {
 	if removed.ActivityRevision != again.ActivityRevision || removed.Revision != again.Revision {
 		t.Fatalf("exact removal was not independently replayable: %+v / %+v", removed, again)
 	}
-	_, err = repo.UpdateCrossProjectPlanDateRule(ctx, app, local.ID, root.ID, store.UpdateCrossProjectPlanDateRuleInput{
+	_, err = store.PlanningForTest(repo).UpdateCrossProjectPlanDateRule(ctx, app, local.ID, root.ID, store.UpdateCrossProjectPlanDateRuleInput{
 		Revision: proof(app), TargetID: targetID, Source: visibleEndpoint, SourceDate: "start", TargetDate: "start", Remove: true,
 	})
 	must(t, err)
-	remaining, err := repo.ListCrossProjectPlanDependencies(ctx, admin, local.ID, root.ID, store.CrossProjectPlanDependencyQuery{})
+	remaining, err := store.PlanningForTest(repo).ListCrossProjectPlanDependencies(ctx, admin, local.ID, root.ID, store.CrossProjectPlanDependencyQuery{})
 	must(t, err)
 	if len(remaining.Items) != 2 {
 		t.Fatalf("scoped edits removed a hidden graph edge: %+v", remaining)

@@ -36,7 +36,7 @@ func TestCrossProjectNodeStartWorkerRetryOnPostgres(t *testing.T) {
 	underway, complete := "in_progress", "done"
 	task, err = updateRecordForTest(repo, ctx, actor, source.ID, task.ID, store.UpdateRecordInput{Revision: task.Revision, Status: &underway})
 	must(t, err)
-	_, err = repo.UpdateCrossProjectPlanDependency(ctx, actor, target.ID, root.ID, store.UpdateCrossProjectPlanDependencyInput{
+	_, err = store.PlanningForTest(repo).UpdateCrossProjectPlanDependency(ctx, actor, target.ID, root.ID, store.UpdateCrossProjectPlanDependencyInput{
 		TargetID: "node:" + root.ID + ":build", Revision: planActivityRevisionFixture(t, repo, actor, target.ID, root.ID, "node:"+root.ID+":build"), Kind: "finish_to_start",
 		Predecessor: store.CrossProjectPlanEndpoint{ProjectID: source.ID, RootRecordID: task.ID, ActivityID: "record:" + task.ID},
 	})

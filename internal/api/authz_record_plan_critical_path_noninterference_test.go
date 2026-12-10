@@ -79,10 +79,10 @@ func TestAuthorizationCriticalPathHiddenDonorNoninterferenceOnPostgres(t *testin
 		// not advance the revision of any row visible in the local plan.
 		linked := true
 		proof := authzWorldResult(world.planning.RecordPlanActivityRevision(world.ctx, planningActorForAPITest(t, world.admin), donor.ID, donorRoot.ID, "record:"+donorTask.ID)).require(t)
-		authzWorldResult(world.repo.UpdateCrossProjectPlanDependency(world.ctx, world.admin, donor.ID, donorRoot.ID,
-			store.UpdateCrossProjectPlanDependencyInput{
+		authzWorldResult(world.planning.UpdateCrossProjectPlanDependency(world.ctx, planningActorForAPITest(t, world.admin), donor.ID, donorRoot.ID,
+			domainplanning.UpdateCrossProjectPlanDependencyInput{
 				Revision: proof.Revision, TargetID: "record:" + donorTask.ID,
-				Predecessor: store.CrossProjectPlanEndpoint{ProjectID: world.project.ID, RootRecordID: root.ID, ActivityID: "record:" + localTask.ID},
+				Predecessor: domainplanning.CrossProjectPlanEndpoint{ProjectID: world.project.ID, RootRecordID: root.ID, ActivityID: "record:" + localTask.ID},
 				Kind:        "finish_to_start", ScheduleLinked: &linked,
 			})).require(t)
 

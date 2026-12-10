@@ -176,9 +176,9 @@ func TestCreateWorkItemDateDefaultsRespectSourceVisibilityOnPostgres(t *testing.
 		}
 	}
 	pending := read(admin, second.ID).PendingCrossProjectDateRules
-	err = repo.ApplyRecordPlanPendingDateRules(ctx, admin, project.ID, first.ID, pending.Revision)
+	err = store.PlanningForTest(repo).ApplyRecordPlanPendingDateRules(ctx, admin, project.ID, first.ID, pending.Revision)
 	requireDomainError(t, err, http.StatusConflict, "stale_record_plan_pending_date_rules_revision")
-	err = repo.ApplyRecordPlanPendingDateRules(ctx, creator, project.ID, second.ID, pending.Revision)
+	err = store.PlanningForTest(repo).ApplyRecordPlanPendingDateRules(ctx, creator, project.ID, second.ID, pending.Revision)
 	requireStatus(t, err, http.StatusForbidden)
 	localAdmin := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
 	must(t, identityServiceForTest(repo).GrantTenantAdmin(ctx, admin.TenantID, localAdmin.MemberID))
@@ -192,7 +192,7 @@ func TestCreateWorkItemDateDefaultsRespectSourceVisibilityOnPostgres(t *testing.
 	if localPending == nil {
 		t.Fatal("direct project administrator could not inspect the pending entry")
 	}
-	err = repo.ApplyRecordPlanPendingDateRules(ctx, localAdmin, project.ID, second.ID, localPending.Revision)
+	err = store.PlanningForTest(repo).ApplyRecordPlanPendingDateRules(ctx, localAdmin, project.ID, second.ID, localPending.Revision)
 	requireStatus(t, err, http.StatusForbidden)
 	if current := read(admin, second.ID); current.PendingCrossProjectDateRules == nil || nodeSchedule(current, "intake") != nil {
 		t.Fatal("incomplete administrator authority changed the planned dates or cleared the pending entry")
@@ -255,7 +255,7 @@ func TestCreateWorkItemDateDefaultsRespectSourceVisibilityOnPostgres(t *testing.
 	must(t, err)
 	upstreamActivityID := "record:" + upstream.ID
 	zero := 0
-	_, err = repo.UpdateCrossProjectPlanDateRule(ctx, admin, upstreamProject.ID, upstream.ID, store.UpdateCrossProjectPlanDateRuleInput{
+	_, err = store.PlanningForTest(repo).UpdateCrossProjectPlanDateRule(ctx, admin, upstreamProject.ID, upstream.ID, store.UpdateCrossProjectPlanDateRuleInput{
 		TargetID: upstreamActivityID, Revision: planActivityRevisionFixture(t, repo, admin, upstreamProject.ID, upstream.ID, upstreamActivityID),
 		Source: store.CrossProjectPlanEndpoint{
 			ProjectID: privateProject.ID, RootRecordID: privateTask.ID, ActivityID: "record:" + privateTask.ID,
@@ -289,7 +289,7 @@ func TestCreateWorkItemDateDefaultsRespectSourceVisibilityOnPostgres(t *testing.
 	}
 	applyWithIncompleteScope := func() store.Error {
 		t.Helper()
-		err := repo.ApplyRecordPlanPendingDateRules(ctx, localAdmin, project.ID, second.ID, localPending.Revision)
+		err := store.PlanningForTest(repo).ApplyRecordPlanPendingDateRules(ctx, localAdmin, project.ID, second.ID, localPending.Revision)
 		var failure *store.Error
 		if !errors.As(err, &failure) || failure.Status != http.StatusConflict || failure.Code != "record_plan_schedule_incomplete_scope" {
 			t.Fatalf("a partial administrator did not receive the generic scope error: %v", err)
@@ -308,7 +308,7 @@ func TestCreateWorkItemDateDefaultsRespectSourceVisibilityOnPostgres(t *testing.
 	}
 	_, err = setWorkItemArchived(repo, ctx, admin, privateProject.ID, privateTask.ID, archivedPeer.WorkItemRevision, false)
 	must(t, err)
-	must(t, repo.ApplyRecordPlanPendingDateRules(ctx, admin, project.ID, second.ID, pending.Revision))
+	must(t, store.PlanningForTest(repo).ApplyRecordPlanPendingDateRules(ctx, admin, project.ID, second.ID, pending.Revision))
 	updated := read(admin, second.ID)
 	if current := nodeSchedule(updated, "ship"); updated.PendingCrossProjectDateRules != nil || current == nil || current.StartDate != schedule.StartDate {
 		t.Fatalf("manual application did not apply dates and clear the pending entry: %+v", updated)
@@ -316,5 +316,5 @@ func TestCreateWorkItemDateDefaultsRespectSourceVisibilityOnPostgres(t *testing.
 	if current := nodeSchedule(updated, "build"); !reflect.DeepEqual(current, intermediary) {
 		t.Fatalf("manual application did not initialize the same pinned intermediary: %+v", current)
 	}
-	must(t, repo.ApplyRecordPlanPendingDateRules(ctx, admin, project.ID, second.ID, pending.Revision))
+	must(t, store.PlanningForTest(repo).ApplyRecordPlanPendingDateRules(ctx, admin, project.ID, second.ID, pending.Revision))
 }

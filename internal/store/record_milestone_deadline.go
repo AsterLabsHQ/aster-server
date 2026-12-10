@@ -2,35 +2,10 @@ package store
 
 import (
 	"context"
-	"database/sql"
 )
 
 func recordMilestoneDateConflict() error {
 	return conflict("record_milestone_date_conflict", "里程碑截止日期与所属任务排期冲突")
-}
-
-func validateRecordMilestoneDue(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID, nodeID, dueDate string) error {
-	if dueDate == "" {
-		return nil
-	}
-	var overdue bool
-	// Validate even when the caller cannot read every bound task. The query
-	// returns only whether any active task would fall outside the milestone.
-	err := tx.QueryRowContext(ctx, `SELECT EXISTS (
-		SELECT 1 FROM records r
-		JOIN record_node_task_bindings binding ON `+currentRecordTaskNodeScope+`
-		JOIN records task ON (task.tenant_id,task.project_id,task.id)
-			= (binding.tenant_id,binding.project_id,binding.task_id)
-		WHERE (r.tenant_id,r.project_id,r.id,binding.owner_node_id)=($1,$2,$3,$4)
-			AND task.archived_at IS NULL AND task.deleted_at IS NULL AND task.planned_due_date > $5::date
-	)`, tenantID, projectID, recordID, nodeID, dueDate).Scan(&overdue)
-	if err != nil {
-		return err
-	}
-	if overdue {
-		return recordMilestoneDateConflict()
-	}
-	return nil
 }
 
 func validateRecordMilestoneTaskDue(ctx context.Context, access recordAccess, task Record, dueDate string) error {

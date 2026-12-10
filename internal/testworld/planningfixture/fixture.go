@@ -132,6 +132,33 @@ type (
 	RecordPlanBaselineCompareRow                    = planning.RecordPlanBaselineCompareRow
 	RecordPlanBaselineCompareSummary                = planning.RecordPlanBaselineCompareSummary
 	RecordPlanBaselineCompareResult                 = planning.RecordPlanBaselineCompareResult
+	RecordPlanDraftRevision                         = planning.RecordPlanDraftRevision
+	RecordPlanDraftDates                            = planning.RecordPlanDraftDates
+	RecordPlanDraftEstimate                         = planning.RecordPlanDraftEstimate
+	RecordPlanDraftDeliverableLink                  = planning.RecordPlanDraftDeliverableLink
+	RecordPlanDraftDeliverables                     = planning.RecordPlanDraftDeliverables
+	RecordPlanDraftEdit                             = planning.RecordPlanDraftEdit
+	RecordPlanDraft                                 = planning.RecordPlanDraft
+	SaveRecordPlanDraftInput                        = planning.SaveRecordPlanDraftInput
+	ResetRecordPlanDraftInput                       = planning.ResetRecordPlanDraftInput
+	PreviewRecordPlanDraftInput                     = planning.PreviewRecordPlanDraftInput
+	PublishRecordPlanDraftInput                     = planning.PublishRecordPlanDraftInput
+	RecordPlanDraftDifference                       = planning.RecordPlanDraftDifference
+	RecordPlanDraftPreview                          = planning.RecordPlanDraftPreview
+	RecordPlanDraftPublishResult                    = planning.RecordPlanDraftPublishResult
+	RecordPlanScheduleItem                          = planning.RecordPlanScheduleItem
+	CrossProjectPlanDependency                      = planning.CrossProjectPlanDependency
+	CrossProjectPlanDependencyQuery                 = planning.CrossProjectPlanDependencyQuery
+	CrossProjectPlanDependencyPage                  = planning.CrossProjectPlanDependencyPage
+	UpdateCrossProjectPlanDependencyInput           = planning.UpdateCrossProjectPlanDependencyInput
+	CrossProjectPlanDateRule                        = planning.CrossProjectPlanDateRule
+	CrossProjectPlanDateRuleQuery                   = planning.CrossProjectPlanDateRuleQuery
+	CrossProjectPlanDateRulePage                    = planning.CrossProjectPlanDateRulePage
+	UpdateCrossProjectPlanDateRuleInput             = planning.UpdateCrossProjectPlanDateRuleInput
+	RecordPlanCrossProjectDateRulePresetBinding     = planning.RecordPlanCrossProjectDateRulePresetBinding
+	ApplyRecordPlanCrossProjectDateRulePresetsInput = planning.ApplyRecordPlanCrossProjectDateRulePresetsInput
+	RecordPlanCrossProjectDateRulePresetsResult     = planning.RecordPlanCrossProjectDateRulePresetsResult
+	PendingDateRuleRevision                         = planning.PendingDateRuleRevision
 	Record                                          = workitemkit.Record
 )
 

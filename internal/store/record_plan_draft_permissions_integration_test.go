@@ -77,31 +77,31 @@ func TestRecordPlanDraftPublishPermissionGuardsLivePathsOnPostgres(t *testing.T)
 		Set: []store.TaskDependency{{PredecessorID: pred.ID, Kind: "finish_to_start"}}}
 	_, err = store.PlanningForTest(repo).UpdateRecordPlanTaskDependencies(ctx, editor, project.ID, parent.ID, child.ID, dependency)
 	requireDomainError(t, err, http.StatusForbidden, "record_plan_draft_publish_forbidden")
-	emptyDepDraft, err := repo.RecordPlanDraft(ctx, editor, project.ID, parent.ID)
+	emptyDepDraft, err := store.PlanningForTest(repo).RecordPlanDraft(ctx, editor, project.ID, parent.ID)
 	must(t, err)
-	depDraft, err := repo.SaveRecordPlanDraft(ctx, editor, project.ID, parent.ID, store.SaveRecordPlanDraftInput{
+	depDraft, err := store.PlanningForTest(repo).SaveRecordPlanDraft(ctx, editor, project.ID, parent.ID, store.SaveRecordPlanDraftInput{
 		Revision: emptyDepDraft.Revision, Changes: []store.RecordPlanDraftEdit{{RowID: "record:" + child.ID, Dependencies: &[]store.PlanActivityDependency{{
 			PredecessorID: "record:" + pred.ID, Kind: "finish_to_start",
 		}}}},
 	})
 	must(t, err)
 	editorReview := store.PreviewRecordPlanDraftInput{Revision: depDraft.Revision}
-	_, err = repo.PreviewRecordPlanDraft(ctx, editor, project.ID, parent.ID, editorReview)
+	_, err = store.PlanningForTest(repo).PreviewRecordPlanDraft(ctx, editor, project.ID, parent.ID, editorReview)
 	requireDomainError(t, err, http.StatusForbidden, "record_plan_draft_edit_forbidden")
-	adminDepDraft, err := repo.RecordPlanDraft(ctx, admin, project.ID, parent.ID)
+	adminDepDraft, err := store.PlanningForTest(repo).RecordPlanDraft(ctx, admin, project.ID, parent.ID)
 	must(t, err)
 	depReview := store.PreviewRecordPlanDraftInput{Revision: adminDepDraft.Revision}
-	depPreview, err := repo.PreviewRecordPlanDraft(ctx, admin, project.ID, parent.ID, depReview)
+	depPreview, err := store.PlanningForTest(repo).PreviewRecordPlanDraft(ctx, admin, project.ID, parent.ID, depReview)
 	must(t, err)
-	_, err = repo.PublishRecordPlanDraft(ctx, editor, project.ID, parent.ID, store.PublishRecordPlanDraftInput{
+	_, err = store.PlanningForTest(repo).PublishRecordPlanDraft(ctx, editor, project.ID, parent.ID, store.PublishRecordPlanDraftInput{
 		PreviewRecordPlanDraftInput: editorReview, PreviewHash: depPreview.PreviewHash,
 	})
 	requireDomainError(t, err, http.StatusForbidden, "record_plan_draft_publish_forbidden")
-	publisherDepDraft, err := repo.RecordPlanDraft(ctx, publisher, project.ID, parent.ID)
+	publisherDepDraft, err := store.PlanningForTest(repo).RecordPlanDraft(ctx, publisher, project.ID, parent.ID)
 	must(t, err)
-	_, err = repo.ResetRecordPlanDraft(ctx, publisher, project.ID, parent.ID, store.ResetRecordPlanDraftInput{Revision: publisherDepDraft.Revision})
+	_, err = store.PlanningForTest(repo).ResetRecordPlanDraft(ctx, publisher, project.ID, parent.ID, store.ResetRecordPlanDraftInput{Revision: publisherDepDraft.Revision})
 	requireDomainError(t, err, http.StatusForbidden, "record_plan_draft_edit_forbidden")
-	depResult, err := repo.PublishRecordPlanDraft(ctx, admin, project.ID, parent.ID, store.PublishRecordPlanDraftInput{
+	depResult, err := store.PlanningForTest(repo).PublishRecordPlanDraft(ctx, admin, project.ID, parent.ID, store.PublishRecordPlanDraftInput{
 		PreviewRecordPlanDraftInput: depReview, PreviewHash: depPreview.PreviewHash,
 	})
 	must(t, err)

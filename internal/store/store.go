@@ -280,12 +280,6 @@ func scanRelation(row scanner) (Relation, error) {
 	return item, err
 }
 
-func scanLink(row scanner) (Link, error) {
-	var item Link
-	err := row.Scan(&item.RelationID, &item.SourceID, &item.TargetID)
-	return item, err
-}
-
 var recordColumns = `r.id, r.type_id, r.title, r.status, r.attributes, r.revision, COALESCE(t.owner_id::text, ''),
 	COALESCE((SELECT jsonb_agg(a.member_id ORDER BY a.member_id) FROM record_assignees a
 		WHERE (a.tenant_id, a.project_id, a.record_id) = (r.tenant_id, r.project_id, r.id)), '[]'::jsonb),

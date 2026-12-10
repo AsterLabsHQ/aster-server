@@ -56,7 +56,7 @@ func TestCrossProjectPlanScheduleChangeOnPostgres(t *testing.T) {
 	}
 	build, ship := node("build"), node("ship")
 	linked := true
-	_, err = repo.UpdateCrossProjectPlanDependency(ctx, admin, target.ID, right.ID, store.UpdateCrossProjectPlanDependencyInput{
+	_, err = store.PlanningForTest(repo).UpdateCrossProjectPlanDependency(ctx, admin, target.ID, right.ID, store.UpdateCrossProjectPlanDependencyInput{
 		TargetID: build.ActivityID, Revision: planActivityRevisionFixture(t, repo, admin, target.ID, right.ID, build.ActivityID), Predecessor: from, Kind: "finish_to_start", ScheduleLinked: &linked,
 	})
 	must(t, err)

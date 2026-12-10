@@ -68,7 +68,7 @@ func TestCrossProjectPlanDependencyProjectionOnPostgres(t *testing.T) {
 
 	list := func(actor store.Principal, limit int, cursor string) store.CrossProjectPlanDependencyPage {
 		t.Helper()
-		page, err := repo.ListCrossProjectPlanDependencies(ctx, actor, target.ID, targetRoot.ID,
+		page, err := store.PlanningForTest(repo).ListCrossProjectPlanDependencies(ctx, actor, target.ID, targetRoot.ID,
 			store.CrossProjectPlanDependencyQuery{Limit: limit, Cursor: cursor})
 		must(t, err)
 		return page
@@ -95,15 +95,15 @@ func TestCrossProjectPlanDependencyProjectionOnPostgres(t *testing.T) {
 			t.Fatalf("dependency root and activity UUIDs for %s: got %v, want %v", edge.id, native, want)
 		}
 	}
-	reverse, err := repo.ListCrossProjectPlanDependencies(ctx, reader, predecessor.ID, predecessorRoot.ID, store.CrossProjectPlanDependencyQuery{})
+	reverse, err := store.PlanningForTest(repo).ListCrossProjectPlanDependencies(ctx, reader, predecessor.ID, predecessorRoot.ID, store.CrossProjectPlanDependencyQuery{})
 	must(t, err)
 	if len(reverse.Items) != 2 || reverse.Items[0] != first.Items[0] || reverse.Items[1] != page.Items[0] {
 		t.Fatalf("unexpected independent projection from the predecessor plan: %+v", reverse)
 	}
 	query := store.CrossProjectPlanDependencyQuery{Cursor: first.NextCursor}
-	_, err = repo.ListCrossProjectPlanDependencies(ctx, reader, predecessor.ID, predecessorRoot.ID, query)
+	_, err = store.PlanningForTest(repo).ListCrossProjectPlanDependencies(ctx, reader, predecessor.ID, predecessorRoot.ID, query)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
-	_, err = repo.ListCrossProjectPlanDependencies(ctx, admin, target.ID, targetRoot.ID, query)
+	_, err = store.PlanningForTest(repo).ListCrossProjectPlanDependencies(ctx, admin, target.ID, targetRoot.ID, query)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
 	must(t, definitionServiceForTest(repo).RemoveProjectMember(ctx, definitionActorForTest(admin), predecessor.ID, reader.MemberID))
 	if after := list(reader, 1, first.NextCursor); len(after.Items) != 0 || after.NextCursor != "" {

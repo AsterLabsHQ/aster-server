@@ -14,10 +14,11 @@ import (
 // package store, allowing existing integration tests in package store_test to
 // exercise internal/domain/planning through PlanningForTest(repo).
 const (
-	PlanDeliverableGateSatisfied = planningkit.PlanDeliverableGateSatisfied
-	PlanDeliverableGatePending   = planningkit.PlanDeliverableGatePending
-	PlanDeliverableGateUnmet     = planningkit.PlanDeliverableGateUnmet
-	PlanDeliverableGateTrimmed   = planningkit.PlanDeliverableGateTrimmed
+	PlanDeliverableGateSatisfied       = planningkit.PlanDeliverableGateSatisfied
+	PlanDeliverableGatePending         = planningkit.PlanDeliverableGatePending
+	PlanDeliverableGateUnmet           = planningkit.PlanDeliverableGateUnmet
+	PlanDeliverableGateTrimmed         = planningkit.PlanDeliverableGateTrimmed
+	planDeliverableConclusionUnmetCode = planningkit.PlanDeliverableConclusionUnmetCode
 )
 
 type (
@@ -77,17 +78,49 @@ type (
 		CalendarRevision int64                      `json:"calendarRevision"`
 		Items            []TaskTemplateScheduleItem `json:"items"`
 	}
-	RecordPlanBaselineList               = planningkit.RecordPlanBaselineList
-	RecordPlanBaselineRow                = planningkit.RecordPlanBaselineRow
-	RecordPlanBaseline                   = planningkit.RecordPlanBaseline
-	UpdateRecordPlanBaselineInput        = planningkit.UpdateRecordPlanBaselineInput
-	BatchCreateRecordPlanBaselinesInput  = planningkit.BatchCreateRecordPlanBaselinesInput
-	BatchCreateRecordPlanBaselineItem    = planningkit.BatchCreateRecordPlanBaselineItem
-	BatchCreateRecordPlanBaselinesResult = planningkit.BatchCreateRecordPlanBaselinesResult
-	CompareRecordPlanBaselinesInput      = planningkit.CompareRecordPlanBaselinesInput
-	RecordPlanBaselineCompareRow         = planningkit.RecordPlanBaselineCompareRow
-	RecordPlanBaselineCompareSummary     = planningkit.RecordPlanBaselineCompareSummary
-	RecordPlanBaselineCompareResult      = planningkit.RecordPlanBaselineCompareResult
+	RecordPlanBaselineList                          = planningkit.RecordPlanBaselineList
+	RecordPlanBaselineRow                           = planningkit.RecordPlanBaselineRow
+	RecordPlanBaseline                              = planningkit.RecordPlanBaseline
+	UpdateRecordPlanBaselineInput                   = planningkit.UpdateRecordPlanBaselineInput
+	BatchCreateRecordPlanBaselinesInput             = planningkit.BatchCreateRecordPlanBaselinesInput
+	BatchCreateRecordPlanBaselineItem               = planningkit.BatchCreateRecordPlanBaselineItem
+	BatchCreateRecordPlanBaselinesResult            = planningkit.BatchCreateRecordPlanBaselinesResult
+	CompareRecordPlanBaselinesInput                 = planningkit.CompareRecordPlanBaselinesInput
+	RecordPlanBaselineCompareRow                    = planningkit.RecordPlanBaselineCompareRow
+	RecordPlanBaselineCompareSummary                = planningkit.RecordPlanBaselineCompareSummary
+	RecordPlanBaselineCompareResult                 = planningkit.RecordPlanBaselineCompareResult
+	RecordPlanPendingDateRules                      = planningkit.RecordPlanPendingDateRules
+	RecordPlanDraftRevision                         = planningfixture.RecordPlanDraftRevision
+	RecordPlanDraftDates                            = planningfixture.RecordPlanDraftDates
+	RecordPlanDraftEstimate                         = planningfixture.RecordPlanDraftEstimate
+	RecordPlanDraftDeliverableLink                  = planningfixture.RecordPlanDraftDeliverableLink
+	RecordPlanDraftDeliverables                     = planningfixture.RecordPlanDraftDeliverables
+	RecordPlanDraftEdit                             = planningfixture.RecordPlanDraftEdit
+	RecordPlanDraft                                 = planningfixture.RecordPlanDraft
+	SaveRecordPlanDraftInput                        = planningfixture.SaveRecordPlanDraftInput
+	ResetRecordPlanDraftInput                       = planningfixture.ResetRecordPlanDraftInput
+	PreviewRecordPlanDraftInput                     = planningfixture.PreviewRecordPlanDraftInput
+	PublishRecordPlanDraftInput                     = planningfixture.PublishRecordPlanDraftInput
+	RecordPlanDraftDifference                       = planningfixture.RecordPlanDraftDifference
+	RecordPlanDraftPreview                          = planningfixture.RecordPlanDraftPreview
+	RecordPlanDraftPublishResult                    = planningfixture.RecordPlanDraftPublishResult
+	CrossProjectPlanDependency                      = planningfixture.CrossProjectPlanDependency
+	CrossProjectPlanDependencyQuery                 = planningfixture.CrossProjectPlanDependencyQuery
+	CrossProjectPlanDependencyPage                  = planningfixture.CrossProjectPlanDependencyPage
+	UpdateCrossProjectPlanDependencyInput           = planningfixture.UpdateCrossProjectPlanDependencyInput
+	CrossProjectPlanDateRuleQuery                   = planningfixture.CrossProjectPlanDateRuleQuery
+	CrossProjectPlanDateRulePage                    = planningfixture.CrossProjectPlanDateRulePage
+	ApplyRecordPlanCrossProjectDateRulePresetsInput struct {
+		Revision WorkItemRevision                              `json:"revision"`
+		Bindings []RecordPlanCrossProjectDateRulePresetBinding `json:"bindings"`
+		Plans    []CrossProjectPlanReference                   `json:"plans"`
+	}
+	RecordPlanCrossProjectDateRulePresetsResult struct {
+		RecordID         string           `json:"recordId"`
+		Revision         int64            `json:"-"`
+		WorkItemRevision WorkItemRevision `json:"revision"`
+		ChangedCount     int              `json:"changedCount"`
+	}
 )
 
 func init() {
@@ -473,4 +506,61 @@ func (h PlanningTestHarness) BatchCreateRecordPlanBaselines(ctx context.Context,
 
 func (h PlanningTestHarness) CompareRecordPlanBaselines(ctx context.Context, actor Principal, projectID, recordID string, input CompareRecordPlanBaselinesInput) (RecordPlanBaselineCompareResult, error) {
 	return h.Service.CompareRecordPlanBaselines(h.bindCtx(ctx), PlanningActorForTest(actor), projectID, recordID, input)
+}
+
+func (h PlanningTestHarness) RecordPlanDraft(ctx context.Context, actor Principal, projectID, recordID string) (RecordPlanDraft, error) {
+	return h.Service.RecordPlanDraft(h.bindCtx(ctx), PlanningActorForTest(actor), projectID, recordID)
+}
+
+func (h PlanningTestHarness) SaveRecordPlanDraft(ctx context.Context, actor Principal, projectID, recordID string, input SaveRecordPlanDraftInput) (RecordPlanDraft, error) {
+	return h.Service.SaveRecordPlanDraft(h.bindCtx(ctx), PlanningActorForTest(actor), projectID, recordID, input)
+}
+
+func (h PlanningTestHarness) ResetRecordPlanDraft(ctx context.Context, actor Principal, projectID, recordID string, input ResetRecordPlanDraftInput) (RecordPlanDraft, error) {
+	return h.Service.ResetRecordPlanDraft(h.bindCtx(ctx), PlanningActorForTest(actor), projectID, recordID, input)
+}
+
+func (h PlanningTestHarness) PreviewRecordPlanDraft(ctx context.Context, actor Principal, projectID, recordID string, input PreviewRecordPlanDraftInput) (RecordPlanDraftPreview, error) {
+	return h.Service.PreviewRecordPlanDraft(h.bindCtx(ctx), PlanningActorForTest(actor), projectID, recordID, input)
+}
+
+func (h PlanningTestHarness) PublishRecordPlanDraft(ctx context.Context, actor Principal, projectID, recordID string, input PublishRecordPlanDraftInput) (RecordPlanDraftPublishResult, error) {
+	return h.Service.PublishRecordPlanDraft(h.bindCtx(ctx), PlanningActorForTest(actor), projectID, recordID, input)
+}
+
+func (h PlanningTestHarness) ListCrossProjectPlanDependencies(ctx context.Context, actor Principal, projectID, rootID string, input CrossProjectPlanDependencyQuery) (CrossProjectPlanDependencyPage, error) {
+	return h.Service.ListCrossProjectPlanDependencies(h.bindCtx(ctx), PlanningActorForTest(actor), projectID, rootID, input)
+}
+
+func (h PlanningTestHarness) UpdateCrossProjectPlanDependency(ctx context.Context, actor Principal, projectID, rootID string, input UpdateCrossProjectPlanDependencyInput) (RecordPlanActivityDependencyResult, error) {
+	return h.Service.UpdateCrossProjectPlanDependency(h.bindCtx(ctx), PlanningActorForTest(actor), projectID, rootID, input)
+}
+
+func (h PlanningTestHarness) ListCrossProjectPlanDateRules(ctx context.Context, actor Principal, projectID, rootID string, input CrossProjectPlanDateRuleQuery) (CrossProjectPlanDateRulePage, error) {
+	return h.Service.ListCrossProjectPlanDateRules(h.bindCtx(ctx), PlanningActorForTest(actor), projectID, rootID, input)
+}
+
+func (h PlanningTestHarness) UpdateCrossProjectPlanDateRule(ctx context.Context, actor Principal, projectID, rootID string, input UpdateCrossProjectPlanDateRuleInput) (RecordPlanActivityDependencyResult, error) {
+	return h.Service.UpdateCrossProjectPlanDateRule(h.bindCtx(ctx), PlanningActorForTest(actor), projectID, rootID, input)
+}
+
+func (h PlanningTestHarness) ApplyRecordPlanCrossProjectDateRulePresets(ctx context.Context, actor Principal, projectID, rootID string, input ApplyRecordPlanCrossProjectDateRulePresetsInput) (RecordPlanCrossProjectDateRulePresetsResult, error) {
+	res, err := h.Service.ApplyRecordPlanCrossProjectDateRulePresets(h.bindCtx(ctx), PlanningActorForTest(actor), projectID, rootID, planningfixture.ApplyRecordPlanCrossProjectDateRulePresetsInput{
+		Revision: planningkit.WorkItemRevision(input.Revision),
+		Bindings: input.Bindings,
+		Plans:    input.Plans,
+	})
+	if err != nil {
+		return RecordPlanCrossProjectDateRulePresetsResult{}, err
+	}
+	return RecordPlanCrossProjectDateRulePresetsResult{
+		RecordID:         res.RecordID,
+		Revision:         res.Revision,
+		WorkItemRevision: WorkItemRevision(res.WorkItemRevision),
+		ChangedCount:     res.ChangedCount,
+	}, nil
+}
+
+func (h PlanningTestHarness) ApplyRecordPlanPendingDateRules(ctx context.Context, actor Principal, projectID, recordID string, revision PendingDateRuleRevision) error {
+	return h.Service.ApplyRecordPlanPendingDateRules(h.bindCtx(ctx), PlanningActorForTest(actor), projectID, recordID, revision)
 }

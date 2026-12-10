@@ -208,9 +208,9 @@ func assertExternalGanttPeer(t *testing.T, world authzWorkItemWorld, queryPath s
 	}
 	proof := authzWorldResult(world.planning.RecordPlanActivityRevision(world.ctx, planningActorForAPITest(t, world.admin), donor.ID, donorRoot.ID, "record:"+donorTask.ID)).require(t)
 	linked := true
-	authzWorldResult(world.repo.UpdateCrossProjectPlanDependency(world.ctx, world.admin, donor.ID, donorRoot.ID,
-		store.UpdateCrossProjectPlanDependencyInput{Revision: proof.Revision, TargetID: "record:" + donorTask.ID,
-			Predecessor: store.CrossProjectPlanEndpoint{ProjectID: world.project.ID, RootRecordID: root.ID, ActivityID: "record:" + local.ID},
+	authzWorldResult(world.planning.UpdateCrossProjectPlanDependency(world.ctx, planningActorForAPITest(t, world.admin), donor.ID, donorRoot.ID,
+		domainplanning.UpdateCrossProjectPlanDependencyInput{Revision: proof.Revision, TargetID: "record:" + donorTask.ID,
+			Predecessor: domainplanning.CrossProjectPlanEndpoint{ProjectID: world.project.ID, RootRecordID: root.ID, ActivityID: "record:" + local.ID},
 			Kind:        "finish_to_start", ScheduleLinked: &linked,
 		})).require(t)
 	if err := testworld.Equal(before, captureAuthzWorld(t, "same local administrator with hidden peer", localReader, http.StatusOK, 1)); err != nil {

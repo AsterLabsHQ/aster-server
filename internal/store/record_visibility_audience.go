@@ -2,9 +2,6 @@ package store
 
 import (
 	"context"
-	"database/sql"
-	"encoding/json"
-	"errors"
 
 	"ones.local/backend/internal/authzsql"
 )
@@ -24,67 +21,6 @@ func (access recordAccess) lockRecordVisibilityGroups(ctx context.Context, group
 			SELECT p.space_id FROM projects p WHERE (p.tenant_id, p.id) = ($1, $3)
 		))
 		ORDER BY g.id FOR SHARE OF g`, access.actor.TenantID, groups, access.projectID)
-	return err
-}
-
-// A command that makes its own result subject to an audience that excludes the
-// caller is rolled back, including mutations of workflow roles and node inputs.
-func (access recordAccess) requireRecordAudienceAfterWrite(ctx context.Context, recordID string) error {
-	if access.admin {
-		return nil
-	}
-	const audienceSnapshot = ` FROM records r JOIN entity_types kind ON
-		(kind.tenant_id, kind.project_id, kind.id) = (r.tenant_id, r.project_id, r.type_id)
-		WHERE (r.tenant_id, r.project_id, r.id) = ($1, $2, $3) AND kind.visibility_rules <> '[]'::jsonb`
-	args := []any{access.actor.TenantID, access.projectID, recordID, access.memberID()}
-	if access.actor.IsApplication() {
-		return access.checkRecordAudience(ctx, audienceSnapshot, args)
-	}
-	var raw []byte
-	err := access.tx.QueryRowContext(ctx, `SELECT to_jsonb(`+recordAudienceGroupIDsSQL+`)`+audienceSnapshot, args[:3]...).Scan(&raw)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	var groups []string
-	if err := json.Unmarshal(raw, &groups); err != nil {
-		return err
-	}
-	if err := access.lockRecordVisibilityGroups(ctx, groups); err != nil {
-		return err
-	}
-	return access.checkRecordAudience(ctx, audienceSnapshot, args)
-}
-
-func (access recordAccess) checkRecordAudience(ctx context.Context, audienceSnapshot string, args []any) error {
-	var denied bool
-	err := access.tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1`+audienceSnapshot+
-		` AND NOT `+authzsql.TypeAudience(authzsql.Table("r"), authzsql.Table("kind"), authzsql.Param(4))+`)`, args...).Scan(&denied)
-	if err == nil && denied {
-		return recordAudienceForbidden()
-	}
-	return err
-}
-
-func (access recordAccess) checkAutomationRecordAudience(ctx context.Context, record Record) error {
-	attributes, err := json.Marshal(record.Values)
-	if err != nil {
-		return err
-	}
-	var recordID any
-	if record.ID != "" {
-		recordID = record.ID
-	}
-	var allowed bool
-	err = access.tx.QueryRowContext(ctx, `SELECT project_record_audience_allows(tenant_id, project_id,
-		$4::uuid, NULL, $5::jsonb, visibility_rules, NULL)
-		FROM entity_types WHERE (tenant_id, project_id, id) = ($1, $2, $3)`,
-		access.actor.TenantID, access.projectID, record.TypeID, recordID, string(attributes)).Scan(&allowed)
-	if err == nil && !allowed {
-		return recordAudienceForbidden()
-	}
 	return err
 }
 

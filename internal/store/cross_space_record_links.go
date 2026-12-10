@@ -99,11 +99,6 @@ func crossSpaceCandidateScopesMatch(ctx context.Context, tx *sql.Tx, tenantID, r
 	return allowed, err
 }
 
-func lockCrossSpaceLinkProjects(ctx context.Context, tx *sql.Tx, actor Principal, projects ...string) error {
-	_, err := lockCrossSpaceLinkWriteProjects(ctx, tx, actor, projects)
-	return err
-}
-
 func lockCrossSpaceLinkWriteProjects(ctx context.Context, tx *sql.Tx, actor Principal, projects []string) (map[string]int64, error) {
 	revisions, err := lockCrossProjectWriteProjects(ctx, tx, actor, projects)
 	var domain *Error
