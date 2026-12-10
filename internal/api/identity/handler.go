@@ -67,15 +67,37 @@ type Hooks struct {
 	LogFailure              func(context.Context, string, string, error)
 }
 
+type HandlerOption func(*Handler)
+
+// WithRateLimitConfig overrides the default in-process rate limits on public auth endpoints.
+func WithRateLimitConfig(cfg RateLimitConfig) HandlerOption {
+	return func(h *Handler) {
+		h.rateLimiter = newAuthRateLimiter(cfg)
+	}
+}
+
 type Handler struct {
 	service       Service
 	memberOIDC    MemberOIDC
 	secureCookies bool
 	hooks         Hooks
+	rateLimiter   *authRateLimiter
 }
 
-func NewHandler(service Service, memberOIDC MemberOIDC, secureCookies bool, hooks Hooks) *Handler {
-	return &Handler{service: service, memberOIDC: memberOIDC, secureCookies: secureCookies, hooks: hooks}
+func NewHandler(service Service, memberOIDC MemberOIDC, secureCookies bool, hooks Hooks, opts ...HandlerOption) *Handler {
+	h := &Handler{
+		service:       service,
+		memberOIDC:    memberOIDC,
+		secureCookies: secureCookies,
+		hooks:         hooks,
+		rateLimiter:   newAuthRateLimiter(defaultRateLimitConfig()),
+	}
+	for _, opt := range opts {
+		if opt != nil {
+			opt(h)
+		}
+	}
+	return h
 }
 
 // Route pairs the HTTP contract entry with its raw or authorized handler.

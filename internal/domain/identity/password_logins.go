@@ -95,15 +95,20 @@ func setPasswordLogin(ctx context.Context, tx *sql.Tx, userID uuid.UUID, login s
 }
 
 // A tenant administrator may manage the password of an account only while every membership of
-// that account lies in their own tenant; otherwise a reset would reach into another organization.
+// that account lies in their own tenant and the account does not hold platform-level privileges.
 func requireAccountWithinTenant(ctx context.Context, tx *sql.Tx, tenantID string, userID uuid.UUID) error {
-	var elsewhere bool
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM tenant_members WHERE user_id = $1 AND tenant_id <> $2)`,
-		userID, tenantID).Scan(&elsewhere); err != nil {
+	var elsewhere, platformAdmin bool
+	if err := tx.QueryRowContext(ctx, `SELECT
+		EXISTS (SELECT 1 FROM tenant_members WHERE user_id = $1 AND tenant_id <> $2),
+		EXISTS (SELECT 1 FROM platform_admins WHERE user_id = $1)`,
+		userID, tenantID).Scan(&elsewhere, &platformAdmin); err != nil {
 		return err
 	}
 	if elsewhere {
 		return errs.Conflict("account_spans_tenants", "该账号同时属于其他组织，密码只能由账号本人修改")
+	}
+	if platformAdmin {
+		return errs.Conflict("account_is_platform_admin", "该账号具有平台管理员权限，凭据只能由账号本人或运维命令管理")
 	}
 	return nil
 }
@@ -252,6 +257,7 @@ const openPasswordSetupSQL = `setup.digest = $1 AND setup.consumed_at IS NULL AN
 
 const passwordSetupAuthoritySQL = `(setup.issued_by_member_id IS NULL OR (
 	NOT EXISTS (SELECT 1 FROM tenant_members other WHERE other.user_id = setup.user_id AND other.tenant_id <> setup.tenant_id)
+	AND NOT EXISTS (SELECT 1 FROM platform_admins pa WHERE pa.user_id = setup.user_id)
 	AND EXISTS (SELECT 1 FROM tenant_admins admin
 		JOIN tenant_members issuer ON (issuer.tenant_id, issuer.id) = (admin.tenant_id, admin.member_id)
 		LEFT JOIN users account ON account.id = issuer.user_id
@@ -288,11 +294,26 @@ func (s *Service) CompletePasswordSetup(ctx context.Context, token, password str
 	if err := validatePassword(password); err != nil {
 		return MemberSessionCredential{}, err
 	}
-	hash, err := argon2id.CreateHash(password, passwordHashParams)
+	digest := sha256.Sum256([]byte(token))
+	// Pre-validate setup token eligibility before committing Argon2 hashing resources.
+	var validLogin string
+	err := s.tx.DB().QueryRowContext(ctx, `SELECT login.login
+		FROM user_password_setups setup
+		JOIN user_password_logins login ON login.user_id = setup.user_id
+		JOIN users account ON account.id = setup.user_id
+		JOIN tenant_members member ON (member.tenant_id, member.id) = (setup.tenant_id, setup.member_id)
+		WHERE `+openPasswordSetupSQL+` AND `+passwordSetupAuthoritySQL+`
+		AND member.user_id = setup.user_id AND member.disabled_at IS NULL AND account.status = 'active'`, digest[:]).Scan(&validLogin)
+	if errors.Is(err, sql.ErrNoRows) {
+		return MemberSessionCredential{}, invalidPasswordSetup()
+	}
 	if err != nil {
 		return MemberSessionCredential{}, err
 	}
-	digest := sha256.Sum256([]byte(token))
+	hash, err := hashPassword(ctx, password)
+	if err != nil {
+		return MemberSessionCredential{}, err
+	}
 	var result MemberSessionCredential
 	err = s.tx.ReadWrite(ctx, func(tx *sql.Tx) error {
 		var userID uuid.UUID
@@ -313,7 +334,7 @@ func (s *Service) CompletePasswordSetup(ctx context.Context, token, password str
 			return hidePasswordSetupScope(err)
 		}
 		if issuerID.Valid {
-			// The account lock also serializes attaching a membership in another tenant.
+			// The account lock also serializes attaching a membership in another tenant or platform role changes.
 			if err := requireAccountWithinTenant(ctx, tx, tenantID, userID); err != nil {
 				return hidePasswordSetupScope(err)
 			}
@@ -340,6 +361,9 @@ func (s *Service) CompletePasswordSetup(ctx context.Context, token, password str
 		result = credential
 		return nil
 	})
+	if err == nil && s.absentThrottle != nil {
+		s.absentThrottle.clear(validLogin)
+	}
 	return result, err
 }
 
@@ -384,6 +408,39 @@ func storePasswordHash(ctx context.Context, tx *sql.Tx, userID uuid.UUID, hash s
 	return err
 }
 
+func loginTemporarilyLocked() error {
+	return errs.TooManyRequests("login_temporarily_locked", "连续输错密码次数过多，请稍后再试")
+}
+
+func (s *Service) recordPasswordFailure(ctx context.Context, userID uuid.UUID, hash string) error {
+	// The fifth consecutive failure locks the login for one minute, doubling up to fifteen.
+	_, err := s.tx.DB().ExecContext(ctx, `UPDATE user_password_logins SET failed_attempts = failed_attempts + 1,
+		locked_until = CASE WHEN failed_attempts >= 4 THEN clock_timestamp()
+			+ LEAST(interval '1 minute' * power(2, LEAST(failed_attempts - 4, 4)), interval '15 minutes') END
+		WHERE user_id = $1 AND password_hash = $2`, userID, hash)
+	return err
+}
+
+func (s *Service) verifyStoredPassword(ctx context.Context, userID uuid.UUID, storedHash string, locked bool, candidate string) (bool, error) {
+	if locked {
+		if _, err := verifyPasswordHash(ctx, candidate, absentLoginHash()); err != nil {
+			return false, err
+		}
+		return false, loginTemporarilyLocked()
+	}
+	matches, err := verifyPasswordHash(ctx, candidate, storedHash)
+	if err != nil {
+		return false, err
+	}
+	if !matches {
+		if err := s.recordPasswordFailure(ctx, userID, storedHash); err != nil {
+			return false, err
+		}
+		return false, nil
+	}
+	return true, nil
+}
+
 // PasswordLogin signs a person in to their only active membership, or to the named tenant when they have several.
 func (s *Service) PasswordLogin(ctx context.Context, input PasswordLoginInput) (MemberSessionCredential, error) {
 	login, ok := normalizeLogin(input.Login)
@@ -398,29 +455,24 @@ func (s *Service) PasswordLogin(ctx context.Context, input PasswordLoginInput) (
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return MemberSessionCredential{}, err
 	}
-	if locked {
-		return MemberSessionCredential{}, errs.TooManyRequests("login_temporarily_locked", "连续输错密码次数过多，请稍后再试")
+	if !stored.Valid {
+		now := time.Now()
+		absentLocked := s.absentThrottle.isLocked(login, now)
+		if _, err := verifyPasswordHash(ctx, input.Password, absentLoginHash()); err != nil {
+			return MemberSessionCredential{}, err
+		}
+		if absentLocked {
+			return MemberSessionCredential{}, loginTemporarilyLocked()
+		}
+		s.absentThrottle.recordFailure(login, now)
+		return MemberSessionCredential{}, invalidLoginCredentials()
 	}
 	hash := stored.String
-	if !stored.Valid {
-		hash = absentLoginHash()
-	}
-	matches, err := argon2id.ComparePasswordAndHash(input.Password, hash)
+	matches, err := s.verifyStoredPassword(ctx, userID, hash, locked, input.Password)
 	if err != nil {
 		return MemberSessionCredential{}, err
 	}
-	if !stored.Valid {
-		return MemberSessionCredential{}, invalidLoginCredentials()
-	}
 	if !matches {
-		// The fifth consecutive failure locks the login for one minute, doubling up to fifteen.
-		_, err := s.tx.DB().ExecContext(ctx, `UPDATE user_password_logins SET failed_attempts = failed_attempts + 1,
-			locked_until = CASE WHEN failed_attempts >= 4 THEN clock_timestamp()
-				+ LEAST(interval '1 minute' * power(2, LEAST(failed_attempts - 4, 4)), interval '15 minutes') END
-			WHERE user_id = $1 AND password_hash = $2`, userID, hash)
-		if err != nil {
-			return MemberSessionCredential{}, err
-		}
 		return MemberSessionCredential{}, invalidLoginCredentials()
 	}
 	var result MemberSessionCredential
@@ -468,6 +520,9 @@ func (s *Service) PasswordLogin(ctx context.Context, input PasswordLoginInput) (
 		result = credential
 		return nil
 	})
+	if err == nil && s.absentThrottle != nil {
+		s.absentThrottle.clear(login)
+	}
 	return result, err
 }
 
@@ -481,9 +536,12 @@ func (s *Service) ChangePassword(ctx context.Context, actor authz.Subject, sessi
 	}
 	var userID uuid.UUID
 	var stored sql.NullString
-	err := s.tx.DB().QueryRowContext(ctx, `SELECT login.user_id, login.password_hash FROM tenant_members m
+	var locked bool
+	err := s.tx.DB().QueryRowContext(ctx, `SELECT login.user_id, login.password_hash,
+		COALESCE(login.locked_until > clock_timestamp(), false)
+		FROM tenant_members m
 		JOIN user_password_logins login ON login.user_id = m.user_id
-		WHERE (m.tenant_id, m.id) = ($1, $2)`, actor.TenantID(), actor.MemberID()).Scan(&userID, &stored)
+		WHERE (m.tenant_id, m.id) = ($1, $2)`, actor.TenantID(), actor.MemberID()).Scan(&userID, &stored, &locked)
 	if errors.Is(err, sql.ErrNoRows) || err == nil && !stored.Valid {
 		return errs.Conflict("password_login_not_configured", "当前账号没有本地登录密码")
 	}
@@ -493,14 +551,14 @@ func (s *Service) ChangePassword(ctx context.Context, actor authz.Subject, sessi
 	if len(current) > 256 {
 		current = ""
 	}
-	matches, err := argon2id.ComparePasswordAndHash(current, stored.String)
+	matches, err := s.verifyStoredPassword(ctx, userID, stored.String, locked, current)
 	if err != nil {
 		return err
 	}
 	if !matches {
 		return errs.Forbidden("invalid_current_password", "当前密码不正确")
 	}
-	hash, err := argon2id.CreateHash(replacement, passwordHashParams)
+	hash, err := hashPassword(ctx, replacement)
 	if err != nil {
 		return err
 	}
@@ -508,10 +566,14 @@ func (s *Service) ChangePassword(ctx context.Context, actor authz.Subject, sessi
 		if err := lockPasswordSessionAccount(ctx, tx, actor.TenantID(), actor.MemberID(), userID); err != nil {
 			return err
 		}
-		var unchanged bool
-		if err := tx.QueryRowContext(ctx, `SELECT password_hash = $2 FROM user_password_logins WHERE user_id = $1 FOR UPDATE`,
-			userID, stored.String).Scan(&unchanged); err != nil {
+		var unchanged, currentlyLocked bool
+		if err := tx.QueryRowContext(ctx, `SELECT password_hash = $2, COALESCE(locked_until > clock_timestamp(), false)
+			FROM user_password_logins WHERE user_id = $1 FOR UPDATE`,
+			userID, stored.String).Scan(&unchanged, &currentlyLocked); err != nil {
 			return err
+		}
+		if currentlyLocked {
+			return loginTemporarilyLocked()
 		}
 		if !unchanged {
 			return errs.Forbidden("invalid_current_password", "当前密码不正确")

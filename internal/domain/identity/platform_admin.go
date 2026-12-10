@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"errors"
 
+	"github.com/google/uuid"
+
 	"ones.local/backend/internal/platform/errs"
 )
 
@@ -14,12 +16,11 @@ func (s *Service) GrantPlatformAdmin(ctx context.Context, tenantID, memberID str
 		if err := lockTenantDirectory(ctx, tx, tenantID, false); err != nil {
 			return err
 		}
-		var userID sql.NullString
-		err := tx.QueryRowContext(ctx, `SELECT m.user_id::text
+		var userID uuid.NullUUID
+		err := tx.QueryRowContext(ctx, `SELECT m.user_id
 			FROM tenant_members m
-			LEFT JOIN users u ON u.id = m.user_id
 			WHERE m.tenant_id = $1 AND m.id = $2 AND m.disabled_at IS NULL
-			AND (m.user_id IS NULL OR u.status = 'active')`,
+			FOR NO KEY UPDATE OF m`,
 			tenantID, memberID).Scan(&userID)
 		if errors.Is(err, sql.ErrNoRows) {
 			return errs.Concealed("tenant_member_not_found", "租户成员不存在")
@@ -27,10 +28,22 @@ func (s *Service) GrantPlatformAdmin(ctx context.Context, tenantID, memberID str
 		if err != nil {
 			return err
 		}
-		if !userID.Valid || userID.String == "" {
+		if !userID.Valid {
 			return errs.Conflict("member_user_required", "该成员未绑定活跃用户账号，无法授予平台管理员权限")
 		}
-		_, err = tx.ExecContext(ctx, `INSERT INTO platform_admins (user_id) VALUES ($1::uuid) ON CONFLICT DO NOTHING`, userID.String)
+		active, err := lockUserAccount(ctx, tx, userID.UUID)
+		if err != nil {
+			return err
+		}
+		if !active {
+			return errs.Concealed("tenant_member_not_found", "租户成员不存在")
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO platform_admins (user_id) VALUES ($1) ON CONFLICT DO NOTHING`, userID.UUID); err != nil {
+			return err
+		}
+		// Revoke outstanding password setup links once an account becomes a platform administrator.
+		_, err = tx.ExecContext(ctx, `UPDATE user_password_setups SET revoked_at = clock_timestamp()
+			WHERE user_id = $1 AND consumed_at IS NULL AND revoked_at IS NULL`, userID.UUID)
 		return err
 	})
 }
