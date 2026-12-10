@@ -114,6 +114,21 @@ func (c definitionProjectMemberCleanupForTest) ClearMemberRecordRoles(ctx contex
 	}, projectID, memberID)
 }
 
+func (c definitionProjectMemberCleanupForTest) ClearMemberNodeAssignees(ctx context.Context, tx *sql.Tx, actor definitionfixture.Actor, projectID, memberID string) error {
+	principal, err := definitionPrincipalForTest(actor)
+	if err != nil {
+		return err
+	}
+	events := workitemkit.ProjectEventWriterFunc(func(ctx context.Context, tx *sql.Tx, _ workitemkit.Actor, projectID, eventType string, resource workitemkit.ProjectEventResource, data any) error {
+		return AppendDefinitionProjectEventTx(ctx, tx, c.repo, principal, projectID, eventType, resource.Type, resource.ID, resource.Revision, data)
+	})
+	return workitemfixture.ClearMemberNodeAssigneesTx(ctx, tx, events, workitemkit.Actor{
+		Subject:   actor.Subject,
+		Bearer:    actor.Bearer,
+		RequestID: actor.RequestID,
+	}, projectID, memberID)
+}
+
 func (c definitionProjectMemberCleanupForTest) InvalidateMemberNodeVotes(ctx context.Context, tx *sql.Tx, actor definitionfixture.Actor, projectID, memberID string) error {
 	principal, err := definitionPrincipalForTest(actor)
 	if err != nil {

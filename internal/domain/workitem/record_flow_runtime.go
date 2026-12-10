@@ -399,7 +399,26 @@ func (s *Service) appendRecordRoleAppearanceChanged(ctx context.Context, tx *sql
 func (s *Service) appendRecordRolesChangedFrom(ctx context.Context, tx *sql.Tx, actor Actor, projectID string, before, record Record, roleIDs []string) error {
 	snapshot := before
 	data := workitemkit.RecordRolesChangedEventData{RoleIDs: roleIDs, Before: &snapshot}
-	return s.appendProjectEvent(ctx, tx, actor, projectID, recordRolesChangedEvent, recordResource(record), data)
+	if err := s.appendProjectEvent(ctx, tx, actor, projectID, recordRolesChangedEvent, recordResource(record), data); err != nil {
+		return err
+	}
+	var removedRoleMembers []string
+	for _, roleID := range roleIDs {
+		afterMembers := record.RoleAssignments[roleID]
+		for _, prevMember := range before.RoleAssignments[roleID] {
+			if !slices.Contains(afterMembers, prevMember) && !slices.Contains(removedRoleMembers, prevMember) {
+				revoked, err := revokeMemberPendingCosignIntentsTx(ctx, tx, actor.TenantID(), projectID, record.ID, "", 0, prevMember, "role_removed")
+				if err != nil {
+					return err
+				}
+				removedRoleMembers = append(removedRoleMembers, revoked...)
+			}
+		}
+	}
+	if len(removedRoleMembers) > 0 {
+		return s.notifyRevokedCosignSubmittersTx(ctx, tx, actor, projectID, record.ID, "", 0, recordRolesChangedEvent, removedRoleMembers)
+	}
+	return nil
 }
 
 type recordNodeState = workitemkit.RecordNodeState

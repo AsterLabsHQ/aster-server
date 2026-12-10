@@ -154,6 +154,7 @@ var (
 	WithProjectEvents                = domainworkitem.WithProjectEvents
 	WithLinkCollaborators            = domainworkitem.WithLinkCollaborators
 	WithNotificationIntentReader     = domainworkitem.WithNotificationIntentReader
+	WithNotificationWriter           = domainworkitem.WithNotificationWriter
 	ValidRecordCommentID             = domainworkitem.ValidRecordCommentID
 	ValidWorkItemID                  = domainworkitem.ValidWorkItemID
 	ValidateRecordCommentMentionIDs  = domainworkitem.ValidateRecordCommentMentionIDs
@@ -162,6 +163,7 @@ var (
 	PersistRecordNumberSeriesTx      = domainworkitem.PersistRecordNumberSeriesTx
 	ClearInactiveMemberAssignmentsTx = domainworkitem.ClearInactiveMemberAssignmentsTx
 	ClearMemberRecordRolesTx         = domainworkitem.ClearMemberRecordRolesTx
+	ClearMemberNodeAssigneesTx       = domainworkitem.ClearMemberNodeAssigneesTx
 	InvalidateMemberNodeVotesTx      = domainworkitem.InvalidateMemberNodeVotesTx
 )
 

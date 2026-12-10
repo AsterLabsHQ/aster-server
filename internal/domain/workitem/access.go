@@ -696,14 +696,18 @@ type linkRecord struct {
 }
 
 func findRecord(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string) (linkRecord, error) {
-	return lookupLinkRecord(ctx, tx, tenantID, projectID, recordID, false)
+	return lookupLinkRecordWithLifecycle(ctx, tx, tenantID, projectID, recordID, authzsql.Active)
 }
 
 func findRecordIncludingArchived(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string) (linkRecord, error) {
-	return lookupLinkRecord(ctx, tx, tenantID, projectID, recordID, true)
+	return lookupLinkRecordWithLifecycle(ctx, tx, tenantID, projectID, recordID, authzsql.NotDeleted)
 }
 
-func lookupLinkRecord(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string, includeArchived bool) (linkRecord, error) {
+func findRecordIncludingDeleted(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string) (linkRecord, error) {
+	return lookupLinkRecordWithLifecycle(ctx, tx, tenantID, projectID, recordID, authzsql.Historical)
+}
+
+func lookupLinkRecordWithLifecycle(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string, lifecycle authzsql.Lifecycle) (linkRecord, error) {
 	if !ValidWorkItemID(recordID) {
 		return linkRecord{}, invisibleRecord()
 	}
@@ -716,7 +720,7 @@ func lookupLinkRecord(ctx context.Context, tx *sql.Tx, tenantID, projectID, reco
 		) roles), COALESCE(r.business_line_id, '')
 		FROM records r
 		WHERE r.tenant_id = $1 AND r.project_id = $2 AND r.id = $3 AND `+
-		authzsql.RecordLifecycle(authzsql.Table("r"), recordReadLifecycle(!includeArchived)),
+		authzsql.RecordLifecycle(authzsql.Table("r"), lifecycle),
 		tenantID, projectID, recordID).
 		Scan(&result.ID, &result.TypeID, &result.Title, &result.Status, &values, &result.Revision, &result.ArchivedAt, &roles, &result.BusinessLineID)
 	if errors.Is(err, sql.ErrNoRows) {

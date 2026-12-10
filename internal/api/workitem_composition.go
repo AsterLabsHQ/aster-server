@@ -71,6 +71,7 @@ func NewWorkItemService(tx *platformdb.TxManager, repo *store.Store, opts ...dom
 		domainworkitem.WithProjectEvents(workItemProjectEventWriter{repo: repo}),
 		domainworkitem.WithLinkCollaborators(linkCollabs),
 		domainworkitem.WithPlanningHooks(embeddedPlanning.WorkItemPlanningHooks()),
+		domainworkitem.WithNotificationWriter(notification.Writer()),
 	)
 	if crossSpace.Writer.WriteInitialLinks != nil || crossSpace.OnProjectEvent != nil {
 		all = append(all, domainworkitem.WithCrossSpaceHooks(crossSpace))
@@ -101,6 +102,7 @@ func newWorkItemPipelineService(tx *platformdb.TxManager, repo *store.Store, cro
 		domainworkitem.WithProjectEvents(workItemProjectEventWriter{repo: repo}),
 		domainworkitem.WithLinkCollaborators(linkCollabs),
 		domainworkitem.WithPlanningHooks(planningSvc.WorkItemPlanningHooks()),
+		domainworkitem.WithNotificationWriter(notification.Writer()),
 	}
 	if crossSpace.Writer.WriteInitialLinks != nil || crossSpace.OnProjectEvent != nil {
 		opts = append(opts, domainworkitem.WithCrossSpaceHooks(crossSpace))

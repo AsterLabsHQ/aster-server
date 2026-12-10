@@ -20,6 +20,7 @@ type ProjectMember struct {
 type ProjectMemberWorkItemCleanup interface {
 	ClearInactiveMemberAssignments(ctx context.Context, tx *sql.Tx, actor Actor, projectID, memberID string) error
 	ClearMemberRecordRoles(ctx context.Context, tx *sql.Tx, actor Actor, projectID, memberID string) error
+	ClearMemberNodeAssignees(ctx context.Context, tx *sql.Tx, actor Actor, projectID, memberID string) error
 	InvalidateMemberNodeVotes(ctx context.Context, tx *sql.Tx, actor Actor, projectID, memberID string) error
 	ClearProjectRoleDefaultMember(ctx context.Context, tx *sql.Tx, tenantID, projectID, memberID string) error
 }
@@ -163,6 +164,28 @@ func (s *Service) RemoveProjectMember(ctx context.Context, actor Actor, projectI
 		if assigned {
 			return conflict("member_has_assignments", "请先移除或转交该成员名下的工作项指派")
 		}
+		var soleActiveNodeAssignee bool
+		err = tx.QueryRowContext(ctx, `SELECT EXISTS (
+			SELECT 1 FROM record_node_assignees na
+			JOIN records r ON (r.tenant_id, r.project_id, r.id) = (na.tenant_id, na.project_id, na.record_id)
+			JOIN record_node_attempts n ON (n.tenant_id, n.project_id, n.record_id, n.node_id)
+				= (na.tenant_id, na.project_id, na.record_id, na.node_id)
+			WHERE na.tenant_id = $1 AND na.project_id = $2 AND na.member_id = $3
+				AND r.archived_at IS NULL AND r.deleted_at IS NULL
+				AND n.current_node_id IS NOT NULL AND n.snapshot->>'state' = 'active'
+				AND NOT EXISTS (
+					SELECT 1 FROM record_node_assignees other
+					WHERE (other.tenant_id, other.project_id, other.record_id, other.node_id)
+						= (na.tenant_id, na.project_id, na.record_id, na.node_id)
+						AND other.member_id <> na.member_id
+				)
+		)`, actor.TenantID(), projectID, memberID).Scan(&soleActiveNodeAssignee)
+		if err != nil {
+			return err
+		}
+		if soleActiveNodeAssignee {
+			return conflict("member_has_assignments", "请先移除或转交该成员名下的进行中节点指派")
+		}
 		if s.projectMemberWorkItemCleanup == nil {
 			return errors.New("definition service has no project member work-item cleanup collaborator")
 		}
@@ -170,6 +193,9 @@ func (s *Service) RemoveProjectMember(ctx context.Context, actor Actor, projectI
 			return err
 		}
 		if err := s.projectMemberWorkItemCleanup.ClearMemberRecordRoles(ctx, tx, actor, projectID, memberID); err != nil {
+			return err
+		}
+		if err := s.projectMemberWorkItemCleanup.ClearMemberNodeAssignees(ctx, tx, actor, projectID, memberID); err != nil {
 			return err
 		}
 		if err := s.projectMemberWorkItemCleanup.InvalidateMemberNodeVotes(ctx, tx, actor, projectID, memberID); err != nil {

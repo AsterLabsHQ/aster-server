@@ -77,11 +77,46 @@ func (recordNodeIntentWriter) InsertNodeIntentTx(ctx context.Context, tx *sql.Tx
         INSERT INTO record_node_intents (tenant_id,project_id,id,actor_member_id,operation,idempotency_key,request_digest,
             project_config_revision,member_fence,item_count,accepted_at,expires_at,next_attempt_at)
         SELECT $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,accepted_at,
-            LEAST(accepted_at + interval '30 minutes', $11::timestamptz),accepted_at
+            CASE WHEN $12::boolean THEN LEAST(accepted_at + interval '365 days', $11::timestamptz)
+                 ELSE LEAST(accepted_at + interval '30 minutes', $11::timestamptz) END,
+            accepted_at
         FROM admission WHERE $11::timestamptz IS NULL OR $11 > accepted_at
         RETURNING accepted_at,expires_at`, row.TenantID, row.ProjectID, row.ID, row.ActorMemberID, row.Operation, row.IdempotencyKey,
-		row.RequestDigest, row.ProjectConfigRevision, row.MemberFence, row.ItemCount, row.ExpiresAt).Scan(&acceptedAt, &expiresAt)
+		row.RequestDigest, row.ProjectConfigRevision, row.MemberFence, row.ItemCount, row.ExpiresAt, row.Cosign).Scan(&acceptedAt, &expiresAt)
 	return acceptedAt, expiresAt, err
+}
+
+// revokePendingCosignIntentsTx eagerly invalidates pending single-item cosign
+// confirmations for a work item (optionally scoped to one node/attempt) and
+// returns the distinct submitter member IDs whose confirmations were revoked.
+func revokePendingCosignIntentsTx(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID, nodeID string, attempt int, diagnosticCode string) ([]string, error) {
+	return revokeMemberPendingCosignIntentsTx(ctx, tx, tenantID, projectID, recordID, nodeID, attempt, "", diagnosticCode)
+}
+
+func revokeMemberPendingCosignIntentsTx(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID, nodeID string, attempt int, memberID, diagnosticCode string) ([]string, error) {
+	rows, err := tx.QueryContext(ctx, `WITH revoked AS (
+		UPDATE record_node_intents intent
+		SET state = 'revoked', next_attempt_at = NULL, finished_at = clock_timestamp(), diagnostic_code = $7
+		FROM record_node_intent_items item
+		WHERE (item.tenant_id, item.project_id, item.intent_id) = (intent.tenant_id, intent.project_id, intent.id)
+			AND (item.tenant_id, item.project_id, item.record_id) = ($1, $2, $3::uuid)
+			AND ($4 = '' OR item.node_id = $4)
+			AND ($5 = 0 OR item.attempt = $5)
+			AND ($6 = '' OR intent.actor_member_id = $6)
+			AND intent.operation IN ('node_action', 'notification_node_action')
+			AND intent.state = 'pending' AND item.input->>'action' = 'confirm'
+		RETURNING intent.id, intent.actor_member_id
+	), cleared AS (
+		DELETE FROM record_node_intent_items
+		WHERE (tenant_id, project_id) = ($1, $2) AND intent_id IN (SELECT id FROM revoked)
+	)
+	SELECT DISTINCT actor_member_id FROM revoked ORDER BY actor_member_id`,
+		tenantID, projectID, recordID, nodeID, attempt, memberID, diagnosticCode)
+	return scanRows(rows, err, func(row scanner) (string, error) {
+		var id string
+		err := row.Scan(&id)
+		return id, err
+	})
 }
 
 func (recordNodeIntentWriter) InsertNodeIntentItemsTx(ctx context.Context, tx *sql.Tx, tenantID, projectID, intentID string, items []byte) error {

@@ -8,6 +8,7 @@ import (
 	"ones.local/backend/internal/authz"
 	"ones.local/backend/internal/platform/errs"
 	"ones.local/backend/internal/testworld/definitionfixture"
+	"ones.local/backend/internal/testworld/notificationfixture"
 	"ones.local/backend/internal/testworld/planningfixture"
 	"ones.local/backend/internal/testworld/reviewfixture"
 	"ones.local/backend/internal/testworld/workitemfixture"
@@ -133,6 +134,7 @@ func workItemServiceForTestWithPlanning(repo *Store, planningSvc *planningfixtur
 		workitemfixture.WithPlanningHooks(planningSvc.WorkItemPlanningHooks()),
 		workitemfixture.WithProjectEvents(workItemTestEventWriter{repo: repo}),
 		workitemfixture.WithLinkCollaborators(linkCollabs),
+		workitemfixture.WithNotificationWriter(notificationfixture.Writer()),
 	}
 	if raw, ok := testNotificationIntentReaders.Load(repo); ok {
 		opts = append(opts, workitemfixture.WithNotificationIntentReader(raw.(workitemkit.NotificationIntentReader)))

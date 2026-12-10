@@ -16,6 +16,7 @@ import (
 	"ones.local/backend/internal/definitionkit"
 	"ones.local/backend/internal/definitionkit/configmodel"
 	"ones.local/backend/internal/eventkit"
+	"ones.local/backend/internal/notificationkit"
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/platform/errs"
 	"ones.local/backend/internal/platform/validate"
@@ -178,6 +179,12 @@ func WithNotificationIntentReader(reader workitemkit.NotificationIntentReader) O
 	return func(s *Service) { s.notificationIntent = reader }
 }
 
+// WithNotificationWriter connects in-transaction work-item notifications
+// (such as notifying submitters when a pending cosign confirmation is invalidated).
+func WithNotificationWriter(writer notificationkit.Writer) Option {
+	return func(s *Service) { s.notifications = writer }
+}
+
 // Service owns work-item core writes, lifecycle/recycle bin, batch commands,
 // node flow execution & intents, workflow migration, collaboration (comments,
 // @-mentions, followers), project attachments, project role default bindings,
@@ -192,6 +199,7 @@ type Service struct {
 	linkCollaborators  workitemkit.LinkCollaborators
 	planningHooks      workitemkit.PlanningHooks
 	notificationIntent workitemkit.NotificationIntentReader
+	notifications      notificationkit.Writer
 }
 
 // NewService constructs a workitem Service backed by tx and options.

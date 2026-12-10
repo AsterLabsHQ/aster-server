@@ -5,8 +5,10 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
+	"errors"
 
 	"ones.local/backend/internal/authzsql"
+	"ones.local/backend/internal/definitionkit/configmodel"
 	"ones.local/backend/internal/workitemkit"
 )
 
@@ -69,7 +71,12 @@ func (s *Service) ReplaceLink(ctx context.Context, actor Actor, projectID, relat
 		if input.ExpectedConfigRevision != configRevision {
 			return conflict("stale_config_revision", "项目配置已更新，请重新读取关系后重试")
 		}
-		previousDefinition, err := validateLink(ctx, access, previous, false)
+		var previousDefinition configmodel.Relation
+		if access.admin {
+			previousDefinition, err = validateLinkForAdminReplacement(ctx, access, previous, outbound)
+		} else {
+			previousDefinition, err = validateLink(ctx, access, previous, false)
+		}
 		if err != nil {
 			return err
 		}
@@ -141,6 +148,23 @@ func (s *Service) removeExpectedLink(ctx context.Context, access recordAccess, p
 	// The project write lock and published singleton invariant make the exact
 	// edge sufficient for an ordinary relation. Hierarchy keeps its own guard.
 	tenantID, projectID := access.actor.TenantID(), access.projectID
+	var sourceArchived, targetArchived, sourceDeleted, targetDeleted bool
+	checkErr := access.tx.QueryRowContext(ctx, `SELECT source.archived_at IS NOT NULL, target.archived_at IS NOT NULL,
+			source.deleted_at IS NOT NULL, target.deleted_at IS NOT NULL
+			FROM record_links link
+			JOIN records source ON (source.tenant_id, source.project_id, source.id) = (link.tenant_id, link.project_id, link.source_id)
+			JOIN records target ON (target.tenant_id, target.project_id, target.id) = (link.tenant_id, link.project_id, link.target_id)
+			WHERE (link.tenant_id, link.project_id, link.relation_id, link.source_id, link.target_id) = ($1, $2, $3, $4, $5)`,
+		tenantID, projectID, previous.RelationID, previous.SourceID, previous.TargetID).Scan(&sourceArchived, &targetArchived, &sourceDeleted, &targetDeleted)
+	if errors.Is(checkErr, sql.ErrNoRows) {
+		return conflict("stale_link", "当前关联已变化，请刷新后重试")
+	}
+	if checkErr != nil {
+		return checkErr
+	}
+	if (sourceArchived && !sourceDeleted) || (targetArchived && !targetDeleted) {
+		return conflict("record_link_archived", "关联包含已归档工作项，请先恢复再取消关联")
+	}
 	var (
 		deleted sql.Result
 		err     error
@@ -176,6 +200,41 @@ func (s *Service) removeExpectedLink(ctx context.Context, access recordAccess, p
 		return conflict("stale_link", "当前关联已变化，请刷新后重试")
 	}
 	return s.appendLinkEvent(ctx, access.tx, access.actor, projectID, "work_item.unlinked", previous)
+}
+
+func validateLinkForAdminReplacement(ctx context.Context, access recordAccess, link Link, outbound bool) (configmodel.Relation, error) {
+	if !ValidWorkItemID(link.SourceID) || !ValidWorkItemID(link.TargetID) {
+		return configmodel.Relation{}, invalid("invalid_link", "请选择关系及两条不同的工作项")
+	}
+	anchorID := link.TargetID
+	if outbound {
+		anchorID = link.SourceID
+	}
+	if err := access.requireVisible(ctx, anchorID); err != nil {
+		return configmodel.Relation{}, err
+	}
+	tx, tenantID, projectID := access.tx, access.actor.TenantID(), access.projectID
+	definition, err := scanRelation(tx.QueryRowContext(ctx, `SELECT `+relationColumns+
+		` FROM relation_defs WHERE tenant_id = $1 AND project_id = $2 AND id = $3`,
+		tenantID, projectID, link.RelationID))
+	if errors.Is(err, sql.ErrNoRows) {
+		return configmodel.Relation{}, invalid("unknown_relation", "请选择项目中可用的关系")
+	}
+	if err != nil {
+		return configmodel.Relation{}, err
+	}
+	source, err := findRecordIncludingDeleted(ctx, tx, tenantID, projectID, link.SourceID)
+	if err != nil {
+		return configmodel.Relation{}, err
+	}
+	target, err := findRecordIncludingDeleted(ctx, tx, tenantID, projectID, link.TargetID)
+	if err != nil {
+		return configmodel.Relation{}, err
+	}
+	if source.TypeID != definition.SourceTypeID || target.TypeID != definition.TargetTypeID {
+		return configmodel.Relation{}, invalid("invalid_link_type", "工作项类型与关系定义不匹配")
+	}
+	return definition, nil
 }
 
 func linkReplacementDigest(relationID string, input ReplaceLinkInput) ([32]byte, error) {

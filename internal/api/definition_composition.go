@@ -134,6 +134,21 @@ func (c definitionProjectMemberCleanup) ClearMemberRecordRoles(ctx context.Conte
 	}, projectID, memberID)
 }
 
+func (c definitionProjectMemberCleanup) ClearMemberNodeAssignees(ctx context.Context, tx *sql.Tx, actor definition.Actor, projectID, memberID string) error {
+	principal, err := definitionPrincipal(actor)
+	if err != nil {
+		return err
+	}
+	events := workitemkit.ProjectEventWriterFunc(func(ctx context.Context, tx *sql.Tx, _ workitemkit.Actor, projectID, eventType string, resource workitemkit.ProjectEventResource, data any) error {
+		return store.AppendDefinitionProjectEventTx(ctx, tx, c.repo, principal, projectID, eventType, resource.Type, resource.ID, resource.Revision, data)
+	})
+	return domainworkitem.ClearMemberNodeAssigneesTx(ctx, tx, events, workitemkit.Actor{
+		Subject:   actor.Subject,
+		Bearer:    actor.Bearer,
+		RequestID: actor.RequestID,
+	}, projectID, memberID)
+}
+
 func (c definitionProjectMemberCleanup) InvalidateMemberNodeVotes(ctx context.Context, tx *sql.Tx, actor definition.Actor, projectID, memberID string) error {
 	principal, err := definitionPrincipal(actor)
 	if err != nil {

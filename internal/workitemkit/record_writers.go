@@ -163,6 +163,7 @@ type NodeIntentRow struct {
 	MemberFence           []byte
 	ItemCount             int
 	ExpiresAt             sql.NullTime
+	Cosign                bool
 }
 
 // NodeConsentSupersession identifies the earlier single confirmation intents

@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"ones.local/backend/internal/authz"
+	"ones.local/backend/internal/authzsql"
 	"ones.local/backend/internal/definitionkit/configmodel"
 	"ones.local/backend/internal/notificationkit"
 	"ones.local/backend/internal/platform/errs"
@@ -108,8 +109,17 @@ type admittedNodeIntent struct {
 type preparedNodeIntent struct {
 	access   recordAccess
 	action   *preparedRecordNodeAction
+	winner   nodeIntentJob
 	consumed []nodeIntentJob
 }
+
+type nodeIntentPeerError struct {
+	peer  nodeIntentJob
+	cause error
+}
+
+func (e nodeIntentPeerError) Error() string { return e.cause.Error() }
+func (e nodeIntentPeerError) Unwrap() error { return e.cause }
 
 type nodeIntentPeer struct {
 	job  nodeIntentJob
@@ -286,10 +296,14 @@ func (s *Service) enqueueRecordNodeIntent(ctx context.Context, actor Actor, proj
 			Input    json.RawMessage `json:"input"`
 		}
 		items := make([]storedItem, 0, len(plan.items))
+		cosign := false
 		for _, item := range plan.items {
 			admitted, err := access.admitRecordNodeAction(ctx, item.ID, item.NodeID, item.RecordNodeActionInput, plan.operation == batchNodeIntent)
 			if err != nil {
 				return err
+			}
+			if isSingleNodeIntent(plan.operation) && len(plan.items) == 1 && admitted.input.Action == "confirm" && admitted.node.Completion == "all" {
+				cosign = true
 			}
 			fence, err := access.nodeIntentItemFence(ctx, admitted)
 			if err != nil {
@@ -321,7 +335,7 @@ func (s *Service) enqueueRecordNodeIntent(ctx context.Context, actor Actor, proj
 		receipt.AcceptedAt, receipt.ExpiresAt, err = writer.InsertNodeIntentTx(ctx, tx, workitemkit.NodeIntentRow{
 			TenantID: actor.TenantID(), ProjectID: projectID, ID: id, ActorMemberID: actor.MemberID(),
 			Operation: plan.operation, IdempotencyKey: plan.idempotencyKey, RequestDigest: digest[:],
-			ProjectConfigRevision: revision, MemberFence: memberFence[:], ItemCount: len(items), ExpiresAt: expires,
+			ProjectConfigRevision: revision, MemberFence: memberFence[:], ItemCount: len(items), ExpiresAt: expires, Cosign: cosign,
 		})
 		if errors.Is(err, sql.ErrNoRows) {
 			return invalidAttachmentReference()
@@ -525,7 +539,15 @@ func (s *Service) applyClaimedNodeIntent(ctx context.Context, access recordAcces
 	if runErr == nil {
 		return "applied", "", nil
 	}
+	var peerErr nodeIntentPeerError
 	var problem *errs.Error
+	if errors.As(runErr, &peerErr) && errors.As(peerErr.cause, &problem) && nodeIntentDomainError(problem) && !pendingNodeIntentCodes[problem.Code] {
+		// The offending peer finalizer failed validation; revoke that peer and keep the current valid intent pending.
+		if err := persistNodeIntentOutcome(ctx, tx, peerErr.peer, "revoked", problem.Code, false); err != nil {
+			return "", "", err
+		}
+		return "pending", "node_intent_waiting_for_countersignatures", nil
+	}
 	if errors.As(runErr, &problem) && nodeIntentDomainError(problem) {
 		if pendingNodeIntentCodes[problem.Code] {
 			return "pending", problem.Code, nil
@@ -566,6 +588,9 @@ func (s *Service) executeClaimedNodeIntent(ctx context.Context, access recordAcc
 			return err
 		}
 		if err := s.previewPreparedRecordNodeAction(ctx, prepared.access, prepared.action, attachments); err != nil {
+			if prepared.winner.id != "" && prepared.winner.id != job.id {
+				return nodeIntentPeerError{peer: prepared.winner, cause: err}
+			}
 			return err
 		}
 	}
@@ -575,6 +600,9 @@ func (s *Service) executeClaimedNodeIntent(ctx context.Context, access recordAcc
 			return err
 		}
 		if _, err := s.applyPreparedRecordNodeAction(ctx, prepared.access, prepared.action); err != nil {
+			if prepared.winner.id != "" && prepared.winner.id != job.id {
+				return nodeIntentPeerError{peer: prepared.winner, cause: err}
+			}
 			return err
 		}
 		for _, consent := range prepared.consumed {
@@ -638,6 +666,9 @@ func (s *Service) prepareNodeIntentItem(ctx context.Context, rootAccess recordAc
 
 	action, err := s.prepareAdmittedRecordNodeAction(ctx, winner.access, winner.job.projectRevision, winner.admission)
 	if err != nil {
+		if winner.job.id != job.id {
+			return preparedNodeIntent{}, nodeIntentPeerError{peer: winner.job, cause: err}
+		}
 		return preparedNodeIntent{}, err
 	}
 	if action.mutation.data["conclusionBlocked"] == true {
@@ -647,7 +678,67 @@ func (s *Service) prepareNodeIntentItem(ctx context.Context, rootAccess recordAc
 		return preparedNodeIntent{}, countersignaturesMissing()
 	}
 	action.mutation.admittedConsents = earlier
-	return preparedNodeIntent{access: winner.access, action: action, consumed: consumed}, nil
+	return preparedNodeIntent{access: winner.access, action: action, winner: winner.job, consumed: consumed}, nil
+}
+
+// notifyRevokedCosignSubmittersTx delivers an in-app notification to each active
+// submitter whose pending cosign confirmation was invalidated by an event.
+func (s *Service) notifyRevokedCosignSubmittersTx(ctx context.Context, tx *sql.Tx, actor Actor, projectID, recordID, nodeID string, attempt int, eventType string, revokedMemberIDs []string) error {
+	if len(revokedMemberIDs) == 0 {
+		return nil
+	}
+	writer := s.notifications
+	if writer.WriteFollowerNotifications == nil {
+		if ctxWriter, ok := notificationkit.WriterFrom(ctx); ok {
+			writer = ctxWriter
+		}
+	}
+	if writer.WriteFollowerNotifications == nil {
+		return nil
+	}
+	var eventID string
+	var occurredAt time.Time
+	err := tx.QueryRowContext(ctx, `SELECT id, occurred_at FROM audit_events
+		WHERE tenant_id = $1 AND project_id = $2 AND resource_type = 'work_item' AND resource_id = $3 AND event_type = $4
+		ORDER BY occurred_at DESC, id DESC LIMIT 1`,
+		actor.TenantID(), projectID, recordID, eventType).Scan(&eventID, &occurredAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT pm.member_id FROM unnest($4::text[]) candidate(member_id)
+		JOIN project_members pm ON (pm.tenant_id, pm.project_id, pm.member_id) = ($1, $2, candidate.member_id)
+		JOIN tenant_members tm ON (tm.tenant_id, tm.id) = (pm.tenant_id, pm.member_id)
+		LEFT JOIN users u ON u.id = tm.user_id
+		JOIN records item ON (item.tenant_id, item.project_id, item.id) = ($1, $2, $3::uuid)
+		WHERE pm.member_id <> $5 AND tm.disabled_at IS NULL AND (tm.user_id IS NULL OR u.status = 'active')
+			AND project_scope_is_active($1, $2)
+			AND `+authzsql.RowVisible(authzsql.Table("item"), authzsql.Ref("pm.member_id"), authzsql.Ref("pm.role='admin'"), authzsql.NotDeleted)+`
+		ORDER BY pm.member_id COLLATE "C"`,
+		actor.TenantID(), projectID, recordID, revokedMemberIDs, actor.MemberID())
+	recipients, err := scanRows(rows, err, func(row scanner) (string, error) {
+		var id string
+		err := row.Scan(&id)
+		return id, err
+	})
+	if err != nil || len(recipients) == 0 {
+		return err
+	}
+	return writer.WriteFollowerNotifications(ctx, tx, notificationkit.FollowerWrite{
+		Event: notificationkit.NotificationEvent{
+			ID:            eventID,
+			Type:          eventType,
+			TenantID:      actor.TenantID(),
+			ProjectID:     projectID,
+			ActorMemberID: actor.MemberID(),
+			OccurredAt:    occurredAt,
+		},
+		RecordID: recordID,
+		NodeID:   nodeID,
+		Attempt:  attempt,
+	}, recipients)
 }
 
 func countersignaturesMissing() error {

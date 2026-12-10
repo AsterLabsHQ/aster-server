@@ -808,21 +808,21 @@ switch ($Task) {
     'check-arch' {
         Push-Location $BackendPath
         try {
-            $archPkgs = @(& go list -mod=readonly ./... | Where-Object { $_ -match '/internal/archguard$' })
-            if ($archPkgs.Count -gt 0) {
-                $reqArch = @(
-                    'ones.local/backend/internal/archguard/TestArchitecture',
-                    'ones.local/backend/internal/archguard/TestPackageGuardRejectsInvalidImports',
-                    'ones.local/backend/internal/archguard/TestArchitectureRejectsCrossOwnerSQL'
-                )
-                Write-Output "Running architecture guard package(s): $($archPkgs -join ', ')"
-                Invoke-GoTestJson $archPkgs @() $true $reqArch @()
-                Write-Output 'Architecture guard checks passed.'
-            } elseif ($StrictArch) {
-                throw 'StrictArch requested but ./internal/archguard package not found'
-            } else {
-                Write-Output 'Architecture guard hook is wired; ./internal/archguard not present in this branch yet (pass -StrictArch once C-A3 is merged).'
+            $allPkgs = @(& go list -mod=readonly ./...)
+            Assert-LastExitCode 'go list (check-arch)'
+            $archPkgs = @($allPkgs | Where-Object { $_ -match '/internal/archguard$' })
+            if ($archPkgs.Count -eq 0) {
+                throw './internal/archguard package not found'
             }
+            $reqArch = @(
+                'ones.local/backend/internal/archguard/TestArchitecture',
+                'ones.local/backend/internal/archguard/TestPackageGuardRejectsInvalidImports',
+                'ones.local/backend/internal/archguard/TestArchitectureRejectsCrossOwnerSQL',
+                'ones.local/backend/internal/archguard/TestDuplicateHelperDriftGuard'
+            )
+            Write-Output "Running architecture guard package(s): $($archPkgs -join ', ')"
+            Invoke-GoTestJson $archPkgs @() $true $reqArch @()
+            Write-Output 'Architecture guard checks passed.'
         } finally { Pop-Location }
     }
 
@@ -966,7 +966,8 @@ switch ($Task) {
                 }
                 Push-Location $BackendPath
                 try {
-                    & go run -mod=readonly ./cmd/ones bench-fast --seed=42 --out-dir=../docs/perf
+                    $perfOutDir = Join-Path (Join-Path $RepoRoot 'docs') 'perf'
+                    & go run -mod=readonly ./cmd/ones bench-fast --seed=42 "--out-dir=$perfOutDir"
                     Assert-LastExitCode 'ones bench-fast'
                 } finally { Pop-Location }
             } finally {

@@ -580,8 +580,14 @@ const projectDefinitionVersionSQL = `(revision = 1 OR definition_draft_revision 
 func checkCrossSpaceFlowPrerequisites(ctx context.Context, access recordAccess, recordID string, target crossspacekit.CrossSpaceFlowTarget,
 	collectCause bool,
 ) (automationkit.Cause, error) {
+	return checkCrossSpaceFlowPrerequisitesForFlow(ctx, access, recordID, "", target, collectCause)
+}
+
+func checkCrossSpaceFlowPrerequisitesForFlow(ctx context.Context, access recordAccess, recordID, targetFlowKey string, target crossspacekit.CrossSpaceFlowTarget,
+	collectCause bool,
+) (automationkit.Cause, error) {
 	rows, err := access.tx.QueryContext(ctx, `WITH receiver AS MATERIALIZED (
-	SELECT r.project_id, r.id, r.type_id, r.flow_key, project.space_id, project.current_config_revision, flow.snapshot AS pinned_flow
+	SELECT r.project_id, r.id, r.type_id, COALESCE(NULLIF($8::text, ''), r.flow_key) AS flow_key, project.space_id, project.current_config_revision, flow.snapshot AS pinned_flow
 	FROM records r JOIN projects project ON (project.tenant_id,project.id)=(r.tenant_id,r.project_id)
 	LEFT JOIN project_record_flows flow ON (flow.tenant_id,flow.project_id,flow.config_revision,flow.type_id,flow.flow_key)
 		=(r.tenant_id,r.project_id,r.flow_config_revision,r.type_id,r.flow_key)
@@ -716,7 +722,7 @@ CROSS JOIN LATERAL (
 			ELSE false END, false) AS ready) proof
 	WHERE origin.id IS NULL OR origin.flow_key=gate.rule#>>'{source,workflowId}'
 ) origins`, access.actor.TenantID(), access.projectID,
-		recordID, target.FromStatusID, target.ToStatusID, target.NodeID, collectCause)
+		recordID, target.FromStatusID, target.ToStatusID, target.NodeID, collectCause, targetFlowKey)
 	if err != nil {
 		return automationkit.Cause{}, err
 	}
