@@ -82,6 +82,32 @@ const automationDeadlineIndexedSourcesSQL = `
 		UNION ALL
 		` + automationDeadlineNodeQueueSQL
 
+// Exclude records created by the same automation rule (directly or transitively)
+// or exceeding bounded automation creation depth to prevent unbounded scheduled loops.
+const automationDeadlineNotSelfCreatedSQL = `NOT EXISTS (
+	WITH RECURSIVE creation_chain(record_id, rule_id, depth) AS (
+		SELECT origin_run.source_record_id, origin_run.rule_id, 1
+		FROM audit_events origin_audit
+		JOIN automation_runs origin_run ON (origin_run.tenant_id, origin_run.project_id, origin_run.id) =
+			(origin_audit.tenant_id, origin_audit.project_id, origin_audit.actor_automation_run_id)
+		WHERE (origin_audit.tenant_id, origin_audit.project_id, origin_audit.resource_type, origin_audit.resource_id) =
+			(r.tenant_id, r.project_id, 'work_item', source.id::text)
+			AND origin_audit.event_type = 'work_item.created'
+			AND origin_audit.actor_automation_run_id IS NOT NULL
+		UNION ALL
+		SELECT parent_run.source_record_id, parent_run.rule_id, chain.depth + 1
+		FROM creation_chain chain
+		JOIN audit_events parent_audit ON (parent_audit.tenant_id, parent_audit.project_id, parent_audit.resource_type, parent_audit.resource_id) =
+			(r.tenant_id, r.project_id, 'work_item', chain.record_id::text)
+			AND parent_audit.event_type = 'work_item.created'
+			AND parent_audit.actor_automation_run_id IS NOT NULL
+		JOIN automation_runs parent_run ON (parent_run.tenant_id, parent_run.project_id, parent_run.id) =
+			(parent_audit.tenant_id, parent_audit.project_id, parent_audit.actor_automation_run_id)
+		WHERE chain.depth < 8 AND chain.record_id IS NOT NULL
+	)
+	SELECT 1 FROM creation_chain WHERE rule_id = r.rule_id OR depth >= 8
+)`
+
 const automationDeadlineQueueSQL = `
 	SELECT r.rule_id, r.revision, source.id AS record_id, source.source_date, timer.scheduled_for,
 		source.node_id, source.node_attempt
@@ -97,6 +123,7 @@ const automationDeadlineQueueSQL = `
 	AND r.enabled AND r.trigger_event_type = 'work_item.date_reached' AND r.recurrence_generation IS NULL
 	AND timer.scheduled_for BETWEEN r.created_at AND $1::timestamptz
 	AND ` + automationDeadlineAttemptBoundSQL + `
+	AND ` + automationDeadlineNotSelfCreatedSQL + `
 	AND NOT EXISTS (SELECT 1 FROM automation_deadline_occurrences done
 		WHERE (done.tenant_id, done.project_id, done.rule_id, done.rule_revision, done.record_id, done.source_date,
 			done.node_id, done.node_attempt) =

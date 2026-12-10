@@ -740,7 +740,7 @@ func planRecordNodeAssigneeRefillsWithState(ctx context.Context, access recordAc
 	beforeLineKey, afterLineKey string, candidateState *recordNodeState,
 ) (map[string][]string, error) {
 	if !after.HasNodeFlow || after.ArchivedAt != nil ||
-		(beforeLineKey == afterLineKey && maps.EqualFunc(before.Values, after.Values, func(left, right json.RawMessage) bool { return bytes.Equal(left, right) }) &&
+		(beforeLineKey == afterLineKey && maps.EqualFunc(before.Values, after.Values, jsonValuesEqual) &&
 			maps.EqualFunc(before.RoleAssignments, after.RoleAssignments, slices.Equal[[]string])) {
 		return nil, nil
 	}
