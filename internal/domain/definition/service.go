@@ -35,7 +35,6 @@ type Service struct {
 	templateSampleSeeder          TemplateSampleSeeder
 	roleDefaults                  ProjectRoleDefaultCollaborator
 	workflowUpgrades              WorkflowUpgradeBatchExecutor
-	configRuntime                 ConfigRuntime
 	projectBusinessLineAccess     ProjectBusinessLineAccess
 	projectEventAppender          ProjectEventAppender
 	projectMemberWorkItemCleanup  ProjectMemberWorkItemCleanup
@@ -72,10 +71,6 @@ func WithProjectRoleDefaultCollaborator(collaborator ProjectRoleDefaultCollabora
 
 func WithWorkflowUpgradeBatchExecutor(executor WorkflowUpgradeBatchExecutor) Option {
 	return func(service *Service) { service.workflowUpgrades = executor }
-}
-
-func WithConfigRuntime(runtime ConfigRuntime) Option {
-	return func(service *Service) { service.configRuntime = runtime }
 }
 
 func WithProjectEventAppender(appender ProjectEventAppender) Option {

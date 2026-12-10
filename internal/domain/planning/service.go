@@ -13,7 +13,6 @@ import (
 
 	"ones.local/backend/internal/authz"
 	"ones.local/backend/internal/authzread"
-	"ones.local/backend/internal/authzsql"
 	"ones.local/backend/internal/crossspacekit"
 	"ones.local/backend/internal/definitionkit/configmodel"
 	"ones.local/backend/internal/planningkit"
@@ -230,8 +229,6 @@ const (
 	NodeScheduleModeNodeTotal = planningkit.NodeScheduleModeNodeTotal
 	NodeScheduleModePerPerson = planningkit.NodeScheduleModePerPerson
 	NodeScheduleModeDynamic   = planningkit.NodeScheduleModeDynamic
-
-	tenantMemberActiveSQL = authzsql.TenantMemberActiveSQL
 )
 
 const tenantManagePermission = "tenant.manage"

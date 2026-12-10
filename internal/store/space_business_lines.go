@@ -77,17 +77,6 @@ func readActiveBusinessLineRouting(ctx context.Context, tx *sql.Tx, tenantID, sp
 	return routing, revision, nil
 }
 
-func businessLineAncestorRoutingKeys(items []BusinessLine, line BusinessLine) []string {
-	byID := indexBy(items, func(item BusinessLine) string { return item.ID })
-	var keys []string
-	for parentID := line.ParentID; parentID != "" && len(keys) < maxBusinessLineDepth; {
-		parent := byID[parentID]
-		keys = append(keys, parent.RoutingKey)
-		parentID = parent.ParentID
-	}
-	return distinctAncestorRoutingKeys(line.RoutingKey, keys)
-}
-
 func distinctAncestorRoutingKeys(key string, ancestors []string) []string {
 	seen := map[string]bool{"": true}
 	seen[key] = true

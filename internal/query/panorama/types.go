@@ -506,10 +506,7 @@ type projectWorkItemTypeDef struct {
 	WorkflowIDs       []string `json:"workflowIds"`
 }
 
-type (
-	projectRollup    = configmodel.ProjectRollup
-	projectRollupHop = configmodel.ProjectRollupHop
-)
+type projectRollup = configmodel.ProjectRollup
 
 type projectDefinition struct {
 	Revision  int64                    `json:"revision"`

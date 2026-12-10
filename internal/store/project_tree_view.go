@@ -134,27 +134,3 @@ func projectTreeLevelType(tree ProjectHierarchyTree, number int) string {
 	}
 	return tree.Levels[number-2].TypeID
 }
-
-func rewriteProjectTreeViewSettings(settings *ProjectTreeViewSettings, rewrite func(kind, id string) string) *ProjectTreeViewSettings {
-	if settings == nil {
-		return nil
-	}
-	result := *settings
-	if rewrite == nil {
-		rewrite = func(_, id string) string { return id }
-	}
-	result.TreeID = rewrite(projectDefinitionHierarchyTree, result.TreeID)
-	result.Levels = slices.Clone(settings.Levels)
-	rewriteField := func(id string) string { return rewrite(projectDefinitionField, id) }
-	for i := range result.Levels {
-		level := &result.Levels[i]
-		level.Filter = cloneRecordFilter(level.Filter, rewriteField)
-		if level.FormulaSort != nil {
-			sort := *level.FormulaSort
-			sort.FieldID = rewriteField(sort.FieldID)
-			level.FormulaSort = &sort
-		}
-		level.Columns = rewriteProjectViewColumns(level.Columns, rewrite)
-	}
-	return &result
-}

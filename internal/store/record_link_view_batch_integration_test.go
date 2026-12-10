@@ -199,7 +199,7 @@ func TestBatchRecordLinksFromViewOnPostgres(t *testing.T) {
 		preview, err := previewSelection(selection)
 		must(t, err)
 		if len(preview.PreviewHash) != 64 || len(preview.Items) != 2 || preview.Items[0].RecordID != filtered ||
-			preview.Items[0].Revision != before.Revision || len(preview.Items[0].Changes) != 1 || preview.Items[1].RecordID != third || len(preview.Items[1].Changes) != 0 {
+			preview.Items[0].Revision != string(before.WorkItemRevision) || len(preview.Items[0].Changes) != 1 || preview.Items[1].RecordID != third || len(preview.Items[1].Changes) != 0 {
 			t.Fatalf("unexpected attach adjustment plan: %+v", preview)
 		}
 		assertUnchanged(before)

@@ -261,8 +261,6 @@ func authorizeTreeResourceRead(ctx context.Context, tx *sql.Tx, caller Caller, p
 	return access, revision, err
 }
 
-const tenantMemberActiveSQL = authzsql.TenantMemberActiveSQL
-
 func projectRoleAccess(ctx context.Context, tx *sql.Tx, subject authz.Subject, projectID string) (int64, string, error) {
 	if subject.Kind() != authz.Member {
 		return 0, "", errs.Forbidden("application_operation_forbidden", "应用身份不能执行此操作")

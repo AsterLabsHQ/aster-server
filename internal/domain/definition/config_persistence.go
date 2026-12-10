@@ -25,7 +25,6 @@ const (
 )
 
 var (
-	errMissingConfigRuntime            = errors.New("definition service has no config runtime")
 	errMissingViewsWriter              = errors.New("definition service has no views writer")
 	errMissingSearchWriter             = errors.New("definition service has no search writer")
 	errMissingPlanningWriter           = errors.New("definition service has no planning writer")
@@ -37,10 +36,7 @@ var (
 )
 
 func (s *Service) requireConfigRuntime() (ConfigRuntime, error) {
-	if s.configRuntime == nil {
-		return nil, errMissingConfigRuntime
-	}
-	return s.configRuntime, nil
+	return definitionConfigRuntime{service: s}, nil
 }
 
 func (s *Service) requireViewsWriter() (viewskit.Writer, error) {

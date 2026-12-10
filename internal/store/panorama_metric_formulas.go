@@ -23,10 +23,6 @@ func normalizePanoramaMetricFormula(measure PanoramaMetricMeasure) (*PanoramaMet
 	return formulakit.NormalizePanoramaMetricFormula(measure)
 }
 
-func panoramaMetricFormulaDependencies(formula *PanoramaMetricFormula) [2]string {
-	return formulakit.PanoramaMetricFormulaDependencies(formula)
-}
-
 func orderPanoramaMetricFormulas(measures []PanoramaMetricMeasure) ([]PanoramaMetricMeasure, error) {
 	return formulakit.OrderPanoramaMetricFormulas(measures)
 }

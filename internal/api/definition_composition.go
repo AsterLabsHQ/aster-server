@@ -46,7 +46,6 @@ func NewDefinitionService(tx *platformdb.TxManager, identities definition.SpaceP
 		definition.WithTemplateSampleSeeder(workItems.TemplateSampleSeeder()),
 		definition.WithProjectRoleDefaultCollaborator(domainworkitem.ProjectRoleDefaultCollaborator()),
 		definition.WithWorkflowUpgradeBatchExecutor(workItems.WorkflowUpgradeBatchExecutor()),
-		definition.WithConfigRuntime(store.DefinitionConfigRuntime()),
 		definition.WithProjectEventAppender(definitionProjectEventAppender(nil)),
 		definition.WithProjectMemberWorkItemCleanup(definitionProjectMemberCleanup{}),
 	)

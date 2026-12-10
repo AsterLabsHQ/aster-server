@@ -7,7 +7,6 @@ import (
 
 	"ones.local/backend/internal/authz"
 	"ones.local/backend/internal/authzread"
-	"ones.local/backend/internal/authzsql"
 	"ones.local/backend/internal/platform/errs"
 )
 
@@ -23,8 +22,6 @@ func tenantAdminRequired() error {
 func missingProject() error {
 	return errs.Concealed(errs.CodeProjectNotFound, "项目不存在或无法访问")
 }
-
-const tenantMemberActiveSQL = authzsql.TenantMemberActiveSQL
 
 func requireTenantAdmin(ctx context.Context, tx *sql.Tx, subject authz.Subject) error {
 	if subject.Kind() != authz.Member {

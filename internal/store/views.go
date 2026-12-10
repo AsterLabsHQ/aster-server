@@ -71,10 +71,6 @@ func requireViewTypeWriteAccess(ctx context.Context, tx *sql.Tx, actor Principal
 	return err
 }
 
-func scanView(row scanner) (SavedView, error) {
-	return scanProjectView(row, false, false)
-}
-
 func scanAccessibleView(row scanner) (SavedView, error) {
 	return scanProjectView(row, true, true)
 }

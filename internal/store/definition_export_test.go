@@ -26,7 +26,6 @@ func DefinitionServiceForTest(repo *Store) *definitionfixture.Service {
 		definitionfixture.WithTemplateSampleSeeder(WorkItemServiceForTest(repo).TemplateSampleSeeder()),
 		definitionfixture.WithProjectRoleDefaultCollaborator(workitemfixture.ProjectRoleDefaultCollaborator()),
 		definitionfixture.WithWorkflowUpgradeBatchExecutor(WorkItemServiceForTest(repo).WorkflowUpgradeBatchExecutor()),
-		definitionfixture.WithConfigRuntime(DefinitionConfigRuntime()),
 		definitionfixture.WithProjectEventAppender(definitionProjectEventAppenderForTest(repo)),
 		definitionfixture.WithProjectMemberWorkItemCleanup(definitionProjectMemberCleanupForTest{repo: repo}),
 	)

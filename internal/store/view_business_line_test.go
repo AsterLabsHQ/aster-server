@@ -4,6 +4,8 @@ import (
 	"errors"
 	"slices"
 	"testing"
+
+	"ones.local/backend/internal/definitionkit/configengine"
 )
 
 func TestSavedViewBusinessLineReferencesAreSpaceScoped(t *testing.T) {
@@ -35,8 +37,7 @@ func TestProjectTemplateViewBusinessLineFilterIsPortableAndCanonical(t *testing.
 		t.Fatalf("a reusable view accepted a local line identifier: %v", err)
 	}
 	draftViews := []ProjectTemplateSharedView{view}
-	var draft projectTemplateContents
-	if err := draft.applyDraftEdits(SaveProjectTemplateDraftInput{SharedViews: &draftViews}); !errors.As(err, &domain) || domain.Code != "invalid_template_shared_view" {
+	if err := configengine.NormalizeTemplateDraftSharedViews(draftViews); !errors.As(err, &domain) || domain.Code != "invalid_template_shared_view" {
 		t.Fatalf("a reusable draft accepted a local line identifier: %v", err)
 	}
 	original := &BusinessLineFilter{

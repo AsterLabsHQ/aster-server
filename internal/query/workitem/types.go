@@ -80,7 +80,6 @@ const (
 var (
 	configIdentifier       = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,128}$`)
 	recordDisplayCodeRegex = regexp.MustCompile(recordDisplayCodePattern)
-	formulaNumberPattern   = regexp.MustCompile(`^-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?$`)
 )
 
 // Caller identifies the authenticated principal executing a work-item query or export.

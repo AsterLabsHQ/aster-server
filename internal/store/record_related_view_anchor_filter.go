@@ -66,23 +66,6 @@ func relatedViewAnchorOperandIDs(sources []ProjectDetailRelatedViewSource) []str
 	return slices.Sorted(maps.Keys(ids))
 }
 
-func validateRelatedViewAnchorOperands(source ProjectDetailRelatedViewSource, anchorFields map[string]bool, fields map[string]ProjectField) error {
-	valid := func(id, kind string) bool {
-		return anchorFields[id] && supportsRelatedViewAnchorKind(kind) && fields[id].Kind == kind
-	}
-	var invalid bool
-	visitRelatedViewLocalAnchorOperands(source.Filter, func(filter *RecordQueryFilter) {
-		invalid = invalid || !valid(filter.AnchorFieldID, fields[filter.FieldID].Kind)
-	})
-	visitRelatedViewCrossAnchorOperands(source.CrossSpaceFilter, func(filter *CrossSpaceRelatedViewFilter) {
-		invalid = invalid || !valid(filter.AnchorFieldID, filter.FieldKind)
-	})
-	if invalid {
-		return invalidRelatedViewAnchorOperand()
-	}
-	return nil
-}
-
 func resolveRelatedViewAnchorOperands(ctx context.Context, access recordAccess, record Record, anchorRevision WorkItemRevision,
 	view ProjectDetailRelatedView,
 ) (ProjectDetailRelatedView, string, error) {

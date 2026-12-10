@@ -207,16 +207,3 @@ func TestAutomaticDeliverableNodeConfigurationAndCrossSpaceTargets(t *testing.T)
 		})
 	}
 }
-
-func TestAutomaticNodeRejectsManualSimulation(t *testing.T) {
-	automatic := recordFlowSnapshot{
-		NodeFlow: &ProjectNodeFlow{
-			StartNodeID: "start",
-			Nodes:       []ProjectWorkflowNode{{ID: "start", Name: "start", Completion: automaticNodeCompletion}},
-		},
-		Roles: []ProjectRoleDefinition{{ID: "qa", Key: "qa"}},
-	}
-	opened := recordNodeState{Attempts: []RecordNodeAttempt{{NodeID: "start", Attempt: 1, State: nodeActive}}}
-	err := templateSimulationNodeStep(&Record{}, automatic, nil, &opened, TemplateSimulationStep{NodeID: "start", Action: "confirm"}, nil, templateSimulationDeliverables{})
-	requireFlowTargetErrorCode(t, err, "node_automatic_completion_required")
-}

@@ -17,12 +17,6 @@ type (
 
 func isFormulaResultKind(kind string) bool { return formulakit.IsResultKind(kind) }
 
-func cloneFieldFormulaWithReferences(definition *FormulaDefinition, rewriteField, rewriteRollup func(string) string) *FormulaDefinition {
-	return formulakit.CloneWithReferences(definition, rewriteField, rewriteRollup)
-}
-
-func readOnlyFormula() error { return formulakit.ReadOnlyFormula() }
-
 func normalizeFieldFormula(field Field) error { return formulakit.NormalizeField(field) }
 
 func walkFormulaFields(node FormulaExpression, visit func(string) bool) bool {
@@ -35,10 +29,6 @@ func walkFormulaRollups(node FormulaExpression, visit func(formulaRollupRef) boo
 
 func validateFormulaFields(fields []Field, visit func(Field, error) bool) {
 	formulakit.ValidateFields(fields, visit)
-}
-
-func validateFormulaFieldsWithRollups(fields []Field, rollups map[string]ProjectRollup, typeID string, visit func(Field, error) bool) {
-	formulakit.ValidateFieldsWithRollups(fields, rollups, typeID, visit)
 }
 
 func formulaReadability(fields map[string]Field, canRead func(string) bool) func(string) bool {

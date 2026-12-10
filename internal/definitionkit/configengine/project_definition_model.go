@@ -1,0 +1,338 @@
+package configengine
+
+import (
+	"bytes"
+	"encoding/json"
+	"slices"
+	"strconv"
+	"strings"
+	"unicode/utf8"
+)
+
+func normalizeProjectDefinition(config *ProjectDefinition) error {
+	config.InitializeLists()
+	if len(config.Types) > 80 || len(config.Fields) > 320 || len(config.Roles) > 160 ||
+		len(config.Relations) > 150 || len(config.Workflows) > 160 || len(config.Forms) > 240 {
+		return invalid("project_definition_limit", "项目定义项超出数量上限")
+	}
+	types, fields, roles := map[string]bool{}, map[string]bool{}, map[string]bool{}
+	fieldDefinitions := indexBy(config.Fields, func(field ProjectField) string { return field.ID })
+	roleDefinitions := indexBy(config.Roles, func(role ProjectRoleDefinition) string { return role.ID })
+	for i := range config.Types {
+		kind := &config.Types[i]
+		if !registerProjectDefinition(types, kind.ID, kind.Key, &kind.Name) {
+			return invalid("invalid_project_type", "工作项类型的标识、键和名称无效或重复")
+		}
+		if err := normalizeProjectType(kind, fieldDefinitions); err != nil {
+			return err
+		}
+		if err := ValidateProjectDefinitionOverallSchedule(*kind, fieldDefinitions, roleDefinitions); err != nil {
+			return err
+		}
+		if kind.OverallSchedule != nil {
+			kind.OverallSchedule = CloneWorkItemOverallSchedule(kind.OverallSchedule)
+			slices.Sort(kind.OverallSchedule.RoleIDs)
+		}
+	}
+	for i := range config.Fields {
+		field := &config.Fields[i]
+		if !registerProjectDefinition(fields, field.ID, field.Key, &field.Name) {
+			return invalid("invalid_project_field", "字段的标识、键和名称无效或重复")
+		}
+		kind := Type{Fields: []Field{field.AsProjectField(false)}}
+		if err := NormalizeFields(&kind); err != nil {
+			return err
+		}
+		field.HelpText, field.HelpLinks = kind.Fields[0].HelpText, kind.Fields[0].HelpLinks
+		field.Options = kind.Fields[0].Options
+		field.Children, field.CompoundLayout = kind.Fields[0].Children, kind.Fields[0].CompoundLayout
+	}
+	for i := range config.Roles {
+		role := &config.Roles[i]
+		if !registerProjectDefinition(roles, role.ID, role.Key, &role.Name) {
+			return invalid("invalid_project_role_definition", "流程角色的标识、键和名称无效或重复")
+		}
+	}
+	if err := NormalizeProjectNodeResources(config.NodeResources); err != nil {
+		return err
+	}
+	if err := NormalizeProjectTaskResources(config.TaskResources); err != nil {
+		return err
+	}
+	if err := NormalizeProjectReviewElements(config.ReviewElements); err != nil {
+		return err
+	}
+	ResolveProjectNodeResources(config)
+	if err := normalizeProjectFlowAndRelations(config); err != nil {
+		return err
+	}
+	if err := NormalizeProjectAggregateFields(config.AggregateFields); err != nil {
+		return err
+	}
+	if err := ValidateProjectAggregateReferences(config.Forms, ProjectAggregateFieldsByID(config.AggregateFields)); err != nil {
+		return err
+	}
+	if err := NormalizeProjectRollups(config.Rollups); err != nil {
+		return err
+	}
+	return NormalizeProjectHierarchyTrees(config.HierarchyTrees)
+}
+
+func registerProjectDefinition(seen map[string]bool, id, key string, name *string) bool {
+	*name = strings.TrimSpace(*name)
+	if !configIdentifier.MatchString(id) || !configIdentifier.MatchString(key) || !configText(*name, 120) ||
+		seen["id:"+id] || seen["key:"+key] {
+		return false
+	}
+	seen["id:"+id], seen["key:"+key] = true, true
+	return true
+}
+
+func normalizeProjectType(kind *ProjectWorkItemType, fieldsByID map[string]ProjectField) error {
+	if err := ValidateWorkTimeTracking(kind.WorkTimeTracking); err != nil {
+		return err
+	}
+	var err error
+	kind.Visibility, err = NormalizeRecordVisibility(kind.Visibility)
+	if err != nil {
+		return err
+	}
+	if err := ValidateWorkItemActionPolicy(kind.ActionPolicy); err != nil {
+		return err
+	}
+	kind.ReadGroupIDs, err = NormalizePermissionGroupIDs(kind.ReadGroupIDs)
+	if err != nil {
+		return err
+	}
+	kind.FieldBindings = sliceOrEmpty(kind.FieldBindings)
+	kind.RoleIDs = sliceOrEmpty(kind.RoleIDs)
+	kind.WorkflowIDs = sliceOrEmpty(kind.WorkflowIDs)
+	if !validDefinitionIDs(kind.RoleIDs, 80) || !validDefinitionIDs(kind.WorkflowIDs, 80) ||
+		(kind.DefaultWorkflowID != "" && !configIdentifier.MatchString(kind.DefaultWorkflowID)) || len(kind.FieldBindings) > 80 {
+		return invalid("invalid_project_type", "类型的字段、角色或流程绑定无效或超出上限")
+	}
+	fields := make([]string, 0, len(kind.FieldBindings))
+	for i := range kind.FieldBindings {
+		binding := &kind.FieldBindings[i]
+		fields = append(fields, binding.FieldID)
+		if fieldsByID[binding.FieldID].Kind == formulaFieldKind && (binding.Required || binding.DefaultValue != nil ||
+			len(binding.WriteRoleIDs) > 0 || len(binding.WriteGroupIDs) > 0) {
+			return readOnlyFormula()
+		}
+		binding.ReadRoleIDs, binding.WriteRoleIDs, err = NormalizeFieldAccessRoles(binding.ReadRoleIDs, binding.WriteRoleIDs)
+		if err != nil {
+			return err
+		}
+		binding.ReadGroupIDs, binding.WriteGroupIDs, err = NormalizeFieldAccessGroups(binding.ReadGroupIDs, binding.WriteGroupIDs)
+		if err != nil {
+			return err
+		}
+		value, err := normalizeProjectBindingDefault(binding.DefaultValue, fieldsByID[binding.FieldID])
+		if err != nil {
+			return err
+		}
+		binding.DefaultValue = value
+	}
+	if !validDefinitionIDs(fields, 80) {
+		return invalid("invalid_project_type", "类型字段绑定的标识无效或重复")
+	}
+	if err := NormalizeWorkItemVisibilityRules(kind.VisibilityRules, nil); err != nil {
+		return err
+	}
+	if err := NormalizeWorkflowSelectionRules(kind.WorkflowSelectionRules); err != nil {
+		return err
+	}
+	if err := NormalizeRoleDefaultRules(kind.RoleDefaultRules); err != nil {
+		return err
+	}
+	if err := ValidateRoleDefaultBusinessLineModes(kind.RoleDefaultBusinessLineModes); err != nil {
+		return err
+	}
+	if err := NormalizeRoleAppearancePolicies(kind.RoleAppearancePolicies); err != nil {
+		return err
+	}
+	if err := NormalizeProjectCrossSpaceFields(kind.CrossSpaceFields); err != nil {
+		return err
+	}
+	if err := NormalizeProjectPlanDeliverables(&kind.PlanDeliverables); err != nil {
+		return err
+	}
+	if kind.PlanDeliverables != nil && slices.ContainsFunc(kind.PlanDeliverables.Generate, func(entry ProjectPlanDeliverableGeneration) bool {
+		return entry.ElementKey != ""
+	}) {
+		return invalid("invalid_review_element_reference", "只有流程节点或节点资源可以引用共享评审要素")
+	}
+	if err := NormalizeProjectBusinessLineForm(kind.BusinessLineForm); err != nil {
+		return err
+	}
+	kind.DetailMetricCharts, err = NormalizeProjectDetailMetricCharts(kind.DetailMetricCharts)
+	if err != nil {
+		return err
+	}
+	if kind.Baseline != nil {
+		policy := *kind.Baseline
+		if len(policy.EditorRoleIDs) > 0 {
+			if !validDefinitionIDs(policy.EditorRoleIDs, 80) {
+				return invalid("invalid_baseline_policy", "基线编辑授权角色标识无效或重复")
+			}
+			policy.EditorRoleIDs = slices.Clone(policy.EditorRoleIDs)
+			slices.Sort(policy.EditorRoleIDs)
+		} else {
+			policy.EditorRoleIDs = nil
+		}
+		kind.Baseline = &policy
+	}
+	return NormalizeProjectTypeFormSelection(kind)
+}
+
+func normalizeProjectBindingDefault(raw json.RawMessage, definition ProjectField) (json.RawMessage, error) {
+	fieldKind := definition.Kind
+	if raw != nil && fieldKind == attachmentFieldKind {
+		return nil, invalid("invalid_project_field_default", "附件字段不能在项目配置中预填附件")
+	}
+	if raw != nil && (fieldKind == "rich_text" || fieldKind == "tags") {
+		if _, err := validateFieldValue(Field{Kind: fieldKind}, raw); err != nil {
+			return nil, invalid("invalid_project_field_default", err.Error())
+		}
+		return bytes.Clone(bytes.TrimSpace(raw)), nil
+	}
+	value := bytes.TrimSpace(raw)
+	if raw != nil && fieldKind == compoundFieldKind {
+		if len(value) > 1<<16 || !validFieldJSON(value) || len(value) == 0 || value[0] != '[' {
+			return nil, invalid("invalid_project_field_default", "复合默认值须为有效的行数组，最多 65536 字节")
+		}
+		return bytes.Clone(value), nil
+	}
+	if len(value) > 0 && (value[0] == '[' || value[0] == '{') {
+		badDefault := invalid("invalid_project_field_default", "复合默认值须为选项标识数组或有效日期范围")
+		if len(value) > 1<<16 || !json.Valid(value) {
+			return nil, badDefault
+		}
+		if value[0] == '[' {
+			ids, err := parseFieldIDList(value)
+			if err != nil {
+				return nil, badDefault
+			}
+			return json.Marshal(ids)
+		}
+		rangeValue, err := parseFieldDateRange(value)
+		if err != nil {
+			return nil, badDefault
+		}
+		return json.Marshal(rangeValue)
+	}
+	return normalizeProjectDefault(raw)
+}
+
+func normalizeProjectDefault(raw json.RawMessage) (json.RawMessage, error) {
+	if raw == nil {
+		return nil, nil
+	}
+	invalidDefault := invalid("invalid_project_field_default", "字段默认值须为有效的文本、数字或开关")
+	value := bytes.TrimSpace(raw)
+	if len(value) == 0 || len(value) > 1<<16 || !utf8.Valid(value) || !json.Valid(value) || !validFieldJSONEscapes(value) {
+		return nil, invalidDefault
+	}
+	switch value[0] {
+	case '"':
+		var text string
+		if err := json.Unmarshal(value, &text); err != nil || strings.ContainsRune(text, 0) {
+			return nil, invalidDefault
+		}
+		return json.Marshal(text)
+	case 't', 'f':
+		return value, nil
+	case '[', '{', 'n':
+		return nil, invalidDefault
+	}
+	if len(value) > 1024 {
+		return nil, invalidDefault
+	}
+	// Bound numeric expansion when PostgreSQL stores compact exponent notation as JSONB.
+	if index := bytes.IndexAny(value, "eE"); index >= 0 {
+		exponent, err := strconv.Atoi(string(value[index+1:]))
+		if err != nil || exponent < -1024 || exponent > 1024 {
+			return nil, invalidDefault
+		}
+	}
+	if _, err := validateFieldValue(Field{Kind: "number"}, value); err != nil {
+		return nil, invalidDefault
+	}
+	return value, nil
+}
+
+func normalizeProjectFlowAndRelations(config *ProjectDefinition) error {
+	relations, workflows, forms := map[string]bool{}, map[string]bool{}, map[string]bool{}
+	for i := range config.Relations {
+		relation := &config.Relations[i]
+		relation.Name, relation.ReverseName = strings.TrimSpace(relation.Name), strings.TrimSpace(relation.ReverseName)
+		if !configIdentifier.MatchString(relation.ID) || relations[relation.ID] ||
+			!configIdentifier.MatchString(relation.SourceTypeID) || !configIdentifier.MatchString(relation.TargetTypeID) ||
+			!configText(relation.Name, 120) || !configText(relation.ReverseName, 120) ||
+			(relation.SourceMax != nil && (*relation.SourceMax < 1 || *relation.SourceMax > 10000)) ||
+			(relation.TargetMax != nil && (*relation.TargetMax < 1 || *relation.TargetMax > 10000)) ||
+			(relation.TargetFieldID != "" && !configIdentifier.MatchString(relation.TargetFieldID)) ||
+			(relation.TargetOptionID != "" && !configIdentifier.MatchString(relation.TargetOptionID)) {
+			return invalid("invalid_project_relation", "关系的标识、名称、两端类型、分类条件或数量限制无效")
+		}
+		if err := NormalizeRecordHierarchyRelation(relation); err != nil {
+			return err
+		}
+		relations[relation.ID] = true
+	}
+	for i := range config.Workflows {
+		workflow := &config.Workflows[i]
+		if !registerProjectDefinition(workflows, workflow.ID, workflow.Key, &workflow.Name) {
+			return invalid("invalid_project_workflow", "流程的标识、键和名称无效或重复")
+		}
+		if err := normalizeProjectWorkflowDraft(workflow); err != nil {
+			return err
+		}
+	}
+	for i := range config.Forms {
+		form := &config.Forms[i]
+		form.Fields = sliceOrEmpty(form.Fields)
+		if !registerProjectDefinition(forms, form.ID, form.Key, &form.Name) || !configIdentifier.MatchString(form.TypeID) ||
+			(form.Context != "create" && form.Context != "detail" && form.Context != "transition") || len(form.Fields) > 80 {
+			return invalid("invalid_project_form", "表单的标识、名称、类型或用途无效，或字段数量超出上限")
+		}
+		fields := make([]string, 0, len(form.Fields))
+		for _, item := range form.Fields {
+			fields = append(fields, item.FieldID)
+		}
+		if !validDefinitionIDs(fields, 80) {
+			return invalid("invalid_project_form", "表单字段的标识无效或重复")
+		}
+		if err := NormalizeProjectFormOptions(form); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func normalizeProjectWorkflowDraft(workflow *ProjectWorkflow) error {
+	workflow.Statuses = sliceOrEmpty(workflow.Statuses)
+	workflow.Transitions = sliceOrEmpty(workflow.Transitions)
+	if len(workflow.Statuses) > 50 || len(workflow.Transitions) > 500 ||
+		(workflow.InitialStatusID != "" && !configIdentifier.MatchString(workflow.InitialStatusID)) {
+		return invalid("invalid_project_workflow", "流程的初始状态、状态数量或流转数量无效")
+	}
+	for i := range workflow.Statuses {
+		status := &workflow.Statuses[i]
+		status.Name = strings.TrimSpace(status.Name)
+		if !configIdentifier.MatchString(status.ID) || !configText(status.Name, 120) ||
+			(status.Category != "todo" && status.Category != "in_progress" && status.Category != "done") {
+			return invalid("invalid_workflow_status", "状态标识、名称或状态分类无效")
+		}
+	}
+	for _, edge := range workflow.Transitions {
+		if !configIdentifier.MatchString(edge.From) || !configIdentifier.MatchString(edge.To) || !validDefinitionIDs(edge.RoleIDs, 80) ||
+			(edge.FormID != "" && !configIdentifier.MatchString(edge.FormID)) {
+			return invalid("invalid_workflow_transition", "状态、角色或流转表单标识无效")
+		}
+	}
+	if workflow.NodeFlow != nil {
+		return NormalizeProjectNodeFlowDraft(workflow.NodeFlow)
+	}
+	return nil
+}

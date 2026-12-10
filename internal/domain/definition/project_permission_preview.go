@@ -139,12 +139,6 @@ type previewFieldGrant struct {
 	groups []string
 }
 
-type previewFieldPolicy struct {
-	id    string
-	read  previewFieldGrant
-	write previewFieldGrant
-}
-
 type previewRecordAccess struct {
 	tx            *sql.Tx
 	tenantID      string

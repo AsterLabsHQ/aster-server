@@ -1,8 +1,6 @@
 package metrics
 
 import (
-	"math/big"
-
 	"ones.local/backend/internal/formulakit"
 	"ones.local/backend/internal/viewskit"
 )
@@ -48,10 +46,6 @@ func normalizePanoramaMetricFormula(measure PanoramaMetricMeasure) (*PanoramaMet
 	return formulakit.NormalizePanoramaMetricFormula(toViewskitMeasure(measure))
 }
 
-func panoramaMetricFormulaDependencies(formula *PanoramaMetricFormula) [2]string {
-	return formulakit.PanoramaMetricFormulaDependencies(formula)
-}
-
 func orderPanoramaMetricFormulas(measures []PanoramaMetricMeasure) ([]PanoramaMetricMeasure, error) {
 	ordered, err := formulakit.OrderPanoramaMetricFormulas(toViewskitMeasures(measures))
 	if err != nil {
@@ -81,8 +75,4 @@ func planPanoramaMetricFormulas(ordered []PanoramaMetricMeasure) ([]panoramaMetr
 
 func evaluatePanoramaMetricFormulas(values map[string]*string, steps []panoramaMetricFormulaStep) error {
 	return formulakit.EvaluatePanoramaMetricFormulas(values, steps)
-}
-
-func formatPanoramaMetricFormulaValue(number *big.Rat) (string, error) {
-	return formulakit.FormatPanoramaMetricValue(number)
 }

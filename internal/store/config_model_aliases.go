@@ -141,7 +141,6 @@ type (
 	TemplateSimulationResult           = configmodel.TemplateSimulationResult
 	TemplateSimulationStep             = configmodel.TemplateSimulationStep
 	TemplateSimulationStepResult       = configmodel.TemplateSimulationStepResult
-	templateViewSnapshot               = configmodel.TemplateViewSnapshot
 	Type                               = configmodel.Type
 	WorkItemActionPolicy               = configmodel.WorkItemActionPolicy
 	WorkItemActionRule                 = configmodel.WorkItemActionRule

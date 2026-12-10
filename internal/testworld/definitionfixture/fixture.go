@@ -95,7 +95,6 @@ var (
 	WithTemplateSampleSeeder           = definition.WithTemplateSampleSeeder
 	WithProjectRoleDefaultCollaborator = definition.WithProjectRoleDefaultCollaborator
 	WithWorkflowUpgradeBatchExecutor   = definition.WithWorkflowUpgradeBatchExecutor
-	WithConfigRuntime                  = definition.WithConfigRuntime
 	WithProjectEventAppender           = definition.WithProjectEventAppender
 	WithProjectMemberWorkItemCleanup   = definition.WithProjectMemberWorkItemCleanup
 )

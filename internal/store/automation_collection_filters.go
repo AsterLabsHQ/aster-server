@@ -22,10 +22,6 @@ const (
 
 type AutomationCollectionFilter = automationkit.AutomationCollectionFilter
 
-func cloneAutomationCollectionFilters(filters []AutomationCollectionFilter) []AutomationCollectionFilter {
-	return automationkit.CloneAutomationCollectionFilters(filters)
-}
-
 func validateAutomationCollectionFilters(filters []AutomationCollectionFilter) error {
 	for _, filter := range filters {
 		if err := validateAutomationCollectionFilter(filter); err != nil {

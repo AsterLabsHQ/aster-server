@@ -56,10 +56,6 @@ func walkFormulaFields(node formulaExpression, visit func(string) bool) bool {
 	return formulakit.WalkFields(node, visit)
 }
 
-func formulaReadability(fields map[string]fieldDef, canRead func(string) bool) func(string) bool {
-	return formulakit.Readability(fieldSpecMap(fields), canRead)
-}
-
 func formulaReadabilityWithRollups(fields map[string]fieldDef, canRead func(string) bool, canReadRollup func(formulaRollupRef) bool) func(string) bool {
 	return formulakit.ReadabilityWithRollups(fieldSpecMap(fields), canRead, canReadRollup)
 }

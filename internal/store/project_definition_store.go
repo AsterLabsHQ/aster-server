@@ -1,7 +1,6 @@
 package store
 
 import (
-	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -58,26 +57,4 @@ func materializeProjectDefinition(definition ProjectDefinition) ProjectConfig {
 		config.Types = append(config.Types, materialized)
 	}
 	return config
-}
-
-// validateProjectPublicationInScope validates a definition before it is published, including its
-// references to the space's permission groups.
-func validateProjectPublicationInScope(ctx context.Context, tx *sql.Tx, tenantID, spaceID string, draft ProjectDefinition) error {
-	if err := validateProjectPublication(draft); err != nil {
-		return err
-	}
-	return validateSpacePermissionGroupReferences(ctx, tx, tenantID, spaceID, draft)
-}
-
-func validateSpacePermissionGroupReferences(ctx context.Context, tx *sql.Tx, tenantID, spaceID string, draft ProjectDefinition) error {
-	if err := validateSpaceActionPolicyGroups(ctx, tx, tenantID, spaceID, draft); err != nil {
-		return err
-	}
-	return validateSpaceReadWriteGroupReferences(ctx, tx, tenantID, spaceID, draft)
-}
-
-func sameDefinition[T any](a, b T) bool {
-	left, leftErr := json.Marshal(a)
-	right, rightErr := json.Marshal(b)
-	return leftErr == nil && rightErr == nil && bytes.Equal(left, right)
 }

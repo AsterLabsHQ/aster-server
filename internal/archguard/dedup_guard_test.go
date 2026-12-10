@@ -58,6 +58,9 @@ func TestDuplicateHelperDriftGuard(t *testing.T) {
 			if strings.Contains(string(src), "FOR UPDATE OF p, m") {
 				violations = append(violations, rel+": inline 'FOR UPDATE OF p, m' must use internal/authzread")
 			}
+			if strings.Contains(string(src), "DefinitionConfigRuntime") || strings.Contains(string(src), "WithConfigRuntime") {
+				violations = append(violations, rel+": legacy DefinitionConfigRuntime bridge is retired")
+			}
 			fset := token.NewFileSet()
 			file, err := parser.ParseFile(fset, path, src, 0)
 			if err != nil {

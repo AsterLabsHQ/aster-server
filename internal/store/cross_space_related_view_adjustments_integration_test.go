@@ -131,7 +131,7 @@ func TestCrossSpaceRelatedViewAttachAdjustmentsOnPostgres(t *testing.T) {
 		record, err := readWorkItemRecord(repo, ctx, editor, target.ProjectID, target.RecordID)
 		must(t, err)
 		field := plan.Items[i].Changes[0].FieldID
-		if string(record.Values[field]) != string(plan.Items[i].Changes[0].Before) || record.Revision != plan.Items[i].Revision {
+		if string(record.Values[field]) != string(plan.Items[i].Changes[0].Before) || string(record.WorkItemRevision) != plan.Items[i].Revision {
 			t.Fatalf("preview persisted a proposed change: %+v", record)
 		}
 	}

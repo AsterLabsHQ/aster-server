@@ -32,7 +32,6 @@ type (
 	formulaRollupRef  = formulakit.RollupRef
 	formulaValue      = formulakit.Value
 	projectRollup     = configmodel.ProjectRollup
-	projectRollupHop  = configmodel.ProjectRollupHop
 )
 
 type projectDefinition struct {
@@ -99,22 +98,10 @@ func fieldSpecs(fields []fieldDef) []formulakit.FieldSpec {
 	return specs
 }
 
-func fieldSpecMap(fields map[string]fieldDef) map[string]formulakit.FieldSpec {
-	specs := make(map[string]formulakit.FieldSpec, len(fields))
-	for id, field := range fields {
-		specs[id] = formulakit.FieldSpec{ID: field.ID, Kind: field.Kind, Formula: field.Formula}
-	}
-	return specs
-}
-
 func isFormulaResultKind(kind string) bool { return formulakit.IsResultKind(kind) }
 
 func walkFormulaFields(node formulaExpression, visit func(string) bool) bool {
 	return formulakit.WalkFields(node, visit)
-}
-
-func formulaReadability(fields map[string]fieldDef, canRead func(string) bool) func(string) bool {
-	return formulakit.Readability(fieldSpecMap(fields), canRead)
 }
 
 func evaluateFormulaFieldsWithRollups(fields []fieldDef, values map[string]json.RawMessage, canRead func(string) bool,

@@ -19,8 +19,6 @@ import (
 )
 
 const (
-	tenantMemberActiveSQL = authzsql.TenantMemberActiveSQL
-
 	projectRowColumnsSQL = authzsql.ProjectRowColumns
 
 	metricChartSelectColsSQL = `SELECT id, name, owner_kind, COALESCE(panorama_view_id,project_view_id,metric_board_id::text),
