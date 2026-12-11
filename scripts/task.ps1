@@ -438,9 +438,12 @@ function Run-CheckSchema {
 
         $auditSqlPath = Join-Path (Join-Path $RepoRoot 'scripts') 'audit-postgres-schema.sql'
         $auditSql = [IO.File]::ReadAllText($auditSqlPath)
-        $baselineSqlPath = Join-Path $BackendPath 'internal/platform/schema/migrations/0001_baseline.sql'
-        $baselineCanonical = ([IO.File]::ReadAllText($baselineSqlPath)) -replace "`r`n", "`n"
-        $expectedBaselineSha = Get-StringSha256 $baselineCanonical
+        $migrationDirectory = Join-Path $BackendPath 'internal/platform/schema/migrations'
+        $expectedMigrations = [ordered]@{}
+        foreach ($file in Get-ChildItem -LiteralPath $migrationDirectory -Filter '*.sql' -File | Sort-Object Name) {
+            $canonicalSql = ([IO.File]::ReadAllText($file.FullName)) -replace "`r`n", "`n"
+            $expectedMigrations[$file.Name] = Get-StringSha256 $canonicalSql
+        }
 
         Push-Location $BackendPath
         try {
@@ -474,14 +477,17 @@ function Run-CheckSchema {
             throw "Schema catalog fingerprint drifted after idempotent re-migrate on DB A ($fpA1 -> $fpA2)"
         }
         $auditJson = ConvertFrom-Json -InputObject $auditA1Raw
-        $recordedChecksum = $auditJson.migrationChecksums.'0001_baseline.sql'
-        if (-not $auditJson.schemaExists -or -not ($auditJson.migrations -contains '0001_baseline.sql') -or [string]::IsNullOrWhiteSpace($recordedChecksum)) {
-            throw 'Schema audit JSON verification failed (missing schema or baseline migration checksum)'
+        if (-not $auditJson.schemaExists -or @($auditJson.migrations).Count -ne $expectedMigrations.Count) {
+            throw 'Schema audit JSON verification failed (missing schema or migration ledger entries)'
         }
-        if ($recordedChecksum -ne $expectedBaselineSha) {
-            throw "Migration checksum mismatch: DB recorded '$recordedChecksum', 0001_baseline.sql canonical SHA256 is '$expectedBaselineSha'"
+        foreach ($name in $expectedMigrations.Keys) {
+            $recordedChecksum = $auditJson.migrationChecksums.PSObject.Properties[$name].Value
+            $expectedChecksum = $expectedMigrations[$name]
+            if ($recordedChecksum -ne $expectedChecksum) {
+                throw "Migration checksum mismatch for $name (recorded '$recordedChecksum', expected '$expectedChecksum')"
+            }
         }
-        Write-Output "  Structural fingerprints identical across A1/B1/A2 ($($fpA1.Substring(0,16))) | baseline checksum verified ($($recordedChecksum.Substring(0,16)))"
+        Write-Output "  Structural fingerprints identical across A1/B1/A2 ($($fpA1.Substring(0,16))) | $($expectedMigrations.Count) migration checksums verified"
         Write-Output "  Audit catalog counts: tables=$($auditJson.tables.Count), views=$($auditJson.views.Count), routines=$($auditJson.routines.Count)"
 
         Write-Output "3/5 Verifying all PostgreSQL function bodies with check_function_bodies = on..."

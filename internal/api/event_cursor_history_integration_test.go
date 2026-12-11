@@ -51,21 +51,27 @@ func TestEventSubscriptionCursorHistoryOnPostgres(t *testing.T) {
 	}
 	type persistedEvent struct {
 		position int64
+		sequence int64
 		id       string
 		visible  bool
 	}
 	tail := func(t *testing.T, install eventTestInstallation) persistedEvent {
 		t.Helper()
 		var event persistedEvent
-		must(t, db.QueryRowContext(t.Context(), `SELECT position, event_id, customer_visible FROM event_outbox
-			WHERE (tenant_id,project_id)=($1,$2) ORDER BY position DESC LIMIT 1`, owner.TenantID, install.project.ID).
-			Scan(&event.position, &event.id, &event.visible))
+		must(t, db.QueryRowContext(t.Context(), `SELECT o.position, q.stream_sequence, o.event_id, o.customer_visible
+			FROM event_relay_queue q JOIN event_outbox o
+			ON (o.tenant_id, o.project_id, o.event_id) = (q.tenant_id, q.scope_id, q.event_id)
+			WHERE (q.tenant_id,q.scope_kind,q.scope_id)=($1,'project',$2) ORDER BY q.stream_sequence DESC LIMIT 1`,
+			owner.TenantID, install.project.ID).Scan(&event.position, &event.sequence, &event.id, &event.visible))
 		return event
 	}
-	removeTail := func(t *testing.T, install eventTestInstallation, position int64, wantRemoved int64) {
+	removeEvents := func(t *testing.T, install eventTestInstallation, first, last, wantRemoved int64) {
 		t.Helper()
-		removed, err := db.ExecContext(t.Context(), `DELETE FROM event_outbox WHERE (tenant_id,project_id)=($1,$2) AND position >= $3`,
-			owner.TenantID, install.project.ID, position)
+		removed, err := db.ExecContext(t.Context(), `WITH removed AS (
+			DELETE FROM event_relay_queue WHERE (tenant_id,scope_kind,scope_id)=($1,'project',$2)
+			AND stream_sequence BETWEEN $3 AND $4 RETURNING event_id
+		) DELETE FROM event_outbox o USING removed r WHERE (o.tenant_id,o.project_id,o.event_id)=($1,$2,r.event_id)`,
+			owner.TenantID, install.project.ID, first, last)
 		must(t, err)
 		count, err := removed.RowsAffected()
 		must(t, err)
@@ -73,10 +79,14 @@ func TestEventSubscriptionCursorHistoryOnPostgres(t *testing.T) {
 			t.Fatalf("deleted %d isolated outbox rows, want %d", count, wantRemoved)
 		}
 	}
-	resetPosition := func(t *testing.T, position int64) {
+	resetTail := func(t *testing.T, install eventTestInstallation, event persistedEvent, wantRemoved int64) {
 		t.Helper()
-		// The fixture owns an isolated schema and runs its writers serially.
-		_, err := db.ExecContext(t.Context(), `SELECT setval(pg_get_serial_sequence('event_outbox','position'), $1, false)`, position)
+		// Rewind both counters inside the isolated fixture before inserting replacement events.
+		removeEvents(t, install, event.sequence, tail(t, install).sequence, wantRemoved)
+		_, err := db.ExecContext(t.Context(), `UPDATE event_relay_streams SET last_sequence = $3 - 1
+			WHERE (tenant_id,scope_kind,scope_id)=($1,'project',$2)`, owner.TenantID, install.project.ID, event.sequence)
+		must(t, err)
+		_, err = db.ExecContext(t.Context(), `SELECT setval(pg_get_serial_sequence('event_outbox','position'), $1, false)`, event.position)
 		must(t, err)
 	}
 	pull := func(t *testing.T, install eventTestInstallation, sub openplatform.EventSubscription, cursor string, limit int) openplatform.EventFeedPage {
@@ -116,16 +126,15 @@ func TestEventSubscriptionCursorHistoryOnPostgres(t *testing.T) {
 			t.Fatalf("expected idle poll following the final page: %+v", idle)
 		}
 
-		removeTail(t, install, original.position, 2)
-		if current := tail(t, install); current.position >= original.position {
+		resetTail(t, install, original, 2)
+		if current := tail(t, install); current.sequence >= original.sequence {
 			t.Fatalf("fixture outbox tail did not move behind the issued cursor: %+v", current)
 		}
 		requireChanged(t, install, sub, page.NextCursor)
 		requireChanged(t, install, sub, final.NextCursor)
 		requireChanged(t, install, sub, idle.NextCursor)
-		resetPosition(t, original.position)
 		createRecord(t, install, "恢复后首个新事件")
-		if reused := tail(t, install); reused.position != original.position || reused.id == original.id || !reused.visible {
+		if reused := tail(t, install); reused.position != original.position || reused.sequence != original.sequence || reused.id == original.id || !reused.visible {
 			t.Fatalf("fixture did not put a different visible event at the old position: %+v", reused)
 		}
 		createRecord(t, install, "可能被旧游标跳过的后续事件")
@@ -145,7 +154,7 @@ func TestEventSubscriptionCursorHistoryOnPostgres(t *testing.T) {
 		_, err := world.Definition.SetProjectMember(t.Context(), definitionActorForAPITest(t, owner), install.project.ID, "chen", "viewer")
 		must(t, err)
 		filtered := tail(t, install)
-		if filtered.position <= visible.position || filtered.visible {
+		if filtered.sequence <= visible.sequence || filtered.visible {
 			t.Fatalf("fixture needs an internal outbox event after the visible event: %+v", filtered)
 		}
 		page := pull(t, install, sub, sub.StartCursor, 0)
@@ -156,15 +165,11 @@ func TestEventSubscriptionCursorHistoryOnPostgres(t *testing.T) {
 		fresh := createRecord(t, install, "内部事件之后")
 		assertOnly(t, pull(t, install, sub, page.NextCursor, 0), install, fresh)
 		assertOnly(t, pull(t, install, sub, checkpoint.Cursor, 0), install, fresh)
-		_, err = db.ExecContext(t.Context(), `DELETE FROM event_outbox WHERE (tenant_id,project_id,position,event_id)=($1,$2,$3,$4)`,
-			owner.TenantID, install.project.ID, filtered.position, filtered.id)
-		must(t, err)
+		removeEvents(t, install, filtered.sequence, filtered.sequence, 1)
 		assertOnly(t, pull(t, install, sub, page.NextCursor, 0), install, fresh)
 		assertOnly(t, pull(t, install, sub, checkpoint.Cursor, 0), install, fresh)
 
-		_, err = db.ExecContext(t.Context(), `DELETE FROM event_outbox WHERE (tenant_id,project_id,position,event_id)=($1,$2,$3,$4)`,
-			owner.TenantID, install.project.ID, visible.position, visible.id)
-		must(t, err)
+		removeEvents(t, install, visible.sequence, visible.sequence, 1)
 		requireChanged(t, install, sub, page.NextCursor)
 		assertOnly(t, pull(t, install, sub, checkpoint.Cursor, 0), install, fresh)
 	})
@@ -180,7 +185,7 @@ func TestEventSubscriptionCursorHistoryOnPostgres(t *testing.T) {
 		_, err := world.Definition.SetProjectMember(t.Context(), definitionActorForAPITest(t, owner), install.project.ID, "chen", "viewer")
 		must(t, err)
 		hidden := tail(t, install)
-		if hidden.position <= visible.position || hidden.visible {
+		if hidden.sequence <= visible.sequence || hidden.visible {
 			t.Fatalf("expected a hidden event after the delivered anchor: %+v", hidden)
 		}
 		afterHidden := pull(t, install, sub, sub.StartCursor, 0)
@@ -194,11 +199,10 @@ func TestEventSubscriptionCursorHistoryOnPostgres(t *testing.T) {
 		checkpoint, err := world.OpenPlatform.EventSubscriptionCheckpoint(t.Context(), testSubscriptionActor(t, install.app), sub.ID)
 		must(t, err)
 
-		removeTail(t, install, hidden.position, 1)
-		resetPosition(t, hidden.position)
+		resetTail(t, install, hidden, 1)
 		replacement := createRecord(t, install, "恢复后重用隐藏位置的可见事件")
 		reused := tail(t, install)
-		if reused.position != hidden.position || reused.id == hidden.id || !reused.visible {
+		if reused.position != hidden.position || reused.sequence != hidden.sequence || reused.id == hidden.id || !reused.visible {
 			t.Fatalf("fixture did not reuse the hidden position with a new visible event: %+v", reused)
 		}
 		for _, cursor := range []string{beforeHidden.NextCursor, afterHidden.NextCursor, idle.NextCursor} {
@@ -219,7 +223,7 @@ func TestEventSubscriptionCursorHistoryOnPostgres(t *testing.T) {
 			t.Fatalf("new enrollment replayed older events: %+v", empty)
 		}
 
-		removeTail(t, install, start.position, 1)
+		removeEvents(t, install, start.sequence, start.sequence, 1)
 		for _, cursor := range []string{"", sub.StartCursor} {
 			if page := pull(t, install, sub, cursor, 0); page.HasMore || len(page.Items) != 0 {
 				t.Fatalf("enrollment replayed prior events after a hidden tail was removed: %+v", page)

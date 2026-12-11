@@ -9,6 +9,7 @@ import (
 	"ones.local/backend/internal/automationkit"
 	"ones.local/backend/internal/definitionkit/configmodel"
 	"ones.local/backend/internal/planningkit"
+	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/workitemkit"
 )
 
@@ -25,11 +26,12 @@ type nodeStartReconciliation struct {
 // On a reconciliation error it keeps the job with a retry delay, even though the caller also receives the error.
 func (s *Service) RunNextCrossProjectNodeStart(ctx context.Context) (bool, error) {
 	ctx = planningkit.WithWriter(ctx, s.Writer())
-	tx, err := s.tx.DB().BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
+	transaction, err := platformdb.BeginManaged(ctx, s.tx.DB(), &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	if err != nil {
 		return false, err
 	}
-	defer tx.Rollback()
+	defer transaction.Rollback()
+	tx := transaction.Tx
 
 	var tenantID, projectID string
 	err = tx.QueryRowContext(ctx, `SELECT p.tenant_id, p.id
@@ -71,12 +73,12 @@ func (s *Service) RunNextCrossProjectNodeStart(ctx context.Context) (bool, error
 		if retryErr := deferCrossProjectNodeStart(ctx, tx, jobID, attempts); retryErr != nil {
 			return false, errors.Join(err, retryErr)
 		}
-		if commitErr := tx.Commit(); commitErr != nil {
+		if commitErr := transaction.Commit(); commitErr != nil {
 			return false, errors.Join(err, commitErr)
 		}
 		return true, fmt.Errorf("cross-project node start reconciliation: %w", err)
 	}
-	if err := tx.Commit(); err != nil {
+	if err := transaction.Commit(); err != nil {
 		return false, err
 	}
 	return true, nil

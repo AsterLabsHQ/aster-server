@@ -19,6 +19,7 @@ func TestEventSubscriptionCursorHistoryAnchor(t *testing.T) {
 		TenantID:          "tenant-a",
 		AuthorizationID:   42,
 		StartPosition:     200,
+		StartSequence:     12,
 		CursorKey:         bytes.Repeat([]byte{0x3c}, 32),
 	}
 	actor, err := authz.NewMemberSubject("tenant-a", "reader-a")
@@ -61,17 +62,22 @@ func TestEventSubscriptionCursorHistoryAnchor(t *testing.T) {
 		verifyCursor(row, startToken, audience, start)
 	}
 	anchor := eventCursorAnchor{Position: position, EventID: "broker:event-at-page-end"}
-	state := eventFeedCursor{Floor: row.StartPosition + 10, Delivered: anchor}
+	state := eventFeedCursor{Floor: row.StartSequence + 10, Delivered: anchor}
 	cursor := encode(row, state, member)
 	verifyCursor(row, cursor, member, state)
-	if state.position() != position || start.position() != row.StartPosition {
-		t.Fatalf("continuation ignores the explicit floor or delivered position: %+v", state)
+	// This token uses the original v4 payload, key derivation and AAD.
+	const legacyV4 = "BAECAwQFBgcICQoLDNKa2b0myWVng_UBHDLmaFTWk7_LDrpfz1ceBWnuXPHuIR7OhVNeo5spDkSshtF5XXOBA2oN_QnjDrx-X47bpXlS3C5PVWv0dThwZYNHCiPP47D6w0PAhqbuB-U7SFSs4F88EkpbPnB_xbrR_a2OrmD8LtRBZ6w4OyQ7CfeeHoMKX3j0xXxOCzRfkiHrmCy-pOJpwiYE2NPPWHHET1AjXHo2nJDgUj2ef41x9L1FTmuD_woeTJs2icFYpOtv9rN-BcI"
+	verifyCursor(row, legacyV4, member, eventFeedCursor{Floor: row.StartPosition + 10, Delivered: anchor, legacy: true})
+	reversed := eventFeedCursor{Floor: position + 1, Delivered: anchor}
+	if _, err := encodeEventCursor(row, reversed, member); err == nil {
+		t.Fatal("the delivered sequence preceded the explicit floor")
 	}
 	if _, err := encodeEventCursor(row, eventFeedCursor{Floor: position, Delivered: anchor}, member); err == nil {
-		t.Fatal("the delivered position must be strictly after its explicit start floor")
+		t.Fatal("the delivered event may not also be its explicit start floor")
 	}
 	empty := row
 	empty.StartPosition = 0
+	empty.StartSequence = 0
 	for size := 0; size <= eventCursorMaxEventIDSize; size++ {
 		state := eventFeedCursor{}
 		if size > 0 {
@@ -121,10 +127,10 @@ func TestEventSubscriptionCursorHistoryAnchor(t *testing.T) {
 	invalid(row, base64.RawURLEncoding.EncodeToString(v3Envelope), member)
 
 	belowStart := row
-	belowStart.StartPosition--
+	belowStart.StartSequence--
 	invalid(row, encode(belowStart, belowStart.startFeedCursor(), eventFeedAudience{}), member)
 	encoded, err := base64.RawURLEncoding.DecodeString(cursor)
-	if err != nil || len(encoded) != eventCursorV4Size || encoded[0] != eventCursorVersion4 || bytes.Contains(encoded, []byte(anchor.EventID)) {
+	if err != nil || len(encoded) != eventFeedCursorSize || encoded[0] != eventCursorVersion5 || bytes.Contains(encoded, []byte(anchor.EventID)) {
 		t.Fatalf("malformed or plaintext feed cursor envelope: %v", err)
 	}
 	encoded[len(encoded)-1] ^= 1
@@ -134,13 +140,13 @@ func TestEventSubscriptionCursorHistoryAnchor(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var invalidPayload [eventCursorV4PayloadSize]byte
+	var invalidPayload [eventFeedCursorPayloadSize]byte
 	binary.BigEndian.PutUint64(invalidPayload[:eventCursorPositionSize], position)
 	binary.BigEndian.PutUint64(invalidPayload[eventCursorPositionSize:eventCursorEventIDLengthOffset], position)
 	copy(invalidPayload[eventCursorAudienceOffset:], member[:])
 	invalidPayload[eventCursorEventIDLengthOffset] = eventCursorMaxEventIDSize + 1
 	sealInvalidPayload := func() string {
-		sealed := feedCipher.Seal([]byte{eventCursorVersion4}, nil, invalidPayload[:], eventCursorScope(row, eventFeedCursorDomain))
+		sealed := feedCipher.Seal([]byte{eventCursorVersion5}, nil, invalidPayload[:], eventCursorScope(row, eventFeedCursorDomain))
 		return base64.RawURLEncoding.EncodeToString(sealed)
 	}
 	invalid(row, sealInvalidPayload(), member)

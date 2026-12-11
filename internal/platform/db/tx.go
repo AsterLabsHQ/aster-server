@@ -239,7 +239,7 @@ func (m *TxManager) WithTx(ctx context.Context, opts *sql.TxOptions, fn func(tx 
 		span.End()
 	}()
 
-	tx, err := m.db.BeginTx(spanCtx, opts)
+	tx, err := BeginManaged(spanCtx, m.db, opts)
 	if err != nil {
 		panicked = false
 		return err
@@ -247,7 +247,7 @@ func (m *TxManager) WithTx(ctx context.Context, opts *sql.TxOptions, fn func(tx 
 	defer func() {
 		_ = tx.Rollback()
 	}()
-	if err := fn(tx); err != nil {
+	if err := fn(tx.Tx); err != nil {
 		panicked = false
 		return err
 	}

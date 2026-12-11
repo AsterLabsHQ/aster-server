@@ -138,10 +138,11 @@ func TestAutomationRuleConfigurationOnPostgres(t *testing.T) {
 		t.Helper()
 		_, err := world.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemkit.CreateWorkItemInput{TypeID: "delivery", Title: title}, "")
 		must(t, err)
-		var position int64
-		must(t, db.QueryRowContext(ctx, `SELECT max(position) FROM event_outbox WHERE (tenant_id, project_id) = ($1, $2)`,
-			admin.TenantID, project.ID).Scan(&position))
-		return position
+		var sequence int64
+		must(t, db.QueryRowContext(ctx, `SELECT max(stream_sequence) FROM event_relay_queue
+			WHERE (tenant_id, scope_kind, scope_id) = ($1, 'project', $2)`,
+			admin.TenantID, project.ID).Scan(&sequence))
+		return sequence
 	}
 	readRevision := func(revision int64, expectedEnabled bool, expectedStart int64) int64 {
 		t.Helper()

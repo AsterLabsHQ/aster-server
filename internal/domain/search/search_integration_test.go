@@ -7,7 +7,6 @@ import (
 	"errors"
 	"net/http"
 	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -20,6 +19,7 @@ import (
 	domainsearch "ones.local/backend/internal/domain/search"
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/platform/errs"
+	platformschema "ones.local/backend/internal/platform/schema"
 	"ones.local/backend/internal/searchkit"
 )
 
@@ -58,17 +58,8 @@ func openDomainSearchTestDB(t *testing.T, ctx context.Context) *sql.DB {
 	conn := stdlib.OpenDB(*scoped)
 	t.Cleanup(func() { _ = conn.Close() })
 
-	rawSQL, err := os.ReadFile(filepath.Join("..", "..", "platform", "schema", "migrations", "0001_baseline.sql"))
-	if err != nil {
-		t.Fatalf("read baseline SQL: %v", err)
-	}
-	if _, err := conn.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS schema_migrations (
-		name text PRIMARY KEY, checksum text NOT NULL, applied_at timestamptz NOT NULL DEFAULT now()
-	)`); err != nil {
-		t.Fatalf("create schema_migrations: %v", err)
-	}
-	if _, err := conn.ExecContext(ctx, string(rawSQL)); err != nil {
-		t.Fatalf("apply baseline schema: %v", err)
+	if err := platformschema.Migrate(ctx, conn); err != nil {
+		t.Fatalf("apply current schema: %v", err)
 	}
 	return conn
 }

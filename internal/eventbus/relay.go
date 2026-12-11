@@ -12,6 +12,7 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/metric"
+	"go.opentelemetry.io/otel/propagation"
 	"go.opentelemetry.io/otel/trace"
 )
 
@@ -60,9 +61,11 @@ func currentRelayMetrics() *relayMetricSet {
 }
 
 type Lease struct {
-	Event   Event
-	Token   string
-	Attempt int
+	Event       Event
+	Token       string
+	Attempt     int
+	TraceParent string
+	TraceState  string
 }
 
 type RelayQueue interface {
@@ -178,7 +181,15 @@ func relayNext(ctx context.Context, queue RelayQueue, publisher Publisher) (work
 		_, blockErr := queue.BlockEventRelay(blockCtx, *lease)
 		return true, relayFailure{stage: "invalid_metadata", cause: errors.Join(err, blockErr)}
 	}
-	publishCtx, cancelPublish := context.WithTimeout(spanCtx, PublishTimeout)
+	publishParent := spanCtx
+	if lease.TraceParent != "" {
+		carrier := propagation.MapCarrier{"traceparent": lease.TraceParent, "tracestate": lease.TraceState}
+		publishParent = propagation.TraceContext{}.Extract(spanCtx, carrier)
+		if origin := trace.SpanContextFromContext(publishParent); origin.IsRemote() {
+			span.AddLink(trace.Link{SpanContext: origin})
+		}
+	}
+	publishCtx, cancelPublish := context.WithTimeout(publishParent, PublishTimeout)
 	err = publisher.Publish(publishCtx, lease.Event)
 	cancelPublish()
 	if ctx.Err() != nil {

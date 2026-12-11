@@ -3,6 +3,15 @@ version: 1
 baseline: 0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5
 sql_file: internal/platform/schema/migrations/0001_baseline.sql
 sql_sha256: b7ce4df4de718536bc6bfe8dcc02f514df39e5d2246abb4f5ff813000476933a
+forward_migrations:
+  - file: internal/platform/schema/migrations/0002_event_stream.sql
+    sha256: 91a71c22d9d736ef25bdb5c29c7b7e58bcc367046b9e52ec086b41af04859052
+    writes:
+      - automation_rule_progress
+      - automation_rule_revisions
+      - event_relay_queue
+      - event_subscriptions
+      - event_webhook_dispatch_progress
 tier_policy:
   A: 单表技术约束，保留在数据库层
   B: 授权、时间戳或版本安全护栏，写路径收敛前保留
@@ -556,7 +565,7 @@ tables:
 migration_ledger:
   name: schema_migrations
   owner: platform
-  source: internal/platform/schema/migrate.go:43
+  source: internal/platform/schema/migrate.go:47
 views:
   - name: active_spaces
     source: internal/platform/schema/migrations/0001_baseline.sql:1424
@@ -7733,18 +7742,18 @@ initialization_rebuild_and_dynamic_go_paths:
     source: internal/platform/schema/demo.sql:81
   - kind: maintenance
     entry: migrate
-    function: Migrate
+    function: applyMigration
     operation: insert
     tables:
       - schema_migrations
-    source: internal/platform/schema/migrate.go:61
+    source: internal/platform/schema/migrate.go:92
   - kind: maintenance
     entry: seed-demo
     function: ensureFixtureTenantAdmin
     operation: insert
     tables:
       - tenant_admins
-    source: internal/platform/schema/migrate.go:79
+    source: internal/platform/schema/migrate.go:97
   - kind: maintenance
     entry: organization-directory-write
     function: rebuildOrganizationDepartmentAncestors

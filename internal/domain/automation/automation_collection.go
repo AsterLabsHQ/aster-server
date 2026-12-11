@@ -52,11 +52,12 @@ type automationCollectionBatchState struct {
 // RunNextAutomationCollection opens a due batch or advances one bounded page.
 // The project lock covers selection, permission checks, receipts and progress.
 func (s *Service) RunNextAutomationCollection(ctx context.Context, now time.Time) (bool, error) {
-	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
+	transaction, err := platformdb.BeginManaged(ctx, s.db, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	if err != nil {
 		return false, err
 	}
-	defer tx.Rollback()
+	defer transaction.Rollback()
+	tx := transaction.Tx
 	now = now.UTC()
 	tenantID, projectID, err := s.scheduledAutomationProject(ctx, tx, tx.QueryRowContext(ctx,
 		lockScheduledAutomationProjectStart+automationCollectionQueueSQL+lockScheduledAutomationProjectEnd, now, automationExecutorScopes))
@@ -92,7 +93,7 @@ func (s *Service) RunNextAutomationCollection(ctx context.Context, now time.Time
 	if err != nil {
 		return false, err
 	}
-	if err := tx.Commit(); err != nil {
+	if err := transaction.Commit(); err != nil {
 		return false, err
 	}
 	return advanced, nil

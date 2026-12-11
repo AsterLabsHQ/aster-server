@@ -1583,10 +1583,12 @@ paths:
         Save the opaque nextCursor after processing each page, including an empty final page.
         Ordinary pulls resume after the explicit start or checkpoint floor, or the last delivered event when later. An empty page preserves that position.
         Feed and checkpoint cursors have a fixed size independent of their anchors.
-        An obsolete feed cursor returns 400 invalid_cursor. Reconcile the project from a new checkpoint.
+        A valid cursor from the immediately preceding format can resume on the same project stream.
+        An unsupported feed cursor returns 400 invalid_cursor. Reconcile the project from a new checkpoint.
         Continuations belong to the member or installation that read the page. Authorized readers may use the subscription's start cursor.
         If the last event delivered to the reader is missing or its position now refers to a different event,
-        the API returns 410 event_cursor_history_changed. Reconcile the project from a new checkpoint.
+        the API returns 410 event_cursor_history_changed. An old checkpoint whose stream position
+        cannot be resolved also returns this error. Reconcile the project from a new checkpoint.
         Events at or before the continuation position remain skipped. A currently filtered event after that position may become eligible later.
         Cross-space link events require continuous project grants for both endpoints on the subscription's installation, as well as an active relation with currently visible endpoints.
         A member inspecting a subscription must also belong to both endpoint projects to read cross-space events.

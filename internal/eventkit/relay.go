@@ -37,9 +37,10 @@ func (s *Service) LeaseEventRelay(ctx context.Context) (*eventbus.Lease, error) 
 		available_at = statement_timestamp() + $2::integer * interval '1 second',
 		attempt_count = q.attempt_count + 1
 	FROM due WHERE (q.tenant_id, q.scope_kind, q.scope_id, q.stream_sequence) = (due.tenant_id, due.scope_kind, due.scope_id, due.stream_sequence)
-	RETURNING q.event_id, q.tenant_id, q.scope_kind, q.scope_id, q.event_type, q.schema_version, q.stream_sequence, q.occurred_at, q.attempt_count`,
+	RETURNING q.event_id, q.tenant_id, q.scope_kind, q.scope_id, q.event_type, q.schema_version, q.stream_sequence, q.occurred_at, q.attempt_count,
+		COALESCE(q.trace_parent, ''), COALESCE(q.trace_state, '')`,
 		lease.Token, int(eventRelayLeaseDuration/time.Second)).Scan(&event.EventID, &event.TenantID, &event.ScopeKind, &event.ScopeID,
-		&event.Type, &event.SchemaVersion, &event.Sequence, &event.OccurredAt, &lease.Attempt)
+		&event.Type, &event.SchemaVersion, &event.Sequence, &event.OccurredAt, &lease.Attempt, &lease.TraceParent, &lease.TraceState)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}

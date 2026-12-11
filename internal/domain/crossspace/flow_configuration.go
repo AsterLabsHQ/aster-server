@@ -163,11 +163,12 @@ func (s *Service) changeCrossSpaceFlow(ctx context.Context, actor actor, spaceID
 	if direction != CrossSpaceSyncSourceToTarget && direction != CrossSpaceSyncTargetToSource {
 		return CrossSpaceFlowDirection{}, invalid("invalid_cross_space_flow_direction", "请选择跨空间流程联动方向")
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
+	transaction, err := platformdb.BeginManaged(ctx, s.db, nil)
 	if err != nil {
 		return CrossSpaceFlowDirection{}, err
 	}
-	defer tx.Rollback()
+	defer transaction.Rollback()
+	tx := transaction.Tx
 	relation, err := s.crossSpaceSyncRelation(ctx, tx, actor, spaceID, relationID, true)
 	if err != nil {
 		return CrossSpaceFlowDirection{}, err
@@ -198,7 +199,7 @@ func (s *Service) changeCrossSpaceFlow(ctx context.Context, actor actor, spaceID
 	if err != nil {
 		return CrossSpaceFlowDirection{}, err
 	}
-	return result, tx.Commit()
+	return result, transaction.Commit()
 }
 
 func (s *Service) projectCrossSpaceFlowDirection(ctx context.Context, tx *sql.Tx, tenantID, spaceID string,

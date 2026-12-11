@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -22,6 +21,7 @@ import (
 	"ones.local/backend/internal/authz"
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/platform/errs"
+	platformschema "ones.local/backend/internal/platform/schema"
 	queryschedule "ones.local/backend/internal/query/schedule"
 	queryviews "ones.local/backend/internal/query/views"
 )
@@ -61,17 +61,8 @@ func openScheduleTestDB(t *testing.T, ctx context.Context) *sql.DB {
 	conn := stdlib.OpenDB(*scoped)
 	t.Cleanup(func() { _ = conn.Close() })
 
-	rawSQL, err := os.ReadFile(filepath.Join("..", "..", "platform", "schema", "migrations", "0001_baseline.sql"))
-	if err != nil {
-		t.Fatalf("read baseline SQL: %v", err)
-	}
-	if _, err := conn.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS schema_migrations (
-		name text PRIMARY KEY, checksum text NOT NULL, applied_at timestamptz NOT NULL DEFAULT now()
-	)`); err != nil {
-		t.Fatalf("create schema_migrations: %v", err)
-	}
-	if _, err := conn.ExecContext(ctx, string(rawSQL)); err != nil {
-		t.Fatalf("apply baseline schema: %v", err)
+	if err := platformschema.Migrate(ctx, conn); err != nil {
+		t.Fatalf("apply current schema: %v", err)
 	}
 	return conn
 }

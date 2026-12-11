@@ -1,12 +1,12 @@
 # 锁序、消费水位与端到端追踪
 
-本页记录 Wave B 结束时的锁序和消费水位。箭头表示源码按顺序进入的锁定阶段。在同一条 SQL 中使用 `FOR UPDATE OF p, m` 等多个目标时，源码只保证这条语句完成后再进入下一阶段。以稳定排序锁定一组行的地方单独标明排序键。自动扫描的全仓显式锁位点和游标编解码入口见 [锁位点索引](lock-and-cursor-inventory.md)，表归属、外键和触发器见 [写归属登记](table-ownership.yaml)。
+本页记录 Wave C 3A 的锁序和消费水位。箭头表示源码按顺序进入的锁定阶段。在同一条 SQL 中使用 `FOR UPDATE OF p, m` 等多个目标时，源码只保证这条语句完成后再进入下一阶段。以稳定排序锁定一组行的地方单独标明排序键。自动扫描的全仓显式锁位点和游标编解码入口见 [锁位点索引](lock-and-cursor-inventory.md)，表归属、外键和触发器见 [写归属登记](table-ownership.yaml)。
 
 ## 写路径与互斥范围
 
 | 命令或阶段 | 锁序及负责的约束 |
 |---|---|
-| 项目内字段、状态、评论、关注、生命周期、计划和评审写入 | 通用包装开启事务。启用目录护栏时先 `tenants FOR SHARE`。成员路径锁 `projects` 与对应 `project_members`，安装路径用项目锁并校验活安装和范围。之后执行工作项可见性、修订校验、业务写入、审计、发件箱与同步回调并提交。锁覆盖配置发布竞争和同项目取号。 [包装器](../../internal/domain/workitem/access.go#L475) · [成员锁](../../internal/domain/workitem/access.go#L483) · [安装锁](../../internal/domain/workitem/access.go#L170) |
+| 项目内字段、状态、评论、关注、生命周期、计划和评审写入 | 通用包装开启事务。启用目录护栏时先 `tenants FOR SHARE`。成员路径锁 `projects` 与对应 `project_members`，安装路径用项目锁并校验活安装和范围。之后执行工作项可见性、修订校验、业务写入、审计、发件箱与同步回调并提交。项目锁覆盖配置发布竞争，工作项业务编号由编号表分配。事务最后按作用域分配事件提交序号。 [包装器](../../internal/domain/workitem/access.go#L475) · [成员锁](../../internal/domain/workitem/access.go#L483) · [安装锁](../../internal/domain/workitem/access.go#L170) |
 | 工作项创建及跨项目默认日期 | 探测来源用独立只读快照。写事务在需要时依序取租户目录共享锁、成员账户共享锁，再按项目 ID 排序。当前项目和初始跨空间关系写端使用排他项目锁，可读日期来源项目使用共享锁。事务内重新确认来源、流程、默认规则和已有幂等记录。取号更新 `project_record_number_series`，新工作项及后续投影都在本次事务。 [创建入口](../../internal/domain/workitem/records.go#L111) · [排序锁](../../internal/domain/workitem/record_cross_space.go#L241) · [账户前置](../../internal/domain/planning/record_creation_cross_project_date_rules.go#L204) |
 | 批量导入提交与 worker | 提交阶段的租户级导入 advisory lock 保护并发限额。worker 预读候选，再锁租户、需要时锁账户、按序锁全部端点项目。安装执行路径接下来锁 installation，再锁导入会话 `FOR UPDATE SKIP LOCKED`，重新校验发布版本和执行证明，再按行号锁待处理行。逐行保存点嵌于批次事务。 [提交限额](../../internal/domain/importexport/execution.go#L68) · [安装证明](../../internal/domain/importexport/worker.go#L564) · [批锁](../../internal/domain/importexport/worker.go#L536) · [行选择](../../internal/domain/importexport/worker.go#L68) |
 | 成员节点提交、批量提交及自动完成 | worker 依序尝试租户共享锁、项目排他锁，随后复核成员、账户和当前项目许可，再排他领取 `record_node_intents`。按锁内 admission 重新计算当前节点轮次、资格和修订。项目行排他锁也覆盖同项目评审问题新增。成员意图和交付物触发的自动完成分别使用 `apply_node_intent` 和 `deliverable_automatic_node` 保存点。 [领取](../../internal/domain/workitem/node_intents.go#L403) · [准入](../../internal/domain/workitem/record_batch_node_action.go#L354) · [意图保存点](../../internal/domain/workitem/node_intents.go#L513) · [自动完成](../../internal/domain/workitem/record_node_deliverable_completion.go#L164) |
@@ -40,11 +40,11 @@ Wave C 下沉项目锁时，必须重新核对同一事务连续追加多批通�
 
 | 坐标 | 持久化、作用域与前提 |
 |---|---|
-| `event_outbox.position` | PostgreSQL identity，分配允许回滚空洞和不同项目反序提交。同项目排序目前由生产者先持项目排他锁保证。空间发件箱有单独的 identity。二者皆与事件 ID、资源修订有独立含义。 [项目发件](../../internal/eventkit/outbox.go#L46) · [项目 identity](../../internal/platform/schema/migrations/0001_baseline.sql#L2131) · [空间 identity](../../internal/platform/schema/migrations/0001_baseline.sql#L1380) |
-| 订阅补拉 | `event_subscriptions.start_position` 是激活起点。游标包含 floor 和已交付的 `(position, event_id)`，加密绑定租户、项目、订阅、授权代际和读者。每页按当前权限筛选客户可见事件，验证已交付锚点，普通补拉只推进到实交付事件，使备份恢复后被重用的过滤尾部位置仍可被读到。检查点/激活水位独立于用户列表排序。 [补拉](../../internal/domain/openplatform/event_subscription_feed.go#L114) · [游标](../../internal/domain/openplatform/event_subscription_cursor.go#L43) |
-| Webhook 入队与出站 | 进度表记录已扫描的 `position` 且按订阅串行推进。投递记录自己持有租约、重试和原事件 ID，可早于其他延迟重试事件到达。出站重查活订阅、授权代际和当前客户投影，接收方用事件 ID 去重并用资源修订判断先后。 [入队扫描](../../internal/domain/openplatform/webhook_delivery_enqueue.go#L52) · [租约](../../internal/domain/openplatform/webhook_delivery_worker.go#L36) |
-| 自动化事件消费和计划扫描 | `automation_rule_progress.last_position` 按规则和规则修订存储，规则发布从锁内水位开始。只推进单项目内选中的事件进度，动作结果、运行去重收据与水位一起提交。定时触发使用独立 occurrence / batch receipt；运行列表 `(trigger_position, id)` 是展示锚点。 [规则水位](../../internal/domain/automation/configuration.go#L371) · [worker 进度](../../internal/domain/automation/worker.go#L130) · [运行列表](../../internal/domain/automation/automation_runs.go#L227) |
-| `event_relay_queue.stream_sequence` | `eventkit` 在项目或空间发件箱插入时，显式 UPSERT `(tenant_id, scope_kind, scope_id)` 的 `event_relay_streams` 行并持写锁至事务结束，回滚一并取消取号。relay 仅为当前作用域最早未完成的消息发租约。跨作用域序列互不比较。 [显式取号](../../internal/eventkit/outbox.go#L135) · [租约](../../internal/eventkit/relay.go#L19) |
+| event_outbox.position | PostgreSQL identity 定位发件行，允许跨事务反序和回滚间隙。项目与空间各有独立 identity。投递记录和自动化运行仍用原始位置定位来源。 [发件](../../internal/eventkit/outbox.go) |
+| 订阅补拉 | 激活时锁定项目事件流并记录提交序号。V5 游标认证加密，绑定租户、项目、订阅、授权代次和读取者，并记录起点或已交付序号与事件 ID。旧 V4 将原始位置解析为该流序号后续接。每页按现有授权投影，常规续页只推进到实际交付的事件。 [补拉](../../internal/domain/openplatform/event_subscription_feed.go) · [游标](../../internal/domain/openplatform/event_subscription_cursor.go) |
+| Webhook 入队与出站 | 每个订阅按已扫描的提交序号推进。投递记录保存原始 outbox 位置、事件 ID、租约和重试。重试可乱序到达，接收方以事件 ID 去重并以资源修订判先后。出站复核活授权和当前客户投影。 [入队](../../internal/domain/openplatform/webhook_delivery_enqueue.go) · [出站](../../internal/domain/openplatform/webhook_delivery_worker.go) |
+| 自动化事件消费和计划扫描 | 规则发布锁定项目流并记下生效水位。事件动作结果、去重凭据和单规则修订的提交序号同事务推进。定时触发使用独立 occurrence 或批次凭据，运行记录的 trigger_position 保留原始 outbox 位置。 [规则水位](../../internal/domain/automation/configuration.go) · [消费](../../internal/domain/automation/worker.go) |
+| event_relay_queue.stream_sequence | 受管事务提交前按租户、作用域类别、作用域 ID 的 C 排序锁流。每个流为仍存在的出箱行分配连续区间，保持事务内发件顺序。流锁持有到提交或回滚，提交序号只在同一流内比较。中继只领取本流最早未发布的事件。 [取号](../../internal/eventkit/outbox.go) · [租约](../../internal/eventkit/relay.go) |
 | Kafka 消费与投影 | DB 的 `next_offset` 锁按 consumer/cluster/topic/group/partition 绑定，inbox 事实去重与位移推进同一事务。启动检查 broker 已提交位移有数据库证据；重建取本地 inbox 事实，保持消费水位口径独立。 [消费位移](../../internal/eventkit/projection_offsets.go#L84) · [投影](../../internal/eventkit/projection.go#L32) |
 | 项目查询、树形与公式 | 主列表游标含过滤范围、主体、配置修订、视图投影修订、适用的业务线目录版本。排序锚点是标题或创建时刻再加稳定 ID。树形在同一编码上加入层级/父项作用域。 [项目游标](../../internal/query/workitem/query_sql.go) · [树](../../internal/query/views/tree_sql.go) · [公式](../../internal/query/workitem/formula.go) |
 | 跨项目、关联和全景查询 | 跨项目游标绑定来源与排序坐标；关联类还绑定图/锚点，上游修订变化时要求从首屏重开。全景基于视图与来源状态，工作负荷时间线使用范围和指纹绑定偏移；偏移依附当前快照状态。 [跨项目](../../internal/query/workitem/cross_project.go) · [关联详情](../../internal/domain/workitem/related_view_read.go#L277) · [全景](../../internal/query/panorama/view_query.go#L1128) · [时间线](../../internal/query/panorama/workload_timeline.go#L957) |
@@ -52,13 +52,14 @@ Wave C 下沉项目锁时，必须重新核对同一事务连续追加多批通�
 | 历史、通知、回收站及列表 | 历史与通知使用范围绑定的时间和 ID，通知依据 `latest_at`，其归并更新可以影响下一页。评论、评审问题、同步收据也用历史位置编码按各自顺序翻页。回收站使用删除时间和 ID。上述键用于查询续页。 [历史](../../internal/domain/workitem/service.go#L282) · [通知](../../internal/domain/notification/member_notifications.go#L148) · [跨空间收据](../../internal/domain/crossspace/sync_receipts.go#L19) · [回收站](../../internal/domain/views/service.go#L300) |
 | 工作队列领取键 | 导入按会话与行序推进，跨空间按到期时间和任务坐标领取，类型复用和节点意图按到期时间和稳定 ID 重选。`SKIP LOCKED` 代表本轮跳过竞争者；是否完成由状态、版本或收据判定。 [导入](../../internal/domain/importexport/worker.go#L68) · [跨空间](../../internal/domain/crossspace/worker.go#L129) · [节点意图](../../internal/domain/workitem/node_intents.go#L91) |
 
-**Wave C 不变量。** 改为提交尾置取号之前，明确每个事务收集的待发事件集合，跨项目与空间按 `(tenant_id, scope_kind, scope_id)` 顺序锁定，同一作用域保留事件原相对顺序。验收覆盖导入、成员节点意图、自动完成、跨空间写回和自动化动作的保存点回滚。回滚的动作应从待发集合移除，既不产生业务事件也不占用 `stream_sequence`，对应外层事务仍可提交结果。继续覆盖规则启停及订阅激活水位、旧补拉游标与已交付锚点、重试和授权撤销。同作用域旧消费水位切换须有可验证覆盖，才可放松现有项目锁。
+**事务边界。** 提交前从本事务可见的发件行构造队列，保存点回滚丢弃的发件不会进入队列或占用提交序号。订阅和规则就绪水位在业务授权锁之后、事件流锁之内读取。空流可持有零水位，首个事件从一开始。中继队列保存事务追踪上下文，Kafka 发布和消费沿该上下文衔接。
 
+**数据库升级。** 暂停上一版本所有事件写入与消费进程，包括 API 写入、流程任务、发布中继、Webhook 和自动化 worker，再运行迁移。0002 保留原始发件位置的索引并一次性转换订阅与后台水位。新进程的就绪检查要求两笔迁移均已登记。 [迁移](../../internal/platform/schema/migrations/0002_event_stream.sql) · [就绪检查](../../internal/platform/schema/runtime_schema.go)
 ## 黄金链 1　导入逐行创建工作项并生成交付物
 
 1. 安装或成员通过导入会话预览并提交，`ApplyRecordImport` 复核预览标识、会话和当前 `work_items:write` 权限，将符合条件的行放入待处理状态。响应是会话执行状态。worker 由 `ones run-workflow-jobs` 调度。 [路由](../../internal/api/authorization_http_routes.go#L551) · [提交处理](../../internal/api/importexport/record_import.go#L274) · [事务入口](../../internal/domain/importexport/execution.go#L36) · [worker](../../cmd/ones/workflow_jobs.go#L36)
 2. `RunNextRecordImport` 预发现跨项目关系和可读日期来源。锁内复核该会话成员或应用授权、锁定会话和批次行。`executeSingleImportRow` 解析已满足的 `#行号` 父项引用，走 `createRecordWithPipelineInTransaction`。未获授权日期来源只留下待应用条件，遵循原工作项创建规则。 [锁定端点及会话](../../internal/domain/importexport/worker.go#L536) · [行准入](../../internal/domain/importexport/worker.go#L613) · [创建规则](../../internal/domain/planning/record_creation_cross_project_date_rules.go#L216)
-3. 在 `SAVEPOINT import_row` 下写 `records`、对应任务/初始关联、流程运行态、搜索片段及规定的计划交付物。创建主干发 `work_item.created`，生成交付物关系和凭据 `record_plan_generated_deliverables`；发件中继随 outbox 插入取号。行级业务失败回滚本行及其副作用，保存失败结果，继续批次。未知基础设施错误回滚整个当前批次，已经提交的批次保持有效。 [保存点](../../internal/domain/importexport/worker.go#L414) · [记录与事件](../../internal/domain/workitem/records.go#L691) · [计划交付物](../../internal/domain/planning/record_plan_deliverable_generation.go#L84) · [中继入队](../../internal/eventkit/outbox.go#L135)
+3. 在 `SAVEPOINT import_row` 下写 `records`、对应任务/初始关联、流程运行态、搜索片段及规定的计划交付物。创建主干发 `work_item.created`，生成交付物关系和凭据 `record_plan_generated_deliverables`；发件登记进入事务批次，提交前只为保存点回滚后仍存在的 outbox 行分配序号。行级业务失败回滚本行及其副作用，保存失败结果，继续批次。未知基础设施错误回滚整个当前批次，已经提交的批次保持有效。 [保存点](../../internal/domain/importexport/worker.go#L414) · [记录与事件](../../internal/domain/workitem/records.go#L691) · [计划交付物](../../internal/domain/planning/record_plan_deliverable_generation.go#L84) · [中继入队](../../internal/eventkit/outbox.go#L135)
 4. `record_import_rows` 记每行结果，会话累计计数，终态提交 `work_item.import_completed`。导入详情和错误报告各自鉴权，客户事件字段由导入投影和授权过滤；成员通知由事件回调追加。 [批结果](../../internal/domain/importexport/worker.go#L457) · [终态事件](../../internal/domain/importexport/worker.go#L457) · [客户载荷](../../internal/platform/schema/migrations/0001_baseline.sql#L699) · [成员通知](../../internal/domain/notification/record_import_writer.go#L14)
 
 ## 黄金链 2　阻断评审问题与完成节点竞争

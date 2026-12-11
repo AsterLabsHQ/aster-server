@@ -19,6 +19,7 @@ import (
 	"ones.local/backend/internal/domain/openplatform"
 	"ones.local/backend/internal/domain/planning"
 	domainworkitem "ones.local/backend/internal/domain/workitem"
+	"ones.local/backend/internal/eventkit"
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/platform/errs"
 	"ones.local/backend/internal/usecase/nodecomplete"
@@ -223,7 +224,11 @@ func runWriteBenchOnDB(ctx context.Context, db *sql.DB, opts WriteBenchOptions) 
 	if _, err := db.ExecContext(ctx, `
 		INSERT INTO automation_rule_progress (tenant_id, project_id, rule_id, rule_revision, last_position)
 		SELECT rule.tenant_id, rule.project_id, rule.id, rule.current_revision,
-			COALESCE((SELECT max(position) FROM event_outbox WHERE tenant_id = rule.tenant_id AND project_id = rule.project_id), 0)
+			COALESCE((SELECT relay.stream_sequence FROM event_relay_queue relay
+				JOIN event_outbox event ON (event.tenant_id, event.project_id, event.event_id) =
+					(relay.tenant_id, relay.scope_id, relay.event_id)
+				WHERE (relay.tenant_id, relay.scope_kind, relay.scope_id) = (rule.tenant_id, 'project', rule.project_id)
+					AND event.customer_visible ORDER BY relay.stream_sequence DESC LIMIT 1), 0)
 		FROM automation_rules rule
 		WHERE rule.tenant_id = $1 AND rule.deleted_at IS NULL
 		ON CONFLICT DO NOTHING`, manifest.TenantID); err != nil {
@@ -332,12 +337,17 @@ func countPendingBacklog(ctx context.Context, db *sql.DB, tenantID string, proje
 			= (r.tenant_id, r.project_id, r.rule_id, r.revision)
 		JOIN event_outbox event ON (event.tenant_id, event.project_id, event.event_type)
 			= (r.tenant_id, r.project_id, r.trigger_event_type)
-			AND event.position > progress.last_position AND event.customer_visible
+			AND event.customer_visible
+		JOIN event_relay_queue relay ON
+			(relay.tenant_id, relay.scope_kind, relay.scope_id, relay.event_id) =
+			(event.tenant_id, 'project', event.project_id, event.event_id)
+			AND relay.stream_sequence > progress.last_position
 		JOIN audit_events audit ON audit.id = event.event_id
 		WHERE rule.tenant_id = $1 AND rule.project_id = ANY($2::text[])
-			AND audit.actor_automation_run_id IS NULL
-			AND audit.caused_by_automation_run_id IS NULL
-			AND audit.actor_cross_space_sync_job_id IS NULL`,
+			AND `+eventkit.EventOriginSQL+`
+			AND (r.trigger_event_type <> 'work_item.created'
+				OR COALESCE((r.trigger->>'includeImported')::boolean, false)
+				OR COALESCE(audit.details->>'origin', '') <> 'import')`,
 		tenantID, projectIDs).Scan(&pendingAuto)
 	if err != nil {
 		return 0, 0, 0, 0, err

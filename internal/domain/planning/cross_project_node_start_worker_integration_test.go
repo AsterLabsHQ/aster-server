@@ -2,6 +2,7 @@ package planning_test
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
@@ -110,6 +111,14 @@ func TestCrossProjectNodeStartWorkerRetryOnPostgres(t *testing.T) {
 	var originalReady time.Time
 	must(t, db.QueryRowContext(ctx, `SELECT id,ready_at FROM cross_project_node_start_jobs
 		WHERE (tenant_id,project_id,record_id)=($1,$2,$3)`, actor.TenantID, target.ID, root.ID).Scan(&jobID, &originalReady))
+	streamTail := func() int64 {
+		t.Helper()
+		var sequence int64
+		must(t, db.QueryRowContext(ctx, `SELECT last_sequence FROM event_relay_streams
+			WHERE (tenant_id,scope_kind,scope_id)=($1,'project',$2)`, actor.TenantID, target.ID).Scan(&sequence))
+		return sequence
+	}
+	beforeActivation := streamTail()
 
 	_, err = db.ExecContext(ctx, `ALTER TABLE event_outbox ADD CONSTRAINT reject_cross_project_start_event
 		CHECK (payload #>> '{actor,kind}' IS DISTINCT FROM 'system')`)
@@ -155,6 +164,42 @@ func TestCrossProjectNodeStartWorkerRetryOnPostgres(t *testing.T) {
 
 	_, err = db.ExecContext(ctx, `ALTER TABLE event_outbox DROP CONSTRAINT reject_cross_project_start_event`)
 	must(t, err)
+	// Fail after the activation has already written its outbox row and staged relay work.
+	_, err = db.ExecContext(ctx, `
+		CREATE FUNCTION reject_node_start_after_event() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN
+			IF NOT EXISTS (SELECT 1 FROM event_outbox
+				WHERE (tenant_id,project_id)=(OLD.tenant_id,OLD.project_id)
+				AND event_type='work_item.node_activated' AND payload #>> '{resource,id}'=OLD.record_id::text
+				AND payload #>> '{data,nodeId}'='build') THEN
+				RAISE EXCEPTION 'expected an activation before deleting its job';
+			END IF;
+			RAISE EXCEPTION 'reject job deletion after activation';
+		END;
+		$$;
+		CREATE TRIGGER reject_node_start_after_event BEFORE DELETE ON cross_project_node_start_jobs
+		FOR EACH ROW EXECUTE FUNCTION reject_node_start_after_event()`)
+	must(t, err)
+	_, err = db.ExecContext(ctx, `UPDATE cross_project_node_start_jobs SET ready_at=now() WHERE id=$1`, jobID)
+	must(t, err)
+	worked, err = repo.Planning.RunNextCrossProjectNodeStart(ctx)
+	if !worked || err == nil || !strings.Contains(err.Error(), "reject job deletion after activation") {
+		t.Fatalf("expected an outbox write followed by a durable retry, got worked=%t, err=%v", worked, err)
+	}
+	must(t, db.QueryRowContext(ctx, `SELECT attempts FROM cross_project_node_start_jobs WHERE id=$1`, jobID).Scan(&attempts))
+	if tail := streamTail(); attempts != 2 || tail != beforeActivation {
+		t.Fatalf("rolled-back activation affected relay allocation or lost its retry: attempts=%d, tail=%d, want tail=%d", attempts, tail, beforeActivation)
+	}
+	worked, err = repo.CrossSpace.RunNextCrossSpaceSync(ctx)
+	must(t, err)
+	if worked {
+		t.Fatal("rolled-back staged activation queued a cross-space recheck")
+	}
+	_, err = db.ExecContext(ctx, `
+		DROP TRIGGER reject_node_start_after_event ON cross_project_node_start_jobs;
+		DROP FUNCTION reject_node_start_after_event()`)
+	must(t, err)
+
 	_, err = db.ExecContext(ctx, `UPDATE cross_project_node_start_jobs SET ready_at=now() WHERE id=$1`, jobID)
 	must(t, err)
 	worked, err = repo.Planning.RunNextCrossProjectNodeStart(ctx)
@@ -176,6 +221,16 @@ func TestCrossProjectNodeStartWorkerRetryOnPostgres(t *testing.T) {
 		  AND payload #>> '{actor,kind}'='system'`, actor.TenantID, target.ID, root.ID).Scan(&events, &customerEvents))
 	if events != 1 || customerEvents != 1 {
 		t.Fatalf("expected one activation with internal system actor and redacted public actor, got %d internal, %d public", events, customerEvents)
+	}
+	var activationSequence int64
+	must(t, db.QueryRowContext(ctx, `
+		SELECT q.stream_sequence FROM event_outbox AS o JOIN event_relay_queue AS q
+			ON (q.tenant_id,q.scope_kind,q.scope_id,q.event_id)=(o.tenant_id,'project',o.project_id,o.event_id)
+		WHERE (o.tenant_id,o.project_id)=($1,$2) AND o.event_type='work_item.node_activated'
+			AND o.payload #>> '{resource,id}'=$3 AND o.payload #>> '{data,nodeId}'='build'
+			AND o.payload #>> '{actor,kind}'='system'`, actor.TenantID, target.ID, root.ID).Scan(&activationSequence))
+	if activationSequence != beforeActivation+1 {
+		t.Fatalf("retried activation sequence=%d, want %d without a rollback gap", activationSequence, beforeActivation+1)
 	}
 	worked, err = repo.CrossSpace.RunNextCrossSpaceSync(ctx)
 	must(t, err)

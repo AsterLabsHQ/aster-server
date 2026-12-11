@@ -46,7 +46,8 @@ func approvedSchemaSQL(root string, pkg *packages.Package, file *ast.File, expre
 		case "Migrate":
 			const ledger = "CREATE TABLE IF NOT EXISTS schema_migrations ( name text PRIMARY KEY, checksum text NOT NULL, applied_at timestamptz NOT NULL DEFAULT now() )"
 			return len(call.Args) == 2 && (matchesSchemaSQL(pkg.TypesInfo, statement, ledger) ||
-				embeddedSchemaAsset(pkg, file, statement, "baselineSQL", "migrations/0001_baseline.sql"))
+				embeddedSchemaAsset(pkg, file, statement, "baselineSQL", "migrations/0001_baseline.sql") ||
+				embeddedSchemaAsset(pkg, file, statement, "eventStreamSQL", "migrations/0002_event_stream.sql"))
 		case "SeedDemo":
 			return len(call.Args) == 2 && embeddedSchemaAsset(pkg, file, statement, "demoSQL", "demo.sql")
 		case "ensureFixtureTenantAdmin":

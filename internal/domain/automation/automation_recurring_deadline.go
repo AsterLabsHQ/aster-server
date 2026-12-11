@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"errors"
 	"time"
+
+	platformdb "ones.local/backend/internal/platform/db"
 )
 
 const automationRecurringSettingsSQL = `
@@ -132,11 +134,12 @@ type automationRecurringDeadlineCandidate struct {
 // RunNextRecurringDeadlineAutomation advances a single current series. The
 // series high-water mark and the action receipt commit in the same transaction.
 func (s *Service) RunNextRecurringDeadlineAutomation(ctx context.Context, now time.Time) (bool, error) {
-	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
+	transaction, err := platformdb.BeginManaged(ctx, s.db, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	if err != nil {
 		return false, err
 	}
-	defer tx.Rollback()
+	defer transaction.Rollback()
+	tx := transaction.Tx
 	now = now.UTC()
 	tenantID, projectID, err := s.scheduledAutomationProject(ctx, tx, tx.QueryRowContext(ctx,
 		lockScheduledAutomationProjectStart+automationRecurringDeadlineQueueSQL+lockScheduledAutomationProjectEnd, now, automationExecutorScopes))
@@ -168,7 +171,7 @@ func (s *Service) RunNextRecurringDeadlineAutomation(ctx context.Context, now ti
 	if err != nil {
 		return false, err
 	}
-	if err := tx.Commit(); err != nil {
+	if err := transaction.Commit(); err != nil {
 		return false, err
 	}
 	return advanced, nil

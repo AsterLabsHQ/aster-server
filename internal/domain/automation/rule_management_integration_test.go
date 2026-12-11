@@ -107,12 +107,13 @@ func TestRuleManagementTransactionOnPostgres(t *testing.T) {
 	if created.Revision != 1 || !created.Enabled || created.Name != "Check record" {
 		t.Fatalf("unexpected initial revision: %+v", created)
 	}
-	var position, visiblePosition int64
+	var sequence, visibleSequence int64
 	mustAutomation(t, db.QueryRowContext(ctx, `SELECT last_position FROM automation_rule_progress
-        WHERE (tenant_id,project_id,rule_id,rule_revision)=($1,$2,$3,1)`, tenant, project, ruleID).Scan(&position))
-	mustAutomation(t, db.QueryRowContext(ctx, `SELECT position FROM event_outbox WHERE event_id='visible'`).Scan(&visiblePosition))
-	if position != visiblePosition {
-		t.Fatalf("start position = %d, want customer-visible position %d", position, visiblePosition)
+        WHERE (tenant_id,project_id,rule_id,rule_revision)=($1,$2,$3,1)`, tenant, project, ruleID).Scan(&sequence))
+	mustAutomation(t, db.QueryRowContext(ctx, `SELECT stream_sequence FROM event_relay_queue
+		WHERE (tenant_id,scope_kind,scope_id,event_id)=($1,'project',$2,'visible')`, tenant, project).Scan(&visibleSequence))
+	if sequence != visibleSequence {
+		t.Fatalf("start sequence = %d, want customer-visible sequence %d", sequence, visibleSequence)
 	}
 
 	_, err = service.PutAutomationRule(ctx, actor, project, ruleID, input)

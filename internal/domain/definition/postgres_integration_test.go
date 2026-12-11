@@ -2,11 +2,8 @@ package definition_test
 
 import (
 	"context"
-	"crypto/sha256"
 	"database/sql"
-	"encoding/hex"
 	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -17,6 +14,7 @@ import (
 	"ones.local/backend/internal/authz"
 	"ones.local/backend/internal/domain/definition"
 	platformid "ones.local/backend/internal/platform/id"
+	platformschema "ones.local/backend/internal/platform/schema"
 )
 
 func openDefinitionTestDB(t *testing.T) *sql.DB {
@@ -50,24 +48,7 @@ func openDefinitionTestDB(t *testing.T) *sql.DB {
 	db := stdlib.OpenDB(*cfg)
 	t.Cleanup(func() { _ = db.Close() })
 
-	ddl, err := os.ReadFile(filepath.Join("..", "..", "platform", "schema", "migrations", "0001_baseline.sql"))
-	mustDefinition(t, err)
-	tx, err := db.BeginTx(ctx, nil)
-	mustDefinition(t, err)
-	defer tx.Rollback()
-	// Other suites share the same advisory lock when setting up extensions.
-	_, err = tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(49464612282)`)
-	mustDefinition(t, err)
-	_, err = tx.ExecContext(ctx, `CREATE TABLE schema_migrations (
-		name text PRIMARY KEY, checksum text NOT NULL, applied_at timestamptz NOT NULL DEFAULT now()
-	)`)
-	mustDefinition(t, err)
-	_, err = tx.ExecContext(ctx, string(ddl))
-	mustDefinition(t, err)
-	checksum := sha256.Sum256(ddl)
-	_, err = tx.ExecContext(ctx, `INSERT INTO schema_migrations (name,checksum) VALUES ($1,$2)`, "0001_baseline.sql", hex.EncodeToString(checksum[:]))
-	mustDefinition(t, err)
-	mustDefinition(t, tx.Commit())
+	mustDefinition(t, platformschema.Migrate(ctx, db))
 	return db
 }
 

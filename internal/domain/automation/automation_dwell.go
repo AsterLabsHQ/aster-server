@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"ones.local/backend/internal/automationkit"
+	platformdb "ones.local/backend/internal/platform/db"
 )
 
 func isAutomationNodeDwell(trigger AutomationTrigger) bool {
@@ -114,11 +115,12 @@ type automationDwellCandidate struct {
 // RunNextDwellAutomation executes one current dwell occurrence after obtaining
 // the same project lock as a status change or node action.
 func (s *Service) RunNextDwellAutomation(ctx context.Context, now time.Time) (bool, error) {
-	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
+	transaction, err := platformdb.BeginManaged(ctx, s.db, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	if err != nil {
 		return false, err
 	}
-	defer tx.Rollback()
+	defer transaction.Rollback()
+	tx := transaction.Tx
 	now = now.UTC()
 	tenantID, projectID, err := s.scheduledAutomationProject(ctx, tx, tx.QueryRowContext(ctx,
 		lockScheduledAutomationProjectStart+automationDwellQueueSQL+lockScheduledAutomationProjectEnd, now, automationExecutorScopes))
@@ -149,7 +151,7 @@ func (s *Service) RunNextDwellAutomation(ctx context.Context, now time.Time) (bo
 	if err := s.processAutomationDwellCandidate(ctx, tx, rule, configRevision, candidate); err != nil {
 		return false, err
 	}
-	if err := tx.Commit(); err != nil {
+	if err := transaction.Commit(); err != nil {
 		return false, err
 	}
 	return true, nil
