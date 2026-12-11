@@ -30,45 +30,7 @@ func TestRunWriteBenchEndToEndOnPostgres(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 
-	var suffix [6]byte
-	if _, err := rand.Read(suffix[:]); err != nil {
-		t.Fatal(err)
-	}
-	schema := "bench_write_" + hex.EncodeToString(suffix[:])
-
-	adminDB, err := sql.Open("pgx", baseDSN)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer adminDB.Close()
-	if _, err := adminDB.ExecContext(ctx, `CREATE SCHEMA `+schema); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		_, _ = adminDB.ExecContext(context.Background(), `DROP SCHEMA IF EXISTS `+schema+` CASCADE`)
-	})
-
-	parsed, err := url.Parse(baseDSN)
-	if err != nil {
-		t.Fatal(err)
-	}
-	q := parsed.Query()
-	q.Set("search_path", schema)
-	parsed.RawQuery = q.Encode()
-
-	db, err := sql.Open("pgx", parsed.String())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	db.SetMaxOpenConns(16)
-
-	if err := migrateBenchDB(ctx, db); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := seedDatabase(ctx, db, SeedOptions{Scale: tinyTestScale, Seed: 11, Reset: false, Verify: true}); err != nil {
-		t.Fatalf("seedDatabase failed: %v", err)
-	}
+	db := openSeededBenchTestSchema(t, ctx, baseDSN, 11)
 
 	report, err := runWriteBenchOnDB(ctx, db, WriteBenchOptions{
 		Duration:          2 * time.Second,
@@ -112,4 +74,48 @@ func TestRunWriteBenchEndToEndOnPostgres(t *testing.T) {
 	if err != nil || !strings.Contains(string(jsonRaw), `"gitCommit": "writetest"`) {
 		t.Fatalf("unexpected write json report: err=%v len=%d", err, len(jsonRaw))
 	}
+}
+
+func openSeededBenchTestSchema(t *testing.T, ctx context.Context, baseDSN string, seed int64) *sql.DB {
+	t.Helper()
+	var suffix [6]byte
+	if _, err := rand.Read(suffix[:]); err != nil {
+		t.Fatal(err)
+	}
+	schema := "bench_write_" + hex.EncodeToString(suffix[:])
+
+	adminDB, err := sql.Open("pgx", baseDSN)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = adminDB.Close() })
+	if _, err := adminDB.ExecContext(ctx, `CREATE SCHEMA `+schema); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = adminDB.ExecContext(context.Background(), `DROP SCHEMA IF EXISTS `+schema+` CASCADE`)
+	})
+
+	parsed, err := url.Parse(baseDSN)
+	if err != nil {
+		t.Fatal(err)
+	}
+	q := parsed.Query()
+	q.Set("search_path", schema)
+	parsed.RawQuery = q.Encode()
+
+	db, err := sql.Open("pgx", parsed.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	db.SetMaxOpenConns(16)
+
+	if err := migrateBenchDB(ctx, db); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := seedDatabase(ctx, db, SeedOptions{Scale: tinyTestScale, Seed: seed, Reset: false, Verify: true}); err != nil {
+		t.Fatalf("seedDatabase failed: %v", err)
+	}
+	return db
 }

@@ -64,6 +64,21 @@ var (
 		CommentsMax:            5,
 		NotificationsPerMember: 2_000,
 	}
+	// SQ6SignoffScale keeps the write benchmark's 50-project working set at the full fixture size.
+	SQ6SignoffScale = Scale{
+		Name:                   "SQ6",
+		Tenants:                1,
+		Members:                1_000,
+		Spaces:                 20,
+		Projects:               50,
+		TotalRecords:           2_000_000,
+		LargestProjectRecords:  500_000,
+		PanoramaSources:        50,
+		PlanRows:               2_000,
+		CommentsMin:            0,
+		CommentsMax:            5,
+		NotificationsPerMember: 1_000,
+	}
 	// tinyTestScale is an unexported minimal tier used solely by automated tests in isolated temp schemas.
 	tinyTestScale = Scale{
 		Name:                   "TEST",
@@ -81,7 +96,7 @@ var (
 	}
 )
 
-// ParseScale resolves "S", "M", or "L" (case-insensitive) into its Scale specification.
+// ParseScale resolves S, M, L, or SQ6 (case-insensitive) into its Scale specification.
 func ParseScale(raw string) (Scale, error) {
 	switch strings.ToUpper(strings.TrimSpace(raw)) {
 	case "S":
@@ -90,8 +105,10 @@ func ParseScale(raw string) (Scale, error) {
 		return ScaleM, nil
 	case "L":
 		return ScaleL, nil
+	case "SQ6":
+		return SQ6SignoffScale, nil
 	default:
-		return Scale{}, fmt.Errorf("unsupported scale %q (want S, M, or L)", raw)
+		return Scale{}, fmt.Errorf("unsupported scale %q (want S, M, L, or SQ6)", raw)
 	}
 }
 

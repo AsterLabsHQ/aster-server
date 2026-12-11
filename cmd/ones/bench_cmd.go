@@ -18,15 +18,15 @@ import (
 func runBenchSeed(ctx context.Context, dsn string, args []string, out io.Writer) error {
 	fs := flag.NewFlagSet("bench-seed", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
-	scaleFlag := fs.String("scale", "M", "benchmark data scale: S, M, or L")
+	scaleFlag := fs.String("scale", "M", "benchmark data scale: S, M, L, or SQ6")
 	seedFlag := fs.Int64("seed", 1, "deterministic PRNG seed")
 	noVerify := fs.Bool("no-verify", false, "skip post-seed business API spot-checks")
 	verifyOnly := fs.Bool("verify-only", false, "only run post-seed business API verification against ones_bench")
 	if err := fs.Parse(args); err != nil {
-		return operatorInputError("usage: ones bench-seed [--scale=S|M|L] [--seed=N]")
+		return operatorInputError("usage: ones bench-seed [--scale=S|M|L|SQ6] [--seed=N]")
 	}
 	if fs.NArg() != 0 {
-		return operatorInputError("usage: ones bench-seed [--scale=S|M|L] [--seed=N]")
+		return operatorInputError("usage: ones bench-seed [--scale=S|M|L|SQ6] [--seed=N]")
 	}
 	if err := bench.ValidateDSN(dsn); err != nil {
 		return operatorInputError(err.Error())
@@ -278,25 +278,34 @@ func runBenchWrite(ctx context.Context, dsn string, args []string, out io.Writer
 	singleWriters := fs.Int("single-writers", 50, "concurrent writers for single_project_50w")
 	multiWriters := fs.Int("multi-writers", 200, "concurrent writers for multi_project_200w")
 	multiProjects := fs.Int("multi-projects", 50, "number of projects for multi_project_200w")
+	signoff := fs.Bool("sq6-signoff", false, "run the mixed SQ-6 workload and exact reconciliation on a fresh SQ6 fixture clone")
 	outDirFlag := fs.String("out-dir", "", "directory for <date>-write.{md,json} report files")
 	outputFlag := fs.String("output", "", "explicit output path prefix for .{md,json} report files")
 	if err := fs.Parse(args); err != nil {
-		return operatorInputError("usage: ones bench-write [--scenarios=all|single_project_50w,multi_project_200w] [--duration=60s] [--out-dir=DIR] [--output=PREFIX]")
+		return operatorInputError("usage: ones bench-write [--scenarios=all|single_project_50w,multi_project_200w] [--sq6-signoff] [--duration=60s] [--out-dir=DIR] [--output=PREFIX]")
 	}
 	if fs.NArg() != 0 {
-		return operatorInputError("usage: ones bench-write [--scenarios=all|single_project_50w,multi_project_200w] [--duration=60s] [--out-dir=DIR] [--output=PREFIX]")
+		return operatorInputError("usage: ones bench-write [--scenarios=all|single_project_50w,multi_project_200w] [--sq6-signoff] [--duration=60s] [--out-dir=DIR] [--output=PREFIX]")
 	}
 	if err := bench.ValidateDSN(dsn); err != nil {
 		return operatorInputError(err.Error())
 	}
-	report, err := bench.RunWriteBench(ctx, dsn, bench.WriteBenchOptions{
+	options := bench.WriteBenchOptions{
 		Scenarios:         bench.ParseScenarioList(*scenariosFlag),
 		Duration:          *durationFlag,
 		DrainTimeout:      *drainFlag,
 		SingleWriters:     *singleWriters,
 		MultiWriters:      *multiWriters,
 		MultiProjectCount: *multiProjects,
-	})
+	}
+	if *signoff {
+		basePath := strings.TrimSpace(*outputFlag)
+		if basePath == "" && strings.TrimSpace(*outDirFlag) != "" {
+			basePath = filepath.Join(strings.TrimSpace(*outDirFlag), "sq6-"+*scenariosFlag)
+		}
+		return runSQ6Signoff(ctx, dsn, options, basePath, out)
+	}
+	report, err := bench.RunWriteBench(ctx, dsn, options)
 	if err != nil {
 		if errors.Is(err, bench.ErrWrongDatabase) {
 			return operatorInputError(err.Error())
@@ -336,6 +345,37 @@ func runBenchWrite(ctx context.Context, dsn string, args []string, out io.Writer
 	enc := json.NewEncoder(out)
 	enc.SetIndent("", "  ")
 	return enc.Encode(summary)
+}
+
+func runSQ6Signoff(ctx context.Context, dsn string, options bench.WriteBenchOptions, prefix string, out io.Writer) error {
+	report, runErr := bench.RunSQ6Signoff(ctx, dsn, options)
+	if runErr != nil && report.Scenario == "" {
+		return runErr
+	}
+	payload, err := json.MarshalIndent(report, "", "  ")
+	if err != nil {
+		return fmt.Errorf("encode SQ-6 sign-off report: %w", err)
+	}
+	payload = append(payload, '\n')
+	if prefix != "" {
+		path := prefix + ".json"
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			return err
+		}
+		if err := os.WriteFile(path, payload, 0o644); err != nil {
+			return err
+		}
+	}
+	if _, err := out.Write(payload); err != nil {
+		return err
+	}
+	if runErr != nil {
+		return runErr
+	}
+	if !report.Passed {
+		return errors.New("SQ-6 sign-off failed; see the report for individual checks")
+	}
+	return nil
 }
 
 func runBenchCommand(ctx context.Context, command string, dsn string, args []string) error {

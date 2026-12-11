@@ -44,6 +44,7 @@ type SeedReport struct {
 	PeakSysBytes       uint64             `json:"peakSysBytes"`
 	RowCounts          map[string]int64   `json:"rowCounts"`
 	Checksum           string             `json:"checksum"`
+	SQ6Fixture         *SQ6FixtureVolumes `json:"sq6Fixture,omitempty"`
 	VerificationPassed bool               `json:"verificationPassed"`
 }
 
@@ -1012,6 +1013,16 @@ func seedDatabase(ctx context.Context, db *sql.DB, opts SeedOptions) (SeedReport
 	if err != nil {
 		return SeedReport{}, err
 	}
+	var sq6Fixture *SQ6FixtureVolumes
+	if scale.Name == SQ6SignoffScale.Name {
+		volumes, err := LoadSQ6FixtureVolumes(ctx, db, Manifest{
+			ScaleName: scale.Name, TenantID: tenantID, ProjectIDs: projectIDs, LargestProjectID: projectIDs[0],
+		})
+		if err != nil {
+			return SeedReport{}, err
+		}
+		sq6Fixture = &volumes
+	}
 	markPhase("counts_and_checksum")
 
 	verified := false
@@ -1035,6 +1046,7 @@ func seedDatabase(ctx context.Context, db *sql.DB, opts SeedOptions) (SeedReport
 		PeakSysBytes:       mem.peakSys,
 		RowCounts:          counts,
 		Checksum:           checksum,
+		SQ6Fixture:         sq6Fixture,
 		VerificationPassed: verified,
 	}, nil
 }
