@@ -23,14 +23,10 @@ func WithProjectMemberDeactivation(cleanup ProjectMemberDeactivation) Option {
 type Service struct {
 	tx                      *platformdb.TxManager
 	deactivateProjectMember ProjectMemberDeactivation
-	absentThrottle          *loginAttemptThrottle
 }
 
 func NewService(tx *platformdb.TxManager, options ...Option) *Service {
-	service := &Service{
-		tx:             tx,
-		absentThrottle: newLoginAttemptThrottle(),
-	}
+	service := &Service{tx: tx}
 	for _, option := range options {
 		option(service)
 	}

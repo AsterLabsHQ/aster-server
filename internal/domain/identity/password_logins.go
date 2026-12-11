@@ -28,8 +28,8 @@ var passwordHashParams = &argon2id.Params{Memory: 46 * 1024, Iterations: 1, Para
 
 var loginPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9._@+-]{2,253}$`)
 
-// An unknown login is verified against this hash so its response takes as long as a wrong password.
-var absentLoginHash = sync.OnceValue(func() string {
+// A dummy verification uses the same hash parameters as a configured account.
+var dummyPasswordHash = sync.OnceValue(func() string {
 	hash, err := argon2id.CreateHash(newOpaqueCredential(""), passwordHashParams)
 	if err != nil {
 		panic(err)
@@ -296,14 +296,14 @@ func (s *Service) CompletePasswordSetup(ctx context.Context, token, password str
 	}
 	digest := sha256.Sum256([]byte(token))
 	// Pre-validate setup token eligibility before committing Argon2 hashing resources.
-	var validLogin string
-	err := s.tx.DB().QueryRowContext(ctx, `SELECT login.login
+	var eligible bool
+	err := s.tx.DB().QueryRowContext(ctx, `SELECT true
 		FROM user_password_setups setup
 		JOIN user_password_logins login ON login.user_id = setup.user_id
 		JOIN users account ON account.id = setup.user_id
 		JOIN tenant_members member ON (member.tenant_id, member.id) = (setup.tenant_id, setup.member_id)
 		WHERE `+openPasswordSetupSQL+` AND `+passwordSetupAuthoritySQL+`
-		AND member.user_id = setup.user_id AND member.disabled_at IS NULL AND account.status = 'active'`, digest[:]).Scan(&validLogin)
+		AND member.user_id = setup.user_id AND member.disabled_at IS NULL AND account.status = 'active'`, digest[:]).Scan(&eligible)
 	if errors.Is(err, sql.ErrNoRows) {
 		return MemberSessionCredential{}, invalidPasswordSetup()
 	}
@@ -361,9 +361,6 @@ func (s *Service) CompletePasswordSetup(ctx context.Context, token, password str
 		result = credential
 		return nil
 	})
-	if err == nil && s.absentThrottle != nil {
-		s.absentThrottle.clear(validLogin)
-	}
 	return result, err
 }
 
@@ -427,7 +424,7 @@ func (s *Service) recordPasswordFailure(ctx context.Context, userID uuid.UUID, h
 
 func (s *Service) verifyStoredPassword(ctx context.Context, userID uuid.UUID, storedHash string, locked bool, candidate string) (bool, error) {
 	if locked {
-		if _, err := verifyPasswordHash(ctx, candidate, absentLoginHash()); err != nil {
+		if _, err := verifyPasswordHash(ctx, candidate, ""); err != nil {
 			return false, err
 		}
 		return false, loginTemporarilyLocked()
@@ -459,20 +456,14 @@ func (s *Service) PasswordLogin(ctx context.Context, input PasswordLoginInput) (
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return MemberSessionCredential{}, err
 	}
-	if !stored.Valid {
-		now := time.Now()
-		absentLocked := s.absentThrottle.isLocked(login, now)
-		if _, err := verifyPasswordHash(ctx, input.Password, absentLoginHash()); err != nil {
+	if !stored.Valid || locked {
+		if _, err := verifyPasswordHash(ctx, input.Password, ""); err != nil {
 			return MemberSessionCredential{}, err
 		}
-		if absentLocked {
-			return MemberSessionCredential{}, loginTemporarilyLocked()
-		}
-		s.absentThrottle.recordFailure(login, now)
 		return MemberSessionCredential{}, invalidLoginCredentials()
 	}
 	hash := stored.String
-	matches, err := s.verifyStoredPassword(ctx, userID, hash, locked, input.Password)
+	matches, err := s.verifyStoredPassword(ctx, userID, hash, false, input.Password)
 	if err != nil {
 		return MemberSessionCredential{}, err
 	}
@@ -524,9 +515,6 @@ func (s *Service) PasswordLogin(ctx context.Context, input PasswordLoginInput) (
 		result = credential
 		return nil
 	})
-	if err == nil && s.absentThrottle != nil {
-		s.absentThrottle.clear(login)
-	}
 	return result, err
 }
 

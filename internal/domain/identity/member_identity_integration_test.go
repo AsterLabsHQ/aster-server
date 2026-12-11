@@ -151,7 +151,7 @@ func TestMemberIdentityOnPostgres(t *testing.T) {
 		requireIdentityError(t, err, http.StatusUnauthorized, "invalid_login_credentials")
 	}
 	_, err = login(*person.Login, password, "")
-	requireIdentityError(t, err, http.StatusTooManyRequests, "login_temporarily_locked")
+	requireIdentityError(t, err, http.StatusUnauthorized, "invalid_login_credentials")
 	_, err = db.ExecContext(ctx, `UPDATE user_password_logins SET locked_until = clock_timestamp() - interval '1 second' WHERE login = $1`, *person.Login)
 	mustIdentity(t, err)
 	second, err := login(" LIN.CHEN@studio.example ", password, "")

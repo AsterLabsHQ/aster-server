@@ -286,7 +286,7 @@ paths:
             Set-Cookie: { schema: { type: string } }
         '400': { $ref: '#/components/responses/Error' }
         '401':
-          description: Login or password is invalid.
+          description: The credentials were not accepted.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
@@ -297,7 +297,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
         '429':
-          description: The login is temporarily locked after repeated failures.
+          description: The authentication request exceeded a rate limit or hashing capacity.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
@@ -340,6 +340,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/PasswordSetupInvitation' }
         '404': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/Error' }
         default: { $ref: '#/components/responses/Error' }
   /open/v1/auth/password-setup:complete:
     post:
@@ -367,6 +368,7 @@ paths:
         '400': { $ref: '#/components/responses/Error' }
         '403': { $ref: '#/components/responses/Error' }
         '404': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/Error' }
         default: { $ref: '#/components/responses/Error' }
   /open/v1/tenant:
     get:

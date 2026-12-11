@@ -1,6 +1,7 @@
 package identity
 
 import (
+	"context"
 	"net/http"
 	"net/url"
 
@@ -8,6 +9,7 @@ import (
 
 	"ones.local/backend/internal/authz"
 	domain "ones.local/backend/internal/domain/identity"
+	"ones.local/backend/internal/platform/errs"
 )
 
 func (h *Handler) signInMethods(ctx kratoshttp.Context) error {
@@ -71,10 +73,7 @@ func (h *Handler) inspectPasswordSetup(ctx kratoshttp.Context) error {
 	if !ok {
 		return nil
 	}
-	if h.service == nil {
-		return h.hooks.ReportError(ctx, requestID, errNotConfigured)
-	}
-	invitation, err := h.service.PasswordSetupInvitation(ctx, input.Token)
+	invitation, err := h.admittedPasswordSetup(ctx, input.Token)
 	if err != nil {
 		return h.hooks.ReportError(ctx, requestID, err)
 	}
@@ -93,14 +92,28 @@ func (h *Handler) completePasswordSetup(ctx kratoshttp.Context) error {
 	if !ok {
 		return nil
 	}
-	if h.service == nil {
-		return h.hooks.ReportError(ctx, requestID, errNotConfigured)
+	if _, err := h.admittedPasswordSetup(ctx, input.Token); err != nil {
+		return h.hooks.ReportError(ctx, requestID, err)
 	}
 	credential, err := h.service.CompletePasswordSetup(ctx, input.Token, input.Password)
 	if err != nil {
 		return h.hooks.ReportError(ctx, requestID, err)
 	}
 	return h.openMemberSession(ctx, credential)
+}
+
+func (h *Handler) admittedPasswordSetup(ctx context.Context, token string) (domain.PasswordSetupInvitation, error) {
+	if h.service == nil {
+		return domain.PasswordSetupInvitation{}, errNotConfigured
+	}
+	invitation, err := h.service.PasswordSetupInvitation(ctx, token)
+	if err != nil {
+		return domain.PasswordSetupInvitation{}, err
+	}
+	if !h.rateLimiter.allowLogin(invitation.Login) {
+		return domain.PasswordSetupInvitation{}, errs.TooManyRequests("rate_limit_exceeded", "too many authentication attempts; try again later")
+	}
+	return invitation, nil
 }
 
 func (h *Handler) changePassword(ctx kratoshttp.Context, actor authz.Subject, requestID, sessionToken string) error {

@@ -31,6 +31,14 @@ runtime role its privileges. The command loads the single `0001_baseline.sql`
 and may be rerun against the same baseline. When the baseline changes, initialize
 a fresh development database and regenerate any needed development data.
 
+## Public Authentication Limits
+
+Password sign-in and password setup use in-process rate limits for both the
+direct TCP peer (`http.Request.RemoteAddr`) and the normalized login. A password
+setup request charges the login from its validated invitation.
+`Forwarded`, `X-Forwarded-For`, `X-Real-IP`, and other forwarding headers are ignored.
+Clients connecting through the same reverse proxy share its source IP budget.
+
 ## Related Repositories
 
 - Web client: [AsterLabsHQ/aster-web](https://github.com/AsterLabsHQ/aster-web)
