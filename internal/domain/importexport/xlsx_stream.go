@@ -10,6 +10,7 @@ import (
 	"math/big"
 	"os"
 	"path"
+	"regexp"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -192,7 +193,14 @@ func decodeXLSXStringItem(decoder *xml.Decoder, endLocal string) (string, error)
 	return b.String(), nil
 }
 
-func loadXLSXPercentageStyles(entries map[string]*zip.File) ([]bool, error) {
+type xlsxPercentageStyle struct {
+	decimalPlaces int
+	isPercentage  bool
+}
+
+var simpleXLSXPercentageFormat = regexp.MustCompile(`^[0#?]+(?:,[0#?]+)*(?:\.([0#?]+))?%$`)
+
+func loadXLSXPercentageStyles(entries map[string]*zip.File) ([]xlsxPercentageStyle, error) {
 	entry, ok := entries["xl/styles.xml"]
 	if !ok {
 		return nil, nil
@@ -217,19 +225,35 @@ func loadXLSXPercentageStyles(entries map[string]*zip.File) ([]bool, error) {
 	if err := xml.Unmarshal(raw, &styles); err != nil {
 		return nil, invalid("invalid_import_file", "Excel 样式表格式无效")
 	}
-	customPercent := make(map[int]bool, len(styles.NumFmts.Items))
+	customPercent := make(map[int]xlsxPercentageStyle, len(styles.NumFmts.Items))
 	for _, nf := range styles.NumFmts.Items {
 		if isPercentageNumberFormat(nf.Code) {
-			customPercent[nf.ID] = true
+			customPercent[nf.ID] = xlsxPercentageStyle{
+				decimalPlaces: xlsxCustomPercentageDecimalPlaces(nf.Code),
+				isPercentage:  true,
+			}
 		}
 	}
-	result := make([]bool, len(styles.CellXfs.Items))
+	result := make([]xlsxPercentageStyle, len(styles.CellXfs.Items))
 	for i, xf := range styles.CellXfs.Items {
-		if xf.NumFmtID == 9 || xf.NumFmtID == 10 || customPercent[xf.NumFmtID] {
-			result[i] = true
+		switch xf.NumFmtID {
+		case 9: // 0%
+			result[i] = xlsxPercentageStyle{decimalPlaces: 0, isPercentage: true}
+		case 10: // 0.00%
+			result[i] = xlsxPercentageStyle{decimalPlaces: 2, isPercentage: true}
+		default:
+			result[i] = customPercent[xf.NumFmtID]
 		}
 	}
 	return result, nil
+}
+
+func xlsxCustomPercentageDecimalPlaces(code string) int {
+	if parts := simpleXLSXPercentageFormat.FindStringSubmatch(strings.TrimSpace(code)); parts != nil {
+		return min(len(parts[1]), 30)
+	}
+	// Keep a normalized percentage for layouts with multiple sections or literals.
+	return 10
 }
 
 func isPercentageNumberFormat(code string) bool {
@@ -353,7 +377,7 @@ func parseXLSXColumnIndex(cellRef string) (int, bool) {
 // formatPercentageScaled converts a raw Excel numeric percentage cell (e.g.
 // "0.5", "0.29", "1.25e-1") to its display percentage representation ("50%",
 // "29%", "12.5%") using exact decimal arithmetic without binary float drift.
-func formatPercentageScaled(raw string) (string, bool) {
+func formatPercentageScaled(raw string, decimalPlaces int) (string, bool) {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" || !importDecimalPattern.MatchString(trimmed) {
 		return "", false
@@ -363,8 +387,7 @@ func formatPercentageScaled(raw string) (string, bool) {
 		return "", false
 	}
 	rat.Mul(rat, big.NewRat(100, 1))
-	// Format up to 10 decimal places, trimming trailing zeros cleanly.
-	formatted := rat.FloatString(10)
+	formatted := rat.FloatString(decimalPlaces)
 	if strings.Contains(formatted, ".") {
 		formatted = strings.TrimRight(formatted, "0")
 		formatted = strings.TrimRight(formatted, ".")
@@ -446,7 +469,7 @@ func streamWorksheetXML(
 	ctx context.Context,
 	sheetEntry *zip.File,
 	sharedStrings []string,
-	percentStyles []bool,
+	percentStyles []xlsxPercentageStyle,
 	onRow func(rowNumber int, cells []string) error,
 ) error {
 	rc, err := sheetEntry.Open()
@@ -562,7 +585,7 @@ func decodeWorksheetRow(
 	decoder *xml.Decoder,
 	lr *io.LimitedReader,
 	sharedStrings []string,
-	percentStyles []bool, columnLimit int,
+	percentStyles []xlsxPercentageStyle, columnLimit int,
 ) ([]string, int64, error) {
 	var cells []string
 	var rowBytes int64
@@ -647,7 +670,7 @@ func decodeWorksheetCellValue(
 	decoder *xml.Decoder,
 	cellType, styleAttr string,
 	sharedStrings []string,
-	percentStyles []bool,
+	percentStyles []xlsxPercentageStyle,
 ) (string, error) {
 	var rawVal string
 	var hasVal bool
@@ -717,13 +740,14 @@ func decodeWorksheetCellValue(
 	case "str", "e":
 		return rawVal, nil
 	default:
-		// Numeric cell (t="" or t="n"): detect percentage format styles and scale by 100.
-		if !hasVal {
-			return "", nil
+		// Apply the display precision of a numeric percentage cell.
+		if !hasVal || styleAttr == "" || len(percentStyles) == 0 {
+			return rawVal, nil
 		}
-		if styleAttr != "" && len(percentStyles) > 0 {
-			if styleIdx, err := strconv.Atoi(strings.TrimSpace(styleAttr)); err == nil && styleIdx >= 0 && styleIdx < len(percentStyles) && percentStyles[styleIdx] {
-				if scaled, ok := formatPercentageScaled(rawVal); ok {
+		if styleIdx, err := strconv.Atoi(strings.TrimSpace(styleAttr)); err == nil && styleIdx >= 0 && styleIdx < len(percentStyles) {
+			style := percentStyles[styleIdx]
+			if style.isPercentage {
+				if scaled, ok := formatPercentageScaled(rawVal, style.decimalPlaces); ok {
 					return scaled, nil
 				}
 			}
