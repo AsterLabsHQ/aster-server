@@ -98,6 +98,39 @@ func (s *Store) IsFinalAttempt(lease *Lease) bool {
 	return lease.Attempts+1 >= s.policy.MaxAttempts
 }
 
+// RequiresFinalization reports that the last execution failure was recorded and
+// that a claimed job can only finish its domain dead-letter transition.
+func (s *Store) RequiresFinalization(lease *Lease) bool {
+	return lease.Attempts >= s.policy.MaxAttempts
+}
+
+// DeferFinalization records the attempt limit independently of the domain lock.
+// Subsequent owners may finish the dead-letter transition without replaying work.
+func (s *Store) DeferFinalization(ctx context.Context, lease *Lease, reason string) error {
+	settlement, cancel := SettlementContext(ctx)
+	defer cancel()
+	if strings.TrimSpace(reason) == "" {
+		reason = "worker_error"
+	}
+	result, err := s.db.ExecContext(settlement, `UPDATE background_job_leases
+		SET attempts=$6, available_at=clock_timestamp()+$7::bigint * interval '1 microsecond',
+			failure_code=CASE WHEN attempts>=$6 THEN failure_code ELSE $8 END,
+			lease_token=NULL, leased_until=NULL
+		WHERE `+leaseMatch+` AND leased_until>clock_timestamp() AND attempts >= $6 - 1`,
+		append(leaseArgs(lease), s.policy.MaxAttempts, s.policy.RetryBase.Microseconds(), reason)...)
+	return leaseAffected(result, err)
+}
+
+// FinalizeTx records the dead letter in the same transaction as the domain
+// outcome of an exhausted job.
+func (s *Store) FinalizeTx(ctx context.Context, tx *sql.Tx, lease *Lease) error {
+	result, err := tx.ExecContext(ctx, `UPDATE background_job_leases
+		SET blocked_at=clock_timestamp(), lease_token=NULL, leased_until=NULL
+		WHERE `+leaseMatch+` AND leased_until>clock_timestamp() AND attempts >= $6`,
+		append(leaseArgs(lease), s.policy.MaxAttempts)...)
+	return leaseAffected(result, err)
+}
+
 func (s *Store) Claim(ctx context.Context, key Key) (*Lease, error) {
 	if key.Queue == "" || key.TenantID == "" || key.ID == "" {
 		return nil, errors.New("background job claim requires queue, tenant and job key")

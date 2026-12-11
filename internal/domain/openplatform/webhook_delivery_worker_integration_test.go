@@ -199,6 +199,104 @@ func TestWebhookDeliveryTenantLimitSpansRoutesAndReplicasOnPostgres(t *testing.T
 	}
 }
 
+func TestWebhookDeliveryPreflightConsumesLeaseBudgetOnPostgres(t *testing.T) {
+	f := newEventTestFixture(t)
+	f.subscribe(t, "https://events.example.test/hooks")
+	f.publish(t, "preflight-expiry", true, time.Now().UTC())
+	job, err := f.service.LeaseWebhookDelivery(f.ctx)
+	mustOpenPlatform(t, err)
+	if job == nil {
+		t.Fatal("missing delivery to lease")
+	}
+	var expiresAt time.Time
+	mustOpenPlatform(t, f.db.QueryRowContext(f.ctx, `UPDATE event_webhook_deliveries
+		SET lease_expires_at=clock_timestamp()+interval '2 seconds'
+		WHERE (tenant_id,subscription_id,id)=($1,$2,$3) RETURNING lease_expires_at`,
+		job.TenantID, job.SubscriptionID, job.ID).Scan(&expiresAt))
+	lock, err := f.db.BeginTx(f.ctx, nil)
+	mustOpenPlatform(t, err)
+	defer lock.Rollback()
+	_, err = lock.ExecContext(f.ctx, `LOCK TABLE event_webhook_deliveries IN ACCESS EXCLUSIVE MODE`)
+	mustOpenPlatform(t, err)
+	var blockerPID int
+	mustOpenPlatform(t, lock.QueryRowContext(f.ctx, `SELECT pg_backend_pid()`).Scan(&blockerPID))
+
+	attempt, cancel := context.WithTimeout(f.ctx, 10*time.Second)
+	defer cancel()
+	called := make(chan struct{}, 1)
+	done := make(chan error, 1)
+	go func() {
+		done <- f.service.SendWebhookDelivery(attempt, fixtureWebhookSender(func(context.Context,
+			string, string, []byte, []byte,
+		) (int, time.Duration, error) {
+			called <- struct{}{}
+			return http.StatusNoContent, 0, nil
+		}), bytes.Repeat([]byte{3}, 32), *job)
+	}()
+	poll := time.NewTicker(10 * time.Millisecond)
+	defer poll.Stop()
+	for {
+		var startedBeforeExpiry, leaseExpired bool
+		mustOpenPlatform(t, f.db.QueryRowContext(attempt, `SELECT EXISTS (
+			SELECT 1 FROM pg_stat_activity WHERE datname=current_database() AND query_start < $2
+			AND $1 = ANY(pg_blocking_pids(pid))
+		), clock_timestamp() >= $2`, blockerPID, expiresAt).Scan(&startedBeforeExpiry, &leaseExpired))
+		if leaseExpired && startedBeforeExpiry {
+			break
+		}
+		select {
+		case <-poll.C:
+		case <-attempt.Done():
+			t.Fatal("sender preflight did not wait across the lease expiration")
+		}
+	}
+	mustOpenPlatform(t, lock.Commit())
+	mustOpenPlatform(t, <-done)
+	select {
+	case <-called:
+		t.Fatal("expired preflight reached the sender")
+	default:
+	}
+	recovered, err := f.service.LeaseWebhookDelivery(f.ctx)
+	mustOpenPlatform(t, err)
+	if recovered == nil || recovered.ID != job.ID || recovered.LeaseToken == job.LeaseToken {
+		t.Fatalf("expired preflight did not leave the original delivery recoverable: %+v", recovered)
+	}
+}
+
+func TestWebhookDeliveryInFlightSenderUsesEarlierLeaseDeadlineOnPostgres(t *testing.T) {
+	f := newEventTestFixture(t)
+	f.subscribe(t, "https://events.example.test/hooks")
+	f.publish(t, "transport-expiry", true, time.Now().UTC())
+	job, err := f.service.LeaseWebhookDelivery(f.ctx)
+	mustOpenPlatform(t, err)
+	if job == nil {
+		t.Fatal("missing delivery to lease")
+	}
+	execOpenPlatform(t, f.ctx, f.db, `UPDATE event_webhook_deliveries
+		SET lease_expires_at=clock_timestamp()+interval '2 seconds'
+		WHERE (tenant_id,subscription_id,id)=($1,$2,$3)`, job.TenantID, job.SubscriptionID, job.ID)
+	attempt, cancel := context.WithTimeout(f.ctx, 10*time.Second)
+	defer cancel()
+	parentDeadline, _ := attempt.Deadline()
+	var senderDeadline time.Time
+	var timedOut bool
+	mustOpenPlatform(t, f.service.SendWebhookDelivery(attempt, fixtureWebhookSender(func(ctx context.Context,
+		_, _ string, _, _ []byte,
+	) (int, time.Duration, error) {
+		senderDeadline, _ = ctx.Deadline()
+		if senderDeadline.IsZero() || !senderDeadline.Before(parentDeadline) || time.Until(senderDeadline) > 2*time.Second {
+			t.Fatalf("sender deadline %s did not fit inside the remaining lease", senderDeadline)
+		}
+		<-ctx.Done()
+		timedOut = ctx.Err() == context.DeadlineExceeded
+		return 0, 0, ctx.Err()
+	}), bytes.Repeat([]byte{3}, 32), *job))
+	if !timedOut || attempt.Err() != nil {
+		t.Fatalf("sender did not time out independently of its worker: deadline=%s, attempt=%v", senderDeadline, attempt.Err())
+	}
+}
+
 func TestWebhookDeliveryCircuitUsesDetachedTimeoutSettlementOnPostgres(t *testing.T) {
 	f := newEventTestFixture(t)
 	sub := f.subscribe(t, "https://slow.example.test/hooks")

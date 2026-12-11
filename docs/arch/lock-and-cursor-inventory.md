@@ -19,7 +19,7 @@
 | [internal/domain/automation/worker.go:176](../../internal/domain/automation/worker.go#L176) | `runAutomationEventProject` | `pg_try_advisory_xact_lock(hashtextextended(` |
 | [internal/domain/automation/worker_jobs.go:40](../../internal/domain/automation/worker_jobs.go#L40) | `selectScheduledAutomationJobEnd` | `FOR UPDATE OF p SKIP LOCKED` |
 | [internal/domain/automation/worker_jobs.go:113](../../internal/domain/automation/worker_jobs.go#L113) | `runScheduledAutomation` | `FOR UPDATE OF p SKIP LOCKED` |
-| [internal/domain/automation/worker_jobs.go:190](../../internal/domain/automation/worker_jobs.go#L190) | `settleAutomationFailure` | `FOR UPDATE` |
+| [internal/domain/automation/worker_jobs.go:213](../../internal/domain/automation/worker_jobs.go#L213) | `settleAutomationFailure` | `FOR UPDATE NOWAIT` |
 | [internal/domain/crossspace/field_bindings.go:308](../../internal/domain/crossspace/field_bindings.go#L308) | `lockCrossSpaceFieldBindingRelations` | `FOR UPDATE` |
 | [internal/domain/crossspace/relations.go:40](../../internal/domain/crossspace/relations.go#L40) | `loadCrossSpaceRelation` | `FOR UPDATE` |
 | [internal/domain/crossspace/relations.go:243](../../internal/domain/crossspace/relations.go#L243) | `lockCrossSpaceDefinitionProjects` | `FOR UPDATE OF project` |
@@ -121,7 +121,7 @@
 | [internal/domain/openplatform/webhook_delivery_enqueue.go:69](../../internal/domain/openplatform/webhook_delivery_enqueue.go#L69) | `EnqueueWebhookDeliveries` | `FOR UPDATE OF s SKIP LOCKED` |
 | [internal/domain/openplatform/webhook_delivery_worker.go:150](../../internal/domain/openplatform/webhook_delivery_worker.go#L150) | `claimWebhookDeliveryTx` | `FOR UPDATE OF d SKIP LOCKED` |
 | [internal/domain/openplatform/webhook_delivery_worker.go:197](../../internal/domain/openplatform/webhook_delivery_worker.go#L197) | `ArchiveWebhookDeliveries` | `FOR UPDATE OF d SKIP LOCKED` |
-| [internal/domain/openplatform/webhook_delivery_worker.go:251](../../internal/domain/openplatform/webhook_delivery_worker.go#L251) | `finishWebhookDelivery` | `FOR UPDATE OF d` |
+| [internal/domain/openplatform/webhook_delivery_worker.go:268](../../internal/domain/openplatform/webhook_delivery_worker.go#L268) | `finishWebhookDelivery` | `FOR UPDATE OF d` |
 | [internal/domain/planning/cross_project_node_start_worker.go:85](../../internal/domain/planning/cross_project_node_start_worker.go#L85) | `runClaimedCrossProjectNodeStart` | `FOR UPDATE SKIP LOCKED` |
 | [internal/domain/planning/cross_project_node_start_worker.go:95](../../internal/domain/planning/cross_project_node_start_worker.go#L95) | `runClaimedCrossProjectNodeStart` | `FOR UPDATE SKIP LOCKED` |
 | [internal/domain/planning/cross_project_node_start_worker.go:120](../../internal/domain/planning/cross_project_node_start_worker.go#L120) | `runClaimedCrossProjectNodeStart` | `FOR UPDATE` |
@@ -210,8 +210,8 @@
 | [internal/planningkit/schedule_graph_lock.go:12](../../internal/planningkit/schedule_graph_lock.go#L12) | `ScheduleGraphReadLockSQL` | `pg_advisory_xact_lock_shared(key) FROM keys ORDER BY key` |
 | [internal/planningkit/schedule_graph_lock.go:17](../../internal/planningkit/schedule_graph_lock.go#L17) | `ScheduleGraphWriteLockSQL` | `pg_advisory_xact_lock(key) FROM keys ORDER BY key` |
 | [internal/platform/jobs/delivery.go:26](../../internal/platform/jobs/delivery.go#L26) | `TryLockDeliveryTenantTx` | `pg_try_advisory_xact_lock(hashtextextended(` |
-| [internal/platform/jobs/store.go:189](../../internal/platform/jobs/store.go#L189) | `Fence` | `FOR UPDATE` |
-| [internal/platform/jobs/store.go:248](../../internal/platform/jobs/store.go#L248) | `FailTx` | `FOR UPDATE` |
+| [internal/platform/jobs/store.go:222](../../internal/platform/jobs/store.go#L222) | `Fence` | `FOR UPDATE` |
+| [internal/platform/jobs/store.go:281](../../internal/platform/jobs/store.go#L281) | `FailTx` | `FOR UPDATE` |
 | [internal/platform/schema/migrate.go:48](../../internal/platform/schema/migrate.go#L48) | `Migrate` | `pg_advisory_xact_lock(49464612282)` |
 | [internal/platform/schema/migrate.go:120](../../internal/platform/schema/migrate.go#L120) | `SeedDemo` | `pg_advisory_xact_lock(49464612283)` |
 | [internal/query/metrics/notification_digest.go:268](../../internal/query/metrics/notification_digest.go#L268) | `lockDigestInstallationProjects` | `FOR SHARE OF g` |

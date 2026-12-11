@@ -139,6 +139,9 @@ func (s *Service) runAutomationLease(ctx context.Context, key jobs.Key, step aut
 	}
 	execution, stop := s.workerJobs.KeepAlive(ctx, lease)
 	defer stop()
+	if s.workerJobs.RequiresFinalization(lease) {
+		return s.finalizeAutomationJob(ctx, key, lease, "", terminal)
+	}
 	advanced, err := step(execution, lease)
 	if advanced && err == nil {
 		return true, nil
@@ -165,9 +168,7 @@ func (s *Service) runAutomationLease(ctx context.Context, key jobs.Key, step aut
 	var blocked bool
 	var settlementErr error
 	if s.workerJobs.IsFinalAttempt(lease) {
-		settlement, cancel := jobs.SettlementContext(ctx)
-		defer cancel()
-		blocked, settlementErr = s.settleAutomationFailure(settlement, key, lease, reason, terminal)
+		blocked, settlementErr = s.finalizeAutomationJob(ctx, key, lease, reason, terminal)
 	} else {
 		// Transient failures never wait on another automation queue's project lock.
 		_, settlementErr = s.workerJobs.Fail(ctx, lease, reason)
@@ -176,6 +177,28 @@ func (s *Service) runAutomationLease(ctx context.Context, key jobs.Key, step aut
 		settlementErr = nil
 	}
 	return blocked, errors.Join(err, settlementErr)
+}
+
+func (s *Service) finalizeAutomationJob(ctx context.Context, key jobs.Key, lease *jobs.Lease, reason string, terminal automationDeadLetter) (bool, error) {
+	settlement, cancel := jobs.SettlementContext(ctx)
+	defer cancel()
+	blocked, err := s.settleAutomationFailure(settlement, key, lease, reason, terminal)
+	if err == nil {
+		return blocked, nil
+	}
+	if errors.Is(err, jobs.ErrLeaseLost) {
+		return false, nil
+	}
+	// Preserve the last failure before retrying only the terminal transition.
+	// The cap and delay are durable even while a foreground project lock remains held.
+	deferErr := s.workerJobs.DeferFinalization(ctx, lease, reason)
+	if errors.Is(deferErr, jobs.ErrLeaseLost) {
+		return false, nil
+	}
+	if state, _ := platformdb.SQLState(err); state == "55P03" && deferErr == nil {
+		return false, nil
+	}
+	return false, errors.Join(err, deferErr)
 }
 
 func (s *Service) settleAutomationFailure(ctx context.Context, key jobs.Key, lease *jobs.Lease, reason string, terminal automationDeadLetter) (bool, error) {
@@ -187,16 +210,24 @@ func (s *Service) settleAutomationFailure(ctx context.Context, key jobs.Key, lea
 	// An exclusive project lock covers the shared event path as well as every
 	// scheduled path. No domain change can overtake terminal advancement.
 	var projectID string
-	lockErr := tx.QueryRowContext(ctx, `SELECT id FROM projects WHERE (tenant_id,id)=($1,$2) FOR UPDATE`,
+	lockErr := tx.QueryRowContext(ctx, `SELECT id FROM projects WHERE (tenant_id,id)=($1,$2) FOR UPDATE NOWAIT`,
 		key.TenantID, key.ScopeID).Scan(&projectID)
 	if lockErr != nil && !errors.Is(lockErr, sql.ErrNoRows) {
 		return false, lockErr
 	}
-	failure, err := s.workerJobs.FailTx(ctx, tx, lease, reason)
-	if err != nil {
-		return false, err
+	blocked := s.workerJobs.RequiresFinalization(lease)
+	if blocked {
+		if err := s.workerJobs.FinalizeTx(ctx, tx, lease); err != nil {
+			return false, err
+		}
+	} else {
+		failure, err := s.workerJobs.FailTx(ctx, tx, lease, reason)
+		if err != nil {
+			return false, err
+		}
+		blocked = failure.Blocked
 	}
-	if failure.Blocked && lockErr == nil {
+	if blocked && lockErr == nil {
 		if err := terminal(ctx, tx, key); err != nil {
 			return false, err
 		}
@@ -204,5 +235,5 @@ func (s *Service) settleAutomationFailure(ctx context.Context, key jobs.Key, lea
 	if err := tx.Commit(); err != nil {
 		return false, err
 	}
-	return failure.Blocked, nil
+	return blocked, nil
 }

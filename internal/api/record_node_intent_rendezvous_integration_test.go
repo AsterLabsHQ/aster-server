@@ -206,6 +206,80 @@ func TestRecordNodeIntentPrivateReviewRendezvousOnPostgres(t *testing.T) {
 		node.Conclusion.DecidedByMemberID != first.MemberID || node.Conclusion.Outcome != workitemkit.NodeConclusionPassed {
 		t.Fatalf("any-owner retry did not complete with the current authorized opinion: %+v", node)
 	}
+
+	for _, recovering := range []testworld.Actor{first, second} {
+		record, err = createAPITestRecord(t, world.WorkItems, ctx, admin, project.ID, workitemkit.CreateWorkItemInput{
+			TypeID: "delivery", Title: "恢复已停止的会签 " + recovering.MemberID,
+			RoleAssignments: map[string][]string{"lead": {first.MemberID}, "developer": {second.MemberID}, "qa": {second.MemberID}},
+		}, "")
+		must(t, err)
+		firstKey, secondKey := record.ID+"-first", record.ID+"-second"
+		firstVote, secondVote := command(first, "go", form), command(second, "go", nil)
+		exhausted, pending := enqueue(first, firstKey, firstVote), enqueue(second, secondKey, secondVote)
+		// Leave the other vote available to the rendezvous, without letting
+		// its own worker mask an accidental retry of the exhausted one.
+		_, err = db.ExecContext(ctx, `UPDATE record_node_intents SET next_attempt_at='infinity'::timestamptz
+			WHERE (tenant_id,project_id,id)=($1,$2,$3)`, admin.TenantID, project.ID, pending.ID)
+		must(t, err)
+		_, err = db.ExecContext(ctx, `UPDATE record_node_intents SET failures=9
+			WHERE (tenant_id,project_id,id)=($1,$2,$3)`, admin.TenantID, project.ID, exhausted.ID)
+		must(t, err)
+		_, err = db.ExecContext(ctx, `INSERT INTO background_job_leases (queue_kind,tenant_id,scope_id,job_key,attempts)
+			VALUES ('record_node_intent',$1,$2,$3,9)`, admin.TenantID, project.ID, exhausted.ID)
+		must(t, err)
+		_, err = db.ExecContext(ctx, `ALTER TABLE audit_events ADD CONSTRAINT fixture_stop_durable_vote
+			CHECK (event_type <> 'work_item.node_confirmed') NOT VALID`)
+		must(t, err)
+		worked, err := nodeWorker.RunNextRecordNodeIntent(ctx)
+		if !worked || err == nil {
+			t.Fatalf("tenth attempt did not report an execution failure: worked=%t err=%v", worked, err)
+		}
+		_, err = db.ExecContext(ctx, `ALTER TABLE audit_events DROP CONSTRAINT fixture_stop_durable_vote`)
+		must(t, err)
+		state(exhausted, "pending", "intent_technical_failure")
+		private()
+		var failures int
+		var blocked bool
+		readStopped := func() {
+			t.Helper()
+			must(t, db.QueryRowContext(ctx, `SELECT attempts,blocked_at IS NOT NULL FROM background_job_leases
+				WHERE (queue_kind,tenant_id,scope_id,job_key)=('record_node_intent',$1,$2,$3)`,
+				admin.TenantID, project.ID, exhausted.ID).Scan(&failures, &blocked))
+			if failures != 10 || !blocked {
+				t.Fatalf("durable vote queued another automatic attempt: attempts=%d blocked=%t", failures, blocked)
+			}
+		}
+		readStopped()
+		_, err = db.ExecContext(ctx, `UPDATE record_node_intents SET next_attempt_at=clock_timestamp()
+			WHERE (tenant_id,project_id,id)=($1,$2,$3)`, admin.TenantID, project.ID, exhausted.ID)
+		must(t, err)
+		if replay := enqueue(first, firstKey, firstVote); replay != exhausted {
+			t.Fatalf("same-key retry changed the immutable acceptance receipt: %+v", replay)
+		}
+		worked, err = nodeWorker.RunNextRecordNodeIntent(ctx)
+		must(t, err)
+		if worked {
+			t.Fatal("exhausted lease was polled again after its backoff elapsed")
+		}
+
+		if recovering.MemberID == first.MemberID {
+			fresh := enqueue(first, record.ID+"-fresh", firstVote)
+			state(exhausted, "revoked", "superseded")
+			run()
+			state(fresh, "applied", "")
+			state(pending, "applied", "")
+		} else {
+			fresh := enqueue(second, record.ID+"-peer", secondVote)
+			state(pending, "revoked", "superseded")
+			run()
+			state(fresh, "applied", "")
+			state(exhausted, "applied", "")
+		}
+		readStopped()
+		if got := auditVoters(); !slices.Equal(got, []string{second.MemberID, first.MemberID}) {
+			t.Fatalf("explicit recovery did not apply exactly one vote from each member: %v", got)
+		}
+	}
 }
 
 func TestRecordNodeIntentUnfencedRecursiveAudiencesFailClosedOnPostgres(t *testing.T) {

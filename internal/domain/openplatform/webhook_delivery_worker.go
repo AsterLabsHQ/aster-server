@@ -207,31 +207,48 @@ const activeWebhookLease = `d.tenant_id = $1 AND d.subscription_id = $2 AND d.id
 	AND d.status = 'leased' AND d.lease_token = $4 AND d.lease_expires_at > statement_timestamp()`
 
 func (s *Service) CheckWebhookDelivery(ctx context.Context, job WebhookJob) (bool, error) {
+	deadline, err := s.webhookDispatchDeadline(ctx, job)
+	return !deadline.IsZero(), err
+}
+
+func (s *Service) webhookDispatchDeadline(ctx context.Context, job WebhookJob) (time.Time, error) {
 	payload, err := json.Marshal(job.Event)
 	if err != nil {
-		return false, err
+		return time.Time{}, err
 	}
 	var currentPayload []byte
 	var projectID, eventID, eventType string
+	var remainingMicros int64
 	// A still-visible event may have lost fields since it was leased. Compare the exact
 	// public projection that the transport signs. Re-leasing builds a fresh body.
-	err = s.tx.DB().QueryRowContext(ctx, `SELECT s.project_id, d.event_id, d.event_type, (`+webhookDeliveryCustomerPayloadSQL+`)
+	// Pair the server's statement-relative lease budget with an earlier monotonic
+	// local timestamp so pool waits, query execution and projection consume it.
+	started := time.Now()
+	err = s.tx.DB().QueryRowContext(ctx, `SELECT s.project_id, d.event_id, d.event_type, (`+webhookDeliveryCustomerPayloadSQL+`),
+		(extract(epoch FROM d.lease_expires_at - statement_timestamp()) * 1000000)::bigint
 		FROM event_webhook_deliveries d
 		JOIN event_subscriptions s ON (s.tenant_id, s.id) = (d.tenant_id, d.subscription_id)
 		WHERE `+activeWebhookLease+` AND `+webhookSubscriptionAuthorized,
-		job.TenantID, job.SubscriptionID, job.ID, job.LeaseToken).Scan(&projectID, &eventID, &eventType, &currentPayload)
+		job.TenantID, job.SubscriptionID, job.ID, job.LeaseToken).Scan(&projectID, &eventID, &eventType, &currentPayload, &remainingMicros)
 	if errors.Is(err, sql.ErrNoRows) {
-		return false, nil
+		return time.Time{}, nil
 	}
 	if err != nil || currentPayload == nil {
-		return false, err
+		return time.Time{}, err
 	}
 	current, err := projectCustomerSubscriptionEvent(currentPayload, job.TenantID, projectID, eventID, eventType)
 	if err != nil {
-		return false, err
+		return time.Time{}, err
 	}
 	currentBody, err := json.Marshal(current)
-	return bytes.Equal(payload, currentBody), err
+	if err != nil || !bytes.Equal(payload, currentBody) {
+		return time.Time{}, err
+	}
+	deadline := started.Add(time.Duration(remainingMicros) * time.Microsecond)
+	if !time.Now().Before(deadline) {
+		return time.Time{}, nil
+	}
+	return deadline, nil
 }
 
 func (s *Service) FinishWebhookDelivery(ctx context.Context, job WebhookJob, result webhook.DeliveryResult) error {
@@ -293,12 +310,12 @@ func (s *Service) DeliverNextWebhook(ctx context.Context, sender WebhookSender, 
 // SendWebhookDelivery rechecks the persisted authorization and payload right
 // before signing and sending a claimed delivery.
 func (s *Service) SendWebhookDelivery(ctx context.Context, sender WebhookSender, master []byte, job WebhookJob) error {
-	allowed, err := s.CheckWebhookDelivery(ctx, job)
+	deadline, err := s.webhookDispatchDeadline(ctx, job)
 	if err != nil {
 		return errors.Join(err, s.finishWebhookDelivery(ctx, job, webhook.DeliveryResult{FailureReason: "network_error"}, false))
 	}
-	if !allowed {
-		return err
+	if deadline.IsZero() {
+		return nil
 	}
 	if len(job.SigningSeed) != 32 {
 		return s.finishWebhookDelivery(ctx, job, webhook.DeliveryResult{FailureReason: "signing_unavailable"}, false)
@@ -308,7 +325,12 @@ func (s *Service) SendWebhookDelivery(ctx context.Context, sender WebhookSender,
 		return s.finishWebhookDelivery(ctx, job, webhook.DeliveryResult{FailureReason: "delivery_error"}, false)
 	}
 	secret := webhook.DeriveSecret(master, job.SubscriptionID, job.SigningSeed)
-	status, retryAfter, sendErr := sender.Send(ctx, job.EndpointURL, job.ID, secret, payload)
+	send, cancel := context.WithDeadline(ctx, deadline)
+	defer cancel()
+	if send.Err() != nil {
+		return s.finishWebhookDelivery(ctx, job, webhook.DeliveryResult{FailureReason: "network_error"}, false)
+	}
+	status, retryAfter, sendErr := sender.Send(send, job.EndpointURL, job.ID, secret, payload)
 	result := webhook.DeliveryResult{StatusCode: status, RetryAfter: retryAfter}
 	if sendErr != nil {
 		var networkError net.Error

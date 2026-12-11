@@ -137,3 +137,69 @@ func TestLeaseHeartbeatAndDetachedFailureToDLQ(t *testing.T) {
 		t.Fatalf("dead letter was reclaimed: %v, %v", retry, err)
 	}
 }
+
+func TestLeaseDefersExhaustionUntilTerminalTransactionCanCommit(t *testing.T) {
+	ctx := t.Context()
+	db := pgfixture.Open(t, ctx)
+	if err := pgfixture.SeedDemo(ctx, db); err != nil {
+		t.Fatal(err)
+	}
+	store := jobs.NewStore(db, jobs.Policy{MaxAttempts: 1})
+	key := jobs.Key{Queue: "lease_test", TenantID: "demo", ScopeID: "p", ID: "defer_terminal"}
+	lease, err := store.Claim(ctx, key)
+	if err != nil || lease == nil {
+		t.Fatalf("claim: %v, %v", lease, err)
+	}
+	canceled, cancel := context.WithCancel(ctx)
+	cancel()
+	if err := store.DeferFinalization(canceled, lease, "attempt_timeout"); err != nil {
+		t.Fatal(err)
+	}
+	if pending, err := store.Claim(ctx, key); pending != nil || err != nil {
+		t.Fatalf("terminal retry skipped delay: %v, %v", pending, err)
+	}
+	makeDue := func() {
+		t.Helper()
+		if _, err := db.ExecContext(ctx, `UPDATE background_job_leases SET available_at=clock_timestamp() WHERE job_key=$1`, key.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	makeDue()
+	pending, err := store.Claim(ctx, key)
+	if err != nil || pending == nil || pending.Attempts != 1 || !store.RequiresFinalization(pending) {
+		t.Fatalf("expected an attempt-cap lease: %#v, %v", pending, err)
+	}
+	if err := store.DeferFinalization(canceled, pending, "lock_busy"); err != nil {
+		t.Fatal(err)
+	}
+	makeDue()
+	current, err := store.Claim(ctx, key)
+	if err != nil || current == nil || current.Attempts != 1 || !store.RequiresFinalization(current) {
+		t.Fatalf("finalization retry changed attempt count: %#v, %v", current, err)
+	}
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	if err := store.FinalizeTx(ctx, tx, pending); !errors.Is(err, jobs.ErrLeaseLost) {
+		t.Fatalf("stale owner finalized exhausted work: %v", err)
+	}
+	if err := store.FinalizeTx(ctx, tx, current); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	var blocked bool
+	var reason string
+	if err := db.QueryRowContext(ctx, `SELECT blocked_at IS NOT NULL, failure_code FROM background_job_leases WHERE job_key=$1`, key.ID).Scan(&blocked, &reason); err != nil {
+		t.Fatal(err)
+	}
+	if !blocked || reason != "attempt_timeout" {
+		t.Fatalf("lost finalization status or execution failure: %v, %q", blocked, reason)
+	}
+	if pending, err := store.Claim(ctx, key); pending != nil || err != nil {
+		t.Fatalf("finalized job was re-claimed: %v, %v", pending, err)
+	}
+}
