@@ -18,7 +18,7 @@
 
 以成功操作返回的资源 ID 和请求 ID 生成预期审计清单，再用规则版本及指定收件人生成预期自动化和通知清单。分别对比审计、Outbox、中继、拉取、投递和通知的标识及坐标，检查额外、缺失、重复、错序、错误收件人、终态和水位。客户拉取使用真实不透明游标，每项目独立校验顺序。Webhook 按订阅和事件标识对账，允许传输顺序变化。读写性能分别统计。锁等待统计为每 100 ms 的观测样本，连接池等待包含业务请求与同池后台任务。
 
-早期真实试跑使用原始 `bbff862`，发现有 2,126 条待投递时仅完成 29 条，CPU 时间集中在每次认领先扫描所有到期任务的 `WITH stale`。该轮在保留证据后结束。修复把在线认领的权限及截止时间判断下沉到已经锁定的单条候选，显式批量归档保持独立。两版正式对比均应用同一处修复，隔离四批项目锁改造的影响。
+早期真实试跑使用原始 `bbff862`，发现有 2,126 条待投递时仅完成 29 条，单次采样显示，每次认领先扫描到期任务的 `WITH stale` 已运行 5.9 秒，当时无 PostgreSQL 等待事件。该轮在保留证据后结束。修复把在线认领的权限及截止时间判断下沉到已经锁定的单条候选，显式批量归档保持独立。两版正式对比均应用同一处修复，隔离四批项目锁改造的影响。
 
 ## 签收结果
 
@@ -104,10 +104,12 @@ ones bench-write --sq6-signoff --scenarios=multi_project_200w --duration=60s --d
 
 原始 JSON 文件名按运行顺序如下。
 
-- 50 万·单项目基线 `baseline-single_project_50w.json`
-- 50 万·单项目候选 `candidate-single_project_50w.json`
-- 200 万·多项目基线 `baseline-multi_project_200w.json`
-- 200 万·多项目候选 `candidate-multi_project_200w.json`
+| 文件 | SHA-256 |
+| --- | --- |
+| `baseline-single_project_50w.json` | `fb4ac55e4d7c2e307aef8b4658774355d95fed78c2fd0ee74c415cb5fb05a200` |
+| `candidate-single_project_50w.json` | `4b8ec1af78c35f21fe40817b482de12a7cf62b1e178b213f1c251e7b88916523` |
+| `baseline-multi_project_200w.json` | `7ffb151b355026cea1302883e03ef299b721d3eb472713e8d4d0ccda2148292b` |
+| `candidate-multi_project_200w.json` | `af7769d1f18ff8aceda9df228c0f44560f6a7b8570f8416678d9ee64c4239bbd` |
 
 ## 回归覆盖
 
