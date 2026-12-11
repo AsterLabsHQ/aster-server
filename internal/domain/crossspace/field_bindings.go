@@ -58,11 +58,12 @@ func (s *Service) ReplaceProjectCrossSpaceFieldBindings(ctx context.Context, act
 	if err != nil {
 		return ProjectCrossSpaceFieldBindings{}, err
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
+	transaction, err := platformdb.BeginManaged(ctx, s.db, nil)
 	if err != nil {
 		return ProjectCrossSpaceFieldBindings{}, err
 	}
-	defer tx.Rollback()
+	defer transaction.Rollback()
+	tx := transaction.Tx
 	if err := s.collaborators.Bindings.LockTenantDirectory(ctx, tx, actor.TenantID); err != nil {
 		return ProjectCrossSpaceFieldBindings{}, err
 	}
@@ -130,7 +131,7 @@ func (s *Service) ReplaceProjectCrossSpaceFieldBindings(ctx context.Context, act
 			return ProjectCrossSpaceFieldBindings{}, err
 		}
 	}
-	return result, tx.Commit()
+	return result, transaction.Commit()
 }
 
 func (s *Service) readProjectCrossSpaceFieldBindings(ctx context.Context, tx *sql.Tx, actor actor, projectID string, configRevision int64) (ProjectCrossSpaceFieldBindings, error) {

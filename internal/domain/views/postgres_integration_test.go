@@ -7,7 +7,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -22,6 +21,7 @@ import (
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/platform/errs"
 	platformid "ones.local/backend/internal/platform/id"
+	platformschema "ones.local/backend/internal/platform/schema"
 	"ones.local/backend/internal/viewskit"
 )
 
@@ -56,23 +56,7 @@ func openViewsTestDB(t *testing.T) *sql.DB {
 	db := stdlib.OpenDB(*cfg)
 	t.Cleanup(func() { _ = db.Close() })
 
-	ddl, err := os.ReadFile(filepath.Join("..", "..", "platform", "schema", "migrations", "0001_baseline.sql"))
-	mustViews(t, err)
-	tx, err := db.BeginTx(ctx, nil)
-	mustViews(t, err)
-	defer tx.Rollback()
-	_, err = tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(49464612282)`)
-	mustViews(t, err)
-	_, err = tx.ExecContext(ctx, `CREATE TABLE schema_migrations (
-		name text PRIMARY KEY, checksum text NOT NULL, applied_at timestamptz NOT NULL DEFAULT now()
-	)`)
-	mustViews(t, err)
-	_, err = tx.ExecContext(ctx, string(ddl))
-	mustViews(t, err)
-	checksum := sha256.Sum256(ddl)
-	_, err = tx.ExecContext(ctx, `INSERT INTO schema_migrations (name,checksum) VALUES ($1,$2)`, "0001_baseline.sql", hex.EncodeToString(checksum[:]))
-	mustViews(t, err)
-	mustViews(t, tx.Commit())
+	mustViews(t, platformschema.Migrate(ctx, db))
 	return db
 }
 

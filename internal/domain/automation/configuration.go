@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"ones.local/backend/internal/automationkit"
+	"ones.local/backend/internal/eventkit"
 	platformdb "ones.local/backend/internal/platform/db"
 )
 
@@ -136,11 +137,12 @@ func (s *Service) PutAutomationRule(ctx context.Context, actor actor, projectID,
 	if input.ExpectedRevision < 0 {
 		return AutomationRule{}, invalid("invalid_revision", "预期规则修订号须为非负整数")
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
+	transaction, err := platformdb.BeginManaged(ctx, s.db, nil)
 	if err != nil {
 		return AutomationRule{}, err
 	}
-	defer tx.Rollback()
+	defer transaction.Rollback()
+	tx := transaction.Tx
 	configRevision, err := s.collaborators.AuthorizeConfiguration(ctx, tx, actor, projectID, true)
 	if err != nil {
 		return AutomationRule{}, err
@@ -169,7 +171,7 @@ func (s *Service) PutAutomationRule(ctx context.Context, actor actor, projectID,
 	if err := s.appendAutomationRuleConfigurationEvent(ctx, tx, actor, projectID, configRevision, previous, rule, eventType); err != nil {
 		return AutomationRule{}, err
 	}
-	return rule, tx.Commit()
+	return rule, transaction.Commit()
 }
 
 func (s *Service) appendAutomationRuleConfigurationEvent(ctx context.Context, tx *sql.Tx, actor actor, projectID string,
@@ -239,10 +241,20 @@ func (s *Service) saveAutomationRuleRevision(ctx context.Context, tx *sql.Tx, ac
 		return AutomationRule{}, err
 	}
 	if rule.Enabled && !automationkit.IsScheduledTrigger(rule.Trigger) {
-		// Workers consume the customer-visible stream. Internal configuration
-		// receipts do not advance the activation boundary for that stream.
-		if err := tx.QueryRowContext(ctx, `SELECT COALESCE(max(position), 0) FROM event_outbox
-			WHERE (tenant_id, project_id) = ($1, $2) AND customer_visible`, rule.TenantID, projectID).Scan(&rule.StartPosition); err != nil {
+		// Fence activation against commit-tail allocation. Store the latest
+		// customer-visible commit sequence as the rule's starting watermark.
+		head, err := eventkit.LockProjectStream(ctx, tx, rule.TenantID, projectID)
+		if err != nil {
+			return AutomationRule{}, err
+		}
+		if err := tx.QueryRowContext(ctx, `SELECT COALESCE((
+			SELECT relay.stream_sequence FROM event_relay_queue relay
+			JOIN event_outbox event ON (event.tenant_id, event.project_id, event.event_id)
+				= (relay.tenant_id, relay.scope_id, relay.event_id)
+			WHERE (relay.tenant_id, relay.scope_kind, relay.scope_id) = ($1, 'project', $2)
+				AND relay.stream_sequence <= $3 AND event.customer_visible
+			ORDER BY relay.stream_sequence DESC LIMIT 1
+		), 0)`, rule.TenantID, projectID, head).Scan(&rule.StartPosition); err != nil {
 			return AutomationRule{}, err
 		}
 	}
@@ -333,11 +345,12 @@ func (s *Service) PauseAutomationRule(ctx context.Context, actor actor, projectI
 	if expectedRevision < 1 {
 		return AutomationRule{}, invalid("invalid_revision", "预期规则修订号须为正整数")
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
+	transaction, err := platformdb.BeginManaged(ctx, s.db, nil)
 	if err != nil {
 		return AutomationRule{}, err
 	}
-	defer tx.Rollback()
+	defer transaction.Rollback()
+	tx := transaction.Tx
 	configRevision, err := s.collaborators.AuthorizeConfiguration(ctx, tx, actor, projectID, true)
 	if err != nil {
 		return AutomationRule{}, err
@@ -361,7 +374,7 @@ func (s *Service) PauseAutomationRule(ctx context.Context, actor actor, projectI
 			return AutomationRule{}, err
 		}
 	}
-	return rule.AutomationRule, tx.Commit()
+	return rule.AutomationRule, transaction.Commit()
 }
 
 func staleAutomationRule() error {

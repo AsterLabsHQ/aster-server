@@ -14,7 +14,8 @@ import (
 )
 
 const (
-	baselineName = "0001_baseline.sql"
+	baselineName    = "0001_baseline.sql"
+	eventStreamName = "0002_event_stream.sql"
 
 	DemoTenantID  = "demo"
 	DemoMemberID  = "producer"
@@ -23,6 +24,9 @@ const (
 
 //go:embed migrations/0001_baseline.sql
 var baselineSQL string
+
+//go:embed migrations/0002_event_stream.sql
+var eventStreamSQL string
 
 //go:embed demo.sql
 var demoSQL string
@@ -45,23 +49,16 @@ func Migrate(ctx context.Context, db *sql.DB, hooks ...MigrationHook) error {
 	)`); err != nil {
 		return err
 	}
-	digest := sha256.Sum256([]byte(baselineSQL))
-	checksum := hex.EncodeToString(digest[:])
-	var applied string
-	err = tx.QueryRowContext(ctx, `SELECT checksum FROM schema_migrations WHERE name = $1`, baselineName).Scan(&applied)
-	switch {
-	case err == nil:
-		if applied != checksum {
-			return fmt.Errorf("migration %s changed after it was applied", baselineName)
-		}
-	case errors.Is(err, sql.ErrNoRows):
-		if _, err := tx.ExecContext(ctx, baselineSQL); err != nil {
-			return fmt.Errorf("apply migration %s: %w", baselineName, err)
-		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO schema_migrations (name, checksum) VALUES ($1, $2)`, baselineName, checksum); err != nil {
-			return err
-		}
-	default:
+	if err := applyMigration(ctx, tx, baselineName, baselineSQL, func() error {
+		_, err := tx.ExecContext(ctx, baselineSQL)
+		return err
+	}); err != nil {
+		return err
+	}
+	if err := applyMigration(ctx, tx, eventStreamName, eventStreamSQL, func() error {
+		_, err := tx.ExecContext(ctx, eventStreamSQL)
+		return err
+	}); err != nil {
 		return err
 	}
 	for _, hook := range hooks {
@@ -73,6 +70,27 @@ func Migrate(ctx context.Context, db *sql.DB, hooks ...MigrationHook) error {
 		}
 	}
 	return tx.Commit()
+}
+
+func applyMigration(ctx context.Context, tx *sql.Tx, name, source string, execute func() error) error {
+	digest := sha256.Sum256([]byte(source))
+	checksum := hex.EncodeToString(digest[:])
+	var applied string
+	err := tx.QueryRowContext(ctx, `SELECT checksum FROM schema_migrations WHERE name = $1`, name).Scan(&applied)
+	if err == nil {
+		if applied != checksum {
+			return fmt.Errorf("migration %s changed after it was applied", name)
+		}
+		return nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	if err := execute(); err != nil {
+		return fmt.Errorf("apply migration %s: %w", name, err)
+	}
+	_, err = tx.ExecContext(ctx, `INSERT INTO schema_migrations (name, checksum) VALUES ($1, $2)`, name, checksum)
+	return err
 }
 
 func ensureFixtureTenantAdmin(ctx context.Context, tx *sql.Tx, tenantID, memberID string, userID uuid.UUID) error {

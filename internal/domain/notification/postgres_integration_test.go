@@ -2,11 +2,8 @@ package notification
 
 import (
 	"context"
-	"crypto/sha256"
 	"database/sql"
-	"encoding/hex"
 	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -16,6 +13,7 @@ import (
 
 	"ones.local/backend/internal/authz"
 	platformid "ones.local/backend/internal/platform/id"
+	platformschema "ones.local/backend/internal/platform/schema"
 )
 
 func openNotificationTestDB(t *testing.T) *sql.DB {
@@ -48,24 +46,7 @@ func openNotificationTestDB(t *testing.T) *sql.DB {
 	db := stdlib.OpenDB(*cfg)
 	t.Cleanup(func() { _ = db.Close() })
 
-	ddl, err := os.ReadFile(filepath.Join("..", "..", "platform", "schema", "migrations", "0001_baseline.sql"))
-	mustNotification(t, err)
-	tx, err := db.BeginTx(ctx, nil)
-	mustNotification(t, err)
-	defer tx.Rollback()
-	// The migration lock serializes extension setup for tests sharing the database.
-	_, err = tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(49464612282)`)
-	mustNotification(t, err)
-	_, err = tx.ExecContext(ctx, `CREATE TABLE schema_migrations (
-		name text PRIMARY KEY, checksum text NOT NULL, applied_at timestamptz NOT NULL DEFAULT now()
-	)`)
-	mustNotification(t, err)
-	_, err = tx.ExecContext(ctx, string(ddl))
-	mustNotification(t, err)
-	checksum := sha256.Sum256(ddl)
-	_, err = tx.ExecContext(ctx, `INSERT INTO schema_migrations (name,checksum) VALUES ($1,$2)`, "0001_baseline.sql", hex.EncodeToString(checksum[:]))
-	mustNotification(t, err)
-	mustNotification(t, tx.Commit())
+	mustNotification(t, platformschema.Migrate(ctx, db))
 	return db
 }
 

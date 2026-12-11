@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -16,6 +15,7 @@ import (
 
 	"ones.local/backend/internal/crossspacekit"
 	platformid "ones.local/backend/internal/platform/id"
+	platformschema "ones.local/backend/internal/platform/schema"
 )
 
 func TestRelationTransitionRollsBackBothEndpointsOnPostgres(t *testing.T) {
@@ -131,22 +131,7 @@ func openCrossSpaceIntegrationDB(t *testing.T) *sql.DB {
 	db := stdlib.OpenDB(*cfg)
 	t.Cleanup(func() { _ = db.Close() })
 
-	baseline, err := os.ReadFile(filepath.Join("..", "..", "platform", "schema", "migrations", "0001_baseline.sql"))
-	mustCrossSpaceTest(t, err)
-	ctx := t.Context()
-	tx, err := db.BeginTx(ctx, nil)
-	mustCrossSpaceTest(t, err)
-	defer tx.Rollback()
-	// Serialize extension setup with the other PostgreSQL fixtures.
-	_, err = tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(49464612282)`)
-	mustCrossSpaceTest(t, err)
-	_, err = tx.ExecContext(ctx, `CREATE TABLE schema_migrations (
-		name text PRIMARY KEY, checksum text NOT NULL, applied_at timestamptz NOT NULL DEFAULT now()
-	)`)
-	mustCrossSpaceTest(t, err)
-	_, err = tx.ExecContext(ctx, string(baseline))
-	mustCrossSpaceTest(t, err)
-	mustCrossSpaceTest(t, tx.Commit())
+	mustCrossSpaceTest(t, platformschema.Migrate(t.Context(), db))
 	return db
 }
 

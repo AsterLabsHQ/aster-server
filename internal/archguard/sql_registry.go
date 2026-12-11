@@ -33,6 +33,7 @@ type activeWritePathsRegister struct {
 type activeSchemaRegister struct {
 	SQLSHA256               string                         `yaml:"sql_sha256"`
 	ForeignKeyDeleteActions []foreignKeyDeleteActionChange `yaml:"foreign_key_delete_actions"`
+	Migrations              []archmap.SQLMigration         `yaml:"forward_migrations"`
 }
 
 type foreignKeyDeleteActionChange struct {
@@ -62,9 +63,6 @@ type writeRegistry struct {
 }
 
 func checkSQLRegistry(root string) (writeRegistry, error) {
-	if err := validateMigrationFiles(root); err != nil {
-		return writeRegistry{}, err
-	}
 	frozen, err := readSQLRegistry(root, tableRegistryPath)
 	if err != nil {
 		return writeRegistry{}, err
@@ -106,6 +104,7 @@ func applyActiveSchemaRegister(expected *archmap.SQLInventory, schema activeSche
 		return errors.New("active_schema requires a lowercase SHA-256 digest")
 	}
 	expected.SQLSHA256 = schema.SQLSHA256
+	expected.Migrations = schema.Migrations
 	for _, change := range schema.ForeignKeyDeleteActions {
 		index := slices.IndexFunc(expected.ForeignKeys, func(key archmap.SQLForeignKey) bool {
 			return key.Table == change.Table && key.Constraint == change.Constraint
@@ -179,6 +178,9 @@ func relocateSchemaInventory(expected *archmap.SQLInventory) error {
 		case path.Kind == "maintenance" && path.Entry == "migrate" &&
 			path.Function == "Migrate" && path.Source == archmap.FrozenSchemaPath+"/migrate.go":
 			path.Source = archmap.ActiveSchemaPath + "/migrate.go"
+			if slices.Equal(path.Tables, []string{"schema_migrations"}) {
+				path.Function = "applyMigration"
+			}
 		case path.Kind == "maintenance" && path.Entry == "seed-demo" &&
 			path.Function == "SeedDemo" && path.Source == archmap.FrozenSchemaPath+"/demo.sql":
 			path.Source = archmap.ActiveSchemaPath + "/demo.sql"
@@ -186,24 +188,6 @@ func relocateSchemaInventory(expected *archmap.SQLInventory) error {
 			path.Function == "ensureFixtureTenantAdmin" && path.Source == archmap.FrozenSchemaPath+"/application_management.go":
 			path.Source = archmap.ActiveSchemaPath + "/migrate.go"
 		}
-	}
-	return nil
-}
-
-func validateMigrationFiles(root string) error {
-	directory := filepath.Dir(filepath.FromSlash(archmap.ActiveBaselineSQL))
-	files, err := os.ReadDir(filepath.Join(root, directory))
-	if err != nil {
-		return err
-	}
-	var migrations []string
-	for _, file := range files {
-		if !file.IsDir() && filepath.Ext(file.Name()) == ".sql" {
-			migrations = append(migrations, file.Name())
-		}
-	}
-	if !slices.Equal(migrations, []string{filepath.Base(archmap.ActiveBaselineSQL)}) {
-		return fmt.Errorf("unexpected active migration files %v during the baseline freeze", migrations)
 	}
 	return nil
 }
@@ -393,6 +377,9 @@ func compareSQLInventory(frozen, active archmap.SQLInventory) error {
 	}
 	if frozen.SQLSHA256 != active.SQLSHA256 {
 		problems = append(problems, fmt.Errorf("active %s differs from the registered schema digest", active.SQLFile))
+	}
+	if !reflect.DeepEqual(frozen.Migrations, active.Migrations) {
+		problems = append(problems, fmt.Errorf("forward SQL migration files, digests, or writes differ from the register"))
 	}
 	if !reflect.DeepEqual(frozen.TierPolicy, active.TierPolicy) || !reflect.DeepEqual(frozen.Counts, active.Counts) {
 		problems = append(problems, fmt.Errorf("active SQL object counts or trigger tier policy differ from the register"))

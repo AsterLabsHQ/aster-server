@@ -10,6 +10,7 @@ import (
 
 	"ones.local/backend/internal/automationkit"
 	"ones.local/backend/internal/crossspacekit"
+	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/platform/errs"
 	platformid "ones.local/backend/internal/platform/id"
 )
@@ -53,11 +54,12 @@ func (s *Service) CreateCrossSpaceRecordLink(ctx context.Context, actor actor, p
 		}
 	}
 	ctx = s.transactionContext(ctx)
-	tx, err := s.db.BeginTx(ctx, nil)
+	transaction, err := platformdb.BeginManaged(ctx, s.db, nil)
 	if err != nil {
 		return CrossSpaceRecordLink{}, err
 	}
-	defer tx.Rollback()
+	defer transaction.Rollback()
+	tx := transaction.Tx
 	if err := s.lockCrossSpaceLinkProjects(ctx, tx, actor, projectID, input.TargetProjectID); err != nil {
 		return CrossSpaceRecordLink{}, err
 	}
@@ -80,7 +82,7 @@ func (s *Service) CreateCrossSpaceRecordLink(ctx context.Context, actor actor, p
 			return CrossSpaceRecordLink{}, err
 		}
 	}
-	return link, tx.Commit()
+	return link, transaction.Commit()
 }
 
 func (s *Service) createCrossSpaceRecordLinkInTransaction(ctx context.Context, tx *sql.Tx, actor actor, projectID, recordID string, input CreateCrossSpaceRecordLinkInput, view *crossspacekit.LinkView, deferredPaths *[]crossSpacePathCheck) (CrossSpaceRecordLink, error) {
@@ -265,11 +267,12 @@ func (s *Service) deleteCrossSpaceRecordLink(ctx context.Context, actor actor, p
 		return invalid("invalid_cross_space_link", "跨空间关联或工作项标识无效")
 	}
 	ctx = s.transactionContext(ctx)
-	tx, err := s.db.BeginTx(ctx, nil)
+	transaction, err := platformdb.BeginManaged(ctx, s.db, nil)
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
+	defer transaction.Rollback()
+	tx := transaction.Tx
 	if linkAutomationExecution(ctx, actor) != nil {
 		return errs.Forbidden("application_operation_forbidden", "应用身份不能执行此操作")
 	}
@@ -333,7 +336,7 @@ func (s *Service) deleteCrossSpaceRecordLink(ctx context.Context, actor actor, p
 	if err := s.appendCrossSpaceLinkEvent(ctx, tx, actor, "work_item.cross_space_unlinked", link); err != nil {
 		return err
 	}
-	return tx.Commit()
+	return transaction.Commit()
 }
 
 func (s *Service) lockCrossSpaceLinkProjects(ctx context.Context, tx *sql.Tx, actor actor, projectIDs ...string) error {

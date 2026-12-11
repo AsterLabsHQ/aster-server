@@ -82,7 +82,7 @@ func TestBaselineMigrateAndSeedIdempotencyOnPostgres(t *testing.T) {
 	must(t, db.QueryRowContext(ctx, `SELECT count(*) FROM schema_migrations`).Scan(&migrationCount))
 	must(t, db.QueryRowContext(ctx, `SELECT count(*) FROM tenants WHERE id = $1`, schema.DemoTenantID).Scan(&tenantCount))
 	must(t, db.QueryRowContext(ctx, `SELECT count(*) FROM records WHERE tenant_id = $1`, schema.DemoTenantID).Scan(&recordCount))
-	if migrationCount != 1 || tenantCount != 1 || recordCount == 0 {
+	if migrationCount != 2 || tenantCount != 1 || recordCount == 0 {
 		t.Fatalf("unexpected idempotent counts: migrations=%d tenants=%d records=%d", migrationCount, tenantCount, recordCount)
 	}
 }

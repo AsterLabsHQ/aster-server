@@ -9,7 +9,10 @@ import (
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/propagation"
 	"go.opentelemetry.io/otel/trace"
+
+	platformdb "ones.local/backend/internal/platform/db"
 )
 
 const outboxInstrumentationScope = "ones.local/backend/internal/eventkit"
@@ -41,8 +44,8 @@ type ProjectAuditAndOutboxEntry struct {
 	OccurredAt                  time.Time
 }
 
-// AppendProjectAuditAndOutboxTx records the project audit, outbox entry, and
-// relay queue entry in the caller's transaction.
+// AppendProjectAuditAndOutboxTx records the project audit and outbox entry.
+// The relay entry is written by the caller's managed transaction at commit.
 func AppendProjectAuditAndOutboxTx(ctx context.Context, tx *sql.Tx, entry ProjectAuditAndOutboxEntry) error {
 	var privateChanges, customerPayload any
 	if len(entry.PrivateChanges) > 0 {
@@ -65,7 +68,6 @@ func AppendProjectAuditAndOutboxTx(ctx context.Context, tx *sql.Tx, entry Projec
 		string(entry.Details), entry.OccurredAt, privateChanges, nullableActorID(entry.ActorWorkItemTypeReuseID)); err != nil {
 		return err
 	}
-	// A project lock precedes outbox allocation. Position orders writes within a project, not across projects.
 	outboxCtx, outboxSpan := otel.GetTracerProvider().Tracer(outboxInstrumentationScope).Start(ctx, "event_outbox.append",
 		trace.WithSpanKind(trace.SpanKindProducer),
 		trace.WithAttributes(
@@ -74,21 +76,23 @@ func AppendProjectAuditAndOutboxTx(ctx context.Context, tx *sql.Tx, entry Projec
 			attribute.String("messaging.message.id", entry.EventID),
 		),
 	)
-	if _, err := tx.ExecContext(outboxCtx, `WITH outgoing AS (
-		INSERT INTO event_outbox (event_id, tenant_id, project_id, event_type,
+	defer outboxSpan.End()
+	var position int64
+	if err := tx.QueryRowContext(outboxCtx, `INSERT INTO event_outbox (event_id, tenant_id, project_id, event_type,
 			schema_version, payload, occurred_at, customer_visible, customer_payload)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-		RETURNING tenant_id, 'project'::text AS scope_kind, project_id AS scope_id,
-			event_id, event_type, schema_version, occurred_at
-	)`+enqueueRelaySQL,
+		RETURNING position`,
 		entry.EventID, entry.TenantID, entry.ProjectID, entry.EventType,
-		entry.SchemaVersion, string(entry.Payload), entry.OccurredAt, entry.CustomerPayload != nil, customerPayload); err != nil {
+		entry.SchemaVersion, string(entry.Payload), entry.OccurredAt, entry.CustomerPayload != nil, customerPayload).Scan(&position); err != nil {
 		outboxSpan.RecordError(err)
 		outboxSpan.SetStatus(codes.Error, "event_outbox_insert_failed")
-		outboxSpan.End()
 		return err
 	}
-	outboxSpan.End()
+	if err := relayCommitBatch.Add(tx, outboxReference{position: position}); err != nil {
+		outboxSpan.RecordError(err)
+		outboxSpan.SetStatus(codes.Error, "event_relay_stage_failed")
+		return err
+	}
 	return nil
 }
 
@@ -116,33 +120,88 @@ type SpaceOutboxEntry struct {
 	OccurredAt    time.Time
 }
 
-// AppendSpaceEventOutbox records the outbox and relay entries in the caller's
-// space audit transaction.
+// AppendSpaceEventOutbox records the outbox entry in the caller's space audit
+// transaction. The managed transaction adds the relay entry at commit.
 func AppendSpaceEventOutbox(ctx context.Context, tx *sql.Tx, event SpaceOutboxEntry) error {
-	_, err := tx.ExecContext(ctx, `WITH outgoing AS (
-		INSERT INTO space_event_outbox
-			(event_id, tenant_id, space_id, event_type, schema_version, payload, occurred_at)
+	var position int64
+	err := tx.QueryRowContext(ctx, `INSERT INTO space_event_outbox
+		(event_id, tenant_id, space_id, event_type, schema_version, payload, occurred_at)
 		VALUES ($1, $2, $3, $4, $5, $6, $7)
-		RETURNING tenant_id, 'space'::text AS scope_kind, space_id AS scope_id,
-			event_id, event_type, schema_version, occurred_at
-	)`+enqueueRelaySQL,
-		event.EventID, event.TenantID, event.SpaceID, event.EventType, event.SchemaVersion, string(event.Payload), event.OccurredAt)
+		RETURNING position`,
+		event.EventID, event.TenantID, event.SpaceID, event.EventType, event.SchemaVersion, string(event.Payload), event.OccurredAt).Scan(&position)
+	if err != nil {
+		return err
+	}
+	return relayCommitBatch.Add(tx, outboxReference{position: position, space: true})
+}
+
+type outboxReference struct {
+	position int64
+	space    bool
+}
+
+var relayCommitBatch = platformdb.NewCommitBatch(flushRelayBatch)
+
+func flushRelayBatch(ctx context.Context, tx *sql.Tx, references []outboxReference) error {
+	var projectPositions, spacePositions []int64
+	for _, reference := range references {
+		if reference.space {
+			spacePositions = append(spacePositions, reference.position)
+		} else {
+			projectPositions = append(projectPositions, reference.position)
+		}
+	}
+	ctx, span := otel.GetTracerProvider().Tracer(outboxInstrumentationScope).Start(ctx, "event_relay.enqueue")
+	defer span.End()
+	carrier := propagation.MapCarrier{}
+	propagation.TraceContext{}.Inject(ctx, carrier)
+	// Rolled-back outbox rows are no longer visible to this transaction. Lock
+	// the surviving streams in C order and allocate one interval per stream.
+	_, err := tx.ExecContext(ctx, `WITH outgoing AS MATERIALIZED (
+		SELECT tenant_id, 'project'::text AS scope_kind, project_id AS scope_id,
+			position, event_id, event_type, schema_version, occurred_at
+		FROM event_outbox WHERE position = ANY($1::bigint[])
+		UNION ALL
+		SELECT tenant_id, 'space'::text, space_id,
+			position, event_id, event_type, schema_version, occurred_at
+		FROM space_event_outbox WHERE position = ANY($2::bigint[])
+	), allocated AS (
+		INSERT INTO event_relay_streams AS stream (tenant_id, scope_kind, scope_id, last_sequence)
+		SELECT tenant_id, scope_kind, scope_id, count(*) FROM outgoing
+		GROUP BY tenant_id, scope_kind, scope_id
+		ORDER BY tenant_id COLLATE "C", scope_kind COLLATE "C", scope_id COLLATE "C"
+		ON CONFLICT (tenant_id, scope_kind, scope_id) DO UPDATE
+		SET last_sequence = stream.last_sequence + EXCLUDED.last_sequence
+		RETURNING tenant_id, scope_kind, scope_id, last_sequence
+	)
+	INSERT INTO event_relay_queue (tenant_id, scope_kind, scope_id, stream_sequence,
+		event_id, event_type, schema_version, occurred_at, outbox_position, trace_parent, trace_state)
+	SELECT o.tenant_id, o.scope_kind, o.scope_id,
+		a.last_sequence - count(*) OVER stream + row_number() OVER stream_order,
+		o.event_id, o.event_type, o.schema_version, o.occurred_at, o.position, NULLIF($3, ''), NULLIF($4, '')
+	FROM outgoing o JOIN allocated a USING (tenant_id, scope_kind, scope_id)
+	WINDOW stream AS (PARTITION BY o.tenant_id, o.scope_kind, o.scope_id),
+		stream_order AS (stream ORDER BY o.position)`, projectPositions, spacePositions,
+		carrier.Get("traceparent"), carrier.Get("tracestate"))
+	if err != nil {
+		span.RecordError(err)
+		span.SetStatus(codes.Error, "event_relay_enqueue_failed")
+	}
 	return err
 }
 
-// The stream row stays locked until commit. A rollback, including a rollback
-// to a savepoint, also rolls back the sequence allocation.
-const enqueueRelaySQL = `, allocated AS (
-	INSERT INTO event_relay_streams AS stream (tenant_id, scope_kind, scope_id, last_sequence)
-	SELECT tenant_id, scope_kind, scope_id, 1 FROM outgoing
-	ON CONFLICT (tenant_id, scope_kind, scope_id) DO UPDATE
-	SET last_sequence = stream.last_sequence + 1
-	RETURNING last_sequence
-)
-INSERT INTO event_relay_queue (tenant_id, scope_kind, scope_id, stream_sequence,
-	event_id, event_type, schema_version, occurred_at)
-SELECT tenant_id, scope_kind, scope_id, last_sequence, event_id, event_type, schema_version, occurred_at
-FROM outgoing CROSS JOIN allocated`
+// LockProjectStream returns the committed stream head after fencing concurrent
+// allocation, including the project's first event. The caller holds its
+// project and authorization locks before calling.
+func LockProjectStream(ctx context.Context, tx *sql.Tx, tenantID, projectID string) (int64, error) {
+	var sequence int64
+	err := tx.QueryRowContext(ctx, `INSERT INTO event_relay_streams AS stream (tenant_id, scope_kind, scope_id, last_sequence)
+		VALUES ($1, 'project', $2, 0)
+		ON CONFLICT (tenant_id, scope_kind, scope_id) DO UPDATE
+		SET last_sequence = stream.last_sequence
+		RETURNING last_sequence`, tenantID, projectID).Scan(&sequence)
+	return sequence, err
+}
 
 const CrossSpaceLinkEventTypesSQL = `('work_item.cross_space_linked', 'work_item.cross_space_unlinked')`
 

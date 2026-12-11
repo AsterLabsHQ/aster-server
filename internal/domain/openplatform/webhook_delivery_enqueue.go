@@ -25,6 +25,7 @@ const webhookEnqueueBatch = 100
 
 type webhookOutboxRow struct {
 	Position   int64
+	Sequence   int64
 	EventID    string
 	EventType  string
 	OccurredAt time.Time
@@ -54,13 +55,14 @@ func (s *Service) EnqueueWebhookDeliveries(ctx context.Context) error {
 	err := s.tx.ReadWrite(ctx, func(tx *sql.Tx) error {
 		var tenantID, subscriptionID, projectID string
 		var start int64
-		err := tx.QueryRowContext(ctx, `SELECT s.tenant_id, s.id, s.project_id, s.start_position
+		err := tx.QueryRowContext(ctx, `SELECT s.tenant_id, s.id, s.project_id, s.start_sequence
 		FROM event_subscriptions s LEFT JOIN event_webhook_dispatch_progress p
 			ON (p.tenant_id, p.subscription_id) = (s.tenant_id, s.id)
 		WHERE `+webhookSubscriptionAuthorized+`
 		AND EXISTS (SELECT 1 FROM active_projects project WHERE (project.tenant_id, project.id) = (s.tenant_id, s.project_id))
-		AND EXISTS (SELECT 1 FROM event_outbox o
-			WHERE (o.tenant_id, o.project_id) = (s.tenant_id, s.project_id) AND o.position > COALESCE(p.position, s.start_position))
+		AND EXISTS (SELECT 1 FROM `+projectRelayOutboxSQL+`
+				WHERE (q.tenant_id, q.scope_kind, q.scope_id) = (s.tenant_id, 'project', s.project_id)
+				AND q.stream_sequence > COALESCE(p.position, s.start_sequence))
 		ORDER BY p.scanned_at NULLS FIRST, s.activated_at, s.tenant_id, s.id
 		LIMIT 1 FOR UPDATE OF s SKIP LOCKED`).Scan(&tenantID, &subscriptionID, &projectID, &start)
 		if errors.Is(err, sql.ErrNoRows) {
@@ -75,32 +77,32 @@ func (s *Service) EnqueueWebhookDeliveries(ctx context.Context) error {
 		WHERE tenant_id = $1 AND subscription_id = $2), $3)`, tenantID, subscriptionID, start).Scan(&after); err != nil {
 			return err
 		}
-		rawRows, err := tx.QueryContext(ctx, `SELECT o.position, o.event_id, o.event_type, o.occurred_at,
+		rawRows, err := tx.QueryContext(ctx, `SELECT o.position, q.stream_sequence, o.event_id, o.event_type, o.occurred_at,
 		CASE WHEN o.event_type = ANY(s.event_types) THEN `+webhookSubscriptionOutboxPayloadSQL+` END
-		FROM event_subscriptions s JOIN event_outbox o ON (o.tenant_id, o.project_id) = (s.tenant_id, s.project_id)
-		WHERE s.tenant_id = $1 AND s.id = $2 AND o.project_id = $3 AND o.position > $4
-		ORDER BY o.position LIMIT $5`, tenantID, subscriptionID, projectID, after, webhookEnqueueBatch)
+		FROM event_subscriptions s JOIN (`+projectRelayOutboxSQL+`) ON (q.tenant_id, q.scope_id) = (s.tenant_id, s.project_id)
+		WHERE (s.tenant_id, s.id, q.scope_kind, q.scope_id) = ($1, $2, 'project', $3) AND q.stream_sequence > $4
+		ORDER BY q.stream_sequence LIMIT $5`, tenantID, subscriptionID, projectID, after, webhookEnqueueBatch)
 		if err != nil {
 			return err
 		}
 		rows, err := platformdb.ScanRows(rawRows, func(row platformdb.RowScanner) (webhookOutboxRow, error) {
 			var event webhookOutboxRow
-			err := row.Scan(&event.Position, &event.EventID, &event.EventType, &event.OccurredAt, &event.Payload)
+			err := row.Scan(&event.Position, &event.Sequence, &event.EventID, &event.EventType, &event.OccurredAt, &event.Payload)
 			return event, err
 		})
 		if err != nil || len(rows) == 0 {
 			return err
 		}
 		batch := make([]webhookQueuedEvent, 0, len(rows))
-		lastPosition := after
+		lastSequence := after
 		for _, row := range rows {
 			if row.Payload == nil {
-				lastPosition = row.Position
+				lastSequence = row.Sequence
 				continue
 			}
 			projected, err := projectScopedSubscriptionEvent(row.Payload, tenantID, projectID, row.EventID, row.EventType)
 			if err != nil {
-				// Retain the unread position for diagnosis, but let other subscriptions take the next turn.
+				// Retain the unread event for diagnosis and let other subscriptions take the next turn.
 				projectionErr = fmt.Errorf("project webhook outbox event %s: %w", row.EventID, err)
 				break
 			}
@@ -109,7 +111,7 @@ func (s *Service) EnqueueWebhookDeliveries(ctx context.Context) error {
 				EventID: row.EventID, EventType: row.EventType,
 				OccurredAt: row.OccurredAt, Payload: projected,
 			})
-			lastPosition = row.Position
+			lastSequence = row.Sequence
 		}
 		if len(batch) > 0 {
 			raw, err := json.Marshal(batch)
@@ -125,13 +127,10 @@ func (s *Service) EnqueueWebhookDeliveries(ctx context.Context) error {
 				return err
 			}
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO event_webhook_dispatch_progress (tenant_id, subscription_id, position, scanned_at)
+		_, err = tx.ExecContext(ctx, `INSERT INTO event_webhook_dispatch_progress (tenant_id, subscription_id, position, scanned_at)
 		VALUES ($1, $2, $3, statement_timestamp()) ON CONFLICT (tenant_id, subscription_id)
-		DO UPDATE SET position = EXCLUDED.position, scanned_at = EXCLUDED.scanned_at`,
-			tenantID, subscriptionID, lastPosition); err != nil {
-			return err
-		}
-		return nil
+		DO UPDATE SET position = EXCLUDED.position, scanned_at = EXCLUDED.scanned_at`, tenantID, subscriptionID, lastSequence)
+		return err
 	})
 	if err != nil {
 		return err

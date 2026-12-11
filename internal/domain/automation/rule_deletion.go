@@ -2,17 +2,20 @@ package automation
 
 import (
 	"context"
+
+	platformdb "ones.local/backend/internal/platform/db"
 )
 
 func (s *Service) DeleteAutomationRule(ctx context.Context, actor actor, projectID, ruleID string, expectedRevision int64) error {
 	if expectedRevision < 1 {
 		return invalid("invalid_revision", "预期规则修订号须为正整数")
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
+	transaction, err := platformdb.BeginManaged(ctx, s.db, nil)
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
+	defer transaction.Rollback()
+	tx := transaction.Tx
 	configRevision, err := s.collaborators.AuthorizeConfiguration(ctx, tx, actor, projectID, true)
 	if err != nil {
 		return err
@@ -43,5 +46,5 @@ func (s *Service) DeleteAutomationRule(ctx context.Context, actor actor, project
 		"automation.rule_deleted"); err != nil {
 		return err
 	}
-	return tx.Commit()
+	return transaction.Commit()
 }

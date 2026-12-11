@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -22,6 +21,7 @@ import (
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/platform/errs"
 	platformid "ones.local/backend/internal/platform/id"
+	platformschema "ones.local/backend/internal/platform/schema"
 	"ones.local/backend/internal/reviewkit"
 	"ones.local/backend/internal/testworld/reviewfixture"
 )
@@ -429,23 +429,7 @@ func openReviewTestDB(t *testing.T) *sql.DB {
 	db := stdlib.OpenDB(*cfg)
 	t.Cleanup(func() { _ = db.Close() })
 
-	baseline, err := os.ReadFile(filepath.Join("..", "..", "platform", "schema", "migrations", "0001_baseline.sql"))
-	mustReviewFixture(t, err)
-	tx, err := db.BeginTx(t.Context(), nil)
-	mustReviewFixture(t, err)
-	defer tx.Rollback()
-	_, err = tx.ExecContext(t.Context(), `SELECT pg_advisory_xact_lock(49464612282)`)
-	mustReviewFixture(t, err)
-	_, err = tx.ExecContext(t.Context(), `CREATE TABLE schema_migrations (
-		name text PRIMARY KEY, checksum text NOT NULL, applied_at timestamptz NOT NULL DEFAULT now()
-	)`)
-	mustReviewFixture(t, err)
-	_, err = tx.ExecContext(t.Context(), string(baseline))
-	mustReviewFixture(t, err)
-	_, err = tx.ExecContext(t.Context(), `INSERT INTO schema_migrations (name,checksum) VALUES ($1,$2)`,
-		"0001_baseline.sql", fmt.Sprintf("%x", sha256.Sum256(baseline)))
-	mustReviewFixture(t, err)
-	mustReviewFixture(t, tx.Commit())
+	mustReviewFixture(t, platformschema.Migrate(t.Context(), db))
 	return db
 }
 

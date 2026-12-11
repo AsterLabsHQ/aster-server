@@ -58,11 +58,12 @@ func (s *Service) RunNextCrossSpaceSync(ctx context.Context) (bool, error) {
 }
 
 func (s *Service) consumeCrossSpaceSync(ctx context.Context, candidate crossSpaceSyncJob) (bool, error) {
-	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
+	transaction, err := platformdb.BeginManaged(ctx, s.db, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	if err != nil {
 		return false, err
 	}
-	defer tx.Rollback()
+	defer transaction.Rollback()
+	tx := transaction.Tx
 	if err := s.collaborators.Relations.LockTenantDirectory(ctx, tx, candidate.TenantID); err != nil {
 		return false, err
 	}
@@ -112,7 +113,7 @@ func (s *Service) consumeCrossSpaceSync(ctx context.Context, candidate crossSpac
 		return false, err
 	}
 	if len(endpoints) != 2 || endpoints[0].spaceID == endpoints[1].spaceID {
-		return finishCrossSpaceSync(ctx, tx, job, crossSpaceSyncSkipped, "endpoint_unavailable", 0)
+		return finishCrossSpaceSync(ctx, transaction, job, crossSpaceSyncSkipped, "endpoint_unavailable", 0)
 	}
 	var relationState string
 	err = tx.QueryRowContext(ctx, `SELECT state FROM cross_space_relations WHERE (tenant_id, id) = ($1, $2) FOR SHARE`,
@@ -121,9 +122,9 @@ func (s *Service) consumeCrossSpaceSync(ctx context.Context, candidate crossSpac
 		return false, err
 	}
 	if relationState != crossSpaceRelationActive {
-		return finishCrossSpaceSync(ctx, tx, job, crossSpaceSyncSkipped, "relation_unavailable", 0)
+		return finishCrossSpaceSync(ctx, transaction, job, crossSpaceSyncSkipped, "relation_unavailable", 0)
 	}
-	return s.runCrossSpaceSyncJob(ctx, tx, job, attempts)
+	return s.runCrossSpaceSyncJob(ctx, transaction, job, attempts)
 }
 
 func loadReadyCrossSpaceSyncJob(ctx context.Context, tx *sql.Tx, candidate crossSpaceSyncJob) (crossSpaceSyncJob, int, error) {
@@ -151,13 +152,14 @@ func loadReadyCrossSpaceSyncJob(ctx context.Context, tx *sql.Tx, candidate cross
 	return job, attempts, json.Unmarshal(rawFieldIDs, &job.FieldIDs)
 }
 
-func (s *Service) runCrossSpaceSyncJob(ctx context.Context, tx *sql.Tx, job crossSpaceSyncJob, attempts int) (bool, error) {
+func (s *Service) runCrossSpaceSyncJob(ctx context.Context, transaction *platformdb.ManagedTx, job crossSpaceSyncJob, attempts int) (bool, error) {
+	tx := transaction.Tx
 	crossedRecovery, err := s.collaborators.Worker.RecoveredSinceEnqueue(ctx, tx, job)
 	if err != nil {
 		return false, err
 	}
 	if crossedRecovery {
-		return finishCrossSpaceSync(ctx, tx, job, crossSpaceSyncSkipped, "work_item_recovered_since_event", 0)
+		return finishCrossSpaceSync(ctx, transaction, job, crossSpaceSyncSkipped, "work_item_recovered_since_event", 0)
 	}
 	if _, err := tx.ExecContext(ctx, `SAVEPOINT cross_space_sync_apply`); err != nil {
 		return false, err
@@ -187,15 +189,15 @@ func (s *Service) runCrossSpaceSyncJob(ctx context.Context, tx *sql.Tx, job cros
 			status, code, delaySeconds = crossSpaceSyncPending, "retryable_error", 1<<attempts
 		}
 	}
-	worked, err := finishCrossSpaceSync(ctx, tx, job, status, code, delaySeconds)
+	worked, err := finishCrossSpaceSync(ctx, transaction, job, status, code, delaySeconds)
 	if applyErr != nil {
 		return worked, errors.Join(fmt.Errorf("apply cross-space sync job: %w", applyErr), err)
 	}
 	return worked, err
 }
 
-func finishCrossSpaceSync(ctx context.Context, tx *sql.Tx, job crossSpaceSyncJob, status, code string, delaySeconds int) (bool, error) {
-	_, err := tx.ExecContext(ctx, `UPDATE cross_space_sync_jobs
+func finishCrossSpaceSync(ctx context.Context, transaction *platformdb.ManagedTx, job crossSpaceSyncJob, status, code string, delaySeconds int) (bool, error) {
+	_, err := transaction.Tx.ExecContext(ctx, `UPDATE cross_space_sync_jobs
 		SET status = $3, code = $4, attempts = attempts + 1, updated_at = clock_timestamp(),
 			next_attempt_at = CASE WHEN $3 = 'pending' THEN clock_timestamp() + $5::integer * interval '1 second' ELSE next_attempt_at END,
 			finished_at = CASE WHEN $3 = 'pending' THEN NULL ELSE clock_timestamp() END
@@ -203,7 +205,7 @@ func finishCrossSpaceSync(ctx context.Context, tx *sql.Tx, job crossSpaceSyncJob
 	if err != nil {
 		return false, err
 	}
-	if err := tx.Commit(); err != nil {
+	if err := transaction.Commit(); err != nil {
 		return false, err
 	}
 	return true, nil

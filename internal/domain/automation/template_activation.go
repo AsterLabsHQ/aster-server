@@ -95,11 +95,12 @@ func (s *Service) ActivateProjectAutomationTemplate(ctx context.Context, actor a
 	if input.ExpectedConfigRevision < 1 || !automationkit.ValidIdentifier(presetID) || !automationkit.ValidIdentifier(input.InstallationID) {
 		return AutomationRule{}, invalid("invalid_automation_template_activation", "请选择有效的自动化模板、项目配置修订和执行应用")
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
+	transaction, err := platformdb.BeginManaged(ctx, s.db, nil)
 	if err != nil {
 		return AutomationRule{}, err
 	}
-	defer tx.Rollback()
+	defer transaction.Rollback()
+	tx := transaction.Tx
 	revision, err := s.collaborators.AuthorizeConfiguration(ctx, tx, actor, projectID, true)
 	if err != nil {
 		return AutomationRule{}, err
@@ -124,7 +125,7 @@ func (s *Service) ActivateProjectAutomationTemplate(ctx context.Context, actor a
 		if err := s.collaborators.LockExistingRuleGrant(ctx, tx, binding.Rule); err != nil {
 			return AutomationRule{}, err
 		}
-		return binding.Rule.AutomationRule, tx.Commit()
+		return binding.Rule.AutomationRule, transaction.Commit()
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
 		return AutomationRule{}, err
@@ -148,5 +149,5 @@ func (s *Service) ActivateProjectAutomationTemplate(ctx context.Context, actor a
 		map[string]any{"presetId": presetID, "projectConfigRevision": revision, "installationId": rule.InstallationID}); err != nil {
 		return AutomationRule{}, err
 	}
-	return rule, tx.Commit()
+	return rule, transaction.Commit()
 }

@@ -13,6 +13,7 @@ import (
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/propagation"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 	"go.opentelemetry.io/otel/trace"
@@ -91,16 +92,23 @@ func TestAppendProjectAuditAndOutboxTxAndPipelineLifecycleOnPostgres(t *testing.
 	}
 
 	txManager := platformdb.NewTxManager(db)
-	if err := txManager.ReadWrite(ctx, func(tx *sql.Tx) error {
-		return eventkit.AppendProjectAuditAndOutboxTx(ctx, tx, entry)
-	}); err != nil {
+	requestCtx, requestSpan := tp.Tracer("test").Start(ctx, "incoming.request")
+	err := txManager.ReadWrite(requestCtx, func(tx *sql.Tx) error {
+		return eventkit.AppendProjectAuditAndOutboxTx(requestCtx, tx, entry)
+	})
+	requestSpan.End()
+	if err != nil {
 		t.Fatalf("AppendProjectAuditAndOutboxTx: %v", err)
 	}
 
 	// Verify event_outbox.append producer span and attributes.
 	spans := exporter.GetSpans()
 	var foundOutboxSpan bool
+	var enqueueSpan trace.SpanContext
 	for _, span := range spans {
+		if span.Name == "event_relay.enqueue" {
+			enqueueSpan = span.SpanContext
+		}
 		if span.Name != "event_outbox.append" {
 			continue
 		}
@@ -123,6 +131,9 @@ func TestAppendProjectAuditAndOutboxTxAndPipelineLifecycleOnPostgres(t *testing.
 	}
 	if !foundOutboxSpan {
 		t.Fatalf("expected event_outbox.append producer span, got %d spans", len(spans))
+	}
+	if !enqueueSpan.IsValid() || enqueueSpan.TraceID() != requestSpan.SpanContext().TraceID() {
+		t.Fatalf("relay enqueue did not continue the request trace: %+v", enqueueSpan)
 	}
 
 	// Verify audit_events + event_outbox persistence.
@@ -152,7 +163,7 @@ func TestAppendProjectAuditAndOutboxTxAndPipelineLifecycleOnPostgres(t *testing.
 	invalidOutbox := entry
 	invalidOutbox.EventID = "evt-eventkit-invalid-outbox"
 	invalidOutbox.SchemaVersion = 0
-	err := txManager.ReadWrite(ctx, func(tx *sql.Tx) error {
+	err = txManager.ReadWrite(ctx, func(tx *sql.Tx) error {
 		return eventkit.AppendProjectAuditAndOutboxTx(ctx, tx, invalidOutbox)
 	})
 	if err == nil {
@@ -215,6 +226,13 @@ func TestAppendProjectAuditAndOutboxTxAndPipelineLifecycleOnPostgres(t *testing.
 	}
 	if lease == nil || lease.Event.EventID != entry.EventID || lease.Event.Sequence != 1 {
 		t.Fatalf("unexpected relay lease: %+v", lease)
+	}
+	origin := propagation.TraceContext{}.Extract(ctx, propagation.MapCarrier{
+		"traceparent": lease.TraceParent, "tracestate": lease.TraceState,
+	})
+	leasedSpan := trace.SpanContextFromContext(origin)
+	if leasedSpan.TraceID() != enqueueSpan.TraceID() || leasedSpan.SpanID() != enqueueSpan.SpanID() {
+		t.Fatalf("relay lease lost the transaction trace across commit: %+v", leasedSpan)
 	}
 	completed, err := svc.CompleteEventRelay(ctx, *lease)
 	if err != nil || !completed {

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"ones.local/backend/internal/automationkit"
+	platformdb "ones.local/backend/internal/platform/db"
 )
 
 const automationDeadlineSettingsSQL = `
@@ -163,11 +164,12 @@ func (s *Service) scheduledAutomationProject(ctx context.Context, tx *sql.Tx, ro
 // RunNextDeadlineAutomation consumes one due occurrence. Each project command
 // and this worker take the same project lock before acting on its records.
 func (s *Service) RunNextDeadlineAutomation(ctx context.Context, now time.Time) (bool, error) {
-	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
+	transaction, err := platformdb.BeginManaged(ctx, s.db, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	if err != nil {
 		return false, err
 	}
-	defer tx.Rollback()
+	defer transaction.Rollback()
+	tx := transaction.Tx
 	now = now.UTC()
 	tenantID, projectID, err := s.scheduledAutomationProject(ctx, tx, tx.QueryRowContext(ctx,
 		lockScheduledAutomationProjectStart+automationDeadlineQueueSQL+lockScheduledAutomationProjectEnd, now, automationExecutorScopes))
@@ -200,7 +202,7 @@ func (s *Service) RunNextDeadlineAutomation(ctx context.Context, now time.Time) 
 	if err := s.processAutomationDeadlineCandidate(ctx, tx, rule, configRevision, candidate); err != nil {
 		return false, err
 	}
-	if err := tx.Commit(); err != nil {
+	if err := transaction.Commit(); err != nil {
 		return false, err
 	}
 	return true, nil

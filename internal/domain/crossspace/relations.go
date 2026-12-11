@@ -82,11 +82,12 @@ func (s *Service) CreateCrossSpaceRelation(ctx context.Context, actor actor, spa
 	if err := crossspacekit.NormalizeRelationInput(spaceID, &input); err != nil {
 		return CrossSpaceRelation{}, err
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
+	transaction, err := platformdb.BeginManaged(ctx, s.db, nil)
 	if err != nil {
 		return CrossSpaceRelation{}, err
 	}
-	defer tx.Rollback()
+	defer transaction.Rollback()
+	tx := transaction.Tx
 	if err := s.collaborators.Relations.LockTenantDirectory(ctx, tx, actor.TenantID); err != nil {
 		return CrossSpaceRelation{}, err
 	}
@@ -144,7 +145,7 @@ func (s *Service) CreateCrossSpaceRelation(ctx context.Context, actor actor, spa
 	if err := s.appendCrossSpaceRelationEvent(ctx, tx, actor, spaceID, relation, "project.cross_space_relation_proposed"); err != nil {
 		return CrossSpaceRelation{}, err
 	}
-	return relation, tx.Commit()
+	return relation, transaction.Commit()
 }
 
 func (s *Service) AcceptCrossSpaceRelation(ctx context.Context, actor actor, spaceID, id string, expectedRevision int64) (CrossSpaceRelation, error) {
@@ -159,11 +160,12 @@ func (s *Service) transitionCrossSpaceRelation(ctx context.Context, actor actor,
 	if expectedRevision < 1 {
 		return CrossSpaceRelation{}, invalid("invalid_revision", "请提供有效的跨空间关系修订号")
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
+	transaction, err := platformdb.BeginManaged(ctx, s.db, nil)
 	if err != nil {
 		return CrossSpaceRelation{}, err
 	}
-	defer tx.Rollback()
+	defer transaction.Rollback()
+	tx := transaction.Tx
 	if err := s.collaborators.Relations.LockTenantDirectory(ctx, tx, actor.TenantID); err != nil {
 		return CrossSpaceRelation{}, err
 	}
@@ -205,7 +207,7 @@ func (s *Service) transitionCrossSpaceRelation(ctx context.Context, actor actor,
 		return CrossSpaceRelation{}, conflict("stale_cross_space_relation_revision", "跨空间关系已更新，请刷新后重试")
 	}
 	if relation.State == next {
-		return relation, tx.Commit()
+		return relation, transaction.Commit()
 	}
 	if relation.State == crossSpaceRelationRevoked || (next == crossSpaceRelationActive && relation.State != crossSpaceRelationPending) {
 		return CrossSpaceRelation{}, conflict("invalid_cross_space_relation_state", "当前跨空间关系状态无法执行此操作")
@@ -228,7 +230,7 @@ func (s *Service) transitionCrossSpaceRelation(ctx context.Context, actor actor,
 	if err := s.appendCrossSpaceRelationEvent(ctx, tx, actor, spaceID, relation, eventType); err != nil {
 		return CrossSpaceRelation{}, err
 	}
-	return relation, tx.Commit()
+	return relation, transaction.Commit()
 }
 
 func lockCrossSpaceDefinitionProjects(ctx context.Context, tx *sql.Tx, tenantID string, endpoints ...CrossSpaceRelationEndpoint) error {

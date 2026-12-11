@@ -2,11 +2,8 @@ package identity_test
 
 import (
 	"context"
-	"crypto/sha256"
 	"database/sql"
-	"encoding/hex"
 	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -17,6 +14,7 @@ import (
 	"ones.local/backend/internal/authz"
 	"ones.local/backend/internal/platform/errs"
 	platformid "ones.local/backend/internal/platform/id"
+	platformschema "ones.local/backend/internal/platform/schema"
 )
 
 func openIdentityTestDB(t *testing.T, ctx context.Context, tracers ...pgx.QueryTracer) *sql.DB {
@@ -53,24 +51,7 @@ func openIdentityTestDB(t *testing.T, ctx context.Context, tracers ...pgx.QueryT
 	db := stdlib.OpenDB(*scoped)
 	t.Cleanup(func() { _ = db.Close() })
 
-	ddl, err := os.ReadFile(filepath.Join("..", "..", "platform", "schema", "migrations", "0001_baseline.sql"))
-	mustIdentity(t, err)
-	tx, err := db.BeginTx(ctx, nil)
-	mustIdentity(t, err)
-	defer tx.Rollback()
-	// Match the schema migration's serialization when tests share the extension.
-	_, err = tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(49464612282)`)
-	mustIdentity(t, err)
-	_, err = tx.ExecContext(ctx, `CREATE TABLE schema_migrations (
-		name text PRIMARY KEY, checksum text NOT NULL, applied_at timestamptz NOT NULL DEFAULT now()
-	)`)
-	mustIdentity(t, err)
-	_, err = tx.ExecContext(ctx, string(ddl))
-	mustIdentity(t, err)
-	checksum := sha256.Sum256(ddl)
-	_, err = tx.ExecContext(ctx, `INSERT INTO schema_migrations (name,checksum) VALUES ($1,$2)`, "0001_baseline.sql", hex.EncodeToString(checksum[:]))
-	mustIdentity(t, err)
-	mustIdentity(t, tx.Commit())
+	mustIdentity(t, platformschema.Migrate(ctx, db))
 	return db
 }
 

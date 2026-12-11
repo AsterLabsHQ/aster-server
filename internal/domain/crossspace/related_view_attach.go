@@ -6,6 +6,7 @@ import (
 	"database/sql"
 
 	"ones.local/backend/internal/crossspacekit"
+	platformdb "ones.local/backend/internal/platform/db"
 	platformid "ones.local/backend/internal/platform/id"
 )
 
@@ -32,11 +33,12 @@ func (s *Service) executeCrossSpaceRelatedViewAttach(ctx context.Context, actor 
 		return nil, err
 	}
 	ctx = s.transactionContext(ctx)
-	tx, err := s.db.BeginTx(ctx, nil)
+	transaction, err := platformdb.BeginManaged(ctx, s.db, nil)
 	if err != nil {
 		return nil, err
 	}
-	defer tx.Rollback()
+	defer transaction.Rollback()
+	tx := transaction.Tx
 	revisions, err := s.collaborators.LinkWrite.LockWriteProjects(ctx, tx, actor, projects)
 	if err != nil {
 		return nil, err
@@ -64,7 +66,7 @@ func (s *Service) executeCrossSpaceRelatedViewAttach(ctx context.Context, actor 
 		return nil, err
 	}
 	if commit {
-		if err := tx.Commit(); err != nil {
+		if err := transaction.Commit(); err != nil {
 			return nil, err
 		}
 	}

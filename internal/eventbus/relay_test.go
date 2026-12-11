@@ -12,6 +12,7 @@ import (
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
+	"go.opentelemetry.io/otel/trace"
 )
 
 type relayTestQueue struct {
@@ -130,11 +131,22 @@ func TestRelayEmitsWorkerSpansAndRetryMetrics(t *testing.T) {
 		Type: "work_item.created", SchemaVersion: 1, Sequence: 1,
 		OccurredAt: time.Now().UTC().Truncate(time.Microsecond),
 	}
-	queue := &relayTestQueue{lease: &Lease{Event: event, Token: "tok-1", Attempt: 1}}
+	const originTraceID = "00000000000000000000000000000005"
+	const originSpanID = "000000000000000a"
+	queue := &relayTestQueue{lease: &Lease{
+		Event: event, Token: "tok-1", Attempt: 1,
+		TraceParent: "00-" + originTraceID + "-" + originSpanID + "-01",
+		TraceState:  "example=value",
+	}}
 	publishErr := errors.New("broker down")
 	var failNext bool
 	failNext = true
 	publish := relayTestPublisher(func(ctx context.Context, _ Event) error {
+		origin := trace.SpanContextFromContext(ctx)
+		if !origin.IsRemote() || origin.TraceID().String() != originTraceID || origin.SpanID().String() != originSpanID ||
+			origin.TraceState().Get("example") != "value" {
+			t.Fatalf("publisher did not receive the durably recorded trace context: %+v", origin)
+		}
 		if failNext {
 			return publishErr
 		}
@@ -151,6 +163,12 @@ func TestRelayEmitsWorkerSpansAndRetryMetrics(t *testing.T) {
 
 	if len(recorder.Ended()) != 2 {
 		t.Fatalf("expected 2 relay spans, got %d", len(recorder.Ended()))
+	}
+	for _, span := range recorder.Ended() {
+		links := span.Links()
+		if len(links) != 1 || links[0].SpanContext.TraceID().String() != originTraceID {
+			t.Fatalf("attempt is missing a link to the source transaction: %+v", links)
+		}
 	}
 
 	var rm metricdata.ResourceMetrics
