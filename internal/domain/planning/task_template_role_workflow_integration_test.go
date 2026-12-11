@@ -157,10 +157,12 @@ func exerciseInheritedTaskTemplateCopy(t *testing.T, repo *projectfixture.World,
 		config.TaskTemplates[0].Items[1].AssigneeRoleID != "reviewer" || config.TaskTemplates[0].Items[1].WorkflowID != "verification" {
 		t.Fatalf("cloning lost portable role or workflow configuration: %+v", config.TaskTemplates)
 	}
-	workspace, err := repo.WorkItems.Workspace(ctx, workItemActor(admin), clone.ID)
+	projectRecords, err := repo.ProjectRecords(ctx, workItemActor(admin), clone.ID)
 	must(t, err)
-	if len(workspace.Records) != 0 || len(workspace.Members) != 1 || workspace.Members[0].ID != admin.MemberID {
-		t.Fatalf("copied template carried source business records or people: %+v", workspace)
+	projectMembers, err := repo.Definition.ProjectMembers(ctx, definitionActorForTest(admin), clone.ID)
+	must(t, err)
+	if len(projectRecords) != 0 || len(projectMembers) != 1 || projectMembers[0].ID != admin.MemberID {
+		t.Fatalf("copied template carried source business records or people: records=%+v members=%+v", projectRecords, projectMembers)
 	}
 	// A role binding in the template is resolved against new local instances only.
 	_, err = repo.Definition.SetProjectMember(ctx, definitionActorForTest(admin), clone.ID, "fang", "editor")

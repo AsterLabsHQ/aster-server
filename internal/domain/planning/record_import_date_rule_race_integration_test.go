@@ -117,12 +117,12 @@ func TestRecordImportReplicasDoNotCreateRowsWithoutDateRuleDiscoveryOnPostgres(t
 	if !worked {
 		t.Fatal("fresh discovery did not create the deferred row")
 	}
-	workspace, err := world.WorkItems.Workspace(ctx, workItemActor(admin), target.ID)
+	projectRecords, err := world.ProjectRecords(ctx, workItemActor(admin), target.ID)
 	must(t, err)
-	if len(workspace.Records) != 3 {
-		t.Fatalf("created %d records, want 3", len(workspace.Records))
+	if len(projectRecords) != 3 {
+		t.Fatalf("created %d records, want 3", len(projectRecords))
 	}
-	for _, record := range workspace.Records {
+	for _, record := range projectRecords {
 		plan, err := world.Planning.RecordPlan(ctx, planningActor(admin), target.ID, record.ID)
 		must(t, err)
 		if plan.PendingCrossProjectDateRules != nil || len(plan.Settings.NodeSchedules) != 1 ||

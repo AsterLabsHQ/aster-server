@@ -79,10 +79,10 @@ func exerciseTaskTemplates(t *testing.T, db *sql.DB, repo *projectfixture.World,
 	if applyErr == nil {
 		t.Fatal("expected second task creation to fail")
 	}
-	workspace, err := repo.WorkItems.Workspace(ctx, workItemActor(actor), project.ID)
+	projectRecords, err := repo.ProjectRecords(ctx, workItemActor(actor), project.ID)
 	must(t, err)
-	if len(workspace.Records) != 1 || workspace.Records[0].ID != parent.ID {
-		t.Fatalf("failed application left partially generated tasks: %+v", workspace.Records)
+	if len(projectRecords) != 1 || projectRecords[0].ID != parent.ID {
+		t.Fatalf("failed application left partially generated tasks: %+v", projectRecords)
 	}
 	var emitted int
 	must(t, db.QueryRowContext(ctx, `SELECT count(*) FROM event_outbox WHERE project_id = $1
@@ -134,15 +134,15 @@ func exerciseTaskTemplates(t *testing.T, db *sql.DB, repo *projectfixture.World,
 		first.Schedule.EstimateMinutes == nil || *first.Schedule.EstimateMinutes != estimate {
 		t.Fatalf("wrong dependency or estimate: %+v", result)
 	}
-	workspace, err = repo.WorkItems.Workspace(ctx, workItemActor(actor), project.ID)
+	storedSecond, err := repo.WorkItems.Record(ctx, workItemActor(actor), project.ID, second.ID)
 	must(t, err)
-	for _, item := range workspace.Records {
-		if item.ID == second.ID && !reflect.DeepEqual(item.PredecessorIDs, second.PredecessorIDs) {
-			t.Fatalf("dependency missing from record read model: %+v", item)
-		}
+	if !reflect.DeepEqual(storedSecond.PredecessorIDs, second.PredecessorIDs) {
+		t.Fatalf("dependency missing from record read model: %+v", storedSecond)
 	}
-	if len(workspace.Records) != 3 {
-		t.Fatalf("wrong records after applying the task template: %+v", workspace.Records)
+	items, err := repo.ProjectRecords(ctx, workItemActor(actor), project.ID)
+	must(t, err)
+	if len(items) != 3 {
+		t.Fatalf("wrong records after applying the task template: %+v", items)
 	}
 	changedInput := input
 	changedInput.AnchorDate = "2026-12-11"
@@ -165,9 +165,9 @@ func exerciseTaskTemplates(t *testing.T, db *sql.DB, repo *projectfixture.World,
 	cloneCatalog, err := repo.Planning.TaskTemplateCatalog(ctx, planningActor(actor), clone.ID)
 	must(t, err)
 	clonedTemplates := cloneCatalog.Items
-	cloneWorkspace, err := repo.WorkItems.Workspace(ctx, workItemActor(actor), clone.ID)
+	cloneRecords, err := repo.ProjectRecords(ctx, workItemActor(actor), clone.ID)
 	must(t, err)
-	if !reflect.DeepEqual(clonedTemplates, config.TaskTemplates) || len(cloneWorkspace.Records) != 0 {
+	if !reflect.DeepEqual(clonedTemplates, config.TaskTemplates) || len(cloneRecords) != 0 {
 		t.Fatalf("project template copy should inherit task rules: %+v", clonedTemplates)
 	}
 	config.TaskTemplates = []configmodel.TaskTemplate{}

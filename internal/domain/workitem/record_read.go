@@ -249,18 +249,6 @@ func scanType(row scanner) (configmodel.Type, error) {
 	return result, err
 }
 
-func scanMember(row scanner) (Member, error) {
-	var item Member
-	err := row.Scan(&item.ID, &item.Name)
-	return item, err
-}
-
-func scanLink(row scanner) (Link, error) {
-	var item Link
-	err := row.Scan(&item.RelationID, &item.SourceID, &item.TargetID)
-	return item, err
-}
-
 type recordHierarchySummary struct {
 	parent     *RecordHierarchyParent
 	childCount int64

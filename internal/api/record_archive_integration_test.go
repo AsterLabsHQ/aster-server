@@ -77,8 +77,17 @@ func TestRecordArchiveOnPostgres(t *testing.T) {
 	}
 	workspace, err := world.WorkItems.Workspace(ctx, workItemActorForAPITest(t, viewer), project.ID)
 	must(t, err)
-	if workspace.Role != "viewer" || len(workspace.Links) != 0 || slices.ContainsFunc(workspace.Records, func(record workitemkit.Record) bool { return record.ID == asset.ID }) {
-		t.Fatalf("active workspace leaked an archived work item or its connection: %+v", workspace)
+	projectRecords, err := world.ProjectRecords(ctx, workItemActorForAPITest(t, viewer), project.ID)
+	must(t, err)
+	projectLinks, err := world.ProjectLinks(ctx, workItemActorForAPITest(t, viewer), project.ID, projectRecords)
+	must(t, err)
+	if workspace.Role != "viewer" || len(projectLinks) != 0 {
+		t.Fatalf("unexpected viewer role or links to an archived record: role=%s links=%+v", workspace.Role, projectLinks)
+	}
+	for _, record := range projectRecords {
+		if record.ID == asset.ID {
+			t.Fatalf("active record list included the archived item: %+v", record)
+		}
 	}
 	name := "不应允许编辑归档项"
 	_, err = world.WorkItems.UpdateRecord(ctx, workItemActorForAPITest(t, editor), project.ID, asset.ID, workitemkit.UpdateRecordTxInput{Revision: archivedAsset.Revision, Title: &name})
@@ -161,8 +170,12 @@ func TestRecordArchiveOnPostgres(t *testing.T) {
 	}
 	workspace, err = world.WorkItems.Workspace(ctx, workItemActorForAPITest(t, actor), project.ID)
 	must(t, err)
-	if workspace.Role != "admin" || !slices.Equal(workspace.Links, []workitemkit.Link{link}) {
-		t.Fatalf("restore did not expose the original link: %+v", workspace.Links)
+	restoredItems, err := world.ProjectRecords(ctx, workItemActorForAPITest(t, actor), project.ID)
+	must(t, err)
+	restoredLinks, err := world.ProjectLinks(ctx, workItemActorForAPITest(t, actor), project.ID, restoredItems)
+	must(t, err)
+	if workspace.Role != "admin" || !slices.Equal(restoredLinks, []workitemkit.Link{link}) {
+		t.Fatalf("restore did not expose the original link: %+v", restoredLinks)
 	}
 	var lifecycleEvents int
 	must(t, db.QueryRowContext(ctx, `SELECT count(*) FROM event_outbox e JOIN audit_events a ON a.id = e.event_id

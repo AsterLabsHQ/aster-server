@@ -63,8 +63,12 @@ func TestScopedRecordReadsAndHistoricalFormsOnPostgres(t *testing.T) {
 	requireDomainError(t, repo.WorkItems.DeleteLink(ctx, workItemActorForAPITest(t, editor), project.ID, link), http.StatusNotFound, "record_not_found")
 	workspace, err := repo.WorkItems.Workspace(ctx, workItemActorForAPITest(t, editor), project.ID)
 	must(t, err)
-	if len(workspace.Records) != 1 || workspace.Records[0].ID != public.ID || len(workspace.Links) != 0 {
-		t.Fatalf("workspace exposed a restricted item or link: %#v", workspace)
+	projectRecords, err := repo.ProjectRecords(ctx, workItemActorForAPITest(t, editor), project.ID)
+	must(t, err)
+	projectLinks, err := repo.ProjectLinks(ctx, workItemActorForAPITest(t, editor), project.ID, projectRecords)
+	must(t, err)
+	if len(projectRecords) != 1 || projectRecords[0].ID != public.ID || len(projectLinks) != 0 {
+		t.Fatalf("paginated reads exposed a restricted item or link: records=%+v links=%+v", projectRecords, projectLinks)
 	}
 	for _, configuration := range []any{workspace.Definition} {
 		raw, err := json.Marshal(configuration)

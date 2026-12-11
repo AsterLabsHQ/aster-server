@@ -271,12 +271,10 @@ func TestRecordNodeFlowOnPostgres(t *testing.T) {
 	if flow.State != "completed" || flow.Status != "released" {
 		t.Fatalf("completed node flow did not project its pinned status: %+v", flow)
 	}
-	workspace, err := world.WorkItems.Workspace(ctx, workItemActorForAPITest(t, actor), project.ID)
+	stored, err := world.WorkItems.Record(ctx, workItemActorForAPITest(t, actor), project.ID, item.ID)
 	must(t, err)
-	index := slices.IndexFunc(workspace.Records, func(record workitemkit.Record) bool { return record.ID == item.ID })
-	if index < 0 || workspace.Records[index].Status != flow.Status || workspace.Records[index].Revision != flow.Revision ||
-		string(workspace.Records[index].Values["extended"]) != "false" {
-		t.Fatalf("node execution diverged from the work-item projection: %+v", workspace.Records)
+	if stored.Status != flow.Status || stored.Revision != flow.Revision || string(stored.Values["extended"]) != "false" {
+		t.Fatalf("node execution diverged from the work-item projection: %+v", stored)
 	}
 	t.Run("revoked votes stay historical and current voters can finalize", func(t *testing.T) {
 		exerciseNodeVoteRevocation(t, db, world, actor, qaOne, qaTwo, project.ID, newItem.ID)

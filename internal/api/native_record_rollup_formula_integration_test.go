@@ -182,17 +182,17 @@ func TestRecordRollupFormulasOnPostgres(t *testing.T) {
 			t.Fatalf("unexpected panorama formula record: %s", item.Record.ID)
 		}
 	}
-	workspace, err := repo.WorkItems.Workspace(ctx, workItemActorForAPITest(t, member), project.ID)
+	projectRecords, err := repo.ProjectRecords(ctx, workItemActorForAPITest(t, member), project.ID)
 	must(t, err)
 	foundRoot := false
-	for _, item := range workspace.Records {
+	for _, item := range projectRecords {
 		if item.ID == root.ID {
 			foundRoot = true
 			assertValues(item.Values, wantMember)
 		}
 	}
 	if !foundRoot {
-		t.Fatal("workspace omitted the formula root")
+		t.Fatal("project list omitted the formula root")
 	}
 	app := issueViewFixtureApp(t, repo, installViewFixtureApp(t, repo, admin, project, "关联公式读应用", "viewer",
 		[]string{openplatform.ApplicationScopeWorkItemsRead}), nil)
