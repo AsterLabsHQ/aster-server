@@ -35,7 +35,12 @@ func TestRecordNodeIntentPrivateReviewRendezvousOnPostgres(t *testing.T) {
 	flow.Nodes[2].Conclusion = nil
 	config.Types[0].FieldBindings[1].ReadRoleIDs = []string{"lead"}
 	config.Types[0].FieldBindings[1].WriteRoleIDs = []string{"lead"}
-	config.Forms[0].Fields = append(config.Forms[0].Fields, configmodel.ProjectFormField{FieldID: "evidence"})
+	config.Fields = append(config.Fields, configmodel.ProjectField{ID: "contact", Key: "contact", Name: "联系人", Kind: "member"})
+	config.Types[0].FieldBindings = append(config.Types[0].FieldBindings, configmodel.ProjectFieldBinding{FieldID: "contact"})
+	config.Forms[0].Fields = append(config.Forms[0].Fields,
+		configmodel.ProjectFormField{FieldID: "evidence"},
+		configmodel.ProjectFormField{FieldID: "contact"},
+	)
 	single := projectfixture.ReviewConclusionDefinition().Workflows[0]
 	single.ID, single.Key, single.Name = "single-review", "single-review", "任选负责人评审"
 	single.NodeFlow.Nodes[0].Conclusion = single.NodeFlow.Nodes[2].Conclusion
@@ -98,6 +103,14 @@ func TestRecordNodeIntentPrivateReviewRendezvousOnPostgres(t *testing.T) {
 		must(t, rows.Err())
 		return voters
 	}
+	confirmationsInOutbox := func() int {
+		t.Helper()
+		var count int
+		must(t, db.QueryRowContext(ctx, `SELECT count(*) FROM event_outbox
+			WHERE (tenant_id, project_id, payload#>>'{resource,id}') = ($1, $2, $3)
+				AND event_type = 'work_item.node_confirmed'`, admin.TenantID, project.ID, record.ID).Scan(&count))
+		return count
+	}
 	private := func() {
 		t.Helper()
 		view, err := world.Nodes.RecordNodeFlow(ctx, workItemActorForAPITest(t, admin), project.ID, record.ID)
@@ -106,7 +119,10 @@ func TestRecordNodeIntentPrivateReviewRendezvousOnPostgres(t *testing.T) {
 			t.Fatalf("provisional review facts reached the active attempt: %+v", node)
 		}
 		if got := auditVoters(); len(got) != 0 {
-			t.Fatalf("provisional opinions reached the public transition ledger: %v", got)
+			t.Fatalf("provisional opinions reached the transition audit: %v", got)
+		}
+		if got := confirmationsInOutbox(); got != 0 {
+			t.Fatalf("provisional opinions queued %d node confirmation events", got)
 		}
 	}
 	state := func(receipt workitemkit.RecordNodeIntentReceipt, want, diagnostic string) {
@@ -174,6 +190,9 @@ func TestRecordNodeIntentPrivateReviewRendezvousOnPostgres(t *testing.T) {
 	if got := auditVoters(); !slices.Equal(got, []string{second.MemberID, first.MemberID}) {
 		t.Fatalf("native audit lost actual authors: %v", got)
 	}
+	if got := confirmationsInOutbox(); got != 2 {
+		t.Fatalf("the completed round queued %d confirmation events, want 2", got)
+	}
 	row, err := world.WorkItems.Record(ctx, workItemActorForAPITest(t, admin), project.ID, record.ID)
 	must(t, err)
 	if string(row.Values["extended"]) != "false" || string(row.Values["evidence"]) != `"validated protected evidence"` {
@@ -184,6 +203,39 @@ func TestRecordNodeIntentPrivateReviewRendezvousOnPostgres(t *testing.T) {
 	if peerRow.Values["evidence"] != nil || string(peerRow.Values["extended"]) != "false" {
 		t.Fatalf("the other reviewer did not retain the projected branch only: %+v", peerRow.Values)
 	}
+	// A contact can leave the project between two owners' confirmations.
+	// Only the submitter of the now-invalid form needs to submit again.
+	const departingContact = "lin"
+	_, err = world.Definition.SetProjectMember(ctx, definitionActorForAPITest(t, admin), project.ID, departingContact, "editor")
+	must(t, err)
+	record, err = createAPITestRecord(t, world.WorkItems, ctx, admin, project.ID, workitemkit.CreateWorkItemInput{
+		TypeID: "delivery", Title: "联系人变更后的会签",
+		RoleAssignments: map[string][]string{"lead": {first.MemberID}, "developer": {second.MemberID}, "qa": {second.MemberID}},
+	}, "")
+	must(t, err)
+
+	contact, err := json.Marshal(departingContact)
+	must(t, err)
+	staleForm := map[string]json.RawMessage{"extended": json.RawMessage("false"), "contact": contact}
+	stale := enqueue(first, "original-contact", command(first, "go", staleForm))
+	run()
+	state(stale, "pending", "node_intent_waiting_for_countersignatures")
+
+	must(t, world.Definition.RemoveProjectMember(ctx, definitionActorForAPITest(t, admin), project.ID, departingContact))
+	valid := enqueue(second, "unaffected-consent", command(second, "go", nil))
+	run()
+	state(stale, "revoked", "invalid_member_reference")
+	state(valid, "pending", "node_intent_waiting_for_countersignatures")
+	private()
+
+	corrected := enqueue(first, "updated-contact", command(first, "go", form))
+	run()
+	state(valid, "applied", "")
+	state(corrected, "applied", "")
+	if got := confirmationsInOutbox(); got != 2 {
+		t.Fatalf("correcting the form queued %d confirmation events, want 2", got)
+	}
+
 	// The any-owner path can retry a veto without materializing the earlier
 	// negative opinion or needing a peer in the rendezvous.
 	record, err = createAPITestRecord(t, world.WorkItems, ctx, admin, project.ID, workitemkit.CreateWorkItemInput{

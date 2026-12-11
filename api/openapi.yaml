@@ -9994,8 +9994,10 @@ paths:
         Supply the caller's submissionRevision and current attempt. The caller must be an eligible
         assignee or have the exact business line grant. Supply form values and a conclusion or reason as
         the pinned operation requires. The declared submission profile may require a direct project
-        administrator. The admission receipt stays unchanged through workflow execution and expiry.
-        A node requiring all owners materializes submitted opinions in the completion transaction.
+        administrator. The admission receipt stays unchanged after acceptance.
+        For a single submission on a node requiring all owners, the opinion stays private and valid
+        for the current attempt while waiting for the other owners, subject to revalidation.
+        Accepted opinions are applied in the completion transaction.
         At most one submitted opinion supplies completion form values or an overall conclusion.
         A member can submit a revised opinion with a new key. Read the node flow for committed state.
       security:
