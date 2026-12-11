@@ -109,9 +109,9 @@
 | [internal/domain/openplatform/event_subscriptions.go:230](../../internal/domain/openplatform/event_subscriptions.go#L230) | `requireEventInstallationScope` | `FOR UPDATE` |
 | [internal/domain/openplatform/event_subscriptions.go:259](../../internal/domain/openplatform/event_subscriptions.go#L259) | `lockEventProject` | `FOR UPDATE OF p` |
 | [internal/domain/openplatform/webhook_delivery_enqueue.go:67](../../internal/domain/openplatform/webhook_delivery_enqueue.go#L67) | `EnqueueWebhookDeliveries` | `FOR UPDATE OF s SKIP LOCKED` |
-| [internal/domain/openplatform/webhook_delivery_worker.go:50](../../internal/domain/openplatform/webhook_delivery_worker.go#L50) | `LeaseWebhookDelivery` | `FOR UPDATE OF d SKIP LOCKED` |
-| [internal/domain/openplatform/webhook_delivery_worker.go:82](../../internal/domain/openplatform/webhook_delivery_worker.go#L82) | `ArchiveWebhookDeliveries` | `FOR UPDATE OF d SKIP LOCKED` |
-| [internal/domain/openplatform/webhook_delivery_worker.go:129](../../internal/domain/openplatform/webhook_delivery_worker.go#L129) | `FinishWebhookDelivery` | `FOR UPDATE OF d` |
+| [internal/domain/openplatform/webhook_delivery_worker.go:73](../../internal/domain/openplatform/webhook_delivery_worker.go#L73) | `claimWebhookDelivery` | `FOR UPDATE OF d SKIP LOCKED` |
+| [internal/domain/openplatform/webhook_delivery_worker.go:123](../../internal/domain/openplatform/webhook_delivery_worker.go#L123) | `ArchiveWebhookDeliveries` | `FOR UPDATE OF d SKIP LOCKED` |
+| [internal/domain/openplatform/webhook_delivery_worker.go:170](../../internal/domain/openplatform/webhook_delivery_worker.go#L170) | `FinishWebhookDelivery` | `FOR UPDATE OF d` |
 | [internal/domain/planning/cross_project_node_start_worker.go:41](../../internal/domain/planning/cross_project_node_start_worker.go#L41) | `RunNextCrossProjectNodeStart` | `FOR UPDATE OF p SKIP LOCKED` |
 | [internal/domain/planning/cross_project_plan_schedule_undo.go:179](../../internal/domain/planning/cross_project_plan_schedule_undo.go#L179) | `loadCrossProjectPlanScheduleUndoResult` | `FOR UPDATE` |
 | [internal/domain/planning/plan_access.go:271](../../internal/domain/planning/plan_access.go#L271) | `appInstallationAccess` | `FOR UPDATE` |
