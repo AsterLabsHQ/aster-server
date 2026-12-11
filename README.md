@@ -23,6 +23,14 @@ make docker-build     # Build pinned-digest multi-stage runtime image (uid=10001
 - Architecture guard: `internal/archguard` (enforced via `make check-arch`)
 - HTTP contract: `api/openapi.yaml` (enforced via `make check-contracts`)
 
+## Database Initialization
+
+Run `ones migrate` against an empty PostgreSQL 17 database using the schema owner
+connection, then apply `deploy/postgres/provision-runtime.sql` to grant the
+runtime role its privileges. The command loads the single `0001_baseline.sql`
+and may be rerun against the same baseline. When the baseline changes, initialize
+a fresh development database and regenerate any needed development data.
+
 ## Related Repositories
 
 - Web client: [AsterLabsHQ/aster-web](https://github.com/AsterLabsHQ/aster-web)

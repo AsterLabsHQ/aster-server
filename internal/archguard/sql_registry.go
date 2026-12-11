@@ -33,7 +33,6 @@ type activeWritePathsRegister struct {
 type activeSchemaRegister struct {
 	SQLSHA256               string                         `yaml:"sql_sha256"`
 	ForeignKeyDeleteActions []foreignKeyDeleteActionChange `yaml:"foreign_key_delete_actions"`
-	Migrations              []archmap.SQLMigration         `yaml:"forward_migrations"`
 	AddedTables             []archmap.SQLTable             `yaml:"added_tables"`
 	AddedForeignKeys        []archmap.SQLForeignKey        `yaml:"added_foreign_keys"`
 }
@@ -106,7 +105,6 @@ func applyActiveSchemaRegister(expected *archmap.SQLInventory, schema activeSche
 		return errors.New("active_schema requires a lowercase SHA-256 digest")
 	}
 	expected.SQLSHA256 = schema.SQLSHA256
-	expected.Migrations = schema.Migrations
 	expected.Tables = append(slices.Clone(expected.Tables), schema.AddedTables...)
 	expected.Counts.Tables += len(schema.AddedTables)
 	expected.ForeignKeys = append(slices.Clone(expected.ForeignKeys), schema.AddedForeignKeys...)
@@ -192,9 +190,6 @@ func relocateSchemaInventory(expected *archmap.SQLInventory) error {
 		case path.Kind == "maintenance" && path.Entry == "migrate" &&
 			path.Function == "Migrate" && path.Source == archmap.FrozenSchemaPath+"/migrate.go":
 			path.Source = archmap.ActiveSchemaPath + "/migrate.go"
-			if slices.Equal(path.Tables, []string{"schema_migrations"}) {
-				path.Function = "applyMigration"
-			}
 		case path.Kind == "maintenance" && path.Entry == "seed-demo" &&
 			path.Function == "SeedDemo" && path.Source == archmap.FrozenSchemaPath+"/demo.sql":
 			path.Source = archmap.ActiveSchemaPath + "/demo.sql"
@@ -391,9 +386,6 @@ func compareSQLInventory(frozen, active archmap.SQLInventory) error {
 	}
 	if frozen.SQLSHA256 != active.SQLSHA256 {
 		problems = append(problems, fmt.Errorf("active %s differs from the registered schema digest", active.SQLFile))
-	}
-	if !reflect.DeepEqual(frozen.Migrations, active.Migrations) {
-		problems = append(problems, fmt.Errorf("forward SQL migration files, digests, or writes differ from the register"))
 	}
 	if !reflect.DeepEqual(frozen.TierPolicy, active.TierPolicy) || !reflect.DeepEqual(frozen.Counts, active.Counts) {
 		problems = append(problems, fmt.Errorf("active SQL object counts or trigger tier policy differ from the register"))

@@ -7,8 +7,6 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
-	"fmt"
-	"io"
 	"mime"
 	"net/url"
 	"regexp"
@@ -53,12 +51,6 @@ type Store interface {
 	// RetainUpload releases a verified upload from the provider's pending-object lifecycle.
 	RetainUpload(ctx context.Context, key string) error
 	Delete(ctx context.Context, key string) error
-}
-
-// Importer transfers existing files during deployment. An identical object is
-// accepted on retry and a different object is never overwritten.
-type Importer interface {
-	Import(ctx context.Context, key string, want Object, body io.Reader) error
 }
 
 func validateKey(key string) error {
@@ -120,15 +112,4 @@ func parseEndpoint(raw string) (*url.URL, error) {
 		return nil, errors.New("invalid HTTP endpoint URL")
 	}
 	return endpoint, nil
-}
-
-func checkExisting(ctx context.Context, store Store, key string, want Object) error {
-	object, err := store.Stat(ctx, key)
-	if err != nil {
-		return fmt.Errorf("filestore: verify existing object: %w", err)
-	}
-	if object != want {
-		return ErrIntegrityMismatch
-	}
-	return nil
 }

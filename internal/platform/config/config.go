@@ -279,7 +279,7 @@ func Load(role Role, getenv func(string) string) (Config, error) {
 	}
 
 	switch role {
-	case RoleServe, RoleWorkflowJobs, RoleMigrate:
+	case RoleServe, RoleWorkflowJobs:
 		loadFileStoreConfig(&cfg.FileStore, getenv, addIssue)
 	}
 	loadDatabaseConfig(&cfg.Database, getenv, addIssue)

@@ -153,10 +153,9 @@ func TestApplicationLifecycleAndGrantRevocationOnPostgres(t *testing.T) {
 	epoch := currentEpoch(t)
 	insertSubscription := func(t *testing.T, authorizationID int64, id string) {
 		t.Helper()
-		// The subscription domain is introduced in the next commit. Seed only
-		// the dependency; grant revocation and uninstall run through the service.
+		// Seed the subscription so grant revocation and uninstall can exercise it.
 		execOpenPlatform(t, ctx, conn, `INSERT INTO event_subscriptions
-			(tenant_id,id,project_id,installation_id,authorization_id,event_types,endpoint_url,signing_seed,cursor_key,start_position,state,activated_at)
+			(tenant_id,id,project_id,installation_id,authorization_id,event_types,endpoint_url,signing_seed,cursor_key,start_sequence,state,activated_at)
 			VALUES ($1,$2,$3,$4,$5,ARRAY['work_item.created'],'https://app.example.com/callback',
 				decode(repeat('11',32),'hex'),decode(repeat('22',32),'hex'),0,'active',clock_timestamp())`,
 			tenantID, id, projectID, installationID, authorizationID)

@@ -127,7 +127,9 @@ func TestSpaceRecycleBinOnPostgres(t *testing.T) {
 	}
 	workspace, err := repo.WorkItems.Workspace(ctx, workItemActor(owner), project.ID)
 	must(t, err)
-	if workspace.Project.LifecycleRevision != project.LifecycleRevision || len(workspace.Records) != 1 || workspace.Records[0].ID != item.ID {
+	projectRecords, err := repo.ProjectRecords(ctx, workItemActor(owner), project.ID)
+	must(t, err)
+	if workspace.Project.LifecycleRevision != project.LifecycleRevision || len(projectRecords) != 1 || projectRecords[0].ID != item.ID {
 		t.Fatalf("restoration changed child project metadata or data: %+v", workspace)
 	}
 	parkedAfter, err := repo.Definition.ProjectLifecycle(ctx, definitionActorForTest(owner), child.ID)

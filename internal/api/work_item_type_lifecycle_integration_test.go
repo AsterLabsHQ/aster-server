@@ -179,10 +179,12 @@ func TestWorkItemTypeLifecycleOnPostgres(t *testing.T) {
 	if updated.Status != closed {
 		t.Fatalf("existing work lost its pinned workflow: %+v", updated)
 	}
-	workspace, err := world.WorkItems.Workspace(ctx, workItemActorForAPITest(t, admin), project.ID)
+	projectRecords, err := world.ProjectRecords(ctx, workItemActorForAPITest(t, admin), project.ID)
 	must(t, err)
-	if !slices.Contains(workspace.Links, link) {
-		t.Fatalf("existing relationship disappeared: %+v", workspace.Links)
+	projectLinks, err := world.ProjectLinks(ctx, workItemActorForAPITest(t, admin), project.ID, projectRecords)
+	must(t, err)
+	if !slices.Contains(projectLinks, link) {
+		t.Fatalf("existing relationship disappeared: %+v", projectLinks)
 	}
 
 	source := createRequirement("停用后触发自动化")

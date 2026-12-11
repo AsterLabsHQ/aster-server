@@ -20,8 +20,8 @@ const (
 
 func (reason RuntimeSchemaError) Error() string { return "runtime schema not ready: " + string(reason) }
 
-// CheckRuntimeSchema verifies a migrated schema and its required effective grants
-// without reading the private migration ledger as the runtime role.
+// CheckRuntimeSchema verifies the installed baseline and its effective grants
+// through a status view so the runtime role needs no ledger privileges.
 func CheckRuntimeSchema(ctx context.Context, db *sql.DB) error {
 	tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 	if err != nil {
@@ -38,10 +38,9 @@ func CheckRuntimeSchema(ctx context.Context, db *sql.DB) error {
 	// Resolve only the first effective schema. An unqualified view name could
 	// instead resolve to a different Ones installation later in the search path.
 	view := pgx.Identifier{schema.String, "runtime_schema_status"}.Sanitize()
-	var migrated, privilegesReady bool
-	err = tx.QueryRowContext(ctx, `SELECT COALESCE($1::text[] <@ migrations, false), COALESCE(privileges_ready, false)
-		FROM `+view, []string{baselineName, eventStreamName, jobsRuntimeName, attachmentMetadataName, attachmentBodyRetireName}).
-		Scan(&migrated, &privilegesReady)
+	var baselineReady, privilegesReady bool
+	err = tx.QueryRowContext(ctx, `SELECT COALESCE(baseline_checksum = $1, false), COALESCE(privileges_ready, false)
+		FROM `+view, baselineChecksum).Scan(&baselineReady, &privilegesReady)
 	if errors.Is(err, sql.ErrNoRows) {
 		return RuntimeSchemaMissing
 	}
@@ -57,7 +56,7 @@ func CheckRuntimeSchema(ctx context.Context, db *sql.DB) error {
 	if err != nil {
 		return err
 	}
-	if !migrated {
+	if !baselineReady {
 		return RuntimeSchemaBehind
 	}
 	if !privilegesReady {

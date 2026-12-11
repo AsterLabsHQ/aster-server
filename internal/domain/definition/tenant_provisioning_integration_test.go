@@ -137,11 +137,13 @@ func TestTenantProvisioningOnPostgres(t *testing.T) {
 	must(t, err)
 	workspace, err := repo.WorkItems.Workspace(ctx, workItemActor(admin), blank.ID)
 	must(t, err)
+	projectRecords, err := repo.ProjectRecords(ctx, workItemActor(admin), blank.ID)
+	must(t, err)
 	views, err := repo.ViewsRead.Views(ctx, testSubject(admin), blank.ID)
 	must(t, err)
 	taskTemplates, err := repo.Planning.TaskTemplateCatalog(ctx, planningActor(admin), blank.ID)
 	must(t, err)
-	if len(workspace.Types)+len(workspace.Relations)+len(workspace.Records)+len(workspace.Links)+len(views)+len(taskTemplates.Items) != 0 {
+	if len(workspace.Types)+len(workspace.Relations)+len(projectRecords)+len(views)+len(taskTemplates.Items) != 0 {
 		t.Fatalf("project creation without a template populated domain data: %+v, views=%+v, taskTemplates=%+v", workspace, views, taskTemplates)
 	}
 	for _, preset := range []struct{ id, kind, taskTemplate string }{
@@ -152,13 +154,15 @@ func TestTenantProvisioningOnPostgres(t *testing.T) {
 		must(t, err)
 		workspace, err := repo.WorkItems.Workspace(ctx, workItemActor(admin), project.ID)
 		must(t, err)
+		items, err := repo.ProjectRecords(ctx, workItemActor(admin), project.ID)
+		must(t, err)
 		found := false
 		for _, kind := range workspace.Types {
 			found = found || kind.ID == preset.kind
 		}
 		packs, err := repo.Planning.TaskTemplateCatalog(ctx, planningActor(admin), project.ID)
 		must(t, err)
-		if !found || len(workspace.Relations) == 0 || len(workspace.Records) != 0 || len(packs.Items) != 1 || packs.Items[0].ID != preset.taskTemplate {
+		if !found || len(workspace.Relations) == 0 || len(items) != 0 || len(packs.Items) != 1 || packs.Items[0].ID != preset.taskTemplate {
 			t.Fatalf("unexpected configuration for explicit %s template: %+v, packs=%+v", preset.id, workspace, packs)
 		}
 	}

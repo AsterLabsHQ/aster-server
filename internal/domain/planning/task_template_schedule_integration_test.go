@@ -206,10 +206,10 @@ func TestTaskTemplateWorkdayScheduleOnPostgres(t *testing.T) {
 	}}
 	_, err = repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, create, "workday-calendar-idempotency")
 	requireDomainError(t, err, http.StatusConflict, "stale_work_calendar_revision")
-	workspace, err := repo.WorkItems.Workspace(ctx, workItemActor(admin), project.ID)
+	projectRecords, err := repo.ProjectRecords(ctx, workItemActor(admin), project.ID)
 	must(t, err)
-	if len(workspace.Records) != 5 {
-		t.Fatalf("stale calendar left partial records: %d", len(workspace.Records))
+	if len(projectRecords) != 5 {
+		t.Fatalf("stale calendar left partial records: %d", len(projectRecords))
 	}
 	create.TaskTemplate.ExpectedCalendarRevision = &updated.Revision
 	created, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, create, "workday-calendar-idempotency")

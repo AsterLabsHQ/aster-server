@@ -84,9 +84,6 @@ type Workspace struct {
 	Types          []configmodel.Type     `json:"types"`
 	Modules        []configmodel.Module   `json:"modules"`
 	Relations      []configmodel.Relation `json:"relations"`
-	Records        []Record               `json:"records"`
-	Members        []Member               `json:"members"`
-	Links          []Link                 `json:"links"`
 	// Definition is the project's own definition at ConfigRevision.
 	Definition *configmodel.ProjectDefinition `json:"definition,omitempty"`
 }

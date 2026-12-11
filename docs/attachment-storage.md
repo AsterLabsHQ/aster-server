@@ -8,7 +8,7 @@
 
 ## 配置
 
-`serve`、`run-workflow-jobs`、`migrate` 使用同一套存储配置。外部运行工作流任务的部署也要给任务进程同一存储访问权限。未配置驱动时，申请上传、确认和签发下载链接返回 `attachment_storage_unavailable`。
+`serve` 和 `run-workflow-jobs` 使用同一套存储配置。外部运行工作流任务的部署需要给任务进程对象删除权限。未配置驱动时，申请上传、确认和签发下载链接返回 `attachment_storage_unavailable`。
 
 | 环境变量 | 用途 |
 | --- | --- |
@@ -19,7 +19,7 @@
 | `ONES_FILESTORE_S3_PUBLIC_ENDPOINT` | 签名链接使用的客户端可达地址，与后端地址不同时设置。公网使用 HTTPS |
 | `ONES_FILESTORE_S3_PATH_STYLE` | 采用路径式寻址的 MinIO 设置为 `true` |
 | `ONES_FILESTORE_S3_ACCESS_KEY_ID`、`ONES_FILESTORE_S3_SECRET_ACCESS_KEY`、`ONES_FILESTORE_S3_SESSION_TOKEN` | 可选静态凭据，省略时使用 AWS SDK 的凭据链 |
-| `ONES_FILESTORE_LOCAL_DIRECTORY` | 本地开发的持久目录，同一部署的迁移和服务使用同一目录 |
+| `ONES_FILESTORE_LOCAL_DIRECTORY` | 本地开发的持久目录，API 和回收任务使用同一目录 |
 | `ONES_FILESTORE_LOCAL_BASE_URL` | 以 `/internal/filestore/` 结尾的访问地址，回环地址可用 HTTP |
 | `ONES_FILESTORE_LOCAL_SIGNING_KEY` | 32 字节随机密钥的 Base64 编码 |
 
@@ -27,9 +27,9 @@ S3 或 MinIO 使用专用私有桶，关闭版本控制以便删除后释放对�
 
 MinIO 可用 `mc ilm rule add ALIAS/BUCKET --tags 'aster-upload=pending' --expire-days 1` 配置该规则。AWS S3 配置同样的标签过滤与 1 天过期动作。
 
-## 从 PostgreSQL 正文存储迁移
+## 初始化开发库
 
-停掉旧 API 和写入进程，配置好对象桶或本地目录，再用迁移角色执行 `ones migrate`。使用同一存储后端重试失败的迁移。迁移按稳定对象键搬运历史文件，校验长度、类型和摘要，确认全部完成后删除原正文列。存量附件 ID、已有绑定及历史回收站数据继续可用。大数据量迁移需要为 `ONES_MIGRATION_TIMEOUT` 留足复制和校验时间。删除列后的 PostgreSQL 旧磁盘占用在后续表重写中释放。
+通过 `ones migrate` 从单一基线初始化空的 PostgreSQL 17 数据库，然后按 [仓库说明](../README.md) 设置运行时角色。数据库只保存附件元数据，服务启动后由配置的附件存储保存文件。旧基线数据库会在校验和检查时被拒绝，开发期使用新库。
 
 ## 测试
 

@@ -2,7 +2,6 @@ package filestore
 
 import (
 	"bytes"
-	"context"
 	"crypto/sha256"
 	"errors"
 	"fmt"
@@ -10,7 +9,6 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -250,45 +248,15 @@ func (body timedBody) Read(buffer []byte) (int, error) {
 
 func (timedBody) Close() error { return nil }
 
-func TestLocalImportRejectsLengthMismatchAndIsIdempotent(t *testing.T) {
-	store, _ := newTestLocal(t)
-	const key, payload = "tenant/import", "test"
-	object := objectFor("text/plain", payload)
-	for _, body := range []string{"t", payload + "!", "fake"} {
-		if err := store.Import(t.Context(), key, object, strings.NewReader(body)); !errors.Is(err, ErrIntegrityMismatch) {
-			t.Fatalf("Import %q returned %v", body, err)
-		}
-	}
-	for range 2 {
-		if err := store.Import(t.Context(), key, object, strings.NewReader(payload)); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := store.Import(t.Context(), key, objectFor("text/plain", "fake"), strings.NewReader("fake")); !errors.Is(err, ErrIntegrityMismatch) {
-		t.Fatalf("attempt to replace existing object returned %v", err)
-	}
-
-	ctx, cancel := context.WithCancel(t.Context())
-	cancel()
-	if err := store.Import(ctx, "tenant/canceled", object, strings.NewReader(payload)); !errors.Is(err, context.Canceled) {
-		t.Fatalf("canceled import returned %v", err)
-	}
-	entries, err := os.ReadDir(filepath.Join(store.root.Name(), localStagingDirectory))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(entries) != 0 {
-		t.Fatalf("temporary data escaped cleanup: %v", entries)
-	}
-}
-
 func TestLocalDownloadCanFinishAfterLinkExpiry(t *testing.T) {
 	store, clock := newTestLocal(t)
 	const key = "tenant/in-flight-download"
 	payload := strings.Repeat("content", 20*1024)
-	if err := store.Import(t.Context(), key, objectFor("text/plain", payload), strings.NewReader(payload)); err != nil {
+	upload, err := store.PresignUpload(t.Context(), key, objectFor("text/plain", payload))
+	if err != nil {
 		t.Fatal(err)
 	}
+	requireStatus(t, serveLocal(t, store, http.MethodPut, upload, payload), http.StatusOK)
 	download, err := store.PresignDownload(t.Context(), key)
 	if err != nil {
 		t.Fatal(err)
@@ -324,8 +292,7 @@ func TestLocalDeleteReclaimsOnlyExpiredStagesForItsKey(t *testing.T) {
 	expired := localStageName(key, now)
 	active := localStageName(key, now.Add(UploadTTL))
 	neighbor := localStageName("tenant/other-object", now.Add(-time.Second))
-	migrating := localStageName(key, time.Time{})
-	for _, name := range []string{expired, active, neighbor, migrating} {
+	for _, name := range []string{expired, active, neighbor} {
 		if err := store.root.WriteFile(name, []byte("incomplete payload"), 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -344,7 +311,7 @@ func TestLocalDeleteReclaimsOnlyExpiredStagesForItsKey(t *testing.T) {
 	if _, err := restarted.root.Stat(expired); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("interrupted HTTP upload was not reclaimed: %v", err)
 	}
-	for _, protected := range []string{active, neighbor, migrating} {
+	for _, protected := range []string{active, neighbor} {
 		if _, err := restarted.root.Stat(protected); err != nil {
 			t.Fatalf("cleanup deleted another stage %s: %v", protected, err)
 		}

@@ -2,12 +2,10 @@ package main
 
 import (
 	"context"
-	"io"
 	"log/slog"
 
 	"ones.local/backend/internal/platform/config"
 	"ones.local/backend/internal/platform/filestore"
-	"ones.local/backend/internal/platform/schema"
 )
 
 func openFileStore(ctx context.Context, cfg config.FileStoreConfig) (filestore.Store, func(), error) {
@@ -43,17 +41,5 @@ func openFileStore(ctx context.Context, cfg config.FileStoreConfig) (filestore.S
 		return store, func() {}, nil
 	default:
 		return nil, func() {}, nil
-	}
-}
-
-func attachmentImporter(store filestore.Store) schema.AttachmentImportFunc {
-	importer, ok := store.(filestore.Importer)
-	if !ok {
-		return nil
-	}
-	return func(ctx context.Context, item schema.LegacyAttachment, body io.Reader) error {
-		return importer.Import(ctx, item.Key, filestore.Object{
-			SizeBytes: item.SizeBytes, ContentType: item.ContentType, SHA256: item.SHA256,
-		}, body)
 	}
 }

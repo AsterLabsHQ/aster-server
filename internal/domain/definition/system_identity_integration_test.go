@@ -33,9 +33,11 @@ func TestSystemIdentityUUIDv7OnPostgres(t *testing.T) {
 	t.Run("fresh demo identities and business code", func(t *testing.T) {
 		demo, err := repo.WorkItems.Workspace(ctx, workItemActor(actor), schema.DemoProjectID)
 		must(t, err)
+		demoRecords, err := repo.ProjectRecords(ctx, workItemActor(actor), schema.DemoProjectID)
+		must(t, err)
 		assertUUIDv7(t, demo.Project.ID)
 		var shotCode string
-		for _, item := range demo.Records {
+		for _, item := range demoRecords {
 			assertUUIDv7(t, item.ID)
 			if item.Title == "山路相遇" {
 				shotCode = string(item.Values["shot_code"])
@@ -102,27 +104,31 @@ func TestSystemIdentityUUIDv7OnPostgres(t *testing.T) {
 		})
 		must(t, err)
 		assertUUIDv7(t, project.ID)
-		workspace, err := repo.WorkItems.Workspace(ctx, workItemActor(actor), project.ID)
+		items, err := repo.ProjectRecords(ctx, workItemActor(actor), project.ID)
 		must(t, err)
-		records := make(map[string]struct{}, len(workspace.Records))
-		for _, item := range workspace.Records {
+		records := make(map[string]struct{}, len(items))
+		for _, item := range items {
 			assertUUIDv7(t, item.ID)
 			records[item.ID] = struct{}{}
 		}
 		owned := 0
-		for _, item := range workspace.Records {
-			if item.OwnerID == "" {
+		for _, item := range items {
+			detail, err := repo.WorkItems.Record(ctx, workItemActor(actor), project.ID, item.ID)
+			must(t, err)
+			if detail.OwnerID == "" {
 				continue
 			}
 			owned++
-			if _, exists := records[item.OwnerID]; !exists {
-				t.Fatalf("sample work item %q has missing owner %q", item.ID, item.OwnerID)
+			if _, exists := records[detail.OwnerID]; !exists {
+				t.Fatalf("sample work item %q has missing owner %q", item.ID, detail.OwnerID)
 			}
 		}
-		if owned == 0 || len(workspace.Links) == 0 {
+		links, err := repo.ProjectLinks(ctx, workItemActor(actor), project.ID, items)
+		must(t, err)
+		if owned == 0 || len(links) == 0 {
 			t.Fatal("expected sample subtask ownership and links")
 		}
-		for _, link := range workspace.Links {
+		for _, link := range links {
 			_, sourceExists := records[link.SourceID]
 			_, targetExists := records[link.TargetID]
 			if !sourceExists || !targetExists {

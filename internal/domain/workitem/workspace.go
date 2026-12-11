@@ -10,7 +10,7 @@ import (
 	"ones.local/backend/internal/definitionkit/configmodel"
 )
 
-// Workspace returns the project workspace bootstrap payload visible to actor.
+// Workspace returns the project configuration and navigation visible to actor.
 func (s *Service) Workspace(ctx context.Context, actor Actor, projectID string) (Workspace, error) {
 	var result Workspace
 	err := s.tx.ReadOnly(ctx, func(tx *sql.Tx) error {
@@ -19,7 +19,6 @@ func (s *Service) Workspace(ctx context.Context, actor Actor, projectID string) 
 			return err
 		}
 		result = Workspace{Project: project, Role: role, ConfigRevision: revision}
-		scope := []any{actor.TenantID(), projectID}
 		result.Types, err = loadProjectTypes(ctx, tx, actor.TenantID(), projectID)
 		if err != nil {
 			return err
@@ -55,7 +54,7 @@ func (s *Service) Workspace(ctx context.Context, actor Actor, projectID string) 
 			return kind.ID == "" || kind.Disabled
 		})
 		relRows, err := tx.QueryContext(ctx, `SELECT `+relationColumns+
-			` FROM relation_defs WHERE tenant_id = $1 AND project_id = $2 ORDER BY id`, scope...)
+			` FROM relation_defs WHERE tenant_id = $1 AND project_id = $2 ORDER BY id`, actor.TenantID(), projectID)
 		result.Relations, err = scanRows(relRows, err, scanRelation)
 		if err != nil {
 			return err
@@ -63,71 +62,6 @@ func (s *Service) Workspace(ctx context.Context, actor Actor, projectID string) 
 		result.Relations = slices.DeleteFunc(result.Relations, func(relation configmodel.Relation) bool {
 			return availableTypes[relation.SourceTypeID].ID == "" || availableTypes[relation.TargetTypeID].ID == ""
 		})
-		access, err := loadRecordAccess(ctx, tx, actor, projectID)
-		if err != nil {
-			return err
-		}
-		recRows, err := tx.QueryContext(ctx, recordQuery+
-			` WHERE r.tenant_id = $1 AND r.project_id = $2 AND r.archived_at IS NULL AND `+
-			authzsql.RowVisible(authzsql.Table("r"), authzsql.Param(3), authzsql.Param(4), authzsql.NotDeleted)+` ORDER BY r.created_at, r.id`,
-			actor.TenantID(), projectID, actor.MemberID(), role == "admin")
-		result.Records, err = scanRows(recRows, err, scanFullRecord)
-		if err != nil {
-			return err
-		}
-		if err := access.projectRecords(ctx, result.Records); err != nil {
-			return err
-		}
-		recordIDs := make([]string, len(result.Records))
-		for i := range result.Records {
-			recordIDs[i] = result.Records[i].ID
-		}
-		revisions, err := access.loadWorkItemRevisions(ctx, recordIDs, authzsql.Active)
-		if err != nil {
-			return err
-		}
-		visible := make(map[string]*Record, len(result.Records))
-		for i := range result.Records {
-			record := &result.Records[i]
-			record.WorkItemRevision = revisions[record.ID]
-			record.ChildCount = new(int64)
-			visible[record.ID] = record
-		}
-		memberRows, err := tx.QueryContext(ctx, `SELECT pm.member_id, COALESCE(tm.name, u.nickname, u.name)
-			FROM project_members pm JOIN tenant_members tm ON (tm.tenant_id, tm.id) = (pm.tenant_id, pm.member_id)
-			LEFT JOIN users u ON u.id = tm.user_id
-			WHERE pm.tenant_id = $1 AND pm.project_id = $2 ORDER BY COALESCE(tm.name, u.nickname, u.name), pm.member_id`, scope...)
-		result.Members, err = scanRows(memberRows, err, scanMember)
-		if err != nil {
-			return err
-		}
-		linkRows, err := tx.QueryContext(ctx, `SELECT l.relation_id, l.source_id, l.target_id
-			FROM record_links l
-			JOIN records a ON (a.tenant_id, a.project_id, a.id) = (l.tenant_id, l.project_id, l.source_id)
-			JOIN records b ON (b.tenant_id, b.project_id, b.id) = (l.tenant_id, l.project_id, l.target_id)
-			JOIN relation_defs definition ON (definition.tenant_id, definition.project_id, definition.id) = (l.tenant_id, l.project_id, l.relation_id)
-			WHERE l.tenant_id = $1 AND l.project_id = $2 AND a.archived_at IS NULL AND b.archived_at IS NULL
-			AND (definition.target_field_id IS NULL OR $4::boolean OR EXISTS (
-				SELECT 1 FROM field_defs selector
-				WHERE (selector.tenant_id, selector.project_id, selector.type_id, selector.id) =
-					(b.tenant_id, b.project_id, b.type_id, definition.target_field_id)
-				AND `+authzsql.FieldReadable(authzsql.Table("b"), authzsql.Table("selector"), authzsql.Param(3), authzsql.Param(4))+`))
-			ORDER BY l.relation_id, l.source_id, l.target_id`, actor.TenantID(), projectID, actor.MemberID(), role == "admin")
-		result.Links, err = scanRows(linkRows, err, scanLink)
-		if err != nil {
-			return err
-		}
-		result.Links = slices.DeleteFunc(result.Links, func(link Link) bool {
-			return visible[link.SourceID] == nil || visible[link.TargetID] == nil
-		})
-		relations := indexBy(result.Relations, func(relation configmodel.Relation) string { return relation.ID })
-		for _, link := range result.Links {
-			if relations[link.RelationID].Hierarchy {
-				parent, child := visible[link.SourceID], visible[link.TargetID]
-				(*parent.ChildCount)++
-				child.Parent = &RecordHierarchyParent{ID: parent.ID, Title: parent.Title, RelationID: link.RelationID}
-			}
-		}
 		return nil
 	})
 	return result, err

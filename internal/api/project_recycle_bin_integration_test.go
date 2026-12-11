@@ -136,7 +136,9 @@ func TestProjectRecycleBinOnPostgres(t *testing.T) {
 	}
 	workspace, err = world.WorkItems.Workspace(ctx, workItemActorForAPITest(t, owner), project.ID)
 	must(t, err)
-	if workspace.Project.LifecycleRevision != 3 || workspace.ConfigRevision != original.ConfigRevision || len(workspace.Records) != 1 || workspace.Records[0].ID != record.ID {
+	restoredItems, err := world.ProjectRecords(ctx, workItemActorForAPITest(t, owner), project.ID)
+	must(t, err)
+	if workspace.Project.LifecycleRevision != 3 || workspace.ConfigRevision != original.ConfigRevision || len(restoredItems) != 1 || restoredItems[0].ID != record.ID {
 		t.Fatalf("restoration changed project data or configuration pin: %+v", workspace)
 	}
 	for _, entry := range []struct {

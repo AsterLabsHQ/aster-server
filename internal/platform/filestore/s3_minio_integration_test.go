@@ -4,7 +4,6 @@ package filestore
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -36,14 +35,12 @@ func TestMinIOAttachmentContract(t *testing.T) {
 	if _, err := store.client.CreateBucket(t.Context(), &s3.CreateBucketInput{Bucket: aws.String(bucket)}); err != nil {
 		t.Fatal(err)
 	}
-	const key, legacyKey, payload = "tenant/project/upload", "tenant/project/legacy", "real object payload"
+	const key, payload = "tenant/project/upload", "real object payload"
 	t.Cleanup(func() {
 		cleanup, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		for _, key := range []string{key, legacyKey} {
-			if err := store.Delete(cleanup, key); err != nil {
-				t.Error(err)
-			}
+		if err := store.Delete(cleanup, key); err != nil {
+			t.Error(err)
 		}
 		if _, err := store.client.DeleteBucket(cleanup, &s3.DeleteBucketInput{Bucket: aws.String(bucket)}); err != nil {
 			t.Error(err)
@@ -99,16 +96,6 @@ func TestMinIOAttachmentContract(t *testing.T) {
 		}
 	}
 	assertMinIOTags(t, store, key, "")
-	for range 2 {
-		if err := store.Import(t.Context(), legacyKey, object, io.LimitReader(strings.NewReader(payload), int64(len(payload)))); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := store.Import(t.Context(), legacyKey, objectFor("text/plain", "other bytes"), strings.NewReader("other bytes")); !errors.Is(err, ErrIntegrityMismatch) {
-		t.Fatalf("MinIO accepted a different payload for an immutable migration key: %v", err)
-	}
-
-	assertMinIOTags(t, store, legacyKey, "")
 
 	download, err := store.PresignDownload(t.Context(), key)
 	if err != nil {

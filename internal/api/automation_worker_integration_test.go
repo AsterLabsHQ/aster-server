@@ -75,10 +75,10 @@ func TestAutomationWorkerOnPostgres(t *testing.T) {
 			t.Fatalf("invalid preview for %s: %+v", ruleID, preview)
 		}
 	}
-	workspace, err := world.WorkItems.Workspace(ctx, workItemActorForAPITest(t, admin), project.ID)
+	projectRecords, err := world.ProjectRecords(ctx, workItemActorForAPITest(t, admin), project.ID)
 	must(t, err)
-	if len(workspace.Records) != 1 || workspace.Records[0].Revision != old.Revision || workspace.Records[0].Values["evidence"] != nil {
-		t.Fatalf("preview changed live state: %+v", workspace.Records)
+	if len(projectRecords) != 1 || projectRecords[0].Revision != old.Revision || projectRecords[0].Values["evidence"] != nil {
+		t.Fatalf("preview changed live state: %+v", projectRecords)
 	}
 	var count int
 	assertCount := func(query string, expected int) {

@@ -270,8 +270,12 @@ func exerciseProjectTemplateLifecycle(t *testing.T, db *sql.DB, repo *projectfix
 		}
 		workspace, err := repo.WorkItems.Workspace(ctx, workItemActor(owner), clone.project.ID)
 		must(t, err)
+		projectRecords, err := repo.ProjectRecords(ctx, workItemActor(owner), clone.project.ID)
+		must(t, err)
+		projectMembers, err := repo.Definition.ProjectMembers(ctx, definitionActorForTest(owner), clone.project.ID)
+		must(t, err)
 		if workspace.Project.TemplateID != template.ID || workspace.Project.TemplateRevision != clone.version || len(workspace.Modules) != 1 || workspace.Modules[0].Name != clone.module ||
-			len(workspace.Records) != 0 || len(workspace.Links) != 0 || len(workspace.Members) != 1 || workspace.Members[0].ID != owner.MemberID {
+			len(projectRecords) != 0 || len(projectMembers) != 1 || projectMembers[0].ID != owner.MemberID {
 			t.Fatalf("clone did not use its isolated scope/version: %+v", workspace)
 		}
 		views, err := readTemplateViews(ctx, repo, testSubject(owner), clone.project.ID)

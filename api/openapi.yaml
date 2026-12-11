@@ -5458,10 +5458,15 @@ paths:
     get:
       operationId: getProjectWorkspace
       tags: [Projects]
-      summary: Read project types, relations, records, links and members
+      summary: Read project configuration and navigation
+      description: |
+        Returns the member's visible project configuration, navigation modules, and relation definitions.
+        List work items using `GET /open/v1/projects/{projectId}/records` and follow `nextCursor`.
+        List an item's links using `GET /open/v1/projects/{projectId}/records/{recordId}/links` and follow `nextCursor`.
+        Read the member directory using `GET /open/v1/projects/{projectId}/members`.
       responses:
         '200':
-          description: Visible workspace data for one project.
+          description: Visible project configuration and navigation.
           headers:
             X-Request-ID: { $ref: '#/components/headers/RequestId' }
           content:
@@ -25484,7 +25489,7 @@ components:
           items: { $ref: '#/components/schemas/Id' }
     Workspace:
       type: object
-      required: [project, role, types, modules, relations, records, members, links]
+      required: [project, role, types, modules, relations]
       properties:
         project: { $ref: '#/components/schemas/Project' }
         definition:
@@ -25495,9 +25500,6 @@ components:
         types: { type: array, items: { $ref: '#/components/schemas/RecordType' } }
         modules: { type: array, items: { $ref: '#/components/schemas/ProjectModule' } }
         relations: { type: array, items: { $ref: '#/components/schemas/Relation' } }
-        records: { type: array, items: { $ref: '#/components/schemas/WorkItemSnapshot' } }
-        members: { type: array, items: { $ref: '#/components/schemas/Member' } }
-        links: { type: array, items: { $ref: '#/components/schemas/Link' } }
     RecordImportColumn:
       type: object
       additionalProperties: false

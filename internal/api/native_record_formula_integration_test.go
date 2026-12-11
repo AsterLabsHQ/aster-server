@@ -170,7 +170,9 @@ func TestRecordFormulaProjectionOnPostgres(t *testing.T) {
 	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
 	workspace, err := repo.WorkItems.Workspace(ctx, workItemActorForAPITest(t, other), project.ID)
 	must(t, err)
-	checkValues(workspace.Records[0].Values, map[string]string{"subtotal": `"-4503599627370496.555"`, "chain": ""})
+	projectRecords, err := repo.ProjectRecords(ctx, workItemActorForAPITest(t, other), project.ID)
+	must(t, err)
+	checkValues(projectRecords[0].Values, map[string]string{"subtotal": `"-4503599627370496.555"`, "chain": ""})
 	if slices.ContainsFunc(workspace.Types[0].Fields, func(field configmodel.Field) bool { return field.Formula != nil }) {
 		t.Fatalf("nonadmin workspace exposed formula expressions: %+v", workspace)
 	}

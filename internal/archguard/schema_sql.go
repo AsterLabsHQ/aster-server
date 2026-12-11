@@ -15,8 +15,8 @@ import (
 const schemaImport = "ones.local/backend/" + archmap.ActiveSchemaPath
 
 // The inventory verifies the fixed SQL assets and the exact bootstrap write.
-// Only embedded statements, verified legacy body evacuation, and the
-// schema-qualified readiness view require special handling at their typed sites.
+// Only the embedded statements and the schema-qualified readiness view require
+// special handling at their typed execution sites.
 func approvedSchemaSQL(root string, pkg *packages.Package, file *ast.File, expressions sqlExpressions,
 	call *ast.CallExpr, selector *ast.SelectorExpr, unit ManagedPackage, sink sqlSink,
 ) bool {
@@ -43,28 +43,16 @@ func approvedSchemaSQL(root string, pkg *packages.Package, file *ast.File, expre
 			return false
 		}
 		switch function {
-		case "migrate":
+		case "Migrate":
 			const ledger = "CREATE TABLE IF NOT EXISTS schema_migrations ( name text PRIMARY KEY, checksum text NOT NULL, applied_at timestamptz NOT NULL DEFAULT now() )"
 			return len(call.Args) == 2 && (matchesSchemaSQL(pkg.TypesInfo, statement, ledger) ||
-				embeddedSchemaAsset(pkg, file, statement, "baselineSQL", "migrations/0001_baseline.sql") ||
-				embeddedSchemaAsset(pkg, file, statement, "eventStreamSQL", "migrations/0002_event_stream.sql") ||
-				embeddedSchemaAsset(pkg, file, statement, "jobsRuntimeSQL", "migrations/0003_jobs_runtime.sql") ||
-				embeddedSchemaAsset(pkg, file, statement, "attachmentMetadataSQL", "migrations/0004_attachment_metadata.sql") ||
-				embeddedSchemaAsset(pkg, file, statement, "attachmentBodyRetireSQL", "migrations/0005_attachment_filestore.sql"))
+				embeddedSchemaAsset(pkg, file, statement, "baselineSQL", "migrations/0001_baseline.sql"))
 		case "SeedDemo":
 			return len(call.Args) == 2 && embeddedSchemaAsset(pkg, file, statement, "demoSQL", "demo.sql")
 		case "ensureFixtureTenantAdmin":
 			const insert = "INSERT INTO tenant_admins (tenant_id, member_id) SELECT tenant_id, id FROM tenant_members WHERE tenant_id = $1 AND id = $2 AND user_id = $3 AND disabled_at IS NULL ON CONFLICT DO NOTHING"
 			return len(call.Args) == 5 && matchesSchemaSQL(pkg.TypesInfo, statement, insert)
 		}
-	case archmap.ActiveSchemaPath + "/legacy_attachments.go":
-		if function != "evacuateAttachmentBodies" || selector.Sel.Name != "ExecContext" {
-			return false
-		}
-		const lock = "LOCK TABLE project_attachments IN ACCESS EXCLUSIVE MODE"
-		const record = "UPDATE project_attachments SET external_file_id = $4, content_type = $5, upload_expires_at = expires_at, confirmed_at = uploaded_at, recycle_at = CASE WHEN record_id IS NULL THEN expires_at END WHERE tenant_id = $1 AND project_id = $2 AND id = $3 AND external_file_id IS NULL"
-		return len(call.Args) == 2 && matchesSchemaSQL(pkg.TypesInfo, statement, lock) ||
-			len(call.Args) == 7 && matchesSchemaSQL(pkg.TypesInfo, statement, record)
 	case archmap.ActiveSchemaPath + "/runtime_schema.go":
 		return function == "CheckRuntimeSchema" && selector.Sel.Name == "QueryRowContext" &&
 			len(call.Args) == 3 && qualifiedRuntimeSchemaQuery(expressions, statement)
@@ -140,7 +128,7 @@ func qualifiedRuntimeSchemaQuery(expressions sqlExpressions, expression ast.Expr
 	if !ok || query.Op != token.ADD {
 		return false
 	}
-	const prefix = "SELECT COALESCE($1::text[] <@ migrations, false), COALESCE(privileges_ready, false) FROM"
+	const prefix = "SELECT COALESCE(baseline_checksum = $1, false), COALESCE(privileges_ready, false) FROM"
 	if !matchesSchemaSQL(expressions.info, query.X, prefix) {
 		return false
 	}

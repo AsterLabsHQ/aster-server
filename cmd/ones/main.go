@@ -200,7 +200,7 @@ func run(args []string) (runErr error) {
 	case "migrate":
 		migrationContext, cancelMigration := context.WithTimeout(processContext, cfg.Migrate.Timeout)
 		defer cancelMigration()
-		return schema.MigrateWithAttachmentStore(migrationContext, db, attachmentImporter(fileStore), planning.SeedBuiltinHolidayCalendars)
+		return schema.Migrate(migrationContext, db, planning.SeedBuiltinHolidayCalendars)
 	case "seed-demo":
 		searchWriter := domainsearch.Writer()
 		return schema.SeedDemo(ctx, db,

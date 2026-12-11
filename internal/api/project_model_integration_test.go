@@ -25,16 +25,20 @@ func TestProjectModelOnPostgres(t *testing.T) {
 	actor := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID, RequestID: "integration"}
 	workspace, err := world.WorkItems.Workspace(ctx, workItemActorForAPITest(t, actor), projectID)
 	must(t, err)
+	records, err := world.ProjectRecords(ctx, workItemActorForAPITest(t, actor), projectID)
+	must(t, err)
+	links, err := world.ProjectLinks(ctx, workItemActorForAPITest(t, actor), projectID, records)
+	must(t, err)
 	typeIDs := map[string]string{}
 	for _, kind := range workspace.Types {
 		typeIDs[kind.Key] = kind.ID
 	}
-	if len(typeIDs) < 3 || len(workspace.Links) < 3 {
-		t.Fatalf("incomplete seeded model: types=%v links=%v", typeIDs, workspace.Links)
+	if len(typeIDs) < 3 || len(links) < 3 {
+		t.Fatalf("incomplete seeded model: types=%v links=%v", typeIDs, links)
 	}
 	taskType, shotType := typeIDs["task"], typeIDs["shot"]
 	recordIDs := map[string]string{}
-	for _, record := range workspace.Records {
+	for _, record := range records {
 		recordIDs[record.Title] = record.ID
 	}
 	alanID, lampID := recordIDs["阿岚"], recordIDs["油灯"]

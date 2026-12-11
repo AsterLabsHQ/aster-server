@@ -49,18 +49,19 @@ type archiveWebhookQueueRow struct {
 }
 
 type webhookArchiveFixture struct {
-	Suffix           string `json:"suffix"`
-	TenantID         string `json:"tenantId"`
-	ProjectID        string `json:"projectId"`
-	SubscriptionID   string `json:"subscriptionId"`
-	SecretDigest     string `json:"secretSha256"`
-	DispatchPosition int64  `json:"dispatchPosition"`
-	StartPosition    int64  `json:"startPosition"`
-	UnqueuedPosition int64  `json:"unqueuedPosition"`
-	UnqueuedEventID  string `json:"unqueuedEventId"`
-	UnqueuedRecordID string `json:"unqueuedRecordId"`
-	Messages         [3]archiveWebhookMessage
-	Queue            []archiveWebhookQueueRow
+	Suffix                 string `json:"suffix"`
+	TenantID               string `json:"tenantId"`
+	ProjectID              string `json:"projectId"`
+	SubscriptionID         string `json:"subscriptionId"`
+	SecretDigest           string `json:"secretSha256"`
+	DispatchSequence       int64  `json:"dispatchSequence"`
+	StartSequence          int64  `json:"startSequence"`
+	UnqueuedSequence       int64  `json:"unqueuedSequence"`
+	UnqueuedOutboxPosition int64  `json:"unqueuedOutboxPosition"`
+	UnqueuedEventID        string `json:"unqueuedEventId"`
+	UnqueuedRecordID       string `json:"unqueuedRecordId"`
+	Messages               [3]archiveWebhookMessage
+	Queue                  []archiveWebhookQueueRow
 }
 
 type webhookArchiveWitness struct {
@@ -171,7 +172,12 @@ func seedWebhookArchive(t *testing.T, ctx context.Context, db *sql.DB, platform 
 	hooks := api.NewCrossSpaceService(db).Hooks()
 	definitions := api.NewDefinitionService(txManager, identity.NewService(txManager), hooks)
 	workItems := api.NewWorkItemService(txManager, hooks)
-	project, err := definitions.CreateProject(ctx, definition.Actor{Subject: administrator}, definition.CreateProjectInput{Name: "Webhook archive recovery", TemplateID: "software"})
+	definitionActor := definition.Actor{Subject: administrator}
+	space, err := definitions.CreateSpace(ctx, definitionActor, "Webhook archive recovery")
+	archiveMust(t, err)
+	project, err := definitions.CreateProject(ctx, definitionActor, definition.CreateProjectInput{
+		Name: "Webhook archive recovery", SpaceID: space.ID, TemplateID: "software",
+	})
 	archiveMust(t, err)
 	actor := openplatform.EventActor{Subject: administrator}
 	scopes := []string{openplatform.ApplicationScopeEventsRead, openplatform.ApplicationScopeEventsManage}
@@ -196,8 +202,8 @@ func seedWebhookArchive(t *testing.T, ctx context.Context, db *sql.DB, platform 
 	archiveMust(t, err)
 	fixture := webhookArchiveFixture{Suffix: suffix, TenantID: administrator.TenantID(), ProjectID: project.ID, SubscriptionID: sub.ID,
 		SecretDigest: webhookArchiveDigest(webhook.DeriveSecret(key, sub.ID, seed))}
-	archiveMust(t, db.QueryRowContext(ctx, `SELECT start_position FROM event_subscriptions WHERE (tenant_id,id)=($1,$2)`,
-		fixture.TenantID, fixture.SubscriptionID).Scan(&fixture.StartPosition))
+	archiveMust(t, db.QueryRowContext(ctx, `SELECT start_sequence FROM event_subscriptions WHERE (tenant_id,id)=($1,$2)`,
+		fixture.TenantID, fixture.SubscriptionID).Scan(&fixture.StartSequence))
 	for index, status := range []int{http.StatusNoContent, http.StatusServiceUnavailable, 0} {
 		record := createWebhookArchiveRecord(t, ctx, workItems, administrator, project.ID, fmt.Sprintf("Webhook archive sample %d", index+1))
 		job := leaseWebhookArchiveJob(t, ctx, platform, fixture, record.ID, 1)
@@ -216,16 +222,21 @@ func seedWebhookArchive(t *testing.T, ctx context.Context, db *sql.DB, platform 
 		fixture.Queue[1].NextAttempt == nil || fixture.Queue[2].LeaseExpires == nil || fixture.Queue[2].LeaseToken == "" {
 		t.Fatal("source did not persist the expected delivered, retrying and leased states")
 	}
-	fixture.DispatchPosition = webhookArchiveProgress(t, ctx, db, fixture)
-	if fixture.DispatchPosition != fixture.Queue[2].Position || fixture.StartPosition >= fixture.DispatchPosition {
+	fixture.DispatchSequence = webhookArchiveProgress(t, ctx, db, fixture)
+	var thirdSequence int64
+	archiveMust(t, db.QueryRowContext(ctx, `SELECT stream_sequence FROM event_relay_queue
+		WHERE (tenant_id,scope_kind,scope_id,event_id)=($1,'project',$2,$3)`,
+		fixture.TenantID, fixture.ProjectID, fixture.Queue[2].EventID).Scan(&thirdSequence))
+	if fixture.DispatchSequence != thirdSequence || fixture.StartSequence >= fixture.DispatchSequence {
 		t.Fatal("source dispatch progress did not end at the third event")
 	}
 	unqueued := createWebhookArchiveRecord(t, ctx, workItems, administrator, project.ID, "Webhook archive committed but unqueued")
 	fixture.UnqueuedRecordID = unqueued.ID
-	archiveMust(t, db.QueryRowContext(ctx, `SELECT position,event_id FROM event_outbox
-		WHERE (tenant_id,project_id,event_type)=($1,$2,'work_item.created') AND payload #>> '{resource,id}'=$3`,
-		fixture.TenantID, fixture.ProjectID, unqueued.ID).Scan(&fixture.UnqueuedPosition, &fixture.UnqueuedEventID))
-	if fixture.UnqueuedPosition <= fixture.DispatchPosition {
+	archiveMust(t, db.QueryRowContext(ctx, `SELECT q.stream_sequence,o.position,o.event_id FROM event_outbox o
+		JOIN event_relay_queue q ON (q.tenant_id,q.scope_kind,q.scope_id,q.event_id)=(o.tenant_id,'project',o.project_id,o.event_id)
+		WHERE (o.tenant_id,o.project_id,o.event_type)=($1,$2,'work_item.created') AND o.payload #>> '{resource,id}'=$3`,
+		fixture.TenantID, fixture.ProjectID, unqueued.ID).Scan(&fixture.UnqueuedSequence, &fixture.UnqueuedOutboxPosition, &fixture.UnqueuedEventID))
+	if fixture.UnqueuedSequence <= fixture.DispatchSequence {
 		t.Fatal("the fourth event must be beyond the durable dispatch watermark")
 	}
 	assertWebhookArchiveSeedState(t, ctx, db, fixture)
@@ -281,9 +292,9 @@ func restoreWebhookArchive(t *testing.T, ctx context.Context, db *sql.DB, platfo
 	// Re-scan retained outbox history while keeping the already acknowledged deliveries.
 	archiveExecOne(t, ctx, db, `UPDATE event_webhook_dispatch_progress SET position=$3
 		WHERE (tenant_id,subscription_id,position)=($1,$2,$4)`,
-		fixture.TenantID, fixture.SubscriptionID, fixture.StartPosition, fixture.UnqueuedPosition)
+		fixture.TenantID, fixture.SubscriptionID, fixture.StartSequence, fixture.UnqueuedSequence)
 	assertWebhookArchiveIdle(t, ctx, platform)
-	if !reflect.DeepEqual(readWebhookArchiveQueue(t, ctx, db, fixture), restored) || webhookArchiveProgress(t, ctx, db, fixture) != fixture.UnqueuedPosition {
+	if !reflect.DeepEqual(readWebhookArchiveQueue(t, ctx, db, fixture), restored) || webhookArchiveProgress(t, ctx, db, fixture) != fixture.UnqueuedSequence {
 		t.Fatal("re-enqueue did not preserve exact delivered identities and advance the dispatch watermark")
 	}
 }
@@ -358,7 +369,7 @@ func assertWebhookArchiveIdle(t *testing.T, ctx context.Context, platform *openp
 
 func assertWebhookArchiveSeedState(t *testing.T, ctx context.Context, db *sql.DB, fixture webhookArchiveFixture) {
 	t.Helper()
-	if !reflect.DeepEqual(readWebhookArchiveQueue(t, ctx, db, fixture), fixture.Queue) || webhookArchiveProgress(t, ctx, db, fixture) != fixture.DispatchPosition {
+	if !reflect.DeepEqual(readWebhookArchiveQueue(t, ctx, db, fixture), fixture.Queue) || webhookArchiveProgress(t, ctx, db, fixture) != fixture.DispatchSequence {
 		t.Fatal("archive snapshot changed the first three deliveries or already enqueued the fourth event")
 	}
 }
@@ -368,8 +379,8 @@ func assertWebhookArchiveExtraDelivery(t *testing.T, ctx context.Context, db *sq
 	rows := readWebhookArchiveQueue(t, ctx, db, fixture)
 	assertWebhookArchiveQueuedStates(t, rows, []string{"delivered", "retrying", "leased", "delivered"}, []int{1, 1, 1, 1})
 	if !reflect.DeepEqual(rows[:3], fixture.Queue) || rows[3].ID != latest.ID || rows[3].EventID != latest.EventID ||
-		rows[3].LastStatus != http.StatusNoContent || rows[3].Position != fixture.UnqueuedPosition ||
-		webhookArchiveProgress(t, ctx, db, fixture) != fixture.UnqueuedPosition {
+		rows[3].LastStatus != http.StatusNoContent || rows[3].Position != fixture.UnqueuedOutboxPosition ||
+		webhookArchiveProgress(t, ctx, db, fixture) != fixture.UnqueuedSequence {
 		t.Fatal("processing the fourth event changed existing deliveries or failed to persist its receipt")
 	}
 }

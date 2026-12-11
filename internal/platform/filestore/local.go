@@ -31,7 +31,6 @@ var (
 	errLinkExpired  = errors.New("filestore: signed URL expired")
 
 	_ Store        = (*Local)(nil)
-	_ Importer     = (*Local)(nil)
 	_ http.Handler = (*Local)(nil)
 )
 
@@ -249,11 +248,8 @@ func localObjectName(key string) string {
 }
 
 func localStageName(key string, expiresAt time.Time) string {
-	state := "import"
-	if !expiresAt.IsZero() {
-		state = strconv.FormatInt(expiresAt.Unix(), 10)
-	}
-	return path.Join(localStagingDirectory, localObjectName(key)+"-"+state+"-"+rand.Text())
+	deadline := strconv.FormatInt(expiresAt.Unix(), 10)
+	return path.Join(localStagingDirectory, localObjectName(key)+"-"+deadline+"-"+rand.Text())
 }
 
 func (store *Local) put(ctx context.Context, key string, want Object, body io.Reader, expiresAt time.Time) error {
@@ -283,8 +279,6 @@ func (store *Local) put(ctx context.Context, key string, want Object, body io.Re
 		return err
 	}
 	digest := sha256.New()
-	// Read one extra byte so Import detects inputs longer than the declared
-	// object length. HTTP requests separately enforce Content-Length.
 	reader := &io.LimitedReader{R: contextReader{ctx: ctx, reader: body}, N: want.SizeBytes}
 	written, err := io.Copy(io.MultiWriter(file, digest), reader)
 	if err != nil {
@@ -294,9 +288,7 @@ func (store *Local) put(ctx context.Context, key string, want Object, body io.Re
 		}
 		return fmt.Errorf("filestore: write staging payload: %w", err)
 	}
-	var extra [1]byte
-	extraBytes, extraErr := io.ReadFull(contextReader{ctx: ctx, reader: body}, extra[:])
-	if written != want.SizeBytes || extraBytes != 0 || extraErr != io.EOF || hex.EncodeToString(digest.Sum(nil)) != want.SHA256 {
+	if written != want.SizeBytes || hex.EncodeToString(digest.Sum(nil)) != want.SHA256 {
 		return ErrIntegrityMismatch
 	}
 	if err := file.Sync(); err != nil {
@@ -310,7 +302,7 @@ func (store *Local) put(ctx context.Context, key string, want Object, body io.Re
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if !expiresAt.IsZero() && !store.now().Before(expiresAt) {
+	if !store.now().Before(expiresAt) {
 		return errLinkExpired
 	}
 	// Hard-link publication is atomic and fails when another upload has
@@ -439,8 +431,6 @@ func (store *Local) removeExpiredStages(key string) error {
 		if !sameKey {
 			continue
 		}
-		// A migration Import never holds an HTTP expiry. Leave its staging
-		// files alone, even if it shares a key with an upload.
 		deadline, _, _ := strings.Cut(stage, "-")
 		expiresAt, err := strconv.ParseInt(deadline, 10, 64)
 		if err != nil || expiresAt > now {
@@ -451,15 +441,4 @@ func (store *Local) removeExpiredStages(key string) error {
 		}
 	}
 	return nil
-}
-
-func (store *Local) Import(ctx context.Context, key string, want Object, body io.Reader) error {
-	if err := validateUpload(key, want); err != nil {
-		return err
-	}
-	err := store.put(ctx, key, want, body, time.Time{})
-	if errors.Is(err, errObjectExists) {
-		return checkExisting(ctx, store, key, want)
-	}
-	return err
 }

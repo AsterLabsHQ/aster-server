@@ -7,7 +7,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"io"
 	"net/url"
 	"strconv"
 	"strings"
@@ -45,10 +44,7 @@ type S3 struct {
 	presign *s3.PresignClient
 }
 
-var (
-	_ Store    = (*S3)(nil)
-	_ Importer = (*S3)(nil)
-)
+var _ Store = (*S3)(nil)
 
 func NewS3(ctx context.Context, settings S3Config) (*S3, error) {
 	if strings.TrimSpace(settings.Bucket) == "" || strings.TrimSpace(settings.Region) == "" {
@@ -90,17 +86,6 @@ func NewS3(ctx context.Context, settings S3Config) (*S3, error) {
 	return &S3{bucket: settings.Bucket, client: client, presign: s3.NewPresignClient(presignClient)}, nil
 }
 
-func (store *S3) putInput(key string, want Object, headers map[string]string) *s3.PutObjectInput {
-	return &s3.PutObjectInput{
-		Bucket:         aws.String(store.bucket),
-		Key:            aws.String(key),
-		ContentLength:  aws.Int64(want.SizeBytes),
-		ContentType:    aws.String(headers["Content-Type"]),
-		ChecksumSHA256: aws.String(headers["X-Amz-Checksum-Sha256"]),
-		IfNoneMatch:    aws.String(headers["If-None-Match"]),
-	}
-}
-
 func (store *S3) PresignUpload(ctx context.Context, key string, want Object) (SignedRequest, error) {
 	if err := validateUpload(key, want); err != nil {
 		return SignedRequest{}, err
@@ -109,9 +94,15 @@ func (store *S3) PresignUpload(ctx context.Context, key string, want Object) (Si
 	// A PUT admitted just before expiry can finish after both database sweeps.
 	// The bucket's tag-filtered lifecycle rule will still remove that object.
 	headers["X-Amz-Tagging"] = pendingUploadTag
-	input := store.putInput(key, want, headers)
-	input.Tagging = aws.String(pendingUploadTag)
-	request, err := store.presign.PresignPutObject(ctx, input, s3.WithPresignExpires(UploadTTL))
+	request, err := store.presign.PresignPutObject(ctx, &s3.PutObjectInput{
+		Bucket:         aws.String(store.bucket),
+		Key:            aws.String(key),
+		ContentLength:  aws.Int64(want.SizeBytes),
+		ContentType:    aws.String(want.ContentType),
+		ChecksumSHA256: aws.String(headers["X-Amz-Checksum-Sha256"]),
+		IfNoneMatch:    aws.String("*"),
+		Tagging:        aws.String(pendingUploadTag),
+	}, s3.WithPresignExpires(UploadTTL))
 	if err != nil {
 		return SignedRequest{}, fmt.Errorf("filestore: sign S3 upload: %w", err)
 	}
@@ -222,40 +213,12 @@ func (store *S3) Delete(ctx context.Context, key string) error {
 	return nil
 }
 
-func (store *S3) Import(ctx context.Context, key string, want Object, body io.Reader) error {
-	if err := validateUpload(key, want); err != nil {
-		return err
-	}
-	input := store.putInput(key, want, uploadHeaders(want))
-	input.Body = body
-	// The explicit SHA-256 header still verifies the streamed body. Unsigned
-	// payload mode avoids seeking solely to build the separate SigV4 hash.
-	if _, err := store.client.PutObject(ctx, input, s3.WithAPIOptions(v4.SwapComputePayloadSHA256ForUnsignedPayloadMiddleware)); err != nil {
-		switch s3ErrorCode(err) {
-		case "PreconditionFailed":
-			return checkExisting(ctx, store, key, want)
-		case "ConditionalRequestConflict":
-			// A concurrent conditional write can report 409 instead of 412.
-			// Accept an exact match; otherwise let the caller retry the import.
-			if verifyErr := checkExisting(ctx, store, key, want); !errors.Is(verifyErr, ErrNotFound) {
-				return verifyErr
-			}
-		case "BadDigest", "InvalidDigest", "IncompleteBody":
-			return ErrIntegrityMismatch
-		}
-		return fmt.Errorf("filestore: import S3 object: %w", err)
-	}
-	return checkExisting(ctx, store, key, want)
-}
-
 func s3ErrorCode(err error) string {
 	var apiErr smithy.APIError
 	if errors.As(err, &apiErr) {
 		switch apiErr.ErrorCode() {
 		case "404":
 			return "NotFound"
-		case "412":
-			return "PreconditionFailed"
 		default:
 			return apiErr.ErrorCode()
 		}

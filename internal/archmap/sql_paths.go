@@ -26,7 +26,6 @@ type SQLWritePath struct {
 
 var sqlMaintenanceEntries = map[string][]string{
 	"Migrate":                                {"migrate"},
-	"applyMigration":                         {"migrate"},
 	"seedBuiltinHolidayCalendars":            {"migrate"},
 	"SeedBuiltinHolidayCalendars":            {"migrate"},
 	"ensureFixtureTenantAdmin":               {"seed-demo"},
@@ -139,7 +138,7 @@ func inspectSQLGoFile(root, path string, maintenanceOnly bool) ([]SQLWritePath, 
 				return false
 			}
 			startLine := lines.Position(literal.Pos()).Line
-			if (name == "Migrate" || name == "migrate") && strings.Contains(text, "CREATE TABLE IF NOT EXISTS schema_migrations") {
+			if name == "Migrate" && strings.Contains(text, "CREATE TABLE IF NOT EXISTS schema_migrations") {
 				ledger = SQLTable{Name: "schema_migrations", Owner: "platform", Source: fmt.Sprintf("%s:%d", path, startLine)}
 			}
 			if !sqlMutationKeyword.MatchString(text) || text == "update" || text == "UPDATE" {

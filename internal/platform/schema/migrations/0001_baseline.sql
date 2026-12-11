@@ -2226,11 +2226,15 @@ CREATE TABLE event_relay_queue (
     published_at timestamp with time zone,
     blocked_at timestamp with time zone,
     blocked_reason text,
+    outbox_position bigint,
+    trace_parent text,
+    trace_state text,
     CONSTRAINT event_relay_queue_attempt_count_check CHECK ((attempt_count >= 0)),
     CONSTRAINT event_relay_queue_blocked_reason_check CHECK ((blocked_reason = 'invalid_metadata'::text)),
     CONSTRAINT event_relay_queue_check CHECK (((lease_token IS NULL) OR ((published_at IS NULL) AND (blocked_at IS NULL) AND (attempt_count > 0)))),
     CONSTRAINT event_relay_queue_check1 CHECK (((blocked_at IS NULL) = (blocked_reason IS NULL))),
     CONSTRAINT event_relay_queue_check2 CHECK (((blocked_at IS NULL) OR (published_at IS NULL))),
+    CONSTRAINT event_relay_queue_outbox_position_check CHECK ((outbox_position > 0)),
     CONSTRAINT event_relay_queue_schema_version_check CHECK ((schema_version > 0)),
     CONSTRAINT event_relay_queue_stream_sequence_check CHECK ((stream_sequence > 0))
 );
@@ -2240,7 +2244,7 @@ CREATE TABLE event_relay_streams (
     scope_kind text NOT NULL,
     scope_id text NOT NULL,
     last_sequence bigint NOT NULL,
-    CONSTRAINT event_relay_streams_last_sequence_check CHECK ((last_sequence > 0)),
+    CONSTRAINT event_relay_streams_last_sequence_check CHECK ((last_sequence >= 0)),
     CONSTRAINT event_relay_streams_scope_kind_check CHECK ((scope_kind = ANY (ARRAY['project'::text, 'space'::text])))
 );
 
@@ -2254,7 +2258,7 @@ CREATE TABLE event_subscriptions (
     endpoint_url text,
     signing_seed bytea,
     cursor_key bytea NOT NULL,
-    start_position bigint NOT NULL,
+    start_sequence bigint NOT NULL,
     state text NOT NULL,
     created_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
     activated_at timestamp with time zone,
@@ -2264,12 +2268,12 @@ CREATE TABLE event_subscriptions (
     CONSTRAINT event_subscriptions_check1 CHECK (((state = 'revoked'::text) OR ((endpoint_url IS NULL) = (signing_seed IS NULL)))),
     CONSTRAINT event_subscriptions_check2 CHECK (((state <> 'revoked'::text) OR (signing_seed IS NULL))),
     CONSTRAINT event_subscriptions_check3 CHECK (((state <> 'active'::text) OR (activated_at IS NOT NULL))),
-    CONSTRAINT event_subscriptions_check4 CHECK (((state <> 'pending_verification'::text) OR ((activated_at IS NULL) AND (endpoint_url IS NOT NULL) AND (start_position = 0)))),
+    CONSTRAINT event_subscriptions_check4 CHECK (((state <> 'pending_verification'::text) OR ((activated_at IS NULL) AND (endpoint_url IS NOT NULL) AND (start_sequence = 0)))),
     CONSTRAINT event_subscriptions_cursor_key_check CHECK ((octet_length(cursor_key) = 32)),
     CONSTRAINT event_subscriptions_endpoint_url_check CHECK (((char_length(endpoint_url) >= 1) AND (char_length(endpoint_url) <= 2048))),
     CONSTRAINT event_subscriptions_event_types_check CHECK (((cardinality(event_types) >= 1) AND (cardinality(event_types) <= 32) AND (array_position(event_types, NULL::text) IS NULL))),
     CONSTRAINT event_subscriptions_signing_seed_check CHECK ((octet_length(signing_seed) = 32)),
-    CONSTRAINT event_subscriptions_start_position_check CHECK ((start_position >= 0)),
+    CONSTRAINT event_subscriptions_start_sequence_check CHECK ((start_sequence >= 0)),
     CONSTRAINT event_subscriptions_state_check CHECK ((state = ANY (ARRAY['active'::text, 'pending_verification'::text, 'revoked'::text])))
 );
 
@@ -2703,17 +2707,39 @@ CREATE TABLE project_attachments (
     file_name text NOT NULL,
     size_bytes integer NOT NULL,
     sha256 bytea NOT NULL,
-    content bytea NOT NULL,
+    external_file_id text NOT NULL,
+    content_type text NOT NULL,
     uploader_member_id text,
     uploader_installation_id text,
     uploaded_at timestamp with time zone DEFAULT statement_timestamp() NOT NULL,
+    upload_expires_at timestamp with time zone NOT NULL,
     expires_at timestamp with time zone NOT NULL,
+    confirmed_at timestamp with time zone,
+    detached_at timestamp with time zone,
+    recycle_at timestamp with time zone,
     record_id uuid,
     field_id text,
-    CONSTRAINT project_attachments_check CHECK ((octet_length(content) = size_bytes)),
     CONSTRAINT project_attachments_check1 CHECK ((expires_at > uploaded_at)),
     CONSTRAINT project_attachments_check2 CHECK (((uploader_member_id IS NULL) <> (uploader_installation_id IS NULL))),
     CONSTRAINT project_attachments_check3 CHECK (((record_id IS NULL) = (field_id IS NULL))),
+    CONSTRAINT project_attachments_external_file_id_unique UNIQUE (external_file_id),
+    CONSTRAINT project_attachments_external_file_id_check CHECK (external_file_id <> ''),
+    CONSTRAINT project_attachments_content_type_check CHECK (octet_length(content_type) BETWEEN 1 AND 255),
+    CONSTRAINT project_attachments_upload_expiry_check CHECK (
+        upload_expires_at > uploaded_at AND upload_expires_at <= expires_at
+    ),
+    CONSTRAINT project_attachments_confirmation_check CHECK (
+        (record_id IS NULL OR confirmed_at IS NOT NULL) AND
+        (confirmed_at IS NULL OR confirmed_at BETWEEN uploaded_at AND upload_expires_at)
+    ),
+    CONSTRAINT project_attachments_detach_check CHECK (
+        detached_at IS NULL OR (record_id IS NOT NULL AND detached_at >= confirmed_at)
+    ),
+    CONSTRAINT project_attachments_recycle_check CHECK (
+        (recycle_at IS NOT NULL) = (record_id IS NULL OR detached_at IS NOT NULL) AND
+        (recycle_at IS NULL OR (recycle_at >= upload_expires_at AND
+            (detached_at IS NULL OR recycle_at >= detached_at)))
+    ),
     CONSTRAINT project_attachments_field_id_check CHECK ((field_id ~ '^[A-Za-z0-9_.-]{1,128}$'::text)),
     CONSTRAINT project_attachments_file_name_check CHECK (((octet_length(file_name) >= 1) AND (octet_length(file_name) <= 255) AND (btrim(file_name) <> ALL (ARRAY[''::text, '.'::text, '..'::text])) AND (strpos(file_name, '/'::text) = 0) AND (strpos(file_name, chr(92)) = 0))),
     CONSTRAINT project_attachments_sha256_check CHECK ((octet_length(sha256) = 32)),
@@ -3097,6 +3123,8 @@ CREATE INDEX notification_channel_deliveries_due ON notification_channel_deliver
     WHERE status IN ('pending', 'leased', 'retrying');
 CREATE INDEX notification_channel_deliveries_unsettled_channel ON notification_channel_deliveries (tenant_id, space_id, channel_id)
     WHERE status IN ('pending', 'leased', 'retrying');
+CREATE INDEX notification_channel_deliveries_leased_routes
+    ON notification_channel_deliveries (tenant_id, lease_expires_at, space_id, channel_id) WHERE status = 'leased';
 
 CREATE TABLE record_comment_mentions (
     tenant_id text NOT NULL,
@@ -3559,7 +3587,7 @@ CREATE VIEW runtime_table_write_policy AS
 
 CREATE VIEW runtime_schema_status WITH (security_barrier='true', security_invoker='false') AS
  WITH ledger AS (
-         SELECT COALESCE(array_agg(schema_migrations.name ORDER BY (schema_migrations.name COLLATE "C")), ARRAY[]::text[]) AS migrations,
+         SELECT CASE WHEN count(*) = 1 THEN max(checksum) FILTER (WHERE name = '0001_baseline.sql') END AS baseline_checksum,
             (array_agg(DISTINCT schema_migrations.tableoid))[1] AS relation_oid
            FROM schema_migrations
         ), app_schema AS (
@@ -3570,7 +3598,7 @@ CREATE VIEW runtime_schema_status WITH (security_barrier='true', security_invoke
              JOIN pg_namespace namespace ON ((namespace.oid = relation.relnamespace)))
           WHERE (namespace.nspname = CURRENT_SCHEMA)
         )
- SELECT migrations,
+ SELECT baseline_checksum,
     (EXISTS ( SELECT
            FROM app_schema
           WHERE (((pg_get_userbyid(app_schema.relowner) = CURRENT_USER) OR (NOT (EXISTS ( SELECT
@@ -4866,11 +4894,17 @@ CREATE INDEX event_relay_pending_by_availability ON event_relay_queue USING btre
 
 CREATE INDEX event_relay_pending_by_stream ON event_relay_queue USING btree (tenant_id, scope_kind, scope_id, stream_sequence) WHERE (published_at IS NULL);
 
+CREATE UNIQUE INDEX event_relay_queue_outbox_position ON event_relay_queue USING btree (scope_kind, outbox_position) WHERE (outbox_position IS NOT NULL);
+
+CREATE INDEX event_relay_queue_project_type_sequence ON event_relay_queue USING btree (tenant_id, scope_id, event_type, stream_sequence) WHERE (scope_kind = 'project'::text);
+
 CREATE INDEX event_subscriptions_by_grant ON event_subscriptions USING btree (tenant_id, installation_id, project_id) WHERE (state <> 'revoked'::text);
 
 CREATE INDEX event_subscriptions_by_project ON event_subscriptions USING btree (tenant_id, project_id, created_at, id);
 
 CREATE INDEX event_webhook_due ON event_webhook_deliveries USING btree (COALESCE(next_attempt_at, lease_expires_at), outbox_position, id) WHERE (status = ANY (ARRAY['pending'::text, 'retrying'::text, 'leased'::text]));
+CREATE INDEX event_webhook_deliveries_leased_routes
+    ON event_webhook_deliveries (tenant_id, lease_expires_at, subscription_id) WHERE status = 'leased';
 
 CREATE UNIQUE INDEX idempotency_keys_installations ON idempotency_keys USING btree (tenant_id, project_id, installation_id, operation, key) WHERE (installation_id IS NOT NULL);
 
@@ -4936,7 +4970,9 @@ CREATE INDEX panorama_views_by_space ON panorama_views USING btree (tenant_id, s
 
 CREATE INDEX panorama_workload_view_pins_by_view ON panorama_workload_view_pins USING btree (tenant_id, view_id);
 
-CREATE INDEX project_attachments_pending_expiry ON project_attachments USING btree (tenant_id, project_id, expires_at) WHERE (record_id IS NULL);
+CREATE INDEX project_attachments_active_binding ON project_attachments USING btree (tenant_id, project_id, record_id, field_id) WHERE record_id IS NOT NULL AND detached_at IS NULL;
+
+CREATE INDEX project_attachments_recycle_due ON project_attachments USING btree (recycle_at, tenant_id, project_id, id) WHERE recycle_at IS NOT NULL;
 
 CREATE INDEX project_configuration_audit_by_member ON audit_events USING btree (tenant_id, project_id, actor_member_id, occurred_at DESC, id DESC) WHERE ((actor_member_id IS NOT NULL) AND project_configuration_audit_allows(event_type, resource_type));
 
@@ -6696,6 +6732,7 @@ CREATE TABLE record_import_sessions (
     created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
     updated_at timestamptz NOT NULL DEFAULT clock_timestamp(),
     expires_at timestamptz NOT NULL,
+    source_date_1904 boolean NOT NULL DEFAULT false,
     PRIMARY KEY (tenant_id, project_id, id),
     UNIQUE (tenant_id, id),
     FOREIGN KEY (tenant_id, project_id) REFERENCES projects(tenant_id, id) ON DELETE CASCADE,
@@ -6753,6 +6790,11 @@ CREATE INDEX record_import_sessions_running_tenant ON record_import_sessions
     WHERE status = 'running';
 CREATE INDEX record_import_sessions_expires ON record_import_sessions
     (expires_at);
+CREATE INDEX record_import_sessions_incomplete_project
+    ON record_import_sessions (tenant_id, project_id) WHERE status IN ('pending','running');
+CREATE INDEX record_import_sessions_incomplete_installation
+    ON record_import_sessions (tenant_id, actor_installation_id)
+    WHERE status IN ('pending','running') AND actor_installation_id IS NOT NULL;
 
 CREATE TABLE record_import_rows (
     tenant_id text NOT NULL,
@@ -6894,3 +6936,36 @@ CREATE TRIGGER records_rotate_node_intent_grant BEFORE UPDATE OF business_line_i
     FOR EACH ROW WHEN ((OLD.business_line_id, OLD.business_line_space_id, OLD.created_by_member_id)
         IS DISTINCT FROM (NEW.business_line_id, NEW.business_line_space_id, NEW.created_by_member_id))
     EXECUTE FUNCTION rotate_node_intent_grant_stamp();
+
+CREATE TABLE background_job_leases (
+    queue_kind text NOT NULL CHECK (queue_kind <> ''),
+    tenant_id text NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+    scope_id text NOT NULL,
+    job_key text NOT NULL CHECK (job_key <> ''),
+    attempts integer NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+    available_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    blocked_at timestamptz,
+    lease_token uuid,
+    leased_until timestamptz,
+    failure_code text CHECK (failure_code ~ '^[a-z0-9_]{1,80}$'),
+    PRIMARY KEY (queue_kind, tenant_id, scope_id, job_key),
+    CHECK ((lease_token IS NULL) = (leased_until IS NULL)),
+    CHECK (blocked_at IS NULL OR (lease_token IS NULL AND attempts > 0))
+);
+
+CREATE INDEX background_job_leases_tenant ON background_job_leases (tenant_id);
+CREATE INDEX background_job_leases_expiry ON background_job_leases (leased_until)
+    WHERE leased_until IS NOT NULL;
+
+CREATE TABLE job_delivery_scopes (
+    queue_kind text NOT NULL CHECK (queue_kind IN ('webhook_delivery', 'notification_channel_delivery')),
+    tenant_id text NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+    route_key text NOT NULL,
+    last_claimed_at timestamptz NOT NULL DEFAULT '-infinity',
+    consecutive_timeouts integer NOT NULL DEFAULT 0 CHECK (consecutive_timeouts BETWEEN 0 AND 3),
+    blocked_until timestamptz,
+    PRIMARY KEY (queue_kind, tenant_id, route_key),
+    CHECK (route_key <> '' OR (consecutive_timeouts = 0 AND blocked_until IS NULL))
+);
+
+CREATE INDEX job_delivery_scopes_tenant ON job_delivery_scopes (tenant_id);

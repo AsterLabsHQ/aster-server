@@ -33,7 +33,7 @@ func TestRecordFlowOnPostgres(t *testing.T) {
 		_, err = world.Definition.SetProjectMember(ctx, definitionActorForAPITest(t, actor), project.ID, member.MemberID, "editor")
 		must(t, err)
 	}
-	view, err := world.WorkItems.Workspace(ctx, workItemActorForAPITest(t, qa), project.ID)
+	_, err = world.WorkItems.Workspace(ctx, workItemActorForAPITest(t, qa), project.ID)
 	must(t, err)
 	createForm, err := world.WorkItems.CreateRecordForm(ctx, workItemActorForAPITest(t, editor), project.ID, "issue")
 	must(t, err)
@@ -153,12 +153,10 @@ func TestRecordFlowOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = updateAPITestRecord(t, world.WorkItems, ctx, qa, project.ID, revokeItem.ID, workitemkit.UpdateRecordTxInput{Revision: revokeItem.Revision + 1, Status: &approved})
 	requireDomainError(t, err, http.StatusForbidden, "transition_role_required")
-	view, err = world.WorkItems.Workspace(ctx, workItemActorForAPITest(t, qa), project.ID)
+	rejoined, err := world.WorkItems.Record(ctx, workItemActorForAPITest(t, qa), project.ID, revokeItem.ID)
 	must(t, err)
-	for _, record := range view.Records {
-		if record.ID == revokeItem.ID && (record.Revision != revokeItem.Revision+1 || len(record.RoleAssignments) != 0) {
-			t.Fatalf("rejoining restored a stale runtime role grant: %+v", record)
-		}
+	if rejoined.Revision != revokeItem.Revision+1 || len(rejoined.RoleAssignments) != 0 {
+		t.Fatalf("rejoining restored a stale runtime role grant: %+v", rejoined)
 	}
 	exerciseTemplateFlowGuards(t, world, actor, qa, project.ID, newItem.ID)
 }

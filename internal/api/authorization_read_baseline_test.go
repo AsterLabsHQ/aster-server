@@ -57,12 +57,12 @@ func TestAuthorizationReadBaselineOnPostgres(t *testing.T) {
 	query := queryworkitem.NewService(tx)
 	caller := queryworkitem.MemberCaller(subject)
 	project := schema.DemoProjectID
-	workspace, err := workItems.Workspace(ctx, workitemkit.Actor{Subject: subject}, project)
+	page, err := query.QueryRecords(ctx, caller, project, queryworkitem.RecordQueryInput{Limit: 1, Sort: "created_asc"})
 	must(t, err)
-	if len(workspace.Records) == 0 {
+	if len(page.Items) == 0 {
 		t.Fatal("the seed has no root work item")
 	}
-	record := workspace.Records[0]
+	record := page.Items[0]
 	definitions := newDefinitionTestService(db, nil)
 	definitionActor := definitionActorForAPITest(t, actor)
 	space, err := definitions.CreateSpace(ctx, definitionActor, "Authorization probe")
@@ -79,6 +79,10 @@ func TestAuthorizationReadBaselineOnPostgres(t *testing.T) {
 		tableSQL string
 		query    func() error
 	}{
+		{"workspace", "", func() error {
+			_, err := workItems.Workspace(ctx, workitemkit.Actor{Subject: subject}, project)
+			return err
+		}},
 		{"detail", "", func() error {
 			_, err := workItems.Record(ctx, workitemkit.Actor{Subject: subject}, project, record.ID)
 			return err
@@ -105,6 +109,14 @@ func TestAuthorizationReadBaselineOnPostgres(t *testing.T) {
 			planned := 0
 			for _, statement := range statements {
 				sql := strings.TrimSpace(statement.SQL)
+				if scenario.name == "workspace" {
+					normalized := " " + strings.Join(strings.Fields(strings.ToLower(sql)), " ") + " "
+					for _, relation := range []string{"records", "record_links"} {
+						if strings.Contains(normalized, " from "+relation+" ") || strings.Contains(normalized, " join "+relation+" ") {
+							t.Fatalf("workspace bootstrap queried %s: %s", relation, sql)
+						}
+					}
+				}
 				switch {
 				case strings.HasPrefix(sql, "SELECT"), strings.HasPrefix(sql, "WITH"):
 					reads++
