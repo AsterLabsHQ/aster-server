@@ -160,9 +160,7 @@ func loadCompleteRecordPlanScheduleRows(ctx context.Context, access planAccess, 
 	return rows, flow, nil
 }
 
-func requireCompleteRecordPlanScheduleTree(ctx context.Context, access planAccess, rootID string, visible []RecordPlanRow) error {
-	var total int
-	err := access.tx.QueryRowContext(ctx, `WITH RECURSIVE plan_tree(id) AS (
+const sqlCompleteRecordPlanScheduleTree = `WITH RECURSIVE plan_tree(id) AS (
 		SELECT $3::uuid
 		UNION ALL
 		SELECT child.id FROM plan_tree parent
@@ -173,7 +171,11 @@ func requireCompleteRecordPlanScheduleTree(ctx context.Context, access planAcces
 				AND t.id<>$3 AND r.archived_at IS NULL AND r.deleted_at IS NULL
 			ORDER BY t.id LIMIT $4
 		) child
-	) SELECT count(*) FROM (SELECT id FROM plan_tree LIMIT $4) selected`,
+	) SELECT id FROM plan_tree LIMIT $4`
+
+func requireCompleteRecordPlanScheduleTree(ctx context.Context, access planAccess, rootID string, visible []RecordPlanRow) error {
+	var total int
+	err := access.tx.QueryRowContext(ctx, `SELECT count(*) FROM (`+sqlCompleteRecordPlanScheduleTree+`) selected`,
 		access.actor.TenantID(), access.projectID, rootID, planningkit.MaxRecordPlanDescendants+2).Scan(&total)
 	if err != nil {
 		return err

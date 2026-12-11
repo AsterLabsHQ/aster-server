@@ -17,6 +17,7 @@ import (
 	"ones.local/backend/internal/crossspacekit"
 	"ones.local/backend/internal/definitionkit/configengine"
 	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/planningkit"
 	"ones.local/backend/internal/platform/errs"
 	"ones.local/backend/internal/workitemkit"
 )
@@ -345,6 +346,19 @@ func lockRecordCreationProjects(ctx context.Context, tx *sql.Tx, actor Actor, an
 			locked[id] = write
 		}
 		start = end
+	}
+	// A date default can attach a new incident rule to the existing source
+	// plan. Fence only admitted sources before this transaction stages rows.
+	var admittedDateSources []string
+	for _, projectID := range dateSources {
+		if _, admitted := locked[projectID]; admitted {
+			admittedDateSources = append(admittedDateSources, projectID)
+		}
+	}
+	if len(admittedDateSources) > 0 {
+		if _, err := tx.ExecContext(ctx, planningkit.ScheduleGraphWriteLockSQL, actor.TenantID(), admittedDateSources); err != nil {
+			return nil, err
+		}
 	}
 	return locked, nil
 }

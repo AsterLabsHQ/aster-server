@@ -21,7 +21,7 @@ func (s *Service) PreviewCrossProjectPlanSchedule(ctx context.Context, actor Act
 		if err != nil {
 			return err
 		}
-		revisions, err := completeScheduleProjectRevisions(txCtx, tx, actor, projects, false)
+		revisions, err := completeScheduleProjectRevisions(txCtx, tx, actor, projects, scheduleProjectRead)
 		if err != nil {
 			return err
 		}

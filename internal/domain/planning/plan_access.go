@@ -463,9 +463,7 @@ func lockTenantAdminSubject(ctx context.Context, tx *sql.Tx, actor Actor) (authz
 	if err := lockTenantDirectoryTx(ctx, tx, actor.TenantID(), false); err != nil {
 		return authz.Subject{}, err
 	}
-	if _, err := tx.ExecContext(ctx, `SELECT account.id
-		FROM tenant_members member JOIN users account ON account.id = member.user_id
-		WHERE (member.tenant_id, member.id) = ($1, $2) FOR SHARE OF account`, actor.TenantID(), actor.MemberID()); err != nil {
+	if err := authzread.ShareMemberIdentities(ctx, tx, actor.TenantID(), actor.MemberID()); err != nil {
 		return authz.Subject{}, err
 	}
 	var grantMemberID string
@@ -502,6 +500,10 @@ func requireCompleteProjectTenantAdmin(ctx context.Context, tx *sql.Tx, actor Ac
 
 func requireCompleteProjectAdmin(ctx context.Context, tx *sql.Tx, actor Actor, projectID string, lock bool, denied error) (int64, error) {
 	revision, role, err := projectRoleAccessTx(ctx, tx, actor, projectID, lock)
+	return completeProjectAdminRevision(revision, role, err, denied)
+}
+
+func completeProjectAdminRevision(revision int64, role string, err, denied error) (int64, error) {
 	if err != nil {
 		return 0, err
 	}

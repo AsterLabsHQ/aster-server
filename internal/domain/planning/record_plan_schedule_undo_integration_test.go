@@ -1,9 +1,11 @@
 package planning_test
 
 import (
+	"context"
 	"net/http"
 	"reflect"
 	"testing"
+	"time"
 
 	"ones.local/backend/internal/definitionkit/configmodel"
 	"ones.local/backend/internal/domain/planning"
@@ -121,8 +123,31 @@ func TestRecordPlanScheduleUndoOnPostgres(t *testing.T) {
 		Revision: boundary.Revision, Title: &title,
 	})
 	must(t, err)
-	undone, err := undo(scheduler, applied.ApplicationID)
+	raceCtx, cancelRace := context.WithTimeout(ctx, 15*time.Second)
+	defer cancelRace()
+	barrier, err := db.BeginTx(raceCtx, nil)
 	must(t, err)
+	defer barrier.Rollback()
+	var blocker int
+	must(t, barrier.QueryRowContext(raceCtx, `SELECT pg_backend_pid() FROM records
+		WHERE (tenant_id,project_id,id)=($1,$2,$3) FOR NO KEY UPDATE`, admin.TenantID, project.ID, partial.ID).Scan(&blocker))
+	startUndo := func(result *planning.RecordPlanScheduleApplyResult) <-chan error {
+		done := make(chan error, 1)
+		go func() {
+			value, undoErr := repo.Planning.UndoRecordPlanSchedule(raceCtx, planningActor(scheduler), project.ID, root.ID, applied.ApplicationID)
+			*result = value
+			done <- undoErr
+		}()
+		return done
+	}
+	var undone, replay planning.RecordPlanScheduleApplyResult
+	first := startUndo(&undone)
+	firstPID := pgfixture.WaitForBlockedStatement(t, raceCtx, db, blocker, "FOR NO KEY UPDATE OF r", first)
+	second := startUndo(&replay)
+	pgfixture.WaitForBlockedStatement(t, raceCtx, db, firstPID, "SELECT receipt, undo_result", second)
+	must(t, barrier.Commit())
+	must(t, <-first)
+	must(t, <-second)
 	if undone.ApplicationID != "" || undone.ChangedCount != applied.ChangedCount || undone.PlanRevision != applied.PlanRevision+1 {
 		t.Fatalf("unexpected undo result: %+v", undone)
 	}
@@ -141,10 +166,8 @@ func TestRecordPlanScheduleUndoOnPostgres(t *testing.T) {
 	if row := findRow(restored, "record:"+boundary.ID); row.Title != title || !reflect.DeepEqual(row.Schedule, (*planning.Schedule)(boundary.Schedule)) {
 		t.Fatalf("undo overwrote boundary activity: %+v", row)
 	}
-	replay, err := undo(scheduler, applied.ApplicationID)
-	must(t, err)
-	if replay != undone || !reflect.DeepEqual(readPlan(), restored) {
-		t.Fatalf("undo replay changed state: first=%+v replay=%+v", undone, replay)
+	if replay != undone {
+		t.Fatalf("concurrent undo did not replay the same receipt: first=%+v replay=%+v", undone, replay)
 	}
 	t.Run("receipt rows resolve in the originating project", func(t *testing.T) {
 		var entries, resolved int

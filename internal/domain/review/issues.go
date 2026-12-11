@@ -105,9 +105,9 @@ type ReviewIssueWrite struct {
 	scope   reviewkit.ReviewNodeWriteScope
 }
 
-func (c ReviewIssueCommand) Begin(ctx context.Context, tx *sql.Tx) (ReviewIssueWrite, error) {
+func (c ReviewIssueCommand) Begin(ctx context.Context, tx *sql.Tx, shared bool) (ReviewIssueWrite, error) {
 	tenantID, projectID, nodeID, input := c.actor.TenantID(), c.projectID, c.nodeID, c.input
-	scope, err := c.service.collaborators.BeginReviewIssueWrite(ctx, tx, c.actor, projectID, c.recordID, nodeID, input.Attempt)
+	scope, err := c.service.collaborators.BeginReviewIssueWrite(ctx, tx, c.actor, projectID, c.recordID, nodeID, input.Attempt, shared)
 	if err != nil {
 		return ReviewIssueWrite{}, err
 	}

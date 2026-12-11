@@ -4,7 +4,11 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 )
+
+// ErrReviewIssueNeedsExclusiveProject requests a new transaction for graph-affecting issue creation.
+var ErrReviewIssueNeedsExclusiveProject = errors.New("review issue requires the exclusive project lock")
 
 // ReviewIssueConfig carries the pinned node's configured issue type and relation.
 type ReviewIssueConfig struct {
@@ -78,6 +82,6 @@ type Collaborators struct {
 	NormalizeTitle               func(string) (string, error)
 	NormalizeAssignees           func([]string) ([]string, error)
 	BeginCompleteReviewNodeWrite func(ctx context.Context, tx *sql.Tx, actor Actor, projectID, recordID, nodeID string, attempt int, purpose RevisionPurpose) (ReviewNodeWriteScope, error)
-	BeginReviewIssueWrite        func(ctx context.Context, tx *sql.Tx, actor Actor, projectID, recordID, nodeID string, attempt int) (ReviewNodeWriteScope, error)
+	BeginReviewIssueWrite        func(ctx context.Context, tx *sql.Tx, actor Actor, projectID, recordID, nodeID string, attempt int, shared bool) (ReviewNodeWriteScope, error)
 	AuthorizeReviewIssueRead     func(ctx context.Context, tx *sql.Tx, actor Actor, projectID, recordID string) (ReviewIssueReadScope, error)
 }

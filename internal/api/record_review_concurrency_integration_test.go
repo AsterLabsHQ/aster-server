@@ -17,9 +17,7 @@ import (
 )
 
 // TestRaiseReviewIssueVersusNodeCompletionConcurrencyOnPostgres exercises Golden Chain 2:
-// concurrent RaiseRecordReviewIssue and workflow node completion share the same project
-// exclusive lock, so either the raised open issue blocks node completion or the committed
-// completion causes the late raise to fail with node_not_active — never both succeeding.
+// racing issue creation and synchronous completion cannot both succeed.
 func TestRaiseReviewIssueVersusNodeCompletionConcurrencyOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := pgfixture.Open(t, ctx)
@@ -29,37 +27,7 @@ func TestRaiseReviewIssueVersusNodeCompletionConcurrencyOnPostgres(t *testing.T)
 	project, err := createAPITestProjectInOwnSpace(t, repo, admin, configmodel.CreateProjectInput{Name: "Review issue completion race"})
 	must(t, err)
 
-	statuses := []configmodel.WorkflowStatus{
-		{ID: "ready", Name: "Ready", Category: "todo"},
-		{ID: "working", Name: "Working", Category: "in_progress"},
-		{ID: "resolved", Name: "Resolved", Category: "done"},
-	}
-	definition := configmodel.ProjectDefinition{
-		Types: []configmodel.ProjectWorkItemType{
-			{ID: "manual", Key: "manual", Name: "Manual review", WorkflowIDs: []string{"manual-flow"}, DefaultWorkflowID: "manual-flow", RoleIDs: []string{"owner"}},
-			{ID: "issue", Key: "issue", Name: "Review issue", WorkflowIDs: []string{"issue-flow"}, DefaultWorkflowID: "issue-flow"},
-		},
-		Roles:     []configmodel.ProjectRoleDefinition{{ID: "owner", Key: "owner", Name: "Reviewer"}},
-		Relations: []configmodel.Relation{{ID: "manual-issues", Name: "Manual issues", ReverseName: "Manual review", SourceTypeID: "manual", TargetTypeID: "issue"}},
-		Workflows: []configmodel.ProjectWorkflow{
-			{
-				ID: "manual-flow", Key: "manual-flow", Name: "Manual workflow", InitialStatusID: "ready", Statuses: statuses,
-				NodeFlow: &configmodel.ProjectNodeFlow{
-					StartNodeID: "review", InProgressStatusID: "working", CompletedStatusID: "resolved",
-					Nodes: []configmodel.ProjectWorkflowNode{{
-						ID: "review", Name: "Review", Completion: "any", RoleIDs: []string{"owner"},
-						Issues: &configmodel.ProjectNodeReviewIssues{TypeID: "issue", RelationID: "manual-issues", BlockCompletion: configengine.ReviewIssuesBlockOpen},
-					}},
-				},
-			},
-			{
-				ID: "issue-flow", Key: "issue-flow", Name: "Issue workflow", InitialStatusID: "ready",
-				Statuses:    []configmodel.WorkflowStatus{statuses[0], statuses[2]},
-				Transitions: []configmodel.ProjectWorkflowTransition{{From: "ready", To: "resolved"}},
-			},
-		},
-	}
-	_, err = publishAPITestDefinition(ctx, repo.Definition, definitionActorForAPITest(t, admin), project.ID, definition)
+	_, err = publishAPITestDefinition(ctx, repo.Definition, definitionActorForAPITest(t, admin), project.ID, reviewIssueGateConcurrencyDefinition())
 	must(t, err)
 
 	for round := 0; round < 6; round++ {
@@ -114,5 +82,38 @@ func TestRaiseReviewIssueVersusNodeCompletionConcurrencyOnPostgres(t *testing.T)
 		default:
 			t.Fatalf("round %d: both concurrent operations failed: raise=%v complete=%v", round, raiseErr, completeErr)
 		}
+	}
+}
+
+func reviewIssueGateConcurrencyDefinition() configmodel.ProjectDefinition {
+	statuses := []configmodel.WorkflowStatus{
+		{ID: "ready", Name: "Ready", Category: "todo"},
+		{ID: "working", Name: "Working", Category: "in_progress"},
+		{ID: "resolved", Name: "Resolved", Category: "done"},
+	}
+	return configmodel.ProjectDefinition{
+		Types: []configmodel.ProjectWorkItemType{
+			{ID: "manual", Key: "manual", Name: "Manual review", WorkflowIDs: []string{"manual-flow"}, DefaultWorkflowID: "manual-flow", RoleIDs: []string{"owner"}},
+			{ID: "issue", Key: "issue", Name: "Review issue", WorkflowIDs: []string{"issue-flow"}, DefaultWorkflowID: "issue-flow"},
+		},
+		Roles:     []configmodel.ProjectRoleDefinition{{ID: "owner", Key: "owner", Name: "Reviewer"}},
+		Relations: []configmodel.Relation{{ID: "manual-issues", Name: "Manual issues", ReverseName: "Manual review", SourceTypeID: "manual", TargetTypeID: "issue"}},
+		Workflows: []configmodel.ProjectWorkflow{
+			{
+				ID: "manual-flow", Key: "manual-flow", Name: "Manual workflow", InitialStatusID: "ready", Statuses: statuses,
+				NodeFlow: &configmodel.ProjectNodeFlow{
+					StartNodeID: "review", InProgressStatusID: "working", CompletedStatusID: "resolved",
+					Nodes: []configmodel.ProjectWorkflowNode{{
+						ID: "review", Name: "Review", Completion: "any", RoleIDs: []string{"owner"},
+						Issues: &configmodel.ProjectNodeReviewIssues{TypeID: "issue", RelationID: "manual-issues", BlockCompletion: configengine.ReviewIssuesBlockOpen},
+					}},
+				},
+			},
+			{
+				ID: "issue-flow", Key: "issue-flow", Name: "Issue workflow", InitialStatusID: "ready",
+				Statuses:    []configmodel.WorkflowStatus{statuses[0], statuses[2]},
+				Transitions: []configmodel.ProjectWorkflowTransition{{From: "ready", To: "resolved"}},
+			},
+		},
 	}
 }

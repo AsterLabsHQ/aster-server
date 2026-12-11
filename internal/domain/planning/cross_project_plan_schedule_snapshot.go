@@ -624,7 +624,7 @@ func (snapshot *crossProjectPlanScheduleSnapshot) admitDiscoveryProject(ctx cont
 	if revision, admitted := snapshot.discoveredProjectRevisions[projectID]; admitted {
 		return revision, nil
 	}
-	revision, err := requireCompleteScheduleProjectAdmin(ctx, tx, actor, projectID, false)
+	revision, err := requireCompleteScheduleProjectAdmin(ctx, tx, actor, projectID, scheduleProjectRead)
 	if err == nil {
 		snapshot.discoveredProjectRevisions[projectID] = revision
 	}

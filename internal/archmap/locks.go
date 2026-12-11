@@ -26,10 +26,10 @@ type cursorSite struct {
 	line         int
 }
 
-// WriteLockInventory locates explicit SQL lock clauses in the frozen Go source
-// and baseline DDL. The narrative map interprets transaction order, implicit
+// WriteLockInventory locates explicit SQL lock clauses in the current Go source
+// and migrations. The narrative map interprets transaction order, implicit
 // write locks, foreign-key locks and cursor semantics across these call sites.
-func WriteLockInventory(sourceRoot, sourceURL string, output io.Writer) error {
+func WriteLockInventory(sourceRoot string, output io.Writer) error {
 	var sites []lockSite
 	var cursors []cursorSite
 	for _, directory := range []string{"cmd", "internal"} {
@@ -37,7 +37,14 @@ func WriteLockInventory(sourceRoot, sourceURL string, output io.Writer) error {
 			if err != nil {
 				return err
 			}
-			if entry.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+			if entry.IsDir() {
+				switch path {
+				case filepath.Join(sourceRoot, "internal", "archmap"), filepath.Join(sourceRoot, "internal", "archguard"):
+					return fs.SkipDir
+				}
+				return nil
+			}
+			if !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
 				return nil
 			}
 			goSites, codecs, err := inspectGoLocks(sourceRoot, path)
@@ -52,23 +59,33 @@ func WriteLockInventory(sourceRoot, sourceURL string, output io.Writer) error {
 			return err
 		}
 	}
-	const baseline = FrozenBaselineSQL
-	ddl, err := os.ReadFile(filepath.Join(sourceRoot, filepath.FromSlash(baseline)))
+	migrationDir := filepath.Dir(filepath.FromSlash(ActiveBaselineSQL))
+	files, err := os.ReadDir(filepath.Join(sourceRoot, migrationDir))
 	if err != nil {
 		return err
 	}
-	sites = append(sites, scanLockClauses(string(ddl), baseline, "基线 DDL", 1)...)
+	for _, file := range files {
+		if file.IsDir() || filepath.Ext(file.Name()) != ".sql" {
+			continue
+		}
+		path := filepath.Join(migrationDir, file.Name())
+		ddl, err := os.ReadFile(filepath.Join(sourceRoot, path))
+		if err != nil {
+			return err
+		}
+		sites = append(sites, scanLockClauses(string(ddl), filepath.ToSlash(path), "数据库迁移", 1)...)
+	}
 
 	var report strings.Builder
-	fmt.Fprintf(&report, "# SQL 显式锁位点索引\n\n冻结源码共找到 %d 处显式行锁、表锁和 advisory lock。索引由 `cmd/archmap` 生成。事务边界和锁序解释见 [锁序与游标地图](lock-and-cursor-map.md)。\n\n", len(sites))
-	report.WriteString("| 冻结源码 | 函数或常量 | 锁语句片段 |\n|---|---|---|\n")
+	fmt.Fprintf(&report, "# SQL 显式锁位点索引\n\n当前源码和迁移共找到 %d 处显式行锁、表锁和 advisory lock。索引由 `cmd/archmap` 生成。事务边界和锁序解释见 [锁序与游标地图](lock-and-cursor-map.md)。\n\n", len(sites))
+	report.WriteString("| 源码 | 函数或常量 | 锁语句片段 |\n|---|---|---|\n")
 	for _, site := range sites {
 		clause := strings.NewReplacer("|", `\|`, "`", "&#96;").Replace(site.clause)
-		fmt.Fprintf(&report, "| [%s:%d](%s%s#L%d) | `%s` | `%s` |\n", site.path, site.line, sourceURL, site.path, site.line, site.symbol, clause)
+		fmt.Fprintf(&report, "| [%s:%d](../../%s#L%d) | `%s` | `%s` |\n", site.path, site.line, site.path, site.line, site.symbol, clause)
 	}
-	fmt.Fprintf(&report, "\n## 命名的游标编解码入口\n\n冻结 Go 源码共找到 %d 个 `encode` / `decode` 命名入口。直接内联编码的游标及无编解码器的工作水位见锁序地图。\n\n| 冻结源码 | 函数 |\n|---|---|\n", len(cursors))
+	fmt.Fprintf(&report, "\n## 命名的游标编解码入口\n\n当前 Go 源码共找到 %d 个 `encode` / `decode` 命名入口。直接内联编码的游标及无编解码器的工作水位见锁序地图。\n\n| 源码 | 函数 |\n|---|---|\n", len(cursors))
 	for _, cursor := range cursors {
-		fmt.Fprintf(&report, "| [%s:%d](%s%s#L%d) | `%s` |\n", cursor.path, cursor.line, sourceURL, cursor.path, cursor.line, cursor.symbol)
+		fmt.Fprintf(&report, "| [%s:%d](../../%s#L%d) | `%s` |\n", cursor.path, cursor.line, cursor.path, cursor.line, cursor.symbol)
 	}
 	_, err = io.WriteString(output, report.String())
 	return err

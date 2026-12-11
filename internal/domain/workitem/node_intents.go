@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"ones.local/backend/internal/authz"
+	"ones.local/backend/internal/authzread"
 	"ones.local/backend/internal/definitionkit/configmodel"
 	"ones.local/backend/internal/notificationkit"
 	"ones.local/backend/internal/platform/errs"
@@ -54,6 +55,9 @@ var pendingNodeIntentCodes = map[string]bool{
 }
 
 var ErrNodeIntentScopeBusy = errors.New("node intent worker scope is locked")
+
+// ErrNodeIntentNeedsExclusiveProject asks the use case to restart before acquiring an exclusive project lock.
+var ErrNodeIntentNeedsExclusiveProject = errors.New("node intent requires the exclusive project lock")
 
 func isSingleNodeIntent(operation string) bool {
 	return operation == singleNodeIntent || operation == notificationNodeIntent
@@ -441,12 +445,12 @@ func (s *Service) DueNodeIntentCandidates(ctx context.Context) ([]NodeIntentCand
 // ApplyNodeIntentTx revalidates the submitting member and exact admission
 // fences before applying a claimed job, writing the receipt in the same
 // transaction. Technical errors may have a durable retry outcome.
-func (s *Service) ApplyNodeIntentTx(ctx context.Context, tx *sql.Tx, selected NodeIntentCandidate,
+func (s *Service) ApplyNodeIntentTx(ctx context.Context, tx *sql.Tx, selected NodeIntentCandidate, shared bool,
 	executeBatch func([]NodeIntentStep) error,
 ) (processed bool, runErr error, txErr error) {
 	candidate := selected.claim
 	txErr = func() error {
-		if err := lockNodeIntentWorkerScopes(ctx, tx, candidate); err != nil {
+		if err := lockNodeIntentWorkerScopes(ctx, tx, candidate, shared); err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
 				return ErrNodeIntentScopeBusy
 			}
@@ -456,13 +460,20 @@ func (s *Service) ApplyNodeIntentTx(ctx context.Context, tx *sql.Tx, selected No
 		if err != nil {
 			return err
 		}
-		access, revision, memberError := loadNodeActionMemberAccess(ctx, tx, actor, candidate.projectID)
+		access, revision, memberError := lockNodeActionMemberAccess(ctx, tx, actor, candidate.projectID, shared)
 		var memberFence [sha256.Size]byte
 		if memberError == nil {
 			memberFence, memberError = access.nodeIntentMemberFence(ctx)
 		}
 		if memberError != nil && !nodeIntentDomainError(memberError) {
 			return memberError
+		}
+		var rootsVisible bool
+		if memberError == nil {
+			rootsVisible, err = access.lockNodeIntentRoots(ctx, candidate.id, shared)
+			if err != nil {
+				return err
+			}
 		}
 		job := nodeIntentJob{nodeIntentClaim: candidate}
 		err = tx.QueryRowContext(ctx, `SELECT operation,project_config_revision,member_fence,item_count,failures,
@@ -485,6 +496,8 @@ func (s *Service) ApplyNodeIntentTx(ctx context.Context, tx *sql.Tx, selected No
 			state, code = "expired", "intent_expired"
 		case memberError != nil || revision != job.projectRevision || !bytes.Equal(memberFence[:], job.memberFence):
 			state, code = "revoked", "intent_authority_changed"
+		case !rootsVisible:
+			state, code = "revoked", "record_not_found"
 		default:
 			state, code, runErr = s.applyClaimedNodeIntent(ctx, access, job, executeBatch)
 			if state == "" {
@@ -513,10 +526,17 @@ func memberActorForIntent(candidate nodeIntentClaim) (Actor, error) {
 	return Actor{Subject: subject, RequestID: candidate.id}, nil
 }
 
-func lockNodeIntentWorkerScopes(ctx context.Context, tx *sql.Tx, candidate nodeIntentClaim) error {
+func lockNodeIntentWorkerScopes(ctx context.Context, tx *sql.Tx, candidate nodeIntentClaim, shared bool) error {
 	var id string
 	if err := tx.QueryRowContext(ctx, `SELECT id FROM tenants WHERE id=$1 FOR SHARE SKIP LOCKED`, candidate.tenantID).Scan(&id); err != nil {
 		return err
+	}
+	if err := authzread.ShareMemberIdentities(ctx, tx, candidate.tenantID, candidate.memberID); err != nil {
+		return err
+	}
+	if shared {
+		return tx.QueryRowContext(ctx, `SELECT id FROM projects WHERE (tenant_id,id)=($1,$2) FOR SHARE SKIP LOCKED`,
+			candidate.tenantID, candidate.projectID).Scan(&id)
 	}
 	return tx.QueryRowContext(ctx, `SELECT id FROM projects WHERE (tenant_id,id)=($1,$2) FOR UPDATE SKIP LOCKED`,
 		candidate.tenantID, candidate.projectID).Scan(&id)
