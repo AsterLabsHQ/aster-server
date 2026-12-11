@@ -390,6 +390,8 @@ func serve(txManager *platformdb.TxManager, identities *identity.Service, crossS
 		Notifications:     notifications,
 		Automation:        api.AutomationHTTPService(api.NewAutomationService(txManager.DB())),
 		CrossSpace:        api.CrossSpaceHTTPService(crossSpace),
+
+		TrustedAuthProxyCIDRs: cfg.HTTP.TrustedAuthProxyCIDRs,
 	}
 
 	server := kratoshttp.NewServer(kratoshttp.Address(cfg.HTTP.Addr), kratoshttp.Timeout(cfg.HTTP.Timeout),

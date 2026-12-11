@@ -3,6 +3,8 @@ package identity
 import (
 	"net"
 	"net/http"
+	"net/netip"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -121,11 +123,11 @@ func newAuthRateLimiter(cfg RateLimitConfig) *authRateLimiter {
 	}
 }
 
-func (r *authRateLimiter) allowIP(req *http.Request) bool {
+func (r *authRateLimiter) allowIP(req *http.Request, trustedProxies []netip.Prefix) bool {
 	if r == nil || r.byIP == nil {
 		return true
 	}
-	return r.byIP.allow(clientAddressKey(req))
+	return r.byIP.allow(clientAddressKey(req, trustedProxies))
 }
 
 func (r *authRateLimiter) allowLogin(rawLogin string) bool {
@@ -139,13 +141,45 @@ func (r *authRateLimiter) allowLogin(rawLogin string) bool {
 	return r.byLogin.allow(key)
 }
 
-func clientAddressKey(req *http.Request) string {
-	if req == nil || req.RemoteAddr == "" {
+func clientAddressKey(req *http.Request, trustedProxies []netip.Prefix) string {
+	if req == nil {
 		return ""
 	}
-	host, _, err := net.SplitHostPort(strings.TrimSpace(req.RemoteAddr))
-	if err == nil && host != "" {
-		return host
+	remote := strings.TrimSpace(req.RemoteAddr)
+	if host, _, err := net.SplitHostPort(remote); err == nil && host != "" {
+		remote = host
 	}
-	return strings.TrimSpace(req.RemoteAddr)
+	peer, err := netip.ParseAddr(remote)
+	if err != nil {
+		return remote
+	}
+	peer = peer.WithZone("").Unmap()
+	if !trustedAuthProxy(peer, trustedProxies) {
+		return peer.String()
+	}
+
+	// Rightmost entries are closest to the server. Stop as soon as we leave
+	// the trusted proxy chain and ignore any information from earlier hops.
+	for _, line := range slices.Backward(req.Header.Values("X-Forwarded-For")) {
+		for _, hop := range slices.Backward(strings.Split(line, ",")) {
+			addr, err := netip.ParseAddr(strings.TrimSpace(hop))
+			if err != nil || addr.Zone() != "" {
+				return peer.String()
+			}
+			addr = addr.Unmap()
+			if !trustedAuthProxy(addr, trustedProxies) {
+				return addr.String()
+			}
+		}
+	}
+	return peer.String()
+}
+
+func trustedAuthProxy(addr netip.Addr, prefixes []netip.Prefix) bool {
+	for _, prefix := range prefixes {
+		if prefix.Contains(addr) {
+			return true
+		}
+	}
+	return false
 }

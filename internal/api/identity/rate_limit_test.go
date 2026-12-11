@@ -37,7 +37,8 @@ func (s *stubRateLimitIdentityService) CompletePasswordSetup(context.Context, st
 	return domain.MemberSessionCredential{}, nil
 }
 
-func newRateLimitTestServer(svc Service, cfg RateLimitConfig) *kratoshttp.Server {
+func newRateLimitTestServer(svc Service, cfg RateLimitConfig, opts ...HandlerOption) *kratoshttp.Server {
+	opts = append([]HandlerOption{WithRateLimitConfig(cfg)}, opts...)
 	h := NewHandler(svc, nil, false, Hooks{
 		JSONBodyLimit:   1 << 16,
 		ValidIdentifier: func(string) bool { return true },
@@ -55,7 +56,7 @@ func newRateLimitTestServer(svc Service, cfg RateLimitConfig) *kratoshttp.Server
 			}
 			return ctx.JSON(http.StatusInternalServerError, map[string]string{"message": err.Error()})
 		},
-	}, WithRateLimitConfig(cfg))
+	}, opts...)
 
 	srv := kratoshttp.NewServer()
 	root := srv.Route("/")
@@ -105,7 +106,7 @@ func TestAuthSourceKeyUsesOnlyDirectPeer(t *testing.T) {
 	req.Header.Set("Forwarded", "for=192.0.2.20")
 	req.Header.Set("X-Forwarded-For", "192.0.2.21")
 	req.Header.Set("X-Real-IP", "192.0.2.22")
-	if got := clientAddressKey(req); got != "192.0.2.15" {
+	if got := clientAddressKey(req, nil); got != "192.0.2.15" {
 		t.Fatalf("source key = %q, want direct TCP peer", got)
 	}
 }

@@ -7,6 +7,8 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/netip"
+	"slices"
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 
@@ -76,12 +78,20 @@ func WithRateLimitConfig(cfg RateLimitConfig) HandlerOption {
 	}
 }
 
+// WithTrustedAuthProxyCIDRs enables forwarded addresses only for the given peers.
+func WithTrustedAuthProxyCIDRs(prefixes []netip.Prefix) HandlerOption {
+	return func(h *Handler) {
+		h.trustedAuthProxyCIDRs = slices.Clone(prefixes)
+	}
+}
+
 type Handler struct {
-	service       Service
-	memberOIDC    MemberOIDC
-	secureCookies bool
-	hooks         Hooks
-	rateLimiter   *authRateLimiter
+	trustedAuthProxyCIDRs []netip.Prefix
+	service               Service
+	memberOIDC            MemberOIDC
+	secureCookies         bool
+	hooks                 Hooks
+	rateLimiter           *authRateLimiter
 }
 
 func NewHandler(service Service, memberOIDC MemberOIDC, secureCookies bool, hooks Hooks, opts ...HandlerOption) *Handler {

@@ -263,7 +263,7 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 			captureAccessLogMember(ctx, tenantID, memberID)
 		},
 		LogFailure: logRequestFailure,
-	})
+	}, identityapi.WithTrustedAuthProxyCIDRs(svc.trustedAuthProxyCIDRs))
 	meEntry := authz.HTTPEntry{
 		Method: http.MethodGet, Path: "/open/v1/me",
 		Credentials: authz.MemberOrInstallationCredentials, ApplicationScopes: [][]string{nil},
