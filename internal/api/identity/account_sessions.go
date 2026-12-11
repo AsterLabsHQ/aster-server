@@ -1,0 +1,212 @@
+package identity
+
+import (
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/base64"
+	"net/http"
+	"time"
+
+	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
+	domain "ones.local/backend/internal/domain/identity"
+	"ones.local/backend/internal/platform/errs"
+)
+
+func AccountSessionCookieName(secure bool) string {
+	if secure {
+		return "__Host-ones_account_session"
+	}
+	return "ones_account_session"
+}
+
+func AccountSessionCSRF(raw string) string {
+	mac := hmac.New(sha256.New, []byte(raw))
+	mac.Write([]byte("ones-account-session-csrf-v1"))
+	return base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
+}
+
+// AccountSessionToken selects only the account cookie, even on a shared host.
+func AccountSessionToken(request *http.Request, secure, write bool) (string, error) {
+	cookies := request.CookiesNamed(AccountSessionCookieName(secure))
+	if len(cookies) != 1 || len(request.Header.Values("Authorization")) != 0 {
+		return "", ErrUnauthenticated
+	}
+	raw := cookies[0].Value
+	if write {
+		values := request.Header.Values("X-CSRF-Token")
+		if len(values) != 1 || !hmac.Equal([]byte(values[0]), []byte(AccountSessionCSRF(raw))) {
+			return "", errs.Forbidden("csrf_token_required", "supply the current account session CSRF token")
+		}
+	}
+	return raw, nil
+}
+
+func (h *Handler) accountCredential(ctx kratoshttp.Context, write bool) (string, string, error) {
+	requestID, err := h.authResponseHeaders(ctx)
+	if err != nil {
+		return requestID, "", err
+	}
+	if _, err = h.accountSite(ctx); err != nil {
+		return requestID, "", err
+	}
+	if h.service == nil {
+		return requestID, "", errNotConfigured
+	}
+	raw, err := AccountSessionToken(ctx.Request(), h.secureCookies, write)
+	return requestID, raw, err
+}
+
+func (h *Handler) openAccountSession(ctx kratoshttp.Context, credential domain.AccountSessionCredential) error {
+	h.setMemberCookie(ctx, AccountSessionCookieName(h.secureCookies), credential.Token, credential.ExpiresAt)
+	ctx.Response().WriteHeader(http.StatusNoContent)
+	return nil
+}
+
+func (h *Handler) accountLogin(ctx kratoshttp.Context) error {
+	requestID, err := h.publicAuth(ctx)
+	if err != nil {
+		return h.hooks.ReportError(ctx, requestID, err)
+	}
+	site, err := h.accountSite(ctx)
+	if err != nil {
+		return h.hooks.ReportError(ctx, requestID, err)
+	}
+	input, ok := readJSON[domain.PasswordLoginInput](h, ctx)
+	if !ok {
+		return nil
+	}
+	if !h.rateLimiter.allowLogin(domain.PasswordRateLimitKey("", input.Login)) {
+		return h.hooks.ReportError(ctx, requestID, authRateExceeded())
+	}
+	account, member, err := h.service.AccountPasswordLogin(ctx, site.TenantID, input)
+	if err != nil {
+		return h.hooks.ReportError(ctx, requestID, err)
+	}
+	if member != nil {
+		h.setMemberCookie(ctx, SessionCookieName(h.secureCookies), member.Token, member.ExpiresAt)
+	}
+	return h.openAccountSession(ctx, account)
+}
+
+func (h *Handler) accountSession(ctx kratoshttp.Context) error {
+	requestID, raw, err := h.accountCredential(ctx, false)
+	if err != nil {
+		return h.hooks.ReportError(ctx, requestID, err)
+	}
+	session, err := h.service.ResolveAccountSession(ctx, raw)
+	if err != nil {
+		return h.hooks.ReportError(ctx, requestID, err)
+	}
+	return ctx.JSON(http.StatusOK, struct {
+		domain.AccountSession
+		CSRFToken string `json:"csrfToken"`
+	}{AccountSession: session, CSRFToken: AccountSessionCSRF(raw)})
+}
+
+func (h *Handler) logoutAccountSession(ctx kratoshttp.Context) error {
+	requestID, raw, err := h.accountCredential(ctx, true)
+	if err != nil {
+		return h.hooks.ReportError(ctx, requestID, err)
+	}
+	if err = h.service.RevokeAccountSession(ctx, raw); err != nil {
+		return h.hooks.ReportError(ctx, requestID, err)
+	}
+	h.setMemberCookie(ctx, AccountSessionCookieName(h.secureCookies), "", time.Unix(1, 0))
+	ctx.Response().WriteHeader(http.StatusNoContent)
+	return nil
+}
+
+type accountOrganizationView struct {
+	Slug string `json:"slug"`
+	Name string `json:"name"`
+	URL  string `json:"url"`
+}
+
+func (h *Handler) accountOrganizations(ctx kratoshttp.Context) error {
+	requestID, raw, err := h.accountCredential(ctx, false)
+	if err != nil {
+		return h.hooks.ReportError(ctx, requestID, err)
+	}
+	organizations, err := h.service.AccountOrganizations(ctx, raw)
+	if err != nil {
+		return h.hooks.ReportError(ctx, requestID, err)
+	}
+	items := make([]accountOrganizationView, 0, len(organizations))
+	for _, org := range organizations {
+		origin, err := h.hooks.OrganizationOrigin(org.Slug)
+		if err != nil {
+			return h.hooks.ReportError(ctx, requestID, err)
+		}
+		if origin != h.hooks.AccountOrigin {
+			origin += organizationEnterPath
+		}
+		items = append(items, accountOrganizationView{Slug: org.Slug, Name: org.Name, URL: origin})
+	}
+	return listItems(ctx, items)
+}
+
+func (h *Handler) changeAccountPassword(ctx kratoshttp.Context) error {
+	requestID, raw, err := h.accountCredential(ctx, true)
+	if err != nil {
+		return h.hooks.ReportError(ctx, requestID, err)
+	}
+	input, ok := readJSON[changePasswordRequest](h, ctx)
+	if !ok {
+		return nil
+	}
+	credential, err := h.service.ChangeAccountPassword(ctx, raw, input.CurrentPassword, input.NewPassword)
+	if err != nil {
+		return h.hooks.ReportError(ctx, requestID, err)
+	}
+	return h.openAccountSession(ctx, credential)
+}
+
+func (h *Handler) inspectAccountPasswordSetup(ctx kratoshttp.Context) error {
+	requestID, err := h.publicAuth(ctx)
+	if err == nil {
+		_, err = h.accountSite(ctx)
+	}
+	if err != nil {
+		return h.hooks.ReportError(ctx, requestID, err)
+	}
+	input, ok := readJSON[struct {
+		Token string `json:"token"`
+	}](h, ctx)
+	if !ok {
+		return nil
+	}
+	invitation, err := h.service.AccountPasswordSetup(ctx, input.Token)
+	if err != nil {
+		return h.hooks.ReportError(ctx, requestID, err)
+	}
+	if !h.rateLimiter.allowLogin(domain.PasswordRateLimitKey("", invitation.Login)) {
+		return h.hooks.ReportError(ctx, requestID, authRateExceeded())
+	}
+	return ctx.JSON(http.StatusOK, invitation)
+}
+
+func (h *Handler) completeAccountPasswordSetup(ctx kratoshttp.Context) error {
+	requestID, err := h.publicAuth(ctx)
+	if err == nil {
+		_, err = h.accountSite(ctx)
+	}
+	if err != nil {
+		return h.hooks.ReportError(ctx, requestID, err)
+	}
+	input, ok := readJSON[passwordSetupRequest](h, ctx)
+	if !ok {
+		return nil
+	}
+	invitation, err := h.service.AccountPasswordSetup(ctx, input.Token)
+	if err != nil {
+		return h.hooks.ReportError(ctx, requestID, err)
+	}
+	if !h.rateLimiter.allowLogin(domain.PasswordRateLimitKey("", invitation.Login)) {
+		return h.hooks.ReportError(ctx, requestID, authRateExceeded())
+	}
+	credential, err := h.service.CompleteAccountPasswordSetup(ctx, input.Token, input.Password)
+	if err != nil {
+		return h.hooks.ReportError(ctx, requestID, err)
+	}
+	return h.openAccountSession(ctx, credential)
+}

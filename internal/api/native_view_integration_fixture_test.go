@@ -33,7 +33,7 @@ func metricsQueryInput(input viewskit.PanoramaMetricQueryInput) *viewskit.Panora
 func issueViewFixtureApp(t *testing.T, world *projectfixture.World, credential openplatformfixture.ApplicationInstallationCredential, scopes []string) testworld.Actor {
 	t.Helper()
 	ctx := t.Context()
-	token, err := world.OpenPlatform.IssueApplicationToken(ctx, credential.ClientID, credential.ClientSecret, scopes)
+	token, err := world.OpenPlatform.IssueApplicationToken(ctx, credential.Installation.TenantID, credential.ClientID, credential.ClientSecret, scopes)
 	must(t, err)
 	bearer, err := world.OpenPlatform.ResolveApplicationToken(ctx, token.AccessToken)
 	must(t, err)
@@ -44,7 +44,7 @@ func installViewFixtureApp(t *testing.T, world *projectfixture.World, owner test
 	t.Helper()
 	ctx := t.Context()
 	subject := identityTestSubject(t, owner)
-	must(t, world.Identity.GrantTenantAdmin(ctx, owner.TenantID, owner.MemberID))
+	must(t, world.BootstrapTenantAdmin(ctx, owner.TenantID, owner.MemberID))
 	app, err := world.OpenPlatform.CreateApplication(ctx, subject, owner.RequestID, openplatformfixture.CreateApplicationInput{
 		Name: name, Visibility: "private", Scopes: scopes,
 	})

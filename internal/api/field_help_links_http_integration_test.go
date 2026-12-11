@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
-	"net/http/httptest"
 	"net/url"
 	"reflect"
 	"slices"
@@ -30,7 +29,7 @@ func TestFieldHelpLinksHTTPOnPostgres(t *testing.T) {
 	db := workItemConfigurationHTTPDB(t, ctx)
 	identity := newIdentityTestService(db)
 	tenant, err := identity.CreateTenant(ctx, domainidentity.CreateTenantInput{
-		Slug: "field-help-links", Name: "字段说明链接验收", AdminLogin: "field-help-admin", AdminName: "空间管理员",
+		Slug: "field-help-links", Name: "字段说明链接验收", OwnerLogin: "field-help-admin", OwnerName: "空间管理员",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -44,12 +43,12 @@ func TestFieldHelpLinksHTTPOnPostgres(t *testing.T) {
 		}
 		return "Bearer " + credential.Token
 	}
-	admin := memberAuth(tenant.Setup.MemberID)
+	admin := memberAuth(tenant.MemberID)
 	handler := kratoshttp.NewServer(kratoshttp.Timeout(10 * time.Second))
-	if err := api.Register(handler, api.Config{Identity: identity, Definition: newDefinitionTestService(db, identity), OpenPlatform: newOpenPlatformTestService(db), WorkItem: newWorkItemTestService(db)}); err != nil {
+	if err := api.Register(handler, tenantHTTPConfig(api.Config{Identity: identity, Definition: newDefinitionTestService(db, identity), OpenPlatform: newOpenPlatformTestService(db), WorkItem: newWorkItemTestService(db)}, identity)); err != nil {
 		t.Fatal(err)
 	}
-	server := httptest.NewServer(handler)
+	server := orgHTTPTestServer(t, handler, identity, tenant.TenantID)
 	defer server.Close()
 	h := configurationHTTP{t, ctx, server}
 	const spaces, projects, templates = "/open/v1/spaces", "/open/v1/projects", "/open/v1/templates"

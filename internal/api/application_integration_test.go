@@ -47,8 +47,8 @@ func TestApplicationIdentityOnPostgres(t *testing.T) {
 	sharedInput := openplatform.CreateApplicationInput{Name: "跨租户部署应用", Visibility: "shared", Scopes: full}
 	_, err = world.OpenPlatform.CreateApplication(ctx, identityTestSubject(t, projectMember), projectMember.RequestID, sharedInput)
 	requireStatus(t, err, http.StatusForbidden)
-	must(t, world.Identity.GrantTenantAdmin(ctx, owner.TenantID, owner.MemberID))
-	must(t, world.Identity.GrantTenantAdmin(ctx, otherOwner.TenantID, otherOwner.MemberID))
+	must(t, world.BootstrapTenantAdmin(ctx, owner.TenantID, owner.MemberID))
+	must(t, world.BootstrapTenantAdmin(ctx, otherOwner.TenantID, otherOwner.MemberID))
 	sharedApp, err := world.OpenPlatform.CreateApplication(ctx, identityTestSubject(t, owner), owner.RequestID, sharedInput)
 	must(t, err)
 	privateApp, err := world.OpenPlatform.CreateApplication(ctx, identityTestSubject(t, owner), owner.RequestID, openplatform.CreateApplicationInput{Name: "租户内部应用", Scopes: full})
@@ -84,7 +84,7 @@ func TestApplicationIdentityOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = world.OpenPlatform.SetApplicationProjectGrant(ctx, identityTestSubject(t, otherOwner), otherOwner.RequestID, second.Installation.ID, otherProject.ID, "editor")
 	must(t, err)
-	must(t, world.Identity.GrantTenantAdmin(ctx, projectMember.TenantID, projectMember.MemberID))
+	must(t, world.BootstrapTenantAdmin(ctx, projectMember.TenantID, projectMember.MemberID))
 	_, err = world.OpenPlatform.SetApplicationProjectGrant(ctx, identityTestSubject(t, projectMember), projectMember.RequestID, first.Installation.ID, deniedProject.ID, "editor")
 	requireStatus(t, err, http.StatusNotFound)
 	grants, err := world.OpenPlatform.ApplicationProjectGrants(ctx, identityTestSubject(t, owner), first.Installation.ID)
@@ -97,7 +97,7 @@ func TestApplicationIdentityOnPostgres(t *testing.T) {
 
 	issue := func(credential openplatform.ApplicationInstallationCredential, scopes []string) openplatform.ApplicationAccessToken {
 		t.Helper()
-		token, err := world.OpenPlatform.IssueApplicationToken(ctx, credential.ClientID, credential.ClientSecret, scopes)
+		token, err := world.OpenPlatform.IssueApplicationToken(ctx, credential.Installation.TenantID, credential.ClientID, credential.ClientSecret, scopes)
 		must(t, err)
 		if token.AccessToken == "" || token.AccessToken == credential.ClientSecret || token.TokenType != "Bearer" || token.ExpiresIn != 900 {
 			t.Fatal("unexpected access token metadata")
@@ -114,9 +114,9 @@ func TestApplicationIdentityOnPostgres(t *testing.T) {
 		actor.RequestID = "application-integration"
 		return actor
 	}
-	_, err = world.OpenPlatform.IssueApplicationToken(ctx, first.ClientID, second.ClientSecret, full)
+	_, err = world.OpenPlatform.IssueApplicationToken(ctx, first.Installation.TenantID, first.ClientID, second.ClientSecret, full)
 	requireDomainError(t, err, http.StatusUnauthorized, "invalid_client")
-	_, err = world.OpenPlatform.IssueApplicationToken(ctx, second.ClientID, second.ClientSecret, full)
+	_, err = world.OpenPlatform.IssueApplicationToken(ctx, second.Installation.TenantID, second.ClientID, second.ClientSecret, full)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_scope")
 	firstToken := issue(first, nil)
 	secondToken := issue(second, nil)
@@ -316,7 +316,7 @@ func TestApplicationIdentityOnPostgres(t *testing.T) {
 		rotated.Installation.CredentialRevision != first.Installation.CredentialRevision+1 {
 		t.Fatal("secret rotation did not retain installation or increment credential revision")
 	}
-	_, err = world.OpenPlatform.IssueApplicationToken(ctx, first.ClientID, first.ClientSecret, nil)
+	_, err = world.OpenPlatform.IssueApplicationToken(ctx, first.Installation.TenantID, first.ClientID, first.ClientSecret, nil)
 	requireDomainError(t, err, http.StatusUnauthorized, "invalid_client")
 	_, err = resolveApplicationTestActor(ctx, world.OpenPlatform, firstToken.AccessToken)
 	requireDomainError(t, err, http.StatusUnauthorized, "invalid_token")
@@ -334,7 +334,7 @@ func TestApplicationIdentityOnPostgres(t *testing.T) {
 	requireDomainError(t, err, http.StatusUnauthorized, "invalid_token")
 	_, err = world.WorkItems.Record(ctx, workItemActorForAPITest(t, rotatedActor), project.ID, human.ID)
 	requireDomainError(t, err, http.StatusUnauthorized, "invalid_token")
-	_, err = world.OpenPlatform.IssueApplicationToken(ctx, rotated.ClientID, rotated.ClientSecret, nil)
+	_, err = world.OpenPlatform.IssueApplicationToken(ctx, rotated.Installation.TenantID, rotated.ClientID, rotated.ClientSecret, nil)
 	requireDomainError(t, err, http.StatusUnauthorized, "invalid_client")
 	_, err = world.WorkItems.Record(ctx, workItemActorForAPITest(t, secondActor), otherProject.ID, otherHuman.ID)
 	must(t, err)

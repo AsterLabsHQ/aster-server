@@ -6,6 +6,7 @@ import (
 	"crypto/cipher"
 	"crypto/hmac"
 	"crypto/sha256"
+	"database/sql"
 	"errors"
 	"net/url"
 	"strings"
@@ -18,6 +19,7 @@ type ChannelConfig struct {
 	aead                   cipher.AEAD
 	signingKey             []byte
 	workItemURL            string
+	organizationOrigin     func(context.Context, *sql.Tx, string) (string, error)
 	validatePublicEndpoint func(context.Context, string) error
 }
 
@@ -48,6 +50,28 @@ func NewChannelConfig(signingKey []byte, workItemURLTemplate string) (ChannelCon
 
 // WorkItemURL returns the validated link template.
 func (config ChannelConfig) WorkItemURL() string { return config.workItemURL }
+
+// WithOrganizationOrigin binds delivery links to their target organization.
+func (config ChannelConfig) WithOrganizationOrigin(resolve func(context.Context, *sql.Tx, string) (string, error)) ChannelConfig {
+	config.organizationOrigin = resolve
+	return config
+}
+
+func (config ChannelConfig) workItemTemplate(ctx context.Context, tx *sql.Tx, tenantID string) (string, error) {
+	if config.organizationOrigin == nil || config.workItemURL == "" {
+		return config.workItemURL, nil
+	}
+	origin, err := config.organizationOrigin(ctx, tx, tenantID)
+	if err != nil {
+		return "", err
+	}
+	template := strings.TrimPrefix(config.workItemURL, "https://")
+	pathStart := strings.IndexAny(template, "/?#")
+	if pathStart < 0 {
+		return origin, nil
+	}
+	return origin + template[pathStart:], nil
+}
 
 // WithEndpointValidator replaces the outbound endpoint resolver on this configuration.
 func (config ChannelConfig) WithEndpointValidator(validate func(context.Context, string) error) ChannelConfig {

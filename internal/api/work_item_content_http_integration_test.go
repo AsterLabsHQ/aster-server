@@ -5,7 +5,6 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"net/http"
-	"net/http/httptest"
 	"net/url"
 	"slices"
 	"testing"
@@ -50,7 +49,7 @@ func TestContentProductionHTTPOnPostgres(t *testing.T) {
 	db := workItemConfigurationHTTPDB(t, ctx)
 	identity := newIdentityTestService(db)
 	tenant, err := identity.CreateTenant(ctx, domainidentity.CreateTenantInput{
-		Slug: "content-production", Name: "动画制作验收", AdminLogin: "studio-admin", AdminName: "制作管理员",
+		Slug: "content-production", Name: "动画制作验收", OwnerLogin: "studio-admin", OwnerName: "制作管理员",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -64,20 +63,20 @@ func TestContentProductionHTTPOnPostgres(t *testing.T) {
 		}
 		return "Bearer " + token.Token
 	}
-	admin := authFor(tenant.Setup.MemberID)
+	admin := authFor(tenant.MemberID)
 	handler := kratoshttp.NewServer(kratoshttp.Timeout(10 * time.Second))
 	planningTx := platformdb.NewTxManager(db)
-	if err := api.Register(handler, api.Config{
+	if err := api.Register(handler, tenantHTTPConfig(api.Config{
 		Identity: identity, Definition: newDefinitionTestService(db, identity),
 		OpenPlatform:  newOpenPlatformTestService(db),
 		Planning:      api.NewPlanningHTTPService(planningTx, api.NewPlanningService(planningTx)),
 		ViewsWrite:    newViewsTestService(db),
 		WorkItemQuery: api.NewWorkItemQueryReader(db),
 		WorkItem:      newWorkItemTestService(db),
-	}); err != nil {
+	}, identity)); err != nil {
 		t.Fatal(err)
 	}
-	server := httptest.NewServer(handler)
+	server := orgHTTPTestServer(t, handler, identity, tenant.TenantID)
 	defer server.Close()
 	h := configurationHTTP{t, ctx, server}
 

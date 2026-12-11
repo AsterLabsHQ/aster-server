@@ -4,7 +4,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"net/http"
-	"net/http/httptest"
 	"net/url"
 	"testing"
 	"time"
@@ -23,6 +22,7 @@ import (
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/platform/schema"
 	"ones.local/backend/internal/testworld"
+	"ones.local/backend/internal/testworld/identityfixture"
 	"ones.local/backend/internal/testworld/notificationfixture"
 	"ones.local/backend/internal/workitemkit"
 )
@@ -46,7 +46,7 @@ func TestAuthorizationNotificationNoninterferenceHTTPOnPostgres(t *testing.T) {
 	credential, err := identity.IssueMemberAccessToken(ctx, identityTestSubject(t, viewer), viewer.MemberID,
 		domainidentity.IssueMemberAccessTokenInput{Name: "Inbox noninterference reader"})
 	requireAuthzEventSuccess(t, err)
-	probe := newAuthzEventHTTPProbe(t, identity, newOpenPlatformTestService(db), notifications, credential.Token)
+	probe := newAuthzEventHTTPProbe(t, identity, newOpenPlatformTestService(db), notifications, admin.TenantID, credential.Token)
 
 	notifyFollower := func(typeID, title string) workitemkit.Record {
 		t.Helper()
@@ -170,7 +170,7 @@ func TestAuthorizationEventFeedNoninterferenceHTTPOnPostgres(t *testing.T) {
 	db := nativeHTTPTestDB(t, ctx)
 	identity := newIdentityTestService(db)
 	admin, project := newAuthzEventProject(t, newDefinitionTestService(db, identity), "Event feed noninterference", "participants")
-	requireAuthzEventSuccess(t, identity.GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
+	requireAuthzEventSuccess(t, identityfixture.BootstrapTenantAdmin(ctx, db, admin.TenantID, admin.MemberID))
 	platform := newOpenPlatformTestService(db)
 	subject := openPlatformTestSubject(t, admin)
 	scopes := []string{domain.ApplicationScopeEventsRead, domain.ApplicationScopeEventsManage}
@@ -182,9 +182,9 @@ func TestAuthorizationEventFeedNoninterferenceHTTPOnPostgres(t *testing.T) {
 	requireAuthzEventSuccess(t, err)
 	_, err = platform.SetApplicationProjectGrant(ctx, subject, "event-feed-http-test", credential.Installation.ID, project.ID, "viewer")
 	requireAuthzEventSuccess(t, err)
-	token, err := platform.IssueApplicationToken(ctx, credential.ClientID, credential.ClientSecret, nil)
+	token, err := platform.IssueApplicationToken(ctx, credential.Installation.TenantID, credential.ClientID, credential.ClientSecret, nil)
 	requireAuthzEventSuccess(t, err)
-	probe := newAuthzEventHTTPProbe(t, identity, platform, nil, token.AccessToken)
+	probe := newAuthzEventHTTPProbe(t, identity, platform, nil, admin.TenantID, token.AccessToken)
 
 	// Remove definition bootstrap events before subscribing so that enrollment starts at the zero anchor.
 	_, err = db.ExecContext(ctx, `DELETE FROM event_outbox WHERE tenant_id=$1 AND project_id=$2`, admin.TenantID, project.ID)
@@ -317,11 +317,11 @@ func createAuthzEventRecord(t *testing.T, workItems *domainworkitem.Service, act
 	return item
 }
 
-func newAuthzEventHTTPProbe(t *testing.T, identity *domainidentity.Service, platform *domain.Service, notifications notificationapi.Service, token string) func(string, string, any) testworld.Fetch {
+func newAuthzEventHTTPProbe(t *testing.T, identity *domainidentity.Service, platform *domain.Service, notifications notificationapi.Service, tenantID, token string) func(string, string, any) testworld.Fetch {
 	t.Helper()
 	handler := kratoshttp.NewServer(kratoshttp.Timeout(10 * time.Second))
-	requireAuthzEventSuccess(t, api.Register(handler, api.Config{Identity: identity, OpenPlatform: platform, Notifications: notifications}))
-	server := httptest.NewServer(handler)
+	requireAuthzEventSuccess(t, api.Register(handler, tenantHTTPConfig(api.Config{Identity: identity, OpenPlatform: platform, Notifications: notifications}, identity)))
+	server := orgHTTPTestServer(t, handler, identity, tenantID)
 	t.Cleanup(server.Close)
 	h := configurationHTTP{t: t, ctx: t.Context(), server: server}
 	return func(method, path string, body any) testworld.Fetch {

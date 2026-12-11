@@ -33,7 +33,7 @@ func TestAutomationDwellOnPostgres(t *testing.T) {
 	project, err := projectfixture.CreateConfiguredProject(ctx, world.Definition, definitionActorForAPITest(t, admin), configmodel.CreateProjectInput{
 		Name: "停留自动化验收", SpaceID: space.ID}, definition)
 	must(t, err)
-	must(t, world.Identity.GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
+	must(t, world.BootstrapTenantAdmin(ctx, admin.TenantID, admin.MemberID))
 	scopes := automationkit.ExecutorScopes()
 	credential := installAutomationApp(t, world, admin, project, "停留时长执行者", "editor", scopes)
 

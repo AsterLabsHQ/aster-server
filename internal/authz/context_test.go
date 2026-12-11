@@ -25,9 +25,6 @@ func TestContextBindsPermissionToTransactionAndExactTarget(t *testing.T) {
 		space      string
 		project    string
 	}{
-		{"platform", func() (Context, error) {
-			return NewPlatformContext(tx, member, "platform.manage")
-		}, "platform.manage", member, "", ""},
 		{"tenant", func() (Context, error) {
 			return NewTenantContext(tx, member, "tenant-a", "member_notification.acknowledge")
 		}, "member_notification.acknowledge", member, "", ""},
@@ -61,10 +58,6 @@ func TestContextBindsPermissionToTransactionAndExactTarget(t *testing.T) {
 	deny(err, ErrInvalidContext)
 	_, err = NewTenantContext(tx, member, "tenant-a", "platform.manage")
 	deny(err, ErrInvalidContext)
-	_, err = NewPlatformContext(tx, member, "tenant.manage")
-	deny(err, ErrInvalidContext)
-	_, err = NewPlatformContext(tx, installation, "platform.manage")
-	deny(err, ErrSubjectNotAllowed)
 	_, err = NewSpaceContext(tx, member, "tenant-a", "", "notification_channel.manage")
 	deny(err, ErrInvalidContext)
 	_, err = NewTenantContext(tx, member, "tenant-a", "notification_channel.manage")

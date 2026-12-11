@@ -1,153 +1,165 @@
 package identity_test
 
 import (
-	"bytes"
+	"context"
 	"crypto/sha256"
-	"encoding/json"
 	"net/http"
-	"strings"
 	"testing"
 	"time"
 
 	"ones.local/backend/internal/domain/identity"
 	platformdb "ones.local/backend/internal/platform/db"
-	"ones.local/backend/internal/testworld"
 )
 
-func TestMemberLoginChallengesAndSessionsOnPostgres(t *testing.T) {
-	ctx := t.Context()
+func TestAccountSessionsAndOrganizationTicketsOnPostgres(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
 	db := openIdentityTestDB(t, ctx)
-	service := identity.NewService(platformdb.NewTxManager(db))
-	member := testworld.Actor{TenantID: "member-login-scenarios", MemberID: "member"}
-	seedIdentityTenant(t, ctx, db, member.TenantID)
-	seedIdentityMember(t, ctx, db, member.TenantID, member.MemberID, false)
-	const issuer = "https://identity.example.test/ones"
-	t.Run("browser-bound single use and expiry", func(t *testing.T) {
-		attempt, err := service.StartMemberLogin(ctx, member.TenantID, issuer)
+	svc := identity.NewService(platformdb.NewTxManager(db))
+	const email, password = "switcher@example.test", "cross organization test password"
+	makeOrg := func(slug, owner string) identity.CreatedTenant {
+		t.Helper()
+		created, err := svc.CreateTenant(ctx, identity.CreateTenantInput{
+			Slug: slug, Name: slug, OwnerName: "Owner", OwnerEmail: owner,
+		})
 		mustIdentity(t, err)
-		other, err := service.StartMemberLogin(ctx, member.TenantID, issuer)
+		return created
+	}
+	first := makeOrg("first-org", email)
+	second := makeOrg("second-org", email)
+	other := makeOrg("no-membership", "unrelated@example.test")
+	initial, err := svc.CompleteAccountPasswordSetup(ctx, first.Setup.Token, password)
+	mustIdentity(t, err)
+	input := identity.PasswordLoginInput{Login: email, Password: password}
+	standalone, err := svc.PasswordLogin(ctx, first.TenantID, input)
+	mustIdentity(t, err)
+	if standalone.MemberID != first.MemberID {
+		t.Fatal("organization password sign-in selected the wrong membership")
+	}
+	_, err = svc.ResolveAccountSession(ctx, standalone.Token)
+	requireIdentityError(t, err, http.StatusUnauthorized, "invalid_account_session")
+	_, err = svc.ResolveMemberSession(ctx, first.TenantID, initial.Token)
+	requireIdentityError(t, err, http.StatusUnauthorized, "invalid_member_session")
+	_, err = svc.ResolveMemberSession(ctx, second.TenantID, standalone.Token)
+	requireIdentityError(t, err, http.StatusUnauthorized, "invalid_member_session")
+	err = svc.RevokeMemberSession(ctx, second.TenantID, standalone.Token)
+	requireIdentityError(t, err, http.StatusUnauthorized, "invalid_member_session")
+	_, err = svc.ResolveMemberSession(ctx, first.TenantID, standalone.Token)
+	mustIdentity(t, err)
+
+	account, coIssued, err := svc.AccountPasswordLogin(ctx, first.TenantID, input)
+	mustIdentity(t, err)
+	if coIssued == nil || coIssued.MemberID != first.MemberID || coIssued.ExpiresAt.After(account.ExpiresAt) {
+		t.Fatalf("single-mode password login lacks its bounded member session: %+v", coIssued)
+	}
+	_, noMembership, err := svc.AccountPasswordLogin(ctx, other.TenantID, input)
+	mustIdentity(t, err)
+	if noMembership != nil {
+		t.Fatal("account login granted membership in an unrelated organization")
+	}
+	orgs, err := svc.AccountOrganizations(ctx, account.Token)
+	mustIdentity(t, err)
+	if len(orgs) != 2 || orgs[0].Slug != "first-org" || orgs[1].Slug != "second-org" {
+		t.Fatalf("incorrect account memberships: %+v", orgs)
+	}
+
+	makeTicket := func() (identity.SignInAttempt, string) {
+		t.Helper()
+		start, err := svc.StartSignIn(ctx, second.TenantID)
 		mustIdentity(t, err)
-		_, err = service.ConsumeMemberLogin(ctx, attempt.State, other.BrowserToken)
-		requireIdentityError(t, err, http.StatusUnauthorized, "invalid_member_login")
-		stateDigest, browserDigest := sha256.Sum256([]byte(attempt.State)), sha256.Sum256([]byte(attempt.BrowserToken))
-		var storedBrowser []byte
-		var row string
-		mustIdentity(t, db.QueryRowContext(ctx, `SELECT browser_digest, row_to_json(a)::text FROM member_login_attempts a
-			WHERE state_digest = $1`, stateDigest[:]).Scan(&storedBrowser, &row))
-		encoded, err := json.Marshal(attempt)
+		ticket, org, err := svc.IssueSignInTicket(ctx, account.Token, start.State)
 		mustIdentity(t, err)
-		if !bytes.Equal(storedBrowser, browserDigest[:]) || strings.Contains(row, attempt.State) || strings.Contains(row, attempt.BrowserToken) ||
-			bytes.Contains(encoded, []byte(attempt.PKCEVerifier)) || bytes.Contains(encoded, []byte(attempt.BrowserToken)) {
-			t.Fatal("login attempt exposed raw credentials")
+		if org.TenantID != second.TenantID {
+			t.Fatal("ticket emitted the wrong host coordinate")
 		}
-		if remaining := time.Until(attempt.ExpiresAt); remaining < 9*time.Minute || remaining > 10*time.Minute+time.Second {
-			t.Fatalf("login attempt lifetime was %s", remaining)
+		return start, ticket
+	}
+	notAllowed, err := svc.StartSignIn(ctx, other.TenantID)
+	mustIdentity(t, err)
+	_, _, err = svc.IssueSignInTicket(ctx, account.Token, notAllowed.State)
+	requireIdentityError(t, err, http.StatusUnauthorized, "invalid_sign_in_ticket")
+
+	start, ticket := makeTicket()
+	_, _, err = svc.IssueSignInTicket(ctx, account.Token, start.State)
+	requireIdentityError(t, err, http.StatusUnauthorized, "invalid_sign_in_ticket")
+	mismatched, err := svc.StartSignIn(ctx, second.TenantID)
+	mustIdentity(t, err)
+	_, err = svc.RedeemSignInTicket(ctx, first.TenantID, start.State, ticket, start.BrowserToken)
+	requireIdentityError(t, err, http.StatusUnauthorized, "invalid_sign_in_ticket")
+	_, err = svc.RedeemSignInTicket(ctx, second.TenantID, start.State, ticket, mismatched.BrowserToken)
+	requireIdentityError(t, err, http.StatusUnauthorized, "invalid_sign_in_ticket")
+	_, err = svc.RedeemSignInTicket(ctx, second.TenantID, mismatched.State, ticket, start.BrowserToken)
+	requireIdentityError(t, err, http.StatusUnauthorized, "invalid_sign_in_ticket")
+
+	type exchange struct {
+		member identity.MemberSessionCredential
+		err    error
+	}
+	begin := make(chan struct{})
+	result := make(chan exchange, 2)
+	for range 2 {
+		go func() {
+			<-begin
+			member, err := svc.RedeemSignInTicket(ctx, second.TenantID, start.State, ticket, start.BrowserToken)
+			result <- exchange{member, err}
+		}()
+	}
+	close(begin)
+	var redeemed identity.MemberSessionCredential
+	for range 2 {
+		got := <-result
+		if got.err != nil {
+			requireIdentityError(t, got.err, http.StatusUnauthorized, "invalid_sign_in_ticket")
+			continue
 		}
-		type consumption struct {
-			challenge identity.MemberLoginChallenge
-			err       error
+		if redeemed.Token != "" || got.member.MemberID != second.MemberID || got.member.ExpiresAt.After(account.ExpiresAt) {
+			t.Fatalf("invalid parallel exchange result: %+v", got.member)
 		}
-		results := make(chan consumption, 2)
-		for range 2 {
-			go func() {
-				challenge, err := service.ConsumeMemberLogin(ctx, attempt.State, attempt.BrowserToken)
-				results <- consumption{challenge, err}
-			}()
-		}
-		consumed := 0
-		for range 2 {
-			result := <-results
-			if result.err != nil {
-				requireIdentityError(t, result.err, http.StatusUnauthorized, "invalid_member_login")
-				continue
-			}
-			consumed++
-			challenge := result.challenge
-			if challenge.TenantID != member.TenantID || challenge.Issuer != issuer || challenge.Nonce != attempt.Nonce || challenge.PKCEVerifier != attempt.PKCEVerifier {
-				t.Fatal("consumed challenge was not scoped to the stored attempt")
-			}
-		}
-		if consumed != 1 {
-			t.Fatalf("single-use challenge was consumed %d times", consumed)
-		}
-		otherDigest := sha256.Sum256([]byte(other.State))
-		_, err = db.ExecContext(ctx, `UPDATE member_login_attempts SET expires_at = clock_timestamp() - interval '1 second'
-			WHERE state_digest = $1`, otherDigest[:])
-		mustIdentity(t, err)
-		_, err = service.ConsumeMemberLogin(ctx, other.State, other.BrowserToken)
-		requireIdentityError(t, err, http.StatusUnauthorized, "invalid_member_login")
-		_, err = service.StartMemberLogin(ctx, member.TenantID, issuer)
-		mustIdentity(t, err)
-		var oldCount int
-		mustIdentity(t, db.QueryRowContext(ctx, `SELECT count(*) FROM member_login_attempts WHERE state_digest = $1`, otherDigest[:]).Scan(&oldCount))
-		if oldCount != 0 {
-			t.Fatal("expired login attempts were not pruned")
-		}
-	})
-	t.Run("explicit cross-tenant membership, expiry and revocation", func(t *testing.T) {
-		const subject, secondTenant, deniedTenant, linkedMember, otherMember = "external-UID-001", "s09-linked", "s09-denied", "linked-member", "other-member"
-		_, err := db.ExecContext(ctx, `INSERT INTO tenants (id, name) VALUES ('s09-linked','Linked tenant'),('s09-denied','Denied tenant');
-			WITH account AS (
-				INSERT INTO users (id, name) VALUES ('019b76da-a806-7a87-858d-5ed207400001','Same name is insufficient') RETURNING id
-			)
-			INSERT INTO tenant_members (tenant_id,id,user_id) SELECT 's09-denied','other-member',id FROM account`)
-		mustIdentity(t, err)
-		_, err = db.ExecContext(ctx, `INSERT INTO tenant_members (tenant_id, id, user_id)
-			SELECT $1, $2, user_id FROM tenant_members WHERE tenant_id = $3 AND id = $4`, secondTenant, linkedMember, member.TenantID, member.MemberID)
-		mustIdentity(t, err)
-		_, err = service.CreateMemberSession(ctx, member.TenantID, issuer, subject, identity.MemberSessionProvider{})
-		requireIdentityError(t, err, http.StatusForbidden, "member_identity_not_bound")
-		mustIdentity(t, service.BindMemberOIDC(ctx, member.TenantID, member.MemberID, issuer, subject))
-		mustIdentity(t, service.BindMemberOIDC(ctx, secondTenant, linkedMember, issuer, subject))
-		err = service.BindMemberOIDC(ctx, deniedTenant, otherMember, issuer, subject)
-		requireIdentityError(t, err, http.StatusConflict, "member_identity_conflict")
-		_, err = service.CreateMemberSession(ctx, deniedTenant, issuer, subject, identity.MemberSessionProvider{})
-		requireIdentityError(t, err, http.StatusForbidden, "member_identity_not_bound")
-		_, err = service.CreateMemberSession(ctx, member.TenantID, issuer+"/", subject, identity.MemberSessionProvider{})
-		requireIdentityError(t, err, http.StatusForbidden, "member_identity_not_bound")
-		_, err = service.CreateMemberSession(ctx, member.TenantID, issuer, strings.ToLower(subject), identity.MemberSessionProvider{})
-		requireIdentityError(t, err, http.StatusForbidden, "member_identity_not_bound")
-		credential, err := service.CreateMemberSession(ctx, member.TenantID, issuer, subject, identity.MemberSessionProvider{})
-		mustIdentity(t, err)
-		other, err := service.CreateMemberSession(ctx, secondTenant, issuer, subject, identity.MemberSessionProvider{})
-		mustIdentity(t, err)
-		active, err := service.ResolveMemberSession(ctx, other.Token)
-		mustIdentity(t, err)
-		if credential.TenantID != member.TenantID || credential.MemberID != member.MemberID || active.TenantID != secondTenant ||
-			active.MemberID != linkedMember || active.Name != credential.Name || credential.Token == other.Token {
-			t.Fatal("same bound identity produced sessions outside selected memberships")
-		}
-		if remaining := time.Until(credential.ExpiresAt); remaining < 8*time.Hour-time.Minute || remaining > 8*time.Hour+time.Second {
-			t.Fatalf("member session lifetime was %s", remaining)
-		}
-		digest := sha256.Sum256([]byte(credential.Token))
-		var row string
-		mustIdentity(t, db.QueryRowContext(ctx, `SELECT row_to_json(s)::text FROM member_sessions s WHERE digest = $1`, digest[:]).Scan(&row))
-		encoded, err := json.Marshal(credential)
-		mustIdentity(t, err)
-		if strings.Contains(row, credential.Token) || bytes.Contains(encoded, []byte(credential.Token)) {
-			t.Fatal("member session exposed the raw login token")
-		}
-		mustIdentity(t, service.RevokeMemberSession(ctx, credential.Token))
-		mustIdentity(t, service.RevokeMemberSession(ctx, credential.Token))
-		_, err = service.ResolveMemberSession(ctx, credential.Token)
-		requireIdentityError(t, err, http.StatusUnauthorized, "invalid_member_session")
-		_, err = service.ResolveMemberSession(ctx, other.Token)
-		mustIdentity(t, err)
-		otherDigest := sha256.Sum256([]byte(other.Token))
-		_, err = db.ExecContext(ctx, `UPDATE member_sessions SET expires_at = clock_timestamp() - interval '1 second'
-			WHERE digest = $1`, otherDigest[:])
-		mustIdentity(t, err)
-		_, err = service.ResolveMemberSession(ctx, other.Token)
-		requireIdentityError(t, err, http.StatusUnauthorized, "invalid_member_session")
-		fresh, err := service.CreateMemberSession(ctx, secondTenant, issuer, subject, identity.MemberSessionProvider{})
-		mustIdentity(t, err)
-		_, err = db.ExecContext(ctx, `UPDATE tenant_members SET disabled_at = clock_timestamp()
-			WHERE tenant_id = $1 AND id = $2`, secondTenant, linkedMember)
-		mustIdentity(t, err)
-		_, err = service.CreateMemberSession(ctx, secondTenant, issuer, subject, identity.MemberSessionProvider{})
-		requireIdentityError(t, err, http.StatusForbidden, "member_identity_not_bound")
-		_, err = service.ResolveMemberSession(ctx, fresh.Token)
-		requireIdentityError(t, err, http.StatusUnauthorized, "invalid_member_session")
-	})
+		redeemed = got.member
+	}
+	if redeemed.Token == "" {
+		t.Fatal("neither exchange redeemed the bound ticket")
+	}
+	_, err = svc.RedeemSignInTicket(ctx, second.TenantID, start.State, ticket, start.BrowserToken)
+	requireIdentityError(t, err, http.StatusUnauthorized, "invalid_sign_in_ticket")
+
+	expired, expiredTicket := makeTicket()
+	digest := sha256.Sum256([]byte(expiredTicket))
+	execIdentity(t, ctx, db, `UPDATE sign_in_tickets
+		SET issued_at=statement_timestamp()-interval '61 seconds',expires_at=statement_timestamp()-interval '1 second'
+		WHERE digest=$1`, digest[:])
+	_, err = svc.RedeemSignInTicket(ctx, second.TenantID, expired.State, expiredTicket, expired.BrowserToken)
+	requireIdentityError(t, err, http.StatusUnauthorized, "invalid_sign_in_ticket")
+	if cleaned, err := svc.CleanupExpiredMemberSessions(ctx); err != nil || cleaned != 1 {
+		t.Fatalf("expired ticket cleanup count=%d, error=%v", cleaned, err)
+	}
+	_, _, err = svc.IssueSignInTicket(ctx, account.Token, expired.State)
+	requireIdentityError(t, err, http.StatusUnauthorized, "invalid_sign_in_ticket")
+
+	outstanding, outstandingTicket := makeTicket()
+	mustIdentity(t, svc.RevokeAccountSession(ctx, account.Token))
+	_, err = svc.RedeemSignInTicket(ctx, second.TenantID, outstanding.State, outstandingTicket, outstanding.BrowserToken)
+	requireIdentityError(t, err, http.StatusUnauthorized, "invalid_sign_in_ticket")
+	_, err = svc.ResolveMemberSession(ctx, first.TenantID, coIssued.Token)
+	requireIdentityError(t, err, http.StatusUnauthorized, "invalid_member_session")
+	_, err = svc.ResolveMemberSession(ctx, second.TenantID, redeemed.Token)
+	requireIdentityError(t, err, http.StatusUnauthorized, "invalid_member_session")
+	_, err = svc.ResolveMemberSession(ctx, first.TenantID, standalone.Token)
+	mustIdentity(t, err)
+
+	reset, err := svc.OperatorPersonalPasswordSetup(ctx, "email", email)
+	mustIdentity(t, err)
+	_, err = svc.CompleteAccountPasswordSetup(ctx, reset.Token, "operator replacement password")
+	mustIdentity(t, err)
+	_, err = svc.ResolveAccountSession(ctx, initial.Token)
+	requireIdentityError(t, err, http.StatusUnauthorized, "invalid_account_session")
+	_, err = svc.ResolveMemberSession(ctx, first.TenantID, standalone.Token)
+	requireIdentityError(t, err, http.StatusUnauthorized, "invalid_member_session")
+	var issued, completed int
+	mustIdentity(t, db.QueryRowContext(ctx, `SELECT count(*) FILTER (WHERE action='password_setup_issued'),
+		count(*) FILTER (WHERE action='password_reset') FROM account_credential_audit_events WHERE user_id=$1`, initial.UserID).
+		Scan(&issued, &completed))
+	if issued != 2 || completed != 2 {
+		t.Fatalf("personal reset audit not durable: issue=%d complete=%d", issued, completed)
+	}
 }

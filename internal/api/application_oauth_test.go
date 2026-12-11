@@ -30,7 +30,7 @@ type applicationHTTPTestStore struct {
 	scopes  []string
 }
 
-func (s *applicationHTTPTestStore) IssueApplicationToken(_ context.Context, clientID, secret string, scopes []string) (domain.ApplicationAccessToken, error) {
+func (s *applicationHTTPTestStore) IssueApplicationToken(_ context.Context, _, clientID, secret string, scopes []string) (domain.ApplicationAccessToken, error) {
 	s.client, s.scopes = clientID, scopes
 	if secret != "fixture-only-secret" {
 		return domain.ApplicationAccessToken{}, &errs.Error{Status: 401, Code: "invalid_client"}
@@ -42,7 +42,7 @@ func (s *applicationHTTPTestStore) ResolveApplicationToken(_ context.Context, to
 	if token != oauthTestAccessToken {
 		return authz.InstallationBearer{}, &errs.Error{Status: http.StatusUnauthorized, Code: "invalid_token"}
 	}
-	return fixtureInstallationBearer("installed-tenant", "integration", "installation", token)
+	return fixtureInstallationBearer("tenant", "integration", "installation", token)
 }
 
 func fixtureInstallationBearer(tenantID, appID, installationID, token string) (authz.InstallationBearer, error) {
@@ -137,7 +137,7 @@ func TestApplicationBearerOnlyReachesAllowedRoutes(t *testing.T) {
 			t.Fatalf("%s returned authentication challenge %q", tc.path, response.Header().Get("WWW-Authenticate"))
 		}
 	}
-	if data.actor.TenantID != "installed-tenant" || data.actor.MemberID != "" || data.actor.InstallationID != "installation" || data.project != "allowed" || data.record != httpTestRecordID {
+	if data.actor.TenantID != "tenant" || data.actor.MemberID != "" || data.actor.InstallationID != "installation" || data.project != "allowed" || data.record != httpTestRecordID {
 		t.Fatalf("application identity or project scope was lost: %+v %q %q", data.actor, data.project, data.record)
 	}
 }

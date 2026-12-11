@@ -27,7 +27,7 @@ func TestCrossProjectRecordQueryOnPostgres(t *testing.T) {
 	admin := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID}
 	member := testworld.Actor{TenantID: admin.TenantID, MemberID: "zhou"}
 	viewer := testworld.Actor{TenantID: admin.TenantID, MemberID: "chen"}
-	must(t, repo.Identity.GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
+	must(t, repo.BootstrapTenantAdmin(ctx, admin.TenantID, admin.MemberID))
 
 	createProject := func(name string, restricted bool) definitionkit.Project {
 		t.Helper()
@@ -154,7 +154,7 @@ func TestCrossProjectRecordQueryOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = repo.OpenPlatform.SetApplicationProjectGrant(ctx, identityTestSubject(t, admin), admin.RequestID, installation.Installation.ID, second.ID, "viewer")
 	must(t, err)
-	token, err := repo.OpenPlatform.IssueApplicationToken(ctx, installation.ClientID, installation.ClientSecret, scopes)
+	token, err := repo.OpenPlatform.IssueApplicationToken(ctx, installation.Installation.TenantID, installation.ClientID, installation.ClientSecret, scopes)
 	must(t, err)
 	app, err := resolveSearchInstallation(repo, ctx, token.AccessToken)
 	must(t, err)
@@ -174,7 +174,7 @@ func TestCrossProjectRecordQueryOnPostgres(t *testing.T) {
 			t.Fatalf("application gained unavailable write or field access: %+v", item)
 		}
 	}
-	narrow, err := repo.OpenPlatform.IssueApplicationToken(ctx, installation.ClientID, installation.ClientSecret, []string{openplatform.ApplicationScopeProjectsRead})
+	narrow, err := repo.OpenPlatform.IssueApplicationToken(ctx, installation.Installation.TenantID, installation.ClientID, installation.ClientSecret, []string{openplatform.ApplicationScopeProjectsRead})
 	must(t, err)
 	narrowApp, err := resolveSearchInstallation(repo, ctx, narrow.AccessToken)
 	must(t, err)

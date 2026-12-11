@@ -10,8 +10,8 @@ const (
 	CredentialMemberToken
 	CredentialInstallationToken
 	CredentialInstallationSecret
-	CredentialOIDCBrowserExchange
-	CredentialOIDCLogoutToken
+	CredentialSignInTicket
+	CredentialAccountSession
 	CredentialPassword
 	CredentialPasswordSetupToken
 )
@@ -43,6 +43,8 @@ func (set CredentialSet) Class() string {
 		return "session-only"
 	case CredentialAnonymous | CredentialMemberSession:
 		return "session-optional"
+	case CredentialAccountSession:
+		return "account-session"
 	case MemberCredentials:
 		return "member-only"
 	case CredentialInstallationToken, MemberOrInstallationCredentials:
@@ -63,8 +65,8 @@ func (set CredentialSet) Names() []string {
 		{CredentialMemberToken, "member-token"},
 		{CredentialInstallationToken, "installation-token"},
 		{CredentialInstallationSecret, "installation-secret"},
-		{CredentialOIDCBrowserExchange, "oidc-browser-exchange"},
-		{CredentialOIDCLogoutToken, "oidc-logout-token"},
+		{CredentialSignInTicket, "sign-in-ticket"},
+		{CredentialAccountSession, "account-session"},
 		{CredentialPassword, "password"},
 		{CredentialPasswordSetupToken, "password-setup-token"},
 	} {

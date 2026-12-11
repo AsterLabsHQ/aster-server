@@ -28,10 +28,10 @@ func otherTenantAdmin(t *testing.T, db *sql.DB) testworld.Actor {
 	sequence := tenantFixtureSequence.Add(1)
 	created, err := newIdentityTestService(db).CreateTenant(t.Context(), domainidentity.CreateTenantInput{
 		Slug: fmt.Sprintf("studio-%d", sequence), Name: "另一家工作室",
-		AdminLogin: fmt.Sprintf("admin-%d@studio.example", sequence), AdminName: "另一位管理员",
+		OwnerEmail: fmt.Sprintf("admin-%d@studio.example", sequence), OwnerName: "另一位管理员",
 	})
 	must(t, err)
-	return testworld.Actor{TenantID: created.TenantID, MemberID: created.Setup.MemberID}
+	return testworld.Actor{TenantID: created.TenantID, MemberID: created.MemberID}
 }
 
 func newIdentityTestService(db *sql.DB) *domainidentity.Service {

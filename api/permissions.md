@@ -53,7 +53,6 @@ HTTP credentials control entry to the handler. Domain policies control which obj
 | panorama_view | restore | space | member | — | Personal owner or shared view administrator with current space access | soft deleted | concealed | Recheck the current space and tombstone under the write lock |
 | permission_preview | explain | project | member | — | Direct project administrator | active | forbidden | Explicit administrator preview of a specified member |
 | plan_topology | manage | tenant | member | — | Direct tenant administrator may inspect complete plan dependency incidence; the command separately checks access to each named target | active | forbidden | Resolve topology authority and keep the grant stable before reading private graph state for a mutation |
-| platform | manage | — | member | — | Active member and explicit platform administrator of their global account | active | forbidden | — |
 | project | manage | space | member | — | Current project administrator or space administrator where expressly supported | active | forbidden | — |
 | project | read | space | member, installation | projects:read | Active project member or current installation grant | active | concealed | — |
 | project_definition | manage | project | member | — | Current direct project administrator or effective home space administrator | active | forbidden | Recheck the effective administrator after locking before a write |
@@ -128,6 +127,16 @@ HTTP credentials control entry to the handler. Domain policies control which obj
 | --- | --- | --- | --- | --- |
 | GET | `/healthz` | public | anonymous | — |
 | POST | `/oauth/token` | credential-exchange | installation-secret | — |
+| GET | `/open/v1/account` | public | anonymous | — |
+| GET | `/open/v1/account/enter` | public | anonymous | — |
+| POST | `/open/v1/account/enter:issue` | account-session | account-session | — |
+| GET | `/open/v1/account/organizations` | account-session | account-session | — |
+| PUT | `/open/v1/account/password` | account-session | account-session | — |
+| POST | `/open/v1/account/password-setup:complete` | credential-exchange | password-setup-token | — |
+| POST | `/open/v1/account/password-setup:inspect` | credential-exchange | password-setup-token | — |
+| DELETE | `/open/v1/account/session` | account-session | account-session | — |
+| GET | `/open/v1/account/session` | account-session | account-session | — |
+| POST | `/open/v1/account/session` | credential-exchange | password | — |
 | GET | `/open/v1/application-installations` | member-only | member-session, member-token | — |
 | POST | `/open/v1/application-installations` | member-only | member-session, member-token | — |
 | DELETE | `/open/v1/application-installations/{installationId}` | member-only | member-session, member-token | — |
@@ -137,10 +146,9 @@ HTTP credentials control entry to the handler. Domain policies control which obj
 | POST | `/open/v1/application-installations/{installationId}:rotate-secret` | member-only | member-session, member-token | — |
 | GET | `/open/v1/applications` | member-only | member-session, member-token | — |
 | POST | `/open/v1/applications` | member-only | member-session, member-token | — |
+| GET | `/open/v1/auth/enter` | public | anonymous | — |
+| POST | `/open/v1/auth/enter:complete` | credential-exchange | sign-in-ticket | — |
 | GET | `/open/v1/auth/methods` | public | anonymous | — |
-| POST | `/open/v1/auth/oidc/backchannel-logout` | credential-exchange | oidc-logout-token | — |
-| GET | `/open/v1/auth/oidc/callback` | credential-exchange | oidc-browser-exchange | — |
-| GET | `/open/v1/auth/oidc/start` | public | anonymous | — |
 | POST | `/open/v1/auth/password-setup:complete` | credential-exchange | password-setup-token | — |
 | POST | `/open/v1/auth/password-setup:inspect` | credential-exchange | password-setup-token | — |
 | DELETE | `/open/v1/auth/session` | session-optional | anonymous, member-session | — |
@@ -151,9 +159,9 @@ HTTP credentials control entry to the handler. Domain policies control which obj
 | POST | `/open/v1/cross-project-plan-schedules:undo` | member-only | member-session, member-token | — |
 | GET | `/open/v1/event-types` | installation | member-session, member-token, installation-token | none |
 | GET | `/open/v1/holiday-calendars` | member-only | member-session, member-token | — |
-| DELETE | `/open/v1/holiday-calendars/{region}/{year}` | member-only | member-session, member-token | — |
+| DELETE | `/open/v1/holiday-calendars/{region}/{year}` | account-session | account-session | — |
 | GET | `/open/v1/holiday-calendars/{region}/{year}` | member-only | member-session, member-token | — |
-| PUT | `/open/v1/holiday-calendars/{region}/{year}` | member-only | member-session, member-token | — |
+| PUT | `/open/v1/holiday-calendars/{region}/{year}` | account-session | account-session | — |
 | GET | `/open/v1/me` | installation | member-session, member-token, installation-token | none |
 | GET | `/open/v1/me/followed-work-items` | member-only | member-session, member-token | — |
 | GET | `/open/v1/me/notifications` | member-only | member-session, member-token | — |
@@ -514,6 +522,7 @@ HTTP credentials control entry to the handler. Domain policies control which obj
 | PUT | `/open/v1/tenant/members/{memberId}/login` | member-only | member-session, member-token | — |
 | POST | `/open/v1/tenant/members/{memberId}/password-setup` | session-only | member-session | — |
 | PUT | `/open/v1/tenant/members/{memberId}/profile` | member-only | member-session, member-token | — |
+| PUT | `/open/v1/tenant/members/{memberId}/role` | session-only | member-session | — |
 | GET | `/open/v1/tenant/organization-directory` | member-only | member-session, member-token | — |
 | PUT | `/open/v1/tenant/organization-directory` | member-only | member-session, member-token | — |
 | GET | `/open/v1/tenant/permission-groups` | member-only | member-session, member-token | — |
@@ -532,14 +541,12 @@ HTTP credentials control entry to the handler. Domain policies control which obj
 | `ones bench-run` | benchmark | Explicit benchmark database guard. Reads fixture identities and optionally starts a local API. |
 | `ones bench-seed` | benchmark | Explicit benchmark database guard. Replaces seeded benchmark content. |
 | `ones bench-write` | benchmark | Explicit benchmark database guard. Runs benchmark writes and fixture workers. |
-| `ones bind-member-oidc` | operator | Operator database write authority. Binds a known member to a validated issuer and subject. |
-| `ones create-tenant` | operator | Operator database write authority. Bootstraps an administrator credential. |
+| `ones create-platform-admin` | operator | Operator database write authority. Establishes a personal platform administrator. |
+| `ones create-tenant` | operator | Operator database write authority. Bootstraps the owner of an organization. |
 | `ones deliver-events` | worker | Runtime database role and signing key. Recheck webhook subscription and channel audience at delivery. |
-| `ones grant-platform-admin` | operator | Operator database write authority. Grants platform administrator status. |
-| `ones grant-tenant-admin` | operator | Operator database write authority. Grants tenant administrator status. |
 | `ones import-holidays` | operator | Operator database write authority and access to the supplied holiday calendar file. |
 | `ones inspect-event-pipeline` | operator | Database read access and Kafka metadata access. Contains internal delivery and projection diagnostics. |
-| `ones issue-password-setup` | operator | Operator database write authority. Issues a member password setup credential. |
+| `ones issue-password-setup` | operator | Operator database write authority. Issues a personal or managed account password setup credential. |
 | `ones migrate` | operator | Database migration role with authority to own the application schema. |
 | `ones project-events` | worker | Runtime database role and Kafka consume authority over the configured internal topic. |
 | `ones rebuild-event-projection` | operator | Runtime database role. Rebuild internal activity projections from previously published event rows. |
@@ -549,6 +556,7 @@ HTTP credentials control entry to the handler. Domain policies control which obj
 | `ones search-reindex` | operator | Runtime database role with search-document writes. Rebuild all sources or the named project. |
 | `ones seed-demo` | operator | Development database owner or equivalent write role. |
 | `ones serve` | service | Runtime database role and HTTP credential registry. Inline workflow workers are optional. |
+| `ones set-account-contact` | operator | Operator database write authority. Records a verified personal account contact. |
 
 ### Workflow tasks
 

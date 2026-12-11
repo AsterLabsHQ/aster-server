@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"net/http/httptest"
 	"net/url"
 	"strconv"
 	"testing"
@@ -38,12 +37,12 @@ func TestCrossProjectRecordQueryHTTP200ProjectsOnPostgres(t *testing.T) {
 	identity := newIdentityTestService(db)
 	platform := newOpenPlatformTestService(db)
 	tenant, err := identity.CreateTenant(ctx, domainidentity.CreateTenantInput{
-		Slug: "record-query-scale", Name: "查询容量验收", AdminLogin: "scale-admin", AdminName: "配置管理员",
+		Slug: "record-query-scale", Name: "查询容量验收", OwnerLogin: "scale-admin", OwnerName: "配置管理员",
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	admin := testworld.Actor{TenantID: tenant.TenantID, MemberID: tenant.Setup.MemberID}
+	admin := testworld.Actor{TenantID: tenant.TenantID, MemberID: tenant.MemberID}
 	member, err := identity.CreateTenantMember(ctx, identityTestSubject(t, admin), admin.RequestID, domainidentity.CreateTenantMemberInput{
 		Kind: "human", Name: "项目查询成员", Login: "scale-reader",
 	})
@@ -113,14 +112,14 @@ func TestCrossProjectRecordQueryHTTP200ProjectsOnPostgres(t *testing.T) {
 	}
 
 	handler := kratoshttp.NewServer(kratoshttp.Timeout(routeTimeout))
-	if err := api.Register(handler, api.Config{
+	if err := api.Register(handler, tenantHTTPConfig(api.Config{
 		Identity: identity, Definition: newDefinitionTestService(db, identity),
 		OpenPlatform:  platform,
 		WorkItemQuery: api.NewWorkItemQueryReader(db),
-	}); err != nil {
+	}, identity)); err != nil {
 		t.Fatal(err)
 	}
-	server := httptest.NewServer(handler)
+	server := orgHTTPTestServer(t, handler, identity, tenant.TenantID)
 	defer server.Close()
 	server.Client().Timeout = routeTimeout
 	h := configurationHTTP{t, ctx, server}

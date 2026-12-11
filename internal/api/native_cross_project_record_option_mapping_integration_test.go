@@ -21,7 +21,7 @@ func TestCrossProjectRecordOptionMappingsOnPostgres(t *testing.T) {
 	repo := projectfixture.New(openViewIntegrationDB(t, ctx))
 	admin := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID}
 	member := testworld.Actor{TenantID: admin.TenantID, MemberID: "zhou"}
-	must(t, repo.Identity.GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
+	must(t, repo.BootstrapTenantAdmin(ctx, admin.TenantID, admin.MemberID))
 
 	field := func(id, key, kind string, options ...configmodel.Option) configmodel.ProjectField {
 		return configmodel.ProjectField{ID: id, Key: key, Kind: kind, Name: key, Options: options}

@@ -83,7 +83,7 @@ func TestDeadlineAutomationOnPostgres(t *testing.T) {
 	create.PreviewHash = creation.PreviewHash
 	project, err := world.Definition.CreateProject(ctx, definitionActorForAPITest(t, admin), create)
 	must(t, err)
-	must(t, world.Identity.GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
+	must(t, world.BootstrapTenantAdmin(ctx, admin.TenantID, admin.MemberID))
 	scopes := automationkit.ExecutorScopes()
 	app, err := world.OpenPlatform.CreateApplication(ctx, identityTestSubject(t, admin), admin.RequestID, openplatformfixture.CreateApplicationInput{Name: "期限执行身份", Scopes: scopes})
 	must(t, err)

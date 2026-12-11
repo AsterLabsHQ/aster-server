@@ -226,7 +226,7 @@ func TestRecordLinkPagesOnPostgres(t *testing.T) {
 func installLinkTestApplication(t *testing.T, world *projectfixture.World, owner testworld.Actor, project definitionkit.Project, name, role string, scopes []string) openplatform.ApplicationInstallationCredential {
 	t.Helper()
 	ctx := t.Context()
-	must(t, world.Identity.GrantTenantAdmin(ctx, owner.TenantID, owner.MemberID))
+	must(t, world.BootstrapTenantAdmin(ctx, owner.TenantID, owner.MemberID))
 	app, err := world.OpenPlatform.CreateApplication(ctx, identityTestSubject(t, owner), owner.RequestID, openplatform.CreateApplicationInput{Name: name, Visibility: "private", Scopes: scopes})
 	must(t, err)
 	credential, err := world.OpenPlatform.InstallApplication(ctx, identityTestSubject(t, owner), owner.RequestID, openplatform.InstallApplicationInput{ApplicationID: app.ID, Scopes: scopes})

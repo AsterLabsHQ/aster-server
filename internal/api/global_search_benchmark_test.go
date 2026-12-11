@@ -123,10 +123,10 @@ func TestGlobalSearchRoughPerformanceOnPostgres(t *testing.T) {
 func seedRoughSearchBenchmark(t *testing.T, ctx context.Context, db *sql.DB) (testworld.Actor, definitionkit.Project, definitionkit.Project) {
 	t.Helper()
 	tenant, err := newIdentityTestService(db).CreateTenant(ctx, identityfixture.CreateTenantInput{
-		Slug: "search-bench", Name: "搜索容量样本", AdminLogin: "search-bench-admin", AdminName: "搜索容量管理员",
+		Slug: "search-bench", Name: "搜索容量样本", OwnerLogin: "search-bench-admin", OwnerName: "搜索容量管理员",
 	})
 	must(t, err)
-	admin := testworld.Actor{TenantID: tenant.TenantID, MemberID: tenant.Setup.MemberID}
+	admin := testworld.Actor{TenantID: tenant.TenantID, MemberID: tenant.MemberID}
 	reader := testworld.Actor{TenantID: tenant.TenantID, MemberID: roughSearchReader}
 	_, err = db.ExecContext(ctx, `WITH fixture AS MATERIALIZED (
 		SELECT 'search-member-' || lpad(member.n::text,4,'0') AS member_id,

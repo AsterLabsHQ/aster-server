@@ -33,6 +33,7 @@ import (
 	domainopenplatform "ones.local/backend/internal/domain/openplatform"
 	domainsearch "ones.local/backend/internal/domain/search"
 	domainworkitem "ones.local/backend/internal/domain/workitem"
+	platformconfig "ones.local/backend/internal/platform/config"
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/platform/errs"
 	querymetrics "ones.local/backend/internal/query/metrics"
@@ -49,15 +50,16 @@ type Config struct {
 	TrustedAuthProxyCIDRs []netip.Prefix
 
 	// PlainHTTP drops the Secure attribute from cookies, for a loopback listener without TLS.
-	PlainHTTP         bool
-	HealthCheck       func(context.Context) error
-	WebhookSigningKey []byte
-	// MemberOIDC is nil when people sign in with local logins only.
-	MemberOIDC   MemberOIDC
-	Identity     identityapi.Service
-	Definition   definitionapi.Service
-	ImportExport importexportapi.Service
-	Review       reviewapi.Service
+	PlainHTTP                     bool
+	HealthCheck                   func(context.Context) error
+	WebhookSigningKey             []byte
+	TenantAddresses               platformconfig.TenantAddresses
+	TenantLookup                  TenantLookup
+	PlatformCalendarAuthorization planningapi.PlatformCalendarAuthorization
+	Identity                      identityapi.Service
+	Definition                    definitionapi.Service
+	ImportExport                  importexportapi.Service
+	Review                        reviewapi.Service
 	// HolidayCalendars serves the regional holiday calendar routes owned by
 	// the planning bounded context.
 	HolidayCalendars planningapi.HolidayCalendarStore
@@ -147,41 +149,43 @@ func NewWorkItemQueryReader(db *sql.DB) workitemqueryapi.Reader {
 }
 
 type service struct {
-	healthCheck        func(context.Context) error
-	holidayCalendars   planningapi.HolidayCalendarStore
-	workCalendars      planningapi.WorkCalendarStore
-	planningTeams      planningapi.PlanningTeamStore
-	workTime           planningapi.WorkTimeStore
-	dateRuleBindings   planningapi.DateRuleBindingsStore
-	personalPlan       planningapi.PersonalPlanStore
-	taskTemplates      planningapi.TaskTemplatesStore
-	nodeTasks          planningapi.NodeTasksStore
-	recordPlan         planningapi.RecordPlanStore
-	planBaselines      planningapi.PlanBaselinesStore
-	recordPlanDraft    planningapi.RecordPlanDraftStore
-	crossProjectPlan   planningapi.CrossProjectPlanStore
-	recordPlanSchedule planningapi.RecordPlanScheduleStore
-	planning           planningapi.Service
-	views              viewsapi.Reader
-	viewsWrite         viewsapi.WriteService
-	schedule           scheduleapi.Reader
-	search             searchapi.Reader
-	searchWriter       searchapi.Writer
-	panorama           panoramaapi.Reader
-	metrics            metricsapi.Reader
-	workItemQuery      workitemqueryapi.Reader
-	workItem           workitemapi.Service
-	secureCookies      bool
-	memberOIDC         MemberOIDC
-	identity           identityapi.Service
-	importExport       importexportapi.Service
-	review             reviewapi.Service
-	definition         definitionapi.Service
-	webhookKey         []byte
-	openPlatform       openplatformapi.Service
-	automation         automationapi.Service
-	crossSpace         crossspaceapi.Service
-	notifications      notificationapi.Service
+	healthCheck                   func(context.Context) error
+	holidayCalendars              planningapi.HolidayCalendarStore
+	workCalendars                 planningapi.WorkCalendarStore
+	planningTeams                 planningapi.PlanningTeamStore
+	workTime                      planningapi.WorkTimeStore
+	dateRuleBindings              planningapi.DateRuleBindingsStore
+	personalPlan                  planningapi.PersonalPlanStore
+	taskTemplates                 planningapi.TaskTemplatesStore
+	nodeTasks                     planningapi.NodeTasksStore
+	recordPlan                    planningapi.RecordPlanStore
+	planBaselines                 planningapi.PlanBaselinesStore
+	recordPlanDraft               planningapi.RecordPlanDraftStore
+	crossProjectPlan              planningapi.CrossProjectPlanStore
+	recordPlanSchedule            planningapi.RecordPlanScheduleStore
+	planning                      planningapi.Service
+	views                         viewsapi.Reader
+	viewsWrite                    viewsapi.WriteService
+	schedule                      scheduleapi.Reader
+	search                        searchapi.Reader
+	searchWriter                  searchapi.Writer
+	panorama                      panoramaapi.Reader
+	metrics                       metricsapi.Reader
+	workItemQuery                 workitemqueryapi.Reader
+	workItem                      workitemapi.Service
+	secureCookies                 bool
+	addresses                     platformconfig.TenantAddresses
+	tenantLookup                  TenantLookup
+	platformCalendarAuthorization planningapi.PlatformCalendarAuthorization
+	identity                      identityapi.Service
+	importExport                  importexportapi.Service
+	review                        reviewapi.Service
+	definition                    definitionapi.Service
+	webhookKey                    []byte
+	openPlatform                  openplatformapi.Service
+	automation                    automationapi.Service
+	crossSpace                    crossspaceapi.Service
+	notifications                 notificationapi.Service
 
 	trustedAuthProxyCIDRs []netip.Prefix
 }
@@ -197,41 +201,43 @@ func Register(server *kratoshttp.Server, cfg Config) error {
 		}
 	}
 	svc := service{
-		healthCheck:        cfg.HealthCheck,
-		holidayCalendars:   cfg.HolidayCalendars,
-		workCalendars:      cfg.WorkCalendars,
-		planningTeams:      cfg.PlanningTeams,
-		workTime:           cfg.WorkTime,
-		dateRuleBindings:   cfg.DateRuleBindings,
-		personalPlan:       cfg.PersonalPlan,
-		taskTemplates:      cfg.TaskTemplates,
-		nodeTasks:          cfg.NodeTasks,
-		recordPlan:         cfg.RecordPlan,
-		planBaselines:      cfg.PlanBaselines,
-		recordPlanDraft:    cfg.RecordPlanDraft,
-		crossProjectPlan:   cfg.CrossProjectPlan,
-		recordPlanSchedule: cfg.RecordPlanSchedule,
-		planning:           cfg.Planning,
-		views:              cfg.Views,
-		viewsWrite:         cfg.ViewsWrite,
-		schedule:           cfg.Schedule,
-		search:             cfg.Search,
-		searchWriter:       cfg.SearchWriter,
-		panorama:           cfg.Panorama,
-		metrics:            cfg.Metrics,
-		workItemQuery:      cfg.WorkItemQuery,
-		workItem:           cfg.WorkItem,
-		secureCookies:      !cfg.PlainHTTP,
-		memberOIDC:         cfg.MemberOIDC,
-		identity:           cfg.Identity,
-		importExport:       cfg.ImportExport,
-		review:             cfg.Review,
-		definition:         cfg.Definition,
-		webhookKey:         slices.Clone(cfg.WebhookSigningKey),
-		openPlatform:       cfg.OpenPlatform,
-		automation:         cfg.Automation,
-		crossSpace:         cfg.CrossSpace,
-		notifications:      cfg.Notifications,
+		healthCheck:                   cfg.HealthCheck,
+		holidayCalendars:              cfg.HolidayCalendars,
+		workCalendars:                 cfg.WorkCalendars,
+		planningTeams:                 cfg.PlanningTeams,
+		workTime:                      cfg.WorkTime,
+		dateRuleBindings:              cfg.DateRuleBindings,
+		personalPlan:                  cfg.PersonalPlan,
+		taskTemplates:                 cfg.TaskTemplates,
+		nodeTasks:                     cfg.NodeTasks,
+		recordPlan:                    cfg.RecordPlan,
+		planBaselines:                 cfg.PlanBaselines,
+		recordPlanDraft:               cfg.RecordPlanDraft,
+		crossProjectPlan:              cfg.CrossProjectPlan,
+		recordPlanSchedule:            cfg.RecordPlanSchedule,
+		planning:                      cfg.Planning,
+		views:                         cfg.Views,
+		viewsWrite:                    cfg.ViewsWrite,
+		schedule:                      cfg.Schedule,
+		search:                        cfg.Search,
+		searchWriter:                  cfg.SearchWriter,
+		panorama:                      cfg.Panorama,
+		metrics:                       cfg.Metrics,
+		workItemQuery:                 cfg.WorkItemQuery,
+		workItem:                      cfg.WorkItem,
+		secureCookies:                 !cfg.PlainHTTP,
+		addresses:                     cfg.TenantAddresses,
+		tenantLookup:                  cfg.TenantLookup,
+		platformCalendarAuthorization: cfg.PlatformCalendarAuthorization,
+		identity:                      cfg.Identity,
+		importExport:                  cfg.ImportExport,
+		review:                        cfg.Review,
+		definition:                    cfg.Definition,
+		webhookKey:                    slices.Clone(cfg.WebhookSigningKey),
+		openPlatform:                  cfg.OpenPlatform,
+		automation:                    cfg.Automation,
+		crossSpace:                    cfg.CrossSpace,
+		notifications:                 cfg.Notifications,
 
 		trustedAuthProxyCIDRs: cfg.TrustedAuthProxyCIDRs,
 	}
@@ -253,9 +259,16 @@ func (s service) authorizeAuthenticated(
 			return s.storeError(ctx, "", err)
 		}
 		ctx.Response().Header().Set("Cache-Control", "no-store")
-		authenticated, err := s.authenticate(ctx, ctx.Request())
+		site, err := s.requestSite(ctx, ctx.Request())
+		if err == nil && site.TenantID == "" {
+			err = identityapi.ErrUnauthenticated
+		}
+		var authenticated authenticatedHTTPRequest
+		if err == nil {
+			authenticated, err = s.authenticate(ctx, ctx.Request(), site.TenantID)
+		}
 		subject := authenticated.subject
-		if err == nil && !subject.MatchesCredential(authenticated.credential) {
+		if err == nil && (subject.TenantID() != site.TenantID || !subject.MatchesCredential(authenticated.credential)) {
 			err = identityapi.ErrUnauthenticated
 		}
 		if errors.Is(err, identityapi.ErrUnauthenticated) {
@@ -296,12 +309,6 @@ func isReadMethod(method string) bool {
 	return method == http.MethodGet || method == http.MethodHead || method == http.MethodOptions
 }
 
-// MemberOIDC is the verified member login provider used by the identity adapter.
-type MemberOIDC = identityapi.MemberOIDC
-
-// MemberOIDCCallbackPath is the public member login callback route.
-const MemberOIDCCallbackPath = identityapi.MemberOIDCCallbackPath
-
 type authenticatedHTTPRequest struct {
 	subject      authz.Subject
 	bearer       authz.InstallationBearer
@@ -310,14 +317,14 @@ type authenticatedHTTPRequest struct {
 	requestID    string
 }
 
-func (s service) authenticate(ctx context.Context, request *http.Request) (authenticatedHTTPRequest, error) {
+func (s service) authenticate(ctx context.Context, request *http.Request, tenantID string) (authenticatedHTTPRequest, error) {
 	values := request.Header.Values("Authorization")
 	if len(values) == 0 {
 		cookies := request.CookiesNamed(identityapi.SessionCookieName(s.secureCookies))
 		if len(cookies) != 1 {
 			return authenticatedHTTPRequest{}, identityapi.ErrUnauthenticated
 		}
-		session, err := identityapi.ReadMemberSession(ctx, s.identity, cookies[0].Value)
+		session, err := identityapi.ReadMemberSession(ctx, s.identity, tenantID, cookies[0].Value)
 		if err != nil {
 			return authenticatedHTTPRequest{}, err
 		}
@@ -346,7 +353,7 @@ func (s service) authenticate(ctx context.Context, request *http.Request) (authe
 			return authenticatedHTTPRequest{}, identityapi.ErrUnauthenticated
 		}
 		authenticated.credential = authz.CredentialMemberToken
-		authenticated.subject, err = s.identity.ResolveMemberAccessToken(ctx, token)
+		authenticated.subject, err = s.identity.ResolveMemberAccessToken(ctx, tenantID, token)
 	case strings.HasPrefix(token, domainopenplatform.ApplicationTokenPrefix):
 		if s.openPlatform == nil {
 			return authenticatedHTTPRequest{}, identityapi.ErrUnauthenticated

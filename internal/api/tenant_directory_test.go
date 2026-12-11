@@ -76,9 +76,8 @@ func (s *tenantDirectoryResponseStore) UpdateTenantMemberProfile(ctx context.Con
 func TestTenantMemberDirectoryResponse(t *testing.T) {
 	data := &tenantDirectoryResponseStore{createdAt: time.Date(2026, time.November, 28, 1, 2, 3, 0, time.UTC)}
 	server := kratoshttp.NewServer()
-	if err := Register(server, Config{
-		Identity:   testIdentity(data),
-		MemberOIDC: &testMemberOIDC{},
+	if err := registerFixture(server, Config{
+		Identity: testIdentity(data),
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -103,20 +102,19 @@ func TestTenantMemberDirectoryResponse(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(listed.Items) != 1 || !reflect.DeepEqual(listed.Items[0], map[string]any{
-		"id": "old-member", "tenantId": "tenant", "kind": "agent", "name": "Legacy", "active": true, "tenantAdmin": false,
+		"id": "old-member", "tenantId": "tenant", "kind": "agent", "name": "Legacy", "active": true, "tenantAdmin": false, "tenantRole": "",
 		"status": "active", "revision": float64(1), "login": nil, "loginActivated": false,
 		"createdAt": nil, "updatedAt": nil, "joinedAt": nil, "disabledAt": nil, "leftAt": nil, "lastLoginAt": nil,
 	}) {
 		t.Fatalf("unexpected legacy member JSON: %#v", listed.Items)
 	}
 	const detailPath = directory + "/new-member"
-	created := send(http.MethodPost, directory, `{"kind":"human","name":"New","nickname":"N","subject":"private-subject"}`, true, http.StatusCreated)
-	if created.Header().Get("Location") != detailPath || data.input.Subject != "private-subject" ||
-		data.input.Issuer != "https://login.example.test" || data.input.Nickname != "N" {
-		t.Fatal("member creation did not forward the nickname and configured provider identity or return its member location")
+	created := send(http.MethodPost, directory, `{"kind":"human","name":"New","nickname":"N","login":"private-login"}`, true, http.StatusCreated)
+	if created.Header().Get("Location") != detailPath || data.input.Login != "private-login" || data.input.Nickname != "N" {
+		t.Fatal("member creation did not forward the nickname and managed login or return its member location")
 	}
 	expected := map[string]any{
-		"id": "new-member", "tenantId": "tenant", "kind": "human", "name": "New", "active": true, "tenantAdmin": false,
+		"id": "new-member", "tenantId": "tenant", "kind": "human", "name": "New", "active": true, "tenantAdmin": false, "tenantRole": "",
 		"status": "active", "revision": float64(1), "login": nil, "loginActivated": false,
 		"createdAt": "2026-11-28T01:02:03Z", "updatedAt": "2026-11-28T01:02:03Z", "joinedAt": "2026-11-28T01:02:03Z",
 		"disabledAt": nil, "leftAt": nil, "lastLoginAt": nil,
@@ -129,7 +127,7 @@ func TestTenantMemberDirectoryResponse(t *testing.T) {
 		}
 	}
 	checkMember(created)
-	checkMember(send(http.MethodPost, directory, `{"kind":"human","name":"New","nickname":null,"subject":"private-subject"}`, true, http.StatusCreated))
+	checkMember(send(http.MethodPost, directory, `{"kind":"human","name":"New","nickname":null,"login":"private-login"}`, true, http.StatusCreated))
 	if data.input.Nickname != "" {
 		t.Fatal("a null nickname must be treated as omitted")
 	}

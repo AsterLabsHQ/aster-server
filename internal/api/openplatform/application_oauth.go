@@ -53,7 +53,17 @@ func (h *Handler) applicationToken(ctx kratoshttp.Context) error {
 	if h.service == nil {
 		return h.hooks.WriteOAuthError(ctx, http.StatusInternalServerError, "server_error", "the server could not process the request")
 	}
-	issued, err := h.service.IssueApplicationToken(ctx, clientID, secret, scopes)
+	tenantID, err := h.hooks.Organization(ctx, request)
+	if err != nil {
+		if mapped, ok := errs.As(err); !ok || mapped.Status >= http.StatusInternalServerError {
+			h.hooks.LogFailure(ctx, "application token organization failed", requestID, err)
+			return h.hooks.WriteOAuthError(ctx, http.StatusInternalServerError, "server_error", "the server could not process the request")
+		}
+	}
+	if err != nil || tenantID == "" {
+		return h.hooks.WriteOAuthError(ctx, http.StatusUnauthorized, "invalid_client", "invalid client credentials")
+	}
+	issued, err := h.service.IssueApplicationToken(ctx, tenantID, clientID, secret, scopes)
 	if err != nil {
 		if mapped, ok := errs.As(err); ok {
 			switch mapped.Code {

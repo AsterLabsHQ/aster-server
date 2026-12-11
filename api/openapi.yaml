@@ -153,77 +153,228 @@ paths:
         '403': { $ref: '#/components/responses/Error' }
         '503': { $ref: '#/components/responses/Error' }
         default: { $ref: '#/components/responses/Error' }
-  /open/v1/auth/oidc/start:
+  /open/v1/account:
     get:
-      operationId: startMemberLogin
-      tags: [Member Identity]
-      summary: Start browser login for a selected tenant
+      operationId: getAccountCenter
+      summary: Open the account center on its canonical host
       security: []
-      parameters:
-        - name: tenantId
-          in: query
-          required: true
-          schema: { $ref: '#/components/schemas/Id' }
       responses:
-        '302':
-          description: A browser-binding cookie and the identity provider authorization URL.
-          headers:
-            Location: { schema: { type: string, format: uri } }
-            Set-Cookie: { schema: { type: string } }
-        '303':
-          description: HTML browser requests return to the workbench with a fixed login error when login cannot start.
-          headers:
-            Location: { schema: { type: string } }
+        '200': { description: Account center page }
         default: { $ref: '#/components/responses/Error' }
-  /open/v1/auth/oidc/callback:
+  /open/v1/account/enter:
     get:
-      operationId: completeMemberLogin
-      tags: [Member Identity]
-      summary: Complete the authorization code exchange and set a member session cookie
-      security:
-        - oidcBrowserCookie: []
+      operationId: getAccountEnter
+      summary: Continue a browser handoff to an organization
+      security: []
       parameters:
         - name: state
           in: query
           required: true
-          schema: { type: string, maxLength: 128 }
-        - name: code
-          in: query
-          required: true
-          schema: { type: string, maxLength: 8192 }
-        - name: iss
-          in: query
-          schema: { type: string, format: uri }
+          schema: { type: string }
       responses:
-        '204':
-          description: The member session cookie is set. Continue against the same origin.
-          headers:
-            Set-Cookie: { schema: { type: string } }
-        '303':
-          description: HTML browser requests return to the same-origin workbench after login or with a fixed login error.
-          headers:
-            Location: { schema: { type: string } }
-            Set-Cookie: { schema: { type: string } }
+        '200': { description: Account center continuation page }
         default: { $ref: '#/components/responses/Error' }
-  /open/v1/auth/oidc/backchannel-logout:
+  /open/v1/account/session:
     post:
-      operationId: logoutMemberProviderSession
-      tags: [Member Identity]
-      summary: Apply an OpenID Provider back-channel logout
-      description: The configured provider signs a logout token for this client. A provider session ID is required. A valid repeat or an unknown session is acknowledged without revealing session existence.
+      operationId: createAccountSession
+      summary: Sign in to the account center with a personal account password
+      description: Single-address deployments may also establish a member session.
       security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [login, password]
+              properties:
+                login: { type: string, minLength: 1, maxLength: 254 }
+                password: { type: string, format: password, writeOnly: true, maxLength: 256 }
+      responses:
+        '204': { description: Account session established }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '429': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+    get:
+      operationId: getAccountSession
+      summary: Read the current account session and CSRF token
+      security:
+        - accountSessionCookie: []
+      responses:
+        '200':
+          description: Account identity and session
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [userId, name, expiresAt, csrfToken]
+                properties:
+                  userId: { type: string, format: uuid }
+                  name: { type: string }
+                  expiresAt: { type: string, format: date-time }
+                  csrfToken: { type: string }
+        default: { $ref: '#/components/responses/Error' }
+    delete:
+      operationId: deleteAccountSession
+      summary: Revoke the account session and the member sessions it issued
+      security:
+        - accountSessionCookie: []
+      parameters:
+        - $ref: '#/components/parameters/AccountSessionCSRF'
+      responses:
+        '204': { description: Account session revoked }
+        default: { $ref: '#/components/responses/Error' }
+  /open/v1/account/organizations:
+    get:
+      operationId: listAccountOrganizations
+      summary: List organizations available to the signed-in account
+      security:
+        - accountSessionCookie: []
+      responses:
+        '200':
+          description: Active memberships and canonical organization entry links
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required: [slug, name, url]
+                      properties:
+                        slug: { type: string }
+                        name: { type: string }
+                        url: { type: string, format: uri }
+        default: { $ref: '#/components/responses/Error' }
+  /open/v1/account/enter:issue:
+    post:
+      operationId: issueOrganizationSignInTicket
+      summary: Issue one 60-second ticket for an active organization membership
+      security:
+        - accountSessionCookie: []
+      parameters:
+        - $ref: '#/components/parameters/AccountSessionCSRF'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [state]
+              properties:
+                state: { type: string }
+      responses:
+        '200':
+          description: Form to post to the canonical organization address
+          content:
+            text/html:
+              schema: { type: string }
+        default: { $ref: '#/components/responses/Error' }
+  /open/v1/account/password:
+    put:
+      operationId: changeAccountPassword
+      summary: Change a personal account password with recent authentication
+      security:
+        - accountSessionCookie: []
+      parameters:
+        - $ref: '#/components/parameters/AccountSessionCSRF'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [currentPassword, newPassword]
+              properties:
+                currentPassword: { type: string, format: password, writeOnly: true }
+                newPassword: { $ref: '#/components/schemas/NewMemberPassword' }
+      responses:
+        '204': { description: Password changed and session rotated }
+        default: { $ref: '#/components/responses/Error' }
+  /open/v1/account/password-setup:inspect:
+    post:
+      operationId: inspectAccountPasswordSetup
+      summary: Inspect the operator-issued personal password setup
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [token]
+              properties:
+                token: { $ref: '#/components/schemas/PasswordSetupToken', writeOnly: true }
+      responses:
+        '200':
+          description: Personal password setup metadata
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [name, login, expiresAt]
+                properties:
+                  name: { type: string }
+                  login: { type: string }
+                  expiresAt: { type: string, format: date-time }
+        '404': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /open/v1/account/password-setup:complete:
+    post:
+      operationId: completeAccountPasswordSetup
+      summary: Consume operator-issued setup and revoke older account and member sessions
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [token, password]
+              properties:
+                token: { $ref: '#/components/schemas/PasswordSetupToken', writeOnly: true }
+                password: { $ref: '#/components/schemas/NewMemberPassword' }
+      responses:
+        '204': { description: Password set and new account session issued }
+        '404': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /open/v1/auth/enter:
+    get:
+      operationId: startOrganizationSignIn
+      summary: Bind a browser to this organization before account-center handoff
+      security: []
+      responses:
+        '303': { description: Continue on the account center }
+        default: { $ref: '#/components/responses/Error' }
+  /open/v1/auth/enter:complete:
+    post:
+      operationId: completeOrganizationSignIn
+      summary: Redeem an organization ticket in the originating browser
+      security:
+        - signInBrowserCookie: []
       requestBody:
         required: true
         content:
           application/x-www-form-urlencoded:
             schema:
               type: object
-              required: [logout_token]
+              additionalProperties: false
+              required: [state, ticket]
               properties:
-                logout_token: { type: string, format: jwt }
+                state: { type: string }
+                ticket: { type: string, writeOnly: true }
       responses:
-        '200': { description: The provider logout was applied. }
-        '400': { $ref: '#/components/responses/OAuthError' }
+        '303': { description: Member session issued, continue to the organization }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        default: { $ref: '#/components/responses/Error' }
   /open/v1/auth/methods:
     get:
       operationId: getSignInMethods
@@ -237,10 +388,9 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [password, oidc]
+                required: [password]
                 properties:
                   password: { type: boolean }
-                  oidc: { type: boolean }
   /open/v1/auth/session:
     get:
       operationId: getMemberSession
@@ -259,7 +409,7 @@ paths:
       operationId: createPasswordSession
       tags: [Member Identity]
       summary: Sign in with a local account password
-      description: If the login account belongs to multiple active tenants, specify the intended tenant ID.
+      description: The canonical organization host determines the tenant for both personal and managed accounts.
       security: []
       requestBody:
         required: true
@@ -270,7 +420,7 @@ paths:
               additionalProperties: false
               required: [login, password]
               properties:
-                login: { $ref: '#/components/schemas/MemberLoginName' }
+                login: { type: string, minLength: 1, maxLength: 254 }
                 password:
                   type: string
                   format: password
@@ -278,7 +428,6 @@ paths:
                   minLength: 1
                   maxLength: 256
                   description: The account's current password, at most 256 bytes in UTF-8.
-                tenantId: { $ref: '#/components/schemas/Id' }
       responses:
         '204':
           description: Browser session established. Read the current session for its identity and CSRF token.
@@ -291,11 +440,6 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
         '403': { $ref: '#/components/responses/Error' }
-        '409':
-          description: The account belongs to multiple active tenants and requires tenantId.
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/Error' }
         '429':
           description: The authentication request exceeded a rate limit or hashing capacity.
           content:
@@ -411,12 +555,7 @@ paths:
       operationId: createTenantMember
       tags: [Member Identity]
       summary: Provision a human or agent membership as a tenant administrator
-      description: |
-        A human membership requires a local login name, a subject from the
-        configured OIDC provider, or both. An agent belongs to the tenant and uses
-        member access tokens. Password setup and token issuance are separate actions.
-        An OIDC subject already bound to a global account uses that account's
-        existing name and nickname. Use the member profile to set a tenant-specific name.
+      description: Human provisioning creates a managed account with an organization login. Agents use member access tokens.
       requestBody:
         required: true
         content:
@@ -437,19 +576,14 @@ paths:
                   maxLength: 120
                   description: Optional nickname for a new human account. Leading and trailing whitespace is trimmed. Omit it or send null or a blank string to leave it unset.
                 login: { $ref: '#/components/schemas/MemberLoginName' }
-                subject: { type: string, minLength: 1, maxLength: 255 }
               if:
                 properties:
                   kind: { const: human }
               then:
-                anyOf:
-                  - required: [login]
-                  - required: [subject]
+                required: [login]
               else:
                 not:
-                  anyOf:
-                    - required: [login]
-                    - required: [subject]
+                  required: [login]
       responses:
         '201':
           description: The tenant membership was provisioned.
@@ -467,7 +601,7 @@ paths:
         '403': { $ref: '#/components/responses/Error' }
         '409':
           $ref: '#/components/responses/Error'
-          description: Conflicting member input. Supplying a nonblank nickname for an OIDC identity that already has a global account returns existing_account_profile.
+          description: The managed login is already used in this organization.
         default: { $ref: '#/components/responses/Error' }
   /open/v1/tenant/members/{memberId}:
     parameters:
@@ -514,6 +648,35 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/TenantMember' }
+        '409': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /open/v1/tenant/members/{memberId}/role:
+    parameters:
+      - $ref: '#/components/parameters/TenantMemberId'
+    put:
+      operationId: setTenantMemberRole
+      summary: Change an organization's role as a recently authenticated owner
+      security:
+        - memberSessionCookie: []
+      parameters:
+        - $ref: '#/components/parameters/SessionCSRF'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [role]
+              properties:
+                role: { type: string, enum: [member, admin, owner] }
+      responses:
+        '200':
+          description: Updated membership role
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TenantMember' }
+        '403': { $ref: '#/components/responses/Error' }
         '409': { $ref: '#/components/responses/Error' }
         default: { $ref: '#/components/responses/Error' }
   /open/v1/tenant/members/{memberId}/login:
@@ -805,6 +968,10 @@ paths:
         default: { $ref: '#/components/responses/Error' }
     put:
       operationId: replaceHolidayCalendar
+      security:
+        - accountSessionCookie: []
+      parameters:
+        - $ref: '#/components/parameters/AccountSessionCSRF'
       summary: Import or replace a platform holiday calendar for a region and year
       description: Requires a platform administrator. All dates must fall within the specified year without duplicates.
       requestBody:
@@ -823,6 +990,10 @@ paths:
         default: { $ref: '#/components/responses/Error' }
     delete:
       operationId: deleteHolidayCalendar
+      security:
+        - accountSessionCookie: []
+      parameters:
+        - $ref: '#/components/parameters/AccountSessionCSRF'
       summary: Delete a platform holiday calendar for a region and year
       description: Requires a platform administrator.
       responses:
@@ -11419,11 +11590,16 @@ components:
       in: cookie
       name: __Host-ones_session
       description: Same-origin HttpOnly session cookie. Plain-HTTP loopback development uses ones_session.
-    oidcBrowserCookie:
+    accountSessionCookie:
       type: apiKey
       in: cookie
-      name: __Host-ones_oidc_browser
-      description: Short-lived browser binding set by the OIDC login start endpoint. Plain-HTTP loopback development uses ones_oidc_browser.
+      name: __Host-ones_account_session
+      description: Host-only account session used at the account center.
+    signInBrowserCookie:
+      type: apiKey
+      in: cookie
+      name: __Host-ones_sign_in
+      description: Browser binding for one organization sign-in transaction.
     applicationClientSecret:
       type: http
       scheme: basic
@@ -11440,6 +11616,12 @@ components:
             'events:read': Pull the installation's authorized subscription events and checkpoints.
             'events:manage': Manage the installation's subscriptions and webhook deliveries.
   parameters:
+    AccountSessionCSRF:
+      name: X-CSRF-Token
+      in: header
+      required: true
+      description: Current CSRF token returned by GET /open/v1/account/session.
+      schema: { type: string, minLength: 1 }
     TenantMemberId:
       name: memberId
       in: path
@@ -13385,7 +13567,7 @@ components:
       type: string
       minLength: 3
       maxLength: 254
-      description: Account login. The server trims surrounding whitespace and lowercases the value before checking that it starts with an ASCII letter or digit and contains only ASCII letters, digits, periods, underscores, at signs, plus signs or hyphens.
+      description: Managed login. The server trims and lowercases the value. It starts with an ASCII letter and contains ASCII letters, digits, periods, underscores, plus signs or hyphens.
     NewMemberPassword:
       type: string
       format: password
@@ -13406,11 +13588,12 @@ components:
         expiresAt: { type: string, format: date-time }
     PasswordSetup:
       type: object
-      required: [memberId, login, token, expiresAt]
+      required: [memberId, login, token, expiresAt, url]
       properties:
         memberId: { $ref: '#/components/schemas/Id' }
         login: { $ref: '#/components/schemas/MemberLoginName' }
         token: { $ref: '#/components/schemas/PasswordSetupToken', readOnly: true }
+        url: { type: string, format: uri }
         expiresAt: { type: string, format: date-time }
     MemberAccessToken:
       type: object
@@ -13450,7 +13633,7 @@ components:
         updatedAt: { type: [string, 'null'], format: date-time, description: Last profile change or null when historically unknown. }
     TenantMember:
       type: object
-      required: [id, tenantId, kind, name, active, status, revision, tenantAdmin, createdAt, updatedAt, joinedAt, disabledAt, leftAt, lastLoginAt, login, loginActivated]
+      required: [id, tenantId, kind, name, active, status, revision, tenantAdmin, tenantRole, createdAt, updatedAt, joinedAt, disabledAt, leftAt, lastLoginAt, login, loginActivated]
       properties:
         id: { $ref: '#/components/schemas/Id' }
         tenantId: { $ref: '#/components/schemas/Id' }
@@ -13460,6 +13643,7 @@ components:
         status: { type: string, enum: [active, suspended, left] }
         revision: { $ref: '#/components/schemas/Revision' }
         tenantAdmin: { type: boolean }
+        tenantRole: { type: string, enum: [member, admin, owner] }
         createdAt:
           type: [string, 'null']
           format: date-time

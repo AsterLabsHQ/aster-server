@@ -21,7 +21,7 @@ func TestLocalRelatedViewSavedFilterWritesOnPostgres(t *testing.T) {
 	repo := projectfixture.New(db)
 	admin := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID}
 	editor := testworld.Actor{TenantID: admin.TenantID, MemberID: "chen"}
-	must(t, repo.Identity.GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
+	must(t, repo.BootstrapTenantAdmin(ctx, admin.TenantID, admin.MemberID))
 	const formID, viewID, sourceID, relationID = "detail", "followups", "primary", "followup"
 	space, err := repo.Definition.CreateSpace(ctx, definitionActorForAPITest(t, admin), "已保存筛选的关联视图")
 	must(t, err)

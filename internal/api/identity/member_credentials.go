@@ -1,26 +1,68 @@
 package identity
 
 import (
-	"context"
 	"net/http"
 	"net/url"
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
-
 	"ones.local/backend/internal/authz"
 	domain "ones.local/backend/internal/domain/identity"
+	platformconfig "ones.local/backend/internal/platform/config"
 	"ones.local/backend/internal/platform/errs"
 )
 
-func (h *Handler) signInMethods(ctx kratoshttp.Context) error {
-	ctx.Response().Header().Set("Cache-Control", "no-store")
-	return ctx.JSON(http.StatusOK, struct {
-		Password bool `json:"password"`
-		OIDC     bool `json:"oidc"`
-	}{Password: true, OIDC: h.memberOIDC != nil})
+func (h *Handler) resolveSite(ctx kratoshttp.Context) (Site, error) {
+	if h.hooks.ResolveSite == nil {
+		return Site{}, errNotConfigured
+	}
+	return h.hooks.ResolveSite(ctx, ctx.Request())
 }
 
-// openMemberSession hands the browser its session cookie; the session itself is read from GET /open/v1/auth/session.
+func (h *Handler) organizationSite(ctx kratoshttp.Context) (Site, error) {
+	site, err := h.resolveSite(ctx)
+	if err == nil && site.TenantID == "" {
+		return Site{}, errs.Unauthorized("unauthenticated", "a valid organization host is required")
+	}
+	return site, err
+}
+
+func (h *Handler) accountSite(ctx kratoshttp.Context) (Site, error) {
+	site, err := h.resolveSite(ctx)
+	if err == nil && !site.Account {
+		return Site{}, errs.Unauthorized("unauthenticated", "a valid account host is required")
+	}
+	return site, err
+}
+
+func authRateExceeded() error {
+	return errs.TooManyRequests("rate_limit_exceeded", "too many authentication attempts; try again later")
+}
+
+func (h *Handler) publicAuth(ctx kratoshttp.Context) (string, error) {
+	requestID, err := h.authResponseHeaders(ctx)
+	if err != nil {
+		return requestID, err
+	}
+	if !h.rateLimiter.allowIP(ctx.Request(), h.trustedAuthProxyCIDRs) {
+		return requestID, authRateExceeded()
+	}
+	if h.service == nil {
+		return requestID, errNotConfigured
+	}
+	return requestID, nil
+}
+
+func (h *Handler) signInMethods(ctx kratoshttp.Context) error {
+	requestID, err := h.authResponseHeaders(ctx)
+	if err != nil {
+		return h.hooks.ReportError(ctx, requestID, err)
+	}
+	if _, err = h.organizationSite(ctx); err != nil {
+		return h.hooks.ReportError(ctx, requestID, err)
+	}
+	return ctx.JSON(http.StatusOK, map[string]bool{"password": true})
+}
+
 func (h *Handler) openMemberSession(ctx kratoshttp.Context, credential domain.MemberSessionCredential) error {
 	h.hooks.ObserveMember(ctx, credential.TenantID, credential.MemberID)
 	h.setMemberCookie(ctx, SessionCookieName(h.secureCookies), credential.Token, credential.ExpiresAt)
@@ -29,27 +71,22 @@ func (h *Handler) openMemberSession(ctx kratoshttp.Context, credential domain.Me
 }
 
 func (h *Handler) passwordLogin(ctx kratoshttp.Context) error {
-	requestID, err := h.authResponseHeaders(ctx)
+	requestID, err := h.publicAuth(ctx)
 	if err != nil {
 		return h.hooks.ReportError(ctx, requestID, err)
 	}
-	if !h.rateLimiter.allowIP(ctx.Request(), h.trustedAuthProxyCIDRs) {
-		return h.hooks.WriteError(ctx, http.StatusTooManyRequests, "rate_limit_exceeded", "too many authentication attempts; try again later")
+	site, err := h.organizationSite(ctx)
+	if err != nil {
+		return h.hooks.ReportError(ctx, requestID, err)
 	}
 	input, ok := readJSON[domain.PasswordLoginInput](h, ctx)
 	if !ok {
 		return nil
 	}
-	if !h.rateLimiter.allowLogin(input.Login) {
-		return h.hooks.WriteError(ctx, http.StatusTooManyRequests, "rate_limit_exceeded", "too many authentication attempts; try again later")
+	if !h.rateLimiter.allowLogin(domain.PasswordRateLimitKey(site.TenantID, input.Login)) {
+		return h.hooks.ReportError(ctx, requestID, authRateExceeded())
 	}
-	if input.TenantID != "" && !h.hooks.ValidIdentifier(input.TenantID) {
-		return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_identifier", "invalid tenant identifier")
-	}
-	if h.service == nil {
-		return h.hooks.ReportError(ctx, requestID, errNotConfigured)
-	}
-	credential, err := h.service.PasswordLogin(ctx, input)
+	credential, err := h.service.PasswordLogin(ctx, site.TenantID, input)
 	if err != nil {
 		return h.hooks.ReportError(ctx, requestID, err)
 	}
@@ -61,19 +98,27 @@ type passwordSetupRequest struct {
 	Password string `json:"password"`
 }
 
+type changePasswordRequest struct {
+	CurrentPassword string `json:"currentPassword"`
+	NewPassword     string `json:"newPassword"`
+}
+
 func (h *Handler) inspectPasswordSetup(ctx kratoshttp.Context) error {
-	requestID, err := h.authResponseHeaders(ctx)
+	requestID, err := h.publicAuth(ctx)
 	if err != nil {
 		return h.hooks.ReportError(ctx, requestID, err)
 	}
-	if !h.rateLimiter.allowIP(ctx.Request(), h.trustedAuthProxyCIDRs) {
-		return h.hooks.WriteError(ctx, http.StatusTooManyRequests, "rate_limit_exceeded", "too many authentication attempts; try again later")
+	site, err := h.organizationSite(ctx)
+	if err != nil {
+		return h.hooks.ReportError(ctx, requestID, err)
 	}
-	input, ok := readJSON[passwordSetupRequest](h, ctx)
+	input, ok := readJSON[struct {
+		Token string `json:"token"`
+	}](h, ctx)
 	if !ok {
 		return nil
 	}
-	invitation, err := h.admittedPasswordSetup(ctx, input.Token)
+	invitation, err := h.admittedPasswordSetup(ctx, site.TenantID, input.Token)
 	if err != nil {
 		return h.hooks.ReportError(ctx, requestID, err)
 	}
@@ -81,54 +126,63 @@ func (h *Handler) inspectPasswordSetup(ctx kratoshttp.Context) error {
 }
 
 func (h *Handler) completePasswordSetup(ctx kratoshttp.Context) error {
-	requestID, err := h.authResponseHeaders(ctx)
+	requestID, err := h.publicAuth(ctx)
 	if err != nil {
 		return h.hooks.ReportError(ctx, requestID, err)
 	}
-	if !h.rateLimiter.allowIP(ctx.Request(), h.trustedAuthProxyCIDRs) {
-		return h.hooks.WriteError(ctx, http.StatusTooManyRequests, "rate_limit_exceeded", "too many authentication attempts; try again later")
+	site, err := h.organizationSite(ctx)
+	if err != nil {
+		return h.hooks.ReportError(ctx, requestID, err)
 	}
 	input, ok := readJSON[passwordSetupRequest](h, ctx)
 	if !ok {
 		return nil
 	}
-	if _, err := h.admittedPasswordSetup(ctx, input.Token); err != nil {
+	if _, err := h.admittedPasswordSetup(ctx, site.TenantID, input.Token); err != nil {
 		return h.hooks.ReportError(ctx, requestID, err)
 	}
-	credential, err := h.service.CompletePasswordSetup(ctx, input.Token, input.Password)
+	credential, err := h.service.CompleteMemberPasswordSetup(ctx, site.TenantID, input.Token, input.Password)
 	if err != nil {
 		return h.hooks.ReportError(ctx, requestID, err)
 	}
 	return h.openMemberSession(ctx, credential)
 }
 
-func (h *Handler) admittedPasswordSetup(ctx context.Context, token string) (domain.PasswordSetupInvitation, error) {
-	if h.service == nil {
-		return domain.PasswordSetupInvitation{}, errNotConfigured
-	}
-	invitation, err := h.service.PasswordSetupInvitation(ctx, token)
+func (h *Handler) admittedPasswordSetup(ctx kratoshttp.Context, tenantID, token string) (domain.PasswordSetupInvitation, error) {
+	invitation, err := h.service.MemberPasswordSetup(ctx, tenantID, token)
 	if err != nil {
 		return domain.PasswordSetupInvitation{}, err
 	}
-	if !h.rateLimiter.allowLogin(invitation.Login) {
-		return domain.PasswordSetupInvitation{}, errs.TooManyRequests("rate_limit_exceeded", "too many authentication attempts; try again later")
+	if !h.rateLimiter.allowLogin(domain.PasswordRateLimitKey(tenantID, invitation.Login)) {
+		return domain.PasswordSetupInvitation{}, authRateExceeded()
 	}
 	return invitation, nil
 }
 
 func (h *Handler) changePassword(ctx kratoshttp.Context, actor authz.Subject, requestID, sessionToken string) error {
+	input, ok := readJSON[changePasswordRequest](h, ctx)
+	if !ok {
+		return nil
+	}
+	credential, err := h.service.ChangePassword(ctx, actor, sessionToken, input.CurrentPassword, input.NewPassword)
+	if err != nil {
+		return h.hooks.ReportError(ctx, requestID, err)
+	}
+	return h.openMemberSession(ctx, credential)
+}
+
+func (h *Handler) setTenantMemberRole(ctx kratoshttp.Context, actor authz.Subject, requestID, sessionToken string) error {
 	input, ok := readJSON[struct {
-		CurrentPassword string `json:"currentPassword"`
-		NewPassword     string `json:"newPassword"`
+		Role string `json:"role"`
 	}](h, ctx)
 	if !ok {
 		return nil
 	}
-	if err := h.service.ChangePassword(ctx, actor, sessionToken, input.CurrentPassword, input.NewPassword); err != nil {
+	member, err := h.service.SetTenantMemberRole(ctx, actor, requestID, ctx.Vars().Get("memberId"), input.Role, sessionToken)
+	if err != nil {
 		return h.hooks.ReportError(ctx, requestID, err)
 	}
-	ctx.Response().WriteHeader(http.StatusNoContent)
-	return nil
+	return ctx.JSON(http.StatusOK, member)
 }
 
 func (h *Handler) setTenantMemberLogin(ctx kratoshttp.Context, actor authz.Subject, requestID string) error {
@@ -150,7 +204,14 @@ func (h *Handler) issuePasswordSetup(ctx kratoshttp.Context, actor authz.Subject
 	if err != nil {
 		return h.hooks.ReportError(ctx, requestID, err)
 	}
-	return ctx.JSON(http.StatusCreated, setup)
+	site, err := h.organizationSite(ctx)
+	if err != nil {
+		return h.hooks.ReportError(ctx, requestID, err)
+	}
+	return ctx.JSON(http.StatusCreated, struct {
+		domain.PasswordSetup
+		URL string `json:"url"`
+	}{setup, platformconfig.PasswordSetupURL(site.Origin, false, setup.Token)})
 }
 
 func (h *Handler) memberAccessTokens(ctx kratoshttp.Context, actor authz.Subject, requestID string) error {
