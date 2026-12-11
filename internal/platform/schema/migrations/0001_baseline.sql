@@ -6969,3 +6969,8 @@ CREATE TABLE job_delivery_scopes (
 );
 
 CREATE INDEX job_delivery_scopes_tenant ON job_delivery_scopes (tenant_id);
+
+-- The scheduled automation creation-chain query reads only this provenance.
+CREATE INDEX audit_events_automation_work_item_creation ON audit_events (tenant_id, project_id, resource_id)
+    INCLUDE (actor_automation_run_id)
+    WHERE resource_type = 'work_item' AND event_type = 'work_item.created' AND actor_automation_run_id IS NOT NULL;

@@ -26,7 +26,6 @@ type EventCheckpoint struct {
 }
 
 const (
-	crossSpaceLinkEventTypesSQL        = eventkit.CrossSpaceLinkEventTypesSQL
 	subscriptionOutboxPayloadPrefixSQL = `CASE WHEN o.customer_visible THEN subscription_customer_event(
         o.tenant_id, o.project_id, o.event_type, ` + eventkit.CustomerOutboxSnapshotSQL + `, `
 	feedSubscriptionOutboxPayloadSQL    = subscriptionOutboxPayloadPrefixSQL + `$5) END`
@@ -43,14 +42,17 @@ func projectCustomerSubscriptionEvent(payload []byte, tenantID, projectID, id, e
 	return eventkit.ProjectCustomerSubscriptionEvent(payload, tenantID, projectID, id, eventType)
 }
 
-// A member inspecting a subscription must not inherit its installation's access
-// to the other project.
-const crossSpaceFeedMemberAccessSQL = `o.event_type NOT IN ` + crossSpaceLinkEventTypesSQL + ` OR $6::boolean OR EXISTS (
-	SELECT 1 FROM project_members source_member JOIN project_members target_member
-	ON (target_member.tenant_id, target_member.member_id) = (source_member.tenant_id, source_member.member_id)
-	WHERE (source_member.tenant_id, source_member.member_id, source_member.project_id) =
-		(o.tenant_id, $7, o.customer_payload #>> '{data,sourceProjectId}')
-	AND target_member.project_id = o.customer_payload #>> '{data,targetProjectId}')`
+// A member inspecting a subscription must have membership in both projects.
+// Constant bindings keep each use visible to the static SQL guard.
+const (
+	crossSpaceEventMemberAccessSQL = ` NOT IN ` + eventkit.CrossSpaceLinkEventTypesSQL + ` OR `
+	crossSpaceMemberScopeSQL       = `::boolean OR EXISTS (
+		SELECT 1 FROM project_members source_member JOIN project_members target_member
+		ON (target_member.tenant_id, target_member.member_id) = (source_member.tenant_id, source_member.member_id)
+		WHERE (source_member.tenant_id, source_member.member_id, source_member.project_id, target_member.project_id) = `
+	crossSpaceFeedMemberAccessSQL = `(o.event_type` + crossSpaceEventMemberAccessSQL + `$6` + crossSpaceMemberScopeSQL +
+		`(o.tenant_id, $7, o.customer_payload #>> '{data,sourceProjectId}', o.customer_payload #>> '{data,targetProjectId}')))`
+)
 
 func eventCursorHistoryChanged() error {
 	return errs.New(410, "event_cursor_history_changed", "事件游标对应的历史已不存在，请获取新的检查点并核对项目数据")

@@ -64,7 +64,7 @@ func invalidLogin() error {
 }
 
 func invalidLoginCredentials() error {
-	return errs.Unauthorized("invalid_login_credentials", "登录名或密码不正确")
+	return errs.Unauthorized("invalid_login_credentials", "登录名或密码不正确，或多次失败后暂时无法登录，请稍后再试")
 }
 
 func invalidPasswordSetup() error {

@@ -170,6 +170,10 @@ func TestAnonymousPasswordRejectionAndAuthenticatedLockoutOnPostgres(t *testing.
 	for _, login := range []string{memberLogin, absentLogin, unconfiguredLogin} {
 		response, err := restarted.PasswordLogin(ctx, identity.PasswordLoginInput{Login: login, Password: password, TenantID: tenantID})
 		requireIdentityError(t, err, http.StatusUnauthorized, "invalid_login_credentials")
+		const message = "登录名或密码不正确，或多次失败后暂时无法登录，请稍后再试"
+		if err.Error() != message {
+			t.Fatalf("anonymous denial message = %q, want %q", err.Error(), message)
+		}
 		if response.Token != "" {
 			t.Fatal("an anonymous denial returned a session token")
 		}
