@@ -32,22 +32,23 @@ func evacuateAttachmentBodies(ctx context.Context, tx *sql.Tx, importAttachment 
 	if _, err := tx.ExecContext(ctx, `LOCK TABLE project_attachments IN ACCESS EXCLUSIVE MODE`); err != nil {
 		return err
 	}
-	// Advance a single scan without accumulating payloads or revisiting earlier
-	// index entries as this transaction updates the pending rows.
-	if _, err := tx.ExecContext(ctx, `DECLARE legacy_attachment_bodies NO SCROLL CURSOR FOR
-		SELECT tenant_id, project_id, id, size_bytes, sha256, content
-		FROM project_attachments WHERE external_file_id IS NULL ORDER BY tenant_id, project_id, id`); err != nil {
-		return err
-	}
+	const pendingBodies = `SELECT tenant_id, project_id, id, size_bytes, sha256, content
+		FROM project_attachments WHERE external_file_id IS NULL`
+	const keyOrder = ` ORDER BY tenant_id, project_id, id LIMIT 1`
+	var previous []any
 	for {
+		var row *sql.Row
+		if previous == nil {
+			row = tx.QueryRowContext(ctx, pendingBodies+keyOrder)
+		} else {
+			row = tx.QueryRowContext(ctx, pendingBodies+` AND (tenant_id, project_id, id) > ($1, $2, $3)`+keyOrder, previous...)
+		}
 		var tenantID, projectID, id string
 		var size int64
 		var checksum, content []byte
-		err := tx.QueryRowContext(ctx, `FETCH NEXT FROM legacy_attachment_bodies`).
-			Scan(&tenantID, &projectID, &id, &size, &checksum, &content)
+		err := row.Scan(&tenantID, &projectID, &id, &size, &checksum, &content)
 		if errors.Is(err, sql.ErrNoRows) {
-			_, err := tx.ExecContext(ctx, `CLOSE legacy_attachment_bodies`)
-			return err
+			return nil
 		}
 		if err != nil {
 			return err
@@ -85,5 +86,6 @@ func evacuateAttachmentBodies(ctx context.Context, tx *sql.Tx, importAttachment 
 		if updated != 1 {
 			return fmt.Errorf("expected exactly one metadata update for attachment %q, updated %d", id, updated)
 		}
+		previous = []any{tenantID, projectID, id}
 	}
 }
