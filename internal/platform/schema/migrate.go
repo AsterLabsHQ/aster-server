@@ -1,4 +1,4 @@
-// Package schema owns migration and bootstrap of the PostgreSQL schema.
+// Package schema owns initialization of the PostgreSQL schema.
 package schema
 
 import (
@@ -6,17 +6,13 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	_ "embed"
-	"encoding/hex"
-	"errors"
 	"fmt"
 
 	"github.com/google/uuid"
 )
 
 const (
-	baselineName    = "0001_baseline.sql"
-	eventStreamName = "0002_event_stream.sql"
-	jobsRuntimeName = "0003_jobs_runtime.sql"
+	baselineName = "0001_baseline.sql"
 
 	DemoTenantID  = "demo"
 	DemoMemberID  = "producer"
@@ -26,20 +22,16 @@ const (
 //go:embed migrations/0001_baseline.sql
 var baselineSQL string
 
-//go:embed migrations/0002_event_stream.sql
-var eventStreamSQL string
-
-//go:embed migrations/0003_jobs_runtime.sql
-var jobsRuntimeSQL string
+var baselineChecksum = fmt.Sprintf("%x", sha256.Sum256([]byte(baselineSQL)))
 
 //go:embed demo.sql
 var demoSQL string
 
-// MigrationHook runs domain initialization inside the migration transaction
-// while holding the migration advisory lock and after schema scripts apply.
-type MigrationHook func(ctx context.Context, tx *sql.Tx) error
+// SeedHook initializes domain data within the bootstrap or demo transaction.
+type SeedHook func(ctx context.Context, tx *sql.Tx) error
 
-func Migrate(ctx context.Context, db *sql.DB, hooks ...MigrationHook) error {
+// Migrate initializes the single baseline and can be rerun against that baseline.
+func Migrate(ctx context.Context, db *sql.DB, hooks ...SeedHook) error {
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -53,23 +45,21 @@ func Migrate(ctx context.Context, db *sql.DB, hooks ...MigrationHook) error {
 	)`); err != nil {
 		return err
 	}
-	if err := applyMigration(ctx, tx, baselineName, baselineSQL, func() error {
-		_, err := tx.ExecContext(ctx, baselineSQL)
-		return err
-	}); err != nil {
-		return err
-	}
-	if err := applyMigration(ctx, tx, eventStreamName, eventStreamSQL, func() error {
-		_, err := tx.ExecContext(ctx, eventStreamSQL)
-		return err
-	}); err != nil {
+	var entries int
+	var applied sql.NullString
+	if err := tx.QueryRowContext(ctx, `SELECT count(*), max(checksum) FILTER (WHERE name = $1) FROM schema_migrations`,
+		baselineName).Scan(&entries, &applied); err != nil {
 		return err
 	}
-	if err := applyMigration(ctx, tx, jobsRuntimeName, jobsRuntimeSQL, func() error {
-		_, err := tx.ExecContext(ctx, jobsRuntimeSQL)
-		return err
-	}); err != nil {
-		return err
+	if entries == 0 {
+		if _, err := tx.ExecContext(ctx, baselineSQL); err != nil {
+			return fmt.Errorf("initialize schema baseline: %w", err)
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO schema_migrations (name, checksum) VALUES ($1, $2)`, baselineName, baselineChecksum); err != nil {
+			return err
+		}
+	} else if entries != 1 || applied.String != baselineChecksum {
+		return RuntimeSchemaBehind
 	}
 	for _, hook := range hooks {
 		if hook == nil {
@@ -82,27 +72,6 @@ func Migrate(ctx context.Context, db *sql.DB, hooks ...MigrationHook) error {
 	return tx.Commit()
 }
 
-func applyMigration(ctx context.Context, tx *sql.Tx, name, source string, execute func() error) error {
-	digest := sha256.Sum256([]byte(source))
-	checksum := hex.EncodeToString(digest[:])
-	var applied string
-	err := tx.QueryRowContext(ctx, `SELECT checksum FROM schema_migrations WHERE name = $1`, name).Scan(&applied)
-	if err == nil {
-		if applied != checksum {
-			return fmt.Errorf("migration %s changed after it was applied", name)
-		}
-		return nil
-	}
-	if !errors.Is(err, sql.ErrNoRows) {
-		return err
-	}
-	if err := execute(); err != nil {
-		return fmt.Errorf("apply migration %s: %w", name, err)
-	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO schema_migrations (name, checksum) VALUES ($1, $2)`, name, checksum)
-	return err
-}
-
 func ensureFixtureTenantAdmin(ctx context.Context, tx *sql.Tx, tenantID, memberID string, userID uuid.UUID) error {
 	_, err := tx.ExecContext(ctx, `INSERT INTO tenant_admins (tenant_id, member_id)
 		SELECT tenant_id, id FROM tenant_members WHERE tenant_id = $1 AND id = $2 AND user_id = $3
@@ -111,7 +80,7 @@ func ensureFixtureTenantAdmin(ctx context.Context, tx *sql.Tx, tenantID, memberI
 	return err
 }
 
-func SeedDemo(ctx context.Context, db *sql.DB, hooks ...MigrationHook) error {
+func SeedDemo(ctx context.Context, db *sql.DB, hooks ...SeedHook) error {
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return err

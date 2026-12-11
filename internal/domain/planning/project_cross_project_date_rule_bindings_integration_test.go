@@ -110,9 +110,9 @@ func TestProjectCrossProjectDateRuleBindingsOnPostgres(t *testing.T) {
 	if replay, err := repo.Definition.CreateProject(ctx, definitionActorForTest(admin), input); err != nil || replay.ID != main.ID {
 		t.Fatalf("confirmed project creation did not replay: %+v %v", replay, err)
 	}
-	workspace, err := repo.WorkItems.Workspace(ctx, workItemActor(admin), main.ID)
+	initialRecords, err := repo.ProjectRecords(ctx, workItemActor(admin), main.ID)
 	must(t, err)
-	if len(workspace.Records) != 0 {
+	if len(initialRecords) != 0 {
 		t.Fatal("saving default bindings at project creation unexpectedly created records")
 	}
 	for _, peer := range []definitionkit.Project{source, target} {
@@ -168,11 +168,11 @@ func TestProjectCrossProjectDateRuleBindingsOnPostgres(t *testing.T) {
 	}
 	_, err = db.ExecContext(ctx, `ALTER TABLE event_outbox DROP CONSTRAINT reject_auto_date_rules`)
 	must(t, err)
-	workspace, err = repo.WorkItems.Workspace(ctx, workItemActor(admin), main.ID)
+	recordsAfterFailure, err := repo.ProjectRecords(ctx, workItemActor(admin), main.ID)
 	must(t, err)
 	peerAfterFailure, err := repo.WorkItems.Record(ctx, workItemActor(admin), target.ID, downstream.ID)
 	must(t, err)
-	if len(workspace.Records) != 0 || peerAfterFailure.Revision != downstream.Revision {
+	if len(recordsAfterFailure) != 0 || peerAfterFailure.Revision != downstream.Revision {
 		t.Fatal("failed automatic binding left a record or peer revision")
 	}
 	first, err := repo.WorkItems.CreateRecord(ctx, workItemActor(operator), main.ID, create, "auto-first")
@@ -231,9 +231,9 @@ func TestProjectCrossProjectDateRuleBindingsOnPostgres(t *testing.T) {
 	create.Title = "来源不可读，排期留待处理"
 	deferred, err := repo.WorkItems.CreateRecord(ctx, workItemActor(operator), main.ID, create, "auto-deferred")
 	must(t, err)
-	workspace, err = repo.WorkItems.Workspace(ctx, workItemActor(admin), main.ID)
+	recordsAfterDeferred, err := repo.ProjectRecords(ctx, workItemActor(admin), main.ID)
 	must(t, err)
-	if len(workspace.Records) != 3 || deferred.Revision != 1 || len(rules(deferred)) != 0 {
+	if len(recordsAfterDeferred) != 3 || deferred.Revision != 1 || len(rules(deferred)) != 0 {
 		t.Fatalf("peer authorization affected normal creation or left a partial rule batch: %+v", deferred)
 	}
 	unrelated, err := repo.WorkItems.CreateRecord(ctx, workItemActor(operator), main.ID, workitemkit.CreateWorkItemInput{

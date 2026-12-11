@@ -57,14 +57,7 @@ func (h *Handler) Workspace(ctx kratoshttp.Context, actor domain.Actor) error {
 	if err != nil {
 		return h.hooks.HandleError(ctx, actor.RequestID, err)
 	}
-	records := make([]domain.WorkItemSnapshot, len(result.Records))
-	for i, item := range result.Records {
-		records[i] = domain.WorkItemSnapshot{Record: item, Revision: item.WorkItemRevision}
-	}
-	return ctx.JSON(http.StatusOK, struct {
-		domain.Workspace
-		Records []domain.WorkItemSnapshot `json:"records"`
-	}{Workspace: result, Records: records})
+	return ctx.JSON(http.StatusOK, result)
 }
 
 // Record handles GET /open/v1/projects/{projectId}/records/{recordId}.

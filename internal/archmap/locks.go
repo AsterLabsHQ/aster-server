@@ -27,7 +27,7 @@ type cursorSite struct {
 }
 
 // WriteLockInventory locates explicit SQL lock clauses in the current Go source
-// and migrations. The narrative map interprets transaction order, implicit
+// and the schema baseline. The narrative map interprets transaction order, implicit
 // write locks, foreign-key locks and cursor semantics across these call sites.
 func WriteLockInventory(sourceRoot string, output io.Writer) error {
 	var sites []lockSite
@@ -59,25 +59,14 @@ func WriteLockInventory(sourceRoot string, output io.Writer) error {
 			return err
 		}
 	}
-	migrationDir := filepath.Dir(filepath.FromSlash(ActiveBaselineSQL))
-	files, err := os.ReadDir(filepath.Join(sourceRoot, migrationDir))
+	ddl, err := os.ReadFile(filepath.Join(sourceRoot, filepath.FromSlash(ActiveBaselineSQL)))
 	if err != nil {
 		return err
 	}
-	for _, file := range files {
-		if file.IsDir() || filepath.Ext(file.Name()) != ".sql" {
-			continue
-		}
-		path := filepath.Join(migrationDir, file.Name())
-		ddl, err := os.ReadFile(filepath.Join(sourceRoot, path))
-		if err != nil {
-			return err
-		}
-		sites = append(sites, scanLockClauses(string(ddl), filepath.ToSlash(path), "数据库迁移", 1)...)
-	}
+	sites = append(sites, scanLockClauses(string(ddl), ActiveBaselineSQL, "建库基线", 1)...)
 
 	var report strings.Builder
-	fmt.Fprintf(&report, "# SQL 显式锁位点索引\n\n当前源码和迁移共找到 %d 处显式行锁、表锁和 advisory lock。索引由 `cmd/archmap` 生成。事务边界和锁序解释见 [锁序与游标地图](lock-and-cursor-map.md)。\n\n", len(sites))
+	fmt.Fprintf(&report, "# SQL 显式锁位点索引\n\n当前源码和建库基线共找到 %d 处显式行锁、表锁和 advisory lock。索引由 `cmd/archmap` 生成。事务边界和锁序解释见 [锁序与游标地图](lock-and-cursor-map.md)。\n\n", len(sites))
 	report.WriteString("| 源码 | 函数或常量 | 锁语句片段 |\n|---|---|---|\n")
 	for _, site := range sites {
 		clause := strings.NewReplacer("|", `\|`, "`", "&#96;").Replace(site.clause)

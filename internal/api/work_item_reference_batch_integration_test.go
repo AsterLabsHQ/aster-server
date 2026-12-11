@@ -93,12 +93,6 @@ func TestWorkItemReferenceListsBatchVisibilityOnPostgres(t *testing.T) {
 			t.Fatalf("expected one reference query, got %d", reads)
 		}
 	}
-	t.Run("workspace", func(t *testing.T) {
-		assertPage(t, func() ([]workitemkit.Record, error) {
-			result, err := world.WorkItems.Workspace(ctx, actor, project.ID)
-			return result.Records, err
-		})
-	})
 	t.Run("my work", func(t *testing.T) {
 		assertPage(t, func() ([]workitemkit.Record, error) {
 			result, err := world.WorkItems.MyWork(ctx, actor, workitem.MyWorkQuery{Limit: 100})

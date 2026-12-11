@@ -26,7 +26,6 @@ type SQLWritePath struct {
 
 var sqlMaintenanceEntries = map[string][]string{
 	"Migrate":                                {"migrate"},
-	"applyMigration":                         {"migrate"},
 	"seedBuiltinHolidayCalendars":            {"migrate"},
 	"SeedBuiltinHolidayCalendars":            {"migrate"},
 	"ensureFixtureTenantAdmin":               {"seed-demo"},

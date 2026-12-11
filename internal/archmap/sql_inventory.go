@@ -25,7 +25,6 @@ type SQLInventory struct {
 	Baseline    string            `yaml:"baseline"`
 	SQLFile     string            `yaml:"sql_file"`
 	SQLSHA256   string            `yaml:"sql_sha256"`
-	Migrations  []SQLMigration    `yaml:"forward_migrations,omitempty"`
 	TierPolicy  map[string]string `yaml:"tier_policy"`
 	Counts      SQLCounts         `yaml:"counts"`
 	Tables      []SQLTable        `yaml:"tables"`
@@ -45,12 +44,6 @@ type SQLCounts struct {
 	ForeignKeys int            `yaml:"foreign_keys"`
 	CrossDomain int            `yaml:"cross_domain_foreign_keys"`
 	Referential int            `yaml:"foreign_keys_with_mutating_action"`
-}
-
-type SQLMigration struct {
-	File   string   `yaml:"file"`
-	SHA256 string   `yaml:"sha256"`
-	Writes []string `yaml:"writes,omitempty"`
 }
 
 type SQLTable struct {
@@ -176,7 +169,7 @@ func inspectSQLInventory(sourceRoot string, frozen bool) (SQLInventory, error) {
 		return SQLInventory{}, err
 	}
 	canonicalSQL := strings.ReplaceAll(string(source), "\r\n", "\n")
-	sources, err := inventorySQLSources(sourceRoot, baselinePath, canonicalSQL, frozen)
+	tokens, err := tokenizeSQL(canonicalSQL, 1)
 	if err != nil {
 		return SQLInventory{}, err
 	}
@@ -212,46 +205,43 @@ func inspectSQLInventory(sourceRoot string, frozen bool) (SQLInventory, error) {
 		Counts:     SQLCounts{TriggerTier: map[string]int{"A": 0, "B": 0, "C": 0}},
 	}
 	var tables, views, functions, triggers, alterTables []sqlDefinition
-	for _, source := range sources {
-		baselinePath, tokens := source.path, source.tokens
-		for start := 0; start < len(tokens); {
-			end := sqlStatementEnd(tokens, start)
-			statement := tokens[start:end]
-			start = end + 1
-			if len(statement) == 0 {
-				continue
+	for start := 0; start < len(tokens); {
+		end := sqlStatementEnd(tokens, start)
+		statement := tokens[start:end]
+		start = end + 1
+		if len(statement) == 0 {
+			continue
+		}
+		nameIndex := 2
+		var destinations *[]sqlDefinition
+		switch {
+		case sqlIs(statement, 0, "create", "table"):
+			destinations = &tables
+			if sqlIs(statement, 2, "if", "not", "exists") {
+				nameIndex = 5
 			}
-			nameIndex := 2
-			var destinations *[]sqlDefinition
-			switch {
-			case sqlIs(statement, 0, "create", "table"):
-				destinations = &tables
-				if sqlIs(statement, 2, "if", "not", "exists") {
-					nameIndex = 5
-				}
-			case sqlIs(statement, 0, "create", "view"):
-				destinations = &views
-			case sqlIs(statement, 0, "create", "function"):
-				destinations = &functions
-			case sqlIs(statement, 0, "create", "or", "replace", "function"):
-				destinations, nameIndex = &functions, 4
-			case sqlIs(statement, 0, "create", "trigger"):
-				destinations = &triggers
-			case sqlIs(statement, 0, "create", "constraint", "trigger"):
-				destinations, nameIndex = &triggers, 3
-			case sqlIs(statement, 0, "alter", "table"):
-				destinations = &alterTables
-				if sqlIs(statement, 2, "only") {
-					nameIndex = 3
-				}
+		case sqlIs(statement, 0, "create", "view"):
+			destinations = &views
+		case sqlIs(statement, 0, "create", "function"):
+			destinations = &functions
+		case sqlIs(statement, 0, "create", "or", "replace", "function"):
+			destinations, nameIndex = &functions, 4
+		case sqlIs(statement, 0, "create", "trigger"):
+			destinations = &triggers
+		case sqlIs(statement, 0, "create", "constraint", "trigger"):
+			destinations, nameIndex = &triggers, 3
+		case sqlIs(statement, 0, "alter", "table"):
+			destinations = &alterTables
+			if sqlIs(statement, 2, "only") {
+				nameIndex = 3
 			}
-			if destinations != nil {
-				name, next := sqlNameAt(statement, nameIndex)
-				if name == "" {
-					return SQLInventory{}, fmt.Errorf("%s: missing SQL object name", sqlFileAt(baselinePath, statement[0].line))
-				}
-				*destinations = append(*destinations, sqlDefinition{name: sqlBaseName(name), file: baselinePath, tokens: statement, start: next})
+		}
+		if destinations != nil {
+			name, next := sqlNameAt(statement, nameIndex)
+			if name == "" {
+				return SQLInventory{}, fmt.Errorf("%s: missing SQL object name", sqlFileAt(baselinePath, statement[0].line))
 			}
+			*destinations = append(*destinations, sqlDefinition{name: sqlBaseName(name), file: baselinePath, tokens: statement, start: next})
 		}
 	}
 	knownTables := make(map[string]bool)
@@ -354,91 +344,17 @@ func inspectSQLInventory(sourceRoot string, frozen bool) (SQLInventory, error) {
 		}
 	}
 	if !frozen {
-		inventory.Migrations, err = inspectForwardMigrations(sourceRoot, knownTables)
+		files, err := os.ReadDir(filepath.Join(sourceRoot, filepath.Dir(ActiveBaselineSQL)))
 		if err != nil {
 			return SQLInventory{}, err
 		}
+		for _, file := range files {
+			if !file.IsDir() && filepath.Ext(file.Name()) == ".sql" && file.Name() != filepath.Base(ActiveBaselineSQL) {
+				return SQLInventory{}, fmt.Errorf("unexpected SQL migration %q: define the schema in %s", file.Name(), ActiveBaselineSQL)
+			}
+		}
 	}
 	return inventory, nil
-}
-
-type inventorySQLSource struct {
-	path   string
-	tokens []sqlToken
-}
-
-func inventorySQLSources(root, baselinePath, baseline string, frozen bool) ([]inventorySQLSource, error) {
-	tokens, err := tokenizeSQL(baseline, 1)
-	if err != nil {
-		return nil, fmt.Errorf("%s: %w", baselinePath, err)
-	}
-	sources := []inventorySQLSource{{baselinePath, tokens}}
-	if frozen {
-		return sources, nil
-	}
-	paths, err := forwardMigrationPaths(root)
-	if err != nil {
-		return nil, err
-	}
-	for _, path := range paths {
-		raw, err := os.ReadFile(filepath.Join(root, path))
-		if err != nil {
-			return nil, err
-		}
-		tokens, err := tokenizeSQL(strings.ReplaceAll(string(raw), "\r\n", "\n"), 1)
-		if err != nil {
-			return nil, fmt.Errorf("%s: %w", path, err)
-		}
-		sources = append(sources, inventorySQLSource{filepath.ToSlash(path), tokens})
-	}
-	return sources, nil
-}
-
-func forwardMigrationPaths(root string) ([]string, error) {
-	directory := filepath.Dir(filepath.FromSlash(ActiveBaselineSQL))
-	files, err := os.ReadDir(filepath.Join(root, directory))
-	if err != nil {
-		return nil, err
-	}
-	var paths []string
-	for _, file := range files {
-		if file.IsDir() || filepath.Ext(file.Name()) != ".sql" || file.Name() == filepath.Base(ActiveBaselineSQL) {
-			continue
-		}
-		paths = append(paths, filepath.Join(directory, file.Name()))
-	}
-	return paths, nil
-}
-
-func inspectForwardMigrations(root string, tables map[string]bool) ([]SQLMigration, error) {
-	paths, err := forwardMigrationPaths(root)
-	if err != nil {
-		return nil, err
-	}
-	var migrations []SQLMigration
-	for _, path := range paths {
-		raw, err := os.ReadFile(filepath.Join(root, path))
-		if err != nil {
-			return nil, err
-		}
-		source := strings.ReplaceAll(string(raw), "\r\n", "\n")
-		writes, err := SQLWrites(source)
-		if err != nil {
-			return nil, fmt.Errorf("%s: %w", path, err)
-		}
-		migration := SQLMigration{File: filepath.ToSlash(path), SHA256: fmt.Sprintf("%x", sha256.Sum256([]byte(source)))}
-		for _, write := range writes {
-			table := sqlBaseName(write.Table)
-			if !tables[table] {
-				return nil, fmt.Errorf("%s:%d: migration writes unregistered table %q", path, write.Line, table)
-			}
-			migration.Writes = append(migration.Writes, table)
-		}
-		slices.Sort(migration.Writes)
-		migration.Writes = slices.Compact(migration.Writes)
-		migrations = append(migrations, migration)
-	}
-	return migrations, nil
 }
 
 func sqlStatementEnd(tokens []sqlToken, start int) int {

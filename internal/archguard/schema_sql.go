@@ -46,9 +46,7 @@ func approvedSchemaSQL(root string, pkg *packages.Package, file *ast.File, expre
 		case "Migrate":
 			const ledger = "CREATE TABLE IF NOT EXISTS schema_migrations ( name text PRIMARY KEY, checksum text NOT NULL, applied_at timestamptz NOT NULL DEFAULT now() )"
 			return len(call.Args) == 2 && (matchesSchemaSQL(pkg.TypesInfo, statement, ledger) ||
-				embeddedSchemaAsset(pkg, file, statement, "baselineSQL", "migrations/0001_baseline.sql") ||
-				embeddedSchemaAsset(pkg, file, statement, "eventStreamSQL", "migrations/0002_event_stream.sql") ||
-				embeddedSchemaAsset(pkg, file, statement, "jobsRuntimeSQL", "migrations/0003_jobs_runtime.sql"))
+				embeddedSchemaAsset(pkg, file, statement, "baselineSQL", "migrations/0001_baseline.sql"))
 		case "SeedDemo":
 			return len(call.Args) == 2 && embeddedSchemaAsset(pkg, file, statement, "demoSQL", "demo.sql")
 		case "ensureFixtureTenantAdmin":
@@ -130,7 +128,7 @@ func qualifiedRuntimeSchemaQuery(expressions sqlExpressions, expression ast.Expr
 	if !ok || query.Op != token.ADD {
 		return false
 	}
-	const prefix = "SELECT COALESCE($1::text[] <@ migrations, false), COALESCE(privileges_ready, false) FROM"
+	const prefix = "SELECT COALESCE(baseline_checksum = $1, false), COALESCE(privileges_ready, false) FROM"
 	if !matchesSchemaSQL(expressions.info, query.X, prefix) {
 		return false
 	}

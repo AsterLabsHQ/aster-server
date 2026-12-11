@@ -80,8 +80,10 @@ func TestConfigurableProjectsOnPostgres(t *testing.T) {
 	must(t, err)
 	workspace, err := world.WorkItems.Workspace(ctx, workItemActorForAPITest(t, actor), projectB.ID)
 	must(t, err)
-	if len(workspace.Records) != 0 || len(workspace.Links) != 0 || len(workspace.Types) != 3 || len(workspace.Relations) != 1 {
-		t.Fatalf("wrong copied project configuration: %+v", workspace)
+	projectRecords, err := world.ProjectRecords(ctx, workItemActorForAPITest(t, actor), projectB.ID)
+	must(t, err)
+	if len(projectRecords) != 0 || len(workspace.Types) != 3 || len(workspace.Relations) != 1 {
+		t.Fatalf("wrong copied project configuration or data: workspace=%+v records=%+v", workspace, projectRecords)
 	}
 	copiedViews, err := world.ViewsRead.Views(ctx, identityTestSubject(t, actor), projectB.ID)
 	must(t, err)

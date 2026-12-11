@@ -69,10 +69,10 @@ func TestCrossProjectPlanDateRulePresetsOnPostgres(t *testing.T) {
 		input.PreviewHash = preview.PreviewHash
 		project, err := repo.Definition.CreateProject(ctx, definitionActorForTest(admin), input)
 		must(t, err)
-		workspace, err := repo.WorkItems.Workspace(ctx, workItemActor(admin), project.ID)
+		projectRecords, err := repo.ProjectRecords(ctx, workItemActor(admin), project.ID)
 		must(t, err)
-		if len(workspace.Records) != 0 {
-			t.Fatalf("publishing a scheduling preset unexpectedly created business records: %+v", workspace.Records)
+		if len(projectRecords) != 0 {
+			t.Fatalf("publishing a scheduling preset unexpectedly created business records: %+v", projectRecords)
 		}
 		return project
 	}

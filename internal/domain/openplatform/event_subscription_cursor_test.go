@@ -18,7 +18,6 @@ func TestEventSubscriptionCursorHistoryAnchor(t *testing.T) {
 		EventSubscription: EventSubscription{ID: "subscription-a", ProjectID: "project-a"},
 		TenantID:          "tenant-a",
 		AuthorizationID:   42,
-		StartPosition:     200,
 		StartSequence:     12,
 		CursorKey:         bytes.Repeat([]byte{0x3c}, 32),
 	}
@@ -65,9 +64,6 @@ func TestEventSubscriptionCursorHistoryAnchor(t *testing.T) {
 	state := eventFeedCursor{Floor: row.StartSequence + 10, Delivered: anchor}
 	cursor := encode(row, state, member)
 	verifyCursor(row, cursor, member, state)
-	// This token uses the original v4 payload, key derivation and AAD.
-	const legacyV4 = "BAECAwQFBgcICQoLDNKa2b0myWVng_UBHDLmaFTWk7_LDrpfz1ceBWnuXPHuIR7OhVNeo5spDkSshtF5XXOBA2oN_QnjDrx-X47bpXlS3C5PVWv0dThwZYNHCiPP47D6w0PAhqbuB-U7SFSs4F88EkpbPnB_xbrR_a2OrmD8LtRBZ6w4OyQ7CfeeHoMKX3j0xXxOCzRfkiHrmCy-pOJpwiYE2NPPWHHET1AjXHo2nJDgUj2ef41x9L1FTmuD_woeTJs2icFYpOtv9rN-BcI"
-	verifyCursor(row, legacyV4, member, eventFeedCursor{Floor: row.StartPosition + 10, Delivered: anchor, legacy: true})
 	reversed := eventFeedCursor{Floor: position + 1, Delivered: anchor}
 	if _, err := encodeEventCursor(row, reversed, member); err == nil {
 		t.Fatal("the delivered sequence preceded the explicit floor")
@@ -76,7 +72,6 @@ func TestEventSubscriptionCursorHistoryAnchor(t *testing.T) {
 		t.Fatal("the delivered event may not also be its explicit start floor")
 	}
 	empty := row
-	empty.StartPosition = 0
 	empty.StartSequence = 0
 	for size := 0; size <= eventCursorMaxEventIDSize; size++ {
 		state := eventFeedCursor{}
@@ -101,6 +96,8 @@ func TestEventSubscriptionCursorHistoryAnchor(t *testing.T) {
 			t.Fatalf("expected invalid cursor, got %v", err)
 		}
 	}
+	const legacyV4 = "BAECAwQFBgcICQoLDNKa2b0myWVng_UBHDLmaFTWk7_LDrpfz1ceBWnuXPHuIR7OhVNeo5spDkSshtF5XXOBA2oN_QnjDrx-X47bpXlS3C5PVWv0dThwZYNHCiPP47D6w0PAhqbuB-U7SFSs4F88EkpbPnB_xbrR_a2OrmD8LtRBZ6w4OyQ7CfeeHoMKX3j0xXxOCzRfkiHrmCy-pOJpwiYE2NPPWHHET1AjXHo2nJDgUj2ef41x9L1FTmuD_woeTJs2icFYpOtv9rN-BcI"
+	invalid(row, legacyV4, member)
 	for _, mutate := range []func(*eventSubscriptionRow){
 		func(copy *eventSubscriptionRow) { copy.TenantID = "tenant-b" },
 		func(copy *eventSubscriptionRow) { copy.ProjectID = "project-b" },

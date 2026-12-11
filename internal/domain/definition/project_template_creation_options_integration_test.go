@@ -68,11 +68,13 @@ func exerciseProjectTemplateParts(t *testing.T, db *sql.DB, repo *projectfixture
 			!reflect.DeepEqual(config.Types, sourceConfig.Types) || !reflect.DeepEqual(config.Relations, sourceConfig.Relations) {
 			t.Fatalf("template parts changed adopted schema or provenance: %+v / %+v", project, config)
 		}
-		workspace, err := repo.WorkItems.Workspace(ctx, workItemActor(owner), project.ID)
+		projectRecords, err := repo.ProjectRecords(ctx, workItemActor(owner), project.ID)
 		must(t, err)
-		if len(workspace.Records) != 0 || len(workspace.Links) != 0 ||
-			len(workspace.Members) != 1 || workspace.Members[0].ID != owner.MemberID {
-			t.Fatalf("template cloned business state or lost its definitions: %+v", workspace)
+		projectMembers, err := repo.Definition.ProjectMembers(ctx, definitionActorForTest(owner), project.ID)
+		must(t, err)
+		if len(projectRecords) != 0 ||
+			len(projectMembers) != 1 || projectMembers[0].ID != owner.MemberID {
+			t.Fatalf("template cloned business state: records=%+v members=%+v", projectRecords, projectMembers)
 		}
 		savedViews, err := readTemplateViews(ctx, repo, testSubject(owner), project.ID)
 		must(t, err)
@@ -176,8 +178,12 @@ func exerciseProjectSampleData(t *testing.T, db *sql.DB, repo *projectfixture.Wo
 		project := create(configmodel.CreateProjectInput{Name: "不自动写入样本 " + templateID, TemplateID: templateID})
 		workspace, err := repo.WorkItems.Workspace(ctx, workItemActor(owner), project.ID)
 		must(t, err)
-		if len(workspace.Records) != 0 || len(workspace.Links) != 0 || len(workspace.Members) != 1 || workspace.Members[0].ID != owner.MemberID {
-			t.Fatalf("omitting sample data populated project for %q: %+v", templateID, workspace)
+		items, err := repo.ProjectRecords(ctx, workItemActor(owner), project.ID)
+		must(t, err)
+		members, err := repo.Definition.ProjectMembers(ctx, definitionActorForTest(owner), project.ID)
+		must(t, err)
+		if len(items) != 0 || len(members) != 1 || members[0].ID != owner.MemberID {
+			t.Fatalf("omitting sample data populated project for %q: records=%+v members=%+v", templateID, items, members)
 		}
 		if templateID == "" {
 			continue
@@ -219,36 +225,42 @@ func exerciseProjectSampleData(t *testing.T, db *sql.DB, repo *projectfixture.Wo
 			input.IncludeSampleData = false
 			_, err := createDefinitionProject(ctx, repo, owner, input)
 			requireDomainError(t, err, http.StatusConflict, "idempotency_conflict")
-			workspace, err := repo.WorkItems.Workspace(ctx, workItemActor(owner), project.ID)
+			items, err := repo.ProjectRecords(ctx, workItemActor(owner), project.ID)
 			must(t, err)
-			if len(workspace.Members) != 1 || workspace.Members[0].ID != owner.MemberID || len(workspace.Records) < 5 || len(workspace.Links) < 2 {
-				t.Fatalf("sample project did not create a useful isolated dataset: %+v", workspace)
+			links, err := repo.ProjectLinks(ctx, workItemActor(owner), project.ID, items)
+			must(t, err)
+			members, err := repo.Definition.ProjectMembers(ctx, definitionActorForTest(owner), project.ID)
+			must(t, err)
+			if len(members) != 1 || members[0].ID != owner.MemberID || len(items) < 5 || len(links) < 2 {
+				t.Fatalf("sample project did not create a useful isolated dataset: records=%d links=%d members=%+v", len(items), len(links), members)
 			}
-			records := make(map[string]workitemkit.Record, len(workspace.Records))
-			for _, record := range workspace.Records {
+			records := make(map[string]workitemkit.Record, len(items))
+			for _, item := range items {
+				record, err := repo.WorkItems.Record(ctx, workItemActor(owner), project.ID, item.ID)
+				must(t, err)
 				records[record.ID] = record
 				if len(record.AssigneeIDs) != 0 || len(record.RoleAssignments) != 0 {
 					t.Fatalf("sample copied identity assignments: %+v", record)
 				}
 			}
 			ownedTasks := 0
-			for _, record := range workspace.Records {
+			for _, record := range records {
 				if record.TypeID == "task" && records[record.OwnerID].TypeID == tc.ownerType {
 					ownedTasks++
 				}
 			}
 			if ownedTasks < 2 {
-				t.Fatalf("sample tasks lack a work item owner of type %s: %+v", tc.ownerType, workspace.Records)
+				t.Fatalf("sample tasks lack a work item owner of type %s: %+v", tc.ownerType, records)
 			}
 			foundRelations := make(map[string]bool)
-			for _, link := range workspace.Links {
+			for _, link := range links {
 				types, known := tc.relationTypes[link.RelationID]
 				if known && records[link.SourceID].TypeID == types[0] && records[link.TargetID].TypeID == types[1] {
 					foundRelations[link.RelationID] = true
 				}
 			}
 			if len(foundRelations) != len(tc.relationTypes) {
-				t.Fatalf("sample relations did not join expected records: %+v", workspace.Links)
+				t.Fatalf("sample relations did not join expected records: %+v", links)
 			}
 			if tc.omitParts {
 				config, err := repo.Definition.Config(ctx, definitionActorForTest(owner), project.ID)
@@ -269,8 +281,8 @@ func exerciseProjectSampleData(t *testing.T, db *sql.DB, repo *projectfixture.Wo
 			must(t, db.QueryRowContext(ctx, `SELECT count(*) FILTER (WHERE event_type='work_item.created'),
 				count(*) FILTER (WHERE event_type='work_item.linked') FROM audit_events WHERE (tenant_id,project_id)=($1,$2)`,
 				owner.TenantID, project.ID).Scan(&createdAudit, &linkedAudit))
-			if projectEvents != 1 || !beforeSamples || createdOutbox != len(workspace.Records) || createdAudit != createdOutbox ||
-				linkedOutbox != len(workspace.Links) || linkedAudit != linkedOutbox {
+			if projectEvents != 1 || !beforeSamples || createdOutbox != len(items) || createdAudit != createdOutbox ||
+				linkedOutbox != len(links) || linkedAudit != linkedOutbox {
 				t.Fatalf("sample events were duplicated, unordered or missing: project=%d ordered=%v records=%d/%d links=%d/%d",
 					projectEvents, beforeSamples, createdOutbox, createdAudit, linkedOutbox, linkedAudit)
 			}
@@ -307,9 +319,11 @@ func exerciseProjectSampleData(t *testing.T, db *sql.DB, repo *projectfixture.Wo
 	if replay := create(input); replay != recovered {
 		t.Fatalf("recovered sample project did not replay: %+v / %+v", recovered, replay)
 	}
-	workspace, err := repo.WorkItems.Workspace(ctx, workItemActor(owner), recovered.ID)
+	recoveredItems, err := repo.ProjectRecords(ctx, workItemActor(owner), recovered.ID)
 	must(t, err)
-	if len(workspace.Records) == 0 || len(workspace.Links) == 0 {
-		t.Fatalf("retry after sample rollback did not reseed: %+v", workspace)
+	recoveredLinks, err := repo.ProjectLinks(ctx, workItemActor(owner), recovered.ID, recoveredItems)
+	must(t, err)
+	if len(recoveredItems) == 0 || len(recoveredLinks) == 0 {
+		t.Fatalf("retry after sample rollback did not reseed: records=%+v links=%+v", recoveredItems, recoveredLinks)
 	}
 }

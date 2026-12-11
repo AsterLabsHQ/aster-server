@@ -102,10 +102,12 @@ func TestConfigurationOnPostgres(t *testing.T) {
 	must(t, err)
 	clone, err := repo.Definition.CreateProject(ctx, definitionActorForAPITest(t, actor), configmodel.CreateProjectInput{Name: "研发复用项目", SpaceID: source.SpaceID, TemplateID: custom.ID})
 	must(t, err)
-	workspace, err := repo.WorkItems.Workspace(ctx, workItemActorForAPITest(t, actor), clone.ID)
+	projectRecords, err := repo.ProjectRecords(ctx, workItemActorForAPITest(t, actor), clone.ID)
 	must(t, err)
-	if len(workspace.Records) != 0 || len(workspace.Members) != 1 {
-		t.Fatalf("template unexpectedly copied business records or membership: %+v", workspace)
+	projectMembers, err := repo.Definition.ProjectMembers(ctx, definitionActorForAPITest(t, actor), clone.ID)
+	must(t, err)
+	if len(projectRecords) != 0 || len(projectMembers) != 1 {
+		t.Fatalf("template unexpectedly copied business records or membership: records=%+v members=%+v", projectRecords, projectMembers)
 	}
 	cloneConfig, err := repo.Definition.Config(ctx, definitionActorForAPITest(t, actor), clone.ID)
 	must(t, err)
@@ -178,8 +180,12 @@ func TestConfigurationOnPostgres(t *testing.T) {
 		must(t, err)
 		workspace, err := repo.WorkItems.Workspace(ctx, workItemActorForAPITest(t, actor), project.ID)
 		must(t, err)
-		if updated.Status != received || len(workspace.Links) != 1 || workspace.Links[0] != edge || len(workspace.Types) != 2 {
-			t.Fatalf("configured status or relationship was not projected: record=%+v links=%+v", updated, workspace.Links)
+		items, err := repo.ProjectRecords(ctx, workItemActorForAPITest(t, actor), project.ID)
+		must(t, err)
+		links, err := repo.ProjectLinks(ctx, workItemActorForAPITest(t, actor), project.ID, items)
+		must(t, err)
+		if updated.Status != received || len(links) != 1 || links[0] != edge || len(workspace.Types) != 2 {
+			t.Fatalf("configured status or relationship was not projected: record=%+v links=%+v", updated, links)
 		}
 		template, err := repo.Definition.CreateTemplate(ctx, definitionActorForAPITest(t, actor), configmodel.CreateTemplateInput{ProjectID: project.ID, Name: "采购交付模板"})
 		must(t, err)
@@ -187,7 +193,9 @@ func TestConfigurationOnPostgres(t *testing.T) {
 		must(t, err)
 		copied, err := repo.WorkItems.Workspace(ctx, workItemActorForAPITest(t, actor), copiedProject.ID)
 		must(t, err)
-		if len(copied.Types) != 2 || len(copied.Relations) != 1 || len(copied.Records) != 0 || len(copied.Links) != 0 {
+		copiedRecords, err := repo.ProjectRecords(ctx, workItemActorForAPITest(t, actor), copiedProject.ID)
+		must(t, err)
+		if len(copied.Types) != 2 || len(copied.Relations) != 1 || len(copiedRecords) != 0 {
 			t.Fatalf("template copied unexpected content: %+v", copied)
 		}
 	})

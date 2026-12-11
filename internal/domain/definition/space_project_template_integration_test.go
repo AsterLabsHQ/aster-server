@@ -158,10 +158,12 @@ func exerciseSpaceProjectTemplates(t *testing.T, db *sql.DB, repo *projectfixtur
 		views[0].StatusID != portable.StatusID || !reflect.DeepEqual(views[0].Columns, &columns) || views[0].Stale || views[0].AssigneeID != "" {
 		t.Fatalf("clone lost or copied nonportable views: %+v", views)
 	}
-	workspace, err := repo.WorkItems.Workspace(ctx, workItemActor(cloner), clone.ID)
+	projectRecords, err := repo.ProjectRecords(ctx, workItemActor(cloner), clone.ID)
 	must(t, err)
-	if len(workspace.Records) != 0 || len(workspace.Links) != 0 || len(workspace.Members) != 1 || workspace.Members[0].ID != cloner.MemberID {
-		t.Fatalf("clone copied source project data or members: %+v", workspace)
+	projectMembers, err := repo.Definition.ProjectMembers(ctx, definitionActorForTest(cloner), clone.ID)
+	must(t, err)
+	if len(projectRecords) != 0 || len(projectMembers) != 1 || projectMembers[0].ID != cloner.MemberID {
+		t.Fatalf("clone copied source project data or members: records=%+v members=%+v", projectRecords, projectMembers)
 	}
 	clonedRecord, err := repo.WorkItems.CreateRecord(ctx, workItemActor(cloner), clone.ID, workitemkit.CreateWorkItemInput{TypeID: "bug", Title: "新项目中的缺陷", WorkflowID: "hotfix"}, "")
 	must(t, err)

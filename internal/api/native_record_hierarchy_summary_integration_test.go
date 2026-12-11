@@ -111,15 +111,6 @@ func TestRecordHierarchyReadVisibilityOnPostgres(t *testing.T) {
 				}
 				assertSummary(item.ID, item.Parent, item.ChildCount, expected.parent, expected.count)
 			}
-			if !member.actor.IsApplication() {
-				workspace, err := repo.WorkItems.Workspace(ctx, workItemActorForAPITest(t, member.actor), project.ID)
-				must(t, err)
-				for _, item := range workspace.Records {
-					if expected, exists := want[item.ID]; exists {
-						assertSummary(item.ID, (*queryworkitem.RecordHierarchyParent)(item.Parent), item.ChildCount, expected.parent, expected.count)
-					}
-				}
-			}
 		})
 	}
 	other, err := viewFixtureProject(t, repo, ctx, admin, configmodel.CreateProjectInput{Name: "另一层级查询项目"})

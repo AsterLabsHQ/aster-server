@@ -3,7 +3,6 @@ package openplatform
 import (
 	"context"
 	"database/sql"
-	"errors"
 
 	"ones.local/backend/internal/authz"
 	"ones.local/backend/internal/eventkit"
@@ -53,53 +52,8 @@ const crossSpaceFeedMemberAccessSQL = `o.event_type NOT IN ` + crossSpaceLinkEve
 		(o.tenant_id, $7, o.customer_payload #>> '{data,sourceProjectId}')
 	AND target_member.project_id = o.customer_payload #>> '{data,targetProjectId}')`
 
-func lockSubscriptionStart(ctx context.Context, tx *sql.Tx, tenantID, projectID string) (position, sequence int64, err error) {
-	sequence, err = eventkit.LockProjectStream(ctx, tx, tenantID, projectID)
-	if err != nil || sequence == 0 {
-		return 0, sequence, err
-	}
-	err = tx.QueryRowContext(ctx, `SELECT COALESCE((SELECT outbox_position FROM event_relay_queue
-		WHERE (tenant_id, scope_kind, scope_id, stream_sequence) = ($1, 'project', $2, $3)), 0)`,
-		tenantID, projectID, sequence).Scan(&position)
-	return position, sequence, err
-}
-
 func eventCursorHistoryChanged() error {
 	return errs.New(410, "event_cursor_history_changed", "事件游标对应的历史已不存在，请获取新的检查点并核对项目数据")
-}
-
-// Upgrade only authenticated v4 cursors. A surviving delivered event remains
-// a precise anchor even when a legacy checkpoint's raw floor was pruned.
-func upgradeEventFeedCursor(ctx context.Context, tx *sql.Tx, row eventSubscriptionRow, legacy eventFeedCursor) (eventFeedCursor, error) {
-	cursor := row.startFeedCursor()
-	if legacy.Floor != row.StartPosition {
-		err := tx.QueryRowContext(ctx, `SELECT stream_sequence FROM event_relay_queue
-			WHERE (tenant_id, scope_kind, scope_id, outbox_position) = ($1, 'project', $2, $3)`,
-			row.TenantID, row.ProjectID, legacy.Floor).Scan(&cursor.Floor)
-		if errors.Is(err, sql.ErrNoRows) {
-			if legacy.Delivered.Position == 0 {
-				return eventFeedCursor{}, eventCursorHistoryChanged()
-			}
-		} else if err != nil {
-			return eventFeedCursor{}, err
-		}
-	}
-	if legacy.Delivered.Position != 0 {
-		cursor.Delivered.EventID = legacy.Delivered.EventID
-		err := tx.QueryRowContext(ctx, `SELECT q.stream_sequence FROM `+projectRelayOutboxSQL+`
-			WHERE (q.tenant_id, q.scope_kind, q.scope_id, o.position, o.event_id) = ($1, 'project', $2, $3, $4)`,
-			row.TenantID, row.ProjectID, legacy.Delivered.Position, legacy.Delivered.EventID).Scan(&cursor.Delivered.Position)
-		if errors.Is(err, sql.ErrNoRows) {
-			return eventFeedCursor{}, eventCursorHistoryChanged()
-		}
-		if err != nil {
-			return eventFeedCursor{}, err
-		}
-	}
-	if !cursor.valid(row.StartSequence) {
-		return eventFeedCursor{}, eventCursorHistoryChanged()
-	}
-	return cursor, nil
 }
 
 func verifyDeliveredEvent(ctx context.Context, tx *sql.Tx, row eventSubscriptionRow, anchor eventCursorAnchor) error {
@@ -167,12 +121,7 @@ func (s *Service) EventSubscriptionEvents(ctx context.Context, actor EventActor,
 		if err != nil {
 			return err
 		}
-		if state.legacy {
-			state, err = upgradeEventFeedCursor(ctx, tx, row, state)
-			if err != nil {
-				return err
-			}
-		} else if err := verifyDeliveredEvent(ctx, tx, row, state.Delivered); err != nil {
+		if err := verifyDeliveredEvent(ctx, tx, row, state.Delivered); err != nil {
 			return err
 		}
 		after := state.position()

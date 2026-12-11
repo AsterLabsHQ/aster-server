@@ -356,9 +356,9 @@ func exerciseTaskTemplateChildVisibility(t *testing.T, repo *projectfixture.Worl
 	}
 	_, err = repo.Planning.ApplyTaskTemplate(ctx, planningActor(app), project.ID, skipped.ID, "child-pack", planning.ApplyTaskTemplateInput{})
 	requireDomainError(t, err, http.StatusNotFound, "task_template_not_found")
-	workspace, err := repo.WorkItems.Workspace(ctx, workItemActor(admin), project.ID)
+	projectRecords, err := repo.ProjectRecords(ctx, workItemActor(admin), project.ID)
 	must(t, err)
-	if len(workspace.Records) != 3 {
-		t.Fatalf("visibility failures wrote additional parents or child tasks: %+v", workspace.Records)
+	if len(projectRecords) != 3 {
+		t.Fatalf("visibility failures wrote additional parents or child tasks: %+v", projectRecords)
 	}
 }
