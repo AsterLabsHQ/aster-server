@@ -1,36 +1,19 @@
 name: Container Build & Smoke
 
 on:
-  pull_request:
-    branches: [master]
-    paths:
-      - 'deploy/docker/**'
-      - 'deploy/postgres/**'
-      - 'api/**'
-      - 'cmd/**'
-      - 'internal/**'
-      - 'go.mod'
-      - 'go.sum'
-      - '.dockerignore'
-      - '.github/workflows/docker.yml'
-  push:
-    branches: [master]
-    tags: ['v*']
-    paths:
-      - 'deploy/docker/**'
-      - 'deploy/postgres/**'
-      - 'api/**'
-      - 'cmd/**'
-      - 'internal/**'
-      - 'go.mod'
-      - 'go.sum'
-      - '.dockerignore'
-      - '.github/workflows/docker.yml'
-  workflow_dispatch:
-
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  workflow_call:
+    inputs:
+      export_image:
+        description: Save the image for the caller's publication job
+        type: boolean
+        default: false
+    outputs:
+      artifact_id:
+        value: ${{ jobs.build-and-smoke.outputs.artifact_id }}
+      image_id:
+        value: ${{ jobs.build-and-smoke.outputs.image_id }}
+      image_tags:
+        value: ${{ jobs.build-and-smoke.outputs.image_tags }}
 
 permissions:
   contents: read
@@ -40,6 +23,10 @@ jobs:
     name: Build pinned image and smoke test /healthz
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    outputs:
+      artifact_id: ${{ steps.upload-image.outputs.artifact-id }}
+      image_id: ${{ steps.image.outputs.id }}
+      image_tags: ${{ steps.meta.outputs.tags }}
     permissions:
       contents: read
     steps:
@@ -71,7 +58,13 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
+      - name: Record the local image ID
+        id: image
+        run: docker image inspect --format 'id={{.Id}}' aster-server:ci-smoke >> "$GITHUB_OUTPUT"
+
       - name: Live container smoke test (migrate, provision-runtime, search-reindex, non-root serve /healthz)
+        env:
+          SMOKED_IMAGE_ID: ${{ steps.image.outputs.id }}
         run: |
           set -euo pipefail
           NET="aster-smoke-net"
@@ -108,7 +101,7 @@ jobs:
           RT_DSN="postgres://ones_rt_ci:smoke_rt_pass@${PG}:5432/ones_smoke?sslmode=disable"
 
           echo "1/4 Running ones migrate..."
-          docker run --rm --network "$NET" -e ONES_DATABASE_URL="$ADMIN_DSN" aster-server:ci-smoke migrate
+          docker run --rm --network "$NET" -e ONES_DATABASE_URL="$ADMIN_DSN" "$SMOKED_IMAGE_ID" migrate
 
           echo "2/4 Provisioning unprivileged runtime role..."
           docker exec -i "$PG" psql -X -v ON_ERROR_STOP=1 -U ones -d ones_smoke \
@@ -117,17 +110,17 @@ jobs:
             -v app_schema=public -v runtime_role=ones_rt_ci < deploy/postgres/provision-runtime.sql
 
           echo "3/4 Running ones search-reindex as runtime role..."
-          docker run --rm --network "$NET" -e ONES_DATABASE_URL="$RT_DSN" aster-server:ci-smoke search-reindex
+          docker run --rm --network "$NET" -e ONES_DATABASE_URL="$RT_DSN" "$SMOKED_IMAGE_ID" search-reindex
 
           echo "4/4 Verifying non-root uid=10001 and serve GET /healthz..."
-          UID_OUT="$(docker run --rm --entrypoint /bin/sh aster-server:ci-smoke -c 'id')"
+          UID_OUT="$(docker run --rm --entrypoint /bin/sh "$SMOKED_IMAGE_ID" -c 'id')"
           echo "Container user: $UID_OUT"
           echo "$UID_OUT" | grep -q 'uid=10001(ones)'
 
           docker run -d --name "$SRV" --network "$NET" -p 127.0.0.1:18080:8080 \
             -e ONES_DATABASE_URL="$RT_DSN" \
             -e ONES_HTTP_ADDR=:8080 \
-            aster-server:ci-smoke serve
+            "$SMOKED_IMAGE_ID" serve
 
           for i in $(seq 1 30); do
             if curl -fsS http://127.0.0.1:18080/healthz | tee /tmp/healthz.out; then
@@ -142,81 +135,20 @@ jobs:
           echo "::error::Container /healthz check failed"
           exit 1
 
-  publish:
-    name: Publish pinned image to GHCR
-    needs: [build-and-smoke]
-    if: >-
-      github.event_name != 'pull_request' &&
-      (github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v'))
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
-    permissions:
-      contents: read
-      checks: read
-      packages: write
-    steps:
-      - name: Verify CI Gate passed for commit
+      - name: Save the image that passed the smoke test
+        if: inputs.export_image
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          REPO: ${{ github.repository }}
-          SHA: ${{ github.sha }}
+          SMOKED_IMAGE_ID: ${{ steps.image.outputs.id }}
         run: |
           set -euo pipefail
-          CHECK_NAME="CI Gate (Required Status Check)"
-          echo "Checking required CI status for ${REPO}@${SHA}..."
-          for attempt in $(seq 1 180); do
-            RESULT="$(gh api "repos/${REPO}/commits/${SHA}/check-runs" --paginate \
-              --jq "[.check_runs[] | select(.name == \"${CHECK_NAME}\")] | sort_by(.id) | last | \"\(.status // \"missing\"):\(.conclusion // \"none\")\"")"
-            STATUS="${RESULT%%:*}"
-            CONCLUSION="${RESULT#*:}"
-            echo "Attempt ${attempt}: CI Gate status=${STATUS} conclusion=${CONCLUSION}"
-            if [ "$STATUS" = "completed" ]; then
-              if [ "$CONCLUSION" = "success" ]; then
-                echo "CI Gate passed for ${SHA}."
-                exit 0
-              fi
-              echo "::error::CI Gate did not succeed for ${SHA} (conclusion=${CONCLUSION}); refusing to publish image."
-              exit 1
-            fi
-            if [ "$STATUS" = "missing" ] && [ "$attempt" -ge 12 ]; then
-              echo "::error::CI Gate check run not found for ${SHA}; refusing to publish untested commit."
-              exit 1
-            fi
-            sleep 15
-          done
-          echo "::error::Timed out waiting for CI Gate on ${SHA}."
-          exit 1
+          [[ "$(docker image inspect --format '{{.Id}}' aster-server:ci-smoke)" == "$SMOKED_IMAGE_ID" ]]
+          docker image save --output "$RUNNER_TEMP/aster-server.tar" aster-server:ci-smoke
 
-      - name: Checkout repository
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
-
-      - name: Log in to GHCR
-        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+      - name: Upload the smoke-tested image
+        id: upload-image
+        if: inputs.export_image
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
         with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Extract OCI image metadata
-        id: meta
-        uses: docker/metadata-action@c299e40c65443455700f0fdfc63efafe5b349051 # v5
-        with:
-          images: ghcr.io/asterlabshq/aster-server
-          tags: |
-            type=ref,event=branch
-            type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
-            type=sha,prefix=sha-
-
-      - name: Publish image to GHCR on master / tags
-        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
-        with:
-          context: .
-          file: deploy/docker/backend.Dockerfile
-          push: true
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha
+          name: aster-server-smoke-image-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/aster-server.tar
+          if-no-files-found: error
