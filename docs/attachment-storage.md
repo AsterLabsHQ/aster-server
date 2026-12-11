@@ -33,4 +33,4 @@ MinIO 可用 `mc ilm rule add ALIAS/BUCKET --tags 'aster-upload=pending' --expir
 
 ## 测试
 
-`go test -tags minio -run '^TestMinIOAttachmentContract$' ./internal/platform/filestore` 会创建独立测试桶。通过 `ONES_FILESTORE_TEST_S3_ENDPOINT`、`ONES_FILESTORE_TEST_S3_ACCESS_KEY` 和 `ONES_FILESTORE_TEST_S3_SECRET_KEY` 指向临时 MinIO。用例包含真实 60 秒到期，CI 使用固定 MinIO 镜像运行。
+`go test -tags minio -run '^TestMinIOAttachmentContract$' ./internal/platform/filestore` 会创建独立测试桶。通过 `ONES_FILESTORE_TEST_S3_ENDPOINT`、`ONES_FILESTORE_TEST_S3_ACCESS_KEY` 和 `ONES_FILESTORE_TEST_S3_SECRET_KEY` 指向临时 MinIO。用例包含真实 60 秒到期。CI 从 [固定的 MinIO 官方提交](https://github.com/minio/minio/commit/0d7408fc9969caf07de6a8c3a84f9fbb10a6739e) 构建隔离测试实例。

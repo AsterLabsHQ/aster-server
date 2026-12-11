@@ -168,13 +168,21 @@ jobs:
           ONES_FILESTORE_TEST_S3_SECRET_KEY: ones_ci_minio_password
         run: |
           set -euo pipefail
-          docker run -d --rm --name aster-ci-minio -p 127.0.0.1:9000:9000 \
-            -e "MINIO_ROOT_USER=$ONES_FILESTORE_TEST_S3_ACCESS_KEY" \
-            -e "MINIO_ROOT_PASSWORD=$ONES_FILESTORE_TEST_S3_SECRET_KEY" \
-            minio/minio@sha256:a1ea29fa28355559ef137d71fc570e508a214ec84ff8083e39bc5428980b015e server /data
-          trap 'docker stop aster-ci-minio >/dev/null' EXIT
-          curl --fail --show-error --silent --retry 20 --retry-delay 1 --retry-connrefused \
-            http://127.0.0.1:9000/minio/health/ready
+          minio_dir="$(mktemp -d)"
+          # MinIO Community Edition is distributed as source. Use the exact tested upstream commit.
+          GOBIN="$minio_dir" CGO_ENABLED=0 go install github.com/minio/minio@0d7408fc9969caf07de6a8c3a84f9fbb10a6739e
+          export MINIO_ROOT_USER="$ONES_FILESTORE_TEST_S3_ACCESS_KEY"
+          export MINIO_ROOT_PASSWORD="$ONES_FILESTORE_TEST_S3_SECRET_KEY"
+          export MINIO_BROWSER=off
+          "$minio_dir/minio" server --address 127.0.0.1:9000 --console-address 127.0.0.1:9001 "$minio_dir/data" \
+            >"$minio_dir/minio.log" 2>&1 &
+          minio_pid=$!
+          trap 'kill "$minio_pid" 2>/dev/null || true; wait "$minio_pid" 2>/dev/null || true' EXIT
+          if ! curl --fail --show-error --silent --retry 20 --retry-delay 1 --retry-connrefused \
+            http://127.0.0.1:9000/minio/health/ready; then
+            cat "$minio_dir/minio.log"
+            exit 1
+          fi
           go test -mod=readonly -tags minio -count=1 -run '^TestMinIOAttachmentContract$' -v ./internal/platform/filestore
 
       - name: Full PostgreSQL regression with exact skip guard (exclusive template-filecopy)
