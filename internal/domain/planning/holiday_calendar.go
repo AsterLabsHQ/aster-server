@@ -29,11 +29,10 @@ var builtinHolidayCalendars embed.FS
 var holidayRegionPattern = regexp.MustCompile(`^[A-Z]{2}(-[A-Z0-9]{1,10})?$`)
 
 const (
-	minHolidayCalendarYear   = 1970
-	maxHolidayCalendarYear   = 2100
-	maxHolidayCalendarDays   = 366
-	maxHolidayNameRunes      = 120
-	platformManagePermission = "platform.manage"
+	minHolidayCalendarYear = 1970
+	maxHolidayCalendarYear = 2100
+	maxHolidayCalendarDays = 366
+	maxHolidayNameRunes    = 120
 )
 
 // HolidayCalendarDay represents a single holiday or compensatory workday entry.
@@ -326,16 +325,26 @@ func (s *HolidayCalendarService) HolidayCalendar(ctx context.Context, subject au
 	return calendar, nil
 }
 
+// HolidayCalendarAuthority verifies the account and returns its audit identity in the write transaction.
+type HolidayCalendarAuthority func(context.Context, *sql.Tx) (uuid.UUID, error)
+
+func requireHolidayCalendarAuthority(ctx context.Context, tx *sql.Tx, authorize HolidayCalendarAuthority) (uuid.UUID, error) {
+	if authorize == nil {
+		return uuid.Nil, errs.Forbidden(errs.CodePlatformAdminRequired, "需要平台管理员权限")
+	}
+	return authorize(ctx, tx)
+}
+
 // ReplaceHolidayCalendar atomically upserts the calendar head and replaces its
-// days. Requires an active platform administrator member.
-func (s *HolidayCalendarService) ReplaceHolidayCalendar(ctx context.Context, subject authz.Subject, region string, year int, input ReplaceHolidayCalendarInput) (HolidayCalendar, error) {
+// days. Requires a live platform administrator account.
+func (s *HolidayCalendarService) ReplaceHolidayCalendar(ctx context.Context, authorize HolidayCalendarAuthority, region string, year int, input ReplaceHolidayCalendarInput) (HolidayCalendar, error) {
 	region, year, days, err := NormalizeHolidayCalendarInput(region, year, input)
 	if err != nil {
 		return HolidayCalendar{}, err
 	}
 	var calendar HolidayCalendar
 	err = s.tx.ReadWrite(ctx, func(tx *sql.Tx) error {
-		userID, err := requirePlatformAdmin(ctx, tx, subject)
+		userID, err := requireHolidayCalendarAuthority(ctx, tx, authorize)
 		if err != nil {
 			return err
 		}
@@ -368,8 +377,8 @@ func (s *HolidayCalendarService) OperatorImportHolidayCalendar(ctx context.Conte
 }
 
 // DeleteHolidayCalendar deletes one regional holiday calendar year (cascading
-// its day entries). Requires an active platform administrator member.
-func (s *HolidayCalendarService) DeleteHolidayCalendar(ctx context.Context, subject authz.Subject, region string, year int) error {
+// its day entries). Requires a live platform administrator account.
+func (s *HolidayCalendarService) DeleteHolidayCalendar(ctx context.Context, authorize HolidayCalendarAuthority, region string, year int) error {
 	region = strings.TrimSpace(region)
 	if !ValidHolidayRegion(region) {
 		return errs.Invalid(errs.CodeInvalidHolidayRegion, "节假日地区编码须为大写字母及可选地区后缀，例如 CN 或 CN-HK")
@@ -378,7 +387,7 @@ func (s *HolidayCalendarService) DeleteHolidayCalendar(ctx context.Context, subj
 		return errs.Invalid(errs.CodeInvalidHolidayYear, "节假日年份须在 1970 至 2100 之间")
 	}
 	return s.tx.ReadWrite(ctx, func(tx *sql.Tx) error {
-		if _, err := requirePlatformAdmin(ctx, tx, subject); err != nil {
+		if _, err := requireHolidayCalendarAuthority(ctx, tx, authorize); err != nil {
 			return err
 		}
 		result, err := tx.ExecContext(ctx, `DELETE FROM platform_holiday_calendars WHERE region = $1 AND year = $2`, region, year)
@@ -476,29 +485,4 @@ func requireTenantMember(ctx context.Context, tx *sql.Tx, subject authz.Subject)
 		return errs.Forbidden(errs.CodeTenantMembershipRequired, "需要组织成员权限")
 	}
 	return nil
-}
-
-func requirePlatformAdmin(ctx context.Context, tx *sql.Tx, subject authz.Subject) (uuid.UUID, error) {
-	denied := errs.Forbidden(errs.CodePlatformAdminRequired, "需要平台管理员权限")
-	if subject.Kind() != authz.Member {
-		return uuid.Nil, denied
-	}
-	scope, err := authz.NewPlatformContext(tx, subject, platformManagePermission)
-	if err != nil {
-		return uuid.Nil, err
-	}
-	var userID uuid.UUID
-	err = scope.Transaction().QueryRowContext(ctx, `SELECT u.id
-		FROM tenant_members m
-		JOIN users u ON u.id = m.user_id
-		JOIN platform_admins pa ON pa.user_id = u.id
-		WHERE m.tenant_id = $1 AND m.id = $2 AND m.disabled_at IS NULL AND u.status = 'active'`,
-		scope.TenantID(), scope.Subject().MemberID()).Scan(&userID)
-	if errors.Is(err, sql.ErrNoRows) {
-		return uuid.Nil, denied
-	}
-	if err != nil {
-		return uuid.Nil, err
-	}
-	return userID, nil
 }

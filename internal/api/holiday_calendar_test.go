@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"database/sql"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -9,8 +10,10 @@ import (
 	"time"
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
+	"github.com/google/uuid"
 	"gopkg.in/yaml.v3"
 	contract "ones.local/backend/api"
+	identityapi "ones.local/backend/internal/api/identity"
 	"ones.local/backend/internal/authz"
 	domainplanning "ones.local/backend/internal/domain/planning"
 )
@@ -30,7 +33,7 @@ func (s *holidayCalendarPlanningStub) HolidayCalendar(context.Context, authz.Sub
 	return s.calendar, nil
 }
 
-func (s *holidayCalendarPlanningStub) ReplaceHolidayCalendar(_ context.Context, _ authz.Subject, region string, year int, input domainplanning.ReplaceHolidayCalendarInput) (domainplanning.HolidayCalendar, error) {
+func (s *holidayCalendarPlanningStub) ReplaceHolidayCalendar(_ context.Context, _ domainplanning.HolidayCalendarAuthority, region string, year int, input domainplanning.ReplaceHolidayCalendarInput) (domainplanning.HolidayCalendar, error) {
 	s.replaced = input
 	s.calendar = domainplanning.HolidayCalendar{
 		Region: region, Year: year, Revision: 1, UpdatedAt: time.Unix(1700000000, 0).UTC(), Days: input.Days,
@@ -38,7 +41,7 @@ func (s *holidayCalendarPlanningStub) ReplaceHolidayCalendar(_ context.Context, 
 	return s.calendar, nil
 }
 
-func (s *holidayCalendarPlanningStub) DeleteHolidayCalendar(context.Context, authz.Subject, string, int) error {
+func (s *holidayCalendarPlanningStub) DeleteHolidayCalendar(context.Context, domainplanning.HolidayCalendarAuthority, string, int) error {
 	s.deleted = true
 	return nil
 }
@@ -56,13 +59,18 @@ func TestHolidayCalendarTransportAndValidation(t *testing.T) {
 	}
 	server := kratoshttp.NewServer(kratoshttp.Filter(func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
+			if strings.HasPrefix(request.URL.Path, "/open/v1/holiday-calendars/") && (request.Method == http.MethodPut || request.Method == http.MethodDelete) {
+				const raw = "fixture-account-cookie"
+				request.AddCookie(&http.Cookie{Name: identityapi.AccountSessionCookieName(true), Value: raw})
+				request.Header.Set("X-CSRF-Token", identityapi.AccountSessionCSRF(raw))
+			}
 			if request.Header.Get("Authorization") == "" && len(request.Cookies()) == 0 {
 				request.Header.Set("Authorization", "Bearer "+testToken)
 			}
 			next.ServeHTTP(response, request)
 		})
 	}))
-	if err := Register(server, Config{Identity: testIdentity(repo), HolidayCalendars: holidays, WorkCalendars: repo}); err != nil {
+	if err := registerFixture(server, Config{Identity: testIdentity(repo), HolidayCalendars: holidays, WorkCalendars: repo, PlatformCalendarAuthorization: func(context.Context, *sql.Tx, string) (uuid.UUID, error) { return uuid.Nil, nil }}); err != nil {
 		t.Fatal(err)
 	}
 

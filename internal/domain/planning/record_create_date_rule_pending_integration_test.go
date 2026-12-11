@@ -193,7 +193,7 @@ func TestCreateWorkItemDateDefaultsRespectSourceVisibilityOnPostgres(t *testing.
 	err = repo.Planning.ApplyRecordPlanPendingDateRules(ctx, planningActor(creator), project.ID, second.ID, pending.Revision)
 	requireStatus(t, err, http.StatusForbidden)
 	localAdmin := testworld.Actor{TenantID: admin.TenantID, MemberID: "zhou"}
-	must(t, repo.Identity.GrantTenantAdmin(ctx, admin.TenantID, localAdmin.MemberID))
+	must(t, repo.BootstrapTenantAdmin(ctx, admin.TenantID, localAdmin.MemberID))
 	_, err = repo.Definition.SetProjectMember(ctx, definitionActorForTest(admin), project.ID, localAdmin.MemberID, "admin")
 	must(t, err)
 	for _, sourceID := range []string{upstreamProject.ID, windowProject.ID} {
