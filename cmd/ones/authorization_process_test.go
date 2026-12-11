@@ -76,20 +76,25 @@ func TestAuthorizationWorkflowWorkerCatalogMatchesRunner(t *testing.T) {
 			continue
 		}
 		ast.Inspect(fn.Body, func(node ast.Node) bool {
-			call, ok := node.(*ast.CallExpr)
-			if !ok {
+			var callback ast.Expr
+			switch entry := node.(type) {
+			case *ast.CallExpr:
+				runner, ok := entry.Fun.(*ast.SelectorExpr)
+				if ok && runner.Sel.Name == "Periodic" && len(entry.Args) == 3 {
+					callback = entry.Args[2]
+				}
+			case *ast.KeyValueExpr:
+				key, ok := entry.Key.(*ast.Ident)
+				if ok && key.Name == "Run" {
+					callback = entry.Value
+				}
+			}
+			if callback == nil {
 				return true
 			}
-			runner, ok := call.Fun.(*ast.Ident)
-			if !ok || runner.Name != "runProjectRecordWorker" {
-				return true
-			}
-			if len(call.Args) != 3 {
-				t.Fatalf("unexpected worker runner arguments at %v", call.Pos())
-			}
-			job, ok := call.Args[2].(*ast.SelectorExpr)
+			job, ok := callback.(*ast.SelectorExpr)
 			if !ok || registered[job.Sel.Name] {
-				t.Fatalf("invalid or duplicate workflow job callback at %v", call.Pos())
+				t.Fatalf("invalid or duplicate workflow job callback at %v", callback.Pos())
 			}
 			registered[job.Sel.Name] = true
 			return true

@@ -62,11 +62,11 @@ func TestNodeConsentRevokedPersonalNoticeOnPostgres(t *testing.T) {
 	if len(fields) != 7 || fields["projectId"] != nil || fields["recordId"] != nil || fields["triggerActor"] != nil {
 		t.Fatalf("generic notice contains unrelated fields: %s", wire)
 	}
-	_, err = service.MarkMemberNotificationRead(ctx, bystander, item.ID)
+	_, err = service.MarkMemberNotificationRead(ctx, bystander, item.ID, item.MergeCount)
 	if problem, ok := errs.As(err); !ok || problem.Code != "member_notification_not_found" {
 		t.Fatalf("other member could not be denied notice acknowledgement: %v", err)
 	}
-	ack, err := service.MarkMemberNotificationRead(ctx, recipient, item.ID)
+	ack, err := service.MarkMemberNotificationRead(ctx, recipient, item.ID, item.MergeCount)
 	mustNotification(t, err)
 	if ack.ReadAt == nil {
 		t.Fatalf("personal notice acknowledgement did not persist: %+v", ack)

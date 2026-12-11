@@ -3101,6 +3101,8 @@ CREATE INDEX notification_channel_deliveries_due ON notification_channel_deliver
     WHERE status IN ('pending', 'leased', 'retrying');
 CREATE INDEX notification_channel_deliveries_unsettled_channel ON notification_channel_deliveries (tenant_id, space_id, channel_id)
     WHERE status IN ('pending', 'leased', 'retrying');
+CREATE INDEX notification_channel_deliveries_leased_routes
+    ON notification_channel_deliveries (tenant_id, lease_expires_at, space_id, channel_id) WHERE status = 'leased';
 
 CREATE TABLE record_comment_mentions (
     tenant_id text NOT NULL,
@@ -4879,6 +4881,8 @@ CREATE INDEX event_subscriptions_by_grant ON event_subscriptions USING btree (te
 CREATE INDEX event_subscriptions_by_project ON event_subscriptions USING btree (tenant_id, project_id, created_at, id);
 
 CREATE INDEX event_webhook_due ON event_webhook_deliveries USING btree (COALESCE(next_attempt_at, lease_expires_at), outbox_position, id) WHERE (status = ANY (ARRAY['pending'::text, 'retrying'::text, 'leased'::text]));
+CREATE INDEX event_webhook_deliveries_leased_routes
+    ON event_webhook_deliveries (tenant_id, lease_expires_at, subscription_id) WHERE status = 'leased';
 
 CREATE UNIQUE INDEX idempotency_keys_installations ON idempotency_keys USING btree (tenant_id, project_id, installation_id, operation, key) WHERE (installation_id IS NOT NULL);
 
@@ -6704,6 +6708,7 @@ CREATE TABLE record_import_sessions (
     created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
     updated_at timestamptz NOT NULL DEFAULT clock_timestamp(),
     expires_at timestamptz NOT NULL,
+    source_date_1904 boolean NOT NULL DEFAULT false,
     PRIMARY KEY (tenant_id, project_id, id),
     UNIQUE (tenant_id, id),
     FOREIGN KEY (tenant_id, project_id) REFERENCES projects(tenant_id, id) ON DELETE CASCADE,
@@ -6761,6 +6766,11 @@ CREATE INDEX record_import_sessions_running_tenant ON record_import_sessions
     WHERE status = 'running';
 CREATE INDEX record_import_sessions_expires ON record_import_sessions
     (expires_at);
+CREATE INDEX record_import_sessions_incomplete_project
+    ON record_import_sessions (tenant_id, project_id) WHERE status IN ('pending','running');
+CREATE INDEX record_import_sessions_incomplete_installation
+    ON record_import_sessions (tenant_id, actor_installation_id)
+    WHERE status IN ('pending','running') AND actor_installation_id IS NOT NULL;
 
 CREATE TABLE record_import_rows (
     tenant_id text NOT NULL,
@@ -6902,3 +6912,36 @@ CREATE TRIGGER records_rotate_node_intent_grant BEFORE UPDATE OF business_line_i
     FOR EACH ROW WHEN ((OLD.business_line_id, OLD.business_line_space_id, OLD.created_by_member_id)
         IS DISTINCT FROM (NEW.business_line_id, NEW.business_line_space_id, NEW.created_by_member_id))
     EXECUTE FUNCTION rotate_node_intent_grant_stamp();
+
+CREATE TABLE background_job_leases (
+    queue_kind text NOT NULL CHECK (queue_kind <> ''),
+    tenant_id text NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+    scope_id text NOT NULL,
+    job_key text NOT NULL CHECK (job_key <> ''),
+    attempts integer NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+    available_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    blocked_at timestamptz,
+    lease_token uuid,
+    leased_until timestamptz,
+    failure_code text CHECK (failure_code ~ '^[a-z0-9_]{1,80}$'),
+    PRIMARY KEY (queue_kind, tenant_id, scope_id, job_key),
+    CHECK ((lease_token IS NULL) = (leased_until IS NULL)),
+    CHECK (blocked_at IS NULL OR (lease_token IS NULL AND attempts > 0))
+);
+
+CREATE INDEX background_job_leases_tenant ON background_job_leases (tenant_id);
+CREATE INDEX background_job_leases_expiry ON background_job_leases (leased_until)
+    WHERE leased_until IS NOT NULL;
+
+CREATE TABLE job_delivery_scopes (
+    queue_kind text NOT NULL CHECK (queue_kind IN ('webhook_delivery', 'notification_channel_delivery')),
+    tenant_id text NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+    route_key text NOT NULL,
+    last_claimed_at timestamptz NOT NULL DEFAULT '-infinity',
+    consecutive_timeouts integer NOT NULL DEFAULT 0 CHECK (consecutive_timeouts BETWEEN 0 AND 3),
+    blocked_until timestamptz,
+    PRIMARY KEY (queue_kind, tenant_id, route_key),
+    CHECK (route_key <> '' OR (consecutive_timeouts = 0 AND blocked_until IS NULL))
+);
+
+CREATE INDEX job_delivery_scopes_tenant ON job_delivery_scopes (tenant_id);

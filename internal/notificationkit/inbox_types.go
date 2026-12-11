@@ -7,6 +7,11 @@ import (
 	"time"
 )
 
+type MemberNotificationReadSnapshot struct {
+	ID         string `json:"id"`
+	MergeCount int    `json:"mergeCount"`
+}
+
 type MemberNotification struct {
 	ID           string                   `json:"id"`
 	Kind         string                   `json:"kind"`

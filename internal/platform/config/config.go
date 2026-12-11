@@ -133,8 +133,9 @@ func (o OIDCConfig) Enabled() bool {
 
 // WorkerConfig holds polling and per-attempt timeout limits for background workers.
 type WorkerConfig struct {
-	AttemptTimeout time.Duration
-	PollInterval   time.Duration
+	AttemptTimeout  time.Duration
+	PollInterval    time.Duration
+	ShutdownTimeout time.Duration
 }
 
 // MigrateConfig holds migration timeout settings for the migrate role.
@@ -263,6 +264,11 @@ func Load(role Role, getenv func(string) string) (Config, error) {
 	switch role {
 	case RoleServe:
 		loadServeConfig(&cfg, getenv, addIssue)
+		if cfg.Serve.InlineWorkflowJobs {
+			loadWorkerConfig(&cfg.Worker, 20*time.Second, time.Second, getenv, addIssue)
+		}
+	case RoleWorkflowJobs:
+		loadWorkerConfig(&cfg.Worker, 20*time.Second, time.Second, getenv, addIssue)
 	case RoleMigrate:
 		loadMigrateConfig(&cfg, getenv, addIssue)
 	case RoleDeliverEvents:
@@ -490,6 +496,14 @@ func loadWorkerConfig(worker *WorkerConfig, defaultAttempt, defaultPoll time.Dur
 			addIssue("ONES_WORKER_POLL_INTERVAL", "ONES_WORKER_POLL_INTERVAL must be a positive Go duration")
 		} else {
 			worker.PollInterval = interval
+		}
+	}
+	if raw := strings.TrimSpace(getenv("ONES_WORKER_SHUTDOWN_TIMEOUT")); raw != "" {
+		interval, err := time.ParseDuration(raw)
+		if err != nil || interval <= 0 {
+			addIssue("ONES_WORKER_SHUTDOWN_TIMEOUT", "ONES_WORKER_SHUTDOWN_TIMEOUT must be a positive Go duration")
+		} else {
+			worker.ShutdownTimeout = interval
 		}
 	}
 }

@@ -13,13 +13,15 @@ import (
 	platformdb "ones.local/backend/internal/platform/db"
 )
 
-// s is always the scoped subscription row. Pull subscriptions have neither endpoint nor signing seed.
-const webhookSubscriptionAuthorized = `s.state = 'active' AND s.endpoint_url IS NOT NULL AND s.signing_seed IS NOT NULL
-	AND EXISTS (SELECT 1 FROM application_installations i
+// s is always the scoped subscription row.
+const webhookSubscriptionGrantActiveSQL = `EXISTS (SELECT 1 FROM application_installations i
 		JOIN application_project_grants g ON (g.tenant_id, g.installation_id) = (i.tenant_id, i.id)
 		WHERE i.tenant_id = s.tenant_id AND i.id = s.installation_id AND i.revoked_at IS NULL
 		AND g.project_id = s.project_id AND g.authorization_id = s.authorization_id
 		AND '` + ApplicationScopeEventsRead + `' = ANY(i.authorized_scopes))`
+
+const webhookSubscriptionAuthorized = `s.state = 'active' AND s.endpoint_url IS NOT NULL AND s.signing_seed IS NOT NULL
+	AND ` + webhookSubscriptionGrantActiveSQL
 
 const webhookEnqueueBatch = 100
 

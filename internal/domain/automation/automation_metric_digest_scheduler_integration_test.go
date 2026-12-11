@@ -199,12 +199,26 @@ func TestAutomationMetricDigestOccurrencesOnPostgres(t *testing.T) {
 	}
 	_, err = db.ExecContext(ctx, `ALTER TABLE member_metric_digest_notifications DROP CONSTRAINT temporary_reject_digest_enqueues`)
 	must(t, err)
+	if tick(secondSlot) {
+		t.Fatal("rule retried the failed digest before its backoff elapsed")
+	}
+	_, err = db.ExecContext(ctx, `UPDATE background_job_leases SET available_at = clock_timestamp() - interval '1 second'
+		WHERE (queue_kind,tenant_id,scope_id)=('automation_metric_digest',$1,$2) AND attempts=1 AND blocked_at IS NULL`,
+		admin.TenantID, project.ID)
+	must(t, err)
 	if !tick(secondSlot) {
 		t.Fatal("rule did not run its second scheduled date")
 	}
 	second := runs()[0]
 	if second.RuleRevision != updated.Revision || countRecipients(second.ID) != 1 {
 		t.Fatalf("digest ignored its new rule revision or retained a revoked recipient: %+v", second)
+	}
+	var pending int
+	must(t, db.QueryRowContext(ctx, `SELECT count(*) FROM background_job_leases
+		WHERE (queue_kind,tenant_id,scope_id)=('automation_metric_digest',$1,$2)
+		AND (attempts > 0 OR lease_token IS NOT NULL)`, admin.TenantID, project.ID).Scan(&pending))
+	if pending != 0 {
+		t.Fatalf("successful retry left %d durable retry rows", pending)
 	}
 	must(t, world.Definition.RemoveProjectMember(ctx, definitionActor(admin), project.ID, "zhou"))
 	thirdSlot := secondSlot.AddDate(0, 0, 1)
@@ -215,8 +229,40 @@ func TestAutomationMetricDigestOccurrencesOnPostgres(t *testing.T) {
 	if third.Status != "skipped" || third.ReasonCode != "metric_digest_recipients_unavailable" || countRecipients(third.ID) != 0 {
 		t.Fatalf("missing roster did not produce a bounded skip receipt: %+v", third)
 	}
+	_, err = world.Definition.SetProjectMember(ctx, definitionActor(admin), project.ID, "zhou", "viewer")
+	must(t, err)
+	fourthSlot := thirdSlot.AddDate(0, 0, 1)
+	_, err = db.ExecContext(ctx, `ALTER TABLE member_metric_digest_notifications ADD CONSTRAINT temporary_reject_digest_enqueues
+		CHECK (recipient_member_id <> 'zhou') NOT VALID`)
+	must(t, err)
+	if advanced, err := world.Automation.RunNextMetricDigestAutomation(ctx, fourthSlot); advanced || err == nil {
+		t.Fatalf("poison digest initial attempt = (%t, %v)", advanced, err)
+	}
+	_, err = db.ExecContext(ctx, `UPDATE background_job_leases SET attempts=9, available_at = clock_timestamp() - interval '1 second'
+		WHERE (queue_kind,tenant_id,scope_id)=('automation_metric_digest',$1,$2) AND attempts=1 AND blocked_at IS NULL`,
+		admin.TenantID, project.ID)
+	must(t, err)
+	if advanced, err := world.Automation.RunNextMetricDigestAutomation(ctx, fourthSlot); !advanced || err == nil {
+		t.Fatalf("poison digest terminal attempt = (%t, %v)", advanced, err)
+	}
+	var blocked bool
+	must(t, db.QueryRowContext(ctx, `SELECT blocked_at IS NOT NULL AND attempts=10 AND lease_token IS NULL
+		FROM background_job_leases WHERE (queue_kind,tenant_id,scope_id)=('automation_metric_digest',$1,$2)`,
+		admin.TenantID, project.ID).Scan(&blocked))
+	fourth := runs()[0]
+	if !blocked || fourth.Status != "failed" || fourth.ReasonCode != "automation_worker_dlq" ||
+		fourth.RuleRevision != updated.Revision || fourth.ScheduledFor == nil || !fourth.ScheduledFor.Equal(fourthSlot) ||
+		countRecipients(fourth.ID) != 0 || tick(fourthSlot) {
+		t.Fatalf("expected a blocked lease and one terminal failure receipt, got block=%t %+v", blocked, fourth)
+	}
+	_, err = db.ExecContext(ctx, `ALTER TABLE member_metric_digest_notifications DROP CONSTRAINT temporary_reject_digest_enqueues`)
+	must(t, err)
+	fifthSlot := fourthSlot.AddDate(0, 0, 1)
+	if !tick(fifthSlot) || len(runs()) != 5 || runs()[0].Status != "succeeded" {
+		t.Fatal("terminal occurrence prevented the next digest from succeeding")
+	}
 	must(t, world.OpenPlatform.RemoveApplicationProjectGrant(ctx, actorSubject(admin), admin.RequestID, installed.Installation.ID, project.ID))
-	if tick(thirdSlot.AddDate(0, 0, 1)) || len(runs()) != 3 {
+	if tick(fifthSlot.AddDate(0, 0, 1)) || len(runs()) != 5 {
 		t.Fatal("revoked application authority consumed another scheduled slot")
 	}
 }

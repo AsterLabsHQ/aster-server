@@ -241,8 +241,9 @@ func requireAnotherAdmin(ctx context.Context, tx *sql.Tx, tenantID, projectID, m
 	var anotherAdmin bool
 	err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM project_members pm
 		JOIN tenant_members m ON (m.tenant_id, m.id) = (pm.tenant_id, pm.member_id)
-		WHERE pm.tenant_id = $1 AND pm.project_id = $2 AND pm.member_id <> $3 AND pm.role = 'admin'
-		AND m.disabled_at IS NULL)`,
+		LEFT JOIN users account ON account.id = m.user_id
+	WHERE pm.tenant_id = $1 AND pm.project_id = $2 AND pm.member_id <> $3 AND pm.role = 'admin'
+		AND m.disabled_at IS NULL AND (m.user_id IS NULL OR account.status = 'active'))`,
 		tenantID, projectID, memberID).Scan(&anotherAdmin)
 	if err != nil {
 		return err

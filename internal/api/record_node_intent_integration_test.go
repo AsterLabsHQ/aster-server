@@ -122,6 +122,9 @@ func TestRecordNodeIntentAtomicGroupAndGrantABAOnPostgres(t *testing.T) {
 		_, err := db.ExecContext(ctx, `UPDATE record_node_intents SET next_attempt_at=LEAST(expires_at,clock_timestamp())
             WHERE (tenant_id,project_id,id)=($1,$2,$3) AND state='pending'`, owner.TenantID, target.ID, id)
 		must(t, err)
+		_, err = db.ExecContext(ctx, `UPDATE background_job_leases SET available_at=clock_timestamp()
+			WHERE (queue_kind,tenant_id,scope_id,job_key)=('record_node_intent',$1,$2,$3)`, owner.TenantID, target.ID, id)
+		must(t, err)
 	}
 	work := func() error {
 		t.Helper()

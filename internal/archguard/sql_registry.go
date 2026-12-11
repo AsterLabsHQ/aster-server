@@ -33,6 +33,8 @@ type activeWritePathsRegister struct {
 type activeSchemaRegister struct {
 	SQLSHA256               string                         `yaml:"sql_sha256"`
 	ForeignKeyDeleteActions []foreignKeyDeleteActionChange `yaml:"foreign_key_delete_actions"`
+	AddedTables             []archmap.SQLTable             `yaml:"added_tables"`
+	AddedForeignKeys        []archmap.SQLForeignKey        `yaml:"added_foreign_keys"`
 }
 
 type foreignKeyDeleteActionChange struct {
@@ -103,6 +105,18 @@ func applyActiveSchemaRegister(expected *archmap.SQLInventory, schema activeSche
 		return errors.New("active_schema requires a lowercase SHA-256 digest")
 	}
 	expected.SQLSHA256 = schema.SQLSHA256
+	expected.Tables = append(slices.Clone(expected.Tables), schema.AddedTables...)
+	expected.Counts.Tables += len(schema.AddedTables)
+	expected.ForeignKeys = append(slices.Clone(expected.ForeignKeys), schema.AddedForeignKeys...)
+	expected.Counts.ForeignKeys += len(schema.AddedForeignKeys)
+	for _, key := range schema.AddedForeignKeys {
+		if key.Owner != key.ReferencedOwner {
+			expected.Counts.CrossDomain++
+		}
+		if key.MutatesRows() {
+			expected.Counts.Referential++
+		}
+	}
 	for _, change := range schema.ForeignKeyDeleteActions {
 		index := slices.IndexFunc(expected.ForeignKeys, func(key archmap.SQLForeignKey) bool {
 			return key.Table == change.Table && key.Constraint == change.Constraint

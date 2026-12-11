@@ -103,7 +103,7 @@ func run(args []string) (runErr error) {
 
 	processContext := context.Background()
 	switch command {
-	case "run-workflow-jobs", "relay-events", "project-events", "rebuild-event-projection", "inspect-event-pipeline", "migrate", "search-reindex", "bench-seed", "bench-run", "bench-write", "bench-fast":
+	case "run-workflow-jobs", "deliver-events", "run-automation", "relay-events", "project-events", "rebuild-event-projection", "inspect-event-pipeline", "migrate", "search-reindex", "bench-seed", "bench-run", "bench-write", "bench-fast":
 		var stop context.CancelFunc
 		processContext, stop = signal.NotifyContext(processContext, os.Interrupt, syscall.SIGTERM)
 		defer stop()
@@ -180,6 +180,14 @@ func run(args []string) (runErr error) {
 				return processFailure{operation: "register_event_backlog_metrics", cause: err}
 			}
 		}
+		switch command {
+		case "serve", "run-workflow-jobs", "run-automation", "deliver-events":
+			if err := tel.RegisterWorkerBacklogObserver(func(ctx context.Context) ([]telemetry.WorkerBacklogSample, error) {
+				return observeWorkerBacklog(ctx, db)
+			}); err != nil {
+				return processFailure{operation: "register_worker_backlog_metrics", cause: err}
+			}
+		}
 	}
 	switch command {
 	case "migrate":
@@ -227,7 +235,7 @@ func run(args []string) (runErr error) {
 	case "bind-member-oidc":
 		return identities.BindMemberOIDC(ctx, args[1], args[2], args[3], args[4])
 	case "deliver-events":
-		return deliverEvents(db, openplatform.NewService(txManager), cfg)
+		return deliverEvents(processContext, db, openplatform.NewService(txManager), cfg)
 	case "relay-events":
 		return runEventRelay(processContext, events, eventConfig)
 	case "project-events":
@@ -237,14 +245,15 @@ func run(args []string) (runErr error) {
 	case "inspect-event-pipeline":
 		return inspectEventPipeline(ctx, events, eventConfig, os.Stdout)
 	case "run-automation":
-		return runAutomation(api.NewAutomationService(db), cfg.Worker)
+		runAutomation(processContext, api.NewAutomationService(db), cfg.Worker)
+		return nil
 	case "run-workflow-jobs":
 		planningService := api.NewPlanningService(txManager)
 		definitions := api.NewDefinitionService(txManager, identities, crossSpace.Hooks())
 		workItems := api.NewWorkItemService(txManager, crossSpace.Hooks())
 		imports := api.NewImportExportService(txManager, workItems, crossSpace.Hooks())
 		planningService.BindWorkItemWriter(workItems.Writer())
-		stopWorkers := startWorkflowJobs(processContext, planningService, crossSpace, definitions, imports, nodecomplete.New(txManager, workItems))
+		stopWorkers := startWorkflowJobs(processContext, cfg.Worker, planningService, crossSpace, definitions, imports, nodecomplete.New(txManager, workItems), identities)
 		<-processContext.Done()
 		stopWorkers()
 		return nil
@@ -395,7 +404,7 @@ func serve(txManager *platformdb.TxManager, identities *identity.Service, crossS
 		kratos.StopTimeout(gracefulStopTimeout(cfg.HTTP.Timeout)),
 	}
 	if cfg.Serve.InlineWorkflowJobs {
-		stopRaw := startWorkflowJobs(context.Background(), planningService, crossSpace, definitions, imports, nodecomplete.New(txManager, workItems))
+		stopRaw := startWorkflowJobs(context.Background(), cfg.Worker, planningService, crossSpace, definitions, imports, nodecomplete.New(txManager, workItems), identities)
 		var stopOnce sync.Once
 		stopWorkers := func() { stopOnce.Do(stopRaw) }
 		defer stopWorkers()

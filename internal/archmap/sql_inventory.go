@@ -186,6 +186,9 @@ func inspectSQLInventory(sourceRoot string, frozen bool) (SQLInventory, error) {
 		return SQLInventory{}, err
 	}
 	if !frozen {
+		for _, name := range activePlatformTables {
+			tableOwners[name] = "platform"
+		}
 		for name, tier := range tiers {
 			if tier == "C" {
 				delete(tiers, name)

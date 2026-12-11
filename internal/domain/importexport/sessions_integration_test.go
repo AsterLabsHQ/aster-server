@@ -137,7 +137,7 @@ func TestRecordImportSessionDomainOnPostgres(t *testing.T) {
 	mustImportFixture(t, err)
 	rows, err := csv.NewReader(strings.NewReader(string(report.Content))).ReadAll()
 	mustImportFixture(t, err)
-	if len(rows) != 3 || len(rows[0]) != 3 || rows[0][2] != importColError ||
+	if len(rows) != 3 || len(rows[0]) != 3 || rows[0][2] != csvReportMarker+":"+importColError ||
 		rows[2][0] != "Invalid" || rows[2][1] != "nope" || rows[2][2] == "" {
 		t.Fatalf("expected only the invalid row and its error in %v", rows)
 	}

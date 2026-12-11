@@ -1251,11 +1251,22 @@ paths:
       summary: Mark one inbox notification as read
       description: |
         Requires an active member identity in the current tenant and current access
-        to the notification's source. The command accepts no body or query parameters.
-        A repeated mark preserves the original read time.
+        to the notification's source. Send the mergeCount returned by the inbox.
+        A newer merged version stays unread when the supplied version is stale.
+        A repeated mark of the same version preserves the original read time.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [mergeCount]
+              properties:
+                mergeCount: { type: integer, format: int32, minimum: 1 }
       responses:
         '200':
-          description: The selected notification with its read time.
+          description: The current notification with its read time, if marked.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/MemberNotification' }
@@ -1263,6 +1274,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Error' }
         '404': { $ref: '#/components/responses/Error' }
+        '415': { $ref: '#/components/responses/Error' }
         default: { $ref: '#/components/responses/Error' }
   /open/v1/me/notifications/{notificationId}/metric-digest:
     parameters:
@@ -1296,12 +1308,36 @@ paths:
         default: { $ref: '#/components/responses/Error' }
   /open/v1/me/notifications:mark-all-read:
     post:
-      operationId: markAllMemberNotificationsRead
+      operationId: markMemberNotificationsRead
       tags: [Member Identity]
-      summary: Mark current visible inbox notifications as read
-      description: Requires an active member identity. Supply projectId to mark only that project's visible notifications. The command takes no body.
+      summary: Mark received versions of inbox notifications as read
+      description: |
+        Requires an active member identity. Supply each notification ID once,
+        with the mergeCount returned by the inbox. Only visible notifications
+        whose current version matches the supplied version are marked. Supply
+        projectId to restrict the operation to that project's notifications.
       parameters:
         - $ref: '#/components/parameters/NotificationProjectFilter'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [items]
+              properties:
+                items:
+                  type: array
+                  minItems: 1
+                  maxItems: 100
+                  items:
+                    type: object
+                    additionalProperties: false
+                    required: [id, mergeCount]
+                    properties:
+                      id: { $ref: '#/components/schemas/Id' }
+                      mergeCount: { type: integer, format: int32, minimum: 1 }
       responses:
         '200':
           description: Number of newly marked notifications.
@@ -1316,6 +1352,7 @@ paths:
         '400': { $ref: '#/components/responses/Error' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Error' }
+        '415': { $ref: '#/components/responses/Error' }
         default: { $ref: '#/components/responses/Error' }
   /open/v1/me/followed-work-items:
     get:

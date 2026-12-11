@@ -18,7 +18,19 @@ const (
 	maxRecordImportAttempts        = 10
 	maxConcurrentImportsPerProject = 1
 	maxConcurrentImportsPerTenant  = 3
+	maxIncompleteImportsPerProject = 20
+	maxIncompleteImportsPerApp     = 40
 )
+
+const recordImportActiveScopeSQL = `s.expires_at > statement_timestamp() AND EXISTS (
+	SELECT 1 FROM active_projects p WHERE (p.tenant_id,p.id) = (s.tenant_id,s.project_id))`
+const recordImportBlockedLeaseSQL = `EXISTS (SELECT 1 FROM background_job_leases lease
+	WHERE (lease.queue_kind,lease.tenant_id,lease.scope_id,lease.job_key)=('record_import',s.tenant_id,s.project_id,s.id::text)
+	AND lease.blocked_at IS NOT NULL)`
+const recordImportLiveSessionSQL = recordImportActiveScopeSQL + ` AND NOT ` + recordImportBlockedLeaseSQL
+
+const recordImportQueuedSessionSQL = `s.queued_at IS NOT NULL AND s.status IN ('pending','running')
+	AND ` + recordImportLiveSessionSQL
 
 type ApplyRecordImportInput struct {
 	PreviewHash    string `json:"previewHash"`
@@ -65,7 +77,7 @@ func (s *Service) ApplyRecordImport(ctx context.Context, actor Actor, projectID,
 			return RecordImportSession{}, err
 		}
 		// Serialize per-tenant concurrency checks before taking any project lock.
-		if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtext('record_import:' || $1))`, actor.TenantID()); err != nil {
+		if err := lockRecordImportAdmission(ctx, tx, actor.TenantID()); err != nil {
 			return RecordImportSession{}, err
 		}
 		revision, err := execution.ProjectWriteRevision(ctx, tx, actor, projectID)
@@ -130,11 +142,10 @@ func (s *Service) ApplyRecordImport(ctx context.Context, actor Actor, projectID,
 
 		var projectActive, tenantActive int
 		if err := tx.QueryRowContext(ctx, `SELECT
-				COUNT(*) FILTER (WHERE project_id = $2),
+				COUNT(*) FILTER (WHERE s.project_id = $2),
 				COUNT(*)
-			FROM record_import_sessions
-			WHERE tenant_id = $1 AND queued_at IS NOT NULL
-				AND status IN ('pending', 'running') AND expires_at > clock_timestamp()`,
+			FROM record_import_sessions s
+			WHERE s.tenant_id = $1 AND `+recordImportQueuedSessionSQL,
 			actor.TenantID(), projectID).Scan(&projectActive, &tenantActive); err != nil {
 			return RecordImportSession{}, err
 		}
@@ -179,6 +190,41 @@ func (s *Service) ApplyRecordImport(ctx context.Context, actor Actor, projectID,
 		session.UpdatedAt = updatedAt
 		return session, nil
 	})
+}
+
+func lockRecordImportAdmission(ctx context.Context, tx *sql.Tx, tenantID string) error {
+	_, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtext('record_import:' || $1))`, tenantID)
+	return err
+}
+
+func checkIncompleteRecordImportLimit(ctx context.Context, tx *sql.Tx, actor Actor, projectID string) error {
+	// Take project buckets before installation buckets. One installation may
+	// upload in multiple projects concurrently.
+	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended(
+		json_build_array('record_import_project_sessions', $1::text, $2::text)::text, 0))`,
+		actor.TenantID(), projectID); err != nil {
+		return err
+	}
+	installationID := actor.InstallationID()
+	if installationID != "" {
+		if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended(
+			json_build_array('record_import_installation_sessions', $1::text, $2::text)::text, 0))`,
+			actor.TenantID(), installationID); err != nil {
+			return err
+		}
+	}
+	var projectCount, appCount int
+	if err := tx.QueryRowContext(ctx, `SELECT count(*) FILTER (WHERE s.project_id=$2),
+		count(*) FILTER (WHERE s.actor_installation_id=$3)
+		FROM record_import_sessions s WHERE s.tenant_id=$1 AND s.status IN ('pending','running')
+		AND (s.project_id=$2 OR s.actor_installation_id=$3) AND `+recordImportLiveSessionSQL,
+		actor.TenantID(), projectID, installationID).Scan(&projectCount, &appCount); err != nil {
+		return err
+	}
+	if projectCount >= maxIncompleteImportsPerProject || appCount >= maxIncompleteImportsPerApp {
+		return conflict("record_import_session_limit", "未完成的导入会话数量已达上限，请完成或取消已有会话")
+	}
+	return nil
 }
 
 func (s *Service) CancelRecordImport(ctx context.Context, actor Actor, projectID, importID string) (RecordImportSession, error) {

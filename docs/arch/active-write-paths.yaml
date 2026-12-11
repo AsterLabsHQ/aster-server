@@ -14,7 +14,29 @@
 version: 1
 baseline: 0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5
 active_schema:
-  sql_sha256: 19511f1eb717b1af556e3e9d804a18fc553aeef58378df4a90b9ef85956ba149
+  sql_sha256: 924450d26faa45f6f300e67bdd1ba506dfce375c27b20247d455a065494b3bd4
+  added_tables:
+    - name: background_job_leases
+      owner: platform
+    - name: job_delivery_scopes
+      owner: platform
+  added_foreign_keys:
+    - table: background_job_leases
+      owner: platform
+      columns: [tenant_id]
+      references: tenants
+      referenced_owner: identity
+      referenced_columns: [id]
+      on_delete: cascade
+      on_update: no action
+    - table: job_delivery_scopes
+      owner: platform
+      columns: [tenant_id]
+      references: tenants
+      referenced_owner: identity
+      referenced_columns: [id]
+      on_delete: cascade
+      on_update: no action
   foreign_key_delete_actions:
     - table: record_node_assignees
       constraint: record_node_assignees_tenant_id_project_id_member_id_fkey

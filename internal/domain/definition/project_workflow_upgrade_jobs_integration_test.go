@@ -1,10 +1,13 @@
 package definition_test
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"slices"
 	"testing"
+	"time"
 
 	"ones.local/backend/internal/definitionkit/configmodel"
 	"ones.local/backend/internal/platform/schema"
@@ -109,6 +112,9 @@ func TestProjectWorkflowAutomaticUpgradeOnPostgres(t *testing.T) {
 	_, err = db.ExecContext(ctx, `UPDATE project_workflow_upgrade_jobs SET available_at=clock_timestamp()
 		WHERE (tenant_id,project_id,definition_revision)=($1,$2,$3)`, actor.TenantID, project.ID, published.Revision)
 	must(t, err)
+	_, err = db.ExecContext(ctx, `UPDATE background_job_leases SET available_at=clock_timestamp()
+		WHERE (queue_kind,tenant_id,scope_id,job_key)=('workflow_upgrade',$1,$2,$3::bigint::text)`, actor.TenantID, project.ID, published.Revision)
+	must(t, err)
 	processed, err = repo.Definition.RunNextProjectWorkflowUpgrade(ctx)
 	must(t, err)
 	if !processed {
@@ -204,17 +210,40 @@ func TestProjectWorkflowUpgradeBlocksAfterConsecutiveFailuresOnPostgres(t *testi
 	_, err = db.ExecContext(ctx, `ALTER TABLE audit_events ADD CONSTRAINT reject_automatic_upgrade_history
 		CHECK (event_type <> 'work_item.workflow_migrated') NOT VALID`)
 	must(t, err)
+	_, err = db.ExecContext(ctx, `CREATE FUNCTION fixture_slow_workflow_upgrade() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN
+			IF NEW.event_type='work_item.workflow_migrated' THEN PERFORM pg_sleep(20); END IF;
+			RETURN NEW;
+		END $$;
+		CREATE TRIGGER fixture_slow_workflow_upgrade BEFORE INSERT ON audit_events
+		FOR EACH ROW EXECUTE FUNCTION fixture_slow_workflow_upgrade()`)
+	must(t, err)
 	makeDue := func() {
 		t.Helper()
 		_, err := db.ExecContext(ctx, `UPDATE project_workflow_upgrade_jobs SET available_at=clock_timestamp()
 			WHERE (tenant_id,project_id,definition_revision)=($1,$2,$3)`, actor.TenantID, project.ID, published.Revision)
 		must(t, err)
+		_, err = db.ExecContext(ctx, `UPDATE background_job_leases SET available_at=clock_timestamp()
+			WHERE (queue_kind,tenant_id,scope_id,job_key)=('workflow_upgrade',$1,$2,$3::bigint::text)`, actor.TenantID, project.ID, published.Revision)
+		must(t, err)
 	}
 	for attempt := 1; attempt <= 10; attempt++ {
 		makeDue()
-		processed, err := repo.Definition.RunNextProjectWorkflowUpgrade(ctx)
+		runCtx, cancel := ctx, func() {}
+		if attempt == 1 {
+			runCtx, cancel = context.WithTimeout(ctx, time.Second)
+		}
+		processed, err := repo.Definition.RunNextProjectWorkflowUpgrade(runCtx)
+		cancel()
 		if !processed || err == nil {
 			t.Fatalf("attempt %d did not report the migration failure: %t, %v", attempt, processed, err)
+		}
+		if attempt == 1 {
+			if !errors.Is(err, context.DeadlineExceeded) {
+				t.Fatalf("first attempt must persist its failure after timeout, got %v", err)
+			}
+			_, err := db.ExecContext(ctx, `DROP TRIGGER fixture_slow_workflow_upgrade ON audit_events`)
+			must(t, err)
 		}
 		status, err := repo.Definition.ProjectWorkflowUpgrade(ctx, definitionActorForTest(actor), project.ID, published.Revision, "", 10)
 		must(t, err)

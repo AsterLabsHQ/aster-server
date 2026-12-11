@@ -663,12 +663,12 @@ func TestRecordImportErrorReportReimportRoundTripAndAppExecutionOnPostgres(t *te
 	must(t, err)
 	drainRecordImports(t, ctx, importer, 5)
 
-	// 1. Download CSV error report, fix the bad cell while keeping __import_error column, re-import directly!
+	// 1. Fix the bad cell while keeping the versioned error column, then re-import.
 	csvReport, err := importer.RecordImportErrors(ctx, importExportActorForTest(t, admin), project.ID, session.ID, importexport.RecordImportFormatCSV)
 	must(t, err)
 	csvRows, err := csv.NewReader(bytes.NewReader(csvReport.Content)).ReadAll()
 	must(t, err)
-	if len(csvRows) != 3 || csvRows[0][2] != "__import_error" || csvRows[2][0] != "错误行" || csvRows[2][2] == "" {
+	if len(csvRows) != 3 || csvRows[0][2] != "__ones_import_error_report_v1:__import_error" || csvRows[2][0] != "错误行" || csvRows[2][2] == "" {
 		t.Fatalf("unexpected CSV error report: %#v", csvRows)
 	}
 	csvRows[2][1] = "低"

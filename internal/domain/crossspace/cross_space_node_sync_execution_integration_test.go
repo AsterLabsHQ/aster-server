@@ -385,6 +385,9 @@ func TestCrossSpaceNodeSyncExecutionOnPostgres(t *testing.T) {
 		_, err = db.ExecContext(ctx, `UPDATE cross_space_sync_jobs SET next_attempt_at=clock_timestamp() WHERE tenant_id=$1 AND id=$2`,
 			owner.TenantID, pending.ID)
 		must(t, err)
+		_, err = db.ExecContext(ctx, `UPDATE background_job_leases SET available_at=clock_timestamp()
+			WHERE (queue_kind,tenant_id,job_key)=('cross_space_sync',$1,$2)`, owner.TenantID, pending.ID)
+		must(t, err)
 		retried := consume("succeeded")
 		assertOwners(target.ID, to.ID, "build", bob)
 		assertPlan(target.ID, to.ID, initialSchedule)

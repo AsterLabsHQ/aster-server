@@ -14,6 +14,7 @@ type (
 	MemberNotification             = notification.MemberNotification
 	MemberNotificationQuery        = notification.MemberNotificationQuery
 	MemberNotificationPage         = notification.MemberNotificationPage
+	MemberNotificationReadSnapshot = notification.MemberNotificationReadSnapshot
 	CreateNotificationChannelInput = notification.CreateNotificationChannelInput
 	UpdateNotificationChannelInput = notification.UpdateNotificationChannelInput
 	Service                        = notification.Service

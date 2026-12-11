@@ -6,7 +6,7 @@ import (
 	"errors"
 	"time"
 
-	platformdb "ones.local/backend/internal/platform/db"
+	"ones.local/backend/internal/platform/jobs"
 )
 
 const automationRecurringSettingsSQL = `
@@ -95,7 +95,7 @@ const automationRecurringClockSQL = `CROSS JOIN LATERAL (SELECT source.source_da
 const automationRecurringDeadlineQueueSQL = `
 	SELECT r.rule_id, r.revision, r.recurrence_generation AS generation, source.id AS record_id,
 		source.source_date, slot.scheduled_for, source.node_id, source.node_attempt,
-		to_char(slot.local_date, 'YYYY-MM-DD') AS occurrence_date, slot.date_phase
+		to_char(slot.local_date, 'YYYY-MM-DD') AS occurrence_date, slot.date_phase, job.id AS job_id
 	` + automationScheduledQueueRulesSQL + automationDeadlineSettingsSQL + automationRecurringSettingsSQL + `
 	CROSS JOIN LATERAL (SELECT
 		(r.recurrence_started_at AT TIME ZONE settings.time_zone)::date - settings.offset_days - 1 AS earliest,
@@ -116,12 +116,16 @@ const automationRecurringDeadlineQueueSQL = `
 	) source(id, source_date, node_id, node_attempt, reopened_at, next_local_date, started) ON true
 	CROSS JOIN LATERAL (SELECT $1::timestamptz AS now_at) clock_input
 	` + automationRecurringClockSQL + `
+	CROSS JOIN LATERAL (SELECT '` + automationRecurringJobs + `' AS queue_kind,
+		jsonb_build_array(r.rule_id,r.revision,r.recurrence_generation,source.id,to_char(source.source_date,'YYYY-MM-DD'),
+			source.node_id,source.node_attempt,to_char(slot.local_date,'YYYY-MM-DD'))::text AS id) job
 	WHERE (h.tenant_id, h.project_id) = (p.tenant_id, p.id)
 	AND r.enabled AND r.trigger_event_type = 'work_item.date_reached' AND r.recurrence_generation IS NOT NULL
 	AND ` + automationRecurringPublicStopFieldsSQL + `
 	AND ` + automationDeadlineNotSelfCreatedSQL + `
 	AND (source.started OR series_calendar.first_at >= r.recurrence_started_at)
 	AND slot.scheduled_for <= $1::timestamptz
+	AND ` + scheduledAutomationJobSelectedSQL + `
 	ORDER BY slot.scheduled_for, r.rule_id, source.id, source.node_id COLLATE "C" LIMIT 1`
 
 type automationRecurringDeadlineCandidate struct {
@@ -134,47 +138,26 @@ type automationRecurringDeadlineCandidate struct {
 // RunNextRecurringDeadlineAutomation advances a single current series. The
 // series high-water mark and the action receipt commit in the same transaction.
 func (s *Service) RunNextRecurringDeadlineAutomation(ctx context.Context, now time.Time) (bool, error) {
-	transaction, err := platformdb.BeginManaged(ctx, s.db, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
-	if err != nil {
-		return false, err
-	}
-	defer transaction.Rollback()
-	tx := transaction.Tx
 	now = now.UTC()
-	tenantID, projectID, err := s.scheduledAutomationProject(ctx, tx, tx.QueryRowContext(ctx,
-		lockScheduledAutomationProjectStart+automationRecurringDeadlineQueueSQL+lockScheduledAutomationProjectEnd, now, automationExecutorScopes))
-	if errors.Is(err, sql.ErrNoRows) {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
+	key, err := scanAutomationJob(ctx, s.db.QueryRowContext(ctx,
+		selectScheduledAutomationJobStart+automationRecurringDeadlineQueueSQL+selectScheduledAutomationJobEnd,
+		now, automationExecutorScopes, ""), automationRecurringJobs)
+	return runScheduledCandidate(s, ctx, key, err, now, loadAutomationRecurringCandidate, s.processAutomationRecurringDeadlineCandidate,
+		func(ctx context.Context, tx *sql.Tx, rule automationRuleRevision, candidate automationRecurringDeadlineCandidate) error {
+			_, err := advanceAutomationRecurringSeries(ctx, tx, rule, candidate, false)
+			return err
+		})
+}
+
+func loadAutomationRecurringCandidate(ctx context.Context, tx *sql.Tx, key jobs.Key, now time.Time) (automationRecurringDeadlineCandidate, error) {
 	var candidate automationRecurringDeadlineCandidate
-	var configRevision int64
-	err = tx.QueryRowContext(ctx, `SELECT due.rule_id, due.revision, due.generation, due.record_id, due.source_date,
-		due.scheduled_for, due.node_id, due.node_attempt, due.occurrence_date, due.date_phase, COALESCE(p.current_config_revision, 0) FROM projects p
+	err := tx.QueryRowContext(ctx, `SELECT due.rule_id, due.revision, due.generation, due.record_id, due.source_date,
+		due.scheduled_for, due.node_id, due.node_attempt, due.occurrence_date, due.date_phase FROM projects p
 		JOIN LATERAL (`+automationRecurringDeadlineQueueSQL+`) due ON true
-		WHERE (p.tenant_id, p.id) = ($3,$4)`, now, automationExecutorScopes, tenantID, projectID).
+		WHERE (p.tenant_id, p.id) = ($4,$5)`, now, automationExecutorScopes, key.ID, key.TenantID, key.ScopeID).
 		Scan(&candidate.ruleID, &candidate.ruleRevision, &candidate.generation, &candidate.recordID, &candidate.sourceDate,
-			&candidate.scheduledFor, &candidate.nodeID, &candidate.nodeAttempt, &candidate.occurrenceDate, &candidate.datePhase, &configRevision)
-	if errors.Is(err, sql.ErrNoRows) {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	rule, err := loadAutomationRule(ctx, tx, tenantID, projectID, candidate.ruleID)
-	if err != nil {
-		return false, err
-	}
-	advanced, err := s.processAutomationRecurringDeadlineCandidate(ctx, tx, rule, configRevision, candidate)
-	if err != nil {
-		return false, err
-	}
-	if err := transaction.Commit(); err != nil {
-		return false, err
-	}
-	return advanced, nil
+			&candidate.scheduledFor, &candidate.nodeID, &candidate.nodeAttempt, &candidate.occurrenceDate, &candidate.datePhase)
+	return candidate, err
 }
 
 func (s *Service) processAutomationRecurringDeadlineCandidate(ctx context.Context, tx *sql.Tx, rule automationRuleRevision, configRevision int64,
@@ -203,8 +186,21 @@ func (s *Service) processAutomationRecurringDeadlineCandidate(ctx context.Contex
 	}
 	// An invalid public condition is recorded by processAutomationRun's full
 	// definition validation. The private-field queue filter precedes this path.
-	var claimed int
-	err = tx.QueryRowContext(ctx, `INSERT INTO automation_deadline_series
+	claimed, err := advanceAutomationRecurringSeries(ctx, tx, rule, candidate, stopped)
+	if err != nil || !claimed || stopped {
+		return claimed, err
+	}
+	scheduledFor := candidate.scheduledFor.UTC()
+	err = s.processAutomationRun(ctx, tx, actor, rule, configRevision, source, automationRunTrigger{
+		scheduledFor: &scheduledFor, nodeID: candidate.nodeID, nodeAttempt: candidate.nodeAttempt,
+		occurrenceDate: candidate.occurrenceDate, datePhase: candidate.datePhase,
+	})
+	return err == nil, err
+}
+
+func advanceAutomationRecurringSeries(ctx context.Context, tx *sql.Tx, rule automationRuleRevision, candidate automationRecurringDeadlineCandidate, stopped bool) (bool, error) {
+	var inserted int
+	err := tx.QueryRowContext(ctx, `INSERT INTO automation_deadline_series
 		(tenant_id, project_id, rule_id, generation, record_id, node_id, node_attempt, source_date, next_local_date)
 		SELECT item.tenant_id, item.project_id, $3, $4, item.id, $6, $7, $8,
 			CASE WHEN NOT $9::boolean AND $10::date + $11::integer < DATE '10000-01-01' THEN $10::date + $11::integer END
@@ -214,18 +210,10 @@ func (s *Service) processAutomationRecurringDeadlineCandidate(ctx context.Contex
 		DO UPDATE SET next_local_date = EXCLUDED.next_local_date
 		WHERE automation_deadline_series.next_local_date <= $10::date RETURNING 1`,
 		rule.TenantID, rule.ProjectID, rule.ID, candidate.generation, candidate.recordID, candidate.nodeID, candidate.nodeAttempt,
-		candidate.sourceDate, stopped, candidate.occurrenceDate, rule.Trigger.Deadline.Recurrence.EveryDays).Scan(&claimed)
+		candidate.sourceDate, stopped, candidate.occurrenceDate, rule.Trigger.Deadline.Recurrence.EveryDays).Scan(&inserted)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
-	if err != nil || stopped {
-		return err == nil, err
-	}
-	scheduledFor := candidate.scheduledFor.UTC()
-	err = s.processAutomationRun(ctx, tx, actor, rule, configRevision, source, automationRunTrigger{
-		scheduledFor: &scheduledFor, nodeID: candidate.nodeID, nodeAttempt: candidate.nodeAttempt,
-		occurrenceDate: candidate.occurrenceDate, datePhase: candidate.datePhase,
-	})
 	return err == nil, err
 }
 

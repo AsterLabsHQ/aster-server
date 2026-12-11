@@ -1,6 +1,7 @@
 package notification
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/url"
 	"slices"
@@ -102,22 +103,31 @@ func (h *Handler) markMemberNotificationRead(ctx kratoshttp.Context, subject aut
 	if ctx.Request().URL.RawQuery != "" {
 		return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_query", "marking this notification read takes no query parameters")
 	}
-	if !h.validateMemberNotificationReadBody(ctx) {
+	var input struct {
+		MergeCount int `json:"mergeCount"`
+	}
+	if !h.hooks.ReadJSON(ctx, &input, func(raw []byte) error {
+		return h.hooks.ValidateObjectProperties(raw, "mergeCount")
+	}) {
 		return nil
 	}
-	notification, err := h.service.MarkMemberNotificationRead(ctx, subject, ctx.Vars().Get("notificationId"))
+	notification, err := h.service.MarkMemberNotificationRead(ctx, subject, ctx.Vars().Get("notificationId"), input.MergeCount)
 	if err != nil {
 		return h.hooks.HandleError(ctx, requestID, err)
 	}
 	return ctx.JSON(http.StatusOK, notification)
 }
 
-func (h *Handler) markAllMemberNotificationsRead(ctx kratoshttp.Context, subject authz.Subject, requestID string) error {
+func (h *Handler) markMemberNotificationsRead(ctx kratoshttp.Context, subject authz.Subject, requestID string) error {
 	values, ok := h.readMemberNotificationFilters(ctx, "projectId")
-	if !ok || !h.validateMemberNotificationReadBody(ctx) {
+	if !ok {
 		return nil
 	}
-	marked, err := h.service.MarkAllMemberNotificationsRead(ctx, subject, values.Get("projectId"))
+	input, ok := readJSON[itemList[domain.MemberNotificationReadSnapshot]](h, ctx, h.validateMemberNotificationSnapshots)
+	if !ok {
+		return nil
+	}
+	marked, err := h.service.MarkMemberNotificationsRead(ctx, subject, values.Get("projectId"), input.Items)
 	if err != nil {
 		return h.hooks.HandleError(ctx, requestID, err)
 	}
@@ -126,10 +136,18 @@ func (h *Handler) markAllMemberNotificationsRead(ctx kratoshttp.Context, subject
 	}{MarkedCount: marked})
 }
 
-func (h *Handler) validateMemberNotificationReadBody(ctx kratoshttp.Context) bool {
-	if !h.hooks.RequestHasBody(ctx.Request()) {
-		return true
+func (h *Handler) validateMemberNotificationSnapshots(raw []byte) error {
+	if err := h.hooks.ValidateObjectProperties(raw, "items"); err != nil {
+		return err
 	}
-	_ = h.hooks.WriteError(ctx, http.StatusBadRequest, "unexpected_request_body", "marking notifications read takes no request body")
-	return false
+	var body itemList[json.RawMessage]
+	if err := json.Unmarshal(raw, &body); err != nil {
+		return err
+	}
+	for _, item := range body.Items {
+		if err := h.hooks.ValidateObjectProperties(item, "id", "mergeCount"); err != nil {
+			return err
+		}
+	}
+	return nil
 }

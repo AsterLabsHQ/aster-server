@@ -36,8 +36,12 @@ func newEventTestFixture(t *testing.T) eventTestFixture {
 	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
 	t.Cleanup(cancel)
 	conn := pgfixture.Open(t, ctx)
+	return newEventTenantTestFixture(t, ctx, conn, "events-tenant", "events-project")
+}
+
+func newEventTenantTestFixture(t *testing.T, ctx context.Context, conn *sql.DB, tenant, project string) eventTestFixture {
+	t.Helper()
 	service := openplatform.NewService(platformdb.NewTxManager(conn))
-	const tenant, project = "events-tenant", "events-project"
 	seedOpenPlatformTenant(t, ctx, conn, tenant)
 	owner := seedOpenPlatformMember(t, ctx, conn, tenant, "owner", true)
 	seedOpenPlatformProject(t, ctx, conn, owner, project)

@@ -299,7 +299,7 @@ func TestMemberNotificationActionsUseLiveNodeAuthorizationOnPostgres(t *testing.
 	if !slices.ContainsFunc(active.Content.Actions, func(action notificationkit.NotificationAction) bool { return action.Action == "confirm" }) {
 		t.Fatalf("unblocked confirmation is missing: %+v", active.Content.Actions)
 	}
-	marked, err := notifications.MarkMemberNotificationRead(ctx, notificationSubject(owner), active.ID)
+	marked, err := notifications.MarkMemberNotificationRead(ctx, notificationSubject(owner), active.ID, active.MergeCount)
 	must(t, err)
 	if marked.ReadAt == nil || marked.Content == nil || len(marked.Content.Actions) != 2 {
 		t.Fatalf("read response did not preserve the live CTA projection: %+v", marked)

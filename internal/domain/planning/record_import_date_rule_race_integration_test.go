@@ -24,7 +24,8 @@ func TestRecordImportReplicasDoNotCreateRowsWithoutDateRuleDiscoveryOnPostgres(t
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 	pause := &importDateRuleDiscoveryPause{reached: make(chan struct{}), resume: make(chan struct{})}
-	world := projectfixture.New(pgfixture.OpenWithTracer(t, ctx, pause))
+	db := pgfixture.OpenWithTracer(t, ctx, pause)
+	world := projectfixture.New(db)
 	admin := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID}
 	owner := definitionActorForTest(admin)
 	space, err := world.Definition.CreateSpace(ctx, owner, "Concurrent import date rules")
@@ -98,19 +99,27 @@ func TestRecordImportReplicasDoNotCreateRowsWithoutDateRuleDiscoveryOnPostgres(t
 	}
 	worked, err := importer.RunNextRecordImportWithLimits(ctx, 1, time.Minute)
 	must(t, err)
+	if worked {
+		t.Fatal("second replica took over a live import lease")
+	}
+	_, err = db.ExecContext(ctx, `UPDATE background_job_leases SET leased_until=clock_timestamp()-interval '1 second'
+		WHERE (queue_kind,tenant_id,scope_id,job_key)=('record_import',$1,$2,$3)`, admin.TenantID, target.ID, session.ID)
+	must(t, err)
+	worked, err = importer.RunNextRecordImportWithLimits(ctx, 1, time.Minute)
+	must(t, err)
 	if !worked {
-		t.Fatal("second replica did not create the first row")
+		t.Fatal("second replica did not recover the expired import lease")
 	}
 	close(pause.resume)
 	out := <-first
 	must(t, out.err)
-	if !out.worked {
-		t.Fatal("first replica did not create its remaining prepared row")
+	if out.worked {
+		t.Fatal("expired replica committed business writes after takeover")
 	}
 	session, err = importer.RecordImport(ctx, actor, target.ID, session.ID)
 	must(t, err)
-	if session.CreatedRows != 2 || session.Status != importexportfixture.RecordImportStatusRunning {
-		t.Fatalf("first replica must defer the undiscovered third row: %+v", session)
+	if session.CreatedRows != 1 || session.Status != importexportfixture.RecordImportStatusRunning {
+		t.Fatalf("only the recovered replica should have committed the first row: %+v", session)
 	}
 	worked, err = importer.RunNextRecordImportWithLimits(ctx, 2, time.Minute)
 	must(t, err)

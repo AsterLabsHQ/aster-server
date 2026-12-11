@@ -14,6 +14,7 @@ import (
 	"ones.local/backend/internal/importexportkit"
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/platform/errs"
+	"ones.local/backend/internal/platform/jobs"
 )
 
 type queuedImportRow struct {
@@ -37,6 +38,7 @@ type importRowOutcome struct {
 }
 
 var errImportNeedsExclusiveProject = errors.New("import row can write existing work items")
+var errImportScopeBusy = errors.New("import concurrency limit reached")
 
 func (row recordImportSessionRow) importActor(tenantID string) (Actor, error) {
 	requestID := row.actorRequestID
@@ -147,38 +149,59 @@ func (s *Service) RunNextRecordImportWithLimits(ctx context.Context, batchSize i
 	if batchSize <= 0 {
 		batchSize = recordImportExecuteBatchSize
 	}
-	// Step 1: Select one eligible queued import session (running first to finish
-	// in-progress work, or pending if within project/tenant concurrency limits).
-	var tenantID, projectID, importID string
-	err := s.tx.DB().QueryRowContext(ctx, `SELECT s.tenant_id, s.project_id, s.id::text
-		FROM record_import_sessions s
-		JOIN active_projects p ON (p.tenant_id, p.id) = (s.tenant_id, s.project_id)
-		WHERE s.queued_at IS NOT NULL
-			AND s.status IN ('pending', 'running')
-			AND s.available_at <= clock_timestamp()
-			AND s.expires_at > clock_timestamp()
-			AND (
-				s.status = 'running'
-				OR (
-					NOT EXISTS (
-						SELECT 1 FROM record_import_sessions other
-						WHERE other.tenant_id = s.tenant_id AND other.project_id = s.project_id
-							AND other.status = 'running' AND other.id <> s.id
-					)
-					AND (
-						SELECT COUNT(*) FROM record_import_sessions other
-						WHERE other.tenant_id = s.tenant_id AND other.status = 'running'
-					) < $1
-				)
+	const queue = "record_import"
+	rows, err := s.tx.DB().QueryContext(ctx, `SELECT i.tenant_id, i.project_id, i.id::text
+		FROM record_import_sessions i
+		JOIN active_projects project ON (project.tenant_id,project.id)=(i.tenant_id,i.project_id)
+		WHERE i.queued_at IS NOT NULL AND i.status IN ('pending','running')
+			AND i.expires_at > statement_timestamp() AND i.available_at <= statement_timestamp()
+			AND (i.status='running' OR (SELECT count(*) FILTER (WHERE s.project_id=i.project_id) < $2 AND count(*) < $3
+				FROM record_import_sessions s WHERE s.tenant_id=i.tenant_id AND s.status='running'
+				AND `+recordImportLiveSessionSQL+`))
+			AND NOT EXISTS (
+				SELECT 1 FROM background_job_leases lease
+				WHERE (lease.queue_kind,lease.tenant_id,lease.scope_id,lease.job_key) = ($1,i.tenant_id,i.project_id,i.id::text)
+				AND (lease.blocked_at IS NOT NULL OR lease.available_at > statement_timestamp() OR lease.leased_until > statement_timestamp())
 			)
-		ORDER BY (s.status = 'running') DESC, s.available_at ASC, s.created_at ASC, s.id ASC
-		LIMIT 1`, maxConcurrentImportsPerTenant).Scan(&tenantID, &projectID, &importID)
-	if errors.Is(err, sql.ErrNoRows) {
-		return false, nil
-	}
+		ORDER BY i.available_at ASC, i.created_at ASC, i.id ASC
+		LIMIT 16`, queue, maxConcurrentImportsPerProject, maxConcurrentImportsPerTenant)
 	if err != nil {
 		return false, err
 	}
+	candidates, err := platformdb.ScanRows(rows, func(row scanner) (jobs.Key, error) {
+		key := jobs.Key{Queue: queue}
+		err := row.Scan(&key.TenantID, &key.ScopeID, &key.ID)
+		return key, err
+	})
+	if err != nil {
+		return false, err
+	}
+	store := jobs.NewStore(s.tx.DB(), jobs.Policy{MaxAttempts: maxRecordImportAttempts, RetryBase: time.Second, RetryLimit: 5 * time.Minute})
+	for _, key := range candidates {
+		lease, err := store.Claim(ctx, key)
+		if err != nil {
+			return false, err
+		}
+		if lease == nil {
+			continue
+		}
+		worked, err := s.runClaimedRecordImport(ctx, store, lease, key, batchSize, timeBudget)
+		if worked || err != nil {
+			return worked, err
+		}
+	}
+	return false, nil
+}
+
+func (s *Service) runClaimedRecordImport(ctx context.Context, store *jobs.Store, lease *jobs.Lease, key jobs.Key,
+	batchSize int, timeBudget time.Duration,
+) (bool, error) {
+	ctx, stop := store.KeepAlive(ctx, lease)
+	defer func() {
+		stop()
+		_ = store.Release(ctx, lease)
+	}()
+	tenantID, projectID, importID := key.TenantID, key.ScopeID, key.ID
 
 	// Step 2: Read-only pre-flight to load session metadata and discover any
 	// peer projects (cross-space field targets / cross-project date rules) that
@@ -188,7 +211,7 @@ func (s *Service) RunNextRecordImportWithLimits(ctx context.Context, batchSize i
 		if errors.Is(preflightErr, sql.ErrNoRows) {
 			return false, nil
 		}
-		return s.handleRecordImportBatchError(ctx, tenantID, projectID, importID, preflightErr)
+		return s.handleRecordImportBatchError(ctx, store, lease, tenantID, projectID, importID, preflightErr)
 	}
 
 	dateRuleProjectSet := make(map[string]bool)
@@ -203,9 +226,9 @@ func (s *Service) RunNextRecordImportWithLimits(ctx context.Context, batchSize i
 	dateRuleProjects := slices.Sorted(maps.Keys(dateRuleProjectSet))
 
 	// Step 3: Execute one atomic batch transaction (up to batchSize rows or timeBudget).
-	worked, batchErr := s.executeRecordImportBatch(ctx, tenantID, sessionRow, peerTargets, dateRuleProjects, dateRulePlans, batchSize, timeBudget)
+	worked, batchErr := s.executeRecordImportBatch(ctx, store, lease, tenantID, sessionRow, peerTargets, dateRuleProjects, dateRulePlans, batchSize, timeBudget)
 	if batchErr != nil {
-		return s.handleRecordImportBatchError(ctx, tenantID, projectID, importID, batchErr)
+		return s.handleRecordImportBatchError(ctx, store, lease, tenantID, projectID, importID, batchErr)
 	}
 	return worked, nil
 }
@@ -261,6 +284,7 @@ func (s *Service) preflightRecordImportBatch(ctx context.Context, tenantID, proj
 		if err != nil {
 			return err
 		}
+		schema.date1904 = row.session.date1904
 		columns := source.EvaluateMappings(schema, row.session.Columns)
 		peerTargets = make(map[string]bool)
 		for _, col := range columns {
@@ -309,7 +333,7 @@ func (s *Service) preflightRecordImportBatch(ctx context.Context, tenantID, proj
 	return row, peerTargets, dateRulePlans, err
 }
 
-func (s *Service) executeRecordImportBatch(ctx context.Context, tenantID string, sessionRow recordImportSessionRow,
+func (s *Service) executeRecordImportBatch(ctx context.Context, store *jobs.Store, lease *jobs.Lease, tenantID string, sessionRow recordImportSessionRow,
 	peerTargets map[string]bool, dateRuleProjects []string, dateRulePlans map[int]importexportkit.DateRulePlan,
 	batchSize int, timeBudget time.Duration,
 ) (bool, error) {
@@ -337,15 +361,15 @@ func (s *Service) executeRecordImportBatch(ctx context.Context, tenantID string,
 		if lockedRow.session.Status == RecordImportStatusPending {
 			var projectRunning, tenantRunning int
 			if err := tx.QueryRowContext(ctx, `SELECT
-					COUNT(*) FILTER (WHERE project_id = $2),
+					COUNT(*) FILTER (WHERE s.project_id = $2),
 					COUNT(*)
-				FROM record_import_sessions
-				WHERE tenant_id = $1 AND status = 'running' AND id <> $3::uuid`,
+				FROM record_import_sessions s
+				WHERE s.tenant_id = $1 AND s.status = 'running' AND s.id <> $3::uuid AND `+recordImportLiveSessionSQL,
 				tenantID, projectID, importID).Scan(&projectRunning, &tenantRunning); err != nil {
 				return err
 			}
 			if projectRunning >= maxConcurrentImportsPerProject || tenantRunning >= maxConcurrentImportsPerTenant {
-				return nil
+				return errImportScopeBusy
 			}
 			if _, err := tx.ExecContext(ctx, `UPDATE record_import_sessions
 				SET status = $4,
@@ -374,6 +398,7 @@ func (s *Service) executeRecordImportBatch(ctx context.Context, tenantID string,
 		if err != nil {
 			return err
 		}
+		schema.date1904 = lockedRow.session.date1904
 		columns := source.EvaluateMappings(schema, lockedRow.session.Columns)
 		if !recordImportMappingsWritable(columns) {
 			return conflict("record_import_mapping_unavailable", "导入列映射已不可用，请重新预览后再提交")
@@ -565,19 +590,24 @@ func (s *Service) executeRecordImportBatch(ctx context.Context, tenantID string,
 				SET created_rows = $4,
 					failed_rows = $5,
 					skipped_rows = $6,
+					attempts = 0,
+					available_at = clock_timestamp(),
 					updated_at = GREATEST(updated_at, clock_timestamp())
 				WHERE tenant_id = $1 AND project_id = $2 AND id = $3::uuid`,
 				tenantID, projectID, importID, newCreated, newFailed, newSkipped); err != nil {
 				return err
 			}
 		}
-		return nil
+		return store.Complete(ctx, tx, lease)
 	}
 	err := s.writeRecordImportBatchProjects(ctx, tenantID, sessionRow, peerTargets, dateRuleProjects, sharedProjectLock, run)
 	if errors.Is(err, errImportNeedsExclusiveProject) && sharedProjectLock {
 		// Roll back before reacquiring the ordered project locks in write mode.
 		worked, sharedProjectLock = false, false
 		err = s.writeRecordImportBatchProjects(ctx, tenantID, sessionRow, peerTargets, dateRuleProjects, sharedProjectLock, run)
+	}
+	if errors.Is(err, errImportScopeBusy) || errors.Is(err, jobs.ErrLeaseLost) {
+		return false, nil
 	}
 	return worked, err
 }
@@ -595,6 +625,11 @@ func (s *Service) writeRecordImportBatchProjects(ctx context.Context, tenantID s
 		}
 		if err := execution.LockTenantDirectory(ctx, tx, tenantID); err != nil {
 			return err
+		}
+		if row.session.Status == RecordImportStatusPending {
+			if err := lockRecordImportAdmission(ctx, tx, tenantID); err != nil {
+				return err
+			}
 		}
 		if !actor.IsApplication() {
 			if err := execution.LockDateRuleMember(ctx, tx, actor); err != nil {
@@ -732,16 +767,37 @@ func (s *Service) appendRecordImportCompletedEvent(ctx context.Context, tx *sql.
 	})
 }
 
-func (s *Service) handleRecordImportBatchError(ctx context.Context, tenantID, projectID, importID string, batchErr error) (bool, error) {
+func (s *Service) handleRecordImportBatchError(ctx context.Context, store *jobs.Store, lease *jobs.Lease,
+	tenantID, projectID, importID string, batchErr error,
+) (bool, error) {
+	if errors.Is(batchErr, jobs.ErrLeaseLost) {
+		return false, nil
+	}
+	ctx, cancel := jobs.SettlementContext(ctx)
+	defer cancel()
+	var domain *Error
+	domainFailure := errors.As(batchErr, &domain) && domain.Status >= 400 && domain.Status < 500
 	reportOriginalError := true
 	err := s.tx.ReadWrite(ctx, func(tx *sql.Tx) error {
-		scopeActive, err := s.collaborators.Execution.LockBatchErrorProjectScope(ctx, tx, tenantID, projectID)
-		if errors.Is(err, sql.ErrNoRows) {
-			reportOriginalError = false
-			return batchErr
-		}
-		if err != nil {
-			return err
+		var scopeActive bool
+		if domainFailure {
+			var err error
+			scopeActive, err = s.collaborators.Execution.LockBatchErrorProjectScope(ctx, tx, tenantID, projectID)
+			if errors.Is(err, sql.ErrNoRows) {
+				reportOriginalError = false
+				return batchErr
+			}
+			if err != nil {
+				return err
+			}
+		} else if store.IsFinalAttempt(lease) {
+			// Only terminal import results emit project events. A transient
+			// timeout on a project lock must be recorded without waiting for it again.
+			var err error
+			scopeActive, err = lockRecordImportMaintenanceProject(ctx, tx, tenantID, projectID)
+			if err != nil {
+				return err
+			}
 		}
 		row, loadErr := loadRecordImportSessionRow(ctx, tx, tenantID, projectID, importID, true)
 		if loadErr != nil {
@@ -756,93 +812,169 @@ func (s *Service) handleRecordImportBatchError(ctx context.Context, tenantID, pr
 			reportOriginalError = false
 			return nil
 		}
-		finishFailed := func(errCode, errMsg string) error {
-			res, execErr := tx.ExecContext(ctx, `UPDATE record_import_rows
-				SET execution_status = 'skipped',
-					error_code = $4,
-					error_column = NULL,
-					error_message = $5,
-					processed_at = clock_timestamp()
-				WHERE tenant_id = $1 AND project_id = $2 AND import_id = $3::uuid AND execution_status = 'pending'`,
-				tenantID, projectID, importID, errCode, errMsg)
-			if execErr != nil {
-				return execErr
-			}
-			skipped, _ := res.RowsAffected()
-			finalStatus := RecordImportStatusFailed
-			if row.session.CreatedRows > 0 {
-				finalStatus = RecordImportStatusPartiallySucceeded
-			}
-			if _, execErr := tx.ExecContext(ctx, `UPDATE record_import_sessions
-				SET status = $4,
-					skipped_rows = skipped_rows + $5,
-					error_code = $6,
-					finished_at = clock_timestamp(),
-					updated_at = GREATEST(updated_at, clock_timestamp())
-				WHERE tenant_id = $1 AND project_id = $2 AND id = $3::uuid`,
-				tenantID, projectID, importID, finalStatus, skipped, errCode); execErr != nil {
-				return execErr
-			}
-			if scopeActive {
-				completed := row.session
-				completed.Status = finalStatus
-				completed.SkippedRows += int(skipped)
-				actor, err := row.importActor(tenantID)
-				if err != nil {
-					return err
-				}
-				if err := s.appendRecordImportCompletedEvent(ctx, tx, actor, projectID, completed); err != nil {
-					return err
-				}
-			}
-			return nil
-		}
-
-		var domain *Error
-		if errors.As(batchErr, &domain) && domain.Status >= 400 && domain.Status < 500 {
-			if err := finishFailed(domain.Code, domain.Message); err != nil {
+		if domainFailure {
+			if err := s.finishRecordImportFailedTx(ctx, tx, tenantID, row, scopeActive, domain.Code, domain.Message, false); err != nil {
 				return err
 			}
 			reportOriginalError = false
-			return nil
+			return store.Complete(ctx, tx, lease)
 		}
 
-		// Transient error: increment attempts with exponential backoff, or fail when exhausted.
-		var exhausted bool
-		if err := tx.QueryRowContext(ctx, `UPDATE record_import_sessions
-			SET attempts = attempts + 1,
-				available_at = CASE WHEN attempts + 1 >= $4 THEN available_at
-					ELSE clock_timestamp() + make_interval(secs => LEAST(300, 1 << LEAST(attempts, 9))) END,
-				updated_at = GREATEST(updated_at, clock_timestamp())
-			WHERE tenant_id = $1 AND project_id = $2 AND id = $3::uuid AND status IN ('pending', 'running')
-			RETURNING attempts >= $4`,
-			tenantID, projectID, importID, maxRecordImportAttempts).Scan(&exhausted); err != nil {
-			if errors.Is(err, sql.ErrNoRows) {
-				reportOriginalError = false
-				return batchErr
-			}
+		failure, err := store.FailTx(ctx, tx, lease, "record_import_batch_error")
+		if err != nil {
 			return err
 		}
-		if exhausted {
-			if err := finishFailed("import_retry_exhausted", "导入任务多次重试失败，已中止"); err != nil {
-				return err
-			}
+		if _, err := tx.ExecContext(ctx, `UPDATE record_import_sessions
+			SET attempts = $4, available_at = COALESCE($5::timestamptz,available_at),
+				updated_at = GREATEST(updated_at, clock_timestamp())
+			WHERE tenant_id = $1 AND project_id = $2 AND id = $3::uuid`,
+			tenantID, projectID, importID, failure.Attempt, failure.NextAttemptAt); err != nil {
+			return err
+		}
+		if failure.Blocked {
+			return s.finishRecordImportFailedTx(ctx, tx, tenantID, row, scopeActive, "import_retry_exhausted", "导入任务多次重试失败，已中止", false)
 		}
 		return nil
 	})
+	if errors.Is(err, jobs.ErrLeaseLost) {
+		return false, nil
+	}
+	if errors.Is(err, sql.ErrNoRows) && !domainFailure && store.IsFinalAttempt(lease) {
+		// The project is still locked after the failed command. Commit its
+		// DLQ entry now; maintenance will finalize the session and its event
+		// when the project is available. Blocked claims release quota immediately.
+		_, err = store.Fail(ctx, lease, "record_import_batch_error")
+		if errors.Is(err, jobs.ErrLeaseLost) {
+			return false, nil
+		}
+	}
 	if reportOriginalError {
 		return true, errors.Join(batchErr, err)
 	}
 	return true, err
 }
 
-// CleanupExpiredRecordImports deletes expired sessions and their cascaded rows.
+func (s *Service) finishRecordImportFailedTx(ctx context.Context, tx *sql.Tx, tenantID string, row recordImportSessionRow,
+	scopeActive bool, errCode, errMsg string, keepHistory bool,
+) error {
+	projectID, importID := row.session.ProjectID, row.session.ID
+	result, err := tx.ExecContext(ctx, `UPDATE record_import_rows
+		SET execution_status='skipped',error_code=$4,error_column=NULL,error_message=$5,processed_at=clock_timestamp()
+		WHERE (tenant_id,project_id,import_id)=($1,$2,$3::uuid) AND execution_status='pending'`,
+		tenantID, projectID, importID, errCode, errMsg)
+	if err != nil {
+		return err
+	}
+	skipped, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	completed := row.session
+	completed.Status = RecordImportStatusFailed
+	if completed.CreatedRows > 0 {
+		completed.Status = RecordImportStatusPartiallySucceeded
+	}
+	completed.SkippedRows += int(skipped)
+	if _, err := tx.ExecContext(ctx, `UPDATE record_import_sessions
+		SET status=$4,skipped_rows=$5,error_code=$6,finished_at=clock_timestamp(),updated_at=GREATEST(updated_at,clock_timestamp()),
+			expires_at=CASE WHEN $7::boolean THEN GREATEST(expires_at, clock_timestamp()+make_interval(secs=>$8::integer)) ELSE expires_at END
+		WHERE (tenant_id,project_id,id)=($1,$2,$3::uuid)`, tenantID, projectID, importID, completed.Status,
+		completed.SkippedRows, errCode, keepHistory, int(recordImportSessionTTL/time.Second)); err != nil {
+		return err
+	}
+	if !scopeActive {
+		return nil
+	}
+	actor, err := row.importActor(tenantID)
+	if err != nil {
+		return err
+	}
+	return s.appendRecordImportCompletedEvent(ctx, tx, actor, projectID, completed)
+}
+
+func lockRecordImportMaintenanceProject(ctx context.Context, tx *sql.Tx, tenantID, projectID string) (bool, error) {
+	var active bool
+	err := tx.QueryRowContext(ctx, `SELECT project_scope_is_active(tenant_id,id) FROM projects
+		WHERE (tenant_id,id)=($1,$2) FOR UPDATE SKIP LOCKED`, tenantID, projectID).Scan(&active)
+	return active, err
+}
+
+const recordImportMaintenanceCandidateSQL = `s.status IN ('pending','running') AND (
+	(s.status='running' AND NOT (` + recordImportActiveScopeSQL + `)) OR ` + recordImportBlockedLeaseSQL + `)`
+
+// CleanupExpiredRecordImports settles abandoned running sessions and removes
+// a bounded batch of expired session history.
 func (s *Service) CleanupExpiredRecordImports(ctx context.Context) (int64, error) {
-	return inTransaction(ctx, s.tx, nil, func(tx *sql.Tx) (int64, error) {
-		result, err := tx.ExecContext(ctx, `DELETE FROM record_import_sessions WHERE expires_at <= clock_timestamp()`)
+	ctx = s.collaborators.Execution.BindNotificationWriter(ctx)
+	type abandonment struct{ tenant, project, id string }
+	rows, err := s.tx.DB().QueryContext(ctx, `SELECT s.tenant_id,s.project_id,s.id::text FROM record_import_sessions s
+		WHERE `+recordImportMaintenanceCandidateSQL+`
+		ORDER BY s.expires_at,s.id LIMIT 50`)
+	if err != nil {
+		return 0, err
+	}
+	abandoned, err := platformdb.ScanRows(rows, func(row scanner) (abandonment, error) {
+		var item abandonment
+		err := row.Scan(&item.tenant, &item.project, &item.id)
+		return item, err
+	})
+	if err != nil {
+		return 0, err
+	}
+	var count int64
+	for _, item := range abandoned {
+		changed, err := inTransaction(ctx, s.tx, nil, func(tx *sql.Tx) (bool, error) {
+			scopeActive, err := lockRecordImportMaintenanceProject(ctx, tx, item.tenant, item.project)
+			if errors.Is(err, sql.ErrNoRows) {
+				return false, nil
+			}
+			if err != nil {
+				return false, err
+			}
+			row, err := scanRecordImportSessionRow(tx.QueryRowContext(ctx, `SELECT `+recordImportSessionColumns+`
+				FROM record_import_sessions s WHERE (s.tenant_id,s.project_id,s.id)=($1,$2,$3::uuid)
+				AND `+recordImportMaintenanceCandidateSQL+` FOR UPDATE SKIP LOCKED`, item.tenant, item.project, item.id))
+			if errors.Is(err, sql.ErrNoRows) {
+				return false, nil
+			}
+			if err != nil {
+				return false, err
+			}
+			var attempts int
+			err = tx.QueryRowContext(ctx, `SELECT attempts FROM background_job_leases WHERE
+				(queue_kind,tenant_id,scope_id,job_key)=('record_import',$1,$2,$3) AND blocked_at IS NOT NULL`,
+				item.tenant, item.project, item.id).Scan(&attempts)
+			if errors.Is(err, sql.ErrNoRows) {
+				return true, s.finishRecordImportFailedTx(ctx, tx, item.tenant, row, scopeActive, "import_scope_unavailable", "导入已过期或所属项目已回收", true)
+			}
+			if err != nil {
+				return false, err
+			}
+			if _, err := tx.ExecContext(ctx, `UPDATE record_import_sessions SET attempts=$4
+				WHERE (tenant_id,project_id,id)=($1,$2,$3::uuid)`, item.tenant, item.project, item.id, attempts); err != nil {
+				return false, err
+			}
+			return true, s.finishRecordImportFailedTx(ctx, tx, item.tenant, row, scopeActive, "import_retry_exhausted", "导入任务多次重试失败，已中止", true)
+		})
+		if err != nil {
+			return count, err
+		}
+		if changed {
+			count++
+		}
+	}
+	deleted, err := inTransaction(ctx, s.tx, nil, func(tx *sql.Tx) (int64, error) {
+		result, err := tx.ExecContext(ctx, `WITH expired AS MATERIALIZED (
+			SELECT s.tenant_id,s.project_id,s.id FROM record_import_sessions s
+			WHERE s.expires_at<=statement_timestamp() AND s.status<>'running'
+			AND (s.status<>'pending' OR NOT `+recordImportBlockedLeaseSQL+`)
+			ORDER BY s.expires_at,s.id LIMIT 100 FOR UPDATE SKIP LOCKED
+		) DELETE FROM record_import_sessions s USING expired
+		WHERE (s.tenant_id,s.project_id,s.id)=(expired.tenant_id,expired.project_id,expired.id)`)
 		if err != nil {
 			return 0, err
 		}
 		return result.RowsAffected()
 	})
+	return count + deleted, err
 }

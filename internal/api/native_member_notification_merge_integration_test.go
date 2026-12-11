@@ -78,7 +78,7 @@ func TestMemberNotificationMergeSerializesAndKeepsReceiptsOnPostgres(t *testing.
 			headerCount, receiptCount, merged)
 	}
 
-	marked, err := notifications.MarkMemberNotificationRead(ctx, notificationSubject(follower), merged.id)
+	marked, err := notifications.MarkMemberNotificationRead(ctx, notificationSubject(follower), merged.id, merged.count)
 	must(t, err)
 	if marked.ReadAt == nil {
 		t.Fatal("merged notification was not marked read")

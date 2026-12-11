@@ -1,0 +1,168 @@
+package jobs
+
+import (
+	"context"
+	"fmt"
+	"log/slog"
+	"sync"
+	"time"
+
+	"ones.local/backend/internal/platform/telemetry"
+)
+
+// Queue owns an independent poll loop and backoff budget.
+type Queue struct {
+	Name         string
+	Parallelism  int
+	PollInterval time.Duration
+	Run          func(context.Context) (bool, error)
+}
+
+// Periodic runs bounded maintenance at its own cadence.
+func Periodic(name string, interval time.Duration, run func(context.Context) (int64, error)) Queue {
+	return Queue{Name: name, PollInterval: interval, Run: func(ctx context.Context) (bool, error) {
+		_, err := run(ctx)
+		return false, err
+	}}
+}
+
+type RunnerConfig struct {
+	AttemptTimeout  time.Duration
+	PollInterval    time.Duration
+	ShutdownTimeout time.Duration
+}
+
+func (c RunnerConfig) defaults() RunnerConfig {
+	if c.AttemptTimeout <= 0 {
+		c.AttemptTimeout = 20 * time.Second
+	}
+	if c.PollInterval <= 0 {
+		c.PollInterval = time.Second
+	}
+	if c.ShutdownTimeout <= 0 {
+		c.ShutdownTimeout = c.AttemptTimeout + settlementTimeout
+	}
+	return c
+}
+
+type Group struct {
+	stopAdmission context.CancelFunc
+	done          <-chan struct{}
+}
+
+// Start allows in-flight attempts to finish when intake is paused, reserving a
+// bounded interval for rollback and outcome writes if cancellation is needed.
+func Start(parent context.Context, config RunnerConfig, queues ...Queue) *Group {
+	config = config.defaults()
+	admission, stopAdmission := context.WithCancel(parent)
+	attempts, stopAttempts := context.WithCancel(context.WithoutCancel(parent))
+	var workers sync.WaitGroup
+	for _, queue := range queues {
+		for range max(1, queue.Parallelism) {
+			workers.Go(func() { runQueue(admission, attempts, config, queue) })
+		}
+	}
+	complete := make(chan struct{})
+	go func() { workers.Wait(); close(complete) }()
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		defer stopAttempts()
+		defer stopAdmission()
+		select {
+		case <-complete:
+			return
+		case <-admission.Done():
+		}
+		settleBudget := min(config.ShutdownTimeout, settlementTimeout)
+		grace := time.NewTimer(config.ShutdownTimeout - settleBudget)
+		defer grace.Stop()
+		select {
+		case <-complete:
+			return
+		case <-grace.C:
+			stopAttempts()
+		}
+		settle := time.NewTimer(settleBudget)
+		defer settle.Stop()
+		select {
+		case <-complete:
+		case <-settle.C:
+		}
+	}()
+	return &Group{stopAdmission: stopAdmission, done: done}
+}
+
+func (g *Group) Stop() {
+	g.stopAdmission()
+	<-g.done
+}
+
+func (g *Group) Wait() { <-g.done }
+
+type admissionKey struct{}
+
+// AdmissionContext bounds claim I/O by both the attempt and the shutdown signal.
+// Once a claim commits, the worker resumes with its independently drained context.
+func AdmissionContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	claim, cancel := context.WithCancel(ctx)
+	admission, _ := ctx.Value(admissionKey{}).(context.Context)
+	if admission == nil {
+		return claim, cancel
+	}
+	if admission.Err() != nil {
+		cancel()
+		return claim, cancel
+	}
+	stop := context.AfterFunc(admission, cancel)
+	return claim, func() { stop(); cancel() }
+}
+
+func runQueue(admission, attempts context.Context, config RunnerConfig, queue Queue) {
+	attempts = context.WithValue(attempts, admissionKey{}, admission)
+	pollInterval := queue.PollInterval
+	if pollInterval <= 0 {
+		pollInterval = config.PollInterval
+	}
+	var failures int
+	for admission.Err() == nil {
+		progress, err := runAttempt(attempts, config.AttemptTimeout, queue)
+		if err == nil {
+			failures = 0
+			if progress {
+				continue
+			}
+		} else {
+			failures++
+		}
+		delay := pollInterval
+		if failures > 0 {
+			policy := Policy{RetryBase: delay, RetryLimit: max(delay, 30*time.Second)}
+			delay = policy.delay(failures - 1)
+		}
+		timer := time.NewTimer(delay)
+		select {
+		case <-admission.Done():
+		case <-timer.C:
+		}
+		timer.Stop()
+	}
+}
+
+func runAttempt(ctx context.Context, timeout time.Duration, queue Queue) (bool, error) {
+	attempt, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	attempt, span := telemetry.StartWorkerSpan(attempt, queue.Name)
+	started := time.Now()
+	progress, err := queue.Run(attempt)
+	outcome := telemetry.NormalizeWorkerOutcome(progress, err)
+	telemetry.FinishWorkerSpan(span, outcome, err)
+	telemetry.RecordWorkerRun(attempt, queue.Name, time.Since(started), outcome)
+	if err != nil {
+		telemetry.RecordWorkerRetry(attempt, queue.Name, outcome)
+		attrs := append(telemetry.TraceLogAttrs(attempt), slog.String("queue", queue.Name), slog.String("error_type", fmt.Sprintf("%T", err)))
+		slog.LogAttrs(attempt, slog.LevelWarn, "background worker attempt failed", attrs...)
+	}
+	return progress, err
+}

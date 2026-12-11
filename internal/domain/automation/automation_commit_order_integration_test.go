@@ -2,6 +2,7 @@ package automation_test
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"strings"
 	"testing"
@@ -20,7 +21,7 @@ import (
 )
 
 func TestSQ6AutomationKeepsCommitOrderWithoutBlockingOtherRecordsOnPostgres(t *testing.T) {
-	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
 	db := pgfixture.Open(t, ctx)
 	world := projectfixture.New(db)
@@ -117,6 +118,112 @@ func TestSQ6AutomationKeepsCommitOrderWithoutBlockingOtherRecordsOnPostgres(t *t
 	must(t, err)
 	if advanced {
 		t.Fatal("automation ran a duplicate after all candidates were consumed")
+	}
+
+	// A blocked record exceeds the attempt deadline. The scoped transaction
+	// must release its locks and persist the retry despite the canceled context.
+	timed, timedEvent := create("Slow source")
+	timeOutAttempt := func() *sql.Tx {
+		t.Helper()
+		barrier, err := db.BeginTx(ctx, nil)
+		must(t, err)
+		t.Cleanup(func() { _ = barrier.Rollback() })
+		var projectID string
+		must(t, barrier.QueryRowContext(ctx, `SELECT id FROM projects
+			WHERE (tenant_id,id)=($1,$2) FOR SHARE`, admin.TenantID, project.ID).Scan(&projectID))
+		must(t, barrier.QueryRowContext(ctx, `SELECT pg_backend_pid() FROM records
+			WHERE (tenant_id,project_id,id)=($1,$2,$3) FOR NO KEY UPDATE`,
+			admin.TenantID, project.ID, timed.ID).Scan(&blocker))
+		attemptContext, cancelAttempt := context.WithTimeout(ctx, 3*time.Second)
+		defer cancelAttempt()
+		timedResult := make(chan error, 1)
+		go func() {
+			_, err := world.Automation.RunNextAutomation(attemptContext)
+			timedResult <- err
+		}()
+		pgfixture.WaitForBlockedStatement(t, ctx, db, blocker, "FROM records", timedResult)
+		if err := <-timedResult; err == nil || !errors.Is(attemptContext.Err(), context.DeadlineExceeded) {
+			t.Fatalf("blocked attempt returned %v with context %v", err, attemptContext.Err())
+		}
+		return barrier
+	}
+	timeoutBarrier := timeOutAttempt()
+	var attempts, receipts int
+	var jobKey, failureCode string
+	var delayed bool
+	must(t, db.QueryRowContext(ctx, `SELECT job_key, attempts, failure_code, available_at > clock_timestamp()
+		FROM background_job_leases WHERE (queue_kind,tenant_id,scope_id)=('automation_event',$1,$2) AND attempts > 0`,
+		admin.TenantID, project.ID).Scan(&jobKey, &attempts, &failureCode, &delayed))
+	if attempts != 1 || failureCode != "automation_worker_timeout" || !delayed {
+		t.Fatalf("timeout settlement attempts=%d code=%s delayed=%t", attempts, failureCode, delayed)
+	}
+	must(t, timeoutBarrier.Commit())
+	advancePeerRule, err := world.Automation.RunNextAutomation(ctx)
+	must(t, err)
+	must(t, db.QueryRowContext(ctx, `SELECT count(*) FROM automation_runs
+		WHERE (tenant_id,project_id,rule_id,trigger_event_id,status)=($1,$2,$3,$4,'succeeded')`,
+		admin.TenantID, project.ID, secondRule, timedEvent).Scan(&receipts))
+	if !advancePeerRule || receipts != 1 {
+		t.Fatalf("timed-out event lease stalled another rule: advanced=%t receipts=%d", advancePeerRule, receipts)
+	}
+
+	forceDue := func(attempts int) {
+		t.Helper()
+		_, err := db.ExecContext(ctx, `UPDATE background_job_leases SET attempts=$4,available_at=clock_timestamp()-interval '1 second'
+			WHERE (queue_kind,tenant_id,scope_id,job_key)=('automation_event',$1,$2,$3) AND blocked_at IS NULL`,
+			admin.TenantID, project.ID, jobKey, attempts)
+		must(t, err)
+	}
+	position := func() int64 {
+		t.Helper()
+		var current int64
+		must(t, db.QueryRowContext(ctx, `SELECT last_position FROM automation_rule_progress
+			WHERE (tenant_id,project_id,rule_id)=($1,$2,$3) ORDER BY rule_revision DESC LIMIT 1`,
+			admin.TenantID, project.ID, firstRule).Scan(&current))
+		return current
+	}
+	var failedSequence int64
+	must(t, db.QueryRowContext(ctx, `SELECT stream_sequence FROM event_relay_queue
+		WHERE (tenant_id,scope_kind,scope_id,event_id)=($1,'project',$2,$3)`,
+		admin.TenantID, project.ID, timedEvent).Scan(&failedSequence))
+	beforeFinal := position()
+	if beforeFinal >= failedSequence {
+		t.Fatalf("first rule overtook its retry: position=%d event=%d", beforeFinal, failedSequence)
+	}
+	forceDue(9)
+	finalBarrier := timeOutAttempt()
+	assertAwaitingFinalization := func() {
+		t.Helper()
+		var delayed, awaiting bool
+		must(t, db.QueryRowContext(ctx, `SELECT attempts,failure_code,available_at>clock_timestamp(),
+			blocked_at IS NULL AND lease_token IS NULL FROM background_job_leases
+			WHERE (queue_kind,tenant_id,scope_id,job_key)=('automation_event',$1,$2,$3)`,
+			admin.TenantID, project.ID, jobKey).Scan(&attempts, &failureCode, &delayed, &awaiting))
+		if attempts != 10 || failureCode != "automation_worker_timeout" || !delayed || !awaiting || position() != beforeFinal {
+			t.Fatalf("deferred terminal settlement attempts=%d code=%s delayed=%t awaiting=%t", attempts, failureCode, delayed, awaiting)
+		}
+	}
+	assertAwaitingFinalization()
+	forceDue(10)
+	probeFinal, stopFinal := context.WithTimeout(ctx, 3*time.Second)
+	defer stopFinal()
+	if advanced, err := world.Automation.RunNextAutomation(probeFinal); advanced || err != nil {
+		t.Fatalf("capped lease replayed business or advanced while the project lock was still held: %t, %v", advanced, err)
+	}
+	assertAwaitingFinalization()
+	must(t, finalBarrier.Commit())
+	forceDue(10)
+	advanced, err = world.Automation.RunNextAutomation(ctx)
+	must(t, err)
+	var terminalBlocked bool
+	must(t, db.QueryRowContext(ctx, `SELECT attempts,blocked_at IS NOT NULL AND lease_token IS NULL
+		FROM background_job_leases WHERE (queue_kind,tenant_id,scope_id,job_key)=('automation_event',$1,$2,$3)`,
+		admin.TenantID, project.ID, jobKey).Scan(&attempts, &terminalBlocked))
+	must(t, db.QueryRowContext(ctx, `SELECT count(*) FROM automation_runs
+		WHERE (tenant_id,project_id,rule_id,trigger_event_id)=($1,$2,$3,$4)`,
+		admin.TenantID, project.ID, firstRule, timedEvent).Scan(&receipts))
+	if !advanced || !terminalBlocked || attempts != 10 || position() != failedSequence || receipts != 0 {
+		t.Fatalf("terminal event had advanced=%t blocked=%t attempts=%d position=%d receipts=%d", advanced, terminalBlocked, attempts, position(), receipts)
 	}
 }
 
@@ -344,10 +451,47 @@ func TestAutomationResumesInCommitOrderAcrossRuleActivationOnPostgres(t *testing
 
 	orphan, orphanID := stage(ctx)
 	must(t, orphan.Commit())
+	orphanAnchor := anchorOf(orphanID)
 	_, err = db.ExecContext(ctx, `DELETE FROM event_outbox WHERE (tenant_id,project_id,event_id)=($1,$2,$3)`, admin.TenantID, project.ID, orphanID)
 	must(t, err)
 	advanced, err := world.Automation.RunNextAutomation(ctx)
 	if advanced || err == nil || !strings.Contains(err.Error(), "missing its matching outbox or audit entry") {
 		t.Fatalf("an incomplete relay row must surface an error without advancing: %v, %v", advanced, err)
 	}
+	var jobKey string
+	var attempt int
+	var delayed bool
+	must(t, db.QueryRowContext(ctx, `SELECT job_key, attempts, available_at > clock_timestamp()
+		FROM background_job_leases WHERE (queue_kind,tenant_id,scope_id)=('automation_event',$1,$2)`,
+		admin.TenantID, project.ID).Scan(&jobKey, &attempt, &delayed))
+	if attempt != 1 || !delayed {
+		t.Fatalf("orphan retry has attempts=%d delayed=%t, want one delayed attempt", attempt, delayed)
+	}
+	later, laterID := stage(ctx)
+	must(t, later.Commit())
+	idle()
+	for n := 2; n <= 10; n++ {
+		_, err := db.ExecContext(ctx, `UPDATE background_job_leases SET available_at = clock_timestamp() - interval '1 second'
+			WHERE (queue_kind,tenant_id,scope_id,job_key)=('automation_event',$1,$2,$3)`,
+			admin.TenantID, project.ID, jobKey)
+		must(t, err)
+		advanced, err := world.Automation.RunNextAutomation(ctx)
+		if advanced != (n == 10) || err == nil || !strings.Contains(err.Error(), "missing its matching outbox or audit entry") {
+			t.Fatalf("orphan attempt %d: advanced=%t, err=%v", n, advanced, err)
+		}
+	}
+	var blocked bool
+	var position int64
+	must(t, db.QueryRowContext(ctx, `SELECT attempts, blocked_at IS NOT NULL AND lease_token IS NULL
+		FROM background_job_leases WHERE (queue_kind,tenant_id,scope_id,job_key)=('automation_event',$1,$2,$3)`,
+		admin.TenantID, project.ID, jobKey).Scan(&attempt, &blocked))
+	must(t, db.QueryRowContext(ctx, `SELECT last_position FROM automation_rule_progress
+		WHERE (tenant_id,project_id,rule_id,rule_revision)=($1,$2,$3,$4)`,
+		admin.TenantID, project.ID, ruleID, activeRevision).Scan(&position))
+	if attempt != 10 || !blocked || position != orphanAnchor.sequence {
+		t.Fatalf("orphan attempt=%d blocked=%t position=%d, want DLQ and sequence %d", attempt, blocked, position, orphanAnchor.sequence)
+	}
+	claim(activeRevision, anchorOf(laterID))
+	acknowledgeAutomationOutput(activeRevision)
+	idle()
 }
