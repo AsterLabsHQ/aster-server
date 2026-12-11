@@ -83,7 +83,9 @@ func TestMemberNotificationFiltersAndProjectMarkRead(t *testing.T) {
 	_, err = notifications.MemberNotifications(ctx, notificationSubject(recipient), query)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
 
-	marked, err := notifications.MarkAllMemberNotificationsRead(ctx, notificationSubject(recipient), firstProject)
+	all, err := notifications.MemberNotifications(ctx, notificationSubject(recipient), notificationfixture.MemberNotificationQuery{UnreadOnly: true})
+	must(t, err)
+	marked, err := notifications.MarkMemberNotificationsRead(ctx, notificationSubject(recipient), firstProject, notificationReadSnapshots(all.Items...))
 	must(t, err)
 	if marked != 2 {
 		t.Fatalf("expected two notices marked in one project, got %d", marked)

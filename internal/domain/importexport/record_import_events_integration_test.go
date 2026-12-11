@@ -461,7 +461,7 @@ func TestRecordImportCompletionNotificationAndNoPerAssigneeSpamOnPostgres(t *tes
 	}
 
 	// Mark read works and clears unread count.
-	marked, err := notifications.MarkMemberNotificationRead(ctx, testSubject(admin), notice.ID)
+	marked, err := notifications.MarkMemberNotificationRead(ctx, testSubject(admin), notice.ID, notice.MergeCount)
 	must(t, err)
 	if marked.ReadAt == nil {
 		t.Fatalf("expected ReadAt to be populated after MarkMemberNotificationRead")

@@ -180,7 +180,7 @@ func TestRecordImportValueParsers(t *testing.T) {
 		{"2026-12-01 ~", "2026-12-01", ""},
 		{"~ 2026/12/15", "", "2026-12-15"},
 	} {
-		sched, err := parseImportSchedule(rules, tc.raw)
+		sched, err := parseImportSchedule(rules, tc.raw, false)
 		if err != nil || sched == nil || sched.StartDate != tc.start || sched.DueDate != tc.due {
 			t.Fatalf("parseImportSchedule(%q) = %+v, %v", tc.raw, sched, err)
 		}

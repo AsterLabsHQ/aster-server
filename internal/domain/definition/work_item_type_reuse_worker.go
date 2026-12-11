@@ -5,10 +5,14 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"strconv"
 	"time"
 
 	"ones.local/backend/internal/authz"
 	"ones.local/backend/internal/definitionkit"
+	platformdb "ones.local/backend/internal/platform/db"
+	"ones.local/backend/internal/platform/errs"
+	"ones.local/backend/internal/platform/jobs"
 )
 
 const (
@@ -20,43 +24,68 @@ const (
 // RunNextWorkItemTypeReuse processes one due link and pins both source and target
 // revisions. Every definition write shares the status and claim transaction.
 func (s *Service) RunNextWorkItemTypeReuse(ctx context.Context) (bool, error) {
+	const queue = "work_item_type_reuse"
+	rows, err := s.tx.DB().QueryContext(ctx, `SELECT r.tenant_id,r.target_project_id,r.id,r.next_attempt_at
+		FROM work_item_type_reuses r
+		WHERE r.state IN ('active','blocked') AND r.next_attempt_at<=statement_timestamp()
+		AND NOT EXISTS (SELECT 1 FROM background_job_leases lease
+			WHERE (lease.queue_kind,lease.tenant_id,lease.scope_id,lease.job_key) = ($1,r.tenant_id,r.target_project_id,
+				r.id||':'||((extract(epoch FROM r.next_attempt_at)*1000000)::bigint)::text)
+			AND (lease.leased_until>statement_timestamp() OR lease.blocked_at IS NOT NULL))
+		ORDER BY r.next_attempt_at,r.id LIMIT 16`, queue)
+	if err != nil {
+		return false, err
+	}
+	type candidate struct {
+		key jobs.Key
+		id  string
+		due time.Time
+	}
+	candidates, err := platformdb.ScanRows(rows, func(row platformdb.RowScanner) (candidate, error) {
+		result := candidate{key: jobs.Key{Queue: queue}}
+		err := row.Scan(&result.key.TenantID, &result.key.ScopeID, &result.id, &result.due)
+		result.key.ID = result.id + ":" + strconv.FormatInt(result.due.UnixMicro(), 10)
+		return result, err
+	})
+	if err != nil {
+		return false, err
+	}
+	// A publication can restart an exhausted link. Each scheduled generation
+	// has its own lease whereas failures are counted across generations on the link.
+	store := jobs.NewStore(s.tx.DB(), jobs.Policy{MaxAttempts: 1})
+	for _, candidate := range candidates {
+		lease, err := store.Claim(ctx, candidate.key)
+		if err != nil {
+			return false, err
+		}
+		if lease == nil {
+			continue
+		}
+		worked, err := s.runClaimedWorkItemTypeReuse(ctx, store, lease, candidate.id, candidate.due)
+		if worked || err != nil {
+			return worked, err
+		}
+	}
+	return false, nil
+}
+
+func (s *Service) runClaimedWorkItemTypeReuse(ctx context.Context, store *jobs.Store, lease *jobs.Lease, id string, dueAt time.Time) (bool, error) {
+	ctx, stop := store.KeepAlive(ctx, lease)
+	defer func() {
+		stop()
+		_ = store.Release(ctx, lease)
+	}()
+	tenant, project := lease.Key.TenantID, lease.Key.ScopeID
 	var worked bool
 	var returnErr error
 	txErr := s.tx.ReadWrite(ctx, func(tx *sql.Tx) error {
-		var tenant, project, id string
-		err := tx.QueryRowContext(ctx, `SELECT tenant_id,target_project_id,id FROM work_item_type_reuses
-			WHERE state IN ('active','blocked') AND next_attempt_at<=clock_timestamp()
-			ORDER BY next_attempt_at,id LIMIT 1`).Scan(&tenant, &project, &id)
+		scope := configScope{service: s, tx: tx, tenant: tenant, project: project, reuseWriteID: id}
+		item, err := scope.lockReuseGeneration(ctx, id, dueAt)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
 		}
 		if err != nil {
 			return err
-		}
-		scope := configScope{service: s, tx: tx, tenant: tenant, project: project, reuseWriteID: id}
-		if err := lockTenantDirectory(ctx, tx, tenant, false); err != nil {
-			return err
-		}
-		item, err := readWorkItemTypeReuse(ctx, scope, id, false)
-		if err != nil {
-			return err
-		}
-		if err := scope.lockWorkItemTypeReuseEndpoints(ctx, item); err != nil {
-			return err
-		}
-		item, err = readWorkItemTypeReuse(ctx, scope, id, true)
-		if err != nil {
-			return err
-		}
-		if !item.dueAt.Valid || (item.State != "active" && item.State != "blocked") {
-			return nil
-		}
-		var due bool
-		if err := tx.QueryRowContext(ctx, `SELECT $1::timestamptz <= clock_timestamp()`, item.dueAt.Time).Scan(&due); err != nil {
-			return err
-		}
-		if !due {
-			return nil
 		}
 		if _, err := tx.ExecContext(ctx, `SAVEPOINT apply_type_reuse`); err != nil {
 			return err
@@ -77,7 +106,7 @@ func (s *Service) RunNextWorkItemTypeReuse(ctx context.Context) (bool, error) {
 			authorityErr = scope.updateWorkItemTypeReuseAttempt(runCtx, actor, item, next)
 			if authorityErr == nil {
 				worked = true
-				return nil
+				return store.Complete(runCtx, tx, lease)
 			}
 		}
 		if _, rbErr := tx.ExecContext(runCtx, `ROLLBACK TO SAVEPOINT apply_type_reuse`); rbErr != nil {
@@ -110,13 +139,77 @@ func (s *Service) RunNextWorkItemTypeReuse(ctx context.Context) (bool, error) {
 			}
 			worked = true
 			returnErr = errors.Join(authorityErr, err)
-			return nil
+			return settleReuseLease(runCtx, tx, store, lease, next.SyncStopped)
 		}
 		worked = true
 		returnErr = authorityErr
-		return nil
+		return settleReuseLease(runCtx, tx, store, lease, next.SyncStopped)
 	})
-	return worked, errors.Join(returnErr, txErr)
+	if txErr == nil {
+		return worked, returnErr
+	}
+	if errors.Is(txErr, jobs.ErrLeaseLost) {
+		return false, nil
+	}
+	settle, cancel := jobs.SettlementContext(ctx)
+	defer cancel()
+	settleErr := s.tx.ReadWrite(settle, func(tx *sql.Tx) error {
+		scope := configScope{service: s, tx: tx, tenant: tenant, project: project, reuseWriteID: id}
+		// The failure path writes only retry state. Lock the generation row
+		// without reacquiring the endpoint locks that may have timed out.
+		item, err := scope.readLockedReuseGeneration(settle, id, dueAt)
+		if errors.Is(err, sql.ErrNoRows) {
+			return store.Complete(settle, tx, lease)
+		}
+		if err != nil {
+			return err
+		}
+		next := failedWorkItemTypeReuseAttempt(item)
+		if err := scope.persistWorkItemTypeReuseAttempt(settle, next, true); err != nil {
+			return err
+		}
+		return settleReuseLease(settle, tx, store, lease, next.SyncStopped)
+	})
+	if errors.Is(settleErr, jobs.ErrLeaseLost) {
+		return false, nil
+	}
+	return true, errors.Join(returnErr, txErr, settleErr)
+}
+
+func (scope configScope) lockReuseGeneration(ctx context.Context, id string, due time.Time) (workItemTypeReuseState, error) {
+	if err := lockTenantDirectory(ctx, scope.tx, scope.tenant, false); err != nil {
+		return workItemTypeReuseState{}, err
+	}
+	item, err := readWorkItemTypeReuse(ctx, scope, id, false)
+	if errs.HasCode(err, "work_item_type_reuse_not_found") {
+		return item, sql.ErrNoRows
+	}
+	if err != nil {
+		return item, err
+	}
+	if err := scope.lockWorkItemTypeReuseEndpoints(ctx, item); err != nil {
+		return item, err
+	}
+	return scope.readLockedReuseGeneration(ctx, id, due)
+}
+
+func (scope configScope) readLockedReuseGeneration(ctx context.Context, id string, due time.Time) (workItemTypeReuseState, error) {
+	item, err := readWorkItemTypeReuse(ctx, scope, id, true)
+	if errs.HasCode(err, "work_item_type_reuse_not_found") {
+		return item, sql.ErrNoRows
+	}
+	if err == nil && (!item.dueAt.Valid || !item.dueAt.Time.Equal(due) || (item.State != "active" && item.State != "blocked")) {
+		return item, sql.ErrNoRows
+	}
+	return item, err
+}
+
+func settleReuseLease(ctx context.Context, tx *sql.Tx, store *jobs.Store, lease *jobs.Lease, blocked bool) error {
+	if blocked {
+		_, err := store.FailTx(ctx, tx, lease, "work_item_type_reuse_retry_exhausted")
+		return err
+	}
+	return store.Complete(ctx, tx, lease)
 }
 
 func failedWorkItemTypeReuseAttempt(item workItemTypeReuseState) workItemTypeReuseState {
@@ -291,6 +384,9 @@ func (scope configScope) persistWorkItemTypeReuseAttempt(ctx context.Context, ne
 	delay := workItemTypeReusePollInterval
 	if next.State == "blocked" {
 		delay = workItemTypeReuseRetryInterval
+		if next.consecutiveFailures > 0 && next.IssueCode != "work_item_type_reuse_local_draft" {
+			delay = jobs.RetryDelay(next.consecutiveFailures - 1)
+		}
 	}
 	var delayMillis any
 	if !next.SyncStopped {

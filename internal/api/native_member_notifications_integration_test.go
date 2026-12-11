@@ -85,13 +85,13 @@ func TestSpaceAccessMemberNotificationsOnPostgres(t *testing.T) {
 	app := testworld.Actor{TenantID: owner.TenantID, AppID: "outside-inbox"}
 	_, err = notifications.MemberNotifications(ctx, notificationSubject(app), notificationfixture.MemberNotificationQuery{})
 	requireViewStatus(t, err, http.StatusForbidden)
-	_, err = notifications.MarkAllMemberNotificationsRead(ctx, notificationSubject(app), "")
+	_, err = notifications.MarkMemberNotificationsRead(ctx, notificationSubject(app), "", nil)
 	requireViewStatus(t, err, http.StatusForbidden)
 	mixed := app
 	mixed.MemberID = owner.MemberID
 	_, err = notifications.CountUnreadMemberNotifications(ctx, notificationSubject(mixed), "", "")
 	requireDomainError(t, err, http.StatusForbidden, "application_operation_forbidden")
-	_, err = notifications.MarkMemberNotificationRead(ctx, notificationSubject(mixed), firstPage.Items[0].ID)
+	_, err = notifications.MarkMemberNotificationRead(ctx, notificationSubject(mixed), firstPage.Items[0].ID, firstPage.Items[0].MergeCount)
 	requireDomainError(t, err, http.StatusForbidden, "application_operation_forbidden")
 	_, err = notifications.MemberMetricDigest(ctx, notificationSubject(mixed), firstPage.Items[0].ID)
 	requireDomainError(t, err, http.StatusForbidden, "application_operation_forbidden")
@@ -113,14 +113,14 @@ func TestSpaceAccessMemberNotificationsOnPostgres(t *testing.T) {
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
 	_, err = notifications.MemberNotifications(ctx, notificationSubject(owner), notificationfixture.MemberNotificationQuery{Limit: 1, Cursor: ownerFirst.NextCursor})
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
-	_, err = notifications.MarkMemberNotificationRead(ctx, notificationSubject(applicant), ownerFirst.Items[0].ID)
+	_, err = notifications.MarkMemberNotificationRead(ctx, notificationSubject(applicant), ownerFirst.Items[0].ID, ownerFirst.Items[0].MergeCount)
 	requireDomainError(t, err, http.StatusNotFound, "member_notification_not_found")
-	_, err = notifications.MarkMemberNotificationRead(ctx, notificationSubject(foreign), ownerFirst.Items[0].ID)
+	_, err = notifications.MarkMemberNotificationRead(ctx, notificationSubject(foreign), ownerFirst.Items[0].ID, ownerFirst.Items[0].MergeCount)
 	requireDomainError(t, err, http.StatusNotFound, "member_notification_not_found")
 
-	marked, err := notifications.MarkMemberNotificationRead(ctx, notificationSubject(owner), ownerFirst.Items[0].ID)
+	marked, err := notifications.MarkMemberNotificationRead(ctx, notificationSubject(owner), ownerFirst.Items[0].ID, ownerFirst.Items[0].MergeCount)
 	must(t, err)
-	markedAgain, err := notifications.MarkMemberNotificationRead(ctx, notificationSubject(owner), ownerFirst.Items[0].ID)
+	markedAgain, err := notifications.MarkMemberNotificationRead(ctx, notificationSubject(owner), ownerFirst.Items[0].ID, ownerFirst.Items[0].MergeCount)
 	must(t, err)
 	if marked.ReadAt == nil || markedAgain.ReadAt == nil || !marked.ReadAt.Equal(*markedAgain.ReadAt) {
 		t.Fatalf("reading the same item changed its receipt: %+v %+v", marked, markedAgain)
@@ -143,21 +143,22 @@ func TestSpaceAccessMemberNotificationsOnPostgres(t *testing.T) {
 	if tail := list(initialReviewer, notificationfixture.MemberNotificationQuery{Cursor: initialPage.NextCursor}); len(tail.Items) != 0 || tail.UnreadCount != 0 {
 		t.Fatalf("revoked reviewer cursor still exposed history: %+v", tail)
 	}
-	_, err = notifications.MarkMemberNotificationRead(ctx, notificationSubject(initialReviewer), initialPage.Items[0].ID)
+	_, err = notifications.MarkMemberNotificationRead(ctx, notificationSubject(initialReviewer), initialPage.Items[0].ID, initialPage.Items[0].MergeCount)
 	requireDomainError(t, err, http.StatusNotFound, "member_notification_not_found")
 	_, err = repo.Definition.SpaceAccessRequestDetail(ctx, definitionActorForAPITest(t, initialReviewer), space.ID, initialPage.Items[0].RequestID)
 	requireDomainError(t, err, http.StatusNotFound, "space_access_request_not_found")
-	changed, err := notifications.MarkAllMemberNotificationsRead(ctx, notificationSubject(initialReviewer), "")
+	changed, err := notifications.MarkMemberNotificationsRead(ctx, notificationSubject(initialReviewer), "", notificationReadSnapshots(initialPage.Items...))
 	must(t, err)
 	if changed != 0 {
 		t.Fatalf("bulk read changed revoked notifications: %d", changed)
 	}
-	changed, err = notifications.MarkAllMemberNotificationsRead(ctx, notificationSubject(owner), "")
+	ownerSnapshots := notificationReadSnapshots(ownerFirst.Items[0], ownerNext.Items[0])
+	changed, err = notifications.MarkMemberNotificationsRead(ctx, notificationSubject(owner), "", ownerSnapshots)
 	must(t, err)
 	if changed != 1 {
 		t.Fatalf("bulk read touched more than the remaining unread item: %d", changed)
 	}
-	changed, err = notifications.MarkAllMemberNotificationsRead(ctx, notificationSubject(owner), "")
+	changed, err = notifications.MarkMemberNotificationsRead(ctx, notificationSubject(owner), "", ownerSnapshots)
 	must(t, err)
 	if changed != 0 {
 		t.Fatalf("repeat bulk read reported changes: %d", changed)

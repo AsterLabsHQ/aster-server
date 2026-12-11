@@ -1,13 +1,359 @@
 package openplatform_test
 
 import (
+	"bytes"
 	"context"
+	"fmt"
 	"net/http"
 	"testing"
 	"time"
 
+	"ones.local/backend/internal/domain/openplatform"
+	platformdb "ones.local/backend/internal/platform/db"
+	"ones.local/backend/internal/platform/errs"
 	"ones.local/backend/internal/webhook"
 )
+
+func TestWebhookSubscriptionCapacityReservesPendingVerificationOnPostgres(t *testing.T) {
+	f := newEventTestFixture(t)
+	const installLimit = 32
+	admin := openplatform.EventActor{Subject: f.owner}
+	create := func(installation, endpoint string) (openplatform.EventSubscription, error) {
+		input := openplatform.CreateEventSubscriptionInput{
+			InstallationID: installation, ProjectID: f.project,
+			EventTypes: []string{publishedConfigEvent}, EndpointURL: endpoint,
+		}
+		if endpoint != "" {
+			input.SigningSeed = bytes.Repeat([]byte{7}, 32)
+		}
+		return f.service.CreateEventSubscription(f.ctx, admin, input)
+	}
+	newInstallation := func(index int) string {
+		t.Helper()
+		scopes := []string{"events:read", "events:manage"}
+		name := fmt.Sprintf("Webhook capacity %d", index)
+		app, err := f.service.CreateApplication(f.ctx, f.owner, "new-"+name, openplatform.CreateApplicationInput{Name: name, Scopes: scopes})
+		mustOpenPlatform(t, err)
+		credential, err := f.service.InstallApplication(f.ctx, f.owner, "install-"+name,
+			openplatform.InstallApplicationInput{ApplicationID: app.ID, Scopes: scopes})
+		mustOpenPlatform(t, err)
+		_, err = f.service.SetApplicationProjectGrant(f.ctx, f.owner, "grant-"+name, credential.Installation.ID, f.project, "viewer")
+		mustOpenPlatform(t, err)
+		return credential.Installation.ID
+	}
+	const endpoint = "https://events.example.test/hooks"
+	var reserved openplatform.EventSubscription
+	for range installLimit - 1 {
+		sub, err := create(f.installation, endpoint)
+		mustOpenPlatform(t, err)
+		reserved = sub
+	}
+	results := make(chan error, 2)
+	for range 2 {
+		go func() {
+			_, err := create(f.installation, endpoint)
+			results <- err
+		}()
+	}
+	accepted, limited := 0, 0
+	for range 2 {
+		err := <-results
+		if err == nil {
+			accepted++
+		} else if problem, ok := errs.As(err); ok && problem.Code == "webhook_installation_subscription_limit" {
+			limited++
+		} else {
+			t.Fatalf("unexpected capacity result: %v", err)
+		}
+	}
+	if accepted != 1 || limited != 1 {
+		t.Fatalf("concurrent final slot allowed %d and limited %d", accepted, limited)
+	}
+	if _, err := create(f.installation, ""); err != nil {
+		t.Fatalf("pull subscription was counted in the webhook capacity: %v", err)
+	}
+	second := newInstallation(2)
+	for range installLimit {
+		_, err := create(second, endpoint)
+		mustOpenPlatform(t, err)
+	}
+	third := newInstallation(3)
+	_, err := create(third, endpoint)
+	requireOpenPlatformError(t, err, http.StatusConflict, "webhook_project_subscription_limit")
+	mustOpenPlatform(t, f.service.DeleteEventSubscription(f.ctx, admin, reserved.ID))
+	_, err = create(third, endpoint)
+	mustOpenPlatform(t, err)
+}
+
+func TestWebhookDeliveryTenantIsolationAndExpiredLeaseRecoveryOnPostgres(t *testing.T) {
+	slow := newEventTestFixture(t)
+	fast := newEventTenantTestFixture(t, slow.ctx, slow.db, "events-tenant-z", "fast-project")
+	slow.subscribe(t, "https://slow.example.test/hooks")
+	fast.subscribe(t, "https://fast.example.test/hooks")
+	slow.publish(t, "slow-head", true, time.Now().UTC())
+	slow.publish(t, "slow-tail", true, time.Now().UTC())
+	fast.publish(t, "fast-head", true, time.Now().UTC())
+	for range 2 {
+		mustOpenPlatform(t, slow.service.EnqueueWebhookDeliveries(slow.ctx))
+	}
+	first, err := slow.service.LeaseWebhookDelivery(slow.ctx)
+	mustOpenPlatform(t, err)
+	if first == nil || first.Event.ID != "slow-head" {
+		t.Fatalf("first due tenant did not get its turn: %+v", first)
+	}
+
+	transportStarted := make(chan struct{})
+	releaseSlow := make(chan struct{})
+	slowDone := make(chan error, 1)
+	go func() {
+		slowDone <- slow.service.SendWebhookDelivery(slow.ctx, fixtureWebhookSender(func(ctx context.Context,
+			endpoint, id string, secret, payload []byte,
+		) (int, time.Duration, error) {
+			close(transportStarted)
+			select {
+			case <-releaseSlow:
+				return http.StatusNoContent, 0, nil
+			case <-ctx.Done():
+				return 0, 0, ctx.Err()
+			}
+		}), bytes.Repeat([]byte{3}, 32), *first)
+	}()
+	select {
+	case <-transportStarted:
+	case err := <-slowDone:
+		t.Fatalf("slow sender never started: %v", err)
+	case <-slow.ctx.Done():
+		t.Fatal(slow.ctx.Err())
+	}
+
+	replica := openplatform.NewService(platformdb.NewTxManager(slow.db))
+	healthy, err := replica.LeaseWebhookDelivery(slow.ctx)
+	mustOpenPlatform(t, err)
+	if healthy == nil || healthy.Event.ID != "fast-head" {
+		t.Fatalf("slow route held up a different tenant: %+v", healthy)
+	}
+	mustOpenPlatform(t, replica.FinishWebhookDelivery(slow.ctx, *healthy, webhook.DeliveryResult{StatusCode: http.StatusNoContent}))
+	if extra, err := replica.LeaseWebhookDelivery(slow.ctx); err != nil || extra != nil {
+		t.Fatalf("another instance exceeded the route's in-flight bound: %+v, %v", extra, err)
+	}
+
+	expire := func() {
+		t.Helper()
+		execOpenPlatform(t, slow.ctx, slow.db, `UPDATE event_webhook_deliveries
+			SET lease_expires_at=statement_timestamp()-interval '1 second'
+			WHERE (tenant_id,subscription_id,id)=($1,$2,$3)`, first.TenantID, first.SubscriptionID, first.ID)
+	}
+	previous := first
+	for attempt := 2; attempt <= 3; attempt++ {
+		expire()
+		candidate, err := replica.LeaseWebhookDelivery(slow.ctx)
+		mustOpenPlatform(t, err)
+		if candidate == nil || candidate.ID != first.ID || candidate.Attempt != attempt || candidate.LeaseToken == previous.LeaseToken {
+			t.Fatalf("recovered attempt %d changed delivery identity or reused lease: %+v", attempt, candidate)
+		}
+		mustOpenPlatform(t, slow.service.FinishWebhookDelivery(slow.ctx, *previous, webhook.DeliveryResult{StatusCode: http.StatusNoContent}))
+		ready, err := replica.CheckWebhookDelivery(slow.ctx, *candidate)
+		mustOpenPlatform(t, err)
+		if !ready {
+			t.Fatalf("old completion invalidated recovered attempt %d", attempt)
+		}
+		previous = candidate
+	}
+	close(releaseSlow)
+	mustOpenPlatform(t, <-slowDone)
+	mustOpenPlatform(t, replica.FinishWebhookDelivery(slow.ctx, *previous, webhook.DeliveryResult{StatusCode: http.StatusNoContent}))
+	tail, err := slow.service.LeaseWebhookDelivery(slow.ctx)
+	mustOpenPlatform(t, err)
+	if tail == nil || tail.Event.ID != "slow-tail" {
+		t.Fatalf("route did not continue after recovering the head: %+v", tail)
+	}
+}
+
+func TestWebhookDeliveryTenantLimitSpansRoutesAndReplicasOnPostgres(t *testing.T) {
+	f := newEventTestFixture(t)
+	for range 3 {
+		f.subscribe(t, "https://events.example.test/hooks")
+	}
+	f.publish(t, "shared-source", true, time.Now().UTC())
+	for range 3 {
+		mustOpenPlatform(t, f.service.EnqueueWebhookDeliveries(f.ctx))
+	}
+	replica := openplatform.NewService(platformdb.NewTxManager(f.db))
+	first, err := f.service.LeaseWebhookDelivery(f.ctx)
+	mustOpenPlatform(t, err)
+	second, err := replica.LeaseWebhookDelivery(f.ctx)
+	mustOpenPlatform(t, err)
+	if first == nil || second == nil || first.SubscriptionID == second.SubscriptionID {
+		t.Fatalf("tenant did not lease independent routes: %+v, %+v", first, second)
+	}
+	third, err := replica.LeaseWebhookDelivery(f.ctx)
+	mustOpenPlatform(t, err)
+	if third != nil {
+		t.Fatalf("replica exceeded tenant in-flight limit: %+v", third)
+	}
+	mustOpenPlatform(t, f.service.FinishWebhookDelivery(f.ctx, *first, webhook.DeliveryResult{StatusCode: http.StatusNoContent}))
+	third, err = replica.LeaseWebhookDelivery(f.ctx)
+	mustOpenPlatform(t, err)
+	if third == nil || third.SubscriptionID == first.SubscriptionID || third.SubscriptionID == second.SubscriptionID {
+		t.Fatalf("freeing one slot did not admit the pending route: %+v", third)
+	}
+}
+
+func TestWebhookDeliveryPreflightConsumesLeaseBudgetOnPostgres(t *testing.T) {
+	f := newEventTestFixture(t)
+	f.subscribe(t, "https://events.example.test/hooks")
+	f.publish(t, "preflight-expiry", true, time.Now().UTC())
+	job, err := f.service.LeaseWebhookDelivery(f.ctx)
+	mustOpenPlatform(t, err)
+	if job == nil {
+		t.Fatal("missing delivery to lease")
+	}
+	var expiresAt time.Time
+	mustOpenPlatform(t, f.db.QueryRowContext(f.ctx, `UPDATE event_webhook_deliveries
+		SET lease_expires_at=clock_timestamp()+interval '2 seconds'
+		WHERE (tenant_id,subscription_id,id)=($1,$2,$3) RETURNING lease_expires_at`,
+		job.TenantID, job.SubscriptionID, job.ID).Scan(&expiresAt))
+	lock, err := f.db.BeginTx(f.ctx, nil)
+	mustOpenPlatform(t, err)
+	defer lock.Rollback()
+	_, err = lock.ExecContext(f.ctx, `LOCK TABLE event_webhook_deliveries IN ACCESS EXCLUSIVE MODE`)
+	mustOpenPlatform(t, err)
+	var blockerPID int
+	mustOpenPlatform(t, lock.QueryRowContext(f.ctx, `SELECT pg_backend_pid()`).Scan(&blockerPID))
+
+	attempt, cancel := context.WithTimeout(f.ctx, 10*time.Second)
+	defer cancel()
+	called := make(chan struct{}, 1)
+	done := make(chan error, 1)
+	go func() {
+		done <- f.service.SendWebhookDelivery(attempt, fixtureWebhookSender(func(context.Context,
+			string, string, []byte, []byte,
+		) (int, time.Duration, error) {
+			called <- struct{}{}
+			return http.StatusNoContent, 0, nil
+		}), bytes.Repeat([]byte{3}, 32), *job)
+	}()
+	poll := time.NewTicker(10 * time.Millisecond)
+	defer poll.Stop()
+	for {
+		var startedBeforeExpiry, leaseExpired bool
+		mustOpenPlatform(t, f.db.QueryRowContext(attempt, `SELECT EXISTS (
+			SELECT 1 FROM pg_stat_activity WHERE datname=current_database() AND query_start < $2
+			AND $1 = ANY(pg_blocking_pids(pid))
+		), clock_timestamp() >= $2`, blockerPID, expiresAt).Scan(&startedBeforeExpiry, &leaseExpired))
+		if leaseExpired && startedBeforeExpiry {
+			break
+		}
+		select {
+		case <-poll.C:
+		case <-attempt.Done():
+			t.Fatal("sender preflight did not wait across the lease expiration")
+		}
+	}
+	mustOpenPlatform(t, lock.Commit())
+	mustOpenPlatform(t, <-done)
+	select {
+	case <-called:
+		t.Fatal("expired preflight reached the sender")
+	default:
+	}
+	recovered, err := f.service.LeaseWebhookDelivery(f.ctx)
+	mustOpenPlatform(t, err)
+	if recovered == nil || recovered.ID != job.ID || recovered.LeaseToken == job.LeaseToken {
+		t.Fatalf("expired preflight did not leave the original delivery recoverable: %+v", recovered)
+	}
+}
+
+func TestWebhookDeliveryInFlightSenderUsesEarlierLeaseDeadlineOnPostgres(t *testing.T) {
+	f := newEventTestFixture(t)
+	f.subscribe(t, "https://events.example.test/hooks")
+	f.publish(t, "transport-expiry", true, time.Now().UTC())
+	job, err := f.service.LeaseWebhookDelivery(f.ctx)
+	mustOpenPlatform(t, err)
+	if job == nil {
+		t.Fatal("missing delivery to lease")
+	}
+	execOpenPlatform(t, f.ctx, f.db, `UPDATE event_webhook_deliveries
+		SET lease_expires_at=clock_timestamp()+interval '2 seconds'
+		WHERE (tenant_id,subscription_id,id)=($1,$2,$3)`, job.TenantID, job.SubscriptionID, job.ID)
+	attempt, cancel := context.WithTimeout(f.ctx, 10*time.Second)
+	defer cancel()
+	parentDeadline, _ := attempt.Deadline()
+	var senderDeadline time.Time
+	var timedOut bool
+	mustOpenPlatform(t, f.service.SendWebhookDelivery(attempt, fixtureWebhookSender(func(ctx context.Context,
+		_, _ string, _, _ []byte,
+	) (int, time.Duration, error) {
+		senderDeadline, _ = ctx.Deadline()
+		if senderDeadline.IsZero() || !senderDeadline.Before(parentDeadline) || time.Until(senderDeadline) > 2*time.Second {
+			t.Fatalf("sender deadline %s did not fit inside the remaining lease", senderDeadline)
+		}
+		<-ctx.Done()
+		timedOut = ctx.Err() == context.DeadlineExceeded
+		return 0, 0, ctx.Err()
+	}), bytes.Repeat([]byte{3}, 32), *job))
+	if !timedOut || attempt.Err() != nil {
+		t.Fatalf("sender did not time out independently of its worker: deadline=%s, attempt=%v", senderDeadline, attempt.Err())
+	}
+}
+
+func TestWebhookDeliveryCircuitUsesDetachedTimeoutSettlementOnPostgres(t *testing.T) {
+	f := newEventTestFixture(t)
+	sub := f.subscribe(t, "https://slow.example.test/hooks")
+	f.publish(t, "timeout-delivery", true, time.Now().UTC())
+	replica := openplatform.NewService(platformdb.NewTxManager(f.db))
+	const queue = "webhook_delivery"
+	var deliveryID string
+	for i := 1; i <= 3; i++ {
+		job, err := f.service.LeaseWebhookDelivery(f.ctx)
+		mustOpenPlatform(t, err)
+		if job == nil || job.Attempt != i {
+			t.Fatalf("unexpected lease for timeout %d: %+v", i, job)
+		}
+		deliveryID = job.ID
+		attempt, cancel := context.WithCancel(f.ctx)
+		err = f.service.SendWebhookDelivery(attempt, fixtureWebhookSender(func(context.Context,
+			string, string, []byte, []byte,
+		) (int, time.Duration, error) {
+			cancel()
+			return 0, 0, context.DeadlineExceeded
+		}), bytes.Repeat([]byte{3}, 32), *job)
+		cancel()
+		mustOpenPlatform(t, err)
+
+		var status string
+		var timeouts int
+		var blocked bool
+		mustOpenPlatform(t, f.db.QueryRowContext(f.ctx, `SELECT d.status,s.consecutive_timeouts,
+			COALESCE(s.blocked_until > clock_timestamp(),false)
+			FROM event_webhook_deliveries d JOIN job_delivery_scopes s
+			ON (s.tenant_id,s.route_key)=(d.tenant_id,d.subscription_id)
+			WHERE (d.tenant_id,d.subscription_id,d.id,s.queue_kind)=($1,$2,$3,$4)`,
+			f.owner.TenantID(), sub.ID, job.ID, queue).Scan(&status, &timeouts, &blocked))
+		if status != "retrying" || timeouts != i || blocked != (i == 3) {
+			t.Fatalf("timeout %d state: %s, %d consecutive, blocked=%t", i, status, timeouts, blocked)
+		}
+		execOpenPlatform(t, f.ctx, f.db, `UPDATE event_webhook_deliveries SET next_attempt_at=clock_timestamp()
+			WHERE (tenant_id,subscription_id,id)=($1,$2,$3)`, f.owner.TenantID(), sub.ID, job.ID)
+	}
+	if job, err := replica.LeaseWebhookDelivery(f.ctx); err != nil || job != nil {
+		t.Fatalf("other replica ignored durable circuit: %+v, %v", job, err)
+	}
+	execOpenPlatform(t, f.ctx, f.db, `UPDATE job_delivery_scopes SET blocked_until = clock_timestamp() - interval '1 second'
+		WHERE (queue_kind,tenant_id,route_key)=($1,$2,$3)`, queue, f.owner.TenantID(), sub.ID)
+	probe, err := replica.LeaseWebhookDelivery(f.ctx)
+	mustOpenPlatform(t, err)
+	if probe == nil || probe.ID != deliveryID || probe.Attempt != 4 {
+		t.Fatalf("cooled route did not retry the same delivery: %+v", probe)
+	}
+	mustOpenPlatform(t, replica.FinishWebhookDelivery(f.ctx, *probe, webhook.DeliveryResult{StatusCode: http.StatusNoContent}))
+	var reset bool
+	mustOpenPlatform(t, f.db.QueryRowContext(f.ctx, `SELECT consecutive_timeouts=0 AND blocked_until IS NULL
+		FROM job_delivery_scopes WHERE (queue_kind,tenant_id,route_key)=($1,$2,$3)`, queue, f.owner.TenantID(), sub.ID).Scan(&reset))
+	if !reset {
+		t.Fatal("successful recovery probe did not reset the circuit")
+	}
+}
 
 func TestWebhookClaimSettlesOnlySelectedDueCandidatesOnPostgres(t *testing.T) {
 	f := newEventTestFixture(t)
@@ -27,9 +373,14 @@ func TestWebhookClaimSettlesOnlySelectedDueCandidatesOnPostgres(t *testing.T) {
 		if job == nil || job.Event.ID != eventID || job.Attempt != 1 {
 			t.Fatalf("expected initial attempt for %s, got %+v", eventID, job)
 		}
+		if eventID == expiredID {
+			mustOpenPlatform(t, f.service.FinishWebhookDelivery(f.ctx, *job, webhook.DeliveryResult{StatusCode: http.StatusServiceUnavailable}))
+		}
 	}
 	execOpenPlatform(t, f.ctx, f.db, `UPDATE event_webhook_deliveries
-		SET lease_expires_at = statement_timestamp()-interval '10 seconds', deadline_at = statement_timestamp()-interval '1 second'
+		SET lease_expires_at = CASE WHEN status='leased' THEN statement_timestamp()-interval '10 seconds' END,
+			next_attempt_at = CASE WHEN status='retrying' THEN statement_timestamp()-interval '10 seconds' END,
+			deadline_at = statement_timestamp()-interval '1 second'
 		WHERE (tenant_id, subscription_id) = ($1, $2) AND event_id = ANY($3::text[])`,
 		f.owner.TenantID(), sub.ID, []string{expiredID, revokedID})
 	execOpenPlatform(t, f.ctx, f.db, `UPDATE event_outbox SET customer_visible = false

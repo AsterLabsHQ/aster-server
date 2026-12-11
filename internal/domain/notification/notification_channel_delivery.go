@@ -11,6 +11,7 @@ import (
 	"ones.local/backend/internal/notificationkit"
 	"ones.local/backend/internal/platform/errs"
 	platformid "ones.local/backend/internal/platform/id"
+	"ones.local/backend/internal/platform/jobs"
 	"ones.local/backend/internal/webhook"
 )
 
@@ -64,40 +65,110 @@ type notificationChannelDeliveryLease struct {
 	deadline, expiresAt             time.Time
 }
 
-const notificationChannelLeaseEligibleSQL = `status IN ('pending','retrying','leased')
-	AND COALESCE(next_attempt_at,lease_expires_at)<=statement_timestamp()`
+const notificationChannelCandidatesPerPoll = 16
+
+const notificationChannelInflightSQL = `WITH inflight AS MATERIALIZED (
+	SELECT tenant_id, space_id, channel_id, count(*) OVER (PARTITION BY tenant_id) AS tenant_count
+	FROM notification_channel_deliveries
+	WHERE ($1::text = '' OR tenant_id = $1) AND status='leased' AND lease_expires_at > statement_timestamp()
+)`
+
+const notificationChannelRouteJoinSQL = ` LEFT JOIN job_delivery_scopes route
+	ON (route.queue_kind,route.tenant_id,route.route_key) = ($2,d.tenant_id,d.space_id || '/' || d.channel_id)`
+
+const notificationChannelLeaseEligibleSQL = `d.status IN ('pending','retrying','leased')
+	AND COALESCE(d.next_attempt_at,d.lease_expires_at)<=statement_timestamp()
+	AND (route.blocked_until IS NULL OR route.blocked_until<=statement_timestamp())
+	AND NOT EXISTS (SELECT 1 FROM inflight active WHERE active.tenant_id=d.tenant_id
+		AND ((active.space_id,active.channel_id)=(d.space_id,d.channel_id) OR active.tenant_count>=$3))`
 
 func (s *Service) leaseNotificationChannelDelivery(ctx context.Context) (notificationChannelDeliveryLease, error) {
+	ctx, cancel := jobs.AdmissionContext(ctx)
+	defer cancel()
+	skipped := make([]string, 0)
+	for range notificationChannelCandidatesPerPoll {
+		var tenantID string
+		var job notificationChannelDeliveryLease
+		err := s.tx.ReadWrite(ctx, func(tx *sql.Tx) error {
+			err := tx.QueryRowContext(ctx, notificationChannelInflightSQL+`
+				SELECT tenant_id FROM (
+					SELECT DISTINCT d.tenant_id, COALESCE(tenant_lane.last_claimed_at,'-infinity'::timestamptz) AS last_claimed_at
+					FROM notification_channel_deliveries d
+					LEFT JOIN job_delivery_scopes tenant_lane
+						ON (tenant_lane.queue_kind,tenant_lane.tenant_id,tenant_lane.route_key) = ($2,d.tenant_id,'')
+					`+notificationChannelRouteJoinSQL+`
+					WHERE `+notificationChannelLeaseEligibleSQL+` AND NOT (d.tenant_id = ANY($4::text[]))
+				) ready ORDER BY last_claimed_at,tenant_id LIMIT 1`,
+				"", jobs.NotificationChannelDeliveryQueue, jobs.DeliveryTenantLimit, skipped).Scan(&tenantID)
+			if errors.Is(err, sql.ErrNoRows) {
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			locked, err := jobs.TryLockDeliveryTenantTx(ctx, tx, jobs.NotificationChannelDeliveryQueue, tenantID)
+			if err != nil || !locked {
+				return err
+			}
+			job, err = claimNotificationChannelDeliveryTx(ctx, tx, tenantID)
+			if errors.Is(err, sql.ErrNoRows) {
+				return nil
+			}
+			return err
+		})
+		if err != nil || job.id != "" {
+			return job, err
+		}
+		if tenantID == "" {
+			break
+		}
+		skipped = append(skipped, tenantID)
+	}
+	return notificationChannelDeliveryLease{}, sql.ErrNoRows
+}
+
+func notificationChannelRouteKey(spaceID, channelID string) string {
+	return spaceID + "/" + channelID
+}
+
+func claimNotificationChannelDeliveryTx(ctx context.Context, tx *sql.Tx, tenantID string) (notificationChannelDeliveryLease, error) {
 	var job notificationChannelDeliveryLease
 	token, err := platformid.NewString()
 	if err != nil {
 		return job, err
 	}
 	job.token = token
-	err = s.tx.DB().QueryRowContext(ctx, `WITH due AS MATERIALIZED (
-		SELECT tenant_id,id,CASE
-			WHEN attempt_count>=$3 THEN 'retry_limit_reached'
-			WHEN deadline_at<=statement_timestamp() THEN 'retry_window_exhausted' END AS terminal_reason
-		FROM notification_channel_deliveries WHERE `+notificationChannelLeaseEligibleSQL+`
-		ORDER BY COALESCE(next_attempt_at,lease_expires_at),id LIMIT 1 FOR UPDATE SKIP LOCKED
+	err = tx.QueryRowContext(ctx, notificationChannelInflightSQL+`, due AS MATERIALIZED (
+		SELECT d.tenant_id,d.id,CASE
+			WHEN d.attempt_count>=$6 THEN 'retry_limit_reached'
+			WHEN d.deadline_at<=statement_timestamp() THEN 'retry_window_exhausted' END AS terminal_reason
+		FROM notification_channel_deliveries d `+notificationChannelRouteJoinSQL+`
+		WHERE d.tenant_id=$1 AND `+notificationChannelLeaseEligibleSQL+`
+		ORDER BY COALESCE(route.last_claimed_at,'-infinity'::timestamptz),COALESCE(d.next_attempt_at,d.lease_expires_at),d.id
+		LIMIT 1 FOR UPDATE OF d SKIP LOCKED
 	)
 	UPDATE notification_channel_deliveries d SET
 		status=CASE WHEN due.terminal_reason IS NULL THEN 'leased' ELSE 'failed' END,
 		attempt_count=attempt_count+(due.terminal_reason IS NULL)::integer,
 		last_attempt_at=CASE WHEN due.terminal_reason IS NULL THEN statement_timestamp() ELSE last_attempt_at END,
 		deadline_at=COALESCE(deadline_at,statement_timestamp()+interval '24 hours'),
-		lease_token=CASE WHEN due.terminal_reason IS NULL THEN $1::uuid END,
-		lease_expires_at=CASE WHEN due.terminal_reason IS NULL THEN statement_timestamp()+$2::integer*interval '1 second' END,
+		lease_token=CASE WHEN due.terminal_reason IS NULL THEN $4::uuid END,
+		lease_expires_at=CASE WHEN due.terminal_reason IS NULL THEN statement_timestamp()+$5::integer*interval '1 second' END,
 		next_attempt_at=NULL,
 		failure_reason=due.terminal_reason,
 		finished_at=CASE WHEN due.terminal_reason IS NOT NULL THEN statement_timestamp() END
 	FROM due WHERE (d.tenant_id,d.id)=(due.tenant_id,due.id)
 	RETURNING d.tenant_id,d.space_id,d.channel_id,d.channel_kind,d.channel_generation,d.id,d.project_id,COALESCE(d.record_id::text,''),d.run_id,
 		d.origin_kind,d.status,d.attempt_count,d.deadline_at,COALESCE(d.lease_expires_at,statement_timestamp())`,
-		token, int(webhook.DeliveryLeaseDuration/time.Second), maxNotificationChannelAttempts).
+		tenantID, jobs.NotificationChannelDeliveryQueue, jobs.DeliveryTenantLimit, token,
+		int(webhook.DeliveryLeaseDuration/time.Second), maxNotificationChannelAttempts).
 		Scan(&job.tenantID, &job.spaceID, &job.channelID, &job.kind, &job.generation, &job.id, &job.projectID, &job.recordID,
 			&job.runID, &job.originKind, &job.status, &job.attemptCount, &job.deadline, &job.expiresAt)
-	return job, err
+	if err != nil {
+		return notificationChannelDeliveryLease{}, err
+	}
+	return job, jobs.TouchDeliveryScopeTx(ctx, tx, jobs.NotificationChannelDeliveryQueue, tenantID,
+		notificationChannelRouteKey(job.spaceID, job.channelID))
 }
 
 // RunNextNotificationChannelDelivery advances one due delivery. Acquiring a
@@ -142,16 +213,25 @@ func lockNotificationDeliveryChannel(ctx context.Context, tx *sql.Tx, job notifi
 
 func (s *Service) deliverNotificationChannel(ctx context.Context, job notificationChannelDeliveryLease, sender NotificationChannelSender) error {
 	dispatch, err := s.prepareNotificationChannelDelivery(ctx, job)
-	if err != nil || dispatch == nil {
-		return err
+	if err != nil {
+		return errors.Join(err, s.settleNotificationChannelDelivery(ctx, job, webhook.DeliveryResult{FailureReason: "network_error"}, false))
+	}
+	if dispatch == nil {
+		return nil
 	}
 	send, cancel := context.WithTimeout(ctx, min(20*time.Second, time.Until(dispatch.deadline)))
 	defer cancel()
-	if send.Err() != nil {
-		return ctx.Err()
+	if err := send.Err(); err != nil {
+		return errors.Join(err, s.settleNotificationChannelDelivery(ctx, job, webhook.DeliveryResult{FailureReason: "network_error"}, false))
 	}
 	result := sender.SendNotificationChannel(send, job.kind, dispatch.endpoint, dispatch.secret, job.id, dispatch.content)
+	return s.settleNotificationChannelDelivery(ctx, job, result, true)
+}
 
+func (s *Service) settleNotificationChannelDelivery(attemptCtx context.Context, job notificationChannelDeliveryLease,
+	result webhook.DeliveryResult, transportAttempted bool) error {
+	ctx, cancel := jobs.SettlementContext(attemptCtx)
+	defer cancel()
 	tx, err := s.tx.DB().BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -162,7 +242,17 @@ func (s *Service) deliverNotificationChannel(ctx context.Context, job notificati
 		return err
 	}
 	status, reason, next := notificationChannelOutcome(result, job, now)
-	return finishNotificationChannelDelivery(ctx, tx, job, status, reason, result.StatusCode, next)
+	settled, err := updateNotificationChannelDelivery(ctx, tx, job, status, reason, result.StatusCode, next)
+	if err != nil {
+		return err
+	}
+	if settled && transportAttempted {
+		if err := jobs.RecordDeliveryOutcomeTx(ctx, tx, jobs.NotificationChannelDeliveryQueue, job.tenantID,
+			notificationChannelRouteKey(job.spaceID, job.channelID), result.FailureReason == "timeout"); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 type notificationChannelDispatch struct {
@@ -359,11 +449,20 @@ func notificationChannelOutcome(result webhook.DeliveryResult, job notificationC
 func finishNotificationChannelDelivery(ctx context.Context, tx *sql.Tx, job notificationChannelDeliveryLease,
 	status, reason string, statusCode int, next *time.Time,
 ) error {
+	if _, err := updateNotificationChannelDelivery(ctx, tx, job, status, reason, statusCode, next); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func updateNotificationChannelDelivery(ctx context.Context, tx *sql.Tx, job notificationChannelDeliveryLease,
+	status, reason string, statusCode int, next *time.Time,
+) (bool, error) {
 	var code any
 	if statusCode >= 100 && statusCode <= 599 {
 		code = statusCode
 	}
-	_, err := tx.ExecContext(ctx, `UPDATE notification_channel_deliveries
+	result, err := tx.ExecContext(ctx, `UPDATE notification_channel_deliveries
 		SET status=$4,failure_reason=NULLIF($5,''),last_status_code=COALESCE($6,last_status_code),
 			next_attempt_at=$7,lease_token=NULL,lease_expires_at=NULL,
 			finished_at=CASE WHEN $7::timestamptz IS NULL THEN statement_timestamp() END
@@ -371,7 +470,8 @@ func finishNotificationChannelDelivery(ctx context.Context, tx *sql.Tx, job noti
 		job.tenantID, job.id, job.token,
 		status, reason, code, next)
 	if err != nil {
-		return err
+		return false, err
 	}
-	return tx.Commit()
+	count, err := result.RowsAffected()
+	return count != 0, err
 }

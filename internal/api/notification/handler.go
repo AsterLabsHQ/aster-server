@@ -18,8 +18,8 @@ type Service interface {
 	MemberNotifications(context.Context, authz.Subject, domain.MemberNotificationQuery) (domain.MemberNotificationPage, error)
 	MemberMetricDigest(context.Context, authz.Subject, string) (domain.NotificationContent, error)
 	CountUnreadMemberNotifications(context.Context, authz.Subject, string, string) (int64, error)
-	MarkMemberNotificationRead(context.Context, authz.Subject, string) (domain.MemberNotification, error)
-	MarkAllMemberNotificationsRead(context.Context, authz.Subject, string) (int64, error)
+	MarkMemberNotificationRead(context.Context, authz.Subject, string, int) (domain.MemberNotification, error)
+	MarkMemberNotificationsRead(context.Context, authz.Subject, string, []domain.MemberNotificationReadSnapshot) (int64, error)
 	ListSpaceNotificationChannels(context.Context, authz.Subject, string) ([]domain.NotificationChannel, error)
 	GetSpaceNotificationChannel(context.Context, authz.Subject, string, string) (domain.NotificationChannel, error)
 	CreateSpaceNotificationChannel(context.Context, authz.Subject, string, string, domain.CreateNotificationChannelInput) (domain.NotificationChannelResult, error)
@@ -76,7 +76,7 @@ func (h *Handler) InboxDetailRoutes() []Route {
 	return []Route{
 		h.memberRoute(http.MethodPost, "/open/v1/me/notifications/{notificationId}:read", h.markMemberNotificationRead),
 		h.memberRoute(http.MethodGet, "/open/v1/me/notifications/{notificationId}/metric-digest", h.memberMetricDigest),
-		h.memberRoute(http.MethodPost, "/open/v1/me/notifications:mark-all-read", h.markAllMemberNotificationsRead),
+		h.memberRoute(http.MethodPost, "/open/v1/me/notifications:mark-all-read", h.markMemberNotificationsRead),
 	}
 }
 

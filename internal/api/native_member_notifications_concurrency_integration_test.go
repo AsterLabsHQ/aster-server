@@ -137,11 +137,11 @@ func TestMemberNotificationReadMarksRecheckRevokedReviewerAfterLockOnPostgres(t 
 	}
 	results := make(chan result, 2)
 	go func() {
-		_, err := notifications.MarkMemberNotificationRead(ctx, notificationSubject(reviewer), notification.ID)
+		_, err := notifications.MarkMemberNotificationRead(ctx, notificationSubject(reviewer), notification.ID, notification.MergeCount)
 		results <- result{operation: "single", err: err}
 	}()
 	go func() {
-		count, err := notifications.MarkAllMemberNotificationsRead(ctx, notificationSubject(reviewer), "")
+		count, err := notifications.MarkMemberNotificationsRead(ctx, notificationSubject(reviewer), "", notificationReadSnapshots(notification))
 		results <- result{operation: "bulk", count: count, err: err}
 	}()
 	for {

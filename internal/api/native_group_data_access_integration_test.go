@@ -63,14 +63,22 @@ func TestGroupDataReadsWritesAndEventRevocationOnPostgres(t *testing.T) {
 	}
 	subscription, err := repo.OpenPlatform.CreateEventSubscription(ctx, testSubscriptionActor(t, app), subscriptionInput)
 	must(t, err)
-	subscriptionInput.EndpointURL = "https://events.example.test/group-data"
-	subscriptionInput.SigningSeed = bytes.Repeat([]byte{0x38}, 32)
-	webhook, err := repo.OpenPlatform.CreateEventSubscription(ctx, testSubscriptionActor(t, app), subscriptionInput)
-	must(t, err)
-	prepared, err := repo.OpenPlatform.PrepareWebhookVerification(ctx, testSubscriptionActor(t, app), webhook.ID)
-	must(t, err)
-	_, err = repo.OpenPlatform.ActivateVerifiedWebhook(ctx, testSubscriptionActor(t, app), prepared)
-	must(t, err)
+	createWebhook := func(kind, endpoint string) string {
+		t.Helper()
+		input := subscriptionInput
+		input.EventTypes = []string{kind}
+		input.EndpointURL = endpoint
+		input.SigningSeed = bytes.Repeat([]byte{0x38}, 32)
+		hook, err := repo.OpenPlatform.CreateEventSubscription(ctx, testSubscriptionActor(t, app), input)
+		must(t, err)
+		prepared, err := repo.OpenPlatform.PrepareWebhookVerification(ctx, testSubscriptionActor(t, app), hook.ID)
+		must(t, err)
+		_, err = repo.OpenPlatform.ActivateVerifiedWebhook(ctx, testSubscriptionActor(t, app), prepared)
+		must(t, err)
+		return hook.ID
+	}
+	createdWebhookID := createWebhook("work_item.created", "https://events.example.test/group-data-created")
+	updatedWebhookID := createWebhook("work_item.updated", "https://events.example.test/group-data-updated")
 	create := func(typeID string, assignees ...string) workitemkit.Record {
 		t.Helper()
 		item, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemkit.CreateWorkItemInput{TypeID: typeID, Title: typeID, AssigneeIDs: assignees}, "")
@@ -123,19 +131,18 @@ func TestGroupDataReadsWritesAndEventRevocationOnPostgres(t *testing.T) {
 	if len(oldFeed.Items) != 3 {
 		t.Fatalf("initial project event visibility: %+v", oldFeed.Items)
 	}
-	leaseEvent := func(id, kind string) *openplatformfixture.WebhookJob {
+	leaseEvent := func(subscriptionID, id, kind string) *openplatformfixture.WebhookJob {
 		t.Helper()
 		job, err := repo.OpenPlatform.LeaseWebhookDelivery(ctx)
 		must(t, err)
-		if job == nil || job.SubscriptionID != webhook.ID || job.Event.Resource.ID != id || job.Event.Type != kind {
+		if job == nil || job.SubscriptionID != subscriptionID || job.Event.Resource.ID != id || job.Event.Type != kind {
 			t.Fatalf("unexpected webhook lease for %s/%s: %+v", id, kind, job)
 		}
 		return job
 	}
-	oldShotLease := leaseEvent(shot.ID, "work_item.created")
-	assetLease := leaseEvent(asset.ID, "work_item.created")
-	must(t, repo.OpenPlatform.FinishWebhookDelivery(ctx, *assetLease, openplatformfixture.WebhookDeliveryResult{StatusCode: 204}))
-	oldBudgetLease := leaseEvent(asset.ID, "work_item.updated")
+	// Two routes let both pre-adoption bodies remain in flight.
+	oldShotLease := leaseEvent(createdWebhookID, shot.ID, "work_item.created")
+	oldBudgetLease := leaseEvent(updatedWebhookID, asset.ID, "work_item.updated")
 	for _, job := range []*openplatformfixture.WebhookJob{oldShotLease, oldBudgetLease} {
 		ready, err := repo.OpenPlatform.CheckWebhookDelivery(ctx, *job)
 		must(t, err)
@@ -166,7 +173,10 @@ func TestGroupDataReadsWritesAndEventRevocationOnPostgres(t *testing.T) {
 		if ready {
 			t.Fatalf("historical webhook still permitted after group policy adoption: %+v", job.Event)
 		}
+		must(t, repo.OpenPlatform.FinishWebhookDelivery(ctx, *job, openplatformfixture.WebhookDeliveryResult{}))
 	}
+	assetLease := leaseEvent(createdWebhookID, asset.ID, "work_item.created")
+	must(t, repo.OpenPlatform.FinishWebhookDelivery(ctx, *assetLease, openplatformfixture.WebhookDeliveryResult{StatusCode: 204}))
 	_, err = repo.WorkItems.Record(ctx, workItemActorForAPITest(t, zhou), project.ID, shot.ID)
 	must(t, err)
 	for _, member := range []testworld.Actor{chen, app} {

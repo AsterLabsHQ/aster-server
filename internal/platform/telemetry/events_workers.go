@@ -96,6 +96,7 @@ type WorkerInstruments struct {
 	duration metric.Float64Histogram
 	runs     metric.Int64Counter
 	retries  metric.Int64Counter
+	runnable metric.Int64Gauge
 }
 
 type cachedWorkerInstruments struct {
@@ -131,11 +132,15 @@ func NewWorkerInstruments(mp metric.MeterProvider, tp trace.TracerProvider) *Wor
 		metric.WithDescription("Total background worker retries/failures scheduled for retry by worker and reason."),
 		metric.WithUnit("{retry}"),
 	)
+	runnable, _ := meter.Int64Gauge("ones.worker.runnable_observed",
+		metric.WithDescription("Whether the last successful automation polling probe observed at least one runnable job."),
+		metric.WithUnit("1"))
 	return &WorkerInstruments{
 		tracer:   tp.Tracer(workerInstrumentationScope),
 		duration: duration,
 		runs:     runs,
 		retries:  retries,
+		runnable: runnable,
 	}
 }
 
@@ -226,6 +231,20 @@ func RecordWorkerRun(ctx context.Context, workerName string, elapsed time.Durati
 // RecordWorkerRetry increments the global worker retry counter.
 func RecordWorkerRetry(ctx context.Context, workerName, reason string) {
 	defaultWorkerInstruments().RecordRetry(ctx, workerName, reason)
+}
+
+// RecordWorkerRunnable records a bounded eligibility observation from a real poll.
+func RecordWorkerRunnable(ctx context.Context, queue string, found bool) {
+	if !observedWorkerQueue(queue) {
+		return
+	}
+	if runnable := defaultWorkerInstruments().runnable; runnable != nil {
+		value := int64(0)
+		if found {
+			value = 1
+		}
+		runnable.Record(ctx, value, metric.WithAttributes(attribute.String(AttrQueue, queue)))
+	}
 }
 
 func maxInt64(a, b int64) int64 {

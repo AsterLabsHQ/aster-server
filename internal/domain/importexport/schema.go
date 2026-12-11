@@ -90,6 +90,7 @@ type recordImportSchemaContext struct {
 	byID               map[string]recordImportTarget
 	byName             map[string][]recordImportTarget
 	hierarchyRelations []Relation
+	date1904           bool
 }
 
 func (schema recordImportSchemaContext) writableTargets() []recordImportTarget {

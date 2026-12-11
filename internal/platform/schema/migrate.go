@@ -16,6 +16,7 @@ import (
 const (
 	baselineName    = "0001_baseline.sql"
 	eventStreamName = "0002_event_stream.sql"
+	jobsRuntimeName = "0003_jobs_runtime.sql"
 
 	DemoTenantID  = "demo"
 	DemoMemberID  = "producer"
@@ -27,6 +28,9 @@ var baselineSQL string
 
 //go:embed migrations/0002_event_stream.sql
 var eventStreamSQL string
+
+//go:embed migrations/0003_jobs_runtime.sql
+var jobsRuntimeSQL string
 
 //go:embed demo.sql
 var demoSQL string
@@ -57,6 +61,12 @@ func Migrate(ctx context.Context, db *sql.DB, hooks ...MigrationHook) error {
 	}
 	if err := applyMigration(ctx, tx, eventStreamName, eventStreamSQL, func() error {
 		_, err := tx.ExecContext(ctx, eventStreamSQL)
+		return err
+	}); err != nil {
+		return err
+	}
+	if err := applyMigration(ctx, tx, jobsRuntimeName, jobsRuntimeSQL, func() error {
+		_, err := tx.ExecContext(ctx, jobsRuntimeSQL)
 		return err
 	}); err != nil {
 		return err

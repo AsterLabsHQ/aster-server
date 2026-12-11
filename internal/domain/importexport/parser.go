@@ -2,11 +2,13 @@ package importexport
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/csv"
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"strconv"
 	"strings"
@@ -44,15 +46,19 @@ func StreamRecordImportFile(format string, reader io.Reader, onRow func(rowNumbe
 // StreamRecordImportFileContext streams rows from a UTF-8 CSV or XLSX file
 // while honoring context cancellation and strict expansion bounds.
 func StreamRecordImportFileContext(ctx context.Context, format string, reader io.Reader, onRow func(rowNumber int, cells []string) error) error {
+	return streamRecordImportFile(ctx, format, reader, nil, onRow)
+}
+
+func streamRecordImportFile(ctx context.Context, format string, reader io.Reader, date1904 *bool, onRow func(int, []string) error) error {
 	normalized, err := normalizeRecordImportFormat(format, "")
 	if err != nil {
 		return err
 	}
 	switch normalized {
 	case RecordImportFormatCSV:
-		return streamRecordImportCSV(ctx, reader, onRow)
+		return streamRecordImportCSV(ctx, reader, date1904, onRow)
 	case RecordImportFormatXLSX:
-		return streamRecordImportXLSX(ctx, reader, onRow)
+		return streamRecordImportXLSX(ctx, reader, date1904, onRow)
 	default:
 		return invalid("invalid_import_format", "文件格式仅支持 xlsx 或 csv")
 	}
@@ -63,6 +69,7 @@ type byteLimitReader struct {
 	limit    int64
 	read     int64
 	exceeded bool
+	newlines int
 }
 
 func (r *byteLimitReader) Read(p []byte) (int, error) {
@@ -75,6 +82,7 @@ func (r *byteLimitReader) Read(p []byte) (int, error) {
 	}
 	n, err := r.reader.Read(p)
 	r.read += int64(n)
+	r.newlines += bytes.Count(p[:n], []byte{'\n'})
 	if r.read > r.limit {
 		r.exceeded = true
 		return 0, importFileTooLargeError()
@@ -82,7 +90,7 @@ func (r *byteLimitReader) Read(p []byte) (int, error) {
 	return n, err
 }
 
-func streamRecordImportCSV(ctx context.Context, reader io.Reader, onRow func(rowNumber int, cells []string) error) error {
+func streamRecordImportCSV(ctx context.Context, reader io.Reader, date1904 *bool, onRow func(rowNumber int, cells []string) error) error {
 	limited := &byteLimitReader{reader: reader, limit: MaxRecordImportBytes}
 	buffered := bufio.NewReaderSize(limited, 32*1024)
 	if bom, err := buffered.Peek(3); err == nil && len(bom) == 3 && bom[0] == 0xEF && bom[1] == 0xBB && bom[2] == 0xBF {
@@ -92,8 +100,10 @@ func streamRecordImportCSV(ctx context.Context, reader io.Reader, onRow func(row
 	csvReader.FieldsPerRecord = -1
 	csvReader.LazyQuotes = false
 
-	rowNumber := 0
+	lastLine := 0
 	consecutiveEmpty := 0
+	var errorReport bool
+	columnLimit := MaxRecordImportColumns
 	var totalExpandedBytes int64
 	for {
 		if err := ctx.Err(); err != nil {
@@ -101,6 +111,9 @@ func streamRecordImportCSV(ctx context.Context, reader io.Reader, onRow func(row
 		}
 		cells, err := csvReader.Read()
 		if errors.Is(err, io.EOF) {
+			if limited.newlines > recordImportMaxPhysicalRows || consecutiveEmpty+max(0, limited.newlines-lastLine) > recordImportMaxConsecutiveEmptyRows {
+				return importEmptyRowGapError()
+			}
 			break
 		}
 		if limited.exceeded {
@@ -113,12 +126,39 @@ func streamRecordImportCSV(ctx context.Context, reader io.Reader, onRow func(row
 			}
 			return invalid("invalid_import_file", "CSV 文件格式无效，请确认编码为 UTF-8 且引号匹配")
 		}
-		rowNumber++
-		if rowNumber > recordImportMaxPhysicalRows {
+		rowNumber, _ := csvReader.FieldPos(0)
+		consecutiveEmpty += rowNumber - lastLine - 1
+		lastLine = rowNumber
+		for _, cell := range cells {
+			lastLine += strings.Count(cell, "\n")
+		}
+		if lastLine > recordImportMaxPhysicalRows || consecutiveEmpty > recordImportMaxConsecutiveEmptyRows {
 			return importEmptyRowGapError()
 		}
-		if len(cells) > MaxRecordImportColumns {
+		if rowNumber == 1 {
+			for i, cell := range cells {
+				marker, header, _ := strings.Cut(cell, ":")
+				if (marker == csvReportMarker || marker == csvReport1904Marker) &&
+					(header == importColError || header == "错误说明") {
+					if i == MaxRecordImportColumns {
+						columnLimit++
+					}
+					cells[i] = header
+					errorReport = true
+					if date1904 != nil {
+						*date1904 = marker == csvReport1904Marker
+					}
+					break
+				}
+			}
+		}
+		if len(cells) > columnLimit {
 			return importColumnLimitError()
+		}
+		if errorReport {
+			for i, cell := range cells {
+				cells[i] = strings.TrimPrefix(cell, "'")
+			}
 		}
 		var rowBytes int64
 		for _, cell := range cells {
@@ -187,14 +227,14 @@ func trimTrailingEmptyCells(cells []string, minLen int) []string {
 func parseRecordImportStream(schema recordImportSchemaContext, format string, reader io.Reader,
 	onDataRow func(rowNumber int, cells []string) error,
 ) (headerMode string, headerRows int, columns []RecordImportColumn, totalRows int, err error) {
-	return parseRecordImportStreamWithSource(context.Background(), onesRecordImportSource{}, schema, format, reader, onDataRow)
+	return parseRecordImportStreamWithSource(context.Background(), onesRecordImportSource{}, schema, format, reader, nil, onDataRow)
 }
 
 // parseRecordImportStreamWithSource streams a CSV or XLSX file, matches headers
 // via the selected source adapter against the work item type schema, enforces
 // the 5000 data row and 200 column limits without truncation, and invokes
 // onDataRow for each non-empty data row.
-func parseRecordImportStreamWithSource(ctx context.Context, source recordImportSource, schema recordImportSchemaContext, format string, reader io.Reader,
+func parseRecordImportStreamWithSource(ctx context.Context, source recordImportSource, schema recordImportSchemaContext, format string, reader io.Reader, date1904 *bool,
 	onDataRow func(rowNumber int, cells []string) error,
 ) (headerMode string, headerRows int, columns []RecordImportColumn, totalRows int, err error) {
 	var row1, row2 []string
@@ -206,9 +246,6 @@ func parseRecordImportStreamWithSource(ctx context.Context, source recordImportS
 		if isImportRowEmpty(trimmed) {
 			return nil
 		}
-		if len(trimmed) > MaxRecordImportColumns {
-			return importColumnLimitError()
-		}
 		totalRows++
 		if totalRows > MaxRecordImportRows {
 			return importRowLimitError()
@@ -219,7 +256,7 @@ func parseRecordImportStreamWithSource(ctx context.Context, source recordImportS
 		return nil
 	}
 
-	err = StreamRecordImportFileContext(ctx, format, reader, func(rowNum int, cells []string) error {
+	err = streamRecordImportFile(ctx, format, reader, date1904, func(rowNum int, cells []string) error {
 		if !row1Set {
 			trimmed := trimTrailingEmptyCells(cells, 0)
 			if isImportRowEmpty(trimmed) {
@@ -255,7 +292,9 @@ func parseRecordImportStreamWithSource(ctx context.Context, source recordImportS
 
 // ParseImportDate parses ISO dates, slash dates, datetime strings, and Excel
 // date cell renderings into canonical YYYY-MM-DD format.
-func ParseImportDate(raw string) (string, error) {
+func ParseImportDate(raw string) (string, error) { return parseImportDate(raw, false) }
+
+func parseImportDate(raw string, date1904 bool) (string, error) {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
 		return "", invalid("invalid_date", "日期不能为空")
@@ -292,8 +331,15 @@ func ParseImportDate(raw string) (string, error) {
 			return parsed.Format(time.DateOnly), nil
 		}
 	}
-	if serial, err := strconv.ParseFloat(trimmed, 64); err == nil && serial >= 1 && serial < 2958466 {
-		if parsed, err := excelize.ExcelDateToTime(serial, false); err == nil && parsed.Year() >= 1900 && parsed.Year() <= 9999 {
+	if serial, err := strconv.ParseFloat(trimmed, 64); err == nil && serial >= 0 && serial < 2958466 {
+		// The 1904 calendar has no fictitious leap day. Use the integral
+		// day so fractional serials near midnight cannot roll over.
+		if date1904 {
+			parsed := time.Date(1904, 1, 1, 0, 0, 0, 0, time.UTC).AddDate(0, 0, int(math.Floor(serial)))
+			if parsed.Year() <= 9999 {
+				return parsed.Format(time.DateOnly), nil
+			}
+		} else if parsed, err := excelize.ExcelDateToTime(serial, false); serial >= 1 && err == nil && parsed.Year() >= 1900 && parsed.Year() <= 9999 {
 			return parsed.UTC().Format(time.DateOnly), nil
 		}
 	}

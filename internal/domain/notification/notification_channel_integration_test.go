@@ -173,10 +173,12 @@ func (send channelIntegrationSender) SendNotificationChannel(ctx context.Context
 
 func seedNotificationChannelRun(t *testing.T, db *sql.DB, tenant, project, publisher string) {
 	t.Helper()
+	application := "app-" + tenant
+	installation := "installation-" + tenant
 	execNotification(t, db, `INSERT INTO applications (id,tenant_id,name,visibility,scopes)
-		VALUES ('app',$1,'Fixture App','private',ARRAY['work_items:read'])`, tenant)
+		VALUES ($2,$1,'Fixture App','private',ARRAY['work_items:read'])`, tenant, application)
 	execNotification(t, db, `INSERT INTO application_installations (tenant_id,id,application_id,authorized_scopes,secret_digest)
-		VALUES ($1,'installation','app',ARRAY['work_items:read'],$2)`, tenant, make([]byte, 32))
+		VALUES ($1,$2,$3,ARRAY['work_items:read'],$4)`, tenant, installation, application, make([]byte, 32))
 	ctx := t.Context()
 	tx, err := db.BeginTx(ctx, nil)
 	mustNotification(t, err)
@@ -186,8 +188,8 @@ func seedNotificationChannelRun(t *testing.T, db *sql.DB, tenant, project, publi
 	_, err = tx.ExecContext(ctx, `INSERT INTO automation_rule_revisions
 		(tenant_id,project_id,rule_id,revision,name,installation_id,authorization_id,enabled,trigger,conditions,action,
 			start_position,created_by_member_id,schedule_generation,schedule_active_since)
-		VALUES ($1,$2,'rule',1,'Scheduled updates','installation',1,true,'{"eventType":"automation.recurring_scheduled","schedule":{}}',
-			'[]','{"kind":"send_metric_digest"}',0,$3,1,statement_timestamp())`, tenant, project, publisher)
+		VALUES ($1,$2,'rule',1,'Scheduled updates',$4,1,true,'{"eventType":"automation.recurring_scheduled","schedule":{}}',
+			'[]','{"kind":"send_metric_digest"}',0,$3,1,statement_timestamp())`, tenant, project, publisher, installation)
 	mustNotification(t, err)
 	_, err = tx.ExecContext(ctx, `INSERT INTO automation_runs
 		(tenant_id,project_id,id,rule_id,rule_revision,trigger_position,status,scheduled_for,occurrence_date,schedule_generation)

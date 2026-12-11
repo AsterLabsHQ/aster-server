@@ -316,7 +316,7 @@ func (p *Provider) HTTP() *HTTPInstruments {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.httpInst == nil {
-		p.httpInst = NewHTTPInstruments(p.MeterProvider(), p.TracerProvider(), p.Propagator())
+		p.httpInst = NewHTTPInstruments(p.MeterProvider(), p.TracerProvider())
 	}
 	return p.httpInst
 }

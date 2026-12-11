@@ -114,7 +114,7 @@ func TestNotificationTemplateUsesLiveFieldAndRecordPermissions(t *testing.T) {
 	_, err = repo.WorkItems.UpdateRecord(ctx, workItemActorForAPITest(t, admin), first.ID, firstRecord.ID,
 		workitemkit.UpdateRecordTxInput{Revision: firstRecord.Revision, AssigneeIDs: []string{}, RoleAssignments: map[string][]string{}})
 	must(t, err)
-	marked, err := notifications.MarkMemberNotificationRead(ctx, identityTestSubject(t, recipient), visible[first.ID].ID)
+	marked, err := notifications.MarkMemberNotificationRead(ctx, identityTestSubject(t, recipient), visible[first.ID].ID, visible[first.ID].MergeCount)
 	must(t, err)
 	requireValue(marked, first, "***")
 	must(t, repo.Definition.RemoveProjectMember(ctx, definitionActorForAPITest(t, admin), first.ID, recipient.MemberID))

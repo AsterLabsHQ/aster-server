@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"ones.local/backend/internal/automationkit"
-	platformdb "ones.local/backend/internal/platform/db"
+	"ones.local/backend/internal/platform/jobs"
 )
 
 const automationDeadlineSettingsSQL = `
@@ -25,13 +25,6 @@ const automationScheduledAudienceSQL = `project_public_record_allows(
     item.attributes, kind.visibility, kind.read_group_ids, kind.visibility_rules)`
 
 var automationExecutorScopes = automationkit.ExecutorScopes()
-
-const lockScheduledAutomationProjectStart = `SELECT p.tenant_id, p.id FROM projects p
-    JOIN LATERAL (`
-
-const lockScheduledAutomationProjectEnd = `) due ON true
-    WHERE p.deleted_at IS NULL AND project_scope_is_active(p.tenant_id, p.id)
-    ORDER BY due.scheduled_for, p.tenant_id, p.id LIMIT 1 FOR UPDATE OF p SKIP LOCKED`
 
 // Both worker and preview use the same PostgreSQL civil-time conversion,
 // including the database's handling of DST gaps and repeated times.
@@ -111,7 +104,7 @@ const automationDeadlineNotSelfCreatedSQL = `NOT EXISTS (
 
 const automationDeadlineQueueSQL = `
 	SELECT r.rule_id, r.revision, source.id AS record_id, source.source_date, timer.scheduled_for,
-		source.node_id, source.node_attempt
+		source.node_id, source.node_attempt, job.id AS job_id
 	` + automationScheduledQueueRulesSQL + automationDeadlineSettingsSQL + `
 	CROSS JOIN LATERAL (SELECT
 		(r.created_at AT TIME ZONE settings.time_zone)::date - settings.offset_days - 1 AS earliest,
@@ -120,11 +113,15 @@ const automationDeadlineQueueSQL = `
 	JOIN LATERAL (` + automationDeadlineIndexedSourcesSQL + `
 	) source(id, source_date, node_id, node_attempt, reopened_at) ON true
 	` + automationDeadlineTimeSQL + `
+	CROSS JOIN LATERAL (SELECT '` + automationDeadlineJobs + `' AS queue_kind,
+		jsonb_build_array(r.rule_id,r.revision,source.id,to_char(source.source_date,'YYYY-MM-DD'),
+			source.node_id,source.node_attempt)::text AS id) job
 	WHERE (h.tenant_id, h.project_id) = (p.tenant_id, p.id)
 	AND r.enabled AND r.trigger_event_type = 'work_item.date_reached' AND r.recurrence_generation IS NULL
 	AND timer.scheduled_for BETWEEN r.created_at AND $1::timestamptz
 	AND ` + automationDeadlineAttemptBoundSQL + `
 	AND ` + automationDeadlineNotSelfCreatedSQL + `
+	AND ` + scheduledAutomationJobSelectedSQL + `
 	AND NOT EXISTS (SELECT 1 FROM automation_deadline_occurrences done
 		WHERE (done.tenant_id, done.project_id, done.rule_id, done.rule_revision, done.record_id, done.source_date,
 			done.node_id, done.node_attempt) =
@@ -145,108 +142,78 @@ type automationDeadlineCandidate struct {
 	automationDeadlineSchedule
 }
 
-// Recheck the scope in a fresh read-committed statement after locking the project.
-func (s *Service) scheduledAutomationProject(ctx context.Context, tx *sql.Tx, row *sql.Row) (string, string, error) {
-	var tenantID, projectID string
-	if err := row.Scan(&tenantID, &projectID); err != nil {
-		return "", "", err
-	}
-	active, err := s.collaborators.Worker.LockedProjectScopeActive(ctx, tx, tenantID, projectID)
-	if err != nil {
-		return "", "", err
-	}
-	if !active {
-		return "", "", sql.ErrNoRows
-	}
-	return tenantID, projectID, nil
-}
+func (candidate automationDeadlineCandidate) ruleIdentifier() string { return candidate.ruleID }
 
 // RunNextDeadlineAutomation consumes one due occurrence. Each project command
 // and this worker take the same project lock before acting on its records.
 func (s *Service) RunNextDeadlineAutomation(ctx context.Context, now time.Time) (bool, error) {
-	transaction, err := platformdb.BeginManaged(ctx, s.db, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
-	if err != nil {
-		return false, err
-	}
-	defer transaction.Rollback()
-	tx := transaction.Tx
 	now = now.UTC()
-	tenantID, projectID, err := s.scheduledAutomationProject(ctx, tx, tx.QueryRowContext(ctx,
-		lockScheduledAutomationProjectStart+automationDeadlineQueueSQL+lockScheduledAutomationProjectEnd, now, automationExecutorScopes))
-	if errors.Is(err, sql.ErrNoRows) {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
+	key, err := scanAutomationJob(ctx, s.db.QueryRowContext(ctx,
+		selectScheduledAutomationJobStart+automationDeadlineQueueSQL+selectScheduledAutomationJobEnd, now, automationExecutorScopes, ""), automationDeadlineJobs)
+	return runScheduledCandidate(s, ctx, key, err, now,
+		loadAutomationDeadlineCandidate, s.processAutomationDeadlineCandidate,
+		func(ctx context.Context, tx *sql.Tx, rule automationRuleRevision, candidate automationDeadlineCandidate) error {
+			_, err := consumeAutomationDeadline(ctx, tx, rule, candidate)
+			return err
+		})
+}
 
-	// Re-read schedules, rule revisions and authorization after the lock.
+func loadAutomationDeadlineCandidate(ctx context.Context, tx *sql.Tx, key jobs.Key, now time.Time) (automationDeadlineCandidate, error) {
 	var candidate automationDeadlineCandidate
-	var configRevision int64
-	err = tx.QueryRowContext(ctx, `SELECT due.rule_id, due.revision, due.record_id, due.source_date,
-		due.scheduled_for, due.node_id, due.node_attempt, COALESCE(p.current_config_revision, 0) FROM projects p
+	err := tx.QueryRowContext(ctx, `SELECT due.rule_id, due.revision, due.record_id, due.source_date,
+		due.scheduled_for, due.node_id, due.node_attempt FROM projects p
 		JOIN LATERAL (`+automationDeadlineQueueSQL+`) due ON true
-		WHERE (p.tenant_id, p.id) = ($3,$4)`, now, automationExecutorScopes, tenantID, projectID).
+		WHERE (p.tenant_id, p.id) = ($4,$5)`, now, automationExecutorScopes, key.ID, key.TenantID, key.ScopeID).
 		Scan(&candidate.ruleID, &candidate.ruleRevision, &candidate.recordID, &candidate.sourceDate, &candidate.scheduledFor,
-			&candidate.nodeID, &candidate.nodeAttempt, &configRevision)
-	if errors.Is(err, sql.ErrNoRows) {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	rule, err := loadAutomationRule(ctx, tx, tenantID, projectID, candidate.ruleID)
-	if err != nil {
-		return false, err
-	}
-	if err := s.processAutomationDeadlineCandidate(ctx, tx, rule, configRevision, candidate); err != nil {
-		return false, err
-	}
-	if err := transaction.Commit(); err != nil {
-		return false, err
-	}
-	return true, nil
+			&candidate.nodeID, &candidate.nodeAttempt)
+	return candidate, err
 }
 
 func (s *Service) processAutomationDeadlineCandidate(ctx context.Context, tx *sql.Tx, rule automationRuleRevision, configRevision int64,
-	candidate automationDeadlineCandidate) error {
+	candidate automationDeadlineCandidate) (bool, error) {
 	ctx, actor, err := s.loadAutomationRuleExecution(ctx, tx, rule, true)
 	if automationDomainCode(err) == "automation_authority_unavailable" {
-		return nil
+		return false, nil
 	}
 	if err != nil {
-		return err
+		return false, err
 	}
 	source, err := s.automationSourceRecord(ctx, tx, actor, rule, candidate.recordID)
 	if automationDomainCode(err) == "record_not_found" {
-		return nil
+		return false, nil
 	}
 	if err != nil || source.TypeID != rule.Trigger.TypeID {
-		return err
+		return false, err
 	}
 	allowed, err := automationDeadlineSourceAllowed(ctx, tx, rule)
 	if err != nil || !allowed {
-		return err
+		return false, err
 	}
-	var claimed int
-	err = tx.QueryRowContext(ctx, `INSERT INTO automation_deadline_occurrences
+	claimed, err := consumeAutomationDeadline(ctx, tx, rule, candidate)
+	if err != nil || !claimed {
+		return false, err
+	}
+	scheduledFor := candidate.scheduledFor.UTC()
+	err = s.processAutomationRun(ctx, tx, actor, rule, configRevision, source, automationRunTrigger{
+		scheduledFor: &scheduledFor, nodeID: candidate.nodeID, nodeAttempt: candidate.nodeAttempt,
+	})
+	return err == nil, err
+}
+
+func consumeAutomationDeadline(ctx context.Context, tx *sql.Tx, rule automationRuleRevision, candidate automationDeadlineCandidate) (bool, error) {
+	var inserted int
+	err := tx.QueryRowContext(ctx, `INSERT INTO automation_deadline_occurrences
 		(tenant_id, project_id, rule_id, rule_revision, record_id, source_date, node_id, node_attempt)
 		SELECT item.tenant_id, item.project_id, $3, $4::bigint, item.id, $6::date, $7::text, $8::integer
 		FROM records item WHERE (item.tenant_id, item.project_id, item.id) = ($1,$2,$5)
 			AND item.archived_at IS NULL AND item.deleted_at IS NULL
 		ON CONFLICT DO NOTHING RETURNING 1`,
 		rule.TenantID, rule.ProjectID, rule.ID, candidate.ruleRevision, candidate.recordID, candidate.sourceDate,
-		candidate.nodeID, candidate.nodeAttempt).Scan(&claimed)
+		candidate.nodeID, candidate.nodeAttempt).Scan(&inserted)
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil
+		return false, nil
 	}
-	if err != nil {
-		return err
-	}
-	scheduledFor := candidate.scheduledFor.UTC()
-	return s.processAutomationRun(ctx, tx, actor, rule, configRevision, source, automationRunTrigger{
-		scheduledFor: &scheduledFor, nodeID: candidate.nodeID, nodeAttempt: candidate.nodeAttempt,
-	})
+	return err == nil, err
 }
 
 func automationDeadlineSourceAllowed(ctx context.Context, tx *sql.Tx, rule automationRuleRevision) (bool, error) {

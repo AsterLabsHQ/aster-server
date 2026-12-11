@@ -40,7 +40,7 @@ func CheckRuntimeSchema(ctx context.Context, db *sql.DB) error {
 	view := pgx.Identifier{schema.String, "runtime_schema_status"}.Sanitize()
 	var migrated, privilegesReady bool
 	err = tx.QueryRowContext(ctx, `SELECT COALESCE($1::text[] <@ migrations, false), COALESCE(privileges_ready, false)
-		FROM `+view, []string{baselineName, eventStreamName}).Scan(&migrated, &privilegesReady)
+		FROM `+view, []string{baselineName, eventStreamName, jobsRuntimeName}).Scan(&migrated, &privilegesReady)
 	if errors.Is(err, sql.ErrNoRows) {
 		return RuntimeSchemaMissing
 	}

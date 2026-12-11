@@ -429,6 +429,8 @@ func (s *Service) CreateEventSubscription(ctx context.Context, actor EventActor,
 			if err != nil {
 				return err
 			}
+		} else if err := requireWebhookSubscriptionCapacity(ctx, tx, scope.Subject().TenantID(), scope.ProjectID(), input.InstallationID); err != nil {
+			return err
 		}
 		id, err := platformid.NewString()
 		if err != nil {
@@ -457,6 +459,32 @@ func (s *Service) CreateEventSubscription(ctx context.Context, actor EventActor,
 		return EventSubscription{}, err
 	}
 	return subscription, nil
+}
+
+const (
+	maxWebhookSubscriptionsPerInstallation = 32
+	maxWebhookSubscriptionsPerProject      = 64
+)
+
+// The caller holds both the project and installation locks. Pending verification
+// reserves capacity so concurrent activation cannot exceed either limit.
+func requireWebhookSubscriptionCapacity(ctx context.Context, tx *sql.Tx, tenantID, projectID, installationID string) error {
+	var byProject, byInstallation int
+	err := tx.QueryRowContext(ctx, `SELECT count(*) FILTER (WHERE s.project_id=$2),
+		count(*) FILTER (WHERE s.installation_id=$3)
+		FROM event_subscriptions s WHERE s.tenant_id=$1 AND (s.project_id=$2 OR s.installation_id=$3)
+		AND s.state IN ('pending_verification','active') AND s.endpoint_url IS NOT NULL AND s.signing_seed IS NOT NULL
+		AND `+webhookSubscriptionGrantActiveSQL, tenantID, projectID, installationID).Scan(&byProject, &byInstallation)
+	if err != nil {
+		return err
+	}
+	if byInstallation >= maxWebhookSubscriptionsPerInstallation {
+		return errs.Conflict("webhook_installation_subscription_limit", "当前应用安装的 Webhook 订阅已达上限")
+	}
+	if byProject >= maxWebhookSubscriptionsPerProject {
+		return errs.Conflict("webhook_project_subscription_limit", "当前项目的 Webhook 订阅已达上限")
+	}
+	return nil
 }
 
 func validEventEndpoint(raw string, seed []byte) bool {

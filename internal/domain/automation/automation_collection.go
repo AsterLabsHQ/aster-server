@@ -10,6 +10,7 @@ import (
 	"ones.local/backend/internal/authzsql"
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/platform/id"
+	"ones.local/backend/internal/platform/jobs"
 )
 
 const automationCollectionChunkSize = 50
@@ -17,14 +18,16 @@ const automationCollectionChunkSize = 50
 // Include unfinished batches regardless of whether their rule or application
 // is still enabled, so the worker can mark them canceled without running them.
 const automationCollectionQueueSQL = `
-	SELECT work.rule_id, work.batch_id, work.occurrence_date, work.scheduled_for
+	SELECT work.rule_id, work.batch_id, work.occurrence_date, work.scheduled_for, job.id AS job_id
 	FROM (
-		SELECT batch.rule_id, batch.id::text AS batch_id, batch.occurrence_date, batch.scheduled_for
+		SELECT batch.rule_id, batch.id::text AS batch_id, batch.occurrence_date, batch.scheduled_for,
+			jsonb_build_array('page',batch.id,batch.rule_revision,batch.cursor_position)::text AS occurrence_key
 		FROM automation_collection_batches batch
 		WHERE (batch.tenant_id, batch.project_id) = (p.tenant_id, p.id) AND batch.status = 'running'
 		AND batch.scheduled_for <= $1::timestamptz
 		UNION ALL
-		SELECT r.rule_id, ''::text, slot.local_date, slot.scheduled_for
+		SELECT r.rule_id, ''::text, slot.local_date, slot.scheduled_for,
+			jsonb_build_array('open',r.rule_id,r.revision,r.collection_generation,to_char(slot.local_date,'YYYY-MM-DD'))::text
 		` + automationScheduledQueueRulesSQL + `
 		JOIN LATERAL automation_collection_occurrence(r.trigger->'collection', r.collection_active_since,
 			$1::timestamptz, ` + automationCollectionLastDateSQL + `, false) slot ON true
@@ -34,6 +37,8 @@ const automationCollectionQueueSQL = `
 			WHERE (open_batch.tenant_id, open_batch.project_id, open_batch.rule_id) = (r.tenant_id, r.project_id, r.rule_id)
 			AND open_batch.status = 'running')
 	) work
+	CROSS JOIN LATERAL (SELECT '` + automationCollectionJobs + `' AS queue_kind, work.occurrence_key AS id) job
+	WHERE ` + scheduledAutomationJobSelectedSQL + `
 	ORDER BY work.scheduled_for, work.rule_id, work.batch_id LIMIT 1`
 
 type automationCollectionCandidate struct {
@@ -41,6 +46,8 @@ type automationCollectionCandidate struct {
 	occurrenceDate  time.Time
 	scheduledFor    time.Time
 }
+
+func (candidate automationCollectionCandidate) ruleIdentifier() string { return candidate.ruleID }
 
 type automationCollectionBatchState struct {
 	generation       int64
@@ -52,51 +59,33 @@ type automationCollectionBatchState struct {
 // RunNextAutomationCollection opens a due batch or advances one bounded page.
 // The project lock covers selection, permission checks, receipts and progress.
 func (s *Service) RunNextAutomationCollection(ctx context.Context, now time.Time) (bool, error) {
-	transaction, err := platformdb.BeginManaged(ctx, s.db, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
-	if err != nil {
-		return false, err
-	}
-	defer transaction.Rollback()
-	tx := transaction.Tx
 	now = now.UTC()
-	tenantID, projectID, err := s.scheduledAutomationProject(ctx, tx, tx.QueryRowContext(ctx,
-		lockScheduledAutomationProjectStart+automationCollectionQueueSQL+lockScheduledAutomationProjectEnd, now, automationExecutorScopes))
-	if errors.Is(err, sql.ErrNoRows) {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
+	key, err := scanAutomationJob(ctx, s.db.QueryRowContext(ctx,
+		selectScheduledAutomationJobStart+automationCollectionQueueSQL+selectScheduledAutomationJobEnd, now, automationExecutorScopes, ""), automationCollectionJobs)
+	return runScheduledCandidate(s, ctx, key, err, now, loadAutomationCollectionCandidate,
+		func(ctx context.Context, tx *sql.Tx, rule automationRuleRevision, configRevision int64, candidate automationCollectionCandidate) (bool, error) {
+			if candidate.batchID == "" {
+				return s.openAutomationCollection(ctx, tx, rule, configRevision, candidate)
+			}
+			return s.advanceAutomationCollection(ctx, tx, rule, configRevision, candidate)
+		},
+		func(ctx context.Context, tx *sql.Tx, rule automationRuleRevision, candidate automationCollectionCandidate) error {
+			if candidate.batchID == "" {
+				_, err := recordAutomationCollectionBatch(ctx, tx, rule, candidate, 0, "canceled")
+				return err
+			}
+			_, err := cancelAutomationCollection(ctx, tx, rule, candidate.batchID)
+			return err
+		})
+}
+
+func loadAutomationCollectionCandidate(ctx context.Context, tx *sql.Tx, key jobs.Key, now time.Time) (automationCollectionCandidate, error) {
 	var candidate automationCollectionCandidate
-	var configRevision int64
-	err = tx.QueryRowContext(ctx, `SELECT due.rule_id, due.batch_id, due.occurrence_date, due.scheduled_for,
-		COALESCE(p.current_config_revision,0) FROM projects p
+	err := tx.QueryRowContext(ctx, `SELECT due.rule_id, due.batch_id, due.occurrence_date, due.scheduled_for FROM projects p
 		JOIN LATERAL (`+automationCollectionQueueSQL+`) due ON true
-		WHERE (p.tenant_id, p.id) = ($3,$4)`, now, automationExecutorScopes, tenantID, projectID).
-		Scan(&candidate.ruleID, &candidate.batchID, &candidate.occurrenceDate, &candidate.scheduledFor, &configRevision)
-	if errors.Is(err, sql.ErrNoRows) {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	rule, err := loadAutomationRule(ctx, tx, tenantID, projectID, candidate.ruleID)
-	if err != nil {
-		return false, err
-	}
-	var advanced bool
-	if candidate.batchID == "" {
-		advanced, err = s.openAutomationCollection(ctx, tx, rule, configRevision, candidate)
-	} else {
-		advanced, err = s.advanceAutomationCollection(ctx, tx, rule, configRevision, candidate)
-	}
-	if err != nil {
-		return false, err
-	}
-	if err := transaction.Commit(); err != nil {
-		return false, err
-	}
-	return advanced, nil
+		WHERE (p.tenant_id, p.id) = ($4,$5)`, now, automationExecutorScopes, key.ID, key.TenantID, key.ScopeID).
+		Scan(&candidate.ruleID, &candidate.batchID, &candidate.occurrenceDate, &candidate.scheduledFor)
+	return candidate, err
 }
 
 func (s *Service) openAutomationCollection(ctx context.Context, tx *sql.Tx, rule automationRuleRevision, configRevision int64,
@@ -123,6 +112,11 @@ func (s *Service) openAutomationCollection(ctx context.Context, tx *sql.Tx, rule
 			return false, err
 		}
 	}
+	return recordAutomationCollectionBatch(ctx, tx, rule, candidate, cutoff, status)
+}
+
+func recordAutomationCollectionBatch(ctx context.Context, tx *sql.Tx, rule automationRuleRevision,
+	candidate automationCollectionCandidate, cutoff int64, status string) (bool, error) {
 	batchID, err := id.NewString()
 	if err != nil {
 		return false, err

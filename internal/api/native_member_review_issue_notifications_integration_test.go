@@ -68,7 +68,7 @@ func TestMemberReviewIssueNotificationsOnPostgres(t *testing.T) {
 			t.Fatalf("notification must link only to the issue and identify its author: %+v", item)
 		}
 	}
-	oldFollowerNotice := inbox(follower).Items[0].ID
+	oldFollowerNotice := inbox(follower).Items[0]
 	_, err = editViewFixtureDefinition(t, ctx, repo, admin, project.ID, func(definition *configmodel.ProjectDefinition) {
 		definition.Types[2].Visibility = "participants"
 	})
@@ -76,9 +76,10 @@ func TestMemberReviewIssueNotificationsOnPostgres(t *testing.T) {
 	if page := inbox(follower); len(page.Items) != 0 || page.UnreadCount != 0 {
 		t.Fatalf("inbox exposed a now-private issue: %+v", page)
 	}
-	_, err = notifications.MarkMemberNotificationRead(ctx, notificationSubject(follower), oldFollowerNotice)
+	_, err = notifications.MarkMemberNotificationRead(ctx, notificationSubject(follower), oldFollowerNotice.ID, oldFollowerNotice.MergeCount)
 	requireDomainError(t, err, http.StatusNotFound, "member_notification_not_found")
-	item, err := notifications.MarkMemberNotificationRead(ctx, notificationSubject(assignee), inbox(assignee).Items[0].ID)
+	assigneeNotice := inbox(assignee).Items[0]
+	item, err := notifications.MarkMemberNotificationRead(ctx, notificationSubject(assignee), assigneeNotice.ID, assigneeNotice.MergeCount)
 	must(t, err)
 	if item.ReadAt == nil || inbox(assignee).UnreadCount != 0 {
 		t.Fatal("visible review notice could not be marked read")

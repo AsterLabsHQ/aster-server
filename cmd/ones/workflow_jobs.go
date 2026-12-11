@@ -2,7 +2,10 @@ package main
 
 import (
 	"context"
-	"sync"
+	"time"
+
+	platformconfig "ones.local/backend/internal/platform/config"
+	"ones.local/backend/internal/platform/jobs"
 )
 
 type planningWorkflowWorker interface {
@@ -24,31 +27,32 @@ type definitionWorkflowWorker interface {
 
 type recordImportWorker interface {
 	RunNextRecordImport(context.Context) (bool, error)
+	CleanupExpiredRecordImports(context.Context) (int64, error)
 }
 
-func startWorkflowJobs(parent context.Context, planning planningWorkflowWorker, crossSpace crossSpaceWorkflowWorker, definitions definitionWorkflowWorker, imports recordImportWorker, workItems workItemWorkflowWorker) func() {
-	ctx, cancel := context.WithCancel(parent)
-	var workers sync.WaitGroup
-	workers.Go(func() {
-		runProjectRecordWorker(ctx, "cross-project plan reconciliation", planning.RunNextCrossProjectNodeStart)
-	})
-	workers.Go(func() {
-		runProjectRecordWorker(ctx, "cross-space synchronization", crossSpace.RunNextCrossSpaceSync)
-	})
-	workers.Go(func() {
-		runProjectRecordWorker(ctx, "project workflow upgrades", definitions.RunNextProjectWorkflowUpgrade)
-	})
-	workers.Go(func() {
-		runProjectRecordWorker(ctx, "work item type reuse", definitions.RunNextWorkItemTypeReuse)
-	})
-	workers.Go(func() {
-		runProjectRecordWorker(ctx, "record imports", imports.RunNextRecordImport)
-	})
-	workers.Go(func() {
-		runProjectRecordWorker(ctx, "member node submissions", workItems.RunNextRecordNodeIntent)
-	})
-	return func() {
-		cancel()
-		workers.Wait()
+type identityWorkflowWorker interface {
+	CleanupExpiredMemberSessions(context.Context) (int64, error)
+}
+
+func workerRunnerConfig(cfg platformconfig.WorkerConfig) jobs.RunnerConfig {
+	return jobs.RunnerConfig{
+		AttemptTimeout: cfg.AttemptTimeout, PollInterval: cfg.PollInterval, ShutdownTimeout: cfg.ShutdownTimeout,
 	}
+}
+
+func startWorkflowJobs(parent context.Context, cfg platformconfig.WorkerConfig, planning planningWorkflowWorker,
+	crossSpace crossSpaceWorkflowWorker, definitions definitionWorkflowWorker, imports recordImportWorker,
+	workItems workItemWorkflowWorker, identities identityWorkflowWorker,
+) func() {
+	group := jobs.Start(parent, workerRunnerConfig(cfg),
+		jobs.Queue{Name: "cross_project_node_start", Run: planning.RunNextCrossProjectNodeStart},
+		jobs.Queue{Name: "cross_space_sync", Run: crossSpace.RunNextCrossSpaceSync},
+		jobs.Queue{Name: "workflow_upgrade", Run: definitions.RunNextProjectWorkflowUpgrade},
+		jobs.Queue{Name: "work_item_type_reuse", Run: definitions.RunNextWorkItemTypeReuse},
+		jobs.Queue{Name: "record_import", Run: imports.RunNextRecordImport},
+		jobs.Queue{Name: "record_node_intent", Run: workItems.RunNextRecordNodeIntent},
+		jobs.Periodic("record_import_expiry", time.Minute, imports.CleanupExpiredRecordImports),
+		jobs.Periodic("member_session_expiry", time.Minute, identities.CleanupExpiredMemberSessions),
+	)
+	return group.Stop
 }

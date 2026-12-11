@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"ones.local/backend/internal/automationkit"
-	platformdb "ones.local/backend/internal/platform/db"
+	"ones.local/backend/internal/platform/jobs"
 )
 
 func isAutomationNodeDwell(trigger AutomationTrigger) bool {
@@ -70,7 +70,7 @@ const automationDwellTimeSQL = `
 
 const automationDwellQueueSQL = `
 	SELECT r.rule_id, r.revision, source.id AS record_id, source.node_id, source.entry_revision, source.entered_at,
-		source.status_id, timer.scheduled_for
+		source.status_id, timer.scheduled_for, job.id AS job_id
 	` + automationScheduledQueueRulesSQL + automationDwellSettingsSQL + `
 	CROSS JOIN LATERAL (SELECT r.created_at - settings.duration AS earliest,
 		$1::timestamptz - settings.duration AS latest) bounds
@@ -82,9 +82,12 @@ const automationDwellQueueSQL = `
 		AND plan.dwell_opened_at BETWEEN bounds.earliest AND bounds.latest
 	) source(id, node_id, entry_revision, entered_at, status_id) ON true
 	` + automationDwellTimeSQL + `
+	CROSS JOIN LATERAL (SELECT '` + automationDwellJobs + `' AS queue_kind,
+		jsonb_build_array(r.rule_id,r.revision,source.id,source.node_id,source.entry_revision)::text AS id) job
 	WHERE (h.tenant_id, h.project_id) = (p.tenant_id, p.id)
 	AND r.enabled AND r.trigger_event_type = 'work_item.dwell_elapsed'
 	AND timer.scheduled_for BETWEEN r.created_at AND $1::timestamptz
+	AND ` + scheduledAutomationJobSelectedSQL + `
 	AND NOT EXISTS (SELECT 1 FROM automation_dwell_occurrences done
 		WHERE (done.tenant_id, done.project_id, done.rule_id, done.rule_revision, done.record_id, done.node_id, done.entry_revision) =
 			(r.tenant_id, r.project_id, r.rule_id, r.revision, source.id, source.node_id, source.entry_revision))
@@ -112,86 +115,73 @@ type automationDwellCandidate struct {
 	automationDwellSchedule
 }
 
+func (candidate automationDwellCandidate) ruleIdentifier() string { return candidate.ruleID }
+
 // RunNextDwellAutomation executes one current dwell occurrence after obtaining
 // the same project lock as a status change or node action.
 func (s *Service) RunNextDwellAutomation(ctx context.Context, now time.Time) (bool, error) {
-	transaction, err := platformdb.BeginManaged(ctx, s.db, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
-	if err != nil {
-		return false, err
-	}
-	defer transaction.Rollback()
-	tx := transaction.Tx
 	now = now.UTC()
-	tenantID, projectID, err := s.scheduledAutomationProject(ctx, tx, tx.QueryRowContext(ctx,
-		lockScheduledAutomationProjectStart+automationDwellQueueSQL+lockScheduledAutomationProjectEnd, now, automationExecutorScopes))
-	if errors.Is(err, sql.ErrNoRows) {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
+	key, err := scanAutomationJob(ctx, s.db.QueryRowContext(ctx,
+		selectScheduledAutomationJobStart+automationDwellQueueSQL+selectScheduledAutomationJobEnd, now, automationExecutorScopes, ""), automationDwellJobs)
+	return runScheduledCandidate(s, ctx, key, err, now, loadAutomationDwellCandidate, s.processAutomationDwellCandidate,
+		func(ctx context.Context, tx *sql.Tx, rule automationRuleRevision, candidate automationDwellCandidate) error {
+			_, err := consumeAutomationDwell(ctx, tx, rule, candidate)
+			return err
+		})
+}
+
+func loadAutomationDwellCandidate(ctx context.Context, tx *sql.Tx, key jobs.Key, now time.Time) (automationDwellCandidate, error) {
 	var candidate automationDwellCandidate
-	var configRevision int64
-	err = tx.QueryRowContext(ctx, `SELECT due.rule_id, due.revision, due.record_id, due.node_id, due.entry_revision,
-		due.entered_at, due.status_id, due.scheduled_for, COALESCE(p.current_config_revision, 0) FROM projects p
+	err := tx.QueryRowContext(ctx, `SELECT due.rule_id, due.revision, due.record_id, due.node_id, due.entry_revision,
+		due.entered_at, due.status_id, due.scheduled_for FROM projects p
 		JOIN LATERAL (`+automationDwellQueueSQL+`) due ON true
-		WHERE (p.tenant_id, p.id) = ($3,$4)`, now, automationExecutorScopes, tenantID, projectID).
+		WHERE (p.tenant_id, p.id) = ($4,$5)`, now, automationExecutorScopes, key.ID, key.TenantID, key.ScopeID).
 		Scan(&candidate.ruleID, &candidate.ruleRevision, &candidate.recordID, &candidate.nodeID, &candidate.entryRevision,
-			&candidate.enteredAt, &candidate.statusID, &candidate.scheduledFor, &configRevision)
-	if errors.Is(err, sql.ErrNoRows) {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	rule, err := loadAutomationRule(ctx, tx, tenantID, projectID, candidate.ruleID)
-	if err != nil {
-		return false, err
-	}
-	if err := s.processAutomationDwellCandidate(ctx, tx, rule, configRevision, candidate); err != nil {
-		return false, err
-	}
-	if err := transaction.Commit(); err != nil {
-		return false, err
-	}
-	return true, nil
+			&candidate.enteredAt, &candidate.statusID, &candidate.scheduledFor)
+	return candidate, err
 }
 
 func (s *Service) processAutomationDwellCandidate(ctx context.Context, tx *sql.Tx, rule automationRuleRevision, configRevision int64,
-	candidate automationDwellCandidate) error {
+	candidate automationDwellCandidate) (bool, error) {
 	ctx, actor, err := s.loadAutomationRuleExecution(ctx, tx, rule, true)
 	if automationDomainCode(err) == "automation_authority_unavailable" {
-		return nil
+		return false, nil
 	}
 	if err != nil {
-		return err
+		return false, err
 	}
 	source, err := s.automationSourceRecord(ctx, tx, actor, rule, candidate.recordID)
 	if automationDomainCode(err) == "record_not_found" {
-		return nil
+		return false, nil
 	}
 	if err != nil || source.TypeID != rule.Trigger.TypeID {
-		return err
+		return false, err
 	}
-	var claimed int
-	err = tx.QueryRowContext(ctx, `INSERT INTO automation_dwell_occurrences
+	claimed, err := consumeAutomationDwell(ctx, tx, rule, candidate)
+	if err != nil || !claimed {
+		return false, err
+	}
+	enteredAt, scheduledFor := candidate.enteredAt.UTC(), candidate.scheduledFor.UTC()
+	err = s.processAutomationRun(ctx, tx, actor, rule, configRevision, source, automationRunTrigger{
+		scheduledFor: &scheduledFor, nodeID: candidate.nodeID, nodeAttempt: candidate.nodeAttempt(),
+		statusID: candidate.statusID, enteredAt: &enteredAt,
+	})
+	return err == nil, err
+}
+
+func consumeAutomationDwell(ctx context.Context, tx *sql.Tx, rule automationRuleRevision, candidate automationDwellCandidate) (bool, error) {
+	var inserted int
+	err := tx.QueryRowContext(ctx, `INSERT INTO automation_dwell_occurrences
 		(tenant_id, project_id, rule_id, rule_revision, record_id, node_id, entry_revision)
 		SELECT item.tenant_id, item.project_id, $3, $4::bigint, item.id, $6::text, $7::bigint
 		FROM records item WHERE (item.tenant_id, item.project_id, item.id) = ($1,$2,$5)
 			AND item.archived_at IS NULL AND item.deleted_at IS NULL
 		ON CONFLICT DO NOTHING RETURNING 1`,
-		rule.TenantID, rule.ProjectID, rule.ID, candidate.ruleRevision, source.ID, candidate.nodeID, candidate.entryRevision).Scan(&claimed)
+		rule.TenantID, rule.ProjectID, rule.ID, candidate.ruleRevision, candidate.recordID, candidate.nodeID, candidate.entryRevision).Scan(&inserted)
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil
+		return false, nil
 	}
-	if err != nil {
-		return err
-	}
-	enteredAt, scheduledFor := candidate.enteredAt.UTC(), candidate.scheduledFor.UTC()
-	return s.processAutomationRun(ctx, tx, actor, rule, configRevision, source, automationRunTrigger{
-		scheduledFor: &scheduledFor, nodeID: candidate.nodeID, nodeAttempt: candidate.nodeAttempt(),
-		statusID: candidate.statusID, enteredAt: &enteredAt,
-	})
+	return err == nil, err
 }
 
 func automationDwellPreview(ctx context.Context, tx *sql.Tx, rule automationRuleRevision, recordID, nodeID string) (*automationDwellSchedule, error) {

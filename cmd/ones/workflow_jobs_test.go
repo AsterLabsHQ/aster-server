@@ -13,6 +13,7 @@ import (
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 
 	platformconfig "ones.local/backend/internal/platform/config"
+	"ones.local/backend/internal/platform/jobs"
 	"ones.local/backend/internal/platform/telemetry"
 )
 
@@ -63,6 +64,13 @@ func (jobs observedWorkflowJobs) RunNextRecordNodeIntent(ctx context.Context) (b
 	return jobs.observe(ctx, "node-intent")
 }
 
+func (jobs observedWorkflowJobs) CleanupExpiredRecordImports(context.Context) (int64, error) {
+	return 0, nil
+}
+func (jobs observedWorkflowJobs) CleanupExpiredMemberSessions(context.Context) (int64, error) {
+	return 0, nil
+}
+
 func (jobs observedWorkflowJobs) observe(ctx context.Context, name string) (bool, error) {
 	jobs.started <- name
 	<-ctx.Done()
@@ -74,7 +82,7 @@ func TestWorkflowJobsStopJoinsAllWorkers(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	jobs := observedWorkflowJobs{started: make(chan string, 6), stopped: make(chan string, 6)}
-	stop := startWorkflowJobs(ctx, jobs, jobs, jobs, jobs, jobs)
+	stop := startWorkflowJobs(ctx, platformconfig.WorkerConfig{ShutdownTimeout: time.Second}, jobs, jobs, jobs, jobs, jobs, jobs)
 	defer stop()
 	started := map[string]bool{}
 	for range 6 {
@@ -120,14 +128,15 @@ func TestProjectRecordWorkerEmitsTelemetryMetricsAndSpans(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(t.Context())
 	var calls atomic.Int32
-	runProjectRecordWorker(ctx, "record imports", func(attemptCtx context.Context) (bool, error) {
+	group := jobs.Start(ctx, jobs.RunnerConfig{}, jobs.Queue{Name: "record_import", Run: func(context.Context) (bool, error) {
 		n := calls.Add(1)
 		if n == 1 {
 			return true, nil
 		}
 		cancel()
 		return false, errors.New("transient worker error")
-	})
+	}})
+	group.Wait()
 
 	if len(recorder.Ended()) < 2 {
 		t.Fatalf("expected at least 2 worker spans, got %d", len(recorder.Ended()))

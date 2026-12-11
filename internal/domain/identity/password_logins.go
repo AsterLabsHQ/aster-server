@@ -394,11 +394,15 @@ func lockPasswordSetupIssuer(ctx context.Context, tx *sql.Tx, tenantID, issuerID
 	return err
 }
 
-// storePasswordHash revokes the account's sessions, sparing only the one that requested the change.
+// storePasswordHash revokes old setup links and every session except the caller's.
 func storePasswordHash(ctx context.Context, tx *sql.Tx, userID uuid.UUID, hash string, keepSessionDigest []byte) error {
 	if _, err := tx.ExecContext(ctx, `UPDATE user_password_logins
 		SET password_hash = $2, password_set_at = clock_timestamp(), failed_attempts = 0, locked_until = NULL
 		WHERE user_id = $1`, userID, hash); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE user_password_setups SET revoked_at = GREATEST(clock_timestamp(), created_at)
+		WHERE user_id = $1 AND consumed_at IS NULL AND revoked_at IS NULL`, userID); err != nil {
 		return err
 	}
 	_, err := tx.ExecContext(ctx, `UPDATE member_sessions session SET revoked_at = clock_timestamp()

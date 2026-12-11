@@ -22,11 +22,10 @@ var httpDurationBuckets = []float64{0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1,
 
 // HTTPInstruments holds OTel metrics and tracing handles for the HTTP layer.
 type HTTPInstruments struct {
-	tracer     trace.Tracer
-	propagator propagation.TextMapPropagator
-	requests   metric.Int64Counter
-	errors     metric.Int64Counter
-	duration   metric.Float64Histogram
+	tracer   trace.Tracer
+	requests metric.Int64Counter
+	errors   metric.Int64Counter
+	duration metric.Float64Histogram
 }
 
 type cachedHTTPInstruments struct {
@@ -48,9 +47,8 @@ func sameProvider(a, b any) bool {
 	return a == b
 }
 
-// NewHTTPInstruments builds HTTP OTel instruments bound to mp, tp, and prop.
-// When prop is nil, StartServerSpan uses otel.GetTextMapPropagator().
-func NewHTTPInstruments(mp metric.MeterProvider, tp trace.TracerProvider, prop propagation.TextMapPropagator) *HTTPInstruments {
+// NewHTTPInstruments builds HTTP OTel instruments for the supplied providers.
+func NewHTTPInstruments(mp metric.MeterProvider, tp trace.TracerProvider) *HTTPInstruments {
 	if mp == nil {
 		mp = otel.GetMeterProvider()
 	}
@@ -75,11 +73,10 @@ func NewHTTPInstruments(mp metric.MeterProvider, tp trace.TracerProvider, prop p
 		metric.WithExplicitBucketBoundaries(httpDurationBuckets...),
 	)
 	return &HTTPInstruments{
-		tracer:     tp.Tracer(httpInstrumentationScope),
-		propagator: prop,
-		requests:   requests,
-		errors:     errorsCounter,
-		duration:   duration,
+		tracer:   tp.Tracer(httpInstrumentationScope),
+		requests: requests,
+		errors:   errorsCounter,
+		duration: duration,
 	}
 }
 
@@ -90,7 +87,7 @@ func defaultHTTPInstruments() *HTTPInstruments {
 		sameProvider(cached.mp, mp) && sameProvider(cached.tp, tp) {
 		return cached.inst
 	}
-	inst := NewHTTPInstruments(mp, tp, nil)
+	inst := NewHTTPInstruments(mp, tp)
 	globalHTTPInstruments.Store(&cachedHTTPInstruments{
 		mp:   mp,
 		tp:   tp,
@@ -99,20 +96,21 @@ func defaultHTTPInstruments() *HTTPInstruments {
 	return inst
 }
 
-// StartServerSpan extracts incoming W3C trace context from request headers and
-// starts an HTTP server span correlated with requestID.
+// StartServerSpan starts a locally sampled HTTP trace and links any incoming trace.
 func (h *HTTPInstruments) StartServerSpan(ctx context.Context, request *http.Request, requestID string) (context.Context, trace.Span) {
 	if h == nil {
 		h = defaultHTTPInstruments()
 	}
-	prop := h.propagator
-	if prop == nil {
-		prop = otel.GetTextMapPropagator()
-	}
 	method := "OTHER"
+	options := []trace.SpanStartOption{trace.WithSpanKind(trace.SpanKindServer), trace.WithNewRoot()}
 	if request != nil {
 		method = NormalizeHTTPMethod(request.Method)
-		ctx = prop.Extract(ctx, propagation.HeaderCarrier(request.Header))
+		// Public callers control their trace IDs, sample flags and baggage. Link
+		// their trace, leaving sampling and identifier generation to this server.
+		incoming := propagation.TraceContext{}.Extract(context.Background(), propagation.HeaderCarrier(request.Header))
+		if linked := trace.SpanContextFromContext(incoming); linked.IsValid() {
+			options = append(options, trace.WithLinks(trace.Link{SpanContext: linked}))
+		}
 	}
 	attrs := []attribute.KeyValue{
 		attribute.String("http.request.method", method),
@@ -120,10 +118,7 @@ func (h *HTTPInstruments) StartServerSpan(ctx context.Context, request *http.Req
 	if requestID != "" {
 		attrs = append(attrs, attribute.String("ones.request_id", requestID))
 	}
-	return h.tracer.Start(ctx, method+" unmatched",
-		trace.WithSpanKind(trace.SpanKindServer),
-		trace.WithAttributes(attrs...),
-	)
+	return h.tracer.Start(ctx, method+" unmatched", append(options, trace.WithAttributes(attrs...))...)
 }
 
 // FinishServerSpan updates the span name with the matched route template,

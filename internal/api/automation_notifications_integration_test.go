@@ -115,6 +115,15 @@ func TestAutomationNotificationOnPostgres(t *testing.T) {
 	assertEmpty(zhou)
 	_, err = db.ExecContext(ctx, `ALTER TABLE member_notifications DROP CONSTRAINT reject_test_automation_notification`)
 	must(t, err)
+	advanced, err := world.Automation.RunNextAutomation(ctx)
+	must(t, err)
+	if advanced {
+		t.Fatal("failed event retried before its backoff elapsed")
+	}
+	_, err = db.ExecContext(ctx, `UPDATE background_job_leases SET available_at = clock_timestamp() - interval '1 second'
+		WHERE (queue_kind,tenant_id,scope_id)=('automation_event',$1,$2) AND attempts=1 AND blocked_at IS NULL`,
+		admin.TenantID, project.ID)
+	must(t, err)
 	concurrent := make(chan error, 3)
 	for range cap(concurrent) {
 		go func() {
@@ -146,7 +155,7 @@ func TestAutomationNotificationOnPostgres(t *testing.T) {
 	for _, actor := range []testworld.Actor{lin, foreign, admin} {
 		assertEmpty(actor)
 	}
-	var notificationID string
+	var zhouSnapshot notificationfixture.MemberNotificationReadSnapshot
 	for _, actor := range []testworld.Actor{zhou, chen} {
 		page := inbox(actor)
 		if len(page.Items) != 1 || page.UnreadCount != 1 {
@@ -168,7 +177,7 @@ func TestAutomationNotificationOnPostgres(t *testing.T) {
 			}
 		}
 		if actor.MemberID == zhou.MemberID {
-			notificationID = notification.ID
+			zhouSnapshot = notificationfixture.MemberNotificationReadSnapshot{ID: notification.ID, MergeCount: notification.MergeCount}
 		}
 	}
 
@@ -216,7 +225,7 @@ func TestAutomationNotificationOnPostgres(t *testing.T) {
 	_, err = publishAPITestDefinition(ctx, world.Definition, definitionActorForAPITest(t, admin), project.ID, draft)
 	must(t, err)
 	assertEmpty(zhou)
-	marked, err := notifications.MarkAllMemberNotificationsRead(ctx, identityTestSubject(t, zhou), "")
+	marked, err := notifications.MarkMemberNotificationsRead(ctx, identityTestSubject(t, zhou), "", []notificationfixture.MemberNotificationReadSnapshot{zhouSnapshot})
 	must(t, err)
 	if marked != 0 {
 		t.Fatalf("batch read bypassed the active work-item permission group: %d", marked)
@@ -236,7 +245,7 @@ func TestAutomationNotificationOnPostgres(t *testing.T) {
 	must(t, err)
 	must(t, world.Definition.RemoveProjectMember(ctx, definitionActorForAPITest(t, admin), project.ID, zhou.MemberID))
 	assertEmpty(zhou)
-	_, err = notifications.MarkMemberNotificationRead(ctx, identityTestSubject(t, zhou), notificationID)
+	_, err = notifications.MarkMemberNotificationRead(ctx, identityTestSubject(t, zhou), zhouSnapshot.ID, zhouSnapshot.MergeCount)
 	requireDomainError(t, err, http.StatusNotFound, "member_notification_not_found")
 	_, err = world.WorkItems.Record(ctx, workItemActorForAPITest(t, admin), project.ID, source.ID)
 	must(t, err)

@@ -23,6 +23,8 @@ type memberNotificationHTTPStore struct {
 	actor           authz.Subject
 	query           notification.MemberNotificationQuery
 	notificationID  string
+	mergeCount      int
+	snapshots       []notification.MemberNotificationReadSnapshot
 	page            notification.MemberNotificationPage
 	notification    notification.MemberNotification
 	marked          int64
@@ -46,15 +48,17 @@ func (s *memberNotificationHTTPStore) MemberNotifications(_ context.Context, act
 }
 
 func (s *memberNotificationHTTPStore) MarkMemberNotificationRead(_ context.Context, actor authz.Subject,
-	notificationID string,
+	notificationID string, mergeCount int,
 ) (notification.MemberNotification, error) {
-	s.actor, s.notificationID = actor, notificationID
+	s.actor, s.notificationID, s.mergeCount = actor, notificationID, mergeCount
 	s.singleMarkCalls++
 	return s.notification, s.err
 }
 
-func (s *memberNotificationHTTPStore) MarkAllMemberNotificationsRead(_ context.Context, actor authz.Subject, projectID string) (int64, error) {
-	s.actor, s.bulkProjectID = actor, projectID
+func (s *memberNotificationHTTPStore) MarkMemberNotificationsRead(_ context.Context, actor authz.Subject, projectID string,
+	snapshots []notification.MemberNotificationReadSnapshot,
+) (int64, error) {
+	s.actor, s.bulkProjectID, s.snapshots = actor, projectID, snapshots
 	s.bulkMarkCalls++
 	return s.marked, s.err
 }
@@ -76,6 +80,9 @@ func TestMemberNotificationTransport(t *testing.T) {
 		req := httptest.NewRequest(method, path, body)
 		if token != "" {
 			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		if body != nil {
+			req.Header.Set("Content-Type", "application/json")
 		}
 		res := httptest.NewRecorder()
 		server.ServeHTTP(res, req)
@@ -108,9 +115,14 @@ func TestMemberNotificationTransport(t *testing.T) {
 	}
 	for _, path := range []string{markOne, markAll} {
 		assertError(request(http.MethodPost, path+"?unreadOnly=true", testToken, nil), http.StatusBadRequest, "invalid_query")
-		assertError(request(http.MethodPost, path, testToken, strings.NewReader("{}")), http.StatusBadRequest, "unexpected_request_body")
-		assertError(request(http.MethodPost, path, testToken, io.NopCloser(strings.NewReader(" "))), http.StatusBadRequest, "unexpected_request_body")
+		assertError(request(http.MethodPost, path, testToken, nil), http.StatusUnsupportedMediaType, "unsupported_media_type")
+		assertError(request(http.MethodPost, path, testToken, strings.NewReader(`{"unknown":1}`)), http.StatusBadRequest, "invalid_json")
+		assertError(request(http.MethodPost, path, testToken, io.NopCloser(strings.NewReader(" "))), http.StatusBadRequest, "invalid_json")
 	}
+	assertError(request(http.MethodPost, markOne, testToken, strings.NewReader(`{"mergeCount":1,"mergeCount":2}`)),
+		http.StatusBadRequest, "invalid_json")
+	assertError(request(http.MethodPost, markAll, testToken, strings.NewReader(`{"items":[{"id":"notice-a","mergeCount":1,"unknown":2}]}`)),
+		http.StatusBadRequest, "invalid_json")
 	assertError(request(http.MethodPost, list+"/notice!:read", testToken, nil), http.StatusBadRequest, "invalid_path")
 	if data.listCalls != 0 || data.singleMarkCalls != 0 || data.bulkMarkCalls != 0 {
 		t.Fatalf("invalid or unauthorized requests reached the Store: %+v", data)
@@ -148,29 +160,31 @@ func TestMemberNotificationTransport(t *testing.T) {
 	notice.ReadAt = &readAt
 	data.notification = notice
 	for range 2 {
-		res = request(http.MethodPost, markOne, testToken, nil)
+		res = request(http.MethodPost, markOne, testToken, strings.NewReader(`{"mergeCount":1}`))
 		var marked notification.MemberNotification
 		if err := json.Unmarshal(res.Body.Bytes(), &marked); err != nil {
 			t.Fatal(err)
 		}
-		if res.Code != http.StatusOK || marked.ID != notice.ID || data.notificationID != notice.ID ||
+		if res.Code != http.StatusOK || marked.ID != notice.ID || data.notificationID != notice.ID || data.mergeCount != 1 ||
 			marked.ReadAt == nil || !marked.ReadAt.Equal(readAt) || data.bulkMarkCalls != 0 {
 			t.Fatalf("single mark lost ID or read time: %d %s", res.Code, res.Body)
 		}
 	}
 	data.err = &errs.Error{Status: http.StatusNotFound, Code: "member_notification_not_found"}
-	assertError(request(http.MethodPost, markOne, testToken, nil), http.StatusNotFound, "member_notification_not_found")
+	assertError(request(http.MethodPost, markOne, testToken, strings.NewReader(`{"mergeCount":1}`)), http.StatusNotFound, "member_notification_not_found")
 	data.err = nil
-	data.marked = 9
-	res = request(http.MethodPost, markAll, testToken, nil)
-	if res.Code != http.StatusOK || strings.TrimSpace(res.Body.String()) != `{"markedCount":9}` ||
-		data.bulkMarkCalls != 1 || data.singleMarkCalls != 3 || data.bulkProjectID != "" {
+	data.marked = 1
+	const snapshotBody = `{"items":[{"id":"notice-a","mergeCount":1}]}`
+	res = request(http.MethodPost, markAll, testToken, strings.NewReader(snapshotBody))
+	if res.Code != http.StatusOK || strings.TrimSpace(res.Body.String()) != `{"markedCount":1}` ||
+		data.bulkMarkCalls != 1 || data.singleMarkCalls != 3 || data.bulkProjectID != "" ||
+		!slices.Equal(data.snapshots, []notification.MemberNotificationReadSnapshot{{ID: "notice-a", MergeCount: 1}}) {
 		t.Fatalf("bulk mark returned wrong count or used the wrong operation: %d %s", res.Code, res.Body)
 	}
 	data.marked = 0
-	res = request(http.MethodPost, markAll, testToken, io.NopCloser(strings.NewReader("")))
+	res = request(http.MethodPost, markAll, testToken, strings.NewReader(snapshotBody))
 	if res.Code != http.StatusOK || strings.TrimSpace(res.Body.String()) != `{"markedCount":0}` || data.bulkMarkCalls != 2 {
-		t.Fatalf("empty streamed command did not preserve zero marked count: %d %s", res.Code, res.Body)
+		t.Fatalf("replayed snapshot did not preserve zero marked count: %d %s", res.Code, res.Body)
 	}
 
 	reminder := notification.MemberNotification{ID: "notice-b", Kind: "automation_work_item", ProjectID: "project-a",
@@ -194,14 +208,23 @@ func TestMemberNotificationTransport(t *testing.T) {
 	if err := json.Unmarshal(payload.Items[0]["content"], &content); err != nil || content.Title != reminder.Content.Title {
 		t.Fatalf("reminder content was not preserved: %d %s", res.Code, res.Body)
 	}
+	data.notification = reminder
+	res = request(http.MethodPost, list+"/notice-b:read", testToken, strings.NewReader(`{"mergeCount":2}`))
+	var staleReminder notification.MemberNotification
+	if err := json.Unmarshal(res.Body.Bytes(), &staleReminder); err != nil {
+		t.Fatal(err)
+	}
+	if res.Code != http.StatusOK || data.mergeCount != 2 || staleReminder.MergeCount != 3 || staleReminder.ReadAt != nil {
+		t.Fatalf("stale mark did not return the current unread notification: %d %s", res.Code, res.Body)
+	}
 	reminder.ReadAt = &readAt
 	data.notification = reminder
-	res = request(http.MethodPost, list+"/notice-b:read", testToken, nil)
+	res = request(http.MethodPost, list+"/notice-b:read", testToken, strings.NewReader(`{"mergeCount":3}`))
 	var readReminder notification.MemberNotification
 	if err := json.Unmarshal(res.Body.Bytes(), &readReminder); err != nil {
 		t.Fatal(err)
 	}
-	if res.Code != http.StatusOK || data.notificationID != "notice-b" || readReminder.Kind != reminder.Kind ||
+	if res.Code != http.StatusOK || data.notificationID != "notice-b" || data.mergeCount != 3 || readReminder.Kind != reminder.Kind ||
 		readReminder.Content == nil || readReminder.Content.Title != reminder.Content.Title || readReminder.ReadAt == nil || !readReminder.ReadAt.Equal(readAt) {
 		t.Fatalf("marking a reminder read lost its variant or read time: %d %s", res.Code, res.Body)
 	}
@@ -264,7 +287,8 @@ func TestMemberNotificationFiltersAndCount(t *testing.T) {
 		data.query.Limit != 3 || data.query.Cursor != "next" {
 		t.Fatalf("list lost its project, kind, or paging selector: %+v", data.query)
 	}
-	marked := sendPanoramaMetricRequest(t, server, http.MethodPost, markAll+"?projectId=delivery", "", testToken, http.StatusOK)
+	marked := sendPanoramaMetricRequest(t, server, http.MethodPost, markAll+"?projectId=delivery",
+		`{"items":[{"id":"notice-a","mergeCount":1},{"id":"notice-b","mergeCount":3}]}`, testToken, http.StatusOK)
 	if strings.TrimSpace(marked.Body.String()) != `{"markedCount":2}` || data.bulkProjectID != "delivery" || data.bulkMarkCalls != 1 {
 		t.Fatalf("project mark-all lost its scope or count: %s %+v", marked.Body, data)
 	}

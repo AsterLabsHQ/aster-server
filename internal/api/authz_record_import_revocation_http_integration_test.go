@@ -2,7 +2,6 @@ package api_test
 
 import (
 	"bytes"
-	"encoding/csv"
 	"net/http"
 	"reflect"
 	"strings"
@@ -139,7 +138,14 @@ func TestAuthorizationRecordImportRevokedMetadataHTTPOnPostgres(t *testing.T) {
 		req := authzImportRequest{method: http.MethodGet, path: path + "/errors?format=" + format}
 		response := captureAuthzWorld(t, "record import error report", req.query(world.http, authorization), http.StatusOK, 1)[0]
 		if format == domainimportexport.RecordImportFormatCSV {
-			return authzWorldResult(csv.NewReader(bytes.NewReader(response.Body)).ReadAll()).require(t)
+			var rows [][]string
+			if err := domainimportexport.StreamRecordImportFile(format, bytes.NewReader(response.Body), func(_ int, row []string) error {
+				rows = append(rows, row)
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			return rows
 		}
 		workbook := authzWorldResult(excelize.OpenReader(bytes.NewReader(response.Body))).require(t)
 		t.Cleanup(func() { _ = workbook.Close() })

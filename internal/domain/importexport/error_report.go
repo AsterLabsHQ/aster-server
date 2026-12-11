@@ -14,6 +14,11 @@ import (
 	platformdb "ones.local/backend/internal/platform/db"
 )
 
+const (
+	csvReportMarker     = "__ones_import_error_report_v1"
+	csvReport1904Marker = "__ones_import_error_report_v1_1904"
+)
+
 func (s *Service) RecordImportErrors(ctx context.Context, actor Actor, projectID, importID, format string) (RecordImportTemplateResult, error) {
 	if err := s.collaborators.RejectAutomationExecution(ctx, actor); err != nil {
 		return RecordImportTemplateResult{}, err
@@ -102,7 +107,13 @@ func (s *Service) RecordImportErrors(ctx context.Context, actor Actor, projectID
 		case RecordImportFormatCSV:
 			var buf bytes.Buffer
 			writer := csv.NewWriter(&buf)
-			if err := writer.Write(csvSafeHeaderRow(headerRow1)); err != nil {
+			marker := csvReportMarker
+			if session.date1904 {
+				marker = csvReport1904Marker
+			}
+			header := csvSafeHeaderRow(headerRow1)
+			header[errorColIdx] = marker + ":" + header[errorColIdx]
+			if err := writer.Write(header); err != nil {
 				return RecordImportTemplateResult{}, err
 			}
 			if len(headerRow2) > 0 {
@@ -143,6 +154,9 @@ func (s *Service) RecordImportErrors(ctx context.Context, actor Actor, projectID
 
 		default:
 			workbook = excelize.NewFile()
+			if err := workbook.SetWorkbookProps(&excelize.WorkbookPropsOptions{Date1904: &session.date1904}); err != nil {
+				return RecordImportTemplateResult{}, err
+			}
 			if err := workbook.SetSheetName("Sheet1", recordImportSheetName); err != nil {
 				return RecordImportTemplateResult{}, err
 			}
@@ -254,9 +268,16 @@ func buildImportErrorReportHeaders(session RecordImportSession) (row1 []string, 
 func csvSafeHeaderRow(row []string) []string {
 	out := make([]string, len(row))
 	for i, cell := range row {
-		out[i] = safeRecordCSVText(cell)
+		out[i] = escapeCSVReportCell(cell)
 	}
 	return out
+}
+
+func escapeCSVReportCell(value string) string {
+	if strings.HasPrefix(value, "'") {
+		return "'" + value
+	}
+	return safeRecordCSVText(value)
 }
 
 func buildImportErrorReportRow(rawCells []string, width, errorColIdx int, errText string, forCSV bool) []string {
@@ -267,14 +288,14 @@ func buildImportErrorReportRow(rawCells []string, width, errorColIdx int, errTex
 		}
 		val := rawCells[i]
 		if forCSV {
-			if _, isNum := canonicalizeImportDecimal(strings.TrimSpace(val)); !isNum {
-				val = safeRecordCSVText(val)
+			if _, isNum := canonicalizeImportDecimal(val); !isNum {
+				val = escapeCSVReportCell(val)
 			}
 		}
 		out[i] = val
 	}
 	if forCSV {
-		out[errorColIdx] = safeRecordCSVText(errText)
+		out[errorColIdx] = escapeCSVReportCell(errText)
 	} else {
 		out[errorColIdx] = errText
 	}

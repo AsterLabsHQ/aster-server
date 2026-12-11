@@ -6,13 +6,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 
 	"ones.local/backend/internal/crossspacekit"
 	platformdb "ones.local/backend/internal/platform/db"
+	"ones.local/backend/internal/platform/jobs"
 )
 
 const (
-	crossSpaceSyncPending   = "pending"
 	crossSpaceSyncSucceeded = "succeeded"
 	crossSpaceSyncSkipped   = "skipped"
 	crossSpaceSyncFailed    = "failed"
@@ -30,6 +31,7 @@ type (
 // field writes can share the project and space locks.
 func (s *Service) RunNextCrossSpaceSync(ctx context.Context) (bool, error) {
 	ctx = s.transactionContext(ctx)
+	const queue = "cross_space_sync"
 	rows, err := s.db.QueryContext(ctx, `SELECT job.tenant_id, job.id, job.source_project_id, job.target_project_id,
 		job.source_record_id, job.target_record_id, job.workflow_rule_id = '' AND job.node_sync IS NULL
 		FROM cross_space_sync_jobs job
@@ -38,7 +40,10 @@ func (s *Service) RunNextCrossSpaceSync(ctx context.Context) (bool, error) {
 		WHERE job.status = 'pending' AND job.next_attempt_at <= now()
 		AND (source.id IS NULL OR project_scope_is_active(source.tenant_id, source.id))
 		AND (target.id IS NULL OR project_scope_is_active(target.tenant_id, target.id))
-		ORDER BY job.next_attempt_at, job.created_at, job.tenant_id, job.id LIMIT 16`)
+		AND NOT EXISTS (SELECT 1 FROM background_job_leases lease
+			WHERE (lease.queue_kind,lease.tenant_id,lease.scope_id,lease.job_key)=($1,job.tenant_id,job.target_project_id,job.id)
+			AND (lease.blocked_at IS NOT NULL OR lease.available_at>statement_timestamp() OR lease.leased_until>statement_timestamp()))
+		ORDER BY job.next_attempt_at, job.created_at, job.tenant_id, job.id LIMIT 16`, queue)
 	if err != nil {
 		return false, err
 	}
@@ -51,14 +56,17 @@ func (s *Service) RunNextCrossSpaceSync(ctx context.Context) (bool, error) {
 	if err != nil {
 		return false, err
 	}
+	store := jobs.NewStore(s.db, jobs.Policy{MaxAttempts: crossSpaceSyncAttempts, RetryBase: time.Second, RetryLimit: time.Minute})
 	for _, candidate := range candidates {
-		worked, err := s.consumeCrossSpaceSync(ctx, candidate)
-		if candidate.SharedProjects && errors.Is(err, crossspacekit.ErrFieldSyncNeedsExclusiveProjects) {
-			// The shared transaction has ended. Upgrading in place could
-			// deadlock against another consumer holding the same project shares.
-			candidate.SharedProjects = false
-			worked, err = s.consumeCrossSpaceSync(ctx, candidate)
+		key := jobs.Key{Queue: queue, TenantID: candidate.TenantID, ScopeID: candidate.TargetProjectID, ID: candidate.ID}
+		lease, err := store.Claim(ctx, key)
+		if err != nil {
+			return false, err
 		}
+		if lease == nil {
+			continue
+		}
+		worked, err := s.runClaimedCrossSpaceSync(ctx, candidate, store, lease)
 		if worked || err != nil {
 			return worked, err
 		}
@@ -66,7 +74,72 @@ func (s *Service) RunNextCrossSpaceSync(ctx context.Context) (bool, error) {
 	return false, nil
 }
 
-func (s *Service) consumeCrossSpaceSync(ctx context.Context, candidate crossSpaceSyncJob) (bool, error) {
+func (s *Service) runClaimedCrossSpaceSync(ctx context.Context, candidate crossSpaceSyncJob, store *jobs.Store, lease *jobs.Lease) (bool, error) {
+	ctx, stop := store.KeepAlive(ctx, lease)
+	defer func() {
+		stop()
+		_ = store.Release(ctx, lease)
+	}()
+	worked, err := s.consumeCrossSpaceSync(ctx, candidate, store, lease)
+	if candidate.SharedProjects && errors.Is(err, crossspacekit.ErrFieldSyncNeedsExclusiveProjects) {
+		// The shared transaction ended before acquiring exclusive project locks.
+		candidate.SharedProjects = false
+		worked, err = s.consumeCrossSpaceSync(ctx, candidate, store, lease)
+	}
+	if err == nil {
+		return worked, nil
+	}
+	if errors.Is(err, jobs.ErrLeaseLost) {
+		return false, nil
+	}
+	settle, cancel := jobs.SettlementContext(ctx)
+	defer cancel()
+	transaction, settleErr := platformdb.BeginManaged(settle, s.db, nil)
+	if settleErr != nil {
+		return false, errors.Join(err, settleErr)
+	}
+	defer transaction.Rollback()
+	settleErr = s.settleCrossSpaceSyncFailure(settle, transaction, candidate, store, lease)
+	if errors.Is(settleErr, jobs.ErrLeaseLost) {
+		return false, nil
+	}
+	return true, fmt.Errorf("apply cross-space sync job: %w", errors.Join(err, settleErr))
+}
+
+func (s *Service) settleCrossSpaceSyncFailure(ctx context.Context, transaction *platformdb.ManagedTx,
+	job crossSpaceSyncJob, store *jobs.Store, lease *jobs.Lease,
+) error {
+	tx := transaction.Tx
+	var found bool
+	err := tx.QueryRowContext(ctx, `SELECT true FROM cross_space_sync_jobs
+		WHERE (tenant_id,id,source_project_id,target_project_id)=($1,$2,$3,$4) AND status='pending'
+		FOR UPDATE`, job.TenantID, job.ID, job.SourceProjectID, job.TargetProjectID).Scan(&found)
+	if errors.Is(err, sql.ErrNoRows) {
+		if err := store.Complete(ctx, tx, lease); err != nil {
+			return err
+		}
+		return transaction.Commit()
+	}
+	if err != nil {
+		return err
+	}
+	failure, err := store.FailTx(ctx, tx, lease, "cross_space_sync_error")
+	if err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, `UPDATE cross_space_sync_jobs
+		SET status=CASE WHEN $3::boolean THEN 'failed' ELSE 'pending' END,
+			code=CASE WHEN $3::boolean THEN 'attempts_exhausted' ELSE 'retryable_error' END,
+			attempts=attempts+1,updated_at=clock_timestamp(),next_attempt_at=COALESCE($4::timestamptz,next_attempt_at),
+			finished_at=CASE WHEN $3::boolean THEN clock_timestamp() END
+		WHERE (tenant_id,id)=($1,$2)`, job.TenantID, job.ID, failure.Blocked, failure.NextAttemptAt)
+	if err != nil {
+		return err
+	}
+	return transaction.Commit()
+}
+
+func (s *Service) consumeCrossSpaceSync(ctx context.Context, candidate crossSpaceSyncJob, store *jobs.Store, lease *jobs.Lease) (bool, error) {
 	transaction, err := platformdb.BeginManaged(ctx, s.db, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	if err != nil {
 		return false, err
@@ -134,7 +207,7 @@ func (s *Service) consumeCrossSpaceSync(ctx context.Context, candidate crossSpac
 		}
 	}
 
-	job, attempts, err := loadReadyCrossSpaceSyncJob(ctx, tx, candidate)
+	job, err := loadReadyCrossSpaceSyncJob(ctx, tx, candidate)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
@@ -146,7 +219,7 @@ func (s *Service) consumeCrossSpaceSync(ctx context.Context, candidate crossSpac
 		return false, crossspacekit.ErrFieldSyncNeedsExclusiveProjects
 	}
 	if len(endpoints) != 2 || endpoints[0].spaceID == endpoints[1].spaceID {
-		return finishCrossSpaceSync(ctx, transaction, job, crossSpaceSyncSkipped, "endpoint_unavailable", 0)
+		return finishCrossSpaceSync(ctx, transaction, store, lease, job, crossSpaceSyncSkipped, "endpoint_unavailable")
 	}
 	var relationState string
 	err = tx.QueryRowContext(ctx, `SELECT state FROM cross_space_relations WHERE (tenant_id, id) = ($1, $2) FOR SHARE`,
@@ -155,9 +228,9 @@ func (s *Service) consumeCrossSpaceSync(ctx context.Context, candidate crossSpac
 		return false, err
 	}
 	if relationState != crossSpaceRelationActive {
-		return finishCrossSpaceSync(ctx, transaction, job, crossSpaceSyncSkipped, "relation_unavailable", 0)
+		return finishCrossSpaceSync(ctx, transaction, store, lease, job, crossSpaceSyncSkipped, "relation_unavailable")
 	}
-	return s.runCrossSpaceSyncJob(ctx, transaction, job, attempts)
+	return s.runCrossSpaceSyncJob(ctx, transaction, store, lease, job)
 }
 
 // Opposite-direction jobs lock the same endpoint coordinates in the same
@@ -175,39 +248,40 @@ func lockCrossSpaceFieldRecords(ctx context.Context, tx *sql.Tx, job crossSpaceS
 	return err == nil, err
 }
 
-func loadReadyCrossSpaceSyncJob(ctx context.Context, tx *sql.Tx, candidate crossSpaceSyncJob) (crossSpaceSyncJob, int, error) {
+func loadReadyCrossSpaceSyncJob(ctx context.Context, tx *sql.Tx, candidate crossSpaceSyncJob) (crossSpaceSyncJob, error) {
 	job := candidate
-	var attempts int
 	var rawFieldIDs, rawNodeSync []byte
 	err := tx.QueryRowContext(ctx, `SELECT COALESCE(source_event_id,''), COALESCE(target_event_id,''), relation_id, direction, grant_revision, rule_revision,
 		source_definition_revision, target_definition_revision, edge_id,
 		source_record_id, source_revision, target_record_id, target_revision, to_jsonb(field_ids), workflow_rule_id,
-		target_node_id, target_node_attempt, node_sync, attempts
+		target_node_id, target_node_attempt, node_sync
 		FROM cross_space_sync_jobs WHERE (tenant_id, id, source_project_id, target_project_id) = ($1, $2, $3, $4)
 		AND status = 'pending' AND next_attempt_at <= now() FOR UPDATE SKIP LOCKED`,
 		job.TenantID, job.ID, job.SourceProjectID, job.TargetProjectID).Scan(&job.SourceEventID, &job.TargetEventID, &job.RelationID, &job.Direction,
 		&job.GrantRevision, &job.RuleRevision, &job.SourceDefinitionRevision, &job.TargetDefinitionRevision, &job.EdgeID,
 		&job.SourceRecordID, &job.SourceRevision, &job.TargetRecordID,
-		&job.TargetRevision, &rawFieldIDs, &job.WorkflowRuleID, &job.TargetNodeID, &job.TargetNodeAttempt, &rawNodeSync, &attempts)
+		&job.TargetRevision, &rawFieldIDs, &job.WorkflowRuleID, &job.TargetNodeID, &job.TargetNodeAttempt, &rawNodeSync)
 	if err != nil {
-		return job, 0, err
+		return job, err
 	}
 	if len(rawNodeSync) != 0 {
 		if err := json.Unmarshal(rawNodeSync, &job.NodeSync); err != nil {
-			return job, 0, err
+			return job, err
 		}
 	}
-	return job, attempts, json.Unmarshal(rawFieldIDs, &job.FieldIDs)
+	return job, json.Unmarshal(rawFieldIDs, &job.FieldIDs)
 }
 
-func (s *Service) runCrossSpaceSyncJob(ctx context.Context, transaction *platformdb.ManagedTx, job crossSpaceSyncJob, attempts int) (bool, error) {
+func (s *Service) runCrossSpaceSyncJob(ctx context.Context, transaction *platformdb.ManagedTx, store *jobs.Store, lease *jobs.Lease,
+	job crossSpaceSyncJob,
+) (bool, error) {
 	tx := transaction.Tx
 	crossedRecovery, err := s.collaborators.Worker.RecoveredSinceEnqueue(ctx, tx, job)
 	if err != nil {
 		return false, err
 	}
 	if crossedRecovery {
-		return finishCrossSpaceSync(ctx, transaction, job, crossSpaceSyncSkipped, "work_item_recovered_since_event", 0)
+		return finishCrossSpaceSync(ctx, transaction, store, lease, job, crossSpaceSyncSkipped, "work_item_recovered_since_event")
 	}
 	if _, err := tx.ExecContext(ctx, `SAVEPOINT cross_space_sync_apply`); err != nil {
 		return false, err
@@ -219,41 +293,34 @@ func (s *Service) runCrossSpaceSyncJob(ctx context.Context, transaction *platfor
 		apply = s.applyCrossSpaceFlowJob
 	}
 	status, code, applyErr := apply(ctx, tx, job)
-	if errors.Is(applyErr, crossspacekit.ErrFieldSyncNeedsExclusiveProjects) {
+	if applyErr != nil {
 		return false, applyErr
 	}
-	if applyErr == nil && status != crossSpaceSyncSucceeded && status != crossSpaceSyncSkipped && status != crossSpaceSyncFailed {
-		applyErr = errors.New("invalid cross-space sync job outcome")
+	if status != crossSpaceSyncSucceeded && status != crossSpaceSyncSkipped && status != crossSpaceSyncFailed {
+		return false, errors.New("invalid cross-space sync job outcome")
 	}
-	if applyErr != nil || status != crossSpaceSyncSucceeded {
+	if status != crossSpaceSyncSucceeded {
 		if _, err := tx.ExecContext(ctx, `ROLLBACK TO SAVEPOINT cross_space_sync_apply`); err != nil {
-			return false, errors.Join(applyErr, err)
+			return false, err
 		}
 	}
 	if _, err := tx.ExecContext(ctx, `RELEASE SAVEPOINT cross_space_sync_apply`); err != nil {
-		return false, errors.Join(applyErr, err)
+		return false, err
 	}
-	delaySeconds := 0
-	if applyErr != nil {
-		status, code = crossSpaceSyncFailed, "attempts_exhausted"
-		if attempts+1 < crossSpaceSyncAttempts {
-			status, code, delaySeconds = crossSpaceSyncPending, "retryable_error", 1<<attempts
-		}
-	}
-	worked, err := finishCrossSpaceSync(ctx, transaction, job, status, code, delaySeconds)
-	if applyErr != nil {
-		return worked, errors.Join(fmt.Errorf("apply cross-space sync job: %w", applyErr), err)
-	}
-	return worked, err
+	return finishCrossSpaceSync(ctx, transaction, store, lease, job, status, code)
 }
 
-func finishCrossSpaceSync(ctx context.Context, transaction *platformdb.ManagedTx, job crossSpaceSyncJob, status, code string, delaySeconds int) (bool, error) {
+func finishCrossSpaceSync(ctx context.Context, transaction *platformdb.ManagedTx, store *jobs.Store, lease *jobs.Lease,
+	job crossSpaceSyncJob, status, code string,
+) (bool, error) {
 	_, err := transaction.Tx.ExecContext(ctx, `UPDATE cross_space_sync_jobs
 		SET status = $3, code = $4, attempts = attempts + 1, updated_at = clock_timestamp(),
-			next_attempt_at = CASE WHEN $3 = 'pending' THEN clock_timestamp() + $5::integer * interval '1 second' ELSE next_attempt_at END,
-			finished_at = CASE WHEN $3 = 'pending' THEN NULL ELSE clock_timestamp() END
-		WHERE (tenant_id, id) = ($1, $2)`, job.TenantID, job.ID, status, code, delaySeconds)
+			finished_at = clock_timestamp()
+		WHERE (tenant_id, id) = ($1, $2)`, job.TenantID, job.ID, status, code)
 	if err != nil {
+		return false, err
+	}
+	if err := store.Complete(ctx, transaction.Tx, lease); err != nil {
 		return false, err
 	}
 	if err := transaction.Commit(); err != nil {

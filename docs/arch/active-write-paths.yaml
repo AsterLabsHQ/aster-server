@@ -24,6 +24,30 @@ active_schema:
         - event_relay_queue
         - event_subscriptions
         - event_webhook_dispatch_progress
+    - file: internal/platform/schema/migrations/0003_jobs_runtime.sql
+      sha256: 03f379e5854c61ae9cfbe0dfc97d5774298a03fdecff39b216af9fb59b3a93cd
+  added_tables:
+    - name: background_job_leases
+      owner: platform
+    - name: job_delivery_scopes
+      owner: platform
+  added_foreign_keys:
+    - table: background_job_leases
+      owner: platform
+      columns: [tenant_id]
+      references: tenants
+      referenced_owner: identity
+      referenced_columns: [id]
+      on_delete: cascade
+      on_update: no action
+    - table: job_delivery_scopes
+      owner: platform
+      columns: [tenant_id]
+      references: tenants
+      referenced_owner: identity
+      referenced_columns: [id]
+      on_delete: cascade
+      on_update: no action
   foreign_key_delete_actions:
     - table: record_node_assignees
       constraint: record_node_assignees_tenant_id_project_id_member_id_fkey

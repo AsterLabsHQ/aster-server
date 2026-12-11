@@ -176,7 +176,7 @@ func inspectSQLInventory(sourceRoot string, frozen bool) (SQLInventory, error) {
 		return SQLInventory{}, err
 	}
 	canonicalSQL := strings.ReplaceAll(string(source), "\r\n", "\n")
-	tokens, err := tokenizeSQL(canonicalSQL, 1)
+	sources, err := inventorySQLSources(sourceRoot, baselinePath, canonicalSQL, frozen)
 	if err != nil {
 		return SQLInventory{}, err
 	}
@@ -193,6 +193,9 @@ func inspectSQLInventory(sourceRoot string, frozen bool) (SQLInventory, error) {
 		return SQLInventory{}, err
 	}
 	if !frozen {
+		for _, name := range activePlatformTables {
+			tableOwners[name] = "platform"
+		}
 		for name, tier := range tiers {
 			if tier == "C" {
 				delete(tiers, name)
@@ -209,43 +212,46 @@ func inspectSQLInventory(sourceRoot string, frozen bool) (SQLInventory, error) {
 		Counts:     SQLCounts{TriggerTier: map[string]int{"A": 0, "B": 0, "C": 0}},
 	}
 	var tables, views, functions, triggers, alterTables []sqlDefinition
-	for start := 0; start < len(tokens); {
-		end := sqlStatementEnd(tokens, start)
-		statement := tokens[start:end]
-		start = end + 1
-		if len(statement) == 0 {
-			continue
-		}
-		nameIndex := 2
-		var destinations *[]sqlDefinition
-		switch {
-		case sqlIs(statement, 0, "create", "table"):
-			destinations = &tables
-			if sqlIs(statement, 2, "if", "not", "exists") {
-				nameIndex = 5
+	for _, source := range sources {
+		baselinePath, tokens := source.path, source.tokens
+		for start := 0; start < len(tokens); {
+			end := sqlStatementEnd(tokens, start)
+			statement := tokens[start:end]
+			start = end + 1
+			if len(statement) == 0 {
+				continue
 			}
-		case sqlIs(statement, 0, "create", "view"):
-			destinations = &views
-		case sqlIs(statement, 0, "create", "function"):
-			destinations = &functions
-		case sqlIs(statement, 0, "create", "or", "replace", "function"):
-			destinations, nameIndex = &functions, 4
-		case sqlIs(statement, 0, "create", "trigger"):
-			destinations = &triggers
-		case sqlIs(statement, 0, "create", "constraint", "trigger"):
-			destinations, nameIndex = &triggers, 3
-		case sqlIs(statement, 0, "alter", "table"):
-			destinations = &alterTables
-			if sqlIs(statement, 2, "only") {
-				nameIndex = 3
+			nameIndex := 2
+			var destinations *[]sqlDefinition
+			switch {
+			case sqlIs(statement, 0, "create", "table"):
+				destinations = &tables
+				if sqlIs(statement, 2, "if", "not", "exists") {
+					nameIndex = 5
+				}
+			case sqlIs(statement, 0, "create", "view"):
+				destinations = &views
+			case sqlIs(statement, 0, "create", "function"):
+				destinations = &functions
+			case sqlIs(statement, 0, "create", "or", "replace", "function"):
+				destinations, nameIndex = &functions, 4
+			case sqlIs(statement, 0, "create", "trigger"):
+				destinations = &triggers
+			case sqlIs(statement, 0, "create", "constraint", "trigger"):
+				destinations, nameIndex = &triggers, 3
+			case sqlIs(statement, 0, "alter", "table"):
+				destinations = &alterTables
+				if sqlIs(statement, 2, "only") {
+					nameIndex = 3
+				}
 			}
-		}
-		if destinations != nil {
-			name, next := sqlNameAt(statement, nameIndex)
-			if name == "" {
-				return SQLInventory{}, fmt.Errorf("%s: missing SQL object name", sqlFileAt(baselinePath, statement[0].line))
+			if destinations != nil {
+				name, next := sqlNameAt(statement, nameIndex)
+				if name == "" {
+					return SQLInventory{}, fmt.Errorf("%s: missing SQL object name", sqlFileAt(baselinePath, statement[0].line))
+				}
+				*destinations = append(*destinations, sqlDefinition{name: sqlBaseName(name), file: baselinePath, tokens: statement, start: next})
 			}
-			*destinations = append(*destinations, sqlDefinition{name: sqlBaseName(name), file: baselinePath, tokens: statement, start: next})
 		}
 	}
 	knownTables := make(map[string]bool)
@@ -356,18 +362,61 @@ func inspectSQLInventory(sourceRoot string, frozen bool) (SQLInventory, error) {
 	return inventory, nil
 }
 
-func inspectForwardMigrations(root string, tables map[string]bool) ([]SQLMigration, error) {
+type inventorySQLSource struct {
+	path   string
+	tokens []sqlToken
+}
+
+func inventorySQLSources(root, baselinePath, baseline string, frozen bool) ([]inventorySQLSource, error) {
+	tokens, err := tokenizeSQL(baseline, 1)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", baselinePath, err)
+	}
+	sources := []inventorySQLSource{{baselinePath, tokens}}
+	if frozen {
+		return sources, nil
+	}
+	paths, err := forwardMigrationPaths(root)
+	if err != nil {
+		return nil, err
+	}
+	for _, path := range paths {
+		raw, err := os.ReadFile(filepath.Join(root, path))
+		if err != nil {
+			return nil, err
+		}
+		tokens, err := tokenizeSQL(strings.ReplaceAll(string(raw), "\r\n", "\n"), 1)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", path, err)
+		}
+		sources = append(sources, inventorySQLSource{filepath.ToSlash(path), tokens})
+	}
+	return sources, nil
+}
+
+func forwardMigrationPaths(root string) ([]string, error) {
 	directory := filepath.Dir(filepath.FromSlash(ActiveBaselineSQL))
 	files, err := os.ReadDir(filepath.Join(root, directory))
 	if err != nil {
 		return nil, err
 	}
-	var migrations []SQLMigration
+	var paths []string
 	for _, file := range files {
 		if file.IsDir() || filepath.Ext(file.Name()) != ".sql" || file.Name() == filepath.Base(ActiveBaselineSQL) {
 			continue
 		}
-		path := filepath.Join(directory, file.Name())
+		paths = append(paths, filepath.Join(directory, file.Name()))
+	}
+	return paths, nil
+}
+
+func inspectForwardMigrations(root string, tables map[string]bool) ([]SQLMigration, error) {
+	paths, err := forwardMigrationPaths(root)
+	if err != nil {
+		return nil, err
+	}
+	var migrations []SQLMigration
+	for _, path := range paths {
 		raw, err := os.ReadFile(filepath.Join(root, path))
 		if err != nil {
 			return nil, err

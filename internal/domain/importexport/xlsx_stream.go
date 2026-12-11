@@ -375,7 +375,7 @@ func formatPercentageScaled(raw string) (string, bool) {
 	return formatted + "%", true
 }
 
-func streamRecordImportXLSX(ctx context.Context, reader io.Reader, onRow func(rowNumber int, cells []string) error) error {
+func streamRecordImportXLSX(ctx context.Context, reader io.Reader, date1904 *bool, onRow func(rowNumber int, cells []string) error) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -423,6 +423,14 @@ func streamRecordImportXLSX(ctx context.Context, reader io.Reader, onRow func(ro
 		return invalid("invalid_import_file", "无法解析 Excel 文件，请上传有效的 .xlsx 文件")
 	}
 
+	if date1904 != nil {
+		props, err := file.GetWorkbookProps()
+		if err != nil {
+			return invalid("invalid_import_file", "无法读取 Excel 日期系统")
+		}
+		*date1904 = props.Date1904 != nil && *props.Date1904
+	}
+
 	sheetName := firstVisibleImportSheet(file)
 	if sheetName == "" {
 		return invalid("empty_import_file", "Excel 文件不包含可用的工作表")
@@ -452,6 +460,7 @@ func streamWorksheetXML(
 
 	inSheetData := false
 	prevRow := 0
+	columnLimit := MaxRecordImportColumns
 	consecutiveEmpty := 0
 	var totalExpandedBytes int64
 
@@ -507,9 +516,20 @@ func streamWorksheetXML(
 						}
 					}
 				}
-				cells, rowBytes, err := decodeWorksheetRow(ctx, decoder, lr, sharedStrings, percentStyles)
+				rowLimit := columnLimit
+				if rowNum == 1 {
+					rowLimit++ // a full-width error report has one diagnostic column
+				}
+				cells, rowBytes, err := decodeWorksheetRow(ctx, decoder, lr, sharedStrings, percentStyles, rowLimit)
 				if err != nil {
 					return err
+				}
+				if rowNum == 1 && len(cells) > columnLimit {
+					diagnostic := cells[MaxRecordImportColumns]
+					if diagnostic != importColError && diagnostic != "错误说明" {
+						return importColumnLimitError()
+					}
+					columnLimit++
 				}
 				totalExpandedBytes += rowBytes
 				if totalExpandedBytes > recordImportMaxTotalExpandedBytes {
@@ -542,7 +562,7 @@ func decodeWorksheetRow(
 	decoder *xml.Decoder,
 	lr *io.LimitedReader,
 	sharedStrings []string,
-	percentStyles []bool,
+	percentStyles []bool, columnLimit int,
 ) ([]string, int64, error) {
 	var cells []string
 	var rowBytes int64
@@ -573,7 +593,7 @@ func decodeWorksheetRow(
 				continue
 			}
 			cellCount++
-			if cellCount > MaxRecordImportColumns {
+			if cellCount > columnLimit {
 				return nil, 0, importColumnLimitError()
 			}
 			var cellRef, cellType, styleAttr string
@@ -595,7 +615,7 @@ func decodeWorksheetRow(
 				}
 				col = parsedCol
 			}
-			if col > MaxRecordImportColumns {
+			if col > columnLimit {
 				return nil, 0, importColumnLimitError()
 			}
 			nextCol = col + 1

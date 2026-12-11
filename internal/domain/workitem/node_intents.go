@@ -20,6 +20,7 @@ import (
 	"ones.local/backend/internal/definitionkit/configmodel"
 	"ones.local/backend/internal/notificationkit"
 	"ones.local/backend/internal/platform/errs"
+	"ones.local/backend/internal/platform/jobs"
 	"ones.local/backend/internal/workitemkit"
 )
 
@@ -88,6 +89,11 @@ type nodeIntentClaim struct {
 // member and project are revalidated when the worker obtains its locks.
 type NodeIntentCandidate struct {
 	claim nodeIntentClaim
+}
+
+func (candidate NodeIntentCandidate) BackgroundJobKey() jobs.Key {
+	return jobs.Key{Queue: "record_node_intent", TenantID: candidate.claim.tenantID,
+		ScopeID: candidate.claim.projectID, ID: candidate.claim.id}
 }
 
 // NodeIntentStep holds the transaction-bound commands for one item. Apply
@@ -431,15 +437,42 @@ func (s *Service) WithdrawRecordNodeIntent(ctx context.Context, actor Actor, pro
 // DueNodeIntentCandidates reads a bounded candidate list in deterministic
 // order. Selecting candidates does not claim rows.
 func (s *Service) DueNodeIntentCandidates(ctx context.Context) ([]NodeIntentCandidate, error) {
-	rows, err := s.tx.DB().QueryContext(ctx, `SELECT tenant_id,project_id,id::text,actor_member_id FROM record_node_intents
-        WHERE state='pending' AND next_attempt_at <= statement_timestamp()
-        ORDER BY next_attempt_at,tenant_id,project_id,id LIMIT $1`, nodeIntentWorkerCandidateLimit)
+	rows, err := s.tx.DB().QueryContext(ctx, `SELECT i.tenant_id,i.project_id,i.id::text,i.actor_member_id FROM record_node_intents i
+        WHERE i.state='pending' AND i.next_attempt_at <= statement_timestamp()
+        AND NOT EXISTS (SELECT 1 FROM background_job_leases lease
+			WHERE (lease.queue_kind,lease.tenant_id,lease.scope_id,lease.job_key)=('record_node_intent',i.tenant_id,i.project_id,i.id::text)
+			AND (lease.blocked_at IS NOT NULL OR lease.available_at>statement_timestamp() OR lease.leased_until>statement_timestamp()))
+        ORDER BY i.next_attempt_at,i.tenant_id,i.project_id,i.id LIMIT $1`, nodeIntentWorkerCandidateLimit)
 	return scanRows(rows, err, func(row scanner) (NodeIntentCandidate, error) {
 		var result NodeIntentCandidate
 		candidate := &result.claim
 		err := row.Scan(&candidate.tenantID, &candidate.projectID, &candidate.id, &candidate.memberID)
 		return result, err
 	})
+}
+
+// SettleNodeIntentFailureTx records a failed execution after its business
+// transaction rolled back, without replaying the member command.
+func (s *Service) SettleNodeIntentFailureTx(ctx context.Context, tx *sql.Tx, selected NodeIntentCandidate, store *jobs.Store, lease *jobs.Lease) error {
+	job := nodeIntentJob{nodeIntentClaim: selected.claim}
+	err := tx.QueryRowContext(ctx, `SELECT failures,expires_at='infinity'::timestamptz FROM record_node_intents
+		WHERE (tenant_id,project_id,id,actor_member_id)=($1,$2,$3,$4) AND state='pending' FOR UPDATE`,
+		job.tenantID, job.projectID, job.id, job.memberID).Scan(&job.failures, &job.durableConsent)
+	if errors.Is(err, sql.ErrNoRows) {
+		return store.Complete(ctx, tx, lease)
+	}
+	if err != nil {
+		return err
+	}
+	failure, err := store.FailTx(ctx, tx, lease, "node_intent_technical_failure")
+	if err != nil {
+		return err
+	}
+	state, code := "pending", "intent_technical_failure"
+	if (failure.Blocked || job.failures+1 >= maxNodeIntentFailures) && !job.durableConsent {
+		state, code = "blocked", "intent_technical_failure_limit"
+	}
+	return persistNodeIntentOutcome(ctx, tx, job, state, code, true)
 }
 
 // ApplyNodeIntentTx revalidates the submitting member and exact admission
