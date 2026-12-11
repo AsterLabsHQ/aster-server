@@ -407,7 +407,7 @@ func (s *Service) applyCrossSpaceFieldWrite(ctx context.Context, write crossSpac
 	}
 	result := before
 	result.Values, _, err = prepareRecordValues(ctx, tx, actor.TenantID(), projectID, write.configRevision,
-		access.memberID(), before, recordUpdate{UpdateRecordTxInput: workitemkit.UpdateRecordTxInput{Values: write.values}}, nil, nil)
+		access.memberID(), before, recordUpdate{UpdateRecordTxInput: workitemkit.UpdateRecordTxInput{Values: write.values}}, nil, nil, access.projectDefinitions)
 	if err != nil {
 		return err
 	}

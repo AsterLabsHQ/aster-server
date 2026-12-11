@@ -42,19 +42,56 @@ func NewFieldPolicyCache() *FieldPolicyCache {
 // ProjectRoleAccess verifies active project membership for subject in projectID,
 // optionally acquiring FOR UPDATE OF p, m and re-verifying liveness post-lock.
 func ProjectRoleAccess(ctx context.Context, tx *sql.Tx, subject authz.Subject, projectID string, lock bool) (int64, string, error) {
+	if lock {
+		return projectRoleAccess(ctx, tx, subject, projectID, projectRoleExclusive)
+	}
+	return projectRoleAccess(ctx, tx, subject, projectID, projectRoleRead)
+}
+
+// ShareProjectRoleAccess holds project and membership facts until a record write commits.
+func ShareProjectRoleAccess(ctx context.Context, tx *sql.Tx, subject authz.Subject, projectID string) (int64, string, error) {
+	return projectRoleAccess(ctx, tx, subject, projectID, projectRoleShared)
+}
+
+// ShareMemberIdentities pins members and their account bindings before project authorization is checked.
+func ShareMemberIdentities(ctx context.Context, tx *sql.Tx, tenantID string, memberIDs ...string) error {
+	if _, err := tx.ExecContext(ctx, `SELECT id FROM tenant_members
+		WHERE tenant_id = $1 AND id = ANY($2::text[]) ORDER BY id COLLATE "C" FOR SHARE`, tenantID, memberIDs); err != nil {
+		return err
+	}
+	// Identity binding takes member locks before account locks, too.
+	_, err := tx.ExecContext(ctx, `SELECT account.id FROM tenant_members member
+		JOIN users account ON account.id = member.user_id
+		WHERE member.tenant_id = $1 AND member.id = ANY($2::text[])
+		ORDER BY account.id FOR SHARE OF account`, tenantID, memberIDs)
+	return err
+}
+
+type projectRoleLock int
+
+const (
+	projectRoleRead projectRoleLock = iota
+	projectRoleExclusive
+	projectRoleShared
+)
+
+func projectRoleAccess(ctx context.Context, tx *sql.Tx, subject authz.Subject, projectID string, mode projectRoleLock) (int64, string, error) {
 	if subject.Kind() == authz.Installation {
 		return 0, "", errs.Forbidden("application_operation_forbidden", "应用身份不能执行此操作")
 	}
 	var revision int64
 	var role string
 	var row *sql.Row
-	if lock {
+	switch mode {
+	case projectRoleExclusive:
 		row = tx.QueryRowContext(ctx, authzsql.ProjectRoleAccessLockSQL, subject.TenantID(), subject.MemberID(), projectID)
-	} else {
+	case projectRoleShared:
+		row = tx.QueryRowContext(ctx, authzsql.ProjectRoleAccessShareSQL, subject.TenantID(), subject.MemberID(), projectID)
+	default:
 		row = tx.QueryRowContext(ctx, authzsql.ProjectRoleAccessReadSQL, subject.TenantID(), subject.MemberID(), projectID)
 	}
 	err := row.Scan(&revision, &role)
-	if err == nil && lock {
+	if err == nil && mode != projectRoleRead {
 		var active bool
 		err = tx.QueryRowContext(ctx, authzsql.ProjectScopeAndMemberActiveSQL,
 			subject.TenantID(), subject.MemberID(), projectID).Scan(&active)

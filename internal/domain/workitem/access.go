@@ -139,17 +139,39 @@ func liveApplicationScopesForActor(ctx context.Context, tx *sql.Tx, actor Actor)
 }
 
 func appInstallationAccess(ctx context.Context, tx *sql.Tx, actor Actor, requiredScope string, lock bool) error {
+	mode := applicationRead
+	if lock {
+		mode = applicationWriteExclusive
+	}
+	return appInstallationAccessWithLock(ctx, tx, actor, requiredScope, mode)
+}
+
+type applicationLockMode int
+
+const (
+	applicationRead applicationLockMode = iota
+	applicationWriteExclusive
+	applicationWriteShared
+)
+
+func appInstallationAccessWithLock(ctx context.Context, tx *sql.Tx, actor Actor, requiredScope string, mode applicationLockMode) error {
 	if execution := importexportkit.ApplicationExecutionFrom(ctx); execution != nil {
-		return execution.RequireInstallation(tx, actor.Subject, actor.Bearer.TokenDigest(), requiredScope, lock)
+		return execution.RequireInstallation(tx, actor.Subject, actor.Bearer.TokenDigest(), requiredScope, mode != applicationRead)
 	}
 	if !validApplicationActor(actor) {
 		return invalidApplicationToken()
 	}
-	if lock {
+	if mode != applicationRead {
+		const installationSQL = `SELECT 1 FROM application_installations
+			WHERE tenant_id = $1 AND id = $2 AND application_id = $3 AND revoked_at IS NULL`
+		var row *sql.Row
+		if mode == applicationWriteShared {
+			row = tx.QueryRowContext(ctx, installationSQL+` FOR SHARE`, actor.TenantID(), actor.InstallationID(), actor.ApplicationID())
+		} else {
+			row = tx.QueryRowContext(ctx, installationSQL+` FOR UPDATE`, actor.TenantID(), actor.InstallationID(), actor.ApplicationID())
+		}
 		var locked int
-		err := tx.QueryRowContext(ctx, `SELECT 1 FROM application_installations
-			WHERE tenant_id = $1 AND id = $2 AND application_id = $3 AND revoked_at IS NULL FOR UPDATE`,
-			actor.TenantID(), actor.InstallationID(), actor.ApplicationID()).Scan(&locked)
+		err := row.Scan(&locked)
 		if errors.Is(err, sql.ErrNoRows) {
 			return invalidApplicationToken()
 		}
@@ -168,6 +190,15 @@ func appInstallationAccess(ctx context.Context, tx *sql.Tx, actor Actor, require
 }
 
 func applicationProjectRevision(ctx context.Context, tx *sql.Tx, actor Actor, projectID, scope string, write bool) (int64, error) {
+	mode := applicationRead
+	if write {
+		mode = applicationWriteExclusive
+	}
+	return applicationProjectRevisionWithLock(ctx, tx, actor, projectID, scope, mode)
+}
+
+func applicationProjectRevisionWithLock(ctx context.Context, tx *sql.Tx, actor Actor, projectID, scope string, mode applicationLockMode) (int64, error) {
+	write := mode != applicationRead
 	if execution := automationExecutionForActor(ctx, actor); execution != nil {
 		// Only the worker's action command can perform a mutation.
 		if write {
@@ -182,18 +213,28 @@ func applicationProjectRevision(ctx context.Context, tx *sql.Tx, actor Actor, pr
 	}
 	found := true
 	if write {
-		// Match grant changes and other command paths by locking the project before the installation.
-		var id string
-		err := tx.QueryRowContext(ctx, `SELECT p.id FROM projects p JOIN application_project_grants g
+		// Use the same project, installation, grant order as authorization changes.
+		const applicationProjectSQL = `SELECT p.id FROM projects p JOIN application_project_grants g
 			ON (g.tenant_id, g.project_id) = (p.tenant_id, p.id)
-			WHERE p.tenant_id = $1 AND p.id = $2 AND project_scope_is_active(p.tenant_id,p.id) AND g.installation_id = $3 FOR UPDATE OF p`,
-			actor.TenantID(), projectID, actor.InstallationID()).Scan(&id)
+			WHERE p.tenant_id = $1 AND p.id = $2 AND project_scope_is_active(p.tenant_id,p.id) AND g.installation_id = $3`
+		var row *sql.Row
+		if mode == applicationWriteShared {
+			row = tx.QueryRowContext(ctx, applicationProjectSQL+` FOR SHARE OF p`, actor.TenantID(), projectID, actor.InstallationID())
+		} else {
+			row = tx.QueryRowContext(ctx, applicationProjectSQL+` FOR UPDATE OF p`, actor.TenantID(), projectID, actor.InstallationID())
+		}
+		var id string
+		err := row.Scan(&id)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return 0, err
 		}
 		found = err == nil
 	}
-	if err := appInstallationAccess(ctx, tx, actor, scope, write && found); err != nil {
+	installMode := mode
+	if !found {
+		installMode = applicationRead
+	}
+	if err := appInstallationAccessWithLock(ctx, tx, actor, scope, installMode); err != nil {
 		return 0, err
 	}
 	if !found {
@@ -201,11 +242,17 @@ func applicationProjectRevision(ctx context.Context, tx *sql.Tx, actor Actor, pr
 	}
 	var revision int64
 	var role string
-	err := tx.QueryRowContext(ctx, `SELECT COALESCE(p.current_config_revision, 0), grant_role.role
+	const applicationGrantSQL = `SELECT COALESCE(p.current_config_revision, 0), grant_role.role
 		FROM active_projects p JOIN application_project_grants grant_role
 			ON (grant_role.tenant_id, grant_role.project_id) = (p.tenant_id, p.id)
-		WHERE p.tenant_id = $1 AND p.id = $2 AND grant_role.installation_id = $3`,
-		actor.TenantID(), projectID, actor.InstallationID()).Scan(&revision, &role)
+		WHERE p.tenant_id = $1 AND p.id = $2 AND grant_role.installation_id = $3`
+	var row *sql.Row
+	if mode == applicationWriteShared {
+		row = tx.QueryRowContext(ctx, applicationGrantSQL+` FOR SHARE OF grant_role`, actor.TenantID(), projectID, actor.InstallationID())
+	} else {
+		row = tx.QueryRowContext(ctx, applicationGrantSQL, actor.TenantID(), projectID, actor.InstallationID())
+	}
+	err := row.Scan(&revision, &role)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, missing("project_not_found", "项目不存在或无法访问")
 	}
@@ -318,16 +365,17 @@ type recordGroupAccess struct {
 }
 
 type recordAccess struct {
-	tx            *sql.Tx
-	actor         Actor
-	projectID     string
-	admin         bool
-	projectEditor bool
-	writing       bool
-	fieldCache    *authzread.FieldPolicyCache
-	groupAccess   *recordGroupAccess
-	formulaAccess *recordFormulaAccess
-	roleDefaults  *recordRoleDefaultsSnapshot
+	tx                 *sql.Tx
+	actor              Actor
+	projectID          string
+	admin              bool
+	projectEditor      bool
+	writing            bool
+	fieldCache         *authzread.FieldPolicyCache
+	groupAccess        *recordGroupAccess
+	formulaAccess      *recordFormulaAccess
+	roleDefaults       *recordRoleDefaultsSnapshot
+	projectDefinitions recordProjectDefinitions
 }
 
 func newRecordAccess(tx *sql.Tx, actor Actor, projectID string) recordAccess {
@@ -397,6 +445,37 @@ func recordReadLifecycle(activeOnly bool) authzsql.Lifecycle {
 
 func (access recordAccess) requireVisible(ctx context.Context, recordID string) error {
 	return access.requireRecordVisibility(ctx, recordID, false)
+}
+
+func (access recordAccess) lockOrdinaryRecordWrite(ctx context.Context, recordID string) error {
+	if !ValidWorkItemID(recordID) {
+		return invisibleRecord()
+	}
+	// Check visibility before waiting on the row. The caller rechecks it in a
+	// fresh statement under the record lock and, when needed, the group locks.
+	var id string
+	err := access.tx.QueryRowContext(ctx, `SELECT r.id FROM records r
+		WHERE (r.tenant_id,r.project_id,r.id)=($1,$2,$3) AND `+
+		authzsql.RowVisible(authzsql.Table("r"), authzsql.Param(4), authzsql.Param(5), authzsql.NotDeleted)+
+		` FOR NO KEY UPDATE OF r`, access.actor.TenantID(), access.projectID, recordID, access.memberID(), access.admin).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return invisibleRecord()
+	}
+	return err
+}
+
+func fenceRelatedFieldAudience(ctx context.Context, access recordAccess) error {
+	// A field can change the visibility of a different record through a
+	// related-participant rule. Such changes must exclude peer record writes.
+	var relatedAudience bool
+	err := access.tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM entity_types
+		WHERE (tenant_id, project_id)=($1,$2)
+		AND visibility_rules @? '$[*].relatedParticipants[*]')`,
+		access.actor.TenantID(), access.projectID).Scan(&relatedAudience)
+	if err == nil && relatedAudience {
+		return errFieldsRequireExclusiveProject
+	}
+	return err
 }
 
 func (access recordAccess) requireRecordVisibility(ctx context.Context, recordID string, activeOnly bool) error {
@@ -494,6 +573,45 @@ func lockProjectWriteRevision(ctx context.Context, tx *sql.Tx, actor Actor, proj
 		return 0, conflict("project_unpublished", "项目配置尚未发布")
 	}
 	return revision, nil
+}
+
+func (s *Service) writeOrdinaryProjectRecord(ctx context.Context, actor Actor, projectID, applicationScope string, sharedProjectLock bool,
+	fn func(*sql.Tx, int64) error,
+) error {
+	return s.tx.ReadWrite(ctx, func(tx *sql.Tx) error {
+		var revision int64
+		var err error
+		if actor.IsApplication() {
+			mode := applicationWriteExclusive
+			if sharedProjectLock {
+				mode = applicationWriteShared
+			}
+			revision, err = applicationProjectRevisionWithLock(ctx, tx, actor, projectID, applicationScope, mode)
+		} else {
+			if err := lockTenantDirectory(ctx, tx, actor.TenantID(), false); err != nil {
+				return err
+			}
+			if err := authzread.ShareMemberIdentities(ctx, tx, actor.TenantID(), actor.MemberID()); err != nil {
+				return err
+			}
+			if sharedProjectLock {
+				var role string
+				revision, role, err = authzread.ShareProjectRoleAccess(ctx, tx, actor.Subject, projectID)
+				if err == nil && role == "viewer" {
+					err = forbidden("project_read_only", "当前成员没有项目写权限")
+				}
+			} else {
+				revision, _, err = projectAccessWithRole(ctx, tx, actor, projectID, true)
+			}
+		}
+		if err != nil {
+			return err
+		}
+		if revision == 0 {
+			return conflict("project_unpublished", "项目配置尚未发布")
+		}
+		return fn(tx, revision)
+	})
 }
 
 func activePermissionGroupIDs(ctx context.Context, tx *sql.Tx, actor Actor, projectID, spaceID string) ([]string, error) {

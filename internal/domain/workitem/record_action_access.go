@@ -3,6 +3,7 @@ package workitem
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"slices"
 
 	"ones.local/backend/internal/authzsql"
@@ -155,59 +156,65 @@ func (access recordAccess) projectRecords(ctx context.Context, records []Record)
 	if err := access.projectRecordsFormulaValues(ctx, records); err != nil {
 		return err
 	}
-	for i, record := range records {
-		projected, err := access.projectRecordAfterValues(ctx, record)
-		if err != nil {
-			return err
-		}
-		records[i] = projected
+	for i := range records {
+		records[i].SetInactiveRoleIDs(nil)
 	}
-	return nil
-}
-
-func (access recordAccess) projectRecordAfterValues(ctx context.Context, record Record) (Record, error) {
-	record.SetInactiveRoleIDs(nil)
 	if access.admin {
-		return record, nil
+		return nil
 	}
-	record.FlowTransitions = slices.Clone(record.FlowTransitions)
-	for index := range record.FlowTransitions {
-		transition := &record.FlowTransitions[index]
-		form, err := access.projectFieldForm(ctx, record, transition.Form)
-		if err != nil {
-			return Record{}, err
+	for i := range records {
+		record := &records[i]
+		record.FlowTransitions = slices.Clone(record.FlowTransitions)
+		for index := range record.FlowTransitions {
+			transition := &record.FlowTransitions[index]
+			form, err := access.projectFieldForm(ctx, *record, transition.Form)
+			if err != nil {
+				return err
+			}
+			transition.Form = form
 		}
-		transition.Form = form
 	}
-	return access.projectRecordReferences(ctx, record)
+	return access.projectRecordReferences(ctx, records)
 }
 
-func (access recordAccess) projectRecordReferences(ctx context.Context, record Record) (Record, error) {
-	if record.OwnerID == "" && len(record.PredecessorIDs) == 0 {
-		return record, nil
+func (access recordAccess) projectRecordReferences(ctx context.Context, records []Record) error {
+	references := make(map[string]struct{})
+	for _, record := range records {
+		if record.OwnerID != "" {
+			references[record.OwnerID] = struct{}{}
+		}
+		for _, id := range record.PredecessorIDs {
+			references[id] = struct{}{}
+		}
 	}
-	references := record.PredecessorIDs
-	if record.OwnerID != "" {
-		references = append(slices.Clone(references), record.OwnerID)
+	if len(references) == 0 {
+		return nil
 	}
 	rows, err := access.tx.QueryContext(ctx, `SELECT r.id FROM records r WHERE r.tenant_id = $1 AND r.project_id = $2 AND `+
 		authzsql.RowVisible(authzsql.Table("r"), authzsql.Param(3), authzsql.Ref("false"), authzsql.NotDeleted)+` AND r.id = ANY($4::uuid[])`,
-		access.actor.TenantID(), access.projectID, access.memberID(), references)
+		access.actor.TenantID(), access.projectID, access.memberID(), slices.Collect(maps.Keys(references)))
 	visible, err := scanRows(rows, err, func(row scanner) (string, error) {
 		var id string
 		err := row.Scan(&id)
 		return id, err
 	})
 	if err != nil {
-		return Record{}, err
+		return err
 	}
-	if !slices.Contains(visible, record.OwnerID) {
-		record.OwnerID = ""
+	visibleIDs := make(map[string]bool, len(visible))
+	for _, id := range visible {
+		visibleIDs[id] = true
 	}
-	record.PredecessorIDs = slices.DeleteFunc(slices.Clone(record.PredecessorIDs), func(id string) bool {
-		return !slices.Contains(visible, id)
-	})
-	return record, nil
+	for i := range records {
+		record := &records[i]
+		if !visibleIDs[record.OwnerID] {
+			record.OwnerID = ""
+		}
+		record.PredecessorIDs = slices.DeleteFunc(slices.Clone(record.PredecessorIDs), func(id string) bool {
+			return !visibleIDs[id]
+		})
+	}
+	return nil
 }
 
 func (access recordAccess) loadWorkItemRevisions(ctx context.Context, recordIDs []string, lifecycle authzsql.Lifecycle) (map[string]WorkItemRevision, error) {

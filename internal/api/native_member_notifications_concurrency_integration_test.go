@@ -3,15 +3,90 @@ package api_test
 import (
 	"context"
 	"net/http"
-	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/projectfixture"
 	"testing"
 	"time"
 
+	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/identitycontract"
+	"ones.local/backend/internal/platform/schema"
+	"ones.local/backend/internal/testworld"
 	"ones.local/backend/internal/testworld/definitionfixture"
 	"ones.local/backend/internal/testworld/notificationfixture"
+	"ones.local/backend/internal/testworld/pgfixture"
+	"ones.local/backend/internal/testworld/projectfixture"
+	"ones.local/backend/internal/testworld/workitemfixture"
+	"ones.local/backend/internal/workitemkit"
 )
+
+func TestFollowerNotificationOmitsRecipientRevokedDuringLockWaitOnPostgres(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	db := pgfixture.Open(t, ctx)
+	world := projectfixture.New(db)
+	admin := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID}
+	revoked := testworld.Actor{TenantID: admin.TenantID, MemberID: "chen"}
+	remaining := testworld.Actor{TenantID: admin.TenantID, MemberID: "zhou"}
+	owner := definitionActorForAPITest(t, admin)
+	space, err := world.Definition.CreateSpace(ctx, owner, "Follower notification authorization")
+	must(t, err)
+	for _, member := range []testworld.Actor{revoked, remaining} {
+		_, err = world.Definition.SetSpaceMember(ctx, owner, space.ID, member.MemberID, "member")
+		must(t, err)
+	}
+	group, err := world.Definition.CreateSpaceUserGroup(ctx, owner, space.ID, identitycontract.CreateTenantPermissionGroupInput{
+		Name: "Work item viewers", MemberIDs: []string{revoked.MemberID, remaining.MemberID},
+	})
+	must(t, err)
+	project, err := createDefinedProject(ctx, world.Definition, owner,
+		configmodel.CreateProjectInput{Name: "Follower notification authorization", SpaceID: space.ID}, configmodel.ProjectDefinition{
+			Types: []configmodel.ProjectWorkItemType{
+				{ID: "limited", Key: "limited", Name: "Limited", ReadGroupIDs: []string{group.ID}},
+			},
+		})
+	must(t, err)
+	item, err := createAPITestRecord(t, world.WorkItems, ctx, admin, project.ID, workitemkit.CreateWorkItemInput{
+		TypeID: "limited", Title: "Restricted work item",
+	}, "")
+	must(t, err)
+	for _, member := range []testworld.Actor{revoked, remaining} {
+		_, err = world.Definition.SetProjectMember(ctx, owner, project.ID, member.MemberID, "viewer")
+		must(t, err)
+		must(t, world.WorkItems.SetRecordFollower(ctx, workItemActorForAPITest(t, member), project.ID, item.ID, member.MemberID, true))
+	}
+	barrier, err := db.BeginTx(ctx, nil)
+	must(t, err)
+	defer barrier.Rollback()
+	var blocker int
+	must(t, barrier.QueryRowContext(ctx, "SELECT pg_backend_pid()").Scan(&blocker))
+	must(t, notificationfixture.LockMemberNotificationRecipientsTx(ctx, barrier, admin.TenantID, []string{project.ID}, []string{revoked.MemberID}))
+	author := workItemActorForAPITest(t, admin)
+	type commentResult struct {
+		id  string
+		err error
+	}
+	commented := make(chan commentResult, 1)
+	go func() {
+		comment, err := world.WorkItems.CreateRecordComment(ctx, author, project.ID, item.ID,
+			workitemfixture.CreateRecordCommentInput{Body: "Check live readers"}, "")
+		commented <- commentResult{id: comment.ID, err: err}
+	}()
+	awaitNotificationLock(t, ctx, db, blocker, 0, "advisory")
+	_, err = world.Definition.UpdateSpaceUserGroup(ctx, owner, space.ID, group.ID, identitycontract.UpdateTenantPermissionGroupInput{
+		Name: group.Name, Revision: group.Revision, Active: true, MemberIDs: []string{remaining.MemberID},
+	})
+	must(t, err)
+	must(t, barrier.Commit())
+	result := <-commented
+	must(t, result.err)
+	var dropped, kept int
+	must(t, db.QueryRowContext(ctx, `SELECT count(*) FILTER (WHERE recipient_member_id=$4),
+		count(*) FILTER (WHERE recipient_member_id=$5) FROM member_follower_notifications
+		WHERE (tenant_id,project_id,comment_id)=($1,$2,$3)`,
+		admin.TenantID, project.ID, result.id, revoked.MemberID, remaining.MemberID).Scan(&dropped, &kept))
+	if dropped != 0 || kept != 1 {
+		t.Fatalf("comment follower receipts include %d revoked and %d continuing recipients", dropped, kept)
+	}
+}
 
 func TestMemberNotificationReadMarksRecheckRevokedReviewerAfterLockOnPostgres(t *testing.T) {
 	db := openViewIntegrationDB(t, t.Context())

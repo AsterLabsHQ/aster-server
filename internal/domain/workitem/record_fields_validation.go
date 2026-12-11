@@ -559,8 +559,22 @@ func checkUnavailableAttachmentSubmission(ctx context.Context, tx *sql.Tx, tenan
 	return nil
 }
 
+// A batch of updates shares immutable published definitions within one project transaction.
+type recordProjectDefinitions map[int64]configmodel.ProjectDefinition
+
+func (cache recordProjectDefinitions) load(ctx context.Context, tx *sql.Tx, tenantID, projectID string, revision int64) (configmodel.ProjectDefinition, error) {
+	if definition, found := cache[revision]; found {
+		return definition, nil
+	}
+	definition, err := loadProjectDefinition(ctx, tx, tenantID, projectID, revision)
+	if err == nil && cache != nil {
+		cache[revision] = definition
+	}
+	return definition, err
+}
+
 func prepareRecordValues(ctx context.Context, tx *sql.Tx, tenantID, projectID string, revision int64, memberID string,
-	before Record, input recordUpdate, form *configmodel.RecordTransitionForm, removedLinks []Link,
+	before Record, input recordUpdate, form *configmodel.RecordTransitionForm, removedLinks []Link, definitions recordProjectDefinitions,
 ) (map[string]json.RawMessage, []RecordHistoryChange, error) {
 	if input.Values == nil && input.TransitionValues == nil && form == nil {
 		return before.Values, nil, nil
@@ -571,7 +585,7 @@ func prepareRecordValues(ctx context.Context, tx *sql.Tx, tenantID, projectID st
 	var detailConfig *configmodel.ProjectDefinition
 	var detailType configmodel.ProjectWorkItemType
 	if input.Values != nil || form != nil {
-		definition, err := loadProjectDefinition(ctx, tx, tenantID, projectID, revision)
+		definition, err := definitions.load(ctx, tx, tenantID, projectID, revision)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -837,6 +851,8 @@ func updateRecordAttachmentClaims(ctx context.Context, tx *sql.Tx, actor Actor, 
 	if batchClaims != nil {
 		rowClaims = make(map[string]string)
 	}
+	var claims []workitemkit.AttachmentClaimInput
+	var claimIDs []string
 	for _, fieldID := range fields {
 		raw := record.Values[fieldID]
 		if raw == nil || recordValueCleared(raw) {
@@ -871,7 +887,8 @@ func updateRecordAttachmentClaims(ctx context.Context, tx *sql.Tx, actor Actor, 
 				return invalidAttachmentReference()
 			}
 		} else {
-			if err := ClaimRecordAttachmentsTx(ctx, tx, workitemkit.AttachmentClaimInput{
+			claimIDs = append(claimIDs, ids...)
+			claims = append(claims, workitemkit.AttachmentClaimInput{
 				TenantID:       actor.TenantID(),
 				ProjectID:      projectID,
 				RecordID:       record.ID,
@@ -879,9 +896,17 @@ func updateRecordAttachmentClaims(ctx context.Context, tx *sql.Tx, actor Actor, 
 				AttachmentIDs:  ids,
 				MemberID:       memberID,
 				InstallationID: installationID,
-			}); err != nil {
-				return err
-			}
+			})
+		}
+	}
+	// Two records can claim staged files by the same uploader. Lock the
+	// whole file set by ID before processing claims in field order.
+	if err := lockStagedRecordAttachments(ctx, tx, actor.TenantID(), projectID, claimIDs, memberID, installationID); err != nil {
+		return err
+	}
+	for _, claim := range claims {
+		if err := ClaimRecordAttachmentsTx(ctx, tx, claim); err != nil {
+			return err
 		}
 	}
 	maps.Copy(batchClaims, rowClaims)

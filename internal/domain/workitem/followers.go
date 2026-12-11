@@ -8,6 +8,7 @@ import (
 	"errors"
 
 	"ones.local/backend/internal/authz"
+	"ones.local/backend/internal/authzread"
 	"ones.local/backend/internal/authzsql"
 	"ones.local/backend/internal/eventkit"
 	"ones.local/backend/internal/platform/errs"
@@ -32,9 +33,23 @@ func (s *Service) SetRecordFollower(ctx context.Context, actor Actor, projectID,
 		if err := lockTenantDirectory(ctx, scope.Transaction(), actor.TenantID(), false); err != nil {
 			return err
 		}
-		// Following is a personal action available to viewers. Take the normal
-		// project write lock without requiring a role that edits work items.
-		_, role, err := projectRoleAccess(ctx, scope.Transaction(), actor, scope.ProjectID(), true)
+		memberIDs := []string{actor.MemberID()}
+		if following && memberID != actor.MemberID() {
+			// Verify authority before touching another member's identity.
+			_, role, err := projectRoleAccess(ctx, tx, actor, projectID, false)
+			if err != nil {
+				return err
+			}
+			if role != "admin" {
+				return forbidden("project_admin_required", "需要项目管理员权限")
+			}
+			memberIDs = append(memberIDs, memberID)
+		}
+		if err := authzread.ShareMemberIdentities(ctx, tx, actor.TenantID(), memberIDs...); err != nil {
+			return err
+		}
+		// Following is a personal action available to viewers.
+		_, role, err := authzread.ShareProjectRoleAccess(ctx, scope.Transaction(), actor.Subject, scope.ProjectID())
 		if err != nil {
 			return err
 		}
@@ -42,6 +57,9 @@ func (s *Service) SetRecordFollower(ctx context.Context, actor Actor, projectID,
 		access.admin, access.writing = role == "admin", true
 		if memberID != actor.MemberID() && !access.admin {
 			return forbidden("project_admin_required", "需要项目管理员权限")
+		}
+		if err := access.lockOrdinaryRecordWrite(ctx, recordID); err != nil {
+			return err
 		}
 		if err := access.requireVisible(ctx, recordID); err != nil {
 			return err
@@ -63,11 +81,10 @@ func requireRecordFollowerTarget(ctx context.Context, tx *sql.Tx, tenantID, proj
 		return missing("record_follower_member_not_found", "关注人不存在或无法读取此工作项")
 	}
 	target := Actor{Subject: subject}
-	access, err := loadRecordWriteAccess(ctx, tx, target, projectID)
+	_, role, err := authzread.ShareProjectRoleAccess(ctx, tx, target.Subject, projectID)
 	if err == nil {
-		err = requireTenantMember(ctx, tx, target)
-	}
-	if err == nil {
+		access := newRecordAccess(tx, target, projectID)
+		access.admin, access.writing = role == "admin", true
 		err = access.requireVisible(ctx, recordID)
 	}
 	var problem *errs.Error

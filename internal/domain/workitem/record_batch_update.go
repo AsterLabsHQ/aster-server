@@ -122,6 +122,7 @@ func (s *Service) previewRecordBatchUpdate(ctx context.Context, actor Actor, pro
 		if err != nil {
 			return err
 		}
+		access.projectDefinitions = make(recordProjectDefinitions)
 		preview = RecordBatchUpdatePreview{ConfigRevision: revision, CanApply: true, Items: make([]RecordBatchUpdatePreviewItem, 0, len(plan.items))}
 		attachmentClaims := plan.newAttachmentClaims()
 		for _, row := range plan.items {
@@ -192,6 +193,7 @@ func (s *Service) applyRecordBatchUpdate(ctx context.Context, actor Actor, proje
 		}
 		// An earlier row must not grant access to a later row selected by a stale or
 		// untrusted confirmation. Check all rows on the original project graph first.
+		access.projectDefinitions = make(recordProjectDefinitions)
 		attachmentClaims := plan.newAttachmentClaims()
 		for _, row := range plan.items {
 			update := row.update

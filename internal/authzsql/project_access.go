@@ -19,6 +19,9 @@ const ProjectRoleAccessReadSQL = `SELECT COALESCE(p.current_config_revision, 0),
 // ProjectRoleAccessLockSQL locks project p and project_members m for serialized mutations.
 const ProjectRoleAccessLockSQL = ProjectRoleAccessReadSQL + ` FOR UPDATE OF p, m`
 
+// ProjectRoleAccessShareSQL stabilizes configuration and membership without serializing peer record writes.
+const ProjectRoleAccessShareSQL = ProjectRoleAccessReadSQL + ` FOR SHARE OF p, m`
+
 // ProjectRoleAccessWithProjectReadSQL loads full ProjectRowColumns, config revision, and role.
 const ProjectRoleAccessWithProjectReadSQL = `SELECT ` + ProjectRowColumns + `, COALESCE(p.current_config_revision, 0), m.role
 	FROM projects p

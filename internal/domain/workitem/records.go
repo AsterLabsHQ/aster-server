@@ -646,6 +646,16 @@ type recordUpdate struct {
 	roleAssignmentPatchID           string
 	removedDeliverableLinks         []Link
 	deferRecordAudienceCheck        bool
+	sharedProjectLock               bool
+}
+
+var errFieldsRequireExclusiveProject = errors.New("field update needs the exclusive project lock")
+
+func (input recordUpdate) ordinaryFieldsOnly() bool {
+	return input.Status == nil && input.TransitionValues == nil && input.BusinessLineID == nil &&
+		!input.scheduleProvided && input.AssigneeIDs == nil && input.RoleAssignments == nil &&
+		len(input.RoleAppearanceOverrides) == 0 && input.roleAssignmentPatchID == "" &&
+		len(input.removedDeliverableLinks) == 0 && !input.deferRecordAudienceCheck && input.CrossSpaceStatus == nil
 }
 
 func normalizeRecordUpdate(actor Actor, input workitemkit.UpdateRecordTxInput) (recordUpdate, error) {
@@ -737,10 +747,10 @@ func (s *Service) UpdateRecord(ctx context.Context, actor Actor, projectID, reco
 
 func (s *Service) updateRecordCommand(ctx context.Context, actor Actor, projectID, recordID string, update recordUpdate) (Record, error) {
 	var result Record
-	guardTenant := update.Status != nil && !actor.IsApplication()
-	err := s.writeProjectWithTenantGuard(ctx, actor, projectID, applicationScopeWorkItemsWrite, guardTenant, func(tx *sql.Tx, configRevision int64) error {
+	write := func(tx *sql.Tx, configRevision int64) error {
 		if update.workItemRevision != "" && actor.IsApplication() {
-			if err := appInstallationAccess(ctx, tx, actor, applicationScopeWorkItemsRead, true); err != nil {
+			// The write authority already holds the installation row.
+			if err := appInstallationAccess(ctx, tx, actor, applicationScopeWorkItemsRead, !update.sharedProjectLock); err != nil {
 				return err
 			}
 		}
@@ -748,12 +758,31 @@ func (s *Service) updateRecordCommand(ctx context.Context, actor Actor, projectI
 		if err != nil {
 			return err
 		}
+		if update.sharedProjectLock {
+			if err := access.lockOrdinaryRecordWrite(ctx, recordID); err != nil {
+				return err
+			}
+		}
 		result, err = s.updateRecordInTransaction(ctx, access, configRevision, recordID, update, false)
 		if err == nil && update.workItemRevision != "" {
 			result.WorkItemRevision, err = access.workItemRevision(ctx, result.ID, authzsql.NotDeleted)
 		}
 		return err
-	})
+	}
+	var err error
+	if update.ordinaryFieldsOnly() {
+		update.sharedProjectLock = true
+		err = s.writeOrdinaryProjectRecord(ctx, actor, projectID, applicationScopeWorkItemsWrite, true, write)
+		if errors.Is(err, errFieldsRequireExclusiveProject) {
+			// End the classification transaction before taking the exclusive
+			// project lock. An in-place upgrade could deadlock with a peer.
+			update.sharedProjectLock = false
+			err = s.writeOrdinaryProjectRecord(ctx, actor, projectID, applicationScopeWorkItemsWrite, false, write)
+		}
+	} else {
+		guardTenant := update.Status != nil && !actor.IsApplication()
+		err = s.writeProjectWithTenantGuard(ctx, actor, projectID, applicationScopeWorkItemsWrite, guardTenant, write)
+	}
 	if err != nil {
 		return Record{}, err
 	}
@@ -981,7 +1010,7 @@ func (s *Service) applyRecordUpdate(ctx context.Context, access recordAccess, co
 		return Record{}, invalid("unexpected_transition_values", "提交流转表单时须变更工作项状态")
 	}
 	values, historicalSubmission, err := prepareRecordValues(ctx, tx, actor.TenantID(), projectID, configRevision,
-		access.memberID(), before, input, form, input.removedDeliverableLinks)
+		access.memberID(), before, input, form, input.removedDeliverableLinks, access.projectDefinitions)
 	if err != nil {
 		return Record{}, err
 	}
@@ -1025,6 +1054,11 @@ func (s *Service) applyRecordUpdate(ctx context.Context, access recordAccess, co
 	scheduleChanged := !schedulesEqual(result.Schedule, before.Schedule)
 	titleChanged := result.Title != before.Title
 	changedIDs := changedRecordFields(before.Values, result.Values)
+	if input.sharedProjectLock && len(changedIDs) > 0 {
+		if err := fenceRelatedFieldAudience(ctx, access); err != nil {
+			return Record{}, err
+		}
+	}
 	if s.planningHooks.PlanDeliverableAndSchedule.RequireDeliverableFieldPublication != nil {
 		if err := s.planningHooks.PlanDeliverableAndSchedule.RequireDeliverableFieldPublication(ctx, tx, actor, projectID, access.admin, access.writing, configRevision, before, changedIDs); err != nil {
 			return Record{}, err
@@ -1065,6 +1099,10 @@ func (s *Service) applyRecordUpdate(ctx context.Context, access recordAccess, co
 		plannedNodeAssignees, err = planRecordNodeAssigneeRefills(ctx, access, before, result, previousLineKey, nextLineKey)
 		if err != nil {
 			return Record{}, err
+		}
+		if input.sharedProjectLock && len(plannedNodeAssignees) > 0 {
+			// Assigning nodes can append several follower notification batches.
+			return Record{}, errFieldsRequireExclusiveProject
 		}
 	}
 	if input.workItemRevision != "" {
@@ -1435,7 +1473,7 @@ func (a recordPipelineAdapter) PrepareRecordValuesTx(ctx context.Context, tx *sq
 	return prepareRecordValues(ctx, tx, tenantID, projectID, revision, memberID, before, recordUpdate{
 		UpdateRecordTxInput:     input,
 		removedDeliverableLinks: removedLinks,
-	}, form, removedLinks)
+	}, form, removedLinks, nil)
 }
 
 func (a recordPipelineAdapter) ProjectNodeFlowForAccessTx(ctx context.Context, tx *sql.Tx, accessCtx workitemkit.AccessContext, record Record, flow workitemkit.RecordFlowSnapshot, state workitemkit.RecordNodeState) (RecordNodeFlow, error) {

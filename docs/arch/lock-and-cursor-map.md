@@ -1,12 +1,13 @@
 # 锁序、消费水位与端到端追踪
 
-本页记录 Wave C 3A 的锁序和消费水位。箭头表示源码按顺序进入的锁定阶段。在同一条 SQL 中使用 `FOR UPDATE OF p, m` 等多个目标时，源码只保证这条语句完成后再进入下一阶段。以稳定排序锁定一组行的地方单独标明排序键。自动扫描的全仓显式锁位点和游标编解码入口见 [锁位点索引](lock-and-cursor-inventory.md)，表归属、外键和触发器见 [写归属登记](table-ownership.yaml)。
+本页记录 Wave C 的锁序和消费水位。箭头表示源码按顺序进入的锁定阶段。在同一条 SQL 中使用 `FOR UPDATE OF p, m` 等多个目标时，源码只保证这条语句完成后再进入下一阶段。以稳定排序锁定一组行的地方单独标明排序键。全仓显式锁位点和游标编解码入口见 [锁位点索引](lock-and-cursor-inventory.md)，表归属、外键和触发器见 [写归属登记](table-ownership.yaml)。
 
 ## 写路径与互斥范围
 
 | 命令或阶段 | 锁序及负责的约束 |
 |---|---|
-| 项目内字段、状态、评论、关注、生命周期、计划和评审写入 | 通用包装开启事务。启用目录护栏时先 `tenants FOR SHARE`。成员路径锁 `projects` 与对应 `project_members`，安装路径用项目锁并校验活安装和范围。之后执行工作项可见性、修订校验、业务写入、审计、发件箱与同步回调并提交。项目锁覆盖配置发布竞争，工作项业务编号由编号表分配。事务最后按作用域分配事件提交序号。 [包装器](../../internal/domain/workitem/access.go#L475) · [成员锁](../../internal/domain/workitem/access.go#L483) · [安装锁](../../internal/domain/workitem/access.go#L170) |
+| 普通字段、评论和关注 | 成员先锁租户目录，再依次锁成员行、全局账号、项目及项目成员行。代设关注时，成员和账号分别按 ID 顺序锁定。安装按项目、安装、项目授权的顺序共享锁定。按当前可见性取得目标工作项 `FOR NO KEY UPDATE`，随后在新语句重查可见性和修订。附件字段先按 ID 锁定上传者本次涉及的全部待认领附件。 [成员与账号](../../internal/authzread/project_access.go) · [普通更新](../../internal/domain/workitem/records.go) · [附件认领](../../internal/domain/workitem/attachments.go) |
+| 项目内复合写入 | 涉及状态、角色、排期、生命周期或批量修改的通用路径取得项目排他锁。字段变更会重填节点负责人，或项目中存在跨工作项参与者规则时，先结束仅持共享锁的事务，再以项目排他锁重做正式校验和写入。配置发布与回收继续使用项目排他锁。事务最后按作用域分配事件提交序号。 [包装器](../../internal/domain/workitem/access.go) · [字段分类](../../internal/domain/workitem/records.go) |
 | 工作项创建及跨项目默认日期 | 探测来源用独立只读快照。写事务在需要时依序取租户目录共享锁、成员账户共享锁，再按项目 ID 排序。当前项目和初始跨空间关系写端使用排他项目锁，可读日期来源项目使用共享锁。事务内重新确认来源、流程、默认规则和已有幂等记录。取号更新 `project_record_number_series`，新工作项及后续投影都在本次事务。 [创建入口](../../internal/domain/workitem/records.go#L111) · [排序锁](../../internal/domain/workitem/record_cross_space.go#L241) · [账户前置](../../internal/domain/planning/record_creation_cross_project_date_rules.go#L204) |
 | 批量导入提交与 worker | 提交阶段的租户级导入 advisory lock 保护并发限额。worker 预读候选，再锁租户、需要时锁账户、按序锁全部端点项目。安装执行路径接下来锁 installation，再锁导入会话 `FOR UPDATE SKIP LOCKED`，重新校验发布版本和执行证明，再按行号锁待处理行。逐行保存点嵌于批次事务。 [提交限额](../../internal/domain/importexport/execution.go#L68) · [安装证明](../../internal/domain/importexport/worker.go#L564) · [批锁](../../internal/domain/importexport/worker.go#L536) · [行选择](../../internal/domain/importexport/worker.go#L68) |
 | 成员节点提交、批量提交及自动完成 | worker 依序尝试租户共享锁、项目排他锁，随后复核成员、账户和当前项目许可，再排他领取 `record_node_intents`。按锁内 admission 重新计算当前节点轮次、资格和修订。项目行排他锁也覆盖同项目评审问题新增。成员意图和交付物触发的自动完成分别使用 `apply_node_intent` 和 `deliverable_automatic_node` 保存点。 [领取](../../internal/domain/workitem/node_intents.go#L403) · [准入](../../internal/domain/workitem/record_batch_node_action.go#L354) · [意图保存点](../../internal/domain/workitem/node_intents.go#L513) · [自动完成](../../internal/domain/workitem/record_node_deliverable_completion.go#L164) |
@@ -30,7 +31,7 @@
 
 自动化通知和关注通知共享 `memberNotificationMergeCTEs`。候选先按来源凭据排重。归并键由租户、收件人、通知种类、项目、工作项、可空规则、流程键和节点组成，候选时间与头时间相差至多十分钟。匹配按 `(latest_at DESC, id DESC)` 选一个未读头，更新时再次要求 `read_at IS NULL`。此次更新未命中时转为新头。从生产链与标读链同时验证可见性才可讨论减锁。 [共同 CTE](../../internal/domain/notification/member_notification_merge.go#L55) · [自动化](../../internal/domain/notification/automation_inbox_writer.go#L10) · [关注](../../internal/domain/notification/follower_writer.go#L56)
 
-生产者在独立 SQL 语句中获取通知事务锁，键由实际通知表、租户、项目和收件人确定。批次先对实际 PostgreSQL advisory key 排序去重，再逐个获取。锁覆盖该收件人在项目内的所有归并键，因此首个未读头与后续归并走同一个入口。下一条写入语句使用新的 Read Committed 快照，看到等待期间已提交的头和收据。 [通知事务锁](../../internal/domain/notification/member_notification_merge.go#L34)
+生产者在独立 SQL 语句中获取通知事务锁，键由实际通知表、租户、项目和收件人确定。批次先对实际 PostgreSQL advisory key 排序去重，再逐个获取。锁覆盖该收件人在项目内的所有归并键，因此首个未读头与后续归并走同一个入口。后续语句使用新的 Read Committed 快照，能看到等待期间已提交的头和收据。关注通知在写入前重查已锁收件人的可见性及成员状态。 [通知事务锁](../../internal/domain/notification/member_notification_merge.go#L34) · [关注收件人复核](../../internal/domain/notification/follower_writer.go)
 
 单条和批量标读先按原顺序锁定项目、空间及适用权限组，再一次性获取已锁项目的收件人通知事务锁，随后按通知 ID 锁定当前仍可见、符合范围的未读头。空间通知沿用空间授权和通知头锁。发件方依旧先取业务项目锁，批量写与跨项目写在追加事件前锁定写入项目。同一项目内连续追加多批通知时，这个业务锁也约束批次间的取锁顺序。跨项目收件人使用不同通知键，标读取得全部授权锁后才接触通知事务锁，之后只读取授权事实与更新通知头。 [权限锁](../../internal/domain/notification/member_notifications.go#L301) · [批量标读](../../internal/domain/notification/member_notifications.go#L367)
 
