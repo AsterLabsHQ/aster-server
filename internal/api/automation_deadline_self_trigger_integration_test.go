@@ -2,6 +2,7 @@ package api_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -150,5 +151,66 @@ func TestDeadlineAndRecurringAutomationDoNotSelfTriggerOnCreatedItemsOnPostgres(
 	must(t, db.QueryRowContext(ctx, `SELECT count(*) FROM records WHERE tenant_id=$1 AND project_id=$2`, admin.TenantID, project.ID).Scan(&totalRecords))
 	if totalRecords > 4 {
 		t.Fatalf("unexpected unbounded record creation: got %d records", totalRecords)
+	}
+}
+
+func TestScheduledAutomationCreatesDifferentWorkItemTypesOnPostgres(t *testing.T) {
+	ctx := t.Context()
+	db := pgfixture.Open(t, ctx)
+	world := projectfixture.New(db)
+	admin := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID}
+	space, err := world.Definition.CreateSpace(ctx, definitionActorForAPITest(t, admin), "跨类型定时规则")
+	must(t, err)
+
+	const sourceType, targetType = "bug", "requirement"
+	config := projectfixture.SampleDefinition()
+	config.Fields = append(config.Fields, configmodel.ProjectField{ID: "launch", Key: "launch", Name: "上线日期", Kind: "date"})
+	config.Types[0].FieldBindings = append(config.Types[0].FieldBindings, configmodel.ProjectFieldBinding{FieldID: "launch"})
+	project, err := projectfixture.CreateConfiguredProject(ctx, world.Definition, definitionActorForAPITest(t, admin), configmodel.CreateProjectInput{
+		Name: "跨类型定时建项", SpaceID: space.ID,
+	}, config)
+	must(t, err)
+	installation := installAutomationApp(t, world, admin, project, "定时建项执行者", "editor", automationkit.ExecutorScopes())
+	publisher := automationkit.Actor{TenantID: admin.TenantID, MemberID: admin.MemberID, RequestID: admin.RequestID}
+
+	day := time.Now().UTC().AddDate(0, 0, 2)
+	dueAt := time.Date(day.Year(), day.Month(), day.Day(), 9, 0, 0, 0, time.UTC)
+	_, err = world.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, workitemkit.CreateWorkItemInput{
+		TypeID: sourceType, Title: "上线待跟进",
+		Values: map[string]json.RawMessage{"launch": json.RawMessage(`"` + day.Format(time.DateOnly) + `"`)},
+	}, "")
+	must(t, err)
+
+	for _, tc := range []struct {
+		ruleID     string
+		title      string
+		recurrence *automationkit.AutomationDeadlineRecurrence
+		run        func(context.Context, time.Time) (bool, error)
+	}{
+		{ruleID: "one-shot-follow-up", title: "上线跟进需求", run: world.Automation.RunNextDeadlineAutomation},
+		{ruleID: "recurring-follow-up", title: "周期跟进需求", recurrence: &automationkit.AutomationDeadlineRecurrence{EveryDays: 1}, run: world.Automation.RunNextRecurringDeadlineAutomation},
+	} {
+		t.Run(tc.ruleID, func(t *testing.T) {
+			ctx := t.Context()
+			_, err := world.Automation.PutAutomationRule(ctx, publisher, project.ID, tc.ruleID, automationkit.AutomationRuleInput{
+				Name: tc.title, InstallationID: installation.Installation.ID, Enabled: true,
+				Trigger: automationkit.AutomationTrigger{EventType: "work_item.date_reached", TypeID: sourceType, FieldID: "launch",
+					Deadline: &automationkit.AutomationDeadline{Source: "date_field", LocalTime: "09:00", TimeZone: "UTC", Recurrence: tc.recurrence}},
+				Action: automationkit.AutomationAction{Kind: "create_record", TypeID: targetType, Title: tc.title},
+			})
+			must(t, err)
+
+			worked, err := tc.run(ctx, dueAt)
+			must(t, err)
+			if !worked {
+				t.Fatal("expected the scheduled rule to consume the due work item")
+			}
+			var created int
+			must(t, db.QueryRowContext(ctx, `SELECT count(*) FROM records
+				WHERE (tenant_id, project_id, type_id, title) = ($1, $2, $3, $4)`, admin.TenantID, project.ID, targetType, tc.title).Scan(&created))
+			if created != 1 {
+				t.Fatalf("created %d work items of type %s with title %q, want 1", created, targetType, tc.title)
+			}
+		})
 	}
 }
