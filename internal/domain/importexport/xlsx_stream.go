@@ -78,13 +78,13 @@ func preflightXLSXZip(raw []byte) (*zip.Reader, map[string]*zip.File, error) {
 	return zr, entries, nil
 }
 
-func readBoundedZipEntry(f *zip.File, maxBytes int64) ([]byte, error) {
+func readBoundedZipEntry(ctx context.Context, f *zip.File, maxBytes int64) ([]byte, error) {
 	rc, err := f.Open()
 	if err != nil {
 		return nil, invalid("invalid_import_file", "无法读取 Excel 内部文件")
 	}
 	defer func() { _ = rc.Close() }()
-	data, err := io.ReadAll(io.LimitReader(rc, maxBytes+1))
+	data, err := io.ReadAll(io.LimitReader(importContextReader{ctx: ctx, reader: rc}, maxBytes+1))
 	if err != nil {
 		return nil, invalid("invalid_import_file", "无法读取 Excel 内部文件")
 	}
@@ -105,7 +105,7 @@ func loadValidatedSharedStrings(ctx context.Context, entries map[string]*zip.Fil
 	}
 	defer func() { _ = rc.Close() }()
 
-	lr := &io.LimitedReader{R: rc, N: recordImportMaxZipEntryUnzipBytes + 1}
+	lr := &io.LimitedReader{R: importContextReader{ctx: ctx, reader: rc}, N: recordImportMaxZipEntryUnzipBytes + 1}
 	decoder := xml.NewDecoder(lr)
 	var items []string
 	var totalBytes int64
@@ -192,12 +192,12 @@ func decodeXLSXStringItem(decoder *xml.Decoder, endLocal string) (string, error)
 	return b.String(), nil
 }
 
-func loadXLSXPercentageStyles(entries map[string]*zip.File) ([]bool, error) {
+func loadXLSXPercentageStyles(ctx context.Context, entries map[string]*zip.File) ([]bool, error) {
 	entry, ok := entries["xl/styles.xml"]
 	if !ok {
 		return nil, nil
 	}
-	raw, err := readBoundedZipEntry(entry, recordImportMaxZipEntryUnzipBytes)
+	raw, err := readBoundedZipEntry(ctx, entry, recordImportMaxZipEntryUnzipBytes)
 	if err != nil {
 		return nil, err
 	}
@@ -267,12 +267,12 @@ func isPercentageNumberFormat(code string) bool {
 	return false
 }
 
-func resolveWorksheetZipPath(entries map[string]*zip.File, sheetName string) (string, error) {
+func resolveWorksheetZipPath(ctx context.Context, entries map[string]*zip.File, sheetName string) (string, error) {
 	wbEntry, ok := entries["xl/workbook.xml"]
 	if !ok {
 		return "", invalid("invalid_import_file", "Excel 文件缺少工作簿定义")
 	}
-	wbRaw, err := readBoundedZipEntry(wbEntry, recordImportMaxZipEntryUnzipBytes)
+	wbRaw, err := readBoundedZipEntry(ctx, wbEntry, recordImportMaxZipEntryUnzipBytes)
 	if err != nil {
 		return "", err
 	}
@@ -299,7 +299,7 @@ func resolveWorksheetZipPath(entries map[string]*zip.File, sheetName string) (st
 	if !ok {
 		return "", invalid("invalid_import_file", "Excel 文件缺少工作表关系定义")
 	}
-	relsRaw, err := readBoundedZipEntry(relsEntry, recordImportMaxZipEntryUnzipBytes)
+	relsRaw, err := readBoundedZipEntry(ctx, relsEntry, recordImportMaxZipEntryUnzipBytes)
 	if err != nil {
 		return "", err
 	}
@@ -399,18 +399,21 @@ func streamRecordImportXLSX(ctx context.Context, reader io.Reader, date1904 *boo
 	if err != nil {
 		return err
 	}
-	percentStyles, err := loadXLSXPercentageStyles(entries)
+	percentStyles, err := loadXLSXPercentageStyles(ctx, entries)
 	if err != nil {
 		return err
 	}
 
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	tmpDir, err := os.MkdirTemp(xlsxTempBaseDir, "ones-xlsx-*")
 	if err != nil {
 		return err
 	}
 	defer func() { _ = os.RemoveAll(tmpDir) }()
 
-	file, openErr := excelize.OpenReader(bytes.NewReader(raw), excelize.Options{
+	file, openErr := excelize.OpenReader(importContextReader{ctx: ctx, reader: bytes.NewReader(raw)}, excelize.Options{
 		RawCellValue:      true,
 		TmpDir:            tmpDir,
 		UnzipSizeLimit:    recordImportUnzipSizeLimit,
@@ -418,6 +421,9 @@ func streamRecordImportXLSX(ctx context.Context, reader io.Reader, date1904 *boo
 	})
 	if file != nil {
 		defer func() { _ = file.Close() }()
+	}
+	if err := ctx.Err(); err != nil {
+		return err
 	}
 	if openErr != nil {
 		return invalid("invalid_import_file", "无法解析 Excel 文件，请上传有效的 .xlsx 文件")
@@ -435,7 +441,7 @@ func streamRecordImportXLSX(ctx context.Context, reader io.Reader, date1904 *boo
 	if sheetName == "" {
 		return invalid("empty_import_file", "Excel 文件不包含可用的工作表")
 	}
-	sheetPath, err := resolveWorksheetZipPath(entries, sheetName)
+	sheetPath, err := resolveWorksheetZipPath(ctx, entries, sheetName)
 	if err != nil {
 		return err
 	}
@@ -455,7 +461,7 @@ func streamWorksheetXML(
 	}
 	defer func() { _ = rc.Close() }()
 
-	lr := &io.LimitedReader{R: rc, N: recordImportMaxZipEntryUnzipBytes + 1}
+	lr := &io.LimitedReader{R: importContextReader{ctx: ctx, reader: rc}, N: recordImportMaxZipEntryUnzipBytes + 1}
 	decoder := xml.NewDecoder(lr)
 
 	inSheetData := false

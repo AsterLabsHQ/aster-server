@@ -54,14 +54,43 @@ func streamRecordImportFile(ctx context.Context, format string, reader io.Reader
 	if err != nil {
 		return err
 	}
+	input := importContextReader{ctx: ctx, reader: reader}
+	emit := func(rowNumber int, cells []string) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		return onRow(rowNumber, cells)
+	}
 	switch normalized {
 	case RecordImportFormatCSV:
-		return streamRecordImportCSV(ctx, reader, date1904, onRow)
+		err = streamRecordImportCSV(ctx, input, date1904, emit)
 	case RecordImportFormatXLSX:
-		return streamRecordImportXLSX(ctx, reader, date1904, onRow)
+		err = streamRecordImportXLSX(ctx, input, date1904, emit)
 	default:
 		return invalid("invalid_import_format", "文件格式仅支持 xlsx 或 csv")
 	}
+	// Format parsers translate read and decode failures into input errors.
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return ctxErr
+	}
+	return err
+}
+
+// importContextReader honors cancellation at each read boundary.
+type importContextReader struct {
+	ctx    context.Context
+	reader io.Reader
+}
+
+func (r importContextReader) Read(p []byte) (int, error) {
+	if err := r.ctx.Err(); err != nil {
+		return 0, err
+	}
+	n, err := r.reader.Read(p)
+	if ctxErr := r.ctx.Err(); ctxErr != nil {
+		return n, ctxErr
+	}
+	return n, err
 }
 
 type byteLimitReader struct {
