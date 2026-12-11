@@ -182,6 +182,9 @@ func TestCrossProjectNodeStartWorkerRetryOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = db.ExecContext(ctx, `UPDATE cross_project_node_start_jobs SET ready_at=now() WHERE id=$1`, jobID)
 	must(t, err)
+	_, err = db.ExecContext(ctx, `UPDATE background_job_leases SET available_at=clock_timestamp()
+		WHERE queue_kind='cross_project_node_start' AND job_key=$1::bigint::text`, jobID)
+	must(t, err)
 	worked, err = repo.Planning.RunNextCrossProjectNodeStart(ctx)
 	if !worked || err == nil || !strings.Contains(err.Error(), "reject job deletion after activation") {
 		t.Fatalf("expected an outbox write followed by a durable retry, got worked=%t, err=%v", worked, err)
@@ -201,6 +204,9 @@ func TestCrossProjectNodeStartWorkerRetryOnPostgres(t *testing.T) {
 	must(t, err)
 
 	_, err = db.ExecContext(ctx, `UPDATE cross_project_node_start_jobs SET ready_at=now() WHERE id=$1`, jobID)
+	must(t, err)
+	_, err = db.ExecContext(ctx, `UPDATE background_job_leases SET available_at=clock_timestamp()
+		WHERE queue_kind='cross_project_node_start' AND job_key=$1::bigint::text`, jobID)
 	must(t, err)
 	worked, err = repo.Planning.RunNextCrossProjectNodeStart(ctx)
 	must(t, err)

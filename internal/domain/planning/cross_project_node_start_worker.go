@@ -5,11 +5,14 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strconv"
+	"time"
 
 	"ones.local/backend/internal/automationkit"
 	"ones.local/backend/internal/definitionkit/configmodel"
 	"ones.local/backend/internal/planningkit"
 	platformdb "ones.local/backend/internal/platform/db"
+	"ones.local/backend/internal/platform/jobs"
 	"ones.local/backend/internal/workitemkit"
 )
 
@@ -26,62 +29,115 @@ type nodeStartReconciliation struct {
 // On a reconciliation error it keeps the job with a retry delay, even though the caller also receives the error.
 func (s *Service) RunNextCrossProjectNodeStart(ctx context.Context) (bool, error) {
 	ctx = planningkit.WithWriter(ctx, s.Writer())
-	transaction, err := platformdb.BeginManaged(ctx, s.tx.DB(), &sql.TxOptions{Isolation: sql.LevelReadCommitted})
+	const queue = "cross_project_node_start"
+	rows, err := s.tx.DB().QueryContext(ctx, `SELECT job.tenant_id,job.project_id,job.id,job.record_id
+		FROM cross_project_node_start_jobs job JOIN active_projects p ON (p.tenant_id,p.id)=(job.tenant_id,job.project_id)
+		WHERE job.ready_at<=statement_timestamp()
+		AND NOT EXISTS (SELECT 1 FROM background_job_leases lease
+			WHERE (lease.queue_kind,lease.tenant_id,lease.scope_id,lease.job_key)=($1,job.tenant_id,job.project_id,job.id::text)
+			AND (lease.blocked_at IS NOT NULL OR lease.available_at>statement_timestamp() OR lease.leased_until>statement_timestamp()))
+		ORDER BY job.ready_at,job.id LIMIT 16`, queue)
 	if err != nil {
 		return false, err
 	}
-	defer transaction.Rollback()
-	tx := transaction.Tx
+	type candidate struct {
+		key      jobs.Key
+		id       int64
+		recordID string
+	}
+	candidates, err := platformdb.ScanRows(rows, func(row platformdb.RowScanner) (candidate, error) {
+		result := candidate{key: jobs.Key{Queue: queue}}
+		err := row.Scan(&result.key.TenantID, &result.key.ScopeID, &result.id, &result.recordID)
+		result.key.ID = strconv.FormatInt(result.id, 10)
+		return result, err
+	})
+	if err != nil {
+		return false, err
+	}
+	store := jobs.NewStore(s.tx.DB(), jobs.Policy{RetryBase: time.Second, RetryLimit: time.Minute})
+	for _, candidate := range candidates {
+		lease, err := store.Claim(ctx, candidate.key)
+		if err != nil {
+			return false, err
+		}
+		if lease == nil {
+			continue
+		}
+		worked, err := s.runClaimedCrossProjectNodeStart(ctx, store, lease, candidate.id, candidate.recordID)
+		if worked || err != nil {
+			return worked, err
+		}
+	}
+	return false, nil
+}
 
-	var tenantID, projectID string
-	err = tx.QueryRowContext(ctx, `SELECT p.tenant_id, p.id
-		FROM cross_project_node_start_jobs AS job
-		JOIN projects AS p ON (p.tenant_id,p.id)=(job.tenant_id,job.project_id)
-		WHERE job.ready_at <= now() AND p.deleted_at IS NULL AND project_scope_is_active(p.tenant_id, p.id)
-		ORDER BY job.ready_at, job.id LIMIT 1 FOR UPDATE OF p SKIP LOCKED`).Scan(&tenantID, &projectID)
-	if errors.Is(err, sql.ErrNoRows) {
+func (s *Service) runClaimedCrossProjectNodeStart(ctx context.Context, store *jobs.Store, lease *jobs.Lease, jobID int64, recordID string) (bool, error) {
+	ctx, stop := store.KeepAlive(ctx, lease)
+	defer func() {
+		stop()
+		_ = store.Release(ctx, lease)
+	}()
+	key := lease.Key
+	var worked bool
+	err := s.tx.ReadWrite(ctx, func(tx *sql.Tx) error {
+		var active bool
+		err := tx.QueryRowContext(ctx, `SELECT project_scope_is_active(tenant_id,id) FROM projects
+			WHERE (tenant_id,id)=($1,$2) FOR UPDATE SKIP LOCKED`, key.TenantID, key.ScopeID).Scan(&active)
+		if errors.Is(err, sql.ErrNoRows) || err == nil && !active {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		var present int64
+		err = tx.QueryRowContext(ctx, `SELECT id FROM cross_project_node_start_jobs
+			WHERE (tenant_id,project_id,id,record_id)=($1,$2,$3,$4) AND ready_at<=statement_timestamp()
+			FOR UPDATE SKIP LOCKED`, key.TenantID, key.ScopeID, jobID, recordID).Scan(&present)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		command := nodeStartReconciliation{service: s, tx: tx, tenantID: key.TenantID, projectID: key.ScopeID, recordID: recordID}
+		if err := command.consume(ctx, jobID); err != nil {
+			return err
+		}
+		worked = true
+		return store.Complete(ctx, tx, lease)
+	})
+	if err == nil {
+		return worked, nil
+	}
+	if errors.Is(err, jobs.ErrLeaseLost) {
 		return false, nil
 	}
-	if err != nil {
-		return false, err
-	}
-	var active bool
-	if err := tx.QueryRowContext(ctx, `SELECT project_scope_is_active($1,$2)`, tenantID, projectID).Scan(&active); err != nil || !active {
-		return false, err
-	}
-
-	// Reload after acquiring the project lock so concurrent workers cannot consume a stale selection.
-	var jobID int64
-	var recordID string
-	var attempts int
-	err = tx.QueryRowContext(ctx, `SELECT id, record_id, attempts FROM cross_project_node_start_jobs
-		WHERE (tenant_id,project_id)=($1,$2) AND ready_at <= now()
-		ORDER BY ready_at, id LIMIT 1`, tenantID, projectID).Scan(&jobID, &recordID, &attempts)
-	if errors.Is(err, sql.ErrNoRows) {
+	settle, cancel := jobs.SettlementContext(ctx)
+	defer cancel()
+	settleErr := s.tx.ReadWrite(settle, func(tx *sql.Tx) error {
+		var present int64
+		err := tx.QueryRowContext(settle, `SELECT id FROM cross_project_node_start_jobs
+			WHERE (tenant_id,project_id,id,record_id)=($1,$2,$3,$4) FOR UPDATE`,
+			key.TenantID, key.ScopeID, jobID, recordID).Scan(&present)
+		if errors.Is(err, sql.ErrNoRows) {
+			return store.Complete(settle, tx, lease)
+		}
+		if err != nil {
+			return err
+		}
+		failure, err := store.FailTx(settle, tx, lease, "cross_project_node_start_error")
+		if err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(settle, `UPDATE cross_project_node_start_jobs
+			SET attempts=$2,ready_at=COALESCE($3::timestamptz,ready_at) WHERE id=$1`,
+			jobID, failure.Attempt, failure.NextAttemptAt)
+		return err
+	})
+	if errors.Is(settleErr, jobs.ErrLeaseLost) {
 		return false, nil
 	}
-	if err != nil {
-		return false, err
-	}
-
-	if _, err := tx.ExecContext(ctx, `SAVEPOINT cross_project_node_start`); err != nil {
-		return false, err
-	}
-	command := nodeStartReconciliation{service: s, tx: tx, tenantID: tenantID, projectID: projectID, recordID: recordID}
-	if err := command.consume(ctx, jobID); err != nil {
-		// Restore the pre-reconciliation state and park only this job so unrelated ready work can proceed.
-		if retryErr := deferCrossProjectNodeStart(ctx, tx, jobID, attempts); retryErr != nil {
-			return false, errors.Join(err, retryErr)
-		}
-		if commitErr := transaction.Commit(); commitErr != nil {
-			return false, errors.Join(err, commitErr)
-		}
-		return true, fmt.Errorf("cross-project node start reconciliation: %w", err)
-	}
-	if err := transaction.Commit(); err != nil {
-		return false, err
-	}
-	return true, nil
+	return true, fmt.Errorf("cross-project node start reconciliation: %w", errors.Join(err, settleErr))
 }
 
 func (command nodeStartReconciliation) consume(ctx context.Context, jobID int64) error {
@@ -116,17 +172,6 @@ func (command nodeStartReconciliation) consume(ctx context.Context, jobID int64)
 	}
 	_, err = tx.ExecContext(ctx, `DELETE FROM cross_project_node_start_jobs WHERE id=$1
 		AND (tenant_id,project_id,record_id)=($2,$3,$4)`, jobID, command.tenantID, projectID, recordID)
-	return err
-}
-
-func deferCrossProjectNodeStart(ctx context.Context, tx *sql.Tx, jobID int64, attempts int) error {
-	if _, err := tx.ExecContext(ctx, `ROLLBACK TO SAVEPOINT cross_project_node_start`); err != nil {
-		return err
-	}
-	delaySeconds := min(60, 1<<min(attempts, 6))
-	_, err := tx.ExecContext(ctx, `UPDATE cross_project_node_start_jobs
-		SET attempts=$2, ready_at=clock_timestamp() + $3::integer * interval '1 second'
-		WHERE id=$1`, jobID, min(attempts, 6)+1, delaySeconds)
 	return err
 }
 

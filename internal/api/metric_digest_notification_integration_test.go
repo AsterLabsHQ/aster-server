@@ -184,7 +184,7 @@ func TestMetricDigestInboxAndChannelUseCurrentAudienceOnPostgres(t *testing.T) {
 	must(t, err)
 	assertMetricDigestNotification(t, adminContent, privateName, 2, true)
 	assertMetricDigestNotification(t, readerContent, privateName, 1, false)
-	marked, err := channels.MarkMemberNotificationRead(ctx, metricDigestSubject(t, reader), readerNotice.ID)
+	marked, err := channels.MarkMemberNotificationRead(ctx, metricDigestSubject(t, reader), readerNotice.ID, readerNotice.MergeCount)
 	must(t, err)
 	if marked.ReadAt == nil || marked.Content == nil || marked.Content.MetricDigest != nil {
 		t.Fatalf("mark-read did not use the summary permission path: %+v", marked)
@@ -214,10 +214,12 @@ func TestMetricDigestInboxAndChannelUseCurrentAudienceOnPostgres(t *testing.T) {
 	must(t, definitions.RemoveProjectMember(ctx, adminDef, project.ID, reader.MemberID))
 	_, err = channels.MemberMetricDigest(ctx, metricDigestSubject(t, reader), readerNotice.ID)
 	requireMetricSnapshotError(t, err, http.StatusNotFound, "member_notification_not_found")
-	_, err = channels.MarkMemberNotificationRead(ctx, metricDigestSubject(t, reader), readerNotice.ID)
+	_, err = channels.MarkMemberNotificationRead(ctx, metricDigestSubject(t, reader), readerNotice.ID, readerNotice.MergeCount)
 	requireMetricSnapshotError(t, err, http.StatusNotFound, "member_notification_not_found")
 	runBoth(preview.ScheduledFor.AddDate(0, 0, 1))
-	count, err = channels.MarkAllMemberNotificationsRead(ctx, metricDigestSubject(t, admin), project.ID)
+	snapshotPage, err := channels.MemberNotifications(ctx, metricDigestSubject(t, admin), notificationfixture.MemberNotificationQuery{ProjectID: project.ID, UnreadOnly: true})
+	must(t, err)
+	count, err = channels.MarkMemberNotificationsRead(ctx, metricDigestSubject(t, admin), project.ID, notificationReadSnapshots(snapshotPage.Items...))
 	must(t, err)
 	if count != 2 {
 		t.Fatalf("project mark-all should settle two separate digest receipts, marked %d", count)

@@ -86,6 +86,8 @@ var tableOwnership = map[string]string{
 	`,
 }
 
+var activePlatformTables = []string{"background_job_leases", "job_delivery_scopes"}
+
 func sqlTableOwners() (map[string]string, error) {
 	owners := make(map[string]string)
 	for owner, tables := range tableOwnership {

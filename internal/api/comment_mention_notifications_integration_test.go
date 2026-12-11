@@ -77,7 +77,7 @@ func TestCommentMentionNotificationUsesCurrentArchiveAndProjectScope(t *testing.
 	if link := archived.Content.Link; archived.ID != before.ID || !link.Archived || link.RecycleBin || link.CommentID != "" {
 		t.Fatalf("mention notification did not follow the target into archive navigation: %+v", archived)
 	}
-	marked, err := notifications.MarkMemberNotificationRead(ctx, identityTestSubject(t, recipient), before.ID)
+	marked, err := notifications.MarkMemberNotificationRead(ctx, identityTestSubject(t, recipient), before.ID, before.MergeCount)
 	must(t, err)
 	if marked.ReadAt == nil || marked.Content == nil || marked.Content.Link == nil || !marked.Content.Link.Archived ||
 		marked.Content.Link.CommentID != "" {
@@ -89,6 +89,6 @@ func TestCommentMentionNotificationUsesCurrentArchiveAndProjectScope(t *testing.
 	if len(hidden.Items) != 0 || hidden.UnreadCount != 0 {
 		t.Fatalf("former project member still sees protected mention notification: %+v", hidden)
 	}
-	_, err = notifications.MarkMemberNotificationRead(ctx, identityTestSubject(t, recipient), before.ID)
+	_, err = notifications.MarkMemberNotificationRead(ctx, identityTestSubject(t, recipient), before.ID, before.MergeCount)
 	requireDomainError(t, err, http.StatusNotFound, "member_notification_not_found")
 }

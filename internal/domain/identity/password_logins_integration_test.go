@@ -70,7 +70,11 @@ func TestPasswordLifecycleOnPostgres(t *testing.T) {
 		t.Fatalf("successful login left %d recorded failures", failures)
 	}
 
+	unused, err := svc.IssuePasswordSetup(ctx, admin, memberID)
+	mustIdentity(t, err)
 	mustIdentity(t, svc.ChangePassword(ctx, member, second.Token, password, replacement))
+	_, err = svc.PasswordSetupInvitation(ctx, unused.Token)
+	requireIdentityError(t, err, http.StatusNotFound, "invalid_password_setup")
 	_, err = svc.ResolveMemberSession(ctx, first.Token)
 	requireIdentityError(t, err, http.StatusUnauthorized, "invalid_member_session")
 	_, err = svc.ResolveMemberSession(ctx, second.Token)
@@ -78,6 +82,15 @@ func TestPasswordLifecycleOnPostgres(t *testing.T) {
 	_, err = signIn(password)
 	requireIdentityError(t, err, http.StatusUnauthorized, "invalid_login_credentials")
 	_, err = signIn(replacement)
+	mustIdentity(t, err)
+	execIdentity(t, ctx, db, `UPDATE member_sessions SET expires_at=clock_timestamp()-interval '1 minute'
+		WHERE tenant_id=$1 AND revoked_at IS NOT NULL`, tenantID)
+	cleaned, err := svc.CleanupExpiredMemberSessions(ctx)
+	mustIdentity(t, err)
+	if cleaned != 1 {
+		t.Fatalf("expired session cleanup touched %d sessions", cleaned)
+	}
+	_, err = svc.ResolveMemberSession(ctx, second.Token)
 	mustIdentity(t, err)
 }
 

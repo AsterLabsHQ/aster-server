@@ -121,7 +121,7 @@ func TestEventStreamMigrationPreservesLegacyWatermarksOnPostgres(t *testing.T) {
 		var installed, baselineFound int
 		must(t, legacy.QueryRowContext(ctx, `SELECT count(*),count(*) FILTER (WHERE name=$1 AND checksum=$2 AND applied_at=$3)
 			FROM schema_migrations`, baselineName, baselineChecksum, importedAt).Scan(&installed, &baselineFound))
-		if installed != 2 || baselineFound != 1 {
+		if installed != 3 || baselineFound != 1 {
 			t.Fatalf("migration ledger rows = %d, original baseline row matches = %d", installed, baselineFound)
 		}
 		must(t, schema.CheckRuntimeSchema(ctx, legacy))

@@ -9,6 +9,7 @@ import (
 	"ones.local/backend/internal/notificationkit"
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/platform/errs"
+	"ones.local/backend/internal/platform/jobs"
 )
 
 type (
@@ -34,12 +35,13 @@ var errMissingNotificationWriter = errors.New("notification writer is required")
 
 type Service struct {
 	db                 *sql.DB
+	workerJobs         *jobs.Store
 	collaborators      Collaborators
 	notificationWriter notificationkit.Writer
 }
 
 func NewService(db *sql.DB, collaborators Collaborators, notificationWriter notificationkit.Writer) *Service {
-	return &Service{db: db, collaborators: collaborators, notificationWriter: notificationWriter}
+	return &Service{db: db, workerJobs: jobs.NewStore(db, jobs.Policy{}), collaborators: collaborators, notificationWriter: notificationWriter}
 }
 
 func invalid(code, message string) error  { return errs.Invalid(code, message) }

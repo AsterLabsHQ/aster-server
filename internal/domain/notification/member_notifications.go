@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"math"
 	"strconv"
 	"strings"
 	"time"
@@ -22,6 +23,10 @@ import (
 )
 
 var validInboxIdentifier = validate.ConfigIdentifierPattern
+
+type MemberNotificationReadSnapshot = notificationkit.MemberNotificationReadSnapshot
+
+const maxNotificationReadSnapshots = 100
 
 const memberNotificationColumns = `notification.id, notification.kind, COALESCE(access.space_id,''),
 	COALESCE(access.request_id,''), COALESCE(request.status, CASE WHEN record_import.notification_id IS NOT NULL THEN import_session.status END, ''), COALESCE(notification_project.id,''),
@@ -222,13 +227,16 @@ func memberNotificationCursorScope(actor authz.Subject, query MemberNotification
 }
 
 func (s *Service) MarkMemberNotificationRead(ctx context.Context, actor authz.Subject,
-	notificationID string,
+	notificationID string, mergeCount int,
 ) (MemberNotification, error) {
 	if actor.Kind() != authz.Member {
 		return MemberNotification{}, errs.Forbidden("application_operation_forbidden", "应用身份不能执行此操作")
 	}
 	if !validInboxIdentifier.MatchString(notificationID) {
 		return MemberNotification{}, memberNotificationMissing()
+	}
+	if !validNotificationReadMergeCount(mergeCount) {
+		return MemberNotification{}, invalidNotificationReadSnapshot()
 	}
 	tx, err := s.tx.DB().BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	if err != nil {
@@ -239,11 +247,12 @@ func (s *Service) MarkMemberNotificationRead(ctx context.Context, actor authz.Su
 	if err != nil {
 		return MemberNotification{}, err
 	}
-	scopes, err := lockMemberNotificationWrite(ctx, authorization, notificationID, "")
+	ids := []string{notificationID}
+	scopes, err := lockMemberNotificationWrite(ctx, authorization, ids, "")
 	if err != nil {
 		return MemberNotification{}, err
 	}
-	if _, err := markVisibleMemberNotificationsRead(ctx, authorization, notificationID, "", scopes); err != nil {
+	if _, err := markVisibleMemberNotificationsRead(ctx, authorization, ids, []int{mergeCount}, "", scopes); err != nil {
 		return MemberNotification{}, err
 	}
 	// Read again after any concurrent mark waits so a retry returns the
@@ -269,12 +278,28 @@ func (s *Service) MarkMemberNotificationRead(ctx context.Context, actor authz.Su
 	return items[0], tx.Commit()
 }
 
-func (s *Service) MarkAllMemberNotificationsRead(ctx context.Context, actor authz.Subject, projectID string) (int64, error) {
+func (s *Service) MarkMemberNotificationsRead(ctx context.Context, actor authz.Subject, projectID string,
+	snapshots []MemberNotificationReadSnapshot,
+) (int64, error) {
 	if actor.Kind() != authz.Member {
 		return 0, errs.Forbidden("application_operation_forbidden", "应用身份不能执行此操作")
 	}
 	if err := validateMemberNotificationFilter(projectID, ""); err != nil {
 		return 0, err
+	}
+	if len(snapshots) == 0 || len(snapshots) > maxNotificationReadSnapshots {
+		return 0, invalidNotificationReadSnapshot()
+	}
+	ids := make([]string, 0, len(snapshots))
+	mergeCounts := make([]int, 0, len(snapshots))
+	seen := make(map[string]bool, len(snapshots))
+	for _, snapshot := range snapshots {
+		if !validInboxIdentifier.MatchString(snapshot.ID) || !validNotificationReadMergeCount(snapshot.MergeCount) || seen[snapshot.ID] {
+			return 0, invalidNotificationReadSnapshot()
+		}
+		seen[snapshot.ID] = true
+		ids = append(ids, snapshot.ID)
+		mergeCounts = append(mergeCounts, snapshot.MergeCount)
 	}
 	tx, err := s.tx.DB().BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	if err != nil {
@@ -285,11 +310,11 @@ func (s *Service) MarkAllMemberNotificationsRead(ctx context.Context, actor auth
 	if err != nil {
 		return 0, err
 	}
-	scopes, err := lockMemberNotificationWrite(ctx, authorization, "", projectID)
+	scopes, err := lockMemberNotificationWrite(ctx, authorization, ids, projectID)
 	if err != nil {
 		return 0, err
 	}
-	count, err := markVisibleMemberNotificationsRead(ctx, authorization, "", projectID, scopes)
+	count, err := markVisibleMemberNotificationsRead(ctx, authorization, ids, mergeCounts, projectID, scopes)
 	if err != nil {
 		return 0, err
 	}
@@ -301,9 +326,17 @@ type memberNotificationWriteScopes struct {
 	spaces   []string
 }
 
-const memberNotificationWriteSelection = `(($3::text='' AND notification.read_at IS NULL) OR notification.id=$3)`
+const memberNotificationWriteSelection = `notification.id=ANY($3::text[])`
 
-func lockMemberNotificationWrite(ctx context.Context, authorization authz.Context, notificationID, projectID string) (memberNotificationWriteScopes, error) {
+func validNotificationReadMergeCount(mergeCount int) bool {
+	return mergeCount > 0 && mergeCount <= math.MaxInt32
+}
+
+func invalidNotificationReadSnapshot() error {
+	return errs.Invalid("invalid_notification_read_snapshot", "请提供已收到的通知 ID 和合并次数")
+}
+
+func lockMemberNotificationWrite(ctx context.Context, authorization authz.Context, notificationIDs []string, projectID string) (memberNotificationWriteScopes, error) {
 	var scopes memberNotificationWriteScopes
 	tx := authorization.Transaction()
 	tenantID, memberID := authorization.TenantID(), authorization.Subject().MemberID()
@@ -317,7 +350,7 @@ func lockMemberNotificationWrite(ctx context.Context, authorization authz.Contex
 		WHERE project.tenant_id=$1 AND ($4::text='' OR project.id=$4) AND project_scope_is_active(project.tenant_id,project.id)
 		AND EXISTS (SELECT 1`+memberNotificationFrom+` WHERE `+visibility+`
 			AND notification_project.id=project.id AND `+memberNotificationWriteSelection+`)
-		ORDER BY project.id COLLATE "C" FOR SHARE OF project`, tenantID, memberID, notificationID, projectID)
+		ORDER BY project.id COLLATE "C" FOR SHARE OF project`, tenantID, memberID, notificationIDs, projectID)
 	if err != nil {
 		return scopes, err
 	}
@@ -330,7 +363,7 @@ func lockMemberNotificationWrite(ctx context.Context, authorization authz.Contex
 		WHERE space.tenant_id=$1 AND space.deleted_at IS NULL AND EXISTS (SELECT 1`+memberNotificationFrom+` WHERE `+visibility+`
 			AND notification.kind='space_access_review' AND access.space_id=space.id
 			AND `+memberNotificationWriteSelection+`)
-		ORDER BY space.id COLLATE "C" FOR SHARE OF space`, tenantID, memberID, notificationID)
+		ORDER BY space.id COLLATE "C" FOR SHARE OF space`, tenantID, memberID, notificationIDs)
 		if err != nil {
 			return scopes, err
 		}
@@ -350,7 +383,7 @@ func lockMemberNotificationWrite(ctx context.Context, authorization authz.Contex
 				AND r.project_id=ANY($4::text[]) AND recipient.role<>'admin'
 				AND (g.space_id IS NULL OR g.space_id=project.space_id)
 				AND g.id=ANY(kind.read_group_ids || `+authzsql.RecordAudienceGroupIDsSQL+`))
-		ORDER BY g.id FOR SHARE OF g`, tenantID, memberID, notificationID, scopes.projects)
+		ORDER BY g.id FOR SHARE OF g`, tenantID, memberID, notificationIDs, scopes.projects)
 	if err != nil {
 		return scopes, err
 	}
@@ -369,22 +402,23 @@ func scanMemberNotificationScopeID(row platformdb.RowScanner) (string, error) {
 const memberNotificationScopeLocks = `(notification_project.id IS NULL OR notification_project.id=ANY($4::text[]))
 	AND (notification.kind<>'space_access_review' OR access.space_id=ANY($5::text[]))`
 
-func markVisibleMemberNotificationsRead(ctx context.Context, authorization authz.Context, notificationID, projectID string,
-	scopes memberNotificationWriteScopes,
+func markVisibleMemberNotificationsRead(ctx context.Context, authorization authz.Context, notificationIDs []string,
+	mergeCounts []int, projectID string, scopes memberNotificationWriteScopes,
 ) (int64, error) {
 	visibility := memberNotificationVisibilityStart +
 		authzsql.RowVisible(authzsql.Table("r"), authzsql.Ref("recipient.member_id"), authzsql.Ref("recipient.role='admin'"), authzsql.NotDeleted) +
 		memberNotificationVisibilityDeleted +
 		authzsql.RowVisible(authzsql.Table("r"), authzsql.Ref("recipient.member_id"), authzsql.Ref("recipient.role='admin'"), authzsql.Deleted) + `))))`
 	result, err := authorization.Transaction().ExecContext(ctx, `WITH target AS MATERIALIZED (
-		SELECT notification.id`+memberNotificationFrom+` WHERE `+visibility+`
-			AND ($3::text='' OR notification.id=$3) AND ($6::text='' OR notification_project.id=$6)
+		SELECT notification.id, notification.merge_count`+memberNotificationFrom+` WHERE `+visibility+`
+			AND (notification.id,notification.merge_count) IN (SELECT id,merge_count FROM unnest($3::text[],$7::integer[]) AS snapshot(id,merge_count))
+			AND ($6::text='' OR notification_project.id=$6)
 			AND notification.read_at IS NULL AND `+memberNotificationScopeLocks+`
 		ORDER BY notification.id COLLATE "C" FOR UPDATE OF notification
 	) UPDATE member_notifications notification SET read_at=clock_timestamp() FROM target
 		WHERE (notification.tenant_id,notification.recipient_member_id,notification.id)=($1,$2,target.id)
-			AND notification.read_at IS NULL`, authorization.TenantID(), authorization.Subject().MemberID(),
-		notificationID, scopes.projects, scopes.spaces, projectID)
+			AND notification.merge_count=target.merge_count AND notification.read_at IS NULL`,
+		authorization.TenantID(), authorization.Subject().MemberID(), notificationIDs, scopes.projects, scopes.spaces, projectID, mergeCounts)
 	if err != nil {
 		return 0, err
 	}

@@ -12,21 +12,23 @@ forward_migrations:
       - event_relay_queue
       - event_subscriptions
       - event_webhook_dispatch_progress
+  - file: internal/platform/schema/migrations/0003_jobs_runtime.sql
+    sha256: 03f379e5854c61ae9cfbe0dfc97d5774298a03fdecff39b216af9fb59b3a93cd
 tier_policy:
   A: 单表技术约束，保留在数据库层
   B: 授权、时间戳或版本安全护栏，写路径收敛前保留
   C: 跨域副作用或跨域语义投影，随对应切片移入用例或事件层
 counts:
-  application_tables: 178
+  application_tables: 180
   functions: 61
   triggers: 41
   trigger_tiers:
     A: 21
     B: 20
     C: 0
-  foreign_keys: 387
-  cross_domain_foreign_keys: 208
-  foreign_keys_with_mutating_action: 101
+  foreign_keys: 389
+  cross_domain_foreign_keys: 210
+  foreign_keys_with_mutating_action: 103
 tables:
   - name: application_access_tokens
     owner: openplatform
@@ -79,6 +81,9 @@ tables:
   - name: automation_template_activations
     owner: automation
     source: internal/platform/schema/migrations/0001_baseline.sql:1806
+  - name: background_job_leases
+    owner: platform
+    source: internal/platform/schema/migrations/0003_jobs_runtime.sql:9
   - name: cross_project_node_start_jobs
     owner: planning
     source: internal/platform/schema/migrations/0001_baseline.sql:1817
@@ -154,6 +159,9 @@ tables:
   - name: idempotency_keys
     owner: workitem
     source: internal/platform/schema/migrations/0001_baseline.sql:2375
+  - name: job_delivery_scopes
+    owner: platform
+    source: internal/platform/schema/migrations/0003_jobs_runtime.sql:29
   - name: member_access_tokens
     owner: identity
     source: internal/platform/schema/migrations/0001_baseline.sql:2396
@@ -565,7 +573,7 @@ tables:
 migration_ledger:
   name: schema_migrations
   owner: platform
-  source: internal/platform/schema/migrate.go:47
+  source: internal/platform/schema/migrate.go:51
 views:
   - name: active_spaces
     source: internal/platform/schema/migrations/0001_baseline.sql:1424
@@ -2593,6 +2601,28 @@ foreign_keys:
     on_delete: cascade
     on_update: no action
     source: internal/platform/schema/migrations/0001_baseline.sql:6859
+  - table: background_job_leases
+    owner: platform
+    columns:
+      - tenant_id
+    references: tenants
+    referenced_owner: identity
+    referenced_columns:
+      - id
+    on_delete: cascade
+    on_update: no action
+    source: internal/platform/schema/migrations/0003_jobs_runtime.sql:11
+  - table: job_delivery_scopes
+    owner: platform
+    columns:
+      - tenant_id
+    references: tenants
+    referenced_owner: identity
+    referenced_columns:
+      - id
+    on_delete: cascade
+    on_update: no action
+    source: internal/platform/schema/migrations/0003_jobs_runtime.sql:31
   - table: record_node_review_stamps
     owner: review
     columns:
@@ -7746,14 +7776,14 @@ initialization_rebuild_and_dynamic_go_paths:
     operation: insert
     tables:
       - schema_migrations
-    source: internal/platform/schema/migrate.go:92
+    source: internal/platform/schema/migrate.go:102
   - kind: maintenance
     entry: seed-demo
     function: ensureFixtureTenantAdmin
     operation: insert
     tables:
       - tenant_admins
-    source: internal/platform/schema/migrate.go:97
+    source: internal/platform/schema/migrate.go:107
   - kind: maintenance
     entry: organization-directory-write
     function: rebuildOrganizationDepartmentAncestors
@@ -7893,18 +7923,18 @@ initialization_rebuild_and_dynamic_go_paths:
     operation: delete
     tables:
       - event_projection_counts
-    source: internal/eventkit/projection_rebuild.go:31
+    source: internal/eventkit/projection_rebuild.go:34
   - kind: maintenance
     entry: rebuild-event-projection
     function: RebuildBrokerProjection
     operation: insert
     tables:
       - event_projection_inbox
-    source: internal/eventkit/projection_rebuild.go:36
+    source: internal/eventkit/projection_rebuild.go:38
   - kind: maintenance
     entry: rebuild-event-projection
     function: RebuildBrokerProjection
     operation: insert
     tables:
       - event_projection_counts
-    source: internal/eventkit/projection_rebuild.go:42
+    source: internal/eventkit/projection_rebuild.go:46

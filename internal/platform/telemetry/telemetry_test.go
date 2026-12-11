@@ -166,15 +166,16 @@ func TestHTTPTracingW3CPropagationAndMetrics(t *testing.T) {
 		t.Fatalf("expected active SDK provider, got traces=%t metrics=%t", provider.TracesEnabled(), provider.MetricsEnabled())
 	}
 
-	// Incoming W3C traceparent header must be extracted and preserved as parent trace ID.
+	// A valid incoming W3C trace is linked to the server-owned root.
 	const incomingTraceID = "4bf92f3577b34da6a3ce929d0e0e4736"
 	const incomingParentSpanID = "00f067aa0ba902b7"
 	req := httptest.NewRequest(http.MethodGet, "/open/v1/projects/p1/records/r1", nil)
 	req.Header.Set("Traceparent", "00-"+incomingTraceID+"-"+incomingParentSpanID+"-01")
 
 	spanCtx, span := provider.HTTP().StartServerSpan(ctx, req, "0123456789abcdef0123456789abcdef")
+	localTraceID := span.SpanContext().TraceID().String()
 	logAttrs := TraceLogAttrs(spanCtx)
-	if len(logAttrs) != 2 || logAttrs[0].Key != "trace_id" || logAttrs[0].Value.String() != incomingTraceID ||
+	if len(logAttrs) != 2 || logAttrs[0].Key != "trace_id" || logAttrs[0].Value.String() != localTraceID || localTraceID == incomingTraceID ||
 		logAttrs[1].Key != "span_id" || logAttrs[1].Value.String() == "" || logAttrs[1].Value.String() == incomingParentSpanID {
 		t.Fatalf("unexpected TraceLogAttrs: %+v", logAttrs)
 	}
@@ -191,8 +192,10 @@ func TestHTTPTracingW3CPropagationAndMetrics(t *testing.T) {
 	if gotSpan.Name() != "GET /open/v1/projects/{projectId}/records/{recordId}" {
 		t.Fatalf("span name = %q", gotSpan.Name())
 	}
-	if gotSpan.SpanContext().TraceID().String() != incomingTraceID || gotSpan.Parent().SpanID().String() != incomingParentSpanID {
-		t.Fatalf("W3C parent trace not propagated: trace=%s parent=%s", gotSpan.SpanContext().TraceID(), gotSpan.Parent().SpanID())
+	links := gotSpan.Links()
+	if gotSpan.Parent().IsValid() || len(links) != 1 || links[0].SpanContext.TraceID().String() != incomingTraceID ||
+		links[0].SpanContext.SpanID().String() != incomingParentSpanID {
+		t.Fatalf("incoming W3C trace was not linked to a local root: parent=%v links=%v", gotSpan.Parent(), links)
 	}
 	if gotSpan.SpanKind() != trace.SpanKindServer || gotSpan.Status().Code != codes.Error {
 		t.Fatalf("unexpected span kind/status: kind=%v status=%+v", gotSpan.SpanKind(), gotSpan.Status())
@@ -201,7 +204,8 @@ func TestHTTPTracingW3CPropagationAndMetrics(t *testing.T) {
 	// Verify W3C round-trip inject/extract on propagator.
 	carrier := propagation.MapCarrier{}
 	provider.Propagator().Inject(spanCtx, carrier)
-	if carrier["traceparent"] == "" {
+	propagated := provider.Propagator().Extract(ctx, carrier)
+	if trace.SpanContextFromContext(propagated).TraceID().String() != localTraceID {
 		t.Fatalf("propagator did not inject traceparent: %+v", carrier)
 	}
 
@@ -275,6 +279,16 @@ func TestDBStatsEventBacklogAndWorkerMetrics(t *testing.T) {
 		t.Fatalf("RegisterEventBacklogObserver failed: %v", err)
 	}
 
+	if err := provider.RegisterWorkerBacklogObserver(func(context.Context) ([]WorkerBacklogSample, error) {
+		return []WorkerBacklogSample{
+			{Queue: "automation_event", State: "dead_letter", Count: 2},
+			{Queue: "webhook_delivery", State: "circuit_open", Count: 1},
+			{Queue: "unregistered_queue", State: "circuit_open", Count: 400},
+		}, nil
+	}); err != nil {
+		t.Fatalf("RegisterWorkerBacklogObserver failed: %v", err)
+	}
+
 	wCtx, wSpan := provider.Workers().StartSpan(ctx, "automation.event")
 	provider.Workers().RecordRun(wCtx, "automation.event", 35*time.Millisecond, "ok")
 	provider.Workers().RecordRetry(wCtx, "event.relay", "publish")
@@ -297,12 +311,17 @@ func TestDBStatsEventBacklogAndWorkerMetrics(t *testing.T) {
 		"ones.worker.execution.duration",
 		"ones.worker.runs",
 		"ones.worker.retries",
+		"ones.worker.backlog.count",
 	} {
 		if _, ok := metricsByName[name]; !ok {
 			t.Errorf("missing expected metric %q", name)
 		}
 	}
 
+	workerBacklog := metricsByName["ones.worker.backlog.count"].Data.(metricdata.Gauge[int64])
+	if len(workerBacklog.DataPoints) != 2 {
+		t.Fatalf("worker backlog emitted an unexpected series: %+v", workerBacklog.DataPoints)
+	}
 	maxOpenGauge := metricsByName["ones.db.pool.max_open"].Data.(metricdata.Gauge[int64])
 	if len(maxOpenGauge.DataPoints) != 1 || maxOpenGauge.DataPoints[0].Value != 12 {
 		t.Fatalf("unexpected max_open gauge: %+v", maxOpenGauge.DataPoints)

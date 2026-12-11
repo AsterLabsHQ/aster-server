@@ -369,11 +369,9 @@ func TestAccessLogFilterTelemetryTraceCorrelationAndLowCardinalityMetrics(t *tes
 		t.Fatalf("HTTP %d, want 200: %s", res.Code, res.Body)
 	}
 	entry := decodeSingleAccessLog(t, &logOutput)
-	if entry["trace_id"] != incomingTraceID || entry["span_id"] == "" || entry["span_id"] == nil {
+	actualTraceID := res.Header().Get("X-Trace-ID")
+	if actualTraceID == "" || actualTraceID == incomingTraceID || entry["trace_id"] != actualTraceID || entry["span_id"] == "" || entry["span_id"] == nil {
 		t.Fatalf("access log missing trace_id/span_id correlation: %v", entry)
-	}
-	if res.Header().Get("X-Trace-ID") != incomingTraceID {
-		t.Fatalf("X-Trace-ID = %q, want %q", res.Header().Get("X-Trace-ID"), incomingTraceID)
 	}
 
 	// Matched 404 error request
@@ -396,8 +394,13 @@ func TestAccessLogFilterTelemetryTraceCorrelationAndLowCardinalityMetrics(t *tes
 		t.Fatalf("expected 2 HTTP spans, got %d", len(spans))
 	}
 	if spans[0].Name() != "GET /open/v1/projects/{projectId}/records/{recordId}" ||
-		spans[0].SpanContext().TraceID().String() != incomingTraceID {
+		spans[0].SpanContext().TraceID().String() != actualTraceID || spans[0].Parent().IsValid() {
 		t.Fatalf("unexpected first span: name=%q trace=%s", spans[0].Name(), spans[0].SpanContext().TraceID())
+	}
+
+	links := spans[0].Links()
+	if len(links) != 1 || links[0].SpanContext.TraceID().String() != incomingTraceID || links[0].SpanContext.SpanID().String() != incomingParentSpanID {
+		t.Fatalf("unexpected incoming span links: %+v", links)
 	}
 
 	// Verify HTTP metrics strictly obey low-cardinality rules (no tenant_id/member_id/project_id/record_id).

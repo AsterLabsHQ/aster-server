@@ -49,7 +49,7 @@ func TestMemberNotificationWritersAndReadMarksShareRecipientLocksOnPostgres(t *t
 
 		marked := make(chan markedNotificationResult, 1)
 		go func() {
-			item, err := notifications.MarkMemberNotificationRead(f.ctx, notificationSubject(f.actor("chen")), before.ID)
+			item, err := notifications.MarkMemberNotificationRead(f.ctx, notificationSubject(f.actor("chen")), before.ID, before.MergeCount)
 			marked <- markedNotificationResult{item: item, err: err}
 		}()
 		markPID := awaitNotificationLock(t, f.ctx, db, headerLockPID, 0, "")
@@ -70,17 +70,21 @@ func TestMemberNotificationWritersAndReadMarksShareRecipientLocksOnPostgres(t *t
 		}
 	})
 
-	t.Run("merge first and mark all across projects", func(t *testing.T) {
+	t.Run("equal-time merge survives stale acknowledgements across projects", func(t *testing.T) {
 		f := newNotificationLockFixture(t, db, repo, notifications, "zhou")
 		other := newNotificationLockFixture(t, db, repo, notifications, "zhou")
+		f.sources[1].at = f.sources[0].at
 		f.publish(t, 0, "zhou")
 		other.publish(t, 0, "zhou")
+		before := f.page(t, "zhou", true).Items[0]
+		otherBefore := other.page(t, "zhou", true).Items[0]
 		producer, producerPID := f.beginWriter(t)
 		must(t, f.write(producer, 1, "zhou"))
 
 		marked := make(chan markedNotificationResult, 1)
 		go func() {
-			count, err := notifications.MarkAllMemberNotificationsRead(f.ctx, notificationSubject(f.actor("zhou")), "")
+			count, err := notifications.MarkMemberNotificationsRead(f.ctx, notificationSubject(f.actor("zhou")), "",
+				notificationReadSnapshots(before, otherBefore))
 			marked <- markedNotificationResult{count: count, err: err}
 		}()
 		awaitNotificationLock(t, f.ctx, db, producerPID, 0, "advisory")
@@ -92,9 +96,20 @@ func TestMemberNotificationWritersAndReadMarksShareRecipientLocksOnPostgres(t *t
 		count, err := notifications.CountUnreadMemberNotifications(f.ctx, notificationSubject(f.actor("zhou")), "", "")
 		must(t, err)
 		all := f.page(t, "zhou", false)
-		if result.count != 2 || count != 0 || page.UnreadCount != 0 || len(page.Items) != 0 ||
-			len(all.Items) != 1 || all.Items[0].MergeCount != 2 || all.Items[0].ReadAt == nil {
-			t.Fatalf("bulk mark missed committed data: marked=%d count=%d unread=%+v source=%+v", result.count, count, page, all)
+		if result.count != 1 || count != 1 || page.UnreadCount != 1 || len(page.Items) != 1 ||
+			len(all.Items) != 1 || all.Items[0].ID != before.ID || all.Items[0].ReadAt != nil ||
+			all.Items[0].MergeCount != before.MergeCount+1 || !all.Items[0].LatestAt.Equal(before.LatestAt) {
+			t.Fatalf("bulk mark swallowed an unseen same-time merge: marked=%d count=%d unread=%+v source=%+v", result.count, count, page, all)
+		}
+		stale, err := notifications.MarkMemberNotificationRead(f.ctx, notificationSubject(f.actor("zhou")), before.ID, before.MergeCount)
+		must(t, err)
+		if stale.ReadAt != nil || stale.MergeCount != before.MergeCount+1 {
+			t.Fatalf("stale single acknowledgment swallowed an unseen merge: %+v", stale)
+		}
+		fresh, err := notifications.MarkMemberNotificationRead(f.ctx, notificationSubject(f.actor("zhou")), stale.ID, stale.MergeCount)
+		must(t, err)
+		if fresh.ReadAt == nil {
+			t.Fatalf("fresh acknowledgement failed to settle the visible version: %+v", fresh)
 		}
 	})
 
@@ -128,6 +143,14 @@ type markedNotificationResult struct {
 	item  notificationfixture.MemberNotification
 	count int64
 	err   error
+}
+
+func notificationReadSnapshots(items ...notificationfixture.MemberNotification) []notificationfixture.MemberNotificationReadSnapshot {
+	snapshots := make([]notificationfixture.MemberNotificationReadSnapshot, len(items))
+	for i, item := range items {
+		snapshots[i] = notificationfixture.MemberNotificationReadSnapshot{ID: item.ID, MergeCount: item.MergeCount}
+	}
+	return snapshots
 }
 
 type notificationLockFixture struct {

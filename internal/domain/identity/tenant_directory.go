@@ -291,7 +291,9 @@ func (s *Service) deactivateTenantMember(ctx context.Context, tx *sql.Tx, actor 
 		var anotherAdmin bool
 		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM tenant_admins a
 			JOIN tenant_members m ON (m.tenant_id, m.id) = (a.tenant_id, a.member_id)
-			WHERE a.tenant_id = $1 AND a.member_id <> $2 AND m.disabled_at IS NULL)`, actor.TenantID(), member.ID).Scan(&anotherAdmin); err != nil {
+			LEFT JOIN users account ON account.id = m.user_id
+			WHERE a.tenant_id = $1 AND a.member_id <> $2 AND m.disabled_at IS NULL
+			AND (m.user_id IS NULL OR account.status = 'active'))`, actor.TenantID(), member.ID).Scan(&anotherAdmin); err != nil {
 			return err
 		}
 		if !anotherAdmin {
@@ -364,8 +366,9 @@ func requireAnotherProjectAdmin(ctx context.Context, tx *sql.Tx, tenantID, proje
 	var anotherAdmin bool
 	err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM project_members pm
 		JOIN tenant_members m ON (m.tenant_id, m.id) = (pm.tenant_id, pm.member_id)
+		LEFT JOIN users account ON account.id = m.user_id
 		WHERE pm.tenant_id = $1 AND pm.project_id = $2 AND pm.member_id <> $3 AND pm.role = 'admin'
-		AND m.disabled_at IS NULL)`,
+		AND m.disabled_at IS NULL AND (m.user_id IS NULL OR account.status = 'active'))`,
 		tenantID, projectID, memberID).Scan(&anotherAdmin)
 	if err != nil {
 		return err

@@ -13,6 +13,7 @@ import (
 	"ones.local/backend/internal/automationkit"
 	"ones.local/backend/internal/eventkit"
 	platformdb "ones.local/backend/internal/platform/db"
+	"ones.local/backend/internal/platform/jobs"
 )
 
 const (
@@ -42,7 +43,9 @@ const automationQueue = `FROM automation_rules rule
 			= (r.tenant_id, 'project', r.project_id, r.trigger_event_type)
 		AND relay.stream_sequence > progress.last_position
 		ORDER BY relay.stream_sequence LIMIT 1
-	) next ON true`
+	) next ON true
+	CROSS JOIN LATERAL (SELECT '` + automationEventJobs + `' AS queue_kind,
+		jsonb_build_object('ruleId',rule.id,'revision',r.revision,'sequence',next.stream_sequence)::text AS id) job`
 
 const automationCandidateEligibilitySQL = `o.customer_visible AND ` + automationEventOriginSQL + `
 	AND (o.event_type <> 'work_item.created'
@@ -51,20 +54,17 @@ const automationCandidateEligibilitySQL = `o.customer_visible AND ` + automation
 
 const automationCandidateEventCompleteSQL = `o.event_id IS NOT NULL AND audit.id IS NOT NULL AND o.event_type = r.trigger_event_type`
 
-const automationProjectCandidateSQL = `SELECT p.tenant_id, p.id, COALESCE(p.current_config_revision, 0) FROM projects p
-	JOIN LATERAL (SELECT next.occurred_at ` + automationQueue + `
-		WHERE (rule.tenant_id, rule.project_id) = (p.tenant_id, p.id) AND r.enabled
+const automationProjectCandidateSQL = `SELECT p.tenant_id, p.id, work.job_id FROM projects p
+	JOIN LATERAL (SELECT next.occurred_at, job.id AS job_id ` + automationQueue + `
+		WHERE (rule.tenant_id, rule.project_id) = (p.tenant_id, p.id) AND r.enabled AND ` + automationJobAvailableSQL + `
 		ORDER BY next.stream_sequence, rule.id LIMIT 1) work ON true
 	WHERE p.deleted_at IS NULL AND project_scope_is_active(p.tenant_id, p.id)
+	AND NOT EXISTS (SELECT 1 FROM background_job_leases active
+		WHERE (active.queue_kind,active.tenant_id,active.scope_id)=('` + automationEventJobs + `',p.tenant_id,p.id)
+		AND active.leased_until > statement_timestamp())
 	AND NOT EXISTS (SELECT 1 FROM unnest($1::text[], $2::text[]) AS busy(tenant_id, project_id)
 		WHERE (busy.tenant_id, busy.project_id) = (p.tenant_id, p.id))
-	AND ($3='' OR (p.tenant_id,p.id)=($3,$4))
-	ORDER BY work.occurred_at, p.tenant_id, p.id LIMIT 1`
-
-type automationProjectScope struct {
-	tenantID  string
-	projectID string
-}
+	ORDER BY work.occurred_at, p.tenant_id, p.id LIMIT 1 FOR SHARE OF p SKIP LOCKED`
 
 type automationCandidate struct {
 	ruleID         string
@@ -124,58 +124,64 @@ func (trigger automationRunTrigger) notificationNodeOrigin(rule automationRuleRe
 func (s *Service) RunNextAutomation(ctx context.Context) (bool, error) {
 	var busyTenants, busyProjects []string
 	for i := 0; i < automationProjectProbeLimit; i++ {
-		scope, advanced, err := s.runAutomationEventProject(ctx, busyTenants, busyProjects, automationProjectScope{})
-		if errors.Is(err, errAutomationNeedsProjectWrite) {
-			// A new transaction must acquire the exclusive project lock before
-			// competing for the consumer fence, and recalculate the candidate.
-			_, advanced, err = s.runAutomationEventProject(ctx, nil, nil, scope)
-			if !advanced && err == nil {
-				err = errAutomationProjectBusy
-			}
+		key, err := scanAutomationJob(ctx, s.db.QueryRowContext(ctx, automationProjectCandidateSQL, busyTenants, busyProjects), automationEventJobs)
+		if errors.Is(err, sql.ErrNoRows) {
+			return false, nil
 		}
+		if err != nil {
+			return false, err
+		}
+		advanced, err := s.runAutomationLease(ctx, key, func(ctx context.Context, lease *jobs.Lease) (bool, error) {
+			advanced, err := s.runAutomationEventProject(ctx, key, lease, false)
+			if errors.Is(err, errAutomationNeedsProjectWrite) {
+				// Lock the project exclusively in a new transaction before
+				// competing for the consumer fence; retain this occurrence lease.
+				return s.runAutomationEventProject(ctx, key, lease, true)
+			}
+			return advanced, err
+		}, deadLetterAutomationEvent)
 		if !errors.Is(err, errAutomationProjectBusy) {
 			return advanced, err
 		}
-		busyTenants, busyProjects = append(busyTenants, scope.tenantID), append(busyProjects, scope.projectID)
+		busyTenants, busyProjects = append(busyTenants, key.TenantID), append(busyProjects, key.ScopeID)
 	}
 	return false, nil
 }
 
-func (s *Service) runAutomationEventProject(ctx context.Context, busyTenants, busyProjects []string, exclusive automationProjectScope) (automationProjectScope, bool, error) {
-	var scope automationProjectScope
+func (s *Service) runAutomationEventProject(ctx context.Context, key jobs.Key, lease *jobs.Lease, exclusive bool) (bool, error) {
 	transaction, err := platformdb.BeginManaged(ctx, s.db, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	if err != nil {
-		return scope, false, err
+		return false, err
 	}
 	defer transaction.Rollback()
 	tx := transaction.Tx
 	var configRevision int64
 	var project *sql.Row
-	if exclusive.projectID != "" {
-		project = tx.QueryRowContext(ctx, automationProjectCandidateSQL+` FOR UPDATE OF p SKIP LOCKED`,
-			busyTenants, busyProjects, exclusive.tenantID, exclusive.projectID)
+	const projectSQL = `SELECT COALESCE(p.current_config_revision,0) FROM projects p
+		WHERE (p.tenant_id,p.id)=($1,$2) AND p.deleted_at IS NULL`
+	tenantID, projectID := key.TenantID, key.ScopeID
+	if exclusive {
+		project = tx.QueryRowContext(ctx, projectSQL+` FOR UPDATE OF p SKIP LOCKED`, tenantID, projectID)
 	} else {
-		project = tx.QueryRowContext(ctx, automationProjectCandidateSQL+` FOR SHARE OF p SKIP LOCKED`,
-			busyTenants, busyProjects, "", "")
+		project = tx.QueryRowContext(ctx, projectSQL+` FOR SHARE OF p SKIP LOCKED`, tenantID, projectID)
 	}
-	err = project.Scan(&scope.tenantID, &scope.projectID, &configRevision)
+	err = project.Scan(&configRevision)
 	if errors.Is(err, sql.ErrNoRows) {
-		return scope, false, nil
+		return false, errAutomationProjectBusy
 	}
 	if err != nil {
-		return scope, false, err
+		return false, err
 	}
-	tenantID, projectID := scope.tenantID, scope.projectID
 	var claimed bool
 	if err := tx.QueryRowContext(ctx, `SELECT pg_try_advisory_xact_lock(hashtextextended(
 		jsonb_build_array('automation_event_project', $1::text, $2::text)::text, 0))`, tenantID, projectID).Scan(&claimed); err != nil {
-		return scope, false, err
+		return false, err
 	}
 	if !claimed {
-		return scope, false, errAutomationProjectBusy
+		return false, errAutomationProjectBusy
 	}
 	if active, err := s.collaborators.Worker.LockedProjectScopeActive(ctx, tx, tenantID, projectID); err != nil || !active {
-		return scope, false, err
+		return false, err
 	}
 	var candidate automationCandidate
 	err = tx.QueryRowContext(ctx, `SELECT rule.id, COALESCE(o.position,0), next.stream_sequence, next.event_id, r.trigger_event_type,
@@ -185,48 +191,65 @@ func (s *Service) runAutomationEventProject(ctx context.Context, busyTenants, bu
 		LEFT JOIN audit_events audit ON audit.id = o.event_id
 		CROSS JOIN LATERAL (SELECT (`+automationCandidateEventCompleteSQL+`) AS complete,
 			(`+automationCandidateEligibilitySQL+`) AS allowed) event_state
-		WHERE rule.tenant_id = $1 AND rule.project_id = $2 AND r.enabled
-		ORDER BY next.stream_sequence, rule.id LIMIT 1`, tenantID, projectID).Scan(
+		WHERE rule.tenant_id = $1 AND rule.project_id = $2 AND job.id = $3 AND r.enabled
+		LIMIT 1`, tenantID, projectID, key.ID).Scan(
 		&candidate.ruleID, &candidate.outboxPosition, &candidate.streamSequence, &candidate.eventID, &candidate.eventType,
 		&candidate.payload, &candidate.eligible, &candidate.eventComplete)
 	if errors.Is(err, sql.ErrNoRows) {
-		return scope, false, nil
+		return false, nil
 	}
 	if err != nil {
-		return scope, false, err
+		return false, err
 	}
 	if !candidate.eventComplete {
-		return scope, false, fmt.Errorf("automation relay event %s at stream sequence %d is missing its matching outbox or audit entry",
+		return false, fmt.Errorf("automation relay event %s at stream sequence %d is missing its matching outbox or audit entry",
 			candidate.eventID, candidate.streamSequence)
 	}
 	rule, err := loadAutomationRule(ctx, tx, tenantID, projectID, candidate.ruleID)
 	if err != nil {
-		return scope, false, err
+		return false, err
 	}
 	cursor := candidate.streamSequence
 	switch {
 	case !candidate.eligible:
 		cursor, err = excludedAutomationPrefix(ctx, tx, rule, cursor)
-	case exclusive.projectID == "" && !sharedAutomationEventAction(rule.Action.Kind):
-		return scope, false, errAutomationNeedsProjectWrite
+	case !exclusive && !sharedAutomationEventAction(rule.Action.Kind):
+		return false, errAutomationNeedsProjectWrite
 	default:
-		err = s.processAutomationCandidate(ctx, tx, rule, candidate, configRevision, exclusive.projectID == "")
+		err = s.processAutomationCandidate(ctx, tx, rule, candidate, configRevision, !exclusive)
 	}
-	if errors.Is(err, automationkit.ErrWorkerNeedsExclusiveProject) && exclusive.projectID == "" {
-		return scope, false, errAutomationNeedsProjectWrite
+	if errors.Is(err, automationkit.ErrWorkerNeedsExclusiveProject) && !exclusive {
+		return false, errAutomationNeedsProjectWrite
 	}
 	if err != nil {
-		return scope, false, err
+		return false, err
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE automation_rule_progress SET last_position = GREATEST(last_position,$5)
-		WHERE (tenant_id, project_id, rule_id, rule_revision) = ($1, $2, $3, $4)`,
-		tenantID, projectID, rule.ID, rule.Revision, cursor); err != nil {
-		return scope, false, err
+	if err := advanceAutomationEventCursor(ctx, tx, key, rule.ID, rule.Revision, cursor); err != nil {
+		return false, err
 	}
-	if err := transaction.Commit(); err != nil {
-		return scope, false, err
+	if err := s.workerJobs.Complete(ctx, tx, lease); err != nil {
+		return false, err
 	}
-	return scope, true, nil
+	return true, transaction.Commit()
+}
+
+func deadLetterAutomationEvent(ctx context.Context, tx *sql.Tx, key jobs.Key) error {
+	var occurrence struct {
+		RuleID   string `json:"ruleId"`
+		Revision int64  `json:"revision"`
+		Sequence int64  `json:"sequence"`
+	}
+	if err := json.Unmarshal([]byte(key.ID), &occurrence); err != nil {
+		return err
+	}
+	return advanceAutomationEventCursor(ctx, tx, key, occurrence.RuleID, occurrence.Revision, occurrence.Sequence)
+}
+
+func advanceAutomationEventCursor(ctx context.Context, tx *sql.Tx, key jobs.Key, ruleID string, revision, cursor int64) error {
+	_, err := tx.ExecContext(ctx, `UPDATE automation_rule_progress SET last_position = GREATEST(last_position,$5)
+		WHERE (tenant_id,project_id,rule_id,rule_revision)=($1,$2,$3,$4)`,
+		key.TenantID, key.ScopeID, ruleID, revision, cursor)
+	return err
 }
 
 func sharedAutomationEventAction(kind string) bool {

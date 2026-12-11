@@ -82,6 +82,16 @@ func TestMemberMetricDigestWriterAndReadMarkOnPostgres(t *testing.T) {
 		t.Fatalf("inbox did not project the committed digest: %+v", page)
 	}
 	id := page.Items[0].ID
+	snapshot := MemberNotificationReadSnapshot{ID: id, MergeCount: page.Items[0].MergeCount}
+	tooMany := make([]MemberNotificationReadSnapshot, maxNotificationReadSnapshots+1)
+	for _, items := range [][]MemberNotificationReadSnapshot{
+		nil, {snapshot, snapshot}, {{ID: id}}, tooMany,
+	} {
+		_, err := service.MarkMemberNotificationsRead(ctx, recipient, project, items)
+		if problem, ok := errs.As(err); !ok || problem.Code != "invalid_notification_read_snapshot" {
+			t.Fatalf("invalid client snapshot was accepted: %v", err)
+		}
+	}
 	digest, err := service.MemberMetricDigest(ctx, recipient, id)
 	mustNotification(t, err)
 	if digest.Title != "Scheduled updates" || digest.MetricDigest == nil || digest.MetricDigest.ScheduledFor.IsZero() {
@@ -100,7 +110,7 @@ func TestMemberMetricDigestWriterAndReadMarkOnPostgres(t *testing.T) {
 	}
 	finished := make(chan markResult, 1)
 	go func() {
-		notice, err := service.MarkMemberNotificationRead(ctx, recipient, id)
+		notice, err := service.MarkMemberNotificationRead(ctx, recipient, id, page.Items[0].MergeCount)
 		finished <- markResult{notice, err}
 	}()
 	requireNotificationAdvisoryWait(t, ctx, db, blocker)
@@ -111,7 +121,7 @@ func TestMemberMetricDigestWriterAndReadMarkOnPostgres(t *testing.T) {
 		t.Fatalf("mark did not settle the locked receipt: %+v", marked.notice)
 	}
 	wantUnread(recipient, 0)
-	replayed, err := service.MarkMemberNotificationRead(ctx, recipient, id)
+	replayed, err := service.MarkMemberNotificationRead(ctx, recipient, id, page.Items[0].MergeCount)
 	mustNotification(t, err)
 	if replayed.ReadAt == nil || !replayed.ReadAt.Equal(*marked.notice.ReadAt) {
 		t.Fatalf("read retry changed the persistent read time: %+v, first %v", replayed, marked.notice.ReadAt)

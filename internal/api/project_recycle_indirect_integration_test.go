@@ -114,7 +114,7 @@ func TestProjectRecycleIndirectAccessOnPostgres(t *testing.T) {
 	assertVisible(false)
 	_, err = crossSpace.ListCrossSpaceLinkCandidates(ctx, notificationCrossSpaceActor(admin), source.ID, anchor.ID, candidateQuery)
 	requireDomainError(t, err, http.StatusNotFound, "cross_space_link_not_found")
-	_, err = notifications.MarkMemberNotificationRead(ctx, identityTestSubject(t, admin), notificationID)
+	_, err = notifications.MarkMemberNotificationRead(ctx, identityTestSubject(t, admin), notificationID, inbox.Items[0].MergeCount)
 	requireDomainError(t, err, http.StatusNotFound, "member_notification_not_found")
 	_, err = db.ExecContext(ctx, `UPDATE projects SET deleted_at=NULL,deleted_by_member_id=NULL,lifecycle_revision=3
 		WHERE (tenant_id,id)=($1,$2)`, admin.TenantID, target.ID)

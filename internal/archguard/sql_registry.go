@@ -34,6 +34,8 @@ type activeSchemaRegister struct {
 	SQLSHA256               string                         `yaml:"sql_sha256"`
 	ForeignKeyDeleteActions []foreignKeyDeleteActionChange `yaml:"foreign_key_delete_actions"`
 	Migrations              []archmap.SQLMigration         `yaml:"forward_migrations"`
+	AddedTables             []archmap.SQLTable             `yaml:"added_tables"`
+	AddedForeignKeys        []archmap.SQLForeignKey        `yaml:"added_foreign_keys"`
 }
 
 type foreignKeyDeleteActionChange struct {
@@ -105,6 +107,18 @@ func applyActiveSchemaRegister(expected *archmap.SQLInventory, schema activeSche
 	}
 	expected.SQLSHA256 = schema.SQLSHA256
 	expected.Migrations = schema.Migrations
+	expected.Tables = append(slices.Clone(expected.Tables), schema.AddedTables...)
+	expected.Counts.Tables += len(schema.AddedTables)
+	expected.ForeignKeys = append(slices.Clone(expected.ForeignKeys), schema.AddedForeignKeys...)
+	expected.Counts.ForeignKeys += len(schema.AddedForeignKeys)
+	for _, key := range schema.AddedForeignKeys {
+		if key.Owner != key.ReferencedOwner {
+			expected.Counts.CrossDomain++
+		}
+		if key.MutatesRows() {
+			expected.Counts.Referential++
+		}
+	}
 	for _, change := range schema.ForeignKeyDeleteActions {
 		index := slices.IndexFunc(expected.ForeignKeys, func(key archmap.SQLForeignKey) bool {
 			return key.Table == change.Table && key.Constraint == change.Constraint

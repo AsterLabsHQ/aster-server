@@ -55,11 +55,6 @@ func (s *Service) StartMemberLogin(ctx context.Context, tenantID, issuer string)
 	), clean_attempts AS (
 		DELETE FROM member_login_attempts USING expired_attempts
 		WHERE member_login_attempts.state_digest = expired_attempts.state_digest
-	), expired_sessions AS (
-		SELECT digest FROM member_sessions WHERE expires_at <= statement_timestamp()
-		ORDER BY expires_at LIMIT 100 FOR UPDATE SKIP LOCKED
-	), clean_sessions AS (
-		DELETE FROM member_sessions USING expired_sessions WHERE member_sessions.digest = expired_sessions.digest
 	)
 	INSERT INTO member_login_attempts (state_digest, browser_digest, tenant_id, issuer, nonce, pkce_verifier, expires_at)
 	SELECT $1, $2, tenant.id, $4, $5, $6, statement_timestamp() + interval '10 minutes'
@@ -73,6 +68,23 @@ func (s *Service) StartMemberLogin(ctx context.Context, tenantID, issuer string)
 	}
 	attempt.ExpiresAt = attempt.ExpiresAt.UTC()
 	return attempt, nil
+}
+
+// CleanupExpiredMemberSessions runs independently of OIDC and password logins.
+func (s *Service) CleanupExpiredMemberSessions(ctx context.Context) (int64, error) {
+	db := s.tx.DB()
+	if db == nil {
+		return 0, platformdb.ErrNilDB
+	}
+	result, err := db.ExecContext(ctx, `WITH expired AS (
+		SELECT digest FROM member_sessions WHERE expires_at <= statement_timestamp()
+		ORDER BY expires_at, digest LIMIT 500 FOR UPDATE SKIP LOCKED
+	)
+	DELETE FROM member_sessions USING expired WHERE member_sessions.digest = expired.digest`)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 func (s *Service) ConsumeMemberLogin(ctx context.Context, state, browser string) (MemberLoginChallenge, error) {

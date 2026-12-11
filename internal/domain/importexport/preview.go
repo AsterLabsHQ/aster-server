@@ -53,6 +53,7 @@ func (s *Service) PreviewRecordImport(ctx context.Context, actor Actor, projectI
 		if err != nil {
 			return RecordImportPreviewResult{}, err
 		}
+		schema.date1904 = row.session.date1904
 		columns := source.EvaluateMappings(schema, row.session.Columns)
 		columnErrors := make([]RecordImportColumn, 0)
 		for _, col := range columns {

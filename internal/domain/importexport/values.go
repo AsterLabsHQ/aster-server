@@ -145,7 +145,7 @@ func parseImportRange(raw string) (string, string, bool) {
 	return strings.TrimSpace(left), strings.TrimSpace(right), true
 }
 
-func parseImportSchedule(rules CellRules, raw string) (*Schedule, error) {
+func parseImportSchedule(rules CellRules, raw string, date1904 bool) (*Schedule, error) {
 	left, right, ok := parseImportRange(raw)
 	if !ok || (left == "" && right == "") {
 		return nil, invalid("invalid_schedule", "排期格式应为「开始日期 ~ 结束日期」（可只填开始或结束日期）")
@@ -153,13 +153,13 @@ func parseImportSchedule(rules CellRules, raw string) (*Schedule, error) {
 	var schedule Schedule
 	var err error
 	if left != "" {
-		schedule.StartDate, err = ParseImportDate(left)
+		schedule.StartDate, err = parseImportDate(left, date1904)
 		if err != nil {
 			return nil, invalid("invalid_schedule_date", "排期开始日期格式无效")
 		}
 	}
 	if right != "" {
-		schedule.DueDate, err = ParseImportDate(right)
+		schedule.DueDate, err = parseImportDate(right, date1904)
 		if err != nil {
 			return nil, invalid("invalid_schedule_date", "排期结束日期格式无效")
 		}
@@ -167,16 +167,16 @@ func parseImportSchedule(rules CellRules, raw string) (*Schedule, error) {
 	return rules.NormalizeSchedule(&schedule)
 }
 
-func parseImportDateRange(field Field, raw string) (json.RawMessage, error) {
+func parseImportDateRange(field Field, raw string, date1904 bool) (json.RawMessage, error) {
 	left, right, ok := parseImportRange(raw)
 	if !ok || left == "" || right == "" {
 		return nil, invalid("invalid_field_value", "日期范围格式应为「开始日期 ~ 结束日期」")
 	}
-	startDate, err := ParseImportDate(left)
+	startDate, err := parseImportDate(left, date1904)
 	if err != nil {
 		return nil, invalid("invalid_field_value", "日期范围的开始日期格式无效")
 	}
-	endDate, err := ParseImportDate(right)
+	endDate, err := parseImportDate(right, date1904)
 	if err != nil {
 		return nil, invalid("invalid_field_value", "日期范围的结束日期格式无效")
 	}
@@ -303,7 +303,7 @@ func parseImportParentCell(raw string) (string, int, error) {
 	return trimmed, 0, nil
 }
 
-func parseImportFieldCell(field Field, members recordImportMemberDirectory, raw string) (json.RawMessage, error) {
+func parseImportFieldCell(field Field, members recordImportMemberDirectory, raw string, date1904 bool) (json.RawMessage, error) {
 	var encoded json.RawMessage
 	var err error
 	switch field.Kind {
@@ -325,7 +325,7 @@ func parseImportFieldCell(field Field, members recordImportMemberDirectory, raw 
 			return nil, err
 		}
 	case "date":
-		dateStr, err := ParseImportDate(raw)
+		dateStr, err := parseImportDate(raw, date1904)
 		if err != nil {
 			return nil, err
 		}
@@ -334,7 +334,7 @@ func parseImportFieldCell(field Field, members recordImportMemberDirectory, raw 
 			return nil, err
 		}
 	case "date_range":
-		return parseImportDateRange(field, raw)
+		return parseImportDateRange(field, raw, date1904)
 	case "select":
 		optID, err := resolveImportOption(field.Options, raw)
 		if err != nil {
@@ -489,7 +489,7 @@ func parseImportRow(schema recordImportSchemaContext, columns []RecordImportColu
 					}
 				}
 			case importColSchedule:
-				schedule, err := parseImportSchedule(schema.cellRules, raw)
+				schedule, err := parseImportSchedule(schema.cellRules, raw, schema.date1904)
 				if err != nil {
 					parsed.addErr(importColSchedule, err)
 				} else {
@@ -500,7 +500,7 @@ func parseImportRow(schema recordImportSchemaContext, columns []RecordImportColu
 			if target.Field == nil {
 				continue
 			}
-			encoded, err := parseImportFieldCell(*target.Field, members, raw)
+			encoded, err := parseImportFieldCell(*target.Field, members, raw, schema.date1904)
 			if err != nil {
 				parsed.addErr(target.ID, err)
 			} else {

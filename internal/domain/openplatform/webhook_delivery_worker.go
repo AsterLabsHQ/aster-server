@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"ones.local/backend/internal/platform/jobs"
 	"ones.local/backend/internal/webhook"
 )
 
@@ -35,12 +36,27 @@ const webhookDeliveryProjectScopesActive = `customer_event_project_scopes_active
 
 const webhookDeliveryCandidatesPerPoll = 16
 
+const webhookInflightSQL = `WITH inflight AS MATERIALIZED (
+	SELECT tenant_id, subscription_id, count(*) OVER (PARTITION BY tenant_id) AS tenant_count
+	FROM event_webhook_deliveries
+	WHERE ($1::text = '' OR tenant_id = $1) AND status = 'leased' AND lease_expires_at > statement_timestamp()
+)`
+
+const webhookRouteJoinSQL = ` LEFT JOIN job_delivery_scopes route
+	ON (route.queue_kind, route.tenant_id, route.route_key) = ($2, d.tenant_id, d.subscription_id)`
+
+const webhookRouteAvailableSQL = `(route.blocked_until IS NULL OR route.blocked_until <= statement_timestamp())
+	AND NOT EXISTS (SELECT 1 FROM inflight active WHERE active.tenant_id = d.tenant_id
+		AND (active.subscription_id = d.subscription_id OR active.tenant_count >= $3))`
+
 func (s *Service) LeaseWebhookDelivery(ctx context.Context) (*WebhookJob, error) {
 	job, _, err := s.leaseNextWebhookDelivery(ctx)
 	return job, err
 }
 
 func (s *Service) leaseNextWebhookDelivery(ctx context.Context) (*WebhookJob, bool, error) {
+	ctx, cancel := jobs.AdmissionContext(ctx)
+	defer cancel()
 	enqueueErr := s.EnqueueWebhookDeliveries(ctx)
 	var progressed bool
 	for range webhookDeliveryCandidatesPerPoll {
@@ -62,15 +78,76 @@ func (s *Service) leaseNextWebhookDelivery(ctx context.Context) (*WebhookJob, bo
 // claimWebhookDelivery locks one due row before evaluating the customer
 // projection. A terminal candidate is finalized in the same statement.
 func (s *Service) claimWebhookDelivery(ctx context.Context) (*WebhookJob, bool, error) {
-	job := WebhookJob{LeaseToken: uuid.NewString()}
-	var payload []byte
-	var projectID, eventID, eventType string
-	var leased bool
-	err := s.tx.DB().QueryRowContext(ctx, `WITH due AS MATERIALIZED (
+	skipped := make([]string, 0)
+	for range webhookDeliveryCandidatesPerPoll {
+		var tenantID string
+		var candidate *webhookLeaseCandidate
+		err := s.tx.ReadWrite(ctx, func(tx *sql.Tx) error {
+			err := tx.QueryRowContext(ctx, webhookInflightSQL+`
+				SELECT tenant_id FROM (
+					SELECT DISTINCT d.tenant_id, COALESCE(tenant_lane.last_claimed_at, '-infinity'::timestamptz) AS last_claimed_at
+					FROM event_webhook_deliveries d
+					JOIN event_subscriptions s ON (s.tenant_id, s.id) = (d.tenant_id, d.subscription_id)
+					LEFT JOIN job_delivery_scopes tenant_lane
+						ON (tenant_lane.queue_kind, tenant_lane.tenant_id, tenant_lane.route_key) = ($2, d.tenant_id, '')
+					`+webhookRouteJoinSQL+`
+					WHERE `+webhookDue+` AND `+webhookDeliveryProjectScopesActive+` AND `+webhookRouteAvailableSQL+`
+					AND NOT (d.tenant_id = ANY($4::text[]))
+				) ready ORDER BY last_claimed_at, tenant_id LIMIT 1`,
+				"", jobs.WebhookDeliveryQueue, jobs.DeliveryTenantLimit, skipped).Scan(&tenantID)
+			if errors.Is(err, sql.ErrNoRows) {
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			locked, err := jobs.TryLockDeliveryTenantTx(ctx, tx, jobs.WebhookDeliveryQueue, tenantID)
+			if err != nil || !locked {
+				return err
+			}
+			candidate, err = claimWebhookDeliveryTx(ctx, tx, tenantID)
+			return err
+		})
+		if err != nil {
+			return nil, false, err
+		}
+		if candidate != nil {
+			if !candidate.leased {
+				return nil, true, nil
+			}
+			item, err := projectCustomerSubscriptionEvent(candidate.payload, tenantID, candidate.projectID, candidate.eventID, candidate.eventType)
+			if err != nil {
+				return nil, true, err
+			}
+			candidate.job.Event = item
+			return &candidate.job, true, nil
+		}
+		if tenantID == "" {
+			return nil, false, nil
+		}
+		skipped = append(skipped, tenantID)
+	}
+	return nil, false, nil
+}
+
+type webhookLeaseCandidate struct {
+	job                           WebhookJob
+	payload                       []byte
+	projectID, eventID, eventType string
+	leased                        bool
+}
+
+func claimWebhookDeliveryTx(ctx context.Context, tx *sql.Tx, tenantID string) (*webhookLeaseCandidate, error) {
+	var candidate webhookLeaseCandidate
+	job := &candidate.job
+	job.LeaseToken = uuid.NewString()
+	err := tx.QueryRowContext(ctx, webhookInflightSQL+`, due AS MATERIALIZED (
 		SELECT d.tenant_id, d.subscription_id, d.id, d.event_id, d.event_type, d.outbox_position, d.payload, d.deadline_at
 		FROM event_webhook_deliveries d JOIN event_subscriptions s ON (s.tenant_id, s.id) = (d.tenant_id, d.subscription_id)
-		WHERE `+webhookDue+` AND `+webhookDeliveryProjectScopesActive+`
-		ORDER BY d.outbox_position, d.id LIMIT 1 FOR UPDATE OF d SKIP LOCKED
+		`+webhookRouteJoinSQL+`
+		WHERE d.tenant_id = $1 AND `+webhookDue+` AND `+webhookDeliveryProjectScopesActive+` AND `+webhookRouteAvailableSQL+`
+		ORDER BY COALESCE(route.last_claimed_at, '-infinity'::timestamptz), d.outbox_position, d.id
+		LIMIT 1 FOR UPDATE OF d SKIP LOCKED
 	), projected AS MATERIALIZED (
 		SELECT d.tenant_id, d.subscription_id, d.id, s.endpoint_url, s.signing_seed, s.project_id, d.deadline_at,
 			CASE WHEN `+webhookSubscriptionAuthorized+` THEN (`+webhookDeliveryCustomerPayloadSQL+`) END AS customer_payload
@@ -85,8 +162,8 @@ func (s *Service) claimWebhookDelivery(ctx context.Context) (*WebhookJob, bool, 
 		cycle_attempts = d.cycle_attempts + (decision.next_status = 'leased')::integer,
 		last_attempt_at = CASE WHEN decision.next_status = 'leased' THEN statement_timestamp() ELSE d.last_attempt_at END,
 		next_attempt_at = NULL,
-		lease_expires_at = CASE WHEN decision.next_status = 'leased' THEN statement_timestamp() + ($2::integer * interval '1 second') END,
-		lease_token = CASE WHEN decision.next_status = 'leased' THEN $1 END,
+		lease_expires_at = CASE WHEN decision.next_status = 'leased' THEN statement_timestamp() + ($5::integer * interval '1 second') END,
+		lease_token = CASE WHEN decision.next_status = 'leased' THEN $4 END,
 		deadline_at = CASE WHEN decision.next_status = 'leased' THEN COALESCE(d.deadline_at, statement_timestamp() + interval '24 hours') ELSE d.deadline_at END,
 		finished_at = CASE WHEN decision.next_status <> 'leased' THEN statement_timestamp() END,
 		failure_reason = CASE decision.next_status WHEN 'canceled' THEN 'authorization_revoked'
@@ -94,22 +171,19 @@ func (s *Service) claimWebhookDelivery(ctx context.Context) (*WebhookJob, bool, 
 	FROM decision WHERE (decision.tenant_id, decision.subscription_id, decision.id) = (d.tenant_id, d.subscription_id, d.id)
 	RETURNING d.id, d.tenant_id, d.subscription_id, COALESCE(decision.endpoint_url, ''), decision.signing_seed, d.attempt_count,
 		decision.project_id, d.event_id, d.event_type, decision.customer_payload, d.status = 'leased'`,
-		job.LeaseToken, int(webhook.DeliveryLeaseDuration/time.Second)).Scan(&job.ID, &job.TenantID, &job.SubscriptionID, &job.EndpointURL,
-		&job.SigningSeed, &job.Attempt, &projectID, &eventID, &eventType, &payload, &leased)
+		tenantID, jobs.WebhookDeliveryQueue, jobs.DeliveryTenantLimit, job.LeaseToken,
+		int(webhook.DeliveryLeaseDuration/time.Second)).Scan(&job.ID, &job.TenantID, &job.SubscriptionID, &job.EndpointURL,
+		&job.SigningSeed, &job.Attempt, &candidate.projectID, &candidate.eventID, &candidate.eventType, &candidate.payload, &candidate.leased)
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil, false, nil
+		return nil, nil
 	}
 	if err != nil {
-		return nil, false, err
+		return nil, err
 	}
-	if !leased {
-		return nil, true, nil
+	if err := jobs.TouchDeliveryScopeTx(ctx, tx, jobs.WebhookDeliveryQueue, job.TenantID, job.SubscriptionID); err != nil {
+		return nil, err
 	}
-	job.Event, err = projectCustomerSubscriptionEvent(payload, job.TenantID, projectID, eventID, eventType)
-	if err != nil {
-		return nil, true, err
-	}
-	return &job, true, nil
+	return &candidate, nil
 }
 
 // ArchiveWebhookDeliveries settles expired or revoked jobs while retaining
@@ -161,7 +235,14 @@ func (s *Service) CheckWebhookDelivery(ctx context.Context, job WebhookJob) (boo
 }
 
 func (s *Service) FinishWebhookDelivery(ctx context.Context, job WebhookJob, result webhook.DeliveryResult) error {
-	return s.tx.ReadWrite(ctx, func(tx *sql.Tx) error {
+	return s.finishWebhookDelivery(ctx, job, result, true)
+}
+
+func (s *Service) finishWebhookDelivery(ctx context.Context, job WebhookJob, result webhook.DeliveryResult, transportAttempted bool) error {
+	settleCtx, cancel := jobs.SettlementContext(ctx)
+	defer cancel()
+	return s.tx.ReadWrite(settleCtx, func(tx *sql.Tx) error {
+		ctx := settleCtx
 		var authorized bool
 		var now, deadline time.Time
 		var attempts int
@@ -188,6 +269,9 @@ func (s *Service) FinishWebhookDelivery(ctx context.Context, job WebhookJob, res
 			status, reason, next, now, code); err != nil {
 			return err
 		}
+		if authorized && transportAttempted {
+			return jobs.RecordDeliveryOutcomeTx(ctx, tx, jobs.WebhookDeliveryQueue, job.TenantID, job.SubscriptionID, result.FailureReason == "timeout")
+		}
 		return nil
 	})
 }
@@ -210,15 +294,18 @@ func (s *Service) DeliverNextWebhook(ctx context.Context, sender WebhookSender, 
 // before signing and sending a claimed delivery.
 func (s *Service) SendWebhookDelivery(ctx context.Context, sender WebhookSender, master []byte, job WebhookJob) error {
 	allowed, err := s.CheckWebhookDelivery(ctx, job)
-	if err != nil || !allowed {
+	if err != nil {
+		return errors.Join(err, s.finishWebhookDelivery(ctx, job, webhook.DeliveryResult{FailureReason: "network_error"}, false))
+	}
+	if !allowed {
 		return err
 	}
 	if len(job.SigningSeed) != 32 {
-		return s.FinishWebhookDelivery(ctx, job, webhook.DeliveryResult{FailureReason: "signing_unavailable"})
+		return s.finishWebhookDelivery(ctx, job, webhook.DeliveryResult{FailureReason: "signing_unavailable"}, false)
 	}
 	payload, err := json.Marshal(job.Event)
 	if err != nil {
-		return s.FinishWebhookDelivery(ctx, job, webhook.DeliveryResult{FailureReason: "delivery_error"})
+		return s.finishWebhookDelivery(ctx, job, webhook.DeliveryResult{FailureReason: "delivery_error"}, false)
 	}
 	secret := webhook.DeriveSecret(master, job.SubscriptionID, job.SigningSeed)
 	status, retryAfter, sendErr := sender.Send(ctx, job.EndpointURL, job.ID, secret, payload)

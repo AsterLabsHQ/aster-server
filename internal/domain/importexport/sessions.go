@@ -55,11 +55,12 @@ type RecordImportRowError struct {
 }
 
 type RecordImportSession struct {
-	ID                     string               `json:"id"`
-	ProjectID              string               `json:"projectId"`
-	TypeID                 string               `json:"typeId"`
-	SourceFormat           string               `json:"sourceFormat"`
-	FileFormat             string               `json:"fileFormat"`
+	ID                     string `json:"id"`
+	ProjectID              string `json:"projectId"`
+	TypeID                 string `json:"typeId"`
+	SourceFormat           string `json:"sourceFormat"`
+	FileFormat             string `json:"fileFormat"`
+	date1904               bool
 	FileName               string               `json:"fileName"`
 	HeaderMode             string               `json:"headerMode"`
 	HeaderRows             int                  `json:"headerRows"`
@@ -172,7 +173,7 @@ func sessionActorMatches(actor Actor, memberID, installationID string) bool {
 	return memberID != "" && memberID == actor.MemberID()
 }
 
-const recordImportSessionColumns = `id::text, project_id, type_id, source_format, file_format, file_name,
+const recordImportSessionColumns = `id::text, project_id, type_id, source_format, file_format, file_name, source_date_1904,
 	header_mode, header_rows, columns, mapping_revision, status,
 	total_rows, valid_rows, error_rows, created_rows, failed_rows, skipped_rows,
 	COALESCE(preview_hash, ''), preview_config_revision, preview_mapping_revision, previewed_at,
@@ -193,6 +194,7 @@ func scanRecordImportSessionRow(row scanner) (recordImportSessionRow, error) {
 		&out.session.SourceFormat,
 		&out.session.FileFormat,
 		&out.session.FileName,
+		&out.session.date1904,
 		&out.session.HeaderMode,
 		&out.session.HeaderRows,
 		&columnsRaw,
@@ -385,6 +387,9 @@ func (s *Service) CreateRecordImport(ctx context.Context, actor Actor, projectID
 		if err != nil {
 			return RecordImportSession{}, err
 		}
+		if err := checkIncompleteRecordImportLimit(ctx, tx, actor, projectID); err != nil {
+			return RecordImportSession{}, err
+		}
 
 		importID, err := s.ids.NewString()
 		if err != nil {
@@ -420,7 +425,8 @@ func (s *Service) CreateRecordImport(ctx context.Context, actor Actor, projectID
 
 		batch := make([]stagedImportRow, 0, recordImportInsertBatchSize)
 		rowIndex := 0
-		headerMode, headerRows, columns, totalRows, err := parseRecordImportStreamWithSource(ctx, source, schema, fileFormat, input.Content, func(rowNumber int, cells []string) error {
+		var date1904 bool
+		headerMode, headerRows, columns, totalRows, err := parseRecordImportStreamWithSource(ctx, source, schema, fileFormat, input.Content, &date1904, func(rowNumber int, cells []string) error {
 			rowIndex++
 			rowCells := cells
 			if rowCells == nil {
@@ -453,9 +459,9 @@ func (s *Service) CreateRecordImport(ctx context.Context, actor Actor, projectID
 			return RecordImportSession{}, err
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE record_import_sessions
-		SET header_mode = $4, header_rows = $5, columns = $6::jsonb, total_rows = $7
+		SET header_mode = $4, header_rows = $5, columns = $6::jsonb, total_rows = $7, source_date_1904 = $8
 		WHERE tenant_id = $1 AND project_id = $2 AND id = $3::uuid`,
-			actor.TenantID(), projectID, importID, headerMode, headerRows, string(columnsJSON), totalRows); err != nil {
+			actor.TenantID(), projectID, importID, headerMode, headerRows, string(columnsJSON), totalRows, date1904); err != nil {
 			return RecordImportSession{}, err
 		}
 		return RecordImportSession{
@@ -464,6 +470,7 @@ func (s *Service) CreateRecordImport(ctx context.Context, actor Actor, projectID
 			TypeID:          input.TypeID,
 			SourceFormat:    sourceFormat,
 			FileFormat:      fileFormat,
+			date1904:        date1904,
 			FileName:        fileName,
 			HeaderMode:      headerMode,
 			HeaderRows:      headerRows,

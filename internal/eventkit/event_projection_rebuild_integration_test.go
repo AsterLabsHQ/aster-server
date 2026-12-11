@@ -29,6 +29,7 @@ func TestRebuildBrokerProjectionOnPostgres(t *testing.T) {
 
 	applyBrokerOffsetFixture(t, events, eventbus.BrokerRecord{Source: source, Partition: 0, Offset: 5, Event: first}, "")
 	applyBrokerOffsetFixture(t, events, eventbus.BrokerRecord{Source: source, Partition: 0, Offset: 6, QuarantineReason: "invalid_key"}, "invalid_key")
+	applyBrokerOffsetFixture(t, events, eventbus.BrokerRecord{Source: source, Partition: 0, Offset: 7, Event: pending}, "")
 	_, err = db.ExecContext(ctx, `INSERT INTO event_projection_inbox
 		(consumer,tenant_id,event_id,scope_kind,scope_id,sequence,event_type,schema_version,occurred_at)
 		SELECT consumer,tenant_id,'rebuild-stale-branch',scope_kind,scope_id,3,event_type,schema_version,occurred_at
@@ -61,7 +62,7 @@ func TestRebuildBrokerProjectionOnPostgres(t *testing.T) {
 			activityConsumer, first.TenantID, first.ScopeKind, first.ScopeID, first.Type).Scan(&stale, &projectCount, &latest))
 	}
 	checkProjection()
-	if !stale || projectCount != 1 || latest != 1 {
+	if !stale || projectCount != 2 || latest != 2 {
 		t.Fatalf("failed rebuild changed existing inbox/counts: stale=%v count=%d latest=%d", stale, projectCount, latest)
 	}
 	_, err = db.ExecContext(ctx, `ALTER TABLE event_projection_counts DROP CONSTRAINT fixture_block_rebuild`)
@@ -70,12 +71,12 @@ func TestRebuildBrokerProjectionOnPostgres(t *testing.T) {
 	for range 2 {
 		result, err := events.RebuildBrokerProjection(ctx)
 		must(t, err)
-		if result.InboxEvents != 3 || result.CountRows != 2 {
-			t.Fatalf("rebuild did not reproduce published groups: %+v", result)
+		if result.InboxEvents != 4 || result.CountRows != 2 {
+			t.Fatalf("rebuild did not reproduce published and consumed groups: %+v", result)
 		}
 	}
 	checkProjection()
-	if stale || projectCount != 2 || latest != 3 {
+	if stale || projectCount != 3 || latest != 3 {
 		t.Fatalf("successful rebuild did not replace stale history: stale=%v count=%d latest=%d", stale, projectCount, latest)
 	}
 	var matching, otherInbox, quarantine int64
@@ -94,6 +95,6 @@ func TestRebuildBrokerProjectionOnPostgres(t *testing.T) {
 		t.Fatalf("rebuild changed published identity or unrelated data: matching=%d other=%d/%d quarantine=%d",
 			matching, otherInbox, otherCount, quarantine)
 	}
-	assertBrokerOffsetCheck(t, events, source, map[int32]int64{0: 7}, nil)
-	assertBrokerOffsetCheck(t, events, source, map[int32]int64{0: 8}, eventbus.ErrBrokerOffsetAhead)
+	assertBrokerOffsetCheck(t, events, source, map[int32]int64{0: 8}, nil)
+	assertBrokerOffsetCheck(t, events, source, map[int32]int64{0: 9}, eventbus.ErrBrokerOffsetAhead)
 }

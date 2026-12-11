@@ -72,6 +72,7 @@ type importEdge struct{ target, kind string }
 type packagePair struct{ source, target string }
 
 var sameLayerEdges = map[packagePair]string{
+	{"internal/platform/jobs", "internal/platform/telemetry"}:                     "background task execution and delivery circuits emit shared telemetry",
 	{"internal/eventbus", "internal/platform/validate"}:                           "event envelopes validate the same identifier format as their producers",
 	{"internal/platform/validate", "internal/platform/errs"}:                      "shared validation helpers return typed domain validation errors",
 	{"internal/formulakit", "internal/definitionkit/configmodel"}:                 "formula engine compiles and evaluates project field and rollup definitions",

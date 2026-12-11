@@ -198,6 +198,13 @@ func TestAutomationCollectionNotificationsOnPostgres(t *testing.T) {
 	}
 	_, err = db.ExecContext(ctx, `ALTER TABLE member_notifications DROP CONSTRAINT reject_test_collection_notice`)
 	must(t, err)
+	if next(firstSlot) {
+		t.Fatal("failed collection page retried before its backoff elapsed")
+	}
+	_, err = db.ExecContext(ctx, `UPDATE background_job_leases SET available_at = clock_timestamp() - interval '1 second'
+		WHERE (queue_kind,tenant_id,scope_id)=('automation_collection',$1,$2) AND attempts=1 AND blocked_at IS NULL`,
+		owner.TenantID, project.ID)
+	must(t, err)
 	if !next(firstSlot) {
 		t.Fatal("collection worker failed to retry the first page")
 	}

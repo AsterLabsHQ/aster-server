@@ -46,6 +46,16 @@ func TestIdentityTenantDirectoryOnPostgres(t *testing.T) {
 		t.Fatal("new member is missing from the tenant directory")
 	}
 
+	// The spare tenant administrator has an active membership but a suspended account.
+	execIdentity(t, ctx, db, `INSERT INTO tenant_admins (tenant_id,member_id) VALUES ($1,$2)`, tenant.TenantID, member.ID)
+	execIdentity(t, ctx, db, `UPDATE users SET status='suspended',suspended_at=clock_timestamp()
+		WHERE id=(SELECT user_id FROM tenant_members WHERE (tenant_id,id)=($1,$2))`, tenant.TenantID, member.ID)
+	_, err = svc.SetTenantMemberActive(ctx, admin, "suspended-alternative", admin.MemberID(), false)
+	requireIdentityError(t, err, http.StatusConflict, "last_tenant_admin")
+	execIdentity(t, ctx, db, `DELETE FROM tenant_admins WHERE (tenant_id,member_id)=($1,$2)`, tenant.TenantID, member.ID)
+	execIdentity(t, ctx, db, `UPDATE users SET status='active',suspended_at=NULL
+		WHERE id=(SELECT user_id FROM tenant_members WHERE (tenant_id,id)=($1,$2))`, tenant.TenantID, member.ID)
+
 	memberSubject, err := authz.NewMemberSubject(tenant.TenantID, member.ID)
 	mustIdentity(t, err)
 	details, err := svc.TenantMember(ctx, admin, member.ID)

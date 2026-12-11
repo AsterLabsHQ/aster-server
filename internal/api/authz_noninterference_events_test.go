@@ -92,9 +92,12 @@ func TestAuthorizationNotificationNoninterferenceHTTPOnPostgres(t *testing.T) {
 	requireAuthzEventSuccess(t, err)
 
 	var hiddenNotificationID string
-	err = db.QueryRowContext(ctx, `SELECT notification_id FROM member_follower_notifications
-		WHERE tenant_id=$1 AND project_id=$2 AND recipient_member_id=$3 AND record_id=$4`,
-		admin.TenantID, project.ID, viewer.MemberID, hidden.ID).Scan(&hiddenNotificationID)
+	var hiddenMergeCount int
+	err = db.QueryRowContext(ctx, `SELECT follower.notification_id, notice.merge_count
+		FROM member_follower_notifications follower
+		JOIN member_notifications notice ON (notice.tenant_id,notice.id)=(follower.tenant_id,follower.notification_id)
+		WHERE (follower.tenant_id,follower.project_id,follower.recipient_member_id,follower.record_id)=($1,$2,$3,$4)`,
+		admin.TenantID, project.ID, viewer.MemberID, hidden.ID).Scan(&hiddenNotificationID, &hiddenMergeCount)
 	requireAuthzEventSuccess(t, err)
 
 	listPath := "/open/v1/me/notifications?projectId=" + project.ID + "&kind=followed_work_item&unreadOnly=true&limit=1"
@@ -103,13 +106,13 @@ func TestAuthorizationNotificationNoninterferenceHTTPOnPostgres(t *testing.T) {
 	observe := func() (pages, unread, mark []testworld.Response) {
 		t.Helper()
 		pages = captureAuthzWorld(t, "paged personal inbox", testworld.Query{
-			Fetch: probe(http.MethodGet, listPath), Pagination: testworld.Pagination{CursorField: "nextCursor"},
+			Fetch: probe(http.MethodGet, listPath, nil), Pagination: testworld.Pagination{CursorField: "nextCursor"},
 		}, http.StatusOK, 2)
 		unread = captureAuthzWorld(t, "personal unread count", testworld.Query{
-			Fetch: probe(http.MethodGet, countPath),
+			Fetch: probe(http.MethodGet, countPath, nil),
 		}, http.StatusOK, 1)
 		mark = captureAuthzWorld(t, "hidden personal read mark", testworld.Query{
-			Fetch: probe(http.MethodPost, markPath),
+			Fetch: probe(http.MethodPost, markPath, map[string]int{"mergeCount": hiddenMergeCount}),
 		}, http.StatusNotFound, 1)
 		for i, record := range []workitemkit.Record{newer, older} {
 			var page notification.MemberNotificationPage
@@ -194,7 +197,7 @@ func TestAuthorizationEventFeedNoninterferenceHTTPOnPostgres(t *testing.T) {
 	requireAuthzEventSuccess(t, err)
 	feedPath := "/open/v1/subscriptions/" + sub.ID + "/events?limit=1"
 	query := testworld.Query{
-		Fetch:         probe(http.MethodGet, feedPath),
+		Fetch:         probe(http.MethodGet, feedPath, nil),
 		InitialCursor: sub.StartCursor,
 		Pagination:    testworld.Pagination{CursorField: "nextCursor", MoreField: "hasMore", Opaque: true},
 	}
@@ -314,19 +317,19 @@ func createAuthzEventRecord(t *testing.T, workItems *domainworkitem.Service, act
 	return item
 }
 
-func newAuthzEventHTTPProbe(t *testing.T, identity *domainidentity.Service, platform *domain.Service, notifications notificationapi.Service, token string) func(string, string) testworld.Fetch {
+func newAuthzEventHTTPProbe(t *testing.T, identity *domainidentity.Service, platform *domain.Service, notifications notificationapi.Service, token string) func(string, string, any) testworld.Fetch {
 	t.Helper()
 	handler := kratoshttp.NewServer(kratoshttp.Timeout(10 * time.Second))
 	requireAuthzEventSuccess(t, api.Register(handler, api.Config{Identity: identity, OpenPlatform: platform, Notifications: notifications}))
 	server := httptest.NewServer(handler)
 	t.Cleanup(server.Close)
 	h := configurationHTTP{t: t, ctx: t.Context(), server: server}
-	return func(method, path string) testworld.Fetch {
+	return func(method, path string, body any) testworld.Fetch {
 		return authzWorldFetch(h, method, "Bearer "+token, func(cursor string) (string, any) {
 			if cursor == "" {
-				return path, nil
+				return path, body
 			}
-			return path + "&cursor=" + url.QueryEscape(cursor), nil
+			return path + "&cursor=" + url.QueryEscape(cursor), body
 		})
 	}
 }

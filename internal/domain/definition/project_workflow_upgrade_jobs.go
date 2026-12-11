@@ -9,30 +9,81 @@ import (
 	"fmt"
 	"slices"
 	"strconv"
+	"time"
 
 	"ones.local/backend/internal/authz"
 	"ones.local/backend/internal/definitionkit/configengine"
+	platformdb "ones.local/backend/internal/platform/db"
+	"ones.local/backend/internal/platform/jobs"
 )
-
-const maxWorkflowUpgradeAttempts = 10
 
 func (s *Service) RunNextProjectWorkflowUpgrade(ctx context.Context) (bool, error) {
 	executor, err := s.requireWorkflowUpgrades()
 	if err != nil {
 		return false, err
 	}
+	const queue = "workflow_upgrade"
+	rows, err := s.tx.DB().QueryContext(ctx, `SELECT job.tenant_id,job.project_id,job.definition_revision
+		FROM project_workflow_upgrade_jobs job
+		JOIN active_projects project ON (project.tenant_id,project.id)=(job.tenant_id,job.project_id)
+		WHERE job.state='pending' AND job.available_at<=statement_timestamp()
+		AND NOT EXISTS (SELECT 1 FROM background_job_leases lease
+			WHERE (lease.queue_kind,lease.tenant_id,lease.scope_id,lease.job_key)=($1,job.tenant_id,job.project_id,job.definition_revision::text)
+				AND (lease.blocked_at IS NOT NULL OR lease.available_at>statement_timestamp() OR lease.leased_until>statement_timestamp()))
+		ORDER BY job.available_at,job.created_at,job.tenant_id,job.project_id,job.definition_revision LIMIT 16`, queue)
+	if err != nil {
+		return false, err
+	}
+	type candidate struct {
+		key    jobs.Key
+		target int64
+	}
+	candidates, err := platformdb.ScanRows(rows, func(row platformdb.RowScanner) (candidate, error) {
+		result := candidate{key: jobs.Key{Queue: queue}}
+		err := row.Scan(&result.key.TenantID, &result.key.ScopeID, &result.target)
+		result.key.ID = strconv.FormatInt(result.target, 10)
+		return result, err
+	})
+	if err != nil {
+		return false, err
+	}
+	store := jobs.NewStore(s.tx.DB(), jobs.Policy{RetryBase: time.Second, RetryLimit: 5 * time.Minute})
+	for _, candidate := range candidates {
+		lease, err := store.Claim(ctx, candidate.key)
+		if err != nil {
+			return false, err
+		}
+		if lease == nil {
+			continue
+		}
+		worked, err := s.runClaimedWorkflowUpgrade(ctx, store, lease, candidate.key, candidate.target, executor)
+		if worked || err != nil {
+			return worked, err
+		}
+	}
+	return false, nil
+}
+
+func (s *Service) runClaimedWorkflowUpgrade(ctx context.Context, store *jobs.Store, lease *jobs.Lease, key jobs.Key,
+	target int64, executor WorkflowUpgradeBatchExecutor,
+) (bool, error) {
+	ctx, stop := store.KeepAlive(ctx, lease)
+	defer func() {
+		stop()
+		settle, cancel := jobs.SettlementContext(ctx)
+		defer cancel()
+		_ = store.Release(settle, lease)
+	}()
 	var worked bool
-	var returnErr error
 	txErr := s.tx.ReadWrite(ctx, func(tx *sql.Tx) error {
-		scope := configScope{service: s, tx: tx}
+		scope := configScope{service: s, tx: tx, tenant: key.TenantID, project: key.ScopeID}
 		var memberID, after, typeID string
-		var target int64
-		err := tx.QueryRowContext(ctx, `SELECT job.tenant_id,job.project_id,job.definition_revision,job.actor_member_id,
+		err := tx.QueryRowContext(ctx, `SELECT job.actor_member_id,
 			COALESCE(job.last_record_id::text,''),COALESCE(job.type_id,'') FROM project_workflow_upgrade_jobs job
 			JOIN active_projects project ON (project.tenant_id,project.id)=(job.tenant_id,job.project_id)
-			WHERE job.state='pending' AND job.available_at<=clock_timestamp()
-			ORDER BY job.available_at,job.created_at,job.tenant_id,job.project_id,job.definition_revision
-			LIMIT 1 FOR UPDATE OF job SKIP LOCKED`).Scan(&scope.tenant, &scope.project, &target, &memberID, &after, &typeID)
+			WHERE (job.tenant_id,job.project_id,job.definition_revision)=($1,$2,$3)
+			AND job.state='pending' AND job.available_at<=statement_timestamp()
+			FOR UPDATE OF job SKIP LOCKED`, scope.args(target)...).Scan(&memberID, &after, &typeID)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
 		}
@@ -44,31 +95,48 @@ func (s *Service) RunNextProjectWorkflowUpgrade(ctx context.Context) (bool, erro
 		if err != nil {
 			return err
 		}
-		actor := Actor{Subject: subject, RequestID: "workflow-upgrade-" + strconv.FormatInt(target, 10)}
-		if _, err := tx.ExecContext(ctx, "SAVEPOINT workflow_upgrade_batch"); err != nil {
+		actor := Actor{Subject: subject, RequestID: "workflow-upgrade-" + key.ID}
+		if err := scope.processProjectWorkflowUpgrade(ctx, executor, actor, target, after, typeID); err != nil {
 			return err
 		}
-		if err := scope.processProjectWorkflowUpgrade(ctx, executor, actor, target, after, typeID); err != nil {
-			jobErr := fmt.Errorf("project %s definition %d workflow upgrade: %w", scope.project, target, err)
-			if _, rbErr := tx.ExecContext(ctx, "ROLLBACK TO SAVEPOINT workflow_upgrade_batch"); rbErr != nil {
-				return errors.Join(jobErr, rbErr)
-			}
-			if _, updErr := tx.ExecContext(ctx, `UPDATE project_workflow_upgrade_jobs SET attempts=attempts+1,
-				state=CASE WHEN attempts+1 >= $4 THEN 'blocked' ELSE 'pending' END,
-				finished_at=CASE WHEN attempts+1 >= $4 THEN clock_timestamp() END,
-				error_code=CASE WHEN attempts+1 >= $4 THEN 'workflow_upgrade_retry_exhausted' END,
-				available_at=CASE WHEN attempts+1 >= $4 THEN available_at
-					ELSE clock_timestamp()+make_interval(secs=>LEAST(300,1<<LEAST(attempts,9))) END
-				WHERE (tenant_id,project_id,definition_revision)=($1,$2,$3)`, scope.args(target, maxWorkflowUpgradeAttempts)...); updErr != nil {
-				return errors.Join(jobErr, updErr)
-			}
-			// Commit the retry/backoff update and report the batch error.
-			returnErr = jobErr
-			return nil
-		}
-		return nil
+		return store.Complete(ctx, tx, lease)
 	})
-	return worked, errors.Join(returnErr, txErr)
+	if txErr == nil {
+		return worked, nil
+	}
+	if errors.Is(txErr, jobs.ErrLeaseLost) {
+		return false, nil
+	}
+	settle, cancel := jobs.SettlementContext(ctx)
+	defer cancel()
+	settleErr := s.tx.ReadWrite(settle, func(tx *sql.Tx) error {
+		var exist bool
+		err := tx.QueryRowContext(settle, `SELECT true FROM project_workflow_upgrade_jobs
+			WHERE (tenant_id,project_id,definition_revision)=($1,$2,$3) AND state='pending'
+			FOR UPDATE`, key.TenantID, key.ScopeID, target).Scan(&exist)
+		if errors.Is(err, sql.ErrNoRows) {
+			return store.Complete(settle, tx, lease)
+		}
+		if err != nil {
+			return err
+		}
+		failure, err := store.FailTx(settle, tx, lease, "workflow_upgrade_error")
+		if err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(settle, `UPDATE project_workflow_upgrade_jobs SET attempts=$4,
+			state=CASE WHEN $6::boolean THEN 'blocked' ELSE 'pending' END,
+			finished_at=CASE WHEN $6::boolean THEN clock_timestamp() END,
+			error_code=CASE WHEN $6::boolean THEN 'workflow_upgrade_retry_exhausted' END,
+			available_at=COALESCE($5::timestamptz,available_at)
+			WHERE (tenant_id,project_id,definition_revision)=($1,$2,$3)`,
+			key.TenantID, key.ScopeID, target, failure.Attempt, failure.NextAttemptAt, failure.Blocked)
+		return err
+	})
+	if errors.Is(settleErr, jobs.ErrLeaseLost) {
+		return false, nil
+	}
+	return true, fmt.Errorf("project %s definition %d workflow upgrade: %w", key.ScopeID, target, errors.Join(txErr, settleErr))
 }
 
 func (scope configScope) processProjectWorkflowUpgrade(ctx context.Context, executor WorkflowUpgradeBatchExecutor,

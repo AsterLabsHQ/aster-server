@@ -51,6 +51,8 @@ type WorkflowWorkerEntry struct {
 
 func WorkflowWorkerEntries() []WorkflowWorkerEntry {
 	return []WorkflowWorkerEntry{
+		{"CleanupExpiredMemberSessions", "Delete only expired member sessions using a bounded maintenance batch"},
+		{"CleanupExpiredRecordImports", "Release expired imports and remove expired preview payloads using a bounded maintenance batch"},
 		{"RunNextCrossProjectNodeStart", "Reconcile plan work against current cross-project scheduling authority"},
 		{"RunNextCrossSpaceSync", "Run approved cross-space synchronization against current grants and queue proof"},
 		{"RunNextProjectWorkflowUpgrade", "Apply eligible published workflow upgrades using current project state"},

@@ -123,7 +123,7 @@ func TestFollowerNotificationLifecycleAndLiveVisibilityOnPostgres(t *testing.T) 
 		strings.Contains(deleted.Content.Title, title) {
 		t.Fatalf("deleted record details leaked to a follower without recycle access: %+v", page)
 	}
-	marked, err := notifications.MarkMemberNotificationRead(ctx, notificationSubject(viewer), deleted.ID)
+	marked, err := notifications.MarkMemberNotificationRead(ctx, notificationSubject(viewer), deleted.ID, deleted.MergeCount)
 	must(t, err)
 	if marked.ReadAt == nil || marked.RecordID != "" || marked.Content == nil || marked.Content.Link != nil {
 		t.Fatalf("mark-read disagreed with the live deletion projection: %+v", marked)
@@ -146,7 +146,7 @@ func TestFollowerNotificationLifecycleAndLiveVisibilityOnPostgres(t *testing.T) 
 	if page := inbox(viewer); len(page.Items) != 0 || page.UnreadCount != 0 {
 		t.Fatalf("audience loss did not hide earlier notices: %+v", page)
 	}
-	_, err = notifications.MarkMemberNotificationRead(ctx, notificationSubject(viewer), stateNotice.ID)
+	_, err = notifications.MarkMemberNotificationRead(ctx, notificationSubject(viewer), stateNotice.ID, stateNotice.MergeCount)
 	requireDomainError(t, err, http.StatusNotFound, "member_notification_not_found")
 	var before, after int
 	viewerNoticeCount := `SELECT count(*) FROM member_follower_notifications WHERE (tenant_id,project_id,record_id,recipient_member_id)=($1,$2,$3,$4)`
