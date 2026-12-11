@@ -11,13 +11,15 @@ import (
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 
 	domain "ones.local/backend/internal/domain/identity"
+	"ones.local/backend/internal/platform/errs"
 )
 
 type stubRateLimitIdentityService struct {
 	Service
-	loginCalls    int
-	inspectCalls  int
-	completeCalls int
+	loginCalls      int
+	inspectCalls    int
+	completeCalls   int
+	invitationLogin string
 }
 
 func (s *stubRateLimitIdentityService) PasswordLogin(context.Context, domain.PasswordLoginInput) (domain.MemberSessionCredential, error) {
@@ -27,7 +29,7 @@ func (s *stubRateLimitIdentityService) PasswordLogin(context.Context, domain.Pas
 
 func (s *stubRateLimitIdentityService) PasswordSetupInvitation(context.Context, string) (domain.PasswordSetupInvitation, error) {
 	s.inspectCalls++
-	return domain.PasswordSetupInvitation{}, nil
+	return domain.PasswordSetupInvitation{Login: s.invitationLogin}, nil
 }
 
 func (s *stubRateLimitIdentityService) CompletePasswordSetup(context.Context, string, string) (domain.MemberSessionCredential, error) {
@@ -48,6 +50,9 @@ func newRateLimitTestServer(svc Service, cfg RateLimitConfig) *kratoshttp.Server
 			return ctx.JSON(status, map[string]string{"code": code, "message": message})
 		},
 		ReportError: func(ctx kratoshttp.Context, _ string, err error) error {
+			if public, ok := errs.As(err); ok {
+				return ctx.JSON(public.Status, map[string]string{"code": public.Code, "message": public.Message})
+			}
 			return ctx.JSON(http.StatusInternalServerError, map[string]string{"message": err.Error()})
 		},
 	}, WithRateLimitConfig(cfg))
@@ -60,6 +65,49 @@ func newRateLimitTestServer(svc Service, cfg RateLimitConfig) *kratoshttp.Server
 		}
 	}
 	return srv
+}
+
+func TestPasswordSetupChargesValidatedAccountBudget(t *testing.T) {
+	svc := &stubRateLimitIdentityService{invitationLogin: " Fixture@Example.Test "}
+	srv := newRateLimitTestServer(svc, RateLimitConfig{
+		IPPerMinute: 60, IPBurst: 10,
+		LoginPerMinute: 60, LoginBurst: 1,
+	})
+	post := func(path, body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.RemoteAddr = "192.0.2.10:6000"
+		res := httptest.NewRecorder()
+		srv.ServeHTTP(res, req)
+		return res
+	}
+
+	res := post("/open/v1/auth/password-setup:inspect", `{"token":"setup-fixture"}`)
+	if res.Code != http.StatusOK {
+		t.Fatalf("valid inspection returned %d: %s", res.Code, res.Body.String())
+	}
+	res = post("/open/v1/auth/password-setup:complete", `{"token":"setup-fixture","password":"test-password"}`)
+	if res.Code != http.StatusTooManyRequests || !strings.Contains(res.Body.String(), `"code":"rate_limit_exceeded"`) {
+		t.Fatalf("setup completion did not share account budget: %d %s", res.Code, res.Body.String())
+	}
+	if svc.completeCalls != 0 {
+		t.Fatalf("completed setup after rejecting its account budget: %d", svc.completeCalls)
+	}
+	res = post("/open/v1/auth/session", `{"login":"fixture@example.test","password":"test-password"}`)
+	if res.Code != http.StatusTooManyRequests || svc.loginCalls != 0 {
+		t.Fatalf("login did not share normalized setup budget: %d (service calls %d)", res.Code, svc.loginCalls)
+	}
+}
+
+func TestAuthSourceKeyUsesOnlyDirectPeer(t *testing.T) {
+	req := httptest.NewRequest(http.MethodPost, "/open/v1/auth/session", nil)
+	req.RemoteAddr = "192.0.2.15:6000"
+	req.Header.Set("Forwarded", "for=192.0.2.20")
+	req.Header.Set("X-Forwarded-For", "192.0.2.21")
+	req.Header.Set("X-Real-IP", "192.0.2.22")
+	if got := clientAddressKey(req); got != "192.0.2.15" {
+		t.Fatalf("source key = %q, want direct TCP peer", got)
+	}
 }
 
 func TestPublicAuthRateLimitingByIPAndLogin(t *testing.T) {
@@ -95,7 +143,12 @@ func TestPublicAuthRateLimitingByIPAndLogin(t *testing.T) {
 		t.Fatalf("expected 2 service calls before login limit, got %d", svc.loginCalls)
 	}
 
-	// Client IP bucket caps setup endpoints from the same IP.
+	// Use a separate account budget so this case isolates the source-IP limit.
+	svc = &stubRateLimitIdentityService{invitationLogin: "setup.fixture@example.test"}
+	srv = newRateLimitTestServer(svc, RateLimitConfig{
+		IPPerMinute: 60, IPBurst: 3,
+		LoginPerMinute: 60, LoginBurst: 5,
+	})
 	for i := range 3 {
 		res := post("/open/v1/auth/password-setup:complete", "198.51.100.9:5000", `{"token":"ones_setup_abc","password":"valid-password-123"}`)
 		if res.Code != http.StatusNoContent {

@@ -79,9 +79,9 @@
 | [internal/domain/identity/password_logins.go:165](../../internal/domain/identity/password_logins.go#L165) | `passwordLoginMember` | `FOR NO KEY UPDATE` |
 | [internal/domain/identity/password_logins.go:177](../../internal/domain/identity/password_logins.go#L177) | `lockPasswordSessionAccount` | `FOR NO KEY UPDATE` |
 | [internal/domain/identity/password_logins.go:199](../../internal/domain/identity/password_logins.go#L199) | `lockUserAccount` | `FOR NO KEY UPDATE` |
-| [internal/domain/identity/password_logins.go:381](../../internal/domain/identity/password_logins.go#L381) | `lockPasswordSetupIssuer` | `FOR SHARE OF admin, issuer` |
-| [internal/domain/identity/password_logins.go:390](../../internal/domain/identity/password_logins.go#L390) | `lockPasswordSetupIssuer` | `FOR SHARE` |
-| [internal/domain/identity/password_logins.go:575](../../internal/domain/identity/password_logins.go#L575) | `ChangePassword` | `FOR UPDATE` |
+| [internal/domain/identity/password_logins.go:378](../../internal/domain/identity/password_logins.go#L378) | `lockPasswordSetupIssuer` | `FOR SHARE OF admin, issuer` |
+| [internal/domain/identity/password_logins.go:387](../../internal/domain/identity/password_logins.go#L387) | `lockPasswordSetupIssuer` | `FOR SHARE` |
+| [internal/domain/identity/password_logins.go:563](../../internal/domain/identity/password_logins.go#L563) | `ChangePassword` | `FOR UPDATE` |
 | [internal/domain/identity/platform_admin.go:23](../../internal/domain/identity/platform_admin.go#L23) | `GrantPlatformAdmin` | `FOR NO KEY UPDATE OF m` |
 | [internal/domain/identity/tenant_directory.go:306](../../internal/domain/identity/tenant_directory.go#L306) | `deactivateTenantMember` | `FOR UPDATE OF p` |
 | [internal/domain/identity/tenant_directory.go:323](../../internal/domain/identity/tenant_directory.go#L323) | `deactivateTenantMember` | `FOR UPDATE OF s` |

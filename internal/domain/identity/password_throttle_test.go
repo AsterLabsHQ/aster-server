@@ -6,6 +6,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
 	"ones.local/backend/internal/platform/errs"
 )
 
@@ -36,35 +38,24 @@ func TestPasswordHashSemaphoreBoundsConcurrencyAndHonorsContext(t *testing.T) {
 		t.Fatalf("expected 429 auth_busy when hash semaphore is saturated, got %v", err)
 	}
 
+	// Dummy verification must not initialize its hash outside the shared gate.
+	originalDummy := dummyPasswordHash
+	t.Cleanup(func() { dummyPasswordHash = originalDummy })
+	dummyCalled := false
+	dummyPasswordHash = func() string {
+		dummyCalled = true
+		return "unused fixture"
+	}
+	_, err = new(Service).verifyStoredPassword(t.Context(), uuid.Nil, "", true, "synthetic candidate")
+	pub, ok = errs.As(err)
+	if !ok || pub.Code != "auth_busy" || dummyCalled {
+		t.Fatalf("saturated dummy verification used its hash: err=%v, initialized=%t", err, dummyCalled)
+	}
+
 	// Canceled context exits immediately without waiting.
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	if _, err := acquirePasswordHashSlot(ctx); err != context.Canceled {
 		t.Fatalf("expected context.Canceled, got %v", err)
-	}
-}
-
-func TestLoginAttemptThrottleMatchesLockoutSchedule(t *testing.T) {
-	throttle := newLoginAttemptThrottle()
-	now := time.Date(2026, 12, 10, 10, 0, 0, 0, time.UTC)
-	const login = "absent@example.test"
-
-	for i := range 4 {
-		throttle.recordFailure(login, now)
-		if throttle.isLocked(login, now) {
-			t.Fatalf("locked too early after %d failures", i+1)
-		}
-	}
-	// Fifth failure activates a 1-minute lockout.
-	throttle.recordFailure(login, now)
-	if !throttle.isLocked(login, now.Add(30*time.Second)) {
-		t.Fatal("expected lockout after 5 consecutive failures")
-	}
-	if throttle.isLocked(login, now.Add(61*time.Second)) {
-		t.Fatal("expected first lockout to expire after 1 minute")
-	}
-	throttle.clear(login)
-	if throttle.isLocked(login, now) {
-		t.Fatal("clear did not reset throttle state")
 	}
 }

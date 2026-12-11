@@ -59,7 +59,7 @@ func TestPasswordLifecycleOnPostgres(t *testing.T) {
 		requireIdentityError(t, err, http.StatusUnauthorized, "invalid_login_credentials")
 	}
 	_, err = signIn(password)
-	requireIdentityError(t, err, http.StatusTooManyRequests, "login_temporarily_locked")
+	requireIdentityError(t, err, http.StatusUnauthorized, "invalid_login_credentials")
 	execIdentity(t, ctx, db, `UPDATE user_password_logins
 		SET locked_until = clock_timestamp() - interval '1 second' WHERE login = $1`, login)
 	second, err := signIn(password)
@@ -133,7 +133,7 @@ func TestPlatformAdminCredentialBoundaryOnPostgres(t *testing.T) {
 	}
 }
 
-func TestPasswordLoginAbsentLockoutAndChangePasswordThrottlingOnPostgres(t *testing.T) {
+func TestAnonymousPasswordRejectionAndAuthenticatedLockoutOnPostgres(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
 	db := openIdentityTestDB(t, ctx)
@@ -158,16 +158,6 @@ func TestPasswordLoginAbsentLockoutAndChangePasswordThrottlingOnPostgres(t *test
 	_, err = svc.SetTenantMemberLogin(ctx, admin, unconfiguredID, unconfiguredLogin)
 	mustIdentity(t, err)
 
-	// Nonexistent and unconfigured logins enforce the same 5-attempt lockout as configured logins.
-	for _, candidateLogin := range []string{absentLogin, unconfiguredLogin} {
-		for range 5 {
-			_, err := svc.PasswordLogin(ctx, identity.PasswordLoginInput{Login: candidateLogin, Password: "wrong-password"})
-			requireIdentityError(t, err, http.StatusUnauthorized, "invalid_login_credentials")
-		}
-		_, err := svc.PasswordLogin(ctx, identity.PasswordLoginInput{Login: candidateLogin, Password: "wrong-password"})
-		requireIdentityError(t, err, http.StatusTooManyRequests, "login_temporarily_locked")
-	}
-
 	// ChangePassword shares failed_attempts and locked_until with PasswordLogin.
 	for range 5 {
 		err := svc.ChangePassword(ctx, member, session.Token, "wrong-current-pass", nextPassword)
@@ -175,8 +165,15 @@ func TestPasswordLoginAbsentLockoutAndChangePasswordThrottlingOnPostgres(t *test
 	}
 	err = svc.ChangePassword(ctx, member, session.Token, password, nextPassword)
 	requireIdentityError(t, err, http.StatusTooManyRequests, "login_temporarily_locked")
-	_, err = svc.PasswordLogin(ctx, identity.PasswordLoginInput{Login: memberLogin, Password: password, TenantID: tenantID})
-	requireIdentityError(t, err, http.StatusTooManyRequests, "login_temporarily_locked")
+	// Anonymous denials use one contract, including after a service restart.
+	restarted := identity.NewService(platformdb.NewTxManager(db))
+	for _, login := range []string{memberLogin, absentLogin, unconfiguredLogin} {
+		response, err := restarted.PasswordLogin(ctx, identity.PasswordLoginInput{Login: login, Password: password, TenantID: tenantID})
+		requireIdentityError(t, err, http.StatusUnauthorized, "invalid_login_credentials")
+		if response.Token != "" {
+			t.Fatal("an anonymous denial returned a session token")
+		}
+	}
 
 	// After lockout expires, a valid ChangePassword succeeds and clears failed_attempts.
 	execIdentity(t, ctx, db, `UPDATE user_password_logins SET locked_until = clock_timestamp() - interval '1 second' WHERE login = $1`, memberLogin)
