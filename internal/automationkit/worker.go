@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"time"
 
 	"ones.local/backend/internal/eventkit"
@@ -15,6 +16,10 @@ import (
 // EventOriginSQL excludes both direct and system-derived effects of automation runs.
 // An independently triggered system action can still start an automation.
 const EventOriginSQL = eventkit.EventOriginSQL
+
+// ErrWorkerNeedsExclusiveProject aborts a shared event transaction before its
+// result is persisted and asks the worker to retry with the broader fence.
+var ErrWorkerNeedsExclusiveProject = errors.New("automation work needs the exclusive project lock")
 
 // WorkerSource is the work-item state relevant to automation eligibility and causation.
 type WorkerSource struct {
@@ -56,7 +61,7 @@ type WorkItemMutation func(context.Context, *sql.Tx, WorkItemMutationInput) (str
 type WorkerCollaborators struct {
 	LockedProjectScopeActive                                 func(context.Context, *sql.Tx, string, string) (bool, error)
 	LoadExecution                                            func(context.Context, *sql.Tx, AutomationRuleRevision, bool) (context.Context, Actor, error)
-	LoadSource                                               func(context.Context, *sql.Tx, Actor, AutomationRuleRevision, string) (WorkerSource, error)
+	LoadSource                                               func(context.Context, *sql.Tx, Actor, AutomationRuleRevision, string, bool) (WorkerSource, error)
 	ValidateExecutionDefinition                              func(context.Context, *sql.Tx, string, string, int64, AutomationTrigger, []AutomationCondition, AutomationAction) error
 	ValidateRecurrenceConditions                             func(context.Context, *sql.Tx, string, string, string, []AutomationCondition) error
 	ValidateMetricDigest                                     func(AutomationTrigger, []AutomationCondition, AutomationAction) error

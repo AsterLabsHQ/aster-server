@@ -77,6 +77,7 @@ type InstallationExecution struct {
 	ProjectRevision    int64
 	AuthorizationID    int64
 	InstallationLocked bool
+	SharedProject      bool
 	RuleID             string
 	RuleRevision       int64
 	SourceTypeID       string

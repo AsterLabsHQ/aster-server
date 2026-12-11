@@ -1,10 +1,10 @@
 # SQL 显式锁位点索引
 
-当前源码和迁移共找到 191 处显式行锁、表锁和 advisory lock。索引由 `cmd/archmap` 生成。事务边界和锁序解释见 [锁序与游标地图](lock-and-cursor-map.md)。
+当前源码和迁移共找到 199 处显式行锁、表锁和 advisory lock。索引由 `cmd/archmap` 生成。事务边界和锁序解释见 [锁序与游标地图](lock-and-cursor-map.md)。
 
 | 源码 | 函数或常量 | 锁语句片段 |
 |---|---|---|
-| [internal/authzread/installation_project_editor.go:30](../../internal/authzread/installation_project_editor.go#L30) | `ReadApplicationProjectEditorGrant` | `FOR UPDATE OF i` |
+| [internal/authzread/installation_project_editor.go:30](../../internal/authzread/installation_project_editor.go#L30) | `ReadApplicationProjectEditorGrant` | `FOR SHARE OF i` |
 | [internal/authzread/installation_project_editor.go:42](../../internal/authzread/installation_project_editor.go#L42) | `ReadApplicationProjectEditorGrant` | `FOR SHARE` |
 | [internal/authzread/project_access.go:59](../../internal/authzread/project_access.go#L59) | `ShareMemberIdentities` | `FOR SHARE` |
 | [internal/authzread/project_access.go:66](../../internal/authzread/project_access.go#L66) | `ShareMemberIdentities` | `FOR SHARE OF account` |
@@ -14,16 +14,21 @@
 | [internal/authzsql/project_access.go:33](../../internal/authzsql/project_access.go#L33) | `ProjectRoleAccessWithProjectLockSQL` | `FOR UPDATE OF p, m` |
 | [internal/domain/automation/automation_deadline.go:34](../../internal/domain/automation/automation_deadline.go#L34) | `lockScheduledAutomationProjectEnd` | `FOR UPDATE OF p SKIP LOCKED` |
 | [internal/domain/automation/record_projections.go:42](../../internal/domain/automation/record_projections.go#L42) | `RefreshPlanNodeDatesTx` | `FOR NO KEY UPDATE` |
-| [internal/domain/automation/worker.go:111](../../internal/domain/automation/worker.go#L111) | `RunNextAutomation` | `FOR UPDATE OF p SKIP LOCKED` |
+| [internal/domain/automation/worker.go:155](../../internal/domain/automation/worker.go#L155) | `runAutomationEventProject` | `FOR UPDATE OF p SKIP LOCKED` |
+| [internal/domain/automation/worker.go:158](../../internal/domain/automation/worker.go#L158) | `runAutomationEventProject` | `FOR SHARE OF p SKIP LOCKED` |
+| [internal/domain/automation/worker.go:170](../../internal/domain/automation/worker.go#L170) | `runAutomationEventProject` | `pg_try_advisory_xact_lock(hashtextextended(` |
 | [internal/domain/crossspace/field_bindings.go:308](../../internal/domain/crossspace/field_bindings.go#L308) | `lockCrossSpaceFieldBindingRelations` | `FOR UPDATE` |
 | [internal/domain/crossspace/relations.go:40](../../internal/domain/crossspace/relations.go#L40) | `loadCrossSpaceRelation` | `FOR UPDATE` |
 | [internal/domain/crossspace/relations.go:243](../../internal/domain/crossspace/relations.go#L243) | `lockCrossSpaceDefinitionProjects` | `FOR UPDATE OF project` |
-| [internal/domain/crossspace/worker.go:75](../../internal/domain/crossspace/worker.go#L75) | `consumeCrossSpaceSync` | `FOR UPDATE SKIP LOCKED` |
-| [internal/domain/crossspace/worker.go:119](../../internal/domain/crossspace/worker.go#L119) | `consumeCrossSpaceSync` | `FOR SHARE` |
-| [internal/domain/crossspace/worker.go:139](../../internal/domain/crossspace/worker.go#L139) | `loadReadyCrossSpaceSyncJob` | `FOR UPDATE SKIP LOCKED` |
+| [internal/domain/crossspace/worker.go:87](../../internal/domain/crossspace/worker.go#L87) | `consumeCrossSpaceSync` | `FOR SHARE SKIP LOCKED` |
+| [internal/domain/crossspace/worker.go:89](../../internal/domain/crossspace/worker.go#L89) | `consumeCrossSpaceSync` | `FOR UPDATE SKIP LOCKED` |
+| [internal/domain/crossspace/worker.go:152](../../internal/domain/crossspace/worker.go#L152) | `consumeCrossSpaceSync` | `FOR SHARE` |
+| [internal/domain/crossspace/worker.go:168](../../internal/domain/crossspace/worker.go#L168) | `lockCrossSpaceFieldRecords` | `FOR NO KEY UPDATE OF r NOWAIT` |
+| [internal/domain/crossspace/worker.go:187](../../internal/domain/crossspace/worker.go#L187) | `loadReadyCrossSpaceSyncJob` | `FOR UPDATE SKIP LOCKED` |
 | [internal/domain/definition/configuration.go:36](../../internal/domain/definition/configuration.go#L36) | `manageProjectConfiguration` | `FOR UPDATE OF p` |
 | [internal/domain/definition/configuration.go:61](../../internal/domain/definition/configuration.go#L61) | `manageProjectConfiguration` | `FOR UPDATE` |
-| [internal/domain/definition/cross_space_access.go:82](../../internal/domain/definition/cross_space_access.go#L82) | `lockCrossSpaceSpacePair` | `FOR UPDATE` |
+| [internal/domain/definition/cross_space_access.go:83](../../internal/domain/definition/cross_space_access.go#L83) | `lockCrossSpaceSpacePair` | `FOR UPDATE` |
+| [internal/domain/definition/cross_space_access.go:89](../../internal/domain/definition/cross_space_access.go#L89) | `shareActiveCrossSpaceSpacePair` | `FOR SHARE NOWAIT` |
 | [internal/domain/definition/project_creation_idempotency.go:47](../../internal/domain/definition/project_creation_idempotency.go#L47) | `lockCreationKey` | `pg_advisory_xact_lock($1)` |
 | [internal/domain/definition/project_creation_preview.go:142](../../internal/domain/definition/project_creation_preview.go#L142) | `authorizeProjectTemplateUse` | `FOR SHARE` |
 | [internal/domain/definition/project_creation_preview.go:435](../../internal/domain/definition/project_creation_preview.go#L435) | `previewGroups` | `FOR SHARE` |
@@ -108,7 +113,7 @@
 | [internal/domain/openplatform/webhook_delivery_worker.go:82](../../internal/domain/openplatform/webhook_delivery_worker.go#L82) | `ArchiveWebhookDeliveries` | `FOR UPDATE OF d SKIP LOCKED` |
 | [internal/domain/openplatform/webhook_delivery_worker.go:129](../../internal/domain/openplatform/webhook_delivery_worker.go#L129) | `FinishWebhookDelivery` | `FOR UPDATE OF d` |
 | [internal/domain/planning/cross_project_node_start_worker.go:41](../../internal/domain/planning/cross_project_node_start_worker.go#L41) | `RunNextCrossProjectNodeStart` | `FOR UPDATE OF p SKIP LOCKED` |
-| [internal/domain/planning/cross_project_plan_schedule_undo.go:176](../../internal/domain/planning/cross_project_plan_schedule_undo.go#L176) | `loadCrossProjectPlanScheduleUndoResult` | `FOR UPDATE` |
+| [internal/domain/planning/cross_project_plan_schedule_undo.go:179](../../internal/domain/planning/cross_project_plan_schedule_undo.go#L179) | `loadCrossProjectPlanScheduleUndoResult` | `FOR UPDATE` |
 | [internal/domain/planning/plan_access.go:271](../../internal/domain/planning/plan_access.go#L271) | `appInstallationAccess` | `FOR UPDATE` |
 | [internal/domain/planning/plan_access.go:342](../../internal/domain/planning/plan_access.go#L342) | `applicationProjectRevision` | `FOR UPDATE OF p` |
 | [internal/domain/planning/plan_access.go:471](../../internal/domain/planning/plan_access.go#L471) | `lockTenantAdminSubject` | `FOR SHARE` |
@@ -118,8 +123,8 @@
 | [internal/domain/planning/record_plan_baselines.go:189](../../internal/domain/planning/record_plan_baselines.go#L189) | `createRecordPlanBaselineInTx` | `FOR UPDATE` |
 | [internal/domain/planning/record_plan_baselines.go:607](../../internal/domain/planning/record_plan_baselines.go#L607) | `UpdateRecordPlanBaseline` | `FOR UPDATE` |
 | [internal/domain/planning/record_plan_draft_dependencies.go:197](../../internal/domain/planning/record_plan_draft_dependencies.go#L197) | `requireAcyclicDraftDependencies` | `pg_advisory_xact_lock(20261126, hashtext($1))` |
-| [internal/domain/planning/record_plan_schedule_locks.go:49](../../internal/domain/planning/record_plan_schedule_locks.go#L49) | `lockScheduleRecordClosure` | `FOR NO KEY UPDATE OF r` |
-| [internal/domain/planning/record_plan_schedule_snapshot.go:155](../../internal/domain/planning/record_plan_schedule_snapshot.go#L155) | `lockCrossProjectWriteProjects` | `FOR UPDATE OF p` |
+| [internal/domain/planning/record_plan_schedule_locks.go:54](../../internal/domain/planning/record_plan_schedule_locks.go#L54) | `lockScheduleRecordClosure` | `FOR NO KEY UPDATE OF r` |
+| [internal/domain/planning/record_plan_schedule_snapshot.go:158](../../internal/domain/planning/record_plan_schedule_snapshot.go#L158) | `lockCrossProjectWriteProjects` | `FOR UPDATE OF p` |
 | [internal/domain/planning/record_plan_schedule_undo.go:213](../../internal/domain/planning/record_plan_schedule_undo.go#L213) | `loadRecordPlanScheduleApplication` | `FOR UPDATE` |
 | [internal/domain/planning/service.go:437](../../internal/domain/planning/service.go#L437) | `lockTenantDirectoryTx` | `FOR NO KEY UPDATE` |
 | [internal/domain/planning/service.go:439](../../internal/domain/planning/service.go#L439) | `lockTenantDirectoryTx` | `FOR SHARE` |
@@ -166,6 +171,7 @@
 | [internal/domain/workitem/access.go:460](../../internal/domain/workitem/access.go#L460) | `lockOrdinaryRecordWrite` | `FOR NO KEY UPDATE OF r` |
 | [internal/domain/workitem/access.go:541](../../internal/domain/workitem/access.go#L541) | `lockRecordVisibilityGroups` | `FOR SHARE OF g` |
 | [internal/domain/workitem/attachments.go:41](../../internal/domain/workitem/attachments.go#L41) | `lockStagedRecordAttachments` | `FOR UPDATE` |
+| [internal/domain/workitem/automation_worker_access.go:58](../../internal/domain/workitem/automation_worker_access.go#L58) | `lockSharedAutomationWorkerSource` | `FOR SHARE OF r` |
 | [internal/domain/workitem/cross_space_link_write_access.go:96](../../internal/domain/workitem/cross_space_link_write_access.go#L96) | `lockCrossSpaceLinkWriteProjects` | `FOR UPDATE OF p` |
 | [internal/domain/workitem/history.go:739](../../internal/domain/workitem/history.go#L739) | `resolveBusinessLineNodeGrant` | `FOR SHARE OF directory` |
 | [internal/domain/workitem/idempotency.go:40](../../internal/domain/workitem/idempotency.go#L40) | `lockIdempotencyReceiptScope` | `pg_advisory_xact_lock(hashtextextended(` |
@@ -183,11 +189,13 @@
 | [internal/domain/workitem/record_batch_node_action.go:685](../../internal/domain/workitem/record_batch_node_action.go#L685) | `readNodeIntentMemberFence` | `FOR SHARE OF member,account` |
 | [internal/domain/workitem/record_business_line.go:170](../../internal/domain/workitem/record_business_line.go#L170) | `readCreateBusinessLineDirectoryRevision` | `FOR SHARE` |
 | [internal/domain/workitem/record_business_line.go:226](../../internal/domain/workitem/record_business_line.go#L226) | `resolveRecordBusinessLine` | `FOR SHARE` |
-| [internal/domain/workitem/record_cross_space.go:286](../../internal/domain/workitem/record_cross_space.go#L286) | `sqlLockCreationProjectShare` | `FOR SHARE OF p` |
-| [internal/domain/workitem/record_cross_space.go:287](../../internal/domain/workitem/record_cross_space.go#L287) | `sqlLockCreationProjectUpdate` | `FOR UPDATE OF p` |
+| [internal/domain/workitem/record_cross_space.go:287](../../internal/domain/workitem/record_cross_space.go#L287) | `sqlLockCreationProjectShare` | `FOR SHARE OF p` |
+| [internal/domain/workitem/record_cross_space.go:288](../../internal/domain/workitem/record_cross_space.go#L288) | `sqlLockCreationProjectUpdate` | `FOR UPDATE OF p` |
 | [internal/eventkit/projection_offsets.go:114](../../internal/eventkit/projection_offsets.go#L114) | `ApplyBrokerRecord` | `FOR UPDATE` |
 | [internal/eventkit/projection_rebuild.go:25](../../internal/eventkit/projection_rebuild.go#L25) | `RebuildBrokerProjection` | `LOCK TABLE event_projection_inbox, event_projection_counts IN SHARE ROW EXCLUSIVE MODE` |
 | [internal/eventkit/relay.go:34](../../internal/eventkit/relay.go#L34) | `LeaseEventRelay` | `FOR UPDATE OF q SKIP LOCKED` |
+| [internal/planningkit/schedule_graph_lock.go:12](../../internal/planningkit/schedule_graph_lock.go#L12) | `ScheduleGraphReadLockSQL` | `pg_advisory_xact_lock_shared(key) FROM keys ORDER BY key` |
+| [internal/planningkit/schedule_graph_lock.go:17](../../internal/planningkit/schedule_graph_lock.go#L17) | `ScheduleGraphWriteLockSQL` | `pg_advisory_xact_lock(key) FROM keys ORDER BY key` |
 | [internal/platform/schema/migrate.go:44](../../internal/platform/schema/migrate.go#L44) | `Migrate` | `pg_advisory_xact_lock(49464612282)` |
 | [internal/platform/schema/migrate.go:110](../../internal/platform/schema/migrate.go#L110) | `SeedDemo` | `pg_advisory_xact_lock(49464612283)` |
 | [internal/query/metrics/notification_digest.go:268](../../internal/query/metrics/notification_digest.go#L268) | `lockDigestInstallationProjects` | `FOR SHARE OF g` |

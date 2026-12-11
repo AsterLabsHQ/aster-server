@@ -4,10 +4,14 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"time"
 
 	"ones.local/backend/internal/automationkit"
 )
+
+// ErrFieldSyncNeedsExclusiveProjects is returned when a field update can affect other records.
+var ErrFieldSyncNeedsExclusiveProjects = errors.New("cross-space field sync needs exclusive project locks")
 
 type SyncJob struct {
 	ID                       string
@@ -32,6 +36,7 @@ type SyncJob struct {
 	TargetNodeAttempt        int
 	FieldIDs                 []string
 	NodeSync                 *NodeSyncJobData
+	SharedProjects           bool
 }
 
 type SyncEnqueueCandidate struct {

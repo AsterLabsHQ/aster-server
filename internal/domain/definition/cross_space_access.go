@@ -36,7 +36,8 @@ func CrossSpaceRelationAccess() crossspacekit.RelationCollaborators {
 			_, _, _, err := readCrossSpaceRelationEndpoint(ctx, tx, actor, endpoint, true)
 			return err
 		},
-		LockSpacePair: lockCrossSpaceSpacePair,
+		LockSpacePair:        lockCrossSpaceSpacePair,
+		ShareActiveSpacePair: shareActiveCrossSpaceSpacePair,
 	}
 }
 
@@ -80,6 +81,16 @@ func requireCrossSpaceProposalTargetRead(ctx context.Context, tx *sql.Tx, actor 
 func lockCrossSpaceSpacePair(ctx context.Context, tx *sql.Tx, tenantID, sourceID, targetID string, activeOnly bool) error {
 	rows, err := tx.QueryContext(ctx, `SELECT id FROM spaces WHERE tenant_id = $1 AND id IN ($2, $3) AND (NOT $4::boolean OR deleted_at IS NULL)
 		ORDER BY id COLLATE "C" FOR UPDATE`, tenantID, sourceID, targetID, activeOnly)
+	return requireLockedCrossSpaceSpacePair(rows, err)
+}
+
+func shareActiveCrossSpaceSpacePair(ctx context.Context, tx *sql.Tx, tenantID, sourceID, targetID string) error {
+	rows, err := tx.QueryContext(ctx, `SELECT id FROM spaces WHERE tenant_id = $1 AND id IN ($2, $3) AND deleted_at IS NULL
+		ORDER BY id COLLATE "C" FOR SHARE NOWAIT`, tenantID, sourceID, targetID)
+	return requireLockedCrossSpaceSpacePair(rows, err)
+}
+
+func requireLockedCrossSpaceSpacePair(rows *sql.Rows, err error) error {
 	ids, err := querySpaceRows(rows, err, func(row scanner) (string, error) {
 		var id string
 		err := row.Scan(&id)

@@ -25,7 +25,8 @@ import (
 
 func TestCrossSpaceSyncRefillsNodeAssigneesOnPostgres(t *testing.T) {
 	ctx := t.Context()
-	db := pgfixture.Open(t, ctx)
+	trace := &pgfixture.QueryTrace{}
+	db := pgfixture.OpenWithTracer(t, ctx, trace)
 	world := projectfixture.New(db)
 	crossSpace := world.CrossSpace
 	owner := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID}
@@ -102,8 +103,28 @@ func TestCrossSpaceSyncRefillsNodeAssigneesOnPostgres(t *testing.T) {
 		Revision: from.Revision, Values: map[string]json.RawMessage{"extended": json.RawMessage(`true`)},
 	})
 	must(t, err)
-	worked, err := crossSpace.RunNextCrossSpaceSync(ctx)
+	var worked bool
+	statements, err := trace.Capture(func() error {
+		var runErr error
+		worked, runErr = crossSpace.RunNextCrossSpaceSync(ctx)
+		return runErr
+	})
 	must(t, err)
+	var projectModes []string
+	for _, statement := range statements {
+		if !strings.HasPrefix(statement.SQL, "SELECT space_id, project_scope_is_active") {
+			continue
+		}
+		switch {
+		case strings.HasSuffix(statement.SQL, "FOR SHARE SKIP LOCKED"):
+			projectModes = append(projectModes, "share")
+		case strings.HasSuffix(statement.SQL, "FOR UPDATE SKIP LOCKED"):
+			projectModes = append(projectModes, "exclusive")
+		}
+	}
+	if !slices.Equal(projectModes, []string{"share", "exclusive"}) {
+		t.Fatalf("node refills acquired project modes %v, want shared discovery followed by exclusive execution", projectModes)
+	}
 	runs, err := crossSpace.ListCrossSpaceSyncRuns(ctx, crossSpaceActor(owner), target.SpaceID, relation.ID, direction, crossspacekit.ReceiptPageQuery{})
 	must(t, err)
 	if !worked || len(runs.Items) != 1 || runs.Items[0].Status != "succeeded" || runs.Items[0].Code != "applied" {

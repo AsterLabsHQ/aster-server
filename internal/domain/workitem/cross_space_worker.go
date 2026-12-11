@@ -415,6 +415,14 @@ func (s *Service) applyCrossSpaceFieldWrite(ctx context.Context, write crossSpac
 	if len(changed) == 0 {
 		return nil
 	}
+	if write.job.SharedProjects {
+		if err := fenceRelatedFieldAudience(ctx, access); err != nil {
+			if errors.Is(err, errFieldsRequireExclusiveProject) {
+				return crossspacekit.ErrFieldSyncNeedsExclusiveProjects
+			}
+			return err
+		}
+	}
 	for _, id := range changed {
 		if _, ok := write.values[id]; !ok {
 			return crossSpaceSyncWriteDenied()
@@ -430,6 +438,9 @@ func (s *Service) applyCrossSpaceFieldWrite(ctx context.Context, write crossSpac
 		plannedRefills, err = planRecordNodeAssigneeRefills(ctx, access, before, result, "", "")
 		if err != nil {
 			return err
+		}
+		if write.job.SharedProjects && len(plannedRefills) != 0 {
+			return crossspacekit.ErrFieldSyncNeedsExclusiveProjects
 		}
 	}
 	attributes, err := json.Marshal(result.Values)

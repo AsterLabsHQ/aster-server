@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/google/uuid"
@@ -14,7 +15,16 @@ import (
 	platformdb "ones.local/backend/internal/platform/db"
 )
 
-const automationEventOriginSQL = automationkit.EventOriginSQL
+const (
+	automationEventOriginSQL    = automationkit.EventOriginSQL
+	automationExcludedScanLimit = 128
+	automationProjectProbeLimit = 8
+)
+
+var (
+	errAutomationProjectBusy       = errors.New("automation event project is being processed")
+	errAutomationNeedsProjectWrite = errors.New("automation action needs the exclusive project lock")
+)
 
 // The project lock pins the current rule revision. Raw outbox positions
 // identify events, and the relay sequence determines their commit order.
@@ -26,21 +36,35 @@ const automationQueue = `FROM automation_rules rule
 	JOIN automation_rule_progress progress ON (progress.tenant_id, progress.project_id, progress.rule_id, progress.rule_revision)
 		= (r.tenant_id, r.project_id, r.rule_id, r.revision)
 	JOIN LATERAL (
-		SELECT event.position, relay.stream_sequence, relay.occurred_at
+		SELECT relay.event_id, relay.stream_sequence, relay.occurred_at
 		FROM event_relay_queue relay
-		JOIN event_outbox event ON (event.tenant_id, event.project_id, event.event_id)
-			= (relay.tenant_id, relay.scope_id, relay.event_id)
-		JOIN audit_events audit ON audit.id = event.event_id
 		WHERE (relay.tenant_id, relay.scope_kind, relay.scope_id, relay.event_type)
 			= (r.tenant_id, 'project', r.project_id, r.trigger_event_type)
 		AND relay.stream_sequence > progress.last_position
-		AND event.customer_visible
-		AND ` + automationEventOriginSQL + `
-		AND (r.trigger_event_type <> 'work_item.created'
-			OR COALESCE((r.trigger->>'includeImported')::boolean, false)
-			OR COALESCE(audit.details->>'origin', '') <> 'import')
 		ORDER BY relay.stream_sequence LIMIT 1
 	) next ON true`
+
+const automationCandidateEligibilitySQL = `o.customer_visible AND ` + automationEventOriginSQL + `
+	AND (o.event_type <> 'work_item.created'
+		OR COALESCE((r.trigger->>'includeImported')::boolean, false)
+		OR COALESCE(audit.details->>'origin', '') <> 'import')`
+
+const automationCandidateEventCompleteSQL = `o.event_id IS NOT NULL AND audit.id IS NOT NULL AND o.event_type = r.trigger_event_type`
+
+const automationProjectCandidateSQL = `SELECT p.tenant_id, p.id, COALESCE(p.current_config_revision, 0) FROM projects p
+	JOIN LATERAL (SELECT next.occurred_at ` + automationQueue + `
+		WHERE (rule.tenant_id, rule.project_id) = (p.tenant_id, p.id) AND r.enabled
+		ORDER BY next.stream_sequence, rule.id LIMIT 1) work ON true
+	WHERE p.deleted_at IS NULL AND project_scope_is_active(p.tenant_id, p.id)
+	AND NOT EXISTS (SELECT 1 FROM unnest($1::text[], $2::text[]) AS busy(tenant_id, project_id)
+		WHERE (busy.tenant_id, busy.project_id) = (p.tenant_id, p.id))
+	AND ($3='' OR (p.tenant_id,p.id)=($3,$4))
+	ORDER BY work.occurred_at, p.tenant_id, p.id LIMIT 1`
+
+type automationProjectScope struct {
+	tenantID  string
+	projectID string
+}
 
 type automationCandidate struct {
 	ruleID         string
@@ -49,6 +73,8 @@ type automationCandidate struct {
 	eventID        string
 	eventType      string
 	payload        []byte
+	eligible       bool
+	eventComplete  bool
 }
 
 type automationRunTrigger struct {
@@ -93,67 +119,144 @@ func (trigger automationRunTrigger) notificationNodeOrigin(rule automationRuleRe
 	return origin
 }
 
-// RunNextAutomation processes one candidate and reports whether the cursor advanced.
+// RunNextAutomation processes one eligible event or advances past a bounded
+// prefix of excluded events. Busy projects do not prevent probing other work.
 func (s *Service) RunNextAutomation(ctx context.Context) (bool, error) {
+	var busyTenants, busyProjects []string
+	for i := 0; i < automationProjectProbeLimit; i++ {
+		scope, advanced, err := s.runAutomationEventProject(ctx, busyTenants, busyProjects, automationProjectScope{})
+		if errors.Is(err, errAutomationNeedsProjectWrite) {
+			// A new transaction must acquire the exclusive project lock before
+			// competing for the consumer fence, and recalculate the candidate.
+			_, advanced, err = s.runAutomationEventProject(ctx, nil, nil, scope)
+			if !advanced && err == nil {
+				err = errAutomationProjectBusy
+			}
+		}
+		if !errors.Is(err, errAutomationProjectBusy) {
+			return advanced, err
+		}
+		busyTenants, busyProjects = append(busyTenants, scope.tenantID), append(busyProjects, scope.projectID)
+	}
+	return false, nil
+}
+
+func (s *Service) runAutomationEventProject(ctx context.Context, busyTenants, busyProjects []string, exclusive automationProjectScope) (automationProjectScope, bool, error) {
+	var scope automationProjectScope
 	transaction, err := platformdb.BeginManaged(ctx, s.db, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	if err != nil {
-		return false, err
+		return scope, false, err
 	}
 	defer transaction.Rollback()
 	tx := transaction.Tx
-	var tenantID, projectID string
 	var configRevision int64
-	err = tx.QueryRowContext(ctx, `SELECT p.tenant_id, p.id, COALESCE(p.current_config_revision, 0) FROM projects p
-		JOIN LATERAL (SELECT next.occurred_at `+automationQueue+`
-			WHERE (rule.tenant_id, rule.project_id) = (p.tenant_id, p.id) AND r.enabled
-			ORDER BY next.stream_sequence, rule.id LIMIT 1) work ON true
-		WHERE p.deleted_at IS NULL AND project_scope_is_active(p.tenant_id, p.id)
-		ORDER BY work.occurred_at, p.tenant_id, p.id LIMIT 1 FOR UPDATE OF p SKIP LOCKED`).Scan(&tenantID, &projectID, &configRevision)
+	var project *sql.Row
+	if exclusive.projectID != "" {
+		project = tx.QueryRowContext(ctx, automationProjectCandidateSQL+` FOR UPDATE OF p SKIP LOCKED`,
+			busyTenants, busyProjects, exclusive.tenantID, exclusive.projectID)
+	} else {
+		project = tx.QueryRowContext(ctx, automationProjectCandidateSQL+` FOR SHARE OF p SKIP LOCKED`,
+			busyTenants, busyProjects, "", "")
+	}
+	err = project.Scan(&scope.tenantID, &scope.projectID, &configRevision)
 	if errors.Is(err, sql.ErrNoRows) {
-		return false, nil
+		return scope, false, nil
 	}
 	if err != nil {
-		return false, err
+		return scope, false, err
+	}
+	tenantID, projectID := scope.tenantID, scope.projectID
+	var claimed bool
+	if err := tx.QueryRowContext(ctx, `SELECT pg_try_advisory_xact_lock(hashtextextended(
+		jsonb_build_array('automation_event_project', $1::text, $2::text)::text, 0))`, tenantID, projectID).Scan(&claimed); err != nil {
+		return scope, false, err
+	}
+	if !claimed {
+		return scope, false, errAutomationProjectBusy
 	}
 	if active, err := s.collaborators.Worker.LockedProjectScopeActive(ctx, tx, tenantID, projectID); err != nil || !active {
-		return false, err
+		return scope, false, err
 	}
 	var candidate automationCandidate
-	err = tx.QueryRowContext(ctx, `SELECT rule.id, o.position, next.stream_sequence, o.event_id, o.event_type, (`+eventkit.CustomerOutboxPayloadSQL+`) `+automationQueue+`
-		JOIN event_outbox o ON o.position = next.position
+	err = tx.QueryRowContext(ctx, `SELECT rule.id, COALESCE(o.position,0), next.stream_sequence, next.event_id, r.trigger_event_type,
+		CASE WHEN event_state.complete AND event_state.allowed THEN (`+eventkit.CustomerOutboxSnapshotSQL+`) END,
+		COALESCE(event_state.allowed,false), event_state.complete `+automationQueue+`
+		LEFT JOIN event_outbox o ON (o.tenant_id, o.project_id, o.event_id) = (r.tenant_id, r.project_id, next.event_id)
+		LEFT JOIN audit_events audit ON audit.id = o.event_id
+		CROSS JOIN LATERAL (SELECT (`+automationCandidateEventCompleteSQL+`) AS complete,
+			(`+automationCandidateEligibilitySQL+`) AS allowed) event_state
 		WHERE rule.tenant_id = $1 AND rule.project_id = $2 AND r.enabled
 		ORDER BY next.stream_sequence, rule.id LIMIT 1`, tenantID, projectID).Scan(
-		&candidate.ruleID, &candidate.outboxPosition, &candidate.streamSequence, &candidate.eventID, &candidate.eventType, &candidate.payload)
+		&candidate.ruleID, &candidate.outboxPosition, &candidate.streamSequence, &candidate.eventID, &candidate.eventType,
+		&candidate.payload, &candidate.eligible, &candidate.eventComplete)
 	if errors.Is(err, sql.ErrNoRows) {
-		return false, nil
+		return scope, false, nil
 	}
 	if err != nil {
-		return false, err
+		return scope, false, err
+	}
+	if !candidate.eventComplete {
+		return scope, false, fmt.Errorf("automation relay event %s at stream sequence %d is missing its matching outbox or audit entry",
+			candidate.eventID, candidate.streamSequence)
 	}
 	rule, err := loadAutomationRule(ctx, tx, tenantID, projectID, candidate.ruleID)
 	if err != nil {
-		return false, err
+		return scope, false, err
 	}
-	if err := s.processAutomationCandidate(ctx, tx, rule, candidate, configRevision); err != nil {
-		return false, err
+	cursor := candidate.streamSequence
+	switch {
+	case !candidate.eligible:
+		cursor, err = excludedAutomationPrefix(ctx, tx, rule, cursor)
+	case exclusive.projectID == "" && !sharedAutomationEventAction(rule.Action.Kind):
+		return scope, false, errAutomationNeedsProjectWrite
+	default:
+		err = s.processAutomationCandidate(ctx, tx, rule, candidate, configRevision, exclusive.projectID == "")
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE automation_rule_progress SET last_position = $5
+	if errors.Is(err, automationkit.ErrWorkerNeedsExclusiveProject) && exclusive.projectID == "" {
+		return scope, false, errAutomationNeedsProjectWrite
+	}
+	if err != nil {
+		return scope, false, err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE automation_rule_progress SET last_position = GREATEST(last_position,$5)
 		WHERE (tenant_id, project_id, rule_id, rule_revision) = ($1, $2, $3, $4)`,
-		tenantID, projectID, rule.ID, rule.Revision, candidate.streamSequence); err != nil {
-		return false, err
+		tenantID, projectID, rule.ID, rule.Revision, cursor); err != nil {
+		return scope, false, err
 	}
 	if err := transaction.Commit(); err != nil {
-		return false, err
+		return scope, false, err
 	}
-	return true, nil
+	return scope, true, nil
 }
 
-func (s *Service) processAutomationCandidate(ctx context.Context, tx *sql.Tx, rule automationRuleRevision, candidate automationCandidate, configRevision int64) error {
+func sharedAutomationEventAction(kind string) bool {
+	return kind == automationSendNotification || kind == automationSendChannelMessage || kind == "set_fields"
+}
+
+func excludedAutomationPrefix(ctx context.Context, tx *sql.Tx, rule automationRuleRevision, first int64) (int64, error) {
+	var last int64
+	err := tx.QueryRowContext(ctx, `WITH candidates AS MATERIALIZED (
+		SELECT relay.event_id, relay.stream_sequence FROM event_relay_queue relay
+		WHERE (relay.tenant_id, relay.scope_kind, relay.scope_id, relay.event_type) = ($1,'project',$2,$3)
+		AND relay.stream_sequence >= $4 ORDER BY relay.stream_sequence LIMIT $5
+	), scanned AS (
+		SELECT candidate.stream_sequence, bool_or(NOT (`+automationCandidateEventCompleteSQL+`) OR (`+automationCandidateEligibilitySQL+`))
+			OVER (ORDER BY candidate.stream_sequence) AS must_stop
+		FROM candidates candidate
+		JOIN automation_rule_revisions r ON (r.tenant_id,r.project_id,r.rule_id,r.revision)=($1,$2,$6,$7)
+		LEFT JOIN event_outbox o ON (o.tenant_id,o.project_id,o.event_id)=($1,$2,candidate.event_id)
+		LEFT JOIN audit_events audit ON audit.id=o.event_id
+	) SELECT COALESCE(max(stream_sequence),$4) FROM scanned WHERE NOT must_stop`,
+		rule.TenantID, rule.ProjectID, rule.Trigger.EventType, first, automationExcludedScanLimit, rule.ID, rule.Revision).Scan(&last)
+	return last, err
+}
+
+func (s *Service) processAutomationCandidate(ctx context.Context, tx *sql.Tx, rule automationRuleRevision, candidate automationCandidate, configRevision int64, sharedProject bool) error {
 	if len(candidate.payload) == 0 {
 		return nil
 	}
-	event, err := eventkit.ProjectScopedSubscriptionEvent(candidate.payload, rule.TenantID, rule.ProjectID, candidate.eventID, candidate.eventType)
-	if err != nil || !automationkit.TriggerMatchesEvent(rule.Trigger, event) {
+	recordEvent, err := eventkit.ProjectScopedSubscriptionEvent(candidate.payload, rule.TenantID, rule.ProjectID, candidate.eventID, candidate.eventType)
+	if err != nil {
 		return nil
 	}
 	ctx, actor, err := s.loadAutomationRuleExecution(ctx, tx, rule, true)
@@ -163,12 +266,27 @@ func (s *Service) processAutomationCandidate(ctx context.Context, tx *sql.Tx, ru
 		}
 		return err
 	}
-	source, err := s.automationSourceRecord(ctx, tx, actor, rule, event.Resource.ID)
+	if execution := automationkit.InstallationExecutionForActor(ctx, actor); execution != nil {
+		execution.SharedProject = sharedProject
+	}
+	source, err := s.collaborators.Worker.LoadSource(ctx, tx, actor, rule, recordEvent.Resource.ID, sharedProject)
 	if automationDomainCode(err) == "record_not_found" {
 		return nil
 	}
 	if err != nil || source.TypeID != rule.Trigger.TypeID {
 		return err
+	}
+	// Customer projection also checks the live audience. Rebuild it only after
+	// fencing and refreshing the work item, using the emit-time customer facts.
+	var payload []byte
+	if err := tx.QueryRowContext(ctx, `SELECT (`+eventkit.CustomerOutboxPayloadSQL+`) FROM event_outbox o
+		WHERE (o.tenant_id,o.project_id,o.event_id)=($1,$2,$3)`, rule.TenantID, rule.ProjectID, candidate.eventID).
+		Scan(&payload); err != nil {
+		return err
+	}
+	event, err := eventkit.ProjectScopedSubscriptionEvent(payload, rule.TenantID, rule.ProjectID, candidate.eventID, candidate.eventType)
+	if err != nil || !automationkit.TriggerMatchesEvent(rule.Trigger, event) {
+		return nil
 	}
 	return s.processAutomationRun(ctx, tx, actor, rule, configRevision, source,
 		automationRunTrigger{event: event, position: candidate.outboxPosition})
@@ -254,7 +372,7 @@ func (s *Service) loadAutomationRuleExecution(ctx context.Context, tx *sql.Tx, r
 }
 
 func (s *Service) automationSourceRecord(ctx context.Context, tx *sql.Tx, actor actor, rule automationRuleRevision, recordID string) (automationWorkItem, error) {
-	return s.collaborators.Worker.LoadSource(ctx, tx, actor, rule, recordID)
+	return s.collaborators.Worker.LoadSource(ctx, tx, actor, rule, recordID, false)
 }
 
 type automationWorkItem = automationkit.WorkerSource

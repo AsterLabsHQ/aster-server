@@ -114,5 +114,6 @@ type RelationCollaborators struct {
 	RequireProposalTargetRead   func(ctx context.Context, tx *sql.Tx, actor Actor, endpoint CrossSpaceRelationEndpoint) error
 	ValidateEndpoint            func(ctx context.Context, tx *sql.Tx, actor Actor, endpoint CrossSpaceRelationEndpoint) error
 	LockSpacePair               func(ctx context.Context, tx *sql.Tx, tenantID, sourceID, targetID string, activeOnly bool) error
+	ShareActiveSpacePair        func(ctx context.Context, tx *sql.Tx, tenantID, sourceID, targetID string) error
 	AppendEvent                 func(ctx context.Context, tx *sql.Tx, actor Actor, projectID, eventType, resourceType, resourceID string, revision int64, details map[string]any) error
 }

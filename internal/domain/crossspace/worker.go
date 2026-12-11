@@ -26,11 +26,13 @@ type (
 	crossSpaceNodeSyncSnapshot     = crossspacekit.NodeSyncSnapshot
 )
 
-// RunNextCrossSpaceSync processes one ready job. Job selection takes no locks;
-// the consume transaction always takes projects, spaces, job, then relation.
+// RunNextCrossSpaceSync discovers ready jobs without locks. Record-local
+// field writes can share the project and space locks.
 func (s *Service) RunNextCrossSpaceSync(ctx context.Context) (bool, error) {
 	ctx = s.transactionContext(ctx)
-	rows, err := s.db.QueryContext(ctx, `SELECT job.tenant_id, job.id, job.source_project_id, job.target_project_id FROM cross_space_sync_jobs job
+	rows, err := s.db.QueryContext(ctx, `SELECT job.tenant_id, job.id, job.source_project_id, job.target_project_id,
+		job.source_record_id, job.target_record_id, job.workflow_rule_id = '' AND job.node_sync IS NULL
+		FROM cross_space_sync_jobs job
 		LEFT JOIN projects source ON (source.tenant_id, source.id) = (job.tenant_id, job.source_project_id)
 		LEFT JOIN projects target ON (target.tenant_id, target.id) = (job.tenant_id, job.target_project_id)
 		WHERE job.status = 'pending' AND job.next_attempt_at <= now()
@@ -42,7 +44,8 @@ func (s *Service) RunNextCrossSpaceSync(ctx context.Context) (bool, error) {
 	}
 	candidates, err := platformdb.ScanRows(rows, func(row scanner) (crossSpaceSyncJob, error) {
 		var job crossSpaceSyncJob
-		err := row.Scan(&job.TenantID, &job.ID, &job.SourceProjectID, &job.TargetProjectID)
+		err := row.Scan(&job.TenantID, &job.ID, &job.SourceProjectID, &job.TargetProjectID,
+			&job.SourceRecordID, &job.TargetRecordID, &job.SharedProjects)
 		return job, err
 	})
 	if err != nil {
@@ -50,6 +53,12 @@ func (s *Service) RunNextCrossSpaceSync(ctx context.Context) (bool, error) {
 	}
 	for _, candidate := range candidates {
 		worked, err := s.consumeCrossSpaceSync(ctx, candidate)
+		if candidate.SharedProjects && errors.Is(err, crossspacekit.ErrFieldSyncNeedsExclusiveProjects) {
+			// The shared transaction has ended. Upgrading in place could
+			// deadlock against another consumer holding the same project shares.
+			candidate.SharedProjects = false
+			worked, err = s.consumeCrossSpaceSync(ctx, candidate)
+		}
 		if worked || err != nil {
 			return worked, err
 		}
@@ -71,8 +80,14 @@ func (s *Service) consumeCrossSpaceSync(ctx context.Context, candidate crossSpac
 		spaceID string
 		active  bool
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT space_id, project_scope_is_active(tenant_id, id) FROM projects WHERE tenant_id = $1 AND id IN ($2, $3)
-		ORDER BY id COLLATE "C" FOR UPDATE SKIP LOCKED`, candidate.TenantID, candidate.SourceProjectID, candidate.TargetProjectID)
+	const projects = `SELECT space_id, project_scope_is_active(tenant_id, id)
+		FROM projects WHERE tenant_id = $1 AND id IN ($2, $3) ORDER BY id COLLATE "C"`
+	var rows *sql.Rows
+	if candidate.SharedProjects {
+		rows, err = tx.QueryContext(ctx, projects+` FOR SHARE SKIP LOCKED`, candidate.TenantID, candidate.SourceProjectID, candidate.TargetProjectID)
+	} else {
+		rows, err = tx.QueryContext(ctx, projects+` FOR UPDATE SKIP LOCKED`, candidate.TenantID, candidate.SourceProjectID, candidate.TargetProjectID)
+	}
 	if err != nil {
 		return false, err
 	}
@@ -100,8 +115,22 @@ func (s *Service) consumeCrossSpaceSync(ctx context.Context, candidate crossSpac
 		}
 		// A receiver removed after unlink must not leave an unclaimable pending job.
 	} else if endpoints[0].spaceID != endpoints[1].spaceID {
-		if err := s.collaborators.Relations.LockSpacePair(ctx, tx, candidate.TenantID, endpoints[0].spaceID, endpoints[1].spaceID, true); err != nil {
+		if candidate.SharedProjects {
+			err = s.collaborators.Relations.ShareActiveSpacePair(ctx, tx, candidate.TenantID, endpoints[0].spaceID, endpoints[1].spaceID)
+			if code, _ := platformdb.SQLState(err); code == "55P03" {
+				return false, nil
+			}
+		} else {
+			err = s.collaborators.Relations.LockSpacePair(ctx, tx, candidate.TenantID, endpoints[0].spaceID, endpoints[1].spaceID, true)
+		}
+		if err != nil {
 			return false, err
+		}
+		if candidate.SharedProjects {
+			ready, err := lockCrossSpaceFieldRecords(ctx, tx, candidate)
+			if err != nil || !ready {
+				return false, err
+			}
 		}
 	}
 
@@ -111,6 +140,10 @@ func (s *Service) consumeCrossSpaceSync(ctx context.Context, candidate crossSpac
 	}
 	if err != nil {
 		return false, err
+	}
+	if candidate.SharedProjects && (job.WorkflowRuleID != "" || job.NodeSync != nil ||
+		job.SourceRecordID != candidate.SourceRecordID || job.TargetRecordID != candidate.TargetRecordID) {
+		return false, crossspacekit.ErrFieldSyncNeedsExclusiveProjects
 	}
 	if len(endpoints) != 2 || endpoints[0].spaceID == endpoints[1].spaceID {
 		return finishCrossSpaceSync(ctx, transaction, job, crossSpaceSyncSkipped, "endpoint_unavailable", 0)
@@ -125,6 +158,21 @@ func (s *Service) consumeCrossSpaceSync(ctx context.Context, candidate crossSpac
 		return finishCrossSpaceSync(ctx, transaction, job, crossSpaceSyncSkipped, "relation_unavailable", 0)
 	}
 	return s.runCrossSpaceSyncJob(ctx, transaction, job, attempts)
+}
+
+// Opposite-direction jobs lock the same endpoint coordinates in the same
+// order. NO KEY UPDATE also permits foreign key checks on those records.
+func lockCrossSpaceFieldRecords(ctx context.Context, tx *sql.Tx, job crossSpaceSyncJob) (bool, error) {
+	_, err := tx.ExecContext(ctx, `SELECT r.id FROM records r WHERE r.tenant_id = $1
+		AND (r.project_id, r.id) IN (($2, $3::uuid), ($4, $5::uuid))
+		ORDER BY r.project_id COLLATE "C", r.id FOR NO KEY UPDATE OF r NOWAIT`,
+		job.TenantID, job.SourceProjectID, job.SourceRecordID, job.TargetProjectID, job.TargetRecordID)
+	// A busy record can wait for another pass without consuming an attempt.
+	// A missing record still needs a terminal receipt.
+	if code, _ := platformdb.SQLState(err); code == "55P03" {
+		return false, nil
+	}
+	return err == nil, err
 }
 
 func loadReadyCrossSpaceSyncJob(ctx context.Context, tx *sql.Tx, candidate crossSpaceSyncJob) (crossSpaceSyncJob, int, error) {
@@ -171,6 +219,9 @@ func (s *Service) runCrossSpaceSyncJob(ctx context.Context, transaction *platfor
 		apply = s.applyCrossSpaceFlowJob
 	}
 	status, code, applyErr := apply(ctx, tx, job)
+	if errors.Is(applyErr, crossspacekit.ErrFieldSyncNeedsExclusiveProjects) {
+		return false, applyErr
+	}
 	if applyErr == nil && status != crossSpaceSyncSucceeded && status != crossSpaceSyncSkipped && status != crossSpaceSyncFailed {
 		applyErr = errors.New("invalid cross-space sync job outcome")
 	}

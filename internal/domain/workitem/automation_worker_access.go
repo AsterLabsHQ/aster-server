@@ -3,13 +3,17 @@ package workitem
 import (
 	"context"
 	"database/sql"
+	"errors"
 
+	"ones.local/backend/internal/authzsql"
 	"ones.local/backend/internal/automationkit"
 	"ones.local/backend/internal/definitionkit/configengine"
 	"ones.local/backend/internal/notificationkit"
 )
 
-func LoadAutomationWorkerSourceTx(ctx context.Context, tx *sql.Tx, actor automationkit.Actor, rule automationkit.AutomationRuleRevision, sourceID string) (automationkit.WorkerSource, error) {
+func LoadAutomationWorkerSourceTx(ctx context.Context, tx *sql.Tx, actor automationkit.Actor, rule automationkit.AutomationRuleRevision,
+	sourceID string, sharedProject bool,
+) (automationkit.WorkerSource, error) {
 	if !ValidWorkItemID(sourceID) {
 		return automationkit.WorkerSource{}, invisibleRecord()
 	}
@@ -21,6 +25,11 @@ func LoadAutomationWorkerSourceTx(ctx context.Context, tx *sql.Tx, actor automat
 	if err != nil {
 		return automationkit.WorkerSource{}, err
 	}
+	if sharedProject {
+		if err := lockSharedAutomationWorkerSource(ctx, access, sourceID, rule.Action.Kind == "set_fields"); err != nil {
+			return automationkit.WorkerSource{}, err
+		}
+	}
 	if err := access.requireVisible(ctx, sourceID); err != nil {
 		return automationkit.WorkerSource{}, err
 	}
@@ -29,6 +38,28 @@ func LoadAutomationWorkerSourceTx(ctx context.Context, tx *sql.Tx, actor automat
 		return automationkit.WorkerSource{}, err
 	}
 	return automationWorkerSourceFromRecord(source), nil
+}
+
+func lockSharedAutomationWorkerSource(ctx context.Context, access recordAccess, recordID string, write bool) error {
+	if write {
+		if err := access.lockOrdinaryRecordWrite(ctx, recordID); err != nil {
+			return err
+		}
+		err := fenceRelatedFieldAudience(ctx, access)
+		if errors.Is(err, errFieldsRequireExclusiveProject) {
+			return automationkit.ErrWorkerNeedsExclusiveProject
+		}
+		return err
+	}
+	var id string
+	err := access.tx.QueryRowContext(ctx, `SELECT r.id FROM records r
+		WHERE (r.tenant_id,r.project_id,r.id)=($1,$2,$3) AND `+
+		authzsql.RowVisible(authzsql.Table("r"), authzsql.Param(4), authzsql.Param(5), authzsql.NotDeleted)+
+		` FOR SHARE OF r`, access.actor.TenantID(), access.projectID, recordID, access.memberID(), access.admin).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return invisibleRecord()
+	}
+	return err
 }
 
 func LoadAutomationWorkerRecipientsTx(ctx context.Context, tx *sql.Tx, input automationkit.WorkItemMutationInput,
