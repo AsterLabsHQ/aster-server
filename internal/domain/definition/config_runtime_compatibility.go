@@ -352,7 +352,7 @@ func (scope configScope) checkPinnedAttachmentForms(ctx context.Context, typeID,
 			jsonb_array_length(prefill.ids) BETWEEN 1 AND $7
 			AND jsonb_array_length(prefill.ids) = (SELECT count(*) FROM project_attachments a
 				WHERE (a.tenant_id, a.project_id, a.record_id, a.field_id) = (r.tenant_id, r.project_id, r.id, field.definition->>'id')
-				AND prefill.ids ? a.id)
+				AND a.detached_at IS NULL AND prefill.ids ? a.id)
 			ELSE false END)
 	) blocked ON blocked.forms IS NOT NULL
 	WHERE (r.tenant_id, r.project_id, r.type_id) = ($1, $2, $3)

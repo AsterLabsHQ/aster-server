@@ -31,6 +31,7 @@ import (
 	"ones.local/backend/internal/kafkaevents"
 	platformconfig "ones.local/backend/internal/platform/config"
 	platformdb "ones.local/backend/internal/platform/db"
+	"ones.local/backend/internal/platform/filestore"
 	"ones.local/backend/internal/platform/schema"
 	"ones.local/backend/internal/platform/telemetry"
 	querymetrics "ones.local/backend/internal/query/metrics"
@@ -189,6 +190,12 @@ func run(args []string) (runErr error) {
 			}
 		}
 	}
+	fileStore, closeFileStore, err := openFileStore(ctx, cfg.FileStore)
+	if err != nil {
+		return processFailure{operation: "configure_filestore", cause: err}
+	}
+	defer closeFileStore()
+
 	switch command {
 	case "migrate":
 		migrationContext, cancelMigration := context.WithTimeout(processContext, cfg.Migrate.Timeout)
@@ -250,15 +257,15 @@ func run(args []string) (runErr error) {
 	case "run-workflow-jobs":
 		planningService := api.NewPlanningService(txManager)
 		definitions := api.NewDefinitionService(txManager, identities, crossSpace.Hooks())
-		workItems := api.NewWorkItemService(txManager, crossSpace.Hooks())
+		workItems := api.NewWorkItemService(txManager, crossSpace.Hooks(), domainworkitem.WithFileStore(fileStore))
 		imports := api.NewImportExportService(txManager, workItems, crossSpace.Hooks())
 		planningService.BindWorkItemWriter(workItems.Writer())
-		stopWorkers := startWorkflowJobs(processContext, cfg.Worker, planningService, crossSpace, definitions, imports, nodecomplete.New(txManager, workItems), identities)
+		stopWorkers := startWorkflowJobs(processContext, cfg.Worker, planningService, crossSpace, definitions, imports, nodecomplete.New(txManager, workItems), identities, workItems)
 		<-processContext.Done()
 		stopWorkers()
 		return nil
 	default:
-		return serve(txManager, identities, crossSpace, cfg)
+		return serve(txManager, identities, crossSpace, cfg, fileStore)
 	}
 }
 
@@ -338,7 +345,7 @@ func telemetryConfigFromPlatform(role platformconfig.Role, cfg platformconfig.Te
 	}
 }
 
-func serve(txManager *platformdb.TxManager, identities *identity.Service, crossSpace *crossspace.Service, cfg platformconfig.Config) error {
+func serve(txManager *platformdb.TxManager, identities *identity.Service, crossSpace *crossspace.Service, cfg platformconfig.Config, fileStore filestore.Store) error {
 	webhookSigningKey := cfg.Webhook.SigningKey.Bytes()
 	memberLogin, err := loadMemberOIDC(cfg.OIDC, cfg.HTTP.PlainHTTP)
 	if err != nil {
@@ -357,7 +364,7 @@ func serve(txManager *platformdb.TxManager, identities *identity.Service, crossS
 	panoramaReader := querypanorama.NewService(txManager)
 	metricsReader := querymetrics.NewService(txManager)
 	workItemQueryReader := queryworkitem.NewService(txManager)
-	workItems := api.NewWorkItemService(txManager, crossSpace.Hooks())
+	workItems := api.NewWorkItemService(txManager, crossSpace.Hooks(), domainworkitem.WithFileStore(fileStore))
 	notifications := api.NewNotificationService(txManager, channelConfig, planning.LoadRegionalHolidayLookupTx, workItems.Pipeline())
 	domainworkitem.WithNotificationIntentReader(workitemkit.NotificationIntentReader{
 		Seed:           notifications.NotificationActionSeedTx,
@@ -388,6 +395,9 @@ func serve(txManager *platformdb.TxManager, identities *identity.Service, crossS
 	server := kratoshttp.NewServer(kratoshttp.Address(cfg.HTTP.Addr), kratoshttp.Timeout(cfg.HTTP.Timeout),
 		kratoshttp.Filter(api.AccessLogFilter(slog.Default().With("component", "api"))))
 	configureHTTPServerTimeouts(server, cfg.HTTP.Timeout)
+	if local, ok := fileStore.(*filestore.Local); ok {
+		server.HandlePrefix(platformconfig.LocalFileStorePath, local)
+	}
 	definitions := api.NewDefinitionService(txManager, identities, crossSpace.Hooks())
 	apiConfig.Definition = definitions
 	imports := api.NewImportExportService(txManager, workItems, crossSpace.Hooks())
@@ -404,7 +414,7 @@ func serve(txManager *platformdb.TxManager, identities *identity.Service, crossS
 		kratos.StopTimeout(gracefulStopTimeout(cfg.HTTP.Timeout)),
 	}
 	if cfg.Serve.InlineWorkflowJobs {
-		stopRaw := startWorkflowJobs(context.Background(), cfg.Worker, planningService, crossSpace, definitions, imports, nodecomplete.New(txManager, workItems), identities)
+		stopRaw := startWorkflowJobs(context.Background(), cfg.Worker, planningService, crossSpace, definitions, imports, nodecomplete.New(txManager, workItems), identities, workItems)
 		var stopOnce sync.Once
 		stopWorkers := func() { stopOnce.Do(stopRaw) }
 		defer stopWorkers()

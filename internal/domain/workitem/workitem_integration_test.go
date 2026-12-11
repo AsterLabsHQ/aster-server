@@ -3,10 +3,14 @@ package workitem_test
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"slices"
 	"strings"
@@ -22,6 +26,7 @@ import (
 	"ones.local/backend/internal/domain/workitem"
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/platform/errs"
+	"ones.local/backend/internal/platform/filestore"
 	platformid "ones.local/backend/internal/platform/id"
 	platformschema "ones.local/backend/internal/platform/schema"
 	"ones.local/backend/internal/searchkit"
@@ -185,9 +190,19 @@ func TestWorkItemDomainCollabLifecycleOnPostgres(t *testing.T) {
 
 	searchSpy := &recordingSearchWriter{}
 	var events []string
+	mux := http.NewServeMux()
+	server := httptest.NewServer(mux)
+	t.Cleanup(server.Close)
+	files, err := filestore.NewLocal(filestore.LocalConfig{
+		Directory: t.TempDir(), BaseURL: server.URL + "/files/", SigningKey: bytes.Repeat([]byte{1}, 32),
+	})
+	mustWI(t, err)
+	t.Cleanup(func() { mustWI(t, files.Close()) })
+	mux.Handle("/files/", files)
 	svc := workitem.NewService(
 		platformdb.NewTxManager(db), workitemfixture.RecordWrites(),
 		workitem.WithSearchWriter(searchSpy),
+		workitem.WithFileStore(files),
 		workitem.WithProjectEvents(workitemkit.ProjectEventWriterFunc(func(
 			_ context.Context, _ *sql.Tx, _ workitemkit.Actor, _ string, eventType string, _ workitemkit.ProjectEventResource, _ any,
 		) error {
@@ -240,16 +255,34 @@ func TestWorkItemDomainCollabLifecycleOnPostgres(t *testing.T) {
 	}
 	mustWI(t, svc.SetRecordFollower(ctx, viewer, projectID, recordID, "", false))
 
-	// 3. Attachments upload + ClaimRecordAttachmentsTx + download
+	// 3. Direct attachment upload, transactional binding, and signed download.
 	payload := []byte("evidence-bytes")
-	att, err := svc.UploadWorkItemAttachment(ctx, editor, projectID, "evidence.bin", payload)
+	upload, err := svc.InitiateWorkItemAttachment(ctx, editor, projectID, workitem.WorkItemAttachmentUploadInput{
+		FileName: "evidence.bin", ContentType: "application/octet-stream", SizeBytes: int64(len(payload)),
+		SHA256: fmt.Sprintf("%x", sha256.Sum256(payload)),
+	})
 	mustWI(t, err)
+	_, err = svc.ConfirmWorkItemAttachment(ctx, editor, projectID, upload.Attachment.ID)
+	requireWIErr(t, err, http.StatusConflict, "attachment_upload_missing")
 	tx, err := db.BeginTx(ctx, nil)
 	mustWI(t, err)
-	mustWI(t, workitemfixture.DomainWriter().AttachmentClaims.ClaimRecordAttachments(ctx, tx, workitemkit.AttachmentClaimInput{
+	claim := workitemkit.AttachmentClaimInput{
 		TenantID: tenantID, ProjectID: projectID, RecordID: recordID, FieldID: fieldID,
-		MemberID: editor.MemberID(), AttachmentIDs: []string{att.ID},
-	}))
+		MemberID: editor.MemberID(), AttachmentIDs: []string{upload.Attachment.ID},
+	}
+	err = workitemfixture.DomainWriter().AttachmentClaims.ClaimRecordAttachments(ctx, tx, claim)
+	requireWIErr(t, err, http.StatusBadRequest, "invalid_attachment_reference")
+	mustWI(t, tx.Rollback())
+	uploadResponse := signedWorkItemAttachmentRequest(t, server.Client(), http.MethodPut, upload.Upload, payload)
+	_ = uploadResponse.Body.Close()
+	if uploadResponse.StatusCode < 200 || uploadResponse.StatusCode >= 300 {
+		t.Fatalf("direct PUT status = %d", uploadResponse.StatusCode)
+	}
+	att, err := svc.ConfirmWorkItemAttachment(ctx, editor, projectID, upload.Attachment.ID)
+	mustWI(t, err)
+	tx, err = db.BeginTx(ctx, nil)
+	mustWI(t, err)
+	mustWI(t, workitemfixture.DomainWriter().AttachmentClaims.ClaimRecordAttachments(ctx, tx, claim))
 	attrJSON, err := json.Marshal(map[string][]string{fieldID: {att.ID}})
 	mustWI(t, err)
 	_, err = tx.ExecContext(ctx, `UPDATE records SET attributes = $4::jsonb WHERE (tenant_id, project_id, id) = ($1, $2, $3)`,
@@ -257,11 +290,16 @@ func TestWorkItemDomainCollabLifecycleOnPostgres(t *testing.T) {
 	mustWI(t, err)
 	mustWI(t, tx.Commit())
 
-	meta, data, err := svc.DownloadWorkItemAttachment(ctx, viewer, projectID, recordID, att.ID)
+	download, err := svc.DownloadWorkItemAttachment(ctx, viewer, projectID, recordID, att.ID)
 	mustWI(t, err)
-	if meta.ID != att.ID || !bytes.Equal(data, payload) {
-		t.Fatalf("unexpected downloaded attachment: meta=%+v len=%d", meta, len(data))
+	downloadResponse := signedWorkItemAttachmentRequest(t, server.Client(), http.MethodGet, download.Download, nil)
+	defer downloadResponse.Body.Close()
+	data, err := io.ReadAll(downloadResponse.Body)
+	mustWI(t, err)
+	if download.Attachment != att || downloadResponse.StatusCode != http.StatusOK || !bytes.Equal(data, payload) {
+		t.Fatalf("unexpected downloaded attachment: meta=%+v status=%d len=%d", download.Attachment, downloadResponse.StatusCode, len(data))
 	}
+	checkAttachmentConfirmationRollback(t, db, svc, files, server.Client(), editor, projectID, payload)
 
 	// 4. Role default bindings + collaborator adoption/prune/member clear
 	replaced, err := svc.ReplaceProjectRoleDefaultBindings(ctx, admin, projectID, workitem.ReplaceProjectRoleDefaultBindingsInput{
@@ -297,6 +335,80 @@ func TestWorkItemDomainCollabLifecycleOnPostgres(t *testing.T) {
 		if !slices.Contains(events, wantEvent) {
 			t.Fatalf("missing emitted event %q in %v", wantEvent, events)
 		}
+	}
+}
+
+func signedWorkItemAttachmentRequest(t *testing.T, client *http.Client, method string, signed filestore.SignedRequest, payload []byte) *http.Response {
+	t.Helper()
+	request, err := http.NewRequestWithContext(t.Context(), method, signed.URL, bytes.NewReader(payload))
+	mustWI(t, err)
+	for key, value := range signed.Headers {
+		request.Header.Set(key, value)
+	}
+	response, err := client.Do(request)
+	mustWI(t, err)
+	return response
+}
+
+func checkAttachmentConfirmationRollback(t *testing.T, db *sql.DB, svc *workitem.Service, files filestore.Store,
+	client *http.Client, editor workitem.Actor, projectID string, payload []byte,
+) {
+	t.Helper()
+	ctx := t.Context()
+	orphan, err := svc.InitiateWorkItemAttachment(ctx, editor, projectID, workitem.WorkItemAttachmentUploadInput{
+		FileName: "rollback.bin", ContentType: "application/octet-stream", SizeBytes: int64(len(payload)),
+		SHA256: fmt.Sprintf("%x", sha256.Sum256(payload)),
+	})
+	mustWI(t, err)
+	response := signedWorkItemAttachmentRequest(t, client, http.MethodPut, orphan.Upload, payload)
+	_ = response.Body.Close()
+	if response.StatusCode < 200 || response.StatusCode >= 300 {
+		t.Fatalf("direct PUT status = %d", response.StatusCode)
+	}
+	execWI(t, db, `CREATE FUNCTION reject_attachment_confirmation() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN RAISE EXCEPTION 'forced attachment confirmation rollback'; END;
+	$$`)
+	execWI(t, db, `CREATE TRIGGER reject_attachment_confirmation BEFORE UPDATE OF confirmed_at ON project_attachments
+		FOR EACH ROW WHEN (OLD.confirmed_at IS NULL AND NEW.confirmed_at IS NOT NULL)
+		EXECUTE FUNCTION reject_attachment_confirmation()`)
+	_, err = svc.ConfirmWorkItemAttachment(ctx, editor, projectID, orphan.Attachment.ID)
+	if err == nil || !strings.Contains(err.Error(), "forced attachment confirmation rollback") {
+		t.Fatalf("confirmation failure = %v", err)
+	}
+	execWI(t, db, `DROP TRIGGER reject_attachment_confirmation ON project_attachments`)
+	var stillPending bool
+	mustWI(t, db.QueryRowContext(ctx, `SELECT confirmed_at IS NULL FROM project_attachments
+		WHERE (tenant_id, project_id, id) = ($1, $2, $3)`, editor.TenantID(), projectID, orphan.Attachment.ID).Scan(&stillPending))
+	if !stillPending {
+		t.Fatal("failed transaction confirmed the attachment")
+	}
+	key := "attachments/" + orphan.Attachment.ID
+	_, err = files.Stat(ctx, key)
+	mustWI(t, err)
+
+	// Advance the persisted reservation into the first cleanup window.
+	execWI(t, db, `UPDATE project_attachments SET uploaded_at = now() - interval '20 minutes',
+		upload_expires_at = now() - interval '5 minutes', recycle_at = now() - interval '5 minutes'
+		WHERE (tenant_id, project_id, id) = ($1, $2, $3)`, editor.TenantID(), projectID, orphan.Attachment.ID)
+	removed, err := svc.CleanupWorkItemAttachments(ctx)
+	mustWI(t, err)
+	if removed != 0 {
+		t.Fatalf("first sweep removed metadata for %d attachments, want retained tombstone", removed)
+	}
+	_, err = files.Stat(ctx, key)
+	if !errors.Is(err, filestore.ErrNotFound) {
+		t.Fatalf("after first sweep external Stat = %v, want not found", err)
+	}
+	_, err = svc.ConfirmWorkItemAttachment(ctx, editor, projectID, orphan.Attachment.ID)
+	requireWIErr(t, err, http.StatusNotFound, "attachment_not_found")
+
+	execWI(t, db, `UPDATE project_attachments SET uploaded_at = now() - interval '100 minutes',
+		upload_expires_at = now() - interval '85 minutes', recycle_at = now() - interval '25 minutes'
+		WHERE (tenant_id, project_id, id) = ($1, $2, $3)`, editor.TenantID(), projectID, orphan.Attachment.ID)
+	removed, err = svc.CleanupWorkItemAttachments(ctx)
+	mustWI(t, err)
+	if removed != 1 {
+		t.Fatalf("second sweep removed %d metadata rows, want 1", removed)
 	}
 }
 

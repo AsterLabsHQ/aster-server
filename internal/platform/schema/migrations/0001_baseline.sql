@@ -2707,17 +2707,39 @@ CREATE TABLE project_attachments (
     file_name text NOT NULL,
     size_bytes integer NOT NULL,
     sha256 bytea NOT NULL,
-    content bytea NOT NULL,
+    external_file_id text NOT NULL,
+    content_type text NOT NULL,
     uploader_member_id text,
     uploader_installation_id text,
     uploaded_at timestamp with time zone DEFAULT statement_timestamp() NOT NULL,
+    upload_expires_at timestamp with time zone NOT NULL,
     expires_at timestamp with time zone NOT NULL,
+    confirmed_at timestamp with time zone,
+    detached_at timestamp with time zone,
+    recycle_at timestamp with time zone,
     record_id uuid,
     field_id text,
-    CONSTRAINT project_attachments_check CHECK ((octet_length(content) = size_bytes)),
     CONSTRAINT project_attachments_check1 CHECK ((expires_at > uploaded_at)),
     CONSTRAINT project_attachments_check2 CHECK (((uploader_member_id IS NULL) <> (uploader_installation_id IS NULL))),
     CONSTRAINT project_attachments_check3 CHECK (((record_id IS NULL) = (field_id IS NULL))),
+    CONSTRAINT project_attachments_external_file_id_unique UNIQUE (external_file_id),
+    CONSTRAINT project_attachments_external_file_id_check CHECK (external_file_id <> ''),
+    CONSTRAINT project_attachments_content_type_check CHECK (octet_length(content_type) BETWEEN 1 AND 255),
+    CONSTRAINT project_attachments_upload_expiry_check CHECK (
+        upload_expires_at > uploaded_at AND upload_expires_at <= expires_at
+    ),
+    CONSTRAINT project_attachments_confirmation_check CHECK (
+        (record_id IS NULL OR confirmed_at IS NOT NULL) AND
+        (confirmed_at IS NULL OR confirmed_at BETWEEN uploaded_at AND upload_expires_at)
+    ),
+    CONSTRAINT project_attachments_detach_check CHECK (
+        detached_at IS NULL OR (record_id IS NOT NULL AND detached_at >= confirmed_at)
+    ),
+    CONSTRAINT project_attachments_recycle_check CHECK (
+        (recycle_at IS NOT NULL) = (record_id IS NULL OR detached_at IS NOT NULL) AND
+        (recycle_at IS NULL OR (recycle_at >= upload_expires_at AND
+            (detached_at IS NULL OR recycle_at >= detached_at)))
+    ),
     CONSTRAINT project_attachments_field_id_check CHECK ((field_id ~ '^[A-Za-z0-9_.-]{1,128}$'::text)),
     CONSTRAINT project_attachments_file_name_check CHECK (((octet_length(file_name) >= 1) AND (octet_length(file_name) <= 255) AND (btrim(file_name) <> ALL (ARRAY[''::text, '.'::text, '..'::text])) AND (strpos(file_name, '/'::text) = 0) AND (strpos(file_name, chr(92)) = 0))),
     CONSTRAINT project_attachments_sha256_check CHECK ((octet_length(sha256) = 32)),
@@ -4948,7 +4970,9 @@ CREATE INDEX panorama_views_by_space ON panorama_views USING btree (tenant_id, s
 
 CREATE INDEX panorama_workload_view_pins_by_view ON panorama_workload_view_pins USING btree (tenant_id, view_id);
 
-CREATE INDEX project_attachments_pending_expiry ON project_attachments USING btree (tenant_id, project_id, expires_at) WHERE (record_id IS NULL);
+CREATE INDEX project_attachments_active_binding ON project_attachments USING btree (tenant_id, project_id, record_id, field_id) WHERE record_id IS NOT NULL AND detached_at IS NULL;
+
+CREATE INDEX project_attachments_recycle_due ON project_attachments USING btree (recycle_at, tenant_id, project_id, id) WHERE recycle_at IS NOT NULL;
 
 CREATE INDEX project_configuration_audit_by_member ON audit_events USING btree (tenant_id, project_id, actor_member_id, occurred_at DESC, id DESC) WHERE ((actor_member_id IS NOT NULL) AND project_configuration_audit_allows(event_type, resource_type));
 

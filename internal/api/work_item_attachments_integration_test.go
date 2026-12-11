@@ -3,15 +3,21 @@ package api_test
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"slices"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"ones.local/backend/internal/definitionkit"
 	"ones.local/backend/internal/definitionkit/configmodel"
+	domainworkitem "ones.local/backend/internal/domain/workitem"
+	"ones.local/backend/internal/platform/filestore"
 	"ones.local/backend/internal/platform/schema"
 	"ones.local/backend/internal/testworld"
+	"ones.local/backend/internal/testworld/attachmentfixture"
 	"ones.local/backend/internal/testworld/pgfixture"
 	"ones.local/backend/internal/testworld/projectfixture"
 	"ones.local/backend/internal/workitemkit"
@@ -60,16 +66,16 @@ func makeAdoptedAttachmentProject(t *testing.T, repo *projectfixture.World, admi
 
 func assertAttachmentTestMissing(t *testing.T, repo *projectfixture.World, actor testworld.Actor, projectID, recordID, attachmentID string) {
 	t.Helper()
-	metadata, body, err := repo.WorkItems.DownloadWorkItemAttachment(t.Context(), workItemActorForAPITest(t, actor), projectID, recordID, attachmentID)
+	result, err := repo.WorkItems.DownloadWorkItemAttachment(t.Context(), workItemActorForAPITest(t, actor), projectID, recordID, attachmentID)
 	requireDomainError(t, err, http.StatusNotFound, "attachment_not_found")
-	if metadata.ID != "" || len(body) != 0 {
-		t.Fatalf("unauthorized attachment download returned metadata or %d bytes", len(body))
+	if result.Attachment.ID != "" || result.Download.URL != "" {
+		t.Fatal("unauthorized attachment download returned metadata or a signed URL")
 	}
 }
 
 func TestAttachmentClaimAtomicityOnPostgres(t *testing.T) {
 	db := pgfixture.Open(t, t.Context())
-	repo := projectfixture.New(db)
+	repo := projectfixture.New(db, domainworkitem.WithFileStore(attachmentfixture.Open(t, nil)))
 	admin := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID}
 	ctx := t.Context()
 	project := makeLegacyAttachmentProject(t, repo, admin, "测试附件上传和绑定")
@@ -89,13 +95,13 @@ func TestAttachmentClaimAtomicityOnPostgres(t *testing.T) {
 	editorFile := uploadAPITestAttachment(t, repo, editor, project.ID, "成员拥有的文件.txt", []byte("成员文件"))
 	wrongProject := uploadAPITestAttachment(t, repo, admin, other.ID, "属于另一项目.txt", []byte("同租户"))
 	wrongTenant := uploadAPITestAttachment(t, repo, foreign, foreignProject.ID, "属于另一租户.txt", []byte("异租户"))
-	_, err = repo.WorkItems.UploadWorkItemAttachment(ctx, workItemActorForAPITest(t, viewer), project.ID, "只读成员.txt", []byte("viewer"))
+	_, err = repo.WorkItems.InitiateWorkItemAttachment(ctx, workItemActorForAPITest(t, viewer), project.ID, attachmentfixture.Input("只读成员.txt", []byte("viewer")))
 	requireDomainError(t, err, http.StatusForbidden, "project_read_only")
-	_, err = repo.WorkItems.UploadWorkItemAttachment(ctx, workItemActorForAPITest(t, admin), project.ID, "../path.txt", []byte("invalid path"))
+	_, err = repo.WorkItems.InitiateWorkItemAttachment(ctx, workItemActorForAPITest(t, admin), project.ID, attachmentfixture.Input("../path.txt", []byte("invalid path")))
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_attachment_filename")
-	_, err = repo.WorkItems.UploadWorkItemAttachment(ctx, workItemActorForAPITest(t, admin), project.ID, "empty.txt", nil)
+	_, err = repo.WorkItems.InitiateWorkItemAttachment(ctx, workItemActorForAPITest(t, admin), project.ID, attachmentfixture.Input("empty.txt", nil))
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_attachment_size")
-	_, err = repo.WorkItems.UploadWorkItemAttachment(ctx, workItemActorForAPITest(t, admin), project.ID, "oversized.bin", make([]byte, (10<<20)+1))
+	_, err = repo.WorkItems.InitiateWorkItemAttachment(ctx, workItemActorForAPITest(t, admin), project.ID, attachmentfixture.Input("oversized.bin", make([]byte, (10<<20)+1)))
 	requireDomainError(t, err, http.StatusRequestEntityTooLarge, "attachment_too_large")
 
 	form, err := repo.WorkItems.CreateRecordForm(ctx, workItemActorForAPITest(t, editor), project.ID, attachmentTypeID)
@@ -173,14 +179,16 @@ func TestAttachmentClaimAtomicityOnPostgres(t *testing.T) {
 	assertAttachmentIDs(t, companion, requiredAttachmentField, valid.ID)
 	assertAttachmentTestMissing(t, repo, admin, project.ID, companion.ID, first.ID)
 
-	// Set both timestamps so the row still satisfies the original 24h staging lifetime.
 	_, err = db.ExecContext(ctx, `UPDATE project_attachments
-		SET uploaded_at=clock_timestamp() - interval '25 hours', expires_at=clock_timestamp() - interval '1 hour'
+		SET uploaded_at=clock_timestamp() - interval '26 hours', upload_expires_at=clock_timestamp() - interval '25 hours',
+			confirmed_at=clock_timestamp() - interval '26 hours', expires_at=clock_timestamp() - interval '2 hours',
+			recycle_at=CASE WHEN record_id IS NULL THEN clock_timestamp() - interval '2 hours' END
 		WHERE (tenant_id,project_id)=($1,$2) AND id IN ($3,$4)`, admin.TenantID, project.ID, editorFile.ID, first.ID)
 	must(t, err)
 	_, err = create(editor, "过期上传不能绑定", map[string]json.RawMessage{requiredAttachmentField: attachmentFieldValue(t, editorFile.ID)}, "")
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_attachment_reference")
-	uploadAPITestAttachment(t, repo, editor, project.ID, "清理过期的未绑定上传.txt", []byte("新的内容"))
+	_, err = repo.WorkItems.CleanupWorkItemAttachments(ctx)
+	must(t, err)
 	var expired, kept bool
 	must(t, db.QueryRowContext(ctx, `SELECT
 		EXISTS (SELECT 1 FROM project_attachments WHERE (tenant_id,project_id,id)=($1,$2,$3)),
@@ -189,16 +197,18 @@ func TestAttachmentClaimAtomicityOnPostgres(t *testing.T) {
 	if expired || !kept {
 		t.Fatalf("staging cleanup did not retain only the bound file: expired=%v bound=%v", expired, kept)
 	}
-	_, retainedBytes, err := repo.WorkItems.DownloadWorkItemAttachment(ctx, workItemActorForAPITest(t, viewer), project.ID, item.ID, first.ID)
+	retained, err := repo.WorkItems.DownloadWorkItemAttachment(ctx, workItemActorForAPITest(t, viewer), project.ID, item.ID, first.ID)
 	must(t, err)
-	if !bytes.Equal(retainedBytes, firstBody) {
+	if !bytes.Equal(attachmentfixture.Download(t, retained.Download), firstBody) {
 		t.Fatal("staging deadline affected the contents of a bound attachment")
 	}
 }
 
 func TestAttachmentAccessOnPostgres(t *testing.T) {
 	db := pgfixture.Open(t, t.Context())
-	repo := projectfixture.New(db)
+	var clockOffset atomic.Int64
+	now := func() time.Time { return time.Now().Add(time.Duration(clockOffset.Load())) }
+	repo := projectfixture.New(db, domainworkitem.WithFileStore(attachmentfixture.Open(t, now)))
 	admin := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID}
 	ctx := t.Context()
 	project, draft := makeAdoptedAttachmentProject(t, repo, admin)
@@ -239,6 +249,7 @@ func TestAttachmentAccessOnPostgres(t *testing.T) {
 	assertAttachmentIDs(t, saved, requiredAttachmentField, public.ID)
 	assertAttachmentTestDownload(t, repo, editor, project.ID, item.ID, public, publicBody)
 	assertAttachmentTestMissing(t, repo, admin, project.ID, item.ID, side.ID)
+	side = uploadAPITestAttachment(t, repo, editor, project.ID, "替换的补充附件.txt", sideBody)
 	item, err = repo.WorkItems.UpdateRecord(ctx, workItemActorForAPITest(t, editor), project.ID, item.ID, workitemkit.UpdateRecordTxInput{Revision: saved.Revision,
 		Values: map[string]json.RawMessage{optionalAttachmentField: attachmentFieldValue(t, side.ID)},
 	})
@@ -263,13 +274,13 @@ func TestAttachmentAccessOnPostgres(t *testing.T) {
 	appWrite := issueReviewSubscriber(t, repo.OpenPlatform, credential, []string{"work_items:write"})
 	assertAttachmentTestDownload(t, repo, appRead, project.ID, item.ID, public, publicBody)
 	assertAttachmentTestMissing(t, repo, appRead, project.ID, item.ID, internal.ID)
-	_, _, err = repo.WorkItems.DownloadWorkItemAttachment(ctx, workItemActorForAPITest(t, appWrite), project.ID, item.ID, public.ID)
+	_, err = repo.WorkItems.DownloadWorkItemAttachment(ctx, workItemActorForAPITest(t, appWrite), project.ID, item.ID, public.ID)
 	requireDomainError(t, err, http.StatusForbidden, "insufficient_scope")
-	_, err = repo.WorkItems.UploadWorkItemAttachment(ctx, workItemActorForAPITest(t, appWrite), project.ID, "无项目编辑授权.txt", []byte("不应写入"))
+	_, err = repo.WorkItems.InitiateWorkItemAttachment(ctx, workItemActorForAPITest(t, appWrite), project.ID, attachmentfixture.Input("无项目编辑授权.txt", []byte("不应写入")))
 	requireDomainError(t, err, http.StatusForbidden, "project_read_only")
 	_, err = repo.OpenPlatform.SetApplicationProjectGrant(ctx, identityTestSubject(t, admin), admin.RequestID, credential.Installation.ID, project.ID, "editor")
 	must(t, err)
-	_, err = repo.WorkItems.UploadWorkItemAttachment(ctx, workItemActorForAPITest(t, appRead), project.ID, "没有写入令牌范围.txt", []byte("只读令牌"))
+	_, err = repo.WorkItems.InitiateWorkItemAttachment(ctx, workItemActorForAPITest(t, appRead), project.ID, attachmentfixture.Input("没有写入令牌范围.txt", []byte("只读令牌")))
 	requireDomainError(t, err, http.StatusForbidden, "insufficient_scope")
 	appBody := []byte("应用只绑定自己的暂存文件")
 	appFile := uploadAPITestAttachment(t, repo, appWrite, project.ID, "应用上传.bin", appBody)
@@ -293,6 +304,11 @@ func TestAttachmentAccessOnPostgres(t *testing.T) {
 		WHERE (tenant_id,project_id,id)=($1,$2,$3)`, admin.TenantID, project.ID, item.ID)
 	must(t, err)
 	assertAttachmentTestDownload(t, repo, appRead, project.ID, item.ID, appFile, appBody)
+	signed, err := repo.WorkItems.DownloadWorkItemAttachment(ctx, workItemActorForAPITest(t, appRead), project.ID, item.ID, appFile.ID)
+	must(t, err)
+	if ttl := signed.Download.ExpiresAt.Sub(now()); ttl < 58*time.Second || ttl > time.Minute {
+		t.Fatalf("unexpected old URL lifetime: %s", ttl)
+	}
 
 	draft.Types[0].FieldBindings = slices.DeleteFunc(draft.Types[0].FieldBindings,
 		func(binding configmodel.ProjectFieldBinding) bool { return binding.FieldID == optionalAttachmentField })
@@ -308,13 +324,92 @@ func TestAttachmentAccessOnPostgres(t *testing.T) {
 	assertAttachmentTestMissing(t, repo, editor, project.ID, item.ID, public.ID)
 	assertAttachmentTestMissing(t, repo, appRead, project.ID, item.ID, appFile.ID)
 	must(t, repo.OpenPlatform.RemoveApplicationProjectGrant(ctx, identityTestSubject(t, admin), admin.RequestID, credential.Installation.ID, project.ID))
-	_, _, err = repo.WorkItems.DownloadWorkItemAttachment(ctx, workItemActorForAPITest(t, appRead), project.ID, item.ID, appFile.ID)
+	revoked, err := repo.WorkItems.DownloadWorkItemAttachment(ctx, workItemActorForAPITest(t, appRead), project.ID, item.ID, appFile.ID)
 	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
+	if revoked.Download.URL != "" || revoked.Attachment.ID != "" {
+		t.Fatal("revoked installation received an attachment grant")
+	}
+	if body := attachmentfixture.Download(t, signed.Download); !bytes.Equal(body, appBody) {
+		t.Fatal("existing signed URL did not retain access during its lifetime")
+	}
+	clockOffset.Store(int64(61 * time.Second))
+	if status, _ := attachmentfixture.Request(t, http.MethodGet, signed.Download, nil); status != http.StatusForbidden {
+		t.Fatalf("expired signed URL returned %d", status)
+	}
+}
+
+func TestAttachmentDetachAndRecycleBinRestoreOnPostgres(t *testing.T) {
+	ctx := t.Context()
+	db := pgfixture.Open(t, ctx)
+	store := attachmentfixture.Open(t, nil)
+	world := projectfixture.New(db, domainworkitem.WithFileStore(store))
+	admin := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID}
+	actor := workItemActorForAPITest(t, admin)
+	project := makeLegacyAttachmentProject(t, world, admin, "解绑附件和恢复")
+	keptBody, removedBody := []byte("保留材料"), []byte("移除材料")
+	kept := uploadAPITestAttachment(t, world, admin, project.ID, "keep.txt", keptBody)
+	removed := uploadAPITestAttachment(t, world, admin, project.ID, "remove.txt", removedBody)
+	item, err := world.WorkItems.CreateRecord(ctx, actor, project.ID, workitemkit.CreateWorkItemInput{
+		TypeID: attachmentTypeID, Title: "包含附件",
+		Values: map[string]json.RawMessage{
+			requiredAttachmentField: attachmentFieldValue(t, kept.ID),
+			optionalAttachmentField: attachmentFieldValue(t, removed.ID),
+		},
+	}, "")
+	must(t, err)
+	oldLink, err := world.WorkItems.DownloadWorkItemAttachment(ctx, actor, project.ID, item.ID, removed.ID)
+	must(t, err)
+	item, err = world.WorkItems.UpdateRecord(ctx, actor, project.ID, item.ID, workitemkit.UpdateRecordTxInput{Revision: item.Revision,
+		Values: map[string]json.RawMessage{optionalAttachmentField: attachmentFieldValue(t)},
+	})
+	must(t, err)
+	assertAttachmentTestMissing(t, world, admin, project.ID, item.ID, removed.ID)
+	if body := attachmentfixture.Download(t, oldLink.Download); !bytes.Equal(body, removedBody) {
+		t.Fatal("detaching invalidated the old signed transfer before expiration")
+	}
+	_, err = world.WorkItems.UpdateRecord(ctx, actor, project.ID, item.ID, workitemkit.UpdateRecordTxInput{Revision: item.Revision,
+		Values: map[string]json.RawMessage{optionalAttachmentField: attachmentFieldValue(t, removed.ID)},
+	})
+	requireDomainError(t, err, http.StatusBadRequest, "invalid_attachment_reference")
+	must(t, world.WorkItems.DeleteRecord(ctx, actor, project.ID, item.ID, lifecycleFixtureRevision(t, world, admin, project.ID, item.ID)))
+	_, err = world.WorkItems.DownloadWorkItemAttachment(ctx, actor, project.ID, item.ID, kept.ID)
+	requireDomainError(t, err, http.StatusNotFound, "attachment_not_found")
+
+	var removedKey string
+	must(t, db.QueryRowContext(ctx, `UPDATE project_attachments
+		SET uploaded_at=statement_timestamp()-interval '4 hours',
+			upload_expires_at=statement_timestamp()-interval '3 hours',
+			confirmed_at=statement_timestamp()-interval '4 hours',
+			detached_at=statement_timestamp()-interval '2 minutes',
+			recycle_at=statement_timestamp()-interval '1 minute'
+		WHERE (tenant_id,project_id,id)=($1,$2,$3) AND detached_at IS NOT NULL
+			AND recycle_at >= detached_at+interval '1 minute'
+		RETURNING external_file_id`, admin.TenantID, project.ID, removed.ID).Scan(&removedKey))
+	if _, err := store.Stat(ctx, removedKey); err != nil {
+		t.Fatal(err)
+	}
+	recycled, err := world.WorkItems.CleanupWorkItemAttachments(ctx)
+	must(t, err)
+	if recycled != 1 {
+		t.Fatalf("expected only detached object to be recycled, got %d", recycled)
+	}
+	if _, err := store.Stat(ctx, removedKey); !errors.Is(err, filestore.ErrNotFound) {
+		t.Fatalf("detached object's bytes were retained: %v", err)
+	}
+	var rows int
+	must(t, db.QueryRowContext(ctx, "SELECT count(*) FROM project_attachments WHERE id=$1", removed.ID).Scan(&rows))
+	if rows != 0 {
+		t.Fatal("detached attachment metadata was retained")
+	}
+	_, err = world.WorkItems.RestoreRecordFromRecycleBin(ctx, actor, project.ID, item.ID, recycleFixtureRevision(t, world, admin, project.ID, item.ID))
+	must(t, err)
+	assertAttachmentTestDownload(t, world, admin, project.ID, item.ID, kept, keptBody)
+	assertAttachmentTestMissing(t, world, admin, project.ID, item.ID, removed.ID)
 }
 
 func TestPinnedAttachmentCompatibilityOnPostgres(t *testing.T) {
 	db := pgfixture.Open(t, t.Context())
-	repo := projectfixture.New(db)
+	repo := projectfixture.New(db, domainworkitem.WithFileStore(attachmentfixture.Open(t, nil)))
 	admin := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID}
 	for _, tc := range []struct {
 		name                          string

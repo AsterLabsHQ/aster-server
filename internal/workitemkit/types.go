@@ -108,11 +108,12 @@ type FollowedRecordPage struct {
 
 // WorkItemAttachment describes an uploaded or attached binary file in a project.
 type WorkItemAttachment struct {
-	ID        string    `json:"id"`
-	FileName  string    `json:"fileName"`
-	SizeBytes int64     `json:"sizeBytes"`
-	SHA256    string    `json:"sha256"`
-	ExpiresAt time.Time `json:"expiresAt"`
+	ID          string    `json:"id"`
+	FileName    string    `json:"fileName"`
+	ContentType string    `json:"contentType"`
+	SizeBytes   int64     `json:"sizeBytes"`
+	SHA256      string    `json:"sha256"`
+	ExpiresAt   time.Time `json:"expiresAt"`
 }
 
 // ProjectRoleDefaultBinding binds one configuration binding key to member IDs.

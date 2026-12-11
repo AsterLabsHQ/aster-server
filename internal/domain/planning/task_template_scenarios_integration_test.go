@@ -9,6 +9,7 @@ import (
 	"ones.local/backend/internal/definitionkit/configmodel"
 	"ones.local/backend/internal/platform/schema"
 	"ones.local/backend/internal/testworld"
+	"ones.local/backend/internal/testworld/attachmentfixture"
 	"ones.local/backend/internal/testworld/pgfixture"
 	"ones.local/backend/internal/testworld/projectfixture"
 )
@@ -17,7 +18,7 @@ func TestPlanningTaskTemplateScenariosOnPostgres(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
 	defer cancel()
 	conn := pgfixture.Open(t, ctx)
-	world := projectfixture.New(conn)
+	world := projectfixture.New(conn, attachmentfixture.WorkItemOption(t))
 	actor := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID, RequestID: "integration"}
 
 	t.Run("task template inheritance and atomic application", func(t *testing.T) {

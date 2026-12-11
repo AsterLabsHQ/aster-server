@@ -847,7 +847,7 @@ func (access recordAccess) nodeIntentAttachments(ctx context.Context, admitted *
 		err = access.tx.QueryRowContext(ctx, `SELECT count(*),min(expires_at) FILTER (WHERE record_id IS NULL)
             FROM project_attachments
             WHERE (tenant_id,project_id)=($1,$2) AND id=ANY($5::text[])
-                AND ((record_id,field_id)=($3,$4) OR (`+stagedRecordAttachmentClaimableSQL+`))`,
+                AND (((record_id,field_id)=($3,$4) AND detached_at IS NULL) OR (`+stagedRecordAttachmentClaimableSQL+`))`,
 			access.actor.TenantID(), access.projectID, admitted.record.ID, field.ID, ids, access.actor.MemberID(), "").Scan(&count, &fieldExpiry)
 		if err != nil {
 			return sql.NullTime{}, err

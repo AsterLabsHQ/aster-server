@@ -1,18 +1,16 @@
 package api
 
 import (
-	"bytes"
 	"context"
-	"mime"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"strings"
 	"testing"
-	"time"
 
 	workitemapi "ones.local/backend/internal/api/workitem"
 	domainworkitem "ones.local/backend/internal/domain/workitem"
+	"ones.local/backend/internal/platform/filestore"
 )
 
 type workItemAttachmentHTTPStore struct {
@@ -21,73 +19,82 @@ type workItemAttachmentHTTPStore struct {
 	projectID string
 	recordID  string
 	fileID    string
-	fileName  string
-	content   []byte
+	input     domainworkitem.WorkItemAttachmentUploadInput
 	uploads   int
+	confirms  int
 }
 
-func (s *workItemAttachmentHTTPStore) UploadWorkItemAttachment(_ context.Context, actor domainworkitem.Actor, projectID, fileName string, content []byte) (domainworkitem.WorkItemAttachment, error) {
-	s.actor, s.projectID, s.fileName, s.content = actor, projectID, fileName, content
+func (s *workItemAttachmentHTTPStore) InitiateWorkItemAttachment(_ context.Context, actor domainworkitem.Actor, projectID string, input domainworkitem.WorkItemAttachmentUploadInput) (domainworkitem.WorkItemAttachmentUpload, error) {
+	s.actor, s.projectID, s.input = actor, projectID, input
 	s.uploads++
-	return domainworkitem.WorkItemAttachment{ID: "file", FileName: fileName, SizeBytes: int64(len(content)), ExpiresAt: time.Unix(1000, 0).UTC()}, nil
+	return domainworkitem.WorkItemAttachmentUpload{
+		Attachment: domainworkitem.WorkItemAttachment{ID: "file", FileName: input.FileName},
+		Upload:     filestore.SignedRequest{URL: "https://objects.example.test/put", Headers: map[string]string{"If-None-Match": "*"}},
+	}, nil
 }
 
-func (s *workItemAttachmentHTTPStore) DownloadWorkItemAttachment(_ context.Context, actor domainworkitem.Actor, projectID, recordID, fileID string) (domainworkitem.WorkItemAttachment, []byte, error) {
+func (s *workItemAttachmentHTTPStore) ConfirmWorkItemAttachment(_ context.Context, actor domainworkitem.Actor, projectID, fileID string) (domainworkitem.WorkItemAttachment, error) {
+	s.actor, s.projectID, s.fileID = actor, projectID, fileID
+	s.confirms++
+	return domainworkitem.WorkItemAttachment{ID: fileID, FileName: s.input.FileName}, nil
+}
+
+func (s *workItemAttachmentHTTPStore) DownloadWorkItemAttachment(_ context.Context, actor domainworkitem.Actor, projectID, recordID, fileID string) (domainworkitem.WorkItemAttachmentDownload, error) {
 	s.actor, s.projectID, s.recordID, s.fileID = actor, projectID, recordID, fileID
-	return domainworkitem.WorkItemAttachment{ID: fileID, FileName: s.fileName}, s.content, nil
+	return domainworkitem.WorkItemAttachmentDownload{
+		Attachment: domainworkitem.WorkItemAttachment{ID: fileID, FileName: s.input.FileName},
+		Download:   filestore.SignedRequest{URL: "https://objects.example.test/get"},
+	}, nil
 }
 
 func TestWorkItemAttachmentHTTPContract(t *testing.T) {
 	data := &workItemAttachmentHTTPStore{}
 	server := signedInTestServer(t, data)
-	const path = "/open/v1/projects/project/attachments?fileName="
+	const path = "/open/v1/projects/project/attachments"
+	const confirm = path + "/file:confirm"
+	const download = "/open/v1/projects/project/records/" + httpTestRecordID + "/attachments/file"
+	const fileName = "需求 评审.txt"
+	const checksum = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+	call := func(method, path, mediaType, body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		req.Header.Set("Content-Type", mediaType)
+		response := httptest.NewRecorder()
+		server.ServeHTTP(response, req)
+		return response
+	}
 	for _, tc := range []struct {
-		name        string
-		path        string
-		mediaType   string
-		chunked     bool
-		body        []byte
-		status      int
-		messageCode string
+		name, path, mediaType, body, code string
+		status                            int
 	}{
-		{name: "one file name", path: path + "a.txt&fileName=b.txt", mediaType: workitemapi.AttachmentMediaType, status: 400, messageCode: "invalid_attachment_filename"},
-		{name: "binary type", path: path + "a.txt", mediaType: "text/plain", status: 415, messageCode: "unsupported_media_type"},
-		{name: "known oversize", path: path + "a.txt", mediaType: workitemapi.AttachmentMediaType, body: make([]byte, domainworkitem.MaxWorkItemAttachmentBytes+1), status: 413, messageCode: "body_too_large"},
-		{name: "streamed oversize", path: path + "a.txt", mediaType: workitemapi.AttachmentMediaType, chunked: true, body: make([]byte, domainworkitem.MaxWorkItemAttachmentBytes+1), status: 413, messageCode: "body_too_large"},
+		{"binary upload rejected", path, "application/octet-stream", "abc", "unsupported_media_type", 415},
+		{"unknown metadata rejected", path, "application/json", `{"content":"abc"}`, "invalid_json", 400},
+		{"duplicate metadata rejected", path, "application/json", `{"sizeBytes":1,"sizeBytes":2}`, "invalid_json", 400},
+		{"confirmation body rejected", confirm, "application/json", `{}`, "unexpected_request_body", 400},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			request := httptest.NewRequest(http.MethodPost, tc.path, bytes.NewReader(tc.body))
-			if tc.chunked {
-				request.ContentLength = -1
-			}
-			request.Header.Set("Content-Type", tc.mediaType)
-			response := httptest.NewRecorder()
-			server.ServeHTTP(response, request)
-			if response.Code != tc.status || !strings.Contains(response.Body.String(), tc.messageCode) || data.uploads != 0 {
-				t.Fatalf("invalid upload returned %d %s, store calls: %d", response.Code, response.Body, data.uploads)
+			response := call(http.MethodPost, tc.path, tc.mediaType, tc.body)
+			if response.Code != tc.status || !strings.Contains(response.Body.String(), tc.code) || data.uploads != 0 || data.confirms != 0 {
+				t.Fatalf("unexpected response %d %s, upload=%d confirm=%d", response.Code, response.Body, data.uploads, data.confirms)
 			}
 		})
 	}
 
-	fileName := "需求 评审.txt"
-	content := []byte{0, 0xff, 0x0a, 0x7f}
-	upload := httptest.NewRequest(http.MethodPost, path+url.QueryEscape(fileName), bytes.NewReader(content))
-	upload.Header.Set("Content-Type", workitemapi.AttachmentMediaType)
-	response := httptest.NewRecorder()
-	server.ServeHTTP(response, upload)
-	if response.Code != 201 || !strings.Contains(response.Body.String(), `"id":"file"`) || data.uploads != 1 ||
-		data.actor.MemberID() != "member" || data.actor.RequestID == "" || data.projectID != "project" || data.fileName != fileName || !bytes.Equal(data.content, content) {
-		t.Fatalf("upload returned %d %s or lost request data", response.Code, response.Body)
+	response := call(http.MethodPost, path, "application/json", `{"fileName":"`+fileName+`","contentType":"text/plain","sizeBytes":3,"sha256":"`+checksum+`"}`)
+	var issued map[string]json.RawMessage
+	if response.Code != http.StatusCreated || response.Header().Get("Cache-Control") != "no-store" ||
+		json.Unmarshal(response.Body.Bytes(), &issued) != nil || !strings.Contains(string(issued["upload"]), `"url":"https://objects.example.test/put"`) ||
+		data.uploads != 1 || data.actor.MemberID() != "member" || data.actor.RequestID == "" || data.projectID != "project" ||
+		data.input.FileName != fileName || data.input.ContentType != "text/plain" || data.input.SizeBytes != 3 || data.input.SHA256 != checksum {
+		t.Fatalf("unexpected reservation response %d %s", response.Code, response.Body)
 	}
-
-	download := httptest.NewRequest(http.MethodGet, "/open/v1/projects/project/records/"+httpTestRecordID+"/attachments/file", nil)
-	response = httptest.NewRecorder()
-	server.ServeHTTP(response, download)
-	headers := response.Result().Header
-	disposition, params, err := mime.ParseMediaType(headers.Get("Content-Disposition"))
-	if response.Code != 200 || !bytes.Equal(response.Body.Bytes(), content) || headers.Get("Content-Type") != workitemapi.AttachmentMediaType ||
-		headers.Get("Cache-Control") != "no-store" || headers.Get("X-Content-Type-Options") != "nosniff" ||
-		err != nil || disposition != "attachment" || params["filename"] != fileName || data.recordID != httpTestRecordID || data.fileID != "file" {
-		t.Fatalf("download returned %d with unexpected headers or data: %v", response.Code, headers)
+	response = call(http.MethodPost, confirm, "", "")
+	if response.Code != http.StatusOK || data.confirms != 1 || data.fileID != "file" || !strings.Contains(response.Body.String(), `"id":"file"`) {
+		t.Fatalf("unexpected confirmation response %d %s", response.Code, response.Body)
+	}
+	response = call(http.MethodGet, download, "", "")
+	if response.Code != http.StatusOK || response.Header().Get("Cache-Control") != "no-store" ||
+		data.recordID != httpTestRecordID || data.fileID != "file" ||
+		!strings.Contains(response.Body.String(), `"download":{"url":"https://objects.example.test/get"`) {
+		t.Fatalf("unexpected download grant response %d %s", response.Code, response.Body)
 	}
 }

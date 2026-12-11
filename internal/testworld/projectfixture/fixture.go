@@ -48,13 +48,13 @@ type World struct {
 	WorkItemQuery *queryworkitem.Service
 }
 
-func New(conn *sql.DB) *World {
+func New(conn *sql.DB, workItemOptions ...workitem.Option) *World {
 	tx := platformdb.NewTxManager(conn)
 	crossSpace := api.NewCrossSpaceService(conn)
 	hooks := crossSpace.Hooks()
 	deactivation := api.NewDefinitionService(tx, nil, hooks).ApplyProjectMemberDeactivation
 	identities := identity.NewService(tx, identity.WithProjectMemberDeactivation(deactivation))
-	workItems := api.NewWorkItemService(tx, hooks)
+	workItems := api.NewWorkItemService(tx, hooks, workItemOptions...)
 	planningService := api.NewPlanningService(tx)
 	return &World{
 		Automation:    api.NewAutomationService(conn),

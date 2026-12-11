@@ -205,6 +205,7 @@ type Config struct {
 	OIDC      OIDCConfig
 	Worker    WorkerConfig
 	Migrate   MigrateConfig
+	FileStore FileStoreConfig
 	Telemetry TelemetryConfig
 }
 
@@ -277,6 +278,10 @@ func Load(role Role, getenv func(string) string) (Config, error) {
 		loadWorkerConfig(&cfg.Worker, 15*time.Second, time.Second, getenv, addIssue)
 	}
 
+	switch role {
+	case RoleServe, RoleWorkflowJobs:
+		loadFileStoreConfig(&cfg.FileStore, getenv, addIssue)
+	}
 	loadDatabaseConfig(&cfg.Database, getenv, addIssue)
 	loadTelemetryConfig(&cfg.Telemetry, getenv, addIssue)
 
@@ -290,6 +295,7 @@ func Load(role Role, getenv func(string) string) (Config, error) {
 func (c Config) LogAttrs() []slog.Attr {
 	attrs := []slog.Attr{
 		slog.String("role", string(c.Role)),
+		slog.String("filestore_driver", c.FileStore.Driver),
 		slog.String("db_target", c.Database.RedactedURL()),
 		slog.Int("db_max_open_conns", c.Database.MaxOpenConns),
 		slog.Int("db_max_idle_conns", c.Database.MaxIdleConns),

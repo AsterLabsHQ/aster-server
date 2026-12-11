@@ -220,6 +220,7 @@ HTTP credentials control entry to the handler. Domain policies control which obj
 | POST | `/open/v1/projects/recycle-bin/{projectId}:restore` | member-only | member-session, member-token | — |
 | DELETE | `/open/v1/projects/{projectId}` | member-only | member-session, member-token | — |
 | POST | `/open/v1/projects/{projectId}/attachments` | installation | member-session, member-token, installation-token | work_items:write |
+| POST | `/open/v1/projects/{projectId}/attachments/{attachmentId}:confirm` | installation | member-session, member-token, installation-token | work_items:write |
 | GET | `/open/v1/projects/{projectId}/automation-executors` | member-only | member-session, member-token | — |
 | GET | `/open/v1/projects/{projectId}/automation-rules` | member-only | member-session, member-token | — |
 | DELETE | `/open/v1/projects/{projectId}/automation-rules/{ruleId}` | member-only | member-session, member-token | — |
@@ -557,6 +558,7 @@ HTTP credentials control entry to the handler. Domain policies control which obj
 | --- | --- |
 | `CleanupExpiredMemberSessions` | Delete only expired member sessions using a bounded maintenance batch |
 | `CleanupExpiredRecordImports` | Release expired imports and remove expired preview payloads using a bounded maintenance batch |
+| `CleanupWorkItemAttachments` | Recycle expired unbound or detached attachment objects in bounded batches |
 | `RunNextCrossProjectNodeStart` | Reconcile plan work against current cross-project scheduling authority |
 | `RunNextCrossSpaceSync` | Run approved cross-space synchronization against current grants and queue proof |
 | `RunNextProjectWorkflowUpgrade` | Apply eligible published workflow upgrades using current project state |

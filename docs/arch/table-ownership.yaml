@@ -2,7 +2,7 @@
 version: 1
 baseline: 0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5
 sql_file: internal/platform/schema/migrations/0001_baseline.sql
-sql_sha256: 924450d26faa45f6f300e67bdd1ba506dfce375c27b20247d455a065494b3bd4
+sql_sha256: fc1e076122ee6bd7a21563edc9f2d1f72be3a46088431047220ffce693a26a5c
 tier_policy:
   A: 单表技术约束，保留在数据库层
   B: 授权、时间戳或版本安全护栏，写路径收敛前保留
@@ -72,7 +72,7 @@ tables:
     source: internal/platform/schema/migrations/0001_baseline.sql:1806
   - name: background_job_leases
     owner: platform
-    source: internal/platform/schema/migrations/0001_baseline.sql:6916
+    source: internal/platform/schema/migrations/0001_baseline.sql:6940
   - name: cross_project_node_start_jobs
     owner: planning
     source: internal/platform/schema/migrations/0001_baseline.sql:1817
@@ -150,7 +150,7 @@ tables:
     source: internal/platform/schema/migrations/0001_baseline.sql:2379
   - name: job_delivery_scopes
     owner: platform
-    source: internal/platform/schema/migrations/0001_baseline.sql:6936
+    source: internal/platform/schema/migrations/0001_baseline.sql:6960
   - name: member_access_tokens
     owner: identity
     source: internal/platform/schema/migrations/0001_baseline.sql:2400
@@ -180,10 +180,10 @@ tables:
     source: internal/platform/schema/migrations/0001_baseline.sql:2550
   - name: member_record_import_notifications
     owner: notification
-    source: internal/platform/schema/migrations/0001_baseline.sql:6812
+    source: internal/platform/schema/migrations/0001_baseline.sql:6836
   - name: member_review_issue_notifications
     owner: notification
-    source: internal/platform/schema/migrations/0001_baseline.sql:6574
+    source: internal/platform/schema/migrations/0001_baseline.sql:6598
   - name: member_sessions
     owner: identity
     source: internal/platform/schema/migrations/0001_baseline.sql:2558
@@ -192,19 +192,19 @@ tables:
     source: internal/platform/schema/migrations/0001_baseline.sql:2574
   - name: metric_board_group_grants
     owner: views
-    source: internal/platform/schema/migrations/0001_baseline.sql:6375
+    source: internal/platform/schema/migrations/0001_baseline.sql:6399
   - name: metric_board_member_grants
     owner: views
-    source: internal/platform/schema/migrations/0001_baseline.sql:6357
+    source: internal/platform/schema/migrations/0001_baseline.sql:6381
   - name: metric_boards
     owner: views
-    source: internal/platform/schema/migrations/0001_baseline.sql:6312
+    source: internal/platform/schema/migrations/0001_baseline.sql:6336
   - name: metric_chart_snapshot_streams
     owner: views
-    source: internal/platform/schema/migrations/0001_baseline.sql:6411
+    source: internal/platform/schema/migrations/0001_baseline.sql:6435
   - name: metric_chart_snapshots
     owner: views
-    source: internal/platform/schema/migrations/0001_baseline.sql:6444
+    source: internal/platform/schema/migrations/0001_baseline.sql:6468
   - name: metric_charts
     owner: views
     source: internal/platform/schema/migrations/0001_baseline.sql:2609
@@ -213,10 +213,10 @@ tables:
     source: internal/platform/schema/migrations/0001_baseline.sql:2594
   - name: notification_channel_deliveries
     owner: notification
-    source: internal/platform/schema/migrations/0001_baseline.sql:3057
+    source: internal/platform/schema/migrations/0001_baseline.sql:3079
   - name: notification_channels
     owner: notification
-    source: internal/platform/schema/migrations/0001_baseline.sql:3019
+    source: internal/platform/schema/migrations/0001_baseline.sql:3041
   - name: panorama_view_group_grants
     owner: views
     source: internal/platform/schema/migrations/0001_baseline.sql:2648
@@ -234,331 +234,331 @@ tables:
     source: internal/platform/schema/migrations/0001_baseline.sql:2696
   - name: platform_admins
     owner: identity
-    source: internal/platform/schema/migrations/0001_baseline.sql:6474
+    source: internal/platform/schema/migrations/0001_baseline.sql:6498
   - name: platform_holiday_calendar_days
     owner: planning
-    source: internal/platform/schema/migrations/0001_baseline.sql:6491
+    source: internal/platform/schema/migrations/0001_baseline.sql:6515
   - name: platform_holiday_calendars
     owner: planning
-    source: internal/platform/schema/migrations/0001_baseline.sql:6479
+    source: internal/platform/schema/migrations/0001_baseline.sql:6503
   - name: project_attachments
     owner: workitem
     source: internal/platform/schema/migrations/0001_baseline.sql:2703
   - name: project_config_revisions
     owner: definition
-    source: internal/platform/schema/migrations/0001_baseline.sql:2727
+    source: internal/platform/schema/migrations/0001_baseline.sql:2749
   - name: project_creation_idempotency
     owner: definition
-    source: internal/platform/schema/migrations/0001_baseline.sql:2745
+    source: internal/platform/schema/migrations/0001_baseline.sql:2767
   - name: project_cross_project_date_rule_bindings
     owner: planning
-    source: internal/platform/schema/migrations/0001_baseline.sql:2756
+    source: internal/platform/schema/migrations/0001_baseline.sql:2778
   - name: project_cross_space_field_binding_revisions
     owner: crossspace
-    source: internal/platform/schema/migrations/0001_baseline.sql:2765
+    source: internal/platform/schema/migrations/0001_baseline.sql:2787
   - name: project_cross_space_field_bindings
     owner: crossspace
-    source: internal/platform/schema/migrations/0001_baseline.sql:2772
+    source: internal/platform/schema/migrations/0001_baseline.sql:2794
   - name: project_definition_drafts
     owner: definition
-    source: internal/platform/schema/migrations/0001_baseline.sql:2784
+    source: internal/platform/schema/migrations/0001_baseline.sql:2806
   - name: project_members
     owner: definition
-    source: internal/platform/schema/migrations/0001_baseline.sql:2797
+    source: internal/platform/schema/migrations/0001_baseline.sql:2819
   - name: project_record_flows
     owner: definition
-    source: internal/platform/schema/migrations/0001_baseline.sql:2805
+    source: internal/platform/schema/migrations/0001_baseline.sql:2827
   - name: project_record_number_series
     owner: workitem
-    source: internal/platform/schema/migrations/0001_baseline.sql:2815
+    source: internal/platform/schema/migrations/0001_baseline.sql:2837
   - name: project_role_default_binding_members
     owner: workitem
-    source: internal/platform/schema/migrations/0001_baseline.sql:2826
+    source: internal/platform/schema/migrations/0001_baseline.sql:2848
   - name: project_role_default_binding_revisions
     owner: workitem
-    source: internal/platform/schema/migrations/0001_baseline.sql:2834
+    source: internal/platform/schema/migrations/0001_baseline.sql:2856
   - name: project_template_drafts
     owner: definition
-    source: internal/platform/schema/migrations/0001_baseline.sql:2841
+    source: internal/platform/schema/migrations/0001_baseline.sql:2863
   - name: project_template_lifecycle_audit
     owner: definition
-    source: internal/platform/schema/migrations/0001_baseline.sql:2860
+    source: internal/platform/schema/migrations/0001_baseline.sql:2882
   - name: project_template_project_bindings
     owner: definition
-    source: internal/platform/schema/migrations/0001_baseline.sql:5740
+    source: internal/platform/schema/migrations/0001_baseline.sql:5764
   - name: project_template_revisions
     owner: definition
-    source: internal/platform/schema/migrations/0001_baseline.sql:2872
+    source: internal/platform/schema/migrations/0001_baseline.sql:2894
   - name: project_template_upgrade_drafts
     owner: definition
-    source: internal/platform/schema/migrations/0001_baseline.sql:5749
+    source: internal/platform/schema/migrations/0001_baseline.sql:5773
   - name: project_templates
     owner: definition
-    source: internal/platform/schema/migrations/0001_baseline.sql:2894
+    source: internal/platform/schema/migrations/0001_baseline.sql:2916
   - name: project_type_detail_chart_ids
     owner: views
-    source: internal/platform/schema/migrations/0001_baseline.sql:6391
+    source: internal/platform/schema/migrations/0001_baseline.sql:6415
   - name: project_view_group_grants
     owner: views
-    source: internal/platform/schema/migrations/0001_baseline.sql:2918
+    source: internal/platform/schema/migrations/0001_baseline.sql:2940
   - name: project_view_member_grants
     owner: views
-    source: internal/platform/schema/migrations/0001_baseline.sql:2927
+    source: internal/platform/schema/migrations/0001_baseline.sql:2949
   - name: project_view_records
     owner: views
-    source: internal/platform/schema/migrations/0001_baseline.sql:2936
+    source: internal/platform/schema/migrations/0001_baseline.sql:2958
   - name: project_views
     owner: views
-    source: internal/platform/schema/migrations/0001_baseline.sql:2944
+    source: internal/platform/schema/migrations/0001_baseline.sql:2966
   - name: project_workflow_upgrade_jobs
     owner: definition
-    source: internal/platform/schema/migrations/0001_baseline.sql:5608
+    source: internal/platform/schema/migrations/0001_baseline.sql:5632
   - name: project_workflow_upgrade_results
     owner: definition
-    source: internal/platform/schema/migrations/0001_baseline.sql:5630
+    source: internal/platform/schema/migrations/0001_baseline.sql:5654
   - name: projects
     owner: definition
     source: internal/platform/schema/migrations/0001_baseline.sql:1438
   - name: record_assignees
     owner: workitem
-    source: internal/platform/schema/migrations/0001_baseline.sql:2971
+    source: internal/platform/schema/migrations/0001_baseline.sql:2993
   - name: record_assignment_clocks
     owner: workitem
-    source: internal/platform/schema/migrations/0001_baseline.sql:3522
+    source: internal/platform/schema/migrations/0001_baseline.sql:3544
   - name: record_comment_mentions
     owner: workitem
-    source: internal/platform/schema/migrations/0001_baseline.sql:3107
+    source: internal/platform/schema/migrations/0001_baseline.sql:3129
   - name: record_comments
     owner: workitem
-    source: internal/platform/schema/migrations/0001_baseline.sql:2989
+    source: internal/platform/schema/migrations/0001_baseline.sql:3011
   - name: record_field_clocks
     owner: workitem
-    source: internal/platform/schema/migrations/0001_baseline.sql:3531
+    source: internal/platform/schema/migrations/0001_baseline.sql:3553
   - name: record_followers
     owner: workitem
-    source: internal/platform/schema/migrations/0001_baseline.sql:2978
+    source: internal/platform/schema/migrations/0001_baseline.sql:3000
   - name: record_import_rows
     owner: importexport
-    source: internal/platform/schema/migrations/0001_baseline.sql:6775
+    source: internal/platform/schema/migrations/0001_baseline.sql:6799
   - name: record_import_sessions
     owner: importexport
-    source: internal/platform/schema/migrations/0001_baseline.sql:6669
+    source: internal/platform/schema/migrations/0001_baseline.sql:6693
   - name: record_links
     owner: workitem
-    source: internal/platform/schema/migrations/0001_baseline.sql:3007
+    source: internal/platform/schema/migrations/0001_baseline.sql:3029
   - name: record_node_assignees
     owner: workitem
-    source: internal/platform/schema/migrations/0001_baseline.sql:3121
+    source: internal/platform/schema/migrations/0001_baseline.sql:3143
   - name: record_node_attempts
     owner: workitem
-    source: internal/platform/schema/migrations/0001_baseline.sql:3133
+    source: internal/platform/schema/migrations/0001_baseline.sql:3155
   - name: record_node_intent_items
     owner: workitem
-    source: internal/platform/schema/migrations/0001_baseline.sql:6866
+    source: internal/platform/schema/migrations/0001_baseline.sql:6890
   - name: record_node_intents
     owner: workitem
-    source: internal/platform/schema/migrations/0001_baseline.sql:6835
+    source: internal/platform/schema/migrations/0001_baseline.sql:6859
   - name: record_node_personal_plan_revisions
     owner: planning
-    source: internal/platform/schema/migrations/0001_baseline.sql:3162
+    source: internal/platform/schema/migrations/0001_baseline.sql:3184
   - name: record_node_review_stamps
     owner: review
-    source: internal/platform/schema/migrations/0001_baseline.sql:3209
+    source: internal/platform/schema/migrations/0001_baseline.sql:3231
   - name: record_node_roster_stamps
     owner: workitem
-    source: internal/platform/schema/migrations/0001_baseline.sql:3499
+    source: internal/platform/schema/migrations/0001_baseline.sql:3521
   - name: record_node_task_bindings
     owner: planning
-    source: internal/platform/schema/migrations/0001_baseline.sql:3195
+    source: internal/platform/schema/migrations/0001_baseline.sql:3217
   - name: record_plan_activity_dependencies
     owner: planning
-    source: internal/platform/schema/migrations/0001_baseline.sql:3221
+    source: internal/platform/schema/migrations/0001_baseline.sql:3243
   - name: record_plan_activity_durations
     owner: planning
-    source: internal/platform/schema/migrations/0001_baseline.sql:3249
+    source: internal/platform/schema/migrations/0001_baseline.sql:3271
   - name: record_plan_baselines
     owner: planning
-    source: internal/platform/schema/migrations/0001_baseline.sql:6503
+    source: internal/platform/schema/migrations/0001_baseline.sql:6527
   - name: record_plan_draft_cells
     owner: planning
-    source: internal/platform/schema/migrations/0001_baseline.sql:3276
+    source: internal/platform/schema/migrations/0001_baseline.sql:3298
   - name: record_plan_drafts
     owner: planning
-    source: internal/platform/schema/migrations/0001_baseline.sql:3268
+    source: internal/platform/schema/migrations/0001_baseline.sql:3290
   - name: record_plan_generated_deliverables
     owner: planning
-    source: internal/platform/schema/migrations/0001_baseline.sql:3305
+    source: internal/platform/schema/migrations/0001_baseline.sql:3327
   - name: record_plan_pending_date_rules
     owner: planning
-    source: internal/platform/schema/migrations/0001_baseline.sql:3511
+    source: internal/platform/schema/migrations/0001_baseline.sql:3533
   - name: record_plan_revisions
     owner: planning
-    source: internal/platform/schema/migrations/0001_baseline.sql:3346
+    source: internal/platform/schema/migrations/0001_baseline.sql:3368
   - name: record_plan_schedule_applications
     owner: planning
-    source: internal/platform/schema/migrations/0001_baseline.sql:3365
+    source: internal/platform/schema/migrations/0001_baseline.sql:3387
   - name: record_plan_template_date_rules
     owner: planning
-    source: internal/platform/schema/migrations/0001_baseline.sql:3380
+    source: internal/platform/schema/migrations/0001_baseline.sql:3402
   - name: record_related_view_settings
     owner: views
-    source: internal/platform/schema/migrations/0001_baseline.sql:6289
+    source: internal/platform/schema/migrations/0001_baseline.sql:6313
   - name: record_review_issues
     owner: review
-    source: internal/platform/schema/migrations/0001_baseline.sql:6530
+    source: internal/platform/schema/migrations/0001_baseline.sql:6554
   - name: record_role_assignments
     owner: workitem
-    source: internal/platform/schema/migrations/0001_baseline.sql:3410
+    source: internal/platform/schema/migrations/0001_baseline.sql:3432
   - name: record_workflow_migrations
     owner: workitem
-    source: internal/platform/schema/migrations/0001_baseline.sql:3418
+    source: internal/platform/schema/migrations/0001_baseline.sql:3440
   - name: records
     owner: workitem
-    source: internal/platform/schema/migrations/0001_baseline.sql:3438
+    source: internal/platform/schema/migrations/0001_baseline.sql:3460
   - name: relation_defs
     owner: definition
-    source: internal/platform/schema/migrations/0001_baseline.sql:3541
+    source: internal/platform/schema/migrations/0001_baseline.sql:3563
   - name: search_documents
     owner: search
-    source: internal/platform/schema/migrations/0001_baseline.sql:6617
+    source: internal/platform/schema/migrations/0001_baseline.sql:6641
   - name: search_recent_items
     owner: search
-    source: internal/platform/schema/migrations/0001_baseline.sql:6650
+    source: internal/platform/schema/migrations/0001_baseline.sql:6674
   - name: space_access_policies
     owner: definition
-    source: internal/platform/schema/migrations/0001_baseline.sql:3608
+    source: internal/platform/schema/migrations/0001_baseline.sql:3630
   - name: space_access_policy_approvers
     owner: definition
-    source: internal/platform/schema/migrations/0001_baseline.sql:3615
+    source: internal/platform/schema/migrations/0001_baseline.sql:3637
   - name: space_access_request_recipients
     owner: definition
-    source: internal/platform/schema/migrations/0001_baseline.sql:3621
+    source: internal/platform/schema/migrations/0001_baseline.sql:3643
   - name: space_access_requests
     owner: definition
-    source: internal/platform/schema/migrations/0001_baseline.sql:3628
+    source: internal/platform/schema/migrations/0001_baseline.sql:3650
   - name: space_audit_events
     owner: definition
     source: internal/platform/schema/migrations/0001_baseline.sql:1364
   - name: space_business_line_directories
     owner: definition
-    source: internal/platform/schema/migrations/0001_baseline.sql:3647
+    source: internal/platform/schema/migrations/0001_baseline.sql:3669
   - name: space_business_line_node_grant_revisions
     owner: definition
-    source: internal/platform/schema/migrations/0001_baseline.sql:3654
+    source: internal/platform/schema/migrations/0001_baseline.sql:3676
   - name: space_business_line_node_grants
     owner: definition
-    source: internal/platform/schema/migrations/0001_baseline.sql:3662
+    source: internal/platform/schema/migrations/0001_baseline.sql:3684
   - name: space_business_lines
     owner: definition
-    source: internal/platform/schema/migrations/0001_baseline.sql:3672
+    source: internal/platform/schema/migrations/0001_baseline.sql:3694
   - name: space_department_grant_revisions
     owner: definition
-    source: internal/platform/schema/migrations/0001_baseline.sql:3690
+    source: internal/platform/schema/migrations/0001_baseline.sql:3712
   - name: space_department_grants
     owner: definition
-    source: internal/platform/schema/migrations/0001_baseline.sql:3697
+    source: internal/platform/schema/migrations/0001_baseline.sql:3719
   - name: space_event_outbox
     owner: eventkit
     source: internal/platform/schema/migrations/0001_baseline.sql:1380
   - name: space_members
     owner: definition
-    source: internal/platform/schema/migrations/0001_baseline.sql:3705
+    source: internal/platform/schema/migrations/0001_baseline.sql:3727
   - name: spaces
     owner: definition
     source: internal/platform/schema/migrations/0001_baseline.sql:1402
   - name: task_dependencies
     owner: planning
-    source: internal/platform/schema/migrations/0001_baseline.sql:3761
+    source: internal/platform/schema/migrations/0001_baseline.sql:3783
   - name: task_template_applications
     owner: planning
-    source: internal/platform/schema/migrations/0001_baseline.sql:3773
+    source: internal/platform/schema/migrations/0001_baseline.sql:3795
   - name: tasks
     owner: planning
-    source: internal/platform/schema/migrations/0001_baseline.sql:3786
+    source: internal/platform/schema/migrations/0001_baseline.sql:3808
   - name: tenant_admins
     owner: identity
-    source: internal/platform/schema/migrations/0001_baseline.sql:3797
+    source: internal/platform/schema/migrations/0001_baseline.sql:3819
   - name: tenant_department_ancestors
     owner: identity
-    source: internal/platform/schema/migrations/0001_baseline.sql:3713
+    source: internal/platform/schema/migrations/0001_baseline.sql:3735
   - name: tenant_department_members
     owner: identity
-    source: internal/platform/schema/migrations/0001_baseline.sql:3719
+    source: internal/platform/schema/migrations/0001_baseline.sql:3741
   - name: tenant_departments
     owner: identity
-    source: internal/platform/schema/migrations/0001_baseline.sql:3803
+    source: internal/platform/schema/migrations/0001_baseline.sql:3825
   - name: tenant_member_audit_events
     owner: identity
-    source: internal/platform/schema/migrations/0001_baseline.sql:3819
+    source: internal/platform/schema/migrations/0001_baseline.sql:3841
   - name: tenant_member_reporting_lines
     owner: identity
-    source: internal/platform/schema/migrations/0001_baseline.sql:3833
+    source: internal/platform/schema/migrations/0001_baseline.sql:3855
   - name: tenant_members
     owner: identity
-    source: internal/platform/schema/migrations/0001_baseline.sql:3725
+    source: internal/platform/schema/migrations/0001_baseline.sql:3747
   - name: tenant_organization_directories
     owner: identity
-    source: internal/platform/schema/migrations/0001_baseline.sql:3840
+    source: internal/platform/schema/migrations/0001_baseline.sql:3862
   - name: tenant_organization_directory_events
     owner: identity
-    source: internal/platform/schema/migrations/0001_baseline.sql:3846
+    source: internal/platform/schema/migrations/0001_baseline.sql:3868
   - name: tenant_permission_group_departments
     owner: identity
-    source: internal/platform/schema/migrations/0001_baseline.sql:3857
+    source: internal/platform/schema/migrations/0001_baseline.sql:3879
   - name: tenant_permission_group_events
     owner: identity
-    source: internal/platform/schema/migrations/0001_baseline.sql:3882
+    source: internal/platform/schema/migrations/0001_baseline.sql:3904
   - name: tenant_permission_group_members
     owner: identity
-    source: internal/platform/schema/migrations/0001_baseline.sql:3863
+    source: internal/platform/schema/migrations/0001_baseline.sql:3885
   - name: tenant_permission_groups
     owner: identity
-    source: internal/platform/schema/migrations/0001_baseline.sql:3896
+    source: internal/platform/schema/migrations/0001_baseline.sql:3918
   - name: tenant_planning_team_departments
     owner: planning
-    source: internal/platform/schema/migrations/0001_baseline.sql:3910
+    source: internal/platform/schema/migrations/0001_baseline.sql:3932
   - name: tenant_planning_team_events
     owner: planning
-    source: internal/platform/schema/migrations/0001_baseline.sql:3940
+    source: internal/platform/schema/migrations/0001_baseline.sql:3962
   - name: tenant_planning_team_members
     owner: planning
-    source: internal/platform/schema/migrations/0001_baseline.sql:3916
+    source: internal/platform/schema/migrations/0001_baseline.sql:3938
   - name: tenant_planning_team_spaces
     owner: planning
-    source: internal/platform/schema/migrations/0001_baseline.sql:3954
+    source: internal/platform/schema/migrations/0001_baseline.sql:3976
   - name: tenant_planning_teams
     owner: planning
-    source: internal/platform/schema/migrations/0001_baseline.sql:3960
+    source: internal/platform/schema/migrations/0001_baseline.sql:3982
   - name: tenant_work_calendar_revisions
     owner: planning
-    source: internal/platform/schema/migrations/0001_baseline.sql:3978
+    source: internal/platform/schema/migrations/0001_baseline.sql:4000
   - name: tenants
     owner: identity
-    source: internal/platform/schema/migrations/0001_baseline.sql:4002
+    source: internal/platform/schema/migrations/0001_baseline.sql:4024
   - name: user_account_audit_events
     owner: identity
-    source: internal/platform/schema/migrations/0001_baseline.sql:4118
+    source: internal/platform/schema/migrations/0001_baseline.sql:4140
   - name: user_contacts
     owner: identity
-    source: internal/platform/schema/migrations/0001_baseline.sql:4012
+    source: internal/platform/schema/migrations/0001_baseline.sql:4034
   - name: user_password_logins
     owner: identity
-    source: internal/platform/schema/migrations/0001_baseline.sql:4029
+    source: internal/platform/schema/migrations/0001_baseline.sql:4051
   - name: user_password_setups
     owner: identity
-    source: internal/platform/schema/migrations/0001_baseline.sql:4042
+    source: internal/platform/schema/migrations/0001_baseline.sql:4064
   - name: users
     owner: identity
-    source: internal/platform/schema/migrations/0001_baseline.sql:4057
+    source: internal/platform/schema/migrations/0001_baseline.sql:4079
   - name: work_item_type_reuse_components
     owner: definition
-    source: internal/platform/schema/migrations/0001_baseline.sql:5822
+    source: internal/platform/schema/migrations/0001_baseline.sql:5846
   - name: work_item_type_reuses
     owner: definition
-    source: internal/platform/schema/migrations/0001_baseline.sql:5772
+    source: internal/platform/schema/migrations/0001_baseline.sql:5796
   - name: work_time_entries
     owner: planning
-    source: internal/platform/schema/migrations/0001_baseline.sql:4143
+    source: internal/platform/schema/migrations/0001_baseline.sql:4165
 migration_ledger:
   name: schema_migrations
   owner: platform
@@ -573,26 +573,26 @@ views:
     reads:
       - active_spaces
   - name: runtime_table_write_policy
-    source: internal/platform/schema/migrations/0001_baseline.sql:3561
+    source: internal/platform/schema/migrations/0001_baseline.sql:3583
   - name: runtime_schema_status
-    source: internal/platform/schema/migrations/0001_baseline.sql:3566
+    source: internal/platform/schema/migrations/0001_baseline.sql:3588
     reads:
       - runtime_table_write_policy
   - name: tenant_permission_group_effective_members
-    source: internal/platform/schema/migrations/0001_baseline.sql:3869
+    source: internal/platform/schema/migrations/0001_baseline.sql:3891
     reads:
       - tenant_department_ancestors
       - tenant_department_members
       - tenant_permission_group_members
   - name: tenant_planning_team_effective_members
-    source: internal/platform/schema/migrations/0001_baseline.sql:3922
+    source: internal/platform/schema/migrations/0001_baseline.sql:3944
     reads:
       - tenant_department_ancestors
       - tenant_department_members
       - tenant_members
       - tenant_planning_team_members
   - name: space_effective_members
-    source: internal/platform/schema/migrations/0001_baseline.sql:4099
+    source: internal/platform/schema/migrations/0001_baseline.sql:4121
     reads:
       - space_department_grants
       - space_members
@@ -1083,7 +1083,7 @@ functions:
   - name: rotate_node_intent_grant_stamp
     signature: rotate_node_intent_grant_stamp()
     owner: authz
-    source: internal/platform/schema/migrations/0001_baseline.sql:6893
+    source: internal/platform/schema/migrations/0001_baseline.sql:6917
     language: plpgsql
     definition_sha256: 00515315b581084c9d510b39ecd13a6422dd199d2152c6658df90c743e97670b
     mutates_new_row: true
@@ -1203,7 +1203,7 @@ triggers:
     function: rotate_plan_edge_mutation_stamp
     function_owner: planning
     tier: B
-    source: internal/platform/schema/migrations/0001_baseline.sql:4974
+    source: internal/platform/schema/migrations/0001_baseline.sql:4998
     definition_sha256: 364c7f1b0bbea5ac44a743a0dbe739337c412e5b79326901737daa911d08bb33
     events: before update
     scope: row
@@ -1216,7 +1216,7 @@ triggers:
     function: rotate_plan_edge_mutation_stamp
     function_owner: planning
     tier: B
-    source: internal/platform/schema/migrations/0001_baseline.sql:4973
+    source: internal/platform/schema/migrations/0001_baseline.sql:4997
     definition_sha256: e71d03290358e122ffeaec23b5716bfa06e949ed8bb3d3daaa3c6afb9806effa
     events: before update
     scope: row
@@ -1229,7 +1229,7 @@ triggers:
     function: check_cross_space_link_project_endpoints
     function_owner: crossspace
     tier: B
-    source: internal/platform/schema/migrations/0001_baseline.sql:5104
+    source: internal/platform/schema/migrations/0001_baseline.sql:5128
     definition_sha256: 34023aed6b427f6e71b8f3297f5c3ffed29e0a213ee7557fd5305acbbac5248f
     events: before insert or update of tenant_id , relation_id , source_project_id , target_project_id , source_record_id , target_record_id
     scope: row
@@ -1239,7 +1239,7 @@ triggers:
     function: revoke_sessions_for_disabled_oidc_binding
     function_owner: identity
     tier: B
-    source: internal/platform/schema/migrations/0001_baseline.sql:5106
+    source: internal/platform/schema/migrations/0001_baseline.sql:5130
     definition_sha256: 324f6b110dab47ff70398af519a70d9b2ad0fe9081560a137eae849c2da98dc2
     events: after update of revoked_at
     scope: row
@@ -1251,7 +1251,7 @@ triggers:
     function: touch_member_oidc_identity
     function_owner: identity
     tier: A
-    source: internal/platform/schema/migrations/0001_baseline.sql:5108
+    source: internal/platform/schema/migrations/0001_baseline.sql:5132
     definition_sha256: 7c436f755804b7f6700ae94a6a92f352cafe790801bdfa5baac1f9957b6d1106
     events: before update
     scope: row
@@ -1264,7 +1264,7 @@ triggers:
     function: set_core_entity_updated_at
     function_owner: platform
     tier: A
-    source: internal/platform/schema/migrations/0001_baseline.sql:6353
+    source: internal/platform/schema/migrations/0001_baseline.sql:6377
     definition_sha256: b8f278a5cb243e4aab9ca44fd85393dbd082df9b5c0808b6adc045778c310a96
     events: before update of revision
     scope: row
@@ -1277,7 +1277,7 @@ triggers:
     function: set_core_entity_updated_at
     function_owner: platform
     tier: A
-    source: internal/platform/schema/migrations/0001_baseline.sql:5110
+    source: internal/platform/schema/migrations/0001_baseline.sql:5134
     definition_sha256: 43a6c2f01b1c1712dda8b1b0e2857edd5008b6b7acd13ffc266949cc11275f5b
     events: before update of revision
     scope: row
@@ -1290,7 +1290,7 @@ triggers:
     function: preserve_panorama_view_scope
     function_owner: views
     tier: A
-    source: internal/platform/schema/migrations/0001_baseline.sql:5113
+    source: internal/platform/schema/migrations/0001_baseline.sql:5137
     definition_sha256: c641db6e49b7f513a6a6597dbf37249707e212d06afb738d85853633cd159663
     events: before update of settings
     scope: row
@@ -1300,7 +1300,7 @@ triggers:
     function: set_core_entity_updated_at
     function_owner: platform
     tier: A
-    source: internal/platform/schema/migrations/0001_baseline.sql:5115
+    source: internal/platform/schema/migrations/0001_baseline.sql:5139
     definition_sha256: 646dc88d7dc51def378f6aa06b473818eb7268058e7036bad43b42a5d525090c
     events: before update of revision
     scope: row
@@ -1313,7 +1313,7 @@ triggers:
     function: rotate_node_intent_grant_stamp
     function_owner: authz
     tier: B
-    source: internal/platform/schema/migrations/0001_baseline.sql:6906
+    source: internal/platform/schema/migrations/0001_baseline.sql:6930
     definition_sha256: 2249e633cee26c8f01f09f2118cc5e3067040465a692be1c61c13adc25e17a73
     events: before update of role
     scope: row
@@ -1326,7 +1326,7 @@ triggers:
     function: reject_record_number_series_identity_change
     function_owner: workitem
     tier: A
-    source: internal/platform/schema/migrations/0001_baseline.sql:5118
+    source: internal/platform/schema/migrations/0001_baseline.sql:5142
     definition_sha256: 42c87c55335b111250e484aa6c002e508ac0ccac1ce844e437928cf290c4b034
     events: before update of tenant_id , project_id , id , prefix
     scope: row
@@ -1336,7 +1336,7 @@ triggers:
     function: set_project_template_draft_updated_at
     function_owner: definition
     tier: A
-    source: internal/platform/schema/migrations/0001_baseline.sql:5120
+    source: internal/platform/schema/migrations/0001_baseline.sql:5144
     definition_sha256: 241b6b5175b9a52370850bb7813a4c7de6d61bf85a4ae407ceef891980caf6ec
     events: before update of draft_revision
     scope: row
@@ -1349,7 +1349,7 @@ triggers:
     function: set_core_entity_updated_at
     function_owner: platform
     tier: A
-    source: internal/platform/schema/migrations/0001_baseline.sql:5122
+    source: internal/platform/schema/migrations/0001_baseline.sql:5146
     definition_sha256: 3f67a5aecde8bbca2d66eb0978f59b5fc808970dee95a532532c8df5f0935de3
     events: before update of current_revision
     scope: row
@@ -1362,7 +1362,7 @@ triggers:
     function: preserve_project_view_scope
     function_owner: views
     tier: A
-    source: internal/platform/schema/migrations/0001_baseline.sql:5124
+    source: internal/platform/schema/migrations/0001_baseline.sql:5148
     definition_sha256: 514c23b8a5babe6194f083e5070a4ff16dee58cc70fece324cde56e24cbcfdf3
     events: before update of settings
     scope: row
@@ -1372,7 +1372,7 @@ triggers:
     function: set_core_entity_updated_at
     function_owner: platform
     tier: A
-    source: internal/platform/schema/migrations/0001_baseline.sql:5126
+    source: internal/platform/schema/migrations/0001_baseline.sql:5150
     definition_sha256: 1c6ea4cf25be844f6cdf7c48de8f1090c204a877469722958ccdaadcf3cd5074
     events: before update of revision
     scope: row
@@ -1385,7 +1385,7 @@ triggers:
     function: set_core_entity_updated_at
     function_owner: platform
     tier: A
-    source: internal/platform/schema/migrations/0001_baseline.sql:5129
+    source: internal/platform/schema/migrations/0001_baseline.sql:5153
     definition_sha256: 3bcf533934809864f141b6af23d6cda5e6929e948b83bd0da0d5b78e4bb4bd2f
     events: before update of name , space_id , current_config_revision , template_id , template_revision
     scope: row
@@ -1398,7 +1398,7 @@ triggers:
     function: sync_record_assignment_clock
     function_owner: workitem
     tier: B
-    source: internal/platform/schema/migrations/0001_baseline.sql:5134
+    source: internal/platform/schema/migrations/0001_baseline.sql:5158
     definition_sha256: e66bda6ca638989edc77a41e67c9355e1a0068e936c4b5bc6a2dcaf14fb30a4e
     events: after insert or delete
     scope: row
@@ -1410,7 +1410,7 @@ triggers:
     function: advance_record_node_roster_stamp
     function_owner: workitem
     tier: B
-    source: internal/platform/schema/migrations/0001_baseline.sql:5146
+    source: internal/platform/schema/migrations/0001_baseline.sql:5170
     definition_sha256: cf9c0bdcd423cf21114ec77b635d780902c4d76444f2fcd9e5bf7d36387e6145
     events: after insert or delete
     scope: row
@@ -1422,7 +1422,7 @@ triggers:
     function: advance_record_node_attempt_stamps
     function_owner: workitem
     tier: B
-    source: internal/platform/schema/migrations/0001_baseline.sql:5143
+    source: internal/platform/schema/migrations/0001_baseline.sql:5167
     definition_sha256: 5b26f77f45e72673c0888272d1ab9c357cd416a3250f3b4a09305ea9b8e3a69c
     events: before update of snapshot
     scope: row
@@ -1435,7 +1435,7 @@ triggers:
     function: rotate_plan_edge_mutation_stamp
     function_owner: planning
     tier: B
-    source: internal/platform/schema/migrations/0001_baseline.sql:4972
+    source: internal/platform/schema/migrations/0001_baseline.sql:4996
     definition_sha256: 00e9ef2ced8ce41129c738a899e381bacc525642daf513d7f2a7620a5925298a
     events: before update
     scope: row
@@ -1448,7 +1448,7 @@ triggers:
     function: sync_record_assignment_clock
     function_owner: workitem
     tier: B
-    source: internal/platform/schema/migrations/0001_baseline.sql:5137
+    source: internal/platform/schema/migrations/0001_baseline.sql:5161
     definition_sha256: e966459f66baf0f149c8b927fa0355321f08bf755dbfb47bff3eeeca2976bb42
     events: after insert or delete
     scope: row
@@ -1460,7 +1460,7 @@ triggers:
     function: advance_record_node_lifecycle_stamp
     function_owner: workitem
     tier: B
-    source: internal/platform/schema/migrations/0001_baseline.sql:5149
+    source: internal/platform/schema/migrations/0001_baseline.sql:5173
     definition_sha256: 1fcf91f4c2ea591475339556c63ca606d2accbd03d4046e7b5db9e75b9d67035
     events: before update of archived_at , deleted_at
     scope: row
@@ -1473,7 +1473,7 @@ triggers:
     function: reject_record_collection_position_change
     function_owner: workitem
     tier: A
-    source: internal/platform/schema/migrations/0001_baseline.sql:5132
+    source: internal/platform/schema/migrations/0001_baseline.sql:5156
     definition_sha256: b1bded986c20611c95fa226dbdfcc57d6a85f7b996a1ddc734292fe4b1555218
     events: before update of collection_position
     scope: row
@@ -1483,7 +1483,7 @@ triggers:
     function: rotate_node_intent_grant_stamp
     function_owner: authz
     tier: B
-    source: internal/platform/schema/migrations/0001_baseline.sql:6911
+    source: internal/platform/schema/migrations/0001_baseline.sql:6935
     definition_sha256: d154a174ae25859e4a542db8f94cab82bea1ff303cb13618cbe82e07d79c1274
     events: before update of business_line_id , business_line_space_id , created_by_member_id
     scope: row
@@ -1496,7 +1496,7 @@ triggers:
     function: sync_record_field_clocks
     function_owner: workitem
     tier: B
-    source: internal/platform/schema/migrations/0001_baseline.sql:5140
+    source: internal/platform/schema/migrations/0001_baseline.sql:5164
     definition_sha256: 2c571d27ad02996423e4be16c6756eaa0921235645c5ab899435fcf6b0a02cce
     events: after insert or update of attributes
     scope: row
@@ -1508,7 +1508,7 @@ triggers:
     function: touch_record_header_clock
     function_owner: workitem
     tier: B
-    source: internal/platform/schema/migrations/0001_baseline.sql:5153
+    source: internal/platform/schema/migrations/0001_baseline.sql:5177
     definition_sha256: 1de72f6b4f131f5aee9be6d8209a5e15ee040a759ab58f07d007802e43f5993e
     events: before update of title , type_id , status , flow_key , archived_at , deleted_at , business_line_id , business_line_space_id , planned_start_date , planned_due_date , estimate_minutes , number_series_id , record_number
     scope: row
@@ -1521,7 +1521,7 @@ triggers:
     function: set_core_entity_updated_at
     function_owner: platform
     tier: A
-    source: internal/platform/schema/migrations/0001_baseline.sql:5165
+    source: internal/platform/schema/migrations/0001_baseline.sql:5189
     definition_sha256: 22cfaa7800490b17735563d995d9fb0fb74c9834aeaee2df07e52698f0ac3d7b
     events: before update of revision
     scope: row
@@ -1534,7 +1534,7 @@ triggers:
     function: set_core_entity_updated_at
     function_owner: platform
     tier: A
-    source: internal/platform/schema/migrations/0001_baseline.sql:5167
+    source: internal/platform/schema/migrations/0001_baseline.sql:5191
     definition_sha256: 4420f6a6a9a94091be4721e5ac8ca0b219601b1c68cb2923af06c789d7292dcb
     events: before update of name , parent_id , sort_position , active , routing_key
     scope: row
@@ -1547,7 +1547,7 @@ triggers:
     function: rotate_node_intent_grant_stamp
     function_owner: authz
     tier: B
-    source: internal/platform/schema/migrations/0001_baseline.sql:6909
+    source: internal/platform/schema/migrations/0001_baseline.sql:6933
     definition_sha256: bbb05c62856cfc9b431e0f8515bcaabd425927a38a05f5fb004c02979d4e683d
     events: before update of role
     scope: row
@@ -1560,7 +1560,7 @@ triggers:
     function: set_core_entity_updated_at
     function_owner: platform
     tier: A
-    source: internal/platform/schema/migrations/0001_baseline.sql:5169
+    source: internal/platform/schema/migrations/0001_baseline.sql:5193
     definition_sha256: 914ed390a0e36e9468a00ae278a7d4c7cf8dbd903ce2f62eea26c97e7a2c62f2
     events: before update of name , icon_key , base_time_zone , show_late_nodes , settings_revision
     scope: row
@@ -1573,7 +1573,7 @@ triggers:
     function: rotate_plan_edge_mutation_stamp
     function_owner: planning
     tier: B
-    source: internal/platform/schema/migrations/0001_baseline.sql:4971
+    source: internal/platform/schema/migrations/0001_baseline.sql:4995
     definition_sha256: 26988bb1e69fb27c28e41be990ddd83ea994e3a0374f90a27d7a57c9dcaabbee
     events: before update
     scope: row
@@ -1586,7 +1586,7 @@ triggers:
     function: set_core_entity_updated_at
     function_owner: platform
     tier: A
-    source: internal/platform/schema/migrations/0001_baseline.sql:5171
+    source: internal/platform/schema/migrations/0001_baseline.sql:5195
     definition_sha256: 28b4341accc8cf77d8536fab673aabccd4368a12146ad3c7fe4e043e38cd16ec
     events: before update of name , department_key , parent_id , active
     scope: row
@@ -1599,7 +1599,7 @@ triggers:
     function: rotate_node_intent_grant_stamp
     function_owner: authz
     tier: B
-    source: internal/platform/schema/migrations/0001_baseline.sql:6903
+    source: internal/platform/schema/migrations/0001_baseline.sql:6927
     definition_sha256: 1c3321da52b7d09815a0cbc3e6716c5eda3ff3ef8234eecfe2ee3a337f081ef1
     events: before update of disabled_at , left_at , user_id
     scope: row
@@ -1612,7 +1612,7 @@ triggers:
     function: set_tenant_member_updated_at
     function_owner: identity
     tier: A
-    source: internal/platform/schema/migrations/0001_baseline.sql:5173
+    source: internal/platform/schema/migrations/0001_baseline.sql:5197
     definition_sha256: af1f6217a048d8537b31f1f46340d4c3042f3ba195190c7d323fc9026da18c9c
     events: before insert or update of name , employee_no , job_title , employment_type , work_email , work_phone , disabled_at , left_at
     scope: row
@@ -1625,7 +1625,7 @@ triggers:
     function: set_core_entity_updated_at
     function_owner: platform
     tier: A
-    source: internal/platform/schema/migrations/0001_baseline.sql:5175
+    source: internal/platform/schema/migrations/0001_baseline.sql:5199
     definition_sha256: c9a6f46fad68bc149986ae8602d1ff5d939da54c1ba2147733b33d482d9b9e71
     events: before update of name , revision , active , space_id
     scope: row
@@ -1638,7 +1638,7 @@ triggers:
     function: set_tenant_profile_updated_at
     function_owner: identity
     tier: A
-    source: internal/platform/schema/migrations/0001_baseline.sql:5177
+    source: internal/platform/schema/migrations/0001_baseline.sql:5201
     definition_sha256: 42d480828a9a8e69d023b0d3191b3a234882c528105435f45612ecf116a8dd0a
     events: before update of name , slug
     scope: row
@@ -1651,7 +1651,7 @@ triggers:
     function: touch_user_contact
     function_owner: identity
     tier: A
-    source: internal/platform/schema/migrations/0001_baseline.sql:5179
+    source: internal/platform/schema/migrations/0001_baseline.sql:5203
     definition_sha256: b58f84b8fead20b5be2659e7c210992bbbec24005a48e6603424a3354b9e1e30
     events: before update
     scope: row
@@ -1664,7 +1664,7 @@ triggers:
     function: audit_user_account_lifecycle
     function_owner: identity
     tier: B
-    source: internal/platform/schema/migrations/0001_baseline.sql:5183
+    source: internal/platform/schema/migrations/0001_baseline.sql:5207
     definition_sha256: 665b4ddf616d9be8b1d063fa5297016dcdb380bd204adaf6c727670a315830d3
     events: after insert or update of status
     scope: row
@@ -1676,7 +1676,7 @@ triggers:
     function: revoke_credentials_for_disabled_account
     function_owner: identity
     tier: B
-    source: internal/platform/schema/migrations/0001_baseline.sql:5181
+    source: internal/platform/schema/migrations/0001_baseline.sql:5205
     definition_sha256: 77dba963c156c830a5686d05a9eeb42d1ef1155c5e6012bfafeb3a6b3dc048d1
     events: after update of status
     scope: row
@@ -1690,7 +1690,7 @@ triggers:
     function: rotate_node_intent_grant_stamp
     function_owner: authz
     tier: B
-    source: internal/platform/schema/migrations/0001_baseline.sql:6901
+    source: internal/platform/schema/migrations/0001_baseline.sql:6925
     definition_sha256: 89e5784d43a13ed834cfc63b4c15831bc09689164de09a16311c364290bc37cb
     events: before update of status
     scope: row
@@ -1703,7 +1703,7 @@ triggers:
     function: set_user_profile_updated_at
     function_owner: identity
     tier: A
-    source: internal/platform/schema/migrations/0001_baseline.sql:5185
+    source: internal/platform/schema/migrations/0001_baseline.sql:5209
     definition_sha256: 65581011a10c4e728665e4a7964f16a966b35c7953f2691dfc47ecd1788051f0
     events: before update
     scope: row
@@ -1725,7 +1725,7 @@ foreign_keys:
       - revision
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5622
+    source: internal/platform/schema/migrations/0001_baseline.sql:5646
   - table: project_workflow_upgrade_jobs
     owner: definition
     columns:
@@ -1738,7 +1738,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5623
+    source: internal/platform/schema/migrations/0001_baseline.sql:5647
   - table: project_workflow_upgrade_results
     owner: definition
     columns:
@@ -1753,7 +1753,7 @@ foreign_keys:
       - definition_revision
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5638
+    source: internal/platform/schema/migrations/0001_baseline.sql:5662
   - table: project_template_project_bindings
     owner: definition
     columns:
@@ -1766,7 +1766,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5746
+    source: internal/platform/schema/migrations/0001_baseline.sql:5770
   - table: project_template_upgrade_drafts
     owner: definition
     columns:
@@ -1781,7 +1781,7 @@ foreign_keys:
       - revision
     on_delete: cascade
     on_update: cascade
-    source: internal/platform/schema/migrations/0001_baseline.sql:5761
+    source: internal/platform/schema/migrations/0001_baseline.sql:5785
   - table: project_template_upgrade_drafts
     owner: definition
     columns:
@@ -1796,7 +1796,7 @@ foreign_keys:
       - revision
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5762
+    source: internal/platform/schema/migrations/0001_baseline.sql:5786
   - table: project_template_upgrade_drafts
     owner: definition
     columns:
@@ -1811,7 +1811,7 @@ foreign_keys:
       - revision
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5763
+    source: internal/platform/schema/migrations/0001_baseline.sql:5787
   - table: work_item_type_reuses
     owner: definition
     columns:
@@ -1824,7 +1824,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5799
+    source: internal/platform/schema/migrations/0001_baseline.sql:5823
   - table: work_item_type_reuses
     owner: definition
     columns:
@@ -1837,7 +1837,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5800
+    source: internal/platform/schema/migrations/0001_baseline.sql:5824
   - table: work_item_type_reuses
     owner: definition
     columns:
@@ -1850,7 +1850,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5801
+    source: internal/platform/schema/migrations/0001_baseline.sql:5825
   - table: work_item_type_reuses
     owner: definition
     columns:
@@ -1863,7 +1863,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5802
+    source: internal/platform/schema/migrations/0001_baseline.sql:5826
   - table: work_item_type_reuses
     owner: definition
     columns:
@@ -1876,7 +1876,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5803
+    source: internal/platform/schema/migrations/0001_baseline.sql:5827
   - table: work_item_type_reuses
     owner: definition
     columns:
@@ -1889,7 +1889,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5804
+    source: internal/platform/schema/migrations/0001_baseline.sql:5828
   - table: work_item_type_reuse_components
     owner: definition
     columns:
@@ -1904,7 +1904,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5833
+    source: internal/platform/schema/migrations/0001_baseline.sql:5857
   - table: record_related_view_settings
     owner: views
     columns:
@@ -1919,7 +1919,7 @@ foreign_keys:
       - id
     on_delete: cascade
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:6303
+    source: internal/platform/schema/migrations/0001_baseline.sql:6327
   - table: record_related_view_settings
     owner: views
     columns:
@@ -1934,7 +1934,7 @@ foreign_keys:
       - revision
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:6304
+    source: internal/platform/schema/migrations/0001_baseline.sql:6328
   - table: record_related_view_settings
     owner: views
     columns:
@@ -1947,7 +1947,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:6305
+    source: internal/platform/schema/migrations/0001_baseline.sql:6329
   - table: record_related_view_settings
     owner: views
     columns:
@@ -1960,7 +1960,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:6306
+    source: internal/platform/schema/migrations/0001_baseline.sql:6330
   - table: metric_boards
     owner: views
     columns:
@@ -1973,7 +1973,7 @@ foreign_keys:
       - id
     on_delete: cascade
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:6331
+    source: internal/platform/schema/migrations/0001_baseline.sql:6355
   - table: metric_boards
     owner: views
     columns:
@@ -1988,7 +1988,7 @@ foreign_keys:
       - id
     on_delete: cascade
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:6332
+    source: internal/platform/schema/migrations/0001_baseline.sql:6356
   - table: metric_boards
     owner: views
     columns:
@@ -2003,7 +2003,7 @@ foreign_keys:
     on_update: no action
     delete_sets:
       - created_by_member_id
-    source: internal/platform/schema/migrations/0001_baseline.sql:6333
+    source: internal/platform/schema/migrations/0001_baseline.sql:6357
   - table: metric_boards
     owner: views
     columns:
@@ -2018,7 +2018,7 @@ foreign_keys:
     on_update: no action
     delete_sets:
       - updated_by_member_id
-    source: internal/platform/schema/migrations/0001_baseline.sql:6334
+    source: internal/platform/schema/migrations/0001_baseline.sql:6358
   - table: metric_boards
     owner: views
     columns:
@@ -2033,7 +2033,7 @@ foreign_keys:
     on_update: no action
     delete_sets:
       - deleted_by_member_id
-    source: internal/platform/schema/migrations/0001_baseline.sql:6335
+    source: internal/platform/schema/migrations/0001_baseline.sql:6359
   - table: metric_board_member_grants
     owner: views
     columns:
@@ -2049,7 +2049,7 @@ foreign_keys:
       - project_scope_key
     on_delete: cascade
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:6366
+    source: internal/platform/schema/migrations/0001_baseline.sql:6390
   - table: metric_board_member_grants
     owner: views
     columns:
@@ -2064,7 +2064,7 @@ foreign_keys:
       - member_id
     on_delete: cascade
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:6367
+    source: internal/platform/schema/migrations/0001_baseline.sql:6391
   - table: metric_board_member_grants
     owner: views
     columns:
@@ -2077,7 +2077,7 @@ foreign_keys:
       - id
     on_delete: cascade
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:6368
+    source: internal/platform/schema/migrations/0001_baseline.sql:6392
   - table: metric_board_group_grants
     owner: views
     columns:
@@ -2090,7 +2090,7 @@ foreign_keys:
       - id
     on_delete: cascade
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:6381
+    source: internal/platform/schema/migrations/0001_baseline.sql:6405
   - table: metric_board_group_grants
     owner: views
     columns:
@@ -2103,7 +2103,7 @@ foreign_keys:
       - id
     on_delete: cascade
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:6382
+    source: internal/platform/schema/migrations/0001_baseline.sql:6406
   - table: project_type_detail_chart_ids
     owner: views
     columns:
@@ -2118,7 +2118,7 @@ foreign_keys:
       - id
     on_delete: cascade
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:6400
+    source: internal/platform/schema/migrations/0001_baseline.sql:6424
   - table: metric_chart_snapshot_streams
     owner: views
     columns:
@@ -2134,7 +2134,7 @@ foreign_keys:
       - owner_kind
     on_delete: cascade
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:6432
+    source: internal/platform/schema/migrations/0001_baseline.sql:6456
   - table: metric_chart_snapshot_streams
     owner: views
     columns:
@@ -2152,7 +2152,7 @@ foreign_keys:
       - id
     on_delete: cascade
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:6434
+    source: internal/platform/schema/migrations/0001_baseline.sql:6458
   - table: metric_chart_snapshot_streams
     owner: views
     columns:
@@ -2170,7 +2170,7 @@ foreign_keys:
       - id
     on_delete: cascade
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:6436
+    source: internal/platform/schema/migrations/0001_baseline.sql:6460
   - table: metric_chart_snapshots
     owner: views
     columns:
@@ -2183,7 +2183,7 @@ foreign_keys:
       - id
     on_delete: cascade
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:6464
+    source: internal/platform/schema/migrations/0001_baseline.sql:6488
   - table: metric_chart_snapshots
     owner: views
     columns:
@@ -2198,7 +2198,7 @@ foreign_keys:
     on_update: no action
     delete_sets:
       - captured_by_member_id
-    source: internal/platform/schema/migrations/0001_baseline.sql:6465
+    source: internal/platform/schema/migrations/0001_baseline.sql:6489
   - table: platform_admins
     owner: identity
     columns:
@@ -2209,7 +2209,7 @@ foreign_keys:
       - id
     on_delete: cascade
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:6475
+    source: internal/platform/schema/migrations/0001_baseline.sql:6499
   - table: platform_holiday_calendars
     owner: planning
     columns:
@@ -2220,7 +2220,7 @@ foreign_keys:
       - id
     on_delete: set null
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:6484
+    source: internal/platform/schema/migrations/0001_baseline.sql:6508
   - table: platform_holiday_calendar_days
     owner: planning
     columns:
@@ -2233,7 +2233,7 @@ foreign_keys:
       - year
     on_delete: cascade
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:6498
+    source: internal/platform/schema/migrations/0001_baseline.sql:6522
   - table: record_plan_baselines
     owner: planning
     columns:
@@ -2248,7 +2248,7 @@ foreign_keys:
       - id
     on_delete: cascade
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:6517
+    source: internal/platform/schema/migrations/0001_baseline.sql:6541
   - table: record_plan_baselines
     owner: planning
     columns:
@@ -2263,7 +2263,7 @@ foreign_keys:
     on_update: no action
     delete_sets:
       - created_by_member_id
-    source: internal/platform/schema/migrations/0001_baseline.sql:6518
+    source: internal/platform/schema/migrations/0001_baseline.sql:6542
   - table: record_review_issues
     owner: review
     columns:
@@ -2278,7 +2278,7 @@ foreign_keys:
       - id
     on_delete: cascade
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:6549
+    source: internal/platform/schema/migrations/0001_baseline.sql:6573
   - table: record_review_issues
     owner: review
     columns:
@@ -2297,7 +2297,7 @@ foreign_keys:
       - attempt
     on_delete: cascade
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:6551
+    source: internal/platform/schema/migrations/0001_baseline.sql:6575
   - table: record_review_issues
     owner: review
     columns:
@@ -2312,7 +2312,7 @@ foreign_keys:
       - revision
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:6553
+    source: internal/platform/schema/migrations/0001_baseline.sql:6577
   - table: record_review_issues
     owner: review
     columns:
@@ -2329,7 +2329,7 @@ foreign_keys:
     on_update: no action
     delete_sets:
       - element_record_id
-    source: internal/platform/schema/migrations/0001_baseline.sql:6555
+    source: internal/platform/schema/migrations/0001_baseline.sql:6579
   - table: record_review_issues
     owner: review
     columns:
@@ -2344,7 +2344,7 @@ foreign_keys:
     on_update: no action
     delete_sets:
       - raised_by_member_id
-    source: internal/platform/schema/migrations/0001_baseline.sql:6557
+    source: internal/platform/schema/migrations/0001_baseline.sql:6581
   - table: member_review_issue_notifications
     owner: notification
     columns:
@@ -2361,7 +2361,7 @@ foreign_keys:
       - kind
     on_delete: cascade
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:6585
+    source: internal/platform/schema/migrations/0001_baseline.sql:6609
   - table: member_review_issue_notifications
     owner: notification
     columns:
@@ -2376,7 +2376,7 @@ foreign_keys:
       - issue_record_id
     on_delete: cascade
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:6587
+    source: internal/platform/schema/migrations/0001_baseline.sql:6611
   - table: member_review_issue_notifications
     owner: notification
     columns:
@@ -2391,7 +2391,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:6589
+    source: internal/platform/schema/migrations/0001_baseline.sql:6613
   - table: search_documents
     owner: search
     columns:
@@ -2402,7 +2402,7 @@ foreign_keys:
       - id
     on_delete: cascade
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:6618
+    source: internal/platform/schema/migrations/0001_baseline.sql:6642
   - table: search_documents
     owner: search
     columns:
@@ -2415,7 +2415,7 @@ foreign_keys:
       - id
     on_delete: cascade
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:6628
+    source: internal/platform/schema/migrations/0001_baseline.sql:6652
   - table: search_recent_items
     owner: search
     columns:
@@ -2428,7 +2428,7 @@ foreign_keys:
       - id
     on_delete: cascade
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:6658
+    source: internal/platform/schema/migrations/0001_baseline.sql:6682
   - table: search_recent_items
     owner: search
     columns:
@@ -2441,7 +2441,7 @@ foreign_keys:
       - id
     on_delete: cascade
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:6659
+    source: internal/platform/schema/migrations/0001_baseline.sql:6683
   - table: record_import_sessions
     owner: importexport
     columns:
@@ -2454,7 +2454,7 @@ foreign_keys:
       - id
     on_delete: cascade
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:6714
+    source: internal/platform/schema/migrations/0001_baseline.sql:6738
   - table: record_import_sessions
     owner: importexport
     columns:
@@ -2467,7 +2467,7 @@ foreign_keys:
       - id
     on_delete: cascade
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:6715
+    source: internal/platform/schema/migrations/0001_baseline.sql:6739
   - table: record_import_sessions
     owner: importexport
     columns:
@@ -2482,7 +2482,7 @@ foreign_keys:
       - application_id
     on_delete: cascade
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:6716
+    source: internal/platform/schema/migrations/0001_baseline.sql:6740
   - table: record_import_rows
     owner: importexport
     columns:
@@ -2497,7 +2497,7 @@ foreign_keys:
       - id
     on_delete: cascade
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:6794
+    source: internal/platform/schema/migrations/0001_baseline.sql:6818
   - table: record_import_rows
     owner: importexport
     columns:
@@ -2514,7 +2514,7 @@ foreign_keys:
     on_update: no action
     delete_sets:
       - created_record_id
-    source: internal/platform/schema/migrations/0001_baseline.sql:6796
+    source: internal/platform/schema/migrations/0001_baseline.sql:6820
   - table: member_record_import_notifications
     owner: notification
     columns:
@@ -2531,7 +2531,7 @@ foreign_keys:
       - kind
     on_delete: cascade
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:6823
+    source: internal/platform/schema/migrations/0001_baseline.sql:6847
   - table: member_record_import_notifications
     owner: notification
     columns:
@@ -2546,7 +2546,7 @@ foreign_keys:
       - id
     on_delete: cascade
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:6825
+    source: internal/platform/schema/migrations/0001_baseline.sql:6849
   - table: member_record_import_notifications
     owner: notification
     columns:
@@ -2561,7 +2561,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:6827
+    source: internal/platform/schema/migrations/0001_baseline.sql:6851
   - table: record_node_intents
     owner: workitem
     columns:
@@ -2574,7 +2574,7 @@ foreign_keys:
       - id
     on_delete: cascade
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:6856
+    source: internal/platform/schema/migrations/0001_baseline.sql:6880
   - table: record_node_intent_items
     owner: workitem
     columns:
@@ -2589,7 +2589,7 @@ foreign_keys:
       - id
     on_delete: cascade
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:6877
+    source: internal/platform/schema/migrations/0001_baseline.sql:6901
   - table: background_job_leases
     owner: platform
     columns:
@@ -2600,7 +2600,7 @@ foreign_keys:
       - id
     on_delete: cascade
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:6918
+    source: internal/platform/schema/migrations/0001_baseline.sql:6942
   - table: job_delivery_scopes
     owner: platform
     columns:
@@ -2611,7 +2611,7 @@ foreign_keys:
       - id
     on_delete: cascade
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:6938
+    source: internal/platform/schema/migrations/0001_baseline.sql:6962
   - table: record_node_review_stamps
     owner: review
     columns:
@@ -2631,7 +2631,7 @@ foreign_keys:
       - attempt
     on_delete: cascade
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:4536
+    source: internal/platform/schema/migrations/0001_baseline.sql:4558
   - table: record_node_roster_stamps
     owner: workitem
     columns:
@@ -2647,7 +2647,7 @@ foreign_keys:
       - id
     on_delete: cascade
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:4591
+    source: internal/platform/schema/migrations/0001_baseline.sql:4613
   - table: record_plan_pending_date_rules
     owner: planning
     columns:
@@ -2663,7 +2663,7 @@ foreign_keys:
       - id
     on_delete: cascade
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:4595
+    source: internal/platform/schema/migrations/0001_baseline.sql:4617
   - table: record_assignment_clocks
     owner: workitem
     columns:
@@ -2679,7 +2679,7 @@ foreign_keys:
       - id
     on_delete: cascade
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:4599
+    source: internal/platform/schema/migrations/0001_baseline.sql:4621
   - table: record_field_clocks
     owner: workitem
     columns:
@@ -2695,7 +2695,7 @@ foreign_keys:
       - id
     on_delete: cascade
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:4603
+    source: internal/platform/schema/migrations/0001_baseline.sql:4625
   - table: users
     owner: identity
     columns:
@@ -2707,7 +2707,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:4762
+    source: internal/platform/schema/migrations/0001_baseline.sql:4784
   - table: user_account_audit_events
     owner: identity
     columns:
@@ -2719,7 +2719,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:4765
+    source: internal/platform/schema/migrations/0001_baseline.sql:4787
   - table: application_access_tokens
     owner: openplatform
     columns:
@@ -2733,7 +2733,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5188
+    source: internal/platform/schema/migrations/0001_baseline.sql:5212
   - table: application_installations
     owner: openplatform
     columns:
@@ -2745,7 +2745,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5191
+    source: internal/platform/schema/migrations/0001_baseline.sql:5215
   - table: application_installations
     owner: openplatform
     columns:
@@ -2757,7 +2757,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5194
+    source: internal/platform/schema/migrations/0001_baseline.sql:5218
   - table: application_management_audit
     owner: openplatform
     columns:
@@ -2769,7 +2769,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5197
+    source: internal/platform/schema/migrations/0001_baseline.sql:5221
   - table: application_management_audit
     owner: openplatform
     columns:
@@ -2783,7 +2783,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5200
+    source: internal/platform/schema/migrations/0001_baseline.sql:5224
   - table: application_management_audit
     owner: openplatform
     columns:
@@ -2795,7 +2795,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5203
+    source: internal/platform/schema/migrations/0001_baseline.sql:5227
   - table: application_management_audit
     owner: openplatform
     columns:
@@ -2811,7 +2811,7 @@ foreign_keys:
       - application_id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5206
+    source: internal/platform/schema/migrations/0001_baseline.sql:5230
   - table: application_management_audit
     owner: openplatform
     columns:
@@ -2825,7 +2825,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5209
+    source: internal/platform/schema/migrations/0001_baseline.sql:5233
   - table: application_project_grants
     owner: openplatform
     columns:
@@ -2839,7 +2839,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5212
+    source: internal/platform/schema/migrations/0001_baseline.sql:5236
   - table: application_project_grants
     owner: openplatform
     columns:
@@ -2853,7 +2853,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5215
+    source: internal/platform/schema/migrations/0001_baseline.sql:5239
   - table: applications
     owner: openplatform
     columns:
@@ -2865,7 +2865,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5218
+    source: internal/platform/schema/migrations/0001_baseline.sql:5242
   - table: audit_events
     owner: eventkit
     columns:
@@ -2881,7 +2881,7 @@ foreign_keys:
       - application_id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5221
+    source: internal/platform/schema/migrations/0001_baseline.sql:5245
   - table: audit_events
     owner: eventkit
     columns:
@@ -2897,7 +2897,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5224
+    source: internal/platform/schema/migrations/0001_baseline.sql:5248
   - table: audit_events
     owner: eventkit
     columns:
@@ -2915,7 +2915,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5227
+    source: internal/platform/schema/migrations/0001_baseline.sql:5251
   - table: audit_events
     owner: eventkit
     columns:
@@ -2929,7 +2929,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5230
+    source: internal/platform/schema/migrations/0001_baseline.sql:5254
   - table: audit_events
     owner: eventkit
     columns:
@@ -2945,7 +2945,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5233
+    source: internal/platform/schema/migrations/0001_baseline.sql:5257
   - table: audit_events
     owner: eventkit
     columns:
@@ -2959,7 +2959,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5236
+    source: internal/platform/schema/migrations/0001_baseline.sql:5260
   - table: automation_collection_batches
     owner: automation
     columns:
@@ -2979,7 +2979,7 @@ foreign_keys:
       - collection_generation
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5239
+    source: internal/platform/schema/migrations/0001_baseline.sql:5263
   - table: automation_collection_batches
     owner: automation
     columns:
@@ -2997,7 +2997,7 @@ foreign_keys:
       - revision
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5242
+    source: internal/platform/schema/migrations/0001_baseline.sql:5266
   - table: automation_deadline_occurrences
     owner: automation
     columns:
@@ -3013,7 +3013,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5245
+    source: internal/platform/schema/migrations/0001_baseline.sql:5269
   - table: automation_deadline_occurrences
     owner: automation
     columns:
@@ -3031,7 +3031,7 @@ foreign_keys:
       - revision
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5248
+    source: internal/platform/schema/migrations/0001_baseline.sql:5272
   - table: automation_deadline_series
     owner: automation
     columns:
@@ -3047,7 +3047,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5251
+    source: internal/platform/schema/migrations/0001_baseline.sql:5275
   - table: automation_deadline_series
     owner: automation
     columns:
@@ -3065,7 +3065,7 @@ foreign_keys:
       - revision
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5254
+    source: internal/platform/schema/migrations/0001_baseline.sql:5278
   - table: automation_dwell_occurrences
     owner: automation
     columns:
@@ -3081,7 +3081,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5257
+    source: internal/platform/schema/migrations/0001_baseline.sql:5281
   - table: automation_dwell_occurrences
     owner: automation
     columns:
@@ -3099,7 +3099,7 @@ foreign_keys:
       - revision
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5260
+    source: internal/platform/schema/migrations/0001_baseline.sql:5284
   - table: automation_record_date_values
     owner: automation
     columns:
@@ -3117,7 +3117,7 @@ foreign_keys:
       - id
     on_delete: cascade
     on_update: cascade
-    source: internal/platform/schema/migrations/0001_baseline.sql:5263
+    source: internal/platform/schema/migrations/0001_baseline.sql:5287
   - table: automation_record_node_dates
     owner: automation
     columns:
@@ -3133,7 +3133,7 @@ foreign_keys:
       - id
     on_delete: cascade
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5266
+    source: internal/platform/schema/migrations/0001_baseline.sql:5290
   - table: automation_record_node_dates
     owner: automation
     columns:
@@ -3151,7 +3151,7 @@ foreign_keys:
       - revision
     on_delete: cascade
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5269
+    source: internal/platform/schema/migrations/0001_baseline.sql:5293
   - table: automation_rule_progress
     owner: automation
     columns:
@@ -3169,7 +3169,7 @@ foreign_keys:
       - revision
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5272
+    source: internal/platform/schema/migrations/0001_baseline.sql:5296
   - table: automation_rule_revisions
     owner: automation
     columns:
@@ -3187,7 +3187,7 @@ foreign_keys:
       - revision
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5275
+    source: internal/platform/schema/migrations/0001_baseline.sql:5299
   - table: automation_rule_revisions
     owner: automation
     columns:
@@ -3205,7 +3205,7 @@ foreign_keys:
       - revision
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5278
+    source: internal/platform/schema/migrations/0001_baseline.sql:5302
   - table: automation_rule_revisions
     owner: automation
     columns:
@@ -3223,7 +3223,7 @@ foreign_keys:
       - revision
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5281
+    source: internal/platform/schema/migrations/0001_baseline.sql:5305
   - table: automation_rule_revisions
     owner: automation
     columns:
@@ -3237,7 +3237,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5284
+    source: internal/platform/schema/migrations/0001_baseline.sql:5308
   - table: automation_rule_revisions
     owner: automation
     columns:
@@ -3251,7 +3251,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5287
+    source: internal/platform/schema/migrations/0001_baseline.sql:5311
   - table: automation_rule_revisions
     owner: automation
     columns:
@@ -3267,7 +3267,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5290
+    source: internal/platform/schema/migrations/0001_baseline.sql:5314
   - table: automation_rules
     owner: automation
     columns:
@@ -3281,7 +3281,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5293
+    source: internal/platform/schema/migrations/0001_baseline.sql:5317
   - table: automation_rules
     owner: automation
     columns:
@@ -3295,7 +3295,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5296
+    source: internal/platform/schema/migrations/0001_baseline.sql:5320
   - table: automation_rules
     owner: automation
     columns:
@@ -3314,7 +3314,7 @@ foreign_keys:
     on_delete: no action
     on_update: no action
     deferrability: initially deferred
-    source: internal/platform/schema/migrations/0001_baseline.sql:5299
+    source: internal/platform/schema/migrations/0001_baseline.sql:5323
   - table: automation_runs
     owner: automation
     columns:
@@ -3334,7 +3334,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5302
+    source: internal/platform/schema/migrations/0001_baseline.sql:5326
   - table: automation_runs
     owner: automation
     columns:
@@ -3350,7 +3350,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5305
+    source: internal/platform/schema/migrations/0001_baseline.sql:5329
   - table: automation_runs
     owner: automation
     columns:
@@ -3370,7 +3370,7 @@ foreign_keys:
       - schedule_generation_key
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5309
+    source: internal/platform/schema/migrations/0001_baseline.sql:5333
   - table: automation_runs
     owner: automation
     columns:
@@ -3386,7 +3386,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5312
+    source: internal/platform/schema/migrations/0001_baseline.sql:5336
   - table: automation_runs
     owner: automation
     columns:
@@ -3402,7 +3402,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5315
+    source: internal/platform/schema/migrations/0001_baseline.sql:5339
   - table: automation_template_activations
     owner: automation
     columns:
@@ -3418,7 +3418,7 @@ foreign_keys:
       - revision
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5318
+    source: internal/platform/schema/migrations/0001_baseline.sql:5342
   - table: automation_template_activations
     owner: automation
     columns:
@@ -3436,7 +3436,7 @@ foreign_keys:
       - revision
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5321
+    source: internal/platform/schema/migrations/0001_baseline.sql:5345
   - table: cross_project_node_start_jobs
     owner: planning
     columns:
@@ -3452,7 +3452,7 @@ foreign_keys:
       - id
     on_delete: cascade
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5324
+    source: internal/platform/schema/migrations/0001_baseline.sql:5348
   - table: cross_project_plan_date_rules
     owner: planning
     columns:
@@ -3468,7 +3468,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5327
+    source: internal/platform/schema/migrations/0001_baseline.sql:5351
   - table: cross_project_plan_date_rules
     owner: planning
     columns:
@@ -3484,7 +3484,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5330
+    source: internal/platform/schema/migrations/0001_baseline.sql:5354
   - table: cross_project_plan_date_rules
     owner: planning
     columns:
@@ -3500,7 +3500,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5333
+    source: internal/platform/schema/migrations/0001_baseline.sql:5357
   - table: cross_project_plan_date_rules
     owner: planning
     columns:
@@ -3516,7 +3516,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5336
+    source: internal/platform/schema/migrations/0001_baseline.sql:5360
   - table: cross_project_plan_date_rules
     owner: planning
     columns:
@@ -3532,7 +3532,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5339
+    source: internal/platform/schema/migrations/0001_baseline.sql:5363
   - table: cross_project_plan_date_rules
     owner: planning
     columns:
@@ -3548,7 +3548,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5342
+    source: internal/platform/schema/migrations/0001_baseline.sql:5366
   - table: cross_project_plan_dependencies
     owner: planning
     columns:
@@ -3564,7 +3564,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5345
+    source: internal/platform/schema/migrations/0001_baseline.sql:5369
   - table: cross_project_plan_dependencies
     owner: planning
     columns:
@@ -3580,7 +3580,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5348
+    source: internal/platform/schema/migrations/0001_baseline.sql:5372
   - table: cross_project_plan_dependencies
     owner: planning
     columns:
@@ -3596,7 +3596,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5351
+    source: internal/platform/schema/migrations/0001_baseline.sql:5375
   - table: cross_project_plan_dependencies
     owner: planning
     columns:
@@ -3612,7 +3612,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5354
+    source: internal/platform/schema/migrations/0001_baseline.sql:5378
   - table: cross_project_plan_dependencies
     owner: planning
     columns:
@@ -3628,7 +3628,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5357
+    source: internal/platform/schema/migrations/0001_baseline.sql:5381
   - table: cross_project_plan_dependencies
     owner: planning
     columns:
@@ -3644,7 +3644,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5360
+    source: internal/platform/schema/migrations/0001_baseline.sql:5384
   - table: cross_project_plan_schedule_applications
     owner: planning
     columns:
@@ -3656,7 +3656,7 @@ foreign_keys:
       - id
     on_delete: cascade
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5363
+    source: internal/platform/schema/migrations/0001_baseline.sql:5387
   - table: cross_project_plan_schedule_applications
     owner: planning
     columns:
@@ -3670,7 +3670,7 @@ foreign_keys:
       - id
     on_delete: cascade
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5367
+    source: internal/platform/schema/migrations/0001_baseline.sql:5391
   - table: cross_space_event_authorizations
     owner: crossspace
     columns:
@@ -3682,7 +3682,7 @@ foreign_keys:
       - event_id
     on_delete: cascade
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5370
+    source: internal/platform/schema/migrations/0001_baseline.sql:5394
   - table: cross_space_flow_directions
     owner: crossspace
     columns:
@@ -3696,7 +3696,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5373
+    source: internal/platform/schema/migrations/0001_baseline.sql:5397
   - table: cross_space_node_sync_directions
     owner: crossspace
     columns:
@@ -3710,7 +3710,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5376
+    source: internal/platform/schema/migrations/0001_baseline.sql:5400
   - table: cross_space_record_links
     owner: crossspace
     columns:
@@ -3732,7 +3732,7 @@ foreign_keys:
       - target_type_id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5379
+    source: internal/platform/schema/migrations/0001_baseline.sql:5403
   - table: cross_space_record_links
     owner: crossspace
     columns:
@@ -3750,7 +3750,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5382
+    source: internal/platform/schema/migrations/0001_baseline.sql:5406
   - table: cross_space_record_links
     owner: crossspace
     columns:
@@ -3766,7 +3766,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5385
+    source: internal/platform/schema/migrations/0001_baseline.sql:5409
   - table: cross_space_record_links
     owner: crossspace
     columns:
@@ -3784,7 +3784,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5388
+    source: internal/platform/schema/migrations/0001_baseline.sql:5412
   - table: cross_space_record_links
     owner: crossspace
     columns:
@@ -3800,7 +3800,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5391
+    source: internal/platform/schema/migrations/0001_baseline.sql:5415
   - table: cross_space_relations
     owner: crossspace
     columns:
@@ -3814,7 +3814,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5394
+    source: internal/platform/schema/migrations/0001_baseline.sql:5418
   - table: cross_space_relations
     owner: crossspace
     columns:
@@ -3830,7 +3830,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5397
+    source: internal/platform/schema/migrations/0001_baseline.sql:5421
   - table: cross_space_relations
     owner: crossspace
     columns:
@@ -3844,7 +3844,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5400
+    source: internal/platform/schema/migrations/0001_baseline.sql:5424
   - table: cross_space_relations
     owner: crossspace
     columns:
@@ -3860,7 +3860,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5403
+    source: internal/platform/schema/migrations/0001_baseline.sql:5427
   - table: cross_space_sync_directions
     owner: crossspace
     columns:
@@ -3874,7 +3874,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5406
+    source: internal/platform/schema/migrations/0001_baseline.sql:5430
   - table: cross_space_sync_jobs
     owner: crossspace
     columns:
@@ -3888,7 +3888,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5409
+    source: internal/platform/schema/migrations/0001_baseline.sql:5433
   - table: cross_space_sync_jobs
     owner: crossspace
     columns:
@@ -3904,7 +3904,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5412
+    source: internal/platform/schema/migrations/0001_baseline.sql:5436
   - table: cross_space_sync_jobs
     owner: crossspace
     columns:
@@ -3920,7 +3920,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5415
+    source: internal/platform/schema/migrations/0001_baseline.sql:5439
   - table: entity_types
     owner: definition
     columns:
@@ -3934,7 +3934,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5418
+    source: internal/platform/schema/migrations/0001_baseline.sql:5442
   - table: event_outbox
     owner: eventkit
     columns:
@@ -3950,7 +3950,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5421
+    source: internal/platform/schema/migrations/0001_baseline.sql:5445
   - table: event_relay_queue
     owner: eventkit
     columns:
@@ -3966,7 +3966,7 @@ foreign_keys:
       - scope_id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5424
+    source: internal/platform/schema/migrations/0001_baseline.sql:5448
   - table: event_subscriptions
     owner: openplatform
     columns:
@@ -3980,7 +3980,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5427
+    source: internal/platform/schema/migrations/0001_baseline.sql:5451
   - table: event_subscriptions
     owner: openplatform
     columns:
@@ -3994,7 +3994,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5430
+    source: internal/platform/schema/migrations/0001_baseline.sql:5454
   - table: event_webhook_deliveries
     owner: openplatform
     columns:
@@ -4008,7 +4008,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5433
+    source: internal/platform/schema/migrations/0001_baseline.sql:5457
   - table: event_webhook_dispatch_progress
     owner: openplatform
     columns:
@@ -4022,7 +4022,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5436
+    source: internal/platform/schema/migrations/0001_baseline.sql:5460
   - table: field_defs
     owner: definition
     columns:
@@ -4038,7 +4038,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5439
+    source: internal/platform/schema/migrations/0001_baseline.sql:5463
   - table: field_options
     owner: definition
     columns:
@@ -4056,7 +4056,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5442
+    source: internal/platform/schema/migrations/0001_baseline.sql:5466
   - table: idempotency_keys
     owner: workitem
     columns:
@@ -4070,7 +4070,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5445
+    source: internal/platform/schema/migrations/0001_baseline.sql:5469
   - table: idempotency_keys
     owner: workitem
     columns:
@@ -4084,7 +4084,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5448
+    source: internal/platform/schema/migrations/0001_baseline.sql:5472
   - table: idempotency_keys
     owner: workitem
     columns:
@@ -4098,7 +4098,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5451
+    source: internal/platform/schema/migrations/0001_baseline.sql:5475
   - table: idempotency_keys
     owner: workitem
     columns:
@@ -4114,7 +4114,7 @@ foreign_keys:
       - id
     on_delete: cascade
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5454
+    source: internal/platform/schema/migrations/0001_baseline.sql:5478
   - table: member_automation_notifications
     owner: notification
     columns:
@@ -4132,7 +4132,7 @@ foreign_keys:
       - kind
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5457
+    source: internal/platform/schema/migrations/0001_baseline.sql:5481
   - table: member_automation_notifications
     owner: notification
     columns:
@@ -4150,7 +4150,7 @@ foreign_keys:
       - origin_kind
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5461
+    source: internal/platform/schema/migrations/0001_baseline.sql:5485
   - table: member_follower_notifications
     owner: notification
     columns:
@@ -4168,7 +4168,7 @@ foreign_keys:
       - kind
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5468
+    source: internal/platform/schema/migrations/0001_baseline.sql:5492
   - table: member_follower_notifications
     owner: notification
     columns:
@@ -4184,7 +4184,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5470
+    source: internal/platform/schema/migrations/0001_baseline.sql:5494
   - table: member_follower_notifications
     owner: notification
     columns:
@@ -4200,7 +4200,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5472
+    source: internal/platform/schema/migrations/0001_baseline.sql:5496
   - table: member_follower_notifications
     owner: notification
     columns:
@@ -4218,7 +4218,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5474
+    source: internal/platform/schema/migrations/0001_baseline.sql:5498
   - table: member_comment_mention_notifications
     owner: notification
     columns:
@@ -4236,7 +4236,7 @@ foreign_keys:
       - kind
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5478
+    source: internal/platform/schema/migrations/0001_baseline.sql:5502
   - table: member_comment_mention_notifications
     owner: notification
     columns:
@@ -4256,7 +4256,7 @@ foreign_keys:
       - member_id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5480
+    source: internal/platform/schema/migrations/0001_baseline.sql:5504
   - table: member_comment_mention_notifications
     owner: notification
     columns:
@@ -4272,7 +4272,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5482
+    source: internal/platform/schema/migrations/0001_baseline.sql:5506
   - table: member_access_tokens
     owner: identity
     columns:
@@ -4286,7 +4286,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5485
+    source: internal/platform/schema/migrations/0001_baseline.sql:5509
   - table: member_access_tokens
     owner: identity
     columns:
@@ -4300,7 +4300,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5488
+    source: internal/platform/schema/migrations/0001_baseline.sql:5512
   - table: member_login_attempts
     owner: identity
     columns:
@@ -4312,7 +4312,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5491
+    source: internal/platform/schema/migrations/0001_baseline.sql:5515
   - table: member_notifications
     owner: notification
     columns:
@@ -4326,7 +4326,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5494
+    source: internal/platform/schema/migrations/0001_baseline.sql:5518
   - table: member_oidc_identities
     owner: identity
     columns:
@@ -4338,7 +4338,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5497
+    source: internal/platform/schema/migrations/0001_baseline.sql:5521
   - table: member_sessions
     owner: identity
     columns:
@@ -4352,7 +4352,7 @@ foreign_keys:
       - subject
     on_delete: cascade
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5500
+    source: internal/platform/schema/migrations/0001_baseline.sql:5524
   - table: member_sessions
     owner: identity
     columns:
@@ -4366,7 +4366,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5503
+    source: internal/platform/schema/migrations/0001_baseline.sql:5527
   - table: member_space_access_notifications
     owner: notification
     columns:
@@ -4384,7 +4384,7 @@ foreign_keys:
       - kind
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5506
+    source: internal/platform/schema/migrations/0001_baseline.sql:5530
   - table: member_space_access_notifications
     owner: notification
     columns:
@@ -4402,7 +4402,7 @@ foreign_keys:
       - member_id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5509
+    source: internal/platform/schema/migrations/0001_baseline.sql:5533
   - table: member_space_access_notifications
     owner: notification
     columns:
@@ -4420,7 +4420,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5512
+    source: internal/platform/schema/migrations/0001_baseline.sql:5536
   - table: module_defs
     owner: definition
     columns:
@@ -4436,7 +4436,7 @@ foreign_keys:
       - id
     on_delete: restrict
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5515
+    source: internal/platform/schema/migrations/0001_baseline.sql:5539
   - table: module_defs
     owner: definition
     columns:
@@ -4452,7 +4452,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5518
+    source: internal/platform/schema/migrations/0001_baseline.sql:5542
   - table: metric_charts
     owner: views
     columns:
@@ -4468,7 +4468,7 @@ foreign_keys:
     on_update: no action
     delete_sets:
       - deleted_by_member_id
-    source: internal/platform/schema/migrations/0001_baseline.sql:5521
+    source: internal/platform/schema/migrations/0001_baseline.sql:5545
   - table: metric_charts
     owner: views
     columns:
@@ -4482,7 +4482,7 @@ foreign_keys:
       - id
     on_delete: cascade
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5524
+    source: internal/platform/schema/migrations/0001_baseline.sql:5548
   - table: metric_charts
     owner: views
     columns:
@@ -4498,7 +4498,7 @@ foreign_keys:
       - id
     on_delete: cascade
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5528
+    source: internal/platform/schema/migrations/0001_baseline.sql:5552
   - table: panorama_views
     owner: views
     columns:
@@ -4514,7 +4514,7 @@ foreign_keys:
     on_update: no action
     delete_sets:
       - deleted_by_member_id
-    source: internal/platform/schema/migrations/0001_baseline.sql:5531
+    source: internal/platform/schema/migrations/0001_baseline.sql:5555
   - table: panorama_view_group_grants
     owner: views
     columns:
@@ -4528,7 +4528,7 @@ foreign_keys:
       - id
     on_delete: cascade
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5534
+    source: internal/platform/schema/migrations/0001_baseline.sql:5558
   - table: panorama_view_group_grants
     owner: views
     columns:
@@ -4542,7 +4542,7 @@ foreign_keys:
       - id
     on_delete: cascade
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5537
+    source: internal/platform/schema/migrations/0001_baseline.sql:5561
   - table: panorama_view_member_grants
     owner: views
     columns:
@@ -4556,7 +4556,7 @@ foreign_keys:
       - id
     on_delete: cascade
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5540
+    source: internal/platform/schema/migrations/0001_baseline.sql:5564
   - table: panorama_view_member_grants
     owner: views
     columns:
@@ -4570,7 +4570,7 @@ foreign_keys:
       - id
     on_delete: cascade
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5543
+    source: internal/platform/schema/migrations/0001_baseline.sql:5567
   - table: panorama_view_records
     owner: views
     columns:
@@ -4586,7 +4586,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5546
+    source: internal/platform/schema/migrations/0001_baseline.sql:5570
   - table: panorama_view_records
     owner: views
     columns:
@@ -4600,7 +4600,7 @@ foreign_keys:
       - id
     on_delete: cascade
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5549
+    source: internal/platform/schema/migrations/0001_baseline.sql:5573
   - table: panorama_views
     owner: views
     columns:
@@ -4614,7 +4614,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5552
+    source: internal/platform/schema/migrations/0001_baseline.sql:5576
   - table: panorama_views
     owner: views
     columns:
@@ -4628,7 +4628,7 @@ foreign_keys:
       - id
     on_delete: cascade
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5555
+    source: internal/platform/schema/migrations/0001_baseline.sql:5579
   - table: panorama_workload_view_pins
     owner: views
     columns:
@@ -4642,7 +4642,7 @@ foreign_keys:
       - id
     on_delete: cascade
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5558
+    source: internal/platform/schema/migrations/0001_baseline.sql:5582
   - table: panorama_workload_view_pins
     owner: views
     columns:
@@ -4656,7 +4656,7 @@ foreign_keys:
       - id
     on_delete: cascade
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5561
+    source: internal/platform/schema/migrations/0001_baseline.sql:5585
   - table: tenant_permission_groups
     owner: identity
     columns:
@@ -4670,7 +4670,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5564
+    source: internal/platform/schema/migrations/0001_baseline.sql:5588
   - table: project_attachments
     owner: workitem
     columns:
@@ -4684,7 +4684,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5567
+    source: internal/platform/schema/migrations/0001_baseline.sql:5591
   - table: project_attachments
     owner: workitem
     columns:
@@ -4700,7 +4700,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5570
+    source: internal/platform/schema/migrations/0001_baseline.sql:5594
   - table: project_attachments
     owner: workitem
     columns:
@@ -4714,7 +4714,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5573
+    source: internal/platform/schema/migrations/0001_baseline.sql:5597
   - table: project_attachments
     owner: workitem
     columns:
@@ -4728,7 +4728,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5576
+    source: internal/platform/schema/migrations/0001_baseline.sql:5600
   - table: project_config_revisions
     owner: definition
     columns:
@@ -4742,7 +4742,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5579
+    source: internal/platform/schema/migrations/0001_baseline.sql:5603
   - table: project_config_revisions
     owner: definition
     columns:
@@ -4758,7 +4758,7 @@ foreign_keys:
       - revision
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5582
+    source: internal/platform/schema/migrations/0001_baseline.sql:5606
   - table: project_definition_drafts
     owner: definition
     columns:
@@ -4774,7 +4774,7 @@ foreign_keys:
       - revision
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5585
+    source: internal/platform/schema/migrations/0001_baseline.sql:5609
   - table: project_creation_idempotency
     owner: definition
     columns:
@@ -4788,7 +4788,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5588
+    source: internal/platform/schema/migrations/0001_baseline.sql:5612
   - table: project_creation_idempotency
     owner: definition
     columns:
@@ -4802,7 +4802,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5591
+    source: internal/platform/schema/migrations/0001_baseline.sql:5615
   - table: project_cross_project_date_rule_bindings
     owner: planning
     columns:
@@ -4816,7 +4816,7 @@ foreign_keys:
       - id
     on_delete: cascade
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5594
+    source: internal/platform/schema/migrations/0001_baseline.sql:5618
   - table: project_cross_space_field_binding_revisions
     owner: crossspace
     columns:
@@ -4830,7 +4830,7 @@ foreign_keys:
       - id
     on_delete: cascade
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5597
+    source: internal/platform/schema/migrations/0001_baseline.sql:5621
   - table: project_cross_space_field_bindings
     owner: crossspace
     columns:
@@ -4844,7 +4844,7 @@ foreign_keys:
       - project_id
     on_delete: cascade
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5600
+    source: internal/platform/schema/migrations/0001_baseline.sql:5624
   - table: project_cross_space_field_bindings
     owner: crossspace
     columns:
@@ -4858,7 +4858,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5603
+    source: internal/platform/schema/migrations/0001_baseline.sql:5627
   - table: project_definition_drafts
     owner: definition
     columns:
@@ -4874,7 +4874,7 @@ foreign_keys:
       - revision
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5606
+    source: internal/platform/schema/migrations/0001_baseline.sql:5630
   - table: project_members
     owner: definition
     columns:
@@ -4888,7 +4888,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5642
+    source: internal/platform/schema/migrations/0001_baseline.sql:5666
   - table: project_members
     owner: definition
     columns:
@@ -4902,7 +4902,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5645
+    source: internal/platform/schema/migrations/0001_baseline.sql:5669
   - table: project_record_flows
     owner: definition
     columns:
@@ -4918,7 +4918,7 @@ foreign_keys:
       - revision
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5648
+    source: internal/platform/schema/migrations/0001_baseline.sql:5672
   - table: project_record_number_series
     owner: workitem
     columns:
@@ -4932,7 +4932,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5651
+    source: internal/platform/schema/migrations/0001_baseline.sql:5675
   - table: project_role_default_binding_members
     owner: workitem
     columns:
@@ -4948,7 +4948,7 @@ foreign_keys:
       - member_id
     on_delete: cascade
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5654
+    source: internal/platform/schema/migrations/0001_baseline.sql:5678
   - table: project_role_default_binding_members
     owner: workitem
     columns:
@@ -4962,7 +4962,7 @@ foreign_keys:
       - project_id
     on_delete: cascade
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5657
+    source: internal/platform/schema/migrations/0001_baseline.sql:5681
   - table: project_role_default_binding_revisions
     owner: workitem
     columns:
@@ -4976,7 +4976,7 @@ foreign_keys:
       - id
     on_delete: cascade
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5660
+    source: internal/platform/schema/migrations/0001_baseline.sql:5684
   - table: project_templates
     owner: definition
     columns:
@@ -4992,7 +4992,7 @@ foreign_keys:
       - revision
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5663
+    source: internal/platform/schema/migrations/0001_baseline.sql:5687
   - table: project_templates
     owner: definition
     columns:
@@ -5006,7 +5006,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5666
+    source: internal/platform/schema/migrations/0001_baseline.sql:5690
   - table: project_template_drafts
     owner: definition
     columns:
@@ -5022,7 +5022,7 @@ foreign_keys:
       - revision
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5669
+    source: internal/platform/schema/migrations/0001_baseline.sql:5693
   - table: project_template_drafts
     owner: definition
     columns:
@@ -5036,7 +5036,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5672
+    source: internal/platform/schema/migrations/0001_baseline.sql:5696
   - table: project_template_drafts
     owner: definition
     columns:
@@ -5052,7 +5052,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5675
+    source: internal/platform/schema/migrations/0001_baseline.sql:5699
   - table: project_template_drafts
     owner: definition
     columns:
@@ -5068,7 +5068,7 @@ foreign_keys:
       - space_id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5678
+    source: internal/platform/schema/migrations/0001_baseline.sql:5702
   - table: project_template_lifecycle_audit
     owner: definition
     columns:
@@ -5082,7 +5082,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5681
+    source: internal/platform/schema/migrations/0001_baseline.sql:5705
   - table: project_template_lifecycle_audit
     owner: definition
     columns:
@@ -5096,7 +5096,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5684
+    source: internal/platform/schema/migrations/0001_baseline.sql:5708
   - table: project_templates
     owner: definition
     columns:
@@ -5110,7 +5110,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5687
+    source: internal/platform/schema/migrations/0001_baseline.sql:5711
   - table: project_template_revisions
     owner: definition
     columns:
@@ -5126,7 +5126,7 @@ foreign_keys:
       - revision
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5690
+    source: internal/platform/schema/migrations/0001_baseline.sql:5714
   - table: project_template_revisions
     owner: definition
     columns:
@@ -5142,7 +5142,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5693
+    source: internal/platform/schema/migrations/0001_baseline.sql:5717
   - table: project_template_revisions
     owner: definition
     columns:
@@ -5158,7 +5158,7 @@ foreign_keys:
       - space_id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5696
+    source: internal/platform/schema/migrations/0001_baseline.sql:5720
   - table: project_templates
     owner: definition
     columns:
@@ -5172,7 +5172,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5699
+    source: internal/platform/schema/migrations/0001_baseline.sql:5723
   - table: project_templates
     owner: definition
     columns:
@@ -5184,7 +5184,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5702
+    source: internal/platform/schema/migrations/0001_baseline.sql:5726
   - table: project_views
     owner: views
     columns:
@@ -5200,7 +5200,7 @@ foreign_keys:
     on_update: no action
     delete_sets:
       - deleted_by_member_id
-    source: internal/platform/schema/migrations/0001_baseline.sql:5705
+    source: internal/platform/schema/migrations/0001_baseline.sql:5729
   - table: project_view_group_grants
     owner: views
     columns:
@@ -5214,7 +5214,7 @@ foreign_keys:
       - id
     on_delete: cascade
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5708
+    source: internal/platform/schema/migrations/0001_baseline.sql:5732
   - table: project_view_group_grants
     owner: views
     columns:
@@ -5230,7 +5230,7 @@ foreign_keys:
       - id
     on_delete: cascade
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5711
+    source: internal/platform/schema/migrations/0001_baseline.sql:5735
   - table: project_view_member_grants
     owner: views
     columns:
@@ -5246,7 +5246,7 @@ foreign_keys:
       - member_id
     on_delete: cascade
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5714
+    source: internal/platform/schema/migrations/0001_baseline.sql:5738
   - table: project_view_member_grants
     owner: views
     columns:
@@ -5262,7 +5262,7 @@ foreign_keys:
       - id
     on_delete: cascade
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5717
+    source: internal/platform/schema/migrations/0001_baseline.sql:5741
   - table: project_view_records
     owner: views
     columns:
@@ -5278,7 +5278,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5720
+    source: internal/platform/schema/migrations/0001_baseline.sql:5744
   - table: project_view_records
     owner: views
     columns:
@@ -5294,7 +5294,7 @@ foreign_keys:
       - id
     on_delete: cascade
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5723
+    source: internal/platform/schema/migrations/0001_baseline.sql:5747
   - table: project_views
     owner: views
     columns:
@@ -5308,7 +5308,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5726
+    source: internal/platform/schema/migrations/0001_baseline.sql:5750
   - table: project_views
     owner: views
     columns:
@@ -5322,7 +5322,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5729
+    source: internal/platform/schema/migrations/0001_baseline.sql:5753
   - table: projects
     owner: definition
     columns:
@@ -5336,7 +5336,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5732
+    source: internal/platform/schema/migrations/0001_baseline.sql:5756
   - table: projects
     owner: definition
     columns:
@@ -5350,7 +5350,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5735
+    source: internal/platform/schema/migrations/0001_baseline.sql:5759
   - table: projects
     owner: definition
     columns:
@@ -5366,7 +5366,7 @@ foreign_keys:
       - revision
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5738
+    source: internal/platform/schema/migrations/0001_baseline.sql:5762
   - table: projects
     owner: definition
     columns:
@@ -5378,7 +5378,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5767
+    source: internal/platform/schema/migrations/0001_baseline.sql:5791
   - table: projects
     owner: definition
     columns:
@@ -5394,7 +5394,7 @@ foreign_keys:
       - revision
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5770
+    source: internal/platform/schema/migrations/0001_baseline.sql:5794
   - table: audit_events
     owner: eventkit
     columns:
@@ -5410,7 +5410,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5839
+    source: internal/platform/schema/migrations/0001_baseline.sql:5863
   - table: record_followers
     owner: workitem
     columns:
@@ -5426,7 +5426,7 @@ foreign_keys:
       - id
     on_delete: cascade
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5842
+    source: internal/platform/schema/migrations/0001_baseline.sql:5866
   - table: record_followers
     owner: workitem
     columns:
@@ -5442,7 +5442,7 @@ foreign_keys:
       - member_id
     on_delete: cascade
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5843
+    source: internal/platform/schema/migrations/0001_baseline.sql:5867
   - table: record_assignees
     owner: workitem
     columns:
@@ -5458,7 +5458,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5846
+    source: internal/platform/schema/migrations/0001_baseline.sql:5870
   - table: record_comments
     owner: workitem
     columns:
@@ -5474,7 +5474,7 @@ foreign_keys:
     on_update: no action
     delete_sets:
       - author_member_id
-    source: internal/platform/schema/migrations/0001_baseline.sql:5849
+    source: internal/platform/schema/migrations/0001_baseline.sql:5873
   - table: record_comments
     owner: workitem
     columns:
@@ -5490,7 +5490,7 @@ foreign_keys:
     on_update: no action
     delete_sets:
       - deleted_by_member_id
-    source: internal/platform/schema/migrations/0001_baseline.sql:5852
+    source: internal/platform/schema/migrations/0001_baseline.sql:5876
   - table: record_comments
     owner: workitem
     columns:
@@ -5506,7 +5506,7 @@ foreign_keys:
       - id
     on_delete: cascade
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5855
+    source: internal/platform/schema/migrations/0001_baseline.sql:5879
   - table: notification_channels
     owner: notification
     columns:
@@ -5520,7 +5520,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5858
+    source: internal/platform/schema/migrations/0001_baseline.sql:5882
   - table: notification_channels
     owner: notification
     columns:
@@ -5534,7 +5534,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5859
+    source: internal/platform/schema/migrations/0001_baseline.sql:5883
   - table: notification_channels
     owner: notification
     columns:
@@ -5548,7 +5548,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5860
+    source: internal/platform/schema/migrations/0001_baseline.sql:5884
   - table: notification_channels
     owner: notification
     columns:
@@ -5562,7 +5562,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5861
+    source: internal/platform/schema/migrations/0001_baseline.sql:5885
   - table: notification_channel_deliveries
     owner: notification
     columns:
@@ -5580,7 +5580,7 @@ foreign_keys:
       - kind
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5868
+    source: internal/platform/schema/migrations/0001_baseline.sql:5892
   - table: notification_channel_deliveries
     owner: notification
     columns:
@@ -5598,7 +5598,7 @@ foreign_keys:
       - source_record_id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5870
+    source: internal/platform/schema/migrations/0001_baseline.sql:5894
   - table: notification_channel_deliveries
     owner: notification
     columns:
@@ -5616,7 +5616,7 @@ foreign_keys:
       - origin_kind
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5872
+    source: internal/platform/schema/migrations/0001_baseline.sql:5896
   - table: member_metric_digest_notifications
     owner: notification
     columns:
@@ -5634,7 +5634,7 @@ foreign_keys:
       - kind
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5876
+    source: internal/platform/schema/migrations/0001_baseline.sql:5900
   - table: member_metric_digest_notifications
     owner: notification
     columns:
@@ -5652,7 +5652,7 @@ foreign_keys:
       - origin_kind
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5878
+    source: internal/platform/schema/migrations/0001_baseline.sql:5902
   - table: record_comment_mentions
     owner: workitem
     columns:
@@ -5670,7 +5670,7 @@ foreign_keys:
       - id
     on_delete: cascade
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5882
+    source: internal/platform/schema/migrations/0001_baseline.sql:5906
   - table: record_comment_mentions
     owner: workitem
     columns:
@@ -5684,7 +5684,7 @@ foreign_keys:
       - id
     on_delete: cascade
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5884
+    source: internal/platform/schema/migrations/0001_baseline.sql:5908
   - table: records
     owner: workitem
     columns:
@@ -5700,7 +5700,7 @@ foreign_keys:
     on_update: no action
     delete_sets:
       - deleted_by_member_id
-    source: internal/platform/schema/migrations/0001_baseline.sql:5887
+    source: internal/platform/schema/migrations/0001_baseline.sql:5911
   - table: record_links
     owner: workitem
     columns:
@@ -5722,7 +5722,7 @@ foreign_keys:
       - hierarchy
     on_delete: no action
     on_update: cascade
-    source: internal/platform/schema/migrations/0001_baseline.sql:5892
+    source: internal/platform/schema/migrations/0001_baseline.sql:5916
   - table: record_links
     owner: workitem
     columns:
@@ -5740,7 +5740,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5895
+    source: internal/platform/schema/migrations/0001_baseline.sql:5919
   - table: record_links
     owner: workitem
     columns:
@@ -5758,7 +5758,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5898
+    source: internal/platform/schema/migrations/0001_baseline.sql:5922
   - table: record_node_assignees
     owner: workitem
     columns:
@@ -5778,7 +5778,7 @@ foreign_keys:
       - flow_key
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5901
+    source: internal/platform/schema/migrations/0001_baseline.sql:5925
   - table: record_node_assignees
     owner: workitem
     columns:
@@ -5794,7 +5794,7 @@ foreign_keys:
       - member_id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5904
+    source: internal/platform/schema/migrations/0001_baseline.sql:5928
   - table: record_node_assignees
     owner: workitem
     columns:
@@ -5810,7 +5810,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5907
+    source: internal/platform/schema/migrations/0001_baseline.sql:5931
   - table: record_node_attempts
     owner: workitem
     columns:
@@ -5826,7 +5826,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5910
+    source: internal/platform/schema/migrations/0001_baseline.sql:5934
   - table: record_node_personal_plan_revisions
     owner: planning
     columns:
@@ -5846,7 +5846,7 @@ foreign_keys:
       - flow_key
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5913
+    source: internal/platform/schema/migrations/0001_baseline.sql:5937
   - table: record_node_personal_plan_revisions
     owner: planning
     columns:
@@ -5862,7 +5862,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5916
+    source: internal/platform/schema/migrations/0001_baseline.sql:5940
   - table: record_node_personal_plan_revisions
     owner: planning
     columns:
@@ -5876,7 +5876,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5919
+    source: internal/platform/schema/migrations/0001_baseline.sql:5943
   - table: record_node_task_bindings
     owner: planning
     columns:
@@ -5896,7 +5896,7 @@ foreign_keys:
       - flow_key
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5922
+    source: internal/platform/schema/migrations/0001_baseline.sql:5946
   - table: record_node_task_bindings
     owner: planning
     columns:
@@ -5912,7 +5912,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5925
+    source: internal/platform/schema/migrations/0001_baseline.sql:5949
   - table: record_node_task_bindings
     owner: planning
     columns:
@@ -5930,7 +5930,7 @@ foreign_keys:
       - owner_id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5928
+    source: internal/platform/schema/migrations/0001_baseline.sql:5952
   - table: record_node_task_bindings
     owner: planning
     columns:
@@ -5946,7 +5946,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5931
+    source: internal/platform/schema/migrations/0001_baseline.sql:5955
   - table: record_plan_activity_dependencies
     owner: planning
     columns:
@@ -5962,7 +5962,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5934
+    source: internal/platform/schema/migrations/0001_baseline.sql:5958
   - table: record_plan_activity_dependencies
     owner: planning
     columns:
@@ -5978,7 +5978,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5937
+    source: internal/platform/schema/migrations/0001_baseline.sql:5961
   - table: record_plan_activity_dependencies
     owner: planning
     columns:
@@ -5994,7 +5994,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5940
+    source: internal/platform/schema/migrations/0001_baseline.sql:5964
   - table: record_plan_activity_dependencies
     owner: planning
     columns:
@@ -6010,7 +6010,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5943
+    source: internal/platform/schema/migrations/0001_baseline.sql:5967
   - table: record_plan_activity_dependencies
     owner: planning
     columns:
@@ -6026,7 +6026,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5946
+    source: internal/platform/schema/migrations/0001_baseline.sql:5970
   - table: record_plan_activity_durations
     owner: planning
     columns:
@@ -6042,7 +6042,7 @@ foreign_keys:
       - id
     on_delete: cascade
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5949
+    source: internal/platform/schema/migrations/0001_baseline.sql:5973
   - table: record_plan_drafts
     owner: planning
     columns:
@@ -6058,7 +6058,7 @@ foreign_keys:
       - id
     on_delete: cascade
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5952
+    source: internal/platform/schema/migrations/0001_baseline.sql:5976
   - table: record_plan_draft_cells
     owner: planning
     columns:
@@ -6074,7 +6074,7 @@ foreign_keys:
       - record_id
     on_delete: cascade
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5956
+    source: internal/platform/schema/migrations/0001_baseline.sql:5980
   - table: record_plan_generated_deliverables
     owner: planning
     columns:
@@ -6090,7 +6090,7 @@ foreign_keys:
       - revision
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5959
+    source: internal/platform/schema/migrations/0001_baseline.sql:5983
   - table: record_plan_generated_deliverables
     owner: planning
     columns:
@@ -6106,7 +6106,7 @@ foreign_keys:
       - id
     on_delete: cascade
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5962
+    source: internal/platform/schema/migrations/0001_baseline.sql:5986
   - table: record_plan_generated_deliverables
     owner: planning
     columns:
@@ -6122,7 +6122,7 @@ foreign_keys:
       - id
     on_delete: cascade
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5965
+    source: internal/platform/schema/migrations/0001_baseline.sql:5989
   - table: record_plan_generated_deliverables
     owner: planning
     columns:
@@ -6143,7 +6143,7 @@ foreign_keys:
     on_delete: no action
     on_update: no action
     deferrability: initially deferred
-    source: internal/platform/schema/migrations/0001_baseline.sql:5970
+    source: internal/platform/schema/migrations/0001_baseline.sql:5994
   - table: record_plan_revisions
     owner: planning
     columns:
@@ -6159,7 +6159,7 @@ foreign_keys:
       - id
     on_delete: cascade
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5973
+    source: internal/platform/schema/migrations/0001_baseline.sql:5997
   - table: record_plan_schedule_applications
     owner: planning
     columns:
@@ -6175,7 +6175,7 @@ foreign_keys:
       - id
     on_delete: cascade
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5976
+    source: internal/platform/schema/migrations/0001_baseline.sql:6000
   - table: record_plan_template_date_rules
     owner: planning
     columns:
@@ -6191,7 +6191,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5979
+    source: internal/platform/schema/migrations/0001_baseline.sql:6003
   - table: record_plan_template_date_rules
     owner: planning
     columns:
@@ -6209,7 +6209,7 @@ foreign_keys:
       - template_id
     on_delete: cascade
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5982
+    source: internal/platform/schema/migrations/0001_baseline.sql:6006
   - table: record_plan_template_date_rules
     owner: planning
     columns:
@@ -6225,7 +6225,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5985
+    source: internal/platform/schema/migrations/0001_baseline.sql:6009
   - table: record_plan_template_date_rules
     owner: planning
     columns:
@@ -6241,7 +6241,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5988
+    source: internal/platform/schema/migrations/0001_baseline.sql:6012
   - table: record_role_assignments
     owner: workitem
     columns:
@@ -6257,7 +6257,7 @@ foreign_keys:
       - member_id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5991
+    source: internal/platform/schema/migrations/0001_baseline.sql:6015
   - table: record_role_assignments
     owner: workitem
     columns:
@@ -6273,7 +6273,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5994
+    source: internal/platform/schema/migrations/0001_baseline.sql:6018
   - table: record_workflow_migrations
     owner: workitem
     columns:
@@ -6287,7 +6287,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:5997
+    source: internal/platform/schema/migrations/0001_baseline.sql:6021
   - table: record_workflow_migrations
     owner: workitem
     columns:
@@ -6303,7 +6303,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:6000
+    source: internal/platform/schema/migrations/0001_baseline.sql:6024
   - table: record_workflow_migrations
     owner: workitem
     columns:
@@ -6323,7 +6323,7 @@ foreign_keys:
       - flow_key
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:6003
+    source: internal/platform/schema/migrations/0001_baseline.sql:6027
   - table: record_workflow_migrations
     owner: workitem
     columns:
@@ -6339,7 +6339,7 @@ foreign_keys:
       - revision
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:6006
+    source: internal/platform/schema/migrations/0001_baseline.sql:6030
   - table: record_workflow_migrations
     owner: workitem
     columns:
@@ -6359,7 +6359,7 @@ foreign_keys:
       - flow_key
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:6009
+    source: internal/platform/schema/migrations/0001_baseline.sql:6033
   - table: record_workflow_migrations
     owner: workitem
     columns:
@@ -6375,7 +6375,7 @@ foreign_keys:
       - revision
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:6012
+    source: internal/platform/schema/migrations/0001_baseline.sql:6036
   - table: records
     owner: workitem
     columns:
@@ -6391,7 +6391,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:6015
+    source: internal/platform/schema/migrations/0001_baseline.sql:6039
   - table: records
     owner: workitem
     columns:
@@ -6407,7 +6407,7 @@ foreign_keys:
       - space_id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:6018
+    source: internal/platform/schema/migrations/0001_baseline.sql:6042
   - table: records
     owner: workitem
     columns:
@@ -6423,7 +6423,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:6021
+    source: internal/platform/schema/migrations/0001_baseline.sql:6045
   - table: records
     owner: workitem
     columns:
@@ -6443,7 +6443,7 @@ foreign_keys:
       - flow_key
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:6024
+    source: internal/platform/schema/migrations/0001_baseline.sql:6048
   - table: records
     owner: workitem
     columns:
@@ -6457,7 +6457,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:6027
+    source: internal/platform/schema/migrations/0001_baseline.sql:6051
   - table: records
     owner: workitem
     columns:
@@ -6473,7 +6473,7 @@ foreign_keys:
       - revision
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:6030
+    source: internal/platform/schema/migrations/0001_baseline.sql:6054
   - table: records
     owner: workitem
     columns:
@@ -6489,7 +6489,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:6033
+    source: internal/platform/schema/migrations/0001_baseline.sql:6057
   - table: relation_defs
     owner: definition
     columns:
@@ -6505,7 +6505,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:6036
+    source: internal/platform/schema/migrations/0001_baseline.sql:6060
   - table: relation_defs
     owner: definition
     columns:
@@ -6521,7 +6521,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:6039
+    source: internal/platform/schema/migrations/0001_baseline.sql:6063
   - table: relation_defs
     owner: definition
     columns:
@@ -6541,7 +6541,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:6042
+    source: internal/platform/schema/migrations/0001_baseline.sql:6066
   - table: space_access_policies
     owner: definition
     columns:
@@ -6555,7 +6555,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:6045
+    source: internal/platform/schema/migrations/0001_baseline.sql:6069
   - table: space_access_policy_approvers
     owner: definition
     columns:
@@ -6569,7 +6569,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:6048
+    source: internal/platform/schema/migrations/0001_baseline.sql:6072
   - table: space_access_policy_approvers
     owner: definition
     columns:
@@ -6583,7 +6583,7 @@ foreign_keys:
       - space_id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:6051
+    source: internal/platform/schema/migrations/0001_baseline.sql:6075
   - table: space_access_request_recipients
     owner: definition
     columns:
@@ -6599,7 +6599,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:6054
+    source: internal/platform/schema/migrations/0001_baseline.sql:6078
   - table: space_access_request_recipients
     owner: definition
     columns:
@@ -6613,7 +6613,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:6057
+    source: internal/platform/schema/migrations/0001_baseline.sql:6081
   - table: space_access_requests
     owner: definition
     columns:
@@ -6627,7 +6627,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:6060
+    source: internal/platform/schema/migrations/0001_baseline.sql:6084
   - table: space_access_requests
     owner: definition
     columns:
@@ -6641,7 +6641,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:6063
+    source: internal/platform/schema/migrations/0001_baseline.sql:6087
   - table: space_access_requests
     owner: definition
     columns:
@@ -6659,7 +6659,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:6066
+    source: internal/platform/schema/migrations/0001_baseline.sql:6090
   - table: space_access_requests
     owner: definition
     columns:
@@ -6673,7 +6673,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:6069
+    source: internal/platform/schema/migrations/0001_baseline.sql:6093
   - table: space_business_line_directories
     owner: definition
     columns:
@@ -6687,7 +6687,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:6072
+    source: internal/platform/schema/migrations/0001_baseline.sql:6096
   - table: space_business_line_node_grants
     owner: definition
     columns:
@@ -6703,7 +6703,7 @@ foreign_keys:
       - business_line_id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:6075
+    source: internal/platform/schema/migrations/0001_baseline.sql:6099
   - table: space_business_line_node_grant_revisions
     owner: definition
     columns:
@@ -6719,7 +6719,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:6078
+    source: internal/platform/schema/migrations/0001_baseline.sql:6102
   - table: space_business_line_node_grants
     owner: definition
     columns:
@@ -6733,7 +6733,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:6081
+    source: internal/platform/schema/migrations/0001_baseline.sql:6105
   - table: space_business_lines
     owner: definition
     columns:
@@ -6747,7 +6747,7 @@ foreign_keys:
       - space_id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:6084
+    source: internal/platform/schema/migrations/0001_baseline.sql:6108
   - table: space_business_lines
     owner: definition
     columns:
@@ -6764,7 +6764,7 @@ foreign_keys:
     on_delete: no action
     on_update: no action
     deferrability: initially deferred
-    source: internal/platform/schema/migrations/0001_baseline.sql:6087
+    source: internal/platform/schema/migrations/0001_baseline.sql:6111
   - table: space_department_grant_revisions
     owner: definition
     columns:
@@ -6778,7 +6778,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:6090
+    source: internal/platform/schema/migrations/0001_baseline.sql:6114
   - table: space_department_grants
     owner: definition
     columns:
@@ -6792,7 +6792,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:6093
+    source: internal/platform/schema/migrations/0001_baseline.sql:6117
   - table: space_department_grants
     owner: definition
     columns:
@@ -6806,7 +6806,7 @@ foreign_keys:
       - space_id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:6096
+    source: internal/platform/schema/migrations/0001_baseline.sql:6120
   - table: space_members
     owner: definition
     columns:
@@ -6820,7 +6820,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:6099
+    source: internal/platform/schema/migrations/0001_baseline.sql:6123
   - table: space_members
     owner: definition
     columns:
@@ -6834,7 +6834,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:6102
+    source: internal/platform/schema/migrations/0001_baseline.sql:6126
   - table: spaces
     owner: definition
     columns:
@@ -6848,7 +6848,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:6105
+    source: internal/platform/schema/migrations/0001_baseline.sql:6129
   - table: spaces
     owner: definition
     columns:
@@ -6860,7 +6860,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:6108
+    source: internal/platform/schema/migrations/0001_baseline.sql:6132
   - table: record_assignees
     owner: workitem
     columns:
@@ -6876,7 +6876,7 @@ foreign_keys:
       - member_id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:6111
+    source: internal/platform/schema/migrations/0001_baseline.sql:6135
   - table: task_dependencies
     owner: planning
     columns:
@@ -6892,7 +6892,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:6114
+    source: internal/platform/schema/migrations/0001_baseline.sql:6138
   - table: task_dependencies
     owner: planning
     columns:
@@ -6908,7 +6908,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:6117
+    source: internal/platform/schema/migrations/0001_baseline.sql:6141
   - table: task_template_applications
     owner: planning
     columns:
@@ -6924,7 +6924,7 @@ foreign_keys:
       - revision
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:6120
+    source: internal/platform/schema/migrations/0001_baseline.sql:6144
   - table: task_template_applications
     owner: planning
     columns:
@@ -6940,7 +6940,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:6123
+    source: internal/platform/schema/migrations/0001_baseline.sql:6147
   - table: tasks
     owner: planning
     columns:
@@ -6956,7 +6956,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:6126
+    source: internal/platform/schema/migrations/0001_baseline.sql:6150
   - table: tasks
     owner: planning
     columns:
@@ -6972,7 +6972,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:6129
+    source: internal/platform/schema/migrations/0001_baseline.sql:6153
   - table: tenant_admins
     owner: identity
     columns:
@@ -6986,7 +6986,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:6132
+    source: internal/platform/schema/migrations/0001_baseline.sql:6156
   - table: tenant_department_ancestors
     owner: identity
     columns:
@@ -7000,7 +7000,7 @@ foreign_keys:
       - id
     on_delete: cascade
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:6135
+    source: internal/platform/schema/migrations/0001_baseline.sql:6159
   - table: tenant_department_ancestors
     owner: identity
     columns:
@@ -7014,7 +7014,7 @@ foreign_keys:
       - id
     on_delete: cascade
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:6138
+    source: internal/platform/schema/migrations/0001_baseline.sql:6162
   - table: tenant_department_members
     owner: identity
     columns:
@@ -7028,7 +7028,7 @@ foreign_keys:
       - id
     on_delete: cascade
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:6141
+    source: internal/platform/schema/migrations/0001_baseline.sql:6165
   - table: tenant_department_members
     owner: identity
     columns:
@@ -7042,7 +7042,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:6144
+    source: internal/platform/schema/migrations/0001_baseline.sql:6168
   - table: tenant_departments
     owner: identity
     columns:
@@ -7054,7 +7054,7 @@ foreign_keys:
       - tenant_id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:6147
+    source: internal/platform/schema/migrations/0001_baseline.sql:6171
   - table: tenant_departments
     owner: identity
     columns:
@@ -7069,7 +7069,7 @@ foreign_keys:
     on_delete: no action
     on_update: no action
     deferrability: initially deferred
-    source: internal/platform/schema/migrations/0001_baseline.sql:6150
+    source: internal/platform/schema/migrations/0001_baseline.sql:6174
   - table: tenant_member_audit_events
     owner: identity
     columns:
@@ -7083,7 +7083,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:6153
+    source: internal/platform/schema/migrations/0001_baseline.sql:6177
   - table: tenant_member_audit_events
     owner: identity
     columns:
@@ -7097,7 +7097,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:6156
+    source: internal/platform/schema/migrations/0001_baseline.sql:6180
   - table: tenant_member_reporting_lines
     owner: identity
     columns:
@@ -7109,7 +7109,7 @@ foreign_keys:
       - tenant_id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:6159
+    source: internal/platform/schema/migrations/0001_baseline.sql:6183
   - table: tenant_member_reporting_lines
     owner: identity
     columns:
@@ -7123,7 +7123,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:6162
+    source: internal/platform/schema/migrations/0001_baseline.sql:6186
   - table: tenant_member_reporting_lines
     owner: identity
     columns:
@@ -7137,7 +7137,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:6165
+    source: internal/platform/schema/migrations/0001_baseline.sql:6189
   - table: tenant_members
     owner: identity
     columns:
@@ -7149,7 +7149,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:6168
+    source: internal/platform/schema/migrations/0001_baseline.sql:6192
   - table: tenant_members
     owner: identity
     columns:
@@ -7161,7 +7161,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:6171
+    source: internal/platform/schema/migrations/0001_baseline.sql:6195
   - table: tenant_organization_directories
     owner: identity
     columns:
@@ -7173,7 +7173,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:6174
+    source: internal/platform/schema/migrations/0001_baseline.sql:6198
   - table: tenant_organization_directory_events
     owner: identity
     columns:
@@ -7187,7 +7187,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:6177
+    source: internal/platform/schema/migrations/0001_baseline.sql:6201
   - table: tenant_organization_directory_events
     owner: identity
     columns:
@@ -7199,7 +7199,7 @@ foreign_keys:
       - tenant_id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:6180
+    source: internal/platform/schema/migrations/0001_baseline.sql:6204
   - table: tenant_permission_group_departments
     owner: identity
     columns:
@@ -7213,7 +7213,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:6183
+    source: internal/platform/schema/migrations/0001_baseline.sql:6207
   - table: tenant_permission_group_departments
     owner: identity
     columns:
@@ -7227,7 +7227,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:6186
+    source: internal/platform/schema/migrations/0001_baseline.sql:6210
   - table: tenant_permission_group_events
     owner: identity
     columns:
@@ -7241,7 +7241,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:6189
+    source: internal/platform/schema/migrations/0001_baseline.sql:6213
   - table: tenant_permission_group_events
     owner: identity
     columns:
@@ -7255,7 +7255,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:6192
+    source: internal/platform/schema/migrations/0001_baseline.sql:6216
   - table: tenant_permission_group_members
     owner: identity
     columns:
@@ -7269,7 +7269,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:6195
+    source: internal/platform/schema/migrations/0001_baseline.sql:6219
   - table: tenant_permission_group_members
     owner: identity
     columns:
@@ -7283,7 +7283,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:6198
+    source: internal/platform/schema/migrations/0001_baseline.sql:6222
   - table: tenant_permission_groups
     owner: identity
     columns:
@@ -7295,7 +7295,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:6201
+    source: internal/platform/schema/migrations/0001_baseline.sql:6225
   - table: tenant_planning_team_departments
     owner: planning
     columns:
@@ -7309,7 +7309,7 @@ foreign_keys:
       - id
     on_delete: restrict
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:6204
+    source: internal/platform/schema/migrations/0001_baseline.sql:6228
   - table: tenant_planning_team_departments
     owner: planning
     columns:
@@ -7323,7 +7323,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:6207
+    source: internal/platform/schema/migrations/0001_baseline.sql:6231
   - table: tenant_planning_team_events
     owner: planning
     columns:
@@ -7337,7 +7337,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:6210
+    source: internal/platform/schema/migrations/0001_baseline.sql:6234
   - table: tenant_planning_team_events
     owner: planning
     columns:
@@ -7351,7 +7351,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:6213
+    source: internal/platform/schema/migrations/0001_baseline.sql:6237
   - table: tenant_planning_team_members
     owner: planning
     columns:
@@ -7365,7 +7365,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:6216
+    source: internal/platform/schema/migrations/0001_baseline.sql:6240
   - table: tenant_planning_team_members
     owner: planning
     columns:
@@ -7379,7 +7379,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:6219
+    source: internal/platform/schema/migrations/0001_baseline.sql:6243
   - table: tenant_planning_team_spaces
     owner: planning
     columns:
@@ -7393,7 +7393,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:6222
+    source: internal/platform/schema/migrations/0001_baseline.sql:6246
   - table: tenant_planning_team_spaces
     owner: planning
     columns:
@@ -7407,7 +7407,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:6225
+    source: internal/platform/schema/migrations/0001_baseline.sql:6249
   - table: tenant_planning_teams
     owner: planning
     columns:
@@ -7419,7 +7419,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:6228
+    source: internal/platform/schema/migrations/0001_baseline.sql:6252
   - table: tenant_work_calendar_revisions
     owner: planning
     columns:
@@ -7433,7 +7433,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:6231
+    source: internal/platform/schema/migrations/0001_baseline.sql:6255
   - table: tenant_work_calendar_revisions
     owner: planning
     columns:
@@ -7445,7 +7445,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:6234
+    source: internal/platform/schema/migrations/0001_baseline.sql:6258
   - table: user_contacts
     owner: identity
     columns:
@@ -7457,7 +7457,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:6237
+    source: internal/platform/schema/migrations/0001_baseline.sql:6261
   - table: user_password_logins
     owner: identity
     columns:
@@ -7469,7 +7469,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:6240
+    source: internal/platform/schema/migrations/0001_baseline.sql:6264
   - table: user_password_setups
     owner: identity
     columns:
@@ -7483,7 +7483,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:6243
+    source: internal/platform/schema/migrations/0001_baseline.sql:6267
   - table: user_password_setups
     owner: identity
     columns:
@@ -7497,7 +7497,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:6246
+    source: internal/platform/schema/migrations/0001_baseline.sql:6270
   - table: user_password_setups
     owner: identity
     columns:
@@ -7509,7 +7509,7 @@ foreign_keys:
       - user_id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:6249
+    source: internal/platform/schema/migrations/0001_baseline.sql:6273
   - table: work_time_entries
     owner: planning
     columns:
@@ -7525,7 +7525,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:6252
+    source: internal/platform/schema/migrations/0001_baseline.sql:6276
   - table: work_time_entries
     owner: planning
     columns:
@@ -7539,7 +7539,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:6255
+    source: internal/platform/schema/migrations/0001_baseline.sql:6279
   - table: work_time_entries
     owner: planning
     columns:
@@ -7559,7 +7559,7 @@ foreign_keys:
       - flow_key
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:6258
+    source: internal/platform/schema/migrations/0001_baseline.sql:6282
   - table: space_audit_events
     owner: definition
     columns:
@@ -7573,7 +7573,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:6281
+    source: internal/platform/schema/migrations/0001_baseline.sql:6305
   - table: space_audit_events
     owner: definition
     columns:
@@ -7587,7 +7587,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:6284
+    source: internal/platform/schema/migrations/0001_baseline.sql:6308
   - table: space_event_outbox
     owner: eventkit
     columns:
@@ -7603,7 +7603,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:6287
+    source: internal/platform/schema/migrations/0001_baseline.sql:6311
   - table: metric_charts
     owner: views
     columns:
@@ -7617,7 +7617,7 @@ foreign_keys:
       - id
     on_delete: cascade
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:6389
+    source: internal/platform/schema/migrations/0001_baseline.sql:6413
 initialization_rebuild_and_dynamic_go_paths:
   - kind: maintenance
     entry: seed-demo

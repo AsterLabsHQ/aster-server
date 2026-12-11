@@ -14,7 +14,7 @@
 version: 1
 baseline: 0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5
 active_schema:
-  sql_sha256: 924450d26faa45f6f300e67bdd1ba506dfce375c27b20247d455a065494b3bd4
+  sql_sha256: fc1e076122ee6bd7a21563edc9f2d1f72be3a46088431047220ffce693a26a5c
   added_tables:
     - name: background_job_leases
       owner: platform

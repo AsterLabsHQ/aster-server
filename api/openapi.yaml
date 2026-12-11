@@ -9249,35 +9249,28 @@ paths:
     parameters:
       - $ref: '#/components/parameters/ProjectId'
     post:
-      operationId: uploadWorkItemAttachment
+      operationId: initiateWorkItemAttachmentUpload
       tags: [Records]
-      summary: Stage a file for a work item attachment field
+      summary: Reserve an attachment and issue a direct upload URL
       description: |
-        The caller needs project edit access. An application installation needs an editor grant and the work_items:write scope.
-        Supply the returned attachment ID in an attachment field within 24 hours. The staged ID can be bound only by the member or installation that uploaded it.
-        A successful bind fixes the attachment to one record and field.
-        All uploads in the project share a 250 MiB quota. Mounted files and unexpired staged uploads count toward it.
-        An upload that does not fit returns attachment_quota_exceeded (409).
+        Project editors can reserve an attachment. Installations also need work_items:write.
+        PUT the exact file bytes to the returned URL with the required headers. The upload URL expires in 15 minutes.
+        Confirm the upload before supplying the attachment ID in a work item field.
       security:
         - bearerAuth: []
         - memberSessionCookie: []
         - applicationOAuth: ['work_items:write']
-      parameters:
-        - name: fileName
-          in: query
-          required: true
-          description: One URL-encoded UTF-8 file name, up to 255 bytes. Path separators and control characters are rejected.
-          schema: { type: string, minLength: 1, maxLength: 255 }
       requestBody:
         required: true
-        description: Raw file bytes. The body must contain between 1 byte and 10 MiB.
         content:
-          application/octet-stream:
-            schema: { type: string, format: binary }
+          application/json:
+            schema: { $ref: '#/components/schemas/WorkItemAttachmentUploadInput' }
       responses:
         '201':
-          description: File staged for the caller within this project.
+          description: Reserved metadata and a short-lived direct PUT capability. Do not cache or log the capability.
           headers:
+            Cache-Control:
+              schema: { type: string, const: no-store }
             X-Request-ID: { $ref: '#/components/headers/RequestId' }
           content:
             application/json:
@@ -9289,6 +9282,42 @@ paths:
         '409': { $ref: '#/components/responses/Error' }
         '413': { $ref: '#/components/responses/Error' }
         '415': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /open/v1/projects/{projectId}/attachments/{attachmentId}:confirm:
+    parameters:
+      - $ref: '#/components/parameters/ProjectId'
+      - name: attachmentId
+        in: path
+        required: true
+        schema: { $ref: '#/components/schemas/Id' }
+    post:
+      operationId: confirmWorkItemAttachmentUpload
+      tags: [Records]
+      summary: Verify a direct upload for use in a work item
+      description: |
+        The original uploader must still have project edit access and confirm before the upload reservation expires.
+        The service verifies the object's length, media type and SHA-256. An absent or mismatched upload returns 409.
+        A confirmed attachment may be bound once, by its uploader in the same project, before the binding deadline.
+        Retrying confirmation for an eligible attachment returns the same metadata.
+      security:
+        - bearerAuth: []
+        - memberSessionCookie: []
+        - applicationOAuth: ['work_items:write']
+      responses:
+        '200':
+          description: Verified attachment metadata.
+          headers:
+            X-Request-ID: { $ref: '#/components/headers/RequestId' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WorkItemAttachment' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
         default: { $ref: '#/components/responses/Error' }
   /open/v1/projects/{projectId}/records/{recordId}/attachments/{attachmentId}:
     parameters:
@@ -9302,33 +9331,32 @@ paths:
         required: true
         schema: { $ref: '#/components/schemas/Id' }
     get:
-      operationId: downloadWorkItemAttachment
+      operationId: getWorkItemAttachmentDownload
       tags: [Records]
-      summary: Download a file referenced by the current work item
-      description: The record must be active and visible to the caller. Its current readable attachment field must reference the file.
+      summary: Issue a direct download URL for a readable attachment
+      description: |
+        The work item must be active and visible to the caller. A currently readable attachment field must still reference the file.
+        A previously issued URL expires after at most 60 seconds. A transfer started before expiration can complete.
+        A new request for an expired URL or a reconnect after expiration requires a new grant from this operation.
       security:
         - bearerAuth: []
         - memberSessionCookie: []
         - applicationOAuth: ['work_items:read']
       responses:
         '200':
-          description: File bytes. The response is served as a download and must not be cached.
+          description: Attachment metadata and a short-lived direct GET capability. Do not cache or log the capability.
           headers:
-            Content-Disposition:
-              description: Attachment disposition with the original UTF-8 file name.
-              schema: { type: string }
-            X-Content-Type-Options:
-              schema: { type: string, const: nosniff }
             Cache-Control:
               schema: { type: string, const: no-store }
             X-Request-ID: { $ref: '#/components/headers/RequestId' }
           content:
-            application/octet-stream:
-              schema: { type: string, format: binary }
+            application/json:
+              schema: { $ref: '#/components/schemas/WorkItemAttachmentDownload' }
         '400': { $ref: '#/components/responses/Error' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Error' }
         '404': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
         default: { $ref: '#/components/responses/Error' }
   /open/v1/projects/{projectId}/records/{recordId}/detail-form:
     parameters:
@@ -19989,19 +20017,54 @@ components:
       else:
         properties:
           options: { maxItems: 0 }
-    WorkItemAttachmentUpload:
+    WorkItemAttachmentUploadInput:
       type: object
       additionalProperties: false
-      required: [id, fileName, sizeBytes, sha256, expiresAt]
+      required: [fileName, contentType, sizeBytes, sha256]
+      properties:
+        fileName: { type: string, minLength: 1, maxLength: 255, description: Original name of up to 255 UTF-8 bytes. }
+        contentType: { type: string, minLength: 1, maxLength: 255, example: application/octet-stream }
+        sizeBytes: { type: integer, format: int64, minimum: 1, maximum: 10485760 }
+        sha256: { type: string, pattern: '^[0-9a-fA-F]{64}$' }
+    WorkItemAttachment:
+      type: object
+      additionalProperties: false
+      required: [id, fileName, contentType, sizeBytes, sha256, expiresAt]
       properties:
         id: { $ref: '#/components/schemas/Id' }
         fileName: { type: string }
+        contentType: { type: string }
         sizeBytes: { type: integer, format: int64, minimum: 1, maximum: 10485760 }
         sha256: { type: string, pattern: '^[0-9a-f]{64}$' }
         expiresAt:
           type: string
           format: date-time
-          description: Deadline for the first binding to a record and field. Bound files remain available under the current work item permissions.
+          description: Deadline for first binding. A bound attachment remains available under the current work item and field permissions.
+    WorkItemAttachmentSignedRequest:
+      type: object
+      additionalProperties: false
+      required: [url, expiresAt]
+      properties:
+        url: { type: string, format: uri }
+        headers:
+          type: object
+          description: Exact signed headers to send. Browsers derive Content-Length from the file body.
+          additionalProperties: { type: string }
+        expiresAt: { type: string, format: date-time }
+    WorkItemAttachmentUpload:
+      type: object
+      additionalProperties: false
+      required: [attachment, upload]
+      properties:
+        attachment: { $ref: '#/components/schemas/WorkItemAttachment' }
+        upload: { $ref: '#/components/schemas/WorkItemAttachmentSignedRequest' }
+    WorkItemAttachmentDownload:
+      type: object
+      additionalProperties: false
+      required: [attachment, download]
+      properties:
+        attachment: { $ref: '#/components/schemas/WorkItemAttachment' }
+        download: { $ref: '#/components/schemas/WorkItemAttachmentSignedRequest' }
     FieldDateRange:
       type: object
       additionalProperties: false
@@ -20014,7 +20077,7 @@ components:
       description: |
         Shape follows the bound field kind. A rich_text value is Markdown source, preserved as a string of up to 32768 UTF-8 bytes.
         A tags value is an ordered array of up to 50 distinct, case-sensitive labels. Each label has 1 to 64 Unicode code points, no control characters, and no leading or trailing whitespace.
-        An attachment value is an ordered array of up to 20 distinct file IDs. A new file must be staged in the same project by the caller. A previously bound ID can only be used in its original record and field. Attachment fields do not accept configuration defaults or task template presets.
+        An attachment value is an ordered array of up to 20 distinct file IDs. The caller must confirm each new upload in the same project before binding it. A bound ID belongs to its original record and field. Removing it schedules the file for recycling. Attachment fields do not accept configuration defaults or task template presets.
         A compound value is an ordered list of groups. Each group is an object with cells keyed by the configured child IDs. Reading or replacing the whole value requires the parent's field permission.
         A formula value is computed on read for work item detail, workspaces, queries, panorama views, and CSV exports. It cannot be written. Numeric results use decimal strings rounded to at most 24 fractional digits. Boolean results are JSON booleans, and text and dates are strings. The result is absent when computation cannot produce a value, or when access to any dependency is missing.
         A rollup input includes only accessible, active work items at every hop and counts each terminal record once. A count or status count returns zero when no visible records match. Formula sums require a readable measure on every visible terminal record. An authorized sum with no numeric values is empty and can be handled by coalesce. An unavailable rollup input, including a missing definition, an unreadable measure, or a hop exceeding 10000 visible records, omits dependent formula values.

@@ -1,6 +1,6 @@
 # SQL 显式锁位点索引
 
-当前源码和建库基线共找到 215 处显式行锁、表锁和 advisory lock。索引由 `cmd/archmap` 生成。事务边界和锁序解释见 [锁序与游标地图](lock-and-cursor-map.md)。
+当前源码和建库基线共找到 216 处显式行锁、表锁和 advisory lock。索引由 `cmd/archmap` 生成。事务边界和锁序解释见 [锁序与游标地图](lock-and-cursor-map.md)。
 
 | 源码 | 函数或常量 | 锁语句片段 |
 |---|---|---|
@@ -182,7 +182,8 @@
 | [internal/domain/workitem/access.go:251](../../internal/domain/workitem/access.go#L251) | `applicationProjectRevisionWithLock` | `FOR SHARE OF grant_role` |
 | [internal/domain/workitem/access.go:460](../../internal/domain/workitem/access.go#L460) | `lockOrdinaryRecordWrite` | `FOR NO KEY UPDATE OF r` |
 | [internal/domain/workitem/access.go:541](../../internal/domain/workitem/access.go#L541) | `lockRecordVisibilityGroups` | `FOR SHARE OF g` |
-| [internal/domain/workitem/attachments.go:41](../../internal/domain/workitem/attachments.go#L41) | `lockStagedRecordAttachments` | `FOR UPDATE` |
+| [internal/domain/workitem/attachment_cleanup.go:34](../../internal/domain/workitem/attachment_cleanup.go#L34) | `CleanupWorkItemAttachments` | `FOR UPDATE SKIP LOCKED` |
+| [internal/domain/workitem/attachments.go:43](../../internal/domain/workitem/attachments.go#L43) | `lockStagedRecordAttachments` | `FOR UPDATE` |
 | [internal/domain/workitem/automation_worker_access.go:58](../../internal/domain/workitem/automation_worker_access.go#L58) | `lockSharedAutomationWorkerSource` | `FOR SHARE OF r` |
 | [internal/domain/workitem/cross_space_link_write_access.go:96](../../internal/domain/workitem/cross_space_link_write_access.go#L96) | `lockCrossSpaceLinkWriteProjects` | `FOR UPDATE OF p` |
 | [internal/domain/workitem/history.go:739](../../internal/domain/workitem/history.go#L739) | `resolveBusinessLineNodeGrant` | `FOR SHARE OF directory` |
@@ -244,7 +245,7 @@
 | [internal/domain/workitem/link_query.go:238](../../internal/domain/workitem/link_query.go#L238) | `decodeRecordLinkCursor` |
 | [internal/domain/workitem/related_view_read.go:278](../../internal/domain/workitem/related_view_read.go#L278) | `decodeDetailRelatedPosition` |
 | [internal/domain/workitem/related_view_read.go:616](../../internal/domain/workitem/related_view_read.go#L616) | `decodeRelatedViewOperationCursor` |
-| [internal/domain/workitem/service.go:422](../../internal/domain/workitem/service.go#L422) | `decodeRecordHistoryPosition` |
+| [internal/domain/workitem/service.go:429](../../internal/domain/workitem/service.go#L429) | `decodeRecordHistoryPosition` |
 | [internal/query/metrics/drilldown_sql.go:36](../../internal/query/metrics/drilldown_sql.go#L36) | `encodeMetricCursor` |
 | [internal/query/metrics/drilldown_sql.go:41](../../internal/query/metrics/drilldown_sql.go#L41) | `decodeMetricOperationCursor` |
 | [internal/query/panorama/view_operations.go:824](../../internal/query/panorama/view_operations.go#L824) | `encodePanoramaOperationCursor` |

@@ -642,7 +642,8 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 	)
 	mountCrossSpace(crossSpaceHandler.RecordRoutes())
 	bindings = append(bindings,
-		workItemMemberOrInstallation(http.MethodPost, "/open/v1/projects/{projectId}/attachments", workItemHandler.UploadWorkItemAttachment, workItemsWrite),
+		workItemMemberOrInstallation(http.MethodPost, "/open/v1/projects/{projectId}/attachments", workItemHandler.InitiateWorkItemAttachment, workItemsWrite),
+		workItemMemberOrInstallation(http.MethodPost, "/open/v1/projects/{projectId}/attachments/{attachmentId}:confirm", workItemHandler.ConfirmWorkItemAttachment, workItemsWrite),
 		workItemMemberOrInstallation(http.MethodGet, "/open/v1/projects/{projectId}/records/{recordId}/attachments/{attachmentId}", workItemHandler.DownloadWorkItemAttachment, workItemsRead),
 		workItemMemberOrInstallation(http.MethodPatch, "/open/v1/projects/{projectId}/records/{recordId}", workItemHandler.UpdateWorkItem, workItemsReadWrite),
 		workItemMember(http.MethodDelete, "/open/v1/projects/{projectId}/records/{recordId}", workItemHandler.DeleteRecord),

@@ -1,0 +1,53 @@
+package api_test
+
+import (
+	"bytes"
+	"encoding/json"
+	"slices"
+	"testing"
+
+	domainworkitem "ones.local/backend/internal/domain/workitem"
+	"ones.local/backend/internal/testworld"
+	"ones.local/backend/internal/testworld/attachmentfixture"
+	"ones.local/backend/internal/testworld/projectfixture"
+	"ones.local/backend/internal/workitemkit"
+)
+
+const attachmentTypeID = "attachment-entry"
+const requiredAttachmentField = "documents"
+const optionalAttachmentField = "supporting"
+
+func attachmentFieldValue(t *testing.T, ids ...string) json.RawMessage {
+	t.Helper()
+	if ids == nil {
+		ids = []string{}
+	}
+	value, err := json.Marshal(ids)
+	must(t, err)
+	return value
+}
+
+func assertAttachmentIDs(t *testing.T, record workitemkit.Record, fieldID string, want ...string) {
+	t.Helper()
+	var ids []string
+	must(t, json.Unmarshal(record.Values[fieldID], &ids))
+	if ids == nil || !slices.Equal(ids, want) {
+		t.Fatalf("attachment IDs for %s = %v, want %v", fieldID, ids, want)
+	}
+}
+
+func uploadAPITestAttachment(t *testing.T, world *projectfixture.World, actor testworld.Actor, projectID, fileName string, content []byte) domainworkitem.WorkItemAttachment {
+	t.Helper()
+	return attachmentfixture.Upload(t, world.WorkItems, workItemActorForAPITest(t, actor), projectID, fileName, content)
+}
+
+func assertAttachmentTestDownload(t *testing.T, world *projectfixture.World, actor testworld.Actor, projectID, recordID string, file domainworkitem.WorkItemAttachment, content []byte) {
+	t.Helper()
+	result, err := world.WorkItems.DownloadWorkItemAttachment(t.Context(), workItemActorForAPITest(t, actor), projectID, recordID, file.ID)
+	must(t, err)
+	metadata := result.Attachment
+	body := attachmentfixture.Download(t, result.Download)
+	if metadata != file || !bytes.Equal(body, content) {
+		t.Fatalf("download bytes or metadata changed: metadata %+v, length %d, upload %+v, length %d", metadata, len(body), file, len(content))
+	}
+}

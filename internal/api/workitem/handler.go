@@ -27,8 +27,9 @@ type Service interface {
 	RecordFollowers(context.Context, domain.Actor, string, string, domain.RecordPageQuery) (domain.RecordFollowerPage, error)
 	SetRecordFollower(context.Context, domain.Actor, string, string, string, bool) error
 	FollowedRecords(context.Context, domain.Actor, domain.FollowedRecordQuery) (domain.FollowedRecordPage, error)
-	UploadWorkItemAttachment(context.Context, domain.Actor, string, string, []byte) (domain.WorkItemAttachment, error)
-	DownloadWorkItemAttachment(context.Context, domain.Actor, string, string, string) (domain.WorkItemAttachment, []byte, error)
+	InitiateWorkItemAttachment(context.Context, domain.Actor, string, domain.WorkItemAttachmentUploadInput) (domain.WorkItemAttachmentUpload, error)
+	ConfirmWorkItemAttachment(context.Context, domain.Actor, string, string) (domain.WorkItemAttachment, error)
+	DownloadWorkItemAttachment(context.Context, domain.Actor, string, string, string) (domain.WorkItemAttachmentDownload, error)
 	ProjectRoleDefaultBindings(context.Context, domain.Actor, string) (domain.ProjectRoleDefaultBindings, error)
 	ReplaceProjectRoleDefaultBindings(context.Context, domain.Actor, string, domain.ReplaceProjectRoleDefaultBindingsInput) (domain.ProjectRoleDefaultBindings, error)
 	ListRecordLinks(context.Context, domain.Actor, string, string, domain.RecordLinkQueryInput) (domain.RecordLinkPage, error)
