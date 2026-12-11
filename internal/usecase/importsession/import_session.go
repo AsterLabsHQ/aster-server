@@ -44,10 +44,12 @@ func New(tx *platformdb.TxManager, workItems *workitem.Service, plans *planning.
 		BindNotificationWriter: func(ctx context.Context) context.Context {
 			return notificationkit.WithWriter(ctx, notifications)
 		},
-		LockTenantDirectory:  workitem.LockImportExportTenantDirectoryTx,
-		ProjectWriteRevision: workitem.ImportExportProjectWriteRevisionTx,
-		LoadWriteAccess:      workItems.ImportExportWriteAccessTx,
-		LockCreationProjects: workitem.LockImportExportCreationProjectsTx,
+		LockTenantDirectory:        workitem.LockImportExportTenantDirectoryTx,
+		ProjectWriteRevision:       workitem.ImportExportProjectWriteRevisionTx,
+		SharedProjectWriteRevision: workitem.ImportExportSharedProjectWriteRevisionTx,
+		AllowsSharedCreation:       workitem.ImportExportAllowsSharedCreationTx,
+		LoadWriteAccess:            workItems.ImportExportWriteAccessTx,
+		LockCreationProjects:       workitem.LockImportExportCreationProjectsTx,
 		SnapshotApplicationAuthorization: func(ctx context.Context, tx *sql.Tx, actor importexportkit.Actor, projectID string) (importexportkit.ApplicationAuthorization, error) {
 			return importexport.SnapshotApplicationAuthorizationTx(ctx, tx, actor, projectID, workitem.ImportExportApplicationScopesTx)
 		},

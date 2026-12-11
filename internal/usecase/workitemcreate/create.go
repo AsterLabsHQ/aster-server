@@ -3,6 +3,7 @@ package workitemcreate
 import (
 	"context"
 	"database/sql"
+	"errors"
 
 	"ones.local/backend/internal/domain/workitem"
 	platformdb "ones.local/backend/internal/platform/db"
@@ -20,9 +21,17 @@ func New(tx *platformdb.TxManager) *Commands {
 // Create opens a transaction and locks the full request scope before reading
 // the idempotency receipt or staging any work.
 func (c *Commands) Create(ctx context.Context, request *workitem.RecordCreationRequest) (workitem.Record, error) {
+	result, err := c.create(ctx, request, true)
+	if errors.Is(err, workitem.ErrRecordCreationNeedsExclusiveProject) {
+		return c.create(ctx, request, false)
+	}
+	return result, err
+}
+
+func (c *Commands) create(ctx context.Context, request *workitem.RecordCreationRequest, allowShared bool) (workitem.Record, error) {
 	var result workitem.Record
 	err := c.tx.ReadWrite(ctx, func(tx *sql.Tx) error {
-		locked, err := request.LockScope(ctx, tx)
+		locked, err := request.LockScope(ctx, tx, allowShared)
 		if err != nil {
 			return err
 		}

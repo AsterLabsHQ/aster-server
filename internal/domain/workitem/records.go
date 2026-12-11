@@ -333,7 +333,7 @@ func (s *Service) prepareRecordCreation(ctx context.Context, tx *sql.Tx, access 
 		Values: input.Values, Revision: 1, OwnerID: input.OwnerID, AssigneeIDs: input.AssigneeIDs, Workflow: workflow,
 		Schedule: input.Schedule,
 	}
-	definition, err := loadProjectDefinition(ctx, tx, actor.TenantID(), projectID, configRevision)
+	definition, err := access.projectDefinitions.load(ctx, tx, actor.TenantID(), projectID, configRevision)
 	if err != nil {
 		return recordCreation{}, err
 	}

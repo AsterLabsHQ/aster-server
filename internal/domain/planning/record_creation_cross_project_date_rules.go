@@ -8,6 +8,7 @@ import (
 	"slices"
 	"time"
 
+	"ones.local/backend/internal/authzread"
 	"ones.local/backend/internal/definitionkit/configmodel"
 	"ones.local/backend/internal/planningkit"
 	"ones.local/backend/internal/platform/errs"
@@ -212,12 +213,9 @@ func lockCreateRecordDateRuleMemberAccount(ctx context.Context, tx *sql.Tx, acto
 	if actor.IsApplication() {
 		return nil
 	}
-	// The tenant directory is already held. Freeze global account suspension
-	// before any project locks, then the project admission rechecks activity.
-	_, err := tx.ExecContext(ctx, `SELECT account.id
-		FROM tenant_members member JOIN users account ON account.id=member.user_id
-		WHERE (member.tenant_id,member.id)=($1,$2) FOR SHARE OF account`, actor.TenantID(), actor.MemberID())
-	return err
+	// The tenant directory is already held. Freeze member binding and global
+	// account suspension before the project admission rechecks activity.
+	return authzread.ShareMemberIdentities(ctx, tx, actor.TenantID(), actor.MemberID())
 }
 
 func (s *Service) applyCreateRecordDateRules(ctx context.Context, access planAccess, record *workitemkit.Record, flow *workitemkit.RecordFlowSnapshot,

@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 
+	"ones.local/backend/internal/authz"
+	"ones.local/backend/internal/authzread"
 	"ones.local/backend/internal/authzsql"
 	"ones.local/backend/internal/automationkit"
 	"ones.local/backend/internal/crossspacekit"
@@ -178,10 +180,11 @@ type RecordCreationScope struct {
 	revision        int64
 	targetsLocked   bool
 	dateRulesLocked bool
+	sharedProject   bool
 }
 
-func (s *Service) lockRecordCreationScope(ctx context.Context, tx *sql.Tx, actor Actor, projectID string,
-	values map[string][]workitemkit.CrossSpaceFieldValue, viewAnchorProject string, dateRuleProjects []string,
+func lockRecordCreationScope(ctx context.Context, tx *sql.Tx, actor Actor, projectID string,
+	values map[string][]workitemkit.CrossSpaceFieldValue, viewAnchorProject string, dateRuleProjects []string, sharedProject bool,
 ) (RecordCreationScope, error) {
 	targets := make(map[string]bool)
 	for _, endpoints := range values {
@@ -192,22 +195,26 @@ func (s *Service) lockRecordCreationScope(ctx context.Context, tx *sql.Tx, actor
 	if viewAnchorProject != "" {
 		targets[viewAnchorProject] = true
 	}
+	if err := lockTenantDirectory(ctx, tx, actor.TenantID(), false); err != nil {
+		return RecordCreationScope{}, err
+	}
+	if actor.Kind() == authz.Member {
+		if err := authzread.ShareMemberIdentities(ctx, tx, actor.TenantID(), actor.MemberID()); err != nil {
+			return RecordCreationScope{}, err
+		}
+	}
 	if len(targets) == 0 && len(dateRuleProjects) == 0 {
-		revision, err := lockProjectWriteRevision(ctx, tx, actor, projectID, applicationScopeWorkItemsWrite, true)
+		if sharedProject {
+			revision, err := lockSharedRecordCreationProjectRevision(ctx, tx, actor, projectID)
+			return RecordCreationScope{tx: tx, revision: revision, targetsLocked: true, dateRulesLocked: true, sharedProject: true}, err
+		}
+		revision, err := lockProjectWriteRevision(ctx, tx, actor, projectID, applicationScopeWorkItemsWrite, false)
 		return RecordCreationScope{tx: tx, revision: revision, targetsLocked: true, dateRulesLocked: true}, err
 	}
 	if automationExecutionForActor(ctx, actor) != nil {
 		return RecordCreationScope{}, applicationOperationForbidden()
 	}
-	if err := lockTenantDirectory(ctx, tx, actor.TenantID(), false); err != nil {
-		return RecordCreationScope{}, err
-	}
-	if len(dateRuleProjects) != 0 && s.planningHooks.RecordPendingDateRuleOnCreate.LockMemberAccount != nil {
-		if err := s.planningHooks.RecordPendingDateRuleOnCreate.LockMemberAccount(ctx, tx, actor); err != nil {
-			return RecordCreationScope{}, err
-		}
-	}
-	locked, err := lockRecordCreationProjects(ctx, tx, actor, projectID, targets, dateRuleProjects, false)
+	locked, err := lockRecordCreationProjects(ctx, tx, actor, projectID, targets, dateRuleProjects, false, false)
 	if err != nil {
 		return RecordCreationScope{}, err
 	}
@@ -237,50 +244,51 @@ func (s *Service) lockRecordCreationScope(ctx context.Context, tx *sql.Tx, actor
 	return RecordCreationScope{tx: tx, revision: revision, targetsLocked: fieldsLocked, dateRulesLocked: dateRulesLocked}, nil
 }
 
-const (
-	sqlLockCreationProjectsMemberWrite = `WITH ` + sqlCrossSpaceMemberProjectsCTE + `
-		SELECT p.id FROM projects p JOIN accessible_projects peer ON peer.id = p.id
-		WHERE p.tenant_id = $1 AND p.id = ANY($3::text[]) AND p.deleted_at IS NULL
-		AND (p.id = $4 OR peer.editor)
-		AND ($2 = '' OR EXISTS (SELECT 1 FROM tenant_members m WHERE m.tenant_id = $1 AND m.id = $2 AND m.disabled_at IS NULL))
-		ORDER BY p.id COLLATE "C" FOR UPDATE OF p`
-
-	sqlLockCreationProjectsMemberShare = `WITH ` + sqlCrossSpaceMemberProjectsCTE + `
-		SELECT p.id FROM projects p JOIN accessible_projects peer ON peer.id = p.id
-		WHERE p.tenant_id = $1 AND p.id = ANY($3::text[]) AND p.deleted_at IS NULL
-		AND (p.id = $4 OR peer.editor OR peer.id IS NOT NULL)
-		AND ($2 = '' OR EXISTS (SELECT 1 FROM tenant_members m WHERE m.tenant_id = $1 AND m.id = $2 AND m.disabled_at IS NULL))
-		ORDER BY p.id COLLATE "C" FOR SHARE OF p`
-
-	sqlLockCreationProjectsAppWrite = `WITH ` + sqlCrossSpaceAppProjectsCTE + `
-		SELECT p.id FROM projects p JOIN accessible_projects peer ON peer.id = p.id
-		WHERE p.tenant_id = $1 AND p.id = ANY($3::text[]) AND p.deleted_at IS NULL
-		AND (p.id = $4 OR peer.editor)
-		ORDER BY p.id COLLATE "C" FOR UPDATE OF p`
-
-	sqlLockCreationProjectsAppShare = `WITH ` + sqlCrossSpaceAppProjectsCTE + `
-		SELECT p.id FROM projects p JOIN accessible_projects peer ON peer.id = p.id
-		WHERE p.tenant_id = $1 AND p.id = ANY($3::text[]) AND p.deleted_at IS NULL
-		AND (p.id = $4 OR peer.editor OR peer.id IS NOT NULL)
-		ORDER BY p.id COLLATE "C" FOR SHARE OF p`
-)
+func lockSharedRecordCreationProjectRevision(ctx context.Context, tx *sql.Tx, actor Actor, projectID string) (int64, error) {
+	var revision int64
+	var err error
+	switch actor.Kind() {
+	case authz.Installation:
+		revision, err = applicationProjectRevisionWithLock(ctx, tx, actor, projectID, applicationScopeWorkItemsWrite, applicationWriteShared)
+	case authz.Member:
+		var role string
+		revision, role, err = authzread.ShareProjectRoleAccess(ctx, tx, actor.Subject, projectID)
+		if err == nil && role == "viewer" {
+			err = forbidden("project_read_only", "当前成员没有项目写权限")
+		}
+	default:
+		return 0, missing("project_not_found", "项目不存在或无法访问")
+	}
+	if err != nil {
+		return 0, err
+	}
+	if revision == 0 {
+		return 0, conflict("project_unpublished", "项目配置尚未发布")
+	}
+	return revision, nil
+}
 
 const (
+	sqlLockCreationProjectsMember = `WITH ` + sqlCrossSpaceMemberProjectsCTE + `
+		SELECT p.id FROM projects p JOIN accessible_projects peer ON peer.id = p.id
+		WHERE p.tenant_id = $1 AND p.id = ANY($3::text[]) AND p.deleted_at IS NULL
+		AND ($2 = '' OR EXISTS (SELECT 1 FROM tenant_members m WHERE m.tenant_id = $1 AND m.id = $2 AND m.disabled_at IS NULL))`
+	sqlLockCreationProjectsApp = `WITH ` + sqlCrossSpaceAppProjectsCTE + `
+		SELECT p.id FROM projects p JOIN accessible_projects peer ON peer.id = p.id
+		WHERE p.tenant_id = $1 AND p.id = ANY($3::text[]) AND p.deleted_at IS NULL`
 	sqlLockImportProjectsAnchor = ` SELECT p.id FROM projects p LEFT JOIN accessible_projects peer ON peer.id = p.id
 		WHERE p.tenant_id = $1 AND p.id = ANY($3::text[]) AND project_scope_is_active(p.tenant_id, p.id)`
 	sqlLockImportProjectsMember = `WITH ` + sqlCrossSpaceMemberProjectsCTE + sqlLockImportProjectsAnchor + `
 		AND ($2 = '' OR EXISTS (SELECT 1 FROM tenant_members m WHERE m.tenant_id = $1 AND m.id = $2 AND m.disabled_at IS NULL))`
-	sqlLockImportProjectsApp         = `WITH ` + sqlCrossSpaceAppProjectsCTE + sqlLockImportProjectsAnchor
-	sqlLockImportProjectsWritable    = ` AND (p.id = $4 OR peer.editor) ORDER BY p.id COLLATE "C" FOR UPDATE OF p`
-	sqlLockImportProjectsReadable    = ` AND (p.id = $4 OR peer.editor OR peer.id IS NOT NULL) ORDER BY p.id COLLATE "C" FOR SHARE OF p`
-	sqlLockImportProjectsMemberWrite = sqlLockImportProjectsMember + sqlLockImportProjectsWritable
-	sqlLockImportProjectsMemberShare = sqlLockImportProjectsMember + sqlLockImportProjectsReadable
-	sqlLockImportProjectsAppWrite    = sqlLockImportProjectsApp + sqlLockImportProjectsWritable
-	sqlLockImportProjectsAppShare    = sqlLockImportProjectsApp + sqlLockImportProjectsReadable
+	sqlLockImportProjectsApp   = `WITH ` + sqlCrossSpaceAppProjectsCTE + sqlLockImportProjectsAnchor
+	sqlLockCreationProjectRole = ` AND (p.id = $4 OR (peer.id IS NOT NULL AND (NOT $5::boolean OR peer.editor)))
+		ORDER BY p.id COLLATE "C"`
+	sqlLockCreationProjectShare  = sqlLockCreationProjectRole + ` FOR SHARE OF p`
+	sqlLockCreationProjectUpdate = sqlLockCreationProjectRole + ` FOR UPDATE OF p`
 )
 
 func lockRecordCreationProjects(ctx context.Context, tx *sql.Tx, actor Actor, anchorProjectID string,
-	targets map[string]bool, dateSources []string, importBatch bool,
+	targets map[string]bool, dateSources []string, importBatch, sharedProject bool,
 ) (map[string]bool, error) {
 	writeLocks := make(map[string]bool, len(targets)+len(dateSources)+1)
 	for _, projectID := range dateSources {
@@ -291,8 +299,9 @@ func lockRecordCreationProjects(ctx context.Context, tx *sql.Tx, actor Actor, an
 	}
 	writeLocks[anchorProjectID] = true
 	ids := slices.Sorted(maps.Keys(writeLocks))
+	application := actor.IsApplication()
 	identity := actor.MemberID()
-	if actor.IsApplication() {
+	if application {
 		identity = actor.InstallationID()
 	}
 	locked := make(map[string]bool, len(ids))
@@ -302,25 +311,27 @@ func lockRecordCreationProjects(ctx context.Context, tx *sql.Tx, actor Actor, an
 		for end < len(ids) && writeLocks[ids[end]] == write {
 			end++
 		}
+		exclusive := write && !sharedProject
+		args := []any{actor.TenantID(), identity, ids[start:end], anchorProjectID, write}
 		var rows *sql.Rows
 		var err error
 		switch {
-		case importBatch && actor.IsApplication() && write:
-			rows, err = tx.QueryContext(ctx, sqlLockImportProjectsAppWrite, actor.TenantID(), identity, ids[start:end], anchorProjectID)
-		case importBatch && actor.IsApplication():
-			rows, err = tx.QueryContext(ctx, sqlLockImportProjectsAppShare, actor.TenantID(), identity, ids[start:end], anchorProjectID)
-		case importBatch && write:
-			rows, err = tx.QueryContext(ctx, sqlLockImportProjectsMemberWrite, actor.TenantID(), identity, ids[start:end], anchorProjectID)
+		case importBatch && application && exclusive:
+			rows, err = tx.QueryContext(ctx, sqlLockImportProjectsApp+sqlLockCreationProjectUpdate, args...)
+		case importBatch && application:
+			rows, err = tx.QueryContext(ctx, sqlLockImportProjectsApp+sqlLockCreationProjectShare, args...)
+		case importBatch && exclusive:
+			rows, err = tx.QueryContext(ctx, sqlLockImportProjectsMember+sqlLockCreationProjectUpdate, args...)
 		case importBatch:
-			rows, err = tx.QueryContext(ctx, sqlLockImportProjectsMemberShare, actor.TenantID(), identity, ids[start:end], anchorProjectID)
-		case actor.IsApplication() && write:
-			rows, err = tx.QueryContext(ctx, sqlLockCreationProjectsAppWrite, actor.TenantID(), identity, ids[start:end], anchorProjectID)
-		case actor.IsApplication() && !write:
-			rows, err = tx.QueryContext(ctx, sqlLockCreationProjectsAppShare, actor.TenantID(), identity, ids[start:end], anchorProjectID)
-		case write:
-			rows, err = tx.QueryContext(ctx, sqlLockCreationProjectsMemberWrite, actor.TenantID(), identity, ids[start:end], anchorProjectID)
+			rows, err = tx.QueryContext(ctx, sqlLockImportProjectsMember+sqlLockCreationProjectShare, args...)
+		case application && exclusive:
+			rows, err = tx.QueryContext(ctx, sqlLockCreationProjectsApp+sqlLockCreationProjectUpdate, args...)
+		case application:
+			rows, err = tx.QueryContext(ctx, sqlLockCreationProjectsApp+sqlLockCreationProjectShare, args...)
+		case exclusive:
+			rows, err = tx.QueryContext(ctx, sqlLockCreationProjectsMember+sqlLockCreationProjectUpdate, args...)
 		default:
-			rows, err = tx.QueryContext(ctx, sqlLockCreationProjectsMemberShare, actor.TenantID(), identity, ids[start:end], anchorProjectID)
+			rows, err = tx.QueryContext(ctx, sqlLockCreationProjectsMember+sqlLockCreationProjectShare, args...)
 		}
 		admitted, err := scanRows(rows, err, func(row scanner) (string, error) {
 			var id string

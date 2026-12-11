@@ -31,6 +31,19 @@ type idempotencyReceipt struct {
 	response    []byte
 }
 
+// lockIdempotencyReceiptScope serializes creation before the initial receipt
+// lookup. An INSERT conflict after executing creation would otherwise abort the
+// transaction, even though the winner's receipt can be replayed.
+func lockIdempotencyReceiptScope(ctx context.Context, tx *sql.Tx, scope idempotencyReceiptScope) error {
+	// Use a separate statement so the receipt lookup takes a fresh PostgreSQL
+	// READ COMMITTED snapshot after the winning transaction releases the lock.
+	_, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended(
+		jsonb_build_array('work_item_create_receipt', $1::text, $2::text, $3::text,
+			$4::text, $5::text, $6::text, $7::text)::text, 0))`,
+		scope.tenantID, scope.projectID, scope.operation, scope.key, scope.memberID, scope.installationID, scope.recordID)
+	return err
+}
+
 func (receipt idempotencyReceipt) requireHash(digest [sha256.Size]byte, message string) error {
 	if !bytes.Equal(receipt.requestHash, digest[:]) {
 		return conflict("idempotency_conflict", message)
