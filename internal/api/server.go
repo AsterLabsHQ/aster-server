@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"errors"
 	"net/http"
+	"net/netip"
 	"slices"
 	"strings"
 
@@ -44,6 +45,9 @@ import (
 
 // Config holds deployment-specific dependencies and settings for the HTTP surface.
 type Config struct {
+	// TrustedAuthProxyCIDRs lists the HTTP peers allowed to forward public auth client IPs.
+	TrustedAuthProxyCIDRs []netip.Prefix
+
 	// PlainHTTP drops the Secure attribute from cookies, for a loopback listener without TLS.
 	PlainHTTP         bool
 	HealthCheck       func(context.Context) error
@@ -178,6 +182,8 @@ type service struct {
 	automation         automationapi.Service
 	crossSpace         crossspaceapi.Service
 	notifications      notificationapi.Service
+
+	trustedAuthProxyCIDRs []netip.Prefix
 }
 
 // Register attaches the HTTP contract to a Kratos server.
@@ -226,6 +232,8 @@ func Register(server *kratoshttp.Server, cfg Config) error {
 		automation:         cfg.Automation,
 		crossSpace:         cfg.CrossSpace,
 		notifications:      cfg.Notifications,
+
+		trustedAuthProxyCIDRs: cfg.TrustedAuthProxyCIDRs,
 	}
 
 	root := server.Route("/", captureAccessLogRoute)

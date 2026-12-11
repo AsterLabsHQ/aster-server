@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"math"
 	"net"
+	"net/netip"
 	"net/url"
 	"os"
 	"strconv"
@@ -100,9 +101,10 @@ func (d DatabaseConfig) RedactedURL() string {
 
 // HTTPConfig holds HTTP listener settings for the serve role.
 type HTTPConfig struct {
-	Addr      string
-	Timeout   time.Duration
-	PlainHTTP bool
+	Addr                  string
+	Timeout               time.Duration
+	PlainHTTP             bool
+	TrustedAuthProxyCIDRs []netip.Prefix
 }
 
 // ServeConfig holds serve-specific execution toggles.
@@ -425,6 +427,18 @@ func loadServeConfig(cfg *Config, getenv func(string) string, addIssue func(stri
 			addIssue("ONES_PLAIN_HTTP", err.Error())
 		} else {
 			cfg.HTTP.PlainHTTP = plainHTTP
+		}
+	}
+
+	const trustedProxyEnv = "ONES_AUTH_TRUSTED_PROXY_CIDRS"
+	if value := strings.TrimSpace(getenv(trustedProxyEnv)); value != "" {
+		for rawPrefix := range strings.SplitSeq(value, ",") {
+			prefix, err := netip.ParsePrefix(strings.TrimSpace(rawPrefix))
+			if err != nil || prefix.Addr().Is4In6() {
+				addIssue(trustedProxyEnv, "expected comma-separated IPv4 or IPv6 CIDRs (use IPv4 CIDRs for mapped addresses)")
+				break
+			}
+			cfg.HTTP.TrustedAuthProxyCIDRs = append(cfg.HTTP.TrustedAuthProxyCIDRs, prefix.Masked())
 		}
 	}
 
