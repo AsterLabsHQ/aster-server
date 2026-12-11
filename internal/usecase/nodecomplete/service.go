@@ -29,11 +29,17 @@ func (s *Service) RunNextRecordNodeIntent(ctx context.Context) (bool, error) {
 	for _, candidate := range candidates {
 		var processed bool
 		var runErr error
-		err := s.tx.ReadWrite(ctx, func(tx *sql.Tx) error {
-			var txErr error
-			processed, runErr, txErr = s.workItems.ApplyNodeIntentTx(ctx, tx, candidate, executeBatch)
-			return txErr
-		})
+		apply := func(shared bool) error {
+			return s.tx.ReadWrite(ctx, func(tx *sql.Tx) error {
+				var txErr error
+				processed, runErr, txErr = s.workItems.ApplyNodeIntentTx(ctx, tx, candidate, shared, executeBatch)
+				return txErr
+			})
+		}
+		err := apply(true)
+		if errors.Is(err, workitem.ErrNodeIntentNeedsExclusiveProject) {
+			err = apply(false)
+		}
 		if errors.Is(err, workitem.ErrNodeIntentScopeBusy) {
 			continue
 		}

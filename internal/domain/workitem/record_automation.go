@@ -60,6 +60,10 @@ func requireAutomationFieldUpdate(ctx context.Context, access recordAccess, sour
 	if err != nil {
 		return err
 	}
+	if input.sharedProjectLock != (!dryRun && command.Execution.SharedProject) {
+		return automationkit.AuthorityUnavailable()
+	}
+	input.sharedProjectLock = false
 	expected, err := normalizeRecordUpdate(access.actor, workitemkit.UpdateRecordTxInput{Revision: source.Revision, Values: command.Action.Values})
 	if err != nil || !reflect.DeepEqual(expected, input) {
 		return automationkit.AuthorityUnavailable()
@@ -193,7 +197,13 @@ func (s *Service) UpdateAutomationWorkItemFieldsTx(ctx context.Context, tx *sql.
 	if err != nil {
 		return "", err
 	}
+	if execution := automationExecutionForActor(ctx, access.actor); execution != nil && !input.DryRun {
+		update.sharedProjectLock = execution.SharedProject
+	}
 	result, err := s.updateRecordInTransaction(ctx, access, input.ConfigRevision, source.ID, update, input.DryRun)
+	if errors.Is(err, errFieldsRequireExclusiveProject) {
+		return "", automationkit.ErrWorkerNeedsExclusiveProject
+	}
 	return result.ID, err
 }
 

@@ -343,13 +343,16 @@ func (s *Service) writeRecordComment(ctx context.Context, actor Actor, projectID
 	if !configIdentifier.MatchString(projectID) || !configIdentifier.MatchString(recordID) {
 		return invalid("invalid_identifier", "请选择有效的项目与工作项标识")
 	}
-	return s.writeProjectWithTenantGuard(ctx, actor, projectID, "", true, func(tx *sql.Tx, _ int64) error {
+	return s.writeOrdinaryProjectRecord(ctx, actor, projectID, "", true, func(tx *sql.Tx, _ int64) error {
 		scope, err := recordAuthorizationContext(tx, actor, projectID, "comment.write")
 		if err != nil {
 			return err
 		}
 		access, err := loadRecordWriteAccess(ctx, scope.Transaction(), actor, scope.ProjectID())
 		if err != nil {
+			return err
+		}
+		if err := access.lockOrdinaryRecordWrite(ctx, recordID); err != nil {
 			return err
 		}
 		if err := access.requireVisible(ctx, recordID); err != nil {

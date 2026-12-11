@@ -119,8 +119,13 @@ func TestDeliverableNodeAutomationCausationOnPostgres(t *testing.T) {
 	}
 	advanced, err := world.Automation.RunNextAutomation(ctx)
 	must(t, err)
+	if !advanced {
+		t.Fatal("automation did not advance past its own derived completions")
+	}
+	advanced, err = world.Automation.RunNextAutomation(ctx)
+	must(t, err)
 	if advanced {
-		t.Fatal("automation consumed its own derived node completion")
+		t.Fatal("automation did not stop after acknowledging excluded completions")
 	}
 	runs, err := world.Automation.ListAutomationRuns(ctx, automationActor(admin), project.ID, ruleID, automationkit.RecordPageQuery{})
 	must(t, err)

@@ -98,6 +98,7 @@ type CrossProjectSchedule struct {
 	tx        *sql.Tx
 	actor     Actor
 	revisions map[string]int64
+	locked    scheduleRecordLocks
 	snapshot  crossProjectPlanScheduleSnapshot
 	changes   []crossProjectPlanScheduleAppliedPlan
 }
@@ -120,7 +121,14 @@ func (p *CrossProjectSchedule) Lock(ctx context.Context, tx *sql.Tx, actor Actor
 	if err != nil {
 		return txCtx, err
 	}
-	p.revisions, err = completeScheduleProjectRevisions(txCtx, tx, actor, p.projects, true)
+	p.revisions, err = completeScheduleProjectRevisions(txCtx, tx, actor, p.projects, scheduleProjectShared)
+	if err != nil {
+		return txCtx, err
+	}
+	if err := lockScheduleGraphForApply(txCtx, tx, actor.TenantID(), p.projects...); err != nil {
+		return txCtx, err
+	}
+	p.locked, err = lockScheduleRecordClosure(txCtx, tx, actor, p.request.Plans)
 	return txCtx, err
 }
 
@@ -140,7 +148,7 @@ func (p *CrossProjectSchedule) VerifyPreview(ctx context.Context, hash string) e
 	if err != nil {
 		return err
 	}
-	if currentHash != hash {
+	if !p.locked.coversCrossProject(p.snapshot) || currentHash != hash {
 		return conflict("stale_cross_project_plan_schedule_preview", "跨项目排期预览已失效，请重新预览后再提交")
 	}
 	return nil
@@ -162,6 +170,9 @@ func (p *CrossProjectSchedule) SaveReceipt(ctx context.Context) (string, error) 
 	postApply, err := p.service.loadCrossProjectPlanScheduleSnapshot(ctx, p.tx, p.actor, p.revisions, p.request.Plans, true)
 	if err != nil {
 		return "", err
+	}
+	if !p.locked.coversCrossProject(postApply) {
+		return "", conflict("stale_cross_project_plan_schedule_preview", "跨项目排期预览已失效，请重新预览后再提交")
 	}
 	if scope := p.snapshot.changeContainment; scope != nil {
 		if err := postApply.loadChangeContainment(ctx, scope.Origin, scope.Direction); err != nil {

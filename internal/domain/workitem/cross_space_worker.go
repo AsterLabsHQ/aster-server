@@ -407,13 +407,21 @@ func (s *Service) applyCrossSpaceFieldWrite(ctx context.Context, write crossSpac
 	}
 	result := before
 	result.Values, _, err = prepareRecordValues(ctx, tx, actor.TenantID(), projectID, write.configRevision,
-		access.memberID(), before, recordUpdate{UpdateRecordTxInput: workitemkit.UpdateRecordTxInput{Values: write.values}}, nil, nil)
+		access.memberID(), before, recordUpdate{UpdateRecordTxInput: workitemkit.UpdateRecordTxInput{Values: write.values}}, nil, nil, access.projectDefinitions)
 	if err != nil {
 		return err
 	}
 	changed := changedRecordFields(before.Values, result.Values)
 	if len(changed) == 0 {
 		return nil
+	}
+	if write.job.SharedProjects {
+		if err := fenceRelatedFieldAudience(ctx, access); err != nil {
+			if errors.Is(err, errFieldsRequireExclusiveProject) {
+				return crossspacekit.ErrFieldSyncNeedsExclusiveProjects
+			}
+			return err
+		}
 	}
 	for _, id := range changed {
 		if _, ok := write.values[id]; !ok {
@@ -430,6 +438,9 @@ func (s *Service) applyCrossSpaceFieldWrite(ctx context.Context, write crossSpac
 		plannedRefills, err = planRecordNodeAssigneeRefills(ctx, access, before, result, "", "")
 		if err != nil {
 			return err
+		}
+		if write.job.SharedProjects && len(plannedRefills) != 0 {
+			return crossspacekit.ErrFieldSyncNeedsExclusiveProjects
 		}
 	}
 	attributes, err := json.Marshal(result.Values)

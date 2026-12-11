@@ -121,8 +121,18 @@ type RecordCreationRequest struct {
 	digest              [sha256.Size]byte
 }
 
-func (r *RecordCreationRequest) LockScope(ctx context.Context, tx *sql.Tx) (RecordCreationScope, error) {
-	return r.service.lockRecordCreationScope(ctx, tx, r.actor, r.projectID, r.input.CrossSpaceFieldValues, r.viewAnchorProject, r.dateRuleProjects)
+// ErrRecordCreationNeedsExclusiveProject asks the use case to restart before
+// making any writes. Upgrading a project SHARE lock can deadlock two creators.
+var ErrRecordCreationNeedsExclusiveProject = errors.New("record creation needs the exclusive project lock")
+
+func (r *RecordCreationRequest) LockScope(ctx context.Context, tx *sql.Tx, allowShared bool) (RecordCreationScope, error) {
+	// Explicit role assignments need the exclusive project lock up front
+	// so the configuration administrator check cannot upgrade a shared lock.
+	shared := allowShared && len(r.input.RoleAssignments) == 0 &&
+		r.input.OwnerID == "" && len(r.input.InitialLinks) == 0 &&
+		len(r.input.CrossSpaceFieldValues) == 0 && r.input.CrossSpaceRelatedView == nil &&
+		len(r.dateRuleProjects) == 0 && (r.input.TaskTemplate == nil || r.input.TaskTemplate.Skip)
+	return lockRecordCreationScope(ctx, tx, r.actor, r.projectID, r.input.CrossSpaceFieldValues, r.viewAnchorProject, r.dateRuleProjects, shared)
 }
 
 func (r *RecordCreationRequest) Authorize(ctx context.Context, locked RecordCreationScope) (*RecordCreation, *Record, error) {
@@ -132,11 +142,14 @@ func (r *RecordCreationRequest) Authorize(ctx context.Context, locked RecordCrea
 		return nil, nil, err
 	}
 	if (r.public || r.guardedInitialLinks || r.input.CrossSpaceRelatedView != nil) && r.actor.IsApplication() {
-		if err := appInstallationAccess(ctx, tx, r.actor, applicationScopeWorkItemsRead, r.public); err != nil {
+		if err := appInstallationAccess(ctx, tx, r.actor, applicationScopeWorkItemsRead, r.public && !locked.sharedProject); err != nil {
 			return nil, nil, err
 		}
 	}
 	if r.receiptScope.key != "" {
+		if err := lockIdempotencyReceiptScope(ctx, tx, r.receiptScope); err != nil {
+			return nil, nil, err
+		}
 		replay, err := r.replay(ctx, access)
 		if err != nil || replay != nil {
 			return nil, replay, err
@@ -151,6 +164,16 @@ func (r *RecordCreationRequest) Authorize(ctx context.Context, locked RecordCrea
 	if !locked.targetsLocked {
 		return nil, nil, crossSpaceLinkUnavailable()
 	}
+	if locked.sharedProject {
+		share, err := canShareRecordCreationProjectTx(ctx, tx, r.actor.TenantID(), r.projectID, locked.revision, r.input.TypeID,
+			r.input.TaskTemplate != nil && r.input.TaskTemplate.Skip)
+		if err != nil {
+			return nil, nil, err
+		}
+		if !share {
+			return nil, nil, ErrRecordCreationNeedsExclusiveProject
+		}
+	}
 	var opts recordCreationOptions
 	if guard := r.input.CrossSpaceRelatedView; guard != nil {
 		opts.crossSpaceViewAttachment, err = resolveCrossSpaceViewAttachment(ctx, access, locked.revision, r.input.TypeID, *guard)
@@ -162,6 +185,43 @@ func (r *RecordCreationRequest) Authorize(ctx context.Context, locked RecordCrea
 		service: r.service, access: access, configRevision: locked.revision, input: r.input, options: opts,
 		dateRules: r.dateRules, dateRuleProjectsLocked: locked.dateRulesLocked,
 	}, nil, nil
+}
+
+// canShareRecordCreationProjectTx checks the pinned revision before the first
+// number allocation. Templates, generated deliverables, and automatic node
+// reconciliation can acquire additional number, record, or recipient locks.
+func canShareRecordCreationProjectTx(ctx context.Context, tx *sql.Tx, tenantID, projectID string,
+	revision int64, typeID string, skipTaskTemplate bool,
+) (bool, error) {
+	var shared bool
+	err := tx.QueryRowContext(ctx, `SELECT
+		($5 OR NOT jsonb_path_exists(config.snapshot,
+			'$.taskTemplates[*] ? (@.parentTypeId == $type && (@.defaultOnCreate == true || exists(@.createCondition)))',
+			jsonb_build_object('type', $4::text)))
+		AND NOT EXISTS (
+			SELECT 1
+			FROM jsonb_path_query(config.definition, '$.types[*] ? (@.id == $type)',
+				jsonb_build_object('type', $4::text)) AS kind(value)
+			WHERE kind.value @? '$.planDeliverables.generate[0]'
+			OR EXISTS (
+				SELECT 1 FROM jsonb_path_query(config.definition, '$.workflows[*]') AS flow(value)
+				CROSS JOIN LATERAL jsonb_path_query(flow.value, '$.nodeFlow.nodes[*]') AS node(value)
+				WHERE (kind.value->'workflowIds') ? (flow.value->>'id')
+				AND (node.value @? '$ ? (@.autoCompleteOnDeliverables == true || exists(@.planDeliverables.generate[0]))'
+					OR EXISTS (
+						SELECT 1 FROM jsonb_path_query(config.definition, '$.nodeResources[*]') AS resource(value)
+						WHERE resource.value->>'id' = node.value->>'resourceId'
+						AND resource.value @? '$.planDeliverables.generate[0]'
+					))
+			)
+		)
+		FROM project_config_revisions config
+		WHERE (config.tenant_id, config.project_id, config.revision) = ($1, $2, $3)`,
+		tenantID, projectID, revision, typeID, skipTaskTemplate).Scan(&shared)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, missing("project_config_not_found", "项目配置版本不存在或无法访问")
+	}
+	return shared, err
 }
 
 func (r *RecordCreationRequest) replay(ctx context.Context, access recordAccess) (*Record, error) {

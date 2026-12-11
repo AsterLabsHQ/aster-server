@@ -998,7 +998,7 @@ func (s *Service) confirmRecordNodeMutation(ctx context.Context, access recordAc
 			}
 		}
 		values, historical, err := prepareRecordValues(ctx, tx, actor.TenantID(), projectID, configRevision,
-			actor.MemberID(), mutation.record, recordUpdate{UpdateRecordTxInput: workitemkit.UpdateRecordTxInput{TransitionValues: input.Values}}, form, nil)
+			actor.MemberID(), mutation.record, recordUpdate{UpdateRecordTxInput: workitemkit.UpdateRecordTxInput{TransitionValues: input.Values}}, form, nil, access.projectDefinitions)
 		if err != nil {
 			return err
 		}

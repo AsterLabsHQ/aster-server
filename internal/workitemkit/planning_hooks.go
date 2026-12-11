@@ -56,9 +56,8 @@ type TaskOnCreateHooks struct {
 // PendingDateRuleOnCreateHooks owns cross-project date-rule planning and
 // pending-rule persistence during work-item creation until planning extracts.
 type PendingDateRuleOnCreateHooks struct {
-	Plan              func(ctx context.Context, actor Actor, projectID string, input CreateWorkItemInput, key string) DateRulePlan
-	LockMemberAccount func(ctx context.Context, tx *sql.Tx, actor Actor) error
-	Apply             func(ctx context.Context, tx *sql.Tx, actor Actor, projectID string, admin, writing bool, record Record, nodeFlow *configmodel.ProjectNodeFlow, plan DateRulePlan, peersLocked bool) (Record, error)
+	Plan  func(ctx context.Context, actor Actor, projectID string, input CreateWorkItemInput, key string) DateRulePlan
+	Apply func(ctx context.Context, tx *sql.Tx, actor Actor, projectID string, admin, writing bool, record Record, nodeFlow *configmodel.ProjectNodeFlow, plan DateRulePlan, peersLocked bool) (Record, error)
 }
 
 // PlanDeliverableAndScheduleHooks owns task-template, deliverable generation,

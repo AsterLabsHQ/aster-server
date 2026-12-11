@@ -76,7 +76,8 @@ func (s *Service) loadImportExportProjectAccess(ctx context.Context, tx *sql.Tx,
 	if err != nil {
 		return importexportkit.ProjectAccess{}, err
 	}
-	return bindImportExportProjectAccess(access, s.Pipeline()), nil
+	access.projectDefinitions = make(recordProjectDefinitions)
+	return s.bindImportExportProjectAccess(access), nil
 }
 
 func importWorkItemScope(access recordAccess) workitemkit.AccessContext {
@@ -86,18 +87,10 @@ func importWorkItemScope(access recordAccess) workitemkit.AccessContext {
 	}
 }
 
-func bindImportExportProjectAccess(access recordAccess, pipeline workitemkit.RecordPipeline) importexportkit.ProjectAccess {
+func (s *Service) bindImportExportProjectAccess(access recordAccess) importexportkit.ProjectAccess {
 	tx, actor, projectID := access.tx, access.actor, access.projectID
-	definitions := make(map[int64]configmodel.ProjectDefinition)
 	loadDefinition := func(ctx context.Context, revision int64) (configmodel.ProjectDefinition, error) {
-		if definition, ok := definitions[revision]; ok {
-			return definition, nil
-		}
-		definition, err := loadProjectDefinition(ctx, tx, actor.TenantID(), projectID, revision)
-		if err == nil {
-			definitions[revision] = definition
-		}
-		return definition, err
+		return access.projectDefinitions.load(ctx, tx, actor.TenantID(), projectID, revision)
 	}
 	return importexportkit.ProjectAccess{
 		Admin: access.admin,
@@ -167,15 +160,15 @@ func bindImportExportProjectAccess(access recordAccess, pipeline workitemkit.Rec
 			return missingFields, nil
 		},
 		PrepareCreation: func(ctx context.Context, revision int64, input importexportkit.CreateRecordInput) (importexportkit.Record, error) {
-			normalized, err := pipeline.NormalizeCreateInput(access.actor, projectID, fromImportExportCreateInput(input))
+			normalized, err := s.normalizeCreateRecordInput(actor, projectID, fromImportExportCreateInput(input))
 			if err != nil {
 				return importexportkit.Record{}, err
 			}
-			creation, err := pipeline.PrepareRecordCreationTx(ctx, tx, workitemkit.CreateRecordTxRequest{
-				Access:         importWorkItemScope(access),
-				ConfigRevision: revision,
-				Input:          normalized,
-			}, false)
+			// Published definitions are immutable. Group membership and role
+			// defaults can change while a read-committed preview scans rows.
+			rowAccess := recordAccessFromContext(tx, importWorkItemScope(access))
+			rowAccess.projectDefinitions = access.projectDefinitions
+			creation, err := s.prepareRecordCreation(ctx, tx, rowAccess, actor, projectID, revision, normalized, recordCreationOptions{}, false)
 			return importexportkit.Record{ID: creation.Record.ID, TypeID: creation.Record.TypeID, Values: creation.Record.Values}, err
 		},
 		CheckProspectiveAudience: func(ctx context.Context, record importexportkit.Record) error {
@@ -423,6 +416,20 @@ func ImportExportProjectWriteRevisionTx(ctx context.Context, tx *sql.Tx, actor i
 	return projectRevisionForScope(ctx, tx, scoped, projectID, applicationScopeWorkItemsWrite, true)
 }
 
+// ImportExportSharedProjectWriteRevisionTx rechecks scope under the anchor's shared lock.
+func ImportExportSharedProjectWriteRevisionTx(ctx context.Context, tx *sql.Tx, actor importexportkit.Actor, projectID string) (int64, error) {
+	scoped, err := importExportActor(actor)
+	if err != nil {
+		return 0, err
+	}
+	return lockSharedRecordCreationProjectRevision(ctx, tx, scoped, projectID)
+}
+
+// ImportExportAllowsSharedCreationTx reports whether a row can create only its own work item.
+func ImportExportAllowsSharedCreationTx(ctx context.Context, tx *sql.Tx, actor importexportkit.Actor, projectID string, revision int64, typeID string) (bool, error) {
+	return canShareRecordCreationProjectTx(ctx, tx, actor.TenantID(), projectID, revision, typeID, false)
+}
+
 // LockImportExportTenantDirectoryTx fences member and project permissions for a batch.
 func LockImportExportTenantDirectoryTx(ctx context.Context, tx *sql.Tx, tenantID string) error {
 	return lockTenantDirectory(ctx, tx, tenantID, false)
@@ -448,9 +455,10 @@ func (s *Service) ImportExportWriteAccessTx(ctx context.Context, tx *sql.Tx, act
 	if err != nil {
 		return importexportkit.WriteProjectAccess{}, err
 	}
+	access.projectDefinitions = make(recordProjectDefinitions)
 	pipeline := s.Pipeline()
 	return importexportkit.WriteProjectAccess{
-		ProjectAccess: bindImportExportProjectAccess(access, pipeline),
+		ProjectAccess: s.bindImportExportProjectAccess(access),
 		CreateRecord: func(ctx context.Context, revision int64, importID string, input importexportkit.CreateRecordInput, datePlan importexportkit.DateRulePlan, lockedProjects map[string]bool) (string, error) {
 			accessCtx := importWorkItemScope(access)
 			normalized, err := pipeline.NormalizeCreateInput(accessCtx.Actor, projectID, fromImportExportCreateInput(input))
@@ -482,10 +490,10 @@ func (s *Service) ImportExportWriteAccessTx(ctx context.Context, tx *sql.Tx, act
 
 // LockImportExportCreationProjectsTx locks both writable targets and readable
 // date-rule sources in project-ID order. The worker reauthorizes the anchor.
-func LockImportExportCreationProjectsTx(ctx context.Context, tx *sql.Tx, actor importexportkit.Actor, projectID string, targets map[string]bool, dateRuleProjects []string) (map[string]bool, error) {
+func LockImportExportCreationProjectsTx(ctx context.Context, tx *sql.Tx, actor importexportkit.Actor, projectID string, targets map[string]bool, dateRuleProjects []string, sharedProjectLock bool) (map[string]bool, error) {
 	scoped, err := importExportActor(actor)
 	if err != nil {
 		return nil, err
 	}
-	return lockRecordCreationProjects(ctx, tx, scoped, projectID, targets, dateRuleProjects, true)
+	return lockRecordCreationProjects(ctx, tx, scoped, projectID, targets, dateRuleProjects, true, sharedProjectLock)
 }

@@ -27,7 +27,7 @@ func ReadApplicationProjectEditorGrant(ctx context.Context, tx *sql.Tx, tenantID
 		` AND i.id=$4 AND ($5::bigint=0 OR g.authorization_id=$5)`
 	var row *sql.Row
 	if lock {
-		row = tx.QueryRowContext(ctx, query+` FOR UPDATE OF i`, tenantID, projectID, scopes, installationID, authorizationID)
+		row = tx.QueryRowContext(ctx, query+` FOR SHARE OF i`, tenantID, projectID, scopes, installationID, authorizationID)
 	} else {
 		row = tx.QueryRowContext(ctx, query, tenantID, projectID, scopes, installationID, authorizationID)
 	}

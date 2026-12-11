@@ -11,11 +11,13 @@ type ExecutionCollaborators struct {
 	BindNotificationWriter             func(context.Context) context.Context
 	LockTenantDirectory                func(context.Context, *sql.Tx, string) error
 	ProjectWriteRevision               func(context.Context, *sql.Tx, Actor, string) (int64, error)
+	SharedProjectWriteRevision         func(context.Context, *sql.Tx, Actor, string) (int64, error)
+	AllowsSharedCreation               func(context.Context, *sql.Tx, Actor, string, int64, string) (bool, error)
 	LoadWriteAccess                    func(context.Context, *sql.Tx, Actor, string) (WriteProjectAccess, error)
 	HasDateRuleDefaults                func(context.Context, *sql.Tx, Actor, string) (bool, error)
 	PrepareDateRulePlanner             func(context.Context, *sql.Tx, Actor, string, int64, string) (DateRulePlanner, error)
 	LockDateRuleMember                 func(context.Context, *sql.Tx, Actor) error
-	LockCreationProjects               func(context.Context, *sql.Tx, Actor, string, map[string]bool, []string) (map[string]bool, error)
+	LockCreationProjects               func(context.Context, *sql.Tx, Actor, string, map[string]bool, []string, bool) (map[string]bool, error)
 	SnapshotApplicationAuthorization   func(context.Context, *sql.Tx, Actor, string) (ApplicationAuthorization, error)
 	BindApplicationDiscovery           func(context.Context, *sql.Tx, Actor, QueuedAuthorization) (context.Context, error)
 	LockApplicationInstallation        func(context.Context, *sql.Tx, Actor) (LockedInstallation, error)

@@ -442,11 +442,10 @@ func (s *Service) ArchivedRecords(ctx context.Context, actor Actor, projectID st
 		if err != nil {
 			return err
 		}
+		if err := access.projectRecords(ctx, page.Items); err != nil {
+			return err
+		}
 		for i, record := range page.Items {
-			page.Items[i], err = access.projectRecord(ctx, record)
-			if err != nil {
-				return err
-			}
 			if revision, ok := revisions[record.ID]; ok {
 				page.Items[i].WorkItemRevision = revision
 			} else {

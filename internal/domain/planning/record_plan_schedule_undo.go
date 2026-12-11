@@ -97,6 +97,10 @@ func (s *Service) UndoRecordPlanSchedule(ctx context.Context, actor Actor, proje
 		if err != nil {
 			return err
 		}
+		locked, err := lockScheduleRecordClosure(ctx, access.tx, actor, []CrossProjectPlanReference{{ProjectID: projectID, RecordID: recordID}})
+		if err != nil {
+			return receipt.scopeLoadError(err)
+		}
 		request := RecordPlanScheduleInput{ContainNodeID: receipt.ContainNodeID, MilestoneNodeID: receipt.MilestoneNodeID}
 		if receipt.CheckAutoContainment {
 			request.Direction = "forward"
@@ -108,6 +112,9 @@ func (s *Service) UndoRecordPlanSchedule(ctx context.Context, actor Actor, proje
 		snapshot, err := loadRecordPlanScheduleSnapshot(ctx, access, configRevision, recordID, request)
 		if err != nil {
 			return receipt.scopeLoadError(err)
+		}
+		if !locked.covers(projectID, snapshot) {
+			return staleRecordPlanScheduleApplication()
 		}
 		if err := requireRecordPlanLivePublication(ctx, access, snapshot.root, snapshot.scheduleFlow); err != nil {
 			return err
@@ -203,7 +210,7 @@ func loadRecordPlanScheduleApplication(ctx context.Context, access planAccess, r
 	var body, result []byte
 	err := access.tx.QueryRowContext(ctx, `SELECT receipt, undo_result FROM record_plan_schedule_applications
 		WHERE tenant_id = $1 AND project_id = $2 AND record_id = $3 AND id = $4
-			AND actor_member_id = $5`,
+			AND actor_member_id = $5 FOR UPDATE`,
 		access.tenantID(), access.projectID, recordID, applicationID, access.memberID()).Scan(&body, &result)
 	if errors.Is(err, sql.ErrNoRows) {
 		return receipt, nil, missing("record_plan_schedule_application_not_found", "找不到可撤回的排期应用")

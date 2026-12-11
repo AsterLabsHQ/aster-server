@@ -5,9 +5,11 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 
 	"ones.local/backend/internal/domain/review"
 	platformdb "ones.local/backend/internal/platform/db"
+	"ones.local/backend/internal/reviewkit"
 )
 
 type Service struct {
@@ -30,24 +32,30 @@ func (s *Service) RaiseRecordReviewIssue(ctx context.Context, actor review.Actor
 	}
 	ctx = s.EventContext(ctx)
 	var result review.RaisedRecordReviewIssue
-	err = s.tx.ReadWrite(ctx, func(tx *sql.Tx) error {
-		write, err := command.Begin(ctx, tx)
-		if err != nil {
+	raise := func(shared bool) error {
+		return s.tx.ReadWrite(ctx, func(tx *sql.Tx) error {
+			write, err := command.Begin(ctx, tx, shared)
+			if err != nil {
+				return err
+			}
+			issueID, err := write.Record.StageRecordAndLinks(ctx)
+			if err != nil {
+				return err
+			}
+			if err := write.BindGate(ctx, issueID); err != nil {
+				return err
+			}
+			if err := write.Record.FinishAndEmitEvent(ctx); err != nil {
+				return err
+			}
+			result, err = write.Result(ctx, issueID)
 			return err
-		}
-		issueID, err := write.Record.StageRecordAndLinks(ctx)
-		if err != nil {
-			return err
-		}
-		if err := write.BindGate(ctx, issueID); err != nil {
-			return err
-		}
-		if err := write.Record.FinishAndEmitEvent(ctx); err != nil {
-			return err
-		}
-		result, err = write.Result(ctx, issueID)
-		return err
-	})
+		})
+	}
+	err = raise(input.ElementRecordID == "")
+	if errors.Is(err, reviewkit.ErrReviewIssueNeedsExclusiveProject) {
+		err = raise(false)
+	}
 	if err != nil {
 		return review.RaisedRecordReviewIssue{}, err
 	}

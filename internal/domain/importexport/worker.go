@@ -36,6 +36,8 @@ type importRowOutcome struct {
 	ErrorMessage    string `json:"error_message"`
 }
 
+var errImportNeedsExclusiveProject = errors.New("import row can write existing work items")
+
 func (row recordImportSessionRow) importActor(tenantID string) (Actor, error) {
 	requestID := row.actorRequestID
 	if requestID == "" {
@@ -191,6 +193,9 @@ func (s *Service) RunNextRecordImportWithLimits(ctx context.Context, batchSize i
 
 	dateRuleProjectSet := make(map[string]bool)
 	for _, plan := range dateRulePlans {
+		if plan == nil {
+			continue
+		}
 		for _, peer := range plan.ProjectIDs() {
 			dateRuleProjectSet[peer] = true
 		}
@@ -282,8 +287,11 @@ func (s *Service) preflightRecordImportBatch(ctx context.Context, tenantID, proj
 		if err != nil {
 			return err
 		}
-		dateRulePlans = make(map[int]importexportkit.DateRulePlan)
+		dateRulePlans = make(map[int]importexportkit.DateRulePlan, len(readyRows))
 		for _, item := range readyRows {
+			// A nil plan is a prepared result. A missing entry means this replica
+			// never saw the row in its discovery snapshot.
+			dateRulePlans[item.rowNumber] = nil
 			if item.previewValid.Valid && !item.previewValid.Bool {
 				continue
 			}
@@ -294,9 +302,7 @@ func (s *Service) preflightRecordImportBatch(ctx context.Context, tenantID, proj
 			if len(parsed.errors) > 0 {
 				continue
 			}
-			if plan := planDateRules(ctx, parsed.input); plan != nil {
-				dateRulePlans[item.rowNumber] = plan
-			}
+			dateRulePlans[item.rowNumber] = planDateRules(ctx, parsed.input)
 		}
 		return nil
 	})
@@ -310,14 +316,23 @@ func (s *Service) executeRecordImportBatch(ctx context.Context, tenantID string,
 	projectID := sessionRow.session.ProjectID
 	importID := sessionRow.session.ID
 	var worked bool
+	sharedProjectLock := len(peerTargets) == 0 && dateRulePlans == nil
 
-	err := s.writeRecordImportBatchProjects(ctx, tenantID, sessionRow, peerTargets, dateRuleProjects, func(
+	run := func(
 		ctx context.Context, tx *sql.Tx, actor Actor, lockedRow recordImportSessionRow, configRevision int64,
 		lockedProjects map[string]bool, lockAcquiredAt time.Time,
 	) error {
 		execution := s.collaborators.Execution
 		if err := execution.RequireApplicationExecutionSession(ctx, importID); err != nil {
 			return err
+		}
+		if dateRulePlans == nil {
+			hasDateRules, err := execution.HasDateRuleDefaults(ctx, tx, actor, projectID)
+			if err != nil || hasDateRules {
+				// Defaults were enabled between discovery and the project lock.
+				// Their source projects must be discovered before taking locks.
+				return err
+			}
 		}
 		if lockedRow.session.Status == RecordImportStatusPending {
 			var projectRunning, tenantRunning int
@@ -363,6 +378,24 @@ func (s *Service) executeRecordImportBatch(ctx context.Context, tenantID string,
 		if !recordImportMappingsWritable(columns) {
 			return conflict("record_import_mapping_unavailable", "导入列映射已不可用，请重新预览后再提交")
 		}
+		if sharedProjectLock {
+			for _, col := range columns {
+				if col.Ignored || col.Status != "matched" {
+					continue
+				}
+				category := schema.byID[col.Target].Category
+				if col.Target == importColParent || category == "relation" || category == "cross_space_field" {
+					return errImportNeedsExclusiveProject
+				}
+			}
+			allowed, err := execution.AllowsSharedCreation(ctx, tx, actor, projectID, configRevision, lockedRow.session.TypeID)
+			if err != nil {
+				return err
+			}
+			if !allowed {
+				return errImportNeedsExclusiveProject
+			}
+		}
 		members, err := s.loadRecordImportMemberDirectory(ctx, tx, tenantID, projectID)
 		if err != nil {
 			return err
@@ -381,6 +414,12 @@ func (s *Service) executeRecordImportBatch(ctx context.Context, tenantID string,
 			// Enforce the lock-hold time budget while always processing at least
 			// one row per batch to guarantee forward progress.
 			if i > 0 && time.Since(lockAcquiredAt) >= timeBudget {
+				break
+			}
+			datePlan, prepared := dateRulePlans[item.rowNumber]
+			if dateRulePlans != nil && !prepared {
+				// A peer completed rows after our read-only discovery. Leave the
+				// newly eligible suffix for another discovery under a fresh snapshot.
 				break
 			}
 			// Case 1: #rowNumber parent failed or was skipped -> skip child with reason.
@@ -417,7 +456,7 @@ func (s *Service) executeRecordImportBatch(ctx context.Context, tenantID string,
 			recordID, rowErrCol, rowErr := executeSingleImportRow(
 				ctx, access, importID, configRevision,
 				source, schema, columns, members, selfHierarchyRel,
-				item, dateRulePlans[item.rowNumber], lockedProjects,
+				item, datePlan, lockedProjects,
 			)
 			if rowErr != nil {
 				var domain *Error
@@ -454,6 +493,10 @@ func (s *Service) executeRecordImportBatch(ctx context.Context, tenantID string,
 			createdDelta++
 		}
 
+		if len(batch) != 0 && len(outcomes) == 0 {
+			worked = false
+			return nil
+		}
 		if err := applyImportRowOutcomes(ctx, tx, tenantID, projectID, importID, outcomes); err != nil {
 			return err
 		}
@@ -529,12 +572,18 @@ func (s *Service) executeRecordImportBatch(ctx context.Context, tenantID string,
 			}
 		}
 		return nil
-	})
+	}
+	err := s.writeRecordImportBatchProjects(ctx, tenantID, sessionRow, peerTargets, dateRuleProjects, sharedProjectLock, run)
+	if errors.Is(err, errImportNeedsExclusiveProject) && sharedProjectLock {
+		// Roll back before reacquiring the ordered project locks in write mode.
+		worked, sharedProjectLock = false, false
+		err = s.writeRecordImportBatchProjects(ctx, tenantID, sessionRow, peerTargets, dateRuleProjects, sharedProjectLock, run)
+	}
 	return worked, err
 }
 
 func (s *Service) writeRecordImportBatchProjects(ctx context.Context, tenantID string, row recordImportSessionRow,
-	targets map[string]bool, dateRuleProjects []string,
+	targets map[string]bool, dateRuleProjects []string, sharedProjectLock bool,
 	run func(context.Context, *sql.Tx, Actor, recordImportSessionRow, int64, map[string]bool, time.Time) error,
 ) error {
 	projectID := row.session.ProjectID
@@ -547,12 +596,12 @@ func (s *Service) writeRecordImportBatchProjects(ctx context.Context, tenantID s
 		if err := execution.LockTenantDirectory(ctx, tx, tenantID); err != nil {
 			return err
 		}
-		if len(dateRuleProjects) != 0 {
+		if !actor.IsApplication() {
 			if err := execution.LockDateRuleMember(ctx, tx, actor); err != nil {
 				return err
 			}
 		}
-		lockedProjects, err := execution.LockCreationProjects(ctx, tx, actor, projectID, targets, dateRuleProjects)
+		lockedProjects, err := execution.LockCreationProjects(ctx, tx, actor, projectID, targets, dateRuleProjects, sharedProjectLock)
 		if err != nil {
 			return err
 		}
@@ -563,11 +612,15 @@ func (s *Service) writeRecordImportBatchProjects(ctx context.Context, tenantID s
 
 		var revision int64
 		var proof importexportkit.LockedInstallation
+		projectWriteRevision := execution.ProjectWriteRevision
+		if sharedProjectLock {
+			projectWriteRevision = execution.SharedProjectWriteRevision
+		}
 		if actor.IsApplication() {
 			// Keep the existing project -> installation -> session lock order.
 			proof, err = execution.LockApplicationInstallation(ctx, tx, actor)
 		} else {
-			revision, err = execution.ProjectWriteRevision(ctx, tx, actor, projectID)
+			revision, err = projectWriteRevision(ctx, tx, actor, projectID)
 		}
 		if err != nil {
 			return err
@@ -588,7 +641,7 @@ func (s *Service) writeRecordImportBatchProjects(ctx context.Context, tenantID s
 			if err != nil {
 				return err
 			}
-			revision, err = execution.ProjectWriteRevision(ctx, tx, actor, projectID)
+			revision, err = projectWriteRevision(ctx, tx, actor, projectID)
 			if err != nil {
 				return err
 			}

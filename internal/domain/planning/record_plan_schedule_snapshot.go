@@ -9,6 +9,7 @@ import (
 	"errors"
 	"slices"
 
+	"ones.local/backend/internal/authzread"
 	"ones.local/backend/internal/authzsql"
 	"ones.local/backend/internal/planningkit"
 	"ones.local/backend/internal/platform/errs"
@@ -66,16 +67,29 @@ func authorizePlanTopologyForCommand(ctx context.Context, tx *sql.Tx, actor Acto
 	return topology, err
 }
 
-func requireCompleteScheduleProjectAdmin(ctx context.Context, tx *sql.Tx, actor Actor, projectID string, lock bool) (int64, error) {
-	return requireCompleteProjectAdmin(ctx, tx, actor, projectID, lock, completeScheduleAuthorityRequired())
+type scheduleProjectLock uint8
+
+const (
+	scheduleProjectRead scheduleProjectLock = iota
+	scheduleProjectShared
+	scheduleProjectExclusive
+)
+
+func requireCompleteScheduleProjectAdmin(ctx context.Context, tx *sql.Tx, actor Actor, projectID string, lock scheduleProjectLock) (int64, error) {
+	denied := completeScheduleAuthorityRequired()
+	if lock == scheduleProjectShared {
+		revision, role, err := authzread.ShareProjectRoleAccess(ctx, tx, actor.Subject, projectID)
+		return completeProjectAdminRevision(revision, role, err, denied)
+	}
+	return requireCompleteProjectAdmin(ctx, tx, actor, projectID, lock == scheduleProjectExclusive, denied)
 }
 
-func completeScheduleProjectRevisions(ctx context.Context, tx *sql.Tx, actor Actor, projects []string, write bool) (map[string]int64, error) {
+func completeScheduleProjectRevisions(ctx context.Context, tx *sql.Tx, actor Actor, projects []string, lock scheduleProjectLock) (map[string]int64, error) {
 	ordered := slices.Clone(projects)
 	slices.Sort(ordered)
 	revisions := make(map[string]int64, len(ordered))
 	for _, projectID := range slices.Compact(ordered) {
-		revision, err := requireCompleteScheduleProjectAdmin(ctx, tx, actor, projectID, write)
+		revision, err := requireCompleteScheduleProjectAdmin(ctx, tx, actor, projectID, lock)
 		if err != nil {
 			return nil, err
 		}
@@ -94,20 +108,20 @@ func authorizeScheduleTopology(ctx context.Context, tx *sql.Tx, actor Actor, wri
 func (s *Service) writeCompleteRecordPlanSchedule(ctx context.Context, actor Actor, projectID string,
 	command func(context.Context, planAccess, int64) error,
 ) error {
-	if actor.IsApplication() {
-		return applicationOperationForbidden()
-	}
-	return s.writePlanTopologyProject(ctx, actor, projectID, completeScheduleAuthorityRequired(), command)
-}
-
-func (s *Service) writePlanTopologyProject(ctx context.Context, actor Actor, projectID string, denied error,
-	command func(context.Context, planAccess, int64) error,
-) error {
 	return s.tx.ReadWrite(ctx, func(tx *sql.Tx) error {
-		txCtx, access, revision, err := s.lockPlanTopologyProject(ctx, tx, actor, projectID, denied)
+		txCtx, err := authorizeScheduleTopology(ctx, tx, actor, true)
 		if err != nil {
 			return err
 		}
+		revision, err := requireCompleteScheduleProjectAdmin(txCtx, tx, actor, projectID, scheduleProjectShared)
+		if err != nil {
+			return err
+		}
+		if err := lockScheduleGraphForApply(txCtx, tx, actor.TenantID(), projectID); err != nil {
+			return err
+		}
+		access := newPlanAccess(tx, actor, projectID, s.workItemWriter(), s.projectEvents, s.automationDates)
+		access.admin, access.writing = true, true
 		return command(txCtx, access, revision)
 	})
 }

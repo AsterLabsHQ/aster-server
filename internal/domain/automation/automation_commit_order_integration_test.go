@@ -2,12 +2,15 @@ package automation_test
 
 import (
 	"context"
+	"errors"
+	"strings"
 	"testing"
 	"time"
 
 	"ones.local/backend/internal/automationkit"
 	"ones.local/backend/internal/definitionkit/configmodel"
 	"ones.local/backend/internal/eventkit"
+	"ones.local/backend/internal/notificationkit"
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/platform/schema"
 	"ones.local/backend/internal/testworld"
@@ -15,6 +18,107 @@ import (
 	"ones.local/backend/internal/testworld/projectfixture"
 	"ones.local/backend/internal/workitemkit"
 )
+
+func TestSQ6AutomationKeepsCommitOrderWithoutBlockingOtherRecordsOnPostgres(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Second)
+	defer cancel()
+	db := pgfixture.Open(t, ctx)
+	world := projectfixture.New(db)
+	admin := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID}
+	space, err := world.Definition.CreateSpace(ctx, definitionActor(admin), "Concurrent automation")
+	must(t, err)
+	project, err := projectfixture.CreateConfiguredProject(ctx, world.Definition, definitionActor(admin),
+		configmodel.CreateProjectInput{Name: "Concurrent automation", SpaceID: space.ID}, configmodel.ProjectDefinition{
+			Types: []configmodel.ProjectWorkItemType{{ID: "delivery", Key: "delivery", Name: "Delivery"}},
+		})
+	must(t, err)
+	_, err = world.Definition.SetProjectMember(ctx, definitionActor(admin), project.ID, "zhou", "viewer")
+	must(t, err)
+	installation := installStatusAutomationApp(t, world, admin, project)
+	const firstRule, secondRule = "first-rule", "second-rule"
+	const eventType = "work_item.created"
+	for _, ruleID := range []string{firstRule, secondRule} {
+		_, err := world.Automation.PutAutomationRule(ctx, automationActor(admin), project.ID, ruleID, automationkit.AutomationRuleInput{
+			Name: ruleID, InstallationID: installation.Installation.ID, Enabled: true,
+			Trigger: automationkit.AutomationTrigger{TypeID: "delivery", EventType: eventType},
+			Action: automationkit.AutomationAction{Kind: "send_notification",
+				Recipients:           []automationkit.AutomationNotificationRecipient{{Kind: "record_assignees"}},
+				NotificationTemplate: &notificationkit.NotificationTemplate{Title: "Check your work item"}},
+		})
+		must(t, err)
+	}
+	create := func(title string) (workitemkit.Record, string) {
+		t.Helper()
+		item, err := world.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemkit.CreateWorkItemInput{
+			TypeID: "delivery", Title: title, AssigneeIDs: []string{"zhou"},
+		}, "")
+		must(t, err)
+		var eventID string
+		must(t, db.QueryRowContext(ctx, `SELECT event_id FROM event_outbox
+			WHERE (tenant_id,project_id,event_type)=($1,$2,$3) AND payload->'resource'->>'id'=$4`,
+			admin.TenantID, project.ID, eventType, item.ID).Scan(&eventID))
+		return item, eventID
+	}
+	blocked, firstEvent := create("Blocked source")
+	peer, secondEvent := create("Other source")
+	barrier, err := db.BeginTx(ctx, nil)
+	must(t, err)
+	defer barrier.Rollback()
+	var blocker int
+	must(t, barrier.QueryRowContext(ctx, `SELECT pg_backend_pid() FROM records
+		WHERE (tenant_id,project_id,id)=($1,$2,$3) FOR NO KEY UPDATE`,
+		admin.TenantID, project.ID, blocked.ID).Scan(&blocker))
+	first := make(chan error, 1)
+	go func() {
+		advanced, err := world.Automation.RunNextAutomation(ctx)
+		if err == nil && !advanced {
+			err = errors.New("automation did not advance the first source")
+		}
+		first <- err
+	}()
+	pgfixture.WaitForBlockedStatement(t, ctx, db, blocker, "FROM records", first)
+
+	probe, stop := context.WithTimeout(ctx, 4*time.Second)
+	defer stop()
+	advanced, err := world.Automation.RunNextAutomation(probe)
+	must(t, err)
+	if advanced {
+		t.Fatal("another worker overtook the consumer holding this project stream")
+	}
+	title := "Unrelated title committed"
+	_, err = world.WorkItems.UpdateRecord(probe, workItemActor(admin), project.ID, peer.ID, workitemkit.UpdateRecordTxInput{
+		Revision: peer.Revision, Title: &title,
+	})
+	must(t, err)
+	must(t, barrier.Commit())
+	must(t, <-first)
+
+	want := []struct{ rule, event string }{
+		{firstRule, firstEvent}, {secondRule, firstEvent}, {firstRule, secondEvent}, {secondRule, secondEvent},
+	}
+	for index, next := range want {
+		if index != 0 {
+			advanced, err := world.Automation.RunNextAutomation(ctx)
+			must(t, err)
+			if !advanced {
+				t.Fatalf("no progress for rule %q event %q", next.rule, next.event)
+			}
+		}
+		var total, exact int
+		must(t, db.QueryRowContext(ctx, `SELECT count(*), count(*) FILTER (
+			WHERE (rule_id,trigger_event_id,status)=($3,$4,'succeeded'))
+			FROM automation_runs WHERE (tenant_id,project_id)=($1,$2)`,
+			admin.TenantID, project.ID, next.rule, next.event).Scan(&total, &exact))
+		if total != index+1 || exact != 1 {
+			t.Fatalf("step %d observed %d total and %d exact receipts for %+v", index, total, exact, next)
+		}
+	}
+	advanced, err = world.Automation.RunNextAutomation(ctx)
+	must(t, err)
+	if advanced {
+		t.Fatal("automation ran a duplicate after all candidates were consumed")
+	}
+}
 
 func TestAutomationResumesInCommitOrderAcrossRuleActivationOnPostgres(t *testing.T) {
 	ctx := t.Context()
@@ -54,24 +158,31 @@ func TestAutomationResumesInCommitOrderAcrossRuleActivationOnPostgres(t *testing
 			Scan(&anchor.position, &anchor.sequence))
 		return anchor
 	}
-	stage := func(ctx context.Context) (*platformdb.ManagedTx, string) {
+	stageWithOrigin := func(ctx context.Context, origin string) (*platformdb.ManagedTx, string) {
 		t.Helper()
 		transaction, err := platformdb.BeginManaged(ctx, db, nil)
 		must(t, err)
 		t.Cleanup(func() { _ = transaction.Rollback() })
 		// Emit through the real outbox while bypassing the work-item command's
 		// project lock so distinct transactions can commit in reverse order.
+		data := map[string]string{"typeId": source.TypeID}
+		if origin != "" {
+			data["origin"] = origin
+		}
 		event, snapshot, err := eventkit.WriteProjectEventTx(ctx, transaction.Tx, eventkit.ProjectEventWrite{
 			TenantID: admin.TenantID, ProjectID: project.ID, RequestID: admin.RequestID,
 			Type: input.Trigger.EventType, Actor: eventkit.ProjectEventActor{Kind: "member", MemberID: admin.MemberID},
 			Resource: eventkit.ProjectEventResource{Type: "work_item", ID: source.ID, Revision: source.Revision},
-			Data:     map[string]string{"typeId": source.TypeID},
+			Data:     data,
 		})
 		must(t, err)
 		if len(snapshot) == 0 {
 			t.Fatal("test event did not get a customer-visible snapshot")
 		}
 		return transaction, event.EventID
+	}
+	stage := func(ctx context.Context) (*platformdb.ManagedTx, string) {
+		return stageWithOrigin(ctx, "")
 	}
 	reversePair := func() (eventAnchor, eventAnchor) {
 		t.Helper()
@@ -112,13 +223,48 @@ func TestAutomationResumesInCommitOrderAcrossRuleActivationOnPostgres(t *testing
 		advanced, err := world.Automation.RunNextAutomation(ctx)
 		must(t, err)
 		if advanced {
-			t.Fatal("worker advanced without an eligible new event")
+			t.Fatal("worker advanced after draining the relay stream")
 		}
+	}
+	acknowledgeExcluded := func(revision, wantSequence int64) {
+		t.Helper()
+		var previous int64
+		must(t, db.QueryRowContext(ctx, `SELECT last_position FROM automation_rule_progress
+			WHERE (tenant_id,project_id,rule_id,rule_revision)=($1,$2,$3,$4)`,
+			admin.TenantID, project.ID, ruleID, revision).Scan(&previous))
+		advanced, err := world.Automation.RunNextAutomation(ctx)
+		must(t, err)
+		if !advanced {
+			t.Fatal("worker did not advance through excluded events")
+		}
+		var sequence int64
+		var receiptsAtBoundary int
+		must(t, db.QueryRowContext(ctx, `SELECT progress.last_position,
+			(SELECT count(*) FROM automation_runs run
+			 JOIN event_relay_queue q ON (q.tenant_id,q.scope_kind,q.scope_id,q.event_id)=
+				(run.tenant_id,'project',run.project_id,run.trigger_event_id)
+			 WHERE (run.tenant_id,run.project_id,run.rule_id,run.rule_revision)=
+				(progress.tenant_id,progress.project_id,progress.rule_id,progress.rule_revision)
+			 AND q.stream_sequence > $5 AND q.stream_sequence <= $6)
+			FROM automation_rule_progress progress WHERE (tenant_id,project_id,rule_id,rule_revision)=($1,$2,$3,$4)`,
+			admin.TenantID, project.ID, ruleID, revision, previous, wantSequence).Scan(&sequence, &receiptsAtBoundary))
+		if sequence != wantSequence || receiptsAtBoundary != 0 {
+			t.Fatalf("excluded progress=%d, receipts=%d, want %d and no receipt", sequence, receiptsAtBoundary, wantSequence)
+		}
+	}
+	acknowledgeAutomationOutput := func(revision int64) {
+		t.Helper()
+		var sequence int64
+		must(t, db.QueryRowContext(ctx, `SELECT max(stream_sequence) FROM event_relay_queue
+			WHERE (tenant_id,scope_kind,scope_id,event_type)=($1,'project',$2,$3)`,
+			admin.TenantID, project.ID, input.Trigger.EventType).Scan(&sequence))
+		acknowledgeExcluded(revision, sequence)
 	}
 	idle()
 	firstCommit, secondCommit := reversePair()
 	claim(created.Revision, firstCommit)
 	claim(created.Revision, secondCommit)
+	acknowledgeAutomationOutput(created.Revision)
 	idle()
 
 	paused, err := world.Automation.PauseAutomationRule(ctx, automationActor(admin), project.ID, ruleID, created.Revision)
@@ -161,6 +307,7 @@ func TestAutomationResumesInCommitOrderAcrossRuleActivationOnPostgres(t *testing
 	fresh, freshID := stage(ctx)
 	must(t, fresh.Commit())
 	claim(activeRevision, anchorOf(freshID))
+	acknowledgeAutomationOutput(activeRevision)
 	idle()
 
 	// Pruning the consumed relay and outbox rows preserves the stored watermark.
@@ -173,5 +320,34 @@ func TestAutomationResumesInCommitOrderAcrossRuleActivationOnPostgres(t *testing
 	newer, newerID := stage(ctx)
 	must(t, newer.Commit())
 	claim(activeRevision, anchorOf(newerID))
+	acknowledgeAutomationOutput(activeRevision)
 	idle()
+
+	// An excluded prefix must stop before the first independently eligible
+	// event, even when additional excluded rows follow it.
+	for _, origin := range []string{"import", "import", "", "import"} {
+		transaction, _ := stageWithOrigin(ctx, origin)
+		must(t, transaction.Commit())
+	}
+	var tail int64
+	must(t, db.QueryRowContext(ctx, `SELECT max(stream_sequence) FROM event_relay_queue
+		WHERE (tenant_id,scope_kind,scope_id,event_type)=($1,'project',$2,$3)`,
+		admin.TenantID, project.ID, input.Trigger.EventType).Scan(&tail))
+	acknowledgeExcluded(activeRevision, tail-2)
+	var eligibleID string
+	must(t, db.QueryRowContext(ctx, `SELECT event_id FROM event_relay_queue
+		WHERE (tenant_id,scope_kind,scope_id,stream_sequence)=($1,'project',$2,$3)`,
+		admin.TenantID, project.ID, tail-1).Scan(&eligibleID))
+	claim(activeRevision, anchorOf(eligibleID))
+	acknowledgeAutomationOutput(activeRevision)
+	idle()
+
+	orphan, orphanID := stage(ctx)
+	must(t, orphan.Commit())
+	_, err = db.ExecContext(ctx, `DELETE FROM event_outbox WHERE (tenant_id,project_id,event_id)=($1,$2,$3)`, admin.TenantID, project.ID, orphanID)
+	must(t, err)
+	advanced, err := world.Automation.RunNextAutomation(ctx)
+	if advanced || err == nil || !strings.Contains(err.Error(), "missing its matching outbox or audit entry") {
+		t.Fatalf("an incomplete relay row must surface an error without advancing: %v, %v", advanced, err)
+	}
 }

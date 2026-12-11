@@ -95,7 +95,11 @@ func authorizePendingRecordPlanDateRules(ctx context.Context, tx *sql.Tx, actor 
 }
 
 func requirePendingRecordPlanDateRuleProjects(ctx context.Context, tx *sql.Tx, actor Actor, projects []string, write bool) (map[string]int64, error) {
-	revisions, err := completeScheduleProjectRevisions(ctx, tx, actor, projects, write)
+	lock := scheduleProjectRead
+	if write {
+		lock = scheduleProjectExclusive
+	}
+	revisions, err := completeScheduleProjectRevisions(ctx, tx, actor, projects, lock)
 	if planningkit.IsProjectCrossProjectDateRuleBindingUnavailable(err) {
 		return nil, pendingRecordPlanDateRulesAuthorityRequired()
 	}

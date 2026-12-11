@@ -1,191 +1,249 @@
 # SQL 显式锁位点索引
 
-冻结源码共找到 150 处显式行锁、表锁和 advisory lock。索引由 `cmd/archmap` 生成。事务边界和锁序解释见 [锁序与游标地图](lock-and-cursor-map.md)。
+当前源码和迁移共找到 199 处显式行锁、表锁和 advisory lock。索引由 `cmd/archmap` 生成。事务边界和锁序解释见 [锁序与游标地图](lock-and-cursor-map.md)。
 
-| 冻结源码 | 函数或常量 | 锁语句片段 |
+| 源码 | 函数或常量 | 锁语句片段 |
 |---|---|---|
-| [internal/store/administration_authorization.go:60](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/administration_authorization.go#L60) | `lockTenantAdminSubject` | `FOR SHARE OF account` |
-| [internal/store/administration_authorization.go:65](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/administration_authorization.go#L65) | `lockTenantAdminSubject` | `FOR SHARE` |
-| [internal/store/application_credentials.go:71](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/application_credentials.go#L71) | `IssueApplicationToken` | `FOR UPDATE` |
-| [internal/store/application_credentials.go:183](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/application_credentials.go#L183) | `appInstallationAccess` | `FOR UPDATE` |
-| [internal/store/application_management.go:282](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/application_management.go#L282) | `findApplicationInstallation` | `FOR UPDATE OF i` |
-| [internal/store/application_project_access.go:45](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/application_project_access.go#L45) | `applicationProjectRevision` | `FOR UPDATE OF p` |
-| [internal/store/automation_deadline.go:111](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/automation_deadline.go#L111) | `lockScheduledAutomationProject` | `FOR UPDATE OF p SKIP LOCKED` |
-| [internal/store/automation_execution.go:35](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/automation_execution.go#L35) | `readAutomationGrant` | `FOR UPDATE OF i` |
-| [internal/store/automation_execution.go:50](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/automation_execution.go#L50) | `readAutomationGrant` | `FOR SHARE` |
-| [internal/store/automation_worker.go:103](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/automation_worker.go#L103) | `RunNextAutomation` | `FOR UPDATE OF p SKIP LOCKED` |
-| [internal/store/business_line_node_grants.go:77](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/business_line_node_grants.go#L77) | `ReplaceSpaceBusinessLineNodeGrants` | `FOR UPDATE` |
-| [internal/store/business_line_node_grants.go:201](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/business_line_node_grants.go#L201) | `resolveBusinessLineNodeGrant` | `FOR SHARE OF directory` |
-| [internal/store/configuration.go:47](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/configuration.go#L47) | `manageProjectConfiguration` | `FOR UPDATE OF p` |
-| [internal/store/configuration.go:66](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/configuration.go#L66) | `manageProjectConfiguration` | `FOR UPDATE` |
-| [internal/store/cross_project_node_start_worker.go:26](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/cross_project_node_start_worker.go#L26) | `RunNextCrossProjectNodeStart` | `FOR UPDATE OF p SKIP LOCKED` |
-| [internal/store/cross_project_plan_schedule_undo.go:171](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/cross_project_plan_schedule_undo.go#L171) | `loadCrossProjectPlanScheduleUndoResult` | `FOR UPDATE` |
-| [internal/store/cross_space_record_fields.go:224](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/cross_space_record_fields.go#L224) | `lockRecordCreationProjects` | `FOR SHARE OF p` |
-| [internal/store/cross_space_record_fields.go:226](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/cross_space_record_fields.go#L226) | `lockRecordCreationProjects` | `FOR UPDATE OF p` |
-| [internal/store/cross_space_record_links.go:423](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/cross_space_record_links.go#L423) | `lockCrossProjectWriteProjects` | `FOR UPDATE OF p` |
-| [internal/store/cross_space_relations.go:76](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/cross_space_relations.go#L76) | `loadCrossSpaceRelation` | `FOR UPDATE` |
-| [internal/store/cross_space_relations.go:352](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/cross_space_relations.go#L352) | `lockCrossSpaceDefinitionProjects` | `FOR UPDATE OF project` |
-| [internal/store/cross_space_sync_queue.go:241](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/cross_space_sync_queue.go#L241) | `consumeCrossSpaceSync` | `FOR UPDATE SKIP LOCKED` |
-| [internal/store/cross_space_sync_queue.go:277](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/cross_space_sync_queue.go#L277) | `consumeCrossSpaceSync` | `FOR SHARE` |
-| [internal/store/cross_space_sync_queue.go:297](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/cross_space_sync_queue.go#L297) | `loadReadyCrossSpaceSyncJob` | `FOR UPDATE SKIP LOCKED` |
-| [internal/store/event_projection_offsets.go:109](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/event_projection_offsets.go#L109) | `ApplyBrokerRecord` | `FOR UPDATE` |
-| [internal/store/event_projection_rebuild.go:21](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/event_projection_rebuild.go#L21) | `RebuildBrokerProjection` | `LOCK TABLE event_projection_inbox, event_projection_counts IN SHARE ROW EXCLUSIVE MODE` |
-| [internal/store/event_relay.go:29](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/event_relay.go#L29) | `LeaseEventRelay` | `FOR UPDATE OF q SKIP LOCKED` |
-| [internal/store/event_subscriptions.go:94](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/event_subscriptions.go#L94) | `loadEventSubscription` | `FOR UPDATE OF s` |
-| [internal/store/event_subscriptions.go:124](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/event_subscriptions.go#L124) | `lockEventInstallation` | `FOR UPDATE` |
-| [internal/store/event_subscriptions.go:200](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/event_subscriptions.go#L200) | `lockEventProject` | `FOR UPDATE OF p` |
-| [internal/store/member_access_tokens.go:129](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/member_access_tokens.go#L129) | `lockMemberAccessTokenActorAccount` | `FOR NO KEY UPDATE OF account` |
-| [internal/store/member_login.go:47](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/member_login.go#L47) | `StartMemberLogin` | `FOR UPDATE SKIP LOCKED` |
-| [internal/store/member_login.go:53](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/member_login.go#L53) | `StartMemberLogin` | `FOR UPDATE SKIP LOCKED` |
-| [internal/store/member_notifications.go:325](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/member_notifications.go#L325) | `lockMemberNotificationWrite` | `FOR SHARE OF project` |
-| [internal/store/member_notifications.go:334](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/member_notifications.go#L334) | `lockMemberNotificationWrite` | `FOR SHARE OF space` |
-| [internal/store/member_notifications.go:350](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/member_notifications.go#L350) | `lockMemberNotificationWrite` | `FOR SHARE OF g` |
-| [internal/store/member_notifications.go:370](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/member_notifications.go#L370) | `markVisibleMemberNotificationsRead` | `FOR UPDATE OF notification` |
-| [internal/store/member_oidc_identities.go:61](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/member_oidc_identities.go#L61) | `lockMemberOIDCIdentity` | `pg_advisory_xact_lock($1::integer,` |
-| [internal/store/member_oidc_identities.go:69](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/member_oidc_identities.go#L69) | `bindMemberOIDC` | `FOR UPDATE` |
-| [internal/store/member_oidc_identities.go:77](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/member_oidc_identities.go#L77) | `bindMemberOIDC` | `FOR NO KEY UPDATE` |
-| [internal/store/member_oidc_identities.go:91](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/member_oidc_identities.go#L91) | `bindMemberOIDC` | `FOR NO KEY UPDATE` |
-| [internal/store/member_provider_session.go:32](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/member_provider_session.go#L32) | `lockMemberProviderSession` | `pg_advisory_xact_lock($1::integer, $2::integer)` |
-| [internal/store/member_sessions.go:79](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/member_sessions.go#L79) | `CreateMemberSession` | `FOR NO KEY UPDATE OF m` |
-| [internal/store/member_sessions.go:82](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/member_sessions.go#L82) | `CreateMemberSession` | `FOR NO KEY UPDATE OF u` |
-| [internal/store/member_sessions.go:87](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/member_sessions.go#L87) | `CreateMemberSession` | `FOR NO KEY UPDATE OF identity` |
-| [internal/store/member_sessions.go:129](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/member_sessions.go#L129) | `issuePasswordSession` | `FOR NO KEY UPDATE OF m` |
-| [internal/store/member_sessions.go:132](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/member_sessions.go#L132) | `issuePasswordSession` | `FOR NO KEY UPDATE OF u` |
-| [internal/store/metric_board_recycle_bin.go:158](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/metric_board_recycle_bin.go#L158) | `RestoreMetricBoardFromRecycleBin` | `FOR UPDATE` |
-| [internal/store/metric_boards.go:119](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/metric_boards.go#L119) | `resolveMetricBoardScope` | `FOR SHARE` |
-| [internal/store/metric_boards.go:214](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/metric_boards.go#L214) | `findMetricBoard` | `FOR UPDATE OF b` |
-| [internal/store/metric_digest_authority.go:106](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/metric_digest_authority.go#L106) | `lockMetricDigestProjectGrants` | `FOR SHARE OF g` |
-| [internal/store/metric_digest_authority.go:125](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/metric_digest_authority.go#L125) | `lockMetricDigestPublisherMemberships` | `FOR SHARE OF m` |
-| [internal/store/migrate.go:28](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/migrate.go#L28) | `Migrate` | `pg_advisory_xact_lock(49464612282)` |
-| [internal/store/migrate.go:78](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/migrate.go#L78) | `SeedDemo` | `pg_advisory_xact_lock(49464612283)` |
-| [internal/store/notification_channel_delivery.go:102](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/notification_channel_delivery.go#L102) | `leaseNotificationChannelDelivery` | `FOR UPDATE SKIP LOCKED` |
-| [internal/store/notification_channel_delivery.go:157](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/notification_channel_delivery.go#L157) | `lockNotificationDeliveryChannel` | `FOR SHARE` |
-| [internal/store/notification_channel_delivery.go:220](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/notification_channel_delivery.go#L220) | `prepareNotificationChannelDeliveryOnce` | `FOR SHARE` |
-| [internal/store/notification_channel_delivery.go:299](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/notification_channel_delivery.go#L299) | `loadNotificationDeliveryAuthority` | `FOR UPDATE OF d` |
-| [internal/store/notification_channels.go:320](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/notification_channels.go#L320) | `lockNotificationChannel` | `FOR UPDATE` |
-| [internal/store/notification_channels.go:369](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/notification_channels.go#L369) | `requireProjectNotificationChannel` | `FOR SHARE OF c` |
-| [internal/store/organization_directory.go:377](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/organization_directory.go#L377) | `lockOrganizationDirectorySpaces` | `FOR UPDATE OF space NOWAIT` |
-| [internal/store/organization_directory.go:393](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/organization_directory.go#L393) | `lockOrganizationDepartmentGroups` | `FOR UPDATE OF permission_group NOWAIT` |
-| [internal/store/organization_reporting_lines.go:110](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/organization_reporting_lines.go#L110) | `lockOrganizationReportingProjects` | `FOR UPDATE OF project NOWAIT` |
-| [internal/store/panorama_view_access.go:320](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/panorama_view_access.go#L320) | `validatePanoramaViewGroups` | `FOR SHARE` |
-| [internal/store/panorama_view_validation.go:183](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/panorama_view_validation.go#L183) | `lockPanoramaProjectsForWrite` | `FOR UPDATE` |
-| [internal/store/panorama_view_validation.go:217](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/panorama_view_validation.go#L217) | `lockPanoramaSourceGroupsForWrite` | `FOR SHARE OF g` |
-| [internal/store/panorama_workload_pins.go:101](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/panorama_workload_pins.go#L101) | `PinPanoramaWorkloadView` | `FOR SHARE OF v` |
-| [internal/store/panorama_workload_view_defaults.go:50](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/panorama_workload_view_defaults.go#L50) | `lockPanoramaWorkloadDefaultTeams` | `FOR SHARE OF team` |
-| [internal/store/password_logins.go:153](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/password_logins.go#L153) | `passwordLoginMember` | `FOR NO KEY UPDATE` |
-| [internal/store/password_logins.go:165](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/password_logins.go#L165) | `lockPasswordSessionAccount` | `FOR NO KEY UPDATE` |
-| [internal/store/password_logins.go:187](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/password_logins.go#L187) | `lockUserAccount` | `FOR NO KEY UPDATE` |
-| [internal/store/password_logins.go:348](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/password_logins.go#L348) | `lockPasswordSetupIssuer` | `FOR SHARE OF admin, issuer` |
-| [internal/store/password_logins.go:357](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/password_logins.go#L357) | `lockPasswordSetupIssuer` | `FOR SHARE` |
-| [internal/store/password_logins.go:503](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/password_logins.go#L503) | `ChangePassword` | `FOR UPDATE` |
-| [internal/store/planning_teams.go:205](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/planning_teams.go#L205) | `loadPlanningTeam` | `FOR UPDATE` |
-| [internal/store/project_creation_idempotency.go:47](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/project_creation_idempotency.go#L47) | `lockCreationKey` | `pg_advisory_xact_lock($1)` |
-| [internal/store/project_creation_preview.go:208](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/project_creation_preview.go#L208) | `authorizeProjectTemplateUse` | `FOR SHARE` |
-| [internal/store/project_creation_preview.go:477](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/project_creation_preview.go#L477) | `previewGroups` | `FOR SHARE` |
-| [internal/store/project_cross_space_field_bindings.go:397](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/project_cross_space_field_bindings.go#L397) | `lockCrossSpaceFieldBindingRelations` | `FOR UPDATE` |
-| [internal/store/project_recycle_bin.go:129](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/project_recycle_bin.go#L129) | `changeProjectLifecycle` | `FOR UPDATE OF p` |
-| [internal/store/project_recycle_bin.go:134](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/project_recycle_bin.go#L134) | `changeProjectLifecycle` | `FOR UPDATE` |
-| [internal/store/project_template_persistence.go:93](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/project_template_persistence.go#L93) | `loadProjectTemplateRoot` | `FOR UPDATE OF t` |
-| [internal/store/project_template_recycle_bin.go:104](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/project_template_recycle_bin.go#L104) | `changeTemplateLifecycle` | `FOR UPDATE OF t` |
-| [internal/store/project_view_settings_projection.go:199](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/project_view_settings_projection.go#L199) | `lockProjectViewReadableGroups` | `FOR SHARE OF g` |
-| [internal/store/project_workflow_upgrade_jobs.go:235](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/project_workflow_upgrade_jobs.go#L235) | `RunNextProjectWorkflowUpgrade` | `FOR UPDATE OF job SKIP LOCKED` |
-| [internal/store/recent_search.go:72](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/recent_search.go#L72) | `RecordRecentSearchItem` | `pg_advisory_xact_lock($3::int,` |
-| [internal/store/recent_search.go:130](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/recent_search.go#L130) | `lockRecentSearchMember` | `FOR SHARE OF member` |
-| [internal/store/recent_search.go:136](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/recent_search.go#L136) | `lockRecentSearchMember` | `FOR SHARE OF account` |
-| [internal/store/recent_search.go:167](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/recent_search.go#L167) | `lockRecentSearchTarget` | `FOR SHARE OF project, membership` |
-| [internal/store/recent_search.go:177](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/recent_search.go#L177) | `lockRecentSearchTarget` | `FOR SHARE OF space` |
-| [internal/store/recent_search.go:193](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/recent_search.go#L193) | `lockResource` | `FOR SHARE OF r` |
-| [internal/store/recent_search.go:200](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/recent_search.go#L200) | `lockResource` | `FOR SHARE OF view` |
-| [internal/store/recent_search.go:210](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/recent_search.go#L210) | `lockResource` | `FOR SHARE OF view` |
-| [internal/store/recent_search.go:217](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/recent_search.go#L217) | `lockResource` | `FOR SHARE OF board` |
-| [internal/store/recent_search.go:237](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/recent_search.go#L237) | `lockResource` | `FOR SHARE OF permission_group` |
-| [internal/store/record_action_access.go:212](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/record_action_access.go#L212) | `matchesPermissionGroup` | `FOR SHARE OF g` |
-| [internal/store/record_create_business_line.go:105](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/record_create_business_line.go#L105) | `readCreateBusinessLineDirectoryRevision` | `FOR SHARE` |
-| [internal/store/record_creation_cross_project_date_rules.go:135](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/record_creation_cross_project_date_rules.go#L135) | `lockCreateRecordDateRuleMemberAccount` | `FOR SHARE OF account` |
-| [internal/store/record_import_application_execution.go:31](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/record_import_application_execution.go#L31) | `loadRecordImportInstallationProof` | `FOR UPDATE` |
-| [internal/store/record_import_execution.go:79](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/record_import_execution.go#L79) | `ApplyRecordImport` | `pg_advisory_xact_lock(hashtext('record_import:' \|\| $1))` |
-| [internal/store/record_import_execution.go:340](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/record_import_execution.go#L340) | `loadReadyImportRows` | `FOR UPDATE OF r` |
-| [internal/store/record_import_execution.go:888](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/record_import_execution.go#L888) | `lockRecordImportSessionSkipLocked` | `FOR UPDATE SKIP LOCKED` |
-| [internal/store/record_import_execution.go:1004](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/record_import_execution.go#L1004) | `handleRecordImportBatchError` | `FOR UPDATE` |
-| [internal/store/record_import_sessions.go:289](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/record_import_sessions.go#L289) | `loadRecordImportSessionRow` | `FOR UPDATE` |
-| [internal/store/record_node_intent.go:328](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/record_node_intent.go#L328) | `WithdrawRecordNodeIntent` | `FOR UPDATE` |
-| [internal/store/record_node_intent_fences.go:25](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/record_node_intent_fences.go#L25) | `readNodeIntentMemberFence` | `FOR SHARE OF s` |
-| [internal/store/record_node_intent_fences.go:49](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/record_node_intent_fences.go#L49) | `readNodeIntentMemberFence` | `FOR SHARE OF member,account` |
-| [internal/store/record_node_intent_worker.go:87](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/record_node_intent_worker.go#L87) | `consumeNodeIntent` | `FOR UPDATE` |
-| [internal/store/record_node_intent_worker.go:125](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/record_node_intent_worker.go#L125) | `lockNodeIntentWorkerScopes` | `FOR SHARE SKIP LOCKED` |
-| [internal/store/record_node_intent_worker.go:128](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/record_node_intent_worker.go#L128) | `lockNodeIntentWorkerScopes` | `FOR UPDATE SKIP LOCKED` |
-| [internal/store/record_node_notification_intent.go:84](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/record_node_notification_intent.go#L84) | `verifyNotificationNodeIntent` | `FOR SHARE OF notification` |
-| [internal/store/record_plan_activity_dependencies.go:398](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/record_plan_activity_dependencies.go#L398) | `planDependencyCycleAcrossProjects` | `pg_advisory_xact_lock(20261126, hashtext($1))` |
-| [internal/store/record_plan_baselines.go:253](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/record_plan_baselines.go#L253) | `createRecordPlanBaselineInTx` | `FOR UPDATE` |
-| [internal/store/record_plan_baselines.go:675](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/record_plan_baselines.go#L675) | `UpdateRecordPlanBaseline` | `FOR UPDATE` |
-| [internal/store/record_plan_draft_dependencies.go:193](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/record_plan_draft_dependencies.go#L193) | `requireAcyclicDraftDependencies` | `pg_advisory_xact_lock(20261126, hashtext($1))` |
-| [internal/store/record_visibility_audience.go:42](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/record_visibility_audience.go#L42) | `lockRecordVisibilityGroups` | `FOR SHARE OF g` |
-| [internal/store/search_reindex.go:99](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/search_reindex.go#L99) | `reindexSearchRecordBatch` | `FOR UPDATE` |
-| [internal/store/search_reindex.go:137](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/search_reindex.go#L137) | `searchReindexProjectSources` | `FOR UPDATE OF v` |
-| [internal/store/search_reindex.go:141](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/search_reindex.go#L141) | `searchReindexProjectSources` | `FOR UPDATE OF board` |
-| [internal/store/search_reindex.go:146](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/search_reindex.go#L146) | `searchReindexProjectSources` | `FOR UPDATE OF chart` |
-| [internal/store/search_reindex.go:152](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/search_reindex.go#L152) | `searchReindexSpaceSources` | `FOR UPDATE OF v` |
-| [internal/store/search_reindex.go:157](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/search_reindex.go#L157) | `searchReindexSpaceSources` | `FOR UPDATE OF board` |
-| [internal/store/search_reindex.go:163](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/search_reindex.go#L163) | `searchReindexSpaceSources` | `FOR UPDATE OF chart` |
-| [internal/store/search_reindex.go:194](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/search_reindex.go#L194) | `reindexSearchCatalogBatch` | `FOR UPDATE` |
-| [internal/store/space_access_requests.go:271](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/space_access_requests.go#L271) | `lockSpaceAccessRequestScope` | `FOR UPDATE` |
-| [internal/store/space_business_lines.go:151](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/space_business_lines.go#L151) | `readBusinessLineDirectory` | `FOR UPDATE` |
-| [internal/store/space_business_lines.go:239](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/space_business_lines.go#L239) | `resolveRecordBusinessLine` | `FOR SHARE` |
-| [internal/store/space_recycle_bin.go:141](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/space_recycle_bin.go#L141) | `changeSpaceLifecycle` | `FOR UPDATE` |
-| [internal/store/space_recycle_bin.go:145](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/space_recycle_bin.go#L145) | `changeSpaceLifecycle` | `FOR UPDATE OF s` |
-| [internal/store/space_user_groups.go:198](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/space_user_groups.go#L198) | `lockSpaceUserGroups` | `FOR UPDATE OF g NOWAIT` |
-| [internal/store/spaces.go:42](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/spaces.go#L42) | `spaceAccess` | `FOR UPDATE OF s` |
-| [internal/store/spaces.go:117](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/spaces.go#L117) | `lockSpacePair` | `FOR UPDATE` |
-| [internal/store/store.go:59](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/store.go#L59) | `projectRoleAccess` | `FOR UPDATE OF p, m` |
-| [internal/store/tenant_directory.go:324](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/tenant_directory.go#L324) | `lockTenantDirectory` | `FOR SHARE` |
-| [internal/store/tenant_directory.go:326](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/tenant_directory.go#L326) | `lockTenantDirectory` | `FOR NO KEY UPDATE` |
-| [internal/store/tenant_directory.go:382](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/tenant_directory.go#L382) | `deactivateTenantMember` | `FOR UPDATE OF p` |
-| [internal/store/tenant_directory.go:395](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/tenant_directory.go#L395) | `deactivateTenantMember` | `FOR UPDATE OF s` |
-| [internal/store/tenant_permission_groups.go:130](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/tenant_permission_groups.go#L130) | `loadPermissionGroup` | `FOR UPDATE` |
-| [internal/store/view_access.go:362](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/view_access.go#L362) | `validateViewAccessGroups` | `FOR SHARE OF permission_group` |
-| [internal/store/webhook_delivery_enqueue.go:64](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/webhook_delivery_enqueue.go#L64) | `enqueueWebhookDeliveries` | `FOR UPDATE OF s SKIP LOCKED` |
-| [internal/store/webhook_delivery_worker.go:57](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/webhook_delivery_worker.go#L57) | `LeaseWebhookDelivery` | `FOR UPDATE OF d SKIP LOCKED` |
-| [internal/store/webhook_delivery_worker.go:87](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/webhook_delivery_worker.go#L87) | `finishOverdueWebhookDeliveries` | `FOR UPDATE OF d SKIP LOCKED` |
-| [internal/store/webhook_delivery_worker.go:138](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/webhook_delivery_worker.go#L138) | `FinishWebhookDelivery` | `FOR UPDATE OF d` |
-| [internal/store/work_item_type_reuse.go:72](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/work_item_type_reuse.go#L72) | `readWorkItemTypeReuse` | `FOR UPDATE` |
-| [internal/store/work_item_type_reuse_publication.go:20](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/work_item_type_reuse_publication.go#L20) | `wakeWorkItemTypeReusesAfterPublication` | `FOR UPDATE` |
-| [internal/store/work_item_type_reuse_source.go:109](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/work_item_type_reuse_source.go#L109) | `lockWorkItemTypeReuseEndpoints` | `FOR SHARE` |
-| [internal/store/work_item_type_reuse_source.go:118](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/work_item_type_reuse_source.go#L118) | `lockWorkItemTypeReuseEndpoints` | `FOR UPDATE` |
-| [internal/store/work_item_type_reuse_source.go:125](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/work_item_type_reuse_source.go#L125) | `lockWorkItemTypeReuseEndpoints` | `FOR UPDATE` |
-| [internal/store/work_time_daily_limit.go:24](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/work_time_daily_limit.go#L24) | `lockWorkTimeDailyLimit` | `pg_advisory_xact_lock($1::integer,` |
-| [internal/store/migrations/0001_baseline.sql:1470](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/migrations/0001_baseline.sql#L1470) | `基线 DDL` | `FOR NO KEY UPDATE', TG_TABLE_SCHEMA)` |
+| [internal/authzread/installation_project_editor.go:30](../../internal/authzread/installation_project_editor.go#L30) | `ReadApplicationProjectEditorGrant` | `FOR SHARE OF i` |
+| [internal/authzread/installation_project_editor.go:42](../../internal/authzread/installation_project_editor.go#L42) | `ReadApplicationProjectEditorGrant` | `FOR SHARE` |
+| [internal/authzread/project_access.go:59](../../internal/authzread/project_access.go#L59) | `ShareMemberIdentities` | `FOR SHARE` |
+| [internal/authzread/project_access.go:66](../../internal/authzread/project_access.go#L66) | `ShareMemberIdentities` | `FOR SHARE OF account` |
+| [internal/authzread/project_access.go:205](../../internal/authzread/project_access.go#L205) | `MatchesPermissionGroup` | `FOR SHARE OF g` |
+| [internal/authzsql/project_access.go:20](../../internal/authzsql/project_access.go#L20) | `ProjectRoleAccessLockSQL` | `FOR UPDATE OF p, m` |
+| [internal/authzsql/project_access.go:23](../../internal/authzsql/project_access.go#L23) | `ProjectRoleAccessShareSQL` | `FOR SHARE OF p, m` |
+| [internal/authzsql/project_access.go:33](../../internal/authzsql/project_access.go#L33) | `ProjectRoleAccessWithProjectLockSQL` | `FOR UPDATE OF p, m` |
+| [internal/domain/automation/automation_deadline.go:34](../../internal/domain/automation/automation_deadline.go#L34) | `lockScheduledAutomationProjectEnd` | `FOR UPDATE OF p SKIP LOCKED` |
+| [internal/domain/automation/record_projections.go:42](../../internal/domain/automation/record_projections.go#L42) | `RefreshPlanNodeDatesTx` | `FOR NO KEY UPDATE` |
+| [internal/domain/automation/worker.go:155](../../internal/domain/automation/worker.go#L155) | `runAutomationEventProject` | `FOR UPDATE OF p SKIP LOCKED` |
+| [internal/domain/automation/worker.go:158](../../internal/domain/automation/worker.go#L158) | `runAutomationEventProject` | `FOR SHARE OF p SKIP LOCKED` |
+| [internal/domain/automation/worker.go:170](../../internal/domain/automation/worker.go#L170) | `runAutomationEventProject` | `pg_try_advisory_xact_lock(hashtextextended(` |
+| [internal/domain/crossspace/field_bindings.go:308](../../internal/domain/crossspace/field_bindings.go#L308) | `lockCrossSpaceFieldBindingRelations` | `FOR UPDATE` |
+| [internal/domain/crossspace/relations.go:40](../../internal/domain/crossspace/relations.go#L40) | `loadCrossSpaceRelation` | `FOR UPDATE` |
+| [internal/domain/crossspace/relations.go:243](../../internal/domain/crossspace/relations.go#L243) | `lockCrossSpaceDefinitionProjects` | `FOR UPDATE OF project` |
+| [internal/domain/crossspace/worker.go:87](../../internal/domain/crossspace/worker.go#L87) | `consumeCrossSpaceSync` | `FOR SHARE SKIP LOCKED` |
+| [internal/domain/crossspace/worker.go:89](../../internal/domain/crossspace/worker.go#L89) | `consumeCrossSpaceSync` | `FOR UPDATE SKIP LOCKED` |
+| [internal/domain/crossspace/worker.go:152](../../internal/domain/crossspace/worker.go#L152) | `consumeCrossSpaceSync` | `FOR SHARE` |
+| [internal/domain/crossspace/worker.go:168](../../internal/domain/crossspace/worker.go#L168) | `lockCrossSpaceFieldRecords` | `FOR NO KEY UPDATE OF r NOWAIT` |
+| [internal/domain/crossspace/worker.go:187](../../internal/domain/crossspace/worker.go#L187) | `loadReadyCrossSpaceSyncJob` | `FOR UPDATE SKIP LOCKED` |
+| [internal/domain/definition/configuration.go:36](../../internal/domain/definition/configuration.go#L36) | `manageProjectConfiguration` | `FOR UPDATE OF p` |
+| [internal/domain/definition/configuration.go:61](../../internal/domain/definition/configuration.go#L61) | `manageProjectConfiguration` | `FOR UPDATE` |
+| [internal/domain/definition/cross_space_access.go:83](../../internal/domain/definition/cross_space_access.go#L83) | `lockCrossSpaceSpacePair` | `FOR UPDATE` |
+| [internal/domain/definition/cross_space_access.go:89](../../internal/domain/definition/cross_space_access.go#L89) | `shareActiveCrossSpaceSpacePair` | `FOR SHARE NOWAIT` |
+| [internal/domain/definition/project_creation_idempotency.go:47](../../internal/domain/definition/project_creation_idempotency.go#L47) | `lockCreationKey` | `pg_advisory_xact_lock($1)` |
+| [internal/domain/definition/project_creation_preview.go:142](../../internal/domain/definition/project_creation_preview.go#L142) | `authorizeProjectTemplateUse` | `FOR SHARE` |
+| [internal/domain/definition/project_creation_preview.go:435](../../internal/domain/definition/project_creation_preview.go#L435) | `previewGroups` | `FOR SHARE` |
+| [internal/domain/definition/project_recycle_bin.go:36](../../internal/domain/definition/project_recycle_bin.go#L36) | `projectLifecycleChangeLockQuery` | `FOR UPDATE OF p` |
+| [internal/domain/definition/project_recycle_bin.go:128](../../internal/domain/definition/project_recycle_bin.go#L128) | `changeProjectLifecycle` | `FOR UPDATE` |
+| [internal/domain/definition/project_template_persistence.go:89](../../internal/domain/definition/project_template_persistence.go#L89) | `projectTemplateRootLockQuery` | `FOR UPDATE OF t` |
+| [internal/domain/definition/project_template_recycle_bin.go:83](../../internal/domain/definition/project_template_recycle_bin.go#L83) | `changeTemplateLifecycle` | `FOR UPDATE OF t` |
+| [internal/domain/definition/project_workflow_upgrade_jobs.go:35](../../internal/domain/definition/project_workflow_upgrade_jobs.go#L35) | `RunNextProjectWorkflowUpgrade` | `FOR UPDATE OF job SKIP LOCKED` |
+| [internal/domain/definition/service.go:146](../../internal/domain/definition/service.go#L146) | `lockTenantDirectory` | `FOR NO KEY UPDATE` |
+| [internal/domain/definition/service.go:148](../../internal/domain/definition/service.go#L148) | `lockTenantDirectory` | `FOR SHARE` |
+| [internal/domain/definition/space_access_requests.go:284](../../internal/domain/definition/space_access_requests.go#L284) | `lockSpaceAccessRequestScope` | `FOR UPDATE` |
+| [internal/domain/definition/space_business_lines.go:120](../../internal/domain/definition/space_business_lines.go#L120) | `lockBusinessLineDirectoryRevisionSQL` | `FOR UPDATE` |
+| [internal/domain/definition/space_recycle_bin.go:180](../../internal/domain/definition/space_recycle_bin.go#L180) | `changeSpaceLifecycle` | `FOR UPDATE` |
+| [internal/domain/definition/space_recycle_bin.go:184](../../internal/domain/definition/space_recycle_bin.go#L184) | `changeSpaceLifecycle` | `FOR UPDATE OF s` |
+| [internal/domain/definition/space_user_groups.go:216](../../internal/domain/definition/space_user_groups.go#L216) | `lockSpaceUserGroups` | `FOR UPDATE OF g NOWAIT` |
+| [internal/domain/definition/space_user_groups.go:251](../../internal/domain/definition/space_user_groups.go#L251) | `loadSpacePermissionGroup` | `FOR UPDATE` |
+| [internal/domain/definition/spaces.go:43](../../internal/domain/definition/spaces.go#L43) | `spaceAccess` | `FOR UPDATE OF s` |
+| [internal/domain/definition/work_item_type_reuse.go:32](../../internal/domain/definition/work_item_type_reuse.go#L32) | `selectWorkItemTypeReuseLockSQL` | `FOR UPDATE` |
+| [internal/domain/definition/work_item_type_reuse.go:306](../../internal/domain/definition/work_item_type_reuse.go#L306) | `lockWorkItemTypeReuseEndpoints` | `FOR SHARE` |
+| [internal/domain/definition/work_item_type_reuse.go:311](../../internal/domain/definition/work_item_type_reuse.go#L311) | `lockWorkItemTypeReuseEndpoints` | `FOR UPDATE` |
+| [internal/domain/definition/work_item_type_reuse.go:323](../../internal/domain/definition/work_item_type_reuse.go#L323) | `lockWorkItemTypeReuseEndpoints` | `FOR UPDATE` |
+| [internal/domain/definition/work_item_type_reuse_hooks.go:45](../../internal/domain/definition/work_item_type_reuse_hooks.go#L45) | `wakeWorkItemTypeReusesAfterPublication` | `FOR UPDATE` |
+| [internal/domain/identity/authorization.go:72](../../internal/domain/identity/authorization.go#L72) | `RequireTenantAdminTx` | `FOR SHARE OF account` |
+| [internal/domain/identity/authorization.go:77](../../internal/domain/identity/authorization.go#L77) | `RequireTenantAdminTx` | `FOR SHARE` |
+| [internal/domain/identity/authorization.go:111](../../internal/domain/identity/authorization.go#L111) | `lockTenantDirectory` | `FOR NO KEY UPDATE` |
+| [internal/domain/identity/authorization.go:113](../../internal/domain/identity/authorization.go#L113) | `lockTenantDirectory` | `FOR SHARE` |
+| [internal/domain/identity/member_access_tokens.go:133](../../internal/domain/identity/member_access_tokens.go#L133) | `lockMemberAccessTokenActorAccount` | `FOR NO KEY UPDATE OF account` |
+| [internal/domain/identity/member_login.go:54](../../internal/domain/identity/member_login.go#L54) | `StartMemberLogin` | `FOR UPDATE SKIP LOCKED` |
+| [internal/domain/identity/member_login.go:60](../../internal/domain/identity/member_login.go#L60) | `StartMemberLogin` | `FOR UPDATE SKIP LOCKED` |
+| [internal/domain/identity/member_oidc_identities.go:57](../../internal/domain/identity/member_oidc_identities.go#L57) | `lockMemberOIDCIdentity` | `pg_advisory_xact_lock($1::integer,` |
+| [internal/domain/identity/member_oidc_identities.go:65](../../internal/domain/identity/member_oidc_identities.go#L65) | `bindMemberOIDC` | `FOR UPDATE` |
+| [internal/domain/identity/member_oidc_identities.go:73](../../internal/domain/identity/member_oidc_identities.go#L73) | `bindMemberOIDC` | `FOR NO KEY UPDATE` |
+| [internal/domain/identity/member_oidc_identities.go:87](../../internal/domain/identity/member_oidc_identities.go#L87) | `bindMemberOIDC` | `FOR NO KEY UPDATE` |
+| [internal/domain/identity/member_provider_session.go:34](../../internal/domain/identity/member_provider_session.go#L34) | `lockMemberProviderSession` | `pg_advisory_xact_lock($1::integer, $2::integer)` |
+| [internal/domain/identity/member_sessions.go:94](../../internal/domain/identity/member_sessions.go#L94) | `issueMemberOIDCSession` | `FOR NO KEY UPDATE OF m` |
+| [internal/domain/identity/member_sessions.go:97](../../internal/domain/identity/member_sessions.go#L97) | `issueMemberOIDCSession` | `FOR NO KEY UPDATE OF u` |
+| [internal/domain/identity/member_sessions.go:102](../../internal/domain/identity/member_sessions.go#L102) | `issueMemberOIDCSession` | `FOR NO KEY UPDATE OF identity` |
+| [internal/domain/identity/member_sessions.go:139](../../internal/domain/identity/member_sessions.go#L139) | `issuePasswordSession` | `FOR NO KEY UPDATE OF m` |
+| [internal/domain/identity/member_sessions.go:142](../../internal/domain/identity/member_sessions.go#L142) | `issuePasswordSession` | `FOR NO KEY UPDATE OF u` |
+| [internal/domain/identity/organization_directory.go:356](../../internal/domain/identity/organization_directory.go#L356) | `lockOrganizationDirectorySpaces` | `FOR UPDATE OF space NOWAIT` |
+| [internal/domain/identity/organization_directory.go:372](../../internal/domain/identity/organization_directory.go#L372) | `lockOrganizationDepartmentGroups` | `FOR UPDATE OF permission_group NOWAIT` |
+| [internal/domain/identity/organization_reporting_lines.go:112](../../internal/domain/identity/organization_reporting_lines.go#L112) | `lockOrganizationReportingProjects` | `FOR UPDATE OF project NOWAIT` |
+| [internal/domain/identity/password_logins.go:165](../../internal/domain/identity/password_logins.go#L165) | `passwordLoginMember` | `FOR NO KEY UPDATE` |
+| [internal/domain/identity/password_logins.go:177](../../internal/domain/identity/password_logins.go#L177) | `lockPasswordSessionAccount` | `FOR NO KEY UPDATE` |
+| [internal/domain/identity/password_logins.go:199](../../internal/domain/identity/password_logins.go#L199) | `lockUserAccount` | `FOR NO KEY UPDATE` |
+| [internal/domain/identity/password_logins.go:381](../../internal/domain/identity/password_logins.go#L381) | `lockPasswordSetupIssuer` | `FOR SHARE OF admin, issuer` |
+| [internal/domain/identity/password_logins.go:390](../../internal/domain/identity/password_logins.go#L390) | `lockPasswordSetupIssuer` | `FOR SHARE` |
+| [internal/domain/identity/password_logins.go:571](../../internal/domain/identity/password_logins.go#L571) | `ChangePassword` | `FOR UPDATE` |
+| [internal/domain/identity/platform_admin.go:23](../../internal/domain/identity/platform_admin.go#L23) | `GrantPlatformAdmin` | `FOR NO KEY UPDATE OF m` |
+| [internal/domain/identity/tenant_directory.go:304](../../internal/domain/identity/tenant_directory.go#L304) | `deactivateTenantMember` | `FOR UPDATE OF p` |
+| [internal/domain/identity/tenant_directory.go:321](../../internal/domain/identity/tenant_directory.go#L321) | `deactivateTenantMember` | `FOR UPDATE OF s` |
+| [internal/domain/identity/tenant_permission_groups.go:73](../../internal/domain/identity/tenant_permission_groups.go#L73) | `loadTenantPermissionGroup` | `FOR UPDATE` |
+| [internal/domain/importexport/application_execution.go:50](../../internal/domain/importexport/application_execution.go#L50) | `loadImportInstallationProof` | `FOR UPDATE` |
+| [internal/domain/importexport/application_execution.go:167](../../internal/domain/importexport/application_execution.go#L167) | `LockBatchErrorProjectScopeTx` | `FOR UPDATE` |
+| [internal/domain/importexport/execution.go:68](../../internal/domain/importexport/execution.go#L68) | `ApplyRecordImport` | `pg_advisory_xact_lock(hashtext('record_import:' \|\| $1))` |
+| [internal/domain/importexport/sessions.go:288](../../internal/domain/importexport/sessions.go#L288) | `loadRecordImportSessionRow` | `FOR UPDATE` |
+| [internal/domain/importexport/worker.go:85](../../internal/domain/importexport/worker.go#L85) | `loadReadyImportRows` | `FOR UPDATE OF r` |
+| [internal/domain/importexport/worker.go:662](../../internal/domain/importexport/worker.go#L662) | `lockRecordImportSessionSkipLocked` | `FOR UPDATE SKIP LOCKED` |
+| [internal/domain/notification/automation_channels.go:29](../../internal/domain/notification/automation_channels.go#L29) | `ProjectAutomationChannelTx` | `FOR SHARE OF c` |
+| [internal/domain/notification/member_notification_actions.go:102](../../internal/domain/notification/member_notification_actions.go#L102) | `NotificationActionSeedTx` | `FOR SHARE OF notification` |
+| [internal/domain/notification/member_notification_merge.go:48](../../internal/domain/notification/member_notification_merge.go#L48) | `LockMemberNotificationRecipientsTx` | `pg_advisory_xact_lock(high, low) FROM keys ORDER BY high, low` |
+| [internal/domain/notification/member_notifications.go:320](../../internal/domain/notification/member_notifications.go#L320) | `lockMemberNotificationWrite` | `FOR SHARE OF project` |
+| [internal/domain/notification/member_notifications.go:333](../../internal/domain/notification/member_notifications.go#L333) | `lockMemberNotificationWrite` | `FOR SHARE OF space` |
+| [internal/domain/notification/member_notifications.go:353](../../internal/domain/notification/member_notifications.go#L353) | `lockMemberNotificationWrite` | `FOR SHARE OF g` |
+| [internal/domain/notification/member_notifications.go:383](../../internal/domain/notification/member_notifications.go#L383) | `markVisibleMemberNotificationsRead` | `FOR UPDATE OF notification` |
+| [internal/domain/notification/notification_channel_delivery.go:82](../../internal/domain/notification/notification_channel_delivery.go#L82) | `leaseNotificationChannelDelivery` | `FOR UPDATE SKIP LOCKED` |
+| [internal/domain/notification/notification_channel_delivery.go:137](../../internal/domain/notification/notification_channel_delivery.go#L137) | `lockNotificationDeliveryChannel` | `FOR SHARE` |
+| [internal/domain/notification/notification_channel_delivery.go:200](../../internal/domain/notification/notification_channel_delivery.go#L200) | `prepareNotificationChannelDeliveryOnce` | `FOR SHARE` |
+| [internal/domain/notification/notification_channel_delivery.go:279](../../internal/domain/notification/notification_channel_delivery.go#L279) | `loadNotificationDeliveryAuthority` | `FOR UPDATE OF d` |
+| [internal/domain/notification/notification_channels.go:273](../../internal/domain/notification/notification_channels.go#L273) | `lockNotificationChannel` | `FOR UPDATE` |
+| [internal/domain/openplatform/application_authorization.go:44](../../internal/domain/openplatform/application_authorization.go#L44) | `lockTenantDirectory` | `FOR SHARE` |
+| [internal/domain/openplatform/application_authorization.go:62](../../internal/domain/openplatform/application_authorization.go#L62) | `lockTenantAdmin` | `FOR SHARE OF account` |
+| [internal/domain/openplatform/application_authorization.go:67](../../internal/domain/openplatform/application_authorization.go#L67) | `lockTenantAdmin` | `FOR SHARE` |
+| [internal/domain/openplatform/application_credentials.go:96](../../internal/domain/openplatform/application_credentials.go#L96) | `IssueApplicationToken` | `FOR UPDATE` |
+| [internal/domain/openplatform/application_management.go:265](../../internal/domain/openplatform/application_management.go#L265) | `findApplicationInstallation` | `FOR UPDATE OF i` |
+| [internal/domain/openplatform/event_subscriptions.go:113](../../internal/domain/openplatform/event_subscriptions.go#L113) | `loadEventSubscription` | `FOR UPDATE OF s` |
+| [internal/domain/openplatform/event_subscriptions.go:145](../../internal/domain/openplatform/event_subscriptions.go#L145) | `lockEventInstallation` | `FOR UPDATE` |
+| [internal/domain/openplatform/event_subscriptions.go:230](../../internal/domain/openplatform/event_subscriptions.go#L230) | `requireEventInstallationScope` | `FOR UPDATE` |
+| [internal/domain/openplatform/event_subscriptions.go:259](../../internal/domain/openplatform/event_subscriptions.go#L259) | `lockEventProject` | `FOR UPDATE OF p` |
+| [internal/domain/openplatform/webhook_delivery_enqueue.go:67](../../internal/domain/openplatform/webhook_delivery_enqueue.go#L67) | `EnqueueWebhookDeliveries` | `FOR UPDATE OF s SKIP LOCKED` |
+| [internal/domain/openplatform/webhook_delivery_worker.go:50](../../internal/domain/openplatform/webhook_delivery_worker.go#L50) | `LeaseWebhookDelivery` | `FOR UPDATE OF d SKIP LOCKED` |
+| [internal/domain/openplatform/webhook_delivery_worker.go:82](../../internal/domain/openplatform/webhook_delivery_worker.go#L82) | `ArchiveWebhookDeliveries` | `FOR UPDATE OF d SKIP LOCKED` |
+| [internal/domain/openplatform/webhook_delivery_worker.go:129](../../internal/domain/openplatform/webhook_delivery_worker.go#L129) | `FinishWebhookDelivery` | `FOR UPDATE OF d` |
+| [internal/domain/planning/cross_project_node_start_worker.go:41](../../internal/domain/planning/cross_project_node_start_worker.go#L41) | `RunNextCrossProjectNodeStart` | `FOR UPDATE OF p SKIP LOCKED` |
+| [internal/domain/planning/cross_project_plan_schedule_undo.go:179](../../internal/domain/planning/cross_project_plan_schedule_undo.go#L179) | `loadCrossProjectPlanScheduleUndoResult` | `FOR UPDATE` |
+| [internal/domain/planning/plan_access.go:271](../../internal/domain/planning/plan_access.go#L271) | `appInstallationAccess` | `FOR UPDATE` |
+| [internal/domain/planning/plan_access.go:342](../../internal/domain/planning/plan_access.go#L342) | `applicationProjectRevision` | `FOR UPDATE OF p` |
+| [internal/domain/planning/plan_access.go:471](../../internal/domain/planning/plan_access.go#L471) | `lockTenantAdminSubject` | `FOR SHARE` |
+| [internal/domain/planning/plan_access.go:627](../../internal/domain/planning/plan_access.go#L627) | `lockRecordVisibilityGroups` | `FOR SHARE OF g` |
+| [internal/domain/planning/planning_teams.go:239](../../internal/domain/planning/planning_teams.go#L239) | `loadPlanningTeamTx` | `FOR UPDATE` |
+| [internal/domain/planning/record_plan_activity_dependencies.go:368](../../internal/domain/planning/record_plan_activity_dependencies.go#L368) | `planDependencyCycleAcrossProjects` | `pg_advisory_xact_lock(20261126, hashtext($1))` |
+| [internal/domain/planning/record_plan_baselines.go:189](../../internal/domain/planning/record_plan_baselines.go#L189) | `createRecordPlanBaselineInTx` | `FOR UPDATE` |
+| [internal/domain/planning/record_plan_baselines.go:607](../../internal/domain/planning/record_plan_baselines.go#L607) | `UpdateRecordPlanBaseline` | `FOR UPDATE` |
+| [internal/domain/planning/record_plan_draft_dependencies.go:197](../../internal/domain/planning/record_plan_draft_dependencies.go#L197) | `requireAcyclicDraftDependencies` | `pg_advisory_xact_lock(20261126, hashtext($1))` |
+| [internal/domain/planning/record_plan_schedule_locks.go:54](../../internal/domain/planning/record_plan_schedule_locks.go#L54) | `lockScheduleRecordClosure` | `FOR NO KEY UPDATE OF r` |
+| [internal/domain/planning/record_plan_schedule_snapshot.go:158](../../internal/domain/planning/record_plan_schedule_snapshot.go#L158) | `lockCrossProjectWriteProjects` | `FOR UPDATE OF p` |
+| [internal/domain/planning/record_plan_schedule_undo.go:213](../../internal/domain/planning/record_plan_schedule_undo.go#L213) | `loadRecordPlanScheduleApplication` | `FOR UPDATE` |
+| [internal/domain/planning/service.go:437](../../internal/domain/planning/service.go#L437) | `lockTenantDirectoryTx` | `FOR NO KEY UPDATE` |
+| [internal/domain/planning/service.go:439](../../internal/domain/planning/service.go#L439) | `lockTenantDirectoryTx` | `FOR SHARE` |
+| [internal/domain/planning/work_time_entries.go:621](../../internal/domain/planning/work_time_entries.go#L621) | `lockWorkTimeDailyLimitTx` | `pg_advisory_xact_lock($1::integer,` |
+| [internal/domain/search/recent_search.go:202](../../internal/domain/search/recent_search.go#L202) | `RecordRecentSearchItem` | `pg_advisory_xact_lock($3::int,` |
+| [internal/domain/search/recent_search.go:235](../../internal/domain/search/recent_search.go#L235) | `lockRecentSearchMember` | `FOR SHARE` |
+| [internal/domain/search/recent_search.go:243](../../internal/domain/search/recent_search.go#L243) | `lockRecentSearchMember` | `FOR SHARE OF member` |
+| [internal/domain/search/recent_search.go:249](../../internal/domain/search/recent_search.go#L249) | `lockRecentSearchMember` | `FOR SHARE OF account` |
+| [internal/domain/search/recent_search.go:337](../../internal/domain/search/recent_search.go#L337) | `lockRecentSearchTarget` | `FOR SHARE OF project, membership` |
+| [internal/domain/search/recent_search.go:347](../../internal/domain/search/recent_search.go#L347) | `lockRecentSearchTarget` | `FOR SHARE OF space` |
+| [internal/domain/search/recent_search.go:365](../../internal/domain/search/recent_search.go#L365) | `lockResource` | `FOR SHARE OF r` |
+| [internal/domain/search/recent_search.go:378](../../internal/domain/search/recent_search.go#L378) | `lockResource` | `FOR SHARE OF permission_group` |
+| [internal/domain/search/recent_search.go:383](../../internal/domain/search/recent_search.go#L383) | `lockResource` | `FOR SHARE OF view` |
+| [internal/domain/search/recent_search.go:399](../../internal/domain/search/recent_search.go#L399) | `lockResource` | `FOR SHARE OF permission_group` |
+| [internal/domain/search/recent_search.go:404](../../internal/domain/search/recent_search.go#L404) | `lockResource` | `FOR SHARE OF view` |
+| [internal/domain/search/recent_search.go:416](../../internal/domain/search/recent_search.go#L416) | `lockResource` | `FOR SHARE OF permission_group` |
+| [internal/domain/search/recent_search.go:422](../../internal/domain/search/recent_search.go#L422) | `lockResource` | `FOR SHARE OF board` |
+| [internal/domain/search/recent_search.go:434](../../internal/domain/search/recent_search.go#L434) | `lockResource` | `FOR SHARE OF permission_group` |
+| [internal/domain/search/reindex.go:147](../../internal/domain/search/reindex.go#L147) | `reindexSearchRecordBatch` | `FOR UPDATE` |
+| [internal/domain/search/reindex.go:211](../../internal/domain/search/reindex.go#L211) | `reindexSearchCatalogBatch` | `FOR UPDATE` |
+| [internal/domain/search/reindex.go:244](../../internal/domain/search/reindex.go#L244) | `queryReindexCatalogRows` | `FOR UPDATE OF v` |
+| [internal/domain/search/reindex.go:250](../../internal/domain/search/reindex.go#L250) | `queryReindexCatalogRows` | `FOR UPDATE OF board` |
+| [internal/domain/search/reindex.go:257](../../internal/domain/search/reindex.go#L257) | `queryReindexCatalogRows` | `FOR UPDATE OF chart` |
+| [internal/domain/search/reindex.go:262](../../internal/domain/search/reindex.go#L262) | `queryReindexCatalogRows` | `FOR UPDATE OF v` |
+| [internal/domain/search/reindex.go:269](../../internal/domain/search/reindex.go#L269) | `queryReindexCatalogRows` | `FOR UPDATE OF board` |
+| [internal/domain/search/reindex.go:277](../../internal/domain/search/reindex.go#L277) | `queryReindexCatalogRows` | `FOR UPDATE OF chart` |
+| [internal/domain/views/metric_boards.go:231](../../internal/domain/views/metric_boards.go#L231) | `resolveMetricBoardScope` | `FOR SHARE` |
+| [internal/domain/views/metric_boards.go:275](../../internal/domain/views/metric_boards.go#L275) | `findMetricBoard` | `FOR UPDATE OF b` |
+| [internal/domain/views/metric_boards.go:593](../../internal/domain/views/metric_boards.go#L593) | `RestoreMetricBoardFromRecycleBin` | `FOR UPDATE` |
+| [internal/domain/views/panorama_view_access.go:269](../../internal/domain/views/panorama_view_access.go#L269) | `validatePanoramaViewGroups` | `FOR SHARE` |
+| [internal/domain/views/panorama_view_access.go:599](../../internal/domain/views/panorama_view_access.go#L599) | `PinPanoramaWorkloadView` | `FOR SHARE OF v` |
+| [internal/domain/views/project_view_access.go:309](../../internal/domain/views/project_view_access.go#L309) | `validateViewAccessGroups` | `FOR SHARE OF permission_group` |
+| [internal/domain/views/project_view_commands.go:58](../../internal/domain/views/project_view_commands.go#L58) | `lockRecordVisibilityGroups` | `FOR SHARE OF g` |
+| [internal/domain/views/project_view_commands.go:445](../../internal/domain/views/project_view_commands.go#L445) | `lockProjectViewReadableGroups` | `FOR SHARE OF g` |
+| [internal/domain/views/service.go:320](../../internal/domain/views/service.go#L320) | `lockTenantDirectory` | `FOR SHARE` |
+| [internal/domain/views/service.go:353](../../internal/domain/views/service.go#L353) | `spaceAccess` | `FOR UPDATE OF s` |
+| [internal/domain/workitem/access.go:46](../../internal/domain/workitem/access.go#L46) | `lockTenantDirectory` | `FOR NO KEY UPDATE` |
+| [internal/domain/workitem/access.go:48](../../internal/domain/workitem/access.go#L48) | `lockTenantDirectory` | `FOR SHARE` |
+| [internal/domain/workitem/access.go:169](../../internal/domain/workitem/access.go#L169) | `appInstallationAccessWithLock` | `FOR SHARE` |
+| [internal/domain/workitem/access.go:171](../../internal/domain/workitem/access.go#L171) | `appInstallationAccessWithLock` | `FOR UPDATE` |
+| [internal/domain/workitem/access.go:222](../../internal/domain/workitem/access.go#L222) | `applicationProjectRevisionWithLock` | `FOR SHARE OF p` |
+| [internal/domain/workitem/access.go:224](../../internal/domain/workitem/access.go#L224) | `applicationProjectRevisionWithLock` | `FOR UPDATE OF p` |
+| [internal/domain/workitem/access.go:251](../../internal/domain/workitem/access.go#L251) | `applicationProjectRevisionWithLock` | `FOR SHARE OF grant_role` |
+| [internal/domain/workitem/access.go:460](../../internal/domain/workitem/access.go#L460) | `lockOrdinaryRecordWrite` | `FOR NO KEY UPDATE OF r` |
+| [internal/domain/workitem/access.go:541](../../internal/domain/workitem/access.go#L541) | `lockRecordVisibilityGroups` | `FOR SHARE OF g` |
+| [internal/domain/workitem/attachments.go:41](../../internal/domain/workitem/attachments.go#L41) | `lockStagedRecordAttachments` | `FOR UPDATE` |
+| [internal/domain/workitem/automation_worker_access.go:58](../../internal/domain/workitem/automation_worker_access.go#L58) | `lockSharedAutomationWorkerSource` | `FOR SHARE OF r` |
+| [internal/domain/workitem/cross_space_link_write_access.go:96](../../internal/domain/workitem/cross_space_link_write_access.go#L96) | `lockCrossSpaceLinkWriteProjects` | `FOR UPDATE OF p` |
+| [internal/domain/workitem/history.go:739](../../internal/domain/workitem/history.go#L739) | `resolveBusinessLineNodeGrant` | `FOR SHARE OF directory` |
+| [internal/domain/workitem/idempotency.go:40](../../internal/domain/workitem/idempotency.go#L40) | `lockIdempotencyReceiptScope` | `pg_advisory_xact_lock(hashtextextended(` |
+| [internal/domain/workitem/node_intent_locks.go:48](../../internal/domain/workitem/node_intent_locks.go#L48) | `lockNodeIntentRoots` | `FOR NO KEY UPDATE OF r NOWAIT` |
+| [internal/domain/workitem/node_intents.go:407](../../internal/domain/workitem/node_intents.go#L407) | `WithdrawRecordNodeIntent` | `FOR UPDATE` |
+| [internal/domain/workitem/node_intents.go:484](../../internal/domain/workitem/node_intents.go#L484) | `ApplyNodeIntentTx` | `FOR UPDATE` |
+| [internal/domain/workitem/node_intents.go:531](../../internal/domain/workitem/node_intents.go#L531) | `lockNodeIntentWorkerScopes` | `FOR SHARE SKIP LOCKED` |
+| [internal/domain/workitem/node_intents.go:538](../../internal/domain/workitem/node_intents.go#L538) | `lockNodeIntentWorkerScopes` | `FOR SHARE SKIP LOCKED` |
+| [internal/domain/workitem/node_intents.go:541](../../internal/domain/workitem/node_intents.go#L541) | `lockNodeIntentWorkerScopes` | `FOR UPDATE SKIP LOCKED` |
+| [internal/domain/workitem/record_access_writes.go:410](../../internal/domain/workitem/record_access_writes.go#L410) | `lockTenantAdminSubject` | `FOR SHARE OF account` |
+| [internal/domain/workitem/record_access_writes.go:415](../../internal/domain/workitem/record_access_writes.go#L415) | `lockTenantAdminSubject` | `FOR SHARE` |
+| [internal/domain/workitem/record_access_writes.go:515](../../internal/domain/workitem/record_access_writes.go#L515) | `manageProjectConfiguration` | `FOR UPDATE OF p` |
+| [internal/domain/workitem/record_access_writes.go:536](../../internal/domain/workitem/record_access_writes.go#L536) | `manageProjectConfiguration` | `FOR UPDATE` |
+| [internal/domain/workitem/record_batch_node_action.go:661](../../internal/domain/workitem/record_batch_node_action.go#L661) | `readNodeIntentMemberFence` | `FOR SHARE OF s` |
+| [internal/domain/workitem/record_batch_node_action.go:685](../../internal/domain/workitem/record_batch_node_action.go#L685) | `readNodeIntentMemberFence` | `FOR SHARE OF member,account` |
+| [internal/domain/workitem/record_business_line.go:170](../../internal/domain/workitem/record_business_line.go#L170) | `readCreateBusinessLineDirectoryRevision` | `FOR SHARE` |
+| [internal/domain/workitem/record_business_line.go:226](../../internal/domain/workitem/record_business_line.go#L226) | `resolveRecordBusinessLine` | `FOR SHARE` |
+| [internal/domain/workitem/record_cross_space.go:287](../../internal/domain/workitem/record_cross_space.go#L287) | `sqlLockCreationProjectShare` | `FOR SHARE OF p` |
+| [internal/domain/workitem/record_cross_space.go:288](../../internal/domain/workitem/record_cross_space.go#L288) | `sqlLockCreationProjectUpdate` | `FOR UPDATE OF p` |
+| [internal/eventkit/projection_offsets.go:114](../../internal/eventkit/projection_offsets.go#L114) | `ApplyBrokerRecord` | `FOR UPDATE` |
+| [internal/eventkit/projection_rebuild.go:25](../../internal/eventkit/projection_rebuild.go#L25) | `RebuildBrokerProjection` | `LOCK TABLE event_projection_inbox, event_projection_counts IN SHARE ROW EXCLUSIVE MODE` |
+| [internal/eventkit/relay.go:34](../../internal/eventkit/relay.go#L34) | `LeaseEventRelay` | `FOR UPDATE OF q SKIP LOCKED` |
+| [internal/planningkit/schedule_graph_lock.go:12](../../internal/planningkit/schedule_graph_lock.go#L12) | `ScheduleGraphReadLockSQL` | `pg_advisory_xact_lock_shared(key) FROM keys ORDER BY key` |
+| [internal/planningkit/schedule_graph_lock.go:17](../../internal/planningkit/schedule_graph_lock.go#L17) | `ScheduleGraphWriteLockSQL` | `pg_advisory_xact_lock(key) FROM keys ORDER BY key` |
+| [internal/platform/schema/migrate.go:44](../../internal/platform/schema/migrate.go#L44) | `Migrate` | `pg_advisory_xact_lock(49464612282)` |
+| [internal/platform/schema/migrate.go:110](../../internal/platform/schema/migrate.go#L110) | `SeedDemo` | `pg_advisory_xact_lock(49464612283)` |
+| [internal/query/metrics/notification_digest.go:268](../../internal/query/metrics/notification_digest.go#L268) | `lockDigestInstallationProjects` | `FOR SHARE OF g` |
+| [internal/query/metrics/notification_digest.go:287](../../internal/query/metrics/notification_digest.go#L287) | `lockDigestPublisherProjects` | `FOR SHARE OF m` |
+| [internal/query/panorama/view_commands.go:258](../../internal/query/panorama/view_commands.go#L258) | `lockPanoramaProjectsForWrite` | `FOR UPDATE` |
+| [internal/query/panorama/view_commands.go:288](../../internal/query/panorama/view_commands.go#L288) | `lockPanoramaSourceGroupsForWrite` | `FOR SHARE OF g` |
+| [internal/query/panorama/view_commands.go:813](../../internal/query/panorama/view_commands.go#L813) | `lockPanoramaWorkloadDefaultTeams` | `FOR SHARE OF team` |
 
 ## 命名的游标编解码入口
 
-冻结 Go 源码共找到 28 个 `encode` / `decode` 命名入口。直接内联编码的游标及无编解码器的工作水位见锁序地图。
+当前 Go 源码共找到 37 个 `encode` / `decode` 命名入口。直接内联编码的游标及无编解码器的工作水位见锁序地图。
 
-| 冻结源码 | 函数 |
+| 源码 | 函数 |
 |---|---|
-| [internal/store/cross_project_plan_dependency_query.go:58](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/cross_project_plan_dependency_query.go#L58) | `encodeCrossProjectPlanDependencyPosition` |
-| [internal/store/cross_project_record_query.go:584](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/cross_project_record_query.go#L584) | `encodeCrossProjectRecordCursor` |
-| [internal/store/cross_project_record_query.go:592](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/cross_project_record_query.go#L592) | `decodeCrossProjectRecordCursor` |
-| [internal/store/cross_space_record_link_query.go:59](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/cross_space_record_link_query.go#L59) | `decodeCrossSpaceCursor` |
-| [internal/store/cross_space_record_link_query.go:81](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/cross_space_record_link_query.go#L81) | `encodeCrossSpaceCursor` |
-| [internal/store/event_subscription_cursor.go:85](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/event_subscription_cursor.go#L85) | `encodeEventCursor` |
-| [internal/store/event_subscription_cursor.go:134](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/event_subscription_cursor.go#L134) | `decodeEventCursor` |
-| [internal/store/global_search_model.go:217](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/global_search_model.go#L217) | `decodeSearchPosition` |
-| [internal/store/global_search_model.go:232](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/global_search_model.go#L232) | `encodeSearchPosition` |
-| [internal/store/panorama_view_operations.go:441](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/panorama_view_operations.go#L441) | `encodePanoramaOperationCursor` |
-| [internal/store/panorama_view_operations.go:448](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/panorama_view_operations.go#L448) | `decodePanoramaOperationCursor` |
-| [internal/store/panorama_view_query.go:496](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/panorama_view_query.go#L496) | `encodePanoramaViewCursor` |
-| [internal/store/panorama_view_query.go:506](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/panorama_view_query.go#L506) | `encodePanoramaCursor` |
-| [internal/store/panorama_view_query.go:511](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/panorama_view_query.go#L511) | `decodePanoramaViewCursor` |
-| [internal/store/panorama_workload_timeline_cursor.go:17](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/panorama_workload_timeline_cursor.go#L17) | `encodePanoramaWorkloadTimelineCursor` |
-| [internal/store/panorama_workload_timeline_cursor.go:25](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/panorama_workload_timeline_cursor.go#L25) | `decodePanoramaWorkloadTimelineCursor` |
-| [internal/store/permission_group_historical_usage.go:132](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/permission_group_historical_usage.go#L132) | `decodePermissionGroupHistoricalCursor` |
-| [internal/store/permission_group_usage.go:132](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/permission_group_usage.go#L132) | `decodePermissionGroupUsageCursor` |
-| [internal/store/record_history.go:375](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/record_history.go#L375) | `decodeRecordHistoryPosition` |
-| [internal/store/record_link_query.go:262](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/record_link_query.go#L262) | `encodeRecordLinkCursor` |
-| [internal/store/record_link_query.go:268](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/record_link_query.go#L268) | `decodeRecordLinkCursor` |
-| [internal/store/record_query_cursor.go:56](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/record_query_cursor.go#L56) | `encodeRecordQueryCursor` |
-| [internal/store/record_query_cursor.go:71](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/record_query_cursor.go#L71) | `decodeRecordQueryCursor` |
-| [internal/store/record_related_view_operations.go:180](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/record_related_view_operations.go#L180) | `decodeRelatedViewOperationCursor` |
-| [internal/store/record_related_view_read.go:296](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/record_related_view_read.go#L296) | `decodeDetailRelatedPosition` |
-| [internal/store/record_tree_query.go:243](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/record_tree_query.go#L243) | `encodeCursor` |
-| [internal/store/work_time_entries.go:103](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/work_time_entries.go#L103) | `encodeWorkTimeEntryCursor` |
-| [internal/store/work_time_entries.go:111](https://github.com/AsterLabsHQ/aster-server/blob/0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5/internal/store/work_time_entries.go#L111) | `decodeWorkTimeEntryCursor` |
+| [internal/domain/crossspace/sync_receipts.go:106](../../internal/domain/crossspace/sync_receipts.go#L106) | `decodeSyncReceiptPosition` |
+| [internal/domain/definition/permission_group_historical_usage.go:153](../../internal/domain/definition/permission_group_historical_usage.go#L153) | `decodePermissionGroupHistoricalCursor` |
+| [internal/domain/definition/permission_group_usage.go:131](../../internal/domain/definition/permission_group_usage.go#L131) | `decodePermissionGroupUsageCursor` |
+| [internal/domain/definition/space_access_request_query.go:115](../../internal/domain/definition/space_access_request_query.go#L115) | `decodeSpaceAccessRequestPosition` |
+| [internal/domain/definition/space_audit.go:112](../../internal/domain/definition/space_audit.go#L112) | `decodeSpaceAuditPosition` |
+| [internal/domain/notification/member_notifications.go:404](../../internal/domain/notification/member_notifications.go#L404) | `decodeMemberNotificationPosition` |
+| [internal/domain/openplatform/event_subscription_cursor.go:91](../../internal/domain/openplatform/event_subscription_cursor.go#L91) | `encodeEventCursor` |
+| [internal/domain/openplatform/event_subscription_cursor.go:140](../../internal/domain/openplatform/event_subscription_cursor.go#L140) | `decodeEventCursor` |
+| [internal/domain/planning/cross_project_plan_dependency_query.go:97](../../internal/domain/planning/cross_project_plan_dependency_query.go#L97) | `encodeCrossProjectPlanDependencyPosition` |
+| [internal/domain/planning/work_time_entries.go:752](../../internal/domain/planning/work_time_entries.go#L752) | `encodeWorkTimeEntryCursor` |
+| [internal/domain/planning/work_time_entries.go:760](../../internal/domain/planning/work_time_entries.go#L760) | `decodeWorkTimeEntryCursor` |
+| [internal/domain/review/issues.go:326](../../internal/domain/review/issues.go#L326) | `decodeReviewIssueCursor` |
+| [internal/domain/workitem/link_filter.go:143](../../internal/domain/workitem/link_filter.go#L143) | `encodeRecordCandidateCursor` |
+| [internal/domain/workitem/link_filter.go:152](../../internal/domain/workitem/link_filter.go#L152) | `decodeRecordCandidateCursor` |
+| [internal/domain/workitem/link_query.go:232](../../internal/domain/workitem/link_query.go#L232) | `encodeRecordLinkCursor` |
+| [internal/domain/workitem/link_query.go:238](../../internal/domain/workitem/link_query.go#L238) | `decodeRecordLinkCursor` |
+| [internal/domain/workitem/related_view_read.go:278](../../internal/domain/workitem/related_view_read.go#L278) | `decodeDetailRelatedPosition` |
+| [internal/domain/workitem/related_view_read.go:616](../../internal/domain/workitem/related_view_read.go#L616) | `decodeRelatedViewOperationCursor` |
+| [internal/domain/workitem/service.go:422](../../internal/domain/workitem/service.go#L422) | `decodeRecordHistoryPosition` |
+| [internal/query/metrics/drilldown_sql.go:36](../../internal/query/metrics/drilldown_sql.go#L36) | `encodeMetricCursor` |
+| [internal/query/metrics/drilldown_sql.go:41](../../internal/query/metrics/drilldown_sql.go#L41) | `decodeMetricOperationCursor` |
+| [internal/query/panorama/view_operations.go:824](../../internal/query/panorama/view_operations.go#L824) | `encodePanoramaOperationCursor` |
+| [internal/query/panorama/view_operations.go:831](../../internal/query/panorama/view_operations.go#L831) | `decodePanoramaOperationCursor` |
+| [internal/query/panorama/view_query.go:1153](../../internal/query/panorama/view_query.go#L1153) | `encodePanoramaViewCursor` |
+| [internal/query/panorama/view_query.go:1163](../../internal/query/panorama/view_query.go#L1163) | `encodePanoramaCursor` |
+| [internal/query/panorama/view_query.go:1168](../../internal/query/panorama/view_query.go#L1168) | `decodePanoramaViewCursor` |
+| [internal/query/panorama/workload_timeline.go:964](../../internal/query/panorama/workload_timeline.go#L964) | `encodePanoramaWorkloadTimelineCursor` |
+| [internal/query/panorama/workload_timeline.go:972](../../internal/query/panorama/workload_timeline.go#L972) | `decodePanoramaWorkloadTimelineCursor` |
+| [internal/query/search/types.go:258](../../internal/query/search/types.go#L258) | `decodeSearchPosition` |
+| [internal/query/search/types.go:273](../../internal/query/search/types.go#L273) | `encodeSearchPosition` |
+| [internal/query/views/tree.go:121](../../internal/query/views/tree.go#L121) | `encodeRecordQueryCursor` |
+| [internal/query/views/tree.go:141](../../internal/query/views/tree.go#L141) | `decodeRecordQueryCursor` |
+| [internal/query/views/tree.go:668](../../internal/query/views/tree.go#L668) | `encodeCursor` |
+| [internal/query/workitem/cross_project.go:1018](../../internal/query/workitem/cross_project.go#L1018) | `encodeCrossProjectRecordCursor` |
+| [internal/query/workitem/cross_project.go:1026](../../internal/query/workitem/cross_project.go#L1026) | `decodeCrossProjectRecordCursor` |
+| [internal/query/workitem/query_sql.go:260](../../internal/query/workitem/query_sql.go#L260) | `encodeRecordQueryCursor` |
+| [internal/query/workitem/query_sql.go:278](../../internal/query/workitem/query_sql.go#L278) | `decodeRecordQueryCursor` |

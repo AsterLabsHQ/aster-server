@@ -21,7 +21,8 @@ import (
 
 func TestRecordBatchUpdateOnPostgres(t *testing.T) {
 	ctx := t.Context()
-	db := pgfixture.Open(t, ctx)
+	trace := &pgfixture.QueryTrace{}
+	db := pgfixture.OpenWithTracer(t, ctx, trace)
 	world := projectfixture.New(db)
 	owner := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID}
 	editor := testworld.Actor{TenantID: owner.TenantID, MemberID: "zhou"}
@@ -112,8 +113,26 @@ func TestRecordBatchUpdateOnPostgres(t *testing.T) {
 		return
 	}
 	beforePreview := getAudit()
-	preview, err := world.WorkItems.PreviewRecordBatchUpdate(ctx, workItemActorForAPITest(t, editor), project.ID, clear)
-	must(t, err)
+	var preview domainworkitem.RecordBatchUpdatePreview
+	checkDefinitionReads := func(operation string, run func() error) {
+		t.Helper()
+		statements, err := trace.Capture(run)
+		must(t, err)
+		loads := 0
+		for _, statement := range statements {
+			if strings.HasPrefix(statement.SQL, "SELECT definition FROM project_config_revisions") {
+				loads++
+			}
+		}
+		if loads != 1 {
+			t.Fatalf("%s loaded the published definition %d times, want 1", operation, loads)
+		}
+	}
+	checkDefinitionReads("preview", func() error {
+		var err error
+		preview, err = world.WorkItems.PreviewRecordBatchUpdate(ctx, workItemActorForAPITest(t, editor), project.ID, clear)
+		return err
+	})
 	if !preview.CanApply || len(preview.PreviewHash) != 64 || len(preview.Items) != 2 || getAudit() != beforePreview {
 		t.Fatalf("expected an authorized and read-only preview, got %+v", preview)
 	}
@@ -133,8 +152,12 @@ func TestRecordBatchUpdateOnPostgres(t *testing.T) {
 	preview, err = world.WorkItems.PreviewRecordBatchUpdate(ctx, workItemActorForAPITest(t, editor), project.ID, clear)
 	must(t, err)
 	clear.PreviewHash = preview.PreviewHash
-	result, err := world.WorkItems.ApplyRecordBatchUpdate(ctx, workItemActorForAPITest(t, editor), project.ID, clear)
-	must(t, err)
+	var result workitemkit.WorkItemBatchResult
+	checkDefinitionReads("apply", func() error {
+		var err error
+		result, err = world.WorkItems.ApplyRecordBatchUpdate(ctx, workItemActorForAPITest(t, editor), project.ID, clear)
+		return err
+	})
 	if len(result.Items) != 2 || result.ConfigRevision != config.Revision {
 		t.Fatalf("unexpected receipt: %+v", result)
 	}

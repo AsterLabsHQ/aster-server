@@ -15,6 +15,7 @@ import (
 	"unicode/utf8"
 
 	"ones.local/backend/internal/authz"
+	"ones.local/backend/internal/authzread"
 	"ones.local/backend/internal/authzsql"
 	"ones.local/backend/internal/definitionkit"
 	"ones.local/backend/internal/definitionkit/configmodel"
@@ -303,11 +304,24 @@ func authorizeNodeIntentWrite(ctx context.Context, tx *sql.Tx, actor Actor, proj
 }
 
 func loadNodeActionMemberAccess(ctx context.Context, tx *sql.Tx, actor Actor, projectID string) (recordAccess, int64, error) {
+	return lockNodeActionMemberAccess(ctx, tx, actor, projectID, false)
+}
+
+func lockNodeActionMemberAccess(ctx context.Context, tx *sql.Tx, actor Actor, projectID string, shared bool) (recordAccess, int64, error) {
 	scope, err := recordAuthorizationContext(tx, actor, projectID, "node_attempt.act")
 	if err != nil {
 		return recordAccess{}, 0, err
 	}
-	revision, role, err := projectAccessWithRole(ctx, scope.Transaction(), actor, scope.ProjectID(), true)
+	var revision int64
+	var role string
+	if shared {
+		revision, role, err = authzread.ShareProjectRoleAccess(ctx, scope.Transaction(), actor.Subject, scope.ProjectID())
+		if err == nil && role == "viewer" {
+			err = forbidden("project_read_only", "当前成员没有项目写权限")
+		}
+	} else {
+		revision, role, err = projectAccessWithRole(ctx, scope.Transaction(), actor, scope.ProjectID(), true)
+	}
 	if err != nil {
 		return recordAccess{}, 0, err
 	}

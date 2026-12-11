@@ -169,7 +169,7 @@ func TestReviewDomainLifecycleGatesAndNonInterferenceOnPostgres(t *testing.T) {
 				},
 			}, nil
 		},
-		BeginReviewIssueWrite: func(ctx context.Context, tx *sql.Tx, actor review.Actor, projID, recID, nodeID string, attempt int) (reviewkit.ReviewNodeWriteScope, error) {
+		BeginReviewIssueWrite: func(ctx context.Context, tx *sql.Tx, actor review.Actor, projID, recID, nodeID string, attempt int, _ bool) (reviewkit.ReviewNodeWriteScope, error) {
 			readStamp := func() (review.RecordNodeRevision, error) {
 				var stamp string
 				err := tx.QueryRowContext(ctx, `SELECT COALESCE((SELECT stamp::text FROM record_node_review_stamps

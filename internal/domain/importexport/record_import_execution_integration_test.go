@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/xuri/excelize/v2"
 
@@ -49,6 +50,56 @@ func drainRecordImports(t *testing.T, ctx context.Context, importer *importexpor
 	}
 	t.Fatalf("record import worker did not finish within %d steps", maxSteps)
 	return steps
+}
+
+func TestRecordImportSingleItemRowsShareProjectLockOnPostgres(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	db := pgfixture.Open(t, ctx)
+	world := projectfixture.New(db)
+	admin := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID}
+	owner := definitionActorForTest(admin)
+	space, err := world.Definition.CreateSpace(ctx, owner, "Parallel import")
+	must(t, err)
+	release, err := projectfixture.PublishTemplate(ctx, world.Definition, owner, space.ID, projectfixture.SampleDefinition())
+	must(t, err)
+	project, err := world.Definition.CreateProject(ctx, owner, configmodel.CreateProjectInput{
+		Name: "Parallel import", SpaceID: space.ID, TemplateID: release.ID, TemplateRevision: release.Revision,
+	})
+	must(t, err)
+	importer := world.ImportExport
+	actor := importExportActorForTest(t, admin)
+	session, err := importer.CreateRecordImport(ctx, actor, project.ID, importexport.CreateRecordImportInput{
+		TypeID: "bug", FileName: "parallel.csv", Content: strings.NewReader("__title\nImported row\n"),
+	})
+	must(t, err)
+	preview, err := importer.PreviewRecordImport(ctx, actor, project.ID, session.ID)
+	must(t, err)
+	_, err = importer.ApplyRecordImport(ctx, actor, project.ID, session.ID, importexport.ApplyRecordImportInput{
+		PreviewHash: preview.PreviewHash, IdempotencyKey: "shared-project-import",
+	})
+	must(t, err)
+	otherWriter, err := db.BeginTx(ctx, nil)
+	must(t, err)
+	defer otherWriter.Rollback()
+	var projectID string
+	must(t, otherWriter.QueryRowContext(ctx, `SELECT id FROM projects WHERE (tenant_id,id)=($1,$2) FOR SHARE`,
+		admin.TenantID, project.ID).Scan(&projectID))
+
+	// Keep the first transaction open for the entire worker execution. An
+	// exclusive project lock or any in-place upgrade cannot pass this barrier.
+	workerCtx, stopWorker := context.WithTimeout(ctx, 5*time.Second)
+	defer stopWorker()
+	worked, err := importer.RunNextRecordImport(workerCtx)
+	must(t, err)
+	if !worked {
+		t.Fatal("queued import did not make progress beside a project reader")
+	}
+	result, err := importer.RecordImport(ctx, actor, project.ID, session.ID)
+	must(t, err)
+	if result.Status != importexport.RecordImportStatusSucceeded || result.CreatedRows != 1 {
+		t.Fatalf("unexpected import result: %+v", result)
+	}
 }
 
 func TestRecordImportExecutionSharedCreateRecordParityOnPostgres(t *testing.T) {
@@ -740,7 +791,8 @@ func TestRecordImportErrorReportReimportRoundTripAndAppExecutionOnPostgres(t *te
 // duplicate creations.
 func TestRecordImportExecutionTimeBudgetResumesOneRowPerBatchOnPostgres(t *testing.T) {
 	ctx := t.Context()
-	db := pgfixture.Open(t, ctx)
+	trace := &pgfixture.QueryTrace{}
+	db := pgfixture.OpenWithTracer(t, ctx, trace)
 	repo := projectfixture.New(db)
 	importer := repo.ImportExport
 	admin := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID}
@@ -788,10 +840,24 @@ func TestRecordImportExecutionTimeBudgetResumesOneRowPerBatchOnPostgres(t *testi
 		Content:  strings.NewReader(csvBody),
 	})
 	must(t, err)
-	prev, err := importer.PreviewRecordImport(ctx, importExportActorForTest(t, admin), project.ID, sess.ID)
+	var prev importexport.RecordImportPreviewResult
+	statements, err := trace.Capture(func() error {
+		var err error
+		prev, err = importer.PreviewRecordImport(ctx, importExportActorForTest(t, admin), project.ID, sess.ID)
+		return err
+	})
 	must(t, err)
 	if prev.TotalRows != 5 || prev.CreatableRows != 4 || prev.ErrorRows != 1 {
 		t.Fatalf("unexpected preview counts: %+v", prev)
+	}
+	definitionReads := 0
+	for _, statement := range statements {
+		if strings.HasPrefix(statement.SQL, "SELECT definition FROM project_config_revisions") {
+			definitionReads++
+		}
+	}
+	if definitionReads != 1 {
+		t.Fatalf("preview loaded the published definition %d times, want 1", definitionReads)
 	}
 	_, err = importer.ApplyRecordImport(ctx, importExportActorForTest(t, admin), project.ID, sess.ID, importexport.ApplyRecordImportInput{
 		PreviewHash:    prev.PreviewHash,

@@ -4,9 +4,11 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"slices"
 
 	"ones.local/backend/internal/authz"
+	"ones.local/backend/internal/authzread"
 	"ones.local/backend/internal/authzsql"
 	"ones.local/backend/internal/definitionkit/configmodel"
 	"ones.local/backend/internal/eventkit"
@@ -61,6 +63,7 @@ type recordReviewNodeScope struct {
 	purpose            recordNodeRevisionPurpose
 	flowConfigRevision int64
 	workflowEpoch      int64
+	sharedProject      bool
 }
 
 func (s *Service) beginCompleteReviewNodeWriteTx(ctx context.Context, tx *sql.Tx, actor reviewkit.Actor,
@@ -83,6 +86,9 @@ func (s *Service) beginCompleteReviewNodeWriteTx(ctx context.Context, tx *sql.Tx
 	}
 	access := newRecordAccess(tx, workItemActor, projectID)
 	access.admin, access.writing = true, true
+	if err := access.lockOrdinaryRecordWrite(ctx, recordID); err != nil {
+		return reviewkit.ReviewNodeWriteScope{}, err
+	}
 	scope, flow, err := s.prepareReviewNodeWrite(ctx, access, recordID, nodeID, attempt, recordNodeRevisionPurpose(purpose))
 	if err != nil {
 		return reviewkit.ReviewNodeWriteScope{}, err
@@ -91,18 +97,24 @@ func (s *Service) beginCompleteReviewNodeWriteTx(ctx context.Context, tx *sql.Tx
 }
 
 func (s *Service) beginReviewIssueWriteTx(ctx context.Context, tx *sql.Tx, actor reviewkit.Actor,
-	projectID, recordID, nodeID string, attempt int,
+	projectID, recordID, nodeID string, attempt int, shared bool,
 ) (reviewkit.ReviewNodeWriteScope, error) {
 	workItemActor, err := reviewActor(actor)
 	if err != nil {
 		return reviewkit.ReviewNodeWriteScope{}, err
 	}
-	// Preserve Golden Chain 2 lock order: tenant directory share lock, then
-	// exclusive project/member lock shared with workflow node completion.
 	if err := lockTenantDirectory(ctx, tx, workItemActor.TenantID(), false); err != nil {
 		return reviewkit.ReviewNodeWriteScope{}, err
 	}
-	revision, err := projectRevisionForScope(ctx, tx, workItemActor, projectID, "", true)
+	if err := authzread.ShareMemberIdentities(ctx, tx, workItemActor.TenantID(), workItemActor.MemberID()); err != nil {
+		return reviewkit.ReviewNodeWriteScope{}, err
+	}
+	var revision int64
+	if shared {
+		revision, err = lockSharedRecordCreationProjectRevision(ctx, tx, workItemActor, projectID)
+	} else {
+		revision, err = projectRevisionForScope(ctx, tx, workItemActor, projectID, "", true)
+	}
 	if err != nil {
 		return reviewkit.ReviewNodeWriteScope{}, err
 	}
@@ -113,10 +125,16 @@ func (s *Service) beginReviewIssueWriteTx(ctx context.Context, tx *sql.Tx, actor
 	if err != nil {
 		return reviewkit.ReviewNodeWriteScope{}, err
 	}
+	// Node completion obtains the same source row before inspecting the
+	// review gate. Recheck current visibility and node state after waiting.
+	if err := access.lockOrdinaryRecordWrite(ctx, recordID); err != nil {
+		return reviewkit.ReviewNodeWriteScope{}, err
+	}
 	scope, flow, err := s.prepareReviewNodeWrite(ctx, access, recordID, nodeID, attempt, recordNodeReviewIssueRevision)
 	if err != nil {
 		return reviewkit.ReviewNodeWriteScope{}, err
 	}
+	scope.sharedProject = shared
 	return s.bindReviewNodeWriteScope(scope, flow, revision), nil
 }
 
@@ -303,6 +321,18 @@ func (s *Service) bindReviewNodeWriteScope(scope recordReviewNodeScope, flow rec
 			if creation.isTask {
 				return reviewkit.PreparedReviewIssueRecord{}, conflict("review_issue_type_unavailable", "评审问题类型已不可用于独立工作项")
 			}
+			if scope.sharedProject {
+				// The new issue can seed reconciliation of its existing review
+				// source, which may in turn affect a wider deliverable graph.
+				if slices.ContainsFunc(flow.NodeFlow.Nodes, func(node configmodel.ProjectWorkflowNode) bool {
+					return node.AutoCompleteOnDeliverables
+				}) {
+					return reviewkit.PreparedReviewIssueRecord{}, reviewkit.ErrReviewIssueNeedsExclusiveProject
+				}
+				if err := scope.requireLocalReviewIssue(ctx, creation, projectRevision, input.RelationID); err != nil {
+					return reviewkit.PreparedReviewIssueRecord{}, err
+				}
+			}
 			var staged recordCreation
 			var initialLinks []Link
 			return reviewkit.PreparedReviewIssueRecord{
@@ -339,6 +369,32 @@ func (s *Service) bindReviewNodeWriteScope(scope recordReviewNodeScope, flow rec
 			}, nil
 		},
 	}
+}
+
+func (scope recordReviewNodeScope) requireLocalReviewIssue(ctx context.Context, creation recordCreation, projectRevision int64, relationID string) error {
+	if creation.flow == nil || creation.flow.NodeFlow != nil {
+		return reviewkit.ErrReviewIssueNeedsExclusiveProject
+	}
+	if err := fenceRelatedFieldAudience(ctx, scope.recordAccess); err != nil {
+		if errors.Is(err, errFieldsRequireExclusiveProject) {
+			return reviewkit.ErrReviewIssueNeedsExclusiveProject
+		}
+		return err
+	}
+	var hierarchy bool
+	err := scope.tx.QueryRowContext(ctx, `SELECT hierarchy FROM relation_defs WHERE (tenant_id,project_id,id)=($1,$2,$3)`,
+		scope.actor.TenantID(), scope.projectID, relationID).Scan(&hierarchy)
+	if err != nil {
+		return err
+	}
+	if hierarchy {
+		return reviewkit.ErrReviewIssueNeedsExclusiveProject
+	}
+	shared, err := canShareRecordCreationProjectTx(ctx, scope.tx, scope.actor.TenantID(), scope.projectID, projectRevision, creation.TypeID, true)
+	if err == nil && !shared {
+		return reviewkit.ErrReviewIssueNeedsExclusiveProject
+	}
+	return err
 }
 
 func (s *Service) authorizeReviewIssueReadTx(ctx context.Context, tx *sql.Tx, actor reviewkit.Actor,

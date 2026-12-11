@@ -14,6 +14,30 @@ const followerNotificationKind = "followed_work_item"
 
 // AppendFollowerNotificationsTx selects the live audience before appending follower receipts.
 func AppendFollowerNotificationsTx(ctx context.Context, tx *sql.Tx, input notificationkit.FollowerWrite) error {
+	recipients, err := loadFollowerNotificationRecipients(ctx, tx, input, nil)
+	if err != nil || len(recipients) == 0 {
+		return err
+	}
+	if input.RoleChangeCheck != nil {
+		changed, err := input.RoleChangeCheck(ctx, tx)
+		if err != nil || !changed {
+			return err
+		}
+	}
+	event := input.Event
+	if err := LockMemberNotificationRecipientsTx(ctx, tx, event.TenantID, []string{event.ProjectID}, recipients); err != nil {
+		return err
+	}
+	// Independent authorization changes may commit while this writer waits on
+	// recipient locks. Test only the locked recipients in the new snapshot.
+	recipients, err = loadFollowerNotificationRecipients(ctx, tx, input, recipients)
+	if err != nil || len(recipients) == 0 {
+		return err
+	}
+	return writeFollowerNotifications(ctx, tx, input, recipients)
+}
+
+func loadFollowerNotificationRecipients(ctx context.Context, tx *sql.Tx, input notificationkit.FollowerWrite, candidates []string) ([]string, error) {
 	event := input.Event
 	statement := `SELECT followed.member_id FROM record_followers followed
 	JOIN records item ON (item.tenant_id,item.project_id,item.id)=(followed.tenant_id,followed.project_id,followed.record_id)
@@ -22,6 +46,7 @@ func AppendFollowerNotificationsTx(ctx context.Context, tx *sql.Tx, input notifi
 	JOIN tenant_members member ON (member.tenant_id,member.id)=(followed.tenant_id,followed.member_id)
 	LEFT JOIN users account ON account.id=member.user_id
 	WHERE (followed.tenant_id,followed.project_id,followed.record_id)=($1,$2,$3)
+		AND ($7::text[] IS NULL OR followed.member_id=ANY($7))
 		AND followed.member_id<>$4 AND member.disabled_at IS NULL
 		AND (member.user_id IS NULL OR account.status='active')
 		AND project_scope_is_active(followed.tenant_id,followed.project_id)
@@ -33,35 +58,29 @@ func AppendFollowerNotificationsTx(ctx context.Context, tx *sql.Tx, input notifi
 		AND CASE WHEN $5::boolean THEN (TRUE AND ` + authzsql.RowVisible(authzsql.Table("item"), authzsql.Ref("recipient.member_id"), authzsql.Ref("recipient.role='admin'"), authzsql.Deleted) +
 		`) ELSE (TRUE AND ` + authzsql.RowVisible(authzsql.Table("item"), authzsql.Ref("recipient.member_id"), authzsql.Ref("recipient.role='admin'"), authzsql.NotDeleted) + `) END
 	ORDER BY followed.member_id COLLATE "C"`
-	rows, err := tx.QueryContext(ctx, statement, event.TenantID, event.ProjectID, input.RecordID, event.ActorMemberID, event.Type == eventkit.RecordDeletedEvent, input.CommentID)
+	rows, err := tx.QueryContext(ctx, statement, event.TenantID, event.ProjectID, input.RecordID, event.ActorMemberID, event.Type == eventkit.RecordDeletedEvent, input.CommentID, candidates)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	recipients, err := platformdb.ScanRows(rows, func(row platformdb.RowScanner) (string, error) {
+	return platformdb.ScanRows(rows, func(row platformdb.RowScanner) (string, error) {
 		var id string
 		err := row.Scan(&id)
 		return id, err
 	})
-	if err != nil || len(recipients) == 0 {
-		return err
-	}
-	if input.RoleChangeCheck != nil {
-		changed, err := input.RoleChangeCheck(ctx, tx)
-		if err != nil || !changed {
-			return err
-		}
-	}
-	return WriteFollowerNotificationsTx(ctx, tx, input, recipients)
 }
 
 // WriteFollowerNotificationsTx appends receipts for recipients selected under the caller transaction.
 func WriteFollowerNotificationsTx(ctx context.Context, tx *sql.Tx, input notificationkit.FollowerWrite, recipients []string) error {
+	if err := LockMemberNotificationRecipientsTx(ctx, tx, input.Event.TenantID, []string{input.Event.ProjectID}, recipients); err != nil {
+		return err
+	}
+	return writeFollowerNotifications(ctx, tx, input, recipients)
+}
+
+func writeFollowerNotifications(ctx context.Context, tx *sql.Tx, input notificationkit.FollowerWrite, recipients []string) error {
 	event := input.Event
 	ids, actionSeeds, err := newMemberNotificationAddresses(len(recipients), input.NodeID != "")
 	if err != nil {
-		return err
-	}
-	if err := LockMemberNotificationRecipientsTx(ctx, tx, event.TenantID, []string{event.ProjectID}, recipients); err != nil {
 		return err
 	}
 	_, err = tx.ExecContext(ctx, insertFollowerNotificationsQuery, event.TenantID, event.ProjectID,

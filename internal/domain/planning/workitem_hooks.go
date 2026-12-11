@@ -113,9 +113,6 @@ func (s *Service) WorkItemPlanningHooks() workitemkit.PlanningHooks {
 				ctx = bindCtx(ctx)
 				return s.planCreateRecordDateRules(ctx, planningActorFromWorkItem(actor), projectID, input, key)
 			},
-			LockMemberAccount: func(ctx context.Context, tx *sql.Tx, actor workitemkit.Actor) error {
-				return lockCreateRecordDateRuleMemberAccount(ctx, tx, planningActorFromWorkItem(actor))
-			},
 			Apply: func(ctx context.Context, tx *sql.Tx, actor workitemkit.Actor, projectID string, admin, writing bool, record workitemkit.Record, nodeFlow *configmodel.ProjectNodeFlow, plan workitemkit.DateRulePlan, peersLocked bool) (workitemkit.Record, error) {
 				ctx = bindCtx(ctx)
 				access := s.hookAccess(ctx, tx, actor, projectID, admin, writing)

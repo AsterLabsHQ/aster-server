@@ -30,6 +30,23 @@ const claimRecordAttachmentsSQL = `WITH newly_claimed AS (
 SELECT (SELECT count(*) FROM newly_claimed) + (SELECT count(*) FROM project_attachments
 	WHERE (tenant_id, project_id, record_id, field_id) = ($1, $2, $3, $4) AND id = ANY($5::text[]))`
 
+func lockStagedRecordAttachments(ctx context.Context, tx *sql.Tx, tenantID, projectID string, ids []string, memberID, installationID string) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT id FROM project_attachments
+		WHERE (tenant_id, project_id) = ($1, $2) AND id = ANY($3::text[])
+		AND record_id IS NULL AND expires_at > clock_timestamp()
+		AND (uploader_member_id = NULLIF($4, '') OR uploader_installation_id = NULLIF($5, ''))
+		ORDER BY id FOR UPDATE`, tenantID, projectID, ids, memberID, installationID)
+	_, err = scanRows(rows, err, func(row scanner) (string, error) {
+		var id string
+		err := row.Scan(&id)
+		return id, err
+	})
+	return err
+}
+
 type attachmentClaimWriter struct{}
 
 // ClaimRecordAttachmentsTx binds staged attachments uploaded by the actor to

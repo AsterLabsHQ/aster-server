@@ -3,8 +3,38 @@ package archmap
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
+
+func TestLockInventoryIncludesActiveMigrationsAndRuntimeSource(t *testing.T) {
+	root := t.TempDir()
+	for _, path := range []string{"cmd", "internal/archmap", "internal/domain/workitem", filepath.Dir(ActiveBaselineSQL)} {
+		if err := os.MkdirAll(filepath.Join(root, path), 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	migration := filepath.ToSlash(filepath.Join(filepath.Dir(ActiveBaselineSQL), "0002_example.sql"))
+	for path, source := range map[string]string{
+		migration:                              "SELECT pg_advisory_xact_lock(42);\n",
+		"internal/domain/workitem/commands.go": "package workitem\nconst query = `SELECT id FROM records FOR NO KEY UPDATE`\n",
+		"internal/archmap/sql_tokens.go":       "package archmap\nconst parserError = `LOCK TABLE requires a target`\n",
+	} {
+		if err := os.WriteFile(filepath.Join(root, path), []byte(source), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var report strings.Builder
+	if err := WriteLockInventory(root, &report); err != nil {
+		t.Fatal(err)
+	}
+	text := report.String()
+	if !strings.Contains(text, "../../"+migration+"#L1") ||
+		!strings.Contains(text, "../../internal/domain/workitem/commands.go#L2") ||
+		strings.Contains(text, "parserError") {
+		t.Fatalf("unexpected current lock inventory:\n%s", text)
+	}
+}
 
 func TestGoLockInventoryPreservesSQLAndCursorLocations(t *testing.T) {
 	root := t.TempDir()

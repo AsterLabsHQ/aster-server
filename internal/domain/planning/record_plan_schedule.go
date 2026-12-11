@@ -25,7 +25,7 @@ func (s *Service) PreviewRecordPlanSchedule(ctx context.Context, actor Actor, pr
 		if err != nil {
 			return err
 		}
-		configRevision, err := requireCompleteScheduleProjectAdmin(txCtx, tx, actor, projectID, false)
+		configRevision, err := requireCompleteScheduleProjectAdmin(txCtx, tx, actor, projectID, scheduleProjectRead)
 		if err != nil {
 			return err
 		}
@@ -73,6 +73,10 @@ func (s *Service) ApplyRecordPlanSchedule(ctx context.Context, actor Actor, proj
 	}
 	var result RecordPlanScheduleApplyResult
 	err = s.writeCompleteRecordPlanSchedule(ctx, actor, projectID, func(ctx context.Context, access planAccess, configRevision int64) error {
+		locked, err := lockScheduleRecordClosure(ctx, access.tx, actor, []CrossProjectPlanReference{{ProjectID: projectID, RecordID: recordID}})
+		if err != nil {
+			return err
+		}
 		snapshot, err := loadRecordPlanScheduleSnapshot(ctx, access, configRevision, recordID, request)
 		if err != nil {
 			return err
@@ -80,7 +84,7 @@ func (s *Service) ApplyRecordPlanSchedule(ctx context.Context, actor Actor, proj
 		if err := requireRecordPlanLivePublication(ctx, access, snapshot.root, snapshot.scheduleFlow); err != nil {
 			return err
 		}
-		if snapshot.hash != input.PreviewHash {
+		if !locked.covers(projectID, snapshot) || snapshot.hash != input.PreviewHash {
 			return conflict("stale_record_plan_schedule_preview", "排期预览已失效，请重新预览后再提交")
 		}
 		if err := snapshot.authorizeRecordPlanSchedule(ctx, access); err != nil {

@@ -67,16 +67,23 @@ func (s *Service) UndoCrossProjectPlanSchedule(ctx context.Context, actor Actor,
 			plans = append(plans, plan.CrossProjectPlanReference)
 			projects = append(projects, plan.ProjectID)
 		}
-		revisions, err := completeScheduleProjectRevisions(txCtx, tx, actor, projects, true)
+		revisions, err := completeScheduleProjectRevisions(txCtx, tx, actor, projects, scheduleProjectShared)
 		if err != nil {
+			return err
+		}
+		if err := lockScheduleGraphForApply(txCtx, tx, actor.TenantID(), projects...); err != nil {
 			return err
 		}
 		replay, err := loadCrossProjectPlanScheduleUndoResult(txCtx, tx, actor, applicationID)
 		if err != nil {
 			return err
 		}
+		locked, err := lockScheduleRecordClosure(txCtx, tx, actor, plans)
+		if err != nil {
+			return crossProjectPlanScheduleUndoScopeError(err)
+		}
 		if replay != nil {
-			if err := s.authorizeCrossProjectPlanScheduleUndoReplay(txCtx, tx, actor, receipt); err != nil {
+			if err := s.authorizeCrossProjectPlanScheduleUndoReplay(txCtx, tx, actor, receipt, locked); err != nil {
 				return err
 			}
 			result = *replay
@@ -86,6 +93,9 @@ func (s *Service) UndoCrossProjectPlanSchedule(ctx context.Context, actor Actor,
 		snapshot, err := s.loadCrossProjectPlanScheduleSnapshot(txCtx, tx, actor, revisions, plans, true)
 		if err != nil {
 			return crossProjectPlanScheduleUndoScopeError(err)
+		}
+		if !locked.coversCrossProject(snapshot) {
+			return staleCrossProjectPlanScheduleApplication()
 		}
 		if err := snapshot.requirePlanPublication(txCtx); err != nil {
 			return err
@@ -198,7 +208,9 @@ func (snapshot *crossProjectPlanScheduleSnapshot) prepareUndo(ctx context.Contex
 	return nil
 }
 
-func (s *Service) authorizeCrossProjectPlanScheduleUndoReplay(ctx context.Context, tx *sql.Tx, actor Actor, receipt crossProjectPlanScheduleApplicationReceipt) error {
+func (s *Service) authorizeCrossProjectPlanScheduleUndoReplay(ctx context.Context, tx *sql.Tx, actor Actor,
+	receipt crossProjectPlanScheduleApplicationReceipt, locked scheduleRecordLocks,
+) error {
 	for index, plan := range receipt.Plans {
 		access, err := s.loadPlanWriteAccess(ctx, tx, actor, plan.ProjectID)
 		if err != nil {
@@ -207,6 +219,9 @@ func (s *Service) authorizeCrossProjectPlanScheduleUndoReplay(ctx context.Contex
 		snapshot, flow, err := loadRecordPlanSchedulePartRows(ctx, access, plan.RecordID)
 		if err != nil {
 			return crossProjectPlanScheduleUndoScopeError(err)
+		}
+		if !locked.covers(plan.ProjectID, snapshot) {
+			return staleCrossProjectPlanScheduleApplication()
 		}
 		if err := requireRecordPlanLivePublication(ctx, access, snapshot.root, flow); err != nil {
 			return err
