@@ -14,7 +14,7 @@
 version: 1
 baseline: 0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5
 active_schema:
-  sql_sha256: fc1e076122ee6bd7a21563edc9f2d1f72be3a46088431047220ffce693a26a5c
+  sql_sha256: 7ccf05de835e9f4392c821f7628a0c2a21e2e570779e5ee2115a0c53a3d3bb3e
   added_tables:
     - name: background_job_leases
       owner: platform
@@ -42,6 +42,824 @@ active_schema:
       constraint: record_node_assignees_tenant_id_project_id_member_id_fkey
       from: cascade
       to: no action
+  identity:
+    tables:
+      added:
+        - name: account_contacts
+          owner: identity
+          source: ""
+        - name: account_credential_audit_events
+          owner: identity
+          source: ""
+        - name: account_passwords
+          owner: identity
+          source: ""
+        - name: account_sessions
+          owner: identity
+          source: ""
+        - name: account_setups
+          owner: identity
+          source: ""
+        - name: managed_logins
+          owner: identity
+          source: ""
+        - name: sign_in_tickets
+          owner: identity
+          source: ""
+        - name: sign_in_transactions
+          owner: identity
+          source: ""
+      removed:
+        - name: member_login_attempts
+          owner: identity
+          source: ""
+        - name: member_oidc_identities
+          owner: identity
+          source: ""
+        - name: member_oidc_session_revocations
+          owner: identity
+          source: ""
+        - name: user_contacts
+          owner: identity
+          source: ""
+        - name: user_password_logins
+          owner: identity
+          source: ""
+        - name: user_password_setups
+          owner: identity
+          source: ""
+    functions:
+      added:
+        - name: enforce_account_setup_scope
+          signature: enforce_account_setup_scope()
+          owner: identity
+          source: ""
+          language: plpgsql
+          definition_sha256: d2401ebaf90f3fd4030fddefc1a89264837dfe5db8130a27d086e1f9a591e95f
+          reads:
+            - users
+        - name: enforce_immutable_account_owner
+          signature: enforce_immutable_account_owner()
+          owner: identity
+          source: ""
+          language: plpgsql
+          definition_sha256: 6ea6e96c9c94fa519297a9b41c74c6b3132275cdbb5407ca981cb2913258514a
+        - name: enforce_member_account_scope
+          signature: enforce_member_account_scope()
+          owner: identity
+          source: ""
+          language: plpgsql
+          definition_sha256: 2cc708211affea1e8b7d9b0c7189e7ed5e96363096035386208b4f547cc71f54
+          reads:
+            - users
+        - name: require_personal_account
+          signature: require_personal_account()
+          owner: identity
+          source: ""
+          language: plpgsql
+          definition_sha256: 4fac5c026dbb88985a199f3f8575f6dd74cd42652d9a9d9d7aaec7f58968098d
+          reads:
+            - users
+      removed:
+        - name: revoke_sessions_for_disabled_oidc_binding
+          signature: revoke_sessions_for_disabled_oidc_binding()
+          owner: identity
+          source: ""
+          language: plpgsql
+          definition_sha256: 2ad3ab1ad15151109581b2e84522223b14f5019e0562146066189f6130ec0460
+          writes:
+            - operation: update
+              table: member_sessions
+              line: 0
+          transitive_write_tables:
+            - member_sessions
+        - name: touch_member_oidc_identity
+          signature: touch_member_oidc_identity()
+          owner: identity
+          source: ""
+          language: plpgsql
+          definition_sha256: 893bcbe5ebf5308439b2ca1494db7004326fa8393cb645d12ada4829eab38067
+          mutates_new_row: true
+        - name: touch_user_contact
+          signature: touch_user_contact()
+          owner: identity
+          source: ""
+          language: plpgsql
+          definition_sha256: dadfc750d03d69d22e99c3d9b36c2a311eabe065b0bf7b201dba8f02251d820c
+          mutates_new_row: true
+      replaced:
+        - before:
+            name: revoke_credentials_for_disabled_account
+            signature: revoke_credentials_for_disabled_account()
+            owner: identity
+            source: ""
+            language: plpgsql
+            definition_sha256: 1801109cdbca69f8a8bb876d027a0c04dec02ec45f712513518d07299febcdf9
+            reads:
+              - tenant_members
+            writes:
+              - operation: update
+                table: member_sessions
+                line: 0
+              - operation: update
+                table: member_access_tokens
+                line: 0
+              - operation: update
+                table: user_password_setups
+                line: 0
+            transitive_write_tables:
+              - member_access_tokens
+              - member_sessions
+              - user_password_setups
+          after:
+            name: revoke_credentials_for_disabled_account
+            signature: revoke_credentials_for_disabled_account()
+            owner: identity
+            source: ""
+            language: plpgsql
+            definition_sha256: 4c33ba806a8522a1220cbf956afbd3138f3eca38d0daf0099e1b331ee8bf2428
+            reads:
+              - tenant_members
+            writes:
+              - operation: update
+                table: member_sessions
+                line: 0
+              - operation: update
+                table: member_access_tokens
+                line: 0
+              - operation: update
+                table: account_sessions
+                line: 0
+              - operation: update
+                table: account_setups
+                line: 0
+            transitive_write_tables:
+              - account_sessions
+              - account_setups
+              - member_access_tokens
+              - member_sessions
+    triggers:
+      added:
+        - name: account_contact_scope
+          table: account_contacts
+          owner: identity
+          function: require_personal_account
+          function_owner: identity
+          tier: B
+          source: ""
+          definition_sha256: a36682c3ad765a17b94f5c55026b36dad67d393a32129605a231e6de29682e1f
+          events: before insert or update of user_id
+          scope: row
+        - name: account_owner_immutable
+          table: users
+          owner: identity
+          function: enforce_immutable_account_owner
+          function_owner: identity
+          tier: A
+          source: ""
+          definition_sha256: 19981564704cd332d10c78244eb49e3d6a04320f22fa6b4037a465b461f73a9a
+          events: before update of managed_by_tenant_id
+          scope: row
+        - name: account_session_scope
+          table: account_sessions
+          owner: identity
+          function: require_personal_account
+          function_owner: identity
+          tier: B
+          source: ""
+          definition_sha256: 7007a9d61ca0d578d6607e260731d868261a90988d4a5fb04dc55f4f62d29657
+          events: before insert or update of user_id
+          scope: row
+        - name: membership_scope
+          table: tenant_members
+          owner: identity
+          function: enforce_member_account_scope
+          function_owner: identity
+          tier: B
+          source: ""
+          definition_sha256: 5b18a6993be8c04772f23fa93e19e3266c315c5f54aad9bd1b063c874b498186
+          events: before insert or update of tenant_id , user_id
+          scope: row
+        - name: platform_admin_scope
+          table: platform_admins
+          owner: identity
+          function: require_personal_account
+          function_owner: identity
+          tier: B
+          source: ""
+          definition_sha256: db6d4db5c0a2d2649dc7de6c15d2a8c24d72ea7b2f153988c5fb0f8a3f3acfae
+          events: before insert or update of user_id
+          scope: row
+        - name: setup_scope
+          table: account_setups
+          owner: identity
+          function: enforce_account_setup_scope
+          function_owner: identity
+          tier: B
+          source: ""
+          definition_sha256: 929cd43cdd347667514e575078408acf2594b54f9dd24d9547fb8edd0dd74b9c
+          events: before insert or update of tenant_id , user_id
+          scope: row
+      removed:
+        - name: member_oidc_identities_revoke_sessions
+          table: member_oidc_identities
+          owner: identity
+          function: revoke_sessions_for_disabled_oidc_binding
+          function_owner: identity
+          tier: B
+          source: ""
+          definition_sha256: 324f6b110dab47ff70398af519a70d9b2ad0fe9081560a137eae849c2da98dc2
+          events: after update of revoked_at
+          scope: row
+          write_tables:
+            - member_sessions
+        - name: member_oidc_identities_touch
+          table: member_oidc_identities
+          owner: identity
+          function: touch_member_oidc_identity
+          function_owner: identity
+          tier: A
+          source: ""
+          definition_sha256: 7c436f755804b7f6700ae94a6a92f352cafe790801bdfa5baac1f9957b6d1106
+          events: before update
+          scope: row
+          mutates_new_row: true
+          write_tables:
+            - member_oidc_identities
+        - name: user_contacts_touch
+          table: user_contacts
+          owner: identity
+          function: touch_user_contact
+          function_owner: identity
+          tier: A
+          source: ""
+          definition_sha256: b58f84b8fead20b5be2659e7c210992bbbec24005a48e6603424a3354b9e1e30
+          events: before update
+          scope: row
+          mutates_new_row: true
+          write_tables:
+            - user_contacts
+      replaced:
+        - before:
+            name: users_revoke_credentials_on_disable
+            table: users
+            owner: identity
+            function: revoke_credentials_for_disabled_account
+            function_owner: identity
+            tier: B
+            source: ""
+            definition_sha256: 77dba963c156c830a5686d05a9eeb42d1ef1155c5e6012bfafeb3a6b3dc048d1
+            events: after update of status
+            scope: row
+            write_tables:
+              - member_access_tokens
+              - member_sessions
+              - user_password_setups
+          after:
+            name: users_revoke_credentials_on_disable
+            table: users
+            owner: identity
+            function: revoke_credentials_for_disabled_account
+            function_owner: identity
+            tier: B
+            source: ""
+            definition_sha256: 77dba963c156c830a5686d05a9eeb42d1ef1155c5e6012bfafeb3a6b3dc048d1
+            events: after update of status
+            scope: row
+            write_tables:
+              - account_sessions
+              - account_setups
+              - member_access_tokens
+              - member_sessions
+    foreign_keys:
+      added:
+        - table: users
+          owner: identity
+          columns:
+            - managed_by_tenant_id
+          constraint: users_managed_by_tenant_fkey
+          references: tenants
+          referenced_owner: identity
+          referenced_columns:
+            - id
+          on_delete: no action
+          on_update: no action
+          source: ""
+        - table: users
+          owner: identity
+          columns:
+            - managed_by_tenant_id
+            - id
+          constraint: users_managed_membership_fkey
+          references: tenant_members
+          referenced_owner: identity
+          referenced_columns:
+            - tenant_id
+            - user_id
+          on_delete: no action
+          on_update: no action
+          deferrability: initially deferred
+          source: ""
+        - table: managed_logins
+          owner: identity
+          columns:
+            - user_id
+            - tenant_id
+          constraint: managed_logins_account_fkey
+          references: users
+          referenced_owner: identity
+          referenced_columns:
+            - id
+            - managed_by_tenant_id
+          on_delete: no action
+          on_update: no action
+          source: ""
+        - table: account_credential_audit_events
+          owner: identity
+          columns:
+            - user_id
+          constraint: account_credential_audit_user_id_fkey
+          references: users
+          referenced_owner: identity
+          referenced_columns:
+            - id
+          on_delete: no action
+          on_update: no action
+          source: ""
+        - table: account_contacts
+          owner: identity
+          columns:
+            - user_id
+          constraint: account_contacts_user_id_fkey
+          references: users
+          referenced_owner: identity
+          referenced_columns:
+            - id
+          on_delete: no action
+          on_update: no action
+          source: ""
+        - table: account_passwords
+          owner: identity
+          columns:
+            - user_id
+          constraint: account_passwords_user_id_fkey
+          references: users
+          referenced_owner: identity
+          referenced_columns:
+            - id
+          on_delete: no action
+          on_update: no action
+          source: ""
+        - table: account_setups
+          owner: identity
+          columns:
+            - user_id
+          constraint: account_setups_user_id_fkey
+          references: account_passwords
+          referenced_owner: identity
+          referenced_columns:
+            - user_id
+          on_delete: no action
+          on_update: no action
+          source: ""
+        - table: account_setups
+          owner: identity
+          columns:
+            - tenant_id
+            - member_id
+            - user_id
+          constraint: account_setups_member_fkey
+          references: tenant_members
+          referenced_owner: identity
+          referenced_columns:
+            - tenant_id
+            - id
+            - user_id
+          on_delete: no action
+          on_update: no action
+          source: ""
+        - table: account_setups
+          owner: identity
+          columns:
+            - tenant_id
+            - issued_by_member_id
+          constraint: account_setups_issuer_fkey
+          references: tenant_members
+          referenced_owner: identity
+          referenced_columns:
+            - tenant_id
+            - id
+          on_delete: no action
+          on_update: no action
+          source: ""
+        - table: account_sessions
+          owner: identity
+          columns:
+            - user_id
+          constraint: account_sessions_user_id_fkey
+          references: users
+          referenced_owner: identity
+          referenced_columns:
+            - id
+          on_delete: no action
+          on_update: no action
+          source: ""
+        - table: member_sessions
+          owner: identity
+          columns:
+            - tenant_id
+            - member_id
+            - user_id
+          constraint: member_sessions_account_member_fkey
+          references: tenant_members
+          referenced_owner: identity
+          referenced_columns:
+            - tenant_id
+            - id
+            - user_id
+          on_delete: no action
+          on_update: no action
+          source: ""
+        - table: member_sessions
+          owner: identity
+          columns:
+            - account_session_digest
+            - user_id
+          constraint: member_sessions_account_session_fkey
+          references: account_sessions
+          referenced_owner: identity
+          referenced_columns:
+            - digest
+            - user_id
+          on_delete: no action
+          on_update: no action
+          source: ""
+        - table: sign_in_transactions
+          owner: identity
+          columns:
+            - tenant_id
+          constraint: sign_in_transactions_tenant_id_fkey
+          references: tenants
+          referenced_owner: identity
+          referenced_columns:
+            - id
+          on_delete: no action
+          on_update: no action
+          source: ""
+        - table: sign_in_tickets
+          owner: identity
+          columns:
+            - state_digest
+          constraint: sign_in_tickets_state_digest_fkey
+          references: sign_in_transactions
+          referenced_owner: identity
+          referenced_columns:
+            - state_digest
+          on_delete: cascade
+          on_update: no action
+          source: ""
+        - table: sign_in_tickets
+          owner: identity
+          columns:
+            - account_session_digest
+          constraint: sign_in_tickets_account_session_digest_fkey
+          references: account_sessions
+          referenced_owner: identity
+          referenced_columns:
+            - digest
+          on_delete: no action
+          on_update: no action
+          source: ""
+      removed:
+        - table: member_login_attempts
+          owner: identity
+          columns:
+            - tenant_id
+          constraint: member_login_attempts_tenant_id_fkey
+          references: tenants
+          referenced_owner: identity
+          referenced_columns:
+            - id
+          on_delete: no action
+          on_update: no action
+          source: ""
+        - table: member_oidc_identities
+          owner: identity
+          columns:
+            - user_id
+          constraint: member_oidc_identities_user_id_fkey
+          references: users
+          referenced_owner: identity
+          referenced_columns:
+            - id
+          on_delete: no action
+          on_update: no action
+          source: ""
+        - table: member_sessions
+          owner: identity
+          columns:
+            - issuer
+            - subject
+          constraint: member_sessions_issuer_subject_fkey
+          references: member_oidc_identities
+          referenced_owner: identity
+          referenced_columns:
+            - issuer
+            - subject
+          on_delete: cascade
+          on_update: no action
+          source: ""
+        - table: user_contacts
+          owner: identity
+          columns:
+            - user_id
+          constraint: user_contacts_user_id_fkey
+          references: users
+          referenced_owner: identity
+          referenced_columns:
+            - id
+          on_delete: no action
+          on_update: no action
+          source: ""
+        - table: user_password_logins
+          owner: identity
+          columns:
+            - user_id
+          constraint: user_password_logins_user_id_fkey
+          references: users
+          referenced_owner: identity
+          referenced_columns:
+            - id
+          on_delete: no action
+          on_update: no action
+          source: ""
+        - table: user_password_setups
+          owner: identity
+          columns:
+            - tenant_id
+            - issued_by_member_id
+          constraint: user_password_setups_tenant_id_issued_by_member_id_fkey
+          references: tenant_members
+          referenced_owner: identity
+          referenced_columns:
+            - tenant_id
+            - id
+          on_delete: no action
+          on_update: no action
+          source: ""
+        - table: user_password_setups
+          owner: identity
+          columns:
+            - tenant_id
+            - member_id
+          constraint: user_password_setups_tenant_id_member_id_fkey
+          references: tenant_members
+          referenced_owner: identity
+          referenced_columns:
+            - tenant_id
+            - id
+          on_delete: no action
+          on_update: no action
+          source: ""
+        - table: user_password_setups
+          owner: identity
+          columns:
+            - user_id
+          constraint: user_password_setups_user_id_fkey
+          references: user_password_logins
+          referenced_owner: identity
+          referenced_columns:
+            - user_id
+          on_delete: no action
+          on_update: no action
+          source: ""
+    write_paths:
+      added:
+        - kind: maintenance
+          entry: create-platform-admin
+          function: findOrCreateOperatorAccount
+          operation: insert
+          tables:
+            - users
+          source: internal/domain/identity/account_operator.go
+        - kind: maintenance
+          entry: create-platform-admin
+          function: insertVerifiedAccountContact
+          operation: insert
+          tables:
+            - account_contacts
+          source: internal/domain/identity/account_operator.go
+        - kind: maintenance
+          entry: create-platform-admin
+          function: issueOperatorPersonalSetup
+          operation: insert
+          tables:
+            - account_passwords
+          source: internal/domain/identity/account_operator.go
+        - kind: maintenance
+          entry: create-platform-admin
+          function: appendAccountPasswordAudit
+          operation: insert
+          tables:
+            - account_credential_audit_events
+          source: internal/domain/identity/password_setups.go
+        - kind: maintenance
+          entry: create-platform-admin
+          function: issuePasswordSetup
+          operation: insert
+          tables:
+            - account_setups
+          source: internal/domain/identity/password_setups.go
+        - kind: maintenance
+          entry: create-platform-admin
+          function: issuePasswordSetup
+          operation: update
+          tables:
+            - account_setups
+          source: internal/domain/identity/password_setups.go
+        - kind: maintenance
+          entry: create-platform-admin
+          function: CreatePlatformAdmin
+          operation: insert
+          tables:
+            - platform_admins
+          source: internal/domain/identity/platform_admin.go
+        - kind: maintenance
+          entry: create-tenant
+          function: findOrCreateOperatorAccount
+          operation: insert
+          tables:
+            - users
+          source: internal/domain/identity/account_operator.go
+        - kind: maintenance
+          entry: create-tenant
+          function: insertVerifiedAccountContact
+          operation: insert
+          tables:
+            - account_contacts
+          source: internal/domain/identity/account_operator.go
+        - kind: maintenance
+          entry: create-tenant
+          function: issueOperatorPersonalSetup
+          operation: insert
+          tables:
+            - account_passwords
+          source: internal/domain/identity/account_operator.go
+        - kind: maintenance
+          entry: create-tenant
+          function: setManagedLogin
+          operation: insert
+          tables:
+            - account_passwords
+          source: internal/domain/identity/password_logins.go
+        - kind: maintenance
+          entry: create-tenant
+          function: setManagedLogin
+          operation: insert
+          tables:
+            - managed_logins
+          source: internal/domain/identity/password_logins.go
+        - kind: maintenance
+          entry: create-tenant
+          function: appendAccountPasswordAudit
+          operation: insert
+          tables:
+            - account_credential_audit_events
+          source: internal/domain/identity/password_setups.go
+        - kind: maintenance
+          entry: create-tenant
+          function: issuePasswordSetup
+          operation: insert
+          tables:
+            - account_setups
+          source: internal/domain/identity/password_setups.go
+        - kind: maintenance
+          entry: create-tenant
+          function: issuePasswordSetup
+          operation: update
+          tables:
+            - account_setups
+          source: internal/domain/identity/password_setups.go
+        - kind: maintenance
+          entry: create-tenant
+          function: insertOwnedTenant
+          operation: insert
+          tables:
+            - tenants
+          source: internal/domain/identity/tenant_provisioning.go
+        - kind: maintenance
+          entry: create-tenant
+          function: provisionTenantOwner
+          operation: insert
+          tables:
+            - users
+          source: internal/domain/identity/tenant_provisioning.go
+        - kind: maintenance
+          entry: issue-password-setup
+          function: issueOperatorPersonalSetup
+          operation: insert
+          tables:
+            - account_passwords
+          source: internal/domain/identity/account_operator.go
+        - kind: maintenance
+          entry: issue-password-setup
+          function: appendAccountPasswordAudit
+          operation: insert
+          tables:
+            - account_credential_audit_events
+          source: internal/domain/identity/password_setups.go
+        - kind: maintenance
+          entry: issue-password-setup
+          function: issuePasswordSetup
+          operation: insert
+          tables:
+            - account_setups
+          source: internal/domain/identity/password_setups.go
+        - kind: maintenance
+          entry: issue-password-setup
+          function: issuePasswordSetup
+          operation: update
+          tables:
+            - account_setups
+          source: internal/domain/identity/password_setups.go
+        - kind: maintenance
+          entry: seed-demo
+          function: SeedDemo
+          operation: insert
+          tables:
+            - account_passwords
+          source: internal/platform/schema/demo.sql
+        - kind: maintenance
+          entry: seed-demo
+          function: SeedDemo
+          operation: insert
+          tables:
+            - managed_logins
+          source: internal/platform/schema/demo.sql
+        - kind: maintenance
+          entry: set-account-contact
+          function: insertVerifiedAccountContact
+          operation: insert
+          tables:
+            - account_contacts
+          source: internal/domain/identity/account_operator.go
+      removed:
+        - kind: maintenance
+          entry: create-tenant
+          function: issuePasswordSetup
+          operation: insert
+          tables:
+            - user_password_setups
+          source: internal/domain/identity/password_logins.go
+        - kind: maintenance
+          entry: create-tenant
+          function: issuePasswordSetup
+          operation: update
+          tables:
+            - user_password_setups
+          source: internal/domain/identity/password_logins.go
+        - kind: maintenance
+          entry: create-tenant
+          function: setPasswordLogin
+          operation: insert
+          tables:
+            - user_password_logins
+          source: internal/domain/identity/password_logins.go
+        - kind: maintenance
+          entry: create-tenant
+          function: CreateTenant
+          operation: insert
+          tables:
+            - tenants
+          source: internal/domain/identity/tenant_provisioning.go
+        - kind: maintenance
+          entry: create-tenant
+          function: CreateTenant
+          operation: insert
+          tables:
+            - users
+          source: internal/domain/identity/tenant_provisioning.go
+        - kind: maintenance
+          entry: issue-password-setup
+          function: issuePasswordSetup
+          operation: insert
+          tables:
+            - user_password_setups
+          source: internal/domain/identity/password_logins.go
+        - kind: maintenance
+          entry: issue-password-setup
+          function: issuePasswordSetup
+          operation: update
+          tables:
+            - user_password_setups
+          source: internal/domain/identity/password_logins.go
+        - kind: maintenance
+          entry: seed-demo
+          function: SeedDemo
+          operation: insert
+          tables:
+            - user_password_logins
+          source: internal/platform/schema/demo.sql
 migrations:
   - kind: maintenance
     entry: migrate

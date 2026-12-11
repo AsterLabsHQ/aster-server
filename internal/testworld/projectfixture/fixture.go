@@ -27,6 +27,7 @@ import (
 )
 
 type World struct {
+	db            *sql.DB
 	Automation    *automation.Service
 	CrossSpace    *crossspace.Service
 	Definition    *definition.Service
@@ -57,6 +58,7 @@ func New(conn *sql.DB, workItemOptions ...workitem.Option) *World {
 	workItems := api.NewWorkItemService(tx, hooks, workItemOptions...)
 	planningService := api.NewPlanningService(tx)
 	return &World{
+		db:            conn,
 		Automation:    api.NewAutomationService(conn),
 		CrossSpace:    crossSpace,
 		Definition:    api.NewDefinitionService(tx, identities, hooks),

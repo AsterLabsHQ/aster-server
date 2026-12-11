@@ -107,13 +107,13 @@ func buildPrototypeProjectConfig(ctx context.Context, db *sql.DB) (prototypeProj
 	created, err := identities.CreateTenant(ctx, identity.CreateTenantInput{
 		Slug:       "bench-proto-tmp",
 		Name:       "Bench Prototype",
-		AdminLogin: "benchproto",
-		AdminName:  "Bench Proto Admin",
+		OwnerLogin: "benchproto",
+		OwnerName:  "Bench Proto Admin",
 	})
 	if err != nil {
 		return prototypeProjectConfig{}, fmt.Errorf("create prototype tenant: %w", err)
 	}
-	subject, err := authz.NewMemberSubject(created.TenantID, created.Setup.MemberID)
+	subject, err := authz.NewMemberSubject(created.TenantID, created.MemberID)
 	if err != nil {
 		return prototypeProjectConfig{}, fmt.Errorf("create prototype space actor: %w", err)
 	}

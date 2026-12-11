@@ -11,7 +11,7 @@ make lint             # Run pinned staticcheck (U1000 via tools.mod)
 make docs-check       # Verify docs hygiene & live relative links
 make check-contracts  # Verify OpenAPI routes, permissions & CLI catalogs
 make check-arch       # Verify layered imports & table write ownership
-make check-schema     # Verify template0 double empty-DB baseline, 61 function bodies & runtime role
+make check-schema     # Verify template0 double empty-DB baseline, 62 function bodies & runtime role
 make test-unit        # Fast non-DB unit tests
 make test-all         # Full isolated PostgreSQL 17 regression + skip guard + all gates
 make docker-build     # Build pinned-digest multi-stage runtime image (uid=10001)

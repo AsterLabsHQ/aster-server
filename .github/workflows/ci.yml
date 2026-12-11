@@ -171,7 +171,7 @@ jobs:
           psql --version
           psql "postgres://ones:ones_ci_password@127.0.0.1:5432/ones_test?sslmode=disable" -At -c "SELECT version();"
 
-      - name: Schema baseline, structural fingerprint, 61 function bodies, and runtime role check
+      - name: Schema baseline, structural fingerprint, 62 function bodies, and runtime role check
         shell: pwsh
         run: |
           pwsh -NoProfile -File scripts/task.ps1 -Task check-schema -BackendDir . `

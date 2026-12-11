@@ -31,6 +31,14 @@ var sqlMaintenanceEntries = map[string][]string{
 	"ensureFixtureTenantAdmin":               {"seed-demo"},
 	"CreateTenant":                           {"create-tenant"},
 	"setPasswordLogin":                       {"create-tenant"},
+	"insertOwnedTenant":                      {"create-tenant"},
+	"provisionTenantOwner":                   {"create-tenant"},
+	"setManagedLogin":                        {"create-tenant"},
+	"findOrCreateOperatorAccount":            {"create-tenant", "create-platform-admin"},
+	"insertVerifiedAccountContact":           {"create-tenant", "create-platform-admin", "set-account-contact"},
+	"issueOperatorPersonalSetup":             {"create-tenant", "create-platform-admin", "issue-password-setup"},
+	"appendAccountPasswordAudit":             {"create-tenant", "create-platform-admin", "issue-password-setup"},
+	"CreatePlatformAdmin":                    {"create-platform-admin"},
 	"issuePasswordSetup":                     {"create-tenant", "issue-password-setup"},
 	"RebuildBrokerProjection":                {"rebuild-event-projection"},
 	"rebuildOrganizationDepartmentAncestors": {"organization-directory-write"},
@@ -122,7 +130,11 @@ func inspectSQLGoFile(root, path string, maintenanceOnly bool) ([]SQLWritePath, 
 			continue
 		}
 		name := function.Name.Name
-		if maintenanceOnly && len(sqlMaintenanceEntries[name]) == 0 {
+		entries := sqlMaintenanceEntries[name]
+		if name == "issuePasswordSetup" && path == "internal/domain/identity/password_setups.go" {
+			entries = slices.Concat(entries, []string{"create-platform-admin"})
+		}
+		if maintenanceOnly && len(entries) == 0 {
 			continue
 		}
 		mappingLiterals := sqlGoMappingLiterals(function)
@@ -148,7 +160,7 @@ func inspectSQLGoFile(root, path string, maintenanceOnly bool) ([]SQLWritePath, 
 			if err != nil {
 				// Only statement starts and known maintenance commands are inspected.
 				// Other fragments can be half of a larger SQL expression.
-				if len(sqlMaintenanceEntries[name]) != 0 || startsSQLWrite(text) {
+				if len(entries) != 0 || startsSQLWrite(text) {
 					scanErr = fmt.Errorf("%s:%d: %w", path, startLine, err)
 				}
 				return scanErr == nil
@@ -170,7 +182,7 @@ func inspectSQLGoFile(root, path string, maintenanceOnly bool) ([]SQLWritePath, 
 					})
 					continue
 				}
-				for _, entry := range sqlMaintenanceEntries[name] {
+				for _, entry := range entries {
 					paths = append(paths, SQLWritePath{
 						Kind: "maintenance", Entry: entry, Function: name, Operation: write.Operation,
 						Tables: []string{sqlBaseName(write.Table)}, Source: source,
