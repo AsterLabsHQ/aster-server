@@ -16,7 +16,7 @@ import (
 func exerciseProjectCreationPreview(t *testing.T, db *sql.DB, repo *projectfixture.World, owner, editor, foreign testworld.Actor) {
 	t.Helper()
 	ctx := t.Context()
-	must(t, repo.Identity.GrantTenantAdmin(ctx, owner.TenantID, owner.MemberID))
+	must(t, repo.BootstrapTenantAdmin(ctx, owner.TenantID, owner.MemberID))
 	space, err := repo.Definition.CreateSpace(ctx, definitionActorForTest(owner), "建项预检空间")
 	must(t, err)
 	_, err = repo.Definition.SetSpaceMember(ctx, definitionActorForTest(owner), space.ID, editor.MemberID, "member")

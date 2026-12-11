@@ -188,7 +188,7 @@ func TestProjectRoleDefaultsOnPostgres(t *testing.T) {
 		t.Fatalf("standalone task role default or its idempotency guard failed: %+v / %+v", applied, taskReplay)
 	}
 
-	must(t, repo.Identity.GrantTenantAdmin(ctx, owner.TenantID, owner.MemberID))
+	must(t, repo.BootstrapTenantAdmin(ctx, owner.TenantID, owner.MemberID))
 	scopes := []string{"work_items:read", "work_items:write"}
 	application, err := repo.OpenPlatform.CreateApplication(ctx, testSubject(owner), owner.RequestID, openplatformfixture.CreateApplicationInput{Name: "验证角色配置的应用", Scopes: scopes})
 	must(t, err)
@@ -196,7 +196,7 @@ func TestProjectRoleDefaultsOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = repo.OpenPlatform.SetApplicationProjectGrant(ctx, testSubject(owner), owner.RequestID, credential.Installation.ID, project.ID, "editor")
 	must(t, err)
-	token, err := repo.OpenPlatform.IssueApplicationToken(ctx, credential.ClientID, credential.ClientSecret, nil)
+	token, err := repo.OpenPlatform.IssueApplicationToken(ctx, credential.Installation.TenantID, credential.ClientID, credential.ClientSecret, nil)
 	must(t, err)
 	bearer, err := repo.OpenPlatform.ResolveApplicationToken(ctx, token.AccessToken)
 	must(t, err)

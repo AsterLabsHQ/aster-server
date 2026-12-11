@@ -194,7 +194,7 @@ func TestIncompleteRecordImportLimitsAreScopedAndReleasedOnPostgres(t *testing.T
 	db := pgfixture.Open(t, ctx)
 	world := projectfixture.New(db)
 	owner := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID}
-	must(t, world.Identity.GrantTenantAdmin(ctx, owner.TenantID, owner.MemberID))
+	must(t, world.BootstrapTenantAdmin(ctx, owner.TenantID, owner.MemberID))
 	first := createApplicationImportProject(t, world, owner, "Quota first")
 	second := createApplicationImportProject(t, world, owner, "Quota second")
 	third := createApplicationImportProject(t, world, owner, "Quota third")

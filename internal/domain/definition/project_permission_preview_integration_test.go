@@ -23,9 +23,9 @@ func TestProjectPermissionPreviewLiveGrantsOnPostgres(t *testing.T) {
 	db := pgfixture.Open(t, ctx)
 	repo := projectfixture.New(db)
 	owner := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID}
-	must(t, repo.Identity.GrantTenantAdmin(ctx, owner.TenantID, owner.MemberID))
+	must(t, repo.BootstrapTenantAdmin(ctx, owner.TenantID, owner.MemberID))
 	viewer, err := repo.Identity.CreateTenantMember(ctx, testSubject(owner), owner.RequestID, identityfixture.CreateTenantMemberInput{
-		Kind: identityfixture.MemberKindHuman, Name: "权限预览观察者", Issuer: "https://identity.example.test/ones", Subject: "permission-preview-viewer",
+		Kind: identityfixture.MemberKindHuman, Name: "权限预览观察者", Login: "permission-preview-viewer",
 	})
 	must(t, err)
 	team, err := repo.Identity.CreateTenantPermissionGroup(ctx, testSubject(owner), owner.RequestID, identity.CreateTenantPermissionGroupInput{

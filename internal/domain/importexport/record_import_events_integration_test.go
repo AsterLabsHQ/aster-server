@@ -24,7 +24,7 @@ func TestRecordImportWorkItemCreatedOriginAndSummaryEventOnPostgres(t *testing.T
 	repo := projectfixture.New(db)
 	importer := repo.ImportExport
 	admin := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID}
-	must(t, repo.Identity.GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
+	must(t, repo.BootstrapTenantAdmin(ctx, admin.TenantID, admin.MemberID))
 
 	space, err := repo.Definition.CreateSpace(ctx, definitionActorForTest(admin), "导入事件与订阅空间")
 	must(t, err)
@@ -224,7 +224,7 @@ func TestRecordImportAutomationIncludeImportedOnPostgres(t *testing.T) {
 	repo := projectfixture.New(db)
 	importer := repo.ImportExport
 	admin := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID}
-	must(t, repo.Identity.GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
+	must(t, repo.BootstrapTenantAdmin(ctx, admin.TenantID, admin.MemberID))
 
 	space, err := repo.Definition.CreateSpace(ctx, definitionActorForTest(admin), "导入自动化触发空间")
 	must(t, err)
@@ -387,7 +387,7 @@ func TestRecordImportCompletionNotificationAndNoPerAssigneeSpamOnPostgres(t *tes
 	importer := repo.ImportExport
 	admin := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID}
 	assignee := testworld.Actor{TenantID: admin.TenantID, MemberID: "zhou"}
-	must(t, repo.Identity.GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
+	must(t, repo.BootstrapTenantAdmin(ctx, admin.TenantID, admin.MemberID))
 
 	space, err := repo.Definition.CreateSpace(ctx, definitionActorForTest(admin), "导入通知空间")
 	must(t, err)

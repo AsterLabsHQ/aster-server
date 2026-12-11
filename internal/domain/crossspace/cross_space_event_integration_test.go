@@ -137,7 +137,7 @@ func TestCrossSpaceCustomerEventsOnPostgres(t *testing.T) {
 	pull(customer, targetFeed.ID, 3)
 
 	auditor := testworld.Actor{TenantID: owner.TenantID, MemberID: "zhou"}
-	must(t, world.Identity.GrantTenantAdmin(ctx, owner.TenantID, auditor.MemberID))
+	must(t, world.BootstrapTenantAdmin(ctx, owner.TenantID, auditor.MemberID))
 	_, err = world.Definition.SetProjectMember(ctx, definitionActor(owner), source.ID, auditor.MemberID, "admin")
 	must(t, err)
 	pull(auditor, sourceFeed.ID, 0)

@@ -109,7 +109,12 @@ func TestRecordImportExecutionSharedCreateRecordParityOnPostgres(t *testing.T) {
 	importer := repo.ImportExport
 	admin := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID}
 	editor := testworld.Actor{TenantID: admin.TenantID, MemberID: "zhou"}
-	must(t, repo.Identity.GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
+	const editorLogin = "zhou-import-fixture"
+	_, err := db.ExecContext(ctx, `UPDATE managed_logins SET login = $1
+		WHERE tenant_id = $2 AND user_id = (SELECT user_id FROM tenant_members WHERE (tenant_id,id) = ($2,$3))`,
+		editorLogin, editor.TenantID, editor.MemberID)
+	must(t, err)
+	must(t, repo.BootstrapTenantAdmin(ctx, admin.TenantID, admin.MemberID))
 
 	space, err := repo.Definition.CreateSpace(ctx, definitionActorForTest(admin), "导入创建一致性空间")
 	must(t, err)
@@ -149,7 +154,7 @@ func TestRecordImportExecutionSharedCreateRecordParityOnPostgres(t *testing.T) {
 	csvBody := strings.Join([]string{
 		"__title,__assignees,__schedule,imp_desc,imp_required_tag",
 		"标题,负责人,排期,详细描述,必填说明",
-		"对比一致性工作项," + editor.MemberID + ",2026-12-01 ~ 2026-12-10,检索关键词与摘要对齐验证,必须填写",
+		"对比一致性工作项," + editorLogin + ",2026-12-01 ~ 2026-12-10,检索关键词与摘要对齐验证,必须填写",
 		"缺少必填行," + editor.MemberID + ",2026-12-01 ~ 2026-12-10,正文,",
 		"排期倒挂行," + editor.MemberID + ",2026-12-15 ~ 2026-12-01,正文,有值",
 	}, "\n") + "\n"
@@ -266,7 +271,7 @@ func TestRecordImportExecutionParentOrderResumeAndRowFailureOnPostgres(t *testin
 	repo := projectfixture.New(db)
 	importer := repo.ImportExport
 	admin := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID}
-	must(t, repo.Identity.GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
+	must(t, repo.BootstrapTenantAdmin(ctx, admin.TenantID, admin.MemberID))
 
 	space, err := repo.Definition.CreateSpace(ctx, definitionActorForTest(admin), "导入层级与断点续跑空间")
 	must(t, err)
@@ -444,7 +449,7 @@ func TestRecordImportExecutionStalePreviewCancelIdempotencyAndConcurrencyOnPostg
 	repo := projectfixture.New(db)
 	importer := repo.ImportExport
 	admin := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID}
-	must(t, repo.Identity.GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
+	must(t, repo.BootstrapTenantAdmin(ctx, admin.TenantID, admin.MemberID))
 
 	space, err := repo.Definition.CreateSpace(ctx, definitionActorForTest(admin), "导入并发与取消空间")
 	must(t, err)
@@ -630,7 +635,7 @@ func TestRecordImportErrorReportReimportRoundTripAndAppExecutionOnPostgres(t *te
 	repo := projectfixture.New(db)
 	importer := repo.ImportExport
 	admin := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID}
-	must(t, repo.Identity.GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
+	must(t, repo.BootstrapTenantAdmin(ctx, admin.TenantID, admin.MemberID))
 
 	space, err := repo.Definition.CreateSpace(ctx, definitionActorForTest(admin), "错误报告重导与应用执行空间")
 	must(t, err)
@@ -735,7 +740,7 @@ func TestRecordImportErrorReportReimportRoundTripAndAppExecutionOnPostgres(t *te
 	must(t, err)
 	_, err = repo.OpenPlatform.SetApplicationProjectGrant(ctx, testSubject(admin), admin.RequestID, cred.Installation.ID, project.ID, "editor")
 	must(t, err)
-	tok, err := repo.OpenPlatform.IssueApplicationToken(ctx, cred.ClientID, cred.ClientSecret, []string{"work_items:write", "work_items:read"})
+	tok, err := repo.OpenPlatform.IssueApplicationToken(ctx, cred.Installation.TenantID, cred.ClientID, cred.ClientSecret, []string{"work_items:write", "work_items:read"})
 	must(t, err)
 	appActor, err := resolveInstallation(ctx, repo, tok.AccessToken)
 	must(t, err)
@@ -796,7 +801,7 @@ func TestRecordImportExecutionTimeBudgetResumesOneRowPerBatchOnPostgres(t *testi
 	repo := projectfixture.New(db)
 	importer := repo.ImportExport
 	admin := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID}
-	must(t, repo.Identity.GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
+	must(t, repo.BootstrapTenantAdmin(ctx, admin.TenantID, admin.MemberID))
 
 	space, err := repo.Definition.CreateSpace(ctx, definitionActorForTest(admin), "导入时间预算空间")
 	must(t, err)
@@ -925,7 +930,7 @@ func TestRecordImportXLSXPercentageExecutionOnPostgres(t *testing.T) {
 	repo := projectfixture.New(db)
 	importer := repo.ImportExport
 	admin := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID}
-	must(t, repo.Identity.GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
+	must(t, repo.BootstrapTenantAdmin(ctx, admin.TenantID, admin.MemberID))
 
 	space, err := repo.Definition.CreateSpace(ctx, definitionActorForTest(admin), "百分比导入空间")
 	must(t, err)

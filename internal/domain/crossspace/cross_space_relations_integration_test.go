@@ -76,7 +76,7 @@ func TestCrossSpaceRelationsOnPostgres(t *testing.T) {
 	wrongFlow.Target.WorkflowIDs = []string{"unknown"}
 	_, err = crossSpace.CreateCrossSpaceRelation(ctx, crossSpaceActor(sourceAdmin), source.ID, wrongFlow)
 	requireDomainError(t, err, http.StatusNotFound, "cross_space_relation_definition_not_found")
-	_, err = db.ExecContext(ctx, `INSERT INTO tenants (id,name) VALUES ('outside-relation-tenant','另一组织');
+	_, err = db.ExecContext(ctx, `INSERT INTO tenants (id,name, slug) VALUES ('outside-relation-tenant', '另一组织', 'outside-relation-tenant');
 		INSERT INTO spaces (tenant_id,id,name) VALUES ('outside-relation-tenant','outside-relation-space','另一空间')`)
 	must(t, err)
 	foreign := input

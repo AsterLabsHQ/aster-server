@@ -26,7 +26,7 @@ func TestCrossSpaceRelatedViewPortableFilterOnPostgres(t *testing.T) {
 	crossSpace := world.CrossSpace
 	admin := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID}
 	member := testworld.Actor{TenantID: admin.TenantID, MemberID: "zhou"}
-	must(t, world.Identity.GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
+	must(t, world.BootstrapTenantAdmin(ctx, admin.TenantID, admin.MemberID))
 	const viewID, slot, priorityKey, labelsKey, privateKey = "following", "delivery", "peer-priority", "peer-labels", "private-note"
 	leaf := func(key, kind, operator, value string) crossspacekit.CrossSpaceRelatedViewFilter {
 		filter := crossspacekit.CrossSpaceRelatedViewFilter{FieldKey: key, FieldKind: kind, Operator: operator}
@@ -222,7 +222,7 @@ func TestCrossSpaceRelatedViewPortableFilterOnPostgres(t *testing.T) {
 		_, err = world.OpenPlatform.SetApplicationProjectGrant(ctx, actorSubject(admin), admin.RequestID, appBinding.Installation.ID, project.ID, "viewer")
 		must(t, err)
 	}
-	token, err := world.OpenPlatform.IssueApplicationToken(ctx, appBinding.ClientID, appBinding.ClientSecret, scopes)
+	token, err := world.OpenPlatform.IssueApplicationToken(ctx, appBinding.Installation.TenantID, appBinding.ClientID, appBinding.ClientSecret, scopes)
 	must(t, err)
 	app, err := resolveOpenPlatformTestPrincipal(ctx, world, token.AccessToken)
 	must(t, err)
