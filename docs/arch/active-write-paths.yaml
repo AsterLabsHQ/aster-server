@@ -26,6 +26,12 @@ active_schema:
         - event_webhook_dispatch_progress
     - file: internal/platform/schema/migrations/0003_jobs_runtime.sql
       sha256: 03f379e5854c61ae9cfbe0dfc97d5774298a03fdecff39b216af9fb59b3a93cd
+    - file: internal/platform/schema/migrations/0004_attachment_metadata.sql
+      sha256: 5eebd8776a0c1bf354bf61105a1a67647041e2b14cb01621433ea42f9f44906a
+    - file: internal/platform/schema/migrations/0005_attachment_filestore.sql
+      sha256: 119edd0800788059b53bbf2f2c57cb0e6f6386a4457ac6796dcf1caa516a0a4c
+      writes:
+        - project_attachments
   added_tables:
     - name: background_job_leases
       owner: platform

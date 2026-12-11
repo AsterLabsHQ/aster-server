@@ -5,8 +5,8 @@ import (
 	"database/sql"
 )
 
-// AttachmentClaimInput identifies the staged attachment IDs to bind to one
-// work-item attachment field inside the caller's write transaction.
+// AttachmentClaimInput identifies the complete set of attachments to bind to
+// one work-item field inside the caller's write transaction.
 type AttachmentClaimInput struct {
 	TenantID       string
 	ProjectID      string

@@ -14,6 +14,7 @@ import (
 	"ones.local/backend/internal/definitionkit/configmodel"
 	"ones.local/backend/internal/domain/planning"
 	"ones.local/backend/internal/testworld"
+	"ones.local/backend/internal/testworld/attachmentfixture"
 	"ones.local/backend/internal/testworld/projectfixture"
 	"ones.local/backend/internal/workitemkit"
 )
@@ -111,8 +112,7 @@ func exerciseTaskTemplateDefaults(t *testing.T, db *sql.DB, repo *projectfixture
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_record_task_template")
 
 	const fileText = "需要复核的现场凭证"
-	file, err := repo.WorkItems.UploadWorkItemAttachment(ctx, workItemActor(admin), project.ID, "凭证.txt", []byte(fileText))
-	must(t, err)
+	file := attachmentfixture.Upload(t, repo.WorkItems, workItemActor(admin), project.ID, "凭证.txt", []byte(fileText))
 	fileValue, err := json.Marshal([]string{file.ID})
 	must(t, err)
 	create.Title = "交付后复核"
@@ -153,10 +153,10 @@ func exerciseTaskTemplateDefaults(t *testing.T, db *sql.DB, repo *projectfixture
 		!slices.Equal(review.PredecessorIDs, []string{built.ID}) || !bytes.Equal(review.Values["evidence"], fileValue) {
 		t.Fatalf("override did not preserve the selected children, dependency and attachment: build=%+v review=%+v", built, review)
 	}
-	attachment, data, err := repo.WorkItems.DownloadWorkItemAttachment(ctx, workItemActor(admin), project.ID, review.ID, file.ID)
+	attachment, err := repo.WorkItems.DownloadWorkItemAttachment(ctx, workItemActor(admin), project.ID, review.ID, file.ID)
 	must(t, err)
-	if attachment.ID != file.ID || string(data) != fileText {
-		t.Fatalf("attachment claim did not address the generated reviewer: metadata=%+v bytes=%q", attachment, data)
+	if data := attachmentfixture.Download(t, attachment.Download); attachment.Attachment.ID != file.ID || string(data) != fileText {
+		t.Fatalf("attachment claim did not address the generated reviewer: metadata=%+v bytes=%q", attachment.Attachment, data)
 	}
 	if after := counts(); after[0] != before[0]+3 || after[1] != before[1]+1 || after[2] != before[2]+1 || after[3] != before[3]+1 ||
 		after[4] != before[4]+4 || after[5] != before[5]+4 {
@@ -169,8 +169,7 @@ func exerciseTaskTemplateDefaults(t *testing.T, db *sql.DB, repo *projectfixture
 		t.Fatalf("retry did not return the original attachment-bearing children: %+v", replayed)
 	}
 
-	manualFile, err := repo.WorkItems.UploadWorkItemAttachment(ctx, workItemActor(admin), project.ID, "手工凭证.txt", []byte("另一个凭证"))
-	must(t, err)
+	manualFile := attachmentfixture.Upload(t, repo.WorkItems, workItemActor(admin), project.ID, "手工凭证.txt", []byte("另一个凭证"))
 	manualValue, err := json.Marshal([]string{manualFile.ID})
 	must(t, err)
 	apply := planning.ApplyTaskTemplateInput{ExpectedConfigRevision: &config.Revision,
@@ -221,8 +220,7 @@ func exerciseTaskTemplateDefaults(t *testing.T, db *sql.DB, repo *projectfixture
 	}
 	_, err = repo.Definition.PublishConfig(ctx, definitionActorForTest(admin), clone.ID, projectContent(clonedConfig))
 	must(t, err)
-	cloneFile, err := repo.WorkItems.UploadWorkItemAttachment(ctx, workItemActor(admin), clone.ID, "默认凭证.txt", []byte("克隆项目凭证"))
-	must(t, err)
+	cloneFile := attachmentfixture.Upload(t, repo.WorkItems, workItemActor(admin), clone.ID, "默认凭证.txt", []byte("克隆项目凭证"))
 	cloneValue, err := json.Marshal([]string{cloneFile.ID})
 	must(t, err)
 	cloneWithInputs, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), clone.ID, workitemkit.CreateWorkItemInput{TypeID: "delivery", Title: "默认模板携带凭证",
@@ -230,9 +228,9 @@ func exerciseTaskTemplateDefaults(t *testing.T, db *sql.DB, repo *projectfixture
 	}, "clone-default-inputs")
 	must(t, err)
 	cloneChildIDs := requireCreatedTaskPack(t, cloneWithInputs, "with-evidence", 2)
-	_, cloneBytes, err := repo.WorkItems.DownloadWorkItemAttachment(ctx, workItemActor(admin), clone.ID, cloneChildIDs[1], cloneFile.ID)
+	cloneDownload, err := repo.WorkItems.DownloadWorkItemAttachment(ctx, workItemActor(admin), clone.ID, cloneChildIDs[1], cloneFile.ID)
 	must(t, err)
-	if string(cloneBytes) != "克隆项目凭证" {
+	if cloneBytes := attachmentfixture.Download(t, cloneDownload.Download); string(cloneBytes) != "克隆项目凭证" {
 		t.Fatalf("default pack did not claim its own project's runtime attachment: %q", cloneBytes)
 	}
 

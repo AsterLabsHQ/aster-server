@@ -160,6 +160,23 @@ jobs:
           pwsh -NoProfile -File scripts/task.ps1 -Task check-schema -BackendDir . `
             -DatabaseUrl "postgres://ones:ones_ci_password@127.0.0.1:5432/ones_test?sslmode=disable"
 
+      - name: MinIO signed attachment upload and download contract
+        shell: bash
+        env:
+          ONES_FILESTORE_TEST_S3_ENDPOINT: http://127.0.0.1:9000
+          ONES_FILESTORE_TEST_S3_ACCESS_KEY: ones_ci_minio
+          ONES_FILESTORE_TEST_S3_SECRET_KEY: ones_ci_minio_password
+        run: |
+          set -euo pipefail
+          docker run -d --rm --name aster-ci-minio -p 127.0.0.1:9000:9000 \
+            -e "MINIO_ROOT_USER=$ONES_FILESTORE_TEST_S3_ACCESS_KEY" \
+            -e "MINIO_ROOT_PASSWORD=$ONES_FILESTORE_TEST_S3_SECRET_KEY" \
+            minio/minio@sha256:a1ea29fa28355559ef137d71fc570e508a214ec84ff8083e39bc5428980b015e server /data
+          trap 'docker stop aster-ci-minio >/dev/null' EXIT
+          curl --fail --show-error --silent --retry 20 --retry-delay 1 --retry-connrefused \
+            http://127.0.0.1:9000/minio/health/ready
+          go test -mod=readonly -tags minio -count=1 -run '^TestMinIOAttachmentContract$' -v ./internal/platform/filestore
+
       - name: Full PostgreSQL regression with exact skip guard (exclusive template-filecopy)
         shell: pwsh
         env:

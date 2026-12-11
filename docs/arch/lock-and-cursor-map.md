@@ -24,6 +24,7 @@
 | 自动化事件、日期及度量任务 | 事件 worker 先共享锁定候选项目，再尝试项目级消费者 advisory lock。持锁按流序号和规则 ID 重选候选。发通知和渠道投递共享锁住来源工作项，普通改字段加目标行写锁。来源正在写入时等待该工作项，其他副本跳过忙碌项目。流程和创建命令另起排他项目事务。规则仍校验存活安装及当前编辑授权。日期任务以项目锁领取，度量计划投递使用独立保存点和按项目排序的受众证明。 [事件 worker](../../internal/domain/automation/worker.go) · [规则执行授权](../../internal/domain/automation/executor_grant.go) · [日期领取](../../internal/domain/automation/automation_deadline.go) · [度量权限](../../internal/query/metrics/notification_digest.go) |
 | 未读通知合并和标已读 | 先锁定各自的业务及授权范围，再依序取得项目与收件人对应的通知事务锁，最后匹配、写入或标记通知头。 [通知事务锁](../../internal/domain/notification/member_notification_merge.go#L34) · [标已读](../../internal/domain/notification/member_notifications.go#L219) |
 | Webhook 入队、出站和通知渠道 | 按订阅排他 `SKIP LOCKED` 领取出箱扫描范围；Webhook 投递按 `(outbox_position, id)` 锁定单条到期候选，并在锁内复核授权及期限，据此发放租约或终结失效记录。发出前复核租约、活动范围及客户载荷，完成时在锁内再次核对租约。批量归档可以独立运行。通知渠道持渠道配置及项目共享锁进行本地复核，发送和收尾凭租约区分。 [Webhook 入队](../../internal/domain/openplatform/webhook_delivery_enqueue.go#L52) · [投递领取](../../internal/domain/openplatform/webhook_delivery_worker.go#L36) · [通知渠道](../../internal/domain/notification/notification_channel_delivery.go#L68) |
+| 附件迁移与回收 | 迁移在 `project_attachments` 表的排他锁内逐个核验旧正文。只有外部对象写入并校验成功后才更新该行元数据，全部完成后删除正文列。迁移失败保留原正文，重试可复用已经校验的外部对象。日常回收通过 `FOR UPDATE SKIP LOCKED` 取得已到期附件，持行锁完成有时限的外部删除。 [迁移](../../internal/platform/schema/legacy_attachments.go) · [回收](../../internal/domain/workitem/attachment_cleanup.go) |
 | 搜索、视图和投影重建 | 搜索重建对项目与目录对象分批取排他锁，涉及视图受众时根据视图作用域按 ID 共享锁定所需组。事件投影单记录锁分区 offset，重建路径同时锁 inbox 和 counts 两张表，按本地入箱历史重新计算。 [索引重建](../../internal/domain/search/reindex.go#L139) · [视图受众](../../internal/domain/views/project_view_commands.go#L433) · [投影重建](../../internal/eventkit/projection_rebuild.go#L17) |
 | 初建和演示数据种子 | 迁移与 `SeedDemo` 使用各自固定事务 advisory lock。迁移事务加载基线和必要节假日数据。演示与基准造数属于受控入口，触发器与外键带来的后续写入应计入实际写集合。 [迁移和种子](../../internal/platform/schema/migrate.go#L34) |
 
@@ -55,7 +56,7 @@ Wave C 下沉项目锁时，必须重新核对同一事务连续追加多批通�
 
 **事务边界。** 提交前从本事务可见的发件行构造队列，保存点回滚丢弃的发件不会进入队列或占用提交序号。订阅和规则就绪水位在业务授权锁之后、事件流锁之内读取。空流可持有零水位，首个事件从一开始。中继队列保存事务追踪上下文，Kafka 发布和消费沿该上下文衔接。
 
-**数据库升级。** 暂停上一版本所有事件写入与消费进程，包括 API 写入、流程任务、发布中继、Webhook 和自动化 worker，再运行迁移。0002 保留原始发件位置的索引并一次性转换订阅与后台水位。新进程的就绪检查要求两笔迁移均已登记。 [迁移](../../internal/platform/schema/migrations/0002_event_stream.sql) · [就绪检查](../../internal/platform/schema/runtime_schema.go)
+**数据库升级。** 暂停上一版本所有事件写入与消费进程，包括 API 写入、流程任务、发布中继、Webhook 和自动化 worker，再运行迁移。0002 保留原始发件位置的索引并一次性转换订阅与后台水位。新进程的就绪检查要求当前版本的全部迁移均已登记。 [迁移](../../internal/platform/schema/migrations/0002_event_stream.sql) · [就绪检查](../../internal/platform/schema/runtime_schema.go)
 ## 黄金链 1　导入逐行创建工作项并生成交付物
 
 1. 安装或成员通过导入会话预览并提交，`ApplyRecordImport` 复核预览标识、会话和当前 `work_items:write` 权限，将符合条件的行放入待处理状态。响应是会话执行状态。worker 由 `ones run-workflow-jobs` 调度。 [路由](../../internal/api/authorization_http_routes.go#L551) · [提交处理](../../internal/api/importexport/record_import.go#L274) · [事务入口](../../internal/domain/importexport/execution.go#L36) · [worker](../../cmd/ones/workflow_jobs.go#L36)

@@ -14,9 +14,11 @@ import (
 )
 
 const (
-	baselineName    = "0001_baseline.sql"
-	eventStreamName = "0002_event_stream.sql"
-	jobsRuntimeName = "0003_jobs_runtime.sql"
+	baselineName             = "0001_baseline.sql"
+	eventStreamName          = "0002_event_stream.sql"
+	jobsRuntimeName          = "0003_jobs_runtime.sql"
+	attachmentMetadataName   = "0004_attachment_metadata.sql"
+	attachmentBodyRetireName = "0005_attachment_filestore.sql"
 
 	DemoTenantID  = "demo"
 	DemoMemberID  = "producer"
@@ -32,6 +34,12 @@ var eventStreamSQL string
 //go:embed migrations/0003_jobs_runtime.sql
 var jobsRuntimeSQL string
 
+//go:embed migrations/0004_attachment_metadata.sql
+var attachmentMetadataSQL string
+
+//go:embed migrations/0005_attachment_filestore.sql
+var attachmentBodyRetireSQL string
+
 //go:embed demo.sql
 var demoSQL string
 
@@ -40,6 +48,16 @@ var demoSQL string
 type MigrationHook func(ctx context.Context, tx *sql.Tx) error
 
 func Migrate(ctx context.Context, db *sql.DB, hooks ...MigrationHook) error {
+	return migrate(ctx, db, nil, hooks)
+}
+
+// MigrateWithAttachmentStore preserves existing attachment bodies in external
+// storage before enabling the external-only PostgreSQL schema.
+func MigrateWithAttachmentStore(ctx context.Context, db *sql.DB, importAttachment AttachmentImportFunc, hooks ...MigrationHook) error {
+	return migrate(ctx, db, importAttachment, hooks)
+}
+
+func migrate(ctx context.Context, db *sql.DB, importAttachment AttachmentImportFunc, hooks []MigrationHook) error {
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -67,6 +85,21 @@ func Migrate(ctx context.Context, db *sql.DB, hooks ...MigrationHook) error {
 	}
 	if err := applyMigration(ctx, tx, jobsRuntimeName, jobsRuntimeSQL, func() error {
 		_, err := tx.ExecContext(ctx, jobsRuntimeSQL)
+		return err
+	}); err != nil {
+		return err
+	}
+	if err := applyMigration(ctx, tx, attachmentMetadataName, attachmentMetadataSQL, func() error {
+		_, err := tx.ExecContext(ctx, attachmentMetadataSQL)
+		return err
+	}); err != nil {
+		return err
+	}
+	if err := applyMigration(ctx, tx, attachmentBodyRetireName, attachmentBodyRetireSQL, func() error {
+		if err := evacuateAttachmentBodies(ctx, tx, importAttachment); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, attachmentBodyRetireSQL)
 		return err
 	}); err != nil {
 		return err

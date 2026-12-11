@@ -19,6 +19,7 @@ import (
 	"ones.local/backend/internal/notificationkit"
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/platform/errs"
+	"ones.local/backend/internal/platform/filestore"
 	"ones.local/backend/internal/platform/validate"
 	"ones.local/backend/internal/reviewkit"
 	"ones.local/backend/internal/searchkit"
@@ -185,6 +186,11 @@ func WithNotificationWriter(writer notificationkit.Writer) Option {
 	return func(s *Service) { s.notifications = writer }
 }
 
+// WithFileStore connects attachment metadata to its external object store.
+func WithFileStore(store filestore.Store) Option {
+	return func(s *Service) { s.files = store }
+}
+
 // Service owns work-item core writes, lifecycle/recycle bin, batch commands,
 // node flow execution & intents, workflow migration, collaboration (comments,
 // @-mentions, followers), project attachments, project role default bindings,
@@ -202,6 +208,7 @@ type Service struct {
 	planningHooks      workitemkit.PlanningHooks
 	notificationIntent workitemkit.NotificationIntentReader
 	notifications      notificationkit.Writer
+	files              filestore.Store
 }
 
 // NewService constructs a workitem Service backed by tx and options.

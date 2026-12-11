@@ -7,6 +7,7 @@ import (
 	domainworkitem "ones.local/backend/internal/domain/workitem"
 	"ones.local/backend/internal/platform/schema"
 	"ones.local/backend/internal/testworld"
+	"ones.local/backend/internal/testworld/attachmentfixture"
 	"ones.local/backend/internal/testworld/pgfixture"
 	"ones.local/backend/internal/testworld/projectfixture"
 	"ones.local/backend/internal/workitemkit"
@@ -20,7 +21,7 @@ import (
 func TestRecordBatchTransitionAttachmentClaimsOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := pgfixture.Open(t, ctx)
-	world := projectfixture.New(db)
+	world := projectfixture.New(db, domainworkitem.WithFileStore(attachmentfixture.Open(t, nil)))
 	owner := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID}
 	qa := testworld.Actor{TenantID: owner.TenantID, MemberID: "zhou"}
 	space, err := world.Definition.CreateSpace(ctx, definitionActorForAPITest(t, owner), "批量流转附件表单空间")
@@ -92,7 +93,10 @@ func TestRecordBatchTransitionAttachmentClaimsOnPostgres(t *testing.T) {
 		t.Fatalf("independent per-row files did not pass preflight: %+v", preview)
 	}
 	assertUnchanged()
-	_, err = db.ExecContext(ctx, `UPDATE project_attachments SET expires_at=uploaded_at+interval '1 microsecond'
+	_, err = db.ExecContext(ctx, `UPDATE project_attachments
+		SET uploaded_at=statement_timestamp()-interval '25 hours', upload_expires_at=statement_timestamp()-interval '24 hours',
+			confirmed_at=statement_timestamp()-interval '25 hours', expires_at=statement_timestamp()-interval '1 hour',
+			recycle_at=statement_timestamp()-interval '1 hour'
 		WHERE (tenant_id,project_id,id)=($1,$2,$3)`, owner.TenantID, project.ID, expiresBeforeApply.ID)
 	must(t, err)
 	stale.PreviewHash, stale.IdempotencyKey = preview.PreviewHash, "expired-batch-attachment"

@@ -548,7 +548,7 @@ func checkUnavailableAttachmentSubmission(ctx context.Context, tx *sql.Tx, tenan
 		}
 		var claimed int
 		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM project_attachments
-			WHERE (tenant_id, project_id, record_id, field_id) = ($1, $2, $3, $4) AND id = ANY($5::text[])`,
+			WHERE (tenant_id, project_id, record_id, field_id) = ($1, $2, $3, $4) AND detached_at IS NULL AND id = ANY($5::text[])`,
 			tenantID, projectID, record.ID, field.ID, ids).Scan(&claimed); err != nil {
 			return err
 		}
@@ -815,7 +815,7 @@ func recordContentChanges(before, after Record, fieldIDs []string) []RecordHisto
 
 const previewRecordAttachmentsSQL = `SELECT count(*) FROM project_attachments
 WHERE (tenant_id, project_id) = ($1, $2) AND id = ANY($5::text[])
-	AND ((record_id, field_id) = ($3, $4) OR (` + stagedRecordAttachmentClaimableSQL + `))`
+	AND (((record_id, field_id) = ($3, $4) AND detached_at IS NULL) OR (` + stagedRecordAttachmentClaimableSQL + `))`
 
 func claimRecordAttachments(ctx context.Context, tx *sql.Tx, actor Actor, projectID string, record Record, changedIDs []string) error {
 	return updateRecordAttachmentClaims(ctx, tx, actor, projectID, record, changedIDs, false, nil)
@@ -854,16 +854,12 @@ func updateRecordAttachmentClaims(ctx context.Context, tx *sql.Tx, actor Actor, 
 	var claims []workitemkit.AttachmentClaimInput
 	var claimIDs []string
 	for _, fieldID := range fields {
-		raw := record.Values[fieldID]
-		if raw == nil || recordValueCleared(raw) {
-			continue
-		}
-		ids, err := parseAttachmentFieldIDs(raw)
-		if err != nil {
-			return err
-		}
-		if len(ids) == 0 {
-			continue
+		var ids []string
+		if raw := record.Values[fieldID]; raw != nil && !recordValueCleared(raw) {
+			ids, err = parseAttachmentFieldIDs(raw)
+			if err != nil {
+				return err
+			}
 		}
 		if rowClaims != nil {
 			slot := record.ID + "\x00" + fieldID
@@ -878,6 +874,9 @@ func updateRecordAttachmentClaims(ctx context.Context, tx *sql.Tx, actor Actor, 
 			}
 		}
 		if preview {
+			if len(ids) == 0 {
+				continue
+			}
 			var valid int
 			if err := tx.QueryRowContext(ctx, previewRecordAttachmentsSQL,
 				actor.TenantID(), projectID, record.ID, fieldID, ids, memberID, installationID).Scan(&valid); err != nil {
@@ -934,7 +933,7 @@ func checkPinnedAttachmentForms(ctx context.Context, tx *sql.Tx, tenantID, proje
 			jsonb_array_length(prefill.ids) BETWEEN 1 AND $7
 			AND jsonb_array_length(prefill.ids) = (SELECT count(*) FROM project_attachments a
 				WHERE (a.tenant_id, a.project_id, a.record_id, a.field_id) = (r.tenant_id, r.project_id, r.id, field.definition->>'id')
-				AND prefill.ids ? a.id)
+				AND a.detached_at IS NULL AND prefill.ids ? a.id)
 			ELSE false END)
 	) blocked ON blocked.forms IS NOT NULL
 	WHERE (r.tenant_id, r.project_id, r.type_id) = ($1, $2, $3)

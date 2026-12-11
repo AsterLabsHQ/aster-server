@@ -1,7 +1,6 @@
 package workitem
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -18,6 +17,7 @@ import (
 	"ones.local/backend/internal/crossspacekit"
 	domain "ones.local/backend/internal/domain/workitem"
 	"ones.local/backend/internal/platform/errs"
+	"ones.local/backend/internal/platform/filestore"
 	"ones.local/backend/internal/workitemkit"
 )
 
@@ -27,7 +27,6 @@ type stubService struct {
 	followers     domain.RecordFollowerPage
 	followed      domain.FollowedRecordPage
 	attachment    domain.WorkItemAttachment
-	attachmentB   []byte
 	bindings      domain.ProjectRoleDefaultBindings
 	linkPage      domain.RecordLinkPage
 	link          domain.Link
@@ -55,8 +54,6 @@ type stubService struct {
 	lastFollowing     bool
 	lastIdempotency   string
 	lastDeleteRev     int64
-	lastUploadName    string
-	lastUploadBytes   []byte
 	lastDownloadID    string
 	lastReplaceInput  domain.ReplaceProjectRoleDefaultBindingsInput
 	lastLinkQuery     domain.RecordLinkQueryInput
@@ -120,14 +117,17 @@ func (s *stubService) FollowedRecords(_ context.Context, _ domain.Actor, _ domai
 	return s.followed, s.err
 }
 
-func (s *stubService) UploadWorkItemAttachment(_ context.Context, _ domain.Actor, projectID, fileName string, content []byte) (domain.WorkItemAttachment, error) {
-	s.lastProjectID, s.lastUploadName, s.lastUploadBytes = projectID, fileName, content
+func (s *stubService) InitiateWorkItemAttachment(context.Context, domain.Actor, string, domain.WorkItemAttachmentUploadInput) (domain.WorkItemAttachmentUpload, error) {
+	return domain.WorkItemAttachmentUpload{Attachment: s.attachment}, s.err
+}
+
+func (s *stubService) ConfirmWorkItemAttachment(context.Context, domain.Actor, string, string) (domain.WorkItemAttachment, error) {
 	return s.attachment, s.err
 }
 
-func (s *stubService) DownloadWorkItemAttachment(_ context.Context, _ domain.Actor, projectID, recordID, attachmentID string) (domain.WorkItemAttachment, []byte, error) {
+func (s *stubService) DownloadWorkItemAttachment(_ context.Context, _ domain.Actor, projectID, recordID, attachmentID string) (domain.WorkItemAttachmentDownload, error) {
 	s.lastProjectID, s.lastRecordID, s.lastDownloadID = projectID, recordID, attachmentID
-	return s.attachment, s.attachmentB, s.err
+	return domain.WorkItemAttachmentDownload{Attachment: s.attachment, Download: filestore.SignedRequest{URL: "https://files.example.test/signed"}}, s.err
 }
 
 func (s *stubService) ProjectRoleDefaultBindings(_ context.Context, _ domain.Actor, projectID string) (domain.ProjectRoleDefaultBindings, error) {
@@ -484,7 +484,7 @@ func newTestServer(t *testing.T, svc Service, actor domain.Actor) *kratoshttp.Se
 	bind(http.MethodPut, "/api/v1/projects/{projectId}/records/{recordId}/followers/{memberId}", h.FollowRecord)
 	bind(http.MethodDelete, "/api/v1/projects/{projectId}/records/{recordId}/followers/{memberId}", h.UnfollowRecord)
 	bind(http.MethodGet, "/api/v1/me/followed-records", h.FollowedRecords)
-	bind(http.MethodPost, "/api/v1/projects/{projectId}/attachments", h.UploadWorkItemAttachment)
+	bind(http.MethodPost, "/api/v1/projects/{projectId}/attachments", h.InitiateWorkItemAttachment)
 	bind(http.MethodGet, "/api/v1/projects/{projectId}/records/{recordId}/attachments/{attachmentId}", h.DownloadWorkItemAttachment)
 	bind(http.MethodGet, "/api/v1/projects/{projectId}/role-default-bindings", h.ProjectRoleDefaultBindings)
 	bind(http.MethodPut, "/api/v1/projects/{projectId}/role-default-bindings", h.ReplaceProjectRoleDefaultBindings)
@@ -505,10 +505,9 @@ func newTestServer(t *testing.T, svc Service, actor domain.Actor) *kratoshttp.Se
 func TestWorkItemHandlerRoutesAndValidation(t *testing.T) {
 	actor := testActor(t)
 	stub := &stubService{
-		comment:     domain.RecordComment{ID: "019b76da-a803-7a87-858d-000000000001", Body: "ok", Revision: 1},
-		attachment:  domain.WorkItemAttachment{ID: "att-1", FileName: "spec.txt", SizeBytes: 4},
-		attachmentB: []byte("data"),
-		bindings:    domain.ProjectRoleDefaultBindings{Revision: 1, Keys: []string{"qa"}, Bindings: []domain.ProjectRoleDefaultBinding{}},
+		comment:    domain.RecordComment{ID: "019b76da-a803-7a87-858d-000000000001", Body: "ok", Revision: 1},
+		attachment: domain.WorkItemAttachment{ID: "att-1", FileName: "spec.txt", SizeBytes: 4},
+		bindings:   domain.ProjectRoleDefaultBindings{Revision: 1, Keys: []string{"qa"}, Bindings: []domain.ProjectRoleDefaultBinding{}},
 	}
 	srv := newTestServer(t, stub, actor)
 
@@ -531,23 +530,13 @@ func TestWorkItemHandlerRoutesAndValidation(t *testing.T) {
 		}
 	})
 
-	t.Run("download attachment sets content-disposition and nosniff", func(t *testing.T) {
+	t.Run("download attachment returns a non-cacheable grant", func(t *testing.T) {
 		req := httptest.NewRequest(http.MethodGet, "/api/v1/projects/p1/records/r1/attachments/att-1", nil)
 		rec := httptest.NewRecorder()
 		srv.ServeHTTP(rec, req)
-		if rec.Code != http.StatusOK || rec.Header().Get("X-Content-Type-Options") != "nosniff" ||
-			!strings.Contains(rec.Header().Get("Content-Disposition"), "spec.txt") || !bytes.Equal(rec.Body.Bytes(), []byte("data")) {
+		if rec.Code != http.StatusOK || rec.Header().Get("Cache-Control") != "no-store" ||
+			!strings.Contains(rec.Body.String(), "spec.txt") || !strings.Contains(rec.Body.String(), "https://files.example.test/signed") {
 			t.Fatalf("unexpected download response %d headers=%v body=%q", rec.Code, rec.Header(), rec.Body.String())
-		}
-	})
-
-	t.Run("upload attachment rejects unsupported media type", func(t *testing.T) {
-		req := httptest.NewRequest(http.MethodPost, "/api/v1/projects/p1/attachments?fileName=a.txt", strings.NewReader("abc"))
-		req.Header.Set("Content-Type", "text/plain")
-		rec := httptest.NewRecorder()
-		srv.ServeHTTP(rec, req)
-		if rec.Code != http.StatusUnsupportedMediaType {
-			t.Fatalf("expected 415, got %d body=%s", rec.Code, rec.Body.String())
 		}
 	})
 
