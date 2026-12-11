@@ -3,13 +3,7 @@ package openplatform_test
 import (
 	"bytes"
 	"context"
-	"crypto/aes"
-	"crypto/cipher"
-	"crypto/hmac"
-	"crypto/sha256"
 	"database/sql"
-	"encoding/base64"
-	"encoding/binary"
 	"encoding/json"
 	"net/http"
 	"reflect"
@@ -168,9 +162,6 @@ func TestEventSubscriptionAndWebhookFollowProjectCommitOrderOnPostgres(t *testin
 	}
 	f.publish(t, "before-split-commit", true, time.Now().UTC())
 	beforeSplit := read(pull, pull.StartCursor, "before-split-commit")
-	read(pull, legacySubscriptionCursor(t, f, pull, "", ""), "before-split-commit")
-	legacyDelivered := legacySubscriptionCursor(t, f, pull, "", "before-split-commit")
-	legacyCheckpoint := legacySubscriptionCursor(t, f, pull, "before-split-commit", "")
 	checkpoint, err := f.service.EventSubscriptionCheckpoint(f.ctx, f.reader, pull.ID)
 	mustOpenPlatform(t, err)
 	mustOpenPlatform(t, f.service.EnqueueWebhookDeliveries(f.ctx))
@@ -203,13 +194,6 @@ func TestEventSubscriptionAndWebhookFollowProjectCommitOrderOnPostgres(t *testin
 	}
 	f.publish(t, highRaw, true, time.Now().UTC())
 	firstPage := read(pull, beforeSplit, highRaw)
-	upgraded := read(pull, legacyDelivered, highRaw)
-	read(pull, legacyCheckpoint, highRaw)
-	token, err := base64.RawURLEncoding.DecodeString(upgraded)
-	mustOpenPlatform(t, err)
-	if token[0] != 5 {
-		t.Fatalf("legacy consumer did not receive a v5 continuation: byte %d", token[0])
-	}
 	read(pull, checkpoint.Cursor, highRaw)
 	idle := read(pull, firstPage, "")
 	mustOpenPlatform(t, f.service.EnqueueWebhookDeliveries(f.ctx))
@@ -217,7 +201,6 @@ func TestEventSubscriptionAndWebhookFollowProjectCommitOrderOnPostgres(t *testin
 	close(commit)
 	mustOpenPlatform(t, <-finished)
 	lastPage := read(pull, idle, lowRaw)
-	read(pull, upgraded, lowRaw)
 	read(pull, lastPage, "")
 
 	mustOpenPlatform(t, f.service.EnqueueWebhookDeliveries(f.ctx))
@@ -271,42 +254,6 @@ func TestEventSubscriptionAndWebhookFollowProjectCommitOrderOnPostgres(t *testin
 	if lease != nil {
 		t.Fatalf("a revoked webhook was still deliverable: %+v", lease)
 	}
-}
-
-func legacySubscriptionCursor(t *testing.T, f eventTestFixture, subscription openplatform.EventSubscription, floorID, deliveredID string) string {
-	t.Helper()
-	const domain = "event-cursor-v4"
-	tenant := f.owner.TenantID()
-	var key []byte
-	var authorization, floor, deliveredPosition int64
-	mustOpenPlatform(t, f.db.QueryRowContext(f.ctx, `SELECT cursor_key, authorization_id, start_position FROM event_subscriptions
-		WHERE (tenant_id,id)=($1,$2)`, tenant, subscription.ID).Scan(&key, &authorization, &floor))
-	if floorID != "" {
-		mustOpenPlatform(t, f.db.QueryRowContext(f.ctx, `SELECT position FROM event_outbox WHERE event_id=$1`, floorID).Scan(&floor))
-	}
-	if deliveredID != "" {
-		mustOpenPlatform(t, f.db.QueryRowContext(f.ctx, `SELECT position FROM event_outbox WHERE event_id=$1`, deliveredID).Scan(&deliveredPosition))
-		if deliveredPosition <= floor {
-			t.Fatal("fixture cannot represent its delivered event in a legacy v4 cursor")
-		}
-	}
-	mac := hmac.New(sha256.New, key)
-	mac.Write([]byte("event-cursor-encryption-v2\x00" + domain))
-	block, err := aes.NewCipher(mac.Sum(nil))
-	mustOpenPlatform(t, err)
-	aead, err := cipher.NewGCMWithRandomNonce(block)
-	mustOpenPlatform(t, err)
-	aad := binary.BigEndian.AppendUint64([]byte(domain+"\x00"+tenant+"\x00"+f.project+"\x00"+subscription.ID+"\x00"), uint64(authorization))
-	var payload [17 + 128 + sha256.Size]byte
-	binary.BigEndian.PutUint64(payload[:8], uint64(floor))
-	binary.BigEndian.PutUint64(payload[8:16], uint64(deliveredPosition))
-	payload[16] = byte(len(deliveredID))
-	copy(payload[17:145], deliveredID)
-	if floorID != "" || deliveredID != "" {
-		reader := sha256.Sum256([]byte("installation\x00" + f.installation))
-		copy(payload[145:], reader[:])
-	}
-	return base64.RawURLEncoding.EncodeToString(aead.Seal([]byte{4}, nil, payload[:], aad))
 }
 
 func TestSubscriptionActivationWaitsForProjectStreamFenceOnPostgres(t *testing.T) {

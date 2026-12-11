@@ -2226,11 +2226,15 @@ CREATE TABLE event_relay_queue (
     published_at timestamp with time zone,
     blocked_at timestamp with time zone,
     blocked_reason text,
+    outbox_position bigint,
+    trace_parent text,
+    trace_state text,
     CONSTRAINT event_relay_queue_attempt_count_check CHECK ((attempt_count >= 0)),
     CONSTRAINT event_relay_queue_blocked_reason_check CHECK ((blocked_reason = 'invalid_metadata'::text)),
     CONSTRAINT event_relay_queue_check CHECK (((lease_token IS NULL) OR ((published_at IS NULL) AND (blocked_at IS NULL) AND (attempt_count > 0)))),
     CONSTRAINT event_relay_queue_check1 CHECK (((blocked_at IS NULL) = (blocked_reason IS NULL))),
     CONSTRAINT event_relay_queue_check2 CHECK (((blocked_at IS NULL) OR (published_at IS NULL))),
+    CONSTRAINT event_relay_queue_outbox_position_check CHECK ((outbox_position > 0)),
     CONSTRAINT event_relay_queue_schema_version_check CHECK ((schema_version > 0)),
     CONSTRAINT event_relay_queue_stream_sequence_check CHECK ((stream_sequence > 0))
 );
@@ -2240,7 +2244,7 @@ CREATE TABLE event_relay_streams (
     scope_kind text NOT NULL,
     scope_id text NOT NULL,
     last_sequence bigint NOT NULL,
-    CONSTRAINT event_relay_streams_last_sequence_check CHECK ((last_sequence > 0)),
+    CONSTRAINT event_relay_streams_last_sequence_check CHECK ((last_sequence >= 0)),
     CONSTRAINT event_relay_streams_scope_kind_check CHECK ((scope_kind = ANY (ARRAY['project'::text, 'space'::text])))
 );
 
@@ -2254,7 +2258,7 @@ CREATE TABLE event_subscriptions (
     endpoint_url text,
     signing_seed bytea,
     cursor_key bytea NOT NULL,
-    start_position bigint NOT NULL,
+    start_sequence bigint NOT NULL,
     state text NOT NULL,
     created_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
     activated_at timestamp with time zone,
@@ -2264,12 +2268,12 @@ CREATE TABLE event_subscriptions (
     CONSTRAINT event_subscriptions_check1 CHECK (((state = 'revoked'::text) OR ((endpoint_url IS NULL) = (signing_seed IS NULL)))),
     CONSTRAINT event_subscriptions_check2 CHECK (((state <> 'revoked'::text) OR (signing_seed IS NULL))),
     CONSTRAINT event_subscriptions_check3 CHECK (((state <> 'active'::text) OR (activated_at IS NOT NULL))),
-    CONSTRAINT event_subscriptions_check4 CHECK (((state <> 'pending_verification'::text) OR ((activated_at IS NULL) AND (endpoint_url IS NOT NULL) AND (start_position = 0)))),
+    CONSTRAINT event_subscriptions_check4 CHECK (((state <> 'pending_verification'::text) OR ((activated_at IS NULL) AND (endpoint_url IS NOT NULL) AND (start_sequence = 0)))),
     CONSTRAINT event_subscriptions_cursor_key_check CHECK ((octet_length(cursor_key) = 32)),
     CONSTRAINT event_subscriptions_endpoint_url_check CHECK (((char_length(endpoint_url) >= 1) AND (char_length(endpoint_url) <= 2048))),
     CONSTRAINT event_subscriptions_event_types_check CHECK (((cardinality(event_types) >= 1) AND (cardinality(event_types) <= 32) AND (array_position(event_types, NULL::text) IS NULL))),
     CONSTRAINT event_subscriptions_signing_seed_check CHECK ((octet_length(signing_seed) = 32)),
-    CONSTRAINT event_subscriptions_start_position_check CHECK ((start_position >= 0)),
+    CONSTRAINT event_subscriptions_start_sequence_check CHECK ((start_sequence >= 0)),
     CONSTRAINT event_subscriptions_state_check CHECK ((state = ANY (ARRAY['active'::text, 'pending_verification'::text, 'revoked'::text])))
 );
 
@@ -3559,7 +3563,7 @@ CREATE VIEW runtime_table_write_policy AS
 
 CREATE VIEW runtime_schema_status WITH (security_barrier='true', security_invoker='false') AS
  WITH ledger AS (
-         SELECT COALESCE(array_agg(schema_migrations.name ORDER BY (schema_migrations.name COLLATE "C")), ARRAY[]::text[]) AS migrations,
+         SELECT CASE WHEN count(*) = 1 THEN max(checksum) FILTER (WHERE name = '0001_baseline.sql') END AS baseline_checksum,
             (array_agg(DISTINCT schema_migrations.tableoid))[1] AS relation_oid
            FROM schema_migrations
         ), app_schema AS (
@@ -3570,7 +3574,7 @@ CREATE VIEW runtime_schema_status WITH (security_barrier='true', security_invoke
              JOIN pg_namespace namespace ON ((namespace.oid = relation.relnamespace)))
           WHERE (namespace.nspname = CURRENT_SCHEMA)
         )
- SELECT migrations,
+ SELECT baseline_checksum,
     (EXISTS ( SELECT
            FROM app_schema
           WHERE (((pg_get_userbyid(app_schema.relowner) = CURRENT_USER) OR (NOT (EXISTS ( SELECT
@@ -4865,6 +4869,10 @@ CREATE INDEX event_outbox_by_project ON event_outbox USING btree (tenant_id, pro
 CREATE INDEX event_relay_pending_by_availability ON event_relay_queue USING btree (available_at, tenant_id, scope_kind, scope_id, stream_sequence) WHERE ((published_at IS NULL) AND (blocked_at IS NULL));
 
 CREATE INDEX event_relay_pending_by_stream ON event_relay_queue USING btree (tenant_id, scope_kind, scope_id, stream_sequence) WHERE (published_at IS NULL);
+
+CREATE UNIQUE INDEX event_relay_queue_outbox_position ON event_relay_queue USING btree (scope_kind, outbox_position) WHERE (outbox_position IS NOT NULL);
+
+CREATE INDEX event_relay_queue_project_type_sequence ON event_relay_queue USING btree (tenant_id, scope_id, event_type, stream_sequence) WHERE (scope_kind = 'project'::text);
 
 CREATE INDEX event_subscriptions_by_grant ON event_subscriptions USING btree (tenant_id, installation_id, project_id) WHERE (state <> 'revoked'::text);
 

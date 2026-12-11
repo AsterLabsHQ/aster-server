@@ -55,7 +55,8 @@ Wave C 下沉项目锁时，必须重新核对同一事务连续追加多批通�
 
 **事务边界。** 提交前从本事务可见的发件行构造队列，保存点回滚丢弃的发件不会进入队列或占用提交序号。订阅和规则就绪水位在业务授权锁之后、事件流锁之内读取。空流可持有零水位，首个事件从一开始。中继队列保存事务追踪上下文，Kafka 发布和消费沿该上下文衔接。
 
-**数据库升级。** 暂停上一版本所有事件写入与消费进程，包括 API 写入、流程任务、发布中继、Webhook 和自动化 worker，再运行迁移。0002 保留原始发件位置的索引并一次性转换订阅与后台水位。新进程的就绪检查要求两笔迁移均已登记。 [迁移](../../internal/platform/schema/migrations/0002_event_stream.sql) · [就绪检查](../../internal/platform/schema/runtime_schema.go)
+**空库初始化。** `ones migrate` 从单一基线创建事件流、订阅起始序号和后台水位。就绪检查核对基线校验和及当前角色的有效权限。开发期修改基线后，初始化新的开发数据库。 [建库基线](../../internal/platform/schema/migrations/0001_baseline.sql) · [就绪检查](../../internal/platform/schema/runtime_schema.go)
+
 ## 黄金链 1　导入逐行创建工作项并生成交付物
 
 1. 安装或成员通过导入会话预览并提交，`ApplyRecordImport` 复核预览标识、会话和当前 `work_items:write` 权限，将符合条件的行放入待处理状态。响应是会话执行状态。worker 由 `ones run-workflow-jobs` 调度。 [路由](../../internal/api/authorization_http_routes.go#L551) · [提交处理](../../internal/api/importexport/record_import.go#L274) · [事务入口](../../internal/domain/importexport/execution.go#L36) · [worker](../../cmd/ones/workflow_jobs.go#L36)

@@ -84,24 +84,25 @@ func TestRuntimeSchemaReadinessOnPostgres(t *testing.T) {
 		}
 	})
 
-	t.Run("requires the latest migration even when privileges are ready", func(t *testing.T) {
+	t.Run("requires the current baseline even when privileges are ready", func(t *testing.T) {
 		ctx := t.Context()
-		// The ledger keeps a row under another name so the status view can still locate its schema.
-		var name string
-		must(t, db.QueryRowContext(ctx, `WITH latest AS (
-			SELECT name FROM schema_migrations ORDER BY name COLLATE pg_catalog."C" DESC LIMIT 1
-		) UPDATE schema_migrations ledger SET name = '0000_superseded.sql' FROM latest
-		WHERE ledger.name = latest.name RETURNING latest.name`).Scan(&name))
+		var checksum string
+		must(t, db.QueryRowContext(ctx, `SELECT checksum FROM schema_migrations WHERE name = '0001_baseline.sql'`).Scan(&checksum))
+		_, err := db.ExecContext(ctx, `UPDATE schema_migrations SET checksum = 'different-baseline' WHERE name = '0001_baseline.sql'`)
+		must(t, err)
 		var privilegesReady bool
 		must(t, db.QueryRowContext(ctx, `SELECT privileges_ready FROM runtime_schema_status`).Scan(&privilegesReady))
 		if !privilegesReady {
 			t.Fatal("expected the existing database objects and owner privileges to remain ready")
 		}
 		if err := platformschema.CheckRuntimeSchema(ctx, db); !errors.Is(err, platformschema.RuntimeSchemaBehind) {
-			t.Fatalf("expected the runtime schema to be behind without %s, got %v", name, err)
+			t.Fatalf("expected a baseline mismatch from the runtime check, got %v", err)
+		}
+		if err := platformschema.Migrate(ctx, db); !errors.Is(err, platformschema.RuntimeSchemaBehind) {
+			t.Fatalf("expected initialization to reject a different baseline, got %v", err)
 		}
 
-		_, err := db.ExecContext(ctx, `UPDATE schema_migrations SET name = $1 WHERE name = '0000_superseded.sql'`, name)
+		_, err = db.ExecContext(ctx, `UPDATE schema_migrations SET checksum = $1 WHERE name = '0001_baseline.sql'`, checksum)
 		must(t, err)
 		must(t, platformschema.CheckRuntimeSchema(ctx, db))
 	})

@@ -25,7 +25,6 @@ type SQLInventory struct {
 	Baseline    string            `yaml:"baseline"`
 	SQLFile     string            `yaml:"sql_file"`
 	SQLSHA256   string            `yaml:"sql_sha256"`
-	Migrations  []SQLMigration    `yaml:"forward_migrations,omitempty"`
 	TierPolicy  map[string]string `yaml:"tier_policy"`
 	Counts      SQLCounts         `yaml:"counts"`
 	Tables      []SQLTable        `yaml:"tables"`
@@ -45,12 +44,6 @@ type SQLCounts struct {
 	ForeignKeys int            `yaml:"foreign_keys"`
 	CrossDomain int            `yaml:"cross_domain_foreign_keys"`
 	Referential int            `yaml:"foreign_keys_with_mutating_action"`
-}
-
-type SQLMigration struct {
-	File   string   `yaml:"file"`
-	SHA256 string   `yaml:"sha256"`
-	Writes []string `yaml:"writes,omitempty"`
 }
 
 type SQLTable struct {
@@ -348,48 +341,17 @@ func inspectSQLInventory(sourceRoot string, frozen bool) (SQLInventory, error) {
 		}
 	}
 	if !frozen {
-		inventory.Migrations, err = inspectForwardMigrations(sourceRoot, knownTables)
+		files, err := os.ReadDir(filepath.Join(sourceRoot, filepath.Dir(ActiveBaselineSQL)))
 		if err != nil {
 			return SQLInventory{}, err
 		}
+		for _, file := range files {
+			if !file.IsDir() && filepath.Ext(file.Name()) == ".sql" && file.Name() != filepath.Base(ActiveBaselineSQL) {
+				return SQLInventory{}, fmt.Errorf("unexpected SQL migration %q: define the schema in %s", file.Name(), ActiveBaselineSQL)
+			}
+		}
 	}
 	return inventory, nil
-}
-
-func inspectForwardMigrations(root string, tables map[string]bool) ([]SQLMigration, error) {
-	directory := filepath.Dir(filepath.FromSlash(ActiveBaselineSQL))
-	files, err := os.ReadDir(filepath.Join(root, directory))
-	if err != nil {
-		return nil, err
-	}
-	var migrations []SQLMigration
-	for _, file := range files {
-		if file.IsDir() || filepath.Ext(file.Name()) != ".sql" || file.Name() == filepath.Base(ActiveBaselineSQL) {
-			continue
-		}
-		path := filepath.Join(directory, file.Name())
-		raw, err := os.ReadFile(filepath.Join(root, path))
-		if err != nil {
-			return nil, err
-		}
-		source := strings.ReplaceAll(string(raw), "\r\n", "\n")
-		writes, err := SQLWrites(source)
-		if err != nil {
-			return nil, fmt.Errorf("%s: %w", path, err)
-		}
-		migration := SQLMigration{File: filepath.ToSlash(path), SHA256: fmt.Sprintf("%x", sha256.Sum256([]byte(source)))}
-		for _, write := range writes {
-			table := sqlBaseName(write.Table)
-			if !tables[table] {
-				return nil, fmt.Errorf("%s:%d: migration writes unregistered table %q", path, write.Line, table)
-			}
-			migration.Writes = append(migration.Writes, table)
-		}
-		slices.Sort(migration.Writes)
-		migration.Writes = slices.Compact(migration.Writes)
-		migrations = append(migrations, migration)
-	}
-	return migrations, nil
 }
 
 func sqlStatementEnd(tokens []sqlToken, start int) int {

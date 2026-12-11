@@ -1,6 +1,6 @@
 # SQL 显式锁位点索引
 
-当前源码和迁移共找到 199 处显式行锁、表锁和 advisory lock。索引由 `cmd/archmap` 生成。事务边界和锁序解释见 [锁序与游标地图](lock-and-cursor-map.md)。
+当前源码和建库基线共找到 199 处显式行锁、表锁和 advisory lock。索引由 `cmd/archmap` 生成。事务边界和锁序解释见 [锁序与游标地图](lock-and-cursor-map.md)。
 
 | 源码 | 函数或常量 | 锁语句片段 |
 |---|---|---|
@@ -104,10 +104,10 @@
 | [internal/domain/openplatform/application_authorization.go:67](../../internal/domain/openplatform/application_authorization.go#L67) | `lockTenantAdmin` | `FOR SHARE` |
 | [internal/domain/openplatform/application_credentials.go:96](../../internal/domain/openplatform/application_credentials.go#L96) | `IssueApplicationToken` | `FOR UPDATE` |
 | [internal/domain/openplatform/application_management.go:265](../../internal/domain/openplatform/application_management.go#L265) | `findApplicationInstallation` | `FOR UPDATE OF i` |
-| [internal/domain/openplatform/event_subscriptions.go:113](../../internal/domain/openplatform/event_subscriptions.go#L113) | `loadEventSubscription` | `FOR UPDATE OF s` |
-| [internal/domain/openplatform/event_subscriptions.go:145](../../internal/domain/openplatform/event_subscriptions.go#L145) | `lockEventInstallation` | `FOR UPDATE` |
-| [internal/domain/openplatform/event_subscriptions.go:230](../../internal/domain/openplatform/event_subscriptions.go#L230) | `requireEventInstallationScope` | `FOR UPDATE` |
-| [internal/domain/openplatform/event_subscriptions.go:259](../../internal/domain/openplatform/event_subscriptions.go#L259) | `lockEventProject` | `FOR UPDATE OF p` |
+| [internal/domain/openplatform/event_subscriptions.go:112](../../internal/domain/openplatform/event_subscriptions.go#L112) | `loadEventSubscription` | `FOR UPDATE OF s` |
+| [internal/domain/openplatform/event_subscriptions.go:144](../../internal/domain/openplatform/event_subscriptions.go#L144) | `lockEventInstallation` | `FOR UPDATE` |
+| [internal/domain/openplatform/event_subscriptions.go:229](../../internal/domain/openplatform/event_subscriptions.go#L229) | `requireEventInstallationScope` | `FOR UPDATE` |
+| [internal/domain/openplatform/event_subscriptions.go:258](../../internal/domain/openplatform/event_subscriptions.go#L258) | `lockEventProject` | `FOR UPDATE OF p` |
 | [internal/domain/openplatform/webhook_delivery_enqueue.go:67](../../internal/domain/openplatform/webhook_delivery_enqueue.go#L67) | `EnqueueWebhookDeliveries` | `FOR UPDATE OF s SKIP LOCKED` |
 | [internal/domain/openplatform/webhook_delivery_worker.go:73](../../internal/domain/openplatform/webhook_delivery_worker.go#L73) | `claimWebhookDelivery` | `FOR UPDATE OF d SKIP LOCKED` |
 | [internal/domain/openplatform/webhook_delivery_worker.go:123](../../internal/domain/openplatform/webhook_delivery_worker.go#L123) | `ArchiveWebhookDeliveries` | `FOR UPDATE OF d SKIP LOCKED` |
@@ -196,8 +196,8 @@
 | [internal/eventkit/relay.go:34](../../internal/eventkit/relay.go#L34) | `LeaseEventRelay` | `FOR UPDATE OF q SKIP LOCKED` |
 | [internal/planningkit/schedule_graph_lock.go:12](../../internal/planningkit/schedule_graph_lock.go#L12) | `ScheduleGraphReadLockSQL` | `pg_advisory_xact_lock_shared(key) FROM keys ORDER BY key` |
 | [internal/planningkit/schedule_graph_lock.go:17](../../internal/planningkit/schedule_graph_lock.go#L17) | `ScheduleGraphWriteLockSQL` | `pg_advisory_xact_lock(key) FROM keys ORDER BY key` |
-| [internal/platform/schema/migrate.go:44](../../internal/platform/schema/migrate.go#L44) | `Migrate` | `pg_advisory_xact_lock(49464612282)` |
-| [internal/platform/schema/migrate.go:110](../../internal/platform/schema/migrate.go#L110) | `SeedDemo` | `pg_advisory_xact_lock(49464612283)` |
+| [internal/platform/schema/migrate.go:40](../../internal/platform/schema/migrate.go#L40) | `Migrate` | `pg_advisory_xact_lock(49464612282)` |
+| [internal/platform/schema/migrate.go:89](../../internal/platform/schema/migrate.go#L89) | `SeedDemo` | `pg_advisory_xact_lock(49464612283)` |
 | [internal/query/metrics/notification_digest.go:268](../../internal/query/metrics/notification_digest.go#L268) | `lockDigestInstallationProjects` | `FOR SHARE OF g` |
 | [internal/query/metrics/notification_digest.go:287](../../internal/query/metrics/notification_digest.go#L287) | `lockDigestPublisherProjects` | `FOR SHARE OF m` |
 | [internal/query/panorama/view_commands.go:258](../../internal/query/panorama/view_commands.go#L258) | `lockPanoramaProjectsForWrite` | `FOR UPDATE` |
@@ -216,8 +216,8 @@
 | [internal/domain/definition/space_access_request_query.go:115](../../internal/domain/definition/space_access_request_query.go#L115) | `decodeSpaceAccessRequestPosition` |
 | [internal/domain/definition/space_audit.go:112](../../internal/domain/definition/space_audit.go#L112) | `decodeSpaceAuditPosition` |
 | [internal/domain/notification/member_notifications.go:404](../../internal/domain/notification/member_notifications.go#L404) | `decodeMemberNotificationPosition` |
-| [internal/domain/openplatform/event_subscription_cursor.go:91](../../internal/domain/openplatform/event_subscription_cursor.go#L91) | `encodeEventCursor` |
-| [internal/domain/openplatform/event_subscription_cursor.go:140](../../internal/domain/openplatform/event_subscription_cursor.go#L140) | `decodeEventCursor` |
+| [internal/domain/openplatform/event_subscription_cursor.go:88](../../internal/domain/openplatform/event_subscription_cursor.go#L88) | `encodeEventCursor` |
+| [internal/domain/openplatform/event_subscription_cursor.go:137](../../internal/domain/openplatform/event_subscription_cursor.go#L137) | `decodeEventCursor` |
 | [internal/domain/planning/cross_project_plan_dependency_query.go:97](../../internal/domain/planning/cross_project_plan_dependency_query.go#L97) | `encodeCrossProjectPlanDependencyPosition` |
 | [internal/domain/planning/work_time_entries.go:752](../../internal/domain/planning/work_time_entries.go#L752) | `encodeWorkTimeEntryCursor` |
 | [internal/domain/planning/work_time_entries.go:760](../../internal/domain/planning/work_time_entries.go#L760) | `decodeWorkTimeEntryCursor` |

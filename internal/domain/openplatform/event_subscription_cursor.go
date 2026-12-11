@@ -15,7 +15,6 @@ import (
 
 const (
 	eventCursorVersion2     = 2
-	eventCursorVersion4     = 4
 	eventCursorVersion5     = 5
 	eventCursorPositionSize = 8
 	// A v2 cursor contains the version, the GCM nonce, one position and the authentication tag.
@@ -27,7 +26,6 @@ const (
 	eventCursorAudienceOffset      = eventCursorEventIDOffset + eventCursorMaxEventIDSize
 	eventFeedCursorPayloadSize     = eventCursorAudienceOffset + sha256.Size
 	eventFeedCursorSize            = 1 + 12 + eventFeedCursorPayloadSize + 16
-	legacyFeedCursorDomain         = "event-cursor-v4"
 	eventFeedCursorDomain          = "event-cursor-v5"
 	webhookDeliveryCursorDomain    = "webhook-delivery-cursor-v2"
 )
@@ -45,7 +43,6 @@ func (anchor eventCursorAnchor) valid() bool {
 type eventFeedCursor struct {
 	Floor     int64
 	Delivered eventCursorAnchor
-	legacy    bool
 }
 
 func (c eventFeedCursor) valid(start int64) bool {
@@ -89,7 +86,7 @@ func subscriptionPositionCipher(key []byte, domain string) (cipher.AEAD, error) 
 }
 
 func encodeEventCursor(row eventSubscriptionRow, cursor eventFeedCursor, audience eventFeedAudience) (string, error) {
-	if cursor.legacy || !cursor.valid(row.StartSequence) || (audience == (eventFeedAudience{}) && cursor != row.startFeedCursor()) {
+	if !cursor.valid(row.StartSequence) || (audience == (eventFeedAudience{}) && cursor != row.startFeedCursor()) {
 		return "", fmt.Errorf("invalid feed cursor state: floor %d, delivered position %d", cursor.Floor, cursor.Delivered.Position)
 	}
 	aead, err := subscriptionPositionCipher(row.CursorKey, eventFeedCursorDomain)
@@ -146,24 +143,15 @@ func decodeEventCursor(row eventSubscriptionRow, cursor string, audience eventFe
 		return eventFeedCursor{}, badCursor
 	}
 	encoded, err := base64.RawURLEncoding.Strict().DecodeString(cursor)
-	if err != nil || len(encoded) != eventFeedCursorSize ||
+	if err != nil || len(encoded) != eventFeedCursorSize || encoded[0] != eventCursorVersion5 ||
 		base64.RawURLEncoding.EncodeToString(encoded) != cursor {
 		return eventFeedCursor{}, badCursor
 	}
-	start, domain := row.startFeedCursor(), eventFeedCursorDomain
-	switch encoded[0] {
-	case eventCursorVersion4:
-		start = eventFeedCursor{Floor: row.StartPosition, legacy: true}
-		domain = legacyFeedCursorDomain
-	case eventCursorVersion5:
-	default:
-		return eventFeedCursor{}, badCursor
-	}
-	aead, err := subscriptionPositionCipher(row.CursorKey, domain)
+	aead, err := subscriptionPositionCipher(row.CursorKey, eventFeedCursorDomain)
 	if err != nil {
 		return eventFeedCursor{}, err
 	}
-	payload, err := aead.Open(nil, nil, encoded[1:], eventCursorScope(row, domain))
+	payload, err := aead.Open(nil, nil, encoded[1:], eventCursorScope(row, eventFeedCursorDomain))
 	if err != nil || len(payload) != eventFeedCursorPayloadSize {
 		return eventFeedCursor{}, badCursor
 	}
@@ -183,12 +171,11 @@ func decodeEventCursor(row eventSubscriptionRow, cursor string, audience eventFe
 			Position: int64(binary.BigEndian.Uint64(payload[eventCursorPositionSize:eventCursorEventIDLengthOffset])),
 			EventID:  string(payload[eventCursorEventIDOffset:idEnd]),
 		},
-		legacy: start.legacy,
 	}
 	var reader eventFeedAudience
 	copy(reader[:], payload[eventCursorAudienceOffset:])
 	// A reader-neutral token can only carry the enrollment floor, never delivered data.
-	if !state.valid(start.Floor) || (reader == (eventFeedAudience{}) && state != start) ||
+	if !state.valid(row.StartSequence) || (reader == (eventFeedAudience{}) && state != row.startFeedCursor()) ||
 		(reader != (eventFeedAudience{}) && reader != audience) {
 		return eventFeedCursor{}, badCursor
 	}

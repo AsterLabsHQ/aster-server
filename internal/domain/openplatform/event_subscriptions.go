@@ -71,7 +71,6 @@ type eventSubscriptionRow struct {
 	EventSubscription
 	TenantID        string
 	AuthorizationID int64
-	StartPosition   int64
 	StartSequence   int64
 	SigningSeed     []byte
 	CursorKey       []byte
@@ -79,14 +78,14 @@ type eventSubscriptionRow struct {
 
 const eventSubscriptionColumns = `tenant_id, id, installation_id, project_id, authorization_id,
 	array_to_json(event_types), COALESCE(endpoint_url, ''), signing_seed, cursor_key,
-	start_position, start_sequence, state, created_at, activated_at, revoked_at`
+	start_sequence, state, created_at, activated_at, revoked_at`
 
 func scanEventSubscription(row platformdb.RowScanner) (eventSubscriptionRow, error) {
 	var subscription eventSubscriptionRow
 	var eventTypes []byte
 	if err := row.Scan(&subscription.TenantID, &subscription.ID, &subscription.InstallationID, &subscription.ProjectID,
 		&subscription.AuthorizationID, &eventTypes, &subscription.EndpointURL, &subscription.SigningSeed, &subscription.CursorKey,
-		&subscription.StartPosition, &subscription.StartSequence, &subscription.Status, &subscription.CreatedAt, &subscription.ActivatedAt, &subscription.RevokedAt); err != nil {
+		&subscription.StartSequence, &subscription.Status, &subscription.CreatedAt, &subscription.ActivatedAt, &subscription.RevokedAt); err != nil {
 		return eventSubscriptionRow{}, err
 	}
 	err := json.Unmarshal(eventTypes, &subscription.EventTypes)
@@ -421,11 +420,11 @@ func (s *Service) CreateEventSubscription(ctx context.Context, actor EventActor,
 			return err
 		}
 		state := eventSubscriptionPending
-		var position, sequence int64
+		var sequence int64
 		if input.EndpointURL == "" {
 			state = eventSubscriptionActive
 			input.SigningSeed = nil
-			position, sequence, err = lockSubscriptionStart(ctx, tx, scope.Subject().TenantID(), scope.ProjectID())
+			sequence, err = eventkit.LockProjectStream(ctx, tx, scope.Subject().TenantID(), scope.ProjectID())
 			if err != nil {
 				return err
 			}
@@ -438,11 +437,11 @@ func (s *Service) CreateEventSubscription(ctx context.Context, actor EventActor,
 		rand.Read(cursorKey[:])
 		row, err := scanEventSubscription(tx.QueryRowContext(ctx, `INSERT INTO event_subscriptions
 		(tenant_id, id, installation_id, project_id, authorization_id, event_types, endpoint_url, signing_seed,
-		 cursor_key, start_position, start_sequence, state, activated_at)
-		VALUES ($1, $2, $3, $4, $5, $6, NULLIF($7, ''), $8, $9, $10, $11, $12,
-			CASE WHEN $12 = 'active' THEN clock_timestamp() END) RETURNING `+eventSubscriptionColumns,
+		 cursor_key, start_sequence, state, activated_at)
+	VALUES ($1, $2, $3, $4, $5, $6, NULLIF($7, ''), $8, $9, $10, $11,
+			CASE WHEN $11 = 'active' THEN clock_timestamp() END) RETURNING `+eventSubscriptionColumns,
 			scope.Subject().TenantID(), id, input.InstallationID, scope.ProjectID(), epoch, eventTypes, input.EndpointURL,
-			input.SigningSeed, cursorKey[:], position, sequence, state))
+			input.SigningSeed, cursorKey[:], sequence, state))
 		if err != nil {
 			return err
 		}
@@ -516,14 +515,14 @@ func (s *Service) ActivateVerifiedWebhook(ctx context.Context, actor EventActor,
 			row.EndpointURL != prepared.EndpointURL || !bytes.Equal(row.SigningSeed, prepared.SigningSeed) {
 			return errs.Conflict("webhook_verification_changed", "订阅或 Webhook 凭据已变更，请重新验证")
 		}
-		position, sequence, err := lockSubscriptionStart(ctx, tx, row.TenantID, row.ProjectID)
+		sequence, err := eventkit.LockProjectStream(ctx, tx, row.TenantID, row.ProjectID)
 		if err != nil {
 			return err
 		}
 		row, err = scanEventSubscription(tx.QueryRowContext(ctx, `UPDATE event_subscriptions SET state = 'active',
-		start_position = $3, start_sequence = $4, activated_at = clock_timestamp()
+		start_sequence = $3, activated_at = clock_timestamp()
 		WHERE tenant_id = $1 AND id = $2 RETURNING `+eventSubscriptionColumns,
-			row.TenantID, row.ID, position, sequence))
+			row.TenantID, row.ID, sequence))
 		if err != nil {
 			return err
 		}

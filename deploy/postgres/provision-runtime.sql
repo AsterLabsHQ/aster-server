@@ -69,7 +69,7 @@ BEGIN
         RAISE EXCEPTION 'runtime_role can access schema_migrations (check existing grants, column grants and PUBLIC)';
     END IF;
     IF to_regclass(format('%I.runtime_table_write_policy', target_schema)) IS NULL THEN
-        RAISE EXCEPTION 'apply the Ones migrations before provisioning the runtime role';
+        RAISE EXCEPTION 'initialize the Ones database baseline before provisioning the runtime role';
     END IF;
 
     EXECUTE format('GRANT USAGE ON SCHEMA %I TO %I', target_schema, target_role);
