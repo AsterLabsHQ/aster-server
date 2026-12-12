@@ -102,7 +102,7 @@ HTTP credentials control entry to the handler. Domain policies control which obj
 | space | read | tenant | member | — | Effective space membership including department grants | active | concealed | — |
 | space_access_request | decide | space | member | — | Current eligible reviewer for the pending request | pending | concealed | Lock request and recheck role, state and revision |
 | team_workload | read | project | member | — | Explicitly configured team workload access | active | omitted | — |
-| tenant | manage | — | member | — | Direct tenant administrator | active | forbidden | Recheck management facts before mutation |
+| tenant | manage | — | member | — | Direct tenant administrator | active | forbidden | Recheck management facts before mutation. Agent configuration and runtime credentials require a human administrator. Lock directory, member, account and role on writes and replays. Only browser sessions can mutate. Never replay a runtime secret |
 | tenant | read | — | member | — | Active tenant membership | active | concealed | — |
 | webhook_delivery | replay | event_subscription | member, installation | events:manage | Same administrator or current installation authority as subscription management and an eligible event | eligible recent failure | concealed | Refresh route and compare captured and current body |
 | webhook_delivery | send | event_subscription | process | — | Current subscription, audience, project grant and projected body | leased | omitted | Reauthorize with the live projection before network send |
@@ -519,6 +519,16 @@ Only entries marked `member-token (human or agent)` accept agent member tokens. 
 | POST | `/open/v1/templates/{templateId}/upgrade-projects:apply` | member-only | member-session, member-token | — |
 | POST | `/open/v1/templates/{templateId}/upgrade-projects:preview` | member-only | member-session, member-token | — |
 | GET | `/open/v1/tenant` | member-only | member-session, member-token (human or agent) | — |
+| GET | `/open/v1/tenant/agent-limits` | member-only | member-session, member-token | — |
+| PUT | `/open/v1/tenant/agent-limits` | session-only | member-session | — |
+| GET | `/open/v1/tenant/agent-runtimes` | member-only | member-session, member-token | — |
+| POST | `/open/v1/tenant/agent-runtimes` | session-only | member-session | — |
+| GET | `/open/v1/tenant/agent-runtimes/{runtimeId}` | member-only | member-session, member-token | — |
+| POST | `/open/v1/tenant/agent-runtimes/{runtimeId}:revoke` | session-only | member-session | — |
+| POST | `/open/v1/tenant/agent-runtimes/{runtimeId}:rotate` | session-only | member-session | — |
+| GET | `/open/v1/tenant/agents` | member-only | member-session, member-token | — |
+| GET | `/open/v1/tenant/agents/{agentId}` | member-only | member-session, member-token | — |
+| PUT | `/open/v1/tenant/agents/{agentId}` | session-only | member-session | — |
 | GET | `/open/v1/tenant/members` | member-only | member-session, member-token (human or agent) | — |
 | POST | `/open/v1/tenant/members` | member-only | member-session, member-token | — |
 | GET | `/open/v1/tenant/members/{memberId}` | member-only | member-session, member-token (human or agent) | — |

@@ -649,6 +649,27 @@ func illegalOpaque(ctx context.Context, tx *sql.Tx, dynamic string) *sql.Row {
 	})
 }
 
+func TestAgentSchemaOnlyAllowsRegisteredAdditions(t *testing.T) {
+	table := archmap.SQLTable{Name: "agent_configs", Owner: "agent"}
+	key := archmap.SQLForeignKey{Table: table.Name, Owner: table.Owner, Referenced: "tenant_members"}
+	var inv archmap.SQLInventory
+	add := activeSchemaRegister{AddedTables: []archmap.SQLTable{table}, AddedForeignKeys: []archmap.SQLForeignKey{key}}
+	if err := applyStorageSchemaDelta(&inv, add); err != nil {
+		t.Fatal(err)
+	}
+	for name, delta := range map[string]activeSchemaRegister{
+		"retire table": {RemovedTables: inv.Tables},
+		"retire key":   {RemovedForeignKeys: inv.ForeignKeys},
+		"wrong table":  {AddedTables: []archmap.SQLTable{{Name: "file_objects", Owner: "agent"}}},
+		"wrong key":    {AddedForeignKeys: []archmap.SQLForeignKey{{Table: "file_objects", Owner: "agent"}}},
+	} {
+		current := inv
+		if err := applyStorageSchemaDelta(&current, delta); err == nil {
+			t.Errorf("accepted %s", name)
+		}
+	}
+}
+
 func TestFileSchemaRetirementRequiresExactOwnerAndConstraint(t *testing.T) {
 	table := archmap.SQLTable{Name: "old_files", Owner: "workitem"}
 	key := archmap.SQLForeignKey{Table: table.Name, Owner: table.Owner, Referenced: "records", OnDelete: "no action"}

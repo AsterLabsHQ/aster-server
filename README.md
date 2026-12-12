@@ -68,6 +68,20 @@ When a trusted direct peer from `ONES_AUTH_TRUSTED_PROXY_CIDRS` sends
 `X-Forwarded-Host`, it must match the preserved Host. Configure the proxy
 to overwrite or clear any inbound `X-Forwarded-Host`.
 
+Runtime credential issuance and rotation require HTTPS and secure session
+cookies. A TLS terminator in `ONES_AUTH_TRUSTED_PROXY_CIDRS` must overwrite
+`X-Forwarded-Proto` with the original client scheme and send a single
+`https` value for HTTPS requests. The server ignores this header from
+untrusted peers. Plain HTTP development mode cannot issue runtime secrets.
+
+Human organization administrators manage runtimes and existing agent members
+through the [Agent Administration API](api/openapi.yaml). For mutations, send
+the organization session cookie, matching `Origin`, current CSRF token and
+a fresh `Idempotency-Key`. Retry the same request with the same key. A lost
+issuance response can be recovered only by rotating the credential with a
+new key and the current revision. Store the secret on the intended runtime
+only. Revocation is permanent.
+
 Organization password sign-in accepts a personal contact or the organization's
 managed login. Platform calendar writes use the separate account center session
 at `/open/v1/account`. Initialize with

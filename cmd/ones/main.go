@@ -22,6 +22,7 @@ import (
 	_ "github.com/jackc/pgx/v5/stdlib"
 
 	"ones.local/backend/internal/api"
+	"ones.local/backend/internal/domain/agent"
 	"ones.local/backend/internal/domain/crossspace"
 	"ones.local/backend/internal/domain/identity"
 	"ones.local/backend/internal/domain/openplatform"
@@ -430,6 +431,7 @@ func serve(txManager *platformdb.TxManager, identities *identity.Service, crossS
 		TenantAddresses:               cfg.HTTP.TenantAddresses,
 		TenantLookup:                  identities,
 		MemberTokenIsHuman:            api.NewMemberTokenHumanCheck(txManager.DB()),
+		Agents:                        agent.NewService(txManager),
 		PlatformCalendarAuthorization: identities.RequirePlatformAdminSessionTx,
 		Identity:                      identities,
 		HolidayCalendars:              planningService,

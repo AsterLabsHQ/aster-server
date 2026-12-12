@@ -3456,7 +3456,7 @@ CREATE TABLE relation_defs (
 CREATE VIEW runtime_table_write_policy AS
  SELECT relation_name,
     update_column
-   FROM ( VALUES ('account_credential_audit_events'::name,NULL::name), ('application_management_audit'::name,NULL::name), ('audit_events'::name,NULL::name), ('automation_rule_revisions'::name,NULL::name), ('cross_space_event_authorizations'::name,NULL::name), ('event_outbox'::name,'cross_space_authorizations_captured'::name), ('project_config_revisions'::name,NULL::name), ('project_record_flows'::name,NULL::name), ('project_template_lifecycle_audit'::name,NULL::name), ('project_template_revisions'::name,NULL::name), ('record_node_personal_plan_revisions'::name,NULL::name), ('record_plan_revisions'::name,NULL::name), ('record_workflow_migrations'::name,NULL::name), ('space_audit_events'::name,NULL::name), ('space_event_outbox'::name,NULL::name), ('tenant_member_audit_events'::name,NULL::name), ('tenant_organization_directory_events'::name,NULL::name), ('tenant_permission_group_events'::name,NULL::name), ('tenant_planning_team_events'::name,NULL::name), ('tenant_work_calendar_revisions'::name,NULL::name), ('user_account_audit_events'::name,NULL::name)) policy(relation_name, update_column);
+   FROM ( VALUES ('account_credential_audit_events'::name,NULL::name), ('agent_audits'::name,NULL::name), ('agent_configs'::name,NULL::name), ('agent_receipts'::name,NULL::name), ('application_management_audit'::name,NULL::name), ('audit_events'::name,NULL::name), ('automation_rule_revisions'::name,NULL::name), ('cross_space_event_authorizations'::name,NULL::name), ('event_outbox'::name,'cross_space_authorizations_captured'::name), ('project_config_revisions'::name,NULL::name), ('project_record_flows'::name,NULL::name), ('project_template_lifecycle_audit'::name,NULL::name), ('project_template_revisions'::name,NULL::name), ('record_node_personal_plan_revisions'::name,NULL::name), ('record_plan_revisions'::name,NULL::name), ('record_workflow_migrations'::name,NULL::name), ('space_audit_events'::name,NULL::name), ('space_event_outbox'::name,NULL::name), ('tenant_member_audit_events'::name,NULL::name), ('tenant_organization_directory_events'::name,NULL::name), ('tenant_permission_group_events'::name,NULL::name), ('tenant_planning_team_events'::name,NULL::name), ('tenant_work_calendar_revisions'::name,NULL::name), ('user_account_audit_events'::name,NULL::name)) policy(relation_name, update_column);
 
 CREATE VIEW runtime_schema_status WITH (security_barrier='true', security_invoker='false') AS
  WITH ledger AS (
@@ -6980,3 +6980,83 @@ CREATE TABLE record_file_bindings (
     REFERENCES file_objects(tenant_id,project_id,id,use_kind)
 );
 CREATE INDEX record_files_by_field ON record_file_bindings(tenant_id,project_id,record_id,field_id);
+
+CREATE TABLE agent_limits (
+    tenant_id text PRIMARY KEY REFERENCES tenants(id),
+    revision bigint NOT NULL DEFAULT 1 CHECK (revision > 0),
+    max_parallel integer NOT NULL DEFAULT 4 CHECK (max_parallel > 0),
+    max_seconds integer NOT NULL DEFAULT 86400 CHECK (max_seconds > 0)
+);
+
+CREATE TABLE agent_runtimes (
+    tenant_id text NOT NULL REFERENCES tenants(id),
+    id uuid NOT NULL,
+    name text NOT NULL,
+    revision bigint NOT NULL DEFAULT 1 CHECK (revision > 0),
+    key_digest bytea NOT NULL UNIQUE CHECK (octet_length(key_digest) = 32),
+    key_epoch bigint NOT NULL DEFAULT 1 CHECK (key_epoch > 0),
+    expires_at timestamptz NOT NULL,
+    revoked_at timestamptz,
+    instance_id uuid,
+    last_seen_at timestamptz,
+    capabilities jsonb NOT NULL DEFAULT '{}' CHECK (jsonb_typeof(capabilities) = 'object'),
+    PRIMARY KEY (tenant_id, id)
+);
+
+CREATE TABLE agent_configs (
+    tenant_id text NOT NULL,
+    agent_id text NOT NULL,
+    version bigint NOT NULL DEFAULT 1 CHECK (version > 0),
+    runtime_id uuid NOT NULL,
+    profile text NOT NULL,
+    model text NOT NULL,
+    instructions text NOT NULL,
+    skills jsonb NOT NULL CHECK (jsonb_typeof(skills) = 'array'),
+    mcp jsonb NOT NULL CHECK (jsonb_typeof(mcp) = 'object'),
+    digest bytea NOT NULL CHECK (octet_length(digest) = 32),
+    author_id text NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    PRIMARY KEY (tenant_id, agent_id, version),
+    UNIQUE (tenant_id, agent_id, version, runtime_id),
+    FOREIGN KEY (tenant_id, agent_id) REFERENCES tenant_members(tenant_id, id),
+    FOREIGN KEY (tenant_id, author_id) REFERENCES tenant_members(tenant_id, id),
+    FOREIGN KEY (tenant_id, runtime_id) REFERENCES agent_runtimes(tenant_id, id)
+);
+
+CREATE TABLE agents (
+    tenant_id text NOT NULL,
+    agent_id text NOT NULL,
+    current_version bigint NOT NULL DEFAULT 1 CHECK (current_version > 0),
+    enabled boolean NOT NULL DEFAULT false,
+    revision bigint NOT NULL DEFAULT 1 CHECK (revision > 0),
+    max_parallel integer NOT NULL DEFAULT 1 CHECK (max_parallel > 0),
+    max_seconds integer NOT NULL DEFAULT 86400 CHECK (max_seconds > 0),
+    PRIMARY KEY (tenant_id, agent_id),
+    FOREIGN KEY (tenant_id, agent_id, current_version)
+        REFERENCES agent_configs(tenant_id, agent_id, version)
+);
+
+CREATE TABLE agent_receipts (
+    tenant_id text NOT NULL REFERENCES tenants(id),
+    principal text NOT NULL,
+    scope text NOT NULL,
+    operation text NOT NULL,
+    request_key text NOT NULL CHECK (octet_length(request_key) BETWEEN 1 AND 128),
+    request_hash bytea NOT NULL CHECK (octet_length(request_hash) = 32),
+    outcome jsonb NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    PRIMARY KEY (tenant_id, principal, scope, operation, request_key)
+);
+
+CREATE TABLE agent_audits (
+    tenant_id text NOT NULL REFERENCES tenants(id),
+    id uuid NOT NULL,
+    actor_kind text NOT NULL DEFAULT 'member' CHECK (actor_kind = 'member'),
+    actor_id text NOT NULL,
+    operation text NOT NULL,
+    request_id text NOT NULL,
+    target jsonb NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    PRIMARY KEY (tenant_id, id),
+    FOREIGN KEY (tenant_id, actor_id) REFERENCES tenant_members(tenant_id, id)
+);

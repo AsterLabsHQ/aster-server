@@ -1,6 +1,6 @@
 # SQL 显式锁位点索引
 
-当前源码和建库基线共找到 225 处显式行锁、表锁和 advisory lock。索引由 `cmd/archmap` 生成。事务边界和锁序解释见 [锁序与游标地图](lock-and-cursor-map.md)。
+当前源码和建库基线共找到 234 处显式行锁、表锁和 advisory lock。索引由 `cmd/archmap` 生成。事务边界和锁序解释见 [锁序与游标地图](lock-and-cursor-map.md)。
 
 | 源码 | 函数或常量 | 锁语句片段 |
 |---|---|---|
@@ -12,6 +12,15 @@
 | [internal/authzsql/project_access.go:20](../../internal/authzsql/project_access.go#L20) | `ProjectRoleAccessLockSQL` | `FOR UPDATE OF p, m` |
 | [internal/authzsql/project_access.go:23](../../internal/authzsql/project_access.go#L23) | `ProjectRoleAccessShareSQL` | `FOR SHARE OF p, m` |
 | [internal/authzsql/project_access.go:33](../../internal/authzsql/project_access.go#L33) | `ProjectRoleAccessWithProjectLockSQL` | `FOR UPDATE OF p, m` |
+| [internal/domain/agent/config_store.go:32](../../internal/domain/agent/config_store.go#L32) | `lockAgentMember` | `FOR UPDATE` |
+| [internal/domain/agent/config_store.go:34](../../internal/domain/agent/config_store.go#L34) | `lockAgentMember` | `FOR SHARE` |
+| [internal/domain/agent/config_store.go:47](../../internal/domain/agent/config_store.go#L47) | `lockActiveRuntime` | `FOR SHARE) locked` |
+| [internal/domain/agent/config_store.go:98](../../internal/domain/agent/config_store.go#L98) | `Publish` | `FOR UPDATE` |
+| [internal/domain/agent/config_store.go:227](../../internal/domain/agent/config_store.go#L227) | `LoadPinnedConfigTx` | `FOR SHARE OF a` |
+| [internal/domain/agent/runtime.go:152](../../internal/domain/agent/runtime.go#L152) | `lockRuntime` | `FOR UPDATE` |
+| [internal/domain/agent/service.go:63](../../internal/domain/agent/service.go#L63) | `requireAdmin` | `FOR SHARE` |
+| [internal/domain/agent/service.go:71](../../internal/domain/agent/service.go#L71) | `requireAdmin` | `FOR SHARE` |
+| [internal/domain/agent/service.go:128](../../internal/domain/agent/service.go#L128) | `write` | `pg_advisory_xact_lock($1)` |
 | [internal/domain/automation/record_projections.go:42](../../internal/domain/automation/record_projections.go#L42) | `RefreshPlanNodeDatesTx` | `FOR NO KEY UPDATE` |
 | [internal/domain/automation/worker.go:67](../../internal/domain/automation/worker.go#L67) | `automationProjectCandidateSQL` | `FOR SHARE OF p SKIP LOCKED` |
 | [internal/domain/automation/worker.go:164](../../internal/domain/automation/worker.go#L164) | `runAutomationEventProject` | `FOR UPDATE OF p SKIP LOCKED` |
