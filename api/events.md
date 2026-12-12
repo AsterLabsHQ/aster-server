@@ -14,7 +14,9 @@
 
 批量状态流转沿用单条命令的 `work_item.status_changed`，进入自动归档状态时还写入 `work_item.archived`。表单字段按既有工作项变更和私密审计规则处理。批次内所有工作项及其审计和 outbox 同事务提交，失败批次没有此次事件。幂等重试读取原回执。
 
-批量节点确认和退回为每条工作项写入实际发生的节点和状态事件，沿用下表的事件类型。会签尚未达到完成条件时，记录本轮确认。只有后继轮次实际启动才写入 `work_item.node_activated`。客户事件携带相关节点轮次，表单答案和退回原因保存在受权限保护的记录及历史中。该批次及其联动的工作项变更、审计和 outbox 同事务提交。幂等重试读取原回执，回执使用整批结束后的工作项修订。
+批量节点确认和退回为每条工作项写入实际发生的节点和状态事件，沿用下表的事件类型。批次及其联动的工作项变更、审计和 outbox 同事务提交。只有后继轮次实际启动才写入 `work_item.node_activated`。客户事件携带相关节点轮次，表单答案和退回原因保存在受权限保护的记录及历史中。幂等重试读取原回执。
+
+单条会签的 `202` 回执表示已受理。系统按工作项、节点、轮次和提交人保存待会签意见，并单独管理有时限的执行租约和重试。等待期间，意见保持私密，客户订阅收不到此次确认事件。待会签意见在当前轮次内有效。权限变化、负责人移除或节点退回导致意见失效时，只向原提交人发送 `node_consent_revoked` 个人通知。通知不含工作项链接或意见内容。
 
 | type | 提交条件 | data |
 |---|---|---|
@@ -28,7 +30,7 @@
 | `work_item.roles_changed` | 实例角色指派变化，包括从节点修改指定联动角色的人选 | `roleIds`。客户订阅按工作项可见权限接收变更角色 ID。成员明细由工作项接口按权限返回 |
 | `work_item.role_appearance_changed` | 活跃工作项启用或停用流程角色 | `activatedRoleIds`、`deactivatedRoleIds`。两项均为数组，随工作项修订提交，客户应用按工作项可见权限订阅 |
 | `work_item.node_activated` | 有效节点轮次实际进入进行中，包括前置完成或依赖变更后自动激活。跨项目后台唤醒产生的事件在内部以系统身份记录，客户投影省略操作者 | `nodeId`、`attempt`、`workflowId` |
-| `work_item.node_confirmed` | 负责人提交本轮确认，或在整体结论未通过时修改个人结论 | `nodeId`、`attempt`、`workflowId`、`completed`。配置了完成结论的节点附带个人结论 `conclusionId`；修改已提交的结论时包含 `conclusionRevised: true`；整体结论未通过而节点保持进行中时包含 `conclusionBlocked: true`。完成意见正文留在受限的节点和工作项历史中 |
+| `work_item.node_confirmed` | 本轮负责人确认实际写入，或已提交的个人结论实际修改 | `nodeId`、`attempt`、`workflowId`、`completed`。配置了完成结论的节点附带个人结论 `conclusionId`；修改已提交的结论时包含 `conclusionRevised: true`；整体结论未通过而节点保持进行中时包含 `conclusionBlocked: true`。完成意见正文留在受限的节点和工作项历史中 |
 | `work_item.node_completed` | 人工确认规则、跨空间联动或交付物自动完成条件满足时 | `nodeId`、`attempt`、`workflowId`、`selectedSuccessorIds`。业务线授权完成时包含 `confirmationOverridden: true`。必需交付物触发时包含 `completionTrigger: "deliverables"`，系统身份在内部审计中可查。配置了完成结论的节点附带整体结论 `conclusionId`、`conclusionOutcome`（`passed`、`failed`、`neutral`）和 `conclusionSource`（`single`、`rule`、`independent`、`override`） |
 | `work_item.node_confirmation_overridden` | 业务线授权完成节点的内部审计 | 节点、轮次、流程、业务线和授权角色。原因进入内部历史。客户订阅使用 `work_item.node_completed` |
 | `work_item.workflow_migrated` | 工作项显式升级流程 | `workflowId`、`previousStatus`、`status` |
@@ -83,7 +85,7 @@
 
 启用模板示例时，示例工作项和关系产生常规的创建与关联事件。项目创建事件在同一事务内先入队，任何示例写入失败时事务整体回滚。
 
-节点轮次由工作项 ID、节点 ID 和轮次号定位。会签的每笔新增确认独立记录。最后一票可在同一次修订中产生节点完成、后继节点到达和工作项状态变化。退回后的新轮次产生独立到达事件。工作项历史按项目成员访问权限提供退回原因与表单变更，outbox 提供流程、轮次和变更标识。
+节点轮次由工作项 ID、节点 ID 和轮次号定位。会签达到完成条件并通过复核后，生效的确认按提交人分别写入审计和 outbox。最后一票可在同一次修订中产生节点完成、后继节点到达和工作项状态变化。退回后的新轮次产生独立到达事件。工作项历史按项目成员访问权限提供退回原因与表单变更，outbox 提供流程、轮次和变更标识。
 
 工作项流程和节点事件使用其固定流程。项目配置发布通过 `project.config_published` 告知客户当前 `revision`。
 
