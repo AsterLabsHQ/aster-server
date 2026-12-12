@@ -39,10 +39,19 @@ func VerifyDSN(ctx context.Context, dsn string) error {
 // (project admin, restricted normal member, and application) to confirm every seeded dataset
 // satisfies domain invariants and permission boundaries.
 func VerifySeededData(ctx context.Context, db *sql.DB) error {
-	m, err := LoadManifest(ctx, db)
+	manifests, err := LoadManifests(ctx, db)
 	if err != nil {
 		return fmt.Errorf("load manifest: %w", err)
 	}
+	for _, m := range manifests {
+		if err := verifyTenant(ctx, db, m); err != nil {
+			return fmt.Errorf("verify tenant %s: %w", m.TenantSlug, err)
+		}
+	}
+	return nil
+}
+
+func verifyTenant(ctx context.Context, db *sql.DB, m Manifest) error {
 	txMgr := platformdb.NewTxManager(db)
 	workItemSvc := queryworkitem.NewService(txMgr)
 

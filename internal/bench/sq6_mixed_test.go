@@ -14,8 +14,8 @@ func TestSQ6MixedWorkloadAndReconciliationOnPostgres(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 135*time.Second)
 	defer cancel()
-	db := openSeededBenchTestSchema(t, ctx, baseDSN, 42)
-	manifest, err := LoadManifest(ctx, db)
+	db := openSeededBenchTestSchema(t, ctx, baseDSN, tinyTestScale, 42)
+	manifest, err := LoadManifest(ctx, db, "")
 	if err != nil {
 		t.Fatal(err)
 	}

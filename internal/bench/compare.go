@@ -48,8 +48,12 @@ func LoadReadBenchReport(path string) (ReadBenchReport, error) {
 	return report, nil
 }
 
-// CompareReadBenchReports computes a scenario/identity p95 diff between baseline and current reports.
-func CompareReadBenchReports(baseline, current ReadBenchReport, baselinePath string) ReadBenchComparison {
+// CompareReadBenchReports compares like-for-like workloads on the same tenant fixture.
+func CompareReadBenchReports(baseline, current ReadBenchReport, baselinePath string) (ReadBenchComparison, error) {
+	if baseline.TenantID == "" || baseline.TenantSlug == "" || baseline.TenantID != current.TenantID ||
+		baseline.TenantSlug != current.TenantSlug || baseline.Scale != current.Scale || baseline.Seed != current.Seed {
+		return ReadBenchComparison{}, fmt.Errorf("benchmark comparison requires the same tenant, scale and seed")
+	}
 	type key struct {
 		scenario  string
 		transport string
@@ -109,7 +113,7 @@ func CompareReadBenchReports(baseline, current ReadBenchReport, baselinePath str
 			})
 		}
 	}
-	return comp
+	return comp, nil
 }
 
 func classifyP95Delta(prevPassed, currPassed bool, deltaMs, deltaPct float64) string {

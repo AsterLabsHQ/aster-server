@@ -40,6 +40,7 @@ const benchHTTPPrimaryDomain = "bench.integration.test"
 
 // ReadBenchOptions controls `ones bench-run`.
 type ReadBenchOptions struct {
+	TenantSlug  string        // required for shared fixtures
 	Scenarios   []string      // empty => all scenarios (store + http control)
 	Duration    time.Duration // per (scenario, identity) run duration; default 5s
 	MinIters    int           // minimum iterations per (scenario, identity); default 3
@@ -86,6 +87,7 @@ type MachineInfo struct {
 	NumCPU            int    `json:"numCpu"`
 	GoVersion         string `json:"goVersion"`
 	PostgresVersion   string `json:"postgresVersion"`
+	JIT               string `json:"jit"`
 	SharedBuffers     string `json:"sharedBuffers"`
 	WorkMem           string `json:"workMem"`
 	EffectiveCache    string `json:"effectiveCacheSize"`
@@ -96,15 +98,18 @@ type MachineInfo struct {
 
 // ReadBenchReport is the full structured report written as both .md and .json.
 type ReadBenchReport struct {
-	GeneratedAt     time.Time            `json:"generatedAt"`
-	GitCommit       string               `json:"gitCommit"`
-	Scale           string               `json:"scale"`
-	Seed            int64                `json:"seed"`
-	DurationSeconds float64              `json:"durationSeconds"`
-	Machine         MachineInfo          `json:"machine"`
-	RowCounts       map[string]int64     `json:"rowCounts"`
-	Scenarios       []ScenarioResult     `json:"scenarios"`
-	Comparison      *ReadBenchComparison `json:"comparison,omitempty"`
+	GeneratedAt      time.Time            `json:"generatedAt"`
+	GitCommit        string               `json:"gitCommit"`
+	Scale            string               `json:"scale"`
+	Seed             int64                `json:"seed"`
+	TenantID         string               `json:"tenantId"`
+	TenantSlug       string               `json:"tenantSlug"`
+	OrganizationHost string               `json:"organizationHost"`
+	DurationSeconds  float64              `json:"durationSeconds"`
+	Machine          MachineInfo          `json:"machine"`
+	RowCounts        map[string]int64     `json:"rowCounts"`
+	Scenarios        []ScenarioResult     `json:"scenarios"`
+	Comparison       *ReadBenchComparison `json:"comparison,omitempty"`
 }
 
 type benchIdentity struct {
@@ -112,6 +117,18 @@ type benchIdentity struct {
 	actor domainworkitem.Actor
 	token string
 	isApp bool
+}
+
+func (m Manifest) identities() []benchIdentity {
+	return []benchIdentity{
+		{name: "admin", actor: m.Admin, token: m.AdminToken()},
+		{name: "restricted_member", actor: m.RestrictedMember, token: m.RestrictedMemberToken()},
+		{name: "app", actor: m.App, token: m.AppToken(), isApp: true},
+	}
+}
+
+func (m Manifest) organizationHost() string {
+	return m.TenantSlug + "." + benchHTTPPrimaryDomain
 }
 
 func (id benchIdentity) viewsCaller() queryviews.Caller {
@@ -220,6 +237,14 @@ func RunReadBench(ctx context.Context, dsn string, opts ReadBenchOptions) (ReadB
 }
 
 func runReadBenchOnDB(ctx context.Context, db *sql.DB, dsn string, opts ReadBenchOptions) (ReadBenchReport, error) {
+	manifest, err := LoadManifest(ctx, db, opts.TenantSlug)
+	if err != nil {
+		return ReadBenchReport{}, fmt.Errorf("load bench manifest: %w", err)
+	}
+	return runTenantReads(ctx, db, dsn, manifest, opts)
+}
+
+func runTenantReads(ctx context.Context, db *sql.DB, dsn string, manifest Manifest, opts ReadBenchOptions) (ReadBenchReport, error) {
 	started := time.Now()
 	if opts.Duration <= 0 {
 		opts.Duration = 5 * time.Second
@@ -231,10 +256,6 @@ func runReadBenchOnDB(ctx context.Context, db *sql.DB, dsn string, opts ReadBenc
 		opts.MaxIters = 300
 	}
 
-	manifest, err := LoadManifest(ctx, db)
-	if err != nil {
-		return ReadBenchReport{}, fmt.Errorf("load bench manifest: %w", err)
-	}
 	machine, err := collectMachineInfo(ctx, db)
 	if err != nil {
 		return ReadBenchReport{}, fmt.Errorf("collect machine info: %w", err)
@@ -262,11 +283,7 @@ func runReadBenchOnDB(ctx context.Context, db *sql.DB, dsn string, opts ReadBenc
 	planningSvc := api.NewPlanningService(tx)
 	planningSvc.BindWorkItemWriter(workItemDomainSvc.Writer())
 	notifications := newBenchNotificationService(db)
-	identities := []benchIdentity{
-		{name: "admin", actor: manifest.Admin, token: BenchAdminToken},
-		{name: "restricted_member", actor: manifest.RestrictedMember, token: BenchRestrictedMemberToken},
-		{name: "app", actor: manifest.App, token: BenchAppAccessToken, isApp: true},
-	}
+	identities := manifest.identities()
 
 	// Precompute page-9 cursors for Scenario 2 ("3 个筛选条件 + 自定义字段排序 + 翻到第 10 页")
 	// per identity so each benchmark iteration measures deep page-10 latency cleanly.
@@ -410,14 +427,17 @@ func runReadBenchOnDB(ctx context.Context, db *sql.DB, dsn string, opts ReadBenc
 	}
 
 	return ReadBenchReport{
-		GeneratedAt:     time.Now().UTC(),
-		GitCommit:       commit,
-		Scale:           manifest.ScaleName,
-		Seed:            manifest.Seed,
-		DurationSeconds: time.Since(started).Seconds(),
-		Machine:         machine,
-		RowCounts:       rowCounts,
-		Scenarios:       results,
+		GeneratedAt:      time.Now().UTC(),
+		GitCommit:        commit,
+		Scale:            manifest.ScaleName,
+		Seed:             manifest.Seed,
+		TenantID:         manifest.TenantID,
+		TenantSlug:       manifest.TenantSlug,
+		OrganizationHost: manifest.organizationHost(),
+		DurationSeconds:  time.Since(started).Seconds(),
+		Machine:          machine,
+		RowCounts:        rowCounts,
+		Scenarios:        results,
 	}, nil
 }
 
@@ -615,7 +635,7 @@ func buildReadScenarios(m Manifest, p10Query queryworkitem.RecordQueryInput, p10
 		},
 		{
 			name:        "panorama_records_100",
-			label:       "全景视图记录查询（100 数据源）",
+			label:       fmt.Sprintf("全景视图记录查询（%d 个数据源）", m.PanoramaSourceCount),
 			transport:   "store",
 			targetP95Ms: 1000,
 			memberOnly:  true,
@@ -628,7 +648,7 @@ func buildReadScenarios(m Manifest, p10Query queryworkitem.RecordQueryInput, p10
 		},
 		{
 			name:        "panorama_metrics_100_2d",
-			label:       "全景视图度量查询（100 数据源，二维分组）",
+			label:       fmt.Sprintf("全景视图度量查询（%d 个数据源，二维分组）", m.PanoramaSourceCount),
 			transport:   "store",
 			targetP95Ms: 1500,
 			memberOnly:  true,
@@ -768,7 +788,7 @@ func buildReadScenarios(m Manifest, p10Query queryworkitem.RecordQueryInput, p10
 			if err != nil {
 				return err
 			}
-			req.Host = m.TenantSlug + "." + benchHTTPPrimaryDomain
+			req.Host = m.organizationHost()
 			req.Header.Set("Authorization", "Bearer "+token)
 			resp, err := client.Do(req)
 			if err != nil {
@@ -906,6 +926,9 @@ func collectMachineInfo(ctx context.Context, db *sql.DB) (MachineInfo, error) {
 		GoVersion: runtime.Version(),
 	}
 	_ = db.QueryRowContext(ctx, `SELECT version()`).Scan(&info.PostgresVersion)
+	if err := db.QueryRowContext(ctx, `SHOW jit`).Scan(&info.JIT); err != nil {
+		return MachineInfo{}, fmt.Errorf("read PostgreSQL jit setting: %w", err)
+	}
 	_ = db.QueryRowContext(ctx, `SHOW shared_buffers`).Scan(&info.SharedBuffers)
 	_ = db.QueryRowContext(ctx, `SHOW work_mem`).Scan(&info.WorkMem)
 	_ = db.QueryRowContext(ctx, `SHOW effective_cache_size`).Scan(&info.EffectiveCache)

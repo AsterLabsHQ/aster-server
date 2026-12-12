@@ -161,7 +161,7 @@ func TestSQ6ExactPostgresLedgerIncludesUnexpectedAuditAndExcludesOldEvents(t *te
 	if _, err := seedDatabase(ctx, db, SeedOptions{Scale: tinyTestScale, Seed: 23, Verify: true}); err != nil {
 		t.Fatal(err)
 	}
-	manifest, err := LoadManifest(ctx, db)
+	manifest, err := LoadManifest(ctx, db, "")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -18,15 +18,15 @@ import (
 func runBenchSeed(ctx context.Context, dsn string, args []string, out io.Writer) error {
 	fs := flag.NewFlagSet("bench-seed", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
-	scaleFlag := fs.String("scale", "M", "benchmark data scale: S, M, L, or SQ6")
+	scaleFlag := fs.String("scale", "M", "benchmark data scale: S, M, M10, L, or SQ6")
 	seedFlag := fs.Int64("seed", 1, "deterministic PRNG seed")
 	noVerify := fs.Bool("no-verify", false, "skip post-seed business API spot-checks")
 	verifyOnly := fs.Bool("verify-only", false, "only run post-seed business API verification against ones_bench")
 	if err := fs.Parse(args); err != nil {
-		return operatorInputError("usage: ones bench-seed [--scale=S|M|L|SQ6] [--seed=N]")
+		return operatorInputError("usage: ones bench-seed [--scale=S|M|M10|L|SQ6] [--seed=N]")
 	}
 	if fs.NArg() != 0 {
-		return operatorInputError("usage: ones bench-seed [--scale=S|M|L|SQ6] [--seed=N]")
+		return operatorInputError("usage: ones bench-seed [--scale=S|M|M10|L|SQ6] [--seed=N]")
 	}
 	if err := bench.ValidateDSN(dsn); err != nil {
 		return operatorInputError(err.Error())
@@ -67,25 +67,24 @@ func runBenchSeed(ctx context.Context, dsn string, args []string, out io.Writer)
 func runBenchRun(ctx context.Context, dsn string, args []string, out io.Writer) error {
 	fs := flag.NewFlagSet("bench-run", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
+	tenant := fs.String("tenant", "", "organization slug, required with multiple tenants")
 	scenariosFlag := fs.String("scenarios", "all", "comma-separated scenarios, 'all', or 'fast'")
 	durationFlag := fs.Duration("duration", 5*time.Second, "duration per (scenario, identity)")
 	minItersFlag := fs.Int("min-iters", 3, "minimum iterations per (scenario, identity)")
 	maxItersFlag := fs.Int("max-iters", 300, "maximum iterations per (scenario, identity)")
 	includeHTTP := fs.Bool("http", true, "include HTTP control scenarios")
 	explainSlow := fs.Bool("explain-slow", true, "capture EXPLAIN (ANALYZE, BUFFERS) for scenarios exceeding p95 target")
-	outDirFlag := fs.String("out-dir", "", "directory for <date>-<scale>.{md,json} report files")
+	outDirFlag := fs.String("out-dir", "", "directory for <date>-<scale>-<tenant>.{md,json} report files")
 	outputFlag := fs.String("output", "", "explicit output path prefix for .{md,json} report files")
 	compareFlag := fs.String("compare", "", "optional path to a previous ReadBenchReport .json file for p95 comparison")
-	if err := fs.Parse(args); err != nil {
-		return operatorInputError("usage: ones bench-run [--scenarios=all|fast|a,b] [--duration=5s] [--http=true] [--out-dir=DIR] [--output=PREFIX] [--compare=PREV.json]")
-	}
-	if fs.NArg() != 0 {
-		return operatorInputError("usage: ones bench-run [--scenarios=all|fast|a,b] [--duration=5s] [--http=true] [--out-dir=DIR] [--output=PREFIX] [--compare=PREV.json]")
+	if err := fs.Parse(args); err != nil || fs.NArg() != 0 {
+		return operatorInputError("usage: ones bench-run [--tenant=SLUG] [--scenarios=all|fast|a,b] [--duration=5s] [--http=true] [--out-dir=DIR] [--output=PREFIX] [--compare=PREV.json]")
 	}
 	if err := bench.ValidateDSN(dsn); err != nil {
 		return operatorInputError(err.Error())
 	}
 	report, err := bench.RunReadBench(ctx, dsn, bench.ReadBenchOptions{
+		TenantSlug:  *tenant,
 		Scenarios:   bench.ParseScenarioList(*scenariosFlag),
 		Duration:    *durationFlag,
 		MinIters:    *minItersFlag,
@@ -111,7 +110,7 @@ func runBenchRun(ctx context.Context, dsn string, args []string, out io.Writer) 
 		if scaleName == "" {
 			scaleName = "M"
 		}
-		basePath = filepath.Join(*outDirFlag, fmt.Sprintf("%s-%s", report.GeneratedAt.Format("2006-01-02"), scaleName))
+		basePath = filepath.Join(*outDirFlag, fmt.Sprintf("%s-%s-%s", report.GeneratedAt.Format("2006-01-02"), scaleName, report.TenantSlug))
 	}
 	if basePath != "" {
 		mdPath, jsonPath, err = bench.WriteReadBenchReport(basePath, report)
@@ -122,21 +121,27 @@ func runBenchRun(ctx context.Context, dsn string, args []string, out io.Writer) 
 	}
 
 	summary := struct {
-		Scale        string                     `json:"scale"`
-		GitCommit    string                     `json:"gitCommit"`
-		Scenarios    int                        `json:"scenarios"`
-		DurationSec  float64                    `json:"durationSeconds"`
-		Comparison   *bench.ReadBenchComparison `json:"comparison,omitempty"`
-		MarkdownPath string                     `json:"markdownPath,omitempty"`
-		JSONPath     string                     `json:"jsonPath,omitempty"`
+		Scale            string                     `json:"scale"`
+		TenantID         string                     `json:"tenantId"`
+		TenantSlug       string                     `json:"tenantSlug"`
+		OrganizationHost string                     `json:"organizationHost"`
+		GitCommit        string                     `json:"gitCommit"`
+		Scenarios        int                        `json:"scenarios"`
+		DurationSec      float64                    `json:"durationSeconds"`
+		Comparison       *bench.ReadBenchComparison `json:"comparison,omitempty"`
+		MarkdownPath     string                     `json:"markdownPath,omitempty"`
+		JSONPath         string                     `json:"jsonPath,omitempty"`
 	}{
-		Scale:        report.Scale,
-		GitCommit:    report.GitCommit,
-		Scenarios:    len(report.Scenarios),
-		DurationSec:  report.DurationSeconds,
-		Comparison:   report.Comparison,
-		MarkdownPath: mdPath,
-		JSONPath:     jsonPath,
+		Scale:            report.Scale,
+		TenantID:         report.TenantID,
+		TenantSlug:       report.TenantSlug,
+		OrganizationHost: report.OrganizationHost,
+		GitCommit:        report.GitCommit,
+		Scenarios:        len(report.Scenarios),
+		DurationSec:      report.DurationSeconds,
+		Comparison:       report.Comparison,
+		MarkdownPath:     mdPath,
+		JSONPath:         jsonPath,
 	}
 	enc := json.NewEncoder(out)
 	enc.SetIndent("", "  ")
@@ -152,7 +157,10 @@ func attachReadBenchComparison(report *bench.ReadBenchReport, comparePath string
 	if err != nil {
 		return operatorInputError(err.Error())
 	}
-	comp := bench.CompareReadBenchReports(baseline, *report, comparePath)
+	comp, err := bench.CompareReadBenchReports(baseline, *report, comparePath)
+	if err != nil {
+		return operatorInputError(err.Error())
+	}
 	report.Comparison = &comp
 	return nil
 }
@@ -272,6 +280,7 @@ func runBenchFast(ctx context.Context, dsn string, args []string, out io.Writer)
 func runBenchWrite(ctx context.Context, dsn string, args []string, out io.Writer) error {
 	fs := flag.NewFlagSet("bench-write", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
+	tenant := fs.String("tenant", "", "organization slug, required with multiple tenants")
 	scenariosFlag := fs.String("scenarios", "all", "comma-separated write scenarios: single_project_50w, multi_project_200w, or all")
 	durationFlag := fs.Duration("duration", 60*time.Second, "load duration per scenario")
 	drainFlag := fs.Duration("drain-timeout", 120*time.Second, "max time to drain background queues after writers stop")
@@ -279,18 +288,19 @@ func runBenchWrite(ctx context.Context, dsn string, args []string, out io.Writer
 	multiWriters := fs.Int("multi-writers", 200, "concurrent writers for multi_project_200w")
 	multiProjects := fs.Int("multi-projects", 50, "number of projects for multi_project_200w")
 	signoff := fs.Bool("sq6-signoff", false, "run the mixed SQ-6 workload and exact reconciliation on a fresh SQ6 fixture clone")
-	outDirFlag := fs.String("out-dir", "", "directory for <date>-write.{md,json} report files")
+	outDirFlag := fs.String("out-dir", "", "directory for <date>-write-<tenant>.{md,json} report files")
 	outputFlag := fs.String("output", "", "explicit output path prefix for .{md,json} report files")
-	if err := fs.Parse(args); err != nil {
-		return operatorInputError("usage: ones bench-write [--scenarios=all|single_project_50w,multi_project_200w] [--sq6-signoff] [--duration=60s] [--out-dir=DIR] [--output=PREFIX]")
+	if err := fs.Parse(args); err != nil || fs.NArg() != 0 {
+		return operatorInputError("usage: ones bench-write [--scenarios=all|single_project_50w,multi_project_200w] [--tenant=SLUG|--sq6-signoff] [--duration=60s] [--out-dir=DIR] [--output=PREFIX]")
 	}
-	if fs.NArg() != 0 {
-		return operatorInputError("usage: ones bench-write [--scenarios=all|single_project_50w,multi_project_200w] [--sq6-signoff] [--duration=60s] [--out-dir=DIR] [--output=PREFIX]")
+	if *signoff && *tenant != "" {
+		return operatorInputError("--sq6-signoff requires the single-tenant SQ6 fixture and cannot be combined with --tenant")
 	}
 	if err := bench.ValidateDSN(dsn); err != nil {
 		return operatorInputError(err.Error())
 	}
 	options := bench.WriteBenchOptions{
+		TenantSlug:        *tenant,
 		Scenarios:         bench.ParseScenarioList(*scenariosFlag),
 		Duration:          *durationFlag,
 		DrainTimeout:      *drainFlag,
@@ -317,7 +327,7 @@ func runBenchWrite(ctx context.Context, dsn string, args []string, out io.Writer
 	var mdPath, jsonPath string
 	basePath := strings.TrimSpace(*outputFlag)
 	if basePath == "" && strings.TrimSpace(*outDirFlag) != "" {
-		basePath = filepath.Join(*outDirFlag, fmt.Sprintf("%s-write", report.GeneratedAt.Format("2006-01-02")))
+		basePath = filepath.Join(*outDirFlag, fmt.Sprintf("%s-write-%s", report.GeneratedAt.Format("2006-01-02"), report.TenantSlug))
 	}
 	if basePath != "" {
 		mdPath, jsonPath, err = bench.WriteWriteBenchReport(basePath, report)
@@ -329,6 +339,8 @@ func runBenchWrite(ctx context.Context, dsn string, args []string, out io.Writer
 
 	summary := struct {
 		Scale        string                      `json:"scale"`
+		TenantID     string                      `json:"tenantId"`
+		TenantSlug   string                      `json:"tenantSlug"`
 		GitCommit    string                      `json:"gitCommit"`
 		DurationSec  float64                     `json:"durationSeconds"`
 		Scenarios    []bench.WriteScenarioResult `json:"scenarios"`
@@ -336,6 +348,8 @@ func runBenchWrite(ctx context.Context, dsn string, args []string, out io.Writer
 		JSONPath     string                      `json:"jsonPath,omitempty"`
 	}{
 		Scale:        report.Scale,
+		TenantID:     report.TenantID,
+		TenantSlug:   report.TenantSlug,
 		GitCommit:    report.GitCommit,
 		DurationSec:  report.DurationSeconds,
 		Scenarios:    report.Scenarios,
