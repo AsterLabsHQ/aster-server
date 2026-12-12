@@ -65,19 +65,29 @@ func TestExactScheduleProofHTTPOnPostgres(t *testing.T) {
 				}
 				before := read()
 				scope := configurationHTTPDecode[planning.RecordPlanScheduleScope](h, http.MethodGet, planPath+"/schedule-scope", w.reader, nil, http.StatusOK)
-				var rev int64
+				if !before.ScheduleRevision.Valid() || len(scope.Plans) != 1 || len(scope.Plans[0].Activities) != 2 {
+					t.Fatalf("missing scope or plan proof: %+v, %+v", before, scope)
+				}
+				matched := false
 				for _, activity := range scope.Plans[0].Activities {
 					if activity.RowID == before.ID {
-						rev = activity.RecordRevision
+						matched = activity.ScheduleRevision == before.ScheduleRevision
+					} else if activity.ScheduleRevision == before.ScheduleRevision {
+						t.Fatal("proof not scoped to its target")
 					}
 				}
-				if rev == 0 {
-					t.Fatal("missing scope proof")
+				if !matched {
+					t.Fatal("scope and ordinary row disagree")
 				}
-				request := map[string]any{"direction": "forward", "change": map[string]any{
-					"rowId": before.ID, "expectedRecordRevision": rev,
+				if bytes.Contains(h.request(http.MethodGet, planPath, w.readOnly, nil, http.StatusOK), []byte("scheduleRevision")) {
+					t.Fatal("non-administrator received schedule credentials")
+				}
+				change := map[string]any{
+					"rowId": before.ID, "expectedScheduleRevision": before.ScheduleRevision,
 					"schedule": planning.Schedule{StartDate: "2026-06-08", DueDate: "2026-06-09"},
-				}}
+				}
+				request := map[string]any{"direction": "forward", "change": change}
+				h.expectProblem(http.MethodPost, previewPath, w.owner, request, http.StatusConflict, "stale_record_plan_schedule_draft")
 				mutate := func() {
 					t.Helper()
 					switch kind {
@@ -152,10 +162,27 @@ func TestExactScheduleProofHTTPOnPostgres(t *testing.T) {
 					if !after.Schedule.Equal(before.Schedule) {
 						t.Fatalf("rejected edit overwrote task: %+v", after)
 					}
+					if kind == "revoked" {
+						if after.ScheduleRevision != "" {
+							t.Fatal("revoked actor still received a schedule proof")
+						}
+						return
+					}
+					if !after.ScheduleRevision.Valid() || after.ScheduleRevision == before.ScheduleRevision {
+						t.Fatal("changed scheduling inputs did not invalidate the read proof")
+					}
+					change["expectedScheduleRevision"] = after.ScheduleRevision
+					delete(request, "previewHash")
+					h.request(http.MethodPost, previewPath, w.reader, request, http.StatusOK)
 					return
 				}
-				if after.Schedule == nil || after.Schedule.StartDate != "2026-06-08" || after.Schedule.DueDate != "2026-06-09" {
+				if after.ScheduleRevision == before.ScheduleRevision || after.Schedule == nil || after.Schedule.StartDate != "2026-06-08" || after.Schedule.DueDate != "2026-06-09" {
 					t.Fatalf("wrong committed dates: %+v", after)
+				}
+				for _, id := range []string{root.ID, task.ID} {
+					if !bytes.Contains(h.request(http.MethodGet, project+id, w.owner, nil, http.StatusOK), []byte("hidden-value")) {
+						t.Fatal("administrator cannot read back the concurrent field")
+					}
 				}
 				var kept int
 				if err := w.db.QueryRowContext(t.Context(), `SELECT count(*) FROM records WHERE (tenant_id,project_id)=($1,$2)

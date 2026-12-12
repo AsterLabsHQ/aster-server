@@ -21,6 +21,11 @@ func (snapshot *crossProjectPlanScheduleSnapshot) loadRequestedChangeContainment
 	}
 	if _, index, found := snapshot.locate(change.CrossProjectPlanEndpoint); found {
 		part := snapshot.parts[index]
+		if change.Schedule != nil {
+			if err := snapshot.projectScopeRevisions(ctx); err != nil {
+				return err
+			}
+		}
 		rows := part.snapshot.rows
 		local := crossProjectScheduleChangeToLocal(*change, change.ActivityID)
 		if err := part.snapshot.authorizeRecordPlanDurationChange(ctx, part.access, &local); err != nil {

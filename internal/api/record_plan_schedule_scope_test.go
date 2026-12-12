@@ -37,15 +37,30 @@ func (s *recordPlanScheduleScopeTestStore) ResolveApplicationToken(ctx context.C
 	return (&applicationHTTPTestStore{}).ResolveApplicationToken(ctx, token)
 }
 
+func TestRecordPlanScheduleStorageCountersStayInternalHTTP(t *testing.T) {
+	for _, result := range []any{
+		planningkit.RecordPlanSchedulePreview{RecordRevision: 8},
+		planningkit.RecordPlanScheduleApplyResult{RecordRevision: 8},
+		planningkit.CrossProjectPlanSchedulePlanPreview{RecordRevision: 8},
+		planningkit.CrossProjectPlanSchedulePlanResult{RecordRevision: 8},
+	} {
+		raw, err := json.Marshal(result)
+		if err != nil || strings.Contains(string(raw), "recordRevision") {
+			t.Fatalf("unexpected storage counters in %T: %s, %v", result, raw, err)
+		}
+	}
+}
+
 func TestRecordPlanScheduleScopeHTTP(t *testing.T) {
 	data := &recordPlanScheduleScopeTestStore{scope: domainplanning.RecordPlanScheduleScope{
 		Mode:             "joint",
+		ScopeRevision:    "7777777777777777777777777777777777777777777777777777777777777777",
 		CalendarRevision: 3,
 		Plans: []domainplanning.RecordPlanScheduleScopePlan{
 			{CrossProjectPlanReference: domainplanning.CrossProjectPlanReference{ProjectID: "peer", RecordID: httpTestPeerRecordID}, RecordRevision: 6, PlanRevision: 2, ActivityCount: 1,
-				Activities: []domainplanning.RecordPlanScheduleScopeActivity{{RowID: "node:" + httpTestPeerRecordID + ":intake", RecordRevision: 6}}},
+				Activities: []domainplanning.RecordPlanScheduleScopeActivity{{RowID: "node:" + httpTestPeerRecordID + ":intake", ScheduleRevision: "1111111111111111111111111111111111111111111111111111111111111111"}}},
 			{CrossProjectPlanReference: domainplanning.CrossProjectPlanReference{ProjectID: "project", RecordID: httpTestRecordID}, RecordRevision: 5, PlanRevision: 0, ActivityCount: 1,
-				Activities: []domainplanning.RecordPlanScheduleScopeActivity{{RowID: "record:" + httpTestRecordID, RecordRevision: 5}}},
+				Activities: []domainplanning.RecordPlanScheduleScopeActivity{{RowID: "record:" + httpTestRecordID, ScheduleRevision: "2222222222222222222222222222222222222222222222222222222222222222"}}},
 		},
 	}}
 	server := testServer(t, data)
@@ -80,7 +95,7 @@ func TestRecordPlanScheduleScopeHTTP(t *testing.T) {
 		data.actor.TenantID != "tenant" || data.actor.MemberID != "member" || data.project != "project" || data.root != httpTestRecordID {
 		t.Fatalf("unexpected member scope response %d: %s", response.Code, response.Body)
 	}
-	const expected = `{"mode":"joint","calendarRevision":3,"plans":[{"projectId":"peer","recordId":"` + httpTestPeerRecordID + `","recordRevision":6,"planRevision":2,"activityCount":1,"activities":[{"rowId":"node:` + httpTestPeerRecordID + `:intake","recordRevision":6}]},{"projectId":"project","recordId":"` + httpTestRecordID + `","recordRevision":5,"planRevision":0,"activityCount":1,"activities":[{"rowId":"record:` + httpTestRecordID + `","recordRevision":5}]}]}`
+	const expected = `{"mode":"joint","scopeRevision":"7777777777777777777777777777777777777777777777777777777777777777","calendarRevision":3,"plans":[{"projectId":"peer","recordId":"` + httpTestPeerRecordID + `","planRevision":2,"activityCount":1,"activities":[{"rowId":"node:` + httpTestPeerRecordID + `:intake","scheduleRevision":"1111111111111111111111111111111111111111111111111111111111111111"}]},{"projectId":"project","recordId":"` + httpTestRecordID + `","planRevision":0,"activityCount":1,"activities":[{"rowId":"record:` + httpTestRecordID + `","scheduleRevision":"2222222222222222222222222222222222222222222222222222222222222222"}]}]}`
 	var received, want any
 	if err := json.Unmarshal(response.Body.Bytes(), &received); err != nil {
 		t.Fatal(err)
@@ -93,6 +108,7 @@ func TestRecordPlanScheduleScopeHTTP(t *testing.T) {
 	}
 
 	data.scope.Mode = "local"
+	data.scope.ScopeRevision = ""
 	data.scope.Plans = data.scope.Plans[1:]
 	response = request(path, oauthTestAccessToken)
 	if response.Code != http.StatusForbidden || data.calls != 1 ||

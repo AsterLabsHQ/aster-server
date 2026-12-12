@@ -89,16 +89,15 @@ func TestRecordPlanScheduleHTTP(t *testing.T) {
 		t.Fatalf("unexpected activity change apply input: %+v", data.apply)
 	}
 	request("preview", `{"direction":"forward","change":{"rowId":"record:`+httpTestTaskRecordID+`","workdays":1}}`, http.StatusOK)
-	const exact = `{"direction":"backward","change":{"rowId":"node:` + httpTestRecordID + `:approve","schedule":{"startDate":"2026-12-04","dueDate":"2026-12-07","estimateMinutes":0},"expectedRecordRevision":5,"expectedPlanRevision":0}}`
+	const exact = `{"direction":"backward","change":{"rowId":"node:` + httpTestRecordID + `:approve","schedule":{"startDate":"2026-12-04","dueDate":"2026-12-07","estimateMinutes":0},"expectedScheduleRevision":"1111111111111111111111111111111111111111111111111111111111111111"}}`
 	request("preview", exact, http.StatusOK)
 	exactChange := data.preview.Change
 	if exactChange == nil || exactChange.Schedule == nil || exactChange.Schedule.DueDate != "2026-12-07" ||
 		exactChange.Schedule.EstimateMinutes == nil || *exactChange.Schedule.EstimateMinutes != 0 ||
-		exactChange.ExpectedRecordRevision == nil || *exactChange.ExpectedRecordRevision != 5 ||
-		exactChange.ExpectedPlanRevision == nil || *exactChange.ExpectedPlanRevision != 0 {
+		exactChange.ExpectedScheduleRevision != "1111111111111111111111111111111111111111111111111111111111111111" {
 		t.Fatalf("unexpected exact schedule change: %+v", exactChange)
 	}
-	request("preview", `{"direction":"forward","change":{"rowId":"record:`+httpTestTaskRecordID+`","schedule":{"startDate":"2026-12-04","dueDate":"2026-12-07"},"expectedRecordRevision":1}}`, http.StatusOK)
+	request("preview", `{"direction":"forward","change":{"rowId":"record:`+httpTestTaskRecordID+`","schedule":{"startDate":"2026-12-04","dueDate":"2026-12-07"},"expectedScheduleRevision":"1111111111111111111111111111111111111111111111111111111111111111"}}`, http.StatusOK)
 	request("preview", `{"direction":"forward","change":{"rowId":"record:`+httpTestTaskRecordID+`","workdays":3,"keepRowIds":["record:`+httpTestPeerRecordID+`","node:`+httpTestRecordID+`:approve"]}}`, http.StatusOK)
 	if data.preview.Change == nil || len(data.preview.Change.KeepRowIDs) != 2 || data.preview.Change.KeepRowIDs[1] != "node:"+httpTestRecordID+":approve" {
 		t.Fatalf("unexpected kept activity input: %+v", data.preview.Change)
@@ -128,11 +127,13 @@ func TestRecordPlanScheduleHTTP(t *testing.T) {
 		`{"direction":"forward","change":{"rowId":"record:` + httpTestTaskRecordID + `","plannedDuration":{"workdays":null}}}`,
 		`{"direction":"forward","change":{"rowId":"record:` + httpTestTaskRecordID + `","plannedDuration":{"workdays":367}}}`,
 		`{"direction":"forward","change":{"rowId":"record:` + httpTestTaskRecordID + `","plannedDuration":{"workdays":3},"workdays":2}}`,
-		strings.Replace(exact, `"expectedPlanRevision":0`, `"expectedPlanRevision":0,"plannedDuration":{}`, 1),
-		strings.Replace(exact, `,"expectedPlanRevision":0`, "", 1),
-		strings.Replace(exact, `,"expectedRecordRevision":5`, "", 1),
-		strings.Replace(exact, `"expectedPlanRevision":0`, `"expectedPlanRevision":-1`, 1),
-		strings.Replace(exact, `"expectedPlanRevision":0`, `"expectedPlanRevision":0,"workdays":1`, 1),
+		strings.Replace(exact, `"schedule":`, `"plannedDuration":{},"schedule":`, 1),
+		strings.Replace(exact, `"schedule":`, `"workdays":1,"schedule":`, 1),
+		strings.Replace(exact, `"schedule":`, `"expectedPlanRevision":0,"schedule":`, 1),
+		strings.Replace(exact, `,"expectedScheduleRevision":"1111111111111111111111111111111111111111111111111111111111111111"`, "", 1),
+		strings.Replace(exact, `"expectedScheduleRevision":"1111111111111111111111111111111111111111111111111111111111111111"`, `"expectedRecordRevision":5,"expectedPlanRevision":0`, 1),
+		strings.Replace(exact, `"expectedScheduleRevision":"1111111111111111111111111111111111111111111111111111111111111111"`, `"expectedScheduleRevision":123`, 1),
+		strings.Replace(exact, `"expectedScheduleRevision":"1111111111111111111111111111111111111111111111111111111111111111"`, `"expectedScheduleRevision":"bad"`, 1),
 		strings.Replace(exact, `"dueDate":"2026-12-07"`, `"dueDate":"2026-12-03"`, 1),
 		strings.Replace(exact, `"estimateMinutes":0`, `"estimateMinutes":null`, 1),
 		`{"direction":"forward","change":{"rowId":"record:` + httpTestTaskRecordID + `","date":"2026-12-04","expectedRecordRevision":1}}`,

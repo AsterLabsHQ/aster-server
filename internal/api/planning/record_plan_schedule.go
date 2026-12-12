@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"strings"
 	"time"
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
@@ -265,16 +264,15 @@ func validRecordPlanDate(value string) bool {
 }
 
 type recordPlanScheduleChangeOriginJSON struct {
-	Date                   *string         `json:"date"`
-	Workdays               *int            `json:"workdays"`
-	PlannedDuration        json.RawMessage `json:"plannedDuration"`
-	Schedule               json.RawMessage `json:"schedule"`
-	ExpectedRecordRevision *int64          `json:"expectedRecordRevision"`
-	ExpectedPlanRevision   *int64          `json:"expectedPlanRevision"`
+	Date                     *string                       `json:"date"`
+	Workdays                 *int                          `json:"workdays"`
+	PlannedDuration          json.RawMessage               `json:"plannedDuration"`
+	Schedule                 json.RawMessage               `json:"schedule"`
+	ExpectedScheduleRevision *planningkit.ScheduleRevision `json:"expectedScheduleRevision"`
 }
 
 func validateRecordPlanScheduleChangeJSON(raw []byte) error {
-	if err := validateObjectProperties(raw, "rowId", "date", "workdays", "plannedDuration", "keepRowIds", "schedule", "expectedRecordRevision", "expectedPlanRevision"); err != nil {
+	if err := validateObjectProperties(raw, "rowId", "date", "workdays", "plannedDuration", "keepRowIds", "schedule", "expectedScheduleRevision"); err != nil {
 		return err
 	}
 	var change struct {
@@ -285,7 +283,7 @@ func validateRecordPlanScheduleChangeJSON(raw []byte) error {
 	if json.Unmarshal(raw, &change) != nil || !ValidPlanActivityID(change.RowID) {
 		return errors.New("a valid plan activity row is required")
 	}
-	if err := change.validate(change.RowID); err != nil {
+	if err := change.validate(); err != nil {
 		return err
 	}
 	if len(change.KeepRowIDs) > 0 {
@@ -294,9 +292,9 @@ func validateRecordPlanScheduleChangeJSON(raw []byte) error {
 	return nil
 }
 
-func (change recordPlanScheduleChangeOriginJSON) validate(activityID string) error {
+func (change recordPlanScheduleChangeOriginJSON) validate() error {
 	if len(change.PlannedDuration) > 0 {
-		if change.Workdays != nil || len(change.Schedule) > 0 || change.ExpectedRecordRevision != nil || change.ExpectedPlanRevision != nil ||
+		if change.Workdays != nil || len(change.Schedule) > 0 || change.ExpectedScheduleRevision != nil ||
 			(change.Date != nil && !validRecordPlanDate(*change.Date)) {
 			return errors.New("a planned duration can specify a date and excludes temporary workdays and an exact schedule")
 		}
@@ -319,14 +317,12 @@ func (change recordPlanScheduleChangeOriginJSON) validate(activityID string) err
 	}
 	if len(change.Schedule) > 0 {
 		if change.Date != nil || change.Workdays != nil ||
-			change.ExpectedRecordRevision == nil || *change.ExpectedRecordRevision < 1 ||
-			(change.ExpectedPlanRevision == nil && strings.HasPrefix(activityID, "node:")) ||
-			(change.ExpectedPlanRevision != nil && *change.ExpectedPlanRevision < 0) {
+			change.ExpectedScheduleRevision == nil || !change.ExpectedScheduleRevision.Valid() {
 			return errors.New("an exact schedule requires valid revision guards and excludes date and workdays")
 		}
 		return validateRecordPlanScheduleExactJSON(change.Schedule)
 	}
-	if change.ExpectedRecordRevision != nil || change.ExpectedPlanRevision != nil ||
+	if change.ExpectedScheduleRevision != nil ||
 		(change.Date == nil && change.Workdays == nil) || (change.Date != nil && !validRecordPlanDate(*change.Date)) ||
 		(change.Workdays != nil && (*change.Workdays < 1 || *change.Workdays > 366)) {
 		return errors.New("a valid date or workday duration is required without an exact schedule")
