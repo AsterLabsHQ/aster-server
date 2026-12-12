@@ -21,6 +21,9 @@ func invalidRelatedViewFilter(message string) error {
 }
 
 type CrossSpaceRelatedViewFilter struct {
+	// Only the runtime resolver may supply identities from the pinned peer.
+	BoundFieldID  string                        `json:"-"`
+	BoundLabels   map[string]string             `json:"-"`
 	All           []CrossSpaceRelatedViewFilter `json:"all,omitempty"`
 	Any           []CrossSpaceRelatedViewFilter `json:"any,omitempty"`
 	FieldKey      string                        `json:"fieldKey,omitempty"`

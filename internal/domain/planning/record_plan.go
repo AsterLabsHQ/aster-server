@@ -184,6 +184,17 @@ func (s *Service) RecordPlanWithOptions(ctx context.Context, actor Actor, projec
 				}
 			}
 		}
+		// Only complete administrators can schedule. Do not add a topology
+		// signal to any other reader's projection or issue a partial proof.
+		if canEdit && !truncated && fullSettingsRevision != nil {
+			calendar, err := loadTenantWorkCalendarTx(ctx, access.tx, access.tenantID())
+			if err != nil {
+				return err
+			}
+			if err := access.projectScheduleRevisions(ctx, root.ID, rows, *fullSettingsRevision, calendar.Revision); err != nil {
+				return err
+			}
+		}
 		revision, err := projectRecordPlanPublicRevisions(ctx, access, root.ID, rows)
 		if err != nil {
 			return err

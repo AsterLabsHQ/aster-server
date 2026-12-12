@@ -3,6 +3,7 @@ package planning_test
 import (
 	"errors"
 	"net/http"
+	"reflect"
 	"testing"
 
 	"ones.local/backend/internal/domain/planning"
@@ -25,6 +26,30 @@ func planRootRevisionFixture(t *testing.T, repo *projectfixture.World, actor tes
 		return unauthorizedPlanRevisionFixture
 	}
 	t.Fatal(err)
+	return ""
+}
+
+func assertUnchangedActivityWithFreshProof(t *testing.T, before, after planning.RecordPlanRow) {
+	t.Helper()
+	if !before.ScheduleRevision.Valid() || !after.ScheduleRevision.Valid() || before.ScheduleRevision == after.ScheduleRevision {
+		t.Fatalf("schedule revision did not follow changed plan inputs for %s", before.ID)
+	}
+	after.ScheduleRevision = before.ScheduleRevision
+	if !reflect.DeepEqual(before, after) {
+		t.Fatalf("unrelated row changed: %+v -> %+v", before, after)
+	}
+}
+
+func planScheduleProofFixture(t *testing.T, repo *projectfixture.World, actor testworld.Actor, projectID, rootID, activityID string) planningkit.ScheduleRevision {
+	t.Helper()
+	plan, err := repo.Planning.RecordPlan(t.Context(), planningActor(actor), projectID, rootID)
+	must(t, err)
+	for _, row := range plan.Rows {
+		if row.ID == activityID && row.ScheduleRevision.Valid() {
+			return row.ScheduleRevision
+		}
+	}
+	t.Fatalf("plan omitted schedule revision for %s", activityID)
 	return ""
 }
 

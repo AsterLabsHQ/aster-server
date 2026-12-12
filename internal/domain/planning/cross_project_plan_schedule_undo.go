@@ -12,6 +12,11 @@ import (
 	"ones.local/backend/internal/platform/errs"
 )
 
+type crossProjectPlanScheduleUndoResult struct {
+	CrossProjectPlanScheduleApplyResult
+	RootRevisions []int64 `json:"rootRevisions"`
+}
+
 type crossProjectPlanScheduleAppliedPlan struct {
 	CrossProjectPlanReference
 	Changes []recordPlanScheduleAppliedChange `json:"changes"`
@@ -124,7 +129,11 @@ func (s *Service) UndoCrossProjectPlanSchedule(ctx context.Context, actor Actor,
 		if err != nil {
 			return err
 		}
-		body, err := json.Marshal(result)
+		stored := crossProjectPlanScheduleUndoResult{CrossProjectPlanScheduleApplyResult: result}
+		for _, plan := range result.Plans {
+			stored.RootRevisions = append(stored.RootRevisions, plan.RecordRevision)
+		}
+		body, err := json.Marshal(stored)
 		if err != nil {
 			return err
 		}
@@ -180,9 +189,17 @@ func loadCrossProjectPlanScheduleUndoResult(ctx context.Context, tx *sql.Tx, act
 	if err != nil || len(body) == 0 {
 		return nil, err
 	}
-	var result CrossProjectPlanScheduleApplyResult
-	err = json.Unmarshal(body, &result)
-	return &result, err
+	var replay crossProjectPlanScheduleUndoResult
+	if err := json.Unmarshal(body, &replay); err != nil {
+		return nil, err
+	}
+	if len(replay.RootRevisions) != len(replay.Plans) {
+		return nil, errors.New("invalid joint schedule undo receipt")
+	}
+	for i := range replay.Plans {
+		replay.Plans[i].RecordRevision = replay.RootRevisions[i]
+	}
+	return &replay.CrossProjectPlanScheduleApplyResult, nil
 }
 
 func (snapshot *crossProjectPlanScheduleSnapshot) prepareUndo(ctx context.Context, plans []crossProjectPlanScheduleAppliedPlan) error {

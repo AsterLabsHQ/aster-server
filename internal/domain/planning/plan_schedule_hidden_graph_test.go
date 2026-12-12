@@ -150,7 +150,7 @@ func TestPlanScheduleHiddenLocalGraphDoesNotAffectEditorOnPostgres(t *testing.T)
 		Direction: "forward",
 		Change: &planningkit.RecordPlanScheduleChange{
 			RowID: "record:" + task.ID, Schedule: &planningkit.Schedule{StartDate: "2026-12-08", DueDate: "2026-12-08"},
-			ExpectedRecordRevision: &task.Revision,
+			ExpectedScheduleRevision: planScheduleProofFixture(t, repo, admin, project.ID, root.ID, "record:"+task.ID),
 		},
 	}
 	adminPreview, err := repo.Planning.PreviewRecordPlanSchedule(ctx, planningActor(admin), project.ID, root.ID, drag)

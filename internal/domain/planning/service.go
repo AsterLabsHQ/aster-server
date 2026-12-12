@@ -159,6 +159,7 @@ type RecordPlanRow struct {
 	RecordRevision              int64                            `json:"-"`
 	WorkItemRevision            WorkItemRevision                 `json:"recordRevision,omitempty"`
 	ActivityRevision            PlanActivityRevision             `json:"activityRevision,omitempty"`
+	ScheduleRevision            planningkit.ScheduleRevision     `json:"scheduleRevision,omitempty"`
 	NodeID                      string                           `json:"nodeId,omitempty"`
 	MilestoneID                 string                           `json:"milestoneId,omitempty"`
 	IsMilestone                 bool                             `json:"isMilestone,omitempty"`

@@ -58,7 +58,7 @@ func TestCrossProjectPlanScheduleScopeOnPostgres(t *testing.T) {
 	}
 	assertJoint := func(result planning.RecordPlanScheduleScope, count int) {
 		t.Helper()
-		if result.Mode != "joint" || len(result.Plans) != count {
+		if result.Mode != "joint" || !result.ScopeRevision.Valid() || len(result.Plans) != count {
 			t.Fatalf("expected %d joined plans: %+v", count, result)
 		}
 		for index, plan := range result.Plans {
@@ -84,7 +84,7 @@ func TestCrossProjectPlanScheduleScopeOnPostgres(t *testing.T) {
 	}
 	savedEdge := link(b, a, nil)
 	local := mustDiscover(reader, b)
-	if local.Mode != "local" || len(local.Plans) != 1 || local.Plans[0].CrossProjectPlanReference != ref(b) ||
+	if local.Mode != "local" || local.ScopeRevision != "" || len(local.Plans) != 1 || local.Plans[0].CrossProjectPlanReference != ref(b) ||
 		local.Plans[0].ActivityCount != 1 || local.Plans[0].RecordRevision != savedEdge.Revision {
 		t.Fatalf("flow-only dependency should not expand the scheduling scope: %+v", local)
 	}
@@ -120,7 +120,25 @@ func TestCrossProjectPlanScheduleScopeOnPostgres(t *testing.T) {
 		_, err = repo.Definition.SetProjectMember(ctx, definitionActorForTest(admin), project.ID, limited.MemberID, "admin")
 		must(t, err)
 	}
-	if allowed := mustDiscover(limited, a); !reflect.DeepEqual(allowed, both) {
+	want := mustDiscover(reader, a)
+	if !reflect.DeepEqual(want, both) {
+		t.Fatalf("adding another administrator changed the reader's scope: %+v", want)
+	}
+	for _, plan := range want.Plans {
+		for i, activity := range plan.Activities {
+			proof := planScheduleProofFixture(t, repo, limited, plan.ProjectID, plan.RecordID, activity.RowID)
+			if !activity.ScheduleRevision.Valid() || activity.ScheduleRevision == proof {
+				t.Fatalf("scope proof for %s was not bound to its caller", activity.RowID)
+			}
+			plan.Activities[i].ScheduleRevision = proof
+		}
+	}
+	allowed := mustDiscover(limited, a)
+	if !allowed.ScopeRevision.Valid() || allowed.ScopeRevision == both.ScopeRevision || !reflect.DeepEqual(allowed, mustDiscover(limited, b)) {
+		t.Fatal("joint scope proof must be stable for one caller and distinct across callers")
+	}
+	want.ScopeRevision = allowed.ScopeRevision
+	if !reflect.DeepEqual(allowed, want) {
 		t.Fatalf("authorized scope must match before a foreign peer is linked: %+v", allowed)
 	}
 

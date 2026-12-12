@@ -2627,6 +2627,7 @@ CREATE TABLE project_config_revisions (
     snapshot jsonb NOT NULL,
     published_at timestamp with time zone DEFAULT now() NOT NULL,
     definition jsonb NOT NULL,
+    related_view_bindings jsonb DEFAULT '{}'::jsonb NOT NULL CHECK (jsonb_typeof(related_view_bindings) = 'object'),
     definition_draft_revision bigint,
     preview_confirmation_digest text,
     restored_from_revision bigint,
@@ -2672,8 +2673,10 @@ CREATE TABLE project_cross_space_field_bindings (
     field_id text NOT NULL,
     relation_id text NOT NULL,
     candidate_scope jsonb,
+    peer_config_revision bigint NOT NULL,
     CONSTRAINT project_cross_space_field_bindings_candidate_scope_check CHECK ((jsonb_typeof(candidate_scope) = 'object'::text)),
     CONSTRAINT project_cross_space_field_bindings_field_id_check CHECK ((field_id ~ '^[A-Za-z0-9_.-]{1,128}$'::text)),
+    CONSTRAINT project_cross_space_field_bindings_peer_config_revision_check CHECK ((peer_config_revision > 0)),
     CONSTRAINT project_cross_space_field_bindings_type_id_check CHECK ((type_id ~ '^[A-Za-z0-9_.-]{1,128}$'::text))
 );
 
@@ -6249,6 +6252,7 @@ CREATE TABLE project_type_detail_chart_ids (
     project_id text NOT NULL,
     type_id text NOT NULL,
     chart_key text NOT NULL,
+    bindings jsonb NOT NULL DEFAULT '{}' CHECK (jsonb_typeof(bindings) = 'object'),
     created_at timestamptz NOT NULL DEFAULT statement_timestamp(),
     PRIMARY KEY (tenant_id, id),
     UNIQUE (tenant_id, project_id, type_id, chart_key),

@@ -30,23 +30,43 @@ func ViewCommands(
 		NormalizeBoardChartSource:    normalizeMetricBoardChartSource,
 		ProjectPanoramaChart:         projectPanoramaChartCommand,
 		CapturePanoramaPublication:   querypanorama.CaptureMetricPublicationTx,
-		ValidatePanoramaMetricQuery: func(ctx context.Context, tx *sql.Tx, actor viewskit.Actor, view viewskit.PanoramaView, query PanoramaMetricQueryInput) error {
-			_, err := preparePanoramaMetrics(ctx, tx, metricCommandCaller(actor), panoramaMetricCommandView(view), query, false)
-			return err
+		ValidatePanoramaMetricQuery: func(ctx context.Context, tx *sql.Tx, actor viewskit.Actor, view viewskit.PanoramaView, query *PanoramaMetricQueryInput) error {
+			plan, err := preparePanoramaMetrics(ctx, tx, metricCommandCaller(actor), panoramaMetricCommandView(view), unboundChartQuery(*query), false)
+			return bindChartFields(query, plan, err)
 		},
 		ProjectProjectViewChart: projectProjectViewChartCommand,
-		ValidateProjectViewMetricQuery: func(ctx context.Context, tx *sql.Tx, actor viewskit.Actor, projectID string, view viewskit.SavedView, query PanoramaMetricQueryInput) error {
-			return validateProjectViewMetricCommand(ctx, tx, metricCommandCaller(actor), projectID, view.ID, query)
+		ValidateProjectViewMetricQuery: func(ctx context.Context, tx *sql.Tx, actor viewskit.Actor, projectID string, view viewskit.SavedView, query *PanoramaMetricQueryInput) error {
+			plan, err := projectViewMetricCommandPlan(ctx, tx, metricCommandCaller(actor), projectID, view.ID, unboundChartQuery(*query))
+			return bindChartFields(query, plan, err)
 		},
 		ProjectMetricBoardChart: projectMetricBoardChartCommand,
 		LockMetricBoardChartSourceProjects: func(ctx context.Context, tx *sql.Tx, actor viewskit.Actor, board viewskit.MetricBoard, source MetricBoardChartSource) (*viewskit.PanoramaMetricSourcePublication, error) {
 			return lockMetricBoardChartSourceProjects(ctx, tx, actor, board, source, loadPanorama)
 		},
-		ValidateMetricBoardChartPlan: func(ctx context.Context, tx *sql.Tx, actor viewskit.Actor, board viewskit.MetricBoard, source MetricBoardChartSource, publication *viewskit.PanoramaMetricSourcePublication, query PanoramaMetricQueryInput) error {
-			_, err := prepareMetricBoardChartPlan(ctx, tx, metricCommandCaller(actor), metricCommandBoard(board), source, metricCommandPublication(publication), true, query, false)
-			return err
+		ValidateMetricBoardChartPlan: func(ctx context.Context, tx *sql.Tx, actor viewskit.Actor, board viewskit.MetricBoard, source MetricBoardChartSource, publication *viewskit.PanoramaMetricSourcePublication, query *PanoramaMetricQueryInput) error {
+			plan, err := prepareMetricBoardChartPlan(ctx, tx, metricCommandCaller(actor), metricCommandBoard(board), source, metricCommandPublication(publication), true, unboundChartQuery(*query), false)
+			return bindChartFields(query, plan, err)
 		},
 	}
+}
+
+// Validate the submitted shape and authorization before merging previous
+// bindings. New columns need a fresh capture and removed ones must be dropped.
+func unboundChartQuery(query PanoramaMetricQueryInput) PanoramaMetricQueryInput {
+	query.Bindings = nil
+	return query
+}
+
+func bindChartFields(query *PanoramaMetricQueryInput, plan metricPlan, err error) error {
+	if err != nil || plan.input.Object != "" {
+		query.Bindings = nil
+		return err
+	}
+	query.Bindings = querypanorama.CaptureColumnBindings(plan.sources, plan.columnIDs, viewskit.MetricFilterLabels(plan.input), query.Bindings)
+	if !querypanorama.ValidColumnBindings(plan.sources, plan.columnIDs, query.Bindings, viewskit.MetricFilterLabels(plan.input)) {
+		return staleChartBinding()
+	}
+	return nil
 }
 
 func metricCommandCaller(actor viewskit.Actor) Caller {
@@ -66,7 +86,8 @@ func metricCommandPublication(publication *viewskit.PanoramaMetricSourcePublicat
 	}
 	return &panoramaMetricSourcePublication{
 		Sort: publication.Sort, Scope: publication.Scope, Sources: publication.Sources, Columns: publication.Columns,
-		ColumnKinds: publication.ColumnKinds, DefaultOperations: (*querypanorama.ViewOperations)(publication.DefaultOperations),
+		DefaultBindings: publication.DefaultBindings,
+		ColumnKinds:     publication.ColumnKinds, DefaultOperations: (*querypanorama.ViewOperations)(publication.DefaultOperations),
 	}
 }
 
@@ -155,29 +176,30 @@ func projectPanoramaChartCommand(ctx context.Context, tx *sql.Tx, actor viewskit
 			}
 		}
 	}
+	chart.PanoramaPublication = nil
 	chart.Available, chart.Query, chart.Display = err == nil, nil, nil
 	if chart.Available {
 		chart.Display = &display
 		if stored.CanEdit {
 			chart.Query = &query
+			chart.Query.Bindings = nil
 		}
 	}
 	return false, nil
 }
 
-func validateProjectViewMetricCommand(ctx context.Context, tx *sql.Tx, caller Caller, projectID, viewID string, query PanoramaMetricQueryInput) error {
+func projectViewMetricCommandPlan(ctx context.Context, tx *sql.Tx, caller Caller, projectID, viewID string, query PanoramaMetricQueryInput) (metricPlan, error) {
 	owner, err := queryviews.FindProjectViewMetricOwnerTx(ctx, tx, caller.viewsCaller(), projectID, viewID)
 	if err != nil {
-		return err
+		return metricPlan{}, err
 	}
-	_, err = prepareProjectViewMetricPlan(ctx, tx, caller, projectID, owner.View, query, false)
-	return err
+	return prepareProjectViewMetricPlan(ctx, tx, caller, projectID, owner.View, query, false)
 }
 
 func projectProjectViewChartCommand(ctx context.Context, tx *sql.Tx, actor viewskit.Actor, projectID string, view viewskit.SavedView, chart *viewskit.MetricChart) error {
 	display, err := configengine.NormalizeMetricChartDisplay(*chart.Display, *chart.Query)
 	if err == nil {
-		err = validateProjectViewMetricCommand(ctx, tx, metricCommandCaller(actor), projectID, view.ID, *chart.Query)
+		_, err = projectViewMetricCommandPlan(ctx, tx, metricCommandCaller(actor), projectID, view.ID, *chart.Query)
 	}
 	if err != nil {
 		issue, ok := errs.As(projectViewMetricChartQueryError(err))
@@ -188,6 +210,7 @@ func projectProjectViewChartCommand(ctx context.Context, tx *sql.Tx, actor views
 		return nil
 	}
 	chart.Available, chart.Display = true, &display
+	chart.Query.Bindings = nil
 	if !view.CanEdit {
 		chart.Query = nil
 	}
@@ -196,6 +219,7 @@ func projectProjectViewChartCommand(ctx context.Context, tx *sql.Tx, actor views
 
 func projectMetricBoardChartCommand(ctx context.Context, tx *sql.Tx, actor viewskit.Actor, board viewskit.MetricBoard, chart viewskit.MetricChart) (viewskit.MetricBoardChart, error) {
 	result := viewskit.MetricBoardChart{MetricChart: chart, Layout: chart.BoardSettings.Layout}
+	result.PanoramaPublication, result.BoardSettings = nil, nil
 	caller := metricCommandCaller(actor)
 	readChart := MetricChart{Query: chart.Query, Display: chart.Display, UpdateMode: chart.UpdateMode,
 		board:               &metricBoardChartSettings{Source: chart.BoardSettings.Source},
@@ -211,6 +235,7 @@ func projectMetricBoardChartCommand(ctx context.Context, tx *sql.Tx, actor views
 		return result, nil
 	}
 	result.Available, result.Display = true, &display
+	result.Query.Bindings = nil
 	if board.CanEdit {
 		result.Source = &chart.BoardSettings.Source
 	} else {

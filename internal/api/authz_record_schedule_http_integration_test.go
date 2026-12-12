@@ -93,11 +93,8 @@ func TestProjectViewScheduleDragCommandsHTTPOnPostgres(t *testing.T) {
 				t.Fatalf("activity %s is absent from its real plan scope: %+v", bar.ActivityID, plan.Activities)
 			}
 			change := &domainplanning.RecordPlanScheduleChange{
-				RowID: bar.ActivityID, ExpectedRecordRevision: &plan.Activities[activityIndex].RecordRevision,
+				RowID: bar.ActivityID, ExpectedScheduleRevision: plan.Activities[activityIndex].ScheduleRevision,
 				Schedule: &domainplanning.Schedule{StartDate: fixture.start, DueDate: fixture.end, EstimateMinutes: bar.EstimateMinutes},
-			}
-			if fixture.kind == "node" {
-				change.ExpectedPlanRevision = &plan.PlanRevision
 			}
 			input := domainplanning.RecordPlanScheduleInput{Direction: "forward", Change: change}
 			preview := configurationHTTPDecode[domainplanning.RecordPlanSchedulePreview](transport, http.MethodPost, planPath+"/schedule:preview", world.owner, input, http.StatusOK)

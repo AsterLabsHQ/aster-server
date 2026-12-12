@@ -41,11 +41,12 @@ const (
 			COALESCE(el->>'valText', '') AS val_text
 		FROM jsonb_array_elements(COALESCE(p.mapped_op_filter, '[]'::jsonb)) AS el
 	), resolved AS (
-		SELECT n.idx, n.parent, n.depth, n.op, n.col_kind, n.sql_kind, n.operator, n.val_text,
+		SELECT n.idx, n.parent, n.depth, n.op, n.col_kind, n.sql_kind, n.operator,
+			CASE WHEN n.col_kind = 'select' THEN 'true' ELSE n.val_text END AS val_text,
 			CASE WHEN fid IS NULL THEN NULL::text
 			WHEN n.col_kind = 'select' THEN
 				CASE WHEN jsonb_typeof(r.attributes->fid) = 'string'
-					THEN ((COALESCE(p.mapped_op_col_opts, '{}'::jsonb)->n.col_id)->>NULLIF(r.attributes->>fid, '')) END
+					THEN ((COALESCE(p.mapped_op_col_opts, '{}'::jsonb)->n.col_id)->NULLIF(r.attributes->>fid, '') ? n.val_text)::text END
 			WHEN n.sql_kind = 'text' THEN
 				CASE WHEN jsonb_typeof(r.attributes->fid) = 'string'
 					THEN NULLIF(r.attributes->>fid, '') END
@@ -503,9 +504,7 @@ func loadMetricCatalogEntriesTx(
 	if err != nil {
 		return nil, err
 	}
-	return slices.DeleteFunc(entries, func(entry panoramaSourceCatalogEntry) bool {
-		return !validPanoramaFilter(entry.source.Filter, entry.kind.Fields)
-	}), nil
+	return entries, nil
 }
 
 func wrapMetricSources(raw []panoramaQuerySource) []MetricSource {
@@ -545,6 +544,10 @@ func LoadPanoramaMetricSourcesTx(
 		catalog = slices.DeleteFunc(catalog, func(entry panoramaSourceCatalogEntry) bool {
 			return entry.project.SpaceID != filterSpaceID
 		})
+	}
+	catalog, stale := usableSourceCatalog(catalog)
+	if stale {
+		return nil, nil, nil, nil, errs.Conflict("metric_chart_unavailable", "图表来源筛选已失效，请重新绑定")
 	}
 	if requireComplete && !catalogCoversPublished(view.Sources, catalog) {
 		if missingCode == "panorama_view_not_found" {
@@ -587,6 +590,7 @@ func LoadCrossProjectMetricSourcesTx(
 	if err != nil {
 		return nil, nil, err
 	}
+	catalog, _ = usableSourceCatalog(catalog)
 	if len(catalog) != len(sources) || (boardProjectID == "" && slices.ContainsFunc(catalog, func(entry panoramaSourceCatalogEntry) bool {
 		return entry.project.SpaceID != boardSpaceID
 	})) {

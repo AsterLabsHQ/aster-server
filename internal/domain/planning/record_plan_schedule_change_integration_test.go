@@ -132,8 +132,10 @@ func TestRecordPlanActivityScheduleChangeOnPostgres(t *testing.T) {
 			}
 			index := slices.IndexFunc(proposed.Items, func(item planning.RecordPlanScheduleItem) bool { return item.RowID == row.ID })
 			if index < 0 {
-				if !reflect.DeepEqual(previous, row) {
-					t.Fatalf("activity outside the impact set changed: %s", row.ID)
+				if row.Kind == "task" || row.Kind == "node" {
+					assertUnchangedActivityWithFreshProof(t, previous, row)
+				} else if !reflect.DeepEqual(previous, row) {
+					t.Fatalf("row outside the impact set changed: %s", row.ID)
 				}
 				continue
 			}
