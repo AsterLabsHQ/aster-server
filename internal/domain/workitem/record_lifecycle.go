@@ -7,7 +7,7 @@ import (
 	"slices"
 	"time"
 
-	"ones.local/backend/internal/authzsql"
+	"ones.local/backend/internal/kernel/authzsql"
 )
 
 var errMissingReviewWriter = errors.New("review writer is required")

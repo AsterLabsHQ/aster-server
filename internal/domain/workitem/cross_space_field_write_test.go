@@ -5,8 +5,8 @@ import (
 	"encoding/json"
 	"testing"
 
-	"ones.local/backend/internal/authz"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/authz"
 )
 
 func TestCrossSpaceFieldAuditOnlyAttestsAppliedChangesAndRefills(t *testing.T) {
@@ -22,10 +22,10 @@ func TestCrossSpaceFieldAuditOnlyAttestsAppliedChangesAndRefills(t *testing.T) {
 		record: record, changed: []string{"mapped"}, changes: changes,
 	}
 	details := map[string]any{"titleChanged": false, "fieldIds": []string{"mapped"}}
-	if audit.Matches(tx, actor, "target", "work_item.updated", record, details, changes, workitemkit.AutomationCause{ProjectID: "source", RunID: "other"}) {
+	if audit.Matches(tx, actor, "target", "work_item.updated", record, details, changes, workitemcontract.AutomationCause{ProjectID: "source", RunID: "other"}) {
 		t.Fatal("field sync accepted unrelated causal provenance")
 	}
-	if !audit.Matches(tx, actor, "target", "work_item.updated", record, details, changes, workitemkit.AutomationCause{}) {
+	if !audit.Matches(tx, actor, "target", "work_item.updated", record, details, changes, workitemcontract.AutomationCause{}) {
 		t.Fatal("receipt rejected the exact persisted field event")
 	}
 	for _, test := range []struct {
@@ -51,21 +51,21 @@ func TestCrossSpaceFieldAuditOnlyAttestsAppliedChangesAndRefills(t *testing.T) {
 		}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			if audit.Matches(test.tx, test.actor, test.projectID, test.eventType, test.record, test.details, test.changes, workitemkit.AutomationCause{}) {
+			if audit.Matches(test.tx, test.actor, test.projectID, test.eventType, test.record, test.details, test.changes, workitemcontract.AutomationCause{}) {
 				t.Fatal("receipt attested a different event")
 			}
 		})
 	}
-	refill := workitemkit.RecordNodeAssigneesChangedData("flow", "build", nil, []string{"owner"})
-	if audit.Matches(tx, actor, "target", recordNodeAssigneesEvent, record, refill, nil, workitemkit.AutomationCause{}) {
+	refill := workitemcontract.RecordNodeAssigneesChangedData("flow", "build", nil, []string{"owner"})
+	if audit.Matches(tx, actor, "target", recordNodeAssigneesEvent, record, refill, nil, workitemcontract.AutomationCause{}) {
 		t.Fatal("receipt attested a roster before it was persisted")
 	}
 	audit.refill = &crossSpaceAssigneeRefill{nodeID: "build", workflowID: "flow", revision: record.Revision, memberIDs: []string{"owner"}}
-	if !audit.Matches(tx, actor, "target", recordNodeAssigneesEvent, record, refill, nil, workitemkit.AutomationCause{}) {
+	if !audit.Matches(tx, actor, "target", recordNodeAssigneesEvent, record, refill, nil, workitemcontract.AutomationCause{}) {
 		t.Fatal("receipt rejected the exact persisted roster")
 	}
 	refill["memberIds"] = []string{"other"}
-	if audit.Matches(tx, actor, "target", recordNodeAssigneesEvent, record, refill, nil, workitemkit.AutomationCause{}) {
+	if audit.Matches(tx, actor, "target", recordNodeAssigneesEvent, record, refill, nil, workitemcontract.AutomationCause{}) {
 		t.Fatal("receipt attested an unapproved roster")
 	}
 }

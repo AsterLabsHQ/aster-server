@@ -5,7 +5,7 @@ import (
 	"database/sql"
 	"errors"
 
-	"ones.local/backend/internal/authz"
+	"ones.local/backend/internal/kernel/authz"
 )
 
 // SpaceAccessRequestDetail opens an inbox or review link under current request

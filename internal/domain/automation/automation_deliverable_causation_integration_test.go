@@ -5,13 +5,13 @@ import (
 	"strings"
 	"testing"
 
-	"ones.local/backend/internal/automationkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/automationcontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestDeliverableNodeAutomationCausationOnPostgres(t *testing.T) {
@@ -57,16 +57,16 @@ func TestDeliverableNodeAutomationCausationOnPostgres(t *testing.T) {
 	must(t, err)
 	must(t, world.BootstrapTenantAdmin(ctx, admin.TenantID, admin.MemberID))
 	installation := installLinkTestApplication(t, world, admin, project, "事件执行身份", "editor",
-		automationkit.ExecutorScopes())
+		automationcontract.ExecutorScopes())
 	const ruleID = "one-generation"
-	_, err = world.Automation.PutAutomationRule(ctx, automationActor(admin), project.ID, ruleID, automationkit.AutomationRuleInput{
+	_, err = world.Automation.PutAutomationRule(ctx, automationActor(admin), project.ID, ruleID, automationcontract.AutomationRuleInput{
 		Name: "完成验证后新建评审", InstallationID: installation.Installation.ID, Enabled: true,
-		Trigger: automationkit.AutomationTrigger{EventType: "work_item.node_completed", TypeID: reviewType, WorkflowID: reviewFlow, NodeID: firstNode},
-		Action:  automationkit.AutomationAction{Kind: "create_record", TypeID: reviewType, Title: "自动化创建的评审"},
+		Trigger: automationcontract.AutomationTrigger{EventType: "work_item.node_completed", TypeID: reviewType, WorkflowID: reviewFlow, NodeID: firstNode},
+		Action:  automationcontract.AutomationAction{Kind: "create_record", TypeID: reviewType, Title: "自动化创建的评审"},
 	})
 	must(t, err)
 
-	manual, err := world.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemkit.CreateWorkItemInput{TypeID: reviewType, Title: "成员创建的评审"}, "")
+	manual, err := world.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemcontract.CreateWorkItemInput{TypeID: reviewType, Title: "成员创建的评审"}, "")
 	must(t, err)
 	assertCompletions := func(recordID, originRunID string) string {
 		t.Helper()
@@ -103,7 +103,7 @@ func TestDeliverableNodeAutomationCausationOnPostgres(t *testing.T) {
 		return firstEventID
 	}
 	manualEvent := assertCompletions(manual.ID, "")
-	preview, err := world.Automation.PreviewAutomationRule(ctx, automationActor(admin), project.ID, ruleID, automationkit.AutomationPreviewInput{EventID: manualEvent})
+	preview, err := world.Automation.PreviewAutomationRule(ctx, automationActor(admin), project.ID, ruleID, automationcontract.AutomationPreviewInput{EventID: manualEvent})
 	must(t, err)
 	if preview.Status != "would_apply" || preview.SourceRecordID != manual.ID {
 		t.Fatalf("member-caused system event is not eligible: %+v", preview)
@@ -127,13 +127,13 @@ func TestDeliverableNodeAutomationCausationOnPostgres(t *testing.T) {
 	if advanced {
 		t.Fatal("automation did not stop after acknowledging excluded completions")
 	}
-	runs, err := world.Automation.ListAutomationRuns(ctx, automationActor(admin), project.ID, ruleID, automationkit.RecordPageQuery{})
+	runs, err := world.Automation.ListAutomationRuns(ctx, automationActor(admin), project.ID, ruleID, automationcontract.RecordPageQuery{})
 	must(t, err)
 	if len(runs.Items) != 1 || runs.Items[0].Status != "succeeded" || runs.Items[0].SourceRecordID != manual.ID || runs.Items[0].ResultRecordID == "" {
 		t.Fatalf("unexpected automation runs: %+v", runs.Items)
 	}
 	run := runs.Items[0]
 	derivedEvent := assertCompletions(run.ResultRecordID, run.ID)
-	_, err = world.Automation.PreviewAutomationRule(ctx, automationActor(admin), project.ID, ruleID, automationkit.AutomationPreviewInput{EventID: derivedEvent})
+	_, err = world.Automation.PreviewAutomationRule(ctx, automationActor(admin), project.ID, ruleID, automationcontract.AutomationPreviewInput{EventID: derivedEvent})
 	requireDomainError(t, err, http.StatusNotFound, "automation_event_not_found")
 }

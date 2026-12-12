@@ -6,15 +6,15 @@ import (
 	"slices"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configengine"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/openplatform"
 	"ones.local/backend/internal/domain/planning"
+	"ones.local/backend/internal/kernel/configengine"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestRecordNodeLinkedRoleAssigneesOnPostgres(t *testing.T) {
@@ -40,7 +40,7 @@ func TestRecordNodeLinkedRoleAssigneesOnPostgres(t *testing.T) {
 	graph := config.Workflows[0].NodeFlow
 	graph.Nodes[0].RoleIDs = []string{"lead", "developer"}
 	graph.Nodes[0].Completion = "all"
-	graph.Nodes[1].AssigneeMode = workitemkit.NodeAssigneeModeRoleScope
+	graph.Nodes[1].AssigneeMode = workitemcontract.NodeAssigneeModeRoleScope
 	graph.Nodes[1].AssigneeDefaults = &configmodel.NodeAssigneeDefaults{
 		Mode:     configengine.NodeAssigneeDefaultsFirstMatch,
 		Fallback: &configmodel.NodeAssigneeDefaultSource{RoleIDs: []string{"developer"}},
@@ -54,7 +54,7 @@ func TestRecordNodeLinkedRoleAssigneesOnPostgres(t *testing.T) {
 	}
 	_, err = world.Definition.SetProjectMember(ctx, definitionActorForAPITest(t, admin), project.ID, viewer.MemberID, "viewer")
 	must(t, err)
-	item, err := createAPITestRecord(t, world.WorkItems, ctx, admin, project.ID, workitemkit.CreateWorkItemInput{
+	item, err := createAPITestRecord(t, world.WorkItems, ctx, admin, project.ID, workitemcontract.CreateWorkItemInput{
 		TypeID: "delivery", Title: "按节点指定角色",
 		RoleAssignments: map[string][]string{"lead": {lead.MemberID}, "qa": {viewer.MemberID}},
 	}, "")
@@ -65,9 +65,9 @@ func TestRecordNodeLinkedRoleAssigneesOnPostgres(t *testing.T) {
 		must(t, err)
 		return flow
 	}
-	set := func(actor testworld.Actor, nodeID, roleID string, revision workitemkit.RecordNodeRevision, ids ...string) (configmodel.RecordNodeFlow, error) {
+	set := func(actor testworld.Actor, nodeID, roleID string, revision workitemcontract.RecordNodeRevision, ids ...string) (configmodel.RecordNodeFlow, error) {
 		t.Helper()
-		return world.WorkItems.SetRecordNodeAssignees(ctx, workItemActorForAPITest(t, actor), project.ID, item.ID, nodeID, workitemkit.SetRecordNodeAssigneesInput{
+		return world.WorkItems.SetRecordNodeAssignees(ctx, workItemActorForAPITest(t, actor), project.ID, item.ID, nodeID, workitemcontract.SetRecordNodeAssigneesInput{
 			Revision: revision, RoleID: roleID, MemberIDs: append([]string{}, ids...),
 		})
 	}
@@ -81,9 +81,9 @@ func TestRecordNodeLinkedRoleAssigneesOnPostgres(t *testing.T) {
 	}
 	inMyWork := func(actor testworld.Actor) bool {
 		t.Helper()
-		page, err := world.WorkItems.MyWork(ctx, workItemActorForAPITest(t, actor), workitemkit.MyWorkQuery{})
+		page, err := world.WorkItems.MyWork(ctx, workItemActorForAPITest(t, actor), workitemcontract.MyWorkQuery{})
 		must(t, err)
-		return slices.ContainsFunc(page.Items, func(work workitemkit.MyWorkItem) bool {
+		return slices.ContainsFunc(page.Items, func(work workitemcontract.MyWorkItem) bool {
 			return work.Record.ID == item.ID && work.Project.ID == project.ID
 		})
 	}
@@ -166,7 +166,7 @@ func TestRecordNodeLinkedRoleAssigneesOnPostgres(t *testing.T) {
 		t.Fatal("same role members in a different order advanced the revision")
 	}
 
-	voted, err := world.Nodes.ActOnRecordNode(ctx, workItemActorForAPITest(t, developer), project.ID, item.ID, "intake", workitemkit.RecordNodeActionInput{
+	voted, err := world.Nodes.ActOnRecordNode(ctx, workItemActorForAPITest(t, developer), project.ID, item.ID, "intake", workitemcontract.RecordNodeActionInput{
 		Revision: batchNodeActionFixtureRevision(t, world, developer, project.ID, item.ID, "intake"), Attempt: start.Attempt, Action: "confirm",
 	})
 	must(t, err)
@@ -216,7 +216,7 @@ func TestRecordNodeLinkedRoleAssigneesOnPostgres(t *testing.T) {
 		t.Fatalf("clearing one role altered another role on the old pin: %+v", latest.RoleAssignments)
 	}
 
-	inactive, err := updateAPITestRecord(t, world.WorkItems, ctx, admin, project.ID, item.ID, workitemkit.UpdateRecordTxInput{
+	inactive, err := updateAPITestRecord(t, world.WorkItems, ctx, admin, project.ID, item.ID, workitemcontract.UpdateRecordTxInput{
 		Revision: cleared.Revision, RoleAppearanceOverrides: map[string]bool{"developer": false},
 	})
 	must(t, err)
@@ -225,7 +225,7 @@ func TestRecordNodeLinkedRoleAssigneesOnPostgres(t *testing.T) {
 	}
 	_, err = set(admin, "intake", "developer", mismatchedApplicationNodeRevision, admin.MemberID)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_linked_node_role")
-	_, err = updateAPITestRecord(t, world.WorkItems, ctx, admin, project.ID, item.ID, workitemkit.UpdateRecordTxInput{
+	_, err = updateAPITestRecord(t, world.WorkItems, ctx, admin, project.ID, item.ID, workitemcontract.UpdateRecordTxInput{
 		Revision: inactive.Revision, RoleAppearanceOverrides: map[string]bool{"developer": true},
 	})
 	must(t, err)
@@ -233,7 +233,7 @@ func TestRecordNodeLinkedRoleAssigneesOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = set(admin, "intake", "developer", requireNodeState(t, leadAssigned, "intake", "active").LinkedRoleRevisions["developer"], lead.MemberID)
 	must(t, err)
-	complete, err := world.Nodes.ActOnRecordNode(ctx, workItemActorForAPITest(t, lead), project.ID, item.ID, "intake", workitemkit.RecordNodeActionInput{
+	complete, err := world.Nodes.ActOnRecordNode(ctx, workItemActorForAPITest(t, lead), project.ID, item.ID, "intake", workitemcontract.RecordNodeActionInput{
 		Revision: batchNodeActionFixtureRevision(t, world, lead, project.ID, item.ID, "intake"), Attempt: start.Attempt, Action: "confirm",
 		Values: map[string]json.RawMessage{"extended": json.RawMessage(`false`)},
 	})
@@ -244,12 +244,12 @@ func TestRecordNodeLinkedRoleAssigneesOnPostgres(t *testing.T) {
 	_, err = set(admin, "intake", "lead", mismatchedApplicationNodeRevision, admin.MemberID)
 	requireDomainError(t, err, http.StatusForbidden, "node_assignees_edit_forbidden")
 
-	private, err := createAPITestRecord(t, world.WorkItems, ctx, admin, project.ID, workitemkit.CreateWorkItemInput{
+	private, err := createAPITestRecord(t, world.WorkItems, ctx, admin, project.ID, workitemcontract.CreateWorkItemInput{
 		TypeID: "delivery", Title: "内部节点联动",
 		Values: map[string]json.RawMessage{"evidence": json.RawMessage(`"private"`)},
 	}, "")
 	must(t, err)
-	_, err = world.WorkItems.SetRecordNodeAssignees(ctx, workItemActorForAPITest(t, admin), project.ID, private.ID, "intake", workitemkit.SetRecordNodeAssigneesInput{
+	_, err = world.WorkItems.SetRecordNodeAssignees(ctx, workItemActorForAPITest(t, admin), project.ID, private.ID, "intake", workitemcontract.SetRecordNodeAssigneesInput{
 		Revision: nodeAssigneeFixtureRevision(t, world, admin, project.ID, private.ID, "intake", "qa"), RoleID: "qa", MemberIDs: []string{lead.MemberID},
 	})
 	must(t, err)

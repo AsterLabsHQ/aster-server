@@ -7,16 +7,16 @@ import (
 	"slices"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/definitioncontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/definitionfixture"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/planningfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/testworld/workitemfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/definitionfixture"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/planningfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
+	"ones.local/backend/internal/tools/testworld/workitemfixture"
 )
 
 func TestBusinessLineRoleDefaultModesOnPostgres(t *testing.T) {
@@ -28,14 +28,14 @@ func TestBusinessLineRoleDefaultModesOnPostgres(t *testing.T) {
 	must(t, err)
 	target, err := repo.Definition.CreateSpace(ctx, definitionActorForTest(admin), "采用父子业务线角色的空间")
 	must(t, err)
-	lines := []definitionkit.BusinessLineDefinition{
+	lines := []definitioncontract.BusinessLineDefinition{
 		{ID: "company", Name: "公司业务", Active: true, RoutingKey: "top"},
 		{ID: "branch", Name: "分部", ParentID: "company", Active: true, RoutingKey: "middle"},
 		{ID: "division", Name: "分组", ParentID: "branch", Active: true},
 		{ID: "delivery", Name: "交付", ParentID: "division", Active: true, RoutingKey: "leaf"},
 		{ID: "different", Name: "其他业务", Active: true, RoutingKey: "different"},
 	}
-	writeDirectory := func(revision int64) definitionkit.BusinessLineDirectory {
+	writeDirectory := func(revision int64) definitioncontract.BusinessLineDirectory {
 		t.Helper()
 		saved, err := repo.Definition.ReplaceSpaceBusinessLines(ctx, definitionActorForTest(admin), target.ID, definitionfixture.ReplaceBusinessLineDirectoryInput{
 			Revision: revision, Items: lines,
@@ -100,11 +100,11 @@ func TestBusinessLineRoleDefaultModesOnPostgres(t *testing.T) {
 		!slices.Equal(form.BusinessLine.EffectiveDefaultAncestorRoutingKeys, []string{"middle", "top"}) {
 		t.Fatalf("the hidden default form did not project the active route hierarchy for the remapped role: %+v", form)
 	}
-	create := func(actor testworld.Actor, command workitemkit.CreateWorkItemInput, key string) (workitemkit.Record, error) {
+	create := func(actor testworld.Actor, command workitemcontract.CreateWorkItemInput, key string) (workitemcontract.Record, error) {
 		command.TypeID, command.Title = "issue", "按父子业务线分配人员"
 		return repo.WorkItems.CreateRecord(ctx, workItemActor(actor), project.ID, command, key)
 	}
-	assertRoles := func(item workitemkit.Record, qa string, team ...string) {
+	assertRoles := func(item workitemcontract.Record, qa string, team ...string) {
 		t.Helper()
 		if !slices.Equal(item.RoleAssignments["qa"], []string{qa}) ||
 			!slices.Equal(item.RoleAssignments[dev], team) ||
@@ -112,7 +112,7 @@ func TestBusinessLineRoleDefaultModesOnPostgres(t *testing.T) {
 			t.Fatalf("unexpected nearest, union or legacy role assignments for %s: %+v", item.Title, item.RoleAssignments)
 		}
 	}
-	command := workitemkit.CreateWorkItemInput{
+	command := workitemcontract.CreateWorkItemInput{
 		BusinessLineID: "delivery", ExpectedBusinessLineDirectoryRevision: &directory.Revision,
 		ExpectedRoleDefaultsRevision: &bindings.Revision,
 	}
@@ -123,18 +123,18 @@ func TestBusinessLineRoleDefaultModesOnPostgres(t *testing.T) {
 	must(t, err)
 	assertRoles(stored, "zhou", editor.MemberID, "zhou")
 
-	narrowed, err := create(editor, workitemkit.CreateWorkItemInput{
+	narrowed, err := create(editor, workitemcontract.CreateWorkItemInput{
 		BusinessLineID: "delivery", Values: map[string]json.RawMessage{"switch": json.RawMessage("false")},
 	}, "")
 	must(t, err)
 	assertRoles(narrowed, editor.MemberID, editor.MemberID, "zhou")
-	generic, err := create(editor, workitemkit.CreateWorkItemInput{BusinessLineID: "different"}, "")
+	generic, err := create(editor, workitemcontract.CreateWorkItemInput{BusinessLineID: "different"}, "")
 	must(t, err)
 	assertRoles(generic, admin.MemberID, admin.MemberID)
-	unassigned, err := create(editor, workitemkit.CreateWorkItemInput{}, "")
+	unassigned, err := create(editor, workitemcontract.CreateWorkItemInput{}, "")
 	must(t, err)
 	assertRoles(unassigned, admin.MemberID, admin.MemberID)
-	explicit, err := create(admin, workitemkit.CreateWorkItemInput{
+	explicit, err := create(admin, workitemcontract.CreateWorkItemInput{
 		BusinessLineID: "delivery", RoleAssignments: map[string][]string{"qa": {admin.MemberID}, dev: {}},
 	}, "")
 	must(t, err)

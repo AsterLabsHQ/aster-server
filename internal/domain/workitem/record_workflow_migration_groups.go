@@ -6,8 +6,8 @@ import (
 	"maps"
 	"slices"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 )
 
 const maxWorkflowMigrationGroupMappings = 4000
@@ -228,7 +228,7 @@ func (scope recordWorkflowMigrationScope) applyWorkflowMigrationNodeGroups(ctx c
 	}
 	finish := false
 	attempts := state.CurrentAttempts()
-	waiting := workitemkit.RecordNodeWaitingForStart(*source, state, attempts)
+	waiting := workitemcontract.RecordNodeWaitingForStart(*source, state, attempts)
 	for _, node := range source.NodeFlow.Nodes {
 		index, exists := attempts[node.ID]
 		active := exists && state.Attempts[index].State == nodeActive

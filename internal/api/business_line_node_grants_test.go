@@ -7,8 +7,8 @@ import (
 	"testing"
 
 	definitionapi "ones.local/backend/internal/api/definition"
-	"ones.local/backend/internal/authz"
 	domain "ones.local/backend/internal/domain/definition"
+	"ones.local/backend/internal/kernel/authz"
 	"ones.local/backend/internal/platform/errs"
 )
 

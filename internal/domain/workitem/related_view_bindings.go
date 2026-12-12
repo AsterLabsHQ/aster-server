@@ -4,9 +4,9 @@ import (
 	"context"
 	"encoding/json"
 
-	"ones.local/backend/internal/crossspacekit"
-	"ones.local/backend/internal/definitionkit/configmodel"
-	"ones.local/backend/internal/viewskit"
+	"ones.local/backend/internal/contracts/crossspacecontract"
+	"ones.local/backend/internal/contracts/viewscontract"
+	"ones.local/backend/internal/kernel/configmodel"
 )
 
 // pinRelatedColumns resolves portable keys only against the peer configuration
@@ -15,9 +15,9 @@ import (
 func (view *configuredDetailLinkView) pinRelatedColumns(ctx context.Context, access recordAccess) error {
 	slots := map[string]string{}
 	var slotIDs, fieldKeys []string
-	leaves := map[*crossspacekit.CrossSpaceRelatedViewFilter]string{}
-	var collect func(string, *crossspacekit.CrossSpaceRelatedViewFilter)
-	collect = func(slot string, filter *crossspacekit.CrossSpaceRelatedViewFilter) {
+	leaves := map[*crossspacecontract.CrossSpaceRelatedViewFilter]string{}
+	var collect func(string, *crossspacecontract.CrossSpaceRelatedViewFilter)
+	collect = func(slot string, filter *crossspacecontract.CrossSpaceRelatedViewFilter) {
 		if filter == nil {
 			return
 		}
@@ -73,13 +73,13 @@ func (view *configuredDetailLinkView) pinRelatedColumns(ctx context.Context, acc
 	}
 	defer rows.Close()
 	type pair struct {
-		original, current viewskit.RelatedViewBinding
+		original, current viewscontract.RelatedViewBinding
 	}
 	fields := map[[3]string]pair{}
 	for rows.Next() {
 		var slot, key, kind string
 		var oldOptions, currentOptions []byte
-		var binding viewskit.RelatedViewBinding
+		var binding viewscontract.RelatedViewBinding
 		if err := rows.Scan(&slot, &binding.ProjectID, &binding.TypeID, &binding.Revision, &key, &binding.FieldID, &kind, &oldOptions, &currentOptions); err != nil {
 			return err
 		}
@@ -110,8 +110,8 @@ func (view *configuredDetailLinkView) pinRelatedColumns(ctx context.Context, acc
 			}
 		}
 	}
-	view.boundChoices = viewskit.RelatedViewBindings{}
-	view.currentChoices = viewskit.RelatedViewBindings{}
+	view.boundChoices = viewscontract.RelatedViewBindings{}
+	view.currentChoices = viewscontract.RelatedViewBindings{}
 	for _, column := range view.definition.Columns {
 		for i := range column.Mappings {
 			mapping := &column.Mappings[i]
@@ -125,8 +125,8 @@ func (view *configuredDetailLinkView) pinRelatedColumns(ctx context.Context, acc
 				continue
 			}
 			if view.boundChoices[source] == nil {
-				view.boundChoices[source] = map[string]viewskit.RelatedViewBinding{}
-				view.currentChoices[source] = map[string]viewskit.RelatedViewBinding{}
+				view.boundChoices[source] = map[string]viewscontract.RelatedViewBinding{}
+				view.currentChoices[source] = map[string]viewscontract.RelatedViewBinding{}
 			}
 			view.boundChoices[source][column.ID], view.currentChoices[source][column.ID] = entry.original, entry.current
 		}

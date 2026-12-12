@@ -6,16 +6,16 @@ import (
 	"testing"
 	"time"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
-	"ones.local/backend/internal/identitycontract"
+	"ones.local/backend/internal/contracts/identitycontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/definitionfixture"
-	"ones.local/backend/internal/testworld/notificationfixture"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/testworld/workitemfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/definitionfixture"
+	"ones.local/backend/internal/tools/testworld/notificationfixture"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
+	"ones.local/backend/internal/tools/testworld/workitemfixture"
 )
 
 func TestFollowerNotificationOmitsRecipientRevokedDuringLockWaitOnPostgres(t *testing.T) {
@@ -44,7 +44,7 @@ func TestFollowerNotificationOmitsRecipientRevokedDuringLockWaitOnPostgres(t *te
 			},
 		})
 	must(t, err)
-	item, err := createAPITestRecord(t, world.WorkItems, ctx, admin, project.ID, workitemkit.CreateWorkItemInput{
+	item, err := createAPITestRecord(t, world.WorkItems, ctx, admin, project.ID, workitemcontract.CreateWorkItemInput{
 		TypeID: "limited", Title: "Restricted work item",
 	}, "")
 	must(t, err)

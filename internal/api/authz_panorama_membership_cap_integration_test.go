@@ -8,9 +8,9 @@ import (
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/viewskit"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/contracts/viewscontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/tools/testworld"
 )
 
 func TestFixedPanoramaMembershipLimitIgnoresFilteredPinHTTPOnPostgres(t *testing.T) {
@@ -20,18 +20,18 @@ func TestFixedPanoramaMembershipLimitIgnoresFilteredPinHTTPOnPostgres(t *testing
 	const firstSeed = "019232bc-0880-7000-8009-000000000001"
 	template := world.ticket("固定记录模板", "", "1", false)
 	visibleCandidate := world.ticket("达到上限后新增的可见记录", "", "2", false)
-	filteredCandidate := authzWorldResult(createAPITestRecord(world.http.t, world.workItems, world.ctx, world.admin, world.project.ID, workitemkit.CreateWorkItemInput{
+	filteredCandidate := authzWorldResult(createAPITestRecord(world.http.t, world.workItems, world.ctx, world.admin, world.project.ID, workitemcontract.CreateWorkItemInput{
 		TypeID: "ticket-world", Title: "读取权限允许但被来源筛选排除",
 		Values: map[string]json.RawMessage{"state-world": json.RawMessage(`"later-world"`)},
 	}, "")).require(t)
 	const collection = "/open/v1/panorama-views"
-	view := configurationHTTPDecode[viewskit.PanoramaView](world.http, http.MethodPost, collection, world.owner, viewskit.PanoramaViewInput{
+	view := configurationHTTPDecode[viewscontract.PanoramaView](world.http, http.MethodPost, collection, world.owner, viewscontract.PanoramaViewInput{
 		Name: "固定成员可见上限", SpaceID: world.project.SpaceID, Visibility: "shared", Scope: "fixed",
-		Access: &viewskit.ViewAccessSettings{Mode: "space", Grants: []viewskit.ViewAccessGrant{
+		Access: &viewscontract.ViewAccessSettings{Mode: "space", Grants: []viewscontract.ViewAccessGrant{
 			{MemberID: world.editor.MemberID, Role: "collaborator"},
 		}},
-		Sources: []viewskit.PanoramaViewSource{{ProjectID: world.project.ID, TypeID: "ticket-world",
-			Filter: &viewskit.RecordQueryFilter{FieldID: "state-world", Operator: "eq", Value: json.RawMessage(`"done-world"`)}}},
+		Sources: []viewscontract.PanoramaViewSource{{ProjectID: world.project.ID, TypeID: "ticket-world",
+			Filter: &viewscontract.RecordQueryFilter{FieldID: "state-world", Operator: "eq", Value: json.RawMessage(`"done-world"`)}}},
 	}, http.StatusCreated)
 	result := authzWorldResult(world.db.ExecContext(world.ctx, `WITH records_to_pin AS (
 		INSERT INTO records (tenant_id,project_id,id,type_id,title,status,attributes,config_revision,flow_key,created_by_member_id)
@@ -66,20 +66,20 @@ func TestFixedPanoramaMembershipLimitIgnoresFilteredPinHTTPOnPostgres(t *testing
 	membership := path + "/records"
 	world.http.request(http.MethodGet, "/open/v1/projects/"+world.project.ID+"/records/"+filteredCandidate.ID, world.reader, nil, http.StatusOK)
 	get := world.get(world.reader, path)
-	read := func(scenario string) ([]testworld.Response, viewskit.PanoramaView) {
+	read := func(scenario string) ([]testworld.Response, viewscontract.PanoramaView) {
 		t.Helper()
 		pages := captureAuthzWorld(t, scenario, get, http.StatusOK, 1)
-		var current viewskit.PanoramaView
-		if err := json.Unmarshal(pages[0].Body, &current); err != nil || !current.CanEdit || !viewskit.ValidPanoramaSettingsRevision(current.Revision) {
+		var current viewscontract.PanoramaView
+		if err := json.Unmarshal(pages[0].Body, &current); err != nil || !current.CanEdit || !viewscontract.ValidPanoramaSettingsRevision(current.Revision) {
 			t.Fatalf("invalid fixed view projection: %s (%v)", pages[0].Body, err)
 		}
 		return pages, current
 	}
 	baseline, current := read("over-cap view with filtered pin")
-	ref := func(id string) viewskit.PanoramaViewRecordRef {
-		return viewskit.PanoramaViewRecordRef{ProjectID: world.project.ID, RecordID: id}
+	ref := func(id string) viewscontract.PanoramaViewRecordRef {
+		return viewscontract.PanoramaViewRecordRef{ProjectID: world.project.ID, RecordID: id}
 	}
-	payload := viewskit.PanoramaViewMembershipInput{Revision: current.Revision, AddRecords: []viewskit.PanoramaViewRecordRef{ref(filteredCandidate.ID)}}
+	payload := viewscontract.PanoramaViewMembershipInput{Revision: current.Revision, AddRecords: []viewscontract.PanoramaViewRecordRef{ref(filteredCandidate.ID)}}
 	patch := world.query(http.MethodPatch, world.reader, "", func(string) (string, any) { return membership, payload })
 	repeat := captureAuthzWorld(t, "add an already pinned filtered work item", patch, http.StatusOK, 1)
 	removed := authzWorldResult(world.db.ExecContext(world.ctx, `DELETE FROM panorama_view_records
@@ -101,13 +101,13 @@ func TestFixedPanoramaMembershipLimitIgnoresFilteredPinHTTPOnPostgres(t *testing
 
 	// Reduce to precisely 5000 visible pins, then attempt to increase the
 	// visible count through the same endpoint. The failed write is atomic.
-	capped := configurationHTTPDecode[viewskit.PanoramaView](world.http, http.MethodPatch, membership, world.reader,
-		viewskit.PanoramaViewMembershipInput{Revision: current.Revision, RemoveRecords: []viewskit.PanoramaViewRecordRef{ref(firstSeed)}}, http.StatusOK)
+	capped := configurationHTTPDecode[viewscontract.PanoramaView](world.http, http.MethodPatch, membership, world.reader,
+		viewscontract.PanoramaViewMembershipInput{Revision: current.Revision, RemoveRecords: []viewscontract.PanoramaViewRecordRef{ref(firstSeed)}}, http.StatusOK)
 	if capped.Revision == current.Revision || rawPin(firstSeed) || rawPin(visibleCandidate.ID) {
 		t.Fatalf("at-cap fixture did not remove the visible pin: %+v", capped)
 	}
-	world.http.expectProblem(http.MethodPatch, membership, world.reader, viewskit.PanoramaViewMembershipInput{
-		Revision: capped.Revision, AddRecords: []viewskit.PanoramaViewRecordRef{ref(visibleCandidate.ID)},
+	world.http.expectProblem(http.MethodPatch, membership, world.reader, viewscontract.PanoramaViewMembershipInput{
+		Revision: capped.Revision, AddRecords: []viewscontract.PanoramaViewRecordRef{ref(visibleCandidate.ID)},
 	}, http.StatusConflict, "panorama_view_membership_limit")
 	_, after := read("view after the rejected visible addition")
 	if after.Revision != capped.Revision || rawPin(visibleCandidate.ID) || !rawPin(filteredCandidate.ID) {

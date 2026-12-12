@@ -6,25 +6,25 @@ import (
 	"encoding/json"
 	"slices"
 
-	"ones.local/backend/internal/authz"
-	"ones.local/backend/internal/crossspacekit"
-	"ones.local/backend/internal/definitionkit/configmodel"
-	"ones.local/backend/internal/importexportkit"
-	"ones.local/backend/internal/planningkit"
+	"ones.local/backend/internal/contracts/crossspacecontract"
+	"ones.local/backend/internal/contracts/importexportcontract"
+	"ones.local/backend/internal/contracts/planningcontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/authz"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/errs"
-	"ones.local/backend/internal/workitemkit"
 )
 
 // ImportExportProjectCollaborators connects import previews to the exact
 // transaction-bound work-item authorization and creation pipeline.
-func (s *Service) ImportExportProjectCollaborators() importexportkit.Collaborators {
-	return importexportkit.Collaborators{
-		CellRules: importexportkit.CellRules{
-			NormalizeTitle:     workitemkit.NormalizeTitle,
-			NormalizeAssignees: workitemkit.NormalizeAssignees,
-			NormalizeSchedule: func(schedule *importexportkit.Schedule) (*importexportkit.Schedule, error) {
-				normalized, err := planningkit.NormalizeSchedule((*planningkit.Schedule)(schedule))
-				return (*importexportkit.Schedule)(normalized), err
+func (s *Service) ImportExportProjectCollaborators() importexportcontract.Collaborators {
+	return importexportcontract.Collaborators{
+		CellRules: importexportcontract.CellRules{
+			NormalizeTitle:     workitemcontract.NormalizeTitle,
+			NormalizeAssignees: workitemcontract.NormalizeAssignees,
+			NormalizeSchedule: func(schedule *importexportcontract.Schedule) (*importexportcontract.Schedule, error) {
+				normalized, err := planningcontract.NormalizeSchedule((*planningcontract.Schedule)(schedule))
+				return (*importexportcontract.Schedule)(normalized), err
 			},
 		},
 		RejectAutomationExecution: rejectImportExportAutomationExecution,
@@ -35,7 +35,7 @@ func (s *Service) ImportExportProjectCollaborators() importexportkit.Collaborato
 	}
 }
 
-func importExportActor(actor importexportkit.Actor) (Actor, error) {
+func importExportActor(actor importexportcontract.Actor) (Actor, error) {
 	switch actor.Kind() {
 	case authz.Member, authz.Installation:
 	default:
@@ -47,7 +47,7 @@ func importExportActor(actor importexportkit.Actor) (Actor, error) {
 	return Actor{Subject: actor.Subject, Bearer: actor.Bearer, RequestID: actor.RequestID}, nil
 }
 
-func rejectImportExportAutomationExecution(ctx context.Context, actor importexportkit.Actor) error {
+func rejectImportExportAutomationExecution(ctx context.Context, actor importexportcontract.Actor) error {
 	scoped, err := importExportActor(actor)
 	if err != nil {
 		return err
@@ -58,7 +58,7 @@ func rejectImportExportAutomationExecution(ctx context.Context, actor importexpo
 	return nil
 }
 
-func authorizeImportExportRecordForm(ctx context.Context, tx *sql.Tx, actor importexportkit.Actor, projectID string) (int64, error) {
+func authorizeImportExportRecordForm(ctx context.Context, tx *sql.Tx, actor importexportcontract.Actor, projectID string) (int64, error) {
 	scoped, err := importExportActor(actor)
 	if err != nil {
 		return 0, err
@@ -67,44 +67,44 @@ func authorizeImportExportRecordForm(ctx context.Context, tx *sql.Tx, actor impo
 	return revision, err
 }
 
-func (s *Service) loadImportExportProjectAccess(ctx context.Context, tx *sql.Tx, actor importexportkit.Actor, projectID string) (importexportkit.ProjectAccess, error) {
+func (s *Service) loadImportExportProjectAccess(ctx context.Context, tx *sql.Tx, actor importexportcontract.Actor, projectID string) (importexportcontract.ProjectAccess, error) {
 	scoped, err := importExportActor(actor)
 	if err != nil {
-		return importexportkit.ProjectAccess{}, err
+		return importexportcontract.ProjectAccess{}, err
 	}
 	access, err := loadRecordAccess(ctx, tx, scoped, projectID)
 	if err != nil {
-		return importexportkit.ProjectAccess{}, err
+		return importexportcontract.ProjectAccess{}, err
 	}
 	access.projectDefinitions = make(recordProjectDefinitions)
 	return s.bindImportExportProjectAccess(access), nil
 }
 
-func importWorkItemScope(access recordAccess) workitemkit.AccessContext {
-	return workitemkit.AccessContext{
+func importWorkItemScope(access recordAccess) workitemcontract.AccessContext {
+	return workitemcontract.AccessContext{
 		Actor: access.actor, ProjectID: access.projectID, Admin: access.admin,
 		ProjectEditor: access.projectEditor, Writing: access.writing,
 	}
 }
 
-func (s *Service) bindImportExportProjectAccess(access recordAccess) importexportkit.ProjectAccess {
+func (s *Service) bindImportExportProjectAccess(access recordAccess) importexportcontract.ProjectAccess {
 	tx, actor, projectID := access.tx, access.actor, access.projectID
 	loadDefinition := func(ctx context.Context, revision int64) (configmodel.ProjectDefinition, error) {
 		return access.projectDefinitions.load(ctx, tx, actor.TenantID(), projectID, revision)
 	}
-	return importexportkit.ProjectAccess{
+	return importexportcontract.ProjectAccess{
 		Admin: access.admin,
 		CheckCreatable: func(ctx context.Context, typeID string) error {
 			return access.loadCreatableRecordType(ctx, typeID, access.writing)
 		},
-		Definition: func(ctx context.Context, revision int64, typeID string) (importexportkit.Definition, error) {
+		Definition: func(ctx context.Context, revision int64, typeID string) (importexportcontract.Definition, error) {
 			definition, err := loadDefinition(ctx, revision)
 			if err != nil {
-				return importexportkit.Definition{}, err
+				return importexportcontract.Definition{}, err
 			}
 			return projectImportExportDefinition(definition, typeID), nil
 		},
-		AllowsField: func(ctx context.Context, typeID string, field importexportkit.Field, write bool) (bool, error) {
+		AllowsField: func(ctx context.Context, typeID string, field importexportcontract.Field, write bool) (bool, error) {
 			policy := fieldDefinitionAccess(configmodel.Field{
 				ReadRoleIDs: field.ReadRoleIDs, WriteRoleIDs: field.WriteRoleIDs,
 				ReadGroupIDs: field.ReadGroupIDs, WriteGroupIDs: field.WriteGroupIDs,
@@ -115,25 +115,25 @@ func (s *Service) bindImportExportProjectAccess(access recordAccess) importexpor
 			}
 			return access.allowsField(ctx, linkRecord{TypeID: typeID}, grants, access.writing)
 		},
-		CanReadPeerType: func(ctx context.Context, kind importexportkit.WorkItemType) (bool, error) {
+		CanReadPeerType: func(ctx context.Context, kind importexportcontract.WorkItemType) (bool, error) {
 			return canReadImportPeerType(ctx, access, configmodel.ProjectWorkItemType{
 				ID: kind.ID, Visibility: kind.Visibility, ReadGroupIDs: kind.ReadGroupIDs,
 			})
 		},
-		CanReadFilterField: func(ctx context.Context, rel importexportkit.Relation) (bool, error) {
+		CanReadFilterField: func(ctx context.Context, rel importexportcontract.Relation) (bool, error) {
 			return canReadRelationFilterField(ctx, access, configmodel.Relation(rel))
 		},
-		CrossSpacePeers: func(ctx context.Context, typeID string) (map[string]importexportkit.CrossSpacePeer, error) {
+		CrossSpacePeers: func(ctx context.Context, typeID string) (map[string]importexportcontract.CrossSpacePeer, error) {
 			return importExportCrossSpacePeers(ctx, access, typeID)
 		},
-		VisibleRecord: func(ctx context.Context, recordID string) (importexportkit.Record, error) {
+		VisibleRecord: func(ctx context.Context, recordID string) (importexportcontract.Record, error) {
 			if err := access.requireRecordVisibility(ctx, recordID, true); err != nil {
-				return importexportkit.Record{}, err
+				return importexportcontract.Record{}, err
 			}
 			record, err := findRecord(ctx, tx, actor.TenantID(), projectID, recordID)
 			return projectImportExportRecord(record), err
 		},
-		CrossSpaceEndpoint: func(ctx context.Context, recordID string) (importexportkit.CrossSpaceEndpoint, error) {
+		CrossSpaceEndpoint: func(ctx context.Context, recordID string) (importexportcontract.CrossSpaceEndpoint, error) {
 			return loadImportExportEndpoint(ctx, access, recordID)
 		},
 		MissingRequiredFormFields: func(ctx context.Context, revision int64, typeID string, merged map[string]json.RawMessage) ([]string, error) {
@@ -152,50 +152,50 @@ func (s *Service) bindImportExportProjectAccess(access recordAccess) importexpor
 			fields := projectTypeFields(definition, kind)
 			var missingFields []string
 			for _, item := range form.Fields {
-				if (item.Required || workitemkit.ProjectFormConditionMatches(item.RequiredWhen, merged)) &&
+				if (item.Required || workitemcontract.ProjectFormConditionMatches(item.RequiredWhen, merged)) &&
 					!recordFormHasRequiredValue(fields[item.FieldID], merged[item.FieldID]) {
 					missingFields = append(missingFields, item.FieldID)
 				}
 			}
 			return missingFields, nil
 		},
-		PrepareCreation: func(ctx context.Context, revision int64, input importexportkit.CreateRecordInput) (importexportkit.Record, error) {
+		PrepareCreation: func(ctx context.Context, revision int64, input importexportcontract.CreateRecordInput) (importexportcontract.Record, error) {
 			normalized, err := s.normalizeCreateRecordInput(actor, projectID, fromImportExportCreateInput(input))
 			if err != nil {
-				return importexportkit.Record{}, err
+				return importexportcontract.Record{}, err
 			}
 			// Published definitions are immutable. Group membership and role
 			// defaults can change while a read-committed preview scans rows.
 			rowAccess := recordAccessFromContext(tx, importWorkItemScope(access))
 			rowAccess.projectDefinitions = access.projectDefinitions
 			creation, err := s.prepareRecordCreation(ctx, tx, rowAccess, actor, projectID, revision, normalized, recordCreationOptions{}, false)
-			return importexportkit.Record{ID: creation.Record.ID, TypeID: creation.Record.TypeID, Values: creation.Record.Values}, err
+			return importexportcontract.Record{ID: creation.Record.ID, TypeID: creation.Record.TypeID, Values: creation.Record.Values}, err
 		},
-		CheckProspectiveAudience: func(ctx context.Context, record importexportkit.Record) error {
+		CheckProspectiveAudience: func(ctx context.Context, record importexportcontract.Record) error {
 			return checkProspectiveImportRecordAudience(ctx, access, record)
 		},
 	}
 }
 
-func loadImportExportMemberDirectory(ctx context.Context, tx *sql.Tx, tenantID, projectID string) ([]importexportkit.Member, error) {
+func loadImportExportMemberDirectory(ctx context.Context, tx *sql.Tx, tenantID, projectID string) ([]importexportcontract.Member, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT pm.member_id, COALESCE(l.login, '')
 		FROM project_members pm
 		JOIN tenant_members tm ON (tm.tenant_id, tm.id) = (pm.tenant_id, pm.member_id)
 		LEFT JOIN managed_logins l ON (l.tenant_id, l.user_id) = (tm.tenant_id, tm.user_id)
 		WHERE pm.tenant_id = $1 AND pm.project_id = $2 AND tm.disabled_at IS NULL`, tenantID, projectID)
-	return scanRows(rows, err, func(row scanner) (importexportkit.Member, error) {
-		var member importexportkit.Member
+	return scanRows(rows, err, func(row scanner) (importexportcontract.Member, error) {
+		var member importexportcontract.Member
 		err := row.Scan(&member.ID, &member.Login)
 		return member, err
 	})
 }
 
-func importExportCrossSpacePeers(ctx context.Context, access recordAccess, typeID string) (map[string]importexportkit.CrossSpacePeer, error) {
+func importExportCrossSpacePeers(ctx context.Context, access recordAccess, typeID string) (map[string]importexportcontract.CrossSpacePeer, error) {
 	snapshot, err := loadCrossSpaceFieldBindings(ctx, access.tx, access.actor.TenantID(), access.projectID)
 	if err != nil {
 		return nil, err
 	}
-	bindings := crossspacekit.FieldRelationIDs(snapshot.Bindings, typeID)
+	bindings := crossspacecontract.FieldRelationIDs(snapshot.Bindings, typeID)
 	relationIDs := make([]string, 0, len(bindings))
 	for _, id := range bindings {
 		if id != "" {
@@ -206,50 +206,50 @@ func importExportCrossSpacePeers(ctx context.Context, access recordAccess, typeI
 	if err != nil {
 		return nil, err
 	}
-	result := make(map[string]importexportkit.CrossSpacePeer, len(bindings))
+	result := make(map[string]importexportcontract.CrossSpacePeer, len(bindings))
 	for fieldID, id := range bindings {
-		result[fieldID] = importexportkit.CrossSpacePeer{RelationID: id, ProjectID: activePeers[id]}
+		result[fieldID] = importexportcontract.CrossSpacePeer{RelationID: id, ProjectID: activePeers[id]}
 	}
 	return result, nil
 }
 
-func loadImportExportCrossSpaceRelation(ctx context.Context, tx *sql.Tx, tenantID, relationID string) (importexportkit.CrossSpaceRelation, error) {
+func loadImportExportCrossSpaceRelation(ctx context.Context, tx *sql.Tx, tenantID, relationID string) (importexportcontract.CrossSpaceRelation, error) {
 	relation, err := loadCrossSpaceRelation(ctx, tx, tenantID, relationID)
 	if err != nil {
-		return importexportkit.CrossSpaceRelation{}, err
+		return importexportcontract.CrossSpaceRelation{}, err
 	}
-	return importexportkit.CrossSpaceRelation{
+	return importexportcontract.CrossSpaceRelation{
 		Active: relation.State == crossSpaceRelationActive,
-		Source: importexportkit.CrossSpaceRelationEndpoint(relation.Source),
-		Target: importexportkit.CrossSpaceRelationEndpoint(relation.Target),
+		Source: importexportcontract.CrossSpaceRelationEndpoint(relation.Source),
+		Target: importexportcontract.CrossSpaceRelationEndpoint(relation.Target),
 	}, nil
 }
 
-func loadImportExportEndpoint(ctx context.Context, access recordAccess, recordID string) (importexportkit.CrossSpaceEndpoint, error) {
+func loadImportExportEndpoint(ctx context.Context, access recordAccess, recordID string) (importexportcontract.CrossSpaceEndpoint, error) {
 	if err := access.requireRecordVisibility(ctx, recordID, true); err != nil {
-		return importexportkit.CrossSpaceEndpoint{}, err
+		return importexportcontract.CrossSpaceEndpoint{}, err
 	}
 	if err := requireCrossSpaceLinkRecordUpdate(ctx, access, recordID); err != nil {
 		if domain, ok := errs.As(err); ok && (domain.Status == 403 || domain.Status == 404) {
 			err = invisibleRecord()
 		}
-		return importexportkit.CrossSpaceEndpoint{}, err
+		return importexportcontract.CrossSpaceEndpoint{}, err
 	}
 	record, err := loadCrossSpaceLinkRecord(ctx, access.tx, access.actor.TenantID(), access.projectID, recordID)
 	if err != nil {
-		return importexportkit.CrossSpaceEndpoint{}, err
+		return importexportcontract.CrossSpaceEndpoint{}, err
 	}
-	return importexportkit.CrossSpaceEndpoint{
+	return importexportcontract.CrossSpaceEndpoint{
 		SpaceID: record.SpaceID, ProjectID: record.ProjectID, TypeID: record.TypeID,
 		FlowKey: record.flowKey, Disabled: record.typeDisabled,
 	}, nil
 }
 
-func projectImportExportRecord(record linkRecord) importexportkit.Record {
-	return importexportkit.Record{ID: record.ID, TypeID: record.TypeID, Values: record.Values}
+func projectImportExportRecord(record linkRecord) importexportcontract.Record {
+	return importexportcontract.Record{ID: record.ID, TypeID: record.TypeID, Values: record.Values}
 }
 
-func fromImportExportCreateInput(input importexportkit.CreateRecordInput) CreateWorkItemInput {
+func fromImportExportCreateInput(input importexportcontract.CreateRecordInput) CreateWorkItemInput {
 	result := CreateWorkItemInput{
 		TypeID: input.TypeID, Title: input.Title, Values: input.Values, OwnerID: input.OwnerID,
 		AssigneeIDs: input.AssigneeIDs, Schedule: (*Schedule)(input.Schedule),
@@ -261,11 +261,11 @@ func fromImportExportCreateInput(input importexportkit.CreateRecordInput) Create
 		}
 	}
 	if input.CrossSpaceFieldValues != nil {
-		result.CrossSpaceFieldValues = make(map[string][]workitemkit.CrossSpaceFieldValue, len(input.CrossSpaceFieldValues))
+		result.CrossSpaceFieldValues = make(map[string][]workitemcontract.CrossSpaceFieldValue, len(input.CrossSpaceFieldValues))
 		for fieldID, values := range input.CrossSpaceFieldValues {
-			projected := make([]workitemkit.CrossSpaceFieldValue, len(values))
+			projected := make([]workitemcontract.CrossSpaceFieldValue, len(values))
 			for i, value := range values {
-				projected[i] = workitemkit.CrossSpaceFieldValue(value)
+				projected[i] = workitemcontract.CrossSpaceFieldValue(value)
 			}
 			result.CrossSpaceFieldValues[fieldID] = projected
 		}
@@ -273,19 +273,19 @@ func fromImportExportCreateInput(input importexportkit.CreateRecordInput) Create
 	return result
 }
 
-func projectImportExportDefinition(definition configmodel.ProjectDefinition, typeID string) importexportkit.Definition {
-	result := importexportkit.Definition{
-		Types:     make([]importexportkit.WorkItemType, len(definition.Types)),
-		Relations: make([]importexportkit.Relation, len(definition.Relations)),
+func projectImportExportDefinition(definition configmodel.ProjectDefinition, typeID string) importexportcontract.Definition {
+	result := importexportcontract.Definition{
+		Types:     make([]importexportcontract.WorkItemType, len(definition.Types)),
+		Relations: make([]importexportcontract.Relation, len(definition.Relations)),
 	}
 	for i, rel := range definition.Relations {
-		result.Relations[i] = importexportkit.Relation(rel)
+		result.Relations[i] = importexportcontract.Relation(rel)
 	}
 	for i, kind := range definition.Types {
 		if kind.ID == typeID {
 			result.Types[i] = projectImportExportType(definition, kind)
 		} else {
-			result.Types[i] = importexportkit.WorkItemType{
+			result.Types[i] = importexportcontract.WorkItemType{
 				ID: kind.ID, Visibility: kind.Visibility, ReadGroupIDs: kind.ReadGroupIDs,
 			}
 		}
@@ -293,20 +293,20 @@ func projectImportExportDefinition(definition configmodel.ProjectDefinition, typ
 	return result
 }
 
-func projectImportExportType(definition configmodel.ProjectDefinition, kind configmodel.ProjectWorkItemType) importexportkit.WorkItemType {
-	result := importexportkit.WorkItemType{
+func projectImportExportType(definition configmodel.ProjectDefinition, kind configmodel.ProjectWorkItemType) importexportcontract.WorkItemType {
+	result := importexportcontract.WorkItemType{
 		ID: kind.ID, IsTask: kind.IsTask, Visibility: kind.Visibility, ReadGroupIDs: kind.ReadGroupIDs,
 		HasVisibilityRules: len(kind.VisibilityRules) > 0,
-		Fields:             make(map[string]importexportkit.Field, len(kind.FieldBindings)),
-		FieldBindings:      make([]importexportkit.FieldBinding, len(kind.FieldBindings)),
-		CrossSpaceFields:   make([]importexportkit.CrossSpaceField, len(kind.CrossSpaceFields)),
+		Fields:             make(map[string]importexportcontract.Field, len(kind.FieldBindings)),
+		FieldBindings:      make([]importexportcontract.FieldBinding, len(kind.FieldBindings)),
+		CrossSpaceFields:   make([]importexportcontract.CrossSpaceField, len(kind.CrossSpaceFields)),
 	}
 	for id, field := range projectTypeFields(definition, kind) {
-		options := make([]importexportkit.Option, len(field.Options))
+		options := make([]importexportcontract.Option, len(field.Options))
 		for i, option := range field.Options {
-			options[i] = importexportkit.Option(option)
+			options[i] = importexportcontract.Option(option)
 		}
-		result.Fields[id] = importexportkit.Field{
+		result.Fields[id] = importexportcontract.Field{
 			ID: field.ID, Name: field.Name, Kind: field.Kind, Required: field.Required, Options: options,
 			ReadRoleIDs: field.ReadRoleIDs, WriteRoleIDs: field.WriteRoleIDs,
 			ReadGroupIDs: field.ReadGroupIDs, WriteGroupIDs: field.WriteGroupIDs,
@@ -314,19 +314,19 @@ func projectImportExportType(definition configmodel.ProjectDefinition, kind conf
 		}
 	}
 	for i, binding := range kind.FieldBindings {
-		result.FieldBindings[i] = importexportkit.FieldBinding{
+		result.FieldBindings[i] = importexportcontract.FieldBinding{
 			FieldID: binding.FieldID, Required: binding.Required, DefaultValue: binding.DefaultValue,
 		}
 	}
 	for i, field := range kind.CrossSpaceFields {
-		result.CrossSpaceFields[i] = importexportkit.CrossSpaceField{
+		result.CrossSpaceFields[i] = importexportcontract.CrossSpaceField{
 			ID: field.ID, Name: field.Name, Contexts: field.Contexts, RequiredOnCreate: field.RequiredOnCreate,
 		}
 	}
 	if form := definitionRecordForm(definition, kind.CreateFormID); form != nil {
-		result.FormFields = make([]importexportkit.FormField, len(form.Fields))
+		result.FormFields = make([]importexportcontract.FormField, len(form.Fields))
 		for i, field := range form.Fields {
-			result.FormFields[i] = importexportkit.FormField{FieldID: field.FieldID, Required: field.Required}
+			result.FormFields[i] = importexportcontract.FormField{FieldID: field.FieldID, Required: field.Required}
 		}
 	}
 	return result
@@ -388,7 +388,7 @@ func loadActiveCrossSpaceRelationPeers(ctx context.Context, access recordAccess,
 	return result, nil
 }
 
-func checkProspectiveImportRecordAudience(ctx context.Context, access recordAccess, record importexportkit.Record) error {
+func checkProspectiveImportRecordAudience(ctx context.Context, access recordAccess, record importexportcontract.Record) error {
 	if access.admin {
 		return nil
 	}
@@ -408,7 +408,7 @@ func checkProspectiveImportRecordAudience(ctx context.Context, access recordAcce
 }
 
 // ImportExportProjectWriteRevisionTx rechecks the queued project's scope while locked.
-func ImportExportProjectWriteRevisionTx(ctx context.Context, tx *sql.Tx, actor importexportkit.Actor, projectID string) (int64, error) {
+func ImportExportProjectWriteRevisionTx(ctx context.Context, tx *sql.Tx, actor importexportcontract.Actor, projectID string) (int64, error) {
 	scoped, err := importExportActor(actor)
 	if err != nil {
 		return 0, err
@@ -417,7 +417,7 @@ func ImportExportProjectWriteRevisionTx(ctx context.Context, tx *sql.Tx, actor i
 }
 
 // ImportExportSharedProjectWriteRevisionTx rechecks scope under the anchor's shared lock.
-func ImportExportSharedProjectWriteRevisionTx(ctx context.Context, tx *sql.Tx, actor importexportkit.Actor, projectID string) (int64, error) {
+func ImportExportSharedProjectWriteRevisionTx(ctx context.Context, tx *sql.Tx, actor importexportcontract.Actor, projectID string) (int64, error) {
 	scoped, err := importExportActor(actor)
 	if err != nil {
 		return 0, err
@@ -426,7 +426,7 @@ func ImportExportSharedProjectWriteRevisionTx(ctx context.Context, tx *sql.Tx, a
 }
 
 // ImportExportAllowsSharedCreationTx reports whether a row can create only its own work item.
-func ImportExportAllowsSharedCreationTx(ctx context.Context, tx *sql.Tx, actor importexportkit.Actor, projectID string, revision int64, typeID string) (bool, error) {
+func ImportExportAllowsSharedCreationTx(ctx context.Context, tx *sql.Tx, actor importexportcontract.Actor, projectID string, revision int64, typeID string) (bool, error) {
 	return canShareRecordCreationProjectTx(ctx, tx, actor.TenantID(), projectID, revision, typeID, false)
 }
 
@@ -436,7 +436,7 @@ func LockImportExportTenantDirectoryTx(ctx context.Context, tx *sql.Tx, tenantID
 }
 
 // ImportExportApplicationScopesTx snapshots the authenticated installation's live scopes.
-func ImportExportApplicationScopesTx(ctx context.Context, tx *sql.Tx, actor importexportkit.Actor) ([]string, error) {
+func ImportExportApplicationScopesTx(ctx context.Context, tx *sql.Tx, actor importexportcontract.Actor) ([]string, error) {
 	scoped, err := importExportActor(actor)
 	if err != nil {
 		return nil, err
@@ -446,20 +446,20 @@ func ImportExportApplicationScopesTx(ctx context.Context, tx *sql.Tx, actor impo
 
 // ImportExportWriteAccessTx binds record creation to the current row savepoint's
 // transaction, the authorized scope, and the project rows locked by the batch.
-func (s *Service) ImportExportWriteAccessTx(ctx context.Context, tx *sql.Tx, actor importexportkit.Actor, projectID string) (importexportkit.WriteProjectAccess, error) {
+func (s *Service) ImportExportWriteAccessTx(ctx context.Context, tx *sql.Tx, actor importexportcontract.Actor, projectID string) (importexportcontract.WriteProjectAccess, error) {
 	scoped, err := importExportActor(actor)
 	if err != nil {
-		return importexportkit.WriteProjectAccess{}, err
+		return importexportcontract.WriteProjectAccess{}, err
 	}
 	access, err := loadRecordWriteAccess(ctx, tx, scoped, projectID)
 	if err != nil {
-		return importexportkit.WriteProjectAccess{}, err
+		return importexportcontract.WriteProjectAccess{}, err
 	}
 	access.projectDefinitions = make(recordProjectDefinitions)
 	pipeline := s.Pipeline()
-	return importexportkit.WriteProjectAccess{
+	return importexportcontract.WriteProjectAccess{
 		ProjectAccess: s.bindImportExportProjectAccess(access),
-		CreateRecord: func(ctx context.Context, revision int64, importID string, input importexportkit.CreateRecordInput, datePlan importexportkit.DateRulePlan, lockedProjects map[string]bool) (string, error) {
+		CreateRecord: func(ctx context.Context, revision int64, importID string, input importexportcontract.CreateRecordInput, datePlan importexportcontract.DateRulePlan, lockedProjects map[string]bool) (string, error) {
 			accessCtx := importWorkItemScope(access)
 			normalized, err := pipeline.NormalizeCreateInput(accessCtx.Actor, projectID, fromImportExportCreateInput(input))
 			if err != nil {
@@ -480,7 +480,7 @@ func (s *Service) ImportExportWriteAccessTx(ctx context.Context, tx *sql.Tx, act
 				_, locked := lockedProjects[id]
 				return !locked
 			})
-			record, _, err := pipeline.CreateRecordWithPipelineTx(ctx, tx, workitemkit.CreateRecordTxRequest{
+			record, _, err := pipeline.CreateRecordWithPipelineTx(ctx, tx, workitemcontract.CreateRecordTxRequest{
 				Access: accessCtx, ConfigRevision: revision, Input: normalized, ImportID: importID,
 			}, datePlan, dateProjectsLocked)
 			return record.ID, err
@@ -490,7 +490,7 @@ func (s *Service) ImportExportWriteAccessTx(ctx context.Context, tx *sql.Tx, act
 
 // LockImportExportCreationProjectsTx locks both writable targets and readable
 // date-rule sources in project-ID order. The worker reauthorizes the anchor.
-func LockImportExportCreationProjectsTx(ctx context.Context, tx *sql.Tx, actor importexportkit.Actor, projectID string, targets map[string]bool, dateRuleProjects []string, sharedProjectLock bool) (map[string]bool, error) {
+func LockImportExportCreationProjectsTx(ctx context.Context, tx *sql.Tx, actor importexportcontract.Actor, projectID string, targets map[string]bool, dateRuleProjects []string, sharedProjectLock bool) (map[string]bool, error) {
 	scoped, err := importExportActor(actor)
 	if err != nil {
 		return nil, err

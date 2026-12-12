@@ -16,15 +16,15 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"ones.local/backend/internal/definitionkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/definitioncontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/openplatform"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/testworld/workitemqueryfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
+	"ones.local/backend/internal/tools/testworld/workitemqueryfixture"
 )
 
 func TestCrossProjectRecordQueryScaleOnPostgres(t *testing.T) {
@@ -89,14 +89,14 @@ func TestCrossProjectRecordQueryScaleOnPostgres(t *testing.T) {
 				rank = &value
 				values[rankID] = json.RawMessage(strconv.Itoa(value))
 			}
-			record, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemkit.CreateWorkItemInput{TypeID: kind.ID, Title: "验收 " + term, Values: values}, "")
+			record, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemcontract.CreateWorkItemInput{TypeID: kind.ID, Title: "验收 " + term, Values: values}, "")
 			must(t, err)
 			createdAt := startingTime.Add(time.Duration(index/3) * time.Second)
 			_, err = db.ExecContext(ctx, `UPDATE records SET created_at=$1 WHERE (tenant_id,project_id,id)=($2,$3,$4)`,
 				createdAt, admin.TenantID, project.ID, record.ID)
 			must(t, err)
 			if typeIndex == 0 {
-				_, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemkit.CreateWorkItemInput{TypeID: kind.ID, Title: "仅匹配来源 " + term, Values: values}, "")
+				_, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemcontract.CreateWorkItemInput{TypeID: kind.ID, Title: "仅匹配来源 " + term, Values: values}, "")
 				must(t, err)
 			}
 			query := workitemqueryfixture.RecordQueryInput{Search: term}
@@ -198,7 +198,7 @@ func TestCrossProjectRecordQueryScaleOnPostgres(t *testing.T) {
 	_, err = repo.WorkItemQuery.QueryRecordsAcrossProjects(ctx, viewFixtureWorkItemCaller(t, member), tooMany)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cross_project_record_query")
 
-	installation := installViewFixtureApp(t, repo, admin, definitionkit.Project{ID: allProjects[0].ProjectID}, "规模查询应用", "viewer", []string{openplatform.ApplicationScopeWorkItemsRead})
+	installation := installViewFixtureApp(t, repo, admin, definitioncontract.Project{ID: allProjects[0].ProjectID}, "规模查询应用", "viewer", []string{openplatform.ApplicationScopeWorkItemsRead})
 	for _, project := range allProjects[1:] {
 		_, err := repo.OpenPlatform.SetApplicationProjectGrant(ctx, identityTestSubject(t, admin), admin.RequestID, installation.Installation.ID, project.ProjectID, "viewer")
 		must(t, err)

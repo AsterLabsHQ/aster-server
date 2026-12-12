@@ -3,7 +3,7 @@ package agent
 import (
 	"time"
 
-	"ones.local/backend/internal/authz"
+	"ones.local/backend/internal/kernel/authz"
 )
 
 // RuntimeCommand binds a verified D credential to a particular registration.

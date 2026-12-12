@@ -5,13 +5,13 @@ import (
 	"reflect"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/reviewcontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/reviewkit"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestPinnedReviewIssuesDoNotChangePublicNodePageOnPostgres(t *testing.T) {
@@ -38,9 +38,9 @@ func TestPinnedReviewIssuesDoNotChangePublicNodePageOnPostgres(t *testing.T) {
 	_, err = publishProjectDefinition(ctx, repo, owner, project.ID, definition)
 	must(t, err)
 
-	create := func() workitemkit.Record {
+	create := func() workitemcontract.Record {
 		t.Helper()
-		record, err := repo.WorkItems.CreateRecord(ctx, workItemActor(owner), project.ID, workitemkit.CreateWorkItemInput{
+		record, err := repo.WorkItems.CreateRecord(ctx, workItemActor(owner), project.ID, workitemcontract.CreateWorkItemInput{
 			TypeID: "requirement", Title: "Review item", RoleAssignments: map[string][]string{"pm": {owner.MemberID}},
 		}, "")
 		must(t, err)
@@ -51,7 +51,7 @@ func TestPinnedReviewIssuesDoNotChangePublicNodePageOnPostgres(t *testing.T) {
 	must(t, err)
 	oldRound := requireNodeState(t, oldFlow, "review", "active").Attempt
 	reviews := repo.Reviews
-	issue, err := reviews.RaiseRecordReviewIssue(ctx, reviewActor(owner), project.ID, withIssue.ID, "review", reviewkit.RaiseRecordReviewIssueInput{
+	issue, err := reviews.RaiseRecordReviewIssue(ctx, reviewActor(owner), project.ID, withIssue.ID, "review", reviewcontract.RaiseRecordReviewIssueInput{
 		Revision: requireNodeState(t, oldFlow, "review", "active").RaiseReviewIssueRevision, Attempt: oldRound, Title: "Issue in the restricted round",
 		AssigneeIDs: []string{viewer.MemberID},
 	})
@@ -60,10 +60,10 @@ func TestPinnedReviewIssuesDoNotChangePublicNodePageOnPostgres(t *testing.T) {
 		t.Fatalf("fixture must grant the viewer access to the issue work item, separately from its review pin: %+v, %v", readable, err)
 	}
 
-	query := func(actor testworld.Actor, recordID string, round int) (reviewkit.RecordReviewIssuePage, error) {
-		return reviews.RecordReviewIssues(ctx, reviewActor(actor), project.ID, recordID, "review", round, reviewkit.RecordReviewIssueQuery{Limit: 1})
+	query := func(actor testworld.Actor, recordID string, round int) (reviewcontract.RecordReviewIssuePage, error) {
+		return reviews.RecordReviewIssues(ctx, reviewActor(actor), project.ID, recordID, "review", round, reviewcontract.RecordReviewIssueQuery{Limit: 1})
 	}
-	for _, item := range []workitemkit.Record{withoutIssue, withIssue} {
+	for _, item := range []workitemcontract.Record{withoutIssue, withIssue} {
 		_, err = query(viewer, item.ID, oldRound)
 		requireDomainError(t, err, http.StatusNotFound, "node_not_found")
 	}
@@ -72,9 +72,9 @@ func TestPinnedReviewIssuesDoNotChangePublicNodePageOnPostgres(t *testing.T) {
 	})
 	must(t, err)
 	currentRounds := make([]int, 0, 2)
-	for _, item := range []workitemkit.Record{withoutIssue, withIssue} {
-		input := workitemkit.RecordWorkflowMigrationInput{ExpectedConfigRevision: release.Revision,
-			Records: []workitemkit.RecordWorkflowMigrationRecordInput{{
+	for _, item := range []workitemcontract.Record{withoutIssue, withIssue} {
+		input := workitemcontract.RecordWorkflowMigrationInput{ExpectedConfigRevision: release.Revision,
+			Records: []workitemcontract.RecordWorkflowMigrationRecordInput{{
 				RecordID: item.ID, ExpectedRevision: currentWorkItemRevision(t, repo, owner, project.ID, item.ID), TargetWorkflowID: "requirement-review",
 			}},
 		}
@@ -116,6 +116,6 @@ func TestPinnedReviewIssuesDoNotChangePublicNodePageOnPostgres(t *testing.T) {
 	}
 }
 
-func reviewActor(actor testworld.Actor) reviewkit.Actor {
-	return reviewkit.Actor{Subject: testSubject(actor), Bearer: testBearer(actor), RequestID: actor.RequestID}
+func reviewActor(actor testworld.Actor) reviewcontract.Actor {
+	return reviewcontract.Actor{Subject: testSubject(actor), Bearer: testBearer(actor), RequestID: actor.RequestID}
 }

@@ -5,13 +5,13 @@ import (
 	"testing"
 	"time"
 
-	"ones.local/backend/internal/automationkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/automationcontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestDisabledAutomationCollectionTargetPreviewOnPostgres(t *testing.T) {
@@ -30,21 +30,21 @@ func TestDisabledAutomationCollectionTargetPreviewOnPostgres(t *testing.T) {
 	project, err := projectfixture.CreateConfiguredProject(ctx, world.Definition, definitionActor(admin), configmodel.CreateProjectInput{
 		Name: "周期自动化验收", SpaceID: space.ID}, definition)
 	must(t, err)
-	record, err := world.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemkit.CreateWorkItemInput{TypeID: "source", Title: "预览样本",
+	record, err := world.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemcontract.CreateWorkItemInput{TypeID: "source", Title: "预览样本",
 		Values: map[string]json.RawMessage{"eligible": json.RawMessage("true")}}, "")
 	must(t, err)
 	must(t, world.BootstrapTenantAdmin(ctx, admin.TenantID, admin.MemberID))
-	scopes := automationkit.ExecutorScopes()
+	scopes := automationcontract.ExecutorScopes()
 	installed := installLinkTestApplication(t, world, admin, project, "集合执行者", "editor", scopes)
 
 	slot := time.Now().UTC().AddDate(0, 0, 4).Truncate(24 * time.Hour).Add(8 * time.Hour)
-	rule, err := world.Automation.PutAutomationRule(ctx, automationActor(admin), project.ID, "disabled-target", automationkit.AutomationRuleInput{
+	rule, err := world.Automation.PutAutomationRule(ctx, automationActor(admin), project.ID, "disabled-target", automationcontract.AutomationRuleInput{
 		Name: "周期创建", InstallationID: installed.Installation.ID, Enabled: true,
-		Trigger: automationkit.AutomationTrigger{EventType: "automation.collection_scheduled", TypeID: "source", Collection: &automationkit.AutomationCollectionSchedule{
+		Trigger: automationcontract.AutomationTrigger{EventType: "automation.collection_scheduled", TypeID: "source", Collection: &automationcontract.AutomationCollectionSchedule{
 			Frequency: "day", Every: 1, StartDate: slot.Format(time.DateOnly), LocalTime: "08:00", TimeZone: "UTC",
 		}},
-		Conditions: []automationkit.AutomationCondition{{FieldID: "eligible", Equals: json.RawMessage("true")}},
-		Action:     automationkit.AutomationAction{Kind: "create_record", TypeID: "target", Title: "生成目标"},
+		Conditions: []automationcontract.AutomationCondition{{FieldID: "eligible", Equals: json.RawMessage("true")}},
+		Action:     automationcontract.AutomationAction{Kind: "create_record", TypeID: "target", Title: "生成目标"},
 	})
 	must(t, err)
 	check := func(wantIssue bool) {

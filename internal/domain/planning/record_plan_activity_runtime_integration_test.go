@@ -7,12 +7,12 @@ import (
 	"slices"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestRecordPlanActivityRuntimeOnPostgres(t *testing.T) {
@@ -32,9 +32,9 @@ func TestRecordPlanActivityRuntimeOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = repo.Definition.SetProjectMember(ctx, definitionActorForTest(owner), project.ID, editor.MemberID, "editor")
 	must(t, err)
-	create := func(kind, title, ownerID string, qaMembers ...string) workitemkit.Record {
+	create := func(kind, title, ownerID string, qaMembers ...string) workitemcontract.Record {
 		t.Helper()
-		input := workitemkit.CreateWorkItemInput{TypeID: kind, Title: title, OwnerID: ownerID}
+		input := workitemcontract.CreateWorkItemInput{TypeID: kind, Title: title, OwnerID: ownerID}
 		if kind == "delivery" {
 			input.RoleAssignments = map[string][]string{"lead": {owner.MemberID}, "qa": qaMembers}
 		}
@@ -46,7 +46,7 @@ func TestRecordPlanActivityRuntimeOnPostgres(t *testing.T) {
 	startTask := create("issue", "等受理后开始", root.ID)
 	finishTask := create("issue", "等受理后结束", root.ID)
 	nodeTask := create("delivery", "等会签后结束的节点任务", root.ID, owner.MemberID)
-	add := func(target workitemkit.Record, targetNode string, predecessor workitemkit.Record, predecessorNode, kind string) {
+	add := func(target workitemcontract.Record, targetNode string, predecessor workitemcontract.Record, predecessorNode, kind string) {
 		t.Helper()
 		_, err := db.ExecContext(ctx, `INSERT INTO record_plan_activity_dependencies
 			(tenant_id, project_id, root_record_id, target_record_id, target_node_id, predecessor_record_id, predecessor_node_id, kind)
@@ -58,11 +58,11 @@ func TestRecordPlanActivityRuntimeOnPostgres(t *testing.T) {
 	add(root, "review", finishTask, "", "finish_to_finish")
 	add(nodeTask, "", root, "review", "finish_to_finish")
 	add(root, "", root, "review", "finish_to_finish")
-	move := func(record workitemkit.Record, status string) (workitemkit.Record, error) {
-		return repo.WorkItems.UpdateRecord(ctx, workItemActor(owner), project.ID, record.ID, workitemkit.UpdateRecordTxInput{Revision: record.Revision, Status: &status})
+	move := func(record workitemcontract.Record, status string) (workitemcontract.Record, error) {
+		return repo.WorkItems.UpdateRecord(ctx, workItemActor(owner), project.ID, record.ID, workitemcontract.UpdateRecordTxInput{Revision: record.Revision, Status: &status})
 	}
-	act := func(actor testworld.Actor, record workitemkit.Record, node string, attempt int, withEvidence bool) (configmodel.RecordNodeFlow, error) {
-		input := workitemkit.RecordNodeActionInput{Revision: nodeActionFixtureRevision(t, repo.Nodes, actor, project.ID, record.ID, node), Attempt: attempt, Action: "confirm"}
+	act := func(actor testworld.Actor, record workitemcontract.Record, node string, attempt int, withEvidence bool) (configmodel.RecordNodeFlow, error) {
+		input := workitemcontract.RecordNodeActionInput{Revision: nodeActionFixtureRevision(t, repo.Nodes, actor, project.ID, record.ID, node), Attempt: attempt, Action: "confirm"}
 		if withEvidence {
 			input.Values = map[string]json.RawMessage{"evidence": json.RawMessage(`"交付凭证"`)}
 		}
@@ -84,7 +84,7 @@ func TestRecordPlanActivityRuntimeOnPostgres(t *testing.T) {
 	if votes := workflowBatchAttempt(t, flow, "review", 1).Votes; len(votes) != 1 || votes[0].MemberID != owner.MemberID {
 		t.Fatalf("the dependency blocked an early vote: %+v", flow)
 	}
-	assertBlockedFinalVote := func(actor testworld.Actor, record workitemkit.Record, node string, currentFlow configmodel.RecordNodeFlow) {
+	assertBlockedFinalVote := func(actor testworld.Actor, record workitemcontract.Record, node string, currentFlow configmodel.RecordNodeFlow) {
 		t.Helper()
 		attempt := 1
 		for _, state := range currentFlow.Nodes {
@@ -110,7 +110,7 @@ func TestRecordPlanActivityRuntimeOnPostgres(t *testing.T) {
 		}
 	}
 	assertBlockedFinalVote(editor, root, "review", flow)
-	flow, err = repo.Nodes.ActOnRecordNode(ctx, workItemActor(editor), project.ID, root.ID, "review", workitemkit.RecordNodeActionInput{
+	flow, err = repo.Nodes.ActOnRecordNode(ctx, workItemActor(editor), project.ID, root.ID, "review", workitemcontract.RecordNodeActionInput{
 		Revision: nodeActionFixtureRevision(t, repo.Nodes, editor, project.ID, root.ID, "review"), Attempt: 1, Action: "return", TargetNodeID: "intake", Reason: "重新受理",
 	})
 	must(t, err)
@@ -129,9 +129,9 @@ func TestRecordPlanActivityRuntimeOnPostgres(t *testing.T) {
 	second := publishPlanTemplate(t, repo, owner, space.ID, config)
 	adopted, err := adoptPlanDefinition(ctx, repo, owner, project.ID, beforeConfig.Revision, *second.Definition)
 	must(t, err)
-	preview, err := repo.WorkItems.PreviewRecordWorkflowMigration(ctx, workItemActor(owner), project.ID, workitemkit.RecordWorkflowMigrationInput{
+	preview, err := repo.WorkItems.PreviewRecordWorkflowMigration(ctx, workItemActor(owner), project.ID, workitemcontract.RecordWorkflowMigrationInput{
 		ExpectedConfigRevision: adopted.Revision,
-		Records: []workitemkit.RecordWorkflowMigrationRecordInput{
+		Records: []workitemcontract.RecordWorkflowMigrationRecordInput{
 			{RecordID: root.ID, ExpectedRevision: currentWorkItemRevision(t, repo, owner, project.ID, root.ID)},
 			{RecordID: finishTask.ID, ExpectedRevision: currentWorkItemRevision(t, repo, owner, project.ID, finishTask.ID), TargetStatusID: "closed"},
 		},

@@ -7,12 +7,12 @@ import (
 	"slices"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestTaskDependencyRuntimeOnPostgres(t *testing.T) {
@@ -31,16 +31,16 @@ func TestTaskDependencyRuntimeOnPostgres(t *testing.T) {
 		Name: "任务依赖运行项目", SpaceID: space.ID, TemplateID: v1.ID, TemplateRevision: v1.Revision})
 	must(t, err)
 
-	createStatusTask := func(title string) workitemkit.Record {
+	createStatusTask := func(title string) workitemcontract.Record {
 		t.Helper()
-		record, err := repo.WorkItems.CreateRecord(ctx, workItemActor(actor), project.ID, workitemkit.CreateWorkItemInput{TypeID: "issue", Title: title}, "")
+		record, err := repo.WorkItems.CreateRecord(ctx, workItemActor(actor), project.ID, workitemcontract.CreateWorkItemInput{TypeID: "issue", Title: title}, "")
 		must(t, err)
 		return record
 	}
-	updateStatus := func(record workitemkit.Record, status string) (workitemkit.Record, error) {
-		return repo.WorkItems.UpdateRecord(ctx, workItemActor(actor), project.ID, record.ID, workitemkit.UpdateRecordTxInput{Revision: record.Revision, Status: &status})
+	updateStatus := func(record workitemcontract.Record, status string) (workitemcontract.Record, error) {
+		return repo.WorkItems.UpdateRecord(ctx, workItemActor(actor), project.ID, record.ID, workitemcontract.UpdateRecordTxInput{Revision: record.Revision, Status: &status})
 	}
-	addFinishDependency := func(task, predecessor workitemkit.Record) {
+	addFinishDependency := func(task, predecessor workitemcontract.Record) {
 		t.Helper()
 		_, err := db.ExecContext(ctx, `INSERT INTO task_dependencies (tenant_id, project_id, task_id, predecessor_id, kind)
 			VALUES ($1, $2, $3, $4, 'finish_to_finish')`, actor.TenantID, project.ID, task.ID, predecessor.ID)
@@ -66,13 +66,13 @@ func TestTaskDependencyRuntimeOnPostgres(t *testing.T) {
 		t.Fatalf("blocked completion changed the record: %+v", unchanged)
 	}
 
-	nodeDependent, err := repo.WorkItems.CreateRecord(ctx, workItemActor(actor), project.ID, workitemkit.CreateWorkItemInput{
+	nodeDependent, err := repo.WorkItems.CreateRecord(ctx, workItemActor(actor), project.ID, workitemcontract.CreateWorkItemInput{
 		Title: "节点完成依赖任务", TypeID: "delivery",
 		RoleAssignments: map[string][]string{"lead": {actor.MemberID}, "qa": {actor.MemberID}},
 	}, "")
 	must(t, err)
 	addFinishDependency(nodeDependent, predecessor)
-	started, err := repo.Nodes.ActOnRecordNode(ctx, workItemActor(actor), project.ID, nodeDependent.ID, "intake", workitemkit.RecordNodeActionInput{
+	started, err := repo.Nodes.ActOnRecordNode(ctx, workItemActor(actor), project.ID, nodeDependent.ID, "intake", workitemcontract.RecordNodeActionInput{
 		Revision: nodeActionFixtureRevision(t, repo.Nodes, actor, project.ID, nodeDependent.ID, "intake"), Attempt: 1, Action: "confirm",
 	})
 	must(t, err)
@@ -89,7 +89,7 @@ func TestTaskDependencyRuntimeOnPostgres(t *testing.T) {
 			actor.TenantID, project.ID).Scan(&count[0], &count[1]))
 		return count
 	}
-	command := workitemkit.RecordNodeActionInput{
+	command := workitemcontract.RecordNodeActionInput{
 		Revision: review.ActionRevision, Attempt: review.Attempt, Action: "confirm",
 		Values: map[string]json.RawMessage{"evidence": json.RawMessage(`"交付记录"`)},
 	}
@@ -132,9 +132,9 @@ func TestTaskDependencyRuntimeOnPostgres(t *testing.T) {
 	v2 := publishPlanTemplate(t, repo, actor, space.ID, v2Config)
 	adopted, err := adoptPlanDefinition(ctx, repo, actor, project.ID, beforeAdoption.Revision, *v2.Definition)
 	must(t, err)
-	input := workitemkit.RecordWorkflowMigrationInput{
+	input := workitemcontract.RecordWorkflowMigrationInput{
 		ExpectedConfigRevision: adopted.Revision,
-		Records: []workitemkit.RecordWorkflowMigrationRecordInput{
+		Records: []workitemcontract.RecordWorkflowMigrationRecordInput{
 			{RecordID: migrationDependent.ID, ExpectedRevision: currentWorkItemRevision(t, repo, actor, project.ID, migrationDependent.ID), TargetStatusID: "closed"},
 		},
 	}
@@ -145,7 +145,7 @@ func TestTaskDependencyRuntimeOnPostgres(t *testing.T) {
 	}) {
 		t.Fatalf("workflow migration allowed early completion: %+v", preview)
 	}
-	input.Records = []workitemkit.RecordWorkflowMigrationRecordInput{
+	input.Records = []workitemcontract.RecordWorkflowMigrationRecordInput{
 		{RecordID: migrationSuccessor.ID, ExpectedRevision: currentWorkItemRevision(t, repo, actor, project.ID, migrationSuccessor.ID), TargetStatusID: "closed"},
 		input.Records[0],
 		{RecordID: migrationPredecessor.ID, ExpectedRevision: currentWorkItemRevision(t, repo, actor, project.ID, migrationPredecessor.ID), TargetStatusID: "closed"},
@@ -157,7 +157,7 @@ func TestTaskDependencyRuntimeOnPostgres(t *testing.T) {
 		t.Fatalf("migration failed to use predecessor's planned completion: %+v", preview)
 	}
 	editedTitle := "前置任务在预览后更新"
-	editedPredecessor, err := repo.WorkItems.UpdateWorkItem(ctx, workItemActor(actor), project.ID, migrationPredecessor.ID, workitemkit.UpdateWorkItemInput{
+	editedPredecessor, err := repo.WorkItems.UpdateWorkItem(ctx, workItemActor(actor), project.ID, migrationPredecessor.ID, workitemcontract.UpdateWorkItemInput{
 		Revision: input.Records[2].ExpectedRevision, Title: &editedTitle,
 	})
 	must(t, err)
@@ -178,7 +178,7 @@ func TestTaskDependencyRuntimeOnPostgres(t *testing.T) {
 	must(t, err)
 	migrated, err := repo.WorkItems.ApplyRecordWorkflowMigration(ctx, workItemActor(actor), project.ID, input, preview.PreviewHash)
 	must(t, err)
-	if len(migrated.Items) != 3 || slices.ContainsFunc(migrated.Items, func(item workitemkit.Record) bool { return item.Status != "closed" }) {
+	if len(migrated.Items) != 3 || slices.ContainsFunc(migrated.Items, func(item workitemcontract.Record) bool { return item.Status != "closed" }) {
 		t.Fatalf("batch did not complete the selected task dependency chain atomically: %+v", migrated)
 	}
 }

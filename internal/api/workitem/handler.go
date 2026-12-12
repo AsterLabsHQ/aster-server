@@ -13,7 +13,7 @@ import (
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 
-	"ones.local/backend/internal/crossspacekit"
+	"ones.local/backend/internal/contracts/crossspacecontract"
 	domain "ones.local/backend/internal/domain/workitem"
 	"ones.local/backend/internal/platform/files"
 )
@@ -83,8 +83,8 @@ type Service interface {
 // CrossSpaceAttachService dispatches the cross-space branch of detail related-view
 // preview-attach and attach endpoints.
 type CrossSpaceAttachService interface {
-	Preview(ctx kratoshttp.Context, actor domain.Actor, projectID, recordID string, guard crossspacekit.CrossSpaceRelatedViewGuard, items []crossspacekit.RelatedViewAttachTarget) (crossspacekit.RelatedViewAttachPreview, error)
-	Attach(ctx kratoshttp.Context, actor domain.Actor, projectID, recordID string, guard crossspacekit.CrossSpaceRelatedViewGuard, items []crossspacekit.RelatedViewAttachTarget, previewHash string) ([]crossspacekit.CrossSpaceRecordLink, error)
+	Preview(ctx kratoshttp.Context, actor domain.Actor, projectID, recordID string, guard crossspacecontract.CrossSpaceRelatedViewGuard, items []crossspacecontract.RelatedViewAttachTarget) (crossspacecontract.RelatedViewAttachPreview, error)
+	Attach(ctx kratoshttp.Context, actor domain.Actor, projectID, recordID string, guard crossspacecontract.CrossSpaceRelatedViewGuard, items []crossspacecontract.RelatedViewAttachTarget, previewHash string) ([]crossspacecontract.CrossSpaceRecordLink, error)
 }
 
 // Hooks reuse the shared HTTP validation and response policies from the API root.

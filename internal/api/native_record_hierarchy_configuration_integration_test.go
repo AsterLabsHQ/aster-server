@@ -6,12 +6,12 @@ import (
 	"slices"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestRecordHierarchyPublicationOnPostgres(t *testing.T) {
@@ -65,13 +65,13 @@ func TestRecordHierarchyPublicationOnPostgres(t *testing.T) {
 	}
 	create := func(title string) string {
 		t.Helper()
-		record, err := createAPITestRecord(t, world.WorkItems, ctx, actor, project.ID, workitemkit.CreateWorkItemInput{TypeID: "bug", Title: title}, "")
+		record, err := createAPITestRecord(t, world.WorkItems, ctx, actor, project.ID, workitemcontract.CreateWorkItemInput{TypeID: "bug", Title: title}, "")
 		must(t, err)
 		return record.ID
 	}
 	link := func(relation, parent, child string) {
 		t.Helper()
-		_, err := world.WorkItems.CreateLink(ctx, workItemActorForAPITest(t, actor), project.ID, workitemkit.CreateLinkInput{RelationID: relation, SourceID: parent, TargetID: child})
+		_, err := world.WorkItems.CreateLink(ctx, workItemActorForAPITest(t, actor), project.ID, workitemcontract.CreateLinkInput{RelationID: relation, SourceID: parent, TargetID: child})
 		must(t, err)
 	}
 	currentParent, alternateParent, child := create("当前父项"), create("候选父项"), create("子项")
@@ -103,7 +103,7 @@ func TestRecordHierarchyPublicationOnPostgres(t *testing.T) {
 	if err == nil {
 		t.Fatal("database accepted a link flag inconsistent with its relation definition")
 	}
-	must(t, world.WorkItems.DeleteLink(ctx, workItemActorForAPITest(t, actor), project.ID, workitemkit.Link{RelationID: first.ID, SourceID: currentParent, TargetID: child}))
+	must(t, world.WorkItems.DeleteLink(ctx, workItemActorForAPITest(t, actor), project.ID, workitemcontract.Link{RelationID: first.ID, SourceID: currentParent, TargetID: child}))
 
 	root, middle, tip := create("循环一"), create("循环二"), create("循环三")
 	link(first.ID, root, middle)
@@ -112,11 +112,11 @@ func TestRecordHierarchyPublicationOnPostgres(t *testing.T) {
 	definition.Relations[1].Hierarchy = true
 	_, err = publish()
 	requireDomainError(t, err, http.StatusConflict, "record_hierarchy_cycle")
-	must(t, world.WorkItems.DeleteLink(ctx, workItemActorForAPITest(t, actor), project.ID, workitemkit.Link{RelationID: first.ID, SourceID: tip, TargetID: root}))
+	must(t, world.WorkItems.DeleteLink(ctx, workItemActorForAPITest(t, actor), project.ID, workitemcontract.Link{RelationID: first.ID, SourceID: tip, TargetID: root}))
 	link(first.ID, tip, middle)
 	_, err = publish()
 	requireDomainError(t, err, http.StatusConflict, "record_hierarchy_parent_exists")
-	must(t, world.WorkItems.DeleteLink(ctx, workItemActorForAPITest(t, actor), project.ID, workitemkit.Link{RelationID: first.ID, SourceID: tip, TargetID: middle}))
+	must(t, world.WorkItems.DeleteLink(ctx, workItemActorForAPITest(t, actor), project.ID, workitemcontract.Link{RelationID: first.ID, SourceID: tip, TargetID: middle}))
 
 	root = create("深度根")
 	for i := 1; i <= 11; i++ {

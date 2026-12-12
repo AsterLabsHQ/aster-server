@@ -8,7 +8,7 @@ import (
 
 	"github.com/google/uuid"
 
-	"ones.local/backend/internal/planningkit"
+	"ones.local/backend/internal/contracts/planningcontract"
 	"ones.local/backend/internal/platform/errs"
 )
 
@@ -47,7 +47,7 @@ func saveCrossProjectPlanScheduleApplication(ctx context.Context, tx *sql.Tx, ac
 
 // UndoCrossProjectPlanSchedule reverts a previously applied joint schedule atomically and idempotently.
 func (s *Service) UndoCrossProjectPlanSchedule(ctx context.Context, actor Actor, applicationID string) (CrossProjectPlanScheduleApplyResult, error) {
-	ctx = planningkit.WithWriter(ctx, s.Writer())
+	ctx = planningcontract.WithWriter(ctx, s.Writer())
 	id, err := uuid.Parse(applicationID)
 	if err != nil || id.String() != applicationID {
 		return CrossProjectPlanScheduleApplyResult{}, invalid("invalid_cross_project_plan_schedule_application", "须提供有效的联合排期应用标识")

@@ -11,12 +11,12 @@ import (
 
 	"github.com/jackc/pgx/v5/pgconn"
 
-	"ones.local/backend/internal/definitionkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/viewskit"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/contracts/definitioncontract"
+	"ones.local/backend/internal/contracts/viewscontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func exerciseProjectTemplateLifecycle(t *testing.T, db *sql.DB, repo *projectfixture.World, owner, spaceMember, spaceAdminOnly, projectOnly, foreign testworld.Actor) {
@@ -29,7 +29,7 @@ func exerciseProjectTemplateLifecycle(t *testing.T, db *sql.DB, repo *projectfix
 	configuration.Types[0].FieldBindings[1].ReadRoleIDs = []string{"qa"}
 	configuration.Types[0].FieldBindings[1].DefaultValue = json.RawMessage(`"内部验证默认内容"`)
 	v1 := publishDefinitionTemplate(t, repo, owner, space.ID, configuration)
-	newSource := func(name string, release configmodel.ProjectTemplateRelease, moduleName string) (definitionkit.Project, configmodel.ProjectConfig, viewskit.SavedView) {
+	newSource := func(name string, release configmodel.ProjectTemplateRelease, moduleName string) (definitioncontract.Project, configmodel.ProjectConfig, viewscontract.SavedView) {
 		t.Helper()
 		project, err := repo.Definition.CreateProject(ctx, definitionActorForTest(owner), configmodel.CreateProjectInput{
 			Name: name, SpaceID: space.ID, TemplateID: release.ID, TemplateRevision: release.Revision,
@@ -48,7 +48,7 @@ func exerciseProjectTemplateLifecycle(t *testing.T, db *sql.DB, repo *projectfix
 		config.Modules = []configmodel.Module{{ID: "bugs", TypeID: "bug", Name: moduleName, DefaultViewID: view.ID}}
 		config, err = repo.Definition.PublishConfig(ctx, definitionActorForTest(owner), project.ID, projectContent(config))
 		must(t, err)
-		_, err = repo.WorkItems.CreateRecord(ctx, workItemActor(owner), project.ID, workitemkit.CreateWorkItemInput{TypeID: "bug", Title: "不应复制的实例",
+		_, err = repo.WorkItems.CreateRecord(ctx, workItemActor(owner), project.ID, workitemcontract.CreateWorkItemInput{TypeID: "bug", Title: "不应复制的实例",
 			AssigneeIDs: []string{spaceMember.MemberID}, RoleAssignments: map[string][]string{"qa": {spaceMember.MemberID}}}, "")
 		must(t, err)
 		return project, config, view
@@ -150,7 +150,7 @@ func exerciseProjectTemplateLifecycle(t *testing.T, db *sql.DB, repo *projectfix
 	requireDomainError(t, err, http.StatusForbidden, "project_template_full_use_forbidden")
 
 	latestRequest := configmodel.CreateProjectInput{Name: "发布当时采用首版", SpaceID: space.ID, TemplateID: template.ID, IdempotencyKey: "template-lifecycle-v1"}
-	create := func(input configmodel.CreateProjectInput) definitionkit.Project {
+	create := func(input configmodel.CreateProjectInput) definitioncontract.Project {
 		t.Helper()
 		project, err := createDefinitionProject(ctx, repo, owner, input)
 		must(t, err)
@@ -256,7 +256,7 @@ func exerciseProjectTemplateLifecycle(t *testing.T, db *sql.DB, repo *projectfix
 	projects, err := repo.Definition.Projects(ctx, definitionActorForTest(owner))
 	must(t, err)
 	for _, clone := range []struct {
-		project         definitionkit.Project
+		project         definitioncontract.Project
 		version         int64
 		fixtureRevision int64
 		module          string

@@ -10,14 +10,14 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/api"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/definitionfixture"
-	"ones.local/backend/internal/testworld/identityfixture"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/definitionfixture"
+	"ones.local/backend/internal/tools/testworld/identityfixture"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestSpacePermissionGroupHistoricalUsageOnPostgres(t *testing.T) {
@@ -69,9 +69,9 @@ func TestSpacePermissionGroupHistoricalUsageOnPostgres(t *testing.T) {
 	must(t, err)
 	const privateValue = "historical-usage-private-value-marker"
 	const privateTitle = "historical-usage-private-title-marker"
-	create := func(workflow string, withValues bool) workitemkit.Record {
+	create := func(workflow string, withValues bool) workitemcontract.Record {
 		t.Helper()
-		input := workitemkit.CreateWorkItemInput{TypeID: "bug", Title: privateTitle, WorkflowID: workflow}
+		input := workitemcontract.CreateWorkItemInput{TypeID: "bug", Title: privateTitle, WorkflowID: workflow}
 		if withValues {
 			input.Values = map[string]json.RawMessage{
 				"evidence": json.RawMessage(`"` + privateValue + `"`), "no_form": json.RawMessage(`"` + privateValue + `"`),
@@ -152,7 +152,7 @@ func TestSpacePermissionGroupHistoricalUsageOnPostgres(t *testing.T) {
 		}
 	}
 	assertCounts(list(inspector, 0, ""), 2)
-	migration := workitemkit.RecordWorkflowMigrationInput{ExpectedConfigRevision: current.Revision, Records: []workitemkit.RecordWorkflowMigrationRecordInput{
+	migration := workitemcontract.RecordWorkflowMigrationInput{ExpectedConfigRevision: current.Revision, Records: []workitemcontract.RecordWorkflowMigrationRecordInput{
 		{RecordID: move.ID, ExpectedRevision: currentWorkItemRevision(t, repo, owner, project.ID, move.ID), TargetWorkflowID: "hotfix"},
 	}}
 	preview, err := repo.WorkItems.PreviewRecordWorkflowMigration(ctx, workItemActorForAPITest(t, owner), project.ID, migration)

@@ -7,9 +7,9 @@ import (
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 
-	"ones.local/backend/internal/authz"
+	"ones.local/backend/internal/contracts/planningcontract"
 	domainplanning "ones.local/backend/internal/domain/planning"
-	"ones.local/backend/internal/planningkit"
+	"ones.local/backend/internal/kernel/authz"
 )
 
 // RecordNodeTaskRoutes returns the record node task listing and task-node
@@ -48,7 +48,7 @@ func (h *Handler) RecordNodeTaskRoutes() []ActorRoute {
 	}
 }
 
-func (h *Handler) listRecordNodeTasks(ctx kratoshttp.Context, actor planningkit.Actor) error {
+func (h *Handler) listRecordNodeTasks(ctx kratoshttp.Context, actor planningcontract.Actor) error {
 	if h.nodeTasks == nil {
 		return h.handleError(ctx, actor.RequestID, errors.New("node tasks service not configured"))
 	}
@@ -60,7 +60,7 @@ func (h *Handler) listRecordNodeTasks(ctx kratoshttp.Context, actor planningkit.
 	return ctx.JSON(http.StatusOK, result)
 }
 
-func (h *Handler) getRecordTaskNodeBinding(ctx kratoshttp.Context, actor planningkit.Actor) error {
+func (h *Handler) getRecordTaskNodeBinding(ctx kratoshttp.Context, actor planningcontract.Actor) error {
 	if h.nodeTasks == nil {
 		return h.handleError(ctx, actor.RequestID, errors.New("node tasks service not configured"))
 	}
@@ -73,11 +73,11 @@ func (h *Handler) getRecordTaskNodeBinding(ctx kratoshttp.Context, actor plannin
 }
 
 type setRecordTaskNodeBody struct {
-	BindingRevision planningkit.RecordTaskNodeBindingRevision `json:"bindingRevision"`
-	NodeID          json.RawMessage                           `json:"nodeId"`
+	BindingRevision planningcontract.RecordTaskNodeBindingRevision `json:"bindingRevision"`
+	NodeID          json.RawMessage                                `json:"nodeId"`
 }
 
-func (h *Handler) setRecordTaskNode(ctx kratoshttp.Context, actor planningkit.Actor) error {
+func (h *Handler) setRecordTaskNode(ctx kratoshttp.Context, actor planningcontract.Actor) error {
 	var body setRecordTaskNodeBody
 	if !h.readJSONWithValidator(ctx, maxPlanningJSONBody, validateSetRecordTaskNodeJSON, &body) {
 		return nil

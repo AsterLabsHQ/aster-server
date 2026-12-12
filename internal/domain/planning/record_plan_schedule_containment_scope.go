@@ -3,8 +3,8 @@ package planning
 import (
 	"context"
 
-	"ones.local/backend/internal/planningkit"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/contracts/planningcontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
 )
 
 type recordPlanAutoContainment struct {
@@ -51,19 +51,19 @@ func recordPlanScheduleParticipants(linked []recordPlanScheduleEdge, rules []Rec
 	return participants
 }
 
-func loadRecordPlanAutoContainmentWithParticipants(ctx context.Context, access planAccess, rootID string, flow *workitemkit.RecordFlowSnapshot,
+func loadRecordPlanAutoContainmentWithParticipants(ctx context.Context, access planAccess, rootID string, flow *workitemcontract.RecordFlowSnapshot,
 	rows []RecordPlanRow, participants map[string]bool) (*recordPlanAutoContainment, error) {
 	if flow == nil || flow.NodeFlow == nil {
 		return nil, nil
 	}
 	var nodeIDs, taskIDs []string
 	for _, node := range flow.NodeFlow.Nodes {
-		endpoint := planningkit.PlanActivityEndpoint{RecordID: rootID, NodeID: node.ID}
-		if node.Completion != workitemkit.AutomaticNodeCompletion && !node.Milestone && participants[endpoint.ID()] {
+		endpoint := planningcontract.PlanActivityEndpoint{RecordID: rootID, NodeID: node.ID}
+		if node.Completion != workitemcontract.AutomaticNodeCompletion && !node.Milestone && participants[endpoint.ID()] {
 			nodeIDs = append(nodeIDs, node.ID)
 		}
 	}
-	rootRowID := planningkit.RecordPlanRowID(rootID)
+	rootRowID := planningcontract.RecordPlanRowID(rootID)
 	for _, row := range rows {
 		if row.Kind == "task" && row.ParentID == rootRowID && participants[row.ID] {
 			taskIDs = append(taskIDs, row.RecordID)
@@ -84,7 +84,7 @@ func loadRecordPlanNodeBindings(ctx context.Context, access planAccess, rootID s
 	}
 	qRows, qErr := access.tx.QueryContext(ctx, `SELECT binding.owner_node_id,binding.task_id,
 		binding.owner_flow_key,binding.owner_flow_revision,binding.owner_workflow_epoch
-		FROM records r JOIN record_node_task_bindings binding ON `+planningkit.CurrentRecordTaskNodeScopeSQL+`
+		FROM records r JOIN record_node_task_bindings binding ON `+planningcontract.CurrentRecordTaskNodeScopeSQL+`
 		JOIN records task ON (task.tenant_id,task.project_id,task.id)=
 			(binding.tenant_id,binding.project_id,binding.task_id)
 		WHERE (r.tenant_id,r.project_id,r.id)=($1,$2,$3) AND task.archived_at IS NULL
@@ -95,8 +95,8 @@ func loadRecordPlanNodeBindings(ctx context.Context, access planAccess, rootID s
 		var binding boundPair
 		var nodeID, taskID string
 		err := row.Scan(&nodeID, &taskID, &binding.workflow, &binding.revision, &binding.epoch)
-		binding.pair.NodeRowID = (planningkit.PlanActivityEndpoint{RecordID: rootID, NodeID: nodeID}).ID()
-		binding.pair.TaskRowID = planningkit.RecordPlanRowID(taskID)
+		binding.pair.NodeRowID = (planningcontract.PlanActivityEndpoint{RecordID: rootID, NodeID: nodeID}).ID()
+		binding.pair.TaskRowID = planningcontract.RecordPlanRowID(taskID)
 		return binding, err
 	})
 	if err != nil || len(bindings) == 0 {

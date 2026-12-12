@@ -4,7 +4,7 @@ import (
 	"context"
 	"database/sql"
 
-	"ones.local/backend/internal/definitionkit/configengine"
+	"ones.local/backend/internal/kernel/configengine"
 )
 
 func (s *Service) SimulateProjectDefinitionDraft(ctx context.Context, actor Actor, projectID string,

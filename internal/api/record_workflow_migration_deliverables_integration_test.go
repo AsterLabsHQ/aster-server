@@ -6,13 +6,13 @@ import (
 	"slices"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
-	"ones.local/backend/internal/planningkit"
+	"ones.local/backend/internal/contracts/planningcontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestWorkflowMigrationGeneratesRequiredDeliverablesOnPostgres(t *testing.T) {
@@ -31,14 +31,14 @@ func TestWorkflowMigrationGeneratesRequiredDeliverablesOnPostgres(t *testing.T) 
 	v1 := publishAPITestTemplate(t, world, admin, space.ID, configuration)
 	project, err := createAPITestProjectFromTemplate(t, ctx, world, admin, configmodel.CreateProjectInput{Name: "流程升级交付物", SpaceID: space.ID}, v1)
 	must(t, err)
-	root, err := createAPITestRecord(t, world.WorkItems, ctx, admin, project.ID, workitemkit.CreateWorkItemInput{Title: "可升级工作项", TypeID: "delivery",
+	root, err := createAPITestRecord(t, world.WorkItems, ctx, admin, project.ID, workitemcontract.CreateWorkItemInput{Title: "可升级工作项", TypeID: "delivery",
 		RoleAssignments: map[string][]string{"lead": {admin.MemberID}}, Values: map[string]json.RawMessage{"extended": json.RawMessage(`false`)}}, "")
 	must(t, err)
-	_, err = world.Nodes.ActOnRecordNode(ctx, workItemActorForAPITest(t, admin), project.ID, root.ID, "intake", workitemkit.RecordNodeActionInput{
+	_, err = world.Nodes.ActOnRecordNode(ctx, workItemActorForAPITest(t, admin), project.ID, root.ID, "intake", workitemcontract.RecordNodeActionInput{
 		Revision: batchNodeActionFixtureRevision(t, world, admin, project.ID, root.ID, "intake"), Attempt: 1, Action: "confirm",
 	})
 	must(t, err)
-	readIntakeDeliverable := func() planningkit.RecordPlanGeneratedDeliverable {
+	readIntakeDeliverable := func() planningcontract.RecordPlanGeneratedDeliverable {
 		t.Helper()
 		plan, err := world.Planning.RecordPlan(ctx, planningActorForAPITest(t, admin), project.ID, root.ID)
 		must(t, err)
@@ -48,7 +48,7 @@ func TestWorkflowMigrationGeneratesRequiredDeliverablesOnPostgres(t *testing.T) 
 			}
 		}
 		t.Fatal("expected one generated deliverable on the intake node")
-		return planningkit.RecordPlanGeneratedDeliverable{}
+		return planningcontract.RecordPlanGeneratedDeliverable{}
 	}
 	originalDeliverable := readIntakeDeliverable()
 	draft := configuration
@@ -58,8 +58,8 @@ func TestWorkflowMigrationGeneratesRequiredDeliverablesOnPostgres(t *testing.T) 
 	adopted, err := publishViewFixtureTemplateToProject(t, ctx, world, admin, project.ID, v2)
 	must(t, err)
 
-	input := workitemkit.RecordWorkflowMigrationInput{ExpectedConfigRevision: adopted.Revision,
-		Records: []workitemkit.RecordWorkflowMigrationRecordInput{{RecordID: root.ID, ExpectedRevision: currentWorkItemRevision(t, world, admin, project.ID, root.ID), CompleteNodeIDs: []string{"intake"}}}}
+	input := workitemcontract.RecordWorkflowMigrationInput{ExpectedConfigRevision: adopted.Revision,
+		Records: []workitemcontract.RecordWorkflowMigrationRecordInput{{RecordID: root.ID, ExpectedRevision: currentWorkItemRevision(t, world, admin, project.ID, root.ID), CompleteNodeIDs: []string{"intake"}}}}
 	preview, err := world.WorkItems.PreviewRecordWorkflowMigration(ctx, workItemActorForAPITest(t, admin), project.ID, input)
 	must(t, err)
 	if preview.CanApply || !slices.ContainsFunc(preview.Items[0].Issues, func(issue configmodel.ConfigurationIssue) bool {
@@ -70,7 +70,7 @@ func TestWorkflowMigrationGeneratesRequiredDeliverablesOnPostgres(t *testing.T) 
 	input.Records[0].CompleteNodeIDs = nil
 	preview, err = world.WorkItems.PreviewRecordWorkflowMigration(ctx, workItemActorForAPITest(t, admin), project.ID, input)
 	must(t, err)
-	if !preview.CanApply || !slices.ContainsFunc(preview.Items[0].NodeChanges, func(change workitemkit.RecordWorkflowMigrationNodeChange) bool {
+	if !preview.CanApply || !slices.ContainsFunc(preview.Items[0].NodeChanges, func(change workitemcontract.RecordWorkflowMigrationNodeChange) bool {
 		return change.TargetNodeID == "intake" && change.State == "active" && change.Disposition == "restarted"
 	}) {
 		t.Fatalf("migration should restart the previously completed node: %+v", preview)
@@ -105,13 +105,13 @@ func TestWorkflowMigrationGeneratesRequiredDeliverablesOnPostgres(t *testing.T) 
 		t.Fatalf("migration history did not preserve both provenance epochs: count=%d first=%d last=%d", count, earliest, latest)
 	}
 
-	confirm := workitemkit.RecordNodeActionInput{Revision: batchNodeActionFixtureRevision(t, world, admin, project.ID, root.ID, "intake"), Attempt: 2, Action: "confirm"}
+	confirm := workitemcontract.RecordNodeActionInput{Revision: batchNodeActionFixtureRevision(t, world, admin, project.ID, root.ID, "intake"), Attempt: 2, Action: "confirm"}
 	_, err = world.Nodes.ActOnRecordNode(ctx, workItemActorForAPITest(t, admin), project.ID, root.ID, "intake", confirm)
 	requireDomainError(t, err, http.StatusConflict, "plan_deliverable_incomplete")
 	artifact, err := world.WorkItems.Record(ctx, workItemActorForAPITest(t, admin), project.ID, current.RecordID)
 	must(t, err)
 	for _, status := range []string{"in_progress", "done"} {
-		artifact, err = updateAPITestRecord(t, world.WorkItems, ctx, admin, project.ID, artifact.ID, workitemkit.UpdateRecordTxInput{Revision: artifact.Revision, Status: &status})
+		artifact, err = updateAPITestRecord(t, world.WorkItems, ctx, admin, project.ID, artifact.ID, workitemcontract.UpdateRecordTxInput{Revision: artifact.Revision, Status: &status})
 		must(t, err)
 	}
 	_, err = world.Nodes.ActOnRecordNode(ctx, workItemActorForAPITest(t, admin), project.ID, root.ID, "intake", confirm)

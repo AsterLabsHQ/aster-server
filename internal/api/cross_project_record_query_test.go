@@ -12,7 +12,7 @@ import (
 	"testing"
 
 	workitemqueryapi "ones.local/backend/internal/api/workitemquery"
-	queryworkitem "ones.local/backend/internal/query/workitem"
+	queryworkitem "ones.local/backend/internal/app/query/workitem"
 )
 
 type crossProjectRecordQueryTestStore struct {

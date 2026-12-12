@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
 	domainworkitem "ones.local/backend/internal/domain/workitem"
+	"ones.local/backend/internal/kernel/configmodel"
 )
 
 func TestWorkTimeTrackingConfigurationTransport(t *testing.T) {

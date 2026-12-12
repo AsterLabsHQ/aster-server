@@ -6,7 +6,7 @@ import (
 	"slices"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/kernel/configmodel"
 )
 
 func TestProjectDetailRelatedViewsOmitsDefinitionInternals(t *testing.T) {

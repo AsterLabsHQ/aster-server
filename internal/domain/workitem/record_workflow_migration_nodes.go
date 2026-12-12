@@ -5,9 +5,9 @@ import (
 	"slices"
 	"time"
 
-	"ones.local/backend/internal/definitionkit/configengine"
-	"ones.local/backend/internal/definitionkit/configmodel"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configengine"
+	"ones.local/backend/internal/kernel/configmodel"
 )
 
 const (
@@ -47,7 +47,7 @@ func planRecordWorkflowMigrationNodes(previous *recordFlowSnapshot, state record
 			return recordNodeState{}, nil, conflict("workflow_migration_deliverables_required", "请在升级后完成规定的交付物，再确认此节点")
 		}
 		if nodes.target[id].RequireActualWorkTime {
-			return recordNodeState{}, nil, workitemkit.RecordNodeWorkTimeRequired()
+			return recordNodeState{}, nil, workitemcontract.RecordNodeWorkTimeRequired()
 		}
 		if nodes.target[id].ID == "" || nodes.toSource[id] != "" || confirm[id] {
 			return recordNodeState{}, nil, invalid("invalid_workflow_migration_node_completion", "只能显式完成不同的新增节点，映射节点应使用已有处理进度")
@@ -88,7 +88,7 @@ func planRecordWorkflowMigrationNodes(previous *recordFlowSnapshot, state record
 }
 
 func deferNewMigratedNodeStarts(flow configmodel.ProjectNodeFlow, state *recordNodeState, current map[string]int) map[string]bool {
-	waiting := workitemkit.PresetNodeStartBlocks(flow, *state, current)
+	waiting := workitemcontract.PresetNodeStartBlocks(flow, *state, current)
 	for id := range waiting {
 		index, exists := current[id]
 		if !exists || state.Attempts[index].State != nodeActive || state.Attempts[index].MigratedFrom != nil {
@@ -118,7 +118,7 @@ func validateMigratedNodePresets(flow configmodel.ProjectNodeFlow, nodes map[str
 		}
 		phase := state.Attempts[index].State
 		if (phase == nodeCompleted || (phase == nodeActive && edge.Kind == taskDependencyFinishToStart)) &&
-			!workitemkit.PresetNodeCompleted(state, current, edge.PredecessorNodeID) {
+			!workitemcontract.PresetNodeCompleted(state, current, edge.PredecessorNodeID) {
 			return conflict("workflow_migration_plan_dependency_incomplete", "节点「"+nodes[edge.TargetNodeID].Name+"」的进度不满足目标流程的依赖条件")
 		}
 	}
@@ -202,7 +202,7 @@ func (nodes recordWorkflowMigrationNodes) rebuild(previous *recordFlowSnapshot, 
 			carried := *origin.Conclusion
 			attempt.Conclusion = &carried
 		}
-		attempt.SelectedSuccessorIDs = workitemkit.SelectRecordNodeSuccessors(graph.Outgoing[id], values, attempt.Conclusion)
+		attempt.SelectedSuccessorIDs = workitemcontract.SelectRecordNodeSuccessors(graph.Outgoing[id], values, attempt.Conclusion)
 		if attempt.MigrationDisposition == migratedNodeCarried {
 			if selected, ok := carryRecordWorkflowMigrationBranch(origin, previousGraph.Outgoing[sourceID], graph.Outgoing[id], nodes.toTarget); ok {
 				attempt.SelectedSuccessorIDs = selected
@@ -234,7 +234,7 @@ func compatibleRecordWorkflowMigrationApproval(previous, target recordFlowSnapsh
 	if hasRequiredMigrationNodeDeliverables(to) || to.Conclusion.HasElementRules() ||
 		(to.RequireActualWorkTime && !from.RequireActualWorkTime) ||
 		(to.Restricted && !from.Restricted) ||
-		!workitemkit.SameDefinition(from.Conclusion, to.Conclusion) {
+		!workitemcontract.SameDefinition(from.Conclusion, to.Conclusion) {
 		return false
 	}
 	if from.Completion == automaticNodeCompletion || to.Completion == automaticNodeCompletion {
@@ -347,7 +347,7 @@ func carryRecordWorkflowMigrationBranch(attempt configmodel.RecordNodeAttempt, p
 	targetEdges := indexBy(target, func(edge configmodel.ProjectNodeEdge) string { return edge.To })
 	for _, edge := range previous {
 		current, ok := targetEdges[toTarget[edge.To]]
-		if !ok || current.Otherwise != edge.Otherwise || !workitemkit.SameDefinition(current.Condition, edge.Condition) ||
+		if !ok || current.Otherwise != edge.Otherwise || !workitemcontract.SameDefinition(current.Condition, edge.Condition) ||
 			!slices.Equal(current.ConclusionIDs, edge.ConclusionIDs) {
 			return nil, false
 		}

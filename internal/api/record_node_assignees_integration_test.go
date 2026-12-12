@@ -6,13 +6,13 @@ import (
 	"slices"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/planning"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestRecordNodeAssigneesOnPostgres(t *testing.T) {
@@ -27,10 +27,10 @@ func TestRecordNodeAssigneesOnPostgres(t *testing.T) {
 	must(t, err)
 	config := projectfixture.NodeFlowDefinition()
 	graph := config.Workflows[0].NodeFlow
-	graph.Nodes[0].AssigneeMode, graph.Nodes[0].RoleIDs, graph.Nodes[0].Completion = workitemkit.NodeAssigneeModeDirect, nil, "all"
-	graph.Nodes[1].AssigneeMode = workitemkit.NodeAssigneeModeRoleScope
+	graph.Nodes[0].AssigneeMode, graph.Nodes[0].RoleIDs, graph.Nodes[0].Completion = workitemcontract.NodeAssigneeModeDirect, nil, "all"
+	graph.Nodes[1].AssigneeMode = workitemcontract.NodeAssigneeModeRoleScope
 	graph.Nodes[1].Completion = "all"
-	graph.Nodes[4].AssigneeMode, graph.Nodes[4].RoleIDs, graph.Nodes[4].Restricted = workitemkit.NodeAssigneeModeDirect, nil, true
+	graph.Nodes[4].AssigneeMode, graph.Nodes[4].RoleIDs, graph.Nodes[4].Restricted = workitemcontract.NodeAssigneeModeDirect, nil, true
 	config.Roles[1].Multiple = true
 	config.Types[0].VisibilityRules = []configmodel.WorkItemVisibilityRule{{ID: "private-delivery", Name: "私有交付", Match: "all", Participants: true,
 		Conditions: []configmodel.WorkItemVisibilityCondition{{FieldID: "evidence", Operator: "equals", Value: json.RawMessage(`"private"`)}},
@@ -48,7 +48,7 @@ func TestRecordNodeAssigneesOnPostgres(t *testing.T) {
 	}
 	_, err = world.Definition.SetProjectMember(ctx, definitionActorForAPITest(t, owner), project.ID, viewer.MemberID, "viewer")
 	must(t, err)
-	item, err := createAPITestRecord(t, world.WorkItems, ctx, owner, project.ID, workitemkit.CreateWorkItemInput{TypeID: "delivery", Title: "双人会签",
+	item, err := createAPITestRecord(t, world.WorkItems, ctx, owner, project.ID, workitemcontract.CreateWorkItemInput{TypeID: "delivery", Title: "双人会签",
 		RoleAssignments: map[string][]string{"lead": {owner.MemberID}, "developer": {second.MemberID}}}, "")
 	must(t, err)
 	read := func(actor testworld.Actor) configmodel.RecordNodeFlow {
@@ -57,9 +57,9 @@ func TestRecordNodeAssigneesOnPostgres(t *testing.T) {
 		must(t, err)
 		return result
 	}
-	set := func(actor testworld.Actor, nodeID string, revision workitemkit.RecordNodeRevision, ids ...string) (configmodel.RecordNodeFlow, error) {
+	set := func(actor testworld.Actor, nodeID string, revision workitemcontract.RecordNodeRevision, ids ...string) (configmodel.RecordNodeFlow, error) {
 		t.Helper()
-		return world.WorkItems.SetRecordNodeAssignees(ctx, workItemActorForAPITest(t, actor), project.ID, item.ID, nodeID, workitemkit.SetRecordNodeAssigneesInput{
+		return world.WorkItems.SetRecordNodeAssignees(ctx, workItemActorForAPITest(t, actor), project.ID, item.ID, nodeID, workitemcontract.SetRecordNodeAssigneesInput{
 			Revision: revision, MemberIDs: append([]string{}, ids...),
 		})
 	}
@@ -71,15 +71,15 @@ func TestRecordNodeAssigneesOnPostgres(t *testing.T) {
 	}
 	myWorkContains := func(actor testworld.Actor) bool {
 		t.Helper()
-		page, err := world.WorkItems.MyWork(ctx, workItemActorForAPITest(t, actor), workitemkit.MyWorkQuery{})
+		page, err := world.WorkItems.MyWork(ctx, workItemActorForAPITest(t, actor), workitemcontract.MyWorkQuery{})
 		must(t, err)
-		return slices.ContainsFunc(page.Items, func(work workitemkit.MyWorkItem) bool {
+		return slices.ContainsFunc(page.Items, func(work workitemcontract.MyWorkItem) bool {
 			return work.Record.ID == item.ID && work.Project.ID == project.ID
 		})
 	}
 	initial := read(owner)
 	initialStep := requireNodeState(t, initial, "intake", "active")
-	if !initialStep.CanEditAssignees || initialStep.AssigneeMode != workitemkit.NodeAssigneeModeDirect || len(initialStep.AssigneeIDs) != 0 ||
+	if !initialStep.CanEditAssignees || initialStep.AssigneeMode != workitemcontract.NodeAssigneeModeDirect || len(initialStep.AssigneeIDs) != 0 ||
 		!slices.Contains(initialStep.AssignableMemberIDs, first.MemberID) || slices.Contains(initialStep.AssignableMemberIDs, viewer.MemberID) {
 		t.Fatalf("unexpected independent owner projection: %+v", initialStep)
 	}
@@ -143,16 +143,16 @@ func TestRecordNodeAssigneesOnPostgres(t *testing.T) {
 	if audit != 1 || projected != 1 {
 		t.Fatalf("expected one internal audit and one redacted event for changed assignment; got %d and %d", audit, projected)
 	}
-	history, err := world.WorkItems.RecordHistory(ctx, workItemActorForAPITest(t, viewer), project.ID, item.ID, workitemkit.RecordPageQuery{})
+	history, err := world.WorkItems.RecordHistory(ctx, workItemActorForAPITest(t, viewer), project.ID, item.ID, workitemcontract.RecordPageQuery{})
 	must(t, err)
-	if !slices.ContainsFunc(history.Items, func(entry workitemkit.RecordHistoryEntry) bool {
+	if !slices.ContainsFunc(history.Items, func(entry workitemcontract.RecordHistoryEntry) bool {
 		return entry.Type == "work_item.node_assignees_changed" && string(entry.Data) == `{"nodeId":"intake","workflowId":"delivery-flow"}`
 	}) {
 		t.Fatalf("record history did not redact node owner IDs: %+v", history.Items)
 	}
 	setEvidence := func(value string) {
 		t.Helper()
-		_, err := updateAPITestRecord(t, world.WorkItems, ctx, owner, project.ID, item.ID, workitemkit.UpdateRecordTxInput{
+		_, err := updateAPITestRecord(t, world.WorkItems, ctx, owner, project.ID, item.ID, workitemcontract.UpdateRecordTxInput{
 			Revision: read(owner).Revision, Values: map[string]json.RawMessage{"evidence": json.RawMessage(value)},
 		})
 		must(t, err)
@@ -169,11 +169,11 @@ func TestRecordNodeAssigneesOnPostgres(t *testing.T) {
 	assigned = read(owner)
 
 	confirm := func(actor testworld.Actor, flow configmodel.RecordNodeFlow) (configmodel.RecordNodeFlow, error) {
-		return world.Nodes.ActOnRecordNode(ctx, workItemActorForAPITest(t, actor), project.ID, item.ID, "intake", workitemkit.RecordNodeActionInput{
+		return world.Nodes.ActOnRecordNode(ctx, workItemActorForAPITest(t, actor), project.ID, item.ID, "intake", workitemcontract.RecordNodeActionInput{
 			Revision: batchNodeActionFixtureRevision(t, world, actor, project.ID, item.ID, "intake"), Attempt: requireNodeState(t, flow, "intake", "active").Attempt, Action: "confirm",
 		})
 	}
-	_, err = world.Nodes.ActOnRecordNode(ctx, workItemActorForAPITest(t, owner), project.ID, item.ID, "intake", workitemkit.RecordNodeActionInput{
+	_, err = world.Nodes.ActOnRecordNode(ctx, workItemActorForAPITest(t, owner), project.ID, item.ID, "intake", workitemcontract.RecordNodeActionInput{
 		Revision: mismatchedApplicationNodeRevision, Attempt: requireNodeState(t, assigned, "intake", "active").Attempt, Action: "confirm",
 	})
 	requireDomainError(t, err, http.StatusForbidden, "node_assignee_required")
@@ -200,8 +200,8 @@ func TestRecordNodeAssigneesOnPostgres(t *testing.T) {
 	adopted, err := world.Definition.Config(ctx, definitionActorForAPITest(t, owner), project.ID)
 	must(t, err)
 	for _, targetWorkflow := range []string{alt.ID, "delivery-flow"} {
-		input := workitemkit.RecordWorkflowMigrationInput{ExpectedConfigRevision: adopted.Revision,
-			Records: []workitemkit.RecordWorkflowMigrationRecordInput{{RecordID: item.ID, ExpectedRevision: currentWorkItemRevision(t, world, owner, project.ID, item.ID), TargetWorkflowID: targetWorkflow}}}
+		input := workitemcontract.RecordWorkflowMigrationInput{ExpectedConfigRevision: adopted.Revision,
+			Records: []workitemcontract.RecordWorkflowMigrationRecordInput{{RecordID: item.ID, ExpectedRevision: currentWorkItemRevision(t, world, owner, project.ID, item.ID), TargetWorkflowID: targetWorkflow}}}
 		preview, err := world.WorkItems.PreviewRecordWorkflowMigration(ctx, workItemActorForAPITest(t, owner), project.ID, input)
 		must(t, err)
 		_, err = world.WorkItems.ApplyRecordWorkflowMigration(ctx, workItemActorForAPITest(t, owner), project.ID, input, preview.PreviewHash)
@@ -215,7 +215,7 @@ func TestRecordNodeAssigneesOnPostgres(t *testing.T) {
 	// A role-scope selection regains eligibility with the same role, but not its old vote.
 	updateScope := func(ids ...string) {
 		t.Helper()
-		_, err := updateAPITestRecord(t, world.WorkItems, ctx, owner, project.ID, item.ID, workitemkit.UpdateRecordTxInput{
+		_, err := updateAPITestRecord(t, world.WorkItems, ctx, owner, project.ID, item.ID, workitemcontract.UpdateRecordTxInput{
 			Revision: read(owner).Revision, RoleAssignments: map[string][]string{"lead": {owner.MemberID}, "developer": ids},
 		})
 		must(t, err)
@@ -228,13 +228,13 @@ func TestRecordNodeAssigneesOnPostgres(t *testing.T) {
 	}
 	setAsOwner("build", first.MemberID, second.MemberID)
 	intake := setAsOwner("intake", first.MemberID)
-	built, err := world.Nodes.ActOnRecordNode(ctx, workItemActorForAPITest(t, first), project.ID, item.ID, "intake", workitemkit.RecordNodeActionInput{
+	built, err := world.Nodes.ActOnRecordNode(ctx, workItemActorForAPITest(t, first), project.ID, item.ID, "intake", workitemcontract.RecordNodeActionInput{
 		Revision: batchNodeActionFixtureRevision(t, world, first, project.ID, item.ID, "intake"), Attempt: requireNodeState(t, intake, "intake", "active").Attempt, Action: "confirm",
 		Values: map[string]json.RawMessage{"extended": json.RawMessage("false")},
 	})
 	must(t, err)
 	build := requireNodeState(t, built, "build", "active")
-	_, err = world.Nodes.ActOnRecordNode(ctx, workItemActorForAPITest(t, first), project.ID, item.ID, "build", workitemkit.RecordNodeActionInput{
+	_, err = world.Nodes.ActOnRecordNode(ctx, workItemActorForAPITest(t, first), project.ID, item.ID, "build", workitemcontract.RecordNodeActionInput{
 		Revision: batchNodeActionFixtureRevision(t, world, first, project.ID, item.ID, "build"), Attempt: build.Attempt, Action: "confirm",
 	})
 	must(t, err)

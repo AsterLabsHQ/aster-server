@@ -14,16 +14,16 @@ import (
 
 	"github.com/xuri/excelize/v2"
 
-	"ones.local/backend/internal/definitionkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/definitioncontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/importexport"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/errs"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/openplatformfixture"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/openplatformfixture"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func assertImportErrorCode(t *testing.T, err error, wantStatus int, wantCode string) {
@@ -138,11 +138,11 @@ func TestRecordImportExecutionSharedCreateRecordParityOnPostgres(t *testing.T) {
 	must(t, err)
 
 	// 1. Create one work item manually via Store.CreateRecord.
-	manual, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemkit.CreateWorkItemInput{
+	manual, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemcontract.CreateWorkItemInput{
 		TypeID:      "bug",
 		Title:       "对比一致性工作项",
 		AssigneeIDs: []string{editor.MemberID},
-		Schedule:    &workitemkit.Schedule{StartDate: "2026-12-01", DueDate: "2026-12-10"},
+		Schedule:    &workitemcontract.Schedule{StartDate: "2026-12-01", DueDate: "2026-12-10"},
 		Values: map[string]json.RawMessage{
 			"imp_desc":         json.RawMessage(`"检索关键词与摘要对齐验证"`),
 			"imp_required_tag": json.RawMessage(`"必须填写"`),
@@ -286,7 +286,7 @@ func TestRecordImportExecutionParentOrderResumeAndRowFailureOnPostgres(t *testin
 	must(t, err)
 
 	// Existing parent record that we will archive AFTER preview to trigger a runtime row failure!
-	archivedAfterPreview, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemkit.CreateWorkItemInput{
+	archivedAfterPreview, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemcontract.CreateWorkItemInput{
 		TypeID: "bug",
 		Title:  "预览后将被归档的父项",
 	}, "existing-parent-1")
@@ -457,7 +457,7 @@ func TestRecordImportExecutionStalePreviewCancelIdempotencyAndConcurrencyOnPostg
 	release, err := projectfixture.PublishTemplate(ctx, repo.Definition, definitionActorForTest(admin), space.ID, draft)
 	must(t, err)
 
-	projects := make([]definitionkit.Project, 4)
+	projects := make([]definitioncontract.Project, 4)
 	for i := range 4 {
 		p, err := repo.Definition.CreateProject(ctx, definitionActorForTest(admin), configmodel.CreateProjectInput{
 			Name:       "并发导入项目-" + strconv.Itoa(i+1),

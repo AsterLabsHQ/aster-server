@@ -10,20 +10,20 @@ import (
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 
-	"ones.local/backend/internal/authz"
+	"ones.local/backend/internal/contracts/planningcontract"
 	domainplanning "ones.local/backend/internal/domain/planning"
-	"ones.local/backend/internal/planningkit"
+	"ones.local/backend/internal/kernel/authz"
 )
 
 // CrossProjectPlanStore is the narrow domain interface for cross-project plan
 // dependency, date-rule, preset, and pending-rule routes.
 type CrossProjectPlanStore interface {
-	ListCrossProjectPlanDependencies(ctx context.Context, actor planningkit.Actor, projectID, rootID string, input domainplanning.CrossProjectPlanDependencyQuery) (domainplanning.CrossProjectPlanDependencyPage, error)
-	UpdateCrossProjectPlanDependency(ctx context.Context, actor planningkit.Actor, projectID, rootID string, input domainplanning.UpdateCrossProjectPlanDependencyInput) (domainplanning.RecordPlanActivityDependencyResult, error)
-	ListCrossProjectPlanDateRules(ctx context.Context, actor planningkit.Actor, projectID, rootID string, input domainplanning.CrossProjectPlanDateRuleQuery) (domainplanning.CrossProjectPlanDateRulePage, error)
-	UpdateCrossProjectPlanDateRule(ctx context.Context, actor planningkit.Actor, projectID, rootID string, input domainplanning.UpdateCrossProjectPlanDateRuleInput) (domainplanning.RecordPlanActivityDependencyResult, error)
-	ApplyRecordPlanCrossProjectDateRulePresets(ctx context.Context, actor planningkit.Actor, projectID, rootID string, input domainplanning.ApplyRecordPlanCrossProjectDateRulePresetsInput) (domainplanning.RecordPlanCrossProjectDateRulePresetsResult, error)
-	ApplyRecordPlanPendingDateRules(ctx context.Context, actor planningkit.Actor, projectID, recordID string, revision domainplanning.PendingDateRuleRevision) error
+	ListCrossProjectPlanDependencies(ctx context.Context, actor planningcontract.Actor, projectID, rootID string, input domainplanning.CrossProjectPlanDependencyQuery) (domainplanning.CrossProjectPlanDependencyPage, error)
+	UpdateCrossProjectPlanDependency(ctx context.Context, actor planningcontract.Actor, projectID, rootID string, input domainplanning.UpdateCrossProjectPlanDependencyInput) (domainplanning.RecordPlanActivityDependencyResult, error)
+	ListCrossProjectPlanDateRules(ctx context.Context, actor planningcontract.Actor, projectID, rootID string, input domainplanning.CrossProjectPlanDateRuleQuery) (domainplanning.CrossProjectPlanDateRulePage, error)
+	UpdateCrossProjectPlanDateRule(ctx context.Context, actor planningcontract.Actor, projectID, rootID string, input domainplanning.UpdateCrossProjectPlanDateRuleInput) (domainplanning.RecordPlanActivityDependencyResult, error)
+	ApplyRecordPlanCrossProjectDateRulePresets(ctx context.Context, actor planningcontract.Actor, projectID, rootID string, input domainplanning.ApplyRecordPlanCrossProjectDateRulePresetsInput) (domainplanning.RecordPlanCrossProjectDateRulePresetsResult, error)
+	ApplyRecordPlanPendingDateRules(ctx context.Context, actor planningcontract.Actor, projectID, recordID string, revision domainplanning.PendingDateRuleRevision) error
 }
 
 // CrossProjectPlanRoutes returns the 6 cross-project dependency and date-rule
@@ -128,10 +128,10 @@ func (h *Handler) readCrossProjectPlanPage(ctx kratoshttp.Context) (crossProject
 	return page, true
 }
 
-func (h *Handler) listCrossProjectPlanDependencies(ctx kratoshttp.Context, actor planningkit.Actor) error {
+func (h *Handler) listCrossProjectPlanDependencies(ctx kratoshttp.Context, actor planningcontract.Actor) error {
 	vars := ctx.Vars()
 	projectID, rootID := vars.Get("projectId"), vars.Get("recordId")
-	if !validIdentifier(projectID) || !planningkit.ValidWorkItemID(rootID) {
+	if !validIdentifier(projectID) || !planningcontract.ValidWorkItemID(rootID) {
 		return h.writeError(ctx, http.StatusBadRequest, "invalid_identifier", "invalid project or work item identifier", nil)
 	}
 	paging, ok := h.readCrossProjectPlanPage(ctx)
@@ -149,10 +149,10 @@ func (h *Handler) listCrossProjectPlanDependencies(ctx kratoshttp.Context, actor
 	return ctx.JSON(http.StatusOK, result)
 }
 
-func (h *Handler) updateCrossProjectPlanDependency(ctx kratoshttp.Context, actor planningkit.Actor) error {
+func (h *Handler) updateCrossProjectPlanDependency(ctx kratoshttp.Context, actor planningcontract.Actor) error {
 	vars := ctx.Vars()
 	projectID, rootID := vars.Get("projectId"), vars.Get("recordId")
-	if !validIdentifier(projectID) || !planningkit.ValidWorkItemID(rootID) {
+	if !validIdentifier(projectID) || !planningcontract.ValidWorkItemID(rootID) {
 		return h.writeError(ctx, http.StatusBadRequest, "invalid_identifier", "invalid project or work item identifier", nil)
 	}
 	var input domainplanning.UpdateCrossProjectPlanDependencyInput
@@ -186,7 +186,7 @@ func validateCrossProjectPlanDependencyJSON(raw []byte) error {
 	}
 	peer := input.Predecessor
 	if !input.Revision.Valid() || !ValidPlanActivityID(input.TargetID) ||
-		!validIdentifier(peer.ProjectID) || !planningkit.ValidWorkItemID(peer.RootRecordID) || !ValidPlanActivityID(peer.ActivityID) {
+		!validIdentifier(peer.ProjectID) || !planningcontract.ValidWorkItemID(peer.RootRecordID) || !ValidPlanActivityID(peer.ActivityID) {
 		return errors.New("plan endpoint identifiers and target revision are required")
 	}
 	if input.Remove {
@@ -198,7 +198,7 @@ func validateCrossProjectPlanDependencyJSON(raw []byte) error {
 		}
 		return nil
 	}
-	if input.Kind == planningkit.TaskDependencyFinishToFinish || input.Kind == planningkit.TaskDependencyFinishToStart {
+	if input.Kind == planningcontract.TaskDependencyFinishToFinish || input.Kind == planningcontract.TaskDependencyFinishToStart {
 		return nil
 	}
 	return errors.New("choose finish to finish or finish to start")

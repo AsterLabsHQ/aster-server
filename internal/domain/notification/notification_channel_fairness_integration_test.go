@@ -9,10 +9,10 @@ import (
 	"testing"
 	"time"
 
-	"ones.local/backend/internal/authz"
+	"ones.local/backend/internal/kernel/authz"
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/platform/jobs"
-	"ones.local/backend/internal/webhook"
+	"ones.local/backend/internal/platform/webhook"
 )
 
 func TestNotificationChannelTenantIsolationAndTimeoutCircuitOnPostgres(t *testing.T) {

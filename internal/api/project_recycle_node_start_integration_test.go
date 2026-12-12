@@ -3,11 +3,11 @@ package api_test
 import (
 	"testing"
 
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestProjectRecyclePreservesNodeStartQueueOnPostgres(t *testing.T) {
@@ -16,7 +16,7 @@ func TestProjectRecyclePreservesNodeStartQueueOnPostgres(t *testing.T) {
 	world := projectfixture.New(db)
 	actor := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID}
 	project := createLifecycleLinkProject(t, world, actor, "项目回收唤醒任务")
-	record, err := world.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, actor), project.ID, workitemkit.CreateWorkItemInput{TypeID: "bug", Title: "旧唤醒任务"}, "")
+	record, err := world.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, actor), project.ID, workitemcontract.CreateWorkItemInput{TypeID: "bug", Title: "旧唤醒任务"}, "")
 	must(t, err)
 
 	// A job can remain after its scheduling dependency is removed. Preserve it

@@ -6,7 +6,7 @@ import (
 	"slices"
 	"time"
 
-	"ones.local/backend/internal/planningkit"
+	"ones.local/backend/internal/contracts/planningcontract"
 )
 
 func normalizeCompareRecordPlanBaselinesInput(input CompareRecordPlanBaselinesInput) (CompareRecordPlanBaselinesInput, error) {
@@ -124,7 +124,7 @@ func (s *Service) CompareRecordPlanBaselines(ctx context.Context, actor Actor, p
 func livePlanRowsToBaselineRows(ctx context.Context, eval workCalendarEvaluator, rows []RecordPlanRow) []RecordPlanBaselineRow {
 	result := make([]RecordPlanBaselineRow, 0, len(rows))
 	for _, row := range rows {
-		sched := planningkit.CloneSchedule(row.Schedule)
+		sched := planningcontract.CloneSchedule(row.Schedule)
 		var duration *int
 		if row.PlannedDurationWorkdays != nil {
 			d := *row.PlannedDurationWorkdays
@@ -300,7 +300,7 @@ func computeRecordPlanBaselineComparison(
 				IsMilestone:            targetRow.IsMilestone,
 				Title:                  targetRow.Title,
 				Status:                 "added",
-				TargetSchedule:         planningkit.CloneSchedule(targetRow.Schedule),
+				TargetSchedule:         planningcontract.CloneSchedule(targetRow.Schedule),
 				TargetDurationWorkdays: rowDuration(targetRow),
 				TargetAssigneeIDs:      sortedStringsClone(targetRow.AssigneeIDs),
 			}
@@ -316,7 +316,7 @@ func computeRecordPlanBaselineComparison(
 				IsMilestone:          baseRow.IsMilestone,
 				Title:                baseRow.Title,
 				Status:               "removed",
-				BaseSchedule:         planningkit.CloneSchedule(baseRow.Schedule),
+				BaseSchedule:         planningcontract.CloneSchedule(baseRow.Schedule),
 				BaseDurationWorkdays: rowDuration(baseRow),
 				BaseAssigneeIDs:      sortedStringsClone(baseRow.AssigneeIDs),
 			}
@@ -384,8 +384,8 @@ func computeRecordPlanBaselineComparison(
 				IsMilestone:              targetRow.IsMilestone,
 				Title:                    targetRow.Title,
 				Status:                   status,
-				BaseSchedule:             planningkit.CloneSchedule(baseRow.Schedule),
-				TargetSchedule:           planningkit.CloneSchedule(targetRow.Schedule),
+				BaseSchedule:             planningcontract.CloneSchedule(baseRow.Schedule),
+				TargetSchedule:           planningcontract.CloneSchedule(targetRow.Schedule),
 				BaseDurationWorkdays:     baseDur,
 				TargetDurationWorkdays:   targetDur,
 				StartVarianceWorkdays:    startVar,

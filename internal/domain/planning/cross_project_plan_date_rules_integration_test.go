@@ -5,15 +5,15 @@ import (
 	"reflect"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/definitioncontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/planning"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/planningfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/planningfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestCrossProjectPlanDateRulesOnPostgres(t *testing.T) {
@@ -26,19 +26,19 @@ func TestCrossProjectPlanDateRulesOnPostgres(t *testing.T) {
 	config := projectfixture.NodeFlowDefinition()
 	config.Types = append(config.Types, configmodel.ProjectWorkItemType{ID: "date-task", Key: "date-task", Name: "排期任务", IsTask: true})
 	release := publishPlanTemplate(t, repo, admin, space.ID, config)
-	create := func(title, kind string) (definitionkit.Project, workitemkit.Record) {
+	create := func(title, kind string) (definitioncontract.Project, workitemcontract.Record) {
 		t.Helper()
 		project, err := repo.Definition.CreateProject(ctx, definitionActorForTest(admin), configmodel.CreateProjectInput{
 			Name: title, SpaceID: space.ID, TemplateID: release.ID, TemplateRevision: release.Revision})
 		must(t, err)
-		item, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemkit.CreateWorkItemInput{TypeID: kind, Title: title}, "")
+		item, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemcontract.CreateWorkItemInput{TypeID: kind, Title: title}, "")
 		must(t, err)
 		return project, item
 	}
 	source, upstream := create("上游任务", "date-task")
 	second, middle := create("中间任务", "date-task")
 	third, workflow := create("下游流程", "delivery")
-	task := func(project definitionkit.Project, item workitemkit.Record) planning.CrossProjectPlanEndpoint {
+	task := func(project definitioncontract.Project, item workitemcontract.Record) planning.CrossProjectPlanEndpoint {
 		return planning.CrossProjectPlanEndpoint{ProjectID: project.ID, RootRecordID: item.ID, ActivityID: "record:" + item.ID}
 	}
 	node := func(nodeID string) planning.CrossProjectPlanEndpoint {
@@ -46,7 +46,7 @@ func TestCrossProjectPlanDateRulesOnPostgres(t *testing.T) {
 	}
 	a, b, build, ship := task(source, upstream), task(second, middle), node("build"), node("ship")
 	plans := []planning.CrossProjectPlanReference{{ProjectID: source.ID, RecordID: upstream.ID}, {ProjectID: second.ID, RecordID: middle.ID}, {ProjectID: third.ID, RecordID: workflow.ID}}
-	read := func(endpoint planning.CrossProjectPlanEndpoint) workitemkit.Record {
+	read := func(endpoint planning.CrossProjectPlanEndpoint) workitemcontract.Record {
 		t.Helper()
 		item, err := repo.WorkItems.Record(ctx, workItemActor(admin), endpoint.ProjectID, endpoint.RootRecordID)
 		must(t, err)
@@ -77,7 +77,7 @@ func TestCrossProjectPlanDateRulesOnPostgres(t *testing.T) {
 	}
 	saved, err := save(admin, b, first)
 	must(t, err)
-	for _, project := range []definitionkit.Project{source, second} {
+	for _, project := range []definitioncontract.Project{source, second} {
 		_, err = repo.Definition.DeleteProject(ctx, definitionActorForTest(admin), project.ID, 1)
 		requireDomainError(t, err, http.StatusConflict, "project_has_cross_project_date_rules")
 	}
@@ -155,7 +155,7 @@ func TestCrossProjectPlanDateRulesOnPostgres(t *testing.T) {
 
 	// Independent date rules must allow a target task to start while its source is still pending.
 	inProgress := "in_progress"
-	middle, err = repo.WorkItems.UpdateRecord(ctx, workItemActor(admin), second.ID, middle.ID, workitemkit.UpdateRecordTxInput{Revision: withFinish.Revision, Status: &inProgress})
+	middle, err = repo.WorkItems.UpdateRecord(ctx, workItemActor(admin), second.ID, middle.ID, workitemcontract.UpdateRecordTxInput{Revision: withFinish.Revision, Status: &inProgress})
 	must(t, err)
 	if middle.Status != inProgress || read(a).Status != "todo" {
 		t.Fatal("date rule unexpectedly created a workflow gate")

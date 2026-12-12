@@ -7,10 +7,10 @@ import (
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 
-	"ones.local/backend/internal/viewskit"
+	"ones.local/backend/internal/contracts/viewscontract"
 )
 
-func (h *WriteHandler) GetRecordRelatedViewSettings(ctx kratoshttp.Context, actor viewskit.Actor) error {
+func (h *WriteHandler) GetRecordRelatedViewSettings(ctx kratoshttp.Context, actor viewscontract.Actor) error {
 	if ctx.Request().URL.RawQuery != "" {
 		return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_query", "related view settings do not accept query parameters")
 	}
@@ -25,11 +25,11 @@ func (h *WriteHandler) GetRecordRelatedViewSettings(ctx kratoshttp.Context, acto
 	return ctx.JSON(http.StatusOK, result)
 }
 
-func (h *WriteHandler) PutRecordRelatedViewSettings(ctx kratoshttp.Context, actor viewskit.Actor) error {
+func (h *WriteHandler) PutRecordRelatedViewSettings(ctx kratoshttp.Context, actor viewscontract.Actor) error {
 	if ctx.Request().URL.RawQuery != "" {
 		return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_query", "supply related view settings in the request body")
 	}
-	var input viewskit.RecordRelatedViewSettingsInput
+	var input viewscontract.RecordRelatedViewSettingsInput
 	if !h.hooks.ReadJSON(ctx, h.hooks.RecordValueJSONBodyLimit, &input, h.hooks.ValidateRecordRelatedViewSettingsJSON) {
 		return nil
 	}

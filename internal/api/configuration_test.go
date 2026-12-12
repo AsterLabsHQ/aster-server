@@ -8,11 +8,11 @@ import (
 	"testing"
 
 	workitemapi "ones.local/backend/internal/api/workitem"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/definition"
 	domainworkitem "ones.local/backend/internal/domain/workitem"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/errs"
-	"ones.local/backend/internal/workitemkit"
 )
 
 type configurationTestStore struct {
@@ -22,7 +22,7 @@ type configurationTestStore struct {
 	newProject  configmodel.CreateProjectInput
 	preview     configmodel.CreateProjectInput
 	newTemplate configmodel.CreateTemplateInput
-	deleted     workitemkit.Link
+	deleted     workitemcontract.Link
 	updated     domainworkitem.UpdateWorkItemInput
 }
 
@@ -156,7 +156,7 @@ func TestCreateTemplateFromPublishedRevisionRoute(t *testing.T) {
 	}
 }
 
-func (s *configurationTestStore) DeleteLink(_ context.Context, _ domainworkitem.Actor, _ string, link workitemkit.Link) error {
+func (s *configurationTestStore) DeleteLink(_ context.Context, _ domainworkitem.Actor, _ string, link workitemcontract.Link) error {
 	s.deleted = link
 	return nil
 }
@@ -206,7 +206,7 @@ func TestConfigurationAndTemplateRoutes(t *testing.T) {
 	if len(data.published.Modules) != 1 || data.published.Modules[0].TypeID != "story" {
 		t.Fatalf("project content input lost: %#v", data.published)
 	}
-	if data.deleted != (workitemkit.Link{RelationID: "implements", SourceID: httpTestRecordID, TargetID: httpTestPeerRecordID}) {
+	if data.deleted != (workitemcontract.Link{RelationID: "implements", SourceID: httpTestRecordID, TargetID: httpTestPeerRecordID}) {
 		t.Fatalf("unexpected link: %#v", data.deleted)
 	}
 	if data.updated.Status == nil || *data.updated.Status != "awaiting-review" || string(data.updated.Values["priority"]) != "null" {

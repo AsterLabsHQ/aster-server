@@ -7,15 +7,15 @@ import (
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 
-	"ones.local/backend/internal/authz"
-	"ones.local/backend/internal/planningkit"
+	"ones.local/backend/internal/contracts/planningcontract"
+	"ones.local/backend/internal/kernel/authz"
 )
 
 type recordNodePersonalPlanBody struct {
-	RecordRevision planningkit.WorkItemRevision         `json:"recordRevision"`
-	Revision       planningkit.NodePersonalPlanRevision `json:"revision"`
-	Mode           string                               `json:"mode"`
-	Schedule       json.RawMessage                      `json:"schedule"`
+	RecordRevision planningcontract.WorkItemRevision         `json:"recordRevision"`
+	Revision       planningcontract.NodePersonalPlanRevision `json:"revision"`
+	Mode           string                                    `json:"mode"`
+	Schedule       json.RawMessage                           `json:"schedule"`
 }
 
 // PersonalPlanRoutes returns the work-item node personal plan HTTP route
@@ -42,7 +42,7 @@ func (h *Handler) PersonalPlanRoutes() []ActorRoute {
 	}
 }
 
-func (h *Handler) getRecordNodePersonalPlan(ctx kratoshttp.Context, actor planningkit.Actor) error {
+func (h *Handler) getRecordNodePersonalPlan(ctx kratoshttp.Context, actor planningcontract.Actor) error {
 	vars := ctx.Vars()
 	projectID, recordID, nodeID := vars.Get("projectId"), vars.Get("recordId"), vars.Get("nodeId")
 	if !planningIdentifierPattern.MatchString(projectID) || !planningIdentifierPattern.MatchString(recordID) || !planningIdentifierPattern.MatchString(nodeID) {
@@ -58,7 +58,7 @@ func (h *Handler) getRecordNodePersonalPlan(ctx kratoshttp.Context, actor planni
 	return ctx.JSON(http.StatusOK, plan)
 }
 
-func (h *Handler) updateRecordNodePersonalPlan(ctx kratoshttp.Context, actor planningkit.Actor) error {
+func (h *Handler) updateRecordNodePersonalPlan(ctx kratoshttp.Context, actor planningcontract.Actor) error {
 	vars := ctx.Vars()
 	projectID, recordID, nodeID := vars.Get("projectId"), vars.Get("recordId"), vars.Get("nodeId")
 	if !planningIdentifierPattern.MatchString(projectID) || !planningIdentifierPattern.MatchString(recordID) || !planningIdentifierPattern.MatchString(nodeID) {
@@ -68,7 +68,7 @@ func (h *Handler) updateRecordNodePersonalPlan(ctx kratoshttp.Context, actor pla
 	if !h.readJSONWithValidator(ctx, maxPlanningJSONBody, validateRecordNodePersonalPlanJSON, &body) {
 		return nil
 	}
-	input := planningkit.UpdateRecordNodePersonalPlanInput{
+	input := planningcontract.UpdateRecordNodePersonalPlanInput{
 		RecordRevision: body.RecordRevision,
 		Revision:       body.Revision,
 		Mode:           body.Mode,
@@ -117,11 +117,11 @@ func validateRecordNodePersonalPlanJSON(raw []byte) error {
 	if !body.RecordRevision.Valid() || !body.Revision.Valid() || hasMode == (body.Schedule != nil) {
 		return errors.New("revisions and exactly one change are required")
 	}
-	if hasMode && body.Mode != planningkit.NodeScheduleModeNodeTotal && body.Mode != planningkit.NodeScheduleModePerPerson && body.Mode != planningkit.NodeScheduleModeDynamic {
+	if hasMode && body.Mode != planningcontract.NodeScheduleModeNodeTotal && body.Mode != planningcontract.NodeScheduleModePerPerson && body.Mode != planningcontract.NodeScheduleModeDynamic {
 		return errors.New("unknown node planning mode")
 	}
 	if body.Schedule != nil {
-		var schedule *planningkit.Schedule
+		var schedule *planningcontract.Schedule
 		if err := json.Unmarshal(body.Schedule, &schedule); err != nil {
 			return err
 		}

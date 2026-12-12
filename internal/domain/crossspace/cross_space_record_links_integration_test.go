@@ -9,15 +9,15 @@ import (
 
 	"github.com/jackc/pgx/v5/pgconn"
 
-	"ones.local/backend/internal/crossspacekit"
-	"ones.local/backend/internal/definitionkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/crossspacecontract"
+	"ones.local/backend/internal/contracts/definitioncontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/openplatform"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestCrossSpaceRecordLinksOnPostgres(t *testing.T) {
@@ -45,9 +45,9 @@ func TestCrossSpaceRecordLinksOnPostgres(t *testing.T) {
 		Name: "同时存在的独立模板项目", SpaceID: target.SpaceID, TemplateID: copyTemplate.ID, TemplateRevision: released.Revision,
 	})
 	must(t, err)
-	create := func(project, title, workflow string) workitemkit.Record {
+	create := func(project, title, workflow string) workitemcontract.Record {
 		t.Helper()
-		record, err := world.WorkItems.CreateRecord(ctx, workItemActor(admin), project, workitemkit.CreateWorkItemInput{Title: title, TypeID: "bug", WorkflowID: workflow}, "")
+		record, err := world.WorkItems.CreateRecord(ctx, workItemActor(admin), project, workitemcontract.CreateWorkItemInput{Title: title, TypeID: "bug", WorkflowID: workflow}, "")
 		must(t, err)
 		return record
 	}
@@ -59,14 +59,14 @@ func TestCrossSpaceRecordLinksOnPostgres(t *testing.T) {
 	_, err = world.Definition.SetProjectMember(ctx, definitionActor(admin), source.ID, editor.MemberID, "editor")
 	must(t, err)
 	one := 1
-	relation, err := crossSpace.CreateCrossSpaceRelation(ctx, crossSpaceActor(admin), source.SpaceID, crossspacekit.CreateCrossSpaceRelationInput{
+	relation, err := crossSpace.CreateCrossSpaceRelation(ctx, crossSpaceActor(admin), source.SpaceID, crossspacecontract.CreateCrossSpaceRelationInput{
 		Name: "下游交付", ReverseName: "上游需求", SourceMax: &one,
-		Source: crossspacekit.CrossSpaceRelationEndpoint{SpaceID: source.SpaceID, ProjectID: source.ID, TypeID: "bug", WorkflowIDs: []string{"regular"}},
-		Target: crossspacekit.CrossSpaceRelationEndpoint{SpaceID: target.SpaceID, ProjectID: target.ID, TypeID: "bug", WorkflowIDs: []string{"regular"}},
+		Source: crossspacecontract.CrossSpaceRelationEndpoint{SpaceID: source.SpaceID, ProjectID: source.ID, TypeID: "bug", WorkflowIDs: []string{"regular"}},
+		Target: crossspacecontract.CrossSpaceRelationEndpoint{SpaceID: target.SpaceID, ProjectID: target.ID, TypeID: "bug", WorkflowIDs: []string{"regular"}},
 	})
 	must(t, err)
-	createLink := func(actor testworld.Actor, record workitemkit.Record, project definitionkit.Project) (crossspacekit.CrossSpaceRecordLink, error) {
-		return crossSpace.CreateCrossSpaceRecordLink(ctx, crossSpaceActor(actor), source.ID, anchor.ID, crossspacekit.CreateCrossSpaceRecordLinkInput{
+	createLink := func(actor testworld.Actor, record workitemcontract.Record, project definitioncontract.Project) (crossspacecontract.CrossSpaceRecordLink, error) {
+		return crossSpace.CreateCrossSpaceRecordLink(ctx, crossSpaceActor(actor), source.ID, anchor.ID, crossspacecontract.CreateCrossSpaceRecordLinkInput{
 			RelationID: relation.ID, TargetProjectID: project.ID, TargetRecordID: record.ID,
 		})
 	}
@@ -81,7 +81,7 @@ func TestCrossSpaceRecordLinksOnPostgres(t *testing.T) {
 	_, err = createLink(testworld.Actor{TenantID: "foreign", MemberID: admin.MemberID}, peer, target)
 	requireStatus(t, err, http.StatusNotFound)
 
-	query := crossspacekit.CrossSpaceCandidateQueryInput{RelationID: relation.ID, Limit: 1}
+	query := crossspacecontract.CrossSpaceCandidateQueryInput{RelationID: relation.ID, Limit: 1}
 	candidates, err := crossSpace.ListCrossSpaceLinkCandidates(ctx, crossSpaceActor(admin), source.ID, anchor.ID, query)
 	must(t, err)
 	if len(candidates.Items) != 1 || candidates.NextCursor == "" {
@@ -102,17 +102,17 @@ func TestCrossSpaceRecordLinksOnPostgres(t *testing.T) {
 	requireDomainError(t, err, http.StatusNotFound, "cross_space_link_not_found")
 
 	type attempt struct {
-		link crossspacekit.CrossSpaceRecordLink
+		link crossspacecontract.CrossSpaceRecordLink
 		err  error
 	}
 	attempts := make(chan attempt, 2)
-	for _, record := range []workitemkit.Record{peer, alternative} {
+	for _, record := range []workitemcontract.Record{peer, alternative} {
 		go func() {
 			link, err := createLink(admin, record, target)
 			attempts <- attempt{link: link, err: err}
 		}()
 	}
-	var linked crossspacekit.CrossSpaceRecordLink
+	var linked crossspacecontract.CrossSpaceRecordLink
 	for range 2 {
 		result := <-attempts
 		if result.err == nil {
@@ -127,14 +127,14 @@ func TestCrossSpaceRecordLinksOnPostgres(t *testing.T) {
 	if linked.ID == "" || linked.Direction != "outbound" || linked.SourceRecordID != anchor.ID {
 		t.Fatalf("unexpected link %+v", linked)
 	}
-	reverse, err := crossSpace.CreateCrossSpaceRecordLink(ctx, crossSpaceActor(admin), target.ID, linked.TargetRecordID, crossspacekit.CreateCrossSpaceRecordLinkInput{
+	reverse, err := crossSpace.CreateCrossSpaceRecordLink(ctx, crossSpaceActor(admin), target.ID, linked.TargetRecordID, crossspacecontract.CreateCrossSpaceRecordLinkInput{
 		RelationID: relation.ID, TargetProjectID: source.ID, TargetRecordID: anchor.ID,
 	})
 	must(t, err)
 	if reverse.ID != linked.ID || reverse.Direction != "inbound" || reverse.Record.ID != anchor.ID {
 		t.Fatalf("reverse retry did not reuse link: %+v", reverse)
 	}
-	inbound, err := crossSpace.ListCrossSpaceRecordLinks(ctx, crossSpaceActor(admin), target.ID, linked.TargetRecordID, crossspacekit.CrossSpaceLinkQueryInput{})
+	inbound, err := crossSpace.ListCrossSpaceRecordLinks(ctx, crossSpaceActor(admin), target.ID, linked.TargetRecordID, crossspacecontract.CrossSpaceLinkQueryInput{})
 	must(t, err)
 	if len(inbound.Items) != 1 || inbound.Items[0].ID != linked.ID || inbound.Items[0].Direction != "inbound" || len(inbound.Relations) != 1 {
 		t.Fatalf("unexpected inbound links %+v", inbound)
@@ -163,7 +163,7 @@ func TestCrossSpaceRecordLinksOnPostgres(t *testing.T) {
 			{"outbound", source.ID, anchor.ID, target.ID, linked.TargetRecordID},
 			{"inbound", target.ID, linked.TargetRecordID, source.ID, anchor.ID},
 		} {
-			page, err := crossSpace.ListCrossSpaceRecordLinks(ctx, crossSpaceActor(admin), direction.projectID, direction.recordID, crossspacekit.CrossSpaceLinkQueryInput{})
+			page, err := crossSpace.ListCrossSpaceRecordLinks(ctx, crossSpaceActor(admin), direction.projectID, direction.recordID, crossspacecontract.CrossSpaceLinkQueryInput{})
 			must(t, err)
 			if len(page.Items) != 1 || page.Items[0].ID != linked.ID || page.Items[0].Direction != direction.name ||
 				page.Items[0].Record.ProjectID != direction.oppositeProjectID || page.Items[0].Record.ID != direction.oppositeRecordID {
@@ -171,7 +171,7 @@ func TestCrossSpaceRecordLinksOnPostgres(t *testing.T) {
 			}
 		}
 	})
-	unseen, err := crossSpace.ListCrossSpaceRecordLinks(ctx, crossSpaceActor(editor), source.ID, anchor.ID, crossspacekit.CrossSpaceLinkQueryInput{})
+	unseen, err := crossSpace.ListCrossSpaceRecordLinks(ctx, crossSpaceActor(editor), source.ID, anchor.ID, crossspacecontract.CrossSpaceLinkQueryInput{})
 	must(t, err)
 	if len(unseen.Items) != 0 || len(unseen.Relations) != 0 {
 		t.Fatalf("related project escaped grants %+v", unseen)
@@ -186,7 +186,7 @@ func TestCrossSpaceRecordLinksOnPostgres(t *testing.T) {
 	requireDomainError(t, err, http.StatusNotFound, "cross_space_link_not_found")
 	_, err = world.OpenPlatform.SetApplicationProjectGrant(ctx, actorSubject(admin), admin.RequestID, credential.Installation.ID, target.ID, "editor")
 	must(t, err)
-	appPage, err := crossSpace.ListCrossSpaceRecordLinks(ctx, crossSpaceActor(app), source.ID, anchor.ID, crossspacekit.CrossSpaceLinkQueryInput{})
+	appPage, err := crossSpace.ListCrossSpaceRecordLinks(ctx, crossSpaceActor(app), source.ID, anchor.ID, crossspacecontract.CrossSpaceLinkQueryInput{})
 	must(t, err)
 	if len(appPage.Items) != 1 || appPage.Items[0].ID != linked.ID {
 		t.Fatalf("both grants should authorize a public record link %+v", appPage)
@@ -214,7 +214,7 @@ func TestCrossSpaceRecordLinksOnPostgres(t *testing.T) {
 	}
 	_, err = crossSpace.RevokeCrossSpaceRelation(ctx, crossSpaceActor(admin), target.SpaceID, relation.ID, relation.Revision)
 	must(t, err)
-	finalPage, err := crossSpace.ListCrossSpaceRecordLinks(ctx, crossSpaceActor(app), source.ID, anchor.ID, crossspacekit.CrossSpaceLinkQueryInput{})
+	finalPage, err := crossSpace.ListCrossSpaceRecordLinks(ctx, crossSpaceActor(app), source.ID, anchor.ID, crossspacecontract.CrossSpaceLinkQueryInput{})
 	must(t, err)
 	if len(finalPage.Items) != 0 || len(finalPage.Relations) != 0 {
 		t.Fatalf("revoked relation remained visible %+v", finalPage)

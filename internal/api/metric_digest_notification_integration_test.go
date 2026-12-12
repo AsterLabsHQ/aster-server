@@ -11,23 +11,23 @@ import (
 	"time"
 
 	"ones.local/backend/internal/api"
-	"ones.local/backend/internal/authz"
-	"ones.local/backend/internal/automationkit"
-	"ones.local/backend/internal/definitionkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/automationcontract"
+	"ones.local/backend/internal/contracts/definitioncontract"
+	"ones.local/backend/internal/contracts/viewscontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/definition"
 	"ones.local/backend/internal/domain/planning"
+	"ones.local/backend/internal/kernel/authz"
+	"ones.local/backend/internal/kernel/configmodel"
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/notificationfixture"
-	"ones.local/backend/internal/testworld/openplatformfixture"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/viewskit"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/notificationfixture"
+	"ones.local/backend/internal/tools/testworld/openplatformfixture"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
 )
 
-func metricDigestTestChannels(t *testing.T, db *sql.DB, keyByte byte, url string, pipeline workitemkit.RecordPipeline) *notificationfixture.Service {
+func metricDigestTestChannels(t *testing.T, db *sql.DB, keyByte byte, url string, pipeline workitemcontract.RecordPipeline) *notificationfixture.Service {
 	t.Helper()
 	cfg, err := notificationfixture.NewChannelConfig(bytes.Repeat([]byte{keyByte}, 32), url)
 	must(t, err)
@@ -35,20 +35,20 @@ func metricDigestTestChannels(t *testing.T, db *sql.DB, keyByte byte, url string
 	return api.NewNotificationService(platformdb.NewTxManager(db), cfg, planning.LoadRegionalHolidayLookupTx, pipeline)
 }
 
-func metricDigestProjectInOwnSpace(ctx context.Context, definitions *definition.Service, actor definition.Actor, input configmodel.CreateProjectInput) (definitionkit.Project, error) {
+func metricDigestProjectInOwnSpace(ctx context.Context, definitions *definition.Service, actor definition.Actor, input configmodel.CreateProjectInput) (definitioncontract.Project, error) {
 	space, err := definitions.CreateSpace(ctx, actor, input.Name)
 	if err != nil {
-		return definitionkit.Project{}, err
+		return definitioncontract.Project{}, err
 	}
 	input.SpaceID = space.ID
 	return definitions.CreateProject(ctx, actor, input)
 }
 
-func installMetricDigestExecutor(t *testing.T, service *openplatformfixture.Service, admin testworld.Actor, project definitionkit.Project) openplatformfixture.ApplicationInstallationCredential {
+func installMetricDigestExecutor(t *testing.T, service *openplatformfixture.Service, admin testworld.Actor, project definitioncontract.Project) openplatformfixture.ApplicationInstallationCredential {
 	t.Helper()
 	ctx := t.Context()
 	subject := identityTestSubject(t, admin)
-	scopes := automationkit.ExecutorScopes()
+	scopes := automationcontract.ExecutorScopes()
 	app, err := service.CreateApplication(ctx, subject, admin.RequestID, openplatformfixture.CreateApplicationInput{Name: "定时度量执行身份", Visibility: "private", Scopes: scopes})
 	must(t, err)
 	credential, err := service.InstallApplication(ctx, subject, admin.RequestID, openplatformfixture.InstallApplicationInput{ApplicationID: app.ID, Scopes: scopes})
@@ -58,9 +58,9 @@ func installMetricDigestExecutor(t *testing.T, service *openplatformfixture.Serv
 	return credential
 }
 
-func metricDigestAutomationActor(t *testing.T, actor testworld.Actor) automationkit.Actor {
+func metricDigestAutomationActor(t *testing.T, actor testworld.Actor) automationcontract.Actor {
 	t.Helper()
-	return automationkit.Actor{TenantID: actor.TenantID, MemberID: actor.MemberID, RequestID: actor.RequestID}
+	return automationcontract.Actor{TenantID: actor.TenantID, MemberID: actor.MemberID, RequestID: actor.RequestID}
 }
 
 func metricDigestSubject(t *testing.T, actor testworld.Actor) authz.Subject {
@@ -97,24 +97,24 @@ func TestMetricDigestInboxAndChannelUseCurrentAudienceOnPostgres(t *testing.T) {
 	})
 	must(t, err)
 	for _, sealed := range []string{"false", "true"} {
-		_, err := workItems.CreateRecord(ctx, adminWork, project.ID, workitemkit.CreateWorkItemInput{TypeID: "work", Title: "事项",
+		_, err := workItems.CreateRecord(ctx, adminWork, project.ID, workitemcontract.CreateWorkItemInput{TypeID: "work", Title: "事项",
 			Values: map[string]json.RawMessage{"sealed": json.RawMessage(sealed)}}, "")
 		must(t, err)
 	}
 
 	const privateName = "不公开的图表名"
-	newChart := func(visibility, name string) viewskit.MetricChartRef {
+	newChart := func(visibility, name string) viewscontract.MetricChartRef {
 		t.Helper()
-		view, err := views.CreateView(ctx, adminViews, project.ID, viewskit.ViewInput{Name: name, TypeID: "work", Visibility: visibility, Mode: "metrics"})
+		view, err := views.CreateView(ctx, adminViews, project.ID, viewscontract.ViewInput{Name: name, TypeID: "work", Visibility: visibility, Mode: "metrics"})
 		must(t, err)
-		chart, err := views.CreateProjectViewMetricChart(ctx, adminViews, project.ID, view.ID, viewskit.MetricChartInput{
-			Name: name, Display: viewskit.MetricChartDisplay{Type: "indicator"},
-			Query: viewskit.PanoramaMetricQueryInput{Measures: []viewskit.PanoramaMetricMeasure{{ID: "count", Operation: "count"}}},
+		chart, err := views.CreateProjectViewMetricChart(ctx, adminViews, project.ID, view.ID, viewscontract.MetricChartInput{
+			Name: name, Display: viewscontract.MetricChartDisplay{Type: "indicator"},
+			Query: viewscontract.PanoramaMetricQueryInput{Measures: []viewscontract.PanoramaMetricMeasure{{ID: "count", Operation: "count"}}},
 		})
 		must(t, err)
-		return viewskit.MetricChartRef{Kind: "project_view", ChartID: chart.ID, ProjectID: project.ID, ViewID: view.ID}
+		return viewscontract.MetricChartRef{Kind: "project_view", ChartID: chart.ID, ProjectID: project.ID, ViewID: view.ID}
 	}
-	refs := []viewskit.MetricChartRef{newChart("shared", "事项统计"), newChart("private", privateName)}
+	refs := []viewscontract.MetricChartRef{newChart("shared", "事项统计"), newChart("private", privateName)}
 	installation := installMetricDigestExecutor(t, openPlatform, admin, project)
 	const endpoint = "https://bot.example/hooks/digest"
 	channel, err := channels.CreateSpaceNotificationChannel(ctx, metricDigestSubject(t, admin), admin.RequestID, project.SpaceID, notificationfixture.CreateNotificationChannelInput{
@@ -123,19 +123,19 @@ func TestMetricDigestInboxAndChannelUseCurrentAudienceOnPostgres(t *testing.T) {
 	must(t, err)
 	nextDate := time.Now().UTC().AddDate(0, 0, 1).Format(time.DateOnly)
 	const membersRule, channelRule = "members-digest", "channel-digest"
-	input := automationkit.AutomationRuleInput{
+	input := automationcontract.AutomationRuleInput{
 		Name: "例会统计", InstallationID: installation.Installation.ID, Enabled: true,
-		Trigger: automationkit.AutomationTrigger{EventType: "automation.recurring_scheduled", Schedule: &automationkit.AutomationSchedule{
+		Trigger: automationcontract.AutomationTrigger{EventType: "automation.recurring_scheduled", Schedule: &automationcontract.AutomationSchedule{
 			Frequency: "day", Every: 1, StartDate: nextDate, LocalTime: "09:00", TimeZone: "Asia/Shanghai",
 		}},
-		Action: automationkit.AutomationAction{Kind: "send_metric_digest", Charts: refs, MemberIDs: []string{admin.MemberID, reader.MemberID}},
+		Action: automationcontract.AutomationAction{Kind: "send_metric_digest", Charts: refs, MemberIDs: []string{admin.MemberID, reader.MemberID}},
 	}
 	_, err = automations.PutAutomationRule(ctx, metricDigestAutomationActor(t, admin), project.ID, membersRule, input)
 	must(t, err)
 	input.Action.MemberIDs, input.Action.ChannelID = nil, channel.Channel.ID
 	_, err = automations.PutAutomationRule(ctx, metricDigestAutomationActor(t, admin), project.ID, channelRule, input)
 	must(t, err)
-	preview, err := automations.PreviewAutomationRule(ctx, metricDigestAutomationActor(t, admin), project.ID, membersRule, automationkit.AutomationPreviewInput{})
+	preview, err := automations.PreviewAutomationRule(ctx, metricDigestAutomationActor(t, admin), project.ID, membersRule, automationcontract.AutomationPreviewInput{})
 	must(t, err)
 	if preview.ScheduledFor == nil || preview.Status != "would_apply" {
 		t.Fatalf("unexpected digest preview: %+v", preview)
@@ -231,7 +231,7 @@ func TestMetricDigestInboxAndChannelUseCurrentAudienceOnPostgres(t *testing.T) {
 			return openplatformfixture.WebhookDeliveryResult{}
 		}))
 	must(t, err)
-	runs, err := automations.ListAutomationRuns(ctx, metricDigestAutomationActor(t, admin), project.ID, channelRule, automationkit.RecordPageQuery{})
+	runs, err := automations.ListAutomationRuns(ctx, metricDigestAutomationActor(t, admin), project.ID, channelRule, automationcontract.RecordPageQuery{})
 	must(t, err)
 	if !advanced || len(runs.Items) != 2 || runs.Items[0].ChannelDelivery == nil ||
 		runs.Items[0].ChannelDelivery.Status != "canceled" || runs.Items[0].ChannelDelivery.FailureReason != "authorization_revoked" ||
@@ -283,36 +283,36 @@ func TestMetricDigestChannelChecksEveryPanoramaAndSpaceBoardSourceOnPostgres(t *
 	must(t, err)
 	_, err = definitions.SetProjectMember(ctx, adminDef, home.ID, publisher.MemberID, "admin")
 	must(t, err)
-	for _, project := range []definitionkit.Project{home, source} {
+	for _, project := range []definitioncontract.Project{home, source} {
 		_, err = publishAPITestDefinition(ctx, definitions, adminDef, project.ID, configmodel.ProjectDefinition{Types: []configmodel.ProjectWorkItemType{{ID: "bug", Key: "bug", Name: "Bugs"}}})
 		must(t, err)
-		_, err = workItems.CreateRecord(ctx, adminWork, project.ID, workitemkit.CreateWorkItemInput{TypeID: "bug", Title: "公开事项"}, "")
+		_, err = workItems.CreateRecord(ctx, adminWork, project.ID, workitemcontract.CreateWorkItemInput{TypeID: "bug", Title: "公开事项"}, "")
 		must(t, err)
 	}
 	credential := installMetricDigestExecutor(t, openPlatform, admin, home)
 	_, err = openPlatform.SetApplicationProjectGrant(ctx, metricDigestSubject(t, admin), admin.RequestID, credential.Installation.ID, source.ID, "viewer")
 	must(t, err)
-	input := viewskit.MetricChartInput{Name: "事项数量", Display: viewskit.MetricChartDisplay{Type: "indicator"},
-		Query: viewskit.PanoramaMetricQueryInput{Measures: []viewskit.PanoramaMetricMeasure{{ID: "count", Operation: "count"}}}}
-	panorama, err := views.CreatePanoramaView(ctx, adminViews, viewskit.PanoramaViewInput{Name: "全景日报", SpaceID: home.SpaceID, Visibility: "shared",
-		Sources: []viewskit.PanoramaViewSource{{ProjectID: home.ID, TypeID: "bug"}, {ProjectID: source.ID, TypeID: "bug"}},
+	input := viewscontract.MetricChartInput{Name: "事项数量", Display: viewscontract.MetricChartDisplay{Type: "indicator"},
+		Query: viewscontract.PanoramaMetricQueryInput{Measures: []viewscontract.PanoramaMetricMeasure{{ID: "count", Operation: "count"}}}}
+	panorama, err := views.CreatePanoramaView(ctx, adminViews, viewscontract.PanoramaViewInput{Name: "全景日报", SpaceID: home.SpaceID, Visibility: "shared",
+		Sources: []viewscontract.PanoramaViewSource{{ProjectID: home.ID, TypeID: "bug"}, {ProjectID: source.ID, TypeID: "bug"}},
 	})
 	must(t, err)
 	snapshotInput := input
 	snapshotInput.UpdateMode = "snapshot"
 	panoramaChart, err := views.CreatePanoramaMetricChart(ctx, adminViews, panorama.ID, snapshotInput)
 	must(t, err)
-	panoramaRef := viewskit.MetricChartRef{Kind: "panorama_view", ViewID: panorama.ID, ChartID: panoramaChart.ID}
-	capture, err := views.RefreshMetricChartSnapshot(ctx, adminViews, viewskit.MetricChartSnapshotRefreshInput{Chart: panoramaRef, ChartRevision: panoramaChart.Revision})
+	panoramaRef := viewscontract.MetricChartRef{Kind: "panorama_view", ViewID: panorama.ID, ChartID: panoramaChart.ID}
+	capture, err := views.RefreshMetricChartSnapshot(ctx, adminViews, viewscontract.MetricChartSnapshotRefreshInput{Chart: panoramaRef, ChartRevision: panoramaChart.Revision})
 	must(t, err)
 
-	spaceBoard, err := views.CreateMetricBoard(ctx, adminViews, viewskit.MetricBoardScope{SpaceID: home.SpaceID}, viewskit.MetricBoardInput{Name: "空间日报"})
+	spaceBoard, err := views.CreateMetricBoard(ctx, adminViews, viewscontract.MetricBoardScope{SpaceID: home.SpaceID}, viewscontract.MetricBoardInput{Name: "空间日报"})
 	must(t, err)
-	spaceChart, err := views.CreateMetricBoardChart(ctx, adminViews, spaceBoard.ID, viewskit.MetricBoardChartInput{
-		MetricChartInput: input, Source: viewskit.MetricBoardChartSource{Kind: "project", ProjectID: source.ID},
+	spaceChart, err := views.CreateMetricBoardChart(ctx, adminViews, spaceBoard.ID, viewscontract.MetricBoardChartInput{
+		MetricChartInput: input, Source: viewscontract.MetricBoardChartSource{Kind: "project", ProjectID: source.ID},
 	})
 	must(t, err)
-	view, err := views.CreateView(ctx, adminViews, home.ID, viewskit.ViewInput{Name: "本项目日报", Mode: "metrics", TypeID: "bug", Visibility: "shared"})
+	view, err := views.CreateView(ctx, adminViews, home.ID, viewscontract.ViewInput{Name: "本项目日报", Mode: "metrics", TypeID: "bug", Visibility: "shared"})
 	must(t, err)
 	projectChart, err := views.CreateProjectViewMetricChart(ctx, adminViews, home.ID, view.ID, input)
 	must(t, err)
@@ -320,15 +320,15 @@ func TestMetricDigestChannelChecksEveryPanoramaAndSpaceBoardSourceOnPostgres(t *
 		Name: "日报频道", Kind: "feishu_bot", EndpointURL: "https://bot.example/hooks/digest",
 	})
 	must(t, err)
-	_, err = workItems.CreateRecord(ctx, adminWork, source.ID, workitemkit.CreateWorkItemInput{TypeID: "bug", Title: "快照之后新增"}, "")
+	_, err = workItems.CreateRecord(ctx, adminWork, source.ID, workitemcontract.CreateWorkItemInput{TypeID: "bug", Title: "快照之后新增"}, "")
 	must(t, err)
 	const ruleID = "multi-source-metric-digest"
-	ruleInput := automationkit.AutomationRuleInput{
+	ruleInput := automationcontract.AutomationRuleInput{
 		Name: "多来源日报", InstallationID: credential.Installation.ID, Enabled: true,
-		Trigger: automationkit.AutomationTrigger{EventType: "automation.recurring_scheduled", Schedule: &automationkit.AutomationSchedule{
+		Trigger: automationcontract.AutomationTrigger{EventType: "automation.recurring_scheduled", Schedule: &automationcontract.AutomationSchedule{
 			Frequency: "day", Every: 1, StartDate: time.Now().UTC().AddDate(0, 0, 1).Format(time.DateOnly), LocalTime: "09:00", TimeZone: "UTC",
 		}},
-		Action: automationkit.AutomationAction{Kind: "send_metric_digest", ChannelID: channel.Channel.ID, Charts: []viewskit.MetricChartRef{
+		Action: automationcontract.AutomationAction{Kind: "send_metric_digest", ChannelID: channel.Channel.ID, Charts: []viewscontract.MetricChartRef{
 			panoramaRef,
 			{Kind: "metric_board", BoardID: spaceBoard.ID, ChartID: spaceChart.ID},
 			{Kind: "project_view", ProjectID: home.ID, ViewID: view.ID, ChartID: projectChart.ID},
@@ -340,7 +340,7 @@ func TestMetricDigestChannelChecksEveryPanoramaAndSpaceBoardSourceOnPostgres(t *
 	must(t, err)
 	rule, err := automations.PutAutomationRule(ctx, metricDigestAutomationActor(t, publisher), home.ID, ruleID, ruleInput)
 	must(t, err)
-	preview, err := automations.PreviewAutomationRule(ctx, metricDigestAutomationActor(t, admin), home.ID, rule.ID, automationkit.AutomationPreviewInput{})
+	preview, err := automations.PreviewAutomationRule(ctx, metricDigestAutomationActor(t, admin), home.ID, rule.ID, automationcontract.AutomationPreviewInput{})
 	must(t, err)
 	if preview.ScheduledFor == nil {
 		t.Fatalf("preview did not schedule digest: %+v", preview)

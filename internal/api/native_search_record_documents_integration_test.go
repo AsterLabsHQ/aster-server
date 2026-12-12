@@ -7,12 +7,12 @@ import (
 	"strings"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/testworld/workitemfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
+	"ones.local/backend/internal/tools/testworld/workitemfixture"
 )
 
 func TestWorkItemSearchFragmentsFollowTransactionalWritesOnPostgres(t *testing.T) {
@@ -35,7 +35,7 @@ func TestWorkItemSearchFragmentsFollowTransactionalWritesOnPostgres(t *testing.T
 	definition.Types[0].FieldBindings = append(definition.Types[0].FieldBindings, configmodel.ProjectFieldBinding{FieldID: "rich-note"})
 	_, err = publishAPITestDefinition(ctx, repo.Definition, definitionActorForAPITest(t, actor), project.ID, definition)
 	must(t, err)
-	record, err := createAPITestRecord(t, repo.WorkItems, ctx, actor, project.ID, workitemkit.CreateWorkItemInput{
+	record, err := createAPITestRecord(t, repo.WorkItems, ctx, actor, project.ID, workitemcontract.CreateWorkItemInput{
 		TypeID: "bug", Title: "接口评审", Values: map[string]json.RawMessage{
 			"evidence":  json.RawMessage(`"初始 ＡＢＣ"`),
 			"rich-note": json.RawMessage(`"# 说明\n\n**接口内容**"`),
@@ -91,7 +91,7 @@ func TestWorkItemSearchFragmentsFollowTransactionalWritesOnPostgres(t *testing.T
 	assertAbsent("comment", deleted.ID)
 
 	updatedTitle := "接口交付"
-	record, err = updateAPITestRecord(t, repo.WorkItems, ctx, actor, project.ID, record.ID, workitemkit.UpdateRecordTxInput{
+	record, err = updateAPITestRecord(t, repo.WorkItems, ctx, actor, project.ID, record.ID, workitemcontract.UpdateRecordTxInput{
 		Revision: record.Revision, Title: &updatedTitle, Values: map[string]json.RawMessage{"evidence": json.RawMessage("null")},
 	})
 	must(t, err)
@@ -118,7 +118,7 @@ func TestWorkItemSearchFragmentsFollowTransactionalWritesOnPostgres(t *testing.T
 	_, err = db.ExecContext(ctx, `ALTER TABLE audit_events ADD CONSTRAINT reject_search_fixture_create
 		CHECK (event_type <> 'work_item.created') NOT VALID`)
 	must(t, err)
-	_, err = createAPITestRecord(t, repo.WorkItems, ctx, actor, project.ID, workitemkit.CreateWorkItemInput{TypeID: "bug", Title: "事务回滚片段"}, "")
+	_, err = createAPITestRecord(t, repo.WorkItems, ctx, actor, project.ID, workitemcontract.CreateWorkItemInput{TypeID: "bug", Title: "事务回滚片段"}, "")
 	if err == nil {
 		t.Fatal("expected record creation to fail after staging its search fragment")
 	}
@@ -141,16 +141,16 @@ func TestRecordNodeSubmissionUpdatesSearchFragmentsOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = publishAPITestDefinition(ctx, repo.Definition, definitionActorForAPITest(t, actor), project.ID, projectfixture.NodeFlowDefinition())
 	must(t, err)
-	record, err := createAPITestRecord(t, repo.WorkItems, ctx, actor, project.ID, workitemkit.CreateWorkItemInput{
+	record, err := createAPITestRecord(t, repo.WorkItems, ctx, actor, project.ID, workitemcontract.CreateWorkItemInput{
 		TypeID: "delivery", Title: "节点表单索引",
 		RoleAssignments: map[string][]string{"lead": {actor.MemberID}, "developer": {actor.MemberID}, "qa": {actor.MemberID}},
 	}, "")
 	must(t, err)
-	_, err = repo.Nodes.ActOnRecordNode(ctx, workItemActorForAPITest(t, actor), project.ID, record.ID, "intake", workitemkit.RecordNodeActionInput{
+	_, err = repo.Nodes.ActOnRecordNode(ctx, workItemActorForAPITest(t, actor), project.ID, record.ID, "intake", workitemcontract.RecordNodeActionInput{
 		Revision: automationNodeActionRevision(t, repo, actor, project.ID, record.ID, "intake"), Attempt: 1, Action: "confirm", Values: map[string]json.RawMessage{"extended": json.RawMessage("true")},
 	})
 	must(t, err)
-	_, err = repo.Nodes.ActOnRecordNode(ctx, workItemActorForAPITest(t, actor), project.ID, record.ID, "verify", workitemkit.RecordNodeActionInput{
+	_, err = repo.Nodes.ActOnRecordNode(ctx, workItemActorForAPITest(t, actor), project.ID, record.ID, "verify", workitemcontract.RecordNodeActionInput{
 		Revision: automationNodeActionRevision(t, repo, actor, project.ID, record.ID, "verify"), Attempt: 1, Action: "confirm", Values: map[string]json.RawMessage{"evidence": json.RawMessage(`"表单验证说明"`)},
 	})
 	must(t, err)
@@ -180,7 +180,7 @@ func TestSearchReindexRetainsUnboundDescriptionOnPostgres(t *testing.T) {
 	}
 	_, err = publishAPITestDefinition(ctx, repo.Definition, definitionActorForAPITest(t, actor), project.ID, projectDefinition)
 	must(t, err)
-	record, err := createAPITestRecord(t, repo.WorkItems, ctx, actor, project.ID, workitemkit.CreateWorkItemInput{
+	record, err := createAPITestRecord(t, repo.WorkItems, ctx, actor, project.ID, workitemcontract.CreateWorkItemInput{
 		TypeID: "article", Title: "说明记录",
 		Values: map[string]json.RawMessage{"body": json.RawMessage(`"**说明内容**"`), "category": json.RawMessage(`"metadata"`)},
 	}, "")

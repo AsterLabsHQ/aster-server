@@ -6,12 +6,12 @@ import (
 	"errors"
 	"time"
 
-	"ones.local/backend/internal/automationkit"
+	"ones.local/backend/internal/contracts/automationcontract"
 	"ones.local/backend/internal/platform/jobs"
 )
 
 func isAutomationNodeDwell(trigger AutomationTrigger) bool {
-	return automationkit.IsNodeDwell(trigger)
+	return automationcontract.IsNodeDwell(trigger)
 }
 
 // make_interval's minutes are an elapsed time component, with no civil days.

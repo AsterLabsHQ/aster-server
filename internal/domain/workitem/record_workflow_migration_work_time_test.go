@@ -5,9 +5,9 @@ import (
 	"testing"
 	"time"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/errs"
-	"ones.local/backend/internal/workitemkit"
 )
 
 func TestRecordWorkflowMigrationRequiresWorkTimeForNewCompletion(t *testing.T) {
@@ -19,7 +19,7 @@ func TestRecordWorkflowMigrationRequiresWorkTimeForNewCompletion(t *testing.T) {
 	}
 	_, _, err := planRecordWorkflowMigrationNodes(nil, recordNodeState{}, flow(true), nil, nil, []string{nodeID}, now)
 	var problem *errs.Error
-	if !errors.As(err, &problem) || problem.Code != workitemkit.RecordNodeWorkTimeRequiredCode || problem.Status != 409 {
+	if !errors.As(err, &problem) || problem.Code != workitemcontract.RecordNodeWorkTimeRequiredCode || problem.Status != 409 {
 		t.Fatalf("explicit completion of a new time-guarded node returned %v", err)
 	}
 

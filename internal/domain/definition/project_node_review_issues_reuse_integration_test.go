@@ -4,13 +4,13 @@ import (
 	"slices"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/reviewcontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/reviewkit"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func portableReviewIssueConfiguration() configmodel.ProjectDefinition {
@@ -59,10 +59,10 @@ func TestProjectNodeReviewIssueTypeReuseOnPostgres(t *testing.T) {
 	}) {
 		t.Fatalf("issue targets and relationship endpoints were not remapped: %+v", local)
 	}
-	parent, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), target.ID, workitemkit.CreateWorkItemInput{TypeID: link.TargetTypeID, Title: "Imported review",
+	parent, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), target.ID, workitemcontract.CreateWorkItemInput{TypeID: link.TargetTypeID, Title: "Imported review",
 		RoleAssignments: map[string][]string{local.Roles[0].ID: {admin.MemberID}}}, "")
 	must(t, err)
-	issue, err := repo.Reviews.RaiseRecordReviewIssue(ctx, reviewkit.Actor{Subject: testSubject(admin)}, target.ID, parent.ID, "review", reviewkit.RaiseRecordReviewIssueInput{
+	issue, err := repo.Reviews.RaiseRecordReviewIssue(ctx, reviewcontract.Actor{Subject: testSubject(admin)}, target.ID, parent.ID, "review", reviewcontract.RaiseRecordReviewIssueInput{
 		Title:    "Retained after source removes the option",
 		Revision: reviewIssueNodeRevision(t, repo, admin, target.ID, parent.ID), Attempt: 1,
 	})
@@ -87,7 +87,7 @@ func TestProjectNodeReviewIssueTypeReuseOnPostgres(t *testing.T) {
 	}
 }
 
-func reviewIssueNodeRevision(t *testing.T, world *projectfixture.World, actor testworld.Actor, projectID, recordID string) workitemkit.RecordNodeRevision {
+func reviewIssueNodeRevision(t *testing.T, world *projectfixture.World, actor testworld.Actor, projectID, recordID string) workitemcontract.RecordNodeRevision {
 	t.Helper()
 	flow, err := world.Nodes.RecordNodeFlow(t.Context(), workItemActor(actor), projectID, recordID)
 	must(t, err)

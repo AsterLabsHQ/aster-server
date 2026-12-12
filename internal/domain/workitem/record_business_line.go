@@ -7,8 +7,8 @@ import (
 	"errors"
 	"slices"
 
-	"ones.local/backend/internal/definitionkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/definitioncontract"
+	"ones.local/backend/internal/kernel/configmodel"
 )
 
 const (
@@ -253,7 +253,7 @@ func readActiveBusinessLineRouting(ctx context.Context, tx *sql.Tx, tenantID, sp
 		COALESCE(bool_and(active) AND bool_or(parent_id IS NULL), false),
 		COALESCE(max(routing_key) FILTER (WHERE depth = 1), ''),
 		COALESCE(jsonb_agg(routing_key ORDER BY depth) FILTER (WHERE depth > 1 AND routing_key IS NOT NULL), '[]'::jsonb)
-		FROM ancestors`, tenantID, spaceID, lineID, definitionkit.MaxBusinessLineDepth).Scan(&revision, &active, &routing.key, &ancestors)
+		FROM ancestors`, tenantID, spaceID, lineID, definitioncontract.MaxBusinessLineDepth).Scan(&revision, &active, &routing.key, &ancestors)
 	if err != nil {
 		return businessLineRouting{}, 0, err
 	}

@@ -8,16 +8,16 @@ import (
 	"testing"
 	"time"
 
-	"ones.local/backend/internal/automationkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
-	"ones.local/backend/internal/identitycontract"
-	"ones.local/backend/internal/notificationkit"
+	"ones.local/backend/internal/contracts/automationcontract"
+	"ones.local/backend/internal/contracts/identitycontract"
+	"ones.local/backend/internal/contracts/notificationcontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/notificationfixture"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/notificationfixture"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestAutomationNotificationOnPostgres(t *testing.T) {
@@ -42,11 +42,11 @@ func TestAutomationNotificationOnPostgres(t *testing.T) {
 	installation := installStatusAutomationApp(t, world, admin, project)
 	const ruleID, eventType = "deliver-inbox", "work_item.created"
 	const noticeMessage = "请核对交付材料。"
-	input := automationkit.AutomationRuleInput{Name: "通知负责人", InstallationID: installation.Installation.ID, Enabled: true,
-		Trigger: automationkit.AutomationTrigger{EventType: eventType, TypeID: "delivery"},
-		Action: automationkit.AutomationAction{Kind: "send_notification",
-			Recipients:           []automationkit.AutomationNotificationRecipient{{Kind: "record_assignees"}},
-			NotificationTemplate: &notificationkit.NotificationTemplate{Title: "  " + noticeMessage + "  "}},
+	input := automationcontract.AutomationRuleInput{Name: "通知负责人", InstallationID: installation.Installation.ID, Enabled: true,
+		Trigger: automationcontract.AutomationTrigger{EventType: eventType, TypeID: "delivery"},
+		Action: automationcontract.AutomationAction{Kind: "send_notification",
+			Recipients:           []automationcontract.AutomationNotificationRecipient{{Kind: "record_assignees"}},
+			NotificationTemplate: &notificationcontract.NotificationTemplate{Title: "  " + noticeMessage + "  "}},
 	}
 	incompatible := input
 	incompatible.Action.Title = "cannot-mix-action-fields"
@@ -72,25 +72,25 @@ func TestAutomationNotificationOnPostgres(t *testing.T) {
 			t.Fatalf("recipient %s saw unintended notifications: %+v", actor.MemberID, page)
 		}
 	}
-	create := func(title string, members ...string) workitemkit.Record {
+	create := func(title string, members ...string) workitemcontract.Record {
 		t.Helper()
-		record, err := world.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, workitemkit.CreateWorkItemInput{TypeID: "delivery", Title: title, AssigneeIDs: members}, "")
+		record, err := world.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, workitemcontract.CreateWorkItemInput{TypeID: "delivery", Title: title, AssigneeIDs: members}, "")
 		must(t, err)
 		return record
 	}
 	source := create("confidential-source-title", lin.MemberID)
 	sourceEvent := statusAutomationEventID(t, db, admin, project, source, eventType)
 	updated, err := world.WorkItems.UpdateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, source.ID,
-		workitemkit.UpdateRecordTxInput{Revision: source.Revision, AssigneeIDs: []string{zhou.MemberID, chen.MemberID}})
+		workitemcontract.UpdateRecordTxInput{Revision: source.Revision, AssigneeIDs: []string{zhou.MemberID, chen.MemberID}})
 	must(t, err)
 	withoutRecipients := create("暂未分配负责人")
 	noRecipientEvent := statusAutomationEventID(t, db, admin, project, withoutRecipients, eventType)
-	preview, err := world.Automation.PreviewAutomationRule(ctx, automationActorForAPITest(t, admin), project.ID, ruleID, automationkit.AutomationPreviewInput{EventID: sourceEvent})
+	preview, err := world.Automation.PreviewAutomationRule(ctx, automationActorForAPITest(t, admin), project.ID, ruleID, automationcontract.AutomationPreviewInput{EventID: sourceEvent})
 	must(t, err)
 	if preview.Status != "would_apply" || preview.SourceRecordID != source.ID {
 		t.Fatalf("preview disagreed with current eligible recipient set: %+v", preview)
 	}
-	noRecipientPreview, err := world.Automation.PreviewAutomationRule(ctx, automationActorForAPITest(t, admin), project.ID, ruleID, automationkit.AutomationPreviewInput{EventID: noRecipientEvent})
+	noRecipientPreview, err := world.Automation.PreviewAutomationRule(ctx, automationActorForAPITest(t, admin), project.ID, ruleID, automationcontract.AutomationPreviewInput{EventID: noRecipientEvent})
 	must(t, err)
 	if noRecipientPreview.Status != "skipped" || noRecipientPreview.ReasonCode != "automation_notification_no_recipients" {
 		t.Fatalf("preview did not explain an empty recipient set: %+v", noRecipientPreview)
@@ -107,7 +107,7 @@ func TestAutomationNotificationOnPostgres(t *testing.T) {
 	if _, err := world.Automation.RunNextAutomation(ctx); err == nil {
 		t.Fatal("failed inbox write unexpectedly acknowledged the worker event")
 	}
-	runs, err := world.Automation.ListAutomationRuns(ctx, automationActorForAPITest(t, admin), project.ID, ruleID, automationkit.RecordPageQuery{})
+	runs, err := world.Automation.ListAutomationRuns(ctx, automationActorForAPITest(t, admin), project.ID, ruleID, automationcontract.RecordPageQuery{})
 	must(t, err)
 	if len(runs.Items) != 0 {
 		t.Fatalf("failed notification write committed a run receipt: %+v", runs.Items)
@@ -136,11 +136,11 @@ func TestAutomationNotificationOnPostgres(t *testing.T) {
 	}
 	drainAutomation(t, ctx, world)
 	drainAutomation(t, ctx, world)
-	runs, err = world.Automation.ListAutomationRuns(ctx, automationActorForAPITest(t, admin), project.ID, ruleID, automationkit.RecordPageQuery{})
+	runs, err = world.Automation.ListAutomationRuns(ctx, automationActorForAPITest(t, admin), project.ID, ruleID, automationcontract.RecordPageQuery{})
 	must(t, err)
-	if len(runs.Items) != 2 || !slices.ContainsFunc(runs.Items, func(run automationkit.AutomationRun) bool {
+	if len(runs.Items) != 2 || !slices.ContainsFunc(runs.Items, func(run automationcontract.AutomationRun) bool {
 		return run.SourceRecordID == source.ID && run.Status == "succeeded" && run.ResultRecordID == ""
-	}) || !slices.ContainsFunc(runs.Items, func(run automationkit.AutomationRun) bool {
+	}) || !slices.ContainsFunc(runs.Items, func(run automationcontract.AutomationRun) bool {
 		return run.SourceRecordID == withoutRecipients.ID && run.Status == "skipped" && run.ReasonCode == "automation_notification_no_recipients"
 	}) {
 		t.Fatalf("worker did not persist success and skip in parity with preview: %+v", runs.Items)
@@ -201,7 +201,7 @@ func TestAutomationNotificationOnPostgres(t *testing.T) {
 	_, err = world.OpenPlatform.SetApplicationProjectGrant(ctx, identityTestSubject(t, admin), admin.RequestID, installation.Installation.ID, reused.ID, "editor")
 	must(t, err)
 	activated, err := world.Automation.ActivateProjectAutomationTemplate(ctx, automationActorForAPITest(t, admin), reused.ID, ruleID,
-		automationkit.ActivateProjectAutomationTemplateInput{ExpectedConfigRevision: reusedConfig.Revision, InstallationID: installation.Installation.ID})
+		automationcontract.ActivateProjectAutomationTemplateInput{ExpectedConfigRevision: reusedConfig.Revision, InstallationID: installation.Installation.ID})
 	must(t, err)
 	if len(activated.Action.Recipients) != 1 || activated.Action.Recipients[0].Kind != "record_assignees" ||
 		activated.Action.NotificationTemplate == nil || activated.Action.NotificationTemplate.Title != noticeMessage {
@@ -238,10 +238,10 @@ func TestAutomationNotificationOnPostgres(t *testing.T) {
 		t.Fatalf("hidden receipt was changed or lost during permission adjustment: %+v", restored)
 	}
 	_, err = world.WorkItems.UpdateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, source.ID,
-		workitemkit.UpdateRecordTxInput{Revision: actual.Revision, AssigneeIDs: []string{chen.MemberID}})
+		workitemcontract.UpdateRecordTxInput{Revision: actual.Revision, AssigneeIDs: []string{chen.MemberID}})
 	must(t, err)
 	_, err = world.WorkItems.UpdateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, blockedRecord.ID,
-		workitemkit.UpdateRecordTxInput{Revision: blockedRecord.Revision, AssigneeIDs: []string{}})
+		workitemcontract.UpdateRecordTxInput{Revision: blockedRecord.Revision, AssigneeIDs: []string{}})
 	must(t, err)
 	must(t, world.Definition.RemoveProjectMember(ctx, definitionActorForAPITest(t, admin), project.ID, zhou.MemberID))
 	assertEmpty(zhou)
@@ -270,22 +270,22 @@ func TestDeadlineAutomationNotificationOnPostgres(t *testing.T) {
 	must(t, err)
 	installation := installStatusAutomationApp(t, world, admin, project)
 	const ruleID = "deadline-notice"
-	_, err = world.Automation.PutAutomationRule(ctx, automationActorForAPITest(t, admin), project.ID, ruleID, automationkit.AutomationRuleInput{
+	_, err = world.Automation.PutAutomationRule(ctx, automationActorForAPITest(t, admin), project.ID, ruleID, automationcontract.AutomationRuleInput{
 		Name: "到期提醒", InstallationID: installation.Installation.ID, Enabled: true,
-		Trigger: automationkit.AutomationTrigger{TypeID: "delivery", EventType: "work_item.date_reached",
-			Deadline: &automationkit.AutomationDeadline{Source: "planned_due_date", LocalTime: "12:00", TimeZone: "UTC"}},
-		Action: automationkit.AutomationAction{Kind: "send_notification",
-			Recipients:           []automationkit.AutomationNotificationRecipient{{Kind: "record_assignees"}},
-			NotificationTemplate: &notificationkit.NotificationTemplate{Title: "今天到期，请确认。"}},
+		Trigger: automationcontract.AutomationTrigger{TypeID: "delivery", EventType: "work_item.date_reached",
+			Deadline: &automationcontract.AutomationDeadline{Source: "planned_due_date", LocalTime: "12:00", TimeZone: "UTC"}},
+		Action: automationcontract.AutomationAction{Kind: "send_notification",
+			Recipients:           []automationcontract.AutomationNotificationRecipient{{Kind: "record_assignees"}},
+			NotificationTemplate: &notificationcontract.NotificationTemplate{Title: "今天到期，请确认。"}},
 	})
 	must(t, err)
 	when := time.Now().UTC().AddDate(0, 0, 4).Truncate(24 * time.Hour).Add(12 * time.Hour)
-	record, err := world.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, workitemkit.CreateWorkItemInput{
+	record, err := world.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, workitemcontract.CreateWorkItemInput{
 		TypeID: "delivery", Title: "有明确排期的交付项", AssigneeIDs: []string{recipient.MemberID},
-		Schedule: &workitemkit.Schedule{DueDate: when.Format(time.DateOnly)},
+		Schedule: &workitemcontract.Schedule{DueDate: when.Format(time.DateOnly)},
 	}, "")
 	must(t, err)
-	preview, err := world.Automation.PreviewAutomationRule(ctx, automationActorForAPITest(t, admin), project.ID, ruleID, automationkit.AutomationPreviewInput{RecordID: record.ID})
+	preview, err := world.Automation.PreviewAutomationRule(ctx, automationActorForAPITest(t, admin), project.ID, ruleID, automationcontract.AutomationPreviewInput{RecordID: record.ID})
 	must(t, err)
 	if preview.Status != "would_apply" || preview.ScheduledFor == nil || !preview.ScheduledFor.Equal(when) {
 		t.Fatalf("deadline notification preview changed scheduling semantics: %+v", preview)

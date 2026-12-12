@@ -8,10 +8,10 @@ import (
 	"slices"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func exerciseProjectTemplateSimulation(t *testing.T, db *sql.DB, repo *projectfixture.World, owner, editor, foreign testworld.Actor) {
@@ -118,12 +118,12 @@ func exerciseProjectTemplateSimulation(t *testing.T, db *sql.DB, repo *projectfi
 	must(t, err)
 	_, err = repo.Definition.SetProjectMember(ctx, definitionActorForTest(owner), project.ID, editor.MemberID, "editor")
 	must(t, err)
-	actual, err := repo.WorkItems.CreateRecord(ctx, workItemActor(owner), project.ID, workitemkit.CreateWorkItemInput{TypeID: "bug", WorkflowID: "hotfix", Title: "流程模拟对照项",
+	actual, err := repo.WorkItems.CreateRecord(ctx, workItemActor(owner), project.ID, workitemcontract.CreateWorkItemInput{TypeID: "bug", WorkflowID: "hotfix", Title: "流程模拟对照项",
 		RoleAssignments: map[string][]string{"qa": {editor.MemberID}, "developer": {editor.MemberID}}}, "template-sim-actual")
 	must(t, err)
-	_, err = repo.WorkItems.UpdateRecord(ctx, workItemActor(editor), project.ID, actual.ID, workitemkit.UpdateRecordTxInput{Revision: actual.Revision, Status: &passStatus.TargetStatusID})
+	_, err = repo.WorkItems.UpdateRecord(ctx, workItemActor(editor), project.ID, actual.ID, workitemcontract.UpdateRecordTxInput{Revision: actual.Revision, Status: &passStatus.TargetStatusID})
 	requireDomainError(t, err, http.StatusBadRequest, missing.Steps[0].Issue.Code)
-	actual, err = repo.WorkItems.UpdateRecord(ctx, workItemActor(editor), project.ID, actual.ID, workitemkit.UpdateRecordTxInput{Revision: actual.Revision,
+	actual, err = repo.WorkItems.UpdateRecord(ctx, workItemActor(editor), project.ID, actual.ID, workitemcontract.UpdateRecordTxInput{Revision: actual.Revision,
 		Status: &passStatus.TargetStatusID, TransitionValues: passStatus.Values})
 	must(t, err)
 	if actual.Status != status.Status || !reflect.DeepEqual(actual.Values, status.Values) {

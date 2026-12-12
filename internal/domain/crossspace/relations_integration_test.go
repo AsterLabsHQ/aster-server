@@ -13,7 +13,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/stdlib"
 
-	"ones.local/backend/internal/crossspacekit"
+	"ones.local/backend/internal/contracts/crossspacecontract"
 	platformid "ones.local/backend/internal/platform/id"
 	platformschema "ones.local/backend/internal/platform/schema"
 )
@@ -21,7 +21,7 @@ import (
 func TestRelationTransitionRollsBackBothEndpointsOnPostgres(t *testing.T) {
 	db := openCrossSpaceIntegrationDB(t)
 	ctx := t.Context()
-	member := crossspacekit.Actor{TenantID: "relation-tenant", MemberID: "relation-member", RequestID: "relation-transaction-test"}
+	member := crossspacecontract.Actor{TenantID: "relation-tenant", MemberID: "relation-member", RequestID: "relation-transaction-test"}
 	userID, err := platformid.NewString()
 	mustCrossSpaceTest(t, err)
 	execCrossSpaceTest(t, db, `INSERT INTO tenants (id,slug,name) VALUES ($1,$1,$1)`, member.TenantID)
@@ -41,7 +41,7 @@ func TestRelationTransitionRollsBackBothEndpointsOnPostgres(t *testing.T) {
 	failTarget := true
 	spaceCheck := func(context.Context, *sql.Tx, actor, string) error { return nil }
 	endpointCheck := func(context.Context, *sql.Tx, actor, CrossSpaceRelationEndpoint) error { return nil }
-	service := NewService(db, Collaborators{Relations: crossspacekit.RelationCollaborators{
+	service := NewService(db, Collaborators{Relations: crossspacecontract.RelationCollaborators{
 		LockTenantDirectory:         func(context.Context, *sql.Tx, string) error { return nil },
 		RequireSpaceAdmin:           spaceCheck,
 		RequireSpaceAccess:          spaceCheck,

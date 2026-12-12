@@ -6,14 +6,14 @@ import (
 	"slices"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/definitioncontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/openplatform"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/testworld/workitemqueryfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
+	"ones.local/backend/internal/tools/testworld/workitemqueryfixture"
 )
 
 func TestCrossProjectRecordFieldMappingsOnPostgres(t *testing.T) {
@@ -32,7 +32,7 @@ func TestCrossProjectRecordFieldMappingsOnPostgres(t *testing.T) {
 		}
 		return result
 	}
-	makeProject := func(name string, definition configmodel.ProjectDefinition) definitionkit.Project {
+	makeProject := func(name string, definition configmodel.ProjectDefinition) definitioncontract.Project {
 		t.Helper()
 		space, err := repo.Definition.CreateSpace(ctx, definitionActorForAPITest(t, admin), name)
 		must(t, err)
@@ -67,7 +67,7 @@ func TestCrossProjectRecordFieldMappingsOnPostgres(t *testing.T) {
 		},
 		Roles: []configmodel.ProjectRoleDefinition{{ID: reviewer, Key: reviewer, Name: "审核员"}},
 	})
-	create := func(project definitionkit.Project, kind, title string, selections map[string]string) workitemkit.Record {
+	create := func(project definitioncontract.Project, kind, title string, selections map[string]string) workitemcontract.Record {
 		t.Helper()
 		values := make(map[string]json.RawMessage, len(selections))
 		for field, choice := range selections {
@@ -75,7 +75,7 @@ func TestCrossProjectRecordFieldMappingsOnPostgres(t *testing.T) {
 			must(t, err)
 			values[field] = value
 		}
-		record, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemkit.CreateWorkItemInput{TypeID: kind, Title: title, Values: values}, "")
+		record, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemcontract.CreateWorkItemInput{TypeID: kind, Title: title, Values: values}, "")
 		must(t, err)
 		return record
 	}

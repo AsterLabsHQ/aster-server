@@ -4,7 +4,7 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld/projectfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestSearchReindexProjectAndDatabaseOnPostgres(t *testing.T) {

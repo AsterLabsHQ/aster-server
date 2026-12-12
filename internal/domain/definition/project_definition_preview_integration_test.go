@@ -10,15 +10,15 @@ import (
 	"strings"
 	"testing"
 
-	"ones.local/backend/internal/crossspacekit"
-	"ones.local/backend/internal/definitionkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/crossspacecontract"
+	"ones.local/backend/internal/contracts/definitioncontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/errs"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestProjectDefinitionDraftPreviewOnPostgres(t *testing.T) {
@@ -34,7 +34,7 @@ func TestProjectDefinitionDraftPreviewOnPostgres(t *testing.T) {
 	definition := projectfixture.NodeFlowDefinition()
 	definition.Types = append(definition.Types, reference)
 	release := publishDefinitionTemplate(t, repo, owner, space.ID, definition)
-	createProject := func(name string) definitionkit.Project {
+	createProject := func(name string) definitioncontract.Project {
 		t.Helper()
 		project, err := repo.Definition.CreateProject(ctx, definitionActorForTest(owner), configmodel.CreateProjectInput{Name: name, SpaceID: space.ID, TemplateID: release.ID, TemplateRevision: release.Revision})
 		must(t, err)
@@ -45,9 +45,9 @@ func TestProjectDefinitionDraftPreviewOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = repo.Definition.SetProjectMember(ctx, definitionActorForTest(owner), target.ID, otherAdmin.MemberID, "admin")
 	must(t, err)
-	createRecord := func(project definitionkit.Project, kind, title string) workitemkit.Record {
+	createRecord := func(project definitioncontract.Project, kind, title string) workitemcontract.Record {
 		t.Helper()
-		item, err := repo.WorkItems.CreateRecord(ctx, workItemActor(owner), project.ID, workitemkit.CreateWorkItemInput{TypeID: kind, Title: title}, "")
+		item, err := repo.WorkItems.CreateRecord(ctx, workItemActor(owner), project.ID, workitemcontract.CreateWorkItemInput{TypeID: kind, Title: title}, "")
 		must(t, err)
 		return item
 	}
@@ -169,7 +169,7 @@ func TestProjectDefinitionDraftPreviewOnPostgres(t *testing.T) {
 		t.Fatal("archive changed the active/archived split but did not invalidate the digest")
 	}
 	for _, deletion := range []struct {
-		record                   workitemkit.Record
+		record                   workitemcontract.Record
 		wantActive, wantArchived int64
 	}{
 		{record: extra, wantActive: 1, wantArchived: 1},
@@ -233,19 +233,19 @@ func TestProjectDefinitionDraftPreviewReportsBlockersOnPostgres(t *testing.T) {
 	project, err := repo.Definition.CreateProject(ctx, definitionActorForTest(owner), configmodel.CreateProjectInput{Name: "待修复项目定义", SpaceID: space.ID, TemplateID: release.ID, TemplateRevision: release.Revision})
 	must(t, err)
 	target := createLinkTestProject(t, repo, owner, "外部依赖项目")
-	relation, err := crossSpace.CreateCrossSpaceRelation(ctx, crossSpaceActor(owner), space.ID, crossspacekit.CreateCrossSpaceRelationInput{
+	relation, err := crossSpace.CreateCrossSpaceRelation(ctx, crossSpaceActor(owner), space.ID, crossspacecontract.CreateCrossSpaceRelationInput{
 		Name: "现有空间关系", ReverseName: "来源",
-		Source: crossspacekit.CrossSpaceRelationEndpoint{SpaceID: space.ID, ProjectID: project.ID, TypeID: "delivery"},
-		Target: crossspacekit.CrossSpaceRelationEndpoint{SpaceID: target.SpaceID, ProjectID: target.ID, TypeID: "bug"},
+		Source: crossspacecontract.CrossSpaceRelationEndpoint{SpaceID: space.ID, ProjectID: project.ID, TypeID: "delivery"},
+		Target: crossspacecontract.CrossSpaceRelationEndpoint{SpaceID: target.SpaceID, ProjectID: target.ID, TypeID: "bug"},
 	})
 	must(t, err)
 	relation, err = crossSpace.AcceptCrossSpaceRelation(ctx, crossSpaceActor(owner), target.SpaceID, relation.ID, relation.Revision)
 	must(t, err)
-	origin, err := repo.WorkItems.CreateRecord(ctx, workItemActor(owner), project.ID, workitemkit.CreateWorkItemInput{TypeID: "delivery", Title: "交付"}, "")
+	origin, err := repo.WorkItems.CreateRecord(ctx, workItemActor(owner), project.ID, workitemcontract.CreateWorkItemInput{TypeID: "delivery", Title: "交付"}, "")
 	must(t, err)
-	peer, err := repo.WorkItems.CreateRecord(ctx, workItemActor(owner), target.ID, workitemkit.CreateWorkItemInput{TypeID: "bug", Title: "外部缺陷"}, "")
+	peer, err := repo.WorkItems.CreateRecord(ctx, workItemActor(owner), target.ID, workitemcontract.CreateWorkItemInput{TypeID: "bug", Title: "外部缺陷"}, "")
 	must(t, err)
-	_, err = crossSpace.CreateCrossSpaceRecordLink(ctx, crossSpaceActor(owner), project.ID, origin.ID, crossspacekit.CreateCrossSpaceRecordLinkInput{
+	_, err = crossSpace.CreateCrossSpaceRecordLink(ctx, crossSpaceActor(owner), project.ID, origin.ID, crossspacecontract.CreateCrossSpaceRecordLinkInput{
 		RelationID: relation.ID, TargetProjectID: target.ID, TargetRecordID: peer.ID,
 	})
 	must(t, err)

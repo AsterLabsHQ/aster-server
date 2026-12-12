@@ -11,8 +11,8 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/stdlib"
 
-	"ones.local/backend/internal/authz"
 	"ones.local/backend/internal/domain/definition"
+	"ones.local/backend/internal/kernel/authz"
 	platformid "ones.local/backend/internal/platform/id"
 	platformschema "ones.local/backend/internal/platform/schema"
 )

@@ -5,13 +5,13 @@ import (
 	"slices"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/viewscontract"
 	"ones.local/backend/internal/domain/identity"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/panoramafixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/viewskit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/panoramafixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestPanoramaWorkloadNavigationOnPostgres(t *testing.T) {
@@ -29,10 +29,10 @@ func TestPanoramaWorkloadNavigationOnPostgres(t *testing.T) {
 	project, err := createViewFixtureProjectFromTemplate(ctx, repo, definitionActorForAPITest(t, admin), configmodel.CreateProjectInput{
 		Name: "导航来源", SpaceID: space.ID}, release)
 	must(t, err)
-	defaults := &viewskit.PanoramaWorkloadTimelineDefaults{Scope: "personal"}
-	base := viewskit.PanoramaViewInput{SpaceID: space.ID, Visibility: "shared",
-		Sources: []viewskit.PanoramaViewSource{{ProjectID: project.ID, TypeID: "delivery"}}, WorkloadTimelineDefaults: defaults}
-	create := func(name, visibility string, hasDefaults bool) viewskit.PanoramaView {
+	defaults := &viewscontract.PanoramaWorkloadTimelineDefaults{Scope: "personal"}
+	base := viewscontract.PanoramaViewInput{SpaceID: space.ID, Visibility: "shared",
+		Sources: []viewscontract.PanoramaViewSource{{ProjectID: project.ID, TypeID: "delivery"}}, WorkloadTimelineDefaults: defaults}
+	create := func(name, visibility string, hasDefaults bool) viewscontract.PanoramaView {
 		t.Helper()
 		input := base
 		input.Name, input.Visibility = name, visibility
@@ -47,8 +47,8 @@ func TestPanoramaWorkloadNavigationOnPostgres(t *testing.T) {
 	other := create("B 部门排期", "shared", true)
 	table := create("普通列表", "shared", false)
 	private := create("私人排期", "private", true)
-	setPublished := func(actor testworld.Actor, id string, revision viewskit.PanoramaSettingsRevision, published bool) (viewskit.PanoramaWorkloadNavigationPublication, error) {
-		return repo.Views.SetPanoramaWorkloadNavigation(ctx, viewFixtureActor(t, actor), id, viewskit.PanoramaWorkloadNavigationPublication{Revision: revision, Published: published})
+	setPublished := func(actor testworld.Actor, id string, revision viewscontract.PanoramaSettingsRevision, published bool) (viewscontract.PanoramaWorkloadNavigationPublication, error) {
+		return repo.Views.SetPanoramaWorkloadNavigation(ctx, viewFixtureActor(t, actor), id, viewscontract.PanoramaWorkloadNavigationPublication{Revision: revision, Published: published})
 	}
 	nav := func(systemIDs, personalIDs []string) panoramafixture.WorkloadNavigation {
 		t.Helper()
@@ -115,7 +115,7 @@ func TestPanoramaWorkloadNavigationOnPostgres(t *testing.T) {
 		t.Fatalf("system navigation widened view administration or source disclosure: %+v", projected)
 	}
 	newName := "Z 团队排期"
-	edit := viewskit.PanoramaViewEditInput{Name: &newName, Revision: first.Revision}
+	edit := viewscontract.PanoramaViewEditInput{Name: &newName, Revision: first.Revision}
 	renamed, err := repo.Views.UpdatePanoramaView(ctx, viewFixtureActor(t, admin), central.ID, edit)
 	must(t, err)
 	page := nav([]string{other.ID, central.ID}, nil)
@@ -129,11 +129,11 @@ func TestPanoramaWorkloadNavigationOnPostgres(t *testing.T) {
 		t.Fatalf("view create, publish, and rename should each emit one event: %d", events)
 	}
 
-	setAccess := func(settings viewskit.ViewAccessSettings) viewskit.PanoramaSettingsRevision {
+	setAccess := func(settings viewscontract.ViewAccessSettings) viewscontract.PanoramaSettingsRevision {
 		t.Helper()
 		current, err := repo.Views.PanoramaViewAccess(ctx, viewFixtureActor(t, admin), central.ID)
 		must(t, err)
-		_, err = repo.Views.UpdatePanoramaViewAccess(ctx, viewFixtureActor(t, admin), central.ID, viewskit.PanoramaViewAccessInput{Revision: current.Revision, ViewAccessSettings: settings})
+		_, err = repo.Views.UpdatePanoramaViewAccess(ctx, viewFixtureActor(t, admin), central.ID, viewscontract.PanoramaViewAccessInput{Revision: current.Revision, ViewAccessSettings: settings})
 		must(t, err)
 		view, err := repo.Views.PanoramaView(ctx, viewFixtureActor(t, admin), central.ID)
 		must(t, err)
@@ -141,9 +141,9 @@ func TestPanoramaWorkloadNavigationOnPostgres(t *testing.T) {
 	}
 	group, err := repo.Definition.CreateSpaceUserGroup(ctx, definitionActorForAPITest(t, admin), space.ID, identity.CreateTenantPermissionGroupInput{Name: "排期协作组", MemberIDs: []string{reader.MemberID}})
 	must(t, err)
-	revision := setAccess(viewskit.ViewAccessSettings{Mode: "space", GroupGrants: []viewskit.ViewAccessGroupGrant{{GroupID: group.ID, Role: "collaborator"}}})
+	revision := setAccess(viewscontract.ViewAccessSettings{Mode: "space", GroupGrants: []viewscontract.ViewAccessGroupGrant{{GroupID: group.ID, Role: "collaborator"}}})
 	nav([]string{other.ID}, []string{central.ID})
-	assertWithdrawn := func(revision viewskit.PanoramaSettingsRevision) {
+	assertWithdrawn := func(revision viewscontract.PanoramaSettingsRevision) {
 		t.Helper()
 		view, err := repo.Views.PanoramaView(ctx, viewFixtureActor(t, admin), central.ID)
 		must(t, err)
@@ -157,23 +157,23 @@ func TestPanoramaWorkloadNavigationOnPostgres(t *testing.T) {
 	_, err = setPublished(admin, central.ID, revision, true)
 	requireDomainError(t, err, http.StatusConflict, "panorama_workload_navigation_ineligible")
 	// Saving the access change did not publish a subsequent restricted view.
-	revision = setAccess(viewskit.ViewAccessSettings{Mode: "restricted", GroupGrants: []viewskit.ViewAccessGroupGrant{}})
+	revision = setAccess(viewscontract.ViewAccessSettings{Mode: "restricted", GroupGrants: []viewscontract.ViewAccessGroupGrant{}})
 	nav([]string{other.ID}, nil)
 	_, err = setPublished(admin, central.ID, revision, true)
 	requireDomainError(t, err, http.StatusConflict, "panorama_workload_navigation_ineligible")
-	revision = setAccess(viewskit.ViewAccessSettings{Mode: "space"})
+	revision = setAccess(viewscontract.ViewAccessSettings{Mode: "space"})
 	nav([]string{other.ID}, []string{central.ID})
 	republished, err := setPublished(admin, central.ID, revision, true)
 	must(t, err)
-	restricted := viewskit.ViewAccessSettings{Mode: "restricted", Grants: []viewskit.ViewAccessGrant{{MemberID: reader.MemberID, Role: "viewer"}}}
+	restricted := viewscontract.ViewAccessSettings{Mode: "restricted", Grants: []viewscontract.ViewAccessGrant{{MemberID: reader.MemberID, Role: "viewer"}}}
 	revision = setAccess(restricted)
 	assertWithdrawn(revision)
 	nav([]string{other.ID}, []string{central.ID})
-	revision = setAccess(viewskit.ViewAccessSettings{Mode: "space"})
+	revision = setAccess(viewscontract.ViewAccessSettings{Mode: "space"})
 	nav([]string{other.ID}, []string{central.ID})
 	republished, err = setPublished(admin, central.ID, revision, true)
 	must(t, err)
-	edit.Revision, edit.WorkloadTimelineDefaults = republished.Revision, &viewskit.PanoramaWorkloadTimelineDefaults{}
+	edit.Revision, edit.WorkloadTimelineDefaults = republished.Revision, &viewscontract.PanoramaWorkloadTimelineDefaults{}
 	cleared, err := repo.Views.UpdatePanoramaView(ctx, viewFixtureActor(t, admin), central.ID, edit)
 	must(t, err)
 	if cleared.WorkloadNavigationPublished || cleared.Revision == republished.Revision {

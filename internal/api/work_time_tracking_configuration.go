@@ -6,7 +6,7 @@ import (
 	"strings"
 
 	planningapi "ones.local/backend/internal/api/planning"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/kernel/configmodel"
 )
 
 func validateDefinitionWorkPolicies(raw []byte) error {

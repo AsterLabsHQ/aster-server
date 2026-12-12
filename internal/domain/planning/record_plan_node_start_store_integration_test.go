@@ -5,13 +5,13 @@ import (
 	"slices"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/planning"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestPlanNodeStartCrossRecordOnPostgres(t *testing.T) {
@@ -38,9 +38,9 @@ func TestPlanNodeStartCrossRecordOnPostgres(t *testing.T) {
 	must(t, err)
 
 	const fs = "finish_to_start"
-	create := func(kind, ownerID, title string) workitemkit.Record {
+	create := func(kind, ownerID, title string) workitemcontract.Record {
 		t.Helper()
-		input := workitemkit.CreateWorkItemInput{TypeID: kind, OwnerID: ownerID, Title: title}
+		input := workitemcontract.CreateWorkItemInput{TypeID: kind, OwnerID: ownerID, Title: title}
 		if kind == "delivery" {
 			input.RoleAssignments = map[string][]string{"lead": {owner.MemberID}, "qa": {owner.MemberID}}
 		}
@@ -48,7 +48,7 @@ func TestPlanNodeStartCrossRecordOnPostgres(t *testing.T) {
 		must(t, err)
 		return record
 	}
-	set := func(actor testworld.Actor, root workitemkit.Record, node string, predecessor workitemkit.Record) (planning.RecordPlanActivityDependencyResult, error) {
+	set := func(actor testworld.Actor, root workitemcontract.Record, node string, predecessor workitemcontract.Record) (planning.RecordPlanActivityDependencyResult, error) {
 		return repo.Planning.UpdateRecordPlanActivityDependencies(ctx, planningActor(actor), project.ID, root.ID, planning.UpdateRecordPlanActivityDependenciesInput{
 			Revision: planActivityRevisionFixture(t, repo, actor, project.ID, root.ID, "node:"+root.ID+":"+node), TargetID: "node:" + root.ID + ":" + node,
 			Set: []planning.PlanActivityDependency{{PredecessorID: "record:" + predecessor.ID, Kind: fs}},
@@ -74,16 +74,16 @@ func TestPlanNodeStartCrossRecordOnPostgres(t *testing.T) {
 			t.Fatalf("review at record revision %d should be %s attempt %d: %+v", revision, state, attempt, result)
 		}
 	}
-	confirmStart := func(root workitemkit.Record, revision int64) configmodel.RecordNodeFlow {
+	confirmStart := func(root workitemcontract.Record, revision int64) configmodel.RecordNodeFlow {
 		t.Helper()
-		result, err := repo.Nodes.ActOnRecordNode(ctx, workItemActor(owner), project.ID, root.ID, "intake", workitemkit.RecordNodeActionInput{Revision: nodeActionFixtureRevision(t, repo.Nodes, owner, project.ID, root.ID, "intake"), Attempt: 1, Action: "confirm"})
+		result, err := repo.Nodes.ActOnRecordNode(ctx, workItemActor(owner), project.ID, root.ID, "intake", workitemcontract.RecordNodeActionInput{Revision: nodeActionFixtureRevision(t, repo.Nodes, owner, project.ID, root.ID, "intake"), Attempt: 1, Action: "confirm"})
 		must(t, err)
 		assertReview(result, "waiting", 0, revision+1)
 		return result
 	}
-	move := func(task workitemkit.Record, status string) workitemkit.Record {
+	move := func(task workitemcontract.Record, status string) workitemcontract.Record {
 		t.Helper()
-		result, err := repo.WorkItems.UpdateRecord(ctx, workItemActor(editor), project.ID, task.ID, workitemkit.UpdateRecordTxInput{Revision: task.Revision, Status: &status})
+		result, err := repo.WorkItems.UpdateRecord(ctx, workItemActor(editor), project.ID, task.ID, workitemcontract.UpdateRecordTxInput{Revision: task.Revision, Status: &status})
 		must(t, err)
 		return result
 	}
@@ -137,7 +137,7 @@ func TestPlanNodeStartCrossRecordOnPostgres(t *testing.T) {
 	linked, err = set(owner, migrationRoot, "review", migrationTask)
 	must(t, err)
 	held = confirmStart(migrationRoot, linked.Revision)
-	input := workitemkit.RecordWorkflowMigrationInput{ExpectedConfigRevision: projectConfig.Revision, Records: []workitemkit.RecordWorkflowMigrationRecordInput{
+	input := workitemcontract.RecordWorkflowMigrationInput{ExpectedConfigRevision: projectConfig.Revision, Records: []workitemcontract.RecordWorkflowMigrationRecordInput{
 		{RecordID: migrationRoot.ID, ExpectedRevision: currentWorkItemRevision(t, repo, owner, project.ID, migrationRoot.ID)},
 		{RecordID: migrationTask.ID, ExpectedRevision: currentWorkItemRevision(t, repo, owner, project.ID, migrationTask.ID), TargetWorkflowID: "alternate-issue", TargetStatusID: "closed"},
 	}}

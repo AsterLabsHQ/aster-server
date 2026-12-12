@@ -10,11 +10,11 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"ones.local/backend/internal/authzsql"
-	"ones.local/backend/internal/crossspacekit"
-	"ones.local/backend/internal/definitionkit/configengine"
-	"ones.local/backend/internal/definitionkit/configmodel"
-	"ones.local/backend/internal/viewskit"
+	"ones.local/backend/internal/contracts/crossspacecontract"
+	"ones.local/backend/internal/contracts/viewscontract"
+	"ones.local/backend/internal/kernel/authzsql"
+	"ones.local/backend/internal/kernel/configengine"
+	"ones.local/backend/internal/kernel/configmodel"
 )
 
 const (
@@ -39,8 +39,8 @@ type recordLinkView struct {
 }
 
 type configuredDetailLinkView struct {
-	boundChoices       viewskit.RelatedViewBindings
-	currentChoices     viewskit.RelatedViewBindings
+	boundChoices       viewscontract.RelatedViewBindings
+	currentChoices     viewscontract.RelatedViewBindings
 	formID             string
 	anchorRevision     WorkItemRevision
 	anchorTitle        string
@@ -356,7 +356,7 @@ func visitRelatedViewLocalAnchorOperands(filter *RecordQueryFilter, visit func(*
 	}
 }
 
-func visitRelatedViewCrossAnchorOperands(filter *crossspacekit.CrossSpaceRelatedViewFilter, visit func(*crossspacekit.CrossSpaceRelatedViewFilter)) {
+func visitRelatedViewCrossAnchorOperands(filter *crossspacecontract.CrossSpaceRelatedViewFilter, visit func(*crossspacecontract.CrossSpaceRelatedViewFilter)) {
 	if filter == nil {
 		return
 	}
@@ -375,7 +375,7 @@ func relatedViewAnchorOperandIDs(sources []configmodel.ProjectDetailRelatedViewS
 	ids := make(map[string]bool)
 	for _, source := range sources {
 		visitRelatedViewLocalAnchorOperands(source.Filter, func(filter *RecordQueryFilter) { ids[filter.AnchorFieldID] = true })
-		visitRelatedViewCrossAnchorOperands(source.CrossSpaceFilter, func(filter *crossspacekit.CrossSpaceRelatedViewFilter) { ids[filter.AnchorFieldID] = true })
+		visitRelatedViewCrossAnchorOperands(source.CrossSpaceFilter, func(filter *crossspacecontract.CrossSpaceRelatedViewFilter) { ids[filter.AnchorFieldID] = true })
 	}
 	return slices.Sorted(maps.Keys(ids))
 }
@@ -430,8 +430,8 @@ func resolveRelatedViewAnchorOperands(ctx context.Context, access recordAccess, 
 				filter.AnchorFieldID, filter.Value = "", value
 			}
 		})
-		source.CrossSpaceFilter = crossspacekit.CloneRelatedViewFilter(source.CrossSpaceFilter)
-		visitRelatedViewCrossAnchorOperands(source.CrossSpaceFilter, func(filter *crossspacekit.CrossSpaceRelatedViewFilter) {
+		source.CrossSpaceFilter = crossspacecontract.CloneRelatedViewFilter(source.CrossSpaceFilter)
+		visitRelatedViewCrossAnchorOperands(source.CrossSpaceFilter, func(filter *crossspacecontract.CrossSpaceRelatedViewFilter) {
 			if value := values[filter.AnchorFieldID]; value != nil {
 				filter.AnchorFieldID, filter.Value = "", value
 			}

@@ -15,13 +15,13 @@ import (
 	"strings"
 	"time"
 
-	"ones.local/backend/internal/authz"
-	"ones.local/backend/internal/authzread"
-	"ones.local/backend/internal/definitionkit/configmodel"
-	"ones.local/backend/internal/notificationkit"
+	"ones.local/backend/internal/contracts/notificationcontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/authz"
+	"ones.local/backend/internal/kernel/authzread"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/errs"
 	"ones.local/backend/internal/platform/jobs"
-	"ones.local/backend/internal/workitemkit"
 )
 
 const (
@@ -65,7 +65,7 @@ func isSingleNodeIntent(operation string) bool {
 }
 
 type notificationNodeIntentProof struct {
-	claims    notificationkit.ActionClaims
+	claims    notificationcontract.ActionClaims
 	payload   string
 	signature []byte
 }
@@ -199,29 +199,29 @@ func (s *Service) EnqueueRecordNodeNotificationIntent(ctx context.Context, actor
 func parseNotificationNodeIntentProof(token string, actor Actor, projectID, recordID, nodeID string,
 	input RecordNodeActionInput,
 ) (notificationNodeIntentProof, error) {
-	if len(token) > 4096 || !strings.HasPrefix(token, notificationkit.ActionTokenPrefix) || actor.IsApplication() ||
+	if len(token) > 4096 || !strings.HasPrefix(token, notificationcontract.ActionTokenPrefix) || actor.IsApplication() ||
 		actor.TenantID() == "" || actor.MemberID() == "" || !ValidWorkItemID(recordID) || !configIdentifier.MatchString(nodeID) {
-		return notificationNodeIntentProof{}, notificationkit.MemberNotificationMissing()
+		return notificationNodeIntentProof{}, notificationcontract.MemberNotificationMissing()
 	}
-	encoded, signature, ok := strings.Cut(strings.TrimPrefix(token, notificationkit.ActionTokenPrefix), ".")
+	encoded, signature, ok := strings.Cut(strings.TrimPrefix(token, notificationcontract.ActionTokenPrefix), ".")
 	if !ok {
-		return notificationNodeIntentProof{}, notificationkit.MemberNotificationMissing()
+		return notificationNodeIntentProof{}, notificationcontract.MemberNotificationMissing()
 	}
 	decoder := base64.RawURLEncoding.Strict()
 	payload, payloadErr := decoder.DecodeString(encoded)
 	digest, digestErr := decoder.DecodeString(signature)
-	var claims notificationkit.ActionClaims
+	var claims notificationcontract.ActionClaims
 	if payloadErr != nil || digestErr != nil || len(digest) != sha256.Size || json.Unmarshal(payload, &claims) != nil {
-		return notificationNodeIntentProof{}, notificationkit.MemberNotificationMissing()
+		return notificationNodeIntentProof{}, notificationcontract.MemberNotificationMissing()
 	}
-	if claims.Version != notificationkit.ActionTokenVersion || claims.Purpose != notificationkit.ActionPurpose ||
+	if claims.Version != notificationcontract.ActionTokenVersion || claims.Purpose != notificationcontract.ActionPurpose ||
 		claims.TenantID != actor.TenantID() || claims.MemberID != actor.MemberID() || !configIdentifier.MatchString(claims.NotificationID) ||
 		claims.ProjectID != projectID || claims.WorkItemID != recordID || claims.NodeID != nodeID ||
 		claims.Attempt != input.Attempt || claims.Revision != input.Revision || claims.Action != input.Action ||
 		claims.TargetNodeID != input.TargetNodeID || claims.ExpiresAt <= 0 {
-		return notificationNodeIntentProof{}, notificationkit.MemberNotificationMissing()
+		return notificationNodeIntentProof{}, notificationcontract.MemberNotificationMissing()
 	}
-	return notificationNodeIntentProof{claims: claims, payload: notificationkit.ActionTokenPrefix + encoded, signature: digest}, nil
+	return notificationNodeIntentProof{claims: claims, payload: notificationcontract.ActionTokenPrefix + encoded, signature: digest}, nil
 }
 
 func (s *Service) verifyNotificationNodeIntent(ctx context.Context, access recordAccess, proof notificationNodeIntentProof) error {
@@ -236,15 +236,15 @@ func (s *Service) verifyNotificationNodeIntent(ctx context.Context, access recor
 	if err != nil {
 		return err
 	}
-	if len(seed) != sha256.Size || !hmac.Equal(proof.signature, notificationkit.NodeActionMAC(seed, proof.payload)) {
-		return notificationkit.MemberNotificationMissing()
+	if len(seed) != sha256.Size || !hmac.Equal(proof.signature, notificationcontract.NodeActionMAC(seed, proof.payload)) {
+		return notificationcontract.MemberNotificationMissing()
 	}
 	return nil
 }
 
 func (s *Service) requireCurrentNotificationNodeIntent(ctx context.Context, access recordAccess, proof notificationNodeIntentProof) error {
 	if !time.Unix(proof.claims.ExpiresAt, 0).After(time.Now()) {
-		return notificationkit.MemberNotificationMissing()
+		return notificationcontract.MemberNotificationMissing()
 	}
 	if s.notificationIntent.CheckCandidate == nil {
 		return errMissingNotificationIntentReader
@@ -354,7 +354,7 @@ func (s *Service) enqueueRecordNodeIntent(ctx context.Context, actor Actor, proj
 		}
 		writer := recordNodeIntentWriter{}
 		receipt.ID = id
-		receipt.AcceptedAt, receipt.ExpiresAt, err = writer.InsertNodeIntentTx(ctx, tx, workitemkit.NodeIntentRow{
+		receipt.AcceptedAt, receipt.ExpiresAt, err = writer.InsertNodeIntentTx(ctx, tx, workitemcontract.NodeIntentRow{
 			TenantID: actor.TenantID(), ProjectID: projectID, ID: id, ActorMemberID: actor.MemberID(),
 			Operation: plan.operation, IdempotencyKey: plan.idempotencyKey, RequestDigest: digest[:],
 			ProjectConfigRevision: revision, MemberFence: memberFence[:], ItemCount: len(items), ExpiresAt: expires, Cosign: cosign,
@@ -369,7 +369,7 @@ func (s *Service) enqueueRecordNodeIntent(ctx context.Context, actor Actor, proj
 			return err
 		}
 		if isSingleNodeIntent(plan.operation) && plan.items[0].Action == "confirm" {
-			return writer.SupersedeSingleNodeConsentTx(ctx, tx, workitemkit.NodeConsentSupersession{
+			return writer.SupersedeSingleNodeConsentTx(ctx, tx, workitemcontract.NodeConsentSupersession{
 				TenantID: actor.TenantID(), ProjectID: projectID, RecordID: plan.items[0].ID,
 				NodeID: plan.items[0].NodeID, Attempt: plan.items[0].Attempt, ActorMemberID: actor.MemberID(), IntentID: id,
 			})
@@ -758,12 +758,12 @@ func (s *Service) prepareNodeIntentItem(ctx context.Context, rootAccess recordAc
 
 // writeRevokedConsentNotices issues a recipient-only notice. The recipient
 // might have lost access to the work item in the same transaction.
-func writeRevokedConsentNotices(ctx context.Context, tx *sql.Tx, writer notificationkit.Writer, tenantID string, memberIDs []string) error {
+func writeRevokedConsentNotices(ctx context.Context, tx *sql.Tx, writer notificationcontract.Writer, tenantID string, memberIDs []string) error {
 	if len(memberIDs) == 0 {
 		return nil
 	}
 	if writer.NotifyNodeConsentRevoked == nil {
-		writer, _ = notificationkit.WriterFrom(ctx)
+		writer, _ = notificationcontract.WriterFrom(ctx)
 	}
 	if writer.NotifyNodeConsentRevoked == nil {
 		return nil
@@ -891,7 +891,7 @@ func materializeNodeIntentConsent(attempt *configmodel.RecordNodeAttempt, vote a
 			data["conclusionRevised"] = true
 		}
 	}
-	workitemkit.ConfirmRecordNodeAttempt(attempt, actor.MemberID(), already, false, input, nil, nil, nil, nodeActionTime())
+	workitemcontract.ConfirmRecordNodeAttempt(attempt, actor.MemberID(), already, false, input, nil, nil, nil, nodeActionTime())
 	return event
 }
 
@@ -917,7 +917,7 @@ func persistNodeIntentOutcome(ctx context.Context, tx *sql.Tx, job nodeIntentJob
 			delay = 300
 		}
 	}
-	return recordNodeIntentWriter{}.PersistNodeIntentOutcomeTx(ctx, tx, workitemkit.NodeIntentOutcome{
+	return recordNodeIntentWriter{}.PersistNodeIntentOutcomeTx(ctx, tx, workitemcontract.NodeIntentOutcome{
 		TenantID: job.tenantID, ProjectID: job.projectID, ID: job.id,
 		State: state, Diagnostic: diagnostic, Failures: failures, DelaySeconds: delay,
 	})

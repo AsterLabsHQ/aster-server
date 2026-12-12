@@ -4,19 +4,19 @@ import (
 	"context"
 	"database/sql"
 	"net/http"
-	"ones.local/backend/internal/definitionkit/configmodel"
-	"ones.local/backend/internal/identitycontract"
+	"ones.local/backend/internal/contracts/identitycontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 	"slices"
 	"testing"
 	"time"
 
-	"ones.local/backend/internal/testworld/definitionfixture"
-	"ones.local/backend/internal/testworld/workitemfixture"
+	"ones.local/backend/internal/tools/testworld/definitionfixture"
+	"ones.local/backend/internal/tools/testworld/workitemfixture"
 )
 
 func assertPermissionGroupRevocationOverlap(t *testing.T, db *sql.DB, editor testworld.Actor, projectID, groupID string, status int, code string, write func(context.Context) error) {
@@ -88,29 +88,29 @@ func TestRecordRecyclePermissionsOnPostgres(t *testing.T) {
 		_, err = world.Definition.SetProjectMember(ctx, definitionActorForAPITest(t, admin), project.ID, member.actor.MemberID, member.role)
 		must(t, err)
 	}
-	create := func(actor testworld.Actor, input workitemkit.CreateWorkItemInput) workitemkit.Record {
+	create := func(actor testworld.Actor, input workitemcontract.CreateWorkItemInput) workitemcontract.Record {
 		t.Helper()
 		item, err := createAPITestRecord(t, world.WorkItems, ctx, actor, project.ID, input, "")
 		must(t, err)
 		return item
 	}
-	remove := func(actor testworld.Actor, item workitemkit.Record) {
+	remove := func(actor testworld.Actor, item workitemcontract.Record) {
 		t.Helper()
 		must(t, world.WorkItems.DeleteRecord(ctx, workItemActorForAPITest(t, actor), project.ID, item.ID, lifecycleFixtureRevision(t, world, actor, project.ID, item.ID)))
 	}
-	recover := func(actor testworld.Actor, item workitemkit.Record) workitemfixture.RecordRecycleBinEntry {
+	recover := func(actor testworld.Actor, item workitemcontract.Record) workitemfixture.RecordRecycleBinEntry {
 		t.Helper()
 		entry, err := world.WorkItems.RestoreRecordFromRecycleBin(ctx, workItemActorForAPITest(t, actor), project.ID, item.ID, recycleFixtureRevision(t, world, actor, project.ID, item.ID))
 		must(t, err)
 		return entry
 	}
-	list := func(actor testworld.Actor, input workitemkit.RecordPageQuery) workitemfixture.RecordRecycleBinPage {
+	list := func(actor testworld.Actor, input workitemcontract.RecordPageQuery) workitemfixture.RecordRecycleBinPage {
 		t.Helper()
 		page, err := world.WorkItems.RecordRecycleBin(ctx, workItemActorForAPITest(t, actor), project.ID, input)
 		must(t, err)
 		return page
 	}
-	assertItems := func(page workitemfixture.RecordRecycleBinPage, records ...workitemkit.Record) {
+	assertItems := func(page workitemfixture.RecordRecycleBinPage, records ...workitemcontract.Record) {
 		t.Helper()
 		if len(page.Items) != len(records) {
 			t.Fatalf("unexpected recycle entries: %+v", page)
@@ -121,21 +121,21 @@ func TestRecordRecyclePermissionsOnPostgres(t *testing.T) {
 			}
 		}
 	}
-	legacy := create(admin, workitemkit.CreateWorkItemInput{TypeID: legacyType, Title: "旧配置默认只让管理员处理"})
-	mine := create(editor, workitemkit.CreateWorkItemInput{TypeID: creatorType, Title: "我创建的旧工作项"})
-	archived := create(editor, workitemkit.CreateWorkItemInput{TypeID: creatorType, Title: "我创建且已归档的旧工作项"})
+	legacy := create(admin, workitemcontract.CreateWorkItemInput{TypeID: legacyType, Title: "旧配置默认只让管理员处理"})
+	mine := create(editor, workitemcontract.CreateWorkItemInput{TypeID: creatorType, Title: "我创建的旧工作项"})
+	archived := create(editor, workitemcontract.CreateWorkItemInput{TypeID: creatorType, Title: "我创建且已归档的旧工作项"})
 	archived, err = world.WorkItems.SetRecordArchived(ctx, workItemActorForAPITest(t, admin), project.ID, archived.ID, lifecycleFixtureRevision(t, world, admin, project.ID, archived.ID), true)
 	must(t, err)
-	roleItem := create(admin, workitemkit.CreateWorkItemInput{
+	roleItem := create(admin, workitemcontract.CreateWorkItemInput{
 		TypeID: "delivery", Title: "由当前流程负责人管理旧实例",
 		RoleAssignments: map[string][]string{"lead": {editor.MemberID}},
 	})
 	remove(admin, legacy)
-	assertItems(list(editor, workitemkit.RecordPageQuery{}))
+	assertItems(list(editor, workitemcontract.RecordPageQuery{}))
 	requireDomainError(t, world.WorkItems.DeleteRecord(ctx, workItemActorForAPITest(t, editor), project.ID, mine.ID, lifecycleFixtureRevision(t, world, editor, project.ID, mine.ID)), http.StatusForbidden, "record_action_forbidden")
 	_, err = world.WorkItems.RestoreRecordFromRecycleBin(ctx, workItemActorForAPITest(t, editor), project.ID, legacy.ID, recycleFixtureRevision(t, world, editor, project.ID, legacy.ID))
 	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
-	assertItems(list(admin, workitemkit.RecordPageQuery{}), legacy)
+	assertItems(list(admin, workitemcontract.RecordPageQuery{}), legacy)
 
 	liveDraft, err := world.Definition.ProjectDefinitionDraft(ctx, definitionActorForAPITest(t, admin), project.ID)
 	must(t, err)
@@ -167,15 +167,15 @@ func TestRecordRecyclePermissionsOnPostgres(t *testing.T) {
 	}
 	_, err = publishAPITestDefinition(ctx, world.Definition, definitionActorForAPITest(t, admin), project.ID, draft)
 	must(t, err)
-	assertItems(list(editor, workitemkit.RecordPageQuery{}))
+	assertItems(list(editor, workitemcontract.RecordPageQuery{}))
 	_, err = world.WorkItems.SetRecordArchived(ctx, workItemActorForAPITest(t, editor), project.ID, mine.ID, lifecycleFixtureRevision(t, world, editor, project.ID, mine.ID), true)
 	requireDomainError(t, err, http.StatusForbidden, "record_action_forbidden")
 	_, err = world.WorkItems.SetRecordArchived(ctx, workItemActorForAPITest(t, editor), project.ID, archived.ID, lifecycleFixtureRevision(t, world, editor, project.ID, archived.ID), false)
 	requireDomainError(t, err, http.StatusForbidden, "record_action_forbidden")
 
-	other := create(admin, workitemkit.CreateWorkItemInput{TypeID: creatorType, Title: "其他创建人的可读工作项"})
+	other := create(admin, workitemcontract.CreateWorkItemInput{TypeID: creatorType, Title: "其他创建人的可读工作项"})
 	requireDomainError(t, world.WorkItems.DeleteRecord(ctx, workItemActorForAPITest(t, editor), project.ID, other.ID, lifecycleFixtureRevision(t, world, editor, project.ID, other.ID)), http.StatusForbidden, "record_action_forbidden")
-	groupItem := create(admin, workitemkit.CreateWorkItemInput{
+	groupItem := create(admin, workitemcontract.CreateWorkItemInput{
 		TypeID: groupType, Title: "由指派成员删除、由权限组恢复", AssigneeIDs: []string{editor.MemberID},
 	})
 	requireDomainError(t, world.WorkItems.DeleteRecord(ctx, workItemActorForAPITest(t, otherEditor), project.ID, groupItem.ID, lifecycleFixtureRevision(t, world, otherEditor, project.ID, groupItem.ID)), http.StatusForbidden, "record_action_forbidden")
@@ -192,7 +192,7 @@ func TestRecordRecyclePermissionsOnPostgres(t *testing.T) {
 			t.Fatalf("delete preview did not match enforcement for %s: %+v", expected.actor.MemberID, preview.Record)
 		}
 	}
-	private := create(admin, workitemkit.CreateWorkItemInput{TypeID: hiddenType, Title: "宽动作授权不可替代行可见性"})
+	private := create(admin, workitemcontract.CreateWorkItemInput{TypeID: hiddenType, Title: "宽动作授权不可替代行可见性"})
 	requireDomainError(t, world.WorkItems.DeleteRecord(ctx, workItemActorForAPITest(t, editor), project.ID, private.ID, lifecycleFixtureRevision(t, world, editor, project.ID, private.ID)), http.StatusNotFound, "record_not_found")
 	requireDomainError(t, world.WorkItems.DeleteRecord(ctx, workItemActorForAPITest(t, viewer), project.ID, groupItem.ID, lifecycleFixtureRevision(t, world, viewer, project.ID, groupItem.ID)), http.StatusForbidden, "project_admin_required")
 	requireDomainError(t, world.WorkItems.DeleteRecord(ctx, workItemActorForAPITest(t, app), project.ID, groupItem.ID, lifecycleFixtureRevision(t, world, app, project.ID, groupItem.ID)), http.StatusForbidden, "application_operation_forbidden")
@@ -205,20 +205,20 @@ func TestRecordRecyclePermissionsOnPostgres(t *testing.T) {
 	remove(admin, groupItem)
 	remove(admin, private)
 
-	first := list(editor, workitemkit.RecordPageQuery{Limit: 1})
+	first := list(editor, workitemcontract.RecordPageQuery{Limit: 1})
 	assertItems(first, groupItem)
 	if first.NextCursor == "" || first.Items[0].DeletedByMemberID != admin.MemberID {
 		t.Fatalf("first authorized row lost cursor or its deletion author: %+v", first)
 	}
-	last := list(editor, workitemkit.RecordPageQuery{Limit: 1, Cursor: first.NextCursor})
+	last := list(editor, workitemcontract.RecordPageQuery{Limit: 1, Cursor: first.NextCursor})
 	assertItems(last, mine)
 	if last.NextCursor != "" {
 		t.Fatalf("hidden rows created a continuation: %+v", last)
 	}
-	_, err = world.WorkItems.RecordRecycleBin(ctx, workItemActorForAPITest(t, otherEditor), project.ID, workitemkit.RecordPageQuery{Limit: 1, Cursor: first.NextCursor})
+	_, err = world.WorkItems.RecordRecycleBin(ctx, workItemActorForAPITest(t, otherEditor), project.ID, workitemcontract.RecordPageQuery{Limit: 1, Cursor: first.NextCursor})
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
-	assertItems(list(otherEditor, workitemkit.RecordPageQuery{Limit: 1}))
-	for _, item := range []workitemkit.Record{private, other, legacy} {
+	assertItems(list(otherEditor, workitemcontract.RecordPageQuery{Limit: 1}))
+	for _, item := range []workitemcontract.Record{private, other, legacy} {
 		_, err = world.WorkItems.RestoreRecordFromRecycleBin(ctx, workItemActorForAPITest(t, editor), project.ID, item.ID, recycleFixtureRevision(t, world, editor, project.ID, item.ID))
 		requireDomainError(t, err, http.StatusNotFound, "record_not_found")
 	}
@@ -226,7 +226,7 @@ func TestRecordRecyclePermissionsOnPostgres(t *testing.T) {
 		actor testworld.Actor
 		code  string
 	}{{viewer, "project_admin_required"}, {app, "application_operation_forbidden"}} {
-		_, err = world.WorkItems.RecordRecycleBin(ctx, workItemActorForAPITest(t, denied.actor), project.ID, workitemkit.RecordPageQuery{})
+		_, err = world.WorkItems.RecordRecycleBin(ctx, workItemActorForAPITest(t, denied.actor), project.ID, workitemcontract.RecordPageQuery{})
 		requireDomainError(t, err, http.StatusForbidden, denied.code)
 		_, err = world.WorkItems.RestoreRecordFromRecycleBin(ctx, workItemActorForAPITest(t, denied.actor), project.ID, groupItem.ID, recycleFixtureRevision(t, world, denied.actor, project.ID, groupItem.ID))
 		requireDomainError(t, err, http.StatusForbidden, denied.code)
@@ -235,26 +235,26 @@ func TestRecordRecyclePermissionsOnPostgres(t *testing.T) {
 		Name: group.Name, Active: true, Revision: group.Revision, MemberIDs: []string{viewer.MemberID},
 	})
 	must(t, err)
-	assertItems(list(editor, workitemkit.RecordPageQuery{}), mine)
+	assertItems(list(editor, workitemcontract.RecordPageQuery{}), mine)
 	_, err = world.WorkItems.RestoreRecordFromRecycleBin(ctx, workItemActorForAPITest(t, editor), project.ID, groupItem.ID, recycleFixtureRevision(t, world, editor, project.ID, groupItem.ID))
 	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
 	group, err = world.Definition.UpdateSpaceUserGroup(ctx, definitionActorForAPITest(t, admin), space.ID, group.ID, identitycontract.UpdateTenantPermissionGroupInput{
 		Name: group.Name, Active: true, Revision: group.Revision, MemberIDs: []string{editor.MemberID, viewer.MemberID},
 	})
 	must(t, err)
-	assertItems(list(editor, workitemkit.RecordPageQuery{}), groupItem, mine)
+	assertItems(list(editor, workitemcontract.RecordPageQuery{}), groupItem, mine)
 	assertPermissionGroupRevocationOverlap(t, db, editor, project.ID, group.ID, http.StatusNotFound, "record_not_found", func(ctx context.Context) error {
 		_, err := world.WorkItems.RestoreRecordFromRecycleBin(ctx, workItemActorForAPITest(t, editor), project.ID, groupItem.ID, recycleFixtureRevision(t, world, editor, project.ID, groupItem.ID))
 		return err
 	})
 	_, err = world.WorkItems.Record(ctx, workItemActorForAPITest(t, admin), project.ID, groupItem.ID)
 	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
-	assertItems(list(editor, workitemkit.RecordPageQuery{}), mine)
+	assertItems(list(editor, workitemcontract.RecordPageQuery{}), mine)
 	_, err = world.Definition.UpdateSpaceUserGroup(ctx, definitionActorForAPITest(t, admin), space.ID, group.ID, identitycontract.UpdateTenantPermissionGroupInput{
 		Name: group.Name, Active: true, Revision: group.Revision, MemberIDs: []string{editor.MemberID, viewer.MemberID},
 	})
 	must(t, err)
-	assertItems(list(editor, workitemkit.RecordPageQuery{}), groupItem, mine)
+	assertItems(list(editor, workitemcontract.RecordPageQuery{}), groupItem, mine)
 	if entry := recover(editor, groupItem); !entry.Revision.Valid() || entry.ArchivedAt != nil {
 		t.Fatalf("group authorization did not recover the original active item: %+v", entry)
 	}
@@ -262,13 +262,13 @@ func TestRecordRecyclePermissionsOnPostgres(t *testing.T) {
 	if entry := recover(editor, archived); entry.ArchivedAt == nil || !entry.ArchivedAt.Equal(*archived.ArchivedAt) {
 		t.Fatalf("recover authorization changed ordinary archive state: %+v", entry)
 	}
-	archivePage, err := world.WorkItems.ArchivedRecords(ctx, workItemActorForAPITest(t, editor), project.ID, workitemkit.RecordPageQuery{})
+	archivePage, err := world.WorkItems.ArchivedRecords(ctx, workItemActorForAPITest(t, editor), project.ID, workitemcontract.RecordPageQuery{})
 	must(t, err)
-	if !slices.ContainsFunc(archivePage.Items, func(item workitemkit.Record) bool { return item.ID == archived.ID }) {
+	if !slices.ContainsFunc(archivePage.Items, func(item workitemcontract.Record) bool { return item.ID == archived.ID }) {
 		t.Fatalf("recover authorization did not return the work item to the archive: %+v", archivePage.Items)
 	}
 	remove(admin, roleItem)
-	assertItems(list(editor, workitemkit.RecordPageQuery{}), roleItem, mine)
+	assertItems(list(editor, workitemcontract.RecordPageQuery{}), roleItem, mine)
 	if entry := recover(editor, roleItem); !entry.Revision.Valid() {
 		t.Fatalf("current workflow role did not recover the original workflow instance: %+v", entry)
 	}
@@ -281,15 +281,15 @@ func TestRecordRecyclePermissionsOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = world.WorkItems.RestoreRecordFromRecycleBin(ctx, workItemActorForAPITest(t, editor), project.ID, mine.ID, recycleFixtureRevision(t, world, editor, project.ID, mine.ID))
 	requireDomainError(t, err, http.StatusForbidden, "project_admin_required")
-	_, err = world.WorkItems.RecordRecycleBin(ctx, workItemActorForAPITest(t, editor), project.ID, workitemkit.RecordPageQuery{})
+	_, err = world.WorkItems.RecordRecycleBin(ctx, workItemActorForAPITest(t, editor), project.ID, workitemcontract.RecordPageQuery{})
 	requireDomainError(t, err, http.StatusForbidden, "project_admin_required")
 	_, err = world.Definition.SetProjectMember(ctx, definitionActorForAPITest(t, admin), project.ID, editor.MemberID, "editor")
 	must(t, err)
-	assertItems(list(editor, workitemkit.RecordPageQuery{}), mine)
+	assertItems(list(editor, workitemcontract.RecordPageQuery{}), mine)
 	recover(editor, mine)
-	assertItems(list(editor, workitemkit.RecordPageQuery{}))
-	parent := create(editor, workitemkit.CreateWorkItemInput{TypeID: creatorType, Title: "有受限依赖的工作项"})
-	child := create(admin, workitemkit.CreateWorkItemInput{TypeID: "private-child", OwnerID: parent.ID, Title: "编辑者不可见的子任务"})
+	assertItems(list(editor, workitemcontract.RecordPageQuery{}))
+	parent := create(editor, workitemcontract.CreateWorkItemInput{TypeID: creatorType, Title: "有受限依赖的工作项"})
+	child := create(admin, workitemcontract.CreateWorkItemInput{TypeID: "private-child", OwnerID: parent.ID, Title: "编辑者不可见的子任务"})
 	_, err = world.WorkItems.Record(ctx, workItemActorForAPITest(t, editor), project.ID, child.ID)
 	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
 	err = world.WorkItems.DeleteRecord(ctx, workItemActorForAPITest(t, editor), project.ID, parent.ID, lifecycleFixtureRevision(t, world, editor, project.ID, parent.ID))

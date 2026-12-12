@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"ones.local/backend/internal/authz"
 	domainplanning "ones.local/backend/internal/domain/planning"
+	"ones.local/backend/internal/kernel/authz"
 )
 
 func TestWorkCalendarAndScheduleRequestValidation(t *testing.T) {

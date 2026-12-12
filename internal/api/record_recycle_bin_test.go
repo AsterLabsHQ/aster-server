@@ -9,12 +9,12 @@ import (
 	"testing"
 	"time"
 
-	"ones.local/backend/internal/authz"
+	"ones.local/backend/internal/contracts/viewscontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	domainworkitem "ones.local/backend/internal/domain/workitem"
+	"ones.local/backend/internal/kernel/authz"
 	"ones.local/backend/internal/platform/errs"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/viewskit"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
 )
 
 type recordRecycleBinHTTPStore struct {
@@ -22,8 +22,8 @@ type recordRecycleBinHTTPStore struct {
 	actor               testworld.Actor
 	method              string
 	projectID, recordID string
-	revision            workitemkit.WorkItemRevision
-	query               viewskit.RecordPageQuery
+	revision            workitemcontract.WorkItemRevision
+	query               viewscontract.RecordPageQuery
 	calls               int
 	page                domainworkitem.RecordRecycleBinPage
 	entry               domainworkitem.RecordRecycleBinEntry
@@ -34,24 +34,24 @@ func (s *recordRecycleBinHTTPStore) ResolveApplicationToken(ctx context.Context,
 	return (&applicationHTTPTestStore{}).ResolveApplicationToken(ctx, token)
 }
 
-func (s *recordRecycleBinHTTPStore) capture(actor testworld.Actor, method, projectID, recordID string, revision workitemkit.WorkItemRevision) {
+func (s *recordRecycleBinHTTPStore) capture(actor testworld.Actor, method, projectID, recordID string, revision workitemcontract.WorkItemRevision) {
 	s.actor, s.method = actor, method
 	s.projectID, s.recordID, s.revision = projectID, recordID, revision
 	s.calls++
 }
 
-func (s *recordRecycleBinHTTPStore) DeleteRecord(_ context.Context, actor domainworkitem.Actor, projectID, recordID string, revision workitemkit.WorkItemRevision) error {
+func (s *recordRecycleBinHTTPStore) DeleteRecord(_ context.Context, actor domainworkitem.Actor, projectID, recordID string, revision workitemcontract.WorkItemRevision) error {
 	s.capture(workItemActorPrincipal(actor), http.MethodDelete, projectID, recordID, revision)
 	return s.err
 }
 
-func (s *recordRecycleBinHTTPStore) RecordRecycleBin(_ context.Context, actor domainworkitem.Actor, projectID string, query viewskit.RecordPageQuery) (domainworkitem.RecordRecycleBinPage, error) {
+func (s *recordRecycleBinHTTPStore) RecordRecycleBin(_ context.Context, actor domainworkitem.Actor, projectID string, query viewscontract.RecordPageQuery) (domainworkitem.RecordRecycleBinPage, error) {
 	s.capture(workItemActorPrincipal(actor), http.MethodGet, projectID, "", "")
 	s.query = query
 	return s.page, s.err
 }
 
-func (s *recordRecycleBinHTTPStore) RestoreRecordFromRecycleBin(_ context.Context, actor domainworkitem.Actor, projectID, recordID string, revision workitemkit.WorkItemRevision) (domainworkitem.RecordRecycleBinEntry, error) {
+func (s *recordRecycleBinHTTPStore) RestoreRecordFromRecycleBin(_ context.Context, actor domainworkitem.Actor, projectID, recordID string, revision workitemcontract.WorkItemRevision) (domainworkitem.RecordRecycleBinEntry, error) {
 	s.capture(workItemActorPrincipal(actor), http.MethodPost, projectID, recordID, revision)
 	return s.entry, s.err
 }

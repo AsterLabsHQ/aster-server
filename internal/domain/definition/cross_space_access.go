@@ -6,16 +6,16 @@ import (
 	"errors"
 	"slices"
 
-	"ones.local/backend/internal/authzread"
-	"ones.local/backend/internal/crossspacekit"
+	"ones.local/backend/internal/contracts/crossspacecontract"
+	"ones.local/backend/internal/kernel/authzread"
 	"ones.local/backend/internal/platform/errs"
 )
 
 // CrossSpaceRelationAccess binds space and endpoint authority to the relation transaction.
-func CrossSpaceRelationAccess() crossspacekit.RelationCollaborators {
-	return crossspacekit.RelationCollaborators{
+func CrossSpaceRelationAccess() crossspacecontract.RelationCollaborators {
+	return crossspacecontract.RelationCollaborators{
 		LockTenantDirectory: lockCrossSpaceTenantDirectory,
-		RequireSpaceAdmin: func(ctx context.Context, tx *sql.Tx, actor crossspacekit.Actor, spaceID string) error {
+		RequireSpaceAdmin: func(ctx context.Context, tx *sql.Tx, actor crossspacecontract.Actor, spaceID string) error {
 			subject, err := crossSpaceDefinitionActor(actor)
 			if err != nil {
 				return err
@@ -23,16 +23,16 @@ func CrossSpaceRelationAccess() crossspacekit.RelationCollaborators {
 			_, err = requireSpaceAdmin(ctx, tx, subject, spaceID, false)
 			return err
 		},
-		RequireSpaceAccess: func(ctx context.Context, tx *sql.Tx, actor crossspacekit.Actor, spaceID string) error {
+		RequireSpaceAccess: func(ctx context.Context, tx *sql.Tx, actor crossspacecontract.Actor, spaceID string) error {
 			_, err := crossSpaceCandidateSpace(ctx, tx, actor, spaceID)
 			return err
 		},
-		RequireEndpointProjectAdmin: func(ctx context.Context, tx *sql.Tx, actor crossspacekit.Actor, endpoint crossspacekit.CrossSpaceRelationEndpoint) error {
+		RequireEndpointProjectAdmin: func(ctx context.Context, tx *sql.Tx, actor crossspacecontract.Actor, endpoint crossspacecontract.CrossSpaceRelationEndpoint) error {
 			_, err := requireCrossSpaceConfigAdmin(ctx, tx, actor, endpoint.ProjectID, false)
 			return err
 		},
 		RequireProposalTargetRead: requireCrossSpaceProposalTargetRead,
-		ValidateEndpoint: func(ctx context.Context, tx *sql.Tx, actor crossspacekit.Actor, endpoint crossspacekit.CrossSpaceRelationEndpoint) error {
+		ValidateEndpoint: func(ctx context.Context, tx *sql.Tx, actor crossspacecontract.Actor, endpoint crossspacecontract.CrossSpaceRelationEndpoint) error {
 			_, _, _, err := readCrossSpaceRelationEndpoint(ctx, tx, actor, endpoint, true)
 			return err
 		},
@@ -41,7 +41,7 @@ func CrossSpaceRelationAccess() crossspacekit.RelationCollaborators {
 	}
 }
 
-func crossSpaceDefinitionActor(actor crossspacekit.Actor) (Actor, error) {
+func crossSpaceDefinitionActor(actor crossspacecontract.Actor) (Actor, error) {
 	subject, bearer, err := actor.Credentials()
 	return Actor{Subject: subject, Bearer: bearer, RequestID: actor.RequestID}, err
 }
@@ -50,7 +50,7 @@ func lockCrossSpaceTenantDirectory(ctx context.Context, tx *sql.Tx, tenantID str
 	return lockTenantDirectory(ctx, tx, tenantID, false)
 }
 
-func requireCrossSpaceConfigAdmin(ctx context.Context, tx *sql.Tx, actor crossspacekit.Actor, projectID string, write bool) (int64, error) {
+func requireCrossSpaceConfigAdmin(ctx context.Context, tx *sql.Tx, actor crossspacecontract.Actor, projectID string, write bool) (int64, error) {
 	subject, err := crossSpaceDefinitionActor(actor)
 	if err != nil {
 		return 0, err
@@ -58,7 +58,7 @@ func requireCrossSpaceConfigAdmin(ctx context.Context, tx *sql.Tx, actor crosssp
 	return requireConfigAdmin(ctx, tx, subject, projectID, write)
 }
 
-func crossSpaceCandidateSpace(ctx context.Context, tx *sql.Tx, actor crossspacekit.Actor, spaceID string) (Space, error) {
+func crossSpaceCandidateSpace(ctx context.Context, tx *sql.Tx, actor crossspacecontract.Actor, spaceID string) (Space, error) {
 	subject, err := crossSpaceDefinitionActor(actor)
 	if err != nil {
 		return Space{}, err
@@ -66,7 +66,7 @@ func crossSpaceCandidateSpace(ctx context.Context, tx *sql.Tx, actor crossspacek
 	return spaceAccess(ctx, tx, subject, spaceID, false)
 }
 
-func requireCrossSpaceProposalTargetRead(ctx context.Context, tx *sql.Tx, actor crossspacekit.Actor, endpoint crossspacekit.CrossSpaceRelationEndpoint) error {
+func requireCrossSpaceProposalTargetRead(ctx context.Context, tx *sql.Tx, actor crossspacecontract.Actor, endpoint crossspacecontract.CrossSpaceRelationEndpoint) error {
 	subject, err := crossSpaceDefinitionActor(actor)
 	if err != nil {
 		return err
@@ -105,7 +105,7 @@ func requireLockedCrossSpaceSpacePair(rows *sql.Rows, err error) error {
 	return nil
 }
 
-func readCrossSpaceRelationEndpoint(ctx context.Context, tx *sql.Tx, actor crossspacekit.Actor, endpoint crossspacekit.CrossSpaceRelationEndpoint,
+func readCrossSpaceRelationEndpoint(ctx context.Context, tx *sql.Tx, actor crossspacecontract.Actor, endpoint crossspacecontract.CrossSpaceRelationEndpoint,
 	lockGroups bool,
 ) (int64, ProjectDefinition, ProjectWorkItemType, error) {
 	subject, err := crossSpaceDefinitionActor(actor)
@@ -140,7 +140,7 @@ func readCrossSpaceRelationEndpoint(ctx context.Context, tx *sql.Tx, actor cross
 
 // The caller supplies authorization separately. Sync catalogs only read the
 // definition covered by the endpoint administrator's grant.
-func readCrossSpaceEndpointDefinition(ctx context.Context, tx *sql.Tx, tenantID string, endpoint crossspacekit.CrossSpaceRelationEndpoint) (int64, ProjectDefinition, ProjectWorkItemType, error) {
+func readCrossSpaceEndpointDefinition(ctx context.Context, tx *sql.Tx, tenantID string, endpoint crossspacecontract.CrossSpaceRelationEndpoint) (int64, ProjectDefinition, ProjectWorkItemType, error) {
 	var revision int64
 	err := tx.QueryRowContext(ctx, `SELECT COALESCE((
 		SELECT revision FROM project_config_revisions

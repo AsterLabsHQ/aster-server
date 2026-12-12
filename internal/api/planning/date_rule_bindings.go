@@ -7,8 +7,8 @@ import (
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 
-	"ones.local/backend/internal/authz"
-	"ones.local/backend/internal/planningkit"
+	"ones.local/backend/internal/contracts/planningcontract"
+	"ones.local/backend/internal/kernel/authz"
 	platformid "ones.local/backend/internal/platform/id"
 )
 
@@ -27,7 +27,7 @@ func (h *Handler) DateRuleBindingsRoutes() []ActorRoute {
 	}
 }
 
-func (h *Handler) projectCrossProjectDateRuleBindings(ctx kratoshttp.Context, actor planningkit.Actor) error {
+func (h *Handler) projectCrossProjectDateRuleBindings(ctx kratoshttp.Context, actor planningcontract.Actor) error {
 	if h.dateRuleBindings == nil {
 		return h.handleError(ctx, actor.RequestID, errors.New("date rule bindings service not configured"))
 	}
@@ -38,23 +38,23 @@ func (h *Handler) projectCrossProjectDateRuleBindings(ctx kratoshttp.Context, ac
 	return ctx.JSON(http.StatusOK, result)
 }
 
-func (h *Handler) replaceProjectCrossProjectDateRuleBindings(ctx kratoshttp.Context, actor planningkit.Actor) error {
+func (h *Handler) replaceProjectCrossProjectDateRuleBindings(ctx kratoshttp.Context, actor planningcontract.Actor) error {
 	var input struct {
-		ExpectedRevision       *int64                                    `json:"expectedRevision"`
-		ExpectedConfigRevision *int64                                    `json:"expectedConfigRevision,omitempty"`
-		Bindings               []planningkit.CrossProjectDateRuleBinding `json:"bindings"`
+		ExpectedRevision       *int64                                         `json:"expectedRevision"`
+		ExpectedConfigRevision *int64                                         `json:"expectedConfigRevision,omitempty"`
+		Bindings               []planningcontract.CrossProjectDateRuleBinding `json:"bindings"`
 	}
 	if !h.readJSONWithValidator(ctx, maxConfigPlanningJSONBody, validateReplaceProjectCrossProjectDateRuleBindingsJSON, &input) {
 		return nil
 	}
 	if input.ExpectedRevision == nil || *input.ExpectedRevision < 0 || input.Bindings == nil ||
 		(input.ExpectedConfigRevision != nil && *input.ExpectedConfigRevision < 1) {
-		return h.writeError(ctx, http.StatusBadRequest, planningkit.InvalidProjectCrossProjectDateRuleBindingsCode, "supply valid revisions and a bindings array", nil)
+		return h.writeError(ctx, http.StatusBadRequest, planningcontract.InvalidProjectCrossProjectDateRuleBindingsCode, "supply valid revisions and a bindings array", nil)
 	}
 	if h.dateRuleBindings == nil {
 		return h.handleError(ctx, actor.RequestID, errors.New("date rule bindings service not configured"))
 	}
-	result, err := h.dateRuleBindings.ReplaceProjectCrossProjectDateRuleBindings(ctx, actor, ctx.Vars().Get("projectId"), planningkit.ReplaceProjectCrossProjectDateRuleBindingsInput{
+	result, err := h.dateRuleBindings.ReplaceProjectCrossProjectDateRuleBindings(ctx, actor, ctx.Vars().Get("projectId"), planningcontract.ReplaceProjectCrossProjectDateRuleBindingsInput{
 		ExpectedRevision:       *input.ExpectedRevision,
 		ExpectedConfigRevision: input.ExpectedConfigRevision,
 		Bindings:               input.Bindings,
@@ -82,18 +82,18 @@ func validateReplaceProjectCrossProjectDateRuleBindingsJSON(raw []byte) error {
 // replacement and project creation requests.
 func ValidateCrossProjectDateRuleBindingArray(value json.RawMessage) error {
 	var entries []json.RawMessage
-	if json.Unmarshal(value, &entries) != nil || entries == nil || len(entries) > planningkit.MaxProjectCrossProjectDateRuleBindings {
+	if json.Unmarshal(value, &entries) != nil || entries == nil || len(entries) > planningcontract.MaxProjectCrossProjectDateRuleBindings {
 		return errors.New("plan entries require a bounded array")
 	}
 	for _, raw := range entries {
 		if err := validateObjectProperties(raw, "workflowId", "key", "projectId", "rootRecordId", "activityId"); err != nil {
 			return err
 		}
-		var binding planningkit.CrossProjectDateRuleBinding
+		var binding planningcontract.CrossProjectDateRuleBinding
 		if err := json.Unmarshal(raw, &binding); err != nil {
 			return err
 		}
-		_, _, validActivity := planningkit.ParsePlanActivityEndpoint(binding.ActivityID)
+		_, _, validActivity := planningcontract.ParsePlanActivityEndpoint(binding.ActivityID)
 		if !planningIdentifierPattern.MatchString(binding.WorkflowID) ||
 			!planningIdentifierPattern.MatchString(binding.Key) ||
 			!planningIdentifierPattern.MatchString(binding.ProjectID) ||

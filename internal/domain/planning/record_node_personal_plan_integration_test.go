@@ -8,14 +8,14 @@ import (
 	"strings"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/planning"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/planningfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/planningfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestRecordNodePersonalPlanOnPostgres(t *testing.T) {
@@ -51,7 +51,7 @@ func TestRecordNodePersonalPlanOnPostgres(t *testing.T) {
 		_, err := repo.Definition.SetProjectMember(ctx, definitionActorForTest(admin), project.ID, member.MemberID, "editor")
 		must(t, err)
 	}
-	item, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemkit.CreateWorkItemInput{Title: "多人计划", TypeID: "delivery",
+	item, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemcontract.CreateWorkItemInput{Title: "多人计划", TypeID: "delivery",
 		RoleAssignments: map[string][]string{"lead": {first.MemberID, second.MemberID}, "developer": {first.MemberID}}}, "")
 	must(t, err)
 	plans := repo.Planning
@@ -99,7 +99,7 @@ func TestRecordNodePersonalPlanOnPostgres(t *testing.T) {
 		!requireNodeState(t, otherFlow, "intake", "active").CanReadPersonalPlan {
 		t.Fatal("node-flow planning capability did not match the current read boundary")
 	}
-	hidden, err := repo.WorkItems.UpdateRecord(ctx, workItemActor(admin), project.ID, item.ID, workitemkit.UpdateRecordTxInput{Revision: item.Revision,
+	hidden, err := repo.WorkItems.UpdateRecord(ctx, workItemActor(admin), project.ID, item.ID, workitemcontract.UpdateRecordTxInput{Revision: item.Revision,
 		Values: map[string]json.RawMessage{"private-note": json.RawMessage(`"hidden correction"`)},
 	})
 	must(t, err)
@@ -185,7 +185,7 @@ func TestRecordNodePersonalPlanOnPostgres(t *testing.T) {
 	secondBeforeRoleChange := read(second)
 	currentRecord, err := repo.WorkItems.Record(ctx, workItemActor(admin), project.ID, item.ID)
 	must(t, err)
-	updated, err := repo.WorkItems.UpdateRecord(ctx, workItemActor(admin), project.ID, item.ID, workitemkit.UpdateRecordTxInput{Revision: currentRecord.Revision,
+	updated, err := repo.WorkItems.UpdateRecord(ctx, workItemActor(admin), project.ID, item.ID, workitemcontract.UpdateRecordTxInput{Revision: currentRecord.Revision,
 		RoleAssignments: map[string][]string{"lead": {second.MemberID}, "developer": {first.MemberID}},
 	})
 	must(t, err)
@@ -195,7 +195,7 @@ func TestRecordNodePersonalPlanOnPostgres(t *testing.T) {
 	}
 	_, err = write(second, secondBeforeRoleChange, nil)
 	requireDomainError(t, err, http.StatusConflict, "stale_revision")
-	_, err = repo.WorkItems.UpdateRecord(ctx, workItemActor(admin), project.ID, item.ID, workitemkit.UpdateRecordTxInput{Revision: updated.Revision,
+	_, err = repo.WorkItems.UpdateRecord(ctx, workItemActor(admin), project.ID, item.ID, workitemcontract.UpdateRecordTxInput{Revision: updated.Revision,
 		RoleAssignments: map[string][]string{"lead": {first.MemberID, second.MemberID}, "developer": {first.MemberID}},
 	})
 	must(t, err)
@@ -214,8 +214,8 @@ func TestRecordNodePersonalPlanOnPostgres(t *testing.T) {
 		beforeMigration := read(first)
 		currentRecord, err := repo.WorkItems.Record(ctx, workItemActor(admin), project.ID, item.ID)
 		must(t, err)
-		migration := workitemkit.RecordWorkflowMigrationInput{ExpectedConfigRevision: projectConfig.Revision,
-			Records: []workitemkit.RecordWorkflowMigrationRecordInput{{RecordID: item.ID, ExpectedRevision: currentRecord.WorkItemRevision, TargetWorkflowID: workflowID}},
+		migration := workitemcontract.RecordWorkflowMigrationInput{ExpectedConfigRevision: projectConfig.Revision,
+			Records: []workitemcontract.RecordWorkflowMigrationRecordInput{{RecordID: item.ID, ExpectedRevision: currentRecord.WorkItemRevision, TargetWorkflowID: workflowID}},
 		}
 		preview, err := repo.WorkItems.PreviewRecordWorkflowMigration(ctx, workItemActor(admin), project.ID, migration)
 		must(t, err)
@@ -256,7 +256,7 @@ func TestRecordNodePersonalPlanOnPostgres(t *testing.T) {
 	}
 	_, err = write(first, retained, scheduleA)
 	requireDomainError(t, err, http.StatusForbidden, "node_personal_plan_edit_forbidden")
-	newItem, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemkit.CreateWorkItemInput{Title: "新版排期", TypeID: "delivery"}, "")
+	newItem, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemcontract.CreateWorkItemInput{Title: "新版排期", TypeID: "delivery"}, "")
 	must(t, err)
 	newPlan, err := plans.GetRecordNodePersonalPlan(ctx, planningActor(admin), project.ID, newItem.ID, "intake")
 	must(t, err)

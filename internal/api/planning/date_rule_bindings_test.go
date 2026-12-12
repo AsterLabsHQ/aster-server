@@ -9,8 +9,8 @@ import (
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 
-	"ones.local/backend/internal/authz"
-	"ones.local/backend/internal/planningkit"
+	"ones.local/backend/internal/contracts/planningcontract"
+	"ones.local/backend/internal/kernel/authz"
 )
 
 func TestDateRuleBindingsAndPersonalPlanAdapterRoutes(t *testing.T) {
@@ -21,15 +21,15 @@ func TestDateRuleBindingsAndPersonalPlanAdapterRoutes(t *testing.T) {
 	const planRev = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 
 	stub := &stubPlanningService{
-		dateRuleBindings: planningkit.ProjectCrossProjectDateRuleBindings{
+		dateRuleBindings: planningcontract.ProjectCrossProjectDateRuleBindings{
 			Revision:       1,
 			ConfigRevision: 3,
-			Bindings:       []planningkit.CrossProjectDateRuleBinding{},
-			Slots:          []planningkit.ProjectCrossProjectDateRuleSlot{{WorkflowID: "flow", Key: "upstream"}},
+			Bindings:       []planningcontract.CrossProjectDateRuleBinding{},
+			Slots:          []planningcontract.ProjectCrossProjectDateRuleSlot{{WorkflowID: "flow", Key: "upstream"}},
 		},
-		personalPlan: planningkit.RecordNodePersonalPlan{
-			Mode:           planningkit.NodeScheduleModePerPerson,
-			ConfiguredMode: planningkit.NodeScheduleModePerPerson,
+		personalPlan: planningcontract.RecordNodePersonalPlan{
+			Mode:           planningcontract.NodeScheduleModePerPerson,
+			ConfiguredMode: planningcontract.NodeScheduleModePerPerson,
 			RecordRevision: recRev,
 			Revision:       planRev,
 		},
@@ -39,7 +39,7 @@ func TestDateRuleBindingsAndPersonalPlanAdapterRoutes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	actor := planningkit.Actor{Subject: member, RequestID: "0123456789abcdef0123456789abcdef"}
+	actor := planningcontract.Actor{Subject: member, RequestID: "0123456789abcdef0123456789abcdef"}
 
 	h := NewHandler(nil, WithService(stub))
 	dateRoutes := h.DateRuleBindingsRoutes()

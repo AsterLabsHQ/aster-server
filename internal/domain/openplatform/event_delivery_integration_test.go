@@ -10,12 +10,12 @@ import (
 	"testing"
 	"time"
 
-	"ones.local/backend/internal/authz"
 	"ones.local/backend/internal/domain/openplatform"
-	"ones.local/backend/internal/eventkit"
+	"ones.local/backend/internal/kernel/authz"
+	"ones.local/backend/internal/kernel/events"
 	platformdb "ones.local/backend/internal/platform/db"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/webhook"
+	"ones.local/backend/internal/platform/webhook"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
 )
 
 const publishedConfigEvent = "project.config_published"
@@ -80,7 +80,7 @@ func (f eventTestFixture) stageEvent(tx *sql.Tx, eventID string, visible bool, o
 	if err != nil {
 		return err
 	}
-	if err := eventkit.AppendProjectAuditAndOutboxTx(f.ctx, tx, eventkit.ProjectAuditAndOutboxEntry{
+	if err := events.AppendProjectAuditAndOutboxTx(f.ctx, tx, events.ProjectAuditAndOutboxEntry{
 		EventID: eventID, TenantID: f.owner.TenantID(), ProjectID: f.project, ActorMemberID: f.owner.MemberID(),
 		RequestID: eventID, EventType: publishedConfigEvent, SchemaVersion: 1, ResourceType: "project_config",
 		ResourceID: f.project, ResourceRevision: 1, Details: []byte(`{}`), Payload: event, CustomerPayload: event,
@@ -288,7 +288,7 @@ func TestSubscriptionActivationWaitsForProjectStreamFenceOnPostgres(t *testing.T
 			defer fence.Rollback()
 			var blocker int
 			mustOpenPlatform(t, fence.QueryRowContext(ctx, `SELECT pg_backend_pid()`).Scan(&blocker))
-			head, err := eventkit.LockProjectStream(ctx, fence, f.owner.TenantID(), f.project)
+			head, err := events.LockProjectStream(ctx, fence, f.owner.TenantID(), f.project)
 			mustOpenPlatform(t, err)
 			if mode == "pull" && head != 0 {
 				t.Fatalf("expected the initial stream fence to be at zero, got %d", head)

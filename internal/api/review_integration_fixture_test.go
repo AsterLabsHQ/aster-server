@@ -5,23 +5,23 @@ import (
 	"slices"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/definitioncontract"
+	"ones.local/backend/internal/contracts/reviewcontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/openplatform"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/errs"
-	"ones.local/backend/internal/reviewkit"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
-const unmatchedWorkItemRevision workitemkit.WorkItemRevision = "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+const unmatchedWorkItemRevision workitemcontract.WorkItemRevision = "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
 
-func reviewTestActor(t *testing.T, actor testworld.Actor) reviewkit.Actor {
+func reviewTestActor(t *testing.T, actor testworld.Actor) reviewcontract.Actor {
 	t.Helper()
 	subject := identityTestSubject(t, actor)
 	bearer, _ := actor.InstallationBearer()
-	return reviewkit.Actor{Subject: subject, Bearer: bearer, RequestID: actor.RequestID}
+	return reviewcontract.Actor{Subject: subject, Bearer: bearer, RequestID: actor.RequestID}
 }
 
 func testSubscriptionActor(t *testing.T, actor testworld.Actor) openplatform.EventActor {
@@ -41,13 +41,13 @@ func issueReviewSubscriber(t *testing.T, platform *openplatform.Service, credent
 	return testworld.ObserveActor(bearer.Subject(), bearer, "event-subscription-integration")
 }
 
-func createAPITestProjectInOwnSpace(t *testing.T, world *projectfixture.World, owner testworld.Actor, input configmodel.CreateProjectInput) (definitionkit.Project, error) {
+func createAPITestProjectInOwnSpace(t *testing.T, world *projectfixture.World, owner testworld.Actor, input configmodel.CreateProjectInput) (definitioncontract.Project, error) {
 	t.Helper()
 	ctx := t.Context()
 	actor := definitionActorForAPITest(t, owner)
 	space, err := world.Definition.CreateSpace(ctx, actor, input.Name)
 	if err != nil {
-		return definitionkit.Project{}, err
+		return definitioncontract.Project{}, err
 	}
 	input.SpaceID = space.ID
 	return world.Definition.CreateProject(ctx, actor, input)
@@ -92,7 +92,7 @@ func decodeReviewNodeFlow(raw json.RawMessage, err error) (configmodel.RecordNod
 	return flow, json.Unmarshal(raw, &flow)
 }
 
-func currentWorkItemRevision(t *testing.T, world *projectfixture.World, actor testworld.Actor, projectID, recordID string) workitemkit.WorkItemRevision {
+func currentWorkItemRevision(t *testing.T, world *projectfixture.World, actor testworld.Actor, projectID, recordID string) workitemcontract.WorkItemRevision {
 	t.Helper()
 	item, err := world.WorkItems.Record(t.Context(), workItemActorForAPITest(t, actor), projectID, recordID)
 	must(t, err)
@@ -102,7 +102,7 @@ func currentWorkItemRevision(t *testing.T, world *projectfixture.World, actor te
 	return item.WorkItemRevision
 }
 
-func lifecycleFixtureRevision(t *testing.T, world *projectfixture.World, actor testworld.Actor, projectID, recordID string) workitemkit.WorkItemRevision {
+func lifecycleFixtureRevision(t *testing.T, world *projectfixture.World, actor testworld.Actor, projectID, recordID string) workitemcontract.WorkItemRevision {
 	t.Helper()
 	if actor.IsApplication() {
 		return unmatchedWorkItemRevision
@@ -120,7 +120,7 @@ func lifecycleFixtureRevision(t *testing.T, world *projectfixture.World, actor t
 	}
 	var cursor string
 	for {
-		page, err := world.WorkItems.ArchivedRecords(t.Context(), subject, projectID, workitemkit.RecordPageQuery{Cursor: cursor})
+		page, err := world.WorkItems.ArchivedRecords(t.Context(), subject, projectID, workitemcontract.RecordPageQuery{Cursor: cursor})
 		if err != nil {
 			if public, ok := errs.As(err); !ok || public.Status < 400 || public.Status >= 500 {
 				t.Fatal(err)
@@ -142,12 +142,12 @@ func lifecycleFixtureRevision(t *testing.T, world *projectfixture.World, actor t
 	}
 }
 
-func recycleFixtureRevision(t *testing.T, world *projectfixture.World, actor testworld.Actor, projectID, recordID string) workitemkit.WorkItemRevision {
+func recycleFixtureRevision(t *testing.T, world *projectfixture.World, actor testworld.Actor, projectID, recordID string) workitemcontract.WorkItemRevision {
 	t.Helper()
 	subject := workItemActorForAPITest(t, actor)
 	var cursor string
 	for {
-		page, err := world.WorkItems.RecordRecycleBin(t.Context(), subject, projectID, workitemkit.RecordPageQuery{Cursor: cursor})
+		page, err := world.WorkItems.RecordRecycleBin(t.Context(), subject, projectID, workitemcontract.RecordPageQuery{Cursor: cursor})
 		if err != nil {
 			if public, ok := errs.As(err); !ok || public.Status < 400 || public.Status >= 500 {
 				t.Fatal(err)

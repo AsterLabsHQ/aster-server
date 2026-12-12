@@ -5,8 +5,8 @@ import (
 	"context"
 	"slices"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 )
 
 func normalizeCreateRecordInitialLinks(links []CreateRecordInitialLink) ([]CreateRecordInitialLink, error) {
@@ -144,7 +144,7 @@ func (s *Service) insertInitialRecordLinks(ctx context.Context, access recordAcc
 	for _, item := range pending {
 		_, sourceNew := newRecords[item.link.SourceID]
 		_, targetNew := newRecords[item.link.TargetID]
-		capacity := workitemkit.LinkCapacity{
+		capacity := workitemcontract.LinkCapacity{
 			SourceKnown:    sourceNew || item.link.SourceID == newParentID,
 			TargetKnown:    targetNew || item.link.TargetID == newParentID,
 			HierarchyKnown: allHierarchyEndpointsNew,

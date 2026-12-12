@@ -6,13 +6,13 @@ import (
 	"slices"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/planning"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestPlanDeliverableGenerationOnPostgres(t *testing.T) {
@@ -68,7 +68,7 @@ func TestPlanDeliverableGenerationOnPostgres(t *testing.T) {
 				wantRecords, wantArtifacts, records, created, artifacts)
 		}
 	}
-	input := workitemkit.CreateWorkItemInput{TypeID: "delivery", Title: "交付计划",
+	input := workitemcontract.CreateWorkItemInput{TypeID: "delivery", Title: "交付计划",
 		RoleAssignments: map[string][]string{"lead": {owner.MemberID}}}
 	memberInput := input
 	memberInput.RoleAssignments = nil
@@ -95,7 +95,7 @@ func TestPlanDeliverableGenerationOnPostgres(t *testing.T) {
 	}
 	assertCreationCounts(2, 1)
 
-	child, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemkit.CreateWorkItemInput{TypeID: "task", OwnerID: root.ID, Title: "交付任务"}, "create-artifact-task")
+	child, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemcontract.CreateWorkItemInput{TypeID: "task", OwnerID: root.ID, Title: "交付任务"}, "create-artifact-task")
 	must(t, err)
 	assertCreationCounts(4, 2)
 	planFor := func(actor testworld.Actor) planning.RecordPlan {
@@ -164,7 +164,7 @@ func TestPlanDeliverableGenerationOnPostgres(t *testing.T) {
 	artifact, err := repo.WorkItems.Record(ctx, workItemActor(admin), project.ID, taskArtifact.RecordID)
 	must(t, err)
 	accepted := "accepted"
-	_, err = repo.WorkItems.UpdateRecord(ctx, workItemActor(admin), project.ID, artifact.ID, workitemkit.UpdateRecordTxInput{Revision: artifact.Revision, Status: &accepted})
+	_, err = repo.WorkItems.UpdateRecord(ctx, workItemActor(admin), project.ID, artifact.ID, workitemcontract.UpdateRecordTxInput{Revision: artifact.Revision, Status: &accepted})
 	must(t, err)
 	completed := rowFor(planFor(observer), taskRowID).GeneratedDeliverables
 	if len(completed) != 1 || completed[0].Status != accepted || completed[0].StatusName != "已通过" || completed[0].StatusCategory != "done" {

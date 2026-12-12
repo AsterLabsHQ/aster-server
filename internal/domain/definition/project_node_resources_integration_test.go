@@ -5,12 +5,12 @@ import (
 	"slices"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestProjectNodeResourcesOnPostgres(t *testing.T) {
@@ -112,7 +112,7 @@ func TestProjectNodeResourcesOnPostgres(t *testing.T) {
 		Name: "采用首个审核模板", SpaceID: source.ID, TemplateID: template.ID, TemplateRevision: first.Revision,
 	})
 	must(t, err)
-	_, err = repo.WorkItems.CreateRecord(ctx, workItemActor(owner), project.ID, workitemkit.CreateWorkItemInput{Title: "旧流程实例", TypeID: "issue"}, "")
+	_, err = repo.WorkItems.CreateRecord(ctx, workItemActor(owner), project.ID, workitemcontract.CreateWorkItemInput{Title: "旧流程实例", TypeID: "issue"}, "")
 	must(t, err)
 }
 

@@ -7,13 +7,13 @@ import (
 	"slices"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/viewscontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/testworld/workitemfixture"
-	"ones.local/backend/internal/viewskit"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
+	"ones.local/backend/internal/tools/testworld/workitemfixture"
 )
 
 func TestLocalRelatedViewSavedFilterCandidatesOnPostgres(t *testing.T) {
@@ -30,7 +30,7 @@ func TestLocalRelatedViewSavedFilterCandidatesOnPostgres(t *testing.T) {
 		Sources: []configmodel.ProjectDetailRelatedViewSource{
 			{ID: "preferred", Name: "优先来源", RelationID: preferredRelation, Direction: "outbound"},
 			{ID: sourceID, Name: "可挂接来源", RelationID: primaryRelation, Direction: "outbound",
-				Filter: &viewskit.RecordQueryFilter{FieldID: "review", Operator: "eq", Value: json.RawMessage(`"include"`)}},
+				Filter: &viewscontract.RecordQueryFilter{FieldID: "review", Operator: "eq", Value: json.RawMessage(`"include"`)}},
 		},
 		Columns: []configmodel.ProjectRelatedViewColumn{{Kind: "title"}, {Kind: "field", ID: "decision", Name: "评审", FieldKind: "text",
 			Mappings: []configmodel.ProjectRelatedViewColumnMapping{
@@ -57,11 +57,11 @@ func TestLocalRelatedViewSavedFilterCandidatesOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = repo.Definition.SetProjectMember(ctx, definitionActorForAPITest(t, admin), project.ID, editor.MemberID, "editor")
 	must(t, err)
-	anchor, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemkit.CreateWorkItemInput{TypeID: "request", Title: "请求"}, "")
+	anchor, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemcontract.CreateWorkItemInput{TypeID: "request", Title: "请求"}, "")
 	must(t, err)
-	issue := func(title, review, alternate string) workitemkit.Record {
+	issue := func(title, review, alternate string) workitemcontract.Record {
 		t.Helper()
-		row, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemkit.CreateWorkItemInput{TypeID: "issue", Title: title,
+		row, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemcontract.CreateWorkItemInput{TypeID: "issue", Title: title,
 			Values: map[string]json.RawMessage{
 				"review": json.RawMessage(`"` + review + `"`), "alternate-review": json.RawMessage(`"` + alternate + `"`),
 			},
@@ -73,18 +73,18 @@ func TestLocalRelatedViewSavedFilterCandidatesOnPostgres(t *testing.T) {
 	adjustable := issue("pick adjustable", "exclude", "exclude")
 	newest := issue("pick newest", "include", "exclude")
 	preferred := issue("pick rejected by prior edge", "include", "exclude")
-	_, err = repo.WorkItems.CreateLink(ctx, workItemActorForAPITest(t, admin), project.ID, workitemkit.CreateLinkInput{RelationID: preferredRelation, SourceID: anchor.ID, TargetID: preferred.ID})
+	_, err = repo.WorkItems.CreateLink(ctx, workItemActorForAPITest(t, admin), project.ID, workitemcontract.CreateLinkInput{RelationID: preferredRelation, SourceID: anchor.ID, TargetID: preferred.ID})
 	must(t, err)
 	for i := range 50 {
 		issue(fmt.Sprintf("padding %d", i), "include", "include")
 	}
 	config, err := repo.Definition.Config(ctx, definitionActorForAPITest(t, admin), project.ID)
 	must(t, err)
-	operations := &workitemfixture.RecordRelatedViewOperations{Filter: &viewskit.RecordQueryFilter{All: []viewskit.RecordQueryFilter{
+	operations := &workitemfixture.RecordRelatedViewOperations{Filter: &viewscontract.RecordQueryFilter{All: []viewscontract.RecordQueryFilter{
 		{FieldID: "decision", Operator: "eq", Value: json.RawMessage(`"include"`)},
 		{FieldID: "title", Operator: "contains", Value: json.RawMessage(`"pick"`)},
 	}}}
-	settings, err := repo.Views.PutRecordRelatedViewSettings(ctx, viewFixtureActor(t, editor), project.ID, anchor.ID, viewID, viewskit.RecordRelatedViewSettingsInput{
+	settings, err := repo.Views.PutRecordRelatedViewSettings(ctx, viewFixtureActor(t, editor), project.ID, anchor.ID, viewID, viewscontract.RecordRelatedViewSettingsInput{
 		ExpectedConfigRevision: config.Revision, ExpectedFormID: formID, Operations: operations,
 	})
 	must(t, err)
@@ -134,7 +134,7 @@ func TestLocalRelatedViewSavedFilterCandidatesOnPostgres(t *testing.T) {
 	if got := counts(); got != before || after.Revision != adjustable.Revision || string(after.Values["review"]) != `"exclude"` {
 		t.Fatalf("candidate selection changed persistent state: %+v, before=%v after=%v", after, before, got)
 	}
-	_, err = repo.Views.PutRecordRelatedViewSettings(ctx, viewFixtureActor(t, editor), project.ID, anchor.ID, viewID, viewskit.RecordRelatedViewSettingsInput{
+	_, err = repo.Views.PutRecordRelatedViewSettings(ctx, viewFixtureActor(t, editor), project.ID, anchor.ID, viewID, viewscontract.RecordRelatedViewSettingsInput{
 		ExpectedConfigRevision: config.Revision, ExpectedFormID: formID, ExpectedRevision: settings.Revision, ResetToDefaults: true,
 	})
 	must(t, err)

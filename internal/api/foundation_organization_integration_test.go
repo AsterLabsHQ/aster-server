@@ -15,18 +15,18 @@ import (
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 
 	"ones.local/backend/internal/api"
-	"ones.local/backend/internal/automationkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	querymetrics "ones.local/backend/internal/app/query/metrics"
+	queryworkitem "ones.local/backend/internal/app/query/workitem"
+	"ones.local/backend/internal/contracts/automationcontract"
+	"ones.local/backend/internal/contracts/viewscontract"
 	"ones.local/backend/internal/domain/identity"
 	"ones.local/backend/internal/domain/planning"
+	"ones.local/backend/internal/kernel/configmodel"
 	platformdb "ones.local/backend/internal/platform/db"
-	querymetrics "ones.local/backend/internal/query/metrics"
-	queryworkitem "ones.local/backend/internal/query/workitem"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/notificationfixture"
-	"ones.local/backend/internal/testworld/openplatformfixture"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/viewskit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/notificationfixture"
+	"ones.local/backend/internal/tools/testworld/openplatformfixture"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
 )
 
 type organizationFixture struct {
@@ -124,10 +124,10 @@ func TestFoundationOrganizationIsolationOnPostgres(t *testing.T) {
 			}
 		}
 		author := viewsActorForAPITest(t, owner)
-		view := authzWorldResult(views.CreateView(ctx, author, project.ID, viewskit.ViewInput{Name: slug, TypeID: "ticket-world", Visibility: "shared", Mode: "metrics"})).require(t)
-		chart := authzWorldResult(views.CreateProjectViewMetricChart(ctx, author, project.ID, view.ID, viewskit.MetricChartInput{
-			Name: slug, Display: viewskit.MetricChartDisplay{Type: "indicator"},
-			Query: viewskit.PanoramaMetricQueryInput{Measures: []viewskit.PanoramaMetricMeasure{{ID: "count", Operation: "count"}}},
+		view := authzWorldResult(views.CreateView(ctx, author, project.ID, viewscontract.ViewInput{Name: slug, TypeID: "ticket-world", Visibility: "shared", Mode: "metrics"})).require(t)
+		chart := authzWorldResult(views.CreateProjectViewMetricChart(ctx, author, project.ID, view.ID, viewscontract.MetricChartInput{
+			Name: slug, Display: viewscontract.MetricChartDisplay{Type: "indicator"},
+			Query: viewscontract.PanoramaMetricQueryInput{Measures: []viewscontract.PanoramaMetricMeasure{{ID: "count", Operation: "count"}}},
 		})).require(t)
 		org.chartPath = "/open/v1/projects/" + project.ID + "/views/" + view.ID + "/charts/" + chart.ID
 		credential := installMetricDigestExecutor(t, platform, owner, project)
@@ -136,19 +136,19 @@ func TestFoundationOrganizationIsolationOnPostgres(t *testing.T) {
 		channel := authzWorldResult(notifications.CreateSpaceNotificationChannel(ctx, identityTestSubject(t, owner), owner.RequestID, space.ID, notificationfixture.CreateNotificationChannelInput{
 			Name: slug, Kind: "feishu_bot", EndpointURL: org.endpoint,
 		})).require(t)
-		input := automationkit.AutomationRuleInput{
+		input := automationcontract.AutomationRuleInput{
 			Name: slug, Enabled: true, InstallationID: credential.Installation.ID,
-			Trigger: automationkit.AutomationTrigger{EventType: "automation.recurring_scheduled", Schedule: &automationkit.AutomationSchedule{
+			Trigger: automationcontract.AutomationTrigger{EventType: "automation.recurring_scheduled", Schedule: &automationcontract.AutomationSchedule{
 				Frequency: "day", Every: 1, StartDate: start, LocalTime: "09:00", TimeZone: scheduleZone,
 			}},
-			Action: automationkit.AutomationAction{Kind: "send_metric_digest", MemberIDs: []string{recipient.MemberID},
-				Charts: []viewskit.MetricChartRef{{Kind: "project_view", ProjectID: project.ID, ViewID: view.ID, ChartID: chart.ID}}},
+			Action: automationcontract.AutomationAction{Kind: "send_metric_digest", MemberIDs: []string{recipient.MemberID},
+				Charts: []viewscontract.MetricChartRef{{Kind: "project_view", ProjectID: project.ID, ViewID: view.ID, ChartID: chart.ID}}},
 		}
 		actor := metricDigestAutomationActor(t, owner)
 		authzWorldResult(automations.PutAutomationRule(ctx, actor, project.ID, "inbox", input)).require(t)
 		input.Action.MemberIDs, input.Action.ChannelID = nil, channel.Channel.ID
 		authzWorldResult(automations.PutAutomationRule(ctx, actor, project.ID, "channel", input)).require(t)
-		preview := authzWorldResult(automations.PreviewAutomationRule(ctx, actor, project.ID, "inbox", automationkit.AutomationPreviewInput{})).require(t)
+		preview := authzWorldResult(automations.PreviewAutomationRule(ctx, actor, project.ID, "inbox", automationcontract.AutomationPreviewInput{})).require(t)
 		if preview.ScheduledFor == nil || preview.Status != "would_apply" || (!due.IsZero() && !preview.ScheduledFor.Equal(due)) {
 			t.Fatalf("expected a common schedule, got %+v", preview)
 		}

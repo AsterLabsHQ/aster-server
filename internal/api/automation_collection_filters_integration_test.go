@@ -11,14 +11,14 @@ import (
 	"time"
 
 	"ones.local/backend/internal/api"
-	"ones.local/backend/internal/automationkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
-	"ones.local/backend/internal/planningkit"
+	"ones.local/backend/internal/contracts/automationcontract"
+	"ones.local/backend/internal/contracts/planningcontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestAutomationCollectionWorkflowFiltersOnPostgres(t *testing.T) {
@@ -49,7 +49,7 @@ func TestAutomationCollectionWorkflowFiltersOnPostgres(t *testing.T) {
 		Name: "流程筛选验收", SpaceID: space.ID}, definition)
 	must(t, err)
 	must(t, world.BootstrapTenantAdmin(ctx, admin.TenantID, admin.MemberID))
-	scopes := automationkit.ExecutorScopes()
+	scopes := automationcontract.ExecutorScopes()
 	installed := installAutomationApp(t, world, admin, project, "流程筛选执行者", "editor", scopes)
 	server := memberTestHandler(t, world, admin, api.Config{})
 	location, err := time.LoadLocation("Asia/Shanghai")
@@ -85,9 +85,9 @@ func TestAutomationCollectionWorkflowFiltersOnPostgres(t *testing.T) {
 			"action": map[string]any{"kind": "set_fields", "values": map[string]any{"evidence": "批次命中"}},
 		}
 	}
-	put := func(id string, input map[string]any) automationkit.AutomationRule {
+	put := func(id string, input map[string]any) automationcontract.AutomationRule {
 		t.Helper()
-		var saved automationkit.AutomationRule
+		var saved automationcontract.AutomationRule
 		must(t, json.Unmarshal(request(http.MethodPut, id, input, http.StatusOK), &saved))
 		return saved
 	}
@@ -121,9 +121,9 @@ func TestAutomationCollectionWorkflowFiltersOnPostgres(t *testing.T) {
 		"kind": "date_window", "source": "node_planned_start_date", "workflowId": "delivery-flow", "nodeId": "review", "fromDays": -3, "toDays": -3,
 	}))
 
-	createIssue := func(title, launchDay string, reviewing bool) workitemkit.Record {
+	createIssue := func(title, launchDay string, reviewing bool) workitemcontract.Record {
 		t.Helper()
-		input := workitemkit.CreateWorkItemInput{TypeID: "issue", Title: title}
+		input := workitemcontract.CreateWorkItemInput{TypeID: "issue", Title: title}
 		if launchDay != "" {
 			value, err := json.Marshal(launchDay)
 			must(t, err)
@@ -133,7 +133,7 @@ func TestAutomationCollectionWorkflowFiltersOnPostgres(t *testing.T) {
 		must(t, err)
 		if reviewing {
 			next := "reviewing"
-			record, err = world.WorkItems.UpdateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, record.ID, workitemkit.UpdateRecordTxInput{Revision: record.Revision, Status: &next})
+			record, err = world.WorkItems.UpdateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, record.ID, workitemcontract.UpdateRecordTxInput{Revision: record.Revision, Status: &next})
 			must(t, err)
 		}
 		return record
@@ -147,22 +147,22 @@ func TestAutomationCollectionWorkflowFiltersOnPostgres(t *testing.T) {
 	brokenDate := createIssue("旧格式的错误日期", day, true)
 	seedMalformedAutomationLaunchDate(t, ctx, db, admin.TenantID, project.ID, brokenDate.ID, "old-broken-date")
 
-	createDelivery := func(title, workflow, planned string) workitemkit.Record {
+	createDelivery := func(title, workflow, planned string) workitemcontract.Record {
 		t.Helper()
-		input := workitemkit.CreateWorkItemInput{TypeID: "delivery", Title: title, WorkflowID: workflow,
+		input := workitemcontract.CreateWorkItemInput{TypeID: "delivery", Title: title, WorkflowID: workflow,
 			RoleAssignments: map[string][]string{"lead": {admin.MemberID}, "qa": {admin.MemberID}}}
 		if planned != "" {
-			input.Schedule = &workitemkit.Schedule{StartDate: planned, DueDate: planned}
+			input.Schedule = &workitemcontract.Schedule{StartDate: planned, DueDate: planned}
 		}
 		record, err := world.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, input, "")
 		must(t, err)
 		return record
 	}
-	act := func(id, node, action string) workitemkit.RecordNodeFlow {
+	act := func(id, node, action string) workitemcontract.RecordNodeFlow {
 		t.Helper()
 		flow, err := world.Nodes.RecordNodeFlow(ctx, workItemActorForAPITest(t, admin), project.ID, id)
 		must(t, err)
-		input := workitemkit.RecordNodeActionInput{Revision: requireNodeState(t, flow, node, "active").ActionRevision, Attempt: 1, Action: action}
+		input := workitemcontract.RecordNodeActionInput{Revision: requireNodeState(t, flow, node, "active").ActionRevision, Attempt: 1, Action: action}
 		if action == "return" {
 			input.TargetNodeID, input.Reason = "intake", "重新流转"
 		}
@@ -173,12 +173,12 @@ func TestAutomationCollectionWorkflowFiltersOnPostgres(t *testing.T) {
 	running := createDelivery("正在进行的复核", "delivery-flow", day)
 	runningOther := createDelivery("不同流程的同名活动节点", "other-flow", day)
 	waiting := createDelivery("复核尚未开始", "delivery-flow", day)
-	for _, record := range []workitemkit.Record{running, runningOther, waiting} {
-		_, err := world.Planning.UpdateRecordPlan(ctx, planningActorForAPITest(t, admin), project.ID, record.ID, planningkit.UpdateRecordPlanInput{
+	for _, record := range []workitemcontract.Record{running, runningOther, waiting} {
+		_, err := world.Planning.UpdateRecordPlan(ctx, planningActorForAPITest(t, admin), project.ID, record.ID, planningcontract.UpdateRecordPlanInput{
 			RecordRevision: automationPlanRootRevision(t, world, admin, project.ID, record.ID), SettingsRevision: automationPlanSettingsRevision(t, world, admin, project.ID, record.ID),
-			RecordPlanSettings: planningkit.RecordPlanSettings{NodeSchedules: []planningkit.RecordPlanNodeSchedule{{
+			RecordPlanSettings: planningcontract.RecordPlanSettings{NodeSchedules: []planningcontract.RecordPlanNodeSchedule{{
 				NodeID: "review",
-				Schedule: planningkit.Schedule{
+				Schedule: planningcontract.Schedule{
 					StartDate: base.AddDate(0, 0, -3).Format(time.DateOnly),
 					DueDate:   base.AddDate(0, 0, -2).Format(time.DateOnly),
 				},
@@ -188,7 +188,7 @@ func TestAutomationCollectionWorkflowFiltersOnPostgres(t *testing.T) {
 	}
 	act(running.ID, "intake", "confirm")
 	act(runningOther.ID, "intake", "confirm")
-	complete := func(title, timestamp string) workitemkit.Record {
+	complete := func(title, timestamp string) workitemcontract.Record {
 		t.Helper()
 		record := createDelivery(title, "delivery-flow", "")
 		act(record.ID, "intake", "confirm")
@@ -244,7 +244,7 @@ func TestAutomationCollectionWorkflowFiltersOnPostgres(t *testing.T) {
 	}
 	verifyPreview := func(ruleID string, want ...string) {
 		t.Helper()
-		var result automationkit.AutomationCollectionPreview
+		var result automationcontract.AutomationCollectionPreview
 		must(t, json.Unmarshal(request(http.MethodGet, ruleID+"/collection-preview", nil, http.StatusOK), &result))
 		if result.FilterDate != day || result.NextScheduledFor == nil || result.Truncated {
 			t.Fatalf("unexpected relative preview boundary: %+v", result)
@@ -289,7 +289,7 @@ func TestAutomationCollectionWorkflowFiltersOnPostgres(t *testing.T) {
 	}
 	verifyRuns := func(ruleID string, scheduled time.Time, want ...string) {
 		t.Helper()
-		var page automationkit.AutomationRunPage
+		var page automationcontract.AutomationRunPage
 		must(t, json.Unmarshal(request(http.MethodGet, ruleID+"/runs", nil, http.StatusOK), &page))
 		var ids []string
 		for _, run := range page.Items {

@@ -7,9 +7,9 @@ import (
 	"fmt"
 	"slices"
 
-	"ones.local/backend/internal/definitionkit/configengine"
-	"ones.local/backend/internal/viewskit"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/contracts/viewscontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configengine"
 )
 
 func requireNoMatchRow(row *sql.Row, code, message string) error {
@@ -86,7 +86,7 @@ func (scope configScope) checkFields(ctx context.Context, previous, next Type) e
 			return conflict("immutable_field_key", "已发布字段的键保持固定，可修改字段名称")
 		}
 		if !stays || old.Kind != current.Kind {
-			if old.Kind == workitemkit.AttachmentFieldKind {
+			if old.Kind == workitemcontract.AttachmentFieldKind {
 				if err := scope.checkPinnedAttachmentForms(ctx, previous.ID, old.ID, ""); err != nil {
 					return err
 				}
@@ -101,7 +101,7 @@ func (scope configScope) checkFields(ctx context.Context, previous, next Type) e
 			}
 			continue
 		}
-		if current.Kind == workitemkit.CompoundFieldKind {
+		if current.Kind == workitemcontract.CompoundFieldKind {
 			if err := scope.checkCompoundField(ctx, previous.ID, old, current); err != nil {
 				return err
 			}
@@ -169,7 +169,7 @@ func (scope configScope) checkCompoundField(ctx context.Context, typeID string, 
 		}
 	}
 	valid, err := scope.storedFieldValuesMatchWith(ctx, typeID, current.ID, true, func(raw json.RawMessage) bool {
-		if workitemkit.ValidateSnapshotFieldValue(current, raw) != nil {
+		if workitemcontract.ValidateSnapshotFieldValue(current, raw) != nil {
 			return false
 		}
 		if len(changedKinds) != 0 {
@@ -269,7 +269,7 @@ func (scope configScope) checkHistoricalField(ctx context.Context, typeID string
 
 func (scope configScope) storedFieldValuesMatch(ctx context.Context, typeID string, field Field, onlyPresent bool) (bool, error) {
 	return scope.storedFieldValuesMatchWith(ctx, typeID, field.ID, onlyPresent, func(raw json.RawMessage) bool {
-		return workitemkit.ValidateSnapshotFieldValue(field, raw) == nil
+		return workitemcontract.ValidateSnapshotFieldValue(field, raw) == nil
 	})
 }
 
@@ -358,7 +358,7 @@ func (scope configScope) checkPinnedAttachmentForms(ctx context.Context, typeID,
 	WHERE (r.tenant_id, r.project_id, r.type_id) = ($1, $2, $3)
 		AND (CASE WHEN $5::uuid IS NULL THEN r.archived_at IS NULL AND r.deleted_at IS NULL ELSE r.id = $5 END)`,
 		scope.tenant, scope.project, typeID, retiringFieldID,
-		sql.NullString{String: restoringRecordID, Valid: restoringRecordID != ""}, workitemkit.AttachmentFieldKind, workitemkit.MaxRecordAttachments)
+		sql.NullString{String: restoringRecordID, Valid: restoringRecordID != ""}, workitemcontract.AttachmentFieldKind, workitemcontract.MaxRecordAttachments)
 	if err != nil {
 		return err
 	}
@@ -369,7 +369,7 @@ func (scope configScope) checkPinnedAttachmentForms(ctx context.Context, typeID,
 		if err := rows.Scan(&rawFlow, &status, &rawForms, &rawAttempts); err != nil {
 			return err
 		}
-		var flow workitemkit.RecordFlowSnapshot
+		var flow workitemcontract.RecordFlowSnapshot
 		var forms []string
 		var attempts []configengine.RecordNodeAttempt
 		if err := json.Unmarshal(rawFlow, &flow); err != nil {
@@ -385,7 +385,7 @@ func (scope configScope) checkPinnedAttachmentForms(ctx context.Context, typeID,
 		for _, form := range forms {
 			blocked[form] = true
 		}
-		if configengine.PinnedAttachmentFormReachable(flow, status, workitemkit.RecordNodeState{Attempts: attempts}, blocked) {
+		if configengine.PinnedAttachmentFormReachable(flow, status, workitemcontract.RecordNodeState{Attempts: attempts}, blocked) {
 			return conflict("pinned_attachment_field_in_use", "工作项的固定流程仍需要当前附件字段。请保留字段或完成该流程后再修改配置或恢复工作项")
 		}
 	}
@@ -450,8 +450,8 @@ func (scope configScope) checkRecordHierarchyPublication(ctx context.Context, pr
 	return nil
 }
 
-func scanSavedViewRow(row scanner, withAccessMode bool) (viewskit.SavedView, error) {
-	var view viewskit.SavedView
+func scanSavedViewRow(row scanner, withAccessMode bool) (viewscontract.SavedView, error) {
+	var view viewscontract.SavedView
 	var revision int64
 	var raw []byte
 	targets := []any{&view.ID, &revision, &raw}
@@ -459,11 +459,11 @@ func scanSavedViewRow(row scanner, withAccessMode bool) (viewskit.SavedView, err
 		targets = append(targets, &view.AccessMode)
 	}
 	if err := row.Scan(targets...); err != nil {
-		return viewskit.SavedView{}, err
+		return viewscontract.SavedView{}, err
 	}
 	var settings configengine.StoredProjectViewSettings
 	if err := json.Unmarshal(raw, &settings); err != nil {
-		return viewskit.SavedView{}, err
+		return viewscontract.SavedView{}, err
 	}
 	view.ViewInput, view.TreeBinding = settings.ViewInput, settings.TreeBinding
 	view.RecordIDs, view.Access = nil, nil
@@ -472,19 +472,19 @@ func scanSavedViewRow(row scanner, withAccessMode bool) (viewskit.SavedView, err
 	return view, nil
 }
 
-func readTemplateUpgradeProjectViewsTx(ctx context.Context, scope configScope) ([]viewskit.SavedView, error) {
+func readTemplateUpgradeProjectViewsTx(ctx context.Context, scope configScope) ([]viewscontract.SavedView, error) {
 	rows, err := scope.tx.QueryContext(ctx, `SELECT id, revision, settings, access_mode FROM project_views
 		WHERE (tenant_id,project_id)=($1,$2) AND visibility='shared' AND deleted_at IS NULL ORDER BY id`, scope.args()...)
-	return querySpaceRows(rows, err, func(row scanner) (viewskit.SavedView, error) {
+	return querySpaceRows(rows, err, func(row scanner) (viewscontract.SavedView, error) {
 		return scanSavedViewRow(row, true)
 	})
 }
 
-func readViewCatalogAtReleaseTx(ctx context.Context, tx *sql.Tx, tenantID, projectID string, views []viewskit.SavedView, types map[string]Type, definition *ProjectDefinition) (configengine.ViewCatalog, error) {
+func readViewCatalogAtReleaseTx(ctx context.Context, tx *sql.Tx, tenantID, projectID string, views []viewscontract.SavedView, types map[string]Type, definition *ProjectDefinition) (configengine.ViewCatalog, error) {
 	return readViewCatalogAtRelease(ctx, tx, tenantID, projectID, views, types, definition, false)
 }
 
-func readViewCatalogAtRelease(ctx context.Context, tx *sql.Tx, tenantID, projectID string, views []viewskit.SavedView, types map[string]Type, definition *ProjectDefinition, requireReferencedHistory bool) (configengine.ViewCatalog, error) {
+func readViewCatalogAtRelease(ctx context.Context, tx *sql.Tx, tenantID, projectID string, views []viewscontract.SavedView, types map[string]Type, definition *ProjectDefinition, requireReferencedHistory bool) (configengine.ViewCatalog, error) {
 	result := configengine.ViewCatalog{Definition: definition, Types: types, WorkflowStatuses: configengine.ViewWorkflowStatuses(definition)}
 	var withAssignee bool
 	var lineIDs []string
@@ -579,13 +579,13 @@ func (scope configScope) checkModuleDefaultViews(ctx context.Context, previous, 
 	rows, err := scope.tx.QueryContext(ctx, `SELECT id, revision, settings FROM project_views
 		WHERE tenant_id = $1 AND project_id = $2 AND visibility = 'shared' AND deleted_at IS NULL AND id = ANY($3::text[])`,
 		scope.args(ids)...)
-	views, err := querySpaceRows(rows, err, func(row scanner) (viewskit.SavedView, error) {
+	views, err := querySpaceRows(rows, err, func(row scanner) (viewscontract.SavedView, error) {
 		return scanSavedViewRow(row, false)
 	})
 	if err != nil {
 		return err
 	}
-	byID := indexBy(views, func(view viewskit.SavedView) string { return view.ID })
+	byID := indexBy(views, func(view viewscontract.SavedView) string { return view.ID })
 	for _, module := range next.Modules {
 		if module.DefaultViewID != "" && byID[module.DefaultViewID].TypeID != module.TypeID {
 			return invalid("invalid_module_default_view", fmt.Sprintf("模块「%s」的默认视图须为本项目内同类型的共享视图", module.Name))
@@ -633,7 +633,7 @@ func (scope configScope) checkDefinitionViews(ctx context.Context, previous, nex
 	rows, err := scope.tx.QueryContext(ctx, `SELECT id, revision, settings FROM project_views
 		WHERE tenant_id = $1 AND project_id = $2 AND visibility = 'shared' AND deleted_at IS NULL
 		ORDER BY id`, scope.args()...)
-	views, err := querySpaceRows(rows, err, func(row scanner) (viewskit.SavedView, error) {
+	views, err := querySpaceRows(rows, err, func(row scanner) (viewscontract.SavedView, error) {
 		return scanSavedViewRow(row, false)
 	})
 	if err != nil || len(views) == 0 {
@@ -669,13 +669,13 @@ func (scope configScope) checkDefinitionViews(ctx context.Context, previous, nex
 }
 
 func (scope configScope) checkTemplateUpgradeViews(ctx context.Context, previousConfig, nextConfig ProjectConfig,
-	prior, target *ProjectDefinition, previous []viewskit.SavedView, nextViews []TemplateViewSnapshot,
+	prior, target *ProjectDefinition, previous []viewscontract.SavedView, nextViews []TemplateViewSnapshot,
 ) error {
-	previousByID := indexBy(previous, func(view viewskit.SavedView) string { return view.ID })
-	next := make([]viewskit.SavedView, 0, len(nextViews))
-	byID := make(map[string]viewskit.SavedView, len(nextViews))
+	previousByID := indexBy(previous, func(view viewscontract.SavedView) string { return view.ID })
+	next := make([]viewscontract.SavedView, 0, len(nextViews))
+	byID := make(map[string]viewscontract.SavedView, len(nextViews))
 	for _, view := range nextViews {
-		item := viewskit.SavedView{ID: view.SourceID, ViewInput: view.ViewInput}
+		item := viewscontract.SavedView{ID: view.SourceID, ViewInput: view.ViewInput}
 		if item.ID == "" || byID[item.ID].ID != "" || item.Visibility != "shared" || item.Access != nil || item.RecordIDs != nil {
 			return invalid("invalid_template_upgrade_view", "模板升级包含无效的共享视图设置")
 		}
@@ -739,7 +739,7 @@ func (scope configScope) checkTemplateUpgradeViews(ctx context.Context, previous
 	return nil
 }
 
-func (scope configScope) checkTemplateUpgradeViewRetirements(ctx context.Context, previous []viewskit.SavedView, next map[string]viewskit.SavedView) error {
+func (scope configScope) checkTemplateUpgradeViewRetirements(ctx context.Context, previous []viewscontract.SavedView, next map[string]viewscontract.SavedView) error {
 	var retiring []string
 	for _, view := range previous {
 		if next[view.ID].ID != "" {

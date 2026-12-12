@@ -7,8 +7,8 @@ import (
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 
-	"ones.local/backend/internal/authz"
-	"ones.local/backend/internal/automationkit"
+	"ones.local/backend/internal/contracts/automationcontract"
+	"ones.local/backend/internal/kernel/authz"
 )
 
 func (h *Handler) listAutomationRules(ctx kratoshttp.Context, subject authz.Subject, requestID string) error {
@@ -18,7 +18,7 @@ func (h *Handler) listAutomationRules(ctx kratoshttp.Context, subject authz.Subj
 		return h.hooks.HandleError(ctx, requestID, err)
 	}
 	return ctx.JSON(http.StatusOK, struct {
-		Items []automationkit.AutomationRule `json:"items"`
+		Items []automationcontract.AutomationRule `json:"items"`
 	}{Items: items})
 }
 
@@ -46,7 +46,7 @@ func (h *Handler) getAutomationRuleRevision(ctx kratoshttp.Context, subject auth
 
 func (h *Handler) putAutomationRule(ctx kratoshttp.Context, subject authz.Subject, requestID string) error {
 	var input struct {
-		automationkit.AutomationRuleInput
+		automationcontract.AutomationRuleInput
 		Enabled *bool `json:"enabled"`
 	}
 	if !h.hooks.ReadRuleJSON(ctx, &input, h.authoring.rule) {
@@ -94,7 +94,7 @@ func (h *Handler) pauseAutomationRule(ctx kratoshttp.Context, subject authz.Subj
 
 func (h *Handler) previewAutomationRule(ctx kratoshttp.Context, subject authz.Subject, requestID string) error {
 	var input struct {
-		automationkit.AutomationPreviewInput
+		automationcontract.AutomationPreviewInput
 		EventID  *string `json:"eventId"`
 		RecordID *string `json:"recordId"`
 		NodeID   *string `json:"nodeId"`
@@ -111,7 +111,7 @@ func (h *Handler) previewAutomationRule(ctx kratoshttp.Context, subject authz.Su
 		if input.RecordID == nil {
 			return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_automation_preview_selector", "supply a work item identifier with the node identifier")
 		}
-		if !automationkit.ValidIdentifier(*input.NodeID) {
+		if !automationcontract.ValidIdentifier(*input.NodeID) {
 			return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_node_id", "supply a valid node identifier")
 		}
 		input.AutomationPreviewInput.NodeID = *input.NodeID

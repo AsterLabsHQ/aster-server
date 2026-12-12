@@ -6,14 +6,14 @@ import (
 	"reflect"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/planning"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/planningfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/planningfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestRecordNodeDynamicPlanOnPostgres(t *testing.T) {
@@ -43,7 +43,7 @@ func TestRecordNodeDynamicPlanOnPostgres(t *testing.T) {
 	}
 	_, err = repo.Definition.SetProjectMember(ctx, definitionActorForTest(admin), project.ID, participant.MemberID, "viewer")
 	must(t, err)
-	item, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemkit.CreateWorkItemInput{
+	item, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemcontract.CreateWorkItemInput{
 		Title: "动态估分工序", TypeID: "delivery",
 		RoleAssignments: map[string][]string{"lead": {ownerA.MemberID, ownerB.MemberID, ownerC.MemberID}},
 	}, "")
@@ -65,11 +65,11 @@ func TestRecordNodeDynamicPlanOnPostgres(t *testing.T) {
 		}},
 	})
 	must(t, err)
-	createTask := func(kind, node, title string, estimate int, assignee string) workitemkit.Record {
+	createTask := func(kind, node, title string, estimate int, assignee string) workitemcontract.Record {
 		t.Helper()
-		task, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemkit.CreateWorkItemInput{
+		task, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemcontract.CreateWorkItemInput{
 			TypeID: kind, Title: title, OwnerID: item.ID, OwnerNodeID: node, AssigneeIDs: []string{assignee},
-			Schedule: &workitemkit.Schedule{StartDate: "2026-12-03", DueDate: "2026-12-05", EstimateMinutes: &estimate},
+			Schedule: &workitemcontract.Schedule{StartDate: "2026-12-03", DueDate: "2026-12-05", EstimateMinutes: &estimate},
 		}, "")
 		must(t, err)
 		return task
@@ -116,8 +116,8 @@ func TestRecordNodeDynamicPlanOnPostgres(t *testing.T) {
 		t.Fatalf("visible overage did not preserve task effort: %+v", visible.Dynamic)
 	}
 	hiddenEstimate := 810
-	_, err = repo.WorkItems.UpdateRecord(ctx, workItemActor(admin), project.ID, hidden.ID, workitemkit.UpdateRecordTxInput{
-		Revision: hidden.Revision, Schedule: &workitemkit.Schedule{EstimateMinutes: &hiddenEstimate},
+	_, err = repo.WorkItems.UpdateRecord(ctx, workItemActor(admin), project.ID, hidden.ID, workitemcontract.UpdateRecordTxInput{
+		Revision: hidden.Revision, Schedule: &workitemcontract.Schedule{EstimateMinutes: &hiddenEstimate},
 	})
 	must(t, err)
 	if !reflect.DeepEqual(read(ownerA), baselineMember) || !reflect.DeepEqual(read(application), baselineApp) {

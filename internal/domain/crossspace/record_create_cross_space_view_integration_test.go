@@ -7,14 +7,14 @@ import (
 
 	"github.com/google/uuid"
 
-	"ones.local/backend/internal/crossspacekit"
-	"ones.local/backend/internal/definitionkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/crossspacecontract"
+	"ones.local/backend/internal/contracts/definitioncontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestCreateRecordFromCrossSpaceRelatedViewOnPostgres(t *testing.T) {
@@ -32,7 +32,7 @@ func TestCreateRecordFromCrossSpaceRelatedViewOnPostgres(t *testing.T) {
 	peerSpace, err := world.Definition.CreateSpace(ctx, definitionActor(admin), "关联视图目标")
 	must(t, err)
 	sourceDefinition := projectfixture.SampleDefinition()
-	sourceDefinition.Types[0].CrossSpaceFields = []crossspacekit.ProjectCrossSpaceFieldDefinition{{ID: sourceField, Name: "目标", Contexts: []string{"detail"}}}
+	sourceDefinition.Types[0].CrossSpaceFields = []crossspacecontract.ProjectCrossSpaceFieldDefinition{{ID: sourceField, Name: "目标", Contexts: []string{"detail"}}}
 	sourceDefinition.Types[0].DetailFormID = "detail"
 	sourceDefinition.Forms = append(sourceDefinition.Forms, configmodel.ProjectForm{ID: "detail", Key: "detail", Name: "来源详情", TypeID: "bug", Context: "detail",
 		DetailLayout: &configmodel.ProjectDetailLayout{Tabs: []configmodel.ProjectDetailLayoutTab{{ID: "links", Name: "关联", RelatedViews: []configmodel.ProjectDetailRelatedView{
@@ -44,10 +44,10 @@ func TestCreateRecordFromCrossSpaceRelatedViewOnPostgres(t *testing.T) {
 		}}}},
 	})
 	peerDefinition := projectfixture.SampleDefinition()
-	peerDefinition.Types[0].CrossSpaceFields = []crossspacekit.ProjectCrossSpaceFieldDefinition{
+	peerDefinition.Types[0].CrossSpaceFields = []crossspacecontract.ProjectCrossSpaceFieldDefinition{
 		{ID: requiredField, Name: "来源", Contexts: []string{"create"}, WorkflowIDs: []string{"regular"}, RequiredOnCreate: true},
 	}
-	createProject := func(space definitionkit.Space, name string, config configmodel.ProjectDefinition) definitionkit.Project {
+	createProject := func(space definitioncontract.Space, name string, config configmodel.ProjectDefinition) definitioncontract.Project {
 		t.Helper()
 		project, err := createConfiguredProject(ctx, world.Definition, admin, configmodel.CreateProjectInput{Name: name, SpaceID: space.ID}, config)
 		must(t, err)
@@ -59,27 +59,27 @@ func TestCreateRecordFromCrossSpaceRelatedViewOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = world.Definition.SetProjectMember(ctx, definitionActor(admin), peer.ID, editor.MemberID, "editor")
 	must(t, err)
-	anchor, err := world.WorkItems.CreateRecord(ctx, workItemActor(admin), source.ID, workitemkit.CreateWorkItemInput{TypeID: "bug", Title: "来源事项"}, "")
+	anchor, err := world.WorkItems.CreateRecord(ctx, workItemActor(admin), source.ID, workitemcontract.CreateWorkItemInput{TypeID: "bug", Title: "来源事项"}, "")
 	must(t, err)
 	one := 1
-	relation, err := crossSpace.CreateCrossSpaceRelation(ctx, crossSpaceActor(admin), source.SpaceID, crossspacekit.CreateCrossSpaceRelationInput{
+	relation, err := crossSpace.CreateCrossSpaceRelation(ctx, crossSpaceActor(admin), source.SpaceID, crossspacecontract.CreateCrossSpaceRelationInput{
 		Name: "推进到目标", ReverseName: "来源", SourceMax: &one,
-		Source: crossspacekit.CrossSpaceRelationEndpoint{SpaceID: source.SpaceID, ProjectID: source.ID, TypeID: "bug"},
-		Target: crossspacekit.CrossSpaceRelationEndpoint{SpaceID: peer.SpaceID, ProjectID: peer.ID, TypeID: "bug", WorkflowIDs: []string{"regular"}},
+		Source: crossspacecontract.CrossSpaceRelationEndpoint{SpaceID: source.SpaceID, ProjectID: source.ID, TypeID: "bug"},
+		Target: crossspacecontract.CrossSpaceRelationEndpoint{SpaceID: peer.SpaceID, ProjectID: peer.ID, TypeID: "bug", WorkflowIDs: []string{"regular"}},
 	})
 	must(t, err)
 	relation, err = crossSpace.AcceptCrossSpaceRelation(ctx, crossSpaceActor(admin), peer.SpaceID, relation.ID, relation.Revision)
 	must(t, err)
-	_, err = crossSpace.ReplaceProjectCrossSpaceFieldBindings(ctx, crossSpaceActor(admin), source.ID, crossspacekit.ReplaceProjectCrossSpaceFieldBindingsInput{
-		Bindings: []crossspacekit.ProjectCrossSpaceFieldBinding{{TypeID: "bug", FieldID: sourceField, RelationID: relation.ID,
-			CandidateScope: &crossspacekit.CrossSpaceCandidateScope{TitleContains: "验收"}}},
+	_, err = crossSpace.ReplaceProjectCrossSpaceFieldBindings(ctx, crossSpaceActor(admin), source.ID, crossspacecontract.ReplaceProjectCrossSpaceFieldBindingsInput{
+		Bindings: []crossspacecontract.ProjectCrossSpaceFieldBinding{{TypeID: "bug", FieldID: sourceField, RelationID: relation.ID,
+			CandidateScope: &crossspacecontract.CrossSpaceCandidateScope{TitleContains: "验收"}}},
 	})
 	must(t, err)
-	_, err = crossSpace.ReplaceProjectCrossSpaceFieldBindings(ctx, crossSpaceActor(admin), peer.ID, crossspacekit.ReplaceProjectCrossSpaceFieldBindingsInput{
-		Bindings: []crossspacekit.ProjectCrossSpaceFieldBinding{{TypeID: "bug", FieldID: requiredField, RelationID: relation.ID}},
+	_, err = crossSpace.ReplaceProjectCrossSpaceFieldBindings(ctx, crossSpaceActor(admin), peer.ID, crossspacecontract.ReplaceProjectCrossSpaceFieldBindingsInput{
+		Bindings: []crossspacecontract.ProjectCrossSpaceFieldBinding{{TypeID: "bug", FieldID: requiredField, RelationID: relation.ID}},
 	})
 	must(t, err)
-	request := crossspacekit.CrossSpaceLinkQueryInput{ViewID: viewID, SourceID: primaryCrossSpaceViewSource, Limit: 1}
+	request := crossspacecontract.CrossSpaceLinkQueryInput{ViewID: viewID, SourceID: primaryCrossSpaceViewSource, Limit: 1}
 	_, err = crossSpace.ListCrossSpaceRelatedViewCreateOptions(ctx, crossSpaceActor(editor), source.ID, anchor.ID, request)
 	requireDomainError(t, err, http.StatusForbidden, "project_read_only")
 	_, err = world.Definition.SetProjectMember(ctx, definitionActor(admin), source.ID, editor.MemberID, "editor")
@@ -101,8 +101,8 @@ func TestCreateRecordFromCrossSpaceRelatedViewOnPostgres(t *testing.T) {
 		!reflect.DeepEqual(selected.ImplicitFieldIDs, []string{requiredField}) {
 		t.Fatalf("missing approved workflow or auto-filled required field: %+v", selected)
 	}
-	guard := crossspacekit.CreateRecordCrossSpaceRelatedView{AnchorProjectID: source.ID, AnchorRecordID: anchor.ID, CrossSpaceRelatedViewGuard: *first.Guard}
-	input := workitemkit.CreateWorkItemInput{TypeID: selected.TypeID, Title: "未匹配范围", ExpectedConfigRevision: &selected.ConfigRevision,
+	guard := crossspacecontract.CreateRecordCrossSpaceRelatedView{AnchorProjectID: source.ID, AnchorRecordID: anchor.ID, CrossSpaceRelatedViewGuard: *first.Guard}
+	input := workitemcontract.CreateWorkItemInput{TypeID: selected.TypeID, Title: "未匹配范围", ExpectedConfigRevision: &selected.ConfigRevision,
 		ExpectedCrossSpaceFieldBindingsRevision: &selected.CrossSpaceFieldBindingsRevision, CrossSpaceRelatedView: &guard}
 	counts := func() (records, links, events int) {
 		t.Helper()
@@ -133,17 +133,17 @@ func TestCreateRecordFromCrossSpaceRelatedViewOnPostgres(t *testing.T) {
 	requireDomainError(t, err, http.StatusNotFound, "cross_space_link_not_found")
 	input.WorkflowID = "regular"
 	overLimit := input
-	var explicit []crossspacekit.CrossSpaceFieldValue
+	var explicit []crossspacecontract.CrossSpaceFieldValue
 	for range 40 {
 		id, err := uuid.NewV7()
 		must(t, err)
-		explicit = append(explicit, crossspacekit.CrossSpaceFieldValue{ProjectID: source.ID, RecordID: id.String()})
+		explicit = append(explicit, crossspacecontract.CrossSpaceFieldValue{ProjectID: source.ID, RecordID: id.String()})
 	}
-	overLimit.CrossSpaceFieldValues = map[string][]crossspacekit.CrossSpaceFieldValue{requiredField: explicit}
+	overLimit.CrossSpaceFieldValues = map[string][]crossspacecontract.CrossSpaceFieldValue{requiredField: explicit}
 	_, err = world.WorkItems.CreateRecord(ctx, workItemActor(admin), peer.ID, overLimit, "view-create-limit")
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cross_space_field_values")
 	type outcome struct {
-		record workitemkit.Record
+		record workitemcontract.Record
 		err    error
 	}
 	results := make(chan outcome, 2)
@@ -159,7 +159,7 @@ func TestCreateRecordFromCrossSpaceRelatedViewOnPostgres(t *testing.T) {
 	if created.record.ID == "" || replay.record.ID != created.record.ID {
 		t.Fatalf("the same key created different records: %+v %+v", created.record, replay.record)
 	}
-	linked, err := crossSpace.ListCrossSpaceRecordLinks(ctx, crossSpaceActor(admin), source.ID, anchor.ID, crossspacekit.CrossSpaceLinkQueryInput{ViewID: viewID, SourceID: primaryCrossSpaceViewSource})
+	linked, err := crossSpace.ListCrossSpaceRecordLinks(ctx, crossSpaceActor(admin), source.ID, anchor.ID, crossspacecontract.CrossSpaceLinkQueryInput{ViewID: viewID, SourceID: primaryCrossSpaceViewSource})
 	must(t, err)
 	if len(linked.Items) != 1 || linked.Items[0].Record.ID != created.record.ID || linked.Items[0].Direction != "outbound" {
 		t.Fatalf("unexpected approved link: %+v", linked)

@@ -7,18 +7,18 @@ import (
 	"sync"
 	"testing"
 
-	"ones.local/backend/internal/automationkit"
-	"ones.local/backend/internal/definitionkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
-	"ones.local/backend/internal/planningkit"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/openplatformfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/contracts/automationcontract"
+	"ones.local/backend/internal/contracts/definitioncontract"
+	"ones.local/backend/internal/contracts/planningcontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/openplatformfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func installAutomationApp(t *testing.T, world *projectfixture.World, owner testworld.Actor,
-	project definitionkit.Project, name, role string, scopes []string,
+	project definitioncontract.Project, name, role string, scopes []string,
 ) openplatformfixture.ApplicationInstallationCredential {
 	t.Helper()
 	ctx, subject := t.Context(), identityTestSubject(t, owner)
@@ -32,12 +32,12 @@ func installAutomationApp(t *testing.T, world *projectfixture.World, owner testw
 	return credential
 }
 
-func installStatusAutomationApp(t *testing.T, world *projectfixture.World, admin testworld.Actor, project definitionkit.Project) openplatformfixture.ApplicationInstallationCredential {
+func installStatusAutomationApp(t *testing.T, world *projectfixture.World, admin testworld.Actor, project definitioncontract.Project) openplatformfixture.ApplicationInstallationCredential {
 	t.Helper()
-	return installAutomationApp(t, world, admin, project, "状态流转执行身份", "editor", automationkit.ExecutorScopes())
+	return installAutomationApp(t, world, admin, project, "状态流转执行身份", "editor", automationcontract.ExecutorScopes())
 }
 
-func statusAutomationEventID(t *testing.T, db *sql.DB, actor testworld.Actor, project definitionkit.Project, record workitemkit.Record, eventType string) string {
+func statusAutomationEventID(t *testing.T, db *sql.DB, actor testworld.Actor, project definitioncontract.Project, record workitemcontract.Record, eventType string) string {
 	t.Helper()
 	var id string
 	must(t, db.QueryRowContext(t.Context(), `SELECT event_id FROM event_outbox WHERE (tenant_id,project_id,event_type)=($1,$2,$3)
@@ -78,20 +78,20 @@ func setWorkerSpaceRecycled(t *testing.T, ctx context.Context, db *sql.DB, actor
 	must(t, err)
 }
 
-func automationActorForAPITest(t *testing.T, actor testworld.Actor) automationkit.Actor {
+func automationActorForAPITest(t *testing.T, actor testworld.Actor) automationcontract.Actor {
 	t.Helper()
-	return automationkit.Actor{
+	return automationcontract.Actor{
 		TenantID: actor.TenantID, MemberID: actor.MemberID, RequestID: actor.RequestID,
 		AppID: actor.AppID, InstallationID: actor.InstallationID, TokenDigest: workItemActorForAPITest(t, actor).Bearer.TokenDigest(),
 	}
 }
 
-func automationPlanRootRevision(t *testing.T, world *projectfixture.World, actor testworld.Actor, projectID, recordID string) planningkit.WorkItemRevision {
+func automationPlanRootRevision(t *testing.T, world *projectfixture.World, actor testworld.Actor, projectID, recordID string) planningcontract.WorkItemRevision {
 	t.Helper()
-	return planningkit.WorkItemRevision(currentWorkItemRevision(t, world, actor, projectID, recordID))
+	return planningcontract.WorkItemRevision(currentWorkItemRevision(t, world, actor, projectID, recordID))
 }
 
-func automationPlanSettingsRevision(t *testing.T, world *projectfixture.World, actor testworld.Actor, projectID, recordID string) planningkit.PlanSettingsRevision {
+func automationPlanSettingsRevision(t *testing.T, world *projectfixture.World, actor testworld.Actor, projectID, recordID string) planningcontract.PlanSettingsRevision {
 	t.Helper()
 	plan, err := world.Planning.RecordPlan(t.Context(), planningActorForAPITest(t, actor), projectID, recordID)
 	must(t, err)
@@ -101,7 +101,7 @@ func automationPlanSettingsRevision(t *testing.T, world *projectfixture.World, a
 	return *plan.Settings.FullRevision
 }
 
-func automationNodeActionRevision(t *testing.T, world *projectfixture.World, actor testworld.Actor, projectID, recordID, nodeID string) workitemkit.RecordNodeRevision {
+func automationNodeActionRevision(t *testing.T, world *projectfixture.World, actor testworld.Actor, projectID, recordID, nodeID string) workitemcontract.RecordNodeRevision {
 	t.Helper()
 	flow, err := world.Nodes.RecordNodeFlow(t.Context(), workItemActorForAPITest(t, actor), projectID, recordID)
 	must(t, err)
@@ -112,7 +112,7 @@ func automationNodeActionRevision(t *testing.T, world *projectfixture.World, act
 	return node.ActionRevision
 }
 
-func automationNodeAssigneeRevision(t *testing.T, world *projectfixture.World, actor testworld.Actor, projectID, recordID, nodeID string) workitemkit.RecordNodeRevision {
+func automationNodeAssigneeRevision(t *testing.T, world *projectfixture.World, actor testworld.Actor, projectID, recordID, nodeID string) workitemcontract.RecordNodeRevision {
 	t.Helper()
 	flow, err := world.Nodes.RecordNodeFlow(t.Context(), workItemActorForAPITest(t, actor), projectID, recordID)
 	must(t, err)

@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"ones.local/backend/internal/contracts/workitemcontract"
 	domainworkitem "ones.local/backend/internal/domain/workitem"
-	"ones.local/backend/internal/workitemkit"
 )
 
 type recordRelatedViewHTTPTestStore struct {
@@ -25,9 +25,9 @@ const resolvedRelatedViewTestName = "角色资产 · 交付清单"
 func (s *recordRelatedViewHTTPTestStore) LocalRelatedViewCreateOptions(_ context.Context, actor domainworkitem.Actor,
 	project, record, view, source string) (domainworkitem.RecordLinkViewCreateOptions, error) {
 	s.workItemActor, s.project, s.record, s.view, s.source = actor, project, record, view, source
-	link := workitemkit.CreateRecordInitialLink{RelationID: "fixes", Direction: "reverse", RecordID: record,
+	link := workitemcontract.CreateRecordInitialLink{RelationID: "fixes", Direction: "reverse", RecordID: record,
 		ViewID: view, SourceID: source, ExpectedFormID: "details", ExpectedAnchorRevision: testRelatedViewAnchorRevision}
-	return domainworkitem.RecordLinkViewCreateOptions{TypeID: "bug", Workflows: []workitemkit.RecordFormWorkflow{{ID: "triage", Name: "缺陷分诊"}},
+	return domainworkitem.RecordLinkViewCreateOptions{TypeID: "bug", Workflows: []workitemcontract.RecordFormWorkflow{{ID: "triage", Name: "缺陷分诊"}},
 		ExpectedConfigRevision: 2, InitialLink: link}, nil
 }
 

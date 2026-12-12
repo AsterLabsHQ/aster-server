@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/kernel/configmodel"
 )
 
 func TestRelatedViewSourceAnchorFilterConfigurationRoutes(t *testing.T) {

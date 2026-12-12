@@ -3,10 +3,10 @@ package workitem
 import (
 	"encoding/json"
 
-	"ones.local/backend/internal/authzsql"
-	"ones.local/backend/internal/crossspacekit"
-	"ones.local/backend/internal/definitionkit/configengine"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/crossspacecontract"
+	"ones.local/backend/internal/kernel/authzsql"
+	"ones.local/backend/internal/kernel/configengine"
+	"ones.local/backend/internal/kernel/configmodel"
 )
 
 func compileLocalFilterNodes(filter *RecordQueryFilter, fields map[string]configmodel.Field) (any, error) {
@@ -43,13 +43,13 @@ type compiledPortableFilterNode struct {
 	ValueText string            `json:"valueText,omitempty"`
 }
 
-func compilePortableFilterNodes(filter *crossspacekit.CrossSpaceRelatedViewFilter) (any, error) {
+func compilePortableFilterNodes(filter *crossspacecontract.CrossSpaceRelatedViewFilter) (any, error) {
 	if filter == nil {
 		return nil, nil
 	}
 	var nodes []compiledPortableFilterNode
-	var walk func(node crossspacekit.CrossSpaceRelatedViewFilter, parent, depth int) error
-	walk = func(node crossspacekit.CrossSpaceRelatedViewFilter, parent, depth int) error {
+	var walk func(node crossspacecontract.CrossSpaceRelatedViewFilter, parent, depth int) error
+	walk = func(node crossspacecontract.CrossSpaceRelatedViewFilter, parent, depth int) error {
 		idx := len(nodes)
 		if node.All != nil || node.Any != nil {
 			op := "all"
@@ -136,7 +136,7 @@ func compileMappedFilterNodes(filter *RecordQueryFilter, columns map[string]rela
 			return nil
 		}
 		column := columns[node.FieldID]
-		jsonKind, operand, err := crossSpaceRelatedFilterOperand(crossspacekit.CrossSpaceRelatedViewFilter{
+		jsonKind, operand, err := crossSpaceRelatedFilterOperand(crossspacecontract.CrossSpaceRelatedViewFilter{
 			FieldKind: column.kind, Operator: node.Operator, Value: node.Value,
 		})
 		if err != nil {

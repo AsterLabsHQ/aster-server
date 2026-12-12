@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"ones.local/backend/internal/automationkit"
+	"ones.local/backend/internal/contracts/automationcontract"
 )
 
 func TestAutomationNotificationAuthoringJSON(t *testing.T) {
@@ -31,24 +31,24 @@ func TestAutomationNotificationAuthoringJSON(t *testing.T) {
 	for _, route := range []struct {
 		path   string
 		body   func(trigger, action string) string
-		action func(*deadlineAutomationTestStore) automationkit.AutomationAction
+		action func(*deadlineAutomationTestStore) automationcontract.AutomationAction
 	}{
 		{
 			path: "/open/v1/projects/project/automation-rules/rule",
 			body: func(trigger, action string) string {
 				return `{"name":"提醒","installationId":"executor","enabled":true,"trigger":` + trigger + `,"action":` + action + "}"
 			},
-			action: func(data *deadlineAutomationTestStore) automationkit.AutomationAction { return data.rule.Action },
+			action: func(data *deadlineAutomationTestStore) automationcontract.AutomationAction { return data.rule.Action },
 		},
 		{
 			path: "/open/v1/projects/project/configuration",
 			body: func(trigger, action string) string {
 				return `{"revision":2,"automationTemplates":[` + makePreset(trigger, action) + "]}"
 			},
-			action: func(data *deadlineAutomationTestStore) automationkit.AutomationAction {
+			action: func(data *deadlineAutomationTestStore) automationcontract.AutomationAction {
 				presets := data.configurationTestStore.published.AutomationTemplates
 				if len(presets) == 0 {
-					return automationkit.AutomationAction{}
+					return automationcontract.AutomationAction{}
 				}
 				return presets[0].Action
 			},
@@ -58,10 +58,10 @@ func TestAutomationNotificationAuthoringJSON(t *testing.T) {
 			body: func(trigger, action string) string {
 				return `{"name":"模板","draftRevision":1,"automationTemplates":[` + makePreset(trigger, action) + "]}"
 			},
-			action: func(data *deadlineAutomationTestStore) automationkit.AutomationAction {
+			action: func(data *deadlineAutomationTestStore) automationcontract.AutomationAction {
 				presets := data.draft.AutomationTemplates
 				if presets == nil || len(*presets) == 0 {
-					return automationkit.AutomationAction{}
+					return automationcontract.AutomationAction{}
 				}
 				return (*presets)[0].Action
 			},
@@ -175,12 +175,12 @@ func TestAutomationNotificationAuthoringJSON(t *testing.T) {
 }
 
 func TestNodeAssigneeNotificationEventPreviewTransport(t *testing.T) {
-	data := &deadlineAutomationTestStore{previewResult: automationkit.AutomationPreview{
+	data := &deadlineAutomationTestStore{previewResult: automationcontract.AutomationPreview{
 		RuleID: "rule", RuleRevision: 2, EventID: "node-event", SourceRecordID: "record",
 		SourceNodeID: "review", SourceNodeAttempt: 3, ActionKind: "send_notification", Status: "would_apply",
-		RecipientResolution: []automationkit.AutomationNotificationRecipientResolution{{
+		RecipientResolution: []automationcontract.AutomationNotificationRecipientResolution{{
 			Kind: "trigger_node_assignees", MemberIDs: []string{"member"},
-			Skipped: []automationkit.AutomationNotificationRecipientSkip{{MemberID: "former-member", ReasonCode: "not_project_member"}},
+			Skipped: []automationcontract.AutomationNotificationRecipientSkip{{MemberID: "former-member", ReasonCode: "not_project_member"}},
 		}},
 	}}
 	server := testServer(t, data)
@@ -190,7 +190,7 @@ func TestNodeAssigneeNotificationEventPreviewTransport(t *testing.T) {
 	req.Header.Set("Content-Type", "application/json")
 	res := httptest.NewRecorder()
 	server.ServeHTTP(res, req)
-	var result automationkit.AutomationPreview
+	var result automationcontract.AutomationPreview
 	if err := json.Unmarshal(res.Body.Bytes(), &result); err != nil {
 		t.Fatal(err)
 	}

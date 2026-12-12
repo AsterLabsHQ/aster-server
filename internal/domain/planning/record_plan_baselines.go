@@ -10,12 +10,12 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"ones.local/backend/internal/authzsql"
-	"ones.local/backend/internal/definitionkit/configmodel"
-	"ones.local/backend/internal/planningkit"
+	"ones.local/backend/internal/contracts/planningcontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/authzsql"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/errs"
 	platformid "ones.local/backend/internal/platform/id"
-	"ones.local/backend/internal/workitemkit"
 )
 
 const (
@@ -24,8 +24,8 @@ const (
 	maxPlanBaselineNameRunes    = 60
 	maxPlanBaselineDescRunes    = 500
 
-	recordPlanBaselineCreatedEvent = planningkit.RecordPlanBaselineCreatedEvent
-	recordPlanBaselineDeletedEvent = planningkit.RecordPlanBaselineDeletedEvent
+	recordPlanBaselineCreatedEvent = planningcontract.RecordPlanBaselineCreatedEvent
+	recordPlanBaselineDeletedEvent = planningcontract.RecordPlanBaselineDeletedEvent
 )
 
 // storedPlanBaselineRow omits titles and display strings so reads always resolve
@@ -94,7 +94,7 @@ func canEditRecordPlanBaseline(ctx context.Context, access planAccess, rootID st
 	return allowed, err
 }
 
-func captureRecordPlanBaselineRows(ctx context.Context, access planAccess, root workitemkit.Record) ([]storedPlanBaselineRow, error) {
+func captureRecordPlanBaselineRows(ctx context.Context, access planAccess, root workitemcontract.Record) ([]storedPlanBaselineRow, error) {
 	tx, tenantID, projectID := access.tx, access.tenantID(), access.projectID
 	fullAccess := newSystemPlanAccess(tx, tenantID, projectID, access.workItem, access.events, access.automationDates)
 
@@ -162,7 +162,7 @@ func captureRecordPlanBaselineRows(ctx context.Context, access planAccess, root 
 	return stored, nil
 }
 
-func createRecordPlanBaselineInTx(ctx context.Context, access planAccess, configRevision int64, root workitemkit.Record, input CreateRecordPlanBaselineInput) (RecordPlanBaselineSummary, error) {
+func createRecordPlanBaselineInTx(ctx context.Context, access planAccess, configRevision int64, root workitemcontract.Record, input CreateRecordPlanBaselineInput) (RecordPlanBaselineSummary, error) {
 	if access.actor.IsApplication() {
 		return RecordPlanBaselineSummary{}, applicationOperationForbidden()
 	}
@@ -302,7 +302,7 @@ func scanRecordPlanBaselineSummary(row scanner) (RecordPlanBaselineSummary, erro
 	return item, err
 }
 
-func loadAndProjectRecordPlanBaseline(ctx context.Context, access planAccess, root workitemkit.Record, baselineID string) (RecordPlanBaseline, error) {
+func loadAndProjectRecordPlanBaseline(ctx context.Context, access planAccess, root workitemcontract.Record, baselineID string) (RecordPlanBaseline, error) {
 	if !validWorkItemID(baselineID) {
 		return RecordPlanBaseline{}, missing("plan_baseline_not_found", "未找到指定的计划基线")
 	}
@@ -336,7 +336,7 @@ func loadAndProjectRecordPlanBaseline(ctx context.Context, access planAccess, ro
 	}, nil
 }
 
-func projectStoredPlanBaselineRows(ctx context.Context, access planAccess, root workitemkit.Record, stored []storedPlanBaselineRow) ([]RecordPlanBaselineRow, bool, error) {
+func projectStoredPlanBaselineRows(ctx context.Context, access planAccess, root workitemcontract.Record, stored []storedPlanBaselineRow) ([]RecordPlanBaselineRow, bool, error) {
 	nodeNames := map[string]string{}
 	reader, err := access.requireWorkItemNodeReads()
 	if err != nil {
@@ -526,7 +526,7 @@ func (s *Service) RecordPlanBaseline(ctx context.Context, actor Actor, projectID
 
 // CreateRecordPlanBaseline captures and persists a new plan baseline snapshot.
 func (s *Service) CreateRecordPlanBaseline(ctx context.Context, actor Actor, projectID, recordID string, input CreateRecordPlanBaselineInput) (RecordPlanBaselineSummary, error) {
-	ctx = planningkit.WithWriter(ctx, s.Writer())
+	ctx = planningcontract.WithWriter(ctx, s.Writer())
 	if actor.IsApplication() {
 		return RecordPlanBaselineSummary{}, applicationOperationForbidden()
 	}
@@ -639,7 +639,7 @@ func (s *Service) UpdateRecordPlanBaseline(ctx context.Context, actor Actor, pro
 
 // DeleteRecordPlanBaseline deletes one saved baseline and emits an audit event.
 func (s *Service) DeleteRecordPlanBaseline(ctx context.Context, actor Actor, projectID, recordID, baselineID string) error {
-	ctx = planningkit.WithWriter(ctx, s.Writer())
+	ctx = planningcontract.WithWriter(ctx, s.Writer())
 	if actor.IsApplication() {
 		return applicationOperationForbidden()
 	}
@@ -695,7 +695,7 @@ func (s *Service) DeleteRecordPlanBaseline(ctx context.Context, actor Actor, pro
 
 // BatchCreateRecordPlanBaselines creates a baseline snapshot for each requested work item.
 func (s *Service) BatchCreateRecordPlanBaselines(ctx context.Context, actor Actor, projectID string, input BatchCreateRecordPlanBaselinesInput) (BatchCreateRecordPlanBaselinesResult, error) {
-	ctx = planningkit.WithWriter(ctx, s.Writer())
+	ctx = planningcontract.WithWriter(ctx, s.Writer())
 	if actor.IsApplication() {
 		return BatchCreateRecordPlanBaselinesResult{}, applicationOperationForbidden()
 	}

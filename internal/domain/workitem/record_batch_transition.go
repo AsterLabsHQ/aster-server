@@ -7,7 +7,7 @@ import (
 	"slices"
 	"strings"
 
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/contracts/workitemcontract"
 )
 
 const recordBatchTransitionOperation = "batch_transition_records"
@@ -38,7 +38,7 @@ func prepareRecordBatchTransition(actor Actor, projectID string, input RecordBat
 		if len(item.TransitionValues) == 0 {
 			item.TransitionValues = nil
 		}
-		update, err := normalizeRecordUpdateInput(actor, workitemkit.UpdateRecordTxInput{
+		update, err := normalizeRecordUpdateInput(actor, workitemcontract.UpdateRecordTxInput{
 			ExpectedConfigRevision: &input.ExpectedConfigRevision,
 			Status:                 &item.Status,
 			TransitionValues:       item.TransitionValues,

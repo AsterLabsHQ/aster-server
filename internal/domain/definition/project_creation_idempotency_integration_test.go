@@ -8,16 +8,16 @@ import (
 
 	"github.com/jackc/pgx/v5/pgconn"
 
-	"ones.local/backend/internal/definitionkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/projectfixture"
+	"ones.local/backend/internal/contracts/definitioncontract"
+	"ones.local/backend/internal/kernel/configmodel"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func exerciseProjectCreationIdempotency(t *testing.T, db *sql.DB, repo *projectfixture.World, owner, editor, other testworld.Actor) {
 	t.Helper()
 	ctx := t.Context()
-	create := func(actor testworld.Actor, input configmodel.CreateProjectInput) definitionkit.Project {
+	create := func(actor testworld.Actor, input configmodel.CreateProjectInput) definitioncontract.Project {
 		t.Helper()
 		result, err := createDefinitionProject(ctx, repo, actor, input)
 		must(t, err)
@@ -38,7 +38,7 @@ func exerciseProjectCreationIdempotency(t *testing.T, db *sql.DB, repo *projectf
 	input.SpaceID, explicitBlank.SpaceID = concurrentSpace.ID, concurrentSpace.ID
 	start := make(chan struct{})
 	type creation struct {
-		project definitionkit.Project
+		project definitioncontract.Project
 		err     error
 	}
 	results := make(chan creation, 6)

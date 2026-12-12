@@ -15,12 +15,12 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"ones.local/backend/internal/definitionkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/definitioncontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/errs"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/identityfixture"
-	"ones.local/backend/internal/testworld/searchfixture"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/identityfixture"
+	"ones.local/backend/internal/tools/testworld/searchfixture"
 )
 
 const (
@@ -120,7 +120,7 @@ func TestGlobalSearchRoughPerformanceOnPostgres(t *testing.T) {
 	}
 }
 
-func seedRoughSearchBenchmark(t *testing.T, ctx context.Context, db *sql.DB) (testworld.Actor, definitionkit.Project, definitionkit.Project) {
+func seedRoughSearchBenchmark(t *testing.T, ctx context.Context, db *sql.DB) (testworld.Actor, definitioncontract.Project, definitioncontract.Project) {
 	t.Helper()
 	tenant, err := newIdentityTestService(db).CreateTenant(ctx, identityfixture.CreateTenantInput{
 		Slug: "search-bench", Name: "搜索容量样本", OwnerLogin: "search-bench-admin", OwnerName: "搜索容量管理员",
@@ -142,7 +142,7 @@ func seedRoughSearchBenchmark(t *testing.T, ctx context.Context, db *sql.DB) (te
 	must(t, err)
 	definitions := newDefinitionTestService(db, nil)
 	adminActor := definitionActorForAPITest(t, admin)
-	spaces := make([]definitionkit.Space, 0, roughSearchSpaceCount)
+	spaces := make([]definitioncontract.Space, 0, roughSearchSpaceCount)
 	for index := range roughSearchSpaceCount {
 		space, err := definitions.CreateSpace(ctx, adminActor, fmt.Sprintf("搜索基准空间 %02d", index+1))
 		must(t, err)
@@ -164,7 +164,7 @@ func seedRoughSearchBenchmark(t *testing.T, ctx context.Context, db *sql.DB) (te
 		},
 		Roles: []configmodel.ProjectRoleDefinition{{ID: "reviewer", Key: "reviewer", Name: "评审人"}},
 	}
-	var largest, rebuild definitionkit.Project
+	var largest, rebuild definitioncontract.Project
 	nextRecord := 1
 	for index := range roughSearchProjectCount {
 		project, err := definitions.CreateProject(ctx, adminActor, configmodel.CreateProjectInput{

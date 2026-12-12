@@ -6,15 +6,15 @@ import (
 	"testing"
 	"time"
 
+	"ones.local/backend/internal/contracts/viewscontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/identity"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/identityfixture"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/testworld/searchfixture"
-	"ones.local/backend/internal/viewskit"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/identityfixture"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
+	"ones.local/backend/internal/tools/testworld/searchfixture"
 )
 
 func TestRecentSearchMarkSerializesRevocationOnPostgres(t *testing.T) {
@@ -41,7 +41,7 @@ func TestRecentSearchMarkSerializesRevocationOnPostgres(t *testing.T) {
 				project := newSearchAcceptanceProject(t, repo, admin, source+" "+order, projectfixture.SampleDefinition())
 				_, err := repo.Definition.SetProjectMember(ctx, definitionActorForAPITest(t, admin), project.ID, member.MemberID, "viewer")
 				must(t, err)
-				record := searchFixtureRecord(t, repo, admin, project.ID, workitemkit.CreateWorkItemInput{
+				record := searchFixtureRecord(t, repo, admin, project.ID, workitemcontract.CreateWorkItemInput{
 					TypeID: "bug", Title: "最近访问撤权并发",
 				})
 				ref := searchfixture.RecentSearchItemRef{Kind: "work_item", ProjectID: project.ID, ID: record.ID}
@@ -68,10 +68,10 @@ func TestRecentSearchMarkSerializesRevocationOnPostgres(t *testing.T) {
 						Name: "最近访问部门授权 " + order, DepartmentIDs: &departments,
 					})
 					must(t, err)
-					view, err := repo.Views.CreateView(ctx, viewFixtureActor(t, admin), project.ID, viewskit.ViewInput{
+					view, err := repo.Views.CreateView(ctx, viewFixtureActor(t, admin), project.ID, viewscontract.ViewInput{
 						Name: "最近访问部门视图", TypeID: "bug", Visibility: "shared", Mode: "list",
-						Access: &viewskit.ViewAccessSettings{
-							Mode: "restricted", GroupGrants: []viewskit.ViewAccessGroupGrant{{GroupID: group.ID, Role: "viewer"}},
+						Access: &viewscontract.ViewAccessSettings{
+							Mode: "restricted", GroupGrants: []viewscontract.ViewAccessGroupGrant{{GroupID: group.ID, Role: "viewer"}},
 						},
 					})
 					must(t, err)
@@ -158,7 +158,7 @@ func TestRecentSearchMarkSharesSessionIssuanceLockOrderOnPostgres(t *testing.T) 
 	project := newSearchAcceptanceProject(t, repo, admin, "最近访问与登录锁顺序", projectfixture.SampleDefinition())
 	_, err = repo.Definition.SetProjectMember(ctx, definitionActorForAPITest(t, admin), project.ID, member.MemberID, "viewer")
 	must(t, err)
-	record := searchFixtureRecord(t, repo, admin, project.ID, workitemkit.CreateWorkItemInput{
+	record := searchFixtureRecord(t, repo, admin, project.ID, workitemcontract.CreateWorkItemInput{
 		TypeID: "bug", Title: "并发登录下的最近访问",
 	})
 	ref := searchfixture.RecentSearchItemRef{Kind: "work_item", ProjectID: project.ID, ID: record.ID}

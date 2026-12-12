@@ -6,7 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 
-	"ones.local/backend/internal/viewskit"
+	"ones.local/backend/internal/contracts/viewscontract"
 )
 
 func validateRecordRelatedViewSettingsScope(projectID, recordID, viewID string) error {
@@ -92,11 +92,11 @@ func (s *Service) PutRecordRelatedViewSettings(ctx context.Context, actor Actor,
 			if err := resolved.ValidateOperations(ctx, *operations); err != nil {
 				return RecordRelatedViewSettings{}, err
 			}
-			var previous viewskit.RelatedViewBindings
+			var previous viewscontract.RelatedViewBindings
 			if settings.Operations != nil {
 				previous = settings.Operations.Bindings
 			}
-			data, err := json.Marshal(viewskit.StoredRelatedViewOperations{
+			data, err := json.Marshal(viewscontract.StoredRelatedViewOperations{
 				RecordRelatedViewOperations: *operations,
 				Choices:                     resolved.CurrentChoices.Capture(operations.Filter, previous),
 			})
@@ -146,7 +146,7 @@ func readRecordRelatedViewSettings(ctx context.Context, tx *sql.Tx, tenantID, pr
 	}
 	if err == nil && raw != nil {
 		settings.HasOverride = true
-		var stored viewskit.StoredRelatedViewOperations
+		var stored viewscontract.StoredRelatedViewOperations
 		err = json.Unmarshal(raw, &stored)
 		settings.Operations = &stored.RecordRelatedViewOperations
 		settings.Operations.Bindings = stored.Choices

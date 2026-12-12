@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"maps"
 
-	"ones.local/backend/internal/viewskit"
+	"ones.local/backend/internal/contracts/viewscontract"
 )
 
 // This runs after the authorized anchor's detail form and source have been
@@ -31,7 +31,7 @@ func (view *configuredDetailLinkView) pinLocalRelatedDefaults(ctx context.Contex
 			if err != nil {
 				return err
 			}
-			var local viewskit.RelatedViewBindings
+			var local viewscontract.RelatedViewBindings
 			if err := json.Unmarshal(raw, &local); err != nil {
 				return err
 			}

@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
+	"ones.local/backend/internal/contracts/planningcontract"
 	domainplanning "ones.local/backend/internal/domain/planning"
-	"ones.local/backend/internal/planningkit"
 )
 
 func TestRecordPlanHTTPValidation(t *testing.T) {
@@ -43,19 +43,19 @@ type recordPlanTestStore struct {
 	activityInput         domainplanning.UpdateRecordPlanActivityDependenciesInput
 }
 
-func (s *recordPlanTestStore) UpdateRecordPlan(_ context.Context, _ planningkit.Actor, projectID, recordID string, input domainplanning.UpdateRecordPlanInput) (domainplanning.RecordPlanSettings, error) {
+func (s *recordPlanTestStore) UpdateRecordPlan(_ context.Context, _ planningcontract.Actor, projectID, recordID string, input domainplanning.UpdateRecordPlanInput) (domainplanning.RecordPlanSettings, error) {
 	s.project, s.record, s.input = projectID, recordID, input
 	settings := input.RecordPlanSettings
 	settings.RevisionToken = input.SettingsRevision
 	return settings, nil
 }
 
-func (s *recordPlanTestStore) UpdateRecordPlanTaskDependencies(_ context.Context, _ planningkit.Actor, projectID, recordID, taskID string, input domainplanning.UpdateRecordPlanTaskDependenciesInput) (domainplanning.RecordPlanTaskDependencyResult, error) {
+func (s *recordPlanTestStore) UpdateRecordPlanTaskDependencies(_ context.Context, _ planningcontract.Actor, projectID, recordID, taskID string, input domainplanning.UpdateRecordPlanTaskDependenciesInput) (domainplanning.RecordPlanTaskDependencyResult, error) {
 	s.project, s.record, s.task, s.dependencyInput = projectID, recordID, taskID, input
 	return domainplanning.RecordPlanTaskDependencyResult{TaskID: taskID, ActivityRevision: input.Revision}, nil
 }
 
-func (s *recordPlanTestStore) UpdateRecordPlanActivityDependencies(_ context.Context, _ planningkit.Actor, projectID, recordID string, input domainplanning.UpdateRecordPlanActivityDependenciesInput) (domainplanning.RecordPlanActivityDependencyResult, error) {
+func (s *recordPlanTestStore) UpdateRecordPlanActivityDependencies(_ context.Context, _ planningcontract.Actor, projectID, recordID string, input domainplanning.UpdateRecordPlanActivityDependenciesInput) (domainplanning.RecordPlanActivityDependencyResult, error) {
 	s.project, s.record, s.activityInput = projectID, recordID, input
 	return domainplanning.RecordPlanActivityDependencyResult{RecordID: recordID, ActivityRevision: input.Revision}, nil
 }

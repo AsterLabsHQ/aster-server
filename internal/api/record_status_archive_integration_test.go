@@ -8,13 +8,13 @@ import (
 	"testing"
 	"time"
 
-	"ones.local/backend/internal/automationkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/automationcontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestRecordStatusArchiveOnPostgres(t *testing.T) {
@@ -57,16 +57,16 @@ func TestRecordStatusArchiveOnPostgres(t *testing.T) {
 	}
 	_ = publish(definition)
 	const open, closed = "open", "closed"
-	create := func(title string) workitemkit.Record {
+	create := func(title string) workitemcontract.Record {
 		t.Helper()
-		row, err := world.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, owner), project.ID, workitemkit.CreateWorkItemInput{
+		row, err := world.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, owner), project.ID, workitemcontract.CreateWorkItemInput{
 			TypeID: "bug", Title: title, RoleAssignments: map[string][]string{"qa": {qa.MemberID}, "developer": {developer.MemberID}},
 		}, "")
 		must(t, err)
 		return row
 	}
 	pinned := create("沿用归档状态的旧工作项")
-	child, err := world.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, owner), project.ID, workitemkit.CreateWorkItemInput{TypeID: "step", OwnerID: pinned.ID, Title: "尚未归档的子任务"}, "")
+	child, err := world.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, owner), project.ID, workitemcontract.CreateWorkItemInput{TypeID: "step", OwnerID: pinned.ID, Title: "尚未归档的子任务"}, "")
 	must(t, err)
 
 	// The new definition disables auto-archive and changes the current action policy.
@@ -74,13 +74,13 @@ func TestRecordStatusArchiveOnPostgres(t *testing.T) {
 	definition.Types[0].ActionPolicy.Archive = &configmodel.WorkItemActionRule{RoleIDs: []string{"developer"}}
 	_ = publish(definition)
 	fresh := create("使用取消自动归档的新工作项")
-	changeStatus := func(actor testworld.Actor, record workitemkit.Record, to string) (workitemkit.Record, error) {
+	changeStatus := func(actor testworld.Actor, record workitemcontract.Record, to string) (workitemcontract.Record, error) {
 		t.Helper()
-		return world.WorkItems.UpdateRecord(ctx, workItemActorForAPITest(t, actor), project.ID, record.ID, workitemkit.UpdateRecordTxInput{Revision: record.Revision, Status: &to})
+		return world.WorkItems.UpdateRecord(ctx, workItemActorForAPITest(t, actor), project.ID, record.ID, workitemcontract.UpdateRecordTxInput{Revision: record.Revision, Status: &to})
 	}
-	archivePage := func() workitemkit.ArchivedRecordPage {
+	archivePage := func() workitemcontract.ArchivedRecordPage {
 		t.Helper()
-		page, err := world.WorkItems.ArchivedRecords(ctx, workItemActorForAPITest(t, viewer), project.ID, workitemkit.RecordPageQuery{})
+		page, err := world.WorkItems.ArchivedRecords(ctx, workItemActorForAPITest(t, viewer), project.ID, workitemcontract.RecordPageQuery{})
 		must(t, err)
 		return page
 	}
@@ -147,7 +147,7 @@ func TestRecordStatusArchiveOnPostgres(t *testing.T) {
 	_, err = world.WorkItems.Record(ctx, workItemActorForAPITest(t, owner), project.ID, archived.ID)
 	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
 	page := archivePage()
-	if !slices.ContainsFunc(page.Items, func(item workitemkit.Record) bool {
+	if !slices.ContainsFunc(page.Items, func(item workitemcontract.Record) bool {
 		return item.ID == archived.ID && item.ArchivedAt != nil && item.ArchivedAt.Equal(*archived.ArchivedAt) && item.Status == closed && item.Revision == archived.Revision
 	}) {
 		t.Fatalf("auto-archived record was missing from or inconsistent in archive page: %+v", page)
@@ -203,10 +203,10 @@ func TestAutomationStatusArchiveOnPostgres(t *testing.T) {
 	credential := installStatusAutomationApp(t, world, owner, project)
 	createRule := func(ruleID, typeID, target string) {
 		t.Helper()
-		_, err := world.Automation.PutAutomationRule(ctx, automationActorForAPITest(t, owner), project.ID, ruleID, automationkit.AutomationRuleInput{
+		_, err := world.Automation.PutAutomationRule(ctx, automationActorForAPITest(t, owner), project.ID, ruleID, automationcontract.AutomationRuleInput{
 			Name: ruleID, InstallationID: credential.Installation.ID, Enabled: true,
-			Trigger: automationkit.AutomationTrigger{EventType: "work_item.status_changed", TypeID: typeID, StatusID: review},
-			Action:  automationkit.AutomationAction{Kind: "transition_status", WorkflowID: flowID, FromStatusID: review, ToStatusID: target},
+			Trigger: automationcontract.AutomationTrigger{EventType: "work_item.status_changed", TypeID: typeID, StatusID: review},
+			Action:  automationcontract.AutomationAction{Kind: "transition_status", WorkflowID: flowID, FromStatusID: review, ToStatusID: target},
 		})
 		must(t, err)
 	}
@@ -214,29 +214,29 @@ func TestAutomationStatusArchiveOnPostgres(t *testing.T) {
 	createRule(allowedRule, allowedType, closed)
 	createRule(restrictedRule, restrictedType, closed)
 	createRule(ordinaryRule, ordinaryType, accepted)
-	reviewItem := func(typeID, title string) (workitemkit.Record, string) {
+	reviewItem := func(typeID, title string) (workitemcontract.Record, string) {
 		t.Helper()
-		item, err := world.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, owner), project.ID, workitemkit.CreateWorkItemInput{TypeID: typeID, Title: title}, "")
+		item, err := world.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, owner), project.ID, workitemcontract.CreateWorkItemInput{TypeID: typeID, Title: title}, "")
 		must(t, err)
 		target := review
-		item, err = world.WorkItems.UpdateRecord(ctx, workItemActorForAPITest(t, owner), project.ID, item.ID, workitemkit.UpdateRecordTxInput{Revision: item.Revision, Status: &target})
+		item, err = world.WorkItems.UpdateRecord(ctx, workItemActorForAPITest(t, owner), project.ID, item.ID, workitemcontract.UpdateRecordTxInput{Revision: item.Revision, Status: &target})
 		must(t, err)
 		return item, statusAutomationEventID(t, db, owner, project, item, "work_item.status_changed")
 	}
 	allowed, allowedEvent := reviewItem(allowedType, "可由自动化验收")
 	restricted, restrictedEvent := reviewItem(restrictedType, "需要成员归档")
-	allowTrial, err := world.Automation.PreviewAutomationRule(ctx, automationActorForAPITest(t, owner), project.ID, allowedRule, automationkit.AutomationPreviewInput{EventID: allowedEvent})
+	allowTrial, err := world.Automation.PreviewAutomationRule(ctx, automationActorForAPITest(t, owner), project.ID, allowedRule, automationcontract.AutomationPreviewInput{EventID: allowedEvent})
 	must(t, err)
-	denyTrial, err := world.Automation.PreviewAutomationRule(ctx, automationActorForAPITest(t, owner), project.ID, restrictedRule, automationkit.AutomationPreviewInput{EventID: restrictedEvent})
+	denyTrial, err := world.Automation.PreviewAutomationRule(ctx, automationActorForAPITest(t, owner), project.ID, restrictedRule, automationcontract.AutomationPreviewInput{EventID: restrictedEvent})
 	must(t, err)
 	ordinary, ordinaryEvent := reviewItem(ordinaryType, "无归档的常规验收")
-	ordinaryTrial, err := world.Automation.PreviewAutomationRule(ctx, automationActorForAPITest(t, owner), project.ID, ordinaryRule, automationkit.AutomationPreviewInput{EventID: ordinaryEvent})
+	ordinaryTrial, err := world.Automation.PreviewAutomationRule(ctx, automationActorForAPITest(t, owner), project.ID, ordinaryRule, automationcontract.AutomationPreviewInput{EventID: ordinaryEvent})
 	must(t, err)
 	if allowTrial.Status != "failed" || allowTrial.ReasonCode != "record_lifecycle_topology_authority_required" ||
 		denyTrial.Status != "failed" || denyTrial.ReasonCode != "record_action_forbidden" || ordinaryTrial.Status != "would_apply" {
 		t.Fatalf("automation dry-run did not predict archive permissions: allowed=%+v restricted=%+v", allowTrial, denyTrial)
 	}
-	for _, item := range []workitemkit.Record{allowed, restricted, ordinary} {
+	for _, item := range []workitemcontract.Record{allowed, restricted, ordinary} {
 		current, err := world.WorkItems.Record(ctx, workItemActorForAPITest(t, owner), project.ID, item.ID)
 		must(t, err)
 		if current.Status != review || current.Revision != item.Revision || current.ArchivedAt != nil {
@@ -244,23 +244,23 @@ func TestAutomationStatusArchiveOnPostgres(t *testing.T) {
 		}
 	}
 	drainAutomation(t, ctx, world)
-	allowRuns, err := world.Automation.ListAutomationRuns(ctx, automationActorForAPITest(t, owner), project.ID, allowedRule, automationkit.RecordPageQuery{})
+	allowRuns, err := world.Automation.ListAutomationRuns(ctx, automationActorForAPITest(t, owner), project.ID, allowedRule, automationcontract.RecordPageQuery{})
 	must(t, err)
-	denyRuns, err := world.Automation.ListAutomationRuns(ctx, automationActorForAPITest(t, owner), project.ID, restrictedRule, automationkit.RecordPageQuery{})
+	denyRuns, err := world.Automation.ListAutomationRuns(ctx, automationActorForAPITest(t, owner), project.ID, restrictedRule, automationcontract.RecordPageQuery{})
 	must(t, err)
 	if len(allowRuns.Items) != 1 || allowRuns.Items[0].Status != "failed" || allowRuns.Items[0].EventID != allowedEvent ||
 		allowRuns.Items[0].ReasonCode != "record_lifecycle_topology_authority_required" || len(denyRuns.Items) != 1 ||
 		denyRuns.Items[0].Status != "failed" || denyRuns.Items[0].ReasonCode != "record_action_forbidden" || denyRuns.Items[0].EventID != restrictedEvent {
 		t.Fatalf("unexpected automation receipts for archive permissions: allowed=%+v restricted=%+v", allowRuns, denyRuns)
 	}
-	for _, original := range []workitemkit.Record{allowed, restricted} {
+	for _, original := range []workitemcontract.Record{allowed, restricted} {
 		current, err := world.WorkItems.Record(ctx, workItemActorForAPITest(t, owner), project.ID, original.ID)
 		must(t, err)
 		if current.Status != review || current.Revision != original.Revision || current.ArchivedAt != nil {
 			t.Fatalf("denied archive committed part of the automation: %+v", current)
 		}
 	}
-	runs, err := world.Automation.ListAutomationRuns(ctx, automationActorForAPITest(t, owner), project.ID, ordinaryRule, automationkit.RecordPageQuery{})
+	runs, err := world.Automation.ListAutomationRuns(ctx, automationActorForAPITest(t, owner), project.ID, ordinaryRule, automationcontract.RecordPageQuery{})
 	must(t, err)
 	if len(runs.Items) != 1 || runs.Items[0].Status != "succeeded" || runs.Items[0].EventID != ordinaryEvent ||
 		runs.Items[0].ResultRecordID != ordinary.ID || runs.Items[0].ID == "" {
@@ -286,7 +286,7 @@ func TestAutomationStatusArchiveOnPostgres(t *testing.T) {
 	}
 }
 
-func assertArchiveTransitionEvents(t *testing.T, db *sql.DB, owner testworld.Actor, projectID string, record workitemkit.Record, previousStatus, actorID string) {
+func assertArchiveTransitionEvents(t *testing.T, db *sql.DB, owner testworld.Actor, projectID string, record workitemcontract.Record, previousStatus, actorID string) {
 	t.Helper()
 	rows, err := db.QueryContext(t.Context(), `SELECT e.event_type, e.position, COALESCE(a.actor_member_id, ''),
 		a.details, COALESCE(e.customer_payload->'data', 'null'::jsonb)

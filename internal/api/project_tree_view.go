@@ -6,7 +6,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/contracts/workitemcontract"
 )
 
 func validateRecordTreeQueryProperty(name string, value json.RawMessage) (bool, error) {
@@ -25,7 +25,7 @@ func validateRecordTreeQueryProperty(name string, value json.RawMessage) (bool, 
 		}
 	case "parentId":
 		var id string
-		if json.Unmarshal(value, &id) != nil || !workitemkit.ValidWorkItemID(id) {
+		if json.Unmarshal(value, &id) != nil || !workitemcontract.ValidWorkItemID(id) {
 			return true, errors.New("invalid tree parent work item id")
 		}
 	case "cursor":

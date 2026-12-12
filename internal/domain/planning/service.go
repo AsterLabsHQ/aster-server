@@ -11,125 +11,125 @@ import (
 	"sync"
 	"time"
 
-	"ones.local/backend/internal/authz"
-	"ones.local/backend/internal/authzread"
-	"ones.local/backend/internal/automationkit"
-	"ones.local/backend/internal/crossspacekit"
-	"ones.local/backend/internal/definitionkit/configmodel"
-	"ones.local/backend/internal/planningkit"
+	"ones.local/backend/internal/contracts/automationcontract"
+	"ones.local/backend/internal/contracts/crossspacecontract"
+	"ones.local/backend/internal/contracts/planningcontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/authz"
+	"ones.local/backend/internal/kernel/authzread"
+	"ones.local/backend/internal/kernel/configmodel"
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/platform/errs"
 	"ones.local/backend/internal/platform/validate"
-	"ones.local/backend/internal/workitemkit"
 )
 
 // Type aliases re-export the shared L2 planningkit contracts on domain/planning.
 type (
-	Actor                                           = planningkit.Actor
-	CrossProjectPlanEndpoint                        = planningkit.CrossProjectPlanEndpoint
-	CrossProjectPlanReference                       = planningkit.CrossProjectPlanReference
-	ProjectCrossProjectDateRuleSlot                 = planningkit.ProjectCrossProjectDateRuleSlot
-	CrossProjectDateRuleBinding                     = planningkit.CrossProjectDateRuleBinding
-	ProjectCrossProjectDateRuleBinding              = planningkit.ProjectCrossProjectDateRuleBinding
-	ProjectCrossProjectDateRuleBindings             = planningkit.ProjectCrossProjectDateRuleBindings
-	ReplaceProjectCrossProjectDateRuleBindingsInput = planningkit.ReplaceProjectCrossProjectDateRuleBindingsInput
-	DateRuleBindingVersion                          = planningkit.DateRuleBindingVersion
-	WorkItemRevision                                = planningkit.WorkItemRevision
-	NodePersonalPlanRevision                        = planningkit.NodePersonalPlanRevision
-	Schedule                                        = planningkit.Schedule
-	RecordNodeDynamicPlan                           = planningkit.RecordNodeDynamicPlan
-	RecordNodePersonalPlan                          = planningkit.RecordNodePersonalPlan
-	UpdateRecordNodePersonalPlanInput               = planningkit.UpdateRecordNodePersonalPlanInput
-	ProjectEventWriter                              = planningkit.ProjectEventWriter
-	ProjectEventWriterFunc                          = planningkit.ProjectEventWriterFunc
-	DateRuleBindingsWriter                          = planningkit.DateRuleBindingsWriter
-	DateRuleBindingsCollaborators                   = planningkit.DateRuleBindingsCollaborators
-	PersonalPlanContext                             = planningkit.PersonalPlanContext
-	PersonalPlanCollaborators                       = planningkit.PersonalPlanCollaborators
-	PlanSettingsRevision                            = planningkit.PlanSettingsRevision
-	PlanActivityRevision                            = planningkit.PlanActivityRevision
-	RecordTaskNodeBindingRevision                   = planningkit.RecordTaskNodeBindingRevision
-	PendingDateRuleRevision                         = planningkit.PendingDateRuleRevision
-	RecordPlanPendingDateRuleProof                  = planningkit.RecordPlanPendingDateRuleProof
-	RecordPlanPendingDateRules                      = planningkit.RecordPlanPendingDateRules
-	TaskDependency                                  = planningkit.TaskDependency
-	PlanActivityDependency                          = planningkit.PlanActivityDependency
-	RecordPlanSettings                              = planningkit.RecordPlanSettings
-	RecordPlanSettingsView                          = planningkit.RecordPlanSettingsView
-	RecordPlanNodeSchedule                          = planningkit.RecordPlanNodeSchedule
-	RecordPlanMilestone                             = planningkit.RecordPlanMilestone
-	RecordPlanDateRule                              = planningkit.RecordPlanDateRule
-	RecordPlanPlannedDuration                       = planningkit.RecordPlanPlannedDuration
-	RecordPlanAppliedDuration                       = planningkit.RecordPlanAppliedDuration
-	RecordPlanOptions                               = planningkit.RecordPlanOptions
-	RecordPlanCriticalPath                          = planningkit.RecordPlanCriticalPath
-	RecordPlanCriticalEdge                          = planningkit.RecordPlanCriticalEdge
-	RecordPlanRowCriticalPath                       = planningkit.RecordPlanRowCriticalPath
-	RecordPlanDeliverableConclusion                 = planningkit.RecordPlanDeliverableConclusion
-	RecordPlanGeneratedDeliverable                  = planningkit.RecordPlanGeneratedDeliverable
-	RecordPlanActivityRevisionResult                = planningkit.RecordPlanActivityRevisionResult
-	UpdateRecordPlanInput                           = planningkit.UpdateRecordPlanInput
-	UpdateRecordPlanTaskDependenciesInput           = planningkit.UpdateRecordPlanTaskDependenciesInput
-	RecordPlanTaskDependencyResult                  = planningkit.RecordPlanTaskDependencyResult
-	UpdateRecordPlanActivityDependenciesInput       = planningkit.UpdateRecordPlanActivityDependenciesInput
-	RecordPlanActivityDependencyResult              = planningkit.RecordPlanActivityDependencyResult
-	UpdateRecordPlanDateRulesInput                  = planningkit.UpdateRecordPlanDateRulesInput
-	UpdateRecordPlanDateRulesResult                 = planningkit.UpdateRecordPlanDateRulesResult
-	RecordNodeTask                                  = planningkit.RecordNodeTask
-	RecordNodeTasks                                 = planningkit.RecordNodeTasks
-	RecordTaskNodeBinding                           = planningkit.RecordTaskNodeBinding
-	SetRecordTaskNodeInput                          = planningkit.SetRecordTaskNodeInput
-	TaskTemplateScheduleInput                       = planningkit.TaskTemplateScheduleInput
-	TaskTemplateScheduleItem                        = planningkit.TaskTemplateScheduleItem
-	TaskTemplateSchedulePreview                     = planningkit.TaskTemplateSchedulePreview
-	TaskTemplateItemAssignments                     = planningkit.TaskTemplateItemAssignments
-	ApplyTaskTemplateInput                          = planningkit.CreateTaskTemplateApplyInput
-	RecordPlanBaselineSummary                       = planningkit.RecordPlanBaselineSummary
-	RecordPlanBaselineList                          = planningkit.RecordPlanBaselineList
-	RecordPlanBaselineRow                           = planningkit.RecordPlanBaselineRow
-	RecordPlanBaseline                              = planningkit.RecordPlanBaseline
-	CreateRecordPlanBaselineInput                   = planningkit.CreateRecordPlanBaselineInput
-	UpdateRecordPlanBaselineInput                   = planningkit.UpdateRecordPlanBaselineInput
-	BatchCreateRecordPlanBaselinesInput             = planningkit.BatchCreateRecordPlanBaselinesInput
-	BatchCreateRecordPlanBaselineItem               = planningkit.BatchCreateRecordPlanBaselineItem
-	BatchCreateRecordPlanBaselinesResult            = planningkit.BatchCreateRecordPlanBaselinesResult
-	CompareRecordPlanBaselinesInput                 = planningkit.CompareRecordPlanBaselinesInput
-	RecordPlanBaselineCompareSummary                = planningkit.RecordPlanBaselineCompareSummary
-	RecordPlanBaselineCompareRow                    = planningkit.RecordPlanBaselineCompareRow
-	RecordPlanBaselineCompareResult                 = planningkit.RecordPlanBaselineCompareResult
-	RecordPlanDraftRevision                         = planningkit.RecordPlanDraftRevision
-	RecordPlanDraftDates                            = planningkit.RecordPlanDraftDates
-	RecordPlanDraftEstimate                         = planningkit.RecordPlanDraftEstimate
-	RecordPlanScheduleChange                        = planningkit.RecordPlanScheduleChange
-	RecordPlanScheduleDuration                      = planningkit.RecordPlanScheduleDuration
-	RecordPlanScheduleInput                         = planningkit.RecordPlanScheduleInput
-	RecordPlanScheduleItem                          = planningkit.RecordPlanScheduleItem
-	RecordPlanSchedulePreview                       = planningkit.RecordPlanSchedulePreview
-	RecordPlanScheduleApplyResult                   = planningkit.RecordPlanScheduleApplyResult
-	ApplyRecordPlanScheduleInput                    = planningkit.ApplyRecordPlanScheduleInput
-	RecordPlanScheduleScope                         = planningkit.RecordPlanScheduleScope
-	RecordPlanScheduleScopePlan                     = planningkit.RecordPlanScheduleScopePlan
-	RecordPlanScheduleScopeActivity                 = planningkit.RecordPlanScheduleScopeActivity
-	CrossProjectPlanScheduleDuration                = planningkit.CrossProjectPlanScheduleDuration
-	CrossProjectPlanScheduleChange                  = planningkit.CrossProjectPlanScheduleChange
-	CrossProjectPlanScheduleInput                   = planningkit.CrossProjectPlanScheduleInput
-	CrossProjectPlanSchedulePreview                 = planningkit.CrossProjectPlanSchedulePreview
-	CrossProjectPlanSchedulePlanPreview             = planningkit.CrossProjectPlanSchedulePlanPreview
-	CrossProjectPlanScheduleItem                    = planningkit.CrossProjectPlanScheduleItem
-	ApplyCrossProjectPlanScheduleInput              = planningkit.ApplyCrossProjectPlanScheduleInput
-	CrossProjectPlanScheduleApplyResult             = planningkit.CrossProjectPlanScheduleApplyResult
-	CrossProjectPlanSchedulePlanResult              = planningkit.CrossProjectPlanSchedulePlanResult
-	CrossProjectPlanDependency                      = planningkit.CrossProjectPlanDependency
-	CrossProjectPlanDependencyQuery                 = planningkit.CrossProjectPlanDependencyQuery
-	CrossProjectPlanDependencyPage                  = planningkit.CrossProjectPlanDependencyPage
-	UpdateCrossProjectPlanDependencyInput           = planningkit.UpdateCrossProjectPlanDependencyInput
-	CrossProjectPlanDateRule                        = planningkit.CrossProjectPlanDateRule
-	CrossProjectPlanDateRuleQuery                   = planningkit.CrossProjectPlanDateRuleQuery
-	CrossProjectPlanDateRulePage                    = planningkit.CrossProjectPlanDateRulePage
-	UpdateCrossProjectPlanDateRuleInput             = planningkit.UpdateCrossProjectPlanDateRuleInput
-	RecordPlanCrossProjectDateRulePresetBinding     = planningkit.RecordPlanCrossProjectDateRulePresetBinding
-	ApplyRecordPlanCrossProjectDateRulePresetsInput = planningkit.ApplyRecordPlanCrossProjectDateRulePresetsInput
-	RecordPlanCrossProjectDateRulePresetsResult     = planningkit.RecordPlanCrossProjectDateRulePresetsResult
+	Actor                                           = planningcontract.Actor
+	CrossProjectPlanEndpoint                        = planningcontract.CrossProjectPlanEndpoint
+	CrossProjectPlanReference                       = planningcontract.CrossProjectPlanReference
+	ProjectCrossProjectDateRuleSlot                 = planningcontract.ProjectCrossProjectDateRuleSlot
+	CrossProjectDateRuleBinding                     = planningcontract.CrossProjectDateRuleBinding
+	ProjectCrossProjectDateRuleBinding              = planningcontract.ProjectCrossProjectDateRuleBinding
+	ProjectCrossProjectDateRuleBindings             = planningcontract.ProjectCrossProjectDateRuleBindings
+	ReplaceProjectCrossProjectDateRuleBindingsInput = planningcontract.ReplaceProjectCrossProjectDateRuleBindingsInput
+	DateRuleBindingVersion                          = planningcontract.DateRuleBindingVersion
+	WorkItemRevision                                = planningcontract.WorkItemRevision
+	NodePersonalPlanRevision                        = planningcontract.NodePersonalPlanRevision
+	Schedule                                        = planningcontract.Schedule
+	RecordNodeDynamicPlan                           = planningcontract.RecordNodeDynamicPlan
+	RecordNodePersonalPlan                          = planningcontract.RecordNodePersonalPlan
+	UpdateRecordNodePersonalPlanInput               = planningcontract.UpdateRecordNodePersonalPlanInput
+	ProjectEventWriter                              = planningcontract.ProjectEventWriter
+	ProjectEventWriterFunc                          = planningcontract.ProjectEventWriterFunc
+	DateRuleBindingsWriter                          = planningcontract.DateRuleBindingsWriter
+	DateRuleBindingsCollaborators                   = planningcontract.DateRuleBindingsCollaborators
+	PersonalPlanContext                             = planningcontract.PersonalPlanContext
+	PersonalPlanCollaborators                       = planningcontract.PersonalPlanCollaborators
+	PlanSettingsRevision                            = planningcontract.PlanSettingsRevision
+	PlanActivityRevision                            = planningcontract.PlanActivityRevision
+	RecordTaskNodeBindingRevision                   = planningcontract.RecordTaskNodeBindingRevision
+	PendingDateRuleRevision                         = planningcontract.PendingDateRuleRevision
+	RecordPlanPendingDateRuleProof                  = planningcontract.RecordPlanPendingDateRuleProof
+	RecordPlanPendingDateRules                      = planningcontract.RecordPlanPendingDateRules
+	TaskDependency                                  = planningcontract.TaskDependency
+	PlanActivityDependency                          = planningcontract.PlanActivityDependency
+	RecordPlanSettings                              = planningcontract.RecordPlanSettings
+	RecordPlanSettingsView                          = planningcontract.RecordPlanSettingsView
+	RecordPlanNodeSchedule                          = planningcontract.RecordPlanNodeSchedule
+	RecordPlanMilestone                             = planningcontract.RecordPlanMilestone
+	RecordPlanDateRule                              = planningcontract.RecordPlanDateRule
+	RecordPlanPlannedDuration                       = planningcontract.RecordPlanPlannedDuration
+	RecordPlanAppliedDuration                       = planningcontract.RecordPlanAppliedDuration
+	RecordPlanOptions                               = planningcontract.RecordPlanOptions
+	RecordPlanCriticalPath                          = planningcontract.RecordPlanCriticalPath
+	RecordPlanCriticalEdge                          = planningcontract.RecordPlanCriticalEdge
+	RecordPlanRowCriticalPath                       = planningcontract.RecordPlanRowCriticalPath
+	RecordPlanDeliverableConclusion                 = planningcontract.RecordPlanDeliverableConclusion
+	RecordPlanGeneratedDeliverable                  = planningcontract.RecordPlanGeneratedDeliverable
+	RecordPlanActivityRevisionResult                = planningcontract.RecordPlanActivityRevisionResult
+	UpdateRecordPlanInput                           = planningcontract.UpdateRecordPlanInput
+	UpdateRecordPlanTaskDependenciesInput           = planningcontract.UpdateRecordPlanTaskDependenciesInput
+	RecordPlanTaskDependencyResult                  = planningcontract.RecordPlanTaskDependencyResult
+	UpdateRecordPlanActivityDependenciesInput       = planningcontract.UpdateRecordPlanActivityDependenciesInput
+	RecordPlanActivityDependencyResult              = planningcontract.RecordPlanActivityDependencyResult
+	UpdateRecordPlanDateRulesInput                  = planningcontract.UpdateRecordPlanDateRulesInput
+	UpdateRecordPlanDateRulesResult                 = planningcontract.UpdateRecordPlanDateRulesResult
+	RecordNodeTask                                  = planningcontract.RecordNodeTask
+	RecordNodeTasks                                 = planningcontract.RecordNodeTasks
+	RecordTaskNodeBinding                           = planningcontract.RecordTaskNodeBinding
+	SetRecordTaskNodeInput                          = planningcontract.SetRecordTaskNodeInput
+	TaskTemplateScheduleInput                       = planningcontract.TaskTemplateScheduleInput
+	TaskTemplateScheduleItem                        = planningcontract.TaskTemplateScheduleItem
+	TaskTemplateSchedulePreview                     = planningcontract.TaskTemplateSchedulePreview
+	TaskTemplateItemAssignments                     = planningcontract.TaskTemplateItemAssignments
+	ApplyTaskTemplateInput                          = planningcontract.CreateTaskTemplateApplyInput
+	RecordPlanBaselineSummary                       = planningcontract.RecordPlanBaselineSummary
+	RecordPlanBaselineList                          = planningcontract.RecordPlanBaselineList
+	RecordPlanBaselineRow                           = planningcontract.RecordPlanBaselineRow
+	RecordPlanBaseline                              = planningcontract.RecordPlanBaseline
+	CreateRecordPlanBaselineInput                   = planningcontract.CreateRecordPlanBaselineInput
+	UpdateRecordPlanBaselineInput                   = planningcontract.UpdateRecordPlanBaselineInput
+	BatchCreateRecordPlanBaselinesInput             = planningcontract.BatchCreateRecordPlanBaselinesInput
+	BatchCreateRecordPlanBaselineItem               = planningcontract.BatchCreateRecordPlanBaselineItem
+	BatchCreateRecordPlanBaselinesResult            = planningcontract.BatchCreateRecordPlanBaselinesResult
+	CompareRecordPlanBaselinesInput                 = planningcontract.CompareRecordPlanBaselinesInput
+	RecordPlanBaselineCompareSummary                = planningcontract.RecordPlanBaselineCompareSummary
+	RecordPlanBaselineCompareRow                    = planningcontract.RecordPlanBaselineCompareRow
+	RecordPlanBaselineCompareResult                 = planningcontract.RecordPlanBaselineCompareResult
+	RecordPlanDraftRevision                         = planningcontract.RecordPlanDraftRevision
+	RecordPlanDraftDates                            = planningcontract.RecordPlanDraftDates
+	RecordPlanDraftEstimate                         = planningcontract.RecordPlanDraftEstimate
+	RecordPlanScheduleChange                        = planningcontract.RecordPlanScheduleChange
+	RecordPlanScheduleDuration                      = planningcontract.RecordPlanScheduleDuration
+	RecordPlanScheduleInput                         = planningcontract.RecordPlanScheduleInput
+	RecordPlanScheduleItem                          = planningcontract.RecordPlanScheduleItem
+	RecordPlanSchedulePreview                       = planningcontract.RecordPlanSchedulePreview
+	RecordPlanScheduleApplyResult                   = planningcontract.RecordPlanScheduleApplyResult
+	ApplyRecordPlanScheduleInput                    = planningcontract.ApplyRecordPlanScheduleInput
+	RecordPlanScheduleScope                         = planningcontract.RecordPlanScheduleScope
+	RecordPlanScheduleScopePlan                     = planningcontract.RecordPlanScheduleScopePlan
+	RecordPlanScheduleScopeActivity                 = planningcontract.RecordPlanScheduleScopeActivity
+	CrossProjectPlanScheduleDuration                = planningcontract.CrossProjectPlanScheduleDuration
+	CrossProjectPlanScheduleChange                  = planningcontract.CrossProjectPlanScheduleChange
+	CrossProjectPlanScheduleInput                   = planningcontract.CrossProjectPlanScheduleInput
+	CrossProjectPlanSchedulePreview                 = planningcontract.CrossProjectPlanSchedulePreview
+	CrossProjectPlanSchedulePlanPreview             = planningcontract.CrossProjectPlanSchedulePlanPreview
+	CrossProjectPlanScheduleItem                    = planningcontract.CrossProjectPlanScheduleItem
+	ApplyCrossProjectPlanScheduleInput              = planningcontract.ApplyCrossProjectPlanScheduleInput
+	CrossProjectPlanScheduleApplyResult             = planningcontract.CrossProjectPlanScheduleApplyResult
+	CrossProjectPlanSchedulePlanResult              = planningcontract.CrossProjectPlanSchedulePlanResult
+	CrossProjectPlanDependency                      = planningcontract.CrossProjectPlanDependency
+	CrossProjectPlanDependencyQuery                 = planningcontract.CrossProjectPlanDependencyQuery
+	CrossProjectPlanDependencyPage                  = planningcontract.CrossProjectPlanDependencyPage
+	UpdateCrossProjectPlanDependencyInput           = planningcontract.UpdateCrossProjectPlanDependencyInput
+	CrossProjectPlanDateRule                        = planningcontract.CrossProjectPlanDateRule
+	CrossProjectPlanDateRuleQuery                   = planningcontract.CrossProjectPlanDateRuleQuery
+	CrossProjectPlanDateRulePage                    = planningcontract.CrossProjectPlanDateRulePage
+	UpdateCrossProjectPlanDateRuleInput             = planningcontract.UpdateCrossProjectPlanDateRuleInput
+	RecordPlanCrossProjectDateRulePresetBinding     = planningcontract.RecordPlanCrossProjectDateRulePresetBinding
+	ApplyRecordPlanCrossProjectDateRulePresetsInput = planningcontract.ApplyRecordPlanCrossProjectDateRulePresetsInput
+	RecordPlanCrossProjectDateRulePresetsResult     = planningcontract.RecordPlanCrossProjectDateRulePresetsResult
 )
 
 // RecordPlan holds the projected plan tree, settings, critical path, and metadata for one work item.
@@ -153,41 +153,41 @@ type RecordPlan struct {
 
 // RecordPlanRow represents one work-item or workflow-node row in a projected plan tree.
 type RecordPlanRow struct {
-	ID                          string                           `json:"id"`
-	ParentID                    string                           `json:"parentId,omitempty"`
-	RecordID                    string                           `json:"recordId"`
-	RecordRevision              int64                            `json:"-"`
-	WorkItemRevision            WorkItemRevision                 `json:"recordRevision,omitempty"`
-	ActivityRevision            PlanActivityRevision             `json:"activityRevision,omitempty"`
-	ScheduleRevision            planningkit.ScheduleRevision     `json:"scheduleRevision,omitempty"`
-	NodeID                      string                           `json:"nodeId,omitempty"`
-	MilestoneID                 string                           `json:"milestoneId,omitempty"`
-	IsMilestone                 bool                             `json:"isMilestone,omitempty"`
-	Kind                        string                           `json:"kind"`
-	Title                       string                           `json:"title"`
-	Status                      string                           `json:"status,omitempty"`
-	StatusName                  string                           `json:"statusName,omitempty"`
-	StatusCategory              string                           `json:"statusCategory,omitempty"`
-	Schedule                    *Schedule                        `json:"schedule,omitempty"`
-	BaseDurationWorkdays        *int                             `json:"baseDurationWorkdays,omitempty"`
-	PlannedDurationWorkdays     *int                             `json:"plannedDurationWorkdays,omitempty"`
-	PredecessorIDs              []string                         `json:"predecessorIds,omitempty"`
-	TaskDependencies            []TaskDependency                 `json:"taskDependencies,omitempty"`
-	CanEditTaskDependencies     bool                             `json:"canEditTaskDependencies,omitempty"`
-	ActivityDependencies        []PlanActivityDependency         `json:"activityDependencies,omitempty"`
-	CanEditActivityDependencies bool                             `json:"canEditActivityDependencies,omitempty"`
-	CanEditDraftAssignees       bool                             `json:"canEditDraftAssignees,omitempty"`
-	CanCoverTaskDates           bool                             `json:"canCoverTaskDates,omitempty"`
-	CanEditMilestoneDue         bool                             `json:"canEditMilestoneDue,omitempty"`
-	AssigneeIDs                 []string                         `json:"assigneeIds,omitempty"`
-	PlanDeliverables            *RecordPlanDeliverableOptions    `json:"planDeliverables,omitempty"`
-	GeneratedDeliverables       []RecordPlanGeneratedDeliverable `json:"generatedDeliverables,omitempty"`
-	ActualStartAt               *time.Time                       `json:"actualStartAt,omitempty"`
-	ActualEndAt                 *time.Time                       `json:"actualEndAt,omitempty"`
-	CriticalPath                *RecordPlanRowCriticalPath       `json:"criticalPath,omitempty"`
-	BaselineSchedule            *Schedule                        `json:"baselineSchedule,omitempty"`
-	ElementsTotal               *int                             `json:"elementsTotal,omitempty"`
-	ElementsSatisfied           *int                             `json:"elementsSatisfied,omitempty"`
+	ID                          string                            `json:"id"`
+	ParentID                    string                            `json:"parentId,omitempty"`
+	RecordID                    string                            `json:"recordId"`
+	RecordRevision              int64                             `json:"-"`
+	WorkItemRevision            WorkItemRevision                  `json:"recordRevision,omitempty"`
+	ActivityRevision            PlanActivityRevision              `json:"activityRevision,omitempty"`
+	ScheduleRevision            planningcontract.ScheduleRevision `json:"scheduleRevision,omitempty"`
+	NodeID                      string                            `json:"nodeId,omitempty"`
+	MilestoneID                 string                            `json:"milestoneId,omitempty"`
+	IsMilestone                 bool                              `json:"isMilestone,omitempty"`
+	Kind                        string                            `json:"kind"`
+	Title                       string                            `json:"title"`
+	Status                      string                            `json:"status,omitempty"`
+	StatusName                  string                            `json:"statusName,omitempty"`
+	StatusCategory              string                            `json:"statusCategory,omitempty"`
+	Schedule                    *Schedule                         `json:"schedule,omitempty"`
+	BaseDurationWorkdays        *int                              `json:"baseDurationWorkdays,omitempty"`
+	PlannedDurationWorkdays     *int                              `json:"plannedDurationWorkdays,omitempty"`
+	PredecessorIDs              []string                          `json:"predecessorIds,omitempty"`
+	TaskDependencies            []TaskDependency                  `json:"taskDependencies,omitempty"`
+	CanEditTaskDependencies     bool                              `json:"canEditTaskDependencies,omitempty"`
+	ActivityDependencies        []PlanActivityDependency          `json:"activityDependencies,omitempty"`
+	CanEditActivityDependencies bool                              `json:"canEditActivityDependencies,omitempty"`
+	CanEditDraftAssignees       bool                              `json:"canEditDraftAssignees,omitempty"`
+	CanCoverTaskDates           bool                              `json:"canCoverTaskDates,omitempty"`
+	CanEditMilestoneDue         bool                              `json:"canEditMilestoneDue,omitempty"`
+	AssigneeIDs                 []string                          `json:"assigneeIds,omitempty"`
+	PlanDeliverables            *RecordPlanDeliverableOptions     `json:"planDeliverables,omitempty"`
+	GeneratedDeliverables       []RecordPlanGeneratedDeliverable  `json:"generatedDeliverables,omitempty"`
+	ActualStartAt               *time.Time                        `json:"actualStartAt,omitempty"`
+	ActualEndAt                 *time.Time                        `json:"actualEndAt,omitempty"`
+	CriticalPath                *RecordPlanRowCriticalPath        `json:"criticalPath,omitempty"`
+	BaselineSchedule            *Schedule                         `json:"baselineSchedule,omitempty"`
+	ElementsTotal               *int                              `json:"elementsTotal,omitempty"`
+	ElementsSatisfied           *int                              `json:"elementsSatisfied,omitempty"`
 	nodeScheduleVisible         bool
 	ElementsBlocking            *int `json:"elementsBlocking,omitempty"`
 }
@@ -208,10 +208,10 @@ type RecordPlanDeliverableField struct {
 // RecordPlanDeliverableRelation describes one deliverable relation port on a plan row.
 type RecordPlanDeliverableRelation struct {
 	configmodel.ProjectPlanDeliverableRelation
-	Name         string                             `json:"name"`
-	TargetTypeID string                             `json:"targetTypeId"`
-	Targets      []crossspacekit.RecordLinkEndpoint `json:"targets"`
-	CanEdit      bool                               `json:"canEdit"`
+	Name         string                                  `json:"name"`
+	TargetTypeID string                                  `json:"targetTypeId"`
+	Targets      []crossspacecontract.RecordLinkEndpoint `json:"targets"`
+	CanEdit      bool                                    `json:"canEdit"`
 }
 
 // TaskTemplateCatalog lists visible project task templates at the current config revision.
@@ -223,14 +223,14 @@ type TaskTemplateCatalog struct {
 
 // ApplyTaskTemplateResult reports the applied task template and created tasks.
 type ApplyTaskTemplateResult struct {
-	Items            []workitemkit.Record `json:"items"`
-	CalendarRevision *int64               `json:"calendarRevision,omitempty"`
+	Items            []workitemcontract.Record `json:"items"`
+	CalendarRevision *int64                    `json:"calendarRevision,omitempty"`
 }
 
 const (
-	NodeScheduleModeNodeTotal = planningkit.NodeScheduleModeNodeTotal
-	NodeScheduleModePerPerson = planningkit.NodeScheduleModePerPerson
-	NodeScheduleModeDynamic   = planningkit.NodeScheduleModeDynamic
+	NodeScheduleModeNodeTotal = planningcontract.NodeScheduleModeNodeTotal
+	NodeScheduleModePerPerson = planningcontract.NodeScheduleModePerPerson
+	NodeScheduleModeDynamic   = planningcontract.NodeScheduleModeDynamic
 )
 
 const tenantManagePermission = "tenant.manage"
@@ -254,7 +254,7 @@ type WorkTimeCollaborators struct {
 type ServiceOption func(*Service)
 
 // WithProjectEvents attaches the transaction-bound project event/outbox writer.
-func WithProjectEvents(writer planningkit.ProjectEventWriter) ServiceOption {
+func WithProjectEvents(writer planningcontract.ProjectEventWriter) ServiceOption {
 	return func(s *Service) {
 		s.projectEvents = writer
 	}
@@ -262,7 +262,7 @@ func WithProjectEvents(writer planningkit.ProjectEventWriter) ServiceOption {
 
 // WithDateRuleBindingsCollaborators attaches read-only peer activity
 // verification collaborators for cross-project date-rule bindings.
-func WithDateRuleBindingsCollaborators(collaborators planningkit.DateRuleBindingsCollaborators) ServiceOption {
+func WithDateRuleBindingsCollaborators(collaborators planningcontract.DateRuleBindingsCollaborators) ServiceOption {
 	return func(s *Service) {
 		s.dateRuleBindings = collaborators
 	}
@@ -270,7 +270,7 @@ func WithDateRuleBindingsCollaborators(collaborators planningkit.DateRuleBinding
 
 // WithPersonalPlanCollaborators attaches read-only work-item, node-flow, and
 // dynamic task projection collaborators for record node personal plans.
-func WithPersonalPlanCollaborators(collaborators planningkit.PersonalPlanCollaborators) ServiceOption {
+func WithPersonalPlanCollaborators(collaborators planningcontract.PersonalPlanCollaborators) ServiceOption {
 	return func(s *Service) {
 		s.personalPlan = collaborators
 	}
@@ -279,14 +279,14 @@ func WithPersonalPlanCollaborators(collaborators planningkit.PersonalPlanCollabo
 // WithWorkItemWriter attaches transaction-bound workitem domain contracts used
 // by planning core commands (task template creation, plan activity revision
 // updates, node flow reads, and link creation).
-func WithWorkItemWriter(writer workitemkit.Writer) ServiceOption {
+func WithWorkItemWriter(writer workitemcontract.Writer) ServiceOption {
 	return func(s *Service) {
 		s.workItem = writer
 	}
 }
 
 // WithAutomationWriter sets the transaction-bound plan date projection writer.
-func WithAutomationWriter(writer automationkit.Writer) ServiceOption {
+func WithAutomationWriter(writer automationcontract.Writer) ServiceOption {
 	return func(s *Service) { s.automationDates = writer }
 }
 
@@ -296,20 +296,20 @@ func WithAutomationWriter(writer automationkit.Writer) ServiceOption {
 // templates, node task bindings, plan trees, dependencies, date rules, and
 // plan baselines.
 type Service struct {
-	automationDates automationkit.Writer
+	automationDates automationcontract.Writer
 	*HolidayCalendarService
 	tx               *platformdb.TxManager
 	workTime         WorkTimeCollaborators
-	projectEvents    planningkit.ProjectEventWriter
-	dateRuleBindings planningkit.DateRuleBindingsCollaborators
-	personalPlan     planningkit.PersonalPlanCollaborators
+	projectEvents    planningcontract.ProjectEventWriter
+	dateRuleBindings planningcontract.DateRuleBindingsCollaborators
+	personalPlan     planningcontract.PersonalPlanCollaborators
 	workItemMu       sync.RWMutex
-	workItem         workitemkit.Writer
+	workItem         workitemcontract.Writer
 }
 
 // BindWorkItemPipeline wires or updates the workitem transactional pipeline
 // after composition breaks the workitem <-> planning initialization cycle.
-func (s *Service) BindWorkItemPipeline(pipeline workitemkit.RecordPipeline) {
+func (s *Service) BindWorkItemPipeline(pipeline workitemcontract.RecordPipeline) {
 	if s == nil || pipeline == nil {
 		return
 	}
@@ -319,7 +319,7 @@ func (s *Service) BindWorkItemPipeline(pipeline workitemkit.RecordPipeline) {
 }
 
 // BindWorkItemWriter replaces the full workitem writer contract on s.
-func (s *Service) BindWorkItemWriter(writer workitemkit.Writer) {
+func (s *Service) BindWorkItemWriter(writer workitemcontract.Writer) {
 	if s == nil {
 		return
 	}
@@ -328,7 +328,7 @@ func (s *Service) BindWorkItemWriter(writer workitemkit.Writer) {
 	s.workItemMu.Unlock()
 }
 
-func (s *Service) workItemWriter() workitemkit.Writer {
+func (s *Service) workItemWriter() workitemcontract.Writer {
 	s.workItemMu.RLock()
 	writer := s.workItem
 	s.workItemMu.RUnlock()
@@ -336,8 +336,8 @@ func (s *Service) workItemWriter() workitemkit.Writer {
 }
 
 // Writer returns the transaction-bound planningkit.Writer backed by s.
-func (s *Service) Writer() planningkit.Writer {
-	return planningkit.Writer{
+func (s *Service) Writer() planningcontract.Writer {
+	return planningcontract.Writer{
 		DateRuleBindings: s.DateRuleBindingsWriter(),
 		PlanCore:         planCoreWriter{service: s},
 	}
@@ -362,18 +362,18 @@ func applicationOperationForbidden() error {
 	return errs.Forbidden(errs.CodeApplicationOperationDenied, "应用身份不能执行此操作")
 }
 
-func actorMemberID(actor planningkit.Actor) string {
+func actorMemberID(actor planningcontract.Actor) string {
 	if actor.IsApplication() {
 		return ""
 	}
 	return actor.MemberID()
 }
 
-func projectRoleAccessTx(ctx context.Context, tx *sql.Tx, actor planningkit.Actor, projectID string, lock bool) (int64, string, error) {
+func projectRoleAccessTx(ctx context.Context, tx *sql.Tx, actor planningcontract.Actor, projectID string, lock bool) (int64, string, error) {
 	return authzread.ProjectRoleAccess(ctx, tx, actor.Subject, projectID, lock)
 }
 
-func projectAccessWithRoleTx(ctx context.Context, tx *sql.Tx, actor planningkit.Actor, projectID string, write bool) (int64, string, error) {
+func projectAccessWithRoleTx(ctx context.Context, tx *sql.Tx, actor planningcontract.Actor, projectID string, write bool) (int64, string, error) {
 	revision, role, err := projectRoleAccessTx(ctx, tx, actor, projectID, write)
 	if err == nil && write && role == "viewer" {
 		err = errs.Forbidden("project_read_only", "当前成员没有项目写权限")
@@ -381,11 +381,11 @@ func projectAccessWithRoleTx(ctx context.Context, tx *sql.Tx, actor planningkit.
 	return revision, role, err
 }
 
-func requireConfigAdminTx(ctx context.Context, tx *sql.Tx, actor planningkit.Actor, projectID string, write bool) (int64, error) {
+func requireConfigAdminTx(ctx context.Context, tx *sql.Tx, actor planningcontract.Actor, projectID string, write bool) (int64, error) {
 	return authzread.RequireConfigAdmin(ctx, tx, actor.Subject, projectID, write)
 }
 
-func (s *Service) appendProjectEvent(ctx context.Context, tx *sql.Tx, actor planningkit.Actor, projectID, eventType, resourceType, resourceID string, revision int64, details any) error {
+func (s *Service) appendProjectEvent(ctx context.Context, tx *sql.Tx, actor planningcontract.Actor, projectID, eventType, resourceType, resourceID string, revision int64, details any) error {
 	if s.projectEvents == nil {
 		return errors.New("planning project event writer is not configured")
 	}
@@ -572,5 +572,5 @@ func statusCategory(workflow *configmodel.Workflow, statusID string) string {
 }
 
 func validWorkItemID(id string) bool {
-	return planningkit.ValidWorkItemID(id)
+	return planningcontract.ValidWorkItemID(id)
 }

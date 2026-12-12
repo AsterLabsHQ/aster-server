@@ -4,15 +4,15 @@ import (
 	"context"
 	"encoding/json"
 
-	"ones.local/backend/internal/definitionkit/configengine"
-	"ones.local/backend/internal/viewskit"
+	"ones.local/backend/internal/contracts/viewscontract"
+	"ones.local/backend/internal/kernel/configengine"
 )
 
 // Keep these identities private to each project revision. Templates and
 // draft payloads carry logical operands only. Reuse the exact prior release
 // (or the release being restored), never a search through project history.
 func (scope configScope) localRelatedViewBindings(ctx context.Context, definition ProjectDefinition, priorRevision int64) ([]byte, error) {
-	type bindingsByForm map[string]map[string]viewskit.RelatedViewBindings
+	type bindingsByForm map[string]map[string]viewscontract.RelatedViewBindings
 	var prior bindingsByForm
 	result := bindingsByForm{}
 	relations := indexBy(definition.Relations, func(r Relation) string { return r.ID })
@@ -50,7 +50,7 @@ func (scope configScope) localRelatedViewBindings(ctx context.Context, definitio
 					continue
 				}
 				if result[form.ID] == nil {
-					result[form.ID] = map[string]viewskit.RelatedViewBindings{}
+					result[form.ID] = map[string]viewscontract.RelatedViewBindings{}
 				}
 				result[form.ID][view.ID] = captured
 			}
@@ -59,7 +59,7 @@ func (scope configScope) localRelatedViewBindings(ctx context.Context, definitio
 	return json.Marshal(result)
 }
 
-func localRelatedChoices(projectID string, view ProjectDetailRelatedView, relations map[string]Relation, fields map[string]ProjectField) viewskit.RelatedViewBindings {
+func localRelatedChoices(projectID string, view ProjectDetailRelatedView, relations map[string]Relation, fields map[string]ProjectField) viewscontract.RelatedViewBindings {
 	types := map[string]string{}
 	for _, source := range view.Sources {
 		if source.CrossSpaceFieldID != "" {
@@ -71,7 +71,7 @@ func localRelatedChoices(projectID string, view ProjectDetailRelatedView, relati
 		}
 		types[source.ID] = target
 	}
-	choices := viewskit.RelatedViewBindings{}
+	choices := viewscontract.RelatedViewBindings{}
 	for _, column := range view.Columns {
 		if column.FieldKind != "select" && column.FieldKind != "multi_select" {
 			continue
@@ -82,11 +82,11 @@ func localRelatedChoices(projectID string, view ProjectDetailRelatedView, relati
 				continue
 			}
 			if choices[mapping.SourceID] == nil {
-				choices[mapping.SourceID] = map[string]viewskit.RelatedViewBinding{}
+				choices[mapping.SourceID] = map[string]viewscontract.RelatedViewBinding{}
 			}
 			// Local choices use a stable project/type/field identity. Revision
 			// is reserved for the explicit cross-space binding epoch.
-			choice := viewskit.RelatedViewBinding{ProjectID: projectID, TypeID: typeID, FieldID: mapping.FieldID, Options: map[string][]string{}}
+			choice := viewscontract.RelatedViewBinding{ProjectID: projectID, TypeID: typeID, FieldID: mapping.FieldID, Options: map[string][]string{}}
 			for _, option := range fields[mapping.FieldID].Options {
 				choice.Options[option.Label] = append(choice.Options[option.Label], option.ID)
 			}

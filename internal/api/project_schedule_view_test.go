@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	queryschedule "ones.local/backend/internal/query/schedule"
-	queryviews "ones.local/backend/internal/query/views"
+	queryschedule "ones.local/backend/internal/app/query/schedule"
+	queryviews "ones.local/backend/internal/app/query/views"
 )
 
 type projectScheduleHTTPTestStore struct {

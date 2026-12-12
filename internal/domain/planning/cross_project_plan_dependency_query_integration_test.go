@@ -4,15 +4,15 @@ import (
 	"net/http"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/definitioncontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/planning"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/identityfixture"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/identityfixture"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestCrossProjectPlanDependencyProjectionOnPostgres(t *testing.T) {
@@ -33,7 +33,7 @@ func TestCrossProjectPlanDependencyProjectionOnPostgres(t *testing.T) {
 		configmodel.ProjectWorkItemType{ID: "protected-task", Key: "protected-task", Name: "受限任务", IsTask: true, ReadGroupIDs: []string{group.ID}},
 	)
 	release := publishPlanTemplate(t, repo, admin, space.ID, config)
-	project := func(name string) definitionkit.Project {
+	project := func(name string) definitioncontract.Project {
 		t.Helper()
 		row, err := repo.Definition.CreateProject(ctx, definitionActorForTest(admin), configmodel.CreateProjectInput{
 			Name: name, SpaceID: space.ID, TemplateID: release.ID, TemplateRevision: release.Revision})
@@ -43,9 +43,9 @@ func TestCrossProjectPlanDependencyProjectionOnPostgres(t *testing.T) {
 		return row
 	}
 	target, predecessor := project("依赖目标"), project("前置项目")
-	record := func(projectID, typeID, ownerID, title string) workitemkit.Record {
+	record := func(projectID, typeID, ownerID, title string) workitemcontract.Record {
 		t.Helper()
-		input := workitemkit.CreateWorkItemInput{TypeID: typeID, OwnerID: ownerID, Title: title}
+		input := workitemcontract.CreateWorkItemInput{TypeID: typeID, OwnerID: ownerID, Title: title}
 		if typeID == "delivery" {
 			input.RoleAssignments = map[string][]string{"lead": {admin.MemberID}}
 		}

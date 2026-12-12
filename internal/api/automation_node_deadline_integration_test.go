@@ -9,15 +9,15 @@ import (
 	"time"
 
 	"ones.local/backend/internal/api"
-	"ones.local/backend/internal/automationkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
-	"ones.local/backend/internal/planningkit"
+	"ones.local/backend/internal/contracts/automationcontract"
+	"ones.local/backend/internal/contracts/planningcontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/openplatformfixture"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/openplatformfixture"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestNodeDeadlineAutomationOnPostgres(t *testing.T) {
@@ -38,7 +38,7 @@ func TestNodeDeadlineAutomationOnPostgres(t *testing.T) {
 	project, err := projectfixture.CreateConfiguredProject(ctx, world.Definition, definitionActorForAPITest(t, admin), configmodel.CreateProjectInput{Name: "节点排期自动化", SpaceID: space.ID}, definition)
 	must(t, err)
 	must(t, world.BootstrapTenantAdmin(ctx, admin.TenantID, admin.MemberID))
-	scopes := automationkit.ExecutorScopes()
+	scopes := automationcontract.ExecutorScopes()
 	app, err := world.OpenPlatform.CreateApplication(ctx, identityTestSubject(t, admin), admin.RequestID, openplatformfixture.CreateApplicationInput{Name: "节点排期执行者", Scopes: scopes})
 	must(t, err)
 	installed, err := world.OpenPlatform.InstallApplication(ctx, identityTestSubject(t, admin), admin.RequestID, openplatformfixture.InstallApplicationInput{ApplicationID: app.ID, Scopes: scopes})
@@ -67,19 +67,19 @@ func TestNodeDeadlineAutomationOnPostgres(t *testing.T) {
 		}
 		return response.Body.Bytes()
 	}
-	rule := func(source, node string) automationkit.AutomationRuleInput {
-		return automationkit.AutomationRuleInput{
+	rule := func(source, node string) automationcontract.AutomationRuleInput {
+		return automationcontract.AutomationRuleInput{
 			Name: "节点排期标记", Enabled: true, InstallationID: installationID,
-			Trigger: automationkit.AutomationTrigger{
+			Trigger: automationcontract.AutomationTrigger{
 				EventType: "work_item.date_reached", TypeID: "delivery", WorkflowID: "delivery-flow", NodeID: node,
-				Deadline: &automationkit.AutomationDeadline{Source: source, LocalTime: "08:00", TimeZone: "Asia/Shanghai"},
+				Deadline: &automationcontract.AutomationDeadline{Source: source, LocalTime: "08:00", TimeZone: "Asia/Shanghai"},
 			},
-			Action: automationkit.AutomationAction{Kind: "set_fields", Values: map[string]json.RawMessage{"evidence": json.RawMessage("\"节点达到计划日期\"")}},
+			Action: automationcontract.AutomationAction{Kind: "set_fields", Values: map[string]json.RawMessage{"evidence": json.RawMessage("\"节点达到计划日期\"")}},
 		}
 	}
-	putRule := func(id, source, node string) automationkit.AutomationRule {
+	putRule := func(id, source, node string) automationcontract.AutomationRule {
 		t.Helper()
-		var result automationkit.AutomationRule
+		var result automationcontract.AutomationRule
 		must(t, json.Unmarshal(request(http.MethodPut, id, rule(source, node), http.StatusOK), &result))
 		return result
 	}
@@ -90,31 +90,31 @@ func TestNodeDeadlineAutomationOnPostgres(t *testing.T) {
 	startRule := putRule("start-all", "node_planned_start", "")
 	dueRule := putRule("due-review", "node_planned_due", "review")
 
-	newRecord := func(title string) workitemkit.Record {
+	newRecord := func(title string) workitemcontract.Record {
 		t.Helper()
-		record, err := world.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, workitemkit.CreateWorkItemInput{
+		record, err := world.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, workitemcontract.CreateWorkItemInput{
 			Title: title, TypeID: "delivery",
 			RoleAssignments: map[string][]string{"lead": {admin.MemberID}, "qa": {admin.MemberID}},
 		}, "")
 		must(t, err)
 		return record
 	}
-	setPlan := func(recordID string, revision int64, nodes ...planningkit.RecordPlanNodeSchedule) planningkit.RecordPlanSettings {
+	setPlan := func(recordID string, revision int64, nodes ...planningcontract.RecordPlanNodeSchedule) planningcontract.RecordPlanSettings {
 		t.Helper()
-		settings, err := world.Planning.UpdateRecordPlan(ctx, planningActorForAPITest(t, admin), project.ID, recordID, planningkit.UpdateRecordPlanInput{
-			RecordRevision: automationPlanRootRevision(t, world, admin, project.ID, recordID), SettingsRevision: automationPlanSettingsRevision(t, world, admin, project.ID, recordID), RecordPlanSettings: planningkit.RecordPlanSettings{Revision: revision, NodeSchedules: nodes},
+		settings, err := world.Planning.UpdateRecordPlan(ctx, planningActorForAPITest(t, admin), project.ID, recordID, planningcontract.UpdateRecordPlanInput{
+			RecordRevision: automationPlanRootRevision(t, world, admin, project.ID, recordID), SettingsRevision: automationPlanSettingsRevision(t, world, admin, project.ID, recordID), RecordPlanSettings: planningcontract.RecordPlanSettings{Revision: revision, NodeSchedules: nodes},
 		})
 		must(t, err)
 		return settings
 	}
-	nodePlan := func(id string, start, due time.Time) planningkit.RecordPlanNodeSchedule {
-		return planningkit.RecordPlanNodeSchedule{NodeID: id, Schedule: planningkit.Schedule{StartDate: start.Format(time.DateOnly), DueDate: due.Format(time.DateOnly)}}
+	nodePlan := func(id string, start, due time.Time) planningcontract.RecordPlanNodeSchedule {
+		return planningcontract.RecordPlanNodeSchedule{NodeID: id, Schedule: planningcontract.Schedule{StartDate: start.Format(time.DateOnly), DueDate: due.Format(time.DateOnly)}}
 	}
-	act := func(recordID, nodeID string, attempt int, action, target string) workitemkit.RecordNodeFlow {
+	act := func(recordID, nodeID string, attempt int, action, target string) workitemcontract.RecordNodeFlow {
 		t.Helper()
 		current, err := world.Nodes.RecordNodeFlow(ctx, workItemActorForAPITest(t, admin), project.ID, recordID)
 		must(t, err)
-		input := workitemkit.RecordNodeActionInput{Revision: requireNodeState(t, current, nodeID, "active").ActionRevision, Attempt: attempt, Action: action, TargetNodeID: target}
+		input := workitemcontract.RecordNodeActionInput{Revision: requireNodeState(t, current, nodeID, "active").ActionRevision, Attempt: attempt, Action: action, TargetNodeID: target}
 		if action == "return" {
 			input.Reason = "重新核对排期"
 		}
@@ -132,19 +132,19 @@ func TestNodeDeadlineAutomationOnPostgres(t *testing.T) {
 			}
 		}
 	}
-	preview := func(ruleID, recordID, nodeID string) automationkit.AutomationPreview {
+	preview := func(ruleID, recordID, nodeID string) automationcontract.AutomationPreview {
 		t.Helper()
 		input := map[string]string{"recordId": recordID}
 		if nodeID != "" {
 			input["nodeId"] = nodeID
 		}
-		var result automationkit.AutomationPreview
+		var result automationcontract.AutomationPreview
 		must(t, json.Unmarshal(request(http.MethodPost, ruleID+":preview", input, http.StatusOK), &result))
 		return result
 	}
-	runs := func(ruleID string) []automationkit.AutomationRun {
+	runs := func(ruleID string) []automationcontract.AutomationRun {
 		t.Helper()
-		var page automationkit.AutomationRunPage
+		var page automationcontract.AutomationRunPage
 		must(t, json.Unmarshal(request(http.MethodGet, ruleID+"/runs", nil, http.StatusOK), &page))
 		return page.Items
 	}
@@ -164,7 +164,7 @@ func TestNodeDeadlineAutomationOnPostgres(t *testing.T) {
 	setPlan(finishedFlow.ID, 0, nodePlan("intake", day, due), nodePlan("review", day, due))
 	act(finishedFlow.ID, "intake", 1, "confirm", "")
 	act(finishedFlow.ID, "review", 1, "confirm", "")
-	for _, finished := range []workitemkit.Record{finishedNode, finishedFlow} {
+	for _, finished := range []workitemcontract.Record{finishedNode, finishedFlow} {
 		if got := preview(startRule.ID, finished.ID, "intake"); got.ScheduledFor != nil {
 			t.Fatalf("terminal node still had an eligible date: %+v", got)
 		}
@@ -174,7 +174,7 @@ func TestNodeDeadlineAutomationOnPostgres(t *testing.T) {
 		t.Helper()
 		current, err := world.WorkItems.Record(ctx, workItemActorForAPITest(t, admin), project.ID, recordID)
 		must(t, err)
-		_, err = world.WorkItems.UpdateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, recordID, workitemkit.UpdateRecordTxInput{
+		_, err = world.WorkItems.UpdateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, recordID, workitemcontract.UpdateRecordTxInput{
 			Revision: current.Revision, Values: map[string]json.RawMessage{"sealed": json.RawMessage(value)},
 		})
 		must(t, err)
@@ -227,7 +227,7 @@ func TestNodeDeadlineAutomationOnPostgres(t *testing.T) {
 		t.Fatalf("specific node selector did not scope the due rule: %+v", dueRuns)
 	}
 	act(record.ID, "review", 1, "confirm", "")
-	for _, active := range []automationkit.AutomationRule{startRule, dueRule} {
+	for _, active := range []automationcontract.AutomationRule{startRule, dueRule} {
 		_, err = world.Automation.PauseAutomationRule(ctx, automationActorForAPITest(t, admin), project.ID, active.ID, active.Revision)
 		must(t, err)
 	}
@@ -293,9 +293,9 @@ func TestNodeDeadlineAutomationOnPostgres(t *testing.T) {
 	}
 	_, err = world.Automation.PauseAutomationRule(ctx, automationActorForAPITest(t, admin), project.ID, oldReview.ID, oldReview.Revision)
 	must(t, err)
-	migration := workitemkit.RecordWorkflowMigrationInput{
+	migration := workitemcontract.RecordWorkflowMigrationInput{
 		ExpectedConfigRevision: adopted.Revision,
-		Records:                []workitemkit.RecordWorkflowMigrationRecordInput{{RecordID: pinned.ID, ExpectedRevision: currentWorkItemRevision(t, world, admin, project.ID, pinned.ID)}},
+		Records:                []workitemcontract.RecordWorkflowMigrationRecordInput{{RecordID: pinned.ID, ExpectedRevision: currentWorkItemRevision(t, world, admin, project.ID, pinned.ID)}},
 	}
 	migrating, err := world.WorkItems.PreviewRecordWorkflowMigration(ctx, workItemActorForAPITest(t, admin), project.ID, migration)
 	must(t, err)

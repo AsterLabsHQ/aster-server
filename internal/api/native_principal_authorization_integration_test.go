@@ -5,14 +5,14 @@ import (
 	"net/http"
 	"testing"
 
-	"ones.local/backend/internal/authz"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/openplatform"
+	"ones.local/backend/internal/kernel/authz"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestRecordAuthorizationRejectsMixedAndUnverifiedSubjectsOnPostgres(t *testing.T) {
@@ -23,7 +23,7 @@ func TestRecordAuthorizationRejectsMixedAndUnverifiedSubjectsOnPostgres(t *testi
 	must(t, err)
 	_, err = publishAPITestDefinition(ctx, world.Definition, definitionActorForAPITest(t, member), project.ID, projectfixture.SampleDefinition())
 	must(t, err)
-	record, err := createAPITestRecord(t, world.WorkItems, ctx, member, project.ID, workitemkit.CreateWorkItemInput{TypeID: "bug", Title: "Readable work item"}, "")
+	record, err := createAPITestRecord(t, world.WorkItems, ctx, member, project.ID, workitemcontract.CreateWorkItemInput{TypeID: "bug", Title: "Readable work item"}, "")
 	must(t, err)
 
 	scopes := []string{openplatform.ApplicationScopeWorkItemsRead}
@@ -31,7 +31,7 @@ func TestRecordAuthorizationRejectsMixedAndUnverifiedSubjectsOnPostgres(t *testi
 	installation := issueViewFixtureApp(t, world, credential, scopes)
 	memberActor := workItemActorForAPITest(t, member)
 	installationActor := workItemActorForAPITest(t, installation)
-	for _, actor := range []workitemkit.Actor{memberActor, installationActor} {
+	for _, actor := range []workitemcontract.Actor{memberActor, installationActor} {
 		actual, err := world.WorkItems.Record(ctx, actor, project.ID, record.ID)
 		must(t, err)
 		if actual.ID != record.ID {
@@ -51,13 +51,13 @@ func TestRecordAuthorizationRejectsMixedAndUnverifiedSubjectsOnPostgres(t *testi
 	}
 	wrongInstallation, err := authz.NewInstallationSubject(installation.TenantID, installation.AppID, "unrelated-installation")
 	must(t, err)
-	for _, actor := range []workitemkit.Actor{
+	for _, actor := range []workitemcontract.Actor{
 		{Subject: installationActor.Subject},
 		{Subject: wrongInstallation, Bearer: installationActor.Bearer},
 	} {
 		_, err := world.WorkItems.Record(ctx, actor, project.ID, record.ID)
 		requireDomainError(t, err, http.StatusUnauthorized, "invalid_token")
 	}
-	_, err = world.WorkItems.Record(ctx, workitemkit.Actor{}, project.ID, record.ID)
+	_, err = world.WorkItems.Record(ctx, workitemcontract.Actor{}, project.ID, record.ID)
 	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
 }

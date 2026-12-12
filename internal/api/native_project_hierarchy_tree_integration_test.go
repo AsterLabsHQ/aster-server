@@ -6,11 +6,11 @@ import (
 	"slices"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/definitioncontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/projectfixture"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestProjectHierarchyTreesLifecycleOnPostgres(t *testing.T) {
@@ -139,7 +139,7 @@ func TestProjectHierarchyTreesTemplateUpgradeOnPostgres(t *testing.T) {
 	}
 	definition := viewFixtureHierarchyDefinition()
 	first := publish(1, definition)
-	createProject := func(name string) definitionkit.Project {
+	createProject := func(name string) definitioncontract.Project {
 		t.Helper()
 		project, err := repo.Definition.CreateProject(ctx, definitionActorForAPITest(t, admin), configmodel.CreateProjectInput{
 			Name: name, SpaceID: space.ID, TemplateID: template.ID, TemplateRevision: first.Revision,

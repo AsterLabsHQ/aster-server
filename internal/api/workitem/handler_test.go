@@ -13,12 +13,12 @@ import (
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 
-	"ones.local/backend/internal/authz"
-	"ones.local/backend/internal/crossspacekit"
+	"ones.local/backend/internal/contracts/crossspacecontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	domain "ones.local/backend/internal/domain/workitem"
+	"ones.local/backend/internal/kernel/authz"
 	"ones.local/backend/internal/platform/errs"
 	"ones.local/backend/internal/platform/filestore"
-	"ones.local/backend/internal/workitemkit"
 )
 
 type stubService struct {
@@ -355,19 +355,19 @@ func (s *stubService) ApplyRecordWorkflowMigration(_ context.Context, _ domain.A
 }
 
 type stubCrossSpaceAttach struct {
-	preview crossspacekit.RelatedViewAttachPreview
-	links   []crossspacekit.CrossSpaceRecordLink
+	preview crossspacecontract.RelatedViewAttachPreview
+	links   []crossspacecontract.CrossSpaceRecordLink
 	err     error
 	called  string
 	hash    string
 }
 
-func (s *stubCrossSpaceAttach) Preview(_ kratoshttp.Context, _ domain.Actor, _, _ string, _ crossspacekit.CrossSpaceRelatedViewGuard, _ []crossspacekit.RelatedViewAttachTarget) (crossspacekit.RelatedViewAttachPreview, error) {
+func (s *stubCrossSpaceAttach) Preview(_ kratoshttp.Context, _ domain.Actor, _, _ string, _ crossspacecontract.CrossSpaceRelatedViewGuard, _ []crossspacecontract.RelatedViewAttachTarget) (crossspacecontract.RelatedViewAttachPreview, error) {
 	s.called = "preview"
 	return s.preview, s.err
 }
 
-func (s *stubCrossSpaceAttach) Attach(_ kratoshttp.Context, _ domain.Actor, _, _ string, _ crossspacekit.CrossSpaceRelatedViewGuard, _ []crossspacekit.RelatedViewAttachTarget, previewHash string) ([]crossspacekit.CrossSpaceRecordLink, error) {
+func (s *stubCrossSpaceAttach) Attach(_ kratoshttp.Context, _ domain.Actor, _, _ string, _ crossspacecontract.CrossSpaceRelatedViewGuard, _ []crossspacecontract.RelatedViewAttachTarget, previewHash string) ([]crossspacecontract.CrossSpaceRecordLink, error) {
 	s.called, s.hash = "attach", previewHash
 	return s.links, s.err
 }
@@ -663,8 +663,8 @@ func TestWorkItemHandlerRoutesAndValidation(t *testing.T) {
 		const srcID = "01961409-0ed9-720a-902a-100000000001"
 		const dstID = "01961409-0ed9-720a-902a-100000000002"
 		cs := &stubCrossSpaceAttach{
-			preview: crossspacekit.RelatedViewAttachPreview{PreviewHash: strings.Repeat("b", 64)},
-			links:   []crossspacekit.CrossSpaceRecordLink{{ID: "cl-1", RelationID: "rel"}},
+			preview: crossspacecontract.RelatedViewAttachPreview{PreviewHash: strings.Repeat("b", 64)},
+			links:   []crossspacecontract.CrossSpaceRecordLink{{ID: "cl-1", RelationID: "rel"}},
 		}
 		hooks := testHooks()
 		hooks.CrossSpaceAttach = cs
@@ -848,5 +848,5 @@ func TestWorkItemHandlerRoutesAndValidation(t *testing.T) {
 		}
 	})
 
-	_ = workitemkit.MaxRecordCommentBodyBytes
+	_ = workitemcontract.MaxRecordCommentBodyBytes
 }

@@ -8,13 +8,13 @@ import (
 	"strings"
 	"testing"
 
-	"ones.local/backend/internal/automationkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/automationcontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestProjectTemplateImportOnPostgres(t *testing.T) {
@@ -55,8 +55,8 @@ func TestProjectTemplateImportOnPostgres(t *testing.T) {
 		Items:           []configmodel.TaskTemplateItem{{ID: "fix", TypeID: "repair-task", Title: "修复", AssigneeRoleID: "developer"}},
 	}}
 	automations := []configmodel.AutomationTemplate{{ID: "fill-evidence", Name: "记录待验证",
-		Trigger: automationkit.AutomationTrigger{EventType: "work_item.created", TypeID: "bug"},
-		Action:  automationkit.AutomationAction{Kind: "set_fields", Values: map[string]json.RawMessage{"evidence": json.RawMessage(`"待验证"`)}},
+		Trigger: automationcontract.AutomationTrigger{EventType: "work_item.created", TypeID: "bug"},
+		Action:  automationcontract.AutomationAction{Kind: "set_fields", Values: map[string]json.RawMessage{"evidence": json.RawMessage(`"待验证"`)}},
 	}}
 	source := createDraft(sourceSpace.ID, "研发模板")
 	sourceDraft, err := repo.Definition.SaveTemplateDraft(ctx, definitionActorForTest(owner), source.ID, configmodel.SaveProjectTemplateDraftInput{
@@ -293,8 +293,8 @@ func TestProjectTemplateImportOnPostgres(t *testing.T) {
 	if len(config.TaskTemplates) != 1 || config.TaskTemplates[0].CreateCondition == nil || *config.TaskTemplates[0].CreateCondition != *importedCondition {
 		t.Fatalf("project did not persist the imported condition: %+v", config.TaskTemplates)
 	}
-	created, err := repo.WorkItems.CreateRecord(ctx, workItemActor(owner), project.ID, workitemkit.CreateWorkItemInput{
-		TypeID: "bug", Title: "导入条件选流程", TaskTemplate: &workitemkit.CreateRecordTaskTemplateInput{Skip: true},
+	created, err := repo.WorkItems.CreateRecord(ctx, workItemActor(owner), project.ID, workitemcontract.CreateWorkItemInput{
+		TypeID: "bug", Title: "导入条件选流程", TaskTemplate: &workitemcontract.CreateRecordTaskTemplateInput{Skip: true},
 	}, "imported-workflow-selection")
 	must(t, err)
 	if created.WorkflowID != "hotfix" {

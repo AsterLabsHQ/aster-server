@@ -14,13 +14,13 @@ import (
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 
 	"ones.local/backend/internal/api"
-	"ones.local/backend/internal/definitionkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/definitioncontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	domainidentity "ones.local/backend/internal/domain/identity"
 	domain "ones.local/backend/internal/domain/openplatform"
 	domainworkitem "ones.local/backend/internal/domain/workitem"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/kernel/configmodel"
+	"ones.local/backend/internal/tools/testworld"
 )
 
 func TestFieldHelpLinksHTTPOnPostgres(t *testing.T) {
@@ -60,7 +60,7 @@ func TestFieldHelpLinksHTTPOnPostgres(t *testing.T) {
 	reviewer := addMember("field-help-reviewer", "评审人")
 	editor := addMember("field-help-editor", "项目编辑")
 	reviewerAuth, editorAuth := memberAuth(reviewer.ID), memberAuth(editor.ID)
-	space := configurationHTTPDecode[definitionkit.Space](h, http.MethodPost, spaces, admin, map[string]string{"name": "交付空间"}, http.StatusCreated)
+	space := configurationHTTPDecode[definitioncontract.Space](h, http.MethodPost, spaces, admin, map[string]string{"name": "交付空间"}, http.StatusCreated)
 	oldLinks := []configmodel.FieldHelpLink{
 		{Label: "交付填写指南", URL: "https://docs.example.test/guide?role=member#delivery"},
 		{Label: "检查清单", URL: "http://docs.example.test/checklist"},
@@ -109,9 +109,9 @@ func TestFieldHelpLinksHTTPOnPostgres(t *testing.T) {
 			},
 		}
 	}
-	createProject := func(name string, templateRevision int64, templateID string) definitionkit.Project {
+	createProject := func(name string, templateRevision int64, templateID string) definitioncontract.Project {
 		t.Helper()
-		project := configurationHTTPDecode[definitionkit.Project](h, http.MethodPost, projects, admin,
+		project := configurationHTTPDecode[definitioncontract.Project](h, http.MethodPost, projects, admin,
 			configmodel.CreateProjectInput{Name: name, SpaceID: space.ID, TemplateID: templateID, TemplateRevision: templateRevision}, http.StatusCreated)
 		for _, member := range []domainidentity.TenantMember{editor, reviewer} {
 			h.request(http.MethodPut, projects+"/"+project.ID+"/members/"+member.ID, admin, map[string]string{"role": "editor"}, http.StatusOK)
@@ -151,15 +151,15 @@ func TestFieldHelpLinksHTTPOnPostgres(t *testing.T) {
 		t.Fatal("an invalid help link mutated the saved definition draft")
 	}
 
-	assertForm := func(path, auth string, links []configmodel.FieldHelpLink, restricted bool) workitemkit.RecordForm {
+	assertForm := func(path, auth string, links []configmodel.FieldHelpLink, restricted bool) workitemcontract.RecordForm {
 		t.Helper()
 		raw := h.request(http.MethodGet, path, auth, nil, http.StatusOK)
-		var form workitemkit.RecordForm
+		var form workitemcontract.RecordForm
 		if err := json.Unmarshal(raw, &form); err != nil {
 			t.Fatal(err)
 		}
-		ordinary := slices.IndexFunc(form.Fields, func(field workitemkit.RecordFormField) bool { return field.ID == ordinaryID })
-		compound := slices.IndexFunc(form.Fields, func(field workitemkit.RecordFormField) bool { return field.ID == compoundID })
+		ordinary := slices.IndexFunc(form.Fields, func(field workitemcontract.RecordFormField) bool { return field.ID == ordinaryID })
+		compound := slices.IndexFunc(form.Fields, func(field workitemcontract.RecordFormField) bool { return field.ID == compoundID })
 		if ordinary == -1 || form.Fields[ordinary].HelpText != "填写交付摘要。" || (compound >= 0) != restricted {
 			t.Fatalf("unexpected form help projection for %s: %+v", path, form.Fields)
 		}
@@ -183,7 +183,7 @@ func TestFieldHelpLinksHTTPOnPostgres(t *testing.T) {
 	createRecord := func(path string) domainworkitem.WorkItemSnapshot {
 		t.Helper()
 		return configurationHTTPDecode[domainworkitem.WorkItemSnapshot](h, http.MethodPost, path+"/records", admin,
-			workitemkit.CreateWorkItemInput{TypeID: typeID, Title: "带说明的交付", RoleAssignments: map[string][]string{"reviewer": {reviewer.ID}}}, http.StatusCreated)
+			workitemcontract.CreateWorkItemInput{TypeID: typeID, Title: "带说明的交付", RoleAssignments: map[string][]string{"reviewer": {reviewer.ID}}}, http.StatusCreated)
 	}
 	createFormSuffix := "/record-types/" + typeID + "/create-form"
 	record := createRecord(projectPath)

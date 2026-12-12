@@ -6,12 +6,12 @@ import (
 	"reflect"
 	"testing"
 
-	"ones.local/backend/internal/automationkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/automationcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestDerivedProjectTemplateOnPostgres(t *testing.T) {
@@ -45,8 +45,8 @@ func TestDerivedProjectTemplateOnPostgres(t *testing.T) {
 		Items: []configmodel.TaskTemplateItem{{ID: "fix", TypeID: "repair-task", Title: "修复", AssigneeRoleID: "developer"}},
 	}}
 	automation := []configmodel.AutomationTemplate{{ID: "fill-evidence", Name: "记录待验证",
-		Trigger: automationkit.AutomationTrigger{EventType: "work_item.created", TypeID: "bug"},
-		Action:  automationkit.AutomationAction{Kind: "set_fields", Values: map[string]json.RawMessage{"evidence": json.RawMessage(`"待验证"`)}},
+		Trigger: automationcontract.AutomationTrigger{EventType: "work_item.created", TypeID: "bug"},
+		Action:  automationcontract.AutomationAction{Kind: "set_fields", Values: map[string]json.RawMessage{"evidence": json.RawMessage(`"待验证"`)}},
 	}}
 	sourceDraft, err := repo.Definition.SaveTemplateDraft(ctx, definitionActorForTest(owner), source.ID, configmodel.SaveProjectTemplateDraftInput{
 		DraftRevision: source.DraftRevision, Name: source.Name, Modules: &modules, TaskTemplates: &tasks, SharedViews: &views, AutomationTemplates: &automation,

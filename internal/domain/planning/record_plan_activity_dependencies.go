@@ -7,17 +7,17 @@ import (
 	"errors"
 	"slices"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
-	"ones.local/backend/internal/planningkit"
+	"ones.local/backend/internal/contracts/planningcontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/errs"
-	"ones.local/backend/internal/workitemkit"
 )
 
 type planActivityPatch struct {
-	target   planningkit.PlanActivityEndpoint
-	set      []planningkit.PlanActivityEdge
-	remove   []planningkit.PlanActivityEndpoint
-	validate []planningkit.PlanActivityEndpoint
+	target   planningcontract.PlanActivityEndpoint
+	set      []planningcontract.PlanActivityEdge
+	remove   []planningcontract.PlanActivityEndpoint
+	validate []planningcontract.PlanActivityEndpoint
 }
 
 func readPlanActivityPatch(input UpdateRecordPlanActivityDependenciesInput) (planActivityPatch, error) {
@@ -27,16 +27,16 @@ func readPlanActivityPatch(input UpdateRecordPlanActivityDependenciesInput) (pla
 	if len(input.Set)+len(input.Remove) > 100 {
 		return planActivityPatch{}, invalid("invalid_plan_activity_dependency", "每次最多可修改 100 条流程节点依赖")
 	}
-	target, ok := planningkit.ParseActivityEndpoint(input.TargetID)
+	target, ok := planningcontract.ParseActivityEndpoint(input.TargetID)
 	if !ok {
 		return planActivityPatch{}, invalid("invalid_plan_activity_dependency", "请选择计划表中的目标任务或流程节点")
 	}
-	patch := planActivityPatch{target: target, validate: []planningkit.PlanActivityEndpoint{target}}
-	seen := map[planningkit.PlanActivityEndpoint]bool{target: true}
-	add := func(id string) (planningkit.PlanActivityEndpoint, error) {
-		predecessor, ok := planningkit.ParseActivityEndpoint(id)
+	patch := planActivityPatch{target: target, validate: []planningcontract.PlanActivityEndpoint{target}}
+	seen := map[planningcontract.PlanActivityEndpoint]bool{target: true}
+	add := func(id string) (planningcontract.PlanActivityEndpoint, error) {
+		predecessor, ok := planningcontract.ParseActivityEndpoint(id)
 		if !ok || seen[predecessor] || (target.NodeID == "" && predecessor.NodeID == "") {
-			return planningkit.PlanActivityEndpoint{}, invalid("invalid_plan_activity_dependency", "依赖须涉及流程节点，前置项须有效、不可重复或指向自身")
+			return planningcontract.PlanActivityEndpoint{}, invalid("invalid_plan_activity_dependency", "依赖须涉及流程节点，前置项须有效、不可重复或指向自身")
 		}
 		seen[predecessor] = true
 		patch.validate = append(patch.validate, predecessor)
@@ -53,7 +53,7 @@ func readPlanActivityPatch(input UpdateRecordPlanActivityDependenciesInput) (pla
 		if entry.Kind == taskDependencyFinishToStart && target.NodeID == "" && target.RecordID == predecessor.RecordID {
 			return planActivityPatch{}, invalid("invalid_plan_activity_dependency", "任务开始不可依赖自身流程节点完成")
 		}
-		patch.set = append(patch.set, planningkit.PlanActivityEdge{Predecessor: predecessor, Kind: entry.Kind, ScheduleLinked: entry.ScheduleLinked})
+		patch.set = append(patch.set, planningcontract.PlanActivityEdge{Predecessor: predecessor, Kind: entry.Kind, ScheduleLinked: entry.ScheduleLinked})
 	}
 	for _, id := range input.Remove {
 		predecessor, err := add(id)
@@ -67,7 +67,7 @@ func readPlanActivityPatch(input UpdateRecordPlanActivityDependenciesInput) (pla
 
 // UpdateRecordPlanActivityDependencies patches activity-level dependencies involving workflow nodes.
 func (s *Service) UpdateRecordPlanActivityDependencies(ctx context.Context, actor Actor, projectID, rootID string, input UpdateRecordPlanActivityDependenciesInput) (RecordPlanActivityDependencyResult, error) {
-	ctx = planningkit.WithWriter(ctx, s.Writer())
+	ctx = planningcontract.WithWriter(ctx, s.Writer())
 	patch, err := readPlanActivityPatch(input)
 	if err != nil {
 		return RecordPlanActivityDependencyResult{}, err
@@ -130,7 +130,7 @@ func missingPlanActivityEndpoint() error {
 	return missing("plan_activity_dependency_endpoint_not_found", "任务或流程节点不存在，或无法在当前计划表中访问")
 }
 
-func (access planAccess) requirePlanActivityEndpoints(ctx context.Context, rootID string, endpoints []planningkit.PlanActivityEndpoint) error {
+func (access planAccess) requirePlanActivityEndpoints(ctx context.Context, rootID string, endpoints []planningcontract.PlanActivityEndpoint) error {
 	reader, err := access.requireWorkItemNodeReads()
 	if err != nil {
 		return err
@@ -183,24 +183,24 @@ func (access planAccess) requirePlanActivityEndpoints(ctx context.Context, rootI
 	return err
 }
 
-func applyPlanActivityPatch(ctx context.Context, access planAccess, rootID string, target *workitemkit.Record, patch planActivityPatch) error {
+func applyPlanActivityPatch(ctx context.Context, access planAccess, rootID string, target *workitemcontract.Record, patch planActivityPatch) error {
 	tx, actor, projectID := access.tx, access.actor, access.projectID
 	_qRows, _qErr := tx.QueryContext(ctx, `SELECT predecessor_record_id, predecessor_node_id, kind, schedule_linked FROM record_plan_activity_dependencies
 		WHERE (tenant_id,project_id,target_record_id,target_node_id)=($1,$2,$3,$4) AND root_record_id=$5`, actor.TenantID(), projectID, target.ID, patch.target.NodeID, rootID)
-	current, err := scanRows(_qRows, _qErr, func(row scanner) (planningkit.PlanActivityEdge, error) {
-		var edge planningkit.PlanActivityEdge
+	current, err := scanRows(_qRows, _qErr, func(row scanner) (planningcontract.PlanActivityEdge, error) {
+		var edge planningcontract.PlanActivityEdge
 		err := row.Scan(&edge.Predecessor.RecordID, &edge.Predecessor.NodeID, &edge.Kind, &edge.ScheduleLinked)
 		return edge, err
 	})
 	if err != nil {
 		return err
 	}
-	byEndpoint := make(map[planningkit.PlanActivityEndpoint]planningkit.PlanActivityEdge, len(current))
+	byEndpoint := make(map[planningcontract.PlanActivityEndpoint]planningcontract.PlanActivityEdge, len(current))
 	for _, edge := range current {
 		byEndpoint[edge.Predecessor] = edge
 	}
-	var set, runtimeSet []planningkit.PlanActivityEdge
-	var added, remove []planningkit.PlanActivityEndpoint
+	var set, runtimeSet []planningcontract.PlanActivityEdge
+	var added, remove []planningcontract.PlanActivityEndpoint
 	var enablesScheduling bool
 	for _, edge := range patch.set {
 		previous, exists := byEndpoint[edge.Predecessor]
@@ -267,7 +267,7 @@ func applyPlanActivityPatch(ctx context.Context, access planAccess, rootID strin
 	return nil
 }
 
-func refreshPlanDependencyRevisionAfterDeliverables(ctx context.Context, access planAccess, target *workitemkit.Record) error {
+func refreshPlanDependencyRevisionAfterDeliverables(ctx context.Context, access planAccess, target *workitemcontract.Record) error {
 	pipeline, err := access.requireWorkItemPipeline()
 	if err != nil {
 		return err
@@ -280,8 +280,8 @@ func refreshPlanDependencyRevisionAfterDeliverables(ctx context.Context, access 
 		access.actor.TenantID(), access.projectID, target.ID).Scan(&target.Revision)
 }
 
-func writePlanActivityDependencyRows(ctx context.Context, tx *sql.Tx, tenantID, projectID, rootID string, target planningkit.PlanActivityEndpoint,
-	set []planningkit.PlanActivityEdge, remove []planningkit.PlanActivityEndpoint,
+func writePlanActivityDependencyRows(ctx context.Context, tx *sql.Tx, tenantID, projectID, rootID string, target planningcontract.PlanActivityEndpoint,
+	set []planningcontract.PlanActivityEdge, remove []planningcontract.PlanActivityEndpoint,
 ) error {
 	for _, endpoint := range remove {
 		if _, err := tx.ExecContext(ctx, `DELETE FROM record_plan_activity_dependencies
@@ -303,7 +303,7 @@ func writePlanActivityDependencyRows(ctx context.Context, tx *sql.Tx, tenantID, 
 	return nil
 }
 
-func validatePlanActivityBoundaries(ctx context.Context, tx *sql.Tx, tenantID, projectID, targetID, targetCategory, nodeID string, set []planningkit.PlanActivityEdge) error {
+func validatePlanActivityBoundaries(ctx context.Context, tx *sql.Tx, tenantID, projectID, targetID, targetCategory, nodeID string, set []planningcontract.PlanActivityEdge) error {
 	if len(set) == 0 {
 		return nil
 	}
@@ -316,7 +316,7 @@ func validatePlanActivityBoundaries(ctx context.Context, tx *sql.Tx, tenantID, p
 		if err != nil {
 			return err
 		}
-		started, completed = state == workitemkit.NodeActive || state == workitemkit.NodeCompleted, state == workitemkit.NodeCompleted
+		started, completed = state == workitemcontract.NodeActive || state == workitemcontract.NodeCompleted, state == workitemcontract.NodeCompleted
 	}
 	for _, edge := range set {
 		if !completed && (!started || edge.Kind != taskDependencyFinishToStart) {
@@ -334,7 +334,7 @@ func validatePlanActivityBoundaries(ctx context.Context, tx *sql.Tx, tenantID, p
 	return nil
 }
 
-func bumpPlanDependencyRevision(ctx context.Context, access planAccess, target *workitemkit.Record) error {
+func bumpPlanDependencyRevision(ctx context.Context, access planAccess, target *workitemcontract.Record) error {
 	recordWriter, err := access.requireWorkItemCommands()
 	if err != nil {
 		return err
@@ -346,18 +346,18 @@ func bumpPlanDependencyRevision(ctx context.Context, access planAccess, target *
 	return err
 }
 
-func planDependencyCycle(ctx context.Context, tx *sql.Tx, tenantID, projectID string, target planningkit.PlanActivityEndpoint, added []planningkit.PlanActivityEndpoint) (bool, error) {
+func planDependencyCycle(ctx context.Context, tx *sql.Tx, tenantID, projectID string, target planningcontract.PlanActivityEndpoint, added []planningcontract.PlanActivityEndpoint) (bool, error) {
 	return planDependencyCycleAcrossProjects(ctx, tx, tenantID, projectID, target, projectID, added)
 }
 
-func crossProjectPlanDependencyCycle(ctx context.Context, tx *sql.Tx, tenantID, targetProjectID string, target planningkit.PlanActivityEndpoint,
-	predecessorProjectID string, predecessor planningkit.PlanActivityEndpoint,
+func crossProjectPlanDependencyCycle(ctx context.Context, tx *sql.Tx, tenantID, targetProjectID string, target planningcontract.PlanActivityEndpoint,
+	predecessorProjectID string, predecessor planningcontract.PlanActivityEndpoint,
 ) (bool, error) {
-	return planDependencyCycleAcrossProjects(ctx, tx, tenantID, targetProjectID, target, predecessorProjectID, []planningkit.PlanActivityEndpoint{predecessor})
+	return planDependencyCycleAcrossProjects(ctx, tx, tenantID, targetProjectID, target, predecessorProjectID, []planningcontract.PlanActivityEndpoint{predecessor})
 }
 
-func planDependencyCycleAcrossProjects(ctx context.Context, tx *sql.Tx, tenantID, targetProjectID string, target planningkit.PlanActivityEndpoint,
-	predecessorProjectID string, added []planningkit.PlanActivityEndpoint,
+func planDependencyCycleAcrossProjects(ctx context.Context, tx *sql.Tx, tenantID, targetProjectID string, target planningcontract.PlanActivityEndpoint,
+	predecessorProjectID string, added []planningcontract.PlanActivityEndpoint,
 ) (bool, error) {
 	if len(added) == 0 {
 		return false, nil
@@ -371,8 +371,8 @@ func planDependencyCycleAcrossProjects(ctx context.Context, tx *sql.Tx, tenantID
 	return planDependencyCycleProjected(ctx, tx, tenantID, targetProjectID, target, predecessorProjectID, added, nil)
 }
 
-func planDependencyCycleProjected(ctx context.Context, tx *sql.Tx, tenantID, targetProjectID string, target planningkit.PlanActivityEndpoint,
-	predecessorProjectID string, added []planningkit.PlanActivityEndpoint, projected []planningkit.ProjectedPlanDependency,
+func planDependencyCycleProjected(ctx context.Context, tx *sql.Tx, tenantID, targetProjectID string, target planningcontract.PlanActivityEndpoint,
+	predecessorProjectID string, added []planningcontract.PlanActivityEndpoint, projected []planningcontract.ProjectedPlanDependency,
 ) (bool, error) {
 	if len(added) == 0 {
 		return false, nil
@@ -381,7 +381,7 @@ func planDependencyCycleProjected(ctx context.Context, tx *sql.Tx, tenantID, tar
 		return false, err
 	}
 	if projected == nil {
-		projected = []planningkit.ProjectedPlanDependency{}
+		projected = []planningcontract.ProjectedPlanDependency{}
 	}
 	changes, err := json.Marshal(projected)
 	if err != nil {
@@ -436,7 +436,7 @@ func projectPlanActivityDependencies(ctx context.Context, access planAccess, roo
 	if !slices.ContainsFunc(rows, func(row RecordPlanRow) bool { return row.Kind == "node" }) {
 		return nil
 	}
-	indexes := make(map[planningkit.PlanActivityEndpoint]int)
+	indexes := make(map[planningcontract.PlanActivityEndpoint]int)
 	ids := []string{rootID}
 	for index, row := range rows {
 		switch row.Kind {
@@ -452,11 +452,11 @@ func projectPlanActivityDependencies(ctx context.Context, access planAccess, roo
 		default:
 			continue
 		}
-		indexes[planningkit.PlanActivityEndpoint{RecordID: row.RecordID, NodeID: row.NodeID}] = index
+		indexes[planningcontract.PlanActivityEndpoint{RecordID: row.RecordID, NodeID: row.NodeID}] = index
 	}
 	type projectedEdge struct {
-		target planningkit.PlanActivityEndpoint
-		planningkit.PlanActivityEdge
+		target planningcontract.PlanActivityEndpoint
+		planningcontract.PlanActivityEdge
 	}
 	_qRows, _qErr := access.tx.QueryContext(ctx, `SELECT target_record_id, target_node_id, predecessor_record_id, predecessor_node_id, kind, schedule_linked
 		FROM record_plan_activity_dependencies WHERE (tenant_id,project_id,root_record_id)=($1,$2,$3)

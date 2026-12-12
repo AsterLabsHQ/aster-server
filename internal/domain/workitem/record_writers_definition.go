@@ -7,11 +7,11 @@ import (
 	"errors"
 	"slices"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
-	"ones.local/backend/internal/eventkit"
-	"ones.local/backend/internal/notificationkit"
-	"ones.local/backend/internal/planningkit"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/contracts/notificationcontract"
+	"ones.local/backend/internal/contracts/planningcontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
+	kernelevents "ones.local/backend/internal/kernel/events"
 )
 
 var _ configmodel.RecordNumberSeriesWriter = PersistRecordNumberSeriesTx
@@ -48,7 +48,7 @@ func PersistRecordNumberSeriesTx(ctx context.Context, tx *sql.Tx, tenantID, proj
 // of a removed project member, increments the affected record revisions, and
 // appends one assignee change event per record through events inside the
 // caller's transaction.
-func ClearInactiveMemberAssignmentsTx(ctx context.Context, tx *sql.Tx, events workitemkit.ProjectEventWriter, actor Actor, projectID, memberID string) error {
+func ClearInactiveMemberAssignmentsTx(ctx context.Context, tx *sql.Tx, events workitemcontract.ProjectEventWriter, actor Actor, projectID, memberID string) error {
 	if events == nil {
 		return errors.New("workitem project event writer is required")
 	}
@@ -100,7 +100,7 @@ func ClearInactiveMemberAssignmentsTx(ctx context.Context, tx *sql.Tx, events wo
 	for _, change := range changes {
 		assignees := slices.DeleteFunc(slices.Clone(change.before), func(id string) bool { return id == memberID })
 		resource := ProjectEventResource{Type: "work_item", ID: change.id, Revision: change.revision}
-		if err := events.AppendProjectEvent(ctx, tx, actor, projectID, eventkit.RecordAssigneesChangedEvent, resource,
+		if err := events.AppendProjectEvent(ctx, tx, actor, projectID, kernelevents.RecordAssigneesChangedEvent, resource,
 			map[string][]string{"previousAssigneeIds": change.before, "assigneeIds": assignees}); err != nil {
 			return err
 		}
@@ -111,7 +111,7 @@ func ClearInactiveMemberAssignmentsTx(ctx context.Context, tx *sql.Tx, events wo
 // ClearMemberRecordRolesTx removes a project member's role assignments with
 // one revision update for the affected records. InvalidateMemberNodeVotesTx
 // must first run while the membership's assignment rows are still present.
-func ClearMemberRecordRolesTx(ctx context.Context, tx *sql.Tx, events workitemkit.ProjectEventWriter, actor Actor, projectID, memberID string) error {
+func ClearMemberRecordRolesTx(ctx context.Context, tx *sql.Tx, events workitemcontract.ProjectEventWriter, actor Actor, projectID, memberID string) error {
 	if events == nil {
 		return errors.New("workitem project event writer is required")
 	}
@@ -144,7 +144,7 @@ func ClearMemberRecordRolesTx(ctx context.Context, tx *sql.Tx, events workitemki
 	}
 	for _, item := range changes {
 		resource := ProjectEventResource{Type: "work_item", ID: item.RecordID, Revision: revisions[item.RecordID]}
-		if err := events.AppendProjectEvent(ctx, tx, actor, projectID, eventkit.RecordRolesChangedEvent, resource,
+		if err := events.AppendProjectEvent(ctx, tx, actor, projectID, kernelevents.RecordRolesChangedEvent, resource,
 			map[string][]string{"roleIds": item.RoleIDs}); err != nil {
 			return err
 		}
@@ -155,7 +155,7 @@ func ClearMemberRecordRolesTx(ctx context.Context, tx *sql.Tx, events workitemki
 // ClearMemberNodeAssigneesTx explicitly removes a project member's independent
 // node assignee rows before project_members deletion, bumping record revisions
 // once per affected record and emitting work_item.node_assignees_changed events.
-func ClearMemberNodeAssigneesTx(ctx context.Context, tx *sql.Tx, events workitemkit.ProjectEventWriter, actor Actor, projectID, memberID string) error {
+func ClearMemberNodeAssigneesTx(ctx context.Context, tx *sql.Tx, events workitemcontract.ProjectEventWriter, actor Actor, projectID, memberID string) error {
 	if events == nil {
 		return errors.New("workitem project event writer is required")
 	}
@@ -212,7 +212,7 @@ func ClearMemberNodeAssigneesTx(ctx context.Context, tx *sql.Tx, events workitem
 			remaining = []string{}
 		}
 		resource := ProjectEventResource{Type: "work_item", ID: item.recordID, Revision: item.revision}
-		if err := events.AppendProjectEvent(ctx, tx, actor, projectID, eventkit.RecordNodeAssigneesChangedEvent, resource,
+		if err := events.AppendProjectEvent(ctx, tx, actor, projectID, kernelevents.RecordNodeAssigneesChangedEvent, resource,
 			map[string]any{
 				"nodeId":            item.nodeID,
 				"workflowId":        item.workflowID,
@@ -227,7 +227,7 @@ func ClearMemberNodeAssigneesTx(ctx context.Context, tx *sql.Tx, events workitem
 
 // InvalidateMemberNodeVotesTx invalidates active node votes for a demoted,
 // removed, or deactivated project member inside the caller's transaction.
-func InvalidateMemberNodeVotesTx(ctx context.Context, tx *sql.Tx, events workitemkit.ProjectEventWriter, nodeStarts planningkit.NodeStartWriter, actor Actor, projectID, memberID string) error {
+func InvalidateMemberNodeVotesTx(ctx context.Context, tx *sql.Tx, events workitemcontract.ProjectEventWriter, nodeStarts planningcontract.NodeStartWriter, actor Actor, projectID, memberID string) error {
 	if events == nil {
 		return errors.New("workitem project event writer is required")
 	}
@@ -271,5 +271,5 @@ func InvalidateMemberNodeVotesTx(ctx context.Context, tx *sql.Tx, events workite
 			}
 		}
 	}
-	return writeRevokedConsentNotices(ctx, tx, notificationkit.Writer{}, tenantID, revoked)
+	return writeRevokedConsentNotices(ctx, tx, notificationcontract.Writer{}, tenantID, revoked)
 }

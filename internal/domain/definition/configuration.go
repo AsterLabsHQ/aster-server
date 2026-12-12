@@ -8,8 +8,8 @@ import (
 
 	"github.com/google/uuid"
 
-	"ones.local/backend/internal/definitionkit/configengine"
-	"ones.local/backend/internal/planningkit"
+	"ones.local/backend/internal/contracts/planningcontract"
+	"ones.local/backend/internal/kernel/configengine"
 	platformid "ones.local/backend/internal/platform/id"
 )
 
@@ -231,7 +231,7 @@ func (s *Service) CreateProject(ctx context.Context, actor Actor, input CreatePr
 				return Project{}, err
 			}
 			if err := writer.LockPeerProjects(ctx, tx, planningActor(actor), "", input.CrossProjectDateRuleBindings); err != nil {
-				if planningkit.IsProjectCrossProjectDateRuleBindingUnavailable(err) {
+				if planningcontract.IsProjectCrossProjectDateRuleBindingUnavailable(err) {
 					return Project{}, conflict("stale_project_creation_preview", "项目版本或依赖已变化，请重新预检")
 				}
 				return Project{}, err

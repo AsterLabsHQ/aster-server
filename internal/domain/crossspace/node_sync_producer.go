@@ -6,9 +6,9 @@ import (
 	"reflect"
 	"slices"
 
-	"ones.local/backend/internal/authzsql"
-	"ones.local/backend/internal/crossspacekit"
-	"ones.local/backend/internal/eventkit"
+	"ones.local/backend/internal/contracts/crossspacecontract"
+	"ones.local/backend/internal/kernel/authzsql"
+	"ones.local/backend/internal/kernel/events"
 	platformdb "ones.local/backend/internal/platform/db"
 )
 
@@ -22,20 +22,20 @@ type crossSpaceNodeSyncTrigger struct {
 	planRevision     int64
 }
 
-func crossSpaceNodeSyncEvent(event crossspacekit.Event) crossSpaceNodeSyncTrigger {
+func crossSpaceNodeSyncEvent(event crossspacecontract.Event) crossSpaceNodeSyncTrigger {
 	resource := event.Resource
 	if resource.Revision < 1 {
 		return crossSpaceNodeSyncTrigger{}
 	}
 	switch event.Type {
-	case eventkit.RecordNodeAssigneesChangedEvent:
+	case events.RecordNodeAssigneesChangedEvent:
 		fields, _ := event.Data.(map[string]any)
 		nodeID, _ := fields["nodeId"].(string)
 		workflowID, _ := fields["workflowId"].(string)
-		if resource.Type == "work_item" && crossspacekit.ValidIdentifier(nodeID) && crossspacekit.ValidIdentifier(workflowID) {
+		if resource.Type == "work_item" && crossspacecontract.ValidIdentifier(nodeID) && crossspacecontract.ValidIdentifier(workflowID) {
 			return crossSpaceNodeSyncTrigger{recordRevision: resource.Revision, nodeID: nodeID, workflowID: workflowID}
 		}
-	case eventkit.RecordRolesChangedEvent:
+	case events.RecordRolesChangedEvent:
 		if resource.Type != "work_item" {
 			return crossSpaceNodeSyncTrigger{}
 		}
@@ -63,7 +63,7 @@ type crossSpaceNodeSyncProductionScope struct {
 
 // The caller holds the source project lock through audit, outbox and job
 // insertion. Receiver observations are rechecked under its lock by the worker.
-func (s *Service) enqueueCrossSpaceNodeSync(ctx context.Context, tx *sql.Tx, event crossspacekit.Event) error {
+func (s *Service) enqueueCrossSpaceNodeSync(ctx context.Context, tx *sql.Tx, event crossspacecontract.Event) error {
 	actor, tenantID, projectID, resource := event.Actor, event.TenantID, event.ProjectID, event.Resource
 	if actor.Kind == "system" || actor.AutomationRunID != "" || (actor.MemberID == "" && actor.InstallationID == "") {
 		return nil
@@ -150,12 +150,12 @@ func (s *Service) loadCrossSpaceNodeSyncProductionScope(ctx context.Context, tx 
 	}
 	scope.source, scope.target = crossSpaceSyncEndpoints(relation, candidate.Direction)
 	sourceCatalog, err := s.collaborators.Sync.LoadNodeSyncCatalog(ctx, tx, tenantID, scope.source)
-	if err != nil || sourceCatalog.Revision != candidate.SourceDefinitionRevision || !crossspacekit.CrossSpaceNodeSyncGrantCurrent(state.Grant, sourceCatalog) {
+	if err != nil || sourceCatalog.Revision != candidate.SourceDefinitionRevision || !crossspacecontract.CrossSpaceNodeSyncGrantCurrent(state.Grant, sourceCatalog) {
 		return scope, err
 	}
 	targetCatalog, err := s.collaborators.Sync.LoadNodeSyncCatalog(ctx, tx, tenantID, scope.target)
 	if err != nil || targetCatalog.Revision != candidate.TargetDefinitionRevision ||
-		!crossspacekit.CrossSpaceNodeSyncRulesAllowed(state.Rule.Rules, state.Grant, targetCatalog) {
+		!crossspacecontract.CrossSpaceNodeSyncRulesAllowed(state.Rule.Rules, state.Grant, targetCatalog) {
 		return scope, err
 	}
 	scope.grant = state.Grant
@@ -191,12 +191,12 @@ func (s *Service) buildCrossSpaceNodeSyncCandidate(ctx context.Context, tx *sql.
 	if trigger.planRevision > 0 && sourceSnapshot.PlanRevision != trigger.planRevision {
 		return nil, nil
 	}
-	if len(trigger.roleIDs) > 0 && !slices.ContainsFunc(sourceSnapshot.Assignment.Roles, func(role crossspacekit.CrossSpaceNodeSyncAssignmentRole) bool {
+	if len(trigger.roleIDs) > 0 && !slices.ContainsFunc(sourceSnapshot.Assignment.Roles, func(role crossspacecontract.CrossSpaceNodeSyncAssignmentRole) bool {
 		return slices.Contains(trigger.roleIDs, role.ID)
 	}) {
 		return nil, nil
 	}
-	if !slices.ContainsFunc(scope.grant.Scopes, func(grant crossspacekit.CrossSpaceNodeSyncGrantScope) bool {
+	if !slices.ContainsFunc(scope.grant.Scopes, func(grant crossspacecontract.CrossSpaceNodeSyncGrantScope) bool {
 		return grant.CrossSpaceNodeSyncNodeRef == rule.Source && reflect.DeepEqual(grant.Assignment, sourceSnapshot.Assignment)
 	}) {
 		return nil, nil

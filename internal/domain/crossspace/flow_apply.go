@@ -6,8 +6,8 @@ import (
 	"errors"
 	"slices"
 
-	"ones.local/backend/internal/automationkit"
-	"ones.local/backend/internal/crossspacekit"
+	"ones.local/backend/internal/contracts/automationcontract"
+	"ones.local/backend/internal/contracts/crossspacecontract"
 	"ones.local/backend/internal/platform/errs"
 )
 
@@ -55,7 +55,7 @@ func (s *Service) loadAuthorizedCrossSpaceFlow(ctx context.Context, tx *sql.Tx, 
 	if sourceCatalog.Revision != job.SourceDefinitionRevision || targetCatalog.Revision != job.TargetDefinitionRevision {
 		return work, "definition_changed", nil
 	}
-	if !crossspacekit.CrossSpaceFlowRuleValid(rule, grant, sourceCatalog, targetCatalog) {
+	if !crossspacecontract.CrossSpaceFlowRuleValid(rule, grant, sourceCatalog, targetCatalog) {
 		return work, "definition_unavailable", nil
 	}
 	return crossSpaceFlowWork{relation: relation, rule: rule}, "", nil
@@ -98,8 +98,8 @@ func (s *Service) applyCrossSpaceFlowJob(ctx context.Context, tx *sql.Tx, job cr
 	if work.rule.Mode == CrossSpaceFlowPrerequisite {
 		targetAdopted = target.AdoptedPrerequisite
 	}
-	if !crossspacekit.CrossSpaceFlowRuleSourceAllowed(work.rule, []CrossSpaceFlowWorkflow{source.AdoptedSource}) ||
-		!crossspacekit.CrossSpaceFlowTargetAllowed(work.rule.Target, []CrossSpaceFlowWorkflow{targetAdopted}) {
+	if !crossspacecontract.CrossSpaceFlowRuleSourceAllowed(work.rule, []CrossSpaceFlowWorkflow{source.AdoptedSource}) ||
+		!crossspacecontract.CrossSpaceFlowTargetAllowed(work.rule.Target, []CrossSpaceFlowWorkflow{targetAdopted}) {
 		return crossSpaceSyncSkipped, "workflow_not_authorized", nil
 	}
 	sourcePin, err := s.collaborators.Worker.LoadPinnedWorkflow(ctx, tx, job.TenantID, job.SourceProjectID, job.SourceRecordID, source.WorkflowID, "")
@@ -114,8 +114,8 @@ func (s *Service) applyCrossSpaceFlowJob(ctx context.Context, tx *sql.Tx, job cr
 	if work.rule.Mode == CrossSpaceFlowPrerequisite {
 		targetPinned = targetPin.PrerequisiteTarget
 	}
-	if !crossspacekit.CrossSpaceFlowRuleSourceAllowed(work.rule, []CrossSpaceFlowWorkflow{sourcePin.Source}) ||
-		!crossspacekit.CrossSpaceFlowTargetAllowed(work.rule.Target, []CrossSpaceFlowWorkflow{targetPinned}) {
+	if !crossspacecontract.CrossSpaceFlowRuleSourceAllowed(work.rule, []CrossSpaceFlowWorkflow{sourcePin.Source}) ||
+		!crossspacecontract.CrossSpaceFlowTargetAllowed(work.rule.Target, []CrossSpaceFlowWorkflow{targetPinned}) {
 		return crossSpaceSyncSkipped, "workflow_not_authorized", nil
 	}
 	deliverableWake := work.rule.Mode == CrossSpaceFlowPrerequisite && targetPin.DeliverableNode
@@ -135,7 +135,7 @@ func (s *Service) applyCrossSpaceFlowJob(ctx context.Context, tx *sql.Tx, job cr
 		}
 	}
 	var matches bool
-	var cause automationkit.Cause
+	var cause automationcontract.Cause
 	if job.TargetEventID == "" {
 		matches, cause, err = s.collaborators.Worker.MatchFlowOrigin(ctx, tx, job, work.rule)
 	} else if work.rule.Mode == CrossSpaceFlowPrerequisite && job.TargetNodeID != "" {
@@ -174,7 +174,7 @@ func (s *Service) wakeCrossSpaceDeliverableAutomaticNode(ctx context.Context, tx
 }
 
 func (s *Service) completeCrossSpaceFlowTarget(ctx context.Context, tx *sql.Tx, job crossSpaceSyncJob, target CrossSpaceFlowTarget,
-	record crossspacekit.SyncRecord, cause automationkit.Cause) (status, code string, err error) {
+	record crossspacecontract.SyncRecord, cause automationcontract.Cause) (status, code string, err error) {
 	migrated, err := s.collaborators.Worker.TargetWorkflowMigrated(ctx, tx, job)
 	if err != nil {
 		return "", "", err
@@ -186,7 +186,7 @@ func (s *Service) completeCrossSpaceFlowTarget(ctx context.Context, tx *sql.Tx, 
 	if err != nil {
 		return "", "", err
 	}
-	completed, err := complete(automationkit.WithCause(ctx, tx, job.TenantID, cause))
+	completed, err := complete(automationcontract.WithCause(ctx, tx, job.TenantID, cause))
 	if err == nil {
 		if !completed {
 			return crossSpaceSyncSkipped, "unchanged", nil
@@ -221,7 +221,7 @@ func (s *Service) completeCrossSpaceFlowTarget(ctx context.Context, tx *sql.Tx, 
 }
 
 func (s *Service) transitionCrossSpaceFlowTarget(ctx context.Context, tx *sql.Tx, job crossSpaceSyncJob, transition CrossSpaceFlowTarget,
-	target crossspacekit.SyncRecord, cause automationkit.Cause) (status, code string, err error) {
+	target crossspacecontract.SyncRecord, cause automationcontract.Cause) (status, code string, err error) {
 	if target.Status == transition.ToStatusID {
 		return crossSpaceSyncSkipped, "unchanged", nil
 	}
@@ -236,7 +236,7 @@ func (s *Service) transitionCrossSpaceFlowTarget(ctx context.Context, tx *sql.Tx
 	if err != nil {
 		return "", "", err
 	}
-	if err := write(automationkit.WithCause(ctx, tx, job.TenantID, cause)); err != nil {
+	if err := write(automationcontract.WithCause(ctx, tx, job.TenantID, cause)); err != nil {
 		var domain *errs.Error
 		if errors.As(err, &domain) && domain.Code == "cross_space_flow_prerequisite_unmet" {
 			return crossSpaceSyncSkipped, "prerequisite_unmet", nil

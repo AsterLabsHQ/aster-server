@@ -6,14 +6,14 @@ import (
 	"slices"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/viewscontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/identity"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/metricsfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/viewskit"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/metricsfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestPanoramaWorkItemWorkloadMetricsOnPostgres(t *testing.T) {
@@ -122,9 +122,9 @@ func TestPanoramaWorkItemWorkloadMetricsOnPostgres(t *testing.T) {
 		}
 	}
 	const monday, tuesday, friday = "2026-12-07", "2026-12-08", "2026-12-11"
-	createStatus := func(kind, name, workflow, amount string) workitemkit.Record {
+	createStatus := func(kind, name, workflow, amount string) workitemcontract.Record {
 		t.Helper()
-		item, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemkit.CreateWorkItemInput{
+		item, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemcontract.CreateWorkItemInput{
 			TypeID: kind, Title: name, WorkflowID: workflow,
 			Values:          map[string]json.RawMessage{windowID: json.RawMessage(`{"startDate":"2026-12-07","endDate":"2026-12-11"}`), estimateID: json.RawMessage(amount)},
 			RoleAssignments: map[string][]string{"lead": {first.MemberID, second.MemberID}, "developer": {second.MemberID}},
@@ -136,13 +136,13 @@ func TestPanoramaWorkItemWorkloadMetricsOnPostgres(t *testing.T) {
 	createStatus(privateType.ID, "权限遮蔽", statusFlow.ID, "500")
 	createStatus(statusType.ID, "节点流程排期", mixedFlow.ID, "900")
 	invalid := createStatus(statusType.ID, "只保留有效日期", statusFlow.ID, "0.25")
-	parent, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemkit.CreateWorkItemInput{TypeID: "delivery", Title: "包含两类任务"}, "")
+	parent, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemcontract.CreateWorkItemInput{TypeID: "delivery", Title: "包含两类任务"}, "")
 	must(t, err)
-	createTask := func(kind, node string, estimate int, members ...string) workitemkit.Record {
+	createTask := func(kind, node string, estimate int, members ...string) workitemcontract.Record {
 		t.Helper()
-		item, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemkit.CreateWorkItemInput{
+		item, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemcontract.CreateWorkItemInput{
 			TypeID: kind, Title: "有排期的任务", OwnerID: parent.ID, OwnerNodeID: node, AssigneeIDs: members,
-			Schedule: &workitemkit.Schedule{StartDate: monday, DueDate: tuesday, EstimateMinutes: &estimate},
+			Schedule: &workitemcontract.Schedule{StartDate: monday, DueDate: tuesday, EstimateMinutes: &estimate},
 		}, "")
 		must(t, err)
 		return item
@@ -153,20 +153,20 @@ func TestPanoramaWorkItemWorkloadMetricsOnPostgres(t *testing.T) {
 	archived := createTask("ordinary-task", "", 900, first.MemberID)
 	_, err = repo.WorkItems.SetRecordArchived(ctx, workItemActorForAPITest(t, admin), project.ID, archived.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, archived.ID), true)
 	must(t, err)
-	refs := []viewskit.PanoramaViewRecordRef{{ProjectID: project.ID, RecordID: show.ID}, {ProjectID: project.ID, RecordID: task.ID},
+	refs := []viewscontract.PanoramaViewRecordRef{{ProjectID: project.ID, RecordID: show.ID}, {ProjectID: project.ID, RecordID: task.ID},
 		{ProjectID: project.ID, RecordID: invalid.ID}}
-	var sources []viewskit.PanoramaViewSource
+	var sources []viewscontract.PanoramaViewSource
 	for _, kind := range []string{statusType.ID, privateType.ID, "ordinary-task", "unshared-task", "delivery"} {
-		sources = append(sources, viewskit.PanoramaViewSource{ProjectID: project.ID, TypeID: kind})
+		sources = append(sources, viewscontract.PanoramaViewSource{ProjectID: project.ID, TypeID: kind})
 	}
-	view, err := repo.Views.CreatePanoramaView(ctx, viewFixtureActor(t, admin), viewskit.PanoramaViewInput{Name: "跨类型的工作项排期", Visibility: "shared", SpaceID: space.ID, Sources: sources})
+	view, err := repo.Views.CreatePanoramaView(ctx, viewFixtureActor(t, admin), viewscontract.PanoramaViewInput{Name: "跨类型的工作项排期", Visibility: "shared", SpaceID: space.ID, Sources: sources})
 	must(t, err)
-	input := viewskit.PanoramaMetricQueryInput{Object: "work_item_team_workload",
-		DateRange:  &viewskit.PanoramaMetricDateRange{StartDate: monday, EndDate: tuesday},
-		Dimensions: []viewskit.PanoramaMetricDimension{{Kind: "column", ColumnID: "memberId"}},
-		Measures:   []viewskit.PanoramaMetricMeasure{{ID: "raw", Operation: "sum", ColumnID: "estimatedMinutes"}, {ID: "window", Operation: "sum", ColumnID: "allocatedMinutes"}},
+	input := viewscontract.PanoramaMetricQueryInput{Object: "work_item_team_workload",
+		DateRange:  &viewscontract.PanoramaMetricDateRange{StartDate: monday, EndDate: tuesday},
+		Dimensions: []viewscontract.PanoramaMetricDimension{{Kind: "column", ColumnID: "memberId"}},
+		Measures:   []viewscontract.PanoramaMetricMeasure{{ID: "raw", Operation: "sum", ColumnID: "estimatedMinutes"}, {ID: "window", Operation: "sum", ColumnID: "allocatedMinutes"}},
 	}
-	chart, err := repo.Views.CreatePanoramaMetricChart(ctx, viewFixtureActor(t, admin), view.ID, viewskit.MetricChartInput{Display: viewskit.MetricChartDisplay{Type: "table"}, Name: "按人员统计状态项与普通任务", Query: input})
+	chart, err := repo.Views.CreatePanoramaMetricChart(ctx, viewFixtureActor(t, admin), view.ID, viewscontract.MetricChartInput{Display: viewscontract.MetricChartDisplay{Type: "table"}, Name: "按人员统计状态项与普通任务", Query: input})
 	must(t, err)
 	assertBucket := func(result metricsfixture.PanoramaMetricResult, memberID string, rows int64, raw, window string) {
 		t.Helper()
@@ -204,7 +204,7 @@ func TestPanoramaWorkItemWorkloadMetricsOnPostgres(t *testing.T) {
 	if len(result.Buckets) != 1 {
 		t.Fatalf("personal query showed another member: %+v", result)
 	}
-	fixed, err := repo.Views.CreatePanoramaView(ctx, viewFixtureActor(t, admin), viewskit.PanoramaViewInput{
+	fixed, err := repo.Views.CreatePanoramaView(ctx, viewFixtureActor(t, admin), viewscontract.PanoramaViewInput{
 		Name: "只读取清单中的工作项", Visibility: "shared", SpaceID: space.ID, Sources: sources, Scope: "fixed", Records: &refs,
 	})
 	must(t, err)

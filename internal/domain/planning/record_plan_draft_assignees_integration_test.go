@@ -5,13 +5,13 @@ import (
 	"slices"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/planning"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestRecordPlanDraftAssigneePublicationOnPostgres(t *testing.T) {
@@ -25,9 +25,9 @@ func TestRecordPlanDraftAssigneePublicationOnPostgres(t *testing.T) {
 	must(t, err)
 	config := projectfixture.NodeFlowDefinition()
 	flow := config.Workflows[0].NodeFlow
-	flow.Nodes[0].AssigneeMode, flow.Nodes[0].RoleIDs = workitemkit.NodeAssigneeModeDirect, nil
-	flow.Nodes[1].AssigneeMode = workitemkit.NodeAssigneeModeRoleScope
-	flow.Nodes[4].AssigneeMode, flow.Nodes[4].RoleIDs, flow.Nodes[4].Restricted = workitemkit.NodeAssigneeModeDirect, nil, true
+	flow.Nodes[0].AssigneeMode, flow.Nodes[0].RoleIDs = workitemcontract.NodeAssigneeModeDirect, nil
+	flow.Nodes[1].AssigneeMode = workitemcontract.NodeAssigneeModeRoleScope
+	flow.Nodes[4].AssigneeMode, flow.Nodes[4].RoleIDs, flow.Nodes[4].Restricted = workitemcontract.NodeAssigneeModeDirect, nil, true
 	flow.PlanDraftPermissions = &configmodel.ProjectPlanDraftPermissions{EditRoleIDs: []string{"developer"}, PublishRoleIDs: []string{"lead"}}
 	config.Types = append(config.Types, configmodel.ProjectWorkItemType{ID: "plan-task", Key: "plan_task", Name: "计划任务", IsTask: true})
 	release := publishPlanTemplate(t, repo, admin, space.ID, config)
@@ -37,10 +37,10 @@ func TestRecordPlanDraftAssigneePublicationOnPostgres(t *testing.T) {
 		_, err := repo.Definition.SetProjectMember(ctx, definitionActorForTest(admin), project.ID, actor.MemberID, "editor")
 		must(t, err)
 	}
-	root, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemkit.CreateWorkItemInput{TypeID: "delivery", Title: "交付计划",
+	root, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemcontract.CreateWorkItemInput{TypeID: "delivery", Title: "交付计划",
 		RoleAssignments: map[string][]string{"lead": {publisher.MemberID}, "developer": {editor.MemberID}}}, "")
 	must(t, err)
-	child, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemkit.CreateWorkItemInput{TypeID: "plan-task", OwnerID: root.ID, Title: "交付任务"}, "")
+	child, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemcontract.CreateWorkItemInput{TypeID: "plan-task", OwnerID: root.ID, Title: "交付任务"}, "")
 	must(t, err)
 	intake, build, ship := "node:"+root.ID+":intake", "node:"+root.ID+":build", "node:"+root.ID+":ship"
 	childRow := "record:" + child.ID
@@ -77,11 +77,11 @@ func TestRecordPlanDraftAssigneePublicationOnPostgres(t *testing.T) {
 	requireDomainError(t, err, http.StatusConflict, "record_plan_schedule_incomplete_scope")
 	_, err = save(editor, empty.Revision, planning.RecordPlanDraftEdit{RowID: "node:" + root.ID + ":quick", Assignees: &[]string{editor.MemberID}})
 	requireStatus(t, err, http.StatusForbidden)
-	_, err = repo.WorkItems.SetRecordNodeAssignees(ctx, workItemActor(editor), project.ID, root.ID, "intake", workitemkit.SetRecordNodeAssigneesInput{
+	_, err = repo.WorkItems.SetRecordNodeAssignees(ctx, workItemActor(editor), project.ID, root.ID, "intake", workitemcontract.SetRecordNodeAssigneesInput{
 		Revision: unrelatedNodeFixtureRevision, MemberIDs: []string{editor.MemberID},
 	})
 	requireDomainError(t, err, http.StatusForbidden, "record_plan_draft_publish_forbidden")
-	_, err = repo.WorkItems.UpdateRecord(ctx, workItemActor(editor), project.ID, child.ID, workitemkit.UpdateRecordTxInput{
+	_, err = repo.WorkItems.UpdateRecord(ctx, workItemActor(editor), project.ID, child.ID, workitemcontract.UpdateRecordTxInput{
 		Revision: child.Revision, AssigneeIDs: []string{editor.MemberID},
 	})
 	requireDomainError(t, err, http.StatusForbidden, "record_plan_draft_publish_forbidden")
@@ -129,7 +129,7 @@ func TestRecordPlanDraftAssigneePublicationOnPostgres(t *testing.T) {
 	head = getDraft(editor)
 	_, err = save(editor, head.Revision, planning.RecordPlanDraftEdit{RowID: build, Assignees: &[]string{editor.MemberID}})
 	must(t, err)
-	_, err = repo.WorkItems.UpdateRecord(ctx, workItemActor(admin), project.ID, root.ID, workitemkit.UpdateRecordTxInput{
+	_, err = repo.WorkItems.UpdateRecord(ctx, workItemActor(admin), project.ID, root.ID, workitemcontract.UpdateRecordTxInput{
 		Revision: row(build).RecordRevision,
 		RoleAssignments: map[string][]string{
 			"lead": {publisher.MemberID}, "developer": {publisher.MemberID},

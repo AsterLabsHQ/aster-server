@@ -7,12 +7,12 @@ import (
 	"testing"
 	"time"
 
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/platform/errs"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestProjectModelOnPostgres(t *testing.T) {
@@ -57,7 +57,7 @@ func TestProjectModelOnPostgres(t *testing.T) {
 		return count
 	}
 	before := events()
-	taskInput := workitemkit.CreateWorkItemInput{TypeID: taskType, Title: "材质检查", OwnerID: alanID, AssigneeIDs: []string{"zhou", "chen"}}
+	taskInput := workitemcontract.CreateWorkItemInput{TypeID: taskType, Title: "材质检查", OwnerID: alanID, AssigneeIDs: []string{"zhou", "chen"}}
 	task, err := createAPITestRecord(t, world.WorkItems, ctx, actor, projectID, taskInput, "task-create")
 	must(t, err)
 	again, err := createAPITestRecord(t, world.WorkItems, ctx, actor, projectID, taskInput, "task-create")
@@ -77,7 +77,7 @@ func TestProjectModelOnPostgres(t *testing.T) {
 		t.Fatal("invalid assignment left a record after rollback")
 	}
 	status := "in_progress"
-	update := workitemkit.UpdateRecordTxInput{Revision: task.Revision, Status: &status, AssigneeIDs: []string{"lin"}}
+	update := workitemcontract.UpdateRecordTxInput{Revision: task.Revision, Status: &status, AssigneeIDs: []string{"lin"}}
 	updated, err := updateAPITestRecord(t, world.WorkItems, ctx, actor, projectID, task.ID, update)
 	must(t, err)
 	_, err = updateAPITestRecord(t, world.WorkItems, ctx, actor, projectID, task.ID, update)
@@ -86,17 +86,17 @@ func TestProjectModelOnPostgres(t *testing.T) {
 		t.Fatalf("wrong task after update: %v", updated)
 	}
 
-	_, err = world.WorkItems.CreateLink(ctx, workItemActorForAPITest(t, actor), projectID, workitemkit.Link{RelationID: "cast", SourceID: firstShotID, TargetID: lampID})
+	_, err = world.WorkItems.CreateLink(ctx, workItemActorForAPITest(t, actor), projectID, workitemcontract.Link{RelationID: "cast", SourceID: firstShotID, TargetID: lampID})
 	var invalidCategory *errs.Error
 	if !errors.As(err, &invalidCategory) || invalidCategory.Code != "invalid_link_category" {
 		t.Fatalf("expected prop to be rejected as a cast member: %v", err)
 	}
-	newShot, err := createAPITestRecord(t, world.WorkItems, ctx, actor, projectID, workitemkit.CreateWorkItemInput{TypeID: shotType, Title: "SH030"}, "")
+	newShot, err := createAPITestRecord(t, world.WorkItems, ctx, actor, projectID, workitemcontract.CreateWorkItemInput{TypeID: shotType, Title: "SH030"}, "")
 	must(t, err)
 	results := make(chan error, 2)
 	for _, target := range []string{firstShotID, secondShotID} {
 		go func() {
-			_, err := world.WorkItems.CreateLink(ctx, workItemActorForAPITest(t, actor), projectID, workitemkit.Link{
+			_, err := world.WorkItems.CreateLink(ctx, workItemActorForAPITest(t, actor), projectID, workitemcontract.Link{
 				RelationID: "shot_reference", SourceID: newShot.ID, TargetID: target,
 			})
 			results <- err
@@ -142,7 +142,7 @@ func TestProjectModelOnPostgres(t *testing.T) {
 		CHECK (event_type <> 'work_item.created') NOT VALID`)
 	must(t, err)
 	const rollbackTitle = "验证事件写入失败回滚"
-	_, err = createAPITestRecord(t, world.WorkItems, ctx, actor, projectID, workitemkit.CreateWorkItemInput{TypeID: shotType, Title: rollbackTitle}, "rollback")
+	_, err = createAPITestRecord(t, world.WorkItems, ctx, actor, projectID, workitemcontract.CreateWorkItemInput{TypeID: shotType, Title: rollbackTitle}, "rollback")
 	if err == nil {
 		t.Fatal("expected outbox insertion to fail")
 	}

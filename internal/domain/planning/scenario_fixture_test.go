@@ -13,20 +13,20 @@ import (
 
 	"github.com/google/uuid"
 
-	"ones.local/backend/internal/authz"
-	"ones.local/backend/internal/automationkit"
-	"ones.local/backend/internal/crossspacekit"
-	"ones.local/backend/internal/definitionkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
-	"ones.local/backend/internal/planningkit"
+	"ones.local/backend/internal/contracts/automationcontract"
+	"ones.local/backend/internal/contracts/crossspacecontract"
+	"ones.local/backend/internal/contracts/definitioncontract"
+	"ones.local/backend/internal/contracts/planningcontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/authz"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/errs"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/identityfixture"
-	"ones.local/backend/internal/testworld/openplatformfixture"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/testworld/workitemfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/identityfixture"
+	"ones.local/backend/internal/tools/testworld/openplatformfixture"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
+	"ones.local/backend/internal/tools/testworld/workitemfixture"
 )
 
 func TestMain(m *testing.M) {
@@ -62,21 +62,21 @@ func definitionActorForTest(actor testworld.Actor) configmodel.Actor {
 	return configmodel.Actor{Subject: testSubject(actor), Bearer: testBearer(actor), RequestID: actor.RequestID}
 }
 
-func planningActor(actor testworld.Actor) planningkit.Actor {
-	return planningkit.Actor{Subject: testSubject(actor), Bearer: testBearer(actor), RequestID: actor.RequestID}
+func planningActor(actor testworld.Actor) planningcontract.Actor {
+	return planningcontract.Actor{Subject: testSubject(actor), Bearer: testBearer(actor), RequestID: actor.RequestID}
 }
 
-func workItemActor(actor testworld.Actor) workitemkit.Actor {
-	return workitemkit.Actor{Subject: testSubject(actor), Bearer: testBearer(actor), RequestID: actor.RequestID}
+func workItemActor(actor testworld.Actor) workitemcontract.Actor {
+	return workitemcontract.Actor{Subject: testSubject(actor), Bearer: testBearer(actor), RequestID: actor.RequestID}
 }
 
-func automationActor(actor testworld.Actor) automationkit.Actor {
-	return automationkit.Actor{TenantID: actor.TenantID, MemberID: actor.MemberID, AppID: actor.AppID,
+func automationActor(actor testworld.Actor) automationcontract.Actor {
+	return automationcontract.Actor{TenantID: actor.TenantID, MemberID: actor.MemberID, AppID: actor.AppID,
 		InstallationID: actor.InstallationID, RequestID: actor.RequestID, TokenDigest: testBearer(actor).TokenDigest()}
 }
 
-func crossSpaceActor(actor testworld.Actor) crossspacekit.Actor {
-	return crossspacekit.Actor{TenantID: actor.TenantID, MemberID: actor.MemberID, AppID: actor.AppID,
+func crossSpaceActor(actor testworld.Actor) crossspacecontract.Actor {
+	return crossspacecontract.Actor{TenantID: actor.TenantID, MemberID: actor.MemberID, AppID: actor.AppID,
 		InstallationID: actor.InstallationID, RequestID: actor.RequestID, TokenDigest: testBearer(actor).TokenDigest()}
 }
 
@@ -115,7 +115,7 @@ func adoptPlanDefinition(ctx context.Context, world *projectfixture.World, owner
 	})
 }
 
-func nodeActionFixtureRevision(t *testing.T, nodes workitemfixture.NativeNodeFixture, actor testworld.Actor, projectID, recordID, nodeID string) workitemkit.RecordNodeRevision {
+func nodeActionFixtureRevision(t *testing.T, nodes workitemfixture.NativeNodeFixture, actor testworld.Actor, projectID, recordID, nodeID string) workitemcontract.RecordNodeRevision {
 	t.Helper()
 	flow, err := nodes.RecordNodeFlow(t.Context(), workItemActor(actor), projectID, recordID)
 	must(t, err)
@@ -126,7 +126,7 @@ func nodeActionFixtureRevision(t *testing.T, nodes workitemfixture.NativeNodeFix
 	return revision
 }
 
-func requireNodeState(t *testing.T, flow workitemkit.RecordNodeFlow, nodeID, expected string) configmodel.RecordNode {
+func requireNodeState(t *testing.T, flow workitemcontract.RecordNodeFlow, nodeID, expected string) configmodel.RecordNode {
 	t.Helper()
 	index := slices.IndexFunc(flow.Nodes, func(item configmodel.RecordNode) bool { return item.NodeID == nodeID })
 	if index < 0 || flow.Nodes[index].State != expected {
@@ -140,9 +140,9 @@ func reviseWorkflow(workflow *configmodel.ProjectWorkflow) {
 	workflow.Statuses[0].Name += "（新版）"
 }
 
-const unmatchedWorkItemRevision workitemkit.WorkItemRevision = "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+const unmatchedWorkItemRevision workitemcontract.WorkItemRevision = "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
 
-func currentWorkItemRevision(t *testing.T, world *projectfixture.World, actor testworld.Actor, projectID, recordID string) workitemkit.WorkItemRevision {
+func currentWorkItemRevision(t *testing.T, world *projectfixture.World, actor testworld.Actor, projectID, recordID string) workitemcontract.WorkItemRevision {
 	t.Helper()
 	item, err := world.WorkItems.Record(t.Context(), workItemActor(actor), projectID, recordID)
 	must(t, err)
@@ -152,7 +152,7 @@ func currentWorkItemRevision(t *testing.T, world *projectfixture.World, actor te
 	return item.WorkItemRevision
 }
 
-func lifecycleFixtureRevision(t *testing.T, world *projectfixture.World, actor testworld.Actor, projectID, recordID string) workitemkit.WorkItemRevision {
+func lifecycleFixtureRevision(t *testing.T, world *projectfixture.World, actor testworld.Actor, projectID, recordID string) workitemcontract.WorkItemRevision {
 	t.Helper()
 	if actor.IsApplication() {
 		return unmatchedWorkItemRevision
@@ -168,7 +168,7 @@ func lifecycleFixtureRevision(t *testing.T, world *projectfixture.World, actor t
 	allowFixtureDeniedError(t, err)
 	var cursor string
 	for {
-		page, err := world.WorkItems.ArchivedRecords(ctx, workItemActor(actor), projectID, workitemkit.RecordPageQuery{Cursor: cursor})
+		page, err := world.WorkItems.ArchivedRecords(ctx, workItemActor(actor), projectID, workitemcontract.RecordPageQuery{Cursor: cursor})
 		if err != nil {
 			allowFixtureDeniedError(t, err)
 			return unmatchedWorkItemRevision
@@ -196,7 +196,7 @@ func allowFixtureDeniedError(t *testing.T, err error) {
 	}
 }
 
-func installLinkTestApplication(t *testing.T, world *projectfixture.World, owner testworld.Actor, project definitionkit.Project,
+func installLinkTestApplication(t *testing.T, world *projectfixture.World, owner testworld.Actor, project definitioncontract.Project,
 	name, role string, scopes []string,
 ) openplatformfixture.ApplicationInstallationCredential {
 	t.Helper()
@@ -257,7 +257,7 @@ func batchWorkflowMigrationConfiguration() configmodel.ProjectDefinition {
 	}
 }
 
-const unrelatedNodeFixtureRevision workitemkit.RecordNodeRevision = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+const unrelatedNodeFixtureRevision workitemcontract.RecordNodeRevision = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
 
 func editProjectDefinition(ctx context.Context, world *projectfixture.World, owner testworld.Actor, projectID string, edit func(*configmodel.ProjectDefinition)) (configmodel.ProjectConfig, error) {
 	actor := definitionActorForTest(owner)
@@ -291,18 +291,18 @@ func workflowBatchAttempt(t *testing.T, flow configmodel.RecordNodeFlow, id stri
 	return configmodel.RecordNodeAttempt{}
 }
 
-func createReplacementTestLink(t *testing.T, repo *projectfixture.World, admin testworld.Actor, projectID, relationID, sourceID, targetID string) workitemkit.Link {
+func createReplacementTestLink(t *testing.T, repo *projectfixture.World, admin testworld.Actor, projectID, relationID, sourceID, targetID string) workitemcontract.Link {
 	t.Helper()
-	link, err := repo.WorkItems.CreateLink(t.Context(), workItemActor(admin), projectID, workitemkit.CreateLinkInput{RelationID: relationID, SourceID: sourceID, TargetID: targetID})
+	link, err := repo.WorkItems.CreateLink(t.Context(), workItemActor(admin), projectID, workitemcontract.CreateLinkInput{RelationID: relationID, SourceID: sourceID, TargetID: targetID})
 	must(t, err)
 	return link
 }
 
-func assertReplacementLinks(t *testing.T, repo *projectfixture.World, admin testworld.Actor, projectID, anchorID, direction string, want ...workitemkit.Link) {
+func assertReplacementLinks(t *testing.T, repo *projectfixture.World, admin testworld.Actor, projectID, anchorID, direction string, want ...workitemcontract.Link) {
 	t.Helper()
 	page, err := repo.WorkItems.ListRecordLinks(t.Context(), workItemActor(admin), projectID, anchorID, workitemfixture.RecordLinkQueryInput{Direction: direction})
 	must(t, err)
-	got := make([]workitemkit.Link, 0, len(page.Items))
+	got := make([]workitemcontract.Link, 0, len(page.Items))
 	for _, item := range page.Items {
 		got = append(got, item.Link)
 	}

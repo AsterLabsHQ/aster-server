@@ -12,16 +12,16 @@ import (
 	"time"
 
 	"ones.local/backend/internal/api"
-	"ones.local/backend/internal/definitionkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	queryworkitem "ones.local/backend/internal/app/query/workitem"
+	"ones.local/backend/internal/contracts/definitioncontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/openplatform"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	queryworkitem "ones.local/backend/internal/query/workitem"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/definitionfixture"
-	"ones.local/backend/internal/testworld/openplatformfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/definitionfixture"
+	"ones.local/backend/internal/tools/testworld/openplatformfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestProjectVisibilityLifecycleOnPostgres(t *testing.T) {
@@ -63,7 +63,7 @@ func TestProjectVisibilityLifecycleOnPostgres(t *testing.T) {
 	must(t, err)
 	subscription, err = repo.OpenPlatform.ActivateVerifiedWebhook(ctx, testSubscriptionActor(t, app), prepared)
 	must(t, err)
-	_, err = createAPITestRecord(t, repo.WorkItems, ctx, owner, project.ID, workitemkit.CreateWorkItemInput{TypeID: "requirement", Title: "Pinned work"}, "")
+	_, err = createAPITestRecord(t, repo.WorkItems, ctx, owner, project.ID, workitemcontract.CreateWorkItemInput{TypeID: "requirement", Title: "Pinned work"}, "")
 	must(t, err)
 	job, err := repo.OpenPlatform.LeaseWebhookDelivery(ctx)
 	must(t, err)
@@ -74,7 +74,7 @@ func TestProjectVisibilityLifecycleOnPostgres(t *testing.T) {
 		t.Helper()
 		projects, err := repo.Definition.Projects(ctx, definitionActorForAPITest(t, actor))
 		must(t, err)
-		found := slices.ContainsFunc(projects, func(item definitionkit.Project) bool { return item.ID == project.ID })
+		found := slices.ContainsFunc(projects, func(item definitioncontract.Project) bool { return item.ID == project.ID })
 		if found != want {
 			t.Fatalf("unexpected project visibility (application=%t): %+v", actor.IsApplication(), projects)
 		}
@@ -109,7 +109,7 @@ func TestProjectVisibilityLifecycleOnPostgres(t *testing.T) {
 		assertListed(actor, false)
 		_, err = repo.WorkItemQuery.QueryRecords(ctx, viewFixtureWorkItemCaller(t, actor), project.ID, queryworkitem.RecordQueryInput{})
 		requireDomainError(t, err, http.StatusNotFound, "project_not_found")
-		_, err = createAPITestRecord(t, repo.WorkItems, ctx, actor, project.ID, workitemkit.CreateWorkItemInput{TypeID: "requirement", Title: "Blocked write"}, "")
+		_, err = createAPITestRecord(t, repo.WorkItems, ctx, actor, project.ID, workitemcontract.CreateWorkItemInput{TypeID: "requirement", Title: "Blocked write"}, "")
 		requireDomainError(t, err, http.StatusNotFound, "project_not_found")
 	}
 	grants, err := repo.OpenPlatform.ApplicationProjectGrants(ctx, identityTestSubject(t, owner), credential.Installation.ID)

@@ -9,8 +9,8 @@ import (
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 	"github.com/google/uuid"
 
-	"ones.local/backend/internal/authz"
 	domainplanning "ones.local/backend/internal/domain/planning"
+	"ones.local/backend/internal/kernel/authz"
 )
 
 // PlanningTeamRoutes returns the planning team HTTP route declarations and

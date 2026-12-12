@@ -9,12 +9,12 @@ import (
 
 	"github.com/google/uuid"
 
-	"ones.local/backend/internal/planningkit"
+	"ones.local/backend/internal/contracts/planningcontract"
 )
 
 // PreviewRecordPlanSchedule calculates a deterministic single-project schedule preview and hash.
 func (s *Service) PreviewRecordPlanSchedule(ctx context.Context, actor Actor, projectID, recordID string, input RecordPlanScheduleInput) (RecordPlanSchedulePreview, error) {
-	ctx = planningkit.WithWriter(ctx, s.Writer())
+	ctx = planningcontract.WithWriter(ctx, s.Writer())
 	input, err := normalizeRecordPlanScheduleInput(input)
 	if err != nil {
 		return RecordPlanSchedulePreview{}, err
@@ -62,7 +62,7 @@ func (s *Service) PreviewRecordPlanSchedule(ctx context.Context, actor Actor, pr
 
 // ApplyRecordPlanSchedule verifies the preview hash, applies the schedule changes, and persists an undo receipt.
 func (s *Service) ApplyRecordPlanSchedule(ctx context.Context, actor Actor, projectID, recordID string, input ApplyRecordPlanScheduleInput) (RecordPlanScheduleApplyResult, error) {
-	ctx = planningkit.WithWriter(ctx, s.Writer())
+	ctx = planningcontract.WithWriter(ctx, s.Writer())
 	request, err := normalizeRecordPlanScheduleInput(input.RecordPlanScheduleInput)
 	if err != nil {
 		return RecordPlanScheduleApplyResult{}, err
@@ -118,7 +118,7 @@ func (s *Service) ApplyRecordPlanSchedule(ctx context.Context, actor Actor, proj
 func (snapshot recordPlanScheduleSnapshot) plan(ctx context.Context, input RecordPlanScheduleInput) ([]RecordPlanScheduleItem, error) {
 	rows := indexBy(snapshot.rows, func(row RecordPlanRow) string { return row.ID })
 	if snapshot.containment != nil {
-		rowID := (planningkit.PlanActivityEndpoint{RecordID: snapshot.root.ID, NodeID: snapshot.containment.NodeID}).ID()
+		rowID := (planningcontract.PlanActivityEndpoint{RecordID: snapshot.root.ID, NodeID: snapshot.containment.NodeID}).ID()
 		return planRecordNodeContainment(ctx, snapshot.calendar, rows, snapshot.edges, rowID, snapshot.containment.Tasks)
 	}
 	if change := input.Change; change != nil {
@@ -152,10 +152,10 @@ func (snapshot recordPlanScheduleSnapshot) plan(ctx context.Context, input Recor
 }
 
 func (snapshot recordPlanScheduleSnapshot) milestoneScheduleRows() (string, []string, []recordPlanAutoContainmentPair, []recordPlanScheduleEdge) {
-	anchorID := (planningkit.PlanActivityEndpoint{RecordID: snapshot.root.ID, NodeID: snapshot.milestone.NodeID}).ID()
+	anchorID := (planningcontract.PlanActivityEndpoint{RecordID: snapshot.root.ID, NodeID: snapshot.milestone.NodeID}).ID()
 	taskIDs := make([]string, 0, len(snapshot.milestone.Tasks))
 	for _, task := range snapshot.milestone.Tasks {
-		taskIDs = append(taskIDs, planningkit.RecordPlanRowID(task.ID))
+		taskIDs = append(taskIDs, planningcontract.RecordPlanRowID(task.ID))
 	}
 	var pairs []recordPlanAutoContainmentPair
 	if snapshot.autoContainment != nil {
@@ -163,9 +163,9 @@ func (snapshot recordPlanScheduleSnapshot) milestoneScheduleRows() (string, []st
 	}
 	var otherMilestoneEdges []recordPlanScheduleEdge
 	for _, milestone := range snapshot.otherMilestones {
-		rowID := (planningkit.PlanActivityEndpoint{RecordID: snapshot.root.ID, NodeID: milestone.NodeID}).ID()
+		rowID := (planningcontract.PlanActivityEndpoint{RecordID: snapshot.root.ID, NodeID: milestone.NodeID}).ID()
 		for _, task := range milestone.Tasks {
-			otherMilestoneEdges = append(otherMilestoneEdges, recordPlanScheduleEdge{From: planningkit.RecordPlanRowID(task.ID), To: rowID, Kind: planningkit.TaskDependencyFinishToFinish})
+			otherMilestoneEdges = append(otherMilestoneEdges, recordPlanScheduleEdge{From: planningcontract.RecordPlanRowID(task.ID), To: rowID, Kind: planningcontract.TaskDependencyFinishToFinish})
 		}
 	}
 	return anchorID, taskIDs, pairs, otherMilestoneEdges
@@ -208,7 +208,7 @@ func (snapshot recordPlanScheduleSnapshot) autoContainmentNodeIDs(changed map[st
 		if changed != nil && changed[pair.NodeRowID].RowID == "" && changed[pair.TaskRowID].RowID == "" {
 			continue
 		}
-		endpoint, _ := planningkit.ParseActivityEndpoint(pair.NodeRowID)
+		endpoint, _ := planningcontract.ParseActivityEndpoint(pair.NodeRowID)
 		ids = append(ids, endpoint.NodeID)
 	}
 	slices.Sort(ids)

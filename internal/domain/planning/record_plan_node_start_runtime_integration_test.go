@@ -5,13 +5,13 @@ import (
 	"slices"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/planning"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestRecordPlanNodeStartRuntimeOnPostgres(t *testing.T) {
@@ -31,9 +31,9 @@ func TestRecordPlanNodeStartRuntimeOnPostgres(t *testing.T) {
 	release := publishPlanTemplate(t, repo, actor, space.ID, config)
 	project, err := repo.Definition.CreateProject(ctx, definitionActorForTest(actor), configmodel.CreateProjectInput{Name: "节点等待运行项目", SpaceID: space.ID, TemplateID: release.ID, TemplateRevision: release.Revision})
 	must(t, err)
-	create := func(kind, title, ownerID string) workitemkit.Record {
+	create := func(kind, title, ownerID string) workitemcontract.Record {
 		t.Helper()
-		in := workitemkit.CreateWorkItemInput{TypeID: kind, Title: title, OwnerID: ownerID}
+		in := workitemcontract.CreateWorkItemInput{TypeID: kind, Title: title, OwnerID: ownerID}
 		if kind == "delivery" {
 			in.RoleAssignments = map[string][]string{"lead": {actor.MemberID}, "qa": {actor.MemberID}}
 		}
@@ -41,7 +41,7 @@ func TestRecordPlanNodeStartRuntimeOnPostgres(t *testing.T) {
 		must(t, err)
 		return result
 	}
-	read := func(record workitemkit.Record) configmodel.RecordNodeFlow {
+	read := func(record workitemcontract.Record) configmodel.RecordNodeFlow {
 		t.Helper()
 		result, err := repo.Nodes.RecordNodeFlow(ctx, workItemActor(actor), project.ID, record.ID)
 		must(t, err)
@@ -49,15 +49,15 @@ func TestRecordPlanNodeStartRuntimeOnPostgres(t *testing.T) {
 	}
 	confirm := func(current configmodel.RecordNodeFlow, node string, attempt int) configmodel.RecordNodeFlow {
 		t.Helper()
-		result, err := repo.Nodes.ActOnRecordNode(ctx, workItemActor(actor), project.ID, current.RecordID, node, workitemkit.RecordNodeActionInput{
+		result, err := repo.Nodes.ActOnRecordNode(ctx, workItemActor(actor), project.ID, current.RecordID, node, workitemcontract.RecordNodeActionInput{
 			Revision: nodeActionFixtureRevision(t, repo.Nodes, actor, project.ID, current.RecordID, node), Attempt: attempt, Action: "confirm",
 		})
 		must(t, err)
 		return result
 	}
-	move := func(record workitemkit.Record, status string) workitemkit.Record {
+	move := func(record workitemcontract.Record, status string) workitemcontract.Record {
 		t.Helper()
-		result, err := repo.WorkItems.UpdateRecord(ctx, workItemActor(actor), project.ID, record.ID, workitemkit.UpdateRecordTxInput{Revision: record.Revision, Status: &status})
+		result, err := repo.WorkItems.UpdateRecord(ctx, workItemActor(actor), project.ID, record.ID, workitemcontract.UpdateRecordTxInput{Revision: record.Revision, Status: &status})
 		must(t, err)
 		return result
 	}
@@ -97,7 +97,7 @@ func TestRecordPlanNodeStartRuntimeOnPostgres(t *testing.T) {
 	if slices.ContainsFunc(current.Attempts, func(attempt configmodel.RecordNodeAttempt) bool { return attempt.NodeID == "review" }) {
 		t.Fatal("waiting node acquired an attempt")
 	}
-	_, err = repo.Nodes.ActOnRecordNode(ctx, workItemActor(actor), project.ID, root.ID, "review", workitemkit.RecordNodeActionInput{
+	_, err = repo.Nodes.ActOnRecordNode(ctx, workItemActor(actor), project.ID, root.ID, "review", workitemcontract.RecordNodeActionInput{
 		Revision: unrelatedNodeFixtureRevision, Attempt: 1, Action: "confirm",
 	})
 	requireDomainError(t, err, http.StatusConflict, "node_not_active")
@@ -117,7 +117,7 @@ func TestRecordPlanNodeStartRuntimeOnPostgres(t *testing.T) {
 	link(activated, "intake", "record:"+prerequisite.ID)
 	prerequisite = move(prerequisite, "open")
 	current = read(root)
-	returned, err := repo.Nodes.ActOnRecordNode(ctx, workItemActor(actor), project.ID, root.ID, "review", workitemkit.RecordNodeActionInput{
+	returned, err := repo.Nodes.ActOnRecordNode(ctx, workItemActor(actor), project.ID, root.ID, "review", workitemcontract.RecordNodeActionInput{
 		Revision: nodeActionFixtureRevision(t, repo.Nodes, actor, project.ID, root.ID, "review"), Attempt: 1, Action: "return", TargetNodeID: "intake", Reason: "等待重新验证",
 	})
 	must(t, err)

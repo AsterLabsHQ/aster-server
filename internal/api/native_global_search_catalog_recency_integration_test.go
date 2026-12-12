@@ -5,12 +5,12 @@ import (
 	"testing"
 	"time"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/viewscontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/testworld/searchfixture"
-	"ones.local/backend/internal/viewskit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
+	"ones.local/backend/internal/tools/testworld/searchfixture"
 )
 
 func TestGlobalSearchCatalogPrivateChangesKeepPublishedTimestampOnPostgres(t *testing.T) {
@@ -24,17 +24,17 @@ func TestGlobalSearchCatalogPrivateChangesKeepPublishedTimestampOnPostgres(t *te
 	project := newSearchAcceptanceProject(t, repo, admin, term+"项目", definition)
 	_, err := repo.Definition.SetProjectMember(ctx, definitionActorForAPITest(t, admin), project.ID, reader.MemberID, "viewer")
 	must(t, err)
-	board, err := repo.Views.CreateMetricBoard(ctx, viewFixtureActor(t, admin), viewskit.MetricBoardScope{ProjectID: project.ID},
-		viewskit.MetricBoardInput{Name: term + "看板"})
+	board, err := repo.Views.CreateMetricBoard(ctx, viewFixtureActor(t, admin), viewscontract.MetricBoardScope{ProjectID: project.ID},
+		viewscontract.MetricBoardInput{Name: term + "看板"})
 	must(t, err)
-	chartInput := viewskit.MetricBoardChartInput{
-		MetricChartInput: viewskit.MetricChartInput{
-			Name: term + "指标", Display: viewskit.MetricChartDisplay{Type: "indicator"},
-			Query: viewskit.PanoramaMetricQueryInput{
-				Measures: []viewskit.PanoramaMetricMeasure{{ID: "count", Operation: "count"}},
+	chartInput := viewscontract.MetricBoardChartInput{
+		MetricChartInput: viewscontract.MetricChartInput{
+			Name: term + "指标", Display: viewscontract.MetricChartDisplay{Type: "indicator"},
+			Query: viewscontract.PanoramaMetricQueryInput{
+				Measures: []viewscontract.PanoramaMetricMeasure{{ID: "count", Operation: "count"}},
 			},
 		},
-		Source: viewskit.MetricBoardChartSource{Kind: "project", ProjectID: project.ID},
+		Source: viewscontract.MetricBoardChartSource{Kind: "project", ProjectID: project.ID},
 	}
 	chart, err := repo.Views.CreateMetricBoardChart(ctx, viewFixtureActor(t, admin), board.ID, chartInput)
 	must(t, err)
@@ -78,9 +78,9 @@ func TestGlobalSearchCatalogPrivateChangesKeepPublishedTimestampOnPostgres(t *te
 	})
 	_, err = publishAPITestDefinition(ctx, repo.Definition, definitionActorForAPITest(t, admin), project.ID, definition)
 	must(t, err)
-	boardChanged, err := repo.Views.UpdateMetricBoard(ctx, viewFixtureActor(t, admin), board.ID, viewskit.MetricBoardInput{
-		Name: board.Name, Revision: board.Revision, Filters: viewskit.MetricBoardFilters{
-			WorkItemTypes: []viewskit.MetricBoardTypeFilter{{ProjectID: project.ID, TypeID: "unshared-kind"}},
+	boardChanged, err := repo.Views.UpdateMetricBoard(ctx, viewFixtureActor(t, admin), board.ID, viewscontract.MetricBoardInput{
+		Name: board.Name, Revision: board.Revision, Filters: viewscontract.MetricBoardFilters{
+			WorkItemTypes: []viewscontract.MetricBoardTypeFilter{{ProjectID: project.ID, TypeID: "unshared-kind"}},
 		},
 	})
 	must(t, err)
@@ -105,7 +105,7 @@ func TestGlobalSearchCatalogPrivateChangesKeepPublishedTimestampOnPostgres(t *te
 	}
 
 	boardName := term + "看板重新命名"
-	_, err = repo.Views.UpdateMetricBoard(ctx, viewFixtureActor(t, admin), board.ID, viewskit.MetricBoardInput{
+	_, err = repo.Views.UpdateMetricBoard(ctx, viewFixtureActor(t, admin), board.ID, viewscontract.MetricBoardInput{
 		Name: boardName, Revision: boardChanged.Revision, Filters: boardChanged.Filters,
 	})
 	must(t, err)

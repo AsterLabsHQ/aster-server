@@ -7,11 +7,11 @@ import (
 	"slices"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/viewscontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	domainworkitem "ones.local/backend/internal/domain/workitem"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/viewskit"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/kernel/configmodel"
+	"ones.local/backend/internal/tools/testworld"
 )
 
 func TestDetailFormAndRelatedViewRevisionsIgnoreHiddenEditsOnPostgres(t *testing.T) {
@@ -39,7 +39,7 @@ func TestDetailFormAndRelatedViewRevisionsIgnoreHiddenEditsOnPostgres(t *testing
 			ID: viewID, Name: "关联工作项", Columns: []configmodel.ProjectRelatedViewColumn{{Kind: "title"}},
 			Sources: []configmodel.ProjectDetailRelatedViewSource{{
 				ID: sourceID, Name: "关联工作项", RelationID: relationID, Direction: "outbound",
-				Filter: &viewskit.RecordQueryFilter{FieldID: rankField, Operator: "eq", AnchorFieldID: rankField},
+				Filter: &viewscontract.RecordQueryFilter{FieldID: rankField, Operator: "eq", AnchorFieldID: rankField},
 			}},
 		}},
 	}}}
@@ -57,7 +57,7 @@ func TestDetailFormAndRelatedViewRevisionsIgnoreHiddenEditsOnPostgres(t *testing
 	projectPath := "/open/v1/projects/" + world.project.ID
 	for _, id := range []string{first.ID, second.ID, otherRank.ID} {
 		world.http.request(http.MethodPost, projectPath+"/links", world.owner,
-			workitemkit.Link{RelationID: relationID, SourceID: anchor.ID, TargetID: id}, http.StatusCreated)
+			workitemcontract.Link{RelationID: relationID, SourceID: anchor.ID, TargetID: id}, http.StatusCreated)
 	}
 	anchorPath := projectPath + "/records/" + anchor.ID
 	formPath, relatedPath := anchorPath+"/detail-form", anchorPath+"/related-views/"+viewID
@@ -99,7 +99,7 @@ func TestDetailFormAndRelatedViewRevisionsIgnoreHiddenEditsOnPostgres(t *testing
 			t.Fatalf("related item used a different revision than its visible detail: %+v", row)
 		}
 	}
-	var form workitemkit.RecordForm
+	var form workitemcontract.RecordForm
 	if err := json.Unmarshal(beforeForm[0].Body, &form); err != nil || form.RecordRevision != readerAnchor.Revision {
 		t.Fatalf("form did not return the scoped work item revision: %v, %s", err, beforeForm[0].Body)
 	}
@@ -139,7 +139,7 @@ func TestDetailFormAndRelatedViewRevisionsIgnoreHiddenEditsOnPostgres(t *testing
 
 	edited := configurationHTTPDecode[domainworkitem.WorkItemSnapshot](world.http, http.MethodPatch, anchorPath, world.reader,
 		map[string]any{"revision": readerAnchor.Revision, "values": map[string]int{rankField: 2}}, http.StatusOK)
-	afterForm := configurationHTTPDecode[workitemkit.RecordForm](world.http, http.MethodGet, formPath, world.reader, nil, http.StatusOK)
+	afterForm := configurationHTTPDecode[workitemcontract.RecordForm](world.http, http.MethodGet, formPath, world.reader, nil, http.StatusOK)
 	afterPage := configurationHTTPDecode[domainworkitem.RecordRelatedViewPage](world.http, http.MethodGet, relatedPath+"?limit=1", world.reader, nil, http.StatusOK)
 	if edited.Revision == readerAnchor.Revision || afterForm.RecordRevision != edited.Revision || afterPage.AnchorRevision != edited.Revision {
 		t.Fatal("visible anchor operand update did not advance the form and related view revisions")

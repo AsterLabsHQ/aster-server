@@ -12,11 +12,11 @@ import (
 	"strings"
 	"time"
 
-	"ones.local/backend/internal/authz"
+	"ones.local/backend/internal/kernel/authz"
 
-	"ones.local/backend/internal/authzsql"
-	"ones.local/backend/internal/eventkit"
-	"ones.local/backend/internal/notificationkit"
+	"ones.local/backend/internal/contracts/notificationcontract"
+	"ones.local/backend/internal/kernel/authzsql"
+	"ones.local/backend/internal/kernel/events"
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/platform/errs"
 	"ones.local/backend/internal/platform/validate"
@@ -24,16 +24,16 @@ import (
 
 var validInboxIdentifier = validate.ConfigIdentifierPattern
 
-type MemberNotificationReadSnapshot = notificationkit.MemberNotificationReadSnapshot
+type MemberNotificationReadSnapshot = notificationcontract.MemberNotificationReadSnapshot
 
 const maxNotificationReadSnapshots = 100
 
 const memberNotificationColumns = `notification.id, notification.kind, COALESCE(access.space_id,''),
 	COALESCE(access.request_id,''), COALESCE(request.status, CASE WHEN record_import.notification_id IS NOT NULL THEN import_session.status END, ''), COALESCE(notification_project.id,''),
 	COALESCE(r.id::text,''), COALESCE(followed.event_type,CASE
-		WHEN mention.notification_id IS NOT NULL THEN '` + eventkit.RecordCommentMentionedEvent + `'
-		WHEN review_issue.notification_id IS NOT NULL THEN '` + eventkit.RecordReviewIssueRaisedEvent + `'
-		WHEN record_import.notification_id IS NOT NULL THEN '` + eventkit.RecordImportCompletedEvent + `' END,''),
+		WHEN mention.notification_id IS NOT NULL THEN '` + events.RecordCommentMentionedEvent + `'
+		WHEN review_issue.notification_id IS NOT NULL THEN '` + events.RecordReviewIssueRaisedEvent + `'
+		WHEN record_import.notification_id IS NOT NULL THEN '` + events.RecordImportCompletedEvent + `' END,''),
 	COALESCE(notification.kind='space_access_review' AND request.status='pending',false),
 	notification.created_at, notification.latest_at, notification.merge_count, notification.read_at,
 	COALESCE(mentioned_comment.id::text,''), COALESCE(CASE WHEN mention.notification_id IS NOT NULL OR review_issue.notification_id IS NOT NULL THEN r.title END,''), r.archived_at IS NOT NULL,
@@ -106,7 +106,7 @@ const memberNotificationVisibilityStart = `(notification.tenant_id,notification.
 	AND (access.space_id IS NULL OR EXISTS (SELECT 1 FROM active_spaces space
 		WHERE (space.tenant_id,space.id)=(access.tenant_id,access.space_id)))
 	AND ((notification.kind='space_access_result' AND request.applicant_member_id=notification.recipient_member_id)
-		OR notification.kind='` + notificationkit.NodeConsentRevokedKind + `'
+		OR notification.kind='` + notificationcontract.NodeConsentRevokedKind + `'
 		OR (notification.kind='space_access_review' AND EXISTS (
 			SELECT 1 FROM space_access_policy_approvers approver
 			JOIN space_effective_members member ON (member.tenant_id,member.space_id,member.member_id)=
@@ -160,15 +160,15 @@ func scanMemberNotification(row platformdb.RowScanner) (MemberNotification, erro
 			item.Content = recordImportNotificationContent(item.ProjectID, item.ImportID, item.Status, importFileName,
 				importTotal, importCreated, importFailed, importSkipped)
 		}
-		if item.Kind == notificationkit.NodeConsentRevokedKind {
+		if item.Kind == notificationcontract.NodeConsentRevokedKind {
 			item.Content = &NotificationContent{Title: nodeConsentRevokedTitle}
 		}
 		switch item.Kind {
-		case notificationkit.AgentQuestionKind:
+		case notificationcontract.AgentQuestionKind:
 			item.Content = &NotificationContent{Title: "智能体有问题需要你回复"}
-		case notificationkit.AgentCompletedKind:
+		case notificationcontract.AgentCompletedKind:
 			item.Content = &NotificationContent{Title: "智能体执行完成"}
-		case notificationkit.AgentFailedKind:
+		case notificationcontract.AgentFailedKind:
 			item.Content = &NotificationContent{Title: "智能体执行失败"}
 		}
 	}

@@ -4,15 +4,15 @@ import (
 	"slices"
 	"testing"
 
-	"ones.local/backend/internal/automationkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
-	"ones.local/backend/internal/notificationkit"
+	"ones.local/backend/internal/contracts/automationcontract"
+	"ones.local/backend/internal/contracts/notificationcontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/notificationfixture"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/notificationfixture"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestAutomationNotificationOnWorkItemAssigneeChange(t *testing.T) {
@@ -39,21 +39,21 @@ func TestAutomationNotificationOnWorkItemAssigneeChange(t *testing.T) {
 	}
 	installation := installStatusAutomationApp(t, world, admin, project)
 	const eventType = "work_item.assignees_changed"
-	rule, err := world.Automation.PutAutomationRule(ctx, automationActor(admin), project.ID, "notify-new-assignee", automationkit.AutomationRuleInput{
+	rule, err := world.Automation.PutAutomationRule(ctx, automationActor(admin), project.ID, "notify-new-assignee", automationcontract.AutomationRuleInput{
 		Name: "通知负责人", InstallationID: installation.Installation.ID, Enabled: true,
-		Trigger: automationkit.AutomationTrigger{EventType: eventType, TypeID: "delivery"},
-		Action: automationkit.AutomationAction{
+		Trigger: automationcontract.AutomationTrigger{EventType: eventType, TypeID: "delivery"},
+		Action: automationcontract.AutomationAction{
 			Kind:                 "send_notification",
-			Recipients:           []automationkit.AutomationNotificationRecipient{{Kind: "record_assignees", AddedOnly: true}},
-			NotificationTemplate: &notificationkit.NotificationTemplate{Title: "请处理 {{workItem.title}}"},
+			Recipients:           []automationcontract.AutomationNotificationRecipient{{Kind: "record_assignees", AddedOnly: true}},
+			NotificationTemplate: &notificationcontract.NotificationTemplate{Title: "请处理 {{workItem.title}}"},
 		},
 	})
 	must(t, err)
-	record, err := world.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemkit.CreateWorkItemInput{
+	record, err := world.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemcontract.CreateWorkItemInput{
 		TypeID: "delivery", Title: "初稿", AssigneeIDs: []string{retained.MemberID},
 	}, "")
 	must(t, err)
-	updated, err := world.WorkItems.UpdateRecord(ctx, workItemActor(admin), project.ID, record.ID, workitemkit.UpdateRecordTxInput{
+	updated, err := world.WorkItems.UpdateRecord(ctx, workItemActor(admin), project.ID, record.ID, workitemcontract.UpdateRecordTxInput{
 		Revision: record.Revision, AssigneeIDs: []string{retained.MemberID, assignee.MemberID, removed.MemberID},
 	})
 	must(t, err)
@@ -64,22 +64,22 @@ func TestAutomationNotificationOnWorkItemAssigneeChange(t *testing.T) {
 	if !published {
 		t.Fatal("assignment changes must emit a scoped event without the assignees' identities")
 	}
-	_, err = world.WorkItems.UpdateRecord(ctx, workItemActor(admin), project.ID, record.ID, workitemkit.UpdateRecordTxInput{
+	_, err = world.WorkItems.UpdateRecord(ctx, workItemActor(admin), project.ID, record.ID, workitemcontract.UpdateRecordTxInput{
 		Revision: updated.Revision, AssigneeIDs: []string{retained.MemberID, assignee.MemberID},
 	})
 	must(t, err)
-	preview, err := world.Automation.PreviewAutomationRule(ctx, automationActor(admin), project.ID, rule.ID, automationkit.AutomationPreviewInput{EventID: eventID})
+	preview, err := world.Automation.PreviewAutomationRule(ctx, automationActor(admin), project.ID, rule.ID, automationcontract.AutomationPreviewInput{EventID: eventID})
 	must(t, err)
 	if preview.Status != "would_apply" || len(preview.RecipientResolution) != 1 ||
 		!slices.Equal(preview.RecipientResolution[0].MemberIDs, []string{assignee.MemberID}) {
 		t.Fatalf("assignment preview resolved recipients other than the new current assignee: %+v", preview)
 	}
 	drainAutomation(t, ctx, world)
-	runs, err := world.Automation.ListAutomationRuns(ctx, automationActor(admin), project.ID, rule.ID, automationkit.RecordPageQuery{})
+	runs, err := world.Automation.ListAutomationRuns(ctx, automationActor(admin), project.ID, rule.ID, automationcontract.RecordPageQuery{})
 	must(t, err)
-	if len(runs.Items) != 2 || !slices.ContainsFunc(runs.Items, func(run automationkit.AutomationRun) bool {
+	if len(runs.Items) != 2 || !slices.ContainsFunc(runs.Items, func(run automationcontract.AutomationRun) bool {
 		return run.EventID == eventID && run.Status == "succeeded"
-	}) || !slices.ContainsFunc(runs.Items, func(run automationkit.AutomationRun) bool {
+	}) || !slices.ContainsFunc(runs.Items, func(run automationcontract.AutomationRun) bool {
 		return run.EventID != eventID && run.Status == "skipped" && run.ReasonCode == "automation_notification_no_recipients"
 	}) {
 		t.Fatalf("assignment event did not drive the notification rule: %+v", runs.Items)

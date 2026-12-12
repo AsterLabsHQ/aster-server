@@ -5,15 +5,15 @@ import (
 	"database/sql"
 	"errors"
 
-	"ones.local/backend/internal/automationkit"
-	"ones.local/backend/internal/planningkit"
+	"ones.local/backend/internal/contracts/automationcontract"
+	"ones.local/backend/internal/contracts/planningcontract"
 )
 
 // RecordWriteCollaborators are the date and node-start effects that share
 // the work-item transaction.
 type RecordWriteCollaborators struct {
-	AutomationDates automationkit.Writer
-	NodeStarts      planningkit.NodeStartWriter
+	AutomationDates automationcontract.Writer
+	NodeStarts      planningcontract.NodeStartWriter
 }
 
 var errAutomationDatesRequired = errors.New("automation record date writer not configured")
@@ -33,7 +33,7 @@ func (w RecordWriteCollaborators) refreshRecordEffects(ctx context.Context, tx *
 	return nil
 }
 
-func enqueueDependentNodeStarts(ctx context.Context, writer planningkit.NodeStartWriter, tx *sql.Tx, tenantID, projectID, recordID, nodeID string) error {
+func enqueueDependentNodeStarts(ctx context.Context, writer planningcontract.NodeStartWriter, tx *sql.Tx, tenantID, projectID, recordID, nodeID string) error {
 	if writer == nil {
 		return errors.New("dependent node start writer not configured")
 	}

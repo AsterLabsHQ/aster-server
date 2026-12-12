@@ -6,12 +6,12 @@ import (
 	"testing"
 	"time"
 
-	"ones.local/backend/internal/crossspacekit"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/crossspacecontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestProjectCrossSpaceFieldBindingsOnPostgres(t *testing.T) {
@@ -26,7 +26,7 @@ func TestProjectCrossSpaceFieldBindingsOnPostgres(t *testing.T) {
 	must(t, err)
 	peer := createLinkTestProject(t, world, admin, "跨空间字段目标")
 	draft := projectfixture.SampleDefinition()
-	draft.Types[0].CrossSpaceFields = []crossspacekit.ProjectCrossSpaceFieldDefinition{
+	draft.Types[0].CrossSpaceFields = []crossspacecontract.ProjectCrossSpaceFieldDefinition{
 		{ID: "upstream", Name: "上游工作", Contexts: []string{"detail", "create"}, RequiredOnCreate: true, WorkflowIDs: []string{"regular"}},
 		{ID: "downstream", Name: "交付工作", Contexts: []string{"detail"}, WorkflowIDs: []string{"regular"}},
 		{ID: "any-flow", Name: "通用工作", Contexts: []string{"create"}},
@@ -45,9 +45,9 @@ func TestProjectCrossSpaceFieldBindingsOnPostgres(t *testing.T) {
 	requireDomainError(t, err, http.StatusForbidden, "project_admin_required")
 
 	limit := 1
-	input := crossspacekit.CreateCrossSpaceRelationInput{Name: "交付对象", ReverseName: "来源对象", TargetMax: &limit,
-		Source: crossspacekit.CrossSpaceRelationEndpoint{SpaceID: peer.SpaceID, ProjectID: peer.ID, TypeID: "requirement"},
-		Target: crossspacekit.CrossSpaceRelationEndpoint{SpaceID: space.ID, ProjectID: project.ID, TypeID: "bug", WorkflowIDs: []string{"regular"}},
+	input := crossspacecontract.CreateCrossSpaceRelationInput{Name: "交付对象", ReverseName: "来源对象", TargetMax: &limit,
+		Source: crossspacecontract.CrossSpaceRelationEndpoint{SpaceID: peer.SpaceID, ProjectID: peer.ID, TypeID: "requirement"},
+		Target: crossspacecontract.CrossSpaceRelationEndpoint{SpaceID: space.ID, ProjectID: project.ID, TypeID: "bug", WorkflowIDs: []string{"regular"}},
 	}
 	relation, err := crossSpace.CreateCrossSpaceRelation(ctx, crossSpaceActor(admin), peer.SpaceID, input)
 	must(t, err)
@@ -59,12 +59,12 @@ func TestProjectCrossSpaceFieldBindingsOnPostgres(t *testing.T) {
 	must(t, err)
 	otherRelation, err = crossSpace.AcceptCrossSpaceRelation(ctx, crossSpaceActor(admin), space.ID, otherRelation.ID, otherRelation.Revision)
 	must(t, err)
-	makeBinding := func(field string) crossspacekit.ProjectCrossSpaceFieldBinding {
-		return crossspacekit.ProjectCrossSpaceFieldBinding{TypeID: "bug", FieldID: field, RelationID: relation.ID}
+	makeBinding := func(field string) crossspacecontract.ProjectCrossSpaceFieldBinding {
+		return crossspacecontract.ProjectCrossSpaceFieldBinding{TypeID: "bug", FieldID: field, RelationID: relation.ID}
 	}
-	save := func(revision int64, bindings ...crossspacekit.ProjectCrossSpaceFieldBinding) (crossspacekit.ProjectCrossSpaceFieldBindings, error) {
+	save := func(revision int64, bindings ...crossspacecontract.ProjectCrossSpaceFieldBinding) (crossspacecontract.ProjectCrossSpaceFieldBindings, error) {
 		return crossSpace.ReplaceProjectCrossSpaceFieldBindings(ctx, crossSpaceActor(admin), project.ID,
-			crossspacekit.ReplaceProjectCrossSpaceFieldBindingsInput{ExpectedRevision: revision, Bindings: bindings})
+			crossspacecontract.ReplaceProjectCrossSpaceFieldBindingsInput{ExpectedRevision: revision, Bindings: bindings})
 	}
 	_, err = save(0, makeBinding("upstream"))
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cross_space_field_binding")
@@ -143,8 +143,8 @@ func TestProjectCrossSpaceFieldBindingsOnPostgres(t *testing.T) {
 		WHERE tenant_id = $1 AND id = $2 RETURNING pg_backend_pid()`, admin.TenantID, otherRelation.ID).Scan(&blocker))
 	result := make(chan error, 1)
 	go func() {
-		_, err := crossSpace.ReplaceProjectCrossSpaceFieldBindings(overlap, crossSpaceActor(admin), other.ID, crossspacekit.ReplaceProjectCrossSpaceFieldBindingsInput{
-			ExpectedRevision: 0, Bindings: []crossspacekit.ProjectCrossSpaceFieldBinding{{TypeID: "bug", FieldID: "upstream", RelationID: otherRelation.ID}},
+		_, err := crossSpace.ReplaceProjectCrossSpaceFieldBindings(overlap, crossSpaceActor(admin), other.ID, crossspacecontract.ReplaceProjectCrossSpaceFieldBindingsInput{
+			ExpectedRevision: 0, Bindings: []crossspacecontract.ProjectCrossSpaceFieldBinding{{TypeID: "bug", FieldID: "upstream", RelationID: otherRelation.ID}},
 		})
 		result <- err
 	}()

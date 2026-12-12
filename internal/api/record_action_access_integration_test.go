@@ -6,13 +6,13 @@ import (
 	"slices"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
-	"ones.local/backend/internal/planningkit"
+	"ones.local/backend/internal/contracts/planningcontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestRecordActionAccessOnPostgres(t *testing.T) {
@@ -57,25 +57,25 @@ func TestRecordActionAccessOnPostgres(t *testing.T) {
 	_, err = world.Definition.PublishConfig(ctx, definitionActorForAPITest(t, owner), project.ID, projectContent(projectConfig))
 	must(t, err)
 
-	create := workitemkit.CreateWorkItemInput{TypeID: "delivery", Title: "受限工作项",
+	create := workitemcontract.CreateWorkItemInput{TypeID: "delivery", Title: "受限工作项",
 		RoleAssignments: map[string][]string{"lead": {lead.MemberID}, "qa": {qa.MemberID}},
 		Values:          map[string]json.RawMessage{"evidence": json.RawMessage(`"protected-evidence"`)},
 	}
 	const key = "record-access-replay"
 	item, err := world.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, owner), project.ID, create, key)
 	must(t, err)
-	visible, err := world.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, owner), project.ID, workitemkit.CreateWorkItemInput{TypeID: "visible", Title: "公开工作项"}, "")
+	visible, err := world.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, owner), project.ID, workitemcontract.CreateWorkItemInput{TypeID: "visible", Title: "公开工作项"}, "")
 	must(t, err)
 	_, err = world.WorkItems.Record(ctx, workItemActorForAPITest(t, outsider), project.ID, item.ID)
 	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
-	_, err = world.WorkItems.UpdateRecord(ctx, workItemActorForAPITest(t, outsider), project.ID, item.ID, workitemkit.UpdateRecordTxInput{Revision: item.Revision, Title: &create.Title})
+	_, err = world.WorkItems.UpdateRecord(ctx, workItemActorForAPITest(t, outsider), project.ID, item.ID, workitemcontract.UpdateRecordTxInput{Revision: item.Revision, Title: &create.Title})
 	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
 	_, err = world.Nodes.RecordNodeFlow(ctx, workItemActorForAPITest(t, outsider), project.ID, item.ID)
 	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
-	firstNodeAction := workitemkit.RecordNodeActionInput{Revision: unmatchedReviewNodeRevision, Attempt: 1, Action: "confirm"}
+	firstNodeAction := workitemcontract.RecordNodeActionInput{Revision: unmatchedReviewNodeRevision, Attempt: 1, Action: "confirm"}
 	_, err = world.Nodes.ActOnRecordNode(ctx, workItemActorForAPITest(t, outsider), project.ID, item.ID, "intake", firstNodeAction)
 	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
-	link := workitemkit.Link{RelationID: "visible-delivery", SourceID: visible.ID, TargetID: item.ID}
+	link := workitemcontract.Link{RelationID: "visible-delivery", SourceID: visible.ID, TargetID: item.ID}
 	_, err = world.WorkItems.CreateLink(ctx, workItemActorForAPITest(t, outsider), project.ID, link)
 	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
 	_, err = world.WorkItems.CreateLink(ctx, workItemActorForAPITest(t, owner), project.ID, link)
@@ -95,7 +95,7 @@ func TestRecordActionAccessOnPostgres(t *testing.T) {
 		slices.ContainsFunc(form.Fields, func(field configmodel.Field) bool { return field.ID == "evidence" }) {
 		t.Fatal("node form exposed protected metadata or hid the usable field")
 	}
-	_, err = world.WorkItems.UpdateRecord(ctx, workItemActorForAPITest(t, lead), project.ID, item.ID, workitemkit.UpdateRecordTxInput{Revision: item.Revision, Values: create.Values})
+	_, err = world.WorkItems.UpdateRecord(ctx, workItemActorForAPITest(t, lead), project.ID, item.ID, workitemcontract.UpdateRecordTxInput{Revision: item.Revision, Values: create.Values})
 	requireDomainError(t, err, http.StatusForbidden, "field_write_forbidden")
 	firstNodeAction.Values = map[string]json.RawMessage{"extended": json.RawMessage("true"), "evidence": json.RawMessage(`"new-private-value"`)}
 	firstNodeAction.Revision = requireNodeState(t, flow, "intake", "active").ActionRevision
@@ -110,7 +110,7 @@ func TestRecordActionAccessOnPostgres(t *testing.T) {
 		t.Fatal("rejected writes mutated the protected value or consumed the node attempt")
 	}
 
-	apply := planningkit.CreateTaskTemplateApplyInput{AnchorDate: "2026-11-25"}
+	apply := planningcontract.CreateTaskTemplateApplyInput{AnchorDate: "2026-11-25"}
 	catalog, err := world.Planning.TaskTemplateCatalog(ctx, planningActorForAPITest(t, lead), project.ID)
 	must(t, err)
 	if len(catalog.Items) != 1 || len(catalog.Items[0].Items[0].Values) != 0 {
@@ -127,12 +127,12 @@ func TestRecordActionAccessOnPostgres(t *testing.T) {
 	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
 
 	title := "更新后的私有标题"
-	updated, err := world.WorkItems.UpdateRecord(ctx, workItemActorForAPITest(t, lead), project.ID, item.ID, workitemkit.UpdateRecordTxInput{Revision: flow.Revision, Title: &title})
+	updated, err := world.WorkItems.UpdateRecord(ctx, workItemActorForAPITest(t, lead), project.ID, item.ID, workitemcontract.UpdateRecordTxInput{Revision: flow.Revision, Title: &title})
 	must(t, err)
 	if updated.Title != title || updated.Values["evidence"] != nil {
 		t.Fatal("ordinary update failed to project its response")
 	}
-	defaultInput := workitemkit.CreateWorkItemInput{TypeID: "delivery", Title: "使用系统默认值"}
+	defaultInput := workitemcontract.CreateWorkItemInput{TypeID: "delivery", Title: "使用系统默认值"}
 	withDefault, err := world.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, lead), project.ID, defaultInput, "")
 	must(t, err)
 	withDefaultAdmin, err := world.WorkItems.Record(ctx, workItemActorForAPITest(t, owner), project.ID, withDefault.ID)
@@ -140,10 +140,10 @@ func TestRecordActionAccessOnPostgres(t *testing.T) {
 	if withDefault.Values["evidence"] != nil || string(withDefaultAdmin.Values["evidence"]) != `"project-configured-default"` {
 		t.Fatal("server configured default was not retained under the creation field projection")
 	}
-	assigned, err := world.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, owner), project.ID, workitemkit.CreateWorkItemInput{TypeID: "delivery", Title: "仅经指派可见",
+	assigned, err := world.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, owner), project.ID, workitemcontract.CreateWorkItemInput{TypeID: "delivery", Title: "仅经指派可见",
 		AssigneeIDs: []string{outsider.MemberID}}, "")
 	must(t, err)
-	unassigned, err := world.WorkItems.UpdateRecord(ctx, workItemActorForAPITest(t, outsider), project.ID, assigned.ID, workitemkit.UpdateRecordTxInput{Revision: assigned.Revision, AssigneeIDs: []string{}})
+	unassigned, err := world.WorkItems.UpdateRecord(ctx, workItemActorForAPITest(t, outsider), project.ID, assigned.ID, workitemcontract.UpdateRecordTxInput{Revision: assigned.Revision, AssigneeIDs: []string{}})
 	must(t, err)
 	if unassigned.ID != assigned.ID || unassigned.Values["evidence"] != nil {
 		t.Fatal("removing one's participation did not return a field-projected mutation response")
@@ -157,7 +157,7 @@ func TestRecordActionAccessOnPostgres(t *testing.T) {
 		app := issueReviewSubscriber(t, world.OpenPlatform, installation, nil)
 		_, err := world.WorkItems.Record(ctx, workItemActorForAPITest(t, app), project.ID, item.ID)
 		requireDomainError(t, err, http.StatusNotFound, "record_not_found")
-		_, err = world.WorkItems.UpdateRecord(ctx, workItemActorForAPITest(t, app), project.ID, item.ID, workitemkit.UpdateRecordTxInput{Revision: updated.Revision, Title: &title})
+		_, err = world.WorkItems.UpdateRecord(ctx, workItemActorForAPITest(t, app), project.ID, item.ID, workitemcontract.UpdateRecordTxInput{Revision: updated.Revision, Title: &title})
 		requireDomainError(t, err, http.StatusNotFound, "record_not_found")
 		_, err = world.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, app), project.ID, defaultInput, "")
 		requireDomainError(t, err, http.StatusForbidden, "record_type_access_forbidden")
@@ -175,7 +175,7 @@ func TestRecordActionAccessOnPostgres(t *testing.T) {
 			}
 		})
 		must(t, err)
-		_, err = world.Nodes.ActOnRecordNode(ctx, workItemActorForAPITest(t, lead), project.ID, pinned.ID, "intake", workitemkit.RecordNodeActionInput{
+		_, err = world.Nodes.ActOnRecordNode(ctx, workItemActorForAPITest(t, lead), project.ID, pinned.ID, "intake", workitemcontract.RecordNodeActionInput{
 			Revision: automationNodeActionRevision(t, world, lead, project.ID, pinned.ID, "intake"), Attempt: 1, Action: "confirm",
 			Values: map[string]json.RawMessage{"extended": json.RawMessage("true"), "evidence": json.RawMessage(`"retired-field-write"`)},
 		})

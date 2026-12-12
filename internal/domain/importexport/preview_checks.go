@@ -9,7 +9,7 @@ import (
 	"errors"
 	"slices"
 
-	"ones.local/backend/internal/importexportkit"
+	"ones.local/backend/internal/contracts/importexportcontract"
 )
 
 type importCachedRecord struct {
@@ -308,7 +308,7 @@ func computeRecordImportPreviewHash(tenantID, projectID, importID string, actor 
 	return hex.EncodeToString(sum[:]), nil
 }
 
-func matchesCrossSpaceEndpoint(record crossSpaceLinkRecord, endpoint importexportkit.CrossSpaceRelationEndpoint) bool {
+func matchesCrossSpaceEndpoint(record crossSpaceLinkRecord, endpoint importexportcontract.CrossSpaceRelationEndpoint) bool {
 	return record.SpaceID == endpoint.SpaceID && record.ProjectID == endpoint.ProjectID && record.TypeID == endpoint.TypeID &&
 		(len(endpoint.WorkflowIDs) == 0 || slices.Contains(endpoint.WorkflowIDs, record.FlowKey))
 }

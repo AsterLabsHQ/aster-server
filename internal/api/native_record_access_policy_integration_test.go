@@ -6,12 +6,12 @@ import (
 	"slices"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/definitioncontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestRecordAccessPolicyAdoptionOnPostgres(t *testing.T) {
@@ -25,14 +25,14 @@ func TestRecordAccessPolicyAdoptionOnPostgres(t *testing.T) {
 		must(t, err)
 		initial := projectfixture.NodeFlowDefinition()
 		first := publishViewFixtureTemplate(t, repo, admin, space.ID, initial)
-		createProject := func(name string) definitionkit.Project {
+		createProject := func(name string) definitioncontract.Project {
 			project, err := createViewFixtureProjectFromTemplate(ctx, repo, definitionActorForAPITest(t, admin), configmodel.CreateProjectInput{
 				Name: name, SpaceID: space.ID}, first)
 			must(t, err)
 			return project
 		}
 		retained, unused := createProject("已有节点实例"), createProject("无节点实例")
-		_, err = createAPITestRecord(t, repo.WorkItems, ctx, admin, retained.ID, workitemkit.CreateWorkItemInput{TypeID: "delivery", Title: "固定原始分支"}, "")
+		_, err = createAPITestRecord(t, repo.WorkItems, ctx, admin, retained.ID, workitemcontract.CreateWorkItemInput{TypeID: "delivery", Title: "固定原始分支"}, "")
 		must(t, err)
 
 		draft, err := viewFixtureCurrentDefinition(ctx, repo, definitionActorForAPITest(t, admin), retained.ID)
@@ -76,7 +76,7 @@ func TestRecordAccessPolicyAdoptionOnPostgres(t *testing.T) {
 		_, err = repo.Definition.SetProjectMember(ctx, definitionActorForAPITest(t, admin), project.ID, editor.MemberID, "editor")
 		must(t, err)
 		const historicalEvidence = `"retained protected evidence"`
-		record, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemkit.CreateWorkItemInput{
+		record, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemcontract.CreateWorkItemInput{
 			TypeID: "bug", Title: "保留历史值", Values: map[string]json.RawMessage{"evidence": json.RawMessage(historicalEvidence)},
 		}, "")
 		must(t, err)
@@ -107,14 +107,14 @@ func TestRecordAccessPolicyAdoptionOnPostgres(t *testing.T) {
 		if _, exists := visible.Values["evidence"]; exists {
 			t.Fatal("retiring the field removed its latest role restriction")
 		}
-		history, err := repo.WorkItems.RecordHistory(ctx, workItemActorForAPITest(t, editor), project.ID, record.ID, workitemkit.RecordPageQuery{})
+		history, err := repo.WorkItems.RecordHistory(ctx, workItemActorForAPITest(t, editor), project.ID, record.ID, workitemcontract.RecordPageQuery{})
 		must(t, err)
 		for _, item := range history.Items {
-			if slices.ContainsFunc(item.Changes, func(change workitemkit.RecordHistoryChange) bool { return change.FieldID == "evidence" }) {
+			if slices.ContainsFunc(item.Changes, func(change workitemcontract.RecordHistoryChange) bool { return change.FieldID == "evidence" }) {
 				t.Fatal("retired restricted history was visible outside the last bound role")
 			}
 		}
-		_, err = updateAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, record.ID, workitemkit.UpdateRecordTxInput{
+		_, err = updateAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, record.ID, workitemcontract.UpdateRecordTxInput{
 			Revision: record.Revision, RoleAssignments: map[string][]string{"qa": {editor.MemberID}},
 		})
 		must(t, err)

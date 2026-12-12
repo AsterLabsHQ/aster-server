@@ -6,7 +6,7 @@ import (
 	"errors"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configengine"
+	"ones.local/backend/internal/kernel/configengine"
 	"ones.local/backend/internal/platform/errs"
 )
 

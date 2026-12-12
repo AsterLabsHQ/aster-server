@@ -7,12 +7,12 @@ import (
 	"slices"
 	"testing"
 
+	"ones.local/backend/internal/contracts/workitemcontract"
 	domainworkitem "ones.local/backend/internal/domain/workitem"
 	"ones.local/backend/internal/platform/filestore"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/attachmentfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/attachmentfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 const attachmentTypeID = "attachment-entry"
@@ -29,7 +29,7 @@ func attachmentFieldValue(t *testing.T, ids ...string) json.RawMessage {
 	return value
 }
 
-func assertAttachmentIDs(t *testing.T, record workitemkit.Record, fieldID string, want ...string) {
+func assertAttachmentIDs(t *testing.T, record workitemcontract.Record, fieldID string, want ...string) {
 	t.Helper()
 	var ids []string
 	must(t, json.Unmarshal(record.Values[fieldID], &ids))

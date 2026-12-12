@@ -9,10 +9,10 @@ import (
 	"testing"
 	"time"
 
-	"ones.local/backend/internal/authz"
 	domainplanning "ones.local/backend/internal/domain/planning"
+	"ones.local/backend/internal/kernel/authz"
 	"ones.local/backend/internal/platform/errs"
-	"ones.local/backend/internal/testworld"
+	"ones.local/backend/internal/tools/testworld"
 )
 
 const testPlanningTeamPath = "/open/v1/planning-teams"

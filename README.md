@@ -19,8 +19,9 @@ make docker-build     # Build pinned-digest multi-stage runtime image (uid=10001
 
 ## Architecture Single Source of Truth
 
-- Frozen domain & SQL inventory: `docs/arch/table-ownership.yaml` (verified via `go run -mod=readonly ./cmd/archmap -check`)
-- Architecture guard: `internal/archguard` (enforced via `make check-arch`)
+- [Architecture and package boundaries](ARCHITECTURE.md)
+- Current domain & SQL inventory: `docs/arch/table-ownership.yaml` (verified via `go run -mod=readonly ./cmd/archmap -check`)
+- Architecture guard: `internal/tools/archguard` (enforced via `make check-arch`)
 - HTTP contract: `api/openapi.yaml` (enforced via `make check-contracts`)
 
 ## Database Initialization

@@ -7,15 +7,15 @@ import (
 	"testing"
 	"time"
 
-	"ones.local/backend/internal/definitionkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/definitioncontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/definitionfixture"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/testworld/workitemqueryfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/definitionfixture"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
+	"ones.local/backend/internal/tools/testworld/workitemqueryfixture"
 )
 
 func TestSpaceVisibilityLifecycleOnPostgres(t *testing.T) {
@@ -30,7 +30,7 @@ func TestSpaceVisibilityLifecycleOnPostgres(t *testing.T) {
 	must(t, err)
 	deleted, err := repo.Definition.DeleteProject(ctx, definitionActorForTest(owner), parked.ID, parked.LifecycleRevision)
 	must(t, err)
-	work, err := repo.WorkItems.CreateRecord(ctx, workItemActor(owner), active.ID, workitemkit.CreateWorkItemInput{TypeID: "requirement", Title: "Original work"}, "")
+	work, err := repo.WorkItems.CreateRecord(ctx, workItemActor(owner), active.ID, workitemcontract.CreateWorkItemInput{TypeID: "requirement", Title: "Original work"}, "")
 	must(t, err)
 	settings, err := repo.Definition.SpaceSettings(ctx, definitionActorForTest(owner), active.SpaceID)
 	must(t, err)
@@ -42,7 +42,7 @@ func TestSpaceVisibilityLifecycleOnPostgres(t *testing.T) {
 		t.Helper()
 		projects, err := repo.Definition.Projects(ctx, definitionActorForTest(actor))
 		must(t, err)
-		index := slices.IndexFunc(projects, func(project definitionkit.Project) bool { return project.ID == id })
+		index := slices.IndexFunc(projects, func(project definitioncontract.Project) bool { return project.ID == id })
 		if (index >= 0) != (wantRevision > 0) || index >= 0 && projects[index].LifecycleRevision != wantRevision {
 			t.Fatalf("unexpected project visibility or lifecycle revision (id=%s app=%t expected revision=%d): %+v", id, actor.IsApplication(), wantRevision, projects)
 		}
@@ -67,7 +67,7 @@ func TestSpaceVisibilityLifecycleOnPostgres(t *testing.T) {
 	writeResult := make(chan error, 1)
 	go func() {
 		_, err := repo.WorkItems.CreateRecord(pgfixture.WithBackendPIDTrace(writerCtx, pids), workItemActor(owner), active.ID,
-			workitemkit.CreateWorkItemInput{TypeID: "requirement", Title: "Writer waiting on the child lock"}, "")
+			workitemcontract.CreateWorkItemInput{TypeID: "requirement", Title: "Writer waiting on the child lock"}, "")
 		writeResult <- err
 	}()
 	var pid int32
@@ -101,7 +101,7 @@ func TestSpaceVisibilityLifecycleOnPostgres(t *testing.T) {
 	}
 	spaces, err := repo.Definition.Spaces(ctx, definitionActorForTest(owner))
 	must(t, err)
-	if slices.ContainsFunc(spaces, func(space definitionkit.Space) bool { return space.ID == active.SpaceID }) {
+	if slices.ContainsFunc(spaces, func(space definitioncontract.Space) bool { return space.ID == active.SpaceID }) {
 		t.Fatalf("ordinary directory exposed a recycled space: %+v", spaces)
 	}
 	_, err = repo.Definition.SpaceSettings(ctx, definitionActorForTest(owner), active.SpaceID)
@@ -120,7 +120,7 @@ func TestSpaceVisibilityLifecycleOnPostgres(t *testing.T) {
 		assertProject(actor, active.ID, 0)
 		_, err = repo.WorkItemQuery.QueryRecords(ctx, workItemQueryCaller(actor), active.ID, workitemqueryfixture.RecordQueryInput{})
 		requireDomainError(t, err, http.StatusNotFound, "project_not_found")
-		_, err = repo.WorkItems.CreateRecord(ctx, workItemActor(actor), active.ID, workitemkit.CreateWorkItemInput{TypeID: "requirement", Title: "Blocked write"}, "")
+		_, err = repo.WorkItems.CreateRecord(ctx, workItemActor(actor), active.ID, workitemcontract.CreateWorkItemInput{TypeID: "requirement", Title: "Blocked write"}, "")
 		requireDomainError(t, err, http.StatusNotFound, "project_not_found")
 	}
 	assertProject(owner, schema.DemoProjectID, 1)

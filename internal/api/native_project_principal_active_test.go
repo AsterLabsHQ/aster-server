@@ -5,15 +5,15 @@ import (
 	"slices"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit"
+	"ones.local/backend/internal/contracts/definitioncontract"
+	"ones.local/backend/internal/contracts/viewscontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/identityfixture"
-	"ones.local/backend/internal/testworld/panoramafixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/testworld/workitemqueryfixture"
-	"ones.local/backend/internal/viewskit"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/identityfixture"
+	"ones.local/backend/internal/tools/testworld/panoramafixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
+	"ones.local/backend/internal/tools/testworld/workitemqueryfixture"
 )
 
 func TestSuspendedAccountProjectSourceAdmissionOnPostgres(t *testing.T) {
@@ -45,7 +45,7 @@ func TestSuspendedAccountProjectSourceAdmissionOnPostgres(t *testing.T) {
 	first := viewFixtureLinkProject(t, repo, owner, "Project admission first")
 	second := viewFixtureLinkProject(t, repo, owner, "Project admission second")
 	request := workitemqueryfixture.CrossProjectRecordQueryInput{}
-	for _, project := range []definitionkit.Project{first, second} {
+	for _, project := range []definitioncontract.Project{first, second} {
 		_, err := repo.Definition.SetProjectMember(ctx, definitionActorForAPITest(t, owner), project.ID, member.MemberID, "editor")
 		must(t, err)
 		_, err = repo.Definition.SetProjectMember(ctx, definitionActorForAPITest(t, owner), project.ID, agent.ID, "viewer")
@@ -54,19 +54,19 @@ func TestSuspendedAccountProjectSourceAdmissionOnPostgres(t *testing.T) {
 			ProjectID: project.ID, Query: workitemqueryfixture.RecordQueryInput{TypeIDs: []string{"bug"}},
 		})
 	}
-	target, err := createAPITestRecord(t, repo.WorkItems, ctx, owner, first.ID, workitemkit.CreateWorkItemInput{
+	target, err := createAPITestRecord(t, repo.WorkItems, ctx, owner, first.ID, workitemcontract.CreateWorkItemInput{
 		TypeID: "bug", Title: "Assigned toward the first project", AssigneeIDs: []string{member.MemberID},
 	}, "")
 	must(t, err)
-	_, err = createAPITestRecord(t, repo.WorkItems, ctx, owner, second.ID, workitemkit.CreateWorkItemInput{
+	_, err = createAPITestRecord(t, repo.WorkItems, ctx, owner, second.ID, workitemcontract.CreateWorkItemInput{
 		TypeID: "bug", Title: "Visible in the second project",
 	}, "")
 	must(t, err)
 	_, err = repo.Definition.SetSpaceMember(ctx, definitionActorForAPITest(t, owner), first.SpaceID, member.MemberID, "member")
 	must(t, err)
-	view, err := repo.Views.CreatePanoramaView(ctx, viewFixtureActor(t, owner), viewskit.PanoramaViewInput{
+	view, err := repo.Views.CreatePanoramaView(ctx, viewFixtureActor(t, owner), viewscontract.PanoramaViewInput{
 		Name: "Project admission panorama", SpaceID: first.SpaceID, Visibility: "shared",
-		Sources: []viewskit.PanoramaViewSource{{ProjectID: first.ID, TypeID: "bug"}, {ProjectID: second.ID, TypeID: "bug"}},
+		Sources: []viewscontract.PanoramaViewSource{{ProjectID: first.ID, TypeID: "bug"}, {ProjectID: second.ID, TypeID: "bug"}},
 	})
 	must(t, err)
 
@@ -80,7 +80,7 @@ func TestSuspendedAccountProjectSourceAdmissionOnPostgres(t *testing.T) {
 		projects, err := repo.Definition.Projects(ctx, definitionActorForAPITest(t, actor))
 		must(t, err)
 		for _, id := range []string{first.ID, second.ID} {
-			if !slices.ContainsFunc(projects, func(p definitionkit.Project) bool { return p.ID == id }) {
+			if !slices.ContainsFunc(projects, func(p definitioncontract.Project) bool { return p.ID == id }) {
 				t.Fatalf("project %q missing from admitted list: %+v", id, projects)
 			}
 		}
@@ -97,12 +97,12 @@ func TestSuspendedAccountProjectSourceAdmissionOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = repo.Definition.ProjectDefinitionDraft(ctx, definitionActorForAPITest(t, member), second.ID)
 	must(t, err)
-	history, err := repo.WorkItems.RecordHistory(ctx, workItemActorForAPITest(t, member), first.ID, target.ID, workitemkit.RecordPageQuery{})
+	history, err := repo.WorkItems.RecordHistory(ctx, workItemActorForAPITest(t, member), first.ID, target.ID, workitemcontract.RecordPageQuery{})
 	must(t, err)
 	if len(history.Items) == 0 {
 		t.Fatal("active project member cannot read record history")
 	}
-	work, err := repo.WorkItems.MyWork(ctx, workItemActorForAPITest(t, member), workitemkit.MyWorkQuery{})
+	work, err := repo.WorkItems.MyWork(ctx, workItemActorForAPITest(t, member), workitemcontract.MyWorkQuery{})
 	must(t, err)
 	if len(work.Items) != 1 || work.Items[0].Record.ID != target.ID {
 		t.Fatalf("active member cannot read assigned work: %+v", work)
@@ -139,9 +139,9 @@ func TestSuspendedAccountProjectSourceAdmissionOnPostgres(t *testing.T) {
 	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
 	_, err = repo.WorkItemQuery.QueryRecords(ctx, viewFixtureWorkItemCaller(t, member), first.ID, workitemqueryfixture.RecordQueryInput{})
 	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
-	_, err = repo.WorkItems.RecordHistory(ctx, workItemActorForAPITest(t, member), first.ID, target.ID, workitemkit.RecordPageQuery{})
+	_, err = repo.WorkItems.RecordHistory(ctx, workItemActorForAPITest(t, member), first.ID, target.ID, workitemcontract.RecordPageQuery{})
 	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
-	_, err = createAPITestRecord(t, repo.WorkItems, ctx, member, first.ID, workitemkit.CreateWorkItemInput{TypeID: "bug", Title: "Denied write"}, "")
+	_, err = createAPITestRecord(t, repo.WorkItems, ctx, member, first.ID, workitemcontract.CreateWorkItemInput{TypeID: "bug", Title: "Denied write"}, "")
 	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
 	_, err = repo.WorkItemQuery.QueryRecordsAcrossProjects(ctx, viewFixtureWorkItemCaller(t, member), request)
 	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
@@ -150,7 +150,7 @@ func TestSuspendedAccountProjectSourceAdmissionOnPostgres(t *testing.T) {
 	if len(projects) != 0 {
 		t.Fatalf("suspended account can still enumerate projects: %+v", projects)
 	}
-	work, err = repo.WorkItems.MyWork(ctx, workItemActorForAPITest(t, member), workitemkit.MyWorkQuery{})
+	work, err = repo.WorkItems.MyWork(ctx, workItemActorForAPITest(t, member), workitemcontract.MyWorkQuery{})
 	must(t, err)
 	if len(work.Items) != 0 {
 		t.Fatalf("suspended account can still enumerate assigned work: %+v", work)

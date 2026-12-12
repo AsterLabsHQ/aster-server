@@ -7,14 +7,14 @@ import (
 	"slices"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
-	"ones.local/backend/internal/planningkit"
+	queryworkitem "ones.local/backend/internal/app/query/workitem"
+	"ones.local/backend/internal/contracts/planningcontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	queryworkitem "ones.local/backend/internal/query/workitem"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestRecordNumberSeriesOnPostgres(t *testing.T) {
@@ -24,9 +24,9 @@ func TestRecordNumberSeriesOnPostgres(t *testing.T) {
 	actor := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID}
 	project, err := createAPITestProjectInOwnSpace(t, world, actor, configmodel.CreateProjectInput{Name: "项目编号", TemplateID: "software"})
 	must(t, err)
-	create := func(projectID, kind, title, key string) workitemkit.Record {
+	create := func(projectID, kind, title, key string) workitemcontract.Record {
 		t.Helper()
-		item, err := createAPITestRecord(t, world.WorkItems, ctx, actor, projectID, workitemkit.CreateWorkItemInput{TypeID: kind, Title: title}, key)
+		item, err := createAPITestRecord(t, world.WorkItems, ctx, actor, projectID, workitemcontract.CreateWorkItemInput{TypeID: kind, Title: title}, key)
 		must(t, err)
 		return item
 	}
@@ -69,12 +69,12 @@ func TestRecordNumberSeriesOnPostgres(t *testing.T) {
 	_, err = db.ExecContext(ctx, `ALTER TABLE event_outbox ADD CONSTRAINT reject_numbered_create_event
 		CHECK (event_type <> 'work_item.created') NOT VALID`)
 	must(t, err)
-	if _, err := createAPITestRecord(t, world.WorkItems, ctx, actor, project.ID, workitemkit.CreateWorkItemInput{TypeID: "bug", Title: "中途失败"}, ""); err == nil {
+	if _, err := createAPITestRecord(t, world.WorkItems, ctx, actor, project.ID, workitemcontract.CreateWorkItemInput{TypeID: "bug", Title: "中途失败"}, ""); err == nil {
 		t.Fatal("expected a failed outbox write after number allocation")
 	}
 	_, err = db.ExecContext(ctx, `ALTER TABLE event_outbox DROP CONSTRAINT reject_numbered_create_event`)
 	must(t, err)
-	children, err := world.Planning.ApplyTaskTemplate(ctx, planningActorForAPITest(t, actor), project.ID, first.ID, "requirement_delivery", planningkit.CreateTaskTemplateApplyInput{})
+	children, err := world.Planning.ApplyTaskTemplate(ctx, planningActorForAPITest(t, actor), project.ID, first.ID, "requirement_delivery", planningcontract.CreateTaskTemplateApplyInput{})
 	must(t, err)
 	var childCodes []string
 	for _, child := range children.Items {
@@ -158,7 +158,7 @@ func TestRecordNumberSeriesOnPostgres(t *testing.T) {
 		t.Fatalf("re-enabled series restarted instead of resuming: %q", fresh.DisplayCode)
 	}
 	type allocation struct {
-		item workitemkit.Record
+		item workitemcontract.Record
 		err  error
 	}
 	started := make(chan struct{})
@@ -166,7 +166,7 @@ func TestRecordNumberSeriesOnPostgres(t *testing.T) {
 	for _, title := range []string{"并行一", "并行二"} {
 		go func() {
 			<-started
-			item, err := createAPITestRecord(t, world.WorkItems, ctx, actor, project.ID, workitemkit.CreateWorkItemInput{TypeID: "bug", Title: title}, "")
+			item, err := createAPITestRecord(t, world.WorkItems, ctx, actor, project.ID, workitemcontract.CreateWorkItemInput{TypeID: "bug", Title: title}, "")
 			issued <- allocation{item, err}
 		}()
 	}
@@ -187,6 +187,6 @@ func TestRecordNumberSeriesOnPostgres(t *testing.T) {
 	if last := create(project.ID, "bug", "最大号码", ""); last.DisplayCode != "REQ-9223372036854775806" {
 		t.Fatalf("incorrect last representable number: %q", last.DisplayCode)
 	}
-	_, err = createAPITestRecord(t, world.WorkItems, ctx, actor, project.ID, workitemkit.CreateWorkItemInput{TypeID: "bug", Title: "号码耗尽"}, "")
+	_, err = createAPITestRecord(t, world.WorkItems, ctx, actor, project.ID, workitemcontract.CreateWorkItemInput{TypeID: "bug", Title: "号码耗尽"}, "")
 	requireDomainError(t, err, http.StatusConflict, "record_number_series_exhausted")
 }

@@ -10,15 +10,15 @@ import (
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 
-	"ones.local/backend/internal/notificationkit"
-	"ones.local/backend/internal/viewskit"
+	"ones.local/backend/internal/contracts/notificationcontract"
+	"ones.local/backend/internal/contracts/viewscontract"
 )
 
-func (h *WriteHandler) RefreshMetricChartSnapshot(ctx kratoshttp.Context, actor viewskit.Actor) error {
+func (h *WriteHandler) RefreshMetricChartSnapshot(ctx kratoshttp.Context, actor viewscontract.Actor) error {
 	if ctx.Request().URL.RawQuery != "" {
 		return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_query", "send the chart and revision in the JSON body")
 	}
-	var input viewskit.MetricChartSnapshotRefreshInput
+	var input viewscontract.MetricChartSnapshotRefreshInput
 	if !h.hooks.ReadJSON(ctx, h.hooks.JSONBodyLimit, &input, func(raw []byte) error {
 		return h.hooks.validateMetricChartReferenceInputJSON(raw, true)
 	}) {
@@ -59,12 +59,12 @@ func (hooks Hooks) validateMetricChartReferenceInputJSON(raw []byte, requireRevi
 
 // DecodeMetricChartRefJSON decodes and strictly validates a MetricChartRef JSON
 // payload (also reused by automation authoring validation).
-func DecodeMetricChartRefJSON(raw json.RawMessage) (notificationkit.MetricChartRef, error) {
-	var ref notificationkit.MetricChartRef
+func DecodeMetricChartRefJSON(raw json.RawMessage) (notificationcontract.MetricChartRef, error) {
+	var ref notificationcontract.MetricChartRef
 	if err := json.Unmarshal(raw, &ref); err != nil {
 		return ref, err
 	}
-	if !viewskit.ValidMetricChartID(ref.ChartID) {
+	if !viewscontract.ValidMetricChartID(ref.ChartID) {
 		return ref, errors.New("supply a valid chart ID")
 	}
 	switch ref.Kind {
@@ -77,11 +77,11 @@ func DecodeMetricChartRefJSON(raw json.RawMessage) (notificationkit.MetricChartR
 			return ref, validateExactObjectProperties(raw, "kind", "chartId", "projectId", "viewId")
 		}
 	case "metric_board":
-		if viewskit.ValidMetricBoardID(ref.BoardID) {
+		if viewscontract.ValidMetricBoardID(ref.BoardID) {
 			return ref, validateExactObjectProperties(raw, "kind", "chartId", "boardId")
 		}
 	case "work_item_type_detail":
-		if identifierPattern.MatchString(ref.ProjectID) && viewskit.ValidWorkItemID(ref.RecordID) {
+		if identifierPattern.MatchString(ref.ProjectID) && viewscontract.ValidWorkItemID(ref.RecordID) {
 			return ref, validateExactObjectProperties(raw, "kind", "chartId", "projectId", "recordId")
 		}
 	}

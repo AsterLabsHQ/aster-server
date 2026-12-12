@@ -9,26 +9,26 @@ import (
 	"errors"
 	"slices"
 
-	"ones.local/backend/internal/authzsql"
-	"ones.local/backend/internal/definitionkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
-	"ones.local/backend/internal/eventkit"
+	"ones.local/backend/internal/contracts/definitioncontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/authzsql"
+	"ones.local/backend/internal/kernel/configmodel"
+	"ones.local/backend/internal/kernel/events"
 	"ones.local/backend/internal/platform/errs"
-	"ones.local/backend/internal/workitemkit"
 )
 
 const (
 	crossProjectPlanDateRuleUpdatedEvent = "work_item.cross_project_plan_date_rule_updated"
-	deliverableAutomaticNodeActorID      = workitemkit.DeliverableAutomaticNodeActorID
+	deliverableAutomaticNodeActorID      = workitemcontract.DeliverableAutomaticNodeActorID
 	crossProjectNodeStartActorID         = "cross-project-node-start"
-	nodeReviewOpinionHistoryField        = workitemkit.NodeReviewOpinionHistoryField
-	nodeConfirmationOverrideReasonField  = workitemkit.NodeConfirmationOverrideReasonField
+	nodeReviewOpinionHistoryField        = workitemcontract.NodeReviewOpinionHistoryField
+	nodeConfirmationOverrideReasonField  = workitemcontract.NodeConfirmationOverrideReasonField
 	businessLineNodeSuperAdmin           = "super_admin"
 	automaticNodeCompletion              = "automatic"
 	recordRecoverAction                  = "recover"
 )
 
-type recordReviewIssueEventData = workitemkit.RecordReviewIssueEventData
+type recordReviewIssueEventData = workitemcontract.RecordReviewIssueEventData
 
 // RecordHistory returns one cursor-paginated page of audit history entries
 // visible to actor for one work item, with privacy and field-level redaction.
@@ -142,7 +142,7 @@ const (
 	recordHistoryQueryHead = `WITH candidates AS (
 	(SELECT id, occurred_at FROM audit_events
 	 WHERE tenant_id = $1 AND project_id = $2 AND resource_type = 'work_item' AND resource_id = $3
-	   AND event_type NOT IN ('` + eventkit.RecordFollowedEvent + `', '` + eventkit.RecordUnfollowedEvent + `', '` + crossProjectPlanDateRuleUpdatedEvent + `')
+	   AND event_type NOT IN ('` + events.RecordFollowedEvent + `', '` + events.RecordUnfollowedEvent + `', '` + crossProjectPlanDateRuleUpdatedEvent + `')
 	   AND (occurred_at, id) < (COALESCE($4::timestamptz, 'infinity'::timestamptz), $5)
 	   AND ($9::boolean OR event_type <> 'work_item.updated' OR details->>'titleChanged' IS DISTINCT FROM 'false'
 	     OR EXISTS (SELECT 1 FROM jsonb_array_elements_text(CASE WHEN jsonb_typeof(details->'fieldIds') = 'array'
@@ -316,14 +316,14 @@ func projectRecordHistoryEntry(ctx context.Context, access recordAccess, record 
 			return change.Field == nodeReviewOpinionHistoryField || change.Field == nodeConfirmationOverrideReasonField
 		})
 	}
-	if entry.Type == eventkit.RecordCommentMentionedEvent {
+	if entry.Type == events.RecordCommentMentionedEvent {
 		entry.Data = json.RawMessage("{}")
 		return nil
 	}
-	if eventkit.IsRecordReviewElementEvent(entry.Type) {
+	if events.IsRecordReviewElementEvent(entry.Type) {
 		return projectRecordReviewElementHistory(ctx, access, record, entry)
 	}
-	if entry.Type == eventkit.RecordReviewIssueRaisedEvent {
+	if entry.Type == events.RecordReviewIssueRaisedEvent {
 		return projectRecordReviewIssueHistory(ctx, access, record, entry)
 	}
 	if readable != nil {
@@ -348,32 +348,32 @@ func projectRecordHistoryEntry(ctx context.Context, access recordAccess, record 
 // History is a display projection. Audit details may acquire additional fields
 // independently of the history API, so only display fields can cross this boundary.
 var recordHistoryFields = map[string][]string{
-	"work_item.created":                       {"typeId", "ownerId", "workflowId", "businessLineId", "displayCode", "origin", "importId"},
-	"work_item.updated":                       {"titleChanged", "fieldIds"},
-	"work_item.status_changed":                {"previousStatus", "status"},
-	"work_item.workflow_migrated":             {"previousWorkflowId", "workflowId", "previousStatus", "status", "previousProjectRevision", "projectRevision", "previousSpaceReleaseRevision", "spaceReleaseRevision", "previousDefinitionSource", "definitionTemplateRevision"},
-	"work_item.schedule_changed":              {"previousSchedule", "schedule"},
-	"work_item.assignees_changed":             {"previousAssigneeIds", "assigneeIds"},
-	"task.assignees_changed":                  {"previousAssigneeIds", "assigneeIds"},
-	eventkit.RecordBusinessLineChangedEvent:   {"previousBusinessLineId", "businessLineId"},
-	eventkit.RecordRolesChangedEvent:          {"roleIds"},
-	eventkit.RecordRoleAppearanceChangedEvent: {"activatedRoleIds", "deactivatedRoleIds"},
-	"work_item.archived":                      {"archivedAt"},
-	"work_item.restored":                      {"previousArchivedAt"},
-	eventkit.RecordDeletedEvent:               {"deletedAt"},
-	eventkit.RecordRecoveredEvent:             {"previousDeletedAt"},
-	eventkit.RecordPlanBaselineCreatedEvent:   {"baselineId"},
-	eventkit.RecordPlanBaselineDeletedEvent:   {"baselineId"},
-	"work_item.linked":                        {"relationId", "sourceId", "targetId"},
-	"work_item.unlinked":                      {"relationId", "sourceId", "targetId"},
-	"work_item.comment_created":               {"recordId", "commentId", "commentRevision"},
-	"work_item.comment_updated":               {"recordId", "commentId", "commentRevision"},
-	"work_item.comment_deleted":               {"recordId", "commentId", "commentRevision"},
-	"work_item.node_activated":                {"nodeId", "attempt", "workflowId"},
-	"work_item.node_confirmed":                {"nodeId", "attempt", "workflowId", "completed", "conclusionId", "conclusionRevised", "conclusionBlocked"},
-	"work_item.node_completed":                {"nodeId", "attempt", "workflowId", "selectedSuccessorIds", "confirmationOverridden", "completionTrigger", "conclusionId", "conclusionOutcome", "conclusionSource"},
-	"work_item.node_returned":                 {"nodeId", "attempt", "workflowId", "targetNodeId", "targetAttempt", "delegated"},
-	eventkit.RecordNodeAssigneesChangedEvent:  {"nodeId", "workflowId"},
+	"work_item.created":                     {"typeId", "ownerId", "workflowId", "businessLineId", "displayCode", "origin", "importId"},
+	"work_item.updated":                     {"titleChanged", "fieldIds"},
+	"work_item.status_changed":              {"previousStatus", "status"},
+	"work_item.workflow_migrated":           {"previousWorkflowId", "workflowId", "previousStatus", "status", "previousProjectRevision", "projectRevision", "previousSpaceReleaseRevision", "spaceReleaseRevision", "previousDefinitionSource", "definitionTemplateRevision"},
+	"work_item.schedule_changed":            {"previousSchedule", "schedule"},
+	"work_item.assignees_changed":           {"previousAssigneeIds", "assigneeIds"},
+	"task.assignees_changed":                {"previousAssigneeIds", "assigneeIds"},
+	events.RecordBusinessLineChangedEvent:   {"previousBusinessLineId", "businessLineId"},
+	events.RecordRolesChangedEvent:          {"roleIds"},
+	events.RecordRoleAppearanceChangedEvent: {"activatedRoleIds", "deactivatedRoleIds"},
+	"work_item.archived":                    {"archivedAt"},
+	"work_item.restored":                    {"previousArchivedAt"},
+	events.RecordDeletedEvent:               {"deletedAt"},
+	events.RecordRecoveredEvent:             {"previousDeletedAt"},
+	events.RecordPlanBaselineCreatedEvent:   {"baselineId"},
+	events.RecordPlanBaselineDeletedEvent:   {"baselineId"},
+	"work_item.linked":                      {"relationId", "sourceId", "targetId"},
+	"work_item.unlinked":                    {"relationId", "sourceId", "targetId"},
+	"work_item.comment_created":             {"recordId", "commentId", "commentRevision"},
+	"work_item.comment_updated":             {"recordId", "commentId", "commentRevision"},
+	"work_item.comment_deleted":             {"recordId", "commentId", "commentRevision"},
+	"work_item.node_activated":              {"nodeId", "attempt", "workflowId"},
+	"work_item.node_confirmed":              {"nodeId", "attempt", "workflowId", "completed", "conclusionId", "conclusionRevised", "conclusionBlocked"},
+	"work_item.node_completed":              {"nodeId", "attempt", "workflowId", "selectedSuccessorIds", "confirmationOverridden", "completionTrigger", "conclusionId", "conclusionOutcome", "conclusionSource"},
+	"work_item.node_returned":               {"nodeId", "attempt", "workflowId", "targetNodeId", "targetAttempt", "delegated"},
+	events.RecordNodeAssigneesChangedEvent:  {"nodeId", "workflowId"},
 }
 
 func projectRecordHistoryData(ctx context.Context, access recordAccess, readable map[string]bool, redactPersonalOpinion bool, entry *RecordHistoryEntry) error {
@@ -768,7 +768,7 @@ func resolveBusinessLineNodeGrant(ctx context.Context, access recordAccess, reco
 		WHERE (line.depth = 1 OR grant_entry.include_descendants) AND member.disabled_at IS NULL
 			AND (SELECT bool_and(active) AND bool_or(parent_id IS NULL) FROM ancestors)
 		ORDER BY (grant_entry.role = 'super_admin') DESC LIMIT 1
-	), '')`, access.actor.TenantID(), access.projectID, record.ID, record.BusinessLineID, access.memberID(), definitionkit.MaxBusinessLineDepth).Scan(&role)
+	), '')`, access.actor.TenantID(), access.projectID, record.ID, record.BusinessLineID, access.memberID(), definitioncontract.MaxBusinessLineDepth).Scan(&role)
 	return role, err
 }
 
@@ -833,8 +833,8 @@ func resolveRecordNodeAssigneesWithReady(ctx context.Context, tx *sql.Tx, tenant
 	if err != nil {
 		return nil, false, err
 	}
-	eligible := workitemkit.RecordNodeAssigneesFromEditors(roles, node, explicit, editors)
-	return eligible, workitemkit.RecordNodeAssigneesReady(node, roles, eligible), nil
+	eligible := workitemcontract.RecordNodeAssigneesFromEditors(roles, node, explicit, editors)
+	return eligible, workitemcontract.RecordNodeAssigneesReady(node, roles, eligible), nil
 }
 
 func containsNodeRole(roles []string, assignments map[string][]string, memberID string) bool {

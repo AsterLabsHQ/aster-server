@@ -13,12 +13,12 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/stdlib"
 
-	"ones.local/backend/internal/crossspacekit"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/crossspacecontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	platformschema "ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
 )
 
 func openSearchBenchmarkDB(t *testing.T, ctx context.Context) *sql.DB {
@@ -85,9 +85,9 @@ func TestSearchWriteCostOnPostgres(t *testing.T) {
 	must(t, err)
 
 	const warmups, count = 20, 1000
-	inputs := make([]workitemkit.CreateWorkItemInput, warmups+count)
+	inputs := make([]workitemcontract.CreateWorkItemInput, warmups+count)
 	for index := range inputs {
-		inputs[index] = workitemkit.CreateWorkItemInput{
+		inputs[index] = workitemcontract.CreateWorkItemInput{
 			TypeID: "bench_item",
 			Title:  fmt.Sprintf("接口评审写入 %04d", index),
 			Values: map[string]json.RawMessage{"notes": json.RawMessage(`"需要留出设计评审和回归验收时间。"`)},
@@ -125,12 +125,12 @@ func TestSearchUpdateWriteCostOnPostgres(t *testing.T) {
 		}},
 		Fields: []configmodel.ProjectField{
 			{ID: "notes", Key: "notes", Name: "说明", Kind: "text"},
-			{ID: "priority", Key: "priority", Name: "优先级", Kind: "select", Options: []crossspacekit.CandidateFieldOption{{ID: "high", Label: "高"}, {ID: "low", Label: "低"}}},
+			{ID: "priority", Key: "priority", Name: "优先级", Kind: "select", Options: []crossspacecontract.CandidateFieldOption{{ID: "high", Label: "高"}, {ID: "low", Label: "低"}}},
 		},
 	})
 	must(t, err)
 
-	rec, err := createAPITestRecord(t, workItems, ctx, actor, project.ID, workitemkit.CreateWorkItemInput{
+	rec, err := createAPITestRecord(t, workItems, ctx, actor, project.ID, workitemcontract.CreateWorkItemInput{
 		TypeID: "bench_item",
 		Title:  "接口评审更新基准工作项",
 		Values: map[string]json.RawMessage{
@@ -142,7 +142,7 @@ func TestSearchUpdateWriteCostOnPostgres(t *testing.T) {
 
 	const warmups, count = 20, 1000
 	rev := rec.Revision
-	measureUpdate := func(kind string, build func(i int) workitemkit.UpdateRecordTxInput) {
+	measureUpdate := func(kind string, build func(i int) workitemcontract.UpdateRecordTxInput) {
 		for i := range warmups {
 			in := build(i)
 			in.Revision = rev
@@ -168,15 +168,15 @@ func TestSearchUpdateWriteCostOnPostgres(t *testing.T) {
 			kind, count, warmups, float64(elapsed)/float64(time.Millisecond), pct(50), pct(95), pct(99))
 	}
 
-	measureUpdate("non_text_toggle", func(i int) workitemkit.UpdateRecordTxInput {
+	measureUpdate("non_text_toggle", func(i int) workitemcontract.UpdateRecordTxInput {
 		val := `"high"`
 		if i%2 == 0 {
 			val = `"low"`
 		}
-		return workitemkit.UpdateRecordTxInput{Values: map[string]json.RawMessage{"priority": json.RawMessage(val)}}
+		return workitemcontract.UpdateRecordTxInput{Values: map[string]json.RawMessage{"priority": json.RawMessage(val)}}
 	})
-	measureUpdate("title_change", func(i int) workitemkit.UpdateRecordTxInput {
+	measureUpdate("title_change", func(i int) workitemcontract.UpdateRecordTxInput {
 		title := fmt.Sprintf("接口评审标题更新 %04d", i)
-		return workitemkit.UpdateRecordTxInput{Title: &title}
+		return workitemcontract.UpdateRecordTxInput{Title: &title}
 	})
 }

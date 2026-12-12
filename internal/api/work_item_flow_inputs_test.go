@@ -8,7 +8,7 @@ import (
 	"testing"
 
 	domainworkitem "ones.local/backend/internal/domain/workitem"
-	"ones.local/backend/internal/testworld"
+	"ones.local/backend/internal/tools/testworld"
 )
 
 type workItemFlowTestStore struct {

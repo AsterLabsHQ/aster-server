@@ -3,18 +3,18 @@ package api_test
 import (
 	"bytes"
 	"encoding/json"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/reviewcontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/openplatform"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/reviewkit"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 	"slices"
 	"testing"
 
-	"ones.local/backend/internal/eventkit"
+	"ones.local/backend/internal/kernel/events"
 )
 
 func TestReviewElementEventsAndHistoryVisibilityOnPostgres(t *testing.T) {
@@ -52,22 +52,22 @@ func TestReviewElementEventsAndHistoryVisibilityOnPostgres(t *testing.T) {
 		InstallationID: credential.Installation.ID, ProjectID: project.ID, EventTypes: []string{added, trimmed},
 	})
 	must(t, err)
-	create := func(title string) workitemkit.Record {
+	create := func(title string) workitemcontract.Record {
 		t.Helper()
-		record, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemkit.CreateWorkItemInput{
+		record, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemcontract.CreateWorkItemInput{
 			TypeID: "requirement", Title: title, RoleAssignments: map[string][]string{"pm": {admin.MemberID}},
 		}, "")
 		must(t, err)
 		return record
 	}
-	add := func(source workitemkit.Record) configmodel.RecordNodeFlow {
+	add := func(source workitemcontract.Record) configmodel.RecordNodeFlow {
 		t.Helper()
 		flow, err := decodeReviewNodeFlow(repo.Reviews.AddRecordReviewElement(ctx, reviewTestActor(t, admin), project.ID, source.ID, "review",
-			reviewkit.AddRecordReviewElementInput{Revision: reviewNodeFixture(t, repo, admin, project.ID, source.ID, "review").AddReviewElementRevision, Attempt: 1, ElementKey: "extra"}))
+			reviewcontract.AddRecordReviewElementInput{Revision: reviewNodeFixture(t, repo, admin, project.ID, source.ID, "review").AddReviewElementRevision, Attempt: 1, ElementKey: "extra"}))
 		must(t, err)
 		return flow
 	}
-	feed := func() []eventkit.SubscriptionEvent {
+	feed := func() []events.SubscriptionEvent {
 		t.Helper()
 		result, err := repo.OpenPlatform.EventSubscriptionEvents(ctx, testSubscriptionActor(t, subscriber), subscription.ID,
 			openplatform.EventFeedQuery{Cursor: subscription.StartCursor})
@@ -84,9 +84,9 @@ func TestReviewElementEventsAndHistoryVisibilityOnPostgres(t *testing.T) {
 	}
 	projection := func(actor testworld.Actor, recordID, eventType string) json.RawMessage {
 		t.Helper()
-		history, err := repo.WorkItems.RecordHistory(ctx, workItemActorForAPITest(t, actor), project.ID, recordID, workitemkit.RecordPageQuery{})
+		history, err := repo.WorkItems.RecordHistory(ctx, workItemActorForAPITest(t, actor), project.ID, recordID, workitemcontract.RecordPageQuery{})
 		must(t, err)
-		index := slices.IndexFunc(history.Items, func(item workitemkit.RecordHistoryEntry) bool { return item.Type == eventType })
+		index := slices.IndexFunc(history.Items, func(item workitemcontract.RecordHistoryEntry) bool { return item.Type == eventType })
 		if index < 0 {
 			t.Fatalf("missing %s history for %s", eventType, recordID)
 		}
@@ -99,7 +99,7 @@ func TestReviewElementEventsAndHistoryVisibilityOnPostgres(t *testing.T) {
 		WHERE (tenant_id,project_id,source_id,element_key)=($1,$2,$3,'initial')`, admin.TenantID, project.ID, source.ID).Scan(&child))
 	flow := add(source)
 	_, err = repo.Reviews.TrimRecordReviewElement(ctx, reviewTestActor(t, admin), project.ID, source.ID, "review",
-		reviewkit.TrimRecordReviewElementInput{Revision: requireNodeState(t, flow, "review", "active").TrimReviewElementRevision, Attempt: 1, DeliverableID: child})
+		reviewcontract.TrimRecordReviewElementInput{Revision: requireNodeState(t, flow, "review", "active").TrimReviewElementRevision, Attempt: 1, DeliverableID: child})
 	must(t, err)
 	results := feed()
 	if len(results) != 2 || results[0].Type != added || results[1].Type != trimmed || len(results[0].Data) != 3 ||

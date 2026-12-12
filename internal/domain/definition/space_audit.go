@@ -10,20 +10,20 @@ import (
 
 	"github.com/google/uuid"
 
-	"ones.local/backend/internal/authz"
-	"ones.local/backend/internal/definitionkit"
-	"ones.local/backend/internal/eventkit"
+	"ones.local/backend/internal/contracts/definitioncontract"
+	"ones.local/backend/internal/kernel/authz"
+	"ones.local/backend/internal/kernel/events"
 	platformdb "ones.local/backend/internal/platform/db"
 )
 
 type (
-	SpaceAuditQuery    = definitionkit.SpaceAuditQuery
-	SpaceAuditActor    = definitionkit.SpaceAuditActor
-	SpaceAuditResource = definitionkit.SpaceAuditResource
-	SpaceAuditEntry    = definitionkit.SpaceAuditEntry
-	SpaceAuditPage     = definitionkit.SpaceAuditPage
-	SpaceAuditDetail   = definitionkit.SpaceAuditDetail
-	eventResource      = definitionkit.SpaceEventResource
+	SpaceAuditQuery    = definitioncontract.SpaceAuditQuery
+	SpaceAuditActor    = definitioncontract.SpaceAuditActor
+	SpaceAuditResource = definitioncontract.SpaceAuditResource
+	SpaceAuditEntry    = definitioncontract.SpaceAuditEntry
+	SpaceAuditPage     = definitioncontract.SpaceAuditPage
+	SpaceAuditDetail   = definitioncontract.SpaceAuditDetail
+	eventResource      = definitioncontract.SpaceEventResource
 )
 
 type spaceAuditPosition struct {
@@ -36,11 +36,11 @@ func (s *Service) SpaceAudit(ctx context.Context, actor Actor, spaceID string, q
 	if actor.IsApplication() {
 		return SpaceAuditPage{}, applicationOperationForbidden()
 	}
-	query, err := definitionkit.NormalizeSpaceAuditQuery(query)
+	query, err := definitioncontract.NormalizeSpaceAuditQuery(query)
 	if err != nil {
 		return SpaceAuditPage{}, err
 	}
-	scope := definitionkit.SpaceAuditCursorScope(actor.TenantID(), spaceID, actor.MemberID(), query)
+	scope := definitioncontract.SpaceAuditCursorScope(actor.TenantID(), spaceID, actor.MemberID(), query)
 	position, err := decodeSpaceAuditPosition(query.Cursor, scope)
 	if err != nil {
 		return SpaceAuditPage{}, err
@@ -99,7 +99,7 @@ func (s *Service) SpaceAuditEvent(ctx context.Context, actor Actor, spaceID, eve
 			}
 			return SpaceAuditDetail{}, err
 		}
-		details, err := definitionkit.ProjectSpaceAuditDetails(detail.Type, raw)
+		details, err := definitioncontract.ProjectSpaceAuditDetails(detail.Type, raw)
 		detail.Details = details
 		return detail, err
 	})
@@ -167,11 +167,11 @@ func scanSpaceAuditEntry(row platformdb.RowScanner, entry *SpaceAuditEntry, extr
 
 func appendSpaceEvent(ctx context.Context, tx *sql.Tx, actor Actor, spaceID, eventType string, resource eventResource,
 	occurredAt time.Time, data, auditDetails map[string]any) error {
-	eventActor := definitionkit.SpaceEventActor{Kind: "member", MemberID: actor.MemberID()}
+	eventActor := definitioncontract.SpaceEventActor{Kind: "member", MemberID: actor.MemberID()}
 	if actor.Kind() == authz.Installation || actor.Kind() == authz.Delegated {
-		eventActor = definitionkit.SpaceEventActor{Kind: "application", ApplicationID: actor.ApplicationID(), InstallationID: actor.InstallationID()}
+		eventActor = definitioncontract.SpaceEventActor{Kind: "application", ApplicationID: actor.ApplicationID(), InstallationID: actor.InstallationID()}
 	}
-	return AppendSpaceEventTx(ctx, tx, definitionkit.SpaceEvent{
+	return AppendSpaceEventTx(ctx, tx, definitioncontract.SpaceEvent{
 		TenantID: actor.TenantID(), SpaceID: spaceID, Type: eventType, RequestID: actor.RequestID,
 		Actor: eventActor, Resource: resource, OccurredAt: occurredAt, Data: data, AuditDetails: auditDetails,
 	})
@@ -179,17 +179,17 @@ func appendSpaceEvent(ctx context.Context, tx *sql.Tx, actor Actor, spaceID, eve
 
 // AppendSpaceEventTx appends the space audit and outbox rows atomically in the
 // caller's transaction. The caller has already authorized the space mutation.
-func AppendSpaceEventTx(ctx context.Context, tx *sql.Tx, input definitionkit.SpaceEvent) error {
+func AppendSpaceEventTx(ctx context.Context, tx *sql.Tx, input definitioncontract.SpaceEvent) error {
 	event := struct {
-		EventID       string                           `json:"event_id"`
-		Type          string                           `json:"type"`
-		SchemaVersion int                              `json:"schema_version"`
-		OccurredAt    time.Time                        `json:"occurred_at"`
-		TenantID      string                           `json:"tenant_id"`
-		SpaceID       string                           `json:"space_id"`
-		Actor         definitionkit.SpaceEventActor    `json:"actor"`
-		Resource      definitionkit.SpaceEventResource `json:"resource"`
-		Data          map[string]any                   `json:"data"`
+		EventID       string                                `json:"event_id"`
+		Type          string                                `json:"type"`
+		SchemaVersion int                                   `json:"schema_version"`
+		OccurredAt    time.Time                             `json:"occurred_at"`
+		TenantID      string                                `json:"tenant_id"`
+		SpaceID       string                                `json:"space_id"`
+		Actor         definitioncontract.SpaceEventActor    `json:"actor"`
+		Resource      definitioncontract.SpaceEventResource `json:"resource"`
+		Data          map[string]any                        `json:"data"`
 	}{
 		EventID: uuid.NewString(), Type: input.Type, SchemaVersion: 1, OccurredAt: input.OccurredAt,
 		TenantID: input.TenantID, SpaceID: input.SpaceID, Actor: input.Actor, Resource: input.Resource, Data: input.Data,
@@ -209,7 +209,7 @@ func AppendSpaceEventTx(ctx context.Context, tx *sql.Tx, input definitionkit.Spa
 		input.Resource.Type, input.Resource.ID, input.Resource.Revision); err != nil {
 		return err
 	}
-	return eventkit.AppendSpaceEventOutbox(ctx, tx, eventkit.SpaceOutboxEntry{
+	return events.AppendSpaceEventOutbox(ctx, tx, events.SpaceOutboxEntry{
 		EventID: event.EventID, TenantID: input.TenantID, SpaceID: input.SpaceID, EventType: input.Type,
 		SchemaVersion: event.SchemaVersion, Payload: payload, OccurredAt: input.OccurredAt,
 	})

@@ -4,14 +4,14 @@ import (
 	"net/http"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/planningcontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/planning"
-	"ones.local/backend/internal/planningkit"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestRecordScheduleFormTargetAndExactDraftOnPostgres(t *testing.T) {
@@ -37,15 +37,15 @@ func TestRecordScheduleFormTargetAndExactDraftOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = repo.Definition.SetProjectMember(ctx, definitionActorForTest(admin), project.ID, viewer.MemberID, "viewer")
 	must(t, err)
-	create := func(kind, owner, title string) workitemkit.Record {
+	create := func(kind, owner, title string) workitemcontract.Record {
 		t.Helper()
-		record, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemkit.CreateWorkItemInput{
+		record, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemcontract.CreateWorkItemInput{
 			TypeID: kind, OwnerID: owner, Title: title,
 		}, "")
 		must(t, err)
 		return record
 	}
-	form := func(actor testworld.Actor, record workitemkit.Record) workitemkit.RecordForm {
+	form := func(actor testworld.Actor, record workitemcontract.Record) workitemcontract.RecordForm {
 		t.Helper()
 		result, err := repo.WorkItems.RecordDetailForm(ctx, workItemActor(actor), project.ID, record.ID)
 		must(t, err)
@@ -61,7 +61,7 @@ func TestRecordScheduleFormTargetAndExactDraftOnPostgres(t *testing.T) {
 	lockedChild := create("public-task", locked.ID, "归属只读父项")
 	for _, test := range []struct {
 		actor  testworld.Actor
-		record workitemkit.Record
+		record workitemcontract.Record
 		want   string
 	}{
 		{editor, child, root.ID}, {editor, standalone, standalone.ID}, {editor, root, ""},
@@ -80,14 +80,14 @@ func TestRecordScheduleFormTargetAndExactDraftOnPostgres(t *testing.T) {
 	}
 	oldProof := planScheduleProofFixture(t, repo, admin, project.ID, root.ID, "record:"+child.ID)
 	editedTitle := "同步修改任务"
-	_, err = repo.WorkItems.UpdateWorkItem(ctx, workItemActor(editor), project.ID, child.ID, workitemkit.UpdateWorkItemInput{
+	_, err = repo.WorkItems.UpdateWorkItem(ctx, workItemActor(editor), project.ID, child.ID, workitemcontract.UpdateWorkItemInput{
 		Revision: stale.RecordRevision, Title: &editedTitle,
 	})
 	must(t, err)
 	estimate := 0
 	input := planning.RecordPlanScheduleInput{Direction: "forward", Change: &planning.RecordPlanScheduleChange{
 		RowID: "record:" + child.ID, ExpectedScheduleRevision: oldProof,
-		Schedule: &planningkit.Schedule{StartDate: "2026-12-04", DueDate: "2026-12-08", EstimateMinutes: &estimate},
+		Schedule: &planningcontract.Schedule{StartDate: "2026-12-04", DueDate: "2026-12-08", EstimateMinutes: &estimate},
 	}}
 	_, err = repo.Planning.PreviewRecordPlanSchedule(ctx, planningActor(admin), project.ID, root.ID, input)
 	requireDomainError(t, err, http.StatusConflict, "stale_record_plan_schedule_draft")

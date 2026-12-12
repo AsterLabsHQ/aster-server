@@ -7,15 +7,15 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
-	"ones.local/backend/internal/automationkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
-	"ones.local/backend/internal/notificationkit"
+	"ones.local/backend/internal/contracts/automationcontract"
+	"ones.local/backend/internal/contracts/notificationcontract"
+	"ones.local/backend/internal/contracts/viewscontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/viewskit"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestAutomationMetricDigestOccurrencesOnPostgres(t *testing.T) {
@@ -29,52 +29,52 @@ func TestAutomationMetricDigestOccurrencesOnPostgres(t *testing.T) {
 		Types: []configmodel.ProjectWorkItemType{{ID: "work", Key: "work", Name: "工作项"}}}
 	project, err := projectfixture.CreateConfiguredProject(ctx, world.Definition, definitionActor(admin), configmodel.CreateProjectInput{Name: "度量摘要排程项目", SpaceID: space.ID}, definition)
 	must(t, err)
-	record, err := world.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemkit.CreateWorkItemInput{TypeID: "work", Title: "工作项"}, "")
+	record, err := world.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemcontract.CreateWorkItemInput{TypeID: "work", Title: "工作项"}, "")
 	must(t, err)
 	for _, member := range []string{"zhou", "lin"} {
 		_, err := world.Definition.SetProjectMember(ctx, definitionActor(admin), project.ID, member, "viewer")
 		must(t, err)
 	}
-	installed := installLinkTestApplication(t, world, admin, project, "度量摘要调度执行者", "editor", automationkit.ExecutorScopes())
-	view, err := world.Views.CreateView(ctx, viewskit.Actor{Subject: actorSubject(admin)}, project.ID, viewskit.ViewInput{Name: "摘要视图", Mode: "list", Visibility: "shared"})
+	installed := installLinkTestApplication(t, world, admin, project, "度量摘要调度执行者", "editor", automationcontract.ExecutorScopes())
+	view, err := world.Views.CreateView(ctx, viewscontract.Actor{Subject: actorSubject(admin)}, project.ID, viewscontract.ViewInput{Name: "摘要视图", Mode: "list", Visibility: "shared"})
 	must(t, err)
-	chart, err := world.Views.CreateProjectViewMetricChart(ctx, viewskit.Actor{Subject: actorSubject(admin)}, project.ID, view.ID, viewskit.MetricChartInput{
-		Name: "计数", Query: viewskit.PanoramaMetricQueryInput{Measures: []viewskit.PanoramaMetricMeasure{{ID: "count", Operation: "count"}}},
-		Display: viewskit.MetricChartDisplay{Type: "table"},
+	chart, err := world.Views.CreateProjectViewMetricChart(ctx, viewscontract.Actor{Subject: actorSubject(admin)}, project.ID, view.ID, viewscontract.MetricChartInput{
+		Name: "计数", Query: viewscontract.PanoramaMetricQueryInput{Measures: []viewscontract.PanoramaMetricMeasure{{ID: "count", Operation: "count"}}},
+		Display: viewscontract.MetricChartDisplay{Type: "table"},
 	})
 	must(t, err)
-	alternate, err := world.Views.CreateProjectViewMetricChart(ctx, viewskit.Actor{Subject: actorSubject(admin)}, project.ID, view.ID, viewskit.MetricChartInput{
-		Name: "另一张计数图", Query: viewskit.PanoramaMetricQueryInput{Measures: []viewskit.PanoramaMetricMeasure{{ID: "count", Operation: "count"}}},
-		Display: viewskit.MetricChartDisplay{Type: "indicator"},
+	alternate, err := world.Views.CreateProjectViewMetricChart(ctx, viewscontract.Actor{Subject: actorSubject(admin)}, project.ID, view.ID, viewscontract.MetricChartInput{
+		Name: "另一张计数图", Query: viewscontract.PanoramaMetricQueryInput{Measures: []viewscontract.PanoramaMetricMeasure{{ID: "count", Operation: "count"}}},
+		Display: viewscontract.MetricChartDisplay{Type: "indicator"},
 	})
 	must(t, err)
 	date := time.Now().UTC().AddDate(0, 0, 4).Truncate(24 * time.Hour)
 	firstSlot := date.Add(8 * time.Hour)
-	schedule := automationkit.AutomationSchedule{Frequency: "day", Every: 1, StartDate: date.Format(time.DateOnly), LocalTime: "08:00", TimeZone: "UTC"}
-	chartRef := notificationkit.MetricChartRef{Kind: "project_view", ProjectID: project.ID, ViewID: view.ID, ChartID: chart.ID}
-	input := automationkit.AutomationRuleInput{Name: "项目定时度量摘要", InstallationID: installed.Installation.ID, Enabled: true,
-		Trigger: automationkit.AutomationTrigger{EventType: "automation.recurring_scheduled", Schedule: &schedule},
-		Action:  automationkit.AutomationAction{Kind: "send_metric_digest", Charts: []notificationkit.MetricChartRef{chartRef}, MemberIDs: []string{"zhou", "lin"}},
+	schedule := automationcontract.AutomationSchedule{Frequency: "day", Every: 1, StartDate: date.Format(time.DateOnly), LocalTime: "08:00", TimeZone: "UTC"}
+	chartRef := notificationcontract.MetricChartRef{Kind: "project_view", ProjectID: project.ID, ViewID: view.ID, ChartID: chart.ID}
+	input := automationcontract.AutomationRuleInput{Name: "项目定时度量摘要", InstallationID: installed.Installation.ID, Enabled: true,
+		Trigger: automationcontract.AutomationTrigger{EventType: "automation.recurring_scheduled", Schedule: &schedule},
+		Action:  automationcontract.AutomationAction{Kind: "send_metric_digest", Charts: []notificationcontract.MetricChartRef{chartRef}, MemberIDs: []string{"zhou", "lin"}},
 	}
 	const ruleID = "project-metric-digest"
-	for _, invalid := range []func(*automationkit.AutomationRuleInput){
-		func(input *automationkit.AutomationRuleInput) {
+	for _, invalid := range []func(*automationcontract.AutomationRuleInput){
+		func(input *automationcontract.AutomationRuleInput) {
 			input.Trigger.EventType = "work_item.created"
 			input.Trigger.TypeID = "shot"
 		},
-		func(input *automationkit.AutomationRuleInput) { input.Trigger.TypeID = "shot" },
-		func(input *automationkit.AutomationRuleInput) { input.Trigger.NodeID = "design" },
-		func(input *automationkit.AutomationRuleInput) {
-			input.Conditions = []automationkit.AutomationCondition{{FieldID: "name"}}
+		func(input *automationcontract.AutomationRuleInput) { input.Trigger.TypeID = "shot" },
+		func(input *automationcontract.AutomationRuleInput) { input.Trigger.NodeID = "design" },
+		func(input *automationcontract.AutomationRuleInput) {
+			input.Conditions = []automationcontract.AutomationCondition{{FieldID: "name"}}
 		},
-		func(input *automationkit.AutomationRuleInput) { input.Action.Kind = "create_record" },
-		func(input *automationkit.AutomationRuleInput) {
-			input.Action.Charts = make([]notificationkit.MetricChartRef, 11)
+		func(input *automationcontract.AutomationRuleInput) { input.Action.Kind = "create_record" },
+		func(input *automationcontract.AutomationRuleInput) {
+			input.Action.Charts = make([]notificationcontract.MetricChartRef, 11)
 		},
-		func(input *automationkit.AutomationRuleInput) {
-			input.Action.Charts = []notificationkit.MetricChartRef{chartRef, chartRef}
+		func(input *automationcontract.AutomationRuleInput) {
+			input.Action.Charts = []notificationcontract.MetricChartRef{chartRef, chartRef}
 		},
-		func(input *automationkit.AutomationRuleInput) { input.Action.ChannelID = chartRef.ChartID },
+		func(input *automationcontract.AutomationRuleInput) { input.Action.ChannelID = chartRef.ChartID },
 	} {
 		candidate := input
 		invalid(&candidate)
@@ -88,19 +88,19 @@ func TestAutomationMetricDigestOccurrencesOnPostgres(t *testing.T) {
 	candidate = input
 	missingView := chartRef
 	missingView.ViewID = "nonexistent-view"
-	candidate.Action.Charts = []notificationkit.MetricChartRef{missingView}
+	candidate.Action.Charts = []notificationcontract.MetricChartRef{missingView}
 	_, err = world.Automation.PutAutomationRule(ctx, automationActor(admin), project.ID, ruleID, candidate)
 	requireDomainError(t, err, http.StatusNotFound, "view_not_found")
 
 	rule, err := world.Automation.PutAutomationRule(ctx, automationActor(admin), project.ID, ruleID, input)
 	must(t, err)
-	preview, err := world.Automation.PreviewAutomationRule(ctx, automationActor(admin), project.ID, ruleID, automationkit.AutomationPreviewInput{ExpectedRevision: &rule.Revision})
+	preview, err := world.Automation.PreviewAutomationRule(ctx, automationActor(admin), project.ID, ruleID, automationcontract.AutomationPreviewInput{ExpectedRevision: &rule.Revision})
 	must(t, err)
 	if preview.Status != "would_apply" || preview.ScheduledFor == nil || !preview.ScheduledFor.Equal(firstSlot) ||
 		preview.OccurrenceDate != date.Format(time.DateOnly) || preview.SourceRecordID != "" || len(preview.RecipientResolution) != 0 {
 		t.Fatalf("recordless preview was not a schedule-only projection: %+v", preview)
 	}
-	_, err = world.Automation.PreviewAutomationRule(ctx, automationActor(admin), project.ID, ruleID, automationkit.AutomationPreviewInput{EventID: "event"})
+	_, err = world.Automation.PreviewAutomationRule(ctx, automationActor(admin), project.ID, ruleID, automationcontract.AutomationPreviewInput{EventID: "event"})
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_automation_preview_selector")
 	tick := func(at time.Time) bool {
 		t.Helper()
@@ -133,9 +133,9 @@ func TestAutomationMetricDigestOccurrencesOnPostgres(t *testing.T) {
 	if completed != 1 {
 		t.Fatalf("occurrence was consumed %d times", completed)
 	}
-	runs := func() []automationkit.AutomationRun {
+	runs := func() []automationcontract.AutomationRun {
 		t.Helper()
-		page, err := world.Automation.ListAutomationRuns(ctx, automationActor(admin), project.ID, ruleID, automationkit.RecordPageQuery{})
+		page, err := world.Automation.ListAutomationRuns(ctx, automationActor(admin), project.ID, ruleID, automationcontract.RecordPageQuery{})
 		must(t, err)
 		return page.Items
 	}
@@ -170,7 +170,7 @@ func TestAutomationMetricDigestOccurrencesOnPostgres(t *testing.T) {
 	input.Name = "已修改摘要规则"
 	updatedRef := chartRef
 	updatedRef.ChartID = alternate.ID
-	input.Action.Charts = []notificationkit.MetricChartRef{updatedRef}
+	input.Action.Charts = []notificationcontract.MetricChartRef{updatedRef}
 	schedule.LocalTime = "13:00"
 	updated, err := world.Automation.PutAutomationRule(ctx, automationActor(admin), project.ID, ruleID, input)
 	must(t, err)

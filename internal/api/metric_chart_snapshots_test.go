@@ -11,10 +11,10 @@ import (
 	"gopkg.in/yaml.v3"
 
 	contract "ones.local/backend/api"
-	"ones.local/backend/internal/notificationkit"
+	querymetrics "ones.local/backend/internal/app/query/metrics"
+	"ones.local/backend/internal/contracts/notificationcontract"
+	"ones.local/backend/internal/contracts/viewscontract"
 	"ones.local/backend/internal/platform/errs"
-	querymetrics "ones.local/backend/internal/query/metrics"
-	"ones.local/backend/internal/viewskit"
 )
 
 const metricChartSnapshotsPath = "/open/v1/metric-chart-snapshots"
@@ -22,20 +22,20 @@ const testMetricChartSnapshotID = "019951e3-2c18-7000-8000-000000000051"
 
 type metricChartSnapshotsHTTPStore struct {
 	panoramaMetricsHTTPStore
-	ref       notificationkit.MetricChartRef
+	ref       notificationcontract.MetricChartRef
 	revision  int64
 	snapshot  string
 	calls     int
 	history   []querymetrics.MetricChartSnapshot
-	result    viewskit.MetricChartSnapshot
+	result    viewscontract.MetricChartSnapshot
 	readError *errs.Error
 }
 
-func (s *metricChartSnapshotsHTTPStore) RefreshMetricChartSnapshot(_ context.Context, actor viewskit.Actor, input viewskit.MetricChartSnapshotRefreshInput) (viewskit.MetricChartSnapshot, error) {
+func (s *metricChartSnapshotsHTTPStore) RefreshMetricChartSnapshot(_ context.Context, actor viewscontract.Actor, input viewscontract.MetricChartSnapshotRefreshInput) (viewscontract.MetricChartSnapshot, error) {
 	s.calls++
 	s.actor, s.ref, s.revision = viewsActorPrincipal(actor), input.Chart, input.ChartRevision
 	if input.ChartRevision != s.result.ChartRevision {
-		return viewskit.MetricChartSnapshot{}, &errs.Error{Code: "stale_metric_chart_revision", Status: http.StatusConflict}
+		return viewscontract.MetricChartSnapshot{}, &errs.Error{Code: "stale_metric_chart_revision", Status: http.StatusConflict}
 	}
 	return s.result, nil
 }
@@ -73,14 +73,14 @@ func TestMetricChartSnapshotTransport(t *testing.T) {
 	const chart = `"chart":{"kind":"project_view","chartId":"` + testMetricChartID + `","projectId":"delivery","viewId":"release"}`
 	const refOnly = `{` + chart + `}`
 	const capture = `{` + chart + `,"chartRevision":4}`
-	ref := notificationkit.MetricChartRef{Kind: "project_view", ChartID: testMetricChartID, ProjectID: "delivery", ViewID: "release"}
-	summary := notificationkit.MetricChartSnapshotSummary{ID: testMetricChartSnapshotID, ChartRevision: 4, CapturedAt: time.Date(2026, 11, 24, 8, 0, 0, 0, time.UTC)}
+	ref := notificationcontract.MetricChartRef{Kind: "project_view", ChartID: testMetricChartID, ProjectID: "delivery", ViewID: "release"}
+	summary := notificationcontract.MetricChartSnapshotSummary{ID: testMetricChartSnapshotID, ChartRevision: 4, CapturedAt: time.Date(2026, 11, 24, 8, 0, 0, 0, time.UTC)}
 	count, total := "1", "9007199254740993.01"
-	data := &metricChartSnapshotsHTTPStore{result: viewskit.MetricChartSnapshot{
+	data := &metricChartSnapshotsHTTPStore{result: viewscontract.MetricChartSnapshot{
 		MetricChartSnapshotSummary: summary, Chart: ref, Available: true,
-		Result: &viewskit.MetricChartSnapshotResult{
-			Buckets: []viewskit.PanoramaMetricBucket{{RowCount: 1, Values: map[string]*string{"count": &count, "effort": &total, "missing": nil}}},
-			Display: viewskit.MetricChartDisplay{Type: "table"},
+		Result: &viewscontract.MetricChartSnapshotResult{
+			Buckets: []viewscontract.PanoramaMetricBucket{{RowCount: 1, Values: map[string]*string{"count": &count, "effort": &total, "missing": nil}}},
+			Display: viewscontract.MetricChartDisplay{Type: "table"},
 		},
 	}}
 	server := testServer(t, data)
@@ -119,15 +119,15 @@ func TestMetricChartSnapshotTransport(t *testing.T) {
 
 	for _, tc := range []struct {
 		body string
-		ref  notificationkit.MetricChartRef
+		ref  notificationcontract.MetricChartRef
 	}{
 		{refOnly, ref},
 		{`{"chart":{"kind":"panorama_view","chartId":"` + testMetricChartID + `","viewId":"portfolio"}}`,
-			notificationkit.MetricChartRef{Kind: "panorama_view", ChartID: testMetricChartID, ViewID: "portfolio"}},
+			notificationcontract.MetricChartRef{Kind: "panorama_view", ChartID: testMetricChartID, ViewID: "portfolio"}},
 		{`{"chart":{"kind":"metric_board","chartId":"` + testMetricChartID + `","boardId":"` + testMetricBoardID + `"}}`,
-			notificationkit.MetricChartRef{Kind: "metric_board", ChartID: testMetricChartID, BoardID: testMetricBoardID}},
+			notificationcontract.MetricChartRef{Kind: "metric_board", ChartID: testMetricChartID, BoardID: testMetricBoardID}},
 		{`{"chart":{"kind":"work_item_type_detail","chartId":"` + testMetricChartID + `","projectId":"delivery","recordId":"` + testDetailChartRecordID + `"}}`,
-			notificationkit.MetricChartRef{Kind: "work_item_type_detail", ChartID: testMetricChartID, ProjectID: "delivery", RecordID: testDetailChartRecordID}},
+			notificationcontract.MetricChartRef{Kind: "work_item_type_detail", ChartID: testMetricChartID, ProjectID: "delivery", RecordID: testDetailChartRecordID}},
 	} {
 		if body := send(http.MethodPost, history, tc.body, oauthTestAccessToken, http.StatusOK); strings.TrimSpace(body) != `{"items":[]}` ||
 			!data.actor.IsApplication() || data.ref != tc.ref {

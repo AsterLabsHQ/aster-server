@@ -8,8 +8,8 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"ones.local/backend/internal/authz"
-	"ones.local/backend/internal/notificationkit"
+	"ones.local/backend/internal/contracts/notificationcontract"
+	"ones.local/backend/internal/kernel/authz"
 	platformid "ones.local/backend/internal/platform/id"
 )
 
@@ -158,7 +158,7 @@ func (s *Service) insertSpaceAccessRequest(ctx context.Context, tx *sql.Tx, acto
 		return SpaceAccessRequest{}, err
 	}
 	if err := s.appendSpaceAccessNotifications(ctx, tx, actor.TenantID(), spaceID, result,
-		notificationkit.SpaceAccessReviewNotification, result.CreatedAt, recipients); err != nil {
+		notificationcontract.SpaceAccessReviewNotification, result.CreatedAt, recipients); err != nil {
 		return SpaceAccessRequest{}, err
 	}
 	if err := appendSpaceAccessRequestEvent(ctx, tx, actor, spaceID, id, "space.access_request_submitted",
@@ -226,7 +226,7 @@ func (s *Service) DecideSpaceAccessRequest(ctx context.Context, actor Actor, spa
 			return SpaceAccessRequest{}, err
 		}
 		if err := s.appendSpaceAccessNotifications(ctx, tx, actor.TenantID(), spaceID, request,
-			notificationkit.SpaceAccessResultNotification, *request.DecidedAt, []string{request.ApplicantMemberID}); err != nil {
+			notificationcontract.SpaceAccessResultNotification, *request.DecidedAt, []string{request.ApplicantMemberID}); err != nil {
 			return SpaceAccessRequest{}, err
 		}
 		if err := appendSpaceAccessRequestEvent(ctx, tx, actor, spaceID, requestID, "space.access_request_decided",
@@ -238,12 +238,12 @@ func (s *Service) DecideSpaceAccessRequest(ctx context.Context, actor Actor, spa
 }
 
 func (s *Service) appendSpaceAccessNotifications(ctx context.Context, tx *sql.Tx, tenantID, spaceID string, request SpaceAccessRequest,
-	kind notificationkit.SpaceAccessNotificationKind, occurredAt time.Time, recipients []string,
+	kind notificationcontract.SpaceAccessNotificationKind, occurredAt time.Time, recipients []string,
 ) error {
 	if s.appendSpaceAccessNotification == nil {
 		return errors.New("space access notification writer is required")
 	}
-	return s.appendSpaceAccessNotification(ctx, tx, notificationkit.SpaceAccessNotificationWrite{
+	return s.appendSpaceAccessNotification(ctx, tx, notificationcontract.SpaceAccessNotificationWrite{
 		TenantID: tenantID, SpaceID: spaceID, RequestID: request.ID, Kind: kind, Recipients: recipients, OccurredAt: occurredAt,
 	})
 }

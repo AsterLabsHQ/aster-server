@@ -6,10 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 
-	"ones.local/backend/internal/eventkit"
+	"ones.local/backend/internal/contracts/reviewcontract"
+	"ones.local/backend/internal/kernel/events"
 	"ones.local/backend/internal/platform/errs"
 	platformid "ones.local/backend/internal/platform/id"
-	"ones.local/backend/internal/reviewkit"
 )
 
 // r is the generated child and g is its binding. The current attempt for a
@@ -77,7 +77,7 @@ func (s *Service) AddRecordReviewElement(ctx context.Context, actor Actor, proje
 		if err != nil {
 			return err
 		}
-		result, err = scope.FinalizeReviewElementWrite(ctx, eventkit.RecordReviewElementAddedEvent, deliverableID)
+		result, err = scope.FinalizeReviewElementWrite(ctx, events.RecordReviewElementAddedEvent, deliverableID)
 		return err
 	})
 	if err != nil {
@@ -101,8 +101,8 @@ func (s *Service) validateReviewElementCommand(actor Actor, recordID, nodeID str
 
 // ReviewElementTrimWrite holds the admitted work item, planning binding, and completion event.
 type ReviewElementTrimWrite struct {
-	Deliverable   reviewkit.PreparedReviewElementTrim
-	scope         reviewkit.ReviewNodeWriteScope
+	Deliverable   reviewcontract.PreparedReviewElementTrim
+	scope         reviewcontract.ReviewNodeWriteScope
 	deliverableID string
 }
 
@@ -142,10 +142,10 @@ func (c ReviewElementTrimCommand) Begin(ctx context.Context, tx *sql.Tx) (Review
 }
 
 func (w ReviewElementTrimWrite) Finalize(ctx context.Context) (json.RawMessage, error) {
-	return w.scope.FinalizeReviewElementWrite(ctx, eventkit.RecordReviewElementTrimmedEvent, w.deliverableID)
+	return w.scope.FinalizeReviewElementWrite(ctx, events.RecordReviewElementTrimmedEvent, w.deliverableID)
 }
 
-func addReviewElementTx(ctx context.Context, tx *sql.Tx, scope reviewkit.ReviewNodeWriteScope,
+func addReviewElementTx(ctx context.Context, tx *sql.Tx, scope reviewcontract.ReviewNodeWriteScope,
 	tenantID, projectID, nodeID string, attempt int, expectedRevision RecordNodeRevision, elementKey string,
 ) (string, error) {
 	var existingID string

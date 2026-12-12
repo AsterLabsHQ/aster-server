@@ -1,0 +1,355 @@
+package workitemcontract
+
+import (
+	"encoding/json"
+	"time"
+
+	"ones.local/backend/internal/contracts/crossspacecontract"
+	"ones.local/backend/internal/kernel/configmodel"
+)
+
+// RecordNodeRevision identifies the node-flow snapshot a member acted on.
+type RecordNodeRevision = configmodel.RecordNodeRevision
+
+// RecordNodeFlow is the node-flow projection returned by node runtime commands.
+type RecordNodeFlow = configmodel.RecordNodeFlow
+
+// RecordWorkflowMigrationOutcome reports how one record was migrated.
+type RecordWorkflowMigrationOutcome = configmodel.RecordWorkflowMigrationOutcome
+
+// CrossSpaceFieldValue is one submitted cross-space link field value.
+type CrossSpaceFieldValue = crossspacecontract.CrossSpaceFieldValue
+
+// CreateRecordCrossSpaceRelatedView guards record creation from a cross-space related view.
+type CreateRecordCrossSpaceRelatedView = crossspacecontract.CreateRecordCrossSpaceRelatedView
+
+// TaskTemplateItemAssignments overrides assignees and roles for one template item.
+type TaskTemplateItemAssignments struct {
+	AssigneeIDs     *[]string           `json:"assigneeIds,omitempty"`
+	RoleAssignments map[string][]string `json:"roleAssignments,omitempty"`
+}
+
+// CreateRecordTaskTemplateInput selects the task template applied on creation.
+type CreateRecordTaskTemplateInput struct {
+	ID                                    string                                 `json:"id,omitempty"`
+	ExpectedTemplateID                    *string                                `json:"expectedTemplateId,omitempty"`
+	Skip                                  bool                                   `json:"skip,omitempty"`
+	AnchorDate                            string                                 `json:"anchorDate,omitempty"`
+	ScheduleDirection                     string                                 `json:"scheduleDirection,omitempty"`
+	ExpectedCalendarRevision              *int64                                 `json:"expectedCalendarRevision,omitempty"`
+	ExpectedBusinessLineDirectoryRevision *int64                                 `json:"expectedBusinessLineDirectoryRevision,omitempty"`
+	AssigneeIDs                           []string                               `json:"assigneeIds,omitempty"`
+	ItemAssignments                       map[string]TaskTemplateItemAssignments `json:"itemAssignments,omitempty"`
+	ItemValues                            map[string]map[string]json.RawMessage  `json:"itemValues,omitempty"`
+}
+
+// CreateWorkItemInput is the public work-item creation command.
+type CreateWorkItemInput struct {
+	ExpectedConfigRevision                  *int64                             `json:"expectedConfigRevision,omitempty"`
+	ExpectedWorkflowID                      *string                            `json:"expectedWorkflowId,omitempty"`
+	ExpectedRoleDefaultsRevision            *int64                             `json:"expectedRoleDefaultsRevision,omitempty"`
+	ExpectedCrossSpaceFieldBindingsRevision *int64                             `json:"expectedCrossSpaceFieldBindingsRevision,omitempty"`
+	ExpectedBusinessLineDirectoryRevision   *int64                             `json:"expectedBusinessLineDirectoryRevision,omitempty"`
+	TypeID                                  string                             `json:"typeId"`
+	BusinessLineID                          string                             `json:"businessLineId,omitempty"`
+	SkipBusinessLineDefault                 bool                               `json:"skipBusinessLineDefault,omitempty"`
+	Title                                   string                             `json:"title"`
+	Values                                  map[string]json.RawMessage         `json:"values,omitempty"`
+	OwnerID                                 string                             `json:"ownerId,omitempty"`
+	OwnerNodeID                             string                             `json:"ownerNodeId,omitempty"`
+	AssigneeIDs                             []string                           `json:"assigneeIds,omitempty"`
+	Schedule                                *Schedule                          `json:"schedule,omitempty"`
+	WorkflowID                              string                             `json:"workflowId,omitempty"`
+	RoleAssignments                         map[string][]string                `json:"roleAssignments,omitempty"`
+	RoleAppearanceOverrides                 map[string]bool                    `json:"roleAppearanceOverrides,omitempty"`
+	TaskTemplate                            *CreateRecordTaskTemplateInput     `json:"taskTemplate,omitempty"`
+	InitialLinks                            []CreateRecordInitialLink          `json:"initialLinks,omitempty"`
+	CrossSpaceFieldValues                   map[string][]CrossSpaceFieldValue  `json:"crossSpaceFieldValues,omitempty"`
+	CrossSpaceRelatedView                   *CreateRecordCrossSpaceRelatedView `json:"crossSpaceRelatedView,omitempty"`
+}
+
+// UpdateWorkItemInput is the public work-item update command guarded by the
+// scoped work-item revision.
+type UpdateWorkItemInput struct {
+	ExpectedConfigRevision  *int64                     `json:"expectedConfigRevision,omitempty"`
+	Title                   *string                    `json:"title,omitempty"`
+	BusinessLineID          *string                    `json:"businessLineId,omitempty"`
+	Values                  map[string]json.RawMessage `json:"values,omitempty"`
+	Status                  *string                    `json:"status,omitempty"`
+	AssigneeIDs             []string                   `json:"assigneeIds,omitempty"`
+	Schedule                *Schedule                  `json:"schedule,omitempty"`
+	RoleAssignments         map[string][]string        `json:"roleAssignments,omitempty"`
+	RoleAppearanceOverrides map[string]bool            `json:"roleAppearanceOverrides,omitempty"`
+	TransitionValues        map[string]json.RawMessage `json:"transitionValues,omitempty"`
+	Revision                WorkItemRevision           `json:"revision"`
+}
+
+// RecordRecycleBinEntry is one soft-deleted work item visible to the caller.
+type RecordRecycleBinEntry struct {
+	ID                string           `json:"id"`
+	TypeID            string           `json:"typeId"`
+	Title             string           `json:"title"`
+	DisplayCode       string           `json:"displayCode,omitempty"`
+	Revision          WorkItemRevision `json:"revision"`
+	DeletedAt         time.Time        `json:"deletedAt"`
+	DeletedByMemberID string           `json:"deletedByMemberId,omitempty"`
+	ArchivedAt        *time.Time       `json:"archivedAt,omitempty"`
+}
+
+// RecordRecycleBinPage is one page of the project work-item recycle bin.
+type RecordRecycleBinPage struct {
+	Items      []RecordRecycleBinEntry `json:"items"`
+	NextCursor string                  `json:"nextCursor,omitempty"`
+}
+
+// WorkItemBatchItem identifies one batch target and its scoped revision.
+type WorkItemBatchItem struct {
+	ID       string           `json:"id"`
+	Revision WorkItemRevision `json:"revision,omitempty"`
+}
+
+// WorkItemBatchResult reports the revisions written by a batch command.
+type WorkItemBatchResult struct {
+	ConfigRevision int64               `json:"configRevision"`
+	Items          []WorkItemBatchItem `json:"items"`
+}
+
+// RecordBatchUpdateInput applies the same field, assignee, and schedule change
+// to up to 50 work items.
+type RecordBatchUpdateInput struct {
+	ExpectedConfigRevision int64                      `json:"expectedConfigRevision"`
+	Items                  []WorkItemBatchItem        `json:"items"`
+	Values                 map[string]json.RawMessage `json:"values,omitempty"`
+	AssigneeIDs            []string                   `json:"assigneeIds,omitempty"`
+	Schedule               *Schedule                  `json:"schedule,omitempty"`
+	PreviewHash            string                     `json:"previewHash,omitempty"`
+	IdempotencyKey         string                     `json:"-"`
+}
+
+// RecordBatchUpdatePreviewItem reports whether one batch target can change.
+type RecordBatchUpdatePreviewItem struct {
+	ID          string `json:"id"`
+	Allowed     bool   `json:"allowed"`
+	WillArchive bool   `json:"willArchive,omitempty"`
+	Code        string `json:"code,omitempty"`
+	Message     string `json:"message,omitempty"`
+}
+
+// RecordBatchUpdatePreview is the dry-run result of a batch command.
+type RecordBatchUpdatePreview struct {
+	ConfigRevision int64                          `json:"configRevision"`
+	CanApply       bool                           `json:"canApply"`
+	Items          []RecordBatchUpdatePreviewItem `json:"items"`
+	PreviewHash    string                         `json:"previewHash,omitempty"`
+}
+
+// RecordBatchTransitionItem moves one work item to a target status.
+type RecordBatchTransitionItem struct {
+	ID               string                     `json:"id"`
+	Revision         WorkItemRevision           `json:"revision"`
+	Status           string                     `json:"status"`
+	TransitionValues map[string]json.RawMessage `json:"transitionValues,omitempty"`
+}
+
+// RecordBatchTransitionInput transitions up to 50 work items.
+type RecordBatchTransitionInput struct {
+	ExpectedConfigRevision int64                       `json:"expectedConfigRevision"`
+	Items                  []RecordBatchTransitionItem `json:"items"`
+	PreviewHash            string                      `json:"previewHash,omitempty"`
+	IdempotencyKey         string                      `json:"-"`
+}
+
+// RecordBatchLifecycleInput archives, restores, deletes, or recovers up to 50 work items.
+type RecordBatchLifecycleInput struct {
+	Action                 string              `json:"action"`
+	ExpectedConfigRevision int64               `json:"expectedConfigRevision"`
+	Items                  []WorkItemBatchItem `json:"items"`
+	PreviewHash            string              `json:"previewHash,omitempty"`
+	IdempotencyKey         string              `json:"-"`
+}
+
+// RecordBatchLifecyclePreviewItem reports whether one lifecycle target can change.
+type RecordBatchLifecyclePreviewItem struct {
+	ID         string `json:"id"`
+	Allowed    bool   `json:"allowed"`
+	WillChange bool   `json:"willChange,omitempty"`
+	Code       string `json:"code,omitempty"`
+	Message    string `json:"message,omitempty"`
+}
+
+// RecordBatchLifecyclePreview is the dry-run result of a batch lifecycle command.
+type RecordBatchLifecyclePreview struct {
+	Action         string                            `json:"action"`
+	ConfigRevision int64                             `json:"configRevision"`
+	CanApply       bool                              `json:"canApply"`
+	Items          []RecordBatchLifecyclePreviewItem `json:"items"`
+	ExecutionOrder []string                          `json:"executionOrder,omitempty"`
+	PreviewHash    string                            `json:"previewHash,omitempty"`
+}
+
+// RecordBatchLifecycleResult reports the revisions written by a batch lifecycle command.
+type RecordBatchLifecycleResult struct {
+	Action         string              `json:"action"`
+	ConfigRevision int64               `json:"configRevision"`
+	Items          []WorkItemBatchItem `json:"items"`
+}
+
+// RecordNodeActionInput is one member command on a work-item node.
+type RecordNodeActionInput struct {
+	Revision     RecordNodeRevision         `json:"revision"`
+	Attempt      int                        `json:"attempt"`
+	Action       string                     `json:"action"`
+	TargetNodeID string                     `json:"targetNodeId,omitempty"`
+	Reason       string                     `json:"reason,omitempty"`
+	Values       map[string]json.RawMessage `json:"values,omitempty"`
+	// ConclusionID and Comment are the confirming owner's personal conclusion on a review node.
+	ConclusionID string `json:"conclusionId,omitempty"`
+	Comment      string `json:"comment,omitempty"`
+	// OverallConclusionID is chosen by the vote that completes an independent review, or by an override.
+	OverallConclusionID string `json:"overallConclusionId,omitempty"`
+}
+
+// RecordBatchNodeActionItem is one node command inside a batch node intent.
+type RecordBatchNodeActionItem struct {
+	ID     string `json:"id"`
+	NodeID string `json:"nodeId"`
+	RecordNodeActionInput
+}
+
+// RecordBatchNodeActionInput confirms or returns nodes on up to 50 work items.
+type RecordBatchNodeActionInput struct {
+	ExpectedConfigRevision int64                       `json:"expectedConfigRevision"`
+	Items                  []RecordBatchNodeActionItem `json:"items"`
+	PreviewHash            string                      `json:"previewHash,omitempty"`
+	IdempotencyKey         string                      `json:"-"`
+}
+
+// RecordNodeIntentReceipt acknowledges an accepted member node intent.
+type RecordNodeIntentReceipt struct {
+	ID         string    `json:"id"`
+	AcceptedAt time.Time `json:"acceptedAt"`
+	ExpiresAt  time.Time `json:"expiresAt,omitzero"`
+}
+
+// SetRecordNodeAssigneesInput replaces one node's assignees or linked role members.
+type SetRecordNodeAssigneesInput struct {
+	Revision  RecordNodeRevision `json:"revision"`
+	MemberIDs []string           `json:"memberIds"`
+	RoleID    string             `json:"roleId,omitempty"`
+}
+
+// RecordWorkflowMigrationNodeMapping maps a source node onto a target node.
+type RecordWorkflowMigrationNodeMapping struct {
+	SourceNodeID string `json:"sourceNodeId"`
+	TargetNodeID string `json:"targetNodeId"`
+}
+
+// RecordWorkflowMigrationRoleMapping maps a source role onto a target role.
+type RecordWorkflowMigrationRoleMapping struct {
+	SourceRoleID string `json:"sourceRoleId"`
+	TargetRoleID string `json:"targetRoleId"`
+}
+
+// RecordWorkflowMigrationRecordInput selects one record and its migration target.
+type RecordWorkflowMigrationRecordInput struct {
+	RecordID         string                               `json:"recordId"`
+	ExpectedRevision WorkItemRevision                     `json:"expectedRevision,omitempty"`
+	TargetWorkflowID string                               `json:"targetWorkflowId,omitempty"`
+	TargetStatusID   string                               `json:"targetStatusId,omitempty"`
+	NodeMappings     []RecordWorkflowMigrationNodeMapping `json:"nodeMappings,omitempty"`
+	CompleteNodeIDs  []string                             `json:"completeNodeIds,omitempty"`
+	RoleMappings     []RecordWorkflowMigrationRoleMapping `json:"roleMappings,omitempty"`
+}
+
+// RecordWorkflowMigrationGroupMapping applies one choice to a migration group.
+type RecordWorkflowMigrationGroupMapping struct {
+	GroupID  string `json:"groupId"`
+	TargetID string `json:"targetId,omitempty"`
+	Complete bool   `json:"complete,omitempty"`
+}
+
+// RecordWorkflowMigrationInput migrates records onto another workflow.
+type RecordWorkflowMigrationInput struct {
+	ExpectedConfigRevision int64                                 `json:"expectedConfigRevision"`
+	Records                []RecordWorkflowMigrationRecordInput  `json:"records"`
+	GroupMappings          []RecordWorkflowMigrationGroupMapping `json:"groupMappings,omitempty"`
+}
+
+// RecordWorkflowMigrationOption is one selectable workflow, status, role, or node.
+type RecordWorkflowMigrationOption struct {
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	Automatic bool   `json:"automatic,omitempty"`
+}
+
+// RecordWorkflowMigrationNodeChange describes how one node moves.
+type RecordWorkflowMigrationNodeChange struct {
+	SourceNodeID string `json:"sourceNodeId,omitempty"`
+	TargetNodeID string `json:"targetNodeId,omitempty"`
+	SourceName   string `json:"sourceName,omitempty"`
+	TargetName   string `json:"targetName,omitempty"`
+	SourceState  string `json:"sourceState,omitempty"`
+	Action       string `json:"action"`
+	State        string `json:"state,omitempty"`
+	Disposition  string `json:"disposition,omitempty"`
+}
+
+// RecordWorkflowMigrationRoleChange describes how one role's members move.
+type RecordWorkflowMigrationRoleChange struct {
+	SourceRoleID string `json:"sourceRoleId"`
+	SourceName   string `json:"sourceName"`
+	TargetRoleID string `json:"targetRoleId,omitempty"`
+	TargetName   string `json:"targetName,omitempty"`
+	MemberCount  int    `json:"memberCount"`
+}
+
+// RecordWorkflowMigrationItem is the preview of one record migration.
+type RecordWorkflowMigrationItem struct {
+	RecordID         string           `json:"recordId"`
+	Title            string           `json:"title"`
+	RecordRevision   WorkItemRevision `json:"recordRevision,omitempty"`
+	SourceWorkflowID string           `json:"sourceWorkflowId,omitempty"`
+	TargetWorkflowID string           `json:"targetWorkflowId,omitempty"`
+	// SourceConfigRevision is the project configuration revision whose flow the item runs on.
+	SourceConfigRevision int64                               `json:"sourceConfigRevision,omitempty"`
+	SourceStatusID       string                              `json:"sourceStatusId"`
+	TargetStatusID       string                              `json:"targetStatusId,omitempty"`
+	AvailableWorkflows   []RecordWorkflowMigrationOption     `json:"availableWorkflows"`
+	AvailableStatuses    []configmodel.WorkflowStatus        `json:"availableStatuses"`
+	AvailableRoles       []RecordWorkflowMigrationOption     `json:"availableRoles"`
+	SourceNodes          []RecordWorkflowMigrationOption     `json:"sourceNodes"`
+	TargetNodes          []RecordWorkflowMigrationOption     `json:"targetNodes"`
+	NodeChanges          []RecordWorkflowMigrationNodeChange `json:"nodeChanges"`
+	RoleChanges          []RecordWorkflowMigrationRoleChange `json:"roleChanges"`
+	Issues               []configmodel.ConfigurationIssue    `json:"issues"`
+	Action               string                              `json:"action"`
+}
+
+// RecordWorkflowMigrationGroup collects records that share one mapping choice.
+type RecordWorkflowMigrationGroup struct {
+	ID               string                          `json:"id"`
+	Kind             string                          `json:"kind"`
+	TypeID           string                          `json:"typeId"`
+	SourceWorkflowID string                          `json:"sourceWorkflowId,omitempty"`
+	TargetWorkflowID string                          `json:"targetWorkflowId,omitempty"`
+	SourceID         string                          `json:"sourceId"`
+	SourceName       string                          `json:"sourceName"`
+	RecordIDs        []string                        `json:"recordIds"`
+	Targets          []RecordWorkflowMigrationOption `json:"targets"`
+	CanComplete      bool                            `json:"canComplete,omitempty"`
+}
+
+// RecordWorkflowMigrationPreview is the dry-run result of a workflow migration.
+type RecordWorkflowMigrationPreview struct {
+	ProjectConfigRevision int64                          `json:"projectConfigRevision"`
+	Items                 []RecordWorkflowMigrationItem  `json:"items"`
+	Groups                []RecordWorkflowMigrationGroup `json:"groups"`
+	CanApply              bool                           `json:"canApply"`
+	PreviewHash           string                         `json:"previewHash,omitempty"`
+}
+
+// RecordWorkflowMigrationResult reports migrated records and outcomes.
+type RecordWorkflowMigrationResult struct {
+	Items    []Record                         `json:"items"`
+	Outcomes []RecordWorkflowMigrationOutcome `json:"outcomes"`
+}

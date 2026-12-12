@@ -4,14 +4,14 @@ import (
 	"slices"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/viewscontract"
 	"ones.local/backend/internal/domain/identity"
 	"ones.local/backend/internal/domain/openplatform"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/testworld/searchfixture"
-	"ones.local/backend/internal/viewskit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
+	"ones.local/backend/internal/tools/testworld/searchfixture"
 )
 
 func catalogSearchGroup(t *testing.T, result searchfixture.GlobalSearchResult, category string) searchfixture.SearchGroup {
@@ -74,28 +74,28 @@ func TestGlobalSearchCatalogViewsAndProjectsRespectLiveAccessOnPostgres(t *testi
 	must(t, err)
 	_, err = repo.Definition.SetProjectMember(ctx, definitionActorForAPITest(t, admin), project.ID, outsider.MemberID, "viewer")
 	must(t, err)
-	groupAccess := viewskit.ViewAccessSettings{Mode: "restricted", GroupGrants: []viewskit.ViewAccessGroupGrant{
+	groupAccess := viewscontract.ViewAccessSettings{Mode: "restricted", GroupGrants: []viewscontract.ViewAccessGroupGrant{
 		{GroupID: group.ID, Role: "viewer"},
 	}}
-	private, err := repo.Views.CreateView(ctx, viewFixtureActor(t, reader), project.ID, viewskit.ViewInput{
+	private, err := repo.Views.CreateView(ctx, viewFixtureActor(t, reader), project.ID, viewscontract.ViewInput{
 		Name: query + "个人视图", TypeID: "bug", Visibility: "private", Mode: "list",
 	})
 	must(t, err)
-	shared, err := repo.Views.CreateView(ctx, viewFixtureActor(t, admin), project.ID, viewskit.ViewInput{
+	shared, err := repo.Views.CreateView(ctx, viewFixtureActor(t, admin), project.ID, viewscontract.ViewInput{
 		Name: query + "共享视图", TypeID: "bug", Visibility: "shared", Mode: "list",
 	})
 	must(t, err)
-	restricted, err := repo.Views.CreateView(ctx, viewFixtureActor(t, admin), project.ID, viewskit.ViewInput{
+	restricted, err := repo.Views.CreateView(ctx, viewFixtureActor(t, admin), project.ID, viewscontract.ViewInput{
 		Name: query + "组内视图", TypeID: "bug", Visibility: "shared", Mode: "list", Access: &groupAccess,
 	})
 	must(t, err)
-	hiddenType, err := repo.Views.CreateView(ctx, viewFixtureActor(t, admin), project.ID, viewskit.ViewInput{
+	hiddenType, err := repo.Views.CreateView(ctx, viewFixtureActor(t, admin), project.ID, viewscontract.ViewInput{
 		Name: query + "类型受限视图", TypeID: "sealed", Visibility: "shared", Mode: "list",
 	})
 	must(t, err)
-	panorama, err := repo.Views.CreatePanoramaView(ctx, viewFixtureActor(t, admin), viewskit.PanoramaViewInput{
+	panorama, err := repo.Views.CreatePanoramaView(ctx, viewFixtureActor(t, admin), viewscontract.PanoramaViewInput{
 		Name: query + "空间全景", SpaceID: project.SpaceID, Visibility: "shared", Access: &groupAccess,
-		Sources: []viewskit.PanoramaViewSource{{ProjectID: project.ID, TypeID: "bug"}},
+		Sources: []viewscontract.PanoramaViewSource{{ProjectID: project.ID, TypeID: "bug"}},
 	})
 	must(t, err)
 
@@ -192,30 +192,30 @@ func TestGlobalSearchCatalogChartsFollowOwnerAndApplicationAccessOnPostgres(t *t
 	must(t, err)
 	_, err = repo.Definition.SetSpaceMember(ctx, definitionActorForAPITest(t, admin), project.SpaceID, reader.MemberID, "member")
 	must(t, err)
-	view, err := repo.Views.CreateView(ctx, viewFixtureActor(t, admin), project.ID, viewskit.ViewInput{
+	view, err := repo.Views.CreateView(ctx, viewFixtureActor(t, admin), project.ID, viewscontract.ViewInput{
 		Name: "指标公开视图", TypeID: "bug", Visibility: "shared", Mode: "metrics",
 	})
 	must(t, err)
-	panorama, err := repo.Views.CreatePanoramaView(ctx, viewFixtureActor(t, admin), viewskit.PanoramaViewInput{
+	panorama, err := repo.Views.CreatePanoramaView(ctx, viewFixtureActor(t, admin), viewscontract.PanoramaViewInput{
 		Name: "指标全景视图", SpaceID: project.SpaceID, Visibility: "shared",
-		Sources: []viewskit.PanoramaViewSource{{ProjectID: project.ID, TypeID: "bug"}, {ProjectID: source.ID, TypeID: "bug"}},
+		Sources: []viewscontract.PanoramaViewSource{{ProjectID: project.ID, TypeID: "bug"}, {ProjectID: source.ID, TypeID: "bug"}},
 	})
 	must(t, err)
-	board, err := repo.Views.CreateMetricBoard(ctx, viewFixtureActor(t, admin), viewskit.MetricBoardScope{ProjectID: project.ID}, viewskit.MetricBoardInput{Name: "指标项目看板"})
+	board, err := repo.Views.CreateMetricBoard(ctx, viewFixtureActor(t, admin), viewscontract.MetricBoardScope{ProjectID: project.ID}, viewscontract.MetricBoardInput{Name: "指标项目看板"})
 	must(t, err)
-	spaceBoard, err := repo.Views.CreateMetricBoard(ctx, viewFixtureActor(t, admin), viewskit.MetricBoardScope{SpaceID: project.SpaceID}, viewskit.MetricBoardInput{Name: "指标空间看板"})
+	spaceBoard, err := repo.Views.CreateMetricBoard(ctx, viewFixtureActor(t, admin), viewscontract.MetricBoardScope{SpaceID: project.SpaceID}, viewscontract.MetricBoardInput{Name: "指标空间看板"})
 	must(t, err)
-	chartInput := func(name string) viewskit.MetricChartInput {
-		return viewskit.MetricChartInput{Name: name, Display: viewskit.MetricChartDisplay{Type: "indicator"},
-			Query: viewskit.PanoramaMetricQueryInput{Measures: []viewskit.PanoramaMetricMeasure{{ID: "count", Operation: "count"}}}}
+	chartInput := func(name string) viewscontract.MetricChartInput {
+		return viewscontract.MetricChartInput{Name: name, Display: viewscontract.MetricChartDisplay{Type: "indicator"},
+			Query: viewscontract.PanoramaMetricQueryInput{Measures: []viewscontract.PanoramaMetricMeasure{{ID: "count", Operation: "count"}}}}
 	}
 	viewChart, err := repo.Views.CreateProjectViewMetricChart(ctx, viewFixtureActor(t, admin), project.ID, view.ID, chartInput("指标视图数量"))
 	must(t, err)
 	panoramaChart, err := repo.Views.CreatePanoramaMetricChart(ctx, viewFixtureActor(t, admin), panorama.ID, chartInput("指标跨空间汇总"))
 	must(t, err)
-	boardChart, err := repo.Views.CreateMetricBoardChart(ctx, viewFixtureActor(t, admin), board.ID, viewskit.MetricBoardChartInput{
+	boardChart, err := repo.Views.CreateMetricBoardChart(ctx, viewFixtureActor(t, admin), board.ID, viewscontract.MetricBoardChartInput{
 		MetricChartInput: chartInput("指标看板数量"),
-		Source:           viewskit.MetricBoardChartSource{Kind: "project", ProjectID: project.ID},
+		Source:           viewscontract.MetricBoardChartSource{Kind: "project", ProjectID: project.ID},
 	})
 	must(t, err)
 	assertCatalogSearchTitle(t, db, admin.TenantID, "", "chart", boardChart.ID, boardChart.Name)
@@ -281,10 +281,10 @@ func TestGlobalSearchCatalogChartsFollowOwnerAndApplicationAccessOnPostgres(t *t
 	must(t, err)
 	assertSearchItemIDs(t, charts(app, panoramaChart.Name), 1, panoramaChart.ID)
 	hidden := newSearchAcceptanceProject(t, repo, admin, "未发布到图表的隐藏来源", projectfixture.SampleDefinition())
-	sources := []viewskit.PanoramaViewSource{
+	sources := []viewscontract.PanoramaViewSource{
 		{ProjectID: project.ID, TypeID: "bug"}, {ProjectID: source.ID, TypeID: "bug"}, {ProjectID: hidden.ID, TypeID: "bug"},
 	}
-	_, err = repo.Views.UpdatePanoramaView(ctx, viewFixtureActor(t, admin), panorama.ID, viewskit.PanoramaViewEditInput{Revision: panorama.Revision, Sources: &sources})
+	_, err = repo.Views.UpdatePanoramaView(ctx, viewFixtureActor(t, admin), panorama.ID, viewscontract.PanoramaViewEditInput{Revision: panorama.Revision, Sources: &sources})
 	must(t, err)
 	assertSearchItemIDs(t, charts(app, panoramaChart.Name), 1, panoramaChart.ID)
 
@@ -296,17 +296,17 @@ func TestGlobalSearchCatalogChartsFollowOwnerAndApplicationAccessOnPostgres(t *t
 	must(t, repo.OpenPlatform.RemoveApplicationProjectGrant(ctx, identityTestSubject(t, admin), admin.RequestID, credential.Installation.ID, source.ID))
 	assertSearchItemIDs(t, charts(app, panoramaChart.Name), 0)
 
-	_, err = repo.Views.UpdateProjectViewAccess(ctx, viewFixtureActor(t, admin), project.ID, view.ID, viewskit.ViewAccessInput{
-		Revision: view.Revision, ViewAccessSettings: viewskit.ViewAccessSettings{Mode: "restricted"},
+	_, err = repo.Views.UpdateProjectViewAccess(ctx, viewFixtureActor(t, admin), project.ID, view.ID, viewscontract.ViewAccessInput{
+		Revision: view.Revision, ViewAccessSettings: viewscontract.ViewAccessSettings{Mode: "restricted"},
 	})
 	must(t, err)
 	assertSearchItemIDs(t, charts(reader, viewChart.Name), 0)
 	assertSearchItemIDs(t, charts(app, viewChart.Name), 0)
 	assertSearchItemIDs(t, charts(admin, viewChart.Name), 1, viewChart.ID)
 
-	access, err := repo.Views.UpdateMetricBoardAccess(ctx, viewFixtureActor(t, admin), board.ID, viewskit.ViewAccessInput{
-		Revision: board.Revision, ViewAccessSettings: viewskit.ViewAccessSettings{
-			Mode: "restricted", Grants: []viewskit.ViewAccessGrant{{MemberID: reader.MemberID, Role: "viewer"}},
+	access, err := repo.Views.UpdateMetricBoardAccess(ctx, viewFixtureActor(t, admin), board.ID, viewscontract.ViewAccessInput{
+		Revision: board.Revision, ViewAccessSettings: viewscontract.ViewAccessSettings{
+			Mode: "restricted", Grants: []viewscontract.ViewAccessGrant{{MemberID: reader.MemberID, Role: "viewer"}},
 		},
 	})
 	must(t, err)

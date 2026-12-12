@@ -22,19 +22,19 @@ import (
 	"github.com/jackc/pgx/v5/stdlib"
 
 	"ones.local/backend/internal/api"
-	"ones.local/backend/internal/crossspacekit"
-	"ones.local/backend/internal/definitionkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	queryworkitem "ones.local/backend/internal/app/query/workitem"
+	"ones.local/backend/internal/contracts/crossspacecontract"
+	"ones.local/backend/internal/contracts/definitioncontract"
+	"ones.local/backend/internal/contracts/identitycontract"
+	"ones.local/backend/internal/contracts/viewscontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	domainidentity "ones.local/backend/internal/domain/identity"
 	domain "ones.local/backend/internal/domain/openplatform"
 	domainworkitem "ones.local/backend/internal/domain/workitem"
-	"ones.local/backend/internal/identitycontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	platformdb "ones.local/backend/internal/platform/db"
 	platformschema "ones.local/backend/internal/platform/schema"
-	queryworkitem "ones.local/backend/internal/query/workitem"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/viewskit"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
 )
 
 func TestWorkItemConfigurationHTTPOnPostgres(t *testing.T) {
@@ -100,14 +100,14 @@ func TestWorkItemConfigurationHTTPOnPostgres(t *testing.T) {
 	outsiderAuth := authFor(createMember("空间外成员", "delivery-outsider").ID)
 	reviewGroup := configurationHTTPDecode[identitycontract.TenantPermissionGroup](h, http.MethodPost, "/open/v1/tenant/permission-groups", adminAuth,
 		domainidentity.CreateTenantPermissionGroupInput{Name: "保密交付评审组", MemberIDs: []string{admin.MemberID}}, http.StatusCreated)
-	createSpace := func(name string) definitionkit.Space {
+	createSpace := func(name string) definitioncontract.Space {
 		t.Helper()
-		return configurationHTTPDecode[definitionkit.Space](h, http.MethodPost, spaces, adminAuth, map[string]string{"name": name}, http.StatusCreated)
+		return configurationHTTPDecode[definitioncontract.Space](h, http.MethodPost, spaces, adminAuth, map[string]string{"name": name}, http.StatusCreated)
 	}
 	engineering := createSpace("软件研发")
 	operations := createSpace("发布运营")
 	engineeringPath, operationsPath := spaces+"/"+engineering.ID, spaces+"/"+operations.ID
-	first := configurationHTTPDecode[definitionkit.Project](h, http.MethodPost, projects, adminAuth,
+	first := configurationHTTPDecode[definitioncontract.Project](h, http.MethodPost, projects, adminAuth,
 		configmodel.CreateProjectInput{Name: "客户端迭代", SpaceID: engineering.ID}, http.StatusCreated)
 	firstDefinition := h.definitionDraft(adminAuth, first.ID)
 	initial := firstDefinition.read().Configuration
@@ -116,7 +116,7 @@ func TestWorkItemConfigurationHTTPOnPostgres(t *testing.T) {
 	}
 	engineeringConfig := workItemDeliveryDefinition("engineering", "研发任务", "填写这项研发任务的交付状态。")
 	engineeringConfig.Fields = append(engineeringConfig.Fields, configmodel.ProjectField{ID: groupReviewFieldID, Key: groupReviewFieldID,
-		Name: "评审组结果", Kind: "select", Options: []crossspacekit.CandidateFieldOption{{ID: "review-complete", Label: "内部通过"}}})
+		Name: "评审组结果", Kind: "select", Options: []crossspacecontract.CandidateFieldOption{{ID: "review-complete", Label: "内部通过"}}})
 	engineeringConfig.Types[0].FieldBindings = append(engineeringConfig.Types[0].FieldBindings,
 		configmodel.ProjectFieldBinding{FieldID: groupReviewFieldID, ReadGroupIDs: []string{reviewGroup.ID}})
 	engineeringConfig.Types = append(engineeringConfig.Types, configmodel.ProjectWorkItemType{ID: groupReviewTypeID, Key: groupReviewTypeID,
@@ -124,7 +124,7 @@ func TestWorkItemConfigurationHTTPOnPostgres(t *testing.T) {
 		WorkflowIDs: []string{"delivery-flow"}, DefaultWorkflowID: "delivery-flow"})
 	engineeringConfig.Fields = append(engineeringConfig.Fields,
 		configmodel.ProjectField{ID: releasePackageFieldID, Key: "release-channel", Name: "发布通道",
-			Kind: "select", Options: []crossspacekit.CandidateFieldOption{{ID: "package-ready", Label: "预生产"}, {ID: "package-waiting", Label: "待分配"}}},
+			Kind: "select", Options: []crossspacecontract.CandidateFieldOption{{ID: "package-ready", Label: "预生产"}, {ID: "package-waiting", Label: "待分配"}}},
 		configmodel.ProjectField{ID: releasePackageRankID, Key: releasePackageRankKey, Name: "内部打包顺序", Kind: "number"})
 	engineeringConfig.Workflows = append(engineeringConfig.Workflows, configmodel.ProjectWorkflow{ID: "package-flow", Key: "package-flow", Name: "发布包流程",
 		InitialStatusID: "package-queued", Statuses: []configmodel.WorkflowStatus{
@@ -154,9 +154,9 @@ func TestWorkItemConfigurationHTTPOnPostgres(t *testing.T) {
 	operationsConfig := workItemDeliveryDefinition("operations", "发布检查", "填写发布检查的交付状态。")
 	for _, field := range []configmodel.ProjectField{
 		{ID: operationsApprovalFieldID, Key: operationsApprovalFieldKey, Name: "发布批准状态", Kind: "select",
-			Options: []crossspacekit.CandidateFieldOption{{ID: "approval-ready", Label: "发布就绪"}, {ID: "approval-waiting", Label: "暂缓"}}},
+			Options: []crossspacecontract.CandidateFieldOption{{ID: "approval-ready", Label: "发布就绪"}, {ID: "approval-waiting", Label: "暂缓"}}},
 		{ID: operationsRolloutFieldID, Key: operationsRolloutFieldKey, Name: "上线准备状态", Kind: "select",
-			Options: []crossspacekit.CandidateFieldOption{{ID: "rollout-open", Label: "可上线"}, {ID: "rollout-hold", Label: "暂停上线"}}},
+			Options: []crossspacecontract.CandidateFieldOption{{ID: "rollout-open", Label: "可上线"}, {ID: "rollout-hold", Label: "暂停上线"}}},
 	} {
 		operationsConfig.Fields = append(operationsConfig.Fields, field)
 		operationsConfig.Types[0].FieldBindings = append(operationsConfig.Types[0].FieldBindings, configmodel.ProjectFieldBinding{FieldID: field.ID})
@@ -174,7 +174,7 @@ func TestWorkItemConfigurationHTTPOnPostgres(t *testing.T) {
 			ID: templateViewID, Name: "就绪检查", Columns: []configmodel.ProjectRelatedViewColumn{{Kind: "title"}},
 			Sources: []configmodel.ProjectDetailRelatedViewSource{{
 				ID: templateSourceID, Name: "已就绪的发布检查", TypeID: "ticket-operations",
-				Filter: &viewskit.RecordQueryFilter{FieldID: "state-operations", Operator: "eq", Value: json.RawMessage(`"done-operations"`)},
+				Filter: &viewscontract.RecordQueryFilter{FieldID: "state-operations", Operator: "eq", Value: json.RawMessage(`"done-operations"`)},
 			}},
 		}},
 	}}}
@@ -182,10 +182,10 @@ func TestWorkItemConfigurationHTTPOnPostgres(t *testing.T) {
 		configmodel.SaveProjectTemplateDraftInput{DraftRevision: templateDraft.DraftRevision, Name: template.Name, Definition: &operationsConfig}, http.StatusOK)
 	templateRelease := configurationHTTPDecode[configmodel.ProjectTemplateRelease](h, http.MethodPost, templateDraftPath+":publish", adminAuth,
 		map[string]int64{"draftRevision": templateDraft.DraftRevision}, http.StatusOK)
-	second := configurationHTTPDecode[definitionkit.Project](h, http.MethodPost, projects, adminAuth,
+	second := configurationHTTPDecode[definitioncontract.Project](h, http.MethodPost, projects, adminAuth,
 		configmodel.CreateProjectInput{Name: "发布验收", SpaceID: operations.ID, TemplateID: template.ID, TemplateRevision: templateRelease.Revision}, http.StatusCreated)
-	listed := configurationHTTPDecode[struct{ Items []definitionkit.Project }](h, http.MethodGet, projects, adminAuth, nil, http.StatusOK)
-	if !slices.ContainsFunc(listed.Items, func(project definitionkit.Project) bool {
+	listed := configurationHTTPDecode[struct{ Items []definitioncontract.Project }](h, http.MethodGet, projects, adminAuth, nil, http.StatusOK)
+	if !slices.ContainsFunc(listed.Items, func(project definitioncontract.Project) bool {
 		return project.ID == second.ID && project.TemplateID == template.ID && project.TemplateRevision == templateRelease.Revision
 	}) {
 		t.Fatalf("template project did not record its template source: %+v", listed.Items)
@@ -197,16 +197,16 @@ func TestWorkItemConfigurationHTTPOnPostgres(t *testing.T) {
 	siblingPath := projects + "/" + sibling.ID
 	h.request(http.MethodPut, siblingPath+"/members/"+member.ID, adminAuth, map[string]string{"role": "viewer"}, http.StatusOK)
 	createFormPath := firstPath + "/record-types/ticket-engineering/create-form"
-	createForm := configurationHTTPDecode[workitemkit.RecordForm](h, http.MethodGet, createFormPath, memberAuth, nil, http.StatusOK)
+	createForm := configurationHTTPDecode[workitemcontract.RecordForm](h, http.MethodGet, createFormPath, memberAuth, nil, http.StatusOK)
 	assertWorkItemConfigurationHelp(t, createForm, "engineering", "填写这项研发任务的交付状态。", false)
-	templateCreateForm := configurationHTTPDecode[workitemkit.RecordForm](h, http.MethodGet, secondPath+"/record-types/ticket-operations/create-form", adminAuth, nil, http.StatusOK)
+	templateCreateForm := configurationHTTPDecode[workitemcontract.RecordForm](h, http.MethodGet, secondPath+"/record-types/ticket-operations/create-form", adminAuth, nil, http.StatusOK)
 	assertWorkItemConfigurationHelp(t, templateCreateForm, "operations", "填写发布检查的交付状态。", true)
 
 	createRecord := func(path, kind, title string, values map[string]json.RawMessage) domainworkitem.WorkItemSnapshot {
 		t.Helper()
 		record := configurationHTTPDecode[domainworkitem.WorkItemSnapshot](h, http.MethodPost, path+"/records", adminAuth,
-			workitemkit.CreateWorkItemInput{TypeID: kind, Title: title, Values: values}, http.StatusCreated)
-		if !workitemkit.ValidWorkItemID(record.ID) || record.Status != "queued" {
+			workitemcontract.CreateWorkItemInput{TypeID: kind, Title: title, Values: values}, http.StatusCreated)
+		if !workitemcontract.ValidWorkItemID(record.ID) || record.Status != "queued" {
 			t.Fatalf("new record did not use the configured workflow and native identity: %+v", record)
 		}
 		return record
@@ -238,9 +238,9 @@ func TestWorkItemConfigurationHTTPOnPostgres(t *testing.T) {
 		options.InitialLink.ExpectedFormID != "feature-detail" || !options.InitialLink.ExpectedAnchorRevision.Valid() {
 		t.Fatalf("create options did not retain the source scope and guarded anchor: %+v", options)
 	}
-	initialCreate := workitemkit.CreateWorkItemInput{TypeID: options.TypeID, Title: "交付验收：错误流程", WorkflowID: "urgent-delivery-flow",
+	initialCreate := workitemcontract.CreateWorkItemInput{TypeID: options.TypeID, Title: "交付验收：错误流程", WorkflowID: "urgent-delivery-flow",
 		Values:                 map[string]json.RawMessage{"state-engineering": json.RawMessage(`"done-engineering"`), "rank-engineering": json.RawMessage(`30.25`)},
-		ExpectedConfigRevision: &options.ExpectedConfigRevision, InitialLinks: []workitemkit.CreateRecordInitialLink{options.InitialLink},
+		ExpectedConfigRevision: &options.ExpectedConfigRevision, InitialLinks: []workitemcontract.CreateRecordInitialLink{options.InitialLink},
 	}
 	h.expectProblem(http.MethodPost, firstPath+"/records", memberAuth, initialCreate, http.StatusConflict, "record_link_view_workflow_mismatch")
 	initialCreate.Title, initialCreate.WorkflowID = "交付验收：客户端", options.DefaultWorkflowID
@@ -263,7 +263,7 @@ func TestWorkItemConfigurationHTTPOnPostgres(t *testing.T) {
 			fields["private-engineering"] = json.RawMessage(`true`)
 		}
 		item := configurationHTTPDecode[domainworkitem.WorkItemSnapshot](h, http.MethodPost, firstPath+"/records", adminAuth,
-			workitemkit.CreateWorkItemInput{TypeID: releasePackageTypeID, Title: title, Values: fields}, http.StatusCreated)
+			workitemcontract.CreateWorkItemInput{TypeID: releasePackageTypeID, Title: title, Values: fields}, http.StatusCreated)
 		if item.Status != "package-queued" || string(item.Values[groupReviewFieldID]) != `"review-complete"` ||
 			string(item.Values[releasePackageRankID]) != `10.5` {
 			t.Fatalf("package did not use its own workflow or persist its confidential field: %+v", item)
@@ -283,28 +283,28 @@ func TestWorkItemConfigurationHTTPOnPostgres(t *testing.T) {
 	remote := createRecord(secondPath, "ticket-operations", "交付验收：发布检查", remoteValues)
 	remoteFiltered := createRecord(secondPath, "ticket-operations", "交付验收：延期检查", values("operations", "later", false))
 	remotePrivate := createRecord(secondPath, "ticket-operations", "交付验收：独立模板保密检查", values("operations", "done", true))
-	detail := configurationHTTPDecode[workitemkit.RecordForm](h, http.MethodGet, firstPath+"/records/"+local.ID+"/detail-form", memberAuth, nil, http.StatusOK)
+	detail := configurationHTTPDecode[workitemcontract.RecordForm](h, http.MethodGet, firstPath+"/records/"+local.ID+"/detail-form", memberAuth, nil, http.StatusOK)
 	assertWorkItemConfigurationHelp(t, detail, "engineering", "填写这项研发任务的交付状态。", false)
-	remoteDetail := configurationHTTPDecode[workitemkit.RecordForm](h, http.MethodGet, secondPath+"/records/"+remote.ID+"/detail-form", memberAuth, nil, http.StatusOK)
+	remoteDetail := configurationHTTPDecode[workitemcontract.RecordForm](h, http.MethodGet, secondPath+"/records/"+remote.ID+"/detail-form", memberAuth, nil, http.StatusOK)
 	assertWorkItemConfigurationHelp(t, remoteDetail, "operations", "填写发布检查的交付状态。", false)
 
 	for _, ticket := range []domainworkitem.WorkItemSnapshot{localFiltered, private} {
 		h.request(http.MethodPost, firstPath+"/links", adminAuth,
-			workitemkit.CreateLinkInput{RelationID: "feature-deliveries", SourceID: anchor.ID, TargetID: ticket.ID}, http.StatusCreated)
+			workitemcontract.CreateLinkInput{RelationID: "feature-deliveries", SourceID: anchor.ID, TargetID: ticket.ID}, http.StatusCreated)
 	}
-	pending := configurationHTTPDecode[crossspacekit.CrossSpaceRelation](h, http.MethodPost, engineeringPath+"/cross-space-relations", adminAuth,
-		crossspacekit.CreateCrossSpaceRelationInput{Name: "关联发布检查", ReverseName: "需求来源",
-			Source: crossspacekit.CrossSpaceRelationEndpoint{SpaceID: engineering.ID, ProjectID: first.ID, TypeID: "feature"},
-			Target: crossspacekit.CrossSpaceRelationEndpoint{SpaceID: operations.ID, ProjectID: second.ID, TypeID: "ticket-operations"}}, http.StatusCreated)
-	relation := configurationHTTPDecode[crossspacekit.CrossSpaceRelation](h, http.MethodPost, operationsPath+"/cross-space-relations/"+pending.ID+":accept", adminAuth,
+	pending := configurationHTTPDecode[crossspacecontract.CrossSpaceRelation](h, http.MethodPost, engineeringPath+"/cross-space-relations", adminAuth,
+		crossspacecontract.CreateCrossSpaceRelationInput{Name: "关联发布检查", ReverseName: "需求来源",
+			Source: crossspacecontract.CrossSpaceRelationEndpoint{SpaceID: engineering.ID, ProjectID: first.ID, TypeID: "feature"},
+			Target: crossspacecontract.CrossSpaceRelationEndpoint{SpaceID: operations.ID, ProjectID: second.ID, TypeID: "ticket-operations"}}, http.StatusCreated)
+	relation := configurationHTTPDecode[crossspacecontract.CrossSpaceRelation](h, http.MethodPost, operationsPath+"/cross-space-relations/"+pending.ID+":accept", adminAuth,
 		map[string]int64{"expectedRevision": pending.Revision}, http.StatusOK)
 	h.request(http.MethodPut, firstPath+"/cross-space-field-bindings", adminAuth,
-		crossspacekit.ReplaceProjectCrossSpaceFieldBindingsInput{ExpectedRevision: 0, Bindings: []crossspacekit.ProjectCrossSpaceFieldBinding{
+		crossspacecontract.ReplaceProjectCrossSpaceFieldBindingsInput{ExpectedRevision: 0, Bindings: []crossspacecontract.ProjectCrossSpaceFieldBinding{
 			{TypeID: "feature", FieldID: "external-deliveries", RelationID: relation.ID},
 		}}, http.StatusOK)
 	for _, ticket := range []domainworkitem.WorkItemSnapshot{remote, remoteFiltered} {
 		h.request(http.MethodPost, anchorPath+"/cross-space-links", adminAuth,
-			crossspacekit.CreateCrossSpaceRecordLinkInput{RelationID: relation.ID, TargetProjectID: second.ID, TargetRecordID: ticket.ID}, http.StatusCreated)
+			crossspacecontract.CreateCrossSpaceRecordLinkInput{RelationID: relation.ID, TargetProjectID: second.ID, TargetRecordID: ticket.ID}, http.StatusCreated)
 	}
 	page := configurationHTTPDecode[domainworkitem.RecordRelatedViewPage](h, http.MethodGet, viewPath, memberAuth, nil, http.StatusOK)
 	assertWorkItemConfigurationRelatedRows(t, page, local.ID, remote.ID)
@@ -343,12 +343,12 @@ func TestWorkItemConfigurationHTTPOnPostgres(t *testing.T) {
 		config := firstDefinition.read().Configuration
 		config.Fields[0].HelpText = "第二版研发交付状态说明。"
 		draft := firstDefinition.save(config)
-		pinned := configurationHTTPDecode[workitemkit.RecordForm](h, http.MethodGet, createFormPath, memberAuth, nil, http.StatusOK)
+		pinned := configurationHTTPDecode[workitemcontract.RecordForm](h, http.MethodGet, createFormPath, memberAuth, nil, http.StatusOK)
 		assertWorkItemConfigurationHelp(t, pinned, "engineering", "填写这项研发任务的交付状态。", false)
 		firstDefinition.publish(draft)
-		adopted := configurationHTTPDecode[workitemkit.RecordForm](h, http.MethodGet, createFormPath, memberAuth, nil, http.StatusOK)
+		adopted := configurationHTTPDecode[workitemcontract.RecordForm](h, http.MethodGet, createFormPath, memberAuth, nil, http.StatusOK)
 		assertWorkItemConfigurationHelp(t, adopted, "engineering", "第二版研发交付状态说明。", false)
-		unchanged := configurationHTTPDecode[workitemkit.RecordForm](h, http.MethodGet, secondPath+"/records/"+remote.ID+"/detail-form", memberAuth, nil, http.StatusOK)
+		unchanged := configurationHTTPDecode[workitemcontract.RecordForm](h, http.MethodGet, secondPath+"/records/"+remote.ID+"/detail-form", memberAuth, nil, http.StatusOK)
 		assertWorkItemConfigurationHelp(t, unchanged, "operations", "填写发布检查的交付状态。", false)
 	})
 }
@@ -382,7 +382,7 @@ func workItemDeliveryDefinition(namespace, ticketName, help string) configmodel.
 			}},
 		}},
 		Fields: []configmodel.ProjectField{
-			{ID: state, Key: "delivery-state", Name: "交付状态", HelpText: help, Kind: "select", Options: []crossspacekit.CandidateFieldOption{
+			{ID: state, Key: "delivery-state", Name: "交付状态", HelpText: help, Kind: "select", Options: []crossspacecontract.CandidateFieldOption{
 				{ID: "done-" + namespace, Label: "发布就绪"}, {ID: "later-" + namespace, Label: "暂缓"},
 			}},
 			{ID: notes, Key: "review-notes", Name: "内部评审说明", HelpText: "仅评审负责人查看。", Kind: "text"},
@@ -421,9 +421,9 @@ func addWorkItemDeliveryRelationshipView(config *configmodel.ProjectDefinition) 
 		Sources: []configmodel.ProjectDetailRelatedViewSource{
 			{ID: "engineering", Name: "研发任务", RelationID: relation, Direction: "outbound",
 				WorkflowIDs: []string{"delivery-flow"},
-				Filter:      &viewskit.RecordQueryFilter{FieldID: "state-engineering", Operator: "eq", Value: json.RawMessage(`"done-engineering"`)}},
+				Filter:      &viewscontract.RecordQueryFilter{FieldID: "state-engineering", Operator: "eq", Value: json.RawMessage(`"done-engineering"`)}},
 			{ID: "operations", Name: "发布检查", CrossSpaceFieldID: slot,
-				CrossSpaceFilter: &crossspacekit.CrossSpaceRelatedViewFilter{FieldKey: "delivery-state", FieldKind: "select", Operator: "eq", Value: json.RawMessage(`"发布就绪"`)}},
+				CrossSpaceFilter: &crossspacecontract.CrossSpaceRelatedViewFilter{FieldKey: "delivery-state", FieldKind: "select", Operator: "eq", Value: json.RawMessage(`"发布就绪"`)}},
 		},
 	}
 	typedView := configmodel.ProjectDetailRelatedView{ID: workItemConfigurationTypedViewID, Name: "研发交付清单",
@@ -439,12 +439,12 @@ func addWorkItemDeliveryRelationshipView(config *configmodel.ProjectDefinition) 
 	})
 }
 
-func assertWorkItemConfigurationHelp(t *testing.T, form workitemkit.RecordForm, namespace, help string, notesAllowed bool) {
+func assertWorkItemConfigurationHelp(t *testing.T, form workitemcontract.RecordForm, namespace, help string, notesAllowed bool) {
 	t.Helper()
-	found := slices.ContainsFunc(form.Fields, func(field workitemkit.RecordFormField) bool {
+	found := slices.ContainsFunc(form.Fields, func(field workitemcontract.RecordFormField) bool {
 		return field.ID == "state-"+namespace && field.HelpText == help && field.Kind == "select" && field.Required
 	})
-	notes := slices.IndexFunc(form.Fields, func(field workitemkit.RecordFormField) bool {
+	notes := slices.IndexFunc(form.Fields, func(field workitemcontract.RecordFormField) bool {
 		return field.ID == "notes-"+namespace
 	})
 	if !found || (notes >= 0) != notesAllowed || (notesAllowed && form.Fields[notes].HelpText != "仅评审负责人查看。") {
@@ -454,7 +454,7 @@ func assertWorkItemConfigurationHelp(t *testing.T, form workitemkit.RecordForm, 
 
 func assertWorkItemConfigurationRelatedRows(t *testing.T, page domainworkitem.RecordRelatedViewPage, ids ...string) {
 	t.Helper()
-	if len(page.Items) != len(ids) || !slices.ContainsFunc(page.Columns, func(column workitemkit.RecordRelatedViewColumn) bool {
+	if len(page.Items) != len(ids) || !slices.ContainsFunc(page.Columns, func(column workitemcontract.RecordRelatedViewColumn) bool {
 		return column.ID == "delivery-status" && column.Name == "交付状态" && column.FieldKind == "select"
 	}) {
 		t.Fatalf("related view returned unexpected rows or aggregate column: %+v", page)
@@ -472,7 +472,7 @@ func assertWorkItemConfigurationTypedView(h configurationHTTP, auth, viewPath, p
 	h.t.Helper()
 	read := configurationHTTPDecode[domainworkitem.RecordRelatedViewPage](h, http.MethodGet, viewPath, auth, nil, http.StatusOK)
 	sorted := configurationHTTPDecode[domainworkitem.RecordRelatedViewPage](h, http.MethodPost, viewPath+":query", auth,
-		workitemkit.RecordRelatedViewQuery{SortColumnID: "title", SortDirection: "asc"}, http.StatusOK)
+		workitemcontract.RecordRelatedViewQuery{SortColumnID: "title", SortDirection: "asc"}, http.StatusOK)
 	for _, page := range []domainworkitem.RecordRelatedViewPage{read, sorted} {
 		if len(page.Items) != 2 || page.NextCursor != "" {
 			h.t.Fatalf("type and edge sources must yield exactly two distinct authorized rows: %+v", page.Items)
@@ -489,7 +489,7 @@ func assertWorkItemConfigurationTypedView(h configurationHTTP, auth, viewPath, p
 		}
 	}
 	if sorted.Items[0].RecordID != unlinked.ID || read.OperationColumns != nil ||
-		!slices.ContainsFunc(sorted.OperationColumns, func(column workitemkit.RecordRelatedViewColumn) bool { return column.ID == "title" }) {
+		!slices.ContainsFunc(sorted.OperationColumns, func(column workitemcontract.RecordRelatedViewColumn) bool { return column.ID == "title" }) {
 		h.t.Fatalf("sorted type view did not use query operations: %+v", sorted)
 	}
 }
@@ -559,7 +559,7 @@ func assertWorkItemConfigurationReadOnlySource(h configurationHTTP, db *sql.DB, 
 		ExpectedConfigRevision: options.ExpectedConfigRevision, ExpectedFormID: edge.ExpectedFormID, ExpectedAnchorRevision: edge.ExpectedAnchorRevision,
 	}, http.StatusNotFound, unavailable)
 	attach := map[string]any{
-		"items": []crossspacekit.RelatedViewAttachTarget{{ProjectID: projectID, RecordID: unlinked.ID}},
+		"items": []crossspacecontract.RelatedViewAttachTarget{{ProjectID: projectID, RecordID: unlinked.ID}},
 		"localGuard": map[string]any{
 			"expectedConfigRevision": options.ExpectedConfigRevision, "expectedFormId": edge.ExpectedFormID,
 			"expectedAnchorRevision": edge.ExpectedAnchorRevision,
@@ -568,9 +568,9 @@ func assertWorkItemConfigurationReadOnlySource(h configurationHTTP, db *sql.DB, 
 	for _, suffix := range []string{":attach", ":preview-attach"} {
 		h.expectProblem(http.MethodPost, sourcePath+suffix, auth, attach, http.StatusNotFound, unavailable)
 	}
-	h.expectProblem(http.MethodPost, projectPath+"/records", auth, workitemkit.CreateWorkItemInput{
+	h.expectProblem(http.MethodPost, projectPath+"/records", auth, workitemcontract.CreateWorkItemInput{
 		TypeID: options.TypeID, WorkflowID: options.DefaultWorkflowID, Title: "只读来源不能创建",
-		ExpectedConfigRevision: &options.ExpectedConfigRevision, InitialLinks: []workitemkit.CreateRecordInitialLink{edge},
+		ExpectedConfigRevision: &options.ExpectedConfigRevision, InitialLinks: []workitemcontract.CreateRecordInitialLink{edge},
 		Values: map[string]json.RawMessage{"state-engineering": json.RawMessage(`"done-engineering"`)},
 	}, http.StatusNotFound, unavailable)
 	if after := counts(); after != before {
@@ -578,7 +578,7 @@ func assertWorkItemConfigurationReadOnlySource(h configurationHTTP, db *sql.DB, 
 	}
 }
 
-func workItemConfigurationChoiceQuery(h configurationHTTP, auth string, first, second definitionkit.Project, admin bool) queryworkitem.CrossProjectRecordQueryInput {
+func workItemConfigurationChoiceQuery(h configurationHTTP, auth string, first, second definitioncontract.Project, admin bool) queryworkitem.CrossProjectRecordQueryInput {
 	h.t.Helper()
 	query := queryworkitem.CrossProjectRecordQueryInput{Limit: 1,
 		Shared: &queryworkitem.CrossProjectRecordSharedCriteria{TypeKeys: []string{workItemQueryTypeKey}, Search: "交付验收",
@@ -612,7 +612,7 @@ func workItemConfigurationChoiceQuery(h configurationHTTP, auth string, first, s
 			}
 		}
 		field := kind.Fields[fieldIndex]
-		option := slices.IndexFunc(field.Options, func(option crossspacekit.CandidateFieldOption) bool { return option.ID == source.optionID })
+		option := slices.IndexFunc(field.Options, func(option crossspacecontract.CandidateFieldOption) bool { return option.ID == source.optionID })
 		if field.Key != source.fieldKey || field.Name != source.fieldName || field.Kind != "select" ||
 			option < 0 || field.Options[option].Label != source.label {
 			h.t.Fatalf("record schema did not preserve the native field key and option label: %+v", field)
@@ -630,7 +630,7 @@ func workItemConfigurationChoiceQuery(h configurationHTTP, auth string, first, s
 	return query
 }
 
-func workItemConfigurationLocalTypeQuery(h configurationHTTP, auth string, first, second definitionkit.Project,
+func workItemConfigurationLocalTypeQuery(h configurationHTTP, auth string, first, second definitioncontract.Project,
 	local, releasePackage, remote domainworkitem.WorkItemSnapshot) queryworkitem.CrossProjectRecordQueryInput {
 	h.t.Helper()
 	makeTypeQuery := func(schema domainworkitem.ProjectRecordSchema, item domainworkitem.WorkItemSnapshot, fieldID, label, protectedFieldID string) queryworkitem.CrossProjectRecordTypeQuery {
@@ -648,7 +648,7 @@ func workItemConfigurationLocalTypeQuery(h configurationHTTP, auth string, first
 			h.t.Fatalf("record schema returned incorrect field visibility for %s: %+v", item.TypeID, kind)
 		}
 		field := kind.Fields[fieldIndex]
-		optionIndex := slices.IndexFunc(field.Options, func(option crossspacekit.CandidateFieldOption) bool { return option.Label == label })
+		optionIndex := slices.IndexFunc(field.Options, func(option crossspacecontract.CandidateFieldOption) bool { return option.Label == label })
 		statusAvailable := slices.ContainsFunc(kind.Workflows, func(workflow domainworkitem.RecordSchemaWorkflow) bool {
 			return slices.ContainsFunc(workflow.Statuses, func(status configmodel.WorkflowStatus) bool { return status.ID == item.Status })
 		})
@@ -751,11 +751,11 @@ func workItemConfigurationSortTypeQuery(input queryworkitem.CrossProjectRecordQu
 	return input
 }
 
-func workItemConfigurationQueryAcceptance(h configurationHTTP, adminAuth, memberAuth string, first, second definitionkit.Project,
+func workItemConfigurationQueryAcceptance(h configurationHTTP, adminAuth, memberAuth string, first, second definitioncontract.Project,
 	local, releasePackage, remote domainworkitem.WorkItemSnapshot, viewPath string, verifyTypedViews func(string, bool), adopt func()) {
 	h.t.Helper()
 	const queryPath = "/open/v1/records:query"
-	projectScope := func(project definitionkit.Project, namespace string) queryworkitem.CrossRecordProjectQuery {
+	projectScope := func(project definitioncontract.Project, namespace string) queryworkitem.CrossRecordProjectQuery {
 		return queryworkitem.CrossRecordProjectQuery{ProjectID: project.ID, Query: queryworkitem.RecordQueryInput{
 			TypeIDs: []string{"ticket-" + namespace}, Search: "交付验收",
 			Filter: &queryworkitem.RecordQueryFilter{FieldID: "state-" + namespace, Operator: "eq", Value: json.RawMessage(`"done-` + namespace + `"`)},
@@ -850,7 +850,7 @@ func workItemConfigurationQueryAcceptance(h configurationHTTP, adminAuth, member
 		local, releasePackage, remote, local.ID, remote.ID, releasePackage.ID)
 	sortedAnchorPath := "/open/v1/projects/" + second.ID + "/records/" + remote.ID
 	sortedAnchor := configurationHTTPDecode[domainworkitem.WorkItemSnapshot](h, http.MethodGet, sortedAnchorPath, adminAuth, nil, http.StatusOK)
-	updateAnchorRank := func(revision workitemkit.WorkItemRevision, rank json.RawMessage) domainworkitem.WorkItemSnapshot {
+	updateAnchorRank := func(revision workitemcontract.WorkItemRevision, rank json.RawMessage) domainworkitem.WorkItemSnapshot {
 		h.t.Helper()
 		return configurationHTTPDecode[domainworkitem.WorkItemSnapshot](h, http.MethodPatch, sortedAnchorPath, adminAuth,
 			domainworkitem.UpdateWorkItemInput{Revision: revision, Values: map[string]json.RawMessage{"rank-operations": rank}}, http.StatusOK)
@@ -939,7 +939,7 @@ func workItemConfigurationQueryAcceptance(h configurationHTTP, adminAuth, member
 	installation := configurationHTTPDecode[domain.ApplicationInstallationCredential](h, http.MethodPost, "/open/v1/application-installations", adminAuth,
 		domain.InstallApplicationInput{ApplicationID: app.ID, Scopes: scopes}, http.StatusCreated)
 	grantPath := "/open/v1/application-installations/" + installation.Installation.ID + "/projects/"
-	for _, project := range []definitionkit.Project{first, second} {
+	for _, project := range []definitioncontract.Project{first, second} {
 		h.request(http.MethodPut, grantPath+project.ID, adminAuth, map[string]string{"role": "viewer"}, http.StatusOK)
 	}
 	basicAuth := "Basic " + base64.StdEncoding.EncodeToString([]byte(installation.ClientID+":"+installation.ClientSecret))
@@ -977,14 +977,14 @@ func workItemConfigurationQueryAcceptance(h configurationHTTP, adminAuth, member
 	appAnchor, _, _ := strings.Cut(viewPath, "/related-views/")
 	linksPath := appAnchor + "/cross-space-links"
 	h.expectProblem(http.MethodGet, linksPath, projectsOnly, nil, http.StatusForbidden, "insufficient_scope")
-	appLinks := configurationHTTPDecode[crossspacekit.CrossSpaceLinkPage](h, http.MethodGet, linksPath, application, nil, http.StatusOK)
-	if !slices.ContainsFunc(appLinks.Items, func(link crossspacekit.CrossSpaceRecordLink) bool { return link.TargetRecordID == remote.ID }) {
+	appLinks := configurationHTTPDecode[crossspacecontract.CrossSpaceLinkPage](h, http.MethodGet, linksPath, application, nil, http.StatusOK)
+	if !slices.ContainsFunc(appLinks.Items, func(link crossspacecontract.CrossSpaceRecordLink) bool { return link.TargetRecordID == remote.ID }) {
 		h.t.Fatalf("installation could not read the authorized cross-space link: %+v", appLinks.Items)
 	}
 	verifyTypedViews(application, true)
 	h.request(http.MethodDelete, grantPath+second.ID, adminAuth, nil, http.StatusNoContent)
-	appLinks = configurationHTTPDecode[crossspacekit.CrossSpaceLinkPage](h, http.MethodGet, linksPath, application, nil, http.StatusOK)
-	if slices.ContainsFunc(appLinks.Items, func(link crossspacekit.CrossSpaceRecordLink) bool { return link.TargetProjectID == second.ID }) {
+	appLinks = configurationHTTPDecode[crossspacecontract.CrossSpaceLinkPage](h, http.MethodGet, linksPath, application, nil, http.StatusOK)
+	if slices.ContainsFunc(appLinks.Items, func(link crossspacecontract.CrossSpaceRecordLink) bool { return link.TargetProjectID == second.ID }) {
 		h.t.Fatalf("cross-space link stayed visible after revoking the target project grant: %+v", appLinks.Items)
 	}
 	h.expectProblem(http.MethodGet, "/open/v1/projects/"+second.ID+"/record-schema", application, nil, http.StatusNotFound, "project_not_found")

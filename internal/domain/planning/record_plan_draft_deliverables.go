@@ -10,9 +10,9 @@ import (
 	"reflect"
 	"slices"
 
-	"ones.local/backend/internal/crossspacekit"
-	"ones.local/backend/internal/definitionkit/configmodel"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/contracts/crossspacecontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 )
 
 const maxPlanDeliverableSlots = 40
@@ -34,7 +34,7 @@ func normalizeRecordPlanDraftDeliverables(value *RecordPlanDraftDeliverables) (*
 	}
 	result := &RecordPlanDraftDeliverables{Fields: make(map[string]json.RawMessage, len(value.Fields)), Links: slices.Clone(value.Links)}
 	for id, raw := range value.Fields {
-		if !configIdentifier.MatchString(id) || !workitemkit.ValidFieldJSON(raw) || len(raw) > 1<<16 {
+		if !configIdentifier.MatchString(id) || !workitemcontract.ValidFieldJSON(raw) || len(raw) > 1<<16 {
 			return nil, invalidRecordPlanDeliverables()
 		}
 		result.Fields[id] = bytes.Clone(raw)
@@ -157,11 +157,11 @@ func sortedDraftDeliverableLinks(links map[configmodel.ProjectPlanDeliverableRel
 	return other
 }
 
-func deliverableRelationLink(port configmodel.ProjectPlanDeliverableRelation, anchorID, counterpartID string) workitemkit.Link {
+func deliverableRelationLink(port configmodel.ProjectPlanDeliverableRelation, anchorID, counterpartID string) workitemcontract.Link {
 	if port.Direction == recordLinkInbound {
-		return workitemkit.Link{RelationID: port.RelationID, SourceID: counterpartID, TargetID: anchorID}
+		return workitemcontract.Link{RelationID: port.RelationID, SourceID: counterpartID, TargetID: anchorID}
 	}
-	return workitemkit.Link{RelationID: port.RelationID, SourceID: anchorID, TargetID: counterpartID}
+	return workitemcontract.Link{RelationID: port.RelationID, SourceID: anchorID, TargetID: counterpartID}
 }
 
 func fieldDefinitionAccess(field configmodel.Field) recordFieldAccess {
@@ -172,7 +172,7 @@ func fieldDefinitionAccess(field configmodel.Field) recordFieldAccess {
 	}
 }
 
-func (access planAccess) checkFieldWrites(ctx context.Context, record workitemkit.Record, values map[string]json.RawMessage) error {
+func (access planAccess) checkFieldWrites(ctx context.Context, record workitemcontract.Record, values map[string]json.RawMessage) error {
 	if access.admin || len(values) == 0 {
 		return nil
 	}
@@ -233,7 +233,7 @@ func (draft recordPlanDraftAccess) readDraftDeliverables(ctx context.Context, ro
 			return nil, incompleteRecordPlanScheduleScope()
 		}
 		if validateDesired {
-			if err := workitemkit.ValidateRecordFieldValue(field, desired); err != nil {
+			if err := workitemcontract.ValidateRecordFieldValue(field, desired); err != nil {
 				return nil, err
 			}
 		}
@@ -315,7 +315,7 @@ func (draft recordPlanDraftAccess) loadDeliverableTargetTitles(ctx context.Conte
 	return err
 }
 
-func loadDraftDeliverableTargets(ctx context.Context, access planAccess, anchorID string, port configmodel.ProjectPlanDeliverableRelation) ([]crossspacekit.RecordLinkEndpoint, error) {
+func loadDraftDeliverableTargets(ctx context.Context, access planAccess, anchorID string, port configmodel.ProjectPlanDeliverableRelation) ([]crossspacecontract.RecordLinkEndpoint, error) {
 	var qRows *sql.Rows
 	var qErr error
 	if port.Direction == recordLinkInbound {
@@ -350,13 +350,13 @@ func loadDraftDeliverableTargets(ctx context.Context, access planAccess, anchorI
 		}
 	}
 	if targets == nil {
-		targets = []crossspacekit.RecordLinkEndpoint{}
+		targets = []crossspacecontract.RecordLinkEndpoint{}
 	}
 	return targets, nil
 }
 
-func scanPlanDeliverableTarget(row scanner) (crossspacekit.RecordLinkEndpoint, error) {
-	var target crossspacekit.RecordLinkEndpoint
+func scanPlanDeliverableTarget(row scanner) (crossspacecontract.RecordLinkEndpoint, error) {
+	var target crossspacecontract.RecordLinkEndpoint
 	err := row.Scan(&target.ID, &target.TypeID, &target.Title, &target.Status, &target.Revision)
 	return target, err
 }
@@ -389,9 +389,9 @@ func requireDistinctDraftDeliverableSlots(rows map[string]RecordPlanRow, edits [
 
 type draftDeliverableChanges struct {
 	values          map[string]map[string]json.RawMessage
-	removed         []workitemkit.Link
-	added           []workitemkit.Link
-	removedByTarget map[string][]workitemkit.Link
+	removed         []workitemcontract.Link
+	added           []workitemcontract.Link
+	removedByTarget map[string][]workitemcontract.Link
 }
 
 func (draft recordPlanDraftAccess) planDraftDeliverableChanges(ctx context.Context, rows map[string]RecordPlanRow,
@@ -405,8 +405,8 @@ func (draft recordPlanDraftAccess) planDraftDeliverableChanges(ctx context.Conte
 		anchor string
 	}
 	requested := make(map[slotKey][]string)
-	candidates := make(map[workitemkit.Link]bool)
-	current := make(map[workitemkit.Link]bool)
+	candidates := make(map[workitemcontract.Link]bool)
+	current := make(map[workitemcontract.Link]bool)
 	for _, edit := range edits {
 		if edit.Deliverables == nil {
 			continue
@@ -451,12 +451,12 @@ func (draft recordPlanDraftAccess) planDraftDeliverableChanges(ctx context.Conte
 			change.removed = append(change.removed, link)
 		}
 	}
-	compare := func(a, b workitemkit.Link) int {
+	compare := func(a, b workitemcontract.Link) int {
 		return cmp.Or(cmp.Compare(a.RelationID, b.RelationID), cmp.Compare(a.SourceID, b.SourceID), cmp.Compare(a.TargetID, b.TargetID))
 	}
 	slices.SortFunc(change.added, compare)
 	slices.SortFunc(change.removed, compare)
-	change.removedByTarget = make(map[string][]workitemkit.Link)
+	change.removedByTarget = make(map[string][]workitemcontract.Link)
 	for _, link := range change.removed {
 		change.removedByTarget[link.TargetID] = append(change.removedByTarget[link.TargetID], link)
 	}
@@ -479,7 +479,7 @@ func (draft recordPlanDraftAccess) validateDraftDeliverableValues(ctx context.Co
 		if err != nil {
 			return err
 		}
-		input := workitemkit.UpdateRecordTxInput{Revision: record.Revision, Values: change.values[id]}
+		input := workitemcontract.UpdateRecordTxInput{Revision: record.Revision, Values: change.values[id]}
 		values, _, err := pipeline.PrepareRecordValuesTx(ctx, access.tx, access.tenantID(), access.projectID, draft.configRevision,
 			access.memberID(), record, input, nil, change.removedByTarget[id])
 		if err != nil {
@@ -514,7 +514,7 @@ func (draft recordPlanDraftAccess) validateDraftDeliverableValues(ctx context.Co
 func (draft recordPlanDraftAccess) requireDraftDeliverableCardinality(ctx context.Context, change draftDeliverableChanges) error {
 	type endpoint struct{ relationID, recordID, direction string }
 	deltas := make(map[endpoint]int)
-	track := func(links []workitemkit.Link, delta int) {
+	track := func(links []workitemcontract.Link, delta int) {
 		for _, link := range links {
 			deltas[endpoint{link.RelationID, link.SourceID, recordLinkOutbound}] += delta
 			deltas[endpoint{link.RelationID, link.TargetID, recordLinkInbound}] += delta
@@ -557,16 +557,16 @@ func (draft recordPlanDraftAccess) applyDraftWorkItemEdits(ctx context.Context, 
 		return err
 	}
 	access := draft.access
-	for _, links := range [][]workitemkit.Link{change.removed, change.added} {
+	for _, links := range [][]workitemcontract.Link{change.removed, change.added} {
 		for _, link := range links {
 			if err := requireDeliverableLinkPublication(ctx, access, draft.configRevision, link); err != nil {
 				return err
 			}
 		}
 	}
-	updates := make(map[string]workitemkit.UpdateRecordTxInput, len(change.values))
+	updates := make(map[string]workitemcontract.UpdateRecordTxInput, len(change.values))
 	for recordID, values := range change.values {
-		updates[recordID] = workitemkit.UpdateRecordTxInput{Values: values}
+		updates[recordID] = workitemcontract.UpdateRecordTxInput{Values: values}
 	}
 	for _, edit := range edits {
 		if edit.Assignees == nil {
@@ -599,7 +599,7 @@ func (draft recordPlanDraftAccess) applyDraftWorkItemEdits(ctx context.Context, 
 		update.Revision = current.Revision
 		update.RemovedDeliverableLinks = change.removedByTarget[recordID]
 		update.DeferRecordAudienceCheck = deferAudienceCheck
-		if _, err := pipeline.UpdateRecordTx(ctx, access.tx, workitemkit.UpdateRecordTxRequest{
+		if _, err := pipeline.UpdateRecordTx(ctx, access.tx, workitemcontract.UpdateRecordTxRequest{
 			Access:         accessCtx,
 			ConfigRevision: draft.configRevision,
 			RecordID:       recordID,

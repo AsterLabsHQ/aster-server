@@ -4,8 +4,8 @@ import (
 	"context"
 	"maps"
 
-	"ones.local/backend/internal/planningkit"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/contracts/planningcontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
 )
 
 type crossProjectPlanChangeContainment struct {
@@ -120,8 +120,8 @@ func (snapshot *crossProjectPlanScheduleSnapshot) loadChangeContainment(ctx cont
 		var nodeIDs []string
 		var restrictedNodeIDs []string
 		for _, node := range flow.NodeFlow.Nodes {
-			rowID := (planningkit.PlanActivityEndpoint{RecordID: part.ref.RecordID, NodeID: node.ID}).ID()
-			if node.Completion != workitemkit.AutomaticNodeCompletion && relevant[crossProjectScheduleRowID(part.ref.ProjectID, rowID)] {
+			rowID := (planningcontract.PlanActivityEndpoint{RecordID: part.ref.RecordID, NodeID: node.ID}).ID()
+			if node.Completion != workitemcontract.AutomaticNodeCompletion && relevant[crossProjectScheduleRowID(part.ref.ProjectID, rowID)] {
 				nodeIDs = append(nodeIDs, node.ID)
 				if node.Restricted {
 					restrictedNodeIDs = append(restrictedNodeIDs, node.ID)

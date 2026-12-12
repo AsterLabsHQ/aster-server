@@ -3,14 +3,14 @@ package planning_test
 import (
 	"testing"
 
-	"ones.local/backend/internal/definitionkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/definitioncontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/planning"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestCrossProjectFinishWakesDeliverableAutomaticNodeOnPostgres(t *testing.T) {
@@ -35,22 +35,22 @@ func TestCrossProjectFinishWakesDeliverableAutomaticNodeOnPostgres(t *testing.T)
 					}}}}},
 		}},
 	})
-	project := func(name string) definitionkit.Project {
+	project := func(name string) definitioncontract.Project {
 		t.Helper()
 		result, err := repo.Definition.CreateProject(ctx, definitionActorForTest(admin), configmodel.CreateProjectInput{Name: name, SpaceID: space.ID, TemplateID: release.ID, TemplateRevision: release.Revision})
 		must(t, err)
 		return result
 	}
 	upstream, downstream := project("外部部署"), project("下游验收")
-	create := func(projectID, typeID string) workitemkit.Record {
+	create := func(projectID, typeID string) workitemcontract.Record {
 		t.Helper()
-		record, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), projectID, workitemkit.CreateWorkItemInput{TypeID: typeID, Title: typeID}, "")
+		record, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), projectID, workitemcontract.CreateWorkItemInput{TypeID: typeID, Title: typeID}, "")
 		must(t, err)
 		return record
 	}
-	advance := func(projectID string, record workitemkit.Record, status string) workitemkit.Record {
+	advance := func(projectID string, record workitemcontract.Record, status string) workitemcontract.Record {
 		t.Helper()
-		result, err := repo.WorkItems.UpdateRecord(ctx, workItemActor(admin), projectID, record.ID, workitemkit.UpdateRecordTxInput{Revision: record.Revision, Status: &status})
+		result, err := repo.WorkItems.UpdateRecord(ctx, workItemActor(admin), projectID, record.ID, workitemcontract.UpdateRecordTxInput{Revision: record.Revision, Status: &status})
 		must(t, err)
 		return result
 	}

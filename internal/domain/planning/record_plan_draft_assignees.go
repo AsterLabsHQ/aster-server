@@ -6,25 +6,25 @@ import (
 	"net/http"
 	"slices"
 
-	"ones.local/backend/internal/authzsql"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/authzsql"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/errs"
-	"ones.local/backend/internal/workitemkit"
 )
 
 const activeRecordNodeEditorSQL = `pm.role IN ('admin','editor') AND m.disabled_at IS NULL`
 
 func normalizeRecordPlanDraftAssignees(ids []string) ([]string, error) {
-	if !validDefinitionIDs(ids, workitemkit.MaxRecordNodeAssignees) {
+	if !validDefinitionIDs(ids, workitemcontract.MaxRecordNodeAssignees) {
 		return nil, invalid("invalid_plan_draft_assignees", "负责人须为至多 50 个不同的有效成员标识")
 	}
 	return sliceOrEmpty(slices.Sorted(slices.Values(ids))), nil
 }
 
 type draftManualNodeAssignees struct {
-	record  workitemkit.Record
+	record  workitemcontract.Record
 	node    configmodel.ProjectWorkflowNode
-	state   workitemkit.RecordNodeState
+	state   workitemcontract.RecordNodeState
 	current int
 	phase   string
 	members []string
@@ -68,7 +68,7 @@ func recordNodeAssignableEditors(ctx context.Context, tx *sql.Tx, tenantID, proj
 	})
 }
 
-func validateRecordNodeAssigneeMembers(ctx context.Context, access planAccess, record workitemkit.Record, node configmodel.ProjectWorkflowNode, members []string) error {
+func validateRecordNodeAssigneeMembers(ctx context.Context, access planAccess, record workitemcontract.Record, node configmodel.ProjectWorkflowNode, members []string) error {
 	if len(members) == 0 {
 		return nil
 	}
@@ -76,7 +76,7 @@ func validateRecordNodeAssigneeMembers(ctx context.Context, access planAccess, r
 	if err != nil {
 		return err
 	}
-	if len(workitemkit.AssignableRecordNodeMembers(node, record.RoleAssignments, editors)) != len(members) {
+	if len(workitemcontract.AssignableRecordNodeMembers(node, record.RoleAssignments, editors)) != len(members) {
 		return invalid("invalid_node_assignee", "节点负责人须为分配范围内具有项目写权限的有效成员")
 	}
 	return nil
@@ -110,7 +110,7 @@ func (draft recordPlanDraftAccess) loadManualNodeAssignees(ctx context.Context, 
 	}
 	node := flow.NodeFlow.Nodes[index]
 	current, hasAttempt := state.CurrentAttempts()[node.ID]
-	phase := workitemkit.NodeInactive
+	phase := workitemcontract.NodeInactive
 	if hasAttempt {
 		phase = state.Attempts[current].State
 	}
@@ -121,7 +121,7 @@ func (draft recordPlanDraftAccess) loadManualNodeAssignees(ctx context.Context, 
 			return result, err
 		}
 	}
-	if node.Milestone || !workitemkit.EditableRecordNodeAssignees(node, record, flow, phase, managesRestricted) {
+	if node.Milestone || !workitemcontract.EditableRecordNodeAssignees(node, record, flow, phase, managesRestricted) {
 		return result, &errs.Error{Code: "node_assignees_edit_forbidden", Message: "当前节点不可单独设置负责人", Status: http.StatusForbidden}
 	}
 	sets, err := loadRecordNodeAssigneeSets(ctx, access.tx, access.tenantID(), projectID, record.ID)

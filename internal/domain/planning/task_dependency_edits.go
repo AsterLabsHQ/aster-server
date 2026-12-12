@@ -4,18 +4,18 @@ import (
 	"context"
 	"database/sql"
 
-	"ones.local/backend/internal/authzsql"
-	"ones.local/backend/internal/planningkit"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/contracts/planningcontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/authzsql"
 )
 
 const (
-	taskDependencyFinishToStart  = planningkit.TaskDependencyFinishToStart
-	taskDependencyFinishToFinish = planningkit.TaskDependencyFinishToFinish
+	taskDependencyFinishToStart  = planningcontract.TaskDependencyFinishToStart
+	taskDependencyFinishToFinish = planningcontract.TaskDependencyFinishToFinish
 )
 
 func scheduleLinkEnabled(value *bool) bool {
-	return planningkit.ScheduleLinkEnabled(value)
+	return planningcontract.ScheduleLinkEnabled(value)
 }
 
 func loadTaskDependencies(ctx context.Context, tx *sql.Tx, tenantID, projectID, taskID string) ([]TaskDependency, error) {
@@ -30,7 +30,7 @@ func loadTaskDependencies(ctx context.Context, tx *sql.Tx, tenantID, projectID, 
 
 // UpdateRecordPlanTaskDependencies patches a task's task-level dependencies within one plan tree.
 func (s *Service) UpdateRecordPlanTaskDependencies(ctx context.Context, actor Actor, projectID, rootID, taskID string, input UpdateRecordPlanTaskDependenciesInput) (RecordPlanTaskDependencyResult, error) {
-	ctx = planningkit.WithWriter(ctx, s.Writer())
+	ctx = planningcontract.WithWriter(ctx, s.Writer())
 	endpoints, err := taskDependencyEditEndpoints(taskID, input)
 	if err != nil {
 		return RecordPlanTaskDependencyResult{}, err
@@ -70,13 +70,13 @@ func (s *Service) UpdateRecordPlanTaskDependencies(ctx context.Context, actor Ac
 				return err
 			}
 		}
-		if err := access.requirePlanActivityRevision(ctx, rootID, planningkit.PlanActivityEndpoint{RecordID: target.ID}, input.Revision); err != nil {
+		if err := access.requirePlanActivityRevision(ctx, rootID, planningcontract.PlanActivityEndpoint{RecordID: target.ID}, input.Revision); err != nil {
 			return err
 		}
 		if err := applyTaskDependencyEdits(ctx, access, &target, input); err != nil {
 			return err
 		}
-		revision, err := access.planActivityRevision(ctx, rootID, planningkit.PlanActivityEndpoint{RecordID: target.ID})
+		revision, err := access.planActivityRevision(ctx, rootID, planningcontract.PlanActivityEndpoint{RecordID: target.ID})
 		result = RecordPlanTaskDependencyResult{TaskID: target.ID, Revision: target.Revision, ActivityRevision: revision}
 		return err
 	})
@@ -122,7 +122,7 @@ func taskDependencyEditEndpoints(taskID string, input UpdateRecordPlanTaskDepend
 	return endpoints, nil
 }
 
-func requireTaskDependencyUpdate(ctx context.Context, access planAccess, record workitemkit.Record) error {
+func requireTaskDependencyUpdate(ctx context.Context, access planAccess, record workitemcontract.Record) error {
 	action, err := access.loadRecordActionAccess(ctx, record.ID)
 	if err != nil {
 		return err
@@ -232,7 +232,7 @@ func (access planAccess) requirePlanTaskAncestorsVisible(ctx context.Context, id
 	return nil
 }
 
-func applyTaskDependencyEdits(ctx context.Context, access planAccess, target *workitemkit.Record, input UpdateRecordPlanTaskDependenciesInput) error {
+func applyTaskDependencyEdits(ctx context.Context, access planAccess, target *workitemcontract.Record, input UpdateRecordPlanTaskDependenciesInput) error {
 	tx, actor, projectID := access.tx, access.actor, access.projectID
 	current, err := loadTaskDependencies(ctx, tx, actor.TenantID(), projectID, target.ID)
 	if err != nil {
@@ -321,11 +321,11 @@ func writeTaskDependencyRows(ctx context.Context, tx *sql.Tx, tenantID, projectI
 }
 
 func preventTaskDependencyCycles(ctx context.Context, tx *sql.Tx, tenantID, projectID, taskID string, added []string) error {
-	endpoints := make([]planningkit.PlanActivityEndpoint, 0, len(added))
+	endpoints := make([]planningcontract.PlanActivityEndpoint, 0, len(added))
 	for _, predecessor := range added {
-		endpoints = append(endpoints, planningkit.PlanActivityEndpoint{RecordID: predecessor})
+		endpoints = append(endpoints, planningcontract.PlanActivityEndpoint{RecordID: predecessor})
 	}
-	cycle, err := planDependencyCycle(ctx, tx, tenantID, projectID, planningkit.PlanActivityEndpoint{RecordID: taskID}, endpoints)
+	cycle, err := planDependencyCycle(ctx, tx, tenantID, projectID, planningcontract.PlanActivityEndpoint{RecordID: taskID}, endpoints)
 	if err == nil && cycle {
 		return conflict("task_dependency_cycle", "任务依赖不能形成循环")
 	}

@@ -3,11 +3,11 @@ package notification
 import (
 	"context"
 	"database/sql"
-	"ones.local/backend/internal/notificationkit"
+	"ones.local/backend/internal/contracts/notificationcontract"
 )
 
 // EnqueueMemberMetricDigestTx creates member inbox receipts for a scheduled run.
-func EnqueueMemberMetricDigestTx(ctx context.Context, tx *sql.Tx, input notificationkit.MetricDigestInboxWrite) (int, error) {
+func EnqueueMemberMetricDigestTx(ctx context.Context, tx *sql.Tx, input notificationcontract.MetricDigestInboxWrite) (int, error) {
 	ids, _, err := newMemberNotificationAddresses(len(input.Recipients), false)
 	if err != nil {
 		return 0, err

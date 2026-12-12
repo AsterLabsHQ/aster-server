@@ -5,14 +5,14 @@ import (
 	"slices"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	queryworkitem "ones.local/backend/internal/app/query/workitem"
+	"ones.local/backend/internal/contracts/viewscontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/identity"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	queryworkitem "ones.local/backend/internal/query/workitem"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/viewskit"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestPrivateAndSharedSavedViewsOnPostgres(t *testing.T) {
@@ -27,7 +27,7 @@ func TestPrivateAndSharedSavedViewsOnPostgres(t *testing.T) {
 	must(t, err)
 
 	columns := []string{"__status", "requirement_priority", "__assignees"}
-	input := viewskit.ViewInput{
+	input := viewscontract.ViewInput{
 		Name: "评审看板", Visibility: "shared", Mode: "board", TypeID: "requirement",
 		Search: "交付", StatusID: "review", Descending: true, Columns: &columns, GroupFieldID: "requirement_priority",
 	}
@@ -39,7 +39,7 @@ func TestPrivateAndSharedSavedViewsOnPostgres(t *testing.T) {
 		t.Fatalf("unexpected newly created view: %+v", shared)
 	}
 	titleOnly := []string{}
-	personal, err := repo.Views.CreateView(ctx, viewFixtureActor(t, viewer), project.ID, viewskit.ViewInput{
+	personal, err := repo.Views.CreateView(ctx, viewFixtureActor(t, viewer), project.ID, viewscontract.ViewInput{
 		Name: "只看我自己", Visibility: "private", Mode: "list", Columns: &titleOnly, AssigneeID: viewer.MemberID,
 	})
 	must(t, err)
@@ -62,10 +62,10 @@ func TestPrivateAndSharedSavedViewsOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = viewsReader.Views(ctx, testworld.Actor{TenantID: foreign.TenantID, MemberID: foreign.MemberID}, project.ID)
 	requireViewStatus(t, err, http.StatusNotFound)
-	_, err = repo.Views.UpdateView(ctx, viewFixtureActor(t, admin), project.ID, personal.ID, viewskit.ProjectViewEditInput{ViewInput: personal.ViewInput, Revision: personal.SettingsRevision})
+	_, err = repo.Views.UpdateView(ctx, viewFixtureActor(t, admin), project.ID, personal.ID, viewscontract.ProjectViewEditInput{ViewInput: personal.ViewInput, Revision: personal.SettingsRevision})
 	requireViewStatus(t, err, http.StatusNotFound)
 	must(t, repo.Views.DeleteView(ctx, viewFixtureActor(t, admin), project.ID, personal.ID, personal.LifecycleRevision))
-	_, err = repo.Views.UpdateView(ctx, viewFixtureActor(t, viewer), project.ID, shared.ID, viewskit.ProjectViewEditInput{ViewInput: shared.ViewInput, Revision: shared.SettingsRevision})
+	_, err = repo.Views.UpdateView(ctx, viewFixtureActor(t, viewer), project.ID, shared.ID, viewscontract.ProjectViewEditInput{ViewInput: shared.ViewInput, Revision: shared.SettingsRevision})
 	requireViewStatus(t, err, http.StatusForbidden)
 	requireViewStatus(t, repo.Views.DeleteView(ctx, viewFixtureActor(t, viewer), project.ID, shared.ID, shared.LifecycleRevision), http.StatusForbidden)
 
@@ -83,7 +83,7 @@ func TestPrivateAndSharedSavedViewsOnPostgres(t *testing.T) {
 	requireViewStatus(t, err, http.StatusBadRequest)
 
 	// A work item retains every status in the workflow it was created with.
-	_, err = createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemkit.CreateWorkItemInput{TypeID: "requirement", Title: "旧版待规划需求"}, "")
+	_, err = createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemcontract.CreateWorkItemInput{TypeID: "requirement", Title: "旧版待规划需求"}, "")
 	must(t, err)
 	requirementType := func(definition *configmodel.ProjectDefinition) *configmodel.ProjectWorkItemType {
 		return &definition.Types[slices.IndexFunc(definition.Types, func(kind configmodel.ProjectWorkItemType) bool { return kind.ID == "requirement" })]
@@ -126,12 +126,12 @@ func TestPrivateAndSharedSavedViewsOnPostgres(t *testing.T) {
 	}
 	edited := shared.ViewInput
 	edited.Name = "团队评审看板"
-	updated, err := repo.Views.UpdateView(ctx, viewFixtureActor(t, admin), project.ID, shared.ID, viewskit.ProjectViewEditInput{ViewInput: edited, Revision: shared.SettingsRevision})
+	updated, err := repo.Views.UpdateView(ctx, viewFixtureActor(t, admin), project.ID, shared.ID, viewscontract.ProjectViewEditInput{ViewInput: edited, Revision: shared.SettingsRevision})
 	must(t, err)
 	if updated.Revision != 2 || updated.Name != edited.Name {
 		t.Fatalf("expected saved update: %+v", updated)
 	}
-	noOp, err := repo.Views.UpdateView(ctx, viewFixtureActor(t, admin), project.ID, shared.ID, viewskit.ProjectViewEditInput{ViewInput: updated.ViewInput, Revision: updated.SettingsRevision})
+	noOp, err := repo.Views.UpdateView(ctx, viewFixtureActor(t, admin), project.ID, shared.ID, viewscontract.ProjectViewEditInput{ViewInput: updated.ViewInput, Revision: updated.SettingsRevision})
 	must(t, err)
 	if noOp.Revision != updated.Revision {
 		t.Fatal("no-op update changed the revision")
@@ -203,22 +203,22 @@ func TestSavedViewTypeRemovalPreservesAuthorizationOnPostgres(t *testing.T) {
 		_, err = repo.Definition.SetProjectMember(ctx, definitionActorForAPITest(t, admin), project.ID, actor.MemberID, "viewer")
 		must(t, err)
 	}
-	view, err := repo.Views.CreateView(ctx, viewFixtureActor(t, admin), project.ID, viewskit.ViewInput{
+	view, err := repo.Views.CreateView(ctx, viewFixtureActor(t, admin), project.ID, viewscontract.ViewInput{
 		Name: "历史排查", TypeID: removedTypeID, Visibility: "shared", Mode: "list", Search: "财务复盘",
 		AssigneeID: formerAssignee.MemberID,
-		Access: &viewskit.ViewAccessSettings{Mode: "restricted", Grants: []viewskit.ViewAccessGrant{
+		Access: &viewscontract.ViewAccessSettings{Mode: "restricted", Grants: []viewscontract.ViewAccessGrant{
 			{MemberID: reader.MemberID, Role: "viewer"}, {MemberID: outside.MemberID, Role: "viewer"},
 		}},
 	})
 	must(t, err)
-	untyped, err := repo.Views.CreateView(ctx, viewFixtureActor(t, admin), project.ID, viewskit.ViewInput{Name: "全部工作项", Visibility: "shared", Mode: "list"})
+	untyped, err := repo.Views.CreateView(ctx, viewFixtureActor(t, admin), project.ID, viewscontract.ViewInput{Name: "全部工作项", Visibility: "shared", Mode: "list"})
 	must(t, err)
 	assertVisibility := func(actor testworld.Actor, expected bool) {
 		t.Helper()
 		views, err := viewsReader.Views(ctx, actor, project.ID)
 		must(t, err)
-		if slices.ContainsFunc(views, func(item viewskit.SavedView) bool { return item.ID == view.ID }) != expected ||
-			!slices.ContainsFunc(views, func(item viewskit.SavedView) bool { return item.ID == untyped.ID }) {
+		if slices.ContainsFunc(views, func(item viewscontract.SavedView) bool { return item.ID == view.ID }) != expected ||
+			!slices.ContainsFunc(views, func(item viewscontract.SavedView) bool { return item.ID == untyped.ID }) {
 			t.Fatalf("unexpected views for %s: %+v", actor.MemberID, views)
 		}
 		detail, err := viewsReader.View(ctx, actor, project.ID, view.ID)

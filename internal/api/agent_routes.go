@@ -8,8 +8,8 @@ import (
 	"slices"
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
-	"ones.local/backend/internal/authz"
 	"ones.local/backend/internal/domain/agent"
+	"ones.local/backend/internal/kernel/authz"
 	"ones.local/backend/internal/platform/validate"
 )
 

@@ -5,14 +5,14 @@ import (
 	"reflect"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/planning"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/planningfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/planningfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestRecordPlanScheduleAroundMilestoneOnPostgres(t *testing.T) {
@@ -39,13 +39,13 @@ func TestRecordPlanScheduleAroundMilestoneOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = repo.Definition.SetProjectMember(ctx, definitionActorForTest(admin), project.ID, editor.MemberID, "editor")
 	must(t, err)
-	root, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemkit.CreateWorkItemInput{Title: "版本交付", TypeID: "delivery",
+	root, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemcontract.CreateWorkItemInput{Title: "版本交付", TypeID: "delivery",
 		RoleAssignments: map[string][]string{"lead": {editor.MemberID}, "developer": {admin.MemberID}}}, "")
 	must(t, err)
-	create := func(title, ownerNodeID string, schedule *planning.Schedule) workitemkit.Record {
+	create := func(title, ownerNodeID string, schedule *planning.Schedule) workitemcontract.Record {
 		t.Helper()
-		task, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemkit.CreateWorkItemInput{
-			TypeID: "joint-task", Title: title, OwnerID: root.ID, OwnerNodeID: ownerNodeID, Schedule: (*workitemkit.Schedule)(schedule),
+		task, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemcontract.CreateWorkItemInput{
+			TypeID: "joint-task", Title: title, OwnerID: root.ID, OwnerNodeID: ownerNodeID, Schedule: (*workitemcontract.Schedule)(schedule),
 		}, "")
 		must(t, err)
 		return task
@@ -55,7 +55,7 @@ func TestRecordPlanScheduleAroundMilestoneOnPostgres(t *testing.T) {
 	boundary := create("独立交付的开始日期", "", &planning.Schedule{StartDate: "2026-12-11"})
 	unrelated := create("无关工序", "", &planning.Schedule{StartDate: "2026-12-01", DueDate: "2026-12-01"})
 	nodeID := func(id string) string { return "node:" + root.ID + ":" + id }
-	taskID := func(record workitemkit.Record) string { return "record:" + record.ID }
+	taskID := func(record workitemcontract.Record) string { return "record:" + record.ID }
 	read := func() planning.RecordPlan {
 		t.Helper()
 		plan, err := repo.Planning.RecordPlan(ctx, planningActor(admin), project.ID, root.ID)
@@ -150,7 +150,7 @@ func TestRecordPlanScheduleAroundMilestoneOnPostgres(t *testing.T) {
 	lockedPreview := preview(locked)
 	assertDates(lockedPreview, nodeID("prepare"), "before", "2026-12-08", "2026-12-08", false)
 	assertDates(lockedPreview, taskID(downstream), "after", "2026-12-15", "2026-12-15", true)
-	bind := func(task workitemkit.Record, nodeID string) {
+	bind := func(task workitemcontract.Record, nodeID string) {
 		t.Helper()
 		binding, err := repo.Planning.GetRecordTaskNodeBinding(ctx, planningActor(admin), project.ID, root.ID, task.ID)
 		must(t, err)
@@ -210,7 +210,7 @@ func TestRecordPlanScheduleAroundMilestoneOnPostgres(t *testing.T) {
 
 	assignPrepare := func(memberID string) {
 		t.Helper()
-		_, err := repo.WorkItems.UpdateRecord(ctx, workItemActor(admin), project.ID, root.ID, workitemkit.UpdateRecordTxInput{
+		_, err := repo.WorkItems.UpdateRecord(ctx, workItemActor(admin), project.ID, root.ID, workitemcontract.UpdateRecordTxInput{
 			Revision: read().RecordRevision, RoleAssignments: map[string][]string{"developer": {memberID}},
 		})
 		must(t, err)

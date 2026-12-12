@@ -6,17 +6,17 @@ import (
 	"slices"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/planningcontract"
+	"ones.local/backend/internal/contracts/viewscontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/identity"
 	"ones.local/backend/internal/domain/planning"
-	"ones.local/backend/internal/planningkit"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/panoramafixture"
-	"ones.local/backend/internal/testworld/planningfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/viewskit"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/panoramafixture"
+	"ones.local/backend/internal/tools/testworld/planningfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestPanoramaWorkloadTimelineOnPostgres(t *testing.T) {
@@ -37,7 +37,7 @@ func TestPanoramaWorkloadTimelineOnPostgres(t *testing.T) {
 		must(t, err)
 	}
 	config := projectfixture.NodeFlowDefinition()
-	config.Workflows[0].NodeFlow.Nodes[0].DefaultScheduleMode = planningkit.NodeScheduleModeDynamic
+	config.Workflows[0].NodeFlow.Nodes[0].DefaultScheduleMode = planningcontract.NodeScheduleModeDynamic
 	config.Workflows[0].NodeFlow.Nodes[1].Restricted = true
 	teamPolicy := &configmodel.WorkItemActionPolicy{TeamWorkload: &configmodel.WorkItemActionRule{GroupIDs: []string{group.ID}}}
 	config.Types[0].ActionPolicy = teamPolicy
@@ -76,50 +76,50 @@ func TestPanoramaWorkloadTimelineOnPostgres(t *testing.T) {
 	must(t, err)
 	const monday, tuesday, wednesday, thursday, friday = "2026-12-07", "2026-12-08", "2026-12-09", "2026-12-10", "2026-12-11"
 	min := func(value int) *int { return &value }
-	newParent := func(title string) workitemkit.Record {
+	newParent := func(title string) workitemcontract.Record {
 		t.Helper()
-		item, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemkit.CreateWorkItemInput{
+		item, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemcontract.CreateWorkItemInput{
 			TypeID: "delivery", Title: title, RoleAssignments: map[string][]string{"lead": {first.MemberID}, "developer": {first.MemberID}},
 		}, "")
 		must(t, err)
 		return item
 	}
-	setPlan := func(parent workitemkit.Record, schedules ...planningkit.RecordPlanNodeSchedule) {
+	setPlan := func(parent workitemcontract.Record, schedules ...planningcontract.RecordPlanNodeSchedule) {
 		t.Helper()
 		_, err := repo.Planning.UpdateRecordPlan(ctx, planningActorForAPITest(t, admin), project.ID, parent.ID, planning.UpdateRecordPlanInput{
-			RecordRevision: viewFixturePlanRootRevision(t, repo, admin, project.ID, parent.ID), SettingsRevision: viewFixturePlanSettingsRevision(t, repo, admin, project.ID, parent.ID), RecordPlanSettings: planningkit.RecordPlanSettings{NodeSchedules: schedules},
+			RecordRevision: viewFixturePlanRootRevision(t, repo, admin, project.ID, parent.ID), SettingsRevision: viewFixturePlanSettingsRevision(t, repo, admin, project.ID, parent.ID), RecordPlanSettings: planningcontract.RecordPlanSettings{NodeSchedules: schedules},
 		})
 		must(t, err)
 	}
-	createTask := func(parent workitemkit.Record, nodeID, title, memberID string, value planningkit.Schedule) workitemkit.Record {
+	createTask := func(parent workitemcontract.Record, nodeID, title, memberID string, value planningcontract.Schedule) workitemcontract.Record {
 		t.Helper()
-		task, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemkit.CreateWorkItemInput{
-			TypeID: "timeline-task", Title: title, OwnerID: parent.ID, OwnerNodeID: nodeID, AssigneeIDs: []string{memberID}, Schedule: (*workitemkit.Schedule)(&value),
+		task, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemcontract.CreateWorkItemInput{
+			TypeID: "timeline-task", Title: title, OwnerID: parent.ID, OwnerNodeID: nodeID, AssigneeIDs: []string{memberID}, Schedule: (*workitemcontract.Schedule)(&value),
 		}, "")
 		must(t, err)
 		return task
 	}
 	parent := newParent("节点与任务")
 	setPlan(parent,
-		planningkit.RecordPlanNodeSchedule{NodeID: "intake", Schedule: planningkit.Schedule{StartDate: monday, DueDate: friday, EstimateMinutes: min(200)}},
-		planningkit.RecordPlanNodeSchedule{NodeID: "build", Schedule: planningkit.Schedule{StartDate: monday, DueDate: friday, EstimateMinutes: min(999)}})
-	createTask(parent, "intake", "只在周二分摊的节点任务", first.MemberID, planningkit.Schedule{StartDate: tuesday, DueDate: tuesday, EstimateMinutes: min(80)})
-	createTask(parent, "intake", "只有周一截止日期的节点任务", first.MemberID, planningkit.Schedule{DueDate: monday, EstimateMinutes: min(20)})
-	ordinary := createTask(parent, "", "周三至周四的普通任务", first.MemberID, planningkit.Schedule{StartDate: wednesday, DueDate: thursday, EstimateMinutes: min(40)})
-	datesOnly := createTask(parent, "", "有日期但无估算", first.MemberID, planningkit.Schedule{StartDate: wednesday, DueDate: wednesday})
-	amountOnly := createTask(parent, "", "有估算但无排期", first.MemberID, planningkit.Schedule{EstimateMinutes: min(17)})
-	createTask(parent, "", "其他成员的计划", second.MemberID, planningkit.Schedule{StartDate: wednesday, DueDate: wednesday, EstimateMinutes: min(700)})
+		planningcontract.RecordPlanNodeSchedule{NodeID: "intake", Schedule: planningcontract.Schedule{StartDate: monday, DueDate: friday, EstimateMinutes: min(200)}},
+		planningcontract.RecordPlanNodeSchedule{NodeID: "build", Schedule: planningcontract.Schedule{StartDate: monday, DueDate: friday, EstimateMinutes: min(999)}})
+	createTask(parent, "intake", "只在周二分摊的节点任务", first.MemberID, planningcontract.Schedule{StartDate: tuesday, DueDate: tuesday, EstimateMinutes: min(80)})
+	createTask(parent, "intake", "只有周一截止日期的节点任务", first.MemberID, planningcontract.Schedule{DueDate: monday, EstimateMinutes: min(20)})
+	ordinary := createTask(parent, "", "周三至周四的普通任务", first.MemberID, planningcontract.Schedule{StartDate: wednesday, DueDate: thursday, EstimateMinutes: min(40)})
+	datesOnly := createTask(parent, "", "有日期但无估算", first.MemberID, planningcontract.Schedule{StartDate: wednesday, DueDate: wednesday})
+	amountOnly := createTask(parent, "", "有估算但无排期", first.MemberID, planningcontract.Schedule{EstimateMinutes: min(17)})
+	createTask(parent, "", "其他成员的计划", second.MemberID, planningcontract.Schedule{StartDate: wednesday, DueDate: wednesday, EstimateMinutes: min(700)})
 	gapped := newParent("周中没有有效组件")
-	setPlan(gapped, planningkit.RecordPlanNodeSchedule{NodeID: "intake", Schedule: planningkit.Schedule{StartDate: monday, DueDate: friday, EstimateMinutes: min(60)}})
-	createTask(gapped, "intake", "周一的工作", first.MemberID, planningkit.Schedule{StartDate: monday, DueDate: monday, EstimateMinutes: min(30)})
-	createTask(gapped, "intake", "周五的工作", first.MemberID, planningkit.Schedule{StartDate: friday, DueDate: friday, EstimateMinutes: min(30)})
-	status, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemkit.CreateWorkItemInput{
+	setPlan(gapped, planningcontract.RecordPlanNodeSchedule{NodeID: "intake", Schedule: planningcontract.Schedule{StartDate: monday, DueDate: friday, EstimateMinutes: min(60)}})
+	createTask(gapped, "intake", "周一的工作", first.MemberID, planningcontract.Schedule{StartDate: monday, DueDate: monday, EstimateMinutes: min(30)})
+	createTask(gapped, "intake", "周五的工作", first.MemberID, planningcontract.Schedule{StartDate: friday, DueDate: friday, EstimateMinutes: min(30)})
+	status, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemcontract.CreateWorkItemInput{
 		TypeID: "timeline-work", Title: "状态流整体排期", RoleAssignments: map[string][]string{"lead": {first.MemberID}},
 		Values: map[string]json.RawMessage{"dates": json.RawMessage(`{"startDate":"2026-12-07","endDate":"2026-12-09"}`), "minutes": json.RawMessage(`75`)},
 	}, "")
 	must(t, err)
-	view, err := repo.Views.CreatePanoramaView(ctx, viewFixtureActor(t, admin), viewskit.PanoramaViewInput{Name: "团队在同一时间轴", Visibility: "shared", SpaceID: space.ID,
-		Sources: []viewskit.PanoramaViewSource{{ProjectID: project.ID, TypeID: "delivery"}, {ProjectID: project.ID, TypeID: "timeline-work"}},
+	view, err := repo.Views.CreatePanoramaView(ctx, viewFixtureActor(t, admin), viewscontract.PanoramaViewInput{Name: "团队在同一时间轴", Visibility: "shared", SpaceID: space.ID,
+		Sources: []viewscontract.PanoramaViewSource{{ProjectID: project.ID, TypeID: "delivery"}, {ProjectID: project.ID, TypeID: "timeline-work"}},
 	})
 	must(t, err)
 	input := panoramafixture.WorkloadTimelineInput{Scope: "team", TeamIDs: []string{team.ID}, IncludeDirectSubtasks: true,
@@ -201,8 +201,8 @@ func TestPanoramaWorkloadTimelineOnPostgres(t *testing.T) {
 	wrongScope.Cursor, wrongScope.IncludeUnscheduled = page.NextCursor, true
 	_, err = repo.Panorama.QueryPanoramaWorkloadTimeline(ctx, viewFixtureSubject(t, viewer), view.ID, wrongScope)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
-	_, err = updateAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, ordinary.ID, workitemkit.UpdateRecordTxInput{Revision: ordinary.Revision,
-		Schedule: &workitemkit.Schedule{StartDate: wednesday, DueDate: thursday, EstimateMinutes: min(44)},
+	_, err = updateAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, ordinary.ID, workitemcontract.UpdateRecordTxInput{Revision: ordinary.Revision,
+		Schedule: &workitemcontract.Schedule{StartDate: wednesday, DueDate: thursday, EstimateMinutes: min(44)},
 	})
 	must(t, err)
 	_, err = repo.Panorama.QueryPanoramaWorkloadTimeline(ctx, viewFixtureSubject(t, viewer), view.ID, next)
@@ -235,23 +235,23 @@ func TestPanoramaWorkloadTimelineOnPostgres(t *testing.T) {
 	}) {
 		t.Fatalf("personal mode lost the responsible member's node permissions: %+v", mine)
 	}
-	nested := func(owner workitemkit.Record, nodeID string) workitemkit.Record {
+	nested := func(owner workitemcontract.Record, nodeID string) workitemcontract.Record {
 		t.Helper()
-		task, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemkit.CreateWorkItemInput{
+		task, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemcontract.CreateWorkItemInput{
 			TypeID: "timeline-nested", Title: "拥有自己节点的任务", OwnerID: owner.ID, OwnerNodeID: nodeID,
 			RoleAssignments: map[string][]string{"lead": {first.MemberID}}, AssigneeIDs: []string{first.MemberID},
-			Schedule: &workitemkit.Schedule{StartDate: tuesday, DueDate: tuesday, EstimateMinutes: min(800)},
+			Schedule: &workitemcontract.Schedule{StartDate: tuesday, DueDate: tuesday, EstimateMinutes: min(800)},
 		}, "")
 		must(t, err)
-		setPlan(task, planningkit.RecordPlanNodeSchedule{NodeID: "intake", Schedule: planningkit.Schedule{StartDate: tuesday, DueDate: tuesday, EstimateMinutes: min(50)}})
+		setPlan(task, planningcontract.RecordPlanNodeSchedule{NodeID: "intake", Schedule: planningcontract.Schedule{StartDate: tuesday, DueDate: tuesday, EstimateMinutes: min(50)}})
 		return task
 	}
 	selectedTask := nested(parent, "")
 	outer := newParent("外层节点容器")
 	nested(outer, "intake")
-	nestedView, err := repo.Views.CreatePanoramaView(ctx, viewFixtureActor(t, admin), viewskit.PanoramaViewInput{
+	nestedView, err := repo.Views.CreatePanoramaView(ctx, viewFixtureActor(t, admin), viewscontract.PanoramaViewInput{
 		Name: "直接选中有节点的任务", Visibility: "shared", SpaceID: space.ID,
-		Sources: []viewskit.PanoramaViewSource{{ProjectID: project.ID, TypeID: "timeline-nested"}},
+		Sources: []viewscontract.PanoramaViewSource{{ProjectID: project.ID, TypeID: "timeline-nested"}},
 	})
 	must(t, err)
 	nestedOnly, err := repo.Panorama.QueryPanoramaWorkloadTimeline(ctx, viewFixtureSubject(t, viewer), nestedView.ID, input)
@@ -270,9 +270,9 @@ func TestPanoramaWorkloadTimelineOnPostgres(t *testing.T) {
 	}) {
 		t.Fatalf("an expanded-only task lost its native schedule: %+v", expandedOnly)
 	}
-	combinedView, err := repo.Views.CreatePanoramaView(ctx, viewFixtureActor(t, admin), viewskit.PanoramaViewInput{
+	combinedView, err := repo.Views.CreatePanoramaView(ctx, viewFixtureActor(t, admin), viewscontract.PanoramaViewInput{
 		Name: "任务来源与父项展开", Visibility: "shared", SpaceID: space.ID,
-		Sources: []viewskit.PanoramaViewSource{{ProjectID: project.ID, TypeID: "delivery"}, {ProjectID: project.ID, TypeID: "timeline-nested"}},
+		Sources: []viewscontract.PanoramaViewSource{{ProjectID: project.ID, TypeID: "delivery"}, {ProjectID: project.ID, TypeID: "timeline-nested"}},
 	})
 	must(t, err)
 	for _, scenario := range []struct{ nodeID, kind, minutes string }{

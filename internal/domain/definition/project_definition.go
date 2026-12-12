@@ -7,8 +7,8 @@ import (
 	"errors"
 	"slices"
 
-	"ones.local/backend/internal/crossspacekit"
-	"ones.local/backend/internal/definitionkit/configengine"
+	"ones.local/backend/internal/contracts/crossspacecontract"
+	"ones.local/backend/internal/kernel/configengine"
 )
 
 const crossSpaceRelationColumns = `id, name, reverse_name,
@@ -316,8 +316,8 @@ func (scope configScope) checkProjectDefinitionLinkScope(ctx context.Context, de
 	rows, err := scope.tx.QueryContext(ctx, `SELECT `+crossSpaceRelationColumns+`
 		FROM cross_space_relations WHERE tenant_id = $1 AND state = 'active' AND (source_project_id = $2 OR target_project_id = $2)
 		ORDER BY id`, scope.args()...)
-	endpoints, err := querySpaceRows(rows, err, func(row scanner) (crossspacekit.CrossSpaceRelation, error) {
-		return crossspacekit.ScanRelation(row)
+	endpoints, err := querySpaceRows(rows, err, func(row scanner) (crossspacecontract.CrossSpaceRelation, error) {
+		return crossspacecontract.ScanRelation(row)
 	})
 	if err != nil {
 		return err
@@ -338,33 +338,33 @@ func (scope configScope) checkProjectDefinitionLinkScope(ctx context.Context, de
 
 type crossSpaceFieldAdoption struct {
 	PreviousRevision int64
-	Retained         []crossspacekit.ProjectCrossSpaceFieldBinding
+	Retained         []crossspacecontract.ProjectCrossSpaceFieldBinding
 	Removed          bool
 }
 
-func loadCrossSpaceRelation(ctx context.Context, tx *sql.Tx, tenantID, relationID string) (crossspacekit.CrossSpaceRelation, error) {
-	relation, err := crossspacekit.ScanRelation(tx.QueryRowContext(ctx,
+func loadCrossSpaceRelation(ctx context.Context, tx *sql.Tx, tenantID, relationID string) (crossspacecontract.CrossSpaceRelation, error) {
+	relation, err := crossspacecontract.ScanRelation(tx.QueryRowContext(ctx,
 		`SELECT `+crossSpaceRelationColumns+` FROM cross_space_relations WHERE tenant_id = $1 AND id = $2`,
 		tenantID, relationID))
 	if errors.Is(err, sql.ErrNoRows) {
-		return crossspacekit.CrossSpaceRelation{}, missing("cross_space_relation_not_found", "跨空间关系不存在或无法访问")
+		return crossspacecontract.CrossSpaceRelation{}, missing("cross_space_relation_not_found", "跨空间关系不存在或无法访问")
 	}
 	return relation, err
 }
 
-func loadCrossSpaceFieldBindings(ctx context.Context, tx *sql.Tx, tenantID, projectID string) (crossspacekit.ProjectCrossSpaceFieldBindings, error) {
-	result := crossspacekit.ProjectCrossSpaceFieldBindings{
-		Fields:  []crossspacekit.ProjectCrossSpaceField{},
-		Options: []crossspacekit.ProjectCrossSpaceFieldBindingOption{},
+func loadCrossSpaceFieldBindings(ctx context.Context, tx *sql.Tx, tenantID, projectID string) (crossspacecontract.ProjectCrossSpaceFieldBindings, error) {
+	result := crossspacecontract.ProjectCrossSpaceFieldBindings{
+		Fields:  []crossspacecontract.ProjectCrossSpaceField{},
+		Options: []crossspacecontract.ProjectCrossSpaceFieldBindingOption{},
 	}
 	if err := tx.QueryRowContext(ctx, `SELECT COALESCE((SELECT revision FROM project_cross_space_field_binding_revisions
 		WHERE tenant_id = $1 AND project_id = $2), 0)`, tenantID, projectID).Scan(&result.Revision); err != nil {
-		return crossspacekit.ProjectCrossSpaceFieldBindings{}, err
+		return crossspacecontract.ProjectCrossSpaceFieldBindings{}, err
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT type_id, field_id, relation_id, candidate_scope FROM project_cross_space_field_bindings
 		WHERE tenant_id = $1 AND project_id = $2 ORDER BY type_id COLLATE "C", field_id COLLATE "C"`, tenantID, projectID)
-	bindings, err := querySpaceRows(rows, err, func(row scanner) (crossspacekit.ProjectCrossSpaceFieldBinding, error) {
-		var binding crossspacekit.ProjectCrossSpaceFieldBinding
+	bindings, err := querySpaceRows(rows, err, func(row scanner) (crossspacecontract.ProjectCrossSpaceFieldBinding, error) {
+		var binding crossspacecontract.ProjectCrossSpaceFieldBinding
 		var scope []byte
 		if err := row.Scan(&binding.TypeID, &binding.FieldID, &binding.RelationID, &scope); err != nil {
 			return binding, err
@@ -387,7 +387,7 @@ func (scope configScope) planCrossSpaceFieldAdoption(ctx context.Context, target
 	if err != nil || len(current.Bindings) == 0 {
 		return nil, err
 	}
-	plan := &crossSpaceFieldAdoption{PreviousRevision: current.Revision, Retained: []crossspacekit.ProjectCrossSpaceFieldBinding{}}
+	plan := &crossSpaceFieldAdoption{PreviousRevision: current.Revision, Retained: []crossspacecontract.ProjectCrossSpaceFieldBinding{}}
 	types := indexBy(target.Types, func(kind ProjectWorkItemType) string { return kind.ID })
 	for _, binding := range current.Bindings {
 		kind := types[binding.TypeID]
@@ -401,7 +401,7 @@ func (scope configScope) planCrossSpaceFieldAdoption(ctx context.Context, target
 		if err != nil {
 			return nil, err
 		}
-		if _, ok := crossspacekit.FieldBindingOption(scope.project, kind.ID, kind.WorkflowIDs, field, relation); !ok {
+		if _, ok := crossspacecontract.FieldBindingOption(scope.project, kind.ID, kind.WorkflowIDs, field, relation); !ok {
 			return nil, conflict("cross_space_field_binding_incompatible", "目标版本中的跨空间字段「"+field.Name+"」与当前映射不兼容，请先调整映射")
 		}
 		plan.Retained = append(plan.Retained, binding)
@@ -415,12 +415,12 @@ func (scope configScope) persistCrossSpaceFieldAdoption(ctx context.Context, act
 	}
 	write := scope.service.crossSpaceHooks.Writer.ReplaceFieldBindings
 	if write == nil {
-		write = crossspacekit.HooksFrom(ctx).Writer.ReplaceFieldBindings
+		write = crossspacecontract.HooksFrom(ctx).Writer.ReplaceFieldBindings
 	}
 	if write == nil {
 		return errMissingCrossSpaceWriter
 	}
-	return write(ctx, scope.tx, crossSpaceActor(actor), scope.project, crossspacekit.ProjectCrossSpaceFieldBindings{
+	return write(ctx, scope.tx, crossSpaceActor(actor), scope.project, crossspacecontract.ProjectCrossSpaceFieldBindings{
 		Revision: plan.PreviousRevision + 1,
 		Bindings: plan.Retained,
 	})

@@ -4,9 +4,9 @@ import (
 	"context"
 	"database/sql"
 
-	"ones.local/backend/internal/authz"
-	"ones.local/backend/internal/authzsql"
-	"ones.local/backend/internal/notificationkit"
+	"ones.local/backend/internal/contracts/notificationcontract"
+	"ones.local/backend/internal/kernel/authz"
+	"ones.local/backend/internal/kernel/authzsql"
 	"ones.local/backend/internal/platform/errs"
 )
 
@@ -15,7 +15,7 @@ const memberNotificationFilter = ` AND ($3::text='' OR notification_project.id=$
 
 // ValidMemberNotificationKind reports whether the inbox can filter on a kind.
 func ValidMemberNotificationKind(kind string) bool {
-	return notificationkit.ValidMemberNotificationKind(kind)
+	return notificationcontract.ValidMemberNotificationKind(kind)
 }
 
 func validateMemberNotificationFilter(projectID, kind string) error {

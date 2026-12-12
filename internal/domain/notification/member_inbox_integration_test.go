@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"ones.local/backend/internal/authz"
-	"ones.local/backend/internal/notificationkit"
+	"ones.local/backend/internal/contracts/notificationcontract"
+	"ones.local/backend/internal/kernel/authz"
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/platform/errs"
 )
@@ -43,7 +43,7 @@ func TestMemberMetricDigestWriterAndReadMarkOnPostgres(t *testing.T) {
 		tx, err := db.BeginTx(ctx, nil)
 		mustNotification(t, err)
 		defer tx.Rollback()
-		input := notificationkit.MetricDigestInboxWrite{
+		input := notificationcontract.MetricDigestInboxWrite{
 			TenantID: tenant, ProjectID: project, RunID: "run", Recipients: []string{recipient.MemberID(), ungranted.MemberID()},
 		}
 		count, err := EnqueueMemberMetricDigestTx(ctx, tx, input)

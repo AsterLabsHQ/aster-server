@@ -7,11 +7,11 @@ import (
 	"strings"
 	"testing"
 
-	"ones.local/backend/internal/authz"
-	"ones.local/backend/internal/crossspacekit"
+	"ones.local/backend/internal/contracts/crossspacecontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	domainworkitem "ones.local/backend/internal/domain/workitem"
+	"ones.local/backend/internal/kernel/authz"
 	"ones.local/backend/internal/platform/errs"
-	"ones.local/backend/internal/workitemkit"
 )
 
 type recordRelatedViewAttachTestStore struct {
@@ -19,8 +19,8 @@ type recordRelatedViewAttachTestStore struct {
 	crossSpaceTestService
 	workItemActor domainworkitem.Actor
 	local         domainworkitem.RecordLinkViewAttachGuard
-	cross         crossspacekit.CrossSpaceRelatedViewGuard
-	crossActor    crossspacekit.Actor
+	cross         crossspacecontract.CrossSpaceRelatedViewGuard
+	crossActor    crossspacecontract.Actor
 	ids           []string
 	targets       []domainworkitem.RelatedViewAttachTarget
 	err           error
@@ -36,15 +36,15 @@ func (s *recordRelatedViewAttachTestStore) PreviewLocalRelatedViewAttach(_ conte
 }
 
 func (s *recordRelatedViewAttachTestStore) ConfirmLocalRelatedViewAttach(ctx context.Context, actor domainworkitem.Actor, project, record string,
-	guard domainworkitem.RecordLinkViewAttachGuard, ids []string, hash string) ([]workitemkit.Link, error) {
+	guard domainworkitem.RecordLinkViewAttachGuard, ids []string, hash string) ([]workitemcontract.Link, error) {
 	s.hash = hash
 	return s.BatchCreateRecordLinksFromView(ctx, actor, project, record, guard, ids)
 }
 
 func (s *recordRelatedViewAttachTestStore) BatchCreateRecordLinksFromView(_ context.Context, actor domainworkitem.Actor, project, record string,
-	guard domainworkitem.RecordLinkViewAttachGuard, ids []string) ([]workitemkit.Link, error) {
+	guard domainworkitem.RecordLinkViewAttachGuard, ids []string) ([]workitemcontract.Link, error) {
 	s.workItemActor, s.project, s.record, s.local, s.ids = actor, project, record, guard, ids
-	links := make([]workitemkit.Link, len(ids))
+	links := make([]workitemcontract.Link, len(ids))
 	for i := range links {
 		links[i].RelationID = "related"
 	}
@@ -52,10 +52,10 @@ func (s *recordRelatedViewAttachTestStore) BatchCreateRecordLinksFromView(_ cont
 }
 
 func (s *recordRelatedViewAttachTestStore) BatchCreateCrossSpaceLinksFromView(ctx context.Context, subject authz.Subject, requestID string, project, record string,
-	guard crossspacekit.CrossSpaceRelatedViewGuard, targets []domainworkitem.RelatedViewAttachTarget) ([]crossspacekit.CrossSpaceRecordLink, error) {
+	guard crossspacecontract.CrossSpaceRelatedViewGuard, targets []domainworkitem.RelatedViewAttachTarget) ([]crossspacecontract.CrossSpaceRecordLink, error) {
 	s.crossActor = crossSpaceHTTPActor(ctx, subject, requestID)
 	s.project, s.record, s.cross, s.targets = project, record, guard, targets
-	return []crossspacekit.CrossSpaceRecordLink{{RelationID: "release", ID: "cross-1"}, {RelationID: "release", ID: "cross-2"}}, s.err
+	return []crossspacecontract.CrossSpaceRecordLink{{RelationID: "release", ID: "cross-1"}, {RelationID: "release", ID: "cross-2"}}, s.err
 }
 
 func TestRecordRelatedViewAttachRoute(t *testing.T) {

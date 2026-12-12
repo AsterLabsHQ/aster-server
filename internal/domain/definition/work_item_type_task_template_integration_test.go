@@ -6,14 +6,14 @@ import (
 	"slices"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
-	"ones.local/backend/internal/planningkit"
+	"ones.local/backend/internal/contracts/planningcontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/planningfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/planningfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestDisabledTaskTemplateTargetsOnPostgres(t *testing.T) {
@@ -52,11 +52,11 @@ func TestDisabledTaskTemplateTargetsOnPostgres(t *testing.T) {
 	}
 	config, err = repo.Definition.PublishConfig(ctx, definitionActorForTest(admin), project.ID, projectContent(config))
 	must(t, err)
-	create := func(input workitemkit.CreateWorkItemInput) (workitemkit.Record, error) {
+	create := func(input workitemcontract.CreateWorkItemInput) (workitemcontract.Record, error) {
 		input.TypeID = "parent"
 		return repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, input, "")
 	}
-	prior, err := create(workitemkit.CreateWorkItemInput{Title: "存量父事项", TaskTemplate: &workitemkit.CreateRecordTaskTemplateInput{Skip: true}})
+	prior, err := create(workitemcontract.CreateWorkItemInput{Title: "存量父事项", TaskTemplate: &workitemcontract.CreateRecordTaskTemplateInput{Skip: true}})
 	must(t, err)
 	definition.Types[2].Disabled = true
 	_, err = adoptDefinitionFixture(ctx, repo, admin, project.ID, config.Revision, definition)
@@ -68,13 +68,13 @@ func TestDisabledTaskTemplateTargetsOnPostgres(t *testing.T) {
 		t.Fatalf("catalog lost the disabled recipe or failed to explain availability: %+v", catalog)
 	}
 	_, err = repo.Planning.PreviewTaskTemplateSchedule(ctx, planningActor(admin), project.ID, prior.ID, "blocked",
-		planningkit.TaskTemplateScheduleInput{AnchorDate: "2026-01-01", ScheduleDirection: "forward"})
+		planningcontract.TaskTemplateScheduleInput{AnchorDate: "2026-01-01", ScheduleDirection: "forward"})
 	requireDomainError(t, err, http.StatusConflict, "work_item_type_disabled")
 	_, err = repo.Planning.ApplyTaskTemplate(ctx, planningActor(admin), project.ID, prior.ID, "blocked", planningfixture.ApplyTaskTemplateInput{})
 	requireDomainError(t, err, http.StatusConflict, "work_item_type_disabled")
-	_, err = create(workitemkit.CreateWorkItemInput{Title: "显式套用", TaskTemplate: &workitemkit.CreateRecordTaskTemplateInput{ID: "blocked"}})
+	_, err = create(workitemcontract.CreateWorkItemInput{Title: "显式套用", TaskTemplate: &workitemcontract.CreateRecordTaskTemplateInput{ID: "blocked"}})
 	requireDomainError(t, err, http.StatusConflict, "work_item_type_disabled")
-	_, err = create(workitemkit.CreateWorkItemInput{Title: "命中停用工序",
+	_, err = create(workitemcontract.CreateWorkItemInput{Title: "命中停用工序",
 		Values: map[string]json.RawMessage{"path": json.RawMessage(`"blocked"`)}})
 	requireDomainError(t, err, http.StatusConflict, "work_item_type_disabled")
 
@@ -86,7 +86,7 @@ func TestDisabledTaskTemplateTargetsOnPostgres(t *testing.T) {
 	if records != 1 || applied != 0 {
 		t.Fatalf("blocked recipes left partial records or application receipts: records=%d applications=%d", records, applied)
 	}
-	ordinary, err := create(workitemkit.CreateWorkItemInput{Title: "独立默认命中"})
+	ordinary, err := create(workitemcontract.CreateWorkItemInput{Title: "独立默认命中"})
 	must(t, err)
 	if ordinary.TaskTemplateApplication == nil || ordinary.TaskTemplateApplication.TemplateID != "fallback" {
 		t.Fatalf("unmatched disabled recipe prevented the default: %+v", ordinary)

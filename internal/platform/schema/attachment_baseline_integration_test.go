@@ -4,7 +4,7 @@ import (
 	"os"
 	"testing"
 
-	"ones.local/backend/internal/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
 )
 
 func TestMain(m *testing.M) {

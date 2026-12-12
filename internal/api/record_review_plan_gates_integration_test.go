@@ -1,16 +1,16 @@
 package api_test
 
 import (
-	"ones.local/backend/internal/definitionkit/configengine"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/planningcontract"
+	"ones.local/backend/internal/contracts/reviewcontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/planning"
-	"ones.local/backend/internal/planningkit"
+	"ones.local/backend/internal/kernel/configengine"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/reviewkit"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 	"slices"
 	"testing"
 )
@@ -48,9 +48,9 @@ func TestRecordReviewPlanGateStatesAndVisibleCountsOnPostgres(t *testing.T) {
 	_, err = publishAPITestDefinition(ctx, repo.Definition, definitionActorForAPITest(t, admin), project.ID, definition)
 	must(t, err)
 
-	createReview := func(title string) workitemkit.Record {
+	createReview := func(title string) workitemcontract.Record {
 		t.Helper()
-		record, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemkit.CreateWorkItemInput{
+		record, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemcontract.CreateWorkItemInput{
 			TypeID: "requirement", Title: title, RoleAssignments: map[string][]string{"pm": {admin.MemberID}},
 		}, "")
 		must(t, err)
@@ -69,13 +69,13 @@ func TestRecordReviewPlanGateStatesAndVisibleCountsOnPostgres(t *testing.T) {
 		id := bindingID(sourceID, key)
 		record, err := repo.WorkItems.Record(ctx, workItemActorForAPITest(t, admin), project.ID, id)
 		must(t, err)
-		_, err = updateAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, id, workitemkit.UpdateRecordTxInput{
+		_, err = updateAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, id, workitemcontract.UpdateRecordTxInput{
 			Revision: record.Revision, RoleAssignments: map[string][]string{"owner": {admin.MemberID}},
 		})
 		must(t, err)
 		flow, err := repo.Nodes.RecordNodeFlow(ctx, workItemActorForAPITest(t, admin), project.ID, id)
 		must(t, err)
-		_, err = repo.Nodes.ActOnRecordNode(ctx, workItemActorForAPITest(t, admin), project.ID, id, "decide", workitemkit.RecordNodeActionInput{
+		_, err = repo.Nodes.ActOnRecordNode(ctx, workItemActorForAPITest(t, admin), project.ID, id, "decide", workitemcontract.RecordNodeActionInput{
 			Revision: requireNodeState(t, flow, "decide", "active").ActionRevision, Attempt: 1, Action: "confirm", ConclusionID: outcome,
 		})
 		must(t, err)
@@ -90,9 +90,9 @@ func TestRecordReviewPlanGateStatesAndVisibleCountsOnPostgres(t *testing.T) {
 		}
 		return plan.Rows[index]
 	}
-	details := func(row planning.RecordPlanRow, key string) planningkit.RecordPlanGeneratedDeliverable {
+	details := func(row planning.RecordPlanRow, key string) planningcontract.RecordPlanGeneratedDeliverable {
 		t.Helper()
-		index := slices.IndexFunc(row.GeneratedDeliverables, func(item planningkit.RecordPlanGeneratedDeliverable) bool {
+		index := slices.IndexFunc(row.GeneratedDeliverables, func(item planningcontract.RecordPlanGeneratedDeliverable) bool {
 			return item.ElementKey == key
 		})
 		if index < 0 {
@@ -113,7 +113,7 @@ func TestRecordReviewPlanGateStatesAndVisibleCountsOnPostgres(t *testing.T) {
 	source := createReview("接口评审")
 	decide(source.ID, "accepted", "go")
 	decide(source.ID, "failed", "nogo")
-	_, err = repo.Reviews.TrimRecordReviewElement(ctx, reviewTestActor(t, admin), project.ID, source.ID, "review", reviewkit.TrimRecordReviewElementInput{
+	_, err = repo.Reviews.TrimRecordReviewElement(ctx, reviewTestActor(t, admin), project.ID, source.ID, "review", reviewcontract.TrimRecordReviewElementInput{
 		Revision: reviewNodeFixture(t, repo, admin, project.ID, source.ID, "review").TrimReviewElementRevision,
 		Attempt:  1, DeliverableID: bindingID(source.ID, "trimmed"),
 	})
@@ -144,7 +144,7 @@ func TestRecordReviewPlanGateStatesAndVisibleCountsOnPostgres(t *testing.T) {
 	if item := details(lifecycleRow, "pending"); item.GateState != "unmet" || !item.Archived {
 		t.Fatalf("archived element gate = %+v, want an archived unmet requirement", item)
 	}
-	if slices.ContainsFunc(limited.GeneratedDeliverables, func(item planningkit.RecordPlanGeneratedDeliverable) bool {
+	if slices.ContainsFunc(limited.GeneratedDeliverables, func(item planningcontract.RecordPlanGeneratedDeliverable) bool {
 		return item.ElementKey == "private" || item.ElementKey == "trimmed"
 	}) {
 		t.Fatalf("record without read or recycle permission is visible: %+v", limited.GeneratedDeliverables)

@@ -4,7 +4,7 @@ import (
 	"context"
 	"database/sql"
 
-	"ones.local/backend/internal/definitionkit"
+	"ones.local/backend/internal/contracts/definitioncontract"
 )
 
 // PinRecordFlowTx inserts an immutable workflow snapshot into
@@ -18,6 +18,6 @@ func PinRecordFlowTx(ctx context.Context, tx *sql.Tx, tenantID, projectID string
 
 // RecordFlowWriter returns the transaction-bound project_record_flows writer
 // owned by the definition domain.
-func RecordFlowWriter() definitionkit.ProjectRecordFlowWriter {
-	return definitionkit.ProjectRecordFlowWriterFunc(PinRecordFlowTx)
+func RecordFlowWriter() definitioncontract.ProjectRecordFlowWriter {
+	return definitioncontract.ProjectRecordFlowWriterFunc(PinRecordFlowTx)
 }

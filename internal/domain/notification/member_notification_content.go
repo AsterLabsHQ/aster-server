@@ -6,9 +6,9 @@ import (
 	"encoding/json"
 	"strings"
 
-	"ones.local/backend/internal/authz"
-	"ones.local/backend/internal/authzsql"
-	"ones.local/backend/internal/notificationkit"
+	"ones.local/backend/internal/contracts/notificationcontract"
+	"ones.local/backend/internal/kernel/authz"
+	"ones.local/backend/internal/kernel/authzsql"
 	platformdb "ones.local/backend/internal/platform/db"
 )
 
@@ -19,7 +19,7 @@ type notificationRecordReference struct {
 
 type memberNotificationContentSource struct {
 	id             string
-	template       notificationkit.NotificationTemplate
+	template       notificationcontract.NotificationTemplate
 	record         notificationRecordReference
 	title          string
 	number         string
@@ -213,8 +213,8 @@ const memberNotificationFieldQueryAllowed = ` THEN true ELSE false END AS allowe
 	OFFSET 0
 ) can_read`
 
-func scanNotificationFieldProjection(row platformdb.RowScanner) (notificationkit.FieldProjection, error) {
-	var entry notificationkit.FieldProjection
+func scanNotificationFieldProjection(row platformdb.RowScanner) (notificationcontract.FieldProjection, error) {
+	var entry notificationcontract.FieldProjection
 	var formula, value []byte
 	err := row.Scan(&entry.ProjectID, &entry.RecordID, &entry.TypeID, &entry.Admin, &entry.FieldID, &entry.Kind, &formula, &entry.Readable, &value)
 	entry.Formula, entry.Value = formula, value

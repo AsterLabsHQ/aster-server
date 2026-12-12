@@ -5,13 +5,13 @@ import (
 	"testing"
 	"time"
 
-	"ones.local/backend/internal/definitionkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/definitioncontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/attachmentfixture"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/attachmentfixture"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestPlanningTaskTemplateScenariosOnPostgres(t *testing.T) {
@@ -39,7 +39,7 @@ func TestPlanningTaskTemplateScenariosOnPostgres(t *testing.T) {
 	})
 }
 
-func createTaskTemplateProject(t *testing.T, world *projectfixture.World, owner testworld.Actor, name, templateID string) definitionkit.Project {
+func createTaskTemplateProject(t *testing.T, world *projectfixture.World, owner testworld.Actor, name, templateID string) definitioncontract.Project {
 	t.Helper()
 	ctx := t.Context()
 	actor := definitionActorForTest(owner)

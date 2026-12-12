@@ -6,14 +6,14 @@ import (
 	"slices"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/definitioncontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/planningfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/planningfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestWorkflowTaskResourcesOnPostgres(t *testing.T) {
@@ -68,7 +68,7 @@ func TestWorkflowTaskResourcesOnPostgres(t *testing.T) {
 		must(t, err)
 		return release
 	}
-	createProject := func(name string, release configmodel.ProjectTemplateRelease) definitionkit.Project {
+	createProject := func(name string, release configmodel.ProjectTemplateRelease) definitioncontract.Project {
 		t.Helper()
 		project, err := repo.Definition.CreateProject(ctx, definitionActorForTest(owner), configmodel.CreateProjectInput{
 			Name: name, SpaceID: space.ID, TemplateID: template.ID, TemplateRevision: release.Revision,
@@ -78,22 +78,22 @@ func TestWorkflowTaskResourcesOnPostgres(t *testing.T) {
 		must(t, err)
 		return project
 	}
-	assertTask := func(item workitemkit.Record, ownerID, note string, minutes int, revision int64) {
+	assertTask := func(item workitemcontract.Record, ownerID, note string, minutes int, revision int64) {
 		t.Helper()
 		if item.OwnerID != ownerID || item.TypeID != "task" || item.WorkflowID != "verification" || item.Status != "review-ready" ||
 			string(item.Values["note"]) != note || item.Schedule == nil || item.Schedule.EstimateMinutes == nil || *item.Schedule.EstimateMinutes != minutes {
 			t.Fatalf("task does not use the effective resource and project revision: %+v", item)
 		}
 	}
-	createParent := func(project definitionkit.Project, title string) workitemkit.Record {
+	createParent := func(project definitioncontract.Project, title string) workitemcontract.Record {
 		t.Helper()
-		parent, err := repo.WorkItems.CreateRecord(ctx, workItemActor(owner), project.ID, workitemkit.CreateWorkItemInput{
+		parent, err := repo.WorkItems.CreateRecord(ctx, workItemActor(owner), project.ID, workitemcontract.CreateWorkItemInput{
 			TypeID: "deliverable", Title: title, RoleAssignments: map[string][]string{"reviewer": {editor.MemberID}},
 		}, "")
 		must(t, err)
 		return parent
 	}
-	apply := func(project definitionkit.Project, parent workitemkit.Record, packID string) workitemkit.Record {
+	apply := func(project definitioncontract.Project, parent workitemcontract.Record, packID string) workitemcontract.Record {
 		t.Helper()
 		result, err := repo.Planning.ApplyTaskTemplate(ctx, planningActor(owner), project.ID, parent.ID, packID, planningfixture.ApplyTaskTemplateInput{})
 		must(t, err)

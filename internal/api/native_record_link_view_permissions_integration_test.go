@@ -4,12 +4,12 @@ import (
 	"net/http"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/testworld/workitemfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
+	"ones.local/backend/internal/tools/testworld/workitemfixture"
 )
 
 func TestRecordLinkViewPlanPublicationOnPostgres(t *testing.T) {
@@ -46,19 +46,19 @@ func TestRecordLinkViewPlanPublicationOnPostgres(t *testing.T) {
 		_, err := repo.Definition.SetProjectMember(ctx, definitionActorForAPITest(t, admin), project.ID, actor.MemberID, "editor")
 		must(t, err)
 	}
-	anchor, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemkit.CreateWorkItemInput{TypeID: "delivery", Title: "需要发布权限的计划",
+	anchor, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemcontract.CreateWorkItemInput{TypeID: "delivery", Title: "需要发布权限的计划",
 		RoleAssignments: map[string][]string{"developer": {editor.MemberID}, "lead": {publisher.MemberID}},
 	}, "")
 	must(t, err)
-	existing, err := createAPITestRecord(t, repo.WorkItems, ctx, editor, project.ID, workitemkit.CreateWorkItemInput{TypeID: "artifact", Title: "编辑者可独立创建的交付物"}, "")
+	existing, err := createAPITestRecord(t, repo.WorkItems, ctx, editor, project.ID, workitemcontract.CreateWorkItemInput{TypeID: "artifact", Title: "编辑者可独立创建的交付物"}, "")
 	must(t, err)
 	adopted, err := repo.Definition.Config(ctx, definitionActorForAPITest(t, admin), project.ID)
 	must(t, err)
 	editorRevision := currentWorkItemRevision(t, repo, editor, project.ID, anchor.ID)
 	linkInput := workitemfixture.CreateRecordLinkFromViewInput{ViewID: viewID, SourceID: sourceID, RecordID: existing.ID,
 		ExpectedConfigRevision: adopted.Revision, ExpectedFormID: "delivery-detail", ExpectedAnchorRevision: editorRevision}
-	createInput := workitemkit.CreateWorkItemInput{TypeID: "artifact", Title: "通过视图创建的交付物", ExpectedConfigRevision: &adopted.Revision,
-		InitialLinks: []workitemkit.CreateRecordInitialLink{{RecordID: anchor.ID, RelationID: relationID, Direction: "reverse", ViewID: viewID, SourceID: sourceID,
+	createInput := workitemcontract.CreateWorkItemInput{TypeID: "artifact", Title: "通过视图创建的交付物", ExpectedConfigRevision: &adopted.Revision,
+		InitialLinks: []workitemcontract.CreateRecordInitialLink{{RecordID: anchor.ID, RelationID: relationID, Direction: "reverse", ViewID: viewID, SourceID: sourceID,
 			ExpectedFormID: "delivery-detail", ExpectedAnchorRevision: editorRevision}}}
 	const idempotencyKey = "create-plan-deliverable-from-view"
 	counts := func() [4]int {
@@ -78,7 +78,7 @@ func TestRecordLinkViewPlanPublicationOnPostgres(t *testing.T) {
 	_, err = createAPITestRecord(t, repo.WorkItems, ctx, editor, project.ID, createInput, idempotencyKey)
 	requireDomainError(t, err, http.StatusForbidden, "record_plan_draft_publish_forbidden")
 	withoutView := createInput
-	withoutView.InitialLinks = []workitemkit.CreateRecordInitialLink{{RecordID: anchor.ID, RelationID: relationID, Direction: "reverse"}}
+	withoutView.InitialLinks = []workitemcontract.CreateRecordInitialLink{{RecordID: anchor.ID, RelationID: relationID, Direction: "reverse"}}
 	_, err = createAPITestRecord(t, repo.WorkItems, ctx, editor, project.ID, withoutView, idempotencyKey)
 	requireDomainError(t, err, http.StatusForbidden, "record_plan_draft_publish_forbidden")
 	if after := counts(); before != after {

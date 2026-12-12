@@ -4,8 +4,8 @@ import (
 	"cmp"
 	"slices"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
-	"ones.local/backend/internal/planningkit"
+	"ones.local/backend/internal/contracts/planningcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 )
 
 type recordPlanDraftRebasedBase struct {
@@ -23,9 +23,9 @@ const (
 )
 
 type recordPlanDraftCell struct {
-	Edit RecordPlanDraftEdit                        `json:"edit"`
-	Base RecordPlanDraftEdit                        `json:"base"`
-	Pin  *planningkit.TaskTemplateOwnerNodeWorkflow `json:"pin,omitempty"`
+	Edit RecordPlanDraftEdit                             `json:"edit"`
+	Base RecordPlanDraftEdit                             `json:"base"`
+	Pin  *planningcontract.TaskTemplateOwnerNodeWorkflow `json:"pin,omitempty"`
 }
 
 func (edit RecordPlanDraftEdit) empty() bool { return !edit.hasSchedule() && !edit.hasDetails() }
@@ -58,7 +58,7 @@ func normalizeRecordPlanDraftEdits(changes []RecordPlanDraftEdit) ([]RecordPlanD
 	slices.SortFunc(edits, func(a, b RecordPlanDraftEdit) int { return cmp.Compare(a.RowID, b.RowID) })
 	for index := range edits {
 		edit := &edits[index]
-		if _, valid := planningkit.ParseActivityEndpoint(edit.RowID); !valid || index > 0 && edits[index-1].RowID == edit.RowID ||
+		if _, valid := planningcontract.ParseActivityEndpoint(edit.RowID); !valid || index > 0 && edits[index-1].RowID == edit.RowID ||
 			(edit.empty() && len(edit.Revert) == 0) || len(edit.Revert) > 6 {
 			return nil, invalidRecordPlanDraft()
 		}
@@ -90,8 +90,8 @@ func normalizeRecordPlanDraftEdits(changes []RecordPlanDraftEdit) ([]RecordPlanD
 			}
 			slices.SortFunc(dependencies, func(a, b PlanActivityDependency) int { return cmp.Compare(a.PredecessorID, b.PredecessorID) })
 			for index, edge := range dependencies {
-				if _, valid := planningkit.ParseActivityEndpoint(edge.PredecessorID); !valid || edge.PredecessorID == edit.RowID ||
-					(edge.Kind != planningkit.TaskDependencyFinishToStart && edge.Kind != planningkit.TaskDependencyFinishToFinish) ||
+				if _, valid := planningcontract.ParseActivityEndpoint(edge.PredecessorID); !valid || edge.PredecessorID == edit.RowID ||
+					(edge.Kind != planningcontract.TaskDependencyFinishToStart && edge.Kind != planningcontract.TaskDependencyFinishToFinish) ||
 					(index > 0 && dependencies[index-1].PredecessorID == edge.PredecessorID) {
 					return nil, invalidRecordPlanDraft()
 				}
@@ -135,7 +135,7 @@ func (edit RecordPlanDraftEdit) canRevert(field string) bool {
 }
 
 func mergeRecordPlanDraftCells(prior []recordPlanDraftCell, edits []RecordPlanDraftEdit, rows map[string]RecordPlanRow,
-	pin *planningkit.TaskTemplateOwnerNodeWorkflow, details map[string]RecordPlanDraftEdit) ([]recordPlanDraftCell, bool) {
+	pin *planningcontract.TaskTemplateOwnerNodeWorkflow, details map[string]RecordPlanDraftEdit) ([]recordPlanDraftCell, bool) {
 	byRow := indexBy(prior, func(cell recordPlanDraftCell) string { return cell.Edit.RowID })
 	changed := false
 	for _, edit := range edits {

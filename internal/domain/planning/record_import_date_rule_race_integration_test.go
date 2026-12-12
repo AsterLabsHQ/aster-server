@@ -9,15 +9,15 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"ones.local/backend/internal/definitionkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
-	"ones.local/backend/internal/planningkit"
+	"ones.local/backend/internal/contracts/definitioncontract"
+	"ones.local/backend/internal/contracts/planningcontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/importexportfixture"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/importexportfixture"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestRecordImportReplicasDoNotCreateRowsWithoutDateRuleDiscoveryOnPostgres(t *testing.T) {
@@ -39,7 +39,7 @@ func TestRecordImportReplicasDoNotCreateRowsWithoutDateRuleDiscoveryOnPostgres(t
 		{ID: "input", PeerKey: "upstream", NodeID: "build", Direction: "peer_to_local", SourceDate: "finish", TargetDate: "start"},
 	}
 	release := publishPlanTemplate(t, world, admin, space.ID, definition)
-	newProject := func(name string) definitionkit.Project {
+	newProject := func(name string) definitioncontract.Project {
 		t.Helper()
 		project, err := world.Definition.CreateProject(ctx, owner, configmodel.CreateProjectInput{
 			Name: name, SpaceID: space.ID, TemplateID: release.ID, TemplateRevision: release.Revision,
@@ -48,15 +48,15 @@ func TestRecordImportReplicasDoNotCreateRowsWithoutDateRuleDiscoveryOnPostgres(t
 		return project
 	}
 	source, target := newProject("Date source"), newProject("Import destination")
-	upstream, err := world.WorkItems.CreateRecord(ctx, workItemActor(admin), source.ID, workitemkit.CreateWorkItemInput{
+	upstream, err := world.WorkItems.CreateRecord(ctx, workItemActor(admin), source.ID, workitemcontract.CreateWorkItemInput{
 		TypeID: "peer-task", Title: "Upstream milestone",
-		Schedule: &workitemkit.Schedule{StartDate: "2026-12-07", DueDate: "2026-12-07"},
+		Schedule: &workitemcontract.Schedule{StartDate: "2026-12-07", DueDate: "2026-12-07"},
 	}, "")
 	must(t, err)
-	_, err = world.Planning.ReplaceProjectCrossProjectDateRuleBindings(ctx, planningActor(admin), target.ID, planningkit.ReplaceProjectCrossProjectDateRuleBindingsInput{
+	_, err = world.Planning.ReplaceProjectCrossProjectDateRuleBindings(ctx, planningActor(admin), target.ID, planningcontract.ReplaceProjectCrossProjectDateRuleBindingsInput{
 		ExpectedRevision: 0,
-		Bindings: []planningkit.ProjectCrossProjectDateRuleBinding{
-			{WorkflowID: workflow, Key: "upstream", CrossProjectPlanEndpoint: planningkit.CrossProjectPlanEndpoint{
+		Bindings: []planningcontract.ProjectCrossProjectDateRuleBinding{
+			{WorkflowID: workflow, Key: "upstream", CrossProjectPlanEndpoint: planningcontract.CrossProjectPlanEndpoint{
 				ProjectID: source.ID, RootRecordID: upstream.ID, ActivityID: "record:" + upstream.ID,
 			}},
 		},

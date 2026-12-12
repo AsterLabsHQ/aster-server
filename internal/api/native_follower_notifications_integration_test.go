@@ -2,17 +2,17 @@ package api_test
 
 import (
 	"net/http"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 	"slices"
 	"strings"
 	"testing"
 
-	"ones.local/backend/internal/testworld/notificationfixture"
-	"ones.local/backend/internal/testworld/workitemfixture"
+	"ones.local/backend/internal/tools/testworld/notificationfixture"
+	"ones.local/backend/internal/tools/testworld/workitemfixture"
 )
 
 func TestFollowerNotificationLifecycleAndLiveVisibilityOnPostgres(t *testing.T) {
@@ -35,7 +35,7 @@ func TestFollowerNotificationLifecycleAndLiveVisibilityOnPostgres(t *testing.T) 
 	must(t, err)
 	_, err = repo.Definition.SetProjectMember(ctx, definitionActorForAPITest(t, owner), project.ID, admin.MemberID, "admin")
 	must(t, err)
-	item, err := createAPITestRecord(t, repo.WorkItems, ctx, owner, project.ID, workitemkit.CreateWorkItemInput{TypeID: "issue", Title: "改名前"}, "")
+	item, err := createAPITestRecord(t, repo.WorkItems, ctx, owner, project.ID, workitemcontract.CreateWorkItemInput{TypeID: "issue", Title: "改名前"}, "")
 	must(t, err)
 	for _, member := range []testworld.Actor{owner, admin, viewer} {
 		must(t, repo.WorkItems.SetRecordFollower(ctx, workItemActorForAPITest(t, member), project.ID, item.ID, "", true))
@@ -57,20 +57,20 @@ func TestFollowerNotificationLifecycleAndLiveVisibilityOnPostgres(t *testing.T) 
 		return page.Items[index]
 	}
 	title := "账号工单私有标题"
-	item, err = updateAPITestRecord(t, repo.WorkItems, ctx, owner, project.ID, item.ID, workitemkit.UpdateRecordTxInput{Revision: item.Revision, Title: &title})
+	item, err = updateAPITestRecord(t, repo.WorkItems, ctx, owner, project.ID, item.ID, workitemcontract.UpdateRecordTxInput{Revision: item.Revision, Title: &title})
 	must(t, err)
 	if page := inbox(viewer); len(page.Items) != 0 {
 		t.Fatalf("plain update sent a follower notice: %+v", page)
 	}
 	status := "reviewing"
-	item, err = updateAPITestRecord(t, repo.WorkItems, ctx, owner, project.ID, item.ID, workitemkit.UpdateRecordTxInput{Revision: item.Revision, Status: &status})
+	item, err = updateAPITestRecord(t, repo.WorkItems, ctx, owner, project.ID, item.ID, workitemcontract.UpdateRecordTxInput{Revision: item.Revision, Status: &status})
 	must(t, err)
 	stateNotice := findNotice(inbox(viewer), "work_item.status_changed")
 	if stateNotice.Content.Link == nil || stateNotice.Content.Link.WorkItemID != item.ID || stateNotice.Actionable {
 		t.Fatalf("status notice lost normal target or exposed unexpected action: %+v", stateNotice)
 	}
 	item, err = updateAPITestRecord(t, repo.WorkItems, ctx, owner, project.ID, item.ID,
-		workitemkit.UpdateRecordTxInput{Revision: item.Revision, AssigneeIDs: []string{owner.MemberID}})
+		workitemcontract.UpdateRecordTxInput{Revision: item.Revision, AssigneeIDs: []string{owner.MemberID}})
 	must(t, err)
 	findNotice(inbox(viewer), "work_item.assignees_changed")
 
@@ -157,7 +157,7 @@ func TestFollowerNotificationLifecycleAndLiveVisibilityOnPostgres(t *testing.T) 
 	}
 	current, err := repo.WorkItems.Record(ctx, workItemActorForAPITest(t, owner), project.ID, item.ID)
 	must(t, err)
-	_, err = repo.WorkItems.UpdateWorkItem(ctx, workItemActorForAPITest(t, owner), project.ID, item.ID, workitemkit.UpdateWorkItemInput{Revision: current.WorkItemRevision,
+	_, err = repo.WorkItems.UpdateWorkItem(ctx, workItemActorForAPITest(t, owner), project.ID, item.ID, workitemcontract.UpdateWorkItemInput{Revision: current.WorkItemRevision,
 		Status: &status,
 	})
 	must(t, err)
@@ -181,7 +181,7 @@ func TestFollowerNotificationNodeEventsRespectRestrictionOnPostgres(t *testing.T
 	definition := projectfixture.BatchWorkflowMigrationDefinition()
 	definition.Workflows[0].NodeFlow.Nodes[0].Restricted = true
 	definition.Workflows[0].NodeFlow.Nodes[1].ReturnToNodeIDs = []string{"intake"}
-	definition.Workflows[0].NodeFlow.Nodes[1].AssigneeMode = workitemkit.NodeAssigneeModeRoleScope
+	definition.Workflows[0].NodeFlow.Nodes[1].AssigneeMode = workitemcontract.NodeAssigneeModeRoleScope
 	definition.Types[0].RoleIDs = append(definition.Types[0].RoleIDs, "observer")
 	definition.Roles = append(definition.Roles, configmodel.ProjectRoleDefinition{ID: "observer", Key: "observer", Name: "观察者"})
 	release := publishViewFixtureTemplate(t, repo, owner, space.ID, definition)
@@ -191,14 +191,14 @@ func TestFollowerNotificationNodeEventsRespectRestrictionOnPostgres(t *testing.T
 		_, err = repo.Definition.SetProjectMember(ctx, definitionActorForAPITest(t, owner), project.ID, member, role)
 		must(t, err)
 	}
-	item, err := createAPITestRecord(t, repo.WorkItems, ctx, owner, project.ID, workitemkit.CreateWorkItemInput{TypeID: "delivery", Title: "节点关注事项",
+	item, err := createAPITestRecord(t, repo.WorkItems, ctx, owner, project.ID, workitemcontract.CreateWorkItemInput{TypeID: "delivery", Title: "节点关注事项",
 		RoleAssignments: map[string][]string{"lead": {owner.MemberID}, "qa": {reviewer.MemberID}},
 	}, "")
 	must(t, err)
 	for _, member := range []testworld.Actor{viewer, reviewer, admin} {
 		must(t, repo.WorkItems.SetRecordFollower(ctx, workItemActorForAPITest(t, member), project.ID, item.ID, "", true))
 	}
-	item, err = updateAPITestRecord(t, repo.WorkItems, ctx, owner, project.ID, item.ID, workitemkit.UpdateRecordTxInput{Revision: item.Revision,
+	item, err = updateAPITestRecord(t, repo.WorkItems, ctx, owner, project.ID, item.ID, workitemcontract.UpdateRecordTxInput{Revision: item.Revision,
 		RoleAssignments: map[string][]string{"lead": {owner.MemberID}, "qa": {reviewer.MemberID}, "observer": {admin.MemberID}},
 	})
 	must(t, err)
@@ -212,7 +212,7 @@ func TestFollowerNotificationNodeEventsRespectRestrictionOnPostgres(t *testing.T
 		t.Fatalf("role unrelated to node assignments produced notice: %+v", notices)
 	}
 	flow, err := repo.Nodes.ActOnRecordNode(ctx, workItemActorForAPITest(t, owner), project.ID, item.ID, "intake",
-		workitemkit.RecordNodeActionInput{Revision: automationNodeActionRevision(t, repo, owner, project.ID, item.ID, "intake"), Attempt: 1, Action: "confirm"})
+		workitemcontract.RecordNodeActionInput{Revision: automationNodeActionRevision(t, repo, owner, project.ID, item.ID, "intake"), Attempt: 1, Action: "confirm"})
 	must(t, err)
 	for _, candidate := range []struct {
 		member testworld.Actor
@@ -224,7 +224,7 @@ func TestFollowerNotificationNodeEventsRespectRestrictionOnPostgres(t *testing.T
 			t.Fatalf("node metadata violated recipient authorization: %+v", notices)
 		}
 	}
-	flow, err = repo.WorkItems.SetRecordNodeAssignees(ctx, workItemActorForAPITest(t, owner), project.ID, item.ID, "review", workitemkit.SetRecordNodeAssigneesInput{
+	flow, err = repo.WorkItems.SetRecordNodeAssignees(ctx, workItemActorForAPITest(t, owner), project.ID, item.ID, "review", workitemcontract.SetRecordNodeAssigneesInput{
 		Revision: automationNodeAssigneeRevision(t, repo, owner, project.ID, item.ID, "review"), MemberIDs: []string{reviewer.MemberID},
 	})
 	must(t, err)
@@ -232,7 +232,7 @@ func TestFollowerNotificationNodeEventsRespectRestrictionOnPostgres(t *testing.T
 		t.Fatalf("manual node assignment did not notify: %+v", notices)
 	}
 	flow, err = repo.Nodes.ActOnRecordNode(ctx, workItemActorForAPITest(t, reviewer), project.ID, item.ID, "review",
-		workitemkit.RecordNodeActionInput{Revision: automationNodeActionRevision(t, repo, reviewer, project.ID, item.ID, "review"), Attempt: 1, Action: "return", TargetNodeID: "intake", Reason: "返工"})
+		workitemcontract.RecordNodeActionInput{Revision: automationNodeActionRevision(t, repo, reviewer, project.ID, item.ID, "review"), Attempt: 1, Action: "return", TargetNodeID: "intake", Reason: "返工"})
 	must(t, err)
 	if notices := counts(viewer, "work_item.node_returned"); len(notices) != 1 || notices[0].Content.Link.NodeID != "review" ||
 		notices[0].Content.Link.NodeAttempt != 1 {
@@ -241,7 +241,7 @@ func TestFollowerNotificationNodeEventsRespectRestrictionOnPostgres(t *testing.T
 	if notices := counts(reviewer, "work_item.node_returned"); len(notices) != 0 {
 		t.Fatalf("node operator received their own notice: %+v", notices)
 	}
-	_, err = updateAPITestRecord(t, repo.WorkItems, ctx, owner, project.ID, item.ID, workitemkit.UpdateRecordTxInput{Revision: flow.Revision,
+	_, err = updateAPITestRecord(t, repo.WorkItems, ctx, owner, project.ID, item.ID, workitemcontract.UpdateRecordTxInput{Revision: flow.Revision,
 		RoleAssignments: map[string][]string{"lead": {admin.MemberID}, "qa": {reviewer.MemberID}, "observer": {admin.MemberID}},
 	})
 	must(t, err)
@@ -262,7 +262,7 @@ func TestFollowerNotificationRoleScopeUsesPriorAudienceOnPostgres(t *testing.T) 
 	must(t, err)
 	definition := projectfixture.BatchWorkflowMigrationDefinition()
 	definition.Types[0].Visibility = "participants"
-	definition.Workflows[0].NodeFlow.Nodes[1].AssigneeMode = workitemkit.NodeAssigneeModeRoleScope
+	definition.Workflows[0].NodeFlow.Nodes[1].AssigneeMode = workitemcontract.NodeAssigneeModeRoleScope
 	release := publishViewFixtureTemplate(t, repo, owner, space.ID, definition)
 	project, err := createViewFixtureProjectFromTemplate(ctx, repo, definitionActorForAPITest(t, owner), configmodel.CreateProjectInput{Name: "角色范围关注项目", SpaceID: space.ID}, release)
 	must(t, err)
@@ -270,15 +270,15 @@ func TestFollowerNotificationRoleScopeUsesPriorAudienceOnPostgres(t *testing.T) 
 		_, err = repo.Definition.SetProjectMember(ctx, definitionActorForAPITest(t, owner), project.ID, member.MemberID, "editor")
 		must(t, err)
 	}
-	item, err := createAPITestRecord(t, repo.WorkItems, ctx, owner, project.ID, workitemkit.CreateWorkItemInput{TypeID: "delivery", Title: "仅参与者可见",
+	item, err := createAPITestRecord(t, repo.WorkItems, ctx, owner, project.ID, workitemcontract.CreateWorkItemInput{TypeID: "delivery", Title: "仅参与者可见",
 		RoleAssignments: map[string][]string{"lead": {owner.MemberID}, "qa": {removed.MemberID, follower.MemberID}},
 	}, "")
 	must(t, err)
 	flow, err := repo.Nodes.ActOnRecordNode(ctx, workItemActorForAPITest(t, owner), project.ID, item.ID, "intake",
-		workitemkit.RecordNodeActionInput{Revision: automationNodeActionRevision(t, repo, owner, project.ID, item.ID, "intake"), Attempt: 1, Action: "confirm"})
+		workitemcontract.RecordNodeActionInput{Revision: automationNodeActionRevision(t, repo, owner, project.ID, item.ID, "intake"), Attempt: 1, Action: "confirm"})
 	must(t, err)
 	flow, err = repo.WorkItems.SetRecordNodeAssignees(ctx, workItemActorForAPITest(t, owner), project.ID, item.ID, "review",
-		workitemkit.SetRecordNodeAssigneesInput{Revision: automationNodeAssigneeRevision(t, repo, owner, project.ID, item.ID, "review"), MemberIDs: []string{removed.MemberID}})
+		workitemcontract.SetRecordNodeAssigneesInput{Revision: automationNodeAssigneeRevision(t, repo, owner, project.ID, item.ID, "review"), MemberIDs: []string{removed.MemberID}})
 	must(t, err)
 	if !slices.ContainsFunc(flow.Nodes, func(node configmodel.RecordNode) bool {
 		return node.NodeID == "review" && slices.Equal(node.AssigneeIDs, []string{removed.MemberID})
@@ -288,7 +288,7 @@ func TestFollowerNotificationRoleScopeUsesPriorAudienceOnPostgres(t *testing.T) 
 	for _, member := range []testworld.Actor{removed, follower} {
 		must(t, repo.WorkItems.SetRecordFollower(ctx, workItemActorForAPITest(t, member), project.ID, item.ID, "", true))
 	}
-	_, err = updateAPITestRecord(t, repo.WorkItems, ctx, owner, project.ID, item.ID, workitemkit.UpdateRecordTxInput{Revision: flow.Revision,
+	_, err = updateAPITestRecord(t, repo.WorkItems, ctx, owner, project.ID, item.ID, workitemcontract.UpdateRecordTxInput{Revision: flow.Revision,
 		RoleAssignments: map[string][]string{"lead": {owner.MemberID}, "qa": {follower.MemberID}},
 	})
 	must(t, err)

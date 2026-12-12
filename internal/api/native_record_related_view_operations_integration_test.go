@@ -13,17 +13,17 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"ones.local/backend/internal/crossspacekit"
-	"ones.local/backend/internal/definitionkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/crossspacecontract"
+	"ones.local/backend/internal/contracts/definitioncontract"
+	"ones.local/backend/internal/contracts/viewscontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/openplatform"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/testworld/workitemfixture"
-	"ones.local/backend/internal/viewskit"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
+	"ones.local/backend/internal/tools/testworld/workitemfixture"
 )
 
 func TestRecordRelatedViewOperationsOnPostgres(t *testing.T) {
@@ -68,7 +68,7 @@ func TestRecordRelatedViewOperationsOnPostgres(t *testing.T) {
 	}
 	sourceConfig := configmodel.ProjectDefinition{Revision: 1,
 		Types: []configmodel.ProjectWorkItemType{
-			{ID: "request", Key: "request", Name: "需求", DetailFormID: "details", CrossSpaceFields: []crossspacekit.ProjectCrossSpaceFieldDefinition{{ID: slot, Name: "对端", Contexts: []string{"detail"}}}},
+			{ID: "request", Key: "request", Name: "需求", DetailFormID: "details", CrossSpaceFields: []crossspacecontract.ProjectCrossSpaceFieldDefinition{{ID: slot, Name: "对端", Contexts: []string{"detail"}}}},
 			{ID: "delivery", Key: "delivery", Name: "本地交付", RoleIDs: []string{"pick-reader", "reviewer"}, FieldBindings: []configmodel.ProjectFieldBinding{
 				{FieldID: "effort-local"}, {FieldID: "early", ReadRoleIDs: []string{"pick-reader"}}, {FieldID: "later"}, {FieldID: "hidden-local", ReadRoleIDs: []string{"reviewer"}},
 			}},
@@ -99,7 +99,7 @@ func TestRecordRelatedViewOperationsOnPostgres(t *testing.T) {
 			{ID: "window-peer", Key: "window-key", Name: "计划日期", Kind: "date_range"},
 		},
 	}
-	makeProject := func(name string, config configmodel.ProjectDefinition) definitionkit.Project {
+	makeProject := func(name string, config configmodel.ProjectDefinition) definitioncontract.Project {
 		t.Helper()
 		space, err := repo.Definition.CreateSpace(ctx, definitionActorForAPITest(t, admin), name)
 		must(t, err)
@@ -111,7 +111,7 @@ func TestRecordRelatedViewOperationsOnPostgres(t *testing.T) {
 		return project
 	}
 	source, target := makeProject("需求", sourceConfig), makeProject("交付", peerConfig)
-	create := func(project definitionkit.Project, kind, title string, data string, memberships ...string) workitemkit.Record {
+	create := func(project definitioncontract.Project, kind, title string, data string, memberships ...string) workitemcontract.Record {
 		t.Helper()
 		var values map[string]json.RawMessage
 		must(t, json.Unmarshal([]byte(data), &values))
@@ -119,7 +119,7 @@ func TestRecordRelatedViewOperationsOnPostgres(t *testing.T) {
 		for _, role := range memberships {
 			assignments[role] = []string{member.MemberID}
 		}
-		item, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemkit.CreateWorkItemInput{
+		item, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemcontract.CreateWorkItemInput{
 			TypeID: kind, Title: title, Values: values, RoleAssignments: assignments,
 		}, "")
 		must(t, err)
@@ -135,23 +135,23 @@ func TestRecordRelatedViewOperationsOnPostgres(t *testing.T) {
 	empty := create(source, "delivery", "首个可读单元格为空", `{"effort-local":11,"later":"urgent-later","hidden-local":"内部"}`, "pick-reader")
 	early := create(source, "delivery", "优先级来自首选字段", `{"effort-local":2,"early":"urgent-early","later":"urgent-later"}`, "pick-reader", "reviewer")
 	fallback := create(source, "delivery", "首选不可读后使用下一来源", `{"effort-local":7,"early":"normal-early","later":"urgent-later"}`)
-	for _, item := range []workitemkit.Record{empty, early, fallback} {
-		_, err := repo.WorkItems.CreateLink(ctx, workItemActorForAPITest(t, admin), source.ID, workitemkit.CreateLinkInput{RelationID: relationID, SourceID: anchor.ID, TargetID: item.ID})
+	for _, item := range []workitemcontract.Record{empty, early, fallback} {
+		_, err := repo.WorkItems.CreateLink(ctx, workItemActorForAPITest(t, admin), source.ID, workitemcontract.CreateLinkInput{RelationID: relationID, SourceID: anchor.ID, TargetID: item.ID})
 		must(t, err)
 	}
-	invitation, err := crossSpace.CreateCrossSpaceRelation(ctx, notificationCrossSpaceActor(admin), source.SpaceID, crossspacekit.CreateCrossSpaceRelationInput{
-		Name: "交付", ReverseName: "来源", Source: crossspacekit.CrossSpaceRelationEndpoint{SpaceID: source.SpaceID, ProjectID: source.ID, TypeID: "request"},
-		Target: crossspacekit.CrossSpaceRelationEndpoint{SpaceID: target.SpaceID, ProjectID: target.ID, TypeID: "delivery"},
+	invitation, err := crossSpace.CreateCrossSpaceRelation(ctx, notificationCrossSpaceActor(admin), source.SpaceID, crossspacecontract.CreateCrossSpaceRelationInput{
+		Name: "交付", ReverseName: "来源", Source: crossspacecontract.CrossSpaceRelationEndpoint{SpaceID: source.SpaceID, ProjectID: source.ID, TypeID: "request"},
+		Target: crossspacecontract.CrossSpaceRelationEndpoint{SpaceID: target.SpaceID, ProjectID: target.ID, TypeID: "delivery"},
 	})
 	must(t, err)
 	cross, err := crossSpace.AcceptCrossSpaceRelation(ctx, notificationCrossSpaceActor(admin), target.SpaceID, invitation.ID, invitation.Revision)
 	must(t, err)
-	_, err = crossSpace.ReplaceProjectCrossSpaceFieldBindings(ctx, notificationCrossSpaceActor(admin), source.ID, crossspacekit.ReplaceProjectCrossSpaceFieldBindingsInput{
-		Bindings: []crossspacekit.ProjectCrossSpaceFieldBinding{{TypeID: "request", FieldID: slot, RelationID: cross.ID}},
+	_, err = crossSpace.ReplaceProjectCrossSpaceFieldBindings(ctx, notificationCrossSpaceActor(admin), source.ID, crossspacecontract.ReplaceProjectCrossSpaceFieldBindingsInput{
+		Bindings: []crossspacecontract.ProjectCrossSpaceFieldBinding{{TypeID: "request", FieldID: slot, RelationID: cross.ID}},
 	})
 	must(t, err)
-	for _, item := range []workitemkit.Record{fast, normal} {
-		_, err := crossSpace.CreateCrossSpaceRecordLink(ctx, notificationCrossSpaceActor(admin), source.ID, anchor.ID, crossspacekit.CreateCrossSpaceRecordLinkInput{
+	for _, item := range []workitemcontract.Record{fast, normal} {
+		_, err := crossSpace.CreateCrossSpaceRecordLink(ctx, notificationCrossSpaceActor(admin), source.ID, anchor.ID, crossspacecontract.CreateCrossSpaceRecordLinkInput{
 			RelationID: cross.ID, TargetProjectID: target.ID, TargetRecordID: item.ID,
 		})
 		must(t, err)
@@ -162,13 +162,13 @@ func TestRecordRelatedViewOperationsOnPostgres(t *testing.T) {
 		must(t, err)
 		return page
 	}
-	bounded, err := repo.WorkItems.ReadRecordRelatedView(ctx, workItemActorForAPITest(t, member), source.ID, anchor.ID, viewID, workitemkit.RecordPageQuery{Limit: 1})
+	bounded, err := repo.WorkItems.ReadRecordRelatedView(ctx, workItemActorForAPITest(t, member), source.ID, anchor.ID, viewID, workitemcontract.RecordPageQuery{Limit: 1})
 	must(t, err)
 	if len(bounded.Items) != 1 || bounded.NextCursor == "" {
 		t.Fatalf("expected a bounded first page with continuation: %+v", bounded)
 	}
 	continued, err := repo.WorkItems.ReadRecordRelatedView(ctx, workItemActorForAPITest(t, member), source.ID, anchor.ID, viewID,
-		workitemkit.RecordPageQuery{Limit: 1, Cursor: bounded.NextCursor})
+		workitemcontract.RecordPageQuery{Limit: 1, Cursor: bounded.NextCursor})
 	must(t, err)
 	for _, page := range []workitemfixture.RecordRelatedViewPage{bounded, continued} {
 		raw, err := json.Marshal(page)
@@ -181,7 +181,7 @@ func TestRecordRelatedViewOperationsOnPostgres(t *testing.T) {
 		t.Fatal("ordinary first page or continuation queried operation capabilities")
 	}
 	_, err = repo.WorkItems.QueryRecordRelatedView(ctx, workItemActorForAPITest(t, member), source.ID, anchor.ID, viewID,
-		workitemfixture.RecordRelatedViewQuery{RecordPageQuery: workitemkit.RecordPageQuery{Limit: 1, Cursor: "invalid"}})
+		workitemfixture.RecordRelatedViewQuery{RecordPageQuery: workitemcontract.RecordPageQuery{Limit: 1, Cursor: "invalid"}})
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
 	if trace.reads.Load() != 0 {
 		t.Fatal("invalid explicit query cursor reached operation discovery")
@@ -189,7 +189,7 @@ func TestRecordRelatedViewOperationsOnPostgres(t *testing.T) {
 	probe := func(actor testworld.Actor) workitemfixture.RecordRelatedViewPage {
 		t.Helper()
 		reads, materialized := trace.reads.Load(), trace.materialized.Load()
-		page := query(actor, workitemfixture.RecordRelatedViewQuery{RecordPageQuery: workitemkit.RecordPageQuery{Limit: 1}})
+		page := query(actor, workitemfixture.RecordRelatedViewQuery{RecordPageQuery: workitemcontract.RecordPageQuery{Limit: 1}})
 		if trace.reads.Load()-reads != 1 || trace.materialized.Load()-materialized != 1 {
 			t.Fatal("capability discovery must issue one query with materialized candidates")
 		}
@@ -206,7 +206,7 @@ func TestRecordRelatedViewOperationsOnPostgres(t *testing.T) {
 	if len(all.OperationColumns) != 8 || !strings.Contains(string(raw), `"operationColumns":`) {
 		t.Fatalf("explicit default query must discover capabilities from the whole authorized set: %s", raw)
 	}
-	input := workitemfixture.RecordRelatedViewQuery{RecordPageQuery: workitemkit.RecordPageQuery{Limit: 1}, SortColumnID: "rank"}
+	input := workitemfixture.RecordRelatedViewQuery{RecordPageQuery: workitemcontract.RecordPageQuery{Limit: 1}, SortColumnID: "rank"}
 	var order []string
 	for range 5 {
 		page := query(member, input)
@@ -222,8 +222,8 @@ func TestRecordRelatedViewOperationsOnPostgres(t *testing.T) {
 	if !slices.Equal(order, []string{early.ID, normal.ID, fallback.ID, fast.ID, empty.ID}) {
 		t.Fatalf("sort must use PostgreSQL numeric order before paging: %v", order)
 	}
-	group := workitemfixture.RecordRelatedViewQuery{RecordPageQuery: workitemkit.RecordPageQuery{Limit: 1}, GroupColumnID: "priority", SortColumnID: "rank", SortDirection: "desc",
-		Filter: &viewskit.RecordQueryFilter{FieldID: "priority", Operator: "eq", Value: json.RawMessage(`"加急"`)},
+	group := workitemfixture.RecordRelatedViewQuery{RecordPageQuery: workitemcontract.RecordPageQuery{Limit: 1}, GroupColumnID: "priority", SortColumnID: "rank", SortDirection: "desc",
+		Filter: &viewscontract.RecordQueryFilter{FieldID: "priority", Operator: "eq", Value: json.RawMessage(`"加急"`)},
 	}
 	first := query(member, group)
 	if len(first.OperationColumns) != 8 || len(first.Items) != 1 || first.Items[0].RecordID != fast.ID ||
@@ -251,7 +251,7 @@ func TestRecordRelatedViewOperationsOnPostgres(t *testing.T) {
 	if trace.reads.Load() != beforeWrongScope {
 		t.Fatal("a cursor from a different operation reached operation discovery")
 	}
-	unmatched := query(member, workitemfixture.RecordRelatedViewQuery{Filter: &viewskit.RecordQueryFilter{FieldID: "annotation", Operator: "is_empty"}})
+	unmatched := query(member, workitemfixture.RecordRelatedViewQuery{Filter: &viewscontract.RecordQueryFilter{FieldID: "annotation", Operator: "is_empty"}})
 	if len(unmatched.Items) != 1 || unmatched.Items[0].RecordID != early.ID {
 		t.Fatalf("an unreadable field matched is_empty: %+v", unmatched)
 	}
@@ -260,7 +260,7 @@ func TestRecordRelatedViewOperationsOnPostgres(t *testing.T) {
 		t.Fatalf("an authorized empty first mapping incorrectly fell back or formed a group: %+v", last)
 	}
 	stages := query(member, workitemfixture.RecordRelatedViewQuery{GroupColumnID: "stages",
-		Filter: &viewskit.RecordQueryFilter{FieldID: "stages", Operator: "contains", Value: json.RawMessage(`"复核"`)}})
+		Filter: &viewscontract.RecordQueryFilter{FieldID: "stages", Operator: "contains", Value: json.RawMessage(`"复核"`)}})
 	if len(stages.Items) != 1 || stages.Items[0].RecordID != fast.ID || stages.Items[0].GroupKey == nil || stages.Items[0].GroupLabel != "复核、完成" {
 		t.Fatalf("multi-select operations did not use the normalized label sequence: %+v", stages)
 	}
@@ -282,9 +282,9 @@ func TestRecordRelatedViewOperationsOnPostgres(t *testing.T) {
 		t.Fatalf("application could access protected column capabilities or lost fixtures: %+v", application)
 	}
 	_, err = repo.WorkItems.QueryRecordRelatedView(ctx, workItemActorForAPITest(t, app), source.ID, anchor.ID, viewID,
-		workitemfixture.RecordRelatedViewQuery{Filter: &viewskit.RecordQueryFilter{FieldID: "annotation", Operator: "is_empty"}})
+		workitemfixture.RecordRelatedViewQuery{Filter: &viewscontract.RecordQueryFilter{FieldID: "annotation", Operator: "is_empty"}})
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_related_view_column")
-	appQuery := workitemfixture.RecordRelatedViewQuery{RecordPageQuery: workitemkit.RecordPageQuery{Limit: 1}, GroupColumnID: "remote-type"}
+	appQuery := workitemfixture.RecordRelatedViewQuery{RecordPageQuery: workitemcontract.RecordPageQuery{Limit: 1}, GroupColumnID: "remote-type"}
 	appPage := query(app, appQuery)
 	if appPage.NextCursor == "" || appPage.Items[0].GroupKey == nil || !reflect.DeepEqual(appPage.Items[0].SourceIDs, []string{"cross"}) {
 		t.Fatalf("application did not use authorized cross-space mapped group: %+v", appPage)

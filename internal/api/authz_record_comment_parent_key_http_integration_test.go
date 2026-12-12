@@ -7,9 +7,9 @@ import (
 	"testing"
 	"time"
 
+	"ones.local/backend/internal/contracts/workitemcontract"
 	domainworkitem "ones.local/backend/internal/domain/workitem"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
 )
 
 func TestAuthorizationRecordCommentIdempotencyIsParentScopedOnPostgres(t *testing.T) {
@@ -32,7 +32,7 @@ func TestAuthorizationRecordCommentIdempotencyIsParentScopedOnPostgres(t *testin
 				t.Fatalf("the historical receipt is on the wrong work item: %+v", original)
 			}
 		}
-		authzWorldResult(updateAPITestRecord(world.http.t, world.workItems, world.ctx, world.admin, world.project.ID, oldParent.ID, workitemkit.UpdateRecordTxInput{
+		authzWorldResult(updateAPITestRecord(world.http.t, world.workItems, world.ctx, world.admin, world.project.ID, oldParent.ID, workitemcontract.UpdateRecordTxInput{
 			Revision: oldParent.Revision, Values: map[string]json.RawMessage{"private-world": json.RawMessage("true")},
 		})).require(t)
 		authzImportProblem(t, comment(oldParent.ID, body), http.StatusNotFound, "record_not_found")

@@ -4,7 +4,7 @@ import (
 	"net/http"
 	"testing"
 
-	"ones.local/backend/internal/authz"
+	"ones.local/backend/internal/kernel/authz"
 )
 
 func TestAgentTokenReadPathsMatchMemberRoutes(t *testing.T) {

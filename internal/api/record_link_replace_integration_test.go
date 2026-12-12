@@ -11,21 +11,21 @@ import (
 
 	"github.com/jackc/pgx/v5/pgconn"
 
-	"ones.local/backend/internal/definitionkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/definitioncontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/openplatform"
-	"ones.local/backend/internal/eventkit"
+	"ones.local/backend/internal/kernel/configmodel"
+	"ones.local/backend/internal/kernel/events"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 const replacementSelectorRelation = "issue_requirement"
 const replacementInboundRelation = "one_inbound"
 
-func createReplacementTestProject(t *testing.T, world *projectfixture.World, admin testworld.Actor, name string, limitOpposite bool) (definitionkit.Project, int64) {
+func createReplacementTestProject(t *testing.T, world *projectfixture.World, admin testworld.Actor, name string, limitOpposite bool) (definitioncontract.Project, int64) {
 	t.Helper()
 	ctx := t.Context()
 	space, err := world.Definition.CreateSpace(ctx, definitionActorForAPITest(t, admin), name)
@@ -49,9 +49,9 @@ func createReplacementTestProject(t *testing.T, world *projectfixture.World, adm
 	return project, config.Revision
 }
 
-func createReplacementRecord(t *testing.T, world *projectfixture.World, admin testworld.Actor, projectID, typeID, title, priority, key string) workitemkit.Record {
+func createReplacementRecord(t *testing.T, world *projectfixture.World, admin testworld.Actor, projectID, typeID, title, priority, key string) workitemcontract.Record {
 	t.Helper()
-	input := workitemkit.CreateWorkItemInput{Title: title, TypeID: typeID}
+	input := workitemcontract.CreateWorkItemInput{Title: title, TypeID: typeID}
 	if priority != "" {
 		value, err := json.Marshal(priority)
 		must(t, err)
@@ -62,18 +62,18 @@ func createReplacementRecord(t *testing.T, world *projectfixture.World, admin te
 	return record
 }
 
-func storeReplacementTestLink(t *testing.T, world *projectfixture.World, admin testworld.Actor, projectID, relationID, sourceID, targetID string) workitemkit.Link {
+func storeReplacementTestLink(t *testing.T, world *projectfixture.World, admin testworld.Actor, projectID, relationID, sourceID, targetID string) workitemcontract.Link {
 	t.Helper()
-	link, err := world.WorkItems.CreateLink(t.Context(), workItemActorForAPITest(t, admin), projectID, workitemkit.CreateLinkInput{RelationID: relationID, SourceID: sourceID, TargetID: targetID})
+	link, err := world.WorkItems.CreateLink(t.Context(), workItemActorForAPITest(t, admin), projectID, workitemcontract.CreateLinkInput{RelationID: relationID, SourceID: sourceID, TargetID: targetID})
 	must(t, err)
 	return link
 }
 
-func assertReplacementLinks(t *testing.T, world *projectfixture.World, admin testworld.Actor, projectID, anchorID, direction string, want ...workitemkit.Link) {
+func assertReplacementLinks(t *testing.T, world *projectfixture.World, admin testworld.Actor, projectID, anchorID, direction string, want ...workitemcontract.Link) {
 	t.Helper()
-	page, err := world.WorkItems.ListRecordLinks(t.Context(), workItemActorForAPITest(t, admin), projectID, anchorID, workitemkit.RecordLinkQueryInput{Direction: direction})
+	page, err := world.WorkItems.ListRecordLinks(t.Context(), workItemActorForAPITest(t, admin), projectID, anchorID, workitemcontract.RecordLinkQueryInput{Direction: direction})
 	must(t, err)
-	got := make([]workitemkit.Link, 0, len(page.Items))
+	got := make([]workitemcontract.Link, 0, len(page.Items))
 	for _, item := range page.Items {
 		got = append(got, item.Link)
 	}
@@ -100,7 +100,7 @@ func TestReplaceLinkRejectsArchivedPreviousEndpointOnPostgres(t *testing.T) {
 				sourceID, targetID = previous.ID, anchor.ID
 			}
 			oldLink := storeReplacementTestLink(t, world, admin, project.ID, replacementInboundRelation, sourceID, targetID)
-			input := workitemkit.ReplaceLinkInput{
+			input := workitemcontract.ReplaceLinkInput{
 				Direction: direction, AnchorID: anchor.ID, PreviousID: previous.ID,
 				ReplacementID: replacement.ID, ExpectedConfigRevision: revision,
 			}
@@ -134,7 +134,7 @@ func TestCasLinkReplacementOnPostgres(t *testing.T) {
 	world := projectfixture.New(db)
 	admin := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID, RequestID: "integration"}
 	project, revision := createReplacementTestProject(t, world, admin, "单值关联并发替换", true)
-	makeRecord := func(typeID, title, priority string) workitemkit.Record {
+	makeRecord := func(typeID, title, priority string) workitemcontract.Record {
 		t.Helper()
 		return createReplacementRecord(t, world, admin, project.ID, typeID, title, priority, "")
 	}
@@ -147,7 +147,7 @@ func TestCasLinkReplacementOnPostgres(t *testing.T) {
 	ineligible := makeRecord("requirement", "不满足目标筛选条件", "normal")
 	oldLink := storeReplacementTestLink(t, world, admin, project.ID, replacementSelectorRelation, anchor.ID, old.ID)
 	unrelatedLink := storeReplacementTestLink(t, world, admin, project.ID, replacementSelectorRelation, unrelated.ID, occupied.ID)
-	request := workitemkit.ReplaceLinkInput{Direction: "outbound", AnchorID: anchor.ID, PreviousID: old.ID, ExpectedConfigRevision: revision}
+	request := workitemcontract.ReplaceLinkInput{Direction: "outbound", AnchorID: anchor.ID, PreviousID: old.ID, ExpectedConfigRevision: revision}
 	request.ReplacementID = ineligible.ID
 	_, err := world.WorkItems.ReplaceLink(ctx, workItemActorForAPITest(t, admin), project.ID, replacementSelectorRelation, request, "wrong-category")
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_link_category")
@@ -169,12 +169,12 @@ func TestCasLinkReplacementOnPostgres(t *testing.T) {
 	assertReplacementLinks(t, world, admin, project.ID, anchor.ID, "outbound", oldLink)
 
 	type replacementAttempt struct {
-		result workitemkit.Link
+		result workitemcontract.Link
 		err    error
 	}
 	start := make(chan struct{})
 	results := make(chan replacementAttempt, 2)
-	for i, replacement := range []workitemkit.Record{first, second} {
+	for i, replacement := range []workitemcontract.Record{first, second} {
 		input := request
 		input.ReplacementID = replacement.ID
 		key := fmt.Sprintf("concurrent-replacement-%d", i)
@@ -185,7 +185,7 @@ func TestCasLinkReplacementOnPostgres(t *testing.T) {
 		}()
 	}
 	close(start)
-	var winner workitemkit.Link
+	var winner workitemcontract.Link
 	var successes, stale int
 	for range 2 {
 		attempt := <-results
@@ -213,7 +213,7 @@ func TestCasLinkReplacementOnPostgres(t *testing.T) {
 	otherTarget := makeRecord("bug", "另一条关联的目标", "")
 	inboundOld := storeReplacementTestLink(t, world, admin, project.ID, replacementInboundRelation, oldSource.ID, target.ID)
 	inboundOther := storeReplacementTestLink(t, world, admin, project.ID, replacementInboundRelation, occupiedSource.ID, otherTarget.ID)
-	inbound := workitemkit.ReplaceLinkInput{Direction: "inbound", AnchorID: target.ID, PreviousID: oldSource.ID,
+	inbound := workitemcontract.ReplaceLinkInput{Direction: "inbound", AnchorID: target.ID, PreviousID: oldSource.ID,
 		ReplacementID: occupiedSource.ID, ExpectedConfigRevision: updated.Revision}
 	_, err = world.WorkItems.ReplaceLink(ctx, workItemActorForAPITest(t, admin), project.ID, replacementInboundRelation, inbound, "occupied-source")
 	requireDomainError(t, err, http.StatusConflict, "relation_limit")
@@ -221,7 +221,7 @@ func TestCasLinkReplacementOnPostgres(t *testing.T) {
 	inbound.ReplacementID = newSource.ID
 	inboundNew, err := world.WorkItems.ReplaceLink(ctx, workItemActorForAPITest(t, admin), project.ID, replacementInboundRelation, inbound, "replace-inbound")
 	must(t, err)
-	if inboundNew != (workitemkit.Link{RelationID: replacementInboundRelation, SourceID: newSource.ID, TargetID: target.ID}) {
+	if inboundNew != (workitemcontract.Link{RelationID: replacementInboundRelation, SourceID: newSource.ID, TargetID: target.ID}) {
 		t.Fatalf("inbound replacement reversed endpoints: %+v", inboundNew)
 	}
 	assertReplacementLinks(t, world, admin, project.ID, target.ID, "inbound", inboundNew)
@@ -230,7 +230,7 @@ func TestCasLinkReplacementOnPostgres(t *testing.T) {
 	requireDomainError(t, err, http.StatusBadRequest, "relation_not_single_valued")
 }
 
-func assertReplacementAudit(t *testing.T, db *sql.DB, admin testworld.Actor, projectID, sourceID string, topics []string, links ...workitemkit.Link) {
+func assertReplacementAudit(t *testing.T, db *sql.DB, admin testworld.Actor, projectID, sourceID string, topics []string, links ...workitemcontract.Link) {
 	t.Helper()
 	rows, err := db.QueryContext(t.Context(), `SELECT o.event_type, a.details, o.customer_payload FROM event_outbox o
 		JOIN audit_events a ON (a.tenant_id,a.project_id,a.id)=(o.tenant_id,o.project_id,o.event_id)
@@ -243,8 +243,8 @@ func assertReplacementAudit(t *testing.T, db *sql.DB, admin testworld.Actor, pro
 		var topic string
 		var detail, rawPublicEvent []byte
 		must(t, rows.Scan(&topic, &detail, &rawPublicEvent))
-		var link workitemkit.Link
-		var event eventkit.SubscriptionEvent
+		var link workitemcontract.Link
+		var event events.SubscriptionEvent
 		must(t, json.Unmarshal(detail, &link))
 		must(t, json.Unmarshal(rawPublicEvent, &event))
 		if i >= len(links) || topic != topics[i] || link != links[i] || event.Type != topic || len(event.Data) != 3 {
@@ -273,7 +273,7 @@ func TestApplicationLinkReplacementOnPostgres(t *testing.T) {
 	writeOnly := issueEventTestPrincipal(t, world, credential, []string{openplatform.ApplicationScopeWorkItemsWrite})
 	viewer := issueEventTestPrincipal(t, world, credential, []string{openplatform.ApplicationScopeWorkItemsRead})
 	const key = "same-key-different-operations-and-actors"
-	seed := func(creator testworld.Actor, title, createKey string) (workitemkit.Record, workitemkit.Record, workitemkit.Record) {
+	seed := func(creator testworld.Actor, title, createKey string) (workitemcontract.Record, workitemcontract.Record, workitemcontract.Record) {
 		t.Helper()
 		anchor := createReplacementRecord(t, world, creator, project.ID, "bug", title, "", createKey)
 		old := createReplacementRecord(t, world, creator, project.ID, "requirement", title+"·原需求", "urgent", "")
@@ -284,8 +284,8 @@ func TestApplicationLinkReplacementOnPostgres(t *testing.T) {
 	anchor, old, replacement := seed(admin, "应用替换的缺陷", "")
 	otherAnchor, otherOld, otherReplacement := seed(member, "成员替换的缺陷", key)
 	latest := createReplacementRecord(t, world, admin, project.ID, "requirement", "后来替换成的需求", "urgent", "")
-	input := workitemkit.ReplaceLinkInput{Direction: "outbound", AnchorID: anchor.ID, PreviousID: old.ID, ReplacementID: replacement.ID, ExpectedConfigRevision: revision}
-	command := func(actor testworld.Actor, input workitemkit.ReplaceLinkInput, key string) (workitemkit.Link, error) {
+	input := workitemcontract.ReplaceLinkInput{Direction: "outbound", AnchorID: anchor.ID, PreviousID: old.ID, ReplacementID: replacement.ID, ExpectedConfigRevision: revision}
+	command := func(actor testworld.Actor, input workitemcontract.ReplaceLinkInput, key string) (workitemcontract.Link, error) {
 		return world.WorkItems.ReplaceLink(ctx, workItemActorForAPITest(t, actor), project.ID, replacementSelectorRelation, input, key)
 	}
 	_, err = command(app, input, key)
@@ -308,20 +308,20 @@ func TestApplicationLinkReplacementOnPostgres(t *testing.T) {
 	_, err = command(app, input, key)
 	requireDomainError(t, err, http.StatusForbidden, "record_field_read_forbidden")
 	setSelectorRestricted(false)
-	oldLink := workitemkit.Link{RelationID: replacementSelectorRelation, SourceID: anchor.ID, TargetID: old.ID}
+	oldLink := workitemcontract.Link{RelationID: replacementSelectorRelation, SourceID: anchor.ID, TargetID: old.ID}
 	assertReplacementLinks(t, world, admin, project.ID, anchor.ID, "outbound", oldLink)
 	appResult, err := command(app, input, key)
 	must(t, err)
 	_, err = command(writeOnly, input, key)
 	requireDomainError(t, err, http.StatusForbidden, "insufficient_scope")
-	if appResult != (workitemkit.Link{RelationID: replacementSelectorRelation, SourceID: anchor.ID, TargetID: replacement.ID}) || createdByApp.ID == "" {
+	if appResult != (workitemcontract.Link{RelationID: replacementSelectorRelation, SourceID: anchor.ID, TargetID: replacement.ID}) || createdByApp.ID == "" {
 		t.Fatalf("create and replace collided in the application's receipt scope: %+v %+v", appResult, createdByApp)
 	}
 	memberInput := input
 	memberInput.AnchorID, memberInput.PreviousID, memberInput.ReplacementID = otherAnchor.ID, otherOld.ID, otherReplacement.ID
 	memberResult, err := command(member, memberInput, key)
 	must(t, err)
-	if memberResult != (workitemkit.Link{RelationID: replacementSelectorRelation, SourceID: otherAnchor.ID, TargetID: otherReplacement.ID}) {
+	if memberResult != (workitemcontract.Link{RelationID: replacementSelectorRelation, SourceID: otherAnchor.ID, TargetID: otherReplacement.ID}) {
 		t.Fatalf("application and member shared the same receipt: %+v", memberResult)
 	}
 	changed := input
@@ -402,7 +402,7 @@ func TestLinkReplacementRollbackOnPostgres(t *testing.T) {
 	old := createReplacementRecord(t, world, admin, project.ID, "requirement", "保留的需求", "urgent", "")
 	replacement := createReplacementRecord(t, world, admin, project.ID, "requirement", "重试后的需求", "urgent", "")
 	oldLink := storeReplacementTestLink(t, world, admin, project.ID, replacementSelectorRelation, anchor.ID, old.ID)
-	input := workitemkit.ReplaceLinkInput{Direction: "outbound", AnchorID: anchor.ID, PreviousID: old.ID,
+	input := workitemcontract.ReplaceLinkInput{Direction: "outbound", AnchorID: anchor.ID, PreviousID: old.ID,
 		ReplacementID: replacement.ID, ExpectedConfigRevision: revision}
 	const key = "retry-after-outbox-failure"
 	// Reject only the linked half's outbox insertion after the unlink and new audit are written.
@@ -428,7 +428,7 @@ func TestLinkReplacementRollbackOnPostgres(t *testing.T) {
 	}
 	newLink, err := world.WorkItems.ReplaceLink(ctx, workItemActorForAPITest(t, admin), project.ID, replacementSelectorRelation, input, key)
 	must(t, err)
-	if newLink != (workitemkit.Link{RelationID: replacementSelectorRelation, SourceID: anchor.ID, TargetID: replacement.ID}) {
+	if newLink != (workitemcontract.Link{RelationID: replacementSelectorRelation, SourceID: anchor.ID, TargetID: replacement.ID}) {
 		t.Fatalf("retry after transaction rollback returned unexpected edge: %+v", newLink)
 	}
 	assertReplacementLinks(t, world, admin, project.ID, anchor.ID, "outbound", newLink)

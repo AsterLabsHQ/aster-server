@@ -11,16 +11,16 @@ import (
 	"reflect"
 	"slices"
 
-	"ones.local/backend/internal/authz"
-	"ones.local/backend/internal/authzread"
-	"ones.local/backend/internal/authzsql"
-	"ones.local/backend/internal/definitionkit/configengine"
-	"ones.local/backend/internal/definitionkit/configmodel"
-	"ones.local/backend/internal/formulakit"
+	"ones.local/backend/internal/contracts/viewscontract"
+	"ones.local/backend/internal/kernel/authz"
+	"ones.local/backend/internal/kernel/authzread"
+	"ones.local/backend/internal/kernel/authzsql"
+	"ones.local/backend/internal/kernel/configengine"
+	"ones.local/backend/internal/kernel/configmodel"
+	"ones.local/backend/internal/kernel/formula"
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/platform/errs"
 	"ones.local/backend/internal/platform/validate"
-	"ones.local/backend/internal/viewskit"
 )
 
 type projectViewAccess struct {
@@ -69,11 +69,11 @@ func scanProjectViewGroupID(row platformdb.RowScanner) (string, error) {
 	return id, err
 }
 
-func ProjectViewCommands(readCatalog func(context.Context, *sql.Tx, string, string, []SavedView) (configengine.ViewCatalog, error), requireTenantAdmin func(context.Context, *sql.Tx, authz.Subject, bool) error) viewskit.ProjectViewCollaborators {
-	return viewskit.ProjectViewCollaborators{
+func ProjectViewCommands(readCatalog func(context.Context, *sql.Tx, string, string, []SavedView) (configengine.ViewCatalog, error), requireTenantAdmin func(context.Context, *sql.Tx, authz.Subject, bool) error) viewscontract.ProjectViewCollaborators {
+	return viewscontract.ProjectViewCollaborators{
 		NormalizeView:       configengine.NormalizeView,
 		NormalizeStoredView: configengine.NormalizeStoredProjectView,
-		PrepareCreate: func(ctx context.Context, tx *sql.Tx, actor viewskit.Actor, projectID, role string, input ViewInput, view *SavedView) (string, error) {
+		PrepareCreate: func(ctx context.Context, tx *sql.Tx, actor viewscontract.Actor, projectID, role string, input ViewInput, view *SavedView) (string, error) {
 
 			catalog, err := readCatalog(ctx, tx, actor.TenantID(), projectID, []SavedView{*view})
 			if err != nil {
@@ -104,7 +104,7 @@ func ProjectViewCommands(readCatalog func(context.Context, *sql.Tx, string, stri
 			}
 			return string(data), nil
 		},
-		PrepareUpdate: func(ctx context.Context, tx *sql.Tx, actor viewskit.Actor, projectID, role string, item SavedView, edit ProjectViewEditInput) (viewskit.ProjectViewUpdatePlan, error) {
+		PrepareUpdate: func(ctx context.Context, tx *sql.Tx, actor viewscontract.Actor, projectID, role string, item SavedView, edit ProjectViewEditInput) (viewscontract.ProjectViewUpdatePlan, error) {
 
 			input := edit.ViewInput
 			fullCriteria := role == "admin" || (item.Visibility == "private" && edit.ReplaceCriteria)
@@ -112,31 +112,31 @@ func ProjectViewCommands(readCatalog func(context.Context, *sql.Tx, string, stri
 			candidate.ViewInput = input
 			catalog, err := readCatalog(ctx, tx, actor.TenantID(), projectID, []SavedView{item, candidate})
 			if err != nil {
-				return viewskit.ProjectViewUpdatePlan{}, err
+				return viewscontract.ProjectViewUpdatePlan{}, err
 			}
 			viewAccess := projectViewAccess{tx: tx, actor: actor, projectID: projectID, tenantAdmin: requireTenantAdmin}
 
 			projection := newProjectViewSettingsProjection(viewAccess, catalog, role)
 			visible := item
 			if err := projection.metadata(ctx, &visible); err != nil {
-				return viewskit.ProjectViewUpdatePlan{}, err
+				return viewscontract.ProjectViewUpdatePlan{}, err
 			}
 			if visible.SettingsRevision != edit.Revision {
-				return viewskit.ProjectViewUpdatePlan{}, conflict("stale_view_revision", "视图已更改，请刷新后重试")
+				return viewscontract.ProjectViewUpdatePlan{}, conflict("stale_view_revision", "视图已更改，请刷新后重试")
 			}
 			if item.TypeID != input.TypeID {
 
 				if err := requireViewUnbound(ctx, tx, actor.TenantID(), projectID, item.ID); err != nil {
-					return viewskit.ProjectViewUpdatePlan{}, err
+					return viewscontract.ProjectViewUpdatePlan{}, err
 				}
 			}
 			if edit.ReplaceCriteria {
 				if err := projection.validateTreeSelection(ctx, input); err != nil {
-					return viewskit.ProjectViewUpdatePlan{}, err
+					return viewscontract.ProjectViewUpdatePlan{}, err
 				}
 			}
 			if err := projection.validateSubmittedFields(ctx, input); err != nil {
-				return viewskit.ProjectViewUpdatePlan{}, err
+				return viewscontract.ProjectViewUpdatePlan{}, err
 			}
 			if item.CriteriaAudience == projectViewCriteriaAdmins && !edit.ReplaceCriteria {
 				input.Search, input.StatusID, input.AssigneeID = item.Search, item.StatusID, item.AssigneeID
@@ -147,24 +147,24 @@ func ProjectViewCommands(readCatalog func(context.Context, *sql.Tx, string, stri
 			}
 			candidate.TreeBinding, err = projection.prepareTreeViewUpdate(ctx, item, visible, &input, edit.ReplaceCriteria)
 			if err != nil {
-				return viewskit.ProjectViewUpdatePlan{}, err
+				return viewscontract.ProjectViewUpdatePlan{}, err
 			}
 			submittedSchedule := input.Schedule
 			if err := projection.validateSubmittedScheduleColumns(ctx, input, submittedSchedule, candidate.TreeBinding); err != nil {
-				return viewskit.ProjectViewUpdatePlan{}, err
+				return viewscontract.ProjectViewUpdatePlan{}, err
 			}
 			if err := projection.prepareScheduleUpdate(ctx, item, visible, &input, edit.ReplaceCriteria); err != nil {
-				return viewskit.ProjectViewUpdatePlan{}, err
+				return viewscontract.ProjectViewUpdatePlan{}, err
 			}
 			validation := input
 			if !fullCriteria {
 				fields, err := projection.readableFields(ctx, item.TypeID)
 				if err != nil {
-					return viewskit.ProjectViewUpdatePlan{}, err
+					return viewscontract.ProjectViewUpdatePlan{}, err
 				}
 				input, err = mergeScopedProjectViewSettings(item.ViewInput, visible.ViewInput, input, fields)
 				if err != nil {
-					return viewskit.ProjectViewUpdatePlan{}, err
+					return viewscontract.ProjectViewUpdatePlan{}, err
 				}
 				validation.Filter, validation.FormulaSort, validation.GroupFieldID = nil, nil, ""
 				validation.Schedule = submittedSchedule
@@ -177,24 +177,24 @@ func ProjectViewCommands(readCatalog func(context.Context, *sql.Tx, string, stri
 			validationView := candidate
 			validationView.ViewInput = validation
 			if err := catalog.ValidateSaved(validationView); err != nil && (edit.ReplaceCriteria || !configengine.IsStaleProjectTreeView(err)) {
-				return viewskit.ProjectViewUpdatePlan{}, err
+				return viewscontract.ProjectViewUpdatePlan{}, err
 			}
 			input.Revision = item.Revision
 			if item.TreeBinding == candidate.TreeBinding && reflect.DeepEqual(item.ViewInput, input) {
 				if err := projectViewMembershipMetadata(ctx, projection.access, &visible); err != nil {
-					return viewskit.ProjectViewUpdatePlan{}, err
+					return viewscontract.ProjectViewUpdatePlan{}, err
 				}
-				return viewskit.ProjectViewUpdatePlan{Visible: visible, Unchanged: true}, nil
+				return viewscontract.ProjectViewUpdatePlan{Visible: visible, Unchanged: true}, nil
 			}
 			candidate.ViewInput = input
 			input.Revision = 0
 			data, err := configengine.MarshalProjectViewSettings(input, candidate.TreeBinding)
 			if err != nil {
-				return viewskit.ProjectViewUpdatePlan{}, err
+				return viewscontract.ProjectViewUpdatePlan{}, err
 			}
-			return viewskit.ProjectViewUpdatePlan{Candidate: candidate, SettingsJSON: string(data)}, nil
+			return viewscontract.ProjectViewUpdatePlan{Candidate: candidate, SettingsJSON: string(data)}, nil
 		},
-		ProjectCommandMetadata: func(ctx context.Context, tx *sql.Tx, actor viewskit.Actor, projectID, role string, view *SavedView) error {
+		ProjectCommandMetadata: func(ctx context.Context, tx *sql.Tx, actor viewscontract.Actor, projectID, role string, view *SavedView) error {
 
 			catalog, err := readCatalog(ctx, tx, actor.TenantID(), projectID, []SavedView{*view})
 			if err != nil {
@@ -204,7 +204,7 @@ func ProjectViewCommands(readCatalog func(context.Context, *sql.Tx, string, stri
 			access.admin = role == "admin"
 			return newProjectViewSettingsProjection(access, catalog, role).commandMetadata(ctx, view)
 		},
-		CheckMembershipRevision: func(ctx context.Context, tx *sql.Tx, actor viewskit.Actor, projectID, role string, view SavedView, expected ProjectViewMembershipRevision) error {
+		CheckMembershipRevision: func(ctx context.Context, tx *sql.Tx, actor viewscontract.Actor, projectID, role string, view SavedView, expected ProjectViewMembershipRevision) error {
 
 			catalog, err := readCatalog(ctx, tx, actor.TenantID(), projectID, []SavedView{view})
 			if err != nil {
@@ -226,10 +226,10 @@ func ProjectViewCommands(readCatalog func(context.Context, *sql.Tx, string, stri
 			}
 			return nil
 		},
-		CheckFixedViewRecords: func(ctx context.Context, tx *sql.Tx, actor viewskit.Actor, projectID, typeID, role string, ids []string, activeOnly bool) error {
+		CheckFixedViewRecords: func(ctx context.Context, tx *sql.Tx, actor viewscontract.Actor, projectID, typeID, role string, ids []string, activeOnly bool) error {
 			return checkFixedViewRecords(ctx, tx, actor, projectID, typeID, role, ids, activeOnly)
 		},
-		AuthorizeCompleteWrite: func(ctx context.Context, tx *sql.Tx, actor viewskit.Actor, projectID string) error {
+		AuthorizeCompleteWrite: func(ctx context.Context, tx *sql.Tx, actor viewscontract.Actor, projectID string) error {
 
 			denied := fixedViewAddAuthorityRequired()
 			if err := projectViewTenantAdmin(ctx, tx, actor, true, denied, requireTenantAdmin); err != nil {
@@ -247,7 +247,7 @@ func ProjectViewCommands(readCatalog func(context.Context, *sql.Tx, string, stri
 			}
 			return nil
 		},
-		ValidateSharedRestore: func(ctx context.Context, tx *sql.Tx, actor viewskit.Actor, projectID string, view SavedView) error {
+		ValidateSharedRestore: func(ctx context.Context, tx *sql.Tx, actor viewscontract.Actor, projectID string, view SavedView) error {
 
 			catalog, err := readCatalog(ctx, tx, actor.TenantID(), projectID, []SavedView{view})
 			if err != nil {
@@ -409,15 +409,15 @@ func (projection projectViewSettingsProjection) readableFields(ctx context.Conte
 	if err != nil {
 		return nil, err
 	}
-	specs := make(map[string]formulakit.FieldSpec, len(fields))
+	specs := make(map[string]formula.FieldSpec, len(fields))
 	for id, field := range fields {
 		readable[id] = !field.HasReadRestrictions() || slices.ContainsFunc(field.ReadGroupIDs, func(group string) bool { return slices.Contains(groups, group) })
-		specs[id] = formulakit.FieldSpec{ID: field.ID, Kind: field.Kind, Formula: field.Formula}
+		specs[id] = formula.FieldSpec{ID: field.ID, Kind: field.Kind, Formula: field.Formula}
 	}
 	// An aggregate may traverse record or relation restrictions. Without a
 	// concrete record projection, its values cannot authorize metadata.
-	canRead := formulakit.ReadabilityWithRollups(specs, func(id string) bool { return readable[id] },
-		func(formulakit.RollupRef) bool { return false })
+	canRead := formula.ReadabilityWithRollups(specs, func(id string) bool { return readable[id] },
+		func(formula.RollupRef) bool { return false })
 	visible := make(map[string]bool, len(readable))
 	for id := range readable {
 		if canRead(id) {

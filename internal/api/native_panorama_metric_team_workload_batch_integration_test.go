@@ -5,17 +5,17 @@ import (
 	"strings"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/planningcontract"
+	"ones.local/backend/internal/contracts/viewscontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/identity"
 	"ones.local/backend/internal/domain/planning"
-	"ones.local/backend/internal/planningkit"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/metricsfixture"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/viewskit"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/metricsfixture"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestPanoramaNodeTeamWorkloadBatchesActionAuthorizationOnPostgres(t *testing.T) {
@@ -51,7 +51,7 @@ func TestPanoramaNodeTeamWorkloadBatchesActionAuthorizationOnPostgres(t *testing
 				StartNodeID: "build", InProgressStatusID: "doing", CompletedStatusID: "done",
 				Nodes: []configmodel.ProjectWorkflowNode{{
 					ID: "build", Name: "实施", Completion: "any", RoleIDs: []string{"developer"},
-					DefaultScheduleMode: planningkit.NodeScheduleModeDynamic,
+					DefaultScheduleMode: planningcontract.NodeScheduleModeDynamic,
 				}},
 			},
 		}},
@@ -91,17 +91,17 @@ func TestPanoramaNodeTeamWorkloadBatchesActionAuthorizationOnPostgres(t *testing
 	}
 
 	const day = "2026-12-08"
-	createScheduled := func(kind string, minutes int, lead testworld.Actor) workitemkit.Record {
+	createScheduled := func(kind string, minutes int, lead testworld.Actor) workitemcontract.Record {
 		t.Helper()
-		item, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemkit.CreateWorkItemInput{
+		item, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemcontract.CreateWorkItemInput{
 			TypeID: kind, Title: kind, RoleAssignments: map[string][]string{
 				"lead": {lead.MemberID}, "developer": {subject.MemberID},
 			},
 		}, "")
 		must(t, err)
 		_, err = repo.Planning.UpdateRecordPlan(ctx, planningActorForAPITest(t, admin), project.ID, item.ID, planning.UpdateRecordPlanInput{
-			RecordRevision: viewFixturePlanRootRevision(t, repo, admin, project.ID, item.ID), SettingsRevision: viewFixturePlanSettingsRevision(t, repo, admin, project.ID, item.ID), RecordPlanSettings: planningkit.RecordPlanSettings{
-				NodeSchedules: []planningkit.RecordPlanNodeSchedule{{NodeID: "build", Schedule: planningkit.Schedule{
+			RecordRevision: viewFixturePlanRootRevision(t, repo, admin, project.ID, item.ID), SettingsRevision: viewFixturePlanSettingsRevision(t, repo, admin, project.ID, item.ID), RecordPlanSettings: planningcontract.RecordPlanSettings{
+				NodeSchedules: []planningcontract.RecordPlanNodeSchedule{{NodeID: "build", Schedule: planningcontract.Schedule{
 					StartDate: day, DueDate: day, EstimateMinutes: &minutes,
 				}}},
 			},
@@ -115,18 +115,18 @@ func TestPanoramaNodeTeamWorkloadBatchesActionAuthorizationOnPostgres(t *testing
 	createScheduled(groupType, 40, admin)
 	createScheduled(adminType, 70, admin)
 	createScheduled(disabledType, 300, admin)
-	var sources []viewskit.PanoramaViewSource
+	var sources []viewscontract.PanoramaViewSource
 	for _, entry := range typeRules {
-		sources = append(sources, viewskit.PanoramaViewSource{ProjectID: project.ID, TypeID: entry.id})
+		sources = append(sources, viewscontract.PanoramaViewSource{ProjectID: project.ID, TypeID: entry.id})
 	}
-	view, err := repo.Views.CreatePanoramaView(ctx, viewFixtureActor(t, admin), viewskit.PanoramaViewInput{
+	view, err := repo.Views.CreatePanoramaView(ctx, viewFixtureActor(t, admin), viewscontract.PanoramaViewInput{
 		Name: "批量动作授权", Visibility: "shared", SpaceID: space.ID, Sources: sources,
 	})
 	must(t, err)
-	input := viewskit.PanoramaMetricQueryInput{
-		Object: "node_team_workload", DateRange: &viewskit.PanoramaMetricDateRange{StartDate: day, EndDate: day},
-		Dimensions: []viewskit.PanoramaMetricDimension{{Kind: "column", ColumnID: "memberId"}},
-		Measures:   []viewskit.PanoramaMetricMeasure{{ID: "raw", Operation: "sum", ColumnID: "estimatedMinutes"}},
+	input := viewscontract.PanoramaMetricQueryInput{
+		Object: "node_team_workload", DateRange: &viewscontract.PanoramaMetricDateRange{StartDate: day, EndDate: day},
+		Dimensions: []viewscontract.PanoramaMetricDimension{{Kind: "column", ColumnID: "memberId"}},
+		Measures:   []viewscontract.PanoramaMetricMeasure{{ID: "raw", Operation: "sum", ColumnID: "estimatedMinutes"}},
 	}
 	for _, check := range []struct {
 		name    string

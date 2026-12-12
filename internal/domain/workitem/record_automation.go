@@ -7,12 +7,12 @@ import (
 	"reflect"
 	"slices"
 
-	"ones.local/backend/internal/authz"
-	"ones.local/backend/internal/authzread"
-	"ones.local/backend/internal/automationkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
-	"ones.local/backend/internal/notificationkit"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/contracts/automationcontract"
+	"ones.local/backend/internal/contracts/notificationcontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/authz"
+	"ones.local/backend/internal/kernel/authzread"
+	"ones.local/backend/internal/kernel/configmodel"
 )
 
 const (
@@ -24,33 +24,33 @@ func automationTransitionSourceMismatch() error {
 	return conflict(automationTransitionSourceMismatchCode, "工作项当前状态或已采用的流程与自动化动作不匹配")
 }
 
-func automationActionFrom(ctx context.Context, actor Actor) *automationkit.ActionExecution {
-	return automationkit.ActionExecutionForActor(ctx, automationContractActor(actor))
+func automationActionFrom(ctx context.Context, actor Actor) *automationcontract.ActionExecution {
+	return automationcontract.ActionExecutionForActor(ctx, automationContractActor(actor))
 }
 
-func automationCommandMatchesProject(command *automationkit.ActionExecution, tx *sql.Tx, actor Actor, projectID string) bool {
+func automationCommandMatchesProject(command *automationcontract.ActionExecution, tx *sql.Tx, actor Actor, projectID string) bool {
 	return command.MatchesProject(tx, automationContractActor(actor), projectID)
 }
 
-func automationProjectAccess(ctx context.Context, execution *automationkit.InstallationExecution, tx *sql.Tx, actor Actor, projectID, scope string) (int64, error) {
+func automationProjectAccess(ctx context.Context, execution *automationcontract.InstallationExecution, tx *sql.Tx, actor Actor, projectID, scope string) (int64, error) {
 	if !execution.MatchesProject(tx, automationContractActor(actor), projectID) ||
 		(scope != "" && scope != applicationScopeWorkItemsRead && scope != applicationScopeWorkItemsWrite) {
-		return 0, automationkit.AuthorityUnavailable()
+		return 0, automationcontract.AuthorityUnavailable()
 	}
-	grant, err := authzread.ReadApplicationProjectEditorGrant(ctx, tx, actor.TenantID(), projectID, actor.InstallationID(), automationkit.ExecutorScopes(), execution.AuthorizationID, false)
+	grant, err := authzread.ReadApplicationProjectEditorGrant(ctx, tx, actor.TenantID(), projectID, actor.InstallationID(), automationcontract.ExecutorScopes(), execution.AuthorizationID, false)
 	if errors.Is(err, sql.ErrNoRows) || (err == nil && grant.ApplicationID != actor.ApplicationID()) {
-		return 0, automationkit.AuthorityUnavailable()
+		return 0, automationcontract.AuthorityUnavailable()
 	}
 	return grant.ProjectRevision, err
 }
 
-func requireAutomationAction(access recordAccess, source Record, kind string, dryRun bool, ctx context.Context) (*automationkit.ActionExecution, error) {
+func requireAutomationAction(access recordAccess, source Record, kind string, dryRun bool, ctx context.Context) (*automationcontract.ActionExecution, error) {
 	command := automationActionFrom(ctx, access.actor)
 	if command == nil || !automationCommandMatchesProject(command, access.tx, access.actor, access.projectID) ||
 		command.DryRun != dryRun || command.Action.Kind != kind || source.ID != command.SourceID ||
 		source.Revision != command.SourceRevision || source.TypeID != command.Execution.SourceTypeID ||
 		access.admin || access.projectEditor {
-		return nil, automationkit.AuthorityUnavailable()
+		return nil, automationcontract.AuthorityUnavailable()
 	}
 	return command, nil
 }
@@ -61,12 +61,12 @@ func requireAutomationFieldUpdate(ctx context.Context, access recordAccess, sour
 		return err
 	}
 	if input.sharedProjectLock != (!dryRun && command.Execution.SharedProject) {
-		return automationkit.AuthorityUnavailable()
+		return automationcontract.AuthorityUnavailable()
 	}
 	input.sharedProjectLock = false
-	expected, err := normalizeRecordUpdate(access.actor, workitemkit.UpdateRecordTxInput{Revision: source.Revision, Values: command.Action.Values})
+	expected, err := normalizeRecordUpdate(access.actor, workitemcontract.UpdateRecordTxInput{Revision: source.Revision, Values: command.Action.Values})
 	if err != nil || !reflect.DeepEqual(expected, input) {
-		return automationkit.AuthorityUnavailable()
+		return automationcontract.AuthorityUnavailable()
 	}
 	return nil
 }
@@ -79,12 +79,12 @@ func requireAutomationRecordCreation(ctx context.Context, access recordAccess, t
 		command.Action.Kind != "create_record" || command.Execution.ProjectRevision != revision ||
 		access.tx != tx || access.projectID != projectID || automationActionFrom(ctx, access.actor) != command ||
 		access.admin || access.projectEditor {
-		return automationkit.AuthorityUnavailable()
+		return automationcontract.AuthorityUnavailable()
 	}
 	action := command.Action
-	title, err := workitemkit.NormalizeTitle(action.Title)
+	title, err := workitemcontract.NormalizeTitle(action.Title)
 	if err != nil || !reflect.DeepEqual(CreateWorkItemInput{TypeID: action.TypeID, Title: title, Values: action.Values}, input) {
-		return automationkit.AuthorityUnavailable()
+		return automationcontract.AuthorityUnavailable()
 	}
 	return nil
 }
@@ -117,7 +117,7 @@ func requireAutomationTransitionForm(form *configmodel.RecordTransitionForm) err
 	return nil
 }
 
-func actorFromAutomationActor(actor automationkit.Actor) (Actor, error) {
+func actorFromAutomationActor(actor automationcontract.Actor) (Actor, error) {
 	if actor.AppID != "" || actor.InstallationID != "" {
 		subject, err := authz.NewInstallationSubject(actor.TenantID, actor.AppID, actor.InstallationID)
 		if err != nil {
@@ -139,8 +139,8 @@ func actorFromAutomationActor(actor automationkit.Actor) (Actor, error) {
 	return Actor{Subject: subject, RequestID: actor.RequestID}, nil
 }
 
-func automationWorkerSourceFromRecord(source Record) automationkit.WorkerSource {
-	item := automationkit.WorkerSource{
+func automationWorkerSourceFromRecord(source Record) automationcontract.WorkerSource {
+	item := automationcontract.WorkerSource{
 		ID: source.ID, TypeID: source.TypeID, WorkflowID: source.WorkflowID, Status: source.Status,
 		Revision: source.Revision, RecoveredRevision: source.RecoveredRevision(), ArchivedAt: source.ArchivedAt, HasNodeFlow: source.HasNodeFlow,
 	}
@@ -150,7 +150,7 @@ func automationWorkerSourceFromRecord(source Record) automationkit.WorkerSource 
 	return item
 }
 
-func loadAutomationActionWorkItem(ctx context.Context, tx *sql.Tx, input automationkit.WorkItemMutationInput) (recordAccess, Record, error) {
+func loadAutomationActionWorkItem(ctx context.Context, tx *sql.Tx, input automationcontract.WorkItemMutationInput) (recordAccess, Record, error) {
 	actor, err := actorFromAutomationActor(input.Actor)
 	if err != nil {
 		return recordAccess{}, Record{}, err
@@ -165,8 +165,8 @@ func loadAutomationActionWorkItem(ctx context.Context, tx *sql.Tx, input automat
 
 // TransitionAutomationWorkItemTx executes an automation status transition directly
 // through the workitem domain inside the caller's transaction.
-func (s *Service) TransitionAutomationWorkItemTx(ctx context.Context, tx *sql.Tx, input automationkit.WorkItemMutationInput) (string, error) {
-	ctx = notificationkit.WithWriter(ctx, input.Notifications)
+func (s *Service) TransitionAutomationWorkItemTx(ctx context.Context, tx *sql.Tx, input automationcontract.WorkItemMutationInput) (string, error) {
+	ctx = notificationcontract.WithWriter(ctx, input.Notifications)
 	access, source, err := loadAutomationActionWorkItem(ctx, tx, input)
 	if err != nil {
 		return "", err
@@ -176,7 +176,7 @@ func (s *Service) TransitionAutomationWorkItemTx(ctx context.Context, tx *sql.Tx
 	}
 	access.writing = !input.DryRun
 	configRev := input.ConfigRevision
-	update := recordUpdate{UpdateRecordTxInput: workitemkit.UpdateRecordTxInput{
+	update := recordUpdate{UpdateRecordTxInput: workitemcontract.UpdateRecordTxInput{
 		Revision:               source.Revision,
 		ExpectedConfigRevision: &configRev,
 		Status:                 &input.Action.ToStatusID,
@@ -187,13 +187,13 @@ func (s *Service) TransitionAutomationWorkItemTx(ctx context.Context, tx *sql.Tx
 
 // UpdateAutomationWorkItemFieldsTx executes an automation field update directly
 // through the workitem domain inside the caller's transaction.
-func (s *Service) UpdateAutomationWorkItemFieldsTx(ctx context.Context, tx *sql.Tx, input automationkit.WorkItemMutationInput) (string, error) {
-	ctx = notificationkit.WithWriter(ctx, input.Notifications)
+func (s *Service) UpdateAutomationWorkItemFieldsTx(ctx context.Context, tx *sql.Tx, input automationcontract.WorkItemMutationInput) (string, error) {
+	ctx = notificationcontract.WithWriter(ctx, input.Notifications)
 	access, source, err := loadAutomationActionWorkItem(ctx, tx, input)
 	if err != nil {
 		return "", err
 	}
-	update, err := normalizeRecordUpdate(access.actor, workitemkit.UpdateRecordTxInput{Revision: source.Revision, Values: input.Action.Values})
+	update, err := normalizeRecordUpdate(access.actor, workitemcontract.UpdateRecordTxInput{Revision: source.Revision, Values: input.Action.Values})
 	if err != nil {
 		return "", err
 	}
@@ -202,15 +202,15 @@ func (s *Service) UpdateAutomationWorkItemFieldsTx(ctx context.Context, tx *sql.
 	}
 	result, err := s.updateRecordInTransaction(ctx, access, input.ConfigRevision, source.ID, update, input.DryRun)
 	if errors.Is(err, errFieldsRequireExclusiveProject) {
-		return "", automationkit.ErrWorkerNeedsExclusiveProject
+		return "", automationcontract.ErrWorkerNeedsExclusiveProject
 	}
 	return result.ID, err
 }
 
 // CreateAutomationWorkItemTx executes an automation record creation directly
 // through the workitem domain inside the caller's transaction.
-func (s *Service) CreateAutomationWorkItemTx(ctx context.Context, tx *sql.Tx, input automationkit.WorkItemMutationInput) (string, error) {
-	ctx = notificationkit.WithWriter(ctx, input.Notifications)
+func (s *Service) CreateAutomationWorkItemTx(ctx context.Context, tx *sql.Tx, input automationcontract.WorkItemMutationInput) (string, error) {
+	ctx = notificationcontract.WithWriter(ctx, input.Notifications)
 	access, source, err := loadAutomationActionWorkItem(ctx, tx, input)
 	if err != nil {
 		return "", err
@@ -223,7 +223,7 @@ func (s *Service) CreateAutomationWorkItemTx(ctx context.Context, tx *sql.Tx, in
 	if source.ArchivedAt != nil {
 		return "", invisibleRecord()
 	}
-	title, err := workitemkit.NormalizeTitle(action.Title)
+	title, err := workitemcontract.NormalizeTitle(action.Title)
 	if err != nil {
 		return "", err
 	}

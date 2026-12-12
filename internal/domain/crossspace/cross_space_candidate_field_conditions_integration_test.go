@@ -6,16 +6,16 @@ import (
 	"slices"
 	"testing"
 
-	"ones.local/backend/internal/crossspacekit"
-	"ones.local/backend/internal/definitionkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/crossspacecontract"
+	"ones.local/backend/internal/contracts/definitioncontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/definition"
 	"ones.local/backend/internal/domain/openplatform"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestCrossSpaceFieldCandidateConditionsOnPostgres(t *testing.T) {
@@ -25,12 +25,12 @@ func TestCrossSpaceFieldCandidateConditionsOnPostgres(t *testing.T) {
 	crossSpace := world.CrossSpace
 	admin := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID}
 	editor := testworld.Actor{TenantID: admin.TenantID, MemberID: "zhou"}
-	newProject := func(name string) definitionkit.Project {
+	newProject := func(name string) definitioncontract.Project {
 		t.Helper()
 		space, err := world.Definition.CreateSpace(ctx, definitionActor(admin), name+"空间")
 		must(t, err)
 		draft := projectfixture.SampleDefinition()
-		draft.Types[0].CrossSpaceFields = []crossspacekit.ProjectCrossSpaceFieldDefinition{{ID: "delivery", Name: "交付", Contexts: []string{"create", "detail"}}}
+		draft.Types[0].CrossSpaceFields = []crossspacecontract.ProjectCrossSpaceFieldDefinition{{ID: "delivery", Name: "交付", Contexts: []string{"create", "detail"}}}
 		draft.Types[0].FieldBindings[1].DefaultValue = json.RawMessage(`"Ready by default"`)
 		draft.Types[0].FieldBindings = append(draft.Types[0].FieldBindings, configmodel.ProjectFieldBinding{FieldID: "platform"})
 		draft.Types[0].FieldBindings = append(draft.Types[0].FieldBindings, configmodel.ProjectFieldBinding{
@@ -48,32 +48,32 @@ func TestCrossSpaceFieldCandidateConditionsOnPostgres(t *testing.T) {
 	}
 	source, target := newProject("客户端研发"), newProject("交付管理")
 	_, err := world.Definition.ReplaceSpaceBusinessLines(ctx, definitionActor(admin), source.SpaceID, definition.ReplaceBusinessLineDirectoryInput{
-		Items: []definitionkit.BusinessLineDefinition{{ID: "mobile", Name: "移动端", Active: true}},
+		Items: []definitioncontract.BusinessLineDefinition{{ID: "mobile", Name: "移动端", Active: true}},
 	})
 	must(t, err)
-	relation, err := crossSpace.CreateCrossSpaceRelation(ctx, crossSpaceActor(admin), source.SpaceID, crossspacekit.CreateCrossSpaceRelationInput{
+	relation, err := crossSpace.CreateCrossSpaceRelation(ctx, crossSpaceActor(admin), source.SpaceID, crossspacecontract.CreateCrossSpaceRelationInput{
 		Name: "交付版本", ReverseName: "交付需求",
-		Source: crossspacekit.CrossSpaceRelationEndpoint{SpaceID: source.SpaceID, ProjectID: source.ID, TypeID: "bug"},
-		Target: crossspacekit.CrossSpaceRelationEndpoint{SpaceID: target.SpaceID, ProjectID: target.ID, TypeID: "bug"},
+		Source: crossspacecontract.CrossSpaceRelationEndpoint{SpaceID: source.SpaceID, ProjectID: source.ID, TypeID: "bug"},
+		Target: crossspacecontract.CrossSpaceRelationEndpoint{SpaceID: target.SpaceID, ProjectID: target.ID, TypeID: "bug"},
 	})
 	must(t, err)
 	relation, err = crossSpace.AcceptCrossSpaceRelation(ctx, crossSpaceActor(admin), target.SpaceID, relation.ID, relation.Revision)
 	must(t, err)
-	bind := func(project definitionkit.Project, scope *crossspacekit.CrossSpaceCandidateScope) {
+	bind := func(project definitioncontract.Project, scope *crossspacecontract.CrossSpaceCandidateScope) {
 		t.Helper()
-		_, err := crossSpace.ReplaceProjectCrossSpaceFieldBindings(ctx, crossSpaceActor(admin), project.ID, crossspacekit.ReplaceProjectCrossSpaceFieldBindingsInput{
-			Bindings: []crossspacekit.ProjectCrossSpaceFieldBinding{{TypeID: "bug", FieldID: "delivery", RelationID: relation.ID, CandidateScope: scope}},
+		_, err := crossSpace.ReplaceProjectCrossSpaceFieldBindings(ctx, crossSpaceActor(admin), project.ID, crossspacecontract.ReplaceProjectCrossSpaceFieldBindingsInput{
+			Bindings: []crossspacecontract.ProjectCrossSpaceFieldBinding{{TypeID: "bug", FieldID: "delivery", RelationID: relation.ID, CandidateScope: scope}},
 		})
 		must(t, err)
 	}
-	bind(source, &crossspacekit.CrossSpaceCandidateScope{
-		FieldConditions: []crossspacekit.CrossSpaceCandidateFieldCondition{{FieldID: "priority", Kind: "select", Operator: "eq", Value: "urgent"}},
-		ByBusinessLine: []crossspacekit.CrossSpaceCandidateBusinessLineRule{{BusinessLineID: "mobile",
-			FieldConditions: []crossspacekit.CrossSpaceCandidateFieldCondition{{FieldID: "platform", Kind: "multi_select", Operator: "contains", Value: "ios"}},
+	bind(source, &crossspacecontract.CrossSpaceCandidateScope{
+		FieldConditions: []crossspacecontract.CrossSpaceCandidateFieldCondition{{FieldID: "priority", Kind: "select", Operator: "eq", Value: "urgent"}},
+		ByBusinessLine: []crossspacecontract.CrossSpaceCandidateBusinessLineRule{{BusinessLineID: "mobile",
+			FieldConditions: []crossspacecontract.CrossSpaceCandidateFieldCondition{{FieldID: "platform", Kind: "multi_select", Operator: "contains", Value: "ios"}},
 		}},
 	})
-	bind(target, &crossspacekit.CrossSpaceCandidateScope{
-		FieldConditions: []crossspacekit.CrossSpaceCandidateFieldCondition{
+	bind(target, &crossspacecontract.CrossSpaceCandidateScope{
+		FieldConditions: []crossspacecontract.CrossSpaceCandidateFieldCondition{
 			{FieldID: "evidence", Kind: "text", Operator: "contains", Value: "ready"},
 			{FieldID: "approval", Kind: "text", Operator: "eq", Value: "approved"},
 		},
@@ -84,9 +84,9 @@ func TestCrossSpaceFieldCandidateConditionsOnPostgres(t *testing.T) {
 	must(t, err)
 	app := issueEventTestPrincipal(t, world, install, nil)
 
-	newRecord := func(project definitionkit.Project, title, line string, values map[string]json.RawMessage) workitemkit.Record {
+	newRecord := func(project definitioncontract.Project, title, line string, values map[string]json.RawMessage) workitemcontract.Record {
 		t.Helper()
-		record, err := world.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemkit.CreateWorkItemInput{TypeID: "bug", Title: title, BusinessLineID: line, Values: values}, "")
+		record, err := world.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemcontract.CreateWorkItemInput{TypeID: "bug", Title: title, BusinessLineID: line, Values: values}, "")
 		must(t, err)
 		return record
 	}
@@ -98,7 +98,7 @@ func TestCrossSpaceFieldCandidateConditionsOnPostgres(t *testing.T) {
 
 	preview := func(actor testworld.Actor, line string, values map[string]json.RawMessage, want ...string) {
 		t.Helper()
-		page, err := crossSpace.CrossSpaceFieldCandidates(ctx, crossSpaceActor(actor), source.ID, "bug", "delivery", crossspacekit.CrossSpaceFieldCandidateQueryInput{
+		page, err := crossSpace.CrossSpaceFieldCandidates(ctx, crossSpaceActor(actor), source.ID, "bug", "delivery", crossspacecontract.CrossSpaceFieldCandidateQueryInput{
 			BusinessLineID: line, SourceValues: values, Limit: 2,
 		})
 		must(t, err)
@@ -112,10 +112,10 @@ func TestCrossSpaceFieldCandidateConditionsOnPostgres(t *testing.T) {
 			t.Fatalf("candidate IDs = %v, want %v, continuation %q", ids, want, page.NextCursor)
 		}
 	}
-	link := func(actor testworld.Actor, from definitionkit.Project, rec workitemkit.Record, to definitionkit.Project, peer workitemkit.Record) (crossspacekit.CrossSpaceRecordLink, error) {
+	link := func(actor testworld.Actor, from definitioncontract.Project, rec workitemcontract.Record, to definitioncontract.Project, peer workitemcontract.Record) (crossspacecontract.CrossSpaceRecordLink, error) {
 		t.Helper()
 		return crossSpace.CreateCrossSpaceRecordLink(ctx, crossSpaceActor(actor), from.ID, rec.ID,
-			crossspacekit.CreateCrossSpaceRecordLinkInput{RelationID: relation.ID, TargetProjectID: to.ID, TargetRecordID: peer.ID})
+			crossspacecontract.CreateCrossSpaceRecordLinkInput{RelationID: relation.ID, TargetProjectID: to.ID, TargetRecordID: peer.ID})
 	}
 	for _, actor := range []testworld.Actor{editor, app} {
 		preview(actor, "", nil, android.ID, ios.ID)
@@ -127,18 +127,18 @@ func TestCrossSpaceFieldCandidateConditionsOnPostgres(t *testing.T) {
 		requireDomainError(t, err, http.StatusNotFound, "cross_space_link_not_found")
 	}
 	preview(admin, "mobile", map[string]json.RawMessage{"approval": json.RawMessage(`"rejected"`)})
-	page, err := crossSpace.CrossSpaceFieldCandidates(ctx, crossSpaceActor(editor), source.ID, "bug", "delivery", crossspacekit.CrossSpaceFieldCandidateQueryInput{Limit: 1})
+	page, err := crossSpace.CrossSpaceFieldCandidates(ctx, crossSpaceActor(editor), source.ID, "bug", "delivery", crossspacecontract.CrossSpaceFieldCandidateQueryInput{Limit: 1})
 	must(t, err)
 	if len(page.Items) != 1 || page.NextCursor == "" {
 		t.Fatalf("expected candidate continuation after access and scope checks: %+v", page)
 	}
-	_, err = crossSpace.CrossSpaceFieldCandidates(ctx, crossSpaceActor(editor), source.ID, "bug", "delivery", crossspacekit.CrossSpaceFieldCandidateQueryInput{
+	_, err = crossSpace.CrossSpaceFieldCandidates(ctx, crossSpaceActor(editor), source.ID, "bug", "delivery", crossspacecontract.CrossSpaceFieldCandidateQueryInput{
 		Cursor: page.NextCursor, SourceValues: map[string]json.RawMessage{"evidence": json.RawMessage(`"Ready with a different draft value"`)},
 	})
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
 
-	input := workitemkit.CreateWorkItemInput{TypeID: "bug", Title: "创建时关联", BusinessLineID: "mobile",
-		CrossSpaceFieldValues: map[string][]crossspacekit.CrossSpaceFieldValue{"delivery": {{ProjectID: target.ID, RecordID: ios.ID}}},
+	input := workitemcontract.CreateWorkItemInput{TypeID: "bug", Title: "创建时关联", BusinessLineID: "mobile",
+		CrossSpaceFieldValues: map[string][]crossspacecontract.CrossSpaceFieldValue{"delivery": {{ProjectID: target.ID, RecordID: ios.ID}}},
 		Values:                map[string]json.RawMessage{"evidence": json.RawMessage(`"waiting"`)},
 	}
 	_, err = world.WorkItems.CreateRecord(ctx, workItemActor(editor), source.ID, input, "")

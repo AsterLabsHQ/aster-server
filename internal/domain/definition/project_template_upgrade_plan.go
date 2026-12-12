@@ -10,7 +10,7 @@ import (
 
 	platformid "ones.local/backend/internal/platform/id"
 
-	"ones.local/backend/internal/definitionkit/configengine"
+	"ones.local/backend/internal/kernel/configengine"
 )
 
 const templateUpgradeViewPrefix = "upgrade-view-"

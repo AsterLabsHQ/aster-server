@@ -9,13 +9,13 @@ import (
 
 	definitionapi "ones.local/backend/internal/api/definition"
 	workitemqueryapi "ones.local/backend/internal/api/workitemquery"
-	"ones.local/backend/internal/authz"
-	"ones.local/backend/internal/definitionkit"
+	queryworkitem "ones.local/backend/internal/app/query/workitem"
+	"ones.local/backend/internal/contracts/definitioncontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	domain "ones.local/backend/internal/domain/definition"
 	domainworkitem "ones.local/backend/internal/domain/workitem"
+	"ones.local/backend/internal/kernel/authz"
 	"ones.local/backend/internal/platform/errs"
-	queryworkitem "ones.local/backend/internal/query/workitem"
-	"ones.local/backend/internal/workitemkit"
 )
 
 type businessLineHTTPStore struct {
@@ -30,7 +30,7 @@ type businessLineHTTPStore struct {
 	roleOverrides             map[string]bool
 	expectedDirectoryRevision *int64
 	skipDefault               bool
-	createForm                *workitemkit.RecordBusinessLineCreateForm
+	createForm                *workitemcontract.RecordBusinessLineCreateForm
 	query                     string
 }
 
@@ -276,13 +276,13 @@ func TestBusinessLineCreateFormTransport(t *testing.T) {
 	const path = "/open/v1/projects/project-a/record-types/item-a/create-form"
 	for _, tc := range []struct {
 		name, want string
-		policy     *workitemkit.RecordBusinessLineCreateForm
+		policy     *workitemcontract.RecordBusinessLineCreateForm
 	}{
 		{"unconfigured", "", nil},
 		{"hidden", `"businessLine":{"createMode":"hidden","directoryRevision":3,"effectiveDefaultRoutingKey":"delivery","options":[]}`,
-			&workitemkit.RecordBusinessLineCreateForm{CreateMode: "hidden", DirectoryRevision: 3, EffectiveDefaultRoutingKey: "delivery", Options: []definitionkit.BusinessLine{}}},
+			&workitemcontract.RecordBusinessLineCreateForm{CreateMode: "hidden", DirectoryRevision: 3, EffectiveDefaultRoutingKey: "delivery", Options: []definitioncontract.BusinessLine{}}},
 		{"unresolved", `"defaultIssue":"business_line_default_ambiguous"`,
-			&workitemkit.RecordBusinessLineCreateForm{CreateMode: "required", DirectoryRevision: 4, DefaultIssue: "business_line_default_ambiguous", Options: []definitionkit.BusinessLine{}}},
+			&workitemcontract.RecordBusinessLineCreateForm{CreateMode: "required", DirectoryRevision: 4, DefaultIssue: "business_line_default_ambiguous", Options: []definitioncontract.BusinessLine{}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			data := &businessLineHTTPStore{createForm: tc.policy}

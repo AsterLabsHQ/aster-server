@@ -7,14 +7,14 @@ import (
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 
+	"ones.local/backend/internal/contracts/planningcontract"
 	domainplanning "ones.local/backend/internal/domain/planning"
-	"ones.local/backend/internal/planningkit"
 )
 
-func (h *Handler) listCrossProjectPlanDateRules(ctx kratoshttp.Context, actor planningkit.Actor) error {
+func (h *Handler) listCrossProjectPlanDateRules(ctx kratoshttp.Context, actor planningcontract.Actor) error {
 	vars := ctx.Vars()
 	projectID, rootID := vars.Get("projectId"), vars.Get("recordId")
-	if !validIdentifier(projectID) || !planningkit.ValidWorkItemID(rootID) {
+	if !validIdentifier(projectID) || !planningcontract.ValidWorkItemID(rootID) {
 		return h.writeError(ctx, http.StatusBadRequest, "invalid_identifier", "invalid project or work item identifier", nil)
 	}
 	paging, ok := h.readCrossProjectPlanPage(ctx)
@@ -32,10 +32,10 @@ func (h *Handler) listCrossProjectPlanDateRules(ctx kratoshttp.Context, actor pl
 	return ctx.JSON(http.StatusOK, result)
 }
 
-func (h *Handler) updateCrossProjectPlanDateRule(ctx kratoshttp.Context, actor planningkit.Actor) error {
+func (h *Handler) updateCrossProjectPlanDateRule(ctx kratoshttp.Context, actor planningcontract.Actor) error {
 	vars := ctx.Vars()
 	projectID, rootID := vars.Get("projectId"), vars.Get("recordId")
-	if !validIdentifier(projectID) || !planningkit.ValidWorkItemID(rootID) {
+	if !validIdentifier(projectID) || !planningcontract.ValidWorkItemID(rootID) {
 		return h.writeError(ctx, http.StatusBadRequest, "invalid_identifier", "invalid project or work item identifier", nil)
 	}
 	var input domainplanning.UpdateCrossProjectPlanDateRuleInput
@@ -52,10 +52,10 @@ func (h *Handler) updateCrossProjectPlanDateRule(ctx kratoshttp.Context, actor p
 	return ctx.JSON(http.StatusOK, result)
 }
 
-func (h *Handler) applyRecordPlanCrossProjectDateRulePresets(ctx kratoshttp.Context, actor planningkit.Actor) error {
+func (h *Handler) applyRecordPlanCrossProjectDateRulePresets(ctx kratoshttp.Context, actor planningcontract.Actor) error {
 	vars := ctx.Vars()
 	projectID, rootID := vars.Get("projectId"), vars.Get("recordId")
-	if !validIdentifier(projectID) || !planningkit.ValidWorkItemID(rootID) {
+	if !validIdentifier(projectID) || !planningcontract.ValidWorkItemID(rootID) {
 		return h.writeError(ctx, http.StatusBadRequest, "invalid_identifier", "invalid project or work item identifier", nil)
 	}
 	var input domainplanning.ApplyRecordPlanCrossProjectDateRulePresetsInput
@@ -72,10 +72,10 @@ func (h *Handler) applyRecordPlanCrossProjectDateRulePresets(ctx kratoshttp.Cont
 	return ctx.JSON(http.StatusOK, result)
 }
 
-func (h *Handler) applyRecordPlanPendingDateRules(ctx kratoshttp.Context, actor planningkit.Actor) error {
+func (h *Handler) applyRecordPlanPendingDateRules(ctx kratoshttp.Context, actor planningcontract.Actor) error {
 	vars := ctx.Vars()
 	projectID, recordID := vars.Get("projectId"), vars.Get("recordId")
-	if !validIdentifier(projectID) || !planningkit.ValidWorkItemID(recordID) {
+	if !validIdentifier(projectID) || !planningcontract.ValidWorkItemID(recordID) {
 		return h.writeError(ctx, http.StatusBadRequest, "invalid_identifier", "invalid project or work item identifier", nil)
 	}
 	type pendingDateRuleInput struct {
@@ -107,8 +107,8 @@ func (h *Handler) applyRecordPlanPendingDateRules(ctx kratoshttp.Context, actor 
 	return nil
 }
 
-func validateCrossProjectScheduleActivity(endpoint planningkit.CrossProjectPlanEndpoint) error {
-	if !validIdentifier(endpoint.ProjectID) || !planningkit.ValidWorkItemID(endpoint.RootRecordID) || !ValidPlanActivityID(endpoint.ActivityID) {
+func validateCrossProjectScheduleActivity(endpoint planningcontract.CrossProjectPlanEndpoint) error {
+	if !validIdentifier(endpoint.ProjectID) || !planningcontract.ValidWorkItemID(endpoint.RootRecordID) || !ValidPlanActivityID(endpoint.ActivityID) {
 		return errors.New("valid cross-project activity endpoint is required")
 	}
 	return nil
@@ -143,7 +143,7 @@ func validateApplyRecordPlanCrossProjectDateRulePresetsJSON(raw []byte) error {
 		return err
 	}
 	for _, plan := range input.Plans {
-		if !validIdentifier(plan.ProjectID) || !planningkit.ValidWorkItemID(plan.RecordID) {
+		if !validIdentifier(plan.ProjectID) || !planningcontract.ValidWorkItemID(plan.RecordID) {
 			return errors.New("valid plan root identifiers are required")
 		}
 	}
@@ -189,7 +189,7 @@ func validateCrossProjectPlanDateRuleJSON(raw []byte) error {
 		return errors.New("at least two plan roots are required")
 	}
 	for _, plan := range input.Plans {
-		if !validIdentifier(plan.ProjectID) || !planningkit.ValidWorkItemID(plan.RecordID) {
+		if !validIdentifier(plan.ProjectID) || !planningcontract.ValidWorkItemID(plan.RecordID) {
 			return errors.New("valid plan root identifiers are required")
 		}
 	}

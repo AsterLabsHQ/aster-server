@@ -5,8 +5,8 @@ import (
 	"errors"
 	"testing"
 
-	"ones.local/backend/internal/authz"
-	"ones.local/backend/internal/planningkit"
+	"ones.local/backend/internal/contracts/planningcontract"
+	"ones.local/backend/internal/kernel/authz"
 	"ones.local/backend/internal/platform/errs"
 )
 
@@ -16,11 +16,11 @@ func TestPlanTopologyProofIsBoundToItsTransactionAndTenant(t *testing.T) {
 		t.Fatal(err)
 	}
 	tx := new(sql.Tx)
-	scope, err := authz.NewTenantContext(tx, subject, subject.TenantID(), planningkit.PlanTopologyManagePermission)
+	scope, err := authz.NewTenantContext(tx, subject, subject.TenantID(), planningcontract.PlanTopologyManagePermission)
 	if err != nil {
 		t.Fatal(err)
 	}
-	authorized := planningkit.WithPlanTopologyContext(t.Context(), scope)
+	authorized := planningcontract.WithPlanTopologyContext(t.Context(), scope)
 	if err := requirePlanTopology(authorized, tx, subject.TenantID()); err != nil {
 		t.Fatal(err)
 	}

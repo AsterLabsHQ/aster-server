@@ -9,14 +9,14 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/api"
-	"ones.local/backend/internal/automationkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/automationcontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/openplatformfixture"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/openplatformfixture"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestProjectAutomationTemplateActivationOnPostgres(t *testing.T) {
@@ -30,10 +30,10 @@ func TestProjectAutomationTemplateActivationOnPostgres(t *testing.T) {
 	must(t, err)
 	config, err := world.Definition.Config(ctx, definitionActorForAPITest(t, admin), project.ID)
 	must(t, err)
-	preset := automationkit.AutomationTemplate{ID: "collect-bugs", Name: "收集缺陷",
-		Trigger: automationkit.AutomationTrigger{EventType: "work_item.created", TypeID: "bug"},
-		Action:  automationkit.AutomationAction{Kind: "create_record", TypeID: "requirement", Title: "缺陷跟进需求"}}
-	config.AutomationTemplates = []automationkit.AutomationTemplate{preset}
+	preset := automationcontract.AutomationTemplate{ID: "collect-bugs", Name: "收集缺陷",
+		Trigger: automationcontract.AutomationTrigger{EventType: "work_item.created", TypeID: "bug"},
+		Action:  automationcontract.AutomationAction{Kind: "create_record", TypeID: "requirement", Title: "缺陷跟进需求"}}
+	config.AutomationTemplates = []automationcontract.AutomationTemplate{preset}
 	config, err = world.Definition.PublishConfig(ctx, definitionActorForAPITest(t, admin), project.ID, projectContent(config))
 	must(t, err)
 	catalog, err := world.Automation.ListProjectAutomationTemplates(ctx, automationActorForAPITest(t, admin), project.ID)
@@ -64,8 +64,8 @@ func TestProjectAutomationTemplateActivationOnPostgres(t *testing.T) {
 	withoutGrant := install("未授权应用", "", scopes)
 	executors, err := world.Automation.ListProjectAutomationExecutors(ctx, automationActorForAPITest(t, admin), project.ID)
 	must(t, err)
-	if len(executors) != 2 || !slices.Contains(executors, automationkit.ProjectAutomationExecutor{ID: executor, Name: "项目规则执行者"}) ||
-		!slices.Contains(executors, automationkit.ProjectAutomationExecutor{ID: other, Name: "其他规则执行者"}) {
+	if len(executors) != 2 || !slices.Contains(executors, automationcontract.ProjectAutomationExecutor{ID: executor, Name: "项目规则执行者"}) ||
+		!slices.Contains(executors, automationcontract.ProjectAutomationExecutor{ID: other, Name: "其他规则执行者"}) {
 		t.Fatalf("incorrect eligible app list: %+v", executors)
 	}
 	member := testworld.Actor{TenantID: admin.TenantID, MemberID: "zhou", RequestID: "automation-template-activation"}
@@ -75,7 +75,7 @@ func TestProjectAutomationTemplateActivationOnPostgres(t *testing.T) {
 	requireDomainError(t, err, http.StatusForbidden, "project_admin_required")
 	_, err = world.Automation.ListProjectAutomationExecutors(ctx, automationActorForAPITest(t, member), project.ID)
 	requireDomainError(t, err, http.StatusForbidden, "project_admin_required")
-	input := automationkit.ActivateProjectAutomationTemplateInput{ExpectedConfigRevision: config.Revision, InstallationID: executor}
+	input := automationcontract.ActivateProjectAutomationTemplateInput{ExpectedConfigRevision: config.Revision, InstallationID: executor}
 	_, err = world.Automation.ActivateProjectAutomationTemplate(ctx, automationActorForAPITest(t, member), project.ID, preset.ID, input)
 	requireDomainError(t, err, http.StatusForbidden, "project_admin_required")
 	_, err = world.Automation.ActivateProjectAutomationTemplate(ctx, automationActorForAPITest(t, admin), project.ID, "missing", input)
@@ -91,7 +91,7 @@ func TestProjectAutomationTemplateActivationOnPostgres(t *testing.T) {
 		requireDomainError(t, err, http.StatusForbidden, "automation_authority_unavailable")
 	}
 
-	_, err = world.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, workitemkit.CreateWorkItemInput{TypeID: "bug", Title: "启用前的缺陷"}, "")
+	_, err = world.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, workitemcontract.CreateWorkItemInput{TypeID: "bug", Title: "启用前的缺陷"}, "")
 	must(t, err)
 	drainAutomation(t, ctx, world)
 	rules, err := world.Automation.ListAutomationRules(ctx, automationActorForAPITest(t, admin), project.ID)
@@ -100,7 +100,7 @@ func TestProjectAutomationTemplateActivationOnPostgres(t *testing.T) {
 		t.Fatalf("dormant recipe or rejected requests wrote a runtime rule: %+v", rules)
 	}
 	type activationResult struct {
-		rule automationkit.AutomationRule
+		rule automationcontract.AutomationRule
 		err  error
 	}
 	results := make(chan activationResult, 2)
@@ -130,10 +130,10 @@ func TestProjectAutomationTemplateActivationOnPostgres(t *testing.T) {
 		t.Fatalf("expected one private activation event, got %d", activationEvents)
 	}
 
-	newBug, err := world.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, workitemkit.CreateWorkItemInput{TypeID: "bug", Title: "启用后的缺陷"}, "")
+	newBug, err := world.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, workitemcontract.CreateWorkItemInput{TypeID: "bug", Title: "启用后的缺陷"}, "")
 	must(t, err)
 	drainAutomation(t, ctx, world)
-	runs, err := world.Automation.ListAutomationRuns(ctx, automationActorForAPITest(t, admin), project.ID, first.rule.ID, automationkit.RecordPageQuery{})
+	runs, err := world.Automation.ListAutomationRuns(ctx, automationActorForAPITest(t, admin), project.ID, first.rule.ID, automationcontract.RecordPageQuery{})
 	must(t, err)
 	if len(runs.Items) != 1 || runs.Items[0].Status != "succeeded" || runs.Items[0].SourceRecordID != newBug.ID {
 		t.Fatalf("worker must act only on events after activation: %+v", runs)
@@ -158,7 +158,7 @@ func TestProjectAutomationTemplateActivationOnPostgres(t *testing.T) {
 	request(http.MethodPost, activationRoute, []byte(`{"expectedConfigRevision":2,"installationId":"bad","secret":"unexpected"}`), http.StatusBadRequest)
 	body, err := json.Marshal(input)
 	must(t, err)
-	var replayed automationkit.AutomationRule
+	var replayed automationcontract.AutomationRule
 	must(t, json.Unmarshal(request(http.MethodPost, activationRoute, body, http.StatusOK), &replayed))
 	if replayed.ID != first.rule.ID || replayed.Enabled || replayed.Revision != paused.Revision {
 		t.Fatalf("activation replay resumed or overwrote the paused rule: %+v", replayed)
@@ -174,7 +174,7 @@ func TestProjectAutomationTemplateActivationOnPostgres(t *testing.T) {
 	must(t, world.OpenPlatform.UninstallApplication(ctx, identityTestSubject(t, admin), admin.RequestID, executor))
 	request(http.MethodPost, activationRoute, body, http.StatusForbidden)
 	var available struct {
-		Items []automationkit.ProjectAutomationExecutor `json:"items"`
+		Items []automationcontract.ProjectAutomationExecutor `json:"items"`
 	}
 	must(t, json.Unmarshal(request(http.MethodGet, "/automation-executors", nil, http.StatusOK), &available))
 	if len(available.Items) != 1 || available.Items[0].ID != other {

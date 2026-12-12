@@ -3,17 +3,17 @@ package api_test
 import (
 	"encoding/json"
 	"net/http"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/reviewcontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/reviewkit"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 	"slices"
 	"testing"
 
-	"ones.local/backend/internal/testworld/workitemfixture"
+	"ones.local/backend/internal/tools/testworld/workitemfixture"
 )
 
 func TestRecordReviewElementTrimAndRestoreOnPostgres(t *testing.T) {
@@ -55,7 +55,7 @@ func TestRecordReviewElementTrimAndRestoreOnPostgres(t *testing.T) {
 	_, err = publishAPITestDefinition(ctx, repo.Definition, definitionActorForAPITest(t, admin), project.ID, definition)
 	must(t, err)
 
-	parent, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemkit.CreateWorkItemInput{
+	parent, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemcontract.CreateWorkItemInput{
 		TypeID: "requirement", Title: "申请评审", Values: map[string]json.RawMessage{"highload": json.RawMessage("false")},
 		RoleAssignments: map[string][]string{"pm": {owner.MemberID}, "trimmer": {trimmer.MemberID}},
 	}, "")
@@ -85,19 +85,19 @@ func TestRecordReviewElementTrimAndRestoreOnPostgres(t *testing.T) {
 			revision = unmatchedReviewNodeRevision // The denied or inactive command still receives a well-formed token.
 		}
 		_, err := repo.Reviews.TrimRecordReviewElement(ctx, reviewTestActor(t, actor), project.ID, parent.ID, "review",
-			reviewkit.TrimRecordReviewElementInput{Revision: revision, Attempt: 1, DeliverableID: id})
+			reviewcontract.TrimRecordReviewElementInput{Revision: revision, Attempt: 1, DeliverableID: id})
 		return err
 	}
 	add := func(actor testworld.Actor, key string) error {
 		t.Helper()
 		node := reviewNodeFixture(t, repo, actor, project.ID, parent.ID, "review")
 		_, err := repo.Reviews.AddRecordReviewElement(ctx, reviewTestActor(t, actor), project.ID, parent.ID, "review",
-			reviewkit.AddRecordReviewElementInput{Revision: node.AddReviewElementRevision, Attempt: 1, ElementKey: key})
+			reviewcontract.AddRecordReviewElementInput{Revision: node.AddReviewElementRevision, Attempt: 1, ElementKey: key})
 		return err
 	}
 	restore := func(id string) {
 		t.Helper()
-		page, err := repo.WorkItems.RecordRecycleBin(ctx, workItemActorForAPITest(t, admin), project.ID, workitemkit.RecordPageQuery{})
+		page, err := repo.WorkItems.RecordRecycleBin(ctx, workItemActorForAPITest(t, admin), project.ID, workitemcontract.RecordPageQuery{})
 		must(t, err)
 		index := slices.IndexFunc(page.Items, func(item workitemfixture.RecordRecycleBinEntry) bool { return item.ID == id })
 		if index < 0 {
@@ -110,7 +110,7 @@ func TestRecordReviewElementTrimAndRestoreOnPostgres(t *testing.T) {
 		t.Helper()
 		node := reviewNodeFixture(t, repo, owner, project.ID, parent.ID, "review")
 		_, err := repo.Nodes.ActOnRecordNode(ctx, workItemActorForAPITest(t, owner), project.ID, parent.ID, "review",
-			workitemkit.RecordNodeActionInput{Revision: node.ActionRevision, Attempt: attempt, Action: "confirm"})
+			workitemcontract.RecordNodeActionInput{Revision: node.ActionRevision, Attempt: attempt, Action: "confirm"})
 		return err
 	}
 
@@ -124,12 +124,12 @@ func TestRecordReviewElementTrimAndRestoreOnPostgres(t *testing.T) {
 	decidedID := readBinding("decided", "attached")
 	decided, err := repo.WorkItems.Record(ctx, workItemActorForAPITest(t, admin), project.ID, decidedID)
 	must(t, err)
-	_, err = updateAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, decidedID, workitemkit.UpdateRecordTxInput{Revision: decided.Revision,
+	_, err = updateAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, decidedID, workitemcontract.UpdateRecordTxInput{Revision: decided.Revision,
 		RoleAssignments: map[string][]string{"owner": {admin.MemberID}}})
 	must(t, err)
 	decision, err := repo.Nodes.RecordNodeFlow(ctx, workItemActorForAPITest(t, admin), project.ID, decidedID)
 	must(t, err)
-	_, err = repo.Nodes.ActOnRecordNode(ctx, workItemActorForAPITest(t, admin), project.ID, decidedID, "decide", workitemkit.RecordNodeActionInput{
+	_, err = repo.Nodes.ActOnRecordNode(ctx, workItemActorForAPITest(t, admin), project.ID, decidedID, "decide", workitemcontract.RecordNodeActionInput{
 		Revision: requireNodeState(t, decision, "decide", "active").ActionRevision, Attempt: 1, Action: "confirm", ConclusionID: "nogo",
 	})
 	must(t, err)
@@ -148,7 +148,7 @@ func TestRecordReviewElementTrimAndRestoreOnPostgres(t *testing.T) {
 		t.Fatal("complete administrator has no add proof")
 	}
 	_, err = repo.Reviews.TrimRecordReviewElement(ctx, reviewTestActor(t, admin), project.ID, parent.ID, "review",
-		reviewkit.TrimRecordReviewElementInput{Revision: wrongPurpose, Attempt: 1, DeliverableID: requiredID})
+		reviewcontract.TrimRecordReviewElementInput{Revision: wrongPurpose, Attempt: 1, DeliverableID: requiredID})
 	requireDomainError(t, err, http.StatusConflict, "stale_revision")
 	_, err = db.ExecContext(ctx, `ALTER TABLE audit_events ADD CONSTRAINT reject_review_element_trim_receipt
 		CHECK (event_type <> 'work_item.review_element_trimmed') NOT VALID`)
@@ -171,7 +171,7 @@ func TestRecordReviewElementTrimAndRestoreOnPostgres(t *testing.T) {
 	restore(requiredID)
 	readBinding("required", "attached")
 	_, err = repo.Reviews.TrimRecordReviewElement(ctx, reviewTestActor(t, admin), project.ID, parent.ID, "review",
-		reviewkit.TrimRecordReviewElementInput{Revision: beforeTrim, Attempt: 1, DeliverableID: requiredID})
+		reviewcontract.TrimRecordReviewElementInput{Revision: beforeTrim, Attempt: 1, DeliverableID: requiredID})
 	requireDomainError(t, err, http.StatusConflict, "stale_revision")
 	requireDomainError(t, confirm(1), http.StatusConflict, "plan_deliverable_incomplete")
 
@@ -186,14 +186,14 @@ func TestRecordReviewElementTrimAndRestoreOnPostgres(t *testing.T) {
 
 	followup := reviewNodeFixture(t, repo, admin, project.ID, parent.ID, "followup")
 	_, err = repo.Reviews.AddRecordReviewElement(ctx, reviewTestActor(t, admin), project.ID, parent.ID, "followup",
-		reviewkit.AddRecordReviewElementInput{Revision: followup.AddReviewElementRevision, Attempt: 1, ElementKey: "supplement"})
+		reviewcontract.AddRecordReviewElementInput{Revision: followup.AddReviewElementRevision, Attempt: 1, ElementKey: "supplement"})
 	must(t, err)
 	ownerFollowup := reviewNodeFixture(t, repo, owner, project.ID, parent.ID, "followup")
-	_, err = repo.Nodes.ActOnRecordNode(ctx, workItemActorForAPITest(t, owner), project.ID, parent.ID, "followup", workitemkit.RecordNodeActionInput{
+	_, err = repo.Nodes.ActOnRecordNode(ctx, workItemActorForAPITest(t, owner), project.ID, parent.ID, "followup", workitemcontract.RecordNodeActionInput{
 		Revision: ownerFollowup.ActionRevision, Attempt: 1, Action: "confirm",
 	})
 	requireDomainError(t, err, http.StatusConflict, "plan_deliverable_incomplete")
-	_, err = repo.Nodes.ActOnRecordNode(ctx, workItemActorForAPITest(t, owner), project.ID, parent.ID, "followup", workitemkit.RecordNodeActionInput{
+	_, err = repo.Nodes.ActOnRecordNode(ctx, workItemActorForAPITest(t, owner), project.ID, parent.ID, "followup", workitemcontract.RecordNodeActionInput{
 		Revision: ownerFollowup.ActionRevision, Attempt: 1, Action: "return", TargetNodeID: "review", Reason: "复核",
 	})
 	must(t, err)
@@ -217,7 +217,7 @@ func TestRecordReviewElementTrimAndRestoreOnPostgres(t *testing.T) {
 		definition.Types[1].Visibility = "participants"
 	})
 	must(t, err)
-	privateSource, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemkit.CreateWorkItemInput{
+	privateSource, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemcontract.CreateWorkItemInput{
 		TypeID: "requirement", Title: "仅参与人可看要素",
 		RoleAssignments: map[string][]string{"pm": {owner.MemberID}, "trimmer": {trimmer.MemberID}},
 	}, "")
@@ -227,7 +227,7 @@ func TestRecordReviewElementTrimAndRestoreOnPostgres(t *testing.T) {
 		t.Fatalf("trim role received incorrect review capabilities: %+v", trimmerNode)
 	}
 	_, err = repo.Reviews.AddRecordReviewElement(ctx, reviewTestActor(t, trimmer), project.ID, privateSource.ID, "review",
-		reviewkit.AddRecordReviewElementInput{Revision: unmatchedReviewNodeRevision, Attempt: 1, ElementKey: "required"})
+		reviewcontract.AddRecordReviewElementInput{Revision: unmatchedReviewNodeRevision, Attempt: 1, ElementKey: "required"})
 	requireDomainError(t, err, http.StatusForbidden, "review_element_add_authority_required")
 }
 
@@ -247,14 +247,14 @@ func TestRecordReviewElementTrimUnblocksAutomaticNodeOnPostgres(t *testing.T) {
 	node.PlanDeliverables = &configmodel.ProjectPlanDeliverables{Generate: []configmodel.ProjectPlanDeliverableGeneration{{ID: "proof-slot", ElementKey: "proof"}}}
 	_, err = publishAPITestDefinition(ctx, repo.Definition, definitionActorForAPITest(t, admin), project.ID, definition)
 	must(t, err)
-	root, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemkit.CreateWorkItemInput{TypeID: "requirement", Title: "自动评审"}, "")
+	root, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemcontract.CreateWorkItemInput{TypeID: "requirement", Title: "自动评审"}, "")
 	must(t, err)
 	var childID string
 	must(t, db.QueryRowContext(ctx, `SELECT deliverable_id FROM record_plan_generated_deliverables
 		WHERE (tenant_id,project_id,source_id,element_key)=($1,$2,$3,'proof')`,
 		admin.TenantID, project.ID, root.ID).Scan(&childID))
 	flow, err := decodeReviewNodeFlow(repo.Reviews.TrimRecordReviewElement(ctx, reviewTestActor(t, admin), project.ID, root.ID, "review",
-		reviewkit.TrimRecordReviewElementInput{Revision: reviewNodeFixture(t, repo, admin, project.ID, root.ID, "review").TrimReviewElementRevision, Attempt: 1, DeliverableID: childID}))
+		reviewcontract.TrimRecordReviewElementInput{Revision: reviewNodeFixture(t, repo, admin, project.ID, root.ID, "review").TrimReviewElementRevision, Attempt: 1, DeliverableID: childID}))
 	must(t, err)
 	if flow.State != "completed" {
 		t.Fatalf("trimming the last required binding left the automatic node blocked: %+v", flow)

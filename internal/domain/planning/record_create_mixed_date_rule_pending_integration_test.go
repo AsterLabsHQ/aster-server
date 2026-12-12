@@ -4,15 +4,15 @@ import (
 	"slices"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/definitioncontract"
+	"ones.local/backend/internal/contracts/planningcontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/planning"
-	"ones.local/backend/internal/planningkit"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestCreateWorkItemWithOutgoingDateDefaultsWaitsForAdministratorOnPostgres(t *testing.T) {
@@ -32,7 +32,7 @@ func TestCreateWorkItemWithOutgoingDateDefaultsWaitsForAdministratorOnPostgres(t
 		{ID: "handoff", PeerKey: "downstream", NodeID: "build", Direction: "local_to_peer", SourceDate: "finish", TargetDate: "start", OffsetWorkdays: 1},
 	}
 	release := publishPlanTemplate(t, repo, admin, space.ID, definition)
-	createProject := func(name string) definitionkit.Project {
+	createProject := func(name string) definitioncontract.Project {
 		t.Helper()
 		project, err := repo.Definition.CreateProject(ctx, definitionActorForTest(admin), configmodel.CreateProjectInput{Name: name, SpaceID: space.ID, TemplateID: release.ID, TemplateRevision: release.Revision})
 		must(t, err)
@@ -41,23 +41,23 @@ func TestCreateWorkItemWithOutgoingDateDefaultsWaitsForAdministratorOnPostgres(t
 		return project
 	}
 	upstreamProject, localProject, downstreamProject := createProject("上游"), createProject("实施"), createProject("下游")
-	createPeer := func(project definitionkit.Project, title, day string) workitemkit.Record {
+	createPeer := func(project definitioncontract.Project, title, day string) workitemcontract.Record {
 		t.Helper()
-		record, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemkit.CreateWorkItemInput{
-			TypeID: "peer-task", Title: title, Schedule: &workitemkit.Schedule{StartDate: day, DueDate: day},
+		record, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemcontract.CreateWorkItemInput{
+			TypeID: "peer-task", Title: title, Schedule: &workitemcontract.Schedule{StartDate: day, DueDate: day},
 		}, "")
 		must(t, err)
 		return record
 	}
 	upstream := createPeer(upstreamProject, "提供输入", "2026-12-07")
 	downstream := createPeer(downstreamProject, "接收交付", "2026-12-03")
-	readRecord := func(project definitionkit.Project, id string) workitemkit.Record {
+	readRecord := func(project definitioncontract.Project, id string) workitemcontract.Record {
 		t.Helper()
 		record, err := repo.WorkItems.Record(ctx, workItemActor(creator), project.ID, id)
 		must(t, err)
 		return record
 	}
-	checkDates := func(schedule *workitemkit.Schedule, day string) {
+	checkDates := func(schedule *workitemcontract.Schedule, day string) {
 		t.Helper()
 		if schedule == nil || schedule.StartDate != day || schedule.DueDate != day {
 			t.Fatalf("schedule = %+v, want one day on %s", schedule, day)
@@ -66,24 +66,24 @@ func TestCreateWorkItemWithOutgoingDateDefaultsWaitsForAdministratorOnPostgres(t
 	checkDates(readRecord(upstreamProject, upstream.ID).Schedule, "2026-12-07")
 	// Prove the creator has actual write access to the existing target schedule.
 	targetBefore := readRecord(downstreamProject, downstream.ID)
-	targetBefore, err = repo.WorkItems.UpdateWorkItem(ctx, workItemActor(creator), downstreamProject.ID, downstream.ID, workitemkit.UpdateWorkItemInput{
+	targetBefore, err = repo.WorkItems.UpdateWorkItem(ctx, workItemActor(creator), downstreamProject.ID, downstream.ID, workitemcontract.UpdateWorkItemInput{
 		Revision: targetBefore.WorkItemRevision,
-		Schedule: &workitemkit.Schedule{StartDate: "2026-12-04", DueDate: "2026-12-04"},
+		Schedule: &workitemcontract.Schedule{StartDate: "2026-12-04", DueDate: "2026-12-04"},
 	})
 	must(t, err)
 	checkDates(targetBefore.Schedule, "2026-12-04")
-	upstreamEndpoint := planningkit.CrossProjectPlanEndpoint{ProjectID: upstreamProject.ID, RootRecordID: upstream.ID, ActivityID: "record:" + upstream.ID}
-	downstreamEndpoint := planningkit.CrossProjectPlanEndpoint{ProjectID: downstreamProject.ID, RootRecordID: downstream.ID, ActivityID: "record:" + downstream.ID}
-	_, err = repo.Planning.ReplaceProjectCrossProjectDateRuleBindings(ctx, planningActor(admin), localProject.ID, planningkit.ReplaceProjectCrossProjectDateRuleBindingsInput{
+	upstreamEndpoint := planningcontract.CrossProjectPlanEndpoint{ProjectID: upstreamProject.ID, RootRecordID: upstream.ID, ActivityID: "record:" + upstream.ID}
+	downstreamEndpoint := planningcontract.CrossProjectPlanEndpoint{ProjectID: downstreamProject.ID, RootRecordID: downstream.ID, ActivityID: "record:" + downstream.ID}
+	_, err = repo.Planning.ReplaceProjectCrossProjectDateRuleBindings(ctx, planningActor(admin), localProject.ID, planningcontract.ReplaceProjectCrossProjectDateRuleBindingsInput{
 		ExpectedRevision: 0,
-		Bindings: []planningkit.ProjectCrossProjectDateRuleBinding{
+		Bindings: []planningcontract.ProjectCrossProjectDateRuleBinding{
 			{WorkflowID: workflow.ID, Key: "upstream", CrossProjectPlanEndpoint: upstreamEndpoint},
 			{WorkflowID: workflow.ID, Key: "downstream", CrossProjectPlanEndpoint: downstreamEndpoint},
 		},
 	})
 	must(t, err)
 
-	input := workitemkit.CreateWorkItemInput{TypeID: "delivery", Title: "待交接工作项"}
+	input := workitemcontract.CreateWorkItemInput{TypeID: "delivery", Title: "待交接工作项"}
 	const createKey = "mixed-date-defaults"
 	created, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(creator), localProject.ID, input, createKey)
 	must(t, err)
@@ -101,9 +101,9 @@ func TestCreateWorkItemWithOutgoingDateDefaultsWaitsForAdministratorOnPostgres(t
 		must(t, err)
 		return plan
 	}
-	readRules := func(projectID, recordID string) []planningkit.CrossProjectPlanDateRule {
+	readRules := func(projectID, recordID string) []planningcontract.CrossProjectPlanDateRule {
 		t.Helper()
-		page, err := repo.Planning.ListCrossProjectPlanDateRules(ctx, planningActor(admin), projectID, recordID, planningkit.CrossProjectPlanDateRuleQuery{})
+		page, err := repo.Planning.ListCrossProjectPlanDateRules(ctx, planningActor(admin), projectID, recordID, planningcontract.CrossProjectPlanDateRuleQuery{})
 		must(t, err)
 		return page.Items
 	}
@@ -130,10 +130,10 @@ func TestCreateWorkItemWithOutgoingDateDefaultsWaitsForAdministratorOnPostgres(t
 	if applied.PendingCrossProjectDateRules != nil || len(applied.Settings.NodeSchedules) != 1 || applied.Settings.NodeSchedules[0].NodeID != "build" {
 		t.Fatalf("administrator did not apply the exact local node and clear the pending entry: %+v", applied.Settings)
 	}
-	checkDates((*workitemkit.Schedule)(&applied.Settings.NodeSchedules[0].Schedule), "2026-12-08")
+	checkDates((*workitemcontract.Schedule)(&applied.Settings.NodeSchedules[0].Schedule), "2026-12-08")
 	checkDates(readRecord(downstreamProject, downstream.ID).Schedule, "2026-12-10")
 	checkDates(readRecord(upstreamProject, upstream.ID).Schedule, "2026-12-07")
-	localEndpoint := planningkit.CrossProjectPlanEndpoint{ProjectID: localProject.ID, RootRecordID: created.ID, ActivityID: "node:" + created.ID + ":build"}
+	localEndpoint := planningcontract.CrossProjectPlanEndpoint{ProjectID: localProject.ID, RootRecordID: created.ID, ActivityID: "node:" + created.ID + ":build"}
 	localRules := readRules(localProject.ID, created.ID)
 	upstreamRules := readRules(upstreamProject.ID, upstream.ID)
 	downstreamRules := readRules(downstreamProject.ID, downstream.ID)

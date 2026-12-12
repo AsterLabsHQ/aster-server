@@ -7,13 +7,13 @@ import (
 	"slices"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/planning"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestRecordPlanVisibilityOnPostgres(t *testing.T) {
@@ -39,14 +39,14 @@ func TestRecordPlanVisibilityOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = repo.Definition.SetProjectMember(ctx, definitionActorForTest(admin), project.ID, editor.MemberID, "editor")
 	must(t, err)
-	create := func(typeID, ownerID, title string) workitemkit.Record {
+	create := func(typeID, ownerID, title string) workitemcontract.Record {
 		t.Helper()
-		input := workitemkit.CreateWorkItemInput{TypeID: typeID, OwnerID: ownerID, Title: title}
+		input := workitemcontract.CreateWorkItemInput{TypeID: typeID, OwnerID: ownerID, Title: title}
 		if typeID == "delivery" {
 			input.RoleAssignments = map[string][]string{"lead": {admin.MemberID}}
 		}
 		if title == "可见子任务" {
-			input.Schedule = &workitemkit.Schedule{StartDate: "2026-12-01", DueDate: "2026-12-04"}
+			input.Schedule = &workitemcontract.Schedule{StartDate: "2026-12-01", DueDate: "2026-12-04"}
 			input.AssigneeIDs = []string{viewer.MemberID}
 		}
 		result, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, input, "")
@@ -99,7 +99,7 @@ func TestRecordPlanVisibilityOnPostgres(t *testing.T) {
 		intake.RecordRevision != root.Revision || len(build.TaskDependencies) != 0 || intake.CanEditActivityDependencies {
 		t.Fatalf("task schedules or scoped references missing: %+v %+v", child, grandchild)
 	}
-	for _, omitted := range []workitemkit.Record{hidden, hiddenNested, outside} {
+	for _, omitted := range []workitemcontract.Record{hidden, hiddenNested, outside} {
 		if _, visible := rows["record:"+omitted.ID]; visible {
 			t.Fatalf("plan exposed out-of-scope row %q", omitted.Title)
 		}

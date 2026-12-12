@@ -7,15 +7,15 @@ import (
 	"strings"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/planningcontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/planning"
-	"ones.local/backend/internal/planningkit"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/errs"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestRecordMilestoneDeadlineOnPostgres(t *testing.T) {
@@ -37,9 +37,9 @@ func TestRecordMilestoneDeadlineOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = repo.Definition.SetProjectMember(ctx, definitionActorForTest(admin), project.ID, editor.MemberID, "editor")
 	must(t, err)
-	newRoot := func(title string) workitemkit.Record {
+	newRoot := func(title string) workitemcontract.Record {
 		t.Helper()
-		record, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemkit.CreateWorkItemInput{
+		record, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemcontract.CreateWorkItemInput{
 			Title: title, TypeID: "delivery",
 			RoleAssignments: map[string][]string{"lead": {admin.MemberID}, "developer": {editor.MemberID}},
 		}, "")
@@ -72,34 +72,34 @@ func TestRecordMilestoneDeadlineOnPostgres(t *testing.T) {
 		t.Fatalf("missing node %s", id)
 		return planning.RecordPlanRow{}
 	}
-	marker := planningkit.RecordPlanMilestone{ID: "ship", Title: "团队沟通日", Date: "2026-12-16"}
-	save := func(actor testworld.Actor, current workitemkit.Record, schedule *planningkit.Schedule) (planningkit.RecordPlanSettings, error) {
+	marker := planningcontract.RecordPlanMilestone{ID: "ship", Title: "团队沟通日", Date: "2026-12-16"}
+	save := func(actor testworld.Actor, current workitemcontract.Record, schedule *planningcontract.Schedule) (planningcontract.RecordPlanSettings, error) {
 		t.Helper()
-		input := planningkit.UpdateRecordPlanInput{RecordRevision: planRootRevisionFixture(t, repo, actor, project.ID, current.ID), SettingsRevision: planSettingsRevisionFixture(t, repo, actor, project.ID, current.ID), RecordPlanSettings: planningkit.RecordPlanSettings{
-			Revision: plan(actor, current.ID).Settings.Revision, Milestones: []planningkit.RecordPlanMilestone{marker},
+		input := planningcontract.UpdateRecordPlanInput{RecordRevision: planRootRevisionFixture(t, repo, actor, project.ID, current.ID), SettingsRevision: planSettingsRevisionFixture(t, repo, actor, project.ID, current.ID), RecordPlanSettings: planningcontract.RecordPlanSettings{
+			Revision: plan(actor, current.ID).Settings.Revision, Milestones: []planningcontract.RecordPlanMilestone{marker},
 		}}
 		if schedule != nil {
-			input.NodeSchedules = []planningkit.RecordPlanNodeSchedule{{NodeID: "ship", Schedule: *schedule}}
+			input.NodeSchedules = []planningcontract.RecordPlanNodeSchedule{{NodeID: "ship", Schedule: *schedule}}
 		}
 		return repo.Planning.UpdateRecordPlan(ctx, planningActor(actor), project.ID, current.ID, input)
 	}
-	ordinaryRange := &planningkit.Schedule{StartDate: "2026-12-10", DueDate: "2026-12-11"}
+	ordinaryRange := &planningcontract.Schedule{StartDate: "2026-12-10", DueDate: "2026-12-11"}
 	_, err = save(admin, legacy, ordinaryRange)
 	must(t, err)
 	if actual := node(plan(admin, legacy.ID), "ship"); actual.IsMilestone || !reflect.DeepEqual(actual.Schedule, ordinaryRange) {
 		t.Fatalf("release adoption reinterpreted an older workflow instance: %+v", actual)
 	}
-	storedDue := &planningkit.Schedule{DueDate: "2026-12-11"}
+	storedDue := &planningcontract.Schedule{DueDate: "2026-12-11"}
 	_, err = save(admin, root, ordinaryRange)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_record_milestone_schedule")
 	zeroEstimate := 0
-	_, err = save(admin, root, &planningkit.Schedule{DueDate: storedDue.DueDate, EstimateMinutes: &zeroEstimate})
+	_, err = save(admin, root, &planningcontract.Schedule{DueDate: storedDue.DueDate, EstimateMinutes: &zeroEstimate})
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_record_milestone_schedule")
 
-	create := func(kind, title, ownerNode, due string) (workitemkit.Record, error) {
+	create := func(kind, title, ownerNode, due string) (workitemcontract.Record, error) {
 		t.Helper()
-		return repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemkit.CreateWorkItemInput{
-			Title: title, TypeID: kind, OwnerID: root.ID, OwnerNodeID: ownerNode, Schedule: &workitemkit.Schedule{DueDate: due},
+		return repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemcontract.CreateWorkItemInput{
+			Title: title, TypeID: kind, OwnerID: root.ID, OwnerNodeID: ownerNode, Schedule: &workitemcontract.Schedule{DueDate: due},
 		}, "")
 	}
 	archived, err := create("public-task", "待归档的里程碑工序", "ship", "2026-12-15")
@@ -121,11 +121,11 @@ func TestRecordMilestoneDeadlineOnPostgres(t *testing.T) {
 	if actual := node(plan(editor, root.ID), "ship"); actual.CanEditMilestoneDue || actual.CanCoverTaskDates {
 		t.Fatalf("protected milestone advertised an unauthorized operation: %+v", actual)
 	}
-	for _, schedule := range []*planningkit.Schedule{nil, {DueDate: "2026-12-14"}} {
+	for _, schedule := range []*planningcontract.Schedule{nil, {DueDate: "2026-12-14"}} {
 		_, err = save(editor, root, schedule)
 		requireDomainError(t, err, http.StatusForbidden, "record_plan_settings_admin_required")
 	}
-	root, err = repo.WorkItems.UpdateRecord(ctx, workItemActor(admin), project.ID, root.ID, workitemkit.UpdateRecordTxInput{
+	root, err = repo.WorkItems.UpdateRecord(ctx, workItemActor(admin), project.ID, root.ID, workitemcontract.UpdateRecordTxInput{
 		Revision: root.Revision, RoleAssignments: map[string][]string{"lead": {editor.MemberID}},
 	})
 	must(t, err)
@@ -149,9 +149,9 @@ func TestRecordMilestoneDeadlineOnPostgres(t *testing.T) {
 		}
 	}
 	before := plan(admin, root.ID)
-	_, err = save(editor, root, &planningkit.Schedule{DueDate: "2026-12-10"})
+	_, err = save(editor, root, &planningcontract.Schedule{DueDate: "2026-12-10"})
 	requireDomainError(t, err, http.StatusForbidden, "record_plan_settings_admin_required")
-	_, err = save(admin, root, &planningkit.Schedule{DueDate: "2026-12-10"})
+	_, err = save(admin, root, &planningcontract.Schedule{DueDate: "2026-12-10"})
 	conflict(err)
 	if after := plan(admin, root.ID); !reflect.DeepEqual(before, after) {
 		t.Fatalf("rejected milestone change wrote to plan: before=%+v after=%+v", before.Settings, after.Settings)
@@ -166,8 +166,8 @@ func TestRecordMilestoneDeadlineOnPostgres(t *testing.T) {
 	}
 	visible, err := create("public-task", "里程碑同日完成的工序", "ship", storedDue.DueDate)
 	must(t, err)
-	_, err = repo.WorkItems.UpdateRecord(ctx, workItemActor(admin), project.ID, visible.ID, workitemkit.UpdateRecordTxInput{
-		Revision: visible.Revision, Schedule: &workitemkit.Schedule{DueDate: "2026-12-14"},
+	_, err = repo.WorkItems.UpdateRecord(ctx, workItemActor(admin), project.ID, visible.ID, workitemcontract.UpdateRecordTxInput{
+		Revision: visible.Revision, Schedule: &workitemcontract.Schedule{DueDate: "2026-12-14"},
 	})
 	conflict(err)
 	current, err := repo.WorkItems.Record(ctx, workItemActor(admin), project.ID, visible.ID)
@@ -177,7 +177,7 @@ func TestRecordMilestoneDeadlineOnPostgres(t *testing.T) {
 	}
 	binding, err := repo.Planning.GetRecordTaskNodeBinding(ctx, planningActor(admin), project.ID, root.ID, unbound.ID)
 	must(t, err)
-	_, err = repo.Planning.SetRecordTaskNode(ctx, planningActor(admin), project.ID, root.ID, unbound.ID, planningkit.SetRecordTaskNodeInput{
+	_, err = repo.Planning.SetRecordTaskNode(ctx, planningActor(admin), project.ID, root.ID, unbound.ID, planningcontract.SetRecordTaskNodeInput{
 		BindingRevision: binding.BindingRevision, NodeID: "ship",
 	})
 	conflict(err)
@@ -196,9 +196,9 @@ func TestRecordMilestoneDeadlineOnPostgres(t *testing.T) {
 		t.Fatalf("rejected restore changed archive state: archived=%t revision=%d", stillArchived, revision)
 	}
 
-	scheduleInput := planningkit.RecordPlanScheduleInput{Direction: "forward", AnchorDate: "2026-12-07"}
+	scheduleInput := planningcontract.RecordPlanScheduleInput{Direction: "forward", AnchorDate: "2026-12-07"}
 	exceeds := scheduleInput
-	exceeds.Durations = []planningkit.RecordPlanScheduleDuration{{RowID: "record:" + visible.ID, Workdays: 6}}
+	exceeds.Durations = []planningcontract.RecordPlanScheduleDuration{{RowID: "record:" + visible.ID, Workdays: 6}}
 	_, err = repo.Planning.PreviewRecordPlanSchedule(ctx, planningActor(admin), project.ID, root.ID, exceeds)
 	conflict(err)
 	preview, err := repo.Planning.PreviewRecordPlanSchedule(ctx, planningActor(admin), project.ID, root.ID, scheduleInput)
@@ -215,12 +215,12 @@ func TestRecordMilestoneDeadlineOnPostgres(t *testing.T) {
 	if !found {
 		t.Fatal("missing milestone node in schedule preview")
 	}
-	_, err = repo.Planning.ApplyRecordPlanSchedule(ctx, planningActor(admin), project.ID, root.ID, planningkit.ApplyRecordPlanScheduleInput{
+	_, err = repo.Planning.ApplyRecordPlanSchedule(ctx, planningActor(admin), project.ID, root.ID, planningcontract.ApplyRecordPlanScheduleInput{
 		RecordPlanScheduleInput: scheduleInput, PreviewHash: preview.PreviewHash,
 	})
 	must(t, err)
 	after := plan(admin, root.ID)
-	if !reflect.DeepEqual(node(after, "ship").Schedule, storedDue) || !reflect.DeepEqual(after.Settings.Milestones, []planningkit.RecordPlanMilestone{marker}) {
+	if !reflect.DeepEqual(node(after, "ship").Schedule, storedDue) || !reflect.DeepEqual(after.Settings.Milestones, []planningcontract.RecordPlanMilestone{marker}) {
 		t.Fatalf("planning changed the milestone date or marker: %+v", after.Settings)
 	}
 }

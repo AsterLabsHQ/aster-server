@@ -6,7 +6,7 @@ import (
 	"errors"
 	"time"
 
-	"ones.local/backend/internal/notificationkit"
+	"ones.local/backend/internal/contracts/notificationcontract"
 	"ones.local/backend/internal/platform/id"
 	"ones.local/backend/internal/platform/jobs"
 )
@@ -102,7 +102,7 @@ func (s *Service) runMetricDigestOccurrence(ctx context.Context, tx *sql.Tx, rul
 			if enqueue == nil {
 				return false, errMissingNotificationWriter
 			}
-			count, err = enqueue(ctx, tx, notificationkit.MetricDigestInboxWrite{TenantID: rule.TenantID, ProjectID: rule.ProjectID,
+			count, err = enqueue(ctx, tx, notificationcontract.MetricDigestInboxWrite{TenantID: rule.TenantID, ProjectID: rule.ProjectID,
 				RunID: runID, Recipients: rule.Action.MemberIDs})
 			if err == nil && count == 0 {
 				status, reason = "skipped", "metric_digest_recipients_unavailable"

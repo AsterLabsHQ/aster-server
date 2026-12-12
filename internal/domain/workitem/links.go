@@ -8,16 +8,16 @@ import (
 
 	"github.com/jackc/pgx/v5/pgconn"
 
-	"ones.local/backend/internal/authzsql"
-	"ones.local/backend/internal/definitionkit/configmodel"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/authzsql"
+	"ones.local/backend/internal/kernel/configmodel"
 )
 
 const maxRecordHierarchyDepth = 10
 
 type linkWriter struct{}
 
-func (linkWriter) InsertLink(ctx context.Context, tx *sql.Tx, input workitemkit.InsertLinkInput) (bool, error) {
+func (linkWriter) InsertLink(ctx context.Context, tx *sql.Tx, input workitemcontract.InsertLinkInput) (bool, error) {
 	access := newRecordAccess(tx, input.Actor, input.ProjectID)
 	access.admin = input.Admin
 	access.writing = true
@@ -117,14 +117,14 @@ func (s *Service) deleteAuthorizedLinkInTransaction(ctx context.Context, access 
 }
 
 func (s *Service) insertRecordLinkWithEvent(ctx context.Context, access recordAccess, input Link, definition configmodel.Relation) error {
-	created, err := insertRecordLink(ctx, access, input, definition, workitemkit.LinkCapacity{ExactReplay: true}, nil)
+	created, err := insertRecordLink(ctx, access, input, definition, workitemcontract.LinkCapacity{ExactReplay: true}, nil)
 	if err != nil || !created {
 		return err
 	}
 	return s.appendLinkEvent(ctx, access.tx, access.actor, access.projectID, "work_item.linked", input)
 }
 
-func linkCapacityCovers(capacity workitemkit.LinkCapacity, definition configmodel.Relation) bool {
+func linkCapacityCovers(capacity workitemcontract.LinkCapacity, definition configmodel.Relation) bool {
 	if definition.Hierarchy {
 		return capacity.HierarchyKnown
 	}
@@ -253,7 +253,7 @@ func checkRecordHierarchyInsert(ctx context.Context, access recordAccess, edge L
 }
 
 func insertRecordLink(ctx context.Context, access recordAccess, input Link, definition configmodel.Relation,
-	capacity workitemkit.LinkCapacity, checkReplayRead func(context.Context) error,
+	capacity workitemcontract.LinkCapacity, checkReplayRead func(context.Context) error,
 ) (bool, error) {
 	if !access.admin && !linkCapacityCovers(capacity, definition) {
 		if definition.Hierarchy {

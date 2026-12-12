@@ -6,11 +6,11 @@ import (
 	"maps"
 	"slices"
 
-	"ones.local/backend/internal/authzsql"
-	"ones.local/backend/internal/definitionkit/configengine"
-	"ones.local/backend/internal/definitionkit/configmodel"
-	"ones.local/backend/internal/planningkit"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/contracts/planningcontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/authzsql"
+	"ones.local/backend/internal/kernel/configengine"
+	"ones.local/backend/internal/kernel/configmodel"
 )
 
 type recordManualNodeAccess struct {
@@ -69,7 +69,7 @@ func loadRecordManualNodeAccess(ctx context.Context, access recordAccess, record
 
 // AuthorizeRecordNodePersonalPlanTx projects the work-item authority and
 // returns a transaction-bound check of the runtime phase for editing.
-func AuthorizeRecordNodePersonalPlanTx(ctx context.Context, tx *sql.Tx, actor planningkit.Actor, projectID, recordID, nodeID string, write bool) (planningkit.PersonalPlanAuthority, error) {
+func AuthorizeRecordNodePersonalPlanTx(ctx context.Context, tx *sql.Tx, actor planningcontract.Actor, projectID, recordID, nodeID string, write bool) (planningcontract.PersonalPlanAuthority, error) {
 	principal := Actor{Subject: actor.Subject, Bearer: actor.Bearer, RequestID: actor.RequestID, SystemTenantID: actor.SystemTenantID}
 	var access recordAccess
 	var err error
@@ -83,28 +83,28 @@ func AuthorizeRecordNodePersonalPlanTx(ctx context.Context, tx *sql.Tx, actor pl
 		}
 	}
 	if err != nil {
-		return planningkit.PersonalPlanAuthority{}, err
+		return planningcontract.PersonalPlanAuthority{}, err
 	}
 	scope, err := loadRecordManualNodeAccess(ctx, access, recordID, nodeID, false)
 	if err != nil {
-		return planningkit.PersonalPlanAuthority{}, err
+		return planningcontract.PersonalPlanAuthority{}, err
 	}
 	record, flow, node := scope.record, scope.flow, scope.node
 	isOwner := scope.eligible[access.memberID()]
 	revision, err := access.workItemRevision(ctx, recordID, authzsql.Active)
 	if err != nil {
-		return planningkit.PersonalPlanAuthority{}, err
+		return planningcontract.PersonalPlanAuthority{}, err
 	}
-	return planningkit.PersonalPlanAuthority{
+	return planningcontract.PersonalPlanAuthority{
 		ConfiguredMode:   configengine.EffectiveNodeScheduleMode(node),
 		RecordRevision:   record.Revision,
-		WorkItemRevision: planningkit.WorkItemRevision(revision),
+		WorkItemRevision: planningcontract.WorkItemRevision(revision),
 		Owners:           slices.Sorted(maps.Keys(scope.eligible)),
 		IsOwner:          isOwner,
 		ProjectAdmin:     access.admin,
 		CanChangeMode: func(ctx context.Context, phase string) (bool, error) {
 			if access.actor.IsApplication() || (!access.admin && !access.projectEditor) || (!access.admin && !isOwner) ||
-				!workitemkit.RecordNodeAssigneePhaseEditable(node, record, *flow, phase, true) {
+				!workitemcontract.RecordNodeAssigneePhaseEditable(node, record, *flow, phase, true) {
 				return false, nil
 			}
 			action, err := access.loadRecordActionAccess(ctx, recordID)

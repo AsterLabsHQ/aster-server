@@ -5,13 +5,13 @@ import (
 	"net/http"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/identity"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestRecordNodeScopedRevisionABAAndRollbackOnPostgres(t *testing.T) {
@@ -29,7 +29,7 @@ func TestRecordNodeScopedRevisionABAAndRollbackOnPostgres(t *testing.T) {
 	space, err := world.Definition.CreateSpace(ctx, definitionActorForAPITest(t, owner), "Scoped node revision")
 	must(t, err)
 	definition := projectfixture.NodeFlowDefinition()
-	definition.Workflows[0].NodeFlow.Nodes[0].AssigneeMode = workitemkit.NodeAssigneeModeDirect
+	definition.Workflows[0].NodeFlow.Nodes[0].AssigneeMode = workitemcontract.NodeAssigneeModeDirect
 	definition.Workflows[0].NodeFlow.Nodes[0].RoleIDs = nil
 	definition.Workflows[0].NodeFlow.Nodes[0].Completion = "all"
 	const privateField = "private-intake-note"
@@ -44,7 +44,7 @@ func TestRecordNodeScopedRevisionABAAndRollbackOnPostgres(t *testing.T) {
 		_, err := world.Definition.SetProjectMember(ctx, definitionActorForAPITest(t, owner), project.ID, member.MemberID, "editor")
 		must(t, err)
 	}
-	row, err := createAPITestRecord(t, world.WorkItems, ctx, owner, project.ID, workitemkit.CreateWorkItemInput{
+	row, err := createAPITestRecord(t, world.WorkItems, ctx, owner, project.ID, workitemcontract.CreateWorkItemInput{
 		TypeID: "delivery", Title: "Node revision subject",
 		Values:          map[string]json.RawMessage{"extended": json.RawMessage("false")},
 		RoleAssignments: map[string][]string{"lead": {owner.MemberID}, "developer": {other.MemberID}, "qa": {other.MemberID}},
@@ -56,24 +56,24 @@ func TestRecordNodeScopedRevisionABAAndRollbackOnPostgres(t *testing.T) {
 		must(t, err)
 		return requireNodeState(t, flow, "intake", "active")
 	}
-	replaceRoster := func(revision workitemkit.RecordNodeRevision, members ...string) error {
+	replaceRoster := func(revision workitemcontract.RecordNodeRevision, members ...string) error {
 		t.Helper()
 		_, err := world.WorkItems.SetRecordNodeAssignees(ctx, workItemActorForAPITest(t, owner), project.ID, row.ID, "intake",
-			workitemkit.SetRecordNodeAssigneesInput{Revision: revision, MemberIDs: members})
+			workitemcontract.SetRecordNodeAssigneesInput{Revision: revision, MemberIDs: members})
 		return err
 	}
 	changeField := func(fieldID, value string) {
 		t.Helper()
 		current, err := world.WorkItems.Record(ctx, workItemActorForAPITest(t, owner), project.ID, row.ID)
 		must(t, err)
-		_, err = updateAPITestRecord(t, world.WorkItems, ctx, owner, project.ID, row.ID, workitemkit.UpdateRecordTxInput{
+		_, err = updateAPITestRecord(t, world.WorkItems, ctx, owner, project.ID, row.ID, workitemcontract.UpdateRecordTxInput{
 			Revision: current.Revision, Values: map[string]json.RawMessage{fieldID: json.RawMessage(value)},
 		})
 		must(t, err)
 	}
-	vote := func(actor testworld.Actor, revision workitemkit.RecordNodeRevision, values map[string]json.RawMessage) error {
+	vote := func(actor testworld.Actor, revision workitemcontract.RecordNodeRevision, values map[string]json.RawMessage) error {
 		t.Helper()
-		_, err := world.Nodes.ActOnRecordNode(ctx, workItemActorForAPITest(t, actor), project.ID, row.ID, "intake", workitemkit.RecordNodeActionInput{
+		_, err := world.Nodes.ActOnRecordNode(ctx, workItemActorForAPITest(t, actor), project.ID, row.ID, "intake", workitemcontract.RecordNodeActionInput{
 			Revision: revision, Attempt: 1, Action: "confirm", Values: values,
 		})
 		return err
@@ -145,14 +145,14 @@ func TestRecordNodeScopedOpinionABAOnPostgres(t *testing.T) {
 		_, err = world.Definition.SetProjectMember(ctx, definitionActorForAPITest(t, owner), project.ID, member.MemberID, "editor")
 		must(t, err)
 	}
-	item, err := createAPITestRecord(t, world.WorkItems, ctx, owner, project.ID, workitemkit.CreateWorkItemInput{
+	item, err := createAPITestRecord(t, world.WorkItems, ctx, owner, project.ID, workitemcontract.CreateWorkItemInput{
 		TypeID: "delivery", Title: "Scoped review opinion",
 		RoleAssignments: map[string][]string{"lead": {owner.MemberID}, "qa": {first.MemberID, second.MemberID}},
 	}, "")
 	must(t, err)
 	intake, err := world.Nodes.RecordNodeFlow(ctx, workItemActorForAPITest(t, owner), project.ID, item.ID)
 	must(t, err)
-	_, err = world.Nodes.ActOnRecordNode(ctx, workItemActorForAPITest(t, owner), project.ID, item.ID, "intake", workitemkit.RecordNodeActionInput{
+	_, err = world.Nodes.ActOnRecordNode(ctx, workItemActorForAPITest(t, owner), project.ID, item.ID, "intake", workitemcontract.RecordNodeActionInput{
 		Revision: requireNodeState(t, intake, "intake", "active").ActionRevision, Attempt: 1, Action: "confirm",
 		Values: map[string]json.RawMessage{"extended": json.RawMessage("true")},
 	})
@@ -163,9 +163,9 @@ func TestRecordNodeScopedOpinionABAOnPostgres(t *testing.T) {
 		must(t, err)
 		return requireNodeState(t, flow, "verify", "active")
 	}
-	opine := func(actor testworld.Actor, revision workitemkit.RecordNodeRevision, comment string) error {
+	opine := func(actor testworld.Actor, revision workitemcontract.RecordNodeRevision, comment string) error {
 		t.Helper()
-		_, err := world.Nodes.ActOnRecordNode(ctx, workItemActorForAPITest(t, actor), project.ID, item.ID, "verify", workitemkit.RecordNodeActionInput{
+		_, err := world.Nodes.ActOnRecordNode(ctx, workItemActorForAPITest(t, actor), project.ID, item.ID, "verify", workitemcontract.RecordNodeActionInput{
 			Revision: revision, Attempt: 1, Action: "confirm", ConclusionID: "nogo", Comment: comment,
 		})
 		return err

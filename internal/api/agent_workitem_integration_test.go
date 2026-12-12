@@ -6,16 +6,16 @@ import (
 	"slices"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/identitycontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/agent"
 	"ones.local/backend/internal/domain/identity"
-	"ones.local/backend/internal/identitycontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestAgentWorkItemEventsOnPostgres(t *testing.T) {
@@ -64,17 +64,17 @@ func TestAgentWorkItemEventsOnPostgres(t *testing.T) {
 		MCP: agent.MCPConfig{Tools: []string{"record_read", "comment_add"}},
 	})
 	must(t, err)
-	create := func(kind, title, key string, ids ...string) workitemkit.Record {
+	create := func(kind, title, key string, ids ...string) workitemcontract.Record {
 		t.Helper()
-		record, err := world.WorkItems.CreateRecord(ctx, actor, project.ID, workitemkit.CreateWorkItemInput{
+		record, err := world.WorkItems.CreateRecord(ctx, actor, project.ID, workitemcontract.CreateWorkItemInput{
 			TypeID: kind, Title: title, AssigneeIDs: ids,
 		}, key)
 		must(t, err)
 		return record
 	}
-	assign := func(record workitemkit.Record, ids ...string) workitemkit.Record {
+	assign := func(record workitemcontract.Record, ids ...string) workitemcontract.Record {
 		t.Helper()
-		updated, err := world.WorkItems.UpdateRecord(ctx, actor, project.ID, record.ID, workitemkit.UpdateRecordTxInput{
+		updated, err := world.WorkItems.UpdateRecord(ctx, actor, project.ID, record.ID, workitemcontract.UpdateRecordTxInput{
 			Revision: record.Revision, AssigneeIDs: ids,
 		})
 		must(t, err)
@@ -150,14 +150,14 @@ func TestAgentWorkItemEventsOnPostgres(t *testing.T) {
 
 	shot := create("shot", "Scene", "")
 	const body = "Private note @Artist"
-	commentInput := workitemkit.CreateRecordCommentInput{Body: body}
+	commentInput := workitemcontract.CreateRecordCommentInput{Body: body}
 	comment, err := world.WorkItems.CreateRecordComment(ctx, actor, project.ID, shot.ID, commentInput, "create-comment")
 	must(t, err)
 	runs(shot.ID) // plain text never starts a consultation
 	edit := func(text string, ids []string) {
 		t.Helper()
 		comment, err = world.WorkItems.UpdateRecordComment(ctx, actor, project.ID, shot.ID, comment.ID,
-			workitemkit.UpdateRecordCommentInput{Body: text, Revision: comment.Revision, MentionMemberIDs: ids})
+			workitemcontract.UpdateRecordCommentInput{Body: text, Revision: comment.Revision, MentionMemberIDs: ids})
 		must(t, err)
 	}
 	edit(body, []string{member.ID})
@@ -197,7 +197,7 @@ func TestAgentWorkItemEventsOnPostgres(t *testing.T) {
 	if !slices.Equal(limited.AssigneeIDs, []string{member.ID}) {
 		t.Fatal("refused assignment changed the work item")
 	}
-	_, err = world.WorkItems.CreateRecordComment(ctx, actor, project.ID, limited.ID, workitemkit.CreateRecordCommentInput{
+	_, err = world.WorkItems.CreateRecordComment(ctx, actor, project.ID, limited.ID, workitemcontract.CreateRecordCommentInput{
 		Body: body, MentionMemberIDs: []string{member.ID, "chen"},
 	}, "")
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_record_comment_mentions")
@@ -238,7 +238,7 @@ func TestAgentWorkItemEventsOnPostgres(t *testing.T) {
 		t.Fatal("rejected notification did not roll back the originating transaction")
 	}
 	runs(shot.ID, "cancelled", "cancelled")
-	page, err := world.WorkItems.RecordComments(ctx, actor, project.ID, shot.ID, workitemkit.RecordPageQuery{})
+	page, err := world.WorkItems.RecordComments(ctx, actor, project.ID, shot.ID, workitemcontract.RecordPageQuery{})
 	must(t, err)
 	if len(page.Items) != 0 {
 		t.Fatal("comment survived rollback")
@@ -250,7 +250,7 @@ func TestAgentWorkItemEventsOnPostgres(t *testing.T) {
 	runs(shot.ID, "queued", "cancelled", "cancelled")
 	_, err = db.ExecContext(ctx, `ALTER TABLE agent_run_activities ADD CONSTRAINT reject_agent_activity CHECK (false) NOT VALID`)
 	must(t, err)
-	if _, err = world.WorkItems.UpdateRecord(ctx, actor, project.ID, shot.ID, workitemkit.UpdateRecordTxInput{
+	if _, err = world.WorkItems.UpdateRecord(ctx, actor, project.ID, shot.ID, workitemcontract.UpdateRecordTxInput{
 		Revision: shot.Revision, AssigneeIDs: []string{member.ID},
 	}); err == nil {
 		t.Fatal("activity failure did not abort assignment")

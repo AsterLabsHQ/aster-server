@@ -10,14 +10,14 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"ones.local/backend/internal/crossspacekit"
-	"ones.local/backend/internal/definitionkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/crossspacecontract"
+	"ones.local/backend/internal/contracts/definitioncontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestSQ6CrossSpaceFieldWorkersShareScopesAndLockRecordPairsOnPostgres(t *testing.T) {
@@ -28,7 +28,7 @@ func TestSQ6CrossSpaceFieldWorkersShareScopesAndLockRecordPairsOnPostgres(t *tes
 	world := projectfixture.New(db)
 	crossSpace := world.CrossSpace
 	owner := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID}
-	newProject := func(name string) definitionkit.Project {
+	newProject := func(name string) definitioncontract.Project {
 		t.Helper()
 		space, err := world.Definition.CreateSpace(ctx, definitionActor(owner), name)
 		must(t, err)
@@ -37,58 +37,58 @@ func TestSQ6CrossSpaceFieldWorkersShareScopesAndLockRecordPairsOnPostgres(t *tes
 		return project
 	}
 	left, right := newProject("Independent CrossSpace left"), newProject("Independent CrossSpace right")
-	relation, err := crossSpace.CreateCrossSpaceRelation(ctx, crossSpaceActor(owner), left.SpaceID, crossspacekit.CreateCrossSpaceRelationInput{
+	relation, err := crossSpace.CreateCrossSpaceRelation(ctx, crossSpaceActor(owner), left.SpaceID, crossspacecontract.CreateCrossSpaceRelationInput{
 		Name: "Bidirectional evidence", ReverseName: "Evidence source",
-		Source: crossspacekit.CrossSpaceRelationEndpoint{SpaceID: left.SpaceID, ProjectID: left.ID, TypeID: "bug", WorkflowIDs: []string{"regular"}},
-		Target: crossspacekit.CrossSpaceRelationEndpoint{SpaceID: right.SpaceID, ProjectID: right.ID, TypeID: "bug", WorkflowIDs: []string{"regular"}},
+		Source: crossspacecontract.CrossSpaceRelationEndpoint{SpaceID: left.SpaceID, ProjectID: left.ID, TypeID: "bug", WorkflowIDs: []string{"regular"}},
+		Target: crossspacecontract.CrossSpaceRelationEndpoint{SpaceID: right.SpaceID, ProjectID: right.ID, TypeID: "bug", WorkflowIDs: []string{"regular"}},
 	})
 	must(t, err)
 	relation, err = crossSpace.AcceptCrossSpaceRelation(ctx, crossSpaceActor(owner), right.SpaceID, relation.ID, relation.Revision)
 	must(t, err)
 	configure := func(direction, sourceSpace, targetSpace string) {
 		t.Helper()
-		grant, err := crossSpace.SetCrossSpaceSyncGrant(ctx, crossSpaceActor(owner), sourceSpace, relation.ID, direction, crossspacekit.CrossSpaceSyncGrantInput{
+		grant, err := crossSpace.SetCrossSpaceSyncGrant(ctx, crossSpaceActor(owner), sourceSpace, relation.ID, direction, crossspacecontract.CrossSpaceSyncGrantInput{
 			Enabled: true, WorkflowIDs: []string{"regular"}, FieldIDs: []string{"evidence"},
 		})
 		must(t, err)
-		_, err = crossSpace.SetCrossSpaceSyncRule(ctx, crossSpaceActor(owner), targetSpace, relation.ID, direction, crossspacekit.CrossSpaceSyncRuleInput{
+		_, err = crossSpace.SetCrossSpaceSyncRule(ctx, crossSpaceActor(owner), targetSpace, relation.ID, direction, crossspacecontract.CrossSpaceSyncRuleInput{
 			Enabled: true, ExpectedGrantRevision: grant.Grant.Revision,
-			Mappings: []crossspacekit.CrossSpaceSyncFieldMapping{{SourceFieldID: "evidence", TargetFieldID: "evidence"}},
+			Mappings: []crossspacecontract.CrossSpaceSyncFieldMapping{{SourceFieldID: "evidence", TargetFieldID: "evidence"}},
 		})
 		must(t, err)
 	}
-	configure(crossspacekit.CrossSpaceSyncSourceToTarget, left.SpaceID, right.SpaceID)
-	configure(crossspacekit.CrossSpaceSyncTargetToSource, right.SpaceID, left.SpaceID)
-	type linkedRecords struct{ left, right workitemkit.Record }
+	configure(crossspacecontract.CrossSpaceSyncSourceToTarget, left.SpaceID, right.SpaceID)
+	configure(crossspacecontract.CrossSpaceSyncTargetToSource, right.SpaceID, left.SpaceID)
+	type linkedRecords struct{ left, right workitemcontract.Record }
 	newPair := func(title string) linkedRecords {
 		t.Helper()
-		create := func(projectID string) workitemkit.Record {
+		create := func(projectID string) workitemcontract.Record {
 			t.Helper()
-			item, err := world.WorkItems.CreateRecord(ctx, workItemActor(owner), projectID, workitemkit.CreateWorkItemInput{
+			item, err := world.WorkItems.CreateRecord(ctx, workItemActor(owner), projectID, workitemcontract.CreateWorkItemInput{
 				TypeID: "bug", Title: title,
 			}, "")
 			must(t, err)
 			return item
 		}
 		pair := linkedRecords{left: create(left.ID), right: create(right.ID)}
-		_, err := crossSpace.CreateCrossSpaceRecordLink(ctx, crossSpaceActor(owner), left.ID, pair.left.ID, crossspacekit.CreateCrossSpaceRecordLinkInput{
+		_, err := crossSpace.CreateCrossSpaceRecordLink(ctx, crossSpaceActor(owner), left.ID, pair.left.ID, crossspacecontract.CreateCrossSpaceRecordLinkInput{
 			RelationID: relation.ID, TargetProjectID: right.ID, TargetRecordID: pair.right.ID,
 		})
 		must(t, err)
 		return pair
 	}
-	update := func(projectID string, item workitemkit.Record, value string) {
+	update := func(projectID string, item workitemcontract.Record, value string) {
 		t.Helper()
 		current, err := world.WorkItems.Record(ctx, workItemActor(owner), projectID, item.ID)
 		must(t, err)
 		raw, err := json.Marshal(value)
 		must(t, err)
-		_, err = world.WorkItems.UpdateRecord(ctx, workItemActor(owner), projectID, item.ID, workitemkit.UpdateRecordTxInput{
+		_, err = world.WorkItems.UpdateRecord(ctx, workItemActor(owner), projectID, item.ID, workitemcontract.UpdateRecordTxInput{
 			Revision: current.Revision, Values: map[string]json.RawMessage{"evidence": raw},
 		})
 		must(t, err)
 	}
-	assertEvidence := func(projectID string, item workitemkit.Record, want string) {
+	assertEvidence := func(projectID string, item workitemcontract.Record, want string) {
 		t.Helper()
 		current, err := world.WorkItems.Record(ctx, workItemActor(owner), projectID, item.ID)
 		must(t, err)
@@ -171,7 +171,7 @@ func TestSQ6CrossSpaceFieldWorkersShareScopesAndLockRecordPairsOnPostgres(t *tes
 	current, err := world.WorkItems.Record(ctx, workItemActor(owner), right.ID, independent.right.ID)
 	must(t, err)
 	title := "Foreground update while the CrossSpace worker holds its locks"
-	_, err = world.WorkItems.UpdateRecord(ctx, workItemActor(owner), right.ID, current.ID, workitemkit.UpdateRecordTxInput{
+	_, err = world.WorkItems.UpdateRecord(ctx, workItemActor(owner), right.ID, current.ID, workitemcontract.UpdateRecordTxInput{
 		Revision: current.Revision, Title: &title,
 	})
 	must(t, err)

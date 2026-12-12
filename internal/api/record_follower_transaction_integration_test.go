@@ -1,16 +1,16 @@
 package api_test
 
 import (
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 	"slices"
 	"testing"
 
-	"ones.local/backend/internal/testworld/notificationfixture"
+	"ones.local/backend/internal/tools/testworld/notificationfixture"
 )
 
 func TestRecordFollowerNotificationsCommitWithWorkItem(t *testing.T) {
@@ -39,7 +39,7 @@ func TestRecordFollowerNotificationsCommitWithWorkItem(t *testing.T) {
 	must(t, err)
 	_, err = world.Definition.SetProjectMember(ctx, definitionActorForAPITest(t, admin), project.ID, assignee.MemberID, "editor")
 	must(t, err)
-	record, err := createAPITestRecord(t, world.WorkItems, ctx, admin, project.ID, workitemkit.CreateWorkItemInput{TypeID: "delivery", Title: "交付计划"}, "")
+	record, err := createAPITestRecord(t, world.WorkItems, ctx, admin, project.ID, workitemcontract.CreateWorkItemInput{TypeID: "delivery", Title: "交付计划"}, "")
 	must(t, err)
 	for range 2 {
 		must(t, world.WorkItems.SetRecordFollower(ctx, workItemActorForAPITest(t, follower), project.ID, record.ID, "", true))
@@ -57,7 +57,7 @@ func TestRecordFollowerNotificationsCommitWithWorkItem(t *testing.T) {
 	_, err = db.ExecContext(ctx, `ALTER TABLE member_notifications ADD CONSTRAINT reject_follower_notice
 		CHECK (kind<>'followed_work_item') NOT VALID`)
 	must(t, err)
-	change := workitemkit.UpdateRecordTxInput{Revision: record.Revision, AssigneeIDs: []string{assignee.MemberID}}
+	change := workitemcontract.UpdateRecordTxInput{Revision: record.Revision, AssigneeIDs: []string{assignee.MemberID}}
 	if _, err := updateAPITestRecord(t, world.WorkItems, ctx, admin, project.ID, record.ID, change); err == nil {
 		t.Fatal("an inbox write failure did not roll back the work item update")
 	}
@@ -92,12 +92,12 @@ func TestRecordFollowerNotificationsCommitWithWorkItem(t *testing.T) {
 		t.Fatalf("unfollowing twice produced %d events", attempts)
 	}
 
-	private, err := createAPITestRecord(t, world.WorkItems, ctx, admin, project.ID, workitemkit.CreateWorkItemInput{
+	private, err := createAPITestRecord(t, world.WorkItems, ctx, admin, project.ID, workitemcontract.CreateWorkItemInput{
 		TypeID: "private", Title: "参与者事项", RoleAssignments: map[string][]string{"reviewer": {assignee.MemberID}},
 	}, "")
 	must(t, err)
 	must(t, world.WorkItems.SetRecordFollower(ctx, workItemActorForAPITest(t, assignee), project.ID, private.ID, "", true))
-	revoked, err := updateAPITestRecord(t, world.WorkItems, ctx, admin, project.ID, private.ID, workitemkit.UpdateRecordTxInput{
+	revoked, err := updateAPITestRecord(t, world.WorkItems, ctx, admin, project.ID, private.ID, workitemcontract.UpdateRecordTxInput{
 		Revision: private.Revision, AssigneeIDs: []string{admin.MemberID}, RoleAssignments: map[string][]string{},
 	})
 	must(t, err)
@@ -112,7 +112,7 @@ func TestRecordFollowerNotificationsCommitWithWorkItem(t *testing.T) {
 	if count := countPrivateNotices(); count != 0 {
 		t.Fatalf("combined change dispatched using the previous role assignments: %d", count)
 	}
-	_, err = updateAPITestRecord(t, world.WorkItems, ctx, admin, project.ID, private.ID, workitemkit.UpdateRecordTxInput{
+	_, err = updateAPITestRecord(t, world.WorkItems, ctx, admin, project.ID, private.ID, workitemcontract.UpdateRecordTxInput{
 		Revision: revoked.Revision, AssigneeIDs: []string{}, RoleAssignments: map[string][]string{"reviewer": {assignee.MemberID}},
 	})
 	must(t, err)

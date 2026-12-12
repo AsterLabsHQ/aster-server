@@ -12,23 +12,23 @@ import (
 
 	"github.com/jackc/pgx/v5/pgconn"
 
-	"ones.local/backend/internal/definitionkit"
+	"ones.local/backend/internal/contracts/definitioncontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/identity"
 	"ones.local/backend/internal/domain/openplatform"
-	"ones.local/backend/internal/eventkit"
+	"ones.local/backend/internal/kernel/events"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/webhook"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/platform/webhook"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 type eventTestInstallation struct {
 	owner      testworld.Actor
 	app        testworld.Actor
 	credential openplatform.ApplicationInstallationCredential
-	project    definitionkit.Project
+	project    definitioncontract.Project
 }
 
 func TestEventSubscriptionsOnPostgres(t *testing.T) {
@@ -129,7 +129,7 @@ func TestEventSubscriptionsOnPostgres(t *testing.T) {
 	_, err = world.Definition.SetProjectMember(ctx, definitionActorForAPITest(t, owner), first.project.ID, "chen", "viewer")
 	must(t, err)
 	changedTitle := "private-subscription-update-title"
-	_, err = updateAPITestRecord(t, world.WorkItems, ctx, owner, first.project.ID, created.ID, workitemkit.UpdateRecordTxInput{Revision: created.Revision, Title: &changedTitle,
+	_, err = updateAPITestRecord(t, world.WorkItems, ctx, owner, first.project.ID, created.ID, workitemcontract.UpdateRecordTxInput{Revision: created.Revision, Title: &changedTitle,
 		Values: map[string]json.RawMessage{"evidence": json.RawMessage(`"private-subscription-update-evidence"`)}})
 	must(t, err)
 	pull, err := world.OpenPlatform.EventSubscriptionEvents(ctx, testSubscriptionActor(t, readOnlyApp), subscription.ID, openplatform.EventFeedQuery{Cursor: initial.NextCursor, Limit: 1})
@@ -200,7 +200,7 @@ func TestEventSubscriptionsOnPostgres(t *testing.T) {
 	must(t, err)
 }
 
-func assertSubscriptionWorkItem(t *testing.T, item eventkit.SubscriptionEvent, installation eventTestInstallation, eventType, recordID string) {
+func assertSubscriptionWorkItem(t *testing.T, item events.SubscriptionEvent, installation eventTestInstallation, eventType, recordID string) {
 	t.Helper()
 	encoded, err := json.Marshal(item)
 	must(t, err)
@@ -452,9 +452,9 @@ func issueEventTestPrincipal(t *testing.T, world *projectfixture.World, credenti
 	return actor
 }
 
-func createEventTestRecord(t *testing.T, world *projectfixture.World, installation eventTestInstallation, title string) workitemkit.Record {
+func createEventTestRecord(t *testing.T, world *projectfixture.World, installation eventTestInstallation, title string) workitemcontract.Record {
 	t.Helper()
-	record, err := createAPITestRecord(t, world.WorkItems, t.Context(), installation.owner, installation.project.ID, workitemkit.CreateWorkItemInput{
+	record, err := createAPITestRecord(t, world.WorkItems, t.Context(), installation.owner, installation.project.ID, workitemcontract.CreateWorkItemInput{
 		TypeID: "delivery", Title: title, Values: map[string]json.RawMessage{"evidence": json.RawMessage(`"private-subscription-evidence"`)},
 		AssigneeIDs: []string{installation.owner.MemberID},
 	}, "")

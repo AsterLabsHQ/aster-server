@@ -11,8 +11,8 @@ import (
 	"net/url"
 	"strings"
 
-	"ones.local/backend/internal/notificationkit"
-	"ones.local/backend/internal/webhook"
+	"ones.local/backend/internal/contracts/notificationcontract"
+	"ones.local/backend/internal/platform/webhook"
 )
 
 type ChannelConfig struct {
@@ -93,7 +93,7 @@ func validNotificationWorkItemURL(pattern string) bool {
 		return false
 	}
 	const project, record = "ones-project-placeholder", "ones-record-placeholder"
-	rendered := notificationkit.WorkItemURL(pattern, project, record)
+	rendered := notificationcontract.WorkItemURL(pattern, project, record)
 	parsed, err := url.Parse(rendered)
 	return err == nil && parsed.Scheme == "https" && parsed.Hostname() != "" && parsed.Opaque == "" &&
 		parsed.User == nil &&

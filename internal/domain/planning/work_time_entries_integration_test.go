@@ -7,13 +7,13 @@ import (
 
 	"github.com/google/uuid"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/planningfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/planningfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestWorkTimeEntriesOnPostgres(t *testing.T) {
@@ -42,10 +42,10 @@ func TestWorkTimeEntriesOnPostgres(t *testing.T) {
 	}
 	_, err = repo.Definition.SetProjectMember(ctx, definitionActorForTest(admin), project.ID, viewer.MemberID, "viewer")
 	must(t, err)
-	item, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemkit.CreateWorkItemInput{TypeID: "delivery", Title: "制作交付",
+	item, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemcontract.CreateWorkItemInput{TypeID: "delivery", Title: "制作交付",
 		RoleAssignments: map[string][]string{"lead": {author.MemberID}, "developer": {peer.MemberID}, "qa": {peer.MemberID}}}, "")
 	must(t, err)
-	child, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemkit.CreateWorkItemInput{TypeID: "regular-task", Title: "资料核对", OwnerID: item.ID}, "")
+	child, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemcontract.CreateWorkItemInput{TypeID: "regular-task", Title: "资料核对", OwnerID: item.ID}, "")
 	must(t, err)
 	input := planningfixture.CreateWorkTimeEntryInput{NodeID: "intake", WorkDate: "2026-12-03", Minutes: 75, Description: "  核对交付材料  "}
 	_, err = repo.Planning.CreateWorkTimeEntry(ctx, testSubject(peer), peer.RequestID, project.ID, item.ID, input, "unassigned")
@@ -132,7 +132,7 @@ func TestWorkTimeEntriesOnPostgres(t *testing.T) {
 	_, err = repo.Planning.ListWorkTimeEntries(ctx, testSubject(author), project.ID, item.ID, query)
 	requireStatus(t, err, http.StatusBadRequest)
 
-	_, err = repo.WorkItems.UpdateRecord(ctx, workItemActor(admin), project.ID, item.ID, workitemkit.UpdateRecordTxInput{Revision: item.Revision,
+	_, err = repo.WorkItems.UpdateRecord(ctx, workItemActor(admin), project.ID, item.ID, workitemcontract.UpdateRecordTxInput{Revision: item.Revision,
 		RoleAssignments: map[string][]string{"lead": {peer.MemberID}, "developer": {author.MemberID}, "qa": {peer.MemberID}}})
 	must(t, err)
 	prior, err := repo.Planning.CreateWorkTimeEntry(ctx, testSubject(author), author.RequestID, project.ID, item.ID, input, "retry-first")
@@ -144,8 +144,8 @@ func TestWorkTimeEntriesOnPostgres(t *testing.T) {
 	requireStatus(t, err, http.StatusNotFound)
 	projectConfig, err := repo.Definition.Config(ctx, definitionActorForTest(admin), project.ID)
 	must(t, err)
-	migration := workitemkit.RecordWorkflowMigrationInput{ExpectedConfigRevision: projectConfig.Revision,
-		Records: []workitemkit.RecordWorkflowMigrationRecordInput{{RecordID: item.ID, ExpectedRevision: currentWorkItemRevision(t, repo, admin, project.ID, item.ID), TargetWorkflowID: alternate.ID}}}
+	migration := workitemcontract.RecordWorkflowMigrationInput{ExpectedConfigRevision: projectConfig.Revision,
+		Records: []workitemcontract.RecordWorkflowMigrationRecordInput{{RecordID: item.ID, ExpectedRevision: currentWorkItemRevision(t, repo, admin, project.ID, item.ID), TargetWorkflowID: alternate.ID}}}
 	preview, err := repo.WorkItems.PreviewRecordWorkflowMigration(ctx, workItemActor(admin), project.ID, migration)
 	must(t, err)
 	_, err = repo.WorkItems.ApplyRecordWorkflowMigration(ctx, workItemActor(admin), project.ID, migration, preview.PreviewHash)
@@ -225,7 +225,7 @@ func TestWorkTimeEntriesOnPostgres(t *testing.T) {
 	requireStatus(t, err, http.StatusForbidden)
 	_, err = repo.Planning.VoidWorkTimeEntry(ctx, testSubject(author), author.RequestID, project.ID, child.ID, taskEntry.ID, taskEntry.Revision)
 	requireStatus(t, err, http.StatusForbidden)
-	for _, about := range []workitemkit.Record{child, item} {
+	for _, about := range []workitemcontract.Record{child, item} {
 		_, err = repo.WorkItems.Record(ctx, workItemActor(admin), project.ID, about.ID)
 		must(t, err)
 		_, err = repo.WorkItems.SetRecordArchived(ctx, workItemActor(admin), project.ID, about.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, about.ID), true)

@@ -6,13 +6,13 @@ import (
 	"slices"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/planning"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestRecordPlanTaskDependenciesOnPostgres(t *testing.T) {
@@ -35,9 +35,9 @@ func TestRecordPlanTaskDependenciesOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = repo.Definition.SetProjectMember(ctx, definitionActorForTest(admin), project.ID, editor.MemberID, "editor")
 	must(t, err)
-	create := func(typeID, ownerID, name string) workitemkit.Record {
+	create := func(typeID, ownerID, name string) workitemcontract.Record {
 		t.Helper()
-		input := workitemkit.CreateWorkItemInput{TypeID: typeID, OwnerID: ownerID, Title: name}
+		input := workitemcontract.CreateWorkItemInput{TypeID: typeID, OwnerID: ownerID, Title: name}
 		if typeID == "delivery" {
 			input.RoleAssignments = map[string][]string{"lead": {admin.MemberID}}
 		}
@@ -58,11 +58,11 @@ func TestRecordPlanTaskDependenciesOnPostgres(t *testing.T) {
 	_, err = db.ExecContext(ctx, `INSERT INTO task_dependencies(tenant_id,project_id,task_id,predecessor_id)
 		VALUES ($1,$2,$3,$4), ($1,$2,$3,$5)`, admin.TenantID, project.ID, target.ID, hidden.ID, outside.ID)
 	must(t, err)
-	updateAs := func(actor testworld.Actor, row workitemkit.Record, set []planning.TaskDependency, remove []string) (planning.RecordPlanTaskDependencyResult, error) {
+	updateAs := func(actor testworld.Actor, row workitemcontract.Record, set []planning.TaskDependency, remove []string) (planning.RecordPlanTaskDependencyResult, error) {
 		return repo.Planning.UpdateRecordPlanTaskDependencies(ctx, planningActor(actor), project.ID, root.ID, row.ID,
 			planning.UpdateRecordPlanTaskDependenciesInput{Revision: planActivityRevisionFixture(t, repo, actor, project.ID, root.ID, "record:"+row.ID), Set: set, Remove: remove})
 	}
-	update := func(row workitemkit.Record, set []planning.TaskDependency, remove []string) (planning.RecordPlanTaskDependencyResult, error) {
+	update := func(row workitemcontract.Record, set []planning.TaskDependency, remove []string) (planning.RecordPlanTaskDependencyResult, error) {
 		return updateAs(editor, row, set, remove)
 	}
 	topologyAdmin := admin
@@ -73,7 +73,7 @@ func TestRecordPlanTaskDependenciesOnPostgres(t *testing.T) {
 	requireDomainError(t, err, http.StatusForbidden, "record_action_forbidden")
 	_, err = update(root, nil, nil)
 	requireDomainError(t, err, http.StatusNotFound, "task_dependency_endpoint_not_found")
-	for _, endpoint := range []workitemkit.Record{root, hidden, hiddenNested, outside, archived} {
+	for _, endpoint := range []workitemcontract.Record{root, hidden, hiddenNested, outside, archived} {
 		_, err = update(target, []planning.TaskDependency{{PredecessorID: endpoint.ID, Kind: fs.Kind}}, nil)
 		requireDomainError(t, err, http.StatusNotFound, "task_dependency_endpoint_not_found")
 		_, err = update(target, nil, []string{endpoint.ID})
@@ -168,7 +168,7 @@ func TestRecordPlanTaskDependenciesOnPostgres(t *testing.T) {
 	right := create("public-task", root.ID, "并发任务乙")
 	start := make(chan struct{})
 	outcomes := make(chan error, 2)
-	add := func(target, source workitemkit.Record) {
+	add := func(target, source workitemcontract.Record) {
 		<-start
 		_, err := updateAs(topologyAdmin, target, []planning.TaskDependency{{PredecessorID: source.ID, Kind: ff.Kind}}, nil)
 		outcomes <- err

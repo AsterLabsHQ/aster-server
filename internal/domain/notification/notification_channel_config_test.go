@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"ones.local/backend/internal/webhook"
+	"ones.local/backend/internal/platform/webhook"
 )
 
 func TestNotificationChannelConfigRejectsInvalidKeyAndLink(t *testing.T) {

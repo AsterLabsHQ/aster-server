@@ -3,14 +3,14 @@ package api_test
 import (
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	queryworkitem "ones.local/backend/internal/app/query/workitem"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/openplatform"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	queryworkitem "ones.local/backend/internal/query/workitem"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/testworld/workitemqueryfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
+	"ones.local/backend/internal/tools/testworld/workitemqueryfixture"
 )
 
 func TestRecordHierarchyReadVisibilityOnPostgres(t *testing.T) {
@@ -40,9 +40,9 @@ func TestRecordHierarchyReadVisibilityOnPostgres(t *testing.T) {
 	credential := installViewFixtureApp(t, repo, admin, project, "层级读取应用", "viewer", []string{openplatform.ApplicationScopeWorkItemsRead})
 	app := issueViewFixtureApp(t, repo, credential, nil)
 
-	create := func(typeID, title string) workitemkit.Record {
+	create := func(typeID, title string) workitemcontract.Record {
 		t.Helper()
-		item, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemkit.CreateWorkItemInput{TypeID: typeID, Title: title}, "")
+		item, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemcontract.CreateWorkItemInput{TypeID: typeID, Title: title}, "")
 		must(t, err)
 		return item
 	}
@@ -119,9 +119,9 @@ func TestRecordHierarchyReadVisibilityOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = repo.Definition.SetProjectMember(ctx, definitionActorForAPITest(t, admin), other.ID, viewer.MemberID, "admin")
 	must(t, err)
-	otherRoot, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, other.ID, workitemkit.CreateWorkItemInput{TypeID: "bug", Title: "另一公开父项"}, "")
+	otherRoot, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, other.ID, workitemcontract.CreateWorkItemInput{TypeID: "bug", Title: "另一公开父项"}, "")
 	must(t, err)
-	otherHidden, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, other.ID, workitemkit.CreateWorkItemInput{TypeID: "requirement", Title: "另一内部子项"}, "")
+	otherHidden, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, other.ID, workitemcontract.CreateWorkItemInput{TypeID: "requirement", Title: "另一内部子项"}, "")
 	must(t, err)
 	storeReplacementTestLink(t, repo, admin, other.ID, "private_children", otherRoot.ID, otherHidden.ID)
 	filter := workitemqueryfixture.RecordQueryInput{TypeIDs: []string{"bug"}, Search: "公开父项"}

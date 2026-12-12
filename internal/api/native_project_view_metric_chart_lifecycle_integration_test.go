@@ -8,16 +8,16 @@ import (
 
 	"github.com/jackc/pgx/v5/pgconn"
 
-	"ones.local/backend/internal/definitionkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	queryviews "ones.local/backend/internal/app/query/views"
+	"ones.local/backend/internal/contracts/definitioncontract"
+	"ones.local/backend/internal/contracts/viewscontract"
 	"ones.local/backend/internal/domain/openplatform"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	queryviews "ones.local/backend/internal/query/views"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/definitionfixture"
-	"ones.local/backend/internal/testworld/metricsfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/viewskit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/definitionfixture"
+	"ones.local/backend/internal/tools/testworld/metricsfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestProjectTreeMetricChartsBecomeUnavailableOnPostgres(t *testing.T) {
@@ -33,11 +33,11 @@ func TestProjectTreeMetricChartsBecomeUnavailableOnPostgres(t *testing.T) {
 	})
 	project, err := createViewFixtureProjectFromTemplate(ctx, repo, definitionActorForAPITest(t, admin), configmodel.CreateProjectInput{Name: "图表来源项目", SpaceID: space.ID}, release)
 	must(t, err)
-	viewInput := viewskit.ViewInput{Name: "共享工作项视图", TypeID: "work", Mode: "list", Visibility: "shared"}
+	viewInput := viewscontract.ViewInput{Name: "共享工作项视图", TypeID: "work", Mode: "list", Visibility: "shared"}
 	view, err := repo.Views.CreateView(ctx, viewFixtureActor(t, admin), project.ID, viewInput)
 	must(t, err)
-	input := viewskit.MetricChartInput{Name: "工作项数量", Display: viewskit.MetricChartDisplay{Type: "table"},
-		Query: viewskit.PanoramaMetricQueryInput{Measures: []viewskit.PanoramaMetricMeasure{{ID: "count", Operation: "count"}}}}
+	input := viewscontract.MetricChartInput{Name: "工作项数量", Display: viewscontract.MetricChartDisplay{Type: "table"},
+		Query: viewscontract.PanoramaMetricQueryInput{Measures: []viewscontract.PanoramaMetricMeasure{{ID: "count", Operation: "count"}}}}
 	chart, err := repo.Views.CreateProjectViewMetricChart(ctx, viewFixtureActor(t, admin), project.ID, view.ID, input)
 	must(t, err)
 	before, err := repo.Metrics.QueryProjectViewMetricChart(ctx, viewFixtureMetricCaller(t, admin), project.ID, view.ID, chart.ID)
@@ -46,17 +46,17 @@ func TestProjectTreeMetricChartsBecomeUnavailableOnPostgres(t *testing.T) {
 	snapshotInput.Name, snapshotInput.UpdateMode = "工作项快照", "snapshot"
 	snapshotChart, err := repo.Views.CreateProjectViewMetricChart(ctx, viewFixtureActor(t, admin), project.ID, view.ID, snapshotInput)
 	must(t, err)
-	board, err := repo.Views.CreateMetricBoard(ctx, viewFixtureActor(t, admin), viewskit.MetricBoardScope{ProjectID: project.ID}, viewskit.MetricBoardInput{Name: "图表看板"})
+	board, err := repo.Views.CreateMetricBoard(ctx, viewFixtureActor(t, admin), viewscontract.MetricBoardScope{ProjectID: project.ID}, viewscontract.MetricBoardInput{Name: "图表看板"})
 	must(t, err)
-	boardChart, err := repo.Views.CreateMetricBoardChart(ctx, viewFixtureActor(t, admin), board.ID, viewskit.MetricBoardChartInput{MetricChartInput: input,
-		Source: viewskit.MetricBoardChartSource{Kind: "project_view", ProjectID: project.ID, ViewID: view.ID}})
+	boardChart, err := repo.Views.CreateMetricBoardChart(ctx, viewFixtureActor(t, admin), board.ID, viewscontract.MetricBoardChartInput{MetricChartInput: input,
+		Source: viewscontract.MetricBoardChartSource{Kind: "project_view", ProjectID: project.ID, ViewID: view.ID}})
 	must(t, err)
 	_, err = repo.Metrics.QueryMetricBoardChart(ctx, viewFixtureMetricCaller(t, admin), board.ID, boardChart.ID)
 	must(t, err)
 
 	update := viewInput
-	update.Mode, update.Tree = "tree", &viewskit.ProjectTreeViewSettings{TreeID: "portfolio", Depth: 1}
-	converted, err := repo.Views.UpdateView(ctx, viewFixtureActor(t, admin), project.ID, view.ID, viewskit.ProjectViewEditInput{ViewInput: update,
+	update.Mode, update.Tree = "tree", &viewscontract.ProjectTreeViewSettings{TreeID: "portfolio", Depth: 1}
+	converted, err := repo.Views.UpdateView(ctx, viewFixtureActor(t, admin), project.ID, view.ID, viewscontract.ProjectViewEditInput{ViewInput: update,
 		Revision: view.SettingsRevision, ReplaceCriteria: true})
 	must(t, err)
 	if !converted.CanQuery {
@@ -93,7 +93,7 @@ func TestProjectTreeMetricChartsBecomeUnavailableOnPostgres(t *testing.T) {
 	_, err = repo.Views.RestoreProjectViewMetricChartFromRecycleBin(ctx, viewFixtureActor(t, admin), project.ID, view.ID, snapshotChart.ID, snapshotChart.Revision+1)
 	must(t, err)
 
-	_, err = repo.Views.UpdateView(ctx, viewFixtureActor(t, admin), project.ID, view.ID, viewskit.ProjectViewEditInput{ViewInput: viewInput,
+	_, err = repo.Views.UpdateView(ctx, viewFixtureActor(t, admin), project.ID, view.ID, viewscontract.ProjectViewEditInput{ViewInput: viewInput,
 		Revision: converted.SettingsRevision, ReplaceCriteria: true})
 	must(t, err)
 	_, err = repo.Metrics.QueryProjectViewMetricChart(ctx, viewFixtureMetricCaller(t, admin), project.ID, view.ID, chart.ID)
@@ -114,7 +114,7 @@ func TestProjectViewMetricChartLifecycleOnPostgres(t *testing.T) {
 	release := publishViewFixtureTemplate(t, repo, admin, space.ID, configmodel.ProjectDefinition{
 		Revision: 1, Types: []configmodel.ProjectWorkItemType{{ID: "work", Key: "work", Name: "工作项"}},
 	})
-	makeProject := func(name string) definitionkit.Project {
+	makeProject := func(name string) definitioncontract.Project {
 		t.Helper()
 		project, err := createViewFixtureProjectFromTemplate(ctx, repo, definitionActorForAPITest(t, admin), configmodel.CreateProjectInput{Name: name, SpaceID: space.ID}, release)
 		must(t, err)
@@ -125,8 +125,8 @@ func TestProjectViewMetricChartLifecycleOnPostgres(t *testing.T) {
 		_, err := repo.Definition.SetProjectMember(ctx, definitionActorForAPITest(t, admin), project.ID, actor.MemberID, "viewer")
 		must(t, err)
 	}
-	viewInput := viewskit.ViewInput{Name: "项目共享视图", TypeID: "work", Mode: "list", Visibility: "shared", Access: &viewskit.ViewAccessSettings{
-		Mode: "project", Grants: []viewskit.ViewAccessGrant{{MemberID: collaborator.MemberID, Role: "collaborator"}},
+	viewInput := viewscontract.ViewInput{Name: "项目共享视图", TypeID: "work", Mode: "list", Visibility: "shared", Access: &viewscontract.ViewAccessSettings{
+		Mode: "project", Grants: []viewscontract.ViewAccessGrant{{MemberID: collaborator.MemberID, Role: "collaborator"}},
 	}}
 	shared, err := repo.Views.CreateView(ctx, viewFixtureActor(t, admin), project.ID, viewInput)
 	must(t, err)
@@ -137,18 +137,18 @@ func TestProjectViewMetricChartLifecycleOnPostgres(t *testing.T) {
 	private, err := repo.Views.CreateView(ctx, viewFixtureActor(t, reader), project.ID, viewInput)
 	must(t, err)
 	viewInput.Name, viewInput.Visibility = "仅授权成员共享视图", "shared"
-	viewInput.Access = &viewskit.ViewAccessSettings{Mode: "restricted", Grants: []viewskit.ViewAccessGrant{{MemberID: reader.MemberID, Role: "viewer"}}}
+	viewInput.Access = &viewscontract.ViewAccessSettings{Mode: "restricted", Grants: []viewscontract.ViewAccessGrant{{MemberID: reader.MemberID, Role: "viewer"}}}
 	restricted, err := repo.Views.CreateView(ctx, viewFixtureActor(t, admin), project.ID, viewInput)
 	must(t, err)
 
-	input := viewskit.MetricChartInput{Name: "工作项数量", Display: viewskit.MetricChartDisplay{Type: "table"},
-		Query: viewskit.PanoramaMetricQueryInput{Measures: []viewskit.PanoramaMetricMeasure{{ID: "count", Operation: "count"}}}}
+	input := viewscontract.MetricChartInput{Name: "工作项数量", Display: viewscontract.MetricChartDisplay{Type: "table"},
+		Query: viewscontract.PanoramaMetricQueryInput{Measures: []viewscontract.PanoramaMetricMeasure{{ID: "count", Operation: "count"}}}}
 	_, err = repo.Views.CreateProjectViewMetricChart(ctx, viewFixtureActor(t, reader), project.ID, shared.ID, input)
 	requireDomainError(t, err, http.StatusForbidden, "project_admin_required")
 	chart, err := repo.Views.CreateProjectViewMetricChart(ctx, viewFixtureActor(t, collaborator), project.ID, shared.ID, input)
 	must(t, err)
-	owner := viewskit.MetricChartOwner{Kind: "project_view", ProjectID: project.ID, ID: shared.ID}
-	if chart.Owner != owner || !viewskit.ValidMetricChartID(chart.ID) || chart.Revision != 1 || chart.Query == nil {
+	owner := viewscontract.MetricChartOwner{Kind: "project_view", ProjectID: project.ID, ID: shared.ID}
+	if chart.Owner != owner || !viewscontract.ValidMetricChartID(chart.ID) || chart.Revision != 1 || chart.Query == nil {
 		t.Fatalf("invalid saved project chart: %+v", chart)
 	}
 	privateChart, err := repo.Views.CreateProjectViewMetricChart(ctx, viewFixtureActor(t, reader), project.ID, private.ID, input)
@@ -180,7 +180,7 @@ func TestProjectViewMetricChartLifecycleOnPostgres(t *testing.T) {
 	_, err = repo.Views.ProjectViewMetricCharts(ctx, viewFixtureActor(t, app), project.ID, restricted.ID)
 	requireDomainError(t, err, http.StatusNotFound, "view_not_found")
 	requireDomainError(t, repo.Views.DeleteProjectViewMetricChart(ctx, viewFixtureActor(t, app), project.ID, shared.ID, chart.ID, chart.Revision), http.StatusForbidden, "application_operation_forbidden")
-	_, err = repo.Views.ProjectViewMetricChartRecycleBin(ctx, viewFixtureActor(t, reader), project.ID, shared.ID, viewskit.RecordPageQuery{})
+	_, err = repo.Views.ProjectViewMetricChartRecycleBin(ctx, viewFixtureActor(t, reader), project.ID, shared.ID, viewscontract.RecordPageQuery{})
 	requireDomainError(t, err, http.StatusForbidden, "project_admin_required")
 
 	input.Revision = chart.Revision
@@ -211,7 +211,7 @@ func TestProjectViewMetricChartLifecycleOnPostgres(t *testing.T) {
 		t.Fatalf("failed outbox partially deleted chart: %+v", live)
 	}
 	must(t, repo.Views.DeleteProjectViewMetricChart(ctx, viewFixtureActor(t, collaborator), project.ID, shared.ID, chart.ID, updated.Revision))
-	page, err := repo.Views.ProjectViewMetricChartRecycleBin(ctx, viewFixtureActor(t, collaborator), project.ID, shared.ID, viewskit.RecordPageQuery{})
+	page, err := repo.Views.ProjectViewMetricChartRecycleBin(ctx, viewFixtureActor(t, collaborator), project.ID, shared.ID, viewscontract.RecordPageQuery{})
 	must(t, err)
 	if len(page.Items) != 1 || page.Items[0].Owner != owner || page.Items[0].Revision != updated.Revision+1 || page.Items[0].DeletedByMemberID != collaborator.MemberID {
 		t.Fatalf("invalid chart recycle entry: %+v", page)
@@ -228,8 +228,8 @@ func TestProjectViewMetricChartLifecycleOnPostgres(t *testing.T) {
 	if restored.Owner != owner || restored.Revision != updated.Revision+2 {
 		t.Fatalf("invalid chart restoration receipt: %+v", restored)
 	}
-	_, err = repo.Views.UpdateProjectViewAccess(ctx, viewFixtureActor(t, admin), project.ID, shared.ID, viewskit.ViewAccessInput{
-		Revision: shared.Revision + 2, ViewAccessSettings: viewskit.ViewAccessSettings{Mode: "project"},
+	_, err = repo.Views.UpdateProjectViewAccess(ctx, viewFixtureActor(t, admin), project.ID, shared.ID, viewscontract.ViewAccessInput{
+		Revision: shared.Revision + 2, ViewAccessSettings: viewscontract.ViewAccessSettings{Mode: "project"},
 	})
 	must(t, err)
 	requireDomainError(t, repo.Views.DeleteProjectViewMetricChart(ctx, viewFixtureActor(t, collaborator), project.ID, shared.ID, chart.ID, restored.Revision),

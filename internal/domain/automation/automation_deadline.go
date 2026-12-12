@@ -6,7 +6,7 @@ import (
 	"errors"
 	"time"
 
-	"ones.local/backend/internal/automationkit"
+	"ones.local/backend/internal/contracts/automationcontract"
 	"ones.local/backend/internal/platform/jobs"
 )
 
@@ -24,7 +24,7 @@ const automationScheduledAudienceSQL = `project_public_record_allows(
     item.tenant_id, item.project_id, item.id, item.created_by_member_id,
     item.attributes, kind.visibility, kind.read_group_ids, kind.visibility_rules)`
 
-var automationExecutorScopes = automationkit.ExecutorScopes()
+var automationExecutorScopes = automationcontract.ExecutorScopes()
 
 // Both worker and preview use the same PostgreSQL civil-time conversion,
 // including the database's handling of DST gaps and repeated times.

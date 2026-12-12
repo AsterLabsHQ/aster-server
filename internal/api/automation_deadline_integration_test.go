@@ -11,15 +11,15 @@ import (
 	"time"
 
 	"ones.local/backend/internal/api"
-	"ones.local/backend/internal/automationkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/automationcontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/automationfixture"
-	"ones.local/backend/internal/testworld/openplatformfixture"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/automationfixture"
+	"ones.local/backend/internal/tools/testworld/openplatformfixture"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 // Seed an invalid historical date through the same projection writer used by
@@ -52,12 +52,12 @@ func TestDeadlineAutomationOnPostgres(t *testing.T) {
 		configmodel.ProjectFieldBinding{FieldID: "launch"},
 		configmodel.ProjectFieldBinding{FieldID: "private_date", ReadRoleIDs: []string{"qa"}},
 	)
-	preset := automationkit.AutomationTemplate{
+	preset := automationcontract.AutomationTemplate{
 		ID: "launch-overdue", Name: "上线日期逾期标记",
-		Trigger: automationkit.AutomationTrigger{EventType: "work_item.date_reached", TypeID: "bug", FieldID: "launch",
-			Deadline: &automationkit.AutomationDeadline{Source: "date_field", OffsetDays: 1, LocalTime: "16:00", TimeZone: "UTC"}},
-		Conditions: []automationkit.AutomationCondition{{FieldID: "priority", Equals: json.RawMessage("\"urgent\"")}},
-		Action: automationkit.AutomationAction{Kind: "set_fields", Values: map[string]json.RawMessage{
+		Trigger: automationcontract.AutomationTrigger{EventType: "work_item.date_reached", TypeID: "bug", FieldID: "launch",
+			Deadline: &automationcontract.AutomationDeadline{Source: "date_field", OffsetDays: 1, LocalTime: "16:00", TimeZone: "UTC"}},
+		Conditions: []automationcontract.AutomationCondition{{FieldID: "priority", Equals: json.RawMessage("\"urgent\"")}},
+		Action: automationcontract.AutomationAction{Kind: "set_fields", Values: map[string]json.RawMessage{
 			"evidence": json.RawMessage("\"已逾期\""),
 		}},
 	}
@@ -65,7 +65,7 @@ func TestDeadlineAutomationOnPostgres(t *testing.T) {
 		Name: "期限自动化模板", SpaceID: space.ID, DraftOnly: true,
 	})
 	must(t, err)
-	presets := []automationkit.AutomationTemplate{preset}
+	presets := []automationcontract.AutomationTemplate{preset}
 	draft, err := world.Definition.SaveTemplateDraft(ctx, definitionActorForAPITest(t, admin), template.ID, configmodel.SaveProjectTemplateDraftInput{
 		DraftRevision: 1, Name: template.Name, Definition: &config, AutomationTemplates: &presets,
 	})
@@ -84,7 +84,7 @@ func TestDeadlineAutomationOnPostgres(t *testing.T) {
 	project, err := world.Definition.CreateProject(ctx, definitionActorForAPITest(t, admin), create)
 	must(t, err)
 	must(t, world.BootstrapTenantAdmin(ctx, admin.TenantID, admin.MemberID))
-	scopes := automationkit.ExecutorScopes()
+	scopes := automationcontract.ExecutorScopes()
 	app, err := world.OpenPlatform.CreateApplication(ctx, identityTestSubject(t, admin), admin.RequestID, openplatformfixture.CreateApplicationInput{Name: "期限执行身份", Scopes: scopes})
 	must(t, err)
 	credential, err := world.OpenPlatform.InstallApplication(ctx, identityTestSubject(t, admin), admin.RequestID, openplatformfixture.InstallApplicationInput{ApplicationID: app.ID, Scopes: scopes})
@@ -117,13 +117,13 @@ func TestDeadlineAutomationOnPostgres(t *testing.T) {
 	deadline := date.AddDate(0, 0, -1).Add(time.Hour + 30*time.Minute)
 	nextDate := date.AddDate(0, 0, 1)
 	customDeadline := nextDate.Add(16 * time.Hour)
-	newRecord := func(title, plannedDate, customDate, priority string) workitemkit.Record {
+	newRecord := func(title, plannedDate, customDate, priority string) workitemcontract.Record {
 		t.Helper()
-		input := workitemkit.CreateWorkItemInput{TypeID: "bug", Title: title, Values: map[string]json.RawMessage{
+		input := workitemcontract.CreateWorkItemInput{TypeID: "bug", Title: title, Values: map[string]json.RawMessage{
 			"priority": json.RawMessage(priority),
 		}}
 		if plannedDate != "" {
-			input.Schedule = &workitemkit.Schedule{DueDate: plannedDate}
+			input.Schedule = &workitemcontract.Schedule{DueDate: plannedDate}
 		}
 		if customDate != "" {
 			raw, err := json.Marshal(customDate)
@@ -162,16 +162,16 @@ func TestDeadlineAutomationOnPostgres(t *testing.T) {
 	assertDateProjection(1)
 	markDeleted()
 
-	ruleInput := automationkit.AutomationRuleInput{
+	ruleInput := automationcontract.AutomationRuleInput{
 		Name: "截止日前标记", InstallationID: installationID, Enabled: true,
-		Trigger: automationkit.AutomationTrigger{EventType: "work_item.date_reached", TypeID: "bug",
-			Deadline: &automationkit.AutomationDeadline{Source: "planned_due_date", OffsetDays: -1, LocalTime: "09:30", TimeZone: "Asia/Shanghai"}},
-		Conditions: []automationkit.AutomationCondition{{FieldID: "priority", Equals: json.RawMessage("\"urgent\"")}},
-		Action: automationkit.AutomationAction{Kind: "set_fields", Values: map[string]json.RawMessage{
+		Trigger: automationcontract.AutomationTrigger{EventType: "work_item.date_reached", TypeID: "bug",
+			Deadline: &automationcontract.AutomationDeadline{Source: "planned_due_date", OffsetDays: -1, LocalTime: "09:30", TimeZone: "Asia/Shanghai"}},
+		Conditions: []automationcontract.AutomationCondition{{FieldID: "priority", Equals: json.RawMessage("\"urgent\"")}},
+		Action: automationcontract.AutomationAction{Kind: "set_fields", Values: map[string]json.RawMessage{
 			"evidence": json.RawMessage("\"已到临期\""),
 		}},
 	}
-	var rule automationkit.AutomationRule
+	var rule automationcontract.AutomationRule
 	must(t, json.Unmarshal(request(http.MethodPut, "planned", ruleInput, http.StatusOK), &rule))
 	if !rule.Enabled || rule.Trigger.Deadline == nil || *rule.Trigger.Deadline != *ruleInput.Trigger.Deadline {
 		t.Fatalf("deadline configuration did not round trip: %+v", rule)
@@ -185,11 +185,11 @@ func TestDeadlineAutomationOnPostgres(t *testing.T) {
 	for _, field := range []string{"private_date", "priority"} {
 		invalid := ruleInput
 		invalid.Trigger.FieldID = field
-		invalid.Trigger.Deadline = &automationkit.AutomationDeadline{Source: "date_field", LocalTime: "09:30", TimeZone: "UTC"}
+		invalid.Trigger.Deadline = &automationcontract.AutomationDeadline{Source: "date_field", LocalTime: "09:30", TimeZone: "UTC"}
 		_, err = world.Automation.PutAutomationRule(ctx, automationActorForAPITest(t, admin), project.ID, "invalid", invalid)
 		requireDomainError(t, err, http.StatusBadRequest, "invalid_automation_definition")
 	}
-	var preview automationkit.AutomationPreview
+	var preview automationcontract.AutomationPreview
 	previewBody := request(http.MethodPost, "planned:preview", map[string]string{"recordId": active.ID}, http.StatusOK)
 	must(t, json.Unmarshal(previewBody, &preview))
 	if preview.Status != "would_apply" || preview.SourceRecordID != active.ID || preview.EventID != "" ||
@@ -199,12 +199,12 @@ func TestDeadlineAutomationOnPostgres(t *testing.T) {
 	request(http.MethodPost, "planned:preview", map[string]string{"recordId": active.ID, "eventId": "another-origin"}, http.StatusBadRequest)
 	request(http.MethodPost, "planned:preview", map[string]string{"eventId": "another-origin"}, http.StatusBadRequest)
 	deferred := newRecord("处理前已改期", date.Format(time.DateOnly), "", "\"urgent\"")
-	_, err = world.WorkItems.UpdateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, deferred.ID, workitemkit.UpdateRecordTxInput{
-		Revision: deferred.Revision, Schedule: &workitemkit.Schedule{DueDate: date.AddDate(0, 0, 12).Format(time.DateOnly)},
+	_, err = world.WorkItems.UpdateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, deferred.ID, workitemcontract.UpdateRecordTxInput{
+		Revision: deferred.Revision, Schedule: &workitemcontract.Schedule{DueDate: date.AddDate(0, 0, 12).Format(time.DateOnly)},
 	})
 	must(t, err)
 
-	get := func(id string) workitemkit.Record {
+	get := func(id string) workitemcontract.Record {
 		t.Helper()
 		record, err := world.WorkItems.Record(ctx, workItemActorForAPITest(t, admin), project.ID, id)
 		must(t, err)
@@ -255,9 +255,9 @@ func TestDeadlineAutomationOnPostgres(t *testing.T) {
 		get(historical.ID).Values["evidence"] != nil || get(deferred.ID).Values["evidence"] != nil {
 		t.Fatal("a deadline replayed or an ineligible record changed")
 	}
-	runs, err := world.Automation.ListAutomationRuns(ctx, automationActorForAPITest(t, admin), project.ID, rule.ID, automationkit.RecordPageQuery{})
+	runs, err := world.Automation.ListAutomationRuns(ctx, automationActorForAPITest(t, admin), project.ID, rule.ID, automationcontract.RecordPageQuery{})
 	must(t, err)
-	got := map[string]automationkit.AutomationRun{}
+	got := map[string]automationcontract.AutomationRun{}
 	for _, run := range runs.Items {
 		got[run.SourceRecordID] = run
 		if run.EventID != "" || run.ScheduledFor == nil || !run.ScheduledFor.Equal(deadline) {
@@ -267,27 +267,27 @@ func TestDeadlineAutomationOnPostgres(t *testing.T) {
 	if len(runs.Items) != 2 || got[active.ID].Status != "succeeded" || got[normal.ID].ReasonCode != "conditions_not_met" {
 		t.Fatalf("incorrect deadline receipts: %+v", runs)
 	}
-	history, err := world.WorkItems.RecordHistory(ctx, workItemActorForAPITest(t, admin), project.ID, active.ID, workitemkit.RecordPageQuery{})
+	history, err := world.WorkItems.RecordHistory(ctx, workItemActorForAPITest(t, admin), project.ID, active.ID, workitemcontract.RecordPageQuery{})
 	must(t, err)
 	if len(history.Items) != 2 || history.Items[0].Actor.AutomationRunID != got[active.ID].ID {
 		t.Fatalf("deadline action lost its installation provenance: %+v", history)
 	}
 
 	current := get(active.ID)
-	current, err = world.WorkItems.UpdateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, active.ID, workitemkit.UpdateRecordTxInput{
-		Revision: current.Revision, Schedule: &workitemkit.Schedule{DueDate: nextDate.Format(time.DateOnly)},
+	current, err = world.WorkItems.UpdateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, active.ID, workitemcontract.UpdateRecordTxInput{
+		Revision: current.Revision, Schedule: &workitemcontract.Schedule{DueDate: nextDate.Format(time.DateOnly)},
 	})
 	must(t, err)
 	if next(deadline) || !next(deadline.AddDate(0, 0, 1)) || next(deadline.AddDate(0, 0, 1)) {
 		t.Fatal("a rescheduled occurrence did not follow the latest source date")
 	}
-	latest, err := world.Automation.ListAutomationRuns(ctx, automationActorForAPITest(t, admin), project.ID, rule.ID, automationkit.RecordPageQuery{Limit: 1})
+	latest, err := world.Automation.ListAutomationRuns(ctx, automationActorForAPITest(t, admin), project.ID, rule.ID, automationcontract.RecordPageQuery{Limit: 1})
 	must(t, err)
 	if len(latest.Items) != 1 || latest.Items[0].ScheduledFor == nil ||
 		!latest.Items[0].ScheduledFor.Equal(deadline.AddDate(0, 0, 1)) || latest.NextCursor == "" {
 		t.Fatalf("unexpected deadline receipt first page: %+v", latest)
 	}
-	previous, err := world.Automation.ListAutomationRuns(ctx, automationActorForAPITest(t, admin), project.ID, rule.ID, automationkit.RecordPageQuery{Cursor: latest.NextCursor})
+	previous, err := world.Automation.ListAutomationRuns(ctx, automationActorForAPITest(t, admin), project.ID, rule.ID, automationcontract.RecordPageQuery{Cursor: latest.NextCursor})
 	must(t, err)
 	if len(previous.Items) != 2 || previous.Items[0].ID == latest.Items[0].ID {
 		t.Fatalf("unexpected deadline receipt continuation: %+v", previous)
@@ -299,8 +299,8 @@ func TestDeadlineAutomationOnPostgres(t *testing.T) {
 		t.Fatalf("deadline occurrences lost their native record reference: %d", nativeOccurrenceCount)
 	}
 	current = get(active.ID)
-	_, err = world.WorkItems.UpdateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, active.ID, workitemkit.UpdateRecordTxInput{
-		Revision: current.Revision, Schedule: &workitemkit.Schedule{DueDate: date.Format(time.DateOnly)},
+	_, err = world.WorkItems.UpdateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, active.ID, workitemcontract.UpdateRecordTxInput{
+		Revision: current.Revision, Schedule: &workitemcontract.Schedule{DueDate: date.Format(time.DateOnly)},
 	})
 	must(t, err)
 	if next(deadline.AddDate(0, 0, 1)) {
@@ -312,7 +312,7 @@ func TestDeadlineAutomationOnPostgres(t *testing.T) {
 
 	projectConfig, err := world.Definition.Config(ctx, definitionActorForAPITest(t, admin), project.ID)
 	must(t, err)
-	custom, err := world.Automation.ActivateProjectAutomationTemplate(ctx, automationActorForAPITest(t, admin), project.ID, preset.ID, automationkit.ActivateProjectAutomationTemplateInput{
+	custom, err := world.Automation.ActivateProjectAutomationTemplate(ctx, automationActorForAPITest(t, admin), project.ID, preset.ID, automationcontract.ActivateProjectAutomationTemplateInput{
 		ExpectedConfigRevision: projectConfig.Revision, InstallationID: installationID,
 	})
 	must(t, err)
@@ -337,7 +337,7 @@ func TestDeadlineAutomationOnPostgres(t *testing.T) {
 	must(t, err)
 	otherDate, err := json.Marshal(date.AddDate(0, 0, 4).Format(time.DateOnly))
 	must(t, err)
-	if _, err := world.WorkItems.UpdateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, customRecord.ID, workitemkit.UpdateRecordTxInput{
+	if _, err := world.WorkItems.UpdateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, customRecord.ID, workitemcontract.UpdateRecordTxInput{
 		Revision: customRecord.Revision, Values: map[string]json.RawMessage{"launch": otherDate},
 	}); err == nil {
 		t.Fatal("date write succeeded after its audit event was rejected")
@@ -352,14 +352,14 @@ func TestDeadlineAutomationOnPostgres(t *testing.T) {
 	cleared, err = world.WorkItems.SetRecordArchived(ctx, workItemActorForAPITest(t, admin), project.ID, cleared.ID, lifecycleFixtureRevision(t, world, admin, project.ID, cleared.ID), false)
 	must(t, err)
 	projectedDate(cleared.ID, date.Format(time.DateOnly))
-	_, err = world.WorkItems.UpdateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, cleared.ID, workitemkit.UpdateRecordTxInput{
+	_, err = world.WorkItems.UpdateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, cleared.ID, workitemcontract.UpdateRecordTxInput{
 		Revision: cleared.Revision, Values: map[string]json.RawMessage{"launch": json.RawMessage("null")},
 	})
 	must(t, err)
 	projectedDate(cleared.ID, "")
 	seedMalformedAutomationLaunchDate(t, ctx, db, admin.TenantID, project.ID, normal.ID, "2026-02-30")
 	projectedDate(normal.ID, "")
-	preview = automationkit.AutomationPreview{}
+	preview = automationcontract.AutomationPreview{}
 	must(t, json.Unmarshal(request(http.MethodPost, custom.ID+":preview", map[string]string{"recordId": normal.ID}, http.StatusOK), &preview))
 	if preview.ScheduledFor != nil || preview.ReasonCode != "deadline_not_set" {
 		t.Fatalf("unset date was treated as scheduled: %+v", preview)
@@ -371,7 +371,7 @@ func TestDeadlineAutomationOnPostgres(t *testing.T) {
 		must(t, err)
 	}
 	setDateVisibility(true)
-	preview = automationkit.AutomationPreview{}
+	preview = automationcontract.AutomationPreview{}
 	must(t, json.Unmarshal(request(http.MethodPost, custom.ID+":preview", map[string]string{"recordId": customRecord.ID}, http.StatusOK), &preview))
 	if preview.ScheduledFor != nil || next(customDeadline) {
 		t.Fatal("a reclassified date field remained eligible for preview or execution")
@@ -381,7 +381,7 @@ func TestDeadlineAutomationOnPostgres(t *testing.T) {
 		t.Fatal("the custom date did not produce exactly one occurrence at its offset")
 	}
 	body := request(http.MethodGet, custom.ID+"/runs?limit=1", nil, http.StatusOK)
-	var page automationkit.AutomationRunPage
+	var page automationcontract.AutomationRunPage
 	must(t, json.Unmarshal(body, &page))
 	if len(page.Items) != 1 || page.Items[0].SourceRecordID != customRecord.ID ||
 		page.Items[0].ScheduledFor == nil || !page.Items[0].ScheduledFor.Equal(customDeadline) ||

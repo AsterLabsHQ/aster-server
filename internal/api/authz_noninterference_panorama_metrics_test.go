@@ -6,10 +6,10 @@ import (
 	"strconv"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
-	querymetrics "ones.local/backend/internal/query/metrics"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/viewskit"
+	querymetrics "ones.local/backend/internal/app/query/metrics"
+	"ones.local/backend/internal/contracts/viewscontract"
+	"ones.local/backend/internal/kernel/configmodel"
+	"ones.local/backend/internal/tools/testworld"
 )
 
 func TestAuthorizationPanoramaMetricsHiddenDonorNoninterferenceOnPostgres(t *testing.T) {
@@ -27,11 +27,11 @@ func TestAuthorizationPanoramaMetricsHiddenDonorNoninterferenceOnPostgres(t *tes
 	world.http.expectProblem(http.MethodGet, "/open/v1/projects/"+hiddenWorld.project.ID+"/record-schema",
 		world.reader, nil, http.StatusNotFound, "project_not_found")
 
-	visibleDonor := viewskit.PanoramaViewSource{ProjectID: world.project.ID, TypeID: "ticket-world"}
-	hiddenDonor := viewskit.PanoramaViewSource{ProjectID: hiddenWorld.project.ID, TypeID: "ticket-world"}
-	view := authzWorldResult(newViewsTestService(world.db).CreatePanoramaView(world.ctx, viewsActorForAPITest(t, world.admin), viewskit.PanoramaViewInput{
+	visibleDonor := viewscontract.PanoramaViewSource{ProjectID: world.project.ID, TypeID: "ticket-world"}
+	hiddenDonor := viewscontract.PanoramaViewSource{ProjectID: hiddenWorld.project.ID, TypeID: "ticket-world"}
+	view := authzWorldResult(newViewsTestService(world.db).CreatePanoramaView(world.ctx, viewsActorForAPITest(t, world.admin), viewscontract.PanoramaViewInput{
 		Name: "Metric donor observation fixture", SpaceID: world.project.SpaceID, Visibility: "shared",
-		Sort: "title_asc", Sources: []viewskit.PanoramaViewSource{visibleDonor},
+		Sort: "title_asc", Sources: []viewscontract.PanoramaViewSource{visibleDonor},
 	})).require(t)
 	path := "/open/v1/panorama-views/" + view.ID
 	metric := querymetrics.PanoramaMetricQueryInput{Measures: []querymetrics.PanoramaMetricMeasure{{ID: "count", Operation: "count"}}}
@@ -92,7 +92,7 @@ func TestAuthorizationPanoramaMetricsHiddenDonorNoninterferenceOnPostgres(t *tes
 	checkDrilldown("owner drilldown before hidden donor", world.owner, ownerRevision, first.ID, last.ID)
 
 	// Change the hidden donor list and its stored revision without changing any visible input.
-	sources := authzWorldResult(json.Marshal([]viewskit.PanoramaViewSource{visibleDonor, hiddenDonor})).require(t)
+	sources := authzWorldResult(json.Marshal([]viewscontract.PanoramaViewSource{visibleDonor, hiddenDonor})).require(t)
 	updated := authzWorldResult(world.db.ExecContext(world.ctx, `UPDATE panorama_views
 		SET settings=jsonb_set(settings, '{sources}', $4::jsonb), revision=revision+1
 		WHERE (tenant_id,space_id,id)=($1,$2,$3)`,

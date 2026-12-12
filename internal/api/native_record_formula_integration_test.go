@@ -9,18 +9,18 @@ import (
 	"strings"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	queryworkitem "ones.local/backend/internal/app/query/workitem"
+	"ones.local/backend/internal/contracts/viewscontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/identity"
 	"ones.local/backend/internal/domain/openplatform"
 	"ones.local/backend/internal/domain/planning"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	queryworkitem "ones.local/backend/internal/query/workitem"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/openplatformfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/testworld/workitemfixture"
-	"ones.local/backend/internal/viewskit"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/openplatformfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
+	"ones.local/backend/internal/tools/testworld/workitemfixture"
 )
 
 func TestRecordFormulaProjectionOnPostgres(t *testing.T) {
@@ -73,7 +73,7 @@ func TestRecordFormulaProjectionOnPostgres(t *testing.T) {
 		_, err := repo.Definition.SetProjectMember(ctx, definitionActorForAPITest(t, admin), project.ID, actor.MemberID, "editor")
 		must(t, err)
 	}
-	item, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemkit.CreateWorkItemInput{TypeID: "quote", Title: "测试内部报价",
+	item, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemcontract.CreateWorkItemInput{TypeID: "quote", Title: "测试内部报价",
 		AssigneeIDs: []string{lead.MemberID}, RoleAssignments: map[string][]string{"lead": {lead.MemberID}},
 		Values: map[string]json.RawMessage{"amount": json.RawMessage(`-9007199254740993.11`), "rate": json.RawMessage(`0.5`), "secret": json.RawMessage(`123`)}}, "")
 	must(t, err)
@@ -113,7 +113,7 @@ func TestRecordFormulaProjectionOnPostgres(t *testing.T) {
 			t.Fatalf("unexpected CSV cells for %s: %v", actor.MemberID, rows)
 		}
 	}
-	filter := queryworkitem.RecordQueryInput{TypeIDs: []string{"quote"}, Filter: &viewskit.RecordQueryFilter{FieldID: "chain", Operator: "is_set"}}
+	filter := queryworkitem.RecordQueryInput{TypeIDs: []string{"quote"}, Filter: &viewscontract.RecordQueryFilter{FieldID: "chain", Operator: "is_set"}}
 	page, err := repo.WorkItemQuery.QueryRecords(ctx, viewFixtureWorkItemCaller(t, lead), project.ID, filter)
 	must(t, err)
 	if len(page.Items) != 1 || page.Items[0].ID != item.ID {
@@ -128,19 +128,19 @@ func TestRecordFormulaProjectionOnPostgres(t *testing.T) {
 
 	form, err := repo.WorkItems.RecordDetailForm(ctx, workItemActorForAPITest(t, lead), project.ID, item.ID)
 	must(t, err)
-	if !slices.ContainsFunc(form.Fields, func(field workitemkit.RecordFormField) bool {
+	if !slices.ContainsFunc(form.Fields, func(field workitemcontract.RecordFormField) bool {
 		return field.ID == "chain" && field.ReadOnly && field.Formula != nil
 	}) {
 		t.Fatalf("authorized detail formula isn't readonly: %+v", form)
 	}
 	form, err = repo.WorkItems.RecordDetailForm(ctx, workItemActorForAPITest(t, other), project.ID, item.ID)
 	must(t, err)
-	if slices.ContainsFunc(form.Fields, func(field workitemkit.RecordFormField) bool { return field.ID == "chain" || field.ID == "private" }) {
+	if slices.ContainsFunc(form.Fields, func(field workitemcontract.RecordFormField) bool { return field.ID == "chain" || field.ID == "private" }) {
 		t.Fatalf("dependent formula metadata leaked through detail: %+v", form)
 	}
 	form, err = repo.WorkItems.CreateRecordForm(ctx, workItemActorForAPITest(t, admin), project.ID, "quote")
 	must(t, err)
-	if slices.ContainsFunc(form.Fields, func(field workitemkit.RecordFormField) bool { return field.Kind == "formula" }) {
+	if slices.ContainsFunc(form.Fields, func(field workitemcontract.RecordFormField) bool { return field.Kind == "formula" }) {
 		t.Fatalf("create form exposes formula inputs: %+v", form)
 	}
 	metadata, err := repo.WorkItems.ProjectRecordSchema(ctx, workItemActorForAPITest(t, other), project.ID)
@@ -176,27 +176,27 @@ func TestRecordFormulaProjectionOnPostgres(t *testing.T) {
 	if slices.ContainsFunc(workspace.Types[0].Fields, func(field configmodel.Field) bool { return field.Formula != nil }) {
 		t.Fatalf("nonadmin workspace exposed formula expressions: %+v", workspace)
 	}
-	assigned, err := repo.WorkItems.MyWork(ctx, workItemActorForAPITest(t, lead), workitemkit.MyWorkQuery{Limit: 100})
+	assigned, err := repo.WorkItems.MyWork(ctx, workItemActorForAPITest(t, lead), workitemcontract.MyWorkQuery{Limit: 100})
 	must(t, err)
-	if !slices.ContainsFunc(assigned.Items, func(job workitemkit.MyWorkItem) bool {
+	if !slices.ContainsFunc(assigned.Items, func(job workitemcontract.MyWorkItem) bool {
 		return job.Record.ID == item.ID && string(job.Record.Values["chain"]) == `"-4503599627370486.555"`
 	}) {
 		t.Fatalf("assigned view is missing computed result: %+v", assigned)
 	}
-	_, err = updateAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, item.ID, workitemkit.UpdateRecordTxInput{Revision: item.Revision,
+	_, err = updateAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, item.ID, workitemcontract.UpdateRecordTxInput{Revision: item.Revision,
 		Values: map[string]json.RawMessage{"subtotal": json.RawMessage(`null`)}})
 	requireDomainError(t, err, http.StatusBadRequest, "formula_field_read_only")
 	currentConfig, err := repo.Definition.Config(ctx, definitionActorForAPITest(t, admin), project.ID)
 	must(t, err)
 	batch, err := repo.WorkItems.PreviewRecordBatchUpdate(ctx, workItemActorForAPITest(t, admin), project.ID, workitemfixture.RecordBatchUpdateInput{
-		ExpectedConfigRevision: currentConfig.Revision, Items: []workitemkit.WorkItemBatchItem{{ID: item.ID, Revision: currentWorkItemRevision(t, repo, admin, project.ID, item.ID)}},
+		ExpectedConfigRevision: currentConfig.Revision, Items: []workitemcontract.WorkItemBatchItem{{ID: item.ID, Revision: currentWorkItemRevision(t, repo, admin, project.ID, item.ID)}},
 		Values: map[string]json.RawMessage{"subtotal": json.RawMessage(`"10"`)},
 	})
 	must(t, err)
 	if batch.CanApply || len(batch.Items) != 1 || batch.Items[0].Code != "formula_field_read_only" {
 		t.Fatalf("formula accepted as a batch write: %+v", batch)
 	}
-	updated, err := updateAPITestRecord(t, repo.WorkItems, ctx, lead, project.ID, item.ID, workitemkit.UpdateRecordTxInput{Revision: item.Revision,
+	updated, err := updateAPITestRecord(t, repo.WorkItems, ctx, lead, project.ID, item.ID, workitemcontract.UpdateRecordTxInput{Revision: item.Revision,
 		Values: map[string]json.RawMessage{"amount": json.RawMessage(`1.25`)}})
 	must(t, err)
 	checkValues(updated.Values, map[string]string{"subtotal": `"0.625"`, "chain": `"10.625"`})
@@ -213,7 +213,7 @@ func TestRecordFormulaProjectionOnPostgres(t *testing.T) {
 	second := publish()
 	_, err = publishViewFixtureTemplateToProject(t, ctx, repo, admin, project.ID, second)
 	must(t, err)
-	archive, err := repo.WorkItems.ArchivedRecords(ctx, workItemActorForAPITest(t, other), project.ID, workitemkit.RecordPageQuery{})
+	archive, err := repo.WorkItems.ArchivedRecords(ctx, workItemActorForAPITest(t, other), project.ID, workitemcontract.RecordPageQuery{})
 	must(t, err)
 	if len(archive.Items) != 1 || archive.Items[0].ID != item.ID {
 		t.Fatalf("archived record not found: %+v", archive)
@@ -259,7 +259,7 @@ func TestFormulaIsNotStoredInRecordReceiptsOnPostgres(t *testing.T) {
 	}}
 	_, err = repo.Definition.PublishConfig(ctx, definitionActorForAPITest(t, admin), project.ID, projectContent(configuration))
 	must(t, err)
-	input := workitemkit.CreateWorkItemInput{TypeID: "entry", Title: "历史报价", Values: map[string]json.RawMessage{"source": json.RawMessage(`9`)}}
+	input := workitemcontract.CreateWorkItemInput{TypeID: "entry", Title: "历史报价", Values: map[string]json.RawMessage{"source": json.RawMessage(`9`)}}
 	const key = "formula-receipt"
 	parent, err := createAPITestRecord(t, repo.WorkItems, ctx, actor, project.ID, input, key)
 	must(t, err)

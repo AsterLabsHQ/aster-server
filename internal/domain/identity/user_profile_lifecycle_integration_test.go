@@ -15,8 +15,8 @@ import (
 	domainidentity "ones.local/backend/internal/domain/identity"
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
 )
 
 func TestGlobalUserProfileLifecycleOnPostgres(t *testing.T) {

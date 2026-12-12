@@ -6,16 +6,16 @@ import (
 	"slices"
 	"testing"
 
-	"ones.local/backend/internal/automationkit"
-	"ones.local/backend/internal/definitionkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
-	"ones.local/backend/internal/eventkit"
+	"ones.local/backend/internal/contracts/automationcontract"
+	"ones.local/backend/internal/contracts/definitioncontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
+	"ones.local/backend/internal/kernel/events"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/openplatformfixture"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/openplatformfixture"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestWorkItemTypeLifecycleOnPostgres(t *testing.T) {
@@ -28,7 +28,7 @@ func TestWorkItemTypeLifecycleOnPostgres(t *testing.T) {
 	initialDraft := projectfixture.SampleDefinition()
 	initialDraft.Revision = 1
 	initial := publishAPITestTemplate(t, world, admin, space.ID, initialDraft)
-	createProject := func(name string) definitionkit.Project {
+	createProject := func(name string) definitioncontract.Project {
 		t.Helper()
 		project, err := createAPITestProjectFromTemplate(t, ctx, world, admin, configmodel.CreateProjectInput{
 			Name: name, SpaceID: space.ID}, initial)
@@ -45,27 +45,27 @@ func TestWorkItemTypeLifecycleOnPostgres(t *testing.T) {
 	})
 	must(t, err)
 
-	bugInput := workitemkit.CreateWorkItemInput{TypeID: "bug", Title: "停用前创建的缺陷"}
+	bugInput := workitemcontract.CreateWorkItemInput{TypeID: "bug", Title: "停用前创建的缺陷"}
 	bug, err := world.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, bugInput, "historical-bug")
 	must(t, err)
-	createRequirement := func(title string) workitemkit.Record {
+	createRequirement := func(title string) workitemcontract.Record {
 		t.Helper()
-		record, err := world.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, workitemkit.CreateWorkItemInput{
+		record, err := world.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, workitemcontract.CreateWorkItemInput{
 			TypeID: "requirement", Title: title, Values: map[string]json.RawMessage{"priority": json.RawMessage(`"urgent"`)},
 		}, "")
 		must(t, err)
 		return record
 	}
 	anchor := createRequirement("用于保留历史关联的需求")
-	link, err := world.WorkItems.CreateLink(ctx, workItemActorForAPITest(t, admin), project.ID, workitemkit.CreateLinkInput{
+	link, err := world.WorkItems.CreateLink(ctx, workItemActorForAPITest(t, admin), project.ID, workitemcontract.CreateLinkInput{
 		RelationID: "issue_requirement", SourceID: bug.ID, TargetID: anchor.ID,
 	})
 	must(t, err)
 	const ruleID = "lifecycle-create"
-	_, err = world.Automation.PutAutomationRule(ctx, automationActorForAPITest(t, admin), project.ID, ruleID, automationkit.AutomationRuleInput{
+	_, err = world.Automation.PutAutomationRule(ctx, automationActorForAPITest(t, admin), project.ID, ruleID, automationcontract.AutomationRuleInput{
 		Name: "按需求生成缺陷", InstallationID: install.Installation.ID, Enabled: true,
-		Trigger: automationkit.AutomationTrigger{EventType: "work_item.created", TypeID: "requirement"},
-		Action:  automationkit.AutomationAction{Kind: "create_record", TypeID: "bug", Title: "自动创建的缺陷"},
+		Trigger: automationcontract.AutomationTrigger{EventType: "work_item.created", TypeID: "requirement"},
+		Action:  automationcontract.AutomationAction{Kind: "create_record", TypeID: "bug", Title: "自动创建的缺陷"},
 	})
 	must(t, err)
 
@@ -97,7 +97,7 @@ func TestWorkItemTypeLifecycleOnPostgres(t *testing.T) {
 		t.Helper()
 		schema, err := world.WorkItems.ProjectRecordSchema(ctx, workItemActorForAPITest(t, app), project.ID)
 		must(t, err)
-		index := slices.IndexFunc(schema.Types, func(kind workitemkit.RecordSchemaType) bool { return kind.ID == "bug" })
+		index := slices.IndexFunc(schema.Types, func(kind workitemcontract.RecordSchemaType) bool { return kind.ID == "bug" })
 		if index < 0 {
 			t.Fatalf("bug type is missing from the application schema: %+v", schema)
 		}
@@ -155,7 +155,7 @@ func TestWorkItemTypeLifecycleOnPostgres(t *testing.T) {
 	checkSchema(true, config.Revision)
 	after, err := world.OpenPlatform.EventSubscriptionEvents(ctx, testSubscriptionActor(t, app), subscription.ID, openplatformfixture.EventFeedQuery{Cursor: before.NextCursor})
 	must(t, err)
-	if !slices.ContainsFunc(after.Items, func(event eventkit.SubscriptionEvent) bool {
+	if !slices.ContainsFunc(after.Items, func(event events.SubscriptionEvent) bool {
 		return event.Type == "project.config_published" && event.Resource.Revision == config.Revision
 	}) {
 		t.Fatalf("application subscription did not receive the configuration revision: %+v", after)
@@ -174,7 +174,7 @@ func TestWorkItemTypeLifecycleOnPostgres(t *testing.T) {
 		t.Fatalf("creation replay lost the original record: %+v", replayed)
 	}
 	closed := "closed"
-	updated, err := world.WorkItems.UpdateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, bug.ID, workitemkit.UpdateRecordTxInput{Revision: bug.Revision, Status: &closed})
+	updated, err := world.WorkItems.UpdateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, bug.ID, workitemcontract.UpdateRecordTxInput{Revision: bug.Revision, Status: &closed})
 	must(t, err)
 	if updated.Status != closed {
 		t.Fatalf("existing work lost its pinned workflow: %+v", updated)
@@ -188,18 +188,18 @@ func TestWorkItemTypeLifecycleOnPostgres(t *testing.T) {
 	}
 
 	source := createRequirement("停用后触发自动化")
-	history, err := world.WorkItems.RecordHistory(ctx, workItemActorForAPITest(t, admin), project.ID, source.ID, workitemkit.RecordPageQuery{})
+	history, err := world.WorkItems.RecordHistory(ctx, workItemActorForAPITest(t, admin), project.ID, source.ID, workitemcontract.RecordPageQuery{})
 	must(t, err)
 	if len(history.Items) != 1 || history.Items[0].Type != "work_item.created" {
 		t.Fatalf("missing automation source event: %+v", history)
 	}
-	preview, err := world.Automation.PreviewAutomationRule(ctx, automationActorForAPITest(t, admin), project.ID, ruleID, automationkit.AutomationPreviewInput{EventID: history.Items[0].ID})
+	preview, err := world.Automation.PreviewAutomationRule(ctx, automationActorForAPITest(t, admin), project.ID, ruleID, automationcontract.AutomationPreviewInput{EventID: history.Items[0].ID})
 	must(t, err)
 	if preview.Status != "failed" || preview.ReasonCode != "work_item_type_disabled" {
 		t.Fatalf("automation preview ignored disabled type: %+v", preview)
 	}
 	drainAutomation(t, ctx, world)
-	runs, err := world.Automation.ListAutomationRuns(ctx, automationActorForAPITest(t, admin), project.ID, ruleID, automationkit.RecordPageQuery{})
+	runs, err := world.Automation.ListAutomationRuns(ctx, automationActorForAPITest(t, admin), project.ID, ruleID, automationcontract.RecordPageQuery{})
 	must(t, err)
 	if len(runs.Items) != 1 || runs.Items[0].Status != "failed" || runs.Items[0].ReasonCode != "work_item_type_disabled" ||
 		runs.Items[0].SourceRecordID != source.ID || runs.Items[0].ResultRecordID != "" {
@@ -213,7 +213,7 @@ func TestWorkItemTypeLifecycleOnPostgres(t *testing.T) {
 	must(t, err)
 	resumed := createRequirement("重新启用后触发自动化")
 	drainAutomation(t, ctx, world)
-	runs, err = world.Automation.ListAutomationRuns(ctx, automationActorForAPITest(t, admin), project.ID, ruleID, automationkit.RecordPageQuery{})
+	runs, err = world.Automation.ListAutomationRuns(ctx, automationActorForAPITest(t, admin), project.ID, ruleID, automationcontract.RecordPageQuery{})
 	must(t, err)
 	if len(runs.Items) != 2 || runs.Items[0].Status != "succeeded" || runs.Items[0].SourceRecordID != resumed.ID || runs.Items[0].ResultRecordID == "" {
 		t.Fatalf("existing automation did not recover on re-enable: %+v", runs)

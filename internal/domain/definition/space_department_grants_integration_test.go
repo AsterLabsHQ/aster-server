@@ -10,15 +10,15 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/viewscontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/definitionfixture"
-	"ones.local/backend/internal/testworld/identityfixture"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/viewskit"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/definitionfixture"
+	"ones.local/backend/internal/tools/testworld/identityfixture"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestSpaceDepartmentGrantsOnPostgres(t *testing.T) {
@@ -127,14 +127,14 @@ func TestSpaceDepartmentGrantsOnPostgres(t *testing.T) {
 	requireStatus(t, err, http.StatusNotFound)
 	_, err = repo.Definition.SetProjectMember(ctx, definitionActorForTest(owner), project.ID, member.MemberID, "editor")
 	must(t, err)
-	ordinary, err := repo.WorkItems.CreateRecord(ctx, workItemActor(owner), project.ID, workitemkit.CreateWorkItemInput{TypeID: "public-ticket", Title: "项目普通记录"}, "")
+	ordinary, err := repo.WorkItems.CreateRecord(ctx, workItemActor(owner), project.ID, workitemcontract.CreateWorkItemInput{TypeID: "public-ticket", Title: "项目普通记录"}, "")
 	must(t, err)
-	restricted, err := repo.WorkItems.CreateRecord(ctx, workItemActor(owner), project.ID, workitemkit.CreateWorkItemInput{TypeID: "restricted-ticket", Title: "空间成员组权限"}, "")
+	restricted, err := repo.WorkItems.CreateRecord(ctx, workItemActor(owner), project.ID, workitemcontract.CreateWorkItemInput{TypeID: "restricted-ticket", Title: "空间成员组权限"}, "")
 	must(t, err)
 	_, err = repo.WorkItems.Record(ctx, workItemActor(member), project.ID, restricted.ID)
 	must(t, err)
-	view, err := repo.Views.CreatePanoramaView(ctx, viewActor(owner), viewskit.PanoramaViewInput{Name: "空间部门全景", SpaceID: space.ID, Visibility: "shared",
-		Sources: []viewskit.PanoramaViewSource{{ProjectID: project.ID, TypeID: "public-ticket"}}})
+	view, err := repo.Views.CreatePanoramaView(ctx, viewActor(owner), viewscontract.PanoramaViewInput{Name: "空间部门全景", SpaceID: space.ID, Visibility: "shared",
+		Sources: []viewscontract.PanoramaViewSource{{ProjectID: project.ID, TypeID: "public-ticket"}}})
 	must(t, err)
 	_, err = repo.Views.PanoramaView(ctx, viewActor(member), view.ID)
 	must(t, err)

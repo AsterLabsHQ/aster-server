@@ -6,14 +6,14 @@ import (
 	"reflect"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/planning"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/planningfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/planningfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestTaskTemplateBaselinePinOnPostgres(t *testing.T) {
@@ -32,17 +32,17 @@ func TestTaskTemplateBaselinePinOnPostgres(t *testing.T) {
 	}
 	config, err = repo.Definition.PublishConfig(ctx, definitionActorForTest(admin), project.ID, projectContent(config))
 	must(t, err)
-	create := func(input workitemkit.CreateWorkItemInput) workitemkit.Record {
+	create := func(input workitemcontract.CreateWorkItemInput) workitemcontract.Record {
 		t.Helper()
 		record, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, input, "")
 		must(t, err)
 		return record
 	}
-	manualParent := create(workitemkit.CreateWorkItemInput{TypeID: "requirement", Title: "手动套用"})
+	manualParent := create(workitemcontract.CreateWorkItemInput{TypeID: "requirement", Title: "手动套用"})
 	if manualParent.TaskTemplateApplication != nil {
 		t.Fatalf("parent should not apply a template automatically: %+v", manualParent)
 	}
-	manualChild := create(workitemkit.CreateWorkItemInput{TypeID: "task", Title: "实施", OwnerID: manualParent.ID})
+	manualChild := create(workitemcontract.CreateWorkItemInput{TypeID: "task", Title: "实施", OwnerID: manualParent.ID})
 	applied, err := repo.Planning.ApplyTaskTemplate(ctx, planningActor(admin), project.ID, manualParent.ID, config.TaskTemplates[0].ID, planning.ApplyTaskTemplateInput{})
 	must(t, err)
 	if len(applied.Items) != 2 || applied.Items[0].Schedule != nil || applied.Items[0].Revision != 1 {
@@ -54,7 +54,7 @@ func TestTaskTemplateBaselinePinOnPostgres(t *testing.T) {
 	config.TaskTemplates[0].DefaultOnCreate = true
 	config, err = repo.Definition.PublishConfig(ctx, definitionActorForTest(admin), project.ID, projectContent(config))
 	must(t, err)
-	next := create(workitemkit.CreateWorkItemInput{TypeID: "requirement", Title: "默认套用"})
+	next := create(workitemcontract.CreateWorkItemInput{TypeID: "requirement", Title: "默认套用"})
 	if next.TaskTemplateApplication == nil || len(next.TaskTemplateApplication.TaskIDs) != 2 {
 		t.Fatalf("creation did not apply task template: %+v", next)
 	}
@@ -73,7 +73,7 @@ func TestTaskTemplateBaselinePinOnPostgres(t *testing.T) {
 	title := "新版配置发布后修改的标题"
 	currentTask, err := repo.WorkItems.Record(ctx, workItemActor(admin), project.ID, oldTask.ID)
 	must(t, err)
-	updated, err := repo.WorkItems.UpdateWorkItem(ctx, workItemActor(admin), project.ID, oldTask.ID, workitemkit.UpdateWorkItemInput{
+	updated, err := repo.WorkItems.UpdateWorkItem(ctx, workItemActor(admin), project.ID, oldTask.ID, workitemcontract.UpdateWorkItemInput{
 		Revision: currentTask.WorkItemRevision, Title: &title,
 	})
 	must(t, err)
@@ -131,7 +131,7 @@ func TestTaskTemplateWorkdayScheduleOnPostgres(t *testing.T) {
 	config, err = repo.Definition.PublishConfig(ctx, definitionActorForTest(admin), project.ID, projectContent(config))
 	must(t, err)
 	templateID := config.TaskTemplates[0].ID
-	parent, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemkit.CreateWorkItemInput{TypeID: "requirement", Title: "研发计划"}, "")
+	parent, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemcontract.CreateWorkItemInput{TypeID: "requirement", Title: "研发计划"}, "")
 	must(t, err)
 	preview := func(actor testworld.Actor, date, direction string) (planning.TaskTemplateSchedulePreview, error) {
 		return repo.Planning.PreviewTaskTemplateSchedule(ctx, planningActor(actor), project.ID, parent.ID, templateID,
@@ -181,7 +181,7 @@ func TestTaskTemplateWorkdayScheduleOnPostgres(t *testing.T) {
 		t.Fatalf("application did not record the exact preview calendar: %+v", applied)
 	}
 	for i, item := range applied.Items {
-		if !reflect.DeepEqual(item.Schedule, (*workitemkit.Schedule)(&forward.Items[i].Schedule)) {
+		if !reflect.DeepEqual(item.Schedule, (*workitemcontract.Schedule)(&forward.Items[i].Schedule)) {
 			t.Fatalf("applied item %s differs from preview: %+v", item.ID, item.Schedule)
 		}
 	}
@@ -201,7 +201,7 @@ func TestTaskTemplateWorkdayScheduleOnPostgres(t *testing.T) {
 	if !reflect.DeepEqual(applied, replayed) {
 		t.Fatalf("calendar update changed an existing application receipt: %+v", replayed)
 	}
-	create := workitemkit.CreateWorkItemInput{TypeID: "requirement", Title: "新排期", TaskTemplate: &workitemkit.CreateRecordTaskTemplateInput{
+	create := workitemcontract.CreateWorkItemInput{TypeID: "requirement", Title: "新排期", TaskTemplate: &workitemcontract.CreateRecordTaskTemplateInput{
 		ID: templateID, AnchorDate: "2026-12-03", ScheduleDirection: "backward", ExpectedCalendarRevision: &forward.CalendarRevision,
 	}}
 	_, err = repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, create, "workday-calendar-idempotency")
@@ -239,7 +239,7 @@ func TestTaskTemplateWorkdayScheduleOnPostgres(t *testing.T) {
 		t.Fatalf("project template copy lost baseline workdays: %+v", copied.Items)
 	}
 
-	archived, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemkit.CreateWorkItemInput{TypeID: "requirement", Title: "已归档计划"}, "")
+	archived, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemcontract.CreateWorkItemInput{TypeID: "requirement", Title: "已归档计划"}, "")
 	must(t, err)
 	_, err = repo.WorkItems.SetRecordArchived(ctx, workItemActor(admin), project.ID, archived.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, archived.ID), true)
 	must(t, err)
@@ -268,9 +268,9 @@ func TestTaskTemplateDependencyScheduleExclusionOnPostgres(t *testing.T) {
 	config, err = repo.Definition.PublishConfig(ctx, definitionActorForTest(admin), project.ID, projectContent(config))
 	must(t, err)
 	templateID := config.TaskTemplates[0].ID
-	create := func(title string, options *workitemkit.CreateRecordTaskTemplateInput, key string) workitemkit.Record {
+	create := func(title string, options *workitemcontract.CreateRecordTaskTemplateInput, key string) workitemcontract.Record {
 		t.Helper()
-		record, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemkit.CreateWorkItemInput{
+		record, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemcontract.CreateWorkItemInput{
 			TypeID: "requirement", Title: title, TaskTemplate: options,
 		}, key)
 		must(t, err)
@@ -338,7 +338,7 @@ func TestTaskTemplateDependencyScheduleExclusionOnPostgres(t *testing.T) {
 		manualIDs = append(manualIDs, item.ID)
 	}
 	assertGenerated(parent.ID, manualIDs, forward.Items)
-	createOptions := &workitemkit.CreateRecordTaskTemplateInput{ID: templateID, AnchorDate: "2026-12-11",
+	createOptions := &workitemcontract.CreateRecordTaskTemplateInput{ID: templateID, AnchorDate: "2026-12-11",
 		ScheduleDirection: "backward", ExpectedCalendarRevision: &backward.CalendarRevision}
 	created := create("创建时套用任务模板", createOptions, "exclude-template-dependencies")
 	if created.TaskTemplateApplication == nil {
@@ -368,13 +368,13 @@ func TestTaskTemplateDependencyScheduleExclusionOnPostgres(t *testing.T) {
 
 	docs := applied.Items[1]
 	started, done := "in_progress", "done"
-	_, err = repo.WorkItems.UpdateRecord(ctx, workItemActor(admin), project.ID, docs.ID, workitemkit.UpdateRecordTxInput{Revision: docs.Revision, Status: &started})
+	_, err = repo.WorkItems.UpdateRecord(ctx, workItemActor(admin), project.ID, docs.ID, workitemcontract.UpdateRecordTxInput{Revision: docs.Revision, Status: &started})
 	requireDomainError(t, err, http.StatusConflict, "task_predecessors_incomplete")
 	build := applied.Items[0]
-	build, err = repo.WorkItems.UpdateRecord(ctx, workItemActor(admin), project.ID, build.ID, workitemkit.UpdateRecordTxInput{Revision: build.Revision, Status: &started})
+	build, err = repo.WorkItems.UpdateRecord(ctx, workItemActor(admin), project.ID, build.ID, workitemcontract.UpdateRecordTxInput{Revision: build.Revision, Status: &started})
 	must(t, err)
-	_, err = repo.WorkItems.UpdateRecord(ctx, workItemActor(admin), project.ID, build.ID, workitemkit.UpdateRecordTxInput{Revision: build.Revision, Status: &done})
+	_, err = repo.WorkItems.UpdateRecord(ctx, workItemActor(admin), project.ID, build.ID, workitemcontract.UpdateRecordTxInput{Revision: build.Revision, Status: &done})
 	must(t, err)
-	_, err = repo.WorkItems.UpdateRecord(ctx, workItemActor(admin), project.ID, docs.ID, workitemkit.UpdateRecordTxInput{Revision: docs.Revision, Status: &started})
+	_, err = repo.WorkItems.UpdateRecord(ctx, workItemActor(admin), project.ID, docs.ID, workitemcontract.UpdateRecordTxInput{Revision: docs.Revision, Status: &started})
 	must(t, err)
 }

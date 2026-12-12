@@ -6,7 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 
-	"ones.local/backend/internal/viewskit"
+	"ones.local/backend/internal/contracts/viewscontract"
 )
 
 // The caller holds the project lock and commits the batch result.
@@ -22,7 +22,7 @@ func staleProjectTemplateUpgradeDraft() error {
 	return conflict("stale_project_template_upgrade_draft", "模板升级基于的项目配置或共享视图已变化，请重新生成升级草稿")
 }
 
-func checkTemplateUpgradeViewRevisions(current []viewskit.SavedView, revisions map[string]int64) error {
+func checkTemplateUpgradeViewRevisions(current []viewscontract.SavedView, revisions map[string]int64) error {
 	if len(current) != len(revisions) {
 		return staleProjectTemplateUpgradeDraft()
 	}
@@ -35,7 +35,7 @@ func checkTemplateUpgradeViewRevisions(current []viewskit.SavedView, revisions m
 }
 
 func (scope configScope) writeTemplateUpgradeViews(ctx context.Context, actor Actor, next []ProjectTemplateSharedView,
-	previous []viewskit.SavedView, target *ProjectDefinition,
+	previous []viewscontract.SavedView, target *ProjectDefinition,
 ) error {
 	viewsWriter, err := scope.service.requireViewsWriter()
 	if err != nil {
@@ -45,7 +45,7 @@ func (scope configScope) writeTemplateUpgradeViews(ctx context.Context, actor Ac
 	if err != nil {
 		return err
 	}
-	byID := indexBy(previous, func(view viewskit.SavedView) string { return view.ID })
+	byID := indexBy(previous, func(view viewscontract.SavedView) string { return view.ID })
 	for _, candidate := range next {
 		old := byID[candidate.SourceID]
 		revision := old.Revision + 1
@@ -55,7 +55,7 @@ func (scope configScope) writeTemplateUpgradeViews(ctx context.Context, actor Ac
 		if oldForCompare.ID != "" && sameDefinition(oldForCompare.ViewInput, candidate.ViewInput) {
 			continue
 		}
-		var prevPtr *viewskit.SavedView
+		var prevPtr *viewscontract.SavedView
 		if old.ID != "" {
 			prevCopy := old
 			prevPtr = &prevCopy
@@ -79,7 +79,7 @@ func (scope configScope) writeTemplateUpgradeViews(ctx context.Context, actor Ac
 				return err
 			}
 		}
-		view := viewskit.SavedView{ID: candidate.SourceID, ViewInput: candidate.ViewInput}
+		view := viewscontract.SavedView{ID: candidate.SourceID, ViewInput: candidate.ViewInput}
 		view.Revision = revision
 		if err := scope.appendSharedViewEvent(ctx, actor, view, eventType); err != nil {
 			return err
@@ -89,7 +89,7 @@ func (scope configScope) writeTemplateUpgradeViews(ctx context.Context, actor Ac
 }
 
 func (scope configScope) finishProjectTemplateUpgrade(ctx context.Context, actor Actor, draftRevision int64,
-	upgrade *projectTemplateUpgradeDraft, previous []viewskit.SavedView,
+	upgrade *projectTemplateUpgradeDraft, previous []viewscontract.SavedView,
 ) error {
 	viewsWriter, err := scope.service.requireViewsWriter()
 	if err != nil {
@@ -139,7 +139,7 @@ func (scope configScope) finishProjectTemplateUpgrade(ctx context.Context, actor
 	return scope.deleteProjectTemplateUpgradeDraft(ctx, draftRevision)
 }
 
-func (scope configScope) appendSharedViewEvent(ctx context.Context, actor Actor, view viewskit.SavedView, eventType string) error {
+func (scope configScope) appendSharedViewEvent(ctx context.Context, actor Actor, view viewscontract.SavedView, eventType string) error {
 	if view.Visibility == "private" {
 		return nil
 	}

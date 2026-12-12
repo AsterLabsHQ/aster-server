@@ -7,8 +7,8 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"ones.local/backend/internal/contracts/planningcontract"
 	domainplanning "ones.local/backend/internal/domain/planning"
-	"ones.local/backend/internal/planningkit"
 )
 
 type recordPlanReviewElementsHTTPStore struct {
@@ -16,7 +16,7 @@ type recordPlanReviewElementsHTTPStore struct {
 	recordPlanTestStoreInterface
 }
 
-func (*recordPlanReviewElementsHTTPStore) RecordPlan(_ context.Context, _ planningkit.Actor, _, recordID string) (domainplanning.RecordPlan, error) {
+func (*recordPlanReviewElementsHTTPStore) RecordPlan(_ context.Context, _ planningcontract.Actor, _, recordID string) (domainplanning.RecordPlan, error) {
 	one, zero := 1, 0
 	return domainplanning.RecordPlan{RecordID: recordID, RecordRevision: 2, Rows: []domainplanning.RecordPlanRow{
 		{ID: "review", RecordID: recordID, NodeID: "review", Kind: "node", Title: "Review",
