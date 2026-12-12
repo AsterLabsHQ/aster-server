@@ -154,15 +154,22 @@ func TestCrossSpaceRelatedViewPortableFilterOnPostgres(t *testing.T) {
 		must(t, err)
 		return result
 	}
+	wanted := []struct {
+		recordID string
+		sources  []string
+	}{
+		{a.ID, []string{"urgent", "review"}},
+		{b.ID, []string{"urgent"}},
+		{c.ID, []string{"review"}},
+	}
 	cursor := ""
-	for i, want := range []workitemkit.Record{a, b, c} {
+	for i, want := range wanted {
 		page := read(member, cursor, 1)
 		cursor = page.NextCursor
-		wantSources := [][]string{{"urgent", "review"}, {"urgent"}, {"review"}}[i]
-		if len(page.Items) != 1 || page.Items[0].RecordID != want.ID || !reflect.DeepEqual(page.Items[0].SourceIDs, wantSources) {
+		if len(page.Items) != 1 || page.Items[0].RecordID != want.recordID || !reflect.DeepEqual(page.Items[0].SourceIDs, want.sources) {
 			t.Fatalf("filter or deduplication was applied after paging: %+v", page)
 		}
-		if (i < 2) != (cursor != "") {
+		if (i < len(wanted)-1) != (cursor != "") {
 			t.Fatalf("unexpected continuation after page %d: %+v", i+1, page)
 		}
 	}
@@ -202,11 +209,15 @@ func TestCrossSpaceRelatedViewPortableFilterOnPostgres(t *testing.T) {
 	}
 	unlinked := makePeer(north, "north", "允许添加", "rush", "固定", nil, "03")
 	blocked := makePeer(north, "north", "只在直接关系中出现", "hold", "", nil, "02")
-	pick, err := crossSpace.ListCrossSpaceLinkCandidates(ctx, crossSpaceActor(member), source.ID, anchor.ID, crossspacekit.CrossSpaceCandidateQueryInput{ViewID: viewID, SourceID: "urgent", Limit: 1})
-	must(t, err)
-	if len(pick.Items) != 1 || pick.Items[0].ID != unlinked.ID || pick.NextCursor != "" {
-		t.Fatalf("view picker applied a different portable condition: %+v", pick)
+	checkPicker := func() {
+		t.Helper()
+		pick, err := crossSpace.ListCrossSpaceLinkCandidates(ctx, crossSpaceActor(member), source.ID, anchor.ID, crossspacekit.CrossSpaceCandidateQueryInput{ViewID: viewID, SourceID: "urgent", Limit: 1})
+		must(t, err)
+		if len(pick.Items) != 1 || pick.Items[0].ID != unlinked.ID || pick.NextCursor != "" {
+			t.Fatalf("view picker applied a different portable condition: %+v", pick)
+		}
 	}
+	checkPicker()
 	direct, err := crossSpace.ListCrossSpaceLinkCandidates(ctx, crossSpaceActor(member), source.ID, anchor.ID, crossspacekit.CrossSpaceCandidateQueryInput{RelationID: relation.ID, Limit: 10})
 	must(t, err)
 	if !slices.ContainsFunc(direct.Items, func(record crossspacekit.CrossSpaceRecordEndpoint) bool { return record.ID == blocked.ID }) {
@@ -254,7 +265,21 @@ func TestCrossSpaceRelatedViewPortableFilterOnPostgres(t *testing.T) {
 	_, err = crossSpace.ListCrossSpaceRecordLinks(ctx, crossSpaceActor(member), source.ID, anchor.ID,
 		crossspacekit.CrossSpaceLinkQueryInput{ViewID: viewID, SourceID: "urgent", Cursor: first.NextCursor})
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
-	if refreshed := read(member, "", 10); len(refreshed.Items) != 2 || refreshed.Items[0].RecordID != a.ID || refreshed.Items[1].RecordID != c.ID {
-		t.Fatalf("portable filter did not honor current peer option labels: %+v", refreshed)
+	// The peer revision invalidates cursors, while the same option ID still
+	// selects the same records in the combined view, the source and its picker.
+	refreshed := read(member, "", 10)
+	if len(refreshed.Items) != len(wanted) || refreshed.NextCursor != "" {
+		t.Fatalf("portable filter changed membership after a label edit: %+v", refreshed)
 	}
+	for i, want := range wanted {
+		row := refreshed.Items[i]
+		if row.RecordID != want.recordID || !slices.Equal(row.SourceIDs, want.sources) {
+			t.Errorf("row %d after rename: got %s/%v, want %s/%v", i, row.RecordID, row.SourceIDs, want.recordID, want.sources)
+		}
+	}
+	if links := scoped("urgent", "", 10); len(links.Items) != 2 || links.NextCursor != "" ||
+		links.Items[0].Record.ID != first.Items[0].Record.ID || links.Items[1].Record.ID != next.Items[0].Record.ID {
+		t.Errorf("renaming the option changed the scoped links: %+v", links)
+	}
+	checkPicker()
 }
