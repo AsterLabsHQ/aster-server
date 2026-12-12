@@ -6249,6 +6249,7 @@ CREATE TABLE project_type_detail_chart_ids (
     project_id text NOT NULL,
     type_id text NOT NULL,
     chart_key text NOT NULL,
+    bindings jsonb NOT NULL DEFAULT '{}' CHECK (jsonb_typeof(bindings) = 'object'),
     created_at timestamptz NOT NULL DEFAULT statement_timestamp(),
     PRIMARY KEY (tenant_id, id),
     UNIQUE (tenant_id, project_id, type_id, chart_key),
