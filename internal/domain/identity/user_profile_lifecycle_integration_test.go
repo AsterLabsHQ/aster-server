@@ -25,8 +25,8 @@ func TestGlobalUserProfileLifecycleOnPostgres(t *testing.T) {
 	db := pgfixture.Open(t, ctx)
 	identities := domainidentity.NewService(platformdb.NewTxManager(db))
 	admin := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID}
-	const issuer, subject = "https://identity.example.test/users", "profile-lifecycle"
-	member, err := identities.CreateTenantMember(ctx, identitySubjectForTest(admin), admin.RequestID, domainidentity.CreateTenantMemberInput{Kind: domainidentity.MemberKindHuman, Name: "Profile lifecycle", Issuer: issuer, Subject: subject})
+	const loginName, password = "profile-lifecycle", "profile lifecycle setup password"
+	member, err := identities.CreateTenantMember(ctx, identitySubjectForTest(admin), admin.RequestID, domainidentity.CreateTenantMemberInput{Kind: domainidentity.MemberKindHuman, Name: "Profile lifecycle", Login: loginName})
 	mustIdentity(t, err)
 	var userID string
 	mustIdentity(t, db.QueryRowContext(ctx, `SELECT user_id FROM tenant_members WHERE (tenant_id,id)=($1,$2)`, admin.TenantID, member.ID).Scan(&userID))
@@ -82,15 +82,17 @@ func TestGlobalUserProfileLifecycleOnPostgres(t *testing.T) {
 		t.Fatal("a real profile write did not advance updated_at")
 	}
 
-	_, err = identities.CreateMemberSession(ctx, admin.TenantID, issuer, "wrong-subject", domainidentity.MemberSessionProvider{})
-	requireIdentityError(t, err, http.StatusForbidden, "member_identity_not_bound")
+	_, err = identities.PasswordLogin(ctx, admin.TenantID, domainidentity.PasswordLoginInput{Login: "wrong-login", Password: password})
+	requireIdentityError(t, err, http.StatusUnauthorized, "invalid_login_credentials")
+	setup, err := identities.IssuePasswordSetup(ctx, identitySubjectForTest(admin), member.ID)
+	mustIdentity(t, err)
 	_, err = db.ExecContext(ctx, `CREATE FUNCTION fail_account_login_update() RETURNS trigger LANGUAGE plpgsql AS $$
 		BEGIN RAISE EXCEPTION 'test login persistence failure'; END;
 		$$;
 		CREATE TRIGGER reject_account_login_update BEFORE UPDATE OF last_login_at ON users FOR EACH ROW
 		EXECUTE FUNCTION fail_account_login_update()`)
 	mustIdentity(t, err)
-	if _, err := identities.CreateMemberSession(ctx, admin.TenantID, issuer, subject, domainidentity.MemberSessionProvider{}); err == nil {
+	if _, err := identities.CompleteMemberPasswordSetup(ctx, admin.TenantID, setup.Token, password); err == nil {
 		t.Fatal("session establishment succeeded with a rejected account update")
 	}
 	var count int
@@ -103,9 +105,9 @@ func TestGlobalUserProfileLifecycleOnPostgres(t *testing.T) {
 	_, err = db.ExecContext(ctx, `DROP TRIGGER reject_account_login_update ON users`)
 	mustIdentity(t, err)
 
-	credential, err := identities.CreateMemberSession(ctx, admin.TenantID, issuer, subject, domainidentity.MemberSessionProvider{})
+	credential, err := identities.CompleteMemberPasswordSetup(ctx, admin.TenantID, setup.Token, password)
 	mustIdentity(t, err)
-	_, err = identities.ResolveMemberSession(ctx, credential.Token)
+	_, err = identities.ResolveMemberSession(ctx, admin.TenantID, credential.Token)
 	mustIdentity(t, err)
 	digest := sha256.Sum256([]byte(credential.Token))
 	var loginTime time.Time
@@ -114,123 +116,104 @@ func TestGlobalUserProfileLifecycleOnPostgres(t *testing.T) {
 	if !lastLogin.Valid || !lastLogin.Time.Equal(loginTime) || !actualUpdated.Equal(profileUpdate) || !actualCreated.Equal(createdAt) {
 		t.Fatalf("successful login did not preserve the exact lifecycle timings: %v %v %+v", actualCreated, actualUpdated, lastLogin)
 	}
-	var bindingCreatedAt, bindingUpdatedAt, bindingLastUsedAt, memberLastLogin time.Time
+	var memberLastLogin time.Time
 	var revision int64
-	mustIdentity(t, db.QueryRowContext(ctx, `SELECT i.created_at, i.updated_at, i.last_used_at, m.last_login_at, u.revision
-		FROM member_oidc_identities i JOIN users u ON u.id = i.user_id
-		JOIN tenant_members m ON m.user_id = u.id
-		WHERE (i.issuer, i.subject, m.tenant_id, m.id) = ($1, $2, $3, $4)`, issuer, subject, admin.TenantID, member.ID).
-		Scan(&bindingCreatedAt, &bindingUpdatedAt, &bindingLastUsedAt, &memberLastLogin, &revision))
-	if !bindingCreatedAt.Equal(bindingUpdatedAt) || !bindingLastUsedAt.Equal(loginTime) || !memberLastLogin.Equal(loginTime) || revision != 2 {
-		t.Fatalf("successful login did not atomically update last use without a profile revision: %v %v %v %v %d",
-			bindingCreatedAt, bindingUpdatedAt, bindingLastUsedAt, memberLastLogin, revision)
+	mustIdentity(t, db.QueryRowContext(ctx, `SELECT m.last_login_at,u.revision FROM tenant_members m
+		JOIN users u ON u.id=m.user_id WHERE (m.tenant_id,m.id)=($1,$2)`, admin.TenantID, member.ID).
+		Scan(&memberLastLogin, &revision))
+	if !memberLastLogin.Equal(loginTime) || revision != 2 {
+		t.Fatalf("login did not atomically update member login time without a profile revision: %v revision=%d", memberLastLogin, revision)
 	}
 	_, err = identities.SetTenantMemberActive(ctx, identitySubjectForTest(admin), admin.RequestID, member.ID, false)
 	mustIdentity(t, err)
-	_, err = identities.CreateMemberSession(ctx, admin.TenantID, issuer, subject, domainidentity.MemberSessionProvider{})
-	requireIdentityError(t, err, http.StatusForbidden, "member_identity_not_bound")
+	_, err = identities.PasswordLogin(ctx, admin.TenantID, domainidentity.PasswordLoginInput{Login: loginName, Password: password})
+	requireIdentityError(t, err, http.StatusUnauthorized, "invalid_login_credentials")
 	_, disabledUpdate, lastLogin := readTimestamps()
 	if !lastLogin.Valid || !lastLogin.Time.Equal(loginTime) || !disabledUpdate.Equal(profileUpdate) {
 		t.Fatal("disabling a tenant membership changed global account lifecycle timings")
 	}
 }
 
-func TestAccountAndBindingSessionRevocationOnPostgres(t *testing.T) {
+func TestPersonalAccountSessionRevocationOnPostgres(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
 	db := pgfixture.Open(t, ctx)
 	identities := domainidentity.NewService(platformdb.NewTxManager(db))
-	admin := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID}
-	other := otherTenantAdmin(t, db)
-	const issuer, primary, extra = "https://identity.example.test/account-lifecycle", "primary-subject", "extra-subject"
-	input := domainidentity.CreateTenantMemberInput{Kind: domainidentity.MemberKindHuman, Name: "Account lifecycle", Issuer: issuer, Subject: primary}
-	member, err := identities.CreateTenantMember(ctx, identitySubjectForTest(admin), admin.RequestID, input)
+	tenantID := schema.DemoTenantID
+	otherTenantID := otherTenantAdmin(t, db).TenantID
+	const contact, password = "account-lifecycle@example.test", "personal lifecycle test password"
+	userID := seedPersonalTestAccount(t, ctx, db, "Account lifecycle", "")
+	mustIdentity(t, identities.SetAccountContact(ctx, userID, "email", contact))
+	attachPersonalTestMember(t, ctx, db, tenantID, userID)
+	attachPersonalTestMember(t, ctx, db, otherTenantID, userID)
+	setup, err := identities.OperatorPersonalPasswordSetup(ctx, "email", contact)
 	mustIdentity(t, err)
-	_, err = identities.CreateTenantMember(ctx, identitySubjectForTest(other), other.RequestID, input)
+	account, err := identities.CompleteAccountPasswordSetup(ctx, setup.Token, password)
 	mustIdentity(t, err)
-	mustIdentity(t, identities.BindMemberOIDC(ctx, admin.TenantID, member.ID, issuer, extra))
 
-	login := func(tenant, subject string) domainidentity.MemberSessionCredential {
+	input := domainidentity.PasswordLoginInput{Login: contact, Password: password}
+	signIn := func(tenant string) domainidentity.MemberSessionCredential {
 		t.Helper()
-		credential, err := identities.CreateMemberSession(ctx, tenant, issuer, subject, domainidentity.MemberSessionProvider{})
+		credential, err := identities.PasswordLogin(ctx, tenant, input)
 		mustIdentity(t, err)
 		return credential
 	}
 	assertRejected := func(credential domainidentity.MemberSessionCredential) {
 		t.Helper()
-		_, err := identities.ResolveMemberSession(ctx, credential.Token)
+		_, err := identities.ResolveMemberSession(ctx, credential.TenantID, credential.Token)
 		requireIdentityError(t, err, http.StatusUnauthorized, "invalid_member_session")
 	}
-	first, second, unrelated := login(admin.TenantID, primary), login(other.TenantID, primary), login(admin.TenantID, extra)
-	_, err = db.ExecContext(ctx, `UPDATE member_oidc_identities SET revoked_at = clock_timestamp()
-		WHERE (issuer, subject) = ($1, $2)`, issuer, primary)
-	mustIdentity(t, err)
+	first, second := signIn(tenantID), signIn(otherTenantID)
+	execIdentity(t, ctx, db, `UPDATE users SET status='suspended',suspended_at=clock_timestamp() WHERE id=$1`, userID)
 	assertRejected(first)
 	assertRejected(second)
-	_, err = identities.ResolveMemberSession(ctx, unrelated.Token)
-	mustIdentity(t, err)
-	_, err = identities.CreateMemberSession(ctx, admin.TenantID, issuer, primary, domainidentity.MemberSessionProvider{})
-	requireIdentityError(t, err, http.StatusForbidden, "member_identity_not_bound")
-	err = identities.BindMemberOIDC(ctx, admin.TenantID, member.ID, issuer, primary)
-	requireIdentityError(t, err, http.StatusConflict, "member_identity_revoked")
-	_, err = db.ExecContext(ctx, `UPDATE member_oidc_identities SET revoked_at = NULL WHERE (issuer, subject) = ($1, $2)`, issuer, primary)
-	mustIdentity(t, err)
-	assertRejected(first)
-	assertRejected(second)
-	first, second = login(admin.TenantID, primary), login(other.TenantID, primary)
+	_, err = identities.ResolveAccountSession(ctx, account.Token)
+	requireIdentityStatus(t, err, http.StatusUnauthorized)
+	_, err = identities.PasswordLogin(ctx, otherTenantID, input)
+	requireIdentityError(t, err, http.StatusUnauthorized, "invalid_login_credentials")
 
-	_, err = db.ExecContext(ctx, `UPDATE users SET status = 'suspended', suspended_at = clock_timestamp()
-		WHERE id = (SELECT user_id FROM member_oidc_identities WHERE (issuer, subject) = ($1, $2))`, issuer, primary)
-	mustIdentity(t, err)
+	execIdentity(t, ctx, db, `UPDATE users SET status='active',suspended_at=NULL WHERE id=$1`, userID)
 	assertRejected(first)
 	assertRejected(second)
-	assertRejected(unrelated)
-	_, err = identities.CreateMemberSession(ctx, other.TenantID, issuer, primary, domainidentity.MemberSessionProvider{})
-	requireIdentityError(t, err, http.StatusForbidden, "member_identity_not_bound")
-	_, err = db.ExecContext(ctx, `UPDATE users SET status = 'active', suspended_at = NULL
-		WHERE id = (SELECT user_id FROM member_oidc_identities WHERE (issuer, subject) = ($1, $2))`, issuer, primary)
-	mustIdentity(t, err)
-	assertRejected(first)
-	assertRejected(second)
-	assertRejected(unrelated)
-	activeAgain := login(other.TenantID, primary)
-	_, err = db.ExecContext(ctx, `UPDATE users SET status = 'closed', closed_at = clock_timestamp()
-		WHERE id = (SELECT user_id FROM member_oidc_identities WHERE (issuer, subject) = ($1, $2))`, issuer, primary)
-	mustIdentity(t, err)
+	_, err = identities.ResolveAccountSession(ctx, account.Token)
+	requireIdentityStatus(t, err, http.StatusUnauthorized)
+	activeAgain := signIn(otherTenantID)
+	execIdentity(t, ctx, db, `UPDATE users SET status='closed',closed_at=clock_timestamp() WHERE id=$1`, userID)
 	assertRejected(activeAgain)
-	_, err = db.ExecContext(ctx, `UPDATE users SET status = 'active', closed_at = NULL
-		WHERE id = (SELECT user_id FROM member_oidc_identities WHERE (issuer, subject) = ($1, $2))`, issuer, primary)
+	_, err = db.ExecContext(ctx, `UPDATE users SET status='active',closed_at=NULL WHERE id=$1`, userID)
 	var closedAccount *pgconn.PgError
 	if !errors.As(err, &closedAccount) || closedAccount.Code != "23514" {
 		t.Fatalf("closing an account was reversible: %v", err)
 	}
 	var actions string
-	mustIdentity(t, db.QueryRowContext(ctx, `SELECT string_agg(action, ',' ORDER BY revision) FROM user_account_audit_events
-		WHERE user_id = (SELECT user_id FROM member_oidc_identities WHERE (issuer, subject) = ($1, $2))`, issuer, primary).Scan(&actions))
+	mustIdentity(t, db.QueryRowContext(ctx, `SELECT string_agg(action, ',' ORDER BY revision)
+		FROM user_account_audit_events WHERE user_id=$1`, userID).Scan(&actions))
 	if actions != "created,suspended,reactivated,closed" {
 		t.Fatalf("incomplete account lifecycle audit: %s", actions)
 	}
+	mustIdentity(t, db.QueryRowContext(ctx, `SELECT string_agg(action, ',' ORDER BY id)
+		FROM account_credential_audit_events WHERE user_id=$1`, userID).Scan(&actions))
+	if actions != "password_setup_issued,password_reset" {
+		t.Fatalf("incomplete credential lifecycle audit: %s", actions)
+	}
 }
 
-func TestUserContactConstraintsOnPostgres(t *testing.T) {
+func TestVerifiedAccountContactConstraintsOnPostgres(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
 	db := pgfixture.Open(t, ctx)
-	var userID, otherID uuid.UUID
-	mustIdentity(t, db.QueryRowContext(ctx, `SELECT user_id FROM tenant_members WHERE (tenant_id, id) = ($1, $2)`,
-		schema.DemoTenantID, schema.DemoMemberID).Scan(&userID))
-	mustIdentity(t, db.QueryRowContext(ctx, `SELECT id FROM users WHERE id <> $1 ORDER BY id LIMIT 1`, userID).Scan(&otherID))
-	insert := func(id, owner uuid.UUID, kind, value string, primary bool) error {
-		_, err := db.ExecContext(ctx, `INSERT INTO user_contacts (id, user_id, kind, value, normalized_value, is_primary, verified_at)
-			VALUES ($1, $2, $3, $4, $4, $5, statement_timestamp())`, id, owner, kind, value, primary)
-		return err
-	}
-	nextID := func() uuid.UUID {
-		t.Helper()
-		id, err := uuid.NewV7()
-		mustIdentity(t, err)
-		return id
-	}
+	identities := domainidentity.NewService(platformdb.NewTxManager(db))
+	userID := seedPersonalTestAccount(t, ctx, db, "Personal One", "")
+	otherID := seedPersonalTestAccount(t, ctx, db, "Personal Two", "")
+	var managedID uuid.UUID
+	mustIdentity(t, db.QueryRowContext(ctx, `SELECT user_id FROM tenant_members WHERE (tenant_id,id)=($1,$2)`,
+		schema.DemoTenantID, schema.DemoMemberID).Scan(&managedID))
+	mustIdentity(t, identities.SetAccountContact(ctx, userID, "email", " Hello@Example.Test "))
+	mustIdentity(t, identities.SetAccountContact(ctx, userID, "phone", "+6591234567"))
+	mustIdentity(t, identities.SetAccountContact(ctx, userID, "email", "hello@example.test"))
+	requireIdentityError(t, identities.SetAccountContact(ctx, otherID, "email", "hello@example.test"), http.StatusConflict, "account_contact_taken")
+	requireIdentityError(t, identities.SetAccountContact(ctx, managedID, "email", "managed@example.test"), http.StatusNotFound, "personal_account_not_found")
+
 	assertSQLState := func(err error, state string) {
 		t.Helper()
 		var pgError *pgconn.PgError
@@ -238,17 +221,10 @@ func TestUserContactConstraintsOnPostgres(t *testing.T) {
 			t.Fatalf("want SQLSTATE %s, got %v", state, err)
 		}
 	}
-	first := nextID()
-	mustIdentity(t, insert(first, userID, "email", "hello@example.test", true))
-	assertSQLState(insert(nextID(), userID, "email", "another@example.test", true), "23505")
-	assertSQLState(insert(nextID(), userID, "email", "hello@example.test", false), "23505")
-	assertSQLState(insert(uuid.New(), userID, "email", "legacy@example.test", false), "23514")
-	mustIdentity(t, insert(nextID(), otherID, "email", "hello@example.test", true))
-	mustIdentity(t, insert(nextID(), userID, "phone", "+6591234567", true))
-	var invalidated bool
-	mustIdentity(t, db.QueryRowContext(ctx, `UPDATE user_contacts SET value = 'changed@example.test', normalized_value = 'changed@example.test'
-		WHERE id = $1 RETURNING verified_at IS NULL`, first).Scan(&invalidated))
-	if !invalidated {
-		t.Fatal("editing a verified address did not clear verification")
-	}
+	_, err := db.ExecContext(ctx, `INSERT INTO account_contacts (user_id,kind,normalized_value,verified_at)
+		VALUES ($1,'email','unverified@example.test',NULL)`, userID)
+	assertSQLState(err, "23502")
+	_, err = db.ExecContext(ctx, `INSERT INTO account_contacts (user_id,kind,normalized_value,verified_at)
+		VALUES ($1,'email','managed@example.test',statement_timestamp())`, managedID)
+	assertSQLState(err, "23514")
 }

@@ -23,7 +23,7 @@ func TestCrossSpaceRelatedViewAttachOnPostgres(t *testing.T) {
 	admin := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID}
 	editor := testworld.Actor{TenantID: admin.TenantID, MemberID: "zhou"}
 	viewer := testworld.Actor{TenantID: admin.TenantID, MemberID: "chen"}
-	must(t, world.Identity.GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
+	must(t, world.BootstrapTenantAdmin(ctx, admin.TenantID, admin.MemberID))
 	const viewID, slotID = "delivery-view", "deliverables"
 	publish := func(name string) (definitionkit.Space, configmodel.ProjectDefinition) {
 		t.Helper()
@@ -164,7 +164,7 @@ func TestCrossSpaceRelatedViewAttachOnPostgres(t *testing.T) {
 	}
 	asApp := func(tokenScopes []string) testworld.Actor {
 		t.Helper()
-		token, err := world.OpenPlatform.IssueApplicationToken(ctx, installation.ClientID, installation.ClientSecret, tokenScopes)
+		token, err := world.OpenPlatform.IssueApplicationToken(ctx, installation.Installation.TenantID, installation.ClientID, installation.ClientSecret, tokenScopes)
 		must(t, err)
 		actor, err := resolveOpenPlatformTestPrincipal(ctx, world, token.AccessToken)
 		must(t, err)

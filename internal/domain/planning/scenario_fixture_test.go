@@ -201,7 +201,7 @@ func installLinkTestApplication(t *testing.T, world *projectfixture.World, owner
 ) openplatformfixture.ApplicationInstallationCredential {
 	t.Helper()
 	ctx := t.Context()
-	must(t, world.Identity.GrantTenantAdmin(ctx, owner.TenantID, owner.MemberID))
+	must(t, world.BootstrapTenantAdmin(ctx, owner.TenantID, owner.MemberID))
 	app, err := world.OpenPlatform.CreateApplication(ctx, testSubject(owner), owner.RequestID,
 		openplatformfixture.CreateApplicationInput{Name: name, Visibility: "private", Scopes: scopes})
 	must(t, err)
@@ -216,7 +216,7 @@ func installLinkTestApplication(t *testing.T, world *projectfixture.World, owner
 func issueEventTestPrincipal(t *testing.T, world *projectfixture.World, credential openplatformfixture.ApplicationInstallationCredential, scopes []string) testworld.Actor {
 	t.Helper()
 	ctx := t.Context()
-	token, err := world.OpenPlatform.IssueApplicationToken(ctx, credential.ClientID, credential.ClientSecret, scopes)
+	token, err := world.OpenPlatform.IssueApplicationToken(ctx, credential.Installation.TenantID, credential.ClientID, credential.ClientSecret, scopes)
 	must(t, err)
 	bearer, err := world.OpenPlatform.ResolveApplicationToken(ctx, token.AccessToken)
 	must(t, err)
@@ -274,10 +274,10 @@ func foreignCalendarAdmin(t *testing.T, world *projectfixture.World) testworld.A
 	studioID := uuid.NewString()
 	got, err := world.Identity.CreateTenant(t.Context(), identityfixture.CreateTenantInput{
 		Slug: "studio-" + studioID, Name: "另一家工作室",
-		AdminLogin: "admin-" + studioID + "@studio.example", AdminName: "另一位管理员",
+		OwnerEmail: "admin-" + studioID + "@studio.example", OwnerName: "另一位管理员",
 	})
 	must(t, err)
-	return testworld.Actor{TenantID: got.TenantID, MemberID: got.Setup.MemberID}
+	return testworld.Actor{TenantID: got.TenantID, MemberID: got.MemberID}
 }
 
 func workflowBatchAttempt(t *testing.T, flow configmodel.RecordNodeFlow, id string, attempt int) configmodel.RecordNodeAttempt {

@@ -239,8 +239,12 @@ func lockRecentSearchMember(ctx context.Context, scope authz.Context) error {
 		return err
 	}
 	// Match the member-before-account order used by session issuance.
-	if _, err := tx.ExecContext(ctx, `SELECT member.id FROM tenant_members member
-		WHERE (member.tenant_id,member.id)=($1,$2) FOR SHARE OF member`, tenantID, memberID); err != nil {
+	var human bool
+	if err := tx.QueryRowContext(ctx, `SELECT member.kind = 'human' FROM tenant_members member
+		WHERE (member.tenant_id,member.id)=($1,$2) FOR SHARE OF member`, tenantID, memberID).Scan(&human); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return tenantMembershipRequired()
+		}
 		return err
 	}
 	// The global account lock keeps its active status stable through the mark.
@@ -249,7 +253,13 @@ func lockRecentSearchMember(ctx context.Context, scope authz.Context) error {
 		WHERE (member.tenant_id,member.id)=($1,$2) FOR SHARE OF account`, tenantID, memberID); err != nil {
 		return err
 	}
-	return requireTenantMember(ctx, tx, tenantID, memberID)
+	if err := requireTenantMember(ctx, tx, tenantID, memberID); err != nil {
+		return err
+	}
+	if !human {
+		return errs.Forbidden("agent_token_read_only", "智能体成员令牌仅可用于获准的读取操作")
+	}
+	return nil
 }
 
 type recentSearchTargetScope struct {

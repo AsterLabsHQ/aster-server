@@ -21,7 +21,7 @@ func TestRecordNodeScopedRevisionABAAndRollbackOnPostgres(t *testing.T) {
 	owner := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID}
 	editor := testworld.Actor{TenantID: owner.TenantID, MemberID: "zhou"}
 	other := testworld.Actor{TenantID: owner.TenantID, MemberID: "chen"}
-	must(t, world.Identity.GrantTenantAdmin(ctx, owner.TenantID, owner.MemberID))
+	must(t, world.BootstrapTenantAdmin(ctx, owner.TenantID, owner.MemberID))
 	private, err := world.Identity.CreateTenantPermissionGroup(ctx, identityTestSubject(t, owner), owner.RequestID, identity.CreateTenantPermissionGroupInput{
 		Name: "Private node form readers", MemberIDs: []string{owner.MemberID},
 	})

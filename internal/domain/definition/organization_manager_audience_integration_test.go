@@ -29,7 +29,7 @@ func TestOrganizationManagerAudienceOnPostgres(t *testing.T) {
 	member := func(id string) testworld.Actor { return testworld.Actor{TenantID: owner.TenantID, MemberID: id} }
 	worker, lead, head, replacement := member("lin"), member("zhou"), member("chen"), member("fang")
 	foreign := permissionGroupFixture(t, repo, owner)
-	must(t, repo.Identity.GrantTenantAdmin(ctx, owner.TenantID, owner.MemberID))
+	must(t, repo.BootstrapTenantAdmin(ctx, owner.TenantID, owner.MemberID))
 	empty, err := repo.Identity.OrganizationDirectory(ctx, testSubject(owner))
 	must(t, err)
 	if empty.ReportingLines == nil || len(empty.ReportingLines) != 0 || empty.Revision != 0 {

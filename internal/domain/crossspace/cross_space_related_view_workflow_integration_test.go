@@ -22,7 +22,7 @@ func TestCrossSpaceRelatedViewWorkflowScopeOnPostgres(t *testing.T) {
 	world := projectfixture.New(db)
 	crossSpace := world.CrossSpace
 	admin := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID}
-	must(t, world.Identity.GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
+	must(t, world.BootstrapTenantAdmin(ctx, admin.TenantID, admin.MemberID))
 	const scoped, unscoped, disjoint = "scoped-workflows", "approved-workflows", "disjoint-workflows"
 	const sourceID, slotID, unapproved = "deliveries", "workflow-slot", "unapproved-workflow"
 	filter := &crossspacekit.CrossSpaceRelatedViewFilter{FieldKey: "priority", FieldKind: "select", Operator: "eq", Value: json.RawMessage(`"紧急"`)}

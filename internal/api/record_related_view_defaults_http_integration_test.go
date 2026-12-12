@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
-	"net/http/httptest"
 	"net/url"
 	"slices"
 	"strconv"
@@ -33,7 +32,7 @@ func TestRecordRelatedViewDefaultsHTTPOnPostgres(t *testing.T) {
 	db := workItemConfigurationHTTPDB(t, ctx)
 	identity := newIdentityTestService(db)
 	tenant, err := identity.CreateTenant(ctx, domainidentity.CreateTenantInput{
-		Slug: "view-defaults", Name: "交付视图验收", AdminLogin: "view-defaults-admin", AdminName: "视图管理员",
+		Slug: "view-defaults", Name: "交付视图验收", OwnerLogin: "view-defaults-admin", OwnerName: "视图管理员",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -47,18 +46,18 @@ func TestRecordRelatedViewDefaultsHTTPOnPostgres(t *testing.T) {
 		}
 		return "Bearer " + credential.Token
 	}
-	admin := authFor(tenant.Setup.MemberID)
+	admin := authFor(tenant.MemberID)
 	handler := kratoshttp.NewServer(kratoshttp.Timeout(10 * time.Second))
-	if err := api.Register(handler, api.Config{
+	if err := api.Register(handler, tenantHTTPConfig(db, api.Config{
 		Identity: identity, Definition: newDefinitionTestService(db, identity),
 		OpenPlatform:  newOpenPlatformTestService(db),
 		ViewsWrite:    newViewsTestService(db),
 		WorkItemQuery: api.NewWorkItemQueryReader(db),
 		WorkItem:      newWorkItemTestService(db),
-	}); err != nil {
+	}, identity)); err != nil {
 		t.Fatal(err)
 	}
-	server := httptest.NewServer(handler)
+	server := orgHTTPTestServer(t, handler, identity, tenant.TenantID)
 	defer server.Close()
 	h := configurationHTTP{t, ctx, server}
 	reader := configurationHTTPDecode[domainidentity.TenantMember](h, http.MethodPost, "/open/v1/tenant/members", admin,

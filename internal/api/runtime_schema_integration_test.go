@@ -200,13 +200,13 @@ func TestRuntimeSchemaReadinessOnPostgres(t *testing.T) {
 		assertRuntimeMutationDenied(t, runtime, `DELETE FROM tenant_member_audit_events WHERE false`)
 		assertRuntimeMutationDenied(t, runtime, `UPDATE user_account_audit_events SET action=action WHERE false`)
 		assertRuntimeMutationDenied(t, runtime, `DELETE FROM user_account_audit_events WHERE false`)
-		assertRuntimeMutationDenied(t, runtime, `UPDATE member_oidc_session_revocations SET revoked_at=revoked_at WHERE false`)
-		assertRuntimeMutationDenied(t, runtime, `DELETE FROM member_oidc_session_revocations WHERE false`)
-		provider := identity.MemberSessionProvider{ClientID: "ones-runtime", SessionID: "unseen-provider-session"}
 		identities := identity.NewService(platformdb.NewTxManager(runtime))
-		for range 2 {
-			must(t, identities.RevokeMemberProviderSession(ctx, "https://runtime.example.test/identity", provider, ""))
-		}
+		administrator, err := identities.CreatePlatformAdmin(ctx, "runtime-admin@example.test", "Runtime administrator")
+		must(t, err)
+		_, err = identities.CompleteAccountPasswordSetup(ctx, administrator.Setup.Token, "fixture password phrase")
+		must(t, err)
+		assertRuntimeMutationDenied(t, runtime, `UPDATE account_credential_audit_events SET action=action WHERE false`)
+		assertRuntimeMutationDenied(t, runtime, `DELETE FROM account_credential_audit_events WHERE false`)
 		assertRuntimeMutationDenied(t, runtime, `SELECT name FROM schema_migrations`)
 		assertRuntimeRolePublishes(t, runtime)
 

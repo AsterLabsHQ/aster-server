@@ -24,7 +24,7 @@ func TestRecordRelatedViewDefaultsOnPostgres(t *testing.T) {
 	repo := projectfixture.New(pgfixture.OpenWithTracer(t, ctx, trace))
 	admin := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID}
 	member := testworld.Actor{TenantID: admin.TenantID, MemberID: "zhou"}
-	must(t, repo.Identity.GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
+	must(t, repo.BootstrapTenantAdmin(ctx, admin.TenantID, admin.MemberID))
 	const mixedView, hiddenView, secretToken = "default-ready", "default-secret", "internal-default-operand"
 	view := configmodel.ProjectDetailRelatedView{ID: mixedView, Name: "交付",
 		Sources: []configmodel.ProjectDetailRelatedViewSource{{ID: "deliveries", Name: "交付", TypeID: "delivery"}},

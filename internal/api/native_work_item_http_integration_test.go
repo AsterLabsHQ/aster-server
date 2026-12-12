@@ -9,7 +9,6 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"regexp"
 	"strings"
@@ -29,6 +28,7 @@ import (
 	domainworkitem "ones.local/backend/internal/domain/workitem"
 	platformschema "ones.local/backend/internal/platform/schema"
 	"ones.local/backend/internal/testworld"
+	"ones.local/backend/internal/testworld/identityfixture"
 	"ones.local/backend/internal/workitemkit"
 )
 
@@ -38,7 +38,7 @@ func TestNativeWorkItemHTTPOnPostgres(t *testing.T) {
 	db := nativeHTTPTestDB(t, ctx)
 	identity := newIdentityTestService(db)
 	principal := testworld.Actor{TenantID: platformschema.DemoTenantID, MemberID: platformschema.DemoMemberID}
-	if err := identity.GrantTenantAdmin(ctx, principal.TenantID, principal.MemberID); err != nil {
+	if err := identityfixture.BootstrapTenantAdmin(ctx, db, principal.TenantID, principal.MemberID); err != nil {
 		t.Fatal(err)
 	}
 	credential, err := identity.IssueMemberAccessToken(ctx, identityTestSubject(t, principal), principal.MemberID, domainidentity.IssueMemberAccessTokenInput{
@@ -51,10 +51,10 @@ func TestNativeWorkItemHTTPOnPostgres(t *testing.T) {
 	var accessLogs bytes.Buffer
 	logger := slog.New(slog.NewJSONHandler(&accessLogs, nil)).With("service", "ones", "component", "api")
 	handler := kratoshttp.NewServer(kratoshttp.Timeout(10*time.Second), kratoshttp.Filter(api.AccessLogFilter(logger)))
-	if err := api.Register(handler, api.Config{Identity: identity, OpenPlatform: newOpenPlatformTestService(db), WorkItem: newWorkItemTestService(db)}); err != nil {
+	if err := api.Register(handler, tenantHTTPConfig(db, api.Config{Identity: identity, OpenPlatform: newOpenPlatformTestService(db), WorkItem: newWorkItemTestService(db)}, identity)); err != nil {
 		t.Fatal(err)
 	}
-	server := httptest.NewServer(handler)
+	server := orgHTTPTestServer(t, handler, identity, principal.TenantID)
 	defer server.Close()
 
 	sendResponse := func(method, path, auth, body string, headers map[string]string, status int) ([]byte, http.Header) {

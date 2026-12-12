@@ -40,10 +40,12 @@ func TestProjectMembershipAndRolesOnPostgres(t *testing.T) {
 		slices.ContainsFunc(candidates, func(member definitionfixture.Member) bool { return member.ID == admin.MemberID }) {
 		t.Fatalf("incorrect candidate list: %+v", candidates)
 	}
-	_, err = db.ExecContext(ctx, `INSERT INTO tenants (id, name) VALUES ('other-team', '其他组织')`)
+	_, err = db.ExecContext(ctx, `INSERT INTO tenants (id, name, slug) VALUES ('other-team', '其他组织', 'other-team')`)
 	must(t, err)
-	_, err = db.ExecContext(ctx, `INSERT INTO tenant_members (tenant_id, id, user_id)
-		SELECT 'other-team', 'outside-editor', user_id FROM tenant_members WHERE tenant_id = 'demo' AND id = 'zhou'`)
+	_, err = db.ExecContext(ctx, `WITH account AS (
+			INSERT INTO users (id,name) VALUES ('019c0000-0000-7000-8000-000000000102','Outside editor') RETURNING id
+		)
+		INSERT INTO tenant_members (tenant_id, id, user_id) SELECT 'other-team', 'outside-editor', id FROM account`)
 	must(t, err)
 	_, err = repo.Definition.SetProjectMember(ctx, definitionActorForTest(admin), project.ID, "outside-editor", "editor")
 	requireStatus(t, err, http.StatusNotFound)

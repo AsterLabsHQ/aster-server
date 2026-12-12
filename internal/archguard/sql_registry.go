@@ -35,6 +35,28 @@ type activeSchemaRegister struct {
 	ForeignKeyDeleteActions []foreignKeyDeleteActionChange `yaml:"foreign_key_delete_actions"`
 	AddedTables             []archmap.SQLTable             `yaml:"added_tables"`
 	AddedForeignKeys        []archmap.SQLForeignKey        `yaml:"added_foreign_keys"`
+	Identity                identitySchemaRegister         `yaml:"identity"`
+}
+
+// identitySchemaRegister records the approved replacement of the account and
+// sign-in schema against the pre-cutover inventory.
+type identitySchemaRegister struct {
+	Tables      sqlSchemaDelta[archmap.SQLTable]      `yaml:"tables"`
+	Functions   sqlSchemaDelta[archmap.SQLFunction]   `yaml:"functions"`
+	Triggers    sqlSchemaDelta[archmap.SQLTrigger]    `yaml:"triggers"`
+	ForeignKeys sqlSchemaDelta[archmap.SQLForeignKey] `yaml:"foreign_keys"`
+	WritePaths  sqlSchemaDelta[archmap.SQLWritePath]  `yaml:"write_paths"`
+}
+
+type sqlSchemaDelta[T any] struct {
+	Added    []T                       `yaml:"added,omitempty"`
+	Removed  []T                       `yaml:"removed,omitempty"`
+	Replaced []sqlSchemaReplacement[T] `yaml:"replaced,omitempty"`
+}
+
+type sqlSchemaReplacement[T any] struct {
+	Before T `yaml:"before"`
+	After  T `yaml:"after"`
 }
 
 type foreignKeyDeleteActionChange struct {
@@ -80,6 +102,9 @@ func checkSQLRegistry(root string) (writeRegistry, error) {
 		return writeRegistry{}, err
 	}
 	if err := relocateSchemaInventory(&expected); err != nil {
+		return writeRegistry{}, err
+	}
+	if err := applyIdentitySchemaRegister(&expected, activeRegister.Schema.Identity); err != nil {
 		return writeRegistry{}, err
 	}
 	active, err := archmap.InspectSQLInventory(root)
@@ -134,8 +159,122 @@ func applyActiveSchemaRegister(expected *archmap.SQLInventory, schema activeSche
 	return retireTierC(expected)
 }
 
-// Only the frozen Tier C trigger definitions and their dedicated functions can
-// disappear. The regular inventory comparison still checks every survivor.
+// applyIdentitySchemaRegister applies exact before/after object definitions.
+// All unchanged frozen objects still pass through compareSQLInventory.
+func applyIdentitySchemaRegister(expected *archmap.SQLInventory, identity identitySchemaRegister) error {
+	owners := make(map[string]string)
+	for _, table := range append(slices.Clone(expected.Tables), identity.Tables.Added...) {
+		owners[table.Name] = table.Owner
+	}
+	isIdentityPath := func(path archmap.SQLWritePath) bool {
+		if path.Kind != "maintenance" || len(path.Tables) == 0 {
+			return false
+		}
+		for _, table := range path.Tables {
+			if owners[table] != "identity" {
+				return false
+			}
+		}
+		switch path.Source {
+		case archmap.ActiveSchemaPath + "/demo.sql", archmap.ActiveSchemaPath + "/migrate.go":
+			return path.Entry == "seed-demo"
+		default:
+			return validateActiveWritePathTarget("identity", path.Source) == nil
+		}
+	}
+	if err := errors.Join(
+		applySQLSchemaDelta("table", &expected.Tables, identity.Tables,
+			func(table archmap.SQLTable) string { return table.Name },
+			func(table archmap.SQLTable) bool { return table.Owner == "identity" }),
+		applySQLSchemaDelta("function", &expected.Functions, identity.Functions,
+			func(routine archmap.SQLFunction) string { return routine.Signature },
+			func(routine archmap.SQLFunction) bool { return routine.Owner == "identity" }),
+		applySQLSchemaDelta("trigger", &expected.Triggers, identity.Triggers,
+			func(trigger archmap.SQLTrigger) string { return trigger.Table + "." + trigger.Name },
+			func(trigger archmap.SQLTrigger) bool {
+				return trigger.Owner == "identity" && trigger.FunctionOwner == "identity" &&
+					(trigger.Tier == "A" || trigger.Tier == "B")
+			}),
+		applySQLSchemaDelta("foreign key", &expected.ForeignKeys, identity.ForeignKeys, foreignKeyIdentity,
+			func(key archmap.SQLForeignKey) bool { return key.Owner == "identity" }),
+		applySQLSchemaDelta("maintenance write path", &expected.WritePaths, identity.WritePaths,
+			func(path archmap.SQLWritePath) string {
+				return strings.Join([]string{path.Kind, path.Entry, path.Function, path.Source, path.Operation,
+					strings.Join(path.Tables, ","), path.Resolution}, " ")
+			}, isIdentityPath),
+	); err != nil {
+		return fmt.Errorf("active_schema.identity: %w", err)
+	}
+	expected.Counts = archmap.SQLCounts{
+		Tables: len(expected.Tables), Functions: len(expected.Functions), Triggers: len(expected.Triggers),
+		ForeignKeys: len(expected.ForeignKeys), TriggerTier: map[string]int{"A": 0, "B": 0, "C": 0},
+	}
+	for _, trigger := range expected.Triggers {
+		expected.Counts.TriggerTier[trigger.Tier]++
+	}
+	for _, key := range expected.ForeignKeys {
+		if key.Owner != key.ReferencedOwner {
+			expected.Counts.CrossDomain++
+		}
+		if key.MutatesRows() {
+			expected.Counts.Referential++
+		}
+	}
+	return nil
+}
+
+func applySQLSchemaDelta[T any](kind string, objects *[]T, delta sqlSchemaDelta[T], identity func(T) string, allowed func(T) bool) error {
+	if len(delta.Added) == 0 && len(delta.Removed) == 0 && len(delta.Replaced) == 0 {
+		return nil
+	}
+	pending := slices.Clone(*objects)
+	seen := map[string]bool{}
+	register := func(object T) (string, int, error) {
+		key := identity(object)
+		if key == "" || seen[key] || !allowed(object) {
+			return "", -1, fmt.Errorf("invalid or duplicate %s change %q", kind, key)
+		}
+		seen[key] = true
+		index := slices.IndexFunc(pending, func(candidate T) bool { return identity(candidate) == key })
+		return key, index, nil
+	}
+	for _, object := range delta.Removed {
+		key, index, err := register(object)
+		if err != nil {
+			return err
+		}
+		if index < 0 || !reflect.DeepEqual(pending[index], object) {
+			return fmt.Errorf("removed %s %q does not match its previous definition", kind, key)
+		}
+		pending = slices.Delete(pending, index, index+1)
+	}
+	for _, change := range delta.Replaced {
+		key, index, err := register(change.Before)
+		if err != nil {
+			return err
+		}
+		if index < 0 || !reflect.DeepEqual(pending[index], change.Before) ||
+			!allowed(change.After) || identity(change.After) != key || reflect.DeepEqual(change.Before, change.After) {
+			return fmt.Errorf("invalid %s replacement %q", kind, key)
+		}
+		pending[index] = change.After
+	}
+	for _, object := range delta.Added {
+		key, index, err := register(object)
+		if err != nil {
+			return err
+		}
+		if index >= 0 {
+			return fmt.Errorf("added %s %q already exists", kind, key)
+		}
+		pending = append(pending, object)
+	}
+	*objects = pending
+	return nil
+}
+
+// Tier C trigger definitions were retired before the account cutover.
+// Other changes require their own registered definitions.
 func retireTierC(expected *archmap.SQLInventory) error {
 	wrappers := make(map[string]bool)
 	retainedTriggers := make([]archmap.SQLTrigger, 0, len(expected.Triggers))

@@ -35,7 +35,7 @@ func TestConditionalVisibilityOnPostgres(t *testing.T) {
 func exerciseConditionalVisibility(t *testing.T, db *sql.DB, repo *projectfixture.World, admin testworld.Actor) {
 	t.Helper()
 	ctx := t.Context()
-	must(t, repo.Identity.GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
+	must(t, repo.BootstrapTenantAdmin(ctx, admin.TenantID, admin.MemberID))
 	makeGroup := func(name string, members ...string) identity.TenantPermissionGroup {
 		t.Helper()
 		group, err := repo.Identity.CreateTenantPermissionGroup(ctx, identityTestSubject(t, admin), admin.RequestID, identity.CreateTenantPermissionGroupInput{Name: name, MemberIDs: members})

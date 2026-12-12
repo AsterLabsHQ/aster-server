@@ -150,7 +150,7 @@ func TestWorkItemDomainCollabLifecycleOnPostgres(t *testing.T) {
 	ctx := t.Context()
 
 	const tenantID, spaceID, projectID, typeID, fieldID = "tenant-wi", "space-wi", "proj-wi", "task", "proof"
-	execWI(t, db, `INSERT INTO tenants (id, name) VALUES ($1, 'WorkItem Tenant')`, tenantID)
+	execWI(t, db, `INSERT INTO tenants (id, name, slug) VALUES ($1, 'WorkItem Tenant', $1)`, tenantID)
 	admin := seedMember(t, db, tenantID, "admin-wi")
 	editor := seedMember(t, db, tenantID, "editor-wi")
 	viewer := seedMember(t, db, tenantID, "viewer-wi")
@@ -417,7 +417,7 @@ func TestWorkItemDomainLinksLifecycleOnPostgres(t *testing.T) {
 	ctx := t.Context()
 
 	const tenantID, spaceID, projectID, typeID = "tenant-lk", "space-lk", "proj-lk", "task"
-	execWI(t, db, `INSERT INTO tenants (id, name) VALUES ($1, 'Links Tenant')`, tenantID)
+	execWI(t, db, `INSERT INTO tenants (id, name, slug) VALUES ($1, 'Links Tenant', $1)`, tenantID)
 	admin := seedMember(t, db, tenantID, "admin-lk")
 	editor := seedMember(t, db, tenantID, "editor-lk")
 

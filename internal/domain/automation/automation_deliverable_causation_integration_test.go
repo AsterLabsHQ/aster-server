@@ -55,7 +55,7 @@ func TestDeliverableNodeAutomationCausationOnPostgres(t *testing.T) {
 	}
 	project, err := projectfixture.CreateConfiguredProject(ctx, world.Definition, definitionActor(admin), configmodel.CreateProjectInput{Name: "自动化事件项目", SpaceID: space.ID}, definition)
 	must(t, err)
-	must(t, world.Identity.GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
+	must(t, world.BootstrapTenantAdmin(ctx, admin.TenantID, admin.MemberID))
 	installation := installLinkTestApplication(t, world, admin, project, "事件执行身份", "editor",
 		automationkit.ExecutorScopes())
 	const ruleID = "one-generation"

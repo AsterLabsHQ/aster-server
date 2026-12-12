@@ -18,6 +18,7 @@ import (
 
 	"github.com/go-kratos/kratos/v3"
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
+	"github.com/google/uuid"
 	_ "github.com/jackc/pgx/v5/stdlib"
 
 	"ones.local/backend/internal/api"
@@ -57,7 +58,7 @@ func run(args []string) (runErr error) {
 	if len(args) != 0 {
 		command = args[0]
 	}
-	usage := operatorInputError("usage: ones [serve|run-workflow-jobs|relay-events|project-events|rebuild-event-projection|inspect-event-pipeline|deliver-events|run-automation|migrate|seed-demo|search-reindex [--project=ID]|bench-seed --scale=S|M|L|SQ6 --seed=N|bench-run --scenarios=... --duration=...|bench-write --duration=60s|bench-fast --seed=42|create-tenant SLUG NAME ADMIN_LOGIN ADMIN_NAME|issue-password-setup TENANT_ID MEMBER_ID|grant-tenant-admin TENANT_ID MEMBER_ID|grant-platform-admin TENANT_ID MEMBER_ID|import-holidays REGION YEAR FILE_PATH|bind-member-oidc TENANT_ID MEMBER_ID ISSUER SUBJECT]")
+	usage := operatorInputError("usage: ones [serve|run-workflow-jobs|relay-events|project-events|rebuild-event-projection|inspect-event-pipeline|deliver-events|run-automation|migrate|seed-demo|search-reindex [--project=ID]|bench-seed --scale=S|M|L|SQ6 --seed=N|bench-run --scenarios=... --duration=...|bench-write --duration=60s|bench-fast --seed=42|create-tenant SLUG NAME (--owner-email EMAIL|--owner-login LOGIN) --owner-name NAME|issue-password-setup (--email EMAIL|--phone PHONE|--tenant TENANT --member MEMBER)|create-platform-admin EMAIL NAME|set-account-contact USER_ID (--email EMAIL|--phone PHONE)|import-holidays REGION YEAR FILE_PATH]")
 	var reindexProject string
 	switch command {
 	case "serve", "run-workflow-jobs", "relay-events", "project-events", "rebuild-event-projection", "inspect-event-pipeline", "deliver-events", "run-automation", "migrate", "seed-demo":
@@ -75,16 +76,29 @@ func run(args []string) (runErr error) {
 		} else if len(args) != 1 {
 			return usage
 		}
-	case "grant-tenant-admin", "grant-platform-admin", "issue-password-setup":
+	case "create-platform-admin":
 		if len(args) != 3 {
+			return usage
+		}
+	case "issue-password-setup":
+		personal := len(args) == 3 && (args[1] == "--email" || args[1] == "--phone")
+		managed := len(args) == 5 && args[1] == "--tenant" && args[3] == "--member"
+		if !personal && !managed {
+			return usage
+		}
+	case "set-account-contact":
+		if len(args) != 4 || (args[2] != "--email" && args[2] != "--phone") {
+			return usage
+		}
+		if _, err := uuid.Parse(args[1]); err != nil {
 			return usage
 		}
 	case "import-holidays":
 		if len(args) != 4 {
 			return usage
 		}
-	case "create-tenant", "bind-member-oidc":
-		if len(args) != 5 {
+	case "create-tenant":
+		if len(args) != 7 || (args[3] != "--owner-email" && args[3] != "--owner-login") || args[5] != "--owner-name" {
 			return usage
 		}
 	default:
@@ -203,7 +217,11 @@ func run(args []string) (runErr error) {
 		return schema.Migrate(migrationContext, db, planning.SeedBuiltinHolidayCalendars)
 	case "seed-demo":
 		searchWriter := domainsearch.Writer()
-		return schema.SeedDemo(ctx, db,
+		seed := schema.SeedDemo
+		if cfg.HTTP.TenantAddresses.Single() {
+			seed = schema.SeedDemoForSingleTenant
+		}
+		return seed(ctx, db,
 			func(ctx context.Context, tx *sql.Tx) error {
 				return searchWriter.SeedDemoRecordDocuments(ctx, tx, schema.DemoTenantID, schema.DemoProjectID)
 			},
@@ -219,28 +237,41 @@ func run(args []string) (runErr error) {
 		fmt.Fprintf(os.Stdout, "search reindex: projects=%d records=%d catalog=%d\n", indexed.Projects, indexed.Records, indexed.Catalog)
 		return nil
 	case "create-tenant":
-		created, err := identities.CreateTenant(ctx, identity.CreateTenantInput{Slug: args[1], Name: args[2], AdminLogin: args[3], AdminName: args[4]})
+		input := identity.CreateTenantInput{Slug: args[1], Name: args[2], OwnerName: args[6], SingleTenant: cfg.HTTP.TenantAddresses.Single()}
+		if args[3] == "--owner-email" {
+			input.OwnerEmail = args[4]
+		} else {
+			input.OwnerLogin = args[4]
+		}
+		created, err := identities.CreateTenant(ctx, input)
 		if err != nil {
 			return err
 		}
-		fmt.Fprintf(os.Stdout, "tenant: %s\nmember: %s\n", created.TenantID, created.Setup.MemberID)
-		printPasswordSetup(os.Stdout, created.Setup)
-		return nil
+		fmt.Fprintf(os.Stdout, "tenant: %s\nmember: %s\n", created.TenantID, created.MemberID)
+		return printPasswordSetup(ctx, os.Stdout, identities, cfg.HTTP.TenantAddresses, created.Setup)
 	case "issue-password-setup":
-		setup, err := identities.OperatorPasswordSetup(ctx, args[1], args[2])
+		var setup identity.PasswordSetup
+		var err error
+		if args[1] == "--tenant" {
+			setup, err = identities.OperatorPasswordSetup(ctx, args[2], args[4])
+		} else {
+			setup, err = identities.OperatorPersonalPasswordSetup(ctx, strings.TrimPrefix(args[1], "--"), args[2])
+		}
 		if err != nil {
 			return err
 		}
-		printPasswordSetup(os.Stdout, setup)
-		return nil
-	case "grant-tenant-admin":
-		return identities.GrantTenantAdmin(ctx, args[1], args[2])
-	case "grant-platform-admin":
-		return identities.GrantPlatformAdmin(ctx, args[1], args[2])
+		return printPasswordSetup(ctx, os.Stdout, identities, cfg.HTTP.TenantAddresses, setup)
+	case "create-platform-admin":
+		created, err := identities.CreatePlatformAdmin(ctx, args[1], args[2])
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(os.Stdout, "account: %s\n", created.UserID)
+		return printPasswordSetup(ctx, os.Stdout, identities, cfg.HTTP.TenantAddresses, created.Setup)
+	case "set-account-contact":
+		return identities.SetAccountContact(ctx, uuid.MustParse(args[1]), strings.TrimPrefix(args[2], "--"), args[3])
 	case "import-holidays":
 		return importHolidayCalendarFile(ctx, planning.NewHolidayCalendarService(txManager), args[1], args[2], args[3])
-	case "bind-member-oidc":
-		return identities.BindMemberOIDC(ctx, args[1], args[2], args[3], args[4])
 	case "deliver-events":
 		return deliverEvents(processContext, db, openplatform.NewService(txManager), cfg)
 	case "relay-events":
@@ -269,11 +300,22 @@ func run(args []string) (runErr error) {
 	}
 }
 
-// The link is the path to append to the address where Ones is served; the secret stays in the
-// fragment, which browsers send neither to the server nor to other sites.
-func printPasswordSetup(output io.Writer, setup identity.PasswordSetup) {
-	fmt.Fprintf(output, "login: %s\npassword setup link: /#password-setup=%s\nexpires: %s\n",
-		setup.Login, setup.Token, setup.ExpiresAt.Format(time.RFC3339))
+// The setup secret remains in the URL fragment.
+func printPasswordSetup(ctx context.Context, output io.Writer, identities *identity.Service, addresses platformconfig.TenantAddresses, setup identity.PasswordSetup) error {
+	if setup.Token == "" {
+		return nil
+	}
+	origin := addresses.AccountOrigin()
+	if setup.TenantID != "" {
+		var err error
+		origin, err = identities.OrganizationOrigin(ctx, addresses, setup.TenantID)
+		if err != nil {
+			return err
+		}
+	}
+	_, err := fmt.Fprintf(output, "login: %s\npassword setup link: %s\nexpires: %s\n",
+		setup.Login, platformconfig.PasswordSetupURL(origin, setup.TenantID == "", setup.Token), setup.ExpiresAt.Format(time.RFC3339))
+	return err
 }
 
 type holidayCalendarImporter interface {
@@ -347,9 +389,10 @@ func telemetryConfigFromPlatform(role platformconfig.Role, cfg platformconfig.Te
 
 func serve(txManager *platformdb.TxManager, identities *identity.Service, crossSpace *crossspace.Service, cfg platformconfig.Config, fileStore filestore.Store) error {
 	webhookSigningKey := cfg.Webhook.SigningKey.Bytes()
-	memberLogin, err := loadMemberOIDC(cfg.OIDC, cfg.HTTP.PlainHTTP)
-	if err != nil {
-		return processFailure{operation: "configure_member_oidc", cause: err}
+	if cfg.HTTP.TenantAddresses.Single() {
+		if _, err := identities.SingleTenant(context.Background()); err != nil {
+			return processFailure{operation: "check_tenant_address_mode", cause: err}
+		}
 	}
 	channelConfig, err := readNotificationChannelConfig(webhookSigningKey, cfg.Webhook.NotificationWorkItemURLTemplate)
 	if err != nil {
@@ -365,31 +408,37 @@ func serve(txManager *platformdb.TxManager, identities *identity.Service, crossS
 	metricsReader := querymetrics.NewService(txManager)
 	workItemQueryReader := queryworkitem.NewService(txManager)
 	workItems := api.NewWorkItemService(txManager, crossSpace.Hooks(), domainworkitem.WithFileStore(fileStore))
+	channelConfig = channelConfig.WithOrganizationOrigin(notificationOrganizationOrigin(cfg.HTTP.TenantAddresses))
 	notifications := api.NewNotificationService(txManager, channelConfig, planning.LoadRegionalHolidayLookupTx, workItems.Pipeline())
 	domainworkitem.WithNotificationIntentReader(workitemkit.NotificationIntentReader{
 		Seed:           notifications.NotificationActionSeedTx,
 		CheckCandidate: notifications.CheckNotificationActionCandidateTx,
 	})(workItems)
 	apiConfig := api.Config{
-		PlainHTTP:         cfg.HTTP.PlainHTTP,
-		HealthCheck:       txManager.Ping,
-		WebhookSigningKey: webhookSigningKey,
-		MemberOIDC:        memberLogin,
-		Identity:          identities,
-		HolidayCalendars:  planningService,
-		Planning:          api.NewPlanningHTTPService(txManager, planningService),
-		OpenPlatform:      openPlatform,
-		Views:             viewsReader,
-		ViewsWrite:        api.NewViewsService(txManager, planning.LoadRegionalHolidayLookupTx, crossSpace.Hooks()),
-		Schedule:          scheduleReader,
-		Search:            searchReader,
-		SearchWriter:      searchWriter,
-		Panorama:          panoramaReader,
-		Metrics:           metricsReader,
-		WorkItemQuery:     workItemQueryReader,
-		Notifications:     notifications,
-		Automation:        api.AutomationHTTPService(api.NewAutomationService(txManager.DB())),
-		CrossSpace:        api.CrossSpaceHTTPService(crossSpace),
+		PlainHTTP:                     cfg.HTTP.PlainHTTP,
+		HealthCheck:                   txManager.Ping,
+		WebhookSigningKey:             webhookSigningKey,
+		TenantAddresses:               cfg.HTTP.TenantAddresses,
+		TenantLookup:                  identities,
+		MemberTokenIsHuman:            api.NewMemberTokenHumanCheck(txManager.DB()),
+		PlatformCalendarAuthorization: identities.RequirePlatformAdminSessionTx,
+		Identity:                      identities,
+		HolidayCalendars:              planningService,
+		Planning:                      api.NewPlanningHTTPService(txManager, planningService),
+		OpenPlatform:                  openPlatform,
+		Views:                         viewsReader,
+		ViewsWrite:                    api.NewViewsService(txManager, planning.LoadRegionalHolidayLookupTx, crossSpace.Hooks()),
+		Schedule:                      scheduleReader,
+		Search:                        searchReader,
+		SearchWriter:                  searchWriter,
+		Panorama:                      panoramaReader,
+		Metrics:                       metricsReader,
+		WorkItemQuery:                 workItemQueryReader,
+		Notifications:                 notifications,
+		Automation:                    api.AutomationHTTPService(api.NewAutomationService(txManager.DB())),
+		CrossSpace:                    api.CrossSpaceHTTPService(crossSpace),
+
+		TrustedAuthProxyCIDRs: cfg.HTTP.TrustedAuthProxyCIDRs,
 	}
 
 	server := kratoshttp.NewServer(kratoshttp.Address(cfg.HTTP.Addr), kratoshttp.Timeout(cfg.HTTP.Timeout),

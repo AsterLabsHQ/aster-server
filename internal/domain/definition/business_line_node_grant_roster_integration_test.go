@@ -53,7 +53,7 @@ func TestBusinessLineNodeGrantRosterOnPostgres(t *testing.T) {
 	_, err = update(saved.Revision, []definitionfixture.BusinessLineNodeGrant{initial, initial})
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_business_line_node_grants")
 
-	must(t, repo.Identity.GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
+	must(t, repo.BootstrapTenantAdmin(ctx, admin.TenantID, admin.MemberID))
 	_, err = repo.Identity.SetTenantMemberActive(ctx, testSubject(admin), admin.RequestID, initial.MemberID, false)
 	must(t, err)
 	noOp, err := update(saved.Revision, []definitionfixture.BusinessLineNodeGrant{initial})

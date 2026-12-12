@@ -10,6 +10,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"ones.local/backend/internal/platform/jobs"
 )
 
 const (
@@ -265,8 +267,19 @@ func (s *Service) CancelRecordImport(ctx context.Context, actor Actor, projectID
 			return RecordImportSession{}, conflict("record_import_not_cancelable", "导入任务已结束，无法取消")
 		}
 		result, _, err := s.projectRecordImportSession(ctx, actor, access, revision, row.session)
-		if err != nil || row.session.Status == RecordImportStatusCanceled {
-			return result, err
+		if err != nil {
+			return RecordImportSession{}, err
+		}
+		// The locked session UUID identifies one generation, including when
+		// backoff has cleared its token. Repeated cancellation is idempotent.
+		if row.session.QueuedAt != nil {
+			key := jobs.Key{Queue: recordImportQueue, TenantID: actor.TenantID(), ScopeID: projectID, ID: row.session.ID}
+			if err := jobs.SettleTx(ctx, tx, key); err != nil {
+				return RecordImportSession{}, err
+			}
+		}
+		if row.session.Status == RecordImportStatusCanceled {
+			return result, nil
 		}
 		res, err := tx.ExecContext(ctx, `UPDATE record_import_rows
 			SET execution_status = 'skipped',

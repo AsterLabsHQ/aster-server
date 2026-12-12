@@ -6,6 +6,7 @@ package planning
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"io"
@@ -17,6 +18,7 @@ import (
 	"strings"
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
+	"github.com/google/uuid"
 
 	"ones.local/backend/internal/authz"
 	domainplanning "ones.local/backend/internal/domain/planning"
@@ -42,8 +44,8 @@ var planningIdentifierPattern = regexp.MustCompile(`^[a-zA-Z0-9_.-]{1,128}$`)
 type HolidayCalendarStore interface {
 	ListHolidayCalendars(ctx context.Context, subject authz.Subject) ([]domainplanning.HolidayCalendarSummary, error)
 	HolidayCalendar(ctx context.Context, subject authz.Subject, region string, year int) (domainplanning.HolidayCalendar, error)
-	ReplaceHolidayCalendar(ctx context.Context, subject authz.Subject, region string, year int, input domainplanning.ReplaceHolidayCalendarInput) (domainplanning.HolidayCalendar, error)
-	DeleteHolidayCalendar(ctx context.Context, subject authz.Subject, region string, year int) error
+	ReplaceHolidayCalendar(ctx context.Context, authorize domainplanning.HolidayCalendarAuthority, region string, year int, input domainplanning.ReplaceHolidayCalendarInput) (domainplanning.HolidayCalendar, error)
+	DeleteHolidayCalendar(ctx context.Context, authorize domainplanning.HolidayCalendarAuthority, region string, year int) error
 }
 
 // WorkCalendarStore is the narrow domain interface for tenant work calendar routes.
@@ -325,22 +327,29 @@ func WithFailureLogger(logFn func(context.Context, string, string, error)) Optio
 }
 
 // Handler serves the planning bounded-context HTTP routes.
+type PlatformCalendarAuthorization func(context.Context, *sql.Tx, string) (uuid.UUID, error)
+
+func WithPlatformCalendarAuthorization(authorize PlatformCalendarAuthorization) Option {
+	return func(h *Handler) { h.authorizePlatformCalendar = authorize }
+}
+
 type Handler struct {
-	calendars        HolidayCalendarStore
-	workCalendars    WorkCalendarStore
-	planningTeams    PlanningTeamStore
-	workTime         WorkTimeStore
-	dateRuleBindings DateRuleBindingsStore
-	personalPlan     PersonalPlanStore
-	taskTemplates    TaskTemplatesStore
-	nodeTasks        NodeTasksStore
-	recordPlan       RecordPlanStore
-	planBaselines    PlanBaselinesStore
-	planDraft        RecordPlanDraftStore
-	crossProjectPlan CrossProjectPlanStore
-	planSchedule     RecordPlanScheduleStore
-	observeErrorCode func(context.Context, string)
-	logFailure       func(context.Context, string, string, error)
+	authorizePlatformCalendar PlatformCalendarAuthorization
+	calendars                 HolidayCalendarStore
+	workCalendars             WorkCalendarStore
+	planningTeams             PlanningTeamStore
+	workTime                  WorkTimeStore
+	dateRuleBindings          DateRuleBindingsStore
+	personalPlan              PersonalPlanStore
+	taskTemplates             TaskTemplatesStore
+	nodeTasks                 NodeTasksStore
+	recordPlan                RecordPlanStore
+	planBaselines             PlanBaselinesStore
+	planDraft                 RecordPlanDraftStore
+	crossProjectPlan          CrossProjectPlanStore
+	planSchedule              RecordPlanScheduleStore
+	observeErrorCode          func(context.Context, string)
+	logFailure                func(context.Context, string, string, error)
 }
 
 // NewHandler creates a planning HTTP handler.
@@ -366,12 +375,22 @@ func (h *Handler) Routes() []Route {
 			Entry:   authz.HTTPEntry{Method: http.MethodGet, Path: "/open/v1/holiday-calendars/{region}/{year}", Credentials: authz.MemberCredentials},
 			Handler: h.holidayCalendar,
 		},
+	}
+}
+
+type AccountRoute struct {
+	Entry   authz.HTTPEntry
+	Handler func(kratoshttp.Context, string, string) error
+}
+
+func (h *Handler) AccountRoutes() []AccountRoute {
+	return []AccountRoute{
 		{
-			Entry:   authz.HTTPEntry{Method: http.MethodPut, Path: "/open/v1/holiday-calendars/{region}/{year}", Credentials: authz.MemberCredentials},
+			Entry:   authz.HTTPEntry{Method: http.MethodPut, Path: "/open/v1/holiday-calendars/{region}/{year}", Credentials: authz.CredentialAccountSession},
 			Handler: h.replaceHolidayCalendar,
 		},
 		{
-			Entry:   authz.HTTPEntry{Method: http.MethodDelete, Path: "/open/v1/holiday-calendars/{region}/{year}", Credentials: authz.MemberCredentials},
+			Entry:   authz.HTTPEntry{Method: http.MethodDelete, Path: "/open/v1/holiday-calendars/{region}/{year}", Credentials: authz.CredentialAccountSession},
 			Handler: h.deleteHolidayCalendar,
 		},
 	}
@@ -404,7 +423,7 @@ func (h *Handler) holidayCalendar(ctx kratoshttp.Context, subject authz.Subject,
 	return ctx.JSON(http.StatusOK, calendar)
 }
 
-func (h *Handler) replaceHolidayCalendar(ctx kratoshttp.Context, subject authz.Subject, requestID string) error {
+func (h *Handler) replaceHolidayCalendar(ctx kratoshttp.Context, requestID, raw string) error {
 	region := ctx.Vars().Get("region")
 	year, ok := h.parseHolidayYearParam(ctx)
 	if !ok {
@@ -417,14 +436,14 @@ func (h *Handler) replaceHolidayCalendar(ctx kratoshttp.Context, subject authz.S
 	if h.calendars == nil {
 		return h.handleError(ctx, requestID, errors.New("holiday calendar service not configured"))
 	}
-	calendar, err := h.calendars.ReplaceHolidayCalendar(ctx, subject, region, year, input)
+	calendar, err := h.calendars.ReplaceHolidayCalendar(ctx, h.calendarAuthority(raw), region, year, input)
 	if err != nil {
 		return h.handleError(ctx, requestID, err)
 	}
 	return ctx.JSON(http.StatusOK, calendar)
 }
 
-func (h *Handler) deleteHolidayCalendar(ctx kratoshttp.Context, subject authz.Subject, requestID string) error {
+func (h *Handler) deleteHolidayCalendar(ctx kratoshttp.Context, requestID, raw string) error {
 	region := ctx.Vars().Get("region")
 	year, ok := h.parseHolidayYearParam(ctx)
 	if !ok {
@@ -433,11 +452,20 @@ func (h *Handler) deleteHolidayCalendar(ctx kratoshttp.Context, subject authz.Su
 	if h.calendars == nil {
 		return h.handleError(ctx, requestID, errors.New("holiday calendar service not configured"))
 	}
-	if err := h.calendars.DeleteHolidayCalendar(ctx, subject, region, year); err != nil {
+	if err := h.calendars.DeleteHolidayCalendar(ctx, h.calendarAuthority(raw), region, year); err != nil {
 		return h.handleError(ctx, requestID, err)
 	}
 	ctx.Response().WriteHeader(http.StatusNoContent)
 	return nil
+}
+
+func (h *Handler) calendarAuthority(raw string) domainplanning.HolidayCalendarAuthority {
+	if h.authorizePlatformCalendar == nil {
+		return nil
+	}
+	return func(ctx context.Context, tx *sql.Tx) (uuid.UUID, error) {
+		return h.authorizePlatformCalendar(ctx, tx, raw)
+	}
 }
 
 func (h *Handler) parseHolidayYearParam(ctx kratoshttp.Context) (int, bool) {

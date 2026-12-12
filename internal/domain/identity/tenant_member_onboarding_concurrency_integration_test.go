@@ -2,184 +2,176 @@ package identity_test
 
 import (
 	"context"
+	"crypto/sha256"
+	"errors"
 	"net/http"
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgconn"
+
+	"ones.local/backend/internal/authz"
 	domainidentity "ones.local/backend/internal/domain/identity"
 	platformdb "ones.local/backend/internal/platform/db"
-	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
+	"ones.local/backend/internal/platform/errs"
 	"ones.local/backend/internal/testworld/pgfixture"
 )
 
-func TestConcurrentTenantMemberOnboardingOnPostgres(t *testing.T) {
-	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
-	defer cancel()
-	db := pgfixture.OpenWithTracer(t, ctx, pgfixture.BackendPIDTracer{})
-	identities := domainidentity.NewService(platformdb.NewTxManager(db))
-	leader := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID}
-	follower := otherTenantAdmin(t, db)
-	const issuer, subject = "https://identity.example.test/parallel-onboarding", "shared-new-subject"
-	const leaderName, followerName = "First onboarding name", "Second onboarding name"
-
-	raceCtx, cancelRace := context.WithTimeout(ctx, 15*time.Second)
-	defer cancelRace()
-	barrier, err := db.BeginTx(raceCtx, nil)
-	mustIdentity(t, err)
-	defer barrier.Rollback()
-	var barrierPID int32
-	mustIdentity(t, barrier.QueryRowContext(raceCtx, `SELECT pg_backend_pid()`).Scan(&barrierPID))
-	// Identity lookups can proceed, but binding inserts must wait for the test.
-	_, err = barrier.ExecContext(raceCtx, `LOCK TABLE member_oidc_identities IN SHARE MODE`)
-	mustIdentity(t, err)
-
-	type outcome struct {
-		member domainidentity.TenantMember
-		err    error
-	}
-	type onboarding struct {
-		pid    int32
-		result <-chan outcome
-	}
-	start := func(actor testworld.Actor, name string) onboarding {
-		t.Helper()
-		pids := make(chan int32, 1)
-		results := make(chan outcome, 1)
-		go func() {
-			requestCtx := pgfixture.WithBackendPIDTrace(raceCtx, pids)
-			member, err := identities.CreateTenantMember(requestCtx, identitySubjectForTest(actor), actor.RequestID, domainidentity.CreateTenantMemberInput{
-				Kind: domainidentity.MemberKindHuman, Name: name, Issuer: issuer, Subject: subject,
-			})
-			results <- outcome{member, err}
-		}()
-		select {
-		case pid := <-pids:
-			return onboarding{pid, results}
-		case result := <-results:
-			t.Fatalf("onboarding in %q finished before a backend was observed: %v", actor.TenantID, result.err)
-		case <-raceCtx.Done():
-			t.Fatalf("onboarding in %q did not start: %v", actor.TenantID, raceCtx.Err())
-		}
-		return onboarding{}
-	}
-	waitForBlock := func(write onboarding, blockers ...int32) {
-		t.Helper()
-		ticker := time.NewTicker(10 * time.Millisecond)
-		defer ticker.Stop()
-		for {
-			var blocked bool
-			mustIdentity(t, db.QueryRowContext(raceCtx, `SELECT pg_blocking_pids($1) && $2::int[]`, write.pid, blockers).Scan(&blocked))
-			if blocked {
-				return
-			}
-			select {
-			case result := <-write.result:
-				t.Fatalf("backend %d finished before reaching its expected lock: %v", write.pid, result.err)
-			case <-raceCtx.Done():
-				t.Fatalf("backend %d did not wait on the expected lock: %v", write.pid, raceCtx.Err())
-			case <-ticker.C:
-			}
-		}
-	}
-	readOutcome := func(write onboarding) domainidentity.TenantMember {
-		t.Helper()
-		select {
-		case result := <-write.result:
-			mustIdentity(t, result.err)
-			return result.member
-		case <-raceCtx.Done():
-			t.Fatalf("backend %d did not finish after the barrier opened: %v", write.pid, raceCtx.Err())
-		}
-		return domainidentity.TenantMember{}
-	}
-
-	first := start(leader, leaderName)
-	waitForBlock(first, barrierPID)
-	second := start(follower, followerName)
-	// Without identity serialization the second insert also reaches the table
-	// barrier. With serialization it waits on the first onboarding transaction.
-	waitForBlock(second, barrierPID, first.pid)
-	mustIdentity(t, barrier.Commit())
-	firstMember, secondMember := readOutcome(first), readOutcome(second)
-	if firstMember.TenantID != leader.TenantID || secondMember.TenantID != follower.TenantID ||
-		firstMember.ID == secondMember.ID || !firstMember.Active || !secondMember.Active ||
-		firstMember.TenantAdmin || secondMember.TenantAdmin ||
-		firstMember.Name != leaderName || secondMember.Name != leaderName {
-		t.Fatalf("onboarding did not create independent memberships with the original profile: %+v and %+v", firstMember, secondMember)
-	}
-	_, err = identities.CreateTenantMember(ctx, identitySubjectForTest(follower), follower.RequestID, domainidentity.CreateTenantMemberInput{Kind: domainidentity.MemberKindHuman, Name: followerName, Issuer: issuer, Subject: subject})
-	requireIdentityError(t, err, http.StatusConflict, "tenant_member_already_exists")
-
-	var accounts, bindings, memberships, matchingMemberships int
-	mustIdentity(t, db.QueryRowContext(ctx, `WITH binding AS (
-		SELECT user_id FROM member_oidc_identities WHERE (issuer,subject)=($1,$2)
-	), memberships AS (
-		SELECT tenant_id,id FROM tenant_members WHERE user_id IN (SELECT user_id FROM binding)
-	)
-	SELECT (SELECT count(*) FROM users WHERE name IN ($3,$4)),
-		(SELECT count(*) FROM binding),
-		(SELECT count(*) FROM memberships),
-		(SELECT count(*) FROM memberships WHERE (tenant_id,id) IN (($5,$6),($7,$8)))`,
-		issuer, subject, leaderName, followerName,
-		leader.TenantID, firstMember.ID, follower.TenantID, secondMember.ID).
-		Scan(&accounts, &bindings, &memberships, &matchingMemberships))
-	if accounts != 1 || bindings != 1 || memberships != 2 || matchingMemberships != 2 {
-		t.Fatalf("unexpected onboarding rows: accounts=%d bindings=%d memberships=%d expected memberships=%d",
-			accounts, bindings, memberships, matchingMemberships)
-	}
-}
-
-func TestPasswordSetupWaitsForConcurrentTenantAttachmentOnPostgres(t *testing.T) {
+func TestManagedAccountCannotBeAttachedAcrossTenantsOnPostgres(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
 	db := pgfixture.Open(t, ctx)
 	identities := domainidentity.NewService(platformdb.NewTxManager(db))
-	local := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID}
-	foreign := otherTenantAdmin(t, db)
-	input := domainidentity.CreateTenantMemberInput{Kind: domainidentity.MemberKindHuman, Name: "Shared person", Login: "shared.person",
-		Issuer: "https://identity.example.test/parallel-password-setup", Subject: "existing-account"}
-	member, err := identities.CreateTenantMember(ctx, identitySubjectForTest(local), local.RequestID, input)
+	created, err := identities.CreateTenant(ctx, domainidentity.CreateTenantInput{
+		Slug: "managed-scope", Name: "Managed scope", OwnerName: "Scope owner", OwnerLogin: "scope-owner",
+	})
 	mustIdentity(t, err)
-	setup, err := identities.IssuePasswordSetup(ctx, identitySubjectForTest(local), member.ID)
-	mustIdentity(t, err)
-	input.Login = ""
-
-	raceCtx, cancelRace := context.WithTimeout(ctx, 15*time.Second)
-	defer cancelRace()
-	barrier, err := db.BeginTx(raceCtx, nil)
-	mustIdentity(t, err)
-	defer barrier.Rollback()
-	var barrierPID int
-	mustIdentity(t, barrier.QueryRowContext(raceCtx, `SELECT pg_backend_pid()`).Scan(&barrierPID))
-	// Stop the new membership just before its transaction can commit.
-	_, err = barrier.ExecContext(raceCtx, `LOCK TABLE tenant_member_audit_events IN SHARE MODE`)
-	mustIdentity(t, err)
-
-	onboarded := make(chan error, 1)
-	go func() {
-		_, err := identities.CreateTenantMember(raceCtx, identitySubjectForTest(foreign), foreign.RequestID, input)
-		onboarded <- err
-	}()
-	onboardingPID := pgfixture.WaitForBlockedStatement(t, raceCtx, db, barrierPID, "INSERT INTO tenant_member_audit_events", onboarded)
-	redeemed := make(chan error, 1)
-	go func() {
-		_, err := identities.CompletePasswordSetup(raceCtx, setup.Token, "a sufficiently long password")
-		redeemed <- err
-	}()
-	// Token preflight and the account-locking transaction can use different connections.
-	pgfixture.WaitForBlockedStatement(t, raceCtx, db, onboardingPID, "FROM users WHERE id = $1 FOR NO KEY UPDATE", redeemed)
-	mustIdentity(t, barrier.Commit())
-	select {
-	case err := <-onboarded:
+	var userID uuid.UUID
+	mustIdentity(t, db.QueryRowContext(ctx, `SELECT user_id FROM tenant_members WHERE (tenant_id,id)=($1,$2)`,
+		created.TenantID, created.MemberID).Scan(&userID))
+	otherTenant := otherTenantAdmin(t, db).TenantID
+	thirdTenant := otherTenantAdmin(t, db).TenantID
+	// These fixtures use direct SQL to verify the invariant independently of the domain.
+	results := make(chan error, 2)
+	start := make(chan struct{})
+	for _, tenantID := range []string{otherTenant, thirdTenant} {
+		memberID, err := uuid.NewV7()
 		mustIdentity(t, err)
-	case <-raceCtx.Done():
-		t.Fatal(raceCtx.Err())
+		go func() {
+			<-start
+			_, err := db.ExecContext(ctx, `INSERT INTO tenant_members (tenant_id,id,user_id) VALUES ($1,$2,$3)`,
+				tenantID, memberID.String(), userID)
+			results <- err
+		}()
 	}
-	select {
-	case err := <-redeemed:
-		requireIdentityError(t, err, http.StatusNotFound, "invalid_password_setup")
-	case <-raceCtx.Done():
-		t.Fatal(raceCtx.Err())
+	close(start)
+	for range 2 {
+		var sqlError *pgconn.PgError
+		if err := <-results; !errors.As(err, &sqlError) || sqlError.Code != "23514" {
+			t.Fatalf("managed-account attachment should fail in the database: %v", err)
+		}
+	}
+	var count int
+	mustIdentity(t, db.QueryRowContext(ctx, `SELECT count(*) FROM tenant_members WHERE user_id=$1`, userID).Scan(&count))
+	if count != 1 {
+		t.Fatalf("managed account has %d memberships", count)
+	}
+	_, err = db.ExecContext(ctx, `UPDATE users SET managed_by_tenant_id=NULL WHERE id=$1`, userID)
+	var sqlError *pgconn.PgError
+	if !errors.As(err, &sqlError) || sqlError.Code != "23514" {
+		t.Fatalf("managed-account ownership changed: %v", err)
+	}
+}
+
+func TestTenantOwnersCannotConcurrentlyDemoteEachOtherOnPostgres(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	db := pgfixture.Open(t, ctx)
+	identities := domainidentity.NewService(platformdb.NewTxManager(db))
+	first, err := identities.CreateTenant(ctx, domainidentity.CreateTenantInput{
+		Slug: "owner-race", Name: "Owner race", OwnerName: "First owner", OwnerLogin: "owner-first",
+	})
+	mustIdentity(t, err)
+	owner, err := authz.NewMemberSubject(first.TenantID, first.MemberID)
+	mustIdentity(t, err)
+	const password = "owner role change test password"
+	firstSession, err := identities.CompleteMemberPasswordSetup(ctx, first.TenantID, first.Setup.Token, password)
+	mustIdentity(t, err)
+	_, err = identities.SetTenantMemberRole(ctx, owner, "last-demotion", owner.MemberID(), "member", firstSession.Token)
+	requireIdentityError(t, err, http.StatusConflict, "last_tenant_owner")
+	_, err = identities.SetTenantMemberActive(ctx, owner, "last-disable", owner.MemberID(), false)
+	requireIdentityError(t, err, http.StatusConflict, "last_tenant_owner")
+
+	second, err := identities.CreateTenantMember(ctx, owner, "create-second", domainidentity.CreateTenantMemberInput{
+		Kind: domainidentity.MemberKindHuman, Name: "Second owner", Login: "owner-second",
+	})
+	mustIdentity(t, err)
+	secondActor, err := authz.NewMemberSubject(first.TenantID, second.ID)
+	mustIdentity(t, err)
+	setup, err := identities.IssuePasswordSetup(ctx, owner, second.ID)
+	mustIdentity(t, err)
+	secondSession, err := identities.CompleteMemberPasswordSetup(ctx, first.TenantID, setup.Token, password)
+	mustIdentity(t, err)
+	_, err = identities.SetTenantMemberRole(ctx, owner, "grant-admin", second.ID, "admin", firstSession.Token)
+	mustIdentity(t, err)
+	_, err = identities.SetTenantMemberActive(ctx, secondActor, "admin-disable-owner", owner.MemberID(), false)
+	requireIdentityError(t, err, http.StatusForbidden, "tenant_owner_required")
+	_, err = identities.SetTenantMemberRole(ctx, secondActor, "admin-role-change", second.ID, "owner", secondSession.Token)
+	requireIdentityError(t, err, http.StatusForbidden, "tenant_owner_required")
+
+	digest := sha256.Sum256([]byte(firstSession.Token))
+	execIdentity(t, ctx, db, `UPDATE member_sessions SET authenticated_at=created_at-interval '20 minutes' WHERE digest=$1`, digest[:])
+	_, err = identities.SetTenantMemberRole(ctx, owner, "stale-recent", second.ID, "owner", firstSession.Token)
+	requireIdentityError(t, err, http.StatusForbidden, "recent_authentication_required")
+	execIdentity(t, ctx, db, `UPDATE member_sessions SET authenticated_at=created_at WHERE digest=$1`, digest[:])
+	_, err = identities.SetTenantMemberRole(ctx, owner, "grant-owner", second.ID, "owner", firstSession.Token)
+	mustIdentity(t, err)
+
+	results := make(chan error, 2)
+	start := make(chan struct{})
+	for _, command := range []struct {
+		actor  authz.Subject
+		target string
+		token  string
+	}{
+		{owner, second.ID, firstSession.Token},
+		{secondActor, owner.MemberID(), secondSession.Token},
+	} {
+		go func() {
+			<-start
+			_, err := identities.SetTenantMemberRole(ctx, command.actor, "race-demotion", command.target, "member", command.token)
+			results <- err
+		}()
+	}
+	close(start)
+	var succeeded int
+	for range 2 {
+		if err := <-results; err == nil {
+			succeeded++
+		} else {
+			public, ok := errs.As(err)
+			if !ok || public.Code != "tenant_owner_required" {
+				t.Fatalf("loser should no longer be authorized: %v", err)
+			}
+		}
+	}
+	var owners, audits int
+	mustIdentity(t, db.QueryRowContext(ctx, `SELECT
+		(SELECT count(*) FROM tenant_admins WHERE tenant_id=$1 AND role='owner'),
+		(SELECT count(*) FROM tenant_member_audit_events WHERE tenant_id=$1 AND request_id='race-demotion'
+			AND action='role_changed' AND changed_fields=ARRAY['tenantRole'])`, first.TenantID).Scan(&owners, &audits))
+	if succeeded != 1 || owners != 1 || audits != 1 {
+		t.Fatalf("role race left %d successes, %d owners, and %d audit events", succeeded, owners, audits)
+	}
+}
+
+func TestSingleTenantConcurrentProvisioningOnPostgres(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	db := openIdentityTestDB(t, ctx)
+	identities := domainidentity.NewService(platformdb.NewTxManager(db))
+	results := make(chan error, 2)
+	start := make(chan struct{})
+	for _, slug := range []string{"single-first", "single-second"} {
+		go func() {
+			<-start
+			_, err := identities.CreateTenant(ctx, domainidentity.CreateTenantInput{
+				Slug: slug, Name: "Single tenant", OwnerLogin: "single-owner", OwnerName: "Single owner", SingleTenant: true,
+			})
+			results <- err
+		}()
+	}
+	close(start)
+	var successes int
+	for range 2 {
+		if err := <-results; err == nil {
+			successes++
+		} else {
+			requireIdentityError(t, err, http.StatusConflict, "single_tenant_limit")
+		}
+	}
+	if successes != 1 {
+		t.Fatalf("single mode provisioned %d tenants", successes)
 	}
 }

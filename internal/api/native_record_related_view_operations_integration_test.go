@@ -33,7 +33,7 @@ func TestRecordRelatedViewOperationsOnPostgres(t *testing.T) {
 	crossSpace := repo.CrossSpace
 	admin := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID}
 	member := testworld.Actor{TenantID: admin.TenantID, MemberID: "zhou"}
-	must(t, repo.Identity.GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
+	must(t, repo.BootstrapTenantAdmin(ctx, admin.TenantID, admin.MemberID))
 	const viewID, relationID, slot = "mapped-view", "local-followup", "peer-followup"
 	mapped := func(id, kind string, mappings ...configmodel.ProjectRelatedViewColumnMapping) configmodel.ProjectRelatedViewColumn {
 		return configmodel.ProjectRelatedViewColumn{Kind: "field", ID: id, Name: id, FieldKind: kind, Mappings: mappings}

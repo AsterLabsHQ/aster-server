@@ -40,7 +40,7 @@ func TestRecordBatchTransitionOnPostgres(t *testing.T) {
 
 	const workflow, target = "hotfix", "closed"
 	const privateOld, privateNew = "private-batch-evidence-old", "private-batch-evidence-new"
-	must(t, world.Identity.GrantTenantAdmin(ctx, owner.TenantID, owner.MemberID))
+	must(t, world.BootstrapTenantAdmin(ctx, owner.TenantID, owner.MemberID))
 	privateReaders, err := world.Identity.CreateTenantPermissionGroup(ctx, identityTestSubject(t, owner), owner.RequestID, identitycontract.CreateTenantPermissionGroupInput{
 		Name: "Private transition field readers", MemberIDs: []string{owner.MemberID},
 	})

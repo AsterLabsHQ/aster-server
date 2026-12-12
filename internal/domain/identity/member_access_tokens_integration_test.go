@@ -63,7 +63,14 @@ func TestIdentityMemberAccessTokenLifecycleOnPostgres(t *testing.T) {
 	if agentToken.IssuedBy != adminID || agentToken.ExpiresAt == nil || !agentToken.ExpiresAt.After(agentToken.CreatedAt) {
 		t.Fatalf("unexpected agent token record: %+v", agentToken.MemberAccessToken)
 	}
-	subject, err := service.ResolveMemberAccessToken(ctx, agentToken.Token)
+	_, err = service.ResolveMemberAccessToken(ctx, foreignTenant, agentToken.Token)
+	requireIdentityError(t, err, http.StatusUnauthorized, "invalid_member_access_token")
+	untouched, err := service.MemberAccessTokens(ctx, agent, agentID)
+	mustIdentity(t, err)
+	if len(untouched) != 1 || untouched[0].LastUsedAt != nil {
+		t.Fatalf("wrong-tenant token attempt changed last used: %+v", untouched)
+	}
+	subject, err := service.ResolveMemberAccessToken(ctx, tenantID, agentToken.Token)
 	mustIdentity(t, err)
 	if subject != agent {
 		t.Fatalf("agent token resolved to %+v", subject)
@@ -77,22 +84,22 @@ func TestIdentityMemberAccessTokenLifecycleOnPostgres(t *testing.T) {
 	execIdentity(t, ctx, conn, `UPDATE tenant_members SET disabled_at=clock_timestamp() WHERE (tenant_id,id)=($1,$2)`, tenantID, agentID)
 	_, err = service.Me(ctx, agent)
 	requireIdentityError(t, err, http.StatusForbidden, "tenant_membership_required")
-	_, err = service.ResolveMemberAccessToken(ctx, agentToken.Token)
+	_, err = service.ResolveMemberAccessToken(ctx, tenantID, agentToken.Token)
 	requireIdentityError(t, err, http.StatusUnauthorized, "invalid_member_access_token")
 	execIdentity(t, ctx, conn, `UPDATE tenant_members SET disabled_at=NULL WHERE (tenant_id,id)=($1,$2)`, tenantID, agentID)
-	_, err = service.ResolveMemberAccessToken(ctx, agentToken.Token)
+	_, err = service.ResolveMemberAccessToken(ctx, tenantID, agentToken.Token)
 	mustIdentity(t, err)
 	err = service.RevokeMemberAccessToken(ctx, admin, agentID, humanToken.ID)
 	requireIdentityError(t, err, http.StatusNotFound, "member_access_token_not_found")
 	mustIdentity(t, service.RevokeMemberAccessToken(ctx, admin, agentID, agentToken.ID))
-	_, err = service.ResolveMemberAccessToken(ctx, agentToken.Token)
+	_, err = service.ResolveMemberAccessToken(ctx, tenantID, agentToken.Token)
 	requireIdentityError(t, err, http.StatusUnauthorized, "invalid_member_access_token")
 
-	_, err = service.ResolveMemberAccessToken(ctx, humanToken.Token)
+	_, err = service.ResolveMemberAccessToken(ctx, tenantID, humanToken.Token)
 	mustIdentity(t, err)
 	execIdentity(t, ctx, conn, `UPDATE users SET status='suspended', suspended_at=clock_timestamp()
 		WHERE id=(SELECT user_id FROM tenant_members WHERE (tenant_id,id)=($1,$2))`, tenantID, personID)
-	_, err = service.ResolveMemberAccessToken(ctx, humanToken.Token)
+	_, err = service.ResolveMemberAccessToken(ctx, tenantID, humanToken.Token)
 	requireIdentityError(t, err, http.StatusUnauthorized, "invalid_member_access_token")
 	humanTokens, err := service.MemberAccessTokens(ctx, admin, personID)
 	mustIdentity(t, err)
@@ -100,10 +107,17 @@ func TestIdentityMemberAccessTokenLifecycleOnPostgres(t *testing.T) {
 		t.Fatalf("expected the suspension trigger to revoke the token, got %+v", humanTokens)
 	}
 
-	err = service.GrantPlatformAdmin(ctx, tenantID, agentID)
-	requireIdentityError(t, err, http.StatusConflict, "member_user_required")
-	mustIdentity(t, service.GrantPlatformAdmin(ctx, tenantID, adminID))
-	mustIdentity(t, service.GrantPlatformAdmin(ctx, tenantID, adminID))
+	const adminEmail = "access-token-admin@example.test"
+	execIdentity(t, ctx, conn, `INSERT INTO account_contacts (user_id,kind,normalized_value,verified_at)
+		SELECT user_id,'email',$3,statement_timestamp() FROM tenant_members WHERE (tenant_id,id)=($1,$2)`,
+		tenantID, adminID, adminEmail)
+	firstGrant, err := service.CreatePlatformAdmin(ctx, adminEmail, "Platform administrator")
+	mustIdentity(t, err)
+	secondGrant, err := service.CreatePlatformAdmin(ctx, adminEmail, "Platform administrator")
+	mustIdentity(t, err)
+	if firstGrant.UserID != secondGrant.UserID {
+		t.Fatal("granting platform authority changed the personal account")
+	}
 	var grantCount int
 	mustIdentity(t, conn.QueryRowContext(ctx, `SELECT count(*) FROM platform_admins pa
 		JOIN tenant_members m ON m.user_id=pa.user_id WHERE (m.tenant_id,m.id)=($1,$2)`, tenantID, adminID).Scan(&grantCount))

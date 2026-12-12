@@ -54,7 +54,7 @@ func TestDefinitionSpaceProjectTemplateOnPostgres(t *testing.T) {
 
 func seedDefinitionTemplateScenarioMembers(t *testing.T, ctx context.Context, db *sql.DB) {
 	t.Helper()
-	_, err := db.ExecContext(ctx, `INSERT INTO tenants (id, name) VALUES ('legacy', '旧组织'), ('other', '其他组织');
+	_, err := db.ExecContext(ctx, `INSERT INTO tenants (id, name, slug) VALUES ('legacy', '旧组织', 'legacy'), ('other', '其他组织', 'other');
 		WITH fixture (tenant_id, member_id, user_id, name) AS (VALUES
 			('legacy', 'owner', '019b76da-a805-7a87-858d-5ed207400001'::uuid, '负责人'),
 			('legacy', 'editor', '019b76da-a805-7a87-858d-5ed207400002'::uuid, '编辑员'),

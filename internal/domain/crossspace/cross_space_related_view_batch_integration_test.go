@@ -25,7 +25,7 @@ func TestCrossSpaceRelatedViewBatchOnPostgres(t *testing.T) {
 	crossSpace := world.CrossSpace
 	admin := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID}
 	member := testworld.Actor{TenantID: admin.TenantID, MemberID: "zhou"}
-	must(t, world.Identity.GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
+	must(t, world.BootstrapTenantAdmin(ctx, admin.TenantID, admin.MemberID))
 	const viewID, slot = "deliveries", "peer-deliveries"
 	sourceSpace, err := world.Definition.CreateSpace(ctx, definitionActor(admin), "批量关联来源")
 	must(t, err)
@@ -151,7 +151,7 @@ func TestCrossSpaceRelatedViewBatchOnPostgres(t *testing.T) {
 	}
 	application := func(scopes []string) testworld.Actor {
 		t.Helper()
-		token, err := world.OpenPlatform.IssueApplicationToken(ctx, installation.ClientID, installation.ClientSecret, scopes)
+		token, err := world.OpenPlatform.IssueApplicationToken(ctx, installation.Installation.TenantID, installation.ClientID, installation.ClientSecret, scopes)
 		must(t, err)
 		actor, err := resolveOpenPlatformTestPrincipal(ctx, world, token.AccessToken)
 		must(t, err)

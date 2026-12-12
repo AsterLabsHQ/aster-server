@@ -29,7 +29,7 @@ type Service interface {
 	SetApplicationProjectGrant(context.Context, authz.Subject, string, string, string, string) (domain.ApplicationProjectGrant, error)
 	RemoveApplicationProjectGrant(context.Context, authz.Subject, string, string, string) error
 	ApplicationIdentity(context.Context, authz.InstallationBearer) (domain.ApplicationIdentity, error)
-	IssueApplicationToken(context.Context, string, string, []string) (domain.ApplicationAccessToken, error)
+	IssueApplicationToken(context.Context, string, string, string, []string) (domain.ApplicationAccessToken, error)
 	ResolveApplicationToken(context.Context, string) (authz.InstallationBearer, error)
 	EventSubscriptions(context.Context, domain.EventActor, string) ([]domain.EventSubscription, error)
 	CreateEventSubscription(context.Context, domain.EventActor, domain.CreateEventSubscriptionInput) (domain.EventSubscription, error)
@@ -45,6 +45,7 @@ type Service interface {
 // Hooks connect the adapter to request validation and access reporting at the
 // HTTP composition root.
 type Hooks struct {
+	Organization        func(context.Context, *http.Request) (string, error)
 	ReadJSON            func(kratoshttp.Context, any) bool
 	ValidIdentifier     func(string) bool
 	LimitRequestBody    func(kratoshttp.Context, int64) io.ReadCloser

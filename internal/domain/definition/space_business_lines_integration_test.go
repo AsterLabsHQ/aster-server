@@ -14,7 +14,7 @@ func TestSpaceBusinessLineDirectoryAndNodeGrantsInDomainOnPostgres(t *testing.T)
 	ctx := t.Context()
 	db := openDefinitionTestDB(t)
 	const tenant = "business-line-tenant"
-	execDefinition(t, db, `INSERT INTO tenants (id, name) VALUES ($1,$1)`, tenant)
+	execDefinition(t, db, `INSERT INTO tenants (id, name, slug) VALUES ($1, $1, $1)`, tenant)
 	admin := seedDefinitionMember(t, db, tenant, "business-line-admin")
 	target := seedDefinitionMember(t, db, tenant, "business-line-target")
 	service := definition.NewService(platformdb.NewTxManager(db))

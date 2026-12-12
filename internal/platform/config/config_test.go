@@ -113,17 +113,16 @@ func TestRoleDefaultsAndOverridesAcrossAllProcessRoles(t *testing.T) {
 
 func TestServeOverridesAndPoolClamping(t *testing.T) {
 	cfg, err := Load(RoleServe, envFromMap(map[string]string{
-		"ONES_DATABASE_URL":           "postgres://ones:unit-fixture-pass@127.0.0.1:5432/ones_test?sslmode=disable",
-		"ONES_DB_MAX_OPEN_CONNS":      "4",
-		"ONES_DB_CONN_MAX_LIFETIME":   "45m",
-		"ONES_DB_CONN_MAX_IDLE_TIME":  "2m",
-		"ONES_DB_CONNECT_TIMEOUT":     "12s",
-		"ONES_HTTP_ADDR":              "127.0.0.1:9090",
-		"ONES_HTTP_TIMEOUT":           "25s",
-		"ONES_PLAIN_HTTP":             "1",
-		"ONES_WORKFLOW_JOBS":          "external",
-		"ONES_WEBHOOK_SIGNING_KEY":    validTestWebhookKey(),
-		"ONES_OIDC_DISCOVERY_TIMEOUT": "7s",
+		"ONES_DATABASE_URL":          "postgres://ones:unit-fixture-pass@127.0.0.1:5432/ones_test?sslmode=disable",
+		"ONES_DB_MAX_OPEN_CONNS":     "4",
+		"ONES_DB_CONN_MAX_LIFETIME":  "45m",
+		"ONES_DB_CONN_MAX_IDLE_TIME": "2m",
+		"ONES_DB_CONNECT_TIMEOUT":    "12s",
+		"ONES_HTTP_ADDR":             "127.0.0.1:9090",
+		"ONES_HTTP_TIMEOUT":          "25s",
+		"ONES_PLAIN_HTTP":            "1",
+		"ONES_WORKFLOW_JOBS":         "external",
+		"ONES_WEBHOOK_SIGNING_KEY":   validTestWebhookKey(),
 	}))
 	if err != nil {
 		t.Fatalf("Load(serve) failed: %v", err)
@@ -137,8 +136,8 @@ func TestServeOverridesAndPoolClamping(t *testing.T) {
 	if cfg.HTTP.Addr != "127.0.0.1:9090" || cfg.HTTP.Timeout != 25*time.Second || !cfg.HTTP.PlainHTTP {
 		t.Fatalf("unexpected HTTP config: %+v", cfg.HTTP)
 	}
-	if cfg.Serve.InlineWorkflowJobs || cfg.Webhook.SigningKey.Len() != 32 || cfg.OIDC.DiscoveryTimeout != 7*time.Second {
-		t.Fatalf("unexpected serve overrides: inline=%t keyLen=%d oidc=%v", cfg.Serve.InlineWorkflowJobs, cfg.Webhook.SigningKey.Len(), cfg.OIDC.DiscoveryTimeout)
+	if cfg.Serve.InlineWorkflowJobs || cfg.Webhook.SigningKey.Len() != 32 {
+		t.Fatalf("unexpected serve overrides: inline=%t keyLen=%d", cfg.Serve.InlineWorkflowJobs, cfg.Webhook.SigningKey.Len())
 	}
 }
 
@@ -196,17 +195,12 @@ func TestValidationDiagnosticsAndRoleIsolation(t *testing.T) {
 
 func TestSecretRedactionInFormattingJSONAndLogs(t *testing.T) {
 	dbPasswordFixture := strings.Repeat("p", 12) + "-fixture"
-	oidcTokenFixture := strings.Repeat("o", 12) + "-fixture"
 	rawKey := validTestWebhookKey()
 	dsn := fmt.Sprintf("postgres://ones:%s@db.internal:5432/ones_prod?sslmode=require&password=%s", dbPasswordFixture, dbPasswordFixture)
 
 	cfg, err := Load(RoleServe, envFromMap(map[string]string{
 		"ONES_DATABASE_URL":        dsn,
 		"ONES_WEBHOOK_SIGNING_KEY": rawKey,
-		"ONES_OIDC_ISSUER":         "https://idp.example",
-		"ONES_OIDC_CLIENT_ID":      "ones-client",
-		"ONES_OIDC_CLIENT_SECRET":  oidcTokenFixture,
-		"ONES_OIDC_REDIRECT_URL":   "https://ones.example/open/v1/auth/oidc/callback",
 	}))
 	if err != nil {
 		t.Fatalf("Load(serve) failed: %v", err)
@@ -230,7 +224,7 @@ func TestSecretRedactionInFormattingJSONAndLogs(t *testing.T) {
 		{"slog", logBuf.String()},
 		{"redactedDSN", cfg.Database.RedactedURL()},
 	} {
-		for _, secret := range []string{dbPasswordFixture, oidcTokenFixture, rawKey} {
+		for _, secret := range []string{dbPasswordFixture, rawKey} {
 			if strings.Contains(output.text, secret) {
 				t.Errorf("%s leaked secret %q: %s", output.name, secret, output.text)
 			}

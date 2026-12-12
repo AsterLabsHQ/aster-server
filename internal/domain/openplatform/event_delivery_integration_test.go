@@ -56,7 +56,7 @@ func newEventTenantTestFixture(t *testing.T, ctx context.Context, conn *sql.DB, 
 	id := credential.Installation.ID
 	_, err = service.SetApplicationProjectGrant(ctx, owner, "grant-events-project", id, project, "viewer")
 	mustOpenPlatform(t, err)
-	token, err := service.IssueApplicationToken(ctx, credential.ClientID, credential.ClientSecret, nil)
+	token, err := service.IssueApplicationToken(ctx, credential.Installation.TenantID, credential.ClientID, credential.ClientSecret, nil)
 	mustOpenPlatform(t, err)
 	bearer, err := service.ResolveApplicationToken(ctx, token.AccessToken)
 	mustOpenPlatform(t, err)

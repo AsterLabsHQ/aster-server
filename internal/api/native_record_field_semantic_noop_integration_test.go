@@ -16,7 +16,7 @@ func TestUnchangedStructuredFieldsNoOpPatchOnPostgres(t *testing.T) {
 	db := openViewIntegrationDB(t, ctx)
 	repo := projectfixture.New(db)
 	admin := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID}
-	must(t, repo.Identity.GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
+	must(t, repo.BootstrapTenantAdmin(ctx, admin.TenantID, admin.MemberID))
 
 	space, err := repo.Definition.CreateSpace(ctx, definitionActorForAPITest(t, admin), "语义比较空间")
 	must(t, err)

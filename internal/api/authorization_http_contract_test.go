@@ -140,18 +140,18 @@ func documentedHTTPAuthorization(t *testing.T, operation openAPIHTTPAuthorizatio
 	t.Helper()
 	if len(requirements) == 0 {
 		switch operation.OperationID {
-		case "createPasswordSession":
+		case "getAccountEnter":
+			operation.assertRequiredQueryParameters(t, "state")
+			return authz.CredentialAnonymous, nil
+		case "createPasswordSession", "createAccountSession":
 			operation.assertBodyFields(t, "application/json", "login", "password")
 			return authz.CredentialPassword, nil
-		case "inspectPasswordSetup":
+		case "inspectPasswordSetup", "inspectAccountPasswordSetup":
 			operation.assertBodyFields(t, "application/json", "token")
 			return authz.CredentialPasswordSetupToken, nil
-		case "completePasswordSetup":
+		case "completePasswordSetup", "completeAccountPasswordSetup":
 			operation.assertBodyFields(t, "application/json", "token", "password")
 			return authz.CredentialPasswordSetupToken, nil
-		case "logoutMemberProviderSession":
-			operation.assertBodyFields(t, "application/x-www-form-urlencoded", "logout_token")
-			return authz.CredentialOIDCLogoutToken, nil
 		default:
 			return authz.CredentialAnonymous, nil
 		}
@@ -174,9 +174,11 @@ func documentedHTTPAuthorization(t *testing.T, operation openAPIHTTPAuthorizatio
 				credentials |= authz.CredentialMemberSession
 			case "applicationClientSecret":
 				credentials |= authz.CredentialInstallationSecret
-			case "oidcBrowserCookie":
-				operation.assertRequiredQueryParameters(t, "state", "code")
-				credentials |= authz.CredentialOIDCBrowserExchange
+			case "accountSessionCookie":
+				credentials |= authz.CredentialAccountSession
+			case "signInBrowserCookie":
+				operation.assertBodyFields(t, "application/x-www-form-urlencoded", "state", "ticket")
+				credentials |= authz.CredentialSignInTicket
 			case "applicationOAuth":
 				credentials |= authz.CredentialInstallationToken
 				scopeAlternatives = append(scopeAlternatives, scopes)
@@ -264,6 +266,18 @@ func TestAuthorizationHTTPBoundariesRejectUnacceptedCredentials(t *testing.T) {
 				}
 				if response.Code != expectedStatus || !strings.Contains(response.Body.String(), expectedCode) {
 					t.Errorf("%s %s with a member access token returned %d, %s", entry.Method, entry.Path, response.Code, response.Body)
+				}
+			}
+		case authz.CredentialAccountSession:
+			for _, token := range []string{"", "Bearer " + testToken, "Bearer " + oauthTestAccessToken} {
+				request := httptest.NewRequest(entry.Method, path, nil)
+				if token != "" {
+					request.Header.Set("Authorization", token)
+				}
+				response := httptest.NewRecorder()
+				server.ServeHTTP(response, request)
+				if response.Code != http.StatusUnauthorized {
+					t.Errorf("%s %s accepted non-account credentials: %d", entry.Method, entry.Path, response.Code)
 				}
 			}
 		case authz.MemberOrInstallationCredentials:

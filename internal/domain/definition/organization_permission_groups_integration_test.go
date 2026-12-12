@@ -26,8 +26,8 @@ func TestOrganizationPermissionGroupsOnPostgres(t *testing.T) {
 	inherited := testworld.Actor{TenantID: owner.TenantID, MemberID: "zhou"}
 	explicit := testworld.Actor{TenantID: owner.TenantID, MemberID: "chen"}
 	outside := testworld.Actor{TenantID: owner.TenantID, MemberID: "lin"}
-	must(t, repo.Identity.GrantTenantAdmin(ctx, owner.TenantID, owner.MemberID))
-	must(t, repo.Identity.GrantTenantAdmin(ctx, foreign.TenantID, foreign.MemberID))
+	must(t, repo.BootstrapTenantAdmin(ctx, owner.TenantID, owner.MemberID))
+	must(t, repo.BootstrapTenantAdmin(ctx, foreign.TenantID, foreign.MemberID))
 
 	empty, err := repo.Identity.OrganizationDirectory(ctx, testSubject(owner))
 	must(t, err)

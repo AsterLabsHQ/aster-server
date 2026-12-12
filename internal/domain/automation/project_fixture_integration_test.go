@@ -95,7 +95,7 @@ func installLinkTestApplication(t *testing.T, world *projectfixture.World, owner
 ) openplatformfixture.ApplicationInstallationCredential {
 	t.Helper()
 	ctx, subject := t.Context(), actorSubject(owner)
-	must(t, world.Identity.GrantTenantAdmin(ctx, owner.TenantID, owner.MemberID))
+	must(t, world.BootstrapTenantAdmin(ctx, owner.TenantID, owner.MemberID))
 	app, err := world.OpenPlatform.CreateApplication(ctx, subject, owner.RequestID, openplatformfixture.CreateApplicationInput{Name: name, Visibility: "private", Scopes: scopes})
 	must(t, err)
 	credential, err := world.OpenPlatform.InstallApplication(ctx, subject, owner.RequestID, openplatformfixture.InstallApplicationInput{ApplicationID: app.ID, Scopes: scopes})
@@ -113,7 +113,7 @@ func installStatusAutomationApp(t *testing.T, world *projectfixture.World, admin
 func issueEventTestPrincipal(t *testing.T, world *projectfixture.World, credential openplatformfixture.ApplicationInstallationCredential, scopes []string) testworld.Actor {
 	t.Helper()
 	ctx := t.Context()
-	token, err := world.OpenPlatform.IssueApplicationToken(ctx, credential.ClientID, credential.ClientSecret, scopes)
+	token, err := world.OpenPlatform.IssueApplicationToken(ctx, credential.Installation.TenantID, credential.ClientID, credential.ClientSecret, scopes)
 	must(t, err)
 	bearer, err := world.OpenPlatform.ResolveApplicationToken(ctx, token.AccessToken)
 	must(t, err)

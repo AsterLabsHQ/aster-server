@@ -38,8 +38,8 @@ func TestEventSubscriptionsOnPostgres(t *testing.T) {
 	owner := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID, RequestID: "integration"}
 	otherOwner := otherTenantAdmin(t, db)
 	otherOwner.RequestID = "foreign-event-tenant"
-	must(t, world.Identity.GrantTenantAdmin(ctx, owner.TenantID, owner.MemberID))
-	must(t, world.Identity.GrantTenantAdmin(ctx, otherOwner.TenantID, otherOwner.MemberID))
+	must(t, world.BootstrapTenantAdmin(ctx, owner.TenantID, owner.MemberID))
+	must(t, world.BootstrapTenantAdmin(ctx, otherOwner.TenantID, otherOwner.MemberID))
 	scopes := []string{"events:read", "events:manage"}
 	definition, err := world.OpenPlatform.CreateApplication(ctx, identityTestSubject(t, owner), owner.RequestID, openplatform.CreateApplicationInput{Name: "应用订阅验证", Visibility: "shared", Scopes: scopes})
 	must(t, err)
@@ -59,7 +59,7 @@ func TestEventSubscriptionsOnPostgres(t *testing.T) {
 		Kind: identity.MemberKindAgent, Name: "Tenant-only event administrator",
 	})
 	must(t, err)
-	must(t, world.Identity.GrantTenantAdmin(ctx, owner.TenantID, tenantOnly.ID))
+	must(t, world.BootstrapTenantAdmin(ctx, owner.TenantID, tenantOnly.ID))
 	tenantOnlyAdmin := testworld.Actor{TenantID: owner.TenantID, MemberID: tenantOnly.ID}
 	_, err = world.OpenPlatform.EventSubscriptions(ctx, testSubscriptionActor(t, tenantOnlyAdmin), first.project.ID)
 	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
@@ -219,7 +219,7 @@ func TestWebhookDeliveryLeasesAndRevocationOnPostgres(t *testing.T) {
 	db := pgfixture.Open(t, ctx)
 	world := projectfixture.New(db)
 	owner := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID, RequestID: "integration"}
-	must(t, world.Identity.GrantTenantAdmin(ctx, owner.TenantID, owner.MemberID))
+	must(t, world.BootstrapTenantAdmin(ctx, owner.TenantID, owner.MemberID))
 	scopes := []string{"events:read", "events:manage"}
 	definition, err := world.OpenPlatform.CreateApplication(ctx, identityTestSubject(t, owner), owner.RequestID, openplatform.CreateApplicationInput{Name: "Webhook 验证应用", Visibility: "private", Scopes: scopes})
 	must(t, err)
@@ -444,7 +444,7 @@ func installEventTestApplication(t *testing.T, world *projectfixture.World, owne
 func issueEventTestPrincipal(t *testing.T, world *projectfixture.World, credential openplatform.ApplicationInstallationCredential, scopes []string) testworld.Actor {
 	t.Helper()
 	ctx := t.Context()
-	token, err := world.OpenPlatform.IssueApplicationToken(ctx, credential.ClientID, credential.ClientSecret, scopes)
+	token, err := world.OpenPlatform.IssueApplicationToken(ctx, credential.Installation.TenantID, credential.ClientID, credential.ClientSecret, scopes)
 	must(t, err)
 	actor, err := resolveApplicationTestActor(ctx, world.OpenPlatform, token.AccessToken)
 	must(t, err)

@@ -215,7 +215,7 @@ func TestRecordPlanScheduleAroundMilestoneOnPostgres(t *testing.T) {
 		})
 		must(t, err)
 	}
-	must(t, repo.Identity.GrantTenantAdmin(ctx, admin.TenantID, editor.MemberID))
+	must(t, repo.BootstrapTenantAdmin(ctx, admin.TenantID, editor.MemberID))
 	_, err = repo.Definition.SetProjectMember(ctx, definitionActorForTest(admin), project.ID, editor.MemberID, "admin")
 	must(t, err)
 	assignPrepare(editor.MemberID)
