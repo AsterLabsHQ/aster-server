@@ -29,7 +29,7 @@
 
 ## 客户端流程
 
-以下地址均相对 `/open/v1/projects/{projectId}/`。字段及错误见 [OpenAPI](../api/openapi.yaml)。上传要求项目写权。应用还需要 `work_items:write`，撤销后重新授予的安装不能继续使用旧会话。
+以下地址均相对 `/open/v1/projects/{projectId}/`。字段及错误见 [OpenAPI](../api/openapi.yaml)。上传要求项目写权。应用还需要 `work_items:write`，撤销后重新授予的安装不能继续使用旧会话。普通 agent 成员令牌只允许读取已挂载附件，仍须满足记录和字段读取权限。查询上传状态需要项目写权，因此与发起、签片、完成和取消上传一样，不向该令牌开放。
 
 1. 以 `Idempotency-Key` 请求 `POST file-uploads`，提交单段 `fileName`、正整数 `sizeBytes` 和整件小写十六进制 `sha256`。收到 202 后保存 `id`。同键同参可重试，换参返回 409。批量入口 `POST file-uploads:batch` 每次最多 100 项，每项携带 `clientId` 和 `idempotencyKey`，逐项结算。
 2. 轮询 `GET file-uploads/{id}` 至 `uploading`。按服务器的 `partBytes` 切分，通常为 16 MiB。片号从 1 连续递增，仅末片允许更短。大文件会自动增大分片，最多 10000 片，每片最多 1 GiB。小文件也使用单片 MPU。

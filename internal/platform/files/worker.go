@@ -12,31 +12,127 @@ import (
 )
 
 type task struct {
+	deadline                                            time.Time
 	tenant, project, id, state, queue, key, mpu, digest string
 	size, revision                                      int64
 	used                                                bool
 	manifest                                            []byte
 }
 
-const candidateSQL = `WITH candidates AS (
- SELECT tenant_id,project_id,id,state,object_key,mpu_id,size_bytes,sha256,revision,sealed_parts,created_at,
- CASE WHEN state='discarding' THEN 'file_gc'
-      WHEN expires_at<=statement_timestamp() THEN 'file_expire'
-      WHEN state='opening' THEN 'file_open'
-      WHEN state='sealing' THEN 'file_seal'
-      WHEN state='verifying' THEN 'file_verify' END AS queue
- FROM file_uploads
- WHERE state NOT IN ('committed','discarded')
- AND (state<>'discarding' OR delete_after<=statement_timestamp())
-)
-SELECT tenant_id,project_id,id,state,queue,object_key,COALESCE(mpu_id,''),size_bytes,encode(sha256,'hex'),revision,sealed_parts
-FROM candidates u WHERE queue IS NOT NULL AND ($1='' OR queue=$1)
- AND NOT EXISTS (SELECT FROM background_job_leases l WHERE
- l.tenant_id=u.tenant_id AND l.scope_id=u.project_id AND l.job_key=u.id::text
- AND l.queue_kind IN ('file_open','file_seal','file_verify','file_gc','file_expire')
- AND (l.leased_until>statement_timestamp() OR
- (l.queue_kind=u.queue AND (l.blocked_at IS NOT NULL OR l.available_at>statement_timestamp()))))
-ORDER BY created_at,id LIMIT 1`
+const candidateSQL = `SELECT u.tenant_id,u.project_id,u.id,u.state,q.queue,u.object_key,COALESCE(u.mpu_id,''),
+ u.size_bytes,encode(u.sha256,'hex'),u.revision,u.sealed_parts,u.expires_at
+ FROM file_uploads u
+ CROSS JOIN LATERAL (SELECT CASE
+   WHEN u.state='discarding' THEN 'file_gc'
+   WHEN u.expires_at<=statement_timestamp() THEN 'file_expire'
+   WHEN u.state='opening' THEN 'file_open'
+   WHEN u.state='sealing' THEN 'file_seal'
+   WHEN u.state='verifying' THEN 'file_verify' END AS queue) q
+ WHERE u.state NOT IN ('committed','discarded') AND q.queue IS NOT NULL AND ($1='' OR q.queue=$1)
+ AND (q.queue='file_expire' OR u.job_ready_at<=statement_timestamp())
+ AND (u.state<>'discarding' OR u.delete_after<=statement_timestamp())
+ ORDER BY u.created_at,u.id LIMIT 1 FOR UPDATE OF u SKIP LOCKED`
+
+func (t *task) jobKey() jobs.Key {
+	return jobs.Key{Queue: t.queue, TenantID: t.tenant, ScopeID: t.project, ID: t.id}
+}
+
+// The caller holds the upload row. One UUID never re-enters a stage. Closing
+// a generation also settles tokenless retries, while retaining any dead letters.
+// GC is a different generation and must be allowed to retry until confirmed.
+func discardTx(ctx context.Context, tx *sql.Tx, tenant, project, id, reason, current string) error {
+	_, err := tx.ExecContext(ctx, `UPDATE file_uploads SET state='discarding',failure_code=$4,
+ delete_after=greatest(delete_after,clock_timestamp()),job_ready_at=clock_timestamp(),revision=revision+1
+ WHERE tenant_id=$1 AND project_id=$2 AND id=$3`, tenant, project, id, reason)
+	if err != nil {
+		return err
+	}
+	for _, q := range []string{"file_open", "file_seal", "file_verify", "file_expire"} {
+		if q == current {
+			continue
+		} // the worker must fence its own result
+		if err := jobs.SettleTx(ctx, tx, jobs.Key{Queue: q, TenantID: tenant, ScopeID: project, ID: id}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// job_ready_at is a polling hint derived exclusively from jobs results.
+// ClaimTx remains authoritative. Record a deletion grace period before any
+// Create or Complete can leave this process, even if cancellation wins later.
+func (t *task) schedule(ctx context.Context, tx *sql.Tx, ready *time.Time, starting bool) error {
+	_, err := tx.ExecContext(ctx, `UPDATE file_uploads SET job_ready_at=$4,
+ delete_after=CASE WHEN $5 AND state IN ('opening','sealing') THEN clock_timestamp()+interval '2 minutes' ELSE delete_after END
+ WHERE tenant_id=$1 AND project_id=$2 AND id=$3`, t.tenant, t.project, t.id, ready, starting)
+	return err
+}
+
+func (t *task) claim(ctx context.Context, db *sql.DB, store *jobs.Store, queue string) (*jobs.Lease, error) {
+	ctx, cancel := jobs.AdmissionContext(ctx)
+	defer cancel()
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	err = tx.QueryRowContext(ctx, candidateSQL, queue).Scan(&t.tenant, &t.project, &t.id, &t.state, &t.queue, &t.key, &t.mpu, &t.size, &t.digest, &t.revision, &t.manifest, &t.deadline)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if t.queue == "file_expire" || t.queue == "file_gc" {
+		t.deadline = time.Time{}
+	}
+	lease, err := store.ClaimTx(ctx, tx, t.jobKey(), t.deadline)
+	if err != nil || lease == nil {
+		return nil, err
+	}
+	if t.queue == "file_expire" {
+		if err := discardTx(ctx, tx, t.tenant, t.project, t.id, "expired", t.queue); err != nil {
+			return nil, err
+		}
+		if err := store.Complete(ctx, tx, lease); err != nil {
+			return nil, err
+		}
+	} else if err := t.schedule(ctx, tx, &lease.LeasedUntil, true); err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	return lease, nil
+}
+
+func (t *task) renew(ctx context.Context, db *sql.DB, store *jobs.Store, lease *jobs.Lease) error {
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var expires time.Time
+	err = tx.QueryRowContext(ctx, `SELECT expires_at FROM file_uploads
+ WHERE (tenant_id,project_id,id,state,revision)=($1,$2,$3,$4,$5) FOR UPDATE`, t.tenant, t.project, t.id, t.state, t.revision).Scan(&expires)
+	if errors.Is(err, sql.ErrNoRows) {
+		return jobs.ErrLeaseLost
+	}
+	if err != nil {
+		return err
+	}
+	if t.queue == "file_gc" {
+		expires = time.Time{}
+	}
+	until, err := store.RenewTx(ctx, tx, lease, expires)
+	if err != nil {
+		return err
+	}
+	if err = t.schedule(ctx, tx, &until, false); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
 
 // Queues keeps long streaming verification independent of short admission jobs.
 func (c Client) Queues(db *sql.DB) []jobs.Queue {
@@ -54,35 +150,31 @@ func (c Client) Queues(db *sql.DB) []jobs.Queue {
 func (c Client) RunNext(ctx context.Context, db *sql.DB) (bool, error) { return c.run(ctx, db, "") }
 
 func (c Client) run(ctx context.Context, db *sql.DB, queue string) (bool, error) {
+	return c.runWithStore(ctx, db, queue, jobs.NewStore(db, jobs.Policy{MaxAttempts: 4}))
+}
+
+func (c Client) runWithStore(ctx context.Context, db *sql.DB, queue string, store *jobs.Store) (bool, error) {
 	if c.Store == nil {
 		return false, unavailable(nil)
 	}
 	var t task
-	err := db.QueryRowContext(ctx, candidateSQL, queue).Scan(&t.tenant, &t.project, &t.id, &t.state, &t.queue, &t.key, &t.mpu, &t.size, &t.digest, &t.revision, &t.manifest)
-	if errors.Is(err, sql.ErrNoRows) {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	store := jobs.NewStore(db, jobs.Policy{MaxAttempts: 4})
-	lease, err := store.Claim(ctx, jobs.Key{Queue: t.queue, TenantID: t.tenant, ScopeID: t.project, ID: t.id})
+	lease, err := t.claim(ctx, db, store, queue)
 	if err != nil || lease == nil {
 		return false, err
 	}
-	attempt, stop := store.KeepAlive(ctx, lease)
-	defer stop()
-	// A poller may have read a stale candidate before another worker committed.
-	var current bool
-	err = db.QueryRowContext(attempt, `SELECT EXISTS(SELECT FROM file_uploads WHERE tenant_id=$1 AND project_id=$2 AND id=$3 AND revision=$4 AND state=$5)`,
-		t.tenant, t.project, t.id, t.revision, t.state).Scan(&current)
-	if err != nil {
-		return false, err
+	if t.queue == "file_expire" {
+		return true, nil
 	}
-	if !current {
-		return false, store.Release(ctx, lease)
+	if !t.deadline.IsZero() {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithDeadline(ctx, t.deadline)
+		defer cancel()
 	}
+	attempt, stop := jobs.KeepAlive(ctx, 15*time.Second, func(heartbeat context.Context) error {
+		return t.renew(heartbeat, db, store, lease)
+	})
 	opErr := t.perform(attempt, c.Store)
+	stop()
 	settle, cancel := jobs.SettlementContext(ctx)
 	defer cancel()
 	tx, err := db.BeginTx(settle, nil)
@@ -95,50 +187,49 @@ func (c Client) run(ctx context.Context, db *sql.DB, queue string) (bool, error)
 			return false, err
 		}
 	}
-	var revision int64
-	var expired bool
-	if err = tx.QueryRowContext(settle, `SELECT revision, expires_at<=clock_timestamp(),charge='used' FROM file_uploads
- WHERE tenant_id=$1 AND project_id=$2 AND id=$3 FOR UPDATE`, t.tenant, t.project, t.id).Scan(&revision, &expired, &t.used); err != nil {
+	err = tx.QueryRowContext(settle, `SELECT charge='used' FROM file_uploads
+ WHERE (tenant_id,project_id,id,state,revision)=($1,$2,$3,$4,$5) FOR UPDATE`,
+		t.tenant, t.project, t.id, t.state, t.revision).Scan(&t.used)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, jobs.ErrLeaseLost
+	}
+	if err != nil {
 		return false, err
 	}
-	complete := true
-	if revision == t.revision {
-		reason := ""
-		switch {
-		case expired && t.queue != "file_gc":
-			reason = "expired"
-		case t.queue != "file_gc" && errors.Is(opErr, filestore.ErrIntegrityMismatch):
-			reason = "integrity_mismatch"
-		case opErr != nil:
-			failure, e := store.FailTx(settle, tx, lease, "file_storage_failed")
-			if e != nil {
-				return false, e
-			}
-			complete = false
-			if failure.Blocked && t.queue != "file_gc" {
-				reason = "storage_failed"
-			}
+
+	mismatch := t.queue != "file_gc" && errors.Is(opErr, filestore.ErrIntegrityMismatch)
+	if opErr != nil && !mismatch {
+		failure, err := store.FailTx(settle, tx, lease, "file_storage_failed")
+		if err != nil {
+			return false, err
 		}
-		if reason != "" {
-			_, err = tx.ExecContext(settle, `UPDATE file_uploads SET state='discarding',failure_code=$4,delete_after=clock_timestamp(),revision=revision+1
- WHERE tenant_id=$1 AND project_id=$2 AND id=$3`, t.tenant, t.project, t.id, reason)
-		} else if opErr == nil {
-			err = t.finish(settle, tx)
+		if failure.Blocked && t.queue != "file_gc" {
+			err = discardTx(settle, tx, t.tenant, t.project, t.id, "storage_failed", t.queue)
+		} else {
+			err = t.schedule(settle, tx, failure.NextAttemptAt, false)
 		}
 		if err != nil {
 			return false, err
 		}
-	}
-	if complete {
-		if err = store.Complete(settle, tx, lease); err != nil {
+		if err = tx.Commit(); err != nil {
 			return false, err
 		}
+		return true, errors.New("file storage attempt failed")
+	}
+
+	if mismatch {
+		err = discardTx(settle, tx, t.tenant, t.project, t.id, "integrity_mismatch", t.queue)
+	} else {
+		err = t.finish(settle, tx)
+	}
+	if err != nil {
+		return false, err
+	}
+	if err = store.Complete(settle, tx, lease); err != nil {
+		return false, err
 	}
 	if err = tx.Commit(); err != nil {
 		return false, err
-	}
-	if opErr != nil && !complete {
-		return true, errors.New("file storage attempt failed")
 	}
 	return true, nil
 }
@@ -157,8 +248,6 @@ func (t *task) perform(ctx context.Context, store filestore.Store) error {
 	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 	switch t.queue {
-	case "file_expire":
-		return nil
 	case "file_open":
 		if finder, ok := store.(filestore.UploadFinder); ok {
 			ids, err := finder.ListUploads(ctx, t.key)
@@ -167,7 +256,9 @@ func (t *task) perform(ctx context.Context, store filestore.Store) error {
 			}
 			if len(ids) > 0 {
 				t.mpu = ids[0]
-				return abortAll(ctx, store, t.key, ids[1:])
+				// Only a fenced, persisted choice can distinguish a duplicate.
+				// Leave other MPUs to reconciliation after that choice commits.
+				return nil
 			}
 		}
 		id, err := store.Create(ctx, t.key)
@@ -248,7 +339,7 @@ func (t *task) finish(ctx context.Context, tx *sql.Tx) error {
 		return err
 	}
 	next := map[string]string{"file_open": "uploading", "file_seal": "verifying", "file_verify": "verified"}[t.queue]
-	_, err := tx.ExecContext(ctx, `UPDATE file_uploads SET state=$4,mpu_id=NULLIF($5,''),
+	_, err := tx.ExecContext(ctx, `UPDATE file_uploads SET state=$4,mpu_id=NULLIF($5,''),job_ready_at=clock_timestamp(),delete_after=NULL,
  verified_at=CASE WHEN $4='verified' THEN clock_timestamp() ELSE verified_at END,revision=revision+1
  WHERE tenant_id=$1 AND project_id=$2 AND id=$3`, t.tenant, t.project, t.id, next, t.mpu)
 	return err

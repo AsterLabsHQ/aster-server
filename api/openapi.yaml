@@ -9502,7 +9502,10 @@ paths:
       operationId: getFileUpload
       tags: [Records]
       summary: Read upload progress and accepted parts
-      description: Only the original uploader with current project write access can manage this upload. Installations must retain the same project grant. While uploading, missingParts lists the numbers still needed.
+      description: |
+        Only the original uploader with current project write access can manage this upload. Installations must retain the same project grant.
+        Agent member tokens receive 403 agent_token_read_only on all file upload operations, including this status check.
+        While uploading, missingParts lists the numbers still needed.
       security:
         - bearerAuth: []
         - memberSessionCookie: []
@@ -9632,6 +9635,7 @@ paths:
       summary: Issue a direct download URL for a readable attachment
       description: |
         The work item must be active and visible to the caller. A currently readable attachment field must still reference the file.
+        Agent member tokens may request a download under the same record and field permissions.
         A previously issued URL expires after at most 60 seconds. A transfer started before expiration can complete.
         A new request for an expired URL or a reconnect after expiration requires a new grant from this operation.
       security:

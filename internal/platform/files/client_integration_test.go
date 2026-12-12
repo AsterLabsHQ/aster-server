@@ -22,6 +22,7 @@ type bucket struct {
 	created, aborted, deleted int
 	open, exists              bool
 	afterOpen                 func()
+	afterDelete               func()
 	beforeList                func()
 	failDelete                bool
 	delayAbort                bool
@@ -79,6 +80,9 @@ func (b *bucket) Delete(context.Context, string) error {
 		return errors.New("transient")
 	}
 	b.exists = false
+	if b.afterDelete != nil {
+		b.afterDelete()
+	}
 	return nil
 }
 
@@ -191,7 +195,7 @@ func TestFileLostLeaseAndCanceledOpenOnPostgres(t *testing.T) {
 		id := f.create(t)
 		f.b.afterOpen = func() {
 			if lose {
-				f.exec(t, `UPDATE background_job_leases SET leased_until=clock_timestamp()-interval '1 second' WHERE job_key=$1`, id)
+				time.Sleep(100 * time.Millisecond) // exceed the short policy's lease
 				return
 			}
 			if err := f.Cancel(ctx, id); err != nil {
@@ -202,7 +206,7 @@ func TestFileLostLeaseAndCanceledOpenOnPostgres(t *testing.T) {
 			}
 		}
 		if lose {
-			if _, err := f.RunNext(ctx, f.db); !errors.Is(err, jobs.ErrLeaseLost) {
+			if _, err := f.RunWithPolicy(ctx, f.db, jobs.Policy{LeaseDuration: 50 * time.Millisecond}); !errors.Is(err, jobs.ErrLeaseLost) {
 				t.Fatalf("unfenced completion: %v", err)
 			}
 			f.step(t) // recover the original multipart ID
@@ -210,7 +214,10 @@ func TestFileLostLeaseAndCanceledOpenOnPostgres(t *testing.T) {
 				t.Fatal(err)
 			}
 		} else {
-			f.step(t)
+			if _, err := f.RunNext(ctx, f.db); !errors.Is(err, jobs.ErrLeaseLost) {
+				t.Fatalf("canceled open settled: %v", err)
+			}
+			f.exec(t, `UPDATE file_uploads SET delete_after=now() WHERE id=$1`, id)
 		}
 		f.quota(t, 7, 0)
 		f.step(t)
@@ -258,12 +265,12 @@ func TestFileCleanupRetriesAndExpiryOnPostgres(t *testing.T) {
 		t.Fatalf("unexpected failure state: %+v %v", u, err)
 	}
 	f.b.failDelete = true
-	if _, err = f.RunNext(ctx, f.db); err == nil {
+	if _, err = f.RunWithPolicy(ctx, f.db, jobs.Policy{RetryBase: time.Millisecond, MaxAttempts: 4}); err == nil {
 		t.Fatal("failed deletion reported as success")
 	}
 	f.quota(t, 7, 0)
 	f.b.failDelete = false
-	f.exec(t, `UPDATE background_job_leases SET available_at=now() WHERE job_key=$1`, id)
+	time.Sleep(10 * time.Millisecond)
 	f.step(t)
 	f.quota(t, 0, 0)
 	if f.b.exists || f.b.deleted != 2 {
@@ -317,20 +324,22 @@ func TestFileCleanupDeadLetterKeepsChargeOnPostgres(t *testing.T) {
 	if err := f.Cancel(ctx, id); err != nil {
 		t.Fatal(err)
 	}
-	for range 4 {
-		if _, err := f.RunNext(ctx, f.db); err == nil {
+	for i := range 4 {
+		if _, err := f.RunWithPolicy(ctx, f.db, jobs.Policy{RetryBase: time.Millisecond, MaxAttempts: 4}); err == nil {
 			t.Fatal("unconfirmed abort settled successfully")
 		}
 		f.quota(t, 7, 0)
-		if worked, err := f.RunNext(ctx, f.db); worked || err != nil {
-			t.Fatal("ignored retry backoff")
+		var ready sql.NullTime
+		if err := f.db.QueryRowContext(ctx, `SELECT job_ready_at FROM file_uploads WHERE id=$1`, id).Scan(&ready); err != nil || ready.Valid != (i < 3) {
+			t.Fatalf("unexpected retry after failure %d: %v %v", i+1, ready, err)
 		}
-		f.exec(t, `UPDATE background_job_leases SET available_at=now() WHERE job_key=$1`, id)
+		time.Sleep(10 * time.Millisecond)
 	}
-	var blocked bool
-	if err := f.db.QueryRowContext(ctx, `SELECT attempts=4 AND blocked_at IS NOT NULL FROM background_job_leases
-		WHERE queue_kind='file_gc' AND job_key=$1`, id).Scan(&blocked); err != nil || !blocked {
-		t.Fatalf("GC not blocked: %v", err)
+	if err := f.Cancel(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	if lease := f.probe(t, id, "file_gc"); lease != nil {
+		t.Fatal("GC dead letter was cleared")
 	}
 	if worked, err := f.RunNext(ctx, f.db); worked || err != nil {
 		t.Fatal("retried a dead letter")
@@ -371,6 +380,15 @@ func TestFileInventoryOnlyRemovesKnownOrphansOnPostgres(t *testing.T) {
 	f.quota(t, 0, 0)
 	// A delayed completion and an unlisted MPU appear after the GC refund.
 	f.b.inventory = []filestore.Source{{Key: key}}
+	f.b.afterDelete = func() {
+		f.b.afterDelete = nil
+		if _, err := run(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if f.b.deleted != 2 {
+			t.Fatal("another reconciler overtook a live cleanup")
+		}
+	}
 	f.b.exists = true
 	f.b.open = true
 	if _, err := run(ctx); err != nil || f.b.deleted != 2 || f.b.aborted != 2 || f.b.open || f.b.exists {
@@ -411,4 +429,114 @@ func TestFileConsumeOnceOnPostgres(t *testing.T) {
 	}
 	assertCode(t, f.Cancel(ctx, id), "upload_state_conflict")
 	f.quota(t, 0, 7)
+}
+
+// Probe through the job store in a transaction which never publishes a claim.
+func (f *fixture) probe(t *testing.T, id, queue string) *jobs.Lease {
+	t.Helper()
+	ctx := t.Context()
+	tx, err := f.db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	lease, err := jobs.NewStore(f.db, jobs.Policy{}).ClaimTx(ctx, tx, jobs.Key{Queue: queue, TenantID: f.Tenant, ScopeID: f.Project, ID: id}, time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return lease
+}
+
+func TestFileClaimDeadlineAndCancellationRollbackOnPostgres(t *testing.T) {
+	f := newFixture(t)
+	ctx := t.Context()
+	id := f.create(t)
+	var deadline time.Time
+	if err := f.db.QueryRowContext(ctx, `UPDATE file_uploads SET expires_at=clock_timestamp()+interval '20 seconds' WHERE id=$1 RETURNING expires_at`, id).Scan(&deadline); err != nil {
+		t.Fatal(err)
+	}
+	store := jobs.NewStore(f.db, jobs.Policy{})
+	lease, renew, err := files.ClaimWithRenewal(ctx, f.db, store, "file_open")
+	if err != nil || lease == nil || !lease.LeasedUntil.Equal(deadline) {
+		t.Fatalf("uncapped claim: %+v %v", lease, err)
+	}
+	if err := renew(); err != nil {
+		t.Fatal(err)
+	}
+	var ready time.Time
+	if err := f.db.QueryRowContext(ctx, `SELECT job_ready_at FROM file_uploads WHERE id=$1`, id).Scan(&ready); err != nil || !ready.Equal(deadline) {
+		t.Fatalf("uncapped renewal: %v %v", ready, err)
+	}
+	rollback := errors.New("rollback")
+	client := f.Client
+	client.Write = func(ctx context.Context, fn func(*sql.Tx) error) error {
+		return f.Write(ctx, func(tx *sql.Tx) error {
+			if err := fn(tx); err != nil {
+				return err
+			}
+			return rollback
+		})
+	}
+	if err := client.Cancel(ctx, id); !errors.Is(err, rollback) {
+		t.Fatal(err)
+	}
+	if err := renew(); err != nil {
+		t.Fatalf("rolled-back cancel revoked owner: %v", err)
+	}
+	if err := f.Cancel(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	if err := renew(); !errors.Is(err, jobs.ErrLeaseLost) {
+		t.Fatalf("canceled owner renewed: %v", err)
+	}
+	if f.probe(t, id, "file_open") == nil {
+		t.Fatal("canceled upload retained an active lease")
+	}
+	if claim, _, err := files.ClaimWithRenewal(ctx, f.db, store, "file_open"); err != nil || claim != nil {
+		t.Fatalf("revived canceled generation: %v", err)
+	}
+}
+
+func TestFileExpirySettlesRetriesOnPostgres(t *testing.T) {
+	f := newFixture(t)
+	ctx := t.Context()
+	id := f.create(t)
+	store := jobs.NewStore(f.db, jobs.Policy{})
+	lease, _, err := files.ClaimWithRenewal(ctx, f.db, store, "file_open")
+	if err != nil || lease == nil {
+		t.Fatalf("claim: %v", err)
+	}
+	if _, err := store.Fail(ctx, lease, "storage_error"); err != nil {
+		t.Fatal(err)
+	}
+	if f.probe(t, id, "file_open") != nil {
+		t.Fatal("missing backoff")
+	}
+	f.exec(t, `UPDATE file_uploads SET created_at=now()-interval '25 hours', expires_at=now()-interval '1 hour' WHERE id=$1`, id)
+	f.step(t)
+	if lease := f.probe(t, id, "file_open"); lease == nil || lease.Attempts != 0 {
+		t.Fatal("expired upload retained tokenless retry")
+	}
+	u, err := f.Get(ctx, id)
+	if err != nil || u.State != "discarding" || u.FailureCode != "expired" {
+		t.Fatalf("expiry state: %+v %v", u, err)
+	}
+	f.quota(t, 7, 0)
+}
+
+func TestFileGCLostLeaseRollsBackRefundOnPostgres(t *testing.T) {
+	f := newFixture(t)
+	ctx := t.Context()
+	id := f.create(t)
+	if err := f.Cancel(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	f.b.afterDelete = func() { time.Sleep(100 * time.Millisecond) }
+	if _, err := f.RunWithPolicy(ctx, f.db, jobs.Policy{LeaseDuration: 50 * time.Millisecond}); !errors.Is(err, jobs.ErrLeaseLost) {
+		t.Fatalf("stale GC settled: %v", err)
+	}
+	f.quota(t, 7, 0)
+	f.b.afterDelete = nil
+	f.step(t)
+	f.quota(t, 0, 0)
 }

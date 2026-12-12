@@ -434,8 +434,6 @@ func (c Client) Cancel(ctx context.Context, id string) error {
 		case "discarding", "discarded":
 			return nil
 		}
-		_, err := tx.ExecContext(ctx, `UPDATE file_uploads SET state='discarding',failure_code='canceled',delete_after=clock_timestamp(),revision=revision+1
- WHERE tenant_id=$1 AND project_id=$2 AND id=$3`, c.Tenant, c.Project, id)
-		return err
+		return discardTx(ctx, tx, c.Tenant, c.Project, id, "canceled", "")
 	})
 }

@@ -1,6 +1,6 @@
 # SQL 显式锁位点索引
 
-当前源码和建库基线共找到 222 处显式行锁、表锁和 advisory lock。索引由 `cmd/archmap` 生成。事务边界和锁序解释见 [锁序与游标地图](lock-and-cursor-map.md)。
+当前源码和建库基线共找到 225 处显式行锁、表锁和 advisory lock。索引由 `cmd/archmap` 生成。事务边界和锁序解释见 [锁序与游标地图](lock-and-cursor-map.md)。
 
 | 源码 | 函数或常量 | 锁语句片段 |
 |---|---|---|
@@ -215,7 +215,10 @@
 | [internal/planningkit/schedule_graph_lock.go:17](../../internal/planningkit/schedule_graph_lock.go#L17) | `ScheduleGraphWriteLockSQL` | `pg_advisory_xact_lock(key) FROM keys ORDER BY key` |
 | [internal/platform/files/bindings.go:24](../../internal/platform/files/bindings.go#L24) | `LockQuotaTx` | `FOR UPDATE` |
 | [internal/platform/files/client.go:235](../../internal/platform/files/client.go#L235) | `load` | `FOR UPDATE` |
-| [internal/platform/files/worker.go:101](../../internal/platform/files/worker.go#L101) | `run` | `FOR UPDATE` |
+| [internal/platform/files/reconcile.go:159](../../internal/platform/files/reconcile.go#L159) | `reclaim` | `FOR UPDATE SKIP LOCKED` |
+| [internal/platform/files/worker.go:34](../../internal/platform/files/worker.go#L34) | `candidateSQL` | `FOR UPDATE OF u SKIP LOCKED` |
+| [internal/platform/files/worker.go:117](../../internal/platform/files/worker.go#L117) | `renew` | `FOR UPDATE` |
+| [internal/platform/files/worker.go:191](../../internal/platform/files/worker.go#L191) | `runWithStore` | `FOR UPDATE` |
 | [internal/platform/jobs/delivery.go:26](../../internal/platform/jobs/delivery.go#L26) | `TryLockDeliveryTenantTx` | `pg_try_advisory_xact_lock(hashtextextended(` |
 | [internal/platform/jobs/store.go:185](../../internal/platform/jobs/store.go#L185) | `lockedLease` | `FOR UPDATE` |
 | [internal/platform/schema/migrate.go:40](../../internal/platform/schema/migrate.go#L40) | `Migrate` | `pg_advisory_xact_lock(49464612282)` |

@@ -2,7 +2,7 @@
 version: 1
 baseline: 0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5
 sql_file: internal/platform/schema/migrations/0001_baseline.sql
-sql_sha256: 5135f2afbc88feb2b5b872a31d581d7d5b648ac1a89a2a587c994e42fa568406
+sql_sha256: 00d5fc4160c28744642bff1632c7cf5dc6c781aa9663b13ede521cc87bb6a7ff
 tier_policy:
   A: 单表技术约束，保留在数据库层
   B: 授权、时间戳或版本安全护栏，写路径收敛前保留
@@ -162,7 +162,7 @@ tables:
     source: internal/platform/schema/migrations/0001_baseline.sql:2325
   - name: file_objects
     owner: platform
-    source: internal/platform/schema/migrations/0001_baseline.sql:6963
+    source: internal/platform/schema/migrations/0001_baseline.sql:6966
   - name: file_quotas
     owner: platform
     source: internal/platform/schema/migrations/0001_baseline.sql:6916
@@ -351,7 +351,7 @@ tables:
     source: internal/platform/schema/migrations/0001_baseline.sql:3426
   - name: record_file_bindings
     owner: workitem
-    source: internal/platform/schema/migrations/0001_baseline.sql:6971
+    source: internal/platform/schema/migrations/0001_baseline.sql:6974
   - name: record_followers
     owner: workitem
     source: internal/platform/schema/migrations/0001_baseline.sql:2873
@@ -2683,7 +2683,7 @@ foreign_keys:
       - project_id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:6946
+    source: internal/platform/schema/migrations/0001_baseline.sql:6947
   - table: file_uploads
     owner: platform
     columns:
@@ -2696,7 +2696,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:6947
+    source: internal/platform/schema/migrations/0001_baseline.sql:6948
   - table: file_uploads
     owner: platform
     columns:
@@ -2709,7 +2709,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:6948
+    source: internal/platform/schema/migrations/0001_baseline.sql:6949
   - table: file_objects
     owner: platform
     columns:
@@ -2724,7 +2724,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:6968
+    source: internal/platform/schema/migrations/0001_baseline.sql:6971
   - table: record_file_bindings
     owner: workitem
     columns:
@@ -2739,7 +2739,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:6975
+    source: internal/platform/schema/migrations/0001_baseline.sql:6978
   - table: record_file_bindings
     owner: workitem
     columns:
@@ -2756,7 +2756,7 @@ foreign_keys:
       - use_kind
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:6977
+    source: internal/platform/schema/migrations/0001_baseline.sql:6980
   - table: record_node_review_stamps
     owner: review
     columns:

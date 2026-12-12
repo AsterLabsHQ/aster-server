@@ -24,7 +24,7 @@ func observeWorkerBacklog(ctx context.Context, db *sql.DB) ([]telemetry.WorkerBa
 		UNION ALL SELECT 'file_seal',count(*) FROM file_uploads WHERE state='sealing' AND expires_at>statement_timestamp()
 		UNION ALL SELECT 'file_verify',count(*) FROM file_uploads WHERE state='verifying' AND expires_at>statement_timestamp()
 		UNION ALL SELECT 'file_expire',count(*) FROM file_uploads WHERE state NOT IN ('committed','discarded','discarding') AND expires_at<=statement_timestamp()
-		UNION ALL SELECT 'file_gc',count(*) FROM file_uploads WHERE state='discarding' AND delete_after<=statement_timestamp()
+		UNION ALL SELECT 'file_gc',count(*) FROM file_uploads WHERE state='discarding' AND delete_after<=statement_timestamp() AND job_ready_at IS NOT NULL
 	), durable AS (
 		SELECT queue_kind, count(*) FILTER (WHERE leased_until>statement_timestamp()) AS running,
 			count(*) FILTER (WHERE attempts>0 AND blocked_at IS NULL AND COALESCE(leased_until<=statement_timestamp(),true)) AS retrying,

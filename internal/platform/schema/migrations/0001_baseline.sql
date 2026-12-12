@@ -6941,6 +6941,7 @@ CREATE TABLE file_uploads (
   revision bigint NOT NULL DEFAULT 1 CHECK (revision>0), failure_code text,
   created_at timestamptz NOT NULL DEFAULT now(), expires_at timestamptz NOT NULL,
   verified_at timestamptz, delete_after timestamptz, released_at timestamptz,
+  job_ready_at timestamptz DEFAULT now(),
   cleanup_derived_bytes bigint NOT NULL DEFAULT 0 CHECK (cleanup_derived_bytes>=0),
   PRIMARY KEY (tenant_id,project_id,id),
   FOREIGN KEY (tenant_id,project_id) REFERENCES file_quotas(tenant_id,project_id),
@@ -6959,6 +6960,8 @@ CREATE TABLE file_uploads (
 CREATE INDEX file_uploads_pending ON file_uploads(state,expires_at,id)
   WHERE state NOT IN ('committed','discarded');
 CREATE INDEX file_uploads_gc ON file_uploads(delete_after,id) WHERE state='discarding';
+CREATE INDEX file_uploads_ready ON file_uploads(job_ready_at,id)
+  WHERE state IN ('opening','sealing','verifying','discarding') AND job_ready_at IS NOT NULL;
 
 CREATE TABLE file_objects (
   tenant_id text NOT NULL, project_id text NOT NULL, id uuid NOT NULL,

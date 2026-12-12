@@ -2,7 +2,9 @@ package files
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"errors"
 	"log/slog"
 	"time"
@@ -10,6 +12,20 @@ import (
 	"ones.local/backend/internal/platform/filestore"
 	"ones.local/backend/internal/platform/jobs"
 )
+
+type sourceOwner struct{ state, mpu string }
+
+func (o sourceOwner) orphan(src filestore.Source) bool {
+	if src.MPU == "" {
+		return o.state == "discarded"
+	}
+	// Opening can still adopt any MPU. A pinned ID is never replaced,
+	// and a pending retirement belongs exclusively to GC.
+	if o.state == "opening" || o.state == "discarding" {
+		return false
+	}
+	return src.MPU != o.mpu || (o.state != "uploading" && o.state != "sealing")
+}
 
 // reconcile never infers ownership from a bucket prefix. An empty or replaced
 // database must not turn a routine inventory scan into a bucket purge.
@@ -36,11 +52,10 @@ func (c Client) reconciliation(db *sql.DB, inventory filestore.Inventory) jobs.Q
 				return err
 			}
 			defer rows.Close()
-			type owner struct{ state, mpu string }
-			known := make(map[string]owner, len(page))
+			known := make(map[string]sourceOwner, len(page))
 			for rows.Next() {
 				var key string
-				var o owner
+				var o sourceOwner
 				if err := rows.Scan(&key, &o.state, &o.mpu); err != nil {
 					return err
 				}
@@ -51,35 +66,19 @@ func (c Client) reconciliation(db *sql.DB, inventory filestore.Inventory) jobs.Q
 			}
 			for _, s := range page {
 				o, ok := known[s.Key]
-				switch {
-				case !ok:
+				if !ok {
 					unknown++
 					continue
-				case s.MPU != "":
-					// Opening may still adopt any exact-key MPU. Once pinned, the
-					// selected ID never changes. GC owns in-progress retirements.
-					if o.state == "opening" || o.state == "discarding" || (s.MPU == o.mpu && (o.state == "uploading" || o.state == "sealing")) {
-						continue
-					}
-					if err := abortAll(ctx, c.Store, s.Key, []string{s.MPU}); err != nil {
-						return err
-					}
-				case o.state == "discarded":
-					// The key is never reused. A late Complete cannot trigger a second refund.
-					if err := c.Store.Delete(ctx, s.Key); err != nil && !errors.Is(err, filestore.ErrNotFound) {
-						return err
-					}
-					exists, err := c.Store.Exists(ctx, s.Key)
+				}
+				if o.orphan(s) {
+					cleaned, err := c.reclaim(ctx, db, s)
 					if err != nil {
 						return err
 					}
-					if exists {
-						return errors.New("late file deletion not yet visible")
+					if cleaned {
+						reclaimed++
 					}
-				default:
-					continue
 				}
-				reclaimed++
 			}
 			return nil
 		}
@@ -141,4 +140,78 @@ func scanRecentUploads(ctx context.Context, db *sql.DB, finder filestore.UploadF
 			return nil
 		}
 	}
+}
+
+// Inventory is a read-only hint. Only known leftovers get a lease. Separate
+// keys prevent an abandoned MPU from blocking cleanup of the final object.
+func (c Client) reclaim(ctx context.Context, db *sql.DB, src filestore.Source) (bool, error) {
+	store := jobs.NewStore(db, jobs.Policy{MaxAttempts: 4})
+	admit, cancel := jobs.AdmissionContext(ctx)
+	defer cancel()
+	tx, err := db.BeginTx(admit, nil)
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback()
+	key := jobs.Key{Queue: "file_reconcile"}
+	var o sourceOwner
+	err = tx.QueryRowContext(admit, `SELECT tenant_id,project_id,id,state,coalesce(mpu_id,'')
+ FROM file_uploads WHERE object_key=$1 FOR UPDATE SKIP LOCKED`, src.Key).Scan(&key.TenantID, &key.ScopeID, &key.ID, &o.state, &o.mpu)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil || !o.orphan(src) {
+		return false, err
+	}
+	if src.MPU != "" {
+		hash := sha256.Sum256([]byte(src.MPU))
+		key.ID += "." + hex.EncodeToString(hash[:])
+	}
+	lease, err := store.ClaimTx(admit, tx, key, time.Time{})
+	if err != nil || lease == nil {
+		return false, err
+	}
+	if err = tx.Commit(); err != nil {
+		return false, err
+	}
+	// Bound this single cleanup below the normal lease duration. No accounting
+	// or owner transition is permitted here, even on a repeated inventory page.
+	op, stop := context.WithTimeout(ctx, 20*time.Second)
+	opErr := c.deleteLeftover(op, src)
+	stop()
+	settle, finish := jobs.SettlementContext(ctx)
+	defer finish()
+	outcome, err := db.BeginTx(settle, nil)
+	if err != nil {
+		return false, err
+	}
+	defer outcome.Rollback()
+	if opErr != nil {
+		if _, err = store.FailTx(settle, outcome, lease, "file_reconcile_failed"); err != nil {
+			return false, err
+		}
+	} else if err = store.Complete(settle, outcome, lease); err != nil {
+		return false, err
+	}
+	if err = outcome.Commit(); err != nil {
+		return false, err
+	}
+	return opErr == nil, opErr
+}
+
+func (c Client) deleteLeftover(ctx context.Context, src filestore.Source) error {
+	if src.MPU != "" {
+		return abortAll(ctx, c.Store, src.Key, []string{src.MPU})
+	}
+	if err := c.Store.Delete(ctx, src.Key); err != nil && !errors.Is(err, filestore.ErrNotFound) {
+		return err
+	}
+	exists, err := c.Store.Exists(ctx, src.Key)
+	if err != nil {
+		return err
+	}
+	if exists {
+		return errors.New("late file deletion not yet visible")
+	}
+	return nil
 }
