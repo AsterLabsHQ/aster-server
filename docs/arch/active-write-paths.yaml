@@ -15,6 +15,23 @@ version: 1
 baseline: 0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5
 active_schema:
   sql_sha256: 1c147c4fd503933ce7e384580b2a6e7c9595add6de6c46cfc3547f74055c84fa
+  event_projections:
+    - before:
+        name: project_customer_work_item_event
+        signature: project_customer_work_item_event(scope_tenant text , scope_project text , source_type text , event_payload jsonb)
+        owner: eventkit
+        language: sql
+        definition_sha256: 300c51c95b838004373f82846d9534dfa5317b1cb4035985b784ce01ddcbbdfc
+        reads: [entity_types, field_defs, records]
+        calls: [parse_work_item_uuid, project_public_field_allows, project_public_record_allows]
+      after:
+        name: project_customer_work_item_event
+        signature: project_customer_work_item_event(scope_tenant text , scope_project text , source_type text , event_payload jsonb)
+        owner: eventkit
+        language: sql
+        definition_sha256: 43550496ef9de6808428027689077f52dcc06a711c6b3cc262a0217f0112f04b
+        reads: [entity_types, field_defs, record_versions, records]
+        calls: [parse_work_item_uuid, project_public_field_allows, project_public_record_allows]
   removed_tables:
     - name: project_attachments
       owner: workitem
