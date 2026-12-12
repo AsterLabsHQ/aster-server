@@ -6,16 +6,16 @@ import (
 	"slices"
 	"testing"
 
-	"ones.local/backend/internal/automationkit"
-	"ones.local/backend/internal/definitionkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/automationcontract"
+	"ones.local/backend/internal/contracts/definitioncontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/definitionfixture"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/planningfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/definitionfixture"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/planningfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestBusinessLineCreateFormAcrossCreationPathsOnPostgres(t *testing.T) {
@@ -25,13 +25,13 @@ func TestBusinessLineCreateFormAcrossCreationPathsOnPostgres(t *testing.T) {
 	admin := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID}
 	space, err := repo.Definition.CreateSpace(ctx, definitionActorForTest(admin), "业务线创建表单")
 	must(t, err)
-	lines := []definitionkit.BusinessLineDefinition{
+	lines := []definitioncontract.BusinessLineDefinition{
 		{ID: "on-call", Name: "值班需求", Active: true, RoutingKey: "incident"},
 		{ID: "back-office", Name: "后台需求", Active: true, RoutingKey: "general"},
 		{ID: "retired", Name: "旧业务"},
 		{ID: "legacy-on-call", Name: "旧值班需求", ParentID: "retired", Active: true, RoutingKey: "incident"},
 	}
-	saveDirectory := func(revision int64) definitionkit.BusinessLineDirectory {
+	saveDirectory := func(revision int64) definitioncontract.BusinessLineDirectory {
 		t.Helper()
 		result, err := repo.Definition.ReplaceSpaceBusinessLines(ctx, definitionActorForTest(admin), space.ID, definitionfixture.ReplaceBusinessLineDirectoryInput{
 			Revision: revision, Items: lines,
@@ -100,33 +100,33 @@ func TestBusinessLineCreateFormAcrossCreationPathsOnPostgres(t *testing.T) {
 		hidden.BusinessLine.EffectiveDefaultRoutingKey != "incident" || len(hidden.BusinessLine.Options) != 0 {
 		t.Fatalf("hidden form projected unneeded business line controls: %+v", hidden)
 	}
-	create := func(input workitemkit.CreateWorkItemInput, key string) (workitemkit.Record, error) {
+	create := func(input workitemcontract.CreateWorkItemInput, key string) (workitemcontract.Record, error) {
 		input.Title = "创建业务事项"
 		if input.TypeID == "" {
 			input.TypeID = "issue"
 		}
 		return repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, input, key)
 	}
-	baseInput := workitemkit.CreateWorkItemInput{ExpectedBusinessLineDirectoryRevision: &firstDirectory.Revision}
+	baseInput := workitemcontract.CreateWorkItemInput{ExpectedBusinessLineDirectoryRevision: &firstDirectory.Revision}
 	first, err := create(baseInput, "implicit-business-line")
 	must(t, err)
 	if first.BusinessLineID != "on-call" || first.WorkflowID != "hotfix" {
 		t.Fatalf("omitting the field did not apply default before selecting workflow: %+v", first)
 	}
-	_, err = create(workitemkit.CreateWorkItemInput{SkipBusinessLineDefault: true}, "")
+	_, err = create(workitemcontract.CreateWorkItemInput{SkipBusinessLineDefault: true}, "")
 	requireDomainError(t, err, http.StatusBadRequest, "business_line_required")
-	optional, err := create(workitemkit.CreateWorkItemInput{
+	optional, err := create(workitemcontract.CreateWorkItemInput{
 		SkipBusinessLineDefault: true, Values: map[string]json.RawMessage{"switch": json.RawMessage(`false`)},
 	}, "")
 	must(t, err)
 	if optional.BusinessLineID != "" || optional.WorkflowID != "ordinary" {
 		t.Fatalf("explicit skip failed outside the required condition: %+v", optional)
 	}
-	_, err = create(workitemkit.CreateWorkItemInput{TypeID: "guarded-task"}, "")
+	_, err = create(workitemcontract.CreateWorkItemInput{TypeID: "guarded-task"}, "")
 	requireDomainError(t, err, http.StatusBadRequest, "business_line_required")
-	_, err = create(workitemkit.CreateWorkItemInput{TypeID: "task", BusinessLineID: "back-office"}, "")
+	_, err = create(workitemcontract.CreateWorkItemInput{TypeID: "task", BusinessLineID: "back-office"}, "")
 	requireDomainError(t, err, http.StatusForbidden, "business_line_create_field_hidden")
-	_, err = create(workitemkit.CreateWorkItemInput{TypeID: "task", SkipBusinessLineDefault: true}, "")
+	_, err = create(workitemcontract.CreateWorkItemInput{TypeID: "task", SkipBusinessLineDefault: true}, "")
 	requireDomainError(t, err, http.StatusForbidden, "business_line_create_field_hidden")
 
 	taskInput := planningfixture.ApplyTaskTemplateInput{ExpectedBusinessLineDirectoryRevision: &firstDirectory.Revision}
@@ -135,7 +135,7 @@ func TestBusinessLineCreateFormAcrossCreationPathsOnPostgres(t *testing.T) {
 	if len(applied.Items) != 1 || applied.Items[0].BusinessLineID != "on-call" {
 		t.Fatalf("generated task ignored its system field default: %+v", applied)
 	}
-	nested, err := create(workitemkit.CreateWorkItemInput{TaskTemplate: &workitemkit.CreateRecordTaskTemplateInput{
+	nested, err := create(workitemcontract.CreateWorkItemInput{TaskTemplate: &workitemcontract.CreateRecordTaskTemplateInput{
 		ID: "work-pack", ExpectedBusinessLineDirectoryRevision: &firstDirectory.Revision,
 	}}, "nested-business-line")
 	must(t, err)
@@ -147,7 +147,7 @@ func TestBusinessLineCreateFormAcrossCreationPathsOnPostgres(t *testing.T) {
 	if nestedChild.BusinessLineID != "on-call" {
 		t.Fatalf("nested task ignored its configured default: %+v", nestedChild)
 	}
-	automaticParent, err := create(workitemkit.CreateWorkItemInput{TypeID: "legacy"}, "auto-nested-business-line")
+	automaticParent, err := create(workitemcontract.CreateWorkItemInput{TypeID: "legacy"}, "auto-nested-business-line")
 	must(t, err)
 	if automaticParent.TaskTemplateApplication == nil || len(automaticParent.TaskTemplateApplication.TaskIDs) != 1 {
 		t.Fatalf("normal automatic task selection did not create a child: %+v", automaticParent)
@@ -156,16 +156,16 @@ func TestBusinessLineCreateFormAcrossCreationPathsOnPostgres(t *testing.T) {
 	automation := installLinkTestApplication(t, repo, admin, project, "默认业务线自动化", "editor", []string{
 		"events:read", "work_items:read", "work_items:write",
 	})
-	rule := automationkit.AutomationRuleInput{Name: "生成值班事项", Enabled: true, InstallationID: automation.Installation.ID,
-		Trigger: automationkit.AutomationTrigger{EventType: "work_item.created", TypeID: "issue"},
-		Action:  automationkit.AutomationAction{Kind: "create_record", TypeID: "guarded-task", Title: "自动工作项"},
+	rule := automationcontract.AutomationRuleInput{Name: "生成值班事项", Enabled: true, InstallationID: automation.Installation.ID,
+		Trigger: automationcontract.AutomationTrigger{EventType: "work_item.created", TypeID: "issue"},
+		Action:  automationcontract.AutomationAction{Kind: "create_record", TypeID: "guarded-task", Title: "自动工作项"},
 	}
 	_, err = repo.Automation.PutAutomationRule(ctx, automationActor(admin), project.ID, "spawn", rule)
 	requireStatus(t, err, http.StatusBadRequest)
 	rule.Action.TypeID = "task"
 	_, err = repo.Automation.PutAutomationRule(ctx, automationActor(admin), project.ID, "spawn", rule)
 	must(t, err)
-	created, err := create(workitemkit.CreateWorkItemInput{}, "automation-trigger")
+	created, err := create(workitemcontract.CreateWorkItemInput{}, "automation-trigger")
 	must(t, err)
 	for {
 		advanced, err := repo.Automation.RunNextAutomation(ctx)
@@ -174,9 +174,9 @@ func TestBusinessLineCreateFormAcrossCreationPathsOnPostgres(t *testing.T) {
 			break
 		}
 	}
-	runs, err := repo.Automation.ListAutomationRuns(ctx, automationActor(admin), project.ID, "spawn", automationkit.RecordPageQuery{})
+	runs, err := repo.Automation.ListAutomationRuns(ctx, automationActor(admin), project.ID, "spawn", automationcontract.RecordPageQuery{})
 	must(t, err)
-	runIndex := slices.IndexFunc(runs.Items, func(run automationkit.AutomationRun) bool { return run.SourceRecordID == created.ID })
+	runIndex := slices.IndexFunc(runs.Items, func(run automationcontract.AutomationRun) bool { return run.SourceRecordID == created.ID })
 	if runIndex < 0 || runs.Items[runIndex].Status != "succeeded" {
 		t.Fatalf("automation did not use the configured hidden default: %+v", runs.Items)
 	}
@@ -198,11 +198,11 @@ func TestBusinessLineCreateFormAcrossCreationPathsOnPostgres(t *testing.T) {
 	recordCount := countProjectRecords()
 	_, err = create(baseInput, "stale-business-line")
 	requireDomainError(t, err, http.StatusConflict, "stale_business_line_directory_revision")
-	_, err = create(workitemkit.CreateWorkItemInput{}, "stale-business-line")
+	_, err = create(workitemcontract.CreateWorkItemInput{}, "stale-business-line")
 	requireDomainError(t, err, http.StatusConflict, "business_line_default_ambiguous")
 	_, err = repo.Planning.ApplyTaskTemplate(ctx, planningActor(admin), project.ID, optional.ID, "work-pack", taskInput)
 	requireDomainError(t, err, http.StatusConflict, "stale_business_line_directory_revision")
-	_, err = create(workitemkit.CreateWorkItemInput{BusinessLineID: "back-office", TaskTemplate: &workitemkit.CreateRecordTaskTemplateInput{
+	_, err = create(workitemcontract.CreateWorkItemInput{BusinessLineID: "back-office", TaskTemplate: &workitemcontract.CreateRecordTaskTemplateInput{
 		ID: "work-pack", ExpectedBusinessLineDirectoryRevision: &firstDirectory.Revision,
 	}}, "stale-nested-business-line")
 	requireDomainError(t, err, http.StatusConflict, "stale_business_line_directory_revision")
@@ -215,7 +215,7 @@ func TestBusinessLineCreateFormAcrossCreationPathsOnPostgres(t *testing.T) {
 		form.BusinessLine.DefaultBusinessLineID != "" {
 		t.Fatalf("ambiguous default was hidden from form callers: %+v", form)
 	}
-	explicit, err := create(workitemkit.CreateWorkItemInput{
+	explicit, err := create(workitemcontract.CreateWorkItemInput{
 		BusinessLineID: "back-office", ExpectedBusinessLineDirectoryRevision: &ambiguous.Revision,
 	}, "")
 	must(t, err)
@@ -234,7 +234,7 @@ func TestBusinessLineCreateFormAcrossCreationPathsOnPostgres(t *testing.T) {
 	if replayed.ID != first.ID || replayed.BusinessLineID != first.BusinessLineID {
 		t.Fatalf("guard-only change invalidated the original create receipt: %+v", replayed)
 	}
-	nestedReplay, err := create(workitemkit.CreateWorkItemInput{TaskTemplate: &workitemkit.CreateRecordTaskTemplateInput{
+	nestedReplay, err := create(workitemcontract.CreateWorkItemInput{TaskTemplate: &workitemcontract.CreateRecordTaskTemplateInput{
 		ID: "work-pack", ExpectedBusinessLineDirectoryRevision: &ambiguous.Revision,
 	}}, "nested-business-line")
 	must(t, err)
@@ -242,7 +242,7 @@ func TestBusinessLineCreateFormAcrossCreationPathsOnPostgres(t *testing.T) {
 		!slices.Equal(nestedReplay.TaskTemplateApplication.TaskIDs, nested.TaskTemplateApplication.TaskIDs) {
 		t.Fatalf("nested guard-only change invalidated the original parent and task receipt: %+v", nestedReplay)
 	}
-	automaticReplay, err := create(workitemkit.CreateWorkItemInput{TypeID: "legacy", TaskTemplate: &workitemkit.CreateRecordTaskTemplateInput{
+	automaticReplay, err := create(workitemcontract.CreateWorkItemInput{TypeID: "legacy", TaskTemplate: &workitemcontract.CreateRecordTaskTemplateInput{
 		ExpectedBusinessLineDirectoryRevision: &ambiguous.Revision,
 	}}, "auto-nested-business-line")
 	must(t, err)
@@ -251,6 +251,6 @@ func TestBusinessLineCreateFormAcrossCreationPathsOnPostgres(t *testing.T) {
 	}
 	lines[0].RoutingKey, lines[1].RoutingKey = "", ""
 	saveDirectory(ambiguous.Revision)
-	_, err = create(workitemkit.CreateWorkItemInput{}, "")
+	_, err = create(workitemcontract.CreateWorkItemInput{}, "")
 	requireDomainError(t, err, http.StatusConflict, "business_line_default_unavailable")
 }

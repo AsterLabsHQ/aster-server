@@ -8,14 +8,14 @@ import (
 	"sync"
 	"testing"
 
+	"ones.local/backend/internal/contracts/viewscontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/identity"
 	"ones.local/backend/internal/domain/openplatform"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/testworld/searchfixture"
-	"ones.local/backend/internal/viewskit"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
+	"ones.local/backend/internal/tools/testworld/searchfixture"
 )
 
 func assertRecentSearchIDs(t *testing.T, items []searchfixture.RecentSearchItem, want ...string) {
@@ -50,22 +50,22 @@ func TestRecentSearchItemsExplicitMarksAndCurrentPermissionsOnPostgres(t *testin
 		Name: "最近访问视图组", MemberIDs: []string{member.MemberID},
 	})
 	must(t, err)
-	record := searchFixtureRecord(t, repo, admin, project.ID, workitemkit.CreateWorkItemInput{TypeID: "bug", Title: "最近访问工作项"})
-	private, err := repo.Views.CreateView(ctx, viewFixtureActor(t, member), project.ID, viewskit.ViewInput{
+	record := searchFixtureRecord(t, repo, admin, project.ID, workitemcontract.CreateWorkItemInput{TypeID: "bug", Title: "最近访问工作项"})
+	private, err := repo.Views.CreateView(ctx, viewFixtureActor(t, member), project.ID, viewscontract.ViewInput{
 		Name: "最近访问私人视图", TypeID: "bug", Visibility: "private", Mode: "list",
 	})
 	must(t, err)
-	restricted, err := repo.Views.CreateView(ctx, viewFixtureActor(t, admin), project.ID, viewskit.ViewInput{
+	restricted, err := repo.Views.CreateView(ctx, viewFixtureActor(t, admin), project.ID, viewscontract.ViewInput{
 		Name: "最近访问受限视图", TypeID: "bug", Visibility: "shared", Mode: "list",
-		Access: &viewskit.ViewAccessSettings{Mode: "restricted", GroupGrants: []viewskit.ViewAccessGroupGrant{{GroupID: group.ID, Role: "viewer"}}},
+		Access: &viewscontract.ViewAccessSettings{Mode: "restricted", GroupGrants: []viewscontract.ViewAccessGroupGrant{{GroupID: group.ID, Role: "viewer"}}},
 	})
 	must(t, err)
-	panorama, err := repo.Views.CreatePanoramaView(ctx, viewFixtureActor(t, admin), viewskit.PanoramaViewInput{
+	panorama, err := repo.Views.CreatePanoramaView(ctx, viewFixtureActor(t, admin), viewscontract.PanoramaViewInput{
 		Name: "最近访问空间全景", SpaceID: project.SpaceID, Visibility: "shared",
-		Sources: []viewskit.PanoramaViewSource{{ProjectID: project.ID, TypeID: "bug"}},
+		Sources: []viewscontract.PanoramaViewSource{{ProjectID: project.ID, TypeID: "bug"}},
 	})
 	must(t, err)
-	board, err := repo.Views.CreateMetricBoard(ctx, viewFixtureActor(t, admin), viewskit.MetricBoardScope{ProjectID: project.ID}, viewskit.MetricBoardInput{Name: "最近访问看板"})
+	board, err := repo.Views.CreateMetricBoard(ctx, viewFixtureActor(t, admin), viewscontract.MetricBoardScope{ProjectID: project.ID}, viewscontract.MetricBoardInput{Name: "最近访问看板"})
 	must(t, err)
 
 	recent := func(actor testworld.Actor) []searchfixture.RecentSearchItem {
@@ -202,7 +202,7 @@ func TestRecentSearchItemsConcurrencyKeepsTheLatestHundredOnPostgres(t *testing.
 	const concurrent = 12
 	refs := make([]searchfixture.RecentSearchItemRef, started+concurrent)
 	for index := range refs {
-		record := searchFixtureRecord(t, repo, admin, project.ID, workitemkit.CreateWorkItemInput{
+		record := searchFixtureRecord(t, repo, admin, project.ID, workitemcontract.CreateWorkItemInput{
 			TypeID: "bug", Title: fmt.Sprintf("最近访问容量项目 %03d", index),
 		})
 		refs[index] = searchfixture.RecentSearchItemRef{Kind: "work_item", ProjectID: project.ID, ID: record.ID}

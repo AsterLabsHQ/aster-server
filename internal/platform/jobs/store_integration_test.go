@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"ones.local/backend/internal/platform/jobs"
-	"ones.local/backend/internal/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
 )
 
 func TestMain(m *testing.M) { os.Exit(pgfixture.Run(m)) }

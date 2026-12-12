@@ -9,8 +9,8 @@ import (
 
 	"github.com/google/uuid"
 
-	"ones.local/backend/internal/authzsql"
-	"ones.local/backend/internal/planningkit"
+	"ones.local/backend/internal/contracts/planningcontract"
+	"ones.local/backend/internal/kernel/authzsql"
 )
 
 const (
@@ -101,7 +101,7 @@ func encodeCrossProjectPlanDependencyPosition(scope, id string) string {
 
 type crossProjectPlanDependencyCandidate struct {
 	dependency                    CrossProjectPlanDependency
-	target, predecessor           planningkit.PlanActivityEndpoint
+	target, predecessor           planningcontract.PlanActivityEndpoint
 	targetAdmin, predecessorAdmin bool
 }
 
@@ -119,7 +119,7 @@ func projectRecordReadAccessTx(ctx context.Context, tx *sql.Tx, actor Actor, pro
 
 // ListCrossProjectPlanDependencies lists incident cross-project dependencies visible to actor.
 func (s *Service) ListCrossProjectPlanDependencies(ctx context.Context, actor Actor, projectID, rootID string, input CrossProjectPlanDependencyQuery) (CrossProjectPlanDependencyPage, error) {
-	ctx = planningkit.WithWriter(ctx, s.Writer())
+	ctx = planningcontract.WithWriter(ctx, s.Writer())
 	if automationExecutionForActor(ctx, actor) != nil {
 		return CrossProjectPlanDependencyPage{}, applicationOperationForbidden()
 	}

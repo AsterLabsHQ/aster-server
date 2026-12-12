@@ -6,19 +6,19 @@ import (
 	"strings"
 	"testing"
 
-	"ones.local/backend/internal/authz"
-	"ones.local/backend/internal/definitionkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	queryworkitem "ones.local/backend/internal/app/query/workitem"
+	"ones.local/backend/internal/contracts/definitioncontract"
+	"ones.local/backend/internal/contracts/planningcontract"
+	"ones.local/backend/internal/contracts/viewscontract"
 	"ones.local/backend/internal/domain/planning"
-	"ones.local/backend/internal/planningkit"
+	"ones.local/backend/internal/kernel/authz"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/errs"
-	queryworkitem "ones.local/backend/internal/query/workitem"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/metricsfixture"
-	"ones.local/backend/internal/testworld/openplatformfixture"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/viewskit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/metricsfixture"
+	"ones.local/backend/internal/tools/testworld/openplatformfixture"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func openViewIntegrationDB(t *testing.T, ctx context.Context) *sql.DB {
@@ -26,7 +26,7 @@ func openViewIntegrationDB(t *testing.T, ctx context.Context) *sql.DB {
 	return pgfixture.Open(t, ctx)
 }
 
-func metricsQueryInput(input viewskit.PanoramaMetricQueryInput) *viewskit.PanoramaMetricQueryInput {
+func metricsQueryInput(input viewscontract.PanoramaMetricQueryInput) *viewscontract.PanoramaMetricQueryInput {
 	return &input
 }
 
@@ -40,7 +40,7 @@ func issueViewFixtureApp(t *testing.T, world *projectfixture.World, credential o
 	return testworld.ObserveActor(bearer.Subject(), bearer, "views-integration")
 }
 
-func installViewFixtureApp(t *testing.T, world *projectfixture.World, owner testworld.Actor, project definitionkit.Project, name, role string, scopes []string) openplatformfixture.ApplicationInstallationCredential {
+func installViewFixtureApp(t *testing.T, world *projectfixture.World, owner testworld.Actor, project definitioncontract.Project, name, role string, scopes []string) openplatformfixture.ApplicationInstallationCredential {
 	t.Helper()
 	ctx := t.Context()
 	subject := identityTestSubject(t, owner)
@@ -64,16 +64,16 @@ func viewFixtureMetricCaller(t *testing.T, actor testworld.Actor) metricsfixture
 	return metricsfixture.MemberSubjectCaller(identityTestSubject(t, actor))
 }
 
-func delegatedViewActorWithoutBearer(t *testing.T, application, member testworld.Actor) viewskit.Actor {
+func delegatedViewActorWithoutBearer(t *testing.T, application, member testworld.Actor) viewscontract.Actor {
 	t.Helper()
 	subject, err := authz.NewDelegatedSubject(identityTestSubject(t, application), identityTestSubject(t, member))
 	must(t, err)
-	return viewskit.Actor{Subject: subject, RequestID: application.RequestID}
+	return viewscontract.Actor{Subject: subject, RequestID: application.RequestID}
 }
 
 func createViewFixtureProjectFromTemplate(ctx context.Context, world *projectfixture.World, actor configmodel.Actor, input configmodel.CreateProjectInput,
 	template configmodel.Template,
-) (definitionkit.Project, error) {
+) (definitioncontract.Project, error) {
 	input.TemplateID, input.TemplateRevision = template.ID, template.Revision
 	return world.Definition.CreateProject(ctx, actor, input)
 }
@@ -86,9 +86,9 @@ func viewFixtureSubject(t *testing.T, actor testworld.Actor) authz.Subject {
 	return identityTestSubject(t, actor)
 }
 
-func viewFixtureActor(t *testing.T, actor testworld.Actor) viewskit.Actor {
+func viewFixtureActor(t *testing.T, actor testworld.Actor) viewscontract.Actor {
 	t.Helper()
-	return viewskit.Actor{Subject: viewFixtureSubject(t, actor), Bearer: testBearer(actor), RequestID: actor.RequestID}
+	return viewscontract.Actor{Subject: viewFixtureSubject(t, actor), Bearer: testBearer(actor), RequestID: actor.RequestID}
 }
 
 func testBearer(actor testworld.Actor) authz.InstallationBearer {
@@ -109,13 +109,13 @@ func viewFixtureWorkItemCaller(t *testing.T, actor testworld.Actor) queryworkite
 	return queryworkitem.MemberCaller(subject)
 }
 
-func viewFixtureProject(t *testing.T, world *projectfixture.World, ctx context.Context, actor testworld.Actor, input configmodel.CreateProjectInput) (definitionkit.Project, error) {
+func viewFixtureProject(t *testing.T, world *projectfixture.World, ctx context.Context, actor testworld.Actor, input configmodel.CreateProjectInput) (definitioncontract.Project, error) {
 	t.Helper()
 	owner := definitionActorForAPITest(t, actor)
 	if input.SpaceID == "" {
 		space, err := world.Definition.CreateSpace(ctx, owner, strings.TrimSpace(input.Name))
 		if err != nil {
-			return definitionkit.Project{}, err
+			return definitioncontract.Project{}, err
 		}
 		input.SpaceID = space.ID
 	}
@@ -129,7 +129,7 @@ func publishViewFixtureTemplate(t *testing.T, world *projectfixture.World, owner
 	return template
 }
 
-func viewFixtureLinkProject(t *testing.T, world *projectfixture.World, owner testworld.Actor, name string) definitionkit.Project {
+func viewFixtureLinkProject(t *testing.T, world *projectfixture.World, owner testworld.Actor, name string) definitioncontract.Project {
 	t.Helper()
 	ctx := t.Context()
 	actor := definitionActorForAPITest(t, owner)
@@ -169,11 +169,11 @@ func viewFixtureHierarchyDefinition() configmodel.ProjectDefinition {
 	}
 }
 
-func viewFixturePlanRootRevision(t *testing.T, world *projectfixture.World, actor testworld.Actor, projectID, recordID string) planningkit.WorkItemRevision {
+func viewFixturePlanRootRevision(t *testing.T, world *projectfixture.World, actor testworld.Actor, projectID, recordID string) planningcontract.WorkItemRevision {
 	t.Helper()
 	record, err := world.WorkItems.Record(t.Context(), workItemActorForAPITest(t, actor), projectID, recordID)
 	must(t, err)
-	return planningkit.WorkItemRevision(record.WorkItemRevision)
+	return planningcontract.WorkItemRevision(record.WorkItemRevision)
 }
 
 func viewFixturePlanSettingsRevision(t *testing.T, world *projectfixture.World, actor testworld.Actor, projectID, recordID string) planning.PlanSettingsRevision {

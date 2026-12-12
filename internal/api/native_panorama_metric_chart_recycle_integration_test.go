@@ -10,14 +10,14 @@ import (
 
 	"github.com/jackc/pgx/v5/pgconn"
 
-	"ones.local/backend/internal/definitionkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/definitioncontract"
+	"ones.local/backend/internal/contracts/viewscontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/metricsfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/viewskit"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/metricsfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestPanoramaMetricChartRecycleBinOnPostgres(t *testing.T) {
@@ -44,14 +44,14 @@ func TestPanoramaMetricChartRecycleBinOnPostgres(t *testing.T) {
 		_, err = repo.Definition.SetProjectMember(ctx, definitionActorForAPITest(t, owner), project.ID, actor.MemberID, "viewer")
 		must(t, err)
 	}
-	match, err := createAPITestRecord(t, repo.WorkItems, ctx, owner, project.ID, workitemkit.CreateWorkItemInput{TypeID: "work", Title: "matched-fixture"}, "")
+	match, err := createAPITestRecord(t, repo.WorkItems, ctx, owner, project.ID, workitemcontract.CreateWorkItemInput{TypeID: "work", Title: "matched-fixture"}, "")
 	must(t, err)
-	_, err = createAPITestRecord(t, repo.WorkItems, ctx, owner, project.ID, workitemkit.CreateWorkItemInput{TypeID: "work", Title: "another work item"}, "")
+	_, err = createAPITestRecord(t, repo.WorkItems, ctx, owner, project.ID, workitemcontract.CreateWorkItemInput{TypeID: "work", Title: "another work item"}, "")
 	must(t, err)
-	viewInput := viewskit.PanoramaViewInput{
+	viewInput := viewscontract.PanoramaViewInput{
 		Name: "共享图表视图", SpaceID: space.ID, Visibility: "shared",
-		Sources: []viewskit.PanoramaViewSource{{ProjectID: project.ID, TypeID: "work"}},
-		Access: &viewskit.ViewAccessSettings{Mode: "restricted", Grants: []viewskit.ViewAccessGrant{
+		Sources: []viewscontract.PanoramaViewSource{{ProjectID: project.ID, TypeID: "work"}},
+		Access: &viewscontract.ViewAccessSettings{Mode: "restricted", Grants: []viewscontract.ViewAccessGrant{
 			{MemberID: editor.MemberID, Role: "collaborator"}, {MemberID: reader.MemberID, Role: "viewer"},
 		}},
 	}
@@ -60,10 +60,10 @@ func TestPanoramaMetricChartRecycleBinOnPostgres(t *testing.T) {
 	viewInput.Name = "第二个共享视图"
 	otherView, err := repo.Views.CreatePanoramaView(ctx, viewFixtureActor(t, owner), viewInput)
 	must(t, err)
-	chartInput := viewskit.MetricChartInput{Display: viewskit.MetricChartDisplay{Type: "table"}, Query: viewskit.PanoramaMetricQueryInput{
-		Search: "matched-fixture", Measures: []viewskit.PanoramaMetricMeasure{{ID: "count", Operation: "count"}},
+	chartInput := viewscontract.MetricChartInput{Display: viewscontract.MetricChartDisplay{Type: "table"}, Query: viewscontract.PanoramaMetricQueryInput{
+		Search: "matched-fixture", Measures: []viewscontract.PanoramaMetricMeasure{{ID: "count", Operation: "count"}},
 	}}
-	create := func(actor testworld.Actor, viewID, name string) viewskit.MetricChart {
+	create := func(actor testworld.Actor, viewID, name string) viewscontract.MetricChart {
 		t.Helper()
 		input := chartInput
 		input.Name = name
@@ -74,20 +74,20 @@ func TestPanoramaMetricChartRecycleBinOnPostgres(t *testing.T) {
 	first := create(editor, view.ID, "第一个回收图表")
 	second := create(owner, view.ID, "第二个回收图表")
 	live := create(owner, view.ID, "继续使用的图表")
-	assertEntry := func(entry viewskit.MetricChartRecycleBinEntry, chart viewskit.MetricChart, deleter testworld.Actor, revision int64) {
+	assertEntry := func(entry viewscontract.MetricChartRecycleBinEntry, chart viewscontract.MetricChart, deleter testworld.Actor, revision int64) {
 		t.Helper()
 		if entry.ID != chart.ID || entry.Name != chart.Name || entry.Owner != chart.Owner || entry.Revision != revision ||
 			entry.DeletedAt.IsZero() || entry.DeletedByMemberID != deleter.MemberID {
 			t.Fatalf("bad chart recycle metadata: %+v", entry)
 		}
 	}
-	bin := func(actor testworld.Actor, viewID string, query viewskit.RecordPageQuery) viewskit.MetricChartRecycleBinPage {
+	bin := func(actor testworld.Actor, viewID string, query viewscontract.RecordPageQuery) viewscontract.MetricChartRecycleBinPage {
 		t.Helper()
 		page, err := repo.Views.PanoramaMetricChartRecycleBin(ctx, viewFixtureActor(t, actor), viewID, query)
 		must(t, err)
 		return page
 	}
-	if page := bin(editor, view.ID, viewskit.RecordPageQuery{}); page.Items == nil || len(page.Items) != 0 {
+	if page := bin(editor, view.ID, viewscontract.RecordPageQuery{}); page.Items == nil || len(page.Items) != 0 {
 		t.Fatalf("live charts appeared in recycle bin: %+v", page)
 	}
 	var lastReadRevision metricsfixture.PanoramaReadRevision
@@ -108,7 +108,7 @@ func TestPanoramaMetricChartRecycleBinOnPostgres(t *testing.T) {
 		}
 	}
 	assertQuery(first.Revision)
-	if first.Owner != (viewskit.MetricChartOwner{Kind: "panorama_view", ID: view.ID}) || !viewskit.ValidMetricChartID(first.ID) {
+	if first.Owner != (viewscontract.MetricChartOwner{Kind: "panorama_view", ID: view.ID}) || !viewscontract.ValidMetricChartID(first.ID) {
 		t.Fatalf("chart lost its scoped owner or UUIDv7 identity: %+v", first)
 	}
 	_, err = repo.Views.PanoramaMetricChart(ctx, viewFixtureActor(t, editor), otherView.ID, first.ID)
@@ -143,7 +143,7 @@ func TestPanoramaMetricChartRecycleBinOnPostgres(t *testing.T) {
 		{foreign, http.StatusNotFound, "panorama_view_not_found"},
 		{app, http.StatusForbidden, "application_operation_forbidden"},
 	} {
-		_, err = repo.Views.PanoramaMetricChartRecycleBin(ctx, viewFixtureActor(t, denied.actor), view.ID, viewskit.RecordPageQuery{})
+		_, err = repo.Views.PanoramaMetricChartRecycleBin(ctx, viewFixtureActor(t, denied.actor), view.ID, viewscontract.RecordPageQuery{})
 		requireDomainError(t, err, denied.status, denied.code)
 		_, err = repo.Views.RestorePanoramaMetricChartFromRecycleBin(ctx, viewFixtureActor(t, denied.actor), view.ID, first.ID, first.Revision)
 		requireDomainError(t, err, denied.status, denied.code)
@@ -155,19 +155,19 @@ func TestPanoramaMetricChartRecycleBinOnPostgres(t *testing.T) {
 	assertQuery(first.Revision)
 	must(t, repo.Views.DeletePanoramaMetricChart(ctx, viewFixtureActor(t, editor), view.ID, first.ID, first.Revision))
 	must(t, repo.Views.DeletePanoramaMetricChart(ctx, viewFixtureActor(t, owner), view.ID, second.ID, second.Revision))
-	page := bin(editor, view.ID, viewskit.RecordPageQuery{Limit: 1})
+	page := bin(editor, view.ID, viewscontract.RecordPageQuery{Limit: 1})
 	if len(page.Items) != 1 || page.NextCursor == "" {
 		t.Fatalf("chart recycle bin omitted pagination: %+v", page)
 	}
 	assertEntry(page.Items[0], second, owner, second.Revision+1)
-	next := bin(editor, view.ID, viewskit.RecordPageQuery{Limit: 1, Cursor: page.NextCursor})
+	next := bin(editor, view.ID, viewscontract.RecordPageQuery{Limit: 1, Cursor: page.NextCursor})
 	if len(next.Items) != 1 || next.NextCursor != "" {
 		t.Fatalf("unexpected second recycle page: %+v", next)
 	}
 	assertEntry(next.Items[0], first, editor, first.Revision+1)
-	_, err = repo.Views.PanoramaMetricChartRecycleBin(ctx, viewFixtureActor(t, owner), view.ID, viewskit.RecordPageQuery{Cursor: page.NextCursor})
+	_, err = repo.Views.PanoramaMetricChartRecycleBin(ctx, viewFixtureActor(t, owner), view.ID, viewscontract.RecordPageQuery{Cursor: page.NextCursor})
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
-	_, err = repo.Views.PanoramaMetricChartRecycleBin(ctx, viewFixtureActor(t, editor), otherView.ID, viewskit.RecordPageQuery{Cursor: page.NextCursor})
+	_, err = repo.Views.PanoramaMetricChartRecycleBin(ctx, viewFixtureActor(t, editor), otherView.ID, viewscontract.RecordPageQuery{Cursor: page.NextCursor})
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
 	_, err = repo.Views.RestorePanoramaMetricChartFromRecycleBin(ctx, viewFixtureActor(t, editor), otherView.ID, first.ID, first.Revision+1)
 	requireDomainError(t, err, http.StatusNotFound, "metric_chart_not_found")
@@ -195,13 +195,13 @@ func TestPanoramaMetricChartRecycleBinOnPostgres(t *testing.T) {
 	currentView, err := repo.Views.PanoramaView(ctx, viewFixtureActor(t, owner), view.ID)
 	must(t, err)
 	must(t, repo.Views.DeletePanoramaView(ctx, viewFixtureActor(t, owner), view.ID, currentView.Revision))
-	_, err = repo.Views.PanoramaMetricChartRecycleBin(ctx, viewFixtureActor(t, editor), view.ID, viewskit.RecordPageQuery{})
+	_, err = repo.Views.PanoramaMetricChartRecycleBin(ctx, viewFixtureActor(t, editor), view.ID, viewscontract.RecordPageQuery{})
 	requireDomainError(t, err, http.StatusNotFound, "panorama_view_not_found")
 	_, err = repo.Views.RestorePanoramaMetricChartFromRecycleBin(ctx, viewFixtureActor(t, owner), view.ID, first.ID, first.Revision+1)
 	requireDomainError(t, err, http.StatusNotFound, "panorama_view_not_found")
 	_, err = repo.Views.PanoramaMetricChart(ctx, viewFixtureActor(t, owner), view.ID, live.ID)
 	requireDomainError(t, err, http.StatusNotFound, "panorama_view_not_found")
-	deletedViews, err := repo.Views.PanoramaViewRecycleBin(ctx, viewFixtureActor(t, owner), space.ID, viewskit.RecordPageQuery{})
+	deletedViews, err := repo.Views.PanoramaViewRecycleBin(ctx, viewFixtureActor(t, owner), space.ID, viewscontract.RecordPageQuery{})
 	must(t, err)
 	if len(deletedViews.Items) != 1 || deletedViews.Items[0].ID != view.ID {
 		t.Fatalf("panorama tombstone is missing from the space recycle bin: %+v", deletedViews)
@@ -211,7 +211,7 @@ func TestPanoramaMetricChartRecycleBinOnPostgres(t *testing.T) {
 	if surviving, err := repo.Views.PanoramaMetricChart(ctx, viewFixtureActor(t, reader), view.ID, live.ID); err != nil || surviving.Revision != live.Revision {
 		t.Fatalf("view recovery lost the original live chart: %+v / %v", surviving, err)
 	}
-	if retained := bin(editor, view.ID, viewskit.RecordPageQuery{}); len(retained.Items) != 2 {
+	if retained := bin(editor, view.ID, viewscontract.RecordPageQuery{}); len(retained.Items) != 2 {
 		t.Fatalf("view recovery lost its original chart tombstones: %+v", retained)
 	}
 	assertRollback("space.metric_chart_restored", func() error {
@@ -247,7 +247,7 @@ func TestPanoramaMetricChartRecycleBinOnPostgres(t *testing.T) {
 	last := create(editor, view.ID, "最后一个活跃图表位置")
 	_, err = repo.Views.RestorePanoramaMetricChartFromRecycleBin(ctx, viewFixtureActor(t, editor), view.ID, second.ID, second.Revision+1)
 	requireDomainError(t, err, http.StatusConflict, "metric_chart_limit")
-	stillDeleted := bin(editor, view.ID, viewskit.RecordPageQuery{})
+	stillDeleted := bin(editor, view.ID, viewscontract.RecordPageQuery{})
 	if len(stillDeleted.Items) != 1 {
 		t.Fatalf("capacity failure changed recycle membership: %+v", stillDeleted)
 	}
@@ -270,7 +270,7 @@ func TestPanoramaMetricChartRecycleBinOnPostgres(t *testing.T) {
 	if operations != 2 || exact != 2 {
 		t.Fatalf("shared chart recycle lost audit or exposed query settings: %d/%d", operations, exact)
 	}
-	audit, err := repo.Definition.SpaceAudit(ctx, definitionActorForAPITest(t, owner), space.ID, definitionkit.SpaceAuditQuery{EventType: "space.metric_chart_restored"})
+	audit, err := repo.Definition.SpaceAudit(ctx, definitionActorForAPITest(t, owner), space.ID, definitioncontract.SpaceAuditQuery{EventType: "space.metric_chart_restored"})
 	must(t, err)
 	if len(audit.Items) != 2 || audit.Items[1].Resource == nil || audit.Items[1].Resource.ID != first.ID {
 		t.Fatalf("shared restore was omitted from space audit: %+v", audit)
@@ -287,7 +287,7 @@ func TestPanoramaMetricChartRecycleBinOnPostgres(t *testing.T) {
 	must(t, err)
 	privateChart := create(editor, private.ID, "个人图表")
 	must(t, repo.Views.DeletePanoramaMetricChart(ctx, viewFixtureActor(t, editor), private.ID, privateChart.ID, privateChart.Revision))
-	_, err = repo.Views.PanoramaMetricChartRecycleBin(ctx, viewFixtureActor(t, owner), private.ID, viewskit.RecordPageQuery{})
+	_, err = repo.Views.PanoramaMetricChartRecycleBin(ctx, viewFixtureActor(t, owner), private.ID, viewscontract.RecordPageQuery{})
 	requireDomainError(t, err, http.StatusNotFound, "panorama_view_not_found")
 	privateRestored, err := repo.Views.RestorePanoramaMetricChartFromRecycleBin(ctx, viewFixtureActor(t, editor), private.ID, privateChart.ID, privateChart.Revision+1)
 	must(t, err)
@@ -308,7 +308,7 @@ func TestPanoramaMetricChartRecycleBinOnPostgres(t *testing.T) {
 	}
 }
 
-func assertMetricChartStorageScope(t *testing.T, db *sql.DB, tenantID, foreignTenantID, otherViewID string, chart viewskit.MetricChart) {
+func assertMetricChartStorageScope(t *testing.T, db *sql.DB, tenantID, foreignTenantID, otherViewID string, chart viewscontract.MetricChart) {
 	t.Helper()
 	const otherID = "00000000-0000-7000-8000-111111111111"
 	const copyChart = `INSERT INTO metric_charts (tenant_id,owner_kind,panorama_view_id,id,name,revision,query_definition,display)

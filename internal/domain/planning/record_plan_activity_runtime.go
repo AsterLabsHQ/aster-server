@@ -5,9 +5,9 @@ import (
 	"database/sql"
 	"time"
 
-	"ones.local/backend/internal/automationkit"
-	"ones.local/backend/internal/planningkit"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/contracts/automationcontract"
+	"ones.local/backend/internal/contracts/planningcontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
 )
 
 const (
@@ -79,7 +79,7 @@ const (
 
 func planActivityRecordDone(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID, nodeID string) (bool, error) {
 	var done bool
-	err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM records r `+planningkit.PlanActivityPredecessorFlowSQL+`
+	err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM records r `+planningcontract.PlanActivityPredecessorFlowSQL+`
 		WHERE (r.tenant_id, r.project_id, r.id) = ($1, $2, $3) AND `+planActivityDoneParam4SQL+`)`,
 		tenantID, projectID, recordID, nodeID).Scan(&done)
 	return done, err
@@ -87,14 +87,14 @@ func planActivityRecordDone(ctx context.Context, tx *sql.Tx, tenantID, projectID
 
 func checkPlanActivityPredecessorsWithLocalNodes(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID, nodeID string,
 	checkStart, checkFinish, collectCause bool, completedLocalNodes []string,
-) (automationkit.Cause, error) {
+) (automationcontract.Cause, error) {
 	if !checkStart && !checkFinish {
-		return automationkit.Cause{}, nil
+		return automationcontract.Cause{}, nil
 	}
 	type predecessor struct {
 		kind  string
 		done  bool
-		cause automationkit.Cause
+		cause automationcontract.Cause
 	}
 	var rows *sql.Rows
 	var err error
@@ -110,7 +110,7 @@ func checkPlanActivityPredecessorsWithLocalNodes(ctx context.Context, tx *sql.Tx
 			WHERE (tenant_id, target_project_id, target_record_id, target_node_id) = ($1, $2, $3, $4)
 		) d LEFT JOIN records r
 			ON (r.tenant_id, r.project_id, r.id) = ($1, d.predecessor_project_id, d.predecessor_record_id)
-		`+planningkit.PlanActivityPredecessorFlowSQL+`
+		`+planningcontract.PlanActivityPredecessorFlowSQL+`
 		CROSS JOIN LATERAL (SELECT (d.predecessor_project_id = $2 OR project_scope_is_active($1,d.predecessor_project_id)) AND (CASE WHEN (d.predecessor_project_id, d.predecessor_record_id) = ($2, $3) AND d.predecessor_node_id <> ''
 			THEN d.predecessor_node_id = ANY($8::text[]) ELSE `+planActivityDonePredNodeSQL+` END) AS done) readiness
 		`+planActivityOriginPredecessorSQL+`
@@ -130,7 +130,7 @@ func checkPlanActivityPredecessorsWithLocalNodes(ctx context.Context, tx *sql.Tx
 			WHERE (tenant_id, target_project_id, target_record_id, target_node_id) = ($1, $2, $3, $4)
 		) d LEFT JOIN records r
 			ON (r.tenant_id, r.project_id, r.id) = ($1, d.predecessor_project_id, d.predecessor_record_id)
-		`+planningkit.PlanActivityPredecessorFlowSQL+`
+		`+planningcontract.PlanActivityPredecessorFlowSQL+`
 		CROSS JOIN LATERAL (SELECT (d.predecessor_project_id = $2 OR project_scope_is_active($1,d.predecessor_project_id)) AND (`+planActivityDonePredNodeSQL+`) AS done) readiness
 		`+planActivityOriginPredecessorSQL+`
 		WHERE (($5 AND d.kind = 'finish_to_start') OR ($6 AND d.kind = 'finish_to_finish'))
@@ -144,53 +144,53 @@ func checkPlanActivityPredecessorsWithLocalNodes(ctx context.Context, tx *sql.Tx
 		return entry, err
 	})
 	if err != nil {
-		return automationkit.Cause{}, err
+		return automationcontract.Cause{}, err
 	}
-	var cause automationkit.Cause
+	var cause automationcontract.Cause
 	for _, entry := range predecessors {
 		if !entry.done {
 			if entry.kind == taskDependencyFinishToStart {
-				return automationkit.Cause{}, conflict("plan_activity_predecessors_incomplete_for_start", "前置活动完成后才能开始此任务")
+				return automationcontract.Cause{}, conflict("plan_activity_predecessors_incomplete_for_start", "前置活动完成后才能开始此任务")
 			}
-			return automationkit.Cause{}, conflict("plan_activity_predecessors_incomplete_for_finish", "前置活动完成后才能结束此活动")
+			return automationcontract.Cause{}, conflict("plan_activity_predecessors_incomplete_for_finish", "前置活动完成后才能结束此活动")
 		}
-		cause = automationkit.MergeCause(cause, entry.cause)
+		cause = automationcontract.MergeCause(cause, entry.cause)
 	}
 	return cause, nil
 }
 
 func checkRecordTransitionPredecessors(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string, predecessorIDs []string,
 	beforeCategory, afterCategory string, collectCause bool,
-) (automationkit.Cause, error) {
+) (automationcontract.Cause, error) {
 	checkStart, checkFinish := beforeCategory == "todo" && afterCategory != "todo", beforeCategory != "done" && afterCategory == "done"
 	taskCause, err := checkTaskPredecessors(ctx, tx, tenantID, projectID, recordID, predecessorIDs, checkStart, checkFinish, collectCause)
 	if err != nil {
-		return automationkit.Cause{}, err
+		return automationcontract.Cause{}, err
 	}
 	activityCause, err := checkPlanActivityPredecessorsWithLocalNodes(ctx, tx, tenantID, projectID, recordID, "", checkStart, checkFinish, collectCause, nil)
 	if err != nil {
-		return automationkit.Cause{}, err
+		return automationcontract.Cause{}, err
 	}
-	return automationkit.MergeCause(taskCause, activityCause), nil
+	return automationcontract.MergeCause(taskCause, activityCause), nil
 }
 
 func checkTaskPredecessors(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string, predecessorIDs []string,
 	checkStart, checkFinish, collectCause bool,
-) (automationkit.Cause, error) {
+) (automationcontract.Cause, error) {
 	if len(predecessorIDs) == 0 || (!checkStart && !checkFinish) {
-		return automationkit.Cause{}, nil
+		return automationcontract.Cause{}, nil
 	}
 	type predecessor struct {
 		kind  string
 		found bool
 		done  bool
-		cause automationkit.Cause
+		cause automationcontract.Cause
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT dependency.kind, r.id IS NOT NULL AND flow.snapshot IS NOT NULL, readiness.done,
 		COALESCE(origin.project_id, ''), COALESCE(origin.run_id, '')
 		FROM task_dependencies dependency LEFT JOIN records r
 		ON (r.tenant_id,r.project_id,r.id)=(dependency.tenant_id,dependency.project_id,dependency.predecessor_id)
-		`+planningkit.PlanActivityPredecessorFlowSQL+`
+		`+planningcontract.PlanActivityPredecessorFlowSQL+`
 		CROSS JOIN LATERAL (SELECT `+planActivityDoneEmptyNodeSQL+` AS done) readiness
 		LEFT JOIN LATERAL (`+planActivityStatusOriginTaskSQL+`) origin ON true
 		WHERE (dependency.tenant_id,dependency.project_id,dependency.task_id)=($1,$2,$3)
@@ -202,17 +202,17 @@ func checkTaskPredecessors(ctx context.Context, tx *sql.Tx, tenantID, projectID,
 		return entry, err
 	})
 	if err != nil {
-		return automationkit.Cause{}, err
+		return automationcontract.Cause{}, err
 	}
-	var cause automationkit.Cause
+	var cause automationcontract.Cause
 	for _, dependency := range dependencies {
 		if !dependency.found {
-			return automationkit.Cause{}, invisibleRecord()
+			return automationcontract.Cause{}, invisibleRecord()
 		}
 		if !dependency.done {
-			return automationkit.Cause{}, incompleteTaskDependency(dependency.kind)
+			return automationcontract.Cause{}, incompleteTaskDependency(dependency.kind)
 		}
-		cause = automationkit.MergeCause(cause, dependency.cause)
+		cause = automationcontract.MergeCause(cause, dependency.cause)
 	}
 	return cause, nil
 }
@@ -254,14 +254,14 @@ func listCompletedTaskPlanNodeWakeOwners(ctx context.Context, tx *sql.Tx, tenant
 }
 
 func advanceRecordNodeStartsWithCauses(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string,
-	graph workitemkit.RecordNodeGraph, state *workitemkit.RecordNodeState, current map[string]int, now time.Time, collectCause bool,
+	graph workitemcontract.RecordNodeGraph, state *workitemcontract.RecordNodeState, current map[string]int, now time.Time, collectCause bool,
 ) error {
 	type dependency struct {
 		targetNodeID  string
 		localNodeID   string
 		done          bool
 		originAttempt int
-		cause         automationkit.Cause
+		cause         automationcontract.Cause
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT d.target_node_id, d.local_node_id, CASE WHEN d.local_node_id = ''
 		THEN (d.predecessor_project_id = $2 OR project_scope_is_active($1,d.predecessor_project_id))
@@ -280,7 +280,7 @@ func advanceRecordNodeStartsWithCauses(ctx context.Context, tx *sql.Tx, tenantID
 				AND target_node_id <> '' AND kind = 'finish_to_start'
 		) d JOIN records r
 		ON (r.tenant_id, r.project_id, r.id) = ($1, d.predecessor_project_id, d.predecessor_record_id)
-		`+planningkit.PlanActivityPredecessorFlowSQL+`
+		`+planningcontract.PlanActivityPredecessorFlowSQL+`
 		`+planActivityOriginAdvanceSQL,
 		tenantID, projectID, recordID, collectCause)
 	dependencies, err := scanRows(rows, err, func(row scanner) (dependency, error) {
@@ -292,23 +292,23 @@ func advanceRecordNodeStartsWithCauses(ctx context.Context, tx *sql.Tx, tenantID
 		return err
 	}
 	blocked := make(map[string]bool)
-	var causes map[string]automationkit.Cause
+	var causes map[string]automationcontract.Cause
 	for _, edge := range dependencies {
 		done := edge.done
 		if edge.localNodeID != "" {
 			index, exists := current[edge.localNodeID]
-			done = exists && state.Attempts[index].State == workitemkit.NodeCompleted
+			done = exists && state.Attempts[index].State == workitemcontract.NodeCompleted
 			if !done || state.Attempts[index].ArchivedByWorkflowMigration || state.Attempts[index].Attempt != edge.originAttempt {
-				edge.cause = automationkit.Cause{}
+				edge.cause = automationcontract.Cause{}
 			}
 		}
 		if !done {
 			blocked[edge.targetNodeID] = true
 		} else if edge.cause.RunID != "" {
 			if causes == nil {
-				causes = make(map[string]automationkit.Cause)
+				causes = make(map[string]automationcontract.Cause)
 			}
-			causes[edge.targetNodeID] = automationkit.MergeCause(causes[edge.targetNodeID], edge.cause)
+			causes[edge.targetNodeID] = automationcontract.MergeCause(causes[edge.targetNodeID], edge.cause)
 		}
 	}
 	openedFrom := len(state.Attempts)
@@ -316,7 +316,7 @@ func advanceRecordNodeStartsWithCauses(ctx context.Context, tx *sql.Tx, tenantID
 	if len(causes) != 0 {
 		for i := openedFrom; i < len(state.Attempts); i++ {
 			attempt := &state.Attempts[i]
-			if attempt.State == workitemkit.NodeActive {
+			if attempt.State == workitemcontract.NodeActive {
 				attempt.AutomationCause = causes[attempt.NodeID]
 			}
 		}
@@ -338,12 +338,12 @@ func reconcileRecordNodeStartAttempts(ctx context.Context, access planAccess, re
 		return err
 	}
 	current := state.CurrentAttempts()
-	if len(workitemkit.RecordNodeWaitingForStart(flow, state, current)) == 0 {
+	if len(workitemcontract.RecordNodeWaitingForStart(flow, state, current)) == 0 {
 		return nil
 	}
 	openedFrom := len(state.Attempts)
-	graph := workitemkit.CompileRecordNodeGraph(*flow.NodeFlow)
-	if err := advanceRecordNodeStartsWithCauses(ctx, access.tx, access.actor.TenantID(), access.projectID, recordID, graph, &state, current, workitemkit.NodeActionTime(), false); err != nil {
+	graph := workitemcontract.CompileRecordNodeGraph(*flow.NodeFlow)
+	if err := advanceRecordNodeStartsWithCauses(ctx, access.tx, access.actor.TenantID(), access.projectID, recordID, graph, &state, current, workitemcontract.NodeActionTime(), false); err != nil {
 		return err
 	}
 	if openedFrom == len(state.Attempts) {
@@ -358,16 +358,16 @@ func reconcileRecordNodeStartAttempts(ctx context.Context, access planAccess, re
 		return err
 	}
 	activated := state.Attempts[openedFrom:]
-	ctx = workitemkit.BindDeliverableWakeActivationAudit(ctx, access.tx, access.actor.TenantID(), access.actor.MemberID(), access.actor.IsApplication(), access.projectID, record, activated)
+	ctx = workitemcontract.BindDeliverableWakeActivationAudit(ctx, access.tx, access.actor.TenantID(), access.actor.MemberID(), access.actor.IsApplication(), access.projectID, record, activated)
 	for _, attempt := range activated {
-		if attempt.State != workitemkit.NodeActive {
+		if attempt.State != workitemcontract.NodeActive {
 			continue
 		}
 		cause := attempt.AutomationCause
-		if workitemkit.DeliverableNodeActivationInheritsCause(ctx, access.tx, access.actor.TenantID(), access.actor.MemberID(), access.actor.IsApplication(), access.projectID, record, attempt) {
-			cause = automationkit.MergeCause(automationkit.CauseFrom(ctx, access.tx, access.actor.TenantID()), cause)
+		if workitemcontract.DeliverableNodeActivationInheritsCause(ctx, access.tx, access.actor.TenantID(), access.actor.MemberID(), access.actor.IsApplication(), access.projectID, record, attempt) {
+			cause = automationcontract.MergeCause(automationcontract.CauseFrom(ctx, access.tx, access.actor.TenantID()), cause)
 		}
-		eventCtx := automationkit.WithCause(ctx, access.tx, access.actor.TenantID(), cause)
+		eventCtx := automationcontract.WithCause(ctx, access.tx, access.actor.TenantID(), cause)
 		if err := access.appendRecordEvent(eventCtx, record, "work_item.node_activated", map[string]any{
 			"nodeId": attempt.NodeID, "attempt": attempt.Attempt, "workflowId": record.WorkflowID,
 		}); err != nil {

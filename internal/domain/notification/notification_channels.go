@@ -10,12 +10,12 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"ones.local/backend/internal/authz"
-	"ones.local/backend/internal/notificationkit"
+	"ones.local/backend/internal/contracts/notificationcontract"
+	"ones.local/backend/internal/kernel/authz"
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/platform/errs"
 	platformid "ones.local/backend/internal/platform/id"
-	"ones.local/backend/internal/webhook"
+	"ones.local/backend/internal/platform/webhook"
 )
 
 const (
@@ -26,11 +26,11 @@ const (
 )
 
 type (
-	NotificationChannel            = notificationkit.NotificationChannel
-	NotificationChannelChoice      = notificationkit.NotificationChannelChoice
-	NotificationChannelResult      = notificationkit.NotificationChannelResult
-	CreateNotificationChannelInput = notificationkit.CreateNotificationChannelInput
-	UpdateNotificationChannelInput = notificationkit.UpdateNotificationChannelInput
+	NotificationChannel            = notificationcontract.NotificationChannel
+	NotificationChannelChoice      = notificationcontract.NotificationChannelChoice
+	NotificationChannelResult      = notificationcontract.NotificationChannelResult
+	CreateNotificationChannelInput = notificationcontract.CreateNotificationChannelInput
+	UpdateNotificationChannelInput = notificationcontract.UpdateNotificationChannelInput
 )
 
 type notificationChannelRow struct {

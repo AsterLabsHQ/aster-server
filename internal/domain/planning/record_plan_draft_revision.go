@@ -5,10 +5,10 @@ import (
 	"encoding/hex"
 	"encoding/json"
 
-	"ones.local/backend/internal/planningkit"
+	"ones.local/backend/internal/contracts/planningcontract"
 )
 
-func (draft recordPlanDraftAccess) visibleRevision(edits []RecordPlanDraftEdit, pin *planningkit.TaskTemplateOwnerNodeWorkflow) (RecordPlanDraftRevision, error) {
+func (draft recordPlanDraftAccess) visibleRevision(edits []RecordPlanDraftEdit, pin *planningcontract.TaskTemplateOwnerNodeWorkflow) (RecordPlanDraftRevision, error) {
 	if len(edits) == 0 {
 		edits = []RecordPlanDraftEdit{}
 	}
@@ -25,7 +25,7 @@ func (draft recordPlanDraftAccess) visibleRevision(edits []RecordPlanDraftEdit, 
 		RecordID       string
 		MemberID       string
 		InstallationID string
-		NodeWorkflow   *planningkit.TaskTemplateOwnerNodeWorkflow
+		NodeWorkflow   *planningcontract.TaskTemplateOwnerNodeWorkflow
 		Changes        []RecordPlanDraftEdit
 	}{
 		Contract:       "record-plan-draft-visible-v1",

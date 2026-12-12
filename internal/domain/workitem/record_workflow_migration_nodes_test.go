@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/errs"
 )
 

@@ -7,37 +7,37 @@ import (
 	"errors"
 	"slices"
 
-	"ones.local/backend/internal/authz"
-	"ones.local/backend/internal/definitionkit/configmodel"
-	"ones.local/backend/internal/eventkit"
-	"ones.local/backend/internal/notificationkit"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/contracts/notificationcontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/authz"
+	"ones.local/backend/internal/kernel/configmodel"
+	"ones.local/backend/internal/kernel/events"
 )
 
 // AppendEventNotificationsTx builds work-item notification facts under the
 // visibility and assignment rules of the issuing transaction.
-func AppendEventNotificationsTx(ctx context.Context, tx *sql.Tx, writer notificationkit.Writer,
-	header notificationkit.NotificationEvent, event eventkit.ProjectEvent,
+func AppendEventNotificationsTx(ctx context.Context, tx *sql.Tx, writer notificationcontract.Writer,
+	header notificationcontract.NotificationEvent, event events.ProjectEvent,
 ) error {
 	if err := appendFollowerNotificationsForEvent(ctx, tx, writer, header, event); err != nil {
 		return err
 	}
 	switch event.Type {
-	case eventkit.RecordCommentMentionedEvent:
+	case events.RecordCommentMentionedEvent:
 		return appendCommentMentionNotification(ctx, tx, writer, header, event)
-	case eventkit.RecordReviewIssueRaisedEvent:
+	case events.RecordReviewIssueRaisedEvent:
 		return appendReviewIssueNotification(ctx, tx, writer, header, event)
 	}
 	return nil
 }
 
-func appendCommentMentionNotification(ctx context.Context, tx *sql.Tx, writer notificationkit.Writer,
-	header notificationkit.NotificationEvent, event eventkit.ProjectEvent,
+func appendCommentMentionNotification(ctx context.Context, tx *sql.Tx, writer notificationcontract.Writer,
+	header notificationcontract.NotificationEvent, event events.ProjectEvent,
 ) error {
-	data, ok := event.Data.(workitemkit.RecordCommentMentionEventData)
+	data, ok := event.Data.(workitemcontract.RecordCommentMentionEventData)
 	if !ok || event.Resource.Type != "work_item" || !ValidWorkItemID(event.Resource.ID) ||
-		!workitemkit.ValidRecordCommentID(data.CommentID) || data.CommentRevision < 1 || len(data.MentionMemberIDs) == 0 ||
-		workitemkit.ValidateRecordCommentMentionIDs(event.Actor.MemberID, data.MentionMemberIDs) != nil {
+		!workitemcontract.ValidRecordCommentID(data.CommentID) || data.CommentRevision < 1 || len(data.MentionMemberIDs) == 0 ||
+		workitemcontract.ValidateRecordCommentMentionIDs(event.Actor.MemberID, data.MentionMemberIDs) != nil {
 		return errors.New("invalid comment mention notification event")
 	}
 	if writer.AppendCommentMention == nil {
@@ -49,16 +49,16 @@ func appendCommentMentionNotification(ctx context.Context, tx *sql.Tx, writer no
 	if len(recipients) == 0 {
 		return nil
 	}
-	return writer.AppendCommentMention(ctx, tx, notificationkit.CommentMentionWrite{
+	return writer.AppendCommentMention(ctx, tx, notificationcontract.CommentMentionWrite{
 		Event: header, RecordID: event.Resource.ID, CommentID: data.CommentID,
 		CommentRevision: data.CommentRevision, MemberIDs: recipients,
 	})
 }
 
-func appendReviewIssueNotification(ctx context.Context, tx *sql.Tx, writer notificationkit.Writer,
-	header notificationkit.NotificationEvent, event eventkit.ProjectEvent,
+func appendReviewIssueNotification(ctx context.Context, tx *sql.Tx, writer notificationcontract.Writer,
+	header notificationcontract.NotificationEvent, event events.ProjectEvent,
 ) error {
-	data, ok := event.Data.(workitemkit.RecordReviewIssueEventData)
+	data, ok := event.Data.(workitemcontract.RecordReviewIssueEventData)
 	if !ok || event.Resource.Type != "work_item" || !ValidWorkItemID(event.Resource.ID) || !ValidWorkItemID(data.IssueRecordID) ||
 		!configIdentifier.MatchString(data.WorkflowID) || !configIdentifier.MatchString(data.NodeID) {
 		return errors.New("invalid review issue notification event")
@@ -66,7 +66,7 @@ func appendReviewIssueNotification(ctx context.Context, tx *sql.Tx, writer notif
 	if writer.AppendReviewIssue == nil {
 		return nil
 	}
-	return writer.AppendReviewIssue(ctx, tx, notificationkit.ReviewIssueWrite{
+	return writer.AppendReviewIssue(ctx, tx, notificationcontract.ReviewIssueWrite{
 		Event: header, RecordID: event.Resource.ID, IssueRecordID: data.IssueRecordID,
 		WorkflowID: data.WorkflowID, NodeID: data.NodeID,
 		CanReadRestrictedNode: func(ctx context.Context, tx *sql.Tx, memberID, role string, raw []byte) (bool, error) {

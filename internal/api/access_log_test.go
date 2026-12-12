@@ -20,12 +20,12 @@ import (
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 
 	identityapi "ones.local/backend/internal/api/identity"
-	"ones.local/backend/internal/authz"
 	domainidentity "ones.local/backend/internal/domain/identity"
 	domainworkitem "ones.local/backend/internal/domain/workitem"
+	"ones.local/backend/internal/kernel/authz"
 	"ones.local/backend/internal/platform/errs"
 	"ones.local/backend/internal/platform/telemetry"
-	"ones.local/backend/internal/testworld"
+	"ones.local/backend/internal/tools/testworld"
 )
 
 type accessLogHTTPStore struct {

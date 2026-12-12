@@ -4,10 +4,10 @@ import (
 	"context"
 	"encoding/json"
 
-	"ones.local/backend/internal/authz"
-	"ones.local/backend/internal/definitionkit/configmodel"
-	"ones.local/backend/internal/planningkit"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/contracts/planningcontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/authz"
+	"ones.local/backend/internal/kernel/configmodel"
 )
 
 // RecordPlanDraftDeliverables holds staged field and link deliverable edits in a plan draft.
@@ -98,8 +98,8 @@ type recordPlanDraftHead struct {
 type recordPlanDraftAccess struct {
 	authorization  authz.Context
 	access         planAccess
-	root           workitemkit.Record
-	flow           *workitemkit.RecordFlowSnapshot
+	root           workitemcontract.Record
+	flow           *workitemcontract.RecordFlowSnapshot
 	configRevision int64
 	canEdit        bool
 	canReset       bool
@@ -108,7 +108,7 @@ type recordPlanDraftAccess struct {
 
 // RecordPlanDraft returns the caller-scoped view of a work item's shared plan draft.
 func (s *Service) RecordPlanDraft(ctx context.Context, actor Actor, projectID, recordID string) (RecordPlanDraft, error) {
-	ctx = planningkit.WithWriter(ctx, s.Writer())
+	ctx = planningcontract.WithWriter(ctx, s.Writer())
 	var result RecordPlanDraft
 	err := s.readRecordPlanDraft(ctx, actor, projectID, recordID, func(draft recordPlanDraftAccess) error {
 		if !draft.canEdit {
@@ -131,7 +131,7 @@ func (s *Service) RecordPlanDraft(ctx context.Context, actor Actor, projectID, r
 
 // SaveRecordPlanDraft stages or reverts edits on a work item's shared plan draft.
 func (s *Service) SaveRecordPlanDraft(ctx context.Context, actor Actor, projectID, recordID string, input SaveRecordPlanDraftInput) (RecordPlanDraft, error) {
-	ctx = planningkit.WithWriter(ctx, s.Writer())
+	ctx = planningcontract.WithWriter(ctx, s.Writer())
 	edits, err := normalizeRecordPlanDraftEdits(input.Changes)
 	if err != nil || !input.Revision.Valid() {
 		if err == nil {
@@ -177,7 +177,7 @@ func (s *Service) SaveRecordPlanDraft(ctx context.Context, actor Actor, projectI
 
 // ResetRecordPlanDraft clears all staged edits on a work item's shared plan draft.
 func (s *Service) ResetRecordPlanDraft(ctx context.Context, actor Actor, projectID, recordID string, input ResetRecordPlanDraftInput) (RecordPlanDraft, error) {
-	ctx = planningkit.WithWriter(ctx, s.Writer())
+	ctx = planningcontract.WithWriter(ctx, s.Writer())
 	var result RecordPlanDraft
 	err := s.writeRecordPlanDraft(ctx, actor, projectID, recordID, input.Revision, resetPlanDraft, func(ctx context.Context, draft recordPlanDraftAccess, state recordPlanDraftState) error {
 		if len(state.head.cells) != 0 {
@@ -194,7 +194,7 @@ func (s *Service) ResetRecordPlanDraft(ctx context.Context, actor Actor, project
 
 // PreviewRecordPlanDraft computes the preview hash, schedule changes, and detail diffs for publishing a draft.
 func (s *Service) PreviewRecordPlanDraft(ctx context.Context, actor Actor, projectID, recordID string, input PreviewRecordPlanDraftInput) (RecordPlanDraftPreview, error) {
-	ctx = planningkit.WithWriter(ctx, s.Writer())
+	ctx = planningcontract.WithWriter(ctx, s.Writer())
 	if !input.valid() {
 		return RecordPlanDraftPreview{}, invalidRecordPlanDraft()
 	}
@@ -265,7 +265,7 @@ func staleRecordPlanDraftRevision() error {
 	return conflict("stale_record_plan_draft_revision", "共享草稿已更新，请重新读取草稿")
 }
 
-func (draft recordPlanDraftAccess) response(edits []RecordPlanDraftEdit, pin *planningkit.TaskTemplateOwnerNodeWorkflow) (RecordPlanDraft, error) {
+func (draft recordPlanDraftAccess) response(edits []RecordPlanDraftEdit, pin *planningcontract.TaskTemplateOwnerNodeWorkflow) (RecordPlanDraft, error) {
 	revision, err := draft.visibleRevision(edits, pin)
 	if err != nil {
 		return RecordPlanDraft{}, err

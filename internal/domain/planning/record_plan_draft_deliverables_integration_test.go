@@ -6,14 +6,14 @@ import (
 	"strings"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/planning"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/testworld/workitemfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
+	"ones.local/backend/internal/tools/testworld/workitemfixture"
 )
 
 func TestPlanDraftDeliverablesOnPostgres(t *testing.T) {
@@ -39,27 +39,27 @@ func TestPlanDraftDeliverablesOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = repo.Definition.SetProjectMember(ctx, definitionActorForTest(admin), project.ID, editor.MemberID, "editor")
 	must(t, err)
-	root, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemkit.CreateWorkItemInput{TypeID: "delivery", Title: "编辑中的交付工作项",
+	root, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemcontract.CreateWorkItemInput{TypeID: "delivery", Title: "编辑中的交付工作项",
 		RoleAssignments: map[string][]string{"developer": {editor.MemberID}}, Values: map[string]json.RawMessage{"evidence": json.RawMessage(`"旧版本"`)}}, "")
 	must(t, err)
-	createArtifact := func(title string) workitemkit.Record {
+	createArtifact := func(title string) workitemcontract.Record {
 		t.Helper()
-		item, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemkit.CreateWorkItemInput{TypeID: "artifact", Title: title}, "")
+		item, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemcontract.CreateWorkItemInput{TypeID: "artifact", Title: title}, "")
 		must(t, err)
 		return item
 	}
 	current, replacement, stagedTarget := createArtifact("原始交付件"), createArtifact("替代交付件"), createArtifact("待归档交付件")
-	old := workitemkit.Link{SourceID: root.ID, TargetID: current.ID, RelationID: port.RelationID}
-	newLink := workitemkit.Link{SourceID: root.ID, TargetID: replacement.ID, RelationID: port.RelationID}
+	old := workitemcontract.Link{SourceID: root.ID, TargetID: current.ID, RelationID: port.RelationID}
+	newLink := workitemcontract.Link{SourceID: root.ID, TargetID: replacement.ID, RelationID: port.RelationID}
 	_, err = repo.WorkItems.CreateLink(ctx, workItemActor(admin), project.ID, old)
 	must(t, err)
-	_, err = repo.WorkItems.UpdateRecord(ctx, workItemActor(editor), project.ID, root.ID, workitemkit.UpdateRecordTxInput{Revision: root.Revision,
+	_, err = repo.WorkItems.UpdateRecord(ctx, workItemActor(editor), project.ID, root.ID, workitemcontract.UpdateRecordTxInput{Revision: root.Revision,
 		Values: map[string]json.RawMessage{"evidence": json.RawMessage(`"绕过草稿"`)}})
 	requireStatus(t, err, http.StatusForbidden)
 	requireStatus(t, repo.WorkItems.DeleteLink(ctx, workItemActor(editor), project.ID, old), http.StatusForbidden)
 	_, err = repo.WorkItems.CreateLink(ctx, workItemActor(editor), project.ID, newLink)
 	requireStatus(t, err, http.StatusForbidden)
-	publishable, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemkit.CreateWorkItemInput{TypeID: "delivery", Title: "编辑者可发布的工作项",
+	publishable, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemcontract.CreateWorkItemInput{TypeID: "delivery", Title: "编辑者可发布的工作项",
 		RoleAssignments: map[string][]string{"lead": {editor.MemberID}}}, "")
 	must(t, err)
 	projectConfig, err := repo.Definition.Config(ctx, definitionActorForTest(admin), project.ID)
@@ -71,7 +71,7 @@ func TestPlanDraftDeliverablesOnPostgres(t *testing.T) {
 		key := "protected-plan-deliverable-" + next
 		_, err := repo.WorkItems.ReplaceLink(ctx, workItemActor(editor), project.ID, port.RelationID, input, key)
 		requireDomainError(t, err, http.StatusForbidden, "record_plan_draft_publish_forbidden")
-		assertReplacementLinks(t, repo, admin, project.ID, current.ID, "inbound", workitemkit.Link{RelationID: port.RelationID, SourceID: previous, TargetID: current.ID})
+		assertReplacementLinks(t, repo, admin, project.ID, current.ID, "inbound", workitemcontract.Link{RelationID: port.RelationID, SourceID: previous, TargetID: current.ID})
 		link, err := repo.WorkItems.ReplaceLink(ctx, workItemActor(admin), project.ID, port.RelationID, input, key)
 		must(t, err)
 		assertReplacementLinks(t, repo, admin, project.ID, current.ID, "inbound", link)
@@ -182,11 +182,11 @@ func TestPlanDraftDeliverablesReplaceVisibilityGrantOnPostgres(t *testing.T) {
 	_, err = repo.Definition.SetProjectMember(ctx, definitionActorForTest(admin), project.ID, publisher.MemberID, "editor")
 	must(t, err)
 	assignments := map[string][]string{"lead": {publisher.MemberID}}
-	first, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemkit.CreateWorkItemInput{TypeID: "source", Title: "原交付来源", RoleAssignments: assignments}, "")
+	first, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemcontract.CreateWorkItemInput{TypeID: "source", Title: "原交付来源", RoleAssignments: assignments}, "")
 	must(t, err)
-	next, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemkit.CreateWorkItemInput{TypeID: "source", Title: "新交付来源", RoleAssignments: assignments}, "")
+	next, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemcontract.CreateWorkItemInput{TypeID: "source", Title: "新交付来源", RoleAssignments: assignments}, "")
 	must(t, err)
-	root, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemkit.CreateWorkItemInput{TypeID: "delivery", Title: "关联授权的交付项", RoleAssignments: assignments,
+	root, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemcontract.CreateWorkItemInput{TypeID: "delivery", Title: "关联授权的交付项", RoleAssignments: assignments,
 		Values: map[string]json.RawMessage{fieldID: json.RawMessage(`"draft"`)}}, "")
 	must(t, err)
 	_, err = repo.WorkItems.Record(ctx, workItemActor(publisher), project.ID, root.ID)
@@ -218,11 +218,11 @@ func TestPlanDraftDeliverablesReplaceVisibilityGrantOnPostgres(t *testing.T) {
 	publish(&planning.RecordPlanDraftDeliverables{
 		Links: []planning.RecordPlanDraftDeliverableLink{{ProjectPlanDeliverableRelation: port, TargetIDs: []string{next.ID}}},
 	})
-	assertReplacementLinks(t, repo, publisher, project.ID, root.ID, "inbound", workitemkit.Link{RelationID: relationID, SourceID: next.ID, TargetID: root.ID})
+	assertReplacementLinks(t, repo, publisher, project.ID, root.ID, "inbound", workitemcontract.Link{RelationID: relationID, SourceID: next.ID, TargetID: root.ID})
 	before, err := repo.WorkItems.Record(ctx, workItemActor(publisher), project.ID, root.ID)
 	must(t, err)
 	ready := map[string]json.RawMessage{fieldID: json.RawMessage(`"ready"`)}
-	_, err = repo.WorkItems.UpdateRecord(ctx, workItemActor(publisher), project.ID, root.ID, workitemkit.UpdateRecordTxInput{Revision: before.Revision, Values: ready})
+	_, err = repo.WorkItems.UpdateRecord(ctx, workItemActor(publisher), project.ID, root.ID, workitemcontract.UpdateRecordTxInput{Revision: before.Revision, Values: ready})
 	requireDomainError(t, err, http.StatusConflict, "relation_filter_conflict")
 	publish(&planning.RecordPlanDraftDeliverables{Fields: ready, Links: []planning.RecordPlanDraftDeliverableLink{
 		{ProjectPlanDeliverableRelation: port, TargetIDs: []string{}},
@@ -233,9 +233,9 @@ func TestPlanDraftDeliverablesReplaceVisibilityGrantOnPostgres(t *testing.T) {
 	if string(after.Values[fieldID]) != `"ready"` {
 		t.Fatalf("published selector field = %s, want ready", after.Values[fieldID])
 	}
-	readyLink := workitemkit.Link{RelationID: readyRelationID, SourceID: first.ID, TargetID: root.ID}
+	readyLink := workitemcontract.Link{RelationID: readyRelationID, SourceID: first.ID, TargetID: root.ID}
 	assertReplacementLinks(t, repo, publisher, project.ID, root.ID, "inbound", readyLink)
-	stranger, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemkit.CreateWorkItemInput{TypeID: "source", Title: "未授权交付来源"}, "")
+	stranger, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemcontract.CreateWorkItemInput{TypeID: "source", Title: "未授权交付来源"}, "")
 	must(t, err)
 	request, publisherRevision := stageAndPreview(&planning.RecordPlanDraftDeliverables{
 		Fields: map[string]json.RawMessage{"evidence": json.RawMessage(`"不可写入"`)},

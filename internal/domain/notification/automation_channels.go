@@ -6,19 +6,19 @@ import (
 	"errors"
 	"time"
 
-	"ones.local/backend/internal/automationkit"
-	"ones.local/backend/internal/notificationkit"
+	"ones.local/backend/internal/contracts/automationcontract"
+	"ones.local/backend/internal/contracts/notificationcontract"
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/platform/errs"
 )
 
 // ProjectAutomationChannelTx finds the current enabled channel in the project's space.
-func ProjectAutomationChannelTx(ctx context.Context, tx *sql.Tx, tenantID, projectID, channelID string, lock bool) (notificationkit.ChannelDelivery, error) {
+func ProjectAutomationChannelTx(ctx context.Context, tx *sql.Tx, tenantID, projectID, channelID string, lock bool) (notificationcontract.ChannelDelivery, error) {
 	unavailable := func() error {
 		return errs.Invalid("automation_notification_channel_unavailable", "请选择项目所属空间内已启用的通知渠道")
 	}
 	if !ValidNotificationChannelID(channelID) {
-		return notificationkit.ChannelDelivery{}, unavailable()
+		return notificationcontract.ChannelDelivery{}, unavailable()
 	}
 	const query = `SELECT c.space_id,c.kind,c.generation FROM projects p
 		JOIN notification_channels c ON (c.tenant_id,c.space_id)=(p.tenant_id,p.space_id)
@@ -30,10 +30,10 @@ func ProjectAutomationChannelTx(ctx context.Context, tx *sql.Tx, tenantID, proje
 	} else {
 		row = tx.QueryRowContext(ctx, query, tenantID, projectID, channelID)
 	}
-	channel := notificationkit.ChannelDelivery{ChannelID: channelID}
+	channel := notificationcontract.ChannelDelivery{ChannelID: channelID}
 	err := row.Scan(&channel.SpaceID, &channel.ChannelKind, &channel.Generation)
 	if errors.Is(err, sql.ErrNoRows) {
-		return notificationkit.ChannelDelivery{}, unavailable()
+		return notificationcontract.ChannelDelivery{}, unavailable()
 	}
 	return channel, err
 }
@@ -59,11 +59,11 @@ func RequireMetricDigestMembersTx(ctx context.Context, tx *sql.Tx, tenantID, pro
 
 type automationChannelReceipt struct {
 	runID   string
-	receipt notificationkit.NotificationChannelDeliveryReceipt
+	receipt notificationcontract.NotificationChannelDeliveryReceipt
 }
 
 // LoadAutomationRunChannelDeliveriesTx attaches delivery receipts to the authorized run page.
-func LoadAutomationRunChannelDeliveriesTx(ctx context.Context, tx *sql.Tx, tenantID, projectID string, items []automationkit.AutomationRun) error {
+func LoadAutomationRunChannelDeliveriesTx(ctx context.Context, tx *sql.Tx, tenantID, projectID string, items []automationcontract.AutomationRun) error {
 	if len(items) == 0 {
 		return nil
 	}
@@ -82,7 +82,7 @@ func LoadAutomationRunChannelDeliveriesTx(ctx context.Context, tx *sql.Tx, tenan
 	if err != nil {
 		return err
 	}
-	byRun := make(map[string]*notificationkit.NotificationChannelDeliveryReceipt, len(receipts))
+	byRun := make(map[string]*notificationcontract.NotificationChannelDeliveryReceipt, len(receipts))
 	for _, delivery := range receipts {
 		byRun[delivery.runID] = &delivery.receipt
 	}

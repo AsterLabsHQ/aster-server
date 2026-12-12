@@ -5,8 +5,8 @@ import (
 	"database/sql"
 	"encoding/json"
 
-	"ones.local/backend/internal/authzsql"
-	"ones.local/backend/internal/crossspacekit"
+	"ones.local/backend/internal/contracts/crossspacecontract"
+	"ones.local/backend/internal/kernel/authzsql"
 	platformdb "ones.local/backend/internal/platform/db"
 )
 
@@ -41,16 +41,16 @@ func crossSpaceFlowEventKind(eventType string) string {
 
 func (event crossSpaceFlowEvent) validFor(kind string) bool {
 	if kind == CrossSpaceFlowStatusTransition {
-		return crossspacekit.ValidIdentifier(event.PreviousStatus) && crossspacekit.ValidIdentifier(event.Status) &&
+		return crossspacecontract.ValidIdentifier(event.PreviousStatus) && crossspacecontract.ValidIdentifier(event.Status) &&
 			event.PreviousStatus != event.Status
 	}
-	return crossspacekit.ValidIdentifier(event.WorkflowID) && crossspacekit.ValidIdentifier(event.NodeID) && event.Attempt > 0
+	return crossspacecontract.ValidIdentifier(event.WorkflowID) && crossspacecontract.ValidIdentifier(event.NodeID) && event.Attempt > 0
 }
 
 // The event caller holds the source project lock and has stored an audit and
 // a public outbox projection. Capture rules and receiver baselines together;
 // the receiver project is deliberately left unlocked in the source command.
-func (s *Service) enqueueCrossSpaceFlow(ctx context.Context, tx *sql.Tx, envelope crossspacekit.Event) error {
+func (s *Service) enqueueCrossSpaceFlow(ctx context.Context, tx *sql.Tx, envelope crossspacecontract.Event) error {
 	kind := crossSpaceFlowEventKind(envelope.Type)
 	actor, tenantID, projectID, resource := envelope.Actor, envelope.TenantID, envelope.ProjectID, envelope.Resource
 	// Internal progress can wake prerequisite checks for an active node. It must
@@ -127,7 +127,7 @@ func (s *Service) enqueueCrossSpaceFlow(ctx context.Context, tx *sql.Tx, envelop
 				source := work.rule.Source
 				workflow := pinned.Source
 				workflow.ID = source.WorkflowID
-				allowed = crossspacekit.CrossSpaceFlowRuleSourceAllowed(work.rule, []CrossSpaceFlowWorkflow{workflow})
+				allowed = crossspacecontract.CrossSpaceFlowRuleSourceAllowed(work.rule, []CrossSpaceFlowWorkflow{workflow})
 			}
 			eligible[key] = allowed
 		}

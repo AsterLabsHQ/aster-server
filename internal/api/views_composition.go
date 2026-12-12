@@ -10,34 +10,34 @@ import (
 
 	panoramaapi "ones.local/backend/internal/api/panorama"
 	viewsapi "ones.local/backend/internal/api/views"
-	"ones.local/backend/internal/authz"
-	"ones.local/backend/internal/crossspacekit"
+	querymetrics "ones.local/backend/internal/app/query/metrics"
+	querypanorama "ones.local/backend/internal/app/query/panorama"
+	"ones.local/backend/internal/contracts/crossspacecontract"
+	"ones.local/backend/internal/contracts/viewscontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/definition"
 	"ones.local/backend/internal/domain/identity"
 	"ones.local/backend/internal/domain/planning"
 	domainsearch "ones.local/backend/internal/domain/search"
 	domainviews "ones.local/backend/internal/domain/views"
 	"ones.local/backend/internal/domain/workitem"
+	"ones.local/backend/internal/kernel/authz"
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/platform/errs"
-	querymetrics "ones.local/backend/internal/query/metrics"
-	querypanorama "ones.local/backend/internal/query/panorama"
-	"ones.local/backend/internal/viewskit"
-	"ones.local/backend/internal/workitemkit"
 )
 
 const maxPanoramaViewJSONBody = 1 << 20
 
 // NewViewsService connects view commands with the definition, work-item,
 // panorama, and metrics owners inside the caller's write transaction.
-func NewViewsService(tx *platformdb.TxManager, holidays func(context.Context, *sql.Tx, string) (*planning.RegionalHolidayLookup, error), hooks crossspacekit.Hooks) *domainviews.Service {
+func NewViewsService(tx *platformdb.TxManager, holidays func(context.Context, *sql.Tx, string) (*planning.RegionalHolidayLookup, error), hooks crossspacecontract.Hooks) *domainviews.Service {
 	events := newProjectEvents(hooks)
-	return domainviews.NewService(tx, viewskit.Collaborators{
+	return domainviews.NewService(tx, viewscontract.Collaborators{
 		SpaceAudit:         definition.AppendSpaceEventTx,
-		CatalogSearchTitle: viewskit.CatalogSearchTitleWriterFunc(domainsearch.Writer().WriteCatalogTitle),
-		ProjectEvents: viewskit.ProjectEventWriterFunc(func(ctx context.Context, tx *sql.Tx, actor viewskit.Actor, projectID, eventType, resourceType, resourceID string, revision int64, details any) error {
-			return events.AppendProjectEvent(ctx, tx, workitemkit.Actor{Subject: actor.Subject, Bearer: actor.Bearer, RequestID: actor.RequestID},
-				projectID, eventType, workitemkit.ProjectEventResource{Type: resourceType, ID: resourceID, Revision: revision}, details)
+		CatalogSearchTitle: viewscontract.CatalogSearchTitleWriterFunc(domainsearch.Writer().WriteCatalogTitle),
+		ProjectEvents: viewscontract.ProjectEventWriterFunc(func(ctx context.Context, tx *sql.Tx, actor viewscontract.Actor, projectID, eventType, resourceType, resourceID string, revision int64, details any) error {
+			return events.AppendProjectEvent(ctx, tx, workitemcontract.Actor{Subject: actor.Subject, Bearer: actor.Bearer, RequestID: actor.RequestID},
+				projectID, eventType, workitemcontract.ProjectEventResource{Type: resourceType, ID: resourceID, Revision: revision}, details)
 		}),
 		SnapshotCalculator: querymetrics.SnapshotCalculator(holidays, definition.AuthorizeDetailMetricSnapshotTx),
 		ProjectViews:       domainviews.ProjectViewCommands(definition.ReadProjectViewCatalogTx, identity.RequireTenantAdminTx),
@@ -82,9 +82,9 @@ func (svc service) viewsWriteHandler() *viewsapi.WriteHandler {
 	hooks.ReadJSON = func(ctx kratoshttp.Context, limit int64, dst any, validate func([]byte) error) bool {
 		return readJSONInto(ctx, limit, validate, dst)
 	}
-	hooks.ReadRecycleBinPage = func(ctx kratoshttp.Context) (viewskit.RecordPageQuery, bool) {
+	hooks.ReadRecycleBinPage = func(ctx kratoshttp.Context) (viewscontract.RecordPageQuery, bool) {
 		page, ok := readRecycleBinPage(ctx)
-		return viewskit.RecordPageQuery(page), ok
+		return viewscontract.RecordPageQuery(page), ok
 	}
 	hooks.ReadRecycleBinRestoreRev = readRecycleBinRestoreRevision
 	hooks.WriteError = writeError
@@ -94,14 +94,14 @@ func (svc service) viewsWriteHandler() *viewsapi.WriteHandler {
 }
 
 func (svc service) bindViews(method, path string, credentials authz.CredentialSet,
-	handle func(kratoshttp.Context, viewskit.Actor) error, scopes ...[]string,
+	handle func(kratoshttp.Context, viewscontract.Actor) error, scopes ...[]string,
 ) authorizationHTTPBinding {
 	entry := authz.HTTPEntry{Method: method, Path: path, Credentials: credentials, ApplicationScopes: scopes}
 	return authorizationHTTPBinding{
 		entry: entry,
 		handler: svc.authorizeAuthenticated(entry, func(ctx kratoshttp.Context, authenticated authenticatedHTTPRequest, subject authz.Subject) error {
 			requestID := authenticated.requestID
-			actor := viewskit.Actor{Subject: subject, RequestID: requestID}
+			actor := viewscontract.Actor{Subject: subject, RequestID: requestID}
 			if authenticated.credential == authz.CredentialInstallationToken {
 				var err error
 				actor.Bearer, err = authz.NewInstallationBearer(subject, authenticated.bearer.TokenDigest())

@@ -5,7 +5,7 @@ import (
 	"slices"
 	"time"
 
-	"ones.local/backend/internal/planningkit"
+	"ones.local/backend/internal/contracts/planningcontract"
 )
 
 type recordPlanMilestoneScheduleScope struct {
@@ -29,7 +29,7 @@ func selectRecordPlanMilestoneScheduleScope(rows []RecordPlanRow, edges []record
 		if byID[taskID].Kind != "task" {
 			return recordPlanMilestoneScheduleScope{}, incompleteRecordPlanScheduleScope()
 		}
-		allEdges = append(allEdges, recordPlanScheduleEdge{From: taskID, To: anchorRowID, Kind: planningkit.TaskDependencyFinishToFinish})
+		allEdges = append(allEdges, recordPlanScheduleEdge{From: taskID, To: anchorRowID, Kind: planningcontract.TaskDependencyFinishToFinish})
 	}
 	forward, backward := make(map[string][]string), make(map[string][]string)
 	for _, edge := range allEdges {
@@ -67,7 +67,7 @@ func selectRecordPlanMilestoneScheduleScope(rows []RecordPlanRow, edges []record
 		if scope.phaseByRowID[edge.From] == "" {
 			continue
 		}
-		if byID[edge.From].Kind != "task" || !byID[edge.To].IsMilestone || edge.Kind != planningkit.TaskDependencyFinishToFinish || edge.Rule != nil {
+		if byID[edge.From].Kind != "task" || !byID[edge.To].IsMilestone || edge.Kind != planningcontract.TaskDependencyFinishToFinish || edge.Rule != nil {
 			return recordPlanMilestoneScheduleScope{}, incompleteRecordPlanScheduleScope()
 		}
 		scope.edges = append(scope.edges, edge)

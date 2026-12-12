@@ -5,15 +5,15 @@ import (
 	"net/http"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/viewscontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/workitem"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/errs"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/metricsfixture"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/viewskit"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/metricsfixture"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
 )
 
 func TestMetricSnapshotPublicObjectAndFormulaProofsOnPostgres(t *testing.T) {
@@ -50,11 +50,11 @@ func TestMetricSnapshotPublicObjectAndFormulaProofsOnPostgres(t *testing.T) {
 	definition.Types = append(definition.Types,
 		configmodel.ProjectWorkItemType{ID: "snapshot-task", Key: "snapshot-task", Name: "公开任务", IsTask: true},
 		configmodel.ProjectWorkItemType{ID: "sealed-task", Key: "sealed-task", Name: "参与者任务", IsTask: true, Visibility: "participants"})
-	measure := viewskit.PanoramaMetricMeasure{ID: "count", Operation: "count"}
-	viewCount := viewskit.PanoramaMetricQueryInput{Measures: []viewskit.PanoramaMetricMeasure{measure}}
+	measure := viewscontract.PanoramaMetricMeasure{ID: "count", Operation: "count"}
+	viewCount := viewscontract.PanoramaMetricQueryInput{Measures: []viewscontract.PanoramaMetricMeasure{measure}}
 	for _, name := range []string{"intake", "build"} {
 		definition.Types[0].DetailMetricCharts = append(definition.Types[0].DetailMetricCharts, configmodel.ProjectDetailMetricChart{
-			Key: name, Name: name, UpdateMode: "snapshot", Query: viewCount, Display: viewskit.MetricChartDisplay{Type: "table"},
+			Key: name, Name: name, UpdateMode: "snapshot", Query: viewCount, Display: viewscontract.MetricChartDisplay{Type: "table"},
 			Source: configmodel.ProjectDetailMetricSource{Kind: "node_subtasks", WorkflowID: flowID, NodeID: name},
 		})
 	}
@@ -63,30 +63,30 @@ func TestMetricSnapshotPublicObjectAndFormulaProofsOnPostgres(t *testing.T) {
 
 	project, err := createDefinedProject(ctx, definitions, definitionActor, configmodel.CreateProjectInput{Name: "公共快照对象", SpaceID: space.ID}, definition)
 	must(t, err)
-	create := func(input workitemkit.CreateWorkItemInput) workitemkit.Record {
+	create := func(input workitemcontract.CreateWorkItemInput) workitemcontract.Record {
 		t.Helper()
 		record, err := workItems.CreateRecord(ctx, workItemActor, project.ID, input, "")
 		must(t, err)
 		return record
 	}
-	parent := func(title, eligible string) workitemkit.Record {
-		return create(workitemkit.CreateWorkItemInput{TypeID: "delivery", Title: title,
+	parent := func(title, eligible string) workitemcontract.Record {
+		return create(workitemcontract.CreateWorkItemInput{TypeID: "delivery", Title: title,
 			Values:          map[string]json.RawMessage{"extended": json.RawMessage(eligible), "restricted-input": json.RawMessage("true")},
 			RoleAssignments: map[string][]string{"lead": {admin.MemberID}, "developer": {admin.MemberID}}})
 	}
 	root, other := parent("公共公式选中", "true"), parent("公共公式排除", "false")
-	task := func(title, typeID, ownerID, nodeID string) workitemkit.Record {
-		return create(workitemkit.CreateWorkItemInput{Title: title, TypeID: typeID, OwnerID: ownerID, OwnerNodeID: nodeID})
+	task := func(title, typeID, ownerID, nodeID string) workitemcontract.Record {
+		return create(workitemcontract.CreateWorkItemInput{Title: title, TypeID: typeID, OwnerID: ownerID, OwnerNodeID: nodeID})
 	}
 	contributor := task("纳入统计的公开任务", "snapshot-task", root.ID, "intake")
 	nonContributor := task("不匹配图表筛选的公开任务", "snapshot-task", root.ID, "intake")
 	task("纳入统计但不可公开的任务", "sealed-task", root.ID, "intake")
 	task("纳入统计但父项不匹配的任务", "snapshot-task", other.ID, "intake")
 	task("受限节点里的公开工作项", "snapshot-task", root.ID, "build")
-	makeView := func(fieldID string) viewskit.SavedView {
+	makeView := func(fieldID string) viewscontract.SavedView {
 		t.Helper()
-		input := viewskit.ViewInput{Name: fieldID, TypeID: "delivery", Visibility: "shared", Mode: "metrics",
-			Filter: &viewskit.RecordQueryFilter{FieldID: fieldID, Operator: "eq", Value: json.RawMessage("true")}}
+		input := viewscontract.ViewInput{Name: fieldID, TypeID: "delivery", Visibility: "shared", Mode: "metrics",
+			Filter: &viewscontract.RecordQueryFilter{FieldID: fieldID, Operator: "eq", Value: json.RawMessage("true")}}
 		if fieldID == "restricted-formula" {
 			input.CriteriaAudience = "project_administrators"
 		}
@@ -95,29 +95,29 @@ func TestMetricSnapshotPublicObjectAndFormulaProofsOnPostgres(t *testing.T) {
 		return view
 	}
 	view, privateFormulaView := makeView("public-formula"), makeView("restricted-formula")
-	createChart := func(view viewskit.SavedView, name string, query viewskit.PanoramaMetricQueryInput) (viewskit.MetricChartRef, int64) {
+	createChart := func(view viewscontract.SavedView, name string, query viewscontract.PanoramaMetricQueryInput) (viewscontract.MetricChartRef, int64) {
 		t.Helper()
-		chart, err := views.CreateProjectViewMetricChart(ctx, viewsActor, project.ID, view.ID, viewskit.MetricChartInput{UpdateMode: "snapshot",
-			Name: name, Query: query, Display: viewskit.MetricChartDisplay{Type: "table"}})
+		chart, err := views.CreateProjectViewMetricChart(ctx, viewsActor, project.ID, view.ID, viewscontract.MetricChartInput{UpdateMode: "snapshot",
+			Name: name, Query: query, Display: viewscontract.MetricChartDisplay{Type: "table"}})
 		must(t, err)
-		return viewskit.MetricChartRef{Kind: "project_view", ProjectID: project.ID, ViewID: view.ID, ChartID: chart.ID}, chart.Revision
+		return viewscontract.MetricChartRef{Kind: "project_view", ProjectID: project.ID, ViewID: view.ID, ChartID: chart.ID}, chart.Revision
 	}
-	refresh := func(ref viewskit.MetricChartRef, revision int64) viewskit.MetricChartSnapshot {
+	refresh := func(ref viewscontract.MetricChartRef, revision int64) viewscontract.MetricChartSnapshot {
 		t.Helper()
-		snapshot, err := views.RefreshMetricChartSnapshot(ctx, viewsActor, viewskit.MetricChartSnapshotRefreshInput{Chart: ref, ChartRevision: revision})
+		snapshot, err := views.RefreshMetricChartSnapshot(ctx, viewsActor, viewscontract.MetricChartSnapshotRefreshInput{Chart: ref, ChartRevision: revision})
 		must(t, err)
 		if !snapshot.Available || snapshot.Result == nil {
 			t.Fatalf("public snapshot %s returned no result: %+v", ref.ChartID, snapshot)
 		}
 		return snapshot
 	}
-	checkCount := func(snapshot viewskit.MetricChartSnapshot, count int64) {
+	checkCount := func(snapshot viewscontract.MetricChartSnapshot, count int64) {
 		t.Helper()
 		if len(snapshot.Result.Buckets) != 1 || snapshot.Result.Buckets[0].RowCount != count {
 			t.Fatalf("unexpected public candidate count, want %d: %+v", count, snapshot.Result.Buckets)
 		}
 	}
-	lifecycleRevision := func(recordID string) workitemkit.WorkItemRevision {
+	lifecycleRevision := func(recordID string) workitemcontract.WorkItemRevision {
 		t.Helper()
 		current, err := workItems.Record(ctx, workItemActor, project.ID, recordID)
 		if err == nil {
@@ -133,7 +133,7 @@ func TestMetricSnapshotPublicObjectAndFormulaProofsOnPostgres(t *testing.T) {
 		t.Fatalf("no lifecycle revision for %s", recordID)
 		return ""
 	}
-	checkAvailability := func(snapshot viewskit.MetricChartSnapshot, want bool) {
+	checkAvailability := func(snapshot viewscontract.MetricChartSnapshot, want bool) {
 		t.Helper()
 		read, err := metricQueries.MetricChartSnapshot(ctx, caller, snapshot.ID)
 		must(t, err)
@@ -145,10 +145,10 @@ func TestMetricSnapshotPublicObjectAndFormulaProofsOnPostgres(t *testing.T) {
 	formulaSnapshot := refresh(plain, plainRevision)
 	checkCount(formulaSnapshot, 1)
 	protected, protectedRevision := createChart(privateFormulaView, "按受限公式统计", viewCount)
-	_, err = views.RefreshMetricChartSnapshot(ctx, viewsActor, viewskit.MetricChartSnapshotRefreshInput{Chart: protected, ChartRevision: protectedRevision})
+	_, err = views.RefreshMetricChartSnapshot(ctx, viewsActor, viewscontract.MetricChartSnapshotRefreshInput{Chart: protected, ChartRevision: protectedRevision})
 	requireMetricSnapshotError(t, err, http.StatusBadRequest, "metric_snapshot_requires_public_query")
-	nodeFilter := viewskit.PanoramaMetricQueryInput{Object: "node", Dimensions: []viewskit.PanoramaMetricDimension{{Kind: "column", ColumnID: "name"}},
-		Measures: []viewskit.PanoramaMetricMeasure{measure}}
+	nodeFilter := viewscontract.PanoramaMetricQueryInput{Object: "node", Dimensions: []viewscontract.PanoramaMetricDimension{{Kind: "column", ColumnID: "name"}},
+		Measures: []viewscontract.PanoramaMetricMeasure{measure}}
 	nodeRef, nodeRevision := createChart(view, "公共节点", nodeFilter)
 	nodeSnapshot := refresh(nodeRef, nodeRevision)
 	if len(nodeSnapshot.Result.Buckets) != len(definition.Workflows[0].NodeFlow.Nodes)-1 {
@@ -159,15 +159,15 @@ func TestMetricSnapshotPublicObjectAndFormulaProofsOnPostgres(t *testing.T) {
 			t.Fatalf("node snapshot contains unexpected bucket: %+v", bucket)
 		}
 	}
-	subtaskQuery := viewskit.PanoramaMetricQueryInput{Object: "subtask", Measures: []viewskit.PanoramaMetricMeasure{measure},
-		Filter: &viewskit.RecordQueryFilter{FieldID: "name", Operator: "contains", Value: json.RawMessage(`"纳入统计"`)}}
+	subtaskQuery := viewscontract.PanoramaMetricQueryInput{Object: "subtask", Measures: []viewscontract.PanoramaMetricMeasure{measure},
+		Filter: &viewscontract.RecordQueryFilter{FieldID: "name", Operator: "contains", Value: json.RawMessage(`"纳入统计"`)}}
 	subtaskRef, subtaskRevision := createChart(view, "公共子任务", subtaskQuery)
 	subtaskSnapshot := refresh(subtaskRef, subtaskRevision)
 	checkCount(subtaskSnapshot, 1)
 	contributors := viewCount
 	contributors.Object = "node_contributor"
 	actorRef, actorRevision := createChart(view, "拒绝贡献人范围", contributors)
-	_, err = views.RefreshMetricChartSnapshot(ctx, viewsActor, viewskit.MetricChartSnapshotRefreshInput{Chart: actorRef, ChartRevision: actorRevision})
+	_, err = views.RefreshMetricChartSnapshot(ctx, viewsActor, viewscontract.MetricChartSnapshotRefreshInput{Chart: actorRef, ChartRevision: actorRevision})
 	requireMetricSnapshotError(t, err, http.StatusBadRequest, "metric_snapshot_requires_public_query")
 
 	detailCharts, err := metricQueries.RecordDetailMetricCharts(ctx, caller, project.ID, root.ID)
@@ -176,7 +176,7 @@ func TestMetricSnapshotPublicObjectAndFormulaProofsOnPostgres(t *testing.T) {
 		t.Fatalf("expected both detail chart definitions: %+v", detailCharts)
 	}
 	for _, chart := range detailCharts {
-		ref := viewskit.MetricChartRef{Kind: "work_item_type_detail", ProjectID: project.ID, RecordID: root.ID, ChartID: chart.ID}
+		ref := viewscontract.MetricChartRef{Kind: "work_item_type_detail", ProjectID: project.ID, RecordID: root.ID, ChartID: chart.ID}
 		if chart.Name == "intake" {
 			captured := refresh(ref, chart.Revision)
 			checkCount(captured, 2)
@@ -205,7 +205,7 @@ func TestMetricSnapshotPublicObjectAndFormulaProofsOnPostgres(t *testing.T) {
 			})
 			requireMetricSnapshotError(t, err, http.StatusConflict, "metric_chart_snapshot_drilldown_unsupported")
 		} else {
-			_, err = views.RefreshMetricChartSnapshot(ctx, viewsActor, viewskit.MetricChartSnapshotRefreshInput{Chart: ref, ChartRevision: chart.Revision})
+			_, err = views.RefreshMetricChartSnapshot(ctx, viewsActor, viewscontract.MetricChartSnapshotRefreshInput{Chart: ref, ChartRevision: chart.Revision})
 			requireMetricSnapshotError(t, err, http.StatusBadRequest, "metric_snapshot_requires_public_query")
 		}
 	}

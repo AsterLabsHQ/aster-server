@@ -6,20 +6,20 @@ import (
 	"reflect"
 	"testing"
 
+	"ones.local/backend/internal/contracts/planningcontract"
 	"ones.local/backend/internal/domain/planning"
-	"ones.local/backend/internal/planningkit"
 	"ones.local/backend/internal/platform/errs"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/projectfixture"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 const unauthorizedPlanRevisionFixture = "1111111111111111111111111111111111111111111111111111111111111111"
 
-func planRootRevisionFixture(t *testing.T, repo *projectfixture.World, actor testworld.Actor, projectID, rootID string) planningkit.WorkItemRevision {
+func planRootRevisionFixture(t *testing.T, repo *projectfixture.World, actor testworld.Actor, projectID, rootID string) planningcontract.WorkItemRevision {
 	t.Helper()
 	record, err := repo.WorkItems.Record(t.Context(), workItemActor(actor), projectID, rootID)
 	if err == nil {
-		return planningkit.WorkItemRevision(record.WorkItemRevision)
+		return planningcontract.WorkItemRevision(record.WorkItemRevision)
 	}
 	var failure *errs.Error
 	if errors.As(err, &failure) && (failure.Status == http.StatusForbidden || failure.Status == http.StatusNotFound) {
@@ -40,7 +40,7 @@ func assertUnchangedActivityWithFreshProof(t *testing.T, before, after planning.
 	}
 }
 
-func planScheduleProofFixture(t *testing.T, repo *projectfixture.World, actor testworld.Actor, projectID, rootID, activityID string) planningkit.ScheduleRevision {
+func planScheduleProofFixture(t *testing.T, repo *projectfixture.World, actor testworld.Actor, projectID, rootID, activityID string) planningcontract.ScheduleRevision {
 	t.Helper()
 	plan, err := repo.Planning.RecordPlan(t.Context(), planningActor(actor), projectID, rootID)
 	must(t, err)

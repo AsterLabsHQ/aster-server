@@ -11,11 +11,11 @@ import (
 	"strings"
 	"time"
 
-	"ones.local/backend/internal/authzsql"
+	"ones.local/backend/internal/contracts/reviewcontract"
+	"ones.local/backend/internal/kernel/authzsql"
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/platform/errs"
 	platformid "ones.local/backend/internal/platform/id"
-	"ones.local/backend/internal/reviewkit"
 )
 
 const insertReviewIssueSQL = `INSERT INTO record_review_issues (
@@ -99,10 +99,10 @@ func (s *Service) PrepareRaiseReviewIssue(actor Actor, projectID, recordID, node
 
 // ReviewIssueWrite holds the validated issue creation and gate binding.
 type ReviewIssueWrite struct {
-	Record  reviewkit.PreparedReviewIssueRecord
+	Record  reviewcontract.PreparedReviewIssueRecord
 	tx      *sql.Tx
 	command ReviewIssueCommand
-	scope   reviewkit.ReviewNodeWriteScope
+	scope   reviewcontract.ReviewNodeWriteScope
 }
 
 func (c ReviewIssueCommand) Begin(ctx context.Context, tx *sql.Tx, shared bool) (ReviewIssueWrite, error) {
@@ -124,7 +124,7 @@ func (c ReviewIssueCommand) Begin(ctx context.Context, tx *sql.Tx, shared bool) 
 	if err != nil {
 		return ReviewIssueWrite{}, err
 	}
-	prepared, err := scope.PrepareIssueRecord(ctx, reviewkit.CreateIssueRecordInput{
+	prepared, err := scope.PrepareIssueRecord(ctx, reviewcontract.CreateIssueRecordInput{
 		TypeID: config.TypeID, Title: c.title, Values: input.Values, AssigneeIDs: c.assignees,
 		RelationID: config.RelationID, Direction: direction,
 	})
@@ -165,7 +165,7 @@ func (w ReviewIssueWrite) Result(ctx context.Context, issueID string) (RaisedRec
 	return RaisedRecordReviewIssue{Issue: issue, SourceNodeRevision: revision}, err
 }
 
-func requireReviewIssueElementTx(ctx context.Context, tx *sql.Tx, scope reviewkit.ReviewNodeWriteScope,
+func requireReviewIssueElementTx(ctx context.Context, tx *sql.Tx, scope reviewcontract.ReviewNodeWriteScope,
 	tenantID, projectID, nodeID, elementID string,
 ) error {
 	if err := scope.RequireRecordVisibility(ctx, elementID, true); err != nil {
@@ -184,7 +184,7 @@ func requireReviewIssueElementTx(ctx context.Context, tx *sql.Tx, scope reviewki
 }
 
 func reviewIssueLinkDirectionTx(ctx context.Context, tx *sql.Tx, tenantID, projectID, sourceTypeID string,
-	config *reviewkit.ReviewIssueConfig,
+	config *reviewcontract.ReviewIssueConfig,
 ) (string, error) {
 	var from, to string
 	err := tx.QueryRowContext(ctx, selectRelationEndpointsSQL, tenantID, projectID, config.RelationID).Scan(&from, &to)
@@ -272,7 +272,7 @@ func (s *Service) RecordReviewIssues(ctx context.Context, actor Actor, projectID
 	return page, nil
 }
 
-func canReadReviewIssueRoundTx(ctx context.Context, tx *sql.Tx, readScope reviewkit.ReviewIssueReadScope,
+func canReadReviewIssueRoundTx(ctx context.Context, tx *sql.Tx, readScope reviewcontract.ReviewIssueReadScope,
 	tenantID, projectID, recordID, nodeID string, attempt int,
 ) (bool, error) {
 	currentRaw, err := readScope.LoadCurrentNodeJSON(ctx, nodeID)

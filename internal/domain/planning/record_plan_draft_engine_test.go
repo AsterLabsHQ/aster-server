@@ -5,7 +5,7 @@ import (
 	"slices"
 	"testing"
 
-	"ones.local/backend/internal/planningkit"
+	"ones.local/backend/internal/contracts/planningcontract"
 	"ones.local/backend/internal/platform/errs"
 )
 
@@ -32,9 +32,9 @@ func TestRecordPlanDraftSchedulesMultipleExactActivities(t *testing.T) {
 		{ID: "unrelated", Kind: "task"},
 	}
 	edges := []recordPlanScheduleEdge{
-		{From: "parent", To: "next", Kind: planningkit.TaskDependencyFinishToStart},
-		{From: "other-source", To: "next", Kind: planningkit.TaskDependencyFinishToStart},
-		{From: "boundary", To: "sibling", Kind: planningkit.TaskDependencyFinishToStart},
+		{From: "parent", To: "next", Kind: planningcontract.TaskDependencyFinishToStart},
+		{From: "other-source", To: "next", Kind: planningcontract.TaskDependencyFinishToStart},
+		{From: "boundary", To: "sibling", Kind: planningcontract.TaskDependencyFinishToStart},
 	}
 	pairs := []recordPlanAutoContainmentPair{{NodeRowID: "parent", TaskRowID: "child"}, {NodeRowID: "parent", TaskRowID: "sibling"}}
 	edits := []RecordPlanDraftEdit{
@@ -82,9 +82,9 @@ func TestRecordPlanDraftBackwardAndPartialBoundary(t *testing.T) {
 		{ID: "boundary", Kind: "node", IsMilestone: true, Schedule: &Schedule{DueDate: "2026-12-18"}},
 	}
 	edges := []recordPlanScheduleEdge{
-		{From: "first", To: "second", Kind: planningkit.TaskDependencyFinishToStart},
-		{From: "second", To: "end", Kind: planningkit.TaskDependencyFinishToStart},
-		{From: "end", To: "boundary", Kind: planningkit.TaskDependencyFinishToFinish},
+		{From: "first", To: "second", Kind: planningcontract.TaskDependencyFinishToStart},
+		{From: "second", To: "end", Kind: planningcontract.TaskDependencyFinishToStart},
+		{From: "end", To: "boundary", Kind: planningcontract.TaskDependencyFinishToFinish},
 	}
 	edits := []RecordPlanDraftEdit{
 		{RowID: "end", Dates: &RecordPlanDraftDates{StartDate: "2026-12-17", DueDate: "2026-12-17"}},
@@ -130,7 +130,7 @@ func TestRecordPlanDraftPlannedDurationAnchorsExistingDates(t *testing.T) {
 		{ID: "second", Kind: "task", Schedule: &Schedule{StartDate: "2026-12-16", DueDate: "2026-12-16"}},
 		{ID: "undated", Kind: "task"},
 	}
-	edges := []recordPlanScheduleEdge{{From: "first", To: "second", Kind: planningkit.TaskDependencyFinishToStart}}
+	edges := []recordPlanScheduleEdge{{From: "first", To: "second", Kind: planningcontract.TaskDependencyFinishToStart}}
 	edits := []RecordPlanDraftEdit{
 		{RowID: "first", PlannedDuration: &RecordPlanPlannedDuration{Workdays: &three}},
 		{RowID: "second", Dates: &RecordPlanDraftDates{StartDate: "2026-12-17", DueDate: "2026-12-17"}},

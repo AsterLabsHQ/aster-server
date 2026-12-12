@@ -12,12 +12,12 @@ import (
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 
 	"ones.local/backend/internal/api"
-	"ones.local/backend/internal/definitionkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/definitioncontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	domainidentity "ones.local/backend/internal/domain/identity"
 	domainworkitem "ones.local/backend/internal/domain/workitem"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/kernel/configmodel"
+	"ones.local/backend/internal/tools/testworld"
 )
 
 func TestRecordRelatedViewTitleHTTPOnPostgres(t *testing.T) {
@@ -80,10 +80,10 @@ func TestRecordRelatedViewTitleHTTPOnPostgres(t *testing.T) {
 			t.Fatalf("authoring configuration did not retain the template: %+v", view)
 		}
 	}
-	space := configurationHTTPDecode[definitionkit.Space](h, http.MethodPost, spaces, admin, map[string]string{"name": "标题配置空间"}, http.StatusCreated)
-	createProject := func(name, templateID string, templateRevision int64) definitionkit.Project {
+	space := configurationHTTPDecode[definitioncontract.Space](h, http.MethodPost, spaces, admin, map[string]string{"name": "标题配置空间"}, http.StatusCreated)
+	createProject := func(name, templateID string, templateRevision int64) definitioncontract.Project {
 		t.Helper()
-		project := configurationHTTPDecode[definitionkit.Project](h, http.MethodPost, projects, admin,
+		project := configurationHTTPDecode[definitioncontract.Project](h, http.MethodPost, projects, admin,
 			configmodel.CreateProjectInput{Name: name, SpaceID: space.ID, TemplateID: templateID, TemplateRevision: templateRevision}, http.StatusCreated)
 		h.request(http.MethodPut, projects+"/"+project.ID+"/members/"+allowed.ID, admin, map[string]string{"role": "viewer"}, http.StatusOK)
 		return project
@@ -111,16 +111,16 @@ func TestRecordRelatedViewTitleHTTPOnPostgres(t *testing.T) {
 			values["private-review"] = raw
 		}
 		return configurationHTTPDecode[domainworkitem.WorkItemSnapshot](h, http.MethodPost, projects+"/"+projectID+"/records", admin,
-			workitemkit.CreateWorkItemInput{TypeID: "delivery", Title: title, Values: values, RoleAssignments: map[string][]string{"review-reader": {allowed.ID}}},
+			workitemcontract.CreateWorkItemInput{TypeID: "delivery", Title: title, Values: values, RoleAssignments: map[string][]string{"review-reader": {allowed.ID}}},
 			http.StatusCreated)
 	}
-	assertRuntime := func(projectID string, record domainworkitem.WorkItemSnapshot, auth, want string, forbidden ...string) workitemkit.RecordForm {
+	assertRuntime := func(projectID string, record domainworkitem.WorkItemSnapshot, auth, want string, forbidden ...string) workitemcontract.RecordForm {
 		t.Helper()
 		path := projects + "/" + projectID + "/records/" + record.ID
 		viewPath := path + "/related-views/" + viewID
 		detailRaw := h.request(http.MethodGet, path+"/detail-form", auth, nil, http.StatusOK)
 		pageRaw := h.request(http.MethodGet, viewPath, auth, nil, http.StatusOK)
-		queryRaw := h.request(http.MethodPost, viewPath+":query", auth, workitemkit.RecordRelatedViewQuery{SkipViewDefaults: true}, http.StatusOK)
+		queryRaw := h.request(http.MethodPost, viewPath+":query", auth, workitemcontract.RecordRelatedViewQuery{SkipViewDefaults: true}, http.StatusOK)
 		for _, raw := range [][]byte{detailRaw, pageRaw, queryRaw} {
 			for _, key := range append([]string{`"nameTemplate"`, `"recordTitle"`}, forbidden...) {
 				if bytes.Contains(raw, []byte(key)) {
@@ -128,7 +128,7 @@ func TestRecordRelatedViewTitleHTTPOnPostgres(t *testing.T) {
 				}
 			}
 		}
-		var detail workitemkit.RecordForm
+		var detail workitemcontract.RecordForm
 		if err := json.Unmarshal(detailRaw, &detail); err != nil {
 			t.Fatal(err)
 		}

@@ -7,15 +7,15 @@ import (
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 
-	"ones.local/backend/internal/crossspacekit"
+	"ones.local/backend/internal/contracts/crossspacecontract"
 	domain "ones.local/backend/internal/domain/workitem"
 )
 
 type recordRelatedViewAttachInput struct {
-	Items           []domain.RelatedViewAttachTarget          `json:"items"`
-	LocalGuard      *domain.RecordLinkViewAttachGuard         `json:"localGuard,omitempty"`
-	CrossSpaceGuard *crossspacekit.CrossSpaceRelatedViewGuard `json:"crossSpaceGuard,omitempty"`
-	PreviewHash     string                                    `json:"previewHash,omitempty"`
+	Items           []domain.RelatedViewAttachTarget               `json:"items"`
+	LocalGuard      *domain.RecordLinkViewAttachGuard              `json:"localGuard,omitempty"`
+	CrossSpaceGuard *crossspacecontract.CrossSpaceRelatedViewGuard `json:"crossSpaceGuard,omitempty"`
+	PreviewHash     string                                         `json:"previewHash,omitempty"`
 }
 
 type recordRelatedViewAttachment struct {

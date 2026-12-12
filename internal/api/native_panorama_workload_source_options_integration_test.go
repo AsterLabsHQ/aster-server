@@ -7,13 +7,13 @@ import (
 	"strings"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/viewscontract"
 	"ones.local/backend/internal/domain/identity"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/panoramafixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/viewskit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/panoramafixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestPanoramaWorkloadSourceOptionsOnPostgres(t *testing.T) {
@@ -136,10 +136,10 @@ func TestPanoramaWorkloadSourceOptionsOnPostgres(t *testing.T) {
 	_, err = repo.Panorama.PanoramaWorkloadSourceOptions(ctx, viewFixtureSubject(t, testworld.Actor{TenantID: admin.TenantID, AppID: "source-options-app"}), project.ID)
 	requireDomainError(t, err, http.StatusForbidden, "application_operation_forbidden")
 
-	_, err = repo.Views.CreatePanoramaView(ctx, viewFixtureActor(t, reader), viewskit.PanoramaViewInput{Name: "按可选类型配置", SpaceID: space.ID, Visibility: "private",
-		Sources: []viewskit.PanoramaViewSource{{ProjectID: project.ID, TypeID: delivery.TypeID}},
-		WorkloadTimelineDefaults: &viewskit.PanoramaWorkloadTimelineDefaults{
-			NodeFilters: []viewskit.PanoramaWorkloadTimelineNodeFilter{{ProjectID: project.ID, TypeID: delivery.TypeID, NodeIDs: []string{"intake"}}},
+	_, err = repo.Views.CreatePanoramaView(ctx, viewFixtureActor(t, reader), viewscontract.PanoramaViewInput{Name: "按可选类型配置", SpaceID: space.ID, Visibility: "private",
+		Sources: []viewscontract.PanoramaViewSource{{ProjectID: project.ID, TypeID: delivery.TypeID}},
+		WorkloadTimelineDefaults: &viewscontract.PanoramaWorkloadTimelineDefaults{
+			NodeFilters: []viewscontract.PanoramaWorkloadTimelineNodeFilter{{ProjectID: project.ID, TypeID: delivery.TypeID, NodeIDs: []string{"intake"}}},
 		},
 	})
 	must(t, err)

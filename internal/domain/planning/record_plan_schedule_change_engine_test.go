@@ -4,7 +4,7 @@ import (
 	"slices"
 	"testing"
 
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/contracts/workitemcontract"
 )
 
 const exactScheduleRev = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
@@ -105,7 +105,7 @@ func TestPlanRecordScheduleExactEstimateChangeDoesNotMoveDependencies(t *testing
 		{ID: "record:" + planFixtureRecordAfter, Kind: "task"},
 	}
 	snapshot := recordPlanScheduleSnapshot{
-		rows: rows, root: workitemkit.Record{Revision: rootRevision}, settings: RecordPlanSettings{Revision: planRevision},
+		rows: rows, root: workitemcontract.Record{Revision: rootRevision}, settings: RecordPlanSettings{Revision: planRevision},
 		calendar: defaultTenantWorkCalendar(),
 		edges: []recordPlanScheduleEdge{
 			{From: rows[0].ID, To: rows[1].ID, Kind: taskDependencyFinishToStart},

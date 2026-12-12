@@ -10,15 +10,15 @@ import (
 	"strconv"
 	"time"
 
-	"ones.local/backend/internal/automationkit"
-	"ones.local/backend/internal/crossspacekit"
-	"ones.local/backend/internal/definitionkit/configmodel"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/contracts/automationcontract"
+	"ones.local/backend/internal/contracts/crossspacecontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 )
 
 const (
-	recordNodeConfirmationOverrideEvent = workitemkit.RecordNodeConfirmationOverrideEvent
-	recordNodeConfirmedEvent            = workitemkit.RecordNodeConfirmedEvent
+	recordNodeConfirmationOverrideEvent = workitemcontract.RecordNodeConfirmationOverrideEvent
+	recordNodeConfirmedEvent            = workitemcontract.RecordNodeConfirmedEvent
 	reviewIssuesOpenCode                = "review_issues_open"
 	reviewIssuesBlockOpen               = "open_issues"
 	planDeliverableConclusionUnmetCode  = "plan_deliverable_conclusion_unmet"
@@ -29,7 +29,7 @@ const (
 	recordNodeReviewIssueRevision recordNodeRevisionPurpose = "review_issue"
 
 	currentPlanDeliverableConclusionPinSQL = `g.conclusion_node_id <> ''
-	AND (r.flow_key,r.flow_config_revision,` + workitemkit.RecordWorkflowEpochForRecordSQL + `)
+	AND (r.flow_key,r.flow_config_revision,` + workitemcontract.RecordWorkflowEpochForRecordSQL + `)
 		= (g.conclusion_workflow_id,g.conclusion_flow_config_revision,g.conclusion_workflow_epoch)`
 )
 
@@ -97,8 +97,8 @@ func (s *Service) projectNodeFlowForAccess(ctx context.Context, access recordAcc
 func (s *Service) projectNodeFlowDetails(ctx context.Context, access recordAccess, record Record, flow recordFlowSnapshot,
 	state recordNodeState,
 ) (RecordNodeFlow, error) {
-	result := workitemkit.ProjectRecordNodeFlow(record, flow, state)
-	result.NodeFlow = *workitemkit.WithoutNodeDeliverableGeneration(&result.NodeFlow)
+	result := workitemcontract.ProjectRecordNodeFlow(record, flow, state)
+	result.NodeFlow = *workitemcontract.WithoutNodeDeliverableGeneration(&result.NodeFlow)
 	for id, form := range result.Forms {
 		projected, err := access.projectFieldForm(ctx, record, form)
 		if err != nil {
@@ -179,8 +179,8 @@ func (s *Service) projectRecordNodeAssignees(ctx context.Context, access recordA
 		for i, definition := range flow.NodeFlow.Nodes {
 			node := &result.Nodes[i]
 			if effectiveNodeAssigneeMode(definition) == nodeAssigneeModeRoleLinked &&
-				workitemkit.RecordNodeAssigneePhaseEditable(definition, record, flow, node.State, managesRestricted) {
-				node.EditableAssigneeRoleIDs = workitemkit.ActiveNodeAssigneeRoles(definition, record)
+				workitemcontract.RecordNodeAssigneePhaseEditable(definition, record, flow, node.State, managesRestricted) {
+				node.EditableAssigneeRoleIDs = workitemcontract.ActiveNodeAssigneeRoles(definition, record)
 				node.CanEditAssignees = len(node.EditableAssigneeRoleIDs) > 0
 				canEditLinkedRoles = canEditLinkedRoles || node.CanEditAssignees
 			}
@@ -227,7 +227,7 @@ func (s *Service) projectRecordNodeAssignees(ctx context.Context, access recordA
 		if node.AssigneeMode == nodeAssigneeModeRoleLinked {
 			editors = linkedEditors
 		}
-		eligible := workitemkit.RecordNodeAssigneesFromEditors(record.RoleAssignments, definition, sets[node.NodeID], editors)
+		eligible := workitemcontract.RecordNodeAssigneesFromEditors(record.RoleAssignments, definition, sets[node.NodeID], editors)
 		node.AssigneeIDs = slices.Sorted(maps.Keys(eligible))
 		canReadNodeDetails := record.ArchivedAt == nil && (!definition.Restricted || managesRestricted || eligible[access.actor.MemberID()])
 		node.CanReadPersonalPlan = !definition.Milestone && canReadNodeDetails
@@ -239,7 +239,7 @@ func (s *Service) projectRecordNodeAssignees(ctx context.Context, access recordA
 		} else if canEdit && (canPublishManual || definition.Milestone) &&
 			editableRecordNodeAssignees(definition, record, flow, node.State, managesRestricted) {
 			node.CanEditAssignees = true
-			node.AssignableMemberIDs = workitemkit.AssignableRecordNodeMembers(definition, record.RoleAssignments, editors)
+			node.AssignableMemberIDs = workitemcontract.AssignableRecordNodeMembers(definition, record.RoleAssignments, editors)
 		}
 	}
 	return nil
@@ -369,7 +369,7 @@ func recordNodeRevisionRosterCandidates(ctx context.Context, access recordAccess
 	if err != nil {
 		return nil, err
 	}
-	return workitemkit.AssignableRecordNodeMembers(node, record.RoleAssignments, editors), nil
+	return workitemcontract.AssignableRecordNodeMembers(node, record.RoleAssignments, editors), nil
 }
 
 func projectRecordNodeSubmissions(ctx context.Context, access recordAccess, record Record, flow recordFlowSnapshot,
@@ -500,10 +500,10 @@ func (s *Service) SetRecordNodeAssignees(ctx context.Context, actor Actor, proje
 			if !access.admin {
 				return forbidden("project_admin_required", "需要项目管理员权限")
 			}
-			if !workitemkit.RecordNodeAssigneePhaseEditable(node, record, flow, phase, managesRestricted) {
+			if !workitemcontract.RecordNodeAssigneePhaseEditable(node, record, flow, phase, managesRestricted) {
 				return forbidden("node_assignees_edit_forbidden", "当前节点不可设置负责人")
 			}
-			if !slices.Contains(workitemkit.ActiveNodeAssigneeRoles(node, record), input.RoleID) {
+			if !slices.Contains(workitemcontract.ActiveNodeAssigneeRoles(node, record), input.RoleID) {
 				return invalid("invalid_linked_node_role", "请选择当前工作项在该节点启用的联动角色")
 			}
 			request := nodeAssigneeRevisionRequest(nodeID, attempt, input.RoleID, nil)
@@ -511,7 +511,7 @@ func (s *Service) SetRecordNodeAssignees(ctx context.Context, actor Actor, proje
 				return err
 			}
 			updated, err := s.updateRecordInTransaction(ctx, access, configRevision, record.ID, recordUpdate{
-				UpdateRecordTxInput: workitemkit.UpdateRecordTxInput{
+				UpdateRecordTxInput: workitemcontract.UpdateRecordTxInput{
 					Revision:              record.Revision,
 					RoleAssignments:       map[string][]string{input.RoleID: members},
 					RoleAssignmentPatchID: input.RoleID,
@@ -578,7 +578,7 @@ func validateRecordNodeAssigneeMembers(ctx context.Context, access recordAccess,
 	if err != nil {
 		return err
 	}
-	if len(workitemkit.AssignableRecordNodeMembers(node, record.RoleAssignments, editors)) != len(members) {
+	if len(workitemcontract.AssignableRecordNodeMembers(node, record.RoleAssignments, editors)) != len(members) {
 		return invalid("invalid_node_assignee", "节点负责人须为分配范围内具有项目写权限的有效成员")
 	}
 	return nil
@@ -631,7 +631,7 @@ func (s *Service) writeRecordNodeAssigneesWithAudit(ctx context.Context, access 
 				return err
 			}
 			revoked := []recordNodeAttemptRef{{NodeID: nodeID, Attempt: attempt.Attempt}}
-			var audit workitemkit.CrossSpaceEventAudit
+			var audit workitemcontract.CrossSpaceEventAudit
 			if receipt != nil {
 				receipt.revoked = revoked
 				audit = receipt
@@ -647,7 +647,7 @@ func (s *Service) writeRecordNodeAssigneesWithAudit(ctx context.Context, access 
 	}
 	if receipt != nil {
 		if err := s.appendProjectEventWithChanges(ctx, tx, actor, projectID, recordNodeAssigneesEvent, recordResource(*record),
-			workitemkit.RecordNodeAssigneesChangedData(record.WorkflowID, nodeID, before, members), nil, receipt); err != nil {
+			workitemcontract.RecordNodeAssigneesChangedData(record.WorkflowID, nodeID, before, members), nil, receipt); err != nil {
 			return err
 		}
 	} else {
@@ -689,7 +689,7 @@ type recordNodeMutation struct {
 	completionChanges      []RecordHistoryChange
 	openedFrom             int
 	collectAutomationCause bool
-	automationCause        automationkit.Cause
+	automationCause        automationcontract.Cause
 	crossSpaceCompletion   *crossSpaceNodeCompletion
 	admittedConsents       []recordNodeConsentEvent
 }
@@ -757,7 +757,7 @@ func (s *Service) prepareAdmittedRecordNodeAction(ctx context.Context, access re
 			return nil, err
 		}
 		if !overriding && node.Completion == "all" && !allRolesAssigned {
-			return nil, workitemkit.RecordNodeOwnerUnassigned(node)
+			return nil, workitemcontract.RecordNodeOwnerUnassigned(node)
 		}
 		if err := s.validateRecordNodeCompletionStart(ctx, access, before); err != nil {
 			return nil, err
@@ -832,30 +832,30 @@ func (s *Service) validateRecordNodeCompletionStart(ctx context.Context, access 
 	return err
 }
 
-func (s *Service) checkRecordNodeCompletionStart(ctx context.Context, access recordAccess, before Record, collectCause bool) (automationkit.Cause, error) {
-	var taskCause, activityCause automationkit.Cause
+func (s *Service) checkRecordNodeCompletionStart(ctx context.Context, access recordAccess, before Record, collectCause bool) (automationcontract.Cause, error) {
+	var taskCause, activityCause automationcontract.Cause
 	if s.planningHooks.PlanDeliverableAndSchedule.CheckTaskPredecessors != nil {
 		c, err := s.planningHooks.PlanDeliverableAndSchedule.CheckTaskPredecessors(ctx, access.tx, access.actor.TenantID(), access.projectID, before, true, false, collectCause)
 		if err != nil {
-			return automationkit.Cause{}, err
+			return automationcontract.Cause{}, err
 		}
-		taskCause = automationkit.Cause{ProjectID: c.ProjectID, RunID: c.RunID}
+		taskCause = automationcontract.Cause{ProjectID: c.ProjectID, RunID: c.RunID}
 	}
 	if s.planningHooks.PlanDeliverableAndSchedule.CheckPlanActivityPredecessors != nil {
 		c, err := s.planningHooks.PlanDeliverableAndSchedule.CheckPlanActivityPredecessors(
 			ctx, access.tx, access.actor.TenantID(), access.projectID, before.ID, "", statusCategory(before.Workflow, before.Status) == "todo", false, collectCause)
 		if err != nil {
-			return automationkit.Cause{}, err
+			return automationcontract.Cause{}, err
 		}
-		activityCause = automationkit.Cause{ProjectID: c.ProjectID, RunID: c.RunID}
+		activityCause = automationcontract.Cause{ProjectID: c.ProjectID, RunID: c.RunID}
 	}
-	return automationkit.MergeCause(taskCause, activityCause), nil
+	return automationcontract.MergeCause(taskCause, activityCause), nil
 }
 
 func (s *Service) requireRecordNodeCompletionRequirements(ctx context.Context, access recordAccess,
 	record Record, node configmodel.ProjectWorkflowNode, attempt int,
 ) error {
-	if _, err := checkCrossSpaceFlowPrerequisites(ctx, access, record.ID, crossspacekit.CrossSpaceFlowTarget{NodeID: node.ID}, false); err != nil {
+	if _, err := checkCrossSpaceFlowPrerequisites(ctx, access, record.ID, crossspacecontract.CrossSpaceFlowTarget{NodeID: node.ID}, false); err != nil {
 		return err
 	}
 	if s.planningHooks.PlanDeliverableAndSchedule.RequirePlanDeliverablesCompleted != nil {
@@ -907,25 +907,25 @@ func (access recordAccess) requireRecordNodeWorkTime(ctx context.Context, record
 	}
 	var exists bool
 	err := access.tx.QueryRowContext(ctx, `SELECT EXISTS (
-		SELECT 1 FROM records r JOIN work_time_entries e ON `+workitemkit.WorkTimeEntryRecordMatch+`
+		SELECT 1 FROM records r JOIN work_time_entries e ON `+workitemcontract.WorkTimeEntryRecordMatch+`
 		WHERE (r.tenant_id,r.project_id,r.id,e.node_id,e.node_attempt)=($1,$2,$3,$4,$5)
-		AND e.voided_at IS NULL AND e.node_attempt=`+workitemkit.ActiveRecordNodeWorkTimeSQL+`$4)
+		AND e.voided_at IS NULL AND e.node_attempt=`+workitemcontract.ActiveRecordNodeWorkTimeSQL+`$4)
 		AND (e.workflow_config_revision,e.workflow_type_id,e.workflow_id,e.workflow_epoch)=
-			(r.flow_config_revision,r.type_id,r.flow_key,`+workitemkit.RecordWorkflowEpochForRecordSQL+`)
+			(r.flow_config_revision,r.type_id,r.flow_key,`+workitemcontract.RecordWorkflowEpochForRecordSQL+`)
 	)`, access.actor.TenantID(), access.projectID, recordID, node.ID, attempt).Scan(&exists)
 	if err != nil {
 		return err
 	}
 	if !exists {
-		return workitemkit.RecordNodeWorkTimeRequired()
+		return workitemcontract.RecordNodeWorkTimeRequired()
 	}
 	return nil
 }
 
 func (access recordAccess) loadRecordNodeConclusionEvidence(ctx context.Context, recordID string,
 	node configmodel.ProjectWorkflowNode,
-) (workitemkit.RecordNodeConclusionEvidence, error) {
-	var evidence workitemkit.RecordNodeConclusionEvidence
+) (workitemcontract.RecordNodeConclusionEvidence, error) {
+	var evidence workitemcontract.RecordNodeConclusionEvidence
 	if !node.Conclusion.HasElementRules() {
 		return evidence, nil
 	}
@@ -935,7 +935,7 @@ func (access recordAccess) loadRecordNodeConclusionEvidence(ctx context.Context,
 	}
 	rows, err := access.tx.QueryContext(ctx, `WITH source AS (
 		SELECT r.tenant_id,r.project_id,r.id,r.flow_config_revision,r.flow_key,
-			`+workitemkit.RecordWorkflowEpochForRecordSQL+` AS workflow_epoch
+			`+workitemcontract.RecordWorkflowEpochForRecordSQL+` AS workflow_epoch
 		FROM records r WHERE (r.tenant_id,r.project_id,r.id)=($1,$2,$3) AND r.deleted_at IS NULL
 	)
 	SELECT g.requires_completion, COALESCE(attempt.snapshot->'conclusion'->>'outcome','')
@@ -975,9 +975,9 @@ func (s *Service) confirmRecordNodeMutation(ctx context.Context, access recordAc
 	attempt := &state.Attempts[index]
 	overriding := input.Action == recordNodeOverrideAction
 	now := nodeActionTime()
-	var evidence workitemkit.RecordNodeConclusionEvidence
+	var evidence workitemcontract.RecordNodeConclusionEvidence
 	if !overriding && node.Conclusion.HasElementRules() {
-		if _, votesComplete := workitemkit.RecordNodeConfirmation(*attempt, actor.MemberID(), node.Completion, eligible); votesComplete {
+		if _, votesComplete := workitemcontract.RecordNodeConfirmation(*attempt, actor.MemberID(), node.Completion, eligible); votesComplete {
 			var err error
 			evidence, err = access.loadRecordNodeConclusionEvidence(ctx, mutation.record.ID, node)
 			if err != nil {
@@ -985,7 +985,7 @@ func (s *Service) confirmRecordNodeMutation(ctx context.Context, access recordAc
 			}
 		}
 	}
-	alreadyConfirmed, complete, conclusion, err := workitemkit.CheckRecordNodeConfirmation(*attempt, node, actor.MemberID(), eligible, input, overriding, now, evidence)
+	alreadyConfirmed, complete, conclusion, err := workitemcontract.CheckRecordNodeConfirmation(*attempt, node, actor.MemberID(), eligible, input, overriding, now, evidence)
 	if err != nil {
 		return err
 	}
@@ -998,7 +998,7 @@ func (s *Service) confirmRecordNodeMutation(ctx context.Context, access recordAc
 			}
 		}
 		values, historical, err := prepareRecordValues(ctx, tx, actor.TenantID(), projectID, configRevision,
-			actor.MemberID(), mutation.record, recordUpdate{UpdateRecordTxInput: workitemkit.UpdateRecordTxInput{TransitionValues: input.Values}}, form, nil, access.projectDefinitions)
+			actor.MemberID(), mutation.record, recordUpdate{UpdateRecordTxInput: workitemcontract.UpdateRecordTxInput{TransitionValues: input.Values}}, form, nil, access.projectDefinitions)
 		if err != nil {
 			return err
 		}
@@ -1007,11 +1007,11 @@ func (s *Service) confirmRecordNodeMutation(ctx context.Context, access recordAc
 		}
 		mutation.record.Values = values
 		mutation.completionChanges = historical
-		branchValues = workitemkit.RecordTransitionBranchValues(values, historical)
+		branchValues = workitemcontract.RecordTransitionBranchValues(values, historical)
 	}
 	if overriding {
 		attempt.Conclusion = conclusion
-		workitemkit.FinishRecordNodeAttempt(attempt, graph.Outgoing[node.ID], branchValues, now)
+		workitemcontract.FinishRecordNodeAttempt(attempt, graph.Outgoing[node.ID], branchValues, now)
 		mutation.event = recordNodeConfirmationOverrideEvent
 		reason, _ := json.Marshal(input.Reason)
 		mutation.eventChanges = []RecordHistoryChange{{Field: nodeConfirmationOverrideReasonField, After: reason}}
@@ -1019,7 +1019,7 @@ func (s *Service) confirmRecordNodeMutation(ctx context.Context, access recordAc
 		if node.Conclusion != nil {
 			mutation.eventChanges = []RecordHistoryChange{recordNodeReviewOpinionChange(*attempt, actor.MemberID(), input)}
 		}
-		workitemkit.ConfirmRecordNodeAttempt(attempt, actor.MemberID(), alreadyConfirmed, complete, input, conclusion, graph.Outgoing[node.ID], branchValues, now)
+		workitemcontract.ConfirmRecordNodeAttempt(attempt, actor.MemberID(), alreadyConfirmed, complete, input, conclusion, graph.Outgoing[node.ID], branchValues, now)
 		if !alreadyConfirmed || node.Conclusion != nil {
 			mutation.event = recordNodeConfirmedEvent
 			mutation.data["completed"] = complete
@@ -1081,7 +1081,7 @@ func (s *Service) commitRecordNodeMutation(ctx context.Context, access recordAcc
 	if err != nil {
 		return err
 	}
-	ctx = automationkit.WithCause(ctx, tx, actor.TenantID(), automationkit.MergeCause(automationkit.CauseFrom(ctx, tx, actor.TenantID()), cause))
+	ctx = automationcontract.WithCause(ctx, tx, actor.TenantID(), automationcontract.MergeCause(automationcontract.CauseFrom(ctx, tx, actor.TenantID()), cause))
 	wakeActor := actor
 	internalWake := false
 	if mutation.crossSpaceCompletion != nil {
@@ -1095,7 +1095,7 @@ func (s *Service) commitRecordNodeMutation(ctx context.Context, access recordAcc
 		return err
 	}
 	if internalWake {
-		ctx = automationkit.WithCause(ctx, tx, wakeActor.TenantID(), mutation.automationCause)
+		ctx = automationcontract.WithCause(ctx, tx, wakeActor.TenantID(), mutation.automationCause)
 	}
 	if s.planningHooks.PlanDeliverableAndSchedule.WakePlanNodeStartsForCompletedTask != nil {
 		return s.planningHooks.PlanDeliverableAndSchedule.WakePlanNodeStartsForCompletedTask(
@@ -1106,28 +1106,28 @@ func (s *Service) commitRecordNodeMutation(ctx context.Context, access recordAcc
 
 func (s *Service) checkRecordNodeMutationFinish(ctx context.Context, access recordAccess, before Record, mutation recordNodeMutation,
 	confirming bool,
-) (automationkit.Cause, error) {
+) (automationcontract.Cause, error) {
 	if !enteredRecordDone(before, mutation.record) {
-		return automationkit.Cause{}, nil
+		return automationcontract.Cause{}, nil
 	}
 	tx, actor, projectID := access.tx, access.actor, access.projectID
-	var predecessorCause automationkit.Cause
+	var predecessorCause automationcontract.Cause
 	if confirming && s.planningHooks.PlanDeliverableAndSchedule.CheckTaskPredecessors != nil {
 		c, err := s.planningHooks.PlanDeliverableAndSchedule.CheckTaskPredecessors(ctx, tx, actor.TenantID(), projectID, before, false, true, mutation.collectAutomationCause)
 		if err != nil {
-			return automationkit.Cause{}, err
+			return automationcontract.Cause{}, err
 		}
-		predecessorCause = automationkit.Cause{ProjectID: c.ProjectID, RunID: c.RunID}
+		predecessorCause = automationcontract.Cause{ProjectID: c.ProjectID, RunID: c.RunID}
 	}
-	var deliverableCause automationkit.Cause
+	var deliverableCause automationcontract.Cause
 	if s.planningHooks.PlanDeliverableAndSchedule.CheckTaskPlanDeliverablesCompleted != nil {
 		c, err := s.planningHooks.PlanDeliverableAndSchedule.CheckTaskPlanDeliverablesCompleted(ctx, tx, actor.TenantID(), projectID, before, mutation.collectAutomationCause)
 		if err != nil {
-			return automationkit.Cause{}, err
+			return automationcontract.Cause{}, err
 		}
-		deliverableCause = automationkit.Cause{ProjectID: c.ProjectID, RunID: c.RunID}
+		deliverableCause = automationcontract.Cause{ProjectID: c.ProjectID, RunID: c.RunID}
 	}
-	return automationkit.MergeCause(predecessorCause, deliverableCause), nil
+	return automationcontract.MergeCause(predecessorCause, deliverableCause), nil
 }
 
 func recordNodeMutationFinishesActivity(before Record, mutation recordNodeMutation) bool {
@@ -1168,14 +1168,14 @@ func (s *Service) persistRecordNodeLedgerAndEvents(ctx context.Context, access r
 	if err := saveRecordNodeState(ctx, tx, s.recordWrites.NodeStarts, actor.TenantID(), projectID, record.ID, state); err != nil {
 		return err
 	}
-	eventCause := automationkit.CauseFrom(ctx, tx, actor.TenantID())
+	eventCause := automationcontract.CauseFrom(ctx, tx, actor.TenantID())
 	if recordNodeMutationFinishesActivity(before, *mutation) && s.planningHooks.PlanDeliverableAndSchedule.CheckPlanActivityPredecessors != nil {
 		c, err := s.planningHooks.PlanDeliverableAndSchedule.CheckPlanActivityPredecessors(
 			ctx, tx, actor.TenantID(), projectID, record.ID, "", false, true, mutation.collectAutomationCause)
 		if err != nil {
 			return err
 		}
-		eventCause = automationkit.MergeCause(eventCause, automationkit.Cause{ProjectID: c.ProjectID, RunID: c.RunID})
+		eventCause = automationcontract.MergeCause(eventCause, automationcontract.Cause{ProjectID: c.ProjectID, RunID: c.RunID})
 	}
 	mutation.automationCause = eventCause
 	if command := mutation.crossSpaceCompletion; command != nil {
@@ -1186,21 +1186,21 @@ func (s *Service) persistRecordNodeLedgerAndEvents(ctx context.Context, access r
 		if err != nil {
 			return err
 		}
-		return s.appendCrossSpaceNodeCompletionEvents(automationkit.WithCause(ctx, tx, actor.TenantID(), eventCause), actor, receipt, state.Attempts[mutation.openedFrom:], mutation.completionData)
+		return s.appendCrossSpaceNodeCompletionEvents(automationcontract.WithCause(ctx, tx, actor.TenantID(), eventCause), actor, receipt, state.Attempts[mutation.openedFrom:], mutation.completionData)
 	}
 	resource := recordResource(*record)
 	if len(mutation.admittedConsents) != 0 {
 		if mutation.completionData == nil {
 			return errors.New("cannot persist private node consents without a completed node")
 		}
-		consentContext := automationkit.WithCause(ctx, tx, actor.TenantID(), automationkit.Cause{})
+		consentContext := automationcontract.WithCause(ctx, tx, actor.TenantID(), automationcontract.Cause{})
 		for _, consent := range mutation.admittedConsents {
 			if err := s.appendProjectEventWithChanges(consentContext, tx, consent.actor, projectID, recordNodeConfirmedEvent, resource, consent.data, consent.changes, nil); err != nil {
 				return err
 			}
 		}
 	}
-	ctx = automationkit.WithCause(ctx, tx, actor.TenantID(), eventCause)
+	ctx = automationcontract.WithCause(ctx, tx, actor.TenantID(), eventCause)
 	if mutation.event != "" {
 		if err := s.appendProjectEventWithChanges(ctx, tx, actor, projectID, mutation.event, resource, mutation.data, mutation.eventChanges, nil); err != nil {
 			return err
@@ -1226,7 +1226,7 @@ func (s *Service) persistRecordNodeLedgerAndEvents(ctx context.Context, access r
 	}
 	if len(fieldIDs) > 0 {
 		if err := s.appendProjectEventWithChanges(ctx, tx, actor, projectID, "work_item.updated", resource,
-			map[string]any{"titleChanged": false, "fieldIds": fieldIDs}, workitemkit.RecordContentChanges(before, *record, fieldIDs), nil); err != nil {
+			map[string]any{"titleChanged": false, "fieldIds": fieldIDs}, workitemcontract.RecordContentChanges(before, *record, fieldIDs), nil); err != nil {
 			return err
 		}
 	}
@@ -1259,8 +1259,8 @@ func (s *Service) appendRecordNodeStarts(ctx context.Context, tx *sql.Tx, actor 
 
 func recordNodeActivationAutomationCause(ctx context.Context, tx *sql.Tx, tenantID, projectID string,
 	record Record, attempt configmodel.RecordNodeAttempt,
-) (automationkit.Cause, error) {
-	var cause automationkit.Cause
+) (automationcontract.Cause, error) {
+	var cause automationcontract.Cause
 	err := tx.QueryRowContext(ctx, `SELECT COALESCE(caused_by_automation_project_id, project_id),
 		COALESCE(caused_by_automation_run_id, actor_automation_run_id, '')
 		FROM audit_events WHERE (tenant_id,project_id,resource_id)=($1,$2,$3)
@@ -1269,7 +1269,7 @@ func recordNodeActivationAutomationCause(ctx context.Context, tx *sql.Tx, tenant
 		ORDER BY resource_revision DESC, id DESC LIMIT 1`, tenantID, projectID, record.ID, record.WorkflowID,
 		attempt.NodeID, strconv.Itoa(attempt.Attempt)).Scan(&cause.ProjectID, &cause.RunID)
 	if errors.Is(err, sql.ErrNoRows) {
-		return automationkit.Cause{}, nil
+		return automationcontract.Cause{}, nil
 	}
 	return cause, err
 }

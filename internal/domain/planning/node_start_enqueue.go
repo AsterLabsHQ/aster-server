@@ -4,13 +4,13 @@ import (
 	"context"
 	"database/sql"
 
-	"ones.local/backend/internal/planningkit"
+	"ones.local/backend/internal/contracts/planningcontract"
 )
 
 type dependentNodeStartWriter struct{}
 
 // NodeStartWriter exposes the transaction-bound dependent node enqueue command.
-func NodeStartWriter() planningkit.NodeStartWriter { return dependentNodeStartWriter{} }
+func NodeStartWriter() planningcontract.NodeStartWriter { return dependentNodeStartWriter{} }
 
 // EnqueueDependentNodeStartsTx schedules eligible consumers after a committed
 // candidate source change, keeping the jobs in the source mutation transaction.

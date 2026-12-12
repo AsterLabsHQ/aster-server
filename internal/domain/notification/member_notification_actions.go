@@ -6,9 +6,9 @@ import (
 	"errors"
 	"time"
 
-	"ones.local/backend/internal/authz"
-	"ones.local/backend/internal/authzsql"
-	"ones.local/backend/internal/notificationkit"
+	"ones.local/backend/internal/contracts/notificationcontract"
+	"ones.local/backend/internal/kernel/authz"
+	"ones.local/backend/internal/kernel/authzsql"
 	"ones.local/backend/internal/platform/clock"
 	platformdb "ones.local/backend/internal/platform/db"
 )
@@ -28,8 +28,8 @@ const memberNotificationActionCandidatesQuery = `SELECT notification.id,r.projec
 			COALESCE(automation.source_flow_config_revision,followed.source_flow_config_revision))
 		AND `
 
-func scanNotificationActionCandidate(row platformdb.RowScanner) (notificationkit.NodeActionCandidate, error) {
-	var item notificationkit.NodeActionCandidate
+func scanNotificationActionCandidate(row platformdb.RowScanner) (notificationcontract.NodeActionCandidate, error) {
+	var item notificationcontract.NodeActionCandidate
 	err := row.Scan(&item.NotificationID, &item.ProjectID, &item.RecordID, &item.Role, &item.NodeID, &item.Attempt, &item.Seed)
 	return item, err
 }
@@ -63,7 +63,7 @@ func (s *Service) attachMemberNotificationActions(ctx context.Context, tx *sql.T
 	if err != nil {
 		return err
 	}
-	var eligible []notificationkit.NodeActionCandidate
+	var eligible []notificationcontract.NodeActionCandidate
 	for _, candidate := range candidates {
 		link := byID[candidate.NotificationID].Content.Link
 		if link.ProjectID == candidate.ProjectID && link.WorkItemID == candidate.RecordID &&

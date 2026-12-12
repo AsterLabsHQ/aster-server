@@ -20,9 +20,9 @@ import (
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 	"github.com/google/uuid"
 
-	"ones.local/backend/internal/authz"
+	"ones.local/backend/internal/contracts/planningcontract"
 	domainplanning "ones.local/backend/internal/domain/planning"
-	"ones.local/backend/internal/planningkit"
+	"ones.local/backend/internal/kernel/authz"
 	"ones.local/backend/internal/platform/errs"
 )
 
@@ -76,55 +76,55 @@ type WorkTimeStore interface {
 // DateRuleBindingsStore is the narrow domain interface for project cross-project
 // date-rule default binding routes.
 type DateRuleBindingsStore interface {
-	ProjectCrossProjectDateRuleBindings(ctx context.Context, actor planningkit.Actor, projectID string) (planningkit.ProjectCrossProjectDateRuleBindings, error)
-	ReplaceProjectCrossProjectDateRuleBindings(ctx context.Context, actor planningkit.Actor, projectID string, input planningkit.ReplaceProjectCrossProjectDateRuleBindingsInput) (planningkit.ProjectCrossProjectDateRuleBindings, error)
+	ProjectCrossProjectDateRuleBindings(ctx context.Context, actor planningcontract.Actor, projectID string) (planningcontract.ProjectCrossProjectDateRuleBindings, error)
+	ReplaceProjectCrossProjectDateRuleBindings(ctx context.Context, actor planningcontract.Actor, projectID string, input planningcontract.ReplaceProjectCrossProjectDateRuleBindingsInput) (planningcontract.ProjectCrossProjectDateRuleBindings, error)
 }
 
 // PersonalPlanStore is the narrow domain interface for work-item node personal
 // plan routes.
 type PersonalPlanStore interface {
-	GetRecordNodePersonalPlan(ctx context.Context, actor planningkit.Actor, projectID, recordID, nodeID string) (planningkit.RecordNodePersonalPlan, error)
-	UpdateRecordNodePersonalPlan(ctx context.Context, actor planningkit.Actor, projectID, recordID, nodeID string, input planningkit.UpdateRecordNodePersonalPlanInput) (planningkit.RecordNodePersonalPlan, error)
+	GetRecordNodePersonalPlan(ctx context.Context, actor planningcontract.Actor, projectID, recordID, nodeID string) (planningcontract.RecordNodePersonalPlan, error)
+	UpdateRecordNodePersonalPlan(ctx context.Context, actor planningcontract.Actor, projectID, recordID, nodeID string, input planningcontract.UpdateRecordNodePersonalPlanInput) (planningcontract.RecordNodePersonalPlan, error)
 }
 
 // TaskTemplatesStore is the narrow domain interface for task-template catalog,
 // schedule preview, and instantiation routes.
 type TaskTemplatesStore interface {
-	TaskTemplateCatalog(ctx context.Context, actor planningkit.Actor, projectID string) (domainplanning.TaskTemplateCatalog, error)
-	PreviewTaskTemplateSchedule(ctx context.Context, actor planningkit.Actor, projectID, recordID, templateID string, input domainplanning.TaskTemplateScheduleInput) (domainplanning.TaskTemplateSchedulePreview, error)
-	ApplyTaskTemplate(ctx context.Context, actor planningkit.Actor, projectID, recordID, templateID string, input domainplanning.ApplyTaskTemplateInput) (domainplanning.ApplyTaskTemplateResult, error)
+	TaskTemplateCatalog(ctx context.Context, actor planningcontract.Actor, projectID string) (domainplanning.TaskTemplateCatalog, error)
+	PreviewTaskTemplateSchedule(ctx context.Context, actor planningcontract.Actor, projectID, recordID, templateID string, input domainplanning.TaskTemplateScheduleInput) (domainplanning.TaskTemplateSchedulePreview, error)
+	ApplyTaskTemplate(ctx context.Context, actor planningcontract.Actor, projectID, recordID, templateID string, input domainplanning.ApplyTaskTemplateInput) (domainplanning.ApplyTaskTemplateResult, error)
 }
 
 // NodeTasksStore is the narrow domain interface for node task listing and
 // task-to-node binding routes.
 type NodeTasksStore interface {
-	ListRecordNodeTasks(ctx context.Context, actor planningkit.Actor, projectID, recordID, nodeID string) (domainplanning.RecordNodeTasks, error)
-	GetRecordTaskNodeBinding(ctx context.Context, actor planningkit.Actor, projectID, recordID, taskID string) (domainplanning.RecordTaskNodeBinding, error)
-	SetRecordTaskNode(ctx context.Context, actor planningkit.Actor, projectID, recordID, taskID string, input domainplanning.SetRecordTaskNodeInput) (domainplanning.RecordTaskNodeBinding, error)
+	ListRecordNodeTasks(ctx context.Context, actor planningcontract.Actor, projectID, recordID, nodeID string) (domainplanning.RecordNodeTasks, error)
+	GetRecordTaskNodeBinding(ctx context.Context, actor planningcontract.Actor, projectID, recordID, taskID string) (domainplanning.RecordTaskNodeBinding, error)
+	SetRecordTaskNode(ctx context.Context, actor planningcontract.Actor, projectID, recordID, taskID string, input domainplanning.SetRecordTaskNodeInput) (domainplanning.RecordTaskNodeBinding, error)
 }
 
 // RecordPlanStore is the narrow domain interface for plan tree reads, settings,
 // activity revisions, dependencies, and date rules.
 type RecordPlanStore interface {
-	RecordPlan(ctx context.Context, actor planningkit.Actor, projectID, recordID string) (domainplanning.RecordPlan, error)
-	RecordPlanWithOptions(ctx context.Context, actor planningkit.Actor, projectID, recordID string, options domainplanning.RecordPlanOptions) (domainplanning.RecordPlan, error)
-	RecordPlanActivityRevision(ctx context.Context, actor planningkit.Actor, projectID, rootID, activityID string) (domainplanning.RecordPlanActivityRevisionResult, error)
-	UpdateRecordPlan(ctx context.Context, actor planningkit.Actor, projectID, recordID string, input domainplanning.UpdateRecordPlanInput) (domainplanning.RecordPlanSettings, error)
-	UpdateRecordPlanTaskDependencies(ctx context.Context, actor planningkit.Actor, projectID, rootID, taskID string, input domainplanning.UpdateRecordPlanTaskDependenciesInput) (domainplanning.RecordPlanTaskDependencyResult, error)
-	UpdateRecordPlanActivityDependencies(ctx context.Context, actor planningkit.Actor, projectID, rootID string, input domainplanning.UpdateRecordPlanActivityDependenciesInput) (domainplanning.RecordPlanActivityDependencyResult, error)
-	UpdateRecordPlanDateRules(ctx context.Context, actor planningkit.Actor, projectID, recordID string, input domainplanning.UpdateRecordPlanDateRulesInput) (domainplanning.UpdateRecordPlanDateRulesResult, error)
+	RecordPlan(ctx context.Context, actor planningcontract.Actor, projectID, recordID string) (domainplanning.RecordPlan, error)
+	RecordPlanWithOptions(ctx context.Context, actor planningcontract.Actor, projectID, recordID string, options domainplanning.RecordPlanOptions) (domainplanning.RecordPlan, error)
+	RecordPlanActivityRevision(ctx context.Context, actor planningcontract.Actor, projectID, rootID, activityID string) (domainplanning.RecordPlanActivityRevisionResult, error)
+	UpdateRecordPlan(ctx context.Context, actor planningcontract.Actor, projectID, recordID string, input domainplanning.UpdateRecordPlanInput) (domainplanning.RecordPlanSettings, error)
+	UpdateRecordPlanTaskDependencies(ctx context.Context, actor planningcontract.Actor, projectID, rootID, taskID string, input domainplanning.UpdateRecordPlanTaskDependenciesInput) (domainplanning.RecordPlanTaskDependencyResult, error)
+	UpdateRecordPlanActivityDependencies(ctx context.Context, actor planningcontract.Actor, projectID, rootID string, input domainplanning.UpdateRecordPlanActivityDependenciesInput) (domainplanning.RecordPlanActivityDependencyResult, error)
+	UpdateRecordPlanDateRules(ctx context.Context, actor planningcontract.Actor, projectID, recordID string, input domainplanning.UpdateRecordPlanDateRulesInput) (domainplanning.UpdateRecordPlanDateRulesResult, error)
 }
 
 // PlanBaselinesStore is the narrow domain interface for plan baseline CRUD,
 // batch creation, and comparison routes.
 type PlanBaselinesStore interface {
-	ListRecordPlanBaselines(ctx context.Context, actor planningkit.Actor, projectID, recordID string) (domainplanning.RecordPlanBaselineList, error)
-	RecordPlanBaseline(ctx context.Context, actor planningkit.Actor, projectID, recordID, baselineID string) (domainplanning.RecordPlanBaseline, error)
-	CreateRecordPlanBaseline(ctx context.Context, actor planningkit.Actor, projectID, recordID string, input domainplanning.CreateRecordPlanBaselineInput) (domainplanning.RecordPlanBaselineSummary, error)
-	UpdateRecordPlanBaseline(ctx context.Context, actor planningkit.Actor, projectID, recordID, baselineID string, input domainplanning.UpdateRecordPlanBaselineInput) (domainplanning.RecordPlanBaselineSummary, error)
-	DeleteRecordPlanBaseline(ctx context.Context, actor planningkit.Actor, projectID, recordID, baselineID string) error
-	BatchCreateRecordPlanBaselines(ctx context.Context, actor planningkit.Actor, projectID string, input domainplanning.BatchCreateRecordPlanBaselinesInput) (domainplanning.BatchCreateRecordPlanBaselinesResult, error)
-	CompareRecordPlanBaselines(ctx context.Context, actor planningkit.Actor, projectID, recordID string, input domainplanning.CompareRecordPlanBaselinesInput) (domainplanning.RecordPlanBaselineCompareResult, error)
+	ListRecordPlanBaselines(ctx context.Context, actor planningcontract.Actor, projectID, recordID string) (domainplanning.RecordPlanBaselineList, error)
+	RecordPlanBaseline(ctx context.Context, actor planningcontract.Actor, projectID, recordID, baselineID string) (domainplanning.RecordPlanBaseline, error)
+	CreateRecordPlanBaseline(ctx context.Context, actor planningcontract.Actor, projectID, recordID string, input domainplanning.CreateRecordPlanBaselineInput) (domainplanning.RecordPlanBaselineSummary, error)
+	UpdateRecordPlanBaseline(ctx context.Context, actor planningcontract.Actor, projectID, recordID, baselineID string, input domainplanning.UpdateRecordPlanBaselineInput) (domainplanning.RecordPlanBaselineSummary, error)
+	DeleteRecordPlanBaseline(ctx context.Context, actor planningcontract.Actor, projectID, recordID, baselineID string) error
+	BatchCreateRecordPlanBaselines(ctx context.Context, actor planningcontract.Actor, projectID string, input domainplanning.BatchCreateRecordPlanBaselinesInput) (domainplanning.BatchCreateRecordPlanBaselinesResult, error)
+	CompareRecordPlanBaselines(ctx context.Context, actor planningcontract.Actor, projectID, recordID string, input domainplanning.CompareRecordPlanBaselinesInput) (domainplanning.RecordPlanBaselineCompareResult, error)
 }
 
 // Service combines all planning bounded-context HTTP handler dependencies.
@@ -154,7 +154,7 @@ type Route struct {
 // handler that may receive member or installation bearer proofs.
 type ActorRoute struct {
 	Entry   authz.HTTPEntry
-	Handler func(ctx kratoshttp.Context, actor planningkit.Actor) error
+	Handler func(ctx kratoshttp.Context, actor planningcontract.Actor) error
 }
 
 // Option configures dependencies and optional observability hooks on Handler.

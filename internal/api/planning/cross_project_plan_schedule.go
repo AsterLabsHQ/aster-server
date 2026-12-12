@@ -8,13 +8,13 @@ import (
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 	"github.com/google/uuid"
 
+	"ones.local/backend/internal/contracts/planningcontract"
 	domainplanning "ones.local/backend/internal/domain/planning"
-	"ones.local/backend/internal/planningkit"
 )
 
 const maxCrossProjectPlanScheduleJSONBody = 1 << 19
 
-func (h *Handler) previewCrossProjectPlanSchedule(ctx kratoshttp.Context, actor planningkit.Actor) error {
+func (h *Handler) previewCrossProjectPlanSchedule(ctx kratoshttp.Context, actor planningcontract.Actor) error {
 	var input domainplanning.CrossProjectPlanScheduleInput
 	if !h.readJSONWithValidator(ctx, maxCrossProjectPlanScheduleJSONBody, func(raw []byte) error {
 		return validateCrossProjectPlanScheduleJSON(raw, false)
@@ -31,7 +31,7 @@ func (h *Handler) previewCrossProjectPlanSchedule(ctx kratoshttp.Context, actor 
 	return ctx.JSON(http.StatusOK, result)
 }
 
-func (h *Handler) applyCrossProjectPlanSchedule(ctx kratoshttp.Context, actor planningkit.Actor) error {
+func (h *Handler) applyCrossProjectPlanSchedule(ctx kratoshttp.Context, actor planningcontract.Actor) error {
 	var input domainplanning.ApplyCrossProjectPlanScheduleInput
 	if !h.readJSONWithValidator(ctx, maxCrossProjectPlanScheduleJSONBody, func(raw []byte) error {
 		return validateCrossProjectPlanScheduleJSON(raw, true)
@@ -48,7 +48,7 @@ func (h *Handler) applyCrossProjectPlanSchedule(ctx kratoshttp.Context, actor pl
 	return ctx.JSON(http.StatusOK, result)
 }
 
-func (h *Handler) undoCrossProjectPlanSchedule(ctx kratoshttp.Context, actor planningkit.Actor) error {
+func (h *Handler) undoCrossProjectPlanSchedule(ctx kratoshttp.Context, actor planningcontract.Actor) error {
 	var input struct {
 		ApplicationID string `json:"applicationId"`
 	}
@@ -96,7 +96,7 @@ func validateCrossProjectPlanScheduleJSON(raw []byte, applying bool) error {
 		return errors.New("at least two plan roots are required")
 	}
 	for _, plan := range input.Plans {
-		if !validIdentifier(plan.ProjectID) || !planningkit.ValidWorkItemID(plan.RecordID) {
+		if !validIdentifier(plan.ProjectID) || !planningcontract.ValidWorkItemID(plan.RecordID) {
 			return errors.New("valid plan root identifiers are required")
 		}
 	}
@@ -139,10 +139,10 @@ func validateCrossProjectPlanScheduleChangeJSON(raw []byte) error {
 		return err
 	}
 	var change struct {
-		planningkit.CrossProjectPlanEndpoint
+		planningcontract.CrossProjectPlanEndpoint
 		recordPlanScheduleChangeOriginJSON
-		ExpectedScopeRevision *planningkit.ScheduleRevision `json:"expectedScopeRevision"`
-		Keep                  json.RawMessage               `json:"keep"`
+		ExpectedScopeRevision *planningcontract.ScheduleRevision `json:"expectedScopeRevision"`
+		Keep                  json.RawMessage                    `json:"keep"`
 	}
 	if err := json.Unmarshal(raw, &change); err != nil {
 		return err
@@ -162,7 +162,7 @@ func validateCrossProjectPlanScheduleChangeJSON(raw []byte) error {
 			if err := validateObjectProperties(raw, "projectId", "rootRecordId", "activityId"); err != nil {
 				return err
 			}
-			var endpoint planningkit.CrossProjectPlanEndpoint
+			var endpoint planningcontract.CrossProjectPlanEndpoint
 			if err := json.Unmarshal(raw, &endpoint); err != nil {
 				return err
 			}

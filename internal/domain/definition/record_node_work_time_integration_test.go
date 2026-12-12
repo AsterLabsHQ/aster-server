@@ -5,14 +5,14 @@ import (
 	"net/http"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configengine"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configengine"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/planningfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/planningfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestRequiredNodeWorkTimeOnPostgres(t *testing.T) {
@@ -45,7 +45,7 @@ func TestRequiredNodeWorkTimeOnPostgres(t *testing.T) {
 		_, err = repo.Definition.SetProjectMember(ctx, definitionActorForTest(admin), project.ID, who.MemberID, "editor")
 		must(t, err)
 	}
-	item, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemkit.CreateWorkItemInput{TypeID: "delivery", Title: "工时提交验证",
+	item, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemcontract.CreateWorkItemInput{TypeID: "delivery", Title: "工时提交验证",
 		RoleAssignments: map[string][]string{"lead": {admin.MemberID}, "developer": {reviewer.MemberID, peer.MemberID}, "qa": {admin.MemberID}},
 	}, "")
 	must(t, err)
@@ -68,9 +68,9 @@ func TestRequiredNodeWorkTimeOnPostgres(t *testing.T) {
 		_, err := repo.Planning.VoidWorkTimeEntry(ctx, testSubject(who), who.RequestID, project.ID, item.ID, entry.ID, entry.Revision)
 		must(t, err)
 	}
-	intakeAction := func(flow configmodel.RecordNodeFlow) workitemkit.RecordNodeActionInput {
+	intakeAction := func(flow configmodel.RecordNodeFlow) workitemcontract.RecordNodeActionInput {
 		node := requireNodeState(t, flow, "intake", "active")
-		return workitemkit.RecordNodeActionInput{Revision: node.ActionRevision, Attempt: node.Attempt,
+		return workitemcontract.RecordNodeActionInput{Revision: node.ActionRevision, Attempt: node.Attempt,
 			Action: "confirm", Values: map[string]json.RawMessage{"extended": json.RawMessage("false")}}
 	}
 	if preplanned, direct := logTime(reviewer, "build", "before-active"), logTime(admin, "", "work-item-only"); preplanned.NodeAttempt != 0 || direct.NodeAttempt != 0 {
@@ -100,16 +100,16 @@ func TestRequiredNodeWorkTimeOnPostgres(t *testing.T) {
 	if !buildNode.CanSubmit || !buildNode.SubmissionRevision.Valid() {
 		t.Fatalf("assigned member could not submit a vote: %+v", buildNode)
 	}
-	_, err = repo.Nodes.ActOnRecordNode(ctx, workItemActor(reviewer), project.ID, item.ID, "build", workitemkit.RecordNodeActionInput{
+	_, err = repo.Nodes.ActOnRecordNode(ctx, workItemActor(reviewer), project.ID, item.ID, "build", workitemcontract.RecordNodeActionInput{
 		Revision: buildNode.ActionRevision, Attempt: buildNode.Attempt, Action: "confirm",
 	})
 	must(t, err)
 	beforeFinish := requireNodeState(t, read(peer), "build", "active")
-	_, err = repo.Nodes.ActOnRecordNode(ctx, workItemActor(peer), project.ID, item.ID, "build", workitemkit.RecordNodeActionInput{
+	_, err = repo.Nodes.ActOnRecordNode(ctx, workItemActor(peer), project.ID, item.ID, "build", workitemcontract.RecordNodeActionInput{
 		Revision: beforeFinish.ActionRevision, Attempt: buildNode.Attempt, Action: "confirm",
 	})
 	requireDomainError(t, err, http.StatusConflict, "node_work_time_required")
-	returned, err := repo.Nodes.ActOnRecordNode(ctx, workItemActor(peer), project.ID, item.ID, "build", workitemkit.RecordNodeActionInput{
+	returned, err := repo.Nodes.ActOnRecordNode(ctx, workItemActor(peer), project.ID, item.ID, "build", workitemcontract.RecordNodeActionInput{
 		Revision: beforeFinish.ActionRevision, Attempt: buildNode.Attempt, Action: "return", TargetNodeID: "intake", Reason: "重新受理",
 	})
 	must(t, err)
@@ -123,8 +123,8 @@ func TestRequiredNodeWorkTimeOnPostgres(t *testing.T) {
 	}
 	projectConfig, err := repo.Definition.Config(ctx, definitionActorForTest(admin), project.ID)
 	must(t, err)
-	batch := workitemkit.RecordBatchNodeActionInput{ExpectedConfigRevision: projectConfig.Revision,
-		Items: []workitemkit.RecordBatchNodeActionItem{{ID: item.ID, NodeID: "intake", RecordNodeActionInput: second}}}
+	batch := workitemcontract.RecordBatchNodeActionInput{ExpectedConfigRevision: projectConfig.Revision,
+		Items: []workitemcontract.RecordBatchNodeActionItem{{ID: item.ID, NodeID: "intake", RecordNodeActionInput: second}}}
 	blocked, err := repo.Nodes.PreviewNativeBatchNodeActions(ctx, workItemActor(admin), project.ID, batch)
 	must(t, err)
 	if blocked.CanApply || len(blocked.Items) != 1 || blocked.Items[0].Code != "node_work_time_required" || blocked.PreviewHash != "" {
@@ -177,7 +177,7 @@ func TestRequiredNodeWorkTimeMigrationGuardOnPostgres(t *testing.T) {
 	first := publishDefinitionTemplate(t, repo, admin, space.ID, definition)
 	project, err := repo.Definition.CreateProject(ctx, definitionActorForTest(admin), configmodel.CreateProjectInput{Name: "仍保有停用类型的项目", SpaceID: space.ID, TemplateID: first.ID, TemplateRevision: first.Revision})
 	must(t, err)
-	item, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemkit.CreateWorkItemInput{TypeID: "delivery", Title: "停用前的工作项"}, "")
+	item, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemcontract.CreateWorkItemInput{TypeID: "delivery", Title: "停用前的工作项"}, "")
 	must(t, err)
 	draft := definition
 	newFlow := projectfixture.NodeFlowDefinition().Workflows[0]
@@ -190,8 +190,8 @@ func TestRequiredNodeWorkTimeMigrationGuardOnPostgres(t *testing.T) {
 	must(t, err)
 	config, err = adoptDefinitionFixture(ctx, repo, admin, project.ID, config.Revision, draft)
 	must(t, err)
-	preview, err := repo.WorkItems.PreviewRecordWorkflowMigration(ctx, workItemActor(admin), project.ID, workitemkit.RecordWorkflowMigrationInput{
-		ExpectedConfigRevision: config.Revision, Records: []workitemkit.RecordWorkflowMigrationRecordInput{{
+	preview, err := repo.WorkItems.PreviewRecordWorkflowMigration(ctx, workItemActor(admin), project.ID, workitemcontract.RecordWorkflowMigrationInput{
+		ExpectedConfigRevision: config.Revision, Records: []workitemcontract.RecordWorkflowMigrationRecordInput{{
 			RecordID: item.ID, ExpectedRevision: currentWorkItemRevision(t, repo, admin, project.ID, item.ID), TargetWorkflowID: newFlow.ID,
 		}},
 	})

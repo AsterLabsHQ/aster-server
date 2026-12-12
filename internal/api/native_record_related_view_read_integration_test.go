@@ -7,16 +7,16 @@ import (
 	"slices"
 	"testing"
 
-	"ones.local/backend/internal/crossspacekit"
-	"ones.local/backend/internal/definitionkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/crossspacecontract"
+	"ones.local/backend/internal/contracts/definitioncontract"
+	"ones.local/backend/internal/contracts/viewscontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/openplatform"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/testworld/workitemfixture"
-	"ones.local/backend/internal/viewskit"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
+	"ones.local/backend/internal/tools/testworld/workitemfixture"
 )
 
 func TestRecordRelatedViewReadOnPostgres(t *testing.T) {
@@ -30,9 +30,9 @@ func TestRecordRelatedViewReadOnPostgres(t *testing.T) {
 	const viewID, relationID, fieldSlot = "children", "local-edge", "deliveries"
 	view := configmodel.ProjectDetailRelatedView{ID: viewID, Name: "交付和缺陷", Sources: []configmodel.ProjectDetailRelatedViewSource{
 		{ID: "local-a", Name: "待跟踪缺陷", RelationID: relationID, Direction: "outbound",
-			Filter: &viewskit.RecordQueryFilter{FieldID: "relevant", Operator: "eq", Value: json.RawMessage(`true`)}},
+			Filter: &viewscontract.RecordQueryFilter{FieldID: "relevant", Operator: "eq", Value: json.RawMessage(`true`)}},
 		{ID: "local-b", Name: "已分类缺陷", RelationID: relationID, Direction: "outbound",
-			Filter: &viewskit.RecordQueryFilter{FieldID: "priority-id", Operator: "is_set"}},
+			Filter: &viewscontract.RecordQueryFilter{FieldID: "priority-id", Operator: "is_set"}},
 		{ID: "external", Name: "交付工作项", CrossSpaceFieldID: fieldSlot},
 	}, Columns: []configmodel.ProjectRelatedViewColumn{
 		{Kind: "title"}, {Kind: "project"}, {Kind: "status"},
@@ -45,7 +45,7 @@ func TestRecordRelatedViewReadOnPostgres(t *testing.T) {
 	local := configmodel.ProjectDefinition{Revision: 1,
 		Types: []configmodel.ProjectWorkItemType{
 			{ID: "request", Key: "request", Name: "需求", DetailFormID: "details",
-				CrossSpaceFields: []crossspacekit.ProjectCrossSpaceFieldDefinition{{ID: fieldSlot, Name: "交付字段", Contexts: []string{"detail"}}}},
+				CrossSpaceFields: []crossspacecontract.ProjectCrossSpaceFieldDefinition{{ID: fieldSlot, Name: "交付字段", Contexts: []string{"detail"}}}},
 			{ID: "bug", Key: "bug", Name: "缺陷", FieldBindings: []configmodel.ProjectFieldBinding{{FieldID: "priority-id"}, {FieldID: "relevant"}}},
 		},
 		Fields: []configmodel.ProjectField{
@@ -66,7 +66,7 @@ func TestRecordRelatedViewReadOnPostgres(t *testing.T) {
 			{ID: "secret-actual", Key: "peer-secret", Name: "内部备注", Kind: "text"},
 		},
 	}
-	makeProject := func(name string, definition configmodel.ProjectDefinition) definitionkit.Project {
+	makeProject := func(name string, definition configmodel.ProjectDefinition) definitioncontract.Project {
 		t.Helper()
 		space, err := repo.Definition.CreateSpace(ctx, definitionActorForAPITest(t, admin), name+"空间")
 		must(t, err)
@@ -80,9 +80,9 @@ func TestRecordRelatedViewReadOnPostgres(t *testing.T) {
 	localProject, peerProject := makeProject("源项目", local), makeProject("对端项目", remote)
 	_, err := repo.Definition.SetProjectMember(ctx, definitionActorForAPITest(t, admin), peerProject.ID, member.MemberID, "editor")
 	must(t, err)
-	create := func(actor testworld.Actor, project definitionkit.Project, kind, title, time string, fields map[string]json.RawMessage) workitemkit.Record {
+	create := func(actor testworld.Actor, project definitioncontract.Project, kind, title, time string, fields map[string]json.RawMessage) workitemcontract.Record {
 		t.Helper()
-		item, err := createAPITestRecord(t, repo.WorkItems, ctx, actor, project.ID, workitemkit.CreateWorkItemInput{TypeID: kind, Title: title, Values: fields}, "")
+		item, err := createAPITestRecord(t, repo.WorkItems, ctx, actor, project.ID, workitemcontract.CreateWorkItemInput{TypeID: kind, Title: title, Values: fields}, "")
 		must(t, err)
 		_, err = db.ExecContext(ctx, `UPDATE records SET created_at=$1::timestamptz WHERE tenant_id=$2 AND project_id=$3 AND id=$4`, time, admin.TenantID, project.ID, item.ID)
 		must(t, err)
@@ -96,35 +96,35 @@ func TestRecordRelatedViewReadOnPostgres(t *testing.T) {
 	visiblePeer := create(member, peerProject, "delivery", "可查交付", tied, peerFields)
 	privatePeer := create(admin, peerProject, "delivery", "受限交付", "2025-01-04T00:00:00Z", peerFields)
 	olderPeer := create(member, peerProject, "delivery", "早期交付", older, peerFields)
-	for _, item := range []workitemkit.Record{visiblePeer, privatePeer, olderPeer} {
-		_, err := updateAPITestRecord(t, repo.WorkItems, ctx, admin, peerProject.ID, item.ID, workitemkit.UpdateRecordTxInput{Revision: item.Revision,
+	for _, item := range []workitemcontract.Record{visiblePeer, privatePeer, olderPeer} {
+		_, err := updateAPITestRecord(t, repo.WorkItems, ctx, admin, peerProject.ID, item.ID, workitemcontract.UpdateRecordTxInput{Revision: item.Revision,
 			Values: map[string]json.RawMessage{"secret-actual": json.RawMessage(`"内部加急原因"`)}})
 		must(t, err)
 	}
-	for _, item := range []workitemkit.Record{localLinked, localExcluded} {
-		_, err := repo.WorkItems.CreateLink(ctx, workItemActorForAPITest(t, admin), localProject.ID, workitemkit.CreateLinkInput{RelationID: relationID, SourceID: anchor.ID, TargetID: item.ID})
+	for _, item := range []workitemcontract.Record{localLinked, localExcluded} {
+		_, err := repo.WorkItems.CreateLink(ctx, workItemActorForAPITest(t, admin), localProject.ID, workitemcontract.CreateLinkInput{RelationID: relationID, SourceID: anchor.ID, TargetID: item.ID})
 		must(t, err)
 	}
-	invitation, err := crossSpace.CreateCrossSpaceRelation(ctx, notificationCrossSpaceActor(admin), localProject.SpaceID, crossspacekit.CreateCrossSpaceRelationInput{
-		Name: "发布关联", ReverseName: "需求关联", Source: crossspacekit.CrossSpaceRelationEndpoint{SpaceID: localProject.SpaceID, ProjectID: localProject.ID, TypeID: "request"},
-		Target: crossspacekit.CrossSpaceRelationEndpoint{SpaceID: peerProject.SpaceID, ProjectID: peerProject.ID, TypeID: "delivery"},
+	invitation, err := crossSpace.CreateCrossSpaceRelation(ctx, notificationCrossSpaceActor(admin), localProject.SpaceID, crossspacecontract.CreateCrossSpaceRelationInput{
+		Name: "发布关联", ReverseName: "需求关联", Source: crossspacecontract.CrossSpaceRelationEndpoint{SpaceID: localProject.SpaceID, ProjectID: localProject.ID, TypeID: "request"},
+		Target: crossspacecontract.CrossSpaceRelationEndpoint{SpaceID: peerProject.SpaceID, ProjectID: peerProject.ID, TypeID: "delivery"},
 	})
 	must(t, err)
 	peerRelation, err := crossSpace.AcceptCrossSpaceRelation(ctx, notificationCrossSpaceActor(admin), peerProject.SpaceID, invitation.ID, invitation.Revision)
 	must(t, err)
-	_, err = crossSpace.ReplaceProjectCrossSpaceFieldBindings(ctx, notificationCrossSpaceActor(admin), localProject.ID, crossspacekit.ReplaceProjectCrossSpaceFieldBindingsInput{
-		Bindings: []crossspacekit.ProjectCrossSpaceFieldBinding{{TypeID: "request", FieldID: fieldSlot, RelationID: peerRelation.ID}},
+	_, err = crossSpace.ReplaceProjectCrossSpaceFieldBindings(ctx, notificationCrossSpaceActor(admin), localProject.ID, crossspacecontract.ReplaceProjectCrossSpaceFieldBindingsInput{
+		Bindings: []crossspacecontract.ProjectCrossSpaceFieldBinding{{TypeID: "request", FieldID: fieldSlot, RelationID: peerRelation.ID}},
 	})
 	must(t, err)
-	for _, item := range []workitemkit.Record{visiblePeer, privatePeer, olderPeer} {
-		_, err := crossSpace.CreateCrossSpaceRecordLink(ctx, notificationCrossSpaceActor(admin), localProject.ID, anchor.ID, crossspacekit.CreateCrossSpaceRecordLinkInput{
+	for _, item := range []workitemcontract.Record{visiblePeer, privatePeer, olderPeer} {
+		_, err := crossSpace.CreateCrossSpaceRecordLink(ctx, notificationCrossSpaceActor(admin), localProject.ID, anchor.ID, crossspacecontract.CreateCrossSpaceRecordLinkInput{
 			RelationID: peerRelation.ID, TargetProjectID: peerProject.ID, TargetRecordID: item.ID,
 		})
 		must(t, err)
 	}
 	read := func(actor testworld.Actor, cursor string, limit int) workitemfixture.RecordRelatedViewPage {
 		t.Helper()
-		result, err := repo.WorkItems.ReadRecordRelatedView(ctx, workItemActorForAPITest(t, actor), localProject.ID, anchor.ID, viewID, workitemkit.RecordPageQuery{Limit: limit, Cursor: cursor})
+		result, err := repo.WorkItems.ReadRecordRelatedView(ctx, workItemActorForAPITest(t, actor), localProject.ID, anchor.ID, viewID, workitemcontract.RecordPageQuery{Limit: limit, Cursor: cursor})
 		must(t, err)
 		return result
 	}
@@ -174,7 +174,7 @@ func TestRecordRelatedViewReadOnPostgres(t *testing.T) {
 		!slices.ContainsFunc(administrator.Columns, func(column workitemfixture.RecordRelatedViewColumn) bool { return column.ID == "memo" }) {
 		t.Fatalf("authorized administrator did not receive the extra field and row: %+v", administrator)
 	}
-	_, err = repo.WorkItems.ReadRecordRelatedView(ctx, workItemActorForAPITest(t, admin), localProject.ID, anchor.ID, viewID, workitemkit.RecordPageQuery{Cursor: first.NextCursor})
+	_, err = repo.WorkItems.ReadRecordRelatedView(ctx, workItemActorForAPITest(t, admin), localProject.ID, anchor.ID, viewID, workitemcontract.RecordPageQuery{Cursor: first.NextCursor})
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
 	const readScope = openplatform.ApplicationScopeWorkItemsRead
 	credential := installViewFixtureApp(t, repo, admin, localProject, "多来源视图读取应用", "viewer", []string{readScope})
@@ -191,11 +191,11 @@ func TestRecordRelatedViewReadOnPostgres(t *testing.T) {
 	peerRelease := publishViewFixtureTemplate(t, repo, admin, peerProject.SpaceID, peerDraft)
 	_, err = publishViewFixtureTemplateToProject(t, ctx, repo, admin, peerProject.ID, peerRelease)
 	must(t, err)
-	_, err = repo.WorkItems.ReadRecordRelatedView(ctx, workItemActorForAPITest(t, member), localProject.ID, anchor.ID, viewID, workitemkit.RecordPageQuery{Cursor: first.NextCursor})
+	_, err = repo.WorkItems.ReadRecordRelatedView(ctx, workItemActorForAPITest(t, member), localProject.ID, anchor.ID, viewID, workitemcontract.RecordPageQuery{Cursor: first.NextCursor})
 	requireDomainError(t, err, http.StatusConflict, "stale_query_cursor")
 	reloaded := read(member, "", 1)
 	must(t, repo.Definition.RemoveProjectMember(ctx, definitionActorForAPITest(t, admin), peerProject.ID, member.MemberID))
-	_, err = repo.WorkItems.ReadRecordRelatedView(ctx, workItemActorForAPITest(t, member), localProject.ID, anchor.ID, viewID, workitemkit.RecordPageQuery{Cursor: reloaded.NextCursor})
+	_, err = repo.WorkItems.ReadRecordRelatedView(ctx, workItemActorForAPITest(t, member), localProject.ID, anchor.ID, viewID, workitemcontract.RecordPageQuery{Cursor: reloaded.NextCursor})
 	requireDomainError(t, err, http.StatusConflict, "stale_query_cursor")
 	if after := read(member, "", 10); len(after.Items) != 1 || after.Items[0].RecordID != localLinked.ID {
 		t.Fatalf("refresh after revocation exposed peer rows: %+v", after)

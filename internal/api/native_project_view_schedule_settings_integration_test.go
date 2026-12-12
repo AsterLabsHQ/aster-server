@@ -5,11 +5,11 @@ import (
 	"slices"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/viewscontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/viewskit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestProjectScheduleViewScopedSettingsPreserveHiddenColumnsOnPostgres(t *testing.T) {
@@ -35,13 +35,13 @@ func TestProjectScheduleViewScopedSettingsPreserveHiddenColumnsOnPostgres(t *tes
 	ordinary := []string{"__assignees"}
 	rootColumns := []string{"__status", "private-a"}
 	childColumns := []string{"private-a", "__type"}
-	view, err := repo.Views.CreateView(ctx, viewFixtureActor(t, admin), project.ID, viewskit.ViewInput{
+	view, err := repo.Views.CreateView(ctx, viewFixtureActor(t, admin), project.ID, viewscontract.ViewInput{
 		Name: "Timeline", TypeID: "issue", Visibility: "shared", Mode: "tree", Columns: &ordinary,
-		Tree: &viewskit.ProjectTreeViewSettings{TreeID: "delivery", Depth: 2},
-		Schedule: &viewskit.ProjectViewScheduleSettings{Columns: &rootColumns,
-			Levels:     []viewskit.ProjectViewScheduleLevel{{Level: 2, Columns: &childColumns}},
-			NodeFilter: &viewskit.ProjectViewScheduleNodeFilter{Statuses: []string{"active"}}, ShowTasks: true},
-		Access: &viewskit.ViewAccessSettings{Mode: "restricted", Grants: []viewskit.ViewAccessGrant{{MemberID: editor.MemberID, Role: "collaborator"}}},
+		Tree: &viewscontract.ProjectTreeViewSettings{TreeID: "delivery", Depth: 2},
+		Schedule: &viewscontract.ProjectViewScheduleSettings{Columns: &rootColumns,
+			Levels:     []viewscontract.ProjectViewScheduleLevel{{Level: 2, Columns: &childColumns}},
+			NodeFilter: &viewscontract.ProjectViewScheduleNodeFilter{Statuses: []string{"active"}}, ShowTasks: true},
+		Access: &viewscontract.ViewAccessSettings{Mode: "restricted", Grants: []viewscontract.ViewAccessGrant{{MemberID: editor.MemberID, Role: "collaborator"}}},
 	})
 	must(t, err)
 	visible, err := viewsReader.View(ctx, editor, project.ID, view.ID)
@@ -54,9 +54,9 @@ func TestProjectScheduleViewScopedSettingsPreserveHiddenColumnsOnPostgres(t *tes
 	edit := visible.ViewInput
 	edit.Name = "Timeline renamed"
 	editCols := []string{"__schedule"}
-	edit.Schedule = &viewskit.ProjectViewScheduleSettings{Columns: &editCols,
-		Levels: []viewskit.ProjectViewScheduleLevel{{Level: 2, Columns: &editCols}}, ShowTasks: true}
-	updated, err := repo.Views.UpdateView(ctx, viewFixtureActor(t, editor), project.ID, view.ID, viewskit.ProjectViewEditInput{ViewInput: edit, Revision: visible.SettingsRevision})
+	edit.Schedule = &viewscontract.ProjectViewScheduleSettings{Columns: &editCols,
+		Levels: []viewscontract.ProjectViewScheduleLevel{{Level: 2, Columns: &editCols}}, ShowTasks: true}
+	updated, err := repo.Views.UpdateView(ctx, viewFixtureActor(t, editor), project.ID, view.ID, viewscontract.ProjectViewEditInput{ViewInput: edit, Revision: visible.SettingsRevision})
 	must(t, err)
 	if !slices.Equal(*updated.Columns, ordinary) || !slices.Equal(*updated.Schedule.Columns, editCols) ||
 		!slices.Equal(*updated.Schedule.Levels[0].Columns, editCols) || !slices.Equal(updated.Schedule.NodeFilter.Statuses, []string{"active"}) {
@@ -70,9 +70,9 @@ func TestProjectScheduleViewScopedSettingsPreserveHiddenColumnsOnPostgres(t *tes
 	}
 	adminEdit := adminView.ViewInput
 	rootColumns, childColumns = []string{"__schedule", "private-b"}, []string{"private-b", "__schedule"}
-	adminEdit.Schedule = &viewskit.ProjectViewScheduleSettings{Columns: &rootColumns,
-		Levels: []viewskit.ProjectViewScheduleLevel{{Level: 2, Columns: &childColumns}}, NodeFilter: adminView.Schedule.NodeFilter, ShowTasks: true}
-	_, err = repo.Views.UpdateView(ctx, viewFixtureActor(t, admin), project.ID, view.ID, viewskit.ProjectViewEditInput{ViewInput: adminEdit, Revision: adminView.SettingsRevision, ReplaceCriteria: true})
+	adminEdit.Schedule = &viewscontract.ProjectViewScheduleSettings{Columns: &rootColumns,
+		Levels: []viewscontract.ProjectViewScheduleLevel{{Level: 2, Columns: &childColumns}}, NodeFilter: adminView.Schedule.NodeFilter, ShowTasks: true}
+	_, err = repo.Views.UpdateView(ctx, viewFixtureActor(t, admin), project.ID, view.ID, viewscontract.ProjectViewEditInput{ViewInput: adminEdit, Revision: adminView.SettingsRevision, ReplaceCriteria: true})
 	must(t, err)
 	newVisible, err := viewsReader.View(ctx, editor, project.ID, view.ID)
 	must(t, err)
@@ -80,17 +80,17 @@ func TestProjectScheduleViewScopedSettingsPreserveHiddenColumnsOnPostgres(t *tes
 		t.Fatal("replacing only unreadable schedule columns changed the collaborator's settings revision")
 	}
 	edit = newVisible.ViewInput
-	edit.Schedule.NodeFilter = &viewskit.ProjectViewScheduleNodeFilter{Statuses: []string{"completed"}}
-	_, err = repo.Views.UpdateView(ctx, viewFixtureActor(t, editor), project.ID, view.ID, viewskit.ProjectViewEditInput{ViewInput: edit, Revision: newVisible.SettingsRevision})
+	edit.Schedule.NodeFilter = &viewscontract.ProjectViewScheduleNodeFilter{Statuses: []string{"completed"}}
+	_, err = repo.Views.UpdateView(ctx, viewFixtureActor(t, editor), project.ID, view.ID, viewscontract.ProjectViewEditInput{ViewInput: edit, Revision: newVisible.SettingsRevision})
 	requireDomainError(t, err, http.StatusForbidden, "project_view_criteria_forbidden")
 
 	adminView, err = viewsReader.View(ctx, admin, project.ID, view.ID)
 	must(t, err)
 	adminEdit = adminView.ViewInput
 	adminEdit.CriteriaAudience = "project_administrators"
-	adminEdit.Schedule.NodeFilter = &viewskit.ProjectViewScheduleNodeFilter{AssigneeIDs: []string{admin.MemberID}}
+	adminEdit.Schedule.NodeFilter = &viewscontract.ProjectViewScheduleNodeFilter{AssigneeIDs: []string{admin.MemberID}}
 	adminView, err = repo.Views.UpdateView(ctx, viewFixtureActor(t, admin), project.ID, view.ID,
-		viewskit.ProjectViewEditInput{ViewInput: adminEdit, Revision: adminView.SettingsRevision, ReplaceCriteria: true})
+		viewscontract.ProjectViewEditInput{ViewInput: adminEdit, Revision: adminView.SettingsRevision, ReplaceCriteria: true})
 	must(t, err)
 	adminsOnly, err := viewsReader.View(ctx, editor, project.ID, view.ID)
 	must(t, err)
@@ -98,9 +98,9 @@ func TestProjectScheduleViewScopedSettingsPreserveHiddenColumnsOnPostgres(t *tes
 		t.Fatalf("admin-only schedule criteria were projected to a collaborator: %+v", adminsOnly)
 	}
 	adminEdit = adminView.ViewInput
-	adminEdit.Schedule.NodeFilter = &viewskit.ProjectViewScheduleNodeFilter{AssigneeIDs: []string{editor.MemberID}}
+	adminEdit.Schedule.NodeFilter = &viewscontract.ProjectViewScheduleNodeFilter{AssigneeIDs: []string{editor.MemberID}}
 	_, err = repo.Views.UpdateView(ctx, viewFixtureActor(t, admin), project.ID, view.ID,
-		viewskit.ProjectViewEditInput{ViewInput: adminEdit, Revision: adminView.SettingsRevision, ReplaceCriteria: true})
+		viewscontract.ProjectViewEditInput{ViewInput: adminEdit, Revision: adminView.SettingsRevision, ReplaceCriteria: true})
 	must(t, err)
 	newVisible, err = viewsReader.View(ctx, editor, project.ID, view.ID)
 	must(t, err)
@@ -120,12 +120,12 @@ func TestProjectScheduleViewTemplateRoundTripOnPostgres(t *testing.T) {
 	_, err = publishAPITestDefinition(ctx, repo.Definition, definitionActorForAPITest(t, admin), project.ID, viewFixtureHierarchyDefinition())
 	must(t, err)
 	ordinary, schedule := []string{"__assignees"}, []string{"__schedule"}
-	input := viewskit.ViewInput{Name: "Release window", TypeID: "issue", Visibility: "shared", Mode: "list", Columns: &ordinary,
-		Schedule: &viewskit.ProjectViewScheduleSettings{Columns: &schedule, ShowDependencies: true}}
+	input := viewscontract.ViewInput{Name: "Release window", TypeID: "issue", Visibility: "shared", Mode: "list", Columns: &ordinary,
+		Schedule: &viewscontract.ProjectViewScheduleSettings{Columns: &schedule, ShowDependencies: true}}
 	_, err = repo.Views.CreateView(ctx, viewFixtureActor(t, admin), project.ID, input)
 	must(t, err)
 	input.Name = "Named member window"
-	input.Schedule = &viewskit.ProjectViewScheduleSettings{Columns: &schedule, NodeFilter: &viewskit.ProjectViewScheduleNodeFilter{AssigneeIDs: []string{admin.MemberID}}}
+	input.Schedule = &viewscontract.ProjectViewScheduleSettings{Columns: &schedule, NodeFilter: &viewscontract.ProjectViewScheduleNodeFilter{AssigneeIDs: []string{admin.MemberID}}}
 	_, err = repo.Views.CreateView(ctx, viewFixtureActor(t, admin), project.ID, input)
 	must(t, err)
 	preview, err := repo.Definition.PreviewProjectTemplateCapture(ctx, definitionActorForAPITest(t, admin), project.ID)

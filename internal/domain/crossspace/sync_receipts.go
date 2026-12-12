@@ -8,16 +8,16 @@ import (
 	"encoding/json"
 	"time"
 
-	"ones.local/backend/internal/crossspacekit"
+	"ones.local/backend/internal/contracts/crossspacecontract"
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/platform/errs"
 )
 
-type CrossSpaceSyncRun = crossspacekit.CrossSpaceSyncRun
-type CrossSpaceSyncRunPage = crossspacekit.CrossSpaceSyncRunPage
+type CrossSpaceSyncRun = crossspacecontract.CrossSpaceSyncRun
+type CrossSpaceSyncRunPage = crossspacecontract.CrossSpaceSyncRunPage
 
 func (s *Service) ListCrossSpaceSyncRuns(ctx context.Context, actor actor, spaceID, relationID, direction string,
-	input crossspacekit.ReceiptPageQuery) (CrossSpaceSyncRunPage, error) {
+	input crossspacecontract.ReceiptPageQuery) (CrossSpaceSyncRunPage, error) {
 	if direction != CrossSpaceSyncSourceToTarget && direction != CrossSpaceSyncTargetToSource {
 		return CrossSpaceSyncRunPage{}, invalid("invalid_cross_space_sync_direction", "请选择跨空间同步方向")
 	}
@@ -117,7 +117,7 @@ func decodeSyncReceiptPosition(cursor, scope string) (syncReceiptPosition, error
 	}
 	var position syncReceiptPosition
 	if err := json.Unmarshal(raw, &position); err != nil || position.Scope != scope || position.At == nil ||
-		position.At.IsZero() || !crossspacekit.ValidIdentifier(position.ID) {
+		position.At.IsZero() || !crossspacecontract.ValidIdentifier(position.ID) {
 		return syncReceiptPosition{}, invalidCursor
 	}
 	return position, nil

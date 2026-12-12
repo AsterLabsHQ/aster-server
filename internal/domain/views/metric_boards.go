@@ -9,7 +9,7 @@ import (
 	"slices"
 	"strings"
 
-	"ones.local/backend/internal/authz"
+	"ones.local/backend/internal/kernel/authz"
 )
 
 const metricBoardGrantJoinSQL = ` LEFT JOIN LATERAL (

@@ -10,7 +10,7 @@
 # owning managed package while keeping the frozen baseline byte-reproducible.
 # Space governance uses statically checked SQL in internal/domain/definition.
 # Its inbound audit callback is AppendSpaceEventTx in space_audit.go.
-# The same transaction calls internal/eventkit/outbox.go:AppendSpaceEventOutbox.
+# The same transaction calls internal/kernel/events/outbox.go:AppendSpaceEventOutbox.
 version: 1
 baseline: 0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5
 active_schema:
@@ -1392,7 +1392,7 @@ migrations:
     from_function: RebuildBrokerProjection
     from_source: internal/store/event_projection_rebuild.go
     to_function: RebuildBrokerProjection
-    to_source: internal/eventkit/projection_rebuild.go
+    to_source: internal/kernel/events/projection_rebuild.go
   - kind: maintenance
     entry: rebuild-event-projection
     owner: eventkit
@@ -1402,7 +1402,7 @@ migrations:
     from_function: RebuildBrokerProjection
     from_source: internal/store/event_projection_rebuild.go
     to_function: RebuildBrokerProjection
-    to_source: internal/eventkit/projection_rebuild.go
+    to_source: internal/kernel/events/projection_rebuild.go
   - kind: maintenance
     entry: rebuild-event-projection
     owner: eventkit
@@ -1412,7 +1412,7 @@ migrations:
     from_function: RebuildBrokerProjection
     from_source: internal/store/event_projection_rebuild.go
     to_function: RebuildBrokerProjection
-    to_source: internal/eventkit/projection_rebuild.go
+    to_source: internal/kernel/events/projection_rebuild.go
   - kind: maintenance
     entry: rebuild-event-projection
     owner: eventkit
@@ -1422,4 +1422,4 @@ migrations:
     from_function: RebuildBrokerProjection
     from_source: internal/store/event_projection_rebuild.go
     to_function: RebuildBrokerProjection
-    to_source: internal/eventkit/projection_rebuild.go
+    to_source: internal/kernel/events/projection_rebuild.go

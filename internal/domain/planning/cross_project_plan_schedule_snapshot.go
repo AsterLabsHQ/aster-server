@@ -10,7 +10,7 @@ import (
 	"net/http"
 	"strings"
 
-	"ones.local/backend/internal/planningkit"
+	"ones.local/backend/internal/contracts/planningcontract"
 	"ones.local/backend/internal/platform/errs"
 )
 
@@ -23,7 +23,7 @@ type crossProjectPlanSchedulePart struct {
 }
 
 type crossProjectPlanScheduleSnapshot struct {
-	scopeRevision              planningkit.ScheduleRevision
+	scopeRevision              planningcontract.ScheduleRevision
 	parts                      []crossProjectPlanSchedulePart
 	positions                  map[string]int
 	links                      []crossProjectPlanScheduleLink
@@ -124,7 +124,7 @@ func loadCrossProjectPlanScheduleDateRules(ctx context.Context, tx *sql.Tx, tena
 	FROM active_rules ORDER BY id`, tenantID, scope.projects, scope.records, scope.nodes)
 	return scanRows(qRows, qErr, func(row scanner) (CrossProjectPlanDateRule, error) {
 		var rule CrossProjectPlanDateRule
-		var source, target planningkit.PlanActivityEndpoint
+		var source, target planningcontract.PlanActivityEndpoint
 		err := row.Scan(&rule.ID,
 			&rule.Source.ProjectID, &rule.Source.RootRecordID, &source.RecordID, &source.NodeID,
 			&rule.Target.ProjectID, &rule.Target.RootRecordID, &target.RecordID, &target.NodeID,
@@ -143,7 +143,7 @@ func loadCrossProjectPlanScheduleLinks(ctx context.Context, tx *sql.Tx, tenantID
 	ORDER BY d.id`, tenantID, scope.projects, scope.records, scope.nodes)
 	return scanRows(qRows, qErr, func(row scanner) (crossProjectPlanScheduleLink, error) {
 		var link crossProjectPlanScheduleLink
-		var predecessor, target planningkit.PlanActivityEndpoint
+		var predecessor, target planningcontract.PlanActivityEndpoint
 		err := row.Scan(&link.Predecessor.ProjectID, &link.Predecessor.RootRecordID, &predecessor.RecordID, &predecessor.NodeID,
 			&link.Target.ProjectID, &link.Target.RootRecordID, &target.RecordID, &target.NodeID, &link.Kind)
 		link.Predecessor.ActivityID, link.Target.ActivityID = predecessor.ID(), target.ID()
@@ -270,7 +270,7 @@ func (snapshot crossProjectPlanScheduleSnapshot) requireLinkedScope(ctx context.
 	checked := make(map[endpointFamily]bool)
 	resolve := func(endpoint CrossProjectPlanEndpoint) (int, error) {
 		_, index, found := snapshot.locate(endpoint)
-		activity, valid := planningkit.ParseActivityEndpoint(endpoint.ActivityID)
+		activity, valid := planningcontract.ParseActivityEndpoint(endpoint.ActivityID)
 		if !found || !valid {
 			return 0, incompleteRecordPlanScheduleScope()
 		}
@@ -526,7 +526,7 @@ func (s *Service) discoverRecordPlanScheduleSnapshot(ctx context.Context, tx *sq
 		if queued[ref] {
 			return nil
 		}
-		if len(frontier) >= planningkit.MaxCrossProjectSchedulePlans {
+		if len(frontier) >= planningcontract.MaxCrossProjectSchedulePlans {
 			return incompleteRecordPlanScheduleScope()
 		}
 		queued[ref] = true
@@ -667,7 +667,7 @@ func (snapshot *crossProjectPlanScheduleSnapshot) discoverPinnedReferences(ctx c
 	SELECT target_project_id, target_root_record_id FROM active_rules
 	UNION
 	SELECT source_project_id, source_root_record_id FROM active_rules
-	ORDER BY project_id, root_id LIMIT $5`, actor.TenantID(), scope.projects, scope.records, scope.nodes, planningkit.MaxCrossProjectSchedulePlans+1)
+	ORDER BY project_id, root_id LIMIT $5`, actor.TenantID(), scope.projects, scope.records, scope.nodes, planningcontract.MaxCrossProjectSchedulePlans+1)
 	return scanRows(qRows, qErr, func(row scanner) (CrossProjectPlanReference, error) {
 		var ref CrossProjectPlanReference
 		err := row.Scan(&ref.ProjectID, &ref.RecordID)
@@ -685,7 +685,7 @@ func (snapshot crossProjectPlanScheduleSnapshot) uncoveredNativeScopeCoordinates
 				if _, present := snapshot.positions[key]; present || seen[key] {
 					continue
 				}
-				endpoint, valid := planningkit.ParseActivityEndpoint(id)
+				endpoint, valid := planningcontract.ParseActivityEndpoint(id)
 				if !valid || len(snapshot.positions)+len(missingCoords.records) >= maxRecordPlanScheduleRows {
 					return crossProjectScheduleCoordinates{}, incompleteRecordPlanScheduleScope()
 				}
@@ -702,7 +702,7 @@ func (snapshot crossProjectPlanScheduleSnapshot) uncoveredNativeScopeCoordinates
 func (snapshot crossProjectPlanScheduleSnapshot) expandNativeScopeCoordinates(ctx context.Context, tx *sql.Tx, tenantID string, scope crossProjectScheduleCoordinates) (crossProjectScheduleCoordinates, error) {
 	type coordinate struct {
 		projectID string
-		planningkit.PlanActivityEndpoint
+		planningcontract.PlanActivityEndpoint
 	}
 	qRows, qErr := tx.QueryContext(ctx, `WITH RECURSIVE frontier(project_id,record_id,node_id) AS (
 		SELECT * FROM unnest($2::text[],$3::uuid[],$4::text[])
@@ -765,7 +765,7 @@ func inferScheduleScopeTaskReference(ctx context.Context, tx *sql.Tx, tenantID s
 		WHERE o.depth<$5
 	) SELECT o.project_id,o.id FROM owners o JOIN candidates c ON (c.project_id,c.id)=(o.project_id,o.id)
 	GROUP BY o.project_id,o.id ORDER BY max(o.depth) DESC,o.project_id,o.id LIMIT 1`,
-		tenantID, scope.projects, scope.records, scope.nodes, planningkit.MaxRecordPlanDescendants).Scan(&ref.ProjectID, &ref.RecordID)
+		tenantID, scope.projects, scope.records, scope.nodes, planningcontract.MaxRecordPlanDescendants).Scan(&ref.ProjectID, &ref.RecordID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ref, nil
 	}

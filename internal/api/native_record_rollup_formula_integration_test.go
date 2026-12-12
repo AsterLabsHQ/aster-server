@@ -7,15 +7,15 @@ import (
 	"strings"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	queryworkitem "ones.local/backend/internal/app/query/workitem"
+	"ones.local/backend/internal/contracts/viewscontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/openplatform"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	queryworkitem "ones.local/backend/internal/query/workitem"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/panoramafixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/viewskit"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/panoramafixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestRecordRollupFormulasOnPostgres(t *testing.T) {
@@ -67,20 +67,20 @@ func TestRecordRollupFormulasOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = repo.Definition.SetProjectMember(ctx, definitionActorForAPITest(t, admin), project.ID, member.MemberID, "editor")
 	must(t, err)
-	create := func(input workitemkit.CreateWorkItemInput) workitemkit.Record {
+	create := func(input workitemcontract.CreateWorkItemInput) workitemcontract.Record {
 		t.Helper()
 		record, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, input, "")
 		must(t, err)
 		return record
 	}
-	root := create(workitemkit.CreateWorkItemInput{TypeID: "portfolio", Title: "可见交付汇总", AssigneeIDs: []string{member.MemberID}})
-	empty := create(workitemkit.CreateWorkItemInput{TypeID: "portfolio", Title: "没有关联的汇总"})
-	one := create(workitemkit.CreateWorkItemInput{TypeID: "gate", Title: "可见入口一", AssigneeIDs: []string{member.MemberID}})
-	two := create(workitemkit.CreateWorkItemInput{TypeID: "gate", Title: "可见入口二", AssigneeIDs: []string{member.MemberID}})
-	hidden := create(workitemkit.CreateWorkItemInput{TypeID: "gate", Title: "不可见入口"})
-	work := func(title, amount string, finance bool) workitemkit.Record {
+	root := create(workitemcontract.CreateWorkItemInput{TypeID: "portfolio", Title: "可见交付汇总", AssigneeIDs: []string{member.MemberID}})
+	empty := create(workitemcontract.CreateWorkItemInput{TypeID: "portfolio", Title: "没有关联的汇总"})
+	one := create(workitemcontract.CreateWorkItemInput{TypeID: "gate", Title: "可见入口一", AssigneeIDs: []string{member.MemberID}})
+	two := create(workitemcontract.CreateWorkItemInput{TypeID: "gate", Title: "可见入口二", AssigneeIDs: []string{member.MemberID}})
+	hidden := create(workitemcontract.CreateWorkItemInput{TypeID: "gate", Title: "不可见入口"})
+	work := func(title, amount string, finance bool) workitemcontract.Record {
 		t.Helper()
-		input := workitemkit.CreateWorkItemInput{TypeID: "work", Title: title, Values: map[string]json.RawMessage{"amount": json.RawMessage(amount)}}
+		input := workitemcontract.CreateWorkItemInput{TypeID: "work", Title: title, Values: map[string]json.RawMessage{"amount": json.RawMessage(amount)}}
 		if finance {
 			input.RoleAssignments = map[string][]string{"finance": {member.MemberID}}
 		}
@@ -90,9 +90,9 @@ func TestRecordRollupFormulasOnPostgres(t *testing.T) {
 	private := work("可见但报价受字段权限约束", "7", false)
 	behindHidden := work("只能经过隐藏入口到达", "100", true)
 	archived := work("归档工作项", "500", true)
-	twoPaths := []workitemkit.Link{{RelationID: "work-gates", SourceID: shared.ID, TargetID: one.ID},
+	twoPaths := []workitemcontract.Link{{RelationID: "work-gates", SourceID: shared.ID, TargetID: one.ID},
 		{RelationID: "work-gates", SourceID: shared.ID, TargetID: two.ID}}
-	for _, edge := range append([]workitemkit.Link{
+	for _, edge := range append([]workitemcontract.Link{
 		{RelationID: "portfolio-gates", SourceID: root.ID, TargetID: one.ID},
 		{RelationID: "portfolio-gates", SourceID: root.ID, TargetID: two.ID},
 		{RelationID: "portfolio-gates", SourceID: root.ID, TargetID: hidden.ID},
@@ -107,7 +107,7 @@ func TestRecordRollupFormulasOnPostgres(t *testing.T) {
 		must(t, err)
 	}
 	finished := "finished"
-	_, err = updateAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, private.ID, workitemkit.UpdateRecordTxInput{Revision: private.Revision, Status: &finished})
+	_, err = updateAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, private.ID, workitemcontract.UpdateRecordTxInput{Revision: private.Revision, Status: &finished})
 	must(t, err)
 	_, err = repo.WorkItems.SetRecordArchived(ctx, workItemActorForAPITest(t, admin), project.ID, archived.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, archived.ID), true)
 	must(t, err)
@@ -119,7 +119,7 @@ func TestRecordRollupFormulasOnPostgres(t *testing.T) {
 			}
 		}
 	}
-	read := func(actor testworld.Actor, id string) workitemkit.Record {
+	read := func(actor testworld.Actor, id string) workitemcontract.Record {
 		t.Helper()
 		item, err := repo.WorkItems.Record(ctx, workItemActorForAPITest(t, actor), project.ID, id)
 		must(t, err)
@@ -159,10 +159,10 @@ func TestRecordRollupFormulasOnPostgres(t *testing.T) {
 	if !reflect.DeepEqual(rows, [][]string{wanted, {"9007199254740993.6", "3", "1", "", ""}}) {
 		t.Fatalf("CSV lost decimal precision or exposed withheld inputs: %+v", rows)
 	}
-	view, err := repo.Views.CreatePanoramaView(ctx, viewFixtureActor(t, admin), viewskit.PanoramaViewInput{
+	view, err := repo.Views.CreatePanoramaView(ctx, viewFixtureActor(t, admin), viewscontract.PanoramaViewInput{
 		Name: "关联汇总全景", SpaceID: space.ID, Visibility: "shared",
-		Sources: []viewskit.PanoramaViewSource{{ProjectID: project.ID, TypeID: "portfolio"}},
-		Columns: []viewskit.PanoramaViewColumn{{ID: "total", Name: "总量", Mappings: []viewskit.PanoramaViewColumnMapping{{
+		Sources: []viewscontract.PanoramaViewSource{{ProjectID: project.ID, TypeID: "portfolio"}},
+		Columns: []viewscontract.PanoramaViewColumn{{ID: "total", Name: "总量", Mappings: []viewscontract.PanoramaViewColumnMapping{{
 			ProjectID: project.ID, TypeID: "portfolio", FieldID: "adjusted",
 		}}}},
 	})
@@ -204,7 +204,7 @@ func TestRecordRollupFormulasOnPostgres(t *testing.T) {
 	assertValues(read(member, root.ID).Values, wantMember)
 	must(t, repo.WorkItems.DeleteLink(ctx, workItemActorForAPITest(t, admin), project.ID, twoPaths[1]))
 	assertValues(read(member, root.ID).Values, map[string]string{"related-count": `"2"`, "related-done": `"1"`, "adjusted": wantMember["adjusted"]})
-	_, err = updateAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, small.ID, workitemkit.UpdateRecordTxInput{
+	_, err = updateAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, small.ID, workitemcontract.UpdateRecordTxInput{
 		Revision: small.Revision, Values: map[string]json.RawMessage{"amount": json.RawMessage("1.2")},
 	})
 	must(t, err)

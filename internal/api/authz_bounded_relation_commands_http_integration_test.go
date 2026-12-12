@@ -6,11 +6,11 @@ import (
 	"slices"
 	"testing"
 
-	"ones.local/backend/internal/crossspacekit"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/crossspacecontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	domainworkitem "ones.local/backend/internal/domain/workitem"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/kernel/configmodel"
+	"ones.local/backend/internal/tools/testworld"
 )
 
 func TestAuthorizationBoundedRelationCommandsHTTPNoninterferenceOnPostgres(t *testing.T) {
@@ -82,12 +82,12 @@ func TestAuthorizationBoundedRelationCommandsHTTPNoninterferenceOnPostgres(t *te
 		anchorPath := projectPath + "/records/" + anchor.ID
 		ownerAnchor := configurationHTTPDecode[domainworkitem.WorkItemSnapshot](world.http, http.MethodGet, anchorPath, world.owner, nil, http.StatusOK)
 		body := map[string]any{
-			"items": []crossspacekit.RelatedViewAttachTarget{{ProjectID: world.project.ID, RecordID: peer.ID}},
+			"items": []crossspacecontract.RelatedViewAttachTarget{{ProjectID: world.project.ID, RecordID: peer.ID}},
 			"localGuard": map[string]any{
 				"expectedConfigRevision": published.Revision, "expectedFormId": formID, "expectedAnchorRevision": ownerAnchor.Revision,
 			},
 		}
-		ownerPreview := configurationHTTPDecode[crossspacekit.RelatedViewAttachPreview](world.http, http.MethodPost, path+":preview-attach", world.owner, body, http.StatusOK)
+		ownerPreview := configurationHTTPDecode[crossspacecontract.RelatedViewAttachPreview](world.http, http.MethodPost, path+":preview-attach", world.owner, body, http.StatusOK)
 		if ownerPreview.PreviewHash == "" || len(ownerPreview.Items) != 1 {
 			t.Fatalf("preview fixture did not reach guarded planning: %+v", ownerPreview)
 		}
@@ -111,7 +111,7 @@ func TestAuthorizationBoundedRelationCommandsHTTPNoninterferenceOnPostgres(t *te
 		}
 		listPath := recordLinks(anchor.ID, singleSource, "outbound")
 		visibleBefore := captureAuthzWorld(t, "editor links before protected attach", world.get(world.reader, listPath), http.StatusOK, 1)
-		protected := workitemkit.Link{RelationID: singleSource, SourceID: anchor.ID, TargetID: hidden.ID}
+		protected := workitemcontract.Link{RelationID: singleSource, SourceID: anchor.ID, TargetID: hidden.ID}
 		world.http.request(http.MethodPost, linkPath, world.owner, protected, http.StatusCreated)
 		visibleAfter := captureAuthzWorld(t, "editor links after protected attach", world.get(world.reader, listPath), http.StatusOK, 1)
 		assertParity(t, "readable association list", visibleBefore, visibleAfter)
@@ -134,7 +134,7 @@ func TestAuthorizationBoundedRelationCommandsHTTPNoninterferenceOnPostgres(t *te
 		next := world.ticket("Readable replacement peer", "", "3", false)
 		hidden := world.ticket("Unreadable occupant of target slot", "", "4", true)
 		world.http.expectProblem(http.MethodGet, projectPath+"/records/"+hidden.ID, world.reader, nil, http.StatusNotFound, "record_not_found")
-		old := workitemkit.Link{RelationID: bothBounded, SourceID: anchor.ID, TargetID: previous.ID}
+		old := workitemcontract.Link{RelationID: bothBounded, SourceID: anchor.ID, TargetID: previous.ID}
 		world.http.request(http.MethodPost, linkPath, world.owner, old, http.StatusCreated)
 		replacePath := linkPath + "/" + bothBounded + ":replace"
 		replace := domainworkitem.ReplaceLinkInput{Direction: "outbound", AnchorID: anchor.ID, PreviousID: previous.ID,
@@ -152,7 +152,7 @@ func TestAuthorizationBoundedRelationCommandsHTTPNoninterferenceOnPostgres(t *te
 		}
 		listPath := recordLinks(next.ID, bothBounded, "inbound")
 		visibleBefore := captureAuthzWorld(t, "editor inbound links before protected link", world.get(world.reader, listPath), http.StatusOK, 1)
-		protected := workitemkit.Link{RelationID: bothBounded, SourceID: hidden.ID, TargetID: next.ID}
+		protected := workitemcontract.Link{RelationID: bothBounded, SourceID: hidden.ID, TargetID: next.ID}
 		world.http.request(http.MethodPost, linkPath, world.owner, protected, http.StatusCreated)
 		visibleAfter := captureAuthzWorld(t, "editor inbound links after protected link", world.get(world.reader, listPath), http.StatusOK, 1)
 		assertParity(t, "replacement target link list", visibleBefore, visibleAfter)
@@ -169,9 +169,9 @@ func TestAuthorizationBoundedRelationCommandsHTTPNoninterferenceOnPostgres(t *te
 		world := world
 		world.http.t = t
 		peer := world.ticket("Readable uncapped initial-link peer", "", "1", false)
-		input := workitemkit.CreateWorkItemInput{TypeID: "ticket-world", Title: "Fresh bounded position",
+		input := workitemcontract.CreateWorkItemInput{TypeID: "ticket-world", Title: "Fresh bounded position",
 			Values:       map[string]json.RawMessage{"state-world": json.RawMessage(`"done-world"`)},
-			InitialLinks: []workitemkit.CreateRecordInitialLink{{RelationID: singleSource, Direction: "forward", RecordID: peer.ID}},
+			InitialLinks: []workitemcontract.CreateRecordInitialLink{{RelationID: singleSource, Direction: "forward", RecordID: peer.ID}},
 		}
 		fresh := configurationHTTPDecode[domainworkitem.WorkItemSnapshot](world.http, http.MethodPost, projectPath+"/records", world.reader, input, http.StatusCreated)
 		listPath := recordLinks(fresh.ID, singleSource, "outbound")
@@ -182,8 +182,8 @@ func TestAuthorizationBoundedRelationCommandsHTTPNoninterferenceOnPostgres(t *te
 		next := world.ticket("Readable uncapped replacement peer", "", "2", false)
 		replace := domainworkitem.ReplaceLinkInput{Direction: "outbound", AnchorID: fresh.ID, PreviousID: peer.ID,
 			ReplacementID: next.ID, ExpectedConfigRevision: published.Revision}
-		link := configurationHTTPDecode[workitemkit.Link](world.http, http.MethodPost, linkPath+"/"+singleSource+":replace", world.reader, replace, http.StatusOK)
-		if link != (workitemkit.Link{RelationID: singleSource, SourceID: fresh.ID, TargetID: next.ID}) {
+		link := configurationHTTPDecode[workitemcontract.Link](world.http, http.MethodPost, linkPath+"/"+singleSource+":replace", world.reader, replace, http.StatusOK)
+		if link != (workitemcontract.Link{RelationID: singleSource, SourceID: fresh.ID, TargetID: next.ID}) {
 			t.Fatalf("known single-slot replacement lost the uncapped new edge: %+v", link)
 		}
 	})

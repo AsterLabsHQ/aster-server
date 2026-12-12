@@ -2,17 +2,17 @@ package api_test
 
 import (
 	"bytes"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 	"slices"
 	"testing"
 
-	"ones.local/backend/internal/testworld/notificationfixture"
-	"ones.local/backend/internal/testworld/workitemfixture"
+	"ones.local/backend/internal/tools/testworld/notificationfixture"
+	"ones.local/backend/internal/tools/testworld/workitemfixture"
 )
 
 func TestCommentMentionSuppressesSameEventFollowerNotification(t *testing.T) {
@@ -33,7 +33,7 @@ func TestCommentMentionSuppressesSameEventFollowerNotification(t *testing.T) {
 		Name: "评论通知", SpaceID: space.ID,
 	}, release)
 	must(t, err)
-	record, err := createAPITestRecord(t, world.WorkItems, ctx, author, project.ID, workitemkit.CreateWorkItemInput{
+	record, err := createAPITestRecord(t, world.WorkItems, ctx, author, project.ID, workitemcontract.CreateWorkItemInput{
 		TypeID: "delivery", Title: "交付笔记",
 	}, "")
 	must(t, err)
@@ -92,9 +92,9 @@ func TestCommentMentionSuppressesSameEventFollowerNotification(t *testing.T) {
 	if auditCount != 1 || publicCount != 1 {
 		t.Fatalf("mention must emit one private audit and one redacted customer event: %d, %d", auditCount, publicCount)
 	}
-	history, err := world.WorkItems.RecordHistory(ctx, workItemActorForAPITest(t, observer), project.ID, record.ID, workitemkit.RecordPageQuery{})
+	history, err := world.WorkItems.RecordHistory(ctx, workItemActorForAPITest(t, observer), project.ID, record.ID, workitemcontract.RecordPageQuery{})
 	must(t, err)
-	if !slices.ContainsFunc(history.Items, func(item workitemkit.RecordHistoryEntry) bool {
+	if !slices.ContainsFunc(history.Items, func(item workitemcontract.RecordHistoryEntry) bool {
 		return item.Type == "work_item.comment_mentioned" && bytes.Equal(item.Data, []byte("{}"))
 	}) {
 		t.Fatalf("record history did not redact the mention event: %+v", history)

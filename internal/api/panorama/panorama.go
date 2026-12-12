@@ -19,9 +19,9 @@ import (
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 	"github.com/google/uuid"
 
-	"ones.local/backend/internal/authz"
+	querypanorama "ones.local/backend/internal/app/query/panorama"
+	"ones.local/backend/internal/kernel/authz"
 	"ones.local/backend/internal/platform/errs"
-	querypanorama "ones.local/backend/internal/query/panorama"
 )
 
 const (

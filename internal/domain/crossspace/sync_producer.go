@@ -5,7 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 
-	"ones.local/backend/internal/crossspacekit"
+	"ones.local/backend/internal/contracts/crossspacecontract"
 	platformdb "ones.local/backend/internal/platform/db"
 )
 
@@ -143,7 +143,7 @@ func (s *Service) crossSpaceSyncEnqueueAuthorized(ctx context.Context, tx *sql.T
 	}
 	source, target := crossSpaceSyncEndpoints(relation, candidate.Direction)
 	sourceCatalog, err := s.collaborators.Sync.LoadSyncCatalog(ctx, tx, tenantID, source)
-	if err != nil || sourceCatalog.Revision != candidate.SourceDefinitionRevision || !crossspacekit.CrossSpaceSyncGrantCurrent(grant, sourceCatalog) {
+	if err != nil || sourceCatalog.Revision != candidate.SourceDefinitionRevision || !crossspacecontract.CrossSpaceSyncGrantCurrent(grant, sourceCatalog) {
 		return false, err
 	}
 	targetCatalog, err := s.collaborators.Sync.LoadSyncCatalog(ctx, tx, tenantID, target)
@@ -151,5 +151,5 @@ func (s *Service) crossSpaceSyncEnqueueAuthorized(ctx context.Context, tx *sql.T
 		return false, err
 	}
 	return targetCatalog.Revision == candidate.TargetDefinitionRevision && len(targetCatalog.Workflows) > 0 &&
-		crossspacekit.CrossSpaceSyncMappingsValid(rule.Mappings, grant.Fields, targetCatalog.Fields), nil
+		crossspacecontract.CrossSpaceSyncMappingsValid(rule.Mappings, grant.Fields, targetCatalog.Fields), nil
 }

@@ -6,12 +6,12 @@ import (
 	"slices"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestPinnedAttachmentUnrelatedReturnOnPostgres(t *testing.T) {
@@ -45,7 +45,7 @@ func TestPinnedAttachmentUnrelatedReturnOnPostgres(t *testing.T) {
 	project, err := createAPITestProjectFromTemplate(t, ctx, repo, admin, configmodel.CreateProjectInput{
 		Name: "带并行验证的交付", SpaceID: space.ID}, release)
 	must(t, err)
-	item, err := repo.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, workitemkit.CreateWorkItemInput{
+	item, err := repo.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, workitemcontract.CreateWorkItemInput{
 		TypeID: "delivery", Title: "走过快速检查的交付", RoleAssignments: map[string][]string{"lead": {admin.MemberID}},
 	}, "")
 	must(t, err)
@@ -54,7 +54,7 @@ func TestPinnedAttachmentUnrelatedReturnOnPostgres(t *testing.T) {
 	confirm := func(node string, values map[string]json.RawMessage) {
 		t.Helper()
 		active := requireNodeState(t, flow, node, "active")
-		flow, err = repo.Nodes.ActOnRecordNode(ctx, workItemActorForAPITest(t, admin), project.ID, item.ID, node, workitemkit.RecordNodeActionInput{
+		flow, err = repo.Nodes.ActOnRecordNode(ctx, workItemActorForAPITest(t, admin), project.ID, item.ID, node, workitemcontract.RecordNodeActionInput{
 			Revision: automationNodeActionRevision(t, repo, admin, project.ID, item.ID, node), Attempt: active.Attempt, Action: "confirm", Values: values,
 		})
 		must(t, err)
@@ -64,7 +64,7 @@ func TestPinnedAttachmentUnrelatedReturnOnPostgres(t *testing.T) {
 	confirm("s", nil)
 	confirm("y", nil)
 	returning := requireNodeState(t, flow, "r", "active")
-	flow, err = repo.Nodes.ActOnRecordNode(ctx, workItemActorForAPITest(t, admin), project.ID, item.ID, "r", workitemkit.RecordNodeActionInput{
+	flow, err = repo.Nodes.ActOnRecordNode(ctx, workItemActorForAPITest(t, admin), project.ID, item.ID, "r", workitemcontract.RecordNodeActionInput{
 		Revision: automationNodeActionRevision(t, repo, admin, project.ID, item.ID, "r"), Attempt: returning.Attempt, Action: "return", TargetNodeID: "y", Reason: "重新复核实施",
 	})
 	must(t, err)
@@ -95,7 +95,7 @@ func TestPinnedAttachmentUnrelatedReturnOnPostgres(t *testing.T) {
 
 	confirm("r", nil)
 	join := requireNodeState(t, flow, "join", "active")
-	_, err = repo.Nodes.ActOnRecordNode(ctx, workItemActorForAPITest(t, admin), project.ID, item.ID, "join", workitemkit.RecordNodeActionInput{
+	_, err = repo.Nodes.ActOnRecordNode(ctx, workItemActorForAPITest(t, admin), project.ID, item.ID, "join", workitemcontract.RecordNodeActionInput{
 		Revision: automationNodeActionRevision(t, repo, admin, project.ID, item.ID, "join"), Attempt: join.Attempt, Action: "return", TargetNodeID: "x", Reason: "尝试改变已结束的验证分支",
 	})
 	requireDomainError(t, err, http.StatusConflict, "invalid_node_return")

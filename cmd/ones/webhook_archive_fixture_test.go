@@ -21,15 +21,15 @@ import (
 	"github.com/jackc/pgx/v5/stdlib"
 
 	"ones.local/backend/internal/api"
-	"ones.local/backend/internal/authz"
 	"ones.local/backend/internal/domain/definition"
 	"ones.local/backend/internal/domain/identity"
 	"ones.local/backend/internal/domain/openplatform"
 	domainworkitem "ones.local/backend/internal/domain/workitem"
+	"ones.local/backend/internal/kernel/authz"
 	platformconfig "ones.local/backend/internal/platform/config"
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/webhook"
+	"ones.local/backend/internal/platform/webhook"
 )
 
 const archiveWebhookEndpoint = "https://recovery.example.test/ones"

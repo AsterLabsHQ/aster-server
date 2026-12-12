@@ -3,19 +3,19 @@ package api_test
 import (
 	"encoding/json"
 	"net/http"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	domainworkitem "ones.local/backend/internal/domain/workitem"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/attachmentfixture"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/attachmentfixture"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 	"reflect"
 	"slices"
 	"testing"
 
-	"ones.local/backend/internal/testworld/workitemfixture"
+	"ones.local/backend/internal/tools/testworld/workitemfixture"
 )
 
 func TestRecordBatchTransitionAttachmentClaimsOnPostgres(t *testing.T) {
@@ -37,9 +37,9 @@ func TestRecordBatchTransitionAttachmentClaimsOnPostgres(t *testing.T) {
 	must(t, err)
 	config, err := world.Definition.Config(ctx, definitionActorForAPITest(t, owner), project.ID)
 	must(t, err)
-	create := func(title string) workitemkit.Record {
+	create := func(title string) workitemcontract.Record {
 		t.Helper()
-		item, err := createAPITestRecord(t, world.WorkItems, ctx, owner, project.ID, workitemkit.CreateWorkItemInput{TypeID: "bug", WorkflowID: "hotfix", Title: title,
+		item, err := createAPITestRecord(t, world.WorkItems, ctx, owner, project.ID, workitemcontract.CreateWorkItemInput{TypeID: "bug", WorkflowID: "hotfix", Title: title,
 			RoleAssignments: map[string][]string{"qa": {qa.MemberID}}}, "")
 		must(t, err)
 		return item
@@ -69,7 +69,7 @@ func TestRecordBatchTransitionAttachmentClaimsOnPostgres(t *testing.T) {
 		if claims != 0 || changes != 0 {
 			t.Fatalf("preflight or failed apply left attachment claims (%d) or status events (%d)", claims, changes)
 		}
-		for _, original := range []workitemkit.Record{left, right} {
+		for _, original := range []workitemcontract.Record{left, right} {
 			current, err := world.WorkItems.Record(ctx, workItemActorForAPITest(t, qa), project.ID, original.ID)
 			must(t, err)
 			if current.Status != original.Status || current.Revision != original.Revision || current.Values[field] != nil {
@@ -118,7 +118,7 @@ func TestRecordBatchTransitionAttachmentClaimsOnPostgres(t *testing.T) {
 		t.Fatalf("batch receipt did not replay its final rows: %+v / %+v", result, replayed)
 	}
 	for _, row := range []struct {
-		item workitemkit.Record
+		item workitemcontract.Record
 		file workitemfixture.WorkItemAttachment
 		body []byte
 	}{{left, leftFile, leftBody}, {right, validRight, rightBody}} {

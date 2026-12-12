@@ -8,7 +8,7 @@ import (
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 	domain "ones.local/backend/internal/domain/openplatform"
-	"ones.local/backend/internal/webhook"
+	"ones.local/backend/internal/platform/webhook"
 )
 
 func (h *Handler) eventCatalog(ctx kratoshttp.Context, _ domain.EventActor, _ string) error {

@@ -10,15 +10,15 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	queryworkitem "ones.local/backend/internal/app/query/workitem"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/openplatform"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	queryworkitem "ones.local/backend/internal/query/workitem"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/testworld/workitemfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
+	"ones.local/backend/internal/tools/testworld/workitemfixture"
 )
 
 func TestNativeRecordIdentityOnPostgres(t *testing.T) {
@@ -70,9 +70,9 @@ func TestNativeRecordIdentityOnPostgres(t *testing.T) {
 		must(t, err)
 
 		const replayKey = "native-record-integration"
-		initial := workitemkit.CreateWorkItemInput{TypeID: "requirement", Title: "Native identity initial"}
+		initial := workitemcontract.CreateWorkItemInput{TypeID: "requirement", Title: "Native identity initial"}
 		malformed := initial
-		malformed.CrossSpaceFieldValues = map[string][]workitemkit.CrossSpaceFieldValue{
+		malformed.CrossSpaceFieldValues = map[string][]workitemcontract.CrossSpaceFieldValue{
 			"delivery": {{ProjectID: other.ID, RecordID: "business-code"}},
 		}
 		_, err = createAPITestRecord(t, world.WorkItems, ctx, admin, project.ID, malformed, "")
@@ -87,15 +87,15 @@ func TestNativeRecordIdentityOnPostgres(t *testing.T) {
 		}
 		title := "Native identity updated"
 		updated, err := updateAPITestRecord(t, world.WorkItems, ctx, admin, project.ID, root.ID,
-			workitemkit.UpdateRecordTxInput{Revision: root.Revision, Title: &title})
+			workitemcontract.UpdateRecordTxInput{Revision: root.Revision, Title: &title})
 		must(t, err)
 		if updated.ID != root.ID || updated.Title != title || updated.Revision != root.Revision+1 {
 			t.Fatalf("update replaced native identity or did not update the record: %+v", updated)
 		}
-		childInput := workitemkit.CreateWorkItemInput{TypeID: "task", Title: "Native identity child", OwnerID: root.ID}
+		childInput := workitemcontract.CreateWorkItemInput{TypeID: "task", Title: "Native identity child", OwnerID: root.ID}
 		child, err := createAPITestRecord(t, world.WorkItems, ctx, admin, project.ID, childInput, "")
 		must(t, err)
-		bug, err := createAPITestRecord(t, world.WorkItems, ctx, admin, project.ID, workitemkit.CreateWorkItemInput{TypeID: "bug", Title: "Native identity related"}, "")
+		bug, err := createAPITestRecord(t, world.WorkItems, ctx, admin, project.ID, workitemcontract.CreateWorkItemInput{TypeID: "bug", Title: "Native identity related"}, "")
 		must(t, err)
 		foreignRoot, err := createAPITestRecord(t, world.WorkItems, ctx, admin, other.ID, initial, "")
 		must(t, err)
@@ -121,7 +121,7 @@ func TestNativeRecordIdentityOnPostgres(t *testing.T) {
 			t.Fatalf("expected the native task foreign key to reject an owner in a different project, got %v", err)
 		}
 
-		requestedLink := workitemkit.CreateLinkInput{RelationID: "requirement_bug", SourceID: root.ID, TargetID: bug.ID}
+		requestedLink := workitemcontract.CreateLinkInput{RelationID: "requirement_bug", SourceID: root.ID, TargetID: bug.ID}
 		link, err := world.WorkItems.CreateLink(ctx, workItemActorForAPITest(t, admin), project.ID, requestedLink)
 		must(t, err)
 		links, err := world.WorkItems.ListRecordLinks(ctx, workItemActorForAPITest(t, admin), project.ID, root.ID, workitemfixture.RecordLinkQueryInput{})

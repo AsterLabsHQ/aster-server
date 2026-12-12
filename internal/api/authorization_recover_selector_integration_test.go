@@ -2,13 +2,13 @@ package api_test
 
 import (
 	"net/http"
-	"ones.local/backend/internal/definitionkit/configmodel"
-	"ones.local/backend/internal/identitycontract"
+	"ones.local/backend/internal/contracts/identitycontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 	"testing"
 )
 
@@ -50,40 +50,40 @@ func TestRecordRecoverSQLGoSelectorParityOnPostgres(t *testing.T) {
 		must(t, err)
 	}
 
-	createDeleted := func(actor testworld.Actor, input workitemkit.CreateWorkItemInput) workitemkit.Record {
+	createDeleted := func(actor testworld.Actor, input workitemcontract.CreateWorkItemInput) workitemcontract.Record {
 		t.Helper()
 		item, err := createAPITestRecord(t, world.WorkItems, ctx, actor, project.ID, input, "")
 		must(t, err)
 		must(t, world.WorkItems.DeleteRecord(ctx, workItemActorForAPITest(t, admin), project.ID, item.ID, lifecycleFixtureRevision(t, world, admin, project.ID, item.ID)))
 		return item
 	}
-	groupItem := createDeleted(admin, workitemkit.CreateWorkItemInput{TypeID: grouped, Title: "组授权"})
-	creatorItem := createDeleted(editor, workitemkit.CreateWorkItemInput{TypeID: creator, Title: "创建人授权"})
-	assigneeItem := createDeleted(admin, workitemkit.CreateWorkItemInput{
+	groupItem := createDeleted(admin, workitemcontract.CreateWorkItemInput{TypeID: grouped, Title: "组授权"})
+	creatorItem := createDeleted(editor, workitemcontract.CreateWorkItemInput{TypeID: creator, Title: "创建人授权"})
+	assigneeItem := createDeleted(admin, workitemcontract.CreateWorkItemInput{
 		TypeID: assignee, Title: "执行人授权", AssigneeIDs: []string{editor.MemberID},
 	})
-	editorItem := createDeleted(admin, workitemkit.CreateWorkItemInput{TypeID: editors, Title: "项目编辑者授权"})
-	emptyItem := createDeleted(admin, workitemkit.CreateWorkItemInput{TypeID: empty, Title: "显式空授权"})
-	legacyItem := createDeleted(admin, workitemkit.CreateWorkItemInput{TypeID: unconfigured, Title: "没有配置恢复规则"})
-	roleItem := createDeleted(admin, workitemkit.CreateWorkItemInput{
+	editorItem := createDeleted(admin, workitemcontract.CreateWorkItemInput{TypeID: editors, Title: "项目编辑者授权"})
+	emptyItem := createDeleted(admin, workitemcontract.CreateWorkItemInput{TypeID: empty, Title: "显式空授权"})
+	legacyItem := createDeleted(admin, workitemcontract.CreateWorkItemInput{TypeID: unconfigured, Title: "没有配置恢复规则"})
+	roleItem := createDeleted(admin, workitemcontract.CreateWorkItemInput{
 		TypeID: "bug", Title: "同工作项角色授权", RoleAssignments: map[string][]string{"qa": {editor.MemberID}},
 	})
-	otherRoleItem := createDeleted(admin, workitemkit.CreateWorkItemInput{
+	otherRoleItem := createDeleted(admin, workitemcontract.CreateWorkItemInput{
 		TypeID: "bug", Title: "其他工作项角色不能授权本条",
 		RoleAssignments: map[string][]string{"qa": {otherEditor.MemberID}, "developer": {editor.MemberID}},
 	})
-	items := []workitemkit.Record{groupItem, creatorItem, assigneeItem, editorItem, emptyItem, legacyItem, roleItem, otherRoleItem}
+	items := []workitemcontract.Record{groupItem, creatorItem, assigneeItem, editorItem, emptyItem, legacyItem, roleItem, otherRoleItem}
 
 	assertProjectDenied := func(t *testing.T, actor testworld.Actor, revision int64) {
 		t.Helper()
-		_, err := world.WorkItems.RecordRecycleBin(ctx, workItemActorForAPITest(t, actor), project.ID, workitemkit.RecordPageQuery{})
+		_, err := world.WorkItems.RecordRecycleBin(ctx, workItemActorForAPITest(t, actor), project.ID, workitemcontract.RecordPageQuery{})
 		requireDomainError(t, err, http.StatusForbidden, "project_admin_required")
 		_, err = world.WorkItems.PreviewRecordBatchLifecycle(ctx, workItemActorForAPITest(t, actor), project.ID, batchRecycleInput(t, world, actor, project.ID, "recover", revision, groupItem))
 		requireDomainError(t, err, http.StatusForbidden, "project_admin_required")
 	}
 	before, err := world.Definition.Config(ctx, definitionActorForAPITest(t, admin), project.ID)
 	must(t, err)
-	unconfiguredPage, err := world.WorkItems.RecordRecycleBin(ctx, workItemActorForAPITest(t, editor), project.ID, workitemkit.RecordPageQuery{})
+	unconfiguredPage, err := world.WorkItems.RecordRecycleBin(ctx, workItemActorForAPITest(t, editor), project.ID, workitemcontract.RecordPageQuery{})
 	must(t, err)
 	if len(unconfiguredPage.Items) != 0 || unconfiguredPage.NextCursor != "" {
 		t.Fatalf("unconfigured recover rules exposed entries to the editor: %+v", unconfiguredPage)
@@ -116,10 +116,10 @@ func TestRecordRecoverSQLGoSelectorParityOnPostgres(t *testing.T) {
 	for _, test := range []struct {
 		name     string
 		actor    testworld.Actor
-		expected []workitemkit.Record
+		expected []workitemcontract.Record
 	}{
-		{"editor with group creator assignee and record role", editor, []workitemkit.Record{groupItem, creatorItem, assigneeItem, editorItem, roleItem}},
-		{"other editor only has the role on the other row", otherEditor, []workitemkit.Record{editorItem, otherRoleItem}},
+		{"editor with group creator assignee and record role", editor, []workitemcontract.Record{groupItem, creatorItem, assigneeItem, editorItem, roleItem}},
+		{"other editor only has the role on the other row", otherEditor, []workitemcontract.Record{editorItem, otherRoleItem}},
 		{"administrator includes explicit empty and unconfigured", admin, items},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -127,7 +127,7 @@ func TestRecordRecoverSQLGoSelectorParityOnPostgres(t *testing.T) {
 			for _, item := range test.expected {
 				expected[item.ID] = true
 			}
-			page, err := world.WorkItems.RecordRecycleBin(ctx, workItemActorForAPITest(t, test.actor), project.ID, workitemkit.RecordPageQuery{})
+			page, err := world.WorkItems.RecordRecycleBin(ctx, workItemActorForAPITest(t, test.actor), project.ID, workitemcontract.RecordPageQuery{})
 			must(t, err)
 			if len(page.Items) != len(expected) || page.NextCursor != "" {
 				t.Fatalf("unexpected recovery candidates: %+v, want %v", page, expected)

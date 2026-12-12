@@ -6,8 +6,8 @@ import (
 	"slices"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configengine"
 	"ones.local/backend/internal/domain/workitem"
+	"ones.local/backend/internal/kernel/configengine"
 )
 
 func TestNodeAssigneeDefaultsImportAndProjectBindings(t *testing.T) {

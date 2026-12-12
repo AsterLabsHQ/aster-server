@@ -4,7 +4,7 @@ import (
 	"net/http"
 	"slices"
 
-	"ones.local/backend/internal/authz"
+	"ones.local/backend/internal/kernel/authz"
 )
 
 const (

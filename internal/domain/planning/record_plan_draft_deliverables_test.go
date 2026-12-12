@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/kernel/configmodel"
 )
 
 func TestPlanDraftDeliverablesCaptureEachSlotOnce(t *testing.T) {

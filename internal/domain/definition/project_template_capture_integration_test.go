@@ -5,15 +5,15 @@ import (
 	"reflect"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/definitioncontract"
+	"ones.local/backend/internal/contracts/viewscontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/definitionfixture"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/viewskit"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/definitionfixture"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestProjectTemplateCapturePreviewAndProvenanceOnPostgres(t *testing.T) {
@@ -31,11 +31,11 @@ func TestProjectTemplateCapturePreviewAndProvenanceOnPostgres(t *testing.T) {
 	_, err = repo.Definition.SetSpaceMember(ctx, definitionActorForTest(owner), space.ID, spaceMember.MemberID, "member")
 	must(t, err)
 	_, err = repo.Definition.ReplaceSpaceBusinessLines(ctx, definitionActorForTest(owner), space.ID, definitionfixture.ReplaceBusinessLineDirectoryInput{
-		Items: []definitionkit.BusinessLineDefinition{{ID: "local-line", RoutingKey: "work", Name: "本地业务线", Active: true}},
+		Items: []definitioncontract.BusinessLineDefinition{{ID: "local-line", RoutingKey: "work", Name: "本地业务线", Active: true}},
 	})
 	must(t, err)
 
-	newSource := func(name, typeName, viewName string) (definitionkit.Project, configmodel.ProjectConfig, viewskit.SavedView) {
+	newSource := func(name, typeName, viewName string) (definitioncontract.Project, configmodel.ProjectConfig, viewscontract.SavedView) {
 		t.Helper()
 		project, err := repo.Definition.CreateProject(ctx, definitionActorForTest(owner), configmodel.CreateProjectInput{Name: name, SpaceID: space.ID})
 		must(t, err)
@@ -51,7 +51,7 @@ func TestProjectTemplateCapturePreviewAndProvenanceOnPostgres(t *testing.T) {
 		must(t, err)
 		view, err := repo.Views.CreateView(ctx, viewActor(owner), project.ID, configmodel.ViewInput{
 			Name: viewName, TypeID: "bug", Mode: "list", Visibility: "shared",
-			BusinessLineFilter: &viewskit.BusinessLineFilter{RoutingKeys: []string{"work"}},
+			BusinessLineFilter: &viewscontract.BusinessLineFilter{RoutingKeys: []string{"work"}},
 		})
 		must(t, err)
 		config.Modules = []configmodel.Module{{ID: "issues", Name: typeName, TypeID: "bug", DefaultViewID: view.ID}}
@@ -68,10 +68,10 @@ func TestProjectTemplateCapturePreviewAndProvenanceOnPostgres(t *testing.T) {
 	private, err := repo.Views.CreateView(ctx, viewActor(owner), firstSource.ID, configmodel.ViewInput{Name: "来源人的个人视图", TypeID: "bug", Mode: "list", Visibility: "private"})
 	must(t, err)
 	_, err = repo.Views.CreateView(ctx, viewActor(owner), firstSource.ID, configmodel.ViewInput{Name: "依赖来源业务线标识的视图", TypeID: "bug", Mode: "list", Visibility: "shared",
-		BusinessLineFilter: &viewskit.BusinessLineFilter{LineIDs: []string{"local-line"}},
+		BusinessLineFilter: &viewscontract.BusinessLineFilter{LineIDs: []string{"local-line"}},
 	})
 	must(t, err)
-	_, err = repo.WorkItems.CreateRecord(ctx, workItemActor(owner), firstSource.ID, workitemkit.CreateWorkItemInput{TypeID: "bug", Title: "仅来源项目中的工作项"}, "")
+	_, err = repo.WorkItems.CreateRecord(ctx, workItemActor(owner), firstSource.ID, workitemcontract.CreateWorkItemInput{TypeID: "bug", Title: "仅来源项目中的工作项"}, "")
 	must(t, err)
 	unpublished, err := repo.Definition.ProjectDefinitionDraft(ctx, definitionActorForTest(owner), firstSource.ID)
 	must(t, err)
@@ -110,11 +110,11 @@ func TestProjectTemplateCapturePreviewAndProvenanceOnPostgres(t *testing.T) {
 		}
 		return result
 	}
-	renameView := func(projectID string, view viewskit.SavedView, name string) viewskit.SavedView {
+	renameView := func(projectID string, view viewscontract.SavedView, name string) viewscontract.SavedView {
 		t.Helper()
 		input := view.ViewInput
 		input.Name = name
-		updated, err := repo.Views.UpdateView(ctx, viewActor(owner), projectID, view.ID, viewskit.ProjectViewEditInput{ViewInput: input, Revision: view.SettingsRevision})
+		updated, err := repo.Views.UpdateView(ctx, viewActor(owner), projectID, view.ID, viewscontract.ProjectViewEditInput{ViewInput: input, Revision: view.SettingsRevision})
 		must(t, err)
 		return updated
 	}

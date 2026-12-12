@@ -12,16 +12,16 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"ones.local/backend/internal/api"
-	"ones.local/backend/internal/automationkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
-	"ones.local/backend/internal/notificationkit"
+	querymetrics "ones.local/backend/internal/app/query/metrics"
+	"ones.local/backend/internal/contracts/automationcontract"
+	"ones.local/backend/internal/contracts/notificationcontract"
+	"ones.local/backend/internal/contracts/viewscontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	querymetrics "ones.local/backend/internal/query/metrics"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/notificationfixture"
-	"ones.local/backend/internal/testworld/openplatformfixture"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/viewskit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/notificationfixture"
+	"ones.local/backend/internal/tools/testworld/openplatformfixture"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
 )
 
 func TestMetricDigestRechecksGrantRowsAcrossRepeatableReadOnPostgres(t *testing.T) {
@@ -45,24 +45,24 @@ func TestMetricDigestRechecksGrantRowsAcrossRepeatableReadOnPostgres(t *testing.
 	source, err := definitions.CreateProject(ctx, adminDef, configmodel.CreateProjectInput{SpaceID: homeSpaceID, Name: "授权撤销测试来源"})
 	ok(err)
 	viewsSvc := newViewsTestService(db)
-	makeChart := func(projectID, name string) viewskit.MetricChartRef {
+	makeChart := func(projectID, name string) viewscontract.MetricChartRef {
 		t.Helper()
-		view, err := viewsSvc.CreateView(ctx, adminViews, projectID, viewskit.ViewInput{Name: name, Mode: "metrics", Visibility: "shared"})
+		view, err := viewsSvc.CreateView(ctx, adminViews, projectID, viewscontract.ViewInput{Name: name, Mode: "metrics", Visibility: "shared"})
 		ok(err)
-		chart, err := viewsSvc.CreateProjectViewMetricChart(ctx, adminViews, projectID, view.ID, viewskit.MetricChartInput{
-			Name: name, Display: viewskit.MetricChartDisplay{Type: "indicator"},
-			Query: viewskit.PanoramaMetricQueryInput{Measures: []viewskit.PanoramaMetricMeasure{{ID: "count", Operation: "count"}}},
+		chart, err := viewsSvc.CreateProjectViewMetricChart(ctx, adminViews, projectID, view.ID, viewscontract.MetricChartInput{
+			Name: name, Display: viewscontract.MetricChartDisplay{Type: "indicator"},
+			Query: viewscontract.PanoramaMetricQueryInput{Measures: []viewscontract.PanoramaMetricMeasure{{ID: "count", Operation: "count"}}},
 		})
 		ok(err)
-		return viewskit.MetricChartRef{Kind: "project_view", ProjectID: projectID, ViewID: view.ID, ChartID: chart.ID}
+		return viewscontract.MetricChartRef{Kind: "project_view", ProjectID: projectID, ViewID: view.ID, ChartID: chart.ID}
 	}
-	refs := []viewskit.MetricChartRef{makeChart(schema.DemoProjectID, "项目摘要"), makeChart(source.ID, "来源摘要")}
+	refs := []viewscontract.MetricChartRef{makeChart(schema.DemoProjectID, "项目摘要"), makeChart(source.ID, "来源摘要")}
 	subject, err := admin.AuthorizationSubject()
 	ok(err)
 	openPlatform := openplatformfixture.New(db)
-	app, err := openPlatform.CreateApplication(ctx, subject, admin.RequestID, openplatformfixture.CreateApplicationInput{Name: "摘要授权执行者", Visibility: "private", Scopes: automationkit.ExecutorScopes()})
+	app, err := openPlatform.CreateApplication(ctx, subject, admin.RequestID, openplatformfixture.CreateApplicationInput{Name: "摘要授权执行者", Visibility: "private", Scopes: automationcontract.ExecutorScopes()})
 	ok(err)
-	installed, err := openPlatform.InstallApplication(ctx, subject, admin.RequestID, openplatformfixture.InstallApplicationInput{ApplicationID: app.ID, Scopes: automationkit.ExecutorScopes()})
+	installed, err := openPlatform.InstallApplication(ctx, subject, admin.RequestID, openplatformfixture.InstallApplicationInput{ApplicationID: app.ID, Scopes: automationcontract.ExecutorScopes()})
 	ok(err)
 	installationID := installed.Installation.ID
 	for _, grant := range []struct{ projectID, role string }{{schema.DemoProjectID, "editor"}, {source.ID, "viewer"}} {
@@ -78,12 +78,12 @@ func TestMetricDigestRechecksGrantRowsAcrossRepeatableReadOnPostgres(t *testing.
 	ok(err)
 	date := time.Now().UTC().AddDate(0, 0, 2).Truncate(24 * time.Hour)
 	firstSlot := date.Add(9 * time.Hour)
-	_, err = automations.PutAutomationRule(ctx, metricDigestAutomationActor(t, admin), schema.DemoProjectID, "digest-grant-fence", automationkit.AutomationRuleInput{
+	_, err = automations.PutAutomationRule(ctx, metricDigestAutomationActor(t, admin), schema.DemoProjectID, "digest-grant-fence", automationcontract.AutomationRuleInput{
 		Name: "摘要授权测试规则", InstallationID: installationID, Enabled: true,
-		Trigger: automationkit.AutomationTrigger{EventType: "automation.recurring_scheduled", Schedule: &automationkit.AutomationSchedule{
+		Trigger: automationcontract.AutomationTrigger{EventType: "automation.recurring_scheduled", Schedule: &automationcontract.AutomationSchedule{
 			Frequency: "day", Every: 1, StartDate: date.Format(time.DateOnly), LocalTime: "09:00", TimeZone: "UTC",
 		}},
-		Action: automationkit.AutomationAction{Kind: "send_metric_digest", ChannelID: channel.Channel.ID, Charts: refs},
+		Action: automationcontract.AutomationAction{Kind: "send_metric_digest", ChannelID: channel.Channel.ID, Charts: refs},
 	})
 	ok(err)
 	queue := func(at time.Time) {
@@ -95,12 +95,12 @@ func TestMetricDigestRechecksGrantRowsAcrossRepeatableReadOnPostgres(t *testing.
 		}
 	}
 	renderer := querymetrics.NotificationDigestRenderer{}
-	loadAuthority := func(tx *sql.Tx, projectID, publisherID string, grant int64, charts []viewskit.MetricChartRef) (func(string) (notificationkit.Content, error), error) {
-		raw, err := json.Marshal(automationkit.AutomationAction{Charts: charts})
+	loadAuthority := func(tx *sql.Tx, projectID, publisherID string, grant int64, charts []viewscontract.MetricChartRef) (func(string) (notificationcontract.Content, error), error) {
+		raw, err := json.Marshal(automationcontract.AutomationAction{Charts: charts})
 		if err != nil {
 			return nil, err
 		}
-		return renderer.LoadChannelTx(ctx, tx, notificationkit.MetricDigestRequest{
+		return renderer.LoadChannelTx(ctx, tx, notificationcontract.MetricDigestRequest{
 			TenantID: admin.TenantID, ProjectID: projectID, SpaceID: homeSpaceID,
 			InstallationID: installationID, PublisherID: publisherID, AuthorizationID: grant,
 			Action: raw, ScheduledFor: sql.NullTime{Time: firstSlot, Valid: true},

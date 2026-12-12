@@ -10,18 +10,18 @@ import (
 	"testing"
 	"time"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	queryworkitem "ones.local/backend/internal/app/query/workitem"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/identity"
 	"ones.local/backend/internal/domain/openplatform"
-	"ones.local/backend/internal/eventkit"
+	"ones.local/backend/internal/kernel/configmodel"
+	kernelevents "ones.local/backend/internal/kernel/events"
 	"ones.local/backend/internal/platform/schema"
-	queryworkitem "ones.local/backend/internal/query/workitem"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/definitionfixture"
-	"ones.local/backend/internal/testworld/openplatformfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/testworld/workitemfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/definitionfixture"
+	"ones.local/backend/internal/tools/testworld/openplatformfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
+	"ones.local/backend/internal/tools/testworld/workitemfixture"
 )
 
 func TestConditionalVisibilityOnPostgres(t *testing.T) {
@@ -127,9 +127,9 @@ func exerciseConditionalVisibility(t *testing.T, db *sql.DB, repo *projectfixtur
 	defer func() {
 		must(t, repo.OpenPlatform.DeleteEventSubscription(ctx, testSubscriptionActor(t, app), webhook.ID))
 	}()
-	create := func(typ, title string, values map[string]json.RawMessage, assignees ...string) workitemkit.Record {
+	create := func(typ, title string, values map[string]json.RawMessage, assignees ...string) workitemcontract.Record {
 		t.Helper()
-		record, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemkit.CreateWorkItemInput{TypeID: typ, Title: title, Values: values, AssigneeIDs: assignees}, "")
+		record, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemcontract.CreateWorkItemInput{TypeID: typ, Title: title, Values: values, AssigneeIDs: assignees}, "")
 		must(t, err)
 		return record
 	}
@@ -144,8 +144,8 @@ func exerciseConditionalVisibility(t *testing.T, db *sql.DB, repo *projectfixtur
 	private := create("asset", "受限角色", privateValues, "zhou", "lin", "chen")
 	unclassified := create("asset", "待分级道具", map[string]json.RawMessage{"review": json.RawMessage(`false`)}, "zhou")
 	shot := create("shot", "SH010", nil)
-	for _, record := range []workitemkit.Record{public, private, unclassified} {
-		_, err := repo.WorkItems.CreateLink(ctx, workItemActorForAPITest(t, admin), project.ID, workitemkit.Link{RelationID: "uses", SourceID: shot.ID, TargetID: record.ID})
+	for _, record := range []workitemcontract.Record{public, private, unclassified} {
+		_, err := repo.WorkItems.CreateLink(ctx, workItemActorForAPITest(t, admin), project.ID, workitemcontract.Link{RelationID: "uses", SourceID: shot.ID, TargetID: record.ID})
 		must(t, err)
 	}
 	checkVisibility := func(actor testworld.Actor, expected int, hidden ...string) {
@@ -189,16 +189,16 @@ func exerciseConditionalVisibility(t *testing.T, db *sql.DB, repo *projectfixtur
 	}
 	page, err := repo.OpenPlatform.EventSubscriptionEvents(ctx, testSubscriptionActor(t, app), feed.ID, openplatformfixture.EventFeedQuery{})
 	must(t, err)
-	if len(page.Items) != 3 || slices.ContainsFunc(page.Items, func(event eventkit.SubscriptionEvent) bool {
+	if len(page.Items) != 3 || slices.ContainsFunc(page.Items, func(event kernelevents.SubscriptionEvent) bool {
 		encoded, err := json.Marshal(event)
 		must(t, err)
 		return bytes.Contains(encoded, []byte(private.ID)) || bytes.Contains(encoded, []byte(unclassified.ID))
 	}) {
 		t.Fatalf("unexpected event projection for restricted records: %+v", page.Items)
 	}
-	_, err = createAPITestRecord(t, repo.WorkItems, ctx, app, project.ID, workitemkit.CreateWorkItemInput{TypeID: "asset", Title: "被条件拒绝的创建", Values: privateValues}, "conditional-create")
+	_, err = createAPITestRecord(t, repo.WorkItems, ctx, app, project.ID, workitemcontract.CreateWorkItemInput{TypeID: "asset", Title: "被条件拒绝的创建", Values: privateValues}, "conditional-create")
 	requireDomainError(t, err, http.StatusForbidden, "record_visibility_rule_forbidden")
-	_, err = updateAPITestRecord(t, repo.WorkItems, ctx, app, project.ID, public.ID, workitemkit.UpdateRecordTxInput{Revision: public.Revision, Values: privateValues})
+	_, err = updateAPITestRecord(t, repo.WorkItems, ctx, app, project.ID, public.ID, workitemcontract.UpdateRecordTxInput{Revision: public.Revision, Values: privateValues})
 	requireDomainError(t, err, http.StatusForbidden, "record_visibility_rule_forbidden")
 	var forbiddenRows int
 	must(t, db.QueryRowContext(ctx, `SELECT count(*) FROM records WHERE project_id = $1 AND title = '被条件拒绝的创建'`, project.ID).Scan(&forbiddenRows))
@@ -207,7 +207,7 @@ func exerciseConditionalVisibility(t *testing.T, db *sql.DB, repo *projectfixtur
 	if forbiddenRows != 0 || reloaded.Revision != public.Revision {
 		t.Fatal("failed conditional write left a persisted change")
 	}
-	_, err = updateAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, public.ID, workitemkit.UpdateRecordTxInput{Revision: public.Revision, Values: privateValues})
+	_, err = updateAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, public.ID, workitemcontract.UpdateRecordTxInput{Revision: public.Revision, Values: privateValues})
 	must(t, err)
 	ready, err := repo.OpenPlatform.CheckWebhookDelivery(ctx, *leased)
 	must(t, err)

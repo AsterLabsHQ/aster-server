@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"ones.local/backend/internal/automationkit"
-	"ones.local/backend/internal/eventkit"
-	"ones.local/backend/internal/notificationkit"
+	"ones.local/backend/internal/contracts/automationcontract"
+	"ones.local/backend/internal/contracts/notificationcontract"
+	kernelevents "ones.local/backend/internal/kernel/events"
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/platform/errs"
 )
@@ -21,7 +21,7 @@ func TestRuleManagementTransactionOnPostgres(t *testing.T) {
 	const tenant, space, project, ruleID = "automation-test", "space", "project", "check-record"
 	execAutomation(t, db, `INSERT INTO tenants (id,slug,name) VALUES ($1,$1,$1)`, tenant)
 	member := seedAutomationMember(t, db, tenant, "owner")
-	actor := automationkit.Actor{TenantID: member.TenantID(), MemberID: member.MemberID(), RequestID: "rule-management-test"}
+	actor := automationcontract.Actor{TenantID: member.TenantID(), MemberID: member.MemberID(), RequestID: "rule-management-test"}
 	execAutomation(t, db, `INSERT INTO spaces (tenant_id,id,name) VALUES ($1,$2,$2)`, tenant, space)
 	execAutomation(t, db, `INSERT INTO projects (tenant_id,id,name,space_id) VALUES ($1,$2,$2,$3)`, tenant, project, space)
 	execAutomation(t, db, `INSERT INTO applications (id,tenant_id,name,visibility,scopes)
@@ -35,7 +35,7 @@ func TestRuleManagementTransactionOnPostgres(t *testing.T) {
 			id              string
 			customerPayload []byte
 		}{{"visible", []byte(`{"event_id":"visible"}`)}, {"internal", nil}} {
-			if err := eventkit.AppendProjectAuditAndOutboxTx(ctx, tx, eventkit.ProjectAuditAndOutboxEntry{
+			if err := kernelevents.AppendProjectAuditAndOutboxTx(ctx, tx, kernelevents.ProjectAuditAndOutboxEntry{
 				EventID: event.id, TenantID: tenant, ProjectID: project, ActorMemberID: actor.MemberID,
 				RequestID: "rule-management-test", EventType: "project.config_published", SchemaVersion: 1,
 				ResourceType: "project_config", ResourceID: project, OccurredAt: time.Now().UTC(),
@@ -49,8 +49,8 @@ func TestRuleManagementTransactionOnPostgres(t *testing.T) {
 
 	cancellationFailed := errors.New("cancel delivery fixture")
 	var allowCancellation bool
-	service := NewService(db, automationkit.Collaborators{
-		AuthorizeConfiguration: func(ctx context.Context, tx *sql.Tx, principal automationkit.Actor, id string, write bool) (int64, error) {
+	service := NewService(db, automationcontract.Collaborators{
+		AuthorizeConfiguration: func(ctx context.Context, tx *sql.Tx, principal automationcontract.Actor, id string, write bool) (int64, error) {
 			if principal != actor || id != project {
 				return 0, errs.Forbidden("project_admin_required", "project admin required")
 			}
@@ -70,16 +70,16 @@ func TestRuleManagementTransactionOnPostgres(t *testing.T) {
 				tenantID, projectID, installationID, revision).Scan(&id)
 			return id, err
 		},
-		ValidateDefinition: func(context.Context, *sql.Tx, string, string, int64, automationkit.AutomationTrigger, []automationkit.AutomationCondition, automationkit.AutomationAction) error {
+		ValidateDefinition: func(context.Context, *sql.Tx, string, string, int64, automationcontract.AutomationTrigger, []automationcontract.AutomationCondition, automationcontract.AutomationAction) error {
 			return nil
 		},
-		AppendRuleEvent: func(ctx context.Context, tx *sql.Tx, principal automationkit.Actor, projectID, eventType, id string, revision int64, _ map[string]any) error {
+		AppendRuleEvent: func(ctx context.Context, tx *sql.Tx, principal automationcontract.Actor, projectID, eventType, id string, revision int64, _ map[string]any) error {
 			_, err := tx.ExecContext(ctx, `INSERT INTO audit_events (id,tenant_id,project_id,actor_member_id,request_id,event_type,resource_type,resource_id,resource_revision,details)
                 VALUES ($1,$2,$3,$4,$5,$1,'automation_rule',$6,$7,'{}')`,
 				eventType, principal.TenantID, projectID, principal.MemberID, principal.RequestID, id, revision)
 			return err
 		},
-	}, notificationkit.Writer{
+	}, notificationcontract.Writer{
 		CancelRuleChannelDeliveries: func(ctx context.Context, tx *sql.Tx, tenantID, projectID, id string) error {
 			// This sees the uncommitted tombstone only on the caller's transaction.
 			var removed bool
@@ -97,10 +97,10 @@ func TestRuleManagementTransactionOnPostgres(t *testing.T) {
 		},
 	})
 
-	input := automationkit.AutomationRuleInput{
+	input := automationcontract.AutomationRuleInput{
 		Name: "  Check record  ", Enabled: true, InstallationID: "install",
-		Trigger: automationkit.AutomationTrigger{EventType: "work_item.created", TypeID: "record"},
-		Action:  automationkit.AutomationAction{Kind: "create_record", TypeID: "record", Title: "Review"},
+		Trigger: automationcontract.AutomationTrigger{EventType: "work_item.created", TypeID: "record"},
+		Action:  automationcontract.AutomationAction{Kind: "create_record", TypeID: "record", Title: "Review"},
 	}
 	created, err := service.PutAutomationRule(ctx, actor, project, ruleID, input)
 	mustAutomation(t, err)

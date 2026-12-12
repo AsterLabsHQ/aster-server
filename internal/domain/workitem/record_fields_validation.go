@@ -11,13 +11,13 @@ import (
 	"strings"
 	"unicode"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/validate"
-	"ones.local/backend/internal/workitemkit"
 )
 
 const (
-	maxRecordAttachments = workitemkit.MaxRecordAttachments
+	maxRecordAttachments = workitemcontract.MaxRecordAttachments
 	maxCompoundChildren  = 16
 	maxCompoundFieldRows = 50
 )
@@ -27,7 +27,7 @@ func readOnlyFormula() error {
 }
 
 func invalidAttachmentReference() error {
-	return workitemkit.InvalidAttachmentReference()
+	return workitemcontract.InvalidAttachmentReference()
 }
 
 func isMemberField(kind string) bool { return kind == "member" || kind == "multi_member" }
@@ -73,7 +73,7 @@ func schedulesEqual(a, b *Schedule) bool {
 }
 
 func parseAttachmentFieldIDs(raw json.RawMessage) ([]string, error) {
-	return workitemkit.ParseAttachmentFieldIDs(raw)
+	return workitemcontract.ParseAttachmentFieldIDs(raw)
 }
 
 func parseCompoundFieldRows(value json.RawMessage) ([]map[string]json.RawMessage, error) {

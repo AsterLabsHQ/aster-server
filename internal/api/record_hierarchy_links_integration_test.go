@@ -5,12 +5,12 @@ import (
 	"net/http"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestRecordHierarchyLinkWritesOnPostgres(t *testing.T) {
@@ -39,21 +39,21 @@ func TestRecordHierarchyLinkWritesOnPostgres(t *testing.T) {
 		},
 	})
 	must(t, err)
-	create := func(kind, title string) workitemkit.Record {
+	create := func(kind, title string) workitemcontract.Record {
 		t.Helper()
-		item, err := createAPITestRecord(t, world.WorkItems, ctx, owner, project.ID, workitemkit.CreateWorkItemInput{TypeID: kind, Title: title}, "")
+		item, err := createAPITestRecord(t, world.WorkItems, ctx, owner, project.ID, workitemcontract.CreateWorkItemInput{TypeID: kind, Title: title}, "")
 		must(t, err)
 		return item
 	}
-	link := func(relation string, parent, child workitemkit.Record) workitemkit.Link {
-		return workitemkit.Link{RelationID: relation, SourceID: parent.ID, TargetID: child.ID}
+	link := func(relation string, parent, child workitemcontract.Record) workitemcontract.Link {
+		return workitemcontract.Link{RelationID: relation, SourceID: parent.ID, TargetID: child.ID}
 	}
-	add := func(edge workitemkit.Link) {
+	add := func(edge workitemcontract.Link) {
 		t.Helper()
 		_, err := world.WorkItems.CreateLink(ctx, workItemActorForAPITest(t, owner), project.ID, edge)
 		must(t, err)
 	}
-	assertAbsent := func(edge workitemkit.Link) {
+	assertAbsent := func(edge workitemcontract.Link) {
 		t.Helper()
 		var exists bool
 		must(t, db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM record_links
@@ -63,7 +63,7 @@ func TestRecordHierarchyLinkWritesOnPostgres(t *testing.T) {
 			t.Fatalf("failed operation left a persisted link: %+v", edge)
 		}
 	}
-	chain := make([]workitemkit.Record, 12)
+	chain := make([]workitemcontract.Record, 12)
 	for i := range chain {
 		chain[i] = create("issue", fmt.Sprintf("事项 %d", i))
 		if i > 0 && i <= 10 {
@@ -87,9 +87,9 @@ func TestRecordHierarchyLinkWritesOnPostgres(t *testing.T) {
 	assertAbsent(secondParent)
 	add(link("issue-child", chain[0], chain[1]))
 
-	_, err = createAPITestRecord(t, world.WorkItems, ctx, owner, project.ID, workitemkit.CreateWorkItemInput{
+	_, err = createAPITestRecord(t, world.WorkItems, ctx, owner, project.ID, workitemcontract.CreateWorkItemInput{
 		TypeID: "issue", Title: "两条初始父链",
-		InitialLinks: []workitemkit.CreateRecordInitialLink{
+		InitialLinks: []workitemcontract.CreateRecordInitialLink{
 			{RelationID: "issue-child", Direction: "reverse", RecordID: chain[0].ID},
 			{RelationID: "private-child", Direction: "reverse", RecordID: hidden.ID},
 		},
@@ -107,18 +107,18 @@ func TestRecordHierarchyLinkWritesOnPostgres(t *testing.T) {
 	for _, test := range []struct {
 		title string
 		code  string
-		links []workitemkit.CreateRecordInitialLink
+		links []workitemcontract.CreateRecordInitialLink
 	}{
-		{"初始链超过深度", "record_hierarchy_too_deep", []workitemkit.CreateRecordInitialLink{
+		{"初始链超过深度", "record_hierarchy_too_deep", []workitemcontract.CreateRecordInitialLink{
 			{RelationID: "issue-child", Direction: "reverse", RecordID: chain[10].ID},
 		}},
-		{"两条初始边成环", "record_hierarchy_cycle", []workitemkit.CreateRecordInitialLink{
+		{"两条初始边成环", "record_hierarchy_cycle", []workitemcontract.CreateRecordInitialLink{
 			{RelationID: "issue-child", Direction: "reverse", RecordID: existingChild.ID},
 			{RelationID: "issue-child", Direction: "forward", RecordID: existingTop.ID},
 		}},
 	} {
 		t.Run(test.title, func(t *testing.T) {
-			_, err := createAPITestRecord(t, world.WorkItems, ctx, owner, project.ID, workitemkit.CreateWorkItemInput{
+			_, err := createAPITestRecord(t, world.WorkItems, ctx, owner, project.ID, workitemcontract.CreateWorkItemInput{
 				TypeID: "issue", Title: test.title, InitialLinks: test.links,
 			}, "")
 			requireDomainError(t, err, http.StatusConflict, test.code)
@@ -137,7 +137,7 @@ func TestRecordHierarchyLinkWritesOnPostgres(t *testing.T) {
 	old := link("private-child", hidden, branch)
 	add(old)
 	add(link("issue-child", branch, leaf))
-	request := workitemkit.ReplaceLinkInput{
+	request := workitemcontract.ReplaceLinkInput{
 		Direction: "inbound", AnchorID: branch.ID, PreviousID: hidden.ID, PreviousRelationID: "private-child",
 		ReplacementID: chain[8].ID, ExpectedConfigRevision: config.Revision,
 	}

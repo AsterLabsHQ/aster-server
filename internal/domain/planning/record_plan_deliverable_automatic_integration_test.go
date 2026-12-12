@@ -7,15 +7,15 @@ import (
 	"strings"
 	"testing"
 
-	"ones.local/backend/internal/crossspacekit"
-	"ones.local/backend/internal/definitionkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/crossspacecontract"
+	"ones.local/backend/internal/contracts/definitioncontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/planning"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestDeliverablesAutomaticallyCompleteNodeOnPostgres(t *testing.T) {
@@ -107,33 +107,33 @@ func TestDeliverablesAutomaticallyCompleteNodeOnPostgres(t *testing.T) {
 	_, err = repo.Definition.SetProjectMember(ctx, definitionActorForTest(admin), project.ID, editor.MemberID, "editor")
 	must(t, err)
 
-	create := func(t *testing.T, title string, evidence bool) workitemkit.Record {
+	create := func(t *testing.T, title string, evidence bool) workitemcontract.Record {
 		t.Helper()
 		value, err := json.Marshal(evidence)
 		must(t, err)
-		record, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemkit.CreateWorkItemInput{TypeID: "review", Title: title,
+		record, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemcontract.CreateWorkItemInput{TypeID: "review", Title: title,
 			RoleAssignments: map[string][]string{"lead": {admin.MemberID}}, Values: map[string]json.RawMessage{"needs-evidence": value}}, "")
 		must(t, err)
 		return record
 	}
-	flow := func(t *testing.T, record workitemkit.Record) configmodel.RecordNodeFlow {
+	flow := func(t *testing.T, record workitemcontract.Record) configmodel.RecordNodeFlow {
 		t.Helper()
 		result, err := repo.Nodes.RecordNodeFlow(ctx, workItemActor(admin), project.ID, record.ID)
 		must(t, err)
 		return result
 	}
-	act := func(t *testing.T, record workitemkit.Record, nodeID, action, target string) {
+	act := func(t *testing.T, record workitemcontract.Record, nodeID, action, target string) {
 		t.Helper()
 		before := flow(t, record)
 		node := requireNodeState(t, before, nodeID, "active")
-		input := workitemkit.RecordNodeActionInput{Revision: node.ActionRevision, Attempt: node.Attempt, Action: action, TargetNodeID: target}
+		input := workitemcontract.RecordNodeActionInput{Revision: node.ActionRevision, Attempt: node.Attempt, Action: action, TargetNodeID: target}
 		if action == "return" {
 			input.Reason = "按新一轮证据继续复核"
 		}
 		_, err := repo.Nodes.ActOnRecordNode(ctx, workItemActor(admin), project.ID, record.ID, nodeID, input)
 		must(t, err)
 	}
-	artifact := func(t *testing.T, source workitemkit.Record, binding string) workitemkit.Record {
+	artifact := func(t *testing.T, source workitemcontract.Record, binding string) workitemcontract.Record {
 		t.Helper()
 		plan, err := repo.Planning.RecordPlan(ctx, planningActor(admin), project.ID, source.ID)
 		must(t, err)
@@ -150,15 +150,15 @@ func TestDeliverablesAutomaticallyCompleteNodeOnPostgres(t *testing.T) {
 			}
 		}
 		t.Fatalf("generated binding %s did not attach to %s", binding, source.ID)
-		return workitemkit.Record{}
+		return workitemcontract.Record{}
 	}
-	transition := func(t *testing.T, record workitemkit.Record, status string) workitemkit.Record {
+	transition := func(t *testing.T, record workitemcontract.Record, status string) workitemcontract.Record {
 		t.Helper()
-		updated, err := repo.WorkItems.UpdateRecord(ctx, workItemActor(editor), project.ID, record.ID, workitemkit.UpdateRecordTxInput{Revision: record.Revision, Status: &status})
+		updated, err := repo.WorkItems.UpdateRecord(ctx, workItemActor(editor), project.ID, record.ID, workitemcontract.UpdateRecordTxInput{Revision: record.Revision, Status: &status})
 		must(t, err)
 		return updated
 	}
-	assertAutomaticAttempts := func(t *testing.T, record workitemkit.Record, attempts ...int) {
+	assertAutomaticAttempts := func(t *testing.T, record workitemcontract.Record, attempts ...int) {
 		t.Helper()
 		rows, err := db.QueryContext(ctx, `SELECT (payload #>> '{data,attempt}')::int, payload::text,
 			payload #>> '{actor,kind}', COALESCE(payload #>> '{data,completionTrigger}', ''),
@@ -191,7 +191,7 @@ func TestDeliverablesAutomaticallyCompleteNodeOnPostgres(t *testing.T) {
 			t.Fatalf("automatic completion events for %s = %v, want %v", record.ID, got, attempts)
 		}
 	}
-	assertAutomaticNode := func(t *testing.T, record workitemkit.Record, state string, attempt int) configmodel.RecordNodeFlow {
+	assertAutomaticNode := func(t *testing.T, record workitemcontract.Record, state string, attempt int) configmodel.RecordNodeFlow {
 		t.Helper()
 		current := flow(t, record)
 		node := requireNodeState(t, current, proofNode, state)
@@ -213,7 +213,7 @@ func TestDeliverablesAutomaticallyCompleteNodeOnPostgres(t *testing.T) {
 		requireDomainError(t, err, http.StatusNotFound, "record_not_found")
 		act(t, source, "prepare", "confirm", "")
 		waiting := assertAutomaticNode(t, source, "active", 1)
-		_, err = repo.Nodes.ActOnRecordNode(ctx, workItemActor(admin), project.ID, source.ID, proofNode, workitemkit.RecordNodeActionInput{
+		_, err = repo.Nodes.ActOnRecordNode(ctx, workItemActor(admin), project.ID, source.ID, proofNode, workitemcontract.RecordNodeActionInput{
 			Revision: unrelatedNodeFixtureRevision, Attempt: 1, Action: "confirm",
 		})
 		requireDomainError(t, err, http.StatusForbidden, "node_automatic_completion_required")
@@ -239,7 +239,7 @@ func TestDeliverablesAutomaticallyCompleteNodeOnPostgres(t *testing.T) {
 			must(t, err)
 		})
 		accepted := "accepted"
-		_, err = repo.WorkItems.UpdateRecord(ctx, workItemActor(editor), project.ID, last.ID, workitemkit.UpdateRecordTxInput{Revision: last.Revision, Status: &accepted})
+		_, err = repo.WorkItems.UpdateRecord(ctx, workItemActor(editor), project.ID, last.ID, workitemcontract.UpdateRecordTxInput{Revision: last.Revision, Status: &accepted})
 		if err == nil || !strings.Contains(err.Error(), "deliberate deliverable completion event failure") {
 			t.Fatalf("expected automatic completion event to fail, got %v", err)
 		}
@@ -306,7 +306,7 @@ func TestDeliverablesAutomaticallyCompleteNodeOnPostgres(t *testing.T) {
 	})
 
 	t.Run("initially complete generated evidence can finish the source", func(t *testing.T) {
-		source, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemkit.CreateWorkItemInput{TypeID: "instant-review", Title: "即时交付"}, "instant-review-create")
+		source, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemcontract.CreateWorkItemInput{TypeID: "instant-review", Title: "即时交付"}, "instant-review-create")
 		must(t, err)
 		if actual := assertAutomaticNode(t, source, "completed", 1).Status; actual != "accepted" || artifact(t, source, instantProof).Status != "accepted" {
 			t.Fatalf("initially complete item did not finish the source: %s", actual)
@@ -324,7 +324,7 @@ func TestDeliverablesAutomaticallyCompleteNodeOnPostgres(t *testing.T) {
 
 	t.Run("live and simulated flows rescan parallel candidates after a completion", func(t *testing.T) {
 		assignments := map[string][]string{"lead": {admin.MemberID}}
-		source, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemkit.CreateWorkItemInput{
+		source, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemcontract.CreateWorkItemInput{
 			TypeID: "parallel-task", Title: "并行交付验收", RoleAssignments: assignments,
 		}, "")
 		must(t, err)
@@ -372,9 +372,9 @@ func TestDeliverableAutomaticNodeCrossSpacePrerequisiteOnPostgres(t *testing.T) 
 	crossSpace := repo.CrossSpace
 	owner := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID}
 	editor := testworld.Actor{TenantID: owner.TenantID, MemberID: "zhou"}
-	const direction = crossspacekit.CrossSpaceSyncSourceToTarget
+	const direction = crossspacecontract.CrossSpaceSyncSourceToTarget
 	const flowID, nodeID = "proof-flow", "proof-gate"
-	project := func(name string, config configmodel.ProjectDefinition) definitionkit.Project {
+	project := func(name string, config configmodel.ProjectDefinition) definitioncontract.Project {
 		t.Helper()
 		space, err := repo.Definition.CreateSpace(ctx, definitionActorForTest(owner), name+"空间")
 		must(t, err)
@@ -402,22 +402,22 @@ func TestDeliverableAutomaticNodeCrossSpacePrerequisiteOnPostgres(t *testing.T) 
 	target := project("跨空间交付接收", targetConfig)
 	_, err := repo.Definition.SetProjectMember(ctx, definitionActorForTest(owner), target.ID, editor.MemberID, "editor")
 	must(t, err)
-	relation, err := crossSpace.CreateCrossSpaceRelation(ctx, crossSpaceActor(owner), source.SpaceID, crossspacekit.CreateCrossSpaceRelationInput{
+	relation, err := crossSpace.CreateCrossSpaceRelation(ctx, crossSpaceActor(owner), source.SpaceID, crossspacecontract.CreateCrossSpaceRelationInput{
 		Name: "外部交付前置", ReverseName: "依赖来源",
-		Source: crossspacekit.CrossSpaceRelationEndpoint{SpaceID: source.SpaceID, ProjectID: source.ID, TypeID: "bug", WorkflowIDs: []string{"regular"}},
-		Target: crossspacekit.CrossSpaceRelationEndpoint{SpaceID: target.SpaceID, ProjectID: target.ID, TypeID: "bug", WorkflowIDs: []string{flowID}},
+		Source: crossspacecontract.CrossSpaceRelationEndpoint{SpaceID: source.SpaceID, ProjectID: source.ID, TypeID: "bug", WorkflowIDs: []string{"regular"}},
+		Target: crossspacecontract.CrossSpaceRelationEndpoint{SpaceID: target.SpaceID, ProjectID: target.ID, TypeID: "bug", WorkflowIDs: []string{flowID}},
 	})
 	must(t, err)
 	relation, err = crossSpace.AcceptCrossSpaceRelation(ctx, crossSpaceActor(owner), target.SpaceID, relation.ID, relation.Revision)
 	must(t, err)
 	grant, err := crossSpace.SetCrossSpaceFlowGrant(ctx, crossSpaceActor(owner), source.SpaceID, relation.ID, direction,
-		crossspacekit.CrossSpaceFlowGrantInput{Enabled: true, WorkflowIDs: []string{"regular"}})
+		crossspacecontract.CrossSpaceFlowGrantInput{Enabled: true, WorkflowIDs: []string{"regular"}})
 	must(t, err)
-	_, err = crossSpace.SetCrossSpaceFlowRules(ctx, crossSpaceActor(owner), target.SpaceID, relation.ID, direction, crossspacekit.CrossSpaceFlowRulesInput{
+	_, err = crossSpace.SetCrossSpaceFlowRules(ctx, crossSpaceActor(owner), target.SpaceID, relation.ID, direction, crossspacecontract.CrossSpaceFlowRulesInput{
 		Enabled: true, ExpectedGrantRevision: grant.Grant.Revision,
-		Rules: []crossspacekit.CrossSpaceFlowRule{{Name: "外部交付完成", Mode: crossspacekit.CrossSpaceFlowPrerequisite,
-			Source: crossspacekit.CrossSpaceFlowSource{WorkflowID: "regular", Kind: crossspacekit.CrossSpaceFlowStatusTransition, FromStatusID: "open", ToStatusID: "closed"},
-			Target: crossspacekit.CrossSpaceFlowTarget{WorkflowID: flowID, NodeID: nodeID}}},
+		Rules: []crossspacecontract.CrossSpaceFlowRule{{Name: "外部交付完成", Mode: crossspacecontract.CrossSpaceFlowPrerequisite,
+			Source: crossspacecontract.CrossSpaceFlowSource{WorkflowID: "regular", Kind: crossspacecontract.CrossSpaceFlowStatusTransition, FromStatusID: "open", ToStatusID: "closed"},
+			Target: crossspacecontract.CrossSpaceFlowTarget{WorkflowID: flowID, NodeID: nodeID}}},
 	})
 	must(t, err)
 
@@ -427,15 +427,15 @@ func TestDeliverableAutomaticNodeCrossSpacePrerequisiteOnPostgres(t *testing.T) 
 			name = "remote prerequisite arrives first"
 		}
 		t.Run(name, func(t *testing.T) {
-			origin, err := repo.WorkItems.CreateRecord(ctx, workItemActor(owner), source.ID, workitemkit.CreateWorkItemInput{TypeID: "bug", WorkflowID: "regular", Title: "外部依赖"}, "")
+			origin, err := repo.WorkItems.CreateRecord(ctx, workItemActor(owner), source.ID, workitemcontract.CreateWorkItemInput{TypeID: "bug", WorkflowID: "regular", Title: "外部依赖"}, "")
 			must(t, err)
-			receiver, err := repo.WorkItems.CreateRecord(ctx, workItemActor(owner), target.ID, workitemkit.CreateWorkItemInput{TypeID: "bug", WorkflowID: flowID, Title: "本地验收"}, "")
+			receiver, err := repo.WorkItems.CreateRecord(ctx, workItemActor(owner), target.ID, workitemcontract.CreateWorkItemInput{TypeID: "bug", WorkflowID: flowID, Title: "本地验收"}, "")
 			must(t, err)
-			_, err = repo.Nodes.ActOnRecordNode(ctx, workItemActor(editor), target.ID, receiver.ID, nodeID, workitemkit.RecordNodeActionInput{
+			_, err = repo.Nodes.ActOnRecordNode(ctx, workItemActor(editor), target.ID, receiver.ID, nodeID, workitemcontract.RecordNodeActionInput{
 				Revision: unrelatedNodeFixtureRevision, Attempt: 1, Action: "confirm",
 			})
 			requireDomainError(t, err, http.StatusForbidden, "record_action_forbidden")
-			_, err = crossSpace.CreateCrossSpaceRecordLink(ctx, crossSpaceActor(owner), source.ID, origin.ID, crossspacekit.CreateCrossSpaceRecordLinkInput{
+			_, err = crossSpace.CreateCrossSpaceRecordLink(ctx, crossSpaceActor(owner), source.ID, origin.ID, crossspacecontract.CreateCrossSpaceRecordLinkInput{
 				RelationID: relation.ID, TargetProjectID: target.ID, TargetRecordID: receiver.ID,
 			})
 			must(t, err)
@@ -447,10 +447,10 @@ func TestDeliverableAutomaticNodeCrossSpacePrerequisiteOnPostgres(t *testing.T) 
 			}
 			proof, err := repo.WorkItems.Record(ctx, workItemActor(owner), target.ID, plan.Rows[index].GeneratedDeliverables[0].RecordID)
 			must(t, err)
-			closeRecord := func(projectID string, record workitemkit.Record) {
+			closeRecord := func(projectID string, record workitemcontract.Record) {
 				t.Helper()
 				status := "closed"
-				_, err := repo.WorkItems.UpdateRecord(ctx, workItemActor(owner), projectID, record.ID, workitemkit.UpdateRecordTxInput{Revision: record.Revision, Status: &status})
+				_, err := repo.WorkItems.UpdateRecord(ctx, workItemActor(owner), projectID, record.ID, workitemcontract.UpdateRecordTxInput{Revision: record.Revision, Status: &status})
 				must(t, err)
 			}
 			assertState := func(state string) {

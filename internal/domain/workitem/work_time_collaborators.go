@@ -6,8 +6,8 @@ import (
 	"database/sql"
 	"errors"
 
-	"ones.local/backend/internal/authz"
-	"ones.local/backend/internal/definitionkit/configengine"
+	"ones.local/backend/internal/kernel/authz"
+	"ones.local/backend/internal/kernel/configengine"
 	"ones.local/backend/internal/platform/errs"
 )
 

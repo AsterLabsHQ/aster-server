@@ -4,7 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"ones.local/backend/internal/crossspacekit"
+	"ones.local/backend/internal/contracts/crossspacecontract"
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/platform/errs"
 	"reflect"
@@ -12,24 +12,24 @@ import (
 )
 
 const (
-	CrossSpaceNodeSyncAssignees            = crossspacekit.CrossSpaceNodeSyncAssignees
-	CrossSpaceNodeSyncAssigneesAndSchedule = crossspacekit.CrossSpaceNodeSyncAssigneesAndSchedule
+	CrossSpaceNodeSyncAssignees            = crossspacecontract.CrossSpaceNodeSyncAssignees
+	CrossSpaceNodeSyncAssigneesAndSchedule = crossspacecontract.CrossSpaceNodeSyncAssigneesAndSchedule
 )
 
 type (
-	CrossSpaceNodeSyncNodeRef        = crossspacekit.CrossSpaceNodeSyncNodeRef
-	CrossSpaceNodeSyncGrantNode      = crossspacekit.CrossSpaceNodeSyncGrantNode
-	CrossSpaceNodeSyncRule           = crossspacekit.CrossSpaceNodeSyncRule
-	CrossSpaceNodeSyncGrantInput     = crossspacekit.CrossSpaceNodeSyncGrantInput
-	CrossSpaceNodeSyncRulesInput     = crossspacekit.CrossSpaceNodeSyncRulesInput
-	CrossSpaceNodeSyncCatalogRole    = crossspacekit.CrossSpaceNodeSyncCatalogRole
-	CrossSpaceNodeSyncCatalogNode    = crossspacekit.CrossSpaceNodeSyncCatalogNode
-	CrossSpaceNodeSyncGrant          = crossspacekit.CrossSpaceNodeSyncGrant
-	CrossSpaceNodeSyncGrantScope     = crossspacekit.CrossSpaceNodeSyncGrantScope
-	CrossSpaceNodeSyncAssignment     = crossspacekit.CrossSpaceNodeSyncAssignment
-	CrossSpaceNodeSyncAssignmentRole = crossspacekit.CrossSpaceNodeSyncAssignmentRole
-	CrossSpaceNodeSyncRules          = crossspacekit.CrossSpaceNodeSyncRules
-	CrossSpaceNodeSyncDirection      = crossspacekit.CrossSpaceNodeSyncDirection
+	CrossSpaceNodeSyncNodeRef        = crossspacecontract.CrossSpaceNodeSyncNodeRef
+	CrossSpaceNodeSyncGrantNode      = crossspacecontract.CrossSpaceNodeSyncGrantNode
+	CrossSpaceNodeSyncRule           = crossspacecontract.CrossSpaceNodeSyncRule
+	CrossSpaceNodeSyncGrantInput     = crossspacecontract.CrossSpaceNodeSyncGrantInput
+	CrossSpaceNodeSyncRulesInput     = crossspacecontract.CrossSpaceNodeSyncRulesInput
+	CrossSpaceNodeSyncCatalogRole    = crossspacecontract.CrossSpaceNodeSyncCatalogRole
+	CrossSpaceNodeSyncCatalogNode    = crossspacecontract.CrossSpaceNodeSyncCatalogNode
+	CrossSpaceNodeSyncGrant          = crossspacecontract.CrossSpaceNodeSyncGrant
+	CrossSpaceNodeSyncGrantScope     = crossspacecontract.CrossSpaceNodeSyncGrantScope
+	CrossSpaceNodeSyncAssignment     = crossspacecontract.CrossSpaceNodeSyncAssignment
+	CrossSpaceNodeSyncAssignmentRole = crossspacecontract.CrossSpaceNodeSyncAssignmentRole
+	CrossSpaceNodeSyncRules          = crossspacecontract.CrossSpaceNodeSyncRules
+	CrossSpaceNodeSyncDirection      = crossspacecontract.CrossSpaceNodeSyncDirection
 )
 
 func (s *Service) ListCrossSpaceNodeSync(ctx context.Context, actor actor, spaceID, relationID string) ([]CrossSpaceNodeSyncDirection, error) {
@@ -82,7 +82,7 @@ func (s *Service) SetCrossSpaceNodeSyncGrant(ctx context.Context, actor actor, s
 				if input.ExpectedDefinitionRevision != catalog.Revision {
 					return false, staleCrossSpaceNodeSyncDefinition()
 				}
-				next.Scopes, err = crossspacekit.ResolveCrossSpaceNodeSyncGrant(input.Nodes, catalog)
+				next.Scopes, err = crossspacecontract.ResolveCrossSpaceNodeSyncGrant(input.Nodes, catalog)
 				if err != nil {
 					return false, err
 				}
@@ -110,7 +110,7 @@ func (s *Service) SetCrossSpaceNodeSyncRules(ctx context.Context, actor actor, s
 			next.Enabled = input.Enabled
 			if input.Rules != nil {
 				var err error
-				next.Rules, err = crossspacekit.NormalizeCrossSpaceNodeSyncRules(input.Rules, state.Rule.Rules)
+				next.Rules, err = crossspacecontract.NormalizeCrossSpaceNodeSyncRules(input.Rules, state.Rule.Rules)
 				if err != nil {
 					return false, err
 				}
@@ -127,7 +127,7 @@ func (s *Service) SetCrossSpaceNodeSyncRules(ctx context.Context, actor actor, s
 				if err != nil {
 					return false, err
 				}
-				if !crossspacekit.CrossSpaceNodeSyncGrantCurrent(state.Grant, sourceCatalog) {
+				if !crossspacecontract.CrossSpaceNodeSyncGrantCurrent(state.Grant, sourceCatalog) {
 					return false, conflict("cross_space_node_sync_grant_unavailable", "对端尚未提供有效的节点同步授权")
 				}
 				targetCatalog, err := s.collaborators.Sync.LoadNodeSyncCatalog(ctx, tx, actor.TenantID, target)
@@ -138,18 +138,18 @@ func (s *Service) SetCrossSpaceNodeSyncRules(ctx context.Context, actor actor, s
 					return false, staleCrossSpaceNodeSyncDefinition()
 				}
 				if next.Enabled && len(next.Rules) == 0 {
-					return false, crossspacekit.InvalidCrossSpaceNodeSyncRules()
+					return false, crossspacecontract.InvalidCrossSpaceNodeSyncRules()
 				}
 				if input.Rules != nil {
 					for i := range next.Rules {
-						assignment, allowed := crossspacekit.CrossSpaceNodeSyncRuleTarget(next.Rules[i], state.Grant, targetCatalog)
+						assignment, allowed := crossspacecontract.CrossSpaceNodeSyncRuleTarget(next.Rules[i], state.Grant, targetCatalog)
 						if !allowed {
-							return false, crossspacekit.InvalidCrossSpaceNodeSyncRules()
+							return false, crossspacecontract.InvalidCrossSpaceNodeSyncRules()
 						}
 						next.Rules[i].TargetAssignment = assignment
 					}
-				} else if !crossspacekit.CrossSpaceNodeSyncRulesAllowed(next.Rules, state.Grant, targetCatalog) {
-					return false, crossspacekit.InvalidCrossSpaceNodeSyncRules()
+				} else if !crossspacecontract.CrossSpaceNodeSyncRulesAllowed(next.Rules, state.Grant, targetCatalog) {
+					return false, crossspacecontract.InvalidCrossSpaceNodeSyncRules()
 				}
 				next.GrantRevision = state.Grant.Revision
 			}
@@ -220,7 +220,7 @@ func (s *Service) projectCrossSpaceNodeSync(ctx context.Context, tx *sql.Tx, ten
 	relation CrossSpaceRelation, state CrossSpaceNodeSyncDirection) (CrossSpaceNodeSyncDirection, error) {
 	source, target := crossSpaceSyncEndpoints(relation, state.Direction)
 	state.SourceSpaceID, state.TargetSpaceID = source.SpaceID, target.SpaceID
-	var sourceCatalog, targetCatalog crossspacekit.NodeSyncCatalog
+	var sourceCatalog, targetCatalog crossspacecontract.NodeSyncCatalog
 	active := relation.State == crossSpaceRelationActive
 	var err error
 	if spaceID == source.SpaceID || (active && state.Grant.Enabled) {
@@ -240,11 +240,11 @@ func (s *Service) projectCrossSpaceNodeSync(ctx context.Context, tx *sql.Tx, ten
 		state.DefinitionRevision = sourceCatalog.Revision
 	}
 	if !active {
-		sourceCatalog, targetCatalog = crossspacekit.NodeSyncCatalog{}, crossspacekit.NodeSyncCatalog{}
+		sourceCatalog, targetCatalog = crossspacecontract.NodeSyncCatalog{}, crossspacecontract.NodeSyncCatalog{}
 	}
-	state.Grant.Current = crossspacekit.CrossSpaceNodeSyncGrantCurrent(state.Grant, sourceCatalog)
+	state.Grant.Current = crossspacecontract.CrossSpaceNodeSyncGrantCurrent(state.Grant, sourceCatalog)
 	state.Effective = state.Grant.Current && state.Rule.Enabled && state.Rule.GrantRevision == state.Grant.Revision &&
-		len(state.Rule.Rules) != 0 && crossspacekit.CrossSpaceNodeSyncRulesAllowed(state.Rule.Rules, state.Grant, targetCatalog)
+		len(state.Rule.Rules) != 0 && crossspacecontract.CrossSpaceNodeSyncRulesAllowed(state.Rule.Rules, state.Grant, targetCatalog)
 	if spaceID == source.SpaceID {
 		state.SourceNodes = sourceCatalog.SourceNodes()
 		state.Grant.Nodes = crossSpaceNodeSyncGrantNodes(state.Grant.Scopes)

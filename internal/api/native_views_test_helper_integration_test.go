@@ -13,18 +13,18 @@ import (
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 
 	"ones.local/backend/internal/api"
-	"ones.local/backend/internal/authz"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	queryschedule "ones.local/backend/internal/app/query/schedule"
+	queryviews "ones.local/backend/internal/app/query/views"
+	"ones.local/backend/internal/contracts/viewscontract"
 	domainidentity "ones.local/backend/internal/domain/identity"
 	"ones.local/backend/internal/domain/openplatform"
+	"ones.local/backend/internal/kernel/authz"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/errs"
-	queryschedule "ones.local/backend/internal/query/schedule"
-	queryviews "ones.local/backend/internal/query/views"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/identityfixture"
-	"ones.local/backend/internal/testworld/openplatformfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/viewskit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/identityfixture"
+	"ones.local/backend/internal/tools/testworld/openplatformfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 const (
@@ -117,7 +117,7 @@ func (r testViewsReader) do(ctx context.Context, actor testworld.Actor, method, 
 	return rec, nil
 }
 
-func savedViewFromSettings(ps viewskit.ProjectViewSettings) viewskit.SavedView {
+func savedViewFromSettings(ps viewscontract.ProjectViewSettings) viewscontract.SavedView {
 	v := ps.SavedView
 	v.SettingsRevision = ps.Revision
 	v.MembershipRevision = ps.MembershipRevision
@@ -126,34 +126,34 @@ func savedViewFromSettings(ps viewskit.ProjectViewSettings) viewskit.SavedView {
 	return v
 }
 
-func (r testViewsReader) Views(ctx context.Context, actor testworld.Actor, projectID string) ([]viewskit.SavedView, error) {
+func (r testViewsReader) Views(ctx context.Context, actor testworld.Actor, projectID string) ([]viewscontract.SavedView, error) {
 	path := "/open/v1/projects/" + url.PathEscape(projectID) + "/views"
 	rec, err := r.do(ctx, actor, http.MethodGet, path, nil)
 	if err != nil {
 		return nil, err
 	}
 	var payload struct {
-		Items []viewskit.ProjectViewSettings `json:"items"`
+		Items []viewscontract.ProjectViewSettings `json:"items"`
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
 		return nil, err
 	}
-	result := make([]viewskit.SavedView, 0, len(payload.Items))
+	result := make([]viewscontract.SavedView, 0, len(payload.Items))
 	for _, item := range payload.Items {
 		result = append(result, savedViewFromSettings(item))
 	}
 	return result, nil
 }
 
-func (r testViewsReader) View(ctx context.Context, actor testworld.Actor, projectID, viewID string) (viewskit.SavedView, error) {
+func (r testViewsReader) View(ctx context.Context, actor testworld.Actor, projectID, viewID string) (viewscontract.SavedView, error) {
 	path := "/open/v1/projects/" + url.PathEscape(projectID) + "/views/" + url.PathEscape(viewID)
 	rec, err := r.do(ctx, actor, http.MethodGet, path, nil)
 	if err != nil {
-		return viewskit.SavedView{}, err
+		return viewscontract.SavedView{}, err
 	}
-	var payload viewskit.ProjectViewSettings
+	var payload viewscontract.ProjectViewSettings
 	if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
-		return viewskit.SavedView{}, err
+		return viewscontract.SavedView{}, err
 	}
 	return savedViewFromSettings(payload), nil
 }

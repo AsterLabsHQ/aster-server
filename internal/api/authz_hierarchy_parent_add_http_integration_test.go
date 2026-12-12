@@ -4,10 +4,10 @@ import (
 	"net/http"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	domainworkitem "ones.local/backend/internal/domain/workitem"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/kernel/configmodel"
+	"ones.local/backend/internal/tools/testworld"
 )
 
 func TestAuthorizationHierarchyParentAddHTTPNoninterferenceOnPostgres(t *testing.T) {
@@ -33,8 +33,8 @@ func TestAuthorizationHierarchyParentAddHTTPNoninterferenceOnPostgres(t *testing
 	projectPath := "/open/v1/projects/" + world.project.ID
 	linkPath := projectPath + "/links"
 	childPath := projectPath + "/records/" + child.ID
-	proposal := workitemkit.Link{RelationID: proposedRelation, SourceID: parent.ID, TargetID: child.ID}
-	concealed := workitemkit.Link{RelationID: concealedRelation, SourceID: concealedParent.ID, TargetID: child.ID}
+	proposal := workitemcontract.Link{RelationID: proposedRelation, SourceID: parent.ID, TargetID: child.ID}
+	concealed := workitemcontract.Link{RelationID: concealedRelation, SourceID: concealedParent.ID, TargetID: child.ID}
 
 	world.http.request(http.MethodGet, projectPath+"/records/"+parent.ID, world.reader, nil, http.StatusOK)
 	world.http.expectProblem(http.MethodGet, projectPath+"/records/"+concealedParent.ID, world.reader, nil,

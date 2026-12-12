@@ -7,14 +7,14 @@ import (
 	"strings"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/definitioncontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/openplatform"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/testworld/workitemqueryfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
+	"ones.local/backend/internal/tools/testworld/workitemqueryfixture"
 )
 
 func TestCrossProjectRecordSharedCriteriaOnPostgres(t *testing.T) {
@@ -24,7 +24,7 @@ func TestCrossProjectRecordSharedCriteriaOnPostgres(t *testing.T) {
 	member := testworld.Actor{TenantID: admin.TenantID, MemberID: "zhou"}
 	const analyst = "analyst"
 	must(t, repo.BootstrapTenantAdmin(ctx, admin.TenantID, admin.MemberID))
-	makeProject := func(suffix, flagKind, role string) definitionkit.Project {
+	makeProject := func(suffix, flagKind, role string) definitioncontract.Project {
 		t.Helper()
 		space, err := repo.Definition.CreateSpace(ctx, definitionActorForAPITest(t, admin), "共享查询 "+suffix)
 		must(t, err)
@@ -63,13 +63,13 @@ func TestCrossProjectRecordSharedCriteriaOnPostgres(t *testing.T) {
 		return project
 	}
 	first, second := makeProject("eng", "text", "editor"), makeProject("ops", "number", "viewer")
-	create := func(project definitionkit.Project, suffix, kind, title, stage string, extra map[string]json.RawMessage, readable bool) workitemkit.Record {
+	create := func(project definitioncontract.Project, suffix, kind, title, stage string, extra map[string]json.RawMessage, readable bool) workitemcontract.Record {
 		t.Helper()
 		values := map[string]json.RawMessage{"state-" + suffix: json.RawMessage(`"` + stage + `-` + suffix + `"`)}
 		for id, value := range extra {
 			values[id] = value
 		}
-		input := workitemkit.CreateWorkItemInput{TypeID: kind + "-" + suffix, Title: title, Values: values}
+		input := workitemcontract.CreateWorkItemInput{TypeID: kind + "-" + suffix, Title: title, Values: values}
 		if readable {
 			input.RoleAssignments = map[string][]string{analyst: {member.MemberID}}
 		}

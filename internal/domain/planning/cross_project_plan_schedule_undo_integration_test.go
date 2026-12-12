@@ -5,15 +5,15 @@ import (
 	"reflect"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/definitioncontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/planning"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/planningfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/planningfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestCrossProjectPlanScheduleUndoOnPostgres(t *testing.T) {
@@ -26,7 +26,7 @@ func TestCrossProjectPlanScheduleUndoOnPostgres(t *testing.T) {
 	config := projectfixture.NodeFlowDefinition()
 	config.Types = append(config.Types, configmodel.ProjectWorkItemType{ID: "undo-task", Key: "undo-task", Name: "排期任务", IsTask: true})
 	release := publishPlanTemplate(t, repo, admin, space.ID, config)
-	createProject := func(name string) definitionkit.Project {
+	createProject := func(name string) definitioncontract.Project {
 		t.Helper()
 		project, err := repo.Definition.CreateProject(ctx, definitionActorForTest(admin), configmodel.CreateProjectInput{
 			Name: name, SpaceID: space.ID, TemplateID: release.ID, TemplateRevision: release.Revision})
@@ -36,11 +36,11 @@ func TestCrossProjectPlanScheduleUndoOnPostgres(t *testing.T) {
 	source, target := createProject("撤回上游"), createProject("撤回下游")
 	estimate := 75
 	original := &planning.Schedule{DueDate: "2026-12-04", EstimateMinutes: &estimate}
-	upstream, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), source.ID, workitemkit.CreateWorkItemInput{
-		TypeID: "undo-task", Title: "已有单边日期", Schedule: (*workitemkit.Schedule)(original),
+	upstream, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), source.ID, workitemcontract.CreateWorkItemInput{
+		TypeID: "undo-task", Title: "已有单边日期", Schedule: (*workitemcontract.Schedule)(original),
 	}, "")
 	must(t, err)
-	downstream, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), target.ID, workitemkit.CreateWorkItemInput{TypeID: "delivery", Title: "节点交付"}, "")
+	downstream, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), target.ID, workitemcontract.CreateWorkItemInput{TypeID: "delivery", Title: "节点交付"}, "")
 	must(t, err)
 	predecessor := planning.CrossProjectPlanEndpoint{ProjectID: source.ID, RootRecordID: upstream.ID, ActivityID: "record:" + upstream.ID}
 	linked := true
@@ -60,7 +60,7 @@ func TestCrossProjectPlanScheduleUndoOnPostgres(t *testing.T) {
 	must(t, err)
 	operator := testworld.Actor{TenantID: admin.TenantID, MemberID: "chen"}
 	must(t, repo.BootstrapTenantAdmin(ctx, admin.TenantID, operator.MemberID))
-	for _, project := range []definitionkit.Project{source, target} {
+	for _, project := range []definitioncontract.Project{source, target} {
 		_, err = repo.Definition.SetProjectMember(ctx, definitionActorForTest(admin), project.ID, operator.MemberID, "admin")
 		must(t, err)
 	}
@@ -88,7 +88,7 @@ func TestCrossProjectPlanScheduleUndoOnPostgres(t *testing.T) {
 		return result
 	}
 	type scheduleState struct {
-		upstream workitemkit.Record
+		upstream workitemcontract.Record
 		target   planning.RecordPlan
 	}
 	readState := func() scheduleState {
@@ -225,8 +225,8 @@ func TestCrossProjectPlanScheduleUndoOnPostgres(t *testing.T) {
 	editedReceipt := apply()
 	current := readState().upstream
 	changedEstimate := 90
-	_, err = repo.WorkItems.UpdateRecord(ctx, workItemActor(admin), source.ID, upstream.ID, workitemkit.UpdateRecordTxInput{
-		Revision: current.Revision, Schedule: &workitemkit.Schedule{StartDate: current.Schedule.StartDate, DueDate: current.Schedule.DueDate, EstimateMinutes: &changedEstimate},
+	_, err = repo.WorkItems.UpdateRecord(ctx, workItemActor(admin), source.ID, upstream.ID, workitemcontract.UpdateRecordTxInput{
+		Revision: current.Revision, Schedule: &workitemcontract.Schedule{StartDate: current.Schedule.StartDate, DueDate: current.Schedule.DueDate, EstimateMinutes: &changedEstimate},
 	})
 	must(t, err)
 	editedState := readState()

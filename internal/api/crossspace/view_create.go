@@ -7,7 +7,7 @@ import (
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 
-	"ones.local/backend/internal/authz"
+	"ones.local/backend/internal/kernel/authz"
 )
 
 func (h *Handler) listCrossSpaceRelatedViewCreateOptions(ctx kratoshttp.Context, subject authz.Subject, requestID string) error {

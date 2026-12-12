@@ -10,16 +10,16 @@ import (
 	"strconv"
 	"strings"
 
-	"ones.local/backend/internal/authz"
-	"ones.local/backend/internal/authzread"
-	"ones.local/backend/internal/authzsql"
-	"ones.local/backend/internal/automationkit"
-	"ones.local/backend/internal/crossspacekit"
-	"ones.local/backend/internal/definitionkit/configengine"
-	"ones.local/backend/internal/definitionkit/configmodel"
-	"ones.local/backend/internal/planningkit"
+	"ones.local/backend/internal/contracts/automationcontract"
+	"ones.local/backend/internal/contracts/crossspacecontract"
+	"ones.local/backend/internal/contracts/planningcontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/authz"
+	"ones.local/backend/internal/kernel/authzread"
+	"ones.local/backend/internal/kernel/authzsql"
+	"ones.local/backend/internal/kernel/configengine"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/errs"
-	"ones.local/backend/internal/workitemkit"
 )
 
 const (
@@ -51,10 +51,10 @@ func staleCrossSpaceViewRelation() error {
 }
 
 type resolvedCrossSpaceViewAttachment struct {
-	link             crossspacekit.CreateCrossSpaceRecordLinkInput
+	link             crossspacecontract.CreateCrossSpaceRecordLinkInput
 	viewID           string
 	relationRevision int64
-	filter           *crossspacekit.CrossSpaceRelatedViewFilter
+	filter           *crossspacecontract.CrossSpaceRelatedViewFilter
 	workflowIDs      []string
 }
 
@@ -68,7 +68,7 @@ func (view crossSpaceResolvedRelatedView) scope(anchor crossSpaceLinkReadAnchor,
 	return scope
 }
 
-func (view crossSpaceResolvedRelatedView) checkGuard(anchor crossSpaceLinkReadAnchor, guard crossspacekit.CrossSpaceRelatedViewGuard) error {
+func (view crossSpaceResolvedRelatedView) checkGuard(anchor crossSpaceLinkReadAnchor, guard crossspacecontract.CrossSpaceRelatedViewGuard) error {
 	if guard.ExpectedConfigRevision != anchor.configRevision {
 		return conflict("stale_config_revision", "项目配置已更新，请重新打开关联视图")
 	}
@@ -130,7 +130,7 @@ func writableCrossSpaceLinkRecord(ctx context.Context, tx *sql.Tx, actor Actor, 
 }
 
 func resolveCrossSpaceViewAttachment(ctx context.Context, access recordAccess, _ int64, typeID string,
-	input crossspacekit.CreateRecordCrossSpaceRelatedView,
+	input crossspacecontract.CreateRecordCrossSpaceRelatedView,
 ) (*resolvedCrossSpaceViewAttachment, error) {
 	tx, actor := access.tx, access.actor
 	if _, _, err := authorizeRecordForm(ctx, tx, actor, input.AnchorProjectID, true); err != nil {
@@ -167,7 +167,7 @@ func resolveCrossSpaceViewAttachment(ctx context.Context, access recordAccess, _
 		return nil, crossSpaceLinkUnavailable()
 	}
 	return &resolvedCrossSpaceViewAttachment{
-		link:             crossspacekit.CreateCrossSpaceRecordLinkInput{RelationID: view.relation.ID, TargetProjectID: anchor.ProjectID, TargetRecordID: anchor.ID},
+		link:             crossspacecontract.CreateCrossSpaceRecordLinkInput{RelationID: view.relation.ID, TargetProjectID: anchor.ProjectID, TargetRecordID: anchor.ID},
 		viewID:           input.ViewID,
 		relationRevision: input.ExpectedRelationRevision,
 		filter:           view.source.CrossSpaceFilter,
@@ -185,7 +185,7 @@ type RecordCreationScope struct {
 }
 
 func lockRecordCreationScope(ctx context.Context, tx *sql.Tx, actor Actor, projectID string,
-	values map[string][]workitemkit.CrossSpaceFieldValue, viewAnchorProject string, dateRuleProjects []string, sharedProject bool,
+	values map[string][]workitemcontract.CrossSpaceFieldValue, viewAnchorProject string, dateRuleProjects []string, sharedProject bool,
 ) (RecordCreationScope, error) {
 	targets := make(map[string]bool)
 	for _, endpoints := range values {
@@ -356,7 +356,7 @@ func lockRecordCreationProjects(ctx context.Context, tx *sql.Tx, actor Actor, an
 		}
 	}
 	if len(admittedDateSources) > 0 {
-		if _, err := tx.ExecContext(ctx, planningkit.ScheduleGraphWriteLockSQL, actor.TenantID(), admittedDateSources); err != nil {
+		if _, err := tx.ExecContext(ctx, planningcontract.ScheduleGraphWriteLockSQL, actor.TenantID(), admittedDateSources); err != nil {
 			return nil, err
 		}
 	}
@@ -364,15 +364,15 @@ func lockRecordCreationProjects(ctx context.Context, tx *sql.Tx, actor Actor, an
 }
 
 func hasRequiredCrossSpaceField(kind configmodel.ProjectWorkItemType, workflowID string) bool {
-	return slices.ContainsFunc(kind.CrossSpaceFields, func(field crossspacekit.ProjectCrossSpaceFieldDefinition) bool {
+	return slices.ContainsFunc(kind.CrossSpaceFields, func(field crossspacecontract.ProjectCrossSpaceFieldDefinition) bool {
 		return field.RequiredOnCreate && field.Applies("create", workflowID)
 	})
 }
 
 func prepareCrossSpaceFieldLinks(ctx context.Context, access recordAccess, kind configmodel.ProjectWorkItemType, workflowID string,
-	values map[string][]workitemkit.CrossSpaceFieldValue, expectedRevision *int64, attachment *resolvedCrossSpaceViewAttachment,
-) ([]crossspacekit.CreateCrossSpaceRecordLinkInput, error) {
-	var links []crossspacekit.CreateCrossSpaceRecordLinkInput
+	values map[string][]workitemcontract.CrossSpaceFieldValue, expectedRevision *int64, attachment *resolvedCrossSpaceViewAttachment,
+) ([]crossspacecontract.CreateCrossSpaceRecordLinkInput, error) {
+	var links []crossspacecontract.CreateCrossSpaceRecordLinkInput
 	if attachment != nil {
 		if len(attachment.workflowIDs) != 0 && !slices.Contains(attachment.workflowIDs, workflowID) {
 			return nil, crossSpaceLinkUnavailable()
@@ -389,8 +389,8 @@ func prepareCrossSpaceFieldLinks(ctx context.Context, access recordAccess, kind 
 	if expectedRevision != nil && *expectedRevision != snapshot.Revision {
 		return nil, conflict("stale_cross_space_field_bindings_revision", "跨空间关联字段绑定已变更，请刷新表单并重新选择")
 	}
-	fields := indexBy(kind.CrossSpaceFields, func(field crossspacekit.ProjectCrossSpaceFieldDefinition) string { return field.ID })
-	bindings := crossspacekit.FieldRelationIDs(snapshot.Bindings, kind.ID)
+	fields := indexBy(kind.CrossSpaceFields, func(field crossspacecontract.ProjectCrossSpaceFieldDefinition) string { return field.ID })
+	bindings := crossspacecontract.FieldRelationIDs(snapshot.Bindings, kind.ID)
 	for id := range values {
 		if field, ok := fields[id]; !ok || !field.Applies("create", workflowID) {
 			return nil, invalid("invalid_cross_space_field", "跨空间关联字段未在当前创建表单或工作流中启用")
@@ -424,20 +424,20 @@ func prepareCrossSpaceFieldLinks(ctx context.Context, access recordAccess, kind 
 			if err != nil {
 				return nil, err
 			}
-			links = append(links, crossspacekit.CreateCrossSpaceRecordLinkInput{RelationID: relationID, TargetProjectID: target.ProjectID, TargetRecordID: target.RecordID})
+			links = append(links, crossspacecontract.CreateCrossSpaceRecordLinkInput{RelationID: relationID, TargetProjectID: target.ProjectID, TargetRecordID: target.RecordID})
 		}
 	}
-	if len(links) > crossspacekit.MaxCreateFieldValues {
-		return nil, crossspacekit.InvalidFieldValues()
+	if len(links) > crossspacecontract.MaxCreateFieldValues {
+		return nil, crossspacecontract.InvalidFieldValues()
 	}
-	slices.SortStableFunc(links, func(a, b crossspacekit.CreateCrossSpaceRecordLinkInput) int {
+	slices.SortStableFunc(links, func(a, b crossspacecontract.CreateCrossSpaceRecordLinkInput) int {
 		return strings.Compare(a.RelationID, b.RelationID)
 	})
 	return links, nil
 }
 
 func requireCrossSpaceRelatedViewFilterMatch(ctx context.Context, access recordAccess,
-	filter *crossspacekit.CrossSpaceRelatedViewFilter, recordID string,
+	filter *crossspacecontract.CrossSpaceRelatedViewFilter, recordID string,
 ) error {
 	matches, err := crossSpaceRelatedViewFilterMatches(ctx, access, filter, recordID)
 	if err == nil && !matches {
@@ -447,7 +447,7 @@ func requireCrossSpaceRelatedViewFilterMatch(ctx context.Context, access recordA
 }
 
 func crossSpaceRelatedViewFilterMatches(ctx context.Context, access recordAccess,
-	filter *crossspacekit.CrossSpaceRelatedViewFilter, recordID string,
+	filter *crossspacecontract.CrossSpaceRelatedViewFilter, recordID string,
 ) (bool, error) {
 	if filter == nil {
 		return true, nil
@@ -496,15 +496,15 @@ type crossSpacePrerequisiteOrigin struct {
 
 type crossSpacePrerequisiteSnapshot struct {
 	RelationState                      string `json:"state"`
-	SourceEndpoint, TargetEndpoint     crossspacekit.CrossSpaceRelationEndpoint
+	SourceEndpoint, TargetEndpoint     crossspacecontract.CrossSpaceRelationEndpoint
 	SourceDefinition, TargetDefinition crossSpacePrerequisiteDefinition
-	Grant                              crossspacekit.CrossSpaceFlowGrant      `json:"grant"`
-	GrantWorkflows                     []crossspacekit.CrossSpaceFlowWorkflow `json:"grantWorkflows"`
-	RuleGrantRevision                  int64                                  `json:"ruleGrantRevision"`
-	Rule                               crossspacekit.CrossSpaceFlowRule       `json:"rule"`
-	ReceiverAdopted                    configmodel.ProjectWorkflow            `json:"receiverAdopted"`
-	ReceiverPinned                     *recordFlowSnapshot                    `json:"receiverPinned"`
-	Origins                            []crossSpacePrerequisiteOrigin         `json:"origins"`
+	Grant                              crossspacecontract.CrossSpaceFlowGrant      `json:"grant"`
+	GrantWorkflows                     []crossspacecontract.CrossSpaceFlowWorkflow `json:"grantWorkflows"`
+	RuleGrantRevision                  int64                                       `json:"ruleGrantRevision"`
+	Rule                               crossspacecontract.CrossSpaceFlowRule       `json:"rule"`
+	ReceiverAdopted                    configmodel.ProjectWorkflow                 `json:"receiverAdopted"`
+	ReceiverPinned                     *recordFlowSnapshot                         `json:"receiverPinned"`
+	Origins                            []crossSpacePrerequisiteOrigin              `json:"origins"`
 }
 
 func crossSpaceFlowPinnedDefinition(pinned *recordFlowSnapshot, workflowID string) configmodel.ProjectWorkflow {
@@ -528,21 +528,21 @@ func (snapshot crossSpacePrerequisiteSnapshot) satisfied() bool {
 	targetCatalog := configengine.ProjectCrossSpaceFlowCatalog(snapshot.TargetDefinition.Revision, snapshot.TargetDefinition.Snapshot, targetKind, snapshot.TargetEndpoint)
 	grant := snapshot.Grant
 	grant.Workflows = snapshot.GrantWorkflows
-	if !crossspacekit.CrossSpaceFlowRuleValid(snapshot.Rule, grant, sourceCatalog, targetCatalog) {
+	if !crossspacecontract.CrossSpaceFlowRuleValid(snapshot.Rule, grant, sourceCatalog, targetCatalog) {
 		return false
 	}
 	target := snapshot.Rule.Target
-	if !crossspacekit.CrossSpaceFlowPrerequisiteTargetAllowed(target, []crossspacekit.CrossSpaceFlowWorkflow{
+	if !crossspacecontract.CrossSpaceFlowPrerequisiteTargetAllowed(target, []crossspacecontract.CrossSpaceFlowWorkflow{
 		configengine.ProjectCrossSpaceFlowPrerequisiteTarget(snapshot.ReceiverAdopted),
-	}) || !crossspacekit.CrossSpaceFlowPrerequisiteTargetAllowed(target, []crossspacekit.CrossSpaceFlowWorkflow{
+	}) || !crossspacecontract.CrossSpaceFlowPrerequisiteTargetAllowed(target, []crossspacecontract.CrossSpaceFlowWorkflow{
 		configengine.ProjectCrossSpaceFlowPrerequisiteTarget(crossSpaceFlowPinnedDefinition(snapshot.ReceiverPinned, target.WorkflowID)),
 	}) {
 		return false
 	}
 	for _, origin := range snapshot.Origins {
-		if !origin.Ready || !crossspacekit.CrossSpaceFlowRuleSourceAllowed(snapshot.Rule, []crossspacekit.CrossSpaceFlowWorkflow{
+		if !origin.Ready || !crossspacecontract.CrossSpaceFlowRuleSourceAllowed(snapshot.Rule, []crossspacecontract.CrossSpaceFlowWorkflow{
 			configengine.ProjectCrossSpaceFlowWorkflow(origin.Adopted, false),
-		}) || !crossspacekit.CrossSpaceFlowRuleSourceAllowed(snapshot.Rule, []crossspacekit.CrossSpaceFlowWorkflow{
+		}) || !crossspacecontract.CrossSpaceFlowRuleSourceAllowed(snapshot.Rule, []crossspacecontract.CrossSpaceFlowWorkflow{
 			configengine.ProjectCrossSpaceFlowWorkflow(crossSpaceFlowPinnedDefinition(origin.Pinned, snapshot.Rule.Source.WorkflowID), false),
 		}) {
 			return false
@@ -553,15 +553,15 @@ func (snapshot crossSpacePrerequisiteSnapshot) satisfied() bool {
 
 const projectDefinitionVersionSQL = `(revision = 1 OR definition_draft_revision IS NOT NULL)`
 
-func checkCrossSpaceFlowPrerequisites(ctx context.Context, access recordAccess, recordID string, target crossspacekit.CrossSpaceFlowTarget,
+func checkCrossSpaceFlowPrerequisites(ctx context.Context, access recordAccess, recordID string, target crossspacecontract.CrossSpaceFlowTarget,
 	collectCause bool,
-) (automationkit.Cause, error) {
+) (automationcontract.Cause, error) {
 	return checkCrossSpaceFlowPrerequisitesForFlow(ctx, access, recordID, "", target, collectCause)
 }
 
-func checkCrossSpaceFlowPrerequisitesForFlow(ctx context.Context, access recordAccess, recordID, targetFlowKey string, target crossspacekit.CrossSpaceFlowTarget,
+func checkCrossSpaceFlowPrerequisitesForFlow(ctx context.Context, access recordAccess, recordID, targetFlowKey string, target crossspacecontract.CrossSpaceFlowTarget,
 	collectCause bool,
-) (automationkit.Cause, error) {
+) (automationcontract.Cause, error) {
 	rows, err := access.tx.QueryContext(ctx, `WITH receiver AS MATERIALIZED (
 	SELECT r.project_id, r.id, r.type_id, COALESCE(NULLIF($8::text, ''), r.flow_key) AS flow_key, project.space_id, project.current_config_revision, flow.snapshot AS pinned_flow
 	FROM records r JOIN projects project ON (project.tenant_id,project.id)=(r.tenant_id,r.project_id)
@@ -700,19 +700,19 @@ CROSS JOIN LATERAL (
 ) origins`, access.actor.TenantID(), access.projectID,
 		recordID, target.FromStatusID, target.ToStatusID, target.NodeID, collectCause, targetFlowKey)
 	if err != nil {
-		return automationkit.Cause{}, err
+		return automationcontract.Cause{}, err
 	}
 	defer rows.Close()
-	var cause automationkit.Cause
+	var cause automationcontract.Cause
 	gated, linked := false, false
 	for rows.Next() {
 		var raw []byte
 		if err := rows.Scan(&raw); err != nil {
-			return automationkit.Cause{}, err
+			return automationcontract.Cause{}, err
 		}
 		var snapshot crossSpacePrerequisiteSnapshot
 		if err := json.Unmarshal(raw, &snapshot); err != nil {
-			return automationkit.Cause{}, err
+			return automationcontract.Cause{}, err
 		}
 		gated = true
 		if len(snapshot.Origins) == 0 {
@@ -720,19 +720,19 @@ CROSS JOIN LATERAL (
 		}
 		linked = true
 		if !snapshot.satisfied() {
-			return automationkit.Cause{}, crossSpaceFlowPrerequisiteUnmet()
+			return automationcontract.Cause{}, crossSpaceFlowPrerequisiteUnmet()
 		}
 		if collectCause {
 			for _, origin := range snapshot.Origins {
-				cause = automationkit.MergeCause(cause, automationkit.Cause{ProjectID: origin.AutomationProjectID, RunID: origin.AutomationRunID})
+				cause = automationcontract.MergeCause(cause, automationcontract.Cause{ProjectID: origin.AutomationProjectID, RunID: origin.AutomationRunID})
 			}
 		}
 	}
 	if err := rows.Err(); err != nil {
-		return automationkit.Cause{}, err
+		return automationcontract.Cause{}, err
 	}
 	if gated && !linked {
-		return automationkit.Cause{}, crossSpaceFlowPrerequisiteUnmet()
+		return automationcontract.Cause{}, crossSpaceFlowPrerequisiteUnmet()
 	}
 	return cause, nil
 }

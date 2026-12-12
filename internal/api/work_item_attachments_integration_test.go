@@ -10,21 +10,21 @@ import (
 	"testing"
 	"time"
 
-	"ones.local/backend/internal/definitionkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/definitioncontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	domainworkitem "ones.local/backend/internal/domain/workitem"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/files"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/attachmentfixture"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/attachmentfixture"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 const restrictedAttachmentField = "internal"
 
-func makeLegacyAttachmentProject(t *testing.T, repo *projectfixture.World, actor testworld.Actor, name string) definitionkit.Project {
+func makeLegacyAttachmentProject(t *testing.T, repo *projectfixture.World, actor testworld.Actor, name string) definitioncontract.Project {
 	t.Helper()
 	ctx := t.Context()
 	project, err := createAPITestProjectInOwnSpace(t, repo, actor, configmodel.CreateProjectInput{Name: name})
@@ -42,7 +42,7 @@ func makeLegacyAttachmentProject(t *testing.T, repo *projectfixture.World, actor
 	return project
 }
 
-func makeAdoptedAttachmentProject(t *testing.T, repo *projectfixture.World, admin testworld.Actor) (definitionkit.Project, configmodel.ProjectDefinition) {
+func makeAdoptedAttachmentProject(t *testing.T, repo *projectfixture.World, admin testworld.Actor) (definitioncontract.Project, configmodel.ProjectDefinition) {
 	t.Helper()
 	ctx := t.Context()
 	space, err := repo.Definition.CreateSpace(ctx, definitionActorForAPITest(t, admin), "附件字段空间")
@@ -109,15 +109,15 @@ func TestAttachmentClaimAtomicityOnPostgres(t *testing.T) {
 
 	form, err := repo.WorkItems.CreateRecordForm(ctx, workItemActorForAPITest(t, editor), project.ID, attachmentTypeID)
 	must(t, err)
-	fields := map[string]workitemkit.RecordFormField{}
+	fields := map[string]workitemcontract.RecordFormField{}
 	for _, field := range form.Fields {
 		fields[field.ID] = field
 	}
 	if fields[requiredAttachmentField].Kind != "attachment" || !fields[requiredAttachmentField].Required || fields[optionalAttachmentField].Required {
 		t.Fatalf("attachment field definitions are missing from create form: %+v", form.Fields)
 	}
-	create := func(actor testworld.Actor, title string, values map[string]json.RawMessage, key string) (workitemkit.Record, error) {
-		return repo.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, actor), project.ID, workitemkit.CreateWorkItemInput{TypeID: attachmentTypeID, Title: title, Values: values}, key)
+	create := func(actor testworld.Actor, title string, values map[string]json.RawMessage, key string) (workitemcontract.Record, error) {
+		return repo.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, actor), project.ID, workitemcontract.CreateWorkItemInput{TypeID: attachmentTypeID, Title: title, Values: values}, key)
 	}
 	_, err = create(admin, "缺少必填材料", nil, "")
 	requireDomainError(t, err, http.StatusBadRequest, "required_field")
@@ -168,7 +168,7 @@ func TestAttachmentClaimAtomicityOnPostgres(t *testing.T) {
 	requireDomainError(t, err, http.StatusConflict, "upload_consumed")
 
 	valid := uploadAPITestAttachment(t, db, store, repo, editor, project.ID, "合法补充附件.txt", []byte("预期回滚后可绑定"))
-	_, err = repo.WorkItems.UpdateRecord(ctx, workItemActorForAPITest(t, editor), project.ID, item.ID, workitemkit.UpdateRecordTxInput{Revision: item.Revision,
+	_, err = repo.WorkItems.UpdateRecord(ctx, workItemActorForAPITest(t, editor), project.ID, item.ID, workitemcontract.UpdateRecordTxInput{Revision: item.Revision,
 		Values: map[string]json.RawMessage{optionalAttachmentField: attachmentFieldValue(t, valid.ID, first.ID)},
 	})
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_attachment_reference")
@@ -188,7 +188,7 @@ func TestAttachmentClaimAtomicityOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = create(editor, "过期上传不能绑定", map[string]json.RawMessage{requiredAttachmentField: attachmentFieldValue(t, editorFile.ID)}, "")
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_attachment_reference")
-	item, err = repo.WorkItems.UpdateRecord(ctx, workItemActorForAPITest(t, editor), project.ID, item.ID, workitemkit.UpdateRecordTxInput{
+	item, err = repo.WorkItems.UpdateRecord(ctx, workItemActorForAPITest(t, editor), project.ID, item.ID, workitemcontract.UpdateRecordTxInput{
 		Revision: item.Revision, Values: map[string]json.RawMessage{requiredAttachmentField: attachmentFieldValue(t, first.ID, second.ID)},
 	})
 	must(t, err)
@@ -235,7 +235,7 @@ func TestAttachmentAccessOnPostgres(t *testing.T) {
 	public := uploadAPITestAttachment(t, db, store, repo, admin, project.ID, "普通附件.txt", publicBody)
 	side := uploadAPITestAttachment(t, db, store, repo, admin, project.ID, "补充附件.txt", sideBody)
 	internal := uploadAPITestAttachment(t, db, store, repo, admin, project.ID, "内部附件.txt", internalBody)
-	item, err := repo.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, workitemkit.CreateWorkItemInput{TypeID: attachmentTypeID, Title: "供成员编辑",
+	item, err := repo.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, workitemcontract.CreateWorkItemInput{TypeID: attachmentTypeID, Title: "供成员编辑",
 		Values: map[string]json.RawMessage{
 			requiredAttachmentField:   attachmentFieldValue(t, public.ID),
 			optionalAttachmentField:   attachmentFieldValue(t, side.ID),
@@ -251,11 +251,11 @@ func TestAttachmentAccessOnPostgres(t *testing.T) {
 	if projected.Values[restrictedAttachmentField] != nil {
 		t.Fatalf("nonparticipant received attachment field metadata: %+v", projected.Values)
 	}
-	_, err = repo.WorkItems.UpdateRecord(ctx, workItemActorForAPITest(t, editor), project.ID, item.ID, workitemkit.UpdateRecordTxInput{Revision: item.Revision,
+	_, err = repo.WorkItems.UpdateRecord(ctx, workItemActorForAPITest(t, editor), project.ID, item.ID, workitemcontract.UpdateRecordTxInput{Revision: item.Revision,
 		Values: map[string]json.RawMessage{restrictedAttachmentField: attachmentFieldValue(t, internal.ID)},
 	})
 	requireDomainError(t, err, http.StatusForbidden, "field_write_forbidden")
-	saved, err := repo.WorkItems.UpdateRecord(ctx, workItemActorForAPITest(t, editor), project.ID, item.ID, workitemkit.UpdateRecordTxInput{Revision: item.Revision,
+	saved, err := repo.WorkItems.UpdateRecord(ctx, workItemActorForAPITest(t, editor), project.ID, item.ID, workitemcontract.UpdateRecordTxInput{Revision: item.Revision,
 		Values: map[string]json.RawMessage{requiredAttachmentField: attachmentFieldValue(t, public.ID), optionalAttachmentField: attachmentFieldValue(t)},
 	})
 	must(t, err)
@@ -263,12 +263,12 @@ func TestAttachmentAccessOnPostgres(t *testing.T) {
 	assertAttachmentTestDownload(t, repo, editor, project.ID, item.ID, public, publicBody)
 	assertAttachmentTestMissing(t, repo, admin, project.ID, item.ID, side.ID)
 	side = uploadAPITestAttachment(t, db, store, repo, editor, project.ID, "替换的补充附件.txt", sideBody)
-	item, err = repo.WorkItems.UpdateRecord(ctx, workItemActorForAPITest(t, editor), project.ID, item.ID, workitemkit.UpdateRecordTxInput{Revision: saved.Revision,
+	item, err = repo.WorkItems.UpdateRecord(ctx, workItemActorForAPITest(t, editor), project.ID, item.ID, workitemcontract.UpdateRecordTxInput{Revision: saved.Revision,
 		Values: map[string]json.RawMessage{optionalAttachmentField: attachmentFieldValue(t, side.ID)},
 	})
 	must(t, err)
 	assertAttachmentTestDownload(t, repo, editor, project.ID, item.ID, side, sideBody)
-	_, err = repo.WorkItems.UpdateRecord(ctx, workItemActorForAPITest(t, editor), project.ID, item.ID, workitemkit.UpdateRecordTxInput{Revision: item.Revision,
+	_, err = repo.WorkItems.UpdateRecord(ctx, workItemActorForAPITest(t, editor), project.ID, item.ID, workitemcontract.UpdateRecordTxInput{Revision: item.Revision,
 		Values: map[string]json.RawMessage{requiredAttachmentField: attachmentFieldValue(t, public.ID, side.ID)},
 	})
 	requireDomainError(t, err, http.StatusConflict, "upload_consumed")
@@ -301,18 +301,18 @@ func TestAttachmentAccessOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = repo.WorkItems.GetFileUpload(ctx, workItemActorForAPITest(t, appWrite), project.ID, staleFile.ID)
 	requireDomainError(t, err, http.StatusNotFound, "upload_not_found")
-	_, err = repo.WorkItems.UpdateRecord(ctx, workItemActorForAPITest(t, appWrite), project.ID, item.ID, workitemkit.UpdateRecordTxInput{Revision: item.Revision,
+	_, err = repo.WorkItems.UpdateRecord(ctx, workItemActorForAPITest(t, appWrite), project.ID, item.ID, workitemcontract.UpdateRecordTxInput{Revision: item.Revision,
 		Values: map[string]json.RawMessage{requiredAttachmentField: attachmentFieldValue(t, public.ID, staleFile.ID)},
 	})
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_attachment_reference")
 	appBody := []byte("应用只绑定自己的暂存文件")
 	appFile := uploadAPITestAttachment(t, db, store, repo, appWrite, project.ID, "应用上传.bin", appBody)
 	assertAttachmentTestMissing(t, repo, appRead, project.ID, item.ID, appFile.ID)
-	_, err = repo.WorkItems.UpdateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, item.ID, workitemkit.UpdateRecordTxInput{Revision: item.Revision,
+	_, err = repo.WorkItems.UpdateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, item.ID, workitemcontract.UpdateRecordTxInput{Revision: item.Revision,
 		Values: map[string]json.RawMessage{requiredAttachmentField: attachmentFieldValue(t, public.ID, appFile.ID)},
 	})
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_attachment_reference")
-	item, err = repo.WorkItems.UpdateRecord(ctx, workItemActorForAPITest(t, appWrite), project.ID, item.ID, workitemkit.UpdateRecordTxInput{Revision: item.Revision,
+	item, err = repo.WorkItems.UpdateRecord(ctx, workItemActorForAPITest(t, appWrite), project.ID, item.ID, workitemcontract.UpdateRecordTxInput{Revision: item.Revision,
 		Values: map[string]json.RawMessage{requiredAttachmentField: attachmentFieldValue(t, public.ID, appFile.ID)},
 	})
 	must(t, err)
@@ -372,7 +372,7 @@ func TestAttachmentDetachAndRecycleBinRestoreOnPostgres(t *testing.T) {
 	keptBody, removedBody := []byte("保留材料"), []byte("移除材料")
 	kept := uploadAPITestAttachment(t, db, store, world, admin, project.ID, "keep.txt", keptBody)
 	removed := uploadAPITestAttachment(t, db, store, world, admin, project.ID, "remove.txt", removedBody)
-	item, err := world.WorkItems.CreateRecord(ctx, actor, project.ID, workitemkit.CreateWorkItemInput{
+	item, err := world.WorkItems.CreateRecord(ctx, actor, project.ID, workitemcontract.CreateWorkItemInput{
 		TypeID: attachmentTypeID, Title: "包含附件",
 		Values: map[string]json.RawMessage{
 			requiredAttachmentField: attachmentFieldValue(t, kept.ID),
@@ -382,7 +382,7 @@ func TestAttachmentDetachAndRecycleBinRestoreOnPostgres(t *testing.T) {
 	must(t, err)
 	oldLink, err := world.WorkItems.DownloadWorkItemAttachment(ctx, actor, project.ID, item.ID, removed.ID)
 	must(t, err)
-	item, err = world.WorkItems.UpdateRecord(ctx, actor, project.ID, item.ID, workitemkit.UpdateRecordTxInput{Revision: item.Revision,
+	item, err = world.WorkItems.UpdateRecord(ctx, actor, project.ID, item.ID, workitemcontract.UpdateRecordTxInput{Revision: item.Revision,
 		Values: map[string]json.RawMessage{optionalAttachmentField: attachmentFieldValue(t)},
 	})
 	must(t, err)
@@ -390,7 +390,7 @@ func TestAttachmentDetachAndRecycleBinRestoreOnPostgres(t *testing.T) {
 	if body := attachmentfixture.Download(t, oldLink.Download); !bytes.Equal(body, removedBody) {
 		t.Fatal("detaching invalidated the old signed transfer before expiration")
 	}
-	_, err = world.WorkItems.UpdateRecord(ctx, actor, project.ID, item.ID, workitemkit.UpdateRecordTxInput{Revision: item.Revision,
+	_, err = world.WorkItems.UpdateRecord(ctx, actor, project.ID, item.ID, workitemcontract.UpdateRecordTxInput{Revision: item.Revision,
 		Values: map[string]json.RawMessage{optionalAttachmentField: attachmentFieldValue(t, removed.ID)},
 	})
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_attachment_reference")
@@ -478,11 +478,11 @@ func TestPinnedAttachmentCompatibilityOnPostgres(t *testing.T) {
 			saved := fieldTemplateDefinition(t, repo, admin, initialRelease)
 			project, err := createAPITestProjectFromTemplate(t, ctx, repo, admin, configmodel.CreateProjectInput{Name: tc.name, SpaceID: space.ID}, initialRelease)
 			must(t, err)
-			item, err := repo.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, workitemkit.CreateWorkItemInput{TypeID: typeID, Title: "仍待提交附件的固定表单",
+			item, err := repo.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, workitemcontract.CreateWorkItemInput{TypeID: typeID, Title: "仍待提交附件的固定表单",
 				RoleAssignments: map[string][]string{"reviewer": {admin.MemberID}}}, "")
 			must(t, err)
 			act := func(node string, attempt int, action string, values map[string]json.RawMessage) (configmodel.RecordNodeFlow, error) {
-				input := workitemkit.RecordNodeActionInput{Revision: automationNodeActionRevision(t, repo, admin, project.ID, item.ID, node), Attempt: attempt, Action: action, Values: values}
+				input := workitemcontract.RecordNodeActionInput{Revision: automationNodeActionRevision(t, repo, admin, project.ID, item.ID, node), Attempt: attempt, Action: action, Values: values}
 				if action == "return" {
 					input.TargetNodeID, input.Reason = "verify", "重新提交分支材料"
 				}
@@ -495,16 +495,16 @@ func TestPinnedAttachmentCompatibilityOnPostgres(t *testing.T) {
 				item.Revision = flow.Revision
 				flow, err = act("verify", 1, "confirm", map[string]json.RawMessage{fieldID: attachmentFieldValue(t, initial.ID)})
 				must(t, err)
-				item, err = repo.WorkItems.UpdateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, item.ID, workitemkit.UpdateRecordTxInput{Revision: flow.Revision,
+				item, err = repo.WorkItems.UpdateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, item.ID, workitemcontract.UpdateRecordTxInput{Revision: flow.Revision,
 					Values: map[string]json.RawMessage{fieldID: json.RawMessage(`null`)},
 				})
 				must(t, err)
 			}
-			var prefilled workitemkit.Record
-			var retainedAttachment workitemkit.WorkItemAttachment
+			var prefilled workitemcontract.Record
+			var retainedAttachment workitemcontract.WorkItemAttachment
 			if tc.archived {
 				retainedAttachment = uploadAPITestAttachment(t, db, store, repo, admin, project.ID, "历史表单已上传.txt", []byte("归档前的材料"))
-				prefilled, err = repo.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, workitemkit.CreateWorkItemInput{TypeID: typeID, Title: "归档前已填写审核附件",
+				prefilled, err = repo.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, workitemcontract.CreateWorkItemInput{TypeID: typeID, Title: "归档前已填写审核附件",
 					Values: map[string]json.RawMessage{fieldID: attachmentFieldValue(t, retainedAttachment.ID)}}, "")
 				must(t, err)
 				prefilled, err = repo.WorkItems.SetRecordArchived(ctx, workItemActorForAPITest(t, admin), project.ID, prefilled.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, prefilled.ID), true)
@@ -546,11 +546,11 @@ func TestPinnedAttachmentCompatibilityOnPostgres(t *testing.T) {
 				must(t, err)
 				assertAttachmentTestMissing(t, repo, admin, project.ID, prefilled.ID, retainedAttachment.ID)
 				next := done
-				_, err = repo.WorkItems.UpdateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, prefilled.ID, workitemkit.UpdateRecordTxInput{Revision: prefilled.Revision, Status: &next,
+				_, err = repo.WorkItems.UpdateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, prefilled.ID, workitemcontract.UpdateRecordTxInput{Revision: prefilled.Revision, Status: &next,
 					TransitionValues: map[string]json.RawMessage{fieldID: json.RawMessage(`null`)},
 				})
 				requireDomainError(t, err, http.StatusBadRequest, "invalid_attachment_reference")
-				completed, err := repo.WorkItems.UpdateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, prefilled.ID, workitemkit.UpdateRecordTxInput{Revision: prefilled.Revision, Status: &next})
+				completed, err := repo.WorkItems.UpdateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, prefilled.ID, workitemcontract.UpdateRecordTxInput{Revision: prefilled.Revision, Status: &next})
 				must(t, err)
 				if completed.Status != done {
 					t.Fatalf("retired pinned form did not accept the previously bound attachment: %+v", completed)
@@ -572,7 +572,7 @@ func TestPinnedAttachmentCompatibilityOnPostgres(t *testing.T) {
 				}
 				if tc.deleted {
 					must(t, repo.WorkItems.DeleteRecord(ctx, workItemActorForAPITest(t, admin), project.ID, item.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, item.ID)))
-					bin, err := repo.WorkItems.RecordRecycleBin(ctx, workItemActorForAPITest(t, admin), project.ID, workitemkit.RecordPageQuery{})
+					bin, err := repo.WorkItems.RecordRecycleBin(ctx, workItemActorForAPITest(t, admin), project.ID, workitemcontract.RecordPageQuery{})
 					must(t, err)
 					if len(bin.Items) != 1 || bin.Items[0].ID != item.ID || !bin.Items[0].Revision.Valid() || bin.Items[0].ArchivedAt != nil {
 						t.Fatalf("delete did not create the expected non-archived tombstone: %+v", bin.Items)
@@ -587,7 +587,7 @@ func TestPinnedAttachmentCompatibilityOnPostgres(t *testing.T) {
 					must(t, err)
 					_, err = repo.WorkItems.RestoreRecordFromRecycleBin(ctx, workItemActorForAPITest(t, admin), project.ID, item.ID, deleted.Revision)
 					requireDomainError(t, err, http.StatusConflict, blockedCode)
-					bin, err = repo.WorkItems.RecordRecycleBin(ctx, workItemActorForAPITest(t, admin), project.ID, workitemkit.RecordPageQuery{})
+					bin, err = repo.WorkItems.RecordRecycleBin(ctx, workItemActorForAPITest(t, admin), project.ID, workitemcontract.RecordPageQuery{})
 					must(t, err)
 					if len(bin.Items) != 1 || bin.Items[0] != deleted {
 						t.Fatalf("blocked recovery changed the tombstone: before %+v, after %+v", deleted, bin.Items)
@@ -600,7 +600,7 @@ func TestPinnedAttachmentCompatibilityOnPostgres(t *testing.T) {
 					if recovered.Revision == deleted.Revision || item.WorkItemRevision != recovered.Revision || item.ArchivedAt != nil {
 						t.Fatalf("compatible recovery did not reactivate the original revision lineage: %+v, %+v", recovered, item)
 					}
-					history, err := repo.WorkItems.RecordHistory(ctx, workItemActorForAPITest(t, admin), project.ID, item.ID, workitemkit.RecordPageQuery{})
+					history, err := repo.WorkItems.RecordHistory(ctx, workItemActorForAPITest(t, admin), project.ID, item.ID, workitemcontract.RecordPageQuery{})
 					must(t, err)
 					var recoveredEvents int
 					for _, event := range history.Items {
@@ -644,10 +644,10 @@ func TestPinnedAttachmentCompatibilityOnPostgres(t *testing.T) {
 				}
 			} else {
 				next := done
-				_, err = repo.WorkItems.UpdateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, item.ID, workitemkit.UpdateRecordTxInput{Revision: item.Revision, Status: &next})
+				_, err = repo.WorkItems.UpdateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, item.ID, workitemcontract.UpdateRecordTxInput{Revision: item.Revision, Status: &next})
 				requireDomainError(t, err, http.StatusBadRequest, "transition_required_field")
 				_, err = repo.WorkItems.UpdateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, item.ID,
-					workitemkit.UpdateRecordTxInput{Revision: item.Revision, Status: &next, TransitionValues: values})
+					workitemcontract.UpdateRecordTxInput{Revision: item.Revision, Status: &next, TransitionValues: values})
 				must(t, err)
 			}
 			final, err := repo.WorkItems.Record(ctx, workItemActorForAPITest(t, admin), project.ID, item.ID)

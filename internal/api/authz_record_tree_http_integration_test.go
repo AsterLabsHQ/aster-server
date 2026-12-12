@@ -8,23 +8,23 @@ import (
 	"slices"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	queryviews "ones.local/backend/internal/app/query/views"
+	"ones.local/backend/internal/contracts/viewscontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	domain "ones.local/backend/internal/domain/openplatform"
 	domainworkitem "ones.local/backend/internal/domain/workitem"
-	queryviews "ones.local/backend/internal/query/views"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/viewskit"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/kernel/configmodel"
+	"ones.local/backend/internal/tools/testworld"
 )
 
 type treeHTTPPage struct {
 	Rows []struct {
-		Record      workitemkit.WorkItemQuerySnapshot `json:"record"`
-		Level       int                               `json:"level"`
-		ParentID    string                            `json:"parentId"`
-		ChildCount  int64                             `json:"childCount"`
-		HasChildren bool                              `json:"hasChildren"`
-		Context     bool                              `json:"context"`
+		Record      workitemcontract.WorkItemQuerySnapshot `json:"record"`
+		Level       int                                    `json:"level"`
+		ParentID    string                                 `json:"parentId"`
+		ChildCount  int64                                  `json:"childCount"`
+		HasChildren bool                                   `json:"hasChildren"`
+		Context     bool                                   `json:"context"`
 	} `json:"rows"`
 	NextCursor   string                             `json:"nextCursor"`
 	ViewRevision queryviews.ProjectViewReadRevision `json:"viewRevision"`
@@ -43,7 +43,7 @@ func TestAuthorizationProjectAndRelatedTreeHTTPNoninterferenceOnPostgres(t *test
 	definition.HierarchyTrees = []configmodel.ProjectHierarchyTree{{ID: treeID, Name: "需求树", RootTypeID: kind,
 		Levels: []configmodel.ProjectHierarchyTreeLevel{{Kind: "hierarchy", TypeID: kind, RelationID: relation}}}}
 	columns := []string{"rank-world", "notes-world"}
-	settings := &viewskit.ProjectTreeViewSettings{TreeID: treeID, Depth: 2, RootSort: "title_asc", Levels: []viewskit.ProjectTreeViewLevel{
+	settings := &viewscontract.ProjectTreeViewSettings{TreeID: treeID, Depth: 2, RootSort: "title_asc", Levels: []viewscontract.ProjectTreeViewLevel{
 		{Level: 2, Sort: "title_asc", Columns: &columns},
 	}}
 	formIndex := slices.IndexFunc(definition.Forms, func(form configmodel.ProjectForm) bool { return form.ID == "ticket-detail" })
@@ -63,17 +63,17 @@ func TestAuthorizationProjectAndRelatedTreeHTTPNoninterferenceOnPostgres(t *test
 		configmodel.SaveProjectDefinitionDraftInput{Revision: draft.Revision, BaseProjectRevision: draft.BaseProjectRevision, Configuration: definition})).require(t)
 	authzWorldResult(world.definitions.PublishProjectDefinitionDraft(world.ctx, world.adminActor, world.project.ID,
 		configmodel.PublishProjectDefinitionDraftInput{Revision: draft.Revision, BaseProjectRevision: draft.BaseProjectRevision})).require(t)
-	saved := viewskit.ViewInput{Name: "共享需求树", Visibility: "shared", TypeID: kind, Mode: "tree", Tree: settings, Columns: &columns}
-	view := configurationHTTPDecode[viewskit.ProjectViewSettings](world.http, http.MethodPost, projectPath+"/views", world.owner, saved, http.StatusCreated)
+	saved := viewscontract.ViewInput{Name: "共享需求树", Visibility: "shared", TypeID: kind, Mode: "tree", Tree: settings, Columns: &columns}
+	view := configurationHTTPDecode[viewscontract.ProjectViewSettings](world.http, http.MethodPost, projectPath+"/views", world.owner, saved, http.StatusCreated)
 	queryPath := projectPath + "/views/" + view.ID + "/records:query-tree"
 	anchor := world.ticket("A visible anchor", note, "1", false)
 	orphan := world.ticket("B visible root", note, "2", false)
 	first := world.ticket("C visible child", note, "3", false)
 	second := world.ticket("D visible child", note, "4", false)
-	link := func(parent, child workitemkit.Record) {
+	link := func(parent, child workitemcontract.Record) {
 		t.Helper()
 		world.http.request(http.MethodPost, projectPath+"/links", world.owner,
-			workitemkit.Link{RelationID: relation, SourceID: parent.ID, TargetID: child.ID}, http.StatusCreated)
+			workitemcontract.Link{RelationID: relation, SourceID: parent.ID, TargetID: child.ID}, http.StatusCreated)
 	}
 	link(anchor, first)
 	link(anchor, second)
@@ -143,17 +143,17 @@ func TestAuthorizationProjectAndRelatedTreeHTTPNoninterferenceOnPostgres(t *test
 
 	type detailTreeHTTPPage struct {
 		Tree           *treeHTTPPage                          `json:"tree"`
-		AnchorRevision workitemkit.WorkItemRevision           `json:"anchorRevision"`
+		AnchorRevision workitemcontract.WorkItemRevision      `json:"anchorRevision"`
 		Items          []domainworkitem.RecordRelatedViewItem `json:"items"`
 	}
 	anchorRevision := configurationHTTPDecode[domainworkitem.WorkItemSnapshot](world.http, http.MethodGet, anchorPath, world.reader, nil, http.StatusOK).Revision
 	anchored := configurationHTTPDecode[detailTreeHTTPPage](world.http, http.MethodPost, detailPath, world.reader,
-		workitemkit.RecordRelatedViewQuery{ExpandDepth: 1}, http.StatusOK)
+		workitemcontract.RecordRelatedViewQuery{ExpandDepth: 1}, http.StatusOK)
 	if anchored.Tree == nil || len(anchored.Tree.Rows) != 1 || anchored.Tree.Rows[0].Record.ID != anchor.ID ||
 		anchored.Tree.Rows[0].ChildCount != 2 || len(anchored.Items) != 0 || anchored.AnchorRevision != anchorRevision {
 		t.Fatalf("configured detail view did not expose just its authorized anchor: %+v", anchored)
 	}
-	input := workitemkit.RecordRelatedViewQuery{RecordPageQuery: viewskit.RecordPageQuery{Limit: 1}, ParentID: anchor.ID, ParentLevel: 1}
+	input := workitemcontract.RecordRelatedViewQuery{RecordPageQuery: viewscontract.RecordPageQuery{Limit: 1}, ParentID: anchor.ID, ParentLevel: 1}
 	children := configurationHTTPDecode[detailTreeHTTPPage](world.http, http.MethodPost, detailPath, world.reader, input, http.StatusOK)
 	if children.Tree == nil || len(children.Tree.Rows) != 1 || children.Tree.Rows[0].Record.ID != first.ID ||
 		children.Tree.Rows[0].ParentID != anchor.ID || children.Tree.NextCursor == "" ||
@@ -177,7 +177,7 @@ func TestAuthorizationProjectAndRelatedTreeHTTPNoninterferenceOnPostgres(t *test
 		}
 	}
 	saved.Visibility = "private"
-	private := configurationHTTPDecode[viewskit.ProjectViewSettings](world.http, http.MethodPost, projectPath+"/views", world.owner, saved, http.StatusCreated)
+	private := configurationHTTPDecode[viewscontract.ProjectViewSettings](world.http, http.MethodPost, projectPath+"/views", world.owner, saved, http.StatusCreated)
 	world.http.expectProblem(http.MethodPost, projectPath+"/views/"+private.ID+"/records:query-tree", appAuth, queryviews.TreeQuery{}, http.StatusNotFound, "view_not_found")
 	if appCursor == "" {
 		t.Fatal("application has no pre-revocation cursor")

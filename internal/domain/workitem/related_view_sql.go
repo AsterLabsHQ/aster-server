@@ -7,9 +7,9 @@ import (
 	"errors"
 	"slices"
 
-	"ones.local/backend/internal/authzsql"
-	"ones.local/backend/internal/definitionkit/configmodel"
-	"ones.local/backend/internal/viewskit"
+	"ones.local/backend/internal/contracts/viewscontract"
+	"ones.local/backend/internal/kernel/authzsql"
+	"ones.local/backend/internal/kernel/configmodel"
 )
 
 type relatedViewSourceBatch struct {
@@ -55,7 +55,7 @@ func workflowIDsJSONParam(ids []string) (any, error) {
 }
 
 func buildRelatedViewSourceBatch(sources []detailRelatedSource, targets []RelatedViewAttachTarget, definitions []configmodel.ProjectRelatedViewColumn,
-	bindings viewskit.RelatedViewBindings,
+	bindings viewscontract.RelatedViewBindings,
 ) (relatedViewSourceBatch, error) {
 	var batch relatedViewSourceBatch
 	for i, source := range sources {

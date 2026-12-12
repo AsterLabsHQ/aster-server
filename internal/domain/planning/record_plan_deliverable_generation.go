@@ -8,16 +8,16 @@ import (
 	"maps"
 	"slices"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
-	"ones.local/backend/internal/planningkit"
+	"ones.local/backend/internal/contracts/planningcontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	platformid "ones.local/backend/internal/platform/id"
-	"ones.local/backend/internal/workitemkit"
 )
 
-const maxGeneratedPlanDeliverables = planningkit.MaxGeneratedPlanDeliverables
+const maxGeneratedPlanDeliverables = planningcontract.MaxGeneratedPlanDeliverables
 
 type deliverableSource struct {
-	record            workitemkit.Record
+	record            workitemcontract.Record
 	isTask            bool
 	configRevision    int64
 	nodeFlow          *configmodel.ProjectNodeFlow
@@ -32,7 +32,7 @@ type planDeliverableBinding struct {
 
 func planDeliverableGenerationAppliesTo(entry configmodel.ProjectPlanDeliverableGeneration, values map[string]json.RawMessage) bool {
 	for _, condition := range entry.Conditions {
-		if !workitemkit.NodeConditionMatches(condition, values) {
+		if !workitemcontract.NodeConditionMatches(condition, values) {
 			return false
 		}
 	}
@@ -43,10 +43,10 @@ func checkPlanDeliverableGenerationConditions(config configmodel.ProjectDefiniti
 	if len(entry.Conditions) == 0 {
 		return nil
 	}
-	fields := workitemkit.ProjectTypeFields(config, source)
+	fields := workitemcontract.ProjectTypeFields(config, source)
 	for _, condition := range entry.Conditions {
 		field, bound := fields[condition.FieldID]
-		if !bound || workitemkit.ValidateRecordFieldValue(field, condition.Equals) != nil {
+		if !bound || workitemcontract.ValidateRecordFieldValue(field, condition.Equals) != nil {
 			return invalid("invalid_project_plan_deliverable_condition", "生成条件须引用来源工作项类型已绑定的字段及其有效取值")
 		}
 		if slices.ContainsFunc(source.FieldBindings, func(binding configmodel.ProjectFieldBinding) bool {
@@ -119,16 +119,16 @@ func generateRecordPlanDeliverablesAtEpoch(ctx context.Context, access planAcces
 	return nil
 }
 
-func (binding planDeliverableBinding) recordInput(remaining *int) (workitemkit.CreateWorkItemInput, error) {
+func (binding planDeliverableBinding) recordInput(remaining *int) (workitemcontract.CreateWorkItemInput, error) {
 	if *remaining == 0 {
-		return workitemkit.CreateWorkItemInput{}, conflict("plan_deliverable_generation_limit", "此次创建关联的交付物过多，请调整工作项配置")
+		return workitemcontract.CreateWorkItemInput{}, conflict("plan_deliverable_generation_limit", "此次创建关联的交付物过多，请调整工作项配置")
 	}
 	*remaining -= 1
-	title, err := workitemkit.NormalizeTitle(binding.Title)
+	title, err := workitemcontract.NormalizeTitle(binding.Title)
 	if err != nil {
-		return workitemkit.CreateWorkItemInput{}, err
+		return workitemcontract.CreateWorkItemInput{}, err
 	}
-	return workitemkit.CreateWorkItemInput{
+	return workitemcontract.CreateWorkItemInput{
 		TypeID:     binding.TargetTypeID,
 		WorkflowID: binding.WorkflowID,
 		Title:      title,
@@ -137,26 +137,26 @@ func (binding planDeliverableBinding) recordInput(remaining *int) (workitemkit.C
 }
 
 func createRecordPlanDeliverable(ctx context.Context, access planAccess, source deliverableSource, epoch int64,
-	binding planDeliverableBinding, remaining *int) (workitemkit.Record, error) {
+	binding planDeliverableBinding, remaining *int) (workitemcontract.Record, error) {
 	input, err := binding.recordInput(remaining)
 	if err != nil {
-		return workitemkit.Record{}, err
+		return workitemcontract.Record{}, err
 	}
 	pipeline, err := access.requireWorkItemPipeline()
 	if err != nil {
-		return workitemkit.Record{}, err
+		return workitemcontract.Record{}, err
 	}
 	accessCtx := access.workItemAccess()
-	staged, err := pipeline.StageRecordCreationTx(ctx, access.tx, workitemkit.CreateRecordTxRequest{
+	staged, err := pipeline.StageRecordCreationTx(ctx, access.tx, workitemcontract.CreateRecordTxRequest{
 		Access:         accessCtx,
 		ConfigRevision: source.configRevision,
 		Input:          input,
 	}, true)
 	if err != nil {
-		return workitemkit.Record{}, err
+		return workitemcontract.Record{}, err
 	}
 	if staged.IsTask {
-		return workitemkit.Record{}, invalidGeneratedTaskDeliverable()
+		return workitemcontract.Record{}, invalidGeneratedTaskDeliverable()
 	}
 	workflowID := ""
 	if binding.nodeID != "" {
@@ -175,11 +175,11 @@ func createRecordPlanDeliverable(ctx context.Context, access planAccess, source 
 		access.tenantID(), access.projectID, source.record.ID, binding.nodeID, workflowID, epoch,
 		binding.ID, source.configRevision, staged.Record.ID, binding.RequireCompletion, binding.ConclusionNodeID,
 		conclusionWorkflowID, conclusionFlowConfigRevision, binding.ElementKey, binding.Trimmable, binding.RequireConclusion); err != nil {
-		return workitemkit.Record{}, err
+		return workitemcontract.Record{}, err
 	}
 	staged.DeliverableBudget = remaining
 	if err := pipeline.FinishRecordCreationTx(ctx, access.tx, accessCtx, staged, true); err != nil {
-		return workitemkit.Record{}, err
+		return workitemcontract.Record{}, err
 	}
 	return staged.Record, nil
 }
@@ -203,7 +203,7 @@ func validatePlanDeliverableGeneration(ctx context.Context, access planAccess, s
 		if err != nil {
 			return err
 		}
-		prepared, err := pipeline.PrepareRecordCreationTx(ctx, access.tx, workitemkit.CreateRecordTxRequest{
+		prepared, err := pipeline.PrepareRecordCreationTx(ctx, access.tx, workitemcontract.CreateRecordTxRequest{
 			Access:         accessCtx,
 			ConfigRevision: source.configRevision,
 			Input:          input,
@@ -238,7 +238,7 @@ func validatePlanDeliverableGeneration(ctx context.Context, access planAccess, s
 	return nil
 }
 
-func (access planAccess) checkAutomationRecordAudience(ctx context.Context, record workitemkit.Record) error {
+func (access planAccess) checkAutomationRecordAudience(ctx context.Context, record workitemcontract.Record) error {
 	attributes, err := json.Marshal(record.Values)
 	if err != nil {
 		return err
@@ -266,7 +266,7 @@ func missingReviewElementKey() error {
 	return missing("review_element_not_found", "当前工作流版本中没有可用的共享评审要素")
 }
 
-func prepareAddReviewElementDeliverable(ctx context.Context, access planAccess, source workitemkit.Record, flowConfigRevision, workflowEpoch int64,
+func prepareAddReviewElementDeliverable(ctx context.Context, access planAccess, source workitemcontract.Record, flowConfigRevision, workflowEpoch int64,
 	node configmodel.ProjectWorkflowNode, elementKey string,
 ) (func(context.Context) (string, error), error) {
 	definition, err := loadProjectDefinitionSnapshot(ctx, access.tx, access.tenantID(), access.projectID, flowConfigRevision)
@@ -284,7 +284,7 @@ func prepareAddReviewElementDeliverable(ctx context.Context, access planAccess, 
 			entry = plan.Generate[index]
 		}
 	}
-	kind, err := workitemkit.ConfiguredProjectType(definition, source.TypeID)
+	kind, err := workitemcontract.ConfiguredProjectType(definition, source.TypeID)
 	if err != nil {
 		return nil, err
 	}
@@ -316,7 +316,7 @@ func recoverTrimmedRecordReviewElement(ctx context.Context, access planAccess, d
 	err := tx.QueryRowContext(ctx, `WITH candidate AS (
 		SELECT g.source_id,r.deleted_at IS NULL AND r.archived_at IS NULL
 			AND (g.source_config_revision,g.source_workflow_id,g.source_workflow_epoch)
-				=(r.flow_config_revision,r.flow_key,`+workitemkit.RecordWorkflowEpochForRecordSQL+`)
+				=(r.flow_config_revision,r.flow_key,`+workitemcontract.RecordWorkflowEpochForRecordSQL+`)
 			AND COALESCE(attempt.snapshot->>'state'='active',false) AS rebind
 		FROM record_plan_generated_deliverables g
 		JOIN records r ON (r.tenant_id,r.project_id,r.id)=(g.tenant_id,g.project_id,g.source_id)

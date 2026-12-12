@@ -6,14 +6,14 @@ import (
 	"testing"
 	"time"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/planningcontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/planning"
-	"ones.local/backend/internal/planningkit"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestSQ6CreateDateRulesAndScheduleApplyShareAnIncidentGraphFenceOnPostgres(t *testing.T) {
@@ -38,14 +38,14 @@ func TestSQ6CreateDateRulesAndScheduleApplyShareAnIncidentGraphFenceOnPostgres(t
 			projectInput := configmodel.CreateProjectInput{Name: "Source plan", SpaceID: space.ID, TemplateID: release.ID, TemplateRevision: release.Revision}
 			upstream, err := repo.Definition.CreateProject(ctx, author, projectInput)
 			must(t, err)
-			source, err := repo.WorkItems.CreateRecord(ctx, actor, upstream.ID, workitemkit.CreateWorkItemInput{
+			source, err := repo.WorkItems.CreateRecord(ctx, actor, upstream.ID, workitemcontract.CreateWorkItemInput{
 				TypeID: "source-task", Title: "Dated source",
-				Schedule: &workitemkit.Schedule{StartDate: "2026-12-07", DueDate: "2026-12-07"},
+				Schedule: &workitemcontract.Schedule{StartDate: "2026-12-07", DueDate: "2026-12-07"},
 			}, "")
 			must(t, err)
 			projectInput.Name = "Target project"
-			projectInput.CrossProjectDateRuleBindings = []planningkit.ProjectCrossProjectDateRuleBinding{{
-				WorkflowID: workflow.ID, Key: "upstream", CrossProjectPlanEndpoint: planningkit.CrossProjectPlanEndpoint{
+			projectInput.CrossProjectDateRuleBindings = []planningcontract.ProjectCrossProjectDateRuleBinding{{
+				WorkflowID: workflow.ID, Key: "upstream", CrossProjectPlanEndpoint: planningcontract.CrossProjectPlanEndpoint{
 					ProjectID: upstream.ID, RootRecordID: source.ID, ActivityID: "record:" + source.ID,
 				},
 			}}
@@ -67,11 +67,11 @@ func TestSQ6CreateDateRulesAndScheduleApplyShareAnIncidentGraphFenceOnPostgres(t
 			defer barrier.Rollback()
 			var pid int
 			must(t, barrier.QueryRowContext(ctx, `SELECT pg_backend_pid()`).Scan(&pid))
-			created := make(chan workitemkit.Record, 1)
+			created := make(chan workitemcontract.Record, 1)
 			startCreate := func() <-chan error {
 				done := make(chan error, 1)
 				go func() {
-					item, err := repo.WorkItems.CreateWorkItem(ctx, actor, target.ID, workitemkit.CreateWorkItemInput{
+					item, err := repo.WorkItems.CreateWorkItem(ctx, actor, target.ID, workitemcontract.CreateWorkItemInput{
 						TypeID: "delivery", Title: "Schedule-linked work item",
 					}, "graph-fence")
 					created <- item

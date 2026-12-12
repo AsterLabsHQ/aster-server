@@ -9,7 +9,7 @@ import (
 	"errors"
 	"slices"
 
-	"ones.local/backend/internal/planningkit"
+	"ones.local/backend/internal/contracts/planningcontract"
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/platform/errs"
 )
@@ -26,15 +26,15 @@ const (
 
 // GetRecordNodePersonalPlan returns the caller-scoped planning projection and
 // optimistic concurrency tokens for a work item's manual workflow node.
-func (s *Service) GetRecordNodePersonalPlan(ctx context.Context, actor planningkit.Actor, projectID, recordID, nodeID string) (planningkit.RecordNodePersonalPlan, error) {
-	ctx = planningkit.WithWriter(ctx, s.Writer())
+func (s *Service) GetRecordNodePersonalPlan(ctx context.Context, actor planningcontract.Actor, projectID, recordID, nodeID string) (planningcontract.RecordNodePersonalPlan, error) {
+	ctx = planningcontract.WithWriter(ctx, s.Writer())
 	if !configIdentifier.MatchString(nodeID) {
-		return planningkit.RecordNodePersonalPlan{}, errs.Invalid("invalid_node_personal_plan", "请选择有效的流程节点")
+		return planningcontract.RecordNodePersonalPlan{}, errs.Invalid("invalid_node_personal_plan", "请选择有效的流程节点")
 	}
 	if s.personalPlan.LoadContext == nil {
-		return planningkit.RecordNodePersonalPlan{}, errors.New("planning personal plan collaborator is not configured")
+		return planningcontract.RecordNodePersonalPlan{}, errors.New("planning personal plan collaborator is not configured")
 	}
-	var result planningkit.RecordNodePersonalPlan
+	var result planningcontract.RecordNodePersonalPlan
 	err := s.tx.ReadOnly(ctx, func(tx *sql.Tx) error {
 		scope, err := loadRecordNodePersonalPlanScopeTx(ctx, tx, s.personalPlan, actor, projectID, recordID, nodeID, false)
 		if err != nil {
@@ -44,37 +44,37 @@ func (s *Service) GetRecordNodePersonalPlan(ctx context.Context, actor planningk
 		return err
 	})
 	if err != nil {
-		return planningkit.RecordNodePersonalPlan{}, err
+		return planningcontract.RecordNodePersonalPlan{}, err
 	}
 	return result, nil
 }
 
 // UpdateRecordNodePersonalPlan updates either a workflow node's planning mode
 // or the caller's own personal schedule in record_node_personal_plan_revisions.
-func (s *Service) UpdateRecordNodePersonalPlan(ctx context.Context, actor planningkit.Actor, projectID, recordID, nodeID string,
-	input planningkit.UpdateRecordNodePersonalPlanInput,
-) (planningkit.RecordNodePersonalPlan, error) {
-	ctx = planningkit.WithWriter(ctx, s.Writer())
+func (s *Service) UpdateRecordNodePersonalPlan(ctx context.Context, actor planningcontract.Actor, projectID, recordID, nodeID string,
+	input planningcontract.UpdateRecordNodePersonalPlanInput,
+) (planningcontract.RecordNodePersonalPlan, error) {
+	ctx = planningcontract.WithWriter(ctx, s.Writer())
 	if actor.IsApplication() {
-		return planningkit.RecordNodePersonalPlan{}, applicationOperationForbidden()
+		return planningcontract.RecordNodePersonalPlan{}, applicationOperationForbidden()
 	}
 	modeChange := input.Mode != ""
 	if !configIdentifier.MatchString(nodeID) || !input.RecordRevision.Valid() || !input.Revision.Valid() ||
 		modeChange == input.ScheduleSet || (!input.ScheduleSet && input.Schedule != nil) ||
-		(modeChange && input.Mode != planningkit.NodeScheduleModeNodeTotal && input.Mode != planningkit.NodeScheduleModePerPerson && input.Mode != planningkit.NodeScheduleModeDynamic) {
-		return planningkit.RecordNodePersonalPlan{}, errs.Invalid("invalid_node_personal_plan", "请提供有效修订号，并选择修改排期方式或个人排期")
+		(modeChange && input.Mode != planningcontract.NodeScheduleModeNodeTotal && input.Mode != planningcontract.NodeScheduleModePerPerson && input.Mode != planningcontract.NodeScheduleModeDynamic) {
+		return planningcontract.RecordNodePersonalPlan{}, errs.Invalid("invalid_node_personal_plan", "请提供有效修订号，并选择修改排期方式或个人排期")
 	}
-	schedule, err := planningkit.NormalizeSchedule(input.Schedule)
+	schedule, err := planningcontract.NormalizeSchedule(input.Schedule)
 	if err != nil {
-		return planningkit.RecordNodePersonalPlan{}, err
+		return planningcontract.RecordNodePersonalPlan{}, err
 	}
 	if input.Schedule != nil && schedule == nil {
-		return planningkit.RecordNodePersonalPlan{}, errs.Invalid("invalid_node_personal_plan", "个人排期须填写日期或预计工时，清空时提交空值")
+		return planningcontract.RecordNodePersonalPlan{}, errs.Invalid("invalid_node_personal_plan", "个人排期须填写日期或预计工时，清空时提交空值")
 	}
 	if s.personalPlan.LoadContext == nil {
-		return planningkit.RecordNodePersonalPlan{}, errors.New("planning personal plan collaborator is not configured")
+		return planningcontract.RecordNodePersonalPlan{}, errors.New("planning personal plan collaborator is not configured")
 	}
-	var result planningkit.RecordNodePersonalPlan
+	var result planningcontract.RecordNodePersonalPlan
 	err = s.tx.ReadWrite(ctx, func(tx *sql.Tx) error {
 		if err := lockTenantDirectoryTx(ctx, tx, actor.TenantID(), false); err != nil {
 			return err
@@ -124,19 +124,19 @@ func (s *Service) UpdateRecordNodePersonalPlan(ctx context.Context, actor planni
 			map[string]any{"nodeId": nodeID, "personalPlanRevision": scope.ledgerRevision, "recordRevision": scope.recordRevision}); err != nil {
 			return err
 		}
-		scope.plan.CanEditOwn = scope.plan.Mode == planningkit.NodeScheduleModePerPerson && slices.Contains(scope.owners, actor.MemberID())
+		scope.plan.CanEditOwn = scope.plan.Mode == planningcontract.NodeScheduleModePerPerson && slices.Contains(scope.owners, actor.MemberID())
 		result, err = scope.project(ctx, tx, actor, projectID, recordID, nodeID)
 		return err
 	})
 	if err != nil {
-		return planningkit.RecordNodePersonalPlan{}, err
+		return planningcontract.RecordNodePersonalPlan{}, err
 	}
 	return result, nil
 }
 
 type recordNodePersonalPlanScope struct {
-	plan               planningkit.RecordNodePersonalPlan
-	ctx                planningkit.PersonalPlanContext
+	plan               planningcontract.RecordNodePersonalPlan
+	ctx                planningcontract.PersonalPlanContext
 	owners             []string
 	recordRevision     int64
 	ledgerRevision     int64
@@ -144,8 +144,8 @@ type recordNodePersonalPlanScope struct {
 	ownScheduleChanges int64
 }
 
-func loadRecordNodePersonalPlanScopeTx(ctx context.Context, tx *sql.Tx, collaborators planningkit.PersonalPlanCollaborators,
-	actor planningkit.Actor, projectID, recordID, nodeID string, write bool,
+func loadRecordNodePersonalPlanScopeTx(ctx context.Context, tx *sql.Tx, collaborators planningcontract.PersonalPlanCollaborators,
+	actor planningcontract.Actor, projectID, recordID, nodeID string, write bool,
 ) (recordNodePersonalPlanScope, error) {
 	var result recordNodePersonalPlanScope
 	pctx, err := collaborators.LoadContext(ctx, tx, actor, projectID, recordID, nodeID, write)
@@ -166,12 +166,12 @@ func loadRecordNodePersonalPlanScopeTx(ctx context.Context, tx *sql.Tx, collabor
 		if err != nil {
 			return result, err
 		}
-		result.plan.CanEditOwn = result.plan.CanChangeMode && pctx.IsOwner && result.plan.Mode == planningkit.NodeScheduleModePerPerson
+		result.plan.CanEditOwn = result.plan.CanChangeMode && pctx.IsOwner && result.plan.Mode == planningcontract.NodeScheduleModePerPerson
 	}
 	return result, nil
 }
 
-func loadRecordNodePersonalPlanHeadTx(ctx context.Context, tx *sql.Tx, actor planningkit.Actor, projectID, recordID, nodeID string,
+func loadRecordNodePersonalPlanHeadTx(ctx context.Context, tx *sql.Tx, actor planningcontract.Actor, projectID, recordID, nodeID string,
 	scope *recordNodePersonalPlanScope,
 ) (string, error) {
 	var phase string
@@ -197,10 +197,10 @@ func loadRecordNodePersonalPlanHeadTx(ctx context.Context, tx *sql.Tx, actor pla
 	return phase, err
 }
 
-func (scope recordNodePersonalPlanScope) project(ctx context.Context, tx *sql.Tx, actor planningkit.Actor, projectID, recordID, nodeID string) (planningkit.RecordNodePersonalPlan, error) {
+func (scope recordNodePersonalPlanScope) project(ctx context.Context, tx *sql.Tx, actor planningcontract.Actor, projectID, recordID, nodeID string) (planningcontract.RecordNodePersonalPlan, error) {
 	plan, err := projectRecordNodePersonalPlanTx(ctx, tx, actor, projectID, recordID, nodeID, scope)
 	if err != nil {
-		return planningkit.RecordNodePersonalPlan{}, err
+		return planningcontract.RecordNodePersonalPlan{}, err
 	}
 	plan.Revision = ""
 	// RecordRevision already binds the caller and work item. Only mode history,
@@ -208,38 +208,38 @@ func (scope recordNodePersonalPlanScope) project(ctx context.Context, tx *sql.Tx
 	encoded, err := json.Marshal(struct {
 		Domain, NodeID                  string
 		ModeChanges, OwnScheduleChanges int64
-		Plan                            planningkit.RecordNodePersonalPlan
+		Plan                            planningcontract.RecordNodePersonalPlan
 	}{"work-item-node-personal-plan-v1", nodeID, scope.modeChanges, scope.ownScheduleChanges, plan})
 	if err != nil {
-		return planningkit.RecordNodePersonalPlan{}, err
+		return planningcontract.RecordNodePersonalPlan{}, err
 	}
 	digest := sha256.Sum256(encoded)
-	plan.Revision = planningkit.NodePersonalPlanRevision(hex.EncodeToString(digest[:]))
+	plan.Revision = planningcontract.NodePersonalPlanRevision(hex.EncodeToString(digest[:]))
 	return plan, nil
 }
 
-func projectRecordNodePersonalPlanTx(ctx context.Context, tx *sql.Tx, actor planningkit.Actor, projectID, recordID, nodeID string,
+func projectRecordNodePersonalPlanTx(ctx context.Context, tx *sql.Tx, actor planningcontract.Actor, projectID, recordID, nodeID string,
 	scope recordNodePersonalPlanScope,
-) (planningkit.RecordNodePersonalPlan, error) {
+) (planningcontract.RecordNodePersonalPlan, error) {
 	plan := scope.plan
 	plan.Summary, plan.OwnSchedule, plan.Dynamic, plan.ContributorCount = nil, nil, nil, 0
-	if plan.Mode == planningkit.NodeScheduleModeNodeTotal || plan.Mode == planningkit.NodeScheduleModeDynamic {
-		var baseline *planningkit.Schedule
+	if plan.Mode == planningcontract.NodeScheduleModeNodeTotal || plan.Mode == planningcontract.NodeScheduleModeDynamic {
+		var baseline *planningcontract.Schedule
 		if scope.ctx.LoadNodeBaseline != nil {
 			var err error
 			baseline, err = scope.ctx.LoadNodeBaseline(ctx)
 			if err != nil {
-				return planningkit.RecordNodePersonalPlan{}, err
+				return planningcontract.RecordNodePersonalPlan{}, err
 			}
 		}
 		plan.Summary = baseline
-		if plan.Mode == planningkit.NodeScheduleModeDynamic {
+		if plan.Mode == planningcontract.NodeScheduleModeDynamic {
 			if scope.ctx.ProjectDynamic == nil {
-				return planningkit.RecordNodePersonalPlan{}, errors.New("planning dynamic projection collaborator is not configured")
+				return planningcontract.RecordNodePersonalPlan{}, errors.New("planning dynamic projection collaborator is not configured")
 			}
 			summary, own, dynamic, err := scope.ctx.ProjectDynamic(ctx, baseline, scope.owners)
 			if err != nil {
-				return planningkit.RecordNodePersonalPlan{}, err
+				return planningcontract.RecordNodePersonalPlan{}, err
 			}
 			plan.Summary = summary
 			plan.OwnSchedule = own
@@ -252,10 +252,10 @@ func projectRecordNodePersonalPlanTx(ctx context.Context, tx *sql.Tx, actor plan
 	}
 	entries, err := loadRecordNodePlanContributionsTx(ctx, tx, actor.TenantID(), projectID, recordID, nodeID, scope.owners)
 	if err != nil {
-		return planningkit.RecordNodePersonalPlan{}, err
+		return planningcontract.RecordNodePersonalPlan{}, err
 	}
 	callerID := actorMemberID(actor)
-	var summary planningkit.Schedule
+	var summary planningcontract.Schedule
 	for _, entry := range entries {
 		if callerID != "" && callerID == entry.memberID {
 			own := entry.schedule
@@ -286,7 +286,7 @@ func projectRecordNodePersonalPlanTx(ctx context.Context, tx *sql.Tx, actor plan
 
 type recordNodePlanContribution struct {
 	memberID string
-	schedule planningkit.Schedule
+	schedule planningcontract.Schedule
 }
 
 func loadRecordNodePlanContributionsTx(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID, nodeID string,
@@ -313,8 +313,8 @@ func loadRecordNodePlanContributionsTx(ctx context.Context, tx *sql.Tx, tenantID
 	})
 }
 
-func insertRecordNodePersonalPlanRevisionTx(ctx context.Context, tx *sql.Tx, actor planningkit.Actor, projectID, recordID, nodeID string,
-	revision int64, mode, kind string, schedule *planningkit.Schedule,
+func insertRecordNodePersonalPlanRevisionTx(ctx context.Context, tx *sql.Tx, actor planningcontract.Actor, projectID, recordID, nodeID string,
+	revision int64, mode, kind string, schedule *planningcontract.Schedule,
 ) error {
 	start, due, estimate := schedule.Columns()
 	_, err := tx.ExecContext(ctx, `INSERT INTO record_node_personal_plan_revisions

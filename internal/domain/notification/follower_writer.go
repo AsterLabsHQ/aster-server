@@ -4,16 +4,16 @@ import (
 	"context"
 	"database/sql"
 
-	"ones.local/backend/internal/authzsql"
-	"ones.local/backend/internal/eventkit"
-	"ones.local/backend/internal/notificationkit"
+	"ones.local/backend/internal/contracts/notificationcontract"
+	"ones.local/backend/internal/kernel/authzsql"
+	"ones.local/backend/internal/kernel/events"
 	platformdb "ones.local/backend/internal/platform/db"
 )
 
 const followerNotificationKind = "followed_work_item"
 
 // AppendFollowerNotificationsTx selects the live audience before appending follower receipts.
-func AppendFollowerNotificationsTx(ctx context.Context, tx *sql.Tx, input notificationkit.FollowerWrite) error {
+func AppendFollowerNotificationsTx(ctx context.Context, tx *sql.Tx, input notificationcontract.FollowerWrite) error {
 	recipients, err := loadFollowerNotificationRecipients(ctx, tx, input, nil)
 	if err != nil || len(recipients) == 0 {
 		return err
@@ -37,7 +37,7 @@ func AppendFollowerNotificationsTx(ctx context.Context, tx *sql.Tx, input notifi
 	return writeFollowerNotifications(ctx, tx, input, recipients)
 }
 
-func loadFollowerNotificationRecipients(ctx context.Context, tx *sql.Tx, input notificationkit.FollowerWrite, candidates []string) ([]string, error) {
+func loadFollowerNotificationRecipients(ctx context.Context, tx *sql.Tx, input notificationcontract.FollowerWrite, candidates []string) ([]string, error) {
 	event := input.Event
 	statement := `SELECT followed.member_id FROM record_followers followed
 	JOIN records item ON (item.tenant_id,item.project_id,item.id)=(followed.tenant_id,followed.project_id,followed.record_id)
@@ -58,7 +58,7 @@ func loadFollowerNotificationRecipients(ctx context.Context, tx *sql.Tx, input n
 		AND CASE WHEN $5::boolean THEN (TRUE AND ` + authzsql.RowVisible(authzsql.Table("item"), authzsql.Ref("recipient.member_id"), authzsql.Ref("recipient.role='admin'"), authzsql.Deleted) +
 		`) ELSE (TRUE AND ` + authzsql.RowVisible(authzsql.Table("item"), authzsql.Ref("recipient.member_id"), authzsql.Ref("recipient.role='admin'"), authzsql.NotDeleted) + `) END
 	ORDER BY followed.member_id COLLATE "C"`
-	rows, err := tx.QueryContext(ctx, statement, event.TenantID, event.ProjectID, input.RecordID, event.ActorMemberID, event.Type == eventkit.RecordDeletedEvent, input.CommentID, candidates)
+	rows, err := tx.QueryContext(ctx, statement, event.TenantID, event.ProjectID, input.RecordID, event.ActorMemberID, event.Type == events.RecordDeletedEvent, input.CommentID, candidates)
 	if err != nil {
 		return nil, err
 	}
@@ -70,14 +70,14 @@ func loadFollowerNotificationRecipients(ctx context.Context, tx *sql.Tx, input n
 }
 
 // WriteFollowerNotificationsTx appends receipts for recipients selected under the caller transaction.
-func WriteFollowerNotificationsTx(ctx context.Context, tx *sql.Tx, input notificationkit.FollowerWrite, recipients []string) error {
+func WriteFollowerNotificationsTx(ctx context.Context, tx *sql.Tx, input notificationcontract.FollowerWrite, recipients []string) error {
 	if err := LockMemberNotificationRecipientsTx(ctx, tx, input.Event.TenantID, []string{input.Event.ProjectID}, recipients); err != nil {
 		return err
 	}
 	return writeFollowerNotifications(ctx, tx, input, recipients)
 }
 
-func writeFollowerNotifications(ctx context.Context, tx *sql.Tx, input notificationkit.FollowerWrite, recipients []string) error {
+func writeFollowerNotifications(ctx context.Context, tx *sql.Tx, input notificationcontract.FollowerWrite, recipients []string) error {
 	event := input.Event
 	ids, actionSeeds, err := newMemberNotificationAddresses(len(recipients), input.NodeID != "")
 	if err != nil {

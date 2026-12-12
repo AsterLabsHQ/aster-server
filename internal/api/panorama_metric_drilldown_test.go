@@ -7,9 +7,9 @@ import (
 	"strings"
 	"testing"
 
+	querymetrics "ones.local/backend/internal/app/query/metrics"
+	querypanorama "ones.local/backend/internal/app/query/panorama"
 	"ones.local/backend/internal/platform/errs"
-	querymetrics "ones.local/backend/internal/query/metrics"
-	querypanorama "ones.local/backend/internal/query/panorama"
 )
 
 type panoramaMetricDrilldownHTTPStore struct {

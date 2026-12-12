@@ -15,12 +15,12 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/stdlib"
 
-	"ones.local/backend/internal/authz"
+	"ones.local/backend/internal/contracts/searchcontract"
 	domainsearch "ones.local/backend/internal/domain/search"
+	"ones.local/backend/internal/kernel/authz"
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/platform/errs"
 	platformschema "ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/searchkit"
 )
 
 func openDomainSearchTestDB(t *testing.T, ctx context.Context) *sql.DB {
@@ -190,13 +190,13 @@ func TestSearchDomainWriterRecentAndReindexOnPostgres(t *testing.T) {
 		if err := writer.SeedDemoCatalogDocuments(ctx, tx, tenantID, projectID); err != nil {
 			return err
 		}
-		if err := writer.SyncRecordText(ctx, tx, tenantID, projectID, searchkit.RecordTextInput{
+		if err := writer.SyncRecordText(ctx, tx, tenantID, projectID, searchcontract.RecordTextInput{
 			ID: recID, TypeID: "bug", Title: "接口评审",
 			Values: map[string]json.RawMessage{"notes": json.RawMessage(`"**说明正文**"`)},
 		}, true, []string{"notes"}); err != nil {
 			return err
 		}
-		return writer.SyncRecordComment(ctx, tx, tenantID, projectID, searchkit.RecordCommentInput{
+		return writer.SyncRecordComment(ctx, tx, tenantID, projectID, searchcontract.RecordCommentInput{
 			RecordID: recID, CommentID: commentID, Body: "**评论要点**",
 		})
 	}); err != nil {
@@ -215,7 +215,7 @@ func TestSearchDomainWriterRecentAndReindexOnPostgres(t *testing.T) {
 
 	// Clearing comment body removes the comment fragment; RemoveRecordDocuments removes all record fragments.
 	if err := txManager.ReadWrite(ctx, func(tx *sql.Tx) error {
-		if err := writer.SyncRecordComment(ctx, tx, tenantID, projectID, searchkit.RecordCommentInput{
+		if err := writer.SyncRecordComment(ctx, tx, tenantID, projectID, searchcontract.RecordCommentInput{
 			RecordID: recID, CommentID: commentID, Body: "",
 		}); err != nil {
 			return err

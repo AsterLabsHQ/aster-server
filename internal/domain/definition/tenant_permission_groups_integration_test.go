@@ -10,13 +10,13 @@ import (
 	"testing"
 	"time"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/identity"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func exerciseTenantPermissionGroupManagement(t *testing.T, db *sql.DB, repo *projectfixture.World, admin testworld.Actor) {
@@ -193,14 +193,14 @@ func exerciseTenantPermissionGroupActions(t *testing.T, db *sql.DB, repo *projec
 	}
 	_, err = repo.Definition.SetProjectMember(ctx, definitionActorForTest(admin), project.ID, observer.MemberID, "viewer")
 	must(t, err)
-	create := workitemkit.CreateWorkItemInput{TypeID: "issue", Title: "需要权限组的审批项"}
+	create := workitemcontract.CreateWorkItemInput{TypeID: "issue", Title: "需要权限组的审批项"}
 	item, err := repo.WorkItems.CreateRecord(ctx, workItemActor(editor), project.ID, create, "group-member-create")
 	must(t, err)
-	node, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemkit.CreateWorkItemInput{
+	node, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemcontract.CreateWorkItemInput{
 		TypeID: "delivery", Title: "同样受权限组保护的节点流", RoleAssignments: map[string][]string{"lead": {editor.MemberID}},
 	}, "")
 	must(t, err)
-	private, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemkit.CreateWorkItemInput{TypeID: "private-entry", Title: "参与者范围继续生效"}, "")
+	private, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemcontract.CreateWorkItemInput{TypeID: "private-entry", Title: "参与者范围继续生效"}, "")
 	must(t, err)
 	credential := installLinkTestApplication(t, repo, admin, project, "权限组不可代替应用授权测试", "editor",
 		[]string{"work_items:read", "work_items:write"})
@@ -217,25 +217,25 @@ func exerciseTenantPermissionGroupActions(t *testing.T, db *sql.DB, repo *projec
 	_, err = repo.WorkItems.CreateRecord(ctx, workItemActor(app), project.ID, create, "app-not-elevated")
 	requireDomainError(t, err, http.StatusForbidden, groupActionDenied)
 	newTitle := "权限组成员更新"
-	_, err = repo.WorkItems.UpdateRecord(ctx, workItemActor(editor), project.ID, private.ID, workitemkit.UpdateRecordTxInput{Revision: private.Revision, Title: &newTitle})
+	_, err = repo.WorkItems.UpdateRecord(ctx, workItemActor(editor), project.ID, private.ID, workitemcontract.UpdateRecordTxInput{Revision: private.Revision, Title: &newTitle})
 	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
-	_, err = repo.WorkItems.UpdateRecord(ctx, workItemActor(editor), project.ID, item.ID, workitemkit.UpdateRecordTxInput{Revision: item.Revision,
+	_, err = repo.WorkItems.UpdateRecord(ctx, workItemActor(editor), project.ID, item.ID, workitemcontract.UpdateRecordTxInput{Revision: item.Revision,
 		Values: map[string]json.RawMessage{"evidence": json.RawMessage(`"仍不得写受限字段"`)},
 	})
 	requireDomainError(t, err, http.StatusForbidden, "field_write_forbidden")
 	closed := "closed"
-	_, err = repo.WorkItems.UpdateRecord(ctx, workItemActor(editor), project.ID, item.ID, workitemkit.UpdateRecordTxInput{Revision: item.Revision, Status: &closed})
+	_, err = repo.WorkItems.UpdateRecord(ctx, workItemActor(editor), project.ID, item.ID, workitemcontract.UpdateRecordTxInput{Revision: item.Revision, Status: &closed})
 	requireDomainError(t, err, http.StatusForbidden, "transition_role_required")
 	if after := countPermissionGroupWriteEffects(t, db, admin.TenantID, project.ID); after != before {
 		t.Fatalf("denied group operations wrote records, audit, outbox or batches: %v -> %v", before, after)
 	}
-	item, err = repo.WorkItems.UpdateRecord(ctx, workItemActor(editor), project.ID, item.ID, workitemkit.UpdateRecordTxInput{Revision: item.Revision, Title: &newTitle})
+	item, err = repo.WorkItems.UpdateRecord(ctx, workItemActor(editor), project.ID, item.ID, workitemcontract.UpdateRecordTxInput{Revision: item.Revision, Title: &newTitle})
 	must(t, err)
-	item, err = repo.WorkItems.UpdateRecord(ctx, workItemActor(admin), project.ID, item.ID, workitemkit.UpdateRecordTxInput{Revision: item.Revision,
+	item, err = repo.WorkItems.UpdateRecord(ctx, workItemActor(admin), project.ID, item.ID, workitemcontract.UpdateRecordTxInput{Revision: item.Revision,
 		RoleAssignments: map[string][]string{"qa": {editor.MemberID}},
 	})
 	must(t, err)
-	item, err = repo.WorkItems.UpdateRecord(ctx, workItemActor(editor), project.ID, item.ID, workitemkit.UpdateRecordTxInput{Revision: item.Revision, Status: &closed,
+	item, err = repo.WorkItems.UpdateRecord(ctx, workItemActor(editor), project.ID, item.ID, workitemcontract.UpdateRecordTxInput{Revision: item.Revision, Status: &closed,
 		TransitionValues: map[string]json.RawMessage{"evidence": json.RawMessage(`"同时通过权限组和固定审核角色"`)},
 	})
 	must(t, err)
@@ -250,12 +250,12 @@ func exerciseTenantPermissionGroupActions(t *testing.T, db *sql.DB, repo *projec
 		})
 		must(t, err)
 	}
-	nodeAction := workitemkit.RecordNodeActionInput{Revision: nodeActionFixtureRevision(t, repo.Nodes, editor, project.ID, node.ID, "intake"), Attempt: 1, Action: "confirm", Values: map[string]json.RawMessage{
+	nodeAction := workitemcontract.RecordNodeActionInput{Revision: nodeActionFixtureRevision(t, repo.Nodes, editor, project.ID, node.ID, "intake"), Attempt: 1, Action: "confirm", Values: map[string]json.RawMessage{
 		"extended": json.RawMessage(`false`),
 	}}
 	updateGroup(true, observer.MemberID)
 	before = countPermissionGroupWriteEffects(t, db, admin.TenantID, project.ID)
-	_, err = repo.WorkItems.UpdateRecord(ctx, workItemActor(editor), project.ID, item.ID, workitemkit.UpdateRecordTxInput{Revision: item.Revision, Title: &newTitle})
+	_, err = repo.WorkItems.UpdateRecord(ctx, workItemActor(editor), project.ID, item.ID, workitemcontract.UpdateRecordTxInput{Revision: item.Revision, Title: &newTitle})
 	requireDomainError(t, err, http.StatusForbidden, groupActionDenied)
 	_, err = repo.Nodes.ActOnRecordNode(ctx, workItemActor(editor), project.ID, node.ID, "intake", nodeAction)
 	requireDomainError(t, err, http.StatusForbidden, groupActionDenied)
@@ -263,7 +263,7 @@ func exerciseTenantPermissionGroupActions(t *testing.T, db *sql.DB, repo *projec
 	requireDomainError(t, err, http.StatusForbidden, groupActionDenied)
 	form, err := repo.WorkItems.RecordDetailForm(ctx, workItemActor(editor), project.ID, item.ID)
 	must(t, err)
-	if len(form.Fields) != 2 || slices.ContainsFunc(form.Fields, func(field workitemkit.RecordFormField) bool { return !field.ReadOnly }) {
+	if len(form.Fields) != 2 || slices.ContainsFunc(form.Fields, func(field workitemcontract.RecordFormField) bool { return !field.ReadOnly }) {
 		t.Fatalf("member removal did not immediately change editable form capabilities: %+v", form)
 	}
 	if after := countPermissionGroupWriteEffects(t, db, admin.TenantID, project.ID); after != before {
@@ -388,12 +388,12 @@ func exerciseGroupDataWriteRevocationOverlap(t *testing.T, db *sql.DB, repo *pro
 	must(t, err)
 	_, err = repo.Definition.SetProjectMember(ctx, definitionActorForTest(admin), project.ID, editor.MemberID, "editor")
 	must(t, err)
-	record, err := repo.WorkItems.CreateRecord(ctx, workItemActor(editor), project.ID, workitemkit.CreateWorkItemInput{
+	record, err := repo.WorkItems.CreateRecord(ctx, workItemActor(editor), project.ID, workitemcontract.CreateWorkItemInput{
 		TypeID: "field-restricted", Title: "可编辑金额", Values: map[string]json.RawMessage{"amount": json.RawMessage("10")},
 	}, "")
 	must(t, err)
 	assertPermissionGroupRevocationOverlap(t, db, editor, project.ID, fieldGroup.ID, http.StatusForbidden, "field_write_forbidden", func(ctx context.Context) error {
-		_, err := repo.WorkItems.UpdateRecord(ctx, workItemActor(editor), project.ID, record.ID, workitemkit.UpdateRecordTxInput{
+		_, err := repo.WorkItems.UpdateRecord(ctx, workItemActor(editor), project.ID, record.ID, workitemcontract.UpdateRecordTxInput{
 			Revision: record.Revision, Values: map[string]json.RawMessage{"amount": json.RawMessage("20")},
 		})
 		return err
@@ -403,13 +403,13 @@ func exerciseGroupDataWriteRevocationOverlap(t *testing.T, db *sql.DB, repo *pro
 	if after.Revision != record.Revision || string(after.Values["amount"]) != "10" {
 		t.Fatalf("field change committed after group revocation: %+v", after)
 	}
-	record, err = repo.WorkItems.CreateRecord(ctx, workItemActor(editor), project.ID, workitemkit.CreateWorkItemInput{
+	record, err = repo.WorkItems.CreateRecord(ctx, workItemActor(editor), project.ID, workitemcontract.CreateWorkItemInput{
 		TypeID: "type-restricted", Title: "可以访问此工作项",
 	}, "")
 	must(t, err)
 	assertPermissionGroupRevocationOverlap(t, db, editor, project.ID, typeGroup.ID, http.StatusNotFound, "record_not_found", func(ctx context.Context) error {
 		newTitle := "应拒绝的标题更新"
-		_, err := repo.WorkItems.UpdateRecord(ctx, workItemActor(editor), project.ID, record.ID, workitemkit.UpdateRecordTxInput{Revision: record.Revision, Title: &newTitle})
+		_, err := repo.WorkItems.UpdateRecord(ctx, workItemActor(editor), project.ID, record.ID, workitemcontract.UpdateRecordTxInput{Revision: record.Revision, Title: &newTitle})
 		return err
 	})
 	after, err = repo.WorkItems.Record(ctx, workItemActor(admin), project.ID, record.ID)

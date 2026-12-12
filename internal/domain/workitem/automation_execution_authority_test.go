@@ -7,34 +7,34 @@ import (
 	"errors"
 	"testing"
 
-	"ones.local/backend/internal/automationkit"
+	"ones.local/backend/internal/contracts/automationcontract"
 	"ones.local/backend/internal/platform/errs"
 )
 
 func TestAutomationActionRequiresItsTransactionRuleSourceAndMode(t *testing.T) {
-	actor := automationkit.Actor{TenantID: "tenant", AppID: "app", InstallationID: "installation"}
+	actor := automationcontract.Actor{TenantID: "tenant", AppID: "app", InstallationID: "installation"}
 	subject, err := actor.AuthorizationSubject()
 	if err != nil {
 		t.Fatal(err)
 	}
 	tx, otherTx := new(sql.Tx), new(sql.Tx)
 	values := map[string]json.RawMessage{"evidence": json.RawMessage(`"verified"`)}
-	rule := automationkit.AutomationRuleRevision{
+	rule := automationcontract.AutomationRuleRevision{
 		TenantID: actor.TenantID, AuthorizationID: 7,
-		AutomationRule: automationkit.AutomationRule{ID: "set", ProjectID: "project", Revision: 3,
-			InstallationID: actor.InstallationID, Trigger: automationkit.AutomationTrigger{TypeID: "bug"},
-			Action: automationkit.AutomationAction{Kind: "set_fields", Values: values}},
+		AutomationRule: automationcontract.AutomationRule{ID: "set", ProjectID: "project", Revision: 3,
+			InstallationID: actor.InstallationID, Trigger: automationcontract.AutomationTrigger{TypeID: "bug"},
+			Action: automationcontract.AutomationAction{Kind: "set_fields", Values: values}},
 	}
 	actionJSON, err := json.Marshal(rule.Action)
 	if err != nil {
 		t.Fatal(err)
 	}
-	execution := &automationkit.InstallationExecution{
+	execution := &automationcontract.InstallationExecution{
 		Tx: tx, Subject: subject, ProjectID: rule.ProjectID, ProjectRevision: 11,
 		AuthorizationID: rule.AuthorizationID, RuleID: rule.ID, RuleRevision: rule.Revision,
 		SourceTypeID: rule.Trigger.TypeID, ActionJSON: actionJSON,
 	}
-	ctx := automationkit.WithInstallationExecution(t.Context(), execution)
+	ctx := automationcontract.WithInstallationExecution(t.Context(), execution)
 	source := Record{ID: "019b76da-a800-7afb-8cc7-19e3a0ae7724", Revision: 5, TypeID: "bug"}
 	wrongRule := rule
 	wrongRule.Revision++
@@ -49,10 +49,10 @@ func TestAutomationActionRequiresItsTransactionRuleSourceAndMode(t *testing.T) {
 	bearer := actor
 	bearer.TokenDigest[0] = 1
 
-	prepareAction := func(ctx context.Context, tx *sql.Tx, actor automationkit.Actor, rule automationkit.AutomationRuleRevision, configRevision int64,
+	prepareAction := func(ctx context.Context, tx *sql.Tx, actor automationcontract.Actor, rule automationcontract.AutomationRuleRevision, configRevision int64,
 		source Record, runID string, dryRun bool,
-	) (context.Context, *automationkit.ActionExecution, error) {
-		command, err := automationkit.PrepareActionExecution(ctx, tx, actor, rule, configRevision,
+	) (context.Context, *automationcontract.ActionExecution, error) {
+		command, err := automationcontract.PrepareActionExecution(ctx, tx, actor, rule, configRevision,
 			automationWorkerSourceFromRecord(source), runID, dryRun, func() error {
 				t.Fatal("test execution unexpectedly requires a verified receipt")
 				return nil
@@ -60,7 +60,7 @@ func TestAutomationActionRequiresItsTransactionRuleSourceAndMode(t *testing.T) {
 		if err != nil {
 			return ctx, nil, err
 		}
-		return automationkit.WithActionExecution(ctx, command), command, nil
+		return automationcontract.WithActionExecution(ctx, command), command, nil
 	}
 
 	checkDenied := func(name string, err error) {
@@ -72,8 +72,8 @@ func TestAutomationActionRequiresItsTransactionRuleSourceAndMode(t *testing.T) {
 	for _, check := range []struct {
 		name   string
 		tx     *sql.Tx
-		actor  automationkit.Actor
-		rule   automationkit.AutomationRuleRevision
+		actor  automationcontract.Actor
+		rule   automationcontract.AutomationRuleRevision
 		source Record
 		runID  string
 		dryRun bool
@@ -103,7 +103,7 @@ func TestAutomationActionRequiresItsTransactionRuleSourceAndMode(t *testing.T) {
 	// The supplied rule's identity is checked but its action payload is never
 	// taken from the caller after the transaction grants the pinned revision.
 	changedAction := rule
-	changedAction.Action = automationkit.AutomationAction{Kind: "create_record", TypeID: "requirement", Title: "unexpected"}
+	changedAction.Action = automationcontract.AutomationAction{Kind: "create_record", TypeID: "requirement", Title: "unexpected"}
 	actionCtx, command, err := prepareAction(ctx, tx, actor, changedAction, 11, source, "", true)
 	if err != nil {
 		t.Fatal(err)

@@ -5,15 +5,15 @@ import (
 	"reflect"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/planningcontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/planning"
-	"ones.local/backend/internal/planningkit"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/planningfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/planningfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestRecordPlanScheduleNodeLinkageOnPostgres(t *testing.T) {
@@ -39,15 +39,15 @@ func TestRecordPlanScheduleNodeLinkageOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = repo.Definition.SetProjectMember(ctx, definitionActorForTest(admin), project.ID, outsideNode.MemberID, "editor")
 	must(t, err)
-	root, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemkit.CreateWorkItemInput{
+	root, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemcontract.CreateWorkItemInput{
 		Title: "交付计划", TypeID: "delivery",
 		RoleAssignments: map[string][]string{"lead": {editor.MemberID}, "developer": {editor.MemberID}, "qa": {editor.MemberID}},
 	}, "")
 	must(t, err)
-	create := func(kind, title, ownerNode string, schedule *planning.Schedule) workitemkit.Record {
+	create := func(kind, title, ownerNode string, schedule *planning.Schedule) workitemcontract.Record {
 		t.Helper()
-		task, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemkit.CreateWorkItemInput{
-			TypeID: kind, Title: title, OwnerID: root.ID, OwnerNodeID: ownerNode, Schedule: (*workitemkit.Schedule)(schedule),
+		task, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemcontract.CreateWorkItemInput{
+			TypeID: kind, Title: title, OwnerID: root.ID, OwnerNodeID: ownerNode, Schedule: (*workitemcontract.Schedule)(schedule),
 		}, "")
 		must(t, err)
 		return task
@@ -56,9 +56,9 @@ func TestRecordPlanScheduleNodeLinkageOnPostgres(t *testing.T) {
 	late := create("public-task", "后段作业", "build", nil)
 	unlinked := create("public-task", "独立日期的作业", "build", &planning.Schedule{StartDate: "2026-12-18", DueDate: "2026-12-18"})
 	followup := create("public-task", "下游工作", "", nil)
-	rowID := func(task workitemkit.Record) string { return "record:" + task.ID }
+	rowID := func(task workitemcontract.Record) string { return "record:" + task.ID }
 	intakeID, buildID, reviewID := "node:"+root.ID+":intake", "node:"+root.ID+":build", "node:"+root.ID+":ship"
-	setPrepDependency := func(task workitemkit.Record, scheduleLinked bool) {
+	setPrepDependency := func(task workitemcontract.Record, scheduleLinked bool) {
 		t.Helper()
 		_, err := repo.Planning.UpdateRecordPlanActivityDependencies(ctx, planningActor(admin), project.ID, root.ID, planning.UpdateRecordPlanActivityDependenciesInput{
 			TargetID: rowID(task), Revision: planActivityRevisionFixture(t, repo, admin, project.ID, root.ID, rowID(task)),
@@ -96,7 +96,7 @@ func TestRecordPlanScheduleNodeLinkageOnPostgres(t *testing.T) {
 		})
 		must(t, err)
 	}
-	setBinding := func(task workitemkit.Record, node string) {
+	setBinding := func(task workitemcontract.Record, node string) {
 		t.Helper()
 		binding, err := repo.Planning.GetRecordTaskNodeBinding(ctx, planningActor(admin), project.ID, root.ID, task.ID)
 		must(t, err)
@@ -199,7 +199,7 @@ func TestRecordPlanScheduleNodeLinkageOnPostgres(t *testing.T) {
 	if result.ApplicationID == "" || result.PlanRevision != planned.PlanRevision+1 {
 		t.Fatalf("applied result has no receipt or wrong revision: %+v", result)
 	}
-	stored := make(map[string]*planningkit.Schedule, len(planned.Items))
+	stored := make(map[string]*planningcontract.Schedule, len(planned.Items))
 	for _, row := range readPlan().Rows {
 		stored[row.ID] = row.Schedule
 	}
@@ -227,7 +227,7 @@ func TestRecordPlanScheduleNodeLinkageOnPostgres(t *testing.T) {
 
 	stale := preview(forward)
 	exactBeforeUnbind := planning.RecordPlanScheduleInput{Direction: "forward", Change: &planning.RecordPlanScheduleChange{
-		RowID: rowID(early), Schedule: &planningkit.Schedule{StartDate: "2026-12-09", DueDate: "2026-12-10"},
+		RowID: rowID(early), Schedule: &planningcontract.Schedule{StartDate: "2026-12-09", DueDate: "2026-12-10"},
 		ExpectedScheduleRevision: planScheduleProofFixture(t, repo, admin, project.ID, root.ID, rowID(early)),
 	}}
 	setBinding(late, "")
@@ -253,7 +253,7 @@ func TestRecordPlanScheduleNodeLinkageOnPostgres(t *testing.T) {
 		current, err := repo.WorkItems.Record(ctx, workItemActor(admin), project.ID, early.ID)
 		must(t, err)
 		minutes := 35
-		estimate := planningkit.Schedule{StartDate: current.Schedule.StartDate, DueDate: current.Schedule.DueDate, EstimateMinutes: &minutes}
+		estimate := planningcontract.Schedule{StartDate: current.Schedule.StartDate, DueDate: current.Schedule.DueDate, EstimateMinutes: &minutes}
 		exact := planning.RecordPlanScheduleInput{Direction: "forward", Change: &planning.RecordPlanScheduleChange{
 			RowID: rowID(early), Schedule: &estimate, ExpectedScheduleRevision: planScheduleProofFixture(t, repo, admin, project.ID, root.ID, rowID(early)),
 		}}

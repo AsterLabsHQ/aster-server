@@ -8,14 +8,14 @@ import (
 	"testing"
 	"time"
 
-	"ones.local/backend/internal/definitionkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/definitioncontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/testworld/workitemqueryfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
+	"ones.local/backend/internal/tools/testworld/workitemqueryfixture"
 )
 
 func TestSpacePermissionGroupRuntimeOnPostgres(t *testing.T) {
@@ -26,7 +26,7 @@ func TestSpacePermissionGroupRuntimeOnPostgres(t *testing.T) {
 	member := testworld.Actor{TenantID: admin.TenantID, MemberID: "zhou"}
 	must(t, repo.BootstrapTenantAdmin(ctx, admin.TenantID, admin.MemberID))
 
-	makeProject := func(name string) definitionkit.Project {
+	makeProject := func(name string) definitioncontract.Project {
 		t.Helper()
 		space, err := repo.Definition.CreateSpace(ctx, definitionActorForTest(admin), name)
 		must(t, err)
@@ -58,7 +58,7 @@ func TestSpacePermissionGroupRuntimeOnPostgres(t *testing.T) {
 		admin.TenantID, groupID, member.MemberID)
 	must(t, err)
 
-	installPolicies := func(project definitionkit.Project) {
+	installPolicies := func(project definitioncontract.Project) {
 		t.Helper()
 		// Deliberately persist the same group reference in both projects. Current
 		// publication rejects the foreign reference. Runtime must still fail closed.
@@ -79,12 +79,12 @@ func TestSpacePermissionGroupRuntimeOnPostgres(t *testing.T) {
 	}
 	installPolicies(inside)
 	installPolicies(outside)
-	recordInput := workitemkit.CreateWorkItemInput{TypeID: "action", Title: "范围判断",
+	recordInput := workitemcontract.CreateWorkItemInput{TypeID: "action", Title: "范围判断",
 		Values: map[string]json.RawMessage{"private": json.RawMessage(`"空间内可读"`)}}
-	checkProject := func(project definitionkit.Project, allowed bool) {
+	checkProject := func(project definitioncontract.Project, allowed bool) {
 		t.Helper()
 		for _, typeID := range []string{"restricted", "conditional"} {
-			row, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemkit.CreateWorkItemInput{TypeID: typeID, Title: "范围测试"}, "")
+			row, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemcontract.CreateWorkItemInput{TypeID: typeID, Title: "范围测试"}, "")
 			must(t, err)
 			points, err := repo.WorkItemQuery.QueryRecords(ctx, workItemQueryCaller(member), project.ID, workitemqueryfixture.RecordQueryInput{})
 			must(t, err)
@@ -117,7 +117,7 @@ func TestSpacePermissionGroupRuntimeOnPostgres(t *testing.T) {
 		_, err = db.ExecContext(ctx, `UPDATE entity_types SET read_group_ids = ARRAY[$3::text,$4::text]
 			WHERE (tenant_id, project_id, id) = ($1,$2,'restricted')`, admin.TenantID, inside.ID, groupID, foreignID)
 		must(t, err)
-		row, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), inside.ID, workitemkit.CreateWorkItemInput{TypeID: "restricted", Title: "锁边界"}, "")
+		row, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), inside.ID, workitemcontract.CreateWorkItemInput{TypeID: "restricted", Title: "锁边界"}, "")
 		must(t, err)
 
 		tx, err := db.BeginTx(ctx, nil)
@@ -130,7 +130,7 @@ func TestSpacePermissionGroupRuntimeOnPostgres(t *testing.T) {
 		writeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 		defer cancel()
 		title := "同空间的编辑不等待异空间权限组"
-		updated, err := repo.WorkItems.UpdateRecord(writeCtx, workItemActor(member), inside.ID, row.ID, workitemkit.UpdateRecordTxInput{Revision: row.Revision, Title: &title})
+		updated, err := repo.WorkItems.UpdateRecord(writeCtx, workItemActor(member), inside.ID, row.ID, workitemcontract.UpdateRecordTxInput{Revision: row.Revision, Title: &title})
 		must(t, err)
 		if updated.Title != title {
 			t.Fatalf("eligible record edit was not applied: %+v", updated)

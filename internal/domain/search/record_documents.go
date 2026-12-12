@@ -5,8 +5,8 @@ import (
 	"database/sql"
 	"encoding/json"
 
+	"ones.local/backend/internal/contracts/searchcontract"
 	platformdb "ones.local/backend/internal/platform/db"
-	"ones.local/backend/internal/searchkit"
 )
 
 const recordSearchTextFieldKinds = "('text','rich_text')"
@@ -21,7 +21,7 @@ func recordSearchKey(tenantID, projectID, recordID, fragmentKind, fragmentID str
 // Index only source text. Search queries apply the current record, field and
 // project permissions and read lifecycle state from the source row.
 func syncRecordSearchText(ctx context.Context, tx *sql.Tx, tenantID, projectID string,
-	record searchkit.RecordTextInput, titleChanged bool, fieldIDs []string,
+	record searchcontract.RecordTextInput, titleChanged bool, fieldIDs []string,
 ) error {
 	if !titleChanged && len(fieldIDs) == 0 {
 		return nil
@@ -62,7 +62,7 @@ func syncRecordSearchText(ctx context.Context, tx *sql.Tx, tenantID, projectID s
 }
 
 func syncRecordCommentSearchDocument(ctx context.Context, tx *sql.Tx, tenantID, projectID string,
-	comment searchkit.RecordCommentInput,
+	comment searchcontract.RecordCommentInput,
 ) error {
 	key := recordSearchKey(tenantID, projectID, comment.RecordID, "comment", comment.CommentID)
 	return upsertSearchDocument(ctx, tx, key, comment.Body, comment.Body != "")

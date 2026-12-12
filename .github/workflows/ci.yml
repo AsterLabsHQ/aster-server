@@ -45,6 +45,7 @@ jobs:
             docs:
               - 'docs/**'
               - 'README.md'
+              - 'ARCHITECTURE.md'
               - '.gitattributes'
               - '.github/workflows/ci.yml'
             backend:

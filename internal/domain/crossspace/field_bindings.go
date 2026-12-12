@@ -9,19 +9,19 @@ import (
 	"reflect"
 	"slices"
 
-	"ones.local/backend/internal/crossspacekit"
+	"ones.local/backend/internal/contracts/crossspacecontract"
 	platformdb "ones.local/backend/internal/platform/db"
 )
 
-type ProjectCrossSpaceFieldBinding = crossspacekit.ProjectCrossSpaceFieldBinding
-type ProjectCrossSpaceField = crossspacekit.ProjectCrossSpaceField
-type ProjectCrossSpaceFieldBindingOption = crossspacekit.ProjectCrossSpaceFieldBindingOption
-type ProjectCrossSpaceFieldBindings = crossspacekit.ProjectCrossSpaceFieldBindings
-type ReplaceProjectCrossSpaceFieldBindingsInput = crossspacekit.ReplaceProjectCrossSpaceFieldBindingsInput
-type CrossSpaceCandidateScope = crossspacekit.CrossSpaceCandidateScope
-type CrossSpaceCandidateField = crossspacekit.CrossSpaceCandidateField
-type CrossSpaceCandidateSharedPath = crossspacekit.CrossSpaceCandidateSharedPath
-type CrossSpaceCandidateSharedPathOption = crossspacekit.CrossSpaceCandidateSharedPathOption
+type ProjectCrossSpaceFieldBinding = crossspacecontract.ProjectCrossSpaceFieldBinding
+type ProjectCrossSpaceField = crossspacecontract.ProjectCrossSpaceField
+type ProjectCrossSpaceFieldBindingOption = crossspacecontract.ProjectCrossSpaceFieldBindingOption
+type ProjectCrossSpaceFieldBindings = crossspacecontract.ProjectCrossSpaceFieldBindings
+type ReplaceProjectCrossSpaceFieldBindingsInput = crossspacecontract.ReplaceProjectCrossSpaceFieldBindingsInput
+type CrossSpaceCandidateScope = crossspacecontract.CrossSpaceCandidateScope
+type CrossSpaceCandidateField = crossspacecontract.CrossSpaceCandidateField
+type CrossSpaceCandidateSharedPath = crossspacecontract.CrossSpaceCandidateSharedPath
+type CrossSpaceCandidateSharedPathOption = crossspacecontract.CrossSpaceCandidateSharedPathOption
 
 type crossSpaceFieldBindingKey struct{ typeID, fieldID, relationID string }
 
@@ -47,7 +47,7 @@ func (s *Service) ProjectCrossSpaceFieldBindings(ctx context.Context, actor acto
 }
 
 func (s *Service) ReplaceProjectCrossSpaceFieldBindings(ctx context.Context, actor actor, projectID string, input ReplaceProjectCrossSpaceFieldBindingsInput) (ProjectCrossSpaceFieldBindings, error) {
-	const maxBindings = 80 * crossspacekit.MaxFieldsPerType
+	const maxBindings = 80 * crossspacecontract.MaxFieldsPerType
 	if input.ExpectedRevision < 0 || input.Bindings == nil || len(input.Bindings) > maxBindings {
 		return ProjectCrossSpaceFieldBindings{}, invalid("invalid_cross_space_field_bindings", "请提供有效的映射修订号和字段绑定列表")
 	}
@@ -113,9 +113,9 @@ func (s *Service) ReplaceProjectCrossSpaceFieldBindings(ctx context.Context, act
 			!slices.ContainsFunc(option.SharedPathOptions, func(option CrossSpaceCandidateSharedPathOption) bool {
 				return option.CrossSpaceCandidateSharedPath == *path
 			}) {
-			return ProjectCrossSpaceFieldBindings{}, crossspacekit.InvalidSharedPath()
+			return ProjectCrossSpaceFieldBindings{}, crossspacecontract.InvalidSharedPath()
 		}
-		if err := crossspacekit.ValidateNewCandidateFields(binding.CandidateScope, previous[fieldBindingKey(*binding)], option.SourceCandidateFields, option.CandidateFields); err != nil {
+		if err := crossspacecontract.ValidateNewCandidateFields(binding.CandidateScope, previous[fieldBindingKey(*binding)], option.SourceCandidateFields, option.CandidateFields); err != nil {
 			return ProjectCrossSpaceFieldBindings{}, err
 		}
 	}
@@ -213,7 +213,7 @@ func (s *Service) populateCrossSpaceFieldBindingOptions(ctx context.Context, tx 
 	for _, kind := range types {
 		for _, field := range kind.Fields {
 			for _, relation := range byType[kind.ID] {
-				option, ok := crossspacekit.FieldBindingOption(projectID, kind.ID, kind.WorkflowIDs, field, relation)
+				option, ok := crossspacecontract.FieldBindingOption(projectID, kind.ID, kind.WorkflowIDs, field, relation)
 				if !ok {
 					continue
 				}
@@ -247,7 +247,7 @@ func (s *Service) populateCrossSpaceFieldBindingOptions(ctx context.Context, tx 
 	return nil
 }
 
-func projectCrossSpaceFields(types []crossspacekit.FieldBindingType) []ProjectCrossSpaceField {
+func projectCrossSpaceFields(types []crossspacecontract.FieldBindingType) []ProjectCrossSpaceField {
 	fields := []ProjectCrossSpaceField{}
 	for _, kind := range types {
 		for _, field := range kind.Fields {
@@ -265,12 +265,12 @@ func normalizeCrossSpaceFieldBindings(input []ProjectCrossSpaceFieldBinding) ([]
 		binding := &bindings[i]
 		fieldKey := [2]string{binding.TypeID, binding.FieldID}
 		relationKey := [2]string{binding.TypeID, binding.RelationID}
-		if !crossspacekit.ValidIdentifier(binding.TypeID) || !crossspacekit.ValidIdentifier(binding.FieldID) ||
-			!crossspacekit.ValidIdentifier(binding.RelationID) || fields[fieldKey] || relations[relationKey] {
+		if !crossspacecontract.ValidIdentifier(binding.TypeID) || !crossspacecontract.ValidIdentifier(binding.FieldID) ||
+			!crossspacecontract.ValidIdentifier(binding.RelationID) || fields[fieldKey] || relations[relationKey] {
 			return nil, invalid("invalid_cross_space_field_binding", "每个类型中的关联字段和绑定关系均须唯一且有效")
 		}
 		fields[fieldKey], relations[relationKey] = true, true
-		scope, err := crossspacekit.NormalizeCandidateScope(binding.CandidateScope)
+		scope, err := crossspacecontract.NormalizeCandidateScope(binding.CandidateScope)
 		if err != nil {
 			return nil, err
 		}
@@ -327,7 +327,7 @@ func lockCrossSpaceFieldBindingRelations(ctx context.Context, tx *sql.Tx, tenant
 		}
 	}
 	if len(ids) != len(set) {
-		return crossspacekit.InvalidSharedPath()
+		return crossspacecontract.InvalidSharedPath()
 	}
 	return nil
 }

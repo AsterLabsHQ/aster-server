@@ -7,9 +7,9 @@ import (
 	"encoding/json"
 	"errors"
 
-	"ones.local/backend/internal/authzsql"
-	"ones.local/backend/internal/definitionkit/configmodel"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/authzsql"
+	"ones.local/backend/internal/kernel/configmodel"
 )
 
 const replaceLinkOperation = "replace_link"
@@ -99,14 +99,14 @@ func (s *Service) ReplaceLink(ctx context.Context, actor Actor, projectID, relat
 				return err
 			}
 		}
-		var capacity workitemkit.LinkCapacity
+		var capacity workitemcontract.LinkCapacity
 		if previousDefinition.Hierarchy && !access.admin {
 			return recordHierarchyWriteForbidden()
 		}
 		if !previousDefinition.Hierarchy {
 			// A valid singleton position contains only this known old edge.
 			// The new opposite position has no such proof.
-			capacity = workitemkit.LinkCapacity{SourceKnown: outbound, TargetKnown: !outbound}
+			capacity = workitemcontract.LinkCapacity{SourceKnown: outbound, TargetKnown: !outbound}
 			if !access.admin && !linkCapacityCovers(capacity, replacementDefinition) {
 				return recordLinkCapacityForbidden()
 			}

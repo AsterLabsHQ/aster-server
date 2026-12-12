@@ -8,9 +8,9 @@ import (
 	"testing"
 
 	panoramaapi "ones.local/backend/internal/api/panorama"
-	"ones.local/backend/internal/authz"
-	querypanorama "ones.local/backend/internal/query/panorama"
-	"ones.local/backend/internal/viewskit"
+	querypanorama "ones.local/backend/internal/app/query/panorama"
+	"ones.local/backend/internal/contracts/viewscontract"
+	"ones.local/backend/internal/kernel/authz"
 )
 
 const testPanoramaSettingsToken = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
@@ -82,8 +82,8 @@ type panoramaQueryTestStore struct {
 	panoramaapi.Reader
 	viewsWriteTestService
 	queryInput querypanorama.ViewQueryInput
-	viewInput  viewskit.PanoramaViewInput
-	editInput  viewskit.PanoramaViewEditInput
+	viewInput  viewscontract.PanoramaViewInput
+	editInput  viewscontract.PanoramaViewEditInput
 }
 
 func (s *panoramaQueryTestStore) QueryPanoramaView(_ context.Context, _ authz.Subject, _ string, input querypanorama.ViewQueryInput) (querypanorama.ViewPage, error) {
@@ -91,14 +91,14 @@ func (s *panoramaQueryTestStore) QueryPanoramaView(_ context.Context, _ authz.Su
 	return querypanorama.ViewPage{Items: []querypanorama.ViewItem{}, ViewRevision: testPanoramaSettingsToken}, nil
 }
 
-func (s *panoramaQueryTestStore) UpdatePanoramaView(_ context.Context, _ viewskit.Actor, id string, input viewskit.PanoramaViewEditInput) (viewskit.PanoramaView, error) {
+func (s *panoramaQueryTestStore) UpdatePanoramaView(_ context.Context, _ viewscontract.Actor, id string, input viewscontract.PanoramaViewEditInput) (viewscontract.PanoramaView, error) {
 	s.editInput = input
-	return viewskit.PanoramaView{ID: id, Revision: input.Revision}, nil
+	return viewscontract.PanoramaView{ID: id, Revision: input.Revision}, nil
 }
 
-func (s *panoramaQueryTestStore) CreatePanoramaView(_ context.Context, _ viewskit.Actor, input viewskit.PanoramaViewInput) (viewskit.PanoramaView, error) {
+func (s *panoramaQueryTestStore) CreatePanoramaView(_ context.Context, _ viewscontract.Actor, input viewscontract.PanoramaViewInput) (viewscontract.PanoramaView, error) {
 	s.viewInput = input
-	return viewskit.PanoramaView{ID: "panorama", PanoramaViewInput: input}, nil
+	return viewscontract.PanoramaView{ID: "panorama", PanoramaViewInput: input}, nil
 }
 
 func TestPanoramaQueryPassesExactOperandsToStore(t *testing.T) {
@@ -122,16 +122,16 @@ func TestPanoramaQueryPassesExactOperandsToStore(t *testing.T) {
 func TestPanoramaViewDefaultOperationsInput(t *testing.T) {
 	for _, tc := range []struct {
 		name, body string
-		check      func(viewskit.PanoramaViewEditInput) bool
+		check      func(viewscontract.PanoramaViewEditInput) bool
 	}{
-		{"omit", `{"revision":"` + testPanoramaSettingsToken + `"}`, func(input viewskit.PanoramaViewEditInput) bool { return input.DefaultOperations == nil }},
-		{"rebind", `{"revision":"` + testPanoramaSettingsToken + `","rebindFields":true,"defaultOperations":{"sortColumnId":"effort"}}`, func(input viewskit.PanoramaViewEditInput) bool {
+		{"omit", `{"revision":"` + testPanoramaSettingsToken + `"}`, func(input viewscontract.PanoramaViewEditInput) bool { return input.DefaultOperations == nil }},
+		{"rebind", `{"revision":"` + testPanoramaSettingsToken + `","rebindFields":true,"defaultOperations":{"sortColumnId":"effort"}}`, func(input viewscontract.PanoramaViewEditInput) bool {
 			return input.RebindFields && input.DefaultOperations != nil && input.DefaultOperations.SortColumnID == "effort"
 		}},
-		{"clear", `{"revision":"` + testPanoramaSettingsToken + `","defaultOperations":{}}`, func(input viewskit.PanoramaViewEditInput) bool {
+		{"clear", `{"revision":"` + testPanoramaSettingsToken + `","defaultOperations":{}}`, func(input viewscontract.PanoramaViewEditInput) bool {
 			return input.DefaultOperations != nil && input.DefaultOperations.Filter == nil && input.DefaultOperations.GroupColumnID == ""
 		}},
-		{"change", `{"revision":"` + testPanoramaSettingsToken + `","defaultOperations":{"filter":{"fieldId":"estimate","operator":"gt","value":9007199254740993.01},"groupColumnId":"stage"}}`, func(input viewskit.PanoramaViewEditInput) bool {
+		{"change", `{"revision":"` + testPanoramaSettingsToken + `","defaultOperations":{"filter":{"fieldId":"estimate","operator":"gt","value":9007199254740993.01},"groupColumnId":"stage"}}`, func(input viewscontract.PanoramaViewEditInput) bool {
 			defaults := input.DefaultOperations
 			return defaults != nil && defaults.GroupColumnID == "stage" && defaults.Filter != nil && string(defaults.Filter.Value) == "9007199254740993.01"
 		}},
@@ -156,19 +156,19 @@ func TestPanoramaViewWorkloadTimelineDefaultsInput(t *testing.T) {
 	for _, tc := range []struct {
 		name, method, path, body string
 		status                   int
-		check                    func(*viewskit.PanoramaWorkloadTimelineDefaults) bool
+		check                    func(*viewscontract.PanoramaWorkloadTimelineDefaults) bool
 	}{
-		{"create", http.MethodPost, views, `{"workloadTimelineDefaults":` + defaults + `}`, http.StatusCreated, func(options *viewskit.PanoramaWorkloadTimelineDefaults) bool {
+		{"create", http.MethodPost, views, `{"workloadTimelineDefaults":` + defaults + `}`, http.StatusCreated, func(options *viewscontract.PanoramaWorkloadTimelineDefaults) bool {
 			return options != nil && options.Scope == "team" && len(options.TeamIDs) == 1 && options.TeamIDs[0] == testPlanningTeamID &&
 				len(options.MemberIDs) == 1 && options.MemberIDs[0] == "member-a" && options.IncludeDirectSubtasks && options.IncludeUnscheduled &&
 				options.IncludeNodeTasks && options.OnlyScheduledMembers && options.MemberSort == "allocated_minutes_asc" &&
 				len(options.NodeFilters) == 1 && options.NodeFilters[0].ProjectID == "p" && options.NodeFilters[0].TypeID == "t" &&
 				len(options.NodeFilters[0].NodeIDs) == 1 && options.NodeFilters[0].NodeIDs[0] == "verify"
 		}},
-		{"omit", http.MethodPut, views + "/panorama", `{"revision":"` + testPanoramaSettingsToken + `"}`, http.StatusOK, func(options *viewskit.PanoramaWorkloadTimelineDefaults) bool {
+		{"omit", http.MethodPut, views + "/panorama", `{"revision":"` + testPanoramaSettingsToken + `"}`, http.StatusOK, func(options *viewscontract.PanoramaWorkloadTimelineDefaults) bool {
 			return options == nil
 		}},
-		{"clear", http.MethodPut, views + "/panorama", `{"revision":"` + testPanoramaSettingsToken + `","workloadTimelineDefaults":{}}`, http.StatusOK, func(options *viewskit.PanoramaWorkloadTimelineDefaults) bool {
+		{"clear", http.MethodPut, views + "/panorama", `{"revision":"` + testPanoramaSettingsToken + `","workloadTimelineDefaults":{}}`, http.StatusOK, func(options *viewscontract.PanoramaWorkloadTimelineDefaults) bool {
 			return options != nil && options.Scope == "" && !options.OnlyScheduledMembers
 		}},
 	} {

@@ -7,14 +7,14 @@ import (
 	"slices"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/definitioncontract"
+	"ones.local/backend/internal/contracts/viewscontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/panoramafixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/viewskit"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/panoramafixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestPanoramaViewQueryOnPostgres(t *testing.T) {
@@ -25,7 +25,7 @@ func TestPanoramaViewQueryOnPostgres(t *testing.T) {
 	viewer := testworld.Actor{TenantID: owner.TenantID, MemberID: "zhou"}
 	other := testworld.Actor{TenantID: owner.TenantID, MemberID: "chen"}
 
-	newSource := func(name string) (definitionkit.Project, configmodel.ProjectDefinition) {
+	newSource := func(name string) (definitioncontract.Project, configmodel.ProjectDefinition) {
 		t.Helper()
 		space, err := repo.Definition.CreateSpace(ctx, definitionActorForAPITest(t, owner), name)
 		must(t, err)
@@ -43,7 +43,7 @@ func TestPanoramaViewQueryOnPostgres(t *testing.T) {
 	first, firstDraft := newSource("全景视图来源甲")
 	second, secondDraft := newSource("全景视图来源乙")
 	hidden, _ := newSource("隐藏的来源")
-	for _, project := range []definitionkit.Project{first, second} {
+	for _, project := range []definitioncontract.Project{first, second} {
 		_, err := repo.Definition.SetProjectMember(ctx, definitionActorForAPITest(t, owner), project.ID, viewer.MemberID, "viewer")
 		must(t, err)
 	}
@@ -51,9 +51,9 @@ func TestPanoramaViewQueryOnPostgres(t *testing.T) {
 		_, err := repo.Definition.SetSpaceMember(ctx, definitionActorForAPITest(t, owner), first.SpaceID, memberID, "member")
 		must(t, err)
 	}
-	issue := func(project definitionkit.Project, kind, title, priority string, qa bool) workitemkit.Record {
+	issue := func(project definitioncontract.Project, kind, title, priority string, qa bool) workitemcontract.Record {
 		t.Helper()
-		input := workitemkit.CreateWorkItemInput{TypeID: kind, Title: title, Values: map[string]json.RawMessage{"priority": json.RawMessage(`"` + priority + `"`)}}
+		input := workitemcontract.CreateWorkItemInput{TypeID: kind, Title: title, Values: map[string]json.RawMessage{"priority": json.RawMessage(`"` + priority + `"`)}}
 		if kind == "bug" {
 			input.Values["evidence"] = json.RawMessage(`"只有审核角色可见"`)
 		}
@@ -79,23 +79,23 @@ func TestPanoramaViewQueryOnPostgres(t *testing.T) {
 	_, err := repo.WorkItems.SetRecordArchived(ctx, workItemActorForAPITest(t, owner), second.ID, archived.ID, lifecycleFixtureRevision(t, repo, owner, second.ID, archived.ID), true)
 	must(t, err)
 
-	filter := &viewskit.RecordQueryFilter{All: []viewskit.RecordQueryFilter{
+	filter := &viewscontract.RecordQueryFilter{All: []viewscontract.RecordQueryFilter{
 		{FieldID: "priority", Operator: "eq", Value: json.RawMessage(`"urgent"`)},
-		{Any: []viewskit.RecordQueryFilter{{FieldID: "priority", Operator: "is_set"}}},
+		{Any: []viewscontract.RecordQueryFilter{{FieldID: "priority", Operator: "is_set"}}},
 	}}
-	settings := viewskit.PanoramaViewInput{
+	settings := viewscontract.PanoramaViewInput{
 		Name: "全景汇总", SpaceID: first.SpaceID, Visibility: "shared", Sort: "title_asc",
-		Sources: []viewskit.PanoramaViewSource{
+		Sources: []viewscontract.PanoramaViewSource{
 			{ProjectID: second.ID, TypeID: "bug", Filter: filter},
 			{ProjectID: first.ID, TypeID: "bug", Filter: filter},
 			{ProjectID: hidden.ID, TypeID: "bug", Filter: filter},
 			{ProjectID: first.ID, TypeID: "requirement"},
 		},
-		Columns: []viewskit.PanoramaViewColumn{
-			{ID: "impact", Name: "级别", Mappings: []viewskit.PanoramaViewColumnMapping{
+		Columns: []viewscontract.PanoramaViewColumn{
+			{ID: "impact", Name: "级别", Mappings: []viewscontract.PanoramaViewColumnMapping{
 				{ProjectID: first.ID, TypeID: "bug", FieldID: "priority"}, {ProjectID: second.ID, TypeID: "bug", FieldID: "priority"},
 			}},
-			{ID: "review-note", Name: "审核备注", Mappings: []viewskit.PanoramaViewColumnMapping{
+			{ID: "review-note", Name: "审核备注", Mappings: []viewscontract.PanoramaViewColumnMapping{
 				{ProjectID: first.ID, TypeID: "bug", FieldID: "evidence"}, {ProjectID: second.ID, TypeID: "bug", FieldID: "evidence"},
 			}},
 		},
@@ -165,7 +165,7 @@ func TestPanoramaViewQueryOnPostgres(t *testing.T) {
 	}
 	checkOrder("title_asc")
 	for _, sort := range []string{"title_desc", "created_asc", "created_desc"} {
-		view, err = repo.Views.UpdatePanoramaView(ctx, viewFixtureActor(t, owner), view.ID, viewskit.PanoramaViewEditInput{Revision: view.Revision, Sort: &sort})
+		view, err = repo.Views.UpdatePanoramaView(ctx, viewFixtureActor(t, owner), view.ID, viewscontract.PanoramaViewEditInput{Revision: view.Revision, Sort: &sort})
 		must(t, err)
 		checkOrder(sort)
 	}

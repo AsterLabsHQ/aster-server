@@ -5,7 +5,7 @@ import (
 	"errors"
 	"strings"
 
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/contracts/workitemcontract"
 )
 
 func validateProjectNodeConclusionRulesJSON(raw []byte) error {
@@ -47,12 +47,12 @@ func validateProjectNodeConclusionRuleJSON(raw json.RawMessage) error {
 		return errors.New("review conclusion rule requires a result and distinct matching options")
 	}
 	switch rule.Comparison {
-	case workitemkit.NodeConclusionMoreThan, workitemkit.NodeConclusionAtLeast:
+	case workitemcontract.NodeConclusionMoreThan, workitemcontract.NodeConclusionAtLeast:
 		if rule.Percent == nil || *rule.Percent < 0 || *rule.Percent > 100 ||
-			(rule.Comparison == workitemkit.NodeConclusionMoreThan && *rule.Percent == 100) {
+			(rule.Comparison == workitemcontract.NodeConclusionMoreThan && *rule.Percent == 100) {
 			return errors.New("review conclusion ratio requires a valid percent")
 		}
-	case workitemkit.NodeConclusionVeto, workitemkit.NodeConclusionUnanimous:
+	case workitemcontract.NodeConclusionVeto, workitemcontract.NodeConclusionUnanimous:
 		if rule.Percent != nil {
 			return errors.New("veto and unanimous rules do not take percent")
 		}
@@ -62,8 +62,8 @@ func validateProjectNodeConclusionRuleJSON(raw json.RawMessage) error {
 	if rule.Quorum != nil && *rule.Quorum < 1 {
 		return errors.New("review conclusion quorum must be positive")
 	}
-	elements := rule.Source != nil && *rule.Source == workitemkit.NodeConclusionRuleSourceElements
-	if rule.Source != nil && !elements && *rule.Source != workitemkit.NodeConclusionRuleSourcePersonal {
+	elements := rule.Source != nil && *rule.Source == workitemcontract.NodeConclusionRuleSourceElements
+	if rule.Source != nil && !elements && *rule.Source != workitemcontract.NodeConclusionRuleSourcePersonal {
 		return errors.New("invalid review conclusion rule source")
 	}
 	if !elements && rule.RequiredElementsOnly != nil {
@@ -72,7 +72,7 @@ func validateProjectNodeConclusionRuleJSON(raw json.RawMessage) error {
 	if elements {
 		for _, id := range rule.WhenOptionIDs {
 			switch id {
-			case workitemkit.NodeConclusionPassed, workitemkit.NodeConclusionFailed, workitemkit.NodeConclusionNeutral:
+			case workitemcontract.NodeConclusionPassed, workitemcontract.NodeConclusionFailed, workitemcontract.NodeConclusionNeutral:
 			default:
 				return errors.New("element rules require passed, failed, or neutral outcomes")
 			}

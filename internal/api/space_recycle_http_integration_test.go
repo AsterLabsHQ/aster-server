@@ -12,13 +12,13 @@ import (
 	"time"
 
 	"ones.local/backend/internal/api"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/definitionfixture"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/definitionfixture"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestSpaceRecycleLifecycleHTTPOnPostgres(t *testing.T) {
@@ -29,7 +29,7 @@ func TestSpaceRecycleLifecycleHTTPOnPostgres(t *testing.T) {
 	owner := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID}
 	subject := identityTestSubject(t, owner)
 	actor := configmodel.Actor{Subject: subject}
-	workItemActor := workitemkit.Actor{Subject: subject}
+	workItemActor := workitemcontract.Actor{Subject: subject}
 	space, err := repo.Definition.CreateSpace(ctx, actor, "精确确认的测试空间")
 	must(t, err)
 	child, err := repo.Definition.CreateProject(ctx, actor, configmodel.CreateProjectInput{Name: "Preserved child", SpaceID: space.ID})

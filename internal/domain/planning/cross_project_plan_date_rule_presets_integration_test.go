@@ -5,15 +5,15 @@ import (
 	"reflect"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/definitioncontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/planning"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/identityfixture"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/identityfixture"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestCrossProjectPlanDateRulePresetsOnPostgres(t *testing.T) {
@@ -58,7 +58,7 @@ func TestCrossProjectPlanDateRulePresetsOnPostgres(t *testing.T) {
 		return release
 	}
 	first := publish()
-	createProject := func(title string, release configmodel.ProjectTemplateRelease) definitionkit.Project {
+	createProject := func(title string, release configmodel.ProjectTemplateRelease) definitioncontract.Project {
 		t.Helper()
 		input := configmodel.CreateProjectInput{Name: title, SpaceID: space.ID, TemplateID: template.ID, TemplateRevision: release.Revision}
 		preview, err := repo.Definition.PreviewProjectCreation(ctx, definitionActorForTest(admin), input)
@@ -76,9 +76,9 @@ func TestCrossProjectPlanDateRulePresetsOnPostgres(t *testing.T) {
 		}
 		return project
 	}
-	createRecord := func(project definitionkit.Project, kind, title string) workitemkit.Record {
+	createRecord := func(project definitioncontract.Project, kind, title string) workitemcontract.Record {
 		t.Helper()
-		record, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemkit.CreateWorkItemInput{TypeID: kind, Title: title}, "")
+		record, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemcontract.CreateWorkItemInput{TypeID: kind, Title: title}, "")
 		must(t, err)
 		return record
 	}
@@ -87,7 +87,7 @@ func TestCrossProjectPlanDateRulePresetsOnPostgres(t *testing.T) {
 	root := createRecord(main, "delivery", "交付")
 	upstream := createRecord(projectA, "peer-task", "上游输入")
 	downstream := createRecord(projectB, "peer-task", "下游接收")
-	readPlan := func(project definitionkit.Project, item workitemkit.Record) planning.RecordPlan {
+	readPlan := func(project definitioncontract.Project, item workitemcontract.Record) planning.RecordPlan {
 		t.Helper()
 		plan, err := repo.Planning.RecordPlan(ctx, planningActor(admin), project.ID, item.ID)
 		must(t, err)
@@ -104,7 +104,7 @@ func TestCrossProjectPlanDateRulePresetsOnPostgres(t *testing.T) {
 		readPlan(main, root).CrossProjectDateRulePresets[0].OffsetWorkdays != 0 {
 		t.Fatal("publishing a newer workflow preset changed an existing pinned work item")
 	}
-	peer := func(project definitionkit.Project, item workitemkit.Record) planning.CrossProjectPlanEndpoint {
+	peer := func(project definitioncontract.Project, item workitemcontract.Record) planning.CrossProjectPlanEndpoint {
 		return planning.CrossProjectPlanEndpoint{ProjectID: project.ID, RootRecordID: item.ID, ActivityID: "record:" + item.ID}
 	}
 	ship := planning.CrossProjectPlanEndpoint{ProjectID: main.ID, RootRecordID: root.ID, ActivityID: "node:" + root.ID + ":ship"}
@@ -207,7 +207,7 @@ func TestCrossProjectPlanDateRulePresetsOnPostgres(t *testing.T) {
 	// Direct access to a nested task is insufficient to learn that a rule exists
 	// when the actor cannot read the ancestors of its pinned node plan.
 	secret := createRecord(main, "private-owner", "隐私上级")
-	nested, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), main.ID, workitemkit.CreateWorkItemInput{TypeID: "delivery", Title: "可单独读的子计划", OwnerID: secret.ID}, "")
+	nested, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), main.ID, workitemcontract.CreateWorkItemInput{TypeID: "delivery", Title: "可单独读的子计划", OwnerID: secret.ID}, "")
 	must(t, err)
 	seed := planning.CrossProjectPlanReference{ProjectID: main.ID, RecordID: nested.ID}
 	peerA := createRecord(projectA, "peer-task", "独立上游")
@@ -220,7 +220,7 @@ func TestCrossProjectPlanDateRulePresetsOnPostgres(t *testing.T) {
 	})
 	must(t, err)
 	editor := testworld.Actor{TenantID: admin.TenantID, MemberID: "chen"}
-	for _, project := range []definitionkit.Project{main, projectA, projectB} {
+	for _, project := range []definitioncontract.Project{main, projectA, projectB} {
 		_, err = repo.Definition.SetProjectMember(ctx, definitionActorForTest(admin), project.ID, editor.MemberID, "editor")
 		must(t, err)
 	}

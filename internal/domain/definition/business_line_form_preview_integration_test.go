@@ -5,13 +5,13 @@ import (
 	"slices"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/definitioncontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/definitionfixture"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/definitionfixture"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestBusinessLineFormDefaultsInProjectPreviewOnPostgres(t *testing.T) {
@@ -44,7 +44,7 @@ func TestBusinessLineFormDefaultsInProjectPreviewOnPostgres(t *testing.T) {
 		return result
 	}
 	unmapped := preview(nil, "project_creation_business_line_routing_unmapped")
-	lines := []definitionkit.BusinessLineDefinition{
+	lines := []definitioncontract.BusinessLineDefinition{
 		{ID: "parent", Name: "停用父级"},
 		{ID: "old", Name: "不应成为默认", ParentID: "parent", Active: true, RoutingKey: "default-delivery"},
 		{ID: "customer", Name: "客户交付", Active: true, RoutingKey: "default-delivery"},

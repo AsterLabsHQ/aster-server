@@ -10,19 +10,19 @@ import (
 	"time"
 
 	"ones.local/backend/internal/api"
-	"ones.local/backend/internal/automationkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/automationcontract"
+	"ones.local/backend/internal/contracts/notificationcontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/definition"
 	"ones.local/backend/internal/domain/planning"
-	"ones.local/backend/internal/notificationkit"
+	"ones.local/backend/internal/kernel/configmodel"
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/notificationfixture"
-	"ones.local/backend/internal/testworld/openplatformfixture"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/notificationfixture"
+	"ones.local/backend/internal/tools/testworld/openplatformfixture"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestAutomationRuleDeletionOnPostgres(t *testing.T) {
@@ -44,25 +44,25 @@ func TestAutomationRuleDeletionOnPostgres(t *testing.T) {
 	must(t, err)
 	credential := installStatusAutomationApp(t, world, admin, project)
 	installationID := credential.Installation.ID
-	notice := automationkit.AutomationAction{Kind: "send_notification",
-		Recipients:           []automationkit.AutomationNotificationRecipient{{Kind: "members", MemberIDs: []string{editor.MemberID}}},
-		NotificationTemplate: &notificationkit.NotificationTemplate{Title: "查看工作项"}}
-	preset := automationkit.AutomationTemplate{ID: "creation-notice", Name: "创建通知",
-		Trigger: automationkit.AutomationTrigger{EventType: "work_item.created", TypeID: "issue"}, Action: notice}
+	notice := automationcontract.AutomationAction{Kind: "send_notification",
+		Recipients:           []automationcontract.AutomationNotificationRecipient{{Kind: "members", MemberIDs: []string{editor.MemberID}}},
+		NotificationTemplate: &notificationcontract.NotificationTemplate{Title: "查看工作项"}}
+	preset := automationcontract.AutomationTemplate{ID: "creation-notice", Name: "创建通知",
+		Trigger: automationcontract.AutomationTrigger{EventType: "work_item.created", TypeID: "issue"}, Action: notice}
 	config, err := world.Definition.Config(ctx, definitionActorForAPITest(t, admin), project.ID)
 	must(t, err)
-	config.AutomationTemplates = []automationkit.AutomationTemplate{preset}
+	config.AutomationTemplates = []automationcontract.AutomationTemplate{preset}
 	config, err = world.Definition.PublishConfig(ctx, definitionActorForAPITest(t, admin), project.ID, configmodel.ProjectContentInput{
 		Revision: config.Revision, Modules: config.Modules, TaskTemplates: config.TaskTemplates,
 		AutomationTemplates: config.AutomationTemplates, RecordNumberSeries: config.RecordNumberSeries,
 	})
 	must(t, err)
-	activation := automationkit.ActivateProjectAutomationTemplateInput{ExpectedConfigRevision: config.Revision, InstallationID: installationID}
+	activation := automationcontract.ActivateProjectAutomationTemplateInput{ExpectedConfigRevision: config.Revision, InstallationID: installationID}
 	rule, err := world.Automation.ActivateProjectAutomationTemplate(ctx, automationActorForAPITest(t, admin), project.ID, preset.ID, activation)
 	must(t, err)
-	createIssue := func(title string) workitemkit.Record {
+	createIssue := func(title string) workitemcontract.Record {
 		t.Helper()
-		record, err := world.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, workitemkit.CreateWorkItemInput{TypeID: "issue", Title: title}, "")
+		record, err := world.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, workitemcontract.CreateWorkItemInput{TypeID: "issue", Title: title}, "")
 		must(t, err)
 		return record
 	}
@@ -71,7 +71,7 @@ func TestAutomationRuleDeletionOnPostgres(t *testing.T) {
 	_ = createIssue("删除前尚未执行")
 
 	requireDomainError(t, world.Automation.DeleteAutomationRule(ctx, automationActorForAPITest(t, editor), project.ID, rule.ID, rule.Revision), http.StatusForbidden, "project_admin_required")
-	application := automationkit.Actor{TenantID: admin.TenantID, InstallationID: installationID}
+	application := automationcontract.Actor{TenantID: admin.TenantID, InstallationID: installationID}
 	requireDomainError(t, world.Automation.DeleteAutomationRule(ctx, application, project.ID, rule.ID, rule.Revision), http.StatusForbidden, "application_operation_forbidden")
 	requireDomainError(t, world.Automation.DeleteAutomationRule(ctx, automationActorForAPITest(t, admin), project.ID, rule.ID, rule.Revision+1), http.StatusConflict, "stale_revision")
 
@@ -95,7 +95,7 @@ func TestAutomationRuleDeletionOnPostgres(t *testing.T) {
 	requireDomainError(t, err, http.StatusNotFound, "automation_rule_not_found")
 	_, err = world.Automation.PauseAutomationRule(ctx, automationActorForAPITest(t, admin), project.ID, rule.ID, rule.Revision)
 	requireDomainError(t, err, http.StatusNotFound, "automation_rule_not_found")
-	_, err = world.Automation.PutAutomationRule(ctx, automationActorForAPITest(t, admin), project.ID, rule.ID, automationkit.AutomationRuleInput{
+	_, err = world.Automation.PutAutomationRule(ctx, automationActorForAPITest(t, admin), project.ID, rule.ID, automationcontract.AutomationRuleInput{
 		Name: rule.Name, InstallationID: installationID, Enabled: true, Trigger: rule.Trigger, Action: rule.Action,
 	})
 	requireDomainError(t, err, http.StatusConflict, "automation_rule_deleted")
@@ -117,7 +117,7 @@ func TestAutomationRuleDeletionOnPostgres(t *testing.T) {
 	if worked {
 		t.Fatal("deleted event-triggered rule processed queued work")
 	}
-	history, err := world.Automation.ListAutomationRuns(ctx, automationActorForAPITest(t, admin), project.ID, rule.ID, automationkit.RecordPageQuery{})
+	history, err := world.Automation.ListAutomationRuns(ctx, automationActorForAPITest(t, admin), project.ID, rule.ID, automationcontract.RecordPageQuery{})
 	must(t, err)
 	if len(history.Items) != 1 || history.Items[0].SourceRecordID != first.ID || history.Items[0].Status != "succeeded" {
 		t.Fatalf("rule deletion did not retain its only completed run: %+v", history)
@@ -150,19 +150,19 @@ func TestAutomationRuleDeletionOnPostgres(t *testing.T) {
 	}
 	newIssue := createIssue("重新激活之后")
 	drainAutomation(t, ctx, world)
-	newHistory, err := world.Automation.ListAutomationRuns(ctx, automationActorForAPITest(t, admin), project.ID, newRule.ID, automationkit.RecordPageQuery{})
+	newHistory, err := world.Automation.ListAutomationRuns(ctx, automationActorForAPITest(t, admin), project.ID, newRule.ID, automationcontract.RecordPageQuery{})
 	must(t, err)
 	if len(newHistory.Items) != 1 || newHistory.Items[0].SourceRecordID != newIssue.ID || newHistory.Items[0].Status != "succeeded" {
 		t.Fatalf("reactivated rule replayed older events or missed its first event: %+v", newHistory)
 	}
 
 	slot := time.Now().UTC().AddDate(0, 0, 2).Truncate(24 * time.Hour).Add(8 * time.Hour)
-	collection, err := world.Automation.PutAutomationRule(ctx, automationActorForAPITest(t, admin), project.ID, "collection-before-delete", automationkit.AutomationRuleInput{
+	collection, err := world.Automation.PutAutomationRule(ctx, automationActorForAPITest(t, admin), project.ID, "collection-before-delete", automationcontract.AutomationRuleInput{
 		Name: "定时提醒", InstallationID: installationID, Enabled: true, Action: notice,
-		Trigger: automationkit.AutomationTrigger{EventType: "automation.collection_scheduled", TypeID: "issue",
-			Collection: &automationkit.AutomationCollectionSchedule{
+		Trigger: automationcontract.AutomationTrigger{EventType: "automation.collection_scheduled", TypeID: "issue",
+			Collection: &automationcontract.AutomationCollectionSchedule{
 				Frequency: "day", Every: 1, StartDate: slot.Format(time.DateOnly), LocalTime: "08:00", TimeZone: "UTC",
-				Filters: []automationkit.AutomationCollectionFilter{{Kind: "status", Operator: "not_in", WorkflowID: "issue-flow", StatusIDs: []string{"closed"}}},
+				Filters: []automationcontract.AutomationCollectionFilter{{Kind: "status", Operator: "not_in", WorkflowID: "issue-flow", StatusIDs: []string{"closed"}}},
 			}},
 	})
 	must(t, err)
@@ -171,13 +171,13 @@ func TestAutomationRuleDeletionOnPostgres(t *testing.T) {
 	if !worked {
 		t.Fatal("fixture did not open the scheduled batch")
 	}
-	opened, err := world.Automation.ListAutomationCollectionBatches(ctx, automationActorForAPITest(t, admin), project.ID, collection.ID, automationkit.RecordPageQuery{})
+	opened, err := world.Automation.ListAutomationCollectionBatches(ctx, automationActorForAPITest(t, admin), project.ID, collection.ID, automationcontract.RecordPageQuery{})
 	must(t, err)
 	if len(opened.Items) != 1 || opened.Items[0].Status != "running" {
 		t.Fatalf("fixture did not retain an open batch before deleting the rule: %+v", opened)
 	}
 	must(t, world.Automation.DeleteAutomationRule(ctx, automationActorForAPITest(t, admin), project.ID, collection.ID, collection.Revision))
-	batches, err := world.Automation.ListAutomationCollectionBatches(ctx, automationActorForAPITest(t, admin), project.ID, collection.ID, automationkit.RecordPageQuery{})
+	batches, err := world.Automation.ListAutomationCollectionBatches(ctx, automationActorForAPITest(t, admin), project.ID, collection.ID, automationcontract.RecordPageQuery{})
 	must(t, err)
 	if len(batches.Items) != 1 || batches.Items[0].ID != opened.Items[0].ID || batches.Items[0].Status != "canceled" || batches.Items[0].FinishedAt == nil {
 		t.Fatalf("deleted rule did not retain a canceled open batch receipt: %+v", batches)
@@ -192,16 +192,16 @@ func TestAutomationRuleDeletionOnPostgres(t *testing.T) {
 		Name: "待发送通知", Kind: "webhook", EndpointURL: "https://notifications.example/receiver",
 	})
 	must(t, err)
-	external, err := world.Automation.PutAutomationRule(ctx, automationActorForAPITest(t, admin), project.ID, "channel-before-delete", automationkit.AutomationRuleInput{
+	external, err := world.Automation.PutAutomationRule(ctx, automationActorForAPITest(t, admin), project.ID, "channel-before-delete", automationcontract.AutomationRuleInput{
 		Name: "外部通知", InstallationID: installationID, Enabled: true,
-		Trigger: automationkit.AutomationTrigger{EventType: "work_item.created", TypeID: "issue"},
-		Action:  automationkit.AutomationAction{Kind: "send_channel_message", ChannelID: channel.Channel.ID, NotificationTemplate: notice.NotificationTemplate},
+		Trigger: automationcontract.AutomationTrigger{EventType: "work_item.created", TypeID: "issue"},
+		Action:  automationcontract.AutomationAction{Kind: "send_channel_message", ChannelID: channel.Channel.ID, NotificationTemplate: notice.NotificationTemplate},
 	})
 	must(t, err)
 	externalIssue := createIssue("通知排队后删除规则")
 	drainAutomation(t, ctx, world)
 	must(t, world.Automation.DeleteAutomationRule(ctx, automationActorForAPITest(t, admin), project.ID, external.ID, external.Revision))
-	externalHistory, err := world.Automation.ListAutomationRuns(ctx, automationActorForAPITest(t, admin), project.ID, external.ID, automationkit.RecordPageQuery{})
+	externalHistory, err := world.Automation.ListAutomationRuns(ctx, automationActorForAPITest(t, admin), project.ID, external.ID, automationcontract.RecordPageQuery{})
 	must(t, err)
 	if len(externalHistory.Items) != 1 || externalHistory.Items[0].SourceRecordID != externalIssue.ID {
 		t.Fatalf("deleted rule lost external run history: %+v", externalHistory)

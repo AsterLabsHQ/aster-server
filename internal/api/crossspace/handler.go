@@ -10,39 +10,39 @@ import (
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 
-	"ones.local/backend/internal/authz"
-	"ones.local/backend/internal/crossspacekit"
+	"ones.local/backend/internal/contracts/crossspacecontract"
+	"ones.local/backend/internal/kernel/authz"
 	"ones.local/backend/internal/platform/errs"
 )
 
 // Service is the cross-space surface available to authenticated HTTP requests.
 type Service interface {
-	CrossSpaceRelations(ctx context.Context, subject authz.Subject, requestID string, spaceID string) ([]crossspacekit.CrossSpaceRelation, error)
-	CreateCrossSpaceRelation(ctx context.Context, subject authz.Subject, requestID string, spaceID string, input crossspacekit.CreateCrossSpaceRelationInput) (crossspacekit.CrossSpaceRelation, error)
-	AcceptCrossSpaceRelation(ctx context.Context, subject authz.Subject, requestID string, spaceID, relationID string, expectedRevision int64) (crossspacekit.CrossSpaceRelation, error)
-	RevokeCrossSpaceRelation(ctx context.Context, subject authz.Subject, requestID string, spaceID, relationID string, expectedRevision int64) (crossspacekit.CrossSpaceRelation, error)
-	ListCrossSpaceSync(ctx context.Context, subject authz.Subject, requestID string, spaceID, relationID string) ([]crossspacekit.CrossSpaceSyncDirection, error)
-	ListCrossSpaceSyncRuns(ctx context.Context, subject authz.Subject, requestID string, spaceID, relationID, direction string, input crossspacekit.ReceiptPageQuery) (crossspacekit.CrossSpaceSyncRunPage, error)
-	ListCrossSpaceFlows(ctx context.Context, subject authz.Subject, requestID string, spaceID, relationID string) ([]crossspacekit.CrossSpaceFlowDirection, error)
-	SetCrossSpaceFlowGrant(ctx context.Context, subject authz.Subject, requestID string, spaceID, relationID, direction string, input crossspacekit.CrossSpaceFlowGrantInput) (crossspacekit.CrossSpaceFlowDirection, error)
-	SetCrossSpaceFlowRules(ctx context.Context, subject authz.Subject, requestID string, spaceID, relationID, direction string, input crossspacekit.CrossSpaceFlowRulesInput) (crossspacekit.CrossSpaceFlowDirection, error)
-	ListCrossSpaceNodeSync(ctx context.Context, subject authz.Subject, requestID string, spaceID, relationID string) ([]crossspacekit.CrossSpaceNodeSyncDirection, error)
-	SetCrossSpaceNodeSyncGrant(ctx context.Context, subject authz.Subject, requestID string, spaceID, relationID, direction string, input crossspacekit.CrossSpaceNodeSyncGrantInput) (crossspacekit.CrossSpaceNodeSyncDirection, error)
-	SetCrossSpaceNodeSyncRules(ctx context.Context, subject authz.Subject, requestID string, spaceID, relationID, direction string, input crossspacekit.CrossSpaceNodeSyncRulesInput) (crossspacekit.CrossSpaceNodeSyncDirection, error)
-	SetCrossSpaceSyncGrant(ctx context.Context, subject authz.Subject, requestID string, spaceID, relationID, direction string, input crossspacekit.CrossSpaceSyncGrantInput) (crossspacekit.CrossSpaceSyncDirection, error)
-	SetCrossSpaceSyncRule(ctx context.Context, subject authz.Subject, requestID string, spaceID, relationID, direction string, input crossspacekit.CrossSpaceSyncRuleInput) (crossspacekit.CrossSpaceSyncDirection, error)
-	ProjectCrossSpaceFieldBindings(ctx context.Context, subject authz.Subject, requestID string, projectID string) (crossspacekit.ProjectCrossSpaceFieldBindings, error)
-	ReplaceProjectCrossSpaceFieldBindings(ctx context.Context, subject authz.Subject, requestID string, projectID string, input crossspacekit.ReplaceProjectCrossSpaceFieldBindingsInput) (crossspacekit.ProjectCrossSpaceFieldBindings, error)
-	BatchCreateCrossSpaceLinksFromView(ctx context.Context, subject authz.Subject, requestID string, projectID, recordID string, guard crossspacekit.CrossSpaceRelatedViewGuard, targets []crossspacekit.RelatedViewAttachTarget) ([]crossspacekit.CrossSpaceRecordLink, error)
-	PreviewCrossSpaceRelatedViewAttach(ctx context.Context, subject authz.Subject, requestID string, projectID, recordID string, guard crossspacekit.CrossSpaceRelatedViewGuard, targets []crossspacekit.RelatedViewAttachTarget) (crossspacekit.RelatedViewAttachPreview, error)
-	ConfirmCrossSpaceRelatedViewAttach(ctx context.Context, subject authz.Subject, requestID string, projectID, recordID string, guard crossspacekit.CrossSpaceRelatedViewGuard, targets []crossspacekit.RelatedViewAttachTarget, previewHash string) ([]crossspacekit.CrossSpaceRecordLink, error)
-	ListCrossSpaceRecordLinks(ctx context.Context, subject authz.Subject, requestID string, projectID, recordID string, input crossspacekit.CrossSpaceLinkQueryInput) (crossspacekit.CrossSpaceLinkPage, error)
-	ListCrossSpaceRelatedViewCreateOptions(ctx context.Context, subject authz.Subject, requestID string, projectID, recordID string, input crossspacekit.CrossSpaceLinkQueryInput) (crossspacekit.CrossSpaceRelatedViewCreateOptions, error)
-	ListCrossSpaceLinkCandidates(ctx context.Context, subject authz.Subject, requestID string, projectID, recordID string, input crossspacekit.CrossSpaceCandidateQueryInput) (crossspacekit.CrossSpaceCandidatePage, error)
-	CrossSpaceFieldCandidates(ctx context.Context, subject authz.Subject, requestID string, projectID, typeID, fieldID string, input crossspacekit.CrossSpaceFieldCandidateQueryInput) (crossspacekit.CrossSpaceCandidatePage, error)
-	CreateCrossSpaceRecordLink(ctx context.Context, subject authz.Subject, requestID string, projectID, recordID string, input crossspacekit.CreateCrossSpaceRecordLinkInput) (crossspacekit.CrossSpaceRecordLink, error)
+	CrossSpaceRelations(ctx context.Context, subject authz.Subject, requestID string, spaceID string) ([]crossspacecontract.CrossSpaceRelation, error)
+	CreateCrossSpaceRelation(ctx context.Context, subject authz.Subject, requestID string, spaceID string, input crossspacecontract.CreateCrossSpaceRelationInput) (crossspacecontract.CrossSpaceRelation, error)
+	AcceptCrossSpaceRelation(ctx context.Context, subject authz.Subject, requestID string, spaceID, relationID string, expectedRevision int64) (crossspacecontract.CrossSpaceRelation, error)
+	RevokeCrossSpaceRelation(ctx context.Context, subject authz.Subject, requestID string, spaceID, relationID string, expectedRevision int64) (crossspacecontract.CrossSpaceRelation, error)
+	ListCrossSpaceSync(ctx context.Context, subject authz.Subject, requestID string, spaceID, relationID string) ([]crossspacecontract.CrossSpaceSyncDirection, error)
+	ListCrossSpaceSyncRuns(ctx context.Context, subject authz.Subject, requestID string, spaceID, relationID, direction string, input crossspacecontract.ReceiptPageQuery) (crossspacecontract.CrossSpaceSyncRunPage, error)
+	ListCrossSpaceFlows(ctx context.Context, subject authz.Subject, requestID string, spaceID, relationID string) ([]crossspacecontract.CrossSpaceFlowDirection, error)
+	SetCrossSpaceFlowGrant(ctx context.Context, subject authz.Subject, requestID string, spaceID, relationID, direction string, input crossspacecontract.CrossSpaceFlowGrantInput) (crossspacecontract.CrossSpaceFlowDirection, error)
+	SetCrossSpaceFlowRules(ctx context.Context, subject authz.Subject, requestID string, spaceID, relationID, direction string, input crossspacecontract.CrossSpaceFlowRulesInput) (crossspacecontract.CrossSpaceFlowDirection, error)
+	ListCrossSpaceNodeSync(ctx context.Context, subject authz.Subject, requestID string, spaceID, relationID string) ([]crossspacecontract.CrossSpaceNodeSyncDirection, error)
+	SetCrossSpaceNodeSyncGrant(ctx context.Context, subject authz.Subject, requestID string, spaceID, relationID, direction string, input crossspacecontract.CrossSpaceNodeSyncGrantInput) (crossspacecontract.CrossSpaceNodeSyncDirection, error)
+	SetCrossSpaceNodeSyncRules(ctx context.Context, subject authz.Subject, requestID string, spaceID, relationID, direction string, input crossspacecontract.CrossSpaceNodeSyncRulesInput) (crossspacecontract.CrossSpaceNodeSyncDirection, error)
+	SetCrossSpaceSyncGrant(ctx context.Context, subject authz.Subject, requestID string, spaceID, relationID, direction string, input crossspacecontract.CrossSpaceSyncGrantInput) (crossspacecontract.CrossSpaceSyncDirection, error)
+	SetCrossSpaceSyncRule(ctx context.Context, subject authz.Subject, requestID string, spaceID, relationID, direction string, input crossspacecontract.CrossSpaceSyncRuleInput) (crossspacecontract.CrossSpaceSyncDirection, error)
+	ProjectCrossSpaceFieldBindings(ctx context.Context, subject authz.Subject, requestID string, projectID string) (crossspacecontract.ProjectCrossSpaceFieldBindings, error)
+	ReplaceProjectCrossSpaceFieldBindings(ctx context.Context, subject authz.Subject, requestID string, projectID string, input crossspacecontract.ReplaceProjectCrossSpaceFieldBindingsInput) (crossspacecontract.ProjectCrossSpaceFieldBindings, error)
+	BatchCreateCrossSpaceLinksFromView(ctx context.Context, subject authz.Subject, requestID string, projectID, recordID string, guard crossspacecontract.CrossSpaceRelatedViewGuard, targets []crossspacecontract.RelatedViewAttachTarget) ([]crossspacecontract.CrossSpaceRecordLink, error)
+	PreviewCrossSpaceRelatedViewAttach(ctx context.Context, subject authz.Subject, requestID string, projectID, recordID string, guard crossspacecontract.CrossSpaceRelatedViewGuard, targets []crossspacecontract.RelatedViewAttachTarget) (crossspacecontract.RelatedViewAttachPreview, error)
+	ConfirmCrossSpaceRelatedViewAttach(ctx context.Context, subject authz.Subject, requestID string, projectID, recordID string, guard crossspacecontract.CrossSpaceRelatedViewGuard, targets []crossspacecontract.RelatedViewAttachTarget, previewHash string) ([]crossspacecontract.CrossSpaceRecordLink, error)
+	ListCrossSpaceRecordLinks(ctx context.Context, subject authz.Subject, requestID string, projectID, recordID string, input crossspacecontract.CrossSpaceLinkQueryInput) (crossspacecontract.CrossSpaceLinkPage, error)
+	ListCrossSpaceRelatedViewCreateOptions(ctx context.Context, subject authz.Subject, requestID string, projectID, recordID string, input crossspacecontract.CrossSpaceLinkQueryInput) (crossspacecontract.CrossSpaceRelatedViewCreateOptions, error)
+	ListCrossSpaceLinkCandidates(ctx context.Context, subject authz.Subject, requestID string, projectID, recordID string, input crossspacecontract.CrossSpaceCandidateQueryInput) (crossspacecontract.CrossSpaceCandidatePage, error)
+	CrossSpaceFieldCandidates(ctx context.Context, subject authz.Subject, requestID string, projectID, typeID, fieldID string, input crossspacecontract.CrossSpaceFieldCandidateQueryInput) (crossspacecontract.CrossSpaceCandidatePage, error)
+	CreateCrossSpaceRecordLink(ctx context.Context, subject authz.Subject, requestID string, projectID, recordID string, input crossspacecontract.CreateCrossSpaceRecordLinkInput) (crossspacecontract.CrossSpaceRecordLink, error)
 	DeleteCrossSpaceRecordLink(ctx context.Context, subject authz.Subject, requestID string, projectID, recordID, linkID string) error
-	DeleteCrossSpaceFieldRecordLink(ctx context.Context, subject authz.Subject, requestID string, projectID, recordID, linkID string, field crossspacekit.CrossSpaceFieldLinkGuard) error
+	DeleteCrossSpaceFieldRecordLink(ctx context.Context, subject authz.Subject, requestID string, projectID, recordID, linkID string, field crossspacecontract.CrossSpaceFieldLinkGuard) error
 }
 
 // JSONValidation reuses the API's strict object decoder at the transport boundary.
@@ -55,7 +55,7 @@ type JSONValidation struct {
 type Hooks struct {
 	Validation           JSONValidation
 	ReadJSON             func(kratoshttp.Context, int64, func([]byte) error, any) bool
-	ReadPage             func(kratoshttp.Context, url.Values, int) (crossspacekit.ReceiptPageQuery, bool)
+	ReadPage             func(kratoshttp.Context, url.Values, int) (crossspacecontract.ReceiptPageQuery, bool)
 	ReadAdjustable       func(kratoshttp.Context, url.Values) (bool, bool)
 	ValidViewSource      func(url.Values) bool
 	WriteError           func(kratoshttp.Context, int, string, string, any) error
@@ -80,11 +80,11 @@ func readJSON[T any](h *Handler, ctx kratoshttp.Context, limit int64, validate f
 	return input, ok
 }
 
-func (h *Handler) readPage(ctx kratoshttp.Context) (crossspacekit.ReceiptPageQuery, bool) {
+func (h *Handler) readPage(ctx kratoshttp.Context) (crossspacecontract.ReceiptPageQuery, bool) {
 	values, err := url.ParseQuery(ctx.Request().URL.RawQuery)
 	if err != nil {
 		_ = h.writeError(ctx, http.StatusBadRequest, errs.CodeInvalidQuery, "supply valid query parameters")
-		return crossspacekit.ReceiptPageQuery{}, false
+		return crossspacecontract.ReceiptPageQuery{}, false
 	}
 	return h.hooks.ReadPage(ctx, values, 512)
 }

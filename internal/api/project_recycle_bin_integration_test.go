@@ -6,13 +6,13 @@ import (
 	"testing"
 	"time"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/definition"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestProjectRecycleBinOnPostgres(t *testing.T) {
@@ -35,7 +35,7 @@ func TestProjectRecycleBinOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = world.Definition.SetSpaceMember(ctx, definitionActorForAPITest(t, owner), project.SpaceID, spaceAdmin.MemberID, "admin")
 	must(t, err)
-	record, err := world.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, owner), project.ID, workitemkit.CreateWorkItemInput{TypeID: "requirement", Title: "保留版本和工作项"}, "")
+	record, err := world.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, owner), project.ID, workitemcontract.CreateWorkItemInput{TypeID: "requirement", Title: "保留版本和工作项"}, "")
 	must(t, err)
 	original, err := world.WorkItems.Workspace(ctx, workItemActorForAPITest(t, owner), project.ID)
 	must(t, err)

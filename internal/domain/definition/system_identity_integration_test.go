@@ -8,13 +8,13 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/planningfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/planningfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestSystemIdentityUUIDv7OnPostgres(t *testing.T) {
@@ -67,7 +67,7 @@ func TestSystemIdentityUUIDv7OnPostgres(t *testing.T) {
 			t.Fatalf("workspace returned a different project identity: %q", workspace.Project.ID)
 		}
 
-		itemInput := workitemkit.CreateWorkItemInput{TypeID: "requirement", Title: "工作项标识验收"}
+		itemInput := workitemcontract.CreateWorkItemInput{TypeID: "requirement", Title: "工作项标识验收"}
 		item, err := repo.WorkItems.CreateRecord(ctx, workItemActor(actor), project.ID, itemInput, "system-identity-item")
 		must(t, err)
 		assertUUIDv7(t, item.ID)

@@ -4,10 +4,10 @@ import (
 	"context"
 	"testing"
 
+	querysearch "ones.local/backend/internal/app/query/search"
 	domainsearch "ones.local/backend/internal/domain/search"
-	querysearch "ones.local/backend/internal/query/search"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/projectfixture"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func nativeSearchCaller(t *testing.T, actor testworld.Actor) querysearch.Caller {

@@ -5,16 +5,16 @@ import (
 	"context"
 	"slices"
 
-	"ones.local/backend/internal/planningkit"
+	"ones.local/backend/internal/contracts/planningcontract"
 )
 
 type recordPlanDraftDependencyChange struct {
-	target         planningkit.PlanActivityEndpoint
-	added          []planningkit.PlanActivityEndpoint
+	target         planningcontract.PlanActivityEndpoint
+	added          []planningcontract.PlanActivityEndpoint
 	taskSet        []TaskDependency
 	taskRemove     []string
-	activitySet    []planningkit.PlanActivityEdge
-	activityRemove []planningkit.PlanActivityEndpoint
+	activitySet    []planningcontract.PlanActivityEdge
+	activityRemove []planningcontract.PlanActivityEndpoint
 	reconcile      bool
 }
 
@@ -33,7 +33,7 @@ func (draft recordPlanDraftAccess) loadDraftDependencies(ctx context.Context, sn
 		access.tenantID(), access.projectID, draft.root.ID, row.RecordID, row.NodeID)
 	entries, err := scanRows(qRows, qErr, func(row scanner) (storedDependency, error) {
 		var result storedDependency
-		var predecessor planningkit.PlanActivityEndpoint
+		var predecessor planningcontract.PlanActivityEndpoint
 		err := row.Scan(&result.rootID, &predecessor.RecordID, &predecessor.NodeID, &result.Kind, &result.ScheduleLinked)
 		result.PredecessorID = predecessor.ID()
 		if scheduleLinkEnabled(result.ScheduleLinked) {
@@ -67,14 +67,14 @@ func (draft recordPlanDraftAccess) validateDraftDependencyRefs(ctx context.Conte
 	references := []string{row.ID}
 	seen := map[string]bool{row.ID: true}
 	for _, edge := range desired {
-		if seen[edge.PredecessorID] || (edge.Kind != planningkit.TaskDependencyFinishToStart && edge.Kind != planningkit.TaskDependencyFinishToFinish) {
+		if seen[edge.PredecessorID] || (edge.Kind != planningcontract.TaskDependencyFinishToStart && edge.Kind != planningcontract.TaskDependencyFinishToFinish) {
 			return invalidRecordPlanDraft()
 		}
 		predecessor, found := rows[edge.PredecessorID]
 		if !found || (predecessor.Kind != "task" && predecessor.Kind != "node") {
 			return incompleteRecordPlanScheduleScope()
 		}
-		if row.Kind == "task" && predecessor.Kind == "node" && predecessor.RecordID == row.RecordID && edge.Kind == planningkit.TaskDependencyFinishToStart {
+		if row.Kind == "task" && predecessor.Kind == "node" && predecessor.RecordID == row.RecordID && edge.Kind == planningcontract.TaskDependencyFinishToStart {
 			return invalid("invalid_plan_activity_dependency", "任务开始不可依赖自身流程节点完成")
 		}
 		seen[edge.PredecessorID] = true
@@ -124,7 +124,7 @@ func (draft recordPlanDraftAccess) overlayDraftDependencies(ctx context.Context,
 }
 
 func diffRecordPlanDraftDependencies(row RecordPlanRow, current, desired []PlanActivityDependency) recordPlanDraftDependencyChange {
-	change := recordPlanDraftDependencyChange{target: planningkit.PlanActivityEndpoint{RecordID: row.RecordID, NodeID: row.NodeID}}
+	change := recordPlanDraftDependencyChange{target: planningcontract.PlanActivityEndpoint{RecordID: row.RecordID, NodeID: row.NodeID}}
 	previous := indexBy(current, func(edge PlanActivityDependency) string { return edge.PredecessorID })
 	for _, edge := range desired {
 		before, exists := previous[edge.PredecessorID]
@@ -132,14 +132,14 @@ func diffRecordPlanDraftDependencies(row RecordPlanRow, current, desired []PlanA
 		if exists && before.Kind == edge.Kind && scheduleLinkEnabled(before.ScheduleLinked) == scheduleLinkEnabled(edge.ScheduleLinked) {
 			continue
 		}
-		predecessor, _ := planningkit.ParseActivityEndpoint(edge.PredecessorID)
+		predecessor, _ := planningcontract.ParseActivityEndpoint(edge.PredecessorID)
 		if !exists {
 			change.added = append(change.added, predecessor)
 		}
 		if change.target.NodeID == "" && predecessor.NodeID == "" {
 			change.taskSet = append(change.taskSet, TaskDependency{PredecessorID: predecessor.RecordID, Kind: edge.Kind, ScheduleLinked: edge.ScheduleLinked})
 		} else {
-			change.activitySet = append(change.activitySet, planningkit.PlanActivityEdge{Predecessor: predecessor, Kind: edge.Kind, ScheduleLinked: edge.ScheduleLinked})
+			change.activitySet = append(change.activitySet, planningcontract.PlanActivityEdge{Predecessor: predecessor, Kind: edge.Kind, ScheduleLinked: edge.ScheduleLinked})
 			change.reconcile = change.reconcile || (change.target.NodeID != "" && before.Kind != edge.Kind)
 		}
 	}
@@ -147,7 +147,7 @@ func diffRecordPlanDraftDependencies(row RecordPlanRow, current, desired []PlanA
 		if _, removed := previous[edge.PredecessorID]; !removed {
 			continue
 		}
-		predecessor, _ := planningkit.ParseActivityEndpoint(edge.PredecessorID)
+		predecessor, _ := planningcontract.ParseActivityEndpoint(edge.PredecessorID)
 		if change.target.NodeID == "" && predecessor.NodeID == "" {
 			change.taskRemove = append(change.taskRemove, predecessor.RecordID)
 		} else {
@@ -163,9 +163,9 @@ func (draft recordPlanDraftAccess) validateDraftDependencyBoundaries(ctx context
 	access := draft.access
 	previous := indexBy(current, func(edge PlanActivityDependency) string { return edge.PredecessorID })
 	var tasks []TaskDependency
-	var activities []planningkit.PlanActivityEdge
+	var activities []planningcontract.PlanActivityEdge
 	for _, edge := range change.taskSet {
-		if previous[planningkit.RecordPlanRowID(edge.PredecessorID)].Kind != edge.Kind {
+		if previous[planningcontract.RecordPlanRowID(edge.PredecessorID)].Kind != edge.Kind {
 			tasks = append(tasks, edge)
 		}
 	}
@@ -198,16 +198,16 @@ func (draft recordPlanDraftAccess) requireAcyclicDraftDependencies(ctx context.C
 			return err
 		}
 	}
-	var projected []planningkit.ProjectedPlanDependency
+	var projected []planningcontract.ProjectedPlanDependency
 	for _, change := range changes {
-		add := func(predecessor planningkit.PlanActivityEndpoint, remove bool) {
-			projected = append(projected, planningkit.ProjectedPlanDependency{
+		add := func(predecessor planningcontract.PlanActivityEndpoint, remove bool) {
+			projected = append(projected, planningcontract.ProjectedPlanDependency{
 				TargetRecord: change.target.RecordID, TargetNode: change.target.NodeID,
 				PredecessorRecord: predecessor.RecordID, PredecessorNode: predecessor.NodeID, Remove: remove,
 			})
 		}
 		for _, predecessor := range change.taskRemove {
-			add(planningkit.PlanActivityEndpoint{RecordID: predecessor}, true)
+			add(planningcontract.PlanActivityEndpoint{RecordID: predecessor}, true)
 		}
 		for _, predecessor := range change.activityRemove {
 			add(predecessor, true)
@@ -293,13 +293,13 @@ func replaceRecordPlanDraftDateDependencies(persisted []recordPlanScheduleEdge, 
 			}
 		}
 		for _, edge := range change.taskSet {
-			set(planningkit.RecordPlanRowID(edge.PredecessorID), edge.Kind, edge.ScheduleLinked)
+			set(planningcontract.RecordPlanRowID(edge.PredecessorID), edge.Kind, edge.ScheduleLinked)
 		}
 		for _, edge := range change.activitySet {
 			set(edge.Predecessor.ID(), edge.Kind, edge.ScheduleLinked)
 		}
 		for _, predecessor := range change.taskRemove {
-			replacements[coordinates{planningkit.RecordPlanRowID(predecessor), targetID}] = true
+			replacements[coordinates{planningcontract.RecordPlanRowID(predecessor), targetID}] = true
 		}
 		for _, predecessor := range change.activityRemove {
 			replacements[coordinates{predecessor.ID(), targetID}] = true

@@ -5,8 +5,8 @@ import (
 	"database/sql"
 	"errors"
 
-	"ones.local/backend/internal/authz"
-	"ones.local/backend/internal/authzsql"
+	"ones.local/backend/internal/kernel/authz"
+	"ones.local/backend/internal/kernel/authzsql"
 )
 
 type ProjectMember struct {

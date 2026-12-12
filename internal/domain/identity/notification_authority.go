@@ -4,7 +4,7 @@ import (
 	"context"
 	"database/sql"
 
-	"ones.local/backend/internal/authz"
+	"ones.local/backend/internal/kernel/authz"
 )
 
 // AuthorizeMemberNotificationTx checks current membership and serializes

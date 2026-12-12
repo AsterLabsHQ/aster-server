@@ -3,8 +3,8 @@ package notification
 import (
 	"context"
 	"database/sql"
-	"ones.local/backend/internal/authzsql"
-	"ones.local/backend/internal/notificationkit"
+	"ones.local/backend/internal/contracts/notificationcontract"
+	"ones.local/backend/internal/kernel/authzsql"
 	platformdb "ones.local/backend/internal/platform/db"
 	platformid "ones.local/backend/internal/platform/id"
 )
@@ -19,7 +19,7 @@ type reviewIssueNotificationRecipient struct {
 }
 
 // AppendReviewIssueNotificationsTx appends issue notices to the live eligible audience.
-func AppendReviewIssueNotificationsTx(ctx context.Context, tx *sql.Tx, input notificationkit.ReviewIssueWrite) error {
+func AppendReviewIssueNotificationsTx(ctx context.Context, tx *sql.Tx, input notificationcontract.ReviewIssueWrite) error {
 	event := input.Event
 	statement := `WITH candidate_members AS (
 	SELECT member_id,true AS direct FROM record_assignees WHERE (tenant_id,project_id,record_id)=($1,$2,$4::uuid)

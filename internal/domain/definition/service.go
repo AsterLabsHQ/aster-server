@@ -6,18 +6,18 @@ import (
 	"database/sql"
 	"errors"
 
-	"ones.local/backend/internal/authz"
-	"ones.local/backend/internal/authzsql"
-	"ones.local/backend/internal/crossspacekit"
-	"ones.local/backend/internal/definitionkit/configmodel"
-	"ones.local/backend/internal/notificationkit"
-	"ones.local/backend/internal/planningkit"
+	"ones.local/backend/internal/contracts/crossspacecontract"
+	"ones.local/backend/internal/contracts/notificationcontract"
+	"ones.local/backend/internal/contracts/planningcontract"
+	"ones.local/backend/internal/contracts/searchcontract"
+	"ones.local/backend/internal/contracts/viewscontract"
+	"ones.local/backend/internal/kernel/authz"
+	"ones.local/backend/internal/kernel/authzsql"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/clock"
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/platform/errs"
 	"ones.local/backend/internal/platform/validate"
-	"ones.local/backend/internal/searchkit"
-	"ones.local/backend/internal/viewskit"
 )
 
 // Actor carries the verified identity and request correlation ID at the service boundary.
@@ -28,11 +28,11 @@ type Option func(*Service)
 type Service struct {
 	tx                            *platformdb.TxManager
 	clock                         clock.Clock
-	searchWriter                  searchkit.Writer
-	viewsWriter                   viewskit.Writer
-	planningWriter                planningkit.DateRuleBindingsWriter
-	appendSpaceAccessNotification func(context.Context, *sql.Tx, notificationkit.SpaceAccessNotificationWrite) error
-	crossSpaceHooks               crossspacekit.Hooks
+	searchWriter                  searchcontract.Writer
+	viewsWriter                   viewscontract.Writer
+	planningWriter                planningcontract.DateRuleBindingsWriter
+	appendSpaceAccessNotification func(context.Context, *sql.Tx, notificationcontract.SpaceAccessNotificationWrite) error
+	crossSpaceHooks               crossspacecontract.Hooks
 	recordNumberSeriesWriter      RecordNumberSeriesWriter
 	templateSampleSeeder          TemplateSampleSeeder
 	roleDefaults                  ProjectRoleDefaultCollaborator
@@ -43,23 +43,23 @@ type Service struct {
 	spacePermissionGroupMutations SpacePermissionGroupMutations
 }
 
-func WithSearchWriter(writer searchkit.Writer) Option {
+func WithSearchWriter(writer searchcontract.Writer) Option {
 	return func(service *Service) { service.searchWriter = writer }
 }
 
-func WithViewsWriter(writer viewskit.Writer) Option {
+func WithViewsWriter(writer viewscontract.Writer) Option {
 	return func(service *Service) { service.viewsWriter = writer }
 }
 
-func WithPlanningWriter(writer planningkit.DateRuleBindingsWriter) Option {
+func WithPlanningWriter(writer planningcontract.DateRuleBindingsWriter) Option {
 	return func(service *Service) { service.planningWriter = writer }
 }
 
-func WithNotificationWriter(writer notificationkit.Writer) Option {
+func WithNotificationWriter(writer notificationcontract.Writer) Option {
 	return func(service *Service) { service.appendSpaceAccessNotification = writer.AppendSpaceAccess }
 }
 
-func WithCrossSpaceHooks(hooks crossspacekit.Hooks) Option {
+func WithCrossSpaceHooks(hooks crossspacecontract.Hooks) Option {
 	return func(service *Service) { service.crossSpaceHooks = hooks }
 }
 

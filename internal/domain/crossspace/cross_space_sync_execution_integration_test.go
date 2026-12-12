@@ -12,15 +12,15 @@ import (
 
 	"github.com/jackc/pgx/v5/pgconn"
 
-	"ones.local/backend/internal/crossspacekit"
-	"ones.local/backend/internal/definitionkit"
-	"ones.local/backend/internal/definitionkit/configengine"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/crossspacecontract"
+	"ones.local/backend/internal/contracts/definitioncontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configengine"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestCrossSpaceSyncRefillsNodeAssigneesOnPostgres(t *testing.T) {
@@ -30,7 +30,7 @@ func TestCrossSpaceSyncRefillsNodeAssigneesOnPostgres(t *testing.T) {
 	world := projectfixture.New(db)
 	crossSpace := world.CrossSpace
 	owner := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID}
-	newProject := func(name string, config configmodel.ProjectDefinition) definitionkit.Project {
+	newProject := func(name string, config configmodel.ProjectDefinition) definitioncontract.Project {
 		t.Helper()
 		space, err := world.Definition.CreateSpace(ctx, definitionActor(owner), name)
 		must(t, err)
@@ -50,33 +50,33 @@ func TestCrossSpaceSyncRefillsNodeAssigneesOnPostgres(t *testing.T) {
 		}
 	}
 	target := newProject("接收验证条件", targetConfig)
-	_, err := world.WorkItems.ReplaceProjectRoleDefaultBindings(ctx, workItemActor(owner), target.ID, workitemkit.ReplaceProjectRoleDefaultBindingsInput{
-		Bindings: []workitemkit.ProjectRoleDefaultBinding{{Key: "verification-owners", MemberIDs: []string{owner.MemberID}}},
+	_, err := world.WorkItems.ReplaceProjectRoleDefaultBindings(ctx, workItemActor(owner), target.ID, workitemcontract.ReplaceProjectRoleDefaultBindingsInput{
+		Bindings: []workitemcontract.ProjectRoleDefaultBinding{{Key: "verification-owners", MemberIDs: []string{owner.MemberID}}},
 	})
 	must(t, err)
-	relation, err := crossSpace.CreateCrossSpaceRelation(ctx, crossSpaceActor(owner), source.SpaceID, crossspacekit.CreateCrossSpaceRelationInput{
+	relation, err := crossSpace.CreateCrossSpaceRelation(ctx, crossSpaceActor(owner), source.SpaceID, crossspacecontract.CreateCrossSpaceRelationInput{
 		Name: "验证条件联动", ReverseName: "验证条件联动来源",
-		Source: crossspacekit.CrossSpaceRelationEndpoint{SpaceID: source.SpaceID, ProjectID: source.ID, TypeID: "delivery", WorkflowIDs: []string{"delivery-flow"}},
-		Target: crossspacekit.CrossSpaceRelationEndpoint{SpaceID: target.SpaceID, ProjectID: target.ID, TypeID: "delivery", WorkflowIDs: []string{"delivery-flow"}},
+		Source: crossspacecontract.CrossSpaceRelationEndpoint{SpaceID: source.SpaceID, ProjectID: source.ID, TypeID: "delivery", WorkflowIDs: []string{"delivery-flow"}},
+		Target: crossspacecontract.CrossSpaceRelationEndpoint{SpaceID: target.SpaceID, ProjectID: target.ID, TypeID: "delivery", WorkflowIDs: []string{"delivery-flow"}},
 	})
 	must(t, err)
 	relation, err = crossSpace.AcceptCrossSpaceRelation(ctx, crossSpaceActor(owner), target.SpaceID, relation.ID, relation.Revision)
 	must(t, err)
-	const direction = crossspacekit.CrossSpaceSyncSourceToTarget
-	grant, err := crossSpace.SetCrossSpaceSyncGrant(ctx, crossSpaceActor(owner), source.SpaceID, relation.ID, direction, crossspacekit.CrossSpaceSyncGrantInput{
+	const direction = crossspacecontract.CrossSpaceSyncSourceToTarget
+	grant, err := crossSpace.SetCrossSpaceSyncGrant(ctx, crossSpaceActor(owner), source.SpaceID, relation.ID, direction, crossspacecontract.CrossSpaceSyncGrantInput{
 		Enabled: true, WorkflowIDs: []string{"delivery-flow"}, FieldIDs: []string{"extended"},
 	})
 	must(t, err)
-	_, err = crossSpace.SetCrossSpaceSyncRule(ctx, crossSpaceActor(owner), target.SpaceID, relation.ID, direction, crossspacekit.CrossSpaceSyncRuleInput{
+	_, err = crossSpace.SetCrossSpaceSyncRule(ctx, crossSpaceActor(owner), target.SpaceID, relation.ID, direction, crossspacecontract.CrossSpaceSyncRuleInput{
 		Enabled: true, ExpectedGrantRevision: grant.Grant.Revision,
-		Mappings: []crossspacekit.CrossSpaceSyncFieldMapping{{SourceFieldID: "extended", TargetFieldID: "extended"}},
+		Mappings: []crossspacecontract.CrossSpaceSyncFieldMapping{{SourceFieldID: "extended", TargetFieldID: "extended"}},
 	})
 	must(t, err)
-	from, err := world.WorkItems.CreateRecord(ctx, workItemActor(owner), source.ID, workitemkit.CreateWorkItemInput{TypeID: "delivery", Title: "来源"}, "")
+	from, err := world.WorkItems.CreateRecord(ctx, workItemActor(owner), source.ID, workitemcontract.CreateWorkItemInput{TypeID: "delivery", Title: "来源"}, "")
 	must(t, err)
-	to, err := world.WorkItems.CreateRecord(ctx, workItemActor(owner), target.ID, workitemkit.CreateWorkItemInput{TypeID: "delivery", Title: "目标"}, "")
+	to, err := world.WorkItems.CreateRecord(ctx, workItemActor(owner), target.ID, workitemcontract.CreateWorkItemInput{TypeID: "delivery", Title: "目标"}, "")
 	must(t, err)
-	_, err = crossSpace.CreateCrossSpaceRecordLink(ctx, crossSpaceActor(owner), source.ID, from.ID, crossspacekit.CreateCrossSpaceRecordLinkInput{
+	_, err = crossSpace.CreateCrossSpaceRecordLink(ctx, crossSpaceActor(owner), source.ID, from.ID, crossspacecontract.CreateCrossSpaceRecordLinkInput{
 		RelationID: relation.ID, TargetProjectID: target.ID, TargetRecordID: to.ID,
 	})
 	must(t, err)
@@ -99,7 +99,7 @@ func TestCrossSpaceSyncRefillsNodeAssigneesOnPostgres(t *testing.T) {
 		}
 	}
 	assertRosters(nil)
-	_, err = world.WorkItems.UpdateRecord(ctx, workItemActor(owner), source.ID, from.ID, workitemkit.UpdateRecordTxInput{
+	_, err = world.WorkItems.UpdateRecord(ctx, workItemActor(owner), source.ID, from.ID, workitemcontract.UpdateRecordTxInput{
 		Revision: from.Revision, Values: map[string]json.RawMessage{"extended": json.RawMessage(`true`)},
 	})
 	must(t, err)
@@ -125,7 +125,7 @@ func TestCrossSpaceSyncRefillsNodeAssigneesOnPostgres(t *testing.T) {
 	if !slices.Equal(projectModes, []string{"share", "exclusive"}) {
 		t.Fatalf("node refills acquired project modes %v, want shared discovery followed by exclusive execution", projectModes)
 	}
-	runs, err := crossSpace.ListCrossSpaceSyncRuns(ctx, crossSpaceActor(owner), target.SpaceID, relation.ID, direction, crossspacekit.ReceiptPageQuery{})
+	runs, err := crossSpace.ListCrossSpaceSyncRuns(ctx, crossSpaceActor(owner), target.SpaceID, relation.ID, direction, crossspacecontract.ReceiptPageQuery{})
 	must(t, err)
 	if !worked || len(runs.Items) != 1 || runs.Items[0].Status != "succeeded" || runs.Items[0].Code != "applied" {
 		t.Fatalf("target condition did not apply: ran=%v receipts=%+v", worked, runs.Items)
@@ -167,9 +167,9 @@ func TestCrossSpaceSyncExecutionOnPostgres(t *testing.T) {
 	crossSpace := world.CrossSpace
 	owner := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID}
 	observer := testworld.Actor{TenantID: owner.TenantID, MemberID: "zhou"}
-	const forward = crossspacekit.CrossSpaceSyncSourceToTarget
-	const reverse = crossspacekit.CrossSpaceSyncTargetToSource
-	newProject := func(name string, fields ...configmodel.ProjectField) definitionkit.Project {
+	const forward = crossspacecontract.CrossSpaceSyncSourceToTarget
+	const reverse = crossspacecontract.CrossSpaceSyncTargetToSource
+	newProject := func(name string, fields ...configmodel.ProjectField) definitioncontract.Project {
 		t.Helper()
 		space, err := world.Definition.CreateSpace(ctx, definitionActor(owner), name+"空间")
 		must(t, err)
@@ -189,50 +189,50 @@ func TestCrossSpaceSyncExecutionOnPostgres(t *testing.T) {
 		configmodel.ProjectField{ID: "receive-note", Key: "receive-note", Name: "接收备注", Kind: "text"})
 	_, err := world.Definition.SetSpaceMember(ctx, definitionActor(owner), target.SpaceID, observer.MemberID, "admin")
 	must(t, err)
-	relation, err := crossSpace.CreateCrossSpaceRelation(ctx, crossSpaceActor(owner), source.SpaceID, crossspacekit.CreateCrossSpaceRelationInput{
+	relation, err := crossSpace.CreateCrossSpaceRelation(ctx, crossSpaceActor(owner), source.SpaceID, crossspacecontract.CreateCrossSpaceRelationInput{
 		Name: "联动执行关系", ReverseName: "反向联动执行关系",
-		Source: crossspacekit.CrossSpaceRelationEndpoint{SpaceID: source.SpaceID, ProjectID: source.ID, TypeID: "bug", WorkflowIDs: []string{"regular"}},
-		Target: crossspacekit.CrossSpaceRelationEndpoint{SpaceID: target.SpaceID, ProjectID: target.ID, TypeID: "bug", WorkflowIDs: []string{"regular"}},
+		Source: crossspacecontract.CrossSpaceRelationEndpoint{SpaceID: source.SpaceID, ProjectID: source.ID, TypeID: "bug", WorkflowIDs: []string{"regular"}},
+		Target: crossspacecontract.CrossSpaceRelationEndpoint{SpaceID: target.SpaceID, ProjectID: target.ID, TypeID: "bug", WorkflowIDs: []string{"regular"}},
 	})
 	must(t, err)
 	relation, err = crossSpace.AcceptCrossSpaceRelation(ctx, crossSpaceActor(owner), target.SpaceID, relation.ID, relation.Revision)
 	must(t, err)
-	grantInput := crossspacekit.CrossSpaceSyncGrantInput{Enabled: true, WorkflowIDs: []string{"regular"}, FieldIDs: []string{"evidence", "send-tags"}}
+	grantInput := crossspacecontract.CrossSpaceSyncGrantInput{Enabled: true, WorkflowIDs: []string{"regular"}, FieldIDs: []string{"evidence", "send-tags"}}
 	grant, err := crossSpace.SetCrossSpaceSyncGrant(ctx, crossSpaceActor(owner), source.SpaceID, relation.ID, forward, grantInput)
 	must(t, err)
-	ruleInput := crossspacekit.CrossSpaceSyncRuleInput{Enabled: true, ExpectedGrantRevision: grant.Grant.Revision,
-		Mappings: []crossspacekit.CrossSpaceSyncFieldMapping{
+	ruleInput := crossspacecontract.CrossSpaceSyncRuleInput{Enabled: true, ExpectedGrantRevision: grant.Grant.Revision,
+		Mappings: []crossspacecontract.CrossSpaceSyncFieldMapping{
 			{SourceFieldID: "evidence", TargetFieldID: "receive-note"},
 			{SourceFieldID: "send-tags", TargetFieldID: "receive-tags", Options: map[string]string{"one": "uno", "two": "dos"}},
 		}}
 	rule, err := crossSpace.SetCrossSpaceSyncRule(ctx, crossSpaceActor(owner), target.SpaceID, relation.ID, forward, ruleInput)
 	must(t, err)
 	reverseGrant, err := crossSpace.SetCrossSpaceSyncGrant(ctx, crossSpaceActor(owner), target.SpaceID, relation.ID, reverse,
-		crossspacekit.CrossSpaceSyncGrantInput{Enabled: true, WorkflowIDs: []string{"regular"}, FieldIDs: []string{"receive-tags"}})
+		crossspacecontract.CrossSpaceSyncGrantInput{Enabled: true, WorkflowIDs: []string{"regular"}, FieldIDs: []string{"receive-tags"}})
 	must(t, err)
-	_, err = crossSpace.SetCrossSpaceSyncRule(ctx, crossSpaceActor(owner), source.SpaceID, relation.ID, reverse, crossspacekit.CrossSpaceSyncRuleInput{
-		Enabled: true, ExpectedGrantRevision: reverseGrant.Grant.Revision, Mappings: []crossspacekit.CrossSpaceSyncFieldMapping{
+	_, err = crossSpace.SetCrossSpaceSyncRule(ctx, crossSpaceActor(owner), source.SpaceID, relation.ID, reverse, crossspacecontract.CrossSpaceSyncRuleInput{
+		Enabled: true, ExpectedGrantRevision: reverseGrant.Grant.Revision, Mappings: []crossspacecontract.CrossSpaceSyncFieldMapping{
 			{SourceFieldID: "receive-tags", TargetFieldID: "send-tags", Options: map[string]string{"uno": "one", "dos": "two"}},
 		},
 	})
 	must(t, err)
-	from, err := world.WorkItems.CreateRecord(ctx, workItemActor(owner), source.ID, workitemkit.CreateWorkItemInput{TypeID: "bug", Title: "来源项"}, "")
+	from, err := world.WorkItems.CreateRecord(ctx, workItemActor(owner), source.ID, workitemcontract.CreateWorkItemInput{TypeID: "bug", Title: "来源项"}, "")
 	must(t, err)
-	to, err := world.WorkItems.CreateRecord(ctx, workItemActor(owner), target.ID, workitemkit.CreateWorkItemInput{TypeID: "bug", Title: "接收项",
+	to, err := world.WorkItems.CreateRecord(ctx, workItemActor(owner), target.ID, workitemcontract.CreateWorkItemInput{TypeID: "bug", Title: "接收项",
 		Values: map[string]json.RawMessage{"receive-note": json.RawMessage(`"seed"`), "evidence": json.RawMessage(`"unrelated"`)}}, "")
 	must(t, err)
-	connect := func() crossspacekit.CrossSpaceRecordLink {
+	connect := func() crossspacecontract.CrossSpaceRecordLink {
 		t.Helper()
-		link, err := crossSpace.CreateCrossSpaceRecordLink(ctx, crossSpaceActor(owner), source.ID, from.ID, crossspacekit.CreateCrossSpaceRecordLinkInput{
+		link, err := crossSpace.CreateCrossSpaceRecordLink(ctx, crossSpaceActor(owner), source.ID, from.ID, crossspacecontract.CreateCrossSpaceRecordLinkInput{
 			RelationID: relation.ID, TargetProjectID: target.ID, TargetRecordID: to.ID,
 		})
 		must(t, err)
 		return link
 	}
 	edge := connect()
-	runs := func(actor testworld.Actor, spaceID, direction string) []crossspacekit.CrossSpaceSyncRun {
+	runs := func(actor testworld.Actor, spaceID, direction string) []crossspacecontract.CrossSpaceSyncRun {
 		t.Helper()
-		page, err := crossSpace.ListCrossSpaceSyncRuns(ctx, crossSpaceActor(actor), spaceID, relation.ID, direction, crossspacekit.ReceiptPageQuery{})
+		page, err := crossSpace.ListCrossSpaceSyncRuns(ctx, crossSpaceActor(actor), spaceID, relation.ID, direction, crossspacecontract.ReceiptPageQuery{})
 		must(t, err)
 		return page.Items
 	}
@@ -249,14 +249,14 @@ func TestCrossSpaceSyncExecutionOnPostgres(t *testing.T) {
 			}
 		}
 	}
-	update := func(projectID string, record *workitemkit.Record, fields map[string]json.RawMessage) {
+	update := func(projectID string, record *workitemcontract.Record, fields map[string]json.RawMessage) {
 		t.Helper()
 		current, err := world.WorkItems.Record(ctx, workItemActor(owner), projectID, record.ID)
 		must(t, err)
-		*record, err = world.WorkItems.UpdateRecord(ctx, workItemActor(owner), projectID, record.ID, workitemkit.UpdateRecordTxInput{Revision: current.Revision, Values: fields})
+		*record, err = world.WorkItems.UpdateRecord(ctx, workItemActor(owner), projectID, record.ID, workitemcontract.UpdateRecordTxInput{Revision: current.Revision, Values: fields})
 		must(t, err)
 	}
-	latest := func() crossspacekit.CrossSpaceSyncRun {
+	latest := func() crossspacecontract.CrossSpaceSyncRun {
 		t.Helper()
 		items := runs(owner, target.SpaceID, forward)
 		if len(items) == 0 {
@@ -298,10 +298,10 @@ func TestCrossSpaceSyncExecutionOnPostgres(t *testing.T) {
 	publishCrossSpaceTestModule(t, world, owner, source, "bug")
 	publishCrossSpaceTestModule(t, world, owner, target, "bug")
 	assertTarget(map[string]string{"receive-note": `"seed"`})
-	_, err = crossSpace.ListCrossSpaceSyncRuns(ctx, crossSpaceActor(owner), source.SpaceID, relation.ID, forward, crossspacekit.ReceiptPageQuery{})
+	_, err = crossSpace.ListCrossSpaceSyncRuns(ctx, crossSpaceActor(owner), source.SpaceID, relation.ID, forward, crossspacecontract.ReceiptPageQuery{})
 	requireDomainError(t, err, http.StatusForbidden, "cross_space_sync_side_forbidden")
 	// Receipts belong to the receiving project, so a space administrator outside it cannot list them.
-	_, err = crossSpace.ListCrossSpaceSyncRuns(ctx, crossSpaceActor(observer), target.SpaceID, relation.ID, forward, crossspacekit.ReceiptPageQuery{})
+	_, err = crossSpace.ListCrossSpaceSyncRuns(ctx, crossSpaceActor(observer), target.SpaceID, relation.ID, forward, crossspacecontract.ReceiptPageQuery{})
 	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
 	for _, projectID := range []string{source.ID, target.ID} {
 		setWorkerProjectRecycled(t, ctx, db, owner, projectID, true)
@@ -391,7 +391,7 @@ func TestCrossSpaceSyncExecutionOnPostgres(t *testing.T) {
 	}
 	update(source.ID, &from, map[string]json.RawMessage{"evidence": json.RawMessage(`"queued before revoke"`)})
 	beforeRevoke := latest()
-	revoked, err := crossSpace.SetCrossSpaceSyncGrant(ctx, crossSpaceActor(owner), source.SpaceID, relation.ID, forward, crossspacekit.CrossSpaceSyncGrantInput{ExpectedRevision: grant.Grant.Revision})
+	revoked, err := crossSpace.SetCrossSpaceSyncGrant(ctx, crossSpaceActor(owner), source.SpaceID, relation.ID, forward, crossspacecontract.CrossSpaceSyncGrantInput{ExpectedRevision: grant.Grant.Revision})
 	must(t, err)
 	update(source.ID, &from, map[string]json.RawMessage{"evidence": json.RawMessage(`"edited while revoked"`)})
 	if done := latest(); done.ID != beforeRevoke.ID {
@@ -503,7 +503,7 @@ func TestCrossSpaceSyncExecutionOnPostgres(t *testing.T) {
 	}
 	assertTarget(map[string]string{"receive-note": `"receiver edit"`})
 	consume(false)
-	history, err := world.WorkItems.RecordHistory(ctx, workItemActor(owner), target.ID, to.ID, workitemkit.RecordPageQuery{})
+	history, err := world.WorkItems.RecordHistory(ctx, workItemActor(owner), target.ID, to.ID, workitemcontract.RecordPageQuery{})
 	must(t, err)
 	for _, entry := range history.Items {
 		if entry.Actor.Kind == "system" && entry.Type == "work_item.updated" && strings.TrimSpace(entry.Actor.ID) != "" {

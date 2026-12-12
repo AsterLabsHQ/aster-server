@@ -8,21 +8,21 @@ import (
 
 	"github.com/google/uuid"
 
-	"ones.local/backend/internal/automationkit"
-	"ones.local/backend/internal/crossspacekit"
+	"ones.local/backend/internal/contracts/automationcontract"
+	"ones.local/backend/internal/contracts/crossspacecontract"
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/platform/errs"
 	platformid "ones.local/backend/internal/platform/id"
 )
 
-type CrossSpaceRecordLink = crossspacekit.CrossSpaceRecordLink
-type CreateCrossSpaceRecordLinkInput = crossspacekit.CreateCrossSpaceRecordLinkInput
-type CrossSpaceFieldLinkGuard = crossspacekit.CrossSpaceFieldLinkGuard
-type RelatedViewAttachTarget = crossspacekit.RelatedViewAttachTarget
-type RelatedViewAttachPreview = crossspacekit.RelatedViewAttachPreview
-type RelatedViewAttachPreviewItem = crossspacekit.RelatedViewAttachPreviewItem
+type CrossSpaceRecordLink = crossspacecontract.CrossSpaceRecordLink
+type CreateCrossSpaceRecordLinkInput = crossspacecontract.CreateCrossSpaceRecordLinkInput
+type CrossSpaceFieldLinkGuard = crossspacecontract.CrossSpaceFieldLinkGuard
+type RelatedViewAttachTarget = crossspacecontract.RelatedViewAttachTarget
+type RelatedViewAttachPreview = crossspacecontract.RelatedViewAttachPreview
+type RelatedViewAttachPreviewItem = crossspacecontract.RelatedViewAttachPreviewItem
 
-type linkRecord = crossspacekit.LinkRecord
+type linkRecord = crossspacecontract.LinkRecord
 
 func maskCrossSpaceLinkMissing(err error) error {
 	var domain *errs.Error
@@ -33,8 +33,8 @@ func maskCrossSpaceLinkMissing(err error) error {
 }
 
 func (s *Service) CreateCrossSpaceRecordLink(ctx context.Context, actor actor, projectID, recordID string, input CreateCrossSpaceRecordLinkInput) (CrossSpaceRecordLink, error) {
-	if !crossspacekit.ValidIdentifier(projectID) || !platformid.IsValidUUIDv7(recordID) ||
-		!crossspacekit.ValidIdentifier(input.TargetProjectID) ||
+	if !crossspacecontract.ValidIdentifier(projectID) || !platformid.IsValidUUIDv7(recordID) ||
+		!crossspacecontract.ValidIdentifier(input.TargetProjectID) ||
 		!platformid.IsValidUUIDv7(input.TargetRecordID) || projectID == input.TargetProjectID {
 		return CrossSpaceRecordLink{}, invalid("invalid_cross_space_link", "请选择跨空间关系和目标工作项")
 	}
@@ -45,7 +45,7 @@ func (s *Service) CreateCrossSpaceRecordLink(ctx context.Context, actor actor, p
 		if err := input.View.Validate(); err != nil {
 			return CrossSpaceRecordLink{}, err
 		}
-	} else if !crossspacekit.ValidIdentifier(input.RelationID) {
+	} else if !crossspacecontract.ValidIdentifier(input.RelationID) {
 		return CrossSpaceRecordLink{}, invalid("invalid_cross_space_link", "请选择跨空间关系和目标工作项")
 	}
 	if input.Field != nil {
@@ -63,7 +63,7 @@ func (s *Service) CreateCrossSpaceRecordLink(ctx context.Context, actor actor, p
 	if err := s.lockCrossSpaceLinkProjects(ctx, tx, actor, projectID, input.TargetProjectID); err != nil {
 		return CrossSpaceRecordLink{}, err
 	}
-	var view *crossspacekit.LinkView
+	var view *crossspacecontract.LinkView
 	if input.View != nil {
 		resolved, err := s.collaborators.LinkWrite.ResolveWriteView(ctx, tx, actor, projectID, recordID, *input.View)
 		if err != nil {
@@ -85,7 +85,7 @@ func (s *Service) CreateCrossSpaceRecordLink(ctx context.Context, actor actor, p
 	return link, transaction.Commit()
 }
 
-func (s *Service) createCrossSpaceRecordLinkInTransaction(ctx context.Context, tx *sql.Tx, actor actor, projectID, recordID string, input CreateCrossSpaceRecordLinkInput, view *crossspacekit.LinkView, deferredPaths *[]crossSpacePathCheck) (CrossSpaceRecordLink, error) {
+func (s *Service) createCrossSpaceRecordLinkInTransaction(ctx context.Context, tx *sql.Tx, actor actor, projectID, recordID string, input CreateCrossSpaceRecordLinkInput, view *crossspacecontract.LinkView, deferredPaths *[]crossSpacePathCheck) (CrossSpaceRecordLink, error) {
 	freshAnchor := deferredPaths != nil
 	anchor, err := s.collaborators.LinkWrite.LoadWritableWorkItem(ctx, tx, actor, projectID, recordID, freshAnchor)
 	if err != nil {
@@ -197,9 +197,9 @@ func (s *Service) createCrossSpaceRecordLinkInTransaction(ctx context.Context, t
 func resolveCrossSpaceLinkEndpoints(anchor, counterpart linkRecord, relation CrossSpaceRelation) (source, target linkRecord, direction string, err error) {
 	switch {
 	case anchor.Matches(relation.Source):
-		source, target, direction = anchor, counterpart, crossspacekit.LinkOutbound
+		source, target, direction = anchor, counterpart, crossspacecontract.LinkOutbound
 	case anchor.Matches(relation.Target):
-		source, target, direction = counterpart, anchor, crossspacekit.LinkInbound
+		source, target, direction = counterpart, anchor, crossspacecontract.LinkInbound
 	default:
 		return source, target, "", crossSpaceLinkUnavailable()
 	}
@@ -222,7 +222,7 @@ func requireCrossSpaceCandidateScopes(ctx context.Context, tx *sql.Tx, tenantID,
 }
 
 // CandidateScopesMatchTx checks the relation's field-binding policies in the caller's transaction.
-func CandidateScopesMatchTx(ctx context.Context, tx *sql.Tx, tenantID, relationID string, source, target crossspacekit.LinkRecord,
+func CandidateScopesMatchTx(ctx context.Context, tx *sql.Tx, tenantID, relationID string, source, target crossspacecontract.LinkRecord,
 	draftWitness bool, prospectiveProject string, patch []byte) (bool, error) {
 	// Only the selected peer project's work item is changed in this prospective
 	// evaluation. Its attributes are inputs to the bindings on both endpoints.
@@ -263,7 +263,7 @@ func (s *Service) DeleteCrossSpaceFieldRecordLink(ctx context.Context, actor act
 }
 
 func (s *Service) deleteCrossSpaceRecordLink(ctx context.Context, actor actor, projectID, recordID, linkID string, field *CrossSpaceFieldLinkGuard) error {
-	if !crossspacekit.ValidIdentifier(projectID) || !platformid.IsValidUUIDv7(recordID) || !crossspacekit.ValidIdentifier(linkID) {
+	if !crossspacecontract.ValidIdentifier(projectID) || !platformid.IsValidUUIDv7(recordID) || !crossspacecontract.ValidIdentifier(linkID) {
 		return invalid("invalid_cross_space_link", "跨空间关联或工作项标识无效")
 	}
 	ctx = s.transactionContext(ctx)
@@ -344,8 +344,8 @@ func (s *Service) lockCrossSpaceLinkProjects(ctx context.Context, tx *sql.Tx, ac
 	return err
 }
 
-func linkAutomationExecution(ctx context.Context, actor actor) *automationkit.InstallationExecution {
-	return automationkit.InstallationExecutionForActor(ctx, automationkit.Actor{
+func linkAutomationExecution(ctx context.Context, actor actor) *automationcontract.InstallationExecution {
+	return automationcontract.InstallationExecutionForActor(ctx, automationcontract.Actor{
 		TenantID: actor.TenantID, MemberID: actor.MemberID, RequestID: actor.RequestID,
 		AppID: actor.AppID, InstallationID: actor.InstallationID, TokenDigest: actor.TokenDigest,
 	})
@@ -356,7 +356,7 @@ func staleCrossSpaceViewRelation() error {
 }
 
 func (s *Service) appendCrossSpaceLinkEvent(ctx context.Context, tx *sql.Tx, actor actor, eventType string, link CrossSpaceRecordLink) error {
-	data := crossspacekit.LinkEvent{
+	data := crossspacecontract.LinkEvent{
 		RelationID: link.RelationID, SourceProjectID: link.SourceProjectID, SourceRecordID: link.SourceRecordID,
 		TargetProjectID: link.TargetProjectID, TargetRecordID: link.TargetRecordID,
 	}
@@ -387,13 +387,13 @@ func (s *Service) checkCrossSpaceFieldLinkGuard(ctx context.Context, tx *sql.Tx,
 	if err != nil {
 		return err
 	}
-	index := slices.IndexFunc(types, func(kind crossspacekit.FieldBindingType) bool { return kind.ID == record.TypeID })
+	index := slices.IndexFunc(types, func(kind crossspacecontract.FieldBindingType) bool { return kind.ID == record.TypeID })
 	if index < 0 {
 		return invalid("unknown_type", "请选择项目采用的工作项类型")
 	}
 	kind := types[index]
-	if crossspacekit.FieldRelationIDs(snapshot.Bindings, kind.ID)[guard.FieldID] != relationID ||
-		!slices.ContainsFunc(kind.Fields, func(field crossspacekit.ProjectCrossSpaceFieldDefinition) bool {
+	if crossspacecontract.FieldRelationIDs(snapshot.Bindings, kind.ID)[guard.FieldID] != relationID ||
+		!slices.ContainsFunc(kind.Fields, func(field crossspacecontract.ProjectCrossSpaceFieldDefinition) bool {
 			return field.ID == guard.FieldID && field.Applies("detail", record.FlowKey)
 		}) {
 		return crossSpaceLinkUnavailable()
@@ -402,7 +402,7 @@ func (s *Service) checkCrossSpaceFieldLinkGuard(ctx context.Context, tx *sql.Tx,
 }
 
 // WriteInitialLinks stages the new record's edges and evaluates deferred path proofs together.
-func (s *Service) WriteInitialLinks(ctx context.Context, tx *sql.Tx, actor actor, input crossspacekit.InitialLinksInput) error {
+func (s *Service) WriteInitialLinks(ctx context.Context, tx *sql.Tx, actor actor, input crossspacecontract.InitialLinksInput) error {
 	ctx = s.transactionContext(ctx)
 	var deferredPaths []crossSpacePathCheck
 	for _, link := range input.Links {

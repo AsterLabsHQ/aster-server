@@ -5,14 +5,14 @@ import (
 	"slices"
 	"testing"
 
-	"ones.local/backend/internal/crossspacekit"
-	"ones.local/backend/internal/definitionkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/crossspacecontract"
+	"ones.local/backend/internal/contracts/definitioncontract"
+	"ones.local/backend/internal/contracts/viewscontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/viewskit"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestFoundationRelatedViewFieldSemanticsOnPostgres(t *testing.T) {
@@ -20,7 +20,7 @@ func TestFoundationRelatedViewFieldSemanticsOnPostgres(t *testing.T) {
 	repo := projectfixture.New(openViewIntegrationDB(t, ctx))
 	admin := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID}
 	must(t, repo.BootstrapTenantAdmin(ctx, admin.TenantID, admin.MemberID))
-	project := func(name string, d configmodel.ProjectDefinition) definitionkit.Project {
+	project := func(name string, d configmodel.ProjectDefinition) definitioncontract.Project {
 		t.Helper()
 		actor := definitionActorForAPITest(t, admin)
 		space, err := repo.Definition.CreateSpace(ctx, actor, name+"空间")
@@ -41,13 +41,13 @@ func TestFoundationRelatedViewFieldSemanticsOnPostgres(t *testing.T) {
 			},
 		}
 	}
-	priority := func(label string) *viewskit.RecordQueryFilter {
+	priority := func(label string) *viewscontract.RecordQueryFilter {
 		value, err := json.Marshal(label)
 		must(t, err)
-		return &viewskit.RecordQueryFilter{FieldID: "priority", Operator: "eq", Value: value}
+		return &viewscontract.RecordQueryFilter{FieldID: "priority", Operator: "eq", Value: value}
 	}
 	defaults := view("defaults", "priority", "select", "peer-priority")
-	defaults.DefaultOperations = &viewskit.RecordRelatedViewOperations{Filter: priority("加急")}
+	defaults.DefaultOperations = &viewscontract.RecordRelatedViewOperations{Filter: priority("加急")}
 	saved := view("saved", "priority", "select", "peer-priority")
 	saved.Collaborators = &configmodel.ProjectRelatedViewCollaborators{AnyMember: true}
 	effort := view("labor", "effort", "number", "hours")
@@ -57,7 +57,7 @@ func TestFoundationRelatedViewFieldSemanticsOnPostgres(t *testing.T) {
 		return configmodel.ProjectDetailRelatedView{ID: id, Name: id,
 			Columns: []configmodel.ProjectRelatedViewColumn{{Kind: "title"}},
 			Sources: []configmodel.ProjectDetailRelatedViewSource{{ID: "peer", Name: "交付件", CrossSpaceFieldID: slot,
-				CrossSpaceFilter: &crossspacekit.CrossSpaceRelatedViewFilter{
+				CrossSpaceFilter: &crossspacecontract.CrossSpaceRelatedViewFilter{
 					FieldKey: key, FieldKind: kind, Operator: operator, Value: json.RawMessage(value),
 				}}},
 		}
@@ -68,7 +68,7 @@ func TestFoundationRelatedViewFieldSemanticsOnPostgres(t *testing.T) {
 	exact := source("exact", "peer-tags", "multi_select", "eq", `["复核","公共"]`)
 	local := project("需求", configmodel.ProjectDefinition{Revision: 1,
 		Types: []configmodel.ProjectWorkItemType{{ID: "request", Key: "request", Name: "需求", DetailFormID: "details",
-			CrossSpaceFields: []crossspacekit.ProjectCrossSpaceFieldDefinition{{ID: slot, Name: "交付字段", Contexts: []string{"detail"}}}}},
+			CrossSpaceFields: []crossspacecontract.ProjectCrossSpaceFieldDefinition{{ID: slot, Name: "交付字段", Contexts: []string{"detail"}}}}},
 		Forms: []configmodel.ProjectForm{{ID: "details", Key: "details", Name: "详情", Context: "detail", TypeID: "request",
 			DetailLayout: &configmodel.ProjectDetailLayout{Tabs: []configmodel.ProjectDetailLayoutTab{{ID: "tab", Name: "关系",
 				RelatedViews: []configmodel.ProjectDetailRelatedView{defaults, saved, effort, urgent, overtime, tagged, exact}}}}}},
@@ -85,21 +85,21 @@ func TestFoundationRelatedViewFieldSemanticsOnPostgres(t *testing.T) {
 		},
 	})
 	actor := workItemActorForAPITest(t, admin)
-	anchor, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, local.ID, workitemkit.CreateWorkItemInput{TypeID: "request", Title: "需求"}, "")
+	anchor, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, local.ID, workitemcontract.CreateWorkItemInput{TypeID: "request", Title: "需求"}, "")
 	must(t, err)
 	cross := notificationCrossSpaceActor(admin)
-	invitation, err := repo.CrossSpace.CreateCrossSpaceRelation(ctx, cross, local.SpaceID, crossspacekit.CreateCrossSpaceRelationInput{
-		Name: "交付", ReverseName: "需求", Source: crossspacekit.CrossSpaceRelationEndpoint{SpaceID: local.SpaceID, ProjectID: local.ID, TypeID: "request"},
-		Target: crossspacekit.CrossSpaceRelationEndpoint{SpaceID: peer.SpaceID, ProjectID: peer.ID, TypeID: "delivery"},
+	invitation, err := repo.CrossSpace.CreateCrossSpaceRelation(ctx, cross, local.SpaceID, crossspacecontract.CreateCrossSpaceRelationInput{
+		Name: "交付", ReverseName: "需求", Source: crossspacecontract.CrossSpaceRelationEndpoint{SpaceID: local.SpaceID, ProjectID: local.ID, TypeID: "request"},
+		Target: crossspacecontract.CrossSpaceRelationEndpoint{SpaceID: peer.SpaceID, ProjectID: peer.ID, TypeID: "delivery"},
 	})
 	must(t, err)
 	relation, err := repo.CrossSpace.AcceptCrossSpaceRelation(ctx, cross, peer.SpaceID, invitation.ID, invitation.Revision)
 	must(t, err)
-	binding := []crossspacekit.ProjectCrossSpaceFieldBinding{{TypeID: "request", FieldID: slot, RelationID: relation.ID}}
+	binding := []crossspacecontract.ProjectCrossSpaceFieldBinding{{TypeID: "request", FieldID: slot, RelationID: relation.ID}}
 	var bindingRevision int64
-	replace := func(bindings []crossspacekit.ProjectCrossSpaceFieldBinding) {
+	replace := func(bindings []crossspacecontract.ProjectCrossSpaceFieldBinding) {
 		t.Helper()
-		next, err := repo.CrossSpace.ReplaceProjectCrossSpaceFieldBindings(ctx, cross, local.ID, crossspacekit.ReplaceProjectCrossSpaceFieldBindingsInput{
+		next, err := repo.CrossSpace.ReplaceProjectCrossSpaceFieldBindings(ctx, cross, local.ID, crossspacecontract.ReplaceProjectCrossSpaceFieldBindingsInput{
 			ExpectedRevision: bindingRevision, Bindings: bindings,
 		})
 		must(t, err)
@@ -113,9 +113,9 @@ func TestFoundationRelatedViewFieldSemanticsOnPostgres(t *testing.T) {
 		t.Helper()
 		var values map[string]json.RawMessage
 		must(t, json.Unmarshal([]byte(fields), &values))
-		r, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, peer.ID, workitemkit.CreateWorkItemInput{TypeID: "delivery", Title: "交付" + title, Values: values}, "")
+		r, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, peer.ID, workitemcontract.CreateWorkItemInput{TypeID: "delivery", Title: "交付" + title, Values: values}, "")
 		must(t, err)
-		_, err = repo.CrossSpace.CreateCrossSpaceRecordLink(ctx, cross, local.ID, anchor.ID, crossspacekit.CreateCrossSpaceRecordLinkInput{
+		_, err = repo.CrossSpace.CreateCrossSpaceRecordLink(ctx, cross, local.ID, anchor.ID, crossspacecontract.CreateCrossSpaceRecordLinkInput{
 			RelationID: relation.ID, TargetProjectID: peer.ID, TargetRecordID: r.ID,
 		})
 		must(t, err)
@@ -125,9 +125,9 @@ func TestFoundationRelatedViewFieldSemanticsOnPostgres(t *testing.T) {
 	low := link("乙", `{"level":"low","time":9,"tags":["quality","shared"]}`)
 	settings, err := repo.Views.GetRecordRelatedViewSettings(ctx, viewFixtureActor(t, admin), local.ID, anchor.ID, saved.ID)
 	must(t, err)
-	put := func(operations *viewskit.RecordRelatedViewOperations) {
+	put := func(operations *viewscontract.RecordRelatedViewOperations) {
 		t.Helper()
-		next, err := repo.Views.PutRecordRelatedViewSettings(ctx, viewFixtureActor(t, admin), local.ID, anchor.ID, saved.ID, viewskit.RecordRelatedViewSettingsInput{
+		next, err := repo.Views.PutRecordRelatedViewSettings(ctx, viewFixtureActor(t, admin), local.ID, anchor.ID, saved.ID, viewscontract.RecordRelatedViewSettingsInput{
 			ExpectedConfigRevision: settings.ConfigRevision, ExpectedFormID: settings.FormID, ExpectedRevision: settings.Revision,
 			Operations: operations, ResetToDefaults: operations == nil,
 		})
@@ -137,10 +137,10 @@ func TestFoundationRelatedViewFieldSemanticsOnPostgres(t *testing.T) {
 		}
 		settings = next
 	}
-	put(&viewskit.RecordRelatedViewOperations{Filter: priority("普通")})
-	check := func(id string, filter *viewskit.RecordQueryFilter, recordID, optionID, label string) {
+	put(&viewscontract.RecordRelatedViewOperations{Filter: priority("普通")})
+	check := func(id string, filter *viewscontract.RecordQueryFilter, recordID, optionID, label string) {
 		t.Helper()
-		page, err := repo.WorkItems.QueryRecordRelatedView(ctx, actor, local.ID, anchor.ID, id, workitemkit.RecordRelatedViewQuery{Filter: filter})
+		page, err := repo.WorkItems.QueryRecordRelatedView(ctx, actor, local.ID, anchor.ID, id, workitemcontract.RecordRelatedViewQuery{Filter: filter})
 		must(t, err)
 		if page.DefaultsApplied != (id == defaults.ID && filter == nil) || page.SettingsApplied != (id == saved.ID && filter == nil) ||
 			len(page.Items) != 1 || page.Items[0].RecordID != recordID || string(page.Items[0].Values["priority"]) != `"`+optionID+`"` ||
@@ -152,7 +152,7 @@ func TestFoundationRelatedViewFieldSemanticsOnPostgres(t *testing.T) {
 	check(saved.ID, nil, low, "low", "普通")
 	checkSource := func(id string, want ...string) {
 		t.Helper()
-		page, err := repo.WorkItems.ReadRecordRelatedView(ctx, actor, local.ID, anchor.ID, id, workitemkit.RecordPageQuery{})
+		page, err := repo.WorkItems.ReadRecordRelatedView(ctx, actor, local.ID, anchor.ID, id, workitemcontract.RecordPageQuery{})
 		must(t, err)
 		var got []string
 		for _, row := range page.Items {
@@ -166,9 +166,9 @@ func TestFoundationRelatedViewFieldSemanticsOnPostgres(t *testing.T) {
 	checkSource(overtime.ID, low)
 	checkSource(tagged.ID, low)
 	checkSource(exact.ID, high)
-	readHours := func() workitemkit.RecordRelatedViewPage {
+	readHours := func() workitemcontract.RecordRelatedViewPage {
 		t.Helper()
-		page, err := repo.WorkItems.QueryRecordRelatedView(ctx, actor, local.ID, anchor.ID, effort.ID, workitemkit.RecordRelatedViewQuery{})
+		page, err := repo.WorkItems.QueryRecordRelatedView(ctx, actor, local.ID, anchor.ID, effort.ID, workitemcontract.RecordRelatedViewQuery{})
 		must(t, err)
 		return page
 	}
@@ -224,7 +224,7 @@ func TestFoundationRelatedViewFieldSemanticsOnPostgres(t *testing.T) {
 
 	// Replacing the list or updating the link picker leaves the binding intact.
 	withScope := slices.Clone(binding)
-	withScope[0].CandidateScope = &crossspacekit.CrossSpaceCandidateScope{TitleContains: "交付"}
+	withScope[0].CandidateScope = &crossspacecontract.CrossSpaceCandidateScope{TitleContains: "交付"}
 	replace(binding)
 	check(defaults.ID, nil, high, "high", "普通")
 	check(saved.ID, nil, low, "low", "加急")
@@ -234,12 +234,12 @@ func TestFoundationRelatedViewFieldSemanticsOnPostgres(t *testing.T) {
 	checkSource(urgent.ID, high)
 
 	// Only a reset followed by a new save interprets the same operand afresh.
-	put(&viewskit.RecordRelatedViewOperations{Filter: priority("普通")})
+	put(&viewscontract.RecordRelatedViewOperations{Filter: priority("普通")})
 	check(saved.ID, nil, low, "low", "加急")
-	put(&viewskit.RecordRelatedViewOperations{Filter: priority("普通"), SortColumnID: "title", SortDirection: "desc"})
+	put(&viewscontract.RecordRelatedViewOperations{Filter: priority("普通"), SortColumnID: "title", SortDirection: "desc"})
 	check(saved.ID, nil, low, "low", "加急")
 	put(nil)
-	put(&viewskit.RecordRelatedViewOperations{Filter: priority("普通"), SortColumnID: "title", SortDirection: "desc"})
+	put(&viewscontract.RecordRelatedViewOperations{Filter: priority("普通"), SortColumnID: "title", SortDirection: "desc"})
 	check(saved.ID, nil, high, "high", "普通")
 
 	// Retire the time field before reusing its key. The links stay valid,
@@ -286,7 +286,7 @@ func TestFoundationRelatedViewFieldSemanticsOnPostgres(t *testing.T) {
 
 	// Explicitly removing the slot and attaching the same relation captures
 	// the current field ID for the key, without recreating the view or links.
-	replace([]crossspacekit.ProjectCrossSpaceFieldBinding{})
+	replace([]crossspacecontract.ProjectCrossSpaceFieldBinding{})
 	replace(binding)
 	check(defaults.ID, nil, low, "low", "加急")
 	checkSource(urgent.ID, low)
@@ -294,7 +294,7 @@ func TestFoundationRelatedViewFieldSemanticsOnPostgres(t *testing.T) {
 	checkSource(tagged.ID, high)
 	checkSource(exact.ID, low)
 	rebound := readHours()
-	if len(rebound.Items) != 3 || !slices.ContainsFunc(rebound.Items, func(row workitemkit.RecordRelatedViewItem) bool {
+	if len(rebound.Items) != 3 || !slices.ContainsFunc(rebound.Items, func(row workitemcontract.RecordRelatedViewItem) bool {
 		return row.RecordID == expense && string(row.Values["effort"]) == "999" && row.DisplayValues["effort"] == "999"
 	}) {
 		t.Fatalf("newly bound column did not resolve cost: %+v", rebound)

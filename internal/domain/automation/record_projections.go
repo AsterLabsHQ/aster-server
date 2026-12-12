@@ -4,13 +4,13 @@ import (
 	"context"
 	"database/sql"
 
-	"ones.local/backend/internal/automationkit"
+	"ones.local/backend/internal/contracts/automationcontract"
 )
 
 type dateProjectionWriter struct{}
 
 // Writer exposes the automation date projection commands.
-func Writer() automationkit.Writer { return dateProjectionWriter{} }
+func Writer() automationcontract.Writer { return dateProjectionWriter{} }
 
 // RefreshRecordDatesTx replaces the date-field projection after a work-item
 // mutation. The mutation already holds the work-item row lock.

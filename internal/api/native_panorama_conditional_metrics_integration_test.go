@@ -6,23 +6,23 @@ import (
 	"slices"
 	"testing"
 
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/metricsfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/viewskit"
+	"ones.local/backend/internal/contracts/viewscontract"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/metricsfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
-func exercisePanoramaConditionalMetrics(t *testing.T, repo *projectfixture.World, owner, reader testworld.Actor, view viewskit.PanoramaView,
-	large, small, negative viewskit.PanoramaViewRecordRef,
+func exercisePanoramaConditionalMetrics(t *testing.T, repo *projectfixture.World, owner, reader testworld.Actor, view viewscontract.PanoramaView,
+	large, small, negative viewscontract.PanoramaViewRecordRef,
 ) {
 	t.Helper()
 	ctx := t.Context()
-	pending := &viewskit.RecordQueryFilter{FieldID: "phase", Operator: "eq", Value: json.RawMessage(`"待处理"`)}
-	completed := &viewskit.RecordQueryFilter{FieldID: "phase", Operator: "eq", Value: json.RawMessage(`"完成"`)}
-	largePending := &viewskit.RecordQueryFilter{All: []viewskit.RecordQueryFilter{
+	pending := &viewscontract.RecordQueryFilter{FieldID: "phase", Operator: "eq", Value: json.RawMessage(`"待处理"`)}
+	completed := &viewscontract.RecordQueryFilter{FieldID: "phase", Operator: "eq", Value: json.RawMessage(`"完成"`)}
+	largePending := &viewscontract.RecordQueryFilter{All: []viewscontract.RecordQueryFilter{
 		*pending, {FieldID: "effort", Operator: "gt", Value: json.RawMessage("10")},
 	}}
-	input := viewskit.PanoramaMetricQueryInput{Search: "Release", Measures: []viewskit.PanoramaMetricMeasure{
+	input := viewscontract.PanoramaMetricQueryInput{Search: "Release", Measures: []viewscontract.PanoramaMetricMeasure{
 		{ID: "all", Operation: "count"},
 		{ID: "pending", Operation: "count", Filter: pending},
 		{ID: "done", Operation: "count", Filter: completed},
@@ -32,7 +32,7 @@ func exercisePanoramaConditionalMetrics(t *testing.T, repo *projectfixture.World
 		{ID: "done-average", Operation: "avg", ColumnID: "effort", Filter: completed},
 		{ID: "pending-sum", Operation: "sum", ColumnID: "effort", Filter: pending},
 	}}
-	read := func(input viewskit.PanoramaMetricQueryInput) metricsfixture.PanoramaMetricResult {
+	read := func(input viewscontract.PanoramaMetricQueryInput) metricsfixture.PanoramaMetricResult {
 		t.Helper()
 		result, err := repo.Metrics.QueryPanoramaMetrics(ctx, viewFixtureMetricCaller(t, reader), view.ID, input)
 		must(t, err)
@@ -59,7 +59,7 @@ func exercisePanoramaConditionalMetrics(t *testing.T, repo *projectfixture.World
 	assertBucket(result.Buckets[0], 5, expected)
 	unfilteredRevision := result.ViewRevision
 	grouped := input
-	grouped.Dimensions = []viewskit.PanoramaMetricDimension{{Kind: "column", ColumnID: "phase"}}
+	grouped.Dimensions = []viewscontract.PanoramaMetricDimension{{Kind: "column", ColumnID: "phase"}}
 	result = read(grouped)
 	if len(result.Buckets) != 3 || result.Buckets[2].Keys[0] != nil {
 		t.Fatalf("conditional metrics hid an independent group: %+v", result)
@@ -104,19 +104,19 @@ func exercisePanoramaConditionalMetrics(t *testing.T, repo *projectfixture.World
 	if len(amount.Items) != 1 || amount.Items[0].Record.ID != negative.RecordID || amount.Items[0].Contribution != "-2.5" || amount.NextCursor != "" {
 		t.Fatalf("conditional sum drilldown included a missing value or ignored the predicate: %+v", amount)
 	}
-	invalid := viewskit.PanoramaMetricQueryInput{Search: "no rows match", Measures: []viewskit.PanoramaMetricMeasure{
-		{ID: "probe", Operation: "count", Filter: &viewskit.RecordQueryFilter{FieldID: "restricted", Operator: "is_set"}},
+	invalid := viewscontract.PanoramaMetricQueryInput{Search: "no rows match", Measures: []viewscontract.PanoramaMetricMeasure{
+		{ID: "probe", Operation: "count", Filter: &viewscontract.RecordQueryFilter{FieldID: "restricted", Operator: "is_set"}},
 	}}
 	_, err = repo.Metrics.QueryPanoramaMetrics(ctx, viewFixtureMetricCaller(t, owner), view.ID, invalid)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_panorama_view_column")
-	invalid.Measures[0].Filter = &viewskit.RecordQueryFilter{FieldID: "phase", Operator: "gt", Value: json.RawMessage(`"完成"`)}
+	invalid.Measures[0].Filter = &viewscontract.RecordQueryFilter{FieldID: "phase", Operator: "gt", Value: json.RawMessage(`"完成"`)}
 	_, err = repo.Metrics.QueryPanoramaMetrics(ctx, viewFixtureMetricCaller(t, reader), view.ID, invalid)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_record_filter")
 
-	conditionalOnly := viewskit.PanoramaMetricQueryInput{Measures: []viewskit.PanoramaMetricMeasure{
-		{ID: "second-count", Operation: "count", Filter: &viewskit.RecordQueryFilter{FieldID: "second-effort", Operator: "is_set"}},
+	conditionalOnly := viewscontract.PanoramaMetricQueryInput{Measures: []viewscontract.PanoramaMetricMeasure{
+		{ID: "second-count", Operation: "count", Filter: &viewscontract.RecordQueryFilter{FieldID: "second-effort", Operator: "is_set"}},
 	}}
-	chart, err := repo.Views.CreatePanoramaMetricChart(ctx, viewFixtureActor(t, owner), view.ID, viewskit.MetricChartInput{Display: viewskit.MetricChartDisplay{Type: "table"}, Name: "第二来源有估分记录", Query: conditionalOnly})
+	chart, err := repo.Views.CreatePanoramaMetricChart(ctx, viewFixtureActor(t, owner), view.ID, viewscontract.MetricChartInput{Display: viewscontract.MetricChartDisplay{Type: "table"}, Name: "第二来源有估分记录", Query: conditionalOnly})
 	must(t, err)
 	stored, err := repo.Views.PanoramaMetricChart(ctx, viewFixtureActor(t, owner), view.ID, chart.ID)
 	must(t, err)

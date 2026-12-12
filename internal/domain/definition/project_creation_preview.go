@@ -10,8 +10,8 @@ import (
 	"slices"
 	"strings"
 
-	"ones.local/backend/internal/definitionkit/configengine"
-	"ones.local/backend/internal/planningkit"
+	"ones.local/backend/internal/contracts/planningcontract"
+	"ones.local/backend/internal/kernel/configengine"
 )
 
 // projectCreationPlan is the content a new project copies from its template: its own copy of
@@ -65,7 +65,7 @@ func normalizeProjectCreation(input *CreateProjectInput) error {
 			return invalid("invalid_project_creation_group_mapping", "权限组映射须使用有效的来源和目标权限组标识")
 		}
 	}
-	bindings, err := planningkit.NormalizeCrossProjectDateRuleBindings("", input.CrossProjectDateRuleBindings)
+	bindings, err := planningcontract.NormalizeCrossProjectDateRuleBindings("", input.CrossProjectDateRuleBindings)
 	if err != nil {
 		return err
 	}
@@ -269,7 +269,7 @@ func (plan projectCreationPlan) preview(ctx context.Context, s *Service, tx *sql
 		Configuration           ProjectConfig
 		Definition              *ProjectDefinition
 		SharedViews             []ProjectTemplateSharedView
-		DateRuleBindingVersions []planningkit.DateRuleBindingVersion `json:",omitempty"`
+		DateRuleBindingVersions []planningcontract.DateRuleBindingVersion `json:",omitempty"`
 	}{actor.TenantID(), actor.MemberID(), input, preview, plan.config, plan.definition, plan.sharedViews, bindingVersions})
 	if err != nil {
 		return ProjectCreationPreview{}, err

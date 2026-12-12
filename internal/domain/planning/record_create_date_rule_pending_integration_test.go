@@ -9,16 +9,16 @@ import (
 	"testing"
 	"time"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/identitycontract"
+	"ones.local/backend/internal/contracts/planningcontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/planning"
-	"ones.local/backend/internal/identitycontract"
-	"ones.local/backend/internal/planningkit"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/errs"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestCreateWorkItemDateDefaultsRespectSourceVisibilityOnPostgres(t *testing.T) {
@@ -69,8 +69,8 @@ func TestCreateWorkItemDateDefaultsRespectSourceVisibilityOnPostgres(t *testing.
 	projectInput := configmodel.CreateProjectInput{Name: "上游项目", SpaceID: space.ID, TemplateID: template.ID, TemplateRevision: release.Revision}
 	upstreamProject, err := repo.Definition.CreateProject(ctx, definitionActorForTest(admin), projectInput)
 	must(t, err)
-	upstream, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), upstreamProject.ID, workitemkit.CreateWorkItemInput{
-		TypeID: "restricted-task", Title: "预备交付", Schedule: &workitemkit.Schedule{StartDate: "2026-12-07", DueDate: "2026-12-07"},
+	upstream, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), upstreamProject.ID, workitemcontract.CreateWorkItemInput{
+		TypeID: "restricted-task", Title: "预备交付", Schedule: &workitemcontract.Schedule{StartDate: "2026-12-07", DueDate: "2026-12-07"},
 	}, "")
 	must(t, err)
 	_, err = repo.Definition.SetProjectMember(ctx, definitionActorForTest(admin), upstreamProject.ID, creator.MemberID, "viewer")
@@ -80,23 +80,23 @@ func TestCreateWorkItemDateDefaultsRespectSourceVisibilityOnPostgres(t *testing.
 	projectInput.Name = "可读发布窗口"
 	windowProject, err := repo.Definition.CreateProject(ctx, definitionActorForTest(admin), projectInput)
 	must(t, err)
-	window, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), windowProject.ID, workitemkit.CreateWorkItemInput{TypeID: "release-window", Title: "发布窗口"}, "")
+	window, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), windowProject.ID, workitemcontract.CreateWorkItemInput{TypeID: "release-window", Title: "发布窗口"}, "")
 	must(t, err)
-	_, err = repo.Planning.UpdateRecordPlan(ctx, planningActor(admin), windowProject.ID, window.ID, planningkit.UpdateRecordPlanInput{
-		RecordRevision: planningkit.WorkItemRevision(window.WorkItemRevision), SettingsRevision: planSettingsRevisionFixture(t, repo, admin, windowProject.ID, window.ID),
-		RecordPlanSettings: planningkit.RecordPlanSettings{
-			NodeSchedules: []planningkit.RecordPlanNodeSchedule{{NodeID: "release", Schedule: planningkit.Schedule{DueDate: "2026-12-04"}}},
+	_, err = repo.Planning.UpdateRecordPlan(ctx, planningActor(admin), windowProject.ID, window.ID, planningcontract.UpdateRecordPlanInput{
+		RecordRevision: planningcontract.WorkItemRevision(window.WorkItemRevision), SettingsRevision: planSettingsRevisionFixture(t, repo, admin, windowProject.ID, window.ID),
+		RecordPlanSettings: planningcontract.RecordPlanSettings{
+			NodeSchedules: []planningcontract.RecordPlanNodeSchedule{{NodeID: "release", Schedule: planningcontract.Schedule{DueDate: "2026-12-04"}}},
 		},
 	})
 	must(t, err)
 	_, err = repo.Definition.SetProjectMember(ctx, definitionActorForTest(admin), windowProject.ID, creator.MemberID, "viewer")
 	must(t, err)
 	projectInput.Name = "工作项创建项目"
-	projectInput.CrossProjectDateRuleBindings = []planningkit.ProjectCrossProjectDateRuleBinding{
-		{WorkflowID: workflow.ID, Key: "prerequisite", CrossProjectPlanEndpoint: planningkit.CrossProjectPlanEndpoint{
+	projectInput.CrossProjectDateRuleBindings = []planningcontract.ProjectCrossProjectDateRuleBinding{
+		{WorkflowID: workflow.ID, Key: "prerequisite", CrossProjectPlanEndpoint: planningcontract.CrossProjectPlanEndpoint{
 			ProjectID: upstreamProject.ID, RootRecordID: upstream.ID, ActivityID: "record:" + upstream.ID,
 		}},
-		{WorkflowID: workflow.ID, Key: "release-window", CrossProjectPlanEndpoint: planningkit.CrossProjectPlanEndpoint{
+		{WorkflowID: workflow.ID, Key: "release-window", CrossProjectPlanEndpoint: planningcontract.CrossProjectPlanEndpoint{
 			ProjectID: windowProject.ID, RootRecordID: window.ID, ActivityID: "node:" + window.ID + ":release",
 		}},
 	}
@@ -110,27 +110,27 @@ func TestCreateWorkItemDateDefaultsRespectSourceVisibilityOnPostgres(t *testing.
 	must(t, err)
 	_, err = repo.Definition.SetProjectMember(ctx, definitionActorForTest(admin), project.ID, creator.MemberID, "editor")
 	must(t, err)
-	input := workitemkit.CreateWorkItemInput{TypeID: "delivery", Title: "交付工作项"}
+	input := workitemcontract.CreateWorkItemInput{TypeID: "delivery", Title: "交付工作项"}
 	read := func(actor testworld.Actor, recordID string) planning.RecordPlan {
 		t.Helper()
 		plan, err := repo.Planning.RecordPlan(ctx, planningActor(actor), project.ID, recordID)
 		must(t, err)
 		return plan
 	}
-	nodeSchedule := func(plan planning.RecordPlan, nodeID string) *workitemkit.Schedule {
+	nodeSchedule := func(plan planning.RecordPlan, nodeID string) *workitemcontract.Schedule {
 		t.Helper()
 		for _, row := range plan.Rows {
 			if row.NodeID == nodeID {
 				if row.Schedule == nil {
 					return nil
 				}
-				return &workitemkit.Schedule{StartDate: row.Schedule.StartDate, DueDate: row.Schedule.DueDate, EstimateMinutes: row.Schedule.EstimateMinutes}
+				return &workitemcontract.Schedule{StartDate: row.Schedule.StartDate, DueDate: row.Schedule.DueDate, EstimateMinutes: row.Schedule.EstimateMinutes}
 			}
 		}
 		t.Fatalf("missing %s activity", nodeID)
 		return nil
 	}
-	create := func(createCtx context.Context, key string) (workitemkit.Record, *workitemkit.Schedule) {
+	create := func(createCtx context.Context, key string) (workitemcontract.Record, *workitemcontract.Schedule) {
 		t.Helper()
 		record, err := repo.WorkItems.CreateWorkItem(createCtx, workItemActor(creator), project.ID, input, key)
 		must(t, err)
@@ -145,7 +145,7 @@ func TestCreateWorkItemDateDefaultsRespectSourceVisibilityOnPostgres(t *testing.
 	}
 	assertInvalidCreate := func() errs.Error {
 		t.Helper()
-		_, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(creator), project.ID, workitemkit.CreateWorkItemInput{TypeID: "delivery"}, "invalid-date-default")
+		_, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(creator), project.ID, workitemcontract.CreateWorkItemInput{TypeID: "delivery"}, "invalid-date-default")
 		var failure *errs.Error
 		if !errors.As(err, &failure) || failure.Status != http.StatusBadRequest {
 			t.Fatalf("invalid visible input did not produce a client error: %v", err)
@@ -163,15 +163,15 @@ func TestCreateWorkItemDateDefaultsRespectSourceVisibilityOnPostgres(t *testing.
 	first, firstSchedule := create(createCtx, "hidden-date-before")
 	must(t, peerLock.Rollback())
 	firstError := assertInvalidCreate()
-	_, err = repo.WorkItems.UpdateRecord(ctx, workItemActor(admin), upstreamProject.ID, upstream.ID, workitemkit.UpdateRecordTxInput{
-		Revision: upstream.Revision, Schedule: &workitemkit.Schedule{StartDate: "2026-12-08", DueDate: "2026-12-08"},
+	_, err = repo.WorkItems.UpdateRecord(ctx, workItemActor(admin), upstreamProject.ID, upstream.ID, workitemcontract.UpdateRecordTxInput{
+		Revision: upstream.Revision, Schedule: &workitemcontract.Schedule{StartDate: "2026-12-08", DueDate: "2026-12-08"},
 	})
 	must(t, err)
 	second, secondSchedule := create(ctx, "hidden-date-after")
 	if got := assertInvalidCreate(); !reflect.DeepEqual(got, firstError) {
 		t.Fatalf("hidden source date changed create error: %+v and %+v", firstError, got)
 	}
-	serialize := func(record workitemkit.Record) string {
+	serialize := func(record workitemcontract.Record) string {
 		t.Helper()
 		record.ID, record.DisplayCode = "", ""
 		body, err := json.Marshal(record)
@@ -181,7 +181,7 @@ func TestCreateWorkItemDateDefaultsRespectSourceVisibilityOnPostgres(t *testing.
 	if firstSchedule != nil || secondSchedule != nil || serialize(first) != serialize(second) {
 		t.Fatalf("hidden source date changed create result or schedule: %s / %s, %+v / %+v", serialize(first), serialize(second), firstSchedule, secondSchedule)
 	}
-	for _, record := range []workitemkit.Record{first, second} {
+	for _, record := range []workitemcontract.Record{first, second} {
 		pending := read(admin, record.ID).PendingCrossProjectDateRules
 		if pending == nil || pending.NeedsReview || !pending.Revision.Valid() {
 			t.Fatalf("administrator did not receive a current pending entry: %+v", pending)
@@ -235,7 +235,7 @@ func TestCreateWorkItemDateDefaultsRespectSourceVisibilityOnPostgres(t *testing.
 	var blocker int
 	must(t, lock.QueryRowContext(raceCtx, `SELECT pg_backend_pid() FROM projects
 		WHERE (tenant_id,id)=($1,$2) FOR UPDATE`, admin.TenantID, upstreamProject.ID).Scan(&blocker))
-	created := make(chan workitemkit.Record, 1)
+	created := make(chan workitemcontract.Record, 1)
 	createDone := make(chan error, 1)
 	go func() {
 		item, err := repo.WorkItems.CreateWorkItem(raceCtx, workItemActor(creator), project.ID, input, "source-revoked-after-preflight")
@@ -263,17 +263,17 @@ func TestCreateWorkItemDateDefaultsRespectSourceVisibilityOnPostgres(t *testing.
 	projectInput.PreviewHash = ""
 	privateProject, err := repo.Definition.CreateProject(ctx, definitionActorForTest(admin), projectInput)
 	must(t, err)
-	privateTask, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), privateProject.ID, workitemkit.CreateWorkItemInput{TypeID: "source-task", Title: "受限前置工作"}, "")
+	privateTask, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), privateProject.ID, workitemcontract.CreateWorkItemInput{TypeID: "source-task", Title: "受限前置工作"}, "")
 	must(t, err)
 	upstreamActivityID := "record:" + upstream.ID
 	zero := 0
-	_, err = repo.Planning.UpdateCrossProjectPlanDateRule(ctx, planningActor(admin), upstreamProject.ID, upstream.ID, planningkit.UpdateCrossProjectPlanDateRuleInput{
+	_, err = repo.Planning.UpdateCrossProjectPlanDateRule(ctx, planningActor(admin), upstreamProject.ID, upstream.ID, planningcontract.UpdateCrossProjectPlanDateRuleInput{
 		TargetID: upstreamActivityID, Revision: planActivityRevisionFixture(t, repo, admin, upstreamProject.ID, upstream.ID, upstreamActivityID),
-		Source: planningkit.CrossProjectPlanEndpoint{
+		Source: planningcontract.CrossProjectPlanEndpoint{
 			ProjectID: privateProject.ID, RootRecordID: privateTask.ID, ActivityID: "record:" + privateTask.ID,
 		},
 		SourceDate: "finish", TargetDate: "start", OffsetWorkdays: &zero,
-		Plans: []planningkit.CrossProjectPlanReference{
+		Plans: []planningcontract.CrossProjectPlanReference{
 			{ProjectID: privateProject.ID, RecordID: privateTask.ID}, {ProjectID: upstreamProject.ID, RecordID: upstream.ID},
 			{ProjectID: project.ID, RecordID: visible.ID}, {ProjectID: windowProject.ID, RecordID: window.ID},
 		},
@@ -283,7 +283,7 @@ func TestCreateWorkItemDateDefaultsRespectSourceVisibilityOnPostgres(t *testing.
 	if !reflect.DeepEqual(sameSchedule, schedule) || serialize(withHiddenEdge) != serialize(visible) {
 		t.Fatalf("an unselected hidden dependency affected the pinned calculation: %+v and %+v", schedule, sameSchedule)
 	}
-	history, err := repo.WorkItems.RecordHistory(ctx, workItemActor(creator), upstreamProject.ID, upstream.ID, workitemkit.RecordPageQuery{Limit: 5})
+	history, err := repo.WorkItems.RecordHistory(ctx, workItemActor(creator), upstreamProject.ID, upstream.ID, workitemcontract.RecordPageQuery{Limit: 5})
 	must(t, err)
 	for _, entry := range history.Items {
 		if entry.Type == "work_item.cross_project_plan_date_rule_updated" {
@@ -313,7 +313,7 @@ func TestCreateWorkItemDateDefaultsRespectSourceVisibilityOnPostgres(t *testing.
 	}
 	activePeerError := applyWithIncompleteScope()
 	archivedPeer, err := repo.WorkItems.SetRecordArchived(ctx, workItemActor(admin), privateProject.ID, privateTask.ID,
-		workitemkit.WorkItemRevision(planRootRevisionFixture(t, repo, admin, privateProject.ID, privateTask.ID)), true)
+		workitemcontract.WorkItemRevision(planRootRevisionFixture(t, repo, admin, privateProject.ID, privateTask.ID)), true)
 	must(t, err)
 	if archivedPeerError := applyWithIncompleteScope(); !reflect.DeepEqual(archivedPeerError, activePeerError) {
 		t.Fatalf("hidden peer lifecycle changed the administrator's error: %+v and %+v", activePeerError, archivedPeerError)

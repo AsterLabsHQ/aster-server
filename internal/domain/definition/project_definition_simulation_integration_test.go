@@ -7,14 +7,14 @@ import (
 	"slices"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configengine"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configengine"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/testworld/workitemfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
+	"ones.local/backend/internal/tools/testworld/workitemfixture"
 )
 
 func TestSimulateProjectDefinitionDraftOnPostgres(t *testing.T) {
@@ -48,7 +48,7 @@ func TestSimulateProjectDefinitionDraftOnPostgres(t *testing.T) {
 	configureDefaults := func(configuration *configmodel.ProjectDefinition) {
 		configuration.Types[0].RoleDefaultRules = slices.Clone(roleRules)
 		build := &configuration.Workflows[0].NodeFlow.Nodes[1]
-		build.AssigneeMode, build.RoleIDs = workitemkit.NodeAssigneeModeDirect, nil
+		build.AssigneeMode, build.RoleIDs = workitemcontract.NodeAssigneeModeDirect, nil
 		build.AssigneeDefaults = &configmodel.NodeAssigneeDefaults{Mode: configengine.NodeAssigneeDefaultsFirstMatch,
 			Fallback: &configmodel.NodeAssigneeDefaultSource{BindingKey: "development"}}
 	}
@@ -67,7 +67,7 @@ func TestSimulateProjectDefinitionDraftOnPostgres(t *testing.T) {
 		},
 	})
 	must(t, err)
-	actual, err := repo.WorkItems.CreateRecord(ctx, workItemActor(owner), project.ID, workitemkit.CreateWorkItemInput{TypeID: "delivery", Title: "保留已发布配置的正在处理的工作项"}, "")
+	actual, err := repo.WorkItems.CreateRecord(ctx, workItemActor(owner), project.ID, workitemcontract.CreateWorkItemInput{TypeID: "delivery", Title: "保留已发布配置的正在处理的工作项"}, "")
 	must(t, err)
 	actual, err = repo.WorkItems.Record(ctx, workItemActor(owner), project.ID, actual.ID)
 	must(t, err)
@@ -262,7 +262,7 @@ func TestProjectDefinitionSimulationUsesProjectTaskTemplatesOnPostgres(t *testin
 	}}
 	overlay, err := repo.Definition.PublishConfig(ctx, definitionActorForTest(owner), project.ID, projectContent(active))
 	must(t, err)
-	fixture, err := repo.WorkItems.CreateRecord(ctx, workItemActor(owner), project.ID, workitemkit.CreateWorkItemInput{TypeID: "bug", Title: "当前定义仍可创建工序"}, "")
+	fixture, err := repo.WorkItems.CreateRecord(ctx, workItemActor(owner), project.ID, workitemcontract.CreateWorkItemInput{TypeID: "bug", Title: "当前定义仍可创建工序"}, "")
 	must(t, err)
 	if fixture.WorkflowID != "regular" {
 		t.Fatalf("published configuration setup is invalid: %+v", fixture)

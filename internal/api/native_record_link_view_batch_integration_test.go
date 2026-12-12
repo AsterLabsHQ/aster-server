@@ -6,13 +6,13 @@ import (
 	"slices"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/viewscontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/testworld/workitemfixture"
-	"ones.local/backend/internal/viewskit"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
+	"ones.local/backend/internal/tools/testworld/workitemfixture"
 )
 
 func TestBatchRecordLinksFromViewOnPostgres(t *testing.T) {
@@ -27,7 +27,7 @@ func TestBatchRecordLinksFromViewOnPostgres(t *testing.T) {
 	const formID, viewID, sourceID, relationID = "request-detail", "issues", "primary", "followup"
 	const limitedSourceID, limitedRelationID = "limited", "limited-followup"
 	sourceLimit := 2
-	filter := &viewskit.RecordQueryFilter{FieldID: "review", Operator: "eq", Value: json.RawMessage(`"include"`)}
+	filter := &viewscontract.RecordQueryFilter{FieldID: "review", Operator: "eq", Value: json.RawMessage(`"include"`)}
 	definitions := configmodel.ProjectDefinition{Revision: 1,
 		Types: []configmodel.ProjectWorkItemType{
 			{ID: "request", Key: "request", Name: "需求", DetailFormID: formID},
@@ -57,11 +57,11 @@ func TestBatchRecordLinksFromViewOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = repo.Definition.SetProjectMember(ctx, definitionActorForAPITest(t, admin), project.ID, viewer.MemberID, "viewer")
 	must(t, err)
-	anchor, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemkit.CreateWorkItemInput{TypeID: "request", Title: "评审需求"}, "")
+	anchor, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemcontract.CreateWorkItemInput{TypeID: "request", Title: "评审需求"}, "")
 	must(t, err)
 	issue := func(title, decision string, visible, reviewer bool) string {
 		t.Helper()
-		input := workitemkit.CreateWorkItemInput{TypeID: "issue", Title: title, Values: map[string]json.RawMessage{
+		input := workitemcontract.CreateWorkItemInput{TypeID: "issue", Title: title, Values: map[string]json.RawMessage{
 			"review": json.RawMessage(`"` + decision + `"`),
 		}}
 		if visible {
@@ -95,7 +95,7 @@ func TestBatchRecordLinksFromViewOnPostgres(t *testing.T) {
 			t.Fatalf("expected %d links and events, got %d links and %d events", want, links, events)
 		}
 	}
-	writes := func(actor testworld.Actor, guard workitemfixture.RecordLinkViewAttachGuard, ids ...string) ([]workitemkit.Link, error) {
+	writes := func(actor testworld.Actor, guard workitemfixture.RecordLinkViewAttachGuard, ids ...string) ([]workitemcontract.Link, error) {
 		return repo.WorkItems.BatchCreateRecordLinksFromView(ctx, workItemActorForAPITest(t, actor), project.ID, anchor.ID, guard, ids)
 	}
 	for _, failure := range []struct {
@@ -141,7 +141,7 @@ func TestBatchRecordLinksFromViewOnPostgres(t *testing.T) {
 	requireDomainError(t, err, http.StatusConflict, "stale_config_revision")
 	assertCounts(0)
 
-	want := []workitemkit.Link{
+	want := []workitemcontract.Link{
 		{RelationID: relationID, SourceID: anchor.ID, TargetID: second},
 		{RelationID: relationID, SourceID: anchor.ID, TargetID: first},
 	}
@@ -155,11 +155,11 @@ func TestBatchRecordLinksFromViewOnPostgres(t *testing.T) {
 	}
 
 	t.Run("explicit field adjustment preview and confirmation", func(t *testing.T) {
-		adjustedAnchor, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemkit.CreateWorkItemInput{TypeID: "request", Title: "明确确认字段调整"}, "")
+		adjustedAnchor, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemcontract.CreateWorkItemInput{TypeID: "request", Title: "明确确认字段调整"}, "")
 		must(t, err)
 		guard.ExpectedAnchorRevision = currentWorkItemRevision(t, repo, editor, project.ID, adjustedAnchor.ID)
 		selection := []string{filtered, third}
-		read := func(id string) workitemkit.Record {
+		read := func(id string) workitemcontract.Record {
 			t.Helper()
 			record, err := repo.WorkItems.Record(ctx, workItemActorForAPITest(t, editor), project.ID, id)
 			must(t, err)
@@ -174,7 +174,7 @@ func TestBatchRecordLinksFromViewOnPostgres(t *testing.T) {
 				t.Fatalf("expected %d update events, got %d", want, count)
 			}
 		}
-		assertUnchanged := func(prior workitemkit.Record) {
+		assertUnchanged := func(prior workitemcontract.Record) {
 			t.Helper()
 			if got := read(prior.ID); got.Revision != prior.Revision || string(got.Values["review"]) != string(prior.Values["review"]) {
 				t.Fatalf("preview or stale confirmation changed a target: got %+v, prior %+v", got, prior)
@@ -184,7 +184,7 @@ func TestBatchRecordLinksFromViewOnPostgres(t *testing.T) {
 		previewSelection := func(ids []string) (workitemfixture.RelatedViewAttachPreview, error) {
 			return repo.WorkItems.PreviewLocalRelatedViewAttach(ctx, workItemActorForAPITest(t, editor), project.ID, adjustedAnchor.ID, guard, ids)
 		}
-		confirmSelection := func(ids []string, previewHash string) ([]workitemkit.Link, error) {
+		confirmSelection := func(ids []string, previewHash string) ([]workitemcontract.Link, error) {
 			return repo.WorkItems.ConfirmLocalRelatedViewAttach(ctx, workItemActorForAPITest(t, editor), project.ID, adjustedAnchor.ID, guard, ids, previewHash)
 		}
 		before, alreadyMatches := read(filtered), read(third)
@@ -218,7 +218,7 @@ func TestBatchRecordLinksFromViewOnPostgres(t *testing.T) {
 		assertUnchanged(before)
 		updatedEvents(0)
 		title := "预览后改名"
-		newer, err := updateAPITestRecord(t, repo.WorkItems, ctx, editor, project.ID, filtered, workitemkit.UpdateRecordTxInput{Revision: before.Revision, Title: &title})
+		newer, err := updateAPITestRecord(t, repo.WorkItems, ctx, editor, project.ID, filtered, workitemcontract.UpdateRecordTxInput{Revision: before.Revision, Title: &title})
 		must(t, err)
 		_, err = confirmSelection(selection, preview.PreviewHash)
 		requireDomainError(t, err, http.StatusConflict, "stale_related_view_attach_preview")
@@ -229,7 +229,7 @@ func TestBatchRecordLinksFromViewOnPostgres(t *testing.T) {
 		must(t, err)
 		links, err := confirmSelection(selection, preview.PreviewHash)
 		must(t, err)
-		want := []workitemkit.Link{
+		want := []workitemcontract.Link{
 			{RelationID: relationID, SourceID: adjustedAnchor.ID, TargetID: filtered},
 			{RelationID: relationID, SourceID: adjustedAnchor.ID, TargetID: third},
 		}

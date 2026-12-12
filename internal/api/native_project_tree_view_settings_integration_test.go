@@ -7,11 +7,11 @@ import (
 	"slices"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/viewscontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/viewskit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestProjectTreeViewSelectedPrefixStalesWithoutRewritingOnPostgres(t *testing.T) {
@@ -26,9 +26,9 @@ func TestProjectTreeViewSelectedPrefixStalesWithoutRewritingOnPostgres(t *testin
 		SourceTypeID: "issue", TargetTypeID: "issue", Hierarchy: true})
 	_, err = publishAPITestDefinition(ctx, repo.Definition, definitionActorForAPITest(t, admin), project.ID, definition)
 	must(t, err)
-	input := viewskit.ViewInput{Name: "Bound tree", TypeID: "issue", Visibility: "shared", Mode: "tree",
-		Tree: &viewskit.ProjectTreeViewSettings{TreeID: "delivery", Depth: 2, RootSort: "created_asc",
-			Levels: []viewskit.ProjectTreeViewLevel{{Level: 2, Sort: "title_desc"}}}}
+	input := viewscontract.ViewInput{Name: "Bound tree", TypeID: "issue", Visibility: "shared", Mode: "tree",
+		Tree: &viewscontract.ProjectTreeViewSettings{TreeID: "delivery", Depth: 2, RootSort: "created_asc",
+			Levels: []viewscontract.ProjectTreeViewLevel{{Level: 2, Sort: "title_desc"}}}}
 	view, err := repo.Views.CreateView(ctx, viewFixtureActor(t, admin), project.ID, input)
 	must(t, err)
 	config, err := repo.Definition.Config(ctx, definitionActorForAPITest(t, admin), project.ID)
@@ -96,13 +96,13 @@ func TestProjectTreeViewSelectedPrefixStalesWithoutRewritingOnPostgres(t *testin
 		!bytes.Equal(originalSettings, readSettings()) || config.Modules[0].DefaultViewID != view.ID {
 		t.Fatalf("a same-depth relation change rewrote the view or failed to make its existing binding stale: %+v", stale)
 	}
-	unchanged, err := repo.Views.UpdateView(ctx, viewFixtureActor(t, admin), project.ID, view.ID, viewskit.ProjectViewEditInput{ViewInput: input, Revision: stale.SettingsRevision})
+	unchanged, err := repo.Views.UpdateView(ctx, viewFixtureActor(t, admin), project.ID, view.ID, viewscontract.ProjectViewEditInput{ViewInput: input, Revision: stale.SettingsRevision})
 	must(t, err)
 	if !unchanged.Stale || !bytes.Equal(originalSettings, readSettings()) {
 		t.Fatal("echoing the settings silently rebound a stale view")
 	}
 	fresh, err := repo.Views.UpdateView(ctx, viewFixtureActor(t, admin), project.ID, view.ID,
-		viewskit.ProjectViewEditInput{ViewInput: input, Revision: stale.SettingsRevision, ReplaceCriteria: true})
+		viewscontract.ProjectViewEditInput{ViewInput: input, Revision: stale.SettingsRevision, ReplaceCriteria: true})
 	must(t, err)
 	if fresh.Stale || !fresh.CanQuery || bytes.Equal(originalSettings, readSettings()) {
 		t.Fatalf("explicit replacement did not rebind the saved tree: %+v", fresh)
@@ -133,10 +133,10 @@ func TestScopedProjectTreeViewEditsPreserveProtectedLayerSettingsOnPostgres(t *t
 	_, err = publishAPITestDefinition(ctx, repo.Definition, definitionActorForAPITest(t, admin), project.ID, definition)
 	must(t, err)
 	columns := []string{"public-note", "private-note"}
-	input := viewskit.ViewInput{Name: "Protected layers", TypeID: "issue", Visibility: "shared", Mode: "tree",
-		Tree: &viewskit.ProjectTreeViewSettings{TreeID: "delivery", Depth: 2, Levels: []viewskit.ProjectTreeViewLevel{{Level: 2, Columns: &columns,
-			Filter: &viewskit.RecordQueryFilter{FieldID: "private-note", Operator: "eq", Value: json.RawMessage(`"restricted"`)}}}},
-		Access: &viewskit.ViewAccessSettings{Mode: "restricted", Grants: []viewskit.ViewAccessGrant{{MemberID: editor.MemberID, Role: "collaborator"}}},
+	input := viewscontract.ViewInput{Name: "Protected layers", TypeID: "issue", Visibility: "shared", Mode: "tree",
+		Tree: &viewscontract.ProjectTreeViewSettings{TreeID: "delivery", Depth: 2, Levels: []viewscontract.ProjectTreeViewLevel{{Level: 2, Columns: &columns,
+			Filter: &viewscontract.RecordQueryFilter{FieldID: "private-note", Operator: "eq", Value: json.RawMessage(`"restricted"`)}}}},
+		Access: &viewscontract.ViewAccessSettings{Mode: "restricted", Grants: []viewscontract.ViewAccessGrant{{MemberID: editor.MemberID, Role: "collaborator"}}},
 	}
 	_, err = repo.Views.CreateView(ctx, viewFixtureActor(t, admin), project.ID, input)
 	requireDomainError(t, err, http.StatusBadRequest, "project_view_criteria_audience_conflict")
@@ -153,13 +153,13 @@ func TestScopedProjectTreeViewEditsPreserveProtectedLayerSettingsOnPostgres(t *t
 	edit.Name = "Renamed by collaborator"
 	edit.Tree = nil
 	updated, err := repo.Views.UpdateView(ctx, viewFixtureActor(t, editor), project.ID, view.ID,
-		viewskit.ProjectViewEditInput{ViewInput: edit, Revision: visible.SettingsRevision})
+		viewscontract.ProjectViewEditInput{ViewInput: edit, Revision: visible.SettingsRevision})
 	must(t, err)
 	edit = updated.ViewInput
 	replacement := []string{"__status"}
 	edit.Tree.Levels[0].Columns = &replacement
 	_, err = repo.Views.UpdateView(ctx, viewFixtureActor(t, editor), project.ID, view.ID,
-		viewskit.ProjectViewEditInput{ViewInput: edit, Revision: updated.SettingsRevision})
+		viewscontract.ProjectViewEditInput{ViewInput: edit, Revision: updated.SettingsRevision})
 	must(t, err)
 	full, err := viewsReader.View(ctx, admin, project.ID, view.ID)
 	must(t, err)

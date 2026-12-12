@@ -7,15 +7,15 @@ import (
 	"slices"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/definitioncontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/definitionfixture"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/testworld/workitemfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/definitionfixture"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
+	"ones.local/backend/internal/tools/testworld/workitemfixture"
 )
 
 func TestBusinessLineRoutingThroughImportedTemplateOnPostgres(t *testing.T) {
@@ -28,7 +28,7 @@ func TestBusinessLineRoutingThroughImportedTemplateOnPostgres(t *testing.T) {
 	must(t, err)
 	target, err := repo.Definition.CreateSpace(ctx, definitionActorForTest(admin), "使用本地业务线")
 	must(t, err)
-	writeDirectory := func(spaceID string, revision int64, lines []definitionkit.BusinessLineDefinition) definitionkit.BusinessLineDirectory {
+	writeDirectory := func(spaceID string, revision int64, lines []definitioncontract.BusinessLineDefinition) definitioncontract.BusinessLineDirectory {
 		t.Helper()
 		directory, err := repo.Definition.ReplaceSpaceBusinessLines(ctx, definitionActorForTest(admin), spaceID, definitionfixture.ReplaceBusinessLineDirectoryInput{
 			Revision: revision, Items: lines,
@@ -36,10 +36,10 @@ func TestBusinessLineRoutingThroughImportedTemplateOnPostgres(t *testing.T) {
 		must(t, err)
 		return directory
 	}
-	writeDirectory(source.ID, 0, []definitionkit.BusinessLineDefinition{
+	writeDirectory(source.ID, 0, []definitioncontract.BusinessLineDefinition{
 		{ID: "source-incident", Name: "原空间响应", Active: true, RoutingKey: "incident"},
 	})
-	lines := []definitionkit.BusinessLineDefinition{
+	lines := []definitioncontract.BusinessLineDefinition{
 		{ID: "team", Name: "目标空间客户团队", Active: true},
 		{ID: "unmapped-child", Name: "跟进", Active: true, ParentID: "team"},
 		{ID: "alternate", Name: "应急协作", Active: true},
@@ -115,20 +115,20 @@ func TestBusinessLineRoutingThroughImportedTemplateOnPostgres(t *testing.T) {
 	must(t, err)
 
 	hotfix := "hotfix"
-	input := workitemkit.CreateWorkItemInput{
+	input := workitemcontract.CreateWorkItemInput{
 		TypeID: "issue", Title: "目标业务线的事项", BusinessLineID: "alternate",
 		ExpectedBusinessLineDirectoryRevision: &mapped.Revision, ExpectedWorkflowID: &hotfix,
 	}
 	first, err := repo.WorkItems.CreateRecord(ctx, workItemActor(editor), project.ID, input, "business-line-routing")
 	must(t, err)
-	assertRoute := func(item workitemkit.Record, workflowID, qa string) {
+	assertRoute := func(item workitemcontract.Record, workflowID, qa string) {
 		t.Helper()
 		if item.WorkflowID != workflowID || !slices.Equal(item.RoleAssignments["qa"], []string{qa}) {
 			t.Fatalf("unexpected route or default role on %+v", item)
 		}
 	}
 	assertRoute(first, "hotfix", editor.MemberID)
-	for _, command := range []workitemkit.CreateWorkItemInput{
+	for _, command := range []workitemcontract.CreateWorkItemInput{
 		{BusinessLineID: "alternate", Values: map[string]json.RawMessage{"switch": json.RawMessage(`false`)}},
 		{BusinessLineID: "unmapped-child"},
 		{BusinessLineID: "alternate", WorkflowID: "ordinary"},
@@ -139,13 +139,13 @@ func TestBusinessLineRoutingThroughImportedTemplateOnPostgres(t *testing.T) {
 		must(t, err)
 		assertRoute(item, "ordinary", admin.MemberID)
 	}
-	_, err = repo.WorkItems.CreateRecord(ctx, workItemActor(editor), project.ID, workitemkit.CreateWorkItemInput{TypeID: "issue", Title: "外部 ID", BusinessLineID: "source-incident"}, "")
+	_, err = repo.WorkItems.CreateRecord(ctx, workItemActor(editor), project.ID, workitemcontract.CreateWorkItemInput{TypeID: "issue", Title: "外部 ID", BusinessLineID: "source-incident"}, "")
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_business_line")
 
 	lines[0].RoutingKey = ""
 	lines[2].Active = false
 	latest := writeDirectory(target.ID, mapped.Revision, lines)
-	withoutRouting, err := repo.WorkItems.CreateRecord(ctx, workItemActor(editor), project.ID, workitemkit.CreateWorkItemInput{
+	withoutRouting, err := repo.WorkItems.CreateRecord(ctx, workItemActor(editor), project.ID, workitemcontract.CreateWorkItemInput{
 		TypeID: "issue", Title: "已清除路由的有效业务线", BusinessLineID: "team",
 		ExpectedBusinessLineDirectoryRevision: &latest.Revision,
 	}, "")
@@ -162,7 +162,7 @@ func TestBusinessLineRoutingThroughImportedTemplateOnPostgres(t *testing.T) {
 		t.Fatalf("successful idempotent receipt changed after directory revision: %+v", replayed)
 	}
 	newLine := "unmapped-child"
-	moved, err := repo.WorkItems.UpdateRecord(ctx, workItemActor(editor), project.ID, first.ID, workitemkit.UpdateRecordTxInput{Revision: first.Revision, BusinessLineID: &newLine})
+	moved, err := repo.WorkItems.UpdateRecord(ctx, workItemActor(editor), project.ID, first.ID, workitemcontract.UpdateRecordTxInput{Revision: first.Revision, BusinessLineID: &newLine})
 	must(t, err)
 	if moved.BusinessLineID != newLine {
 		t.Fatalf("record retained old classification after edit: %+v", moved)

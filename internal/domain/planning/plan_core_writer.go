@@ -5,21 +5,21 @@ import (
 	"database/sql"
 	"encoding/json"
 
-	"ones.local/backend/internal/automationkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
-	"ones.local/backend/internal/planningkit"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/contracts/automationcontract"
+	"ones.local/backend/internal/contracts/planningcontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 )
 
 type planCoreWriter struct {
 	service *Service
 }
 
-var _ planningkit.PlanCoreWriter = planCoreWriter{}
+var _ planningcontract.PlanCoreWriter = planCoreWriter{}
 
-func (w planCoreWriter) effectiveWorkItem(ctx context.Context) workitemkit.Writer {
+func (w planCoreWriter) effectiveWorkItem(ctx context.Context) workitemcontract.Writer {
 	writer := w.service.workItemWriter()
-	ctxWriter := workitemkit.WriterFrom(ctx)
+	ctxWriter := workitemcontract.WriterFrom(ctx)
 	if writer.RecordPipeline == nil {
 		writer.RecordPipeline = ctxWriter.RecordPipeline
 	}
@@ -35,7 +35,7 @@ func (w planCoreWriter) effectiveWorkItem(ctx context.Context) workitemkit.Write
 	return writer
 }
 
-func (w planCoreWriter) accessFrom(ctx context.Context, tx *sql.Tx, ctxAccess planningkit.PlanAccessContext) planAccess {
+func (w planCoreWriter) accessFrom(ctx context.Context, tx *sql.Tx, ctxAccess planningcontract.PlanAccessContext) planAccess {
 	return planAccessFromContext(tx, ctxAccess, w.effectiveWorkItem(ctx), w.service.projectEvents, w.service.automationDates)
 }
 
@@ -43,8 +43,8 @@ func (w planCoreWriter) systemAccess(ctx context.Context, tx *sql.Tx, tenantID, 
 	return newSystemPlanAccess(tx, tenantID, projectID, w.effectiveWorkItem(ctx), w.service.projectEvents, w.service.automationDates)
 }
 
-func planRowCoreFrom(row RecordPlanRow) planningkit.PlanRowCore {
-	return planningkit.PlanRowCore{
+func planRowCoreFrom(row RecordPlanRow) planningcontract.PlanRowCore {
+	return planningcontract.PlanRowCore{
 		ID:                          row.ID,
 		ParentID:                    row.ParentID,
 		RecordID:                    row.RecordID,
@@ -83,7 +83,7 @@ func planRowCoreFrom(row RecordPlanRow) planningkit.PlanRowCore {
 	}
 }
 
-func planRowFromCore(row planningkit.PlanRowCore) RecordPlanRow {
+func planRowFromCore(row planningcontract.PlanRowCore) RecordPlanRow {
 	return RecordPlanRow{
 		ID:                          row.ID,
 		ParentID:                    row.ParentID,
@@ -123,15 +123,15 @@ func planRowFromCore(row planningkit.PlanRowCore) RecordPlanRow {
 	}
 }
 
-func planRowsToCore(rows []RecordPlanRow) []planningkit.PlanRowCore {
-	result := make([]planningkit.PlanRowCore, len(rows))
+func planRowsToCore(rows []RecordPlanRow) []planningcontract.PlanRowCore {
+	result := make([]planningcontract.PlanRowCore, len(rows))
 	for i, row := range rows {
 		result[i] = planRowCoreFrom(row)
 	}
 	return result
 }
 
-func planRowsFromCore(rows []planningkit.PlanRowCore) []RecordPlanRow {
+func planRowsFromCore(rows []planningcontract.PlanRowCore) []RecordPlanRow {
 	result := make([]RecordPlanRow, len(rows))
 	for i, row := range rows {
 		result[i] = planRowFromCore(row)
@@ -139,14 +139,14 @@ func planRowsFromCore(rows []planningkit.PlanRowCore) []RecordPlanRow {
 	return result
 }
 
-func syncCoreRows(dst []planningkit.PlanRowCore, src []RecordPlanRow) {
+func syncCoreRows(dst []planningcontract.PlanRowCore, src []RecordPlanRow) {
 	for i := range dst {
 		dst[i] = planRowCoreFrom(src[i])
 	}
 }
 
-func planningCause(cause automationkit.Cause) planningkit.AutomationCause {
-	return planningkit.AutomationCause{ProjectID: cause.ProjectID, RunID: cause.RunID}
+func planningCause(cause automationcontract.Cause) planningcontract.AutomationCause {
+	return planningcontract.AutomationCause{ProjectID: cause.ProjectID, RunID: cause.RunID}
 }
 
 func (w planCoreWriter) InsertRecordPlanRevisionTx(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string, settings RecordPlanSettings) error {
@@ -161,7 +161,7 @@ func (w planCoreWriter) WriteTaskDependencyRowsTx(ctx context.Context, tx *sql.T
 	return writeTaskDependencyRows(ctx, tx, tenantID, projectID, targetID, set, remove)
 }
 
-func (w planCoreWriter) WritePlanActivityDependencyRowsTx(ctx context.Context, tx *sql.Tx, tenantID, projectID, rootID string, target planningkit.PlanActivityEndpoint, set []planningkit.PlanActivityEdge, remove []planningkit.PlanActivityEndpoint) error {
+func (w planCoreWriter) WritePlanActivityDependencyRowsTx(ctx context.Context, tx *sql.Tx, tenantID, projectID, rootID string, target planningcontract.PlanActivityEndpoint, set []planningcontract.PlanActivityEdge, remove []planningcontract.PlanActivityEndpoint) error {
 	return writePlanActivityDependencyRows(ctx, tx, tenantID, projectID, rootID, target, set, remove)
 }
 
@@ -178,7 +178,7 @@ func (w planCoreWriter) DeleteRecordPlanBaselinesForRecordTx(ctx context.Context
 	return deleteRecordPlanBaselinesForRecordTx(ctx, tx, tenantID, projectID, recordID)
 }
 
-func (w planCoreWriter) CreateRecordPlanBaselineTx(ctx context.Context, tx *sql.Tx, ctxAccess planningkit.PlanAccessContext, configRevision int64, rootID, rootTypeID string, rootRevision int64, input CreateRecordPlanBaselineInput) (RecordPlanBaselineSummary, error) {
+func (w planCoreWriter) CreateRecordPlanBaselineTx(ctx context.Context, tx *sql.Tx, ctxAccess planningcontract.PlanAccessContext, configRevision int64, rootID, rootTypeID string, rootRevision int64, input CreateRecordPlanBaselineInput) (RecordPlanBaselineSummary, error) {
 	access := w.accessFrom(ctx, tx, ctxAccess)
 	root, err := findRecord(ctx, tx, ctxAccess.Actor.TenantID(), ctxAccess.ProjectID, rootID)
 	if err != nil {
@@ -193,7 +193,7 @@ func (w planCoreWriter) CreateRecordPlanBaselineTx(ctx context.Context, tx *sql.
 	return createRecordPlanBaselineInTx(ctx, access, configRevision, root, input)
 }
 
-func (w planCoreWriter) ApplyCreateRecordTaskTemplateTx(ctx context.Context, tx *sql.Tx, ctxAccess planningkit.PlanAccessContext, configRevision int64, parentID, templateID string, input ApplyTaskTemplateInput) ([]string, error) {
+func (w planCoreWriter) ApplyCreateRecordTaskTemplateTx(ctx context.Context, tx *sql.Tx, ctxAccess planningcontract.PlanAccessContext, configRevision int64, parentID, templateID string, input ApplyTaskTemplateInput) ([]string, error) {
 	access := w.accessFrom(ctx, tx, ctxAccess)
 	parent, err := findRecord(ctx, tx, ctxAccess.Actor.TenantID(), ctxAccess.ProjectID, parentID)
 	if err != nil {
@@ -230,7 +230,7 @@ func (w planCoreWriter) LoadTaskDependenciesTx(ctx context.Context, tx *sql.Tx, 
 	return loadTaskDependencies(ctx, tx, tenantID, projectID, taskID)
 }
 
-func (w planCoreWriter) ValidateRecordTaskOwnerNodeTx(ctx context.Context, tx *sql.Tx, ctxAccess planningkit.PlanAccessContext, parentID string, parentRoleAssignments map[string][]string, nodeID string, requireUpdate bool) error {
+func (w planCoreWriter) ValidateRecordTaskOwnerNodeTx(ctx context.Context, tx *sql.Tx, ctxAccess planningcontract.PlanAccessContext, parentID string, parentRoleAssignments map[string][]string, nodeID string, requireUpdate bool) error {
 	access := w.accessFrom(ctx, tx, ctxAccess)
 	parent, err := findRecord(ctx, tx, ctxAccess.Actor.TenantID(), ctxAccess.ProjectID, parentID)
 	if err != nil {
@@ -242,15 +242,15 @@ func (w planCoreWriter) ValidateRecordTaskOwnerNodeTx(ctx context.Context, tx *s
 	return validateRecordTaskOwnerNode(ctx, access, parent, nodeID, requireUpdate)
 }
 
-func (w planCoreWriter) CheckTaskTemplateReplayNodeAccessTx(ctx context.Context, tx *sql.Tx, ctxAccess planningkit.PlanAccessContext, parentID, templateID string, requireUpdate bool) error {
+func (w planCoreWriter) CheckTaskTemplateReplayNodeAccessTx(ctx context.Context, tx *sql.Tx, ctxAccess planningcontract.PlanAccessContext, parentID, templateID string, requireUpdate bool) error {
 	return checkTaskTemplateReplayNodeAccess(ctx, w.accessFrom(ctx, tx, ctxAccess), parentID, templateID, requireUpdate)
 }
 
-func (w planCoreWriter) LoadTaskTemplateOwnerNodeWorkflowTx(ctx context.Context, tx *sql.Tx, ctxAccess planningkit.PlanAccessContext, parentID string) (planningkit.TaskTemplateOwnerNodeWorkflow, error) {
+func (w planCoreWriter) LoadTaskTemplateOwnerNodeWorkflowTx(ctx context.Context, tx *sql.Tx, ctxAccess planningcontract.PlanAccessContext, parentID string) (planningcontract.TaskTemplateOwnerNodeWorkflow, error) {
 	return loadTaskTemplateOwnerNodeWorkflow(ctx, w.accessFrom(ctx, tx, ctxAccess), parentID)
 }
 
-func (w planCoreWriter) SelectRecordPlanRowsTx(ctx context.Context, tx *sql.Tx, ctxAccess planningkit.PlanAccessContext, rootID string) ([]planningkit.PlanRowCore, bool, error) {
+func (w planCoreWriter) SelectRecordPlanRowsTx(ctx context.Context, tx *sql.Tx, ctxAccess planningcontract.PlanAccessContext, rootID string) ([]planningcontract.PlanRowCore, bool, error) {
 	rows, truncated, err := selectRecordPlanRows(ctx, w.accessFrom(ctx, tx, ctxAccess), rootID)
 	if err != nil {
 		return nil, false, err
@@ -258,9 +258,9 @@ func (w planCoreWriter) SelectRecordPlanRowsTx(ctx context.Context, tx *sql.Tx, 
 	return planRowsToCore(rows), truncated, nil
 }
 
-func (w planCoreWriter) ProjectRecordPlanActivitiesTx(ctx context.Context, tx *sql.Tx, ctxAccess planningkit.PlanAccessContext, rootID string, rootRevision int64, rootRoleAssignments map[string][]string, settings RecordPlanSettings) ([]planningkit.PlanRowCore, error) {
+func (w planCoreWriter) ProjectRecordPlanActivitiesTx(ctx context.Context, tx *sql.Tx, ctxAccess planningcontract.PlanAccessContext, rootID string, rootRevision int64, rootRoleAssignments map[string][]string, settings RecordPlanSettings) ([]planningcontract.PlanRowCore, error) {
 	access := w.accessFrom(ctx, tx, ctxAccess)
-	root := workitemkit.Record{ID: rootID, Revision: rootRevision, RoleAssignments: rootRoleAssignments}
+	root := workitemcontract.Record{ID: rootID, Revision: rootRevision, RoleAssignments: rootRoleAssignments}
 	rows, _, err := projectRecordPlanActivities(ctx, access, root, settings)
 	if err != nil {
 		return nil, err
@@ -268,7 +268,7 @@ func (w planCoreWriter) ProjectRecordPlanActivitiesTx(ctx context.Context, tx *s
 	return planRowsToCore(rows), nil
 }
 
-func (w planCoreWriter) ProjectRecordPlanNodeDateAccessTx(ctx context.Context, tx *sql.Tx, ctxAccess planningkit.PlanAccessContext, rootID string, rootStatus string, rootRoleAssignments map[string][]string, rows []planningkit.PlanRowCore) error {
+func (w planCoreWriter) ProjectRecordPlanNodeDateAccessTx(ctx context.Context, tx *sql.Tx, ctxAccess planningcontract.PlanAccessContext, rootID string, rootStatus string, rootRoleAssignments map[string][]string, rows []planningcontract.PlanRowCore) error {
 	access := w.accessFrom(ctx, tx, ctxAccess)
 	reader, err := access.requireWorkItemNodeReads()
 	if err != nil {
@@ -296,7 +296,7 @@ func (w planCoreWriter) ProjectRecordPlanNodeDateAccessTx(ctx context.Context, t
 	return nil
 }
 
-func (w planCoreWriter) ProjectRecordPlanPlannedDurationsTx(ctx context.Context, tx *sql.Tx, tenantID, projectID string, rows []planningkit.PlanRowCore) error {
+func (w planCoreWriter) ProjectRecordPlanPlannedDurationsTx(ctx context.Context, tx *sql.Tx, tenantID, projectID string, rows []planningcontract.PlanRowCore) error {
 	converted := planRowsFromCore(rows)
 	if err := projectRecordPlanPlannedDurations(ctx, tx, tenantID, projectID, converted); err != nil {
 		return err
@@ -305,7 +305,7 @@ func (w planCoreWriter) ProjectRecordPlanPlannedDurationsTx(ctx context.Context,
 	return nil
 }
 
-func (w planCoreWriter) ProjectRecordPlanTaskEditAccessTx(ctx context.Context, tx *sql.Tx, ctxAccess planningkit.PlanAccessContext, rows []planningkit.PlanRowCore, lockGroups bool) error {
+func (w planCoreWriter) ProjectRecordPlanTaskEditAccessTx(ctx context.Context, tx *sql.Tx, ctxAccess planningcontract.PlanAccessContext, rows []planningcontract.PlanRowCore, lockGroups bool) error {
 	converted := planRowsFromCore(rows)
 	if err := projectRecordPlanTaskEditAccess(ctx, w.accessFrom(ctx, tx, ctxAccess), converted, lockGroups); err != nil {
 		return err
@@ -318,23 +318,23 @@ func (w planCoreWriter) LoadEffectiveRecordPlanDateRulesTx(ctx context.Context, 
 	return loadEffectiveRecordPlanDateRulesWithFlow(ctx, tx, tenantID, projectID, rootID, flowRules, override)
 }
 
-func (w planCoreWriter) PlanActivityRevisionTx(ctx context.Context, tx *sql.Tx, ctxAccess planningkit.PlanAccessContext, rootID string, endpoint planningkit.PlanActivityEndpoint) (PlanActivityRevision, error) {
+func (w planCoreWriter) PlanActivityRevisionTx(ctx context.Context, tx *sql.Tx, ctxAccess planningcontract.PlanAccessContext, rootID string, endpoint planningcontract.PlanActivityEndpoint) (PlanActivityRevision, error) {
 	return w.accessFrom(ctx, tx, ctxAccess).planActivityRevision(ctx, rootID, endpoint)
 }
 
-func (w planCoreWriter) RequirePlanActivityRevisionTx(ctx context.Context, tx *sql.Tx, ctxAccess planningkit.PlanAccessContext, rootID string, endpoint planningkit.PlanActivityEndpoint, expected PlanActivityRevision) error {
+func (w planCoreWriter) RequirePlanActivityRevisionTx(ctx context.Context, tx *sql.Tx, ctxAccess planningcontract.PlanAccessContext, rootID string, endpoint planningcontract.PlanActivityEndpoint, expected PlanActivityRevision) error {
 	return w.accessFrom(ctx, tx, ctxAccess).requirePlanActivityRevision(ctx, rootID, endpoint, expected)
 }
 
-func (w planCoreWriter) RequirePlanActivityEndpointsTx(ctx context.Context, tx *sql.Tx, ctxAccess planningkit.PlanAccessContext, rootID string, endpoints []planningkit.PlanActivityEndpoint) error {
+func (w planCoreWriter) RequirePlanActivityEndpointsTx(ctx context.Context, tx *sql.Tx, ctxAccess planningcontract.PlanAccessContext, rootID string, endpoints []planningcontract.PlanActivityEndpoint) error {
 	return w.accessFrom(ctx, tx, ctxAccess).requirePlanActivityEndpoints(ctx, rootID, endpoints)
 }
 
-func (w planCoreWriter) RequirePlanTaskEndpointsTx(ctx context.Context, tx *sql.Tx, ctxAccess planningkit.PlanAccessContext, rootID string, endpoints []string) error {
+func (w planCoreWriter) RequirePlanTaskEndpointsTx(ctx context.Context, tx *sql.Tx, ctxAccess planningcontract.PlanAccessContext, rootID string, endpoints []string) error {
 	return w.accessFrom(ctx, tx, ctxAccess).requirePlanTaskEndpoints(ctx, rootID, endpoints)
 }
 
-func (w planCoreWriter) RequirePlanTaskAncestorsVisibleTx(ctx context.Context, tx *sql.Tx, ctxAccess planningkit.PlanAccessContext, ids []string) error {
+func (w planCoreWriter) RequirePlanTaskAncestorsVisibleTx(ctx context.Context, tx *sql.Tx, ctxAccess planningcontract.PlanAccessContext, ids []string) error {
 	return w.accessFrom(ctx, tx, ctxAccess).requirePlanTaskAncestorsVisible(ctx, ids)
 }
 
@@ -345,15 +345,15 @@ func (w planCoreWriter) RequirePlanMutationReadScopeTx(ctx context.Context, tx *
 	return appInstallationAccess(ctx, tx, actor, applicationScopeWorkItemsRead, false)
 }
 
-func (w planCoreWriter) CrossProjectPlanDependencyCycleTx(ctx context.Context, tx *sql.Tx, tenantID, targetProjectID string, target planningkit.PlanActivityEndpoint, predecessorProjectID string, predecessor planningkit.PlanActivityEndpoint) (bool, error) {
+func (w planCoreWriter) CrossProjectPlanDependencyCycleTx(ctx context.Context, tx *sql.Tx, tenantID, targetProjectID string, target planningcontract.PlanActivityEndpoint, predecessorProjectID string, predecessor planningcontract.PlanActivityEndpoint) (bool, error) {
 	return crossProjectPlanDependencyCycle(ctx, tx, tenantID, targetProjectID, target, predecessorProjectID, predecessor)
 }
 
-func (w planCoreWriter) PlanDependencyCycleProjectedTx(ctx context.Context, tx *sql.Tx, tenantID, targetProjectID string, target planningkit.PlanActivityEndpoint, predecessorProjectID string, added []planningkit.PlanActivityEndpoint, projected []planningkit.ProjectedPlanDependency) (bool, error) {
+func (w planCoreWriter) PlanDependencyCycleProjectedTx(ctx context.Context, tx *sql.Tx, tenantID, targetProjectID string, target planningcontract.PlanActivityEndpoint, predecessorProjectID string, added []planningcontract.PlanActivityEndpoint, projected []planningcontract.ProjectedPlanDependency) (bool, error) {
 	return planDependencyCycleProjected(ctx, tx, tenantID, targetProjectID, target, predecessorProjectID, added, projected)
 }
 
-func (w planCoreWriter) ValidatePlanActivityBoundariesTx(ctx context.Context, tx *sql.Tx, tenantID, projectID, targetID, targetCategory, nodeID string, set []planningkit.PlanActivityEdge) error {
+func (w planCoreWriter) ValidatePlanActivityBoundariesTx(ctx context.Context, tx *sql.Tx, tenantID, projectID, targetID, targetCategory, nodeID string, set []planningcontract.PlanActivityEdge) error {
 	return validatePlanActivityBoundaries(ctx, tx, tenantID, projectID, targetID, targetCategory, nodeID, set)
 }
 
@@ -361,7 +361,7 @@ func (w planCoreWriter) ValidateTaskDependencyBoundariesTx(ctx context.Context, 
 	return validateTaskDependencyBoundaries(ctx, tx, tenantID, projectID, targetCategory, set)
 }
 
-func (w planCoreWriter) RequireTaskDependencyUpdateTx(ctx context.Context, tx *sql.Tx, ctxAccess planningkit.PlanAccessContext, recordID string) error {
+func (w planCoreWriter) RequireTaskDependencyUpdateTx(ctx context.Context, tx *sql.Tx, ctxAccess planningcontract.PlanAccessContext, recordID string) error {
 	access := w.accessFrom(ctx, tx, ctxAccess)
 	record, err := findRecord(ctx, tx, ctxAccess.Actor.TenantID(), ctxAccess.ProjectID, recordID)
 	if err != nil {
@@ -372,7 +372,7 @@ func (w planCoreWriter) RequireTaskDependencyUpdateTx(ctx context.Context, tx *s
 
 func (w planCoreWriter) BumpPlanDependencyRevisionTx(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string, currentRevision int64) (int64, error) {
 	access := w.systemAccess(ctx, tx, tenantID, projectID)
-	record := workitemkit.Record{ID: recordID, Revision: currentRevision}
+	record := workitemcontract.Record{ID: recordID, Revision: currentRevision}
 	if err := bumpPlanDependencyRevision(ctx, access, &record); err != nil {
 		return 0, err
 	}
@@ -381,24 +381,24 @@ func (w planCoreWriter) BumpPlanDependencyRevisionTx(ctx context.Context, tx *sq
 
 func (w planCoreWriter) RefreshPlanDependencyRevisionAfterDeliverablesTx(ctx context.Context, tx *sql.Tx, actor Actor, projectID, recordID string, currentRevision int64) (int64, error) {
 	access := newPlanAccess(tx, actor, projectID, w.effectiveWorkItem(ctx), w.service.projectEvents, w.service.automationDates)
-	record := workitemkit.Record{ID: recordID, Revision: currentRevision}
+	record := workitemcontract.Record{ID: recordID, Revision: currentRevision}
 	if err := refreshPlanDependencyRevisionAfterDeliverables(ctx, access, &record); err != nil {
 		return 0, err
 	}
 	return record.Revision, nil
 }
 
-func (w planCoreWriter) CheckRecordTransitionPredecessorsTx(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string, predecessorIDs []string, beforeCategory, afterCategory string, collectCause bool) (planningkit.AutomationCause, error) {
+func (w planCoreWriter) CheckRecordTransitionPredecessorsTx(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string, predecessorIDs []string, beforeCategory, afterCategory string, collectCause bool) (planningcontract.AutomationCause, error) {
 	cause, err := checkRecordTransitionPredecessors(ctx, tx, tenantID, projectID, recordID, predecessorIDs, beforeCategory, afterCategory, collectCause)
 	return planningCause(cause), err
 }
 
-func (w planCoreWriter) CheckTaskPredecessorsTx(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string, predecessorIDs []string, checkStart, checkFinish, collectCause bool) (planningkit.AutomationCause, error) {
+func (w planCoreWriter) CheckTaskPredecessorsTx(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string, predecessorIDs []string, checkStart, checkFinish, collectCause bool) (planningcontract.AutomationCause, error) {
 	cause, err := checkTaskPredecessors(ctx, tx, tenantID, projectID, recordID, predecessorIDs, checkStart, checkFinish, collectCause)
 	return planningCause(cause), err
 }
 
-func (w planCoreWriter) CheckPlanActivityPredecessorsTx(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID, nodeID string, checkStart, checkFinish, collectCause bool, completedLocalNodes []string) (planningkit.AutomationCause, error) {
+func (w planCoreWriter) CheckPlanActivityPredecessorsTx(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID, nodeID string, checkStart, checkFinish, collectCause bool, completedLocalNodes []string) (planningcontract.AutomationCause, error) {
 	cause, err := checkPlanActivityPredecessorsWithLocalNodes(ctx, tx, tenantID, projectID, recordID, nodeID, checkStart, checkFinish, collectCause, completedLocalNodes)
 	return planningCause(cause), err
 }
@@ -419,17 +419,17 @@ func (w planCoreWriter) LoadTaskTemplatesRawTx(ctx context.Context, tx *sql.Tx, 
 	return loadTaskTemplatesRaw(ctx, tx, tenantID, projectID, configRevision)
 }
 
-func (w planCoreWriter) VisibleTaskTemplateTypeIDsTx(ctx context.Context, tx *sql.Tx, ctxAccess planningkit.PlanAccessContext) (map[string]bool, error) {
+func (w planCoreWriter) VisibleTaskTemplateTypeIDsTx(ctx context.Context, tx *sql.Tx, ctxAccess planningcontract.PlanAccessContext) (map[string]bool, error) {
 	return visibleTaskTemplateTypeIDs(ctx, w.accessFrom(ctx, tx, ctxAccess))
 }
 
 type encodedRecordPayload struct {
-	Record          workitemkit.Record `json:"record"`
-	InactiveRoleIDs []string           `json:"inactiveRoleIds,omitempty"`
+	Record          workitemcontract.Record `json:"record"`
+	InactiveRoleIDs []string                `json:"inactiveRoleIds,omitempty"`
 }
 
-func decodeRecordJSON(raw []byte) (workitemkit.Record, error) {
-	var record workitemkit.Record
+func decodeRecordJSON(raw []byte) (workitemcontract.Record, error) {
+	var record workitemcontract.Record
 	if len(raw) == 0 {
 		return record, nil
 	}
@@ -441,7 +441,7 @@ func decodeRecordJSON(raw []byte) (workitemkit.Record, error) {
 	return payload.Record, nil
 }
 
-func decodeNodeFlowJSON(raw []byte) (*workitemkit.RecordFlowSnapshot, error) {
+func decodeNodeFlowJSON(raw []byte) (*workitemcontract.RecordFlowSnapshot, error) {
 	if len(raw) == 0 {
 		return nil, nil
 	}
@@ -449,10 +449,10 @@ func decodeNodeFlowJSON(raw []byte) (*workitemkit.RecordFlowSnapshot, error) {
 	if err := json.Unmarshal(raw, &flow); err != nil {
 		return nil, err
 	}
-	return &workitemkit.RecordFlowSnapshot{NodeFlow: &flow}, nil
+	return &workitemcontract.RecordFlowSnapshot{NodeFlow: &flow}, nil
 }
 
-func decodeDeliverableSourcePayload(payload planningkit.DeliverableSourcePayload) (deliverableSource, error) {
+func decodeDeliverableSourcePayload(payload planningcontract.DeliverableSourcePayload) (deliverableSource, error) {
 	rec, err := decodeRecordJSON(payload.RecordJSON)
 	if err != nil {
 		return deliverableSource{}, err
@@ -480,7 +480,7 @@ func decodeDeliverableSourcePayload(payload planningkit.DeliverableSourcePayload
 	return source, nil
 }
 
-func (w planCoreWriter) RecordPlanDraftPermissionsTx(ctx context.Context, tx *sql.Tx, ctxAccess planningkit.PlanAccessContext, recordJSON, nodeFlowJSON []byte) (bool, bool, error) {
+func (w planCoreWriter) RecordPlanDraftPermissionsTx(ctx context.Context, tx *sql.Tx, ctxAccess planningcontract.PlanAccessContext, recordJSON, nodeFlowJSON []byte) (bool, bool, error) {
 	rec, err := decodeRecordJSON(recordJSON)
 	if err != nil {
 		return false, false, err
@@ -492,7 +492,7 @@ func (w planCoreWriter) RecordPlanDraftPermissionsTx(ctx context.Context, tx *sq
 	return recordPlanDraftPermissions(ctx, w.accessFrom(ctx, tx, ctxAccess), rec, flow)
 }
 
-func (w planCoreWriter) RequireRecordPlanLivePublicationTx(ctx context.Context, tx *sql.Tx, ctxAccess planningkit.PlanAccessContext, recordJSON, nodeFlowJSON []byte) error {
+func (w planCoreWriter) RequireRecordPlanLivePublicationTx(ctx context.Context, tx *sql.Tx, ctxAccess planningcontract.PlanAccessContext, recordJSON, nodeFlowJSON []byte) error {
 	rec, err := decodeRecordJSON(recordJSON)
 	if err != nil {
 		return err
@@ -504,7 +504,7 @@ func (w planCoreWriter) RequireRecordPlanLivePublicationTx(ctx context.Context, 
 	return requireRecordPlanLivePublication(ctx, w.accessFrom(ctx, tx, ctxAccess), rec, flow)
 }
 
-func (w planCoreWriter) RequireRecordSchedulePublicationTx(ctx context.Context, tx *sql.Tx, ctxAccess planningkit.PlanAccessContext, recordJSON []byte) error {
+func (w planCoreWriter) RequireRecordSchedulePublicationTx(ctx context.Context, tx *sql.Tx, ctxAccess planningcontract.PlanAccessContext, recordJSON []byte) error {
 	rec, err := decodeRecordJSON(recordJSON)
 	if err != nil {
 		return err
@@ -512,7 +512,7 @@ func (w planCoreWriter) RequireRecordSchedulePublicationTx(ctx context.Context, 
 	return requireRecordSchedulePublication(ctx, w.accessFrom(ctx, tx, ctxAccess), rec)
 }
 
-func (w planCoreWriter) RequireDeliverableFieldPublicationTx(ctx context.Context, tx *sql.Tx, ctxAccess planningkit.PlanAccessContext, configRevision int64, recordJSON []byte, fields []string) error {
+func (w planCoreWriter) RequireDeliverableFieldPublicationTx(ctx context.Context, tx *sql.Tx, ctxAccess planningcontract.PlanAccessContext, configRevision int64, recordJSON []byte, fields []string) error {
 	rec, err := decodeRecordJSON(recordJSON)
 	if err != nil {
 		return err
@@ -520,13 +520,13 @@ func (w planCoreWriter) RequireDeliverableFieldPublicationTx(ctx context.Context
 	return requireDeliverableFieldPublication(ctx, w.accessFrom(ctx, tx, ctxAccess), configRevision, rec, fields)
 }
 
-func (w planCoreWriter) RequireDeliverableLinkPublicationTx(ctx context.Context, tx *sql.Tx, ctxAccess planningkit.PlanAccessContext, configRevision int64, relationID, sourceID, targetID string) error {
-	return requireDeliverableLinkPublication(ctx, w.accessFrom(ctx, tx, ctxAccess), configRevision, workitemkit.Link{
+func (w planCoreWriter) RequireDeliverableLinkPublicationTx(ctx context.Context, tx *sql.Tx, ctxAccess planningcontract.PlanAccessContext, configRevision int64, relationID, sourceID, targetID string) error {
+	return requireDeliverableLinkPublication(ctx, w.accessFrom(ctx, tx, ctxAccess), configRevision, workitemcontract.Link{
 		RelationID: relationID, SourceID: sourceID, TargetID: targetID,
 	})
 }
 
-func (w planCoreWriter) GenerateRecordPlanDeliverablesAtEpochTx(ctx context.Context, tx *sql.Tx, ctxAccess planningkit.PlanAccessContext, payload planningkit.DeliverableSourcePayload, epoch int64) error {
+func (w planCoreWriter) GenerateRecordPlanDeliverablesAtEpochTx(ctx context.Context, tx *sql.Tx, ctxAccess planningcontract.PlanAccessContext, payload planningcontract.DeliverableSourcePayload, epoch int64) error {
 	source, err := decodeDeliverableSourcePayload(payload)
 	if err != nil {
 		return err
@@ -534,7 +534,7 @@ func (w planCoreWriter) GenerateRecordPlanDeliverablesAtEpochTx(ctx context.Cont
 	return generateRecordPlanDeliverablesAtEpoch(ctx, w.accessFrom(ctx, tx, ctxAccess), source, epoch)
 }
 
-func (w planCoreWriter) ValidatePlanDeliverableGenerationTx(ctx context.Context, tx *sql.Tx, ctxAccess planningkit.PlanAccessContext, payload planningkit.DeliverableSourcePayload, remaining *int, automation bool) error {
+func (w planCoreWriter) ValidatePlanDeliverableGenerationTx(ctx context.Context, tx *sql.Tx, ctxAccess planningcontract.PlanAccessContext, payload planningcontract.DeliverableSourcePayload, remaining *int, automation bool) error {
 	source, err := decodeDeliverableSourcePayload(payload)
 	if err != nil {
 		return err
@@ -542,7 +542,7 @@ func (w planCoreWriter) ValidatePlanDeliverableGenerationTx(ctx context.Context,
 	return validatePlanDeliverableGeneration(ctx, w.accessFrom(ctx, tx, ctxAccess), source, remaining, automation)
 }
 
-func (w planCoreWriter) PrepareAddReviewElementDeliverableTx(ctx context.Context, tx *sql.Tx, ctxAccess planningkit.PlanAccessContext, sourceJSON []byte, flowConfigRevision, workflowEpoch int64, nodeJSON []byte, elementKey string) (func(context.Context) (string, error), error) {
+func (w planCoreWriter) PrepareAddReviewElementDeliverableTx(ctx context.Context, tx *sql.Tx, ctxAccess planningcontract.PlanAccessContext, sourceJSON []byte, flowConfigRevision, workflowEpoch int64, nodeJSON []byte, elementKey string) (func(context.Context) (string, error), error) {
 	source, err := decodeRecordJSON(sourceJSON)
 	if err != nil {
 		return nil, err
@@ -554,7 +554,7 @@ func (w planCoreWriter) PrepareAddReviewElementDeliverableTx(ctx context.Context
 	return prepareAddReviewElementDeliverable(ctx, w.accessFrom(ctx, tx, ctxAccess), source, flowConfigRevision, workflowEpoch, node, elementKey)
 }
 
-func (w planCoreWriter) RecoverTrimmedRecordReviewElementTx(ctx context.Context, tx *sql.Tx, ctxAccess planningkit.PlanAccessContext, deliverableID string) error {
+func (w planCoreWriter) RecoverTrimmedRecordReviewElementTx(ctx context.Context, tx *sql.Tx, ctxAccess planningcontract.PlanAccessContext, deliverableID string) error {
 	return recoverTrimmedRecordReviewElement(ctx, w.accessFrom(ctx, tx, ctxAccess), deliverableID)
 }
 
@@ -562,12 +562,12 @@ func (w planCoreWriter) TrimReviewElementDeliverableBindingTx(ctx context.Contex
 	return trimReviewElementDeliverableBindingTx(ctx, tx, tenantID, projectID, deliverableID, attempt)
 }
 
-func (w planCoreWriter) CheckPlanDeliverablesCompletedTx(ctx context.Context, tx *sql.Tx, tenantID, projectID string, recordID, nodeID string, taskDeliverablesJSON []byte, plannedCategories map[string]string, collectCause bool) (planningkit.AutomationCause, error) {
+func (w planCoreWriter) CheckPlanDeliverablesCompletedTx(ctx context.Context, tx *sql.Tx, tenantID, projectID string, recordID, nodeID string, taskDeliverablesJSON []byte, plannedCategories map[string]string, collectCause bool) (planningcontract.AutomationCause, error) {
 	var plan *configmodel.ProjectPlanDeliverables
 	if len(taskDeliverablesJSON) > 0 {
 		var parsed configmodel.ProjectPlanDeliverables
 		if err := json.Unmarshal(taskDeliverablesJSON, &parsed); err != nil {
-			return planningkit.AutomationCause{}, err
+			return planningcontract.AutomationCause{}, err
 		}
 		plan = &parsed
 	}
@@ -575,16 +575,16 @@ func (w planCoreWriter) CheckPlanDeliverablesCompletedTx(ctx context.Context, tx
 	return planningCause(cause), err
 }
 
-func (w planCoreWriter) CheckTaskPlanDeliverablesCompletedTx(ctx context.Context, tx *sql.Tx, tenantID, projectID string, recordID, typeID string, plannedCategories map[string]string, collectCause bool) (planningkit.AutomationCause, error) {
+func (w planCoreWriter) CheckTaskPlanDeliverablesCompletedTx(ctx context.Context, tx *sql.Tx, tenantID, projectID string, recordID, typeID string, plannedCategories map[string]string, collectCause bool) (planningcontract.AutomationCause, error) {
 	cause, err := checkTaskPlanDeliverablesCompleted(ctx, tx, tenantID, projectID, recordID, typeID, plannedCategories, collectCause)
 	return planningCause(cause), err
 }
 
-func (w planCoreWriter) RequireCrossProjectPlanEndpointTx(ctx context.Context, tx *sql.Tx, ctxAccess planningkit.PlanAccessContext, rootID string, endpoint planningkit.PlanActivityEndpoint) error {
+func (w planCoreWriter) RequireCrossProjectPlanEndpointTx(ctx context.Context, tx *sql.Tx, ctxAccess planningcontract.PlanAccessContext, rootID string, endpoint planningcontract.PlanActivityEndpoint) error {
 	return requireCrossProjectPlanEndpoint(ctx, w.accessFrom(ctx, tx, ctxAccess), rootID, endpoint)
 }
 
-func (w planCoreWriter) RequireCrossProjectMilestoneRuleDateTx(ctx context.Context, tx *sql.Tx, tenantID, projectID string, endpoint planningkit.PlanActivityEndpoint, date string) error {
+func (w planCoreWriter) RequireCrossProjectMilestoneRuleDateTx(ctx context.Context, tx *sql.Tx, tenantID, projectID string, endpoint planningcontract.PlanActivityEndpoint, date string) error {
 	return requireCrossProjectMilestoneRuleDate(ctx, w.systemAccess(ctx, tx, tenantID, projectID), projectID, endpoint, date)
 }
 
@@ -596,13 +596,13 @@ func (w planCoreWriter) BindCrossProjectDateRulePresets(seed CrossProjectPlanRef
 	return bindCrossProjectDateRulePresets(seed, &flow, bindings)
 }
 
-func (w planCoreWriter) StageCrossProjectDateRulePresetsTx(ctx context.Context, tx *sql.Tx, tenantID string, rules []CrossProjectPlanDateRule) ([]planningkit.StagedCrossProjectDateRuleChange, error) {
+func (w planCoreWriter) StageCrossProjectDateRulePresetsTx(ctx context.Context, tx *sql.Tx, tenantID string, rules []CrossProjectPlanDateRule) ([]planningcontract.StagedCrossProjectDateRuleChange, error) {
 	return stageCrossProjectDateRulePresets(ctx, w.systemAccess(ctx, tx, tenantID, ""), rules)
 }
 
 func (w planCoreWriter) AppendCrossProjectPlanDateRuleEventTx(ctx context.Context, tx *sql.Tx, actor Actor, projectID string, recordID string, recordRevision int64, input UpdateCrossProjectPlanDateRuleInput, operation string, offset int) error {
 	access := newPlanAccess(tx, actor, projectID, w.effectiveWorkItem(ctx), w.service.projectEvents, w.service.automationDates)
-	return appendCrossProjectPlanDateRuleEvent(ctx, access, workitemkit.Record{ID: recordID, Revision: recordRevision}, input, operation, offset)
+	return appendCrossProjectPlanDateRuleEvent(ctx, access, workitemcontract.Record{ID: recordID, Revision: recordRevision}, input, operation, offset)
 }
 
 func (w planCoreWriter) MarkRecordCreateDateRulesPendingTx(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string) error {

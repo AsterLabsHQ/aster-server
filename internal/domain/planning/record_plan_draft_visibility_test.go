@@ -5,18 +5,18 @@ import (
 	"slices"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
-	"ones.local/backend/internal/planningkit"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/contracts/planningcontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 )
 
 func TestDraftVisibleDeliverableEditsAreIndependent(t *testing.T) {
 	const row = "node:anchor:review"
 	port := configmodel.ProjectPlanDeliverableRelation{RelationID: "evidence", Direction: recordLinkOutbound}
 	values := visibleDraftValues{
-		anchors: map[string]planDeliverableAnchor{row: {record: workitemkit.Record{ID: "anchor"}}},
+		anchors: map[string]planDeliverableAnchor{row: {record: workitemcontract.Record{ID: "anchor"}}},
 		fields:  map[string]map[string]bool{row: {"public": true}},
-		links:   map[workitemkit.Link]bool{deliverableRelationLink(port, "anchor", "public-old"): true, deliverableRelationLink(port, "anchor", "public-new"): true},
+		links:   map[workitemcontract.Link]bool{deliverableRelationLink(port, "anchor", "public-old"): true, deliverableRelationLink(port, "anchor", "public-new"): true},
 	}
 	base := &RecordPlanDraftDeliverables{
 		Fields: map[string]json.RawMessage{"public": json.RawMessage(`"old"`), "secret": json.RawMessage(`"private"`)},
@@ -49,8 +49,8 @@ func TestDraftScopeSeparatesReadableEndpointsFromEditableRows(t *testing.T) {
 		hidden  = "hidden"
 	)
 	scope := visibleRecordPlanDraftScope{endpoints: map[string]RecordPlanRow{visible: {ID: visible, Kind: "task"}}}
-	visibleEdge := PlanActivityDependency{PredecessorID: visible, Kind: planningkit.TaskDependencyFinishToStart}
-	hiddenEdge := PlanActivityDependency{PredecessorID: hidden, Kind: planningkit.TaskDependencyFinishToFinish}
+	visibleEdge := PlanActivityDependency{PredecessorID: visible, Kind: planningcontract.TaskDependencyFinishToStart}
+	hiddenEdge := PlanActivityDependency{PredecessorID: hidden, Kind: planningcontract.TaskDependencyFinishToFinish}
 	projected := scope.visibleDependencyList([]PlanActivityDependency{hiddenEdge, visibleEdge})
 	if len(projected) != 1 || projected[0] != visibleEdge || scope.rowIDs() == nil {
 		t.Fatalf("dependency visibility was tied to editing or included an unreadable edge: %v", projected)
@@ -64,14 +64,14 @@ func TestDraftScopeSeparatesReadableEndpointsFromEditableRows(t *testing.T) {
 func TestDraftScopedRevertRebasesOnlyVisibleBase(t *testing.T) {
 	const rowID = "record:anchor"
 	port := configmodel.ProjectPlanDeliverableRelation{RelationID: "evidence", Direction: recordLinkOutbound}
-	visibleOld := PlanActivityDependency{PredecessorID: "visible-predecessor", Kind: planningkit.TaskDependencyFinishToStart}
-	visibleLive := PlanActivityDependency{PredecessorID: "visible-predecessor", Kind: planningkit.TaskDependencyFinishToFinish}
-	hiddenLive := PlanActivityDependency{PredecessorID: "hidden-live", Kind: planningkit.TaskDependencyFinishToStart}
-	hiddenDraft := PlanActivityDependency{PredecessorID: "hidden-staged", Kind: planningkit.TaskDependencyFinishToStart}
+	visibleOld := PlanActivityDependency{PredecessorID: "visible-predecessor", Kind: planningcontract.TaskDependencyFinishToStart}
+	visibleLive := PlanActivityDependency{PredecessorID: "visible-predecessor", Kind: planningcontract.TaskDependencyFinishToFinish}
+	hiddenLive := PlanActivityDependency{PredecessorID: "hidden-live", Kind: planningcontract.TaskDependencyFinishToStart}
+	hiddenDraft := PlanActivityDependency{PredecessorID: "hidden-staged", Kind: planningcontract.TaskDependencyFinishToStart}
 	scope := visibleRecordPlanDraftScope{endpoints: map[string]RecordPlanRow{"visible-predecessor": {Kind: "task"}}}
 	values := visibleDraftValues{
-		anchors: map[string]planDeliverableAnchor{rowID: {record: workitemkit.Record{ID: "anchor"}}},
-		links:   map[workitemkit.Link]bool{deliverableRelationLink(port, "anchor", "visible-old"): true, deliverableRelationLink(port, "anchor", "visible-live"): true},
+		anchors: map[string]planDeliverableAnchor{rowID: {record: workitemcontract.Record{ID: "anchor"}}},
+		links:   map[workitemcontract.Link]bool{deliverableRelationLink(port, "anchor", "visible-old"): true, deliverableRelationLink(port, "anchor", "visible-live"): true},
 	}
 	edgesBefore := []PlanActivityDependency{hiddenLive, visibleOld}
 	edgesLive := []PlanActivityDependency{hiddenLive, visibleLive}
@@ -115,14 +115,14 @@ func TestDraftScopedRevertRebasesOnlyVisibleBase(t *testing.T) {
 func TestDraftHiddenOnlySetBaseDoesNotChangeScopedReplacement(t *testing.T) {
 	const rowID = "record:anchor"
 	port := configmodel.ProjectPlanDeliverableRelation{RelationID: "evidence", Direction: recordLinkOutbound}
-	old := PlanActivityDependency{PredecessorID: "visible-predecessor", Kind: planningkit.TaskDependencyFinishToStart}
-	current := PlanActivityDependency{PredecessorID: "visible-predecessor", Kind: planningkit.TaskDependencyFinishToFinish}
-	hiddenBase := PlanActivityDependency{PredecessorID: "hidden-base", Kind: planningkit.TaskDependencyFinishToStart}
-	hiddenDraft := PlanActivityDependency{PredecessorID: "hidden-staged", Kind: planningkit.TaskDependencyFinishToStart}
+	old := PlanActivityDependency{PredecessorID: "visible-predecessor", Kind: planningcontract.TaskDependencyFinishToStart}
+	current := PlanActivityDependency{PredecessorID: "visible-predecessor", Kind: planningcontract.TaskDependencyFinishToFinish}
+	hiddenBase := PlanActivityDependency{PredecessorID: "hidden-base", Kind: planningcontract.TaskDependencyFinishToStart}
+	hiddenDraft := PlanActivityDependency{PredecessorID: "hidden-staged", Kind: planningcontract.TaskDependencyFinishToStart}
 	scope := visibleRecordPlanDraftScope{endpoints: map[string]RecordPlanRow{"visible-predecessor": {Kind: "task"}}}
 	values := visibleDraftValues{
-		anchors: map[string]planDeliverableAnchor{rowID: {record: workitemkit.Record{ID: "anchor"}}},
-		links:   map[workitemkit.Link]bool{deliverableRelationLink(port, "anchor", "visible-old"): true, deliverableRelationLink(port, "anchor", "visible-live"): true},
+		anchors: map[string]planDeliverableAnchor{rowID: {record: workitemcontract.Record{ID: "anchor"}}},
+		links:   map[workitemcontract.Link]bool{deliverableRelationLink(port, "anchor", "visible-old"): true, deliverableRelationLink(port, "anchor", "visible-live"): true},
 	}
 	makeEdit := func(edges []PlanActivityDependency, targets []string) RecordPlanDraftEdit {
 		return RecordPlanDraftEdit{RowID: rowID, Dependencies: &edges,

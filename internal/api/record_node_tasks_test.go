@@ -7,10 +7,10 @@ import (
 	"strings"
 	"testing"
 
-	"ones.local/backend/internal/authz"
+	"ones.local/backend/internal/contracts/planningcontract"
 	domainplanning "ones.local/backend/internal/domain/planning"
-	"ones.local/backend/internal/planningkit"
-	"ones.local/backend/internal/testworld"
+	"ones.local/backend/internal/kernel/authz"
+	"ones.local/backend/internal/tools/testworld"
 )
 
 const testTaskNodeBindingRevision = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
@@ -27,17 +27,17 @@ func (s *recordNodeTaskHTTPStore) ResolveApplicationToken(ctx context.Context, t
 	return (&applicationHTTPTestStore{}).ResolveApplicationToken(ctx, token)
 }
 
-func (s *recordNodeTaskHTTPStore) ListRecordNodeTasks(_ context.Context, actor planningkit.Actor, _, _, node string) (domainplanning.RecordNodeTasks, error) {
+func (s *recordNodeTaskHTTPStore) ListRecordNodeTasks(_ context.Context, actor planningcontract.Actor, _, _, node string) (domainplanning.RecordNodeTasks, error) {
 	s.actor, s.node = planningActorPrincipal(actor), node
 	return domainplanning.RecordNodeTasks{Items: []domainplanning.RecordNodeTask{}, CanManage: true}, nil
 }
 
-func (s *recordNodeTaskHTTPStore) GetRecordTaskNodeBinding(_ context.Context, actor planningkit.Actor, _, _, task string) (domainplanning.RecordTaskNodeBinding, error) {
+func (s *recordNodeTaskHTTPStore) GetRecordTaskNodeBinding(_ context.Context, actor planningcontract.Actor, _, _, task string) (domainplanning.RecordTaskNodeBinding, error) {
 	s.actor = planningActorPrincipal(actor)
 	return domainplanning.RecordTaskNodeBinding{TaskID: task, BindingRevision: testTaskNodeBindingRevision}, nil
 }
 
-func (s *recordNodeTaskHTTPStore) SetRecordTaskNode(_ context.Context, actor planningkit.Actor, _, _, task string, input domainplanning.SetRecordTaskNodeInput) (domainplanning.RecordTaskNodeBinding, error) {
+func (s *recordNodeTaskHTTPStore) SetRecordTaskNode(_ context.Context, actor planningcontract.Actor, _, _, task string, input domainplanning.SetRecordTaskNodeInput) (domainplanning.RecordTaskNodeBinding, error) {
 	s.actor, s.input = planningActorPrincipal(actor), input
 	s.writes++
 	return domainplanning.RecordTaskNodeBinding{TaskID: task, NodeID: input.NodeID, BindingRevision: input.BindingRevision}, nil

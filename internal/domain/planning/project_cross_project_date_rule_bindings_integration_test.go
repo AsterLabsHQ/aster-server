@@ -5,15 +5,15 @@ import (
 	"reflect"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
-	"ones.local/backend/internal/planningkit"
+	"ones.local/backend/internal/contracts/definitioncontract"
+	"ones.local/backend/internal/contracts/planningcontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/definitionfixture"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/definitionfixture"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestProjectCrossProjectDateRuleBindingsOnPostgres(t *testing.T) {
@@ -25,7 +25,7 @@ func TestProjectCrossProjectDateRuleBindingsOnPostgres(t *testing.T) {
 	space, err := repo.Definition.CreateSpace(ctx, definitionActorForTest(admin), "项目日期规则默认绑定")
 	must(t, err)
 	directory, err := repo.Definition.ReplaceSpaceBusinessLines(ctx, definitionActorForTest(admin), space.ID, definitionfixture.ReplaceBusinessLineDirectoryInput{
-		Items: []definitionkit.BusinessLineDefinition{{ID: "release-team", Name: "交付协作", Active: true, RoutingKey: "coordinated"}},
+		Items: []definitioncontract.BusinessLineDefinition{{ID: "release-team", Name: "交付协作", Active: true, RoutingKey: "coordinated"}},
 	})
 	must(t, err)
 	template, err := repo.Definition.CreateTemplate(ctx, definitionActorForTest(admin), configmodel.CreateTemplateInput{
@@ -61,13 +61,13 @@ func TestProjectCrossProjectDateRuleBindingsOnPostgres(t *testing.T) {
 	projectInput := func(name string) configmodel.CreateProjectInput {
 		return configmodel.CreateProjectInput{Name: name, SpaceID: space.ID, TemplateID: template.ID, TemplateRevision: release.Revision}
 	}
-	createPeer := func(name string) (definitionkit.Project, workitemkit.Record) {
+	createPeer := func(name string) (definitioncontract.Project, workitemcontract.Record) {
 		t.Helper()
 		project, err := repo.Definition.CreateProject(ctx, definitionActorForTest(admin), projectInput(name))
 		must(t, err)
-		task, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemkit.CreateWorkItemInput{
+		task, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemcontract.CreateWorkItemInput{
 			TypeID: "peer-task", Title: name,
-			Schedule: &workitemkit.Schedule{StartDate: "2026-12-07", DueDate: "2026-12-07"},
+			Schedule: &workitemcontract.Schedule{StartDate: "2026-12-07", DueDate: "2026-12-07"},
 		}, "")
 		must(t, err)
 		_, err = repo.Definition.SetProjectMember(ctx, definitionActorForTest(admin), project.ID, operator.MemberID, "editor")
@@ -76,13 +76,13 @@ func TestProjectCrossProjectDateRuleBindingsOnPostgres(t *testing.T) {
 	}
 	source, upstream := createPeer("输入项目")
 	target, downstream := createPeer("输出项目")
-	endpoint := func(project definitionkit.Project, task workitemkit.Record) planningkit.CrossProjectPlanEndpoint {
-		return planningkit.CrossProjectPlanEndpoint{ProjectID: project.ID, RootRecordID: task.ID, ActivityID: "record:" + task.ID}
+	endpoint := func(project definitioncontract.Project, task workitemcontract.Record) planningcontract.CrossProjectPlanEndpoint {
+		return planningcontract.CrossProjectPlanEndpoint{ProjectID: project.ID, RootRecordID: task.ID, ActivityID: "record:" + task.ID}
 	}
-	upBinding := planningkit.ProjectCrossProjectDateRuleBinding{WorkflowID: workflow, Key: "upstream", CrossProjectPlanEndpoint: endpoint(source, upstream)}
-	downBinding := planningkit.ProjectCrossProjectDateRuleBinding{WorkflowID: workflow, Key: "downstream", CrossProjectPlanEndpoint: endpoint(target, downstream)}
+	upBinding := planningcontract.ProjectCrossProjectDateRuleBinding{WorkflowID: workflow, Key: "upstream", CrossProjectPlanEndpoint: endpoint(source, upstream)}
+	downBinding := planningcontract.ProjectCrossProjectDateRuleBinding{WorkflowID: workflow, Key: "downstream", CrossProjectPlanEndpoint: endpoint(target, downstream)}
 	input := projectInput("带默认绑定的空白项目")
-	input.CrossProjectDateRuleBindings = []planningkit.ProjectCrossProjectDateRuleBinding{upBinding, downBinding}
+	input.CrossProjectDateRuleBindings = []planningcontract.ProjectCrossProjectDateRuleBinding{upBinding, downBinding}
 	partial := input
 	partial.CrossProjectDateRuleBindings = partial.CrossProjectDateRuleBindings[:1]
 	if result, err := repo.Definition.PreviewProjectCreation(ctx, definitionActorForTest(admin), partial); err == nil && result.CanCreate {
@@ -96,7 +96,7 @@ func TestProjectCrossProjectDateRuleBindingsOnPostgres(t *testing.T) {
 		t.Fatalf("preflight omitted valid schedule binding slots: %+v", preview)
 	}
 	newTitle := "输入任务更新"
-	_, err = repo.WorkItems.UpdateRecord(ctx, workItemActor(admin), source.ID, upstream.ID, workitemkit.UpdateRecordTxInput{Revision: upstream.Revision, Title: &newTitle})
+	_, err = repo.WorkItems.UpdateRecord(ctx, workItemActor(admin), source.ID, upstream.ID, workitemcontract.UpdateRecordTxInput{Revision: upstream.Revision, Title: &newTitle})
 	must(t, err)
 	input.PreviewHash = preview.PreviewHash
 	_, err = repo.Definition.CreateProject(ctx, definitionActorForTest(admin), input)
@@ -115,7 +115,7 @@ func TestProjectCrossProjectDateRuleBindingsOnPostgres(t *testing.T) {
 	if len(initialRecords) != 0 {
 		t.Fatal("saving default bindings at project creation unexpectedly created records")
 	}
-	for _, peer := range []definitionkit.Project{source, target} {
+	for _, peer := range []definitioncontract.Project{source, target} {
 		_, err = repo.Definition.DeleteProject(ctx, definitionActorForTest(admin), peer.ID, 1)
 		requireDomainError(t, err, http.StatusConflict, "project_has_cross_project_date_rule_bindings")
 	}
@@ -125,27 +125,27 @@ func TestProjectCrossProjectDateRuleBindingsOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = repo.Definition.SetProjectMember(ctx, definitionActorForTest(admin), main.ID, operator.MemberID, "admin")
 	must(t, err)
-	readSettings := func(actor testworld.Actor) planningkit.ProjectCrossProjectDateRuleBindings {
+	readSettings := func(actor testworld.Actor) planningcontract.ProjectCrossProjectDateRuleBindings {
 		t.Helper()
 		settings, err := repo.Planning.ProjectCrossProjectDateRuleBindings(ctx, planningActor(actor), main.ID)
 		must(t, err)
 		return settings
 	}
 	settings := readSettings(operator)
-	if settings.Revision != 1 || settings.ConfigRevision != 1 || !reflect.DeepEqual(settings.Bindings, []planningkit.ProjectCrossProjectDateRuleBinding{downBinding, upBinding}) {
+	if settings.Revision != 1 || settings.ConfigRevision != 1 || !reflect.DeepEqual(settings.Bindings, []planningcontract.ProjectCrossProjectDateRuleBinding{downBinding, upBinding}) {
 		t.Fatalf("project did not persist canonical bindings at creation: %+v", settings)
 	}
 	wrongProject := upBinding
 	wrongProject.ProjectID = target.ID
 	_, err = repo.Planning.ReplaceProjectCrossProjectDateRuleBindings(ctx, planningActor(operator), main.ID,
-		planningkit.ReplaceProjectCrossProjectDateRuleBindingsInput{ExpectedRevision: settings.Revision,
-			ExpectedConfigRevision: &settings.ConfigRevision, Bindings: []planningkit.ProjectCrossProjectDateRuleBinding{downBinding, wrongProject}})
+		planningcontract.ReplaceProjectCrossProjectDateRuleBindingsInput{ExpectedRevision: settings.Revision,
+			ExpectedConfigRevision: &settings.ConfigRevision, Bindings: []planningcontract.ProjectCrossProjectDateRuleBinding{downBinding, wrongProject}})
 	requireDomainError(t, err, http.StatusConflict, "project_cross_project_date_rule_binding_unavailable")
 	if current := readSettings(operator); !reflect.DeepEqual(current, settings) {
 		t.Fatalf("invalid scoped locator changed the saved bindings: %+v", current)
 	}
-	replace := planningkit.ReplaceProjectCrossProjectDateRuleBindingsInput{ExpectedRevision: settings.Revision,
-		ExpectedConfigRevision: &settings.ConfigRevision, Bindings: []planningkit.ProjectCrossProjectDateRuleBinding{upBinding, downBinding},
+	replace := planningcontract.ReplaceProjectCrossProjectDateRuleBindingsInput{ExpectedRevision: settings.Revision,
+		ExpectedConfigRevision: &settings.ConfigRevision, Bindings: []planningcontract.ProjectCrossProjectDateRuleBinding{upBinding, downBinding},
 	}
 	unchanged, err := repo.Planning.ReplaceProjectCrossProjectDateRuleBindings(ctx, planningActor(operator), main.ID, replace)
 	must(t, err)
@@ -157,7 +157,7 @@ func TestProjectCrossProjectDateRuleBindingsOnPostgres(t *testing.T) {
 	_, err = repo.Planning.ReplaceProjectCrossProjectDateRuleBindings(ctx, planningActor(operator), main.ID, stale)
 	requireStatus(t, err, http.StatusConflict)
 
-	create := workitemkit.CreateWorkItemInput{TypeID: "delivery", Title: "依赖日期预设的交付",
+	create := workitemcontract.CreateWorkItemInput{TypeID: "delivery", Title: "依赖日期预设的交付",
 		ExpectedBusinessLineDirectoryRevision: &directory.Revision}
 	must(t, repo.BootstrapTenantAdmin(ctx, operator.TenantID, operator.MemberID))
 	_, err = db.ExecContext(ctx, `ALTER TABLE event_outbox ADD CONSTRAINT reject_auto_date_rules
@@ -180,9 +180,9 @@ func TestProjectCrossProjectDateRuleBindingsOnPostgres(t *testing.T) {
 	if first.Revision != 2 || first.WorkflowID != workflow || first.BusinessLineID != "release-team" {
 		t.Fatalf("create response did not return latest revision after incoming rule: %+v", first)
 	}
-	rules := func(record workitemkit.Record) []planningkit.CrossProjectPlanDateRule {
+	rules := func(record workitemcontract.Record) []planningcontract.CrossProjectPlanDateRule {
 		t.Helper()
-		listed, err := repo.Planning.ListCrossProjectPlanDateRules(ctx, planningActor(admin), main.ID, record.ID, planningkit.CrossProjectPlanDateRuleQuery{})
+		listed, err := repo.Planning.ListCrossProjectPlanDateRules(ctx, planningActor(admin), main.ID, record.ID, planningcontract.CrossProjectPlanDateRuleQuery{})
 		must(t, err)
 		return listed.Items
 	}
@@ -211,16 +211,16 @@ func TestProjectCrossProjectDateRuleBindingsOnPostgres(t *testing.T) {
 	if scope.Mode != "joint" || len(scope.Plans) != 4 {
 		t.Fatalf("automatic defaults did not join both created plans and their peers: %+v", scope)
 	}
-	plans := make([]planningkit.CrossProjectPlanReference, 0, len(scope.Plans))
+	plans := make([]planningcontract.CrossProjectPlanReference, 0, len(scope.Plans))
 	for _, plan := range scope.Plans {
 		plans = append(plans, plan.CrossProjectPlanReference)
 	}
-	_, err = repo.Planning.PreviewCrossProjectPlanSchedule(ctx, planningActor(admin), planningkit.CrossProjectPlanScheduleInput{Plans: plans, AnchorDate: "2026-12-07", Direction: "forward"})
+	_, err = repo.Planning.PreviewCrossProjectPlanSchedule(ctx, planningActor(admin), planningcontract.CrossProjectPlanScheduleInput{Plans: plans, AnchorDate: "2026-12-07", Direction: "forward"})
 	must(t, err)
 
 	must(t, repo.Definition.RemoveProjectMember(ctx, definitionActorForTest(admin), source.ID, operator.MemberID))
 	hidden := readSettings(operator)
-	if len(hidden.Unavailable) != 1 || hidden.Unavailable[0].Key != "upstream" || !reflect.DeepEqual(hidden.Bindings, []planningkit.ProjectCrossProjectDateRuleBinding{downBinding}) {
+	if len(hidden.Unavailable) != 1 || hidden.Unavailable[0].Key != "upstream" || !reflect.DeepEqual(hidden.Bindings, []planningcontract.ProjectCrossProjectDateRuleBinding{downBinding}) {
 		t.Fatalf("read lost peer authorization but exposed its endpoint: %+v", hidden)
 	}
 	replayed, err := repo.WorkItems.CreateRecord(ctx, workItemActor(operator), main.ID, create, "auto-second")
@@ -236,14 +236,14 @@ func TestProjectCrossProjectDateRuleBindingsOnPostgres(t *testing.T) {
 	if len(recordsAfterDeferred) != 3 || deferred.Revision != 1 || len(rules(deferred)) != 0 {
 		t.Fatalf("peer authorization affected normal creation or left a partial rule batch: %+v", deferred)
 	}
-	unrelated, err := repo.WorkItems.CreateRecord(ctx, workItemActor(operator), main.ID, workitemkit.CreateWorkItemInput{
+	unrelated, err := repo.WorkItems.CreateRecord(ctx, workItemActor(operator), main.ID, workitemcontract.CreateWorkItemInput{
 		TypeID: "delivery", Title: "无此预设的工作项", SkipBusinessLineDefault: true,
 	}, "plain")
 	must(t, err)
 	if unrelated.WorkflowID != independentWorkflow || len(rules(unrelated)) != 0 {
 		t.Fatal("a work item without a business line was routed to the coordinated flow")
 	}
-	replace.Bindings = []planningkit.ProjectCrossProjectDateRuleBinding{}
+	replace.Bindings = []planningcontract.ProjectCrossProjectDateRuleBinding{}
 	cleared, err := repo.Planning.ReplaceProjectCrossProjectDateRuleBindings(ctx, planningActor(operator), main.ID, replace)
 	must(t, err)
 	if cleared.Revision != settings.Revision+1 || len(cleared.Bindings) != 0 || len(cleared.Unavailable) != 0 {
@@ -263,8 +263,8 @@ func TestProjectCrossProjectDateRuleBindingsOnPostgres(t *testing.T) {
 	beforeBinding, err := repo.WorkItems.CreateRecord(ctx, workItemActor(limited), main.ID, create, "editor-before-binding")
 	must(t, err)
 	_, err = repo.Planning.ReplaceProjectCrossProjectDateRuleBindings(ctx, planningActor(admin), main.ID,
-		planningkit.ReplaceProjectCrossProjectDateRuleBindingsInput{ExpectedRevision: cleared.Revision,
-			ExpectedConfigRevision: &cleared.ConfigRevision, Bindings: []planningkit.ProjectCrossProjectDateRuleBinding{upBinding, downBinding}})
+		planningcontract.ReplaceProjectCrossProjectDateRuleBindingsInput{ExpectedRevision: cleared.Revision,
+			ExpectedConfigRevision: &cleared.ConfigRevision, Bindings: []planningcontract.ProjectCrossProjectDateRuleBinding{upBinding, downBinding}})
 	must(t, err)
 	afterBinding, err := repo.WorkItems.CreateRecord(ctx, workItemActor(limited), main.ID, create, "editor-after-binding")
 	must(t, err)

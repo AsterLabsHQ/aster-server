@@ -5,13 +5,13 @@ import (
 	"slices"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
-	"ones.local/backend/internal/planningkit"
+	"ones.local/backend/internal/contracts/planningcontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestReviewElementTypeReuseOnPostgres(t *testing.T) {
@@ -215,16 +215,16 @@ func TestReviewElementTypeReuseRetainsGeneratedRecordsOnPostgres(t *testing.T) {
 			pmID = role.ID
 		}
 	}
-	create := func(title string) workitemkit.Record {
+	create := func(title string) workitemcontract.Record {
 		t.Helper()
-		record, err := repo.WorkItems.CreateRecord(ctx, workItemActor(actor), target.ID, workitemkit.CreateWorkItemInput{
+		record, err := repo.WorkItems.CreateRecord(ctx, workItemActor(actor), target.ID, workitemcontract.CreateWorkItemInput{
 			TypeID: link.TargetTypeID, Title: title,
 			RoleAssignments: map[string][]string{pmID: {actor.MemberID}},
 		}, "")
 		must(t, err)
 		return record
 	}
-	elements := func(recordID string) []planningkit.RecordPlanGeneratedDeliverable {
+	elements := func(recordID string) []planningcontract.RecordPlanGeneratedDeliverable {
 		t.Helper()
 		plan, err := repo.Planning.RecordPlan(ctx, planningActor(actor), target.ID, recordID)
 		must(t, err)
@@ -392,7 +392,7 @@ func TestReviewElementTypeReuseRetainsElementReferencedByLocalWorkflowOnPostgres
 		}
 	})
 	must(t, err)
-	record, err := repo.WorkItems.CreateRecord(ctx, workItemActor(actor), target.ID, workitemkit.CreateWorkItemInput{
+	record, err := repo.WorkItems.CreateRecord(ctx, workItemActor(actor), target.ID, workitemcontract.CreateWorkItemInput{
 		TypeID: "local-check", Title: "Local work item", RoleAssignments: map[string][]string{pmID: {actor.MemberID}},
 	}, "")
 	must(t, err)

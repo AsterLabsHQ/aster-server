@@ -5,7 +5,7 @@ import (
 	"database/sql"
 	"slices"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/kernel/configmodel"
 )
 
 // ProjectRecordSchema returns the caller-visible work-item types, fields,

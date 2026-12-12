@@ -6,34 +6,34 @@ import (
 	"strings"
 	"testing"
 
-	"ones.local/backend/internal/authz"
-	"ones.local/backend/internal/crossspacekit"
+	"ones.local/backend/internal/contracts/crossspacecontract"
+	"ones.local/backend/internal/kernel/authz"
 )
 
 type crossSpaceNodeSyncHTTPTestStore struct {
 	crossSpaceTestService
 	actor authz.Subject
 	path  [3]string
-	grant crossspacekit.CrossSpaceNodeSyncGrantInput
-	rules crossspacekit.CrossSpaceNodeSyncRulesInput
+	grant crossspacecontract.CrossSpaceNodeSyncGrantInput
+	rules crossspacecontract.CrossSpaceNodeSyncRulesInput
 }
 
-func (s *crossSpaceNodeSyncHTTPTestStore) ListCrossSpaceNodeSync(_ context.Context, actor authz.Subject, _ string, spaceID, relationID string) ([]crossspacekit.CrossSpaceNodeSyncDirection, error) {
+func (s *crossSpaceNodeSyncHTTPTestStore) ListCrossSpaceNodeSync(_ context.Context, actor authz.Subject, _ string, spaceID, relationID string) ([]crossspacecontract.CrossSpaceNodeSyncDirection, error) {
 	s.actor, s.path = actor, [3]string{spaceID, relationID}
-	return []crossspacekit.CrossSpaceNodeSyncDirection{
-		{Direction: crossspacekit.CrossSpaceSyncSourceToTarget},
-		{Direction: crossspacekit.CrossSpaceSyncTargetToSource},
+	return []crossspacecontract.CrossSpaceNodeSyncDirection{
+		{Direction: crossspacecontract.CrossSpaceSyncSourceToTarget},
+		{Direction: crossspacecontract.CrossSpaceSyncTargetToSource},
 	}, nil
 }
 
-func (s *crossSpaceNodeSyncHTTPTestStore) SetCrossSpaceNodeSyncGrant(_ context.Context, actor authz.Subject, _ string, spaceID, relationID, direction string, input crossspacekit.CrossSpaceNodeSyncGrantInput) (crossspacekit.CrossSpaceNodeSyncDirection, error) {
+func (s *crossSpaceNodeSyncHTTPTestStore) SetCrossSpaceNodeSyncGrant(_ context.Context, actor authz.Subject, _ string, spaceID, relationID, direction string, input crossspacecontract.CrossSpaceNodeSyncGrantInput) (crossspacecontract.CrossSpaceNodeSyncDirection, error) {
 	s.actor, s.path, s.grant = actor, [3]string{spaceID, relationID, direction}, input
-	return crossspacekit.CrossSpaceNodeSyncDirection{Direction: direction}, nil
+	return crossspacecontract.CrossSpaceNodeSyncDirection{Direction: direction}, nil
 }
 
-func (s *crossSpaceNodeSyncHTTPTestStore) SetCrossSpaceNodeSyncRules(_ context.Context, actor authz.Subject, _ string, spaceID, relationID, direction string, input crossspacekit.CrossSpaceNodeSyncRulesInput) (crossspacekit.CrossSpaceNodeSyncDirection, error) {
+func (s *crossSpaceNodeSyncHTTPTestStore) SetCrossSpaceNodeSyncRules(_ context.Context, actor authz.Subject, _ string, spaceID, relationID, direction string, input crossspacecontract.CrossSpaceNodeSyncRulesInput) (crossspacecontract.CrossSpaceNodeSyncDirection, error) {
 	s.actor, s.path, s.rules = actor, [3]string{spaceID, relationID, direction}, input
-	return crossspacekit.CrossSpaceNodeSyncDirection{Direction: direction}, nil
+	return crossspacecontract.CrossSpaceNodeSyncDirection{Direction: direction}, nil
 }
 
 func TestCrossSpaceNodeSyncTransport(t *testing.T) {

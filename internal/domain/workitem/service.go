@@ -12,120 +12,120 @@ import (
 	"encoding/json"
 	"time"
 
-	"ones.local/backend/internal/crossspacekit"
-	"ones.local/backend/internal/definitionkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
-	"ones.local/backend/internal/eventkit"
-	"ones.local/backend/internal/notificationkit"
+	"ones.local/backend/internal/contracts/crossspacecontract"
+	"ones.local/backend/internal/contracts/definitioncontract"
+	"ones.local/backend/internal/contracts/notificationcontract"
+	"ones.local/backend/internal/contracts/reviewcontract"
+	"ones.local/backend/internal/contracts/searchcontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
+	"ones.local/backend/internal/kernel/events"
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/platform/errs"
 	"ones.local/backend/internal/platform/files"
 	"ones.local/backend/internal/platform/filestore"
 	"ones.local/backend/internal/platform/validate"
-	"ones.local/backend/internal/reviewkit"
-	"ones.local/backend/internal/searchkit"
-	"ones.local/backend/internal/workitemkit"
 )
 
 const (
-	MaxRecordCommentBodyBytes   = workitemkit.MaxRecordCommentBodyBytes
-	MaxRecordCommentMentions    = workitemkit.MaxRecordCommentMentions
-	MaxRelatedViewAttachTargets = workitemkit.MaxRelatedViewAttachTargets
+	MaxRecordCommentBodyBytes   = workitemcontract.MaxRecordCommentBodyBytes
+	MaxRecordCommentMentions    = workitemcontract.MaxRecordCommentMentions
+	MaxRelatedViewAttachTargets = workitemcontract.MaxRelatedViewAttachTargets
 )
 
 type (
-	Actor                                  = workitemkit.Actor
-	RecordPageQuery                        = workitemkit.RecordPageQuery
-	Member                                 = workitemkit.Member
-	RecordComment                          = workitemkit.RecordComment
-	RecordCommentPage                      = workitemkit.RecordCommentPage
-	CreateRecordCommentInput               = workitemkit.CreateRecordCommentInput
-	UpdateRecordCommentInput               = workitemkit.UpdateRecordCommentInput
-	RecordCommentMentionEventData          = workitemkit.RecordCommentMentionEventData
-	RecordFollower                         = workitemkit.RecordFollower
-	RecordFollowerPage                     = workitemkit.RecordFollowerPage
-	FollowedRecordQuery                    = workitemkit.FollowedRecordQuery
-	FollowedRecord                         = workitemkit.FollowedRecord
-	FollowedRecordPage                     = workitemkit.FollowedRecordPage
-	WorkItemAttachment                     = workitemkit.WorkItemAttachment
-	ProjectRoleDefaultBinding              = workitemkit.ProjectRoleDefaultBinding
-	ProjectRoleDefaultBindings             = workitemkit.ProjectRoleDefaultBindings
-	ReplaceProjectRoleDefaultBindingsInput = workitemkit.ReplaceProjectRoleDefaultBindingsInput
-	ProjectEventResource                   = workitemkit.ProjectEventResource
-	ProjectEventWriter                     = workitemkit.ProjectEventWriter
-	ProjectEventWriterFunc                 = workitemkit.ProjectEventWriterFunc
-	WorkItemRevision                       = workitemkit.WorkItemRevision
-	Link                                   = workitemkit.Link
-	CreateLinkInput                        = workitemkit.CreateLinkInput
-	CreateRecordInitialLink                = workitemkit.CreateRecordInitialLink
-	RecordFormWorkflow                     = workitemkit.RecordFormWorkflow
-	ReplaceLinkInput                       = workitemkit.ReplaceLinkInput
-	RecordLinkEndpoint                     = workitemkit.RecordLinkEndpoint
-	RecordLinkViewColumn                   = workitemkit.RecordLinkViewColumn
-	RecordLinkViewField                    = workitemkit.RecordLinkViewField
-	RecordLinkQueryInput                   = workitemkit.RecordLinkQueryInput
-	RecordLinkItem                         = workitemkit.RecordLinkItem
-	RecordLinkPage                         = workitemkit.RecordLinkPage
-	RecordLinkCandidateQuery               = workitemkit.RecordLinkCandidateQuery
-	RecordLinkCandidate                    = workitemkit.RecordLinkCandidate
-	RecordLinkCandidatePage                = workitemkit.RecordLinkCandidatePage
-	RecordLinkViewAttachGuard              = workitemkit.RecordLinkViewAttachGuard
-	CreateRecordLinkFromViewInput          = workitemkit.CreateRecordLinkFromViewInput
-	RecordLinkViewCreateOptions            = workitemkit.RecordLinkViewCreateOptions
-	RelatedViewAttachTarget                = workitemkit.RelatedViewAttachTarget
-	RelatedViewAttachPreview               = workitemkit.RelatedViewAttachPreview
-	RelatedViewAttachPreviewItem           = workitemkit.RelatedViewAttachPreviewItem
-	RelatedViewFieldAdjustment             = workitemkit.RelatedViewFieldAdjustment
-	RecordQueryFilter                      = workitemkit.RecordQueryFilter
-	RecordRelatedViewOperations            = workitemkit.RecordRelatedViewOperations
-	RecordRelatedViewSettings              = workitemkit.RecordRelatedViewSettings
-	RecordRelatedViewColumn                = workitemkit.RecordRelatedViewColumn
-	RecordRelatedViewItem                  = workitemkit.RecordRelatedViewItem
-	RecordRelatedViewPage                  = workitemkit.RecordRelatedViewPage
-	RecordRelatedViewQuery                 = workitemkit.RecordRelatedViewQuery
-	RecordTreeQuery                        = workitemkit.RecordTreeQuery
-	RecordTreePage                         = workitemkit.RecordTreePage
-	RecordTreeRow                          = workitemkit.RecordTreeRow
-	WorkItemQuerySnapshot                  = workitemkit.WorkItemQuerySnapshot
-	RecordValuesUpdateInput                = workitemkit.UpdateRecordTxInput
-	DetailTreeQueryInput                   = workitemkit.DetailTreeQueryInput
-	LinkCollaborators                      = workitemkit.LinkCollaborators
-	PlanningHooks                          = workitemkit.PlanningHooks
-	Schedule                               = workitemkit.Schedule
-	RecordHierarchyParent                  = workitemkit.RecordHierarchyParent
-	CreatedTaskTemplateApplication         = workitemkit.CreatedTaskTemplateApplication
-	Record                                 = workitemkit.Record
-	WorkItemSnapshot                       = workitemkit.WorkItemSnapshot
-	Workspace                              = workitemkit.Workspace
-	MyWorkQuery                            = workitemkit.MyWorkQuery
-	MyWorkItem                             = workitemkit.MyWorkItem
-	MyWorkPage                             = workitemkit.MyWorkPage
-	ProjectRecordSchema                    = workitemkit.ProjectRecordSchema
-	RecordSchemaType                       = workitemkit.RecordSchemaType
-	RecordSchemaWorkflow                   = workitemkit.RecordSchemaWorkflow
-	RecordForm                             = workitemkit.RecordForm
-	RecordBusinessLineCreateForm           = workitemkit.RecordBusinessLineCreateForm
-	RecordFormField                        = workitemkit.RecordFormField
-	RecordFormCrossSpaceField              = workitemkit.RecordFormCrossSpaceField
-	RecordRoleAppearanceOption             = workitemkit.RecordRoleAppearanceOption
-	RecordDetailLayout                     = workitemkit.RecordDetailLayout
-	RecordDetailTab                        = workitemkit.RecordDetailTab
-	RecordDetailRelatedView                = workitemkit.RecordDetailRelatedView
-	RecordDetailRelatedViewSource          = workitemkit.RecordDetailRelatedViewSource
-	RecordDetailRelatedViewColumn          = workitemkit.RecordDetailRelatedViewColumn
-	RecordRollups                          = workitemkit.RecordRollups
-	RecordRollupItem                       = workitemkit.RecordRollupItem
-	ArchivedRecordPage                     = workitemkit.ArchivedRecordPage
-	RecordHistoryChange                    = workitemkit.RecordHistoryChange
-	RecordHistoryActor                     = workitemkit.RecordHistoryActor
-	RecordHistoryEntry                     = workitemkit.RecordHistoryEntry
-	RecordHistoryPage                      = workitemkit.RecordHistoryPage
+	Actor                                  = workitemcontract.Actor
+	RecordPageQuery                        = workitemcontract.RecordPageQuery
+	Member                                 = workitemcontract.Member
+	RecordComment                          = workitemcontract.RecordComment
+	RecordCommentPage                      = workitemcontract.RecordCommentPage
+	CreateRecordCommentInput               = workitemcontract.CreateRecordCommentInput
+	UpdateRecordCommentInput               = workitemcontract.UpdateRecordCommentInput
+	RecordCommentMentionEventData          = workitemcontract.RecordCommentMentionEventData
+	RecordFollower                         = workitemcontract.RecordFollower
+	RecordFollowerPage                     = workitemcontract.RecordFollowerPage
+	FollowedRecordQuery                    = workitemcontract.FollowedRecordQuery
+	FollowedRecord                         = workitemcontract.FollowedRecord
+	FollowedRecordPage                     = workitemcontract.FollowedRecordPage
+	WorkItemAttachment                     = workitemcontract.WorkItemAttachment
+	ProjectRoleDefaultBinding              = workitemcontract.ProjectRoleDefaultBinding
+	ProjectRoleDefaultBindings             = workitemcontract.ProjectRoleDefaultBindings
+	ReplaceProjectRoleDefaultBindingsInput = workitemcontract.ReplaceProjectRoleDefaultBindingsInput
+	ProjectEventResource                   = workitemcontract.ProjectEventResource
+	ProjectEventWriter                     = workitemcontract.ProjectEventWriter
+	ProjectEventWriterFunc                 = workitemcontract.ProjectEventWriterFunc
+	WorkItemRevision                       = workitemcontract.WorkItemRevision
+	Link                                   = workitemcontract.Link
+	CreateLinkInput                        = workitemcontract.CreateLinkInput
+	CreateRecordInitialLink                = workitemcontract.CreateRecordInitialLink
+	RecordFormWorkflow                     = workitemcontract.RecordFormWorkflow
+	ReplaceLinkInput                       = workitemcontract.ReplaceLinkInput
+	RecordLinkEndpoint                     = workitemcontract.RecordLinkEndpoint
+	RecordLinkViewColumn                   = workitemcontract.RecordLinkViewColumn
+	RecordLinkViewField                    = workitemcontract.RecordLinkViewField
+	RecordLinkQueryInput                   = workitemcontract.RecordLinkQueryInput
+	RecordLinkItem                         = workitemcontract.RecordLinkItem
+	RecordLinkPage                         = workitemcontract.RecordLinkPage
+	RecordLinkCandidateQuery               = workitemcontract.RecordLinkCandidateQuery
+	RecordLinkCandidate                    = workitemcontract.RecordLinkCandidate
+	RecordLinkCandidatePage                = workitemcontract.RecordLinkCandidatePage
+	RecordLinkViewAttachGuard              = workitemcontract.RecordLinkViewAttachGuard
+	CreateRecordLinkFromViewInput          = workitemcontract.CreateRecordLinkFromViewInput
+	RecordLinkViewCreateOptions            = workitemcontract.RecordLinkViewCreateOptions
+	RelatedViewAttachTarget                = workitemcontract.RelatedViewAttachTarget
+	RelatedViewAttachPreview               = workitemcontract.RelatedViewAttachPreview
+	RelatedViewAttachPreviewItem           = workitemcontract.RelatedViewAttachPreviewItem
+	RelatedViewFieldAdjustment             = workitemcontract.RelatedViewFieldAdjustment
+	RecordQueryFilter                      = workitemcontract.RecordQueryFilter
+	RecordRelatedViewOperations            = workitemcontract.RecordRelatedViewOperations
+	RecordRelatedViewSettings              = workitemcontract.RecordRelatedViewSettings
+	RecordRelatedViewColumn                = workitemcontract.RecordRelatedViewColumn
+	RecordRelatedViewItem                  = workitemcontract.RecordRelatedViewItem
+	RecordRelatedViewPage                  = workitemcontract.RecordRelatedViewPage
+	RecordRelatedViewQuery                 = workitemcontract.RecordRelatedViewQuery
+	RecordTreeQuery                        = workitemcontract.RecordTreeQuery
+	RecordTreePage                         = workitemcontract.RecordTreePage
+	RecordTreeRow                          = workitemcontract.RecordTreeRow
+	WorkItemQuerySnapshot                  = workitemcontract.WorkItemQuerySnapshot
+	RecordValuesUpdateInput                = workitemcontract.UpdateRecordTxInput
+	DetailTreeQueryInput                   = workitemcontract.DetailTreeQueryInput
+	LinkCollaborators                      = workitemcontract.LinkCollaborators
+	PlanningHooks                          = workitemcontract.PlanningHooks
+	Schedule                               = workitemcontract.Schedule
+	RecordHierarchyParent                  = workitemcontract.RecordHierarchyParent
+	CreatedTaskTemplateApplication         = workitemcontract.CreatedTaskTemplateApplication
+	Record                                 = workitemcontract.Record
+	WorkItemSnapshot                       = workitemcontract.WorkItemSnapshot
+	Workspace                              = workitemcontract.Workspace
+	MyWorkQuery                            = workitemcontract.MyWorkQuery
+	MyWorkItem                             = workitemcontract.MyWorkItem
+	MyWorkPage                             = workitemcontract.MyWorkPage
+	ProjectRecordSchema                    = workitemcontract.ProjectRecordSchema
+	RecordSchemaType                       = workitemcontract.RecordSchemaType
+	RecordSchemaWorkflow                   = workitemcontract.RecordSchemaWorkflow
+	RecordForm                             = workitemcontract.RecordForm
+	RecordBusinessLineCreateForm           = workitemcontract.RecordBusinessLineCreateForm
+	RecordFormField                        = workitemcontract.RecordFormField
+	RecordFormCrossSpaceField              = workitemcontract.RecordFormCrossSpaceField
+	RecordRoleAppearanceOption             = workitemcontract.RecordRoleAppearanceOption
+	RecordDetailLayout                     = workitemcontract.RecordDetailLayout
+	RecordDetailTab                        = workitemcontract.RecordDetailTab
+	RecordDetailRelatedView                = workitemcontract.RecordDetailRelatedView
+	RecordDetailRelatedViewSource          = workitemcontract.RecordDetailRelatedViewSource
+	RecordDetailRelatedViewColumn          = workitemcontract.RecordDetailRelatedViewColumn
+	RecordRollups                          = workitemcontract.RecordRollups
+	RecordRollupItem                       = workitemcontract.RecordRollupItem
+	ArchivedRecordPage                     = workitemcontract.ArchivedRecordPage
+	RecordHistoryChange                    = workitemcontract.RecordHistoryChange
+	RecordHistoryActor                     = workitemcontract.RecordHistoryActor
+	RecordHistoryEntry                     = workitemcontract.RecordHistoryEntry
+	RecordHistoryPage                      = workitemcontract.RecordHistoryPage
 )
 
 var (
-	ValidRecordCommentID            = workitemkit.ValidRecordCommentID
-	ValidWorkItemID                 = workitemkit.ValidWorkItemID
-	ValidateRecordCommentMentionIDs = workitemkit.ValidateRecordCommentMentionIDs
+	ValidRecordCommentID            = workitemcontract.ValidRecordCommentID
+	ValidWorkItemID                 = workitemcontract.ValidWorkItemID
+	ValidateRecordCommentMentionIDs = workitemcontract.ValidateRecordCommentMentionIDs
 )
 
 var configIdentifier = validate.ConfigIdentifierPattern
@@ -136,53 +136,53 @@ type scanner = platformdb.RowScanner
 type Option func(*Service)
 
 // WithSearchWriter connects comment create/update/delete indexing directly to domain/search.
-func WithSearchWriter(writer searchkit.Writer) Option {
+func WithSearchWriter(writer searchcontract.Writer) Option {
 	return func(s *Service) { s.searchWriter = writer }
 }
 
 // WithProjectEvents connects project-scoped audit, outbox, and follower/mention
 // notification side effects inside the caller's write transaction.
-func WithProjectEvents(writer workitemkit.ProjectEventWriter) Option {
+func WithProjectEvents(writer workitemcontract.ProjectEventWriter) Option {
 	return func(s *Service) { s.projectEvents = writer }
 }
 
 // WithLinkCollaborators connects narrow transaction-bound hooks for unextracted
 // plan deliverable publication checks and detail-tree queries.
-func WithLinkCollaborators(collaborators workitemkit.LinkCollaborators) Option {
+func WithLinkCollaborators(collaborators workitemcontract.LinkCollaborators) Option {
 	return func(s *Service) { s.linkCollaborators = collaborators }
 }
 
 // WithRecordFlowWriter connects project_record_flows pinning directly to domain/definition.
-func WithRecordFlowWriter(writer definitionkit.ProjectRecordFlowWriter) Option {
+func WithRecordFlowWriter(writer definitioncontract.ProjectRecordFlowWriter) Option {
 	return func(s *Service) { s.recordFlowWriter = writer }
 }
 
 // WithReviewWriter connects review issue gate queries directly to domain/review.
-func WithReviewWriter(writer reviewkit.Writer) Option {
+func WithReviewWriter(writer reviewcontract.Writer) Option {
 	return func(s *Service) { s.reviewWriter = writer }
 }
 
 // WithCrossSpaceHooks connects cross-space initial link writes directly to domain/crossspace.
-func WithCrossSpaceHooks(hooks crossspacekit.Hooks) Option {
+func WithCrossSpaceHooks(hooks crossspacecontract.Hooks) Option {
 	return func(s *Service) { s.crossSpaceHooks = hooks }
 }
 
 // WithPlanningHooks connects the 5 narrow cross-domain write hooks pointing to
 // unextracted planning (tasks, pending cross-project date rules, node preset
 // dependencies, deleted-record plan cleanup, and plan deliverables/schedules).
-func WithPlanningHooks(hooks workitemkit.PlanningHooks) Option {
+func WithPlanningHooks(hooks workitemcontract.PlanningHooks) Option {
 	return func(s *Service) { s.planningHooks = hooks }
 }
 
 // WithNotificationIntentReader connects member notification action-token
 // verification directly to domain/notification's read-only transaction checks.
-func WithNotificationIntentReader(reader workitemkit.NotificationIntentReader) Option {
+func WithNotificationIntentReader(reader workitemcontract.NotificationIntentReader) Option {
 	return func(s *Service) { s.notificationIntent = reader }
 }
 
 // WithNotificationWriter connects in-transaction work-item notifications
 // (such as notifying submitters when a pending cosign confirmation is invalidated).
-func WithNotificationWriter(writer notificationkit.Writer) Option {
+func WithNotificationWriter(writer notificationcontract.Writer) Option {
 	return func(s *Service) { s.notifications = writer }
 }
 
@@ -204,15 +204,15 @@ type Service struct {
 	recordWrites       RecordWriteCollaborators
 	recordCreation     RecordCreationCommand
 	tx                 *platformdb.TxManager
-	searchWriter       searchkit.Writer
-	recordFlowWriter   definitionkit.ProjectRecordFlowWriter
-	reviewWriter       reviewkit.Writer
-	crossSpaceHooks    crossspacekit.Hooks
-	projectEvents      workitemkit.ProjectEventWriter
-	linkCollaborators  workitemkit.LinkCollaborators
-	planningHooks      workitemkit.PlanningHooks
-	notificationIntent workitemkit.NotificationIntentReader
-	notifications      notificationkit.Writer
+	searchWriter       searchcontract.Writer
+	recordFlowWriter   definitioncontract.ProjectRecordFlowWriter
+	reviewWriter       reviewcontract.Writer
+	crossSpaceHooks    crossspacecontract.Hooks
+	projectEvents      workitemcontract.ProjectEventWriter
+	linkCollaborators  workitemcontract.LinkCollaborators
+	planningHooks      workitemcontract.PlanningHooks
+	notificationIntent workitemcontract.NotificationIntentReader
+	notifications      notificationcontract.Writer
 	files              filestore.Store
 	fileLimits         files.Limits
 }
@@ -230,8 +230,8 @@ func NewService(tx *platformdb.TxManager, writes RecordWriteCollaborators, opts 
 
 // Writer returns the transaction-bound write contracts owned by workitem for
 // injection into legacy Store and cross-domain collaborators.
-func Writer(writes RecordWriteCollaborators) workitemkit.Writer {
-	return workitemkit.Writer{
+func Writer(writes RecordWriteCollaborators) workitemcontract.Writer {
+	return workitemcontract.Writer{
 		AttachmentClaims:         attachmentClaimWriter{},
 		RoleDefaultBindings:      roleDefaultBindingsWriter{},
 		Links:                    linkWriter{},
@@ -249,14 +249,14 @@ func Writer(writes RecordWriteCollaborators) workitemkit.Writer {
 
 // Writer returns the workitem domain's write contracts bound to this Service's
 // transactional record pipeline.
-func (s *Service) Writer() workitemkit.Writer {
+func (s *Service) Writer() workitemcontract.Writer {
 	w := Writer(s.recordWrites)
 	w.RecordPipeline = s.Pipeline()
 	return w
 }
 
 // Pipeline returns the L2 RecordPipeline backed directly by this Service.
-func (s *Service) Pipeline() workitemkit.RecordPipeline {
+func (s *Service) Pipeline() workitemcontract.RecordPipeline {
 	return recordPipelineAdapter{service: s}
 }
 
@@ -271,12 +271,12 @@ func (s *Service) appendProjectEvent(ctx context.Context, tx *sql.Tx, actor Acto
 }
 
 func (s *Service) appendProjectEventWithChanges(ctx context.Context, tx *sql.Tx, actor Actor, projectID, eventType string,
-	resource ProjectEventResource, data any, changes []RecordHistoryChange, syncAudit workitemkit.CrossSpaceEventAudit,
+	resource ProjectEventResource, data any, changes []RecordHistoryChange, syncAudit workitemcontract.CrossSpaceEventAudit,
 ) error {
 	if s.projectEvents == nil {
 		return nil
 	}
-	if extended, ok := s.projectEvents.(workitemkit.ProjectEventWriterWithChanges); ok {
+	if extended, ok := s.projectEvents.(workitemcontract.ProjectEventWriterWithChanges); ok {
 		return extended.AppendProjectEventWithChanges(ctx, tx, actor, projectID, eventType, resource, data, changes, syncAudit)
 	}
 	return s.projectEvents.AppendProjectEvent(ctx, tx, actor, projectID, eventType, resource, data)
@@ -289,12 +289,12 @@ func recordResource(record Record) ProjectEventResource {
 func (s *Service) syncRecordSearchText(ctx context.Context, tx *sql.Tx, tenantID, projectID string, record Record, titleChanged bool, fieldIDs []string) error {
 	writer := s.searchWriter
 	if writer == nil {
-		writer = searchkit.WriterFrom(ctx)
+		writer = searchcontract.WriterFrom(ctx)
 	}
 	if writer == nil {
 		return nil
 	}
-	return writer.SyncRecordText(ctx, tx, tenantID, projectID, searchkit.RecordTextInput{
+	return writer.SyncRecordText(ctx, tx, tenantID, projectID, searchcontract.RecordTextInput{
 		ID: record.ID, TypeID: record.TypeID, Title: record.Title, Values: record.Values,
 	}, titleChanged, fieldIDs)
 }
@@ -302,7 +302,7 @@ func (s *Service) syncRecordSearchText(ctx context.Context, tx *sql.Tx, tenantID
 func (s *Service) removeRecordSearchDocuments(ctx context.Context, tx *sql.Tx, tenantID, projectID string, recordIDs []string) error {
 	writer := s.searchWriter
 	if writer == nil {
-		writer = searchkit.WriterFrom(ctx)
+		writer = searchcontract.WriterFrom(ctx)
 	}
 	if writer == nil {
 		return nil
@@ -313,7 +313,7 @@ func (s *Service) removeRecordSearchDocuments(ctx context.Context, tx *sql.Tx, t
 func (s *Service) syncRecordSearchDocumentsBatch(ctx context.Context, tx *sql.Tx, tenantID, projectID string, recordIDs []string) error {
 	writer := s.searchWriter
 	if writer == nil {
-		writer = searchkit.WriterFrom(ctx)
+		writer = searchcontract.WriterFrom(ctx)
 	}
 	if writer == nil {
 		return nil
@@ -324,7 +324,7 @@ func (s *Service) syncRecordSearchDocumentsBatch(ctx context.Context, tx *sql.Tx
 func (s *Service) pinRecordFlowTx(ctx context.Context, tx *sql.Tx, tenantID, projectID string, configRevision int64, typeID, flowKey string, snapshot []byte) error {
 	writer := s.recordFlowWriter
 	if writer == nil {
-		writer = definitionkit.ProjectRecordFlowWriterFrom(ctx)
+		writer = definitioncontract.ProjectRecordFlowWriterFrom(ctx)
 	}
 	if writer == nil {
 		return errs.Invalid("missing_record_flow_writer", "workitem record flow writer is not configured")
@@ -332,15 +332,15 @@ func (s *Service) pinRecordFlowTx(ctx context.Context, tx *sql.Tx, tenantID, pro
 	return writer.PinRecordFlow(ctx, tx, tenantID, projectID, configRevision, typeID, flowKey, snapshot)
 }
 
-func (s *Service) crossSpaceHooksFor(ctx context.Context) crossspacekit.Hooks {
-	if hooks := crossspacekit.HooksFrom(ctx); hooks.Writer.WriteInitialLinks != nil || hooks.OnProjectEvent != nil {
+func (s *Service) crossSpaceHooksFor(ctx context.Context) crossspacecontract.Hooks {
+	if hooks := crossspacecontract.HooksFrom(ctx); hooks.Writer.WriteInitialLinks != nil || hooks.OnProjectEvent != nil {
 		return hooks
 	}
 	return s.crossSpaceHooks
 }
 
-func (s *Service) reviewWriterFor(ctx context.Context) reviewkit.Writer {
-	if w := reviewkit.WriterFrom(ctx); w.ClosedIssueSources != nil || w.HasOpenReviewIssues != nil || w.MoveReviewIssueGates != nil {
+func (s *Service) reviewWriterFor(ctx context.Context) reviewcontract.Writer {
+	if w := reviewcontract.WriterFrom(ctx); w.ClosedIssueSources != nil || w.HasOpenReviewIssues != nil || w.MoveReviewIssueGates != nil {
 		return w
 	}
 	return s.reviewWriter
@@ -349,7 +349,7 @@ func (s *Service) reviewWriterFor(ctx context.Context) reviewkit.Writer {
 func (s *Service) appendLinkEvent(ctx context.Context, tx *sql.Tx, actor Actor, projectID, eventType string, link Link) error {
 	resource := ProjectEventResource{
 		Type: "record_link",
-		ID:   eventkit.RecordLinkResourceID(actor.TenantID(), projectID, link.RelationID, link.SourceID, link.TargetID),
+		ID:   events.RecordLinkResourceID(actor.TenantID(), projectID, link.RelationID, link.SourceID, link.TargetID),
 	}
 	return s.appendProjectEvent(ctx, tx, actor, projectID, eventType, resource, link)
 }
@@ -369,7 +369,7 @@ func (s *Service) syncRecordCommentSearchDocument(ctx context.Context, tx *sql.T
 	if s.searchWriter == nil {
 		return nil
 	}
-	return s.searchWriter.SyncRecordComment(ctx, tx, tenantID, projectID, searchkit.RecordCommentInput{
+	return s.searchWriter.SyncRecordComment(ctx, tx, tenantID, projectID, searchcontract.RecordCommentInput{
 		RecordID:  comment.RecordID,
 		CommentID: comment.ID,
 		Body:      comment.Body,
@@ -380,7 +380,7 @@ func (s *Service) removeRecordCommentSearchDocument(ctx context.Context, tx *sql
 	if s.searchWriter == nil {
 		return nil
 	}
-	return s.searchWriter.SyncRecordComment(ctx, tx, tenantID, projectID, searchkit.RecordCommentInput{
+	return s.searchWriter.SyncRecordComment(ctx, tx, tenantID, projectID, searchcontract.RecordCommentInput{
 		RecordID:  recordID,
 		CommentID: commentID,
 		Body:      "",

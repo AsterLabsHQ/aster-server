@@ -9,13 +9,13 @@ import (
 	"slices"
 	"time"
 
-	"ones.local/backend/internal/authzsql"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/authzsql"
 	"ones.local/backend/internal/platform/errs"
 	"ones.local/backend/internal/platform/files"
 	"ones.local/backend/internal/platform/filestore"
 	platformid "ones.local/backend/internal/platform/id"
 	"ones.local/backend/internal/platform/media"
-	"ones.local/backend/internal/workitemkit"
 )
 
 type attachmentClaimWriter struct{}
@@ -36,12 +36,12 @@ func fileGrantID(ctx context.Context, tx *sql.Tx, tenant, project, installation 
 	return id, err
 }
 
-func (attachmentClaimWriter) ClaimRecordAttachments(ctx context.Context, tx *sql.Tx, input workitemkit.AttachmentClaimInput) error {
+func (attachmentClaimWriter) ClaimRecordAttachments(ctx context.Context, tx *sql.Tx, input workitemcontract.AttachmentClaimInput) error {
 	return ClaimRecordAttachmentsTx(ctx, tx, input)
 }
 
 // ClaimRecordAttachmentsTx replaces one field in the caller's record transaction.
-func ClaimRecordAttachmentsTx(ctx context.Context, tx *sql.Tx, input workitemkit.AttachmentClaimInput) error {
+func ClaimRecordAttachmentsTx(ctx context.Context, tx *sql.Tx, input workitemcontract.AttachmentClaimInput) error {
 	return replaceRecordAttachments(ctx, tx, input.TenantID, input.ProjectID, input.RecordID,
 		input.MemberID, input.InstallationID, map[string][]string{input.FieldID: input.AttachmentIDs})
 }

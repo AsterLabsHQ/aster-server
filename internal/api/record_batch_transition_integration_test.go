@@ -7,14 +7,14 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"ones.local/backend/internal/api"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/identitycontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	domainworkitem "ones.local/backend/internal/domain/workitem"
-	"ones.local/backend/internal/identitycontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 	"reflect"
 	"slices"
 	"strings"
@@ -78,20 +78,20 @@ func TestRecordBatchTransitionOnPostgres(t *testing.T) {
 		must(t, err)
 		return config
 	}
-	createBug := func(title, assignee, qa, developer string) workitemkit.Record {
+	createBug := func(title, assignee, qa, developer string) workitemcontract.Record {
 		t.Helper()
-		row, err := createAPITestRecord(t, world.WorkItems, ctx, owner, project.ID, workitemkit.CreateWorkItemInput{
+		row, err := createAPITestRecord(t, world.WorkItems, ctx, owner, project.ID, workitemcontract.CreateWorkItemInput{
 			TypeID: "bug", Title: title, WorkflowID: workflow, AssigneeIDs: []string{assignee},
 			RoleAssignments: map[string][]string{"qa": {qa}, "developer": {developer}},
 		}, "")
 		must(t, err)
 		return row
 	}
-	validBug := func(title string) workitemkit.Record {
+	validBug := func(title string) workitemcontract.Record {
 		t.Helper()
 		return createBug(title, editor.MemberID, editor.MemberID, editor.MemberID)
 	}
-	item := func(row workitemkit.Record, status, evidence string) domainworkitem.RecordBatchTransitionItem {
+	item := func(row workitemcontract.Record, status, evidence string) domainworkitem.RecordBatchTransitionItem {
 		t.Helper()
 		entry := domainworkitem.RecordBatchTransitionItem{ID: row.ID, Revision: currentWorkItemRevision(t, world, editor, project.ID, row.ID), Status: status}
 		if evidence != "" {
@@ -118,7 +118,7 @@ func TestRecordBatchTransitionOnPostgres(t *testing.T) {
 	batchDenied := createBug("没有批量权限", editor.MemberID, editor.MemberID, other.MemberID)
 	transitionDenied := createBug("没有流转操作权限", other.MemberID, editor.MemberID, editor.MemberID)
 	roleDenied := createBug("没有固定边角色", editor.MemberID, other.MemberID, editor.MemberID)
-	node, err := createAPITestRecord(t, world.WorkItems, ctx, owner, project.ID, workitemkit.CreateWorkItemInput{
+	node, err := createAPITestRecord(t, world.WorkItems, ctx, owner, project.ID, workitemcontract.CreateWorkItemInput{
 		TypeID: "delivery", Title: "流程节点负责状态", RoleAssignments: map[string][]string{"qa": {editor.MemberID}},
 	}, "")
 	must(t, err)
@@ -205,7 +205,7 @@ func TestRecordBatchTransitionOnPostgres(t *testing.T) {
 			t.Fatalf("ordinary transition preview unexpectedly reports archive: %+v", row)
 		}
 	}
-	fresh, err = updateAPITestRecord(t, world.WorkItems, ctx, owner, project.ID, fresh.ID, workitemkit.UpdateRecordTxInput{
+	fresh, err = updateAPITestRecord(t, world.WorkItems, ctx, owner, project.ID, fresh.ID, workitemcontract.UpdateRecordTxInput{
 		Revision: fresh.Revision, Values: map[string]json.RawMessage{privateField: json.RawMessage(`"hidden after preview"`)},
 	})
 	must(t, err)
@@ -237,9 +237,9 @@ func TestRecordBatchTransitionOnPostgres(t *testing.T) {
 	assertHTTPError(editorServer, "apply", oldIntent, key, http.StatusConflict, "stale_config_revision")
 	originalTitle := fresh.Title
 	updatedTitle := "预览后修改过标题"
-	fresh, err = updateAPITestRecord(t, world.WorkItems, ctx, owner, project.ID, fresh.ID, workitemkit.UpdateRecordTxInput{Revision: fresh.Revision, Title: &updatedTitle})
+	fresh, err = updateAPITestRecord(t, world.WorkItems, ctx, owner, project.ID, fresh.ID, workitemcontract.UpdateRecordTxInput{Revision: fresh.Revision, Title: &updatedTitle})
 	must(t, err)
-	fresh, err = updateAPITestRecord(t, world.WorkItems, ctx, owner, project.ID, fresh.ID, workitemkit.UpdateRecordTxInput{
+	fresh, err = updateAPITestRecord(t, world.WorkItems, ctx, owner, project.ID, fresh.ID, workitemcontract.UpdateRecordTxInput{
 		Revision: fresh.Revision, Title: &originalTitle,
 	})
 	must(t, err)
@@ -260,7 +260,7 @@ func TestRecordBatchTransitionOnPostgres(t *testing.T) {
 	if counts() != beforeFailure {
 		t.Fatalf("later outbox failure persisted partial audit, events or receipt: before=%v after=%v", beforeFailure, counts())
 	}
-	for _, original := range []workitemkit.Record{old, fresh} {
+	for _, original := range []workitemcontract.Record{old, fresh} {
 		row, err := world.WorkItems.Record(ctx, workItemActorForAPITest(t, owner), project.ID, original.ID)
 		must(t, err)
 		if row.Revision != original.Revision || row.Status != original.Status || row.ArchivedAt != nil || row.Values["evidence"] != nil {
@@ -287,7 +287,7 @@ func TestRecordBatchTransitionOnPostgres(t *testing.T) {
 		}
 	}
 	for _, result := range []struct {
-		row      workitemkit.Record
+		row      workitemcontract.Record
 		revision int64
 		evidence string
 	}{{oldCurrent, oldConfig.Revision, privateOld}, {current, config.Revision, privateNew}} {

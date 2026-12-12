@@ -8,19 +8,19 @@ import (
 	"errors"
 	"time"
 
-	"ones.local/backend/internal/authzsql"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/authzsql"
 	"ones.local/backend/internal/platform/errs"
-	"ones.local/backend/internal/workitemkit"
 )
 
-const recordDeleteAction = workitemkit.RecordDeleteAction
+const recordDeleteAction = workitemcontract.RecordDeleteAction
 
 func isRecordRecycleAction(action string) bool {
 	return action == recordDeleteAction || action == recordRecoverAction
 }
 
 func staleRecordRecycleRevision() error {
-	return workitemkit.StaleRecordRecycleRevision()
+	return workitemcontract.StaleRecordRecycleRevision()
 }
 
 func recordPlanRowID(recordID string) string {

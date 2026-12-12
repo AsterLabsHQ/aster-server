@@ -4,21 +4,21 @@ import (
 	"bytes"
 	"encoding/json"
 	"net/http"
-	"ones.local/backend/internal/definitionkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/definitioncontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/openplatform"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 	"slices"
 	"testing"
 	"time"
 
-	"ones.local/backend/internal/eventkit"
-	"ones.local/backend/internal/testworld/openplatformfixture"
-	"ones.local/backend/internal/testworld/workitemfixture"
+	"ones.local/backend/internal/kernel/events"
+	"ones.local/backend/internal/tools/testworld/openplatformfixture"
+	"ones.local/backend/internal/tools/testworld/workitemfixture"
 )
 
 func TestWorkItemRecycleCustomerEventsOnPostgres(t *testing.T) {
@@ -45,7 +45,7 @@ func TestWorkItemRecycleCustomerEventsOnPostgres(t *testing.T) {
 			{ID: "note", Key: "note", Name: "内容", Kind: "text"}},
 	}
 	release := publishAPITestTemplate(t, world, admin, space.ID, draft)
-	createProject := func(name string) definitionkit.Project {
+	createProject := func(name string) definitioncontract.Project {
 		t.Helper()
 		project, err := createAPITestProjectFromTemplate(t, ctx, world, admin, configmodel.CreateProjectInput{
 			Name: name, SpaceID: space.ID}, release)
@@ -80,9 +80,9 @@ func TestWorkItemRecycleCustomerEventsOnPostgres(t *testing.T) {
 	_, err = world.OpenPlatform.EventSubscriptionEvents(ctx, testSubscriptionActor(t, foreignApp), subscription.ID, openplatformfixture.EventFeedQuery{})
 	requireStatus(t, err, http.StatusNotFound)
 
-	create := func(projectID, typeID string, restricted bool) workitemkit.Record {
+	create := func(projectID, typeID string, restricted bool) workitemcontract.Record {
 		t.Helper()
-		input := workitemkit.CreateWorkItemInput{TypeID: typeID, Title: title}
+		input := workitemcontract.CreateWorkItemInput{TypeID: typeID, Title: title}
 		if typeID == publicType {
 			flag := json.RawMessage(`false`)
 			if restricted {
@@ -103,7 +103,7 @@ func TestWorkItemRecycleCustomerEventsOnPostgres(t *testing.T) {
 		}
 		return result
 	}
-	assertEvent := func(event eventkit.SubscriptionEvent, record workitemkit.Record, kind, field string, timestamp time.Time) {
+	assertEvent := func(event events.SubscriptionEvent, record workitemcontract.Record, kind, field string, timestamp time.Time) {
 		t.Helper()
 		if event.Type != kind || event.SchemaVersion != 1 || event.TenantID != admin.TenantID || event.ProjectID != project.ID ||
 			event.Resource.Type != "work_item" || event.Resource.ID != record.ID || event.Resource.Revision != 0 ||
@@ -123,7 +123,7 @@ func TestWorkItemRecycleCustomerEventsOnPostgres(t *testing.T) {
 			}
 		}
 	}
-	assertSnapshot := func(record workitemkit.Record, eventType string, visible bool) {
+	assertSnapshot := func(record workitemcontract.Record, eventType string, visible bool) {
 		t.Helper()
 		var rawVisible, hasSnapshot bool
 		must(t, db.QueryRowContext(ctx, `SELECT o.customer_visible,o.customer_payload IS NOT NULL
@@ -134,7 +134,7 @@ func TestWorkItemRecycleCustomerEventsOnPostgres(t *testing.T) {
 			t.Fatalf("wrong write-time snapshot for %s/%s: visibility=%v snapshot=%v", record.ID, eventType, rawVisible, hasSnapshot)
 		}
 	}
-	claim := func(fromFeed eventkit.SubscriptionEvent) *openplatformfixture.WebhookJob {
+	claim := func(fromFeed events.SubscriptionEvent) *openplatformfixture.WebhookJob {
 		t.Helper()
 		job, err := world.OpenPlatform.LeaseWebhookDelivery(ctx)
 		must(t, err)
@@ -165,12 +165,12 @@ func TestWorkItemRecycleCustomerEventsOnPostgres(t *testing.T) {
 	conditional := create(project.ID, publicType, true)
 	becomesPublic := create(project.ID, privateType, false)
 	other := create(sibling.ID, publicType, false)
-	for _, record := range []workitemkit.Record{public, private, conditional, becomesPublic} {
+	for _, record := range []workitemcontract.Record{public, private, conditional, becomesPublic} {
 		must(t, world.WorkItems.DeleteRecord(ctx, workItemActorForAPITest(t, admin), project.ID, record.ID, lifecycleFixtureRevision(t, world, admin, project.ID, record.ID)))
 		assertSnapshot(record, deletedEvent, record.ID == public.ID)
 	}
 	must(t, world.WorkItems.DeleteRecord(ctx, workItemActorForAPITest(t, admin), sibling.ID, other.ID, lifecycleFixtureRevision(t, world, admin, sibling.ID, other.ID)))
-	for _, record := range []workitemkit.Record{private, conditional} {
+	for _, record := range []workitemcontract.Record{private, conditional} {
 		_, err = world.WorkItems.RestoreRecordFromRecycleBin(ctx, workItemActorForAPITest(t, admin), project.ID, record.ID, recycleFixtureRevision(t, world, admin, project.ID, record.ID))
 		must(t, err)
 		assertSnapshot(record, recoveredEvent, false)
@@ -188,7 +188,7 @@ func TestWorkItemRecycleCustomerEventsOnPostgres(t *testing.T) {
 	}
 	_, err = world.WorkItems.Record(ctx, workItemActorForAPITest(t, admin), project.ID, public.ID)
 	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
-	bin, err := world.WorkItems.RecordRecycleBin(ctx, workItemActorForAPITest(t, admin), project.ID, workitemkit.RecordPageQuery{})
+	bin, err := world.WorkItems.RecordRecycleBin(ctx, workItemActorForAPITest(t, admin), project.ID, workitemcontract.RecordPageQuery{})
 	must(t, err)
 	deletion := slices.IndexFunc(bin.Items, func(item workitemfixture.RecordRecycleBinEntry) bool { return item.ID == public.ID })
 	if deletion < 0 {

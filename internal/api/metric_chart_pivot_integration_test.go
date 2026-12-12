@@ -6,13 +6,13 @@ import (
 	"strconv"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/viewscontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/metricsfixture"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/viewskit"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/metricsfixture"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
 )
 
 func TestMetricChartPivotFromSQLKeepsSparseGroupsAndDrilldown(t *testing.T) {
@@ -45,7 +45,7 @@ func TestMetricChartPivotFromSQLKeepsSparseGroupsAndDrilldown(t *testing.T) {
 		Name: "指标透视数据", SpaceID: space.ID,
 	}, definition)
 	must(t, err)
-	add := func(title, team, phase, cost string) workitemkit.Record {
+	add := func(title, team, phase, cost string) workitemcontract.Record {
 		t.Helper()
 		values := map[string]json.RawMessage{"team": json.RawMessage(team)}
 		if phase != "" {
@@ -54,7 +54,7 @@ func TestMetricChartPivotFromSQLKeepsSparseGroupsAndDrilldown(t *testing.T) {
 		if cost != "" {
 			values["cost"] = json.RawMessage(cost)
 		}
-		item, err := workItems.CreateRecord(ctx, workItemOwner, project.ID, workitemkit.CreateWorkItemInput{TypeID: typeID, Title: title, Values: values}, "")
+		item, err := workItems.CreateRecord(ctx, workItemOwner, project.ID, workitemcontract.CreateWorkItemInput{TypeID: typeID, Title: title, Values: values}, "")
 		must(t, err)
 		return item
 	}
@@ -62,27 +62,27 @@ func TestMetricChartPivotFromSQLKeepsSparseGroupsAndDrilldown(t *testing.T) {
 	add("重复分组乙", `"alpha"`, `"known"`, "7")
 	missingKey := add("空值分组", `"alpha"`, "", "5")
 	add("字符串分组", `"beta"`, `"null"`, "")
-	var columns []viewskit.PanoramaViewColumn
+	var columns []viewscontract.PanoramaViewColumn
 	for _, field := range fields {
-		columns = append(columns, viewskit.PanoramaViewColumn{ID: field.ID, Name: field.Name,
-			Mappings: []viewskit.PanoramaViewColumnMapping{{ProjectID: project.ID, TypeID: typeID, FieldID: field.ID}}})
+		columns = append(columns, viewscontract.PanoramaViewColumn{ID: field.ID, Name: field.Name,
+			Mappings: []viewscontract.PanoramaViewColumnMapping{{ProjectID: project.ID, TypeID: typeID, FieldID: field.ID}}})
 	}
-	view, err := views.CreatePanoramaView(ctx, viewsOwner, viewskit.PanoramaViewInput{
+	view, err := views.CreatePanoramaView(ctx, viewsOwner, viewscontract.PanoramaViewInput{
 		Name: "项目透视", SpaceID: space.ID, Visibility: "private", Columns: columns,
-		Sources: []viewskit.PanoramaViewSource{{ProjectID: project.ID, TypeID: typeID}},
+		Sources: []viewscontract.PanoramaViewSource{{ProjectID: project.ID, TypeID: typeID}},
 	})
 	must(t, err)
-	query := viewskit.PanoramaMetricQueryInput{
-		Dimensions: []viewskit.PanoramaMetricDimension{{Kind: "column", ColumnID: "team"}, {Kind: "column", ColumnID: "phase"}},
-		Measures: []viewskit.PanoramaMetricMeasure{
+	query := viewscontract.PanoramaMetricQueryInput{
+		Dimensions: []viewscontract.PanoramaMetricDimension{{Kind: "column", ColumnID: "team"}, {Kind: "column", ColumnID: "phase"}},
+		Measures: []viewscontract.PanoramaMetricMeasure{
 			{ID: "count", Operation: "count"}, {ID: "cost", Operation: "sum", ColumnID: "cost"},
 		},
 	}
-	chart, err := views.CreatePanoramaMetricChart(ctx, viewsOwner, view.ID, viewskit.MetricChartInput{
+	chart, err := views.CreatePanoramaMetricChart(ctx, viewsOwner, view.ID, viewscontract.MetricChartInput{
 		Name: "交付两维透视", Query: query,
-		Display: viewskit.MetricChartDisplay{Type: "pivot", MeasureIDs: []string{"count"}, TopN: 1,
-			Sort:  &viewskit.MetricChartSort{MeasureID: "count", Direction: "desc"},
-			Pivot: &viewskit.MetricChartPivot{RowDimensions: []int{0}, ColumnDimensions: []int{1}}},
+		Display: viewscontract.MetricChartDisplay{Type: "pivot", MeasureIDs: []string{"count"}, TopN: 1,
+			Sort:  &viewscontract.MetricChartSort{MeasureID: "count", Direction: "desc"},
+			Pivot: &viewscontract.MetricChartPivot{RowDimensions: []int{0}, ColumnDimensions: []int{1}}},
 	})
 	must(t, err)
 	flat, err := metrics.QueryPanoramaMetrics(ctx, caller, view.ID, query)

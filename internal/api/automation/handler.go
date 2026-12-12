@@ -8,32 +8,32 @@ import (
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 
-	"ones.local/backend/internal/authz"
-	"ones.local/backend/internal/automationkit"
+	"ones.local/backend/internal/contracts/automationcontract"
+	"ones.local/backend/internal/kernel/authz"
 )
 
 // Service is the automation surface exposed to HTTP.
 type Service interface {
-	ListProjectAutomationTemplates(ctx context.Context, subject authz.Subject, requestID string, projectID string) (automationkit.ProjectAutomationTemplateCatalog, error)
-	ListProjectAutomationExecutors(ctx context.Context, subject authz.Subject, requestID string, projectID string) ([]automationkit.ProjectAutomationExecutor, error)
-	ActivateProjectAutomationTemplate(ctx context.Context, subject authz.Subject, requestID string, projectID, presetID string, input automationkit.ActivateProjectAutomationTemplateInput) (automationkit.AutomationRule, error)
-	ListAutomationRules(ctx context.Context, subject authz.Subject, requestID string, projectID string) ([]automationkit.AutomationRule, error)
-	GetAutomationRule(ctx context.Context, subject authz.Subject, requestID string, projectID, ruleID string) (automationkit.AutomationRule, error)
-	GetAutomationRuleRevision(ctx context.Context, subject authz.Subject, requestID string, projectID, ruleID string, revision int64) (automationkit.AutomationRule, error)
-	PutAutomationRule(ctx context.Context, subject authz.Subject, requestID string, projectID, ruleID string, input automationkit.AutomationRuleInput) (automationkit.AutomationRule, error)
+	ListProjectAutomationTemplates(ctx context.Context, subject authz.Subject, requestID string, projectID string) (automationcontract.ProjectAutomationTemplateCatalog, error)
+	ListProjectAutomationExecutors(ctx context.Context, subject authz.Subject, requestID string, projectID string) ([]automationcontract.ProjectAutomationExecutor, error)
+	ActivateProjectAutomationTemplate(ctx context.Context, subject authz.Subject, requestID string, projectID, presetID string, input automationcontract.ActivateProjectAutomationTemplateInput) (automationcontract.AutomationRule, error)
+	ListAutomationRules(ctx context.Context, subject authz.Subject, requestID string, projectID string) ([]automationcontract.AutomationRule, error)
+	GetAutomationRule(ctx context.Context, subject authz.Subject, requestID string, projectID, ruleID string) (automationcontract.AutomationRule, error)
+	GetAutomationRuleRevision(ctx context.Context, subject authz.Subject, requestID string, projectID, ruleID string, revision int64) (automationcontract.AutomationRule, error)
+	PutAutomationRule(ctx context.Context, subject authz.Subject, requestID string, projectID, ruleID string, input automationcontract.AutomationRuleInput) (automationcontract.AutomationRule, error)
 	DeleteAutomationRule(ctx context.Context, subject authz.Subject, requestID string, projectID, ruleID string, expectedRevision int64) error
-	PauseAutomationRule(ctx context.Context, subject authz.Subject, requestID string, projectID, ruleID string, expectedRevision int64) (automationkit.AutomationRule, error)
-	PreviewAutomationRule(ctx context.Context, subject authz.Subject, requestID string, projectID, ruleID string, input automationkit.AutomationPreviewInput) (automationkit.AutomationPreview, error)
-	ListAutomationRuns(ctx context.Context, subject authz.Subject, requestID string, projectID, ruleID string, input automationkit.RecordPageQuery) (automationkit.AutomationRunPage, error)
-	PreviewAutomationCollection(ctx context.Context, subject authz.Subject, requestID string, projectID, ruleID string, expectedRevision *int64) (automationkit.AutomationCollectionPreview, error)
-	ListAutomationCollectionBatches(ctx context.Context, subject authz.Subject, requestID string, projectID, ruleID string, input automationkit.RecordPageQuery) (automationkit.AutomationCollectionBatchPage, error)
+	PauseAutomationRule(ctx context.Context, subject authz.Subject, requestID string, projectID, ruleID string, expectedRevision int64) (automationcontract.AutomationRule, error)
+	PreviewAutomationRule(ctx context.Context, subject authz.Subject, requestID string, projectID, ruleID string, input automationcontract.AutomationPreviewInput) (automationcontract.AutomationPreview, error)
+	ListAutomationRuns(ctx context.Context, subject authz.Subject, requestID string, projectID, ruleID string, input automationcontract.RecordPageQuery) (automationcontract.AutomationRunPage, error)
+	PreviewAutomationCollection(ctx context.Context, subject authz.Subject, requestID string, projectID, ruleID string, expectedRevision *int64) (automationcontract.AutomationCollectionPreview, error)
+	ListAutomationCollectionBatches(ctx context.Context, subject authz.Subject, requestID string, projectID, ruleID string, input automationcontract.RecordPageQuery) (automationcontract.AutomationCollectionBatchPage, error)
 }
 
 // Hooks share strict request decoding and error responses with the HTTP composition root.
 type Hooks struct {
 	ReadJSON           func(kratoshttp.Context, any, func([]byte) error) bool
 	ReadRuleJSON       func(kratoshttp.Context, any, func([]byte) error) bool
-	ReadPage           func(kratoshttp.Context) (automationkit.RecordPageQuery, bool)
+	ReadPage           func(kratoshttp.Context) (automationcontract.RecordPageQuery, bool)
 	ReadDeleteRevision func(kratoshttp.Context, string) (int64, bool)
 	ValidateObject     func([]byte) error
 	WriteError         func(kratoshttp.Context, int, string, string) error

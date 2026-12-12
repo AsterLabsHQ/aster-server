@@ -13,11 +13,11 @@ import (
 
 	notificationapi "ones.local/backend/internal/api/notification"
 	workitemqueryapi "ones.local/backend/internal/api/workitemquery"
-	"ones.local/backend/internal/authz"
-	"ones.local/backend/internal/automationkit"
+	queryworkitem "ones.local/backend/internal/app/query/workitem"
+	"ones.local/backend/internal/contracts/automationcontract"
 	domainimportexport "ones.local/backend/internal/domain/importexport"
 	"ones.local/backend/internal/domain/notification"
-	queryworkitem "ones.local/backend/internal/query/workitem"
+	"ones.local/backend/internal/kernel/authz"
 )
 
 type recordImportTestStore struct {
@@ -450,13 +450,13 @@ func (s *recordImportTestStore) RecordImportErrors(_ context.Context, _ domainim
 type recordImportStep4APIStore struct {
 	automationTestService
 	notificationapi.Service
-	savedRule automationkit.AutomationRuleInput
+	savedRule automationcontract.AutomationRuleInput
 	notiQuery notification.MemberNotificationQuery
 }
 
-func (s *recordImportStep4APIStore) PutAutomationRule(_ context.Context, _ authz.Subject, _ string, projectID, ruleID string, input automationkit.AutomationRuleInput) (automationkit.AutomationRule, error) {
+func (s *recordImportStep4APIStore) PutAutomationRule(_ context.Context, _ authz.Subject, _ string, projectID, ruleID string, input automationcontract.AutomationRuleInput) (automationcontract.AutomationRule, error) {
 	s.savedRule = input
-	return automationkit.AutomationRule{
+	return automationcontract.AutomationRule{
 		ID:        ruleID,
 		ProjectID: projectID,
 		Revision:  1,

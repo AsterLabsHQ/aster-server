@@ -7,14 +7,14 @@ import (
 	"strings"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	queryworkitem "ones.local/backend/internal/app/query/workitem"
+	"ones.local/backend/internal/contracts/viewscontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/identity"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	queryworkitem "ones.local/backend/internal/query/workitem"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/viewskit"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestProjectViewAccessOnPostgres(t *testing.T) {
@@ -46,9 +46,9 @@ func TestProjectViewAccessOnPostgres(t *testing.T) {
 		_, err = repo.Definition.SetProjectMember(ctx, definitionActorForAPITest(t, admin), project.ID, actor.MemberID, "editor")
 		must(t, err)
 	}
-	create := func(title string, assignees ...string) workitemkit.Record {
+	create := func(title string, assignees ...string) workitemcontract.Record {
 		t.Helper()
-		record, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemkit.CreateWorkItemInput{TypeID: "gate", Title: title, AssigneeIDs: assignees}, "")
+		record, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemcontract.CreateWorkItemInput{TypeID: "gate", Title: title, AssigneeIDs: assignees}, "")
 		must(t, err)
 		return record
 	}
@@ -58,12 +58,12 @@ func TestProjectViewAccessOnPostgres(t *testing.T) {
 	candidate := create("协作者可加入的记录", collaborator.MemberID)
 	unselected := create("协作者没有权限加入的记录")
 	selected := []string{first.ID, second.ID, private.ID}
-	settings := viewskit.ViewAccessSettings{Mode: "restricted", Grants: []viewskit.ViewAccessGrant{
+	settings := viewscontract.ViewAccessSettings{Mode: "restricted", Grants: []viewscontract.ViewAccessGrant{
 		{MemberID: collaborator.MemberID, Role: "collaborator"}, {MemberID: reader.MemberID, Role: "viewer"},
 	}}
-	input := viewskit.ViewInput{Name: "指定人员评审", TypeID: "gate", Visibility: "shared", Mode: "list", Scope: "fixed", RecordIDs: &selected, Access: &settings}
+	input := viewscontract.ViewInput{Name: "指定人员评审", TypeID: "gate", Visibility: "shared", Mode: "list", Scope: "fixed", RecordIDs: &selected, Access: &settings}
 	invalidInput := input
-	invalidInput.Access = &viewskit.ViewAccessSettings{Mode: "restricted", Grants: []viewskit.ViewAccessGrant{{MemberID: "fang", Role: "viewer"}}}
+	invalidInput.Access = &viewscontract.ViewAccessSettings{Mode: "restricted", Grants: []viewscontract.ViewAccessGrant{{MemberID: "fang", Role: "viewer"}}}
 	_, err = repo.Views.CreateView(ctx, viewFixtureActor(t, admin), project.ID, invalidInput)
 	requireViewStatus(t, err, http.StatusBadRequest)
 	viewsReader := newTestViewsReader(t, db, repo)
@@ -95,7 +95,7 @@ func TestProjectViewAccessOnPostgres(t *testing.T) {
 		}
 	}
 	assertModule(collaborator, true)
-	readView := func(actor testworld.Actor) viewskit.SavedView {
+	readView := func(actor testworld.Actor) viewscontract.SavedView {
 		t.Helper()
 		response, err := viewsReader.View(ctx, actor, project.ID, view.ID)
 		must(t, err)
@@ -106,7 +106,7 @@ func TestProjectViewAccessOnPostgres(t *testing.T) {
 		assertModule(actor, false)
 		views, err := viewsReader.Views(ctx, actor, project.ID)
 		must(t, err)
-		if slices.ContainsFunc(views, func(v viewskit.SavedView) bool { return v.ID == view.ID }) {
+		if slices.ContainsFunc(views, func(v viewscontract.SavedView) bool { return v.ID == view.ID }) {
 			t.Fatalf("view metadata exposed to %s", actor.MemberID)
 		}
 		_, err = viewsReader.View(ctx, actor, project.ID, view.ID)
@@ -129,11 +129,11 @@ func TestProjectViewAccessOnPostgres(t *testing.T) {
 	_, err = repo.Views.ProjectViewAccess(ctx, viewFixtureActor(t, collaborator), project.ID, view.ID)
 	requireViewStatus(t, err, http.StatusForbidden)
 	_, err = repo.Views.UpdateProjectViewAccess(ctx, viewFixtureActor(t, collaborator), project.ID, view.ID,
-		viewskit.ViewAccessInput{Revision: 1, ViewAccessSettings: viewskit.ViewAccessSettings{Mode: "project", Grants: []viewskit.ViewAccessGrant{}}})
+		viewscontract.ViewAccessInput{Revision: 1, ViewAccessSettings: viewscontract.ViewAccessSettings{Mode: "project", Grants: []viewscontract.ViewAccessGrant{}}})
 	requireViewStatus(t, err, http.StatusForbidden)
 	requireViewStatus(t, repo.Views.DeleteView(ctx, viewFixtureActor(t, collaborator), project.ID, view.ID, unmatchedProjectViewLifecycleRevision), http.StatusForbidden)
 
-	operation := viewskit.FixedViewMembershipInput{Revision: editable.MembershipRevision, AddRecordIDs: []string{unselected.ID}}
+	operation := viewscontract.FixedViewMembershipInput{Revision: editable.MembershipRevision, AddRecordIDs: []string{unselected.ID}}
 	_, err = repo.Views.UpdateFixedViewMembership(ctx, viewFixtureActor(t, collaborator), project.ID, view.ID, operation)
 	requireDomainError(t, err, http.StatusForbidden, "fixed_view_add_authority_required")
 	operation.AddRecordIDs = []string{candidate.ID}
@@ -141,7 +141,7 @@ func TestProjectViewAccessOnPostgres(t *testing.T) {
 	requireViewStatus(t, err, http.StatusForbidden)
 	changed := editable.ViewInput
 	changed.Name = "已由协作者维护"
-	updated, err := repo.Views.UpdateView(ctx, viewFixtureActor(t, collaborator), project.ID, view.ID, viewskit.ProjectViewEditInput{ViewInput: changed, Revision: editable.SettingsRevision})
+	updated, err := repo.Views.UpdateView(ctx, viewFixtureActor(t, collaborator), project.ID, view.ID, viewscontract.ProjectViewEditInput{ViewInput: changed, Revision: editable.SettingsRevision})
 	must(t, err)
 	if updated.Revision != 2 || updated.Name != changed.Name || updated.AccessMode != "restricted" {
 		t.Fatalf("delegated settings update lost restricted access: %+v", updated)
@@ -174,7 +174,7 @@ func TestProjectViewAccessOnPostgres(t *testing.T) {
 		t.Fatal("expected a cursor for the restricted view")
 	}
 	list.Cursor = firstPage.NextCursor
-	newPolicy := viewskit.ViewAccessInput{Revision: 3, ViewAccessSettings: viewskit.ViewAccessSettings{Mode: "project", Grants: settings.Grants}}
+	newPolicy := viewscontract.ViewAccessInput{Revision: 3, ViewAccessSettings: viewscontract.ViewAccessSettings{Mode: "project", Grants: settings.Grants}}
 	_, err = db.ExecContext(ctx, `ALTER TABLE event_outbox ADD CONSTRAINT test_project_view_access_event CHECK (event_type <> 'project.view_updated') NOT VALID`)
 	must(t, err)
 	if _, err := repo.Views.UpdateProjectViewAccess(ctx, viewFixtureActor(t, admin), project.ID, view.ID, newPolicy); err == nil {
@@ -196,8 +196,8 @@ func TestProjectViewAccessOnPostgres(t *testing.T) {
 	assertModule(outside, true)
 	_, err = repo.WorkItemQuery.QueryRecords(ctx, viewFixtureWorkItemCaller(t, collaborator), project.ID, list)
 	requireDomainError(t, err, http.StatusConflict, "stale_query_cursor")
-	changedPolicy := viewskit.ViewAccessInput{Revision: public.Revision, ViewAccessSettings: viewskit.ViewAccessSettings{
-		Mode: "restricted", Grants: []viewskit.ViewAccessGrant{{MemberID: outside.MemberID, Role: "viewer"}},
+	changedPolicy := viewscontract.ViewAccessInput{Revision: public.Revision, ViewAccessSettings: viewscontract.ViewAccessSettings{
+		Mode: "restricted", Grants: []viewscontract.ViewAccessGrant{{MemberID: outside.MemberID, Role: "viewer"}},
 	}}
 	restricted, err := repo.Views.UpdateProjectViewAccess(ctx, viewFixtureActor(t, admin), project.ID, view.ID, changedPolicy)
 	must(t, err)
@@ -225,8 +225,8 @@ func TestProjectViewAccessOnPostgres(t *testing.T) {
 		t.Fatalf("shared view audit exposed IDs or permission details in %d events", exposedEvents)
 	}
 
-	typeGate, err := repo.Views.CreateView(ctx, viewFixtureActor(t, admin), project.ID, viewskit.ViewInput{Name: "固定类型隔离", Visibility: "shared", TypeID: "sensitive", Mode: "list",
-		Access: &viewskit.ViewAccessSettings{Mode: "restricted", Grants: []viewskit.ViewAccessGrant{{MemberID: collaborator.MemberID, Role: "collaborator"}}},
+	typeGate, err := repo.Views.CreateView(ctx, viewFixtureActor(t, admin), project.ID, viewscontract.ViewInput{Name: "固定类型隔离", Visibility: "shared", TypeID: "sensitive", Mode: "list",
+		Access: &viewscontract.ViewAccessSettings{Mode: "restricted", Grants: []viewscontract.ViewAccessGrant{{MemberID: collaborator.MemberID, Role: "collaborator"}}},
 	})
 	must(t, err)
 	_, err = viewsReader.View(ctx, collaborator, project.ID, typeGate.ID)

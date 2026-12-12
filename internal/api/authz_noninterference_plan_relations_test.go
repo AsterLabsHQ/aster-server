@@ -6,11 +6,11 @@ import (
 	"slices"
 	"testing"
 
-	"ones.local/backend/internal/crossspacekit"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/crossspacecontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	domainplanning "ones.local/backend/internal/domain/planning"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/kernel/configmodel"
+	"ones.local/backend/internal/tools/testworld"
 )
 
 func TestAuthorizationPlanDeliverableRelationsHTTPNoninterferenceOnPostgres(t *testing.T) {
@@ -21,9 +21,9 @@ func TestAuthorizationPlanDeliverableRelationsHTTPNoninterferenceOnPostgres(t *t
 	authzWorldResult(newDefinitionTestService(world.db, world.identity).SetProjectMember(world.ctx, definitionActorForAPITest(t, world.admin), project.ID, world.editor.MemberID, "editor")).require(t)
 	projectPath := "/open/v1/projects/" + project.ID
 
-	createPeer := func(t *testing.T, title, visibility string) workitemkit.Record {
+	createPeer := func(t *testing.T, title, visibility string) workitemcontract.Record {
 		t.Helper()
-		return authzWorldResult(createAPITestRecord(world.http.t, world.workItems, world.ctx, world.admin, project.ID, workitemkit.CreateWorkItemInput{
+		return authzWorldResult(createAPITestRecord(world.http.t, world.workItems, world.ctx, world.admin, project.ID, workitemcontract.CreateWorkItemInput{
 			TypeID: "artifact", Title: title, Values: map[string]json.RawMessage{"private-artifact": json.RawMessage(visibility)},
 		}, "")).require(t)
 	}
@@ -34,20 +34,20 @@ func TestAuthorizationPlanDeliverableRelationsHTTPNoninterferenceOnPostgres(t *t
 
 	for _, port := range definition.Workflows[0].NodeFlow.Nodes[0].PlanDeliverables.Relations {
 		t.Run(port.Direction, func(t *testing.T) {
-			root := authzWorldResult(createAPITestRecord(world.http.t, world.workItems, world.ctx, world.admin, project.ID, workitemkit.CreateWorkItemInput{
+			root := authzWorldResult(createAPITestRecord(world.http.t, world.workItems, world.ctx, world.admin, project.ID, workitemcontract.CreateWorkItemInput{
 				TypeID: "delivery", Title: "Delivery plan",
 				RoleAssignments: map[string][]string{"planner": {world.editor.MemberID}},
 			}, "")).require(t)
 			path := projectPath + "/records/" + root.ID + "/plan"
-			addLink := func(peer workitemkit.Record) {
+			addLink := func(peer workitemcontract.Record) {
 				t.Helper()
-				link := workitemkit.Link{RelationID: port.RelationID, SourceID: root.ID, TargetID: peer.ID}
+				link := workitemcontract.Link{RelationID: port.RelationID, SourceID: root.ID, TargetID: peer.ID}
 				if port.Direction == "inbound" {
 					link.SourceID, link.TargetID = link.TargetID, link.SourceID
 				}
 				authzWorldResult(world.workItems.CreateLink(world.ctx, workItemActorForAPITest(t, world.admin), project.ID, link)).require(t)
 			}
-			checkPlan := func(label, auth string, peers ...workitemkit.Record) []testworld.Response {
+			checkPlan := func(label, auth string, peers ...workitemcontract.Record) []testworld.Response {
 				t.Helper()
 				pages := captureAuthzWorld(t, label, world.get(auth, path), http.StatusOK, 1)
 				relation := authzPlanDeliverableRelation(t, pages[0].Body, root.ID, port)
@@ -55,7 +55,7 @@ func TestAuthorizationPlanDeliverableRelationsHTTPNoninterferenceOnPostgres(t *t
 					t.Fatalf("%s: wrong target type or number of visible endpoints: %+v", label, relation)
 				}
 				for _, peer := range peers {
-					if !slices.ContainsFunc(relation.Targets, func(endpoint crossspacekit.RecordLinkEndpoint) bool {
+					if !slices.ContainsFunc(relation.Targets, func(endpoint crossspacecontract.RecordLinkEndpoint) bool {
 						return endpoint.ID == peer.ID && endpoint.Title == peer.Title && endpoint.TypeID == peer.TypeID
 					}) {
 						t.Fatalf("%s: missing visible endpoint %s in %+v", label, peer.ID, relation)

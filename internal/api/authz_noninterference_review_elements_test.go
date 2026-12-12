@@ -7,15 +7,15 @@ import (
 	"slices"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configengine"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/app/command/nodecomplete"
+	"ones.local/backend/internal/contracts/planningcontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	domainplanning "ones.local/backend/internal/domain/planning"
-	"ones.local/backend/internal/planningkit"
+	"ones.local/backend/internal/kernel/configengine"
+	"ones.local/backend/internal/kernel/configmodel"
 	platformdb "ones.local/backend/internal/platform/db"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/workitemfixture"
-	"ones.local/backend/internal/usecase/nodecomplete"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/workitemfixture"
 )
 
 func TestAuthorizationReviewElementRollupsHTTPNoninterferenceOnPostgres(t *testing.T) {
@@ -27,9 +27,9 @@ func TestAuthorizationReviewElementRollupsHTTPNoninterferenceOnPostgres(t *testi
 	authzWorldResult(world.definitions.PublishProjectDefinitionDraft(world.ctx, world.adminActor, world.project.ID,
 		configmodel.PublishProjectDefinitionDraftInput{Revision: saved.Revision, BaseProjectRevision: saved.BaseProjectRevision})).require(t)
 	projectPath := "/open/v1/projects/" + world.project.ID
-	createReview := func(t *testing.T, title string, visible json.RawMessage) workitemkit.Record {
+	createReview := func(t *testing.T, title string, visible json.RawMessage) workitemcontract.Record {
 		t.Helper()
-		return authzWorldResult(createAPITestRecord(world.http.t, world.workItems, world.ctx, world.admin, world.project.ID, workitemkit.CreateWorkItemInput{
+		return authzWorldResult(createAPITestRecord(world.http.t, world.workItems, world.ctx, world.admin, world.project.ID, workitemcontract.CreateWorkItemInput{
 			TypeID: "review-spec", Title: title, Values: map[string]json.RawMessage{"include-visible": visible},
 			RoleAssignments: map[string][]string{"reviewer": {world.admin.MemberID}},
 		}, "")).require(t)
@@ -44,7 +44,7 @@ func TestAuthorizationReviewElementRollupsHTTPNoninterferenceOnPostgres(t *testi
 		}
 		adminActor := workItemActorForAPITest(t, world.admin)
 		visible := authzWorldResult(world.workItems.Record(world.ctx, adminActor, world.project.ID, visibleID)).require(t)
-		authzWorldResult(updateAPITestRecord(world.http.t, world.workItems, world.ctx, world.admin, world.project.ID, visibleID, workitemkit.UpdateRecordTxInput{
+		authzWorldResult(updateAPITestRecord(world.http.t, world.workItems, world.ctx, world.admin, world.project.ID, visibleID, workitemcontract.UpdateRecordTxInput{
 			Revision: visible.Revision, RoleAssignments: map[string][]string{"decider": {world.admin.MemberID}},
 		})).require(t)
 		flow := authzWorldResult(world.workItems.RecordNodeSubmissionFlow(world.ctx, adminActor, world.project.ID, visibleID)).require(t)
@@ -53,7 +53,7 @@ func TestAuthorizationReviewElementRollupsHTTPNoninterferenceOnPostgres(t *testi
 			t.Fatalf("visible deliverable did not expose its submission revision: %+v", flow.Nodes)
 		}
 		authzWorldResult(world.workItems.EnqueueRecordNodeIntent(world.ctx, adminActor, world.project.ID, visibleID, "decide", visibleID,
-			workitemkit.RecordNodeActionInput{Revision: flow.Nodes[index].SubmissionRevision, Attempt: flow.Nodes[index].Attempt,
+			workitemcontract.RecordNodeActionInput{Revision: flow.Nodes[index].SubmissionRevision, Attempt: flow.Nodes[index].Attempt,
 				Action: "confirm", ConclusionID: "approve"})).require(t)
 		worker := nodecomplete.New(platformdb.NewTxManager(world.db), world.workItems)
 		if !authzWorldResult(worker.RunNextRecordNodeIntent(world.ctx)).require(t) {
@@ -124,7 +124,7 @@ func TestAuthorizationReviewElementRollupsHTTPNoninterferenceOnPostgres(t *testi
 		adminBefore := captureAuthzWorld(t, "admin with passing pinned outcome", adminQuery, http.StatusOK, 1)
 		adminRow := authzReviewNode(t, adminBefore[0].Body)
 		requireAuthzReviewRollup(t, adminRow, 2, 1, 0)
-		requireAuthzPinnedOutcome(t, adminRow, configengine.NodeConclusionPassed, planningkit.PlanDeliverableGateSatisfied)
+		requireAuthzPinnedOutcome(t, adminRow, configengine.NodeConclusionPassed, planningcontract.PlanDeliverableGateSatisfied)
 
 		// Vary only the restricted conclusion. The completed element and its
 		// source stay in the same public states, with unchanged clocks/revisions.
@@ -145,7 +145,7 @@ func TestAuthorizationReviewElementRollupsHTTPNoninterferenceOnPostgres(t *testi
 		adminAfter := captureAuthzWorld(t, "admin with failing pinned outcome", adminQuery, http.StatusOK, 1)
 		adminRow = authzReviewNode(t, adminAfter[0].Body)
 		requireAuthzReviewRollup(t, adminRow, 2, 0, 1)
-		requireAuthzPinnedOutcome(t, adminRow, configengine.NodeConclusionFailed, planningkit.PlanDeliverableGateUnmet)
+		requireAuthzPinnedOutcome(t, adminRow, configengine.NodeConclusionFailed, planningcontract.PlanDeliverableGateUnmet)
 
 		// Keep the pin, its failed outcome, and all readable data fixed. An
 		// unreadable conclusion requirement must not control field presence.
@@ -165,7 +165,7 @@ func TestAuthorizationReviewElementRollupsHTTPNoninterferenceOnPostgres(t *testi
 		adminWithoutRequirement := captureAuthzWorld(t, "admin without the conclusion requirement", adminQuery, http.StatusOK, 1)
 		adminRow = authzReviewNode(t, adminWithoutRequirement[0].Body)
 		requireAuthzReviewRollup(t, adminRow, 2, 1, 0)
-		requireAuthzPinnedOutcome(t, adminRow, configengine.NodeConclusionFailed, planningkit.PlanDeliverableGateSatisfied)
+		requireAuthzPinnedOutcome(t, adminRow, configengine.NodeConclusionFailed, planningcontract.PlanDeliverableGateSatisfied)
 	})
 
 	t.Run("editor sees the public archived gate without the restricted conclusion", func(t *testing.T) {
@@ -188,14 +188,14 @@ func TestAuthorizationReviewElementRollupsHTTPNoninterferenceOnPostgres(t *testi
 		}
 		element := editorRow.GeneratedDeliverables[0]
 		if element.RecordID != visible.ID || !element.Archived || element.StatusCategory != "done" ||
-			element.GateState != planningkit.PlanDeliverableGateUnmet || element.Conclusion != nil ||
+			element.GateState != planningcontract.PlanDeliverableGateUnmet || element.Conclusion != nil ||
 			element.ConclusionNodeID != "" || element.RequireConclusion != "" {
 			t.Fatalf("archived gate or restricted conclusion projection is wrong: %+v", element)
 		}
 		adminPlan := captureAuthzWorld(t, "admin plan with the archived element", world.get(world.owner, path), http.StatusOK, 1)
 		adminRow := authzReviewNode(t, adminPlan[0].Body)
 		requireAuthzReviewRollup(t, adminRow, 2, 0, 1)
-		requireAuthzPinnedOutcome(t, adminRow, configengine.NodeConclusionPassed, planningkit.PlanDeliverableGateUnmet)
+		requireAuthzPinnedOutcome(t, adminRow, configengine.NodeConclusionPassed, planningcontract.PlanDeliverableGateUnmet)
 	})
 }
 

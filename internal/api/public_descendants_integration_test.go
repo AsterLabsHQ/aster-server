@@ -8,18 +8,18 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/api"
-	"ones.local/backend/internal/automationkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/automationcontract"
+	"ones.local/backend/internal/contracts/notificationcontract"
+	"ones.local/backend/internal/contracts/viewscontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/workitem"
-	"ones.local/backend/internal/notificationkit"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/metricsfixture"
-	"ones.local/backend/internal/testworld/notificationfixture"
-	"ones.local/backend/internal/testworld/openplatformfixture"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/viewskit"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/metricsfixture"
+	"ones.local/backend/internal/tools/testworld/notificationfixture"
+	"ones.local/backend/internal/tools/testworld/openplatformfixture"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
 )
 
 func TestDescendantsMetricSnapshotProofsOnPostgres(t *testing.T) {
@@ -39,13 +39,13 @@ func TestDescendantsMetricSnapshotProofsOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = publishAPITestDefinition(ctx, definitions, adminDef, project.ID, publicMetricDescendantsDefinition())
 	must(t, err)
-	create := func(kind, title string) workitemkit.Record {
+	create := func(kind, title string) workitemcontract.Record {
 		t.Helper()
-		item, err := workItems.CreateRecord(ctx, adminWork, project.ID, workitemkit.CreateWorkItemInput{TypeID: kind, Title: title}, "")
+		item, err := workItems.CreateRecord(ctx, adminWork, project.ID, workitemcontract.CreateWorkItemInput{TypeID: kind, Title: title}, "")
 		must(t, err)
 		return item
 	}
-	link := func(relation string, parent, child workitemkit.Record) {
+	link := func(relation string, parent, child workitemcontract.Record) {
 		t.Helper()
 		_, err := workItems.CreateLink(ctx, adminWork, project.ID, workitem.CreateLinkInput{RelationID: relation, SourceID: parent.ID, TargetID: child.ID})
 		must(t, err)
@@ -64,20 +64,20 @@ func TestDescendantsMetricSnapshotProofsOnPostgres(t *testing.T) {
 
 	// A private saved view can use reader-specific criteria. The snapshot must
 	// recompute them over the project-public graph, regardless of its author.
-	view, err := views.CreateView(ctx, adminViews, project.ID, viewskit.ViewInput{
+	view, err := views.CreateView(ctx, adminViews, project.ID, viewscontract.ViewInput{
 		Name: "按后代数量筛选", TypeID: "portfolio", Visibility: "private", Mode: "metrics",
-		Filter: &viewskit.RecordQueryFilter{FieldID: "desc-count", Operator: "eq", Value: json.RawMessage(`2`)},
+		Filter: &viewscontract.RecordQueryFilter{FieldID: "desc-count", Operator: "eq", Value: json.RawMessage(`2`)},
 	})
 	must(t, err)
-	chart, err := views.CreateProjectViewMetricChart(ctx, adminViews, project.ID, view.ID, viewskit.MetricChartInput{
-		Name: "公开后代统计", UpdateMode: "snapshot", Display: viewskit.MetricChartDisplay{Type: "table"},
-		Query: viewskit.PanoramaMetricQueryInput{Measures: []viewskit.PanoramaMetricMeasure{{ID: "count", Operation: "count"}}},
+	chart, err := views.CreateProjectViewMetricChart(ctx, adminViews, project.ID, view.ID, viewscontract.MetricChartInput{
+		Name: "公开后代统计", UpdateMode: "snapshot", Display: viewscontract.MetricChartDisplay{Type: "table"},
+		Query: viewscontract.PanoramaMetricQueryInput{Measures: []viewscontract.PanoramaMetricMeasure{{ID: "count", Operation: "count"}}},
 	})
 	must(t, err)
-	ref := viewskit.MetricChartRef{Kind: "project_view", ProjectID: project.ID, ViewID: view.ID, ChartID: chart.ID}
-	refresh := func() viewskit.MetricChartSnapshot {
+	ref := viewscontract.MetricChartRef{Kind: "project_view", ProjectID: project.ID, ViewID: view.ID, ChartID: chart.ID}
+	refresh := func() viewscontract.MetricChartSnapshot {
 		t.Helper()
-		item, err := views.RefreshMetricChartSnapshot(ctx, adminViews, viewskit.MetricChartSnapshotRefreshInput{Chart: ref, ChartRevision: chart.Revision})
+		item, err := views.RefreshMetricChartSnapshot(ctx, adminViews, viewscontract.MetricChartSnapshotRefreshInput{Chart: ref, ChartRevision: chart.Revision})
 		must(t, err)
 		if !item.Available || item.Result == nil || len(item.Result.Buckets) != 1 || item.Result.Buckets[0].RowCount != 1 {
 			t.Fatalf("public snapshot selected the wrong roots: %+v", item)
@@ -92,7 +92,7 @@ func TestDescendantsMetricSnapshotProofsOnPostgres(t *testing.T) {
 			t.Fatalf("availability = %t, result = %+v, want %t", item.Available, item.Result, expected)
 		}
 	}
-	remove := func(item workitemkit.Record) {
+	remove := func(item workitemcontract.Record) {
 		t.Helper()
 		current, err := workItems.Record(ctx, adminWork, project.ID, item.ID)
 		must(t, err)
@@ -141,22 +141,22 @@ func TestNotificationChannelPublicDescendantsFormulasOnPostgres(t *testing.T) {
 	}, definition)
 	must(t, err)
 	installation := installMetricDigestExecutor(t, openplatformfixture.New(db), admin, project)
-	template := &notificationkit.NotificationTemplate{
+	template := &notificationcontract.NotificationTemplate{
 		Title:      "{{workItem.title}}",
 		Paragraphs: []string{"后代 {{field.desc-count}}"},
-		Fields: []notificationkit.NotificationTemplateField{
+		Fields: []notificationcontract.NotificationTemplateField{
 			{Label: "金额", FieldID: "desc-sum"}, {Label: "已有公式", FieldID: "legacy-formula"},
 		},
 	}
-	_, err = automations.PutAutomationRule(ctx, metricDigestAutomationActor(t, admin), project.ID, "notify-descendants", automationkit.AutomationRuleInput{
+	_, err = automations.PutAutomationRule(ctx, metricDigestAutomationActor(t, admin), project.ID, "notify-descendants", automationcontract.AutomationRuleInput{
 		Name: "外发后代汇总", Enabled: true, InstallationID: installation.Installation.ID,
-		Trigger: automationkit.AutomationTrigger{EventType: "work_item.created", TypeID: "portfolio"},
-		Action:  automationkit.AutomationAction{Kind: "send_channel_message", ChannelID: channel.Channel.ID, NotificationTemplate: template},
+		Trigger: automationcontract.AutomationTrigger{EventType: "work_item.created", TypeID: "portfolio"},
+		Action:  automationcontract.AutomationAction{Kind: "send_channel_message", ChannelID: channel.Channel.ID, NotificationTemplate: template},
 	})
 	must(t, err)
-	create := func(kind, title, amount string) workitemkit.Record {
+	create := func(kind, title, amount string) workitemcontract.Record {
 		t.Helper()
-		input := workitemkit.CreateWorkItemInput{TypeID: kind, Title: title}
+		input := workitemcontract.CreateWorkItemInput{TypeID: kind, Title: title}
 		if amount != "" {
 			input.Values = map[string]json.RawMessage{"amount": json.RawMessage(amount)}
 		}
@@ -164,7 +164,7 @@ func TestNotificationChannelPublicDescendantsFormulasOnPostgres(t *testing.T) {
 		must(t, err)
 		return item
 	}
-	link := func(relation string, parent, child workitemkit.Record) {
+	link := func(relation string, parent, child workitemcontract.Record) {
 		t.Helper()
 		_, err := workItems.CreateLink(ctx, adminWork, project.ID, workitem.CreateLinkInput{RelationID: relation, SourceID: parent.ID, TargetID: child.ID})
 		must(t, err)

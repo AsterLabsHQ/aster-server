@@ -5,7 +5,7 @@ import (
 	"crypto/sha256"
 	"database/sql"
 
-	"ones.local/backend/internal/crossspacekit"
+	"ones.local/backend/internal/contracts/crossspacecontract"
 	platformdb "ones.local/backend/internal/platform/db"
 	platformid "ones.local/backend/internal/platform/id"
 )
@@ -15,14 +15,14 @@ func staleRelatedViewAttachPreview() error {
 }
 
 func (s *Service) BatchCreateCrossSpaceLinksFromView(ctx context.Context, actor actor, anchorProjectID, anchorRecordID string,
-	guard crossspacekit.CrossSpaceRelatedViewGuard, targets []RelatedViewAttachTarget) ([]CrossSpaceRecordLink, error) {
+	guard crossspacecontract.CrossSpaceRelatedViewGuard, targets []RelatedViewAttachTarget) ([]CrossSpaceRecordLink, error) {
 	return s.executeCrossSpaceRelatedViewAttach(ctx, actor, anchorProjectID, anchorRecordID, guard, targets, true, nil)
 }
 
 func (s *Service) executeCrossSpaceRelatedViewAttach(ctx context.Context, actor actor, anchorProjectID, anchorRecordID string,
-	guard crossspacekit.CrossSpaceRelatedViewGuard, targets []RelatedViewAttachTarget, commit bool,
-	prepare func(context.Context, *sql.Tx, map[string]int64, crossspacekit.LinkView) error) ([]CrossSpaceRecordLink, error) {
-	if !crossspacekit.ValidIdentifier(anchorProjectID) || !platformid.IsValidUUIDv7(anchorRecordID) {
+	guard crossspacecontract.CrossSpaceRelatedViewGuard, targets []RelatedViewAttachTarget, commit bool,
+	prepare func(context.Context, *sql.Tx, map[string]int64, crossspacecontract.LinkView) error) ([]CrossSpaceRecordLink, error) {
+	if !crossspacecontract.ValidIdentifier(anchorProjectID) || !platformid.IsValidUUIDv7(anchorRecordID) {
 		return nil, invalid("invalid_cross_space_link", "跨空间关联或工作项标识无效")
 	}
 	if err := guard.Validate(); err != nil {
@@ -74,14 +74,14 @@ func (s *Service) executeCrossSpaceRelatedViewAttach(ctx context.Context, actor 
 }
 
 func crossSpaceRelatedViewAttachProjects(anchorProjectID string, targets []RelatedViewAttachTarget) ([]string, error) {
-	if len(targets) == 0 || len(targets) > crossspacekit.MaxRelatedViewAttachTargets {
+	if len(targets) == 0 || len(targets) > crossspacecontract.MaxRelatedViewAttachTargets {
 		return nil, invalid("invalid_related_view_attach_targets", "请选择 1 至 20 个跨空间目标工作项")
 	}
 	projects := []string{anchorProjectID}
 	seenProjects := map[string]bool{anchorProjectID: true}
 	seenTargets := make(map[RelatedViewAttachTarget]bool, len(targets))
 	for _, target := range targets {
-		if !crossspacekit.ValidIdentifier(target.ProjectID) || target.ProjectID == anchorProjectID ||
+		if !crossspacecontract.ValidIdentifier(target.ProjectID) || target.ProjectID == anchorProjectID ||
 			!platformid.IsValidUUIDv7(target.RecordID) || seenTargets[target] {
 			return nil, invalid("invalid_related_view_attach_targets", "跨空间目标工作项须有效且不能重复")
 		}
@@ -95,13 +95,13 @@ func crossSpaceRelatedViewAttachProjects(anchorProjectID string, targets []Relat
 }
 
 func (s *Service) PreviewCrossSpaceRelatedViewAttach(ctx context.Context, actor actor, projectID, recordID string,
-	guard crossspacekit.CrossSpaceRelatedViewGuard, targets []RelatedViewAttachTarget) (RelatedViewAttachPreview, error) {
+	guard crossspacecontract.CrossSpaceRelatedViewGuard, targets []RelatedViewAttachTarget) (RelatedViewAttachPreview, error) {
 	preview, _, err := s.adjustCrossSpaceRelatedViewAttach(ctx, actor, projectID, recordID, guard, targets, false, "")
 	return preview, err
 }
 
 func (s *Service) ConfirmCrossSpaceRelatedViewAttach(ctx context.Context, actor actor, projectID, recordID string,
-	guard crossspacekit.CrossSpaceRelatedViewGuard, targets []RelatedViewAttachTarget, previewHash string) ([]CrossSpaceRecordLink, error) {
+	guard crossspacecontract.CrossSpaceRelatedViewGuard, targets []RelatedViewAttachTarget, previewHash string) ([]CrossSpaceRecordLink, error) {
 	if len(previewHash) != sha256.Size*2 {
 		return nil, staleRelatedViewAttachPreview()
 	}
@@ -110,10 +110,10 @@ func (s *Service) ConfirmCrossSpaceRelatedViewAttach(ctx context.Context, actor 
 }
 
 func (s *Service) adjustCrossSpaceRelatedViewAttach(ctx context.Context, actor actor, projectID, recordID string,
-	guard crossspacekit.CrossSpaceRelatedViewGuard, targets []RelatedViewAttachTarget, commit bool, expectedHash string) (RelatedViewAttachPreview, []CrossSpaceRecordLink, error) {
+	guard crossspacecontract.CrossSpaceRelatedViewGuard, targets []RelatedViewAttachTarget, commit bool, expectedHash string) (RelatedViewAttachPreview, []CrossSpaceRecordLink, error) {
 	var preview RelatedViewAttachPreview
 	links, err := s.executeCrossSpaceRelatedViewAttach(ctx, actor, projectID, recordID, guard, targets, commit,
-		func(ctx context.Context, tx *sql.Tx, revisions map[string]int64, view crossspacekit.LinkView) error {
+		func(ctx context.Context, tx *sql.Tx, revisions map[string]int64, view crossspacecontract.LinkView) error {
 			relation, err := loadCrossSpaceRelation(ctx, tx, actor.TenantID, view.Relation.ID, true)
 			if err != nil {
 				return maskCrossSpaceLinkMissing(err)
@@ -129,7 +129,7 @@ func (s *Service) adjustCrossSpaceRelatedViewAttach(ctx context.Context, actor a
 			if err != nil {
 				return err
 			}
-			hash := crossspacekit.RelatedViewAttachPreviewHash(actor, projectID, recordID, guard, items)
+			hash := crossspacecontract.RelatedViewAttachPreviewHash(actor, projectID, recordID, guard, items)
 			if commit && hash != expectedHash {
 				return staleRelatedViewAttachPreview()
 			}
@@ -146,12 +146,12 @@ func (s *Service) adjustCrossSpaceRelatedViewAttach(ctx context.Context, actor a
 }
 
 type crossSpaceViewAttachPeer struct {
-	adjustment crossspacekit.LinkFieldAdjustment
+	adjustment crossspacecontract.LinkFieldAdjustment
 	path       crossSpacePathCheck
 }
 
 func (s *Service) planCrossSpaceViewAttachTargets(ctx context.Context, tx *sql.Tx, actor actor, anchor linkRecord, relation CrossSpaceRelation,
-	view crossspacekit.LinkView, targets []RelatedViewAttachTarget, revisions map[string]int64) ([]RelatedViewAttachPreviewItem, []crossSpaceViewAttachPeer, error) {
+	view crossspacecontract.LinkView, targets []RelatedViewAttachTarget, revisions map[string]int64) ([]RelatedViewAttachPreviewItem, []crossSpaceViewAttachPeer, error) {
 	filter := view.Filter
 	items := make([]RelatedViewAttachPreviewItem, 0, len(targets))
 	peers := make([]crossSpaceViewAttachPeer, 0, len(targets))

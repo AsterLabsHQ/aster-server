@@ -5,9 +5,9 @@ import (
 	"net/http"
 	"testing"
 
-	queryworkitem "ones.local/backend/internal/query/workitem"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/viewskit"
+	queryworkitem "ones.local/backend/internal/app/query/workitem"
+	"ones.local/backend/internal/contracts/viewscontract"
+	"ones.local/backend/internal/tools/testworld"
 )
 
 func TestAuthorizationFixedViewMembershipScopedRemovalOnPostgres(t *testing.T) {
@@ -17,25 +17,25 @@ func TestAuthorizationFixedViewMembershipScopedRemovalOnPostgres(t *testing.T) {
 	unselected := world.ticket("A visible row outside the fixed set", "not selected", "3", false)
 	projectPath := "/open/v1/projects/" + world.project.ID
 	collection := projectPath + "/views"
-	adminView := configurationHTTPDecode[viewskit.ProjectViewSettings](world.http, http.MethodPost, collection, world.owner, viewskit.ViewInput{
+	adminView := configurationHTTPDecode[viewscontract.ProjectViewSettings](world.http, http.MethodPost, collection, world.owner, viewscontract.ViewInput{
 		Name: "Fixed view collaboration", Visibility: "shared", Scope: "fixed", TypeID: "ticket-world", Mode: "list",
-		RecordIDs: &[]string{visible.ID}, Access: &viewskit.ViewAccessSettings{
-			Mode: "project", Grants: []viewskit.ViewAccessGrant{{MemberID: world.editor.MemberID, Role: "collaborator"}},
+		RecordIDs: &[]string{visible.ID}, Access: &viewscontract.ViewAccessSettings{
+			Mode: "project", Grants: []viewscontract.ViewAccessGrant{{MemberID: world.editor.MemberID, Role: "collaborator"}},
 		},
 	}, http.StatusCreated)
 	path := collection + "/" + adminView.ID
 	membershipPath := path + "/fixed-membership"
-	editorView := func() viewskit.ProjectViewSettings {
+	editorView := func() viewscontract.ProjectViewSettings {
 		t.Helper()
-		return configurationHTTPDecode[viewskit.ProjectViewSettings](world.http, http.MethodGet, path, world.reader, nil, http.StatusOK)
+		return configurationHTTPDecode[viewscontract.ProjectViewSettings](world.http, http.MethodGet, path, world.reader, nil, http.StatusOK)
 	}
 	before := editorView()
-	if !adminView.CanAddFixedMembers || !viewskit.ValidProjectViewMembershipRevision(adminView.MembershipRevision) ||
-		!before.CanEdit || before.CanAddFixedMembers || !viewskit.ValidProjectViewMembershipRevision(before.MembershipRevision) ||
+	if !adminView.CanAddFixedMembers || !viewscontract.ValidProjectViewMembershipRevision(adminView.MembershipRevision) ||
+		!before.CanEdit || before.CanAddFixedMembers || !viewscontract.ValidProjectViewMembershipRevision(before.MembershipRevision) ||
 		before.MembershipRevision == adminView.MembershipRevision {
 		t.Fatalf("incorrect fixed-view command capabilities: admin=%+v editor=%+v", adminView, before)
 	}
-	addAttempt := viewskit.FixedViewMembershipInput{Revision: before.MembershipRevision, AddRecordIDs: []string{visible.ID}}
+	addAttempt := viewscontract.FixedViewMembershipInput{Revision: before.MembershipRevision, AddRecordIDs: []string{visible.ID}}
 	addDenied := func() []testworld.Response {
 		t.Helper()
 		query := world.query(http.MethodPatch, world.reader, "", func(string) (string, any) {
@@ -50,13 +50,13 @@ func TestAuthorizationFixedViewMembershipScopedRemovalOnPostgres(t *testing.T) {
 	noHidden := addDenied()
 	updateAdmin := func(id string, add bool) {
 		t.Helper()
-		input := viewskit.FixedViewMembershipInput{Revision: adminView.MembershipRevision}
+		input := viewscontract.FixedViewMembershipInput{Revision: adminView.MembershipRevision}
 		if add {
 			input.AddRecordIDs = []string{id}
 		} else {
 			input.RemoveRecordIDs = []string{id}
 		}
-		updated := configurationHTTPDecode[viewskit.ProjectViewSettings](world.http, http.MethodPatch, membershipPath, world.owner, input, http.StatusOK)
+		updated := configurationHTTPDecode[viewscontract.ProjectViewSettings](world.http, http.MethodPatch, membershipPath, world.owner, input, http.StatusOK)
 		if updated.MembershipRevision == adminView.MembershipRevision {
 			t.Fatal("an authorized edge change did not rotate the administrator's proof")
 		}
@@ -74,21 +74,21 @@ func TestAuthorizationFixedViewMembershipScopedRemovalOnPostgres(t *testing.T) {
 	}
 	// This visible endpoint was never selected. Its no-op removal exercises the
 	// original proof without changing the set before the visible ABA control.
-	noOp := viewskit.FixedViewMembershipInput{Revision: before.MembershipRevision, RemoveRecordIDs: []string{unselected.ID}}
-	unchanged := configurationHTTPDecode[viewskit.ProjectViewSettings](world.http, http.MethodPatch, membershipPath, world.reader, noOp, http.StatusOK)
+	noOp := viewscontract.FixedViewMembershipInput{Revision: before.MembershipRevision, RemoveRecordIDs: []string{unselected.ID}}
+	unchanged := configurationHTTPDecode[viewscontract.ProjectViewSettings](world.http, http.MethodPatch, membershipPath, world.reader, noOp, http.StatusOK)
 	if unchanged.MembershipRevision != before.MembershipRevision {
 		t.Fatal("a no-op visible removal changed the current membership proof")
 	}
 	if err := testworld.Equal(noHidden, addDenied()); err != nil {
 		t.Fatalf("hidden membership changed the early add denial: %v", err)
 	}
-	hiddenRemoval := viewskit.FixedViewMembershipInput{Revision: before.MembershipRevision, RemoveRecordIDs: []string{hidden.ID}}
+	hiddenRemoval := viewscontract.FixedViewMembershipInput{Revision: before.MembershipRevision, RemoveRecordIDs: []string{hidden.ID}}
 	world.http.request(http.MethodPatch, membershipPath, world.reader, hiddenRemoval, http.StatusBadRequest)
-	remove := viewskit.FixedViewMembershipInput{Revision: before.MembershipRevision, RemoveRecordIDs: []string{visible.ID}}
+	remove := viewscontract.FixedViewMembershipInput{Revision: before.MembershipRevision, RemoveRecordIDs: []string{visible.ID}}
 	updateAdmin(visible.ID, false)
 	updateAdmin(visible.ID, true)
 	visibleABA := editorView()
-	if !viewskit.ValidProjectViewMembershipRevision(visibleABA.MembershipRevision) || visibleABA.MembershipRevision == before.MembershipRevision {
+	if !viewscontract.ValidProjectViewMembershipRevision(visibleABA.MembershipRevision) || visibleABA.MembershipRevision == before.MembershipRevision {
 		t.Fatal("removing and re-adding the same visible edge reused the obsolete removal proof")
 	}
 	stale := world.http.request(http.MethodPatch, membershipPath, world.reader, remove, http.StatusConflict)
@@ -96,8 +96,8 @@ func TestAuthorizationFixedViewMembershipScopedRemovalOnPostgres(t *testing.T) {
 		t.Fatalf("pre-ABA removal did not fail on its stale proof: %s", stale)
 	}
 	remove.Revision = visibleABA.MembershipRevision
-	saved := configurationHTTPDecode[viewskit.ProjectViewSettings](world.http, http.MethodPatch, membershipPath, world.reader, remove, http.StatusOK)
-	if saved.MembershipRevision == visibleABA.MembershipRevision || !viewskit.ValidProjectViewMembershipRevision(saved.MembershipRevision) {
+	saved := configurationHTTPDecode[viewscontract.ProjectViewSettings](world.http, http.MethodPatch, membershipPath, world.reader, remove, http.StatusOK)
+	if saved.MembershipRevision == visibleABA.MembershipRevision || !viewscontract.ValidProjectViewMembershipRevision(saved.MembershipRevision) {
 		t.Fatal("a visible removal did not rotate the collaborator proof")
 	}
 	world.http.request(http.MethodPatch, membershipPath, world.reader, remove, http.StatusConflict)

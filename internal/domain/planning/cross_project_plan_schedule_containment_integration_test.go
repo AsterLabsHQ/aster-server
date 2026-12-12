@@ -6,16 +6,16 @@ import (
 	"slices"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/definitioncontract"
+	"ones.local/backend/internal/contracts/planningcontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/planning"
-	"ones.local/backend/internal/planningkit"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/planningfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/planningfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestCrossProjectPlanScheduleChangeContainmentOnPostgres(t *testing.T) {
@@ -34,7 +34,7 @@ func TestCrossProjectPlanScheduleChangeContainmentOnPostgres(t *testing.T) {
 		configmodel.ProjectWorkItemType{ID: "plan", Key: "plan", Name: "协作计划"},
 		configmodel.ProjectWorkItemType{ID: "step", Key: "step", Name: "工序", IsTask: true})
 	release := publishPlanTemplate(t, repo, admin, space.ID, config)
-	project := func(name string) definitionkit.Project {
+	project := func(name string) definitioncontract.Project {
 		t.Helper()
 		result, err := repo.Definition.CreateProject(ctx, definitionActorForTest(admin), configmodel.CreateProjectInput{Name: name, SpaceID: space.ID, TemplateID: release.ID, TemplateRevision: release.Revision})
 		must(t, err)
@@ -43,17 +43,17 @@ func TestCrossProjectPlanScheduleChangeContainmentOnPostgres(t *testing.T) {
 		return result
 	}
 	left, right := project("执行"), project("发布")
-	create := func(projectID string, input workitemkit.CreateWorkItemInput) workitemkit.Record {
+	create := func(projectID string, input workitemcontract.CreateWorkItemInput) workitemcontract.Record {
 		t.Helper()
 		result, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), projectID, input, "")
 		must(t, err)
 		return result
 	}
-	owner := create(left.ID, workitemkit.CreateWorkItemInput{Title: "执行计划", TypeID: "delivery", RoleAssignments: map[string][]string{"lead": {admin.MemberID}}})
-	publication := create(right.ID, workitemkit.CreateWorkItemInput{Title: "发布计划", TypeID: "plan"})
-	task := func(projectID, rootID, nodeID, title, start, due string) workitemkit.Record {
-		return create(projectID, workitemkit.CreateWorkItemInput{Title: title, TypeID: "step", OwnerID: rootID, OwnerNodeID: nodeID,
-			Schedule: &workitemkit.Schedule{StartDate: start, DueDate: due}})
+	owner := create(left.ID, workitemcontract.CreateWorkItemInput{Title: "执行计划", TypeID: "delivery", RoleAssignments: map[string][]string{"lead": {admin.MemberID}}})
+	publication := create(right.ID, workitemcontract.CreateWorkItemInput{Title: "发布计划", TypeID: "plan"})
+	task := func(projectID, rootID, nodeID, title, start, due string) workitemcontract.Record {
+		return create(projectID, workitemcontract.CreateWorkItemInput{Title: title, TypeID: "step", OwnerID: rootID, OwnerNodeID: nodeID,
+			Schedule: &workitemcontract.Schedule{StartDate: start, DueDate: due}})
 	}
 	start := task(right.ID, publication.ID, "", "前置通知", "2026-12-07", "2026-12-07")
 	successor := task(right.ID, publication.ID, "", "发布公告", "2026-12-10", "2026-12-10")
@@ -98,7 +98,7 @@ func TestCrossProjectPlanScheduleChangeContainmentOnPostgres(t *testing.T) {
 	zero := 0
 	scope, err := repo.Planning.DiscoverRecordPlanScheduleScope(ctx, planningActor(admin), left.ID, owner.ID)
 	must(t, err)
-	requested := planningkit.Schedule{StartDate: "2026-12-10", DueDate: "2026-12-11", EstimateMinutes: &zero}
+	requested := planningcontract.Schedule{StartDate: "2026-12-10", DueDate: "2026-12-11", EstimateMinutes: &zero}
 	input := planning.CrossProjectPlanScheduleInput{Direction: "forward", Plans: []planning.CrossProjectPlanReference{
 		{ProjectID: left.ID, RecordID: owner.ID}, {ProjectID: right.ID, RecordID: publication.ID}},
 		Change: &planning.CrossProjectPlanScheduleChange{CrossProjectPlanEndpoint: origin, Schedule: &requested,

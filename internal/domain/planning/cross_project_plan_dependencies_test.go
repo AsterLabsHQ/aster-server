@@ -4,7 +4,7 @@ import (
 	"errors"
 	"testing"
 
-	"ones.local/backend/internal/planningkit"
+	"ones.local/backend/internal/contracts/planningcontract"
 	"ones.local/backend/internal/platform/errs"
 )
 
@@ -17,10 +17,10 @@ func TestParseCrossProjectPlanDependencyInput(t *testing.T) {
 	)
 	predecessor := CrossProjectPlanEndpoint{
 		ProjectID: "predecessor", RootRecordID: predecessorRoot,
-		ActivityID: (planningkit.PlanActivityEndpoint{RecordID: predecessorRoot, NodeID: "review"}).ID(),
+		ActivityID: (planningcontract.PlanActivityEndpoint{RecordID: predecessorRoot, NodeID: "review"}).ID(),
 	}
 	valid := UpdateCrossProjectPlanDependencyInput{
-		TargetID: planningkit.RecordPlanRowID(targetTask), Predecessor: predecessor, Revision: "1111111111111111111111111111111111111111111111111111111111111111", Kind: planningkit.TaskDependencyFinishToStart,
+		TargetID: planningcontract.RecordPlanRowID(targetTask), Predecessor: predecessor, Revision: "1111111111111111111111111111111111111111111111111111111111111111", Kind: planningcontract.TaskDependencyFinishToStart,
 	}
 	for _, test := range []struct {
 		name   string
@@ -29,14 +29,14 @@ func TestParseCrossProjectPlanDependencyInput(t *testing.T) {
 	}{
 		{name: "task may depend on a node for start", change: func(_ *UpdateCrossProjectPlanDependencyInput) {}},
 		{name: "node may depend on a task for finish", change: func(input *UpdateCrossProjectPlanDependencyInput) {
-			input.TargetID, input.Kind = (planningkit.PlanActivityEndpoint{RecordID: targetRoot, NodeID: "release"}).ID(), planningkit.TaskDependencyFinishToFinish
-			input.Predecessor.ActivityID = planningkit.RecordPlanRowID(predecessorTask)
+			input.TargetID, input.Kind = (planningcontract.PlanActivityEndpoint{RecordID: targetRoot, NodeID: "release"}).ID(), planningcontract.TaskDependencyFinishToFinish
+			input.Predecessor.ActivityID = planningcontract.RecordPlanRowID(predecessorTask)
 		}},
 		{name: "remove without kind", change: func(input *UpdateCrossProjectPlanDependencyInput) {
 			input.Remove, input.Kind = true, ""
 		}},
 		{name: "node may depend on a node for start", change: func(input *UpdateCrossProjectPlanDependencyInput) {
-			input.TargetID = (planningkit.PlanActivityEndpoint{RecordID: targetRoot, NodeID: "release"}).ID()
+			input.TargetID = (planningcontract.PlanActivityEndpoint{RecordID: targetRoot, NodeID: "release"}).ID()
 		}},
 		{name: "unknown kind", code: "invalid_cross_project_plan_dependency", change: func(input *UpdateCrossProjectPlanDependencyInput) {
 			input.Kind = "unsupported"
@@ -45,10 +45,10 @@ func TestParseCrossProjectPlanDependencyInput(t *testing.T) {
 			input.Predecessor.RootRecordID = ""
 		}},
 		{name: "non-v7 activity ID", code: "invalid_cross_project_plan_dependency", change: func(input *UpdateCrossProjectPlanDependencyInput) {
-			input.TargetID = planningkit.RecordPlanRowID("01961409-0ed9-420a-902a-100000000002")
+			input.TargetID = planningcontract.RecordPlanRowID("01961409-0ed9-420a-902a-100000000002")
 		}},
 		{name: "noncanonical activity ID case", code: "invalid_cross_project_plan_dependency", change: func(input *UpdateCrossProjectPlanDependencyInput) {
-			input.TargetID = planningkit.RecordPlanRowID("01961409-0ED9-720A-902A-100000000002")
+			input.TargetID = planningcontract.RecordPlanRowID("01961409-0ED9-720A-902A-100000000002")
 		}},
 		{name: "non-RFC UUID variant in node activity", code: "invalid_cross_project_plan_dependency", change: func(input *UpdateCrossProjectPlanDependencyInput) {
 			input.Predecessor.ActivityID = "node:01961409-0ed9-720a-702a-100000000003:review"

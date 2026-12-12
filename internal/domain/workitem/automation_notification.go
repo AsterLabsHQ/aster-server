@@ -6,9 +6,9 @@ import (
 	"maps"
 	"slices"
 
-	"ones.local/backend/internal/authzsql"
-	"ones.local/backend/internal/automationkit"
-	"ones.local/backend/internal/definitionkit/configengine"
+	"ones.local/backend/internal/contracts/automationcontract"
+	"ones.local/backend/internal/kernel/authzsql"
+	"ones.local/backend/internal/kernel/configengine"
 )
 
 const (
@@ -26,10 +26,10 @@ const (
 
 type automationNotificationPlan struct {
 	recipients []string
-	resolution []automationkit.AutomationNotificationRecipientResolution
+	resolution []automationcontract.AutomationNotificationRecipientResolution
 }
 
-func resolveAutomationNotificationRecipients(ctx context.Context, access recordAccess, sources []Record, action automationkit.AutomationAction,
+func resolveAutomationNotificationRecipients(ctx context.Context, access recordAccess, sources []Record, action automationcontract.AutomationAction,
 	origin automationNotificationNodeOrigin,
 ) (map[string]automationNotificationPlan, error) {
 	supplement, err := loadAutomationNotificationRecipientSources(ctx, access, sources, action, origin)
@@ -72,7 +72,7 @@ type automationNotificationRecipientSources struct {
 }
 
 func loadAutomationNotificationRecipientSources(ctx context.Context, access recordAccess, sources []Record,
-	action automationkit.AutomationAction, origin automationNotificationNodeOrigin,
+	action automationcontract.AutomationAction, origin automationNotificationNodeOrigin,
 ) (automationNotificationRecipientSources, error) {
 	var result automationNotificationRecipientSources
 	if origin.eventID != "" {
@@ -121,9 +121,9 @@ func loadAutomationNotificationRecipientSources(ctx context.Context, access reco
 }
 
 func (sources *automationNotificationRecipientSources) loadTriggerEvent(ctx context.Context, access recordAccess,
-	action automationkit.AutomationAction, eventID string,
+	action automationcontract.AutomationAction, eventID string,
 ) error {
-	includeAssigneeChange := slices.ContainsFunc(action.Recipients, func(selector automationkit.AutomationNotificationRecipient) bool {
+	includeAssigneeChange := slices.ContainsFunc(action.Recipients, func(selector automationcontract.AutomationNotificationRecipient) bool {
 		return selector.Kind == automationNotificationRecordAssignees && selector.AddedOnly
 	})
 	var details []byte
@@ -158,7 +158,7 @@ func (sources *automationNotificationRecipientSources) loadTriggerEvent(ctx cont
 	return nil
 }
 
-func automationNotificationRecipientsByKind(ctx context.Context, access recordAccess, source Record, action automationkit.AutomationAction,
+func automationNotificationRecipientsByKind(ctx context.Context, access recordAccess, source Record, action automationcontract.AutomationAction,
 	origin automationNotificationNodeOrigin, supplement automationNotificationRecipientSources,
 ) ([][]string, error) {
 	out := make([][]string, len(action.Recipients))
@@ -252,13 +252,13 @@ func loadAutomationNotificationEligibility(ctx context.Context, access recordAcc
 	return result, nil
 }
 
-func planAutomationNotification(recordID, actorID string, includeActor bool, selectors []automationkit.AutomationNotificationRecipient,
+func planAutomationNotification(recordID, actorID string, includeActor bool, selectors []automationcontract.AutomationNotificationRecipient,
 	candidates [][]string, eligibility map[automationNotificationCandidate]automationNotificationEligibility,
 ) automationNotificationPlan {
 	selected := make(map[string]bool)
-	plan := automationNotificationPlan{resolution: make([]automationkit.AutomationNotificationRecipientResolution, len(selectors))}
+	plan := automationNotificationPlan{resolution: make([]automationcontract.AutomationNotificationRecipientResolution, len(selectors))}
 	for i, selector := range selectors {
-		result := automationkit.AutomationNotificationRecipientResolution{Kind: selector.Kind, MemberIDs: []string{}, Skipped: []automationkit.AutomationNotificationRecipientSkip{}}
+		result := automationcontract.AutomationNotificationRecipientResolution{Kind: selector.Kind, MemberIDs: []string{}, Skipped: []automationcontract.AutomationNotificationRecipientSkip{}}
 		ids := slices.Clone(candidates[i])
 		slices.Sort(ids)
 		for _, id := range slices.Compact(ids) {
@@ -274,7 +274,7 @@ func planAutomationNotification(recordID, actorID string, includeActor bool, sel
 				reason = "node_editor_required"
 			}
 			if reason != "" {
-				result.Skipped = append(result.Skipped, automationkit.AutomationNotificationRecipientSkip{MemberID: id, ReasonCode: reason})
+				result.Skipped = append(result.Skipped, automationcontract.AutomationNotificationRecipientSkip{MemberID: id, ReasonCode: reason})
 				continue
 			}
 			selected[id] = true

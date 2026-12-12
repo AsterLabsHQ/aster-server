@@ -9,9 +9,9 @@ import (
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 
-	"ones.local/backend/internal/authz"
+	querymetrics "ones.local/backend/internal/app/query/metrics"
+	"ones.local/backend/internal/kernel/authz"
 	"ones.local/backend/internal/platform/errs"
-	querymetrics "ones.local/backend/internal/query/metrics"
 )
 
 type stubReader struct {

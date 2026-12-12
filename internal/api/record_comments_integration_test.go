@@ -4,17 +4,17 @@ import (
 	"database/sql"
 	"encoding/json"
 	"net/http"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 	"strings"
 	"testing"
 
 	"github.com/google/uuid"
-	"ones.local/backend/internal/testworld/workitemfixture"
+	"ones.local/backend/internal/tools/testworld/workitemfixture"
 )
 
 func actionPolicyCounts(t *testing.T, db *sql.DB, tenantID, projectID string) [4]int {
@@ -56,9 +56,9 @@ func TestRecordCommentsOnPostgres(t *testing.T) {
 		_, err = world.Definition.SetProjectMember(ctx, definitionActorForAPITest(t, admin), project.ID, member.actor.MemberID, member.role)
 		must(t, err)
 	}
-	createRecord := func(kind, title string) workitemkit.Record {
+	createRecord := func(kind, title string) workitemcontract.Record {
 		t.Helper()
-		item, err := createAPITestRecord(t, world.WorkItems, ctx, admin, project.ID, workitemkit.CreateWorkItemInput{TypeID: kind, Title: title}, "")
+		item, err := createAPITestRecord(t, world.WorkItems, ctx, admin, project.ID, workitemcontract.CreateWorkItemInput{TypeID: kind, Title: title}, "")
 		must(t, err)
 		return item
 	}
@@ -95,7 +95,7 @@ func TestRecordCommentsOnPostgres(t *testing.T) {
 			}
 		}
 	}
-	assertRecordRevision := func(record workitemkit.Record) {
+	assertRecordRevision := func(record workitemcontract.Record) {
 		t.Helper()
 		current, err := world.WorkItems.Record(ctx, workItemActorForAPITest(t, admin), project.ID, record.ID)
 		must(t, err)
@@ -300,7 +300,7 @@ func TestRecordCommentsOnPostgres(t *testing.T) {
 	if types != strings.Join([]string{"work_item.comment_created", "work_item.comment_updated", "work_item.comment_deleted"}, ",") || privateMetadata != 3 {
 		t.Fatalf("comment operations lost an event or exposed private content: %s (%d)", types, privateMetadata)
 	}
-	history, err := world.WorkItems.RecordHistory(ctx, workItemActorForAPITest(t, viewer), project.ID, item.ID, workitemkit.RecordPageQuery{})
+	history, err := world.WorkItems.RecordHistory(ctx, workItemActorForAPITest(t, viewer), project.ID, item.ID, workitemcontract.RecordPageQuery{})
 	must(t, err)
 	wantRevisions := map[string]int64{"work_item.comment_created": 1, "work_item.comment_updated": 2, "work_item.comment_deleted": 3}
 	for _, entry := range history.Items {

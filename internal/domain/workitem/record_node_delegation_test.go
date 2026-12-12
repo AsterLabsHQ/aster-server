@@ -7,9 +7,9 @@ import (
 	"strings"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/errs"
-	"ones.local/backend/internal/workitemkit"
 )
 
 func TestBusinessLineNodeActionScope(t *testing.T) {
@@ -64,7 +64,7 @@ func TestBusinessLineNodeOverridePreservesRecordedVotes(t *testing.T) {
 		{From: "review", To: "publish", Condition: &configmodel.ProjectNodeCondition{FieldID: "approved", Equals: json.RawMessage("true")}},
 		{From: "review", To: "revise", Otherwise: true},
 	}
-	workitemkit.FinishRecordNodeAttempt(&attempt, edges, map[string]json.RawMessage{"approved": json.RawMessage("true")}, now)
+	workitemcontract.FinishRecordNodeAttempt(&attempt, edges, map[string]json.RawMessage{"approved": json.RawMessage("true")}, now)
 	if attempt.State != nodeCompleted || attempt.ClosedAt == nil || !slices.Equal(attempt.SelectedSuccessorIDs, []string{"publish"}) {
 		t.Fatalf("closing the attempt did not advance its selected branch: %+v", attempt)
 	}

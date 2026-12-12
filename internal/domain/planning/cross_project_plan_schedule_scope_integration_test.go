@@ -5,14 +5,14 @@ import (
 	"reflect"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/definitioncontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/planning"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestCrossProjectPlanScheduleScopeOnPostgres(t *testing.T) {
@@ -27,19 +27,19 @@ func TestCrossProjectPlanScheduleScopeOnPostgres(t *testing.T) {
 	config := projectfixture.NodeFlowDefinition()
 	config.Types = append(config.Types, configmodel.ProjectWorkItemType{ID: "scope-task", Key: "scope-task", Name: "排期任务", IsTask: true})
 	release := publishPlanTemplate(t, repo, admin, space.ID, config)
-	create := func(title, kind string) (definitionkit.Project, workitemkit.Record) {
+	create := func(title, kind string) (definitioncontract.Project, workitemcontract.Record) {
 		t.Helper()
 		project, err := repo.Definition.CreateProject(ctx, definitionActorForTest(admin), configmodel.CreateProjectInput{
 			Name: title, SpaceID: space.ID, TemplateID: release.ID, TemplateRevision: release.Revision})
 		must(t, err)
-		item, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemkit.CreateWorkItemInput{TypeID: kind, Title: title}, "")
+		item, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemcontract.CreateWorkItemInput{TypeID: kind, Title: title}, "")
 		must(t, err)
 		return project, item
 	}
 	source, upstream := create("起始计划", "scope-task")
 	target, middle := create("相连计划", "scope-task")
 	peer, branch := create("规则关联计划", "delivery")
-	task := func(project definitionkit.Project, item workitemkit.Record) planning.CrossProjectPlanEndpoint {
+	task := func(project definitioncontract.Project, item workitemcontract.Record) planning.CrossProjectPlanEndpoint {
 		return planning.CrossProjectPlanEndpoint{ProjectID: project.ID, RootRecordID: item.ID, ActivityID: "record:" + item.ID}
 	}
 	a, b := task(source, upstream), task(target, middle)
@@ -116,7 +116,7 @@ func TestCrossProjectPlanScheduleScopeOnPostgres(t *testing.T) {
 
 	limited := testworld.Actor{TenantID: admin.TenantID, MemberID: "chen"}
 	must(t, repo.BootstrapTenantAdmin(ctx, admin.TenantID, limited.MemberID))
-	for _, project := range []definitionkit.Project{source, target} {
+	for _, project := range []definitioncontract.Project{source, target} {
 		_, err = repo.Definition.SetProjectMember(ctx, definitionActorForTest(admin), project.ID, limited.MemberID, "admin")
 		must(t, err)
 	}
@@ -193,7 +193,7 @@ func TestCrossProjectPlanScheduleScopeOnPostgres(t *testing.T) {
 
 	// Starting at a nested task cannot silently substitute its owner plan when the link is pinned there.
 	ownerProject, parent := create("拥有重叠子计划的项目", "scope-task")
-	child, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), ownerProject.ID, workitemkit.CreateWorkItemInput{
+	child, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), ownerProject.ID, workitemcontract.CreateWorkItemInput{
 		TypeID: "scope-task", Title: "重叠子计划", OwnerID: parent.ID,
 	}, "")
 	must(t, err)

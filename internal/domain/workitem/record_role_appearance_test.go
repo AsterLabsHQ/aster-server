@@ -5,7 +5,7 @@ import (
 	"slices"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/kernel/configmodel"
 )
 
 func TestWorkflowMigrationPreservesRoleAppearance(t *testing.T) {

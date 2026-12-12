@@ -6,14 +6,14 @@ import (
 	"slices"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/planning"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/planningfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/planningfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestRecordPlanPlannedDurationOnPostgres(t *testing.T) {
@@ -36,7 +36,7 @@ func TestRecordPlanPlannedDurationOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = repo.Definition.SetProjectMember(ctx, definitionActorForTest(admin), project.ID, editor.MemberID, "editor")
 	must(t, err)
-	root, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemkit.CreateWorkItemInput{Title: "主计划", TypeID: "delivery",
+	root, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemcontract.CreateWorkItemInput{Title: "主计划", TypeID: "delivery",
 		RoleAssignments: map[string][]string{"lead": {admin.MemberID}}}, "")
 	must(t, err)
 	zero, duration := 0, 3
@@ -47,9 +47,9 @@ func TestRecordPlanPlannedDurationOnPostgres(t *testing.T) {
 		},
 	})
 	must(t, err)
-	createTask := func(title string, schedule *planning.Schedule) workitemkit.Record {
+	createTask := func(title string, schedule *planning.Schedule) workitemcontract.Record {
 		t.Helper()
-		task, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemkit.CreateWorkItemInput{TypeID: "step", OwnerID: root.ID, Title: title, Schedule: (*workitemkit.Schedule)(schedule)}, "")
+		task, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemcontract.CreateWorkItemInput{TypeID: "step", OwnerID: root.ID, Title: title, Schedule: (*workitemcontract.Schedule)(schedule)}, "")
 		must(t, err)
 		return task
 	}

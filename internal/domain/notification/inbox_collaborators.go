@@ -6,17 +6,17 @@ import (
 	"encoding/json"
 	"time"
 
-	"ones.local/backend/internal/authz"
-	"ones.local/backend/internal/notificationkit"
+	"ones.local/backend/internal/contracts/notificationcontract"
+	"ones.local/backend/internal/kernel/authz"
 )
 
 type (
-	MemberNotification      = notificationkit.MemberNotification
-	MemberNotificationQuery = notificationkit.MemberNotificationQuery
-	MemberNotificationPage  = notificationkit.MemberNotificationPage
-	MemberNotificationActor = notificationkit.MemberNotificationActor
-	MemberNotificationRule  = notificationkit.MemberNotificationRule
-	NotificationAction      = notificationkit.NotificationAction
+	MemberNotification      = notificationcontract.MemberNotification
+	MemberNotificationQuery = notificationcontract.MemberNotificationQuery
+	MemberNotificationPage  = notificationcontract.MemberNotificationPage
+	MemberNotificationActor = notificationcontract.MemberNotificationActor
+	MemberNotificationRule  = notificationcontract.MemberNotificationRule
+	NotificationAction      = notificationcontract.NotificationAction
 )
 
 const (
@@ -28,9 +28,9 @@ const (
 
 type InboxCollaborators struct {
 	Authorize          func(context.Context, *sql.Tx, authz.Subject, string) (authz.Context, error)
-	ProjectFields      func(context.Context, *sql.Tx, authz.Subject, []notificationkit.FieldProjection, map[string]map[string]bool) (map[string]map[string]map[string]string, error)
+	ProjectFields      func(context.Context, *sql.Tx, authz.Subject, []notificationcontract.FieldProjection, map[string]map[string]bool) (map[string]map[string]map[string]string, error)
 	NodeLinkVisible    func(context.Context, *sql.Tx, authz.Subject, string, string, string, json.RawMessage) (bool, error)
 	RecycleLinkVisible func(context.Context, *sql.Tx, authz.Subject, string, string, string) (bool, error)
-	MintActions        func(context.Context, *sql.Tx, authz.Subject, []notificationkit.NodeActionCandidate, time.Time) (map[string][]NotificationAction, error)
+	MintActions        func(context.Context, *sql.Tx, authz.Subject, []notificationcontract.NodeActionCandidate, time.Time) (map[string][]NotificationAction, error)
 	RenderMetricDigest func(context.Context, *sql.Tx, authz.Subject, string, []byte, time.Time, string) (NotificationContent, error)
 }

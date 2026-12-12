@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"ones.local/backend/internal/planningkit"
+	"ones.local/backend/internal/contracts/planningcontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/platform/errs"
-	"ones.local/backend/internal/workitemkit"
 )
 
 func TestComputeRecordPlanCriticalPathCases(t *testing.T) {
@@ -56,7 +56,7 @@ func TestComputeRecordPlanCriticalPathCases(t *testing.T) {
 		if cp := byID["U"].CriticalPath; cp == nil || !cp.Skipped || cp.Critical || cp.TotalFloatWorkdays != nil {
 			t.Errorf("expected U skipped, got %+v", cp)
 		}
-		wantEdges := []planningkit.RecordPlanCriticalEdge{
+		wantEdges := []planningcontract.RecordPlanCriticalEdge{
 			{PredecessorID: "A1", SuccessorID: "A2", Kind: taskDependencyFinishToStart},
 			{PredecessorID: "B1", SuccessorID: "B2", Kind: taskDependencyFinishToFinish},
 		}
@@ -68,8 +68,8 @@ func TestComputeRecordPlanCriticalPathCases(t *testing.T) {
 	t.Run("completed row uses actual end date and is never critical", func(t *testing.T) {
 		actualEnd := time.Date(2026, 6, 3, 15, 0, 0, 0, time.UTC)
 		rows := []RecordPlanRow{
-			{ID: "N1", Kind: "node", Status: workitemkit.NodeCompleted, Schedule: &Schedule{StartDate: "2026-06-01", DueDate: "2026-06-02"}, ActualEndAt: &actualEnd},
-			{ID: "N2", Kind: "node", Status: workitemkit.NodeActive, Schedule: &Schedule{StartDate: "2026-06-03", DueDate: "2026-06-04"}},
+			{ID: "N1", Kind: "node", Status: workitemcontract.NodeCompleted, Schedule: &Schedule{StartDate: "2026-06-01", DueDate: "2026-06-02"}, ActualEndAt: &actualEnd},
+			{ID: "N2", Kind: "node", Status: workitemcontract.NodeActive, Schedule: &Schedule{StartDate: "2026-06-03", DueDate: "2026-06-04"}},
 		}
 		edges := []recordPlanScheduleEdge{
 			{From: "N1", To: "N2", Kind: taskDependencyFinishToStart},

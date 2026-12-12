@@ -7,15 +7,15 @@ import (
 	"testing"
 	"time"
 
-	"ones.local/backend/internal/automationkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/automationcontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/definitionfixture"
-	"ones.local/backend/internal/testworld/openplatformfixture"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/definitionfixture"
+	"ones.local/backend/internal/tools/testworld/openplatformfixture"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestProjectConfigurationAuditOnPostgres(t *testing.T) {
@@ -42,7 +42,7 @@ func TestProjectConfigurationAuditOnPostgres(t *testing.T) {
 		Revision: draft.Revision, BaseProjectRevision: draft.BaseProjectRevision,
 	})
 	must(t, err)
-	record, err := repo.WorkItems.CreateRecord(ctx, workItemActor(owner), project.ID, workitemkit.CreateWorkItemInput{
+	record, err := repo.WorkItems.CreateRecord(ctx, workItemActor(owner), project.ID, workitemcontract.CreateWorkItemInput{
 		TypeID: "delivery", Title: "不进入配置日志的业务事项",
 		RoleAssignments: map[string][]string{"lead": {owner.MemberID}, "developer": {owner.MemberID}, "qa": {owner.MemberID}},
 	}, "")
@@ -148,9 +148,9 @@ func TestProjectConfigurationAuditOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = repo.OpenPlatform.SetApplicationProjectGrant(ctx, testSubject(owner), owner.RequestID, credential.Installation.ID, project.ID, "editor")
 	must(t, err)
-	input := automationkit.AutomationRuleInput{Name: "交付后写入", InstallationID: credential.Installation.ID, Enabled: true,
-		Trigger: automationkit.AutomationTrigger{EventType: "work_item.created", TypeID: "delivery"},
-		Action:  automationkit.AutomationAction{Kind: "set_fields", Values: map[string]json.RawMessage{"evidence": json.RawMessage(`"rule-private-content"`)}},
+	input := automationcontract.AutomationRuleInput{Name: "交付后写入", InstallationID: credential.Installation.ID, Enabled: true,
+		Trigger: automationcontract.AutomationTrigger{EventType: "work_item.created", TypeID: "delivery"},
+		Action:  automationcontract.AutomationAction{Kind: "set_fields", Values: map[string]json.RawMessage{"evidence": json.RawMessage(`"rule-private-content"`)}},
 	}
 	rule, err := repo.Automation.PutAutomationRule(ctx, automationActor(owner), project.ID, "project-audit-rule", input)
 	must(t, err)

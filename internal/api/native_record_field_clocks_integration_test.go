@@ -6,10 +6,10 @@ import (
 	"testing"
 	"time"
 
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestRecordClocksAdvanceOnlyChangedCoordinatesOnPostgres(t *testing.T) {
@@ -18,7 +18,7 @@ func TestRecordClocksAdvanceOnlyChangedCoordinatesOnPostgres(t *testing.T) {
 	repo := projectfixture.New(db)
 	admin := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID}
 	project := newSearchAcceptanceProject(t, repo, admin, "字段变化时钟", projectfixture.SampleDefinition())
-	record, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemkit.CreateWorkItemInput{
+	record, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemcontract.CreateWorkItemInput{
 		TypeID: "bug", Title: "时钟校验", Values: map[string]json.RawMessage{"evidence": json.RawMessage(`"original"`)},
 	}, "")
 	must(t, err)
@@ -61,7 +61,7 @@ func TestRecordClocksAdvanceOnlyChangedCoordinatesOnPostgres(t *testing.T) {
 	untouched := fields["priority"]
 	updateEvidence := func(value json.RawMessage) {
 		t.Helper()
-		record, err = updateAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, record.ID, workitemkit.UpdateRecordTxInput{
+		record, err = updateAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, record.ID, workitemcontract.UpdateRecordTxInput{
 			Revision: record.Revision, Values: map[string]json.RawMessage{"evidence": value},
 		})
 		must(t, err)
@@ -88,7 +88,7 @@ func TestRecordClocksAdvanceOnlyChangedCoordinatesOnPostgres(t *testing.T) {
 	}
 
 	title := "更新公开标题"
-	record, err = updateAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, record.ID, workitemkit.UpdateRecordTxInput{Revision: record.Revision, Title: &title})
+	record, err = updateAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, record.ID, workitemcontract.UpdateRecordTxInput{Revision: record.Revision, Title: &title})
 	must(t, err)
 	header, latest, _ = readHeader()
 	if header != 2 || !latest.Valid || latest.Time.Before(createdAt) {

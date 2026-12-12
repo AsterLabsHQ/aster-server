@@ -5,13 +5,13 @@ import (
 	"reflect"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/planning"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestRecordPlanSettingsOnPostgres(t *testing.T) {
@@ -33,7 +33,7 @@ func TestRecordPlanSettingsOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = repo.Definition.SetProjectMember(ctx, definitionActorForTest(admin), project.ID, viewer.MemberID, "viewer")
 	must(t, err)
-	record, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemkit.CreateWorkItemInput{Title: "排期中的交付", TypeID: "delivery"}, "")
+	record, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemcontract.CreateWorkItemInput{Title: "排期中的交付", TypeID: "delivery"}, "")
 	must(t, err)
 
 	input := planning.UpdateRecordPlanInput{RecordRevision: planRootRevisionFixture(t, repo, admin, project.ID, record.ID), SettingsRevision: planSettingsRevisionFixture(t, repo, admin, project.ID, record.ID)}
@@ -81,9 +81,9 @@ func TestRecordPlanSettingsOnPostgres(t *testing.T) {
 	if !reflect.DeepEqual(unchanged, saved) {
 		t.Fatalf("adopting a new config changed the record's pinned node schedules: %+v", unchanged)
 	}
-	migration := workitemkit.RecordWorkflowMigrationInput{
+	migration := workitemcontract.RecordWorkflowMigrationInput{
 		ExpectedConfigRevision: adopted.Revision,
-		Records:                []workitemkit.RecordWorkflowMigrationRecordInput{{RecordID: record.ID, ExpectedRevision: currentWorkItemRevision(t, repo, admin, project.ID, record.ID)}},
+		Records:                []workitemcontract.RecordWorkflowMigrationRecordInput{{RecordID: record.ID, ExpectedRevision: currentWorkItemRevision(t, repo, admin, project.ID, record.ID)}},
 	}
 	preview, err := repo.WorkItems.PreviewRecordWorkflowMigration(ctx, workItemActor(admin), project.ID, migration)
 	must(t, err)

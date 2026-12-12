@@ -6,14 +6,14 @@ import (
 	"slices"
 	"testing"
 
-	"ones.local/backend/internal/automationkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/automationcontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/openplatformfixture"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/openplatformfixture"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestAutomationWorkerOnPostgres(t *testing.T) {
@@ -41,35 +41,35 @@ func TestAutomationWorkerOnPostgres(t *testing.T) {
 	_, err = world.OpenPlatform.SetApplicationProjectGrant(ctx, identityTestSubject(t, admin), admin.RequestID, installationID, project.ID, "editor")
 	must(t, err)
 
-	makeBug := func(title, priority string) workitemkit.Record {
+	makeBug := func(title, priority string) workitemcontract.Record {
 		t.Helper()
-		record, err := world.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, workitemkit.CreateWorkItemInput{TypeID: "bug", Title: title,
+		record, err := world.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, workitemcontract.CreateWorkItemInput{TypeID: "bug", Title: title,
 			Values: map[string]json.RawMessage{"priority": json.RawMessage(priority)}}, "")
 		must(t, err)
 		return record
 	}
 	old := makeBug("启用前创建", `"urgent"`)
-	trigger := automationkit.AutomationTrigger{EventType: "work_item.created", TypeID: "bug"}
-	conditions := []automationkit.AutomationCondition{{FieldID: "priority", Equals: json.RawMessage(`"urgent"`)}}
-	setInput := automationkit.AutomationRuleInput{Name: "写入验证", InstallationID: installationID, Enabled: true, Trigger: trigger,
-		Conditions: conditions, Action: automationkit.AutomationAction{Kind: "set_fields", Values: map[string]json.RawMessage{"evidence": json.RawMessage(`"verified"`)}}}
-	createInput := automationkit.AutomationRuleInput{Name: "生成需求", InstallationID: installationID, Enabled: true, Trigger: trigger,
-		Conditions: conditions, Action: automationkit.AutomationAction{Kind: "create_record", TypeID: "requirement", Title: "自动生成的需求"}}
-	clearInput := automationkit.AutomationRuleInput{Name: "尝试清空必填字段", InstallationID: installationID, Enabled: true,
-		Trigger: automationkit.AutomationTrigger{EventType: "work_item.updated", TypeID: "bug", FieldID: "evidence"},
-		Action:  automationkit.AutomationAction{Kind: "set_fields", Values: map[string]json.RawMessage{"evidence": json.RawMessage(`null`)}}}
-	for id, rule := range map[string]automationkit.AutomationRuleInput{"set": setInput, "spawn": createInput, "clear": clearInput} {
+	trigger := automationcontract.AutomationTrigger{EventType: "work_item.created", TypeID: "bug"}
+	conditions := []automationcontract.AutomationCondition{{FieldID: "priority", Equals: json.RawMessage(`"urgent"`)}}
+	setInput := automationcontract.AutomationRuleInput{Name: "写入验证", InstallationID: installationID, Enabled: true, Trigger: trigger,
+		Conditions: conditions, Action: automationcontract.AutomationAction{Kind: "set_fields", Values: map[string]json.RawMessage{"evidence": json.RawMessage(`"verified"`)}}}
+	createInput := automationcontract.AutomationRuleInput{Name: "生成需求", InstallationID: installationID, Enabled: true, Trigger: trigger,
+		Conditions: conditions, Action: automationcontract.AutomationAction{Kind: "create_record", TypeID: "requirement", Title: "自动生成的需求"}}
+	clearInput := automationcontract.AutomationRuleInput{Name: "尝试清空必填字段", InstallationID: installationID, Enabled: true,
+		Trigger: automationcontract.AutomationTrigger{EventType: "work_item.updated", TypeID: "bug", FieldID: "evidence"},
+		Action:  automationcontract.AutomationAction{Kind: "set_fields", Values: map[string]json.RawMessage{"evidence": json.RawMessage(`null`)}}}
+	for id, rule := range map[string]automationcontract.AutomationRuleInput{"set": setInput, "spawn": createInput, "clear": clearInput} {
 		_, err := world.Automation.PutAutomationRule(ctx, automationActorForAPITest(t, admin), project.ID, id, rule)
 		must(t, err)
 	}
-	history, err := world.WorkItems.RecordHistory(ctx, workItemActorForAPITest(t, admin), project.ID, old.ID, workitemkit.RecordPageQuery{})
+	history, err := world.WorkItems.RecordHistory(ctx, workItemActorForAPITest(t, admin), project.ID, old.ID, workitemcontract.RecordPageQuery{})
 	must(t, err)
 	if len(history.Items) != 1 || history.Items[0].Type != "work_item.created" {
 		t.Fatalf("unexpected initial record history: %+v", history)
 	}
 	previews := []string{"set", "spawn"}
 	for _, ruleID := range previews {
-		preview, err := world.Automation.PreviewAutomationRule(ctx, automationActorForAPITest(t, admin), project.ID, ruleID, automationkit.AutomationPreviewInput{EventID: history.Items[0].ID})
+		preview, err := world.Automation.PreviewAutomationRule(ctx, automationActorForAPITest(t, admin), project.ID, ruleID, automationcontract.AutomationPreviewInput{EventID: history.Items[0].ID})
 		must(t, err)
 		if preview.Status != "would_apply" || preview.SourceRecordID != old.ID {
 			t.Fatalf("invalid preview for %s: %+v", ruleID, preview)
@@ -105,18 +105,18 @@ func TestAutomationWorkerOnPostgres(t *testing.T) {
 	if string(actual.Values["evidence"]) != `"verified"` || actual.Revision != matching.Revision+1 {
 		t.Fatalf("set_fields applied incorrectly: %+v", actual)
 	}
-	setPage, err := world.Automation.ListAutomationRuns(ctx, automationActorForAPITest(t, admin), project.ID, "set", automationkit.RecordPageQuery{Limit: 1})
+	setPage, err := world.Automation.ListAutomationRuns(ctx, automationActorForAPITest(t, admin), project.ID, "set", automationcontract.RecordPageQuery{Limit: 1})
 	must(t, err)
 	if len(setPage.Items) != 1 || setPage.Items[0].SourceRecordID != normal.ID || setPage.Items[0].Status != "skipped" || setPage.NextCursor == "" {
 		t.Fatalf("latest execution history did not show skipped run: %+v", setPage)
 	}
-	setPage, err = world.Automation.ListAutomationRuns(ctx, automationActorForAPITest(t, admin), project.ID, "set", automationkit.RecordPageQuery{Cursor: setPage.NextCursor})
+	setPage, err = world.Automation.ListAutomationRuns(ctx, automationActorForAPITest(t, admin), project.ID, "set", automationcontract.RecordPageQuery{Cursor: setPage.NextCursor})
 	must(t, err)
 	if len(setPage.Items) != 1 || setPage.Items[0].ResultRecordID != matching.ID || setPage.Items[0].Status != "succeeded" {
 		t.Fatalf("previous page did not show the successful write: %+v", setPage)
 	}
 	run := setPage.Items[0]
-	spawnPage, err := world.Automation.ListAutomationRuns(ctx, automationActorForAPITest(t, admin), project.ID, "spawn", automationkit.RecordPageQuery{})
+	spawnPage, err := world.Automation.ListAutomationRuns(ctx, automationActorForAPITest(t, admin), project.ID, "spawn", automationcontract.RecordPageQuery{})
 	must(t, err)
 	if len(spawnPage.Items) != 2 || spawnPage.Items[1].Status != "succeeded" || spawnPage.Items[1].ResultRecordID == "" {
 		t.Fatalf("create action did not generate a single target: %+v", spawnPage)
@@ -126,12 +126,12 @@ func TestAutomationWorkerOnPostgres(t *testing.T) {
 	if spawned.TypeID != "requirement" || spawned.Title != "自动生成的需求" {
 		t.Fatalf("incorrect generated work item: %+v", spawned)
 	}
-	_, err = world.Automation.ListAutomationRuns(ctx, automationActorForAPITest(t, admin), project.ID, "spawn", automationkit.RecordPageQuery{Cursor: run.ID})
+	_, err = world.Automation.ListAutomationRuns(ctx, automationActorForAPITest(t, admin), project.ID, "spawn", automationcontract.RecordPageQuery{Cursor: run.ID})
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
 	assertCount(`SELECT count(*) FROM automation_runs WHERE tenant_id=$1 AND project_id=$2 AND rule_id='clear'`, 0)
-	history, err = world.WorkItems.RecordHistory(ctx, workItemActorForAPITest(t, admin), project.ID, matching.ID, workitemkit.RecordPageQuery{})
+	history, err = world.WorkItems.RecordHistory(ctx, workItemActorForAPITest(t, admin), project.ID, matching.ID, workitemcontract.RecordPageQuery{})
 	must(t, err)
-	if !slices.ContainsFunc(history.Items, func(entry workitemkit.RecordHistoryEntry) bool {
+	if !slices.ContainsFunc(history.Items, func(entry workitemcontract.RecordHistoryEntry) bool {
 		return entry.Type == "work_item.updated" && entry.Actor.Kind == "application" && entry.Actor.AutomationRunID == run.ID && entry.Actor.InstallationID == installationID
 	}) {
 		t.Fatalf("record history lost execution provenance: %+v", history)
@@ -141,12 +141,12 @@ func TestAutomationWorkerOnPostgres(t *testing.T) {
 		AND o.payload #>> '{actor,automationRunId}' = a.actor_automation_run_id
 		AND o.customer_payload #>> '{actor,automationRunId}' IS NULL`, 2)
 
-	actual, err = world.WorkItems.UpdateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, matching.ID, workitemkit.UpdateRecordTxInput{
+	actual, err = world.WorkItems.UpdateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, matching.ID, workitemcontract.UpdateRecordTxInput{
 		Revision: actual.Revision, Values: map[string]json.RawMessage{"evidence": json.RawMessage(`"manual"`)},
 	})
 	must(t, err)
 	drainAutomation(t, ctx, world)
-	failed, err := world.Automation.ListAutomationRuns(ctx, automationActorForAPITest(t, admin), project.ID, "clear", automationkit.RecordPageQuery{})
+	failed, err := world.Automation.ListAutomationRuns(ctx, automationActorForAPITest(t, admin), project.ID, "clear", automationcontract.RecordPageQuery{})
 	must(t, err)
 	if len(failed.Items) != 1 || failed.Items[0].Status != "failed" || failed.Items[0].ReasonCode != "detail_form_required_field" || failed.Items[0].ResultRecordID != "" {
 		t.Fatalf("domain failure did not yield a terminal receipt: %+v", failed)
@@ -167,7 +167,7 @@ func TestAutomationWorkerOnPostgres(t *testing.T) {
 		t.Fatalf("an event from before recovery modified the work item: %+v", still)
 	}
 	for _, ruleID := range previews {
-		runs, err := world.Automation.ListAutomationRuns(ctx, automationActorForAPITest(t, admin), project.ID, ruleID, automationkit.RecordPageQuery{Limit: 1})
+		runs, err := world.Automation.ListAutomationRuns(ctx, automationActorForAPITest(t, admin), project.ID, ruleID, automationcontract.RecordPageQuery{Limit: 1})
 		must(t, err)
 		if len(runs.Items) != 1 || runs.Items[0].SourceRecordID != queued.ID || runs.Items[0].Status != "skipped" ||
 			runs.Items[0].ReasonCode != "work_item_recovered_since_event" || runs.Items[0].ResultRecordID != "" {

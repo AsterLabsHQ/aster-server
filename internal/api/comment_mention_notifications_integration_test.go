@@ -2,17 +2,17 @@ package api_test
 
 import (
 	"net/http"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 	"strings"
 	"testing"
 
-	"ones.local/backend/internal/testworld/notificationfixture"
-	"ones.local/backend/internal/testworld/workitemfixture"
+	"ones.local/backend/internal/tools/testworld/notificationfixture"
+	"ones.local/backend/internal/tools/testworld/workitemfixture"
 )
 
 func TestCommentMentionNotificationUsesCurrentArchiveAndProjectScope(t *testing.T) {
@@ -28,7 +28,7 @@ func TestCommentMentionNotificationUsesCurrentArchiveAndProjectScope(t *testing.
 	must(t, err)
 	_, err = world.Definition.SetProjectMember(ctx, definitionActorForAPITest(t, owner), project.ID, recipient.MemberID, "viewer")
 	must(t, err)
-	item, err := createAPITestRecord(t, world.WorkItems, ctx, owner, project.ID, workitemkit.CreateWorkItemInput{TypeID: "requirement", Title: "提及测试需求"}, "")
+	item, err := createAPITestRecord(t, world.WorkItems, ctx, owner, project.ID, workitemcontract.CreateWorkItemInput{TypeID: "requirement", Title: "提及测试需求"}, "")
 	must(t, err)
 	const body = "需仔细检查的测试评论正文"
 	input := workitemfixture.CreateRecordCommentInput{

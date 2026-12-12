@@ -4,9 +4,9 @@ import (
 	"context"
 	"strings"
 
-	"ones.local/backend/internal/authz"
+	"ones.local/backend/internal/kernel/authz"
 	"ones.local/backend/internal/platform/errs"
-	"ones.local/backend/internal/webhook"
+	"ones.local/backend/internal/platform/webhook"
 )
 
 func (s *Service) UpdateSpaceNotificationChannel(ctx context.Context, actor authz.Subject, requestID, spaceID, channelID string,

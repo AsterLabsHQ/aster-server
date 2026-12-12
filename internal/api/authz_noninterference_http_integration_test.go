@@ -16,8 +16,12 @@ import (
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 
 	"ones.local/backend/internal/api"
-	"ones.local/backend/internal/definitionkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	querypanorama "ones.local/backend/internal/app/query/panorama"
+	querysearch "ones.local/backend/internal/app/query/search"
+	queryworkitem "ones.local/backend/internal/app/query/workitem"
+	"ones.local/backend/internal/contracts/definitioncontract"
+	"ones.local/backend/internal/contracts/viewscontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/definition"
 	domainidentity "ones.local/backend/internal/domain/identity"
 	domainimportexport "ones.local/backend/internal/domain/importexport"
@@ -25,13 +29,9 @@ import (
 	domainplanning "ones.local/backend/internal/domain/planning"
 	domainsearch "ones.local/backend/internal/domain/search"
 	domainworkitem "ones.local/backend/internal/domain/workitem"
+	"ones.local/backend/internal/kernel/configmodel"
 	platformdb "ones.local/backend/internal/platform/db"
-	querypanorama "ones.local/backend/internal/query/panorama"
-	querysearch "ones.local/backend/internal/query/search"
-	queryworkitem "ones.local/backend/internal/query/workitem"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/viewskit"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
 )
 
 type authzWorkItemWorld struct {
@@ -46,7 +46,7 @@ type authzWorkItemWorld struct {
 	admin       testworld.Actor
 	adminActor  definition.Actor
 	editor      testworld.Actor
-	project     definitionkit.Project
+	project     definitioncontract.Project
 	owner       string
 	reader      string
 	readOnly    string
@@ -142,9 +142,9 @@ func (call authzWorldCall[T]) require(t *testing.T) T {
 	return call.value
 }
 
-func (world authzWorkItemWorld) ticket(title, note, rank string, hidden bool) workitemkit.Record {
+func (world authzWorkItemWorld) ticket(title, note, rank string, hidden bool) workitemcontract.Record {
 	world.http.t.Helper()
-	return authzWorldResult(createAPITestRecord(world.http.t, world.workItems, world.ctx, world.admin, world.project.ID, workitemkit.CreateWorkItemInput{
+	return authzWorldResult(createAPITestRecord(world.http.t, world.workItems, world.ctx, world.admin, world.project.ID, workitemcontract.CreateWorkItemInput{
 		TypeID: "ticket-world", Title: title,
 		Values: map[string]json.RawMessage{
 			"state-world":   json.RawMessage(`"done-world"`),
@@ -155,7 +155,7 @@ func (world authzWorkItemWorld) ticket(title, note, rank string, hidden bool) wo
 	}, "")).require(world.http.t)
 }
 
-func (world authzWorkItemWorld) delete(record workitemkit.Record) {
+func (world authzWorkItemWorld) delete(record workitemcontract.Record) {
 	world.http.t.Helper()
 	adminActor := workItemActorForAPITest(world.http.t, world.admin)
 	current := authzWorldResult(world.workItems.Record(world.ctx, adminActor, world.project.ID, record.ID)).require(world.http.t)
@@ -262,9 +262,9 @@ func TestAuthorizationWorkItemHTTPNoninterferenceOnPostgres(t *testing.T) {
 	world.ticket("共同前缀 omega", "", "3", false)
 	world.delete(world.ticket("已删除的可见条目 1", "", "1", false))
 	world.delete(world.ticket("已删除的可见条目 2", "", "1", false))
-	panorama := authzWorldResult(newViewsTestService(world.db).CreatePanoramaView(world.ctx, viewsActorForAPITest(t, world.admin), viewskit.PanoramaViewInput{
+	panorama := authzWorldResult(newViewsTestService(world.db).CreatePanoramaView(world.ctx, viewsActorForAPITest(t, world.admin), viewscontract.PanoramaViewInput{
 		Name: "授权观察全景", SpaceID: world.project.SpaceID, Visibility: "shared",
-		Sources: []viewskit.PanoramaViewSource{{ProjectID: world.project.ID, TypeID: "ticket-world"}},
+		Sources: []viewscontract.PanoramaViewSource{{ProjectID: world.project.ID, TypeID: "ticket-world"}},
 	})).require(t)
 	panoramaPath := "/open/v1/panorama-views/" + panorama.ID
 	world.http.request(http.MethodPost, "/open/v1/me/recent-items", world.reader,
@@ -360,7 +360,7 @@ func TestAuthorizationPlanDraftHTTPReadOnlyNoninterferenceOnPostgres(t *testing.
 	readerQuery := world.get(world.readOnly, path)
 	before := captureAuthzWorld(t, "read-only draft before hidden change", readerQuery, http.StatusOK, 1)
 
-	task := authzWorldResult(createAPITestRecord(world.http.t, world.workItems, world.ctx, world.admin, world.project.ID, workitemkit.CreateWorkItemInput{
+	task := authzWorldResult(createAPITestRecord(world.http.t, world.workItems, world.ctx, world.admin, world.project.ID, workitemcontract.CreateWorkItemInput{
 		TypeID: "private-plan-task", Title: "不可读的隐藏计划行", OwnerID: root.ID,
 	}, "")).require(t)
 	ownerDraft := configurationHTTPDecode[domainplanning.RecordPlanDraft](world.http, http.MethodGet, path, world.owner, nil, http.StatusOK)

@@ -10,14 +10,14 @@ import (
 
 	"github.com/google/uuid"
 
-	"ones.local/backend/internal/automationkit"
-	"ones.local/backend/internal/eventkit"
+	"ones.local/backend/internal/contracts/automationcontract"
+	"ones.local/backend/internal/kernel/events"
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/platform/jobs"
 )
 
 const (
-	automationEventOriginSQL    = automationkit.EventOriginSQL
+	automationEventOriginSQL    = automationcontract.EventOriginSQL
 	automationExcludedScanLimit = 128
 	automationProjectProbeLimit = 8
 )
@@ -80,7 +80,7 @@ type automationCandidate struct {
 type automationRunTrigger struct {
 	// Event node provenance comes from this scoped projection. The node fields
 	// below belong to scheduled occurrences and are stored only for those runs.
-	event             eventkit.SubscriptionEvent
+	event             events.SubscriptionEvent
 	position          int64
 	scheduledFor      *time.Time
 	nodeID            string
@@ -92,11 +92,11 @@ type automationRunTrigger struct {
 	collectionBatchID string
 }
 
-func (trigger automationRunTrigger) notificationNodeOrigin(rule automationRuleRevision, source automationWorkItem) automationkit.NotificationNodeOrigin {
+func (trigger automationRunTrigger) notificationNodeOrigin(rule automationRuleRevision, source automationWorkItem) automationcontract.NotificationNodeOrigin {
 	if rule.Action.Kind != automationSendNotification {
-		return automationkit.NotificationNodeOrigin{}
+		return automationcontract.NotificationNodeOrigin{}
 	}
-	origin := automationkit.NotificationNodeOrigin{Trigger: rule.Trigger, EventID: trigger.event.ID}
+	origin := automationcontract.NotificationNodeOrigin{Trigger: rule.Trigger, EventID: trigger.event.ID}
 	if isAutomationNodeDeadline(rule.Trigger) || isAutomationNodeDwell(rule.Trigger) {
 		if trigger.scheduledFor != nil && source.WorkflowID == rule.Trigger.WorkflowID {
 			origin.NodeID, origin.WorkflowID, origin.Attempt = trigger.nodeID, source.WorkflowID, trigger.nodeAttempt
@@ -111,8 +111,8 @@ func (trigger automationRunTrigger) notificationNodeOrigin(rule automationRuleRe
 	}
 	var nodeID, workflowID string
 	var attempt int
-	if json.Unmarshal(event.Data["nodeId"], &nodeID) == nil && automationkit.ValidIdentifier(nodeID) &&
-		json.Unmarshal(event.Data["workflowId"], &workflowID) == nil && automationkit.ValidIdentifier(workflowID) &&
+	if json.Unmarshal(event.Data["nodeId"], &nodeID) == nil && automationcontract.ValidIdentifier(nodeID) &&
+		json.Unmarshal(event.Data["workflowId"], &workflowID) == nil && automationcontract.ValidIdentifier(workflowID) &&
 		json.Unmarshal(event.Data["attempt"], &attempt) == nil && attempt > 0 {
 		origin.NodeID, origin.WorkflowID, origin.Attempt = nodeID, workflowID, attempt
 	}
@@ -185,7 +185,7 @@ func (s *Service) runAutomationEventProject(ctx context.Context, key jobs.Key, l
 	}
 	var candidate automationCandidate
 	err = tx.QueryRowContext(ctx, `SELECT rule.id, COALESCE(o.position,0), next.stream_sequence, next.event_id, r.trigger_event_type,
-		CASE WHEN event_state.complete AND event_state.allowed THEN (`+eventkit.CustomerOutboxSnapshotSQL+`) END,
+		CASE WHEN event_state.complete AND event_state.allowed THEN (`+events.CustomerOutboxSnapshotSQL+`) END,
 		COALESCE(event_state.allowed,false), event_state.complete `+automationQueue+`
 		LEFT JOIN event_outbox o ON (o.tenant_id, o.project_id, o.event_id) = (r.tenant_id, r.project_id, next.event_id)
 		LEFT JOIN audit_events audit ON audit.id = o.event_id
@@ -218,7 +218,7 @@ func (s *Service) runAutomationEventProject(ctx context.Context, key jobs.Key, l
 	default:
 		err = s.processAutomationCandidate(ctx, tx, rule, candidate, configRevision, !exclusive)
 	}
-	if errors.Is(err, automationkit.ErrWorkerNeedsExclusiveProject) && !exclusive {
+	if errors.Is(err, automationcontract.ErrWorkerNeedsExclusiveProject) && !exclusive {
 		return false, errAutomationNeedsProjectWrite
 	}
 	if err != nil {
@@ -278,7 +278,7 @@ func (s *Service) processAutomationCandidate(ctx context.Context, tx *sql.Tx, ru
 	if len(candidate.payload) == 0 {
 		return nil
 	}
-	recordEvent, err := eventkit.ProjectScopedSubscriptionEvent(candidate.payload, rule.TenantID, rule.ProjectID, candidate.eventID, candidate.eventType)
+	recordEvent, err := events.ProjectScopedSubscriptionEvent(candidate.payload, rule.TenantID, rule.ProjectID, candidate.eventID, candidate.eventType)
 	if err != nil {
 		return nil
 	}
@@ -289,7 +289,7 @@ func (s *Service) processAutomationCandidate(ctx context.Context, tx *sql.Tx, ru
 		}
 		return err
 	}
-	if execution := automationkit.InstallationExecutionForActor(ctx, actor); execution != nil {
+	if execution := automationcontract.InstallationExecutionForActor(ctx, actor); execution != nil {
 		execution.SharedProject = sharedProject
 	}
 	source, err := s.collaborators.Worker.LoadSource(ctx, tx, actor, rule, recordEvent.Resource.ID, sharedProject)
@@ -302,13 +302,13 @@ func (s *Service) processAutomationCandidate(ctx context.Context, tx *sql.Tx, ru
 	// Customer projection also checks the live audience. Rebuild it only after
 	// fencing and refreshing the work item, using the emit-time customer facts.
 	var payload []byte
-	if err := tx.QueryRowContext(ctx, `SELECT (`+eventkit.CustomerOutboxPayloadSQL+`) FROM event_outbox o
+	if err := tx.QueryRowContext(ctx, `SELECT (`+events.CustomerOutboxPayloadSQL+`) FROM event_outbox o
 		WHERE (o.tenant_id,o.project_id,o.event_id)=($1,$2,$3)`, rule.TenantID, rule.ProjectID, candidate.eventID).
 		Scan(&payload); err != nil {
 		return err
 	}
-	event, err := eventkit.ProjectScopedSubscriptionEvent(payload, rule.TenantID, rule.ProjectID, candidate.eventID, candidate.eventType)
-	if err != nil || !automationkit.TriggerMatchesEvent(rule.Trigger, event) {
+	event, err := events.ProjectScopedSubscriptionEvent(payload, rule.TenantID, rule.ProjectID, candidate.eventID, candidate.eventType)
+	if err != nil || !automationcontract.TriggerMatchesEvent(rule.Trigger, event) {
 		return nil
 	}
 	return s.processAutomationRun(ctx, tx, actor, rule, configRevision, source,
@@ -361,7 +361,7 @@ func (s *Service) processAutomationRunWithStatus(ctx context.Context, tx *sql.Tx
 }
 
 func (s *Service) executeAutomationRun(ctx context.Context, tx *sql.Tx, actor actor, rule automationRuleRevision, configRevision int64,
-	source automationWorkItem, runID string, notificationOrigin automationkit.NotificationNodeOrigin) (string, error) {
+	source automationWorkItem, runID string, notificationOrigin automationcontract.NotificationNodeOrigin) (string, error) {
 	if _, err := tx.ExecContext(ctx, `SAVEPOINT automation_action`); err != nil {
 		return "", err
 	}
@@ -398,7 +398,7 @@ func (s *Service) automationSourceRecord(ctx context.Context, tx *sql.Tx, actor 
 	return s.collaborators.Worker.LoadSource(ctx, tx, actor, rule, recordID, false)
 }
 
-type automationWorkItem = automationkit.WorkerSource
+type automationWorkItem = automationcontract.WorkerSource
 
 func (s *Service) evaluateAutomationRule(ctx context.Context, tx *sql.Tx, rule automationRuleRevision, configRevision int64,
 	source automationWorkItem, eventRecordRevision int64) (skipReason string, err error) {

@@ -5,7 +5,7 @@ import (
 	"database/sql"
 	"time"
 
-	"ones.local/backend/internal/automationkit"
+	"ones.local/backend/internal/contracts/automationcontract"
 	"ones.local/backend/internal/domain/automation"
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/platform/telemetry"
@@ -29,7 +29,7 @@ func observeWorkerBacklog(ctx context.Context, db *sql.DB, tenants []string) ([]
 	queues := telemetry.WorkerBacklogQueues()
 	if scheduled {
 		rows, err = tx.QueryContext(ctx, `WITH inputs AS (SELECT $3::text[] AS tenant_ids, $4::text[] AS names), `+
-			workerQueueSQL+` UNION ALL `+automation.ScheduledBacklogSQL+workerTotalsSQL, at, automationkit.ExecutorScopes(), tenants, queues)
+			workerQueueSQL+` UNION ALL `+automation.ScheduledBacklogSQL+workerTotalsSQL, at, automationcontract.ExecutorScopes(), tenants, queues)
 	} else {
 		rows, err = tx.QueryContext(ctx, `WITH inputs AS (SELECT $2::text[] AS tenant_ids, $3::text[] AS names), `+
 			workerQueueSQL+workerTotalsSQL, at, tenants, queues)

@@ -10,17 +10,17 @@ import (
 	"testing"
 	"time"
 
-	"ones.local/backend/internal/definitionkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/definitioncontract"
+	"ones.local/backend/internal/contracts/viewscontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/identity"
 	"ones.local/backend/internal/domain/openplatform"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/testworld/searchfixture"
-	"ones.local/backend/internal/testworld/workitemfixture"
-	"ones.local/backend/internal/viewskit"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
+	"ones.local/backend/internal/tools/testworld/searchfixture"
+	"ones.local/backend/internal/tools/testworld/workitemfixture"
 )
 
 type equivalenceDecodedCursor struct {
@@ -296,7 +296,7 @@ func TestGlobalSearchEquivalenceOnPostgres(t *testing.T) {
 	canon.register(projHigh.ID, "PROJ_HIGH")
 	canon.register(projUnauth.ID, "PROJ_UNAUTH")
 
-	for _, proj := range []definitionkit.Project{projLow, projHigh} {
+	for _, proj := range []definitioncontract.Project{projLow, projHigh} {
 		_, err = repo.Definition.SetProjectMember(ctx, definitionActorForAPITest(t, admin), proj.ID, editor.MemberID, "editor")
 		must(t, err)
 		_, err = repo.Definition.SetProjectMember(ctx, definitionActorForAPITest(t, admin), proj.ID, viewer.MemberID, "viewer")
@@ -304,17 +304,17 @@ func TestGlobalSearchEquivalenceOnPostgres(t *testing.T) {
 	}
 
 	// Catalog items (shared view + private view + metric board) to verify all-categories search too.
-	sharedView, err := repo.Views.CreateView(ctx, viewFixtureActor(t, admin), projHigh.ID, viewskit.ViewInput{
+	sharedView, err := repo.Views.CreateView(ctx, viewFixtureActor(t, admin), projHigh.ID, viewscontract.ViewInput{
 		Name: "共用词共享视图", TypeID: "bug", Visibility: "shared", Mode: "list",
 	})
 	must(t, err)
 	canon.register(sharedView.ID, "VIEW_SHARED")
-	privateView, err := repo.Views.CreateView(ctx, viewFixtureActor(t, editor), projHigh.ID, viewskit.ViewInput{
+	privateView, err := repo.Views.CreateView(ctx, viewFixtureActor(t, editor), projHigh.ID, viewscontract.ViewInput{
 		Name: "共用词个人视图", TypeID: "bug", Visibility: "private", Mode: "list",
 	})
 	must(t, err)
 	canon.register(privateView.ID, "VIEW_PRIVATE")
-	board, err := repo.Views.CreateMetricBoard(ctx, viewFixtureActor(t, admin), viewskit.MetricBoardScope{ProjectID: projHigh.ID}, viewskit.MetricBoardInput{
+	board, err := repo.Views.CreateMetricBoard(ctx, viewFixtureActor(t, admin), viewscontract.MetricBoardScope{ProjectID: projHigh.ID}, viewscontract.MetricBoardInput{
 		Name: "共用词项目看板",
 	})
 	must(t, err)
@@ -347,7 +347,7 @@ func TestGlobalSearchEquivalenceOnPostgres(t *testing.T) {
 		admin.TenantID, projUnauth.ID, base, base.Add(6*time.Hour))
 	must(t, err)
 
-	addRec := func(alias string, actor testworld.Actor, proj definitionkit.Project, input workitemkit.CreateWorkItemInput, createdMin, updatedMin int) workitemkit.Record {
+	addRec := func(alias string, actor testworld.Actor, proj definitioncontract.Project, input workitemcontract.CreateWorkItemInput, createdMin, updatedMin int) workitemcontract.Record {
 		t.Helper()
 		rec := searchFixtureRecord(t, repo, actor, proj.ID, input)
 		searchFixtureTimes(t, db, admin, proj.ID, rec.ID,
@@ -358,13 +358,13 @@ func TestGlobalSearchEquivalenceOnPostgres(t *testing.T) {
 	}
 
 	// Score tier 5 (exact), tier 4 (prefix), tier 3 (contains), tier 1 (desc/comment), multi-scope, ties, permissions.
-	addRec("REC_EXACT_LOW", admin, projLow, workitemkit.CreateWorkItemInput{TypeID: "bug", Title: "共用词"}, 10, 100)
-	addRec("REC_EXACT_HIGH", admin, projHigh, workitemkit.CreateWorkItemInput{TypeID: "bug", Title: "共用词"}, 10, 100) // exact cross-project tie with REC_EXACT_LOW!
-	addRec("REC_PREFIX_1", admin, projHigh, workitemkit.CreateWorkItemInput{TypeID: "bug", Title: "共用词前缀一"}, 11, 110)
-	addRec("REC_PREFIX_2", editor, projLow, workitemkit.CreateWorkItemInput{TypeID: "bug", Title: "共用词前缀二", AssigneeIDs: []string{viewer.MemberID}}, 12, 120)
+	addRec("REC_EXACT_LOW", admin, projLow, workitemcontract.CreateWorkItemInput{TypeID: "bug", Title: "共用词"}, 10, 100)
+	addRec("REC_EXACT_HIGH", admin, projHigh, workitemcontract.CreateWorkItemInput{TypeID: "bug", Title: "共用词"}, 10, 100) // exact cross-project tie with REC_EXACT_LOW!
+	addRec("REC_PREFIX_1", admin, projHigh, workitemcontract.CreateWorkItemInput{TypeID: "bug", Title: "共用词前缀一"}, 11, 110)
+	addRec("REC_PREFIX_2", editor, projLow, workitemcontract.CreateWorkItemInput{TypeID: "bug", Title: "共用词前缀二", AssigneeIDs: []string{viewer.MemberID}}, 12, 120)
 	// Same-project tie pair: sort IDs deterministically after creation.
-	rawTieA := searchFixtureRecord(t, repo, admin, projHigh.ID, workitemkit.CreateWorkItemInput{TypeID: "bug", Title: "共用词同项目并列"})
-	rawTieB := searchFixtureRecord(t, repo, admin, projHigh.ID, workitemkit.CreateWorkItemInput{TypeID: "bug", Title: "共用词同项目并列"})
+	rawTieA := searchFixtureRecord(t, repo, admin, projHigh.ID, workitemcontract.CreateWorkItemInput{TypeID: "bug", Title: "共用词同项目并列"})
+	rawTieB := searchFixtureRecord(t, repo, admin, projHigh.ID, workitemcontract.CreateWorkItemInput{TypeID: "bug", Title: "共用词同项目并列"})
 	tieLow, tieHigh := rawTieA, rawTieB
 	if tieLow.ID > tieHigh.ID {
 		tieLow, tieHigh = tieHigh, tieLow
@@ -374,8 +374,8 @@ func TestGlobalSearchEquivalenceOnPostgres(t *testing.T) {
 	canon.register(tieLow.ID, "REC_TIE_LOW")
 	canon.register(tieHigh.ID, "REC_TIE_HIGH")
 
-	addRec("REC_CONTAINS", admin, projHigh, workitemkit.CreateWorkItemInput{TypeID: "bug", Title: "中段共用词标题"}, 14, 130)
-	multi := addRec("REC_MULTI_SCOPE", admin, projHigh, workitemkit.CreateWorkItemInput{
+	addRec("REC_CONTAINS", admin, projHigh, workitemcontract.CreateWorkItemInput{TypeID: "bug", Title: "中段共用词标题"}, 14, 130)
+	multi := addRec("REC_MULTI_SCOPE", admin, projHigh, workitemcontract.CreateWorkItemInput{
 		TypeID: "bug", Title: "共用词全范围",
 		Values: map[string]json.RawMessage{
 			"public-note": json.RawMessage(`"公开正文提及 **共用词** 细节"`),
@@ -388,21 +388,21 @@ func TestGlobalSearchEquivalenceOnPostgres(t *testing.T) {
 	must(t, err)
 	searchFixtureTimes(t, db, admin, projHigh.ID, multi.ID, base.Add(15*time.Minute), base.Add(140*time.Minute))
 
-	addRec("REC_DESC_PUBLIC", admin, projHigh, workitemkit.CreateWorkItemInput{
+	addRec("REC_DESC_PUBLIC", admin, projHigh, workitemcontract.CreateWorkItemInput{
 		TypeID: "bug", Title: "说明公开载体",
 		Values: map[string]json.RawMessage{"public-note": json.RawMessage(`"正文含 **共用词** 与独立说明词"`)},
 	}, 16, 150)
-	addRec("REC_DESC_ROLE_ONLY", admin, projHigh, workitemkit.CreateWorkItemInput{
+	addRec("REC_DESC_ROLE_ONLY", admin, projHigh, workitemcontract.CreateWorkItemInput{
 		TypeID: "bug", Title: "角色受限说明载体",
 		Values:          map[string]json.RawMessage{"evidence": json.RawMessage(`"仅QA能搜到 共用词 机密角色词"`)},
 		RoleAssignments: map[string][]string{"qa": {editor.MemberID}},
 	}, 17, 155)
-	addRec("REC_DESC_GROUP_ONLY", admin, projHigh, workitemkit.CreateWorkItemInput{
+	addRec("REC_DESC_GROUP_ONLY", admin, projHigh, workitemcontract.CreateWorkItemInput{
 		TypeID: "bug", Title: "组受限说明载体",
 		Values: map[string]json.RawMessage{"group-note": json.RawMessage(`"仅权限组能搜到 共用词 机密组词"`)},
 	}, 18, 160)
 
-	commentRec := addRec("REC_COMMENT_ONLY", admin, projLow, workitemkit.CreateWorkItemInput{TypeID: "bug", Title: "评论独立载体"}, 19, 165)
+	commentRec := addRec("REC_COMMENT_ONLY", admin, projLow, workitemcontract.CreateWorkItemInput{TypeID: "bug", Title: "评论独立载体"}, 19, 165)
 	_, err = repo.WorkItems.CreateRecordComment(ctx, workItemActorForAPITest(t, admin), projLow.ID, commentRec.ID, workitemfixture.CreateRecordCommentInput{Body: "仅评论里出现 **共用词** 与独立评论词"}, "")
 	must(t, err)
 	deletedComment, err := repo.WorkItems.CreateRecordComment(ctx, workItemActorForAPITest(t, admin), projLow.ID, commentRec.ID, workitemfixture.CreateRecordCommentInput{Body: "已删评论专用词"}, "")
@@ -411,45 +411,45 @@ func TestGlobalSearchEquivalenceOnPostgres(t *testing.T) {
 	searchFixtureTimes(t, db, admin, projLow.ID, commentRec.ID, base.Add(19*time.Minute), base.Add(165*time.Minute))
 
 	// Visibility rules, participants, group-only, completed, archived, deleted, unauthorized project.
-	addRec("REC_PARTICIPANT_EDITOR", admin, projHigh, workitemkit.CreateWorkItemInput{
+	addRec("REC_PARTICIPANT_EDITOR", admin, projHigh, workitemcontract.CreateWorkItemInput{
 		TypeID: "requirement", Title: "共用词参与人条目", AssigneeIDs: []string{editor.MemberID},
 	}, 20, 170)
-	addRec("REC_GROUP_TYPE", admin, projHigh, workitemkit.CreateWorkItemInput{
+	addRec("REC_GROUP_TYPE", admin, projHigh, workitemcontract.CreateWorkItemInput{
 		TypeID: "group-only", Title: "共用词组类型条目",
 	}, 21, 175)
-	addRec("REC_AUDIENCE_RESTRICTED", admin, projHigh, workitemkit.CreateWorkItemInput{
+	addRec("REC_AUDIENCE_RESTRICTED", admin, projHigh, workitemcontract.CreateWorkItemInput{
 		TypeID: "audience-only", Title: "共用词受众受限条目",
 		Values: map[string]json.RawMessage{"closed-audience": json.RawMessage("true")},
 	}, 22, 180)
-	addRec("REC_AUDIENCE_PUBLIC", admin, projHigh, workitemkit.CreateWorkItemInput{
+	addRec("REC_AUDIENCE_PUBLIC", admin, projHigh, workitemcontract.CreateWorkItemInput{
 		TypeID: "audience-only", Title: "共用词受众公开条目",
 	}, 23, 185)
 
-	completed := addRec("REC_COMPLETED", admin, projHigh, workitemkit.CreateWorkItemInput{TypeID: "bug", Title: "共用词已完成条目"}, 24, 190)
+	completed := addRec("REC_COMPLETED", admin, projHigh, workitemcontract.CreateWorkItemInput{TypeID: "bug", Title: "共用词已完成条目"}, 24, 190)
 	closed := "closed"
-	completed, err = updateAPITestRecord(t, repo.WorkItems, ctx, admin, projHigh.ID, completed.ID, workitemkit.UpdateRecordTxInput{Revision: completed.Revision, Status: &closed})
+	completed, err = updateAPITestRecord(t, repo.WorkItems, ctx, admin, projHigh.ID, completed.ID, workitemcontract.UpdateRecordTxInput{Revision: completed.Revision, Status: &closed})
 	must(t, err)
 	searchFixtureTimes(t, db, admin, projHigh.ID, completed.ID, base.Add(24*time.Minute), base.Add(190*time.Minute))
 
-	archived := addRec("REC_ARCHIVED", admin, projHigh, workitemkit.CreateWorkItemInput{TypeID: "bug", Title: "共用词已归档条目"}, 25, 195)
+	archived := addRec("REC_ARCHIVED", admin, projHigh, workitemcontract.CreateWorkItemInput{TypeID: "bug", Title: "共用词已归档条目"}, 25, 195)
 	archived, err = repo.WorkItems.SetRecordArchived(ctx, workItemActorForAPITest(t, admin), projHigh.ID, archived.ID, lifecycleFixtureRevision(t, repo, admin, projHigh.ID, archived.ID), true)
 	must(t, err)
 	searchFixtureTimes(t, db, admin, projHigh.ID, archived.ID, base.Add(25*time.Minute), base.Add(195*time.Minute))
 
-	deleted := addRec("REC_DELETED", admin, projHigh, workitemkit.CreateWorkItemInput{TypeID: "bug", Title: "共用词已删除条目"}, 26, 200)
+	deleted := addRec("REC_DELETED", admin, projHigh, workitemcontract.CreateWorkItemInput{TypeID: "bug", Title: "共用词已删除条目"}, 26, 200)
 	must(t, repo.WorkItems.DeleteRecord(ctx, workItemActorForAPITest(t, admin), projHigh.ID, deleted.ID, lifecycleFixtureRevision(t, repo, admin, projHigh.ID, deleted.ID)))
 
-	addRec("REC_UNAUTH", admin, projUnauth, workitemkit.CreateWorkItemInput{TypeID: "bug", Title: "共用词无权条目"}, 27, 205)
+	addRec("REC_UNAUTH", admin, projUnauth, workitemcontract.CreateWorkItemInput{TypeID: "bug", Title: "共用词无权条目"}, 27, 205)
 
 	// Pinyin + ASCII + short-query records.
-	addRec("REC_PY_HAN", admin, projHigh, workitemkit.CreateWorkItemInput{TypeID: "bug", Title: "接口评审"}, 30, 210)
-	addRec("REC_PY_HAN_PREFIX", admin, projHigh, workitemkit.CreateWorkItemInput{TypeID: "bug", Title: "接口评审扩展任务"}, 31, 215)
-	addRec("REC_PY_LITERAL_EXACT", admin, projHigh, workitemkit.CreateWorkItemInput{TypeID: "bug", Title: "ＪＫＰＳ"}, 32, 220)
-	addRec("REC_PY_LITERAL_PREFIX", admin, projLow, workitemkit.CreateWorkItemInput{TypeID: "bug", Title: "jkps前缀项"}, 33, 225)
-	addRec("REC_PY_LITERAL_CONTAINS", admin, projHigh, workitemkit.CreateWorkItemInput{TypeID: "bug", Title: "中段jkps标记"}, 34, 230)
-	addRec("REC_ASCII_SHORT_A", admin, projHigh, workitemkit.CreateWorkItemInput{TypeID: "bug", Title: "alpha条目"}, 35, 235)
-	addRec("REC_ASCII_EXACT_A", admin, projLow, workitemkit.CreateWorkItemInput{TypeID: "bug", Title: "a"}, 36, 240)
-	addRec("REC_ASCII_EXACT_JK", admin, projHigh, workitemkit.CreateWorkItemInput{TypeID: "bug", Title: "jk"}, 37, 245)
+	addRec("REC_PY_HAN", admin, projHigh, workitemcontract.CreateWorkItemInput{TypeID: "bug", Title: "接口评审"}, 30, 210)
+	addRec("REC_PY_HAN_PREFIX", admin, projHigh, workitemcontract.CreateWorkItemInput{TypeID: "bug", Title: "接口评审扩展任务"}, 31, 215)
+	addRec("REC_PY_LITERAL_EXACT", admin, projHigh, workitemcontract.CreateWorkItemInput{TypeID: "bug", Title: "ＪＫＰＳ"}, 32, 220)
+	addRec("REC_PY_LITERAL_PREFIX", admin, projLow, workitemcontract.CreateWorkItemInput{TypeID: "bug", Title: "jkps前缀项"}, 33, 225)
+	addRec("REC_PY_LITERAL_CONTAINS", admin, projHigh, workitemcontract.CreateWorkItemInput{TypeID: "bug", Title: "中段jkps标记"}, 34, 230)
+	addRec("REC_ASCII_SHORT_A", admin, projHigh, workitemcontract.CreateWorkItemInput{TypeID: "bug", Title: "alpha条目"}, 35, 235)
+	addRec("REC_ASCII_EXACT_A", admin, projLow, workitemcontract.CreateWorkItemInput{TypeID: "bug", Title: "a"}, 36, 240)
+	addRec("REC_ASCII_EXACT_JK", admin, projHigh, workitemcontract.CreateWorkItemInput{TypeID: "bug", Title: "jk"}, 37, 245)
 
 	// Application identity granted ONLY projHigh (not projLow, not projUnauth).
 	appScopes := []string{openplatform.ApplicationScopeWorkItemsRead, openplatform.ApplicationScopeProjectsRead}
@@ -569,7 +569,7 @@ func TestGlobalSearchEquivalenceHighHitCapOnPostgres(t *testing.T) {
 	canon.register(projHigh.ID, "PROJ_HIGH")
 	canon.register(projUnauth.ID, "PROJ_UNAUTH")
 
-	for _, proj := range []definitionkit.Project{projLow, projHigh} {
+	for _, proj := range []definitioncontract.Project{projLow, projHigh} {
 		_, err := repo.Definition.SetProjectMember(ctx, definitionActorForAPITest(t, admin), proj.ID, reader.MemberID, "viewer")
 		must(t, err)
 	}
@@ -582,7 +582,7 @@ func TestGlobalSearchEquivalenceHighHitCapOnPostgres(t *testing.T) {
 	// Seed 1,320 deterministic records across projLow (620), projHigh (620), projUnauth (80)
 	// spanning all 5 score tiers for query "jkps" (exact/prefix/contains/pinyin/desc/comment) and > 1,000 visible hits for "批量高命中".
 	// Fixed UUIDv7 IDs ensure deterministic tie-breaks even when updated_at is intentionally shared!
-	seedBulk := func(proj definitionkit.Project, rev int64, offset, count int, grantReader bool) {
+	seedBulk := func(proj definitioncontract.Project, rev int64, offset, count int, grantReader bool) {
 		t.Helper()
 		_, err := db.ExecContext(ctx, `WITH fixture AS MATERIALIZED (
 			SELECT seed.n,

@@ -7,14 +7,14 @@ import (
 	"slices"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/viewscontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/openplatform"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/metricsfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/viewskit"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/metricsfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestRecordDetailMetricScopesOnPostgres(t *testing.T) {
@@ -31,10 +31,10 @@ func TestRecordDetailMetricScopesOnPostgres(t *testing.T) {
 	alternate.ID, alternate.Key, alternate.Name = "other-node-flow", "other-node-flow", "另一节点流程"
 	definition.Workflows = append(definition.Workflows, alternate)
 	definition.Types[0].WorkflowIDs = append(definition.Types[0].WorkflowIDs, alternate.ID)
-	count := viewskit.PanoramaMetricMeasure{ID: "count", Operation: "count"}
+	count := viewscontract.PanoramaMetricMeasure{ID: "count", Operation: "count"}
 	chart := func(key string, source configmodel.ProjectDetailMetricSource) configmodel.ProjectDetailMetricChart {
-		return configmodel.ProjectDetailMetricChart{Key: key, Name: key, Source: source, Display: viewskit.MetricChartDisplay{Type: "table"},
-			Query: viewskit.PanoramaMetricQueryInput{Measures: []viewskit.PanoramaMetricMeasure{count}}}
+		return configmodel.ProjectDetailMetricChart{Key: key, Name: key, Source: source, Display: viewscontract.MetricChartDisplay{Type: "table"},
+			Query: viewscontract.PanoramaMetricQueryInput{Measures: []viewscontract.PanoramaMetricMeasure{count}}}
 	}
 	children := configmodel.ProjectDetailMetricSource{Kind: "hierarchy_children"}
 	publicNode := configmodel.ProjectDetailMetricSource{Kind: "node_subtasks", WorkflowID: workflowID, NodeID: "intake"}
@@ -48,7 +48,7 @@ func TestRecordDetailMetricScopesOnPostgres(t *testing.T) {
 		chart("intake", publicNode), chart("build", restrictedNode),
 	}
 	fieldChart := chart("restricted-field", configmodel.ProjectDetailMetricSource{Kind: "hierarchy_children", TypeID: "open-task"})
-	fieldChart.Query.Measures = append(fieldChart.Query.Measures, viewskit.PanoramaMetricMeasure{ID: "total", Operation: "sum", ColumnID: "private-amount"})
+	fieldChart.Query.Measures = append(fieldChart.Query.Measures, viewscontract.PanoramaMetricMeasure{ID: "total", Operation: "sum", ColumnID: "private-amount"})
 	definition.Types[0].DetailMetricCharts = append(definition.Types[0].DetailMetricCharts, fieldChart)
 	definition.Types = append(definition.Types,
 		configmodel.ProjectWorkItemType{ID: "open-task", Key: "open-task", Name: "公开子任务", IsTask: true, RoleIDs: []string{"qa"},
@@ -77,20 +77,20 @@ func TestRecordDetailMetricScopesOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = repo.Definition.SetProjectMember(ctx, definitionActorForAPITest(t, admin), project.ID, reader.MemberID, "viewer")
 	must(t, err)
-	create := func(input workitemkit.CreateWorkItemInput) workitemkit.Record {
+	create := func(input workitemcontract.CreateWorkItemInput) workitemcontract.Record {
 		t.Helper()
 		record, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, input, "")
 		must(t, err)
 		return record
 	}
-	anchorInput := workitemkit.CreateWorkItemInput{TypeID: "delivery", Title: "图表所在工作项", RoleAssignments: map[string][]string{
+	anchorInput := workitemcontract.CreateWorkItemInput{TypeID: "delivery", Title: "图表所在工作项", RoleAssignments: map[string][]string{
 		"lead": {owner.MemberID}, "developer": {owner.MemberID},
 	}}
 	anchor := create(anchorInput)
 	anchorInput.Title = "同类型另一工作项"
 	otherAnchor := create(anchorInput)
-	newTask := func(title, kind, parent, node string) workitemkit.Record {
-		return create(workitemkit.CreateWorkItemInput{TypeID: kind, Title: title, OwnerID: parent, OwnerNodeID: node})
+	newTask := func(title, kind, parent, node string) workitemcontract.Record {
+		return create(workitemcontract.CreateWorkItemInput{TypeID: kind, Title: title, OwnerID: parent, OwnerNodeID: node})
 	}
 	childOne := newTask("第一直接子项", "open-task", "", "")
 	childTwo := newTask("第二直接子项", "open-task", "", "")
@@ -98,7 +98,7 @@ func TestRecordDetailMetricScopesOnPostgres(t *testing.T) {
 	hiddenChild := newTask("非参与者不可见子项", "sealed-task", "", "")
 	linked := newTask("单向关联目标", "open-task", "", "")
 	reversed := newTask("反向关联来源", "open-task", "", "")
-	guarded := create(workitemkit.CreateWorkItemInput{TypeID: "open-task", Title: "目标选择字段受限",
+	guarded := create(workitemcontract.CreateWorkItemInput{TypeID: "open-task", Title: "目标选择字段受限",
 		RoleAssignments: map[string][]string{"qa": {owner.MemberID}}, Values: map[string]json.RawMessage{"selector": json.RawMessage(`"selected"`)}})
 	intakeOne := newTask("公开节点任务甲", "open-task", anchor.ID, "intake")
 	intakeTwo := newTask("公开节点任务乙", "open-task", anchor.ID, "intake")
@@ -106,7 +106,7 @@ func TestRecordDetailMetricScopesOnPostgres(t *testing.T) {
 	build := newTask("受限节点内的公开任务", "open-task", anchor.ID, "build")
 	newTask("绑定另一工作项", "open-task", otherAnchor.ID, "intake")
 	newTask("父项直属但未绑定节点", "open-task", anchor.ID, "")
-	for _, link := range []workitemkit.Link{
+	for _, link := range []workitemcontract.Link{
 		{RelationID: "children-open", SourceID: anchor.ID, TargetID: childOne.ID},
 		{RelationID: "children-open", SourceID: anchor.ID, TargetID: childTwo.ID},
 		{RelationID: "deeper-child", SourceID: childOne.ID, TargetID: grandchild.ID},
@@ -131,7 +131,7 @@ func TestRecordDetailMetricScopesOnPostgres(t *testing.T) {
 		must(t, err)
 		result := make(map[string]metricsfixture.MetricChart, len(items))
 		for _, item := range items {
-			if !viewskit.ValidMetricChartID(item.ID) || item.Owner != (metricsfixture.MetricChartOwner{Kind: "work_item_type_detail", ID: "delivery", ProjectID: project.ID}) ||
+			if !viewscontract.ValidMetricChartID(item.ID) || item.Owner != (metricsfixture.MetricChartOwner{Kind: "work_item_type_detail", ID: "delivery", ProjectID: project.ID}) ||
 				item.Query != nil || (item.Display != nil) != item.Available {
 				t.Fatalf("detail chart metadata is not scoped: %+v", item)
 			}
@@ -202,7 +202,7 @@ func TestRecordDetailMetricScopesOnPostgres(t *testing.T) {
 	childrenPage := verify(reader, "children", childOne.ID, childTwo.ID)
 	beforeHiddenChild, err := repo.Metrics.QueryRecordDetailMetricChart(ctx, viewFixtureMetricCaller(t, reader), project.ID, anchor.ID, adminCharts["children"].ID)
 	must(t, err)
-	_, err = repo.WorkItems.CreateLink(ctx, workItemActorForAPITest(t, admin), project.ID, workitemkit.Link{RelationID: "children-sealed", SourceID: anchor.ID, TargetID: hiddenChild.ID})
+	_, err = repo.WorkItems.CreateLink(ctx, workItemActorForAPITest(t, admin), project.ID, workitemcontract.Link{RelationID: "children-sealed", SourceID: anchor.ID, TargetID: hiddenChild.ID})
 	must(t, err)
 	afterHiddenChild, err := repo.Metrics.QueryRecordDetailMetricChart(ctx, viewFixtureMetricCaller(t, reader), project.ID, anchor.ID, adminCharts["children"].ID)
 	must(t, err)
@@ -261,8 +261,8 @@ func TestRecordDetailMetricScopesOnPostgres(t *testing.T) {
 	for _, destination := range []string{alternate.ID, workflowID} {
 		parent, err := repo.WorkItems.Record(ctx, workItemActorForAPITest(t, admin), project.ID, anchor.ID)
 		must(t, err)
-		migration := workitemkit.RecordWorkflowMigrationInput{ExpectedConfigRevision: updatedConfig.Revision,
-			Records: []workitemkit.RecordWorkflowMigrationRecordInput{{RecordID: anchor.ID, ExpectedRevision: parent.WorkItemRevision, TargetWorkflowID: destination}}}
+		migration := workitemcontract.RecordWorkflowMigrationInput{ExpectedConfigRevision: updatedConfig.Revision,
+			Records: []workitemcontract.RecordWorkflowMigrationRecordInput{{RecordID: anchor.ID, ExpectedRevision: parent.WorkItemRevision, TargetWorkflowID: destination}}}
 		preview, err := repo.WorkItems.PreviewRecordWorkflowMigration(ctx, workItemActorForAPITest(t, admin), project.ID, migration)
 		must(t, err)
 		_, err = repo.WorkItems.ApplyRecordWorkflowMigration(ctx, workItemActorForAPITest(t, admin), project.ID, migration, preview.PreviewHash)

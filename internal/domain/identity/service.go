@@ -5,7 +5,7 @@ import (
 	"context"
 	"database/sql"
 
-	"ones.local/backend/internal/authz"
+	"ones.local/backend/internal/kernel/authz"
 	platformdb "ones.local/backend/internal/platform/db"
 )
 

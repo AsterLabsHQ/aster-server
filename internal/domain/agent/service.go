@@ -13,9 +13,9 @@ import (
 	"strings"
 	"time"
 
-	"ones.local/backend/internal/authz"
-	"ones.local/backend/internal/authzread"
-	"ones.local/backend/internal/notificationkit"
+	"ones.local/backend/internal/contracts/notificationcontract"
+	"ones.local/backend/internal/kernel/authz"
+	"ones.local/backend/internal/kernel/authzread"
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/platform/errs"
 	platformid "ones.local/backend/internal/platform/id"
@@ -26,7 +26,7 @@ import (
 type Service struct {
 	tx            *platformdb.TxManager
 	leases        *jobs.Store
-	notifications notificationkit.Writer
+	notifications notificationcontract.Writer
 	policy        RuntimePolicy
 }
 
@@ -56,7 +56,7 @@ func (s *Service) heartbeatSeconds() int {
 	return min(15, int(s.policy.OfflineAfter/(3*time.Second)))
 }
 
-func (s Service) WithNotifications(writer notificationkit.Writer) *Service {
+func (s Service) WithNotifications(writer notificationcontract.Writer) *Service {
 	s.notifications = writer
 	return &s
 }

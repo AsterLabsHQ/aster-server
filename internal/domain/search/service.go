@@ -7,11 +7,11 @@ import (
 	"database/sql"
 	"errors"
 
-	"ones.local/backend/internal/authz"
+	"ones.local/backend/internal/contracts/searchcontract"
+	"ones.local/backend/internal/kernel/authz"
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/platform/errs"
 	"ones.local/backend/internal/platform/validate"
-	"ones.local/backend/internal/searchkit"
 )
 
 var configIdentifier = validate.ConfigIdentifierPattern
@@ -27,12 +27,12 @@ func NewService(tx *platformdb.TxManager) *Service {
 }
 
 // Writer returns the transaction-bound search_documents writer owned by this domain.
-func (s *Service) Writer() searchkit.Writer {
+func (s *Service) Writer() searchcontract.Writer {
 	return Writer()
 }
 
 // Writer returns the stateless transaction-bound search_documents writer.
-func Writer() searchkit.Writer {
+func Writer() searchcontract.Writer {
 	return documentWriter{}
 }
 

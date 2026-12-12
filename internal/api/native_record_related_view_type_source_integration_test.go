@@ -6,13 +6,13 @@ import (
 	"slices"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/viewscontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/testworld/workitemfixture"
-	"ones.local/backend/internal/viewskit"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
+	"ones.local/backend/internal/tools/testworld/workitemfixture"
 )
 
 func TestRecordRelatedViewTypeSourceOnPostgres(t *testing.T) {
@@ -31,9 +31,9 @@ func TestRecordRelatedViewTypeSourceOnPostgres(t *testing.T) {
 	view := configmodel.ProjectDetailRelatedView{ID: viewID, Name: "缺陷汇总", Sources: []configmodel.ProjectDetailRelatedViewSource{
 		{ID: related, Name: "已关联", RelationID: relationID, Direction: "outbound"},
 		{ID: direct, Name: "同项目常规缺陷", TypeID: kind, WorkflowIDs: []string{ordinary},
-			Filter: &viewskit.RecordQueryFilter{FieldID: "include", Operator: "eq", Value: json.RawMessage(`true`)}},
+			Filter: &viewscontract.RecordQueryFilter{FieldID: "include", Operator: "eq", Value: json.RawMessage(`true`)}},
 		{ID: restricted, Name: "内部缺陷", TypeID: kind, WorkflowIDs: []string{ordinary},
-			Filter: &viewskit.RecordQueryFilter{FieldID: "internal", Operator: "eq", Value: json.RawMessage(`true`)}},
+			Filter: &viewscontract.RecordQueryFilter{FieldID: "internal", Operator: "eq", Value: json.RawMessage(`true`)}},
 	}, Columns: []configmodel.ProjectRelatedViewColumn{
 		{Kind: "title"}, {Kind: "status"},
 		{Kind: "field", ID: "rank", Name: "顺序", FieldKind: "number", Mappings: []configmodel.ProjectRelatedViewColumnMapping{
@@ -69,14 +69,14 @@ func TestRecordRelatedViewTypeSourceOnPostgres(t *testing.T) {
 	must(t, err)
 	otherProject, err := createViewFixtureProjectFromTemplate(ctx, repo, definitionActorForAPITest(t, admin), configmodel.CreateProjectInput{Name: "同空间其他项目", SpaceID: space.ID}, release)
 	must(t, err)
-	_, err = createAPITestRecord(t, repo.WorkItems, ctx, admin, otherProject.ID, workitemkit.CreateWorkItemInput{TypeID: kind, Title: "其他项目缺陷",
+	_, err = createAPITestRecord(t, repo.WorkItems, ctx, admin, otherProject.ID, workitemcontract.CreateWorkItemInput{TypeID: kind, Title: "其他项目缺陷",
 		Values: map[string]json.RawMessage{"include": json.RawMessage(`true`)}}, "")
 	must(t, err)
-	create := func(actor testworld.Actor, title, flow, at, values string) workitemkit.Record {
+	create := func(actor testworld.Actor, title, flow, at, values string) workitemcontract.Record {
 		t.Helper()
 		var fields map[string]json.RawMessage
 		must(t, json.Unmarshal([]byte(values), &fields))
-		record, err := createAPITestRecord(t, repo.WorkItems, ctx, actor, project.ID, workitemkit.CreateWorkItemInput{TypeID: kind, Title: title, Values: fields, WorkflowID: flow}, "")
+		record, err := createAPITestRecord(t, repo.WorkItems, ctx, actor, project.ID, workitemcontract.CreateWorkItemInput{TypeID: kind, Title: title, Values: fields, WorkflowID: flow}, "")
 		must(t, err)
 		_, err = db.ExecContext(ctx, `UPDATE records SET created_at = $1::timestamptz WHERE (tenant_id,project_id,id) = ($2,$3,$4)`,
 			at, admin.TenantID, project.ID, record.ID)
@@ -92,19 +92,19 @@ func TestRecordRelatedViewTypeSourceOnPostgres(t *testing.T) {
 	create(admin, "无权查看的工作项", ordinary, "2025-01-07", `{"include":true,"rank-value":100}`)
 	archived := create(editor, "已归档", ordinary, "2025-01-08", `{"include":true,"rank-value":100}`)
 	deleted := create(editor, "已删除", ordinary, "2025-01-09", `{"include":true,"rank-value":100}`)
-	for _, item := range []workitemkit.Record{linked, privateMatch} {
-		_, err = updateAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, item.ID, workitemkit.UpdateRecordTxInput{Revision: item.Revision,
+	for _, item := range []workitemcontract.Record{linked, privateMatch} {
+		_, err = updateAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, item.ID, workitemcontract.UpdateRecordTxInput{Revision: item.Revision,
 			Values: map[string]json.RawMessage{"internal": json.RawMessage(`true`)}})
 		must(t, err)
 	}
 	_, err = repo.WorkItems.SetRecordArchived(ctx, workItemActorForAPITest(t, admin), project.ID, archived.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, archived.ID), true)
 	must(t, err)
 	must(t, repo.WorkItems.DeleteRecord(ctx, workItemActorForAPITest(t, admin), project.ID, deleted.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, deleted.ID)))
-	_, err = repo.WorkItems.CreateLink(ctx, workItemActorForAPITest(t, editor), project.ID, workitemkit.CreateLinkInput{RelationID: relationID, SourceID: anchor.ID, TargetID: linked.ID})
+	_, err = repo.WorkItems.CreateLink(ctx, workItemActorForAPITest(t, editor), project.ID, workitemcontract.CreateLinkInput{RelationID: relationID, SourceID: anchor.ID, TargetID: linked.ID})
 	must(t, err)
 	read := func(actor testworld.Actor, cursor string, limit int) workitemfixture.RecordRelatedViewPage {
 		t.Helper()
-		page, err := repo.WorkItems.ReadRecordRelatedView(ctx, workItemActorForAPITest(t, actor), project.ID, anchor.ID, viewID, workitemkit.RecordPageQuery{Cursor: cursor, Limit: limit})
+		page, err := repo.WorkItems.ReadRecordRelatedView(ctx, workItemActorForAPITest(t, actor), project.ID, anchor.ID, viewID, workitemcontract.RecordPageQuery{Cursor: cursor, Limit: limit})
 		must(t, err)
 		return page
 	}
@@ -124,8 +124,8 @@ func TestRecordRelatedViewTypeSourceOnPostgres(t *testing.T) {
 	}) {
 		t.Fatalf("authorized reads failed to match the private condition or project the private field: %+v", allowed)
 	}
-	query := workitemfixture.RecordRelatedViewQuery{RecordPageQuery: workitemkit.RecordPageQuery{Limit: 1}, SortColumnID: "rank", SortDirection: "desc", GroupColumnID: "status",
-		Filter: &viewskit.RecordQueryFilter{FieldID: "rank", Operator: "gte", Value: json.RawMessage(`20`)}}
+	query := workitemfixture.RecordRelatedViewQuery{RecordPageQuery: workitemcontract.RecordPageQuery{Limit: 1}, SortColumnID: "rank", SortDirection: "desc", GroupColumnID: "status",
+		Filter: &viewscontract.RecordQueryFilter{FieldID: "rank", Operator: "gte", Value: json.RawMessage(`20`)}}
 	queried, err := repo.WorkItems.QueryRecordRelatedView(ctx, workItemActorForAPITest(t, editor), project.ID, anchor.ID, viewID, query)
 	must(t, err)
 	if len(queried.Items) != 1 || queried.Items[0].RecordID != anchor.ID || queried.Items[0].GroupLabel != "待处理" || queried.NextCursor == "" ||
@@ -150,8 +150,8 @@ func TestRecordRelatedViewTypeSourceOnPostgres(t *testing.T) {
 	_, err = repo.WorkItems.BatchCreateRecordLinksFromView(ctx, workItemActorForAPITest(t, editor), project.ID, anchor.ID, guard, []string{unlinked.ID})
 	requireDomainError(t, err, http.StatusNotFound, "record_link_view_not_found")
 	const deniedTitle = "不得通过查询来源创建"
-	_, err = createAPITestRecord(t, repo.WorkItems, ctx, editor, project.ID, workitemkit.CreateWorkItemInput{TypeID: kind, Title: deniedTitle,
-		ExpectedConfigRevision: &guard.ExpectedConfigRevision, InitialLinks: []workitemkit.CreateRecordInitialLink{{
+	_, err = createAPITestRecord(t, repo.WorkItems, ctx, editor, project.ID, workitemcontract.CreateWorkItemInput{TypeID: kind, Title: deniedTitle,
+		ExpectedConfigRevision: &guard.ExpectedConfigRevision, InitialLinks: []workitemcontract.CreateRecordInitialLink{{
 			RelationID: relationID, RecordID: anchor.ID, Direction: "reverse", ViewID: viewID, SourceID: direct,
 			ExpectedFormID: guard.ExpectedFormID, ExpectedAnchorRevision: guard.ExpectedAnchorRevision,
 		}},

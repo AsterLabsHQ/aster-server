@@ -8,93 +8,93 @@ import (
 	"slices"
 	"strings"
 
-	"ones.local/backend/internal/crossspacekit"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/crossspacecontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/errs"
 )
 
 // PrepareCrossSpaceDraftCandidateForm binds candidate evaluations to the actor's
 // current target project and the admitted draft field and path inputs.
-func PrepareCrossSpaceDraftCandidateForm(ctx context.Context, tx *sql.Tx, subject crossspacekit.Actor, projectID, typeID string, scopes crossspacekit.CandidateScopeEvaluator) (crossspacekit.DraftCandidateForm, error) {
+func PrepareCrossSpaceDraftCandidateForm(ctx context.Context, tx *sql.Tx, subject crossspacecontract.Actor, projectID, typeID string, scopes crossspacecontract.CandidateScopeEvaluator) (crossspacecontract.DraftCandidateForm, error) {
 	actor, err := crossSpaceWorkItemActor(subject)
 	if err != nil {
-		return crossspacekit.DraftCandidateForm{}, err
+		return crossspacecontract.DraftCandidateForm{}, err
 	}
 	revision, _, err := authorizeRecordForm(ctx, tx, actor, projectID, true)
 	if err != nil {
-		return crossspacekit.DraftCandidateForm{}, err
+		return crossspacecontract.DraftCandidateForm{}, err
 	}
 	if actor.IsApplication() {
 		if err := appInstallationAccess(ctx, tx, actor, applicationScopeWorkItemsRead, false); err != nil {
-			return crossspacekit.DraftCandidateForm{}, err
+			return crossspacecontract.DraftCandidateForm{}, err
 		}
 	}
 	access, err := loadRecordAccess(ctx, tx, actor, projectID)
 	if err != nil {
-		return crossspacekit.DraftCandidateForm{}, err
+		return crossspacecontract.DraftCandidateForm{}, err
 	}
 	_, workflowJSON, err := access.loadCreatableRecordTypeWithWorkflow(ctx, typeID, false)
 	if err != nil {
-		return crossspacekit.DraftCandidateForm{}, err
+		return crossspacecontract.DraftCandidateForm{}, err
 	}
 	definition, err := loadProjectDefinition(ctx, tx, actor.TenantID(), projectID, revision)
 	if err != nil {
-		return crossspacekit.DraftCandidateForm{}, err
+		return crossspacecontract.DraftCandidateForm{}, err
 	}
 	kind, err := configuredProjectType(definition, typeID)
 	if err != nil {
-		return crossspacekit.DraftCandidateForm{}, err
+		return crossspacecontract.DraftCandidateForm{}, err
 	}
 
-	return crossspacekit.DraftCandidateForm{
+	return crossspacecontract.DraftCandidateForm{
 		Revision: revision, DefaultWorkflowID: kind.DefaultWorkflowID, WorkflowIDs: kind.WorkflowIDs, Fields: kind.CrossSpaceFields,
-		PrepareSource: func(ctx context.Context, workflowID, businessLineID, title string, draftValues map[string]json.RawMessage) (crossspacekit.DraftCandidateSource, error) {
+		PrepareSource: func(ctx context.Context, workflowID, businessLineID, title string, draftValues map[string]json.RawMessage) (crossspacecontract.DraftCandidateSource, error) {
 			anchor, err := newCrossSpaceFieldAnchor(ctx, access, typeID, workflowID)
 			if err != nil {
-				return crossspacekit.DraftCandidateSource{}, err
+				return crossspacecontract.DraftCandidateSource{}, err
 			}
 			if businessLineID != "" {
 				if _, _, err := readActiveBusinessLineRouting(ctx, tx, actor.TenantID(), anchor.SpaceID, businessLineID); err != nil {
 					var domain *errs.Error
 					if errors.As(err, &domain) && domain.Code == "invalid_business_line" {
-						return crossspacekit.DraftCandidateSource{}, crossSpaceLinkUnavailable()
+						return crossspacecontract.DraftCandidateSource{}, crossSpaceLinkUnavailable()
 					}
-					return crossspacekit.DraftCandidateSource{}, err
+					return crossspacecontract.DraftCandidateSource{}, err
 				}
 			}
 			anchor.businessLineID, anchor.Title = businessLineID, title
 			anchor.draftValues, err = crossSpaceCandidateDraftValues(ctx, access, definition, kind, draftValues)
 			if err != nil {
-				return crossspacekit.DraftCandidateSource{}, err
+				return crossspacecontract.DraftCandidateSource{}, err
 			}
 			if workflowID == "" {
 				workflow, err := decodeWorkflow(workflowJSON)
 				if err != nil {
-					return crossspacekit.DraftCandidateSource{}, err
+					return crossspacecontract.DraftCandidateSource{}, err
 				}
 				anchor.Status = workflow.InitialStatusID
 			} else {
 				index := slices.IndexFunc(definition.Workflows, func(workflow configmodel.ProjectWorkflow) bool { return workflow.ID == workflowID })
 				if index < 0 {
-					return crossspacekit.DraftCandidateSource{}, crossSpaceLinkUnavailable()
+					return crossspacecontract.DraftCandidateSource{}, crossSpaceLinkUnavailable()
 				}
 				anchor.Status = definition.Workflows[index].InitialStatusID
 			}
 
-			return crossspacekit.DraftCandidateSource{
+			return crossspacecontract.DraftCandidateSource{
 				SpaceID: anchor.SpaceID, ProjectID: anchor.ProjectID, TypeID: anchor.TypeID, WorkflowID: anchor.flowKey,
 				Status: anchor.Status, Title: anchor.Title, BusinessLineID: anchor.businessLineID, DraftValues: anchor.draftValues,
 			}, nil
 		},
-		LoadPathLinks: func(ctx context.Context, source crossspacekit.DraftCandidateSource, bindings map[string]string, relationID string, links map[string][]crossspacekit.CrossSpaceFieldValue) ([]byte, error) {
+		LoadPathLinks: func(ctx context.Context, source crossspacecontract.DraftCandidateSource, bindings map[string]string, relationID string, links map[string][]crossspacecontract.CrossSpaceFieldValue) ([]byte, error) {
 			return crossSpaceDraftPathLinks(ctx, access, crossSpaceDraftCandidateAnchor(source), kind, bindings, relationID, links, scopes)
 		},
 	}, nil
 }
 
-func crossSpaceDraftCandidateAnchor(source crossspacekit.DraftCandidateSource) crossSpaceLinkRecord {
+func crossSpaceDraftCandidateAnchor(source crossspacecontract.DraftCandidateSource) crossSpaceLinkRecord {
 	return crossSpaceLinkRecord{
-		CrossSpaceRecordEndpoint: crossspacekit.CrossSpaceRecordEndpoint{
+		CrossSpaceRecordEndpoint: crossspacecontract.CrossSpaceRecordEndpoint{
 			RecordLinkEndpoint: RecordLinkEndpoint{TypeID: source.TypeID, Title: source.Title, Status: source.Status},
 			ProjectID:          source.ProjectID, SpaceID: source.SpaceID,
 		},
@@ -171,11 +171,11 @@ func crossSpaceCandidateDraftValues(ctx context.Context, access recordAccess, co
 }
 
 func crossSpaceDraftPathLinks(ctx context.Context, access recordAccess, anchor crossSpaceLinkRecord, kind configmodel.ProjectWorkItemType,
-	bindings map[string]string, queriedRelation string, values map[string][]crossspacekit.CrossSpaceFieldValue, scopes crossspacekit.CandidateScopeEvaluator) ([]byte, error) {
+	bindings map[string]string, queriedRelation string, values map[string][]crossspacecontract.CrossSpaceFieldValue, scopes crossspacecontract.CandidateScopeEvaluator) ([]byte, error) {
 	if len(values) == 0 {
 		return nil, nil
 	}
-	witnesses := make(map[string][]crossspacekit.CrossSpaceFieldValue)
+	witnesses := make(map[string][]crossspacecontract.CrossSpaceFieldValue)
 	for _, field := range kind.CrossSpaceFields {
 		inputs := values[field.ID]
 		relationID := bindings[field.ID]
@@ -215,8 +215,8 @@ func isCrossSpaceDraftPathDenial(err error) bool {
 	return errors.As(err, &domain) && (domain.Status == 403 || domain.Status == 404)
 }
 
-func checkCrossSpaceDraftPathWitness(ctx context.Context, access recordAccess, anchor crossSpaceLinkRecord, peerEndpoint crossspacekit.CrossSpaceRelationEndpoint,
-	relationID string, peerMax *int, outbound bool, input crossspacekit.CrossSpaceFieldValue, scopes crossspacekit.CandidateScopeEvaluator) error {
+func checkCrossSpaceDraftPathWitness(ctx context.Context, access recordAccess, anchor crossSpaceLinkRecord, peerEndpoint crossspacecontract.CrossSpaceRelationEndpoint,
+	relationID string, peerMax *int, outbound bool, input crossspacecontract.CrossSpaceFieldValue, scopes crossspacecontract.CandidateScopeEvaluator) error {
 	actor, tx := access.actor, access.tx
 	revision, editor, err := authorizeRecordForm(ctx, tx, actor, input.ProjectID, true)
 	if err != nil {

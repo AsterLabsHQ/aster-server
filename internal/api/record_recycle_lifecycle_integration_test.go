@@ -8,15 +8,15 @@ import (
 	"strings"
 	"testing"
 
-	"ones.local/backend/internal/crossspacekit"
-	"ones.local/backend/internal/definitionkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
-	"ones.local/backend/internal/planningkit"
+	"ones.local/backend/internal/contracts/crossspacecontract"
+	"ones.local/backend/internal/contracts/definitioncontract"
+	"ones.local/backend/internal/contracts/planningcontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestRecordRecycleBinOnPostgres(t *testing.T) {
@@ -39,10 +39,10 @@ func TestRecordRecycleBinOnPostgres(t *testing.T) {
 		must(t, err)
 	}
 	assetMinutes := 40
-	assetInput := workitemkit.CreateWorkItemInput{
+	assetInput := workitemcontract.CreateWorkItemInput{
 		TypeID: "asset", Title: "准备删除的素材", AssigneeIDs: []string{editor.MemberID},
 		Values:   map[string]json.RawMessage{"asset_class": json.RawMessage(`"character"`)},
-		Schedule: &workitemkit.Schedule{StartDate: "2026-12-01", EstimateMinutes: &assetMinutes},
+		Schedule: &workitemcontract.Schedule{StartDate: "2026-12-01", EstimateMinutes: &assetMinutes},
 	}
 	asset, err := world.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, assetInput, "")
 	must(t, err)
@@ -51,9 +51,9 @@ func TestRecordRecycleBinOnPostgres(t *testing.T) {
 	must(t, err)
 	archived, err = world.WorkItems.SetRecordArchived(ctx, workItemActorForAPITest(t, admin), project.ID, archived.ID, lifecycleFixtureRevision(t, world, admin, project.ID, archived.ID), true)
 	must(t, err)
-	shot, err := world.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, workitemkit.CreateWorkItemInput{TypeID: "shot", Title: "引用待删素材的镜头"}, "")
+	shot, err := world.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, workitemcontract.CreateWorkItemInput{TypeID: "shot", Title: "引用待删素材的镜头"}, "")
 	must(t, err)
-	_, err = world.WorkItems.CreateLink(ctx, workItemActorForAPITest(t, admin), project.ID, workitemkit.Link{RelationID: "cast", SourceID: shot.ID, TargetID: asset.ID})
+	_, err = world.WorkItems.CreateLink(ctx, workItemActorForAPITest(t, admin), project.ID, workitemcontract.Link{RelationID: "cast", SourceID: shot.ID, TargetID: asset.ID})
 	must(t, err)
 
 	app := testworld.Actor{TenantID: admin.TenantID, AppID: "fixture-app", InstallationID: "fixture-installation"}
@@ -68,12 +68,12 @@ func TestRecordRecycleBinOnPostgres(t *testing.T) {
 		{foreign, http.StatusNotFound, "project_not_found"},
 	} {
 		requireDomainError(t, world.WorkItems.DeleteRecord(ctx, workItemActorForAPITest(t, denied.actor), project.ID, asset.ID, lifecycleFixtureRevision(t, world, denied.actor, project.ID, asset.ID)), denied.status, denied.code)
-		_, err = world.WorkItems.RecordRecycleBin(ctx, workItemActorForAPITest(t, denied.actor), project.ID, workitemkit.RecordPageQuery{})
+		_, err = world.WorkItems.RecordRecycleBin(ctx, workItemActorForAPITest(t, denied.actor), project.ID, workitemcontract.RecordPageQuery{})
 		requireDomainError(t, err, denied.status, denied.code)
 		_, err = world.WorkItems.RestoreRecordFromRecycleBin(ctx, workItemActorForAPITest(t, denied.actor), project.ID, asset.ID, unmatchedWorkItemRevision)
 		requireDomainError(t, err, denied.status, denied.code)
 	}
-	editorPage, err := world.WorkItems.RecordRecycleBin(ctx, workItemActorForAPITest(t, editor), project.ID, workitemkit.RecordPageQuery{})
+	editorPage, err := world.WorkItems.RecordRecycleBin(ctx, workItemActorForAPITest(t, editor), project.ID, workitemcontract.RecordPageQuery{})
 	must(t, err)
 	if len(editorPage.Items) != 0 || editorPage.NextCursor != "" {
 		t.Fatalf("editor unexpectedly sees recycle entries: %+v", editorPage)
@@ -91,18 +91,18 @@ func TestRecordRecycleBinOnPostgres(t *testing.T) {
 	requireDomainError(t, world.WorkItems.DeleteRecord(ctx, workItemActorForAPITest(t, admin), project.ID, asset.ID, unmatchedWorkItemRevision), http.StatusNotFound, "record_not_found")
 	_, err = world.WorkItems.Record(ctx, workItemActorForAPITest(t, admin), project.ID, asset.ID)
 	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
-	archivePage, err := world.WorkItems.ArchivedRecords(ctx, workItemActorForAPITest(t, admin), project.ID, workitemkit.RecordPageQuery{})
+	archivePage, err := world.WorkItems.ArchivedRecords(ctx, workItemActorForAPITest(t, admin), project.ID, workitemcontract.RecordPageQuery{})
 	must(t, err)
 	if len(archivePage.Items) != 0 {
 		t.Fatalf("an archived tombstone was in the ordinary archive: %+v", archivePage.Items)
 	}
-	links, err := world.WorkItems.ListRecordLinks(ctx, workItemActorForAPITest(t, admin), project.ID, shot.ID, workitemkit.RecordLinkQueryInput{})
+	links, err := world.WorkItems.ListRecordLinks(ctx, workItemActorForAPITest(t, admin), project.ID, shot.ID, workitemcontract.RecordLinkQueryInput{})
 	must(t, err)
 	if len(links.Items) != 0 {
 		t.Fatalf("ordinary link exposed a deleted endpoint: %+v", links.Items)
 	}
 
-	assertEntry := func(t *testing.T, projectID string, entry workitemkit.RecordRecycleBinEntry, record workitemkit.Record, revision int64) {
+	assertEntry := func(t *testing.T, projectID string, entry workitemcontract.RecordRecycleBinEntry, record workitemcontract.Record, revision int64) {
 		t.Helper()
 		var storedRevision int64
 		must(t, db.QueryRowContext(t.Context(), `SELECT revision FROM records WHERE (tenant_id,project_id,id)=($1,$2,$3)`,
@@ -114,13 +114,13 @@ func TestRecordRecycleBinOnPostgres(t *testing.T) {
 			t.Fatalf("incorrect recycle entry for %s revision %d: %+v", record.ID, revision, entry)
 		}
 	}
-	first, err := world.WorkItems.RecordRecycleBin(ctx, workItemActorForAPITest(t, admin), project.ID, workitemkit.RecordPageQuery{Limit: 1})
+	first, err := world.WorkItems.RecordRecycleBin(ctx, workItemActorForAPITest(t, admin), project.ID, workitemcontract.RecordPageQuery{Limit: 1})
 	must(t, err)
 	if len(first.Items) != 1 || first.NextCursor == "" {
 		t.Fatalf("recycle list did not paginate: %+v", first)
 	}
 	assertEntry(t, project.ID, first.Items[0], archived, archived.Revision+1)
-	second, err := world.WorkItems.RecordRecycleBin(ctx, workItemActorForAPITest(t, admin), project.ID, workitemkit.RecordPageQuery{Limit: 1, Cursor: first.NextCursor})
+	second, err := world.WorkItems.RecordRecycleBin(ctx, workItemActorForAPITest(t, admin), project.ID, workitemcontract.RecordPageQuery{Limit: 1, Cursor: first.NextCursor})
 	must(t, err)
 	if len(second.Items) != 1 || second.NextCursor != "" {
 		t.Fatalf("unexpected second recycle page: %+v", second)
@@ -130,10 +130,10 @@ func TestRecordRecycleBinOnPostgres(t *testing.T) {
 		actor     testworld.Actor
 		projectID string
 	}{{admin, otherProject.ID}, {otherAdmin, project.ID}} {
-		_, err = world.WorkItems.RecordRecycleBin(ctx, workItemActorForAPITest(t, denied.actor), denied.projectID, workitemkit.RecordPageQuery{Cursor: first.NextCursor})
+		_, err = world.WorkItems.RecordRecycleBin(ctx, workItemActorForAPITest(t, denied.actor), denied.projectID, workitemcontract.RecordPageQuery{Cursor: first.NextCursor})
 		requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
 	}
-	_, err = world.WorkItems.RecordRecycleBin(ctx, workItemActorForAPITest(t, admin), project.ID, workitemkit.RecordPageQuery{Limit: 101})
+	_, err = world.WorkItems.RecordRecycleBin(ctx, workItemActorForAPITest(t, admin), project.ID, workitemcontract.RecordPageQuery{Limit: 101})
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_limit")
 	_, err = world.WorkItems.RestoreRecordFromRecycleBin(ctx, workItemActorForAPITest(t, admin), project.ID, asset.ID, unmatchedWorkItemRevision)
 	requireDomainError(t, err, http.StatusConflict, "stale_revision")
@@ -146,7 +146,7 @@ func TestRecordRecycleBinOnPostgres(t *testing.T) {
 	if !recovered.DeletedAt.Equal(second.Items[0].DeletedAt) {
 		t.Fatalf("recovery changed the receipt's deletion timestamp: %+v", recovered)
 	}
-	links, err = world.WorkItems.ListRecordLinks(ctx, workItemActorForAPITest(t, admin), project.ID, shot.ID, workitemkit.RecordLinkQueryInput{})
+	links, err = world.WorkItems.ListRecordLinks(ctx, workItemActorForAPITest(t, admin), project.ID, shot.ID, workitemcontract.RecordLinkQueryInput{})
 	must(t, err)
 	if len(links.Items) != 1 || links.Items[0].Record.ID != asset.ID {
 		t.Fatalf("recovery lost the original link: %+v", links.Items)
@@ -162,13 +162,13 @@ func TestRecordRecycleBinOnPostgres(t *testing.T) {
 	backToArchive, err := world.WorkItems.RestoreRecordFromRecycleBin(ctx, workItemActorForAPITest(t, admin), project.ID, archived.ID, recycleFixtureRevision(t, world, admin, project.ID, archived.ID))
 	must(t, err)
 	assertEntry(t, project.ID, backToArchive, archived, archived.Revision+2)
-	archivePage, err = world.WorkItems.ArchivedRecords(ctx, workItemActorForAPITest(t, admin), project.ID, workitemkit.RecordPageQuery{})
+	archivePage, err = world.WorkItems.ArchivedRecords(ctx, workItemActorForAPITest(t, admin), project.ID, workitemcontract.RecordPageQuery{})
 	must(t, err)
 	if len(archivePage.Items) != 1 || archivePage.Items[0].ID != archived.ID || archivePage.Items[0].ArchivedAt == nil ||
 		!archivePage.Items[0].ArchivedAt.Equal(*archived.ArchivedAt) {
 		t.Fatalf("recovering into the archive lost the original state: %+v", archivePage.Items)
 	}
-	empty, err := world.WorkItems.RecordRecycleBin(ctx, workItemActorForAPITest(t, admin), project.ID, workitemkit.RecordPageQuery{})
+	empty, err := world.WorkItems.RecordRecycleBin(ctx, workItemActorForAPITest(t, admin), project.ID, workitemcontract.RecordPageQuery{})
 	must(t, err)
 	if len(empty.Items) != 0 || empty.NextCursor != "" {
 		t.Fatalf("recovered work items remained in the recycle bin: %+v", empty)
@@ -243,7 +243,7 @@ func TestRecordRecycleBinOnPostgres(t *testing.T) {
 
 		_, err = world.WorkItems.Record(ctx, workItemActorForAPITest(t, admin), project.ID, item.ID)
 		requireDomainError(t, err, http.StatusNotFound, "record_not_found")
-		page, err := world.WorkItems.RecordRecycleBin(ctx, workItemActorForAPITest(t, admin), project.ID, workitemkit.RecordPageQuery{})
+		page, err := world.WorkItems.RecordRecycleBin(ctx, workItemActorForAPITest(t, admin), project.ID, workitemcontract.RecordPageQuery{})
 		must(t, err)
 		if len(page.Items) != 1 {
 			t.Fatalf("membership cleanup must retain the tombstone: %+v", page.Items)
@@ -272,12 +272,12 @@ func TestRecordRecycleBinDependencyBlocksOnPostgres(t *testing.T) {
 	admin := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID}
 	project, err := createAPITestProjectInOwnSpace(t, world, admin, configmodel.CreateProjectInput{Name: "回收站依赖", TemplateID: "software"})
 	must(t, err)
-	parent, err := world.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, workitemkit.CreateWorkItemInput{TypeID: "requirement", Title: "拥有子任务的需求"}, "")
+	parent, err := world.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, workitemcontract.CreateWorkItemInput{TypeID: "requirement", Title: "拥有子任务的需求"}, "")
 	must(t, err)
-	pack, err := world.Planning.ApplyTaskTemplate(ctx, planningActorForAPITest(t, admin), project.ID, parent.ID, "requirement_delivery", planningkit.CreateTaskTemplateApplyInput{})
+	pack, err := world.Planning.ApplyTaskTemplate(ctx, planningActorForAPITest(t, admin), project.ID, parent.ID, "requirement_delivery", planningcontract.CreateTaskTemplateApplyInput{})
 	must(t, err)
 	predecessor, successor := pack.Items[0], pack.Items[1]
-	assertBlocked := func(record workitemkit.Record) {
+	assertBlocked := func(record workitemcontract.Record) {
 		t.Helper()
 		requireDomainError(t, world.WorkItems.DeleteRecord(ctx, workItemActorForAPITest(t, admin), project.ID, record.ID, lifecycleFixtureRevision(t, world, admin, project.ID, record.ID)), http.StatusConflict, "record_delete_blocked")
 	}
@@ -290,12 +290,12 @@ func TestRecordRecycleBinDependencyBlocksOnPostgres(t *testing.T) {
 	predecessor, err = world.WorkItems.SetRecordArchived(ctx, workItemActorForAPITest(t, admin), project.ID, predecessor.ID, lifecycleFixtureRevision(t, world, admin, project.ID, predecessor.ID), true)
 	must(t, err)
 	assertBlocked(parent)
-	page, err := world.WorkItems.RecordRecycleBin(ctx, workItemActorForAPITest(t, admin), project.ID, workitemkit.RecordPageQuery{})
+	page, err := world.WorkItems.RecordRecycleBin(ctx, workItemActorForAPITest(t, admin), project.ID, workitemcontract.RecordPageQuery{})
 	must(t, err)
 	if len(page.Items) != 0 {
 		t.Fatalf("blocked deletion wrote tombstones: %+v", page.Items)
 	}
-	for _, record := range []workitemkit.Record{successor, predecessor, parent} {
+	for _, record := range []workitemcontract.Record{successor, predecessor, parent} {
 		must(t, world.WorkItems.DeleteRecord(ctx, workItemActorForAPITest(t, admin), project.ID, record.ID, lifecycleFixtureRevision(t, world, admin, project.ID, record.ID)))
 	}
 	_, err = world.WorkItems.RestoreRecordFromRecycleBin(ctx, workItemActorForAPITest(t, admin), project.ID, successor.ID, recycleFixtureRevision(t, world, admin, project.ID, successor.ID))
@@ -306,7 +306,7 @@ func TestRecordRecycleBinDependencyBlocksOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = world.WorkItems.RestoreRecordFromRecycleBin(ctx, workItemActorForAPITest(t, admin), project.ID, successor.ID, recycleFixtureRevision(t, world, admin, project.ID, successor.ID))
 	requireDomainError(t, err, http.StatusConflict, "record_restore_blocked")
-	for _, record := range []workitemkit.Record{predecessor, successor} {
+	for _, record := range []workitemcontract.Record{predecessor, successor} {
 		recoverEntry, err := world.WorkItems.RestoreRecordFromRecycleBin(ctx, workItemActorForAPITest(t, admin), project.ID, record.ID, recycleFixtureRevision(t, world, admin, project.ID, record.ID))
 		must(t, err)
 		if recoverEntry.ArchivedAt == nil || !recoverEntry.ArchivedAt.Equal(*record.ArchivedAt) {
@@ -319,12 +319,12 @@ func TestRecordRecycleBinDependencyBlocksOnPostgres(t *testing.T) {
 		space, err := world.Definition.CreateSpace(ctx, definitionActorForAPITest(t, admin), "回收站流程空间")
 		must(t, err)
 		release := publishAPITestTemplate(t, world, admin, space.ID, projectfixture.NodeFlowDefinition())
-		create := func(name string) (definitionkit.Project, workitemkit.Record) {
+		create := func(name string) (definitioncontract.Project, workitemcontract.Record) {
 			t.Helper()
 			project, err := createAPITestProjectFromTemplate(t, ctx, world, admin, configmodel.CreateProjectInput{
 				Name: name, SpaceID: space.ID}, release)
 			must(t, err)
-			record, err := world.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, workitemkit.CreateWorkItemInput{
+			record, err := world.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, workitemcontract.CreateWorkItemInput{
 				Title: name, TypeID: "delivery", RoleAssignments: map[string][]string{
 					"lead": {admin.MemberID}, "developer": {admin.MemberID}, "qa": {admin.MemberID},
 				},
@@ -339,9 +339,9 @@ func TestRecordRecycleBinDependencyBlocksOnPostgres(t *testing.T) {
 		if beforeFlow.WorkflowID == "" || len(beforeFlow.Attempts) == 0 {
 			t.Fatalf("fixture needs a pinned workflow and an existing attempt: %+v", beforeFlow)
 		}
-		dependency := planningkit.UpdateCrossProjectPlanDependencyInput{
+		dependency := planningcontract.UpdateCrossProjectPlanDependencyInput{
 			TargetID: "node:" + target.ID + ":build", Revision: notificationPlanActivityRevision(t, world, admin, targetProject.ID, target.ID, "node:"+target.ID+":build"), Kind: "finish_to_finish",
-			Predecessor: planningkit.CrossProjectPlanEndpoint{
+			Predecessor: planningcontract.CrossProjectPlanEndpoint{
 				ProjectID: sourceProject.ID, RootRecordID: source.ID, ActivityID: "node:" + source.ID + ":intake",
 			},
 		}
@@ -369,19 +369,19 @@ func TestRecordRecycleBinDependencyBlocksOnPostgres(t *testing.T) {
 		ctx := t.Context()
 		sourceProject := createLifecycleLinkProject(t, world, admin, "跨空间回收来源")
 		targetProject := createLifecycleLinkProject(t, world, admin, "跨空间回收目标")
-		source, err := world.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, admin), sourceProject.ID, workitemkit.CreateWorkItemInput{TypeID: "bug", Title: "跨空间上游", WorkflowID: "regular"}, "")
+		source, err := world.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, admin), sourceProject.ID, workitemcontract.CreateWorkItemInput{TypeID: "bug", Title: "跨空间上游", WorkflowID: "regular"}, "")
 		must(t, err)
-		target, err := world.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, admin), targetProject.ID, workitemkit.CreateWorkItemInput{TypeID: "bug", Title: "跨空间下游", WorkflowID: "regular"}, "")
+		target, err := world.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, admin), targetProject.ID, workitemcontract.CreateWorkItemInput{TypeID: "bug", Title: "跨空间下游", WorkflowID: "regular"}, "")
 		must(t, err)
-		relation, err := crossSpace.CreateCrossSpaceRelation(ctx, notificationCrossSpaceActor(admin), sourceProject.SpaceID, crossspacekit.CreateCrossSpaceRelationInput{
+		relation, err := crossSpace.CreateCrossSpaceRelation(ctx, notificationCrossSpaceActor(admin), sourceProject.SpaceID, crossspacecontract.CreateCrossSpaceRelationInput{
 			Name: "下游关系", ReverseName: "上游关系",
-			Source: crossspacekit.CrossSpaceRelationEndpoint{SpaceID: sourceProject.SpaceID, ProjectID: sourceProject.ID, TypeID: "bug", WorkflowIDs: []string{"regular"}},
-			Target: crossspacekit.CrossSpaceRelationEndpoint{SpaceID: targetProject.SpaceID, ProjectID: targetProject.ID, TypeID: "bug", WorkflowIDs: []string{"regular"}},
+			Source: crossspacecontract.CrossSpaceRelationEndpoint{SpaceID: sourceProject.SpaceID, ProjectID: sourceProject.ID, TypeID: "bug", WorkflowIDs: []string{"regular"}},
+			Target: crossspacecontract.CrossSpaceRelationEndpoint{SpaceID: targetProject.SpaceID, ProjectID: targetProject.ID, TypeID: "bug", WorkflowIDs: []string{"regular"}},
 		})
 		must(t, err)
 		relation, err = crossSpace.AcceptCrossSpaceRelation(ctx, notificationCrossSpaceActor(admin), targetProject.SpaceID, relation.ID, relation.Revision)
 		must(t, err)
-		link, err := crossSpace.CreateCrossSpaceRecordLink(ctx, notificationCrossSpaceActor(admin), sourceProject.ID, source.ID, crossspacekit.CreateCrossSpaceRecordLinkInput{
+		link, err := crossSpace.CreateCrossSpaceRecordLink(ctx, notificationCrossSpaceActor(admin), sourceProject.ID, source.ID, crossspacecontract.CreateCrossSpaceRecordLinkInput{
 			RelationID: relation.ID, TargetProjectID: targetProject.ID, TargetRecordID: target.ID,
 		})
 		must(t, err)
@@ -392,7 +392,7 @@ func TestRecordRecycleBinDependencyBlocksOnPostgres(t *testing.T) {
 	})
 }
 
-func createLifecycleLinkProject(t *testing.T, world *projectfixture.World, actor testworld.Actor, name string) definitionkit.Project {
+func createLifecycleLinkProject(t *testing.T, world *projectfixture.World, actor testworld.Actor, name string) definitioncontract.Project {
 	t.Helper()
 	ctx, caller := t.Context(), definitionActorForAPITest(t, actor)
 	space, err := world.Definition.CreateSpace(ctx, caller, name)

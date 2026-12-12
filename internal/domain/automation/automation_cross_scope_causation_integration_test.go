@@ -6,16 +6,16 @@ import (
 	"strings"
 	"testing"
 
-	"ones.local/backend/internal/automationkit"
-	"ones.local/backend/internal/crossspacekit"
-	"ones.local/backend/internal/definitionkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
-	"ones.local/backend/internal/planningkit"
+	"ones.local/backend/internal/contracts/automationcontract"
+	"ones.local/backend/internal/contracts/crossspacecontract"
+	"ones.local/backend/internal/contracts/definitioncontract"
+	"ones.local/backend/internal/contracts/planningcontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 const (
@@ -37,8 +37,8 @@ type crossScopeCauseFixture struct {
 	owner testworld.Actor
 }
 
-func planningActor(actor testworld.Actor) planningkit.Actor {
-	return planningkit.Actor{Subject: actorSubject(actor), RequestID: actor.RequestID}
+func planningActor(actor testworld.Actor) planningcontract.Actor {
+	return planningcontract.Actor{Subject: actorSubject(actor), RequestID: actor.RequestID}
 }
 
 func newCrossScopeCauseFixture(t *testing.T) crossScopeCauseFixture {
@@ -80,37 +80,37 @@ func (f crossScopeCauseFixture) release(t *testing.T, name string) (string, conf
 	return space.ID, release
 }
 
-func (f crossScopeCauseFixture) project(t *testing.T, spaceID string, template configmodel.Template, name string) definitionkit.Project {
+func (f crossScopeCauseFixture) project(t *testing.T, spaceID string, template configmodel.Template, name string) definitioncontract.Project {
 	t.Helper()
 	project, err := f.world.Definition.CreateProject(t.Context(), definitionActor(f.owner), configmodel.CreateProjectInput{Name: name, SpaceID: spaceID, TemplateID: template.ID, TemplateRevision: template.Revision})
 	must(t, err)
 	return project
 }
 
-func (f crossScopeCauseFixture) rules(t *testing.T, upstream definitionkit.Project, targetType string, targets ...definitionkit.Project) {
+func (f crossScopeCauseFixture) rules(t *testing.T, upstream definitioncontract.Project, targetType string, targets ...definitioncontract.Project) {
 	t.Helper()
 	ctx := t.Context()
 	credential := installStatusAutomationApp(t, f.world, f.owner, upstream)
 	installationID := credential.Installation.ID
-	_, err := f.world.Automation.PutAutomationRule(ctx, automationActor(f.owner), upstream.ID, causeUpstream, automationkit.AutomationRuleInput{Name: "关闭部署", InstallationID: installationID, Enabled: true,
-		Trigger: automationkit.AutomationTrigger{EventType: "work_item.updated", TypeID: causeTaskKind},
-		Action:  automationkit.AutomationAction{Kind: "transition_status", WorkflowID: causeTaskFlow, FromStatusID: "active", ToStatusID: "done"},
+	_, err := f.world.Automation.PutAutomationRule(ctx, automationActor(f.owner), upstream.ID, causeUpstream, automationcontract.AutomationRuleInput{Name: "关闭部署", InstallationID: installationID, Enabled: true,
+		Trigger: automationcontract.AutomationTrigger{EventType: "work_item.updated", TypeID: causeTaskKind},
+		Action:  automationcontract.AutomationAction{Kind: "transition_status", WorkflowID: causeTaskFlow, FromStatusID: "active", ToStatusID: "done"},
 	})
 	must(t, err)
 	for _, target := range targets {
 		_, err := f.world.OpenPlatform.SetApplicationProjectGrant(ctx, actorSubject(f.owner), f.owner.RequestID, installationID, target.ID, "editor")
 		must(t, err)
-		_, err = f.world.Automation.PutAutomationRule(ctx, automationActor(f.owner), target.ID, causeDownstream, automationkit.AutomationRuleInput{Name: "独立验收后创建后续事项", InstallationID: installationID, Enabled: true,
-			Trigger: automationkit.AutomationTrigger{EventType: "work_item.node_completed", TypeID: targetType, WorkflowID: causeReviewFlow, NodeID: causeProofNode},
-			Action:  automationkit.AutomationAction{Kind: "create_record", TypeID: causeProofKind, Title: "独立验收后续事项"},
+		_, err = f.world.Automation.PutAutomationRule(ctx, automationActor(f.owner), target.ID, causeDownstream, automationcontract.AutomationRuleInput{Name: "独立验收后创建后续事项", InstallationID: installationID, Enabled: true,
+			Trigger: automationcontract.AutomationTrigger{EventType: "work_item.node_completed", TypeID: targetType, WorkflowID: causeReviewFlow, NodeID: causeProofNode},
+			Action:  automationcontract.AutomationAction{Kind: "create_record", TypeID: causeProofKind, Title: "独立验收后续事项"},
 		})
 		must(t, err)
 	}
 }
 
-func (f crossScopeCauseFixture) create(t *testing.T, project definitionkit.Project, typeID, title string) workitemkit.Record {
+func (f crossScopeCauseFixture) create(t *testing.T, project definitioncontract.Project, typeID, title string) workitemcontract.Record {
 	t.Helper()
-	input := workitemkit.CreateWorkItemInput{TypeID: typeID, Title: title}
+	input := workitemcontract.CreateWorkItemInput{TypeID: typeID, Title: title}
 	if typeID == causeReviewKind {
 		input.RoleAssignments = map[string][]string{"lead": {f.owner.MemberID}}
 	}
@@ -119,7 +119,7 @@ func (f crossScopeCauseFixture) create(t *testing.T, project definitionkit.Proje
 	return item
 }
 
-func (f crossScopeCauseFixture) nodeState(t *testing.T, project definitionkit.Project, record workitemkit.Record, node, state string) workitemkit.RecordNodeFlow {
+func (f crossScopeCauseFixture) nodeState(t *testing.T, project definitioncontract.Project, record workitemcontract.Record, node, state string) workitemcontract.RecordNodeFlow {
 	t.Helper()
 	flow, err := f.world.Nodes.RecordNodeFlow(t.Context(), workItemActor(f.owner), project.ID, record.ID)
 	must(t, err)
@@ -130,15 +130,15 @@ func (f crossScopeCauseFixture) nodeState(t *testing.T, project definitionkit.Pr
 	return flow
 }
 
-func (f crossScopeCauseFixture) activate(t *testing.T, project definitionkit.Project, review workitemkit.Record) {
+func (f crossScopeCauseFixture) activate(t *testing.T, project definitioncontract.Project, review workitemcontract.Record) {
 	t.Helper()
 	flow := f.nodeState(t, project, review, "prepare", "active")
-	_, err := f.world.Nodes.ActOnRecordNode(t.Context(), workItemActor(f.owner), project.ID, review.ID, "prepare", workitemkit.RecordNodeActionInput{Revision: requireNodeState(t, flow, "prepare", "active").ActionRevision, Attempt: 1, Action: "confirm"})
+	_, err := f.world.Nodes.ActOnRecordNode(t.Context(), workItemActor(f.owner), project.ID, review.ID, "prepare", workitemcontract.RecordNodeActionInput{Revision: requireNodeState(t, flow, "prepare", "active").ActionRevision, Attempt: 1, Action: "confirm"})
 	must(t, err)
 	f.nodeState(t, project, review, causeProofNode, "active")
 }
 
-func (f crossScopeCauseFixture) closeProof(t *testing.T, project definitionkit.Project, review workitemkit.Record) {
+func (f crossScopeCauseFixture) closeProof(t *testing.T, project definitioncontract.Project, review workitemcontract.Record) {
 	t.Helper()
 	ctx := t.Context()
 	plan, err := f.world.Planning.RecordPlan(ctx, planningActor(f.owner), project.ID, review.ID)
@@ -154,20 +154,20 @@ func (f crossScopeCauseFixture) closeProof(t *testing.T, project definitionkit.P
 	t.Fatal("missing generated node deliverable")
 }
 
-func (f crossScopeCauseFixture) complete(t *testing.T, project definitionkit.Project, record workitemkit.Record, automated bool) string {
+func (f crossScopeCauseFixture) complete(t *testing.T, project definitioncontract.Project, record workitemcontract.Record, automated bool) string {
 	t.Helper()
 	ctx := t.Context()
 	if !automated {
 		done := "done"
-		_, err := f.world.WorkItems.UpdateRecord(ctx, workItemActor(f.owner), project.ID, record.ID, workitemkit.UpdateRecordTxInput{Revision: record.Revision, Status: &done})
+		_, err := f.world.WorkItems.UpdateRecord(ctx, workItemActor(f.owner), project.ID, record.ID, workitemcontract.UpdateRecordTxInput{Revision: record.Revision, Status: &done})
 		must(t, err)
 		return ""
 	}
 	title := "等待自动化结束的部署"
-	_, err := f.world.WorkItems.UpdateRecord(ctx, workItemActor(f.owner), project.ID, record.ID, workitemkit.UpdateRecordTxInput{Revision: record.Revision, Title: &title})
+	_, err := f.world.WorkItems.UpdateRecord(ctx, workItemActor(f.owner), project.ID, record.ID, workitemcontract.UpdateRecordTxInput{Revision: record.Revision, Title: &title})
 	must(t, err)
 	drainAutomation(t, ctx, f.world)
-	runs, err := f.world.Automation.ListAutomationRuns(ctx, automationActor(f.owner), project.ID, causeUpstream, automationkit.RecordPageQuery{})
+	runs, err := f.world.Automation.ListAutomationRuns(ctx, automationActor(f.owner), project.ID, causeUpstream, automationcontract.RecordPageQuery{})
 	must(t, err)
 	for _, run := range runs.Items {
 		if run.Status == "succeeded" && run.SourceRecordID == record.ID && run.ResultRecordID == record.ID {
@@ -183,7 +183,7 @@ func (f crossScopeCauseFixture) complete(t *testing.T, project definitionkit.Pro
 	return ""
 }
 
-func (f crossScopeCauseFixture) assertCompletion(t *testing.T, project definitionkit.Project, review workitemkit.Record, originProject, originRun string) {
+func (f crossScopeCauseFixture) assertCompletion(t *testing.T, project definitioncontract.Project, review workitemcontract.Record, originProject, originRun string) {
 	t.Helper()
 	ctx := t.Context()
 	if flow := f.nodeState(t, project, review, causeProofNode, "completed"); flow.Status != "done" {
@@ -204,7 +204,7 @@ func (f crossScopeCauseFixture) assertCompletion(t *testing.T, project definitio
 		t.Fatalf("incorrect system actor, provenance or event privacy: actor=%s cause=%s/%s expected=%s/%s trigger=%s safe=%t",
 			actor, causeProject, causeRun, originProject, originRun, trigger, safeActor)
 	}
-	preview, err := f.world.Automation.PreviewAutomationRule(ctx, automationActor(f.owner), project.ID, causeDownstream, automationkit.AutomationPreviewInput{EventID: eventID})
+	preview, err := f.world.Automation.PreviewAutomationRule(ctx, automationActor(f.owner), project.ID, causeDownstream, automationcontract.AutomationPreviewInput{EventID: eventID})
 	if originRun != "" {
 		requireDomainError(t, err, http.StatusNotFound, "automation_event_not_found")
 	} else {
@@ -213,7 +213,7 @@ func (f crossScopeCauseFixture) assertCompletion(t *testing.T, project definitio
 			t.Fatalf("independent system completion was not eligible for automation: %+v", preview)
 		}
 	}
-	runs, err := f.world.Automation.ListAutomationRuns(ctx, automationActor(f.owner), project.ID, causeDownstream, automationkit.RecordPageQuery{})
+	runs, err := f.world.Automation.ListAutomationRuns(ctx, automationActor(f.owner), project.ID, causeDownstream, automationcontract.RecordPageQuery{})
 	must(t, err)
 	count := 0
 	for _, run := range runs.Items {
@@ -244,12 +244,12 @@ func TestAutomationCausationAcrossProjectFinishChainOnPostgres(t *testing.T) {
 			ctx := t.Context()
 			origin := f.create(t, source, causeTaskKind, "上游部署")
 			first, second := f.create(t, middle, causeReviewKind, "一次验收"), f.create(t, target, causeReviewKind, "二次验收")
-			addDependency := func(receiverProject definitionkit.Project, receiver workitemkit.Record, originProject definitionkit.Project, originRecord workitemkit.Record, activityID string) {
+			addDependency := func(receiverProject definitioncontract.Project, receiver workitemcontract.Record, originProject definitioncontract.Project, originRecord workitemcontract.Record, activityID string) {
 				t.Helper()
 				f.nodeState(t, receiverProject, receiver, causeProofNode, "active")
-				_, err := f.world.Planning.UpdateCrossProjectPlanDependency(ctx, planningActor(f.owner), receiverProject.ID, receiver.ID, planningkit.UpdateCrossProjectPlanDependencyInput{
+				_, err := f.world.Planning.UpdateCrossProjectPlanDependency(ctx, planningActor(f.owner), receiverProject.ID, receiver.ID, planningcontract.UpdateCrossProjectPlanDependencyInput{
 					TargetID: "node:" + receiver.ID + ":" + causeProofNode, Revision: planActivityRevision(t, f.world, f.owner, receiverProject.ID, receiver.ID, "node:"+receiver.ID+":"+causeProofNode), Kind: "finish_to_finish",
-					Predecessor: planningkit.CrossProjectPlanEndpoint{ProjectID: originProject.ID, RootRecordID: originRecord.ID, ActivityID: activityID},
+					Predecessor: planningcontract.CrossProjectPlanEndpoint{ProjectID: originProject.ID, RootRecordID: originRecord.ID, ActivityID: activityID},
 				})
 				must(t, err)
 			}
@@ -282,13 +282,13 @@ func TestAutomationCausationAcrossProjectFinishChainOnPostgres(t *testing.T) {
 		ctx := t.Context()
 		origin := f.create(t, source, causeTaskKind, "可重新开启的部署")
 		receiver := f.create(t, middle, causeReviewKind, "等待部署后才开始验收")
-		_, err := f.world.Planning.UpdateCrossProjectPlanDependency(ctx, planningActor(f.owner), middle.ID, receiver.ID, planningkit.UpdateCrossProjectPlanDependencyInput{
+		_, err := f.world.Planning.UpdateCrossProjectPlanDependency(ctx, planningActor(f.owner), middle.ID, receiver.ID, planningcontract.UpdateCrossProjectPlanDependencyInput{
 			TargetID: "node:" + receiver.ID + ":" + causeProofNode, Revision: planActivityRevision(t, f.world, f.owner, middle.ID, receiver.ID, "node:"+receiver.ID+":"+causeProofNode), Kind: "finish_to_start",
-			Predecessor: planningkit.CrossProjectPlanEndpoint{ProjectID: source.ID, RootRecordID: origin.ID, ActivityID: "record:" + origin.ID},
+			Predecessor: planningcontract.CrossProjectPlanEndpoint{ProjectID: source.ID, RootRecordID: origin.ID, ActivityID: "record:" + origin.ID},
 		})
 		must(t, err)
 		before := f.nodeState(t, middle, receiver, "prepare", "active")
-		_, err = f.world.Nodes.ActOnRecordNode(ctx, workItemActor(f.owner), middle.ID, receiver.ID, "prepare", workitemkit.RecordNodeActionInput{Revision: requireNodeState(t, before, "prepare", "active").ActionRevision, Attempt: 1, Action: "confirm"})
+		_, err = f.world.Nodes.ActOnRecordNode(ctx, workItemActor(f.owner), middle.ID, receiver.ID, "prepare", workitemcontract.RecordNodeActionInput{Revision: requireNodeState(t, before, "prepare", "active").ActionRevision, Attempt: 1, Action: "confirm"})
 		must(t, err)
 		f.closeProof(t, middle, receiver)
 		f.nodeState(t, middle, receiver, causeProofNode, "waiting")
@@ -299,7 +299,7 @@ func TestAutomationCausationAcrossProjectFinishChainOnPostgres(t *testing.T) {
 		origin, err = f.world.WorkItems.Record(ctx, workItemActor(f.owner), source.ID, origin.ID)
 		must(t, err)
 		active := "active"
-		reopened, err := f.world.WorkItems.UpdateRecord(ctx, workItemActor(f.owner), source.ID, origin.ID, workitemkit.UpdateRecordTxInput{Revision: origin.Revision, Status: &active})
+		reopened, err := f.world.WorkItems.UpdateRecord(ctx, workItemActor(f.owner), source.ID, origin.ID, workitemcontract.UpdateRecordTxInput{Revision: origin.Revision, Status: &active})
 		must(t, err)
 		f.complete(t, source, reopened, false)
 		f.nodeState(t, middle, receiver, causeProofNode, "waiting")
@@ -332,9 +332,9 @@ func TestAutomationCausationThroughLocalTaskDependencyOnPostgres(t *testing.T) {
 	f.rules(t, source, causeReviewTask, target)
 	upstream := f.create(t, source, causeTaskKind, "部署")
 	plan := f.create(t, target, causePlanKind, "验收计划")
-	createTask := func(title string) workitemkit.Record {
+	createTask := func(title string) workitemcontract.Record {
 		t.Helper()
-		item, err := f.world.WorkItems.CreateRecord(ctx, workItemActor(f.owner), target.ID, workitemkit.CreateWorkItemInput{
+		item, err := f.world.WorkItems.CreateRecord(ctx, workItemActor(f.owner), target.ID, workitemcontract.CreateWorkItemInput{
 			Title: title, TypeID: causeReviewTask, OwnerID: plan.ID, RoleAssignments: map[string][]string{"lead": {f.owner.MemberID}},
 		}, "")
 		must(t, err)
@@ -343,14 +343,14 @@ func TestAutomationCausationThroughLocalTaskDependencyOnPostgres(t *testing.T) {
 	}
 	first, second := createTask("等待外部部署的前置任务"), createTask("等待本地前置任务的验收任务")
 	f.nodeState(t, target, first, causeProofNode, "active")
-	_, err := f.world.Planning.UpdateCrossProjectPlanDependency(ctx, planningActor(f.owner), target.ID, first.ID, planningkit.UpdateCrossProjectPlanDependencyInput{
+	_, err := f.world.Planning.UpdateCrossProjectPlanDependency(ctx, planningActor(f.owner), target.ID, first.ID, planningcontract.UpdateCrossProjectPlanDependencyInput{
 		TargetID: "node:" + first.ID + ":" + causeProofNode, Revision: planActivityRevision(t, f.world, f.owner, target.ID, first.ID, "node:"+first.ID+":"+causeProofNode), Kind: "finish_to_finish",
-		Predecessor: planningkit.CrossProjectPlanEndpoint{ProjectID: source.ID, RootRecordID: upstream.ID, ActivityID: "record:" + upstream.ID},
+		Predecessor: planningcontract.CrossProjectPlanEndpoint{ProjectID: source.ID, RootRecordID: upstream.ID, ActivityID: "record:" + upstream.ID},
 	})
 	must(t, err)
 	f.nodeState(t, target, second, causeProofNode, "active")
-	_, err = f.world.Planning.UpdateRecordPlanTaskDependencies(ctx, planningActor(f.owner), target.ID, plan.ID, second.ID, planningkit.UpdateRecordPlanTaskDependenciesInput{
-		Revision: planActivityRevision(t, f.world, f.owner, target.ID, plan.ID, "record:"+second.ID), Set: []planningkit.TaskDependency{{PredecessorID: first.ID, Kind: "finish_to_finish"}},
+	_, err = f.world.Planning.UpdateRecordPlanTaskDependencies(ctx, planningActor(f.owner), target.ID, plan.ID, second.ID, planningcontract.UpdateRecordPlanTaskDependenciesInput{
+		Revision: planActivityRevision(t, f.world, f.owner, target.ID, plan.ID, "record:"+second.ID), Set: []planningcontract.TaskDependency{{PredecessorID: first.ID, Kind: "finish_to_finish"}},
 	})
 	must(t, err)
 	f.closeProof(t, target, second)
@@ -380,29 +380,29 @@ func TestAutomationCausationAtMixedScopeStartGateOnPostgres(t *testing.T) {
 		automated := f.create(t, source, causeTaskKind, "自动完成的远程前置")
 		manual := f.create(t, source, causeTaskKind, "人工完成的远程前置")
 		receiver := f.create(t, target, causeReviewKind, "等待本地与远程前置的验收")
-		local, err := f.world.WorkItems.CreateRecord(ctx, workItemActor(f.owner), target.ID, workitemkit.CreateWorkItemInput{
+		local, err := f.world.WorkItems.CreateRecord(ctx, workItemActor(f.owner), target.ID, workitemcontract.CreateWorkItemInput{
 			Title: "等待人工远程前置的本地任务", TypeID: causeReviewTask, OwnerID: receiver.ID, RoleAssignments: map[string][]string{"lead": {f.owner.MemberID}},
 		}, "")
 		must(t, err)
 		f.activate(t, target, local)
 		f.nodeState(t, target, local, causeProofNode, "active")
-		_, err = f.world.Planning.UpdateCrossProjectPlanDependency(ctx, planningActor(f.owner), target.ID, local.ID, planningkit.UpdateCrossProjectPlanDependencyInput{
+		_, err = f.world.Planning.UpdateCrossProjectPlanDependency(ctx, planningActor(f.owner), target.ID, local.ID, planningcontract.UpdateCrossProjectPlanDependencyInput{
 			TargetID: "node:" + local.ID + ":" + causeProofNode, Revision: planActivityRevision(t, f.world, f.owner, target.ID, local.ID, "node:"+local.ID+":"+causeProofNode), Kind: "finish_to_finish",
-			Predecessor: planningkit.CrossProjectPlanEndpoint{ProjectID: source.ID, RootRecordID: manual.ID, ActivityID: "record:" + manual.ID},
+			Predecessor: planningcontract.CrossProjectPlanEndpoint{ProjectID: source.ID, RootRecordID: manual.ID, ActivityID: "record:" + manual.ID},
 		})
 		must(t, err)
 		targetNode := "node:" + receiver.ID + ":" + causeProofNode
 		prepare := f.nodeState(t, target, receiver, "prepare", "active")
-		dependency, err := f.world.Planning.UpdateRecordPlanActivityDependencies(ctx, planningActor(f.owner), target.ID, receiver.ID, planningkit.UpdateRecordPlanActivityDependenciesInput{
-			TargetID: targetNode, Revision: planActivityRevision(t, f.world, f.owner, target.ID, receiver.ID, targetNode), Set: []planningkit.PlanActivityDependency{{PredecessorID: "record:" + local.ID, Kind: "finish_to_start"}},
+		dependency, err := f.world.Planning.UpdateRecordPlanActivityDependencies(ctx, planningActor(f.owner), target.ID, receiver.ID, planningcontract.UpdateRecordPlanActivityDependenciesInput{
+			TargetID: targetNode, Revision: planActivityRevision(t, f.world, f.owner, target.ID, receiver.ID, targetNode), Set: []planningcontract.PlanActivityDependency{{PredecessorID: "record:" + local.ID, Kind: "finish_to_start"}},
 		})
 		must(t, err)
-		_, err = f.world.Planning.UpdateCrossProjectPlanDependency(ctx, planningActor(f.owner), target.ID, receiver.ID, planningkit.UpdateCrossProjectPlanDependencyInput{
+		_, err = f.world.Planning.UpdateCrossProjectPlanDependency(ctx, planningActor(f.owner), target.ID, receiver.ID, planningcontract.UpdateCrossProjectPlanDependencyInput{
 			TargetID: targetNode, Revision: dependency.ActivityRevision, Kind: "finish_to_start",
-			Predecessor: planningkit.CrossProjectPlanEndpoint{ProjectID: source.ID, RootRecordID: automated.ID, ActivityID: "record:" + automated.ID},
+			Predecessor: planningcontract.CrossProjectPlanEndpoint{ProjectID: source.ID, RootRecordID: automated.ID, ActivityID: "record:" + automated.ID},
 		})
 		must(t, err)
-		_, err = f.world.Nodes.ActOnRecordNode(ctx, workItemActor(f.owner), target.ID, receiver.ID, "prepare", workitemkit.RecordNodeActionInput{Revision: requireNodeState(t, prepare, "prepare", "active").ActionRevision, Attempt: 1, Action: "confirm"})
+		_, err = f.world.Nodes.ActOnRecordNode(ctx, workItemActor(f.owner), target.ID, receiver.ID, "prepare", workitemcontract.RecordNodeActionInput{Revision: requireNodeState(t, prepare, "prepare", "active").ActionRevision, Attempt: 1, Action: "confirm"})
 		must(t, err)
 		f.closeProof(t, target, local)
 		f.nodeState(t, target, receiver, causeProofNode, "waiting")
@@ -458,30 +458,30 @@ func TestAutomationCausationAtMixedScopeStartGateOnPostgres(t *testing.T) {
 func TestAutomationCausationFromCrossSpacePrerequisiteOnPostgres(t *testing.T) {
 	f := newCrossScopeCauseFixture(t)
 	crossSpace := f.world.CrossSpace
-	actor := crossspacekit.Actor{TenantID: f.owner.TenantID, MemberID: f.owner.MemberID, RequestID: f.owner.RequestID}
+	actor := crossspacecontract.Actor{TenantID: f.owner.TenantID, MemberID: f.owner.MemberID, RequestID: f.owner.RequestID}
 	ctx := t.Context()
 	sourceSpace, sourceRevision := f.release(t, "源空间因果")
 	targetSpace, targetRevision := f.release(t, "目标空间因果")
 	source := f.project(t, sourceSpace, sourceRevision, "上游部署")
 	target := f.project(t, targetSpace, targetRevision, "跨空间验收")
 	f.rules(t, source, causeReviewKind, target)
-	const direction = crossspacekit.CrossSpaceSyncSourceToTarget
-	relation, err := crossSpace.CreateCrossSpaceRelation(ctx, actor, source.SpaceID, crossspacekit.CreateCrossSpaceRelationInput{
+	const direction = crossspacecontract.CrossSpaceSyncSourceToTarget
+	relation, err := crossSpace.CreateCrossSpaceRelation(ctx, actor, source.SpaceID, crossspacecontract.CreateCrossSpaceRelationInput{
 		Name: "部署依赖", ReverseName: "外部部署",
-		Source: crossspacekit.CrossSpaceRelationEndpoint{SpaceID: source.SpaceID, ProjectID: source.ID, TypeID: causeTaskKind, WorkflowIDs: []string{causeTaskFlow}},
-		Target: crossspacekit.CrossSpaceRelationEndpoint{SpaceID: target.SpaceID, ProjectID: target.ID, TypeID: causeReviewKind, WorkflowIDs: []string{causeReviewFlow}},
+		Source: crossspacecontract.CrossSpaceRelationEndpoint{SpaceID: source.SpaceID, ProjectID: source.ID, TypeID: causeTaskKind, WorkflowIDs: []string{causeTaskFlow}},
+		Target: crossspacecontract.CrossSpaceRelationEndpoint{SpaceID: target.SpaceID, ProjectID: target.ID, TypeID: causeReviewKind, WorkflowIDs: []string{causeReviewFlow}},
 	})
 	must(t, err)
 	relation, err = crossSpace.AcceptCrossSpaceRelation(ctx, actor, target.SpaceID, relation.ID, relation.Revision)
 	must(t, err)
 	grant, err := crossSpace.SetCrossSpaceFlowGrant(ctx, actor, source.SpaceID, relation.ID, direction,
-		crossspacekit.CrossSpaceFlowGrantInput{Enabled: true, WorkflowIDs: []string{causeTaskFlow}})
+		crossspacecontract.CrossSpaceFlowGrantInput{Enabled: true, WorkflowIDs: []string{causeTaskFlow}})
 	must(t, err)
-	_, err = crossSpace.SetCrossSpaceFlowRules(ctx, actor, target.SpaceID, relation.ID, direction, crossspacekit.CrossSpaceFlowRulesInput{
+	_, err = crossSpace.SetCrossSpaceFlowRules(ctx, actor, target.SpaceID, relation.ID, direction, crossspacecontract.CrossSpaceFlowRulesInput{
 		Enabled: true, ExpectedGrantRevision: grant.Grant.Revision,
-		Rules: []crossspacekit.CrossSpaceFlowRule{{Name: "确认部署后允许验收", Mode: crossspacekit.CrossSpaceFlowPrerequisite,
-			Source: crossspacekit.CrossSpaceFlowSource{WorkflowID: causeTaskFlow, Kind: crossspacekit.CrossSpaceFlowStatusTransition, FromStatusID: "active", ToStatusID: "done"},
-			Target: crossspacekit.CrossSpaceFlowTarget{WorkflowID: causeReviewFlow, NodeID: causeProofNode}}},
+		Rules: []crossspacecontract.CrossSpaceFlowRule{{Name: "确认部署后允许验收", Mode: crossspacecontract.CrossSpaceFlowPrerequisite,
+			Source: crossspacecontract.CrossSpaceFlowSource{WorkflowID: causeTaskFlow, Kind: crossspacecontract.CrossSpaceFlowStatusTransition, FromStatusID: "active", ToStatusID: "done"},
+			Target: crossspacecontract.CrossSpaceFlowTarget{WorkflowID: causeReviewFlow, NodeID: causeProofNode}}},
 	})
 	must(t, err)
 	for _, tc := range []struct {
@@ -492,7 +492,7 @@ func TestAutomationCausationFromCrossSpacePrerequisiteOnPostgres(t *testing.T) {
 			ctx := t.Context()
 			origin := f.create(t, source, causeTaskKind, "上游部署")
 			receiver := f.create(t, target, causeReviewKind, "跨空间验收")
-			_, err := crossSpace.CreateCrossSpaceRecordLink(ctx, actor, source.ID, origin.ID, crossspacekit.CreateCrossSpaceRecordLinkInput{
+			_, err := crossSpace.CreateCrossSpaceRecordLink(ctx, actor, source.ID, origin.ID, crossspacecontract.CreateCrossSpaceRecordLinkInput{
 				RelationID: relation.ID, TargetProjectID: target.ID, TargetRecordID: receiver.ID,
 			})
 			must(t, err)

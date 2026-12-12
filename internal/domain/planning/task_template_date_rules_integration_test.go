@@ -6,14 +6,14 @@ import (
 	"slices"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/planning"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/planningfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/planningfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestTaskTemplateDateRulesPinToGeneratedTasksOnPostgres(t *testing.T) {
@@ -51,9 +51,9 @@ func TestTaskTemplateDateRulesPinToGeneratedTasksOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = repo.Definition.SetProjectMember(ctx, definitionActorForTest(admin), project.ID, editor.MemberID, "editor")
 	must(t, err)
-	create := func(title string, selection *workitemkit.CreateRecordTaskTemplateInput) workitemkit.Record {
+	create := func(title string, selection *workitemcontract.CreateRecordTaskTemplateInput) workitemcontract.Record {
 		t.Helper()
-		parent, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemkit.CreateWorkItemInput{TypeID: "delivery", Title: title,
+		parent, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemcontract.CreateWorkItemInput{TypeID: "delivery", Title: title,
 			TaskTemplate: selection, RoleAssignments: map[string][]string{"lead": {admin.MemberID}}}, "")
 		must(t, err)
 		return parent
@@ -106,7 +106,7 @@ func TestTaskTemplateDateRulesPinToGeneratedTasksOnPostgres(t *testing.T) {
 	assertRules(read(latest.ID), latest.TaskTemplateApplication.TaskIDs, 1)
 	assertRules(read(old.ID), oldIDs, 0)
 
-	manual := create("手动套用的工作项", &workitemkit.CreateRecordTaskTemplateInput{Skip: true})
+	manual := create("手动套用的工作项", &workitemcontract.CreateRecordTaskTemplateInput{Skip: true})
 	before := read(manual.ID)
 	_, err = repo.Planning.ApplyTaskTemplate(ctx, planningActor(editor), project.ID, manual.ID, templates[0].ID, planning.ApplyTaskTemplateInput{})
 	requireDomainError(t, err, http.StatusForbidden, "record_plan_topology_admin_required")
@@ -128,14 +128,14 @@ func TestTaskTemplateDateRulesPinToGeneratedTasksOnPostgres(t *testing.T) {
 	updateRules(overridden, nil)
 	assertRules(read(manual.ID), []string{result.Items[0].ID, result.Items[1].ID}, 1)
 
-	replayParent, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemkit.CreateWorkItemInput{TypeID: "delivery", Title: "受限引用重试",
-		TaskTemplate:    &workitemkit.CreateRecordTaskTemplateInput{Skip: true},
+	replayParent, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemcontract.CreateWorkItemInput{TypeID: "delivery", Title: "受限引用重试",
+		TaskTemplate:    &workitemcontract.CreateRecordTaskTemplateInput{Skip: true},
 		RoleAssignments: map[string][]string{"lead": {editor.MemberID}}}, "")
 	must(t, err)
 	must(t, repo.BootstrapTenantAdmin(ctx, editor.TenantID, editor.MemberID))
 	_, err = repo.Planning.ApplyTaskTemplate(ctx, planningActor(editor), project.ID, replayParent.ID, templates[0].ID, planning.ApplyTaskTemplateInput{})
 	must(t, err)
-	_, err = repo.WorkItems.UpdateRecord(ctx, workItemActor(admin), project.ID, replayParent.ID, workitemkit.UpdateRecordTxInput{Revision: read(replayParent.ID).RecordRevision,
+	_, err = repo.WorkItems.UpdateRecord(ctx, workItemActor(admin), project.ID, replayParent.ID, workitemcontract.UpdateRecordTxInput{Revision: read(replayParent.ID).RecordRevision,
 		RoleAssignments: map[string][]string{"lead": {admin.MemberID}}})
 	must(t, err)
 	_, err = repo.Planning.ApplyTaskTemplate(ctx, planningActor(editor), project.ID, replayParent.ID, templates[0].ID, planning.ApplyTaskTemplateInput{})

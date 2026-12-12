@@ -21,14 +21,14 @@ import (
 	"github.com/jackc/pgx/v5/stdlib"
 
 	"ones.local/backend/internal/api"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	domainidentity "ones.local/backend/internal/domain/identity"
 	domain "ones.local/backend/internal/domain/openplatform"
 	"ones.local/backend/internal/domain/planning"
+	"ones.local/backend/internal/kernel/configmodel"
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
 )
 
 func openEmptyHolidayTestDB(t *testing.T, ctx context.Context) *sql.DB {
@@ -410,13 +410,13 @@ func TestRecordPlanScheduleUsesRegionalHolidaysWithoutAutoRescheduleOnPostgres(t
 		t.Fatal(err)
 	}
 
-	root, err := createAPITestRecord(t, newWorkItemTestService(db), ctx, admin, project.ID, workitemkit.CreateWorkItemInput{
+	root, err := createAPITestRecord(t, newWorkItemTestService(db), ctx, admin, project.ID, workitemcontract.CreateWorkItemInput{
 		TypeID: "delivery", Title: "国庆交付需求",
 	}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	task, err := createAPITestRecord(t, newWorkItemTestService(db), ctx, admin, project.ID, workitemkit.CreateWorkItemInput{
+	task, err := createAPITestRecord(t, newWorkItemTestService(db), ctx, admin, project.ID, workitemcontract.CreateWorkItemInput{
 		TypeID: "work-task", OwnerID: root.ID, Title: "跨国庆任务",
 	}, "")
 	if err != nil {

@@ -8,11 +8,11 @@ import (
 	"slices"
 	"time"
 
-	"ones.local/backend/internal/authz"
-	"ones.local/backend/internal/authzread"
-	"ones.local/backend/internal/authzsql"
-	"ones.local/backend/internal/definitionkit/configmodel"
-	"ones.local/backend/internal/formulakit"
+	"ones.local/backend/internal/kernel/authz"
+	"ones.local/backend/internal/kernel/authzread"
+	"ones.local/backend/internal/kernel/authzsql"
+	"ones.local/backend/internal/kernel/configmodel"
+	"ones.local/backend/internal/kernel/formula"
 	platformid "ones.local/backend/internal/platform/id"
 )
 
@@ -761,11 +761,11 @@ func previewRecordActionPermissions(ctx context.Context, access *previewRecordAc
 }
 
 func previewFormulaReadability(fields map[string]previewFieldDef, canRead func(string) bool) func(string) bool {
-	specs := make(map[string]formulakit.FieldSpec, len(fields))
+	specs := make(map[string]formula.FieldSpec, len(fields))
 	for id, field := range fields {
-		specs[id] = formulakit.FieldSpec{ID: field.ID, Kind: field.Kind, Formula: field.Formula}
+		specs[id] = formula.FieldSpec{ID: field.ID, Kind: field.Kind, Formula: field.Formula}
 	}
-	return formulakit.Readability(specs, canRead)
+	return formula.Readability(specs, canRead)
 }
 
 func permissionPreviewDecision(err error) (ProjectPermissionDecision, error) {

@@ -12,9 +12,9 @@ import (
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 	identityapi "ones.local/backend/internal/api/identity"
 	platformapi "ones.local/backend/internal/api/openplatform"
-	"ones.local/backend/internal/authz"
 	domainidentity "ones.local/backend/internal/domain/identity"
 	domainplatform "ones.local/backend/internal/domain/openplatform"
+	"ones.local/backend/internal/kernel/authz"
 	platformconfig "ones.local/backend/internal/platform/config"
 )
 

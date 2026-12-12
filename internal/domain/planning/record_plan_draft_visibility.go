@@ -9,18 +9,18 @@ import (
 	"maps"
 	"slices"
 
-	"ones.local/backend/internal/authzsql"
-	"ones.local/backend/internal/definitionkit/configmodel"
-	"ones.local/backend/internal/planningkit"
+	"ones.local/backend/internal/contracts/planningcontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/authzsql"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/errs"
-	"ones.local/backend/internal/workitemkit"
 )
 
 type visibleRecordPlanDraftScope struct {
 	rows      map[string]RecordPlanRow
 	endpoints map[string]RecordPlanRow
 	nodes     map[string]configmodel.ProjectWorkflowNode
-	pin       *planningkit.TaskTemplateOwnerNodeWorkflow
+	pin       *planningcontract.TaskTemplateOwnerNodeWorkflow
 }
 
 func (scope visibleRecordPlanDraftScope) rowIDs() []string {
@@ -66,7 +66,7 @@ func (draft recordPlanDraftAccess) loadVisibleDraftScope(ctx context.Context) (v
 			}
 		case "node":
 			node, exists := scope.nodes[row.NodeID]
-			if !exists || node.Restricted && (!row.CanEditActivityDependencies || node.Completion == workitemkit.AutomaticNodeCompletion && !access.admin) {
+			if !exists || node.Restricted && (!row.CanEditActivityDependencies || node.Completion == workitemcontract.AutomaticNodeCompletion && !access.admin) {
 				continue
 			}
 			scope.endpoints[row.ID] = row
@@ -97,7 +97,7 @@ func (scope visibleRecordPlanDraftScope) currentCell(cell recordPlanDraftCell) (
 }
 
 func (scope visibleRecordPlanDraftScope) durationAllowed(row RecordPlanRow) bool {
-	return row.Kind != "node" || scope.nodes[row.NodeID].Completion != workitemkit.AutomaticNodeCompletion
+	return row.Kind != "node" || scope.nodes[row.NodeID].Completion != workitemcontract.AutomaticNodeCompletion
 }
 
 func (scope visibleRecordPlanDraftScope) visibleDependencyList(edges []PlanActivityDependency) []PlanActivityDependency {
@@ -146,7 +146,7 @@ type visibleDraftPort struct {
 type visibleDraftValues struct {
 	anchors map[string]planDeliverableAnchor
 	fields  map[string]map[string]bool
-	links   map[workitemkit.Link]bool
+	links   map[workitemcontract.Link]bool
 	live    map[visibleDraftPort][]string
 }
 
@@ -171,7 +171,7 @@ func (draft recordPlanDraftAccess) loadVisibleDraftValues(ctx context.Context, s
 		return visibleDraftValues{}, err
 	}
 	delete(recordIDs, draft.root.ID)
-	records := map[string]workitemkit.Record{draft.root.ID: draft.root}
+	records := map[string]workitemcontract.Record{draft.root.ID: draft.root}
 	if len(recordIDs) != 0 {
 		qRows, qErr := access.tx.QueryContext(ctx, recordQuery+`
 			WHERE (r.tenant_id,r.project_id)=($1,$2) AND r.id=ANY($3::uuid[])
@@ -181,13 +181,13 @@ func (draft recordPlanDraftAccess) loadVisibleDraftValues(ctx context.Context, s
 		if err != nil {
 			return visibleDraftValues{}, err
 		}
-		maps.Copy(records, indexBy(items, func(r workitemkit.Record) string { return r.ID }))
+		maps.Copy(records, indexBy(items, func(r workitemcontract.Record) string { return r.ID }))
 	}
 	types := indexBy(definition.Types, func(kind configmodel.ProjectWorkItemType) string { return kind.ID })
 	relations := indexBy(definition.Relations, func(relation configmodel.Relation) string { return relation.ID })
 	typeFields := make(map[string]map[string]configmodel.Field)
 	ports := make(map[visibleDraftPort]bool)
-	candidates := make(map[workitemkit.Link]bool)
+	candidates := make(map[workitemcontract.Link]bool)
 	for _, edit := range edits {
 		if edit.Deliverables == nil {
 			continue
@@ -207,7 +207,7 @@ func (draft recordPlanDraftAccess) loadVisibleDraftValues(ctx context.Context, s
 			if row.Kind == "node" {
 				node := scope.nodes[row.NodeID]
 				plan = node.PlanDeliverables
-				if node.Completion == workitemkit.AutomaticNodeCompletion {
+				if node.Completion == workitemcontract.AutomaticNodeCompletion {
 					continue
 				}
 			}
@@ -216,7 +216,7 @@ func (draft recordPlanDraftAccess) loadVisibleDraftValues(ctx context.Context, s
 			}
 			fieldDefs, found := typeFields[kind.ID]
 			if !found {
-				fieldDefs = workitemkit.ProjectTypeFields(definition, kind)
+				fieldDefs = workitemcontract.ProjectTypeFields(definition, kind)
 				typeFields[kind.ID] = fieldDefs
 			}
 			anchor = planDeliverableAnchor{record: record, config: plan, fieldDefs: fieldDefs, relationDefs: relations}
@@ -308,14 +308,14 @@ func (draft recordPlanDraftAccess) loadDraftLiveLinks(ctx context.Context, ports
 	return result, nil
 }
 
-func scanWorkItemLink(row scanner) (workitemkit.Link, error) {
-	var link workitemkit.Link
+func scanWorkItemLink(row scanner) (workitemcontract.Link, error) {
+	var link workitemcontract.Link
 	err := row.Scan(&link.RelationID, &link.SourceID, &link.TargetID)
 	return link, err
 }
 
-func (draft recordPlanDraftAccess) visibleDraftLinks(ctx context.Context, candidates map[workitemkit.Link]bool) (map[workitemkit.Link]bool, error) {
-	allowed := make(map[workitemkit.Link]bool, len(candidates))
+func (draft recordPlanDraftAccess) visibleDraftLinks(ctx context.Context, candidates map[workitemcontract.Link]bool) (map[workitemcontract.Link]bool, error) {
+	allowed := make(map[workitemcontract.Link]bool, len(candidates))
 	if len(candidates) == 0 {
 		return allowed, nil
 	}
@@ -348,7 +348,7 @@ func (draft recordPlanDraftAccess) visibleDraftLinks(ctx context.Context, candid
 	return allowed, nil
 }
 
-func (draft recordPlanDraftAccess) lockDraftRequestedLinkGroups(ctx context.Context, requested map[workitemkit.Link]bool) error {
+func (draft recordPlanDraftAccess) lockDraftRequestedLinkGroups(ctx context.Context, requested map[workitemcontract.Link]bool) error {
 	access := draft.access
 	if !access.writing || access.admin || access.actor.IsApplication() || len(requested) == 0 {
 		return nil
@@ -518,7 +518,7 @@ func (draft recordPlanDraftAccess) loadVisibleDraftLiveDependencies(ctx context.
 		access.tenantID(), access.projectID, rowIDs, recordIDs, nodeIDs)
 	entries, err := scanRows(qRows, qErr, func(row scanner) (liveDependency, error) {
 		var item liveDependency
-		var endpoint planningkit.PlanActivityEndpoint
+		var endpoint planningcontract.PlanActivityEndpoint
 		err := row.Scan(&item.rowID, &endpoint.RecordID, &endpoint.NodeID, &item.edge.Kind, &item.edge.ScheduleLinked)
 		item.edge.PredecessorID = endpoint.ID()
 		item.edge.ScheduleLinked = normalizePresetScheduleLink(item.edge.ScheduleLinked)
@@ -542,7 +542,7 @@ func (scope visibleRecordPlanDraftScope) validateIncomingDependencies(row Record
 		if !found {
 			return incompleteRecordPlanScheduleScope()
 		}
-		if row.Kind == "task" && predecessor.Kind == "node" && predecessor.RecordID == row.RecordID && edge.Kind == planningkit.TaskDependencyFinishToStart {
+		if row.Kind == "task" && predecessor.Kind == "node" && predecessor.RecordID == row.RecordID && edge.Kind == planningcontract.TaskDependencyFinishToStart {
 			return invalid("invalid_plan_activity_dependency", "任务开始不可依赖自身流程节点完成")
 		}
 	}
@@ -557,7 +557,7 @@ func (scope visibleRecordPlanDraftScope) hiddenNodeClaims(row RecordPlanRow, fie
 		if node.PlanDeliverables == nil {
 			continue
 		}
-		other := (planningkit.PlanActivityEndpoint{RecordID: row.RecordID, NodeID: node.ID}).ID()
+		other := (planningcontract.PlanActivityEndpoint{RecordID: row.RecordID, NodeID: node.ID}).ID()
 		if _, visible := scope.rows[other]; visible {
 			continue
 		}
@@ -589,7 +589,7 @@ func (draft recordPlanDraftAccess) prepareVisibleDraftDeliverables(ctx context.C
 			return nil, nil, incompleteRecordPlanScheduleScope()
 		}
 		if !revert {
-			if err := workitemkit.ValidateRecordFieldValue(field, desired); err != nil {
+			if err := workitemcontract.ValidateRecordFieldValue(field, desired); err != nil {
 				return nil, nil, err
 			}
 		}
@@ -664,7 +664,7 @@ func (draft recordPlanDraftAccess) prepareVisibleDraftEdits(ctx context.Context,
 	access := draft.access
 	var tasks []RecordPlanRow
 	recordsToCheck := make(map[string]bool)
-	requestedLinks := make(map[workitemkit.Link]bool)
+	requestedLinks := make(map[workitemcontract.Link]bool)
 	for _, edit := range requested {
 		row, allowed := scope.rows[edit.RowID]
 		if !allowed {
@@ -787,7 +787,7 @@ func (draft recordPlanDraftAccess) prepareVisibleDraftEdits(ctx context.Context,
 						eligible = append(eligible, id)
 					}
 				}
-				if len(workitemkit.AssignableRecordNodeMembers(scope.nodes[row.NodeID], draft.root.RoleAssignments, eligible)) != len(desired) {
+				if len(workitemcontract.AssignableRecordNodeMembers(scope.nodes[row.NodeID], draft.root.RoleAssignments, eligible)) != len(desired) {
 					return nil, nil, invalid("invalid_node_assignee", "节点负责人须为分配范围内具有项目写权限的有效成员")
 				}
 				members := sliceOrEmpty(nodeAssignees[row.NodeID])

@@ -10,7 +10,7 @@ import (
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 
-	"ones.local/backend/internal/viewskit"
+	"ones.local/backend/internal/contracts/viewscontract"
 )
 
 const (
@@ -24,73 +24,73 @@ const (
 // boundary owned by internal/domain/views.
 type WriteService interface {
 	// Project views & access / recycle bin (8)
-	ProjectViewAccess(ctx context.Context, actor viewskit.Actor, projectID, viewID string) (viewskit.ViewAccessInput, error)
-	UpdateProjectViewAccess(ctx context.Context, actor viewskit.Actor, projectID, viewID string, input viewskit.ViewAccessInput) (viewskit.ViewAccessInput, error)
-	CreateView(ctx context.Context, actor viewskit.Actor, projectID string, input viewskit.ViewInput) (viewskit.SavedView, error)
-	UpdateView(ctx context.Context, actor viewskit.Actor, projectID, viewID string, input viewskit.ProjectViewEditInput) (viewskit.SavedView, error)
-	UpdateFixedViewMembership(ctx context.Context, actor viewskit.Actor, projectID, viewID string, input viewskit.FixedViewMembershipInput) (viewskit.SavedView, error)
-	DeleteView(ctx context.Context, actor viewskit.Actor, projectID, viewID string, revision viewskit.ProjectViewLifecycleRevision) error
-	ViewRecycleBin(ctx context.Context, actor viewskit.Actor, projectID string, input viewskit.RecordPageQuery) (viewskit.ViewRecycleBinPage, error)
-	RestoreViewFromRecycleBin(ctx context.Context, actor viewskit.Actor, projectID, viewID string, revision viewskit.ProjectViewLifecycleRevision) (viewskit.ViewRecycleBinEntry, error)
+	ProjectViewAccess(ctx context.Context, actor viewscontract.Actor, projectID, viewID string) (viewscontract.ViewAccessInput, error)
+	UpdateProjectViewAccess(ctx context.Context, actor viewscontract.Actor, projectID, viewID string, input viewscontract.ViewAccessInput) (viewscontract.ViewAccessInput, error)
+	CreateView(ctx context.Context, actor viewscontract.Actor, projectID string, input viewscontract.ViewInput) (viewscontract.SavedView, error)
+	UpdateView(ctx context.Context, actor viewscontract.Actor, projectID, viewID string, input viewscontract.ProjectViewEditInput) (viewscontract.SavedView, error)
+	UpdateFixedViewMembership(ctx context.Context, actor viewscontract.Actor, projectID, viewID string, input viewscontract.FixedViewMembershipInput) (viewscontract.SavedView, error)
+	DeleteView(ctx context.Context, actor viewscontract.Actor, projectID, viewID string, revision viewscontract.ProjectViewLifecycleRevision) error
+	ViewRecycleBin(ctx context.Context, actor viewscontract.Actor, projectID string, input viewscontract.RecordPageQuery) (viewscontract.ViewRecycleBinPage, error)
+	RestoreViewFromRecycleBin(ctx context.Context, actor viewscontract.Actor, projectID, viewID string, revision viewscontract.ProjectViewLifecycleRevision) (viewscontract.ViewRecycleBinEntry, error)
 
 	// Panorama views CRUD / membership / access / recycle bin / pins / navigation (14)
-	PanoramaViews(ctx context.Context, actor viewskit.Actor) ([]viewskit.PanoramaView, error)
-	PanoramaView(ctx context.Context, actor viewskit.Actor, viewID string) (viewskit.PanoramaView, error)
-	PanoramaViewAccess(ctx context.Context, actor viewskit.Actor, viewID string) (viewskit.PanoramaViewAccessInput, error)
-	UpdatePanoramaViewAccess(ctx context.Context, actor viewskit.Actor, viewID string, input viewskit.PanoramaViewAccessInput) (viewskit.PanoramaViewAccessInput, error)
-	CreatePanoramaView(ctx context.Context, actor viewskit.Actor, input viewskit.PanoramaViewInput) (viewskit.PanoramaView, error)
-	UpdatePanoramaView(ctx context.Context, actor viewskit.Actor, viewID string, input viewskit.PanoramaViewEditInput) (viewskit.PanoramaView, error)
-	DeletePanoramaView(ctx context.Context, actor viewskit.Actor, viewID string, revision viewskit.PanoramaSettingsRevision) error
-	PanoramaViewRecycleBin(ctx context.Context, actor viewskit.Actor, spaceID string, input viewskit.RecordPageQuery) (viewskit.PanoramaViewRecycleBinPage, error)
-	RestorePanoramaViewFromRecycleBin(ctx context.Context, actor viewskit.Actor, spaceID, viewID string, revision viewskit.PanoramaRecycleRevision) (viewskit.PanoramaView, error)
-	UpdatePanoramaViewMembership(ctx context.Context, actor viewskit.Actor, viewID string, input viewskit.PanoramaViewMembershipInput) (viewskit.PanoramaView, error)
-	PanoramaWorkloadViewPins(ctx context.Context, actor viewskit.Actor, spaceID string) ([]viewskit.PanoramaWorkloadViewPin, error)
-	PinPanoramaWorkloadView(ctx context.Context, actor viewskit.Actor, viewID string) (viewskit.PanoramaWorkloadViewPin, error)
-	UnpinPanoramaWorkloadView(ctx context.Context, actor viewskit.Actor, viewID string) error
-	SetPanoramaWorkloadNavigation(ctx context.Context, actor viewskit.Actor, viewID string, input viewskit.PanoramaWorkloadNavigationPublication) (viewskit.PanoramaWorkloadNavigationPublication, error)
+	PanoramaViews(ctx context.Context, actor viewscontract.Actor) ([]viewscontract.PanoramaView, error)
+	PanoramaView(ctx context.Context, actor viewscontract.Actor, viewID string) (viewscontract.PanoramaView, error)
+	PanoramaViewAccess(ctx context.Context, actor viewscontract.Actor, viewID string) (viewscontract.PanoramaViewAccessInput, error)
+	UpdatePanoramaViewAccess(ctx context.Context, actor viewscontract.Actor, viewID string, input viewscontract.PanoramaViewAccessInput) (viewscontract.PanoramaViewAccessInput, error)
+	CreatePanoramaView(ctx context.Context, actor viewscontract.Actor, input viewscontract.PanoramaViewInput) (viewscontract.PanoramaView, error)
+	UpdatePanoramaView(ctx context.Context, actor viewscontract.Actor, viewID string, input viewscontract.PanoramaViewEditInput) (viewscontract.PanoramaView, error)
+	DeletePanoramaView(ctx context.Context, actor viewscontract.Actor, viewID string, revision viewscontract.PanoramaSettingsRevision) error
+	PanoramaViewRecycleBin(ctx context.Context, actor viewscontract.Actor, spaceID string, input viewscontract.RecordPageQuery) (viewscontract.PanoramaViewRecycleBinPage, error)
+	RestorePanoramaViewFromRecycleBin(ctx context.Context, actor viewscontract.Actor, spaceID, viewID string, revision viewscontract.PanoramaRecycleRevision) (viewscontract.PanoramaView, error)
+	UpdatePanoramaViewMembership(ctx context.Context, actor viewscontract.Actor, viewID string, input viewscontract.PanoramaViewMembershipInput) (viewscontract.PanoramaView, error)
+	PanoramaWorkloadViewPins(ctx context.Context, actor viewscontract.Actor, spaceID string) ([]viewscontract.PanoramaWorkloadViewPin, error)
+	PinPanoramaWorkloadView(ctx context.Context, actor viewscontract.Actor, viewID string) (viewscontract.PanoramaWorkloadViewPin, error)
+	UnpinPanoramaWorkloadView(ctx context.Context, actor viewscontract.Actor, viewID string) error
+	SetPanoramaWorkloadNavigation(ctx context.Context, actor viewscontract.Actor, viewID string, input viewscontract.PanoramaWorkloadNavigationPublication) (viewscontract.PanoramaWorkloadNavigationPublication, error)
 
 	// Panorama metric charts CRUD / recycle bin (7)
-	PanoramaMetricCharts(ctx context.Context, actor viewskit.Actor, viewID string) ([]viewskit.MetricChart, error)
-	PanoramaMetricChart(ctx context.Context, actor viewskit.Actor, viewID, chartID string) (viewskit.MetricChart, error)
-	CreatePanoramaMetricChart(ctx context.Context, actor viewskit.Actor, viewID string, input viewskit.MetricChartInput) (viewskit.MetricChart, error)
-	UpdatePanoramaMetricChart(ctx context.Context, actor viewskit.Actor, viewID, chartID string, input viewskit.MetricChartInput) (viewskit.MetricChart, error)
-	DeletePanoramaMetricChart(ctx context.Context, actor viewskit.Actor, viewID, chartID string, revision int64) error
-	PanoramaMetricChartRecycleBin(ctx context.Context, actor viewskit.Actor, viewID string, input viewskit.RecordPageQuery) (viewskit.MetricChartRecycleBinPage, error)
-	RestorePanoramaMetricChartFromRecycleBin(ctx context.Context, actor viewskit.Actor, viewID, chartID string, revision int64) (viewskit.MetricChartRecycleBinEntry, error)
+	PanoramaMetricCharts(ctx context.Context, actor viewscontract.Actor, viewID string) ([]viewscontract.MetricChart, error)
+	PanoramaMetricChart(ctx context.Context, actor viewscontract.Actor, viewID, chartID string) (viewscontract.MetricChart, error)
+	CreatePanoramaMetricChart(ctx context.Context, actor viewscontract.Actor, viewID string, input viewscontract.MetricChartInput) (viewscontract.MetricChart, error)
+	UpdatePanoramaMetricChart(ctx context.Context, actor viewscontract.Actor, viewID, chartID string, input viewscontract.MetricChartInput) (viewscontract.MetricChart, error)
+	DeletePanoramaMetricChart(ctx context.Context, actor viewscontract.Actor, viewID, chartID string, revision int64) error
+	PanoramaMetricChartRecycleBin(ctx context.Context, actor viewscontract.Actor, viewID string, input viewscontract.RecordPageQuery) (viewscontract.MetricChartRecycleBinPage, error)
+	RestorePanoramaMetricChartFromRecycleBin(ctx context.Context, actor viewscontract.Actor, viewID, chartID string, revision int64) (viewscontract.MetricChartRecycleBinEntry, error)
 
 	// Project view metric charts CRUD / recycle bin (7)
-	ProjectViewMetricCharts(ctx context.Context, actor viewskit.Actor, projectID, viewID string) ([]viewskit.MetricChart, error)
-	ProjectViewMetricChart(ctx context.Context, actor viewskit.Actor, projectID, viewID, chartID string) (viewskit.MetricChart, error)
-	CreateProjectViewMetricChart(ctx context.Context, actor viewskit.Actor, projectID, viewID string, input viewskit.MetricChartInput) (viewskit.MetricChart, error)
-	UpdateProjectViewMetricChart(ctx context.Context, actor viewskit.Actor, projectID, viewID, chartID string, input viewskit.MetricChartInput) (viewskit.MetricChart, error)
-	DeleteProjectViewMetricChart(ctx context.Context, actor viewskit.Actor, projectID, viewID, chartID string, revision int64) error
-	ProjectViewMetricChartRecycleBin(ctx context.Context, actor viewskit.Actor, projectID, viewID string, input viewskit.RecordPageQuery) (viewskit.MetricChartRecycleBinPage, error)
-	RestoreProjectViewMetricChartFromRecycleBin(ctx context.Context, actor viewskit.Actor, projectID, viewID, chartID string, revision int64) (viewskit.MetricChartRecycleBinEntry, error)
+	ProjectViewMetricCharts(ctx context.Context, actor viewscontract.Actor, projectID, viewID string) ([]viewscontract.MetricChart, error)
+	ProjectViewMetricChart(ctx context.Context, actor viewscontract.Actor, projectID, viewID, chartID string) (viewscontract.MetricChart, error)
+	CreateProjectViewMetricChart(ctx context.Context, actor viewscontract.Actor, projectID, viewID string, input viewscontract.MetricChartInput) (viewscontract.MetricChart, error)
+	UpdateProjectViewMetricChart(ctx context.Context, actor viewscontract.Actor, projectID, viewID, chartID string, input viewscontract.MetricChartInput) (viewscontract.MetricChart, error)
+	DeleteProjectViewMetricChart(ctx context.Context, actor viewscontract.Actor, projectID, viewID, chartID string, revision int64) error
+	ProjectViewMetricChartRecycleBin(ctx context.Context, actor viewscontract.Actor, projectID, viewID string, input viewscontract.RecordPageQuery) (viewscontract.MetricChartRecycleBinPage, error)
+	RestoreProjectViewMetricChartFromRecycleBin(ctx context.Context, actor viewscontract.Actor, projectID, viewID, chartID string, revision int64) (viewscontract.MetricChartRecycleBinEntry, error)
 
 	// Metric boards config / access / recycle bin & board charts CRUD / recycle bin (16)
-	MetricBoards(ctx context.Context, actor viewskit.Actor, scope viewskit.MetricBoardScope) ([]viewskit.MetricBoard, error)
-	MetricBoard(ctx context.Context, actor viewskit.Actor, id string) (viewskit.MetricBoard, error)
-	CreateMetricBoard(ctx context.Context, actor viewskit.Actor, scope viewskit.MetricBoardScope, input viewskit.MetricBoardInput) (viewskit.MetricBoard, error)
-	UpdateMetricBoard(ctx context.Context, actor viewskit.Actor, id string, input viewskit.MetricBoardInput) (viewskit.MetricBoard, error)
-	DeleteMetricBoard(ctx context.Context, actor viewskit.Actor, id string, revision int64) error
-	MetricBoardRecycleBin(ctx context.Context, actor viewskit.Actor, scope viewskit.MetricBoardScope, input viewskit.RecordPageQuery) (viewskit.MetricBoardRecycleBinPage, error)
-	RestoreMetricBoardFromRecycleBin(ctx context.Context, actor viewskit.Actor, id string, revision int64) (viewskit.MetricBoardRecycleBinEntry, error)
-	MetricBoardAccess(ctx context.Context, actor viewskit.Actor, id string) (viewskit.ViewAccessInput, error)
-	UpdateMetricBoardAccess(ctx context.Context, actor viewskit.Actor, id string, input viewskit.ViewAccessInput) (viewskit.ViewAccessInput, error)
-	MetricBoardCharts(ctx context.Context, actor viewskit.Actor, boardID string) ([]viewskit.MetricBoardChart, error)
-	MetricBoardChart(ctx context.Context, actor viewskit.Actor, boardID, chartID string) (viewskit.MetricBoardChart, error)
-	CreateMetricBoardChart(ctx context.Context, actor viewskit.Actor, boardID string, input viewskit.MetricBoardChartInput) (viewskit.MetricBoardChart, error)
-	UpdateMetricBoardChart(ctx context.Context, actor viewskit.Actor, boardID, chartID string, input viewskit.MetricBoardChartInput) (viewskit.MetricBoardChart, error)
-	DeleteMetricBoardChart(ctx context.Context, actor viewskit.Actor, boardID, chartID string, revision int64) error
-	MetricBoardChartRecycleBin(ctx context.Context, actor viewskit.Actor, boardID string, input viewskit.RecordPageQuery) (viewskit.MetricChartRecycleBinPage, error)
-	RestoreMetricBoardChartFromRecycleBin(ctx context.Context, actor viewskit.Actor, boardID, chartID string, revision int64) (viewskit.MetricChartRecycleBinEntry, error)
+	MetricBoards(ctx context.Context, actor viewscontract.Actor, scope viewscontract.MetricBoardScope) ([]viewscontract.MetricBoard, error)
+	MetricBoard(ctx context.Context, actor viewscontract.Actor, id string) (viewscontract.MetricBoard, error)
+	CreateMetricBoard(ctx context.Context, actor viewscontract.Actor, scope viewscontract.MetricBoardScope, input viewscontract.MetricBoardInput) (viewscontract.MetricBoard, error)
+	UpdateMetricBoard(ctx context.Context, actor viewscontract.Actor, id string, input viewscontract.MetricBoardInput) (viewscontract.MetricBoard, error)
+	DeleteMetricBoard(ctx context.Context, actor viewscontract.Actor, id string, revision int64) error
+	MetricBoardRecycleBin(ctx context.Context, actor viewscontract.Actor, scope viewscontract.MetricBoardScope, input viewscontract.RecordPageQuery) (viewscontract.MetricBoardRecycleBinPage, error)
+	RestoreMetricBoardFromRecycleBin(ctx context.Context, actor viewscontract.Actor, id string, revision int64) (viewscontract.MetricBoardRecycleBinEntry, error)
+	MetricBoardAccess(ctx context.Context, actor viewscontract.Actor, id string) (viewscontract.ViewAccessInput, error)
+	UpdateMetricBoardAccess(ctx context.Context, actor viewscontract.Actor, id string, input viewscontract.ViewAccessInput) (viewscontract.ViewAccessInput, error)
+	MetricBoardCharts(ctx context.Context, actor viewscontract.Actor, boardID string) ([]viewscontract.MetricBoardChart, error)
+	MetricBoardChart(ctx context.Context, actor viewscontract.Actor, boardID, chartID string) (viewscontract.MetricBoardChart, error)
+	CreateMetricBoardChart(ctx context.Context, actor viewscontract.Actor, boardID string, input viewscontract.MetricBoardChartInput) (viewscontract.MetricBoardChart, error)
+	UpdateMetricBoardChart(ctx context.Context, actor viewscontract.Actor, boardID, chartID string, input viewscontract.MetricBoardChartInput) (viewscontract.MetricBoardChart, error)
+	DeleteMetricBoardChart(ctx context.Context, actor viewscontract.Actor, boardID, chartID string, revision int64) error
+	MetricBoardChartRecycleBin(ctx context.Context, actor viewscontract.Actor, boardID string, input viewscontract.RecordPageQuery) (viewscontract.MetricChartRecycleBinPage, error)
+	RestoreMetricBoardChartFromRecycleBin(ctx context.Context, actor viewscontract.Actor, boardID, chartID string, revision int64) (viewscontract.MetricChartRecycleBinEntry, error)
 
 	// Metric chart snapshot refresh (1)
-	RefreshMetricChartSnapshot(ctx context.Context, actor viewskit.Actor, input viewskit.MetricChartSnapshotRefreshInput) (viewskit.MetricChartSnapshot, error)
+	RefreshMetricChartSnapshot(ctx context.Context, actor viewscontract.Actor, input viewscontract.MetricChartSnapshotRefreshInput) (viewscontract.MetricChartSnapshot, error)
 
 	// Record related view settings (2)
-	GetRecordRelatedViewSettings(ctx context.Context, actor viewskit.Actor, projectID, recordID, viewID string) (viewskit.RecordRelatedViewSettings, error)
-	PutRecordRelatedViewSettings(ctx context.Context, actor viewskit.Actor, projectID, recordID, viewID string, input viewskit.RecordRelatedViewSettingsInput) (viewskit.RecordRelatedViewSettings, error)
+	GetRecordRelatedViewSettings(ctx context.Context, actor viewscontract.Actor, projectID, recordID, viewID string) (viewscontract.RecordRelatedViewSettings, error)
+	PutRecordRelatedViewSettings(ctx context.Context, actor viewscontract.Actor, projectID, recordID, viewID string, input viewscontract.RecordRelatedViewSettingsInput) (viewscontract.RecordRelatedViewSettings, error)
 }
 
 // Hooks supplies shared HTTP decoding, validation, and error helpers from the
@@ -106,7 +106,7 @@ type Hooks struct {
 	ValidIdentifier           func(string) bool
 	ValidIdentifiers          func([]string) bool
 	RequestHasBody            func(*http.Request) bool
-	ReadRecycleBinPage        func(kratoshttp.Context) (viewskit.RecordPageQuery, bool)
+	ReadRecycleBinPage        func(kratoshttp.Context) (viewscontract.RecordPageQuery, bool)
 	ReadRecycleBinRestoreRev  func(ctx kratoshttp.Context, resource string) (int64, bool)
 	ValidateRecordFilter      func(raw json.RawMessage) error
 	ValidateFormulaSort       func(raw json.RawMessage) error

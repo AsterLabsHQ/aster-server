@@ -6,12 +6,12 @@ import (
 	"slices"
 	"testing"
 
-	"ones.local/backend/internal/crossspacekit"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/crossspacecontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestProjectCrossSpaceCandidateSourceFieldsOnPostgres(t *testing.T) {
@@ -31,19 +31,19 @@ func TestProjectCrossSpaceCandidateSourceFieldsOnPostgres(t *testing.T) {
 	draft.Types[0].FieldBindings = append(draft.Types[0].FieldBindings,
 		configmodel.ProjectFieldBinding{FieldID: "platform"}, configmodel.ProjectFieldBinding{FieldID: "internal-route", ReadRoleIDs: []string{"qa"}},
 	)
-	draft.Types[0].CrossSpaceFields = []crossspacekit.ProjectCrossSpaceFieldDefinition{{ID: "delivery", Name: "交付", Contexts: []string{"detail"}}}
+	draft.Types[0].CrossSpaceFields = []crossspacecontract.ProjectCrossSpaceFieldDefinition{{ID: "delivery", Name: "交付", Contexts: []string{"detail"}}}
 	project, err := createConfiguredProject(ctx, world.Definition, admin, configmodel.CreateProjectInput{
 		Name: "来源条件项目", SpaceID: space.ID}, draft)
 	must(t, err)
-	relation, err := crossSpace.CreateCrossSpaceRelation(ctx, crossSpaceActor(admin), space.ID, crossspacekit.CreateCrossSpaceRelationInput{
+	relation, err := crossSpace.CreateCrossSpaceRelation(ctx, crossSpaceActor(admin), space.ID, crossspacecontract.CreateCrossSpaceRelationInput{
 		Name: "来源交付", ReverseName: "交付来源",
-		Source: crossspacekit.CrossSpaceRelationEndpoint{SpaceID: space.ID, ProjectID: project.ID, TypeID: "bug"},
-		Target: crossspacekit.CrossSpaceRelationEndpoint{SpaceID: peer.SpaceID, ProjectID: peer.ID, TypeID: "bug"},
+		Source: crossspacecontract.CrossSpaceRelationEndpoint{SpaceID: space.ID, ProjectID: project.ID, TypeID: "bug"},
+		Target: crossspacecontract.CrossSpaceRelationEndpoint{SpaceID: peer.SpaceID, ProjectID: peer.ID, TypeID: "bug"},
 	})
 	must(t, err)
 	relation, err = crossSpace.AcceptCrossSpaceRelation(ctx, crossSpaceActor(admin), peer.SpaceID, relation.ID, relation.Revision)
 	must(t, err)
-	read := func() crossspacekit.ProjectCrossSpaceFieldBindings {
+	read := func() crossspacecontract.ProjectCrossSpaceFieldBindings {
 		t.Helper()
 		config, err := crossSpace.ProjectCrossSpaceFieldBindings(ctx, crossSpaceActor(admin), project.ID)
 		must(t, err)
@@ -52,39 +52,39 @@ func TestProjectCrossSpaceCandidateSourceFieldsOnPostgres(t *testing.T) {
 		}
 		return config
 	}
-	set := func(revision int64, scope *crossspacekit.CrossSpaceCandidateScope) (crossspacekit.ProjectCrossSpaceFieldBindings, error) {
+	set := func(revision int64, scope *crossspacecontract.CrossSpaceCandidateScope) (crossspacecontract.ProjectCrossSpaceFieldBindings, error) {
 		t.Helper()
-		return crossSpace.ReplaceProjectCrossSpaceFieldBindings(ctx, crossSpaceActor(admin), project.ID, crossspacekit.ReplaceProjectCrossSpaceFieldBindingsInput{
-			ExpectedRevision: revision, Bindings: []crossspacekit.ProjectCrossSpaceFieldBinding{
+		return crossSpace.ReplaceProjectCrossSpaceFieldBindings(ctx, crossSpaceActor(admin), project.ID, crossspacecontract.ReplaceProjectCrossSpaceFieldBindingsInput{
+			ExpectedRevision: revision, Bindings: []crossspacecontract.ProjectCrossSpaceFieldBinding{
 				{TypeID: "bug", FieldID: "delivery", RelationID: relation.ID, CandidateScope: scope},
 			},
 		})
 	}
-	hasField := func(fields []crossspacekit.CrossSpaceCandidateField, id string) bool {
-		return slices.ContainsFunc(fields, func(field crossspacekit.CrossSpaceCandidateField) bool { return field.ID == id })
+	hasField := func(fields []crossspacecontract.CrossSpaceCandidateField, id string) bool {
+		return slices.ContainsFunc(fields, func(field crossspacecontract.CrossSpaceCandidateField) bool { return field.ID == id })
 	}
 	option := read().Options[0]
 	if !hasField(option.SourceCandidateFields, "platform") || hasField(option.SourceCandidateFields, "internal-route") ||
 		hasField(option.CandidateFields, "platform") || !hasField(option.CandidateFields, "priority") {
 		t.Fatalf("unexpected source/target catalogue separation: %+v", option)
 	}
-	ios := crossspacekit.CrossSpaceCandidateFieldCondition{FieldID: "platform", Kind: "select", Operator: "eq", Value: "ios"}
-	android := crossspacekit.CrossSpaceCandidateFieldCondition{FieldID: "platform", Kind: "select", Operator: "eq", Value: "android"}
-	priority := crossspacekit.CrossSpaceCandidateFieldCondition{FieldID: "priority", Kind: "select", Operator: "eq", Value: "urgent"}
-	for _, rule := range []crossspacekit.CrossSpaceCandidateSourceFieldRule{
-		{ID: "private", When: []crossspacekit.CrossSpaceCandidateFieldCondition{{FieldID: "internal-route", Kind: "text", Operator: "eq", Value: "hidden"}}, TitleContains: "iOS"},
-		{ID: "option", When: []crossspacekit.CrossSpaceCandidateFieldCondition{{FieldID: "platform", Kind: "select", Operator: "eq", Value: "missing"}}, TitleContains: "iOS"},
-		{ID: "wrong-side", When: []crossspacekit.CrossSpaceCandidateFieldCondition{ios}, FieldConditions: []crossspacekit.CrossSpaceCandidateFieldCondition{ios}},
+	ios := crossspacecontract.CrossSpaceCandidateFieldCondition{FieldID: "platform", Kind: "select", Operator: "eq", Value: "ios"}
+	android := crossspacecontract.CrossSpaceCandidateFieldCondition{FieldID: "platform", Kind: "select", Operator: "eq", Value: "android"}
+	priority := crossspacecontract.CrossSpaceCandidateFieldCondition{FieldID: "priority", Kind: "select", Operator: "eq", Value: "urgent"}
+	for _, rule := range []crossspacecontract.CrossSpaceCandidateSourceFieldRule{
+		{ID: "private", When: []crossspacecontract.CrossSpaceCandidateFieldCondition{{FieldID: "internal-route", Kind: "text", Operator: "eq", Value: "hidden"}}, TitleContains: "iOS"},
+		{ID: "option", When: []crossspacecontract.CrossSpaceCandidateFieldCondition{{FieldID: "platform", Kind: "select", Operator: "eq", Value: "missing"}}, TitleContains: "iOS"},
+		{ID: "wrong-side", When: []crossspacecontract.CrossSpaceCandidateFieldCondition{ios}, FieldConditions: []crossspacecontract.CrossSpaceCandidateFieldCondition{ios}},
 	} {
-		_, err := set(0, &crossspacekit.CrossSpaceCandidateScope{BySourceField: []crossspacekit.CrossSpaceCandidateSourceFieldRule{rule}})
+		_, err := set(0, &crossspacecontract.CrossSpaceCandidateScope{BySourceField: []crossspacecontract.CrossSpaceCandidateSourceFieldRule{rule}})
 		requireDomainError(t, err, http.StatusBadRequest, "invalid_cross_space_candidate_scope")
 	}
-	iosRule := crossspacekit.CrossSpaceCandidateSourceFieldRule{ID: "ios", When: []crossspacekit.CrossSpaceCandidateFieldCondition{ios},
-		TitleContains: "iOS", FieldConditions: []crossspacekit.CrossSpaceCandidateFieldCondition{priority}}
-	androidRule := crossspacekit.CrossSpaceCandidateSourceFieldRule{ID: "android", When: []crossspacekit.CrossSpaceCandidateFieldCondition{android}, TitleContains: "Android"}
-	saved, err := set(0, &crossspacekit.CrossSpaceCandidateScope{BySourceField: []crossspacekit.CrossSpaceCandidateSourceFieldRule{iosRule, androidRule}})
+	iosRule := crossspacecontract.CrossSpaceCandidateSourceFieldRule{ID: "ios", When: []crossspacecontract.CrossSpaceCandidateFieldCondition{ios},
+		TitleContains: "iOS", FieldConditions: []crossspacecontract.CrossSpaceCandidateFieldCondition{priority}}
+	androidRule := crossspacecontract.CrossSpaceCandidateSourceFieldRule{ID: "android", When: []crossspacecontract.CrossSpaceCandidateFieldCondition{android}, TitleContains: "Android"}
+	saved, err := set(0, &crossspacecontract.CrossSpaceCandidateScope{BySourceField: []crossspacecontract.CrossSpaceCandidateSourceFieldRule{iosRule, androidRule}})
 	must(t, err)
-	want := &crossspacekit.CrossSpaceCandidateScope{BySourceField: []crossspacekit.CrossSpaceCandidateSourceFieldRule{androidRule, iosRule}}
+	want := &crossspacecontract.CrossSpaceCandidateScope{BySourceField: []crossspacecontract.CrossSpaceCandidateSourceFieldRule{androidRule, iosRule}}
 	ordered, err := set(saved.Revision, want)
 	must(t, err)
 	if saved.Revision != 1 || ordered.Revision != saved.Revision || !reflect.DeepEqual(read().Bindings[0].CandidateScope, want) {
@@ -121,12 +121,12 @@ func TestProjectCrossSpaceCandidateSourceFieldsOnPostgres(t *testing.T) {
 		t.Fatalf("legacy save changed unavailable source rules: %+v", legacy)
 	}
 	modified := iosRule
-	modified.When = []crossspacekit.CrossSpaceCandidateFieldCondition{android}
-	_, err = set(legacy.Revision, &crossspacekit.CrossSpaceCandidateScope{BySourceField: []crossspacekit.CrossSpaceCandidateSourceFieldRule{modified}})
+	modified.When = []crossspacecontract.CrossSpaceCandidateFieldCondition{android}
+	_, err = set(legacy.Revision, &crossspacecontract.CrossSpaceCandidateScope{BySourceField: []crossspacecontract.CrossSpaceCandidateSourceFieldRule{modified}})
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cross_space_candidate_scope")
-	reduced, err := set(legacy.Revision, &crossspacekit.CrossSpaceCandidateScope{BySourceField: []crossspacekit.CrossSpaceCandidateSourceFieldRule{iosRule}})
+	reduced, err := set(legacy.Revision, &crossspacecontract.CrossSpaceCandidateScope{BySourceField: []crossspacecontract.CrossSpaceCandidateSourceFieldRule{iosRule}})
 	must(t, err)
-	if reduced.Revision != legacy.Revision+1 || !reflect.DeepEqual(reduced.Bindings[0].CandidateScope.BySourceField, []crossspacekit.CrossSpaceCandidateSourceFieldRule{iosRule}) {
+	if reduced.Revision != legacy.Revision+1 || !reflect.DeepEqual(reduced.Bindings[0].CandidateScope.BySourceField, []crossspacecontract.CrossSpaceCandidateSourceFieldRule{iosRule}) {
 		t.Fatalf("could not remove an unavailable source rule: %+v", reduced)
 	}
 }

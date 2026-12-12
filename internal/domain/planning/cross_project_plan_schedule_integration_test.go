@@ -5,15 +5,15 @@ import (
 	"net/http"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/definitioncontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/planning"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/planningfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/planningfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestCrossProjectPlanScheduleOnPostgres(t *testing.T) {
@@ -27,7 +27,7 @@ func TestCrossProjectPlanScheduleOnPostgres(t *testing.T) {
 	config.Types[0].IsTask = true
 	config.Types = append(config.Types, configmodel.ProjectWorkItemType{ID: "date-task", Key: "date-task", Name: "排期任务", IsTask: true})
 	release := publishPlanTemplate(t, repo, admin, space.ID, config)
-	createProject := func(name string) definitionkit.Project {
+	createProject := func(name string) definitioncontract.Project {
 		t.Helper()
 		project, err := repo.Definition.CreateProject(ctx, definitionActorForTest(admin), configmodel.CreateProjectInput{
 			Name: name, SpaceID: space.ID, TemplateID: release.ID, TemplateRevision: release.Revision})
@@ -35,16 +35,16 @@ func TestCrossProjectPlanScheduleOnPostgres(t *testing.T) {
 		return project
 	}
 	source, target, third := createProject("上游排期"), createProject("下游排期"), createProject("第三计划")
-	create := func(project definitionkit.Project, recordType, title string) workitemkit.Record {
+	create := func(project definitioncontract.Project, recordType, title string) workitemcontract.Record {
 		t.Helper()
-		item, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemkit.CreateWorkItemInput{TypeID: recordType, Title: title}, "")
+		item, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemcontract.CreateWorkItemInput{TypeID: recordType, Title: title}, "")
 		must(t, err)
 		return item
 	}
 	upstream := create(source, "date-task", "上游交付")
 	downstream := create(target, "delivery", "下游流程")
 	another := create(third, "date-task", "第三方输入")
-	peer := func(project definitionkit.Project, task workitemkit.Record) planning.CrossProjectPlanEndpoint {
+	peer := func(project definitioncontract.Project, task workitemcontract.Record) planning.CrossProjectPlanEndpoint {
 		return planning.CrossProjectPlanEndpoint{ProjectID: project.ID, RootRecordID: task.ID, ActivityID: "record:" + task.ID}
 	}
 	build := "node:" + downstream.ID + ":build"
@@ -120,7 +120,7 @@ func TestCrossProjectPlanScheduleOnPostgres(t *testing.T) {
 	assertSchedule(plannedBack, target.ID, build, "2026-12-10")
 	assertSchedule(plannedBack, target.ID, ship, "2026-12-11")
 	title := "上游更新"
-	upstream, err = repo.WorkItems.UpdateRecord(ctx, workItemActor(admin), source.ID, upstream.ID, workitemkit.UpdateRecordTxInput{
+	upstream, err = repo.WorkItems.UpdateRecord(ctx, workItemActor(admin), source.ID, upstream.ID, workitemcontract.UpdateRecordTxInput{
 		Revision: upstream.Revision, Title: &title,
 	})
 	must(t, err)
@@ -215,11 +215,11 @@ func TestCrossProjectPlanScheduleOnPostgres(t *testing.T) {
 	}
 
 	parent := create(third, "date-task", "本地依赖的共同上级")
-	branch, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), third.ID, workitemkit.CreateWorkItemInput{
+	branch, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), third.ID, workitemcontract.CreateWorkItemInput{
 		TypeID: "delivery", Title: "含流程节点的计划", OwnerID: parent.ID,
 	}, "")
 	must(t, err)
-	sibling, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), third.ID, workitemkit.CreateWorkItemInput{
+	sibling, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), third.ID, workitemcontract.CreateWorkItemInput{
 		TypeID: "date-task", Title: "关联的兄弟计划", OwnerID: parent.ID,
 	}, "")
 	must(t, err)
@@ -251,7 +251,7 @@ func TestCrossProjectPlanScheduleOnPostgres(t *testing.T) {
 	must(t, err)
 	// Both the sibling root and its child are reachable via cross-root native edges.
 	// Discovery must add the covering sibling root without depending on record ID order.
-	siblingChild, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), third.ID, workitemkit.CreateWorkItemInput{
+	siblingChild, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), third.ID, workitemcontract.CreateWorkItemInput{
 		TypeID: "date-task", Title: "兄弟计划里的任务", OwnerID: sibling.ID,
 	}, "")
 	must(t, err)

@@ -5,18 +5,18 @@ import (
 	"slices"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/definitioncontract"
+	"ones.local/backend/internal/contracts/planningcontract"
+	"ones.local/backend/internal/contracts/viewscontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/identity"
 	"ones.local/backend/internal/domain/planning"
-	"ones.local/backend/internal/planningkit"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/panoramafixture"
-	"ones.local/backend/internal/testworld/planningfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/viewskit"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/panoramafixture"
+	"ones.local/backend/internal/tools/testworld/planningfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestPanoramaSpaceWorkloadTimelineOnPostgres(t *testing.T) {
@@ -29,7 +29,7 @@ func TestPanoramaSpaceWorkloadTimelineOnPostgres(t *testing.T) {
 	group, err := repo.Identity.CreateTenantPermissionGroup(ctx, identityTestSubject(t, admin), admin.RequestID, identity.CreateTenantPermissionGroupInput{Name: "排期数据查看者", MemberIDs: []string{viewer.MemberID}})
 	must(t, err)
 	policy := &configmodel.WorkItemActionPolicy{TeamWorkload: &configmodel.WorkItemActionRule{GroupIDs: []string{group.ID}}}
-	createSpace := func(name string, readable bool) (definitionkit.Space, configmodel.Template) {
+	createSpace := func(name string, readable bool) (definitioncontract.Space, configmodel.Template) {
 		t.Helper()
 		space, err := repo.Definition.CreateSpace(ctx, definitionActorForAPITest(t, admin), name)
 		must(t, err)
@@ -39,7 +39,7 @@ func TestPanoramaSpaceWorkloadTimelineOnPostgres(t *testing.T) {
 		}
 		config := projectfixture.NodeFlowDefinition()
 		config.Types[0].ActionPolicy = policy
-		config.Workflows[0].NodeFlow.Nodes[0].DefaultScheduleMode = planningkit.NodeScheduleModeDynamic
+		config.Workflows[0].NodeFlow.Nodes[0].DefaultScheduleMode = planningcontract.NodeScheduleModeDynamic
 		config.Types = append(config.Types,
 			configmodel.ProjectWorkItemType{ID: "timeline-task", Key: "timeline-task", Name: "任务", IsTask: true, ActionPolicy: policy},
 			configmodel.ProjectWorkItemType{ID: "timeline-private-task", Key: "timeline-private-task", Name: "参与者任务", IsTask: true, ActionPolicy: policy, Visibility: "participants"},
@@ -51,7 +51,7 @@ func TestPanoramaSpaceWorkloadTimelineOnPostgres(t *testing.T) {
 	linked, linkedRelease := createSpace("团队联动空间", true)
 	unlinked, unlinkedRelease := createSpace("仅成员范围可见空间", true)
 	private, privateRelease := createSpace("无权访问的空间", false)
-	project := func(space definitionkit.Space, template configmodel.Template, name string, readable bool, members ...string) definitionkit.Project {
+	project := func(space definitioncontract.Space, template configmodel.Template, name string, readable bool, members ...string) definitioncontract.Project {
 		t.Helper()
 		p, err := createViewFixtureProjectFromTemplate(ctx, repo, definitionActorForAPITest(t, admin), configmodel.CreateProjectInput{
 			Name: name, SpaceID: space.ID}, template)
@@ -71,21 +71,21 @@ func TestPanoramaSpaceWorkloadTimelineOnPostgres(t *testing.T) {
 	unlinkedProject := project(unlinked, unlinkedRelease, "未链接团队的排期", true, selected)
 	privateProject := project(private, privateRelease, "未授权排期", false, selected)
 	const day = "2026-12-08"
-	plan := func(minutes int) *planningkit.Schedule {
-		return &planningkit.Schedule{StartDate: day, DueDate: day, EstimateMinutes: &minutes}
+	plan := func(minutes int) *planningcontract.Schedule {
+		return &planningcontract.Schedule{StartDate: day, DueDate: day, EstimateMinutes: &minutes}
 	}
-	parent, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, localProject.ID, workitemkit.CreateWorkItemInput{TypeID: "delivery", Title: "节点交付",
+	parent, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, localProject.ID, workitemcontract.CreateWorkItemInput{TypeID: "delivery", Title: "节点交付",
 		RoleAssignments: map[string][]string{"lead": {selected}},
 	}, "")
 	must(t, err)
 	_, err = repo.Planning.UpdateRecordPlan(ctx, planningActorForAPITest(t, admin), localProject.ID, parent.ID, planning.UpdateRecordPlanInput{
-		RecordRevision: viewFixturePlanRootRevision(t, repo, admin, localProject.ID, parent.ID), SettingsRevision: viewFixturePlanSettingsRevision(t, repo, admin, localProject.ID, parent.ID), RecordPlanSettings: planningkit.RecordPlanSettings{NodeSchedules: []planningkit.RecordPlanNodeSchedule{{NodeID: "intake", Schedule: *plan(60)}}},
+		RecordRevision: viewFixturePlanRootRevision(t, repo, admin, localProject.ID, parent.ID), SettingsRevision: viewFixturePlanSettingsRevision(t, repo, admin, localProject.ID, parent.ID), RecordPlanSettings: planningcontract.RecordPlanSettings{NodeSchedules: []planningcontract.RecordPlanNodeSchedule{{NodeID: "intake", Schedule: *plan(60)}}},
 	})
 	must(t, err)
-	task := func(projectID, kind, title, member, ownerID, nodeID string, schedule *planningkit.Schedule) workitemkit.Record {
+	task := func(projectID, kind, title, member, ownerID, nodeID string, schedule *planningcontract.Schedule) workitemcontract.Record {
 		t.Helper()
-		created, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, projectID, workitemkit.CreateWorkItemInput{TypeID: kind, Title: title,
-			AssigneeIDs: []string{member}, OwnerID: ownerID, OwnerNodeID: nodeID, Schedule: (*workitemkit.Schedule)(schedule),
+		created, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, projectID, workitemcontract.CreateWorkItemInput{TypeID: kind, Title: title,
+			AssigneeIDs: []string{member}, OwnerID: ownerID, OwnerNodeID: nodeID, Schedule: (*workitemcontract.Schedule)(schedule),
 		}, "")
 		must(t, err)
 		return created
@@ -168,8 +168,8 @@ func TestPanoramaSpaceWorkloadTimelineOnPostgres(t *testing.T) {
 	if len(second.Items) != 1 || second.Items[0].RecordID == first.Items[0].RecordID {
 		t.Fatalf("all-source continuation repeated the first item: %+v", second)
 	}
-	saved, err := repo.Views.CreatePanoramaView(ctx, viewFixtureActor(t, admin), viewskit.PanoramaViewInput{Name: "已保存选定来源", SpaceID: home.ID, Visibility: "shared",
-		Sources: []viewskit.PanoramaViewSource{{ProjectID: localProject.ID, TypeID: "timeline-task"}},
+	saved, err := repo.Views.CreatePanoramaView(ctx, viewFixtureActor(t, admin), viewscontract.PanoramaViewInput{Name: "已保存选定来源", SpaceID: home.ID, Visibility: "shared",
+		Sources: []viewscontract.PanoramaViewSource{{ProjectID: localProject.ID, TypeID: "timeline-task"}},
 	})
 	must(t, err)
 	_, err = repo.Panorama.QueryPanoramaWorkloadTimeline(ctx, viewFixtureSubject(t, viewer), saved.ID, paged)

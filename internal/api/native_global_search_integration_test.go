@@ -9,17 +9,17 @@ import (
 	"testing"
 	"time"
 
-	"ones.local/backend/internal/definitionkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/definitioncontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/identity"
 	"ones.local/backend/internal/domain/openplatform"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/openplatformfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/testworld/searchfixture"
-	"ones.local/backend/internal/testworld/workitemfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/openplatformfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
+	"ones.local/backend/internal/tools/testworld/searchfixture"
+	"ones.local/backend/internal/tools/testworld/workitemfixture"
 )
 
 const searchWorkItems = "work_items"
@@ -48,7 +48,7 @@ func assertSearchItemIDs(t *testing.T, group searchfixture.SearchGroup, total in
 
 func newSearchAcceptanceProject(t *testing.T, repo *projectfixture.World, admin testworld.Actor,
 	name string, definition configmodel.ProjectDefinition,
-) definitionkit.Project {
+) definitioncontract.Project {
 	t.Helper()
 	project, err := viewFixtureProject(t, repo, t.Context(), admin, configmodel.CreateProjectInput{Name: name})
 	must(t, err)
@@ -68,7 +68,7 @@ func searchFixtureTimes(t *testing.T, db *sql.DB, actor testworld.Actor, project
 	must(t, err)
 }
 
-func searchFixtureRecord(t *testing.T, repo *projectfixture.World, actor testworld.Actor, projectID string, input workitemkit.CreateWorkItemInput) workitemkit.Record {
+func searchFixtureRecord(t *testing.T, repo *projectfixture.World, actor testworld.Actor, projectID string, input workitemcontract.CreateWorkItemInput) workitemcontract.Record {
 	t.Helper()
 	record, err := createAPITestRecord(t, repo.WorkItems, t.Context(), actor, projectID, input, "")
 	must(t, err)
@@ -84,9 +84,9 @@ func TestGlobalSearchRanksMatchesAndPaginatesOnPostgres(t *testing.T) {
 	definition.Fields[1].Kind = "rich_text"
 	project := newSearchAcceptanceProject(t, repo, admin, "搜索排序验收", definition)
 	created := time.Date(2026, time.January, 1, 12, 0, 0, 0, time.UTC)
-	add := func(title string, updateHour int, description string) workitemkit.Record {
+	add := func(title string, updateHour int, description string) workitemcontract.Record {
 		t.Helper()
-		input := workitemkit.CreateWorkItemInput{TypeID: "bug", Title: title}
+		input := workitemcontract.CreateWorkItemInput{TypeID: "bug", Title: title}
 		if description != "" {
 			raw, err := json.Marshal(description)
 			must(t, err)
@@ -230,29 +230,29 @@ func TestGlobalSearchAppliesCurrentRecordAndFragmentPermissionsOnPostgres(t *tes
 	otherProject := newSearchAcceptanceProject(t, repo, admin, "搜索另一项目", projectfixture.SampleDefinition())
 	_, err = repo.Definition.SetProjectMember(ctx, definitionActorForAPITest(t, admin), project.ID, reader.MemberID, "editor")
 	must(t, err)
-	create := func(input workitemkit.CreateWorkItemInput) workitemkit.Record {
+	create := func(input workitemcontract.CreateWorkItemInput) workitemcontract.Record {
 		t.Helper()
 		return searchFixtureRecord(t, repo, admin, project.ID, input)
 	}
-	public := create(workitemkit.CreateWorkItemInput{TypeID: "bug", Title: "公开记录", Values: map[string]json.RawMessage{
+	public := create(workitemcontract.CreateWorkItemInput{TypeID: "bug", Title: "公开记录", Values: map[string]json.RawMessage{
 		"evidence": json.RawMessage(`"隐藏材料 共用证据 机密原文"`), "public-note": json.RawMessage(`"公开材料 共用证据"`),
 		"group-note": json.RawMessage(`"权限组凭证"`),
 	}})
-	privateField := create(workitemkit.CreateWorkItemInput{TypeID: "bug", Title: "隐藏字段载体",
+	privateField := create(workitemcontract.CreateWorkItemInput{TypeID: "bug", Title: "隐藏字段载体",
 		Values:          map[string]json.RawMessage{"evidence": json.RawMessage(`"共用证据"`)},
 		RoleAssignments: map[string][]string{"qa": {reader.MemberID}},
 	})
-	groupOnly := create(workitemkit.CreateWorkItemInput{TypeID: "group-only", Title: "权限组可见项目"})
-	participant := create(workitemkit.CreateWorkItemInput{TypeID: "requirement", Title: "参与人可见项目", AssigneeIDs: []string{reader.MemberID}})
-	audience := create(workitemkit.CreateWorkItemInput{TypeID: "audience-only", Title: "规则限制可见项目",
+	groupOnly := create(workitemcontract.CreateWorkItemInput{TypeID: "group-only", Title: "权限组可见项目"})
+	participant := create(workitemcontract.CreateWorkItemInput{TypeID: "requirement", Title: "参与人可见项目", AssigneeIDs: []string{reader.MemberID}})
+	audience := create(workitemcontract.CreateWorkItemInput{TypeID: "audience-only", Title: "规则限制可见项目",
 		Values: map[string]json.RawMessage{"closed-audience": json.RawMessage("true")},
 	})
-	publicAudience := create(workitemkit.CreateWorkItemInput{TypeID: "audience-only", Title: "规则公开可见项目"})
-	other := searchFixtureRecord(t, repo, admin, otherProject.ID, workitemkit.CreateWorkItemInput{TypeID: "bug", Title: public.Title})
-	archived := create(workitemkit.CreateWorkItemInput{TypeID: "bug", Title: "归档搜索只对成员可用"})
+	publicAudience := create(workitemcontract.CreateWorkItemInput{TypeID: "audience-only", Title: "规则公开可见项目"})
+	other := searchFixtureRecord(t, repo, admin, otherProject.ID, workitemcontract.CreateWorkItemInput{TypeID: "bug", Title: public.Title})
+	archived := create(workitemcontract.CreateWorkItemInput{TypeID: "bug", Title: "归档搜索只对成员可用"})
 	_, err = repo.WorkItems.SetRecordArchived(ctx, workItemActorForAPITest(t, admin), project.ID, archived.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, archived.ID), true)
 	must(t, err)
-	for _, record := range []workitemkit.Record{public, audience} {
+	for _, record := range []workitemcontract.Record{public, audience} {
 		_, err := repo.WorkItems.CreateRecordComment(ctx, workItemActorForAPITest(t, admin), project.ID, record.ID, workitemfixture.CreateRecordCommentInput{
 			Body: "**评论检索标记**",
 		}, "")
@@ -280,12 +280,12 @@ func TestGlobalSearchAppliesCurrentRecordAndFragmentPermissionsOnPostgres(t *tes
 	assertSearchItemIDs(t, query(reader, publicAudience.Title), 1, publicAudience.ID)
 	assertSearchItemIDs(t, query(reader, "评论检索标记", "comment"), 1, public.ID)
 
-	_, err = updateAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, privateField.ID, workitemkit.UpdateRecordTxInput{
+	_, err = updateAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, privateField.ID, workitemcontract.UpdateRecordTxInput{
 		Revision: privateField.Revision, RoleAssignments: map[string][]string{"qa": {}},
 	})
 	must(t, err)
 	assertSearchItemIDs(t, query(reader, "共用证据", "description"), 1, public.ID)
-	_, err = updateAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, participant.ID, workitemkit.UpdateRecordTxInput{
+	_, err = updateAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, participant.ID, workitemcontract.UpdateRecordTxInput{
 		Revision: participant.Revision, AssigneeIDs: []string{},
 	})
 	must(t, err)
@@ -375,9 +375,9 @@ func TestGlobalSearchComposesScopesFiltersAndLifecycleOnPostgres(t *testing.T) {
 	_, err := repo.Definition.SetProjectMember(ctx, definitionActorForAPITest(t, admin), project.ID, member.MemberID, "editor")
 	must(t, err)
 
-	create := func(actor testworld.Actor, scope definitionkit.Project, kind, suffix string, assignees ...string) workitemkit.Record {
+	create := func(actor testworld.Actor, scope definitioncontract.Project, kind, suffix string, assignees ...string) workitemcontract.Record {
 		t.Helper()
-		return searchFixtureRecord(t, repo, actor, scope.ID, workitemkit.CreateWorkItemInput{
+		return searchFixtureRecord(t, repo, actor, scope.ID, workitemcontract.CreateWorkItemInput{
 			TypeID: kind, Title: "日期筛选 " + suffix, AssigneeIDs: assignees,
 		})
 	}
@@ -390,7 +390,7 @@ func TestGlobalSearchComposesScopesFiltersAndLifecycleOnPostgres(t *testing.T) {
 	outsideScope := create(admin, otherProject, "bug", "另一空间")
 
 	closed := "closed"
-	completed, err = updateAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, completed.ID, workitemkit.UpdateRecordTxInput{
+	completed, err = updateAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, completed.ID, workitemcontract.UpdateRecordTxInput{
 		Revision: completed.Revision, Status: &closed,
 	})
 	must(t, err)
@@ -399,7 +399,7 @@ func TestGlobalSearchComposesScopesFiltersAndLifecycleOnPostgres(t *testing.T) {
 	must(t, repo.WorkItems.DeleteRecord(ctx, workItemActorForAPITest(t, admin), project.ID, deleted.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, deleted.ID)))
 
 	base := time.Date(2026, time.February, 1, 0, 0, 0, 0, time.UTC)
-	for index, item := range []workitemkit.Record{first, otherCreator, otherType, completed, archived, deleted} {
+	for index, item := range []workitemcontract.Record{first, otherCreator, otherType, completed, archived, deleted} {
 		created := base.Add(time.Duration(index) * time.Hour)
 		searchFixtureTimes(t, db, admin, project.ID, item.ID, created, created.Add(24*time.Hour))
 	}
@@ -446,7 +446,7 @@ func TestGlobalSearchForcesCustomPlanModeOnPostgres(t *testing.T) {
 	repo := projectfixture.New(db)
 	admin := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID}
 	project := newSearchAcceptanceProject(t, repo, admin, "自定义计划模式验证", projectfixture.SampleDefinition())
-	rec := searchFixtureRecord(t, repo, admin, project.ID, workitemkit.CreateWorkItemInput{
+	rec := searchFixtureRecord(t, repo, admin, project.ID, workitemcontract.CreateWorkItemInput{
 		TypeID: "bug", Title: "接口评审自定义计划验证",
 	})
 
@@ -471,10 +471,10 @@ func TestGlobalSearchShortSpacedPinyinSkipsTrigramOnPostgres(t *testing.T) {
 	repo := projectfixture.New(db)
 	admin := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID}
 	project := newSearchAcceptanceProject(t, repo, admin, "拼音短查询边界验证", projectfixture.SampleDefinition())
-	han := searchFixtureRecord(t, repo, admin, project.ID, workitemkit.CreateWorkItemInput{
+	han := searchFixtureRecord(t, repo, admin, project.ID, workitemcontract.CreateWorkItemInput{
 		TypeID: "bug", Title: "接口评审",
 	})
-	literal := searchFixtureRecord(t, repo, admin, project.ID, workitemkit.CreateWorkItemInput{
+	literal := searchFixtureRecord(t, repo, admin, project.ID, workitemcontract.CreateWorkItemInput{
 		TypeID: "bug", Title: "标题 j k 字面匹配",
 	})
 
@@ -511,13 +511,13 @@ func TestGlobalSearchAuthorizedPaginationOnPostgres(t *testing.T) {
 
 	const term = "分页边界"
 	createdAt := time.Date(2026, time.March, 1, 0, 0, 0, 0, time.UTC)
-	old := searchFixtureRecord(t, repo, admin, project.ID, workitemkit.CreateWorkItemInput{
+	old := searchFixtureRecord(t, repo, admin, project.ID, workitemcontract.CreateWorkItemInput{
 		TypeID: "bug", Title: term + "早期", Values: map[string]json.RawMessage{"evidence": json.RawMessage(`"内部备忘"`)},
 	})
-	middle := searchFixtureRecord(t, repo, admin, project.ID, workitemkit.CreateWorkItemInput{TypeID: "bug", Title: term + "中期"})
-	newest := searchFixtureRecord(t, repo, admin, project.ID, workitemkit.CreateWorkItemInput{TypeID: "bug", Title: term + "近期"})
-	private := searchFixtureRecord(t, repo, admin, project.ID, workitemkit.CreateWorkItemInput{TypeID: "requirement", Title: term})
-	other := searchFixtureRecord(t, repo, admin, outside.ID, workitemkit.CreateWorkItemInput{TypeID: "bug", Title: term})
+	middle := searchFixtureRecord(t, repo, admin, project.ID, workitemcontract.CreateWorkItemInput{TypeID: "bug", Title: term + "中期"})
+	newest := searchFixtureRecord(t, repo, admin, project.ID, workitemcontract.CreateWorkItemInput{TypeID: "bug", Title: term + "近期"})
+	private := searchFixtureRecord(t, repo, admin, project.ID, workitemcontract.CreateWorkItemInput{TypeID: "requirement", Title: term})
+	other := searchFixtureRecord(t, repo, admin, outside.ID, workitemcontract.CreateWorkItemInput{TypeID: "bug", Title: term})
 	for i, item := range []struct{ projectID, id string }{
 		{project.ID, old.ID}, {project.ID, middle.ID}, {project.ID, newest.ID}, {project.ID, private.ID}, {outside.ID, other.ID},
 	} {
@@ -560,7 +560,7 @@ func TestGlobalSearchAuthorizedPaginationOnPostgres(t *testing.T) {
 		return pages
 	}
 	beforeMember, beforeApplication := capture(t, member), capture(t, application)
-	_, err = updateAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, old.ID, workitemkit.UpdateRecordTxInput{
+	_, err = updateAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, old.ID, workitemcontract.UpdateRecordTxInput{
 		Revision: old.Revision,
 		Values:   map[string]json.RawMessage{"evidence": json.RawMessage(`"分页边界 私有阶段"`)},
 	})

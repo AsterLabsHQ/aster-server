@@ -22,14 +22,14 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"ones.local/backend/internal/api"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	domainidentity "ones.local/backend/internal/domain/identity"
 	domain "ones.local/backend/internal/domain/openplatform"
 	domainsearch "ones.local/backend/internal/domain/search"
 	domainworkitem "ones.local/backend/internal/domain/workitem"
 	platformschema "ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/identityfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/identityfixture"
 )
 
 func TestNativeWorkItemHTTPOnPostgres(t *testing.T) {
@@ -162,7 +162,7 @@ func TestNativeWorkItemHTTPOnPostgres(t *testing.T) {
 		t.Fatal("HTTP create replay changed identity or revision")
 	}
 	const taskTitle = "private HTTP deletion fixture title"
-	read(send(http.MethodPost, records, member, body(workitemkit.CreateWorkItemInput{
+	read(send(http.MethodPost, records, member, body(workitemcontract.CreateWorkItemInput{
 		TypeID: "task", Title: taskTitle, OwnerID: root.ID,
 	}), nil, http.StatusCreated), &child)
 	read(send(http.MethodPost, records, member, `{"typeId":"shot","title":"HTTP peer shot"}`, nil, http.StatusCreated), &peer)
@@ -206,10 +206,10 @@ func TestNativeWorkItemHTTPOnPostgres(t *testing.T) {
 		Revision: replay.Revision, Title: &title,
 	}), nil, http.StatusConflict), "stale_revision")
 	linksPath := "/open/v1/projects/" + projectID + "/links"
-	problem(send(http.MethodPost, linksPath, member, body(workitemkit.CreateLinkInput{
+	problem(send(http.MethodPost, linksPath, member, body(workitemcontract.CreateLinkInput{
 		RelationID: "shot_reference", SourceID: "HTTP-001", TargetID: peer.ID,
 	}), nil, http.StatusBadRequest), "invalid_identifier")
-	send(http.MethodPost, linksPath, member, body(workitemkit.CreateLinkInput{
+	send(http.MethodPost, linksPath, member, body(workitemcontract.CreateLinkInput{
 		RelationID: "shot_reference", SourceID: root.ID, TargetID: peer.ID,
 	}), nil, http.StatusCreated)
 	var links recordLinkHTTPPage
@@ -247,7 +247,7 @@ func TestNativeWorkItemHTTPOnPostgres(t *testing.T) {
 	var restored domainworkitem.RecordRecycleBinEntry
 	var recycled domainworkitem.RecordRecycleBinPage
 	read(send(http.MethodGet, "/open/v1/projects/"+projectID+"/record-recycle-bin", member, "", nil, http.StatusOK), &recycled)
-	var recoveryRevision workitemkit.WorkItemRevision
+	var recoveryRevision workitemcontract.WorkItemRevision
 	for _, item := range recycled.Items {
 		if item.ID == child.ID {
 			recoveryRevision = item.Revision
@@ -258,7 +258,7 @@ func TestNativeWorkItemHTTPOnPostgres(t *testing.T) {
 		t.Fatal("recycle bin omitted the eligible work item's recovery precondition")
 	}
 	read(send(http.MethodPost, "/open/v1/projects/"+projectID+"/record-recycle-bin/"+child.ID+":restore",
-		member, body(map[string]workitemkit.WorkItemRevision{"revision": recoveryRevision}), nil, http.StatusOK), &restored)
+		member, body(map[string]workitemcontract.WorkItemRevision{"revision": recoveryRevision}), nil, http.StatusOK), &restored)
 	read(send(http.MethodGet, records+"/"+child.ID, member, "", nil, http.StatusOK), &memberChild)
 	if restored.ID != child.ID || !restored.Revision.Valid() || restored.Revision != memberChild.Revision {
 		t.Fatal("HTTP recycle recovery changed identity or left an incorrect revision")

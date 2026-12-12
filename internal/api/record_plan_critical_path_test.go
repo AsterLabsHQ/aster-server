@@ -10,8 +10,8 @@ import (
 	"gopkg.in/yaml.v3"
 
 	contract "ones.local/backend/api"
+	"ones.local/backend/internal/contracts/planningcontract"
 	domainplanning "ones.local/backend/internal/domain/planning"
-	"ones.local/backend/internal/planningkit"
 	"ones.local/backend/internal/platform/errs"
 )
 
@@ -23,12 +23,12 @@ type recordPlanCriticalPathHTTPStore struct {
 	err           error
 }
 
-func (s *recordPlanCriticalPathHTTPStore) RecordPlan(context.Context, planningkit.Actor, string, string) (domainplanning.RecordPlan, error) {
+func (s *recordPlanCriticalPathHTTPStore) RecordPlan(context.Context, planningcontract.Actor, string, string) (domainplanning.RecordPlan, error) {
 	s.calledPlain = true
 	return domainplanning.RecordPlan{RecordID: httpTestRecordID, RecordRevision: 1, Rows: []domainplanning.RecordPlanRow{}}, s.err
 }
 
-func (s *recordPlanCriticalPathHTTPStore) RecordPlanWithOptions(_ context.Context, _ planningkit.Actor, _, _ string, options domainplanning.RecordPlanOptions) (domainplanning.RecordPlan, error) {
+func (s *recordPlanCriticalPathHTTPStore) RecordPlanWithOptions(_ context.Context, _ planningcontract.Actor, _, _ string, options domainplanning.RecordPlanOptions) (domainplanning.RecordPlan, error) {
 	s.calledOptions = &options
 	if s.err != nil {
 		return domainplanning.RecordPlan{}, s.err
@@ -41,7 +41,7 @@ func (s *recordPlanCriticalPathHTTPStore) RecordPlanWithOptions(_ context.Contex
 			CriticalPath: &domainplanning.RecordPlanRowCriticalPath{TotalFloatWorkdays: &zero, Critical: true},
 		}},
 		CriticalPath: &domainplanning.RecordPlanCriticalPath{
-			ProjectEndDate: "2026-06-05", CriticalRowCount: 1, CriticalEdges: []planningkit.RecordPlanCriticalEdge{},
+			ProjectEndDate: "2026-06-05", CriticalRowCount: 1, CriticalEdges: []planningcontract.RecordPlanCriticalEdge{},
 		},
 	}, nil
 }

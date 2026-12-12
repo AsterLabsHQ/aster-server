@@ -6,7 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 
-	"ones.local/backend/internal/authzsql"
+	"ones.local/backend/internal/kernel/authzsql"
 )
 
 const myWorkAssignedRecordsSQL = `WITH potential_node_work AS MATERIALIZED (

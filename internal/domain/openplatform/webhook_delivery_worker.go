@@ -12,7 +12,7 @@ import (
 	"github.com/google/uuid"
 
 	"ones.local/backend/internal/platform/jobs"
-	"ones.local/backend/internal/webhook"
+	"ones.local/backend/internal/platform/webhook"
 )
 
 type WebhookJob struct {

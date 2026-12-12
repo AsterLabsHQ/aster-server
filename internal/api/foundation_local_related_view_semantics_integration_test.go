@@ -5,12 +5,12 @@ import (
 	"encoding/json"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/viewscontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/viewskit"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestFoundationLocalRelatedViewFieldSemanticsOnPostgres(t *testing.T) {
@@ -20,14 +20,14 @@ func TestFoundationLocalRelatedViewFieldSemanticsOnPostgres(t *testing.T) {
 	actor := definitionActorForAPITest(t, admin)
 	space, err := repo.Definition.CreateSpace(ctx, actor, "同项目关联视图")
 	must(t, err)
-	priority := func(operand string) *viewskit.RecordQueryFilter {
-		return &viewskit.RecordQueryFilter{FieldID: "level", Operator: "eq", Value: json.RawMessage(`"` + operand + `"`)}
+	priority := func(operand string) *viewscontract.RecordQueryFilter {
+		return &viewscontract.RecordQueryFilter{FieldID: "level", Operator: "eq", Value: json.RawMessage(`"` + operand + `"`)}
 	}
 	view := configmodel.ProjectDetailRelatedView{ID: "high-priority", Name: "高优先级",
 		Sources: []configmodel.ProjectDetailRelatedViewSource{{ID: "tasks", Name: "任务", TypeID: "task"}},
 		Columns: []configmodel.ProjectRelatedViewColumn{{Kind: "title"}, {Kind: "field", ID: "level", Name: "优先级", FieldKind: "select",
 			Mappings: []configmodel.ProjectRelatedViewColumnMapping{{SourceID: "tasks", FieldID: "priority"}}}},
-		DefaultOperations: &viewskit.RecordRelatedViewOperations{Filter: priority("高")},
+		DefaultOperations: &viewscontract.RecordRelatedViewOperations{Filter: priority("高")},
 	}
 	release := publishViewFixtureTemplate(t, repo, admin, space.ID, configmodel.ProjectDefinition{
 		Revision: 1,
@@ -45,7 +45,7 @@ func TestFoundationLocalRelatedViewFieldSemanticsOnPostgres(t *testing.T) {
 	must(t, err)
 	create := func(kind, title, option string) string {
 		t.Helper()
-		input := workitemkit.CreateWorkItemInput{TypeID: kind, Title: title}
+		input := workitemcontract.CreateWorkItemInput{TypeID: kind, Title: title}
 		if option != "" {
 			input.Values = map[string]json.RawMessage{"priority": json.RawMessage(`"` + option + `"`)}
 		}
@@ -54,9 +54,9 @@ func TestFoundationLocalRelatedViewFieldSemanticsOnPostgres(t *testing.T) {
 		return record.ID
 	}
 	anchor, high, low := create("anchor", "总览", ""), create("task", "A", "urgent"), create("task", "B", "normal")
-	check := func(filter *viewskit.RecordQueryFilter, want string) {
+	check := func(filter *viewscontract.RecordQueryFilter, want string) {
 		t.Helper()
-		page, err := repo.WorkItems.QueryRecordRelatedView(ctx, workItemActorForAPITest(t, admin), project.ID, anchor, view.ID, workitemkit.RecordRelatedViewQuery{Filter: filter})
+		page, err := repo.WorkItems.QueryRecordRelatedView(ctx, workItemActorForAPITest(t, admin), project.ID, anchor, view.ID, workitemcontract.RecordRelatedViewQuery{Filter: filter})
 		must(t, err)
 		if len(page.Items) != 1 || page.Items[0].RecordID != want || page.DefaultsApplied != (filter == nil) {
 			t.Errorf("filter %v got %+v (defaults=%v), want record %s", filter, page.Items, page.DefaultsApplied, want)

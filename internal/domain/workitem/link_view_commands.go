@@ -10,12 +10,12 @@ import (
 	"net/http"
 	"slices"
 
-	"ones.local/backend/internal/authzsql"
-	"ones.local/backend/internal/crossspacekit"
-	"ones.local/backend/internal/definitionkit/configengine"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/crossspacecontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/authzsql"
+	"ones.local/backend/internal/kernel/configengine"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/errs"
-	"ones.local/backend/internal/workitemkit"
 )
 
 const relatedViewAdjustableScanLimit = 50
@@ -351,15 +351,15 @@ func unsupportedRelatedViewAdjustment() error {
 	return conflict("related_view_adjustment_unsupported", "当前条件无法自动调整，请先手动编辑工作项后再关联")
 }
 
-func crossSpaceActorFor(actor Actor) crossspacekit.Actor {
-	return crossspacekit.Actor{
+func crossSpaceActorFor(actor Actor) crossspacecontract.Actor {
+	return crossspacecontract.Actor{
 		TenantID: actor.TenantID(), MemberID: actor.MemberID(), RequestID: actor.RequestID,
 		AppID: actor.ApplicationID(), InstallationID: actor.InstallationID(), TokenDigest: actor.Bearer.TokenDigest(),
 	}
 }
 
 func relatedViewAttachPreviewHash(actor Actor, projectID, recordID string, guard any, items []RelatedViewAttachPreviewItem) string {
-	return crossspacekit.RelatedViewAttachPreviewHash(crossSpaceActorFor(actor), projectID, recordID, guard, items)
+	return crossspacecontract.RelatedViewAttachPreviewHash(crossSpaceActorFor(actor), projectID, recordID, guard, items)
 }
 
 type relatedViewAdjustmentLeaf struct {
@@ -386,7 +386,7 @@ func localAdjustmentLeaves(filter *RecordQueryFilter, leaves *[]relatedViewAdjus
 	return true
 }
 
-func portableAdjustmentLeaves(filter *crossspacekit.CrossSpaceRelatedViewFilter, leaves *[]relatedViewAdjustmentLeaf) bool {
+func portableAdjustmentLeaves(filter *crossspacecontract.CrossSpaceRelatedViewFilter, leaves *[]relatedViewAdjustmentLeaf) bool {
 	if filter == nil {
 		return true
 	}
@@ -404,7 +404,7 @@ func portableAdjustmentLeaves(filter *crossspacekit.CrossSpaceRelatedViewFilter,
 	return true
 }
 
-func relatedViewAdjustmentSearchAvailable(local *RecordQueryFilter, portable *crossspacekit.CrossSpaceRelatedViewFilter, localFields map[string]configmodel.Field) bool {
+func relatedViewAdjustmentSearchAvailable(local *RecordQueryFilter, portable *crossspacecontract.CrossSpaceRelatedViewFilter, localFields map[string]configmodel.Field) bool {
 	var leaves []relatedViewAdjustmentLeaf
 	if !localAdjustmentLeaves(local, &leaves) || !portableAdjustmentLeaves(portable, &leaves) {
 		return false
@@ -448,7 +448,7 @@ func relatedViewAdjustmentPatch(item RelatedViewAttachPreviewItem) ([]byte, erro
 }
 
 func relatedViewProspectiveFilterMatches(ctx context.Context, access recordAccess, item RelatedViewAttachPreviewItem,
-	local *recordLinkView, portable *crossspacekit.CrossSpaceRelatedViewFilter) (bool, error) {
+	local *recordLinkView, portable *crossspacecontract.CrossSpaceRelatedViewFilter) (bool, error) {
 	if (local == nil || local.source.Filter == nil) && portable == nil {
 		return true, nil
 	}
@@ -496,7 +496,7 @@ func relatedViewProspectiveFilterMatches(ctx context.Context, access recordAcces
 }
 
 func (s *Service) planRelatedViewFieldAdjustments(ctx context.Context, access recordAccess, revision int64, recordID string,
-	local *RecordQueryFilter, portable *crossspacekit.CrossSpaceRelatedViewFilter, needsAdjustment bool) (RelatedViewAttachPreviewItem, error) {
+	local *RecordQueryFilter, portable *crossspacecontract.CrossSpaceRelatedViewFilter, needsAdjustment bool) (RelatedViewAttachPreviewItem, error) {
 	if err := access.requireRecordVisibility(ctx, recordID, true); err != nil {
 		return RelatedViewAttachPreviewItem{}, err
 	}
@@ -721,7 +721,7 @@ func (s *Service) writeRelatedViewFieldAdjustments(ctx context.Context, access r
 		values[change.FieldID] = change.After
 	}
 	configRev := item.ConfigRevision
-	update, err := normalizeRecordUpdate(access.actor, workitemkit.UpdateRecordTxInput{
+	update, err := normalizeRecordUpdate(access.actor, workitemcontract.UpdateRecordTxInput{
 		Revision:               item.InternalRevision,
 		Values:                 values,
 		ExpectedConfigRevision: &configRev,

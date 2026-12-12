@@ -4,16 +4,16 @@ import (
 	"net/http"
 	"testing"
 
-	"ones.local/backend/internal/crossspacekit"
-	"ones.local/backend/internal/definitionkit"
-	"ones.local/backend/internal/definitionkit/configengine"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/crossspacecontract"
+	"ones.local/backend/internal/contracts/definitioncontract"
+	"ones.local/backend/internal/contracts/reviewcontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configengine"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/reviewkit"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestCrossSpaceFlowNodeExecutionOnPostgres(t *testing.T) {
@@ -24,9 +24,9 @@ func TestCrossSpaceFlowNodeExecutionOnPostgres(t *testing.T) {
 	nodes := world.Nodes
 	reviews := world.Reviews
 	owner := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID}
-	const direction = crossspacekit.CrossSpaceSyncSourceToTarget
+	const direction = crossspacecontract.CrossSpaceSyncSourceToTarget
 	const automaticID = "auto-check"
-	createProject := func(name string, config configmodel.ProjectDefinition) definitionkit.Project {
+	createProject := func(name string, config configmodel.ProjectDefinition) definitioncontract.Project {
 		t.Helper()
 		space, err := world.Definition.CreateSpace(ctx, definitionActor(owner), name+"空间")
 		must(t, err)
@@ -54,32 +54,32 @@ func TestCrossSpaceFlowNodeExecutionOnPostgres(t *testing.T) {
 			ActivityDependencies: []configmodel.ProjectNodeActivityDependency{{TargetNodeID: automaticID, PredecessorNodeID: "verify", Kind: "finish_to_finish"}},
 		}})
 	target := createProject("自动节点触发接收", config)
-	relation, err := crossSpace.CreateCrossSpaceRelation(ctx, crossSpaceActor(owner), source.SpaceID, crossspacekit.CreateCrossSpaceRelationInput{
+	relation, err := crossSpace.CreateCrossSpaceRelation(ctx, crossSpaceActor(owner), source.SpaceID, crossspacecontract.CreateCrossSpaceRelationInput{
 		Name: "交付联动", ReverseName: "交付来源",
-		Source: crossspacekit.CrossSpaceRelationEndpoint{SpaceID: source.SpaceID, ProjectID: source.ID, TypeID: "bug", WorkflowIDs: []string{"regular"}},
-		Target: crossspacekit.CrossSpaceRelationEndpoint{SpaceID: target.SpaceID, ProjectID: target.ID, TypeID: "bug", WorkflowIDs: []string{"node-flow"}},
+		Source: crossspacecontract.CrossSpaceRelationEndpoint{SpaceID: source.SpaceID, ProjectID: source.ID, TypeID: "bug", WorkflowIDs: []string{"regular"}},
+		Target: crossspacecontract.CrossSpaceRelationEndpoint{SpaceID: target.SpaceID, ProjectID: target.ID, TypeID: "bug", WorkflowIDs: []string{"node-flow"}},
 	})
 	must(t, err)
 	relation, err = crossSpace.AcceptCrossSpaceRelation(ctx, crossSpaceActor(owner), target.SpaceID, relation.ID, relation.Revision)
 	must(t, err)
 	grant, err := crossSpace.SetCrossSpaceFlowGrant(ctx, crossSpaceActor(owner), source.SpaceID, relation.ID, direction,
-		crossspacekit.CrossSpaceFlowGrantInput{Enabled: true, WorkflowIDs: []string{"regular"}})
+		crossspacecontract.CrossSpaceFlowGrantInput{Enabled: true, WorkflowIDs: []string{"regular"}})
 	must(t, err)
-	_, err = crossSpace.SetCrossSpaceFlowRules(ctx, crossSpaceActor(owner), target.SpaceID, relation.ID, direction, crossspacekit.CrossSpaceFlowRulesInput{
+	_, err = crossSpace.SetCrossSpaceFlowRules(ctx, crossSpaceActor(owner), target.SpaceID, relation.ID, direction, crossspacecontract.CrossSpaceFlowRulesInput{
 		Enabled: true, ExpectedGrantRevision: grant.Grant.Revision,
-		Rules: []crossspacekit.CrossSpaceFlowRule{{Name: "自动接收",
-			Source: crossspacekit.CrossSpaceFlowSource{WorkflowID: "regular", Kind: crossspacekit.CrossSpaceFlowStatusTransition, FromStatusID: "open", ToStatusID: "closed"},
-			Target: crossspacekit.CrossSpaceFlowTarget{WorkflowID: "node-flow", NodeID: automaticID}}},
+		Rules: []crossspacecontract.CrossSpaceFlowRule{{Name: "自动接收",
+			Source: crossspacecontract.CrossSpaceFlowSource{WorkflowID: "regular", Kind: crossspacecontract.CrossSpaceFlowStatusTransition, FromStatusID: "open", ToStatusID: "closed"},
+			Target: crossspacecontract.CrossSpaceFlowTarget{WorkflowID: "node-flow", NodeID: automaticID}}},
 	})
 	must(t, err)
-	receiver, err := world.WorkItems.CreateRecord(ctx, workItemActor(owner), target.ID, workitemkit.CreateWorkItemInput{TypeID: "bug", Title: "接收项", WorkflowID: "node-flow",
+	receiver, err := world.WorkItems.CreateRecord(ctx, workItemActor(owner), target.ID, workitemcontract.CreateWorkItemInput{TypeID: "bug", Title: "接收项", WorkflowID: "node-flow",
 		RoleAssignments: map[string][]string{"qa": {owner.MemberID}}}, "")
 	must(t, err)
 	createOrigin := func(title string) string {
 		t.Helper()
-		origin, err := world.WorkItems.CreateRecord(ctx, workItemActor(owner), source.ID, workitemkit.CreateWorkItemInput{TypeID: "bug", Title: title}, "")
+		origin, err := world.WorkItems.CreateRecord(ctx, workItemActor(owner), source.ID, workitemcontract.CreateWorkItemInput{TypeID: "bug", Title: title}, "")
 		must(t, err)
-		_, err = crossSpace.CreateCrossSpaceRecordLink(ctx, crossSpaceActor(owner), source.ID, origin.ID, crossspacekit.CreateCrossSpaceRecordLinkInput{
+		_, err = crossSpace.CreateCrossSpaceRecordLink(ctx, crossSpaceActor(owner), source.ID, origin.ID, crossspacecontract.CreateCrossSpaceRecordLinkInput{
 			RelationID: relation.ID, TargetProjectID: target.ID, TargetRecordID: receiver.ID,
 		})
 		must(t, err)
@@ -90,11 +90,11 @@ func TestCrossSpaceFlowNodeExecutionOnPostgres(t *testing.T) {
 		t.Helper()
 		before, err := world.WorkItems.Record(ctx, workItemActor(owner), source.ID, id)
 		must(t, err)
-		after, err := world.WorkItems.UpdateRecord(ctx, workItemActor(owner), source.ID, id, workitemkit.UpdateRecordTxInput{Revision: before.Revision, Status: &status})
+		after, err := world.WorkItems.UpdateRecord(ctx, workItemActor(owner), source.ID, id, workitemcontract.UpdateRecordTxInput{Revision: before.Revision, Status: &status})
 		must(t, err)
 		return after.Revision
 	}
-	flow := func() workitemkit.RecordNodeFlow {
+	flow := func() workitemcontract.RecordNodeFlow {
 		t.Helper()
 		state, err := nodes.RecordNodeFlow(ctx, workItemActor(owner), target.ID, receiver.ID)
 		must(t, err)
@@ -104,7 +104,7 @@ func TestCrossSpaceFlowNodeExecutionOnPostgres(t *testing.T) {
 		t.Helper()
 		current := flow()
 		node := requireNodeState(t, current, nodeID, "active")
-		input := workitemkit.RecordNodeActionInput{Revision: node.ActionRevision, Attempt: node.Attempt, Action: action, TargetNodeID: returnTo}
+		input := workitemcontract.RecordNodeActionInput{Revision: node.ActionRevision, Attempt: node.Attempt, Action: action, TargetNodeID: returnTo}
 		if returnTo != "" {
 			input.Reason = "复核发现需要再次接收"
 		}
@@ -154,7 +154,7 @@ func TestCrossSpaceFlowNodeExecutionOnPostgres(t *testing.T) {
 		t.Fatalf("automatic node advertised manual actions: %+v", auto)
 	}
 	for _, action := range []string{"confirm", "override_confirm"} {
-		input := workitemkit.RecordNodeActionInput{Revision: unmatchedReviewNodeRevision, Attempt: 1, Action: action}
+		input := workitemcontract.RecordNodeActionInput{Revision: unmatchedReviewNodeRevision, Attempt: 1, Action: action}
 		if action == "override_confirm" {
 			input.Reason = "尝试手工完成"
 		}
@@ -192,14 +192,14 @@ func TestCrossSpaceFlowNodeExecutionOnPostgres(t *testing.T) {
 	assertAudit(assertRun(second, fresh, 2, "succeeded", "applied"), 1, 1)
 	consume(false)
 
-	receiver, err = world.WorkItems.CreateRecord(ctx, workItemActor(owner), target.ID, workitemkit.CreateWorkItemInput{TypeID: "bug", Title: "Issue-gated receiver",
+	receiver, err = world.WorkItems.CreateRecord(ctx, workItemActor(owner), target.ID, workitemcontract.CreateWorkItemInput{TypeID: "bug", Title: "Issue-gated receiver",
 		WorkflowID: "node-flow", RoleAssignments: map[string][]string{"qa": {owner.MemberID}}}, "")
 	must(t, err)
 	origin := createOrigin("Issue-gated origin")
 	act("prepare", "confirm", "")
 	act("verify", "confirm", "")
 	pending := flow()
-	issue, err := reviews.RaiseRecordReviewIssue(ctx, reviewkit.Actor{Subject: actorSubject(owner)}, target.ID, receiver.ID, automaticID, reviewkit.RaiseRecordReviewIssueInput{
+	issue, err := reviews.RaiseRecordReviewIssue(ctx, reviewcontract.Actor{Subject: actorSubject(owner)}, target.ID, receiver.ID, automaticID, reviewcontract.RaiseRecordReviewIssueInput{
 		Revision: requireNodeState(t, pending, automaticID, "active").RaiseReviewIssueRevision, Attempt: 1, Title: "Fix before receiving",
 	})
 	must(t, err)
@@ -218,13 +218,13 @@ func TestCrossSpaceFlowNodeExecutionOnPostgres(t *testing.T) {
 	progress, done := "in_progress", "done"
 	currentIssue, err := world.WorkItems.Record(ctx, workItemActor(owner), target.ID, issue.Issue.RecordID)
 	must(t, err)
-	working, err := world.WorkItems.UpdateRecord(ctx, workItemActor(owner), target.ID, issue.Issue.RecordID, workitemkit.UpdateRecordTxInput{
+	working, err := world.WorkItems.UpdateRecord(ctx, workItemActor(owner), target.ID, issue.Issue.RecordID, workitemcontract.UpdateRecordTxInput{
 		Revision: currentIssue.Revision, Status: &progress,
 	})
 	must(t, err)
 	assertRun(origin, originalRevision, 1, "skipped", "target_review_issues_open")
 	consume(false)
-	_, err = world.WorkItems.UpdateRecord(ctx, workItemActor(owner), target.ID, issue.Issue.RecordID, workitemkit.UpdateRecordTxInput{
+	_, err = world.WorkItems.UpdateRecord(ctx, workItemActor(owner), target.ID, issue.Issue.RecordID, workitemcontract.UpdateRecordTxInput{
 		Revision: working.Revision, Status: &done,
 	})
 	must(t, err)

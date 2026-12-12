@@ -6,16 +6,16 @@ import (
 	"strings"
 	"testing"
 
-	"ones.local/backend/internal/automationkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/automationcontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/importexport"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/notificationfixture"
-	"ones.local/backend/internal/testworld/openplatformfixture"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/notificationfixture"
+	"ones.local/backend/internal/tools/testworld/openplatformfixture"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestRecordImportWorkItemCreatedOriginAndSummaryEventOnPostgres(t *testing.T) {
@@ -93,7 +93,7 @@ func TestRecordImportWorkItemCreatedOriginAndSummaryEventOnPostgres(t *testing.T
 	drainRecordImports(t, ctx, importer, 10)
 
 	// 2. Manual CreateRecord must NOT carry origin or importId.
-	manual, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemkit.CreateWorkItemInput{
+	manual, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemcontract.CreateWorkItemInput{
 		TypeID: "bug",
 		Title:  "手工创建条目",
 		Values: map[string]json.RawMessage{"priority": json.RawMessage(`"urgent"`)},
@@ -255,16 +255,16 @@ func TestRecordImportAutomationIncludeImportedOnPostgres(t *testing.T) {
 	must(t, err)
 
 	// Reject includeImported on non-work_item.created trigger.
-	_, err = repo.Automation.PutAutomationRule(ctx, automationActor(admin), project.ID, "bad-include-imported", automationkit.AutomationRuleInput{
+	_, err = repo.Automation.PutAutomationRule(ctx, automationActor(admin), project.ID, "bad-include-imported", automationcontract.AutomationRuleInput{
 		Name:           "非法的包含导入配置",
 		InstallationID: installationID,
 		Enabled:        true,
-		Trigger: automationkit.AutomationTrigger{
+		Trigger: automationcontract.AutomationTrigger{
 			EventType:       "work_item.updated",
 			TypeID:          "bug",
 			IncludeImported: true,
 		},
-		Action: automationkit.AutomationAction{
+		Action: automationcontract.AutomationAction{
 			Kind:   "set_fields",
 			Values: map[string]json.RawMessage{"evidence": json.RawMessage(`"nope"`)},
 		},
@@ -272,15 +272,15 @@ func TestRecordImportAutomationIncludeImportedOnPostgres(t *testing.T) {
 	assertImportErrorCode(t, err, http.StatusBadRequest, "invalid_automation_definition")
 
 	// Rule 1: default (includeImported=false) sets evidence="from-default".
-	_, err = repo.Automation.PutAutomationRule(ctx, automationActor(admin), project.ID, "rule-default", automationkit.AutomationRuleInput{
+	_, err = repo.Automation.PutAutomationRule(ctx, automationActor(admin), project.ID, "rule-default", automationcontract.AutomationRuleInput{
 		Name:           "默认忽略导入",
 		InstallationID: installationID,
 		Enabled:        true,
-		Trigger: automationkit.AutomationTrigger{
+		Trigger: automationcontract.AutomationTrigger{
 			EventType: "work_item.created",
 			TypeID:    "bug",
 		},
-		Action: automationkit.AutomationAction{
+		Action: automationcontract.AutomationAction{
 			Kind:   "set_fields",
 			Values: map[string]json.RawMessage{"evidence": json.RawMessage(`"from-default"`)},
 		},
@@ -288,16 +288,16 @@ func TestRecordImportAutomationIncludeImportedOnPostgres(t *testing.T) {
 	must(t, err)
 
 	// Rule 2: includeImported=true spawns a requirement.
-	_, err = repo.Automation.PutAutomationRule(ctx, automationActor(admin), project.ID, "rule-imported", automationkit.AutomationRuleInput{
+	_, err = repo.Automation.PutAutomationRule(ctx, automationActor(admin), project.ID, "rule-imported", automationcontract.AutomationRuleInput{
 		Name:           "显式包含导入",
 		InstallationID: installationID,
 		Enabled:        true,
-		Trigger: automationkit.AutomationTrigger{
+		Trigger: automationcontract.AutomationTrigger{
 			EventType:       "work_item.created",
 			TypeID:          "bug",
 			IncludeImported: true,
 		},
-		Action: automationkit.AutomationAction{
+		Action: automationcontract.AutomationAction{
 			Kind:   "create_record",
 			TypeID: "requirement",
 			Title:  "导入自动生成的需求",
@@ -350,19 +350,19 @@ func TestRecordImportAutomationIncludeImportedOnPostgres(t *testing.T) {
 		WHERE tenant_id=$1 AND project_id=$2 AND event_type='work_item.created' AND details->>'importId'=$3
 		ORDER BY occurred_at ASC LIMIT 1`,
 		admin.TenantID, project.ID, sess.ID).Scan(&importedEventID))
-	prevDefault, err := repo.Automation.PreviewAutomationRule(ctx, automationActor(admin), project.ID, "rule-default", automationkit.AutomationPreviewInput{EventID: importedEventID})
+	prevDefault, err := repo.Automation.PreviewAutomationRule(ctx, automationActor(admin), project.ID, "rule-default", automationcontract.AutomationPreviewInput{EventID: importedEventID})
 	must(t, err)
 	if prevDefault.Status != "skipped" || prevDefault.ReasonCode != "trigger_mismatch" {
 		t.Fatalf("expected rule-default preview on imported event to be trigger_mismatch, got %+v", prevDefault)
 	}
-	prevImported, err := repo.Automation.PreviewAutomationRule(ctx, automationActor(admin), project.ID, "rule-imported", automationkit.AutomationPreviewInput{EventID: importedEventID})
+	prevImported, err := repo.Automation.PreviewAutomationRule(ctx, automationActor(admin), project.ID, "rule-imported", automationcontract.AutomationPreviewInput{EventID: importedEventID})
 	must(t, err)
 	if prevImported.Status != "would_apply" {
 		t.Fatalf("expected rule-imported preview on imported event to be would_apply, got %+v", prevImported)
 	}
 
 	// Now create 1 manual work item: BOTH rule-default and rule-imported must fire.
-	_, err = repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemkit.CreateWorkItemInput{
+	_, err = repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemcontract.CreateWorkItemInput{
 		TypeID: "bug",
 		Title:  "手工触发自动化",
 		Values: map[string]json.RawMessage{"priority": json.RawMessage(`"urgent"`)},
@@ -538,7 +538,7 @@ func TestRecordImportCompletionNotificationAndNoPerAssigneeSpamOnPostgres(t *tes
 	must(t, err)
 	for _, rec := range records {
 		if len(rec.AssigneeIDs) > 0 {
-			_, err = repo.WorkItems.UpdateRecord(ctx, workItemActor(admin), project.ID, rec.ID, workitemkit.UpdateRecordTxInput{
+			_, err = repo.WorkItems.UpdateRecord(ctx, workItemActor(admin), project.ID, rec.ID, workitemcontract.UpdateRecordTxInput{
 				Revision:    rec.Revision,
 				AssigneeIDs: []string{},
 			})

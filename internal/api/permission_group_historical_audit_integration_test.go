@@ -13,14 +13,14 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"ones.local/backend/internal/api"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/definitionfixture"
-	"ones.local/backend/internal/testworld/identityfixture"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/definitionfixture"
+	"ones.local/backend/internal/tools/testworld/identityfixture"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestPermissionGroupHistoricalAuditOnPostgres(t *testing.T) {
@@ -65,9 +65,9 @@ func TestPermissionGroupHistoricalAuditOnPostgres(t *testing.T) {
 	const privateValue = "historical-audit-answer-marker"
 	const privateTitle = "historical-audit-title-marker"
 	value := json.RawMessage(`"` + privateValue + `"`)
-	create := func(values map[string]json.RawMessage) workitemkit.Record {
+	create := func(values map[string]json.RawMessage) workitemcontract.Record {
 		t.Helper()
-		record, err := repo.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, owner), project.ID, workitemkit.CreateWorkItemInput{
+		record, err := repo.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, owner), project.ID, workitemcontract.CreateWorkItemInput{
 			TypeID: "issue", Title: privateTitle, WorkflowID: "hotfix", Values: values,
 			RoleAssignments: map[string][]string{"qa": {reviewer.MemberID}},
 		}, "")
@@ -95,17 +95,17 @@ func TestPermissionGroupHistoricalAuditOnPostgres(t *testing.T) {
 		draft.Forms[0].Fields = []configmodel.ProjectFormField{{FieldID: "proof", Required: true}, {FieldID: "handoff", Required: true}}
 	})
 	approved := "approved"
-	finish := func(record workitemkit.Record, answers map[string]json.RawMessage) workitemkit.Record {
+	finish := func(record workitemcontract.Record, answers map[string]json.RawMessage) workitemcontract.Record {
 		t.Helper()
-		result, err := repo.WorkItems.UpdateRecord(ctx, workItemActorForAPITest(t, reviewer), project.ID, record.ID, workitemkit.UpdateRecordTxInput{
+		result, err := repo.WorkItems.UpdateRecord(ctx, workItemActorForAPITest(t, reviewer), project.ID, record.ID, workitemcontract.UpdateRecordTxInput{
 			Revision: record.Revision, Status: &approved, TransitionValues: answers,
 		})
 		must(t, err)
 		return result
 	}
-	finishOld := func(record workitemkit.Record) workitemkit.Record {
+	finishOld := func(record workitemcontract.Record) workitemcontract.Record {
 		t.Helper()
-		cleared, err := repo.WorkItems.UpdateRecord(ctx, workItemActorForAPITest(t, reviewer), project.ID, record.ID, workitemkit.UpdateRecordTxInput{
+		cleared, err := repo.WorkItems.UpdateRecord(ctx, workItemActorForAPITest(t, reviewer), project.ID, record.ID, workitemcontract.UpdateRecordTxInput{
 			Revision: record.Revision, Values: map[string]json.RawMessage{
 				"phase": json.RawMessage("null"), "phase_two": json.RawMessage("null"), "handoff": json.RawMessage("12"),
 			},
@@ -119,9 +119,9 @@ func TestPermissionGroupHistoricalAuditOnPostgres(t *testing.T) {
 	}
 	active, archived = finishOld(active), finishOld(archived)
 	newer := create(nil)
-	migrate := func(record workitemkit.Record, configRevision int64) workitemkit.Record {
+	migrate := func(record workitemcontract.Record, configRevision int64) workitemcontract.Record {
 		t.Helper()
-		input := workitemkit.RecordWorkflowMigrationInput{ExpectedConfigRevision: configRevision, Records: []workitemkit.RecordWorkflowMigrationRecordInput{{
+		input := workitemcontract.RecordWorkflowMigrationInput{ExpectedConfigRevision: configRevision, Records: []workitemcontract.RecordWorkflowMigrationRecordInput{{
 			RecordID: record.ID, ExpectedRevision: currentWorkItemRevision(t, repo, owner, project.ID, record.ID), TargetWorkflowID: "hotfix",
 		}}}
 		preview, err := repo.WorkItems.PreviewRecordWorkflowMigration(ctx, workItemActorForAPITest(t, owner), project.ID, input)
@@ -157,12 +157,12 @@ func TestPermissionGroupHistoricalAuditOnPostgres(t *testing.T) {
 	_, err = repo.WorkItems.SetRecordArchived(ctx, workItemActorForAPITest(t, owner), project.ID, archived.ID, lifecycleFixtureRevision(t, repo, owner, project.ID, archived.ID), true)
 	must(t, err)
 	for _, member := range []testworld.Actor{reviewer, editor} {
-		history, err := repo.WorkItems.RecordHistory(ctx, workItemActorForAPITest(t, member), project.ID, active.ID, workitemkit.RecordPageQuery{})
+		history, err := repo.WorkItems.RecordHistory(ctx, workItemActorForAPITest(t, member), project.ID, active.ID, workitemcontract.RecordPageQuery{})
 		must(t, err)
 		var seesAnswer bool
 		for _, entry := range history.Items {
 			if entry.Type == "work_item.status_changed" {
-				seesAnswer = seesAnswer || slices.ContainsFunc(entry.Changes, func(change workitemkit.RecordHistoryChange) bool {
+				seesAnswer = seesAnswer || slices.ContainsFunc(entry.Changes, func(change workitemcontract.RecordHistoryChange) bool {
 					return change.FieldID == "handoff" && string(change.After) == string(value)
 				})
 			}
@@ -308,7 +308,7 @@ func TestPermissionGroupHistoricalNodeAuditOnPostgres(t *testing.T) {
 	must(t, err)
 	config, err := repo.Definition.Config(ctx, definitionActorForAPITest(t, owner), project.ID)
 	must(t, err)
-	record, err := repo.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, owner), project.ID, workitemkit.CreateWorkItemInput{
+	record, err := repo.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, owner), project.ID, workitemcontract.CreateWorkItemInput{
 		TypeID: "delivery", Title: "旧验证节点", RoleAssignments: map[string][]string{"lead": {owner.MemberID}},
 	}, "")
 	must(t, err)
@@ -322,14 +322,14 @@ func TestPermissionGroupHistoricalNodeAuditOnPostgres(t *testing.T) {
 		}
 	})
 	const answer = `"node-only audit evidence"`
-	_, err = repo.Nodes.ActOnRecordNode(ctx, workItemActorForAPITest(t, owner), project.ID, record.ID, "intake", workitemkit.RecordNodeActionInput{
+	_, err = repo.Nodes.ActOnRecordNode(ctx, workItemActorForAPITest(t, owner), project.ID, record.ID, "intake", workitemcontract.RecordNodeActionInput{
 		Revision: reviewNodeFixture(t, repo, owner, project.ID, record.ID, "intake").ActionRevision, Attempt: 1, Action: "confirm", Values: map[string]json.RawMessage{"evidence": json.RawMessage(answer)},
 	})
 	must(t, err)
-	history, err := repo.WorkItems.RecordHistory(ctx, workItemActorForAPITest(t, owner), project.ID, record.ID, workitemkit.RecordPageQuery{})
+	history, err := repo.WorkItems.RecordHistory(ctx, workItemActorForAPITest(t, owner), project.ID, record.ID, workitemcontract.RecordPageQuery{})
 	must(t, err)
-	if !slices.ContainsFunc(history.Items, func(entry workitemkit.RecordHistoryEntry) bool {
-		return entry.Type == "work_item.node_completed" && slices.ContainsFunc(entry.Changes, func(change workitemkit.RecordHistoryChange) bool {
+	if !slices.ContainsFunc(history.Items, func(entry workitemcontract.RecordHistoryEntry) bool {
+		return entry.Type == "work_item.node_completed" && slices.ContainsFunc(entry.Changes, func(change workitemcontract.RecordHistoryChange) bool {
 			return change.FieldID == "evidence" && string(change.After) == answer
 		})
 	}) {

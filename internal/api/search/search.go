@@ -17,12 +17,12 @@ import (
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 
-	"ones.local/backend/internal/authz"
+	querysearch "ones.local/backend/internal/app/query/search"
 	domainsearch "ones.local/backend/internal/domain/search"
+	"ones.local/backend/internal/kernel/authz"
 	"ones.local/backend/internal/platform/errs"
 	platformid "ones.local/backend/internal/platform/id"
 	"ones.local/backend/internal/platform/validate"
-	querysearch "ones.local/backend/internal/query/search"
 )
 
 const (

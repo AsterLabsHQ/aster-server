@@ -7,7 +7,7 @@ import (
 	"slices"
 	"time"
 
-	"ones.local/backend/internal/identitycontract"
+	"ones.local/backend/internal/contracts/identitycontract"
 )
 
 type SpaceDepartmentGrants struct {

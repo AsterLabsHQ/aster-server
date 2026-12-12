@@ -9,9 +9,9 @@ import (
 	"slices"
 	"time"
 
-	"ones.local/backend/internal/planningkit"
+	"ones.local/backend/internal/contracts/planningcontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/platform/errs"
-	"ones.local/backend/internal/workitemkit"
 )
 
 type planCriticalExternalConstraint struct {
@@ -91,7 +91,7 @@ func countRecordPlanWorkdays(ctx context.Context, calendar workCalendarEvaluator
 		}
 		if calendar.isWorking(day) {
 			workdays++
-			if workdays > planningkit.MaxRecordPlanWorkdays {
+			if workdays > planningcontract.MaxRecordPlanWorkdays {
 				break
 			}
 		}
@@ -101,7 +101,7 @@ func countRecordPlanWorkdays(ctx context.Context, calendar workCalendarEvaluator
 
 func rowCompletedForCriticalPath(row RecordPlanRow) bool {
 	if row.Kind == "node" {
-		return row.Status == workitemkit.NodeCompleted || row.ActualEndAt != nil
+		return row.Status == workitemcontract.NodeCompleted || row.ActualEndAt != nil
 	}
 	if row.Kind == "task" || row.Kind == "work_item" {
 		return row.StatusCategory == "done"
@@ -533,7 +533,7 @@ func extractCriticalPathCycleRowIDs[T any](
 func attachRecordPlanCriticalPath(
 	ctx context.Context,
 	access planAccess,
-	root workitemkit.Record,
+	root workitemcontract.Record,
 	truncated bool,
 	rows []RecordPlanRow,
 ) (*RecordPlanCriticalPath, error) {
@@ -574,7 +574,7 @@ func loadCrossProjectCriticalConstraints(
 ) ([]planCriticalExternalConstraint, bool, error) {
 	type incidentEdge struct {
 		kind              string
-		local, peer       planningkit.PlanActivityEndpoint
+		local, peer       planningcontract.PlanActivityEndpoint
 		peerRef           CrossProjectPlanEndpoint
 		peerIsPredecessor bool
 		peerAdmin         bool
@@ -652,7 +652,7 @@ func loadCrossProjectCriticalConstraints(
 	return constraints, limitedVisiblePeer, nil
 }
 
-func loadVisiblePeerActivityDates(ctx context.Context, tx *sql.Tx, tenantID, projectID string, ep planningkit.PlanActivityEndpoint) (time.Time, time.Time, bool, error) {
+func loadVisiblePeerActivityDates(ctx context.Context, tx *sql.Tx, tenantID, projectID string, ep planningcontract.PlanActivityEndpoint) (time.Time, time.Time, bool, error) {
 	if ep.NodeID == "" {
 		var startStr, dueStr string
 		err := tx.QueryRowContext(ctx, `SELECT COALESCE(to_char(planned_start_date,'YYYY-MM-DD'),''), COALESCE(to_char(planned_due_date,'YYYY-MM-DD'),'')

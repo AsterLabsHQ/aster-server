@@ -3,8 +3,8 @@ package notification
 import (
 	"context"
 	"database/sql"
-	"ones.local/backend/internal/authzsql"
-	"ones.local/backend/internal/notificationkit"
+	"ones.local/backend/internal/contracts/notificationcontract"
+	"ones.local/backend/internal/kernel/authzsql"
 	"ones.local/backend/internal/platform/errs"
 	platformid "ones.local/backend/internal/platform/id"
 )
@@ -12,7 +12,7 @@ import (
 const commentMentionNotificationKind = "comment_mention"
 
 // AppendCommentMentionNotificationsTx appends the event for all eligible mention targets or rejects it.
-func AppendCommentMentionNotificationsTx(ctx context.Context, tx *sql.Tx, input notificationkit.CommentMentionWrite) error {
+func AppendCommentMentionNotificationsTx(ctx context.Context, tx *sql.Tx, input notificationcontract.CommentMentionWrite) error {
 	event := input.Event
 	ids := make([]string, len(input.MemberIDs))
 	for index := range ids {

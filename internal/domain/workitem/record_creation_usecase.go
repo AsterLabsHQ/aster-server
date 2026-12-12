@@ -7,9 +7,9 @@ import (
 	"encoding/json"
 	"errors"
 
-	"ones.local/backend/internal/authzsql"
-	"ones.local/backend/internal/automationkit"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/contracts/automationcontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/authzsql"
 )
 
 // RecordCreation is the work item's transaction-bound contribution to the
@@ -20,7 +20,7 @@ type RecordCreation struct {
 	configRevision         int64
 	input                  CreateWorkItemInput
 	options                recordCreationOptions
-	dateRules              workitemkit.DateRulePlan
+	dateRules              workitemcontract.DateRulePlan
 	dateRuleProjectsLocked bool
 
 	creation     recordCreation
@@ -40,7 +40,7 @@ func WithRecordCreation(command RecordCreationCommand) Option {
 }
 
 func (s *Service) runRecordCreation(ctx context.Context, access recordAccess, configRevision int64,
-	input CreateWorkItemInput, opts recordCreationOptions, dateRules workitemkit.DateRulePlan, dateRuleProjectsLocked bool,
+	input CreateWorkItemInput, opts recordCreationOptions, dateRules workitemcontract.DateRulePlan, dateRuleProjectsLocked bool,
 ) (Record, string, error) {
 	if s.recordCreation == nil {
 		return Record{}, "", errors.New("work item creation use case not configured")
@@ -53,7 +53,7 @@ func (s *Service) runRecordCreation(ctx context.Context, access recordAccess, co
 
 func (c *RecordCreation) Stage(ctx context.Context) (Record, error) {
 	if automationExecutionForActor(ctx, c.access.actor) != nil {
-		return Record{}, automationkit.AuthorityUnavailable()
+		return Record{}, automationcontract.AuthorityUnavailable()
 	}
 	var err error
 	c.creation, c.initialLinks, err = c.service.stageRecordWithInitialLinks(ctx, c.access.tx, c.access, c.access.actor,
@@ -61,10 +61,10 @@ func (c *RecordCreation) Stage(ctx context.Context) (Record, error) {
 	return c.creation.Record, err
 }
 
-func (c *RecordCreation) SelectTaskTemplate(ctx context.Context, record Record) (workitemkit.SelectedTaskTemplate, error) {
+func (c *RecordCreation) SelectTaskTemplate(ctx context.Context, record Record) (workitemcontract.SelectedTaskTemplate, error) {
 	selectTemplate := c.service.planningHooks.PlanDeliverableAndSchedule.SelectCreateTaskTemplate
 	if selectTemplate == nil {
-		return workitemkit.SelectedTaskTemplate{}, nil
+		return workitemcontract.SelectedTaskTemplate{}, nil
 	}
 	a := c.access
 	return selectTemplate(ctx, a.tx, a.actor, a.projectID, a.admin, a.writing, c.configRevision, record, c.input.TaskTemplate)
@@ -75,8 +75,8 @@ func (c *RecordCreation) Finish(ctx context.Context, holdInitialNode bool) error
 	return c.service.finishRecordWithInitialLinks(ctx, c.access, c.creation, c.initialLinks)
 }
 
-func (c *RecordCreation) ApplyTaskTemplate(ctx context.Context, record Record, selected workitemkit.SelectedTaskTemplate,
-) (*workitemkit.CreatedTaskTemplateApplication, string, error) {
+func (c *RecordCreation) ApplyTaskTemplate(ctx context.Context, record Record, selected workitemcontract.SelectedTaskTemplate,
+) (*workitemcontract.CreatedTaskTemplateApplication, string, error) {
 	apply := c.service.planningHooks.PlanDeliverableAndSchedule.ApplyCreateTaskTemplate
 	if apply == nil {
 		return nil, "", nil
@@ -115,7 +115,7 @@ type RecordCreationRequest struct {
 	public              bool
 	guardedInitialLinks bool
 	viewAnchorProject   string
-	dateRules           workitemkit.DateRulePlan
+	dateRules           workitemcontract.DateRulePlan
 	dateRuleProjects    []string
 	receiptScope        idempotencyReceiptScope
 	digest              [sha256.Size]byte

@@ -8,14 +8,14 @@ import (
 	"strings"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/app/query/workitem"
+	"ones.local/backend/internal/contracts/viewscontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/query/workitem"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/viewskit"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func richFieldTestValue(t *testing.T, value any) json.RawMessage {
@@ -70,9 +70,9 @@ func TestProjectRichTextAndTagsOnPostgres(t *testing.T) {
 	}
 	markdown := "  # 镜头\r\n\t**原文** <em>不转码</em>  \n"
 	boundaryMarkdown := strings.Repeat("测", 10922) + "\r\n"
-	makeInput := func(md string, tags []string) workitemkit.CreateWorkItemInput {
+	makeInput := func(md string, tags []string) workitemcontract.CreateWorkItemInput {
 		t.Helper()
-		return workitemkit.CreateWorkItemInput{TypeID: "entry", Title: "富文本记录", Values: map[string]json.RawMessage{
+		return workitemcontract.CreateWorkItemInput{TypeID: "entry", Title: "富文本记录", Values: map[string]json.RawMessage{
 			"markdown": richFieldTestValue(t, md), "labels": richFieldTestValue(t, tags),
 		}}
 	}
@@ -81,7 +81,7 @@ func TestProjectRichTextAndTagsOnPostgres(t *testing.T) {
 	assertRichFieldContent(t, boundary.Values, boundaryMarkdown, boundaryTags)
 	for _, invalid := range []struct {
 		name  string
-		input workitemkit.CreateWorkItemInput
+		input workitemcontract.CreateWorkItemInput
 		code  string
 	}{
 		{"Markdown over byte limit", makeInput(boundaryMarkdown+"a", []string{}), "invalid_field_value"},
@@ -106,7 +106,7 @@ func TestProjectRichTextAndTagsOnPostgres(t *testing.T) {
 	must(t, err)
 	assertRichFieldContent(t, item.Values, markdown, labels)
 	newMarkdown, newLabels := markdown+"\n> 修改", []string{"café", "镜头 / 场景🎬"}
-	updated, err := repo.WorkItems.UpdateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, item.ID, workitemkit.UpdateRecordTxInput{Revision: item.Revision, Values: makeInput(newMarkdown, newLabels).Values})
+	updated, err := repo.WorkItems.UpdateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, item.ID, workitemcontract.UpdateRecordTxInput{Revision: item.Revision, Values: makeInput(newMarkdown, newLabels).Values})
 	must(t, err)
 	refetched, err := repo.WorkItems.Record(ctx, workItemActorForAPITest(t, admin), project.ID, item.ID)
 	must(t, err)
@@ -123,7 +123,7 @@ func TestProjectRichTextAndTagsOnPostgres(t *testing.T) {
 	_, err = repo.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, makeInput(markdown, []string{"review", "Review", "镜头 / 场景🎬", "café"}), key)
 	requireDomainError(t, err, http.StatusConflict, "idempotency_conflict")
 
-	_, err = repo.WorkItems.UpdateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, item.ID, workitemkit.UpdateRecordTxInput{Revision: updated.Revision,
+	_, err = repo.WorkItems.UpdateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, item.ID, workitemcontract.UpdateRecordTxInput{Revision: updated.Revision,
 		Values: map[string]json.RawMessage{"labels": json.RawMessage(`[]`)}})
 	must(t, err)
 	definition.Types[0].FieldBindings[1].Required = true
@@ -186,29 +186,29 @@ func TestAdoptedRichTextAndTagsOnPostgres(t *testing.T) {
 	}
 	formDefaults := map[string]json.RawMessage{"markdown": createForm.Fields[0].DefaultValue, "labels": createForm.Fields[1].DefaultValue}
 	assertRichFieldContent(t, formDefaults, markdown, labels)
-	_, err = repo.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, writer), project.ID, workitemkit.CreateWorkItemInput{TypeID: "entry", Title: "显式空标签",
+	_, err = repo.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, writer), project.ID, workitemcontract.CreateWorkItemInput{TypeID: "entry", Title: "显式空标签",
 		Values: map[string]json.RawMessage{"labels": json.RawMessage(`[]`)},
 	}, "")
 	requireDomainError(t, err, http.StatusBadRequest, "required_field")
-	_, err = repo.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, writer), project.ID, workitemkit.CreateWorkItemInput{TypeID: "entry", Title: "显式空 Markdown",
+	_, err = repo.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, writer), project.ID, workitemcontract.CreateWorkItemInput{TypeID: "entry", Title: "显式空 Markdown",
 		Values: map[string]json.RawMessage{"markdown": json.RawMessage(`""`)},
 	}, "")
 	requireDomainError(t, err, http.StatusBadRequest, "required_field")
 
 	const originalNote, writerKey = "**内部未发布内容**\n", "rich-acl-replay"
 	originalLabels := []string{"初版内部🌱", "中文标签"}
-	input := workitemkit.CreateWorkItemInput{TypeID: "entry", Title: "一份文档", Values: map[string]json.RawMessage{
+	input := workitemcontract.CreateWorkItemInput{TypeID: "entry", Title: "一份文档", Values: map[string]json.RawMessage{
 		"optional-note": richFieldTestValue(t, originalNote), "optional-tags": richFieldTestValue(t, originalLabels),
 	}}
 	item, err := repo.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, writer), project.ID, input, writerKey)
 	must(t, err)
 	assertRichFieldContent(t, item.Values, markdown, labels)
-	empty, err := repo.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, workitemkit.CreateWorkItemInput{TypeID: "entry", Title: "第二份文档", Values: map[string]json.RawMessage{
+	empty, err := repo.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, workitemcontract.CreateWorkItemInput{TypeID: "entry", Title: "第二份文档", Values: map[string]json.RawMessage{
 		"markdown": richFieldTestValue(t, "  # Other source\n"), "labels": richFieldTestValue(t, []string{"其他"}),
 		"optional-note": json.RawMessage(`""`), "optional-tags": json.RawMessage(`[]`),
 	}}, "")
 	must(t, err)
-	search := func(actor testworld.Actor, filter *viewskit.RecordQueryFilter, viewID string, want ...string) {
+	search := func(actor testworld.Actor, filter *viewscontract.RecordQueryFilter, viewID string, want ...string) {
 		t.Helper()
 		page, err := repo.WorkItemQuery.QueryRecords(ctx, fieldQueryCaller(t, actor), project.ID, workitem.RecordQueryInput{TypeIDs: []string{"entry"}, Filter: filter, ViewID: viewID})
 		must(t, err)
@@ -236,7 +236,7 @@ func TestAdoptedRichTextAndTagsOnPostgres(t *testing.T) {
 		{"optional-tags", "is_empty", nil, empty.ID},
 		{"optional-tags", "is_set", nil, item.ID},
 	} {
-		filter := viewskit.RecordQueryFilter{FieldID: check.field, Operator: check.op}
+		filter := viewscontract.RecordQueryFilter{FieldID: check.field, Operator: check.op}
 		if check.value != nil {
 			filter.Value = richFieldTestValue(t, check.value)
 		}
@@ -247,13 +247,13 @@ func TestAdoptedRichTextAndTagsOnPostgres(t *testing.T) {
 		search(reader, &filter, "", check.want)
 	}
 	for _, raw := range []json.RawMessage{richFieldTestValue(t, " 标签"), json.RawMessage(`"\ud800"`), {'"', 0xFF, '"'}} {
-		invalidFilter := viewskit.RecordQueryFilter{FieldID: "labels", Operator: "contains", Value: raw}
+		invalidFilter := viewscontract.RecordQueryFilter{FieldID: "labels", Operator: "contains", Value: raw}
 		_, err = repo.WorkItemQuery.QueryRecords(ctx, fieldQueryCaller(t, writer), project.ID, workitem.RecordQueryInput{TypeIDs: []string{"entry"}, Filter: &invalidFilter})
 		requireDomainError(t, err, http.StatusBadRequest, "invalid_record_filter")
 	}
 	view := func(needle string) string {
 		t.Helper()
-		saved, err := repo.Views.CreateView(ctx, viewsActorForAPITest(t, admin), project.ID, viewskit.ViewInput{Name: "查找 " + needle, Search: needle, TypeID: "entry", Mode: "list", Visibility: "shared"})
+		saved, err := repo.Views.CreateView(ctx, viewsActorForAPITest(t, admin), project.ID, viewscontract.ViewInput{Name: "查找 " + needle, Search: needle, TypeID: "entry", Mode: "list", Visibility: "shared"})
 		must(t, err)
 		return saved.ID
 	}
@@ -263,14 +263,14 @@ func TestAdoptedRichTextAndTagsOnPostgres(t *testing.T) {
 		WHERE (tenant_id,project_id,id)=($1,$2,$3)`, admin.TenantID, project.ID, empty.ID)
 	must(t, err)
 	search(reader, nil, view("脏数据"))
-	search(reader, &viewskit.RecordQueryFilter{FieldID: "optional-tags", Operator: "contains", Value: richFieldTestValue(t, "脏数据")}, "")
+	search(reader, &viewscontract.RecordQueryFilter{FieldID: "optional-tags", Operator: "contains", Value: richFieldTestValue(t, "脏数据")}, "")
 	_, err = db.ExecContext(ctx, `UPDATE records SET attributes=jsonb_set(attributes,'{optional-tags}', '[]'::jsonb)
 		WHERE (tenant_id,project_id,id)=($1,$2,$3)`, admin.TenantID, project.ID, empty.ID)
 	must(t, err)
 
 	const editedNote = "\t# 内部进度\r\n"
 	editedLabels := []string{"中文标签", "内部复核"}
-	updated, err := repo.WorkItems.UpdateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, item.ID, workitemkit.UpdateRecordTxInput{Revision: item.Revision,
+	updated, err := repo.WorkItems.UpdateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, item.ID, workitemcontract.UpdateRecordTxInput{Revision: item.Revision,
 		Values:          map[string]json.RawMessage{"optional-note": richFieldTestValue(t, editedNote), "optional-tags": richFieldTestValue(t, editedLabels)},
 		RoleAssignments: map[string][]string{"lead": {reader.MemberID}},
 	})
@@ -296,7 +296,7 @@ func TestAdoptedRichTextAndTagsOnPostgres(t *testing.T) {
 		if form.ID != "entry-detail" || !form.RecordRevision.Valid() || form.RecordRevision != current.WorkItemRevision || len(form.Fields) != check.wantSize {
 			t.Fatalf("detail form ACL for %s did not project fields correctly: %+v", check.actor.MemberID, form)
 		}
-		history, err := repo.WorkItems.RecordHistory(ctx, workItemActorForAPITest(t, check.actor), project.ID, item.ID, workitemkit.RecordPageQuery{})
+		history, err := repo.WorkItems.RecordHistory(ctx, workItemActorForAPITest(t, check.actor), project.ID, item.ID, workitemcontract.RecordPageQuery{})
 		must(t, err)
 		before := map[string]json.RawMessage{}
 		after := map[string]json.RawMessage{}
@@ -314,17 +314,17 @@ func TestAdoptedRichTextAndTagsOnPostgres(t *testing.T) {
 			t.Fatalf("historical Markdown/tag values leaked after role restriction: %+v", after)
 		}
 	}
-	protectedFilter := viewskit.RecordQueryFilter{FieldID: "optional-tags", Operator: "contains", Value: richFieldTestValue(t, "内部复核")}
+	protectedFilter := viewscontract.RecordQueryFilter{FieldID: "optional-tags", Operator: "contains", Value: richFieldTestValue(t, "内部复核")}
 	search(writer, &protectedFilter, "")
 	search(reader, &protectedFilter, "", item.ID)
-	search(writer, &viewskit.RecordQueryFilter{FieldID: "optional-note", Operator: "is_empty"}, "")
+	search(writer, &viewscontract.RecordQueryFilter{FieldID: "optional-note", Operator: "is_empty"}, "")
 	replayed, err := repo.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, writer), project.ID, input, writerKey)
 	must(t, err)
 	if replayed.ID != item.ID || replayed.Values["optional-note"] != nil || replayed.Values["optional-tags"] != nil {
 		t.Fatalf("create retry changed response identity or leaked historical hidden values: %+v", replayed)
 	}
 	assertRichFieldContent(t, replayed.Values, markdown, labels)
-	_, err = repo.WorkItems.UpdateRecord(ctx, workItemActorForAPITest(t, writer), project.ID, item.ID, workitemkit.UpdateRecordTxInput{Revision: updated.Revision,
+	_, err = repo.WorkItems.UpdateRecord(ctx, workItemActorForAPITest(t, writer), project.ID, item.ID, workitemcontract.UpdateRecordTxInput{Revision: updated.Revision,
 		Values: map[string]json.RawMessage{"optional-note": richFieldTestValue(t, "越权修改")},
 	})
 	requireDomainError(t, err, http.StatusForbidden, "field_write_forbidden")

@@ -2,17 +2,17 @@ package api_test
 
 import (
 	"net/http"
-	"ones.local/backend/internal/authz"
-	"ones.local/backend/internal/definitionkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/definitioncontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/authz"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 	"testing"
 
-	"ones.local/backend/internal/testworld/workitemfixture"
+	"ones.local/backend/internal/tools/testworld/workitemfixture"
 )
 
 func TestRecordFollowersApplyCurrentReadAccessAndPaginateOnPostgres(t *testing.T) {
@@ -29,7 +29,7 @@ func TestRecordFollowersApplyCurrentReadAccessAndPaginateOnPostgres(t *testing.T
 		{ID: "private", Key: "private", Name: "仅参与者可见", Visibility: "participants"},
 	}}
 	release := publishAPITestTemplate(t, world, admin, space.ID, definition)
-	makeProject := func(name string) definitionkit.Project {
+	makeProject := func(name string) definitioncontract.Project {
 		t.Helper()
 		project, err := createAPITestProjectFromTemplate(t, ctx, world, admin, configmodel.CreateProjectInput{
 			Name: name, SpaceID: space.ID,
@@ -41,9 +41,9 @@ func TestRecordFollowersApplyCurrentReadAccessAndPaginateOnPostgres(t *testing.T
 		must(t, err)
 		return project
 	}
-	makeRecord := func(project definitionkit.Project, typeID, title string, assignees ...string) workitemkit.Record {
+	makeRecord := func(project definitioncontract.Project, typeID, title string, assignees ...string) workitemcontract.Record {
 		t.Helper()
-		item, err := createAPITestRecord(t, world.WorkItems, ctx, admin, project.ID, workitemkit.CreateWorkItemInput{
+		item, err := createAPITestRecord(t, world.WorkItems, ctx, admin, project.ID, workitemcontract.CreateWorkItemInput{
 			TypeID: typeID, Title: title, AssigneeIDs: assignees,
 		}, "")
 		must(t, err)
@@ -151,7 +151,7 @@ func TestRecordFollowersApplyCurrentReadAccessAndPaginateOnPostgres(t *testing.T
 	must(t, err)
 	delegated, err := authz.NewDelegatedSubject(installation, identityTestSubject(t, viewer))
 	must(t, err)
-	_, err = workitems.FollowedRecords(ctx, workitemkit.Actor{Subject: delegated}, workitemfixture.FollowedRecordQuery{})
+	_, err = workitems.FollowedRecords(ctx, workitemcontract.Actor{Subject: delegated}, workitemfixture.FollowedRecordQuery{})
 	requireDomainError(t, err, http.StatusForbidden, "application_operation_forbidden")
 	_, err = world.Identity.SetTenantMemberActive(ctx, identityTestSubject(t, admin), admin.RequestID, viewer.MemberID, false)
 	must(t, err)

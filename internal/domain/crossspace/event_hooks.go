@@ -6,15 +6,15 @@ import (
 	"encoding/json"
 	"slices"
 
-	"ones.local/backend/internal/crossspacekit"
-	"ones.local/backend/internal/eventkit"
+	"ones.local/backend/internal/contracts/crossspacecontract"
+	"ones.local/backend/internal/kernel/events"
 )
 
 // Hooks wires Store-originated events and commands into this service's caller-owned transaction.
-func (s *Service) Hooks() crossspacekit.Hooks {
-	return crossspacekit.Hooks{
+func (s *Service) Hooks() crossspacecontract.Hooks {
+	return crossspacecontract.Hooks{
 		OnProjectEvent: s.onProjectEvent,
-		Writer: crossspacekit.Writer{
+		Writer: crossspacecontract.Writer{
 			ReplaceFieldBindings: s.persistCrossSpaceFieldBindings,
 			WriteInitialLinks:    s.WriteInitialLinks,
 		},
@@ -22,27 +22,27 @@ func (s *Service) Hooks() crossspacekit.Hooks {
 }
 
 func (s *Service) transactionContext(ctx context.Context) context.Context {
-	return s.collaborators.WithNotificationWriter(crossspacekit.WithHooks(ctx, s.Hooks()))
+	return s.collaborators.WithNotificationWriter(crossspacecontract.WithHooks(ctx, s.Hooks()))
 }
 
-func (s *Service) onProjectEvent(ctx context.Context, tx *sql.Tx, event crossspacekit.Event,
-	publicPayload json.RawMessage, changes []crossspacekit.EventFieldChange) error {
+func (s *Service) onProjectEvent(ctx context.Context, tx *sql.Tx, event crossspacecontract.Event,
+	publicPayload json.RawMessage, changes []crossspacecontract.EventFieldChange) error {
 	if err := s.enqueueCrossSpaceFlowOnReviewIssueClosure(ctx, tx, event); err != nil {
 		return err
 	}
 	switch event.Type {
-	case eventkit.RecordNodeAssigneesChangedEvent, eventkit.RecordRolesChangedEvent, "work_item.plan_updated":
+	case events.RecordNodeAssigneesChangedEvent, events.RecordRolesChangedEvent, "work_item.plan_updated":
 		if err := s.enqueueCrossSpaceNodeSync(ctx, tx, event); err != nil {
 			return err
 		}
 	}
-	if publicPayload != nil && eventkit.IsCrossSpaceLinkEvent(event.Type) {
+	if publicPayload != nil && events.IsCrossSpaceLinkEvent(event.Type) {
 		// The link command holds both project locks through outbox and grant snapshot insertion.
 		if err := s.collaborators.CaptureEventAuthorizations(ctx, tx, event.TenantID, event.EventID, publicPayload); err != nil {
 			return err
 		}
 	}
-	if eventkit.IsCrossSpaceLinkEvent(event.Type) {
+	if events.IsCrossSpaceLinkEvent(event.Type) {
 		return enqueueCrossSpaceFlowOnLinkChange(ctx, tx, event.TenantID, event.ProjectID, event.EventID, event.Data)
 	}
 	if event.Type == "work_item.node_activated" {
@@ -81,12 +81,12 @@ func (s *Service) onProjectEvent(ctx context.Context, tx *sql.Tx, event crossspa
 	return nil
 }
 
-func (s *Service) enqueueCrossSpaceFlowOnReviewIssueClosure(ctx context.Context, tx *sql.Tx, event crossspacekit.Event) error {
+func (s *Service) enqueueCrossSpaceFlowOnReviewIssueClosure(ctx context.Context, tx *sql.Tx, event crossspacecontract.Event) error {
 	if event.Resource.Type != "work_item" {
 		return nil
 	}
 	switch event.Type {
-	case "work_item.status_changed", "work_item.workflow_migrated", "work_item.archived", eventkit.RecordDeletedEvent:
+	case "work_item.status_changed", "work_item.workflow_migrated", "work_item.archived", events.RecordDeletedEvent:
 	default:
 		return nil
 	}
@@ -106,7 +106,7 @@ func (s *Service) enqueueCrossSpaceFlowOnReviewIssueClosure(ctx context.Context,
 				=(job.tenant_id,job.relation_id,job.direction,job.rule_revision)
 			AND EXISTS (SELECT 1 FROM jsonb_array_elements(direction.rules) configured(item)
 				WHERE configured.item->>'id'=job.workflow_rule_id AND COALESCE(configured.item->>'mode','')='')`,
-		event.TenantID, event.ProjectID, source.RecordID, node.NodeID, node.Attempt, crossspacekit.ReviewIssuesOpenCode)
+		event.TenantID, event.ProjectID, source.RecordID, node.NodeID, node.Attempt, crossspacecontract.ReviewIssuesOpenCode)
 	if err != nil {
 		return err
 	}

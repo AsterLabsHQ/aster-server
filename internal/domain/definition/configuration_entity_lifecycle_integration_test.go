@@ -4,13 +4,13 @@ import (
 	"testing"
 	"time"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/viewscontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/viewskit"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestConfigurationEntityLifecycleOnPostgres(t *testing.T) {
@@ -61,7 +61,7 @@ func TestConfigurationEntityLifecycleOnPostgres(t *testing.T) {
 		checkLifecycle(t, `SELECT created_at,updated_at,revision FROM project_views WHERE (tenant_id,project_id,id)=($1,$2,$3)`,
 			[]any{actor.TenantID, project.ID, view.ID},
 			func() error {
-				_, err := repo.Views.UpdateView(ctx, viewActor(actor), project.ID, view.ID, viewskit.ProjectViewEditInput{ViewInput: view.ViewInput, Revision: view.SettingsRevision})
+				_, err := repo.Views.UpdateView(ctx, viewActor(actor), project.ID, view.ID, viewscontract.ProjectViewEditInput{ViewInput: view.ViewInput, Revision: view.SettingsRevision})
 				return err
 			},
 			func() error {
@@ -73,14 +73,14 @@ func TestConfigurationEntityLifecycleOnPostgres(t *testing.T) {
 			})
 	})
 
-	panorama, err := repo.Views.CreatePanoramaView(ctx, viewActor(actor), viewskit.PanoramaViewInput{
+	panorama, err := repo.Views.CreatePanoramaView(ctx, viewActor(actor), viewscontract.PanoramaViewInput{
 		Name: "Panorama view", Visibility: "shared", SpaceID: space.ID,
-		Sources: []viewskit.PanoramaViewSource{{ProjectID: project.ID, TypeID: "delivery"}},
+		Sources: []viewscontract.PanoramaViewSource{{ProjectID: project.ID, TypeID: "delivery"}},
 	})
 	must(t, err)
 	t.Run("metric chart", func(t *testing.T) {
-		input := viewskit.MetricChartInput{Display: configmodel.MetricChartDisplay{Type: "table"}, Name: "Chart", Query: configmodel.PanoramaMetricQueryInput{
-			Measures: []viewskit.PanoramaMetricMeasure{{ID: "total", Operation: "count"}},
+		input := viewscontract.MetricChartInput{Display: configmodel.MetricChartDisplay{Type: "table"}, Name: "Chart", Query: configmodel.PanoramaMetricQueryInput{
+			Measures: []viewscontract.PanoramaMetricMeasure{{ID: "total", Operation: "count"}},
 		}}
 		chart, err := repo.Views.CreatePanoramaMetricChart(ctx, viewActor(actor), panorama.ID, input)
 		must(t, err)
@@ -104,19 +104,19 @@ func TestConfigurationEntityLifecycleOnPostgres(t *testing.T) {
 		checkLifecycle(t, `SELECT created_at,updated_at,revision FROM panorama_views WHERE (tenant_id,id)=($1,$2)`,
 			[]any{actor.TenantID, panorama.ID},
 			func() error {
-				_, err := repo.Views.UpdatePanoramaView(ctx, viewActor(actor), panorama.ID, viewskit.PanoramaViewEditInput{Revision: panorama.Revision})
+				_, err := repo.Views.UpdatePanoramaView(ctx, viewActor(actor), panorama.ID, viewscontract.PanoramaViewEditInput{Revision: panorama.Revision})
 				return err
 			},
 			func() error {
 				return repo.Views.DeletePanoramaView(ctx, viewActor(actor), panorama.ID, panorama.Revision)
 			},
 			func() error {
-				recycle, err := repo.Views.PanoramaViewRecycleBin(ctx, viewActor(actor), space.ID, workitemkit.RecordPageQuery{})
+				recycle, err := repo.Views.PanoramaViewRecycleBin(ctx, viewActor(actor), space.ID, workitemcontract.RecordPageQuery{})
 				if err != nil {
 					return err
 				}
 				if len(recycle.Items) != 1 || recycle.Items[0].ID != panorama.ID ||
-					!viewskit.ValidPanoramaRecycleRevision(recycle.Items[0].Revision) {
+					!viewscontract.ValidPanoramaRecycleRevision(recycle.Items[0].Revision) {
 					t.Fatalf("deleted panorama is missing from recycle bin: %+v", recycle)
 				}
 				_, err = repo.Views.RestorePanoramaViewFromRecycleBin(ctx, viewActor(actor), space.ID, panorama.ID, recycle.Items[0].Revision)

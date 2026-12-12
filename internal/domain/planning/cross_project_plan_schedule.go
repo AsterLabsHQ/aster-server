@@ -5,12 +5,12 @@ import (
 	"database/sql"
 	"slices"
 
-	"ones.local/backend/internal/planningkit"
+	"ones.local/backend/internal/contracts/planningcontract"
 )
 
 // PreviewCrossProjectPlanSchedule computes a deterministic joint schedule preview across 2-8 linked plans.
 func (s *Service) PreviewCrossProjectPlanSchedule(ctx context.Context, actor Actor, input CrossProjectPlanScheduleInput) (CrossProjectPlanSchedulePreview, error) {
-	ctx = planningkit.WithWriter(ctx, s.Writer())
+	ctx = planningcontract.WithWriter(ctx, s.Writer())
 	input, projects, err := normalizeCrossProjectPlanScheduleInput(input)
 	if err != nil {
 		return CrossProjectPlanSchedulePreview{}, err
@@ -90,7 +90,7 @@ func (snapshot crossProjectPlanScheduleSnapshot) apply(ctx context.Context) (Cro
 }
 
 func normalizeCrossProjectPlanScheduleInput(input CrossProjectPlanScheduleInput) (CrossProjectPlanScheduleInput, []string, error) {
-	if len(input.Plans) < 2 || len(input.Plans) > planningkit.MaxCrossProjectSchedulePlans ||
+	if len(input.Plans) < 2 || len(input.Plans) > planningcontract.MaxCrossProjectSchedulePlans ||
 		(input.Direction != "forward" && input.Direction != "backward") {
 		return CrossProjectPlanScheduleInput{}, nil, invalid("invalid_cross_project_plan_schedule", "须选择 2 至 8 个计划并指定正排或倒排")
 	}
@@ -116,7 +116,7 @@ func normalizeCrossProjectPlanScheduleInput(input CrossProjectPlanScheduleInput)
 	seen := make(map[CrossProjectPlanEndpoint]bool, len(input.Durations)+len(input.Fixed))
 	validateActivity := func(endpoint CrossProjectPlanEndpoint) bool {
 		ref := CrossProjectPlanReference{ProjectID: endpoint.ProjectID, RecordID: endpoint.RootRecordID}
-		_, valid := planningkit.ParseActivityEndpoint(endpoint.ActivityID)
+		_, valid := planningcontract.ParseActivityEndpoint(endpoint.ActivityID)
 		if !plans[ref] || !valid || seen[endpoint] {
 			return false
 		}
@@ -144,7 +144,7 @@ func normalizeCrossProjectPlanScheduleInput(input CrossProjectPlanScheduleInput)
 
 func normalizeCrossProjectPlanScheduleChange(input CrossProjectPlanScheduleInput, plans map[CrossProjectPlanReference]bool) (CrossProjectPlanScheduleChange, error) {
 	change := *input.Change
-	_, valid := planningkit.ParseActivityEndpoint(change.ActivityID)
+	_, valid := planningcontract.ParseActivityEndpoint(change.ActivityID)
 	if !valid || !plans[crossProjectPlanReference(change.CrossProjectPlanEndpoint)] ||
 		input.AnchorDate != "" || len(input.Durations) != 0 || len(input.Fixed) != 0 {
 		return CrossProjectPlanScheduleChange{}, invalid("invalid_cross_project_plan_schedule", "单项调整须指定所选计划中的活动，且不能混用全表参数")
@@ -155,7 +155,7 @@ func normalizeCrossProjectPlanScheduleChange(input CrossProjectPlanScheduleInput
 	change.Keep = append([]CrossProjectPlanEndpoint(nil), change.Keep...)
 	slices.SortFunc(change.Keep, compareCrossProjectPlanEndpoints)
 	for index, endpoint := range change.Keep {
-		_, valid := planningkit.ParseActivityEndpoint(endpoint.ActivityID)
+		_, valid := planningcontract.ParseActivityEndpoint(endpoint.ActivityID)
 		if !valid || !plans[crossProjectPlanReference(endpoint)] || endpoint == change.CrossProjectPlanEndpoint ||
 			(index > 0 && endpoint == change.Keep[index-1]) {
 			return CrossProjectPlanScheduleChange{}, invalid("invalid_cross_project_plan_schedule", "保留日期须引用所选计划中与发起活动不同且不重复的任务或流程节点")

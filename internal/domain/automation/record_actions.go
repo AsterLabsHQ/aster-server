@@ -5,8 +5,8 @@ import (
 	"database/sql"
 	"encoding/json"
 
-	"ones.local/backend/internal/automationkit"
-	"ones.local/backend/internal/notificationkit"
+	"ones.local/backend/internal/contracts/automationcontract"
+	"ones.local/backend/internal/contracts/notificationcontract"
 )
 
 const (
@@ -17,8 +17,8 @@ const (
 )
 
 func (s *Service) applyAutomationRecordAction(ctx context.Context, tx *sql.Tx, actor actor, rule automationRuleRevision, configRevision int64,
-	source automationWorkItem, runID string, origin automationkit.NotificationNodeOrigin, dryRun bool,
-) (string, []automationkit.AutomationNotificationRecipientResolution, error) {
+	source automationWorkItem, runID string, origin automationcontract.NotificationNodeOrigin, dryRun bool,
+) (string, []automationcontract.AutomationNotificationRecipientResolution, error) {
 	ctx, command, err := bindAutomationAction(ctx, tx, actor, rule, configRevision, source, runID, dryRun)
 	if err != nil {
 		return "", nil, err
@@ -26,7 +26,7 @@ func (s *Service) applyAutomationRecordAction(ctx context.Context, tx *sql.Tx, a
 	if runID != "" {
 		actor.RequestID = runID
 	}
-	input := automationkit.WorkItemMutationInput{
+	input := automationcontract.WorkItemMutationInput{
 		Actor: actor, ProjectID: rule.ProjectID, SourceID: source.ID, ConfigRevision: configRevision,
 		Action: command.Action, DryRun: dryRun, Notifications: s.notificationWriter,
 	}
@@ -56,26 +56,26 @@ func (s *Service) applyAutomationRecordAction(ctx context.Context, tx *sql.Tx, a
 
 func bindAutomationAction(ctx context.Context, tx *sql.Tx, actor actor, rule automationRuleRevision, configRevision int64,
 	source automationWorkItem, runID string, dryRun bool,
-) (context.Context, *automationkit.ActionExecution, error) {
-	command, err := automationkit.PrepareActionExecution(ctx, tx, actor, rule, configRevision, source, runID, dryRun, func() error {
+) (context.Context, *automationcontract.ActionExecution, error) {
+	command, err := automationcontract.PrepareActionExecution(ctx, tx, actor, rule, configRevision, source, runID, dryRun, func() error {
 		var valid bool
 		err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM automation_runs
 			WHERE (tenant_id,project_id,id,rule_id,rule_revision,source_record_id)=($1,$2,$3,$4,$5,$6)
 			AND status='succeeded')`, actor.TenantID, rule.ProjectID, runID, rule.ID, rule.Revision, source.ID).Scan(&valid)
 		if err == nil && !valid {
-			return automationkit.AuthorityUnavailable()
+			return automationcontract.AuthorityUnavailable()
 		}
 		return err
 	})
 	if err != nil {
 		return ctx, nil, err
 	}
-	return automationkit.WithActionExecution(ctx, command), command, nil
+	return automationcontract.WithActionExecution(ctx, command), command, nil
 }
 
 func (s *Service) applyAutomationNotification(ctx context.Context, tx *sql.Tx, source automationWorkItem,
-	runID string, input automationkit.WorkItemMutationInput, origin automationkit.NotificationNodeOrigin,
-) ([]automationkit.AutomationNotificationRecipientResolution, error) {
+	runID string, input automationcontract.WorkItemMutationInput, origin automationcontract.NotificationNodeOrigin,
+) ([]automationcontract.AutomationNotificationRecipientResolution, error) {
 	recipients, err := s.collaborators.Worker.LoadNotificationRecipients(ctx, tx, input, origin)
 	if err != nil {
 		return nil, err
@@ -93,7 +93,7 @@ func (s *Service) applyAutomationNotification(ctx context.Context, tx *sql.Tx, s
 	if s.notificationWriter.WriteAutomationInbox == nil {
 		return recipients.Resolution, errMissingNotificationWriter
 	}
-	request := notificationkit.AutomationInboxWrite{
+	request := notificationcontract.AutomationInboxWrite{
 		TenantID: input.Actor.TenantID, ProjectID: input.ProjectID, RunID: runID, RecordID: source.ID,
 		Recipients: recipients.Members, Template: template,
 	}
@@ -103,7 +103,7 @@ func (s *Service) applyAutomationNotification(ctx context.Context, tx *sql.Tx, s
 	return recipients.Resolution, s.notificationWriter.WriteAutomationInbox(ctx, tx, request)
 }
 
-func (s *Service) enqueueAutomationChannelDelivery(ctx context.Context, tx *sql.Tx, runID string, input automationkit.WorkItemMutationInput) error {
+func (s *Service) enqueueAutomationChannelDelivery(ctx context.Context, tx *sql.Tx, runID string, input automationcontract.WorkItemMutationInput) error {
 	delivery, err := s.collaborators.Worker.LoadNotificationChannel(ctx, tx, input)
 	if err != nil || input.DryRun {
 		return err

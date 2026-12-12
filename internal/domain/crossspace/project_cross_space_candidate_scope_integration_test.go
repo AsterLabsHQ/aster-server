@@ -5,14 +5,14 @@ import (
 	"reflect"
 	"testing"
 
-	"ones.local/backend/internal/crossspacekit"
-	"ones.local/backend/internal/definitionkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/crossspacecontract"
+	"ones.local/backend/internal/contracts/definitioncontract"
 	"ones.local/backend/internal/domain/definition"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestProjectCrossSpaceCandidateScopeOnPostgres(t *testing.T) {
@@ -25,27 +25,27 @@ func TestProjectCrossSpaceCandidateScopeOnPostgres(t *testing.T) {
 	must(t, err)
 	peer := createLinkTestProject(t, world, admin, "候选规则目标空间")
 	_, err = world.Definition.ReplaceSpaceBusinessLines(ctx, definitionActor(admin), space.ID, definition.ReplaceBusinessLineDirectoryInput{
-		Items: []definitionkit.BusinessLineDefinition{{ID: "mobile", Name: "移动端", Active: false}},
+		Items: []definitioncontract.BusinessLineDefinition{{ID: "mobile", Name: "移动端", Active: false}},
 	})
 	must(t, err)
 	_, err = world.Definition.ReplaceSpaceBusinessLines(ctx, definitionActor(admin), peer.SpaceID, definition.ReplaceBusinessLineDirectoryInput{
-		Items: []definitionkit.BusinessLineDefinition{{ID: "other-side", Name: "对端业务线", Active: true}},
+		Items: []definitioncontract.BusinessLineDefinition{{ID: "other-side", Name: "对端业务线", Active: true}},
 	})
 	must(t, err)
 	draft := projectfixture.SampleDefinition()
-	draft.Types[0].CrossSpaceFields = []crossspacekit.ProjectCrossSpaceFieldDefinition{
+	draft.Types[0].CrossSpaceFields = []crossspacecontract.ProjectCrossSpaceFieldDefinition{
 		{ID: "delivery", Name: "交付对象", Contexts: []string{"create", "detail"}},
 		{ID: "obsolete", Name: "旧关联字段", Contexts: []string{"detail"}},
 	}
 	project, err := createConfiguredProject(ctx, world.Definition, admin, configmodel.CreateProjectInput{
 		Name: "候选范围项目", SpaceID: space.ID}, draft)
 	must(t, err)
-	approve := func(name string) crossspacekit.CrossSpaceRelation {
+	approve := func(name string) crossspacecontract.CrossSpaceRelation {
 		t.Helper()
-		relation, err := crossSpace.CreateCrossSpaceRelation(ctx, crossSpaceActor(admin), space.ID, crossspacekit.CreateCrossSpaceRelationInput{
+		relation, err := crossSpace.CreateCrossSpaceRelation(ctx, crossSpaceActor(admin), space.ID, crossspacecontract.CreateCrossSpaceRelationInput{
 			Name: name, ReverseName: "反向" + name,
-			Source: crossspacekit.CrossSpaceRelationEndpoint{SpaceID: space.ID, ProjectID: project.ID, TypeID: "bug"},
-			Target: crossspacekit.CrossSpaceRelationEndpoint{SpaceID: peer.SpaceID, ProjectID: peer.ID, TypeID: "bug"},
+			Source: crossspacecontract.CrossSpaceRelationEndpoint{SpaceID: space.ID, ProjectID: project.ID, TypeID: "bug"},
+			Target: crossspacecontract.CrossSpaceRelationEndpoint{SpaceID: peer.SpaceID, ProjectID: peer.ID, TypeID: "bug"},
 		})
 		must(t, err)
 		relation, err = crossSpace.AcceptCrossSpaceRelation(ctx, crossSpaceActor(admin), peer.SpaceID, relation.ID, relation.Revision)
@@ -53,25 +53,25 @@ func TestProjectCrossSpaceCandidateScopeOnPostgres(t *testing.T) {
 		return relation
 	}
 	relation, old := approve("交付关系"), approve("旧关联")
-	binding := crossspacekit.ProjectCrossSpaceFieldBinding{TypeID: "bug", FieldID: "delivery", RelationID: relation.ID}
-	oldBinding := crossspacekit.ProjectCrossSpaceFieldBinding{TypeID: "bug", FieldID: "obsolete", RelationID: old.ID}
-	set := func(revision int64, items ...crossspacekit.ProjectCrossSpaceFieldBinding) (crossspacekit.ProjectCrossSpaceFieldBindings, error) {
+	binding := crossspacecontract.ProjectCrossSpaceFieldBinding{TypeID: "bug", FieldID: "delivery", RelationID: relation.ID}
+	oldBinding := crossspacecontract.ProjectCrossSpaceFieldBinding{TypeID: "bug", FieldID: "obsolete", RelationID: old.ID}
+	set := func(revision int64, items ...crossspacecontract.ProjectCrossSpaceFieldBinding) (crossspacecontract.ProjectCrossSpaceFieldBindings, error) {
 		t.Helper()
-		return crossSpace.ReplaceProjectCrossSpaceFieldBindings(ctx, crossSpaceActor(admin), project.ID, crossspacekit.ReplaceProjectCrossSpaceFieldBindingsInput{
+		return crossSpace.ReplaceProjectCrossSpaceFieldBindings(ctx, crossSpaceActor(admin), project.ID, crossspacecontract.ReplaceProjectCrossSpaceFieldBindingsInput{
 			ExpectedRevision: revision, Bindings: items,
 		})
 	}
 	invalid := binding
-	invalid.CandidateScope = &crossspacekit.CrossSpaceCandidateScope{ByBusinessLine: []crossspacekit.CrossSpaceCandidateBusinessLineRule{
+	invalid.CandidateScope = &crossspacecontract.CrossSpaceCandidateScope{ByBusinessLine: []crossspacecontract.CrossSpaceCandidateBusinessLineRule{
 		{BusinessLineID: "other-side", TitleContains: "release"},
 	}}
 	_, err = set(0, invalid)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cross_space_candidate_scope")
 
 	scoped := binding
-	scoped.CandidateScope = &crossspacekit.CrossSpaceCandidateScope{
+	scoped.CandidateScope = &crossspacecontract.CrossSpaceCandidateScope{
 		ExcludeStatuses: []string{"retired", "closed"}, TitleContains: " release% ",
-		ByBusinessLine: []crossspacekit.CrossSpaceCandidateBusinessLineRule{{BusinessLineID: "mobile", TitleContains: "mobile_", ExcludeStatuses: []string{"pilot"}}},
+		ByBusinessLine: []crossspacecontract.CrossSpaceCandidateBusinessLineRule{{BusinessLineID: "mobile", TitleContains: "mobile_", ExcludeStatuses: []string{"pilot"}}},
 	}
 	saved, err := set(0, scoped, oldBinding)
 	must(t, err)
@@ -129,7 +129,7 @@ func TestProjectCrossSpaceCandidateScopeOnPostgres(t *testing.T) {
 	}
 
 	clearing := binding
-	clearing.CandidateScope = &crossspacekit.CrossSpaceCandidateScope{}
+	clearing.CandidateScope = &crossspacecontract.CrossSpaceCandidateScope{}
 	cleared, err := set(retained.Revision, clearing)
 	must(t, err)
 	if cleared.Revision != retained.Revision+1 || cleared.Bindings[0].CandidateScope != nil || !allows("mobile", "closed", "draft") {

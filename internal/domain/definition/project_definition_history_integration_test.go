@@ -7,12 +7,12 @@ import (
 	"slices"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestProjectDefinitionHistoryAndRestoreOnPostgres(t *testing.T) {
@@ -44,9 +44,9 @@ func TestProjectDefinitionHistoryAndRestoreOnPostgres(t *testing.T) {
 		must(t, err)
 		return result
 	}
-	createBug := func(title, priority string) workitemkit.Record {
+	createBug := func(title, priority string) workitemcontract.Record {
 		t.Helper()
-		item, err := repo.WorkItems.CreateRecord(ctx, workItemActor(owner), project.ID, workitemkit.CreateWorkItemInput{TypeID: "bug", Title: title,
+		item, err := repo.WorkItems.CreateRecord(ctx, workItemActor(owner), project.ID, workitemcontract.CreateWorkItemInput{TypeID: "bug", Title: title,
 			Values: map[string]json.RawMessage{"priority": json.RawMessage(`"` + priority + `"`)}}, "")
 		must(t, err)
 		return item
@@ -277,7 +277,7 @@ func TestProjectDefinitionHistoryAndRestoreOnPostgres(t *testing.T) {
 		t.Fatalf("publication event lost lineage or changed customer contract: %d", projectedPublicationCount)
 	}
 	for _, previous := range []struct {
-		item       workitemkit.Record
+		item       workitemcontract.Record
 		revision   int64
 		definition configmodel.ProjectDefinition
 	}{{firstRecord, first, oldDefinition.Configuration}, {secondRecord, second, newDefinition.Configuration}} {

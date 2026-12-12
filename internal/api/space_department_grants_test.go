@@ -10,8 +10,8 @@ import (
 	"strings"
 	"testing"
 
+	"ones.local/backend/internal/contracts/identitycontract"
 	"ones.local/backend/internal/domain/definition"
-	"ones.local/backend/internal/identitycontract"
 	"ones.local/backend/internal/platform/errs"
 )
 

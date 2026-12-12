@@ -10,9 +10,9 @@ import (
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 
-	"ones.local/backend/internal/authz"
+	"ones.local/backend/internal/contracts/planningcontract"
 	domainplanning "ones.local/backend/internal/domain/planning"
-	"ones.local/backend/internal/planningkit"
+	"ones.local/backend/internal/kernel/authz"
 )
 
 type stubPlanningService struct {
@@ -27,8 +27,8 @@ type stubPlanningService struct {
 	calendar         domainplanning.TenantWorkCalendar
 	team             domainplanning.PlanningTeam
 	entry            domainplanning.WorkTimeEntry
-	dateRuleBindings planningkit.ProjectCrossProjectDateRuleBindings
-	personalPlan     planningkit.RecordNodePersonalPlan
+	dateRuleBindings planningcontract.ProjectCrossProjectDateRuleBindings
+	personalPlan     planningcontract.RecordNodePersonalPlan
 }
 
 func (s *stubPlanningService) TenantWorkCalendar(context.Context, authz.Subject) (domainplanning.TenantWorkCalendar, error) {
@@ -83,22 +83,22 @@ func (s *stubPlanningService) VoidWorkTimeEntry(context.Context, authz.Subject, 
 	return s.entry, s.err
 }
 
-func (s *stubPlanningService) ProjectCrossProjectDateRuleBindings(context.Context, planningkit.Actor, string) (planningkit.ProjectCrossProjectDateRuleBindings, error) {
+func (s *stubPlanningService) ProjectCrossProjectDateRuleBindings(context.Context, planningcontract.Actor, string) (planningcontract.ProjectCrossProjectDateRuleBindings, error) {
 	return s.dateRuleBindings, s.err
 }
 
-func (s *stubPlanningService) ReplaceProjectCrossProjectDateRuleBindings(_ context.Context, _ planningkit.Actor, _ string, input planningkit.ReplaceProjectCrossProjectDateRuleBindingsInput) (planningkit.ProjectCrossProjectDateRuleBindings, error) {
+func (s *stubPlanningService) ReplaceProjectCrossProjectDateRuleBindings(_ context.Context, _ planningcontract.Actor, _ string, input planningcontract.ReplaceProjectCrossProjectDateRuleBindingsInput) (planningcontract.ProjectCrossProjectDateRuleBindings, error) {
 	result := s.dateRuleBindings
 	result.Revision = input.ExpectedRevision + 1
 	result.Bindings = input.Bindings
 	return result, s.err
 }
 
-func (s *stubPlanningService) GetRecordNodePersonalPlan(context.Context, planningkit.Actor, string, string, string) (planningkit.RecordNodePersonalPlan, error) {
+func (s *stubPlanningService) GetRecordNodePersonalPlan(context.Context, planningcontract.Actor, string, string, string) (planningcontract.RecordNodePersonalPlan, error) {
 	return s.personalPlan, s.err
 }
 
-func (s *stubPlanningService) UpdateRecordNodePersonalPlan(_ context.Context, _ planningkit.Actor, _, _, _ string, input planningkit.UpdateRecordNodePersonalPlanInput) (planningkit.RecordNodePersonalPlan, error) {
+func (s *stubPlanningService) UpdateRecordNodePersonalPlan(_ context.Context, _ planningcontract.Actor, _, _, _ string, input planningcontract.UpdateRecordNodePersonalPlanInput) (planningcontract.RecordNodePersonalPlan, error) {
 	result := s.personalPlan
 	if input.Mode != "" {
 		result.Mode = input.Mode

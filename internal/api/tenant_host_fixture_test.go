@@ -4,7 +4,7 @@ import (
 	"context"
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
-	"ones.local/backend/internal/authz"
+	"ones.local/backend/internal/kernel/authz"
 	platformconfig "ones.local/backend/internal/platform/config"
 )
 

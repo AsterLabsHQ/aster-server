@@ -5,7 +5,7 @@ import (
 	"database/sql"
 	"slices"
 
-	"ones.local/backend/internal/crossspacekit"
+	"ones.local/backend/internal/contracts/crossspacecontract"
 	platformdb "ones.local/backend/internal/platform/db"
 )
 
@@ -35,11 +35,11 @@ func (s *Service) ListCrossSpaceRelatedViewCreateOptions(ctx context.Context, ac
 		return CrossSpaceRelatedViewCreateOptions{}, err
 	}
 	scope := view.Scope("detail_view_create_options", "")
-	position, err := crossspacekit.DecodeCursor(input.Cursor, scope, false)
+	position, err := crossspacecontract.DecodeCursor(input.Cursor, scope, false)
 	if err != nil {
 		return CrossSpaceRelatedViewCreateOptions{}, err
 	}
-	result := CrossSpaceRelatedViewCreateOptions{Items: []crossspacekit.CrossSpaceRelatedViewCreateOption{}}
+	result := CrossSpaceRelatedViewCreateOptions{Items: []crossspacecontract.CrossSpaceRelatedViewCreateOption{}}
 	if view.Direction == "" || anchor.TypeDisabled {
 		return result, tx.Commit()
 	}
@@ -49,7 +49,7 @@ func (s *Service) ListCrossSpaceRelatedViewCreateOptions(ctx context.Context, ac
 	}
 	if len(result.Items) > limit {
 		result.Items = result.Items[:limit]
-		result.NextCursor = crossspacekit.EncodeCursor(scope, "", result.Items[limit-1].ProjectID)
+		result.NextCursor = crossspacecontract.EncodeCursor(scope, "", result.Items[limit-1].ProjectID)
 	}
 	return result, tx.Commit()
 }
@@ -63,7 +63,7 @@ const relatedCreateOptionsSQL = `
 	ORDER BY project.id COLLATE "C" LIMIT $7`
 
 type createOptionRow struct {
-	option crossspacekit.CrossSpaceRelatedViewCreateOption
+	option crossspacecontract.CrossSpaceRelatedViewCreateOption
 	admin  bool
 }
 
@@ -74,8 +74,8 @@ func scanCreateOption(row platformdb.RowScanner) (createOptionRow, error) {
 	return result, err
 }
 
-func (s *Service) collectCrossSpaceViewCreateOptions(ctx context.Context, tx *sql.Tx, actor actor, view crossspacekit.LinkView,
-	after string, count int, options *[]crossspacekit.CrossSpaceRelatedViewCreateOption) error {
+func (s *Service) collectCrossSpaceViewCreateOptions(ctx context.Context, tx *sql.Tx, actor actor, view crossspacecontract.LinkView,
+	after string, count int, options *[]crossspacecontract.CrossSpaceRelatedViewCreateOption) error {
 	identity := actor.MemberID
 	if actor.IsApplication() {
 		identity = actor.InstallationID
@@ -120,7 +120,7 @@ func (s *Service) collectCrossSpaceViewCreateOptions(ctx context.Context, tx *sq
 }
 
 func (s *Service) populateCrossSpaceViewCreateOption(ctx context.Context, tx *sql.Tx, actor actor, target CrossSpaceRelationEndpoint,
-	relationID string, option *crossspacekit.CrossSpaceRelatedViewCreateOption, admin bool) (bool, error) {
+	relationID string, option *crossspacecontract.CrossSpaceRelatedViewCreateOption, admin bool) (bool, error) {
 	kind, allowed, err := s.collaborators.LinkRead.ReadCreatableType(ctx, tx, actor, *option, admin)
 	if err != nil || !allowed {
 		return false, err
@@ -140,7 +140,7 @@ func (s *Service) populateCrossSpaceViewCreateOption(ctx context.Context, tx *sq
 		return false, err
 	}
 	option.CrossSpaceFieldBindingsRevision = bindings.Revision
-	relations := crossspacekit.FieldRelationIDs(bindings.Bindings, kind.ID)
+	relations := crossspacecontract.FieldRelationIDs(bindings.Bindings, kind.ID)
 	for _, field := range kind.Fields {
 		if slices.Contains(field.Contexts, "create") && relations[field.ID] == relationID &&
 			(len(option.WorkflowIDs) == 0 || len(field.WorkflowIDs) == 0 || slices.ContainsFunc(field.WorkflowIDs, func(id string) bool {

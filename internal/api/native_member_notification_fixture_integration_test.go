@@ -3,12 +3,12 @@ package api_test
 import (
 	"testing"
 
-	"ones.local/backend/internal/authz"
-	"ones.local/backend/internal/crossspacekit"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/crossspacecontract"
 	"ones.local/backend/internal/domain/planning"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/projectfixture"
+	"ones.local/backend/internal/kernel/authz"
+	"ones.local/backend/internal/kernel/configmodel"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func notificationSubject(actor testworld.Actor) authz.Subject {
@@ -29,8 +29,8 @@ func notificationSubject(actor testworld.Actor) authz.Subject {
 	return subject
 }
 
-func notificationCrossSpaceActor(actor testworld.Actor) crossspacekit.Actor {
-	return crossspacekit.Actor{TenantID: actor.TenantID, MemberID: actor.MemberID, RequestID: actor.RequestID}
+func notificationCrossSpaceActor(actor testworld.Actor) crossspacecontract.Actor {
+	return crossspacecontract.Actor{TenantID: actor.TenantID, MemberID: actor.MemberID, RequestID: actor.RequestID}
 }
 
 func notificationPlanActivityRevision(t *testing.T, world *projectfixture.World, actor testworld.Actor, projectID, rootID, activityID string) planning.PlanActivityRevision {

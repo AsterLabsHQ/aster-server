@@ -4,11 +4,11 @@ import (
 	"database/sql"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/viewscontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/viewskit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func assertCatalogSearchTitle(t *testing.T, db *sql.DB, tenantID, projectID, kind, objectID, expected string) {
@@ -37,14 +37,14 @@ func TestCatalogSearchDocumentsTrackTitlesAndLifecycleOnPostgres(t *testing.T) {
 	_, err = publishAPITestDefinition(ctx, repo.Definition, definitionActorForAPITest(t, admin), project.ID, projectfixture.SampleDefinition())
 	must(t, err)
 
-	view, err := repo.Views.CreateView(ctx, viewFixtureActor(t, admin), project.ID, viewskit.ViewInput{
+	view, err := repo.Views.CreateView(ctx, viewFixtureActor(t, admin), project.ID, viewscontract.ViewInput{
 		Name: "我的事项", Mode: "list", TypeID: "bug", Visibility: "private",
 	})
 	must(t, err)
 	assertTitle(project.ID, "view", view.ID, view.Name)
 	editView := view.ViewInput
 	editView.Name = "事项速查"
-	view, err = repo.Views.UpdateView(ctx, viewFixtureActor(t, admin), project.ID, view.ID, viewskit.ProjectViewEditInput{ViewInput: editView, Revision: view.SettingsRevision})
+	view, err = repo.Views.UpdateView(ctx, viewFixtureActor(t, admin), project.ID, view.ID, viewscontract.ProjectViewEditInput{ViewInput: editView, Revision: view.SettingsRevision})
 	must(t, err)
 	assertTitle(project.ID, "view", view.ID, view.Name)
 	_, err = db.ExecContext(ctx, `ALTER TABLE search_documents ADD CONSTRAINT reject_test_view_title
@@ -52,7 +52,7 @@ func TestCatalogSearchDocumentsTrackTitlesAndLifecycleOnPostgres(t *testing.T) {
 	must(t, err)
 	blocked := view.ViewInput
 	blocked.Name = "拒绝索引的标题"
-	if _, err := repo.Views.UpdateView(ctx, viewFixtureActor(t, admin), project.ID, view.ID, viewskit.ProjectViewEditInput{ViewInput: blocked, Revision: view.SettingsRevision}); err == nil {
+	if _, err := repo.Views.UpdateView(ctx, viewFixtureActor(t, admin), project.ID, view.ID, viewscontract.ProjectViewEditInput{ViewInput: blocked, Revision: view.SettingsRevision}); err == nil {
 		t.Fatal("view rename committed after the search title write failed")
 	}
 	current, err := newTestViewsReader(t, db, repo).View(ctx, admin, project.ID, view.ID)
@@ -67,41 +67,41 @@ func TestCatalogSearchDocumentsTrackTitlesAndLifecycleOnPostgres(t *testing.T) {
 	must(t, err)
 	assertTitle(project.ID, "view", view.ID, view.Name)
 
-	panoramaInput := viewskit.PanoramaViewInput{
+	panoramaInput := viewscontract.PanoramaViewInput{
 		Name: "空间全景", SpaceID: project.SpaceID, Visibility: "shared",
-		Sources: []viewskit.PanoramaViewSource{{ProjectID: project.ID, TypeID: "bug"}},
+		Sources: []viewscontract.PanoramaViewSource{{ProjectID: project.ID, TypeID: "bug"}},
 	}
 	panorama, err := repo.Views.CreatePanoramaView(ctx, viewFixtureActor(t, admin), panoramaInput)
 	must(t, err)
 	assertTitle("", "view", panorama.ID, panorama.Name)
 	panoramaName := "全景速查"
-	panorama, err = repo.Views.UpdatePanoramaView(ctx, viewFixtureActor(t, admin), panorama.ID, viewskit.PanoramaViewEditInput{Revision: panorama.Revision, Name: &panoramaName})
+	panorama, err = repo.Views.UpdatePanoramaView(ctx, viewFixtureActor(t, admin), panorama.ID, viewscontract.PanoramaViewEditInput{Revision: panorama.Revision, Name: &panoramaName})
 	must(t, err)
 	assertTitle("", "view", panorama.ID, panorama.Name)
 	must(t, repo.Views.DeletePanoramaView(ctx, viewFixtureActor(t, admin), panorama.ID, panorama.Revision))
 	assertTitle("", "view", panorama.ID, "")
-	panoramaRecycle, err := repo.Views.PanoramaViewRecycleBin(ctx, viewFixtureActor(t, admin), project.SpaceID, viewskit.RecordPageQuery{})
+	panoramaRecycle, err := repo.Views.PanoramaViewRecycleBin(ctx, viewFixtureActor(t, admin), project.SpaceID, viewscontract.RecordPageQuery{})
 	must(t, err)
 	if len(panoramaRecycle.Items) != 1 || panoramaRecycle.Items[0].ID != panorama.ID ||
-		!viewskit.ValidPanoramaRecycleRevision(panoramaRecycle.Items[0].Revision) {
+		!viewscontract.ValidPanoramaRecycleRevision(panoramaRecycle.Items[0].Revision) {
 		t.Fatalf("deleted panorama is missing from recycle bin: %+v", panoramaRecycle)
 	}
 	_, err = repo.Views.RestorePanoramaViewFromRecycleBin(ctx, viewFixtureActor(t, admin), project.SpaceID, panorama.ID, panoramaRecycle.Items[0].Revision)
 	must(t, err)
 	assertTitle("", "view", panorama.ID, panorama.Name)
 
-	board, err := repo.Views.CreateMetricBoard(ctx, viewFixtureActor(t, admin), viewskit.MetricBoardScope{ProjectID: project.ID},
-		viewskit.MetricBoardInput{Name: "项目度量"})
+	board, err := repo.Views.CreateMetricBoard(ctx, viewFixtureActor(t, admin), viewscontract.MetricBoardScope{ProjectID: project.ID},
+		viewscontract.MetricBoardInput{Name: "项目度量"})
 	must(t, err)
 	assertTitle(project.ID, "dashboard", board.ID, board.Name)
-	board, err = repo.Views.UpdateMetricBoard(ctx, viewFixtureActor(t, admin), board.ID, viewskit.MetricBoardInput{Name: "交付看板", Revision: board.Revision})
+	board, err = repo.Views.UpdateMetricBoard(ctx, viewFixtureActor(t, admin), board.ID, viewscontract.MetricBoardInput{Name: "交付看板", Revision: board.Revision})
 	must(t, err)
 	assertTitle(project.ID, "dashboard", board.ID, board.Name)
 
-	chartInput := viewskit.MetricBoardChartInput{
-		MetricChartInput: viewskit.MetricChartInput{Name: "交付数量", Display: viewskit.MetricChartDisplay{Type: "indicator"},
-			Query: viewskit.PanoramaMetricQueryInput{Measures: []viewskit.PanoramaMetricMeasure{{ID: "count", Operation: "count"}}}},
-		Source: viewskit.MetricBoardChartSource{Kind: "project", ProjectID: project.ID},
+	chartInput := viewscontract.MetricBoardChartInput{
+		MetricChartInput: viewscontract.MetricChartInput{Name: "交付数量", Display: viewscontract.MetricChartDisplay{Type: "indicator"},
+			Query: viewscontract.PanoramaMetricQueryInput{Measures: []viewscontract.PanoramaMetricMeasure{{ID: "count", Operation: "count"}}}},
+		Source: viewscontract.MetricBoardChartSource{Kind: "project", ProjectID: project.ID},
 	}
 	chart, err := repo.Views.CreateMetricBoardChart(ctx, viewFixtureActor(t, admin), board.ID, chartInput)
 	must(t, err)

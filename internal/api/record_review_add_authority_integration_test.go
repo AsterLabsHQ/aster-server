@@ -3,14 +3,14 @@ package api_test
 import (
 	"errors"
 	"net/http"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/reviewcontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/errs"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/reviewkit"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 	"testing"
 )
 
@@ -48,9 +48,9 @@ func TestAddReviewElementRequiresCompleteAuthorityBeforeHiddenBindingOnPostgres(
 	}
 	_, err = publishAPITestDefinition(ctx, repo.Definition, definitionActorForAPITest(t, admin), project.ID, definition)
 	must(t, err)
-	create := func() workitemkit.Record {
+	create := func() workitemcontract.Record {
 		t.Helper()
-		record, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemkit.CreateWorkItemInput{
+		record, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemcontract.CreateWorkItemInput{
 			TypeID: "requirement", Title: "Comparable review",
 			RoleAssignments: map[string][]string{"pm": {assignee.MemberID, tenantAdmin.MemberID}},
 		}, "")
@@ -58,13 +58,13 @@ func TestAddReviewElementRequiresCompleteAuthorityBeforeHiddenBindingOnPostgres(
 		return record
 	}
 	occupied, empty := create(), create()
-	add := func(actor testworld.Actor, recordID string, revision workitemkit.RecordNodeRevision) error {
+	add := func(actor testworld.Actor, recordID string, revision workitemcontract.RecordNodeRevision) error {
 		t.Helper()
 		_, err := repo.Reviews.AddRecordReviewElement(ctx, reviewTestActor(t, actor), project.ID, recordID, "review",
-			reviewkit.AddRecordReviewElementInput{Revision: revision, Attempt: 1, ElementKey: key})
+			reviewcontract.AddRecordReviewElementInput{Revision: revision, Attempt: 1, ElementKey: key})
 		return err
 	}
-	adminRevision := func(recordID string) workitemkit.RecordNodeRevision {
+	adminRevision := func(recordID string) workitemcontract.RecordNodeRevision {
 		t.Helper()
 		node := reviewNodeFixture(t, repo, admin, project.ID, recordID, "review")
 		if !node.AddReviewElementRevision.Valid() {

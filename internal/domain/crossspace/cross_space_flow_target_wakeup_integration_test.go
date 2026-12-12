@@ -3,16 +3,16 @@ package crossspace_test
 import (
 	"testing"
 
-	"ones.local/backend/internal/crossspacekit"
-	"ones.local/backend/internal/definitionkit"
-	"ones.local/backend/internal/definitionkit/configengine"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/crossspacecontract"
+	"ones.local/backend/internal/contracts/definitioncontract"
+	"ones.local/backend/internal/contracts/reviewcontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configengine"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/reviewkit"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestCrossSpaceFlowTargetWakeOnPostgres(t *testing.T) {
@@ -23,9 +23,9 @@ func TestCrossSpaceFlowTargetWakeOnPostgres(t *testing.T) {
 	nodes := world.Nodes
 	reviews := world.Reviews
 	owner := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID}
-	const direction = crossspacekit.CrossSpaceSyncSourceToTarget
+	const direction = crossspacecontract.CrossSpaceSyncSourceToTarget
 	const flowID, gateID = "target-flow", "automatic-gate"
-	project := func(name string, config configmodel.ProjectDefinition, spaceID string, template configmodel.Template) (definitionkit.Project, configmodel.Template) {
+	project := func(name string, config configmodel.ProjectDefinition, spaceID string, template configmodel.Template) (definitioncontract.Project, configmodel.Template) {
 		t.Helper()
 		if spaceID == "" {
 			space, err := world.Definition.CreateSpace(ctx, definitionActor(owner), name+"空间")
@@ -60,36 +60,36 @@ func TestCrossSpaceFlowTargetWakeOnPostgres(t *testing.T) {
 	target, _ := project("接收项目", targetConfig, "", configmodel.Template{})
 	// A relation connects two projects, so each source project has its own gate relation.
 	type gateRelation struct {
-		relation crossspacekit.CrossSpaceRelation
-		grant    crossspacekit.CrossSpaceFlowDirection
+		relation crossspacecontract.CrossSpaceRelation
+		grant    crossspacecontract.CrossSpaceFlowDirection
 	}
-	connect := func(source definitionkit.Project, name string) gateRelation {
+	connect := func(source definitioncontract.Project, name string) gateRelation {
 		t.Helper()
-		relation, err := crossSpace.CreateCrossSpaceRelation(ctx, crossSpaceActor(owner), source.SpaceID, crossspacekit.CreateCrossSpaceRelationInput{
+		relation, err := crossSpace.CreateCrossSpaceRelation(ctx, crossSpaceActor(owner), source.SpaceID, crossspacecontract.CreateCrossSpaceRelationInput{
 			Name: name, ReverseName: name + "来源",
-			Source: crossspacekit.CrossSpaceRelationEndpoint{SpaceID: source.SpaceID, ProjectID: source.ID, TypeID: "bug", WorkflowIDs: []string{"regular"}},
-			Target: crossspacekit.CrossSpaceRelationEndpoint{SpaceID: target.SpaceID, ProjectID: target.ID, TypeID: "bug", WorkflowIDs: []string{flowID}},
+			Source: crossspacecontract.CrossSpaceRelationEndpoint{SpaceID: source.SpaceID, ProjectID: source.ID, TypeID: "bug", WorkflowIDs: []string{"regular"}},
+			Target: crossspacecontract.CrossSpaceRelationEndpoint{SpaceID: target.SpaceID, ProjectID: target.ID, TypeID: "bug", WorkflowIDs: []string{flowID}},
 		})
 		must(t, err)
 		relation, err = crossSpace.AcceptCrossSpaceRelation(ctx, crossSpaceActor(owner), target.SpaceID, relation.ID, relation.Revision)
 		must(t, err)
 		grant, err := crossSpace.SetCrossSpaceFlowGrant(ctx, crossSpaceActor(owner), source.SpaceID, relation.ID, direction,
-			crossspacekit.CrossSpaceFlowGrantInput{Enabled: true, WorkflowIDs: []string{"regular"}})
+			crossspacecontract.CrossSpaceFlowGrantInput{Enabled: true, WorkflowIDs: []string{"regular"}})
 		must(t, err)
-		_, err = crossSpace.SetCrossSpaceFlowRules(ctx, crossSpaceActor(owner), target.SpaceID, relation.ID, direction, crossspacekit.CrossSpaceFlowRulesInput{
+		_, err = crossSpace.SetCrossSpaceFlowRules(ctx, crossSpaceActor(owner), target.SpaceID, relation.ID, direction, crossspacecontract.CrossSpaceFlowRulesInput{
 			Enabled: true, ExpectedGrantRevision: grant.Grant.Revision,
-			Rules: []crossspacekit.CrossSpaceFlowRule{{Name: "全部来源完成", Mode: crossspacekit.CrossSpaceFlowPrerequisite,
-				Source: crossspacekit.CrossSpaceFlowSource{WorkflowID: "regular", Kind: crossspacekit.CrossSpaceFlowStatusTransition, FromStatusID: "open", ToStatusID: "closed"},
-				Target: crossspacekit.CrossSpaceFlowTarget{WorkflowID: flowID, NodeID: gateID}}},
+			Rules: []crossspacecontract.CrossSpaceFlowRule{{Name: "全部来源完成", Mode: crossspacecontract.CrossSpaceFlowPrerequisite,
+				Source: crossspacecontract.CrossSpaceFlowSource{WorkflowID: "regular", Kind: crossspacecontract.CrossSpaceFlowStatusTransition, FromStatusID: "open", ToStatusID: "closed"},
+				Target: crossspacecontract.CrossSpaceFlowTarget{WorkflowID: flowID, NodeID: gateID}}},
 		})
 		must(t, err)
 		return gateRelation{relation: relation, grant: grant}
 	}
 	gates := map[string]gateRelation{source1.ID: connect(source1, "跨项目门禁甲"), source2.ID: connect(source2, "跨项目门禁乙")}
 	relation, grant := gates[source1.ID].relation, gates[source1.ID].grant
-	create := func(projectID, workflow, title string) workitemkit.Record {
+	create := func(projectID, workflow, title string) workitemcontract.Record {
 		t.Helper()
-		input := workitemkit.CreateWorkItemInput{TypeID: "bug", Title: title, WorkflowID: workflow}
+		input := workitemcontract.CreateWorkItemInput{TypeID: "bug", Title: title, WorkflowID: workflow}
 		if workflow == flowID {
 			input.RoleAssignments = map[string][]string{"qa": {owner.MemberID}}
 		}
@@ -97,21 +97,21 @@ func TestCrossSpaceFlowTargetWakeOnPostgres(t *testing.T) {
 		must(t, err)
 		return item
 	}
-	link := func(projectID, sourceID, targetID string) crossspacekit.CrossSpaceRecordLink {
+	link := func(projectID, sourceID, targetID string) crossspacecontract.CrossSpaceRecordLink {
 		t.Helper()
-		item, err := crossSpace.CreateCrossSpaceRecordLink(ctx, crossSpaceActor(owner), projectID, sourceID, crossspacekit.CreateCrossSpaceRecordLinkInput{
+		item, err := crossSpace.CreateCrossSpaceRecordLink(ctx, crossSpaceActor(owner), projectID, sourceID, crossspacecontract.CreateCrossSpaceRecordLinkInput{
 			RelationID: gates[projectID].relation.ID, TargetProjectID: target.ID, TargetRecordID: targetID,
 		})
 		must(t, err)
 		return item
 	}
-	finish := func(projectID string, source workitemkit.Record) {
+	finish := func(projectID string, source workitemcontract.Record) {
 		t.Helper()
 		status := "closed"
-		_, err := world.WorkItems.UpdateRecord(ctx, workItemActor(owner), projectID, source.ID, workitemkit.UpdateRecordTxInput{Revision: source.Revision, Status: &status})
+		_, err := world.WorkItems.UpdateRecord(ctx, workItemActor(owner), projectID, source.ID, workitemcontract.UpdateRecordTxInput{Revision: source.Revision, Status: &status})
 		must(t, err)
 	}
-	flow := func(recordID string) workitemkit.RecordNodeFlow {
+	flow := func(recordID string) workitemcontract.RecordNodeFlow {
 		t.Helper()
 		current, err := nodes.RecordNodeFlow(ctx, workItemActor(owner), target.ID, recordID)
 		must(t, err)
@@ -121,7 +121,7 @@ func TestCrossSpaceFlowTargetWakeOnPostgres(t *testing.T) {
 		t.Helper()
 		current := flow(recordID)
 		node := requireNodeState(t, current, nodeID, "active")
-		input := workitemkit.RecordNodeActionInput{Revision: node.ActionRevision, Attempt: node.Attempt, Action: action, TargetNodeID: returnTo}
+		input := workitemcontract.RecordNodeActionInput{Revision: node.ActionRevision, Attempt: node.Attempt, Action: action, TargetNodeID: returnTo}
 		if returnTo != "" {
 			input.Reason = "复核后重新启动"
 		}
@@ -214,8 +214,8 @@ func TestCrossSpaceFlowTargetWakeOnPostgres(t *testing.T) {
 	}
 	adopted, err := publishProjectDefinition(ctx, world.Definition, owner, target.ID, draft)
 	must(t, err)
-	input := workitemkit.RecordWorkflowMigrationInput{ExpectedConfigRevision: adopted.Revision,
-		Records: []workitemkit.RecordWorkflowMigrationRecordInput{{RecordID: receiver.ID, ExpectedRevision: currentWorkItemRevision(t, world, owner, target.ID, receiver.ID)}}}
+	input := workitemcontract.RecordWorkflowMigrationInput{ExpectedConfigRevision: adopted.Revision,
+		Records: []workitemcontract.RecordWorkflowMigrationRecordInput{{RecordID: receiver.ID, ExpectedRevision: currentWorkItemRevision(t, world, owner, target.ID, receiver.ID)}}}
 	preview, err := world.WorkItems.PreviewRecordWorkflowMigration(ctx, workItemActor(owner), target.ID, input)
 	must(t, err)
 	_, err = world.WorkItems.ApplyRecordWorkflowMigration(ctx, workItemActor(owner), target.ID, input, preview.PreviewHash)
@@ -232,7 +232,7 @@ func TestCrossSpaceFlowTargetWakeOnPostgres(t *testing.T) {
 	link(source1.ID, first.ID, receiver.ID)
 	act(receiver.ID, "prepare", "confirm", "")
 	active := flow(receiver.ID)
-	issue, err := reviews.RaiseRecordReviewIssue(ctx, reviewkit.Actor{Subject: actorSubject(owner)}, target.ID, receiver.ID, gateID, reviewkit.RaiseRecordReviewIssueInput{
+	issue, err := reviews.RaiseRecordReviewIssue(ctx, reviewcontract.Actor{Subject: actorSubject(owner)}, target.ID, receiver.ID, gateID, reviewcontract.RaiseRecordReviewIssueInput{
 		Revision: requireNodeState(t, active, gateID, "active").RaiseReviewIssueRevision, Attempt: 1, Title: "处理后再完成",
 	})
 	must(t, err)
@@ -253,7 +253,7 @@ func TestCrossSpaceFlowTargetWakeOnPostgres(t *testing.T) {
 	link(source1.ID, first.ID, receiver.ID)
 	act(receiver.ID, "prepare", "confirm", "")
 	_, err = crossSpace.SetCrossSpaceFlowGrant(ctx, crossSpaceActor(owner), source1.SpaceID, relation.ID, direction,
-		crossspacekit.CrossSpaceFlowGrantInput{ExpectedRevision: grant.Grant.Revision})
+		crossspacecontract.CrossSpaceFlowGrantInput{ExpectedRevision: grant.Grant.Revision})
 	must(t, err)
 	drain(1)
 	requireNodeState(t, flow(receiver.ID), gateID, "active")

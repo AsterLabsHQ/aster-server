@@ -9,12 +9,12 @@ import (
 	"strconv"
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
-	"ones.local/backend/internal/authz"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/agent"
+	"ones.local/backend/internal/kernel/authz"
 	"ones.local/backend/internal/platform/errs"
 	platformid "ones.local/backend/internal/platform/id"
 	"ones.local/backend/internal/platform/validate"
-	"ones.local/backend/internal/workitemkit"
 )
 
 const (
@@ -91,8 +91,8 @@ func (s service) listAgentRuns(ctx kratoshttp.Context, subject authz.Subject) (a
 	if err != nil {
 		return nil, err
 	}
-	if !workitemkit.ValidWorkItemID(q.Get("recordId")) || q.Has("cursor") && !platformid.IsValidUUIDv7(q.Get("cursor")) ||
-		q.Has("sourceCommentId") && !workitemkit.ValidRecordCommentID(q.Get("sourceCommentId")) ||
+	if !workitemcontract.ValidWorkItemID(q.Get("recordId")) || q.Has("cursor") && !platformid.IsValidUUIDv7(q.Get("cursor")) ||
+		q.Has("sourceCommentId") && !workitemcontract.ValidRecordCommentID(q.Get("sourceCommentId")) ||
 		q.Has("agentId") && !validIdentifier(q.Get("agentId")) || q.Has("triggeredBy") && !validIdentifier(q.Get("triggeredBy")) {
 		return nil, errs.Invalid("invalid_query", "supply a recordId and valid run filters")
 	}

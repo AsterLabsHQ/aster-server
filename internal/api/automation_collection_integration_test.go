@@ -13,13 +13,13 @@ import (
 	"time"
 
 	"ones.local/backend/internal/api"
-	"ones.local/backend/internal/automationkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/automationcontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestAutomationCollectionCalendarOnPostgres(t *testing.T) {
@@ -84,7 +84,7 @@ func TestAutomationCollectionOnPostgres(t *testing.T) {
 		Name: "周期条件筛选验收", SpaceID: space.ID}, definition)
 	must(t, err)
 	must(t, world.BootstrapTenantAdmin(ctx, admin.TenantID, admin.MemberID))
-	scopes := automationkit.ExecutorScopes()
+	scopes := automationcontract.ExecutorScopes()
 	installed := installAutomationApp(t, world, admin, project, "周期集合执行者", "editor", scopes)
 	server := memberTestHandler(t, world, admin, api.Config{})
 	const ruleID = "matching-collection"
@@ -108,9 +108,9 @@ func TestAutomationCollectionOnPostgres(t *testing.T) {
 		}
 		return res.Body.Bytes()
 	}
-	create := func(title, eligible, sealed string) workitemkit.Record {
+	create := func(title, eligible, sealed string) workitemcontract.Record {
 		t.Helper()
-		record, err := world.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, workitemkit.CreateWorkItemInput{TypeID: "issue", Title: title,
+		record, err := world.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, workitemcontract.CreateWorkItemInput{TypeID: "issue", Title: title,
 			Values: map[string]json.RawMessage{"eligible": json.RawMessage(eligible), "sealed": json.RawMessage(sealed)}}, "")
 		must(t, err)
 		return record
@@ -138,9 +138,9 @@ func TestAutomationCollectionOnPostgres(t *testing.T) {
 	}
 	request(http.MethodPut, "", input, http.StatusBadRequest)
 	input["conditions"] = []map[string]any{{"fieldId": "eligible", "equals": true}}
-	var rule automationkit.AutomationRule
+	var rule automationcontract.AutomationRule
 	must(t, json.Unmarshal(request(http.MethodPut, "", input, http.StatusOK), &rule))
-	var preview automationkit.AutomationCollectionPreview
+	var preview automationcontract.AutomationCollectionPreview
 	must(t, json.Unmarshal(request(http.MethodGet, "/collection-preview", nil, http.StatusOK), &preview))
 	firstSlot := day.Add(8 * time.Hour)
 	sampleIDs := []string{}
@@ -170,9 +170,9 @@ func TestAutomationCollectionOnPostgres(t *testing.T) {
 		}
 		t.Fatalf("worker never drained at %s", at)
 	}
-	batches := func() []automationkit.AutomationCollectionBatch {
+	batches := func() []automationcontract.AutomationCollectionBatch {
 		t.Helper()
-		var page automationkit.AutomationCollectionBatchPage
+		var page automationcontract.AutomationCollectionBatchPage
 		must(t, json.Unmarshal(request(http.MethodGet, "/collection-batches", nil, http.StatusOK), &page))
 		return page.Items
 	}
@@ -184,13 +184,13 @@ func TestAutomationCollectionOnPostgres(t *testing.T) {
 		t.Fatalf("schedule did not expose a new in-progress batch: %+v", opened)
 	}
 	create("批次打开后创建，不应纳入", "true", "false")
-	_, err = world.WorkItems.UpdateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, withdrawn.ID, workitemkit.UpdateRecordTxInput{
+	_, err = world.WorkItems.UpdateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, withdrawn.ID, workitemcontract.UpdateRecordTxInput{
 		Revision: withdrawn.Revision, Values: map[string]json.RawMessage{"eligible": json.RawMessage("false")},
 	})
 	must(t, err)
 	input["expectedRevision"] = rule.Revision
 	schedule["localTime"] = "13:00"
-	var changed automationkit.AutomationRule
+	var changed automationcontract.AutomationRule
 	must(t, json.Unmarshal(request(http.MethodPut, "", input, http.StatusOK), &changed))
 	request(http.MethodGet, fmt.Sprintf("/collection-preview?expectedRevision=%d", rule.Revision), nil, http.StatusConflict)
 	workers := make(chan error, 4)
@@ -210,7 +210,7 @@ func TestAutomationCollectionOnPostgres(t *testing.T) {
 		completed[0].MatchedCount != 2 || completed[0].SucceededCount != 2 || completed[0].FailedCount != 0 || completed[0].SkippedCount != 0 {
 		t.Fatalf("batch lost its immutable clock/definition, membership or counts: %+v", completed)
 	}
-	var receipts automationkit.AutomationRunPage
+	var receipts automationcontract.AutomationRunPage
 	must(t, json.Unmarshal(request(http.MethodGet, "/runs", nil, http.StatusOK), &receipts))
 	sourceIDs := []string{}
 	for _, run := range receipts.Items {
@@ -237,12 +237,12 @@ func TestAutomationCollectionOnPostgres(t *testing.T) {
 	if len(canceled) != 2 || canceled[0].RuleRevision != changed.Revision || canceled[0].Status != "canceled" || canceled[0].MatchedCount != 0 {
 		t.Fatalf("revoked executor continued an open batch: %+v", canceled)
 	}
-	var page automationkit.AutomationCollectionBatchPage
+	var page automationcontract.AutomationCollectionBatchPage
 	must(t, json.Unmarshal(request(http.MethodGet, "/collection-batches?limit=1", nil, http.StatusOK), &page))
 	if len(page.Items) != 1 || page.Items[0].ID != canceled[0].ID || page.NextCursor != canceled[0].ID {
 		t.Fatalf("invalid collection history first page: %+v", page)
 	}
-	var continuation automationkit.AutomationCollectionBatchPage
+	var continuation automationcontract.AutomationCollectionBatchPage
 	must(t, json.Unmarshal(request(http.MethodGet, "/collection-batches?limit=1&cursor="+page.NextCursor, nil, http.StatusOK), &continuation))
 	if len(continuation.Items) != 1 || continuation.Items[0].ID != completed[0].ID || continuation.NextCursor != "" {
 		t.Fatalf("collection history did not continue at the original batch: %+v", continuation)

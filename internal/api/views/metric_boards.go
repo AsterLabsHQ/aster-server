@@ -10,15 +10,15 @@ import (
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 
-	"ones.local/backend/internal/viewskit"
+	"ones.local/backend/internal/contracts/viewscontract"
 )
 
-func metricBoardScope(ctx kratoshttp.Context) viewskit.MetricBoardScope {
+func metricBoardScope(ctx kratoshttp.Context) viewscontract.MetricBoardScope {
 	vars := ctx.Vars()
-	return viewskit.MetricBoardScope{SpaceID: vars.Get("spaceId"), ProjectID: vars.Get("projectId")}
+	return viewscontract.MetricBoardScope{SpaceID: vars.Get("spaceId"), ProjectID: vars.Get("projectId")}
 }
 
-func (h *WriteHandler) MetricBoards(ctx kratoshttp.Context, actor viewskit.Actor) error {
+func (h *WriteHandler) MetricBoards(ctx kratoshttp.Context, actor viewscontract.Actor) error {
 	if !h.ensureService(ctx, actor.RequestID) {
 		return nil
 	}
@@ -27,12 +27,12 @@ func (h *WriteHandler) MetricBoards(ctx kratoshttp.Context, actor viewskit.Actor
 		return h.hooks.HandleError(ctx, actor.RequestID, err)
 	}
 	if items == nil {
-		items = []viewskit.MetricBoard{}
+		items = []viewscontract.MetricBoard{}
 	}
-	return ctx.JSON(http.StatusOK, itemList[viewskit.MetricBoard]{Items: items})
+	return ctx.JSON(http.StatusOK, itemList[viewscontract.MetricBoard]{Items: items})
 }
 
-func (h *WriteHandler) MetricBoard(ctx kratoshttp.Context, actor viewskit.Actor) error {
+func (h *WriteHandler) MetricBoard(ctx kratoshttp.Context, actor viewscontract.Actor) error {
 	if !h.ensureService(ctx, actor.RequestID) {
 		return nil
 	}
@@ -43,13 +43,13 @@ func (h *WriteHandler) MetricBoard(ctx kratoshttp.Context, actor viewskit.Actor)
 	return ctx.JSON(http.StatusOK, board)
 }
 
-func (h *WriteHandler) CreateMetricBoard(ctx kratoshttp.Context, actor viewskit.Actor) error {
+func (h *WriteHandler) CreateMetricBoard(ctx kratoshttp.Context, actor viewscontract.Actor) error {
 	scope := metricBoardScope(ctx)
 	accessMode := "project"
 	if scope.SpaceID != "" {
 		accessMode = "space"
 	}
-	var input viewskit.MetricBoardInput
+	var input viewscontract.MetricBoardInput
 	if !h.hooks.ReadJSON(ctx, h.hooks.JSONBodyLimit, &input, func(raw []byte) error {
 		return h.hooks.validateMetricBoardJSON(raw, accessMode, false)
 	}) {
@@ -66,8 +66,8 @@ func (h *WriteHandler) CreateMetricBoard(ctx kratoshttp.Context, actor viewskit.
 	return ctx.JSON(http.StatusCreated, board)
 }
 
-func (h *WriteHandler) UpdateMetricBoard(ctx kratoshttp.Context, actor viewskit.Actor) error {
-	var input viewskit.MetricBoardInput
+func (h *WriteHandler) UpdateMetricBoard(ctx kratoshttp.Context, actor viewscontract.Actor) error {
+	var input viewscontract.MetricBoardInput
 	if !h.hooks.ReadJSON(ctx, h.hooks.JSONBodyLimit, &input, func(raw []byte) error {
 		return h.hooks.validateMetricBoardJSON(raw, "", true)
 	}) {
@@ -86,7 +86,7 @@ func (h *WriteHandler) UpdateMetricBoard(ctx kratoshttp.Context, actor viewskit.
 	return ctx.JSON(http.StatusOK, board)
 }
 
-func (h *WriteHandler) DeleteMetricBoard(ctx kratoshttp.Context, actor viewskit.Actor) error {
+func (h *WriteHandler) DeleteMetricBoard(ctx kratoshttp.Context, actor viewscontract.Actor) error {
 	revision, ok := h.readMetricDeleteRevision(ctx, "board")
 	if !ok {
 		return nil
@@ -101,7 +101,7 @@ func (h *WriteHandler) DeleteMetricBoard(ctx kratoshttp.Context, actor viewskit.
 	return nil
 }
 
-func (h *WriteHandler) MetricBoardRecycleBin(ctx kratoshttp.Context, actor viewskit.Actor) error {
+func (h *WriteHandler) MetricBoardRecycleBin(ctx kratoshttp.Context, actor viewscontract.Actor) error {
 	query, ok := h.hooks.ReadRecycleBinPage(ctx)
 	if !ok {
 		return nil
@@ -114,12 +114,12 @@ func (h *WriteHandler) MetricBoardRecycleBin(ctx kratoshttp.Context, actor views
 		return h.hooks.HandleError(ctx, actor.RequestID, err)
 	}
 	if page.Items == nil {
-		page.Items = []viewskit.MetricBoardRecycleBinEntry{}
+		page.Items = []viewscontract.MetricBoardRecycleBinEntry{}
 	}
 	return ctx.JSON(http.StatusOK, page)
 }
 
-func (h *WriteHandler) RestoreMetricBoardFromRecycleBin(ctx kratoshttp.Context, actor viewskit.Actor) error {
+func (h *WriteHandler) RestoreMetricBoardFromRecycleBin(ctx kratoshttp.Context, actor viewscontract.Actor) error {
 	revision, ok := h.hooks.ReadRecycleBinRestoreRev(ctx, "board")
 	if !ok {
 		return nil
@@ -134,7 +134,7 @@ func (h *WriteHandler) RestoreMetricBoardFromRecycleBin(ctx kratoshttp.Context, 
 	return ctx.JSON(http.StatusOK, entry)
 }
 
-func (h *WriteHandler) MetricBoardAccess(ctx kratoshttp.Context, actor viewskit.Actor) error {
+func (h *WriteHandler) MetricBoardAccess(ctx kratoshttp.Context, actor viewscontract.Actor) error {
 	if !h.ensureService(ctx, actor.RequestID) {
 		return nil
 	}
@@ -145,8 +145,8 @@ func (h *WriteHandler) MetricBoardAccess(ctx kratoshttp.Context, actor viewskit.
 	return ctx.JSON(http.StatusOK, access)
 }
 
-func (h *WriteHandler) UpdateMetricBoardAccess(ctx kratoshttp.Context, actor viewskit.Actor) error {
-	var input viewskit.ViewAccessInput
+func (h *WriteHandler) UpdateMetricBoardAccess(ctx kratoshttp.Context, actor viewscontract.Actor) error {
+	var input viewscontract.ViewAccessInput
 	if !h.hooks.ReadJSON(ctx, h.hooks.JSONBodyLimit, &input, func(raw []byte) error {
 		var settings struct {
 			Mode string `json:"mode"`
@@ -219,7 +219,7 @@ func (hooks Hooks) validateMetricBoardFiltersJSON(raw json.RawMessage) error {
 	if err := json.Unmarshal(raw, &filters); err != nil {
 		return err
 	}
-	if len(filters.AssigneeMemberIDs) > viewskit.MaxPanoramaSources || len(filters.WorkItemTypes) > viewskit.MaxPanoramaSources {
+	if len(filters.AssigneeMemberIDs) > viewscontract.MaxPanoramaSources || len(filters.WorkItemTypes) > viewscontract.MaxPanoramaSources {
 		return errors.New("metric board filters accept at most 200 assignees and 200 work item types")
 	}
 	if !hooks.ValidIdentifiers(filters.AssigneeMemberIDs) {

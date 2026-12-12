@@ -3,14 +3,14 @@ package api_test
 import (
 	"testing"
 
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/metricsfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/viewskit"
+	"ones.local/backend/internal/contracts/viewscontract"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/metricsfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func readPanoramaQueryRevision(t *testing.T, repo *projectfixture.World, actor testworld.Actor, viewID string,
-	query viewskit.PanoramaMetricQueryInput,
+	query viewscontract.PanoramaMetricQueryInput,
 ) metricsfixture.PanoramaReadRevision {
 	t.Helper()
 	result, err := repo.Metrics.QueryPanoramaMetrics(t.Context(), viewFixtureMetricCaller(t, actor), viewID, query)

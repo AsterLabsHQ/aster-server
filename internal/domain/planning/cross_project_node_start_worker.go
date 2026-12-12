@@ -8,12 +8,12 @@ import (
 	"strconv"
 	"time"
 
-	"ones.local/backend/internal/automationkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
-	"ones.local/backend/internal/planningkit"
+	"ones.local/backend/internal/contracts/automationcontract"
+	"ones.local/backend/internal/contracts/planningcontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/platform/jobs"
-	"ones.local/backend/internal/workitemkit"
 )
 
 // nodeStartReconciliation is issued from a locked queue target or after
@@ -22,13 +22,13 @@ type nodeStartReconciliation struct {
 	service                       *Service
 	tx                            *sql.Tx
 	tenantID, projectID, recordID string
-	cause                         automationkit.Cause
+	cause                         automationcontract.Cause
 }
 
 // RunNextCrossProjectNodeStart reconciles one due target under its project write lock.
 // On a reconciliation error it keeps the job with a retry delay, even though the caller also receives the error.
 func (s *Service) RunNextCrossProjectNodeStart(ctx context.Context) (bool, error) {
-	ctx = planningkit.WithWriter(ctx, s.Writer())
+	ctx = planningcontract.WithWriter(ctx, s.Writer())
 	const queue = "cross_project_node_start"
 	rows, err := s.tx.DB().QueryContext(ctx, `SELECT job.tenant_id,job.project_id,job.id,job.record_id
 		FROM cross_project_node_start_jobs job JOIN active_projects p ON (p.tenant_id,p.id)=(job.tenant_id,job.project_id)
@@ -164,8 +164,8 @@ func (command nodeStartReconciliation) consume(ctx context.Context, jobID int64)
 		if pipeline == nil {
 			return errors.New("workitem record pipeline is required")
 		}
-		actor := workitemkit.Actor{SystemTenantID: command.tenantID}
-		evidence := workitemkit.DeliverableCauseEvidence{CollectPrerequisiteCauses: true}
+		actor := workitemcontract.Actor{SystemTenantID: command.tenantID}
+		evidence := workitemcontract.DeliverableCauseEvidence{CollectPrerequisiteCauses: true}
 		if _, err := pipeline.ReconcileDeliverableNodesWithCauseEvidenceTx(ctx, tx, actor, projectID, evidence, recordID); err != nil {
 			return err
 		}
@@ -180,15 +180,15 @@ func (command nodeStartReconciliation) reconcile(ctx context.Context) error {
 	return reconcileRecordNodeStartAttemptsWithCauses(ctx, access, command.recordID, false, true, &command)
 }
 
-func (command nodeStartReconciliation) appendActivations(ctx context.Context, access planAccess, record workitemkit.Record, attempts []configmodel.RecordNodeAttempt) error {
+func (command nodeStartReconciliation) appendActivations(ctx context.Context, access planAccess, record workitemcontract.Record, attempts []configmodel.RecordNodeAttempt) error {
 	if record.ID != command.recordID {
 		return errors.New("node start record is outside reconciliation scope")
 	}
 	for _, attempt := range attempts {
-		if attempt.State != workitemkit.NodeActive {
+		if attempt.State != workitemcontract.NodeActive {
 			continue
 		}
-		proof := planningkit.NodeStartEventProof{
+		proof := planningcontract.NodeStartEventProof{
 			Tx:         command.tx,
 			TenantID:   command.tenantID,
 			ProjectID:  command.projectID,
@@ -198,9 +198,9 @@ func (command nodeStartReconciliation) appendActivations(ctx context.Context, ac
 			NodeID:     attempt.NodeID,
 			Attempt:    attempt.Attempt,
 		}
-		eventContext := planningkit.WithNodeStartEventProof(ctx, proof)
-		cause := automationkit.MergeCause(command.cause, attempt.AutomationCause)
-		eventContext = automationkit.WithCause(eventContext, command.tx, command.tenantID, cause)
+		eventContext := planningcontract.WithNodeStartEventProof(ctx, proof)
+		cause := automationcontract.MergeCause(command.cause, attempt.AutomationCause)
+		eventContext = automationcontract.WithCause(eventContext, command.tx, command.tenantID, cause)
 		if err := appendRecordNodeActivated(eventContext, access, record, attempt); err != nil {
 			return err
 		}
@@ -223,12 +223,12 @@ func reconcileRecordNodeStartAttemptsWithCauses(ctx context.Context, access plan
 		return err
 	}
 	current := state.CurrentAttempts()
-	if len(workitemkit.RecordNodeWaitingForStart(flow, state, current)) == 0 {
+	if len(workitemcontract.RecordNodeWaitingForStart(flow, state, current)) == 0 {
 		return nil
 	}
 	openedFrom := len(state.Attempts)
-	graph := workitemkit.CompileRecordNodeGraph(*flow.NodeFlow)
-	if err := advanceRecordNodeStartsWithCauses(ctx, access.tx, access.tenantID(), access.projectID, recordID, graph, &state, current, workitemkit.NodeActionTime(), collectCause); err != nil {
+	graph := workitemcontract.CompileRecordNodeGraph(*flow.NodeFlow)
+	if err := advanceRecordNodeStartsWithCauses(ctx, access.tx, access.tenantID(), access.projectID, recordID, graph, &state, current, workitemcontract.NodeActionTime(), collectCause); err != nil {
 		return err
 	}
 	if openedFrom == len(state.Attempts) {
@@ -246,9 +246,9 @@ func reconcileRecordNodeStartAttemptsWithCauses(ctx context.Context, access plan
 	if command != nil {
 		return command.appendActivations(ctx, access, record, activated)
 	}
-	ctx = workitemkit.BindDeliverableWakeActivationAudit(ctx, access.tx, access.tenantID(), access.memberID(), access.actor.IsApplication(), access.projectID, record, activated)
+	ctx = workitemcontract.BindDeliverableWakeActivationAudit(ctx, access.tx, access.tenantID(), access.memberID(), access.actor.IsApplication(), access.projectID, record, activated)
 	for _, attempt := range activated {
-		if attempt.State != workitemkit.NodeActive {
+		if attempt.State != workitemcontract.NodeActive {
 			continue
 		}
 		if err := appendRecordNodeActivated(ctx, access, record, attempt); err != nil {
@@ -258,20 +258,20 @@ func reconcileRecordNodeStartAttemptsWithCauses(ctx context.Context, access plan
 	return nil
 }
 
-func appendRecordNodeActivated(ctx context.Context, access planAccess, record workitemkit.Record, attempt configmodel.RecordNodeAttempt) error {
+func appendRecordNodeActivated(ctx context.Context, access planAccess, record workitemcontract.Record, attempt configmodel.RecordNodeAttempt) error {
 	cause := attempt.AutomationCause
-	if workitemkit.DeliverableNodeActivationInheritsCause(ctx, access.tx, access.tenantID(), access.memberID(), access.actor.IsApplication(), access.projectID, record, attempt) {
-		cause = automationkit.MergeCause(automationkit.CauseFrom(ctx, access.tx, access.tenantID()), cause)
+	if workitemcontract.DeliverableNodeActivationInheritsCause(ctx, access.tx, access.tenantID(), access.memberID(), access.actor.IsApplication(), access.projectID, record, attempt) {
+		cause = automationcontract.MergeCause(automationcontract.CauseFrom(ctx, access.tx, access.tenantID()), cause)
 	}
-	eventCtx := automationkit.WithCause(ctx, access.tx, access.tenantID(), cause)
+	eventCtx := automationcontract.WithCause(ctx, access.tx, access.tenantID(), cause)
 	return access.appendRecordEvent(eventCtx, record, "work_item.node_activated", map[string]any{
 		"nodeId": attempt.NodeID, "attempt": attempt.Attempt, "workflowId": record.WorkflowID,
 	})
 }
 
-func (s *Service) effectiveWorkItem(ctx context.Context) workitemkit.Writer {
+func (s *Service) effectiveWorkItem(ctx context.Context) workitemcontract.Writer {
 	writer := s.workItemWriter()
-	ctxWriter := workitemkit.WriterFrom(ctx)
+	ctxWriter := workitemcontract.WriterFrom(ctx)
 	if writer.RecordPipeline == nil {
 		writer.RecordPipeline = ctxWriter.RecordPipeline
 	}
@@ -304,7 +304,7 @@ func (s *Service) wakePlanNodeStartsWithEvidence(ctx context.Context, tx *sql.Tx
 				tenantID:  actor.TenantID(),
 				projectID: projectID,
 				recordID:  ownerID,
-				cause:     automationkit.CauseFrom(ctx, tx, actor.TenantID()),
+				cause:     automationcontract.CauseFrom(ctx, tx, actor.TenantID()),
 			}
 			if err := command.reconcile(ctx); err != nil {
 				return nil, err

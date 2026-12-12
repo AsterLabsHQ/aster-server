@@ -11,23 +11,23 @@ import (
 
 	"github.com/google/uuid"
 
-	"ones.local/backend/internal/authz"
-	"ones.local/backend/internal/automationkit"
-	"ones.local/backend/internal/crossspacekit"
-	"ones.local/backend/internal/definitionkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/automationcontract"
+	"ones.local/backend/internal/contracts/crossspacecontract"
+	"ones.local/backend/internal/contracts/definitioncontract"
+	"ones.local/backend/internal/contracts/planningcontract"
+	"ones.local/backend/internal/contracts/viewscontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/definition"
-	"ones.local/backend/internal/planningkit"
+	"ones.local/backend/internal/kernel/authz"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/errs"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/identityfixture"
-	"ones.local/backend/internal/testworld/openplatformfixture"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/testworld/workitemfixture"
-	"ones.local/backend/internal/testworld/workitemqueryfixture"
-	"ones.local/backend/internal/viewskit"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/identityfixture"
+	"ones.local/backend/internal/tools/testworld/openplatformfixture"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
+	"ones.local/backend/internal/tools/testworld/workitemfixture"
+	"ones.local/backend/internal/tools/testworld/workitemqueryfixture"
 )
 
 func TestMain(m *testing.M) {
@@ -71,16 +71,16 @@ func definitionActorForTest(actor testworld.Actor) configmodel.Actor {
 	return configmodel.Actor{Subject: testSubject(actor), Bearer: testBearer(actor), RequestID: actor.RequestID}
 }
 
-func workItemActor(actor testworld.Actor) workitemkit.Actor {
-	return workitemkit.Actor{Subject: testSubject(actor), Bearer: testBearer(actor), RequestID: actor.RequestID}
+func workItemActor(actor testworld.Actor) workitemcontract.Actor {
+	return workitemcontract.Actor{Subject: testSubject(actor), Bearer: testBearer(actor), RequestID: actor.RequestID}
 }
 
-func viewActor(actor testworld.Actor) viewskit.Actor {
-	return viewskit.Actor{Subject: testSubject(actor), Bearer: testBearer(actor), RequestID: actor.RequestID}
+func viewActor(actor testworld.Actor) viewscontract.Actor {
+	return viewscontract.Actor{Subject: testSubject(actor), Bearer: testBearer(actor), RequestID: actor.RequestID}
 }
 
-func crossSpaceActor(actor testworld.Actor) crossspacekit.Actor {
-	return crossspacekit.Actor{TenantID: actor.TenantID, MemberID: actor.MemberID, AppID: actor.AppID,
+func crossSpaceActor(actor testworld.Actor) crossspacecontract.Actor {
+	return crossspacecontract.Actor{TenantID: actor.TenantID, MemberID: actor.MemberID, AppID: actor.AppID,
 		InstallationID: actor.InstallationID, RequestID: actor.RequestID, TokenDigest: testBearer(actor).TokenDigest()}
 }
 
@@ -113,10 +113,10 @@ func inProjectSpace(ctx context.Context, world *projectfixture.World, owner test
 	return input, err
 }
 
-func createDefinitionProject(ctx context.Context, world *projectfixture.World, owner testworld.Actor, input configmodel.CreateProjectInput) (definitionkit.Project, error) {
+func createDefinitionProject(ctx context.Context, world *projectfixture.World, owner testworld.Actor, input configmodel.CreateProjectInput) (definitioncontract.Project, error) {
 	input, err := inProjectSpace(ctx, world, owner, input)
 	if err != nil {
-		return definitionkit.Project{}, err
+		return definitioncontract.Project{}, err
 	}
 	return world.Definition.CreateProject(ctx, definitionActorForTest(owner), input)
 }
@@ -176,28 +176,28 @@ func foreignDefinitionAdmin(t *testing.T, world *projectfixture.World) testworld
 	return testworld.Actor{TenantID: tenant.TenantID, MemberID: tenant.MemberID}
 }
 
-func convertViewSettings(settings projectfixture.ReadViewSettings) (viewskit.SavedView, error) {
+func convertViewSettings(settings projectfixture.ReadViewSettings) (viewscontract.SavedView, error) {
 	encoded, err := json.Marshal(settings.SavedView)
 	if err != nil {
-		return viewskit.SavedView{}, err
+		return viewscontract.SavedView{}, err
 	}
-	var view viewskit.SavedView
+	var view viewscontract.SavedView
 	if err := json.Unmarshal(encoded, &view); err != nil {
-		return viewskit.SavedView{}, err
+		return viewscontract.SavedView{}, err
 	}
-	view.SettingsRevision = viewskit.ProjectViewSettingsRevision(settings.Revision)
-	view.MembershipRevision = viewskit.ProjectViewMembershipRevision(settings.MembershipRevision)
-	view.LifecycleRevision = viewskit.ProjectViewLifecycleRevision(settings.LifecycleRevision)
+	view.SettingsRevision = viewscontract.ProjectViewSettingsRevision(settings.Revision)
+	view.MembershipRevision = viewscontract.ProjectViewMembershipRevision(settings.MembershipRevision)
+	view.LifecycleRevision = viewscontract.ProjectViewLifecycleRevision(settings.LifecycleRevision)
 	view.CanAddFixedMembers = settings.CanAddFixedMembers
 	return view, nil
 }
 
-func readTemplateViews(ctx context.Context, world *projectfixture.World, subject authz.Subject, projectID string) ([]viewskit.SavedView, error) {
+func readTemplateViews(ctx context.Context, world *projectfixture.World, subject authz.Subject, projectID string) ([]viewscontract.SavedView, error) {
 	settings, err := world.ViewsRead.Views(ctx, subject, projectID)
 	if err != nil {
 		return nil, err
 	}
-	result := make([]viewskit.SavedView, 0, len(settings))
+	result := make([]viewscontract.SavedView, 0, len(settings))
 	for _, item := range settings {
 		view, err := convertViewSettings(item)
 		if err != nil {
@@ -208,15 +208,15 @@ func readTemplateViews(ctx context.Context, world *projectfixture.World, subject
 	return result, nil
 }
 
-func readTemplateView(ctx context.Context, world *projectfixture.World, subject authz.Subject, projectID, viewID string) (viewskit.SavedView, error) {
+func readTemplateView(ctx context.Context, world *projectfixture.World, subject authz.Subject, projectID, viewID string) (viewscontract.SavedView, error) {
 	settings, err := world.ViewsRead.View(ctx, subject, projectID, viewID)
 	if err != nil {
-		return viewskit.SavedView{}, err
+		return viewscontract.SavedView{}, err
 	}
 	return convertViewSettings(settings)
 }
 
-func lifecycleFixtureRevision(t *testing.T, world *projectfixture.World, owner testworld.Actor, projectID, recordID string) workitemkit.WorkItemRevision {
+func lifecycleFixtureRevision(t *testing.T, world *projectfixture.World, owner testworld.Actor, projectID, recordID string) workitemcontract.WorkItemRevision {
 	t.Helper()
 	actor := workItemActor(owner)
 	record, err := world.WorkItems.Record(t.Context(), actor, projectID, recordID)
@@ -224,7 +224,7 @@ func lifecycleFixtureRevision(t *testing.T, world *projectfixture.World, owner t
 		return record.WorkItemRevision
 	}
 	for cursor := ""; ; {
-		page, err := world.WorkItems.ArchivedRecords(t.Context(), actor, projectID, workitemkit.RecordPageQuery{Cursor: cursor})
+		page, err := world.WorkItems.ArchivedRecords(t.Context(), actor, projectID, workitemcontract.RecordPageQuery{Cursor: cursor})
 		must(t, err)
 		for _, item := range page.Items {
 			if item.ID == recordID && item.WorkItemRevision.Valid() {
@@ -303,7 +303,7 @@ func assertCatalogSearchTitle(t *testing.T, db *sql.DB, tenantID, projectID, kin
 	}
 }
 
-func createLinkTestProject(t *testing.T, repo *projectfixture.World, owner testworld.Actor, name string) definitionkit.Project {
+func createLinkTestProject(t *testing.T, repo *projectfixture.World, owner testworld.Actor, name string) definitioncontract.Project {
 	t.Helper()
 	ctx := t.Context()
 	space, err := repo.Definition.CreateSpace(ctx, definitionActorForTest(owner), name)
@@ -366,16 +366,16 @@ func installConfigurationTestApp(t *testing.T, world *projectfixture.World, admi
 	return testworld.ObserveActor(bearer.Subject(), bearer, "event-subscription-integration")
 }
 
-func planningActor(actor testworld.Actor) planningkit.Actor {
-	return planningkit.Actor{Subject: testSubject(actor), Bearer: testBearer(actor), RequestID: actor.RequestID}
+func planningActor(actor testworld.Actor) planningcontract.Actor {
+	return planningcontract.Actor{Subject: testSubject(actor), Bearer: testBearer(actor), RequestID: actor.RequestID}
 }
 
-func planRootRevisionFixture(t *testing.T, world *projectfixture.World, owner testworld.Actor, projectID, recordID string) planningkit.WorkItemRevision {
+func planRootRevisionFixture(t *testing.T, world *projectfixture.World, owner testworld.Actor, projectID, recordID string) planningcontract.WorkItemRevision {
 	t.Helper()
-	return planningkit.WorkItemRevision(lifecycleFixtureRevision(t, world, owner, projectID, recordID))
+	return planningcontract.WorkItemRevision(lifecycleFixtureRevision(t, world, owner, projectID, recordID))
 }
 
-func planSettingsRevisionFixture(t *testing.T, world *projectfixture.World, owner testworld.Actor, projectID, recordID string) planningkit.PlanSettingsRevision {
+func planSettingsRevisionFixture(t *testing.T, world *projectfixture.World, owner testworld.Actor, projectID, recordID string) planningcontract.PlanSettingsRevision {
 	t.Helper()
 	plan, err := world.Planning.RecordPlan(t.Context(), planningActor(owner), projectID, recordID)
 	must(t, err)
@@ -385,7 +385,7 @@ func planSettingsRevisionFixture(t *testing.T, world *projectfixture.World, owne
 	return *plan.Settings.FullRevision
 }
 
-func nodeActionFixtureRevision(t *testing.T, nodes workitemfixture.NativeNodeFixture, owner testworld.Actor, projectID, recordID, nodeID string) workitemkit.RecordNodeRevision {
+func nodeActionFixtureRevision(t *testing.T, nodes workitemfixture.NativeNodeFixture, owner testworld.Actor, projectID, recordID, nodeID string) workitemcontract.RecordNodeRevision {
 	t.Helper()
 	flow, err := nodes.RecordNodeFlow(t.Context(), workItemActor(owner), projectID, recordID)
 	must(t, err)
@@ -453,7 +453,7 @@ func reviseWorkflow(workflow *configmodel.ProjectWorkflow) {
 	workflow.Statuses[0].Name += "（新版）"
 }
 
-func currentWorkItemRevision(t *testing.T, world *projectfixture.World, actor testworld.Actor, projectID, recordID string) workitemkit.WorkItemRevision {
+func currentWorkItemRevision(t *testing.T, world *projectfixture.World, actor testworld.Actor, projectID, recordID string) workitemcontract.WorkItemRevision {
 	t.Helper()
 	record, err := world.WorkItems.Record(t.Context(), workItemActor(actor), projectID, recordID)
 	must(t, err)
@@ -469,8 +469,8 @@ func permissionGroupFixture(t *testing.T, world *projectfixture.World, admin tes
 	return foreignDefinitionAdmin(t, world)
 }
 
-func automationActor(actor testworld.Actor) automationkit.Actor {
-	return automationkit.Actor{TenantID: actor.TenantID, MemberID: actor.MemberID, AppID: actor.AppID,
+func automationActor(actor testworld.Actor) automationcontract.Actor {
+	return automationcontract.Actor{TenantID: actor.TenantID, MemberID: actor.MemberID, AppID: actor.AppID,
 		InstallationID: actor.InstallationID, RequestID: actor.RequestID, TokenDigest: testBearer(actor).TokenDigest()}
 }
 
@@ -478,9 +478,9 @@ func openPlatformEventActor(actor testworld.Actor) openplatformfixture.EventActo
 	return openplatformfixture.EventActor{Subject: testSubject(actor), Bearer: testBearer(actor)}
 }
 
-const unrelatedNodeFixtureRevision workitemkit.RecordNodeRevision = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+const unrelatedNodeFixtureRevision workitemcontract.RecordNodeRevision = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
 
-func installLinkTestApplication(t *testing.T, world *projectfixture.World, owner testworld.Actor, project definitionkit.Project,
+func installLinkTestApplication(t *testing.T, world *projectfixture.World, owner testworld.Actor, project definitioncontract.Project,
 	name, role string, scopes []string,
 ) openplatformfixture.ApplicationInstallationCredential {
 	t.Helper()
@@ -526,12 +526,12 @@ func hierarchyTreeDefinition() configmodel.ProjectDefinition {
 	}
 }
 
-func projectViewTombstoneRevisionFixture(t *testing.T, repo *projectfixture.World, actor testworld.Actor, projectID, viewID string) viewskit.ProjectViewLifecycleRevision {
+func projectViewTombstoneRevisionFixture(t *testing.T, repo *projectfixture.World, actor testworld.Actor, projectID, viewID string) viewscontract.ProjectViewLifecycleRevision {
 	t.Helper()
-	page, err := repo.Views.ViewRecycleBin(t.Context(), viewActor(actor), projectID, workitemkit.RecordPageQuery{Limit: 100})
+	page, err := repo.Views.ViewRecycleBin(t.Context(), viewActor(actor), projectID, workitemcontract.RecordPageQuery{Limit: 100})
 	must(t, err)
 	for _, entry := range page.Items {
-		if entry.ID == viewID && viewskit.ValidProjectViewLifecycleRevision(entry.Revision) {
+		if entry.ID == viewID && viewscontract.ValidProjectViewLifecycleRevision(entry.Revision) {
 			return entry.Revision
 		}
 	}

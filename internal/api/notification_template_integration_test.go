@@ -3,18 +3,18 @@ package api_test
 import (
 	"encoding/json"
 	"net/http"
-	"ones.local/backend/internal/automationkit"
-	"ones.local/backend/internal/definitionkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
-	"ones.local/backend/internal/notificationkit"
+	"ones.local/backend/internal/contracts/automationcontract"
+	"ones.local/backend/internal/contracts/definitioncontract"
+	"ones.local/backend/internal/contracts/notificationcontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 	"strings"
 	"testing"
 
-	"ones.local/backend/internal/testworld/notificationfixture"
+	"ones.local/backend/internal/tools/testworld/notificationfixture"
 )
 
 func TestNotificationTemplateUsesLiveFieldAndRecordPermissions(t *testing.T) {
@@ -35,7 +35,7 @@ func TestNotificationTemplateUsesLiveFieldAndRecordPermissions(t *testing.T) {
 	})
 	release, err := projectfixture.PublishTemplate(ctx, repo.Definition, definitionActorForAPITest(t, admin), space.ID, definition)
 	must(t, err)
-	makeNotice := func(name string, allowField bool) (definitionkit.Project, workitemkit.Record) {
+	makeNotice := func(name string, allowField bool) (definitioncontract.Project, workitemcontract.Record) {
 		t.Helper()
 		project, err := createViewFixtureProjectFromTemplate(ctx, repo, definitionActorForAPITest(t, admin), configmodel.CreateProjectInput{Name: name, SpaceID: space.ID}, release)
 		must(t, err)
@@ -47,24 +47,24 @@ func TestNotificationTemplateUsesLiveFieldAndRecordPermissions(t *testing.T) {
 		_, err = repo.Definition.PublishConfig(ctx, definitionActorForAPITest(t, admin), project.ID, configmodel.ProjectContentInput{Revision: config.Revision, Modules: config.Modules, TaskTemplates: config.TaskTemplates, AutomationTemplates: config.AutomationTemplates, RecordNumberSeries: config.RecordNumberSeries})
 		must(t, err)
 		installation := installMetricDigestExecutor(t, repo.OpenPlatform, admin, project)
-		template := &notificationkit.NotificationTemplate{
+		template := &notificationcontract.NotificationTemplate{
 			Title: "{{workItem.number}} {{workItem.title}}",
 			Paragraphs: []string{"{{project.name}} {{workItem.type}} {{workItem.status}}", "{{rule.name}}：{{triggerActor}}",
 				"验证：{{field.evidence}}"},
-			Fields: []notificationkit.NotificationTemplateField{{Label: "摘要", FieldID: "display-evidence"}},
+			Fields: []notificationcontract.NotificationTemplateField{{Label: "摘要", FieldID: "display-evidence"}},
 		}
-		input := automationkit.AutomationRuleInput{Name: "提醒", Enabled: true, InstallationID: installation.Installation.ID,
-			Trigger: automationkit.AutomationTrigger{EventType: "work_item.created", TypeID: "bug"},
-			Action: automationkit.AutomationAction{Kind: "send_notification", NotificationTemplate: template,
-				Recipients: []automationkit.AutomationNotificationRecipient{{Kind: "record_assignees"}}},
+		input := automationcontract.AutomationRuleInput{Name: "提醒", Enabled: true, InstallationID: installation.Installation.ID,
+			Trigger: automationcontract.AutomationTrigger{EventType: "work_item.created", TypeID: "bug"},
+			Action: automationcontract.AutomationAction{Kind: "send_notification", NotificationTemplate: template,
+				Recipients: []automationcontract.AutomationNotificationRecipient{{Kind: "record_assignees"}}},
 		}
 		broken := input
-		broken.Action.NotificationTemplate = &notificationkit.NotificationTemplate{Title: "{{field.unbound}}"}
+		broken.Action.NotificationTemplate = &notificationcontract.NotificationTemplate{Title: "{{field.unbound}}"}
 		_, err = repo.Automation.PutAutomationRule(ctx, metricDigestAutomationActor(t, admin), project.ID, "deliver-templated", broken)
 		requireMetricSnapshotError(t, err, http.StatusBadRequest, "invalid_automation_definition")
 		_, err = repo.Automation.PutAutomationRule(ctx, metricDigestAutomationActor(t, admin), project.ID, "deliver-templated", input)
 		must(t, err)
-		recordInput := workitemkit.CreateWorkItemInput{TypeID: "bug", Title: "待确认项", AssigneeIDs: []string{recipient.MemberID},
+		recordInput := workitemcontract.CreateWorkItemInput{TypeID: "bug", Title: "待确认项", AssigneeIDs: []string{recipient.MemberID},
 			Values: map[string]json.RawMessage{"evidence": json.RawMessage(`"private-evidence"`)},
 		}
 		if allowField {
@@ -94,7 +94,7 @@ func TestNotificationTemplateUsesLiveFieldAndRecordPermissions(t *testing.T) {
 		}
 		return result
 	}
-	requireValue := func(item notificationfixture.MemberNotification, project definitionkit.Project, value string) {
+	requireValue := func(item notificationfixture.MemberNotification, project definitioncontract.Project, value string) {
 		t.Helper()
 		content := item.Content
 		if content == nil || content.Title != "BUG-1 待确认项" || len(content.Paragraphs) != 3 || len(content.Fields) != 1 ||
@@ -112,7 +112,7 @@ func TestNotificationTemplateUsesLiveFieldAndRecordPermissions(t *testing.T) {
 	requireValue(visible[second.ID], second, "***")
 
 	_, err = repo.WorkItems.UpdateRecord(ctx, workItemActorForAPITest(t, admin), first.ID, firstRecord.ID,
-		workitemkit.UpdateRecordTxInput{Revision: firstRecord.Revision, AssigneeIDs: []string{}, RoleAssignments: map[string][]string{}})
+		workitemcontract.UpdateRecordTxInput{Revision: firstRecord.Revision, AssigneeIDs: []string{}, RoleAssignments: map[string][]string{}})
 	must(t, err)
 	marked, err := notifications.MarkMemberNotificationRead(ctx, identityTestSubject(t, recipient), visible[first.ID].ID, visible[first.ID].MergeCount)
 	must(t, err)

@@ -5,13 +5,13 @@ import (
 	"slices"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/viewscontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/metricsfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/viewskit"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/metricsfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestDetailMetricChartIDsStayLocalToTemplateAndTypeReuseTargetsOnPostgres(t *testing.T) {
@@ -24,23 +24,23 @@ func TestDetailMetricChartIDsStayLocalToTemplateAndTypeReuseTargetsOnPostgres(t 
 	definition := projectfixture.SampleDefinition()
 	definition.Types[0].DetailMetricCharts = []configmodel.ProjectDetailMetricChart{{
 		Key: "children", Name: "子项数量", Source: configmodel.ProjectDetailMetricSource{Kind: "hierarchy_children"},
-		Query:   viewskit.PanoramaMetricQueryInput{Measures: []viewskit.PanoramaMetricMeasure{{ID: "count", Operation: "count"}}},
-		Display: viewskit.MetricChartDisplay{Type: "indicator"},
+		Query:   viewscontract.PanoramaMetricQueryInput{Measures: []viewscontract.PanoramaMetricMeasure{{ID: "count", Operation: "count"}}},
+		Display: viewscontract.MetricChartDisplay{Type: "indicator"},
 	}}
 	_, err = publishAPITestDefinition(ctx, repo.Definition, definitionActorForAPITest(t, admin), source.ID, definition)
 	must(t, err)
-	createAnchor := func(projectID, typeID string) workitemkit.Record {
+	createAnchor := func(projectID, typeID string) workitemcontract.Record {
 		t.Helper()
-		record, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, projectID, workitemkit.CreateWorkItemInput{TypeID: typeID, Title: "详情页锚点"}, "")
+		record, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, projectID, workitemcontract.CreateWorkItemInput{TypeID: typeID, Title: "详情页锚点"}, "")
 		must(t, err)
 		return record
 	}
-	chartFor := func(projectID, typeID string, anchor workitemkit.Record) metricsfixture.MetricChart {
+	chartFor := func(projectID, typeID string, anchor workitemcontract.Record) metricsfixture.MetricChart {
 		t.Helper()
 		charts, err := repo.Metrics.RecordDetailMetricCharts(ctx, viewFixtureMetricCaller(t, admin), projectID, anchor.ID)
 		must(t, err)
 		owner := metricsfixture.MetricChartOwner{Kind: "work_item_type_detail", ID: typeID, ProjectID: projectID}
-		if len(charts) != 1 || charts[0].Owner != owner || !viewskit.ValidMetricChartID(charts[0].ID) ||
+		if len(charts) != 1 || charts[0].Owner != owner || !viewscontract.ValidMetricChartID(charts[0].ID) ||
 			!charts[0].Available || charts[0].Query != nil {
 			t.Fatalf("unexpected detail chart metadata for %s: %+v", projectID, charts)
 		}

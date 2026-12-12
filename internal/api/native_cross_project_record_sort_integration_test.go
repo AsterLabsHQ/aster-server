@@ -8,14 +8,14 @@ import (
 	"strings"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/definitioncontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/identity"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/testworld/workitemqueryfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
+	"ones.local/backend/internal/tools/testworld/workitemqueryfixture"
 )
 
 func TestCrossProjectRecordSortOnPostgres(t *testing.T) {
@@ -26,7 +26,7 @@ func TestCrossProjectRecordSortOnPostgres(t *testing.T) {
 	must(t, repo.BootstrapTenantAdmin(ctx, admin.TenantID, admin.MemberID))
 	group, err := repo.Identity.CreateTenantPermissionGroup(ctx, identityTestSubject(t, admin), admin.RequestID, identity.CreateTenantPermissionGroupInput{Name: "可以读取排序分数"})
 	must(t, err)
-	makeProject := func(name string, fields []configmodel.ProjectField, types ...configmodel.ProjectWorkItemType) definitionkit.Project {
+	makeProject := func(name string, fields []configmodel.ProjectField, types ...configmodel.ProjectWorkItemType) definitioncontract.Project {
 		t.Helper()
 		space, err := repo.Definition.CreateSpace(ctx, definitionActorForAPITest(t, admin), name)
 		must(t, err)
@@ -68,9 +68,9 @@ func TestCrossProjectRecordSortOnPostgres(t *testing.T) {
 		configmodel.ProjectField{ID: "effort-b", Key: "effort", Name: "预算", Kind: "number"},
 		configmodel.ProjectField{ID: "text-effort", Key: "text-effort", Name: "文字预算", Kind: "text"},
 	), kind("task-local", "task", "effort-b"), kind("text-local", "other", "text-effort"))
-	create := func(project definitionkit.Project, id, title string, values map[string]json.RawMessage) workitemkit.Record {
+	create := func(project definitioncontract.Project, id, title string, values map[string]json.RawMessage) workitemcontract.Record {
 		t.Helper()
-		row, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemkit.CreateWorkItemInput{TypeID: id, Title: title, Values: values}, "")
+		row, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemcontract.CreateWorkItemInput{TypeID: id, Title: title, Values: values}, "")
 		must(t, err)
 		return row
 	}
@@ -162,7 +162,7 @@ func TestCrossProjectRecordSortOnPostgres(t *testing.T) {
 	if got := ids(query(member, desc).Items); !slices.Equal(got, []string{measurement.ID, slightlyLess.ID, negative.ID, incompatible.ID, empty.ID, protected.ID}) {
 		t.Fatalf("descending continuation lost rows or moved nulls: %v", got)
 	}
-	_, err = updateAPITestRecord(t, repo.WorkItems, ctx, admin, second.ID, tied.ID, workitemkit.UpdateRecordTxInput{Revision: tied.Revision,
+	_, err = updateAPITestRecord(t, repo.WorkItems, ctx, admin, second.ID, tied.ID, workitemcontract.UpdateRecordTxInput{Revision: tied.Revision,
 		Values: map[string]json.RawMessage{"effort-b": json.RawMessage(`12`)},
 	})
 	must(t, err)

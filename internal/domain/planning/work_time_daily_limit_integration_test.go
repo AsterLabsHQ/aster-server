@@ -5,13 +5,13 @@ import (
 	"testing"
 	"time"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/planningfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/planningfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestWorkTimeDailyLimitOnPostgres(t *testing.T) {
@@ -31,7 +31,7 @@ func TestWorkTimeDailyLimitOnPostgres(t *testing.T) {
 		must(t, err)
 		_, err = repo.Definition.SetProjectMember(ctx, definitionActorForTest(admin), project.ID, author.MemberID, "editor")
 		must(t, err)
-		record, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemkit.CreateWorkItemInput{TypeID: "entry", Title: name}, "")
+		record, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemcontract.CreateWorkItemInput{TypeID: "entry", Title: name}, "")
 		must(t, err)
 		return destination{projectID: project.ID, recordID: record.ID}
 	}

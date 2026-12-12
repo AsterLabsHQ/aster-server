@@ -8,15 +8,15 @@ import (
 
 	"github.com/google/uuid"
 
-	"ones.local/backend/internal/automationkit"
+	"ones.local/backend/internal/contracts/automationcontract"
 	platformdb "ones.local/backend/internal/platform/db"
 )
 
 type (
-	ProjectAutomationTemplate              = automationkit.ProjectAutomationTemplate
-	ProjectAutomationTemplateCatalog       = automationkit.ProjectAutomationTemplateCatalog
-	ProjectAutomationExecutor              = automationkit.ProjectAutomationExecutor
-	ActivateProjectAutomationTemplateInput = automationkit.ActivateProjectAutomationTemplateInput
+	ProjectAutomationTemplate              = automationcontract.ProjectAutomationTemplate
+	ProjectAutomationTemplateCatalog       = automationcontract.ProjectAutomationTemplateCatalog
+	ProjectAutomationExecutor              = automationcontract.ProjectAutomationExecutor
+	ActivateProjectAutomationTemplateInput = automationcontract.ActivateProjectAutomationTemplateInput
 )
 
 type projectAutomationActivation struct {
@@ -92,7 +92,7 @@ func (s *Service) ListProjectAutomationExecutors(ctx context.Context, actor acto
 }
 
 func (s *Service) ActivateProjectAutomationTemplate(ctx context.Context, actor actor, projectID, presetID string, input ActivateProjectAutomationTemplateInput) (AutomationRule, error) {
-	if input.ExpectedConfigRevision < 1 || !automationkit.ValidIdentifier(presetID) || !automationkit.ValidIdentifier(input.InstallationID) {
+	if input.ExpectedConfigRevision < 1 || !automationcontract.ValidIdentifier(presetID) || !automationcontract.ValidIdentifier(input.InstallationID) {
 		return AutomationRule{}, invalid("invalid_automation_template_activation", "请选择有效的自动化模板、项目配置修订和执行应用")
 	}
 	transaction, err := platformdb.BeginManaged(ctx, s.db, nil)

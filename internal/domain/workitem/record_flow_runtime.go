@@ -10,12 +10,12 @@ import (
 	"slices"
 	"time"
 
-	"ones.local/backend/internal/authzsql"
-	"ones.local/backend/internal/automationkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
-	"ones.local/backend/internal/eventkit"
-	"ones.local/backend/internal/planningkit"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/contracts/automationcontract"
+	"ones.local/backend/internal/contracts/planningcontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/authzsql"
+	"ones.local/backend/internal/kernel/configmodel"
+	"ones.local/backend/internal/kernel/events"
 )
 
 const (
@@ -27,14 +27,14 @@ const (
 	recordNodeAttemptPage       = 100
 	maxRecordNodeAssignees      = 50
 	nodeAssigneeDefaultsUnion   = "union"
-	recordNodeOverrideAction    = workitemkit.RecordNodeOverrideAction
-	recordRolesChangedEvent     = eventkit.RecordRolesChangedEvent
-	recordRoleAppearanceEvent   = eventkit.RecordRoleAppearanceChangedEvent
-	recordNodeAssigneesEvent    = eventkit.RecordNodeAssigneesChangedEvent
-	recordAssigneesChangedEvent = eventkit.RecordAssigneesChangedEvent
-	recordBusinessLineEvent     = eventkit.RecordBusinessLineChangedEvent
-	recordDeletedEvent          = eventkit.RecordDeletedEvent
-	recordRecoveredEvent        = eventkit.RecordRecoveredEvent
+	recordNodeOverrideAction    = workitemcontract.RecordNodeOverrideAction
+	recordRolesChangedEvent     = events.RecordRolesChangedEvent
+	recordRoleAppearanceEvent   = events.RecordRoleAppearanceChangedEvent
+	recordNodeAssigneesEvent    = events.RecordNodeAssigneesChangedEvent
+	recordAssigneesChangedEvent = events.RecordAssigneesChangedEvent
+	recordBusinessLineEvent     = events.RecordBusinessLineChangedEvent
+	recordDeletedEvent          = events.RecordDeletedEvent
+	recordRecoveredEvent        = events.RecordRecoveredEvent
 )
 
 func statusCategory(workflow *configmodel.Workflow, id string) string {
@@ -186,7 +186,7 @@ func normalizeRecordRoles(assignments map[string][]string) (map[string][]string,
 		if !configIdentifier.MatchString(roleID) {
 			return nil, invalid("invalid_role_assignments", "工作项角色标识无效")
 		}
-		normalized, err := workitemkit.NormalizeAssignees(members)
+		normalized, err := workitemcontract.NormalizeAssignees(members)
 		if err != nil {
 			return nil, err
 		}
@@ -399,7 +399,7 @@ func (s *Service) appendRecordRoleAppearanceChanged(ctx context.Context, tx *sql
 
 func (s *Service) appendRecordRolesChangedFrom(ctx context.Context, tx *sql.Tx, actor Actor, projectID string, before, record Record, roleIDs []string) error {
 	snapshot := before
-	data := workitemkit.RecordRolesChangedEventData{RoleIDs: roleIDs, Before: &snapshot}
+	data := workitemcontract.RecordRolesChangedEventData{RoleIDs: roleIDs, Before: &snapshot}
 	if err := s.appendProjectEvent(ctx, tx, actor, projectID, recordRolesChangedEvent, recordResource(record), data); err != nil {
 		return err
 	}
@@ -422,18 +422,18 @@ func (s *Service) appendRecordRolesChangedFrom(ctx context.Context, tx *sql.Tx, 
 	return nil
 }
 
-type recordNodeState = workitemkit.RecordNodeState
+type recordNodeState = workitemcontract.RecordNodeState
 
-func nodeActionTime() time.Time { return workitemkit.NodeActionTime() }
+func nodeActionTime() time.Time { return workitemcontract.NodeActionTime() }
 
 func newRecordNodeState(flow configmodel.ProjectNodeFlow) recordNodeState {
-	return workitemkit.NewRecordNodeState(flow)
+	return workitemcontract.NewRecordNodeState(flow)
 }
 
-type recordNodeGraph = workitemkit.RecordNodeGraph
+type recordNodeGraph = workitemcontract.RecordNodeGraph
 
 func compileRecordNodeGraph(flow configmodel.ProjectNodeFlow) recordNodeGraph {
-	return workitemkit.CompileRecordNodeGraph(flow)
+	return workitemcontract.CompileRecordNodeGraph(flow)
 }
 
 const pinnedRecordNodeFlowSQL = `FROM records r JOIN project_record_flows f
@@ -499,7 +499,7 @@ func scanRecordNodeAttempts(rows *sql.Rows, err error) (recordNodeState, error) 
 	return recordNodeState{Attempts: attempts}, err
 }
 
-func saveRecordNodeState(ctx context.Context, tx *sql.Tx, nodeStarts planningkit.NodeStartWriter, tenantID, projectID, recordID string, state recordNodeState) error {
+func saveRecordNodeState(ctx context.Context, tx *sql.Tx, nodeStarts planningcontract.NodeStartWriter, tenantID, projectID, recordID string, state recordNodeState) error {
 	if len(state.Attempts) == 0 {
 		return nil
 	}
@@ -526,9 +526,9 @@ func invalidateRecordNodeAttemptVotes(attempt *configmodel.RecordNodeAttempt, me
 	return false
 }
 
-type recordNodeAttemptRef = workitemkit.RecordNodeAttemptRef
+type recordNodeAttemptRef = workitemcontract.RecordNodeAttemptRef
 
-func invalidateRecordNodeRoleVotes(ctx context.Context, tx *sql.Tx, nodeStarts planningkit.NodeStartWriter, tenantID, projectID, recordID string, before, after map[string][]string) ([]recordNodeAttemptRef, error) {
+func invalidateRecordNodeRoleVotes(ctx context.Context, tx *sql.Tx, nodeStarts planningcontract.NodeStartWriter, tenantID, projectID, recordID string, before, after map[string][]string) ([]recordNodeAttemptRef, error) {
 	state, err := loadActiveRecordNodeAttempts(ctx, tx, tenantID, projectID, recordID)
 	if err != nil || len(state.Attempts) == 0 {
 		return nil, err
@@ -561,7 +561,7 @@ func invalidateRecordNodeRoleVotes(ctx context.Context, tx *sql.Tx, nodeStarts p
 	return refs, saveRecordNodeState(ctx, tx, nodeStarts, tenantID, projectID, recordID, state)
 }
 
-func invalidateRecordNodeMemberVotes(ctx context.Context, tx *sql.Tx, nodeStarts planningkit.NodeStartWriter, tenantID, projectID, recordID, memberID string) ([]recordNodeAttemptRef, error) {
+func invalidateRecordNodeMemberVotes(ctx context.Context, tx *sql.Tx, nodeStarts planningcontract.NodeStartWriter, tenantID, projectID, recordID, memberID string) ([]recordNodeAttemptRef, error) {
 	state, err := loadActiveRecordNodeAttempts(ctx, tx, tenantID, projectID, recordID)
 	if err != nil {
 		return nil, err
@@ -580,9 +580,9 @@ func invalidateRecordNodeMemberVotes(ctx context.Context, tx *sql.Tx, nodeStarts
 }
 
 func (s *Service) appendRecordNodeActivated(ctx context.Context, tx *sql.Tx, actor Actor, projectID string, record Record, attempt configmodel.RecordNodeAttempt) error {
-	if workitemkit.DeliverableNodeActivationInheritsCause(ctx, tx, actor.TenantID(), actor.MemberID(), actor.IsApplication(), projectID, record, attempt) {
-		cause := automationkit.MergeCause(automationkit.CauseFrom(ctx, tx, actor.TenantID()), attempt.AutomationCause)
-		ctx = automationkit.WithCause(ctx, tx, actor.TenantID(), cause)
+	if workitemcontract.DeliverableNodeActivationInheritsCause(ctx, tx, actor.TenantID(), actor.MemberID(), actor.IsApplication(), projectID, record, attempt) {
+		cause := automationcontract.MergeCause(automationcontract.CauseFrom(ctx, tx, actor.TenantID()), attempt.AutomationCause)
+		ctx = automationcontract.WithCause(ctx, tx, actor.TenantID(), cause)
 	}
 	data := map[string]any{"nodeId": attempt.NodeID, "attempt": attempt.Attempt, "workflowId": record.WorkflowID}
 	return s.appendProjectEvent(ctx, tx, actor, projectID, "work_item.node_activated", recordResource(record), data)

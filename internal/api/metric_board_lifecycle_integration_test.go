@@ -4,21 +4,21 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"ones.local/backend/internal/definitionkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/definitioncontract"
+	"ones.local/backend/internal/contracts/viewscontract"
 	"ones.local/backend/internal/domain/identity"
 	"ones.local/backend/internal/domain/openplatform"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/viewskit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
 
-	"ones.local/backend/internal/testworld/definitionfixture"
+	"ones.local/backend/internal/tools/testworld/definitionfixture"
 )
 
 func TestMetricBoardLifecycleAndAccessOnPostgres(t *testing.T) {
@@ -47,17 +47,17 @@ func TestMetricBoardLifecycleAndAccessOnPostgres(t *testing.T) {
 		Name: "看板协作者组", MemberIDs: []string{collaborator.MemberID},
 	})
 	must(t, err)
-	spaceScope := viewskit.MetricBoardScope{SpaceID: space.ID}
-	projectScope := viewskit.MetricBoardScope{ProjectID: project.ID}
+	spaceScope := viewscontract.MetricBoardScope{SpaceID: space.ID}
+	projectScope := viewscontract.MetricBoardScope{ProjectID: project.ID}
 	start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	access := viewskit.ViewAccessSettings{Mode: "restricted", Grants: []viewskit.ViewAccessGrant{{MemberID: reader.MemberID, Role: "viewer"}},
-		GroupGrants: []viewskit.ViewAccessGroupGrant{{GroupID: group.ID, Role: "collaborator"}}}
-	input := viewskit.MetricBoardInput{Name: "空间限制看板", Access: &access, Filters: viewskit.MetricBoardFilters{CreatedFrom: &start}}
+	access := viewscontract.ViewAccessSettings{Mode: "restricted", Grants: []viewscontract.ViewAccessGrant{{MemberID: reader.MemberID, Role: "viewer"}},
+		GroupGrants: []viewscontract.ViewAccessGroupGrant{{GroupID: group.ID, Role: "collaborator"}}}
+	input := viewscontract.MetricBoardInput{Name: "空间限制看板", Access: &access, Filters: viewscontract.MetricBoardFilters{CreatedFrom: &start}}
 	_, err = repo.Views.CreateMetricBoard(ctx, viewsActorForAPITest(t, collaborator), spaceScope, input)
 	requireMetricSnapshotError(t, err, http.StatusForbidden, "space_admin_required")
 	board, err := repo.Views.CreateMetricBoard(ctx, viewsActorForAPITest(t, admin), spaceScope, input)
 	must(t, err)
-	if !viewskit.ValidMetricBoardID(board.ID) || board.MetricBoardScope != spaceScope || board.Revision != 1 || !board.CanEdit || !board.CanDelete || !board.CanManageAccess {
+	if !viewscontract.ValidMetricBoardID(board.ID) || board.MetricBoardScope != spaceScope || board.Revision != 1 || !board.CanEdit || !board.CanDelete || !board.CanManageAccess {
 		t.Fatalf("invalid space board creation: %+v", board)
 	}
 	_, err = repo.Views.MetricBoard(ctx, viewsActorForAPITest(t, outsider), board.ID)
@@ -95,8 +95,8 @@ func TestMetricBoardLifecycleAndAccessOnPostgres(t *testing.T) {
 	input.Revision = updated.Revision
 	_, err = repo.Views.UpdateMetricBoard(ctx, viewsActorForAPITest(t, collaborator), board.ID, input)
 	requireMetricSnapshotError(t, err, http.StatusNotFound, "metric_board_not_found")
-	changed, err := repo.Views.UpdateMetricBoardAccess(ctx, viewsActorForAPITest(t, admin), board.ID, viewskit.ViewAccessInput{
-		Revision: updated.Revision, ViewAccessSettings: viewskit.ViewAccessSettings{Mode: "space", Grants: access.Grants},
+	changed, err := repo.Views.UpdateMetricBoardAccess(ctx, viewsActorForAPITest(t, admin), board.ID, viewscontract.ViewAccessInput{
+		Revision: updated.Revision, ViewAccessSettings: viewscontract.ViewAccessSettings{Mode: "space", Grants: access.Grants},
 	})
 	must(t, err)
 	if changed.Revision != updated.Revision+1 || len(changed.GroupGrants) != 1 {
@@ -104,10 +104,10 @@ func TestMetricBoardLifecycleAndAccessOnPostgres(t *testing.T) {
 	}
 	_, err = repo.Views.UpdateMetricBoard(ctx, viewsActorForAPITest(t, collaborator), board.ID, input)
 	requireMetricSnapshotError(t, err, http.StatusForbidden, "space_admin_required")
-	_, err = repo.Views.MetricBoardRecycleBin(ctx, viewsActorForAPITest(t, reader), spaceScope, viewskit.RecordPageQuery{})
+	_, err = repo.Views.MetricBoardRecycleBin(ctx, viewsActorForAPITest(t, reader), spaceScope, viewscontract.RecordPageQuery{})
 	requireMetricSnapshotError(t, err, http.StatusForbidden, "space_admin_required")
 
-	projectBoard, err := repo.Views.CreateMetricBoard(ctx, viewsActorForAPITest(t, admin), projectScope, viewskit.MetricBoardInput{Name: "项目范围看板"})
+	projectBoard, err := repo.Views.CreateMetricBoard(ctx, viewsActorForAPITest(t, admin), projectScope, viewscontract.MetricBoardInput{Name: "项目范围看板"})
 	must(t, err)
 	if projectBoard.ProjectID != project.ID || projectBoard.SpaceID != space.ID || projectBoard.AccessMode != "project" {
 		t.Fatalf("project board lost its home space or grant mode: %+v", projectBoard)
@@ -149,9 +149,9 @@ func TestMetricBoardLifecycleAndAccessOnPostgres(t *testing.T) {
 	requireMetricSnapshotError(t, err, http.StatusUnauthorized, "invalid_token")
 	_, err = repo.Views.MetricBoards(ctx, mixed, projectScope)
 	requireMetricSnapshotError(t, err, http.StatusUnauthorized, "invalid_token")
-	projectAccess, err := repo.Views.UpdateMetricBoardAccess(ctx, viewsActorForAPITest(t, admin), projectBoard.ID, viewskit.ViewAccessInput{
-		Revision: projectBoard.Revision, ViewAccessSettings: viewskit.ViewAccessSettings{
-			Mode: "project", Grants: []viewskit.ViewAccessGrant{{MemberID: reader.MemberID, Role: "collaborator"}},
+	projectAccess, err := repo.Views.UpdateMetricBoardAccess(ctx, viewsActorForAPITest(t, admin), projectBoard.ID, viewscontract.ViewAccessInput{
+		Revision: projectBoard.Revision, ViewAccessSettings: viewscontract.ViewAccessSettings{
+			Mode: "project", Grants: []viewscontract.ViewAccessGrant{{MemberID: reader.MemberID, Role: "collaborator"}},
 		},
 	})
 	must(t, err)
@@ -182,8 +182,8 @@ func TestMetricBoardLifecycleAndAccessOnPostgres(t *testing.T) {
 	if nowViewer.CanEdit || len(remaining.Grants) != 0 {
 		t.Fatalf("rejoining the project restored an explicit chart board grant: %+v / %+v", nowViewer, remaining)
 	}
-	_, err = repo.Views.UpdateMetricBoardAccess(ctx, viewsActorForAPITest(t, admin), projectBoard.ID, viewskit.ViewAccessInput{
-		Revision: projectAccess.Revision, ViewAccessSettings: viewskit.ViewAccessSettings{Mode: "restricted"},
+	_, err = repo.Views.UpdateMetricBoardAccess(ctx, viewsActorForAPITest(t, admin), projectBoard.ID, viewscontract.ViewAccessInput{
+		Revision: projectAccess.Revision, ViewAccessSettings: viewscontract.ViewAccessSettings{Mode: "restricted"},
 	})
 	must(t, err)
 	_, err = repo.Views.MetricBoard(ctx, viewsActorForAPITest(t, app), projectBoard.ID)
@@ -200,7 +200,7 @@ func TestMetricBoardLifecycleAndAccessOnPostgres(t *testing.T) {
 	must(t, repo.Views.DeleteMetricBoard(ctx, viewsActorForAPITest(t, admin), board.ID, changed.Revision))
 	_, err = repo.Views.MetricBoard(ctx, viewsActorForAPITest(t, admin), board.ID)
 	requireMetricSnapshotError(t, err, http.StatusNotFound, "metric_board_not_found")
-	bin, err := repo.Views.MetricBoardRecycleBin(ctx, viewsActorForAPITest(t, admin), spaceScope, viewskit.RecordPageQuery{})
+	bin, err := repo.Views.MetricBoardRecycleBin(ctx, viewsActorForAPITest(t, admin), spaceScope, viewscontract.RecordPageQuery{})
 	must(t, err)
 	if len(bin.Items) != 1 || bin.Items[0].ID != board.ID || bin.Items[0].DeletedAt == nil || bin.Items[0].DeletedByMemberID != admin.MemberID {
 		t.Fatalf("board deletion receipt missing from recycle bin: %+v", bin)
@@ -217,7 +217,7 @@ func TestMetricBoardLifecycleAndAccessOnPostgres(t *testing.T) {
 	if restoredBoard.AccessMode != "space" || restoredBoard.Filters.CreatedFrom == nil || !restoredBoard.Filters.CreatedFrom.Equal(start) {
 		t.Fatalf("board restoration lost access or filters: %+v", restoredBoard)
 	}
-	spaceAudit, err := repo.Definition.SpaceAudit(ctx, definitionActorForAPITest(t, admin), space.ID, definitionkit.SpaceAuditQuery{EventType: "space.metric_board_restored"})
+	spaceAudit, err := repo.Definition.SpaceAudit(ctx, definitionActorForAPITest(t, admin), space.ID, definitioncontract.SpaceAuditQuery{EventType: "space.metric_board_restored"})
 	must(t, err)
 	if len(spaceAudit.Items) != 1 {
 		t.Fatalf("board restoration absent from space audit: %+v", spaceAudit)

@@ -3,13 +3,13 @@ package api_test
 import (
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	queryworkitem "ones.local/backend/internal/app/query/workitem"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	queryworkitem "ones.local/backend/internal/query/workitem"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestRecordWorkflowVersionOnPostgres(t *testing.T) {
@@ -22,13 +22,13 @@ func TestRecordWorkflowVersionOnPostgres(t *testing.T) {
 	project, err := createAPITestProjectFromTemplate(t, ctx, world, actor, configmodel.CreateProjectInput{Name: "流程版本", SpaceID: space.ID}, release)
 	must(t, err)
 
-	create := func(kind, workflow, title string) workitemkit.Record {
+	create := func(kind, workflow, title string) workitemcontract.Record {
 		t.Helper()
-		item, err := createAPITestRecord(t, world.WorkItems, ctx, actor, project.ID, workitemkit.CreateWorkItemInput{TypeID: kind, Title: title, WorkflowID: workflow}, "")
+		item, err := createAPITestRecord(t, world.WorkItems, ctx, actor, project.ID, workitemcontract.CreateWorkItemInput{TypeID: kind, Title: title, WorkflowID: workflow}, "")
 		must(t, err)
 		return item
 	}
-	assertDetail := func(id string, want bool) workitemkit.Record {
+	assertDetail := func(id string, want bool) workitemcontract.Record {
 		t.Helper()
 		item, err := world.WorkItems.Record(ctx, workItemActorForAPITest(t, actor), project.ID, id)
 		must(t, err)

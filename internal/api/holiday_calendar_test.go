@@ -14,8 +14,8 @@ import (
 	"gopkg.in/yaml.v3"
 	contract "ones.local/backend/api"
 	identityapi "ones.local/backend/internal/api/identity"
-	"ones.local/backend/internal/authz"
 	domainplanning "ones.local/backend/internal/domain/planning"
+	"ones.local/backend/internal/kernel/authz"
 )
 
 type holidayCalendarPlanningStub struct {

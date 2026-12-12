@@ -7,13 +7,13 @@ import (
 
 	"github.com/jackc/pgx/v5/pgconn"
 
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/openplatform"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/openplatformfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/testworld/workitemfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/openplatformfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
+	"ones.local/backend/internal/tools/testworld/workitemfixture"
 )
 
 func TestIdempotencyReceiptPreservesOperationAndSubjectScopesOnPostgres(t *testing.T) {
@@ -45,9 +45,9 @@ func TestIdempotencyReceiptPreservesOperationAndSubjectScopesOnPostgres(t *testi
 	}
 	appOne, appTwo := installation("幂等收据应用一"), installation("幂等收据应用二")
 	const key = "shared-receipt-key"
-	input := workitemkit.CreateWorkItemInput{TypeID: "issue", Title: "可重放工作项"}
+	input := workitemcontract.CreateWorkItemInput{TypeID: "issue", Title: "可重放工作项"}
 
-	create := func(actor testworld.Actor, projectID string) workitemkit.Record {
+	create := func(actor testworld.Actor, projectID string) workitemcontract.Record {
 		t.Helper()
 		result, err := createAPITestRecord(t, repo.WorkItems, ctx, actor, projectID, input, key)
 		must(t, err)
@@ -68,7 +68,7 @@ func TestIdempotencyReceiptPreservesOperationAndSubjectScopesOnPostgres(t *testi
 	fourth := create(appTwo, project.ID)
 	fifth := create(owner, anotherProject.ID)
 	recordIDs := map[string]bool{}
-	for _, item := range []workitemkit.Record{first, second, third, fourth, fifth} {
+	for _, item := range []workitemcontract.Record{first, second, third, fourth, fifth} {
 		recordIDs[item.ID] = true
 	}
 	if len(recordIDs) != 5 {
@@ -119,7 +119,7 @@ func TestIdempotencyReceiptRollsBackWithBusinessAtCommitOnPostgres(t *testing.T)
 	owner := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID}
 	project := notificationMergeProject(t, repo, owner, "幂等收据提交回滚", projectfixture.BatchWorkflowMigrationDefinition())
 	const key = "rollback-at-commit"
-	input := workitemkit.CreateWorkItemInput{TypeID: "issue", Title: "提交失败后使用原键"}
+	input := workitemcontract.CreateWorkItemInput{TypeID: "issue", Title: "提交失败后使用原键"}
 	count := func() [4]int {
 		t.Helper()
 		var counts [4]int

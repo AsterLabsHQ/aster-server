@@ -6,14 +6,14 @@ import (
 	"slices"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
-	"ones.local/backend/internal/planningkit"
+	"ones.local/backend/internal/contracts/definitioncontract"
+	"ones.local/backend/internal/contracts/planningcontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestPinnedAttachmentWaitingForPlanPrerequisiteOnPostgres(t *testing.T) {
@@ -49,7 +49,7 @@ func TestPinnedAttachmentWaitingForPlanPrerequisiteOnPostgres(t *testing.T) {
 				},
 			}
 			release := publishAPITestTemplate(t, repo, admin, space.ID, config)
-			createProject := func(name string) definitionkit.Project {
+			createProject := func(name string) definitioncontract.Project {
 				t.Helper()
 				project, err := createAPITestProjectFromTemplate(t, ctx, repo, admin, configmodel.CreateProjectInput{
 					Name: name, SpaceID: space.ID}, release)
@@ -57,19 +57,19 @@ func TestPinnedAttachmentWaitingForPlanPrerequisiteOnPostgres(t *testing.T) {
 				return project
 			}
 			upstream, project := createProject("上游流程"), createProject("证据验收")
-			source, err := repo.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, admin), upstream.ID, workitemkit.CreateWorkItemInput{TypeID: "step", Title: "尚未完成的上游工序"}, "")
+			source, err := repo.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, admin), upstream.ID, workitemcontract.CreateWorkItemInput{TypeID: "step", Title: "尚未完成的上游工序"}, "")
 			must(t, err)
-			item, err := repo.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, workitemkit.CreateWorkItemInput{TypeID: "delivery", Title: "按审核路径收集证据",
+			item, err := repo.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, workitemcontract.CreateWorkItemInput{TypeID: "delivery", Title: "按审核路径收集证据",
 				RoleAssignments: map[string][]string{"lead": {admin.MemberID}}}, "")
 			must(t, err)
-			_, err = repo.Planning.UpdateCrossProjectPlanDependency(ctx, planningActorForAPITest(t, admin), project.ID, item.ID, planningkit.UpdateCrossProjectPlanDependencyInput{
+			_, err = repo.Planning.UpdateCrossProjectPlanDependency(ctx, planningActorForAPITest(t, admin), project.ID, item.ID, planningcontract.UpdateCrossProjectPlanDependencyInput{
 				Revision: notificationPlanActivityRevision(t, repo, admin, project.ID, item.ID, "node:"+item.ID+":"+tc.selected), Kind: "finish_to_start", TargetID: "node:" + item.ID + ":" + tc.selected,
-				Predecessor: planningkit.CrossProjectPlanEndpoint{ProjectID: upstream.ID, RootRecordID: source.ID, ActivityID: "record:" + source.ID},
+				Predecessor: planningcontract.CrossProjectPlanEndpoint{ProjectID: upstream.ID, RootRecordID: source.ID, ActivityID: "record:" + source.ID},
 			})
 			must(t, err)
 			branch, err := json.Marshal(tc.proofNeeded)
 			must(t, err)
-			waiting, err := repo.Nodes.ActOnRecordNode(ctx, workItemActorForAPITest(t, admin), project.ID, item.ID, "intake", workitemkit.RecordNodeActionInput{
+			waiting, err := repo.Nodes.ActOnRecordNode(ctx, workItemActorForAPITest(t, admin), project.ID, item.ID, "intake", workitemcontract.RecordNodeActionInput{
 				Revision: automationNodeActionRevision(t, repo, admin, project.ID, item.ID, "intake"), Attempt: 1, Action: "confirm", Values: map[string]json.RawMessage{"extended": branch},
 			})
 			must(t, err)

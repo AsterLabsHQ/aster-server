@@ -2,18 +2,18 @@ package api_test
 
 import (
 	"bytes"
-	"ones.local/backend/internal/automationkit"
-	"ones.local/backend/internal/definitionkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
-	"ones.local/backend/internal/notificationkit"
+	"ones.local/backend/internal/contracts/automationcontract"
+	"ones.local/backend/internal/contracts/definitioncontract"
+	"ones.local/backend/internal/contracts/notificationcontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 	"testing"
 	"time"
 
-	"ones.local/backend/internal/testworld/workitemfixture"
+	"ones.local/backend/internal/tools/testworld/workitemfixture"
 )
 
 func TestMemberNotificationMergeSerializesAndKeepsReceiptsOnPostgres(t *testing.T) {
@@ -26,7 +26,7 @@ func TestMemberNotificationMergeSerializesAndKeepsReceiptsOnPostgres(t *testing.
 	project := notificationMergeProject(t, repo, admin, "关注通知合并", projectfixture.BatchWorkflowMigrationDefinition())
 	_, err := repo.Definition.SetProjectMember(ctx, definitionActorForAPITest(t, admin), project.ID, follower.MemberID, "viewer")
 	must(t, err)
-	item, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemkit.CreateWorkItemInput{TypeID: "issue", Title: "并行评论"}, "")
+	item, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemcontract.CreateWorkItemInput{TypeID: "issue", Title: "并行评论"}, "")
 	must(t, err)
 	must(t, repo.WorkItems.SetRecordFollower(ctx, workItemActorForAPITest(t, follower), project.ID, item.ID, "", true))
 
@@ -135,20 +135,20 @@ func TestMemberNotificationMergeSeparatesNodeScopesAndKeepsSeedOnPostgres(t *tes
 	definition := projectfixture.BatchWorkflowMigrationDefinition()
 	for i := range definition.Workflows[0].NodeFlow.Nodes {
 		node := &definition.Workflows[0].NodeFlow.Nodes[i]
-		node.AssigneeMode, node.RoleIDs = workitemkit.NodeAssigneeModeDirect, nil
+		node.AssigneeMode, node.RoleIDs = workitemcontract.NodeAssigneeModeDirect, nil
 	}
 	project := notificationMergeProject(t, repo, admin, "按节点合并", definition)
 	_, err := repo.Definition.SetProjectMember(ctx, definitionActorForAPITest(t, admin), project.ID, follower.MemberID, "viewer")
 	must(t, err)
 	_, err = repo.Definition.SetProjectMember(ctx, definitionActorForAPITest(t, admin), project.ID, owner.MemberID, "editor")
 	must(t, err)
-	item, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemkit.CreateWorkItemInput{TypeID: "delivery", Title: "节点负责人"}, "")
+	item, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemcontract.CreateWorkItemInput{TypeID: "delivery", Title: "节点负责人"}, "")
 	must(t, err)
 	must(t, repo.WorkItems.SetRecordFollower(ctx, workItemActorForAPITest(t, follower), project.ID, item.ID, "", true))
 
 	assignNode := func(node string, members ...string) configmodel.RecordNodeFlow {
 		t.Helper()
-		result, err := repo.WorkItems.SetRecordNodeAssignees(ctx, workItemActorForAPITest(t, admin), project.ID, item.ID, node, workitemkit.SetRecordNodeAssigneesInput{
+		result, err := repo.WorkItems.SetRecordNodeAssignees(ctx, workItemActorForAPITest(t, admin), project.ID, item.ID, node, workitemcontract.SetRecordNodeAssigneesInput{
 			Revision: automationNodeAssigneeRevision(t, repo, admin, project.ID, item.ID, node), MemberIDs: members,
 		})
 		must(t, err)
@@ -173,7 +173,7 @@ func TestMemberNotificationMergeSeparatesNodeScopesAndKeepsSeedOnPostgres(t *tes
 		t.Fatalf("node header lost its identity or seed on merge: id=%s count=%d", reusedID, mergedCount)
 	}
 	intake := requireNodeState(t, flow, "intake", "active")
-	_, err = repo.Nodes.ActOnRecordNode(ctx, workItemActorForAPITest(t, owner), project.ID, item.ID, "intake", workitemkit.RecordNodeActionInput{
+	_, err = repo.Nodes.ActOnRecordNode(ctx, workItemActorForAPITest(t, owner), project.ID, item.ID, "intake", workitemcontract.RecordNodeActionInput{
 		Revision: automationNodeActionRevision(t, repo, owner, project.ID, item.ID, "intake"), Attempt: intake.Attempt, Action: "confirm",
 	})
 	must(t, err)
@@ -202,24 +202,24 @@ func TestMemberNotificationMergeKeepsAutomationRuleIdentityOnPostgres(t *testing
 	project := notificationMergeProject(t, repo, admin, "按规则合并", projectfixture.BatchWorkflowMigrationDefinition())
 	_, err := repo.Definition.SetProjectMember(ctx, definitionActorForAPITest(t, admin), project.ID, recipient.MemberID, "viewer")
 	must(t, err)
-	item, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemkit.CreateWorkItemInput{TypeID: "issue", Title: "规则合并范围"}, "")
+	item, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemcontract.CreateWorkItemInput{TypeID: "issue", Title: "规则合并范围"}, "")
 	must(t, err)
 	credential := installStatusAutomationApp(t, repo, admin, project)
 	save := func(id, title string, revision int64) {
 		t.Helper()
-		_, err := repo.Automation.PutAutomationRule(ctx, metricDigestAutomationActor(t, admin), project.ID, id, automationkit.AutomationRuleInput{
+		_, err := repo.Automation.PutAutomationRule(ctx, metricDigestAutomationActor(t, admin), project.ID, id, automationcontract.AutomationRuleInput{
 			ExpectedRevision: revision, InstallationID: credential.Installation.ID, Enabled: true, Name: title,
-			Trigger: automationkit.AutomationTrigger{EventType: "work_item.updated", TypeID: "issue"},
-			Action: automationkit.AutomationAction{Kind: "send_notification",
-				Recipients:           []automationkit.AutomationNotificationRecipient{{Kind: "members", MemberIDs: []string{recipient.MemberID}}},
-				NotificationTemplate: &notificationkit.NotificationTemplate{Title: title}},
+			Trigger: automationcontract.AutomationTrigger{EventType: "work_item.updated", TypeID: "issue"},
+			Action: automationcontract.AutomationAction{Kind: "send_notification",
+				Recipients:           []automationcontract.AutomationNotificationRecipient{{Kind: "members", MemberIDs: []string{recipient.MemberID}}},
+				NotificationTemplate: &notificationcontract.NotificationTemplate{Title: title}},
 		})
 		must(t, err)
 	}
 	update := func(title string) {
 		t.Helper()
 		var err error
-		item, err = updateAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, item.ID, workitemkit.UpdateRecordTxInput{Revision: item.Revision, Title: &title})
+		item, err = updateAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, item.ID, workitemcontract.UpdateRecordTxInput{Revision: item.Revision, Title: &title})
 		must(t, err)
 		drainNativeNotificationAutomation(t, ctx, repo.Automation)
 	}
@@ -243,7 +243,7 @@ func TestMemberNotificationMergeKeepsAutomationRuleIdentityOnPostgres(t *testing
 	}
 }
 
-func notificationMergeProject(t *testing.T, repo *projectfixture.World, admin testworld.Actor, name string, definition configmodel.ProjectDefinition) definitionkit.Project {
+func notificationMergeProject(t *testing.T, repo *projectfixture.World, admin testworld.Actor, name string, definition configmodel.ProjectDefinition) definitioncontract.Project {
 	t.Helper()
 	ctx := t.Context()
 	space, err := repo.Definition.CreateSpace(ctx, definitionActorForAPITest(t, admin), name)

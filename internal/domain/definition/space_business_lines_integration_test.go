@@ -4,8 +4,8 @@ import (
 	"reflect"
 	"testing"
 
-	"ones.local/backend/internal/authz"
 	"ones.local/backend/internal/domain/definition"
+	"ones.local/backend/internal/kernel/authz"
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/platform/errs"
 )

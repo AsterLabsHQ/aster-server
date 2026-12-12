@@ -5,12 +5,12 @@ import (
 	"slices"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/planning"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/identityfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/kernel/configmodel"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/identityfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func exerciseTaskTemplateAvailability(t *testing.T, repo *projectfixture.World, admin testworld.Actor) {
@@ -81,9 +81,9 @@ func exerciseTaskTemplateAvailability(t *testing.T, repo *projectfixture.World, 
 	assertCatalog(admin, true)
 	assertCatalog(grouped, true)
 	assertCatalog(ungrouped, false)
-	createParent := func(title string) workitemkit.Record {
+	createParent := func(title string) workitemcontract.Record {
 		t.Helper()
-		parent, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemkit.CreateWorkItemInput{TypeID: "parent", Title: title}, "")
+		parent, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemcontract.CreateWorkItemInput{TypeID: "parent", Title: title}, "")
 		must(t, err)
 		return parent
 	}

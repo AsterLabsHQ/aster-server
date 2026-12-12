@@ -8,7 +8,7 @@ import (
 	"fmt"
 	"time"
 
-	"ones.local/backend/internal/crossspacekit"
+	"ones.local/backend/internal/contracts/crossspacecontract"
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/platform/jobs"
 )
@@ -21,10 +21,10 @@ const (
 )
 
 type (
-	crossSpaceSyncJob              = crossspacekit.SyncJob
-	crossSpaceSyncEnqueueCandidate = crossspacekit.SyncEnqueueCandidate
-	crossSpaceNodeSyncJobData      = crossspacekit.NodeSyncJobData
-	crossSpaceNodeSyncSnapshot     = crossspacekit.NodeSyncSnapshot
+	crossSpaceSyncJob              = crossspacecontract.SyncJob
+	crossSpaceSyncEnqueueCandidate = crossspacecontract.SyncEnqueueCandidate
+	crossSpaceNodeSyncJobData      = crossspacecontract.NodeSyncJobData
+	crossSpaceNodeSyncSnapshot     = crossspacecontract.NodeSyncSnapshot
 )
 
 // RunNextCrossSpaceSync discovers ready jobs without locks. Record-local
@@ -81,7 +81,7 @@ func (s *Service) runClaimedCrossSpaceSync(ctx context.Context, candidate crossS
 		_ = store.Release(ctx, lease)
 	}()
 	worked, err := s.consumeCrossSpaceSync(ctx, candidate, store, lease)
-	if candidate.SharedProjects && errors.Is(err, crossspacekit.ErrFieldSyncNeedsExclusiveProjects) {
+	if candidate.SharedProjects && errors.Is(err, crossspacecontract.ErrFieldSyncNeedsExclusiveProjects) {
 		// The shared transaction ended before acquiring exclusive project locks.
 		candidate.SharedProjects = false
 		worked, err = s.consumeCrossSpaceSync(ctx, candidate, store, lease)
@@ -216,7 +216,7 @@ func (s *Service) consumeCrossSpaceSync(ctx context.Context, candidate crossSpac
 	}
 	if candidate.SharedProjects && (job.WorkflowRuleID != "" || job.NodeSync != nil ||
 		job.SourceRecordID != candidate.SourceRecordID || job.TargetRecordID != candidate.TargetRecordID) {
-		return false, crossspacekit.ErrFieldSyncNeedsExclusiveProjects
+		return false, crossspacecontract.ErrFieldSyncNeedsExclusiveProjects
 	}
 	if len(endpoints) != 2 || endpoints[0].spaceID == endpoints[1].spaceID {
 		return finishCrossSpaceSync(ctx, transaction, store, lease, job, crossSpaceSyncSkipped, "endpoint_unavailable")

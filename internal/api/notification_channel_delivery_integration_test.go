@@ -8,23 +8,23 @@ import (
 	"errors"
 	"net/http"
 	"ones.local/backend/internal/api"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/notificationcontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/planning"
-	"ones.local/backend/internal/notificationkit"
+	"ones.local/backend/internal/kernel/configmodel"
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
-	"ones.local/backend/internal/automationkit"
+	"ones.local/backend/internal/contracts/automationcontract"
 
-	"ones.local/backend/internal/testworld/notificationfixture"
-	"ones.local/backend/internal/testworld/openplatformfixture"
+	"ones.local/backend/internal/tools/testworld/notificationfixture"
+	"ones.local/backend/internal/tools/testworld/openplatformfixture"
 )
 
 type deliveryChannelTestSender func(context.Context, string, string, []byte, string, notificationfixture.NotificationContent) openplatformfixture.WebhookDeliveryResult
@@ -82,21 +82,21 @@ func TestNotificationChannelDeliveryLifecycleOnPostgres(t *testing.T) {
 	}
 	installation := installMetricDigestExecutor(t, repo.OpenPlatform, admin, project)
 	const ruleID = "external-notices"
-	_, err = repo.Automation.PutAutomationRule(ctx, metricDigestAutomationActor(t, admin), project.ID, ruleID, automationkit.AutomationRuleInput{
+	_, err = repo.Automation.PutAutomationRule(ctx, metricDigestAutomationActor(t, admin), project.ID, ruleID, automationcontract.AutomationRuleInput{
 		Name: "投递工作项", Enabled: true, InstallationID: installation.Installation.ID,
-		Trigger: automationkit.AutomationTrigger{EventType: "work_item.updated", TypeID: "issue"},
-		Action: automationkit.AutomationAction{Kind: "send_channel_message", ChannelID: channel.ID,
-			NotificationTemplate: &notificationkit.NotificationTemplate{Title: "{{workItem.title}}"}},
+		Trigger: automationcontract.AutomationTrigger{EventType: "work_item.updated", TypeID: "issue"},
+		Action: automationcontract.AutomationAction{Kind: "send_channel_message", ChannelID: channel.ID,
+			NotificationTemplate: &notificationcontract.NotificationTemplate{Title: "{{workItem.title}}"}},
 	})
 	must(t, err)
-	item, err := repo.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, workitemkit.CreateWorkItemInput{TypeID: "issue", Title: "规则通知来源"}, "")
+	item, err := repo.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, workitemcontract.CreateWorkItemInput{TypeID: "issue", Title: "规则通知来源"}, "")
 	must(t, err)
-	enqueue := func(t *testing.T, title string) notificationkit.NotificationChannelDeliveryReceipt {
+	enqueue := func(t *testing.T, title string) notificationcontract.NotificationChannelDeliveryReceipt {
 		t.Helper()
-		item, err = repo.WorkItems.UpdateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, item.ID, workitemkit.UpdateRecordTxInput{Revision: item.Revision, Title: &title})
+		item, err = repo.WorkItems.UpdateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, item.ID, workitemcontract.UpdateRecordTxInput{Revision: item.Revision, Title: &title})
 		must(t, err)
 		drainNativeNotificationAutomation(t, ctx, repo.Automation)
-		runs, err := repo.Automation.ListAutomationRuns(ctx, metricDigestAutomationActor(t, admin), project.ID, ruleID, automationkit.RecordPageQuery{})
+		runs, err := repo.Automation.ListAutomationRuns(ctx, metricDigestAutomationActor(t, admin), project.ID, ruleID, automationcontract.RecordPageQuery{})
 		must(t, err)
 		for _, run := range runs.Items {
 			if run.ChannelDelivery != nil && run.ChannelDelivery.Status == "pending" {
@@ -104,7 +104,7 @@ func TestNotificationChannelDeliveryLifecycleOnPostgres(t *testing.T) {
 			}
 		}
 		t.Fatalf("no pending channel delivery: %+v", runs)
-		return notificationkit.NotificationChannelDeliveryReceipt{}
+		return notificationcontract.NotificationChannelDeliveryReceipt{}
 	}
 	runWorker := func(send deliveryChannelTestSender) {
 		t.Helper()
@@ -118,9 +118,9 @@ func TestNotificationChannelDeliveryLifecycleOnPostgres(t *testing.T) {
 		t.Fatal("worker attempted an unauthorized or expired delivery")
 		return openplatformfixture.WebhookDeliveryResult{}
 	})
-	receipt := func(t *testing.T, id string) notificationkit.NotificationChannelDeliveryReceipt {
+	receipt := func(t *testing.T, id string) notificationcontract.NotificationChannelDeliveryReceipt {
 		t.Helper()
-		runs, err := repo.Automation.ListAutomationRuns(ctx, metricDigestAutomationActor(t, admin), project.ID, ruleID, automationkit.RecordPageQuery{})
+		runs, err := repo.Automation.ListAutomationRuns(ctx, metricDigestAutomationActor(t, admin), project.ID, ruleID, automationcontract.RecordPageQuery{})
 		must(t, err)
 		for _, run := range runs.Items {
 			if run.ChannelDelivery != nil && run.ChannelDelivery.ID == id {
@@ -128,7 +128,7 @@ func TestNotificationChannelDeliveryLifecycleOnPostgres(t *testing.T) {
 			}
 		}
 		t.Fatal("matching delivery receipt missing")
-		return notificationkit.NotificationChannelDeliveryReceipt{}
+		return notificationcontract.NotificationChannelDeliveryReceipt{}
 	}
 
 	ready := enqueue(t, "群通知成功")
@@ -248,7 +248,7 @@ func TestNotificationChannelDeliveryLifecycleOnPostgres(t *testing.T) {
 		case <-bounded.Done():
 			t.Fatalf("worker did not reach the sender: %v", bounded.Err())
 		}
-		_, err := repo.WorkItems.CreateRecord(bounded, workItemActorForAPITest(t, admin), project.ID, workitemkit.CreateWorkItemInput{TypeID: "issue", Title: "并发新建工作项"}, "")
+		_, err := repo.WorkItems.CreateRecord(bounded, workItemActorForAPITest(t, admin), project.ID, workitemcontract.CreateWorkItemInput{TypeID: "issue", Title: "并发新建工作项"}, "")
 		must(t, err)
 		off, on := false, true
 		disabled, err := channels.UpdateSpaceNotificationChannel(bounded, identityTestSubject(t, admin), admin.RequestID, project.SpaceID, channel.ID, notificationfixture.UpdateNotificationChannelInput{

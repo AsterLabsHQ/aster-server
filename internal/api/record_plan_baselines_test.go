@@ -11,8 +11,8 @@ import (
 	"gopkg.in/yaml.v3"
 	contract "ones.local/backend/api"
 	planningapi "ones.local/backend/internal/api/planning"
+	"ones.local/backend/internal/contracts/planningcontract"
 	domainplanning "ones.local/backend/internal/domain/planning"
-	"ones.local/backend/internal/planningkit"
 )
 
 type recordPlanBaselineHTTPStore struct {
@@ -28,11 +28,11 @@ type recordPlanBaselineHTTPStore struct {
 	deleted      bool
 }
 
-func (s *recordPlanBaselineHTTPStore) ListRecordPlanBaselines(context.Context, planningkit.Actor, string, string) (domainplanning.RecordPlanBaselineList, error) {
+func (s *recordPlanBaselineHTTPStore) ListRecordPlanBaselines(context.Context, planningcontract.Actor, string, string) (domainplanning.RecordPlanBaselineList, error) {
 	return domainplanning.RecordPlanBaselineList{Enabled: true, CanEdit: true, Items: []domainplanning.RecordPlanBaselineSummary{}}, nil
 }
 
-func (s *recordPlanBaselineHTTPStore) RecordPlanBaseline(context.Context, planningkit.Actor, string, string, string) (domainplanning.RecordPlanBaseline, error) {
+func (s *recordPlanBaselineHTTPStore) RecordPlanBaseline(context.Context, planningcontract.Actor, string, string, string) (domainplanning.RecordPlanBaseline, error) {
 	return domainplanning.RecordPlanBaseline{
 		RecordPlanBaselineSummary: domainplanning.RecordPlanBaselineSummary{
 			ID: httpTestPeerRecordID, RecordID: httpTestRecordID, Name: "V1", RecordRevision: 1,
@@ -42,7 +42,7 @@ func (s *recordPlanBaselineHTTPStore) RecordPlanBaseline(context.Context, planni
 	}, nil
 }
 
-func (s *recordPlanBaselineHTTPStore) CreateRecordPlanBaseline(_ context.Context, _ planningkit.Actor, _, recordID string, input domainplanning.CreateRecordPlanBaselineInput) (domainplanning.RecordPlanBaselineSummary, error) {
+func (s *recordPlanBaselineHTTPStore) CreateRecordPlanBaseline(_ context.Context, _ planningcontract.Actor, _, recordID string, input domainplanning.CreateRecordPlanBaselineInput) (domainplanning.RecordPlanBaselineSummary, error) {
 	s.created = input
 	return domainplanning.RecordPlanBaselineSummary{
 		ID: httpTestPeerRecordID, RecordID: recordID, Name: input.Name, Description: input.Description, RecordRevision: 1,
@@ -50,7 +50,7 @@ func (s *recordPlanBaselineHTTPStore) CreateRecordPlanBaseline(_ context.Context
 	}, nil
 }
 
-func (s *recordPlanBaselineHTTPStore) UpdateRecordPlanBaseline(_ context.Context, _ planningkit.Actor, _, recordID, baselineID string, input domainplanning.UpdateRecordPlanBaselineInput) (domainplanning.RecordPlanBaselineSummary, error) {
+func (s *recordPlanBaselineHTTPStore) UpdateRecordPlanBaseline(_ context.Context, _ planningcontract.Actor, _, recordID, baselineID string, input domainplanning.UpdateRecordPlanBaselineInput) (domainplanning.RecordPlanBaselineSummary, error) {
 	s.updated = input
 	name := "V1"
 	if input.Name != nil {
@@ -62,24 +62,24 @@ func (s *recordPlanBaselineHTTPStore) UpdateRecordPlanBaseline(_ context.Context
 	}, nil
 }
 
-func (s *recordPlanBaselineHTTPStore) DeleteRecordPlanBaseline(context.Context, planningkit.Actor, string, string, string) error {
+func (s *recordPlanBaselineHTTPStore) DeleteRecordPlanBaseline(context.Context, planningcontract.Actor, string, string, string) error {
 	s.deleted = true
 	return nil
 }
 
-func (s *recordPlanBaselineHTTPStore) BatchCreateRecordPlanBaselines(_ context.Context, _ planningkit.Actor, _ string, input domainplanning.BatchCreateRecordPlanBaselinesInput) (domainplanning.BatchCreateRecordPlanBaselinesResult, error) {
+func (s *recordPlanBaselineHTTPStore) BatchCreateRecordPlanBaselines(_ context.Context, _ planningcontract.Actor, _ string, input domainplanning.BatchCreateRecordPlanBaselinesInput) (domainplanning.BatchCreateRecordPlanBaselinesResult, error) {
 	s.batchCreated = input
 	return domainplanning.BatchCreateRecordPlanBaselinesResult{
-		Items: []planningkit.BatchCreateRecordPlanBaselineItem{{RecordID: input.RecordIDs[0]}},
+		Items: []planningcontract.BatchCreateRecordPlanBaselineItem{{RecordID: input.RecordIDs[0]}},
 	}, nil
 }
 
-func (s *recordPlanBaselineHTTPStore) PublishRecordPlanDraft(_ context.Context, _ planningkit.Actor, _, _ string, input domainplanning.PublishRecordPlanDraftInput) (domainplanning.RecordPlanDraftPublishResult, error) {
+func (s *recordPlanBaselineHTTPStore) PublishRecordPlanDraft(_ context.Context, _ planningcontract.Actor, _, _ string, input domainplanning.PublishRecordPlanDraftInput) (domainplanning.RecordPlanDraftPublishResult, error) {
 	s.published = input
 	return domainplanning.RecordPlanDraftPublishResult{Revision: domainplanning.RecordPlanDraftRevision(strings.Repeat("b", 64))}, nil
 }
 
-func (s *recordPlanBaselineHTTPStore) CompareRecordPlanBaselines(_ context.Context, _ planningkit.Actor, _, recordID string, input domainplanning.CompareRecordPlanBaselinesInput) (domainplanning.RecordPlanBaselineCompareResult, error) {
+func (s *recordPlanBaselineHTTPStore) CompareRecordPlanBaselines(_ context.Context, _ planningcontract.Actor, _, recordID string, input domainplanning.CompareRecordPlanBaselinesInput) (domainplanning.RecordPlanBaselineCompareResult, error) {
 	s.compared = input
 	return domainplanning.RecordPlanBaselineCompareResult{
 		BaseBaseline: domainplanning.RecordPlanBaselineSummary{
@@ -90,7 +90,7 @@ func (s *recordPlanBaselineHTTPStore) CompareRecordPlanBaselines(_ context.Conte
 	}, nil
 }
 
-func (s *recordPlanBaselineHTTPStore) RecordPlanWithOptions(_ context.Context, _ planningkit.Actor, _, recordID string, options domainplanning.RecordPlanOptions) (domainplanning.RecordPlan, error) {
+func (s *recordPlanBaselineHTTPStore) RecordPlanWithOptions(_ context.Context, _ planningcontract.Actor, _, recordID string, options domainplanning.RecordPlanOptions) (domainplanning.RecordPlan, error) {
 	s.planOptions = &options
 	return domainplanning.RecordPlan{RecordID: recordID, RecordRevision: 1, Rows: []domainplanning.RecordPlanRow{}}, nil
 }

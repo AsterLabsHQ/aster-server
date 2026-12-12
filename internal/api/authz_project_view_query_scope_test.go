@@ -6,9 +6,9 @@ import (
 	"net/http"
 	"testing"
 
-	queryworkitem "ones.local/backend/internal/query/workitem"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/viewskit"
+	queryworkitem "ones.local/backend/internal/app/query/workitem"
+	"ones.local/backend/internal/contracts/viewscontract"
+	"ones.local/backend/internal/tools/testworld"
 )
 
 func TestAuthorizationSavedViewPrivateCriteriaQueryNoninterferenceOnPostgres(t *testing.T) {
@@ -19,7 +19,7 @@ func TestAuthorizationSavedViewPrivateCriteriaQueryNoninterferenceOnPostgres(t *
 	projectPath := "/open/v1/projects/" + world.project.ID
 	view := configurationHTTPDecode[struct {
 		ID string `json:"id"`
-	}](world.http, http.MethodPost, projectPath+"/views", world.owner, viewskit.ViewInput{
+	}](world.http, http.MethodPost, projectPath+"/views", world.owner, viewscontract.ViewInput{
 		Name: "Private criteria query", Visibility: "shared", TypeID: "ticket-world", Mode: "list", CriteriaAudience: "project_administrators",
 	}, http.StatusCreated)
 	makeQuery := func(auth, viewID string) testworld.Query {
@@ -48,7 +48,7 @@ func TestAuthorizationSavedViewPrivateCriteriaQueryNoninterferenceOnPostgres(t *
 	}
 	setFilter := func(value string) {
 		t.Helper()
-		filter := viewskit.RecordQueryFilter{FieldID: "notes-world", Operator: "contains",
+		filter := viewscontract.RecordQueryFilter{FieldID: "notes-world", Operator: "contains",
 			Value: authzWorldResult(json.Marshal(value)).require(t)}
 		raw := authzWorldResult(json.Marshal(filter)).require(t)
 		result := authzWorldResult(world.db.ExecContext(world.ctx, `UPDATE project_views
@@ -74,16 +74,16 @@ func TestAuthorizationSavedViewPrivateCriteriaQueryNoninterferenceOnPostgres(t *
 	requireRecord(visible[0], first.ID)
 	requireRecord(visible[1], second.ID)
 
-	command := viewskit.ViewInput{Name: "Criteria usable by readers", Visibility: "shared", TypeID: "ticket-world", Mode: "list",
-		Filter: &viewskit.RecordQueryFilter{FieldID: "notes-world", Operator: "contains", Value: authzWorldResult(json.Marshal(firstValue)).require(t)}}
+	command := viewscontract.ViewInput{Name: "Criteria usable by readers", Visibility: "shared", TypeID: "ticket-world", Mode: "list",
+		Filter: &viewscontract.RecordQueryFilter{FieldID: "notes-world", Operator: "contains", Value: authzWorldResult(json.Marshal(firstValue)).require(t)}}
 	rejected := world.http.request(http.MethodPost, projectPath+"/views", world.owner, command, http.StatusBadRequest)
 	if !bytes.Contains(rejected, []byte(`"project_view_criteria_audience_conflict"`)) {
 		t.Fatalf("a shared reader audience accepted a protected predicate: %s", rejected)
 	}
-	command.Filter = &viewskit.RecordQueryFilter{FieldID: "rank-world", Operator: "gte", Value: json.RawMessage("2")}
-	public := configurationHTTPDecode[viewskit.ProjectViewSettings](world.http, http.MethodPost, projectPath+"/views", world.owner, command, http.StatusCreated)
+	command.Filter = &viewscontract.RecordQueryFilter{FieldID: "rank-world", Operator: "gte", Value: json.RawMessage("2")}
+	public := configurationHTTPDecode[viewscontract.ProjectViewSettings](world.http, http.MethodPost, projectPath+"/views", world.owner, command, http.StatusCreated)
 	publicPath := projectPath + "/views/" + public.ID
-	settings := configurationHTTPDecode[viewskit.ProjectViewSettings](world.http, http.MethodGet, publicPath, world.reader, nil, http.StatusOK)
+	settings := configurationHTTPDecode[viewscontract.ProjectViewSettings](world.http, http.MethodGet, publicPath, world.reader, nil, http.StatusOK)
 	if !settings.CanQuery || settings.CriteriaAudience != "view_readers" {
 		t.Fatalf("the reader's query capability did not reflect the stored audience: %+v", settings)
 	}

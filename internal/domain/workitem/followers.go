@@ -7,10 +7,10 @@ import (
 	"encoding/json"
 	"errors"
 
-	"ones.local/backend/internal/authz"
-	"ones.local/backend/internal/authzread"
-	"ones.local/backend/internal/authzsql"
-	"ones.local/backend/internal/eventkit"
+	"ones.local/backend/internal/kernel/authz"
+	"ones.local/backend/internal/kernel/authzread"
+	"ones.local/backend/internal/kernel/authzsql"
+	"ones.local/backend/internal/kernel/events"
 	"ones.local/backend/internal/platform/errs"
 )
 
@@ -97,9 +97,9 @@ func requireRecordFollowerTarget(ctx context.Context, tx *sql.Tx, tenantID, proj
 func (s *Service) writeRecordFollower(ctx context.Context, tx *sql.Tx, actor Actor, projectID, recordID, memberID string, following bool) error {
 	var result sql.Result
 	var err error
-	eventType := eventkit.RecordUnfollowedEvent
+	eventType := events.RecordUnfollowedEvent
 	if following {
-		eventType = eventkit.RecordFollowedEvent
+		eventType = events.RecordFollowedEvent
 		result, err = tx.ExecContext(ctx, `INSERT INTO record_followers (tenant_id,project_id,record_id,member_id)
 			VALUES ($1,$2,$3,$4) ON CONFLICT (tenant_id,project_id,record_id,member_id) DO NOTHING`,
 			actor.TenantID(), projectID, recordID, memberID)

@@ -7,14 +7,14 @@ import (
 	"strings"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/definitioncontract"
+	"ones.local/backend/internal/contracts/viewscontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/panoramafixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/viewskit"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/panoramafixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestPanoramaColumnOperationsOnPostgres(t *testing.T) {
@@ -23,7 +23,7 @@ func TestPanoramaColumnOperationsOnPostgres(t *testing.T) {
 	repo := projectfixture.New(db)
 	owner := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID}
 	reader := testworld.Actor{TenantID: owner.TenantID, MemberID: "zhou"}
-	project := func(prefix string, participants bool) definitionkit.Project {
+	project := func(prefix string, participants bool) definitioncontract.Project {
 		t.Helper()
 		space, err := repo.Definition.CreateSpace(ctx, definitionActorForAPITest(t, owner), prefix+" 来源")
 		must(t, err)
@@ -55,7 +55,7 @@ func TestPanoramaColumnOperationsOnPostgres(t *testing.T) {
 	_, err := repo.Definition.SetSpaceMember(ctx, definitionActorForAPITest(t, owner), first.SpaceID, reader.MemberID, "member")
 	must(t, err)
 	large := strings.Repeat("a", 9000)
-	create := func(project definitionkit.Project, title, estimate, phase, description string) workitemkit.Record {
+	create := func(project definitioncontract.Project, title, estimate, phase, description string) workitemcontract.Record {
 		t.Helper()
 		values := map[string]json.RawMessage{project.Name + "-secret": json.RawMessage(`"private"`)}
 		if description != "" {
@@ -69,7 +69,7 @@ func TestPanoramaColumnOperationsOnPostgres(t *testing.T) {
 		if phase != "" {
 			values[project.Name+"-phase"] = json.RawMessage(`"` + project.Name + "-" + phase + `"`)
 		}
-		record, err := createAPITestRecord(t, repo.WorkItems, ctx, owner, project.ID, workitemkit.CreateWorkItemInput{TypeID: "work", Title: title, Values: values}, "")
+		record, err := createAPITestRecord(t, repo.WorkItems, ctx, owner, project.ID, workitemcontract.CreateWorkItemInput{TypeID: "work", Title: title, Values: values}, "")
 		must(t, err)
 		return record
 	}
@@ -78,24 +78,24 @@ func TestPanoramaColumnOperationsOnPostgres(t *testing.T) {
 	low := create(second, "C", "2", "done", "")
 	empty := create(first, "D", "", "", "Équipe")
 	create(hidden, "不可见", "42", "done", "private")
-	columns := []viewskit.PanoramaViewColumn{
+	columns := []viewscontract.PanoramaViewColumn{
 		{ID: "effort", Name: "工时"}, {ID: "phase", Name: "阶段"}, {ID: "description", Name: "说明"},
 		{ID: "secret", Name: "内部备注"}, {ID: "private-type", Name: "参与者类型"}, {ID: "second-only", Name: "第二项目工时"},
 	}
 	for index, field := range []string{"estimate", "phase", "description", "secret"} {
-		for _, item := range []definitionkit.Project{first, second} {
-			columns[index].Mappings = append(columns[index].Mappings, viewskit.PanoramaViewColumnMapping{
+		for _, item := range []definitioncontract.Project{first, second} {
+			columns[index].Mappings = append(columns[index].Mappings, viewscontract.PanoramaViewColumnMapping{
 				ProjectID: item.ID, TypeID: "work", FieldID: item.Name + "-" + field,
 			})
 		}
 	}
-	columns[4].Mappings = []viewskit.PanoramaViewColumnMapping{{ProjectID: hidden.ID, TypeID: "work", FieldID: "hidden-estimate"}}
-	columns[5].Mappings = []viewskit.PanoramaViewColumnMapping{{ProjectID: second.ID, TypeID: "work", FieldID: "two-estimate"}}
-	view, err := repo.Views.CreatePanoramaView(ctx, viewFixtureActor(t, owner), viewskit.PanoramaViewInput{
+	columns[4].Mappings = []viewscontract.PanoramaViewColumnMapping{{ProjectID: hidden.ID, TypeID: "work", FieldID: "hidden-estimate"}}
+	columns[5].Mappings = []viewscontract.PanoramaViewColumnMapping{{ProjectID: second.ID, TypeID: "work", FieldID: "two-estimate"}}
+	view, err := repo.Views.CreatePanoramaView(ctx, viewFixtureActor(t, owner), viewscontract.PanoramaViewInput{
 		Name: "聚合列", SpaceID: first.SpaceID, Visibility: "shared", Sort: "title_asc", Columns: columns,
-		Sources: []viewskit.PanoramaViewSource{
+		Sources: []viewscontract.PanoramaViewSource{
 			{ProjectID: first.ID, TypeID: "work"}, {ProjectID: second.ID, TypeID: "work",
-				Filter: &viewskit.RecordQueryFilter{FieldID: "two-estimate", Operator: "is_set"}}, {ProjectID: hidden.ID, TypeID: "work"},
+				Filter: &viewscontract.RecordQueryFilter{FieldID: "two-estimate", Operator: "is_set"}}, {ProjectID: hidden.ID, TypeID: "work"},
 		},
 	})
 	must(t, err)
@@ -177,7 +177,7 @@ func TestPanoramaColumnOperationsOnPostgres(t *testing.T) {
 	requireDomainError(t, err, http.StatusConflict, "stale_query_cursor")
 	detail, err = repo.Views.PanoramaView(ctx, viewFixtureActor(t, reader), view.ID)
 	must(t, err)
-	if len(detail.Columns) != len(wantColumns)-1 || slices.ContainsFunc(detail.Columns, func(column viewskit.PanoramaViewColumn) bool {
+	if len(detail.Columns) != len(wantColumns)-1 || slices.ContainsFunc(detail.Columns, func(column viewscontract.PanoramaViewColumn) bool {
 		return column.ID == "second-only"
 	}) {
 		t.Fatalf("last mapping revoked but column still displayed: %+v", detail.Columns)

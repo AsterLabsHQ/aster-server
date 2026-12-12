@@ -8,18 +8,18 @@ import (
 	"slices"
 	"strings"
 
-	"ones.local/backend/internal/authz"
-	"ones.local/backend/internal/authzread"
-	"ones.local/backend/internal/authzsql"
-	"ones.local/backend/internal/definitionkit"
+	"ones.local/backend/internal/contracts/definitioncontract"
+	"ones.local/backend/internal/kernel/authz"
+	"ones.local/backend/internal/kernel/authzread"
+	"ones.local/backend/internal/kernel/authzsql"
 	"ones.local/backend/internal/platform/errs"
 )
 
-type Project = definitionkit.Project
+type Project = definitioncontract.Project
 
 // ProjectEventAppender records a project-scoped audit and outbox event inside
 // the caller's write transaction until eventkit owns project events.
-type ProjectEventAppender func(ctx context.Context, tx *sql.Tx, actor Actor, projectID, eventType string, resource definitionkit.SpaceEventResource, data any) error
+type ProjectEventAppender func(ctx context.Context, tx *sql.Tx, actor Actor, projectID, eventType string, resource definitioncontract.SpaceEventResource, data any) error
 
 const (
 	applicationScopeProjectsRead = "projects:read"

@@ -5,9 +5,9 @@ import (
 	"net/http"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
 	domainplanning "ones.local/backend/internal/domain/planning"
-	"ones.local/backend/internal/testworld"
+	"ones.local/backend/internal/kernel/configmodel"
+	"ones.local/backend/internal/tools/testworld"
 )
 
 func TestAuthorizationPlanBaselineHidesCaptureRecordRevisionOnPostgres(t *testing.T) {

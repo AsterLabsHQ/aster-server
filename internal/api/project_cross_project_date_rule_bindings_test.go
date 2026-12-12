@@ -10,25 +10,25 @@ import (
 	"strings"
 	"testing"
 
-	"ones.local/backend/internal/authz"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/planningcontract"
 	"ones.local/backend/internal/domain/definition"
-	"ones.local/backend/internal/planningkit"
+	"ones.local/backend/internal/kernel/authz"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/errs"
 )
 
 type projectCrossProjectDateRuleBindingsTestStore struct {
 	testStore
 	actor          definition.Actor
-	planningActor  planningkit.Actor
+	planningActor  planningcontract.Actor
 	project        string
 	readCalls      int
 	replaceCalls   int
 	createCalls    int
 	previewCalls   int
 	err            error
-	state          planningkit.ProjectCrossProjectDateRuleBindings
-	replace        planningkit.ReplaceProjectCrossProjectDateRuleBindingsInput
+	state          planningcontract.ProjectCrossProjectDateRuleBindings
+	replace        planningcontract.ReplaceProjectCrossProjectDateRuleBindingsInput
 	createRequest  configmodel.CreateProjectInput
 	previewRequest configmodel.CreateProjectInput
 }
@@ -37,13 +37,13 @@ func (s *projectCrossProjectDateRuleBindingsTestStore) ResolveApplicationToken(c
 	return (&applicationHTTPTestStore{}).ResolveApplicationToken(ctx, token)
 }
 
-func (s *projectCrossProjectDateRuleBindingsTestStore) ProjectCrossProjectDateRuleBindings(_ context.Context, actor planningkit.Actor, projectID string) (planningkit.ProjectCrossProjectDateRuleBindings, error) {
+func (s *projectCrossProjectDateRuleBindingsTestStore) ProjectCrossProjectDateRuleBindings(_ context.Context, actor planningcontract.Actor, projectID string) (planningcontract.ProjectCrossProjectDateRuleBindings, error) {
 	s.planningActor, s.project = actor, projectID
 	s.readCalls++
 	return s.state, s.err
 }
 
-func (s *projectCrossProjectDateRuleBindingsTestStore) ReplaceProjectCrossProjectDateRuleBindings(_ context.Context, actor planningkit.Actor, projectID string, input planningkit.ReplaceProjectCrossProjectDateRuleBindingsInput) (planningkit.ProjectCrossProjectDateRuleBindings, error) {
+func (s *projectCrossProjectDateRuleBindingsTestStore) ReplaceProjectCrossProjectDateRuleBindings(_ context.Context, actor planningcontract.Actor, projectID string, input planningcontract.ReplaceProjectCrossProjectDateRuleBindingsInput) (planningcontract.ProjectCrossProjectDateRuleBindings, error) {
 	s.planningActor, s.project, s.replace = actor, projectID, input
 	s.replaceCalls++
 	return s.state, s.err
@@ -69,11 +69,11 @@ const testProjectDateRuleBindingJSON = `{"workflowId":"work","key":"upstream","p
 func TestProjectCrossProjectDateRuleBindingsHTTP(t *testing.T) {
 	t.Parallel()
 	data := &projectCrossProjectDateRuleBindingsTestStore{
-		state: planningkit.ProjectCrossProjectDateRuleBindings{
+		state: planningcontract.ProjectCrossProjectDateRuleBindings{
 			Revision: 2, ConfigRevision: 6,
-			Bindings:    []planningkit.CrossProjectDateRuleBinding{},
-			Slots:       []planningkit.ProjectCrossProjectDateRuleSlot{{WorkflowID: "work", Key: "upstream"}},
-			Unavailable: []planningkit.ProjectCrossProjectDateRuleSlot{{WorkflowID: "work", Key: "upstream"}},
+			Bindings:    []planningcontract.CrossProjectDateRuleBinding{},
+			Slots:       []planningcontract.ProjectCrossProjectDateRuleSlot{{WorkflowID: "work", Key: "upstream"}},
+			Unavailable: []planningcontract.ProjectCrossProjectDateRuleSlot{{WorkflowID: "work", Key: "upstream"}},
 		},
 	}
 	server := testServer(t, data)
@@ -124,12 +124,12 @@ func TestProjectCrossProjectDateRuleBindingsHTTP(t *testing.T) {
 	}
 	const input = `{"expectedRevision":2,"expectedConfigRevision":6,"bindings":[` + testProjectDateRuleBindingJSON + `]}`
 	response := request(http.MethodPut, testToken, input)
-	binding := planningkit.CrossProjectDateRuleBinding{WorkflowID: "work", Key: "upstream", CrossProjectPlanEndpoint: planningkit.CrossProjectPlanEndpoint{
+	binding := planningcontract.CrossProjectDateRuleBinding{WorkflowID: "work", Key: "upstream", CrossProjectPlanEndpoint: planningcontract.CrossProjectPlanEndpoint{
 		ProjectID: "peer", RootRecordID: httpTestPeerRecordID, ActivityID: "node:" + httpTestPeerRecordID + ":confirm",
 	}}
 	if response.Code != http.StatusOK || data.replaceCalls != 1 || data.replace.ExpectedRevision != 2 ||
 		data.replace.ExpectedConfigRevision == nil || *data.replace.ExpectedConfigRevision != 6 ||
-		!slices.Equal(data.replace.Bindings, []planningkit.CrossProjectDateRuleBinding{binding}) {
+		!slices.Equal(data.replace.Bindings, []planningcontract.CrossProjectDateRuleBinding{binding}) {
 		t.Fatalf("unexpected replacement: %d %s, %+v", response.Code, response.Body, data.replace)
 	}
 	response = request(http.MethodPut, testToken, `{"expectedRevision":2,"bindings":[]}`)
@@ -146,8 +146,8 @@ func TestProjectCrossProjectDateRuleBindingsHTTP(t *testing.T) {
 func TestProjectCreationCrossProjectDateRuleBindingsHTTP(t *testing.T) {
 	t.Parallel()
 	data := &projectCrossProjectDateRuleBindingsTestStore{
-		state: planningkit.ProjectCrossProjectDateRuleBindings{
-			Slots: []planningkit.ProjectCrossProjectDateRuleSlot{{WorkflowID: "work", Key: "upstream"}},
+		state: planningcontract.ProjectCrossProjectDateRuleBindings{
+			Slots: []planningcontract.ProjectCrossProjectDateRuleSlot{{WorkflowID: "work", Key: "upstream"}},
 		},
 	}
 	server := testServer(t, data)
@@ -169,12 +169,12 @@ func TestProjectCreationCrossProjectDateRuleBindingsHTTP(t *testing.T) {
 		}
 	}
 	// A legal set with long identifiers can exceed the old project request limit.
-	bindings := make([]planningkit.CrossProjectDateRuleBinding, 128)
+	bindings := make([]planningcontract.CrossProjectDateRuleBinding, 128)
 	peerID, rootID := strings.Repeat("p", 128), httpTestPeerRecordID
 	for i := range bindings {
-		bindings[i] = planningkit.CrossProjectDateRuleBinding{
+		bindings[i] = planningcontract.CrossProjectDateRuleBinding{
 			WorkflowID: fmt.Sprintf("%s%03d", strings.Repeat("w", 125), i/16), Key: fmt.Sprintf("%s%03d", strings.Repeat("k", 125), i%16),
-			CrossProjectPlanEndpoint: planningkit.CrossProjectPlanEndpoint{ProjectID: peerID, RootRecordID: rootID, ActivityID: "node:" + rootID + ":" + strings.Repeat("n", 128)},
+			CrossProjectPlanEndpoint: planningcontract.CrossProjectPlanEndpoint{ProjectID: peerID, RootRecordID: rootID, ActivityID: "node:" + rootID + ":" + strings.Repeat("n", 128)},
 		}
 	}
 	requestBody := configmodel.CreateProjectInput{Name: "Example", SpaceID: "space-a", CrossProjectDateRuleBindings: bindings}

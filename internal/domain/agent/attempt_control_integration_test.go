@@ -10,7 +10,7 @@ import (
 
 	"github.com/google/uuid"
 
-	"ones.local/backend/internal/authz"
+	"ones.local/backend/internal/kernel/authz"
 	"ones.local/backend/internal/platform/errs"
 )
 

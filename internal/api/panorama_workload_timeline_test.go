@@ -10,10 +10,10 @@ import (
 	"testing"
 
 	panoramaapi "ones.local/backend/internal/api/panorama"
-	"ones.local/backend/internal/authz"
+	querypanorama "ones.local/backend/internal/app/query/panorama"
+	"ones.local/backend/internal/contracts/viewscontract"
+	"ones.local/backend/internal/kernel/authz"
 	"ones.local/backend/internal/platform/errs"
-	querypanorama "ones.local/backend/internal/query/panorama"
-	"ones.local/backend/internal/viewskit"
 )
 
 type panoramaWorkloadTimelineHTTPStore struct {
@@ -263,13 +263,13 @@ func TestPanoramaWorkloadRequestAcceptsMaximumNodeFilters(t *testing.T) {
 		nodes[index] = longID(index)
 	}
 	queryFilters := make([]querypanorama.WorkloadTimelineNodeFilter, 20)
-	filters := make([]viewskit.PanoramaWorkloadTimelineNodeFilter, 20)
-	sources := make([]viewskit.PanoramaViewSource, len(filters))
+	filters := make([]viewscontract.PanoramaWorkloadTimelineNodeFilter, 20)
+	sources := make([]viewscontract.PanoramaViewSource, len(filters))
 	for index := range filters {
 		id := longID(index)
 		queryFilters[index] = querypanorama.WorkloadTimelineNodeFilter{ProjectID: id, TypeID: id, NodeIDs: nodes}
-		filters[index] = viewskit.PanoramaWorkloadTimelineNodeFilter{ProjectID: id, TypeID: id, NodeIDs: nodes}
-		sources[index] = viewskit.PanoramaViewSource{ProjectID: id, TypeID: id}
+		filters[index] = viewscontract.PanoramaWorkloadTimelineNodeFilter{ProjectID: id, TypeID: id, NodeIDs: nodes}
+		sources[index] = viewscontract.PanoramaViewSource{ProjectID: id, TypeID: id}
 	}
 	body := func(value any) string {
 		t.Helper()
@@ -292,10 +292,10 @@ func TestPanoramaWorkloadRequestAcceptsMaximumNodeFilters(t *testing.T) {
 	}
 	view := &panoramaQueryTestStore{}
 	server := testServer(t, view)
-	viewInput := viewskit.PanoramaViewInput{Name: "Full timeline", SpaceID: "space", Visibility: "private", Sources: sources,
-		WorkloadTimelineDefaults: &viewskit.PanoramaWorkloadTimelineDefaults{NodeFilters: filters}}
+	viewInput := viewscontract.PanoramaViewInput{Name: "Full timeline", SpaceID: "space", Visibility: "private", Sources: sources,
+		WorkloadTimelineDefaults: &viewscontract.PanoramaWorkloadTimelineDefaults{NodeFilters: filters}}
 	sendPanoramaMetricRequest(t, server, http.MethodPost, "/open/v1/panorama-views", body(viewInput), testToken, http.StatusCreated)
-	viewEdit := viewskit.PanoramaViewEditInput{Revision: testPanoramaSettingsToken, WorkloadTimelineDefaults: viewInput.WorkloadTimelineDefaults}
+	viewEdit := viewscontract.PanoramaViewEditInput{Revision: testPanoramaSettingsToken, WorkloadTimelineDefaults: viewInput.WorkloadTimelineDefaults}
 	sendPanoramaMetricRequest(t, server, http.MethodPut, testPanoramaMetricView, body(viewEdit), testToken, http.StatusOK)
 	if saved := view.editInput.WorkloadTimelineDefaults; saved == nil || len(saved.NodeFilters) != 20 || len(saved.NodeFilters[19].NodeIDs) != 100 {
 		t.Fatal("view save lost max-sized node filters")

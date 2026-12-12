@@ -8,12 +8,12 @@ import (
 	"strings"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestFieldHelpTextOnPostgres(t *testing.T) {
@@ -46,9 +46,9 @@ func TestFieldHelpTextOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = repo.Definition.SetProjectMember(ctx, definitionActorForTest(admin), project.ID, editor.MemberID, "editor")
 	must(t, err)
-	item, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemkit.CreateWorkItemInput{TypeID: "bug", Title: "验证说明"}, "")
+	item, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemcontract.CreateWorkItemInput{TypeID: "bug", Title: "验证说明"}, "")
 	must(t, err)
-	assigned, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemkit.CreateWorkItemInput{
+	assigned, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemcontract.CreateWorkItemInput{
 		TypeID: "bug", Title: "角色授权说明", RoleAssignments: map[string][]string{"qa": {editor.MemberID}},
 	}, "")
 	must(t, err)
@@ -59,7 +59,7 @@ func TestFieldHelpTextOnPostgres(t *testing.T) {
 		must(t, err)
 		detail, err := repo.WorkItems.RecordDetailForm(ctx, workItemActor(editor), project.ID, item.ID)
 		must(t, err)
-		for _, form := range []workitemkit.RecordForm{create, detail} {
+		for _, form := range []workitemcontract.RecordForm{create, detail} {
 			if len(form.Fields) != 1 || form.Fields[0].ID != "priority" || form.Fields[0].HelpText != expected {
 				t.Fatalf("form returned the wrong field metadata: %+v", form.Fields)
 			}
@@ -72,7 +72,7 @@ func TestFieldHelpTextOnPostgres(t *testing.T) {
 		}
 		schema, err := repo.WorkItems.ProjectRecordSchema(ctx, workItemActor(editor), project.ID)
 		must(t, err)
-		index := slices.IndexFunc(schema.Types, func(kind workitemkit.RecordSchemaType) bool { return kind.ID == "bug" })
+		index := slices.IndexFunc(schema.Types, func(kind workitemcontract.RecordSchemaType) bool { return kind.ID == "bug" })
 		if index < 0 {
 			t.Fatalf("bug type missing from projected schema: %+v", schema.Types)
 		}

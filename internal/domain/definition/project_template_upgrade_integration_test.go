@@ -7,14 +7,14 @@ import (
 	"slices"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/definitioncontract"
+	"ones.local/backend/internal/contracts/viewscontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/viewskit"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestBatchProjectTemplateUpgradeOnPostgres(t *testing.T) {
@@ -47,7 +47,7 @@ func TestBatchProjectTemplateUpgradeOnPostgres(t *testing.T) {
 		return release
 	}
 	first := release(1, definition)
-	newProject := func(name string) definitionkit.Project {
+	newProject := func(name string) definitioncontract.Project {
 		t.Helper()
 		project, err := repo.Definition.CreateProject(ctx, definitionActorForTest(admin), configmodel.CreateProjectInput{
 			Name: name, SpaceID: space.ID, TemplateID: template.ID, TemplateRevision: first.Revision,
@@ -74,7 +74,7 @@ func TestBatchProjectTemplateUpgradeOnPostgres(t *testing.T) {
 		Revision: saved.Revision, BaseProjectRevision: saved.BaseProjectRevision,
 	})
 	must(t, err)
-	existing, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), local.ID, workitemkit.CreateWorkItemInput{
+	existing, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), local.ID, workitemcontract.CreateWorkItemInput{
 		TypeID: "issue", Title: "已有工作项", Values: map[string]json.RawMessage{"note": json.RawMessage(`"历史记录"`)},
 	}, "")
 	must(t, err)
@@ -118,7 +118,7 @@ func TestBatchProjectTemplateUpgradeOnPostgres(t *testing.T) {
 	if applied.Projects[0].Status != "drafted" || applied.Projects[1].Status != "published" {
 		t.Fatalf("wrong upgrade results: %+v", applied)
 	}
-	checkVersion := func(project definitionkit.Project, want int64) {
+	checkVersion := func(project definitioncontract.Project, want int64) {
 		t.Helper()
 		var have int64
 		must(t, db.QueryRowContext(ctx, `SELECT template_revision FROM projects WHERE (tenant_id,id)=($1,$2)`,
@@ -195,9 +195,9 @@ func TestProjectTemplateUpgradeSharedViewOwnershipOnPostgres(t *testing.T) {
 	must(t, err)
 	inherited, err := readTemplateViews(ctx, repo, testSubject(owner), project.ID)
 	must(t, err)
-	getInherited := func(name string) viewskit.SavedView {
+	getInherited := func(name string) viewscontract.SavedView {
 		t.Helper()
-		index := slices.IndexFunc(inherited, func(view viewskit.SavedView) bool { return view.Name == name })
+		index := slices.IndexFunc(inherited, func(view viewscontract.SavedView) bool { return view.Name == name })
 		if index < 0 {
 			t.Fatalf("inherited view %q missing: %+v", name, inherited)
 		}
@@ -209,7 +209,7 @@ func TestProjectTemplateUpgradeSharedViewOwnershipOnPostgres(t *testing.T) {
 	assertCatalogSearchTitle(t, db, owner.TenantID, project.ID, "view", customized.ID, customized.Name)
 	edit := customized.ViewInput
 	edit.Name = "项目改名后的模板视图"
-	customized, err = repo.Views.UpdateView(ctx, viewActor(owner), project.ID, customized.ID, viewskit.ProjectViewEditInput{ViewInput: edit, Revision: customized.SettingsRevision})
+	customized, err = repo.Views.UpdateView(ctx, viewActor(owner), project.ID, customized.ID, viewscontract.ProjectViewEditInput{ViewInput: edit, Revision: customized.SettingsRevision})
 	must(t, err)
 	local, err := repo.Views.CreateView(ctx, viewActor(owner), project.ID, configmodel.ViewInput{
 		Name: "项目自己新建的共享视图", Visibility: "shared", TypeID: "issue", Mode: "list", Search: "本地关键词",
@@ -261,7 +261,7 @@ func TestProjectTemplateUpgradeSharedViewOwnershipOnPostgres(t *testing.T) {
 		Revision: draft.Revision, BaseProjectRevision: draft.BaseProjectRevision, PreviewHash: confirmation.PreviewHash,
 	})
 	must(t, err)
-	for _, expected := range []viewskit.SavedView{local, customized} {
+	for _, expected := range []viewscontract.SavedView{local, customized} {
 		actual, err := readTemplateView(ctx, repo, testSubject(owner), project.ID, expected.ID)
 		must(t, err)
 		expectedInput := expected.ViewInput
@@ -279,7 +279,7 @@ func TestProjectTemplateUpgradeSharedViewOwnershipOnPostgres(t *testing.T) {
 	must(t, err)
 	added := getInherited(addition.Name)
 	assertCatalogSearchTitle(t, db, owner.TenantID, project.ID, "view", added.ID, added.Name)
-	recycled, err := repo.Views.ViewRecycleBin(ctx, viewActor(owner), project.ID, workitemkit.RecordPageQuery{})
+	recycled, err := repo.Views.ViewRecycleBin(ctx, viewActor(owner), project.ID, workitemcontract.RecordPageQuery{})
 	must(t, err)
 	if len(recycled.Items) != 1 || recycled.Items[0].ID != obsolete.ID {
 		t.Fatalf("upgrade should recycle only the unchanged removed template view: %+v", recycled.Items)

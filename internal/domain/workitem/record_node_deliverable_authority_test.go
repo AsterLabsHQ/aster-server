@@ -6,10 +6,10 @@ import (
 	"errors"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
-	"ones.local/backend/internal/eventkit"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
+	"ones.local/backend/internal/kernel/events"
 	"ones.local/backend/internal/platform/errs"
-	"ones.local/backend/internal/workitemkit"
 )
 
 func TestDeliverableNodeCompletionBindsCurrentAttempt(t *testing.T) {
@@ -79,14 +79,14 @@ func TestDeliverableNodeEventAuditOnlyAttestsItsCompletionAndActivations(t *test
 	}
 	activated := []configmodel.RecordNodeAttempt{{NodeID: "handoff", Attempt: 1, State: nodeActive}}
 	audit := command.completionAudit(before, mutation, activated)
-	ctx := workitemkit.WithDeliverableNodeAudit(t.Context(), audit)
+	ctx := workitemcontract.WithDeliverableNodeAudit(t.Context(), audit)
 	completed := map[string]any{"workflowId": before.WorkflowID, "nodeId": "proof", "attempt": 2, "completionTrigger": "deliverables"}
 	opened := map[string]any{"workflowId": before.WorkflowID, "nodeId": "handoff", "attempt": 1}
 	status := map[string]any{"previousStatus": before.Status, "status": mutation.record.Status}
 	assert := func(ctx context.Context, tx *sql.Tx, event string, resource ProjectEventResource, data any, allowed bool) {
 		t.Helper()
-		got, requestID, err := workitemkit.DeliverableNodeEventAttribution(ctx, tx, actor.TenantID(), actor.MemberID(), actor.IsApplication(),
-			projectID, event, resource, data, eventkit.ProjectEventActor{Kind: "member"}, "")
+		got, requestID, err := workitemcontract.DeliverableNodeEventAttribution(ctx, tx, actor.TenantID(), actor.MemberID(), actor.IsApplication(),
+			projectID, event, resource, data, events.ProjectEventActor{Kind: "member"}, "")
 		if !allowed {
 			if err == nil {
 				t.Fatalf("an unrelated event was attested: %s %v", event, resource)
@@ -106,8 +106,8 @@ func TestDeliverableNodeEventAuditOnlyAttestsItsCompletionAndActivations(t *test
 	assert(ctx, tx, "work_item.node_completed", recordResource(before), completed, false)
 
 	dependent := Record{ID: "dependent", WorkflowID: "next-workflow", Revision: 3}
-	wake := workitemkit.WithDeliverableNodeWakeAudit(t.Context(), command.auditScope())
-	wake = workitemkit.BindDeliverableWakeActivationAudit(wake, tx, actor.TenantID(), actor.MemberID(), actor.IsApplication(), projectID, dependent, activated)
+	wake := workitemcontract.WithDeliverableNodeWakeAudit(t.Context(), command.auditScope())
+	wake = workitemcontract.BindDeliverableWakeActivationAudit(wake, tx, actor.TenantID(), actor.MemberID(), actor.IsApplication(), projectID, dependent, activated)
 	dependentOpened := map[string]any{"workflowId": dependent.WorkflowID, "nodeId": "handoff", "attempt": 1}
 	assert(wake, tx, "work_item.node_activated", recordResource(dependent), dependentOpened, true)
 	assert(wake, tx, "work_item.node_completed", recordResource(dependent), completed, false)
