@@ -367,7 +367,7 @@ func rejectNestedGoModules(root string) error {
 
 func classifyPackage(path string) (packagePolicy, bool) {
 	switch path {
-	case "internal/testworld/projectfixture", "internal/testworld/attachmentfixture":
+	case "internal/testworld/projectfixture", "internal/testworld/attachmentfixture", "internal/testworld/mediafixture":
 		return packagePolicy{role: testSupportPackage, sql: SQLUnmanaged}, true
 	case testSupportPath, "internal/testworld/pgfixture", "internal/testworld/openplatformfixture", "internal/testworld/searchfixture", "internal/testworld/panoramafixture", "internal/testworld/metricsfixture", "internal/testworld/planningfixture", "internal/testworld/reviewfixture", "internal/testworld/workitemqueryfixture", "internal/testworld/workitemfixture", "internal/testworld/notificationfixture", "internal/testworld/identityfixture", "internal/testworld/automationfixture", "internal/testworld/crossspacefixture", "internal/testworld/importexportfixture", "internal/testworld/definitionfixture", "internal/testworld/viewsfixture":
 		return packagePolicy{role: testSupportPackage, sql: SQLUnmanaged}, true
