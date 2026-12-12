@@ -156,6 +156,14 @@ func captureAccessLogMember(ctx context.Context, tenantID, memberID string) {
 	state.actor = appendAccessLogIdentifier(state.actor, "tenant_id", tenantID)
 }
 
+func captureAccessLogRuntime(ctx context.Context, tenantID, runtimeID string) {
+	if state := currentRequestAccessLog(ctx); state != nil {
+		state.actor = []slog.Attr{slog.String("actor_kind", "runtime")}
+		state.actor = appendAccessLogIdentifier(state.actor, "runtime_id", runtimeID)
+		state.actor = appendAccessLogIdentifier(state.actor, "tenant_id", tenantID)
+	}
+}
+
 func captureAccessLogInstallation(ctx context.Context, tenantID, appID, installationID string) {
 	state := currentRequestAccessLog(ctx)
 	if state == nil {

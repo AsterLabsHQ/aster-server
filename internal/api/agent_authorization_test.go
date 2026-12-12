@@ -29,9 +29,6 @@ func TestAgentTokenDeniedAtEveryNonReadMemberRoute(t *testing.T) {
 	}
 	parameter := regexp.MustCompile(`\{[^}]+\}`)
 	for _, entry := range AuthorizationHTTPEntries() {
-		if entry.Credentials&(authz.CredentialAgentRun|authz.CredentialAgentRuntime) != 0 {
-			t.Errorf("unexpected agent credential on %s %s", entry.Method, entry.Path)
-		}
 		if !entry.Credentials.Allows(authz.CredentialMemberToken) || agentTokenRead(entry) {
 			continue
 		}
@@ -43,6 +40,27 @@ func TestAgentTokenDeniedAtEveryNonReadMemberRoute(t *testing.T) {
 		if response.Code != http.StatusForbidden || !strings.Contains(response.Body.String(), `"code":"agent_token_read_only"`) {
 			t.Errorf("%s %s: HTTP %d %s", entry.Method, entry.Path, response.Code, response.Body)
 		}
+	}
+}
+
+func TestAgentRuntimeCredentialBoundaries(t *testing.T) {
+	const base = "/open/v1/agent-runtime/v1"
+	const attempt = base + "/projects/{projectId}/runs/{runId}/attempts/{attempt}"
+	want := map[string]string{
+		base + "/register": "POST", base + "/heartbeat": "POST", base + "/claim": "POST",
+		attempt: "GET", attempt + "/start": "POST", attempt + "/token:rotate": "POST", attempt + "/heartbeat": "POST",
+	}
+	for _, entry := range AuthorizationHTTPEntries() {
+		if entry.Credentials&(authz.CredentialAgentRun|authz.CredentialAgentRuntime) == 0 {
+			continue
+		}
+		if entry.Credentials != authz.CredentialAgentRuntime || want[entry.Path] != entry.Method {
+			t.Errorf("unexpected agent credentials %v on %s %s", entry.Credentials.Names(), entry.Method, entry.Path)
+		}
+		delete(want, entry.Path)
+	}
+	if len(want) != 0 {
+		t.Errorf("missing runtime-only routes: %v", want)
 	}
 }
 

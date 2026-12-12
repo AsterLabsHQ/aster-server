@@ -129,6 +129,9 @@ func (s *Service) Publish(ctx context.Context, cmd Command, agentID string, inpu
 			current_version=EXCLUDED.current_version,enabled=EXCLUDED.enabled,revision=agents.revision+1,
 			max_parallel=EXCLUDED.max_parallel,max_seconds=EXCLUDED.max_seconds RETURNING revision`,
 			tenantID, agentID, version, input.Enabled, input.MaxParallel, input.MaxSeconds).Scan(&revision)
+		if err == nil && version > 1 {
+			err = shortenDeadlines(ctx, tx, tenantID, agentID, input.MaxSeconds)
+		}
 		return Result{ID: agentID, Revision: revision, Version: version, Digest: hex.EncodeToString(digest)}, err
 	})
 	return out, err

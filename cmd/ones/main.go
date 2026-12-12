@@ -319,7 +319,7 @@ func run(args []string) (runErr error) {
 		workItems := api.NewWorkItemService(txManager, crossSpace.Hooks())
 		imports := api.NewImportExportService(txManager, workItems, crossSpace.Hooks())
 		planningService.BindWorkItemWriter(workItems.Writer())
-		stopWorkers := startWorkflowJobs(processContext, cfg.Worker, planningService, crossSpace, definitions, imports, nodecomplete.New(txManager, workItems), identities)
+		stopWorkers := startWorkflowJobs(processContext, cfg.Worker, planningService, crossSpace, definitions, imports, nodecomplete.New(txManager, workItems), identities, agent.NewService(txManager))
 		<-processContext.Done()
 		stopWorkers()
 		return nil
@@ -490,7 +490,7 @@ func serve(txManager *platformdb.TxManager, identities *identity.Service, crossS
 		kratos.StopTimeout(gracefulStopTimeout(cfg.HTTP.Timeout)),
 	}
 	if cfg.Serve.InlineWorkflowJobs {
-		stopRaw := startWorkflowJobs(context.Background(), cfg.Worker, planningService, crossSpace, definitions, imports, nodecomplete.New(txManager, workItems), identities)
+		stopRaw := startWorkflowJobs(context.Background(), cfg.Worker, planningService, crossSpace, definitions, imports, nodecomplete.New(txManager, workItems), identities, agent.NewService(txManager))
 		var stopOnce sync.Once
 		stopWorkers := func() { stopOnce.Do(stopRaw) }
 		defer stopWorkers()

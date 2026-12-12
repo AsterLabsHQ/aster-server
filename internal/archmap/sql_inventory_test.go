@@ -46,7 +46,7 @@ func TestActiveSQLInventory(t *testing.T) {
 	if inventory.SQLFile != ActiveBaselineSQL {
 		t.Fatalf("active inventory uses %q, want %q", inventory.SQLFile, ActiveBaselineSQL)
 	}
-	if counts.Tables != 195 || counts.Functions != 62 || counts.Triggers != 44 || counts.ForeignKeys != 414 ||
+	if counts.Tables != 196 || counts.Functions != 62 || counts.Triggers != 44 || counts.ForeignKeys != 415 ||
 		!reflect.DeepEqual(counts.TriggerTier, map[string]int{"A": 20, "B": 24, "C": 0}) ||
 		inventory.Ledger.Name != "schema_migrations" {
 		t.Fatalf("unexpected PostgreSQL inventory: %+v", counts)

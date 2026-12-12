@@ -10,6 +10,11 @@ HTTP credentials control entry to the handler. Domain policies control which obj
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | agent_run | read | work_item | member | — | Direct human project member with current work item visibility | retained | concealed | Recheck parent visibility on every page. Only the triggering member can see the manual instruction |
 | agent_run | start | work_item | member | — | Direct human project editor or administrator and an eligible agent with work item access | active | forbidden | Recheck permissions on manual retries. Execute requires the agent to be the sole assignee. Record rejected assignments and mentions as failed runs |
+| agent_runtime | claim | tenant | runtime | — | Registered runtime bound to a compatible queued run | active | forbidden | Check organization and agent capacity in the claim transaction. Only replay a still valid claim to the same instance |
+| agent_runtime | execute | tenant | runtime | — | Current owner of a live attempt | active | concealed | Lock and recheck the runtime, attempt and lease before starting, rotating or renewing. Never replay a run credential |
+| agent_runtime | heartbeat | tenant | runtime | — | Registered runtime instance with current credential | active | forbidden | Recheck the runtime and return stop instructions for reported attempts. Never acquire or renew ownership from a report |
+| agent_runtime | inspect | tenant | runtime | — | Registered owner of this exact attempt | retained | concealed | Recheck the registered instance and key epoch. Return status only, without secrets, business input or successor attempts |
+| agent_runtime | register | tenant | runtime | — | Active runtime credential for this organization | active | forbidden | Lock the runtime and bind one instance to its current key epoch. Registration cannot take over another instance |
 | application | manage | tenant | member | — | Current tenant administrator, with separate installation and scope checks | active or retained as applicable | forbidden | Registration, installation approval, rotation and uninstall validate current state |
 | application_project_grant | manage | project | member | — | Current tenant and direct project administrator, with the active installation in that tenant | active installation and project | forbidden | Lock the directory, linked actor account and tenant grant before the project and installation. Removing access revokes dependent subscriptions |
 | automation_rule | manage | project | member | — | Current direct project administrator | active | forbidden | Management identity does not confer runtime installation authority |
@@ -126,7 +131,7 @@ HTTP credentials control entry to the handler. Domain policies control which obj
 
 ## HTTP entries
 
-Only entries marked `member-token (human or agent)` accept agent member tokens. Other `member-token` entries require a human. Agent reads still require normal resource permissions. Runtime and run credentials are reserved and have no HTTP entries.
+Only entries marked `member-token (human or agent)` accept agent member tokens. Other `member-token` entries require a human. Agent reads still require normal resource permissions. Runtime credentials are accepted only on the HTTPS runtime control routes. Run credentials have no HTTP entries.
 
 | Method | Path | Entry class | Allowed credentials | Installation scope alternatives |
 | --- | --- | --- | --- | --- |
@@ -142,6 +147,13 @@ Only entries marked `member-token (human or agent)` accept agent member tokens. 
 | DELETE | `/open/v1/account/session` | account-session | account-session | — |
 | GET | `/open/v1/account/session` | account-session | account-session | — |
 | POST | `/open/v1/account/session` | credential-exchange | password | — |
+| POST | `/open/v1/agent-runtime/v1/claim` | agent-runtime | agent-runtime | — |
+| POST | `/open/v1/agent-runtime/v1/heartbeat` | agent-runtime | agent-runtime | — |
+| GET | `/open/v1/agent-runtime/v1/projects/{projectId}/runs/{runId}/attempts/{attempt}` | agent-runtime | agent-runtime | — |
+| POST | `/open/v1/agent-runtime/v1/projects/{projectId}/runs/{runId}/attempts/{attempt}/heartbeat` | agent-runtime | agent-runtime | — |
+| POST | `/open/v1/agent-runtime/v1/projects/{projectId}/runs/{runId}/attempts/{attempt}/start` | agent-runtime | agent-runtime | — |
+| POST | `/open/v1/agent-runtime/v1/projects/{projectId}/runs/{runId}/attempts/{attempt}/token:rotate` | agent-runtime | agent-runtime | — |
+| POST | `/open/v1/agent-runtime/v1/register` | agent-runtime | agent-runtime | — |
 | GET | `/open/v1/application-installations` | member-only | member-session, member-token | — |
 | POST | `/open/v1/application-installations` | member-only | member-session, member-token | — |
 | DELETE | `/open/v1/application-installations/{installationId}` | member-only | member-session, member-token | — |
@@ -590,6 +602,7 @@ Only entries marked `member-token (human or agent)` accept agent member tokens. 
 
 | Worker | Trust boundary |
 | --- | --- |
+| `CleanupExpiredAgentRuns` | Retire expired runtime attempts and time out agent runs in bounded batches |
 | `CleanupExpiredMemberSessions` | Delete only expired member sessions using a bounded maintenance batch |
 | `CleanupExpiredRecordImports` | Release expired imports and remove expired preview payloads using a bounded maintenance batch |
 | `RunNextCrossProjectNodeStart` | Reconcile plan work against current cross-project scheduling authority |

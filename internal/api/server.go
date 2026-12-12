@@ -281,7 +281,9 @@ func (s service) authorizeAuthenticated(
 			err = identityapi.ErrUnauthenticated
 		}
 		var authenticated authenticatedHTTPRequest
-		if err == nil {
+		if err == nil && entry.Credentials == authz.CredentialAgentRuntime {
+			authenticated, err = s.authenticateRuntime(ctx, ctx.Request(), site.TenantID)
+		} else if err == nil {
 			authenticated, err = s.authenticate(ctx, ctx.Request(), site.TenantID)
 		}
 		subject := authenticated.subject
@@ -290,6 +292,9 @@ func (s service) authorizeAuthenticated(
 		}
 		if errors.Is(err, identityapi.ErrUnauthenticated) {
 			ctx.Response().Header().Set("WWW-Authenticate", "Bearer")
+			if entry.Credentials == authz.CredentialAgentRuntime {
+				return writeError(ctx, http.StatusUnauthorized, "unauthenticated", "a valid runtime credential is required")
+			}
 			return writeError(ctx, http.StatusUnauthorized, "unauthenticated", "a valid session or bearer credential is required")
 		}
 		if err != nil {
@@ -297,10 +302,13 @@ func (s service) authorizeAuthenticated(
 		}
 		authenticated.requestID = requestID
 		authenticated.origin = site.Origin
-		if subject.Kind() == authz.Installation {
+		switch subject.Kind() {
+		case authz.Installation:
 			captureAccessLogInstallation(ctx, subject.TenantID(), subject.ApplicationID(), subject.InstallationID())
-		} else {
+		case authz.Member:
 			captureAccessLogMember(ctx, subject.TenantID(), subject.MemberID())
+		case authz.Runtime:
+			captureAccessLogRuntime(ctx, subject.TenantID(), subject.RuntimeID())
 		}
 		allowed := entry.AllowsSubject(subject, authenticated.credential)
 		if !allowed && authenticated.credential == authz.CredentialInstallationToken {
@@ -345,6 +353,7 @@ type authenticatedHTTPRequest struct {
 	bearer       authz.InstallationBearer
 	credential   authz.CredentialSet
 	sessionToken string
+	runtimeEpoch int64
 	requestID    string
 }
 

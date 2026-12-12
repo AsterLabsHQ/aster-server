@@ -143,6 +143,11 @@ func transitionTx(ctx context.Context, tx *sql.Tx, tenantID string, run Run, to,
 	if err != nil {
 		return Run{}, err
 	}
+	if (run.Status == "claimed" || run.Status == "running") && to != "running" {
+		if err = retireAttempt(ctx, tx, tenantID, run, reason); err != nil {
+			return Run{}, err
+		}
+	}
 	run.Status, run.Reason = to, reason
 	if err = appendState(ctx, tx, tenantID, run); err != nil {
 		return Run{}, err

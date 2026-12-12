@@ -34,6 +34,10 @@ type identityWorkflowWorker interface {
 	CleanupExpiredMemberSessions(context.Context) (int64, error)
 }
 
+type agentWorkflowWorker interface {
+	CleanupExpiredAgentRuns(context.Context) (int64, error)
+}
+
 func workerRunnerConfig(cfg platformconfig.WorkerConfig) jobs.RunnerConfig {
 	return jobs.RunnerConfig{
 		AttemptTimeout: cfg.AttemptTimeout, PollInterval: cfg.PollInterval, ShutdownTimeout: cfg.ShutdownTimeout,
@@ -42,7 +46,7 @@ func workerRunnerConfig(cfg platformconfig.WorkerConfig) jobs.RunnerConfig {
 
 func startWorkflowJobs(parent context.Context, cfg platformconfig.WorkerConfig, planning planningWorkflowWorker,
 	crossSpace crossSpaceWorkflowWorker, definitions definitionWorkflowWorker, imports recordImportWorker,
-	workItems workItemWorkflowWorker, identities identityWorkflowWorker,
+	workItems workItemWorkflowWorker, identities identityWorkflowWorker, agents agentWorkflowWorker,
 ) func() {
 	group := jobs.Start(parent, workerRunnerConfig(cfg),
 		jobs.Queue{Name: "cross_project_node_start", Run: planning.RunNextCrossProjectNodeStart},
@@ -53,6 +57,7 @@ func startWorkflowJobs(parent context.Context, cfg platformconfig.WorkerConfig, 
 		jobs.Queue{Name: "record_node_intent", Run: workItems.RunNextRecordNodeIntent},
 		jobs.Periodic("record_import_expiry", time.Minute, imports.CleanupExpiredRecordImports),
 		jobs.Periodic("member_session_expiry", time.Minute, identities.CleanupExpiredMemberSessions),
+		jobs.Periodic("agent_run_expiry", 5*time.Second, agents.CleanupExpiredAgentRuns),
 	)
 	return group.Stop
 }

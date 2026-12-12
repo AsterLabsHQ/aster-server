@@ -2,20 +2,20 @@
 version: 1
 baseline: 0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5
 sql_file: internal/platform/schema/migrations/0001_baseline.sql
-sql_sha256: 231b1998f015345c43e3b2fb8ca4b8b15fc761e183f259bc9dffb5c67a45d382
+sql_sha256: 42382f145af97984bf2854f94291e984f73ff553320e904a1db37991585ae94f
 tier_policy:
   A: 单表技术约束，保留在数据库层
   B: 授权、时间戳或版本安全护栏，写路径收敛前保留
   C: 跨域副作用或跨域语义投影，随对应切片移入用例或事件层
 counts:
-  application_tables: 195
+  application_tables: 196
   functions: 62
   triggers: 44
   trigger_tiers:
     A: 20
     B: 24
     C: 0
-  foreign_keys: 414
+  foreign_keys: 415
   cross_domain_foreign_keys: 220
   foreign_keys_with_mutating_action: 103
 tables:
@@ -34,30 +34,33 @@ tables:
   - name: account_setups
     owner: identity
     source: internal/platform/schema/migrations/0001_baseline.sql:3954
+  - name: agent_attempts
+    owner: agent
+    source: internal/platform/schema/migrations/0001_baseline.sql:7171
   - name: agent_audits
     owner: agent
-    source: internal/platform/schema/migrations/0001_baseline.sql:7083
+    source: internal/platform/schema/migrations/0001_baseline.sql:7085
   - name: agent_configs
     owner: agent
-    source: internal/platform/schema/migrations/0001_baseline.sql:7038
+    source: internal/platform/schema/migrations/0001_baseline.sql:7040
   - name: agent_limits
     owner: agent
     source: internal/platform/schema/migrations/0001_baseline.sql:7016
   - name: agent_receipts
     owner: agent
-    source: internal/platform/schema/migrations/0001_baseline.sql:7071
+    source: internal/platform/schema/migrations/0001_baseline.sql:7073
   - name: agent_run_activities
     owner: agent
-    source: internal/platform/schema/migrations/0001_baseline.sql:7150
+    source: internal/platform/schema/migrations/0001_baseline.sql:7155
   - name: agent_runs
     owner: agent
-    source: internal/platform/schema/migrations/0001_baseline.sql:7096
+    source: internal/platform/schema/migrations/0001_baseline.sql:7098
   - name: agent_runtimes
     owner: agent
     source: internal/platform/schema/migrations/0001_baseline.sql:7023
   - name: agents
     owner: agent
-    source: internal/platform/schema/migrations/0001_baseline.sql:7058
+    source: internal/platform/schema/migrations/0001_baseline.sql:7060
   - name: application_access_tokens
     owner: openplatform
     source: internal/platform/schema/migrations/0001_baseline.sql:1432
@@ -2836,7 +2839,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:7053
+    source: internal/platform/schema/migrations/0001_baseline.sql:7055
   - table: agent_configs
     owner: agent
     columns:
@@ -2849,7 +2852,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:7054
+    source: internal/platform/schema/migrations/0001_baseline.sql:7056
   - table: agent_configs
     owner: agent
     columns:
@@ -2862,7 +2865,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:7055
+    source: internal/platform/schema/migrations/0001_baseline.sql:7057
   - table: agents
     owner: agent
     columns:
@@ -2877,7 +2880,7 @@ foreign_keys:
       - version
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:7068
+    source: internal/platform/schema/migrations/0001_baseline.sql:7070
   - table: agent_receipts
     owner: agent
     columns:
@@ -2888,7 +2891,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:7072
+    source: internal/platform/schema/migrations/0001_baseline.sql:7074
   - table: agent_audits
     owner: agent
     columns:
@@ -2899,7 +2902,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:7084
+    source: internal/platform/schema/migrations/0001_baseline.sql:7086
   - table: agent_audits
     owner: agent
     columns:
@@ -2912,7 +2915,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:7093
+    source: internal/platform/schema/migrations/0001_baseline.sql:7095
   - table: agent_runs
     owner: agent
     columns:
@@ -2927,7 +2930,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:7128
+    source: internal/platform/schema/migrations/0001_baseline.sql:7132
   - table: agent_runs
     owner: agent
     columns:
@@ -2940,7 +2943,7 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:7129
+    source: internal/platform/schema/migrations/0001_baseline.sql:7133
   - table: agent_runs
     owner: agent
     columns:
@@ -2953,7 +2956,7 @@ foreign_keys:
       - agent_id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:7130
+    source: internal/platform/schema/migrations/0001_baseline.sql:7134
   - table: agent_runs
     owner: agent
     columns:
@@ -2970,7 +2973,7 @@ foreign_keys:
       - runtime_id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:7132
+    source: internal/platform/schema/migrations/0001_baseline.sql:7136
   - table: agent_run_activities
     owner: agent
     columns:
@@ -2985,7 +2988,24 @@ foreign_keys:
       - id
     on_delete: no action
     on_update: no action
-    source: internal/platform/schema/migrations/0001_baseline.sql:7162
+    source: internal/platform/schema/migrations/0001_baseline.sql:7167
+  - table: agent_attempts
+    owner: agent
+    columns:
+      - tenant_id
+      - project_id
+      - run_id
+      - runtime_id
+    references: agent_runs
+    referenced_owner: agent
+    referenced_columns:
+      - tenant_id
+      - project_id
+      - id
+      - runtime_id
+    on_delete: no action
+    on_update: no action
+    source: internal/platform/schema/migrations/0001_baseline.sql:7193
   - table: record_node_review_stamps
     owner: review
     columns:
