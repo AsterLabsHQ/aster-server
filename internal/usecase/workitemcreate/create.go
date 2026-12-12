@@ -97,5 +97,8 @@ func (*Commands) Execute(ctx context.Context, creation *workitem.RecordCreation)
 		}
 		record.TaskTemplateApplication = application
 	}
+	if err := creation.AddFirstVersion(ctx, &record); err != nil {
+		return workitem.Record{}, "", err
+	}
 	return record, selectorFieldID, nil
 }

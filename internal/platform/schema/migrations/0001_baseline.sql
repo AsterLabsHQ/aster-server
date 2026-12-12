@@ -761,6 +761,15 @@ CREATE FUNCTION project_customer_work_item_event(scope_tenant text, scope_projec
     LANGUAGE sql STABLE STRICT
     AS $$
     SELECT CASE source_type
+        WHEN 'asset.version.created' THEN CASE WHEN kind.versioned_media AND r.archived_at IS NULL AND EXISTS (
+            SELECT FROM record_versions v
+            JOIN field_defs f ON (f.tenant_id,f.project_id,f.type_id,f.id)=(r.tenant_id,r.project_id,r.type_id,'sys_media_versions')
+            WHERE (v.tenant_id,v.project_id,v.record_id)=(r.tenant_id,r.project_id,r.id)
+                AND f.kind='media_versions' AND project_public_field_allows(f.read_role_ids,f.read_group_ids)
+                AND to_jsonb(v.id)=event_payload #> '{data,versionId}'
+                AND to_jsonb(v.version_no)=event_payload #> '{data,versionNo}'
+        ) THEN jsonb_set(event_payload,'{data}',jsonb_build_object(
+            'versionId',event_payload #> '{data,versionId}', 'versionNo',event_payload #> '{data,versionNo}')) END
         WHEN 'work_item.created' THEN CASE WHEN NOT EXISTS (
             SELECT 1 FROM records owner
             JOIN entity_types owner_type ON (owner_type.tenant_id, owner_type.project_id, owner_type.id)

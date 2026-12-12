@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -126,6 +127,9 @@ func (s *Service) createRecordCommand(ctx context.Context, actor Actor, projectI
 	if err != nil {
 		return Record{}, err
 	}
+	if input.FirstVersion != nil && strings.TrimSpace(key) == "" {
+		return Record{}, invalid("invalid_idempotency_key", "带首版建项须提供幂等键")
+	}
 	var viewAnchorProject string
 	if guard := input.CrossSpaceRelatedView; guard != nil {
 		if err := guard.ValidateForProject(projectID); err != nil {
@@ -186,6 +190,7 @@ func (s *Service) createRecordCommand(ctx context.Context, actor Actor, projectI
 }
 
 type createRecordReceipt struct {
+	FirstVersionGrant *int64 `json:"firstVersionGrant,omitempty"`
 	Record
 	WorkItemRevision            WorkItemRevision `json:"workItemRevision"`
 	TaskTemplateSelectorFieldID string           `json:"taskTemplateSelectorFieldId,omitempty"`

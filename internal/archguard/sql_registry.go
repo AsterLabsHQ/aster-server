@@ -31,13 +31,14 @@ type activeWritePathsRegister struct {
 }
 
 type activeSchemaRegister struct {
-	SQLSHA256               string                         `yaml:"sql_sha256"`
-	ForeignKeyDeleteActions []foreignKeyDeleteActionChange `yaml:"foreign_key_delete_actions"`
-	AddedTables             []archmap.SQLTable             `yaml:"added_tables"`
-	AddedForeignKeys        []archmap.SQLForeignKey        `yaml:"added_foreign_keys"`
-	RemovedTables           []archmap.SQLTable             `yaml:"removed_tables"`
-	RemovedForeignKeys      []archmap.SQLForeignKey        `yaml:"removed_foreign_keys"`
-	Identity                identitySchemaRegister         `yaml:"identity"`
+	EventProjections        []sqlSchemaReplacement[archmap.SQLFunction] `yaml:"event_projections"`
+	SQLSHA256               string                                      `yaml:"sql_sha256"`
+	ForeignKeyDeleteActions []foreignKeyDeleteActionChange              `yaml:"foreign_key_delete_actions"`
+	AddedTables             []archmap.SQLTable                          `yaml:"added_tables"`
+	AddedForeignKeys        []archmap.SQLForeignKey                     `yaml:"added_foreign_keys"`
+	RemovedTables           []archmap.SQLTable                          `yaml:"removed_tables"`
+	RemovedForeignKeys      []archmap.SQLForeignKey                     `yaml:"removed_foreign_keys"`
+	Identity                identitySchemaRegister                      `yaml:"identity"`
 }
 
 // identitySchemaRegister records the approved replacement of the account and
@@ -132,6 +133,16 @@ func applyActiveSchemaRegister(expected *archmap.SQLInventory, schema activeSche
 		return errors.New("active_schema requires a lowercase SHA-256 digest")
 	}
 	expected.SQLSHA256 = schema.SQLSHA256
+	if err := applySQLSchemaDelta("event projection", &expected.Functions,
+		sqlSchemaDelta[archmap.SQLFunction]{Replaced: schema.EventProjections},
+		func(f archmap.SQLFunction) string { return f.Signature },
+		func(f archmap.SQLFunction) bool {
+			return f.Owner == "eventkit" && f.Name == "project_customer_work_item_event" &&
+				f.Language == "sql" && len(f.Dynamic) == 0 && len(f.Writes) == 0 &&
+				len(f.TransitiveWrites) == 0 && slices.Contains(f.Calls, "project_public_field_allows")
+		}); err != nil {
+		return err
+	}
 	if err := applyStorageSchemaDelta(expected, schema); err != nil {
 		return fmt.Errorf("active_schema: %w", err)
 	}

@@ -178,6 +178,8 @@ func validateCreateRecordJSON(raw []byte) error {
 			}
 		}
 		switch name {
+		case "firstversion":
+			return validateObjectProperties(value, "uploadId", "description", "sourceTaskId")
 		case "ownernodeid":
 			var id string
 			if json.Unmarshal(value, &id) != nil || !validIdentifier(id) {

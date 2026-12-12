@@ -144,6 +144,7 @@ const (
 	 WHERE tenant_id = $1 AND project_id = $2 AND resource_type = 'work_item' AND resource_id = $3
 	   AND event_type NOT IN ('` + eventkit.RecordFollowedEvent + `', '` + eventkit.RecordUnfollowedEvent + `', '` + crossProjectPlanDateRuleUpdatedEvent + `')
 	   AND (occurred_at, id) < (COALESCE($4::timestamptz, 'infinity'::timestamptz), $5)
+	   AND ($9::boolean OR event_type <> 'asset.version.created' OR 'sys_media_versions' = ANY($10::text[]))
 	   AND ($9::boolean OR event_type <> 'work_item.updated' OR details->>'titleChanged' IS DISTINCT FROM 'false'
 	     OR EXISTS (SELECT 1 FROM jsonb_array_elements_text(CASE WHEN jsonb_typeof(details->'fieldIds') = 'array'
 	         THEN details->'fieldIds' ELSE '[]'::jsonb END) AS fields(id)
@@ -348,6 +349,7 @@ func projectRecordHistoryEntry(ctx context.Context, access recordAccess, record 
 // History is a display projection. Audit details may acquire additional fields
 // independently of the history API, so only display fields can cross this boundary.
 var recordHistoryFields = map[string][]string{
+	"asset.version.created":                   {"versionId", "versionNo"},
 	"work_item.created":                       {"typeId", "ownerId", "workflowId", "businessLineId", "displayCode", "origin", "importId"},
 	"work_item.updated":                       {"titleChanged", "fieldIds"},
 	"work_item.status_changed":                {"previousStatus", "status"},

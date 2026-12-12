@@ -233,6 +233,18 @@ func (r *RecordCreationRequest) replay(ctx context.Context, access recordAccess)
 	if err := json.Unmarshal(accepted.response, &previous); err != nil {
 		return nil, err
 	}
+	if previous.FirstVersionGrant != nil {
+		if err := requireVersionRead(ctx, access, previous.Record.ID); err != nil {
+			return nil, err
+		}
+		grant, err := fileGrantID(ctx, access.tx, r.actor.TenantID(), r.projectID, r.actor.InstallationID())
+		if err != nil {
+			return nil, err
+		}
+		if grant != *previous.FirstVersionGrant {
+			return nil, forbidden("version_grant_changed", "项目授权已变更")
+		}
+	}
 	record, err := r.service.projectRecordReplay(ctx, access.tx, access, r.actor.TenantID(), r.projectID, previous.Record, false, previous.TaskTemplateSelectorFieldID)
 	if err != nil {
 		return nil, err
@@ -262,6 +274,13 @@ func (r *RecordCreationRequest) Complete(ctx context.Context, creation *RecordCr
 	if r.receiptScope.key != "" {
 		receipt := createRecordReceipt{
 			Record: recordReceipt(result, record.Values), WorkItemRevision: result.WorkItemRevision, TaskTemplateSelectorFieldID: selectorFieldID,
+		}
+		if r.input.FirstVersion != nil {
+			grant, err := fileGrantID(ctx, access.tx, r.actor.TenantID(), r.projectID, r.actor.InstallationID())
+			if err != nil {
+				return Record{}, err
+			}
+			receipt.FirstVersionGrant = &grant
 		}
 		if err := saveIdempotencyReceipt(ctx, access.tx, r.receiptScope, r.digest, receipt); err != nil {
 			return Record{}, err

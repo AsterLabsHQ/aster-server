@@ -215,7 +215,7 @@
 | [internal/domain/workitem/attachments.go:31](../../internal/domain/workitem/attachments.go#L31) | `fileGrantID` | `FOR SHARE` |
 | [internal/domain/workitem/automation_worker_access.go:58](../../internal/domain/workitem/automation_worker_access.go#L58) | `lockSharedAutomationWorkerSource` | `FOR SHARE OF r` |
 | [internal/domain/workitem/cross_space_link_write_access.go:96](../../internal/domain/workitem/cross_space_link_write_access.go#L96) | `lockCrossSpaceLinkWriteProjects` | `FOR UPDATE OF p` |
-| [internal/domain/workitem/history.go:739](../../internal/domain/workitem/history.go#L739) | `resolveBusinessLineNodeGrant` | `FOR SHARE OF directory` |
+| [internal/domain/workitem/history.go:741](../../internal/domain/workitem/history.go#L741) | `resolveBusinessLineNodeGrant` | `FOR SHARE OF directory` |
 | [internal/domain/workitem/idempotency.go:40](../../internal/domain/workitem/idempotency.go#L40) | `lockIdempotencyReceiptScope` | `pg_advisory_xact_lock(hashtextextended(` |
 | [internal/domain/workitem/node_intent_locks.go:48](../../internal/domain/workitem/node_intent_locks.go#L48) | `lockNodeIntentRoots` | `FOR NO KEY UPDATE OF r NOWAIT` |
 | [internal/domain/workitem/node_intents.go:413](../../internal/domain/workitem/node_intents.go#L413) | `WithdrawRecordNodeIntent` | `FOR UPDATE` |
