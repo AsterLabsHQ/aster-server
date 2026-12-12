@@ -7,6 +7,7 @@ import (
 	"encoding/csv"
 	"fmt"
 	"net/http"
+	"slices"
 	"strconv"
 	"testing"
 	"time"
@@ -34,6 +35,7 @@ type organizationFixture struct {
 	member, admin, app                   string
 	sharedIsAdmin                        bool
 	all, public                          []string
+	titles                               map[string]string
 	notice                               notificationfixture.MemberNotification
 }
 
@@ -100,6 +102,7 @@ func TestFoundationOrganizationIsolationOnPostgres(t *testing.T) {
 		org := organizationFixture{
 			http: configurationHTTP{t, ctx, server}, slug: slug, projectID: project.ID,
 			endpoint: "https://bot.example/hooks/" + slug, admin: token(owner), sharedIsAdmin: recipient.MemberID == owner.MemberID,
+			titles: make(map[string]string),
 		}
 		org.member = org.admin
 		if !org.sharedIsAdmin {
@@ -108,11 +111,13 @@ func TestFoundationOrganizationIsolationOnPostgres(t *testing.T) {
 			org.member = token(recipient)
 		}
 		world := authzWorkItemWorld{ctx: ctx, workItems: workItems, admin: owner, project: project, http: org.http}
-		// Sorting puts a private row first and one between the first two
-		// readable rows. Filtering after LIMIT 1 must leave an observable gap.
-		for i := 0; i < visible+2; i++ {
-			hidden := i == 0 || i == 2
-			rec := world.ticket(fmt.Sprintf("%02d-%s", i, slug), "secret-"+slug, "1", hidden)
+		// Private rows before, between and after visible rows must neither
+		// leave a gap at LIMIT 1 nor produce a cursor on the last visible row.
+		for i := 0; i < visible+3; i++ {
+			hidden := i == 0 || i == 2 || i == visible+2
+			title := fmt.Sprintf("%02d-%s", i, slug)
+			rec := world.ticket(title, "secret-"+slug, "1", hidden)
+			org.titles[rec.ID] = title
 			org.all = append(org.all, rec.ID)
 			if !hidden {
 				org.public = append(org.public, rec.ID)
@@ -236,7 +241,7 @@ func (org organizationFixture) checkReadScope(t *testing.T, token string, elevat
 		page := configurationHTTPDecode[queryworkitem.RecordQueryPage](org.http, http.MethodPost, root+"/records:query", token, queryworkitem.RecordQueryInput{
 			FieldIDs: &[]string{"notes-world", "state-world"}, Limit: 1, Sort: "title_asc", Cursor: cursor,
 		}, http.StatusOK)
-		if len(page.Items) != 1 || page.Items[0].ID != id || (page.NextCursor != "") != (i+1 < len(want)) {
+		if len(page.Items) != 1 || page.Items[0].ID != id || page.Items[0].Title != org.titles[id] || (page.NextCursor != "") != (i+1 < len(want)) {
 			t.Fatalf("%s page %d: expected %s with authorized continuation, got %+v", org.slug, i, id, page)
 		}
 		note, present := page.Items[0].Values["notes-world"]
@@ -253,9 +258,13 @@ func (org organizationFixture) checkReadScope(t *testing.T, token string, elevat
 	if len(rows) != len(want)+1 {
 		t.Fatalf("%s wrong exported row count: %d", org.slug, len(rows)-1)
 	}
+	wantNote := ""
+	if elevated {
+		wantNote = "secret-" + org.slug
+	}
 	for i, id := range want {
 		row := rows[i+1]
-		if len(row) < 2 || row[0] != id || (len(row) > 2 && !elevated && row[2] != "") || (elevated && (len(row) != 3 || row[2] != "secret-"+org.slug)) {
+		if !slices.Equal(row, []string{id, org.titles[id], wantNote}) {
 			t.Fatalf("%s unexpected export for %s: %q", org.slug, id, row)
 		}
 	}
@@ -275,8 +284,14 @@ func (org organizationFixture) checkDigest(t *testing.T, content notificationfix
 		t.Fatalf("%s invalid digest: %+v", org.slug, content)
 	}
 	chart := content.MetricDigest.Charts[0]
-	if !chart.Available || chart.Name != org.slug || len(chart.Rows) != 1 || len(chart.Rows[0]) != 2 || chart.Rows[0][0] == nil || *chart.Rows[0][0] != strconv.Itoa(want) {
-		t.Fatalf("%s wrong digest audience (expected %d records): %+v", org.slug, want, chart)
+	if !chart.Available || chart.Name != org.slug || !slices.Equal(chart.Columns, []string{"row_count", "metric:count"}) ||
+		len(chart.Rows) != 1 || len(chart.Rows[0]) != 2 {
+		t.Fatalf("%s invalid digest chart: %+v", org.slug, chart)
+	}
+	for i, cell := range chart.Rows[0] {
+		if cell == nil || *cell != strconv.Itoa(want) {
+			t.Fatalf("%s wrong digest audience for %s (expected %d records)", org.slug, chart.Columns[i], want)
+		}
 	}
 	if wantURL := "https://" + orgTestHost(org.slug) + org.chartPath; chart.URL != wantURL {
 		t.Errorf("chart address %q, want %q", chart.URL, wantURL)
