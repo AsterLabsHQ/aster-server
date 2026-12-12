@@ -65,14 +65,16 @@ func TestAgentRuntimeCredentialBoundaries(t *testing.T) {
 		attempt: "GET", attempt + "/start": "POST", attempt + "/token:rotate": "POST", attempt + "/heartbeat": "POST",
 		attempt + "/activities": "POST", attempt + "/usage": "POST", attempt + "/finish": "POST", attempt + "/stopped": "POST",
 	}
-	runRoutes := 0
+	runRoutes := map[string]string{
+		"/open/v1/projects/{projectId}/agent-runs/{runId}/questions": "POST",
+		"/mcp": "POST",
+	}
 	for _, entry := range AuthorizationHTTPEntries() {
 		if entry.Credentials.Allows(authz.CredentialAgentRun) {
-			runRoutes++
-			if entry.Credentials != authz.CredentialAgentRun || entry.Method != "POST" ||
-				entry.Path != "/open/v1/projects/{projectId}/agent-runs/{runId}/questions" {
+			if entry.Credentials != authz.CredentialAgentRun || runRoutes[entry.Path] != entry.Method || !allowsRunBearer(entry) {
 				t.Errorf("delegation leaked to %v", entry)
 			}
+			delete(runRoutes, entry.Path)
 			continue
 		}
 		if entry.Credentials&(authz.CredentialAgentRun|authz.CredentialAgentRuntime) == 0 {
@@ -83,8 +85,18 @@ func TestAgentRuntimeCredentialBoundaries(t *testing.T) {
 		}
 		delete(want, entry.Path)
 	}
-	if runRoutes != 1 {
-		t.Errorf("want one exact run route, got %d", runRoutes)
+	if len(runRoutes) != 0 {
+		t.Errorf("missing delegation routes: %v", runRoutes)
+	}
+	wantTools := map[string]bool{"record_read": true, "record_search": true, "comment_read": true}
+	for _, tool := range mcpTools {
+		if !wantTools[tool.Name] {
+			t.Errorf("unexpected delegated MCP tool %q", tool.Name)
+		}
+		delete(wantTools, tool.Name)
+	}
+	if len(wantTools) != 0 {
+		t.Errorf("missing MCP tools: %v", wantTools)
 	}
 	if len(want) != 0 {
 		t.Errorf("missing runtime-only routes: %v", want)

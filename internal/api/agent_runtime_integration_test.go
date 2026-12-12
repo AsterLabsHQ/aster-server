@@ -20,6 +20,7 @@ import (
 	identityapi "ones.local/backend/internal/api/identity"
 	"ones.local/backend/internal/domain/agent"
 	platformdb "ones.local/backend/internal/platform/db"
+	"ones.local/backend/internal/workitemkit"
 )
 
 func TestAgentRuntimeHTTPOnPostgres(t *testing.T) {
@@ -36,7 +37,7 @@ func TestAgentRuntimeHTTPOnPostgres(t *testing.T) {
 	const (
 		base         = "/open/v1/agent-runtime/v1"
 		instanceName = "X-Runtime-Instance-Id"
-		register     = `{"protocolVersion":1,"profiles":["storyboard"],"models":["local"],"tools":["record_read","ask_human"]}`
+		register     = `{"protocolVersion":1,"profiles":["storyboard"],"models":["local"],"tools":["record_read","record_search","comment_read","ask_human"]}`
 		instruction  = "Private continuity request."
 	)
 	instance := uuid.NewString()
@@ -134,6 +135,9 @@ func TestAgentRuntimeHTTPOnPostgres(t *testing.T) {
 	poll(uuid.NewString(), 204)
 	call("/claim", uuid.NewString(), `{"claimKey":"`+uuid.NewString()+`"}`, 400, "invalid_claim_key")
 	item := world.ticket("Breakdown", "Private note", "1", false)
+	_, err = world.workItems.CreateRecordComment(ctx, workItemActorForAPITest(t, world.admin), world.project.ID, item.ID,
+		workitemkit.CreateRecordCommentInput{Body: "MCP reference"}, "")
+	must(t, err)
 	cmd := agent.Command{Subject: identityTestSubject(t, world.editor), RequestID: "runtime-http", IdempotencyKey: "manual"}
 	run := authzWorldResult(agents.StartRun(ctx, cmd, world.project.ID, item.ID, agent.StartRunInput{
 		AgentID: member.ID, Instruction: instruction,
@@ -185,6 +189,7 @@ func TestAgentRuntimeHTTPOnPostgres(t *testing.T) {
 		t.Fatal("unexpected status after renewal")
 	}
 	assertRunBearerIsolation(t, tls, host, rotated.Token, run.ID)
+	assertAgentMCP(t, tls, host, rotated.Token, item.ID, execution.Token, runtime.Token, world.reader)
 	runPath := "/open/v1/projects/" + run.ProjectID + "/agent-runs/" + run.ID
 	post := func(path, auth, key, body string, status int, modify ...func(*http.Request)) agent.ActionResult {
 		t.Helper()
@@ -289,7 +294,7 @@ func TestAgentRuntimeHTTPOnPostgres(t *testing.T) {
 	if !strings.Contains(log.String(), `"actor_kind":"runtime"`) || !strings.Contains(log.String(), `"runtime_id":"`+runtime.ID+`"`) {
 		t.Fatal("runtime identity missing from access log")
 	}
-	for _, secret := range []string{"art1_", "aru1_", instance, claimKey, instruction, "Private configuration.", "Private question?", "Private reply."} {
+	for _, secret := range []string{"art1_", "aru1_", instance, claimKey, instruction, "Private configuration.", "Private question?", "Private reply.", "MCP reference", "Breakdown"} {
 		if strings.Contains(log.String(), secret) {
 			t.Fatal("access log disclosed private runtime data")
 		}
@@ -302,7 +307,7 @@ func assertRunBearerIsolation(t *testing.T, tls *httptest.Server, host, token, i
 	t.Helper()
 	parameter := regexp.MustCompile(`\{[^}]+\}`)
 	for _, entry := range api.AuthorizationHTTPEntries() {
-		if entry.Method == http.MethodPost && entry.Path == "/open/v1/projects/{projectId}/agent-runs/{runId}/questions" {
+		if entry.Method == http.MethodPost && (entry.Path == "/open/v1/projects/{projectId}/agent-runs/{runId}/questions" || entry.Path == "/mcp") {
 			continue
 		}
 		path := parameter.ReplaceAllString(entry.Path, id)

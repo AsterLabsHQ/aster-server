@@ -12,7 +12,7 @@ import (
 	"ones.local/backend/internal/platform/jobs"
 )
 
-// Ask is the only delegated operation. Reauthenticate inside the writing
+// Ask releases the running attempt. Reauthenticate inside the writing
 // transaction even when the HTTP layer just resolved the same secret.
 func (s *Service) Ask(ctx context.Context, subject authz.Subject, token, key, projectID, runID string, in AskInput) (ActionResult, error) {
 	if subject.Kind() != authz.AgentDelegated || subject.ProjectID() != projectID || subject.RunID() != runID {

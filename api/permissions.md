@@ -11,6 +11,7 @@ HTTP credentials control entry to the handler. Domain policies control which obj
 | agent_run | answer | work_item | member | — | Triggering human with current access | active | forbidden | Check revision, open question and delegation before requeueing the same run |
 | agent_run | ask | work_item | agent-delegated | — | Active delegated attempt with the ask_human tool | active | concealed | Revalidate the run credential, current lease, participants and source in the question transaction. Release the attempt on success |
 | agent_run | control | work_item | member | — | Triggering human or direct project administrator with current access | active | forbidden | Check revision, authority and state. Resume only after cleanup and renewed permission checks |
+| agent_run | mcp | work_item | agent-delegated | — | Active delegated attempt with the requested MCP tool | active | concealed | Revalidate the credential, lease and tool in each operation. Only disclose records, fields and comments currently visible to both participants in the run project |
 | agent_run | read | work_item | member | — | Direct human project member with current work item visibility | retained | concealed | Recheck parent visibility on every page. Only the triggering member can see the manual instruction |
 | agent_run | start | work_item | member | — | Direct human project editor or administrator and an eligible agent with work item access | active | forbidden | Recheck permissions on manual retries. Execute requires the agent to be the sole assignee. Record rejected assignments and mentions as failed runs |
 | agent_runtime | claim | tenant | runtime | — | Registered runtime bound to a compatible queued run | active | forbidden | Check organization and agent capacity in the claim transaction. Only replay a still valid claim to the same instance |
@@ -141,6 +142,7 @@ Only entries marked `member-token (human or agent)` accept agent member tokens. 
 | Method | Path | Entry class | Allowed credentials | Installation scope alternatives |
 | --- | --- | --- | --- | --- |
 | GET | `/healthz` | public | anonymous | — |
+| POST | `/mcp` | agent-run | agent-run | — |
 | POST | `/oauth/token` | credential-exchange | installation-secret | — |
 | GET | `/open/v1/account` | public | anonymous | — |
 | GET | `/open/v1/account/enter` | public | anonymous | — |
