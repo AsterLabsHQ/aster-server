@@ -182,7 +182,8 @@ func TestRecordPlanSharedDraftPublicationOnPostgres(t *testing.T) {
 	applied, err := repo.PlanSchedule.PublishRecordPlanDraft(ctx, planningActor(admin), project.ID, root.ID, publishInput)
 	must(t, err)
 	after := read(admin)
-	if applied.ChangedCount != 3 || applied.Revision == request.Revision || !reflect.DeepEqual(row(after, task(untouched.ID)), row(before, task(untouched.ID))) {
+	assertUnchangedActivityWithFreshProof(t, row(before, task(untouched.ID)), row(after, task(untouched.ID)))
+	if applied.ChangedCount != 3 || applied.Revision == request.Revision {
 		t.Fatalf("publication touched an unrelated activity or failed to advance revision: %+v", applied)
 	}
 	for id, item := range proposal {

@@ -15,6 +15,12 @@ import (
 	"ones.local/backend/internal/platform/errs"
 )
 
+// Preserve internal counters in the persisted receipt, never in public responses.
+type recordPlanScheduleUndoResult struct {
+	RecordPlanScheduleApplyResult
+	RootRevision int64 `json:"recordRevision"`
+}
+
 func (change recordPlanScheduleAppliedChange) undoItem(row RecordPlanRow) RecordPlanScheduleItem {
 	start, finish, estimate := change.Before.Columns()
 	item := RecordPlanScheduleItem{
@@ -172,7 +178,7 @@ func (s *Service) UndoRecordPlanSchedule(ctx context.Context, actor Actor, proje
 			return err
 		}
 		result = undone.RecordPlanScheduleApplyResult
-		body, err := json.Marshal(result)
+		body, err := json.Marshal(recordPlanScheduleUndoResult{result, result.RecordRevision})
 		if err != nil {
 			return err
 		}
@@ -221,13 +227,15 @@ func loadRecordPlanScheduleApplication(ctx context.Context, access planAccess, r
 	if err := json.Unmarshal(body, &receipt); err != nil {
 		return receipt, nil, err
 	}
-	var replay *RecordPlanScheduleApplyResult
-	if len(result) > 0 {
-		if err := json.Unmarshal(result, &replay); err != nil {
-			return receipt, nil, err
-		}
+	if len(result) == 0 {
+		return receipt, nil, nil
 	}
-	return receipt, replay, nil
+	var replay recordPlanScheduleUndoResult
+	if err := json.Unmarshal(result, &replay); err != nil {
+		return receipt, nil, err
+	}
+	replay.RecordRevision = replay.RootRevision
+	return receipt, &replay.RecordPlanScheduleApplyResult, nil
 }
 
 func (snapshot recordPlanScheduleSnapshot) undoItems(configRevision int64, receipt recordPlanScheduleApplicationReceipt, rows map[string]RecordPlanRow) ([]RecordPlanScheduleItem, error) {

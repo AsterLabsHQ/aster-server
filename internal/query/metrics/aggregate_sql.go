@@ -137,13 +137,14 @@ const (
 
 	sqlRecordOpFilterMid1 = `, '[]'::jsonb)) AS el
 	), resolved AS (
-		SELECT n.idx, n.parent, n.depth, n.op, n.col_kind, n.sql_kind, n.operator, n.val_text,
+		SELECT n.idx, n.parent, n.depth, n.op, n.col_kind, n.sql_kind, n.operator,
+			CASE WHEN n.col_kind = 'select' THEN 'true' ELSE n.val_text END AS val_text,
 			CASE WHEN fid IS NULL THEN NULL::text
 			WHEN n.col_kind = 'select' THEN
 				CASE WHEN jsonb_typeof(r.attributes->fid) = 'string'
 					THEN ((COALESCE(`
 
-	sqlRecordOpFilterMid2 = `, '{}'::jsonb)->n.col_id)->>NULLIF(r.attributes->>fid, '')) END
+	sqlRecordOpFilterMid2 = `, '{}'::jsonb)->n.col_id)->NULLIF(r.attributes->>fid, '') ? n.val_text)::text END
 			WHEN n.sql_kind = 'text' THEN
 				CASE WHEN jsonb_typeof(r.attributes->fid) = 'string'
 					THEN NULLIF(r.attributes->>fid, '') END
@@ -356,7 +357,7 @@ type metricRecordSourceJSON struct {
 	SrcFilter   json.RawMessage                  `json:"src_filter,omitempty"`
 	Parent      querypanorama.MetricParentFilter `json:"parent"`
 	ColFields   map[string]string                `json:"col_fields,omitempty"`
-	ColOpts     map[string]map[string]string     `json:"col_opts,omitempty"`
+	ColOpts     map[string]map[string][]string   `json:"col_opts,omitempty"`
 
 	D0Mode string            `json:"d0_mode,omitempty"`
 	D0FID  string            `json:"d0_fid,omitempty"`
@@ -475,7 +476,7 @@ func buildRecordSourceSpecs(plan metricPlan) ([]metricRecordSourceJSON, bool, er
 			pf.BoardCreatedFrom != nil || pf.BoardCreatedBefore != nil || len(pf.BoardAssigneeMemberID) != 0 {
 			simple = false
 		}
-		colFields, colOpts := sourceColumnMaps(src, plan.columnIDs)
+		colFields, colOpts := sourceColumnMaps(src, plan.columnIDs, plan.input.Bindings)
 		item := metricRecordSourceJSON{
 			SourceIndex: idx,
 			ProjectID:   src.ProjectID(),

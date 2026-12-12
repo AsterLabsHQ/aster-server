@@ -373,7 +373,7 @@ func (h *WriteHandler) readMetricBoardChartInput(ctx kratoshttp.Context, update 
 func (hooks Hooks) validateMetricChartJSON(raw []byte, update bool, additionalProperties ...string) error {
 	properties := []string{"name", "query", "display", "updateMode"}
 	if update {
-		properties = append(properties, "revision")
+		properties = append(properties, "revision", "rebindFields")
 	}
 	properties = append(properties, additionalProperties...)
 	if err := hooks.ValidateObjectProperties(raw, properties...); err != nil {

@@ -189,7 +189,7 @@ func TestCrossProjectPlanScheduleChangeOnPostgres(t *testing.T) {
 	minutes := 90
 	estimated := planningkit.Schedule{StartDate: original.StartDate, DueDate: original.DueDate, EstimateMinutes: &minutes}
 	estimateOnly.Change = &planning.CrossProjectPlanScheduleChange{CrossProjectPlanEndpoint: from,
-		Schedule: &estimated, ExpectedRecordRevision: &originProof.RecordRevision,
+		Schedule: &estimated, ExpectedScheduleRevision: originProof.ScheduleRevision, ExpectedScopeRevision: scope.ScopeRevision,
 	}
 	estimatedPreview, err := preview(admin, estimateOnly)
 	must(t, err)
@@ -203,8 +203,8 @@ func TestCrossProjectPlanScheduleChangeOnPostgres(t *testing.T) {
 	backward := input
 	backward.Direction = "backward"
 	backward.Change = &planning.CrossProjectPlanScheduleChange{CrossProjectPlanEndpoint: build,
-		Schedule:               &planningkit.Schedule{StartDate: "2026-12-08", DueDate: "2026-12-08"},
-		ExpectedRecordRevision: &buildProof.RecordRevision, ExpectedPlanRevision: &targetPlanRevision,
+		Schedule:                 &planningkit.Schedule{StartDate: "2026-12-08", DueDate: "2026-12-08"},
+		ExpectedScheduleRevision: buildProof.ScheduleRevision, ExpectedScopeRevision: scope.ScopeRevision,
 	}
 	back, err := preview(admin, backward)
 	must(t, err)
@@ -212,8 +212,10 @@ func TestCrossProjectPlanScheduleChangeOnPostgres(t *testing.T) {
 		!reflect.DeepEqual(item.RelatedActivities, []planning.CrossProjectPlanEndpoint{build}) {
 		t.Fatalf("unexpected backward propagation: %+v", item)
 	}
-	stalePlanRevision := targetPlanRevision - 1
-	backward.Change.ExpectedPlanRevision = &stalePlanRevision
+	if targetPlanRevision < 1 {
+		t.Fatal("administrator did not receive complete plan revision")
+	}
+	backward.Change.ExpectedScheduleRevision = originProof.ScheduleRevision
 	_, err = preview(admin, backward)
 	requireDomainError(t, err, http.StatusConflict, "stale_record_plan_schedule_draft")
 
@@ -226,6 +228,23 @@ func TestCrossProjectPlanScheduleChangeOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = preview(app, input)
 	requireDomainError(t, err, http.StatusForbidden, "application_operation_forbidden")
+
+	// The exact origin has not changed. A peer duration change must still invalidate a draft.
+	var previousDuration *int
+	must(t, db.QueryRowContext(ctx, "SELECT base_duration_workdays FROM tasks WHERE (tenant_id,project_id,id)=($1,$2,$3)", admin.TenantID, target.ID, protected.ID).Scan(&previousDuration))
+	setDuration := func(workdays any) {
+		t.Helper()
+		_, err := db.ExecContext(ctx, "UPDATE tasks SET base_duration_workdays=$4 WHERE (tenant_id,project_id,id)=($1,$2,$3)", admin.TenantID, target.ID, protected.ID, workdays)
+		must(t, err)
+	}
+	setDuration(17)
+	t.Run("peer_duration", func(t *testing.T) {
+		_, err := preview(admin, estimateOnly)
+		requireDomainError(t, err, http.StatusConflict, "stale_record_plan_schedule_draft")
+	})
+	setDuration(previousDuration)
+	_, err = preview(admin, estimateOnly)
+	must(t, err)
 
 	title := "无关联活动已改名"
 	spare, err = repo.WorkItems.UpdateRecord(ctx, workItemActor(admin), source.ID, spare.ID, workitemkit.UpdateRecordTxInput{Revision: spare.Revision, Title: &title})
@@ -248,6 +267,20 @@ func TestCrossProjectPlanScheduleChangeOnPostgres(t *testing.T) {
 		!reflect.DeepEqual(readTarget().Settings.NodeSchedules, beforeTarget.Settings.NodeSchedules) {
 		t.Fatal("batch undo failed to restore original cross-project dates")
 	}
+
+	scope, err = repo.Planning.DiscoverRecordPlanScheduleScope(ctx, planningActor(admin), source.ID, left.ID)
+	must(t, err)
+	originProof, _ = proof(from)
+	estimateOnly.Change.ExpectedScheduleRevision = originProof.ScheduleRevision
+	estimateOnly.Change.ExpectedScopeRevision = scope.ScopeRevision
+	_, err = preview(admin, estimateOnly)
+	must(t, err)
+	_, err = repo.Planning.UpdateCrossProjectPlanDependency(ctx, planningActor(admin), target.ID, right.ID, planning.UpdateCrossProjectPlanDependencyInput{
+		TargetID: ship.ActivityID, Revision: planActivityRevisionFixture(t, repo, admin, target.ID, right.ID, ship.ActivityID), Predecessor: from, Kind: "finish_to_start", ScheduleLinked: &linked,
+	})
+	must(t, err)
+	_, err = preview(admin, estimateOnly)
+	requireDomainError(t, err, http.StatusConflict, "stale_record_plan_schedule_draft")
 
 	_, err = repo.Planning.UpdateRecordPlanActivityDependencies(ctx, planningActor(admin), target.ID, right.ID, planning.UpdateRecordPlanActivityDependenciesInput{
 		Revision: planActivityRevisionFixture(t, repo, admin, target.ID, right.ID, "record:"+protected.ID), TargetID: "record:" + protected.ID,

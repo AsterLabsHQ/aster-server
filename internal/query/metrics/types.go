@@ -399,6 +399,7 @@ type metricBoardChartSettings struct {
 }
 
 type panoramaMetricSourcePublication struct {
+	DefaultBindings   viewskit.ColumnBindings `json:"defaultBindings,omitempty"`
 	Sort              string                  `json:"sort"`
 	Scope             string                  `json:"scope,omitempty"`
 	Sources           []PanoramaViewSource    `json:"sources"`

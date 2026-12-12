@@ -135,13 +135,14 @@ func validateCrossProjectPlanScheduleJSON(raw []byte, applying bool) error {
 }
 
 func validateCrossProjectPlanScheduleChangeJSON(raw []byte) error {
-	if err := validateObjectProperties(raw, "projectId", "rootRecordId", "activityId", "date", "workdays", "plannedDuration", "keep", "schedule", "expectedRecordRevision", "expectedPlanRevision"); err != nil {
+	if err := validateObjectProperties(raw, "projectId", "rootRecordId", "activityId", "date", "workdays", "plannedDuration", "keep", "schedule", "expectedScheduleRevision", "expectedScopeRevision"); err != nil {
 		return err
 	}
 	var change struct {
 		planningkit.CrossProjectPlanEndpoint
 		recordPlanScheduleChangeOriginJSON
-		Keep json.RawMessage `json:"keep"`
+		ExpectedScopeRevision *planningkit.ScheduleRevision `json:"expectedScopeRevision"`
+		Keep                  json.RawMessage               `json:"keep"`
 	}
 	if err := json.Unmarshal(raw, &change); err != nil {
 		return err
@@ -149,8 +150,12 @@ func validateCrossProjectPlanScheduleChangeJSON(raw []byte) error {
 	if err := validateCrossProjectScheduleActivity(change.CrossProjectPlanEndpoint); err != nil {
 		return err
 	}
-	if err := change.validate(change.ActivityID); err != nil {
+	if err := change.validate(); err != nil {
 		return err
+	}
+	if (len(change.Schedule) > 0 && (change.ExpectedScopeRevision == nil || !change.ExpectedScopeRevision.Valid())) ||
+		(len(change.Schedule) == 0 && change.ExpectedScopeRevision != nil) {
+		return errors.New("a joint scope revision is required only with an exact schedule")
 	}
 	if len(change.Keep) > 0 {
 		return ValidateRecordPlanArray(change.Keep, 550, func(raw json.RawMessage) error {

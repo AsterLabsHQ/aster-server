@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+
+	"ones.local/backend/internal/viewskit"
 )
 
 func validateRecordRelatedViewSettingsScope(projectID, recordID, viewID string) error {
@@ -38,6 +40,7 @@ func (s *Service) GetRecordRelatedViewSettings(ctx context.Context, actor Actor,
 		if !settings.CanEdit {
 			settings.Operations = nil
 		} else if settings.HasOverride {
+			settings.Operations.Bindings = nil
 			if err := resolved.ValidateOperations(ctx, *settings.Operations); err != nil {
 				var domain *Error
 				if !errors.As(err, &domain) || domain.Code != "invalid_related_view_column" {
@@ -89,7 +92,14 @@ func (s *Service) PutRecordRelatedViewSettings(ctx context.Context, actor Actor,
 			if err := resolved.ValidateOperations(ctx, *operations); err != nil {
 				return RecordRelatedViewSettings{}, err
 			}
-			data, err := json.Marshal(operations)
+			var previous viewskit.RelatedViewBindings
+			if settings.Operations != nil {
+				previous = settings.Operations.Bindings
+			}
+			data, err := json.Marshal(viewskit.StoredRelatedViewOperations{
+				RecordRelatedViewOperations: *operations,
+				Choices:                     resolved.CurrentChoices.Capture(operations.Filter, previous),
+			})
 			if err != nil {
 				return RecordRelatedViewSettings{}, err
 			}
@@ -136,8 +146,10 @@ func readRecordRelatedViewSettings(ctx context.Context, tx *sql.Tx, tenantID, pr
 	}
 	if err == nil && raw != nil {
 		settings.HasOverride = true
-		settings.Operations = &RecordRelatedViewOperations{}
-		err = json.Unmarshal(raw, settings.Operations)
+		var stored viewskit.StoredRelatedViewOperations
+		err = json.Unmarshal(raw, &stored)
+		settings.Operations = &stored.RecordRelatedViewOperations
+		settings.Operations.Bindings = stored.Choices
 	}
 	return settings, err
 }

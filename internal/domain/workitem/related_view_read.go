@@ -16,6 +16,7 @@ import (
 	"ones.local/backend/internal/definitionkit/configengine"
 	"ones.local/backend/internal/definitionkit/configmodel"
 	"ones.local/backend/internal/platform/errs"
+	"ones.local/backend/internal/viewskit"
 	"ones.local/backend/internal/workitemkit"
 )
 
@@ -30,7 +31,7 @@ const (
 
 	relatedViewMappingJoin = ` JOIN field_defs field ON (field.tenant_id,field.project_id,field.type_id) = (r.tenant_id,r.project_id,r.type_id)
 		AND field.kind = mapping.field_kind
-		AND ((mapping.field_id <> '' AND field.id = mapping.field_id) OR (mapping.field_key <> '' AND field.key = mapping.field_key))`
+		AND field.id = mapping.field_id`
 )
 
 type detailRelatedSource struct {
@@ -540,8 +541,10 @@ func readRecordRelatedViewSettings(ctx context.Context, anchor crossSpaceLinkRea
 	}
 	if err == nil && raw != nil {
 		settings.HasOverride = true
-		settings.Operations = &RecordRelatedViewOperations{}
-		err = json.Unmarshal(raw, settings.Operations)
+		var stored viewskit.StoredRelatedViewOperations
+		err = json.Unmarshal(raw, &stored)
+		settings.Operations = &stored.RecordRelatedViewOperations
+		settings.Operations.Bindings = view.boundChoices.Capture(settings.Operations.Filter, stored.Choices)
 	}
 	return settings, err
 }
@@ -761,7 +764,6 @@ type detailRelatedCells struct {
 	recordIDs  []string
 	columnIDs  []string
 	fieldIDs   []string
-	fieldKeys  []string
 	fieldKinds []string
 }
 
@@ -779,7 +781,6 @@ func collectDetailRelatedCells(columns []configmodel.ProjectRelatedViewColumn, i
 					selected.recordIDs = append(selected.recordIDs, item.RecordID)
 					selected.columnIDs = append(selected.columnIDs, column.ID)
 					selected.fieldIDs = append(selected.fieldIDs, mapping.FieldID)
-					selected.fieldKeys = append(selected.fieldKeys, mapping.FieldKey)
 					selected.fieldKinds = append(selected.fieldKinds, column.FieldKind)
 				}
 			}
@@ -799,13 +800,13 @@ func projectDetailRelatedCells(ctx context.Context, access recordAccess, columns
 		CASE WHEN field.kind IN ('select','multi_select') THEN COALESCE((SELECT jsonb_agg(jsonb_build_object('id',opt.id,'label',opt.label))
 			FROM field_options opt WHERE (opt.tenant_id,opt.project_id,opt.type_id,opt.field_id) =
 			(field.tenant_id,field.project_id,field.type_id,field.id)), '[]'::jsonb) ELSE '[]'::jsonb END
-		FROM unnest($3::integer[],$4::text[],$5::uuid[],$6::text[],$7::text[],$8::text[],$9::text[]) WITH ORDINALITY AS
-			wanted(item,project_id,record_id,column_id,field_id,field_key,field_kind,ordinality)
+		FROM unnest($3::integer[],$4::text[],$5::uuid[],$6::text[],$7::text[],$8::text[]) WITH ORDINALITY AS
+			wanted(item,project_id,record_id,column_id,field_id,field_kind,ordinality)
 		JOIN accessible_projects project ON project.id = wanted.project_id
 		JOIN records r ON (r.tenant_id,r.project_id,r.id) = ($1,wanted.project_id,wanted.record_id)
 		JOIN field_defs field ON (field.tenant_id,field.project_id,field.type_id) = (r.tenant_id,r.project_id,r.type_id)
 			AND field.kind = wanted.field_kind
-			AND ((wanted.field_id <> '' AND field.id = wanted.field_id) OR (wanted.field_key <> '' AND field.key = wanted.field_key))
+			AND field.id = wanted.field_id
 		WHERE `
 	var (
 		rows *sql.Rows
@@ -814,11 +815,11 @@ func projectDetailRelatedCells(ctx context.Context, access recordAccess, columns
 	if access.actor.IsApplication() {
 		rows, err = access.tx.QueryContext(ctx, `WITH `+sqlCrossSpaceAppProjectsCTE+body+
 			authzsql.FieldReadable(authzsql.Table("r"), authzsql.Table("field"), authzsql.Ref("''"), authzsql.Ref("project.admin"))+` ORDER BY wanted.ordinality`,
-			access.actor.TenantID(), access.actor.InstallationID(), selected.positions, selected.projectIDs, selected.recordIDs, selected.columnIDs, selected.fieldIDs, selected.fieldKeys, selected.fieldKinds)
+			access.actor.TenantID(), access.actor.InstallationID(), selected.positions, selected.projectIDs, selected.recordIDs, selected.columnIDs, selected.fieldIDs, selected.fieldKinds)
 	} else {
 		rows, err = access.tx.QueryContext(ctx, `WITH `+sqlCrossSpaceMemberProjectsCTE+body+
 			authzsql.FieldReadable(authzsql.Table("r"), authzsql.Table("field"), authzsql.Param(2), authzsql.Ref("project.admin"))+` ORDER BY wanted.ordinality`,
-			access.actor.TenantID(), access.actor.MemberID(), selected.positions, selected.projectIDs, selected.recordIDs, selected.columnIDs, selected.fieldIDs, selected.fieldKeys, selected.fieldKinds)
+			access.actor.TenantID(), access.actor.MemberID(), selected.positions, selected.projectIDs, selected.recordIDs, selected.columnIDs, selected.fieldIDs, selected.fieldKinds)
 	}
 	if err != nil {
 		return nil, err
@@ -904,7 +905,7 @@ func requireRelatedViewWriteFilter(ctx context.Context, anchor crossSpaceLinkRea
 	if err != nil {
 		return err
 	}
-	matches, err := countMatchedRelatedViewTargetsStatic(ctx, anchor, sources, targets, view.definition.Columns, effective.Filter)
+	matches, err := countMatchedRelatedViewTargetsStatic(ctx, anchor, sources, targets, view.definition.Columns, *effective)
 	if err != nil {
 		return err
 	}

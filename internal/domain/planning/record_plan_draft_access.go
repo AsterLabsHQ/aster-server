@@ -388,7 +388,7 @@ func (draft recordPlanDraftAccess) preview(ctx context.Context, snapshot recordP
 
 func (draft recordPlanDraftAccess) fingerprint(snapshot recordPlanScheduleSnapshot, edits []RecordPlanDraftEdit, revision int64, direction string,
 	details map[string]RecordPlanDraftEdit) (string, error) {
-	hash, err := snapshot.fingerprint(draft.access, draft.configRevision, RecordPlanScheduleInput{Direction: direction}, recordPlanScheduleAlgorithmVersion)
+	hash, err := snapshot.fingerprint(draft.access, draft.configRevision, RecordPlanScheduleInput{Direction: direction}, recordPlanScheduleAlgorithmVersion, true)
 	if err != nil {
 		return "", err
 	}

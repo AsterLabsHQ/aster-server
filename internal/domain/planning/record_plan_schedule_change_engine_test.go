@@ -7,6 +7,8 @@ import (
 	"ones.local/backend/internal/workitemkit"
 )
 
+const exactScheduleRev = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+
 func TestPlanRecordScheduleExactChangePreservesFiledInterval(t *testing.T) {
 	calendar := defaultTenantWorkCalendar()
 	calendar.Rules = []WorkCalendarRule{{Date: "2026-12-05", Working: true}, {Date: "2026-12-07"}}
@@ -21,9 +23,8 @@ func TestPlanRecordScheduleExactChangePreservesFiledInterval(t *testing.T) {
 		{From: rows[1].ID, To: rows[2].ID, Kind: taskDependencyFinishToStart},
 	}
 	exact := Schedule{StartDate: "2026-12-04", DueDate: "2026-12-08"}
-	recordRevision, planRevision := int64(2), int64(0)
 	change := &RecordPlanScheduleChange{RowID: rows[1].ID, Schedule: &exact,
-		ExpectedRecordRevision: &recordRevision, ExpectedPlanRevision: &planRevision}
+		ExpectedScheduleRevision: exactScheduleRev}
 	for _, test := range []struct {
 		direction string
 		relatedID string
@@ -53,20 +54,23 @@ func TestPlanRecordScheduleExactChangePreservesFiledInterval(t *testing.T) {
 }
 
 func TestPlanRecordScheduleExactChangeValidatesFiledRequest(t *testing.T) {
-	recordRevision, planRevision, negativeRevision := int64(2), int64(0), int64(-1)
 	workdays := 1
 	valid := RecordPlanScheduleChange{
 		RowID: "node:" + planFixtureRecordRoot + ":origin", Schedule: &Schedule{StartDate: "2026-12-07", DueDate: "2026-12-08"},
-		ExpectedRecordRevision: &recordRevision, ExpectedPlanRevision: &planRevision,
+		ExpectedScheduleRevision: exactScheduleRev,
 	}
 	for _, test := range []struct {
 		name   string
 		change func(*RecordPlanScheduleChange)
 	}{
-		{name: "missing record revision", change: func(change *RecordPlanScheduleChange) { change.ExpectedRecordRevision = nil }},
-		{name: "zero record revision", change: func(change *RecordPlanScheduleChange) { change.ExpectedRecordRevision = &planRevision }},
-		{name: "missing node plan revision", change: func(change *RecordPlanScheduleChange) { change.ExpectedPlanRevision = nil }},
-		{name: "negative plan revision", change: func(change *RecordPlanScheduleChange) { change.ExpectedPlanRevision = &negativeRevision }},
+		{name: "missing schedule revision", change: func(change *RecordPlanScheduleChange) { change.ExpectedScheduleRevision = "" }},
+		{name: "short schedule revision", change: func(change *RecordPlanScheduleChange) { change.ExpectedScheduleRevision = "0" }},
+		{name: "uppercase schedule revision", change: func(change *RecordPlanScheduleChange) {
+			change.ExpectedScheduleRevision = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+		}},
+		{name: "nonhex schedule revision", change: func(change *RecordPlanScheduleChange) {
+			change.ExpectedScheduleRevision = "zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz"
+		}},
 		{name: "mixed dates", change: func(change *RecordPlanScheduleChange) { change.Date = "2026-12-09" }},
 		{name: "mixed workdays", change: func(change *RecordPlanScheduleChange) { change.Workdays = &workdays }},
 		{name: "missing finish", change: func(change *RecordPlanScheduleChange) { change.Schedule = &Schedule{StartDate: "2026-12-07"} }},
@@ -96,7 +100,7 @@ func TestPlanRecordScheduleExactEstimateChangeDoesNotMoveDependencies(t *testing
 	originRevision, rootRevision, planRevision := int64(2), int64(9), int64(4)
 	rows := []RecordPlanRow{
 		{ID: "record:" + planFixtureRecordBefore, Kind: "task"},
-		{ID: "record:" + planFixtureRecordOrigin, Kind: "task", RecordRevision: originRevision, CanEditTaskDependencies: true,
+		{ID: "record:" + planFixtureRecordOrigin, Kind: "task", RecordRevision: originRevision, ScheduleRevision: exactScheduleRev, CanEditTaskDependencies: true,
 			Schedule: &Schedule{StartDate: "2026-12-08", DueDate: "2026-12-08", EstimateMinutes: &oldMinutes}},
 		{ID: "record:" + planFixtureRecordAfter, Kind: "task"},
 	}
@@ -109,16 +113,17 @@ func TestPlanRecordScheduleExactEstimateChangeDoesNotMoveDependencies(t *testing
 		},
 	}
 	exact := Schedule{StartDate: rows[1].Schedule.StartDate, DueDate: rows[1].Schedule.DueDate, EstimateMinutes: &zero}
-	change := &RecordPlanScheduleChange{RowID: rows[1].ID, Schedule: &exact, ExpectedRecordRevision: &originRevision}
+	change := &RecordPlanScheduleChange{RowID: rows[1].ID, Schedule: &exact, ExpectedScheduleRevision: exactScheduleRev}
 	input := RecordPlanScheduleInput{Direction: "forward", Change: change}
 	items, err := snapshot.plan(t.Context(), input)
 	if err != nil || len(items) != 1 || !items[0].Schedule.Equal(&exact) || !items[0].Changed {
 		t.Fatalf("estimate change must update only the selected task: %+v, %v", items, err)
 	}
-	change.ExpectedRecordRevision = &rootRevision
+	change.ExpectedScheduleRevision = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 	_, err = snapshot.plan(t.Context(), input)
 	requirePlanScheduleError(t, err, "stale_record_plan_schedule_draft")
-	change.ExpectedRecordRevision, change.ExpectedPlanRevision = &originRevision, &rootRevision
+	change.ExpectedScheduleRevision = exactScheduleRev
+	rows[1].ScheduleRevision = "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
 	_, err = snapshot.plan(t.Context(), input)
 	requirePlanScheduleError(t, err, "stale_record_plan_schedule_draft")
 }

@@ -96,11 +96,13 @@ func TestCrossProjectPlanScheduleChangeContainmentOnPostgres(t *testing.T) {
 	}
 	before := []planning.RecordPlanRow{read(origin), read(kept), read(node), read(next), read(predecessor)}
 	zero := 0
+	scope, err := repo.Planning.DiscoverRecordPlanScheduleScope(ctx, planningActor(admin), left.ID, owner.ID)
+	must(t, err)
 	requested := planningkit.Schedule{StartDate: "2026-12-10", DueDate: "2026-12-11", EstimateMinutes: &zero}
 	input := planning.CrossProjectPlanScheduleInput{Direction: "forward", Plans: []planning.CrossProjectPlanReference{
 		{ProjectID: left.ID, RecordID: owner.ID}, {ProjectID: right.ID, RecordID: publication.ID}},
 		Change: &planning.CrossProjectPlanScheduleChange{CrossProjectPlanEndpoint: origin, Schedule: &requested,
-			ExpectedRecordRevision: &before[0].RecordRevision, Keep: []planning.CrossProjectPlanEndpoint{kept}}}
+			ExpectedScheduleRevision: before[0].ScheduleRevision, ExpectedScopeRevision: scope.ScopeRevision, Keep: []planning.CrossProjectPlanEndpoint{kept}}}
 	_, err = repo.Planning.PreviewCrossProjectPlanSchedule(ctx, planningActor(editor), input)
 	requireDomainError(t, err, http.StatusForbidden, "record_plan_schedule_authority_required")
 	preview, err := repo.Planning.PreviewCrossProjectPlanSchedule(ctx, planningActor(admin), input)

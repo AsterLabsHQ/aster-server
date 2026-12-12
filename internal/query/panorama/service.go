@@ -247,6 +247,9 @@ func scanPanoramaView(row platformdb.RowScanner) (storedPanoramaView, error) {
 	view.Sources = stored.Sources
 	view.Columns = stored.Columns
 	view.DefaultOperations = stored.DefaultOperations
+	if view.DefaultOperations != nil {
+		view.DefaultOperations.Bindings = stored.DefaultBindings
+	}
 	view.WorkloadTimelineDefaults = stored.WorkloadTimelineDefaults
 	view.ColumnKinds = stored.ColumnKinds
 	view.WorkloadNavigationPublished = stored.WorkloadNavigationPublished
@@ -408,7 +411,30 @@ type panoramaQuerySource struct {
 	isTask               bool
 }
 
+// Project and type access is enforced in SQL. Check source filters only
+// after that projection so inaccessible sources cannot affect availability.
+func usableSourceCatalog(entries []panoramaSourceCatalogEntry) ([]panoramaSourceCatalogEntry, bool) {
+	stale := false
+	usable := slices.DeleteFunc(entries, func(entry panoramaSourceCatalogEntry) bool {
+		if validPanoramaFilter(entry.source.Filter, entry.kind.Fields) {
+			return false
+		}
+		stale = stale || entry.access.admin
+		return true
+	})
+	return usable, stale
+}
+
 func loadPanoramaSourceCatalog(ctx context.Context, tx *sql.Tx, subject authz.Subject, sources []viewSource, includeProject bool) ([]panoramaSourceCatalogEntry, error) {
+	catalog, err := loadAuthorizedSourceCatalog(ctx, tx, subject, sources, includeProject)
+	if err != nil {
+		return nil, err
+	}
+	catalog, _ = usableSourceCatalog(catalog)
+	return catalog, nil
+}
+
+func loadAuthorizedSourceCatalog(ctx context.Context, tx *sql.Tx, subject authz.Subject, sources []viewSource, includeProject bool) ([]panoramaSourceCatalogEntry, error) {
 	if len(sources) == 0 {
 		return nil, nil
 	}
@@ -469,9 +495,7 @@ func loadPanoramaSourceCatalog(ctx context.Context, tx *sql.Tx, subject authz.Su
 	if err != nil {
 		return nil, err
 	}
-	return slices.DeleteFunc(entries, func(entry panoramaSourceCatalogEntry) bool {
-		return !validPanoramaFilter(entry.source.Filter, entry.kind.Fields)
-	}), nil
+	return entries, nil
 }
 
 func panoramaFieldKind(field fieldDef) string {

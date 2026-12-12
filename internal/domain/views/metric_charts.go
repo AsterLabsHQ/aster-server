@@ -28,6 +28,7 @@ const (
 )
 
 type metricChartQueryData struct {
+	Bindings ColumnBindings `json:"columnBindings,omitempty"`
 	PanoramaMetricQueryInput
 	PanoramaPublication *PanoramaMetricSourcePublication `json:"panoramaPublication,omitempty"`
 }
@@ -156,8 +157,8 @@ func (s *Service) savePanoramaMetricChart(ctx context.Context, actor Actor, view
 		if err != nil {
 			return MetricChart{}, panoramaMetricChartQueryError(err)
 		}
-		action, err := s.persistMetricChart(ctx, tx, actor.TenantID(), &chart, input.Revision, func() error {
-			return s.collaborators.Metrics.ValidatePanoramaMetricQuery(ctx, tx, actor, view, *chart.Query)
+		action, err := s.persistMetricChart(ctx, tx, actor.TenantID(), &chart, input.Revision, input.RebindFields, func() error {
+			return s.collaborators.Metrics.ValidatePanoramaMetricQuery(ctx, tx, actor, view, chart.Query)
 		})
 		if err != nil {
 			return MetricChart{}, err
@@ -371,8 +372,8 @@ func (s *Service) saveProjectViewMetricChart(ctx context.Context, actor Actor, p
 			return MetricChart{}, err
 		}
 		chart.ID, chart.Owner = chartID, projectViewMetricChartOwner(projectID, view.ID)
-		action, err := s.persistMetricChart(ctx, tx, actor.TenantID(), &chart, input.Revision, func() error {
-			return s.collaborators.Metrics.ValidateProjectViewMetricQuery(ctx, tx, actor, projectID, view, *chart.Query)
+		action, err := s.persistMetricChart(ctx, tx, actor.TenantID(), &chart, input.Revision, input.RebindFields, func() error {
+			return s.collaborators.Metrics.ValidateProjectViewMetricQuery(ctx, tx, actor, projectID, view, chart.Query)
 		})
 		if err != nil {
 			return MetricChart{}, err
@@ -593,8 +594,8 @@ func (s *Service) saveMetricBoardChart(ctx context.Context, actor Actor, boardID
 		}
 		chart.ID, chart.Owner = chartID, metricBoardChartOwner(board.ID)
 		chart.BoardSettings = &MetricBoardChartSettings{Source: source, Layout: layout}
-		action, err := s.persistMetricChart(ctx, tx, actor.TenantID(), &chart, input.Revision, func() error {
-			return s.collaborators.Metrics.ValidateMetricBoardChartPlan(ctx, tx, actor, board, source, chart.PanoramaPublication, *chart.Query)
+		action, err := s.persistMetricChart(ctx, tx, actor.TenantID(), &chart, input.Revision, input.RebindFields, func() error {
+			return s.collaborators.Metrics.ValidateMetricBoardChartPlan(ctx, tx, actor, board, source, chart.PanoramaPublication, chart.Query)
 		})
 		if err != nil {
 			return MetricBoardChart{}, err
@@ -730,13 +731,17 @@ func scanMetricChart(row scanner) (MetricChart, error) {
 			return MetricChart{}, err
 		}
 	}
+	query.PanoramaMetricQueryInput.Bindings = query.Bindings
+	if pub := query.PanoramaPublication; pub != nil && pub.DefaultOperations != nil {
+		pub.DefaultOperations.Bindings = pub.DefaultBindings
+	}
 	chart.Query, chart.Display = &query.PanoramaMetricQueryInput, &display
 	chart.PanoramaPublication = query.PanoramaPublication
 	return chart, nil
 }
 
 func encodeMetricChartQuery(query PanoramaMetricQueryInput, publication *PanoramaMetricSourcePublication) ([]byte, error) {
-	definition, err := json.Marshal(metricChartQueryData{PanoramaMetricQueryInput: query, PanoramaPublication: publication})
+	definition, err := json.Marshal(metricChartQueryData{PanoramaMetricQueryInput: query, Bindings: query.Bindings, PanoramaPublication: publication})
 	if err == nil && len(definition) > maxProjectDefinitionBytes {
 		return nil, invalid("invalid_metric_chart", "单个指标图表配置最多 1 MiB")
 	}
@@ -765,12 +770,13 @@ func checkMetricChartCapacity(ctx context.Context, tx *sql.Tx, tenantID string, 
 }
 
 func (s *Service) persistMetricChart(ctx context.Context, tx *sql.Tx, tenantID string, chart *MetricChart, expectedRevision int64,
-	validate func() error,
+	rebind bool, validate func() error,
 ) (string, error) {
-	definition, err := encodeMetricChartQuery(*chart.Query, chart.PanoramaPublication)
-	if err != nil {
-		return "", err
-	}
+	chart.Query.Bindings = nil
+	defer func() {
+		chart.Query.Bindings = nil
+		chart.PanoramaPublication = nil
+	}()
 	display, err := json.Marshal(chart.Display)
 	if err != nil {
 		return "", err
@@ -788,8 +794,15 @@ func (s *Service) persistMetricChart(ctx context.Context, tx *sql.Tx, tenantID s
 		if before.Revision != expectedRevision {
 			return "", staleMetricChartRevision()
 		}
+		if !rebind {
+			chart.Query.Bindings = before.Query.Bindings
+		}
 	}
 	if err := validate(); err != nil {
+		return "", err
+	}
+	definition, err := encodeMetricChartQuery(*chart.Query, chart.PanoramaPublication)
+	if err != nil {
 		return "", err
 	}
 	if chart.ID == "" {

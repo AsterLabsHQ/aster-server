@@ -9,6 +9,7 @@ import (
 
 	"ones.local/backend/internal/authzsql"
 	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/viewskit"
 )
 
 type relatedViewSourceBatch struct {
@@ -38,7 +39,7 @@ type relatedViewSourceBatch struct {
 	mapSources []string
 	mapColumns []string
 	mapFields  []string
-	mapKeys    []string
+	mapChoices []any
 	mapKinds   []string
 }
 
@@ -53,7 +54,9 @@ func workflowIDsJSONParam(ids []string) (any, error) {
 	return string(raw), nil
 }
 
-func buildRelatedViewSourceBatch(sources []detailRelatedSource, targets []RelatedViewAttachTarget, definitions []configmodel.ProjectRelatedViewColumn) (relatedViewSourceBatch, error) {
+func buildRelatedViewSourceBatch(sources []detailRelatedSource, targets []RelatedViewAttachTarget, definitions []configmodel.ProjectRelatedViewColumn,
+	bindings viewskit.RelatedViewBindings,
+) (relatedViewSourceBatch, error) {
 	var batch relatedViewSourceBatch
 	for i, source := range sources {
 		if cross := source.cross; cross != nil {
@@ -109,7 +112,15 @@ func buildRelatedViewSourceBatch(sources []detailRelatedSource, targets []Relate
 			batch.mapSources = append(batch.mapSources, mapping.SourceID)
 			batch.mapColumns = append(batch.mapColumns, column.ID)
 			batch.mapFields = append(batch.mapFields, mapping.FieldID)
-			batch.mapKeys = append(batch.mapKeys, mapping.FieldKey)
+			var choices any
+			if bound, ok := bindings[mapping.SourceID][column.ID]; ok {
+				raw, err := json.Marshal(bound.Options)
+				if err != nil {
+					return relatedViewSourceBatch{}, err
+				}
+				choices = string(raw)
+			}
+			batch.mapChoices = append(batch.mapChoices, choices)
 			batch.mapKinds = append(batch.mapKinds, column.FieldKind)
 		}
 	}
@@ -128,7 +139,7 @@ func (batch relatedViewSourceBatch) baseArgs(anchor crossSpaceLinkReadAnchor) []
 		batch.lrSourceIDs, batch.lrOrders, batch.lrRelationIDs, batch.lrOutbounds, batch.lrWorkflowJSONs, batch.lrFilterJSONs,
 		batch.csSourceIDs, batch.csOrders, batch.csRelationIDs, batch.csDirections, batch.csWorkflowJSONs, batch.csFilterJSONs,
 		batch.targetProjectIDs, batch.targetRecordIDs,
-		batch.mapSources, batch.mapColumns, batch.mapFields, batch.mapKeys, batch.mapKinds,
+		batch.mapSources, batch.mapColumns, batch.mapFields, batch.mapChoices, batch.mapKinds,
 	}
 }
 
@@ -145,8 +156,8 @@ const (
 	), target_filter AS (
 		SELECT * FROM unnest($25::text[], $26::uuid[]) AS t(project_id, id)
 	), column_mappings AS (
-		SELECT * FROM unnest($27::text[], $28::text[], $29::text[], $30::text[], $31::text[])
-			AS mapping(source_id, column_id, field_id, field_key, field_kind)
+		SELECT * FROM unnest($27::text[], $28::text[], $29::text[], $30::jsonb[], $31::text[])
+			AS mapping(source_id, column_id, field_id, bound_options, field_kind)
 	)`
 
 	sqlRelatedViewTargetScopeClause = ` AND (COALESCE(cardinality($25::text[]), 0) = 0 OR EXISTS (
@@ -360,7 +371,7 @@ func discoverRelatedViewOperationColumnsStatic(ctx context.Context, anchor cross
 	definitions []configmodel.ProjectRelatedViewColumn) ([]RecordRelatedViewColumn, error) {
 	readable := make(map[string]bool)
 	if len(sources) > 0 && slices.ContainsFunc(definitions, func(column configmodel.ProjectRelatedViewColumn) bool { return len(column.Mappings) != 0 }) {
-		batch, err := buildRelatedViewSourceBatch(sources, nil, definitions)
+		batch, err := buildRelatedViewSourceBatch(sources, nil, definitions, nil)
 		if err != nil {
 			return nil, err
 		}
@@ -499,7 +510,7 @@ func queryRecordRelatedViewOperationsStatic(ctx context.Context, anchor crossSpa
 	if err != nil {
 		return nil, err
 	}
-	batch, err := buildRelatedViewSourceBatch(sources, nil, definitions)
+	batch, err := buildRelatedViewSourceBatch(sources, nil, definitions, operations.Bindings)
 	if err != nil {
 		return nil, err
 	}
@@ -680,7 +691,8 @@ func queryRecordRelatedViewOperationsStatic(ctx context.Context, anchor crossSpa
 }
 
 func countMatchedRelatedViewTargetsStatic(ctx context.Context, anchor crossSpaceLinkReadAnchor, sources []detailRelatedSource,
-	targets []RelatedViewAttachTarget, definitions []configmodel.ProjectRelatedViewColumn, filter *RecordQueryFilter) (int, error) {
+	targets []RelatedViewAttachTarget, definitions []configmodel.ProjectRelatedViewColumn, operations RecordRelatedViewOperations) (int, error) {
+	filter := operations.Filter
 	columns, err := recordRelatedViewOperationsColumns(RecordRelatedViewOperations{Filter: filter}, configuredRelatedViewColumns(definitions))
 	if err != nil {
 		return 0, err
@@ -690,7 +702,7 @@ func countMatchedRelatedViewTargetsStatic(ctx context.Context, anchor crossSpace
 	if err != nil {
 		return 0, err
 	}
-	batch, err := buildRelatedViewSourceBatch(sources, targets, definitions)
+	batch, err := buildRelatedViewSourceBatch(sources, targets, definitions, operations.Bindings)
 	if err != nil {
 		return 0, err
 	}
@@ -788,8 +800,9 @@ func countMatchedRelatedViewTargetsStatic(ctx context.Context, anchor crossSpace
 }
 
 func matchProspectiveRelatedViewCandidatesStatic(ctx context.Context, anchor crossSpaceLinkReadAnchor, sources []detailRelatedSource,
-	prospectiveSource detailRelatedSource, definitions []configmodel.ProjectRelatedViewColumn, filter *RecordQueryFilter,
+	prospectiveSource detailRelatedSource, definitions []configmodel.ProjectRelatedViewColumn, operations RecordRelatedViewOperations,
 	items []relatedViewProspectiveCandidate) ([]RelatedViewAttachTarget, error) {
+	filter := operations.Filter
 	columns, err := recordRelatedViewOperationsColumns(RecordRelatedViewOperations{Filter: filter}, configuredRelatedViewColumns(definitions))
 	if err != nil {
 		return nil, err
@@ -799,7 +812,7 @@ func matchProspectiveRelatedViewCandidatesStatic(ctx context.Context, anchor cro
 	if err != nil {
 		return nil, err
 	}
-	batch, err := buildRelatedViewSourceBatch(sources, nil, definitions)
+	batch, err := buildRelatedViewSourceBatch(sources, nil, definitions, operations.Bindings)
 	if err != nil {
 		return nil, err
 	}

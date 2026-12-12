@@ -53,6 +53,7 @@ func ViewCommands(checkRecords func(context.Context, *sql.Tx, viewskit.Actor, []
 			return visible.Sources, err
 		},
 		ValidateSourcesForWrite:  validatePanoramaSourcesForWrite,
+		BindDefaults:             bindPanoramaDefaults,
 		ApplySourceAndColumnEdit: applyPanoramaSourceAndColumnEdit,
 		ReadableWorkloadDefaults: func(ctx context.Context, tx *sql.Tx, actor viewskit.Actor, view PanoramaView) (bool, error) {
 			return panoramaReadableWorkloadDefaults(ctx, tx, actor.Subject, commandStoredView(view))
@@ -77,11 +78,17 @@ func CaptureMetricPublicationTx(ctx context.Context, tx *sql.Tx, actor viewskit.
 	if err != nil {
 		return nil, err
 	}
+	catalog, _ = usableSourceCatalog(catalog)
 	if !catalogCoversPublished(view.Sources, catalog) {
 		return nil, errs.Conflict("metric_chart_unavailable", "图表的数据源不存在、不可访问或超出看板范围")
 	}
+	var bindings viewskit.ColumnBindings
+	if view.DefaultOperations != nil {
+		bindings = view.DefaultOperations.Bindings
+	}
 	return &viewskit.PanoramaMetricSourcePublication{
-		Sort: view.Sort, Scope: view.Scope, Sources: view.Sources, Columns: view.Columns,
+		DefaultBindings: bindings,
+		Sort:            view.Sort, Scope: view.Scope, Sources: view.Sources, Columns: view.Columns,
 		ColumnKinds: view.ColumnKinds, DefaultOperations: view.DefaultOperations,
 	}, nil
 }
@@ -141,6 +148,7 @@ func NormalizePanoramaSourceMappings(inputSources []PanoramaViewSource, inputCol
 	inputSources = slices.Clone(inputSources)
 	for i := range inputSources {
 		source := &inputSources[i]
+		source.Unavailable = false
 		key := [2]string{source.ProjectID, source.TypeID}
 		if !configIdentifier.MatchString(source.ProjectID) || !configIdentifier.MatchString(source.TypeID) || sources[key] {
 			return nil, nil, errs.Invalid("invalid_panorama_view_source", "每个工作项来源须有有效且唯一的项目和类型")
@@ -156,6 +164,7 @@ func NormalizePanoramaSourceMappings(inputSources []PanoramaViewSource, inputCol
 	inputColumns = slices.Clone(inputColumns)
 	for i := range inputColumns {
 		column := &inputColumns[i]
+		column.Unavailable = false
 		column.Name = strings.TrimSpace(column.Name)
 		column.OperationsKind = ""
 		if !configIdentifier.MatchString(column.ID) || columnIDs[column.ID] || !validate.ConfigText(column.Name, 120) ||
@@ -178,6 +187,9 @@ func NormalizePanoramaSourceMappings(inputSources []PanoramaViewSource, inputCol
 func normalizePanoramaViewEdit(input PanoramaViewEditInput) (PanoramaViewEditInput, error) {
 	if !viewskit.ValidPanoramaSettingsRevision(input.Revision) {
 		return PanoramaViewEditInput{}, errs.Invalid("invalid_panorama_view_revision", "请选择有效的全景视图和当前修订号")
+	}
+	if input.RebindFields && input.DefaultOperations == nil {
+		return PanoramaViewEditInput{}, errs.Invalid("invalid_panorama_view_defaults", "重新绑定须提交默认操作")
 	}
 	if input.Name != nil {
 		name := strings.TrimSpace(*input.Name)
@@ -343,28 +355,34 @@ func summarizePanoramaView(view PanoramaView) PanoramaView {
 }
 
 func projectPanoramaView(ctx context.Context, tx *sql.Tx, actor viewskit.Actor, view PanoramaView) (PanoramaView, error) {
-	visibility, err := loadPanoramaSettingsVisibility(ctx, tx, actor, view.Sources)
+	catalog, err := loadAuthorizedSourceCatalog(ctx, tx, actor.Subject, view.Sources, false)
 	if err != nil {
 		return PanoramaView{}, err
 	}
-	return visibility.viewProjection(view), nil
-}
-
-func loadPanoramaSettingsVisibility(ctx context.Context, tx *sql.Tx, actor viewskit.Actor, sources []PanoramaViewSource) (panoramaSettingsVisibility, error) {
-	catalog, err := loadPanoramaSourceCatalog(ctx, tx, actor.Subject, sources, false)
-	if err != nil {
-		return nil, err
-	}
 	visibility := make(panoramaSettingsVisibility, len(catalog))
+	view.Sources = slices.Clone(view.Sources)
 	for _, entry := range catalog {
+		key := panoramaSettingsSourceID(entry.source)
+		if !validPanoramaFilter(entry.source.Filter, entry.kind.Fields) {
+			if view.CanEdit && entry.access.admin {
+				// Keep the repair target but never echo an invalid criterion.
+				visibility[key] = nil
+				for i, source := range view.Sources {
+					if panoramaSettingsSourceID(source) == key {
+						view.Sources[i].Unavailable, view.Sources[i].Filter = true, nil
+					}
+				}
+			}
+			continue
+		}
 		fields, err := panoramaAuthorFields(ctx, entry.access, entry.kind)
 		if err == nil {
-			visibility[panoramaSettingsSourceID(entry.source)] = fields
+			visibility[key] = fields
 		} else if !panoramaSourceUnavailable(err) {
-			return nil, err
+			return PanoramaView{}, err
 		}
 	}
-	return visibility, nil
+	return visibility.viewProjection(view), nil
 }
 func panoramaAuthorFields(ctx context.Context, access readAccess, kind entityTypeDef) (map[string]fieldDef, error) {
 	if !access.admin && kind.Visibility == participantsRecordVisibility {
@@ -569,6 +587,7 @@ func mergePanoramaVisibleColumns(stored, projected PanoramaView, retained []Pano
 
 	visible := validate.IndexBy(projected.Columns, func(column PanoramaViewColumn) string { return column.ID })
 	updates := make(map[string]PanoramaViewColumn, len(requested))
+	explicitMappings := map[string]bool{}
 	var added []PanoramaViewColumn
 	kinds := maps.Clone(stored.ColumnKinds)
 	if kinds == nil {
@@ -579,6 +598,8 @@ func mergePanoramaVisibleColumns(stored, projected PanoramaView, retained []Pano
 		if column.ID != "" && (!known || updates[column.ID].ID != "") {
 			return nil, nil, invalidPanoramaScopedColumn()
 		}
+		column.Unavailable = false
+		explicitMappings[column.ID] = column.Mappings != nil
 		if column.Mappings == nil {
 			column.Mappings = previous.Mappings
 		}
@@ -601,6 +622,9 @@ func mergePanoramaVisibleColumns(stored, projected PanoramaView, retained []Pano
 			}
 			added = append(added, column)
 		} else {
+			if kind == "" {
+				kind = kinds[column.ID]
+			}
 			updates[column.ID] = column
 		}
 		kinds[column.ID] = kind
@@ -610,6 +634,16 @@ func mergePanoramaVisibleColumns(stored, projected PanoramaView, retained []Pano
 	for _, column := range stored.Columns {
 		if previous, known := visible[column.ID]; requested != nil && known {
 			update, keep := updates[column.ID]
+			if previous.Unavailable && (!keep || explicitMappings[column.ID]) {
+				// Administrators may remove retired slots in their own source.
+				// Other projects' concealed mappings must survive this edit.
+				previous.Mappings = slices.Clone(previous.Mappings)
+				for _, m := range column.Mappings {
+					if access.completeSources[panoramaSettingsMappingSourceID(m)] {
+						previous.Mappings = append(previous.Mappings, m)
+					}
+				}
+			}
 			column.Mappings = mergePanoramaColumnMappings(column.Mappings, previous.Mappings, update.Mappings)
 			if keep {
 				column.Name = update.Name
@@ -704,6 +738,7 @@ func panoramaSettingsRevisionFor(actor viewskit.Actor, projected PanoramaView) (
 		Membership                                 string                            `json:",omitempty"`
 		Sources                                    []PanoramaViewSource              `json:",omitempty"`
 		Columns                                    []PanoramaViewColumn              `json:",omitempty"`
+		Bindings                                   viewskit.ColumnBindings           `json:",omitempty"`
 		Operations                                 *PanoramaViewOperations           `json:",omitempty"`
 		Workload                                   *PanoramaWorkloadTimelineDefaults `json:",omitempty"`
 		HasWorkloadDefaults, PublishedNavigation   bool
@@ -716,6 +751,9 @@ func panoramaSettingsRevisionFor(actor viewskit.Actor, projected PanoramaView) (
 		Operations: projected.DefaultOperations, Workload: projected.WorkloadTimelineDefaults,
 		Membership: projected.MembershipFingerprint, HasWorkloadDefaults: projected.HasWorkloadTimelineDefaults,
 		PublishedNavigation: projected.WorkloadNavigationPublished,
+	}
+	if projected.DefaultOperations != nil {
+		scope.Bindings = projected.DefaultOperations.Bindings
 	}
 	encoded, err := json.Marshal(scope)
 	if err != nil {
@@ -739,21 +777,36 @@ func projectPanoramaViewDetail(ctx context.Context, tx *sql.Tx, actor viewskit.A
 	visible.DefaultOperations = nil
 	visible.WorkloadTimelineDefaults = nil
 	visible.HasWorkloadTimelineDefaults, visible.WorkloadNavigationPublished = false, false
-	if len(visible.Columns) > 0 || checkingWorkloadSources || visible.Scope == viewScopeFixed {
+	if len(visible.Columns) > 0 || (visible.CanEdit && len(view.Columns) > 0) || checkingWorkloadSources || visible.Scope == viewScopeFixed {
 		// Readable pins may belong to a type the caller cannot configure.
 		sources, err := loadPanoramaQuerySources(ctx, tx, actor.Subject, commandStoredView(view), false)
 		if err != nil {
 			return PanoramaView{}, err
 		}
 		operationKinds = panoramaOperationKinds(commandStoredView(visible), sources)
+		markUnavailableColumns(&visible, view, sources)
+		for _, column := range visible.Columns {
+			if column.Unavailable {
+				delete(operationKinds, column.ID)
+			}
+		}
 		if checkingWorkloadSources {
 			for _, source := range sources {
 				projectIDs = append(projectIDs, source.access.projectID)
 				readable = append(readable, source.source)
 			}
 		}
-		if view.DefaultOperations != nil && validPanoramaDefaultOperations(ViewOperations(*view.DefaultOperations), operationKinds) {
-			visible.DefaultOperations = view.DefaultOperations
+		if visible.CanEdit && view.DefaultOperations != nil && validPanoramaDefaultOperations(ViewOperations(*view.DefaultOperations), operationKinds) &&
+			!slices.ContainsFunc(visible.Sources, func(s PanoramaViewSource) bool { return s.Unavailable }) {
+			_, projected, _, err := panoramaRecordReadProjection(ctx, tx, actor.Subject, commandStoredView(view), sources)
+			if err != nil {
+				return PanoramaView{}, err
+			}
+			defaults := *view.DefaultOperations
+			if ValidColumnBindings(wrapMetricSources(projected), panoramaOperationColumnIDs(ViewOperations(defaults)), defaults.Bindings, viewskit.FilterLabels(defaults.Filter)) {
+				defaults.Bindings = visibleColumnBindings(defaults.Bindings, visible.Columns)
+				visible.DefaultOperations = &defaults
+			}
 		}
 		if visible.Scope == viewScopeFixed {
 			visible.MembershipFingerprint, visible.VisibleMembershipCount, err = panoramaVisibleMembershipFingerprint(ctx, tx, actor.Subject, sources)
