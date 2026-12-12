@@ -14,7 +14,7 @@
 version: 1
 baseline: 0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5
 active_schema:
-  sql_sha256: 6d15f77007444efcf97e9852e6522e393d7b642e69dbbb1316acfa04b2707c49
+  sql_sha256: 3344c5c3706f50310bf636e73ddd5bf74393da3a74137bb3f983ab80755eb850
   removed_tables:
     - name: project_attachments
       owner: workitem
