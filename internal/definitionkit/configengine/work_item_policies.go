@@ -86,6 +86,10 @@ func VisitSpaceReadWriteGroupReferences(configuration ProjectDefinition, visit f
 		for _, rule := range kind.VisibilityRules {
 			visit(kind, rule.ID, rule.Name, rule.GroupIDs)
 		}
+		if p := kind.MediaFieldPolicy; p != nil {
+			visit(kind, MediaFieldID, MediaFieldName, p.ReadGroupIDs)
+			visit(kind, MediaFieldID, MediaFieldName, p.WriteGroupIDs)
+		}
 		for _, field := range kind.FieldBindings {
 			visit(kind, field.FieldID, "", field.ReadGroupIDs)
 			visit(kind, field.FieldID, "", field.WriteGroupIDs)

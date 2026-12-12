@@ -100,6 +100,9 @@ func RecordDefaultsWithInputs(values map[string]json.RawMessage, config configmo
 
 // ValidateRecordFieldValue validates a single field value including null-clear semantics.
 func ValidateRecordFieldValue(field configmodel.Field, value json.RawMessage) error {
+	if field.Kind == "media_versions" || field.ID == "sys_media_versions" {
+		return errs.Invalid("version_command_required", "版本只能用版本命令追加")
+	}
 	if field.Kind == FormulaFieldKind {
 		return readOnlyFormulaError()
 	}
@@ -159,6 +162,9 @@ func ParseAttachmentFieldIDs(raw json.RawMessage) ([]string, error) {
 
 // ValidateFieldValue validates raw against field.Kind and returns the selected option for select fields.
 func ValidateFieldValue(field configmodel.Field, raw json.RawMessage) (string, error) {
+	if field.Kind == "media_versions" || field.ID == "sys_media_versions" {
+		return "", errs.Invalid("version_command_required", "版本只能用版本命令追加")
+	}
 	if field.Kind == FormulaFieldKind {
 		return "", readOnlyFormulaError()
 	}

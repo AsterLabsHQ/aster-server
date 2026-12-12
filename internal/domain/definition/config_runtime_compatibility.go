@@ -43,6 +43,9 @@ func (scope configScope) checkCompatibility(ctx context.Context, previous, next 
 			}
 		}
 		if stays {
+			if err := scope.checkVersionedMedia(ctx, old, current); err != nil {
+				return err
+			}
 			if err := scope.checkFields(ctx, old, current); err != nil {
 				return err
 			}
@@ -71,6 +74,49 @@ func (scope configScope) checkCompatibility(ctx context.Context, previous, next 
 		}
 	}
 	return scope.checkRecordHierarchyPublication(ctx, previous.Relations, next.Relations)
+}
+
+// This check runs in both preview and publication. Archived and recycled
+// records retain their version chain and their original workflow snapshot.
+func (scope configScope) checkVersionedMedia(ctx context.Context, previous, next Type) error {
+	if !next.VersionedMedia {
+		if !previous.VersionedMedia {
+			return nil
+		}
+		return requireNoMatchRow(scope.tx.QueryRowContext(ctx,
+			`SELECT EXISTS (SELECT 1 FROM records
+			 WHERE tenant_id=$1 AND project_id=$2 AND type_id=$3 AND media_version_no>0)`,
+			scope.args(previous.ID)...), "media_versions_in_use", "已有媒体版本的类型不能关闭版本化媒体")
+	}
+	if !previous.VersionedMedia {
+		for _, field := range previous.Fields {
+			if field.ID == configengine.MediaFieldID || field.Key == configengine.MediaFieldID || field.Name == configengine.MediaFieldName {
+				return conflict("reserved_media_field", "请先移除与媒体版本系统字段冲突的旧字段")
+			}
+		}
+	}
+	for _, field := range next.Fields {
+		if field.ID != configengine.MediaFieldID {
+			continue
+		}
+		roles := slices.Concat(field.ReadRoleIDs, field.WriteRoleIDs)
+		if len(roles) == 0 {
+			return nil
+		}
+		// Availability in the new definition alone is insufficient. A role
+		// introduced later cannot be assigned to a record pinned to an old flow.
+		return requireNoMatchRow(scope.tx.QueryRowContext(ctx,
+			`SELECT EXISTS (SELECT 1 FROM records r
+			 LEFT JOIN project_record_flows pinned
+			 ON (pinned.tenant_id,pinned.project_id,pinned.config_revision,pinned.type_id,pinned.flow_key)
+			   =(r.tenant_id,r.project_id,r.flow_config_revision,r.type_id,r.flow_key)
+			 WHERE r.tenant_id=$1 AND r.project_id=$2 AND r.type_id=$3
+			 AND EXISTS (SELECT 1 FROM unnest($4::text[]) expected(id)
+			 WHERE NOT EXISTS (SELECT 1 FROM jsonb_array_elements(pinned.snapshot->'roles') item
+			 WHERE item->>'id'=expected.id)))`, scope.args(next.ID, roles)...),
+			"media_role_unavailable", "已有工作项的流程不支持此媒体权限角色，请先升级流程")
+	}
+	return conflict("missing_media_field", "版本化媒体缺少系统字段")
 }
 
 func (scope configScope) checkFields(ctx context.Context, previous, next Type) error {

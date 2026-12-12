@@ -60,6 +60,10 @@ const workerQueueSQL = `scheduled(queue,tenant_id,scope_id,job_key,due_at) AS (
 		UNION ALL SELECT 'record_import',tenant_id,project_id,id::text,
 			CASE WHEN expires_at>$1::timestamptz THEN greatest(queued_at,available_at) END
 			FROM record_import_sessions WHERE queued_at IS NOT NULL AND status IN ('pending','running')
+		UNION ALL SELECT 'media_process',tenant_id,project_id,id::text,created_at
+			FROM media_runs WHERE state='queued'
+		UNION ALL SELECT 'media_cleanup','',NULL,attempt_id,cleanup_after
+			FROM media_staging WHERE cleanup_after <= $1::timestamptz
 		-- Claims and renewals move the polling hint job_ready_at to the lease end.
 		-- Keep the original stage time and let the lease below postpone failed attempts.
 		UNION ALL SELECT q.queue,u.tenant_id,u.project_id,u.id::text,

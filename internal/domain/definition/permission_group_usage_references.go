@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+
+	"ones.local/backend/internal/definitionkit/configengine"
 )
 
 type PermissionGroupUsageReference struct {
@@ -35,6 +37,7 @@ type permissionGroupUsageLabel struct {
 }
 
 type permissionGroupUsageType struct {
+	MediaFieldPolicy *permissionGroupUsageField `json:"mediaFieldPolicy"`
 	permissionGroupUsageLabel
 	ReadGroupIDs    []string                            `json:"readGroupIds"`
 	VisibilityRules []permissionGroupUsageVisibility    `json:"visibilityRules"`
@@ -157,6 +160,10 @@ func collectPermissionGroupUsage(configuration permissionGroupUsageSnapshot, gro
 	for _, kind := range configuration.Definition.Types {
 		typeNames[kind.ID] = kind.Name
 		collector.addType(kind)
+		if p := kind.MediaFieldPolicy; p != nil {
+			collector.add(kind.ID, kind.Name, "field", configengine.MediaFieldID, configengine.MediaFieldName, "field_read", p.ReadGroupIDs)
+			collector.add(kind.ID, kind.Name, "field", configengine.MediaFieldID, configengine.MediaFieldName, "field_write", p.WriteGroupIDs)
+		}
 		for _, field := range kind.FieldBindings {
 			name := cmp.Or(field.Name, fieldNames[field.ID])
 			collector.add(kind.ID, kind.Name, "field", field.ID, name, "field_read", field.ReadGroupIDs)

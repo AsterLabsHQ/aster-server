@@ -14,7 +14,7 @@
 version: 1
 baseline: 0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5
 active_schema:
-  sql_sha256: 42382f145af97984bf2854f94291e984f73ff553320e904a1db37991585ae94f
+  sql_sha256: af4456ec2082bc87305a8db85e4f9b1c4f1a64c59fcfc7c11f37a57200ac053c
   removed_tables:
     - name: project_attachments
       owner: workitem
@@ -66,6 +66,8 @@ active_schema:
       owner: platform
     - name: media_staging
       owner: platform
+    - name: record_versions
+      owner: workitem
     - name: record_file_bindings
       owner: workitem
     - name: agent_attempts
@@ -148,6 +150,30 @@ active_schema:
       on_delete: no action
       on_update: no action
     - table: record_file_bindings
+      owner: workitem
+      columns: [tenant_id, project_id, file_id, use_kind]
+      references: file_objects
+      referenced_owner: platform
+      referenced_columns: [tenant_id, project_id, id, use_kind]
+      on_delete: no action
+      on_update: no action
+    - table: record_versions
+      owner: workitem
+      columns: [tenant_id, project_id, record_id]
+      references: records
+      referenced_owner: workitem
+      referenced_columns: [tenant_id, project_id, id]
+      on_delete: no action
+      on_update: no action
+    - table: record_versions
+      owner: workitem
+      columns: [tenant_id, project_id, source_task_id]
+      references: tasks
+      referenced_owner: planning
+      referenced_columns: [tenant_id, project_id, id]
+      on_delete: no action
+      on_update: no action
+    - table: record_versions
       owner: workitem
       columns: [tenant_id, project_id, file_id, use_kind]
       references: file_objects

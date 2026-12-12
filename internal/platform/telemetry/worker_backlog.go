@@ -87,7 +87,7 @@ func (p *Provider) RegisterWorkerBacklogObserver(probe WorkerBacklogProbe) error
 
 // WorkerBacklogQueues is the complete set of queues, including idle ones.
 func WorkerBacklogQueues() []string {
-	return []string{"file_open", "file_seal", "file_verify", "file_expire", "file_gc", "file_reconcile",
+	return []string{"file_open", "file_seal", "file_verify", "file_expire", "file_gc", "file_reconcile", "media_process", "media_cleanup",
 		"automation_event", "automation_deadline", "automation_recurring_deadline", "automation_dwell",
 		"automation_collection", "automation_metric_digest", "workflow_upgrade", "record_node_intent", "cross_space_sync",
 		"cross_project_node_start", "work_item_type_reuse", "record_import", "webhook_delivery", "notification_channel_delivery"}

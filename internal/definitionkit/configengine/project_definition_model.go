@@ -89,6 +89,9 @@ func registerProjectDefinition(seen map[string]bool, id, key string, name *strin
 }
 
 func normalizeProjectType(kind *ProjectWorkItemType, fieldsByID map[string]ProjectField) error {
+	if err := normalizeMediaPolicy(kind, fieldsByID); err != nil {
+		return err
+	}
 	if err := ValidateWorkTimeTracking(kind.WorkTimeTracking); err != nil {
 		return err
 	}

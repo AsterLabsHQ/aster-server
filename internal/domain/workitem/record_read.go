@@ -196,7 +196,7 @@ func decodeWorkflow(raw []byte) (*configmodel.Workflow, error) {
 	return &result, json.Unmarshal(raw, &result)
 }
 
-const projectTypeColumns = `t.id, t.key, t.name, t.is_task, t.disabled, t.work_time_tracking, t.workflow, COALESCE(NULLIF(t.visibility, 'project'), ''),
+const projectTypeColumns = `t.id, t.key, t.name, t.is_task, t.versioned_media, t.disabled, t.work_time_tracking, t.workflow, COALESCE(NULLIF(t.visibility, 'project'), ''),
 		t.action_policy, to_jsonb(t.read_group_ids), t.visibility_rules, t.overall_schedule, COALESCE((
 		SELECT jsonb_agg(jsonb_build_object('id', f.id, 'key', f.key, 'name', f.name, 'kind', f.kind,
 			'required', f.required, 'helpText', f.help_text, 'helpLinks', f.help_links,
@@ -220,7 +220,7 @@ func loadProjectTypes(ctx context.Context, tx *sql.Tx, tenantID, projectID strin
 func scanType(row scanner) (configmodel.Type, error) {
 	var result configmodel.Type
 	var fields, workflow, policy, readGroups, visibilityRules, overallSchedule []byte
-	err := row.Scan(&result.ID, &result.Key, &result.Name, &result.IsTask, &result.Disabled, &result.WorkTimeTracking,
+	err := row.Scan(&result.ID, &result.Key, &result.Name, &result.IsTask, &result.VersionedMedia, &result.Disabled, &result.WorkTimeTracking,
 		&workflow, &result.Visibility, &policy, &readGroups, &visibilityRules, &overallSchedule, &fields)
 	if err == nil {
 		err = json.Unmarshal(fields, &result.Fields)

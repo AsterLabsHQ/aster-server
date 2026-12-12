@@ -23,6 +23,22 @@ func validateDefinitionWorkPolicies(raw []byte) error {
 	}
 	for _, kind := range definition.Types {
 		if err := validateObjectMembers(kind, false, func(name string, value json.RawMessage) error {
+			if strings.EqualFold(name, "versionedMedia") && (name != "versionedMedia" || (string(value) != "true" && string(value) != "false")) {
+				return errors.New("invalid versionedMedia flag")
+			}
+			if strings.EqualFold(name, "mediaFieldPolicy") {
+				if name != "mediaFieldPolicy" {
+					return errors.New("invalid media policy property")
+				}
+				return validateObjectMembers(value, false, func(key string, raw json.RawMessage) error {
+					switch key {
+					case "readRoleIds", "writeRoleIds", "readGroupIds", "writeGroupIds":
+						var ids []string
+						return json.Unmarshal(raw, &ids)
+					}
+					return errors.New("unknown media policy property")
+				})
+			}
 			if strings.EqualFold(name, "detailMetricCharts") {
 				if name != "detailMetricCharts" {
 					return errors.New("use the detailMetricCharts work item type property")

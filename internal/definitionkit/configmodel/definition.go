@@ -128,7 +128,18 @@ type ProjectDefinition struct {
 	ReviewElements  []ProjectReviewElementDefinition `json:"reviewElements,omitempty"`
 }
 
+// MediaFieldPolicy is the access-only portion of a field binding. Media
+// versions have neither a configurable field ID nor a default value.
+type MediaFieldPolicy struct {
+	ReadRoleIDs   []string `json:"readRoleIds,omitempty"`
+	WriteRoleIDs  []string `json:"writeRoleIds,omitempty"`
+	ReadGroupIDs  []string `json:"readGroupIds,omitempty"`
+	WriteGroupIDs []string `json:"writeGroupIds,omitempty"`
+}
+
 type ProjectWorkItemType struct {
+	VersionedMedia               bool                               `json:"versionedMedia,omitempty"`
+	MediaFieldPolicy             *MediaFieldPolicy                  `json:"mediaFieldPolicy,omitempty"`
 	ID                           string                             `json:"id"`
 	Key                          string                             `json:"key"`
 	Name                         string                             `json:"name"`

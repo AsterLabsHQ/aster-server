@@ -286,6 +286,12 @@ func remapReuseDefinitionGroups(definition *ProjectDefinition, mappings map[stri
 				kind.VisibilityRules[j].GroupIDs = remap(kind.VisibilityRules[j].GroupIDs)
 			}
 		}
+		if kind.MediaFieldPolicy != nil {
+			p := *kind.MediaFieldPolicy
+			p.ReadGroupIDs = remap(p.ReadGroupIDs)
+			p.WriteGroupIDs = remap(p.WriteGroupIDs)
+			kind.MediaFieldPolicy = &p
+		}
 		kind.FieldBindings = slices.Clone(kind.FieldBindings)
 		for j := range kind.FieldBindings {
 			binding := &kind.FieldBindings[j]

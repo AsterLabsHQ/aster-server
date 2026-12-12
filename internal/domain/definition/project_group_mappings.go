@@ -42,6 +42,11 @@ func definitionGroupReferences(definition *ProjectDefinition) []*[]string {
 		for j := range kind.VisibilityRules {
 			references = append(references, &kind.VisibilityRules[j].GroupIDs)
 		}
+		if kind.MediaFieldPolicy != nil {
+			p := *kind.MediaFieldPolicy
+			kind.MediaFieldPolicy = &p
+			references = append(references, &p.ReadGroupIDs, &p.WriteGroupIDs)
+		}
 		kind.FieldBindings = slices.Clone(kind.FieldBindings)
 		for j := range kind.FieldBindings {
 			binding := &kind.FieldBindings[j]
