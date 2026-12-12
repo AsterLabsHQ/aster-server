@@ -1730,6 +1730,9 @@ paths:
         Requires an active member identity in the current tenant. Includes space
         access review and decision notices, automated work item reminders,
         changes to followed work items, comment mentions and scheduled metric digests under current access permissions.
+        For event notifications, the audience at the time of the event is an upper bound.
+        Delivery, retries and inbox reads apply current access checks within that audience.
+        Later grants or follows cannot add recipients, even if notification fan-out runs asynchronously.
         Metric digests include a link to fetch their charts under the recipient's current permissions.
         Results are ordered by latest activity with newest first. The unread count
         covers visible notifications matching the project and kind filters independent of pagination.
@@ -2111,7 +2114,12 @@ paths:
       operationId: createEventSubscription
       tags: [Events]
       summary: Subscribe an application installation to new project events
-      description: A pull subscription starts on creation. A public HTTPS callback subscription starts when its endpoint is verified.
+      description: |
+        A pull subscription starts on creation. A public HTTPS callback subscription starts when its endpoint is verified.
+        A successful callback response can be lost after the receiver commits its changes.
+        Receivers must verify each request and durably deduplicate event deliveries by the webhook-id header.
+        Commit the delivery ID and business changes or queued work atomically before returning 2xx.
+        For an already committed delivery, return 2xx without repeating the work.
       security:
         - bearerAuth: []
         - memberSessionCookie: []
@@ -2262,6 +2270,10 @@ paths:
       operationId: replayWebhookDelivery
       tags: [Events]
       summary: Requeue a recent failed delivery with the same identifier
+      description: |
+        Only failed deliveries that finished within the last seven days are eligible.
+        The subscription must still be active and authorized for the event.
+        The callback uses the original webhook-id, so the receiver must honor any prior committed result.
       security:
         - bearerAuth: []
         - memberSessionCookie: []
@@ -14864,6 +14876,10 @@ components:
         hasMore: { type: boolean }
     WebhookDelivery:
       type: object
+      description: |
+        The id is the callback's webhook-id and the required receiver deduplication key.
+        Automatic retries and manual redelivery reuse it. The timestamp and signature are computed on each attempt.
+        The eventId identifies the underlying event, which can have distinct deliveries to different subscriptions.
       required: [id, eventId, eventType, status, attemptCount, createdAt, occurredAt]
       properties:
         id: { $ref: '#/components/schemas/Id' }
@@ -16227,7 +16243,9 @@ components:
           description: Current external delivery outcome for a queued channel message. The automation run's success records that it was queued.
     NotificationChannelDeliveryReceipt:
       type: object
-      description: An external provider may receive more than one attempt when its earlier response is lost. Generic Webhook attempts carry the same delivery ID for receiver-side deduplication.
+      description: |
+        An external provider may receive more than one attempt when its earlier response is lost.
+        Generic Webhook receivers must durably deduplicate by the webhook-id header, which carries this receipt's id across retries.
       additionalProperties: false
       required: [id, channelId, channelKind, status, attemptCount, createdAt]
       properties:

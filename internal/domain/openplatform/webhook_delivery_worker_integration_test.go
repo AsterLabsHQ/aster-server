@@ -3,7 +3,9 @@ package openplatform_test
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"testing"
 	"time"
@@ -127,6 +129,70 @@ func TestWebhookDeliveryDueTimeSurvivesLeaseTakeoverOnPostgres(t *testing.T) {
 	mustOpenPlatform(t, f.service.FinishWebhookDelivery(f.ctx, *reclaimed, webhook.DeliveryResult{StatusCode: http.StatusTooManyRequests}))
 	retry := claim(3, age("retrying", 1))
 	mustOpenPlatform(t, f.service.FinishWebhookDelivery(f.ctx, *retry, webhook.DeliveryResult{StatusCode: http.StatusNoContent}))
+}
+
+func TestWebhookDeliveryRetriesLostResponseOnPostgres(t *testing.T) {
+	f := newEventTestFixture(t)
+	const eventID = "committed-without-ack"
+	sub := f.subscribe(t, "https://events.example.test/hooks")
+	f.publish(t, eventID, true, time.Now().UTC())
+
+	// The receiver commits once per delivery ID. The first response is lost
+	// after commit, so a duplicate must be acknowledged without reapplying it.
+	committed := map[string][]byte{}
+	var attempts int
+	receiver := fixtureWebhookSender(func(_ context.Context, _ string, id string, _ []byte, payload []byte) (int, time.Duration, error) {
+		attempts++
+		var event openplatform.SubscriptionEvent
+		mustOpenPlatform(t, json.Unmarshal(payload, &event))
+		if id == "" || id == eventID || event.ID != eventID {
+			t.Fatalf("unexpected delivery %q for event %q", id, event.ID)
+		}
+		if original, duplicate := committed[id]; duplicate {
+			if !bytes.Equal(original, payload) {
+				t.Fatal("retry changed the committed event")
+			}
+			return http.StatusNoContent, 0, nil
+		}
+		committed[id] = bytes.Clone(payload)
+		return 0, 0, io.ErrUnexpectedEOF
+	})
+	master := bytes.Repeat([]byte{3}, 32)
+	deliver := func(worker *openplatform.Service) openplatform.WebhookDelivery {
+		t.Helper()
+		worked, err := worker.DeliverNextWebhook(f.ctx, receiver, master)
+		mustOpenPlatform(t, err)
+		if !worked {
+			t.Fatal("expected a due webhook delivery")
+		}
+		page, err := f.service.WebhookDeliveries(f.ctx, f.reader, sub.ID, openplatform.WebhookDeliveryQuery{})
+		mustOpenPlatform(t, err)
+		if len(page.Items) != 1 || page.Items[0].EventID != eventID {
+			t.Fatalf("expected one delivery for the published event: %+v", page)
+		}
+		return page.Items[0]
+	}
+
+	first := deliver(f.service)
+	if attempts != 1 || committed[first.ID] == nil || first.Status != "retrying" || first.AttemptCount != 1 ||
+		first.FailureReason != "network_error" || first.LastStatusCode != 0 || first.FinishedAt != nil ||
+		first.NextAttemptAt == nil || first.LastAttemptAt == nil || !first.NextAttemptAt.After(*first.LastAttemptAt) {
+		t.Fatalf("lost response did not schedule a retry after receiver commit: %+v", first)
+	}
+	// Advance only this retry's due time and let another worker pick it up.
+	execOpenPlatform(t, f.ctx, f.db, `UPDATE event_webhook_deliveries SET next_attempt_at=statement_timestamp()
+		WHERE (tenant_id,subscription_id,id)=($1,$2,$3) AND status='retrying'`, f.owner.TenantID(), sub.ID, first.ID)
+	replica := openplatform.NewService(platformdb.NewTxManager(f.db))
+	final := deliver(replica)
+	if final.ID != first.ID || final.Status != "delivered" || final.AttemptCount != 2 || final.LastStatusCode != http.StatusNoContent ||
+		final.FailureReason != "" || final.NextAttemptAt != nil || final.FinishedAt == nil {
+		t.Fatalf("duplicate acknowledgement did not settle the original delivery: %+v", final)
+	}
+	worked, err := f.service.DeliverNextWebhook(f.ctx, receiver, master)
+	mustOpenPlatform(t, err)
+	if worked || attempts != 2 || len(committed) != 1 {
+		t.Fatalf("expected two attempts, one receiver commit and an empty queue: attempts=%d commits=%d worked=%t", attempts, len(committed), worked)
+	}
 }
 
 func TestWebhookDeliveryTenantIsolationAndExpiredLeaseRecoveryOnPostgres(t *testing.T) {
