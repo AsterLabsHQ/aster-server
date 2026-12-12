@@ -35,12 +35,17 @@ func (onesRecordImportSource) ParseRow(schema recordImportSchemaContext, columns
 	return parseImportRow(schema, columns, members, rowNumber, rawCells)
 }
 
+type mediaManifestSource struct{ onesRecordImportSource }
+
+func (mediaManifestSource) Name() string { return RecordImportSourceMedia }
+
 var recordImportSources = map[string]recordImportSource{
-	RecordImportSourceOnes: onesRecordImportSource{},
+	RecordImportSourceOnes:  onesRecordImportSource{},
+	RecordImportSourceMedia: mediaManifestSource{},
 }
 
 // SupportedRecordImportSources returns the sorted list of registered import
-// source formats. Phase 6 ships with only the native "ones" source.
+// source formats.
 func SupportedRecordImportSources() []string {
 	names := make([]string, 0, len(recordImportSources))
 	for name := range recordImportSources {
@@ -57,7 +62,7 @@ func resolveRecordImportSource(raw string) (recordImportSource, error) {
 	}
 	source, ok := recordImportSources[name]
 	if !ok {
-		return nil, invalid("unsupported_import_source", "暂不支持该导入来源格式，当前仅支持 ones")
+		return nil, invalid("unsupported_import_source", "暂不支持该导入来源格式")
 	}
 	return source, nil
 }

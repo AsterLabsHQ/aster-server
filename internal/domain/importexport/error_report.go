@@ -49,7 +49,11 @@ func (s *Service) RecordImportErrors(ctx context.Context, actor Actor, projectID
 			return RecordImportTemplateResult{}, recordImportNotFound()
 		}
 
-		normalizedFormat, err := normalizeRecordImportFormat(format, row.session.FileFormat)
+		fallback := row.session.FileFormat
+		if row.session.SourceFormat == RecordImportSourceMedia {
+			fallback = RecordImportFormatCSV
+		}
+		normalizedFormat, err := normalizeRecordImportFormat(format, fallback)
 		if err != nil {
 			return RecordImportTemplateResult{}, err
 		}
@@ -59,6 +63,9 @@ func (s *Service) RecordImportErrors(ctx context.Context, actor Actor, projectID
 			return RecordImportTemplateResult{}, err
 		}
 		headerRow1, headerRow2, errorColIdx := buildImportErrorReportHeaders(session)
+		if session.SourceFormat == RecordImportSourceMedia {
+			headerRow1, headerRow2, errorColIdx = []string{"rowNumber", importColError}, nil, 1
+		}
 		useExecutionErrors := session.QueuedAt != nil || session.Status != RecordImportStatusPending
 
 		type errorReportRow struct {
@@ -89,6 +96,13 @@ func (s *Service) RecordImportErrors(ctx context.Context, actor Actor, projectID
 				if err := sc.Scan(&item.rowIndex, &rawCellsJSON, &previewErrsJSON,
 					&item.execStatus, &item.errorCode, &item.errorColumn, &item.errorMessage); err != nil {
 					return errorReportRow{}, err
+				}
+				if session.SourceFormat == RecordImportSourceMedia {
+					// Never echo filenames, directory values, descriptions or links into reports.
+					item.rawCells = []string{fmt.Sprint(item.rowIndex)}
+					item.errorMessage = unavailableImportRowDescription
+					item.previewErrors = []RecordImportRowError{{Message: unavailableImportRowDescription}}
+					return item, nil
 				}
 				if err := json.Unmarshal(rawCellsJSON, &item.rawCells); err != nil {
 					return errorReportRow{}, err

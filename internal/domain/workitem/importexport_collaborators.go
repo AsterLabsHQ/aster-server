@@ -7,6 +7,7 @@ import (
 	"slices"
 
 	"ones.local/backend/internal/authz"
+	"ones.local/backend/internal/authzsql"
 	"ones.local/backend/internal/crossspacekit"
 	"ones.local/backend/internal/definitionkit/configmodel"
 	"ones.local/backend/internal/importexportkit"
@@ -94,6 +95,75 @@ func (s *Service) bindImportExportProjectAccess(access recordAccess) importexpor
 	}
 	return importexportkit.ProjectAccess{
 		Admin: access.admin,
+		CheckMediaCreation: func(ctx context.Context, typeID string) error {
+			if actor.IsApplication() {
+				if err := appInstallationAccess(ctx, tx, actor, applicationScopeWorkItemsRead, false); err != nil {
+					return err
+				}
+			}
+			var enabled bool
+			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM entity_types t JOIN field_defs f
+                ON (f.tenant_id,f.project_id,f.type_id)=(t.tenant_id,t.project_id,t.id)
+                WHERE (t.tenant_id,t.project_id,t.id)=($1,$2,$3) AND t.versioned_media AND f.id='sys_media_versions' AND f.kind='media_versions')`,
+				actor.TenantID(), projectID, typeID).Scan(&enabled); err != nil {
+				return err
+			}
+			if !enabled {
+				return fieldWriteForbidden()
+			}
+			policies, err := access.fieldPolicies(ctx, typeID)
+			if err != nil {
+				return err
+			}
+			policy, exists := policies["sys_media_versions"]
+			if !exists {
+				return fieldWriteForbidden()
+			}
+			for _, grant := range []recordFieldGrant{policy.read, policy.write} {
+				// Members can acquire a role through creation defaults. The prospective
+				// assignment and final persisted audience are checked separately per row.
+				if access.memberID() != "" && len(grant.roles) > 0 {
+					continue
+				}
+				ok, err := access.allowsField(ctx, linkRecord{TypeID: typeID}, grant, access.writing)
+				if err != nil {
+					return err
+				}
+				if !ok {
+					return fieldWriteForbidden()
+				}
+			}
+			return nil
+		},
+		VisibleImportVersions: func(ctx context.Context, importID string) ([]importexportkit.ImportVersion, error) {
+			if actor.IsApplication() {
+				scopes, err := liveApplicationScopesForActor(ctx, tx, actor)
+				if err != nil {
+					return nil, err
+				}
+				if !slices.Contains(scopes, applicationScopeWorkItemsRead) {
+					return nil, nil
+				}
+			}
+			// Bind to the successful first delivery, even after later appends.
+			rows, err := tx.QueryContext(ctx, `SELECT i.row_number,r.id,v.id
+                FROM record_import_rows i JOIN records r ON (r.tenant_id,r.project_id,r.id)=(i.tenant_id,i.project_id,i.created_record_id)
+                JOIN record_versions v ON (v.tenant_id,v.project_id,v.record_id,v.file_id)=(r.tenant_id,r.project_id,r.id,i.media_upload_id)
+                JOIN entity_types t ON (t.tenant_id,t.project_id,t.id)=(r.tenant_id,r.project_id,r.type_id)
+                JOIN field_defs f ON (f.tenant_id,f.project_id,f.type_id)=(r.tenant_id,r.project_id,r.type_id)
+                WHERE (i.tenant_id,i.project_id,i.import_id)=($1,$2,$5) AND i.execution_status='created' AND v.version_no=1
+                AND t.versioned_media AND f.id='sys_media_versions' AND f.kind='media_versions'
+                AND ($3::text<>'' OR (project_public_field_allows(f.read_role_ids,f.read_group_ids)
+                    AND `+authzsql.PublicAudience(authzsql.Table("r"), authzsql.Table("t"))+`))
+                AND `+authzsql.RowVisible(authzsql.Table("r"), authzsql.Param(3), authzsql.Param(4), authzsql.Active)+`
+                AND `+authzsql.FieldReadable(authzsql.Table("r"), authzsql.Table("f"), authzsql.Param(3), authzsql.Param(4))+`
+                ORDER BY i.row_index`, actor.TenantID(), projectID, access.memberID(), access.admin, importID)
+			return scanRows(rows, err, func(row scanner) (importexportkit.ImportVersion, error) {
+				v := importexportkit.ImportVersion{Kind: "record_version"}
+				err := row.Scan(&v.RowNumber, &v.RecordID, &v.VersionID)
+				return v, err
+			})
+		},
 		CheckCreatable: func(ctx context.Context, typeID string) error {
 			return access.loadCreatableRecordType(ctx, typeID, access.writing)
 		},
@@ -169,6 +239,23 @@ func (s *Service) bindImportExportProjectAccess(access recordAccess) importexpor
 			rowAccess := recordAccessFromContext(tx, importWorkItemScope(access))
 			rowAccess.projectDefinitions = access.projectDefinitions
 			creation, err := s.prepareRecordCreation(ctx, tx, rowAccess, actor, projectID, revision, normalized, recordCreationOptions{}, false)
+			if err == nil && input.MediaUploadID != "" {
+				policies, policyErr := rowAccess.fieldPolicies(ctx, input.TypeID)
+				if policyErr != nil {
+					return importexportkit.Record{}, policyErr
+				}
+				policy, exists := policies["sys_media_versions"]
+				if !exists {
+					return importexportkit.Record{}, fieldWriteForbidden()
+				}
+				allowed, policyErr := rowAccess.allowsRecordFieldWrite(ctx, creation.Record, policy, false)
+				if policyErr != nil {
+					return importexportkit.Record{}, policyErr
+				}
+				if !allowed {
+					return importexportkit.Record{}, fieldWriteForbidden()
+				}
+			}
 			return importexportkit.Record{ID: creation.Record.ID, TypeID: creation.Record.TypeID, Values: creation.Record.Values}, err
 		},
 		CheckProspectiveAudience: func(ctx context.Context, record importexportkit.Record) error {
@@ -253,6 +340,9 @@ func fromImportExportCreateInput(input importexportkit.CreateRecordInput) Create
 	result := CreateWorkItemInput{
 		TypeID: input.TypeID, Title: input.Title, Values: input.Values, OwnerID: input.OwnerID,
 		AssigneeIDs: input.AssigneeIDs, Schedule: (*Schedule)(input.Schedule),
+	}
+	if input.MediaUploadID != "" {
+		result.FirstVersion = &workitemkit.VersionInput{UploadID: input.MediaUploadID, Description: input.VersionDescription}
 	}
 	if input.InitialLinks != nil {
 		result.InitialLinks = make([]CreateRecordInitialLink, len(input.InitialLinks))

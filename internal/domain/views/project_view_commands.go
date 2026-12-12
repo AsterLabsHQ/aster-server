@@ -469,7 +469,7 @@ func projectSavedViewFieldSettings(input ViewInput, fields map[string]bool) View
 	}
 	if input.Columns != nil {
 		columns := slices.DeleteFunc(slices.Clone(*input.Columns), func(id string) bool {
-			return !configengine.ProjectViewSystemColumn(id) && !fields[id]
+			return !configengine.ProjectViewColumnReadable(id, fields)
 		})
 		input.Columns = &columns
 	}
@@ -544,7 +544,7 @@ func (projection projectViewSettingsProjection) validateSubmittedFields(ctx cont
 	if (input.Filter != nil && savedViewFilterHasUnreadableField(*input.Filter, fields)) ||
 		input.FormulaSort != projected.FormulaSort || input.GroupFieldID != projected.GroupFieldID ||
 		(input.Columns != nil && slices.ContainsFunc(*input.Columns, func(id string) bool {
-			return !configengine.ProjectViewSystemColumn(id) && !fields[id]
+			return !configengine.ProjectViewColumnReadable(id, fields)
 		})) {
 		return projectViewCriteriaForbidden()
 	}
@@ -567,7 +567,7 @@ func (projection projectViewSettingsProjection) validateSubmittedTreeLevels(ctx 
 		if !visible || (level.Filter != nil && savedViewFilterHasUnreadableField(*level.Filter, fields)) ||
 			(level.FormulaSort != nil && !fields[level.FormulaSort.FieldID]) ||
 			(level.Columns != nil && slices.ContainsFunc(*level.Columns, func(id string) bool {
-				return !configengine.ProjectViewSystemColumn(id) && !fields[id]
+				return !configengine.ProjectViewColumnReadable(id, fields)
 			})) {
 			return projectViewCriteriaForbidden()
 		}
@@ -693,7 +693,7 @@ func mergeScopedProjectViewColumns(stored, visible, submitted *[]string, fields 
 	columns := make([]string, 0, len(remaining))
 	if stored != nil {
 		for _, id := range *stored {
-			if !configengine.ProjectViewSystemColumn(id) && !fields[id] {
+			if !configengine.ProjectViewColumnReadable(id, fields) {
 				columns = append(columns, id)
 				continue
 			}
@@ -739,7 +739,7 @@ func (projection projectViewSettingsProjection) validateSubmittedScheduleColumns
 
 func viewScheduleColumnsUnreadable(columns *[]string, readable map[string]bool) bool {
 	return columns != nil && slices.ContainsFunc(*columns, func(id string) bool {
-		return !configengine.ProjectViewSystemColumn(id) && !readable[id]
+		return !configengine.ProjectViewColumnReadable(id, readable)
 	})
 }
 

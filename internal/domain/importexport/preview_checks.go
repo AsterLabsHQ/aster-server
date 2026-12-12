@@ -272,9 +272,10 @@ func mapPrepareErrorColumn(err error) string {
 }
 
 func computeRecordImportPreviewHash(tenantID, projectID, importID string, actor Actor, typeID string,
-	configRevision, mappingRevision int64, columns []RecordImportColumn, totalRows, creatableRows, errorRows int,
+	configRevision, mappingRevision int64, columns []RecordImportColumn, totalRows, creatableRows, errorRows int, manifestDigest string,
 ) (string, error) {
 	payload, err := json.Marshal(struct {
+		ManifestDigest  string               `json:"manifestDigest,omitempty"`
 		TenantID        string               `json:"tenantId"`
 		ProjectID       string               `json:"projectId"`
 		ImportID        string               `json:"importId"`
@@ -288,6 +289,7 @@ func computeRecordImportPreviewHash(tenantID, projectID, importID string, actor 
 		CreatableRows   int                  `json:"creatableRows"`
 		ErrorRows       int                  `json:"errorRows"`
 	}{
+		ManifestDigest:  manifestDigest,
 		TenantID:        tenantID,
 		ProjectID:       projectID,
 		ImportID:        importID,

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"ones.local/backend/internal/authz"
+	"ones.local/backend/internal/definitionkit/configmodel"
 	platformid "ones.local/backend/internal/platform/id"
 	"ones.local/backend/internal/platform/validate"
 	queryviews "ones.local/backend/internal/query/views"
@@ -145,6 +146,7 @@ type RecordHierarchyParent struct {
 // RecordQueryItem represents one authorized work item in a query page.
 // Its JSON layout matches the public WorkItemQuerySnapshot HTTP contract directly.
 type RecordQueryItem struct {
+	MediaVersions         *configmodel.MediaVersions `json:"mediaVersions,omitempty"`
 	ID                    string                     `json:"id"`
 	Parent                *RecordHierarchyParent     `json:"parent,omitempty"`
 	ChildCount            *int64                     `json:"childCount,omitempty"`

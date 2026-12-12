@@ -36,7 +36,7 @@ const (
 
 var (
 	searchCategories  = []string{SearchWorkItems, SearchViews, SearchCharts, SearchProjects}
-	searchMatchScopes = []string{"title", "description", "comment"}
+	searchMatchScopes = []string{"title", "description", "comment", "version_filename", "version_description"}
 	configIdentifier  = validate.ConfigIdentifierPattern
 )
 
@@ -93,6 +93,8 @@ type SearchGroup struct {
 }
 
 type SearchItem struct {
+	VersionID      string        `json:"versionId,omitempty"`
+	VersionNo      int64         `json:"versionNo,omitempty"`
 	Kind           string        `json:"kind"`
 	ID             string        `json:"id"`
 	ProjectID      string        `json:"projectId,omitempty"`
@@ -134,6 +136,9 @@ func (item SearchItem) resourceAPIPath(application bool) string {
 	case "work_item":
 		if item.Archived {
 			return project + "/records/archived"
+		}
+		if item.VersionID != "" {
+			return project + "/records/" + id + "/versions/" + url.PathEscape(item.VersionID)
 		}
 		return project + "/records/" + id
 	case "project":

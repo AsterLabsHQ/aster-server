@@ -14,7 +14,7 @@
 version: 1
 baseline: 0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5
 active_schema:
-  sql_sha256: 1c147c4fd503933ce7e384580b2a6e7c9595add6de6c46cfc3547f74055c84fa
+  sql_sha256: 4bc7b8ab2571563d06e288435357af12bc2653f8be65837491510aa65a0dce84
   event_projections:
     - before:
         name: project_customer_work_item_event
@@ -145,6 +145,15 @@ active_schema:
     - table: file_objects
       owner: platform
       columns: [tenant_id, project_id, id]
+      references: file_uploads
+      referenced_owner: platform
+      referenced_columns: [tenant_id, project_id, id]
+      on_delete: no action
+      on_update: no action
+    - table: record_import_rows
+      owner: importexport
+      constraint: record_import_media_upload_fkey
+      columns: [tenant_id, project_id, media_upload_id]
       references: file_uploads
       referenced_owner: platform
       referenced_columns: [tenant_id, project_id, id]

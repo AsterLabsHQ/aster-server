@@ -11,6 +11,7 @@ import (
 
 	"ones.local/backend/internal/platform/files"
 	"ones.local/backend/internal/platform/media"
+	"ones.local/backend/internal/searchkit"
 	"ones.local/backend/internal/workitemkit"
 )
 
@@ -211,6 +212,15 @@ func (s *Service) insertVersion(ctx context.Context, a recordAccess, recordID st
 	}
 	if _, err = media.EnqueueTx(ctx, tx, media.File{Tenant: tenant, Project: project, ID: input.UploadID}, media.Recipe, 1); err != nil {
 		return "", 0, err
+	}
+	writer := s.searchWriter
+	if writer == nil {
+		writer = searchkit.WriterFrom(ctx)
+	}
+	if writer != nil {
+		if err = writer.SyncRecordVersion(ctx, tx, tenant, project, recordID, id); err != nil {
+			return "", 0, err
+		}
 	}
 	err = s.appendProjectEvent(ctx, tx, a.actor, project, "asset.version.created", ProjectEventResource{Type: "work_item", ID: recordID, Revision: revision}, map[string]any{"versionId": id, "versionNo": number})
 	return id, revision, err

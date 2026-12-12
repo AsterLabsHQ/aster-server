@@ -14,6 +14,7 @@ import (
 	"unicode/utf8"
 
 	"ones.local/backend/internal/authz"
+	"ones.local/backend/internal/authzread"
 	"ones.local/backend/internal/authzsql"
 	"ones.local/backend/internal/definitionkit/configengine"
 	platformdb "ones.local/backend/internal/platform/db"
@@ -63,6 +64,15 @@ func (s *Service) QueryRecords(ctx context.Context, caller Caller, projectID str
 		hierarchy, err := loadRecordHierarchySummaries(ctx, tx, caller.Subject, scopes)
 		if err != nil {
 			return err
+		}
+		if configengine.IncludeMediaVersions(recordQueryColumns(input, plan.view)) {
+			versions, err := authzread.CurrentMediaVersions(ctx, tx, caller.Subject, projectID, access.admin, ids)
+			if err != nil {
+				return err
+			}
+			for i := range page.Items {
+				page.Items[i].MediaVersions = versions[page.Items[i].ID]
+			}
 		}
 		for i, summary := range hierarchy {
 			item := &page.Items[i]
@@ -188,17 +198,20 @@ func effectiveRecordFormulaSort(input RecordQueryInput, view queryviews.SavedVie
 	return view.FormulaSort
 }
 
-func recordQueryFields(input RecordQueryInput, view queryviews.SavedView) *[]string {
-	if input.FieldIDs != nil || view.Columns == nil {
+func recordQueryColumns(input RecordQueryInput, view queryviews.SavedView) *[]string {
+	if input.FieldIDs != nil {
 		return input.FieldIDs
 	}
-	fields := slices.DeleteFunc(slices.Clone(*view.Columns), func(id string) bool {
-		switch id {
-		case "__status", "__assignees", "__schedule", "__type":
-			return true
-		default:
-			return false
-		}
+	return view.Columns
+}
+
+func recordQueryFields(input RecordQueryInput, view queryviews.SavedView) *[]string {
+	columns := recordQueryColumns(input, view)
+	if columns == nil {
+		return nil
+	}
+	fields := slices.DeleteFunc(slices.Clone(*columns), func(id string) bool {
+		return id == configengine.ThumbnailColumn || (input.FieldIDs == nil && configengine.ProjectViewSystemColumn(id))
 	})
 	return &fields
 }

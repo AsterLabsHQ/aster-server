@@ -18,14 +18,15 @@ import (
 )
 
 type queuedImportRow struct {
-	rowNumber        int
-	rowIndex         int
-	rawCells         []string
-	previewValid     sql.NullBool
-	previewErrors    []RecordImportRowError
-	parentRowNumber  sql.NullInt32
-	parentExecStatus string
-	parentRecordID   string
+	rowNumber                    int
+	rowIndex                     int
+	rawCells                     []string
+	previewValid                 sql.NullBool
+	previewErrors                []RecordImportRowError
+	parentRowNumber              sql.NullInt32
+	parentExecStatus             string
+	parentRecordID               string
+	uploadID, versionDescription string
 }
 
 type importRowOutcome struct {
@@ -71,7 +72,8 @@ func (row recordImportSessionRow) queuedAuthorization() importexportkit.QueuedAu
 
 func loadReadyImportRows(ctx context.Context, tx *sql.Tx, tenantID, projectID, importID string, limit int, forUpdate bool) ([]queuedImportRow, error) {
 	const query = `SELECT r.row_number, r.row_index, r.raw_cells, r.preview_valid, r.preview_errors,
-			r.parent_row_number, COALESCE(p.execution_status, ''), COALESCE(p.created_record_id::text, '')
+			r.parent_row_number, COALESCE(p.execution_status, ''), COALESCE(p.created_record_id::text, ''),
+COALESCE(r.media_upload_id::text,''),COALESCE(r.version_description,'')
 		FROM record_import_rows r
 		LEFT JOIN record_import_rows p
 			ON (p.tenant_id, p.project_id, p.import_id, p.row_number)
@@ -96,7 +98,7 @@ func loadReadyImportRows(ctx context.Context, tx *sql.Tx, tenantID, projectID, i
 		var rawCellsJSON, previewErrsJSON []byte
 		if err := s.Scan(
 			&item.rowNumber, &item.rowIndex, &rawCellsJSON, &item.previewValid, &previewErrsJSON,
-			&item.parentRowNumber, &item.parentExecStatus, &item.parentRecordID,
+			&item.parentRowNumber, &item.parentExecStatus, &item.parentRecordID, &item.uploadID, &item.versionDescription,
 		); err != nil {
 			return queuedImportRow{}, err
 		}
@@ -413,6 +415,11 @@ func (s *Service) executeRecordImportBatch(ctx context.Context, store *jobs.Stor
 		}
 		if err := access.CheckCreatable(ctx, lockedRow.session.TypeID); err != nil {
 			return err
+		}
+		if lockedRow.session.SourceFormat == RecordImportSourceMedia {
+			if err := access.CheckMediaCreation(ctx, lockedRow.session.TypeID); err != nil {
+				return err
+			}
 		}
 		schema, err := s.loadRecordImportSchemaContext(ctx, actor, access.ProjectAccess, configRevision, lockedRow.session.TypeID)
 		if err != nil {
@@ -733,6 +740,11 @@ func executeSingleImportRow(ctx context.Context, access importexportkit.WritePro
 		first := parsed.errors[0]
 		return "", first.Column, &Error{Code: first.Code, Message: first.Message, Status: 400}
 	}
+
+	if (source.Name() == RecordImportSourceMedia) != (item.uploadID != "") {
+		return "", "", invalid("invalid_media_upload", "首版文件与导入类型不符")
+	}
+	parsed.input.MediaUploadID, parsed.input.VersionDescription = item.uploadID, item.versionDescription
 
 	// Resolve parent reference (either #rowNumber from an earlier batch or an existing record ID).
 	if item.parentRowNumber.Valid && item.parentRecordID != "" {

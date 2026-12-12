@@ -30,6 +30,7 @@ type RecordCommentInput struct {
 type Writer interface {
 	WriteCatalogTitle(ctx context.Context, tx *sql.Tx, tenantID, projectID, kind, id, title string) error
 	SyncRecordText(ctx context.Context, tx *sql.Tx, tenantID, projectID string, record RecordTextInput, titleChanged bool, fieldIDs []string) error
+	SyncRecordVersion(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID, versionID string) error
 	SyncRecordComment(ctx context.Context, tx *sql.Tx, tenantID, projectID string, comment RecordCommentInput) error
 	RemoveRecordDocuments(ctx context.Context, tx *sql.Tx, tenantID, projectID string, recordIDs []string) error
 	SyncRecordDocumentsBatch(ctx context.Context, tx *sql.Tx, tenantID, projectID string, recordIDs []string) error

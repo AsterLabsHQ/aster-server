@@ -344,6 +344,11 @@ func (s *Service) Record(ctx context.Context, actor Actor, projectID, recordID s
 		if err != nil {
 			return err
 		}
+		versions, err := authzread.CurrentMediaVersions(ctx, tx, actor.Subject, projectID, access.admin, []string{record.ID})
+		if err != nil {
+			return err
+		}
+		record.MediaVersions = versions[record.ID]
 		summary := hierarchy[0]
 		record.Parent, record.ChildCount = summary.parent, &summary.childCount
 		record.WorkItemRevision, err = access.workItemRevision(ctx, record.ID, authzsql.Active)

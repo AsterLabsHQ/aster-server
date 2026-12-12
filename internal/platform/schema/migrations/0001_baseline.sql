@@ -6491,7 +6491,7 @@ CREATE TABLE search_documents (
     project_id text,
     object_kind text NOT NULL CHECK (object_kind IN ('work_item', 'view', 'chart', 'dashboard', 'project')),
     object_id text NOT NULL CHECK (object_id <> ''),
-    fragment_kind text NOT NULL CHECK (fragment_kind IN ('title', 'description', 'comment')),
+    fragment_kind text NOT NULL CHECK (fragment_kind IN ('title', 'description', 'comment', 'version_filename', 'version_description')),
     fragment_id text NOT NULL DEFAULT '',
     content text NOT NULL CHECK (char_length(content) BETWEEN 1 AND 4096),
     pinyin text NOT NULL DEFAULT '',
@@ -6588,8 +6588,9 @@ CREATE TABLE record_import_sessions (
     FOREIGN KEY (tenant_id, actor_installation_id, actor_application_id) REFERENCES application_installations(tenant_id, id, application_id) ON DELETE CASCADE,
     CONSTRAINT record_import_sessions_id_check CHECK (uuid_extract_version(id) IS NOT DISTINCT FROM 7::smallint),
     CONSTRAINT record_import_sessions_type_id_check CHECK ((type_id COLLATE "C") ~ '^[A-Za-z0-9_.-]{1,128}$'),
-    CONSTRAINT record_import_sessions_source_format_check CHECK (source_format IN ('ones')),
-    CONSTRAINT record_import_sessions_file_format_check CHECK (file_format IN ('csv', 'xlsx')),
+    CONSTRAINT record_import_sessions_format_pair CHECK (
+        (source_format='ones' AND file_format IN ('csv','xlsx')) OR
+        (source_format='media_manifest' AND file_format='json' AND header_mode='id' AND header_rows=1)),
     CONSTRAINT record_import_sessions_file_name_check CHECK (char_length(btrim(file_name)) BETWEEN 1 AND 255),
     CONSTRAINT record_import_sessions_header_mode_check CHECK (header_mode IN ('id', 'name')),
     CONSTRAINT record_import_sessions_header_rows_check CHECK (header_rows IN (1, 2)),
@@ -6645,6 +6646,13 @@ CREATE INDEX record_import_sessions_incomplete_installation
     WHERE status IN ('pending','running') AND actor_installation_id IS NOT NULL;
 
 CREATE TABLE record_import_rows (
+    media_upload_id uuid,
+    relative_path text,
+    version_description text,
+    CHECK ((media_upload_id IS NULL AND relative_path IS NULL AND version_description IS NULL)
+        OR (media_upload_id IS NOT NULL AND relative_path IS NOT NULL AND relative_path<>''
+            AND version_description IS NOT NULL AND char_length(version_description)<=4096)),
+    UNIQUE (tenant_id,project_id,import_id,media_upload_id),
     tenant_id text NOT NULL,
     project_id text NOT NULL,
     import_id uuid NOT NULL,
@@ -6983,6 +6991,10 @@ CREATE INDEX file_uploads_pending ON file_uploads(state,expires_at,id)
 CREATE INDEX file_uploads_gc ON file_uploads(delete_after,id) WHERE state='discarding';
 CREATE INDEX file_uploads_ready ON file_uploads(job_ready_at,id)
   WHERE state IN ('opening','sealing','verifying','discarding') AND job_ready_at IS NOT NULL;
+
+ALTER TABLE ONLY record_import_rows
+    ADD CONSTRAINT record_import_media_upload_fkey FOREIGN KEY (tenant_id,project_id,media_upload_id)
+    REFERENCES file_uploads(tenant_id,project_id,id);
 
 CREATE TABLE file_objects (
   tenant_id text NOT NULL, project_id text NOT NULL, id uuid NOT NULL,

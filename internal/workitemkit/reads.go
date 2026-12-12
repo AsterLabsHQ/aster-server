@@ -30,6 +30,7 @@ type CreatedTaskTemplateApplication struct {
 
 // Record represents a work item returned across domain, read, and write surfaces.
 type Record struct {
+	MediaVersions           *configmodel.MediaVersions          `json:"mediaVersions,omitempty"`
 	ID                      string                              `json:"id"`
 	Parent                  *RecordHierarchyParent              `json:"parent,omitempty"`
 	ChildCount              *int64                              `json:"childCount,omitempty"`

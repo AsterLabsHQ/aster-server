@@ -53,6 +53,15 @@ func (s *Service) PreviewRecordImport(ctx context.Context, actor Actor, projectI
 		if err != nil {
 			return RecordImportPreviewResult{}, err
 		}
+		if row.session.SourceFormat == RecordImportSourceMedia {
+			if err := access.CheckMediaCreation(ctx, row.session.TypeID); err != nil {
+				return RecordImportPreviewResult{}, err
+			}
+		}
+		state, err := inspectManifest(ctx, tx, actor, row.session, false)
+		if err != nil {
+			return RecordImportPreviewResult{}, err
+		}
 		schema.date1904 = row.session.date1904
 		columns := source.EvaluateMappings(schema, row.session.Columns)
 		columnErrors := make([]RecordImportColumn, 0)
@@ -70,9 +79,10 @@ func (s *Service) PreviewRecordImport(ctx context.Context, actor Actor, projectI
 		selfHierarchyRel := schema.selfHierarchyRelation()
 
 		type fetchedImportRow struct {
-			rowNumber int
-			rowIndex  int
-			rawCells  []string
+			rowNumber             int
+			rowIndex              int
+			rawCells              []string
+			uploadID, description string
 		}
 
 		rowNumbers := make([]int, 0, row.session.TotalRows)
@@ -85,7 +95,7 @@ func (s *Service) PreviewRecordImport(ctx context.Context, actor Actor, projectI
 
 		lastRowIndex := 0
 		for {
-			rows, err := tx.QueryContext(ctx, `SELECT row_number, row_index, raw_cells
+			rows, err := tx.QueryContext(ctx, `SELECT row_number, row_index, raw_cells, COALESCE(media_upload_id::text,''), COALESCE(version_description,'')
 			FROM record_import_rows
 			WHERE tenant_id = $1 AND project_id = $2 AND import_id = $3::uuid AND row_index > $4
 			ORDER BY row_index ASC
@@ -96,7 +106,7 @@ func (s *Service) PreviewRecordImport(ctx context.Context, actor Actor, projectI
 			batch, err := platformdb.ScanRows(rows, func(r scanner) (fetchedImportRow, error) {
 				var item fetchedImportRow
 				var rawJSON []byte
-				if err := r.Scan(&item.rowNumber, &item.rowIndex, &rawJSON); err != nil {
+				if err := r.Scan(&item.rowNumber, &item.rowIndex, &rawJSON, &item.uploadID, &item.description); err != nil {
 					return fetchedImportRow{}, err
 				}
 				if err := json.Unmarshal(rawJSON, &item.rawCells); err != nil {
@@ -115,6 +125,10 @@ func (s *Service) PreviewRecordImport(ctx context.Context, actor Actor, projectI
 				rowNumbers = append(rowNumbers, item.rowNumber)
 
 				parsed := source.ParseRow(schema, columns, members, item.rowNumber, item.rawCells)
+				if state.invalid[item.rowNumber] {
+					parsed.addError("", "invalid_media_upload", "上传不可用或已过期")
+				}
+				parsed.input.MediaUploadID, parsed.input.VersionDescription = item.uploadID, item.description
 				if parsed.parentRowRef != 0 {
 					if !schema.kind.IsTask && selfHierarchyRel != nil && !access.Admin {
 						// A parent created by an earlier row already exists when this row runs.
@@ -356,7 +370,7 @@ func (s *Service) PreviewRecordImport(ctx context.Context, actor Actor, projectI
 		if len(columnErrors) == 0 && validRows > 0 {
 			previewHash, err = computeRecordImportPreviewHash(
 				actor.TenantID(), projectID, importID, actor, row.session.TypeID,
-				revision, row.session.MappingRevision, columns, len(rowNumbers), validRows, errorRows,
+				revision, row.session.MappingRevision, columns, len(rowNumbers), validRows, errorRows, state.digest,
 			)
 			if err != nil {
 				return RecordImportPreviewResult{}, err

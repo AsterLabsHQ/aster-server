@@ -250,6 +250,8 @@ func (s *Service) search(ctx context.Context, caller Caller, input GlobalSearchI
 }
 
 type searchPageRow struct {
+	FilenameMatched           bool
+	VersionDescriptionMatched bool
 	SearchItem
 	Score              int
 	Content            string
@@ -396,6 +398,12 @@ func searchCategoryGroup(ctx context.Context, access globalSearchAccess, input G
 		}
 		if row.CommentMatched {
 			item.MatchedScopes = append(item.MatchedScopes, "comment")
+		}
+		if row.FilenameMatched {
+			item.MatchedScopes = append(item.MatchedScopes, "version_filename")
+		}
+		if row.VersionDescriptionMatched {
+			item.MatchedScopes = append(item.MatchedScopes, "version_description")
 		}
 		item.Snippet = renderSearchSnippet(row.Content, input.Query, row.Direct)
 		item.APIPath = item.resourceAPIPath(application)
