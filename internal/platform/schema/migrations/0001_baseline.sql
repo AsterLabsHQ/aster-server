@@ -2627,6 +2627,7 @@ CREATE TABLE project_config_revisions (
     snapshot jsonb NOT NULL,
     published_at timestamp with time zone DEFAULT now() NOT NULL,
     definition jsonb NOT NULL,
+    related_view_bindings jsonb DEFAULT '{}'::jsonb NOT NULL CHECK (jsonb_typeof(related_view_bindings) = 'object'),
     definition_draft_revision bigint,
     preview_confirmation_digest text,
     restored_from_revision bigint,
