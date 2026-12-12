@@ -59,11 +59,21 @@ type UpdateRecordCommentInput struct {
 	MentionMemberIDs []string `json:"mentionMemberIds,omitzero"`
 }
 
+// RecordCommentEventData carries the private comment coordinates. The removed
+// targets are used only inside the write transaction to withdraw consultations.
+type RecordCommentEventData struct {
+	RecordID         string   `json:"recordId"`
+	CommentID        string   `json:"commentId"`
+	RemovedMemberIDs []string `json:"-"`
+}
+
 // RecordCommentMentionEventData is the payload attached to work_item.comment_mentioned events.
 type RecordCommentMentionEventData struct {
 	CommentID        string   `json:"commentId"`
 	CommentRevision  int64    `json:"commentRevision"`
 	MentionMemberIDs []string `json:"mentionMemberIds"`
+	// A denied agent mention records a failed request without exposing the item.
+	UnreadableMemberIDs []string `json:"-"`
 }
 
 // RecordFollower represents one active follower on a work item.

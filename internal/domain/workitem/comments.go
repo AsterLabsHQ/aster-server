@@ -11,8 +11,11 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"ones.local/backend/internal/authz"
 	"ones.local/backend/internal/authzsql"
+	"ones.local/backend/internal/automationkit"
 	"ones.local/backend/internal/eventkit"
+	"ones.local/backend/internal/workitemkit"
 )
 
 const (
@@ -196,10 +199,10 @@ func (s *Service) CreateRecordComment(ctx context.Context, actor Actor, projectI
 				return err
 			}
 		}
-		if err := access.requireRecordCommentMentionTargets(ctx, recordID, mentions); err != nil {
+		unreadable, err := access.checkRecordCommentMentionTargets(ctx, recordID, mentions)
+		if err != nil {
 			return err
 		}
-		var err error
 		result, err = scanRecordComment(tx.QueryRowContext(ctx, `INSERT INTO record_comments
 			(tenant_id,project_id,record_id,author_member_id,body)
 			VALUES ($1,$2,$3::uuid,$4,$5)
@@ -215,7 +218,8 @@ func (s *Service) CreateRecordComment(ctx context.Context, actor Actor, projectI
 		if err != nil {
 			return err
 		}
-		if err := s.appendRecordCommentEvent(ctx, access, recordCommentCreatedEvent, result); err != nil {
+		mentionEvent.UnreadableMemberIDs = unreadable
+		if err := s.appendRecordCommentEvent(ctx, access, recordCommentCreatedEvent, result, nil); err != nil {
 			return err
 		}
 		if err := s.appendRecordCommentMentionEvent(ctx, access, recordID, mentionEvent); err != nil {
@@ -249,8 +253,11 @@ func (s *Service) UpdateRecordComment(ctx context.Context, actor Actor, projectI
 		func(access recordAccess, current RecordComment) error {
 			result = current
 			desired := current.MentionMemberIDs
+			var unreadable []string
+			var err error
 			if mentions != nil {
-				if err := access.requireRecordCommentMentionTargets(ctx, recordID, mentions); err != nil {
+				unreadable, err = access.checkRecordCommentMentionTargets(ctx, recordID, mentions)
+				if err != nil {
 					return err
 				}
 				desired = mentions
@@ -258,7 +265,6 @@ func (s *Service) UpdateRecordComment(ctx context.Context, actor Actor, projectI
 			if current.Body == body && slices.Equal(current.MentionMemberIDs, desired) {
 				return nil
 			}
-			var err error
 			result, err = scanRecordComment(access.tx.QueryRowContext(ctx, `UPDATE record_comments
 				SET body=$6,revision=revision+1,updated_at=GREATEST(updated_at,statement_timestamp())
 				WHERE (tenant_id,project_id,record_id,id,revision)=($1,$2,$3,$4::uuid,$5) AND deleted_at IS NULL
@@ -279,7 +285,11 @@ func (s *Service) UpdateRecordComment(ctx context.Context, actor Actor, projectI
 			if err != nil {
 				return err
 			}
-			if err := s.appendRecordCommentEvent(ctx, access, recordCommentUpdatedEvent, result); err != nil {
+			mentionEvent.UnreadableMemberIDs = unreadable
+			removed := slices.DeleteFunc(slices.Clone(current.MentionMemberIDs), func(id string) bool {
+				return slices.Contains(desired, id)
+			})
+			if err := s.appendRecordCommentEvent(ctx, access, recordCommentUpdatedEvent, result, removed); err != nil {
 				return err
 			}
 			return s.appendRecordCommentMentionEvent(ctx, access, recordID, mentionEvent)
@@ -308,7 +318,7 @@ func (s *Service) DeleteRecordComment(ctx context.Context, actor Actor, projectI
 			if err := s.removeRecordCommentSearchDocument(ctx, access.tx, actor.TenantID(), projectID, recordID, commentID); err != nil {
 				return err
 			}
-			return s.appendRecordCommentEvent(ctx, access, recordCommentDeletedEvent, current)
+			return s.appendRecordCommentEvent(ctx, access, recordCommentDeletedEvent, current, current.MentionMemberIDs)
 		})
 }
 
@@ -370,9 +380,9 @@ func (s *Service) writeRecordComment(ctx context.Context, actor Actor, projectID
 	})
 }
 
-func (access recordAccess) requireRecordCommentMentionTargets(ctx context.Context, recordID string, ids []string) error {
+func (access recordAccess) checkRecordCommentMentionTargets(ctx context.Context, recordID string, ids []string) ([]string, error) {
 	if len(ids) == 0 {
-		return nil
+		return nil, nil
 	}
 	// The author can read this item, but other project members may have
 	// different roles or audience grants. Lock the relevant policy groups once.
@@ -380,28 +390,48 @@ func (access recordAccess) requireRecordCommentMentionTargets(ctx context.Contex
 	if err := access.tx.QueryRowContext(ctx, `SELECT to_jsonb(kind.read_group_ids || `+authzsql.RecordAudienceGroupIDsSQL+`)
 		FROM records r JOIN entity_types kind ON (kind.tenant_id,kind.project_id,kind.id)=(r.tenant_id,r.project_id,r.type_id)
 		WHERE (r.tenant_id,r.project_id,r.id)=($1,$2,$3)`, access.actor.TenantID(), access.projectID, recordID).Scan(&groups); err != nil {
-		return err
+		return nil, err
 	}
 	var groupIDs []string
 	if err := json.Unmarshal(groups, &groupIDs); err != nil {
-		return err
+		return nil, err
 	}
 	if err := access.lockRecordVisibilityGroups(ctx, groupIDs); err != nil {
-		return err
+		return nil, err
 	}
+	// A human's attempt to consult a configured project agent must survive
+	// denial. The mention is not a read grant and cannot deliver a notification.
+	direct := access.actor.Kind() == authz.Member && automationkit.CauseFrom(ctx, access.tx, access.actor.TenantID()) == (automationkit.Cause{})
 	var allowed int
-	err := access.tx.QueryRowContext(ctx, `SELECT count(*) FROM records item
+	var excluded []byte
+	err := access.tx.QueryRowContext(ctx, `WITH targets AS MATERIALIZED (
+		SELECT member.id, member.kind, CASE WHEN `+authzsql.RowVisible(authzsql.Table("item"), authzsql.Ref("member.id"), authzsql.Ref("membership.role='admin'"), authzsql.NotDeleted)+`
+			THEN TRUE ELSE FALSE END AS readable
+		FROM records item
 		JOIN project_members membership ON (membership.tenant_id,membership.project_id)=(item.tenant_id,item.project_id)
 		JOIN tenant_members member ON (member.tenant_id,member.id)=(membership.tenant_id,membership.member_id)
 		LEFT JOIN users account ON account.id=member.user_id
 		WHERE (item.tenant_id,item.project_id,item.id)=($1,$2,$3) AND membership.member_id=ANY($4::text[])
-			AND member.disabled_at IS NULL AND (member.user_id IS NULL OR account.status='active')
-			AND `+authzsql.RowVisible(authzsql.Table("item"), authzsql.Ref("member.id"), authzsql.Ref("membership.role='admin'"), authzsql.NotDeleted),
-		access.actor.TenantID(), access.projectID, recordID, ids).Scan(&allowed)
-	if err == nil && allowed != len(ids) {
-		return invalid("invalid_record_comment_mentions", "被提及的人须为能够读取此工作项的有效项目成员")
+			AND member.status='active' AND (member.user_id IS NULL OR account.status='active')
+	) SELECT count(*),jsonb_agg(id) FILTER (WHERE NOT readable) FROM targets
+	WHERE readable OR ($5 AND kind='agent'
+		AND EXISTS (SELECT 1 FROM agents WHERE tenant_id=$1 AND agent_id=targets.id)
+		AND EXISTS (SELECT 1 FROM tenant_members author JOIN users u ON u.id=author.user_id
+			WHERE author.tenant_id=$1 AND author.id=$6 AND author.kind='human' AND author.status='active' AND u.status='active'))`,
+		access.actor.TenantID(), access.projectID, recordID, ids, direct, access.actor.MemberID()).Scan(&allowed, &excluded)
+	if err != nil {
+		return nil, err
 	}
-	return err
+	if allowed != len(ids) {
+		return nil, invalid("invalid_record_comment_mentions", "被提及的人须为能够读取此工作项的有效项目成员")
+	}
+	var unreadable []string
+	if len(excluded) > 0 {
+		if err := json.Unmarshal(excluded, &unreadable); err != nil {
+			return nil, err
+		}
+	}
+	return unreadable, nil
 }
 
 func (access recordAccess) saveRecordCommentMentions(ctx context.Context, previous []string, item RecordComment) (RecordCommentMentionEventData, error) {
@@ -437,10 +467,10 @@ func (access recordAccess) saveRecordCommentMentions(ctx context.Context, previo
 	}, nil
 }
 
-func (s *Service) appendRecordCommentEvent(ctx context.Context, access recordAccess, kind string, item RecordComment) error {
+func (s *Service) appendRecordCommentEvent(ctx context.Context, access recordAccess, kind string, item RecordComment, removed []string) error {
 	resource := ProjectEventResource{Type: "record_comment", ID: item.ID, Revision: item.Revision}
 	return s.appendProjectEvent(ctx, access.tx, access.actor, access.projectID, kind, resource,
-		map[string]string{"recordId": item.RecordID, "commentId": item.ID})
+		workitemkit.RecordCommentEventData{RecordID: item.RecordID, CommentID: item.ID, RemovedMemberIDs: removed})
 }
 
 func (s *Service) appendRecordCommentMentionEvent(ctx context.Context, access recordAccess, recordID string, data RecordCommentMentionEventData) error {

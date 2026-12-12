@@ -18,6 +18,7 @@ import (
 	"ones.local/backend/internal/api"
 	"ones.local/backend/internal/definitionkit"
 	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/domain/agent"
 	"ones.local/backend/internal/domain/definition"
 	domainidentity "ones.local/backend/internal/domain/identity"
 	domainimportexport "ones.local/backend/internal/domain/importexport"
@@ -107,6 +108,7 @@ func newAuthzWorkItemWorld(t *testing.T, options ...kratoshttp.ServerOption) aut
 	if err := api.Register(handler, tenantHTTPConfig(db, api.Config{
 		HealthCheck: db.PingContext,
 		Identity:    identity, Definition: definitions,
+		Agents:       agent.NewService(planningTx),
 		OpenPlatform: platform, Planning: api.NewPlanningHTTPService(planningTx, planningSvc),
 		Views: api.NewViewsReader(db), ViewsWrite: newViewsTestService(db),
 		Schedule: api.NewScheduleReader(db), Search: api.NewSearchReader(db), SearchWriter: api.NewSearchWriter(db),

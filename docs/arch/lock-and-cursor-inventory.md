@@ -1,6 +1,6 @@
 # SQL 显式锁位点索引
 
-当前源码和建库基线共找到 234 处显式行锁、表锁和 advisory lock。索引由 `cmd/archmap` 生成。事务边界和锁序解释见 [锁序与游标地图](lock-and-cursor-map.md)。
+当前源码和建库基线共找到 240 处显式行锁、表锁和 advisory lock。索引由 `cmd/archmap` 生成。事务边界和锁序解释见 [锁序与游标地图](lock-and-cursor-map.md)。
 
 | 源码 | 函数或常量 | 锁语句片段 |
 |---|---|---|
@@ -17,6 +17,12 @@
 | [internal/domain/agent/config_store.go:47](../../internal/domain/agent/config_store.go#L47) | `lockActiveRuntime` | `FOR SHARE) locked` |
 | [internal/domain/agent/config_store.go:98](../../internal/domain/agent/config_store.go#L98) | `Publish` | `FOR UPDATE` |
 | [internal/domain/agent/config_store.go:227](../../internal/domain/agent/config_store.go#L227) | `LoadPinnedConfigTx` | `FOR SHARE OF a` |
+| [internal/domain/agent/run_access.go:34](../../internal/domain/agent/run_access.go#L34) | `lockMembers` | `FOR SHARE` |
+| [internal/domain/agent/run_access.go:46](../../internal/domain/agent/run_access.go#L46) | `lockRecord` | `FOR SHARE OF r` |
+| [internal/domain/agent/run_access.go:59](../../internal/domain/agent/run_access.go#L59) | `lockRecord` | `FOR SHARE OF g` |
+| [internal/domain/agent/run_access.go:77](../../internal/domain/agent/run_access.go#L77) | `pin` | `FOR SHARE OF l,a` |
+| [internal/domain/agent/run_events.go:136](../../internal/domain/agent/run_events.go#L136) | `withdraw` | `FOR UPDATE OF a` |
+| [internal/domain/agent/run_events.go:145](../../internal/domain/agent/run_events.go#L145) | `withdraw` | `FOR UPDATE OF a` |
 | [internal/domain/agent/runtime.go:152](../../internal/domain/agent/runtime.go#L152) | `lockRuntime` | `FOR UPDATE` |
 | [internal/domain/agent/service.go:63](../../internal/domain/agent/service.go#L63) | `requireAdmin` | `FOR SHARE` |
 | [internal/domain/agent/service.go:71](../../internal/domain/agent/service.go#L71) | `requireAdmin` | `FOR SHARE` |

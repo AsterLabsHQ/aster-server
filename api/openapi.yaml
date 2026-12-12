@@ -24,6 +24,7 @@ tags:
   - name: System
   - name: Member Identity
   - name: Agent Administration
+  - name: Agent Runs
   - name: Applications
   - name: Events
   - name: Spaces
@@ -963,6 +964,140 @@ paths:
         '403': { $ref: '#/components/responses/Error' }
         '404': { $ref: '#/components/responses/Error' }
         '409': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /open/v1/projects/{projectId}/records/{recordId}/agent-runs:
+    post:
+      operationId: startAgentRun
+      tags: [Agent Runs]
+      summary: Ask a configured agent to consult on or execute a work item
+      description: |
+        Requires a human direct project editor or administrator. Both the caller and the
+        agent must be able to read the active work item. Execute requires the agent to be
+        its sole assignee. The authenticated member is always the triggering member.
+        The Idempotency-Key is scoped to the tenant, caller, project, record and agent.
+        Retrying the same request returns the original run after current access checks.
+        Current access and eligibility for the requested mode are checked first.
+        Once those checks pass, changing the instruction or mode returns 409
+        idempotency_conflict. Use a new key for a new run. A rejected manual request
+        creates no run.
+      parameters:
+        - $ref: '#/components/parameters/ProjectId'
+        - $ref: '#/components/parameters/RecordId'
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema: { $ref: '#/components/schemas/Id' }
+        - name: X-CSRF-Token
+          in: header
+          description: Required for member sessions.
+          schema: { type: string, minLength: 1 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/StartAgentRunInput' }
+      responses:
+        '202':
+          description: Current run state. New runs start queued.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AgentRun' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '413': { $ref: '#/components/responses/Error' }
+        '415': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /open/v1/projects/{projectId}/agent-runs:
+    get:
+      operationId: listAgentRuns
+      tags: [Agent Runs]
+      summary: List runs on a readable work item
+      description: |
+        Human direct project members only. Results are ordered by descending run ID.
+        All supplied filters must match. Repeat them when passing nextCursor as cursor.
+        Includes rejected assignments and mentions with status failed and reason trigger_denied.
+      parameters:
+        - $ref: '#/components/parameters/ProjectId'
+        - name: recordId
+          in: query
+          required: true
+          schema: { $ref: '#/components/schemas/WorkItemId' }
+        - name: agentId
+          in: query
+          schema: { $ref: '#/components/schemas/Id' }
+        - name: triggeredBy
+          in: query
+          schema: { $ref: '#/components/schemas/Id' }
+        - name: sourceCommentId
+          in: query
+          schema: { $ref: '#/components/schemas/RecordCommentId' }
+        - name: status
+          in: query
+          schema: { $ref: '#/components/schemas/AgentRunStatus' }
+        - name: cursor
+          in: query
+          schema: { $ref: '#/components/schemas/AgentRunId' }
+        - $ref: '#/components/parameters/AgentRunLimit'
+      responses:
+        '200':
+          description: Runs the member can see on the selected record.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AgentRunPage' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /open/v1/projects/{projectId}/agent-runs/{runId}:
+    get:
+      operationId: getAgentRun
+      tags: [Agent Runs]
+      summary: Read the current state and source of one run
+      description: Human direct project members must still be able to read the parent work item.
+      parameters:
+        - $ref: '#/components/parameters/ProjectId'
+        - $ref: '#/components/parameters/AgentRunId'
+      responses:
+        '200':
+          description: Run state and source without configuration bodies or credentials.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AgentRun' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /open/v1/projects/{projectId}/agent-runs/{runId}/activities:
+    get:
+      operationId: listAgentRunActivities
+      tags: [Agent Runs]
+      summary: Read append-only state changes in ascending sequence order
+      description: |
+        Human direct project members must still be able to read the parent work item.
+        Only activities with seq greater than after are returned. Use the last sequence
+        number as after when polling for new activities.
+      parameters:
+        - $ref: '#/components/parameters/ProjectId'
+        - $ref: '#/components/parameters/AgentRunId'
+        - name: after
+          in: query
+          schema: { type: integer, format: int64, minimum: 0, default: 0 }
+        - $ref: '#/components/parameters/AgentRunLimit'
+      responses:
+        '200':
+          description: An ordered page of server state transitions.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AgentRunActivityPage' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
         default: { $ref: '#/components/responses/Error' }
   /open/v1/tenant/members/{memberId}/access-tokens:
     parameters:
@@ -8803,6 +8938,9 @@ paths:
         An application installation needs an editor grant and a project-visible work item type.
         New creation returns 409 work_item_type_disabled when the current project revision disables the record type or a task type in the selected template. The request is atomic. A successful idempotent creation may still be replayed under current read permissions.
         Explicit assignee and role assignments require a member identity. Explicit field values require field read and write permissions.
+        A direct human assignment to a configured agent requests an execute run. If the
+        agent is ineligible or shares the assignment, the work item is still created
+        and the rejected run records trigger_denied.
         Role appearance rules use effective fields and the selected business line. Members can submit permitted appearance overrides. Applications use automatic appearance.
         The published creation form's required fields and active roles are enforced after defaults are applied.
         Cross-project date defaults can initialize the new work item's dates in the creation transaction when the caller can read every required scheduling input. Defaults with unavailable inputs or changes to existing work items remain pending in the administrative plan view. Creation can still succeed and the creation response does not expose the pending entry.
@@ -9599,6 +9737,9 @@ paths:
         Entering a pinned status with archiveOnEnter also requires the current archive permission, live tenant administration, and direct administration of this project. The ordinary archive constraints still apply. Without both administration grants, the operation returns record_lifecycle_topology_authority_required (403).
         The status and archival timestamp are written in one revision. A successful response includes archivedAt and the item appears in the archived list.
         Changes to inputs referenced by the pinned node assignee defaults can fill eligible empty node rosters in the same revision.
+        A configured agent directly added by a human requests an execute run. Rejected
+        requests, including shared assignments, record trigger_denied without undoing the
+        assignment. Removing the assignment cancels active execute runs for that agent.
         An enabled cross-space prerequisite on the selected transition returns 409 cross_space_flow_prerequisite_unmet until its related items satisfy the condition.
         Entering a completed task status returns 409 plan_deliverable_incomplete when a required generated deliverable is missing, archived, or outside its completed status category.
         Members with ordinary edit permission may change appearance for roles that allow overrides in the pinned definition. Deactivating a role clears its assignments and revokes pending confirmations when a member loses node eligibility. Activating the role starts it without assignments. Submit appearance separately from status changes and member assignment changes.
@@ -10910,9 +11051,11 @@ paths:
       summary: Add a comment to an active work item
       description: |
         Project editors and administrators can comment on visible active work items.
-        The comment notifies each listed mention recipient once. Mention recipients
-        must be active project members with read access to the work item. A malformed
-        or ineligible mention list rejects the entire creation.
+        Mention recipients must be active project members. Each recipient with current
+        work item read access is notified once. A human's structured mention of a configured
+        agent requests a consult run. If the agent cannot read the work item, the mention
+        stays, grants no access, sends no notification and the run fails with trigger_denied.
+        Other ineligible recipients and malformed lists reject the entire creation.
         Creating a comment leaves the work item revision unchanged. An archived
         work item returns record_archived (409).
       parameters:
@@ -10970,9 +11113,10 @@ paths:
       description: |
         The author needs current project write access and visibility of the active
         work item. Use the current comment revision. A revision mismatch returns
-        stale_revision (409). A successful edit notifies members newly added by
-        that edit, including members added back after removal. Every supplied member must
-        have current access to the work item. Omit the list to keep existing mentions on a body edit.
+        stale_revision (409). The same eligibility and notification rules as creation
+        apply to the supplied list. Only newly added mentions, including members added
+        back after removal, can trigger notifications or new consult runs. Removing a
+        mention cancels active runs from that mention. Omit the list to keep existing mentions.
         The work item revision stays unchanged.
       requestBody:
         required: true
@@ -10997,7 +11141,7 @@ paths:
       operationId: deleteRecordComment
       tags: [Records]
       summary: Delete a work item comment
-      description: The author with current project write access or a project administrator can delete the comment on a visible active work item. A revision mismatch returns stale_revision (409). Deletion leaves the work item revision unchanged.
+      description: The author with current project write access or a project administrator can delete the comment on a visible active work item. A revision mismatch returns stale_revision (409). Deletion cancels active runs from mentions on this comment and leaves the work item revision unchanged.
       parameters:
         - name: revision
           in: query
@@ -11972,6 +12116,15 @@ components:
             'events:read': Pull the installation's authorized subscription events and checkpoints.
             'events:manage': Manage the installation's subscriptions and webhook deliveries.
   parameters:
+    AgentRunId:
+      name: runId
+      in: path
+      required: true
+      schema: { $ref: '#/components/schemas/AgentRunId' }
+    AgentRunLimit:
+      name: limit
+      in: query
+      schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
     AgentRuntimeId:
       name: runtimeId
       in: path
@@ -12308,6 +12461,75 @@ components:
       required: [name]
       properties:
         name: { type: string, minLength: 1, maxLength: 120 }
+    AgentRunId:
+      type: string
+      format: uuid
+      pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+    AgentRunStatus:
+      type: string
+      enum: [queued, claimed, running, waiting_input, suspended, completed, failed, cancelled]
+    StartAgentRunInput:
+      type: object
+      additionalProperties: false
+      required: [agentId, instruction]
+      properties:
+        agentId: { $ref: '#/components/schemas/Id' }
+        mode: { type: string, enum: [consult, execute], default: consult }
+        instruction:
+          type: string
+          minLength: 1
+          maxLength: 8192
+          description: Nonblank instructions for this run, up to 8192 UTF-8 bytes. Recognized credentials and control characters other than tabs and line breaks are rejected.
+    AgentRun:
+      type: object
+      additionalProperties: false
+      required: [id, projectId, recordId, agentId, triggeredBy, triggerKind, mode, status, configVersion, revision, lastSeq, attempt, createdAt]
+      properties:
+        id: { $ref: '#/components/schemas/AgentRunId' }
+        projectId: { $ref: '#/components/schemas/Id' }
+        recordId: { $ref: '#/components/schemas/WorkItemId' }
+        agentId: { $ref: '#/components/schemas/Id' }
+        triggeredBy: { $ref: '#/components/schemas/Id' }
+        triggerKind: { type: string, enum: [manual, assignment, mention] }
+        sourceEventId: { type: string }
+        sourceCommentId: { $ref: '#/components/schemas/RecordCommentId' }
+        commentRevision: { $ref: '#/components/schemas/Revision' }
+        mode: { type: string, enum: [consult, execute] }
+        status: { $ref: '#/components/schemas/AgentRunStatus' }
+        reason: { type: string, description: Machine-readable reason such as trigger_denied or source_removed. }
+        instruction: { type: string, description: Manual instruction visible only to the triggering member. }
+        configVersion: { $ref: '#/components/schemas/Revision' }
+        revision: { $ref: '#/components/schemas/Revision' }
+        lastSeq: { $ref: '#/components/schemas/Revision' }
+        attempt: { type: integer, minimum: 0 }
+        createdAt: { type: string, format: date-time }
+        endedAt: { type: string, format: date-time }
+    AgentRunPage:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/AgentRun' } }
+        nextCursor: { $ref: '#/components/schemas/AgentRunId' }
+    AgentRunActivityPage:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/AgentRunActivity' } }
+        nextCursor: { type: integer, format: int64, minimum: 1, description: Pass as after for the next page. }
+    AgentRunActivity:
+      type: object
+      additionalProperties: false
+      required: [seq, attempt, kind, origin, status, createdAt]
+      properties:
+        seq: { type: integer, format: int64, minimum: 1 }
+        attempt: { type: integer, minimum: 0 }
+        kind: { type: string, const: state }
+        origin: { type: string, const: server }
+        status: { $ref: '#/components/schemas/AgentRunStatus' }
+        reason: { type: string }
+        createdAt: { type: string, format: date-time }
     AgentRuntimeRevision:
       type: object
       additionalProperties: false
@@ -25838,7 +26060,7 @@ components:
         body: { $ref: '#/components/schemas/RecordCommentBody' }
         mentionMemberIds:
           $ref: '#/components/schemas/RecordCommentMentionMemberIds'
-          description: The client supplies the member identifiers for mentions. Entries require current project membership and work item read access and exclude the author. Omission and an empty list create a comment without mentions.
+          description: Supply active project member IDs other than the author. Recipients must be able to read the work item, except for configured agents mentioned by a human. A denied agent consultation records a failed run. Omission and an empty list create a comment without mentions.
     UpdateRecordCommentInput:
       type: object
       additionalProperties: false

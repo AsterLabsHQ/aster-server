@@ -3458,7 +3458,7 @@ CREATE TABLE relation_defs (
 CREATE VIEW runtime_table_write_policy AS
  SELECT relation_name,
     update_column
-   FROM ( VALUES ('account_credential_audit_events'::name,NULL::name), ('agent_audits'::name,NULL::name), ('agent_configs'::name,NULL::name), ('agent_receipts'::name,NULL::name), ('application_management_audit'::name,NULL::name), ('audit_events'::name,NULL::name), ('automation_rule_revisions'::name,NULL::name), ('cross_space_event_authorizations'::name,NULL::name), ('event_outbox'::name,'cross_space_authorizations_captured'::name), ('project_config_revisions'::name,NULL::name), ('project_record_flows'::name,NULL::name), ('project_template_lifecycle_audit'::name,NULL::name), ('project_template_revisions'::name,NULL::name), ('record_node_personal_plan_revisions'::name,NULL::name), ('record_plan_revisions'::name,NULL::name), ('record_workflow_migrations'::name,NULL::name), ('space_audit_events'::name,NULL::name), ('space_event_outbox'::name,NULL::name), ('tenant_member_audit_events'::name,NULL::name), ('tenant_organization_directory_events'::name,NULL::name), ('tenant_permission_group_events'::name,NULL::name), ('tenant_planning_team_events'::name,NULL::name), ('tenant_work_calendar_revisions'::name,NULL::name), ('user_account_audit_events'::name,NULL::name)) policy(relation_name, update_column);
+   FROM ( VALUES ('account_credential_audit_events'::name,NULL::name), ('agent_audits'::name,NULL::name), ('agent_configs'::name,NULL::name), ('agent_receipts'::name,NULL::name), ('agent_run_activities'::name,NULL::name), ('application_management_audit'::name,NULL::name), ('audit_events'::name,NULL::name), ('automation_rule_revisions'::name,NULL::name), ('cross_space_event_authorizations'::name,NULL::name), ('event_outbox'::name,'cross_space_authorizations_captured'::name), ('project_config_revisions'::name,NULL::name), ('project_record_flows'::name,NULL::name), ('project_template_lifecycle_audit'::name,NULL::name), ('project_template_revisions'::name,NULL::name), ('record_node_personal_plan_revisions'::name,NULL::name), ('record_plan_revisions'::name,NULL::name), ('record_workflow_migrations'::name,NULL::name), ('space_audit_events'::name,NULL::name), ('space_event_outbox'::name,NULL::name), ('tenant_member_audit_events'::name,NULL::name), ('tenant_organization_directory_events'::name,NULL::name), ('tenant_permission_group_events'::name,NULL::name), ('tenant_planning_team_events'::name,NULL::name), ('tenant_work_calendar_revisions'::name,NULL::name), ('user_account_audit_events'::name,NULL::name)) policy(relation_name, update_column);
 
 CREATE VIEW runtime_schema_status WITH (security_barrier='true', security_invoker='false') AS
  WITH ledger AS (
@@ -7062,4 +7062,73 @@ CREATE TABLE agent_audits (
     created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
     PRIMARY KEY (tenant_id, id),
     FOREIGN KEY (tenant_id, actor_id) REFERENCES tenant_members(tenant_id, id)
+);
+
+CREATE TABLE agent_runs (
+    tenant_id text NOT NULL,
+    project_id text NOT NULL,
+    id uuid NOT NULL,
+    record_id uuid NOT NULL,
+    agent_id text NOT NULL,
+    triggered_by text NOT NULL CHECK (triggered_by <> agent_id),
+    config_version bigint NOT NULL,
+    runtime_id uuid NOT NULL,
+    config_digest bytea NOT NULL CHECK (octet_length(config_digest) = 32),
+    trigger_kind text NOT NULL CHECK (trigger_kind IN ('assignment','mention','manual')),
+    source_key text NOT NULL CHECK (source_key COLLATE "C" ~ '^[0-9a-f]{64}$'),
+    source_event_id text CHECK (source_event_id <> ''),
+    comment_id uuid,
+    comment_revision bigint CHECK (comment_revision > 0),
+    request_hash bytea CHECK (octet_length(request_hash) = 32),
+    instruction text CHECK (octet_length(instruction) BETWEEN 1 AND 8192),
+    mode text NOT NULL CHECK (mode IN ('consult','execute')),
+    status text NOT NULL CHECK (status IN
+        ('queued','claimed','running','waiting_input','completed','failed','cancelled','suspended')),
+    reason text,
+    revision bigint NOT NULL DEFAULT 1 CHECK (revision > 0),
+    last_seq bigint NOT NULL DEFAULT 0 CHECK (last_seq >= 0),
+    attempt integer NOT NULL DEFAULT 0 CHECK (attempt >= 0),
+    max_seconds integer NOT NULL CHECK (max_seconds > 0),
+    created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    ready_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    queue_expires_at timestamptz NOT NULL DEFAULT (clock_timestamp() + interval '30 days'),
+    deadline_at timestamptz,
+    ended_at timestamptz,
+    PRIMARY KEY (tenant_id, project_id, id),
+    UNIQUE (tenant_id, project_id, agent_id, trigger_kind, source_key),
+    FOREIGN KEY (tenant_id, project_id, record_id) REFERENCES records(tenant_id, project_id, id),
+    FOREIGN KEY (tenant_id, triggered_by) REFERENCES tenant_members(tenant_id, id),
+    FOREIGN KEY (tenant_id, agent_id) REFERENCES agents(tenant_id, agent_id),
+    FOREIGN KEY (tenant_id, agent_id, config_version, runtime_id)
+        REFERENCES agent_configs(tenant_id, agent_id, version, runtime_id),
+    -- Source coordinates survive comment withdrawal and event retention. Never copy comment bodies.
+    CHECK ((trigger_kind = 'manual') = (source_event_id IS NULL)),
+    CHECK ((trigger_kind = 'manual') = (request_hash IS NOT NULL)),
+    CHECK ((trigger_kind = 'manual') = (instruction IS NOT NULL)),
+    CHECK ((trigger_kind = 'mention') = (comment_id IS NOT NULL)),
+    CHECK ((trigger_kind = 'mention') = (comment_revision IS NOT NULL)),
+    CHECK (trigger_kind <> 'mention' OR mode = 'consult'),
+    CHECK (trigger_kind <> 'assignment' OR mode = 'execute'),
+    CHECK (reason <> 'trigger_denied' OR (trigger_kind <> 'manual' AND status = 'failed' AND attempt = 0)),
+    CHECK ((status IN ('completed','failed','cancelled')) = (ended_at IS NOT NULL)),
+    CHECK (queue_expires_at > created_at AND (deadline_at IS NULL OR deadline_at > created_at))
+);
+CREATE INDEX agent_runs_by_record ON agent_runs(tenant_id, project_id, record_id, id);
+CREATE INDEX agent_runs_active_source ON agent_runs(tenant_id, project_id, record_id, agent_id, comment_id)
+    WHERE ended_at IS NULL;
+CREATE INDEX agent_runs_ready ON agent_runs(tenant_id, runtime_id, ready_at, id) WHERE status = 'queued';
+
+CREATE TABLE agent_run_activities (
+    tenant_id text NOT NULL,
+    project_id text NOT NULL,
+    run_id uuid NOT NULL,
+    seq bigint NOT NULL CHECK (seq > 0),
+    attempt integer NOT NULL DEFAULT 0 CHECK (attempt >= 0),
+    kind text NOT NULL DEFAULT 'state' CHECK (kind IN
+        ('state','plan','tool','question','answer','result','error','delivery','progress')),
+    origin text NOT NULL DEFAULT 'server' CHECK (origin IN ('server','daemon','human')),
+    payload jsonb NOT NULL CHECK (jsonb_typeof(payload) = 'object'),
+    created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    PRIMARY KEY (tenant_id, project_id, run_id, seq),
+    FOREIGN KEY (tenant_id, project_id, run_id) REFERENCES agent_runs(tenant_id, project_id, id)
 );

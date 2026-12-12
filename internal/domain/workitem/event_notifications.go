@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"slices"
 
 	"ones.local/backend/internal/authz"
 	"ones.local/backend/internal/definitionkit/configmodel"
@@ -42,9 +43,15 @@ func appendCommentMentionNotification(ctx context.Context, tx *sql.Tx, writer no
 	if writer.AppendCommentMention == nil {
 		return nil
 	}
+	recipients := slices.DeleteFunc(slices.Clone(data.MentionMemberIDs), func(id string) bool {
+		return slices.Contains(data.UnreadableMemberIDs, id)
+	})
+	if len(recipients) == 0 {
+		return nil
+	}
 	return writer.AppendCommentMention(ctx, tx, notificationkit.CommentMentionWrite{
 		Event: header, RecordID: event.Resource.ID, CommentID: data.CommentID,
-		CommentRevision: data.CommentRevision, MemberIDs: data.MentionMemberIDs,
+		CommentRevision: data.CommentRevision, MemberIDs: recipients,
 	})
 }
 
