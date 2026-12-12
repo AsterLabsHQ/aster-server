@@ -61,7 +61,7 @@ func run(args []string) (runErr error) {
 	if len(args) != 0 {
 		command = args[0]
 	}
-	usage := operatorInputError("usage: ones [serve|run-workflow-jobs|run-file-jobs|relay-events|project-events|rebuild-event-projection|inspect-event-pipeline|deliver-events|run-automation|migrate|seed-demo|search-reindex [--project=ID]|bench-seed --scale=S|M|L|SQ6 --seed=N|bench-run --scenarios=... --duration=...|bench-write --duration=60s|bench-fast --seed=42|create-tenant SLUG NAME (--owner-email EMAIL|--owner-login LOGIN) --owner-name NAME|issue-password-setup (--email EMAIL|--phone PHONE|--tenant TENANT --member MEMBER)|create-platform-admin EMAIL NAME|set-account-contact USER_ID (--email EMAIL|--phone PHONE)|import-holidays REGION YEAR FILE_PATH]")
+	usage := operatorInputError("usage: ones [serve|run-workflow-jobs|run-file-jobs|relay-events|project-events|rebuild-event-projection|inspect-event-pipeline|deliver-events|run-automation|migrate|seed-demo|search-reindex [--project=ID]|bench-seed --scale=S|M|M10|L|SQ6 --seed=N|bench-run [--tenant=SLUG] --scenarios=... --duration=...|bench-write [--tenant=SLUG] --duration=60s|bench-fast --seed=42|create-tenant SLUG NAME (--owner-email EMAIL|--owner-login LOGIN) --owner-name NAME|issue-password-setup (--email EMAIL|--phone PHONE|--tenant TENANT --member MEMBER)|create-platform-admin EMAIL NAME|set-account-contact USER_ID (--email EMAIL|--phone PHONE)|import-holidays REGION YEAR FILE_PATH]")
 	var reindexProject string
 	switch command {
 	case "serve", "run-workflow-jobs", "run-file-jobs", "relay-events", "project-events", "rebuild-event-projection", "inspect-event-pipeline", "deliver-events", "run-automation", "migrate", "seed-demo":
@@ -200,8 +200,12 @@ func run(args []string) (runErr error) {
 		}
 		switch command {
 		case "serve", "run-workflow-jobs", "run-file-jobs", "run-automation", "deliver-events":
+			var tenants []string
+			if !cfg.Worker.MetricTenants.IsEmpty() {
+				tenants = strings.Split(cfg.Worker.MetricTenants.Value(), ",")
+			}
 			if err := tel.RegisterWorkerBacklogObserver(func(ctx context.Context) ([]telemetry.WorkerBacklogSample, error) {
-				return observeWorkerBacklog(ctx, db)
+				return observeWorkerBacklog(ctx, db, tenants)
 			}); err != nil {
 				return processFailure{operation: "register_worker_backlog_metrics", cause: err}
 			}

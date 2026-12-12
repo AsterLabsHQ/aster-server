@@ -68,7 +68,7 @@ const automationDwellTimeSQL = `
 		AND elapsed.instant < TIMESTAMPTZ '10000-01-01 00:00:00+00'
 		THEN elapsed.instant END AS scheduled_for) timer`
 
-const automationDwellQueueSQL = `
+const automationDwellCandidatesSQL = `
 	SELECT r.rule_id, r.revision, source.id AS record_id, source.node_id, source.entry_revision, source.entered_at,
 		source.status_id, timer.scheduled_for, job.id AS job_id
 	` + automationScheduledQueueRulesSQL + automationDwellSettingsSQL + `
@@ -86,11 +86,15 @@ const automationDwellQueueSQL = `
 		jsonb_build_array(r.rule_id,r.revision,source.id,source.node_id,source.entry_revision)::text AS id) job
 	WHERE (h.tenant_id, h.project_id) = (p.tenant_id, p.id)
 	AND r.enabled AND r.trigger_event_type = 'work_item.dwell_elapsed'
-	AND timer.scheduled_for BETWEEN r.created_at AND $1::timestamptz
-	AND ` + scheduledAutomationJobSelectedSQL + `
+	AND timer.scheduled_for BETWEEN r.created_at AND $1::timestamptz`
+
+const automationDwellUnconsumedSQL = `
 	AND NOT EXISTS (SELECT 1 FROM automation_dwell_occurrences done
 		WHERE (done.tenant_id, done.project_id, done.rule_id, done.rule_revision, done.record_id, done.node_id, done.entry_revision) =
-			(r.tenant_id, r.project_id, r.rule_id, r.revision, source.id, source.node_id, source.entry_revision))
+			(r.tenant_id, r.project_id, r.rule_id, r.revision, source.id, source.node_id, source.entry_revision))`
+
+const automationDwellQueueSQL = automationDwellCandidatesSQL + `
+	AND ` + scheduledAutomationJobSelectedSQL + automationDwellUnconsumedSQL + `
 	ORDER BY timer.scheduled_for, r.rule_id, source.id, source.node_id COLLATE "C" LIMIT 1`
 
 type automationDwellSchedule struct {

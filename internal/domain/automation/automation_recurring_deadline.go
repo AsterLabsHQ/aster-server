@@ -92,7 +92,7 @@ const automationRecurringClockSQL = `CROSS JOIN LATERAL (SELECT source.source_da
 		LIMIT 1
 	) slot ON (source.node_attempt <= 1 OR source.reopened_at IS NOT NULL)`
 
-const automationRecurringDeadlineQueueSQL = `
+const automationRecurringDeadlineCandidatesSQL = `
 	SELECT r.rule_id, r.revision, r.recurrence_generation AS generation, source.id AS record_id,
 		source.source_date, slot.scheduled_for, source.node_id, source.node_attempt,
 		to_char(slot.local_date, 'YYYY-MM-DD') AS occurrence_date, slot.date_phase, job.id AS job_id
@@ -124,7 +124,9 @@ const automationRecurringDeadlineQueueSQL = `
 	AND ` + automationRecurringPublicStopFieldsSQL + `
 	AND ` + automationDeadlineNotSelfCreatedSQL + `
 	AND (source.started OR series_calendar.first_at >= r.recurrence_started_at)
-	AND slot.scheduled_for <= $1::timestamptz
+	AND slot.scheduled_for <= $1::timestamptz`
+
+const automationRecurringDeadlineQueueSQL = automationRecurringDeadlineCandidatesSQL + `
 	AND ` + scheduledAutomationJobSelectedSQL + `
 	ORDER BY slot.scheduled_for, r.rule_id, source.id, source.node_id COLLATE "C" LIMIT 1`
 

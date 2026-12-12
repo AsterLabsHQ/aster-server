@@ -102,7 +102,7 @@ const automationDeadlineNotSelfCreatedSQL = `NOT EXISTS (
 	SELECT 1 FROM creation_chain WHERE rule_id = r.rule_id OR depth >= 8
 )`
 
-const automationDeadlineQueueSQL = `
+const automationDeadlineCandidatesSQL = `
 	SELECT r.rule_id, r.revision, source.id AS record_id, source.source_date, timer.scheduled_for,
 		source.node_id, source.node_attempt, job.id AS job_id
 	` + automationScheduledQueueRulesSQL + automationDeadlineSettingsSQL + `
@@ -120,12 +120,16 @@ const automationDeadlineQueueSQL = `
 	AND r.enabled AND r.trigger_event_type = 'work_item.date_reached' AND r.recurrence_generation IS NULL
 	AND timer.scheduled_for BETWEEN r.created_at AND $1::timestamptz
 	AND ` + automationDeadlineAttemptBoundSQL + `
-	AND ` + automationDeadlineNotSelfCreatedSQL + `
-	AND ` + scheduledAutomationJobSelectedSQL + `
+	AND ` + automationDeadlineNotSelfCreatedSQL
+
+const automationDeadlineUnconsumedSQL = `
 	AND NOT EXISTS (SELECT 1 FROM automation_deadline_occurrences done
 		WHERE (done.tenant_id, done.project_id, done.rule_id, done.rule_revision, done.record_id, done.source_date,
 			done.node_id, done.node_attempt) =
-			(r.tenant_id, r.project_id, r.rule_id, r.revision, source.id, source.source_date, source.node_id, source.node_attempt))
+			(r.tenant_id, r.project_id, r.rule_id, r.revision, source.id, source.source_date, source.node_id, source.node_attempt))`
+
+const automationDeadlineQueueSQL = automationDeadlineCandidatesSQL + `
+	AND ` + scheduledAutomationJobSelectedSQL + automationDeadlineUnconsumedSQL + `
 	ORDER BY timer.scheduled_for, r.rule_id, source.id, source.node_id COLLATE "C" LIMIT 1`
 
 type automationDeadlineSchedule struct {

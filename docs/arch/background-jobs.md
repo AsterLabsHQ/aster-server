@@ -38,6 +38,34 @@ Webhook 和通知渠道以持久化的上次认领时间轮转租户及端点。
 
 收到 SIGTERM 后停止新认领。在途任务继续执行至停机期限，进程保留短时结算窗口记录失败和退避。强制取消后，超出总停机预算的尝试由租约过期机制接管。可通过 `ONES_WORKER_ATTEMPT_TIMEOUT`、`ONES_WORKER_POLL_INTERVAL` 和 `ONES_WORKER_SHUTDOWN_TIMEOUT` 配置，值使用 Go duration 格式。停机预算默认是单次执行期限加 4 秒，部署终止期限应覆盖这段时间以及 HTTP 排空时间。
 
-`ones.worker.execution.duration`、`ones.worker.runs` 和 `ones.worker.retries` 记录执行和重试。`ones.worker.backlog.count` 按队列和持久化状态报告显式队列积压、租约、待重试、死信和开放的投递熔断。`ones.worker.runnable_observed` 报告各自动化队列最近一次成功轮询是否找到可运行任务。`runnable_observed` 的值为 0 或 1。指标的标签使用队列和有限状态。
+`ones.worker.execution.duration`、`ones.worker.runs` 和 `ones.worker.retries` 记录执行和重试。`ones.worker.runnable_observed` 以 0 或 1 表示各自动化队列最近一次成功轮询是否找到可运行任务。
 
 部署前执行 `migrate`，再以迁移角色执行 [运行时授权脚本](../../deploy/postgres/provision-runtime.sql)。架构门禁登记租约表和轮转表的写归属，锁位点收录于 [SQL 显式锁位点索引](lock-and-cursor-inventory.md)。
+
+### 按租户观察队列
+
+`serve`、`run-workflow-jobs`、`run-file-jobs`、`run-automation` 和 `deliver-events` 通过 OpenTelemetry 导出同一数据库的积压快照。每次采集在一个只读可重复读事务内完成，所有队列共用 PostgreSQL 在首次查询时给出的 `statement_timestamp()`。空队列报告零，探测失败或超过两秒时跳过本次采集。多个进程观测同一数据库时，选定一个实例对账。
+
+| 全库指标 | 按租户槽位的指标 | 含义 |
+|---|---|---|
+| `ones.worker.backlog.count` | `ones.worker.tenant.backlog.count` | 按 `queue` 和 `outcome` 统计数量。积压 `queued` 包括未来任务和运行中的任务，可能与 `running`、`retry_pending`、`dead_letter` 重叠。`circuit_open` 统计熔断中的投递目标。 |
+| `ones.worker.backlog.oldest_due_age_seconds` | `ones.worker.tenant.backlog.oldest_due_age_seconds` | 按 `queue` 取当前时间距最早到期且尚未完成任务的秒数。到期后仍在运行的任务继续计时。未来到期、已终结、死信、过期导入及待审批的类型复用不计。 |
+
+等待时间从当前轮次的计划执行时间算起。流程升级和导入使用 `available_at`，导入最早从入队时算起。跨项目启动使用 `ready_at`，节点意图、跨空间同步、类型复用和投递使用 `next_attempt_at`。Webhook 和通知渠道投递在认领时将本轮到期时间保存在 `last_due_at`，等待时间延续到投递完成或重新排期。同代任务失败退避后取业务时间与租约重试时间的较晚者。到期任务可能还需等待锁、配额或熔断恢复。
+
+文件任务按租户、项目、上传 ID 和阶段关联租约。`file_open`、`file_seal`、`file_verify` 从 `stage_due_at` 计时，认领和续租更新的 `job_ready_at` 只用于轮询。会话过期后仅计入 `file_expire`，从 `expires_at` 计时。进入清理阶段后，仅在 `delete_after` 已到且仍可重试时计入 `file_gc`，从该删除期限计时。`file_reconcile` 只统计存储清单核对中已发现且保留租约记录的残留对象和分片上传，各自按独立任务键计数，从 `available_at` 计时。每日扫描本身和未发现的残留不计入积压。
+
+自动化的 `queued` 统计当前候选。事件队列按活跃项目中的每条启用规则取游标后的首个匹配事件，因此每条规则最多贡献一条，等待时间从该事件的 `occurred_at` 起算。五种调度队列复用工作进程的候选和已处理记录判定，按已到期的调度项或未完成批次计数，基于 `scheduled_for` 计算等待时间。两者均包含尚未认领的候选，按完整任务键关联租约以避免重复。没有启用的调度规则和未完成批次时，采集跳过调度源查询。
+
+默认只导出全库指标。需要区分租户时，在观测进程启动前设置 `ONES_WORKER_METRIC_TENANTS`，按顺序用英文逗号分隔最多 16 个不同的租户 ID。标签 `tenant_slot` 取从 `1` 开始的序号，其余租户合计为 `other`。标签不包含租户 ID。保持同一轮压测的映射顺序不变。同一队列和状态下，各槽位含 `other` 的数量之和等于全库数量，等待时长取各槽位最大值。
+
+[多租户压测](../perf/multi-tenant-benchmark.md) 的造数报告已按租户顺序排列。可在 PowerShell 中按以下方式配置已连接 OTLP 接收端的观测进程。
+
+```powershell
+$seed = Get-Content -Raw -Encoding utf8 -LiteralPath m10-seed.json | ConvertFrom-Json
+$env:ONES_WORKER_METRIC_TENANTS = $seed.tenants.tenantId -join ','
+$env:ONES_OTEL_ENABLED = 'true'
+ones run-workflow-jobs
+```
+
+在指标后端查询 `ones.worker.tenant.backlog.count`，以 `tenant_slot="1"`、`queue="record_import"`、`outcome="queued"` 查看 `$seed.tenants[0]` 的导入积压。查询相应的等待时长时使用相同的槽位与队列，去掉 `outcome`。

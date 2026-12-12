@@ -52,7 +52,7 @@ foreach ($tenant in $seed.tenants) {
 
 ## 采集共享数据库的队列指标
 
-`bench-*` 命令在初始化遥测前返回，不注册队列指标。请在压测期间选择一个连接同一数据库的 `serve`、`run-workflow-jobs`、`run-automation` 或 `deliver-events` 实例采集，记录其资源和工作进程配置。在已经配置 OTLP 接收端的环境中，可在启动该实例前设置以下变量。
+`bench-*` 命令在初始化遥测前返回，不注册队列指标。请在压测期间选择一个连接同一数据库的 `serve`、`run-workflow-jobs`、`run-file-jobs`、`run-automation` 或 `deliver-events` 实例采集，记录其资源和工作进程配置。在已经配置 OTLP 接收端的环境中，可在启动该实例前设置以下变量。
 
 ```powershell
 $seed = Get-Content -Raw -Encoding utf8 -LiteralPath m10-seed.json | ConvertFrom-Json

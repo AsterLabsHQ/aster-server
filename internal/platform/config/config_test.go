@@ -22,6 +22,30 @@ func validTestWebhookKey() string {
 	return base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{0x2a}, 32))
 }
 
+func TestWorkerMetricTenants(t *testing.T) {
+	load := func(role Role, raw string) (Config, error) {
+		return Load(role, envFromMap(map[string]string{
+			"ONES_DATABASE_URL":          "postgres://localhost/ones_test",
+			"ONES_WORKFLOW_JOBS":         "external",
+			"ONES_WEBHOOK_SIGNING_KEY":   validTestWebhookKey(),
+			"ONES_WORKER_METRIC_TENANTS": raw,
+		}))
+	}
+	for _, role := range []Role{RoleServe, RoleWorkflowJobs, RoleFileJobs, RoleAutomation, RoleDeliverEvents} {
+		for raw, want := range map[string]string{"": "", " private-b, private-a ": "private-b,private-a"} {
+			cfg, err := load(role, raw)
+			if err != nil || cfg.Worker.MetricTenants.Value() != want || strings.Contains(fmt.Sprintf("%+v", cfg.Worker), "private-") {
+				t.Fatalf("%s: invalid slot mapping or redaction: %+v, %v", role, cfg.Worker, err)
+			}
+		}
+		for _, raw := range []string{"private-a,", "private-a, private-a", "private-a,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16"} {
+			if _, err := load(role, raw); err == nil || !strings.Contains(err.Error(), "ONES_WORKER_METRIC_TENANTS") || strings.Contains(err.Error(), "private-") {
+				t.Fatalf("%s: expected redacted validation error, got %v", role, err)
+			}
+		}
+	}
+}
+
 func TestRoleDefaultsAndOverridesAcrossAllProcessRoles(t *testing.T) {
 	dsn := "postgres://ones:unit-fixture-pass@127.0.0.1:5432/ones_test?sslmode=disable"
 	key := validTestWebhookKey()

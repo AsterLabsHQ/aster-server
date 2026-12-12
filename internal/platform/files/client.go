@@ -420,7 +420,8 @@ func (c Client) Complete(ctx context.Context, id string, in []CompletedPart) (Up
 			return nil
 		}
 		s.State = "sealing"
-		_, err := tx.ExecContext(ctx, `UPDATE file_uploads SET sealed_parts=$4,state='sealing',revision=revision+1 WHERE tenant_id=$1 AND project_id=$2 AND id=$3`, c.Tenant, c.Project, id, data)
+		_, err := tx.ExecContext(ctx, `UPDATE file_uploads SET sealed_parts=$4,state='sealing',stage_due_at=clock_timestamp(),revision=revision+1
+ WHERE tenant_id=$1 AND project_id=$2 AND id=$3`, c.Tenant, c.Project, id, data)
 		return err
 	})
 	return s.Upload, err

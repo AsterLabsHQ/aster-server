@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"database/sql/driver"
 	"errors"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"sync"
@@ -236,6 +237,55 @@ func TestHTTPTracingW3CPropagationAndMetrics(t *testing.T) {
 	}
 	if !sawSanitizedUnmatched {
 		t.Fatal("raw UUID path / unknown method were not normalized to route=unmatched, method=OTHER")
+	}
+}
+
+func TestWorkerBacklogTenantSlots(t *testing.T) {
+	ctx := t.Context()
+	reader := sdkmetric.NewManualReader()
+	cfg := DefaultConfig()
+	cfg.Enabled = true
+	provider, err := Init(ctx, cfg, WithMetricReader(reader), WithSetGlobal(false))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer provider.Shutdown(ctx)
+	if err := provider.RegisterWorkerBacklogObserver(func(context.Context) ([]WorkerBacklogSample, error) {
+		return []WorkerBacklogSample{
+			{Queue: "record_import", State: "queued", Count: 3, OldestDueAgeSeconds: 90},
+			{Queue: "record_import", State: "queued", TenantSlot: 1, Count: 1, OldestDueAgeSeconds: 45},
+			{Queue: "record_import", State: "queued", TenantSlot: 2},
+			{Queue: "record_import", State: "queued", TenantSlot: -1, Count: 2, OldestDueAgeSeconds: 90},
+			{Queue: "record_import", State: "queued", TenantSlot: 17, Count: 999},
+		}, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var data metricdata.ResourceMetrics
+	if err := reader.Collect(ctx, &data); err != nil {
+		t.Fatal(err)
+	}
+	assertAllMetricAttributesLowCardinality(t, data)
+	metrics := indexMetrics(data)
+	counts := metrics["ones.worker.backlog.count"].Data.(metricdata.Gauge[int64]).DataPoints
+	ages := metrics["ones.worker.backlog.oldest_due_age_seconds"].Data.(metricdata.Gauge[float64]).DataPoints
+	if len(counts) != 1 || counts[0].Value != 3 || counts[0].Attributes.HasValue("tenant_slot") ||
+		len(ages) != 1 || ages[0].Value != 90 || ages[0].Attributes.HasValue("tenant_slot") {
+		t.Fatal("unexpected aggregate worker series")
+	}
+	bySlot := map[string]int64{}
+	ageBySlot := map[string]float64{}
+	for _, point := range metrics["ones.worker.tenant.backlog.count"].Data.(metricdata.Gauge[int64]).DataPoints {
+		slot, _ := point.Attributes.Value("tenant_slot")
+		bySlot[slot.AsString()] = point.Value
+	}
+	for _, point := range metrics["ones.worker.tenant.backlog.oldest_due_age_seconds"].Data.(metricdata.Gauge[float64]).DataPoints {
+		slot, _ := point.Attributes.Value("tenant_slot")
+		ageBySlot[slot.AsString()] = point.Value
+	}
+	if !maps.Equal(bySlot, map[string]int64{"1": 1, "2": 0, "other": 2}) ||
+		!maps.Equal(ageBySlot, map[string]float64{"1": 45, "2": 0, "other": 90}) {
+		t.Fatalf("unexpected worker slot series: %v %v", bySlot, ageBySlot)
 	}
 }
 

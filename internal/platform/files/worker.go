@@ -340,6 +340,7 @@ func (t *task) finish(ctx context.Context, tx *sql.Tx) error {
 	}
 	next := map[string]string{"file_open": "uploading", "file_seal": "verifying", "file_verify": "verified"}[t.queue]
 	_, err := tx.ExecContext(ctx, `UPDATE file_uploads SET state=$4,mpu_id=NULLIF($5,''),job_ready_at=clock_timestamp(),delete_after=NULL,
+ stage_due_at=CASE WHEN $4='verifying' THEN clock_timestamp() ELSE stage_due_at END,
  verified_at=CASE WHEN $4='verified' THEN clock_timestamp() ELSE verified_at END,revision=revision+1
  WHERE tenant_id=$1 AND project_id=$2 AND id=$3`, t.tenant, t.project, t.id, next, t.mpu)
 	return err

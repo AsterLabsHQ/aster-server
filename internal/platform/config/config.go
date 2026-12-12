@@ -122,11 +122,12 @@ type WebhookConfig struct {
 	NotificationWorkItemURLTemplate string
 }
 
-// WorkerConfig holds polling and per-attempt timeout limits for background workers.
+// WorkerConfig holds worker execution limits and the ordered metric slot mapping.
 type WorkerConfig struct {
 	AttemptTimeout  time.Duration
 	PollInterval    time.Duration
 	ShutdownTimeout time.Duration
+	MetricTenants   SecretString
 }
 
 // MigrateConfig holds migration timeout settings for the migrate role.
@@ -301,6 +302,22 @@ func Load(role Role, getenv func(string) string) (Config, error) {
 					*limit.dest = n
 				}
 			}
+		}
+	}
+	switch role {
+	case RoleServe, RoleWorkflowJobs, RoleFileJobs, RoleAutomation, RoleDeliverEvents:
+		if raw := strings.TrimSpace(getenv("ONES_WORKER_METRIC_TENANTS")); raw != "" {
+			ids := strings.Split(raw, ",")
+			seen := make(map[string]bool)
+			for i, id := range ids {
+				id = strings.TrimSpace(id)
+				if len(ids) > 16 || id == "" || seen[id] || strings.ContainsAny(id, "\x00\r\n") {
+					addIssue("ONES_WORKER_METRIC_TENANTS", "ONES_WORKER_METRIC_TENANTS expects at most 16 distinct, non-empty tenant IDs")
+					break
+				}
+				ids[i], seen[id] = id, true
+			}
+			cfg.Worker.MetricTenants = NewSecretString(strings.Join(ids, ","))
 		}
 	}
 	loadDatabaseConfig(&cfg.Database, getenv, addIssue)

@@ -17,7 +17,7 @@ const automationCollectionChunkSize = 50
 
 // Include unfinished batches regardless of whether their rule or application
 // is still enabled, so the worker can mark them canceled without running them.
-const automationCollectionQueueSQL = `
+const automationCollectionCandidatesSQL = `
 	SELECT work.rule_id, work.batch_id, work.occurrence_date, work.scheduled_for, job.id AS job_id
 	FROM (
 		SELECT batch.rule_id, batch.id::text AS batch_id, batch.occurrence_date, batch.scheduled_for,
@@ -37,7 +37,9 @@ const automationCollectionQueueSQL = `
 			WHERE (open_batch.tenant_id, open_batch.project_id, open_batch.rule_id) = (r.tenant_id, r.project_id, r.rule_id)
 			AND open_batch.status = 'running')
 	) work
-	CROSS JOIN LATERAL (SELECT '` + automationCollectionJobs + `' AS queue_kind, work.occurrence_key AS id) job
+	CROSS JOIN LATERAL (SELECT '` + automationCollectionJobs + `' AS queue_kind, work.occurrence_key AS id) job`
+
+const automationCollectionQueueSQL = automationCollectionCandidatesSQL + `
 	WHERE ` + scheduledAutomationJobSelectedSQL + `
 	ORDER BY work.scheduled_for, work.rule_id, work.batch_id LIMIT 1`
 
