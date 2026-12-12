@@ -20,6 +20,8 @@ type MemberNotification struct {
 	Status       string                   `json:"status,omitempty"`
 	ProjectID    string                   `json:"projectId,omitempty"`
 	RecordID     string                   `json:"recordId,omitempty"`
+	RunID        string                   `json:"runId,omitempty"`
+	ActivitySeq  int64                    `json:"activitySeq,omitempty"`
 	ImportID     string                   `json:"importId,omitempty"`
 	EventType    string                   `json:"eventType,omitempty"`
 	Content      *Content                 `json:"content,omitempty"`
@@ -90,10 +92,17 @@ type NodeActionCandidate struct {
 	Seed                                              []byte
 }
 
-const NodeConsentRevokedKind = "node_consent_revoked"
+const (
+	NodeConsentRevokedKind = "node_consent_revoked"
+	AgentQuestionKind      = "agent_question"
+	AgentCompletedKind     = "agent_completed"
+	AgentFailedKind        = "agent_failed"
+)
 
 func ValidMemberNotificationKind(kind string) bool {
 	switch kind {
+	case AgentQuestionKind, AgentCompletedKind, AgentFailedKind:
+		return true
 	case "space_access_review", "space_access_result", "automation_work_item", "followed_work_item", "comment_mention", "metric_digest", "review_issue", "record_import_completed", NodeConsentRevokedKind:
 		return true
 	default:

@@ -49,6 +49,7 @@ type ClaimInput struct {
 // ClaimResult exposes preparation data only. Starting the process requires
 // a separate committed transition and a fresh run credential.
 type ClaimResult struct {
+	Resume *ResumeInfo `json:"resume,omitempty"`
 	AttemptRef
 	ConfigVersion int64     `json:"configVersion"`
 	ConfigDigest  string    `json:"configDigest"`
@@ -71,6 +72,8 @@ type RenewInput struct {
 }
 
 type AttemptStatus struct {
+	ResultSeq  int64  `json:"resultSeq,omitempty"`
+	ResultCode string `json:"resultCode,omitempty"`
 	AttemptRef
 	Status     string     `json:"status"`
 	Stop       bool       `json:"stop"`
@@ -80,6 +83,7 @@ type AttemptStatus struct {
 }
 
 type Execution struct {
+	Resume *ResumeInfo `json:"resume,omitempty"`
 	AttemptStatus
 	Token           string        `json:"token"`
 	TokenExpiresAt  time.Time     `json:"tokenExpiresAt"`

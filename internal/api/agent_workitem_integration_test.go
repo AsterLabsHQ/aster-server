@@ -122,14 +122,14 @@ func TestAgentWorkItemEventsOnPostgres(t *testing.T) {
 	assigned := runs(task.ID, "queued")[0]
 	// Re-delivery of the same internal event cannot create a second run.
 	must(t, manager.ReadWrite(ctx, func(tx *sql.Tx) error {
-		return agent.ApplyWorkItemEventTx(ctx, tx, agent.WorkItemEvent{
+		return agent.NewService(nil).ApplyWorkItemEventTx(ctx, tx, agent.WorkItemEvent{
 			TenantID: admin.TenantID, ProjectID: project.ID, RecordID: task.ID, EventID: assigned.SourceEventID,
 			Kind: "assignment", TriggeredBy: admin.MemberID, Added: []string{member.ID},
 		})
 	}))
 	runs(task.ID, "queued")
 	must(t, manager.ReadWrite(ctx, func(tx *sql.Tx) error {
-		return agent.ApplyWorkItemEventTx(ctx, tx, agent.WorkItemEvent{
+		return agent.NewService(nil).ApplyWorkItemEventTx(ctx, tx, agent.WorkItemEvent{
 			TenantID: admin.TenantID, ProjectID: project.ID, RecordID: task.ID, EventID: "agent-write",
 			Kind: "assignment", TriggeredBy: member.ID, Added: []string{member.ID},
 		})
@@ -176,13 +176,13 @@ func TestAgentWorkItemEventsOnPostgres(t *testing.T) {
 		t.Fatalf("re-mention used an earlier revision: %+v", second)
 	}
 	must(t, manager.ReadWrite(ctx, func(tx *sql.Tx) error {
-		if err := agent.ApplyWorkItemEventTx(ctx, tx, agent.WorkItemEvent{
+		if err := agent.NewService(nil).ApplyWorkItemEventTx(ctx, tx, agent.WorkItemEvent{
 			TenantID: admin.TenantID, ProjectID: project.ID, RecordID: shot.ID, EventID: "late-withdrawal",
 			Kind: "mention", CommentID: comment.ID, CommentRevision: comment.Revision - 1, Removed: []string{member.ID},
 		}); err != nil {
 			return err
 		}
-		return agent.ApplyWorkItemEventTx(ctx, tx, agent.WorkItemEvent{
+		return agent.NewService(nil).ApplyWorkItemEventTx(ctx, tx, agent.WorkItemEvent{
 			TenantID: admin.TenantID, ProjectID: project.ID, RecordID: shot.ID, EventID: "new-envelope-id",
 			Kind: "mention", TriggeredBy: admin.MemberID, CommentID: comment.ID, CommentRevision: comment.Revision,
 			Added: []string{member.ID},

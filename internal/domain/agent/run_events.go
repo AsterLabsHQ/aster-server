@@ -23,22 +23,22 @@ type WorkItemEvent struct {
 
 // ApplyWorkItemEventTx runs after the work-item write, before commit. Source
 // withdrawals remain effective even if there is no eligible human initiator.
-func ApplyWorkItemEventTx(ctx context.Context, tx *sql.Tx, e WorkItemEvent) error {
+func (s *Service) ApplyWorkItemEventTx(ctx context.Context, tx *sql.Tx, e WorkItemEvent) error {
 	t := runTarget{e.TenantID, e.ProjectID, e.RecordID}
 	// Check new candidates before locking runs for withdrawal. An assignment
 	// can replace one agent with another in a single event.
 	if len(e.Added) > 0 && e.TriggeredBy != "" && !e.Deleted {
-		if err := t.enqueue(ctx, tx, e); err != nil {
+		if err := s.enqueue(ctx, tx, t, e); err != nil {
 			return err
 		}
 	}
 	if len(e.Removed) > 0 || e.Deleted || e.Kind == "assignment" {
-		return t.withdraw(ctx, tx, e)
+		return s.withdraw(ctx, tx, t, e)
 	}
 	return nil
 }
 
-func (t runTarget) enqueue(ctx context.Context, tx *sql.Tx, e WorkItemEvent) error {
+func (s *Service) enqueue(ctx context.Context, tx *sql.Tx, t runTarget, e WorkItemEvent) error {
 	// Keep ordinary assignments cheap and do not require a default agent.
 	rows, err := tx.QueryContext(ctx, `SELECT agent_id FROM agents WHERE tenant_id=$1
 		AND agent_id=ANY($2::text[]) ORDER BY agent_id COLLATE "C"`, t.tenant, e.Added)
@@ -115,7 +115,11 @@ func (t runTarget) enqueue(ctx context.Context, tx *sql.Tx, e WorkItemEvent) err
 			}
 			r.Status, r.Reason = "failed", "trigger_denied"
 		}
-		if _, err = t.insertRun(ctx, tx, r, pin, key, nil); err != nil {
+		inserted, err := t.insertRun(ctx, tx, r, pin, key, nil)
+		if err == nil && inserted.Status == "failed" {
+			err = s.notifyRunTx(ctx, tx, t.tenant, inserted)
+		}
+		if err != nil {
 			return err
 		}
 	}
@@ -124,7 +128,7 @@ func (t runTarget) enqueue(ctx context.Context, tx *sql.Tx, e WorkItemEvent) err
 
 // Recheck the final source so an old event cannot cancel a later assignment
 // or a re-added mention. A manual consult does not depend on an assignment.
-func (t runTarget) withdraw(ctx context.Context, tx *sql.Tx, e WorkItemEvent) error {
+func (s *Service) withdraw(ctx context.Context, tx *sql.Tx, t runTarget, e WorkItemEvent) error {
 	var rows *sql.Rows
 	var err error
 	switch e.Kind {
@@ -158,7 +162,7 @@ func (t runTarget) withdraw(ctx context.Context, tx *sql.Tx, e WorkItemEvent) er
 		return err
 	}
 	for _, r := range runs {
-		if _, err = transitionTx(ctx, tx, t.tenant, r, "cancelled", "source_removed"); err != nil {
+		if _, err = s.transitionTx(ctx, tx, t.tenant, r, "cancelled", "source_removed"); err != nil {
 			return err
 		}
 	}

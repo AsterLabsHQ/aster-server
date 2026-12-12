@@ -80,9 +80,9 @@ func TestRegistrationBindsOneInstancePerKeyEpoch(t *testing.T) {
 		t.Fatal(err)
 	}
 	err = s.tx.ReadWrite(ctx, func(tx *sql.Tx) error {
-		_, err := lockBinding(ctx, tx, cmd, true)
+		_, err := s.lockBinding(ctx, tx, cmd, true)
 		requireRuntimeError(t, err, 409, "runtime_offline")
-		got, err := lockBinding(ctx, tx, cmd, false)
+		got, err := s.lockBinding(ctx, tx, cmd, false)
 		if err == nil && !slices.Equal(got.Models, updated.Models) {
 			t.Error("delayed replay overwrote the latest capabilities")
 		}

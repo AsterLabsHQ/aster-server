@@ -152,18 +152,22 @@ func (s *Service) Activities(ctx context.Context, viewer authz.Subject, projectI
 		return ActivityPage{}, invalidPage()
 	}
 	var page ActivityPage
-	err := s.readRuns(ctx, viewer, projectID, "", runID, func(tx *sql.Tx, _ Run) error {
+	err := s.readRuns(ctx, viewer, projectID, "", runID, func(tx *sql.Tx, run Run) error {
 		rows, err := tx.QueryContext(ctx, `SELECT seq,attempt,kind,origin,
 			CASE WHEN kind='state' THEN payload->>'status' ELSE '' END,
-			CASE WHEN kind='state' THEN COALESCE(payload->>'reason','') ELSE '' END,created_at
+			CASE WHEN kind='state' THEN COALESCE(payload->>'reason','') ELSE '' END,created_at,
+			CASE WHEN $6 THEN COALESCE(payload->>'summary','') ELSE '' END,
+			CASE WHEN $6 THEN COALESCE(payload->>'question','') ELSE '' END,
+			CASE WHEN $6 THEN COALESCE(payload->>'answer','') ELSE '' END,
+			CASE WHEN kind='question' THEN seq WHEN kind='answer' THEN (payload->>'questionSeq')::bigint ELSE 0 END
 			FROM agent_run_activities WHERE tenant_id=$1 AND project_id=$2 AND run_id=$3 AND seq>$4
-			ORDER BY seq LIMIT $5`, viewer.TenantID(), projectID, runID, after, limit+1)
+			ORDER BY seq LIMIT $5`, viewer.TenantID(), projectID, runID, after, limit+1, run.TriggeredBy == viewer.MemberID())
 		if err != nil {
 			return err
 		}
 		items, err := platformdb.ScanRows(rows, func(row platformdb.RowScanner) (Activity, error) {
 			var a Activity
-			err := row.Scan(&a.Seq, &a.Attempt, &a.Kind, &a.Origin, &a.Status, &a.Reason, &a.CreatedAt)
+			err := row.Scan(&a.Seq, &a.Attempt, &a.Kind, &a.Origin, &a.Status, &a.Reason, &a.CreatedAt, &a.Summary, &a.Question, &a.Answer, &a.QuestionSeq)
 			return a, err
 		})
 		if err != nil {

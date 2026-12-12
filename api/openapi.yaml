@@ -1163,6 +1163,258 @@ paths:
         '404': { $ref: '#/components/responses/Error' }
         '409': { $ref: '#/components/responses/Error' }
         default: { $ref: '#/components/responses/Error' }
+  /open/v1/agent-runtime/v1/projects/{projectId}/runs/{runId}/attempts/{attempt}/activities:
+    post:
+      operationId: reportAgentActivities
+      tags: [Agent Runtime]
+      security: [{ agentRuntimeAuth: [] }]
+      description: Append an ordered batch of activity summaries for this running attempt. Send at most 50 items and 8192 bytes per summary.
+      parameters:
+        - $ref: '#/components/parameters/ProjectId'
+        - $ref: '#/components/parameters/AgentRunId'
+        - $ref: '#/components/parameters/RuntimeAttemptNumber'
+        - $ref: '#/components/parameters/RuntimeInstanceId'
+        - $ref: '#/components/parameters/RuntimeOperationKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AgentActivitiesInput' }
+      responses:
+        '200':
+          description: Action receipt.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RuntimeActionReceipt' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '409': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /open/v1/agent-runtime/v1/projects/{projectId}/runs/{runId}/attempts/{attempt}/usage:
+    post:
+      operationId: reportAgentUsage
+      tags: [Agent Runtime]
+      security: [{ agentRuntimeAuth: [] }]
+      description: Record cumulative token and optional cost samples for the current running attempt. The same sample number cannot be reused with different values.
+      parameters:
+        - $ref: '#/components/parameters/ProjectId'
+        - $ref: '#/components/parameters/AgentRunId'
+        - $ref: '#/components/parameters/RuntimeAttemptNumber'
+        - $ref: '#/components/parameters/RuntimeInstanceId'
+        - $ref: '#/components/parameters/RuntimeOperationKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AgentUsageInput' }
+      responses:
+        '200':
+          description: Action receipt.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RuntimeActionReceipt' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '409': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /open/v1/agent-runtime/v1/projects/{projectId}/runs/{runId}/attempts/{attempt}/finish:
+    post:
+      operationId: finishAgentAttempt
+      tags: [Agent Runtime]
+      security: [{ agentRuntimeAuth: [] }]
+      description: Report process exit and the final sample. A claimed attempt can report only preparation failure or abandonment. Completion applies to the run alone.
+      parameters:
+        - $ref: '#/components/parameters/ProjectId'
+        - $ref: '#/components/parameters/AgentRunId'
+        - $ref: '#/components/parameters/RuntimeAttemptNumber'
+        - $ref: '#/components/parameters/RuntimeInstanceId'
+        - $ref: '#/components/parameters/RuntimeOperationKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AgentFinishInput' }
+      responses:
+        '200':
+          description: Action receipt.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RuntimeActionReceipt' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '409': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /open/v1/agent-runtime/v1/projects/{projectId}/runs/{runId}/attempts/{attempt}/stopped:
+    post:
+      operationId: stopAgentAttempt
+      tags: [Agent Runtime]
+      security: [{ agentRuntimeAuth: [] }]
+      description: Confirm local process exit for this exact released attempt. Repeating the confirmation is safe.
+      parameters:
+        - $ref: '#/components/parameters/ProjectId'
+        - $ref: '#/components/parameters/AgentRunId'
+        - $ref: '#/components/parameters/RuntimeAttemptNumber'
+        - $ref: '#/components/parameters/RuntimeInstanceId'
+        - $ref: '#/components/parameters/RuntimeOperationKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AgentStoppedInput' }
+      responses:
+        '200':
+          description: Action receipt.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RuntimeActionReceipt' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '409': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /open/v1/projects/{projectId}/agent-runs/{runId}/questions:
+    post:
+      operationId: askAgentRunQuestion
+      tags: [Agent Runs]
+      security: [{ agentRunAuth: [] }]
+      description: Use the current run credential to ask the triggering member a question. Success releases the lease and invalidates R immediately. Stop the process and report exit.
+      parameters:
+        - $ref: '#/components/parameters/ProjectId'
+        - $ref: '#/components/parameters/AgentRunId'
+        - $ref: '#/components/parameters/RuntimeOperationKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AgentAskInput' }
+      responses:
+        '200':
+          description: Action receipt.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RuntimeActionReceipt' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '409': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /open/v1/projects/{projectId}/agent-runs/{runId}/questions/{seq}:answer:
+    post:
+      operationId: answerAgentRunQuestion
+      tags: [Agent Runs]
+      description: Only the triggering member may answer the current open question. The same run queues for a fresh attempt after cleanup.
+      parameters:
+        - $ref: '#/components/parameters/ProjectId'
+        - $ref: '#/components/parameters/AgentRunId'
+        - $ref: '#/components/parameters/RuntimeOperationKey'
+        - { name: seq, in: path, required: true, schema: { $ref: '#/components/schemas/Revision' } }
+        - { name: X-CSRF-Token, in: header, required: false, description: Required for member sessions., schema: { type: string, minLength: 1 } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AgentAnswerInput' }
+      responses:
+        '200':
+          description: Action receipt.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AgentActionReceipt' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '409': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /open/v1/projects/{projectId}/agent-runs/{runId}:cancel:
+    post:
+      operationId: cancelAgentRun
+      tags: [Agent Runs]
+      description: Cancel a live run and revoke its active attempt. Requires the triggering member or a direct project administrator.
+      parameters:
+        - $ref: '#/components/parameters/ProjectId'
+        - $ref: '#/components/parameters/AgentRunId'
+        - $ref: '#/components/parameters/RuntimeOperationKey'
+        - { name: X-CSRF-Token, in: header, required: false, description: Required for member sessions., schema: { type: string, minLength: 1 } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AgentRuntimeRevision' }
+      responses:
+        '200':
+          description: Action receipt.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AgentActionReceipt' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '409': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /open/v1/projects/{projectId}/agent-runs/{runId}:suspend:
+    post:
+      operationId: suspendAgentRun
+      tags: [Agent Runs]
+      description: Suspend execution while keeping any open question. Requires the triggering member or a direct project administrator.
+      parameters:
+        - $ref: '#/components/parameters/ProjectId'
+        - $ref: '#/components/parameters/AgentRunId'
+        - $ref: '#/components/parameters/RuntimeOperationKey'
+        - { name: X-CSRF-Token, in: header, required: false, description: Required for member sessions., schema: { type: string, minLength: 1 } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AgentRuntimeRevision' }
+      responses:
+        '200':
+          description: Action receipt.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AgentActionReceipt' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '409': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /open/v1/projects/{projectId}/agent-runs/{runId}:resume:
+    post:
+      operationId: resumeAgentRun
+      tags: [Agent Runs]
+      description: Restore an eligible suspended run after cleanup. Requires the triggering member or a direct project administrator.
+      parameters:
+        - $ref: '#/components/parameters/ProjectId'
+        - $ref: '#/components/parameters/AgentRunId'
+        - $ref: '#/components/parameters/RuntimeOperationKey'
+        - { name: X-CSRF-Token, in: header, required: false, description: Required for member sessions., schema: { type: string, minLength: 1 } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AgentRuntimeRevision' }
+      responses:
+        '200':
+          description: Action receipt.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AgentActionReceipt' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '409': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /open/v1/projects/{projectId}/agent-runs/{runId}/attempts/{attempt}:confirm-stopped:
+    post:
+      operationId: confirmStoppedAgentAttempt
+      tags: [Agent Runs]
+      security: [{ memberSessionCookie: [] }]
+      description: A direct project administrator confirms exit of a released process after manual verification. Requires a member session, same-origin request, CSRF and a reason.
+      parameters:
+        - $ref: '#/components/parameters/ProjectId'
+        - $ref: '#/components/parameters/AgentRunId'
+        - $ref: '#/components/parameters/RuntimeAttemptNumber'
+        - $ref: '#/components/parameters/RuntimeOperationKey'
+        - { name: X-CSRF-Token, in: header, required: true, description: Required for member sessions., schema: { type: string, minLength: 1 } }
+        - { name: Origin, in: header, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AgentConfirmStoppedInput' }
+      responses:
+        '200':
+          description: Action receipt.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AgentActionReceipt' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '409': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
   /open/v1/projects/{projectId}/records/{recordId}/agent-runs:
     post:
       operationId: startAgentRun
@@ -1274,9 +1526,10 @@ paths:
     get:
       operationId: listAgentRunActivities
       tags: [Agent Runs]
-      summary: Read append-only state changes in ascending sequence order
+      summary: Read append-only run activities in ascending sequence order
       description: |
         Human direct project members must still be able to read the parent work item.
+        Only the triggering member sees question text, replies and reported summaries.
         Only activities with seq greater than after are returned. Use the last sequence
         number as after when polling for new activities.
       parameters:
@@ -1288,7 +1541,7 @@ paths:
         - $ref: '#/components/parameters/AgentRunLimit'
       responses:
         '200':
-          description: An ordered page of server state transitions.
+          description: An ordered page of state transitions, runtime reports and human actions.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/AgentRunActivityPage' }
@@ -12296,6 +12549,10 @@ paths:
         default: { $ref: '#/components/responses/Error' }
 components:
   securitySchemes:
+    agentRunAuth:
+      type: http
+      scheme: bearer
+      description: HTTPS only. A short-lived R credential is valid only for POST on its own run's questions path. Do not send cookies or other credentials.
     agentRuntimeAuth:
       type: http
       scheme: bearer
@@ -12512,7 +12769,7 @@ components:
       description: Scope notifications to one kind.
       schema:
         type: string
-        enum: [space_access_review, space_access_result, automation_work_item, followed_work_item, comment_mention, metric_digest, review_issue, record_import_completed, node_consent_revoked]
+        enum: [space_access_review, space_access_result, automation_work_item, followed_work_item, comment_mention, metric_digest, review_issue, record_import_completed, node_consent_revoked, agent_question, agent_completed, agent_failed]
   headers:
     RequestId:
       description: Server-issued identifier for request correlation.
@@ -12749,6 +13006,87 @@ components:
       required: [claimKey]
       properties:
         claimKey: { $ref: '#/components/schemas/RuntimeUUID' }
+    AgentActionReceipt:
+      type: object
+      properties:
+        status: { type: string }
+        revision: { $ref: '#/components/schemas/Revision' }
+        firstSeq: { $ref: '#/components/schemas/Revision' }
+        lastSeq: { $ref: '#/components/schemas/Revision' }
+        questionSeq: { $ref: '#/components/schemas/Revision' }
+        answerSeq: { $ref: '#/components/schemas/Revision' }
+        resultSeq: { $ref: '#/components/schemas/Revision' }
+        sampleNo: { $ref: '#/components/schemas/Revision' }
+        stop: { type: boolean }
+    RuntimeActionReceipt:
+      allOf:
+        - $ref: '#/components/schemas/RuntimeMetadata'
+        - $ref: '#/components/schemas/AgentActionReceipt'
+    AgentAskInput:
+      type: object
+      additionalProperties: false
+      required: [question]
+      properties:
+        question: { type: string, minLength: 1 }
+    AgentAnswerInput:
+      type: object
+      additionalProperties: false
+      required: [expectedRevision, answer]
+      properties:
+        expectedRevision: { $ref: '#/components/schemas/Revision' }
+        answer: { type: string, minLength: 1 }
+    AgentConfirmStoppedInput:
+      type: object
+      additionalProperties: false
+      required: [expectedRevision, reason]
+      properties:
+        expectedRevision: { $ref: '#/components/schemas/Revision' }
+        reason: { type: string, minLength: 1 }
+    AgentStoppedInput:
+      type: object
+      additionalProperties: false
+    AgentActivitiesInput:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items:
+          type: array
+          minItems: 1
+          maxItems: 50
+          items:
+            type: object
+            additionalProperties: false
+            required: [kind, summary]
+            properties:
+              kind: { type: string, enum: [plan, tool, progress, error] }
+              summary: { type: string, minLength: 1, maxLength: 8192 }
+    AgentUsageInput:
+      type: object
+      additionalProperties: false
+      required: [sampleNo, inputTokens, outputTokens]
+      dependentRequired: { costMicros: [currency], currency: [costMicros] }
+      properties:
+        sampleNo: { $ref: '#/components/schemas/Revision' }
+        inputTokens: { type: integer, format: int64, minimum: 0 }
+        outputTokens: { type: integer, format: int64, minimum: 0 }
+        costMicros: { type: integer, format: int64, minimum: 0 }
+        currency: { type: string, pattern: '^[A-Z]{3}$' }
+    AgentFinishInput:
+      type: object
+      additionalProperties: false
+      required: [status]
+      properties:
+        status: { type: string, enum: [completed, failed, abandoned, prepare_failed] }
+        reason: { type: string }
+        summary: { type: string }
+        usage: { $ref: '#/components/schemas/AgentUsageInput' }
+    AgentResumeInfo:
+      type: object
+      required: [questionSeq, answerSeq]
+      properties:
+        questionSeq: { $ref: '#/components/schemas/Revision' }
+        answerSeq: { $ref: '#/components/schemas/Revision' }
     RuntimeClaim:
       allOf:
         - $ref: '#/components/schemas/RuntimeMetadata'
@@ -12760,6 +13098,7 @@ components:
             configDigest: { $ref: '#/components/schemas/AgentDigest' }
             profile: { $ref: '#/components/schemas/AgentConfigName' }
             skills: { type: array, items: { $ref: '#/components/schemas/AgentSkill' } }
+            resume: { $ref: '#/components/schemas/AgentResumeInfo' }
             leaseUntil: { type: string, format: date-time }
             deadlineAt: { type: string, format: date-time }
     RuntimeStartInput:
@@ -12790,6 +13129,8 @@ components:
             status: { type: string, enum: [claimed, running, released] }
             stop: { type: boolean, description: Stop the local process immediately when true. }
             tokenEpoch: { type: integer, format: int64, minimum: 0 }
+            resultCode: { type: string }
+            resultSeq: { $ref: '#/components/schemas/Revision' }
             leaseUntil: { type: string, format: date-time }
             deadlineAt: { type: string, format: date-time }
     RuntimeExecution:
@@ -12802,6 +13143,14 @@ components:
             stop: { const: false }
             tokenEpoch: { $ref: '#/components/schemas/Revision' }
             token: { type: string, description: One-time run bearer credential (R). Keep in memory only. }
+            resume:
+              allOf:
+                - $ref: '#/components/schemas/AgentResumeInfo'
+                - type: object
+                  required: [question, answer]
+                  properties:
+                    question: { type: string }
+                    answer: { type: string }
             tokenExpiresAt: { type: string, format: date-time }
             recordId: { $ref: '#/components/schemas/WorkItemId' }
             agentId: { $ref: '#/components/schemas/Id' }
@@ -12892,12 +13241,16 @@ components:
     AgentRunActivity:
       type: object
       additionalProperties: false
-      required: [seq, attempt, kind, origin, status, createdAt]
+      required: [seq, attempt, kind, origin, createdAt]
       properties:
         seq: { type: integer, format: int64, minimum: 1 }
         attempt: { type: integer, minimum: 0 }
-        kind: { type: string, const: state }
-        origin: { type: string, const: server }
+        kind: { type: string, enum: [state, plan, tool, progress, error, question, answer, result, stop_confirmed] }
+        origin: { type: string, enum: [server, daemon, human] }
+        summary: { type: string }
+        question: { type: string }
+        answer: { type: string }
+        questionSeq: { $ref: '#/components/schemas/Revision' }
         status: { $ref: '#/components/schemas/AgentRunStatus' }
         reason: { type: string }
         createdAt: { type: string, format: date-time }
@@ -13735,6 +14088,7 @@ components:
         - $ref: '#/components/schemas/MemberMetricDigestNotification'
         - $ref: '#/components/schemas/MemberRecordImportNotification'
         - $ref: '#/components/schemas/MemberNodeConsentRevokedNotification'
+        - $ref: '#/components/schemas/MemberAgentNotification'
       discriminator:
         propertyName: kind
         mapping:
@@ -13746,6 +14100,9 @@ components:
           metric_digest: '#/components/schemas/MemberMetricDigestNotification'
           record_import_completed: '#/components/schemas/MemberRecordImportNotification'
           node_consent_revoked: '#/components/schemas/MemberNodeConsentRevokedNotification'
+          agent_question: '#/components/schemas/MemberAgentNotification'
+          agent_completed: '#/components/schemas/MemberAgentNotification'
+          agent_failed: '#/components/schemas/MemberAgentNotification'
     MemberSpaceAccessNotification:
       type: object
       additionalProperties: false
@@ -13881,6 +14238,28 @@ components:
         status: { type: string, enum: [succeeded, partially_succeeded, failed, canceled] }
         eventType: { type: string, const: work_item.import_completed }
         content: { $ref: '#/components/schemas/NotificationContent' }
+        actionable: { type: boolean, const: false }
+        createdAt: { type: string, format: date-time }
+        latestAt: { type: string, format: date-time }
+        mergeCount: { type: integer, const: 1 }
+        readAt: { type: string, format: date-time }
+    MemberAgentNotification:
+      type: object
+      additionalProperties: false
+      required: [id, kind, projectId, recordId, runId, activitySeq, content, actionable, createdAt, latestAt, mergeCount]
+      properties:
+        id: { $ref: '#/components/schemas/Id' }
+        kind: { type: string, enum: [agent_question, agent_completed, agent_failed] }
+        projectId: { $ref: '#/components/schemas/Id' }
+        recordId: { $ref: '#/components/schemas/WorkItemId' }
+        runId: { $ref: '#/components/schemas/AgentRunId' }
+        activitySeq: { $ref: '#/components/schemas/Revision' }
+        content:
+          type: object
+          additionalProperties: false
+          required: [title]
+          properties:
+            title: { type: string }
         actionable: { type: boolean, const: false }
         createdAt: { type: string, format: date-time }
         latestAt: { type: string, format: date-time }

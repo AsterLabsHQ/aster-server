@@ -11,6 +11,7 @@ import (
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 	"ones.local/backend/internal/authz"
+	"ones.local/backend/internal/domain/agent"
 	platformconfig "ones.local/backend/internal/platform/config"
 	"ones.local/backend/internal/testworld"
 )
@@ -43,14 +44,37 @@ func TestAgentTokenDeniedAtEveryNonReadMemberRoute(t *testing.T) {
 	}
 }
 
+func TestAgentRuntimeEmptyPollUsesPolicy(t *testing.T) {
+	s := service{agents: agent.NewService(nil).WithRuntimePolicy(agent.RuntimePolicy{PollRetrySeconds: 17})}
+	server := kratoshttp.NewServer()
+	server.Route("/").Handle(http.MethodPost, "/claim", func(ctx kratoshttp.Context) error {
+		return s.runtimeResponse(ctx, "poll", (*agent.ClaimResult)(nil), nil)
+	})
+	resp := httptest.NewRecorder()
+	server.ServeHTTP(resp, httptest.NewRequest(http.MethodPost, "/claim", nil))
+	if resp.Code != http.StatusNoContent || resp.Header().Get("Retry-After") != "17" {
+		t.Fatalf("empty poll returned %d, Retry-After %q", resp.Code, resp.Header().Get("Retry-After"))
+	}
+}
+
 func TestAgentRuntimeCredentialBoundaries(t *testing.T) {
 	const base = "/open/v1/agent-runtime/v1"
 	const attempt = base + "/projects/{projectId}/runs/{runId}/attempts/{attempt}"
 	want := map[string]string{
 		base + "/register": "POST", base + "/heartbeat": "POST", base + "/claim": "POST",
 		attempt: "GET", attempt + "/start": "POST", attempt + "/token:rotate": "POST", attempt + "/heartbeat": "POST",
+		attempt + "/activities": "POST", attempt + "/usage": "POST", attempt + "/finish": "POST", attempt + "/stopped": "POST",
 	}
+	runRoutes := 0
 	for _, entry := range AuthorizationHTTPEntries() {
+		if entry.Credentials.Allows(authz.CredentialAgentRun) {
+			runRoutes++
+			if entry.Credentials != authz.CredentialAgentRun || entry.Method != "POST" ||
+				entry.Path != "/open/v1/projects/{projectId}/agent-runs/{runId}/questions" {
+				t.Errorf("delegation leaked to %v", entry)
+			}
+			continue
+		}
 		if entry.Credentials&(authz.CredentialAgentRun|authz.CredentialAgentRuntime) == 0 {
 			continue
 		}
@@ -58,6 +82,9 @@ func TestAgentRuntimeCredentialBoundaries(t *testing.T) {
 			t.Errorf("unexpected agent credentials %v on %s %s", entry.Credentials.Names(), entry.Method, entry.Path)
 		}
 		delete(want, entry.Path)
+	}
+	if runRoutes != 1 {
+		t.Errorf("want one exact run route, got %d", runRoutes)
 	}
 	if len(want) != 0 {
 		t.Errorf("missing runtime-only routes: %v", want)

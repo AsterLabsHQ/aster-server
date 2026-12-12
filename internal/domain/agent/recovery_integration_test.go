@@ -147,7 +147,7 @@ func TestMentionInitiatorDowngradeStopsAttempt(t *testing.T) {
 	execRuntimeSQL(t, db, `INSERT INTO record_comment_mentions(tenant_id,project_id,record_id,comment_id,member_id,first_mentioned_revision)
 		VALUES('demo',$1,$2,$3,$4,1)`, r.ProjectID, r.RecordID, comment, r.AgentID)
 	err := s.tx.ReadWrite(ctx, func(tx *sql.Tx) error {
-		return ApplyWorkItemEventTx(ctx, tx, WorkItemEvent{TenantID: "demo", ProjectID: r.ProjectID, RecordID: r.RecordID,
+		return s.ApplyWorkItemEventTx(ctx, tx, WorkItemEvent{TenantID: "demo", ProjectID: r.ProjectID, RecordID: r.RecordID,
 			Kind: "mention", EventID: uuid.NewString(), TriggeredBy: "producer", CommentID: comment, CommentRevision: 1, Added: []string{r.AgentID}})
 	})
 	if err != nil {
@@ -182,7 +182,7 @@ func TestAssignmentWithdrawalRetiresStartedAttempt(t *testing.T) {
 		if _, err := tx.ExecContext(ctx, `DELETE FROM record_assignees WHERE tenant_id='demo' AND project_id=$1 AND record_id=$2`, r.ProjectID, r.RecordID); err != nil {
 			return err
 		}
-		return ApplyWorkItemEventTx(ctx, tx, WorkItemEvent{TenantID: "demo", ProjectID: r.ProjectID, RecordID: r.RecordID, Kind: "assignment"})
+		return s.ApplyWorkItemEventTx(ctx, tx, WorkItemEvent{TenantID: "demo", ProjectID: r.ProjectID, RecordID: r.RecordID, Kind: "assignment"})
 	})
 	if err != nil {
 		t.Fatal(err)

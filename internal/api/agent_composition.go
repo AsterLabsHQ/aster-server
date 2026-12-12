@@ -1,0 +1,12 @@
+package api
+
+import (
+	"ones.local/backend/internal/domain/agent"
+	"ones.local/backend/internal/domain/notification"
+	platformdb "ones.local/backend/internal/platform/db"
+)
+
+// NewAgentService wires the same transactional inbox writer for HTTP and workers.
+func NewAgentService(tx *platformdb.TxManager) *agent.Service {
+	return agent.NewService(tx).WithNotifications(notification.Writer())
+}

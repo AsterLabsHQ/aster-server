@@ -23,9 +23,9 @@ const (
 	runtimeAttempt = runtimeControl + "/projects/{projectId}/runs/{runId}/attempts/{attempt}"
 )
 
-// Keep runtime authentication separate from the member and installation
+// Keep runtime and run authentication separate from the member and installation
 // resolver. A daemon must never inherit a browser session or choose a tenant.
-func (s service) authenticateRuntime(ctx context.Context, r *http.Request, tenantID string) (authenticatedHTTPRequest, error) {
+func (s service) authenticateAgent(ctx context.Context, r *http.Request, tenantID string, credential authz.CredentialSet) (authenticatedHTTPRequest, error) {
 	if !s.secureRuntimeTransport(r) {
 		return authenticatedHTTPRequest{}, errs.Forbidden("https_required", "runtime control requires HTTPS")
 	}
@@ -37,11 +37,18 @@ func (s service) authenticateRuntime(ctx context.Context, r *http.Request, tenan
 	if !ok || !strings.EqualFold(scheme, "Bearer") {
 		return authenticatedHTTPRequest{}, identityapi.ErrUnauthenticated
 	}
-	subject, epoch, err := s.agents.ResolveRuntimeToken(ctx, tenantID, token)
+	var auth authenticatedHTTPRequest
+	auth.credential = credential
+	var err error
+	if credential == authz.CredentialAgentRun {
+		auth.subject, err = s.agents.ResolveRunToken(ctx, tenantID, token)
+	} else {
+		auth.subject, auth.runtimeEpoch, err = s.agents.ResolveRuntimeToken(ctx, tenantID, token)
+	}
 	if public, ok := errs.As(err); ok && public.Status == http.StatusUnauthorized {
 		return authenticatedHTTPRequest{}, identityapi.ErrUnauthenticated
 	}
-	return authenticatedHTTPRequest{subject: subject, credential: authz.CredentialAgentRuntime, runtimeEpoch: epoch}, err
+	return auth, err
 }
 
 type runtimeOperation func(kratoshttp.Context, agent.RuntimeCommand, agent.AttemptRef) error
@@ -63,6 +70,10 @@ func (s service) agentRuntimeRoutes() []authorizationHTTPBinding {
 		runtimePost(s, runtimeAttempt+"/start", agentFields("configDigest"), s.agents.Start),
 		runtimePost(s, runtimeAttempt+"/token:rotate", agentFields("expectedTokenEpoch"), s.agents.RotateRunToken),
 		runtimePost(s, runtimeAttempt+"/heartbeat", agentFields("heartbeatSeq"), s.agents.Renew),
+		runtimePost(s, runtimeAttempt+"/activities", validateActivities, s.agents.ReportActivities),
+		runtimePost(s, runtimeAttempt+"/usage", validateUsage, s.agents.ReportUsage),
+		runtimePost(s, runtimeAttempt+"/finish", validateFinish, s.agents.Finish),
+		runtimePost(s, runtimeAttempt+"/stopped", agentFields(), s.agents.Stopped),
 		s.runtimeRoute(http.MethodGet, runtimeAttempt, func(ctx kratoshttp.Context, cmd agent.RuntimeCommand, ref agent.AttemptRef) error {
 			if requestHasBody(ctx.Request()) {
 				return writeError(ctx, http.StatusBadRequest, "unexpected_body", "inspect does not accept a request body")
@@ -101,7 +112,11 @@ func runtimePost[T, R any](s service, path string, validate func([]byte) error,
 			return writeError(ctx, http.StatusBadRequest, "invalid_idempotency_key", "supply one Idempotency-Key")
 		}
 		cmd.IdempotencyKey = key
-		input, ok := readJSONWithValidator[T](ctx, maxJSONBody, validate)
+		limit := int64(maxJSONBody)
+		if path == runtimeAttempt+"/activities" {
+			limit = maxConfigJSONBody
+		}
+		input, ok := readJSONWithValidator[T](ctx, limit, validate)
 		if !ok {
 			return nil
 		}
@@ -159,13 +174,18 @@ func (s service) runtimeResponse(ctx kratoshttp.Context, requestID string, value
 	case *agent.ClaimResult:
 		if v == nil {
 			ctx.Response().Header().Set("Date", meta.ServerTime.Format(http.TimeFormat))
-			ctx.Response().Header().Set("Retry-After", "5")
+			ctx.Response().Header().Set("Retry-After", strconv.Itoa(s.agents.PollRetrySeconds()))
 			ctx.Response().WriteHeader(http.StatusNoContent)
 			return nil
 		}
 		return ctx.JSON(http.StatusOK, struct {
 			runtimeMetadata
 			*agent.ClaimResult
+		}{meta, v})
+	case agent.ActionResult:
+		return ctx.JSON(http.StatusOK, struct {
+			runtimeMetadata
+			agent.ActionResult
 		}{meta, v})
 	case agent.Execution:
 		return ctx.JSON(http.StatusOK, struct {

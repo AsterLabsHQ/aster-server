@@ -15,6 +15,7 @@ import (
 
 	"ones.local/backend/internal/authz"
 	"ones.local/backend/internal/authzread"
+	"ones.local/backend/internal/notificationkit"
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/platform/errs"
 	platformid "ones.local/backend/internal/platform/id"
@@ -23,12 +24,41 @@ import (
 )
 
 type Service struct {
-	tx     *platformdb.TxManager
-	leases *jobs.Store
+	tx            *platformdb.TxManager
+	leases        *jobs.Store
+	notifications notificationkit.Writer
+	policy        RuntimePolicy
 }
 
 func NewService(tx *platformdb.TxManager) *Service {
-	return &Service{tx: tx, leases: jobs.NewStore(tx.DB(), jobs.Policy{})}
+	return &Service{tx: tx, leases: jobs.NewStore(tx.DB(), jobs.Policy{}), policy: RuntimePolicy{OfflineAfter: 45 * time.Second, PollRetrySeconds: 5}}
+}
+
+type RuntimePolicy struct {
+	OfflineAfter     time.Duration
+	PollRetrySeconds int
+}
+
+func (s Service) WithRuntimePolicy(policy RuntimePolicy) *Service {
+	// Leave room for at least three whole-second machine heartbeats.
+	if policy.OfflineAfter >= 3*time.Second {
+		s.policy.OfflineAfter = policy.OfflineAfter
+	}
+	if policy.PollRetrySeconds > 0 {
+		s.policy.PollRetrySeconds = policy.PollRetrySeconds
+	}
+	return &s
+}
+
+func (s *Service) PollRetrySeconds() int { return s.policy.PollRetrySeconds }
+
+func (s *Service) heartbeatSeconds() int {
+	return min(15, int(s.policy.OfflineAfter/(3*time.Second)))
+}
+
+func (s Service) WithNotifications(writer notificationkit.Writer) *Service {
+	s.notifications = writer
+	return &s
 }
 
 // Command carries server-resolved coordinates. HTTP management commands require

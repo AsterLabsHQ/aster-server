@@ -10,7 +10,7 @@ import (
 )
 
 // The Run is locked first. Never retire a successor by job key alone.
-func retireAttempt(ctx context.Context, tx *sql.Tx, tenant string, r Run, reason string) error {
+func (s *Service) retireAttempt(ctx context.Context, tx *sql.Tx, tenant string, r Run, reason string) error {
 	lease := jobs.Lease{Key: runLeaseKey(tenant, r.ProjectID, r.ID)}
 	err := tx.QueryRowContext(ctx, `UPDATE agent_attempts SET released_at=clock_timestamp(),
 		release_reason=$5,token_digest=NULL,token_expires_at=NULL
@@ -22,7 +22,7 @@ func retireAttempt(ctx context.Context, tx *sql.Tx, tenant string, r Run, reason
 	if err != nil {
 		return err
 	}
-	err = jobs.NewStore(nil, jobs.Policy{}).RetireTx(ctx, tx, &lease)
+	err = s.leases.RetireTx(ctx, tx, &lease)
 	if errors.Is(err, jobs.ErrLeaseLost) {
 		return nil
 	}
@@ -34,7 +34,7 @@ func (s *Service) loseAttempt(ctx context.Context, tx *sql.Tx, tenant string, r 
 	switch reason {
 	case "deadline_exceeded", "queue_expired":
 		to = "failed"
-	case "prepare_timeout", "lease_lost":
+	case "prepare_timeout", "lease_lost", "abandoned":
 		// After Start the local process may have produced external effects.
 		// Never dispatch it again without an explicit recovery decision.
 		to = "suspended"
@@ -59,13 +59,13 @@ func (s *Service) loseAttempt(ctx context.Context, tx *sql.Tx, tenant string, r 
 			}
 		}
 	}
-	_, err := transitionTx(ctx, tx, tenant, r, to, reason)
+	_, err := s.transitionTx(ctx, tx, tenant, r, to, reason)
 	return err
 }
 
 // Rotation cancels just the old instance's live attempts. Revocation also
 // withdraws queued and paused work. The runtime row is already locked.
-func cancelRuntimeRuns(ctx context.Context, tx *sql.Tx, tenant, runtime string, revoke bool) error {
+func (s *Service) cancelRuntimeRuns(ctx context.Context, tx *sql.Tx, tenant, runtime string, revoke bool) error {
 	rows, err := tx.QueryContext(ctx, `SELECT project_id,id,status,revision,attempt FROM agent_runs
 		WHERE tenant_id=$1 AND runtime_id=$2 AND ended_at IS NULL
 		AND ($3 OR status IN ('claimed','running')) ORDER BY id FOR UPDATE`, tenant, runtime, revoke)
@@ -85,7 +85,7 @@ func cancelRuntimeRuns(ctx context.Context, tx *sql.Tx, tenant, runtime string, 
 		reason = "runtime_revoked"
 	}
 	for _, r := range runs {
-		if _, err = transitionTx(ctx, tx, tenant, r, "cancelled", reason); err != nil {
+		if _, err = s.transitionTx(ctx, tx, tenant, r, "cancelled", reason); err != nil {
 			return err
 		}
 	}

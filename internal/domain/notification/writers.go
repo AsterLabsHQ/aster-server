@@ -10,6 +10,7 @@ func Writer() notificationkit.Writer {
 		AppendFollowerNotifications: AppendFollowerNotificationsTx,
 		WriteFollowerNotifications:  WriteFollowerNotificationsTx,
 		NotifyNodeConsentRevoked:    NotifyNodeConsentRevokedTx,
+		NotifyAgentRun:              notifyAgentRunTx,
 		AppendCommentMention:        AppendCommentMentionNotificationsTx,
 		AppendReviewIssue:           AppendReviewIssueNotificationsTx,
 		AppendRecordImport:          AppendRecordImportNotificationTx,

@@ -7,6 +7,8 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -34,7 +36,7 @@ func TestAgentRuntimeHTTPOnPostgres(t *testing.T) {
 	const (
 		base         = "/open/v1/agent-runtime/v1"
 		instanceName = "X-Runtime-Instance-Id"
-		register     = `{"protocolVersion":1,"profiles":["storyboard"],"models":["local"],"tools":["record_read"]}`
+		register     = `{"protocolVersion":1,"profiles":["storyboard"],"models":["local"],"tools":["record_read","ask_human"]}`
 		instruction  = "Private continuity request."
 	)
 	instance := uuid.NewString()
@@ -182,15 +184,139 @@ func TestAgentRuntimeHTTPOnPostgres(t *testing.T) {
 		inspected.Stop || inspected.Status != "running" || inspected.TokenEpoch != 2 || inspected.AttemptRef != claim.AttemptRef {
 		t.Fatal("unexpected status after renewal")
 	}
+	assertRunBearerIsolation(t, tls, host, rotated.Token, run.ID)
+	runPath := "/open/v1/projects/" + run.ProjectID + "/agent-runs/" + run.ID
+	post := func(path, auth, key, body string, status int, modify ...func(*http.Request)) agent.ActionResult {
+		t.Helper()
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, tls.URL+path, strings.NewReader(body))
+		must(t, err)
+		req.Host = host
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", auth)
+		req.Header.Set("Idempotency-Key", key)
+		for _, apply := range modify {
+			apply(req)
+		}
+		resp, err := tls.Client().Do(req)
+		must(t, err)
+		defer resp.Body.Close()
+		data, err := io.ReadAll(resp.Body)
+		must(t, err)
+		var result agent.ActionResult
+		must(t, json.Unmarshal(data, &result))
+		if resp.StatusCode != status || resp.Header.Get("Cache-Control") != "no-store" || bytes.Contains(data, []byte("aru1_")) || bytes.Contains(data, []byte("Private question")) {
+			var problem struct{ Code string }
+			must(t, json.Unmarshal(data, &problem))
+			t.Fatalf("%s HTTP %d code=%q want %d, or unsafe receipt", path, resp.StatusCode, problem.Code, status)
+		}
+		return result
+	}
+	assertInbox := func(kind string) {
+		t.Helper()
+		var total, intended int
+		must(t, world.db.QueryRowContext(ctx, `SELECT count(*), count(*) FILTER (WHERE recipient_member_id=$2)
+			FROM member_agent_notifications WHERE run_id=$1 AND kind=$3`, run.ID, world.editor.MemberID, kind).Scan(&total, &intended))
+		if total != 1 || intended != 1 {
+			t.Fatalf("%s notifications=%d to triggerer=%d", kind, total, intended)
+		}
+	}
+	const question = `{"question":"Private question?"}`
+	qPath, bearer := runPath+"/questions", "Bearer "+rotated.Token
+	world.http.expectProblem("POST", qPath, bearer, nil, 403, "https_required")
+	for _, auth := range []string{world.reader, "Bearer " + runtime.Token, "Bearer " + execution.Token} {
+		post(qPath, auth, "ask", question, 401)
+	}
+	post(qPath, bearer, "ask", question, 401, func(r *http.Request) { r.Host = orgTestHost("other") })
+	post(qPath, bearer, "ask", question, 401, func(r *http.Request) { r.Header.Add("Authorization", world.reader) })
+	post(qPath, bearer, "ask", question, 401, func(r *http.Request) { r.AddCookie(&http.Cookie{Name: "session", Value: "mixed"}) })
+	post(strings.Replace(qPath, run.ID, item.ID, 1), bearer, "ask", question, 404)
+	post(qPath, bearer, "ask", `{"question":"private","attempt":1}`, 400)
+	post(qPath+"?id=1", bearer, "ask", question, 400)
+	call(a+"/activities", "batch", `{"items":[{"kind":"progress","summary":"working","origin":"server"}]}`, 400, "invalid_json")
+	const batch = `{"items":[{"kind":"progress","summary":"working"}]}`
+	call(a+"/activities", "batch", batch, 200, "")
+	call(a+"/activities", "batch", batch, 200, "")
+	const usage = `{"sampleNo":1,"inputTokens":23,"outputTokens":8,"costMicros":100,"currency":"USD"}`
+	call(a+"/usage", "sample", usage, 200, "")
+	call(a+"/usage", "sample", usage, 200, "")
+	asked := post(qPath, bearer, "ask", question, 200)
+	if asked.Status != "waiting_input" || asked.QuestionSeq < 1 {
+		t.Fatalf("question receipt: %+v", asked)
+	}
+	post(qPath, bearer, "ask", question, 401)
+	assertInbox("agent_question")
+	answerPath := qPath + "/" + strconv.FormatInt(asked.QuestionSeq, 10) + ":answer"
+	answer := `{"expectedRevision":` + strconv.FormatInt(asked.Revision, 10) + `,"answer":"Private reply."}`
+	post(answerPath, world.owner, "admin-answer", answer, 403)
+	answered := post(answerPath, world.reader, "answer", answer, 200)
+	if again := post(answerPath, world.reader, "answer", answer, 200); again != answered {
+		t.Fatal("answer receipt changed on replay")
+	}
+	if answered.Status != "queued" || answered.AnswerSeq <= asked.QuestionSeq {
+		t.Fatalf("answer receipt: %+v", answered)
+	}
+	poll(uuid.NewString(), 204)
+	call(a+"/stopped", "exit", `{}`, 200, "")
+	call(a+"/stopped", "exit", `{}`, 200, "")
+	next := poll(uuid.NewString(), 200)
+	if next.RunID != run.ID || next.Attempt != 2 || next.Resume == nil || next.Resume.QuestionSeq != asked.QuestionSeq || next.Resume.AnswerSeq != answered.AnswerSeq || next.Resume.Answer != "" || next.Resume.Question != "" {
+		t.Fatal("claim lost answer coordinates or leaked private message")
+	}
+	second := strings.TrimSuffix(a, "1") + "2"
+	var resumed agent.Execution
+	must(t, json.Unmarshal(call(second+"/start", "restart", start, 200, ""), &resumed))
+	if resumed.Resume == nil || resumed.Resume.Answer != "Private reply." || resumed.Resume.Question != "Private question?" {
+		t.Fatal("missing feedback on restart")
+	}
+	const finish = `{"status":"completed","summary":"done","usage":{"sampleNo":1,"inputTokens":4,"outputTokens":12}}`
+	call(second+"/finish", "finish", finish, 200, "")
+	call(second+"/finish", "finish", finish, 200, "")
+	assertInbox("agent_completed")
+	post(qPath, "Bearer "+resumed.Token, "ask-again", question, 401)
+	cmd.IdempotencyKey = "control"
+	manual := authzWorldResult(agents.StartRun(ctx, cmd, world.project.ID, item.ID, agent.StartRunInput{
+		AgentID: member.ID, Instruction: instruction,
+	})).require(t)
+	control := strings.Replace(runPath, run.ID, manual.ID, 1)
+	post(control+":cancel", world.readOnly, "cancel", `{"expectedRevision":1}`, 403)
+	post(control+":suspend", world.reader, "suspend", `{"expectedRevision":1}`, 200)
+	post(control+":resume", world.owner, "resume", `{"expectedRevision":2}`, 200)
+	post(control+":cancel", world.reader, "cancel", `{"expectedRevision":3}`, 200)
+	post(control+"/attempts/1:confirm-stopped", world.owner, "confirm", `{"expectedRevision":4,"reason":"checked"}`, 403)
 	cmd.Subject, cmd.IdempotencyKey = identityTestSubject(t, world.admin), "revoke"
 	authzWorldResult(agents.RevokeRuntime(ctx, cmd, runtime.ID, runtime.Revision)).require(t)
 	call(a, "", "", 401, "unauthenticated")
 	if !strings.Contains(log.String(), `"actor_kind":"runtime"`) || !strings.Contains(log.String(), `"runtime_id":"`+runtime.ID+`"`) {
 		t.Fatal("runtime identity missing from access log")
 	}
-	for _, secret := range []string{"art1_", "aru1_", instance, claimKey, instruction, "Private configuration."} {
+	for _, secret := range []string{"art1_", "aru1_", instance, claimKey, instruction, "Private configuration.", "Private question?", "Private reply."} {
 		if strings.Contains(log.String(), secret) {
 			t.Fatal("access log disclosed private runtime data")
+		}
+	}
+}
+
+// Exercise the actual router with a live R. This includes public routes, login,
+// member and application routes, and every D endpoint, including future ones.
+func assertRunBearerIsolation(t *testing.T, tls *httptest.Server, host, token, id string) {
+	t.Helper()
+	parameter := regexp.MustCompile(`\{[^}]+\}`)
+	for _, entry := range api.AuthorizationHTTPEntries() {
+		if entry.Method == http.MethodPost && entry.Path == "/open/v1/projects/{projectId}/agent-runs/{runId}/questions" {
+			continue
+		}
+		path := parameter.ReplaceAllString(entry.Path, id)
+		req, err := http.NewRequestWithContext(t.Context(), entry.Method, tls.URL+path, nil)
+		must(t, err)
+		req.Host = host
+		req.Header.Set("Authorization", "Bearer "+token)
+		resp, err := tls.Client().Do(req)
+		must(t, err)
+		_, err = io.Copy(io.Discard, resp.Body)
+		resp.Body.Close()
+		must(t, err)
+		if resp.StatusCode != 401 || resp.Header.Get("WWW-Authenticate") != "Bearer" {
+			t.Errorf("out-of-scope R at %s %s: HTTP %d", entry.Method, entry.Path, resp.StatusCode)
 		}
 	}
 }

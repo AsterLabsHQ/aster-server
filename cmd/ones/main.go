@@ -22,7 +22,6 @@ import (
 	_ "github.com/jackc/pgx/v5/stdlib"
 
 	"ones.local/backend/internal/api"
-	"ones.local/backend/internal/domain/agent"
 	"ones.local/backend/internal/domain/crossspace"
 	"ones.local/backend/internal/domain/identity"
 	"ones.local/backend/internal/domain/openplatform"
@@ -319,7 +318,7 @@ func run(args []string) (runErr error) {
 		workItems := api.NewWorkItemService(txManager, crossSpace.Hooks())
 		imports := api.NewImportExportService(txManager, workItems, crossSpace.Hooks())
 		planningService.BindWorkItemWriter(workItems.Writer())
-		stopWorkers := startWorkflowJobs(processContext, cfg.Worker, planningService, crossSpace, definitions, imports, nodecomplete.New(txManager, workItems), identities, agent.NewService(txManager))
+		stopWorkers := startWorkflowJobs(processContext, cfg.Worker, planningService, crossSpace, definitions, imports, nodecomplete.New(txManager, workItems), identities, api.NewAgentService(txManager))
 		<-processContext.Done()
 		stopWorkers()
 		return nil
@@ -450,7 +449,7 @@ func serve(txManager *platformdb.TxManager, identities *identity.Service, crossS
 		TenantAddresses:               cfg.HTTP.TenantAddresses,
 		TenantLookup:                  identities,
 		MemberTokenIsHuman:            api.NewMemberTokenHumanCheck(txManager.DB()),
-		Agents:                        agent.NewService(txManager),
+		Agents:                        api.NewAgentService(txManager),
 		PlatformCalendarAuthorization: identities.RequirePlatformAdminSessionTx,
 		Identity:                      identities,
 		HolidayCalendars:              planningService,
@@ -490,7 +489,7 @@ func serve(txManager *platformdb.TxManager, identities *identity.Service, crossS
 		kratos.StopTimeout(gracefulStopTimeout(cfg.HTTP.Timeout)),
 	}
 	if cfg.Serve.InlineWorkflowJobs {
-		stopRaw := startWorkflowJobs(context.Background(), cfg.Worker, planningService, crossSpace, definitions, imports, nodecomplete.New(txManager, workItems), identities, agent.NewService(txManager))
+		stopRaw := startWorkflowJobs(context.Background(), cfg.Worker, planningService, crossSpace, definitions, imports, nodecomplete.New(txManager, workItems), identities, apiConfig.Agents)
 		var stopOnce sync.Once
 		stopWorkers := func() { stopOnce.Do(stopRaw) }
 		defer stopWorkers()
