@@ -126,6 +126,12 @@ func TestRecordRelatedViewOperationsOnPostgres(t *testing.T) {
 		return item
 	}
 	anchor := create(source, "request", "锚点", "{}")
+	// The default page is newest first. Keep the cross-space-only columns
+	// beyond the first page of the limit=1 capability probe (infra #22).
+	fast := create(target, "delivery", "对端选项以名称匹配", `{"effort-peer":10,"priority-peer":"urgent-peer","remote-type-peer":"甲",
+		"stages-peer":["review","complete"],"window-peer":{"startDate":"2025-01-11","endDate":"2025-01-12"}}`)
+	normal := create(target, "delivery", "对端普通", `{"effort-peer":5,"priority-peer":"normal-peer","note-peer":"可见","remote-type-peer":"乙",
+		"stages-peer":["complete"],"window-peer":{"startDate":"2025-01-02","endDate":"2025-01-10"}}`, "reviewer")
 	empty := create(source, "delivery", "首个可读单元格为空", `{"effort-local":11,"later":"urgent-later","hidden-local":"内部"}`, "pick-reader")
 	early := create(source, "delivery", "优先级来自首选字段", `{"effort-local":2,"early":"urgent-early","later":"urgent-later"}`, "pick-reader", "reviewer")
 	fallback := create(source, "delivery", "首选不可读后使用下一来源", `{"effort-local":7,"early":"normal-early","later":"urgent-later"}`)
@@ -133,10 +139,6 @@ func TestRecordRelatedViewOperationsOnPostgres(t *testing.T) {
 		_, err := repo.WorkItems.CreateLink(ctx, workItemActorForAPITest(t, admin), source.ID, workitemkit.CreateLinkInput{RelationID: relationID, SourceID: anchor.ID, TargetID: item.ID})
 		must(t, err)
 	}
-	fast := create(target, "delivery", "对端选项以名称匹配", `{"effort-peer":10,"priority-peer":"urgent-peer","remote-type-peer":"甲",
-		"stages-peer":["review","complete"],"window-peer":{"startDate":"2025-01-11","endDate":"2025-01-12"}}`)
-	normal := create(target, "delivery", "对端普通", `{"effort-peer":5,"priority-peer":"normal-peer","note-peer":"可见","remote-type-peer":"乙",
-		"stages-peer":["complete"],"window-peer":{"startDate":"2025-01-02","endDate":"2025-01-10"}}`, "reviewer")
 	invitation, err := crossSpace.CreateCrossSpaceRelation(ctx, notificationCrossSpaceActor(admin), source.SpaceID, crossspacekit.CreateCrossSpaceRelationInput{
 		Name: "交付", ReverseName: "来源", Source: crossspacekit.CrossSpaceRelationEndpoint{SpaceID: source.SpaceID, ProjectID: source.ID, TypeID: "request"},
 		Target: crossspacekit.CrossSpaceRelationEndpoint{SpaceID: target.SpaceID, ProjectID: target.ID, TypeID: "delivery"},
@@ -184,10 +186,24 @@ func TestRecordRelatedViewOperationsOnPostgres(t *testing.T) {
 	if trace.reads.Load() != 0 {
 		t.Fatal("invalid explicit query cursor reached operation discovery")
 	}
-	all := query(member, workitemfixture.RecordRelatedViewQuery{RecordPageQuery: workitemkit.RecordPageQuery{Limit: 1}})
+	probe := func(actor testworld.Actor) workitemfixture.RecordRelatedViewPage {
+		t.Helper()
+		reads, materialized := trace.reads.Load(), trace.materialized.Load()
+		page := query(actor, workitemfixture.RecordRelatedViewQuery{RecordPageQuery: workitemkit.RecordPageQuery{Limit: 1}})
+		if trace.reads.Load()-reads != 1 || trace.materialized.Load()-materialized != 1 {
+			t.Fatal("capability discovery must issue one query with materialized candidates")
+		}
+		remote := func(column workitemfixture.RecordRelatedViewColumn) bool { return column.ID == "remote-type" }
+		if len(page.Items) != 1 || page.Items[0].ProjectID != source.ID || page.NextCursor == "" ||
+			slices.ContainsFunc(page.Columns, remote) || !slices.ContainsFunc(page.OperationColumns, remote) {
+			t.Fatalf("local page must advertise off-page cross-space operations without projecting their cells: %+v", page)
+		}
+		return page
+	}
+	all := probe(member)
 	raw, err := json.Marshal(all)
 	must(t, err)
-	if len(all.OperationColumns) != 8 || !strings.Contains(string(raw), `"operationColumns":`) || trace.reads.Load() != 1 {
+	if len(all.OperationColumns) != 8 || !strings.Contains(string(raw), `"operationColumns":`) {
 		t.Fatalf("explicit default query must discover capabilities from the whole authorized set: %s", raw)
 	}
 	input := workitemfixture.RecordRelatedViewQuery{RecordPageQuery: workitemkit.RecordPageQuery{Limit: 1}, SortColumnID: "rank"}
@@ -259,6 +275,7 @@ func TestRecordRelatedViewOperationsOnPostgres(t *testing.T) {
 	_, err = repo.OpenPlatform.SetApplicationProjectGrant(ctx, identityTestSubject(t, admin), admin.RequestID, credential.Installation.ID, target.ID, "viewer")
 	must(t, err)
 	app := issueViewFixtureApp(t, repo, credential, []string{scope})
+	probe(app)
 	application := query(app, workitemfixture.RecordRelatedViewQuery{SortColumnID: "rank"})
 	if slices.ContainsFunc(application.OperationColumns, func(column workitemfixture.RecordRelatedViewColumn) bool { return column.ID == "annotation" }) ||
 		len(application.Items) != len(order) {
@@ -289,12 +306,16 @@ func TestRecordRelatedViewOperationsOnPostgres(t *testing.T) {
 }
 
 type relatedViewCapabilityTracer struct {
-	reads atomic.Int32
+	reads        atomic.Int32
+	materialized atomic.Int32
 }
 
 func (trace *relatedViewCapabilityTracer) TraceQueryStart(ctx context.Context, _ *pgx.Conn, query pgx.TraceQueryStartData) context.Context {
 	if strings.Contains(query.SQL, "SELECT wanted.column_id FROM (SELECT DISTINCT column_id FROM column_mappings)") {
 		trace.reads.Add(1)
+		if strings.Contains(query.SQL, "candidate_links AS MATERIALIZED (") {
+			trace.materialized.Add(1)
+		}
 	}
 	return ctx
 }
