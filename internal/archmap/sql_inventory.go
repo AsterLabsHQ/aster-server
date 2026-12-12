@@ -191,6 +191,9 @@ func inspectSQLInventory(sourceRoot string, frozen bool) (SQLInventory, error) {
 		for _, name := range activePlatformTables {
 			tableOwners[name] = "platform"
 		}
+		for _, name := range activeAgentTables {
+			tableOwners[name] = "agent"
+		}
 		for _, name := range activeIdentityTables {
 			tableOwners[name] = "identity"
 		}

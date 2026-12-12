@@ -16,6 +16,7 @@ import (
 	"ones.local/backend/internal/api"
 	"ones.local/backend/internal/authz"
 	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/domain/agent"
 	"ones.local/backend/internal/domain/definition"
 	"ones.local/backend/internal/domain/identity"
 	"ones.local/backend/internal/domain/planning"
@@ -167,6 +168,9 @@ func TestRuntimeSchemaReadinessOnPostgres(t *testing.T) {
 			assertRuntimeMutationDenied(t, runtime, "DELETE FROM "+tableSQL+" WHERE false")
 		}
 		for _, relation := range []struct{ table, column string }{
+			{"agent_audits", "operation"},
+			{"agent_configs", "version"},
+			{"agent_receipts", "outcome"},
 			{"record_workflow_migrations", "record_revision"},
 			{"record_plan_revisions", "revision"},
 			{"record_node_personal_plan_revisions", "revision"},
@@ -209,6 +213,7 @@ func TestRuntimeSchemaReadinessOnPostgres(t *testing.T) {
 		assertRuntimeMutationDenied(t, runtime, `DELETE FROM account_credential_audit_events WHERE false`)
 		assertRuntimeMutationDenied(t, runtime, `SELECT name FROM schema_migrations`)
 		assertRuntimeRolePublishes(t, runtime)
+		assertRuntimeRoleConfiguresAgent(t, runtime)
 
 		for _, drift := range []struct {
 			name, grant, revoke string
@@ -304,6 +309,35 @@ func assertRuntimeMutationDenied(t *testing.T, db *sql.DB, statement string) {
 	if !errors.As(err, &postgres) || postgres.Code != "42501" {
 		t.Fatalf("expected PostgreSQL permission denial for %s, got %v", statement, err)
 	}
+}
+
+func assertRuntimeRoleConfiguresAgent(t *testing.T, db *sql.DB) {
+	t.Helper()
+	ctx := t.Context()
+	subject, err := authz.NewMemberSubject(platformschema.DemoTenantID, platformschema.DemoMemberID)
+	must(t, err)
+	tx := platformdb.NewTxManager(db)
+	member, err := identity.NewService(tx).CreateTenantMember(ctx, subject, "add-agent",
+		identity.CreateTenantMemberInput{Kind: identity.MemberKindAgent, Name: "Runtime role fixture"})
+	must(t, err)
+	svc := agent.NewService(tx)
+	cmd := agent.Command{Subject: subject, RequestID: "runtime-role", IdempotencyKey: "issue"}
+	issued, err := svc.IssueRuntime(ctx, cmd, agent.IssueInput{Name: "Fixture runtime"})
+	must(t, err)
+	cmd.IdempotencyKey = "publish"
+	input := agent.ConfigInput{Enabled: true, Profile: "local", Model: "editor", RuntimeID: issued.ID,
+		Instructions: "Review text.", Skills: []agent.Skill{}, MCP: agent.MCPConfig{Tools: []string{"record_read"}}}
+	saved, err := svc.Publish(ctx, cmd, member.ID, input)
+	must(t, err)
+	replayed, err := svc.Publish(ctx, cmd, member.ID, input)
+	must(t, err)
+	if saved != replayed {
+		t.Fatal("runtime role did not replay the original publication")
+	}
+	must(t, tx.ReadWrite(ctx, func(tx *sql.Tx) error {
+		_, err := svc.LoadPinnedConfigTx(ctx, tx, subject.TenantID(), member.ID, saved.Version, saved.Digest)
+		return err
+	}))
 }
 
 func assertRuntimeRolePublishes(t *testing.T, db *sql.DB) {

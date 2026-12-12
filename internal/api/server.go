@@ -30,6 +30,7 @@ import (
 	workitemqueryapi "ones.local/backend/internal/api/workitemquery"
 	"ones.local/backend/internal/authz"
 	"ones.local/backend/internal/authzread"
+	"ones.local/backend/internal/domain/agent"
 	domainidentity "ones.local/backend/internal/domain/identity"
 	domainopenplatform "ones.local/backend/internal/domain/openplatform"
 	domainsearch "ones.local/backend/internal/domain/search"
@@ -57,6 +58,7 @@ type Config struct {
 	TenantAddresses               platformconfig.TenantAddresses
 	TenantLookup                  TenantLookup
 	MemberTokenIsHuman            func(context.Context, authz.Subject) (bool, error)
+	Agents                        *agent.Service
 	PlatformCalendarAuthorization planningapi.PlatformCalendarAuthorization
 	Identity                      identityapi.Service
 	Definition                    definitionapi.Service
@@ -187,6 +189,7 @@ type service struct {
 	addresses                     platformconfig.TenantAddresses
 	tenantLookup                  TenantLookup
 	memberTokenIsHuman            func(context.Context, authz.Subject) (bool, error)
+	agents                        *agent.Service
 	platformCalendarAuthorization planningapi.PlatformCalendarAuthorization
 	identity                      identityapi.Service
 	importExport                  importexportapi.Service
@@ -240,6 +243,7 @@ func Register(server *kratoshttp.Server, cfg Config) error {
 		addresses:                     cfg.TenantAddresses,
 		tenantLookup:                  cfg.TenantLookup,
 		memberTokenIsHuman:            cfg.MemberTokenIsHuman,
+		agents:                        cfg.Agents,
 		platformCalendarAuthorization: cfg.PlatformCalendarAuthorization,
 		identity:                      cfg.Identity,
 		importExport:                  cfg.ImportExport,
@@ -292,6 +296,7 @@ func (s service) authorizeAuthenticated(
 			return s.storeError(ctx, requestID, err)
 		}
 		authenticated.requestID = requestID
+		authenticated.origin = site.Origin
 		if subject.Kind() == authz.Installation {
 			captureAccessLogInstallation(ctx, subject.TenantID(), subject.ApplicationID(), subject.InstallationID())
 		} else {
@@ -335,6 +340,7 @@ func isReadMethod(method string) bool {
 }
 
 type authenticatedHTTPRequest struct {
+	origin       string
 	subject      authz.Subject
 	bearer       authz.InstallationBearer
 	credential   authz.CredentialSet

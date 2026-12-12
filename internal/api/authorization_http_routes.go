@@ -728,5 +728,6 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 	mountAutomation(automationHandler.CatalogRoutes()...)
 	mountNotification(notificationHandler.ProjectChannelRoute())
 	mountAutomation(automationHandler.RuleRoutes()...)
+	bindings = append(bindings, svc.agentRoutes()...)
 	return bindings
 }

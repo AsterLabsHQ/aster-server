@@ -23,6 +23,7 @@ security:
 tags:
   - name: System
   - name: Member Identity
+  - name: Agent Administration
   - name: Applications
   - name: Events
   - name: Spaces
@@ -732,6 +733,232 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/PasswordSetup' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /open/v1/tenant/agent-runtimes:
+    get:
+      operationId: listAgentRuntimes
+      tags: [Agent Administration]
+      summary: List runtime metadata
+      description: Human organization administrators only. Includes expired and revoked runtimes.
+      responses:
+        '200':
+          description: Organization administrator view. No runtime credentials are returned.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AgentRuntimes' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+    post:
+      operationId: issueAgentRuntime
+      tags: [Agent Administration]
+      summary: Issue a runtime credential
+      description: Human organization administrator session over HTTPS. Creates a runtime with a 30-day secret. A retry returns 409 secret_already_issued with the original metadata in details. Recover a lost secret by rotation.
+      security: [{ memberSessionCookie: [] }]
+      parameters:
+        - $ref: '#/components/parameters/SessionCSRF'
+        - $ref: '#/components/parameters/AgentOrigin'
+        - $ref: '#/components/parameters/AgentOperationKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AgentIssueInput' }
+      responses:
+        '201':
+          description: The secret is returned only once. Store it securely before discarding this response.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AgentIssuedRuntime' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /open/v1/tenant/agent-runtimes/{runtimeId}:
+    parameters:
+      - $ref: '#/components/parameters/AgentRuntimeId'
+    get:
+      operationId: getAgentRuntime
+      tags: [Agent Administration]
+      summary: Read runtime metadata
+      description: Human organization administrators only. The ID is scoped to the organization Host.
+      responses:
+        '200':
+          description: Organization administrator view. No runtime credentials are returned.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AgentRuntime' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /open/v1/tenant/agent-runtimes/{runtimeId}:rotate:
+    parameters:
+      - $ref: '#/components/parameters/AgentRuntimeId'
+    post:
+      operationId: rotateAgentRuntime
+      tags: [Agent Administration]
+      summary: Replace a runtime credential
+      description: Human organization administrator session over HTTPS. Replaces the digest and clears the previous instance. Old credentials fail immediately. Replays return 409 secret_already_issued with the original metadata. Revocation is irreversible.
+      security: [{ memberSessionCookie: [] }]
+      parameters:
+        - $ref: '#/components/parameters/SessionCSRF'
+        - $ref: '#/components/parameters/AgentOrigin'
+        - $ref: '#/components/parameters/AgentOperationKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AgentRuntimeRevision' }
+      responses:
+        '200':
+          description: The secret is returned only once. Store it securely before discarding this response.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AgentIssuedRuntime' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /open/v1/tenant/agent-runtimes/{runtimeId}:revoke:
+    parameters:
+      - $ref: '#/components/parameters/AgentRuntimeId'
+    post:
+      operationId: revokeAgentRuntime
+      tags: [Agent Administration]
+      summary: Permanently revoke a runtime credential
+      description: Human organization administrator session only. Invalidates the current credential and clears the associated instance. Reusing the same request returns the original revocation.
+      security: [{ memberSessionCookie: [] }]
+      parameters:
+        - $ref: '#/components/parameters/SessionCSRF'
+        - $ref: '#/components/parameters/AgentOrigin'
+        - $ref: '#/components/parameters/AgentOperationKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AgentRuntimeRevision' }
+      responses:
+        '200':
+          description: Original committed result, including on an authorized replay.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AgentRevocation' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /open/v1/tenant/agents:
+    get:
+      operationId: listAgentConfigurations
+      tags: [Agent Administration]
+      summary: List configured agent members
+      description: Human organization administrators only. The list omits instructions, skill bodies and tool settings.
+      responses:
+        '200':
+          description: Organization administrator view. No runtime credentials are returned.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AgentList' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /open/v1/tenant/agents/{agentId}:
+    parameters:
+      - $ref: '#/components/parameters/AgentMemberId'
+    get:
+      operationId: getAgentConfiguration
+      tags: [Agent Administration]
+      summary: Read the verified current agent configuration
+      description: Human organization administrators only. Returns 409 config_digest_mismatch if the stored version fails verification.
+      responses:
+        '200':
+          description: Organization administrator view. No runtime credentials are returned.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AgentDetail' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+    put:
+      operationId: publishAgentConfiguration
+      tags: [Agent Administration]
+      summary: Publish an immutable configuration for an existing agent member
+      description: Human organization administrator session only. Bind an active agent to an unexpired, non-revoked runtime of the same organization. Supply expectedRevision 0 for first publication. The JSON body and canonical configuration are each limited to 256 KiB. Changing a previously published skill requires a new version.
+      security: [{ memberSessionCookie: [] }]
+      parameters:
+        - $ref: '#/components/parameters/SessionCSRF'
+        - $ref: '#/components/parameters/AgentOrigin'
+        - $ref: '#/components/parameters/AgentOperationKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AgentConfigInput' }
+      responses:
+        '200':
+          description: Original committed result, including on an authorized replay.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AgentPublication' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /open/v1/tenant/agent-limits:
+    get:
+      operationId: getAgentLimits
+      tags: [Agent Administration]
+      summary: Read organization execution limits
+      description: Human organization administrators only. Before initialization, the defaults are revision 0, four simultaneous runs and 86400 seconds.
+      responses:
+        '200':
+          description: Organization administrator view. No runtime credentials are returned.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AgentLimits' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+    put:
+      operationId: updateAgentLimits
+      tags: [Agent Administration]
+      summary: Set organization execution limits
+      description: Human organization administrator session only. The first publication initializes defaults if no limits exist. Use the current revision, or zero when uninitialized.
+      security: [{ memberSessionCookie: [] }]
+      parameters:
+        - $ref: '#/components/parameters/SessionCSRF'
+        - $ref: '#/components/parameters/AgentOrigin'
+        - $ref: '#/components/parameters/AgentOperationKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AgentLimitsInput' }
+      responses:
+        '200':
+          description: Original committed result, including on an authorized replay.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AgentMutation' }
+        '400': { $ref: '#/components/responses/Error' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Error' }
         '404': { $ref: '#/components/responses/Error' }
@@ -11745,6 +11972,28 @@ components:
             'events:read': Pull the installation's authorized subscription events and checkpoints.
             'events:manage': Manage the installation's subscriptions and webhook deliveries.
   parameters:
+    AgentRuntimeId:
+      name: runtimeId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    AgentMemberId:
+      name: agentId
+      in: path
+      required: true
+      schema: { $ref: '#/components/schemas/Id' }
+    AgentOperationKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: Scoped to the organization, member, operation and target. A changed request returns 409 idempotency_conflict. A stale expectedRevision returns 409 revision_conflict.
+      schema: { type: string, pattern: '^[A-Za-z0-9_.-]{1,128}$' }
+    AgentOrigin:
+      name: Origin
+      in: header
+      required: true
+      description: Exact public origin of the organization.
+      schema: { type: string, format: uri }
     AccountSessionCSRF:
       name: X-CSRF-Token
       in: header
@@ -12047,6 +12296,156 @@ components:
             properties:
               revision: { $ref: '#/components/schemas/Revision' }
   schemas:
+    AgentMutation:
+      type: object
+      required: [id, revision]
+      properties:
+        id: { $ref: '#/components/schemas/Id' }
+        revision: { type: integer, format: int64, minimum: 1 }
+    AgentIssueInput:
+      type: object
+      additionalProperties: false
+      required: [name]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 120 }
+    AgentRuntimeRevision:
+      type: object
+      additionalProperties: false
+      required: [expectedRevision]
+      properties:
+        expectedRevision: { type: integer, format: int64, minimum: 1 }
+    AgentRuntimeResult:
+      allOf:
+        - $ref: '#/components/schemas/AgentMutation'
+        - type: object
+          required: [keyEpoch, expiresAt]
+          properties:
+            keyEpoch: { type: integer, format: int64, minimum: 1 }
+            expiresAt: { type: string, format: date-time }
+            revokedAt: { type: string, format: date-time }
+    AgentRevocation:
+      allOf:
+        - $ref: '#/components/schemas/AgentRuntimeResult'
+        - { type: object, required: [revokedAt] }
+    AgentIssuedRuntime:
+      allOf:
+        - $ref: '#/components/schemas/AgentRuntimeResult'
+        - type: object
+          required: [token]
+          properties:
+            token:
+              type: string
+              pattern: '^art1_[a-f0-9-]{36}\.[A-Za-z0-9_-]{43}$'
+              description: Runtime secret. Never use this credential for member requests or include it in a URL.
+    AgentRuntime:
+      allOf:
+        - $ref: '#/components/schemas/AgentRuntimeResult'
+        - type: object
+          required: [name]
+          properties:
+            name: { type: string }
+    AgentRuntimes:
+      type: object
+      required: [items]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/AgentRuntime' } }
+    AgentLimit:
+      type: integer
+      minimum: 1
+      maximum: 2147483647
+    AgentLimits:
+      type: object
+      required: [revision, maxParallel, maxSeconds]
+      properties:
+        revision: { type: integer, format: int64, minimum: 0 }
+        maxParallel: { $ref: '#/components/schemas/AgentLimit' }
+        maxSeconds: { $ref: '#/components/schemas/AgentLimit' }
+    AgentLimitsInput:
+      type: object
+      additionalProperties: false
+      required: [expectedRevision, maxParallel, maxSeconds]
+      properties:
+        expectedRevision: { type: integer, format: int64, minimum: 0 }
+        maxParallel: { $ref: '#/components/schemas/AgentLimit' }
+        maxSeconds: { $ref: '#/components/schemas/AgentLimit' }
+    AgentConfigName:
+      type: string
+      pattern: '^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$'
+    AgentDigest:
+      type: string
+      pattern: '^[0-9a-f]{64}$'
+    AgentSkill:
+      type: object
+      description: Up to 64 KiB per canonical JSON skill. The digest is SHA-256 of the exact UTF-8 Markdown bytes. The same ID and version must always carry identical content for this agent.
+      additionalProperties: false
+      required: [id, version, sha256, markdown]
+      properties:
+        id: { $ref: '#/components/schemas/AgentConfigName' }
+        version: { $ref: '#/components/schemas/AgentConfigName' }
+        sha256: { $ref: '#/components/schemas/AgentDigest' }
+        markdown: { type: string, minLength: 1 }
+    AgentTools:
+      type: object
+      additionalProperties: false
+      required: [tools]
+      properties:
+        tools:
+          type: array
+          uniqueItems: true
+          description: An allowlist that can only narrow permissions.
+          items: { type: string, enum: [record_read, record_search, comment_add, record_patch, record_transition, ask_human] }
+    AgentConfigInput:
+      type: object
+      description: Text skills and instructions only. Do not include credentials, scripts, URLs or launch arguments. Skill IDs must be unique. Omitted limits default to one simultaneous run and 86400 seconds.
+      additionalProperties: false
+      required: [expectedRevision, enabled, runtimeId, profile, model, instructions, skills, mcp]
+      properties:
+        expectedRevision: { type: integer, format: int64, minimum: 0 }
+        enabled: { type: boolean }
+        maxParallel: { $ref: '#/components/schemas/AgentLimit' }
+        maxSeconds: { $ref: '#/components/schemas/AgentLimit' }
+        runtimeId: { type: string, format: uuid }
+        profile: { $ref: '#/components/schemas/AgentConfigName' }
+        model: { $ref: '#/components/schemas/AgentConfigName' }
+        instructions: { type: string, minLength: 1 }
+        skills: { type: array, items: { $ref: '#/components/schemas/AgentSkill' } }
+        mcp: { $ref: '#/components/schemas/AgentTools' }
+    AgentPublication:
+      allOf:
+        - $ref: '#/components/schemas/AgentMutation'
+        - type: object
+          required: [version, digest]
+          properties:
+            version: { type: integer, format: int64, minimum: 1 }
+            digest:
+              $ref: '#/components/schemas/AgentDigest'
+              description: SHA-256 of the canonical version payload. It covers runtimeId, profile, model, instructions, skills sorted by ID and mcp with sorted tools. Live limits and enabled state are separate.
+    AgentSummary:
+      allOf:
+        - $ref: '#/components/schemas/AgentPublication'
+        - type: object
+          required: [enabled, maxParallel, maxSeconds, runtimeId, profile, model]
+          properties:
+            enabled: { type: boolean }
+            maxParallel: { $ref: '#/components/schemas/AgentLimit' }
+            maxSeconds: { $ref: '#/components/schemas/AgentLimit' }
+            runtimeId: { type: string, format: uuid }
+            profile: { $ref: '#/components/schemas/AgentConfigName' }
+            model: { $ref: '#/components/schemas/AgentConfigName' }
+    AgentDetail:
+      allOf:
+        - $ref: '#/components/schemas/AgentSummary'
+        - type: object
+          required: [instructions, skills, mcp]
+          properties:
+            instructions: { type: string }
+            skills: { type: array, items: { $ref: '#/components/schemas/AgentSkill' } }
+            mcp: { $ref: '#/components/schemas/AgentTools' }
+    AgentList:
+      type: object
+      required: [items]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/AgentSummary' } }
     CrossSpaceSyncDirectionId:
       type: string
       enum: [source_to_target, target_to_source]

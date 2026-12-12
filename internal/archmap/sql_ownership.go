@@ -2,6 +2,7 @@ package archmap
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -87,6 +88,15 @@ var tableOwnership = map[string]string{
 }
 
 var activePlatformTables = []string{"background_job_leases", "job_delivery_scopes", "file_quotas", "file_uploads", "file_objects"}
+
+var activeAgentTables = strings.Fields(
+	"agent_audits agent_configs agent_limits agent_receipts agent_runtimes agents",
+)
+
+// IsActiveAgentTable checks the same ownership list used by the SQL inventory.
+func IsActiveAgentTable(name string) bool {
+	return slices.Contains(activeAgentTables, name)
+}
 
 var activeIdentityTables = strings.Fields(
 	"managed_logins account_contacts account_passwords account_setups account_sessions sign_in_transactions sign_in_tickets account_credential_audit_events",

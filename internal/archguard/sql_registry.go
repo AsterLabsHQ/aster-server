@@ -170,18 +170,24 @@ func applyActiveSchemaRegister(expected *archmap.SQLInventory, schema activeSche
 	return retireTierC(expected)
 }
 
-// Only registered platform or work-item tables can change here. Retirement
-// must describe each removed constraint exactly, including its actions.
+// Only platform and work-item tables may be retired. Registered agent
+// tables and their foreign keys are additions to the frozen schema.
 func applyStorageSchemaDelta(expected *archmap.SQLInventory, schema activeSchemaRegister) error {
-	storageOwner := func(owner string) bool { return owner == "platform" || owner == "workitem" }
+	if slices.ContainsFunc(schema.RemovedTables, func(t archmap.SQLTable) bool { return t.Owner == "agent" }) ||
+		slices.ContainsFunc(schema.RemovedForeignKeys, func(k archmap.SQLForeignKey) bool { return k.Owner == "agent" }) {
+		return errors.New("agent schema changes must be additions")
+	}
+	allowed := func(owner, table string) bool {
+		return owner == "platform" || owner == "workitem" || owner == "agent" && archmap.IsActiveAgentTable(table)
+	}
 	tables := sqlSchemaDelta[archmap.SQLTable]{Added: schema.AddedTables, Removed: schema.RemovedTables}
 	keys := sqlSchemaDelta[archmap.SQLForeignKey]{Added: schema.AddedForeignKeys, Removed: schema.RemovedForeignKeys}
 	return errors.Join(
 		applySQLSchemaDelta("table", &expected.Tables, tables,
 			func(t archmap.SQLTable) string { return t.Name },
-			func(t archmap.SQLTable) bool { return storageOwner(t.Owner) }),
+			func(t archmap.SQLTable) bool { return allowed(t.Owner, t.Name) }),
 		applySQLSchemaDelta("foreign key", &expected.ForeignKeys, keys, foreignKeyIdentity,
-			func(k archmap.SQLForeignKey) bool { return storageOwner(k.Owner) }),
+			func(k archmap.SQLForeignKey) bool { return allowed(k.Owner, k.Table) }),
 	)
 }
 
