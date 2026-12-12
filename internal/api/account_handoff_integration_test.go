@@ -22,7 +22,8 @@ import (
 
 func TestPersonalAccountSubdomainSignInAndHandoffOnPostgres(t *testing.T) {
 	ctx := t.Context()
-	identityService := newIdentityTestService(pgfixture.Open(t, ctx))
+	db := pgfixture.Open(t, ctx)
+	identityService := newIdentityTestService(db)
 	const email, password = "two-organizations@example.test", "fixture password for subdomains"
 	a, err := identityService.CreateTenant(ctx, identity.CreateTenantInput{
 		Slug: "host-alpha", Name: "Alpha", OwnerEmail: email, OwnerName: "Personal owner",
@@ -36,7 +37,7 @@ func TestPersonalAccountSubdomainSignInAndHandoffOnPostgres(t *testing.T) {
 	must(t, err)
 
 	handler := kratoshttp.NewServer()
-	must(t, api.Register(handler, tenantHTTPConfig(api.Config{Identity: identityService}, identityService)))
+	must(t, api.Register(handler, tenantHTTPConfig(db, api.Config{Identity: identityService}, identityService)))
 	server := httptest.NewTLSServer(handler)
 	defer server.Close()
 	client := browserFixtureClient(t, server)

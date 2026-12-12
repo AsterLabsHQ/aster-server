@@ -14,6 +14,8 @@ const (
 	CredentialAccountSession
 	CredentialPassword
 	CredentialPasswordSetupToken
+	CredentialAgentRuntime
+	CredentialAgentRun
 )
 
 const (
@@ -49,6 +51,10 @@ func (set CredentialSet) Class() string {
 		return "member-only"
 	case CredentialInstallationToken, MemberOrInstallationCredentials:
 		return "installation"
+	case CredentialAgentRuntime:
+		return "agent-runtime"
+	case CredentialAgentRun:
+		return "agent-run"
 	default:
 		return "credential-exchange"
 	}
@@ -69,6 +75,8 @@ func (set CredentialSet) Names() []string {
 		{CredentialAccountSession, "account-session"},
 		{CredentialPassword, "password"},
 		{CredentialPasswordSetupToken, "password-setup-token"},
+		{CredentialAgentRuntime, "agent-runtime"},
+		{CredentialAgentRun, "agent-run"},
 	} {
 		if set.Allows(entry.credential) {
 			names = append(names, entry.name)

@@ -6,9 +6,9 @@
 |---|---|---|
 | [internal/authzread/installation_project_editor.go:30](../../internal/authzread/installation_project_editor.go#L30) | `ReadApplicationProjectEditorGrant` | `FOR SHARE OF i` |
 | [internal/authzread/installation_project_editor.go:42](../../internal/authzread/installation_project_editor.go#L42) | `ReadApplicationProjectEditorGrant` | `FOR SHARE` |
-| [internal/authzread/project_access.go:59](../../internal/authzread/project_access.go#L59) | `ShareMemberIdentities` | `FOR SHARE` |
-| [internal/authzread/project_access.go:66](../../internal/authzread/project_access.go#L66) | `ShareMemberIdentities` | `FOR SHARE OF account` |
-| [internal/authzread/project_access.go:205](../../internal/authzread/project_access.go#L205) | `MatchesPermissionGroup` | `FOR SHARE OF g` |
+| [internal/authzread/project_access.go:65](../../internal/authzread/project_access.go#L65) | `ShareMemberIdentities` | `FOR SHARE` |
+| [internal/authzread/project_access.go:72](../../internal/authzread/project_access.go#L72) | `ShareMemberIdentities` | `FOR SHARE OF account` |
+| [internal/authzread/project_access.go:227](../../internal/authzread/project_access.go#L227) | `MatchesPermissionGroup` | `FOR SHARE OF g` |
 | [internal/authzsql/project_access.go:20](../../internal/authzsql/project_access.go#L20) | `ProjectRoleAccessLockSQL` | `FOR UPDATE OF p, m` |
 | [internal/authzsql/project_access.go:23](../../internal/authzsql/project_access.go#L23) | `ProjectRoleAccessShareSQL` | `FOR SHARE OF p, m` |
 | [internal/authzsql/project_access.go:33](../../internal/authzsql/project_access.go#L33) | `ProjectRoleAccessWithProjectLockSQL` | `FOR UPDATE OF p, m` |
@@ -147,18 +147,18 @@
 | [internal/domain/planning/work_time_entries.go:621](../../internal/domain/planning/work_time_entries.go#L621) | `lockWorkTimeDailyLimitTx` | `pg_advisory_xact_lock($1::integer,` |
 | [internal/domain/search/recent_search.go:202](../../internal/domain/search/recent_search.go#L202) | `RecordRecentSearchItem` | `pg_advisory_xact_lock($3::int,` |
 | [internal/domain/search/recent_search.go:235](../../internal/domain/search/recent_search.go#L235) | `lockRecentSearchMember` | `FOR SHARE` |
-| [internal/domain/search/recent_search.go:243](../../internal/domain/search/recent_search.go#L243) | `lockRecentSearchMember` | `FOR SHARE OF member` |
-| [internal/domain/search/recent_search.go:249](../../internal/domain/search/recent_search.go#L249) | `lockRecentSearchMember` | `FOR SHARE OF account` |
-| [internal/domain/search/recent_search.go:337](../../internal/domain/search/recent_search.go#L337) | `lockRecentSearchTarget` | `FOR SHARE OF project, membership` |
-| [internal/domain/search/recent_search.go:347](../../internal/domain/search/recent_search.go#L347) | `lockRecentSearchTarget` | `FOR SHARE OF space` |
-| [internal/domain/search/recent_search.go:365](../../internal/domain/search/recent_search.go#L365) | `lockResource` | `FOR SHARE OF r` |
-| [internal/domain/search/recent_search.go:378](../../internal/domain/search/recent_search.go#L378) | `lockResource` | `FOR SHARE OF permission_group` |
-| [internal/domain/search/recent_search.go:383](../../internal/domain/search/recent_search.go#L383) | `lockResource` | `FOR SHARE OF view` |
-| [internal/domain/search/recent_search.go:399](../../internal/domain/search/recent_search.go#L399) | `lockResource` | `FOR SHARE OF permission_group` |
-| [internal/domain/search/recent_search.go:404](../../internal/domain/search/recent_search.go#L404) | `lockResource` | `FOR SHARE OF view` |
-| [internal/domain/search/recent_search.go:416](../../internal/domain/search/recent_search.go#L416) | `lockResource` | `FOR SHARE OF permission_group` |
-| [internal/domain/search/recent_search.go:422](../../internal/domain/search/recent_search.go#L422) | `lockResource` | `FOR SHARE OF board` |
-| [internal/domain/search/recent_search.go:434](../../internal/domain/search/recent_search.go#L434) | `lockResource` | `FOR SHARE OF permission_group` |
+| [internal/domain/search/recent_search.go:244](../../internal/domain/search/recent_search.go#L244) | `lockRecentSearchMember` | `FOR SHARE OF member` |
+| [internal/domain/search/recent_search.go:253](../../internal/domain/search/recent_search.go#L253) | `lockRecentSearchMember` | `FOR SHARE OF account` |
+| [internal/domain/search/recent_search.go:347](../../internal/domain/search/recent_search.go#L347) | `lockRecentSearchTarget` | `FOR SHARE OF project, membership` |
+| [internal/domain/search/recent_search.go:357](../../internal/domain/search/recent_search.go#L357) | `lockRecentSearchTarget` | `FOR SHARE OF space` |
+| [internal/domain/search/recent_search.go:375](../../internal/domain/search/recent_search.go#L375) | `lockResource` | `FOR SHARE OF r` |
+| [internal/domain/search/recent_search.go:388](../../internal/domain/search/recent_search.go#L388) | `lockResource` | `FOR SHARE OF permission_group` |
+| [internal/domain/search/recent_search.go:393](../../internal/domain/search/recent_search.go#L393) | `lockResource` | `FOR SHARE OF view` |
+| [internal/domain/search/recent_search.go:409](../../internal/domain/search/recent_search.go#L409) | `lockResource` | `FOR SHARE OF permission_group` |
+| [internal/domain/search/recent_search.go:414](../../internal/domain/search/recent_search.go#L414) | `lockResource` | `FOR SHARE OF view` |
+| [internal/domain/search/recent_search.go:426](../../internal/domain/search/recent_search.go#L426) | `lockResource` | `FOR SHARE OF permission_group` |
+| [internal/domain/search/recent_search.go:432](../../internal/domain/search/recent_search.go#L432) | `lockResource` | `FOR SHARE OF board` |
+| [internal/domain/search/recent_search.go:444](../../internal/domain/search/recent_search.go#L444) | `lockResource` | `FOR SHARE OF permission_group` |
 | [internal/domain/search/reindex.go:147](../../internal/domain/search/reindex.go#L147) | `reindexSearchRecordBatch` | `FOR UPDATE` |
 | [internal/domain/search/reindex.go:211](../../internal/domain/search/reindex.go#L211) | `reindexSearchCatalogBatch` | `FOR UPDATE` |
 | [internal/domain/search/reindex.go:244](../../internal/domain/search/reindex.go#L244) | `queryReindexCatalogRows` | `FOR UPDATE OF v` |

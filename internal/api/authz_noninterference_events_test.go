@@ -46,7 +46,7 @@ func TestAuthorizationNotificationNoninterferenceHTTPOnPostgres(t *testing.T) {
 	credential, err := identity.IssueMemberAccessToken(ctx, identityTestSubject(t, viewer), viewer.MemberID,
 		domainidentity.IssueMemberAccessTokenInput{Name: "Inbox noninterference reader"})
 	requireAuthzEventSuccess(t, err)
-	probe := newAuthzEventHTTPProbe(t, identity, newOpenPlatformTestService(db), notifications, admin.TenantID, credential.Token)
+	probe := newAuthzEventHTTPProbe(t, db, identity, newOpenPlatformTestService(db), notifications, admin.TenantID, credential.Token)
 
 	notifyFollower := func(typeID, title string) workitemkit.Record {
 		t.Helper()
@@ -184,7 +184,7 @@ func TestAuthorizationEventFeedNoninterferenceHTTPOnPostgres(t *testing.T) {
 	requireAuthzEventSuccess(t, err)
 	token, err := platform.IssueApplicationToken(ctx, credential.Installation.TenantID, credential.ClientID, credential.ClientSecret, nil)
 	requireAuthzEventSuccess(t, err)
-	probe := newAuthzEventHTTPProbe(t, identity, platform, nil, admin.TenantID, token.AccessToken)
+	probe := newAuthzEventHTTPProbe(t, db, identity, platform, nil, admin.TenantID, token.AccessToken)
 
 	// Remove definition bootstrap events before subscribing so that enrollment starts at the zero anchor.
 	_, err = db.ExecContext(ctx, `DELETE FROM event_outbox WHERE tenant_id=$1 AND project_id=$2`, admin.TenantID, project.ID)
@@ -317,10 +317,10 @@ func createAuthzEventRecord(t *testing.T, workItems *domainworkitem.Service, act
 	return item
 }
 
-func newAuthzEventHTTPProbe(t *testing.T, identity *domainidentity.Service, platform *domain.Service, notifications notificationapi.Service, tenantID, token string) func(string, string, any) testworld.Fetch {
+func newAuthzEventHTTPProbe(t *testing.T, db *sql.DB, identity *domainidentity.Service, platform *domain.Service, notifications notificationapi.Service, tenantID, token string) func(string, string, any) testworld.Fetch {
 	t.Helper()
 	handler := kratoshttp.NewServer(kratoshttp.Timeout(10 * time.Second))
-	requireAuthzEventSuccess(t, api.Register(handler, tenantHTTPConfig(api.Config{Identity: identity, OpenPlatform: platform, Notifications: notifications}, identity)))
+	requireAuthzEventSuccess(t, api.Register(handler, tenantHTTPConfig(db, api.Config{Identity: identity, OpenPlatform: platform, Notifications: notifications}, identity)))
 	server := orgHTTPTestServer(t, handler, identity, tenantID)
 	t.Cleanup(server.Close)
 	h := configurationHTTP{t: t, ctx: t.Context(), server: server}

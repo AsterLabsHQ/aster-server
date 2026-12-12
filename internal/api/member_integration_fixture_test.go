@@ -31,7 +31,7 @@ func memberTestHandler(t *testing.T, world *projectfixture.World, actor testworl
 		config.Identity = world.Identity
 	}
 	server := kratoshttp.NewServer(kratoshttp.Timeout(10 * time.Second))
-	must(t, api.Register(server, tenantHTTPConfig(config, world.Identity)))
+	must(t, api.Register(server, tenantHTTPConfig(world.DB(), config, world.Identity)))
 	host, err := orgHostForFixture(t.Context(), world.Identity, actor.TenantID)
 	must(t, err)
 	issued, err := world.Identity.IssueMemberAccessToken(t.Context(), identityTestSubject(t, actor), actor.MemberID,

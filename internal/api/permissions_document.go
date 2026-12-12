@@ -29,6 +29,8 @@ func AuthorizationDocument() string {
 	}
 
 	result.WriteString("\n## HTTP entries\n\n")
+	result.WriteString("Only entries marked `member-token (human or agent)` accept agent member tokens. Other `member-token` entries require a human. ")
+	result.WriteString("Agent reads still require normal resource permissions. Runtime and run credentials are reserved and have no HTTP entries.\n\n")
 	result.WriteString("| Method | Path | Entry class | Allowed credentials | Installation scope alternatives |\n")
 	result.WriteString("| --- | --- | --- | --- | --- |\n")
 	entries := AuthorizationHTTPEntries()
@@ -47,8 +49,14 @@ func AuthorizationDocument() string {
 			}
 			alternatives = append(alternatives, scope)
 		}
+		credentials := entry.Credentials.Names()
+		if agentTokenRead(entry) {
+			if i := slices.Index(credentials, "member-token"); i >= 0 {
+				credentials[i] = "member-token (human or agent)"
+			}
+		}
 		writePermissionRow(&result, entry.Method, "`"+entry.Path+"`", entry.Credentials.Class(),
-			strings.Join(entry.Credentials.Names(), ", "), strings.Join(alternatives, " or "))
+			strings.Join(credentials, ", "), strings.Join(alternatives, " or "))
 	}
 
 	result.WriteString("\n## Workers and operators\n\n")

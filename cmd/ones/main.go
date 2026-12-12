@@ -420,6 +420,7 @@ func serve(txManager *platformdb.TxManager, identities *identity.Service, crossS
 		WebhookSigningKey:             webhookSigningKey,
 		TenantAddresses:               cfg.HTTP.TenantAddresses,
 		TenantLookup:                  identities,
+		MemberTokenIsHuman:            api.NewMemberTokenHumanCheck(txManager.DB()),
 		PlatformCalendarAuthorization: identities.RequirePlatformAdminSessionTx,
 		Identity:                      identities,
 		HolidayCalendars:              planningService,

@@ -42,7 +42,7 @@ func TestRecordRelatedViewTitleHTTPOnPostgres(t *testing.T) {
 	}
 	admin := authFor(tenant.MemberID)
 	handler := kratoshttp.NewServer(kratoshttp.Timeout(10 * time.Second))
-	if err := api.Register(handler, tenantHTTPConfig(api.Config{Identity: identity, Definition: newDefinitionTestService(db, identity), WorkItem: newWorkItemTestService(db)}, identity)); err != nil {
+	if err := api.Register(handler, tenantHTTPConfig(db, api.Config{Identity: identity, Definition: newDefinitionTestService(db, identity), WorkItem: newWorkItemTestService(db)}, identity)); err != nil {
 		t.Fatal(err)
 	}
 	server := orgHTTPTestServer(t, handler, identity, tenant.TenantID)

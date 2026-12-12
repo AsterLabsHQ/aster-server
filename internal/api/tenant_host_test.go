@@ -49,7 +49,7 @@ func TestTenantCredentialHostIsolation(t *testing.T) {
 		TenantID: "org-a", MemberID: "member", ExpiresAt: time.Now().Add(time.Hour),
 	}}}
 	server := kratoshttp.NewServer()
-	if err = Register(server, Config{
+	if err = registerFixture(server, Config{
 		TenantAddresses: addresses, TenantLookup: fixtureTenants{orgs: map[string]string{"alpha": "org-a", "beta": "org-b"}},
 		Identity: data, OpenPlatform: hostTestPlatform{}, TrustedAuthProxyCIDRs: []netip.Prefix{netip.MustParsePrefix("10.0.0.0/8")},
 	}); err != nil {

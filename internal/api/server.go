@@ -29,6 +29,7 @@ import (
 	workitemapi "ones.local/backend/internal/api/workitem"
 	workitemqueryapi "ones.local/backend/internal/api/workitemquery"
 	"ones.local/backend/internal/authz"
+	"ones.local/backend/internal/authzread"
 	domainidentity "ones.local/backend/internal/domain/identity"
 	domainopenplatform "ones.local/backend/internal/domain/openplatform"
 	domainsearch "ones.local/backend/internal/domain/search"
@@ -55,6 +56,7 @@ type Config struct {
 	WebhookSigningKey             []byte
 	TenantAddresses               platformconfig.TenantAddresses
 	TenantLookup                  TenantLookup
+	MemberTokenIsHuman            func(context.Context, authz.Subject) (bool, error)
 	PlatformCalendarAuthorization planningapi.PlatformCalendarAuthorization
 	Identity                      identityapi.Service
 	Definition                    definitionapi.Service
@@ -111,6 +113,14 @@ type Config struct {
 	// project attachments, project role default bindings, record links, and
 	// local related view routes owned by internal/domain/workitem.
 	WorkItem workitemapi.Service
+}
+
+// NewMemberTokenHumanCheck checks the resolved membership, including for tokens
+// issued before agent member tokens became read-only.
+func NewMemberTokenHumanCheck(db *sql.DB) func(context.Context, authz.Subject) (bool, error) {
+	return func(ctx context.Context, member authz.Subject) (bool, error) {
+		return authzread.IsHumanMember(ctx, db, member)
+	}
 }
 
 // NewViewsReader constructs the read-only views query service backed by db.
@@ -176,6 +186,7 @@ type service struct {
 	secureCookies                 bool
 	addresses                     platformconfig.TenantAddresses
 	tenantLookup                  TenantLookup
+	memberTokenIsHuman            func(context.Context, authz.Subject) (bool, error)
 	platformCalendarAuthorization planningapi.PlatformCalendarAuthorization
 	identity                      identityapi.Service
 	importExport                  importexportapi.Service
@@ -228,6 +239,7 @@ func Register(server *kratoshttp.Server, cfg Config) error {
 		secureCookies:                 !cfg.PlainHTTP,
 		addresses:                     cfg.TenantAddresses,
 		tenantLookup:                  cfg.TenantLookup,
+		memberTokenIsHuman:            cfg.MemberTokenIsHuman,
 		platformCalendarAuthorization: cfg.PlatformCalendarAuthorization,
 		identity:                      cfg.Identity,
 		importExport:                  cfg.ImportExport,
@@ -253,6 +265,7 @@ func (s service) authorizeAuthenticated(
 	entry authz.HTTPEntry,
 	handle func(ctx kratoshttp.Context, authenticated authenticatedHTTPRequest, subject authz.Subject) error,
 ) kratoshttp.HandlerFunc {
+	allowAgentRead := agentTokenRead(entry)
 	return func(ctx kratoshttp.Context) error {
 		requestID, err := ensureRequestID(ctx)
 		if err != nil {
@@ -300,6 +313,18 @@ func (s service) authorizeAuthenticated(
 		captureAccessLogResources(ctx)
 		if !allowed {
 			return writeError(ctx, http.StatusForbidden, "session_required", "sign in with a browser session to manage credentials")
+		}
+		if authenticated.credential == authz.CredentialMemberToken && !allowAgentRead {
+			if s.memberTokenIsHuman == nil {
+				return s.storeError(ctx, requestID, errors.New("member token kind lookup is not configured"))
+			}
+			human, err := s.memberTokenIsHuman(ctx, subject)
+			if err != nil {
+				return s.storeError(ctx, requestID, err)
+			}
+			if !human {
+				return writeError(ctx, http.StatusForbidden, "agent_token_read_only", "agent member tokens only allow approved read operations")
+			}
 		}
 		return handle(ctx, authenticated, subject)
 	}
