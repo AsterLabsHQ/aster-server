@@ -42,6 +42,12 @@ func (s service) agentRoutes() []authorizationHTTPBinding {
 			})}
 	}
 	return []authorizationHTTPBinding{
+		s.startAgentRunRoute(),
+		get(agentRunsPath, s.listAgentRuns),
+		get(agentRunPath, func(ctx kratoshttp.Context, subject authz.Subject) (any, error) {
+			return s.agents.Run(ctx, subject, ctx.Vars().Get("projectId"), ctx.Vars().Get("runId"))
+		}),
+		get(agentRunPath+"/activities", s.agentRunActivities),
 		get(agentRuntimesPath, func(ctx kratoshttp.Context, subject authz.Subject) (any, error) {
 			items, err := s.agents.ListRuntimes(ctx, subject)
 			return map[string]any{"items": items}, err

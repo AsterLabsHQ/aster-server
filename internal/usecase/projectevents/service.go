@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 
 	"ones.local/backend/internal/crossspacekit"
+	"ones.local/backend/internal/domain/agent"
 	"ones.local/backend/internal/domain/importexport"
 	"ones.local/backend/internal/domain/workitem"
 	"ones.local/backend/internal/eventkit"
@@ -47,6 +48,16 @@ func (s *Service) AppendProjectEventWithChanges(ctx context.Context, tx *sql.Tx,
 	event, snapshot, err := eventkit.WriteProjectEventTx(ctx, tx, input)
 	if err != nil {
 		return err
+	}
+	change, err := agentChange(actor.Subject, input, event)
+	if err != nil {
+		return err
+	}
+	// Even an indirect addition can end the existing agent's sole assignment.
+	if len(change.Added)+len(change.Removed) > 0 || change.Deleted || event.Type == eventkit.RecordAssigneesChangedEvent {
+		if err := agent.ApplyWorkItemEventTx(ctx, tx, change); err != nil {
+			return err
+		}
 	}
 	notifications, exists := notificationkit.WriterFrom(ctx)
 	if !exists {

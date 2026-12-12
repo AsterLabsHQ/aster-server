@@ -6,6 +6,7 @@
 
 | 命令或阶段 | 锁序及负责的约束 |
 |---|---|
+| 智能体发起与撤回 | 手动发起先锁组织目录、双方成员和账号，再复核发起人的项目角色，按当前可见性共享锁定记录及受众组，复核双方读取权限、配置和运行时。指派与新增提及沿用工作项事务和最终记录。拒派仅以 `failed / trigger_denied` 建档。撤回时按 Run ID 排序加行锁，复核来源和状态。写入失败会回滚原操作。 [来源](../../internal/usecase/projectevents/agent.go) · [判权](../../internal/domain/agent/run_access.go) · [撤回](../../internal/domain/agent/run_events.go) |
 | 普通字段、评论和关注 | 成员先锁租户目录，再依次锁成员行、全局账号、项目及项目成员行。代设关注时，成员和账号分别按 ID 顺序锁定。安装按项目、安装、项目授权的顺序共享锁定。按当前可见性取得目标工作项 `FOR NO KEY UPDATE`，随后在新语句重查可见性和修订。附件字段先按 ID 锁定上传者本次涉及的全部待认领附件。 [成员与账号](../../internal/authzread/project_access.go) · [普通更新](../../internal/domain/workitem/records.go) · [附件认领](../../internal/domain/workitem/attachments.go) |
 | 项目内复合写入 | 涉及状态、角色、排期、生命周期或批量修改的通用路径取得项目排他锁。字段变更会重填节点负责人，或项目中存在跨工作项参与者规则时，先结束仅持共享锁的事务，再以项目排他锁重做正式校验和写入。配置发布与回收继续使用项目排他锁。事务最后按作用域分配事件提交序号。 [包装器](../../internal/domain/workitem/access.go) · [字段分类](../../internal/domain/workitem/records.go) |
 | 工作项创建及跨项目默认日期 | 只写新工作项及单个编号序列的普通创建共享锁定项目。手动分配流程角色的创建从一开始就排他锁定项目，避免在校验配置管理员权限时升级锁。项目权限稳定后按租户、项目、主体、操作和幂等键锁定收据，再用新语句查重放。在锁内依据发布版本判断自动任务模板、交付物和节点副作用。涉及已有工作项、跨项目关系或多序列的写入端按项目 ID 排序取得排他锁。仅读取的日期来源取得项目共享锁。项目行锁完成后，按实际键顺序独占所有已获授权来源项目的排期图 advisory lock，再重新核对来源权限、读取日期并写入新规则。编号由 `project_record_number_series` 原子递增，新工作项与副作用一并提交。 [创建准入](../../internal/domain/workitem/record_creation_usecase.go) · [排序锁](../../internal/domain/workitem/record_cross_space.go) · [排期图锁](../../internal/planningkit/schedule_graph_lock.go) · [收据](../../internal/domain/workitem/idempotency.go) |
@@ -42,6 +43,7 @@ Wave C 下沉项目锁时，必须重新核对同一事务连续追加多批通�
 
 | 坐标 | 持久化、作用域与前提 |
 |---|---|
+| 智能体 Run 与活动 | 同组织、项目、智能体与触发类型下，指派按内部事件 ID 去重，提及按记录、评论和版本去重，手动按发起人、记录和幂等键去重。记录内按 Run UUID 降序翻页。状态转换比较原状态、修订号及代次，同事务递增 `last_seq` 并追加活动。活动按 `seq > after` 升序读取，每页复核父记录可见性。 [去重](../../internal/domain/agent/run_start.go) · [状态](../../internal/domain/agent/run.go) · [查询](../../internal/domain/agent/run_read.go) |
 | event_outbox.position | PostgreSQL identity 定位发件行，允许跨事务反序和回滚间隙。项目与空间各有独立 identity。投递记录和自动化运行仍用原始位置定位来源。 [发件](../../internal/eventkit/outbox.go) |
 | 订阅补拉 | 激活时锁定项目事件流并记录提交序号。V5 游标认证加密，绑定租户、项目、订阅、授权代次和读取者，并记录起点或已交付序号与事件 ID。旧 V4 将原始位置解析为该流序号后续接。每页按现有授权投影，常规续页只推进到实际交付的事件。 [补拉](../../internal/domain/openplatform/event_subscription_feed.go) · [游标](../../internal/domain/openplatform/event_subscription_cursor.go) |
 | Webhook 入队与出站 | 每个订阅按已扫描的提交序号推进。投递记录保存原始 outbox 位置、事件 ID、租约和重试。重试可乱序到达，接收方以事件 ID 去重并以资源修订判先后。出站复核活授权和当前客户投影。 [入队](../../internal/domain/openplatform/webhook_delivery_enqueue.go) · [出站](../../internal/domain/openplatform/webhook_delivery_worker.go) |

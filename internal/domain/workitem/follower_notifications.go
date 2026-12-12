@@ -25,9 +25,9 @@ type followerNotificationSource struct {
 
 func followerEventSource(event eventkit.ProjectEvent) (followerNotificationSource, bool) {
 	if event.Type == recordCommentCreatedEvent {
-		details, _ := event.Data.(map[string]string)
-		if event.Resource.Type == "record_comment" && workitemkit.ValidRecordCommentID(event.Resource.ID) && ValidWorkItemID(details["recordId"]) {
-			return followerNotificationSource{recordID: details["recordId"], commentID: event.Resource.ID}, true
+		details, _ := event.Data.(workitemkit.RecordCommentEventData)
+		if event.Resource.Type == "record_comment" && workitemkit.ValidRecordCommentID(event.Resource.ID) && ValidWorkItemID(details.RecordID) {
+			return followerNotificationSource{recordID: details.RecordID, commentID: event.Resource.ID}, true
 		}
 		return followerNotificationSource{}, false
 	}
