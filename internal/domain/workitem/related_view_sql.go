@@ -364,19 +364,26 @@ func discoverRelatedViewOperationColumnsStatic(ctx context.Context, anchor cross
 		if err != nil {
 			return nil, err
 		}
+		// High cost estimates for authorization subplans can trigger expensive JIT compilation.
+		// Limit this change to the request's read-only transaction. Settings writes also use discovery.
+		if !anchor.access.writing {
+			if _, err := anchor.access.tx.ExecContext(ctx, `SET LOCAL jit = off`); err != nil {
+				return nil, err
+			}
+		}
 		args := batch.baseArgs(anchor)
 		localRowVis := authzsql.RowVisible(authzsql.Table("r"), authzsql.Param(5), authzsql.Param(6), authzsql.NotDeleted)
 		localSelReadR := authzsql.FieldReadable(authzsql.Table("r"), authzsql.Table("selector"), authzsql.Param(5), authzsql.Param(6))
 		localSelReadAnchor := authzsql.FieldReadable(authzsql.Table("anchor"), authzsql.Table("selector"), authzsql.Param(5), authzsql.Param(6))
 		localFilterRead := authzsql.FieldReadable(authzsql.Table("r"), authzsql.Table("filter_field"), authzsql.Param(5), authzsql.Param(6))
 
-		localCandidates := `SELECT r.project_id, r.id, r.created_at, s.source_id, s.source_order
+		localCandidates := `SELECT r.project_id, r.id, s.source_id
 			FROM local_type_sources s
 			JOIN records r ON r.tenant_id = $1 AND r.project_id = $3 AND r.type_id = s.type_id
 			WHERE r.archived_at IS NULL AND ` + localRowVis + sqlRelatedViewWorkflowClause +
 			` AND (s.filter_nodes IS NULL OR (` + sqlLocalFilterInlinePrefix + `s.filter_nodes` + sqlLocalFilterInlineMid1 + localFilterRead + sqlLocalFilterInlineSuffix + `))` +
 			` UNION ALL
-			SELECT r.project_id, r.id, r.created_at, s.source_id, s.source_order
+			SELECT r.project_id, r.id, s.source_id
 			FROM local_rel_sources s
 			JOIN record_links l ON l.tenant_id = $1 AND l.project_id = $3 AND l.source_id = $4 AND l.relation_id = s.relation_id
 			JOIN relation_defs definition ON (definition.tenant_id, definition.project_id, definition.id) = (l.tenant_id, l.project_id, l.relation_id)
@@ -388,7 +395,7 @@ func discoverRelatedViewOperationColumnsStatic(ctx context.Context, anchor cross
 				AND ` + localSelReadR + `))` + sqlRelatedViewWorkflowClause +
 			` AND (s.filter_nodes IS NULL OR (` + sqlLocalFilterInlinePrefix + `s.filter_nodes` + sqlLocalFilterInlineMid1 + localFilterRead + sqlLocalFilterInlineSuffix + `))` +
 			` UNION ALL
-			SELECT r.project_id, r.id, r.created_at, s.source_id, s.source_order
+			SELECT r.project_id, r.id, s.source_id
 			FROM local_rel_sources s
 			JOIN record_links l ON l.tenant_id = $1 AND l.project_id = $3 AND l.target_id = $4 AND l.relation_id = s.relation_id
 			JOIN relation_defs definition ON (definition.tenant_id, definition.project_id, definition.id) = (l.tenant_id, l.project_id, l.relation_id)
@@ -401,7 +408,7 @@ func discoverRelatedViewOperationColumnsStatic(ctx context.Context, anchor cross
 			` AND (s.filter_nodes IS NULL OR (` + sqlLocalFilterInlinePrefix + `s.filter_nodes` + sqlLocalFilterInlineMid1 + localFilterRead + sqlLocalFilterInlineSuffix + `))`
 
 		crossPrefix := ` UNION ALL
-			SELECT r.project_id, r.id, r.created_at, s.source_id, s.source_order
+			SELECT r.project_id, r.id, s.source_id
 			FROM cross_sources s
 			JOIN cross_space_record_links l ON l.tenant_id = $1 AND l.relation_id = s.relation_id
 				AND ((l.source_project_id, l.source_record_id) = ($3, $4) OR (l.target_project_id, l.target_record_id) = ($3, $4))
@@ -422,6 +429,10 @@ func discoverRelatedViewOperationColumnsStatic(ctx context.Context, anchor cross
 			AND (cardinality(CASE WHEN opposite.outbound THEN definition.target_workflow_ids ELSE definition.source_workflow_ids END) = 0
 				OR r.flow_key = ANY(CASE WHEN opposite.outbound THEN definition.target_workflow_ids ELSE definition.source_workflow_ids END))`
 
+		// With fresh tenant data, PostgreSQL can inline the source scans inside
+		// each column probe's nested loops. Share just the authorized keys across
+		// probes. Field readability still applies per column, before pagination.
+		candidateLinksPrefix := `, candidate_links AS MATERIALIZED (` + localCandidates + crossPrefix
 		discoverSelectPrefix := `)
 			SELECT wanted.column_id FROM (SELECT DISTINCT column_id FROM column_mappings) wanted
 			CROSS JOIN LATERAL (SELECT 1
@@ -440,7 +451,7 @@ func discoverRelatedViewOperationColumnsStatic(ctx context.Context, anchor cross
 			csPortRead := authzsql.FieldReadable(authzsql.Table("r"), authzsql.Table("portable_field"), authzsql.Ref("''"), authzsql.Ref("project.admin"))
 			discRead := authzsql.FieldReadable(authzsql.Table("r"), authzsql.Table("field"), authzsql.Ref("''"), authzsql.Ref("project.admin"))
 			rows, qErr = anchor.access.tx.QueryContext(ctx, `WITH `+sqlCrossSpaceAppProjectsCTE+sqlRelatedViewCommonSourcesCTEs+
-				`, candidate_links AS (`+localCandidates+crossPrefix+` AND `+csRowVis+sqlRelatedViewWorkflowClause+
+				candidateLinksPrefix+` AND `+csRowVis+sqlRelatedViewWorkflowClause+
 				` AND (s.portable_nodes IS NULL OR (`+sqlPortableFilterInlinePrefix+`s.portable_nodes`+sqlPortableFilterInlineMid1+csPortRead+sqlPortableFilterInlineSuffix+`))`+
 				discoverSelectPrefix+discRead+` LIMIT 1) available`, args...)
 		} else {
@@ -448,7 +459,7 @@ func discoverRelatedViewOperationColumnsStatic(ctx context.Context, anchor cross
 			csPortRead := authzsql.FieldReadable(authzsql.Table("r"), authzsql.Table("portable_field"), authzsql.Param(2), authzsql.Ref("project.admin"))
 			discRead := authzsql.FieldReadable(authzsql.Table("r"), authzsql.Table("field"), authzsql.Param(2), authzsql.Ref("project.admin"))
 			rows, qErr = anchor.access.tx.QueryContext(ctx, `WITH `+sqlCrossSpaceMemberProjectsCTE+sqlRelatedViewCommonSourcesCTEs+
-				`, candidate_links AS (`+localCandidates+crossPrefix+` AND `+csRowVis+sqlRelatedViewWorkflowClause+
+				candidateLinksPrefix+` AND `+csRowVis+sqlRelatedViewWorkflowClause+
 				` AND (s.portable_nodes IS NULL OR (`+sqlPortableFilterInlinePrefix+`s.portable_nodes`+sqlPortableFilterInlineMid1+csPortRead+sqlPortableFilterInlineSuffix+`))`+
 				discoverSelectPrefix+discRead+` LIMIT 1) available`, args...)
 		}
