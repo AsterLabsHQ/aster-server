@@ -11,18 +11,18 @@ import (
 	"strconv"
 	"time"
 
-	"ones.local/backend/internal/authzsql"
-	"ones.local/backend/internal/crossspacekit"
-	"ones.local/backend/internal/definitionkit/configengine"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/crossspacecontract"
+	"ones.local/backend/internal/contracts/viewscontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/authzsql"
+	"ones.local/backend/internal/kernel/configengine"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/errs"
-	"ones.local/backend/internal/viewskit"
-	"ones.local/backend/internal/workitemkit"
 )
 
 const (
 	crossSpaceFieldDetail    = "detail"
-	crossSpaceRelationActive = crossspacekit.RelationActive
+	crossSpaceRelationActive = crossspacecontract.RelationActive
 
 	crossSpaceRelationColumns = `id, name, reverse_name,
 		source_space_id, source_project_id, source_type_id, to_jsonb(source_workflow_ids),
@@ -222,7 +222,7 @@ func (s *Service) readConfiguredDetailTree(ctx context.Context, anchor crossSpac
 	if s.linkCollaborators.QueryDetailTree == nil {
 		return RecordRelatedViewPage{}, errors.New("workitem detail tree collaborator is not configured")
 	}
-	treePage, err := s.linkCollaborators.QueryDetailTree(ctx, anchor.access.tx, anchor.access.actor, workitemkit.DetailTreeQueryInput{
+	treePage, err := s.linkCollaborators.QueryDetailTree(ctx, anchor.access.tx, anchor.access.actor, workitemcontract.DetailTreeQueryInput{
 		ProjectID:      anchor.ProjectID,
 		Admin:          anchor.access.admin,
 		ConfigRevision: anchor.configRevision,
@@ -353,7 +353,7 @@ func resolveDetailRelatedSources(ctx context.Context, anchor crossSpaceLinkReadA
 	return sources, recordQueryChecksum(raw), nil
 }
 
-func detailRelatedPeerProjectStamp(ctx context.Context, access recordAccess, peer crossspacekit.CrossSpaceRelationEndpoint) (string, error) {
+func detailRelatedPeerProjectStamp(ctx context.Context, access recordAccess, peer crossspacecontract.CrossSpaceRelationEndpoint) (string, error) {
 	var stamp string
 	const tail = ` SELECT COALESCE(md5(jsonb_agg(
 		jsonb_build_array(p.id,p.current_config_revision,p.admin) ORDER BY p.id COLLATE "C")::text), '')
@@ -541,7 +541,7 @@ func readRecordRelatedViewSettings(ctx context.Context, anchor crossSpaceLinkRea
 	}
 	if err == nil && raw != nil {
 		settings.HasOverride = true
-		var stored viewskit.StoredRelatedViewOperations
+		var stored viewscontract.StoredRelatedViewOperations
 		err = json.Unmarshal(raw, &stored)
 		settings.Operations = &stored.RecordRelatedViewOperations
 		settings.Operations.Bindings = view.boundChoices.Capture(settings.Operations.Filter, stored.Choices)
@@ -916,7 +916,7 @@ func requireRelatedViewWriteFilter(ctx context.Context, anchor crossSpaceLinkRea
 }
 
 type crossSpaceLinkRecord struct {
-	crossspacekit.CrossSpaceRecordEndpoint
+	crossspacecontract.CrossSpaceRecordEndpoint
 	flowKey        string
 	businessLineID string
 	draftValues    []byte
@@ -924,7 +924,7 @@ type crossSpaceLinkRecord struct {
 	typeDisabled   bool
 }
 
-func (record crossSpaceLinkRecord) matches(endpoint crossspacekit.CrossSpaceRelationEndpoint) bool {
+func (record crossSpaceLinkRecord) matches(endpoint crossspacecontract.CrossSpaceRelationEndpoint) bool {
 	return record.SpaceID == endpoint.SpaceID && record.ProjectID == endpoint.ProjectID && record.TypeID == endpoint.TypeID &&
 		(len(endpoint.WorkflowIDs) == 0 || slices.Contains(endpoint.WorkflowIDs, record.flowKey))
 }
@@ -944,9 +944,9 @@ type crossSpaceResolvedRelatedView struct {
 	configured      configuredDetailLinkView
 	source          configmodel.ProjectDetailRelatedViewSource
 	bindingRevision int64
-	relation        crossspacekit.CrossSpaceRelation
+	relation        crossspacecontract.CrossSpaceRelation
 	selection       crossSpaceLinkSelection
-	peer            crossspacekit.CrossSpaceRelationEndpoint
+	peer            crossspacecontract.CrossSpaceRelationEndpoint
 }
 
 func loadCrossSpaceLinkRecord(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string) (crossSpaceLinkRecord, error) {
@@ -1025,42 +1025,42 @@ func resolveConfiguredCrossSpaceRelatedView(ctx context.Context, anchor crossSpa
 	return resolved, nil
 }
 
-func crossSpaceRelatedViewBinding(ctx context.Context, anchor crossSpaceLinkReadAnchor, kind configmodel.ProjectWorkItemType, fieldID string) (int64, crossspacekit.CrossSpaceRelation, error) {
-	if !slices.ContainsFunc(kind.CrossSpaceFields, func(field crossspacekit.ProjectCrossSpaceFieldDefinition) bool {
+func crossSpaceRelatedViewBinding(ctx context.Context, anchor crossSpaceLinkReadAnchor, kind configmodel.ProjectWorkItemType, fieldID string) (int64, crossspacecontract.CrossSpaceRelation, error) {
+	if !slices.ContainsFunc(kind.CrossSpaceFields, func(field crossspacecontract.ProjectCrossSpaceFieldDefinition) bool {
 		return field.ID == fieldID && field.Applies(crossSpaceFieldDetail, anchor.flowKey)
 	}) {
-		return 0, crossspacekit.CrossSpaceRelation{}, nil
+		return 0, crossspacecontract.CrossSpaceRelation{}, nil
 	}
 	tx, tenantID := anchor.access.tx, anchor.access.actor.TenantID()
 	var revision int64
 	if err := tx.QueryRowContext(ctx, `SELECT COALESCE((SELECT revision FROM project_cross_space_field_binding_revisions
 		WHERE tenant_id = $1 AND project_id = $2), 0)`, tenantID, anchor.ProjectID).Scan(&revision); err != nil {
-		return 0, crossspacekit.CrossSpaceRelation{}, err
+		return 0, crossspacecontract.CrossSpaceRelation{}, err
 	}
 	var relationID string
 	err := tx.QueryRowContext(ctx, `SELECT relation_id FROM project_cross_space_field_bindings
 		WHERE tenant_id = $1 AND project_id = $2 AND type_id = $3 AND field_id = $4`,
 		tenantID, anchor.ProjectID, anchor.TypeID, fieldID).Scan(&relationID)
 	if errors.Is(err, sql.ErrNoRows) || relationID == "" {
-		return revision, crossspacekit.CrossSpaceRelation{}, nil
+		return revision, crossspacecontract.CrossSpaceRelation{}, nil
 	}
 	if err != nil {
-		return 0, crossspacekit.CrossSpaceRelation{}, err
+		return 0, crossspacecontract.CrossSpaceRelation{}, err
 	}
 	relation, err := loadCrossSpaceRelation(ctx, tx, tenantID, relationID)
 	var domain *errs.Error
 	if errors.As(err, &domain) && domain.Code == "cross_space_relation_not_found" {
-		return revision, crossspacekit.CrossSpaceRelation{ID: relationID}, nil
+		return revision, crossspacecontract.CrossSpaceRelation{ID: relationID}, nil
 	}
 	return revision, relation, err
 }
 
-func loadCrossSpaceRelation(ctx context.Context, tx *sql.Tx, tenantID, relationID string) (crossspacekit.CrossSpaceRelation, error) {
-	relation, err := crossspacekit.ScanRelation(tx.QueryRowContext(ctx,
+func loadCrossSpaceRelation(ctx context.Context, tx *sql.Tx, tenantID, relationID string) (crossspacecontract.CrossSpaceRelation, error) {
+	relation, err := crossspacecontract.ScanRelation(tx.QueryRowContext(ctx,
 		`SELECT `+crossSpaceRelationColumns+` FROM cross_space_relations WHERE tenant_id = $1 AND id = $2`,
 		tenantID, relationID))
 	if errors.Is(err, sql.ErrNoRows) {
-		return crossspacekit.CrossSpaceRelation{}, missing("cross_space_relation_not_found", "跨空间关系不存在或无法访问")
+		return crossspacecontract.CrossSpaceRelation{}, missing("cross_space_relation_not_found", "跨空间关系不存在或无法访问")
 	}
 	return relation, err
 }

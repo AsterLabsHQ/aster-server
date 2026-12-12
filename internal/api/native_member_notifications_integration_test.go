@@ -4,14 +4,14 @@ import (
 	"encoding/json"
 	"net/http"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/projectfixture"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 	"slices"
 	"strings"
 	"testing"
 
-	"ones.local/backend/internal/testworld/definitionfixture"
-	"ones.local/backend/internal/testworld/notificationfixture"
+	"ones.local/backend/internal/tools/testworld/definitionfixture"
+	"ones.local/backend/internal/tools/testworld/notificationfixture"
 )
 
 func TestSpaceAccessMemberNotificationsOnPostgres(t *testing.T) {

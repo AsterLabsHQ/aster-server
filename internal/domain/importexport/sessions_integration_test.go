@@ -13,8 +13,8 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/stdlib"
 
-	"ones.local/backend/internal/authz"
-	"ones.local/backend/internal/importexportkit"
+	"ones.local/backend/internal/contracts/importexportcontract"
+	"ones.local/backend/internal/kernel/authz"
 	platformdb "ones.local/backend/internal/platform/db"
 	platformid "ones.local/backend/internal/platform/id"
 	platformschema "ones.local/backend/internal/platform/schema"
@@ -40,7 +40,7 @@ func TestRecordImportSessionDomainOnPostgres(t *testing.T) {
 	const revision = 7
 	definition := ProjectDefinition{Types: []ProjectWorkItemType{{
 		ID: typeID, Fields: map[string]Field{"cost": {ID: "cost", Name: "费用", Kind: "number", ValidateValue: func(json.RawMessage) error { return nil }}},
-		FieldBindings: []importexportkit.FieldBinding{{FieldID: "cost"}},
+		FieldBindings: []importexportcontract.FieldBinding{{FieldID: "cost"}},
 	}}}
 	requireScope := func(tx *sql.Tx, actor Actor, project string) {
 		t.Helper()
@@ -88,7 +88,7 @@ func TestRecordImportSessionDomainOnPostgres(t *testing.T) {
 				},
 			}, nil
 		},
-		LoadMemberDirectory: func(_ context.Context, tx *sql.Tx, tenant, project string) ([]importexportkit.Member, error) {
+		LoadMemberDirectory: func(_ context.Context, tx *sql.Tx, tenant, project string) ([]importexportcontract.Member, error) {
 			if tx != authorizedTx || tenant != tenantID || project != projectID {
 				t.Fatal("member directory left the import transaction scope")
 			}

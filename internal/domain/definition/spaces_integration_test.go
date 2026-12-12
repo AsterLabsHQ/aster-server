@@ -10,14 +10,14 @@ import (
 
 	"github.com/jackc/pgx/v5/pgconn"
 
-	"ones.local/backend/internal/definitionkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/definitioncontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/definitionfixture"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/definitionfixture"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestSpacesOnPostgres(t *testing.T) {
@@ -52,7 +52,7 @@ func TestSpacesOnPostgres(t *testing.T) {
 		Types: []configmodel.ProjectWorkItemType{{ID: "type", Key: "type", Name: "事项"}},
 	})
 	must(t, err)
-	entryInput := workitemkit.CreateWorkItemInput{TypeID: "type", Title: "既有事项", AssigneeIDs: []string{editor.MemberID}}
+	entryInput := workitemcontract.CreateWorkItemInput{TypeID: "type", Title: "既有事项", AssigneeIDs: []string{editor.MemberID}}
 	entry, err := repo.WorkItems.CreateRecord(ctx, workItemActor(owner), fixtureID, entryInput, "fixture-create")
 	must(t, err)
 
@@ -62,7 +62,7 @@ func TestSpacesOnPostgres(t *testing.T) {
 	}{{owner, "admin"}, {editor, "member"}, {viewer, "member"}} {
 		spaces, err := repo.Definition.Spaces(ctx, definitionActorForTest(test.actor))
 		must(t, err)
-		if !slices.Equal(spaces, []definitionkit.Space{{ID: fixtureSpaceID, Name: fixture.Name, Role: test.role, LifecycleRevision: 1}}) {
+		if !slices.Equal(spaces, []definitioncontract.Space{{ID: fixtureSpaceID, Name: fixture.Name, Role: test.role, LifecycleRevision: 1}}) {
 			t.Fatalf("wrong project space for %s: %+v", test.actor.MemberID, spaces)
 		}
 	}
@@ -73,7 +73,7 @@ func TestSpacesOnPostgres(t *testing.T) {
 	if workspace.Project.SpaceID != fixtureSpaceID || workspace.Role != "editor" || len(projectRecords) != 1 || projectRecords[0].ID != entry.ID {
 		t.Fatalf("workspace lost project role or record: %+v", workspace)
 	}
-	myWork, err := repo.WorkItems.MyWork(ctx, workItemActor(editor), workitemkit.MyWorkQuery{})
+	myWork, err := repo.WorkItems.MyWork(ctx, workItemActor(editor), workitemcontract.MyWorkQuery{})
 	must(t, err)
 	if len(myWork.Items) != 1 || myWork.Items[0].Project.SpaceID != fixtureSpaceID || myWork.Items[0].Record.ID != entry.ID {
 		t.Fatalf("missing project space in my work: %+v", myWork)
@@ -83,9 +83,9 @@ func TestSpacesOnPostgres(t *testing.T) {
 	if replay.ID != entry.ID || replay.Revision != entry.Revision {
 		t.Fatalf("create replay changed the member idempotency response: %+v", replay)
 	}
-	history, err := repo.WorkItems.RecordHistory(ctx, workItemActor(owner), fixtureID, replay.ID, workitemkit.RecordPageQuery{})
+	history, err := repo.WorkItems.RecordHistory(ctx, workItemActor(owner), fixtureID, replay.ID, workitemcontract.RecordPageQuery{})
 	must(t, err)
-	if len(history.Items) != 1 || history.Items[0].Actor != (workitemkit.RecordHistoryActor{ID: "owner", Name: "负责人"}) {
+	if len(history.Items) != 1 || history.Items[0].Actor != (workitemcontract.RecordHistoryActor{ID: "owner", Name: "负责人"}) {
 		t.Fatalf("record history did not preserve its member actor: %+v", history)
 	}
 	_, err = repo.Definition.SpaceMemberCandidates(ctx, definitionActorForTest(viewer), fixtureSpaceID)

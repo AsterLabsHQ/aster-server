@@ -9,10 +9,10 @@ import (
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 
-	"ones.local/backend/internal/viewskit"
+	"ones.local/backend/internal/contracts/viewscontract"
 )
 
-func (h *WriteHandler) PanoramaViews(ctx kratoshttp.Context, actor viewskit.Actor) error {
+func (h *WriteHandler) PanoramaViews(ctx kratoshttp.Context, actor viewscontract.Actor) error {
 	if !h.ensureService(ctx, actor.RequestID) {
 		return nil
 	}
@@ -21,12 +21,12 @@ func (h *WriteHandler) PanoramaViews(ctx kratoshttp.Context, actor viewskit.Acto
 		return h.hooks.HandleError(ctx, actor.RequestID, err)
 	}
 	if items == nil {
-		items = []viewskit.PanoramaView{}
+		items = []viewscontract.PanoramaView{}
 	}
-	return ctx.JSON(http.StatusOK, itemList[viewskit.PanoramaView]{Items: items})
+	return ctx.JSON(http.StatusOK, itemList[viewscontract.PanoramaView]{Items: items})
 }
 
-func (h *WriteHandler) PanoramaView(ctx kratoshttp.Context, actor viewskit.Actor) error {
+func (h *WriteHandler) PanoramaView(ctx kratoshttp.Context, actor viewscontract.Actor) error {
 	if !h.ensureService(ctx, actor.RequestID) {
 		return nil
 	}
@@ -37,8 +37,8 @@ func (h *WriteHandler) PanoramaView(ctx kratoshttp.Context, actor viewskit.Actor
 	return ctx.JSON(http.StatusOK, item)
 }
 
-func (h *WriteHandler) CreatePanoramaView(ctx kratoshttp.Context, actor viewskit.Actor) error {
-	var input viewskit.PanoramaViewInput
+func (h *WriteHandler) CreatePanoramaView(ctx kratoshttp.Context, actor viewscontract.Actor) error {
+	var input viewscontract.PanoramaViewInput
 	if !h.hooks.ReadJSON(ctx, h.hooks.PanoramaViewJSONBodyLimit, &input, func(raw []byte) error {
 		return h.hooks.validatePanoramaViewJSON(raw, true)
 	}) {
@@ -54,14 +54,14 @@ func (h *WriteHandler) CreatePanoramaView(ctx kratoshttp.Context, actor viewskit
 	return ctx.JSON(http.StatusCreated, item)
 }
 
-func (h *WriteHandler) UpdatePanoramaView(ctx kratoshttp.Context, actor viewskit.Actor) error {
-	var input viewskit.PanoramaViewEditInput
+func (h *WriteHandler) UpdatePanoramaView(ctx kratoshttp.Context, actor viewscontract.Actor) error {
+	var input viewscontract.PanoramaViewEditInput
 	if !h.hooks.ReadJSON(ctx, h.hooks.PanoramaViewJSONBodyLimit, &input, func(raw []byte) error {
 		return h.hooks.validatePanoramaViewJSON(raw, false)
 	}) {
 		return nil
 	}
-	if !viewskit.ValidPanoramaSettingsRevision(input.Revision) {
+	if !viewscontract.ValidPanoramaSettingsRevision(input.Revision) {
 		return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_revision", "supply the current view revision")
 	}
 	if !h.ensureService(ctx, actor.RequestID) {
@@ -74,7 +74,7 @@ func (h *WriteHandler) UpdatePanoramaView(ctx kratoshttp.Context, actor viewskit
 	return ctx.JSON(http.StatusOK, item)
 }
 
-func (h *WriteHandler) PanoramaViewAccess(ctx kratoshttp.Context, actor viewskit.Actor) error {
+func (h *WriteHandler) PanoramaViewAccess(ctx kratoshttp.Context, actor viewscontract.Actor) error {
 	if !h.ensureService(ctx, actor.RequestID) {
 		return nil
 	}
@@ -85,14 +85,14 @@ func (h *WriteHandler) PanoramaViewAccess(ctx kratoshttp.Context, actor viewskit
 	return ctx.JSON(http.StatusOK, access)
 }
 
-func (h *WriteHandler) UpdatePanoramaViewAccess(ctx kratoshttp.Context, actor viewskit.Actor) error {
-	var input viewskit.PanoramaViewAccessInput
+func (h *WriteHandler) UpdatePanoramaViewAccess(ctx kratoshttp.Context, actor viewscontract.Actor) error {
+	var input viewscontract.PanoramaViewAccessInput
 	if !h.hooks.ReadJSON(ctx, h.hooks.JSONBodyLimit, &input, func(raw []byte) error {
 		return h.hooks.validateViewAccessJSON(raw, "space", true)
 	}) {
 		return nil
 	}
-	if !viewskit.ValidPanoramaViewAccessRevision(input.Revision) {
+	if !viewscontract.ValidPanoramaViewAccessRevision(input.Revision) {
 		return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_revision", "supply the current view access revision")
 	}
 	if !h.ensureService(ctx, actor.RequestID) {
@@ -105,13 +105,13 @@ func (h *WriteHandler) UpdatePanoramaViewAccess(ctx kratoshttp.Context, actor vi
 	return ctx.JSON(http.StatusOK, access)
 }
 
-func (h *WriteHandler) DeletePanoramaView(ctx kratoshttp.Context, actor viewskit.Actor) error {
+func (h *WriteHandler) DeletePanoramaView(ctx kratoshttp.Context, actor viewscontract.Actor) error {
 	query, err := url.ParseQuery(ctx.Request().URL.RawQuery)
 	if err != nil || len(query) != 1 || len(query["revision"]) != 1 {
 		return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_revision", "supply one current view revision")
 	}
-	revision := viewskit.PanoramaSettingsRevision(query.Get("revision"))
-	if !viewskit.ValidPanoramaSettingsRevision(revision) {
+	revision := viewscontract.PanoramaSettingsRevision(query.Get("revision"))
+	if !viewscontract.ValidPanoramaSettingsRevision(revision) {
 		return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_revision", "supply the current view revision")
 	}
 	if !h.ensureService(ctx, actor.RequestID) {
@@ -124,7 +124,7 @@ func (h *WriteHandler) DeletePanoramaView(ctx kratoshttp.Context, actor viewskit
 	return nil
 }
 
-func (h *WriteHandler) PanoramaViewRecycleBin(ctx kratoshttp.Context, actor viewskit.Actor) error {
+func (h *WriteHandler) PanoramaViewRecycleBin(ctx kratoshttp.Context, actor viewscontract.Actor) error {
 	query, ok := h.hooks.ReadRecycleBinPage(ctx)
 	if !ok {
 		return nil
@@ -137,14 +137,14 @@ func (h *WriteHandler) PanoramaViewRecycleBin(ctx kratoshttp.Context, actor view
 		return h.hooks.HandleError(ctx, actor.RequestID, err)
 	}
 	if page.Items == nil {
-		page.Items = []viewskit.PanoramaViewRecycleBinEntry{}
+		page.Items = []viewscontract.PanoramaViewRecycleBinEntry{}
 	}
 	return ctx.JSON(http.StatusOK, page)
 }
 
-func (h *WriteHandler) RestorePanoramaViewFromRecycleBin(ctx kratoshttp.Context, actor viewskit.Actor) error {
+func (h *WriteHandler) RestorePanoramaViewFromRecycleBin(ctx kratoshttp.Context, actor viewscontract.Actor) error {
 	var input struct {
-		Revision *viewskit.PanoramaRecycleRevision `json:"revision"`
+		Revision *viewscontract.PanoramaRecycleRevision `json:"revision"`
 	}
 	if !h.hooks.ReadJSON(ctx, h.hooks.JSONBodyLimit, &input, func(raw []byte) error {
 		return h.hooks.ValidateObjectProperties(raw, "revision")
@@ -155,7 +155,7 @@ func (h *WriteHandler) RestorePanoramaViewFromRecycleBin(ctx kratoshttp.Context,
 		h.hooks.WriteJSONError(ctx, errors.New("revision is required"))
 		return nil
 	}
-	if !viewskit.ValidPanoramaRecycleRevision(*input.Revision) {
+	if !viewscontract.ValidPanoramaRecycleRevision(*input.Revision) {
 		return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_revision", "supply the current deleted view revision")
 	}
 	if !h.ensureService(ctx, actor.RequestID) {
@@ -169,12 +169,12 @@ func (h *WriteHandler) RestorePanoramaViewFromRecycleBin(ctx kratoshttp.Context,
 	return ctx.JSON(http.StatusOK, entry)
 }
 
-func (h *WriteHandler) UpdatePanoramaViewMembership(ctx kratoshttp.Context, actor viewskit.Actor) error {
-	var input viewskit.PanoramaViewMembershipInput
+func (h *WriteHandler) UpdatePanoramaViewMembership(ctx kratoshttp.Context, actor viewscontract.Actor) error {
+	var input viewscontract.PanoramaViewMembershipInput
 	if !h.hooks.ReadJSON(ctx, h.hooks.RecordValueJSONBodyLimit, &input, h.hooks.validatePanoramaViewMembershipJSON) {
 		return nil
 	}
-	if !viewskit.ValidPanoramaSettingsRevision(input.Revision) {
+	if !viewscontract.ValidPanoramaSettingsRevision(input.Revision) {
 		return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_revision", "supply the current view revision")
 	}
 	if len(input.AddRecords)+len(input.RemoveRecords) == 0 || !validPanoramaMembershipEdit(input.AddRecords, input.RemoveRecords) {
@@ -190,7 +190,7 @@ func (h *WriteHandler) UpdatePanoramaViewMembership(ctx kratoshttp.Context, acto
 	return ctx.JSON(http.StatusOK, view)
 }
 
-func (h *WriteHandler) PanoramaWorkloadViewPins(ctx kratoshttp.Context, actor viewskit.Actor) error {
+func (h *WriteHandler) PanoramaWorkloadViewPins(ctx kratoshttp.Context, actor viewscontract.Actor) error {
 	if !h.ensureService(ctx, actor.RequestID) {
 		return nil
 	}
@@ -199,12 +199,12 @@ func (h *WriteHandler) PanoramaWorkloadViewPins(ctx kratoshttp.Context, actor vi
 		return h.hooks.HandleError(ctx, actor.RequestID, err)
 	}
 	if items == nil {
-		items = []viewskit.PanoramaWorkloadViewPin{}
+		items = []viewscontract.PanoramaWorkloadViewPin{}
 	}
-	return ctx.JSON(http.StatusOK, itemList[viewskit.PanoramaWorkloadViewPin]{Items: items})
+	return ctx.JSON(http.StatusOK, itemList[viewscontract.PanoramaWorkloadViewPin]{Items: items})
 }
 
-func (h *WriteHandler) PinPanoramaWorkloadView(ctx kratoshttp.Context, actor viewskit.Actor) error {
+func (h *WriteHandler) PinPanoramaWorkloadView(ctx kratoshttp.Context, actor viewscontract.Actor) error {
 	if h.hooks.RequestHasBody(ctx.Request()) {
 		return h.hooks.WriteError(ctx, http.StatusBadRequest, "unexpected_request_body", "pinning a workload view takes no request body")
 	}
@@ -218,7 +218,7 @@ func (h *WriteHandler) PinPanoramaWorkloadView(ctx kratoshttp.Context, actor vie
 	return ctx.JSON(http.StatusOK, item)
 }
 
-func (h *WriteHandler) UnpinPanoramaWorkloadView(ctx kratoshttp.Context, actor viewskit.Actor) error {
+func (h *WriteHandler) UnpinPanoramaWorkloadView(ctx kratoshttp.Context, actor viewscontract.Actor) error {
 	if h.hooks.RequestHasBody(ctx.Request()) {
 		return h.hooks.WriteError(ctx, http.StatusBadRequest, "unexpected_request_body", "unpinning a workload view takes no request body")
 	}
@@ -232,12 +232,12 @@ func (h *WriteHandler) UnpinPanoramaWorkloadView(ctx kratoshttp.Context, actor v
 	return nil
 }
 
-func (h *WriteHandler) SetPanoramaWorkloadNavigation(ctx kratoshttp.Context, actor viewskit.Actor) error {
-	var input viewskit.PanoramaWorkloadNavigationPublication
+func (h *WriteHandler) SetPanoramaWorkloadNavigation(ctx kratoshttp.Context, actor viewscontract.Actor) error {
+	var input viewscontract.PanoramaWorkloadNavigationPublication
 	if !h.hooks.ReadJSON(ctx, h.hooks.JSONBodyLimit, &input, h.hooks.validatePanoramaWorkloadNavigationPublicationJSON) {
 		return nil
 	}
-	if !viewskit.ValidPanoramaSettingsRevision(input.Revision) {
+	if !viewscontract.ValidPanoramaSettingsRevision(input.Revision) {
 		return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_revision", "supply the current view revision")
 	}
 	if !h.ensureService(ctx, actor.RequestID) {
@@ -282,7 +282,7 @@ func (hooks Hooks) validatePanoramaViewJSON(raw []byte, create bool) error {
 			hasRecords = true
 			return hooks.validatePanoramaViewSeedJSON(value)
 		case "sources":
-			return visitPanoramaViewArray(value, viewskit.MaxPanoramaSources, hooks.validatePanoramaViewSourceJSON)
+			return visitPanoramaViewArray(value, viewscontract.MaxPanoramaSources, hooks.validatePanoramaViewSourceJSON)
 		case "columns":
 			return visitPanoramaViewArray(value, 20, hooks.validatePanoramaViewColumnJSON)
 		case "defaultOperations":
@@ -328,7 +328,7 @@ func (hooks Hooks) validatePanoramaViewColumnJSON(raw json.RawMessage) error {
 	}
 	return hooks.ValidateObjectMembers(raw, false, func(name string, value json.RawMessage) error {
 		if name == "mappings" {
-			return visitPanoramaViewArray(value, viewskit.MaxPanoramaSources, func(mapping json.RawMessage) error {
+			return visitPanoramaViewArray(value, viewscontract.MaxPanoramaSources, func(mapping json.RawMessage) error {
 				return hooks.ValidateObjectProperties(mapping, "projectId", "typeId", "fieldId")
 			})
 		}
@@ -388,7 +388,7 @@ func (hooks Hooks) validatePanoramaViewSeedJSON(raw json.RawMessage) error {
 	if err := hooks.validatePanoramaRecordReferencesJSON(raw); err != nil {
 		return err
 	}
-	var records []viewskit.PanoramaViewRecordRef
+	var records []viewscontract.PanoramaViewRecordRef
 	if json.Unmarshal(raw, &records) != nil || !validPanoramaMembershipEdit(records, nil) {
 		return errors.New("records must contain distinct project and work item references")
 	}
@@ -400,21 +400,21 @@ func (hooks Hooks) validatePanoramaRecordReferencesJSON(raw json.RawMessage) err
 		if err := hooks.ValidateObjectProperties(record, "projectId", "recordId"); err != nil {
 			return err
 		}
-		var ref viewskit.PanoramaViewRecordRef
-		if json.Unmarshal(record, &ref) != nil || !hooks.ValidIdentifier(ref.ProjectID) || !viewskit.ValidWorkItemID(ref.RecordID) {
+		var ref viewscontract.PanoramaViewRecordRef
+		if json.Unmarshal(record, &ref) != nil || !hooks.ValidIdentifier(ref.ProjectID) || !viewscontract.ValidWorkItemID(ref.RecordID) {
 			return errors.New("each panorama record reference requires valid projectId and recordId")
 		}
 		return nil
 	})
 }
 
-func validPanoramaMembershipEdit(first, second []viewskit.PanoramaViewRecordRef) bool {
+func validPanoramaMembershipEdit(first, second []viewscontract.PanoramaViewRecordRef) bool {
 	count := len(first) + len(second)
 	if count > maxPanoramaMembership {
 		return false
 	}
-	seen := make(map[viewskit.PanoramaViewRecordRef]struct{}, count)
-	for _, records := range [][]viewskit.PanoramaViewRecordRef{first, second} {
+	seen := make(map[viewscontract.PanoramaViewRecordRef]struct{}, count)
+	for _, records := range [][]viewscontract.PanoramaViewRecordRef{first, second} {
 		for _, ref := range records {
 			if _, exists := seen[ref]; exists {
 				return false

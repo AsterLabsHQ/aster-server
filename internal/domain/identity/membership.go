@@ -5,7 +5,7 @@ import (
 	"database/sql"
 	"errors"
 
-	"ones.local/backend/internal/authz"
+	"ones.local/backend/internal/kernel/authz"
 )
 
 type Member struct {

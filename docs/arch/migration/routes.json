@@ -1,0 +1,4432 @@
+[
+  {
+    "Order": 1,
+    "Method": "GET",
+    "Path": "/healthz",
+    "Credentials": 1,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 2,
+    "Method": "GET",
+    "Path": "/open/v1/openapi.yaml",
+    "Credentials": 1,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 3,
+    "Method": "POST",
+    "Path": "/oauth/token",
+    "Credentials": 16,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 4,
+    "Method": "GET",
+    "Path": "/open/v1/account",
+    "Credentials": 1,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 5,
+    "Method": "GET",
+    "Path": "/open/v1/account/enter",
+    "Credentials": 1,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 6,
+    "Method": "POST",
+    "Path": "/open/v1/account/session",
+    "Credentials": 128,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 7,
+    "Method": "GET",
+    "Path": "/open/v1/account/session",
+    "Credentials": 64,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 8,
+    "Method": "DELETE",
+    "Path": "/open/v1/account/session",
+    "Credentials": 64,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 9,
+    "Method": "GET",
+    "Path": "/open/v1/account/organizations",
+    "Credentials": 64,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 10,
+    "Method": "PUT",
+    "Path": "/open/v1/account/password",
+    "Credentials": 64,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 11,
+    "Method": "POST",
+    "Path": "/open/v1/account/password-setup:inspect",
+    "Credentials": 256,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 12,
+    "Method": "POST",
+    "Path": "/open/v1/account/password-setup:complete",
+    "Credentials": 256,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 13,
+    "Method": "POST",
+    "Path": "/open/v1/account/enter:issue",
+    "Credentials": 64,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 14,
+    "Method": "GET",
+    "Path": "/open/v1/auth/enter",
+    "Credentials": 1,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 15,
+    "Method": "POST",
+    "Path": "/open/v1/auth/enter:complete",
+    "Credentials": 32,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 16,
+    "Method": "GET",
+    "Path": "/open/v1/auth/methods",
+    "Credentials": 1,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 17,
+    "Method": "GET",
+    "Path": "/open/v1/auth/session",
+    "Credentials": 2,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 18,
+    "Method": "POST",
+    "Path": "/open/v1/auth/session",
+    "Credentials": 128,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 19,
+    "Method": "POST",
+    "Path": "/open/v1/auth/password-setup:inspect",
+    "Credentials": 256,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 20,
+    "Method": "POST",
+    "Path": "/open/v1/auth/password-setup:complete",
+    "Credentials": 256,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 21,
+    "Method": "PUT",
+    "Path": "/open/v1/me/password",
+    "Credentials": 2,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 22,
+    "Method": "DELETE",
+    "Path": "/open/v1/auth/session",
+    "Credentials": 3,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 23,
+    "Method": "GET",
+    "Path": "/open/v1/tenant",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 24,
+    "Method": "GET",
+    "Path": "/open/v1/tenant/members",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 25,
+    "Method": "POST",
+    "Path": "/open/v1/tenant/members",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 26,
+    "Method": "GET",
+    "Path": "/open/v1/tenant/members/{memberId}",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 27,
+    "Method": "PUT",
+    "Path": "/open/v1/tenant/members/{memberId}/profile",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 28,
+    "Method": "PUT",
+    "Path": "/open/v1/tenant/members/{memberId}/active",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 29,
+    "Method": "PUT",
+    "Path": "/open/v1/tenant/members/{memberId}/role",
+    "Credentials": 2,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 30,
+    "Method": "PUT",
+    "Path": "/open/v1/tenant/members/{memberId}/login",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 31,
+    "Method": "POST",
+    "Path": "/open/v1/tenant/members/{memberId}/password-setup",
+    "Credentials": 2,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 32,
+    "Method": "GET",
+    "Path": "/open/v1/tenant/members/{memberId}/access-tokens",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 33,
+    "Method": "POST",
+    "Path": "/open/v1/tenant/members/{memberId}/access-tokens",
+    "Credentials": 2,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 34,
+    "Method": "DELETE",
+    "Path": "/open/v1/tenant/members/{memberId}/access-tokens/{tokenId}",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 35,
+    "Method": "GET",
+    "Path": "/open/v1/tenant/organization-directory",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 36,
+    "Method": "PUT",
+    "Path": "/open/v1/tenant/organization-directory",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 37,
+    "Method": "GET",
+    "Path": "/open/v1/tenant/permission-groups",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 38,
+    "Method": "POST",
+    "Path": "/open/v1/tenant/permission-groups",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 39,
+    "Method": "GET",
+    "Path": "/open/v1/tenant/permission-groups/{groupId}",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 40,
+    "Method": "PUT",
+    "Path": "/open/v1/tenant/permission-groups/{groupId}",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 41,
+    "Method": "GET",
+    "Path": "/open/v1/tenant/work-calendar",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 42,
+    "Method": "PUT",
+    "Path": "/open/v1/tenant/work-calendar",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 43,
+    "Method": "POST",
+    "Path": "/open/v1/tenant/work-calendar:preview",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 44,
+    "Method": "GET",
+    "Path": "/open/v1/holiday-calendars",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 45,
+    "Method": "GET",
+    "Path": "/open/v1/holiday-calendars/{region}/{year}",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 46,
+    "Method": "PUT",
+    "Path": "/open/v1/holiday-calendars/{region}/{year}",
+    "Credentials": 64,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 47,
+    "Method": "DELETE",
+    "Path": "/open/v1/holiday-calendars/{region}/{year}",
+    "Credentials": 64,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 48,
+    "Method": "GET",
+    "Path": "/open/v1/planning-teams",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 49,
+    "Method": "POST",
+    "Path": "/open/v1/planning-teams",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 50,
+    "Method": "GET",
+    "Path": "/open/v1/planning-teams/{teamId}",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 51,
+    "Method": "PUT",
+    "Path": "/open/v1/planning-teams/{teamId}",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 52,
+    "Method": "GET",
+    "Path": "/open/v1/me",
+    "Credentials": 14,
+    "ApplicationScopes": [
+      null
+    ],
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 53,
+    "Method": "GET",
+    "Path": "/open/v1/me/recent-items",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 54,
+    "Method": "POST",
+    "Path": "/open/v1/me/recent-items",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 55,
+    "Method": "GET",
+    "Path": "/open/v1/me/notifications",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 56,
+    "Method": "GET",
+    "Path": "/open/v1/me/notifications/unread-count",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 57,
+    "Method": "GET",
+    "Path": "/open/v1/me/followed-work-items",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 58,
+    "Method": "POST",
+    "Path": "/open/v1/me/notifications/{notificationId}:read",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 59,
+    "Method": "GET",
+    "Path": "/open/v1/me/notifications/{notificationId}/metric-digest",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 60,
+    "Method": "POST",
+    "Path": "/open/v1/me/notifications:mark-all-read",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 61,
+    "Method": "GET",
+    "Path": "/open/v1/applications",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 62,
+    "Method": "POST",
+    "Path": "/open/v1/applications",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 63,
+    "Method": "GET",
+    "Path": "/open/v1/application-installations",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 64,
+    "Method": "POST",
+    "Path": "/open/v1/application-installations",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 65,
+    "Method": "POST",
+    "Path": "/open/v1/application-installations/{installationId}:rotate-secret",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 66,
+    "Method": "DELETE",
+    "Path": "/open/v1/application-installations/{installationId}",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 67,
+    "Method": "GET",
+    "Path": "/open/v1/application-installations/{installationId}/projects",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 68,
+    "Method": "PUT",
+    "Path": "/open/v1/application-installations/{installationId}/projects/{projectId}",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 69,
+    "Method": "DELETE",
+    "Path": "/open/v1/application-installations/{installationId}/projects/{projectId}",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 70,
+    "Method": "GET",
+    "Path": "/open/v1/event-types",
+    "Credentials": 14,
+    "ApplicationScopes": [
+      null
+    ],
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 71,
+    "Method": "GET",
+    "Path": "/open/v1/subscriptions",
+    "Credentials": 14,
+    "ApplicationScopes": [
+      [
+        "events:manage"
+      ]
+    ],
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 72,
+    "Method": "POST",
+    "Path": "/open/v1/subscriptions",
+    "Credentials": 14,
+    "ApplicationScopes": [
+      [
+        "events:manage"
+      ]
+    ],
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 73,
+    "Method": "DELETE",
+    "Path": "/open/v1/subscriptions/{subscriptionId}",
+    "Credentials": 14,
+    "ApplicationScopes": [
+      [
+        "events:manage"
+      ]
+    ],
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 74,
+    "Method": "GET",
+    "Path": "/open/v1/subscriptions/{subscriptionId}/events",
+    "Credentials": 14,
+    "ApplicationScopes": [
+      [
+        "events:read"
+      ]
+    ],
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 75,
+    "Method": "GET",
+    "Path": "/open/v1/subscriptions/{subscriptionId}/checkpoint",
+    "Credentials": 14,
+    "ApplicationScopes": [
+      [
+        "events:read"
+      ]
+    ],
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 76,
+    "Method": "POST",
+    "Path": "/open/v1/subscriptions/{subscriptionId}:verify",
+    "Credentials": 14,
+    "ApplicationScopes": [
+      [
+        "events:manage"
+      ]
+    ],
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 77,
+    "Method": "GET",
+    "Path": "/open/v1/subscriptions/{subscriptionId}/deliveries",
+    "Credentials": 14,
+    "ApplicationScopes": [
+      [
+        "events:manage"
+      ]
+    ],
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 78,
+    "Method": "POST",
+    "Path": "/open/v1/subscriptions/{subscriptionId}/deliveries/{deliveryId}:redeliver",
+    "Credentials": 14,
+    "ApplicationScopes": [
+      [
+        "events:manage"
+      ]
+    ],
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 79,
+    "Method": "GET",
+    "Path": "/open/v1/my-work",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 80,
+    "Method": "GET",
+    "Path": "/open/v1/my-work/time-entries",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 81,
+    "Method": "GET",
+    "Path": "/open/v1/panorama-views",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 82,
+    "Method": "POST",
+    "Path": "/open/v1/panorama-views",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 83,
+    "Method": "GET",
+    "Path": "/open/v1/panorama-views/{viewId}",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 84,
+    "Method": "PUT",
+    "Path": "/open/v1/panorama-views/{viewId}",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 85,
+    "Method": "GET",
+    "Path": "/open/v1/panorama-views/{viewId}/access",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 86,
+    "Method": "PUT",
+    "Path": "/open/v1/panorama-views/{viewId}/access",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 87,
+    "Method": "DELETE",
+    "Path": "/open/v1/panorama-views/{viewId}",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 88,
+    "Method": "PATCH",
+    "Path": "/open/v1/panorama-views/{viewId}/records",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 89,
+    "Method": "POST",
+    "Path": "/open/v1/panorama-views/{viewId}/records:query",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 90,
+    "Method": "POST",
+    "Path": "/open/v1/panorama-views/{viewId}/metrics:query",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 91,
+    "Method": "POST",
+    "Path": "/open/v1/panorama-views/{viewId}/workload-timeline:query",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 92,
+    "Method": "PUT",
+    "Path": "/open/v1/panorama-views/{viewId}/workload-pin",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 93,
+    "Method": "DELETE",
+    "Path": "/open/v1/panorama-views/{viewId}/workload-pin",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 94,
+    "Method": "PUT",
+    "Path": "/open/v1/panorama-views/{viewId}/workload-navigation",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 95,
+    "Method": "POST",
+    "Path": "/open/v1/panorama-views/{viewId}/metrics:drilldown",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 96,
+    "Method": "GET",
+    "Path": "/open/v1/panorama-views/{viewId}/charts",
+    "Credentials": 14,
+    "ApplicationScopes": [
+      [
+        "work_items:read"
+      ]
+    ],
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 97,
+    "Method": "POST",
+    "Path": "/open/v1/panorama-views/{viewId}/charts",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 98,
+    "Method": "GET",
+    "Path": "/open/v1/panorama-views/{viewId}/charts/recycle-bin",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 99,
+    "Method": "GET",
+    "Path": "/open/v1/panorama-views/{viewId}/charts/{chartId}",
+    "Credentials": 14,
+    "ApplicationScopes": [
+      [
+        "work_items:read"
+      ]
+    ],
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 100,
+    "Method": "PUT",
+    "Path": "/open/v1/panorama-views/{viewId}/charts/{chartId}",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 101,
+    "Method": "DELETE",
+    "Path": "/open/v1/panorama-views/{viewId}/charts/{chartId}",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 102,
+    "Method": "POST",
+    "Path": "/open/v1/panorama-views/{viewId}/charts/{chartId}:restore",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 103,
+    "Method": "POST",
+    "Path": "/open/v1/panorama-views/{viewId}/charts/{chartId}:query",
+    "Credentials": 14,
+    "ApplicationScopes": [
+      [
+        "work_items:read"
+      ]
+    ],
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 104,
+    "Method": "POST",
+    "Path": "/open/v1/panorama-views/{viewId}/charts/{chartId}:drilldown",
+    "Credentials": 14,
+    "ApplicationScopes": [
+      [
+        "work_items:read"
+      ]
+    ],
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 105,
+    "Method": "GET",
+    "Path": "/open/v1/spaces",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 106,
+    "Method": "POST",
+    "Path": "/open/v1/spaces",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 107,
+    "Method": "GET",
+    "Path": "/open/v1/spaces/recycle-bin",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 108,
+    "Method": "GET",
+    "Path": "/open/v1/spaces/{spaceId}/lifecycle",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 109,
+    "Method": "POST",
+    "Path": "/open/v1/spaces/{spaceId}:recycle",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 110,
+    "Method": "POST",
+    "Path": "/open/v1/spaces/recycle-bin/{spaceId}:restore",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 111,
+    "Method": "GET",
+    "Path": "/open/v1/spaces/{spaceId}/settings",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 112,
+    "Method": "GET",
+    "Path": "/open/v1/spaces/{spaceId}/workload-view-pins",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 113,
+    "Method": "GET",
+    "Path": "/open/v1/spaces/{spaceId}/workload-navigation",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 114,
+    "Method": "GET",
+    "Path": "/open/v1/spaces/{spaceId}/panorama-view-recycle-bin",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 115,
+    "Method": "POST",
+    "Path": "/open/v1/spaces/{spaceId}/panorama-view-recycle-bin/{viewId}:restore",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 116,
+    "Method": "POST",
+    "Path": "/open/v1/spaces/{spaceId}/workload-timeline:query",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 117,
+    "Method": "PUT",
+    "Path": "/open/v1/spaces/{spaceId}/settings",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 118,
+    "Method": "GET",
+    "Path": "/open/v1/spaces/{spaceId}/access-policy",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 119,
+    "Method": "GET",
+    "Path": "/open/v1/spaces/{spaceId}/notification-channels",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 120,
+    "Method": "POST",
+    "Path": "/open/v1/spaces/{spaceId}/notification-channels",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 121,
+    "Method": "GET",
+    "Path": "/open/v1/spaces/{spaceId}/notification-channels/{channelId}",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 122,
+    "Method": "PATCH",
+    "Path": "/open/v1/spaces/{spaceId}/notification-channels/{channelId}",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 123,
+    "Method": "DELETE",
+    "Path": "/open/v1/spaces/{spaceId}/notification-channels/{channelId}",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 124,
+    "Method": "PUT",
+    "Path": "/open/v1/spaces/{spaceId}/access-policy",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 125,
+    "Method": "GET",
+    "Path": "/open/v1/spaces/{spaceId}/access-requests",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 126,
+    "Method": "POST",
+    "Path": "/open/v1/spaces/{spaceId}/access-requests",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 127,
+    "Method": "GET",
+    "Path": "/open/v1/spaces/{spaceId}/access-requests/{requestId}",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 128,
+    "Method": "POST",
+    "Path": "/open/v1/spaces/{spaceId}/access-requests/{requestId}:decide",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 129,
+    "Method": "GET",
+    "Path": "/open/v1/spaces/{spaceId}/members",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 130,
+    "Method": "GET",
+    "Path": "/open/v1/spaces/{spaceId}/member-candidates",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 131,
+    "Method": "GET",
+    "Path": "/open/v1/spaces/{spaceId}/permission-groups",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 132,
+    "Method": "GET",
+    "Path": "/open/v1/spaces/{spaceId}/permission-groups/{groupId}/usage",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 133,
+    "Method": "GET",
+    "Path": "/open/v1/spaces/{spaceId}/permission-groups/{groupId}/historical-usage",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 134,
+    "Method": "GET",
+    "Path": "/open/v1/spaces/{spaceId}/user-group-departments",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 135,
+    "Method": "GET",
+    "Path": "/open/v1/spaces/{spaceId}/system-user-group-departments",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 136,
+    "Method": "PUT",
+    "Path": "/open/v1/spaces/{spaceId}/system-user-group-departments",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 137,
+    "Method": "GET",
+    "Path": "/open/v1/spaces/{spaceId}/user-groups",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 138,
+    "Method": "POST",
+    "Path": "/open/v1/spaces/{spaceId}/user-groups",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 139,
+    "Method": "GET",
+    "Path": "/open/v1/spaces/{spaceId}/user-groups/{groupId}",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 140,
+    "Method": "PUT",
+    "Path": "/open/v1/spaces/{spaceId}/user-groups/{groupId}",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 141,
+    "Method": "GET",
+    "Path": "/open/v1/spaces/{spaceId}/business-lines",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 142,
+    "Method": "PUT",
+    "Path": "/open/v1/spaces/{spaceId}/business-lines",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 143,
+    "Method": "GET",
+    "Path": "/open/v1/spaces/{spaceId}/business-lines/{businessLineId}/node-grants",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 144,
+    "Method": "PUT",
+    "Path": "/open/v1/spaces/{spaceId}/business-lines/{businessLineId}/node-grants",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 145,
+    "Method": "PUT",
+    "Path": "/open/v1/spaces/{spaceId}/members/{memberId}",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 146,
+    "Method": "DELETE",
+    "Path": "/open/v1/spaces/{spaceId}/members/{memberId}",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 147,
+    "Method": "GET",
+    "Path": "/open/v1/spaces/{spaceId}/audit",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 148,
+    "Method": "GET",
+    "Path": "/open/v1/spaces/{spaceId}/audit/{eventId}",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 149,
+    "Method": "GET",
+    "Path": "/open/v1/spaces/{spaceId}/cross-space-relations",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 150,
+    "Method": "POST",
+    "Path": "/open/v1/spaces/{spaceId}/cross-space-relations",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 151,
+    "Method": "POST",
+    "Path": "/open/v1/spaces/{spaceId}/cross-space-relations/{relationId}:accept",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 152,
+    "Method": "POST",
+    "Path": "/open/v1/spaces/{spaceId}/cross-space-relations/{relationId}:revoke",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 153,
+    "Method": "GET",
+    "Path": "/open/v1/spaces/{spaceId}/cross-space-relations/{relationId}/sync",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 154,
+    "Method": "GET",
+    "Path": "/open/v1/spaces/{spaceId}/cross-space-relations/{relationId}/sync/{direction}/runs",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 155,
+    "Method": "GET",
+    "Path": "/open/v1/spaces/{spaceId}/cross-space-relations/{relationId}/sync/flows",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 156,
+    "Method": "PUT",
+    "Path": "/open/v1/spaces/{spaceId}/cross-space-relations/{relationId}/sync/{direction}/flow-grant",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 157,
+    "Method": "PUT",
+    "Path": "/open/v1/spaces/{spaceId}/cross-space-relations/{relationId}/sync/{direction}/flow-rules",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 158,
+    "Method": "GET",
+    "Path": "/open/v1/spaces/{spaceId}/cross-space-relations/{relationId}/sync/nodes",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 159,
+    "Method": "PUT",
+    "Path": "/open/v1/spaces/{spaceId}/cross-space-relations/{relationId}/sync/{direction}/node-grant",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 160,
+    "Method": "PUT",
+    "Path": "/open/v1/spaces/{spaceId}/cross-space-relations/{relationId}/sync/{direction}/node-rules",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 161,
+    "Method": "PUT",
+    "Path": "/open/v1/spaces/{spaceId}/cross-space-relations/{relationId}/sync/{direction}/grant",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 162,
+    "Method": "PUT",
+    "Path": "/open/v1/spaces/{spaceId}/cross-space-relations/{relationId}/sync/{direction}/rule",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 163,
+    "Method": "GET",
+    "Path": "/open/v1/projects",
+    "Credentials": 14,
+    "ApplicationScopes": [
+      [
+        "projects:read"
+      ]
+    ],
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 164,
+    "Method": "POST",
+    "Path": "/open/v1/projects",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 165,
+    "Method": "GET",
+    "Path": "/open/v1/projects/recycle-bin",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 166,
+    "Method": "GET",
+    "Path": "/open/v1/projects/{projectId}/lifecycle",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 167,
+    "Method": "DELETE",
+    "Path": "/open/v1/projects/{projectId}",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 168,
+    "Method": "POST",
+    "Path": "/open/v1/projects/recycle-bin/{projectId}:restore",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 169,
+    "Method": "POST",
+    "Path": "/open/v1/projects:preview",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 170,
+    "Method": "GET",
+    "Path": "/open/v1/projects/{projectId}/configuration",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 171,
+    "Method": "GET",
+    "Path": "/open/v1/projects/{projectId}/business-lines",
+    "Credentials": 14,
+    "ApplicationScopes": [
+      [
+        "work_items:read"
+      ]
+    ],
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 172,
+    "Method": "PUT",
+    "Path": "/open/v1/projects/{projectId}/configuration",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 173,
+    "Method": "GET",
+    "Path": "/open/v1/projects/{projectId}/configuration-audit",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 174,
+    "Method": "GET",
+    "Path": "/open/v1/projects/{projectId}/configuration-audit/{eventId}",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 175,
+    "Method": "GET",
+    "Path": "/open/v1/projects/{projectId}/definition-draft",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 176,
+    "Method": "PUT",
+    "Path": "/open/v1/projects/{projectId}/definition-draft",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 177,
+    "Method": "POST",
+    "Path": "/open/v1/projects/{projectId}/definition-draft:preview",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 178,
+    "Method": "POST",
+    "Path": "/open/v1/projects/{projectId}/definition-draft:simulate",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 179,
+    "Method": "POST",
+    "Path": "/open/v1/projects/{projectId}/definition-draft:publish",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 180,
+    "Method": "GET",
+    "Path": "/open/v1/projects/{projectId}/definition-releases",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 181,
+    "Method": "GET",
+    "Path": "/open/v1/projects/{projectId}/definition-releases/{definitionRevision}",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 182,
+    "Method": "GET",
+    "Path": "/open/v1/projects/{projectId}/definition-releases/{definitionRevision}/workflow-upgrade",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 183,
+    "Method": "POST",
+    "Path": "/open/v1/projects/{projectId}/definition-releases:compare",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 184,
+    "Method": "POST",
+    "Path": "/open/v1/projects/{projectId}/definition-releases/{definitionRevision}:restore-draft",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 185,
+    "Method": "GET",
+    "Path": "/open/v1/projects/{projectId}/work-item-type-reuses",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 186,
+    "Method": "POST",
+    "Path": "/open/v1/projects/{projectId}/work-item-type-reuses",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 187,
+    "Method": "POST",
+    "Path": "/open/v1/projects/{projectId}/work-item-type-reuses/{reuseId}:approve",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 188,
+    "Method": "POST",
+    "Path": "/open/v1/projects/{projectId}/work-item-type-reuses/{reuseId}:detach",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 189,
+    "Method": "GET",
+    "Path": "/open/v1/spaces/{spaceId}/incoming-work-item-type-reuses",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 190,
+    "Method": "GET",
+    "Path": "/open/v1/projects/{projectId}/role-default-bindings",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 191,
+    "Method": "PUT",
+    "Path": "/open/v1/projects/{projectId}/role-default-bindings",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 192,
+    "Method": "GET",
+    "Path": "/open/v1/projects/{projectId}/cross-space-field-bindings",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 193,
+    "Method": "PUT",
+    "Path": "/open/v1/projects/{projectId}/cross-space-field-bindings",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 194,
+    "Method": "GET",
+    "Path": "/open/v1/projects/{projectId}/cross-project-date-rule-bindings",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 195,
+    "Method": "PUT",
+    "Path": "/open/v1/projects/{projectId}/cross-project-date-rule-bindings",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 196,
+    "Method": "GET",
+    "Path": "/open/v1/projects/{projectId}/record-types/{typeId}/cross-space-fields/{fieldId}/candidates",
+    "Credentials": 14,
+    "ApplicationScopes": [
+      [
+        "work_items:read",
+        "work_items:write"
+      ]
+    ],
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 197,
+    "Method": "POST",
+    "Path": "/open/v1/projects/{projectId}/record-types/{typeId}/cross-space-fields/{fieldId}/candidates",
+    "Credentials": 14,
+    "ApplicationScopes": [
+      [
+        "work_items:read",
+        "work_items:write"
+      ]
+    ],
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 198,
+    "Method": "GET",
+    "Path": "/open/v1/projects/{projectId}/template-capture-preview",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 199,
+    "Method": "GET",
+    "Path": "/open/v1/templates",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 200,
+    "Method": "POST",
+    "Path": "/open/v1/templates",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 201,
+    "Method": "GET",
+    "Path": "/open/v1/templates/recycle-bin",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 202,
+    "Method": "DELETE",
+    "Path": "/open/v1/templates/{templateId}",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 203,
+    "Method": "POST",
+    "Path": "/open/v1/templates/recycle-bin/{templateId}:restore",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 204,
+    "Method": "GET",
+    "Path": "/open/v1/templates/drafts",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 205,
+    "Method": "GET",
+    "Path": "/open/v1/templates/{templateId}/draft",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 206,
+    "Method": "PUT",
+    "Path": "/open/v1/templates/{templateId}/draft",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 207,
+    "Method": "POST",
+    "Path": "/open/v1/templates/{templateId}/draft:preview-template-import",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 208,
+    "Method": "POST",
+    "Path": "/open/v1/templates/{templateId}/draft:import-template",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 209,
+    "Method": "POST",
+    "Path": "/open/v1/templates/{templateId}/draft:validate",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 210,
+    "Method": "POST",
+    "Path": "/open/v1/templates/{templateId}/draft:simulate",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 211,
+    "Method": "POST",
+    "Path": "/open/v1/templates/{templateId}/draft:publish",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 212,
+    "Method": "GET",
+    "Path": "/open/v1/templates/{templateId}/releases",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 213,
+    "Method": "GET",
+    "Path": "/open/v1/templates/{templateId}/releases/{revision}",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 214,
+    "Method": "GET",
+    "Path": "/open/v1/templates/{templateId}/upgrade-projects",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 215,
+    "Method": "POST",
+    "Path": "/open/v1/templates/{templateId}/upgrade-projects:preview",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 216,
+    "Method": "POST",
+    "Path": "/open/v1/templates/{templateId}/upgrade-projects:apply",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 217,
+    "Method": "GET",
+    "Path": "/open/v1/projects/{projectId}/workspace",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 218,
+    "Method": "GET",
+    "Path": "/open/v1/projects/{projectId}/members",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 219,
+    "Method": "POST",
+    "Path": "/open/v1/projects/{projectId}/permissions:preview",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 220,
+    "Method": "GET",
+    "Path": "/open/v1/projects/{projectId}/permission-groups",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 221,
+    "Method": "GET",
+    "Path": "/open/v1/projects/{projectId}/member-candidates",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 222,
+    "Method": "PUT",
+    "Path": "/open/v1/projects/{projectId}/members/{memberId}",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 223,
+    "Method": "DELETE",
+    "Path": "/open/v1/projects/{projectId}/members/{memberId}",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 224,
+    "Method": "GET",
+    "Path": "/open/v1/projects/{projectId}/views",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 225,
+    "Method": "GET",
+    "Path": "/open/v1/projects/{projectId}/view-recycle-bin",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 226,
+    "Method": "POST",
+    "Path": "/open/v1/projects/{projectId}/view-recycle-bin/{viewId}:restore",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 227,
+    "Method": "POST",
+    "Path": "/open/v1/projects/{projectId}/views",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 228,
+    "Method": "GET",
+    "Path": "/open/v1/projects/{projectId}/views/{viewId}",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 229,
+    "Method": "PUT",
+    "Path": "/open/v1/projects/{projectId}/views/{viewId}",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 230,
+    "Method": "GET",
+    "Path": "/open/v1/projects/{projectId}/views/{viewId}/access",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 231,
+    "Method": "PUT",
+    "Path": "/open/v1/projects/{projectId}/views/{viewId}/access",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 232,
+    "Method": "PATCH",
+    "Path": "/open/v1/projects/{projectId}/views/{viewId}/fixed-membership",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 233,
+    "Method": "DELETE",
+    "Path": "/open/v1/projects/{projectId}/views/{viewId}",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 234,
+    "Method": "GET",
+    "Path": "/open/v1/projects/{projectId}/views/{viewId}/charts",
+    "Credentials": 14,
+    "ApplicationScopes": [
+      [
+        "work_items:read"
+      ]
+    ],
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 235,
+    "Method": "POST",
+    "Path": "/open/v1/projects/{projectId}/views/{viewId}/charts",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 236,
+    "Method": "GET",
+    "Path": "/open/v1/projects/{projectId}/views/{viewId}/charts/recycle-bin",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 237,
+    "Method": "GET",
+    "Path": "/open/v1/projects/{projectId}/views/{viewId}/charts/{chartId}",
+    "Credentials": 14,
+    "ApplicationScopes": [
+      [
+        "work_items:read"
+      ]
+    ],
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 238,
+    "Method": "PUT",
+    "Path": "/open/v1/projects/{projectId}/views/{viewId}/charts/{chartId}",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 239,
+    "Method": "DELETE",
+    "Path": "/open/v1/projects/{projectId}/views/{viewId}/charts/{chartId}",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 240,
+    "Method": "POST",
+    "Path": "/open/v1/projects/{projectId}/views/{viewId}/charts/{chartId}:restore",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 241,
+    "Method": "POST",
+    "Path": "/open/v1/projects/{projectId}/views/{viewId}/charts/{chartId}:query",
+    "Credentials": 14,
+    "ApplicationScopes": [
+      [
+        "work_items:read"
+      ]
+    ],
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 242,
+    "Method": "POST",
+    "Path": "/open/v1/projects/{projectId}/views/{viewId}/charts/{chartId}:drilldown",
+    "Credentials": 14,
+    "ApplicationScopes": [
+      [
+        "work_items:read"
+      ]
+    ],
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 243,
+    "Method": "GET",
+    "Path": "/open/v1/projects/{projectId}/metric-boards",
+    "Credentials": 14,
+    "ApplicationScopes": [
+      [
+        "work_items:read"
+      ]
+    ],
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 244,
+    "Method": "POST",
+    "Path": "/open/v1/projects/{projectId}/metric-boards",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 245,
+    "Method": "GET",
+    "Path": "/open/v1/projects/{projectId}/metric-boards/recycle-bin",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 246,
+    "Method": "GET",
+    "Path": "/open/v1/spaces/{spaceId}/metric-boards",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 247,
+    "Method": "POST",
+    "Path": "/open/v1/spaces/{spaceId}/metric-boards",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 248,
+    "Method": "GET",
+    "Path": "/open/v1/spaces/{spaceId}/metric-boards/recycle-bin",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 249,
+    "Method": "GET",
+    "Path": "/open/v1/metric-boards/{boardId}",
+    "Credentials": 14,
+    "ApplicationScopes": [
+      [
+        "work_items:read"
+      ]
+    ],
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 250,
+    "Method": "PUT",
+    "Path": "/open/v1/metric-boards/{boardId}",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 251,
+    "Method": "DELETE",
+    "Path": "/open/v1/metric-boards/{boardId}",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 252,
+    "Method": "POST",
+    "Path": "/open/v1/metric-boards/{boardId}:restore",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 253,
+    "Method": "GET",
+    "Path": "/open/v1/metric-boards/{boardId}/access",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 254,
+    "Method": "PUT",
+    "Path": "/open/v1/metric-boards/{boardId}/access",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 255,
+    "Method": "GET",
+    "Path": "/open/v1/metric-boards/{boardId}/charts",
+    "Credentials": 14,
+    "ApplicationScopes": [
+      [
+        "work_items:read"
+      ]
+    ],
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 256,
+    "Method": "POST",
+    "Path": "/open/v1/metric-boards/{boardId}/charts",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 257,
+    "Method": "GET",
+    "Path": "/open/v1/metric-boards/{boardId}/charts/recycle-bin",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 258,
+    "Method": "GET",
+    "Path": "/open/v1/metric-boards/{boardId}/charts/{chartId}",
+    "Credentials": 14,
+    "ApplicationScopes": [
+      [
+        "work_items:read"
+      ]
+    ],
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 259,
+    "Method": "PUT",
+    "Path": "/open/v1/metric-boards/{boardId}/charts/{chartId}",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 260,
+    "Method": "DELETE",
+    "Path": "/open/v1/metric-boards/{boardId}/charts/{chartId}",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 261,
+    "Method": "POST",
+    "Path": "/open/v1/metric-boards/{boardId}/charts/{chartId}:restore",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 262,
+    "Method": "POST",
+    "Path": "/open/v1/metric-boards/{boardId}/charts/{chartId}:query",
+    "Credentials": 14,
+    "ApplicationScopes": [
+      [
+        "work_items:read"
+      ]
+    ],
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 263,
+    "Method": "POST",
+    "Path": "/open/v1/metric-boards/{boardId}/charts/{chartId}:drilldown",
+    "Credentials": 14,
+    "ApplicationScopes": [
+      [
+        "work_items:read"
+      ]
+    ],
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 264,
+    "Method": "POST",
+    "Path": "/open/v1/metric-chart-snapshots:refresh",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 265,
+    "Method": "POST",
+    "Path": "/open/v1/metric-chart-snapshots:history",
+    "Credentials": 14,
+    "ApplicationScopes": [
+      [
+        "work_items:read"
+      ]
+    ],
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 266,
+    "Method": "GET",
+    "Path": "/open/v1/metric-chart-snapshots/{snapshotId}",
+    "Credentials": 14,
+    "ApplicationScopes": [
+      [
+        "work_items:read"
+      ]
+    ],
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 267,
+    "Method": "POST",
+    "Path": "/open/v1/metric-charts:export",
+    "Credentials": 14,
+    "ApplicationScopes": [
+      [
+        "work_items:read"
+      ]
+    ],
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 268,
+    "Method": "GET",
+    "Path": "/open/v1/projects/{projectId}/task-templates",
+    "Credentials": 14,
+    "ApplicationScopes": [
+      [
+        "work_items:read"
+      ]
+    ],
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 269,
+    "Method": "POST",
+    "Path": "/open/v1/projects/{projectId}/records/{recordId}/task-templates/{templateId}:apply",
+    "Credentials": 14,
+    "ApplicationScopes": [
+      [
+        "work_items:write"
+      ]
+    ],
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 270,
+    "Method": "POST",
+    "Path": "/open/v1/projects/{projectId}/records/{recordId}/task-templates/{templateId}:preview-schedule",
+    "Credentials": 14,
+    "ApplicationScopes": [
+      [
+        "work_items:write"
+      ]
+    ],
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 271,
+    "Method": "GET",
+    "Path": "/open/v1/projects/{projectId}/records/{recordId}/plan",
+    "Credentials": 14,
+    "ApplicationScopes": [
+      [
+        "work_items:read"
+      ]
+    ],
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 272,
+    "Method": "PUT",
+    "Path": "/open/v1/projects/{projectId}/records/{recordId}/plan",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 273,
+    "Method": "GET",
+    "Path": "/open/v1/projects/{projectId}/records/{recordId}/nodes/{nodeId}/personal-plan",
+    "Credentials": 14,
+    "ApplicationScopes": [
+      [
+        "work_items:read"
+      ]
+    ],
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 274,
+    "Method": "PUT",
+    "Path": "/open/v1/projects/{projectId}/records/{recordId}/nodes/{nodeId}/personal-plan",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 275,
+    "Method": "GET",
+    "Path": "/open/v1/projects/{projectId}/records/{recordId}/nodes/{nodeId}/tasks",
+    "Credentials": 14,
+    "ApplicationScopes": [
+      [
+        "work_items:read"
+      ]
+    ],
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 276,
+    "Method": "GET",
+    "Path": "/open/v1/projects/{projectId}/records/{recordId}/tasks/{taskId}/node",
+    "Credentials": 14,
+    "ApplicationScopes": [
+      [
+        "work_items:read"
+      ]
+    ],
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 277,
+    "Method": "PUT",
+    "Path": "/open/v1/projects/{projectId}/records/{recordId}/tasks/{taskId}/node",
+    "Credentials": 14,
+    "ApplicationScopes": [
+      [
+        "work_items:read",
+        "work_items:write"
+      ]
+    ],
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 278,
+    "Method": "PUT",
+    "Path": "/open/v1/projects/{projectId}/records/{recordId}/plan/date-rules",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 279,
+    "Method": "PATCH",
+    "Path": "/open/v1/projects/{projectId}/records/{recordId}/plan/task-dependencies/{taskId}",
+    "Credentials": 14,
+    "ApplicationScopes": [
+      [
+        "work_items:read",
+        "work_items:write"
+      ]
+    ],
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 280,
+    "Method": "PATCH",
+    "Path": "/open/v1/projects/{projectId}/records/{recordId}/plan/activity-dependencies",
+    "Credentials": 14,
+    "ApplicationScopes": [
+      [
+        "work_items:read",
+        "work_items:write"
+      ]
+    ],
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 281,
+    "Method": "GET",
+    "Path": "/open/v1/projects/{projectId}/records/{recordId}/plan/activity-revision",
+    "Credentials": 14,
+    "ApplicationScopes": [
+      [
+        "work_items:read"
+      ]
+    ],
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 282,
+    "Method": "GET",
+    "Path": "/open/v1/projects/{projectId}/records/{recordId}/plan/cross-project-dependencies",
+    "Credentials": 14,
+    "ApplicationScopes": [
+      [
+        "work_items:read"
+      ]
+    ],
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 283,
+    "Method": "PATCH",
+    "Path": "/open/v1/projects/{projectId}/records/{recordId}/plan/cross-project-dependencies",
+    "Credentials": 14,
+    "ApplicationScopes": [
+      [
+        "work_items:read",
+        "work_items:write"
+      ]
+    ],
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 284,
+    "Method": "GET",
+    "Path": "/open/v1/projects/{projectId}/records/{recordId}/plan/cross-project-date-rules",
+    "Credentials": 14,
+    "ApplicationScopes": [
+      [
+        "work_items:read"
+      ]
+    ],
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 285,
+    "Method": "PATCH",
+    "Path": "/open/v1/projects/{projectId}/records/{recordId}/plan/cross-project-date-rules",
+    "Credentials": 14,
+    "ApplicationScopes": [
+      [
+        "work_items:read",
+        "work_items:write"
+      ]
+    ],
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 286,
+    "Method": "POST",
+    "Path": "/open/v1/projects/{projectId}/records/{recordId}/plan/cross-project-date-rules:apply-presets",
+    "Credentials": 14,
+    "ApplicationScopes": [
+      [
+        "work_items:read",
+        "work_items:write"
+      ]
+    ],
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 287,
+    "Method": "POST",
+    "Path": "/open/v1/projects/{projectId}/records/{recordId}/plan/cross-project-date-rules/pending:apply",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 288,
+    "Method": "POST",
+    "Path": "/open/v1/cross-project-plan-schedules:preview",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 289,
+    "Method": "POST",
+    "Path": "/open/v1/cross-project-plan-schedules:apply",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 290,
+    "Method": "POST",
+    "Path": "/open/v1/cross-project-plan-schedules:undo",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 291,
+    "Method": "GET",
+    "Path": "/open/v1/projects/{projectId}/records/{recordId}/plan/schedule-scope",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 292,
+    "Method": "POST",
+    "Path": "/open/v1/projects/{projectId}/records/{recordId}/plan/schedule:preview",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 293,
+    "Method": "POST",
+    "Path": "/open/v1/projects/{projectId}/records/{recordId}/plan/schedule:apply",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 294,
+    "Method": "POST",
+    "Path": "/open/v1/projects/{projectId}/records/{recordId}/plan/schedule:undo",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 295,
+    "Method": "GET",
+    "Path": "/open/v1/projects/{projectId}/records/{recordId}/plan/draft",
+    "Credentials": 14,
+    "ApplicationScopes": [
+      [
+        "work_items:read"
+      ]
+    ],
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 296,
+    "Method": "PATCH",
+    "Path": "/open/v1/projects/{projectId}/records/{recordId}/plan/draft",
+    "Credentials": 14,
+    "ApplicationScopes": [
+      [
+        "work_items:read",
+        "work_items:write"
+      ]
+    ],
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 297,
+    "Method": "POST",
+    "Path": "/open/v1/projects/{projectId}/records/{recordId}/plan/draft:reset",
+    "Credentials": 14,
+    "ApplicationScopes": [
+      [
+        "work_items:read",
+        "work_items:write"
+      ]
+    ],
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 298,
+    "Method": "POST",
+    "Path": "/open/v1/projects/{projectId}/records/{recordId}/plan/draft:preview",
+    "Credentials": 14,
+    "ApplicationScopes": [
+      [
+        "work_items:read",
+        "work_items:write"
+      ]
+    ],
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 299,
+    "Method": "POST",
+    "Path": "/open/v1/projects/{projectId}/records/{recordId}/plan/draft:publish",
+    "Credentials": 14,
+    "ApplicationScopes": [
+      [
+        "work_items:read",
+        "work_items:write"
+      ]
+    ],
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 300,
+    "Method": "GET",
+    "Path": "/open/v1/projects/{projectId}/records/{recordId}/plan/baselines",
+    "Credentials": 14,
+    "ApplicationScopes": [
+      [
+        "work_items:read"
+      ]
+    ],
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 301,
+    "Method": "POST",
+    "Path": "/open/v1/projects/{projectId}/records/{recordId}/plan/baselines",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 302,
+    "Method": "GET",
+    "Path": "/open/v1/projects/{projectId}/records/{recordId}/plan/baselines/{baselineId}",
+    "Credentials": 14,
+    "ApplicationScopes": [
+      [
+        "work_items:read"
+      ]
+    ],
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 303,
+    "Method": "PATCH",
+    "Path": "/open/v1/projects/{projectId}/records/{recordId}/plan/baselines/{baselineId}",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 304,
+    "Method": "DELETE",
+    "Path": "/open/v1/projects/{projectId}/records/{recordId}/plan/baselines/{baselineId}",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 305,
+    "Method": "POST",
+    "Path": "/open/v1/projects/{projectId}/records/{recordId}/plan/baselines:compare",
+    "Credentials": 14,
+    "ApplicationScopes": [
+      [
+        "work_items:read"
+      ]
+    ],
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 306,
+    "Method": "POST",
+    "Path": "/open/v1/projects/{projectId}/plan-baselines:batch-create",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 307,
+    "Method": "POST",
+    "Path": "/open/v1/projects/{projectId}/records",
+    "Credentials": 14,
+    "ApplicationScopes": [
+      [
+        "work_items:read",
+        "work_items:write"
+      ]
+    ],
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 308,
+    "Method": "GET",
+    "Path": "/open/v1/projects/{projectId}/records",
+    "Credentials": 14,
+    "ApplicationScopes": [
+      [
+        "work_items:read"
+      ]
+    ],
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 309,
+    "Method": "POST",
+    "Path": "/open/v1/projects/{projectId}/records:query",
+    "Credentials": 14,
+    "ApplicationScopes": [
+      [
+        "work_items:read"
+      ]
+    ],
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 310,
+    "Method": "POST",
+    "Path": "/open/v1/projects/{projectId}/views/{viewId}/records:query-tree",
+    "Credentials": 14,
+    "ApplicationScopes": [
+      [
+        "work_items:read"
+      ]
+    ],
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 311,
+    "Method": "POST",
+    "Path": "/open/v1/projects/{projectId}/views/{viewId}/records:query-schedule",
+    "Credentials": 14,
+    "ApplicationScopes": [
+      [
+        "work_items:read"
+      ]
+    ],
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 312,
+    "Method": "POST",
+    "Path": "/open/v1/records:query",
+    "Credentials": 14,
+    "ApplicationScopes": [
+      [
+        "work_items:read"
+      ]
+    ],
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 313,
+    "Method": "POST",
+    "Path": "/open/v1/search",
+    "Credentials": 14,
+    "ApplicationScopes": [
+      [
+        "work_items:read"
+      ],
+      [
+        "projects:read"
+      ]
+    ],
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 314,
+    "Method": "GET",
+    "Path": "/open/v1/search:suggest",
+    "Credentials": 14,
+    "ApplicationScopes": [
+      [
+        "work_items:read"
+      ],
+      [
+        "projects:read"
+      ]
+    ],
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 315,
+    "Method": "POST",
+    "Path": "/open/v1/projects/{projectId}/records/batch-update:preview",
+    "Credentials": 14,
+    "ApplicationScopes": [
+      [
+        "work_items:read",
+        "work_items:write"
+      ]
+    ],
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 316,
+    "Method": "POST",
+    "Path": "/open/v1/projects/{projectId}/records/batch-update:apply",
+    "Credentials": 14,
+    "ApplicationScopes": [
+      [
+        "work_items:read",
+        "work_items:write"
+      ]
+    ],
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 317,
+    "Method": "POST",
+    "Path": "/open/v1/projects/{projectId}/records/batch-transition:preview",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 318,
+    "Method": "POST",
+    "Path": "/open/v1/projects/{projectId}/records/batch-transition:apply",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 319,
+    "Method": "POST",
+    "Path": "/open/v1/projects/{projectId}/records/batch-node-action:preview",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 320,
+    "Method": "POST",
+    "Path": "/open/v1/projects/{projectId}/records/batch-node-action:apply",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 321,
+    "Method": "POST",
+    "Path": "/open/v1/projects/{projectId}/records/batch-lifecycle:preview",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 322,
+    "Method": "POST",
+    "Path": "/open/v1/projects/{projectId}/records/batch-lifecycle:apply",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 323,
+    "Method": "POST",
+    "Path": "/open/v1/projects/{projectId}/records:export",
+    "Credentials": 14,
+    "ApplicationScopes": [
+      [
+        "work_items:read"
+      ]
+    ],
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 324,
+    "Method": "GET",
+    "Path": "/open/v1/projects/{projectId}/record-import-template",
+    "Credentials": 14,
+    "ApplicationScopes": [
+      [
+        "work_items:write"
+      ]
+    ],
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 325,
+    "Method": "POST",
+    "Path": "/open/v1/projects/{projectId}/record-imports",
+    "Credentials": 14,
+    "ApplicationScopes": [
+      [
+        "work_items:write"
+      ]
+    ],
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 326,
+    "Method": "GET",
+    "Path": "/open/v1/projects/{projectId}/record-imports/{importId}",
+    "Credentials": 14,
+    "ApplicationScopes": [
+      [
+        "work_items:write"
+      ]
+    ],
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 327,
+    "Method": "PUT",
+    "Path": "/open/v1/projects/{projectId}/record-imports/{importId}/mapping",
+    "Credentials": 14,
+    "ApplicationScopes": [
+      [
+        "work_items:write"
+      ]
+    ],
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 328,
+    "Method": "POST",
+    "Path": "/open/v1/projects/{projectId}/record-imports/{importId}:preview",
+    "Credentials": 14,
+    "ApplicationScopes": [
+      [
+        "work_items:write"
+      ]
+    ],
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 329,
+    "Method": "POST",
+    "Path": "/open/v1/projects/{projectId}/record-imports/{importId}:apply",
+    "Credentials": 14,
+    "ApplicationScopes": [
+      [
+        "work_items:write"
+      ]
+    ],
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 330,
+    "Method": "POST",
+    "Path": "/open/v1/projects/{projectId}/record-imports/{importId}:cancel",
+    "Credentials": 14,
+    "ApplicationScopes": [
+      [
+        "work_items:write"
+      ]
+    ],
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 331,
+    "Method": "GET",
+    "Path": "/open/v1/projects/{projectId}/record-imports/{importId}/errors",
+    "Credentials": 14,
+    "ApplicationScopes": [
+      [
+        "work_items:write"
+      ]
+    ],
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 332,
+    "Method": "POST",
+    "Path": "/open/v1/projects/{projectId}/records/workflow-migrations:preview",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 333,
+    "Method": "POST",
+    "Path": "/open/v1/projects/{projectId}/records/workflow-migrations:apply",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 334,
+    "Method": "GET",
+    "Path": "/open/v1/projects/{projectId}/record-schema",
+    "Credentials": 14,
+    "ApplicationScopes": [
+      [
+        "work_items:read"
+      ]
+    ],
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 335,
+    "Method": "GET",
+    "Path": "/open/v1/projects/{projectId}/workload-source-options",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 336,
+    "Method": "GET",
+    "Path": "/open/v1/projects/{projectId}/record-types/{typeId}/create-form",
+    "Credentials": 14,
+    "ApplicationScopes": [
+      [
+        "work_items:write"
+      ]
+    ],
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 337,
+    "Method": "GET",
+    "Path": "/open/v1/projects/{projectId}/records/archived",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 338,
+    "Method": "GET",
+    "Path": "/open/v1/projects/{projectId}/records/{recordId}",
+    "Credentials": 14,
+    "ApplicationScopes": [
+      [
+        "work_items:read"
+      ]
+    ],
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 339,
+    "Method": "GET",
+    "Path": "/open/v1/projects/{projectId}/records/{recordId}/cross-space-links",
+    "Credentials": 14,
+    "ApplicationScopes": [
+      [
+        "work_items:read"
+      ]
+    ],
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 340,
+    "Method": "GET",
+    "Path": "/open/v1/projects/{projectId}/records/{recordId}/cross-space-related-view-create-options",
+    "Credentials": 14,
+    "ApplicationScopes": [
+      [
+        "work_items:read",
+        "work_items:write"
+      ]
+    ],
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 341,
+    "Method": "POST",
+    "Path": "/open/v1/projects/{projectId}/records/{recordId}/cross-space-links",
+    "Credentials": 14,
+    "ApplicationScopes": [
+      [
+        "work_items:write"
+      ]
+    ],
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 342,
+    "Method": "DELETE",
+    "Path": "/open/v1/projects/{projectId}/records/{recordId}/cross-space-links/{linkId}",
+    "Credentials": 14,
+    "ApplicationScopes": [
+      [
+        "work_items:write"
+      ]
+    ],
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 343,
+    "Method": "GET",
+    "Path": "/open/v1/projects/{projectId}/records/{recordId}/cross-space-link-candidates",
+    "Credentials": 14,
+    "ApplicationScopes": [
+      [
+        "work_items:read"
+      ]
+    ],
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 344,
+    "Method": "POST",
+    "Path": "/open/v1/projects/{projectId}/file-uploads",
+    "Credentials": 14,
+    "ApplicationScopes": [
+      [
+        "work_items:write"
+      ]
+    ],
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 345,
+    "Method": "POST",
+    "Path": "/open/v1/projects/{projectId}/file-uploads:batch",
+    "Credentials": 14,
+    "ApplicationScopes": [
+      [
+        "work_items:write"
+      ]
+    ],
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 346,
+    "Method": "GET",
+    "Path": "/open/v1/projects/{projectId}/file-uploads/{uploadId}",
+    "Credentials": 14,
+    "ApplicationScopes": [
+      [
+        "work_items:write"
+      ]
+    ],
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 347,
+    "Method": "DELETE",
+    "Path": "/open/v1/projects/{projectId}/file-uploads/{uploadId}",
+    "Credentials": 14,
+    "ApplicationScopes": [
+      [
+        "work_items:write"
+      ]
+    ],
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 348,
+    "Method": "POST",
+    "Path": "/open/v1/projects/{projectId}/file-uploads/{uploadId}:sign-parts",
+    "Credentials": 14,
+    "ApplicationScopes": [
+      [
+        "work_items:write"
+      ]
+    ],
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 349,
+    "Method": "POST",
+    "Path": "/open/v1/projects/{projectId}/file-uploads/{uploadId}:complete",
+    "Credentials": 14,
+    "ApplicationScopes": [
+      [
+        "work_items:write"
+      ]
+    ],
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 350,
+    "Method": "GET",
+    "Path": "/open/v1/projects/{projectId}/records/{recordId}/attachments/{attachmentId}",
+    "Credentials": 14,
+    "ApplicationScopes": [
+      [
+        "work_items:read"
+      ]
+    ],
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 351,
+    "Method": "PATCH",
+    "Path": "/open/v1/projects/{projectId}/records/{recordId}",
+    "Credentials": 14,
+    "ApplicationScopes": [
+      [
+        "work_items:read",
+        "work_items:write"
+      ]
+    ],
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 352,
+    "Method": "DELETE",
+    "Path": "/open/v1/projects/{projectId}/records/{recordId}",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 353,
+    "Method": "GET",
+    "Path": "/open/v1/projects/{projectId}/record-recycle-bin",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 354,
+    "Method": "POST",
+    "Path": "/open/v1/projects/{projectId}/record-recycle-bin/{recordId}:restore",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 355,
+    "Method": "GET",
+    "Path": "/open/v1/projects/{projectId}/records/{recordId}/detail-form",
+    "Credentials": 14,
+    "ApplicationScopes": [
+      [
+        "work_items:read"
+      ]
+    ],
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 356,
+    "Method": "GET",
+    "Path": "/open/v1/projects/{projectId}/records/{recordId}/charts",
+    "Credentials": 14,
+    "ApplicationScopes": [
+      [
+        "work_items:read"
+      ]
+    ],
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 357,
+    "Method": "POST",
+    "Path": "/open/v1/projects/{projectId}/records/{recordId}/charts/{chartId}:query",
+    "Credentials": 14,
+    "ApplicationScopes": [
+      [
+        "work_items:read"
+      ]
+    ],
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 358,
+    "Method": "POST",
+    "Path": "/open/v1/projects/{projectId}/records/{recordId}/charts/{chartId}:drilldown",
+    "Credentials": 14,
+    "ApplicationScopes": [
+      [
+        "work_items:read"
+      ]
+    ],
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 359,
+    "Method": "GET",
+    "Path": "/open/v1/projects/{projectId}/records/{recordId}/rollups",
+    "Credentials": 14,
+    "ApplicationScopes": [
+      [
+        "work_items:read"
+      ]
+    ],
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 360,
+    "Method": "GET",
+    "Path": "/open/v1/projects/{projectId}/records/{recordId}/node-flow",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 361,
+    "Method": "POST",
+    "Path": "/open/v1/projects/{projectId}/records/{recordId}/node-flow/nodes/{nodeId}:act",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 362,
+    "Method": "POST",
+    "Path": "/open/v1/projects/{projectId}/records/{recordId}/node-flow/nodes/{nodeId}:actFromNotification",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 363,
+    "Method": "POST",
+    "Path": "/open/v1/projects/{projectId}/record-node-intents/{intentId}:withdraw",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 364,
+    "Method": "POST",
+    "Path": "/open/v1/projects/{projectId}/records/{recordId}/node-flow/nodes/{nodeId}/review-elements:trim",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 365,
+    "Method": "POST",
+    "Path": "/open/v1/projects/{projectId}/records/{recordId}/node-flow/nodes/{nodeId}/review-elements:add",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 366,
+    "Method": "POST",
+    "Path": "/open/v1/projects/{projectId}/records/{recordId}/node-flow/nodes/{nodeId}/review-issues",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 367,
+    "Method": "GET",
+    "Path": "/open/v1/projects/{projectId}/records/{recordId}/node-flow/nodes/{nodeId}/review-issues",
+    "Credentials": 14,
+    "ApplicationScopes": [
+      [
+        "work_items:read"
+      ]
+    ],
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 368,
+    "Method": "PUT",
+    "Path": "/open/v1/projects/{projectId}/records/{recordId}/node-flow/nodes/{nodeId}/assignees",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 369,
+    "Method": "POST",
+    "Path": "/open/v1/projects/{projectId}/records/{recordId}:archive",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 370,
+    "Method": "POST",
+    "Path": "/open/v1/projects/{projectId}/records/{recordId}:restore",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 371,
+    "Method": "GET",
+    "Path": "/open/v1/projects/{projectId}/records/{recordId}/history",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 372,
+    "Method": "GET",
+    "Path": "/open/v1/projects/{projectId}/records/{recordId}/comments",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 373,
+    "Method": "GET",
+    "Path": "/open/v1/projects/{projectId}/records/{recordId}/followers",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 374,
+    "Method": "PUT",
+    "Path": "/open/v1/projects/{projectId}/records/{recordId}/followers/{memberId}",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 375,
+    "Method": "DELETE",
+    "Path": "/open/v1/projects/{projectId}/records/{recordId}/followers/{memberId}",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 376,
+    "Method": "POST",
+    "Path": "/open/v1/projects/{projectId}/records/{recordId}/comments",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 377,
+    "Method": "GET",
+    "Path": "/open/v1/projects/{projectId}/records/{recordId}/comments/{commentId}",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 378,
+    "Method": "PATCH",
+    "Path": "/open/v1/projects/{projectId}/records/{recordId}/comments/{commentId}",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 379,
+    "Method": "DELETE",
+    "Path": "/open/v1/projects/{projectId}/records/{recordId}/comments/{commentId}",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 380,
+    "Method": "GET",
+    "Path": "/open/v1/projects/{projectId}/records/{recordId}/time-entries",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 381,
+    "Method": "GET",
+    "Path": "/open/v1/projects/{projectId}/records/{recordId}/time-entries/summary",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 382,
+    "Method": "POST",
+    "Path": "/open/v1/projects/{projectId}/records/{recordId}/time-entries",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 383,
+    "Method": "PUT",
+    "Path": "/open/v1/projects/{projectId}/records/{recordId}/time-entries/{entryId}",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 384,
+    "Method": "DELETE",
+    "Path": "/open/v1/projects/{projectId}/records/{recordId}/time-entries/{entryId}",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 385,
+    "Method": "GET",
+    "Path": "/open/v1/projects/{projectId}/records/{recordId}/links",
+    "Credentials": 14,
+    "ApplicationScopes": [
+      [
+        "work_items:read"
+      ]
+    ],
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 386,
+    "Method": "GET",
+    "Path": "/open/v1/projects/{projectId}/records/{recordId}/related-views/{viewId}",
+    "Credentials": 14,
+    "ApplicationScopes": [
+      [
+        "work_items:read"
+      ]
+    ],
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 387,
+    "Method": "POST",
+    "Path": "/open/v1/projects/{projectId}/records/{recordId}/related-views/{viewId}:query",
+    "Credentials": 14,
+    "ApplicationScopes": [
+      [
+        "work_items:read"
+      ]
+    ],
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 388,
+    "Method": "GET",
+    "Path": "/open/v1/projects/{projectId}/records/{recordId}/related-views/{viewId}/settings",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 389,
+    "Method": "PUT",
+    "Path": "/open/v1/projects/{projectId}/records/{recordId}/related-views/{viewId}/settings",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 390,
+    "Method": "POST",
+    "Path": "/open/v1/projects/{projectId}/records/{recordId}/related-views/{viewId}/sources/{viewSourceId}:attach",
+    "Credentials": 14,
+    "ApplicationScopes": [
+      [
+        "work_items:read",
+        "work_items:write"
+      ]
+    ],
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 391,
+    "Method": "POST",
+    "Path": "/open/v1/projects/{projectId}/records/{recordId}/related-views/{viewId}/sources/{viewSourceId}:preview-attach",
+    "Credentials": 14,
+    "ApplicationScopes": [
+      [
+        "work_items:read",
+        "work_items:write"
+      ]
+    ],
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 392,
+    "Method": "GET",
+    "Path": "/open/v1/projects/{projectId}/records/{recordId}/related-views/{viewId}/sources/{viewSourceId}/create-options",
+    "Credentials": 14,
+    "ApplicationScopes": [
+      [
+        "work_items:read",
+        "work_items:write"
+      ]
+    ],
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 393,
+    "Method": "POST",
+    "Path": "/open/v1/projects/{projectId}/records/{recordId}/links",
+    "Credentials": 14,
+    "ApplicationScopes": [
+      [
+        "work_items:read",
+        "work_items:write"
+      ]
+    ],
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 394,
+    "Method": "GET",
+    "Path": "/open/v1/projects/{projectId}/records/{recordId}/link-candidates",
+    "Credentials": 14,
+    "ApplicationScopes": [
+      [
+        "work_items:read",
+        "work_items:write"
+      ]
+    ],
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 395,
+    "Method": "POST",
+    "Path": "/open/v1/projects/{projectId}/links",
+    "Credentials": 14,
+    "ApplicationScopes": [
+      [
+        "work_items:write"
+      ]
+    ],
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 396,
+    "Method": "DELETE",
+    "Path": "/open/v1/projects/{projectId}/links/{relationId}/{sourceId}/{targetId}",
+    "Credentials": 14,
+    "ApplicationScopes": [
+      [
+        "work_items:write"
+      ]
+    ],
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 397,
+    "Method": "POST",
+    "Path": "/open/v1/projects/{projectId}/links/{relationId}:replace",
+    "Credentials": 14,
+    "ApplicationScopes": [
+      [
+        "work_items:write"
+      ]
+    ],
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 398,
+    "Method": "GET",
+    "Path": "/open/v1/projects/{projectId}/automation-templates",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 399,
+    "Method": "GET",
+    "Path": "/open/v1/projects/{projectId}/automation-executors",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 400,
+    "Method": "POST",
+    "Path": "/open/v1/projects/{projectId}/automation-templates/{presetId}:activate",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 401,
+    "Method": "GET",
+    "Path": "/open/v1/projects/{projectId}/automation-rules",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 402,
+    "Method": "GET",
+    "Path": "/open/v1/projects/{projectId}/notification-channels",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 403,
+    "Method": "GET",
+    "Path": "/open/v1/projects/{projectId}/automation-rules/{ruleId}",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 404,
+    "Method": "GET",
+    "Path": "/open/v1/projects/{projectId}/automation-rules/{ruleId}/revisions/{revision}",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 405,
+    "Method": "PUT",
+    "Path": "/open/v1/projects/{projectId}/automation-rules/{ruleId}",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 406,
+    "Method": "DELETE",
+    "Path": "/open/v1/projects/{projectId}/automation-rules/{ruleId}",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 407,
+    "Method": "POST",
+    "Path": "/open/v1/projects/{projectId}/automation-rules/{ruleId}:pause",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 408,
+    "Method": "POST",
+    "Path": "/open/v1/projects/{projectId}/automation-rules/{ruleId}:preview",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 409,
+    "Method": "GET",
+    "Path": "/open/v1/projects/{projectId}/automation-rules/{ruleId}/runs",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 410,
+    "Method": "GET",
+    "Path": "/open/v1/projects/{projectId}/automation-rules/{ruleId}/collection-preview",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 411,
+    "Method": "GET",
+    "Path": "/open/v1/projects/{projectId}/automation-rules/{ruleId}/collection-batches",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": true,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 412,
+    "Method": "POST",
+    "Path": "/open/v1/projects/{projectId}/records/{recordId}/agent-runs",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 413,
+    "Method": "POST",
+    "Path": "/open/v1/projects/{projectId}/agent-runs/{runId}/questions",
+    "Credentials": 1024,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": true
+  },
+  {
+    "Order": 414,
+    "Method": "POST",
+    "Path": "/open/v1/projects/{projectId}/agent-runs/{runId}/questions/{seq}:answer",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 415,
+    "Method": "POST",
+    "Path": "/open/v1/projects/{projectId}/agent-runs/{runId}:cancel",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 416,
+    "Method": "POST",
+    "Path": "/open/v1/projects/{projectId}/agent-runs/{runId}:suspend",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 417,
+    "Method": "POST",
+    "Path": "/open/v1/projects/{projectId}/agent-runs/{runId}:resume",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 418,
+    "Method": "POST",
+    "Path": "/open/v1/projects/{projectId}/agent-runs/{runId}/attempts/{attempt}:confirm-stopped",
+    "Credentials": 2,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 419,
+    "Method": "GET",
+    "Path": "/open/v1/projects/{projectId}/agent-runs",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 420,
+    "Method": "GET",
+    "Path": "/open/v1/projects/{projectId}/agent-runs/{runId}",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 421,
+    "Method": "GET",
+    "Path": "/open/v1/projects/{projectId}/agent-runs/{runId}/activities",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 422,
+    "Method": "GET",
+    "Path": "/open/v1/tenant/agent-runtimes",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 423,
+    "Method": "GET",
+    "Path": "/open/v1/tenant/agent-runtimes/{runtimeId}",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 424,
+    "Method": "GET",
+    "Path": "/open/v1/tenant/agents",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 425,
+    "Method": "GET",
+    "Path": "/open/v1/tenant/agents/{agentId}",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 426,
+    "Method": "GET",
+    "Path": "/open/v1/tenant/agent-limits",
+    "Credentials": 6,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 427,
+    "Method": "POST",
+    "Path": "/open/v1/tenant/agent-runtimes",
+    "Credentials": 2,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 428,
+    "Method": "POST",
+    "Path": "/open/v1/tenant/agent-runtimes/{runtimeId}:rotate",
+    "Credentials": 2,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 429,
+    "Method": "POST",
+    "Path": "/open/v1/tenant/agent-runtimes/{runtimeId}:revoke",
+    "Credentials": 2,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 430,
+    "Method": "PUT",
+    "Path": "/open/v1/tenant/agents/{agentId}",
+    "Credentials": 2,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 431,
+    "Method": "PUT",
+    "Path": "/open/v1/tenant/agent-limits",
+    "Credentials": 2,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 432,
+    "Method": "POST",
+    "Path": "/open/v1/agent-runtime/v1/register",
+    "Credentials": 512,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 433,
+    "Method": "POST",
+    "Path": "/open/v1/agent-runtime/v1/heartbeat",
+    "Credentials": 512,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 434,
+    "Method": "POST",
+    "Path": "/open/v1/agent-runtime/v1/claim",
+    "Credentials": 512,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 435,
+    "Method": "POST",
+    "Path": "/open/v1/agent-runtime/v1/projects/{projectId}/runs/{runId}/attempts/{attempt}/start",
+    "Credentials": 512,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 436,
+    "Method": "POST",
+    "Path": "/open/v1/agent-runtime/v1/projects/{projectId}/runs/{runId}/attempts/{attempt}/token:rotate",
+    "Credentials": 512,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 437,
+    "Method": "POST",
+    "Path": "/open/v1/agent-runtime/v1/projects/{projectId}/runs/{runId}/attempts/{attempt}/heartbeat",
+    "Credentials": 512,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 438,
+    "Method": "POST",
+    "Path": "/open/v1/agent-runtime/v1/projects/{projectId}/runs/{runId}/attempts/{attempt}/activities",
+    "Credentials": 512,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 439,
+    "Method": "POST",
+    "Path": "/open/v1/agent-runtime/v1/projects/{projectId}/runs/{runId}/attempts/{attempt}/usage",
+    "Credentials": 512,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 440,
+    "Method": "POST",
+    "Path": "/open/v1/agent-runtime/v1/projects/{projectId}/runs/{runId}/attempts/{attempt}/finish",
+    "Credentials": 512,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 441,
+    "Method": "POST",
+    "Path": "/open/v1/agent-runtime/v1/projects/{projectId}/runs/{runId}/attempts/{attempt}/stopped",
+    "Credentials": 512,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  },
+  {
+    "Order": 442,
+    "Method": "GET",
+    "Path": "/open/v1/agent-runtime/v1/projects/{projectId}/runs/{runId}/attempts/{attempt}",
+    "Credentials": 512,
+    "ApplicationScopes": null,
+    "AgentRead": false,
+    "AllowsRunBearer": false
+  }
+]

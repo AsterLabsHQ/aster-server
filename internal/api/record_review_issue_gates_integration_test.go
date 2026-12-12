@@ -2,15 +2,15 @@ package api_test
 
 import (
 	"net/http"
-	"ones.local/backend/internal/definitionkit/configengine"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/reviewcontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	domainworkitem "ones.local/backend/internal/domain/workitem"
+	"ones.local/backend/internal/kernel/configengine"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/reviewkit"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 	"slices"
 	"testing"
 )
@@ -62,9 +62,9 @@ func TestReviewIssuesBlockPreviousRoundsAndWakeAutomaticNodesOnPostgres(t *testi
 	}
 	_, err = publishAPITestDefinition(ctx, repo.Definition, definitionActorForAPITest(t, admin), project.ID, configuration)
 	must(t, err)
-	create := func(t *testing.T, kind string) workitemkit.Record {
+	create := func(t *testing.T, kind string) workitemcontract.Record {
 		t.Helper()
-		input := workitemkit.CreateWorkItemInput{Title: kind, TypeID: kind}
+		input := workitemcontract.CreateWorkItemInput{Title: kind, TypeID: kind}
 		if kind == "manual" {
 			input.RoleAssignments = map[string][]string{"owner": {admin.MemberID}}
 		}
@@ -78,11 +78,11 @@ func TestReviewIssuesBlockPreviousRoundsAndWakeAutomaticNodesOnPostgres(t *testi
 		must(t, err)
 		return result
 	}
-	raise := func(t *testing.T, id string) reviewkit.RecordReviewIssue {
+	raise := func(t *testing.T, id string) reviewcontract.RecordReviewIssue {
 		t.Helper()
 		current := flow(t, id)
 		active := requireNodeState(t, current, "review", "active")
-		raised, err := repo.Reviews.RaiseRecordReviewIssue(ctx, reviewTestActor(t, admin), project.ID, id, "review", reviewkit.RaiseRecordReviewIssueInput{
+		raised, err := repo.Reviews.RaiseRecordReviewIssue(ctx, reviewTestActor(t, admin), project.ID, id, "review", reviewcontract.RaiseRecordReviewIssueInput{
 			Title: "Resolve before completion", Revision: active.RaiseReviewIssueRevision, Attempt: active.Attempt,
 		})
 		must(t, err)
@@ -92,7 +92,7 @@ func TestReviewIssuesBlockPreviousRoundsAndWakeAutomaticNodesOnPostgres(t *testi
 		t.Helper()
 		item, err := repo.WorkItems.Record(ctx, workItemActorForAPITest(t, admin), project.ID, id)
 		must(t, err)
-		_, err = updateAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, id, workitemkit.UpdateRecordTxInput{Revision: item.Revision, Status: &status})
+		_, err = updateAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, id, workitemcontract.UpdateRecordTxInput{Revision: item.Revision, Status: &status})
 		must(t, err)
 	}
 	confirm := func(t *testing.T, id string, wantBlock bool) {
@@ -102,7 +102,7 @@ func TestReviewIssuesBlockPreviousRoundsAndWakeAutomaticNodesOnPostgres(t *testi
 		if !node.CanSubmit || !node.SubmissionRevision.Valid() || node.BlockingReason != "" {
 			t.Fatalf("node admission exposed the private issue gate: %+v", node)
 		}
-		_, err := repo.Nodes.ActOnRecordNode(ctx, workItemActorForAPITest(t, admin), project.ID, id, "review", workitemkit.RecordNodeActionInput{
+		_, err := repo.Nodes.ActOnRecordNode(ctx, workItemActorForAPITest(t, admin), project.ID, id, "review", workitemcontract.RecordNodeActionInput{
 			Revision: node.ActionRevision, Attempt: node.Attempt, Action: "confirm",
 		})
 		if wantBlock {
@@ -120,7 +120,7 @@ func TestReviewIssuesBlockPreviousRoundsAndWakeAutomaticNodesOnPostgres(t *testi
 		transition(t, issue.RecordID, "ready")
 		current := flow(t, record.ID)
 		handoff := requireNodeState(t, current, "handoff", "active")
-		_, err := repo.Nodes.ActOnRecordNode(ctx, workItemActorForAPITest(t, admin), project.ID, record.ID, "handoff", workitemkit.RecordNodeActionInput{
+		_, err := repo.Nodes.ActOnRecordNode(ctx, workItemActorForAPITest(t, admin), project.ID, record.ID, "handoff", workitemcontract.RecordNodeActionInput{
 			Revision: handoff.ActionRevision, Attempt: handoff.Attempt, Action: "return", TargetNodeID: "review", Reason: "Recheck the issue",
 		})
 		must(t, err)
@@ -166,8 +166,8 @@ func TestReviewIssuesBlockPreviousRoundsAndWakeAutomaticNodesOnPostgres(t *testi
 				mappings: []domainworkitem.RecordWorkflowMigrationNodeMapping{{SourceNodeID: "review", TargetNodeID: "assessment"}}, wantBlock: true},
 			{name: "unrelated workflow reuses a node ID", workflowID: "unrelated-flow", nodeID: "review"},
 		}
-		records := make([]workitemkit.Record, len(cases))
-		issues := make([]reviewkit.RecordReviewIssue, len(cases))
+		records := make([]workitemcontract.Record, len(cases))
+		issues := make([]reviewcontract.RecordReviewIssue, len(cases))
 		for i := range cases {
 			records[i] = create(t, "manual")
 			issues[i] = raise(t, records[i].ID)
@@ -233,7 +233,7 @@ func TestReviewIssuesBlockPreviousRoundsAndWakeAutomaticNodesOnPostgres(t *testi
 
 				current := flow(t, record.ID)
 				active := requireNodeState(t, current, scenario.nodeID, "active")
-				action := workitemkit.RecordNodeActionInput{Revision: active.ActionRevision, Attempt: active.Attempt, Action: "confirm"}
+				action := workitemcontract.RecordNodeActionInput{Revision: active.ActionRevision, Attempt: active.Attempt, Action: "confirm"}
 				_, err = repo.Nodes.ActOnRecordNode(ctx, workItemActorForAPITest(t, admin), project.ID, record.ID, scenario.nodeID, action)
 				if scenario.wantBlock {
 					requireDomainError(t, err, http.StatusConflict, "review_issues_open")

@@ -10,11 +10,11 @@ import (
 	"testing"
 
 	planningapi "ones.local/backend/internal/api/planning"
-	"ones.local/backend/internal/authz"
+	"ones.local/backend/internal/contracts/planningcontract"
 	domainplanning "ones.local/backend/internal/domain/planning"
-	"ones.local/backend/internal/planningkit"
+	"ones.local/backend/internal/kernel/authz"
 	"ones.local/backend/internal/platform/errs"
-	"ones.local/backend/internal/testworld"
+	"ones.local/backend/internal/tools/testworld"
 )
 
 type recordPlanScheduleScopeTestStore struct {
@@ -27,7 +27,7 @@ type recordPlanScheduleScopeTestStore struct {
 	calls         int
 }
 
-func (s *recordPlanScheduleScopeTestStore) DiscoverRecordPlanScheduleScope(_ context.Context, actor planningkit.Actor, projectID, rootID string) (domainplanning.RecordPlanScheduleScope, error) {
+func (s *recordPlanScheduleScopeTestStore) DiscoverRecordPlanScheduleScope(_ context.Context, actor planningcontract.Actor, projectID, rootID string) (domainplanning.RecordPlanScheduleScope, error) {
 	s.actor, s.project, s.root = planningActorPrincipal(actor), projectID, rootID
 	s.calls++
 	return s.scope, s.err
@@ -39,10 +39,10 @@ func (s *recordPlanScheduleScopeTestStore) ResolveApplicationToken(ctx context.C
 
 func TestRecordPlanScheduleStorageCountersStayInternalHTTP(t *testing.T) {
 	for _, result := range []any{
-		planningkit.RecordPlanSchedulePreview{RecordRevision: 8},
-		planningkit.RecordPlanScheduleApplyResult{RecordRevision: 8},
-		planningkit.CrossProjectPlanSchedulePlanPreview{RecordRevision: 8},
-		planningkit.CrossProjectPlanSchedulePlanResult{RecordRevision: 8},
+		planningcontract.RecordPlanSchedulePreview{RecordRevision: 8},
+		planningcontract.RecordPlanScheduleApplyResult{RecordRevision: 8},
+		planningcontract.CrossProjectPlanSchedulePlanPreview{RecordRevision: 8},
+		planningcontract.CrossProjectPlanSchedulePlanResult{RecordRevision: 8},
 	} {
 		raw, err := json.Marshal(result)
 		if err != nil || strings.Contains(string(raw), "recordRevision") {

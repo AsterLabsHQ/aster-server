@@ -4,10 +4,10 @@ import (
 	"database/sql"
 	"testing"
 
-	"ones.local/backend/internal/authz"
 	"ones.local/backend/internal/domain/openplatform"
+	"ones.local/backend/internal/kernel/authz"
 	platformdb "ones.local/backend/internal/platform/db"
-	"ones.local/backend/internal/testworld"
+	"ones.local/backend/internal/tools/testworld"
 )
 
 func newOpenPlatformTestService(db *sql.DB) *openplatform.Service {

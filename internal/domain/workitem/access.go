@@ -11,12 +11,12 @@ import (
 	"strings"
 	"time"
 
-	"ones.local/backend/internal/authz"
-	"ones.local/backend/internal/authzread"
-	"ones.local/backend/internal/authzsql"
-	"ones.local/backend/internal/automationkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
-	"ones.local/backend/internal/importexportkit"
+	"ones.local/backend/internal/contracts/automationcontract"
+	"ones.local/backend/internal/contracts/importexportcontract"
+	"ones.local/backend/internal/kernel/authz"
+	"ones.local/backend/internal/kernel/authzread"
+	"ones.local/backend/internal/kernel/authzsql"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/errs"
 )
 
@@ -98,15 +98,15 @@ func requireConfigAdmin(ctx context.Context, tx *sql.Tx, actor Actor, projectID 
 	return authzread.RequireConfigAdmin(ctx, tx, actor.Subject, projectID, write)
 }
 
-func automationContractActor(actor Actor) automationkit.Actor {
-	return automationkit.Actor{
+func automationContractActor(actor Actor) automationcontract.Actor {
+	return automationcontract.Actor{
 		TenantID: actor.TenantID(), MemberID: actor.MemberID(), RequestID: actor.RequestID,
 		AppID: actor.ApplicationID(), InstallationID: actor.InstallationID(), TokenDigest: actor.Bearer.TokenDigest(),
 	}
 }
 
-func automationExecutionForActor(ctx context.Context, actor Actor) *automationkit.InstallationExecution {
-	return automationkit.InstallationExecutionForActor(ctx, automationContractActor(actor))
+func automationExecutionForActor(ctx context.Context, actor Actor) *automationcontract.InstallationExecution {
+	return automationcontract.InstallationExecutionForActor(ctx, automationContractActor(actor))
 }
 
 func validApplicationActor(actor Actor) bool {
@@ -155,7 +155,7 @@ const (
 )
 
 func appInstallationAccessWithLock(ctx context.Context, tx *sql.Tx, actor Actor, requiredScope string, mode applicationLockMode) error {
-	if execution := importexportkit.ApplicationExecutionFrom(ctx); execution != nil {
+	if execution := importexportcontract.ApplicationExecutionFrom(ctx); execution != nil {
 		return execution.RequireInstallation(tx, actor.Subject, actor.Bearer.TokenDigest(), requiredScope, mode != applicationRead)
 	}
 	if !validApplicationActor(actor) {
@@ -202,11 +202,11 @@ func applicationProjectRevisionWithLock(ctx context.Context, tx *sql.Tx, actor A
 	if execution := automationExecutionForActor(ctx, actor); execution != nil {
 		// Only the worker's action command can perform a mutation.
 		if write {
-			return 0, automationkit.AuthorityUnavailable()
+			return 0, automationcontract.AuthorityUnavailable()
 		}
 		return automationProjectAccess(ctx, execution, tx, actor, projectID, scope)
 	}
-	if execution := importexportkit.ApplicationExecutionFrom(ctx); execution != nil {
+	if execution := importexportcontract.ApplicationExecutionFrom(ctx); execution != nil {
 		if err := execution.RequireProject(tx, actor.Subject, actor.Bearer.TokenDigest(), projectID, write); err != nil {
 			return 0, err
 		}

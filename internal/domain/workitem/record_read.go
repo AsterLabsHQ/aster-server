@@ -8,18 +8,18 @@ import (
 	"errors"
 	"time"
 
-	"ones.local/backend/internal/authz"
-	"ones.local/backend/internal/authzread"
-	"ones.local/backend/internal/authzsql"
-	"ones.local/backend/internal/definitionkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/contracts/definitioncontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/authz"
+	"ones.local/backend/internal/kernel/authzread"
+	"ones.local/backend/internal/kernel/authzsql"
+	"ones.local/backend/internal/kernel/configmodel"
 )
 
 const projectRowColumns = authzsql.ProjectRowColumns
 
 type projectRow struct {
-	project          definitionkit.Project
+	project          definitioncontract.Project
 	templateID       sql.NullString
 	templateRevision sql.NullInt64
 }
@@ -28,18 +28,18 @@ func (row *projectRow) targets() []any {
 	return []any{&row.project.ID, &row.project.Name, &row.project.SpaceID, &row.templateID, &row.templateRevision, &row.project.LifecycleRevision}
 }
 
-func (row *projectRow) value() definitionkit.Project {
+func (row *projectRow) value() definitioncontract.Project {
 	result := row.project
 	result.TemplateID, result.TemplateRevision = row.templateID.String, row.templateRevision.Int64
 	return result
 }
 
-func projectRoleAccessWithProject(ctx context.Context, tx *sql.Tx, actor Actor, projectID string) (definitionkit.Project, int64, string, error) {
+func projectRoleAccessWithProject(ctx context.Context, tx *sql.Tx, actor Actor, projectID string) (definitioncontract.Project, int64, string, error) {
 	if actor.IsApplication() {
-		return definitionkit.Project{}, 0, "", applicationOperationForbidden()
+		return definitioncontract.Project{}, 0, "", applicationOperationForbidden()
 	}
 	if actor.Kind() != authz.Member {
-		return definitionkit.Project{}, 0, "", missing("project_not_found", "项目不存在或无法访问")
+		return definitioncontract.Project{}, 0, "", missing("project_not_found", "项目不存在或无法访问")
 	}
 	return authzread.ProjectRoleAccessWithProject(ctx, tx, actor.Subject, projectID, false)
 }
@@ -59,10 +59,10 @@ const recordHasNewWorkflowVersionSQL = `EXISTS (
 		AND workflow_available.snapshot IS DISTINCT FROM workflow_pinned.snapshot
 )`
 
-type recordFlowSnapshot = workitemkit.RecordFlowSnapshot
+type recordFlowSnapshot = workitemcontract.RecordFlowSnapshot
 
 func activeRecordRoles(roles []configmodel.ProjectRoleDefinition, inactive []string) []configmodel.ProjectRoleDefinition {
-	return workitemkit.ActiveRecordRoles(roles, inactive)
+	return workitemcontract.ActiveRecordRoles(roles, inactive)
 }
 
 const recordColumns = `r.id, r.type_id, r.title, r.status, r.attributes, r.revision, COALESCE(t.owner_id::text, ''),

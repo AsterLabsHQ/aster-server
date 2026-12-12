@@ -5,13 +5,13 @@ import (
 	"database/sql"
 	"encoding/json"
 
-	"ones.local/backend/internal/authzsql"
-	"ones.local/backend/internal/crossspacekit"
-	"ones.local/backend/internal/eventkit"
+	"ones.local/backend/internal/contracts/crossspacecontract"
+	"ones.local/backend/internal/kernel/authzsql"
+	"ones.local/backend/internal/kernel/events"
 )
 
 func enqueueCrossSpaceFlowOnArrival(ctx context.Context, tx *sql.Tx, tenantID, projectID, eventID string,
-	resource eventkit.ProjectEventResource, data any) error {
+	resource events.ProjectEventResource, data any) error {
 	if resource.Type != "work_item" || resource.Revision < 1 {
 		return nil
 	}
@@ -30,7 +30,7 @@ func enqueueCrossSpaceFlowOnArrival(ctx context.Context, tx *sql.Tx, tenantID, p
 }
 
 func enqueueCrossSpaceFlowOnLinkChange(ctx context.Context, tx *sql.Tx, tenantID, projectID, eventID string, data any) error {
-	event, ok := data.(crossspacekit.LinkEvent)
+	event, ok := data.(crossspacecontract.LinkEvent)
 	if !ok {
 		return nil
 	}

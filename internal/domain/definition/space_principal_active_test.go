@@ -5,15 +5,15 @@ import (
 	"slices"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit"
+	"ones.local/backend/internal/contracts/definitioncontract"
+	"ones.local/backend/internal/contracts/viewscontract"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/definitionfixture"
-	"ones.local/backend/internal/testworld/identityfixture"
-	"ones.local/backend/internal/testworld/panoramafixture"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/viewskit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/definitionfixture"
+	"ones.local/backend/internal/tools/testworld/identityfixture"
+	"ones.local/backend/internal/tools/testworld/panoramafixture"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestSuspendedAccountSpaceAdmissionOnPostgres(t *testing.T) {
@@ -65,9 +65,9 @@ func TestSuspendedAccountSpaceAdmissionOnPostgres(t *testing.T) {
 		AdminDepartmentIDs: []string{directory.Departments[lead].ID}, MemberDepartmentIDs: []string{},
 	})
 	must(t, err)
-	view, err := repo.Views.CreatePanoramaView(ctx, viewActor(owner), viewskit.PanoramaViewInput{
+	view, err := repo.Views.CreatePanoramaView(ctx, viewActor(owner), viewscontract.PanoramaViewInput{
 		Name: "Space admission panorama", SpaceID: project.SpaceID, Visibility: "shared",
-		Sources: []viewskit.PanoramaViewSource{{ProjectID: project.ID, TypeID: "bug"}},
+		Sources: []viewscontract.PanoramaViewSource{{ProjectID: project.ID, TypeID: "bug"}},
 	})
 	must(t, err)
 	currentPolicy, err := repo.Definition.SpaceAccessPolicy(ctx, definitionActorForTest(member), inheritedSpace.ID)
@@ -76,7 +76,7 @@ func TestSuspendedAccountSpaceAdmissionOnPostgres(t *testing.T) {
 		t.Helper()
 		spaces, err := repo.Definition.Spaces(ctx, definitionActorForTest(actor))
 		must(t, err)
-		if !slices.ContainsFunc(spaces, func(space definitionkit.Space) bool { return space.ID == spaceID && space.Role == role }) {
+		if !slices.ContainsFunc(spaces, func(space definitioncontract.Space) bool { return space.ID == spaceID && space.Role == role }) {
 			t.Fatalf("expected %s for space %q: %+v", role, spaceID, spaces)
 		}
 	}

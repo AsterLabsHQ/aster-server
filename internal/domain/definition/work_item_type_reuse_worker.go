@@ -8,8 +8,8 @@ import (
 	"strconv"
 	"time"
 
-	"ones.local/backend/internal/authz"
-	"ones.local/backend/internal/definitionkit"
+	"ones.local/backend/internal/contracts/definitioncontract"
+	"ones.local/backend/internal/kernel/authz"
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/platform/errs"
 	"ones.local/backend/internal/platform/jobs"
@@ -95,7 +95,7 @@ func (s *Service) runClaimedWorkItemTypeReuse(ctx context.Context, store *jobs.S
 			return err
 		}
 		actor := Actor{Subject: subject}
-		runCtx := definitionkit.WithWorkItemTypeReuseAudit(ctx, tx, tenant, project, item.creator, id)
+		runCtx := definitioncontract.WithWorkItemTypeReuseAudit(ctx, tx, tenant, project, item.creator, id)
 		current, projectRole, authorityErr := manageProjectConfiguration(runCtx, tx, actor, project, true)
 		next := item
 		if authorityErr == nil {

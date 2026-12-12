@@ -6,13 +6,13 @@ import (
 	"slices"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit"
+	"ones.local/backend/internal/contracts/definitioncontract"
+	"ones.local/backend/internal/contracts/viewscontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/panoramafixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/viewskit"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/panoramafixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestPanoramaViewDefaultsOnPostgres(t *testing.T) {
@@ -25,17 +25,17 @@ func TestPanoramaViewDefaultsOnPostgres(t *testing.T) {
 	second := viewFixtureLinkProject(t, repo, admin, "优先级来源二")
 	_, err := repo.Definition.SetSpaceMember(ctx, definitionActorForAPITest(t, admin), first.SpaceID, reader.MemberID, "member")
 	must(t, err)
-	for _, project := range []definitionkit.Project{first, second} {
+	for _, project := range []definitioncontract.Project{first, second} {
 		_, err := repo.Definition.SetProjectMember(ctx, definitionActorForAPITest(t, admin), project.ID, reader.MemberID, "viewer")
 		must(t, err)
 	}
-	create := func(project definitionkit.Project, typeID, title, priority, evidence string) string {
+	create := func(project definitioncontract.Project, typeID, title, priority, evidence string) string {
 		t.Helper()
 		values := map[string]json.RawMessage{"priority": json.RawMessage(`"` + priority + `"`)}
 		if evidence != "" {
 			values["evidence"] = json.RawMessage(`"` + evidence + `"`)
 		}
-		record, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemkit.CreateWorkItemInput{TypeID: typeID, Title: title, Values: values}, "")
+		record, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemcontract.CreateWorkItemInput{TypeID: typeID, Title: title, Values: values}, "")
 		must(t, err)
 		return record.ID
 	}
@@ -43,18 +43,18 @@ func TestPanoramaViewDefaultsOnPostgres(t *testing.T) {
 	urgent := create(first, "requirement", "B 紧急", "urgent", "")
 	remote := create(second, "bug", "C 紧急", "urgent", "回归通过")
 	create(second, "bug", "D 未验证", "urgent", "")
-	view, err := repo.Views.CreatePanoramaView(ctx, viewFixtureActor(t, admin), viewskit.PanoramaViewInput{
+	view, err := repo.Views.CreatePanoramaView(ctx, viewFixtureActor(t, admin), viewscontract.PanoramaViewInput{
 		SpaceID: first.SpaceID, Name: "可复用的筛选条件", Visibility: "shared", Sort: "title_asc",
-		Sources: []viewskit.PanoramaViewSource{
+		Sources: []viewscontract.PanoramaViewSource{
 			{ProjectID: first.ID, TypeID: "requirement"},
-			{ProjectID: second.ID, TypeID: "bug", Filter: &viewskit.RecordQueryFilter{FieldID: "evidence", Operator: "is_set"}},
+			{ProjectID: second.ID, TypeID: "bug", Filter: &viewscontract.RecordQueryFilter{FieldID: "evidence", Operator: "is_set"}},
 		},
-		Columns: []viewskit.PanoramaViewColumn{
-			{ID: "priority", Name: "优先级", Mappings: []viewskit.PanoramaViewColumnMapping{
+		Columns: []viewscontract.PanoramaViewColumn{
+			{ID: "priority", Name: "优先级", Mappings: []viewscontract.PanoramaViewColumnMapping{
 				{ProjectID: first.ID, TypeID: "requirement", FieldID: "priority"},
 				{ProjectID: second.ID, TypeID: "bug", FieldID: "priority"},
 			}},
-			{ID: "remote-evidence", Name: "验证意见", Mappings: []viewskit.PanoramaViewColumnMapping{
+			{ID: "remote-evidence", Name: "验证意见", Mappings: []viewscontract.PanoramaViewColumnMapping{
 				{ProjectID: second.ID, TypeID: "bug", FieldID: "evidence"},
 			}},
 		},
@@ -84,8 +84,8 @@ func TestPanoramaViewDefaultsOnPostgres(t *testing.T) {
 
 	detail, err := repo.Views.PanoramaView(ctx, viewFixtureActor(t, reader), view.ID)
 	must(t, err)
-	input := viewskit.PanoramaViewEditInput{Revision: detail.Revision, DefaultOperations: &viewskit.PanoramaViewOperations{
-		Filter: &viewskit.RecordQueryFilter{All: []viewskit.RecordQueryFilter{
+	input := viewscontract.PanoramaViewEditInput{Revision: detail.Revision, DefaultOperations: &viewscontract.PanoramaViewOperations{
+		Filter: &viewscontract.RecordQueryFilter{All: []viewscontract.RecordQueryFilter{
 			{FieldID: "priority", Operator: "eq", Value: json.RawMessage(`"紧急"`)},
 		}},
 		GroupColumnID: "priority", SortColumnID: "priority",
@@ -100,7 +100,7 @@ func TestPanoramaViewDefaultsOnPostgres(t *testing.T) {
 	}
 	_, err = repo.Panorama.QueryPanoramaView(ctx, viewFixtureSubject(t, reader), view.ID, panoramafixture.ViewQueryInput{Cursor: initial.NextCursor})
 	requireDomainError(t, err, http.StatusConflict, "stale_query_cursor")
-	unchanged, err := repo.Views.UpdatePanoramaView(ctx, viewFixtureActor(t, admin), view.ID, viewskit.PanoramaViewEditInput{Revision: saved.Revision})
+	unchanged, err := repo.Views.UpdatePanoramaView(ctx, viewFixtureActor(t, admin), view.ID, viewscontract.PanoramaViewEditInput{Revision: saved.Revision})
 	must(t, err)
 	if unchanged.Revision != saved.Revision || unchanged.DefaultOperations == nil {
 		t.Fatalf("an omitted default should preserve settings without changing revision: %+v", unchanged)
@@ -132,7 +132,7 @@ func TestPanoramaViewDefaultsOnPostgres(t *testing.T) {
 	assertRows(query(panoramafixture.ViewQueryInput{}), urgent)
 	_, err = repo.Panorama.QueryPanoramaView(ctx, viewFixtureSubject(t, reader), view.ID, panoramafixture.ViewQueryInput{Cursor: inherited.NextCursor})
 	requireDomainError(t, err, http.StatusConflict, "stale_query_cursor")
-	input = viewskit.PanoramaViewEditInput{Revision: saved.Revision, DefaultOperations: &viewskit.PanoramaViewOperations{Filter: &viewskit.RecordQueryFilter{
+	input = viewscontract.PanoramaViewEditInput{Revision: saved.Revision, DefaultOperations: &viewscontract.PanoramaViewOperations{Filter: &viewscontract.RecordQueryFilter{
 		FieldID: "remote-evidence", Operator: "contains", Value: json.RawMessage(`"回归"`),
 	}}}
 	saved, err = repo.Views.UpdatePanoramaView(ctx, viewFixtureActor(t, admin), view.ID, input)
@@ -149,10 +149,10 @@ func TestPanoramaViewDefaultsOnPostgres(t *testing.T) {
 	assertRows(ownerQuery, remote)
 
 	columns := saved.Columns[:1]
-	input = viewskit.PanoramaViewEditInput{Revision: saved.Revision, Columns: &columns, DefaultOperations: saved.DefaultOperations}
+	input = viewscontract.PanoramaViewEditInput{Revision: saved.Revision, Columns: &columns, DefaultOperations: saved.DefaultOperations}
 	_, err = repo.Views.UpdatePanoramaView(ctx, viewFixtureActor(t, admin), view.ID, input)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_panorama_view_defaults")
-	input.DefaultOperations = &viewskit.PanoramaViewOperations{}
+	input.DefaultOperations = &viewscontract.PanoramaViewOperations{}
 	cleared, err := repo.Views.UpdatePanoramaView(ctx, viewFixtureActor(t, admin), view.ID, input)
 	must(t, err)
 	if cleared.DefaultOperations != nil {

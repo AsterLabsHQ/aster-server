@@ -5,13 +5,13 @@ import (
 	"net/http"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/viewscontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/viewskit"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestConfigurableProjectsOnPostgres(t *testing.T) {
@@ -46,9 +46,9 @@ func TestConfigurableProjectsOnPostgres(t *testing.T) {
 	}
 	published, err := publishAPITestDefinition(ctx, world.Definition, definitionActorForAPITest(t, actor), project.ID, definition)
 	must(t, err)
-	_, err = createAPITestRecord(t, world.WorkItems, ctx, actor, project.ID, workitemkit.CreateWorkItemInput{TypeID: "requirement", Title: "缺少必填字段"}, "")
+	_, err = createAPITestRecord(t, world.WorkItems, ctx, actor, project.ID, workitemcontract.CreateWorkItemInput{TypeID: "requirement", Title: "缺少必填字段"}, "")
 	requireStatus(t, err, http.StatusBadRequest)
-	input := workitemkit.CreateWorkItemInput{
+	input := workitemcontract.CreateWorkItemInput{
 		TypeID: "requirement", Title: "支付页改版", Values: map[string]json.RawMessage{"priority": json.RawMessage(`"high"`)},
 		AssigneeIDs: []string{actor.MemberID},
 	}
@@ -57,20 +57,20 @@ func TestConfigurableProjectsOnPostgres(t *testing.T) {
 	if requirement.Status != "backlog" || len(requirement.AssigneeIDs) != 1 {
 		t.Fatalf("wrong configured status or assignment: %+v", requirement)
 	}
-	bug, err := createAPITestRecord(t, world.WorkItems, ctx, actor, project.ID, workitemkit.CreateWorkItemInput{TypeID: "bug", Title: "按钮不可用"}, "")
+	bug, err := createAPITestRecord(t, world.WorkItems, ctx, actor, project.ID, workitemcontract.CreateWorkItemInput{TypeID: "bug", Title: "按钮不可用"}, "")
 	must(t, err)
-	_, err = world.WorkItems.CreateLink(ctx, workItemActorForAPITest(t, actor), project.ID, workitemkit.Link{RelationID: "requirement-bugs", SourceID: requirement.ID, TargetID: bug.ID})
+	_, err = world.WorkItems.CreateLink(ctx, workItemActorForAPITest(t, actor), project.ID, workitemcontract.Link{RelationID: "requirement-bugs", SourceID: requirement.ID, TargetID: bug.ID})
 	must(t, err)
-	_, err = createAPITestRecord(t, world.WorkItems, ctx, actor, project.ID, workitemkit.CreateWorkItemInput{TypeID: "task", Title: "独立任务"}, "")
+	_, err = createAPITestRecord(t, world.WorkItems, ctx, actor, project.ID, workitemcontract.CreateWorkItemInput{TypeID: "task", Title: "独立任务"}, "")
 	must(t, err)
 
-	portable, err := world.Views.CreateView(ctx, viewsActorForAPITest(t, actor), project.ID, viewskit.ViewInput{
+	portable, err := world.Views.CreateView(ctx, viewsActorForAPITest(t, actor), project.ID, viewscontract.ViewInput{
 		Name: "待排期需求", Visibility: "shared", TypeID: "requirement", Mode: "board", StatusID: "backlog",
 	})
 	must(t, err)
-	_, err = world.Views.CreateView(ctx, viewsActorForAPITest(t, actor), project.ID, viewskit.ViewInput{Name: "个人笔记", Visibility: "private", Mode: "list"})
+	_, err = world.Views.CreateView(ctx, viewsActorForAPITest(t, actor), project.ID, viewscontract.ViewInput{Name: "个人笔记", Visibility: "private", Mode: "list"})
 	must(t, err)
-	_, err = world.Views.CreateView(ctx, viewsActorForAPITest(t, actor), project.ID, viewskit.ViewInput{
+	_, err = world.Views.CreateView(ctx, viewsActorForAPITest(t, actor), project.ID, viewscontract.ViewInput{
 		Name: "指定执行人的工作", Visibility: "shared", Mode: "list", AssigneeID: actor.MemberID,
 	})
 	must(t, err)
@@ -101,9 +101,9 @@ func TestConfigurableProjectsOnPostgres(t *testing.T) {
 	newRecord, err := createAPITestRecord(t, world.WorkItems, ctx, actor, project.ID, input, "")
 	must(t, err)
 	implementing := "implementing"
-	_, err = updateAPITestRecord(t, world.WorkItems, ctx, actor, project.ID, newRecord.ID, workitemkit.UpdateRecordTxInput{Revision: newRecord.Revision, Status: &implementing})
+	_, err = updateAPITestRecord(t, world.WorkItems, ctx, actor, project.ID, newRecord.ID, workitemcontract.UpdateRecordTxInput{Revision: newRecord.Revision, Status: &implementing})
 	requireStatus(t, err, http.StatusConflict)
-	updated, err := updateAPITestRecord(t, world.WorkItems, ctx, actor, project.ID, requirement.ID, workitemkit.UpdateRecordTxInput{Revision: requirement.Revision, Status: &implementing,
+	updated, err := updateAPITestRecord(t, world.WorkItems, ctx, actor, project.ID, requirement.ID, workitemcontract.UpdateRecordTxInput{Revision: requirement.Revision, Status: &implementing,
 		Values: map[string]json.RawMessage{"priority": json.RawMessage(`"normal"`)}})
 	must(t, err)
 	if updated.Status != implementing || string(updated.Values["priority"]) != `"normal"` {
@@ -115,7 +115,7 @@ func TestConfigurableProjectsOnPostgres(t *testing.T) {
 		Revision: draft.Revision, BaseProjectRevision: oldRevision, Configuration: definition,
 	})
 	requireStatus(t, err, http.StatusConflict)
-	_, err = world.WorkItems.CreateLink(ctx, workItemActorForAPITest(t, actor), projectB.ID, workitemkit.Link{RelationID: "requirement-bugs", SourceID: requirement.ID, TargetID: bug.ID})
+	_, err = world.WorkItems.CreateLink(ctx, workItemActorForAPITest(t, actor), projectB.ID, workitemcontract.Link{RelationID: "requirement-bugs", SourceID: requirement.ID, TargetID: bug.ID})
 	requireStatus(t, err, http.StatusNotFound)
 }
 
@@ -125,25 +125,25 @@ func TestContentTemplateRelationConstraintsOnPostgres(t *testing.T) {
 	actor := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID, RequestID: "integration"}
 	project, err := createAPITestProjectInOwnSpace(t, world, actor, configmodel.CreateProjectInput{Name: "制作项目", TemplateID: "content"})
 	must(t, err)
-	shot, err := createAPITestRecord(t, world.WorkItems, ctx, actor, project.ID, workitemkit.CreateWorkItemInput{TypeID: "shot", Title: "SH100"}, "")
+	shot, err := createAPITestRecord(t, world.WorkItems, ctx, actor, project.ID, workitemcontract.CreateWorkItemInput{TypeID: "shot", Title: "SH100"}, "")
 	must(t, err)
-	cast, err := createAPITestRecord(t, world.WorkItems, ctx, actor, project.ID, workitemkit.CreateWorkItemInput{
+	cast, err := createAPITestRecord(t, world.WorkItems, ctx, actor, project.ID, workitemcontract.CreateWorkItemInput{
 		TypeID: "asset", Title: "主角", Values: map[string]json.RawMessage{"asset_class": json.RawMessage(`"character"`)},
 	}, "")
 	must(t, err)
-	link := workitemkit.Link{RelationID: "cast", SourceID: shot.ID, TargetID: cast.ID}
+	link := workitemcontract.Link{RelationID: "cast", SourceID: shot.ID, TargetID: cast.ID}
 	_, err = world.WorkItems.CreateLink(ctx, workItemActorForAPITest(t, actor), project.ID, link)
 	must(t, err)
-	edit := workitemkit.UpdateRecordTxInput{Revision: cast.Revision, Values: map[string]json.RawMessage{"asset_class": json.RawMessage(`"prop"`)}}
+	edit := workitemcontract.UpdateRecordTxInput{Revision: cast.Revision, Values: map[string]json.RawMessage{"asset_class": json.RawMessage(`"prop"`)}}
 	_, err = updateAPITestRecord(t, world.WorkItems, ctx, actor, project.ID, cast.ID, edit)
 	requireStatus(t, err, http.StatusConflict)
 	must(t, world.WorkItems.DeleteLink(ctx, workItemActorForAPITest(t, actor), project.ID, link))
 	must(t, world.WorkItems.DeleteLink(ctx, workItemActorForAPITest(t, actor), project.ID, link))
 	prop, err := updateAPITestRecord(t, world.WorkItems, ctx, actor, project.ID, cast.ID, edit)
 	must(t, err)
-	_, err = world.WorkItems.CreateLink(ctx, workItemActorForAPITest(t, actor), project.ID, workitemkit.Link{RelationID: "props", SourceID: shot.ID, TargetID: prop.ID})
+	_, err = world.WorkItems.CreateLink(ctx, workItemActorForAPITest(t, actor), project.ID, workitemcontract.Link{RelationID: "props", SourceID: shot.ID, TargetID: prop.ID})
 	must(t, err)
-	task, err := createAPITestRecord(t, world.WorkItems, ctx, actor, project.ID, workitemkit.CreateWorkItemInput{
+	task, err := createAPITestRecord(t, world.WorkItems, ctx, actor, project.ID, workitemcontract.CreateWorkItemInput{
 		TypeID: "task", Title: "制作道具", OwnerID: prop.ID, AssigneeIDs: []string{actor.MemberID},
 	}, "")
 	must(t, err)

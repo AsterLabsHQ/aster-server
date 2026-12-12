@@ -4,7 +4,7 @@
 #   make check-contracts BACKEND_DIR=backend-eng
 
 BACKEND_DIR ?= .
-PKG ?= ./internal/authz
+PKG ?= ./internal/kernel/authz
 RUN ?=
 DATABASE_URL ?=
 TEST_DB_MODE ?=

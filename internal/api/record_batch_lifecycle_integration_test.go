@@ -3,15 +3,15 @@ package api_test
 import (
 	"fmt"
 	"net/http"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/identitycontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/planning"
 	domainworkitem "ones.local/backend/internal/domain/workitem"
-	"ones.local/backend/internal/identitycontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 	"reflect"
 	"slices"
 	"strings"
@@ -31,16 +31,16 @@ func TestRecordBatchLifecycleOnPostgres(t *testing.T) {
 	must(t, world.BootstrapTenantAdmin(ctx, editor.TenantID, editor.MemberID))
 	config, err := world.Definition.Config(ctx, definitionActorForAPITest(t, owner), project.ID)
 	must(t, err)
-	parent, err := createAPITestRecord(t, world.WorkItems, ctx, owner, project.ID, workitemkit.CreateWorkItemInput{TypeID: "requirement", Title: "母工作项"}, "")
+	parent, err := createAPITestRecord(t, world.WorkItems, ctx, owner, project.ID, workitemcontract.CreateWorkItemInput{TypeID: "requirement", Title: "母工作项"}, "")
 	must(t, err)
 	pack, err := world.Planning.ApplyTaskTemplate(ctx, planningActorForAPITest(t, owner), project.ID, parent.ID, "requirement_delivery", planning.ApplyTaskTemplateInput{})
 	must(t, err)
 	if len(pack.Items) != 2 || !slices.Equal(pack.Items[1].PredecessorIDs, []string{pack.Items[0].ID}) {
 		t.Fatalf("fixture did not create dependent work items: %+v", pack.Items)
 	}
-	move := func(item workitemkit.Record, status string) workitemkit.Record {
+	move := func(item workitemcontract.Record, status string) workitemcontract.Record {
 		t.Helper()
-		result, err := updateAPITestRecord(t, world.WorkItems, ctx, owner, project.ID, item.ID, workitemkit.UpdateRecordTxInput{Revision: item.Revision, Status: &status})
+		result, err := updateAPITestRecord(t, world.WorkItems, ctx, owner, project.ID, item.ID, workitemcontract.UpdateRecordTxInput{Revision: item.Revision, Status: &status})
 		must(t, err)
 		return result
 	}
@@ -48,7 +48,7 @@ func TestRecordBatchLifecycleOnPostgres(t *testing.T) {
 	successor := move(pack.Items[1], "in_progress")
 	predecessor = move(predecessor, "in_progress")
 	application := issueViewFixtureApp(t, world, installStatusAutomationApp(t, world, owner, project), nil)
-	conditions := func(action string, records ...workitemkit.Record) domainworkitem.RecordBatchLifecycleInput {
+	conditions := func(action string, records ...workitemcontract.Record) domainworkitem.RecordBatchLifecycleInput {
 		t.Helper()
 		input := domainworkitem.RecordBatchLifecycleInput{Action: action, ExpectedConfigRevision: config.Revision}
 		for _, item := range records {
@@ -115,7 +115,7 @@ func TestRecordBatchLifecycleOnPostgres(t *testing.T) {
 	archive = conditions("archive", parent, predecessor, successor)
 	archive.PreviewHash = preview(archive, archivalOrder...).PreviewHash
 	title := "预检后的变更"
-	successor, err = updateAPITestRecord(t, world.WorkItems, ctx, owner, project.ID, successor.ID, workitemkit.UpdateRecordTxInput{Revision: successor.Revision, Title: &title})
+	successor, err = updateAPITestRecord(t, world.WorkItems, ctx, owner, project.ID, successor.ID, workitemcontract.UpdateRecordTxInput{Revision: successor.Revision, Title: &title})
 	must(t, err)
 	stale, err := world.WorkItems.PreviewRecordBatchLifecycle(ctx, workItemActorForAPITest(t, editor), project.ID, archive)
 	must(t, err)
@@ -141,7 +141,7 @@ func TestRecordBatchLifecycleOnPostgres(t *testing.T) {
 	if fault == nil || counts() != beforeFailure {
 		t.Fatalf("second archive outbox failure committed an event or receipt: error=%v before=%v after=%v", fault, beforeFailure, counts())
 	}
-	for _, item := range []workitemkit.Record{parent, predecessor, successor} {
+	for _, item := range []workitemcontract.Record{parent, predecessor, successor} {
 		actual, err := world.WorkItems.Record(ctx, workItemActorForAPITest(t, owner), project.ID, item.ID)
 		must(t, err)
 		if actual.Revision != item.Revision || actual.ArchivedAt != nil || actual.Status != item.Status {
@@ -185,12 +185,12 @@ func TestRecordBatchLifecycleOnPostgres(t *testing.T) {
 	_, err = world.Definition.SetProjectMember(ctx, definitionActorForAPITest(t, owner), project.ID, editor.MemberID, "admin")
 	must(t, err)
 
-	page, err := world.WorkItems.ArchivedRecords(ctx, workItemActorForAPITest(t, editor), project.ID, workitemkit.RecordPageQuery{})
+	page, err := world.WorkItems.ArchivedRecords(ctx, workItemActorForAPITest(t, editor), project.ID, workitemcontract.RecordPageQuery{})
 	must(t, err)
 	if len(page.Items) != 3 {
 		t.Fatalf("batch archive did not archive all selected rows: %+v", page)
 	}
-	lifecycleRows := make(map[string]workitemkit.Record, len(page.Items))
+	lifecycleRows := make(map[string]workitemcontract.Record, len(page.Items))
 	for _, item := range page.Items {
 		lifecycleRows[item.ID] = item
 		if item.ArchivedAt == nil {
@@ -216,7 +216,7 @@ func TestRecordBatchLifecycleOnPostgres(t *testing.T) {
 	must(t, err)
 	assertBatchLifecycleRevisions(t, restored.Items, page.Items...)
 	assertEvents("work_item.restored", restoreOrder...)
-	for _, item := range []workitemkit.Record{parent, predecessor, successor} {
+	for _, item := range []workitemcontract.Record{parent, predecessor, successor} {
 		result, err := world.WorkItems.Record(ctx, workItemActorForAPITest(t, owner), project.ID, item.ID)
 		must(t, err)
 		if result.ArchivedAt != nil || result.Status != item.Status || !slices.Equal(result.PredecessorIDs, item.PredecessorIDs) || result.OwnerID != item.OwnerID {
@@ -271,13 +271,13 @@ func TestRecordBatchLifecyclePoliciesOnPostgres(t *testing.T) {
 	must(t, err)
 	config, err := world.Definition.Config(ctx, definitionActorForAPITest(t, owner), project.ID)
 	must(t, err)
-	create := func(typeID, title, ownerID string) workitemkit.Record {
+	create := func(typeID, title, ownerID string) workitemcontract.Record {
 		t.Helper()
-		record, err := createAPITestRecord(t, world.WorkItems, ctx, owner, project.ID, workitemkit.CreateWorkItemInput{TypeID: typeID, Title: title, OwnerID: ownerID}, "")
+		record, err := createAPITestRecord(t, world.WorkItems, ctx, owner, project.ID, workitemcontract.CreateWorkItemInput{TypeID: typeID, Title: title, OwnerID: ownerID}, "")
 		must(t, err)
 		return record
 	}
-	input := func(action string, workItems ...workitemkit.Record) domainworkitem.RecordBatchLifecycleInput {
+	input := func(action string, workItems ...workitemcontract.Record) domainworkitem.RecordBatchLifecycleInput {
 		t.Helper()
 		result := domainworkitem.RecordBatchLifecycleInput{Action: action, ExpectedConfigRevision: config.Revision}
 		for _, item := range workItems {
@@ -348,20 +348,20 @@ func TestRecordBatchLifecyclePoliciesOnPostgres(t *testing.T) {
 	_, err = world.WorkItems.ApplyRecordBatchLifecycle(ctx, workItemActorForAPITest(t, editor), project.ID, groupBatch)
 	requireDomainError(t, err, http.StatusForbidden, "record_action_forbidden")
 
-	anchor, err := createAPITestRecord(t, world.WorkItems, ctx, owner, project.ID, workitemkit.CreateWorkItemInput{
+	anchor, err := createAPITestRecord(t, world.WorkItems, ctx, owner, project.ID, workitemcontract.CreateWorkItemInput{
 		TypeID: "audience-anchor", Title: "编辑员参与的授权工作项", AssigneeIDs: []string{editor.MemberID},
 	}, "")
 	must(t, err)
 	related := create("dependent-audience", "归档后随关联失去可见性的工作项", "")
 	_, err = world.WorkItems.Record(ctx, workItemActorForAPITest(t, editor), project.ID, related.ID)
 	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
-	_, err = world.WorkItems.CreateLink(ctx, workItemActorForAPITest(t, owner), project.ID, workitemkit.CreateLinkInput{RelationID: "audience", SourceID: anchor.ID, TargetID: related.ID})
+	_, err = world.WorkItems.CreateLink(ctx, workItemActorForAPITest(t, owner), project.ID, workitemcontract.CreateLinkInput{RelationID: "audience", SourceID: anchor.ID, TargetID: related.ID})
 	must(t, err)
 	_, err = world.WorkItems.Record(ctx, workItemActorForAPITest(t, editor), project.ID, related.ID)
 	must(t, err)
 	assertBlocked(input("archive", anchor, related), map[string]string{anchor.ID: topologyRequired, related.ID: topologyRequired})
 	audienceBatch := domainworkitem.RecordBatchLifecycleInput{Action: "archive", ExpectedConfigRevision: config.Revision}
-	for _, row := range []workitemkit.Record{anchor, related} {
+	for _, row := range []workitemcontract.Record{anchor, related} {
 		audienceBatch.Items = append(audienceBatch.Items, domainworkitem.WorkItemBatchItem{
 			ID: row.ID, Revision: lifecycleFixtureRevision(t, world, owner, project.ID, row.ID),
 		})
@@ -377,7 +377,7 @@ func TestRecordBatchLifecyclePoliciesOnPostgres(t *testing.T) {
 	assertBatchLifecycleRevisions(t, audienceResult.Items, anchor, related)
 	archiveIDs := func(actor testworld.Actor) map[string]bool {
 		t.Helper()
-		page, err := world.WorkItems.ArchivedRecords(ctx, workItemActorForAPITest(t, actor), project.ID, workitemkit.RecordPageQuery{})
+		page, err := world.WorkItems.ArchivedRecords(ctx, workItemActorForAPITest(t, actor), project.ID, workitemcontract.RecordPageQuery{})
 		must(t, err)
 		ids := make(map[string]bool, len(page.Items))
 		for _, item := range page.Items {
@@ -393,7 +393,7 @@ func TestRecordBatchLifecyclePoliciesOnPostgres(t *testing.T) {
 	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
 }
 
-func assertBatchLifecycleRevisions(t *testing.T, actual []domainworkitem.WorkItemBatchItem, previous ...workitemkit.Record) {
+func assertBatchLifecycleRevisions(t *testing.T, actual []domainworkitem.WorkItemBatchItem, previous ...workitemcontract.Record) {
 	t.Helper()
 	want := make(map[string]bool, len(previous))
 	for _, row := range previous {

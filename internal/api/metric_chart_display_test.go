@@ -9,7 +9,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 	contract "ones.local/backend/api"
-	querymetrics "ones.local/backend/internal/query/metrics"
+	querymetrics "ones.local/backend/internal/app/query/metrics"
 )
 
 func TestMetricChartDisplayTransport(t *testing.T) {

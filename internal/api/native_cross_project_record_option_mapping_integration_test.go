@@ -7,13 +7,13 @@ import (
 	"strings"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/definitioncontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/testworld/workitemqueryfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
+	"ones.local/backend/internal/tools/testworld/workitemqueryfixture"
 )
 
 func TestCrossProjectRecordOptionMappingsOnPostgres(t *testing.T) {
@@ -29,7 +29,7 @@ func TestCrossProjectRecordOptionMappingsOnPostgres(t *testing.T) {
 	kind := func(id, stageID, checksID string) configmodel.ProjectWorkItemType {
 		return configmodel.ProjectWorkItemType{ID: id, Key: id + "-key", Name: id, FieldBindings: []configmodel.ProjectFieldBinding{{FieldID: stageID}, {FieldID: checksID}}}
 	}
-	project := func(name string, configuration configmodel.ProjectDefinition) definitionkit.Project {
+	project := func(name string, configuration configmodel.ProjectDefinition) definitioncontract.Project {
 		t.Helper()
 		space, err := repo.Definition.CreateSpace(ctx, definitionActorForAPITest(t, admin), name)
 		must(t, err)
@@ -62,7 +62,7 @@ func TestCrossProjectRecordOptionMappingsOnPostgres(t *testing.T) {
 		},
 		Roles: []configmodel.ProjectRoleDefinition{{ID: reviewers, Key: reviewers, Name: "审核员"}},
 	})
-	create := func(project definitionkit.Project, kind, name, stageField, stageOption, checksField string, checks ...string) workitemkit.Record {
+	create := func(project definitioncontract.Project, kind, name, stageField, stageOption, checksField string, checks ...string) workitemcontract.Record {
 		t.Helper()
 		stage, err := json.Marshal(stageOption)
 		must(t, err)
@@ -71,7 +71,7 @@ func TestCrossProjectRecordOptionMappingsOnPostgres(t *testing.T) {
 			values[checksField], err = json.Marshal(checks)
 			must(t, err)
 		}
-		result, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemkit.CreateWorkItemInput{TypeID: kind, Title: name, Values: values}, "")
+		result, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemcontract.CreateWorkItemInput{TypeID: kind, Title: name, Values: values}, "")
 		must(t, err)
 		return result
 	}

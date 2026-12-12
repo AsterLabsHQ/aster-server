@@ -1,0 +1,123 @@
+package api
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"reflect"
+	"regexp"
+	"testing"
+
+	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
+	"ones.local/backend/internal/kernel/authz"
+)
+
+// Run by archguard via go test -overlay. Walk the installed router in order,
+// retaining the exact [][]string shape (null, [], [null] and [[]] differ).
+func TestMigrationCatalog(t *testing.T) {
+	type route struct {
+		Order int
+		authz.HTTPEntry
+		AgentRead       bool
+		AllowsRunBearer bool
+	}
+	entries := AuthorizationHTTPEntries()
+	var routes []route
+	readPaths := make(map[kratoshttp.RouteInfo]bool)
+	server := signedInTestServer(t, &testStore{})
+	err := server.WalkRoute(func(info kratoshttp.RouteInfo) error {
+		i := len(routes)
+		if i >= len(entries) || info.Method != entries[i].Method || info.Path != entries[i].Path {
+			return fmt.Errorf("installed route #%d (%s %s) differs from authorization index", i+1, info.Method, info.Path)
+		}
+		entry := entries[i]
+		read, run := agentTokenRead(entry), allowsRunBearer(entry)
+		if read {
+			if !entry.Credentials.Allows(authz.CredentialMemberToken) {
+				return fmt.Errorf("agent read without member token: %v", info)
+			}
+			readPaths[info] = true
+		}
+		if run != entry.Credentials.Allows(authz.CredentialAgentRun) {
+			return fmt.Errorf("run bearer guard differs from credential set: %v", info)
+		}
+		routes = append(routes, route{i + 1, entry, read, run})
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(routes) != len(entries) {
+		t.Fatalf("installed %d of %d routes", len(routes), len(entries))
+	}
+	// Check the installed wrapper too. The declaration alone would miss a
+	// registration that silently stopped applying restrictRunBearer.
+	parameter := regexp.MustCompile(`\{[^}]+\}`)
+	for _, r := range routes {
+		if r.AllowsRunBearer {
+			continue
+		}
+		request := httptest.NewRequest(r.Method, parameter.ReplaceAllString(r.Path, httpTestRecordID), nil)
+		request.Header.Set("Authorization", "Bearer aru1_migration")
+		response := httptest.NewRecorder()
+		server.ServeHTTP(response, request)
+		// Ordinary authentication also returns 401 with a Bearer challenge.
+		// Only restrictRunBearer returns this reason before authentication.
+		var denial errorResponse
+		if err := json.Unmarshal(response.Body.Bytes(), &denial); err != nil ||
+			response.Code != http.StatusUnauthorized || response.Header().Get("WWW-Authenticate") != "Bearer" ||
+			denial.Code != "unauthenticated" || denial.Message != "run credential is not accepted on this route" {
+			t.Fatalf("run bearer guard missing at %s %s: HTTP %d, reason %q, decode error %v",
+				r.Method, r.Path, response.Code, denial.Message, err)
+		}
+	}
+	for method, paths := range agentTokenReadPaths {
+		for _, path := range paths {
+			info := kratoshttp.RouteInfo{Method: method, Path: path}
+			if !readPaths[info] {
+				t.Fatalf("stale or duplicate agent read: %v", info)
+			}
+			delete(readPaths, info)
+		}
+	}
+	if len(readPaths) != 0 {
+		t.Fatalf("unregistered agent reads: %v", readPaths)
+	}
+
+	type permission struct {
+		ID string
+		authz.Permission
+		SearchProjectsScope  string
+		SearchWorkItemsScope string
+		ContextTarget        uint64
+	}
+	var points []permission
+	seen := make(map[string]bool)
+	for _, p := range authz.Permissions() {
+		if seen[p.ID()] {
+			t.Fatalf("duplicate permission %q", p.ID())
+		}
+		seen[p.ID()] = true
+		projects, workItems := p.SearchInstallationScopes()
+		// Context binding is private and would otherwise disappear in JSON.
+		target := reflect.ValueOf(p).FieldByName("contextTarget")
+		if !target.CanUint() {
+			t.Fatal("missing permission contextTarget, update migration catalog extraction")
+		}
+		points = append(points, permission{p.ID(), p, projects, workItems, target.Uint()})
+	}
+	data, err := json.Marshal(map[string]any{
+		"routes":      routes,
+		"permissions": points,
+		"processes":   authz.ProcessEntries(),
+		"workers":     authz.WorkflowWorkerEntries(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(os.Getenv("ARCHGUARD_CATALOG"), data, 0600); err != nil {
+		t.Fatal(err)
+	}
+}

@@ -7,10 +7,10 @@ import (
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 
-	"ones.local/backend/internal/authz"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/planningcontract"
 	domainplanning "ones.local/backend/internal/domain/planning"
-	"ones.local/backend/internal/planningkit"
+	"ones.local/backend/internal/kernel/authz"
+	"ones.local/backend/internal/kernel/configmodel"
 )
 
 // TaskTemplateRoutes returns the task-template catalog, application, and
@@ -49,7 +49,7 @@ func (h *Handler) TaskTemplateRoutes() []ActorRoute {
 	}
 }
 
-func (h *Handler) listTaskTemplates(ctx kratoshttp.Context, actor planningkit.Actor) error {
+func (h *Handler) listTaskTemplates(ctx kratoshttp.Context, actor planningcontract.Actor) error {
 	if h.taskTemplates == nil {
 		return h.handleError(ctx, actor.RequestID, errors.New("task templates service not configured"))
 	}
@@ -63,7 +63,7 @@ func (h *Handler) listTaskTemplates(ctx kratoshttp.Context, actor planningkit.Ac
 	return ctx.JSON(http.StatusOK, catalog)
 }
 
-func (h *Handler) applyTaskTemplate(ctx kratoshttp.Context, actor planningkit.Actor) error {
+func (h *Handler) applyTaskTemplate(ctx kratoshttp.Context, actor planningcontract.Actor) error {
 	var input domainplanning.ApplyTaskTemplateInput
 	if !h.readJSONWithValidator(ctx, maxRecordValueJSONBody, ValidateTaskTemplateRequestJSON, &input) {
 		return nil
@@ -96,7 +96,7 @@ func (h *Handler) applyTaskTemplate(ctx kratoshttp.Context, actor planningkit.Ac
 	return ctx.JSON(http.StatusOK, result)
 }
 
-func (h *Handler) previewTaskTemplateSchedule(ctx kratoshttp.Context, actor planningkit.Actor) error {
+func (h *Handler) previewTaskTemplateSchedule(ctx kratoshttp.Context, actor planningcontract.Actor) error {
 	var input domainplanning.TaskTemplateScheduleInput
 	if !h.readJSONWithValidator(ctx, maxPlanningJSONBody, func(raw []byte) error {
 		if err := validateObjectProperties(raw, "anchorDate", "scheduleDirection"); err != nil {

@@ -6,14 +6,14 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
-	"ones.local/backend/internal/automationkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
-	"ones.local/backend/internal/notificationkit"
+	"ones.local/backend/internal/contracts/automationcontract"
+	"ones.local/backend/internal/contracts/notificationcontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestAutomationChannelActionScopePreviewAndReceipts(t *testing.T) {
@@ -74,12 +74,12 @@ func TestAutomationChannelActionScopePreviewAndReceipts(t *testing.T) {
 	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
 	_, err = channels.GetSpaceNotificationChannel(ctx, actorSubject(spaceAdmin), inside.ID, otherChannel)
 	requireDomainError(t, err, http.StatusNotFound, "notification_channel_not_found")
-	input := automationkit.AutomationRuleInput{
+	input := automationcontract.AutomationRuleInput{
 		Name: "通知交付频道", InstallationID: installation.Installation.ID, Enabled: true,
-		Trigger: automationkit.AutomationTrigger{EventType: "work_item.created", TypeID: "delivery"},
-		Action: automationkit.AutomationAction{
+		Trigger: automationcontract.AutomationTrigger{EventType: "work_item.created", TypeID: "delivery"},
+		Action: automationcontract.AutomationAction{
 			Kind: "send_channel_message", ChannelID: otherChannel,
-			NotificationTemplate: &notificationkit.NotificationTemplate{Title: "新建 {{workItem.title}}"},
+			NotificationTemplate: &notificationcontract.NotificationTemplate{Title: "新建 {{workItem.title}}"},
 		},
 	}
 	const ruleID = "notify-delivery-channel"
@@ -97,16 +97,16 @@ func TestAutomationChannelActionScopePreviewAndReceipts(t *testing.T) {
 	must(t, err)
 	templateRelease, err := world.Definition.TemplateRelease(ctx, definitionActor(admin), template.ID, template.Revision)
 	must(t, err)
-	if slices.ContainsFunc(templateRelease.Configuration.AutomationTemplates, func(preset automationkit.AutomationTemplate) bool {
+	if slices.ContainsFunc(templateRelease.Configuration.AutomationTemplates, func(preset automationcontract.AutomationTemplate) bool {
 		return preset.ID == ruleID || preset.Action.Kind == "send_channel_message"
 	}) {
 		t.Fatal("a space-local destination became part of a portable template")
 	}
 
-	record, err := world.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemkit.CreateWorkItemInput{TypeID: "delivery", Title: "演示交付"}, "")
+	record, err := world.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemcontract.CreateWorkItemInput{TypeID: "delivery", Title: "演示交付"}, "")
 	must(t, err)
 	eventID := statusAutomationEventID(t, db, admin, project, record, "work_item.created")
-	preview, err := world.Automation.PreviewAutomationRule(ctx, automationActor(admin), project.ID, ruleID, automationkit.AutomationPreviewInput{EventID: eventID})
+	preview, err := world.Automation.PreviewAutomationRule(ctx, automationActor(admin), project.ID, ruleID, automationcontract.AutomationPreviewInput{EventID: eventID})
 	must(t, err)
 	if preview.Status != "would_apply" || preview.ActionKind != "send_channel_message" {
 		t.Fatalf("channel rule preview did not resolve a usable destination: %+v", preview)
@@ -118,9 +118,9 @@ func TestAutomationChannelActionScopePreviewAndReceipts(t *testing.T) {
 		t.Fatal("preview enqueued a real channel message")
 	}
 	drainAutomation(t, ctx, world)
-	run := func() automationkit.AutomationRun {
+	run := func() automationcontract.AutomationRun {
 		t.Helper()
-		page, err := world.Automation.ListAutomationRuns(ctx, automationActor(admin), project.ID, ruleID, automationkit.RecordPageQuery{})
+		page, err := world.Automation.ListAutomationRuns(ctx, automationActor(admin), project.ID, ruleID, automationcontract.RecordPageQuery{})
 		must(t, err)
 		if len(page.Items) != 1 || page.Items[0].Status != "succeeded" || page.Items[0].ChannelDelivery == nil {
 			t.Fatalf("automation did not expose its channel receipt: %+v", page.Items)
@@ -137,7 +137,7 @@ func TestAutomationChannelActionScopePreviewAndReceipts(t *testing.T) {
 	if canceled.ID != delivery.ID || canceled.Status != "canceled" || canceled.NextAttemptAt != nil || canceled.FinishedAt == nil {
 		t.Fatalf("channel deletion did not cancel and retain the pending receipt: %+v", canceled)
 	}
-	preview, err = world.Automation.PreviewAutomationRule(ctx, automationActor(admin), project.ID, ruleID, automationkit.AutomationPreviewInput{EventID: eventID})
+	preview, err = world.Automation.PreviewAutomationRule(ctx, automationActor(admin), project.ID, ruleID, automationcontract.AutomationPreviewInput{EventID: eventID})
 	must(t, err)
 	if preview.Status != "failed" || preview.ReasonCode != "automation_notification_channel_unavailable" {
 		t.Fatalf("deleted channel was still accepted by preview: %+v", preview)

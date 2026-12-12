@@ -7,16 +7,16 @@ import (
 	"testing"
 	"time"
 
-	"ones.local/backend/internal/crossspacekit"
-	"ones.local/backend/internal/definitionkit"
+	"ones.local/backend/internal/contracts/crossspacecontract"
+	"ones.local/backend/internal/contracts/definitioncontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/openplatform"
-	"ones.local/backend/internal/eventkit"
+	"ones.local/backend/internal/kernel/events"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	webhooktransport "ones.local/backend/internal/webhook"
-	"ones.local/backend/internal/workitemkit"
+	webhooktransport "ones.local/backend/internal/platform/webhook"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestCrossSpaceCustomerEventsOnPostgres(t *testing.T) {
@@ -66,27 +66,27 @@ func TestCrossSpaceCustomerEventsOnPostgres(t *testing.T) {
 	lateFeed := subscribe(late, source.ID, "")
 	webhook := subscribe(customer, source.ID, "https://events.example.test/cross-space")
 
-	makeRelation := func(name, sourceType, targetType string) crossspacekit.CrossSpaceRelation {
+	makeRelation := func(name, sourceType, targetType string) crossspacecontract.CrossSpaceRelation {
 		t.Helper()
-		r, err := crossSpace.CreateCrossSpaceRelation(ctx, crossSpaceActor(owner), source.SpaceID, crossspacekit.CreateCrossSpaceRelationInput{
+		r, err := crossSpace.CreateCrossSpaceRelation(ctx, crossSpaceActor(owner), source.SpaceID, crossspacecontract.CreateCrossSpaceRelationInput{
 			Name: name, ReverseName: name + "（反向）",
-			Source: crossspacekit.CrossSpaceRelationEndpoint{SpaceID: source.SpaceID, ProjectID: source.ID, TypeID: sourceType},
-			Target: crossspacekit.CrossSpaceRelationEndpoint{SpaceID: target.SpaceID, ProjectID: target.ID, TypeID: targetType},
+			Source: crossspacecontract.CrossSpaceRelationEndpoint{SpaceID: source.SpaceID, ProjectID: source.ID, TypeID: sourceType},
+			Target: crossspacecontract.CrossSpaceRelationEndpoint{SpaceID: target.SpaceID, ProjectID: target.ID, TypeID: targetType},
 		})
 		must(t, err)
 		active, err := crossSpace.AcceptCrossSpaceRelation(ctx, crossSpaceActor(owner), target.SpaceID, r.ID, r.Revision)
 		must(t, err)
 		return active
 	}
-	makeRecord := func(projectID, kind, title string) workitemkit.Record {
+	makeRecord := func(projectID, kind, title string) workitemcontract.Record {
 		t.Helper()
-		record, err := world.WorkItems.CreateRecord(ctx, workItemActor(owner), projectID, workitemkit.CreateWorkItemInput{TypeID: kind, Title: title}, "")
+		record, err := world.WorkItems.CreateRecord(ctx, workItemActor(owner), projectID, workitemcontract.CreateWorkItemInput{TypeID: kind, Title: title}, "")
 		must(t, err)
 		return record
 	}
-	connect := func(relationID, anchorID, peerID string) crossspacekit.CrossSpaceRecordLink {
+	connect := func(relationID, anchorID, peerID string) crossspacecontract.CrossSpaceRecordLink {
 		t.Helper()
-		link, err := crossSpace.CreateCrossSpaceRecordLink(ctx, crossSpaceActor(owner), source.ID, anchorID, crossspacekit.CreateCrossSpaceRecordLinkInput{
+		link, err := crossSpace.CreateCrossSpaceRecordLink(ctx, crossSpaceActor(owner), source.ID, anchorID, crossspacecontract.CreateCrossSpaceRecordLinkInput{
 			RelationID: relationID, TargetProjectID: target.ID, TargetRecordID: peerID,
 		})
 		must(t, err)
@@ -105,12 +105,12 @@ func TestCrossSpaceCustomerEventsOnPostgres(t *testing.T) {
 	}
 	must(t, crossSpace.DeleteCrossSpaceRecordLink(ctx, crossSpaceActor(owner), target.ID, peer.ID, first.ID))
 	second := connect(relation.ID, anchor.ID, peer.ID)
-	for _, project := range []definitionkit.Project{source, target} {
+	for _, project := range []definitioncontract.Project{source, target} {
 		_, err := world.Definition.DeleteProject(ctx, definitionActor(owner), project.ID, 1)
 		requireDomainError(t, err, http.StatusConflict, "project_has_cross_space_relations")
 	}
 
-	pull := func(actor testworld.Actor, subscriptionID string, count int) []eventkit.SubscriptionEvent {
+	pull := func(actor testworld.Actor, subscriptionID string, count int) []events.SubscriptionEvent {
 		t.Helper()
 		page, err := world.OpenPlatform.EventSubscriptionEvents(ctx, openPlatformEventActor(actor), subscriptionID, openplatform.EventFeedQuery{})
 		must(t, err)
@@ -148,7 +148,7 @@ func TestCrossSpaceCustomerEventsOnPostgres(t *testing.T) {
 	pull(auditor, sourceFeed.ID, 0)
 	for index, want := range []struct {
 		kind string
-		link crossspacekit.CrossSpaceRecordLink
+		link crossspacecontract.CrossSpaceRecordLink
 	}{{linkedType, first}, {unlinkedType, first}, {linkedType, second}} {
 		assertCrossSpaceCustomerEvent(t, sourceEvents[index], source.ID, want.kind, want.link)
 		assertCrossSpaceCustomerEvent(t, targetEvents[index], target.ID, want.kind, want.link)
@@ -156,7 +156,7 @@ func TestCrossSpaceCustomerEventsOnPostgres(t *testing.T) {
 			t.Fatal("two project-scoped outbox entries share an event ID")
 		}
 	}
-	for _, link := range []crossspacekit.CrossSpaceRecordLink{secretAtSource, secretAtTarget} {
+	for _, link := range []crossspacecontract.CrossSpaceRecordLink{secretAtSource, secretAtTarget} {
 		var internal, public int
 		must(t, db.QueryRowContext(ctx, `SELECT count(*), count(customer_payload)
 			FROM event_outbox WHERE tenant_id = $1 AND payload #>> '{resource,id}' = $2`, owner.TenantID, link.ID).Scan(&internal, &public))
@@ -182,7 +182,7 @@ func TestCrossSpaceCustomerEventsOnPostgres(t *testing.T) {
 	pull(customer, targetFeed.ID, 0)
 	peer, err = world.WorkItems.SetRecordArchived(ctx, workItemActor(owner), target.ID, peer.ID, peer.WorkItemRevision, false)
 	must(t, err)
-	setVisibility := func(project definitionkit.Project, bugVisibility string) {
+	setVisibility := func(project definitioncontract.Project, bugVisibility string) {
 		t.Helper()
 		draft := linkTestDefinition()
 		for index := range draft.Types {
@@ -196,7 +196,7 @@ func TestCrossSpaceCustomerEventsOnPostgres(t *testing.T) {
 		_, err := publishProjectDefinition(ctx, world.Definition, owner, project.ID, draft)
 		must(t, err)
 	}
-	for _, project := range []definitionkit.Project{source, target} {
+	for _, project := range []definitioncontract.Project{source, target} {
 		setVisibility(project, "participants")
 		pull(customer, sourceFeed.ID, 0)
 		pull(customer, targetFeed.ID, 0)
@@ -219,7 +219,7 @@ func TestCrossSpaceCustomerEventsOnPostgres(t *testing.T) {
 		owner.TenantID, sourceEvents[0].ID, sourceEvents[0].OccurredAt)
 	must(t, err)
 
-	lease := func(event eventkit.SubscriptionEvent) openplatform.WebhookJob {
+	lease := func(event events.SubscriptionEvent) openplatform.WebhookJob {
 		t.Helper()
 		job, err := world.OpenPlatform.LeaseWebhookDelivery(ctx)
 		must(t, err)
@@ -350,7 +350,7 @@ func TestCrossSpaceCustomerEventsOnPostgres(t *testing.T) {
 	})
 }
 
-func assertCrossSpaceCustomerEvent(t *testing.T, event eventkit.SubscriptionEvent, projectID, eventType string, link crossspacekit.CrossSpaceRecordLink) {
+func assertCrossSpaceCustomerEvent(t *testing.T, event events.SubscriptionEvent, projectID, eventType string, link crossspacecontract.CrossSpaceRecordLink) {
 	t.Helper()
 	if event.ID == "" || event.ProjectID != projectID || event.Type != eventType || event.SchemaVersion != 1 ||
 		event.Resource.Type != "cross_space_link" || event.Resource.ID != link.ID || event.Resource.Revision != 0 ||

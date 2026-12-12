@@ -6,13 +6,13 @@ import (
 	"net/http"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/viewscontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/testworld/workitemfixture"
-	"ones.local/backend/internal/viewskit"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
+	"ones.local/backend/internal/tools/testworld/workitemfixture"
 )
 
 func TestRecordDetailRelatedViewsOnPostgres(t *testing.T) {
@@ -30,11 +30,11 @@ func TestRecordDetailRelatedViewsOnPostgres(t *testing.T) {
 		{Kind: "field", ID: "customer-summary", Name: "客户摘要", FieldKind: "text", Mappings: []configmodel.ProjectRelatedViewColumnMapping{{SourceID: sourceID, FieldID: "public-note"}}},
 		{Kind: "field", ID: "private-note", Name: "复核备注", FieldKind: "text", Mappings: []configmodel.ProjectRelatedViewColumnMapping{{SourceID: sourceID, FieldID: "private-note"}}},
 	}
-	filter := &viewskit.RecordQueryFilter{Any: []viewskit.RecordQueryFilter{
+	filter := &viewscontract.RecordQueryFilter{Any: []viewscontract.RecordQueryFilter{
 		{FieldID: "public-note", Operator: "eq", Value: json.RawMessage(`"公开"`)},
 		{FieldID: "private-note", Operator: "eq", Value: json.RawMessage(`"仅复核人"`)},
 	}}
-	source := func(filter *viewskit.RecordQueryFilter) []configmodel.ProjectDetailRelatedViewSource {
+	source := func(filter *viewscontract.RecordQueryFilter) []configmodel.ProjectDetailRelatedViewSource {
 		return []configmodel.ProjectDetailRelatedViewSource{{ID: sourceID, Name: "需求关联缺陷", RelationID: "fixes", Direction: "outbound", Filter: filter}}
 	}
 	config := configmodel.ProjectDefinition{Revision: 1,
@@ -57,7 +57,7 @@ func TestRecordDetailRelatedViewsOnPostgres(t *testing.T) {
 		Forms: []configmodel.ProjectForm{{ID: "req-detail", Key: "req-detail", Name: "需求详情", Context: "detail", TypeID: "request",
 			DetailLayout: &configmodel.ProjectDetailLayout{Tabs: []configmodel.ProjectDetailLayoutTab{{ID: "issues-tab", Name: "缺陷", RelatedViews: []configmodel.ProjectDetailRelatedView{
 				{ID: viewID, Name: "关联缺陷", Sources: source(filter), Columns: columns},
-				{ID: emptyViewID, Name: "待补复核备注", Sources: source(&viewskit.RecordQueryFilter{FieldID: "private-note", Operator: "is_empty"}), Columns: columns},
+				{ID: emptyViewID, Name: "待补复核备注", Sources: source(&viewscontract.RecordQueryFilter{FieldID: "private-note", Operator: "is_empty"}), Columns: columns},
 			}}}},
 		}},
 	}
@@ -68,7 +68,7 @@ func TestRecordDetailRelatedViewsOnPostgres(t *testing.T) {
 		_, err := repo.Definition.SetProjectMember(ctx, definitionActorForAPITest(t, admin), project.ID, actor.MemberID, "viewer")
 		must(t, err)
 	}
-	anchor, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemkit.CreateWorkItemInput{TypeID: "request", Title: "需求事项"}, "")
+	anchor, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemcontract.CreateWorkItemInput{TypeID: "request", Title: "需求事项"}, "")
 	must(t, err)
 	for _, fixture := range []struct{ title, public, private string }{
 		{"无需跟踪", `"归档"`, ""}, {"复核人跟踪", `"归档"`, `"仅复核人"`},
@@ -78,12 +78,12 @@ func TestRecordDetailRelatedViewsOnPostgres(t *testing.T) {
 		if fixture.private != "" {
 			values["private-note"] = json.RawMessage(fixture.private)
 		}
-		item, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemkit.CreateWorkItemInput{TypeID: "issue", Title: fixture.title,
+		item, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemcontract.CreateWorkItemInput{TypeID: "issue", Title: fixture.title,
 			RoleAssignments: map[string][]string{"reviewer": {reviewer.MemberID}},
 			Values:          values,
 		}, "")
 		must(t, err)
-		_, err = repo.WorkItems.CreateLink(ctx, workItemActorForAPITest(t, admin), project.ID, workitemkit.CreateLinkInput{RelationID: "fixes", SourceID: anchor.ID, TargetID: item.ID})
+		_, err = repo.WorkItems.CreateLink(ctx, workItemActorForAPITest(t, admin), project.ID, workitemcontract.CreateLinkInput{RelationID: "fixes", SourceID: anchor.ID, TargetID: item.ID})
 		must(t, err)
 	}
 	form, err := repo.WorkItems.RecordDetailForm(ctx, workItemActorForAPITest(t, viewer), project.ID, anchor.ID)

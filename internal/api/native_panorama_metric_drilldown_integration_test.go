@@ -6,14 +6,14 @@ import (
 	"slices"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/definitioncontract"
+	"ones.local/backend/internal/contracts/viewscontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/metricsfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/viewskit"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/metricsfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestPanoramaMetricDrilldownOnPostgres(t *testing.T) {
@@ -29,7 +29,7 @@ func TestPanoramaMetricDrilldownOnPostgres(t *testing.T) {
 		_, err = repo.Definition.SetSpaceMember(ctx, definitionActorForAPITest(t, owner), home.ID, actor.MemberID, "member")
 		must(t, err)
 	}
-	createProject := func(prefix string) definitionkit.Project {
+	createProject := func(prefix string) definitioncontract.Project {
 		t.Helper()
 		space, err := repo.Definition.CreateSpace(ctx, definitionActorForAPITest(t, owner), "来源空间 "+prefix)
 		must(t, err)
@@ -57,7 +57,7 @@ func TestPanoramaMetricDrilldownOnPostgres(t *testing.T) {
 		return project
 	}
 	first, second := createProject("north"), createProject("south")
-	issue := func(project definitionkit.Project, title, phase, effort string, enabled bool) viewskit.PanoramaViewRecordRef {
+	issue := func(project definitioncontract.Project, title, phase, effort string, enabled bool) viewscontract.PanoramaViewRecordRef {
 		t.Helper()
 		flag, err := json.Marshal(enabled)
 		must(t, err)
@@ -67,9 +67,9 @@ func TestPanoramaMetricDrilldownOnPostgres(t *testing.T) {
 		if effort != "" {
 			values["effort"] = json.RawMessage(effort)
 		}
-		item, err := createAPITestRecord(t, repo.WorkItems, ctx, owner, project.ID, workitemkit.CreateWorkItemInput{TypeID: "issue", Title: title, Values: values}, "")
+		item, err := createAPITestRecord(t, repo.WorkItems, ctx, owner, project.ID, workitemcontract.CreateWorkItemInput{TypeID: "issue", Title: title, Values: values}, "")
 		must(t, err)
-		return viewskit.PanoramaViewRecordRef{ProjectID: project.ID, RecordID: item.ID}
+		return viewscontract.PanoramaViewRecordRef{ProjectID: project.ID, RecordID: item.ID}
 	}
 	a := issue(first, "A active effort", "pending", "2.25", true)
 	b := issue(first, "B active count only", "pending", "", true)
@@ -79,32 +79,32 @@ func TestPanoramaMetricDrilldownOnPostgres(t *testing.T) {
 	f := issue(second, "F active effort", "pending", "7", true)
 	filtered := issue(second, "G excluded by source", "pending", "300", false)
 	issue(first, "H excluded by fixed list", "pending", "200", true)
-	privateRef := func(title string, assignees ...string) viewskit.PanoramaViewRecordRef {
+	privateRef := func(title string, assignees ...string) viewscontract.PanoramaViewRecordRef {
 		t.Helper()
-		item, err := createAPITestRecord(t, repo.WorkItems, ctx, owner, first.ID, workitemkit.CreateWorkItemInput{TypeID: "private", Title: title, AssigneeIDs: assignees}, "")
+		item, err := createAPITestRecord(t, repo.WorkItems, ctx, owner, first.ID, workitemcontract.CreateWorkItemInput{TypeID: "private", Title: title, AssigneeIDs: assignees}, "")
 		must(t, err)
-		return viewskit.PanoramaViewRecordRef{ProjectID: first.ID, RecordID: item.ID}
+		return viewscontract.PanoramaViewRecordRef{ProjectID: first.ID, RecordID: item.ID}
 	}
 	visible := privateRef("I private and assigned", reader.MemberID)
 	hidden := privateRef("J private and unassigned")
-	selection := []viewskit.PanoramaViewRecordRef{a, b, c, d, e, f, filtered, visible, hidden}
-	mapped := func(id string) viewskit.PanoramaViewColumn {
-		return viewskit.PanoramaViewColumn{ID: id, Name: id, Mappings: []viewskit.PanoramaViewColumnMapping{
+	selection := []viewscontract.PanoramaViewRecordRef{a, b, c, d, e, f, filtered, visible, hidden}
+	mapped := func(id string) viewscontract.PanoramaViewColumn {
+		return viewscontract.PanoramaViewColumn{ID: id, Name: id, Mappings: []viewscontract.PanoramaViewColumnMapping{
 			{ProjectID: first.ID, TypeID: "issue", FieldID: id}, {ProjectID: second.ID, TypeID: "issue", FieldID: id},
 		}}
 	}
-	view, err := repo.Views.CreatePanoramaView(ctx, viewFixtureActor(t, owner), viewskit.PanoramaViewInput{
+	view, err := repo.Views.CreatePanoramaView(ctx, viewFixtureActor(t, owner), viewscontract.PanoramaViewInput{
 		Name: "跨项目多维图表", SpaceID: home.ID, Visibility: "shared", Scope: "fixed", Sort: "title_asc", Records: &selection,
-		Sources: []viewskit.PanoramaViewSource{
+		Sources: []viewscontract.PanoramaViewSource{
 			{ProjectID: first.ID, TypeID: "issue"}, {ProjectID: first.ID, TypeID: "private"},
-			{ProjectID: second.ID, TypeID: "issue", Filter: &viewskit.RecordQueryFilter{FieldID: "enabled", Operator: "eq", Value: json.RawMessage("true")}},
+			{ProjectID: second.ID, TypeID: "issue", Filter: &viewscontract.RecordQueryFilter{FieldID: "enabled", Operator: "eq", Value: json.RawMessage("true")}},
 		},
-		Columns: []viewskit.PanoramaViewColumn{mapped("phase"), mapped("effort"), mapped("enabled"), mapped("secret")},
+		Columns: []viewscontract.PanoramaViewColumn{mapped("phase"), mapped("effort"), mapped("enabled"), mapped("secret")},
 	})
 	must(t, err)
-	input := viewskit.PanoramaMetricQueryInput{
-		Dimensions: []viewskit.PanoramaMetricDimension{{Kind: "project"}, {Kind: "column", ColumnID: "phase"}},
-		Measures:   []viewskit.PanoramaMetricMeasure{{ID: "count", Operation: "count"}, {ID: "sum", Operation: "sum", ColumnID: "effort"}},
+	input := viewscontract.PanoramaMetricQueryInput{
+		Dimensions: []viewscontract.PanoramaMetricDimension{{Kind: "project"}, {Kind: "column", ColumnID: "phase"}},
+		Measures:   []viewscontract.PanoramaMetricMeasure{{ID: "count", Operation: "count"}, {ID: "sum", Operation: "sum", ColumnID: "effort"}},
 	}
 	keyValue := func(value string) *string { return &value }
 	firstKey, secondKey := []*string{keyValue(first.ID), keyValue("待处理")}, []*string{keyValue(second.ID), keyValue("待处理")}
@@ -135,13 +135,13 @@ func TestPanoramaMetricDrilldownOnPostgres(t *testing.T) {
 	findBucket(result, secondKey, 2)
 	findBucket(result, []*string{keyValue(first.ID), nil}, 1)
 	reversed := input
-	reversed.Dimensions = []viewskit.PanoramaMetricDimension{input.Dimensions[1], input.Dimensions[0]}
+	reversed.Dimensions = []viewscontract.PanoramaMetricDimension{input.Dimensions[1], input.Dimensions[0]}
 	result, err = repo.Metrics.QueryPanoramaMetrics(ctx, viewFixtureMetricCaller(t, reader), view.ID, reversed)
 	must(t, err)
 	findBucket(result, []*string{keyValue("待处理"), keyValue(first.ID)}, 3)
 	fourDimensions := input
 	fourDimensions.Dimensions = append(slices.Clone(input.Dimensions),
-		viewskit.PanoramaMetricDimension{Kind: "column", ColumnID: "effort"}, viewskit.PanoramaMetricDimension{Kind: "column", ColumnID: "enabled"})
+		viewscontract.PanoramaMetricDimension{Kind: "column", ColumnID: "effort"}, viewscontract.PanoramaMetricDimension{Kind: "column", ColumnID: "enabled"})
 	fourKeys := []*string{keyValue(first.ID), keyValue("待处理"), keyValue("0"), keyValue("true")}
 	result, err = repo.Metrics.QueryPanoramaMetrics(ctx, viewFixtureMetricCaller(t, reader), view.ID, fourDimensions)
 	must(t, err)
@@ -214,8 +214,8 @@ func TestPanoramaMetricDrilldownOnPostgres(t *testing.T) {
 
 	legacy := input
 	legacy.Dimensions = nil
-	legacy.Dimension = &viewskit.PanoramaMetricDimension{Kind: "column", ColumnID: "effort"}
-	legacy.Filter = &viewskit.RecordQueryFilter{FieldID: "phase", Operator: "eq", Value: json.RawMessage(`"待处理"`)}
+	legacy.Dimension = &viewscontract.PanoramaMetricDimension{Kind: "column", ColumnID: "effort"}
+	legacy.Filter = &viewscontract.RecordQueryFilter{FieldID: "phase", Operator: "eq", Value: json.RawMessage(`"待处理"`)}
 	legacyResult, err := repo.Metrics.QueryPanoramaMetrics(ctx, viewFixtureMetricCaller(t, reader), view.ID, legacy)
 	must(t, err)
 	if !slices.ContainsFunc(legacyResult.Buckets, func(bucket metricsfixture.PanoramaMetricBucket) bool {
@@ -227,7 +227,7 @@ func TestPanoramaMetricDrilldownOnPostgres(t *testing.T) {
 	page, err = repo.Metrics.DrilldownPanoramaMetrics(ctx, viewFixtureMetricCaller(t, reader), view.ID, legacyDrill)
 	must(t, err)
 	assertItems(page.Items, map[string]string{a.RecordID: "2.25"})
-	legacy.Dimension = &viewskit.PanoramaMetricDimension{Kind: "column", ColumnID: "phase"}
+	legacy.Dimension = &viewscontract.PanoramaMetricDimension{Kind: "column", ColumnID: "phase"}
 	legacyDrill.Query = metricsQueryInput(legacy)
 	legacyDrill.ViewRevision = readPanoramaQueryRevision(t, repo, reader, view.ID, legacy)
 	legacyDrill.Keys, legacyDrill.MeasureID, legacyDrill.Limit = []*string{keyValue("待处理")}, "count", 1
@@ -245,14 +245,14 @@ func TestPanoramaMetricDrilldownOnPostgres(t *testing.T) {
 		t.Fatal("cross-project tie returned an extra page")
 	}
 	assertItems(allSources, map[string]string{a.RecordID: "1", b.RecordID: "1", c.RecordID: "1", e.RecordID: "1", f.RecordID: "1"})
-	total := viewskit.PanoramaMetricQueryInput{Search: "C active", Measures: input.Measures}
+	total := viewscontract.PanoramaMetricQueryInput{Search: "C active", Measures: input.Measures}
 	page, err = repo.Metrics.DrilldownPanoramaMetrics(ctx, viewFixtureMetricCaller(t, reader), view.ID, metricsfixture.PanoramaMetricDrilldownInput{
 		Query: metricsQueryInput(total), Keys: []*string{}, MeasureID: "sum", ViewRevision: readPanoramaQueryRevision(t, repo, reader, view.ID, total),
 	})
 	must(t, err)
 	assertItems(page.Items, map[string]string{c.RecordID: "0"})
 
-	chart, err := repo.Views.CreatePanoramaMetricChart(ctx, viewFixtureActor(t, owner), view.ID, viewskit.MetricChartInput{Display: viewskit.MetricChartDisplay{Type: "table"}, Name: "多维发布检查", Query: input})
+	chart, err := repo.Views.CreatePanoramaMetricChart(ctx, viewFixtureActor(t, owner), view.ID, viewscontract.MetricChartInput{Display: viewscontract.MetricChartDisplay{Type: "table"}, Name: "多维发布检查", Query: input})
 	must(t, err)
 	saved, err := repo.Metrics.QueryPanoramaMetricChart(ctx, viewFixtureMetricCaller(t, reader), view.ID, chart.ID)
 	must(t, err)
@@ -274,7 +274,7 @@ func TestPanoramaMetricDrilldownOnPostgres(t *testing.T) {
 	assertItems(page.Items, nil)
 	_, err = repo.Definition.SetProjectMember(ctx, definitionActorForAPITest(t, owner), second.ID, reader.MemberID, "viewer")
 	must(t, err)
-	updated, err := repo.Views.UpdatePanoramaMetricChart(ctx, viewFixtureActor(t, owner), view.ID, chart.ID, viewskit.MetricChartInput{Display: viewskit.MetricChartDisplay{Type: "table"},
+	updated, err := repo.Views.UpdatePanoramaMetricChart(ctx, viewFixtureActor(t, owner), view.ID, chart.ID, viewscontract.MetricChartInput{Display: viewscontract.MetricChartDisplay{Type: "table"},
 		Name: "多维发布检查已修改", Query: input, Revision: saved.ChartRevision,
 	})
 	must(t, err)
@@ -285,8 +285,8 @@ func TestPanoramaMetricDrilldownOnPostgres(t *testing.T) {
 	page, err = repo.Metrics.DrilldownPanoramaMetricChart(ctx, viewFixtureMetricCaller(t, reader), view.ID, chart.ID, request)
 	must(t, err)
 	assertItems(page.Items, map[string]string{e.RecordID: "1.25", f.RecordID: "7"})
-	_, err = repo.Views.UpdatePanoramaViewMembership(ctx, viewFixtureActor(t, owner), view.ID, viewskit.PanoramaViewMembershipInput{
-		Revision: view.Revision, RemoveRecords: []viewskit.PanoramaViewRecordRef{e},
+	_, err = repo.Views.UpdatePanoramaViewMembership(ctx, viewFixtureActor(t, owner), view.ID, viewscontract.PanoramaViewMembershipInput{
+		Revision: view.Revision, RemoveRecords: []viewscontract.PanoramaViewRecordRef{e},
 	})
 	must(t, err)
 	_, err = repo.Metrics.DrilldownPanoramaMetricChart(ctx, viewFixtureMetricCaller(t, reader), view.ID, chart.ID, request)
@@ -305,7 +305,7 @@ func TestPanoramaMetricDrilldownOnPostgres(t *testing.T) {
 	newTitle := "Updated title after the first drilldown page"
 	ownedAnchor, err := repo.WorkItems.Record(ctx, workItemActorForAPITest(t, owner), first.ID, anchor.ID)
 	must(t, err)
-	_, err = repo.WorkItems.UpdateWorkItem(ctx, workItemActorForAPITest(t, owner), first.ID, anchor.ID, workitemkit.UpdateWorkItemInput{
+	_, err = repo.WorkItems.UpdateWorkItem(ctx, workItemActorForAPITest(t, owner), first.ID, anchor.ID, workitemcontract.UpdateWorkItemInput{
 		Revision: ownedAnchor.WorkItemRevision, Title: &newTitle,
 	})
 	must(t, err)

@@ -9,10 +9,10 @@ import (
 	"testing"
 	"time"
 
-	"ones.local/backend/internal/authz"
 	"ones.local/backend/internal/domain/identity"
+	"ones.local/backend/internal/kernel/authz"
 	platformdb "ones.local/backend/internal/platform/db"
-	"ones.local/backend/internal/testworld/identityfixture"
+	"ones.local/backend/internal/tools/testworld/identityfixture"
 )
 
 func TestIdentityTenantDirectoryOnPostgres(t *testing.T) {

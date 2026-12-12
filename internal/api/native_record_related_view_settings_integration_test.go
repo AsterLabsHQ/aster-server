@@ -7,14 +7,14 @@ import (
 	"strings"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/viewscontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/openplatform"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/testworld/workitemfixture"
-	"ones.local/backend/internal/viewskit"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
+	"ones.local/backend/internal/tools/testworld/workitemfixture"
 )
 
 func TestRecordRelatedViewSettingsOnPostgres(t *testing.T) {
@@ -40,7 +40,7 @@ func TestRecordRelatedViewSettingsOnPostgres(t *testing.T) {
 	const sharedView, secretOperand = "shared-view", "private-saved-operand"
 	shared := newView(sharedView, &configmodel.ProjectRelatedViewCollaborators{AnyMember: true})
 	shared.DefaultOperations = &workitemfixture.RecordRelatedViewOperations{
-		Filter:       &viewskit.RecordQueryFilter{FieldID: "title", Operator: "contains", Value: json.RawMessage(`"ready"`)},
+		Filter:       &viewscontract.RecordQueryFilter{FieldID: "title", Operator: "contains", Value: json.RawMessage(`"ready"`)},
 		SortColumnID: "title",
 	}
 	viewList := []configmodel.ProjectDetailRelatedView{
@@ -67,17 +67,17 @@ func TestRecordRelatedViewSettingsOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = repo.Definition.SetProjectMember(ctx, definitionActorForAPITest(t, admin), project.ID, collaborator.MemberID, "viewer")
 	must(t, err)
-	anchor, err := createAPITestRecord(t, repo.WorkItems, ctx, creator, project.ID, workitemkit.CreateWorkItemInput{
+	anchor, err := createAPITestRecord(t, repo.WorkItems, ctx, creator, project.ID, workitemcontract.CreateWorkItemInput{
 		TypeID: "anchor", Title: "发布总览", RoleAssignments: map[string][]string{"reviewer": {collaborator.MemberID}},
 	}, "")
 	must(t, err)
 	_, err = repo.Definition.SetProjectMember(ctx, definitionActorForAPITest(t, admin), project.ID, creator.MemberID, "viewer")
 	must(t, err)
-	first, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemkit.CreateWorkItemInput{TypeID: "delivery", Title: "A ready"}, "")
+	first, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemcontract.CreateWorkItemInput{TypeID: "delivery", Title: "A ready"}, "")
 	must(t, err)
-	second, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemkit.CreateWorkItemInput{TypeID: "delivery", Title: "B ready"}, "")
+	second, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemcontract.CreateWorkItemInput{TypeID: "delivery", Title: "B ready"}, "")
 	must(t, err)
-	pending, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemkit.CreateWorkItemInput{TypeID: "delivery", Title: "C pending",
+	pending, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemcontract.CreateWorkItemInput{TypeID: "delivery", Title: "C pending",
 		Values: map[string]json.RawMessage{"private-note": json.RawMessage(`"` + secretOperand + `"`)},
 	}, "")
 	must(t, err)
@@ -105,7 +105,7 @@ func TestRecordRelatedViewSettingsOnPostgres(t *testing.T) {
 			t.Fatalf("incorrect settings collaborator grant for %s on %s: %+v", item.who.MemberID, item.view, got)
 		}
 	}
-	input := viewskit.RecordRelatedViewSettingsInput{ExpectedConfigRevision: initial.ConfigRevision, ExpectedFormID: initial.FormID}
+	input := viewscontract.RecordRelatedViewSettingsInput{ExpectedConfigRevision: initial.ConfigRevision, ExpectedFormID: initial.FormID}
 	update := func(actor testworld.Actor, revision int64, operations *workitemfixture.RecordRelatedViewOperations) workitemfixture.RecordRelatedViewSettings {
 		t.Helper()
 		next := input
@@ -128,7 +128,7 @@ func TestRecordRelatedViewSettingsOnPostgres(t *testing.T) {
 
 	read := func(actor testworld.Actor, cursor string, limit int) workitemfixture.RecordRelatedViewPage {
 		t.Helper()
-		page, err := repo.WorkItems.ReadRecordRelatedView(ctx, workItemActorForAPITest(t, actor), project.ID, anchor.ID, sharedView, workitemkit.RecordPageQuery{Cursor: cursor, Limit: limit})
+		page, err := repo.WorkItems.ReadRecordRelatedView(ctx, workItemActorForAPITest(t, actor), project.ID, anchor.ID, sharedView, workitemcontract.RecordPageQuery{Cursor: cursor, Limit: limit})
 		must(t, err)
 		return page
 	}
@@ -151,7 +151,7 @@ func TestRecordRelatedViewSettingsOnPostgres(t *testing.T) {
 	if !saved.HasOverride || saved.Revision != 1 || saved.Operations == nil || saved.Operations.SortDirection != "desc" {
 		t.Fatalf("viewer could not persist allowed operations: %+v", saved)
 	}
-	_, err = repo.WorkItems.ReadRecordRelatedView(ctx, workItemActorForAPITest(t, creator), project.ID, anchor.ID, sharedView, workitemkit.RecordPageQuery{Cursor: before.NextCursor})
+	_, err = repo.WorkItems.ReadRecordRelatedView(ctx, workItemActorForAPITest(t, creator), project.ID, anchor.ID, sharedView, workitemcontract.RecordPageQuery{Cursor: before.NextCursor})
 	requireDomainError(t, err, http.StatusConflict, "stale_query_cursor")
 	savedHead := read(collaborator, "", 1)
 	assertIDs(savedHead, pending.ID)
@@ -166,7 +166,7 @@ func TestRecordRelatedViewSettingsOnPostgres(t *testing.T) {
 		t.Fatalf("explicit operations inherited settings: %+v", explicit)
 	}
 	_, err = repo.WorkItems.QueryRecordRelatedView(ctx, workItemActorForAPITest(t, collaborator), project.ID, anchor.ID, sharedView, workitemfixture.RecordRelatedViewQuery{
-		RecordPageQuery: workitemkit.RecordPageQuery{Cursor: savedHead.NextCursor}, SkipViewDefaults: true,
+		RecordPageQuery: workitemcontract.RecordPageQuery{Cursor: savedHead.NextCursor}, SkipViewDefaults: true,
 	})
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
 	skip, err := repo.WorkItems.QueryRecordRelatedView(ctx, workItemActorForAPITest(t, creator), project.ID, anchor.ID, sharedView, workitemfixture.RecordRelatedViewQuery{SkipViewDefaults: true})
@@ -179,13 +179,13 @@ func TestRecordRelatedViewSettingsOnPostgres(t *testing.T) {
 	if plain.DefaultsApplied || !plain.SettingsApplied || plain.SettingsRevision != empty.Revision || empty.Operations == nil {
 		t.Fatalf("empty override did not suppress authored defaults: %+v %+v", empty, plain)
 	}
-	_, err = repo.WorkItems.ReadRecordRelatedView(ctx, workItemActorForAPITest(t, collaborator), project.ID, anchor.ID, sharedView, workitemkit.RecordPageQuery{Cursor: savedHead.NextCursor})
+	_, err = repo.WorkItems.ReadRecordRelatedView(ctx, workItemActorForAPITest(t, collaborator), project.ID, anchor.ID, sharedView, workitemcontract.RecordPageQuery{Cursor: savedHead.NextCursor})
 	requireDomainError(t, err, http.StatusConflict, "stale_query_cursor")
 	reset := update(creator, empty.Revision, nil)
 	if reset.HasOverride || reset.Operations != nil || reset.Revision != 3 {
 		t.Fatalf("reset failed to persist revisioned tombstone: %+v", reset)
 	}
-	_, err = repo.WorkItems.ReadRecordRelatedView(ctx, workItemActorForAPITest(t, collaborator), project.ID, anchor.ID, sharedView, workitemkit.RecordPageQuery{Cursor: plain.NextCursor})
+	_, err = repo.WorkItems.ReadRecordRelatedView(ctx, workItemActorForAPITest(t, collaborator), project.ID, anchor.ID, sharedView, workitemcontract.RecordPageQuery{Cursor: plain.NextCursor})
 	requireDomainError(t, err, http.StatusConflict, "stale_query_cursor")
 	resetPage := read(creator, "", 20)
 	assertIDs(resetPage, first.ID, second.ID)
@@ -193,7 +193,7 @@ func TestRecordRelatedViewSettingsOnPostgres(t *testing.T) {
 		t.Fatalf("tombstone did not restore defaults: %+v", resetPage)
 	}
 
-	private := &workitemfixture.RecordRelatedViewOperations{Filter: &viewskit.RecordQueryFilter{FieldID: "secret", Operator: "eq", Value: json.RawMessage(`"` + secretOperand + `"`)}}
+	private := &workitemfixture.RecordRelatedViewOperations{Filter: &viewscontract.RecordQueryFilter{FieldID: "secret", Operator: "eq", Value: json.RawMessage(`"` + secretOperand + `"`)}}
 	bad = input
 	bad.ExpectedRevision, bad.Operations = reset.Revision, private
 	_, err = repo.Views.PutRecordRelatedViewSettings(ctx, viewFixtureActor(t, creator), project.ID, anchor.ID, sharedView, bad)

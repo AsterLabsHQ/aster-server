@@ -5,11 +5,11 @@ import (
 	"net/http"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/definitioncontract"
 	"ones.local/backend/internal/domain/definition"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/projectfixture"
+	"ones.local/backend/internal/kernel/configmodel"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func projectContent(config configmodel.ProjectConfig) configmodel.ProjectContentInput {
@@ -33,7 +33,7 @@ func publishAPITestTemplate(t *testing.T, world *projectfixture.World, actor tes
 	return template
 }
 
-func createAPITestProjectFromTemplate(t *testing.T, ctx context.Context, world *projectfixture.World, actor testworld.Actor, input configmodel.CreateProjectInput, template configmodel.Template) (definitionkit.Project, error) {
+func createAPITestProjectFromTemplate(t *testing.T, ctx context.Context, world *projectfixture.World, actor testworld.Actor, input configmodel.CreateProjectInput, template configmodel.Template) (definitioncontract.Project, error) {
 	t.Helper()
 	input.TemplateID, input.TemplateRevision = template.ID, template.Revision
 	return world.Definition.CreateProject(ctx, definitionActorForAPITest(t, actor), input)
@@ -67,19 +67,19 @@ func (d definitionDraftHTTP) publish(draft configmodel.ProjectDefinitionDraft) c
 }
 
 // createDefinedProject creates a blank project over HTTP and publishes the definition as its own.
-func (h configurationHTTP) createDefinedProject(auth string, input configmodel.CreateProjectInput, definition configmodel.ProjectDefinition) definitionkit.Project {
+func (h configurationHTTP) createDefinedProject(auth string, input configmodel.CreateProjectInput, definition configmodel.ProjectDefinition) definitioncontract.Project {
 	h.t.Helper()
-	project := configurationHTTPDecode[definitionkit.Project](h, http.MethodPost, "/open/v1/projects", auth, input, http.StatusCreated)
+	project := configurationHTTPDecode[definitioncontract.Project](h, http.MethodPost, "/open/v1/projects", auth, input, http.StatusCreated)
 	draft := h.definitionDraft(auth, project.ID)
 	draft.publish(draft.save(definition))
 	return project
 }
 
 // createDefinedProject creates a blank project in Definition and publishes the definition as its own.
-func createDefinedProject(ctx context.Context, definitions *definition.Service, actor definition.Actor, input configmodel.CreateProjectInput, def configmodel.ProjectDefinition) (definitionkit.Project, error) {
+func createDefinedProject(ctx context.Context, definitions *definition.Service, actor definition.Actor, input configmodel.CreateProjectInput, def configmodel.ProjectDefinition) (definitioncontract.Project, error) {
 	project, err := definitions.CreateProject(ctx, actor, input)
 	if err != nil {
-		return definitionkit.Project{}, err
+		return definitioncontract.Project{}, err
 	}
 	_, err = publishAPITestDefinition(ctx, definitions, actor, project.ID, def)
 	return project, err

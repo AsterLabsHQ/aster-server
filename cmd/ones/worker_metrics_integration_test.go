@@ -7,7 +7,7 @@ import (
 
 	"ones.local/backend/internal/platform/schema"
 	"ones.local/backend/internal/platform/telemetry"
-	"ones.local/backend/internal/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
 )
 
 func TestMain(m *testing.M) { os.Exit(pgfixture.Run(m)) }

@@ -9,15 +9,15 @@ import (
 	"slices"
 	"strings"
 
-	"ones.local/backend/internal/authz"
-	"ones.local/backend/internal/authzread"
-	"ones.local/backend/internal/authzsql"
-	"ones.local/backend/internal/automationkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
-	"ones.local/backend/internal/importexportkit"
-	"ones.local/backend/internal/planningkit"
+	"ones.local/backend/internal/contracts/automationcontract"
+	"ones.local/backend/internal/contracts/importexportcontract"
+	"ones.local/backend/internal/contracts/planningcontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/authz"
+	"ones.local/backend/internal/kernel/authzread"
+	"ones.local/backend/internal/kernel/authzsql"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/errs"
-	"ones.local/backend/internal/workitemkit"
 )
 
 const (
@@ -60,7 +60,7 @@ const (
 		(SELECT jsonb_object_agg(roles.role_id, roles.member_ids) FROM (
 			SELECT a.role_id, jsonb_agg(a.member_id ORDER BY a.member_id) AS member_ids FROM record_role_assignments a
 			WHERE (a.tenant_id, a.project_id, a.record_id) = (r.tenant_id, r.project_id, r.id) GROUP BY a.role_id
-		) roles), COALESCE(r.business_line_id, ''), r.inactive_role_ids, r.recovered_revision, ` + workitemkit.RecordDisplayCodeSQL + `, ` + recordHasNewWorkflowVersionSQL
+		) roles), COALESCE(r.business_line_id, ''), r.inactive_role_ids, r.recovered_revision, ` + workitemcontract.RecordDisplayCodeSQL + `, ` + recordHasNewWorkflowVersionSQL
 
 	recordFrom = ` FROM records r
 		LEFT JOIN tasks t ON (t.tenant_id, t.project_id, t.id) = (r.tenant_id, r.project_id, r.id)
@@ -70,8 +70,8 @@ const (
 	recordQuery = `SELECT ` + recordColumns + recordFrom
 )
 
-func workItemActor(actor Actor) workitemkit.Actor {
-	return workitemkit.Actor{
+func workItemActor(actor Actor) workitemcontract.Actor {
+	return workitemcontract.Actor{
 		Subject:        actor.Subject,
 		SystemTenantID: actor.SystemTenantID,
 		Bearer:         actor.Bearer,
@@ -79,11 +79,11 @@ func workItemActor(actor Actor) workitemkit.Actor {
 	}
 }
 
-func workItemSchedule(schedule *Schedule) *workitemkit.Schedule {
+func workItemSchedule(schedule *Schedule) *workitemcontract.Schedule {
 	if schedule == nil {
 		return nil
 	}
-	copySchedule := &workitemkit.Schedule{
+	copySchedule := &workitemcontract.Schedule{
 		StartDate: schedule.StartDate,
 		DueDate:   schedule.DueDate,
 	}
@@ -111,7 +111,7 @@ type recordGroupAccess struct {
 }
 
 type planAccess struct {
-	automationDates automationkit.Writer
+	automationDates automationcontract.Writer
 	tx              *sql.Tx
 	actor           Actor
 	tenantOverride  string
@@ -121,11 +121,11 @@ type planAccess struct {
 	writing         bool
 	fieldCache      *authzread.FieldPolicyCache
 	groupAccess     *recordGroupAccess
-	workItem        workitemkit.Writer
-	events          planningkit.ProjectEventWriter
+	workItem        workitemcontract.Writer
+	events          planningcontract.ProjectEventWriter
 }
 
-func newPlanAccess(tx *sql.Tx, actor Actor, projectID string, workItem workitemkit.Writer, events planningkit.ProjectEventWriter, automationDates automationkit.Writer) planAccess {
+func newPlanAccess(tx *sql.Tx, actor Actor, projectID string, workItem workitemcontract.Writer, events planningcontract.ProjectEventWriter, automationDates automationcontract.Writer) planAccess {
 	return planAccess{
 		tx:              tx,
 		actor:           actor,
@@ -138,7 +138,7 @@ func newPlanAccess(tx *sql.Tx, actor Actor, projectID string, workItem workitemk
 	}
 }
 
-func newSystemPlanAccess(tx *sql.Tx, tenantID, projectID string, workItem workitemkit.Writer, events planningkit.ProjectEventWriter, automationDates automationkit.Writer) planAccess {
+func newSystemPlanAccess(tx *sql.Tx, tenantID, projectID string, workItem workitemcontract.Writer, events planningcontract.ProjectEventWriter, automationDates automationcontract.Writer) planAccess {
 	return planAccess{
 		tx:              tx,
 		actor:           Actor{SystemTenantID: tenantID},
@@ -160,7 +160,7 @@ func (access planAccess) tenantID() string {
 	return access.actor.TenantID()
 }
 
-func planAccessFromContext(tx *sql.Tx, ctxAccess planningkit.PlanAccessContext, workItem workitemkit.Writer, events planningkit.ProjectEventWriter, automationDates automationkit.Writer) planAccess {
+func planAccessFromContext(tx *sql.Tx, ctxAccess planningcontract.PlanAccessContext, workItem workitemcontract.Writer, events planningcontract.ProjectEventWriter, automationDates automationcontract.Writer) planAccess {
 	access := newPlanAccess(tx, ctxAccess.Actor, ctxAccess.ProjectID, workItem, events, automationDates)
 	access.admin = ctxAccess.Admin
 	access.projectEditor = ctxAccess.ProjectEditor
@@ -168,8 +168,8 @@ func planAccessFromContext(tx *sql.Tx, ctxAccess planningkit.PlanAccessContext, 
 	return access
 }
 
-func (access planAccess) workItemAccess() workitemkit.AccessContext {
-	return workitemkit.AccessContext{
+func (access planAccess) workItemAccess() workitemcontract.AccessContext {
+	return workitemcontract.AccessContext{
 		Actor:         workItemActor(access.actor),
 		ProjectID:     access.projectID,
 		Admin:         access.admin,
@@ -189,33 +189,33 @@ func (access planAccess) appendEvent(ctx context.Context, eventType, resourceTyp
 	return access.events.AppendProjectEvent(ctx, access.tx, access.actor, access.projectID, eventType, resourceType, resourceID, revision, details)
 }
 
-func (access planAccess) appendRecordEvent(ctx context.Context, record workitemkit.Record, eventType string, details any) error {
+func (access planAccess) appendRecordEvent(ctx context.Context, record workitemcontract.Record, eventType string, details any) error {
 	return access.appendEvent(ctx, eventType, "work_item", record.ID, record.Revision, details)
 }
 
-func (access planAccess) requireWorkItemPipeline() (workitemkit.RecordPipeline, error) {
+func (access planAccess) requireWorkItemPipeline() (workitemcontract.RecordPipeline, error) {
 	if access.workItem.RecordPipeline == nil {
 		return nil, errors.New("planning workitem record pipeline is not configured")
 	}
 	return access.workItem.RecordPipeline, nil
 }
 
-func (access planAccess) requireWorkItemNodeReads() (workitemkit.RecordNodeReader, error) {
+func (access planAccess) requireWorkItemNodeReads() (workitemcontract.RecordNodeReader, error) {
 	if access.workItem.RecordNodeReads == nil {
 		return nil, errors.New("planning workitem record node reader is not configured")
 	}
 	return access.workItem.RecordNodeReads, nil
 }
 
-func (access planAccess) requireWorkItemCommands() (workitemkit.RecordCommandWriter, error) {
+func (access planAccess) requireWorkItemCommands() (workitemcontract.RecordCommandWriter, error) {
 	if access.workItem.RecordCommands == nil {
 		return nil, errors.New("planning workitem record command writer is not configured")
 	}
 	return access.workItem.RecordCommands, nil
 }
 
-func automationContractActor(actor Actor) automationkit.Actor {
-	return automationkit.Actor{
+func automationContractActor(actor Actor) automationcontract.Actor {
+	return automationcontract.Actor{
 		TenantID:       actor.TenantID(),
 		MemberID:       actor.MemberID(),
 		RequestID:      actor.RequestID,
@@ -225,8 +225,8 @@ func automationContractActor(actor Actor) automationkit.Actor {
 	}
 }
 
-func automationExecutionForActor(ctx context.Context, actor Actor) *automationkit.InstallationExecution {
-	return automationkit.InstallationExecutionForActor(ctx, automationContractActor(actor))
+func automationExecutionForActor(ctx context.Context, actor Actor) *automationcontract.InstallationExecution {
+	return automationcontract.InstallationExecutionForActor(ctx, automationContractActor(actor))
 }
 
 func validApplicationActor(actor Actor) bool {
@@ -259,7 +259,7 @@ func liveApplicationScopesForActor(ctx context.Context, tx *sql.Tx, actor Actor)
 }
 
 func appInstallationAccess(ctx context.Context, tx *sql.Tx, actor Actor, requiredScope string, lock bool) error {
-	if execution := importexportkit.ApplicationExecutionFrom(ctx); execution != nil {
+	if execution := importexportcontract.ApplicationExecutionFrom(ctx); execution != nil {
 		return execution.RequireInstallation(tx, actor.Subject, actor.Bearer.TokenDigest(), requiredScope, lock)
 	}
 	if !validApplicationActor(actor) {
@@ -302,22 +302,22 @@ func readAutomationGrant(ctx context.Context, tx *sql.Tx, tenantID, projectID, i
 	var grant automationGrant
 	err := tx.QueryRowContext(ctx, `SELECT i.application_id, g.authorization_id, COALESCE(p.current_config_revision, 0)`+automationGrantFrom+
 		` AND i.id = $4 AND ($5::bigint = 0 OR g.authorization_id = $5)`,
-		tenantID, projectID, automationkit.ExecutorScopes(), installationID, authorizationID).
+		tenantID, projectID, automationcontract.ExecutorScopes(), installationID, authorizationID).
 		Scan(&grant.appID, &grant.authorizationID, &grant.projectRevision)
 	if errors.Is(err, sql.ErrNoRows) {
-		return automationGrant{}, automationkit.AuthorityUnavailable()
+		return automationGrant{}, automationcontract.AuthorityUnavailable()
 	}
 	return grant, err
 }
 
-func automationProjectAccess(ctx context.Context, execution *automationkit.InstallationExecution, tx *sql.Tx, actor Actor, projectID, scope string) (int64, error) {
+func automationProjectAccess(ctx context.Context, execution *automationcontract.InstallationExecution, tx *sql.Tx, actor Actor, projectID, scope string) (int64, error) {
 	if !execution.MatchesProject(tx, automationContractActor(actor), projectID) ||
 		(scope != "" && scope != applicationScopeWorkItemsRead && scope != applicationScopeWorkItemsWrite) {
-		return 0, automationkit.AuthorityUnavailable()
+		return 0, automationcontract.AuthorityUnavailable()
 	}
 	grant, err := readAutomationGrant(ctx, tx, actor.TenantID(), projectID, actor.InstallationID(), execution.AuthorizationID)
 	if err == nil && grant.appID != actor.ApplicationID() {
-		return 0, automationkit.AuthorityUnavailable()
+		return 0, automationcontract.AuthorityUnavailable()
 	}
 	return grant.projectRevision, err
 }
@@ -325,11 +325,11 @@ func automationProjectAccess(ctx context.Context, execution *automationkit.Insta
 func applicationProjectRevision(ctx context.Context, tx *sql.Tx, actor Actor, projectID, scope string, write bool) (int64, error) {
 	if execution := automationExecutionForActor(ctx, actor); execution != nil {
 		if write {
-			return 0, automationkit.AuthorityUnavailable()
+			return 0, automationcontract.AuthorityUnavailable()
 		}
 		return automationProjectAccess(ctx, execution, tx, actor, projectID, scope)
 	}
-	if execution := importexportkit.ApplicationExecutionFrom(ctx); execution != nil {
+	if execution := importexportcontract.ApplicationExecutionFrom(ctx); execution != nil {
 		if err := execution.RequireProject(tx, actor.Subject, actor.Bearer.TokenDigest(), projectID, write); err != nil {
 			return 0, err
 		}
@@ -532,7 +532,7 @@ func (s *Service) writeCompleteProject(ctx context.Context, actor Actor, project
 }
 
 func authorizePlanTopology(ctx context.Context, tx *sql.Tx, actor Actor, write bool) (context.Context, error) {
-	denied := planningkit.PlanTopologyAuthorityRequired()
+	denied := planningcontract.PlanTopologyAuthorityRequired()
 	if actor.IsApplication() {
 		return ctx, denied
 	}
@@ -542,15 +542,15 @@ func authorizePlanTopology(ctx context.Context, tx *sql.Tx, actor Actor, write b
 	if actor.Subject == (authz.Subject{}) {
 		return ctx, denied
 	}
-	scope, err := authz.NewTenantContext(tx, actor.Subject, actor.TenantID(), planningkit.PlanTopologyManagePermission)
+	scope, err := authz.NewTenantContext(tx, actor.Subject, actor.TenantID(), planningcontract.PlanTopologyManagePermission)
 	if err != nil {
 		return ctx, err
 	}
-	return planningkit.WithPlanTopologyContext(ctx, scope), nil
+	return planningcontract.WithPlanTopologyContext(ctx, scope), nil
 }
 
 func requirePlanTopology(ctx context.Context, tx *sql.Tx, tenantID string) error {
-	return planningkit.RequirePlanTopology(ctx, tx, tenantID)
+	return planningcontract.RequirePlanTopology(ctx, tx, tenantID)
 }
 
 func recordReadLifecycle(activeOnly bool) authzsql.Lifecycle {
@@ -689,7 +689,7 @@ func (access planAccess) fieldPoliciesFor(ctx context.Context, typeID string, ca
 	return convertPlanFieldPolicies(raw), nil
 }
 
-func (access planAccess) allowsField(ctx context.Context, record workitemkit.Record, grant recordFieldGrant, lock bool) (bool, error) {
+func (access planAccess) allowsField(ctx context.Context, record workitemcontract.Record, grant recordFieldGrant, lock bool) (bool, error) {
 	if access.admin || (len(grant.roles) == 0 && len(grant.groups) == 0) {
 		return true, nil
 	}
@@ -702,7 +702,7 @@ func (access planAccess) allowsField(ctx context.Context, record workitemkit.Rec
 	return access.matchesGroups(ctx, grant.groups, lock)
 }
 
-func (access planAccess) allowsFieldWrite(ctx context.Context, record workitemkit.Record, field recordFieldAccess, lock bool) (bool, error) {
+func (access planAccess) allowsFieldWrite(ctx context.Context, record workitemcontract.Record, field recordFieldAccess, lock bool) (bool, error) {
 	allowed, err := access.allowsField(ctx, record, field.read, lock)
 	if err != nil || !allowed {
 		return allowed, err
@@ -710,7 +710,7 @@ func (access planAccess) allowsFieldWrite(ctx context.Context, record workitemki
 	return access.allowsField(ctx, record, field.write, lock)
 }
 
-func (access planAccess) readableFieldIDs(ctx context.Context, record workitemkit.Record) (map[string]bool, error) {
+func (access planAccess) readableFieldIDs(ctx context.Context, record workitemcontract.Record) (map[string]bool, error) {
 	if access.admin {
 		return nil, nil
 	}
@@ -760,7 +760,7 @@ func (access planAccess) loadCurrentRecordActionAccess(ctx context.Context, reco
 	return action, err
 }
 
-func (action recordActionAccess) require(ctx context.Context, access planAccess, record workitemkit.Record, rule *configmodel.WorkItemActionRule, lockGroups bool) error {
+func (action recordActionAccess) require(ctx context.Context, access planAccess, record workitemcontract.Record, rule *configmodel.WorkItemActionRule, lockGroups bool) error {
 	allowed, err := action.allows(ctx, access, record, rule, lockGroups)
 	if err != nil {
 		return err
@@ -771,17 +771,17 @@ func (action recordActionAccess) require(ctx context.Context, access planAccess,
 	return nil
 }
 
-func (action recordActionAccess) allows(ctx context.Context, access planAccess, record workitemkit.Record, rule *configmodel.WorkItemActionRule, lockGroups bool) (bool, error) {
+func (action recordActionAccess) allows(ctx context.Context, access planAccess, record workitemcontract.Record, rule *configmodel.WorkItemActionRule, lockGroups bool) (bool, error) {
 	return action.allowsAction(ctx, access, record, rule, lockGroups, false)
 }
 
-func (action recordActionAccess) allowsAction(ctx context.Context, access planAccess, record workitemkit.Record, rule *configmodel.WorkItemActionRule, lockGroups, viewerGroups bool) (bool, error) {
+func (action recordActionAccess) allowsAction(ctx context.Context, access planAccess, record workitemcontract.Record, rule *configmodel.WorkItemActionRule, lockGroups, viewerGroups bool) (bool, error) {
 	return action.allowsActionWithGroups(access, record, rule, viewerGroups, func(groups []string) (bool, error) {
 		return matchesPermissionGroup(ctx, access.tx, access.actor, access.projectID, "", groups, lockGroups)
 	})
 }
 
-func (action recordActionAccess) allowsActionWithGroups(access planAccess, record workitemkit.Record, rule *configmodel.WorkItemActionRule, viewerGroups bool, matchGroups func([]string) (bool, error)) (bool, error) {
+func (action recordActionAccess) allowsActionWithGroups(access planAccess, record workitemcontract.Record, rule *configmodel.WorkItemActionRule, viewerGroups bool, matchGroups func([]string) (bool, error)) (bool, error) {
 	if access.admin || rule == nil {
 		return true, nil
 	}
@@ -803,10 +803,10 @@ func (action recordActionAccess) allowsActionWithGroups(access planAccess, recor
 	return matchGroups(rule.GroupIDs)
 }
 
-func scanRecord(row scanner) (workitemkit.Record, error) {
-	var result workitemkit.Record
+func scanRecord(row scanner) (workitemcontract.Record, error) {
+	var result workitemcontract.Record
 	var values, assignees, predecessors, flow, roles, inactiveRoleIDs []byte
-	var schedule workitemkit.Schedule
+	var schedule workitemcontract.Schedule
 	var minutes sql.NullInt32
 	var recoveredRevision int64
 	if err := row.Scan(&result.ID, &result.TypeID, &result.Title, &result.Status, &values, &result.Revision,
@@ -814,7 +814,7 @@ func scanRecord(row scanner) (workitemkit.Record, error) {
 		&result.WorkflowID, &flow,
 		&roles, &result.BusinessLineID, &inactiveRoleIDs, &recoveredRevision,
 		&result.DisplayCode, &result.HasNewWorkflowVersion); err != nil {
-		return workitemkit.Record{}, err
+		return workitemcontract.Record{}, err
 	}
 	result.SetRecoveredRevision(recoveredRevision)
 	if result.ArchivedAt != nil {
@@ -822,13 +822,13 @@ func scanRecord(row scanner) (workitemkit.Record, error) {
 		result.ArchivedAt = &archivedAt
 	}
 	if err := json.Unmarshal(values, &result.Values); err != nil {
-		return workitemkit.Record{}, err
+		return workitemcontract.Record{}, err
 	}
 	if err := json.Unmarshal(assignees, &result.AssigneeIDs); err != nil {
-		return workitemkit.Record{}, err
+		return workitemcontract.Record{}, err
 	}
 	if err := json.Unmarshal(predecessors, &result.PredecessorIDs); err != nil {
-		return workitemkit.Record{}, err
+		return workitemcontract.Record{}, err
 	}
 	if minutes.Valid {
 		value := int(minutes.Int32)
@@ -839,31 +839,31 @@ func scanRecord(row scanner) (workitemkit.Record, error) {
 	}
 	if len(roles) > 0 {
 		if err := json.Unmarshal(roles, &result.RoleAssignments); err != nil {
-			return workitemkit.Record{}, err
+			return workitemcontract.Record{}, err
 		}
 	}
 	if len(inactiveRoleIDs) > 0 {
 		var inactive []string
 		if err := json.Unmarshal(inactiveRoleIDs, &inactive); err != nil {
-			return workitemkit.Record{}, err
+			return workitemcontract.Record{}, err
 		}
 		result.SetInactiveRoleIDs(inactive)
 	}
-	var snapshot workitemkit.RecordFlowSnapshot
+	var snapshot workitemcontract.RecordFlowSnapshot
 	if err := json.Unmarshal(flow, &snapshot); err != nil {
-		return workitemkit.Record{}, err
+		return workitemcontract.Record{}, err
 	}
 	snapshot.Apply(&result, result.WorkflowID)
 	return result, nil
 }
 
-func findRecord(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string) (workitemkit.Record, error) {
+func findRecord(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string) (workitemcontract.Record, error) {
 	return lookupRecord(ctx, tx, tenantID, projectID, recordID, false)
 }
 
-func lookupRecord(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string, includeArchived bool) (workitemkit.Record, error) {
+func lookupRecord(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string, includeArchived bool) (workitemcontract.Record, error) {
 	if !validWorkItemID(recordID) {
-		return workitemkit.Record{}, invisibleRecord()
+		return workitemcontract.Record{}, invisibleRecord()
 	}
 	lifecycle := authzsql.Active
 	if includeArchived {
@@ -873,7 +873,7 @@ func lookupRecord(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID
 		authzsql.RecordLifecycle(authzsql.Table("r"), lifecycle), tenantID, projectID, recordID)
 	result, err := scanRecord(row)
 	if errors.Is(err, sql.ErrNoRows) {
-		return workitemkit.Record{}, invisibleRecord()
+		return workitemcontract.Record{}, invisibleRecord()
 	}
 	return result, err
 }
@@ -918,7 +918,7 @@ func visiblePlanTaskRoot(ctx context.Context, access planAccess, recordID string
 		WHERE r.archived_at IS NULL AND NOT r.id=ANY(owners.path) AND cardinality(owners.path)<$6
 			AND `+authzsql.RowVisible(authzsql.Table("r"), authzsql.Param(4), authzsql.Param(5), authzsql.NotDeleted)+`
 	) SELECT id FROM owners WHERE owner_id IS NULL`, access.actor.TenantID(), access.projectID, recordID,
-		access.memberID(), access.admin, planningkit.MaxRecordPlanDescendants+1).Scan(&rootID)
+		access.memberID(), access.admin, planningcontract.MaxRecordPlanDescendants+1).Scan(&rootID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil
 	}
@@ -929,7 +929,7 @@ func missingCrossProjectPlanDependency() error {
 	return missing("cross_project_plan_dependency_not_found", "跨项目依赖的计划活动不存在或无法访问")
 }
 
-func requireCrossProjectPlanEndpoint(ctx context.Context, access planAccess, rootID string, endpoint planningkit.PlanActivityEndpoint) error {
+func requireCrossProjectPlanEndpoint(ctx context.Context, access planAccess, rootID string, endpoint planningcontract.PlanActivityEndpoint) error {
 	if !validWorkItemID(rootID) {
 		return missingCrossProjectPlanDependency()
 	}
@@ -958,7 +958,7 @@ func requireCrossProjectPlanEndpoint(ctx context.Context, access planAccess, roo
 				return err
 			}
 		}
-		return access.requirePlanActivityEndpoints(ctx, rootID, []planningkit.PlanActivityEndpoint{endpoint})
+		return access.requirePlanActivityEndpoints(ctx, rootID, []planningcontract.PlanActivityEndpoint{endpoint})
 	}
 	if rootHasOwner {
 		return missingCrossProjectPlanDependency()
@@ -969,12 +969,12 @@ func requireCrossProjectPlanEndpoint(ctx context.Context, access planAccess, roo
 type crossProjectPlanEndpointReader struct {
 	tx         *sql.Tx
 	actor      Actor
-	workItem   workitemkit.Writer
-	events     planningkit.ProjectEventWriter
+	workItem   workitemcontract.Writer
+	events     planningcontract.ProjectEventWriter
 	visibility map[CrossProjectPlanEndpoint]bool
 }
 
-func (reader crossProjectPlanEndpointReader) visible(ctx context.Context, ref CrossProjectPlanEndpoint, endpoint planningkit.PlanActivityEndpoint, admin bool) (bool, error) {
+func (reader crossProjectPlanEndpointReader) visible(ctx context.Context, ref CrossProjectPlanEndpoint, endpoint planningcontract.PlanActivityEndpoint, admin bool) (bool, error) {
 	if visible, cached := reader.visibility[ref]; cached {
 		return visible, nil
 	}
@@ -989,14 +989,14 @@ func (reader crossProjectPlanEndpointReader) visible(ctx context.Context, ref Cr
 	return err == nil, nil
 }
 
-func configuredRecordPlanDraftPermissions(flow *workitemkit.RecordFlowSnapshot) *configmodel.ProjectPlanDraftPermissions {
+func configuredRecordPlanDraftPermissions(flow *workitemcontract.RecordFlowSnapshot) *configmodel.ProjectPlanDraftPermissions {
 	if flow == nil || flow.NodeFlow == nil {
 		return nil
 	}
 	return flow.NodeFlow.PlanDraftPermissions
 }
 
-func recordPlanDraftPermissions(_ context.Context, access planAccess, root workitemkit.Record, flow *workitemkit.RecordFlowSnapshot) (canEdit, canPublish bool, err error) {
+func recordPlanDraftPermissions(_ context.Context, access planAccess, root workitemcontract.Record, flow *workitemcontract.RecordFlowSnapshot) (canEdit, canPublish bool, err error) {
 	policy := configuredRecordPlanDraftPermissions(flow)
 	if policy == nil || access.admin {
 		return true, true, nil
@@ -1018,7 +1018,7 @@ func recordPlanDraftPublishForbidden() error {
 	return forbidden("record_plan_draft_publish_forbidden", "当前身份无权发布计划表变更")
 }
 
-func requireRecordPlanLivePublication(ctx context.Context, access planAccess, root workitemkit.Record, flow *workitemkit.RecordFlowSnapshot) error {
+func requireRecordPlanLivePublication(ctx context.Context, access planAccess, root workitemcontract.Record, flow *workitemcontract.RecordFlowSnapshot) error {
 	_, canPublish, err := recordPlanDraftPermissions(ctx, access, root, flow)
 	if err == nil && !canPublish {
 		return recordPlanDraftPublishForbidden()
@@ -1026,7 +1026,7 @@ func requireRecordPlanLivePublication(ctx context.Context, access planAccess, ro
 	return err
 }
 
-func requirePinnedRecordPlanLivePublication(ctx context.Context, access planAccess, root workitemkit.Record) error {
+func requirePinnedRecordPlanLivePublication(ctx context.Context, access planAccess, root workitemcontract.Record) error {
 	if !root.HasNodeFlow || access.admin {
 		return nil
 	}
@@ -1062,7 +1062,7 @@ func validateRecordMilestoneDue(ctx context.Context, tx *sql.Tx, tenantID, proje
 	var overdue bool
 	err := tx.QueryRowContext(ctx, `SELECT EXISTS (
 		SELECT 1 FROM records r
-		JOIN record_node_task_bindings binding ON `+planningkit.CurrentRecordTaskNodeScopeSQL+`
+		JOIN record_node_task_bindings binding ON `+planningcontract.CurrentRecordTaskNodeScopeSQL+`
 		JOIN records task ON (task.tenant_id,task.project_id,task.id)
 			= (binding.tenant_id,binding.project_id,binding.task_id)
 		WHERE (r.tenant_id,r.project_id,r.id,binding.owner_node_id)=($1,$2,$3,$4)
@@ -1105,7 +1105,7 @@ func validateRecordPlanMilestoneSchedules(ctx context.Context, access planAccess
 	return nil
 }
 
-func canManageRestrictedRecordNode(ctx context.Context, access planAccess, record workitemkit.Record) (bool, error) {
+func canManageRestrictedRecordNode(ctx context.Context, access planAccess, record workitemcontract.Record) (bool, error) {
 	if access.admin {
 		return true, nil
 	}
@@ -1172,7 +1172,7 @@ func memberNotificationNodeLinkVisible(ctx context.Context, access planAccess, r
 		return false, err
 	}
 	var explicit []string
-	if workitemkit.EffectiveNodeAssigneeMode(node) != workitemkit.NodeAssigneeModeRoleLinked {
+	if workitemcontract.EffectiveNodeAssigneeMode(node) != workitemcontract.NodeAssigneeModeRoleLinked {
 		sets, err := reader.LoadRecordNodeAssigneeSetsTx(ctx, access.tx, access.actor.TenantID(), access.projectID, recordID)
 		if err != nil {
 			return false, err
@@ -1192,9 +1192,9 @@ func planDeliverableRelationApplies(port configmodel.ProjectPlanDeliverableRelat
 func planDeliverableConclusionAccepts(requirement, outcome string) bool {
 	switch requirement {
 	case "passed":
-		return outcome == workitemkit.NodeConclusionPassed
+		return outcome == workitemcontract.NodeConclusionPassed
 	case "not_failed":
-		return outcome == workitemkit.NodeConclusionPassed || outcome == workitemkit.NodeConclusionNeutral
+		return outcome == workitemcontract.NodeConclusionPassed || outcome == workitemcontract.NodeConclusionNeutral
 	}
 	return true
 }
@@ -1251,7 +1251,7 @@ func (s *Service) authorizePlanRecordRead(ctx context.Context, tx *sql.Tx, actor
 	return access, form, nil
 }
 
-func requireRecordSchedulePublication(ctx context.Context, access planAccess, record workitemkit.Record) error {
+func requireRecordSchedulePublication(ctx context.Context, access planAccess, record workitemcontract.Record) error {
 	if access.admin {
 		return nil
 	}
@@ -1318,7 +1318,7 @@ func validateRecordMilestoneTaskDates(ctx context.Context, access planAccess, du
 		SELECT 1 FROM unnest($3::uuid[], $4::text[]) proposed(task_id,due_date)
 		JOIN record_node_task_bindings binding
 			ON (binding.tenant_id,binding.project_id,binding.task_id)=($1,$2,proposed.task_id)
-		JOIN records r ON `+planningkit.CurrentRecordTaskNodeScopeSQL+`
+		JOIN records r ON `+planningcontract.CurrentRecordTaskNodeScopeSQL+`
 		JOIN project_record_flows flow ON (flow.tenant_id,flow.project_id,flow.config_revision,flow.type_id,flow.flow_key)
 			= (r.tenant_id,r.project_id,r.flow_config_revision,r.type_id,r.flow_key)
 		JOIN LATERAL (
@@ -1342,15 +1342,15 @@ func validateRecordMilestoneTaskDates(ctx context.Context, access planAccess, du
 	return nil
 }
 
-func restrictedRecordPlanScheduleNodeIDs(flow *workitemkit.RecordFlowSnapshot, rowIDs []string) []string {
+func restrictedRecordPlanScheduleNodeIDs(flow *workitemcontract.RecordFlowSnapshot, rowIDs []string) []string {
 	if flow == nil || flow.NodeFlow == nil {
 		return nil
 	}
 	byID := indexBy(flow.NodeFlow.Nodes, func(node configmodel.ProjectWorkflowNode) string { return node.ID })
 	var nodeIDs []string
 	for _, rowID := range rowIDs {
-		endpoint, _ := planningkit.ParseActivityEndpoint(rowID)
-		if node := byID[endpoint.NodeID]; node.Restricted && node.Completion != workitemkit.AutomaticNodeCompletion {
+		endpoint, _ := planningcontract.ParseActivityEndpoint(rowID)
+		if node := byID[endpoint.NodeID]; node.Restricted && node.Completion != workitemcontract.AutomaticNodeCompletion {
 			nodeIDs = append(nodeIDs, node.ID)
 		}
 	}
@@ -1378,10 +1378,10 @@ func (access planAccess) requireWorkItemRevision(ctx context.Context, recordID s
 	if err != nil {
 		return err
 	}
-	return pipeline.RequireWorkItemRevisionTx(ctx, access.tx, access.workItemAccess(), recordID, workitemkit.WorkItemRevision(expected))
+	return pipeline.RequireWorkItemRevisionTx(ctx, access.tx, access.workItemAccess(), recordID, workitemcontract.WorkItemRevision(expected))
 }
 
-func (access planAccess) projectRecords(ctx context.Context, records []workitemkit.Record) error {
+func (access planAccess) projectRecords(ctx context.Context, records []workitemcontract.Record) error {
 	pipeline, err := access.requireWorkItemPipeline()
 	if err != nil {
 		return err

@@ -4,13 +4,13 @@ import (
 	"net/http"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/planning"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestRecordPlanDraftRevisionFencesWorkflowPinOnPostgres(t *testing.T) {
@@ -28,7 +28,7 @@ func TestRecordPlanDraftRevisionFencesWorkflowPinOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = repo.Definition.SetProjectMember(ctx, definitionActorForTest(admin), project.ID, editor.MemberID, "editor")
 	must(t, err)
-	root, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemkit.CreateWorkItemInput{TypeID: "delivery", Title: "复用节点标识"}, "")
+	root, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemcontract.CreateWorkItemInput{TypeID: "delivery", Title: "复用节点标识"}, "")
 	must(t, err)
 
 	rowID := "node:" + root.ID + ":intake"
@@ -136,12 +136,12 @@ func TestRecordPlanDraftRevisionFencesMilestoneEndpointOnPostgres(t *testing.T) 
 	must(t, err)
 	_, err = repo.Definition.SetProjectMember(ctx, definitionActorForTest(admin), project.ID, editor.MemberID, "editor")
 	must(t, err)
-	root, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemkit.CreateWorkItemInput{
+	root, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemcontract.CreateWorkItemInput{
 		TypeID: "delivery", Title: "里程碑所在计划",
 		RoleAssignments: map[string][]string{"lead": {admin.MemberID}, "qa": {admin.MemberID}},
 	}, "")
 	must(t, err)
-	task, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemkit.CreateWorkItemInput{
+	task, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemcontract.CreateWorkItemInput{
 		TypeID: "plan-task", Title: "可编辑任务", OwnerID: root.ID,
 	}, "")
 	must(t, err)
@@ -211,12 +211,12 @@ func TestRecordPlanDraftRevisionFencesMilestoneEndpointOnPostgres(t *testing.T) 
 	}
 }
 
-func migratePlanDraftRecord(t *testing.T, repo *projectfixture.World, admin testworld.Actor, projectID string, record workitemkit.Record, revision int64) {
+func migratePlanDraftRecord(t *testing.T, repo *projectfixture.World, admin testworld.Actor, projectID string, record workitemcontract.Record, revision int64) {
 	t.Helper()
 	ctx := t.Context()
-	input := workitemkit.RecordWorkflowMigrationInput{
+	input := workitemcontract.RecordWorkflowMigrationInput{
 		ExpectedConfigRevision: revision,
-		Records: []workitemkit.RecordWorkflowMigrationRecordInput{{
+		Records: []workitemcontract.RecordWorkflowMigrationRecordInput{{
 			RecordID: record.ID, ExpectedRevision: currentWorkItemRevision(t, repo, admin, projectID, record.ID),
 		}},
 	}

@@ -8,8 +8,8 @@ import (
 	"encoding/json"
 	"errors"
 
-	"ones.local/backend/internal/authz"
-	"ones.local/backend/internal/planningkit"
+	"ones.local/backend/internal/contracts/planningcontract"
+	"ones.local/backend/internal/kernel/authz"
 	"ones.local/backend/internal/platform/errs"
 )
 
@@ -274,7 +274,7 @@ func (draft recordPlanDraftAccess) snapshot(ctx context.Context, head recordPlan
 
 func (draft recordPlanDraftAccess) requireStoredRows(ctx context.Context, snapshot recordPlanScheduleSnapshot, cells []recordPlanDraftCell) error {
 	rows := indexBy(snapshot.rows, func(row RecordPlanRow) string { return row.ID })
-	var pin *planningkit.TaskTemplateOwnerNodeWorkflow
+	var pin *planningcontract.TaskTemplateOwnerNodeWorkflow
 	var nodeRows []string
 	for _, cell := range cells {
 		row, found := rows[cell.Edit.RowID]

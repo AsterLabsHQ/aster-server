@@ -9,15 +9,15 @@ import (
 	"slices"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/openplatform"
-	"ones.local/backend/internal/eventkit"
+	"ones.local/backend/internal/kernel/configmodel"
+	"ones.local/backend/internal/kernel/events"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	deliveries "ones.local/backend/internal/webhook"
-	"ones.local/backend/internal/workitemkit"
+	deliveries "ones.local/backend/internal/platform/webhook"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestCustomerEventPrivacyOnPostgres(t *testing.T) {
@@ -66,9 +66,9 @@ func TestCustomerEventPrivacyOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = world.OpenPlatform.ActivateVerifiedWebhook(ctx, testSubscriptionActor(t, application), prepared)
 	must(t, err)
-	create := func(typeID, ownerID string) workitemkit.Record {
+	create := func(typeID, ownerID string) workitemcontract.Record {
 		t.Helper()
-		item, err := createAPITestRecord(t, world.WorkItems, ctx, admin, project.ID, workitemkit.CreateWorkItemInput{TypeID: typeID, Title: typeID, OwnerID: ownerID}, "")
+		item, err := createAPITestRecord(t, world.WorkItems, ctx, admin, project.ID, workitemcontract.CreateWorkItemInput{TypeID: typeID, Title: typeID, OwnerID: ownerID}, "")
 		must(t, err)
 		return item
 	}
@@ -77,15 +77,15 @@ func TestCustomerEventPrivacyOnPostgres(t *testing.T) {
 	childOfPrivate := create("privacy-task", initiallyPrivate.ID)
 	childOfPublic := create("privacy-task", initiallyPublic.ID)
 	changed := create("delivery", "")
-	secretOnly, err := updateAPITestRecord(t, world.WorkItems, ctx, admin, project.ID, changed.ID, workitemkit.UpdateRecordTxInput{Revision: changed.Revision,
+	secretOnly, err := updateAPITestRecord(t, world.WorkItems, ctx, admin, project.ID, changed.ID, workitemcontract.UpdateRecordTxInput{Revision: changed.Revision,
 		Values: map[string]json.RawMessage{"secret-note": json.RawMessage(`"first restricted edit"`)}})
 	must(t, err)
 	title := "同时修改标题、公开字段和受限字段"
-	mixed, err := updateAPITestRecord(t, world.WorkItems, ctx, admin, project.ID, changed.ID, workitemkit.UpdateRecordTxInput{Revision: secretOnly.Revision, Title: &title,
+	mixed, err := updateAPITestRecord(t, world.WorkItems, ctx, admin, project.ID, changed.ID, workitemcontract.UpdateRecordTxInput{Revision: secretOnly.Revision, Title: &title,
 		Values: map[string]json.RawMessage{"public-note": json.RawMessage(`"public edit"`), "secret-note": json.RawMessage(`"second restricted edit"`)}})
 	must(t, err)
 
-	assertPrivateOutbox := func(t *testing.T, item workitemkit.Record, eventType, hiddenField string) string {
+	assertPrivateOutbox := func(t *testing.T, item workitemcontract.Record, eventType, hiddenField string) string {
 		t.Helper()
 		var eventID string
 		var visible, hasSnapshot, hasRawHiddenField bool
@@ -107,7 +107,7 @@ func TestCustomerEventPrivacyOnPostgres(t *testing.T) {
 		t.Fatalf("unexpected public event list before access changes: %+v", page)
 	}
 	beforeTail := page.NextCursor
-	publicEvents := make(map[string]eventkit.SubscriptionEvent)
+	publicEvents := make(map[string]events.SubscriptionEvent)
 	for _, item := range page.Items {
 		publicEvents[item.Resource.ID+item.Type] = item
 	}
@@ -138,7 +138,7 @@ func TestCustomerEventPrivacyOnPostgres(t *testing.T) {
 		WHERE (tenant_id,project_id,id)=($1,$2,$3)`, admin.TenantID, project.ID, initiallyPublic.ID)
 	must(t, err)
 
-	claim := func(item workitemkit.Record, eventType string) *openplatform.WebhookJob {
+	claim := func(item workitemcontract.Record, eventType string) *openplatform.WebhookJob {
 		t.Helper()
 		job, err := world.OpenPlatform.LeaseWebhookDelivery(ctx)
 		must(t, err)
@@ -149,7 +149,7 @@ func TestCustomerEventPrivacyOnPostgres(t *testing.T) {
 	}
 	failed := claim(initiallyPublic, "work_item.created")
 	must(t, world.OpenPlatform.FinishWebhookDelivery(ctx, *failed, deliveries.DeliveryResult{StatusCode: 410}))
-	for _, item := range []workitemkit.Record{childOfPrivate, childOfPublic, changed} {
+	for _, item := range []workitemcontract.Record{childOfPrivate, childOfPublic, changed} {
 		job := claim(item, "work_item.created")
 		want, err := json.Marshal(publicEvents[item.ID+"work_item.created"])
 		must(t, err)
@@ -204,7 +204,7 @@ func TestCustomerEventPrivacyOnPostgres(t *testing.T) {
 	}
 	page, err = world.OpenPlatform.EventSubscriptionEvents(ctx, testSubscriptionActor(t, application), pull.ID, openplatform.EventFeedQuery{})
 	must(t, err)
-	if len(page.Items) != 4 || slices.ContainsFunc(page.Items, func(event eventkit.SubscriptionEvent) bool {
+	if len(page.Items) != 4 || slices.ContainsFunc(page.Items, func(event events.SubscriptionEvent) bool {
 		return event.Resource.ID == initiallyPrivate.ID || event.Resource.ID == initiallyPublic.ID || event.ID == secretOnlyEventID
 	}) {
 		t.Fatalf("current policy or historical suppression was lost after adopting a new release: %+v", page.Items)
@@ -282,9 +282,9 @@ func TestCustomerEventPrivacyOnPostgres(t *testing.T) {
 
 	item := create("delivery", "")
 	t.Run("public updates straddling a hidden edit have the same body", func(t *testing.T) {
-		updateNote := func(revision int64, field, value string) workitemkit.Record {
+		updateNote := func(revision int64, field, value string) workitemcontract.Record {
 			t.Helper()
-			result, err := updateAPITestRecord(t, world.WorkItems, ctx, admin, project.ID, item.ID, workitemkit.UpdateRecordTxInput{Revision: revision,
+			result, err := updateAPITestRecord(t, world.WorkItems, ctx, admin, project.ID, item.ID, workitemcontract.UpdateRecordTxInput{Revision: revision,
 				Values: map[string]json.RawMessage{field: json.RawMessage(value)}})
 			must(t, err)
 			return result
@@ -304,7 +304,7 @@ func TestCustomerEventPrivacyOnPostgres(t *testing.T) {
 			t.Fatalf("unexpected public comparison events: %+v %+v", first, last)
 		}
 		wantRevisions := []int64{before.Revision, after.Revision}
-		for i, event := range []eventkit.SubscriptionEvent{first, last} {
+		for i, event := range []events.SubscriptionEvent{first, last} {
 			var rawRevision int64
 			must(t, db.QueryRowContext(ctx, `SELECT (payload #>> '{resource,revision}')::bigint
 				FROM event_outbox WHERE (tenant_id, project_id, event_id)=($1,$2,$3)`,

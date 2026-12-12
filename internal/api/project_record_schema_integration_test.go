@@ -9,15 +9,15 @@ import (
 	"strconv"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/openplatform"
-	"ones.local/backend/internal/eventkit"
+	"ones.local/backend/internal/kernel/configmodel"
+	"ones.local/backend/internal/kernel/events"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	webhookclient "ones.local/backend/internal/webhook"
-	"ones.local/backend/internal/workitemkit"
+	webhookclient "ones.local/backend/internal/platform/webhook"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestProjectRecordSchemaOnPostgres(t *testing.T) {
@@ -48,12 +48,12 @@ func TestProjectRecordSchemaOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = world.Definition.SetProjectMember(ctx, definitionActorForAPITest(t, admin), project.ID, member.MemberID, "editor")
 	must(t, err)
-	hidden, err := createAPITestRecord(t, world.WorkItems, ctx, admin, project.ID, workitemkit.CreateWorkItemInput{TypeID: "hidden-domain", Title: "schema-secret-record",
+	hidden, err := createAPITestRecord(t, world.WorkItems, ctx, admin, project.ID, workitemcontract.CreateWorkItemInput{TypeID: "hidden-domain", Title: "schema-secret-record",
 		RoleAssignments: map[string][]string{"qa": {member.MemberID}}}, "")
 	must(t, err)
 	_, err = world.WorkItems.Record(ctx, workItemActorForAPITest(t, member), project.ID, hidden.ID)
 	must(t, err)
-	_, err = createAPITestRecord(t, world.WorkItems, ctx, admin, project.ID, workitemkit.CreateWorkItemInput{TypeID: "bug", Title: "schema-secret-field-record",
+	_, err = createAPITestRecord(t, world.WorkItems, ctx, admin, project.ID, workitemcontract.CreateWorkItemInput{TypeID: "bug", Title: "schema-secret-field-record",
 		RoleAssignments: map[string][]string{"qa": {member.MemberID}}}, "")
 	must(t, err)
 	otherProject, err := createAPITestProjectInOwnSpace(t, world, admin, configmodel.CreateProjectInput{Name: "目录授权范围外"})
@@ -136,7 +136,7 @@ func TestProjectRecordSchemaOnPostgres(t *testing.T) {
 
 	const configPublished = "project.config_published"
 	for _, topic := range []struct{ eventType, key string }{{configPublished, "revision"}} {
-		if !slices.ContainsFunc(eventkit.EventCatalog(), func(event eventkit.EventType) bool {
+		if !slices.ContainsFunc(events.EventCatalog(), func(event events.EventType) bool {
 			return event.Type == topic.eventType && event.SchemaVersion == 1 && event.RequiredScope == openplatform.ApplicationScopeEventsRead &&
 				slices.Equal(event.Fields, []string{topic.key})
 		}) {
@@ -217,7 +217,7 @@ func TestProjectRecordSchemaOnPostgres(t *testing.T) {
 	}{{configPublished, "revision", config.Revision}, {configPublished, "revision", adopted.Revision}} {
 		event := page.Items[i]
 		if event.Type != want.eventType || event.ID == "" || event.SchemaVersion != 1 || event.TenantID != admin.TenantID || event.ProjectID != project.ID ||
-			event.Resource != (eventkit.SubscriptionEventResource{Type: "project_config", ID: project.ID, Revision: want.revision}) ||
+			event.Resource != (events.SubscriptionEventResource{Type: "project_config", ID: project.ID, Revision: want.revision}) ||
 			len(event.Data) != 1 || string(event.Data[want.key]) != strconv.FormatInt(want.revision, 10) ||
 			event.Actor == nil || event.Actor.Kind != "member" || event.Actor.ApplicationID != "" || event.Actor.InstallationID != "" {
 			t.Fatalf("wrong scope or leaked configuration payload: %+v", event)
@@ -283,7 +283,7 @@ func TestProjectRecordSchemaOnPostgres(t *testing.T) {
 	must(t, err)
 }
 
-func schemaTestType(t *testing.T, catalog workitemkit.ProjectRecordSchema, typeID string) workitemkit.RecordSchemaType {
+func schemaTestType(t *testing.T, catalog workitemcontract.ProjectRecordSchema, typeID string) workitemcontract.RecordSchemaType {
 	t.Helper()
 	for _, kind := range catalog.Types {
 		if kind.ID == typeID {
@@ -291,5 +291,5 @@ func schemaTestType(t *testing.T, catalog workitemkit.ProjectRecordSchema, typeI
 		}
 	}
 	t.Fatalf("type %q missing from schema: %+v", typeID, catalog)
-	return workitemkit.RecordSchemaType{}
+	return workitemcontract.RecordSchemaType{}
 }

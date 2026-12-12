@@ -1,18 +1,18 @@
 package api_test
 
 import (
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/planningcontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/planning"
-	"ones.local/backend/internal/planningkit"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 	"testing"
 	"time"
 
-	"ones.local/backend/internal/automationkit"
-	"ones.local/backend/internal/testworld/notificationfixture"
+	"ones.local/backend/internal/contracts/automationcontract"
+	"ones.local/backend/internal/tools/testworld/notificationfixture"
 )
 
 func TestBuiltinNotificationPresetsRunFromProjectTemplatesOnPostgres(t *testing.T) {
@@ -44,7 +44,7 @@ func TestBuiltinNotificationPresetsRunFromProjectTemplatesOnPostgres(t *testing.
 			if len(catalog.Items) != 3 || len(rules) != 0 {
 				t.Fatalf("expected three dormant presets and no executable rules: catalog=%+v rules=%+v", catalog.Items, rules)
 			}
-			defaultItem, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemkit.CreateWorkItemInput{TypeID: tc.typeID, Title: "默认流程"}, "")
+			defaultItem, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemcontract.CreateWorkItemInput{TypeID: tc.typeID, Title: "默认流程"}, "")
 			must(t, err)
 			if defaultItem.WorkflowID != tc.defaultWorkflow {
 				t.Fatalf("built-in default workflow changed: %s", defaultItem.WorkflowID)
@@ -54,13 +54,13 @@ func TestBuiltinNotificationPresetsRunFromProjectTemplatesOnPostgres(t *testing.
 				must(t, err)
 			}
 			executor := installStatusAutomationApp(t, repo, admin, project)
-			ruleByPreset := make(map[string]automationkit.AutomationRule, len(catalog.Items))
+			ruleByPreset := make(map[string]automationcontract.AutomationRule, len(catalog.Items))
 			for _, preset := range catalog.Items {
 				if preset.Rule != nil {
 					t.Fatalf("project creation activated a preset without selecting an executor: %+v", preset)
 				}
 				rule, err := repo.Automation.ActivateProjectAutomationTemplate(ctx, metricDigestAutomationActor(t, admin), project.ID, preset.ID,
-					automationkit.ActivateProjectAutomationTemplateInput{
+					automationcontract.ActivateProjectAutomationTemplateInput{
 						ExpectedConfigRevision: catalog.ConfigRevision, InstallationID: executor.Installation.ID,
 					})
 				must(t, err)
@@ -69,16 +69,16 @@ func TestBuiltinNotificationPresetsRunFromProjectTemplatesOnPostgres(t *testing.
 				}
 				ruleByPreset[preset.ID] = rule
 			}
-			item, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemkit.CreateWorkItemInput{
+			item, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemcontract.CreateWorkItemInput{
 				TypeID: tc.typeID, WorkflowID: tc.nodeWorkflow, Title: "通知验收",
 				RoleAssignments: map[string][]string{tc.firstRole: {admin.MemberID}, tc.nextRole: {nodeOwner.MemberID}},
 				AssigneeIDs:     []string{retained.MemberID},
 			}, "")
 			must(t, err)
 			flow, err := repo.Nodes.ActOnRecordNode(ctx, workItemActorForAPITest(t, admin), project.ID, item.ID, tc.firstNode,
-				workitemkit.RecordNodeActionInput{Revision: automationNodeActionRevision(t, repo, admin, project.ID, item.ID, tc.firstNode), Attempt: 1, Action: "confirm"})
+				workitemcontract.RecordNodeActionInput{Revision: automationNodeActionRevision(t, repo, admin, project.ID, item.ID, tc.firstNode), Attempt: 1, Action: "confirm"})
 			must(t, err)
-			item, err = updateAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, item.ID, workitemkit.UpdateRecordTxInput{
+			item, err = updateAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, item.ID, workitemcontract.UpdateRecordTxInput{
 				Revision: flow.Revision, AssigneeIDs: []string{retained.MemberID, newAssignee.MemberID},
 			})
 			must(t, err)
@@ -88,8 +88,8 @@ func TestBuiltinNotificationPresetsRunFromProjectTemplatesOnPostgres(t *testing.
 			remindAt := time.Date(local.Year(), local.Month(), local.Day(), 9, 0, 0, 0, zone)
 			_, err = repo.Planning.UpdateRecordPlan(ctx, planningActorForAPITest(t, admin), project.ID, item.ID, planning.UpdateRecordPlanInput{
 				RecordRevision: viewFixturePlanRootRevision(t, repo, admin, project.ID, item.ID), SettingsRevision: viewFixturePlanSettingsRevision(t, repo, admin, project.ID, item.ID),
-				RecordPlanSettings: planningkit.RecordPlanSettings{NodeSchedules: []planningkit.RecordPlanNodeSchedule{{
-					NodeID: tc.nextNode, Schedule: planningkit.Schedule{DueDate: remindAt.AddDate(0, 0, 1).Format(time.DateOnly)},
+				RecordPlanSettings: planningcontract.RecordPlanSettings{NodeSchedules: []planningcontract.RecordPlanNodeSchedule{{
+					NodeID: tc.nextNode, Schedule: planningcontract.Schedule{DueDate: remindAt.AddDate(0, 0, 1).Format(time.DateOnly)},
 				}}},
 			})
 			must(t, err)

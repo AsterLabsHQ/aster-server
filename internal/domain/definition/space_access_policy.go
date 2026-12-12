@@ -5,7 +5,7 @@ import (
 	"database/sql"
 	"slices"
 
-	"ones.local/backend/internal/authz"
+	"ones.local/backend/internal/kernel/authz"
 )
 
 const (

@@ -2,18 +2,18 @@ package api_test
 
 import (
 	"net/http"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/reviewcontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/reviewkit"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 	"slices"
 	"testing"
 )
 
-const unmatchedReviewNodeRevision workitemkit.RecordNodeRevision = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+const unmatchedReviewNodeRevision workitemcontract.RecordNodeRevision = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
 
 func reviewNodeFixture(t *testing.T, repo *projectfixture.World, actor testworld.Actor, projectID, recordID, nodeID string) configmodel.RecordNode {
 	t.Helper()
@@ -54,7 +54,7 @@ func TestRecordReviewIssueTransactionAndVisiblePaginationOnPostgres(t *testing.T
 	node.PlanDeliverables.Generate = []configmodel.ProjectPlanDeliverableGeneration{{ID: "evidence", Title: "参考要素", TargetTypeID: "element"}}
 	_, err = publishAPITestDefinition(ctx, repo.Definition, definitionActorForAPITest(t, admin), project.ID, definition)
 	must(t, err)
-	parent, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemkit.CreateWorkItemInput{
+	parent, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemcontract.CreateWorkItemInput{
 		TypeID: "requirement", Title: "需求评审", RoleAssignments: map[string][]string{"pm": {admin.MemberID}},
 	}, "")
 	must(t, err)
@@ -64,7 +64,7 @@ func TestRecordReviewIssueTransactionAndVisiblePaginationOnPostgres(t *testing.T
 		admin.TenantID, project.ID, parent.ID).Scan(&elementID))
 
 	reviews := repo.Reviews
-	input := reviewkit.RaiseRecordReviewIssueInput{
+	input := reviewcontract.RaiseRecordReviewIssueInput{
 		Revision: reviewNodeFixture(t, repo, admin, project.ID, parent.ID, "review").RaiseReviewIssueRevision,
 		Attempt:  1, Title: "接口缺少错误码", AssigneeIDs: []string{viewer.MemberID}, ElementRecordID: elementID,
 	}
@@ -123,21 +123,21 @@ func TestRecordReviewIssueTransactionAndVisiblePaginationOnPostgres(t *testing.T
 	input.Revision, input.Title, input.AssigneeIDs = second.SourceNodeRevision, "受限问题", []string{other.MemberID}
 	_, err = reviews.RaiseRecordReviewIssue(ctx, reviewTestActor(t, admin), project.ID, parent.ID, "review", input)
 	must(t, err)
-	page, err := reviews.RecordReviewIssues(ctx, reviewTestActor(t, viewer), project.ID, parent.ID, "review", 1, reviewkit.RecordReviewIssueQuery{Limit: 1})
+	page, err := reviews.RecordReviewIssues(ctx, reviewTestActor(t, viewer), project.ID, parent.ID, "review", 1, reviewcontract.RecordReviewIssueQuery{Limit: 1})
 	must(t, err)
 	if len(page.Items) != 1 || page.Items[0].RecordID != second.Issue.RecordID || page.NextCursor == "" {
 		t.Fatalf("the inaccessible newest issue affected page one: %+v", page)
 	}
 	next, err := reviews.RecordReviewIssues(ctx, reviewTestActor(t, viewer), project.ID, parent.ID, "review", 1,
-		reviewkit.RecordReviewIssueQuery{Limit: 1, Cursor: page.NextCursor})
+		reviewcontract.RecordReviewIssueQuery{Limit: 1, Cursor: page.NextCursor})
 	must(t, err)
 	if len(next.Items) != 1 || next.Items[0].RecordID != first.Issue.RecordID || next.NextCursor != "" {
 		t.Fatalf("incorrect visible second page: %+v", next)
 	}
 	_, err = reviews.RecordReviewIssues(ctx, reviewTestActor(t, viewer), project.ID, parent.ID, "review", 2,
-		reviewkit.RecordReviewIssueQuery{Limit: 1, Cursor: page.NextCursor})
+		reviewcontract.RecordReviewIssueQuery{Limit: 1, Cursor: page.NextCursor})
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
-	flow, err := repo.Nodes.ActOnRecordNode(ctx, workItemActorForAPITest(t, admin), project.ID, parent.ID, "review", workitemkit.RecordNodeActionInput{
+	flow, err := repo.Nodes.ActOnRecordNode(ctx, workItemActorForAPITest(t, admin), project.ID, parent.ID, "review", workitemcontract.RecordNodeActionInput{
 		Revision: reviewNodeFixture(t, repo, admin, project.ID, parent.ID, "review").ActionRevision, Attempt: 1, Action: "confirm",
 	})
 	must(t, err)
@@ -145,7 +145,7 @@ func TestRecordReviewIssueTransactionAndVisiblePaginationOnPostgres(t *testing.T
 		t.Fatalf("a node with blockCompletion=none was blocked by open issues: %+v", flow)
 	}
 
-	paired, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemkit.CreateWorkItemInput{
+	paired, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemcontract.CreateWorkItemInput{
 		TypeID: "requirement", Title: "Other editor's review", RoleAssignments: map[string][]string{"pm": {other.MemberID}},
 	}, "")
 	must(t, err)
@@ -153,7 +153,7 @@ func TestRecordReviewIssueTransactionAndVisiblePaginationOnPostgres(t *testing.T
 	if !otherNode.RaiseReviewIssueRevision.Valid() {
 		t.Fatal("the eligible editor has no raise-issue proof")
 	}
-	private, err := reviews.RaiseRecordReviewIssue(ctx, reviewTestActor(t, admin), project.ID, paired.ID, "review", reviewkit.RaiseRecordReviewIssueInput{
+	private, err := reviews.RaiseRecordReviewIssue(ctx, reviewTestActor(t, admin), project.ID, paired.ID, "review", reviewcontract.RaiseRecordReviewIssueInput{
 		Revision: reviewNodeFixture(t, repo, admin, project.ID, paired.ID, "review").RaiseReviewIssueRevision,
 		Attempt:  1, Title: "Administrator-only issue",
 	})
@@ -164,7 +164,7 @@ func TestRecordReviewIssueTransactionAndVisiblePaginationOnPostgres(t *testing.T
 	if currentOther.RaiseReviewIssueRevision != otherNode.RaiseReviewIssueRevision {
 		t.Fatal("a hidden sibling issue advanced the editor's operation proof")
 	}
-	raisedByEditor, err := reviews.RaiseRecordReviewIssue(ctx, reviewTestActor(t, other), project.ID, paired.ID, "review", reviewkit.RaiseRecordReviewIssueInput{
+	raisedByEditor, err := reviews.RaiseRecordReviewIssue(ctx, reviewTestActor(t, other), project.ID, paired.ID, "review", reviewcontract.RaiseRecordReviewIssueInput{
 		Revision: otherNode.RaiseReviewIssueRevision, Attempt: 1, Title: "Finding from the responsible editor",
 	})
 	must(t, err)

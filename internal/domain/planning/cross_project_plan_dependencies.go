@@ -7,14 +7,14 @@ import (
 
 	"github.com/google/uuid"
 
-	"ones.local/backend/internal/planningkit"
+	"ones.local/backend/internal/contracts/planningcontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/platform/errs"
-	"ones.local/backend/internal/workitemkit"
 )
 
 // UpdateCrossProjectPlanDependency sets or removes a cross-project dependency between two plan activities.
 func (s *Service) UpdateCrossProjectPlanDependency(ctx context.Context, actor Actor, projectID, rootID string, input UpdateCrossProjectPlanDependencyInput) (RecordPlanActivityDependencyResult, error) {
-	ctx = planningkit.WithWriter(ctx, s.Writer())
+	ctx = planningcontract.WithWriter(ctx, s.Writer())
 	target, predecessor, err := parseCrossProjectPlanDependencyInput(projectID, rootID, input)
 	if err != nil {
 		return RecordPlanActivityDependencyResult{}, err
@@ -54,25 +54,25 @@ func (s *Service) UpdateCrossProjectPlanDependency(ctx context.Context, actor Ac
 	return result, err
 }
 
-func parseCrossProjectPlanDependencyInput(projectID, rootID string, input UpdateCrossProjectPlanDependencyInput) (planningkit.PlanActivityEndpoint, planningkit.PlanActivityEndpoint, error) {
+func parseCrossProjectPlanDependencyInput(projectID, rootID string, input UpdateCrossProjectPlanDependencyInput) (planningcontract.PlanActivityEndpoint, planningcontract.PlanActivityEndpoint, error) {
 	if !input.Revision.Valid() {
-		return planningkit.PlanActivityEndpoint{}, planningkit.PlanActivityEndpoint{}, invalid("invalid_revision", "须提供目标工作项修订号")
+		return planningcontract.PlanActivityEndpoint{}, planningcontract.PlanActivityEndpoint{}, invalid("invalid_revision", "须提供目标工作项修订号")
 	}
-	target, targetValid := planningkit.ParseActivityEndpoint(input.TargetID)
-	predecessor, predecessorValid := planningkit.ParseActivityEndpoint(input.Predecessor.ActivityID)
+	target, targetValid := planningcontract.ParseActivityEndpoint(input.TargetID)
+	predecessor, predecessorValid := planningcontract.ParseActivityEndpoint(input.Predecessor.ActivityID)
 	if !targetValid || !predecessorValid || projectID == input.Predecessor.ProjectID ||
 		!configIdentifier.MatchString(projectID) || !validWorkItemID(rootID) ||
 		!configIdentifier.MatchString(input.Predecessor.ProjectID) || !validWorkItemID(input.Predecessor.RootRecordID) {
-		return planningkit.PlanActivityEndpoint{}, planningkit.PlanActivityEndpoint{}, invalid("invalid_cross_project_plan_dependency", "请选择两个项目中有效的计划活动和根工作项")
+		return planningcontract.PlanActivityEndpoint{}, planningcontract.PlanActivityEndpoint{}, invalid("invalid_cross_project_plan_dependency", "请选择两个项目中有效的计划活动和根工作项")
 	}
 	if input.Remove {
 		if input.Kind != "" || input.ScheduleLinked != nil {
-			return planningkit.PlanActivityEndpoint{}, planningkit.PlanActivityEndpoint{}, invalid("invalid_cross_project_plan_dependency", "移除跨项目依赖时不能指定依赖类型或排期联动")
+			return planningcontract.PlanActivityEndpoint{}, planningcontract.PlanActivityEndpoint{}, invalid("invalid_cross_project_plan_dependency", "移除跨项目依赖时不能指定依赖类型或排期联动")
 		}
 		return target, predecessor, nil
 	}
-	if input.Kind != planningkit.TaskDependencyFinishToFinish && input.Kind != planningkit.TaskDependencyFinishToStart {
-		return planningkit.PlanActivityEndpoint{}, planningkit.PlanActivityEndpoint{}, invalid("invalid_cross_project_plan_dependency", "跨项目依赖须为完成后开始或完成后完成")
+	if input.Kind != planningcontract.TaskDependencyFinishToFinish && input.Kind != planningcontract.TaskDependencyFinishToStart {
+		return planningcontract.PlanActivityEndpoint{}, planningcontract.PlanActivityEndpoint{}, invalid("invalid_cross_project_plan_dependency", "跨项目依赖须为完成后开始或完成后完成")
 	}
 	return target, predecessor, nil
 }
@@ -85,32 +85,32 @@ func maskCrossProjectPlanDependencyMissing(err error) error {
 	return err
 }
 
-func (s *Service) writableCrossProjectPlanEndpoint(ctx context.Context, tx *sql.Tx, actor Actor, projectID, rootID string, endpoint planningkit.PlanActivityEndpoint) (workitemkit.Record, error) {
+func (s *Service) writableCrossProjectPlanEndpoint(ctx context.Context, tx *sql.Tx, actor Actor, projectID, rootID string, endpoint planningcontract.PlanActivityEndpoint) (workitemcontract.Record, error) {
 	access, err := s.loadPlanWriteAccess(ctx, tx, actor, projectID)
 	if err != nil {
-		return workitemkit.Record{}, err
+		return workitemcontract.Record{}, err
 	}
 	if err := requireCrossProjectPlanEndpoint(ctx, access, rootID, endpoint); err != nil {
-		return workitemkit.Record{}, err
+		return workitemcontract.Record{}, err
 	}
 	root, err := findRecord(ctx, tx, actor.TenantID(), projectID, rootID)
 	if err != nil {
-		return workitemkit.Record{}, err
+		return workitemcontract.Record{}, err
 	}
 	if err := requireTaskDependencyUpdate(ctx, access, root); err != nil {
-		return workitemkit.Record{}, err
+		return workitemcontract.Record{}, err
 	}
 	if rootID == endpoint.RecordID {
 		return root, nil
 	}
 	record, err := findRecord(ctx, tx, actor.TenantID(), projectID, endpoint.RecordID)
 	if err != nil {
-		return workitemkit.Record{}, err
+		return workitemcontract.Record{}, err
 	}
 	return record, requireTaskDependencyUpdate(ctx, access, record)
 }
 
-func applyCrossProjectPlanDependency(ctx context.Context, access planAccess, rootID string, targetRecord *workitemkit.Record, target, predecessor planningkit.PlanActivityEndpoint, input UpdateCrossProjectPlanDependencyInput) error {
+func applyCrossProjectPlanDependency(ctx context.Context, access planAccess, rootID string, targetRecord *workitemcontract.Record, target, predecessor planningcontract.PlanActivityEndpoint, input UpdateCrossProjectPlanDependencyInput) error {
 	tx, tenantID, projectID := access.tx, access.tenantID(), access.projectID
 	var id, previousKind, storedTargetRoot, storedPredecessorRoot string
 	var previousScheduleLinked bool
@@ -158,12 +158,12 @@ func applyCrossProjectPlanDependency(ctx context.Context, access planAccess, roo
 	if err := bumpPlanDependencyRevision(ctx, access, targetRecord); err != nil {
 		return err
 	}
-	if err := access.appendRecordEvent(ctx, *targetRecord, planningkit.CrossProjectPlanDependencyUpdatedEvent,
+	if err := access.appendRecordEvent(ctx, *targetRecord, planningcontract.CrossProjectPlanDependencyUpdatedEvent,
 		map[string]string{"operation": operation, "kind": kind}); err != nil {
 		return err
 	}
 	if kindChanged {
-		if target.NodeID != "" && (previousKind == planningkit.TaskDependencyFinishToStart || kind == planningkit.TaskDependencyFinishToStart) {
+		if target.NodeID != "" && (previousKind == planningcontract.TaskDependencyFinishToStart || kind == planningcontract.TaskDependencyFinishToStart) {
 			if err := reconcileRecordNodeStartAttempts(ctx, access, target.RecordID, true); err != nil {
 				return err
 			}
@@ -173,7 +173,7 @@ func applyCrossProjectPlanDependency(ctx context.Context, access planAccess, roo
 	return nil
 }
 
-func setCrossProjectPlanDependency(ctx context.Context, tx *sql.Tx, tenantID, projectID, rootID string, targetRecord workitemkit.Record, target, predecessor planningkit.PlanActivityEndpoint, id string, input UpdateCrossProjectPlanDependencyInput, kindChanged, scheduleLinked bool) error {
+func setCrossProjectPlanDependency(ctx context.Context, tx *sql.Tx, tenantID, projectID, rootID string, targetRecord workitemcontract.Record, target, predecessor planningcontract.PlanActivityEndpoint, id string, input UpdateCrossProjectPlanDependencyInput, kindChanged, scheduleLinked bool) error {
 	predecessorProjectID := input.Predecessor.ProjectID
 	if kindChanged {
 		passed, err := crossProjectPlanBoundaryPassed(ctx, tx, tenantID, projectID, targetRecord, target, input.Kind)
@@ -210,15 +210,15 @@ func setCrossProjectPlanDependency(ctx context.Context, tx *sql.Tx, tenantID, pr
 	return err
 }
 
-func crossProjectPlanBoundaryPassed(ctx context.Context, tx *sql.Tx, tenantID, projectID string, targetRecord workitemkit.Record, target planningkit.PlanActivityEndpoint, kind string) (bool, error) {
+func crossProjectPlanBoundaryPassed(ctx context.Context, tx *sql.Tx, tenantID, projectID string, targetRecord workitemcontract.Record, target planningcontract.PlanActivityEndpoint, kind string) (bool, error) {
 	if target.NodeID != "" {
 		var passed bool
 		err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM record_node_attempts
 			WHERE (tenant_id,project_id,record_id,current_node_id)=($1,$2,$3,$4)
 				AND (snapshot->>'state'='completed' OR ($5 AND snapshot->>'state'='active')))`,
-			tenantID, projectID, target.RecordID, target.NodeID, kind == planningkit.TaskDependencyFinishToStart).Scan(&passed)
+			tenantID, projectID, target.RecordID, target.NodeID, kind == planningcontract.TaskDependencyFinishToStart).Scan(&passed)
 		return passed, err
 	}
 	category := statusCategory(targetRecord.Workflow, targetRecord.Status)
-	return category == "done" || (category != "todo" && kind == planningkit.TaskDependencyFinishToStart), nil
+	return category == "done" || (category != "todo" && kind == planningcontract.TaskDependencyFinishToStart), nil
 }

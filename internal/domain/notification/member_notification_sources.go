@@ -4,9 +4,9 @@ import (
 	"context"
 	"database/sql"
 
-	"ones.local/backend/internal/authz"
-	"ones.local/backend/internal/authzsql"
-	"ones.local/backend/internal/notificationkit"
+	"ones.local/backend/internal/contracts/notificationcontract"
+	"ones.local/backend/internal/kernel/authz"
+	"ones.local/backend/internal/kernel/authzsql"
 	platformdb "ones.local/backend/internal/platform/db"
 )
 
@@ -32,7 +32,7 @@ const memberNotificationSources = `SELECT notification.id,
 	LEFT JOIN users origin_user ON origin_user.id=origin_member.user_id
 	LEFT JOIN applications origin_app ON origin_app.id=origin.actor_application_id
 	WHERE notification.id=ANY($3::text[]) AND agent.id IS NULL
-		AND notification.kind NOT IN ('metric_digest','record_import_completed','` + notificationkit.NodeConsentRevokedKind + `') AND `
+		AND notification.kind NOT IN ('metric_digest','record_import_completed','` + notificationcontract.NodeConsentRevokedKind + `') AND `
 
 func (s *Service) renderMemberNotifications(ctx context.Context, tx *sql.Tx, actor authz.Subject, items []MemberNotification) error {
 	if len(items) == 0 {

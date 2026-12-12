@@ -4,13 +4,13 @@ import (
 	"context"
 	"database/sql"
 
-	"ones.local/backend/internal/planningkit"
+	"ones.local/backend/internal/contracts/planningcontract"
 )
 
 type scheduleRecordLocks map[CrossProjectPlanReference]struct{}
 
 func lockScheduleGraphForApply(ctx context.Context, tx *sql.Tx, tenantID string, projects ...string) error {
-	_, err := tx.ExecContext(ctx, planningkit.ScheduleGraphReadLockSQL, tenantID, projects)
+	_, err := tx.ExecContext(ctx, planningcontract.ScheduleGraphReadLockSQL, tenantID, projects)
 	return err
 }
 
@@ -25,7 +25,7 @@ func lockScheduleRecordClosure(ctx context.Context, tx *sql.Tx, actor Actor, pla
 			return nil, err
 		}
 		rows, err := tx.QueryContext(ctx, sqlCompleteRecordPlanScheduleTree,
-			actor.TenantID(), ref.ProjectID, ref.RecordID, planningkit.MaxRecordPlanDescendants+2)
+			actor.TenantID(), ref.ProjectID, ref.RecordID, planningcontract.MaxRecordPlanDescendants+2)
 		tree, err := scanRows(rows, err, func(row scanner) (string, error) {
 			var id string
 			err := row.Scan(&id)
@@ -34,7 +34,7 @@ func lockScheduleRecordClosure(ctx context.Context, tx *sql.Tx, actor Actor, pla
 		if err != nil {
 			return nil, err
 		}
-		if len(tree) > planningkit.MaxRecordPlanDescendants+1 {
+		if len(tree) > planningcontract.MaxRecordPlanDescendants+1 {
 			return nil, incompleteRecordPlanScheduleScope()
 		}
 		for _, id := range tree {

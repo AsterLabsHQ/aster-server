@@ -3,13 +3,13 @@ package planning_test
 import (
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/planning"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestRecordPlanBaselineCompareAndOverlayOnPostgres(t *testing.T) {
@@ -38,25 +38,25 @@ func TestRecordPlanBaselineCompareAndOverlayOnPostgres(t *testing.T) {
 	_, err = repo.Definition.SetProjectMember(ctx, definitionActorForTest(admin), project.ID, "chen", "editor")
 	must(t, err)
 
-	root, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemkit.CreateWorkItemInput{
+	root, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemcontract.CreateWorkItemInput{
 		TypeID: "delivery", Title: "对比主需求",
 	}, "")
 	must(t, err)
 	est120 := 120
-	tKeep, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemkit.CreateWorkItemInput{
+	tKeep, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemcontract.CreateWorkItemInput{
 		TypeID: "open-task", OwnerID: root.ID, Title: "主线任务",
-		Schedule:    &workitemkit.Schedule{StartDate: "2026-06-01", DueDate: "2026-06-05", EstimateMinutes: &est120},
+		Schedule:    &workitemcontract.Schedule{StartDate: "2026-06-01", DueDate: "2026-06-05", EstimateMinutes: &est120},
 		AssigneeIDs: []string{"zhou"},
 	}, "")
 	must(t, err)
-	tRemove, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemkit.CreateWorkItemInput{
+	tRemove, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemcontract.CreateWorkItemInput{
 		TypeID: "open-task", OwnerID: root.ID, Title: "待归档任务",
-		Schedule: &workitemkit.Schedule{StartDate: "2026-06-01", DueDate: "2026-06-02"},
+		Schedule: &workitemcontract.Schedule{StartDate: "2026-06-01", DueDate: "2026-06-02"},
 	}, "")
 	must(t, err)
-	tSecret, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemkit.CreateWorkItemInput{
+	tSecret, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemcontract.CreateWorkItemInput{
 		TypeID: "secret-task", OwnerID: root.ID, Title: "机密任务",
-		Schedule: &workitemkit.Schedule{StartDate: "2026-06-01", DueDate: "2026-06-19"},
+		Schedule: &workitemcontract.Schedule{StartDate: "2026-06-01", DueDate: "2026-06-19"},
 	}, "")
 	must(t, err)
 
@@ -66,17 +66,17 @@ func TestRecordPlanBaselineCompareAndOverlayOnPostgres(t *testing.T) {
 
 	// Mutate live plan: delay tKeep to 06-02..06-09 (+2d due, +60m est, assignee changed), archive tRemove (becomes removed), add tNew (added).
 	est180 := 180
-	_, err = repo.WorkItems.UpdateRecord(ctx, workItemActor(admin), project.ID, tKeep.ID, workitemkit.UpdateRecordTxInput{
+	_, err = repo.WorkItems.UpdateRecord(ctx, workItemActor(admin), project.ID, tKeep.ID, workitemcontract.UpdateRecordTxInput{
 		Revision:    tKeep.Revision,
-		Schedule:    &workitemkit.Schedule{StartDate: "2026-06-02", DueDate: "2026-06-09", EstimateMinutes: &est180},
+		Schedule:    &workitemcontract.Schedule{StartDate: "2026-06-02", DueDate: "2026-06-09", EstimateMinutes: &est180},
 		AssigneeIDs: []string{"zhou", "chen"},
 	})
 	must(t, err)
 	_, err = repo.WorkItems.SetRecordArchived(ctx, workItemActor(admin), project.ID, tRemove.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, tRemove.ID), true)
 	must(t, err)
-	tNew, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemkit.CreateWorkItemInput{
+	tNew, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemcontract.CreateWorkItemInput{
 		TypeID: "open-task", OwnerID: root.ID, Title: "新增任务",
-		Schedule: &workitemkit.Schedule{StartDate: "2026-06-04", DueDate: "2026-06-05"},
+		Schedule: &workitemcontract.Schedule{StartDate: "2026-06-04", DueDate: "2026-06-05"},
 	}, "")
 	must(t, err)
 
@@ -165,9 +165,9 @@ func TestRecordPlanBaselineCompareAndOverlayOnPostgres(t *testing.T) {
 	// 1) Deleting (soft-deleting into recycle bin) a visible task after baseline creation keeps it visible in the baseline and marks it "removed" in comparison.
 	// 2) Deleting a restricted task that viewer cannot see MUST NOT expose it to viewer, while admin still sees it as "removed".
 	// 3) Non-admin viewer sees partial=true even when all snapshotted rows are visible (no hidden-row oracle); physically purging a record marks partial=true even for admin.
-	tDelVisible, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemkit.CreateWorkItemInput{
+	tDelVisible, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemcontract.CreateWorkItemInput{
 		TypeID: "open-task", OwnerID: root.ID, Title: "删进回收站的公开任务",
-		Schedule: &workitemkit.Schedule{StartDate: "2026-06-01", DueDate: "2026-06-02"},
+		Schedule: &workitemcontract.Schedule{StartDate: "2026-06-01", DueDate: "2026-06-02"},
 	}, "")
 	must(t, err)
 	b3, err := repo.Planning.CreateRecordPlanBaseline(ctx, planningActor(admin), project.ID, root.ID, planning.CreateRecordPlanBaselineInput{Name: "删除前基线"})

@@ -8,16 +8,16 @@ import (
 	"strings"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/planningcontract"
+	"ones.local/backend/internal/contracts/viewscontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/identity"
 	"ones.local/backend/internal/domain/planning"
-	"ones.local/backend/internal/planningkit"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/panoramafixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/viewskit"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/panoramafixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestPanoramaWorkloadTimelineNodeTasksOnPostgres(t *testing.T) {
@@ -41,8 +41,8 @@ func TestPanoramaWorkloadTimelineNodeTasksOnPostgres(t *testing.T) {
 	config.Roles[0].Multiple = true
 	config.Types[0].ActionPolicy = policy
 	nodes := config.Workflows[0].NodeFlow.Nodes
-	nodes[0].DefaultScheduleMode = planningkit.NodeScheduleModeDynamic
-	nodes[1].DefaultScheduleMode, nodes[1].Restricted = planningkit.NodeScheduleModeDynamic, true
+	nodes[0].DefaultScheduleMode = planningcontract.NodeScheduleModeDynamic
+	nodes[1].DefaultScheduleMode, nodes[1].Restricted = planningcontract.NodeScheduleModeDynamic, true
 	const privateField = "timeline-private-note"
 	config.Fields = append(config.Fields, configmodel.ProjectField{ID: privateField, Key: privateField, Name: "仅管理员可见的备注", Kind: "text"})
 	config.Types = append(config.Types,
@@ -63,26 +63,26 @@ func TestPanoramaWorkloadTimelineNodeTasksOnPostgres(t *testing.T) {
 		_, err = repo.Definition.SetProjectMember(ctx, definitionActorForAPITest(t, admin), project.ID, actor.MemberID, role)
 		must(t, err)
 	}
-	parent, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemkit.CreateWorkItemInput{
+	parent, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemcontract.CreateWorkItemInput{
 		TypeID: "delivery", Title: "需要节点任务明细的交付",
 		RoleAssignments: map[string][]string{"lead": {subject.MemberID, coworker.MemberID}, "developer": {subject.MemberID}},
 	}, "")
 	must(t, err)
 	const monday, tuesday, wednesday = "2026-12-07", "2026-12-08", "2026-12-09"
-	schedule := func(start, due string, minutes int) *planningkit.Schedule {
-		return &planningkit.Schedule{StartDate: start, DueDate: due, EstimateMinutes: &minutes}
+	schedule := func(start, due string, minutes int) *planningcontract.Schedule {
+		return &planningcontract.Schedule{StartDate: start, DueDate: due, EstimateMinutes: &minutes}
 	}
 	_, err = repo.Planning.UpdateRecordPlan(ctx, planningActorForAPITest(t, admin), project.ID, parent.ID, planning.UpdateRecordPlanInput{
-		RecordRevision: viewFixturePlanRootRevision(t, repo, admin, project.ID, parent.ID), SettingsRevision: viewFixturePlanSettingsRevision(t, repo, admin, project.ID, parent.ID), RecordPlanSettings: planningkit.RecordPlanSettings{NodeSchedules: []planningkit.RecordPlanNodeSchedule{
+		RecordRevision: viewFixturePlanRootRevision(t, repo, admin, project.ID, parent.ID), SettingsRevision: viewFixturePlanSettingsRevision(t, repo, admin, project.ID, parent.ID), RecordPlanSettings: planningcontract.RecordPlanSettings{NodeSchedules: []planningcontract.RecordPlanNodeSchedule{
 			{NodeID: "intake", Schedule: *schedule(monday, wednesday, 160)},
 			{NodeID: "build", Schedule: *schedule(tuesday, tuesday, 90)},
 		}},
 	})
 	must(t, err)
-	create := func(kind, node, title string, plan *planningkit.Schedule, assignees ...string) workitemkit.Record {
+	create := func(kind, node, title string, plan *planningcontract.Schedule, assignees ...string) workitemcontract.Record {
 		t.Helper()
-		task, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemkit.CreateWorkItemInput{
-			TypeID: kind, Title: title, OwnerID: parent.ID, OwnerNodeID: node, AssigneeIDs: assignees, Schedule: (*workitemkit.Schedule)(plan),
+		task, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemcontract.CreateWorkItemInput{
+			TypeID: kind, Title: title, OwnerID: parent.ID, OwnerNodeID: node, AssigneeIDs: assignees, Schedule: (*workitemcontract.Schedule)(plan),
 		}, "")
 		must(t, err)
 		return task
@@ -92,16 +92,16 @@ func TestPanoramaWorkloadTimelineNodeTasksOnPostgres(t *testing.T) {
 	otherOwner := create("timeline-task", "intake", "其他成员的任务", schedule(tuesday, tuesday, 12), coworker.MemberID)
 	hidden := create("timeline-private-task", "intake", "参与人可见任务", schedule(tuesday, tuesday, 45), subject.MemberID)
 	restricted := create("timeline-task", "build", "仅节点负责人查看", schedule(tuesday, tuesday, 31), subject.MemberID)
-	partial := create("timeline-task", "intake", "只有截止日期的任务", &planningkit.Schedule{DueDate: tuesday}, subject.MemberID)
+	partial := create("timeline-task", "intake", "只有截止日期的任务", &planningcontract.Schedule{DueDate: tuesday}, subject.MemberID)
 	disjoint := create("timeline-task", "intake", "已确定结束在窗口前", schedule("", monday, 20), subject.MemberID)
 	blank := create("timeline-task", "intake", "无排期的节点任务", nil, subject.MemberID)
 	archived := create("timeline-task", "intake", "已归档的节点任务", schedule(tuesday, tuesday, 70), subject.MemberID)
 	_, err = repo.WorkItems.SetRecordArchived(ctx, workItemActorForAPITest(t, admin), project.ID, archived.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, archived.ID), true)
 	must(t, err)
 	ordinary := create("timeline-task", "", "普通子任务", schedule(tuesday, tuesday, 23), subject.MemberID)
-	view, err := repo.Views.CreatePanoramaView(ctx, viewFixtureActor(t, admin), viewskit.PanoramaViewInput{
+	view, err := repo.Views.CreatePanoramaView(ctx, viewFixtureActor(t, admin), viewscontract.PanoramaViewInput{
 		Name: "查看节点任务明细", Visibility: "shared", SpaceID: space.ID,
-		Sources: []viewskit.PanoramaViewSource{{ProjectID: project.ID, TypeID: "delivery"}},
+		Sources: []viewscontract.PanoramaViewSource{{ProjectID: project.ID, TypeID: "delivery"}},
 	})
 	must(t, err)
 	query := func(actor testworld.Actor, input panoramafixture.WorkloadTimelineInput) panoramafixture.PanoramaWorkloadTimeline {
@@ -165,7 +165,7 @@ func TestPanoramaWorkloadTimelineNodeTasksOnPostgres(t *testing.T) {
 	if subject.MemberID < coworker.MemberID {
 		share, window = 41, "20.5"
 	}
-	assertSharedEstimate := func(detail panoramafixture.WorkloadTimelineNodeTask, task workitemkit.Record, full, memberMinutes int, allocated string) {
+	assertSharedEstimate := func(detail panoramafixture.WorkloadTimelineNodeTask, task workitemcontract.Record, full, memberMinutes int, allocated string) {
 		t.Helper()
 		workItem, err := repo.WorkItems.Record(ctx, workItemActorForAPITest(t, viewer), project.ID, task.ID)
 		must(t, err)
@@ -229,9 +229,9 @@ func TestPanoramaWorkloadTimelineNodeTasksOnPostgres(t *testing.T) {
 	wrongMode.IncludeNodeTasks = false
 	_, err = repo.Panorama.QueryPanoramaWorkloadTimeline(ctx, viewFixtureSubject(t, viewer), view.ID, wrongMode)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
-	rename := func(task workitemkit.Record, title string) workitemkit.Record {
+	rename := func(task workitemcontract.Record, title string) workitemcontract.Record {
 		t.Helper()
-		updated, err := updateAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, task.ID, workitemkit.UpdateRecordTxInput{Revision: task.Revision, Title: &title})
+		updated, err := updateAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, task.ID, workitemcontract.UpdateRecordTxInput{Revision: task.Revision, Title: &title})
 		must(t, err)
 		return updated
 	}
@@ -240,7 +240,7 @@ func TestPanoramaWorkloadTimelineNodeTasksOnPostgres(t *testing.T) {
 	must(t, err)
 	beforeOwnerEdit, err := repo.WorkItems.Record(ctx, workItemActorForAPITest(t, admin), project.ID, shared.ID)
 	must(t, err)
-	shared, err = updateAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, shared.ID, workitemkit.UpdateRecordTxInput{
+	shared, err = updateAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, shared.ID, workitemcontract.UpdateRecordTxInput{
 		Revision: shared.Revision, Values: map[string]json.RawMessage{privateField: json.RawMessage(`"only administrators see this"`)},
 	})
 	must(t, err)
@@ -267,15 +267,15 @@ func TestPanoramaWorkloadTimelineNodeTasksOnPostgres(t *testing.T) {
 	}
 	assertSharedEstimate(taskDetail(nodeItem(query(viewer, detailed), "intake"), shared.ID), shared, 81, share, window)
 
-	updated, err := updateAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, shared.ID, workitemkit.UpdateRecordTxInput{
-		Revision: shared.Revision, Schedule: (*workitemkit.Schedule)(schedule(tuesday, wednesday, 100)),
+	updated, err := updateAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, shared.ID, workitemcontract.UpdateRecordTxInput{
+		Revision: shared.Revision, Schedule: (*workitemcontract.Schedule)(schedule(tuesday, wednesday, 100)),
 	})
 	must(t, err)
 	if updated.Revision != shared.Revision+1 {
 		t.Fatalf("single task reschedule did not advance its revision: before=%d after=%d", shared.Revision, updated.Revision)
 	}
-	_, err = updateAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, shared.ID, workitemkit.UpdateRecordTxInput{
-		Revision: shared.Revision, Schedule: (*workitemkit.Schedule)(schedule(monday, tuesday, 200)),
+	_, err = updateAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, shared.ID, workitemcontract.UpdateRecordTxInput{
+		Revision: shared.Revision, Schedule: (*workitemcontract.Schedule)(schedule(monday, tuesday, 200)),
 	})
 	requireDomainError(t, err, http.StatusConflict, "stale_revision")
 	intake = nodeItem(query(viewer, detailed), "intake")

@@ -3,15 +3,15 @@ package api_test
 import (
 	"errors"
 	"net/http"
-	"ones.local/backend/internal/definitionkit/configengine"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/reviewcontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configengine"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/errs"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/reviewkit"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 	"sync"
 	"testing"
 )
@@ -31,7 +31,7 @@ func TestRaiseReviewIssueVersusNodeCompletionConcurrencyOnPostgres(t *testing.T)
 	must(t, err)
 
 	for round := 0; round < 6; round++ {
-		record, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemkit.CreateWorkItemInput{
+		record, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemcontract.CreateWorkItemInput{
 			TypeID: "manual", Title: "Concurrent review target", RoleAssignments: map[string][]string{"owner": {admin.MemberID}},
 		}, "")
 		must(t, err)
@@ -46,14 +46,14 @@ func TestRaiseReviewIssueVersusNodeCompletionConcurrencyOnPostgres(t *testing.T)
 		go func() {
 			defer wg.Done()
 			<-start
-			_, raiseErr = reviews.RaiseRecordReviewIssue(ctx, reviewTestActor(t, admin), project.ID, record.ID, "review", reviewkit.RaiseRecordReviewIssueInput{
+			_, raiseErr = reviews.RaiseRecordReviewIssue(ctx, reviewTestActor(t, admin), project.ID, record.ID, "review", reviewcontract.RaiseRecordReviewIssueInput{
 				Revision: node.RaiseReviewIssueRevision, Attempt: node.Attempt, Title: "Blocking finding",
 			})
 		}()
 		go func() {
 			defer wg.Done()
 			<-start
-			_, completeErr = repo.Nodes.ActOnRecordNode(ctx, workItemActorForAPITest(t, admin), project.ID, record.ID, "review", workitemkit.RecordNodeActionInput{
+			_, completeErr = repo.Nodes.ActOnRecordNode(ctx, workItemActorForAPITest(t, admin), project.ID, record.ID, "review", workitemcontract.RecordNodeActionInput{
 				Revision: node.ActionRevision, Attempt: node.Attempt, Action: "confirm",
 			})
 		}()

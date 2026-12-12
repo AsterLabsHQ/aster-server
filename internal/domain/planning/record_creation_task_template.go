@@ -5,11 +5,11 @@ import (
 	"encoding/json"
 	"slices"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 )
 
-func normalizeCreateRecordTaskTemplate(actor Actor, selection *workitemkit.CreateRecordTaskTemplateInput) (*workitemkit.CreateRecordTaskTemplateInput, error) {
+func normalizeCreateRecordTaskTemplate(actor Actor, selection *workitemcontract.CreateRecordTaskTemplateInput) (*workitemcontract.CreateRecordTaskTemplateInput, error) {
 	if selection == nil {
 		return nil, nil
 	}
@@ -36,7 +36,7 @@ func normalizeCreateRecordTaskTemplate(actor Actor, selection *workitemkit.Creat
 		len(input.ItemAssignments) == 0 && len(input.ItemValues) == 0 && input.ExpectedBusinessLineDirectoryRevision == nil {
 		return nil, nil
 	}
-	return &workitemkit.CreateRecordTaskTemplateInput{
+	return &workitemcontract.CreateRecordTaskTemplateInput{
 		ID: selection.ID, ExpectedTemplateID: selection.ExpectedTemplateID, AnchorDate: input.AnchorDate, AssigneeIDs: input.AssigneeIDs,
 		ItemAssignments: workItemTaskTemplateAssignments(input.ItemAssignments), ItemValues: input.ItemValues, ScheduleDirection: input.ScheduleDirection,
 		ExpectedCalendarRevision:              input.ExpectedCalendarRevision,
@@ -44,13 +44,13 @@ func normalizeCreateRecordTaskTemplate(actor Actor, selection *workitemkit.Creat
 	}, nil
 }
 
-func workItemTaskTemplateAssignments(src map[string]TaskTemplateItemAssignments) map[string]workitemkit.TaskTemplateItemAssignments {
+func workItemTaskTemplateAssignments(src map[string]TaskTemplateItemAssignments) map[string]workitemcontract.TaskTemplateItemAssignments {
 	if src == nil {
 		return nil
 	}
-	dst := make(map[string]workitemkit.TaskTemplateItemAssignments, len(src))
+	dst := make(map[string]workitemcontract.TaskTemplateItemAssignments, len(src))
 	for k, v := range src {
-		dst[k] = workitemkit.TaskTemplateItemAssignments{
+		dst[k] = workitemcontract.TaskTemplateItemAssignments{
 			AssigneeIDs:     v.AssigneeIDs,
 			RoleAssignments: v.RoleAssignments,
 		}
@@ -58,7 +58,7 @@ func workItemTaskTemplateAssignments(src map[string]TaskTemplateItemAssignments)
 	return dst
 }
 
-func planningTaskTemplateAssignments(src map[string]workitemkit.TaskTemplateItemAssignments) map[string]TaskTemplateItemAssignments {
+func planningTaskTemplateAssignments(src map[string]workitemcontract.TaskTemplateItemAssignments) map[string]TaskTemplateItemAssignments {
 	if src == nil {
 		return nil
 	}
@@ -72,7 +72,7 @@ func planningTaskTemplateAssignments(src map[string]workitemkit.TaskTemplateItem
 	return dst
 }
 
-func createRecordTaskTemplateApplyInput(input *workitemkit.CreateRecordTaskTemplateInput) ApplyTaskTemplateInput {
+func createRecordTaskTemplateApplyInput(input *workitemcontract.CreateRecordTaskTemplateInput) ApplyTaskTemplateInput {
 	if input == nil {
 		return ApplyTaskTemplateInput{}
 	}
@@ -84,7 +84,7 @@ func createRecordTaskTemplateApplyInput(input *workitemkit.CreateRecordTaskTempl
 	}
 }
 
-func selectCreateRecordTaskTemplate(ctx context.Context, access planAccess, configRevision int64, parent workitemkit.Record, selection *workitemkit.CreateRecordTaskTemplateInput) (*configmodel.TaskTemplate, error) {
+func selectCreateRecordTaskTemplate(ctx context.Context, access planAccess, configRevision int64, parent workitemcontract.Record, selection *workitemcontract.CreateRecordTaskTemplateInput) (*configmodel.TaskTemplate, error) {
 	if selection != nil && selection.Skip {
 		return nil, nil
 	}
@@ -150,7 +150,7 @@ func visibleCreateTaskTemplate(ctx context.Context, access planAccess, template 
 	return &visible[0], nil
 }
 
-func matchCreateRecordTaskTemplate(ctx context.Context, access planAccess, parent workitemkit.Record, templates []configmodel.TaskTemplate, guarded bool) (*configmodel.TaskTemplate, error) {
+func matchCreateRecordTaskTemplate(ctx context.Context, access planAccess, parent workitemcontract.Record, templates []configmodel.TaskTemplate, guarded bool) (*configmodel.TaskTemplate, error) {
 	matches, defaults, err := collectCreateRecordTaskTemplateCandidates(parent, templates, func(fieldID string) (bool, error) {
 		return access.canReadTaskTemplateSelector(ctx, parent, fieldID, true)
 	})
@@ -182,7 +182,7 @@ func matchCreateRecordTaskTemplate(ctx context.Context, access planAccess, paren
 }
 
 // Defaults are ordered with the workflow-specific recipe before the type-wide recipe.
-func collectCreateRecordTaskTemplateCandidates(parent workitemkit.Record, templates []configmodel.TaskTemplate, canRead func(string) (bool, error)) ([]configmodel.TaskTemplate, [2]*configmodel.TaskTemplate, error) {
+func collectCreateRecordTaskTemplateCandidates(parent workitemcontract.Record, templates []configmodel.TaskTemplate, canRead func(string) (bool, error)) ([]configmodel.TaskTemplate, [2]*configmodel.TaskTemplate, error) {
 	var defaults [2]*configmodel.TaskTemplate
 	matches := make([]configmodel.TaskTemplate, 0)
 	for _, template := range templates {

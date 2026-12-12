@@ -8,20 +8,20 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
 
-	"ones.local/backend/internal/crossspacekit"
+	"ones.local/backend/internal/contracts/crossspacecontract"
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/platform/errs"
 )
 
 const (
-	crossSpaceRelationPending = crossspacekit.RelationPending
-	crossSpaceRelationActive  = crossspacekit.RelationActive
-	crossSpaceRelationRevoked = crossspacekit.RelationRevoked
+	crossSpaceRelationPending = crossspacecontract.RelationPending
+	crossSpaceRelationActive  = crossspacecontract.RelationActive
+	crossSpaceRelationRevoked = crossspacecontract.RelationRevoked
 )
 
-type CrossSpaceRelationEndpoint = crossspacekit.CrossSpaceRelationEndpoint
-type CrossSpaceRelation = crossspacekit.CrossSpaceRelation
-type CreateCrossSpaceRelationInput = crossspacekit.CreateCrossSpaceRelationInput
+type CrossSpaceRelationEndpoint = crossspacecontract.CrossSpaceRelationEndpoint
+type CrossSpaceRelation = crossspacecontract.CrossSpaceRelation
+type CreateCrossSpaceRelationInput = crossspacecontract.CreateCrossSpaceRelationInput
 
 const crossSpaceRelationColumns = `id, name, reverse_name,
 	source_space_id, source_project_id, source_type_id, to_jsonb(source_workflow_ids),
@@ -29,7 +29,7 @@ const crossSpaceRelationColumns = `id, name, reverse_name,
 	source_max, target_max, state, revision`
 
 func scanCrossSpaceRelation(row platformdb.RowScanner) (CrossSpaceRelation, error) {
-	return crossspacekit.ScanRelation(row)
+	return crossspacecontract.ScanRelation(row)
 }
 
 const crossSpaceRelationByIDSQL = `SELECT ` + crossSpaceRelationColumns + ` FROM cross_space_relations WHERE tenant_id = $1 AND id = $2`
@@ -79,7 +79,7 @@ func (s *Service) CrossSpaceRelations(ctx context.Context, actor actor, spaceID 
 }
 
 func (s *Service) CreateCrossSpaceRelation(ctx context.Context, actor actor, spaceID string, input CreateCrossSpaceRelationInput) (CrossSpaceRelation, error) {
-	if err := crossspacekit.NormalizeRelationInput(spaceID, &input); err != nil {
+	if err := crossspacecontract.NormalizeRelationInput(spaceID, &input); err != nil {
 		return CrossSpaceRelation{}, err
 	}
 	transaction, err := platformdb.BeginManaged(ctx, s.db, nil)

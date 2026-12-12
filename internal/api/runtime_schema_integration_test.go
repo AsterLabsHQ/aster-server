@@ -14,15 +14,15 @@ import (
 	"github.com/jackc/pgx/v5/stdlib"
 
 	"ones.local/backend/internal/api"
-	"ones.local/backend/internal/authz"
-	"ones.local/backend/internal/definitionkit/configmodel"
 	"ones.local/backend/internal/domain/agent"
 	"ones.local/backend/internal/domain/definition"
 	"ones.local/backend/internal/domain/identity"
 	"ones.local/backend/internal/domain/planning"
+	"ones.local/backend/internal/kernel/authz"
+	"ones.local/backend/internal/kernel/configmodel"
 	platformdb "ones.local/backend/internal/platform/db"
 	platformschema "ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
 )
 
 func TestMain(m *testing.M) {

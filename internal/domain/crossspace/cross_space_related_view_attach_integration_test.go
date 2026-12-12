@@ -4,15 +4,15 @@ import (
 	"net/http"
 	"testing"
 
-	"ones.local/backend/internal/crossspacekit"
-	"ones.local/backend/internal/definitionkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/crossspacecontract"
+	"ones.local/backend/internal/contracts/definitioncontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/openplatform"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestCrossSpaceRelatedViewAttachOnPostgres(t *testing.T) {
@@ -25,13 +25,13 @@ func TestCrossSpaceRelatedViewAttachOnPostgres(t *testing.T) {
 	viewer := testworld.Actor{TenantID: admin.TenantID, MemberID: "chen"}
 	must(t, world.BootstrapTenantAdmin(ctx, admin.TenantID, admin.MemberID))
 	const viewID, slotID = "delivery-view", "deliverables"
-	publish := func(name string) (definitionkit.Space, configmodel.ProjectDefinition) {
+	publish := func(name string) (definitioncontract.Space, configmodel.ProjectDefinition) {
 		t.Helper()
 		space, err := world.Definition.CreateSpace(ctx, definitionActor(admin), name)
 		must(t, err)
 		definition := projectfixture.SampleDefinition()
 		definition.Types[0].DetailFormID = "bug-detail"
-		definition.Types[0].CrossSpaceFields = []crossspacekit.ProjectCrossSpaceFieldDefinition{{ID: slotID, Name: "交付", Contexts: []string{"detail"}}}
+		definition.Types[0].CrossSpaceFields = []crossspacecontract.ProjectCrossSpaceFieldDefinition{{ID: slotID, Name: "交付", Contexts: []string{"detail"}}}
 		definition.Forms = append(definition.Forms, crossSpaceViewDetailForm("bug-detail", configmodel.ProjectDetailRelatedView{
 			ID: viewID, Name: "交付关系", Columns: []configmodel.ProjectRelatedViewColumn{{Kind: "title"}},
 			Sources: []configmodel.ProjectDetailRelatedViewSource{
@@ -43,7 +43,7 @@ func TestCrossSpaceRelatedViewAttachOnPostgres(t *testing.T) {
 	}
 	sourceSpace, sourceConfig := publish("交付关系来源")
 	peerSpace, peerConfig := publish("交付关系对端")
-	project := func(space definitionkit.Space, config configmodel.ProjectDefinition, role string) definitionkit.Project {
+	project := func(space definitioncontract.Space, config configmodel.ProjectDefinition, role string) definitioncontract.Project {
 		t.Helper()
 		result, err := createConfiguredProject(ctx, world.Definition, admin, configmodel.CreateProjectInput{Name: space.Name + role, SpaceID: space.ID}, config)
 		must(t, err)
@@ -55,27 +55,27 @@ func TestCrossSpaceRelatedViewAttachOnPostgres(t *testing.T) {
 	peer := project(peerSpace, peerConfig, "editor")
 	_, err := world.Definition.SetProjectMember(ctx, definitionActor(admin), source.ID, viewer.MemberID, "viewer")
 	must(t, err)
-	approval, err := crossSpace.CreateCrossSpaceRelation(ctx, crossSpaceActor(admin), sourceSpace.ID, crossspacekit.CreateCrossSpaceRelationInput{
+	approval, err := crossSpace.CreateCrossSpaceRelation(ctx, crossSpaceActor(admin), sourceSpace.ID, crossspacecontract.CreateCrossSpaceRelationInput{
 		Name: "交付件", ReverseName: "计划",
-		Source: crossspacekit.CrossSpaceRelationEndpoint{SpaceID: sourceSpace.ID, ProjectID: source.ID, TypeID: "bug"},
-		Target: crossspacekit.CrossSpaceRelationEndpoint{SpaceID: peerSpace.ID, ProjectID: peer.ID, TypeID: "bug"},
+		Source: crossspacecontract.CrossSpaceRelationEndpoint{SpaceID: sourceSpace.ID, ProjectID: source.ID, TypeID: "bug"},
+		Target: crossspacecontract.CrossSpaceRelationEndpoint{SpaceID: peerSpace.ID, ProjectID: peer.ID, TypeID: "bug"},
 	})
 	must(t, err)
 	relation, err := crossSpace.AcceptCrossSpaceRelation(ctx, crossSpaceActor(admin), peerSpace.ID, approval.ID, approval.Revision)
 	must(t, err)
-	bind := func(project definitionkit.Project, titleContains string) {
+	bind := func(project definitioncontract.Project, titleContains string) {
 		t.Helper()
-		_, err := crossSpace.ReplaceProjectCrossSpaceFieldBindings(ctx, crossSpaceActor(admin), project.ID, crossspacekit.ReplaceProjectCrossSpaceFieldBindingsInput{
-			Bindings: []crossspacekit.ProjectCrossSpaceFieldBinding{{TypeID: "bug", FieldID: slotID, RelationID: relation.ID,
-				CandidateScope: &crossspacekit.CrossSpaceCandidateScope{TitleContains: titleContains}}},
+		_, err := crossSpace.ReplaceProjectCrossSpaceFieldBindings(ctx, crossSpaceActor(admin), project.ID, crossspacecontract.ReplaceProjectCrossSpaceFieldBindingsInput{
+			Bindings: []crossspacecontract.ProjectCrossSpaceFieldBinding{{TypeID: "bug", FieldID: slotID, RelationID: relation.ID,
+				CandidateScope: &crossspacecontract.CrossSpaceCandidateScope{TitleContains: titleContains}}},
 		})
 		must(t, err)
 	}
 	bind(source, "交付")
 	bind(peer, "需求")
-	record := func(project definitionkit.Project, title string) workitemkit.Record {
+	record := func(project definitioncontract.Project, title string) workitemcontract.Record {
 		t.Helper()
-		record, err := world.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemkit.CreateWorkItemInput{TypeID: "bug", Title: title}, "")
+		record, err := world.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemcontract.CreateWorkItemInput{TypeID: "bug", Title: title}, "")
 		must(t, err)
 		return record
 	}
@@ -86,18 +86,18 @@ func TestCrossSpaceRelatedViewAttachOnPostgres(t *testing.T) {
 	first := record(peer, "交付二")
 	second := record(peer, "交付三")
 	scopeBlocked := record(peer, "范围之外")
-	_, err = crossSpace.CreateCrossSpaceRecordLink(ctx, crossSpaceActor(admin), source.ID, anchor.ID, crossspacekit.CreateCrossSpaceRecordLinkInput{
+	_, err = crossSpace.CreateCrossSpaceRecordLink(ctx, crossSpaceActor(admin), source.ID, anchor.ID, crossspacecontract.CreateCrossSpaceRecordLinkInput{
 		RelationID: relation.ID, TargetProjectID: peer.ID, TargetRecordID: alreadyLinked.ID,
 	})
 	must(t, err)
 
-	list := func(actor testworld.Actor, project definitionkit.Project, anchor workitemkit.Record, input crossspacekit.CrossSpaceCandidateQueryInput) crossspacekit.CrossSpaceCandidatePage {
+	list := func(actor testworld.Actor, project definitioncontract.Project, anchor workitemcontract.Record, input crossspacecontract.CrossSpaceCandidateQueryInput) crossspacecontract.CrossSpaceCandidatePage {
 		t.Helper()
 		page, err := crossSpace.ListCrossSpaceLinkCandidates(ctx, crossSpaceActor(actor), project.ID, anchor.ID, input)
 		must(t, err)
 		return page
 	}
-	query := crossspacekit.CrossSpaceCandidateQueryInput{ViewID: viewID, SourceID: primaryCrossSpaceViewSource, Limit: 1}
+	query := crossspacecontract.CrossSpaceCandidateQueryInput{ViewID: viewID, SourceID: primaryCrossSpaceViewSource, Limit: 1}
 	start := list(editor, source, anchor, query)
 	nextQuery := query
 	nextQuery.Cursor = start.NextCursor
@@ -112,8 +112,8 @@ func TestCrossSpaceRelatedViewAttachOnPostgres(t *testing.T) {
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
 	_, err = crossSpace.ListCrossSpaceLinkCandidates(ctx, crossSpaceActor(viewer), source.ID, anchor.ID, query)
 	requireDomainError(t, err, http.StatusForbidden, "project_read_only")
-	attach := func(actor testworld.Actor, anchor workitemkit.Record, target definitionkit.Project, record workitemkit.Record, guard *crossspacekit.CrossSpaceRelatedViewGuard) (crossspacekit.CrossSpaceRecordLink, error) {
-		return crossSpace.CreateCrossSpaceRecordLink(ctx, crossSpaceActor(actor), source.ID, anchor.ID, crossspacekit.CreateCrossSpaceRecordLinkInput{
+	attach := func(actor testworld.Actor, anchor workitemcontract.Record, target definitioncontract.Project, record workitemcontract.Record, guard *crossspacecontract.CrossSpaceRelatedViewGuard) (crossspacecontract.CrossSpaceRecordLink, error) {
+		return crossSpace.CreateCrossSpaceRecordLink(ctx, crossSpaceActor(actor), source.ID, anchor.ID, crossspacecontract.CreateCrossSpaceRecordLinkInput{
 			TargetProjectID: target.ID, TargetRecordID: record.ID, View: guard,
 		})
 	}
@@ -133,7 +133,7 @@ func TestCrossSpaceRelatedViewAttachOnPostgres(t *testing.T) {
 	_, err = attach(editor, anchor, peer, first, &wrongSource)
 	requireDomainError(t, err, http.StatusConflict, "stale_cross_space_view")
 	title := "需求甲改名"
-	anchor, err = world.WorkItems.UpdateRecord(ctx, workItemActor(editor), source.ID, anchor.ID, workitemkit.UpdateRecordTxInput{Revision: anchor.Revision, Title: &title})
+	anchor, err = world.WorkItems.UpdateRecord(ctx, workItemActor(editor), source.ID, anchor.ID, workitemcontract.UpdateRecordTxInput{Revision: anchor.Revision, Title: &title})
 	must(t, err)
 	_, err = attach(editor, anchor, peer, first, start.ViewGuard)
 	requireDomainError(t, err, http.StatusConflict, "stale_cross_space_view")
@@ -158,7 +158,7 @@ func TestCrossSpaceRelatedViewAttachOnPostgres(t *testing.T) {
 	must(t, err)
 	installation, err := world.OpenPlatform.InstallApplication(ctx, actorSubject(admin), admin.RequestID, openplatform.InstallApplicationInput{ApplicationID: appDefinition.ID, Scopes: scopes})
 	must(t, err)
-	for _, project := range []definitionkit.Project{source, peer} {
+	for _, project := range []definitioncontract.Project{source, peer} {
 		_, err = world.OpenPlatform.SetApplicationProjectGrant(ctx, actorSubject(admin), admin.RequestID, installation.Installation.ID, project.ID, "editor")
 		must(t, err)
 	}

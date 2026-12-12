@@ -7,8 +7,8 @@ import (
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 
-	"ones.local/backend/internal/authz"
-	"ones.local/backend/internal/crossspacekit"
+	"ones.local/backend/internal/contracts/crossspacecontract"
+	"ones.local/backend/internal/kernel/authz"
 )
 
 func (h *Handler) listCrossSpaceFlows(ctx kratoshttp.Context, subject authz.Subject, requestID string) error {
@@ -18,12 +18,12 @@ func (h *Handler) listCrossSpaceFlows(ctx kratoshttp.Context, subject authz.Subj
 		return h.handleError(ctx, requestID, err)
 	}
 	return ctx.JSON(http.StatusOK, struct {
-		Items []crossspacekit.CrossSpaceFlowDirection `json:"items"`
+		Items []crossspacecontract.CrossSpaceFlowDirection `json:"items"`
 	}{Items: items})
 }
 
 func (h *Handler) setCrossSpaceFlowGrant(ctx kratoshttp.Context, subject authz.Subject, requestID string) error {
-	input, ok := readJSON[crossspacekit.CrossSpaceFlowGrantInput](h, ctx, h.hooks.JSONBodyLimit, h.hooks.Validation.validateCrossSpaceFlowGrant)
+	input, ok := readJSON[crossspacecontract.CrossSpaceFlowGrantInput](h, ctx, h.hooks.JSONBodyLimit, h.hooks.Validation.validateCrossSpaceFlowGrant)
 	if !ok {
 		return nil
 	}
@@ -36,7 +36,7 @@ func (h *Handler) setCrossSpaceFlowGrant(ctx kratoshttp.Context, subject authz.S
 }
 
 func (h *Handler) setCrossSpaceFlowRules(ctx kratoshttp.Context, subject authz.Subject, requestID string) error {
-	input, ok := readJSON[crossspacekit.CrossSpaceFlowRulesInput](h, ctx, h.hooks.JSONBodyLimit, h.hooks.Validation.validateCrossSpaceFlowRules)
+	input, ok := readJSON[crossspacecontract.CrossSpaceFlowRulesInput](h, ctx, h.hooks.JSONBodyLimit, h.hooks.Validation.validateCrossSpaceFlowRules)
 	if !ok {
 		return nil
 	}

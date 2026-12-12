@@ -21,19 +21,19 @@ import (
 	searchapi "ones.local/backend/internal/api/search"
 	viewsapi "ones.local/backend/internal/api/views"
 	workitemqueryapi "ones.local/backend/internal/api/workitemquery"
-	"ones.local/backend/internal/authz"
-	"ones.local/backend/internal/automationkit"
+	querymetrics "ones.local/backend/internal/app/query/metrics"
+	querysearch "ones.local/backend/internal/app/query/search"
+	queryviews "ones.local/backend/internal/app/query/views"
+	queryworkitem "ones.local/backend/internal/app/query/workitem"
+	"ones.local/backend/internal/contracts/automationcontract"
+	"ones.local/backend/internal/contracts/planningcontract"
+	"ones.local/backend/internal/contracts/viewscontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/definition"
 	domainimportexport "ones.local/backend/internal/domain/importexport"
 	domainopenplatform "ones.local/backend/internal/domain/openplatform"
 	domainreview "ones.local/backend/internal/domain/review"
-	"ones.local/backend/internal/planningkit"
-	querymetrics "ones.local/backend/internal/query/metrics"
-	querysearch "ones.local/backend/internal/query/search"
-	queryviews "ones.local/backend/internal/query/views"
-	queryworkitem "ones.local/backend/internal/query/workitem"
-	"ones.local/backend/internal/viewskit"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/kernel/authz"
 )
 
 type authorizationHTTPBinding struct {
@@ -71,17 +71,17 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 		return svc.bindDefinition(method, path, authz.MemberCredentials, handler)
 	}
 	viewsWriteHandler := svc.viewsWriteHandler()
-	viewsMember := func(method, path string, handler func(kratoshttp.Context, viewskit.Actor) error) authorizationHTTPBinding {
+	viewsMember := func(method, path string, handler func(kratoshttp.Context, viewscontract.Actor) error) authorizationHTTPBinding {
 		return svc.bindViews(method, path, authz.MemberCredentials, handler)
 	}
-	viewsMemberOrInstallation := func(method, path string, handler func(kratoshttp.Context, viewskit.Actor) error, applicationScopes ...[]string) authorizationHTTPBinding {
+	viewsMemberOrInstallation := func(method, path string, handler func(kratoshttp.Context, viewscontract.Actor) error, applicationScopes ...[]string) authorizationHTTPBinding {
 		return svc.bindViews(method, path, authz.MemberOrInstallationCredentials, handler, applicationScopes...)
 	}
 	workItemHandler := svc.workItemHandler()
-	workItemMember := func(method, path string, handler func(kratoshttp.Context, workitemkit.Actor) error) authorizationHTTPBinding {
+	workItemMember := func(method, path string, handler func(kratoshttp.Context, workitemcontract.Actor) error) authorizationHTTPBinding {
 		return svc.bindWorkItem(method, path, authz.MemberCredentials, handler)
 	}
-	workItemMemberOrInstallation := func(method, path string, handler func(kratoshttp.Context, workitemkit.Actor) error, applicationScopes ...[]string) authorizationHTTPBinding {
+	workItemMemberOrInstallation := func(method, path string, handler func(kratoshttp.Context, workitemcontract.Actor) error, applicationScopes ...[]string) authorizationHTTPBinding {
 		return svc.bindWorkItem(method, path, authz.MemberOrInstallationCredentials, handler, applicationScopes...)
 	}
 	planningHandler := planningapi.NewHandler(
@@ -115,7 +115,7 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 		return authorizationHTTPBinding{
 			entry: route.Entry,
 			handler: svc.authorizeAuthenticated(route.Entry, func(ctx kratoshttp.Context, authenticated authenticatedHTTPRequest, subject authz.Subject) error {
-				return route.Handler(ctx, planningkit.Actor{Subject: subject, RequestID: authenticated.requestID, Bearer: authenticated.bearer})
+				return route.Handler(ctx, planningcontract.Actor{Subject: subject, RequestID: authenticated.requestID, Bearer: authenticated.bearer})
 			}),
 		}
 	}
@@ -304,9 +304,9 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 		ReadRuleJSON: func(ctx kratoshttp.Context, target any, validate func([]byte) error) bool {
 			return readJSONInto(ctx, maxRecordValueJSONBody, validate, target)
 		},
-		ReadPage: func(ctx kratoshttp.Context) (automationkit.RecordPageQuery, bool) {
+		ReadPage: func(ctx kratoshttp.Context) (automationcontract.RecordPageQuery, bool) {
 			page, ok := readRecordPage(ctx)
-			return automationkit.RecordPageQuery(page), ok
+			return automationcontract.RecordPageQuery(page), ok
 		},
 		ReadDeleteRevision: readLifecycleDeleteRevision,
 		ValidateObject:     validateObject,
@@ -338,7 +338,7 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 		ValidateFieldAssignments: validateFieldAssignmentsJSON,
 		ValidIdentifier:          validIdentifier,
 		ValidUniqueIdentifiers:   validUniqueIdentifiers,
-		ValidWorkItemID:          workitemkit.ValidWorkItemID,
+		ValidWorkItemID:          workitemcontract.ValidWorkItemID,
 		WriteError:               writeError,
 		HandleError:              svc.storeError,
 	})

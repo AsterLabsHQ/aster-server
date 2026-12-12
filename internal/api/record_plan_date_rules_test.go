@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"ones.local/backend/internal/contracts/planningcontract"
 	domainplanning "ones.local/backend/internal/domain/planning"
-	"ones.local/backend/internal/planningkit"
 )
 
 type recordPlanDateRuleTestStore struct {
@@ -17,7 +17,7 @@ type recordPlanDateRuleTestStore struct {
 	input domainplanning.UpdateRecordPlanDateRulesInput
 }
 
-func (s *recordPlanDateRuleTestStore) UpdateRecordPlanDateRules(_ context.Context, _ planningkit.Actor, projectID, recordID string, input domainplanning.UpdateRecordPlanDateRulesInput) (domainplanning.UpdateRecordPlanDateRulesResult, error) {
+func (s *recordPlanDateRuleTestStore) UpdateRecordPlanDateRules(_ context.Context, _ planningcontract.Actor, projectID, recordID string, input domainplanning.UpdateRecordPlanDateRulesInput) (domainplanning.UpdateRecordPlanDateRulesResult, error) {
 	s.input = input
 	return domainplanning.UpdateRecordPlanDateRulesResult{SettingsRevision: input.Revision}, nil
 }
@@ -36,7 +36,7 @@ func TestRecordPlanDateRulesHTTP(t *testing.T) {
 		}
 	}
 	request(`{"recordRevision":"1111111111111111111111111111111111111111111111111111111111111111","revision":"2222222222222222222222222222222222222222222222222222222222222222","rules":null}`, http.StatusOK)
-	if data.input.Rules != nil || data.input.Revision != planningkit.PlanSettingsRevision(strings.Repeat("2", 64)) {
+	if data.input.Rules != nil || data.input.Revision != planningcontract.PlanSettingsRevision(strings.Repeat("2", 64)) {
 		t.Fatalf("inheritance must preserve a null rule pointer: %+v", data.input)
 	}
 	request(`{"recordRevision":"1111111111111111111111111111111111111111111111111111111111111111","revision":"3333333333333333333333333333333333333333333333333333333333333333","rules":[]}`, http.StatusOK)

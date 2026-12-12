@@ -6,9 +6,9 @@ import (
 	"strings"
 	"testing"
 
+	"ones.local/backend/internal/contracts/workitemcontract"
 	domainworkitem "ones.local/backend/internal/domain/workitem"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
 )
 
 func TestWorkItemLifecycleRevisionHTTPNoninterferenceOnPostgres(t *testing.T) {
@@ -20,11 +20,11 @@ func TestWorkItemLifecycleRevisionHTTPNoninterferenceOnPostgres(t *testing.T) {
 		t.Helper()
 		return decodeAdjacentWorkItem(t, world.http.request(http.MethodGet, path, actor, nil, http.StatusOK))
 	}
-	command := func(actor, action string, revision workitemkit.WorkItemRevision, status int) []byte {
+	command := func(actor, action string, revision workitemcontract.WorkItemRevision, status int) []byte {
 		t.Helper()
-		return world.http.request(http.MethodPost, path+":"+action, actor, map[string]workitemkit.WorkItemRevision{"revision": revision}, status)
+		return world.http.request(http.MethodPost, path+":"+action, actor, map[string]workitemcontract.WorkItemRevision{"revision": revision}, status)
 	}
-	archivedRevision := func(actor string) workitemkit.WorkItemRevision {
+	archivedRevision := func(actor string) workitemcontract.WorkItemRevision {
 		t.Helper()
 		var page struct {
 			Items []domainworkitem.WorkItemSnapshot
@@ -38,7 +38,7 @@ func TestWorkItemLifecycleRevisionHTTPNoninterferenceOnPostgres(t *testing.T) {
 	initial := get(world.reader)
 	observe := func(action string) testworld.Query {
 		return world.query(http.MethodPost, world.reader, "", func(string) (string, any) {
-			return path + ":" + action, map[string]workitemkit.WorkItemRevision{"revision": initial.Revision}
+			return path + ":" + action, map[string]workitemcontract.WorkItemRevision{"revision": initial.Revision}
 		})
 	}
 	restricted := observe("archive")
@@ -93,7 +93,7 @@ func TestWorkItemRecycleRevisionHTTPABAOnPostgres(t *testing.T) {
 		t.Helper()
 		return decodeAdjacentWorkItem(t, world.http.request(http.MethodGet, path, world.owner, nil, http.StatusOK))
 	}
-	remove := func(revision workitemkit.WorkItemRevision) workitemkit.WorkItemRevision {
+	remove := func(revision workitemcontract.WorkItemRevision) workitemcontract.WorkItemRevision {
 		t.Helper()
 		world.http.request(http.MethodDelete, path+"?revision="+string(revision), world.owner, nil, http.StatusNoContent)
 		var page domainworkitem.RecordRecycleBinPage
@@ -104,9 +104,9 @@ func TestWorkItemRecycleRevisionHTTPABAOnPostgres(t *testing.T) {
 		}
 		return page.Items[0].Revision
 	}
-	recoverItem := func(revision workitemkit.WorkItemRevision, status int) workitemkit.WorkItemRevision {
+	recoverItem := func(revision workitemcontract.WorkItemRevision, status int) workitemcontract.WorkItemRevision {
 		t.Helper()
-		body := world.http.request(http.MethodPost, restore, world.owner, map[string]workitemkit.WorkItemRevision{"revision": revision}, status)
+		body := world.http.request(http.MethodPost, restore, world.owner, map[string]workitemcontract.WorkItemRevision{"revision": revision}, status)
 		if status != http.StatusOK {
 			if !strings.Contains(string(body), `"code":"stale_revision"`) {
 				t.Fatalf("unexpected recover error: %s", body)

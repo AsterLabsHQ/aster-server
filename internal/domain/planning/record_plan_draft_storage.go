@@ -6,7 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 
-	"ones.local/backend/internal/planningkit"
+	"ones.local/backend/internal/contracts/planningcontract"
 )
 
 const (
@@ -54,7 +54,7 @@ const (
 	WHERE record_plan_draft_cells.cell IS DISTINCT FROM EXCLUDED.cell`
 )
 
-func (draft recordPlanDraftAccess) readDraftCells(ctx context.Context, rowIDs []string, pin *planningkit.TaskTemplateOwnerNodeWorkflow) (recordPlanDraftHead, error) {
+func (draft recordPlanDraftAccess) readDraftCells(ctx context.Context, rowIDs []string, pin *planningcontract.TaskTemplateOwnerNodeWorkflow) (recordPlanDraftHead, error) {
 	access := draft.access
 	var head recordPlanDraftHead
 	var data []byte
@@ -82,7 +82,7 @@ func (draft recordPlanDraftAccess) readDraftCells(ctx context.Context, rowIDs []
 }
 
 func (draft recordPlanDraftAccess) persistDraftCells(ctx context.Context, previousRevision int64,
-	cells []recordPlanDraftCell, touchedRowIDs []string, pin *planningkit.TaskTemplateOwnerNodeWorkflow,
+	cells []recordPlanDraftCell, touchedRowIDs []string, pin *planningcontract.TaskTemplateOwnerNodeWorkflow,
 ) error {
 	replacements := make([]recordPlanDraftCell, 0, len(cells))
 	if touchedRowIDs == nil {

@@ -5,9 +5,9 @@ import (
 	"slices"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/errs"
-	"ones.local/backend/internal/workitemkit"
 )
 
 func TestWorkflowMigrationPreservesRequiredApprovals(t *testing.T) {
@@ -35,14 +35,14 @@ func TestWorkflowMigrationPreservesRequiredApprovals(t *testing.T) {
 func TestWorkflowMigrationRestartsReviewedIndependentNodeAssignees(t *testing.T) {
 	linked := configmodel.ProjectWorkflowNode{ID: "review", Completion: "all", RoleIDs: []string{"reviewer"}}
 	snapshot := recordFlowSnapshot{Roles: []configmodel.ProjectRoleDefinition{{ID: "reviewer", Multiple: true}}}
-	for _, mode := range []string{workitemkit.NodeAssigneeModeRoleLinked, workitemkit.NodeAssigneeModeDirect, workitemkit.NodeAssigneeModeRoleScope} {
+	for _, mode := range []string{workitemcontract.NodeAssigneeModeRoleLinked, workitemcontract.NodeAssigneeModeDirect, workitemcontract.NodeAssigneeModeRoleScope} {
 		t.Run(mode, func(t *testing.T) {
 			target := linked
 			target.AssigneeMode = mode
-			if mode == workitemkit.NodeAssigneeModeDirect {
+			if mode == workitemcontract.NodeAssigneeModeDirect {
 				target.RoleIDs = nil
 			}
-			expected := mode == workitemkit.NodeAssigneeModeRoleLinked
+			expected := mode == workitemcontract.NodeAssigneeModeRoleLinked
 			if got := compatibleRecordWorkflowMigrationApproval(snapshot, snapshot, linked, target, configmodel.RecordNodeAttempt{}); got != expected {
 				t.Fatalf("linked to %s carried old approval = %v, want %v", mode, got, expected)
 			}
@@ -62,7 +62,7 @@ func TestWorkflowMigrationKeepsConclusionsConsistent(t *testing.T) {
 			{ID: "nogo", Name: "Not go", Outcome: configmodel.NodeConclusionFailed},
 		},
 		Overall:          nodeConclusionOverallRule,
-		Rules:            []configmodel.ProjectNodeConclusionRule{{OptionID: "nogo", WhenOptionIDs: []string{"nogo"}, Comparison: workitemkit.NodeConclusionMoreThan, Percent: &percent}},
+		Rules:            []configmodel.ProjectNodeConclusionRule{{OptionID: "nogo", WhenOptionIDs: []string{"nogo"}, Comparison: workitemcontract.NodeConclusionMoreThan, Percent: &percent}},
 		FallbackOptionID: "go",
 		RequirePass:      true,
 	}

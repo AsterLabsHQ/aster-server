@@ -4,13 +4,13 @@ import (
 	"slices"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
-func nodeAssigneeFixtureRevision(t *testing.T, world *projectfixture.World, actor testworld.Actor, projectID, recordID, nodeID, roleID string) workitemkit.RecordNodeRevision {
+func nodeAssigneeFixtureRevision(t *testing.T, world *projectfixture.World, actor testworld.Actor, projectID, recordID, nodeID, roleID string) workitemcontract.RecordNodeRevision {
 	t.Helper()
 	flow, err := world.Nodes.RecordNodeFlow(t.Context(), workItemActorForAPITest(t, actor), projectID, recordID)
 	must(t, err)

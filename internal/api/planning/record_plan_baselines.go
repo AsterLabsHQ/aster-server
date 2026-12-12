@@ -7,9 +7,9 @@ import (
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 
-	"ones.local/backend/internal/authz"
+	"ones.local/backend/internal/contracts/planningcontract"
 	domainplanning "ones.local/backend/internal/domain/planning"
-	"ones.local/backend/internal/planningkit"
+	"ones.local/backend/internal/kernel/authz"
 	platformid "ones.local/backend/internal/platform/id"
 )
 
@@ -79,7 +79,7 @@ func (h *Handler) RecordPlanBaselineRoutes() []ActorRoute {
 	}
 }
 
-func (h *Handler) listRecordPlanBaselines(ctx kratoshttp.Context, actor planningkit.Actor) error {
+func (h *Handler) listRecordPlanBaselines(ctx kratoshttp.Context, actor planningcontract.Actor) error {
 	vars := ctx.Vars()
 	projectID, recordID := vars.Get("projectId"), vars.Get("recordId")
 	if !validIdentifier(projectID) || !validIdentifier(recordID) {
@@ -95,7 +95,7 @@ func (h *Handler) listRecordPlanBaselines(ctx kratoshttp.Context, actor planning
 	return ctx.JSON(http.StatusOK, list)
 }
 
-func (h *Handler) recordPlanBaseline(ctx kratoshttp.Context, actor planningkit.Actor) error {
+func (h *Handler) recordPlanBaseline(ctx kratoshttp.Context, actor planningcontract.Actor) error {
 	vars := ctx.Vars()
 	projectID, recordID, baselineID := vars.Get("projectId"), vars.Get("recordId"), vars.Get("baselineId")
 	if !validIdentifier(projectID) || !validIdentifier(recordID) || !validIdentifier(baselineID) {
@@ -111,7 +111,7 @@ func (h *Handler) recordPlanBaseline(ctx kratoshttp.Context, actor planningkit.A
 	return ctx.JSON(http.StatusOK, baseline)
 }
 
-func (h *Handler) createRecordPlanBaseline(ctx kratoshttp.Context, actor planningkit.Actor) error {
+func (h *Handler) createRecordPlanBaseline(ctx kratoshttp.Context, actor planningcontract.Actor) error {
 	vars := ctx.Vars()
 	projectID, recordID := vars.Get("projectId"), vars.Get("recordId")
 	if !validIdentifier(projectID) || !validIdentifier(recordID) {
@@ -131,7 +131,7 @@ func (h *Handler) createRecordPlanBaseline(ctx kratoshttp.Context, actor plannin
 	return ctx.JSON(http.StatusCreated, summary)
 }
 
-func (h *Handler) updateRecordPlanBaseline(ctx kratoshttp.Context, actor planningkit.Actor) error {
+func (h *Handler) updateRecordPlanBaseline(ctx kratoshttp.Context, actor planningcontract.Actor) error {
 	vars := ctx.Vars()
 	projectID, recordID, baselineID := vars.Get("projectId"), vars.Get("recordId"), vars.Get("baselineId")
 	if !validIdentifier(projectID) || !validIdentifier(recordID) || !validIdentifier(baselineID) {
@@ -151,7 +151,7 @@ func (h *Handler) updateRecordPlanBaseline(ctx kratoshttp.Context, actor plannin
 	return ctx.JSON(http.StatusOK, summary)
 }
 
-func (h *Handler) deleteRecordPlanBaseline(ctx kratoshttp.Context, actor planningkit.Actor) error {
+func (h *Handler) deleteRecordPlanBaseline(ctx kratoshttp.Context, actor planningcontract.Actor) error {
 	vars := ctx.Vars()
 	projectID, recordID, baselineID := vars.Get("projectId"), vars.Get("recordId"), vars.Get("baselineId")
 	if !validIdentifier(projectID) || !validIdentifier(recordID) || !validIdentifier(baselineID) {
@@ -167,7 +167,7 @@ func (h *Handler) deleteRecordPlanBaseline(ctx kratoshttp.Context, actor plannin
 	return nil
 }
 
-func (h *Handler) batchCreateRecordPlanBaselines(ctx kratoshttp.Context, actor planningkit.Actor) error {
+func (h *Handler) batchCreateRecordPlanBaselines(ctx kratoshttp.Context, actor planningcontract.Actor) error {
 	projectID := ctx.Vars().Get("projectId")
 	if !validIdentifier(projectID) {
 		return h.writeError(ctx, http.StatusBadRequest, "invalid_identifier", "invalid project identifier", nil)
@@ -186,7 +186,7 @@ func (h *Handler) batchCreateRecordPlanBaselines(ctx kratoshttp.Context, actor p
 	return ctx.JSON(http.StatusOK, result)
 }
 
-func (h *Handler) compareRecordPlanBaselines(ctx kratoshttp.Context, actor planningkit.Actor) error {
+func (h *Handler) compareRecordPlanBaselines(ctx kratoshttp.Context, actor planningcontract.Actor) error {
 	vars := ctx.Vars()
 	projectID, recordID := vars.Get("projectId"), vars.Get("recordId")
 	if !validIdentifier(projectID) || !validIdentifier(recordID) {

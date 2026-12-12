@@ -7,15 +7,15 @@ import (
 	"testing"
 	"time"
 
-	"ones.local/backend/internal/crossspacekit"
-	"ones.local/backend/internal/definitionkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/crossspacecontract"
+	"ones.local/backend/internal/contracts/definitioncontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/openplatform"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestCrossSpaceRelatedViewBatchOnPostgres(t *testing.T) {
@@ -35,9 +35,9 @@ func TestCrossSpaceRelatedViewBatchOnPostgres(t *testing.T) {
 	peerTemplate, err := projectfixture.PublishTemplate(ctx, world.Definition, definitionActor(admin), peerSpace.ID, definition)
 	must(t, err)
 	definition.Types[0].DetailFormID = "bug-detail"
-	definition.Types[0].CrossSpaceFields = []crossspacekit.ProjectCrossSpaceFieldDefinition{{ID: slot, Name: "交付", Contexts: []string{"detail"}}}
+	definition.Types[0].CrossSpaceFields = []crossspacecontract.ProjectCrossSpaceFieldDefinition{{ID: slot, Name: "交付", Contexts: []string{"detail"}}}
 	source := configmodel.ProjectDetailRelatedViewSource{ID: "delivery", Name: "已就绪交付", CrossSpaceFieldID: slot,
-		CrossSpaceFilter: &crossspacekit.CrossSpaceRelatedViewFilter{FieldKey: "priority", FieldKind: "select", Operator: "eq", Value: json.RawMessage(`"紧急"`)}}
+		CrossSpaceFilter: &crossspacecontract.CrossSpaceRelatedViewFilter{FieldKey: "priority", FieldKind: "select", Operator: "eq", Value: json.RawMessage(`"紧急"`)}}
 	otherSource := source
 	otherSource.ID = "other-delivery"
 	definition.Forms = append(definition.Forms, crossSpaceViewDetailForm("bug-detail", configmodel.ProjectDetailRelatedView{
@@ -45,7 +45,7 @@ func TestCrossSpaceRelatedViewBatchOnPostgres(t *testing.T) {
 	}))
 	mainTemplate, err := projectfixture.PublishTemplate(ctx, world.Definition, definitionActor(admin), sourceSpace.ID, definition)
 	must(t, err)
-	makeProject := func(space definitionkit.Space, template configmodel.Template, name string) definitionkit.Project {
+	makeProject := func(space definitioncontract.Space, template configmodel.Template, name string) definitioncontract.Project {
 		t.Helper()
 		project, err := world.Definition.CreateProject(ctx, definitionActor(admin), configmodel.CreateProjectInput{Name: name, SpaceID: space.ID, TemplateID: template.ID, TemplateRevision: template.Revision})
 		must(t, err)
@@ -57,25 +57,25 @@ func TestCrossSpaceRelatedViewBatchOnPostgres(t *testing.T) {
 	// A relation connects two projects, so every candidate lives in the one peer project.
 	left := makeProject(peerSpace, peerTemplate, "交付组")
 	capacity := 2
-	pending, err := crossSpace.CreateCrossSpaceRelation(ctx, crossSpaceActor(admin), sourceSpace.ID, crossspacekit.CreateCrossSpaceRelationInput{
+	pending, err := crossSpace.CreateCrossSpaceRelation(ctx, crossSpaceActor(admin), sourceSpace.ID, crossspacecontract.CreateCrossSpaceRelationInput{
 		Name: "交付", ReverseName: "需求", SourceMax: &capacity,
-		Source: crossspacekit.CrossSpaceRelationEndpoint{SpaceID: sourceSpace.ID, ProjectID: main.ID, TypeID: "bug"},
-		Target: crossspacekit.CrossSpaceRelationEndpoint{SpaceID: peerSpace.ID, ProjectID: left.ID, TypeID: "bug"},
+		Source: crossspacecontract.CrossSpaceRelationEndpoint{SpaceID: sourceSpace.ID, ProjectID: main.ID, TypeID: "bug"},
+		Target: crossspacecontract.CrossSpaceRelationEndpoint{SpaceID: peerSpace.ID, ProjectID: left.ID, TypeID: "bug"},
 	})
 	must(t, err)
 	relation, err := crossSpace.AcceptCrossSpaceRelation(ctx, crossSpaceActor(admin), peerSpace.ID, pending.ID, pending.Revision)
 	must(t, err)
-	_, err = crossSpace.ReplaceProjectCrossSpaceFieldBindings(ctx, crossSpaceActor(admin), main.ID, crossspacekit.ReplaceProjectCrossSpaceFieldBindingsInput{
-		Bindings: []crossspacekit.ProjectCrossSpaceFieldBinding{{TypeID: "bug", FieldID: slot, RelationID: relation.ID,
-			CandidateScope: &crossspacekit.CrossSpaceCandidateScope{TitleContains: "交付"}}},
+	_, err = crossSpace.ReplaceProjectCrossSpaceFieldBindings(ctx, crossSpaceActor(admin), main.ID, crossspacecontract.ReplaceProjectCrossSpaceFieldBindingsInput{
+		Bindings: []crossspacecontract.ProjectCrossSpaceFieldBinding{{TypeID: "bug", FieldID: slot, RelationID: relation.ID,
+			CandidateScope: &crossspacecontract.CrossSpaceCandidateScope{TitleContains: "交付"}}},
 	})
 	must(t, err)
-	create := func(project definitionkit.Project, title, priority string) crossspacekit.RelatedViewAttachTarget {
+	create := func(project definitioncontract.Project, title, priority string) crossspacecontract.RelatedViewAttachTarget {
 		t.Helper()
-		record, err := world.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemkit.CreateWorkItemInput{Title: title, TypeID: "bug",
+		record, err := world.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemcontract.CreateWorkItemInput{Title: title, TypeID: "bug",
 			Values: map[string]json.RawMessage{"priority": json.RawMessage(priority)}}, "")
 		must(t, err)
-		return crossspacekit.RelatedViewAttachTarget{ProjectID: project.ID, RecordID: record.ID}
+		return crossspacecontract.RelatedViewAttachTarget{ProjectID: project.ID, RecordID: record.ID}
 	}
 	anchor := create(main, "需求", `"urgent"`)
 	a := create(left, "交付甲", `"urgent"`)
@@ -84,9 +84,9 @@ func TestCrossSpaceRelatedViewBatchOnPostgres(t *testing.T) {
 	d := create(left, "交付丁", `"urgent"`)
 	filterMismatch := create(left, "交付另行处理", `"normal"`)
 	outsideScope := create(left, "审核材料", `"urgent"`)
-	pickerGuard := func(actor testworld.Actor, anchor crossspacekit.RelatedViewAttachTarget) crossspacekit.CrossSpaceRelatedViewGuard {
+	pickerGuard := func(actor testworld.Actor, anchor crossspacecontract.RelatedViewAttachTarget) crossspacecontract.CrossSpaceRelatedViewGuard {
 		t.Helper()
-		page, err := crossSpace.ListCrossSpaceLinkCandidates(ctx, crossSpaceActor(actor), anchor.ProjectID, anchor.RecordID, crossspacekit.CrossSpaceCandidateQueryInput{ViewID: viewID, SourceID: source.ID})
+		page, err := crossSpace.ListCrossSpaceLinkCandidates(ctx, crossSpaceActor(actor), anchor.ProjectID, anchor.RecordID, crossspacecontract.CrossSpaceCandidateQueryInput{ViewID: viewID, SourceID: source.ID})
 		must(t, err)
 		if page.ViewGuard == nil {
 			t.Fatal("expected active view guard")
@@ -94,11 +94,11 @@ func TestCrossSpaceRelatedViewBatchOnPostgres(t *testing.T) {
 		return *page.ViewGuard
 	}
 	guard := pickerGuard(member, anchor)
-	attach := func(actor testworld.Actor, anchor crossspacekit.RelatedViewAttachTarget, guard crossspacekit.CrossSpaceRelatedViewGuard,
-		targets ...crossspacekit.RelatedViewAttachTarget) ([]crossspacekit.CrossSpaceRecordLink, error) {
+	attach := func(actor testworld.Actor, anchor crossspacecontract.RelatedViewAttachTarget, guard crossspacecontract.CrossSpaceRelatedViewGuard,
+		targets ...crossspacecontract.RelatedViewAttachTarget) ([]crossspacecontract.CrossSpaceRecordLink, error) {
 		return crossSpace.BatchCreateCrossSpaceLinksFromView(ctx, crossSpaceActor(actor), anchor.ProjectID, anchor.RecordID, guard, targets)
 	}
-	assertPersisted := func(anchor crossspacekit.RelatedViewAttachTarget, expected int) {
+	assertPersisted := func(anchor crossspacecontract.RelatedViewAttachTarget, expected int) {
 		t.Helper()
 		var links, events int
 		must(t, db.QueryRowContext(ctx, `SELECT
@@ -109,7 +109,7 @@ func TestCrossSpaceRelatedViewBatchOnPostgres(t *testing.T) {
 			t.Fatalf("wanted %d persisted links and %d events, got %d links and %d events", expected, 2*expected, links, events)
 		}
 	}
-	for _, bad := range [][]crossspacekit.RelatedViewAttachTarget{nil, {a, a}, {anchor}, make([]crossspacekit.RelatedViewAttachTarget, crossspacekit.MaxRelatedViewAttachTargets+1)} {
+	for _, bad := range [][]crossspacecontract.RelatedViewAttachTarget{nil, {a, a}, {anchor}, make([]crossspacecontract.RelatedViewAttachTarget, crossspacecontract.MaxRelatedViewAttachTargets+1)} {
 		_, err := attach(member, anchor, guard, bad...)
 		requireDomainError(t, err, http.StatusBadRequest, "invalid_related_view_attach_targets")
 	}
@@ -145,7 +145,7 @@ func TestCrossSpaceRelatedViewBatchOnPostgres(t *testing.T) {
 	must(t, err)
 	installation, err := world.OpenPlatform.InstallApplication(ctx, actorSubject(admin), admin.RequestID, openplatform.InstallApplicationInput{ApplicationID: appDefinition.ID, Scopes: scopes})
 	must(t, err)
-	for _, project := range []definitionkit.Project{main, left} {
+	for _, project := range []definitioncontract.Project{main, left} {
 		_, err := world.OpenPlatform.SetApplicationProjectGrant(ctx, actorSubject(admin), admin.RequestID, installation.Installation.ID, project.ID, "editor")
 		must(t, err)
 	}
@@ -179,7 +179,7 @@ func TestCrossSpaceRelatedViewBatchOnPostgres(t *testing.T) {
 	defer cancel()
 	start := make(chan struct{})
 	results := make(chan error, 2)
-	for _, targets := range [][]crossspacekit.RelatedViewAttachTarget{{a, b}, {d, c}} {
+	for _, targets := range [][]crossspacecontract.RelatedViewAttachTarget{{a, b}, {d, c}} {
 		go func() {
 			<-start
 			_, err := crossSpace.BatchCreateCrossSpaceLinksFromView(concurrentContext, crossSpaceActor(member), concurrentAnchor.ProjectID, concurrentAnchor.RecordID, concurrentGuard, targets)

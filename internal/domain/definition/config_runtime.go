@@ -8,14 +8,14 @@ import (
 	"maps"
 	"slices"
 
-	"ones.local/backend/internal/authz"
-	"ones.local/backend/internal/authzread"
-	"ones.local/backend/internal/automationkit"
-	"ones.local/backend/internal/definitionkit/configengine"
-	"ones.local/backend/internal/definitionkit/configmodel"
-	"ones.local/backend/internal/planningkit"
+	"ones.local/backend/internal/contracts/automationcontract"
+	"ones.local/backend/internal/contracts/planningcontract"
+	"ones.local/backend/internal/contracts/viewscontract"
+	"ones.local/backend/internal/kernel/authz"
+	"ones.local/backend/internal/kernel/authzread"
+	"ones.local/backend/internal/kernel/configengine"
+	"ones.local/backend/internal/kernel/configmodel"
 	platformid "ones.local/backend/internal/platform/id"
-	"ones.local/backend/internal/viewskit"
 )
 
 func validateProjectPublicationInScope(ctx context.Context, tx *sql.Tx, tenantID, spaceID string, definition ProjectDefinition) error {
@@ -29,7 +29,7 @@ func snapshotSharedViews(ctx context.Context, tx *sql.Tx, tenantID, projectID st
 	rows, err := tx.QueryContext(ctx, `SELECT id, revision, settings FROM project_views
 		WHERE tenant_id = $1 AND project_id = $2 AND visibility = 'shared' AND access_mode = 'project' AND deleted_at IS NULL
 		ORDER BY settings->>'name', id`, tenantID, projectID)
-	views, err := querySpaceRows(rows, err, func(row scanner) (viewskit.SavedView, error) {
+	views, err := querySpaceRows(rows, err, func(row scanner) (viewscontract.SavedView, error) {
 		return scanSavedViewRow(row, false)
 	})
 	if err != nil {
@@ -52,7 +52,7 @@ func filterTemplateReleaseMemberVisibility(ctx context.Context, tx *sql.Tx, acto
 	return nil
 }
 
-func prepareSharedViewSettings(definition *ProjectDefinition, previous *viewskit.SavedView, input ViewInput) (string, error) {
+func prepareSharedViewSettings(definition *ProjectDefinition, previous *viewscontract.SavedView, input ViewInput) (string, error) {
 	var binding string
 	var err error
 	if previous != nil {
@@ -72,29 +72,29 @@ func prepareSharedViewSettings(definition *ProjectDefinition, previous *viewskit
 
 func (s *Service) previewCrossProjectDateRuleBindings(ctx context.Context, tx *sql.Tx, actor configmodel.Actor,
 	definition *ProjectDefinition, bindings []ProjectCrossProjectDateRuleBinding, write bool,
-) ([]ProjectCrossProjectDateRuleSlot, []planningkit.DateRuleBindingVersion, *ConfigurationIssue, error) {
+) ([]ProjectCrossProjectDateRuleSlot, []planningcontract.DateRuleBindingVersion, *ConfigurationIssue, error) {
 	slots := configengine.ProjectCrossProjectDateRuleSlots(definition)
-	if err := planningkit.ValidateCrossProjectDateRuleBindingSlots(bindings, slots); err != nil {
+	if err := planningcontract.ValidateCrossProjectDateRuleBindingSlots(bindings, slots); err != nil {
 		return nil, nil, nil, err
 	}
 	if len(bindings) == 0 {
-		return slots, []planningkit.DateRuleBindingVersion{}, nil, nil
+		return slots, []planningcontract.DateRuleBindingVersion{}, nil, nil
 	}
 	planningWriter, err := s.requirePlanningWriter()
 	if err != nil {
 		return nil, nil, nil, err
 	}
 	planActor := planningActor(actor)
-	versions := make([]planningkit.DateRuleBindingVersion, 0, len(bindings))
-	seen := make(map[planningkit.CrossProjectPlanEndpoint]planningkit.DateRuleBindingVersion, len(bindings))
+	versions := make([]planningcontract.DateRuleBindingVersion, 0, len(bindings))
+	seen := make(map[planningcontract.CrossProjectPlanEndpoint]planningcontract.DateRuleBindingVersion, len(bindings))
 	for _, binding := range bindings {
 		ref := binding.CrossProjectPlanEndpoint
 		version, cached := seen[ref]
 		if !cached {
 			var err error
 			version, err = planningWriter.VerifyEndpoint(ctx, tx, planActor, ref, write)
-			if planningkit.IsProjectCrossProjectDateRuleBindingUnavailable(err) {
-				issue := planningkit.ProjectCrossProjectDateRuleBindingUnavailable()
+			if planningcontract.IsProjectCrossProjectDateRuleBindingUnavailable(err) {
+				issue := planningcontract.ProjectCrossProjectDateRuleBindingUnavailable()
 				return slots, nil, &ConfigurationIssue{Code: issue.Code, Message: issue.Message}, nil
 			}
 			if err != nil {
@@ -377,9 +377,9 @@ func captureProjectAutomationTemplatesTx(ctx context.Context, tx *sql.Tx, tenant
 		if err := rows.Scan(&id, &name, &rawTrigger, &rawConditions, &rawAction); err != nil {
 			return nil, err
 		}
-		var trigger automationkit.AutomationTrigger
-		var conditions []automationkit.AutomationCondition
-		var action automationkit.AutomationAction
+		var trigger automationcontract.AutomationTrigger
+		var conditions []automationcontract.AutomationCondition
+		var action automationcontract.AutomationAction
 		if err := json.Unmarshal(rawTrigger, &trigger); err != nil {
 			return nil, err
 		}

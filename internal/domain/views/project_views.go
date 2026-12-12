@@ -13,7 +13,7 @@ import (
 
 	"github.com/google/uuid"
 
-	"ones.local/backend/internal/authzsql"
+	"ones.local/backend/internal/kernel/authzsql"
 )
 
 type storedProjectViewSettings struct {

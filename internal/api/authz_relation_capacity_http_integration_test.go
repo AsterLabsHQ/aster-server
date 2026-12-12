@@ -4,9 +4,9 @@ import (
 	"net/http"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
+	"ones.local/backend/internal/tools/testworld"
 )
 
 func TestAuthorizationBoundedLinkCreateHTTPNoninterferenceOnPostgres(t *testing.T) {
@@ -40,8 +40,8 @@ func TestAuthorizationBoundedLinkCreateHTTPNoninterferenceOnPostgres(t *testing.
 			anchor := world.ticket("公开关联锚点", "", "1", false)
 			peer := world.ticket("公开候选工作项", "", "2", false)
 			concealed := world.ticket("受限工作项", "", "3", true)
-			linkFor := func(relation, peerID string) workitemkit.Link {
-				link := workitemkit.Link{RelationID: relation, SourceID: anchor.ID, TargetID: peerID}
+			linkFor := func(relation, peerID string) workitemcontract.Link {
+				link := workitemcontract.Link{RelationID: relation, SourceID: anchor.ID, TargetID: peerID}
 				if test.direction == "inbound" {
 					link.SourceID, link.TargetID = link.TargetID, link.SourceID
 				}

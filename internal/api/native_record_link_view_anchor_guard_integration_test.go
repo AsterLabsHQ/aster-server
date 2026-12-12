@@ -5,13 +5,13 @@ import (
 	"net/http"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/viewscontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/testworld/workitemfixture"
-	"ones.local/backend/internal/viewskit"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
+	"ones.local/backend/internal/tools/testworld/workitemfixture"
 )
 
 func TestRecordLinkViewAnchorGuardOnPostgres(t *testing.T) {
@@ -24,7 +24,7 @@ func TestRecordLinkViewAnchorGuardOnPostgres(t *testing.T) {
 	must(t, err)
 	const viewID, sourceID, relationID = "dependencies", "primary", "followup"
 	const defaultForm, reviewForm = "request-detail", "review-detail"
-	form := func(id string, filter *viewskit.RecordQueryFilter) configmodel.ProjectForm {
+	form := func(id string, filter *viewscontract.RecordQueryFilter) configmodel.ProjectForm {
 		return configmodel.ProjectForm{ID: id, Key: id, Name: id, Context: "detail", TypeID: "request",
 			DetailLayout: &configmodel.ProjectDetailLayout{Tabs: []configmodel.ProjectDetailLayoutTab{{ID: "links", Name: "关联",
 				RelatedViews: []configmodel.ProjectDetailRelatedView{{ID: viewID, Name: "待跟踪",
@@ -45,8 +45,8 @@ func TestRecordLinkViewAnchorGuardOnPostgres(t *testing.T) {
 		Fields:    []configmodel.ProjectField{{ID: "severity", Key: "severity", Name: "严重度", Kind: "text"}},
 		Relations: []configmodel.Relation{{ID: relationID, Name: "缺陷跟踪", ReverseName: "涉及需求", SourceTypeID: "request", TargetTypeID: "issue"}},
 		Forms: []configmodel.ProjectForm{
-			form(defaultForm, &viewskit.RecordQueryFilter{FieldID: "severity", Operator: "is_set"}),
-			form(reviewForm, &viewskit.RecordQueryFilter{FieldID: "severity", Operator: "eq", Value: json.RawMessage(`"critical"`)}),
+			form(defaultForm, &viewscontract.RecordQueryFilter{FieldID: "severity", Operator: "is_set"}),
+			form(reviewForm, &viewscontract.RecordQueryFilter{FieldID: "severity", Operator: "eq", Value: json.RawMessage(`"critical"`)}),
 		},
 	}
 	release := publishViewFixtureTemplate(t, repo, admin, space.ID, config)
@@ -54,11 +54,11 @@ func TestRecordLinkViewAnchorGuardOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = repo.Definition.SetProjectMember(ctx, definitionActorForAPITest(t, admin), project.ID, editor.MemberID, "editor")
 	must(t, err)
-	anchor, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemkit.CreateWorkItemInput{TypeID: "request", Title: "需求"}, "")
+	anchor, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemcontract.CreateWorkItemInput{TypeID: "request", Title: "需求"}, "")
 	must(t, err)
 	severity := map[string]json.RawMessage{"severity": json.RawMessage(`"critical"`)}
 	for _, title := range []string{"缺陷甲", "缺陷乙"} {
-		_, err := createAPITestRecord(t, repo.WorkItems, ctx, editor, project.ID, workitemkit.CreateWorkItemInput{TypeID: "issue", Title: title, Values: severity}, "")
+		_, err := createAPITestRecord(t, repo.WorkItems, ctx, editor, project.ID, workitemcontract.CreateWorkItemInput{TypeID: "issue", Title: title, Values: severity}, "")
 		must(t, err)
 	}
 	query := workitemfixture.RecordLinkCandidateQuery{ViewID: viewID, SourceID: sourceID, Limit: 1}
@@ -92,7 +92,7 @@ func TestRecordLinkViewAnchorGuardOnPostgres(t *testing.T) {
 		requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
 	}
 	title := "改名后的需求"
-	anchor, err = updateAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, anchor.ID, workitemkit.UpdateRecordTxInput{Revision: anchor.Revision, Title: &title})
+	anchor, err = updateAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, anchor.ID, workitemcontract.UpdateRecordTxInput{Revision: anchor.Revision, Title: &title})
 	must(t, err)
 	staleAttach(command(first))
 	staleCursor(first.NextCursor)
@@ -100,7 +100,7 @@ func TestRecordLinkViewAnchorGuardOnPostgres(t *testing.T) {
 	if renamed.FormID != first.FormID || renamed.AnchorRevision == first.AnchorRevision || renamed.ConfigRevision != first.ConfigRevision {
 		t.Fatalf("isolated anchor revision scenario changed its form or config: %+v", renamed)
 	}
-	anchor, err = updateAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, anchor.ID, workitemkit.UpdateRecordTxInput{
+	anchor, err = updateAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, anchor.ID, workitemcontract.UpdateRecordTxInput{
 		Revision: anchor.Revision, RoleAssignments: map[string][]string{"qa": {editor.MemberID}},
 	})
 	must(t, err)
@@ -113,8 +113,8 @@ func TestRecordLinkViewAnchorGuardOnPostgres(t *testing.T) {
 	wrongForm.ExpectedFormID = defaultForm
 	staleAttach(wrongForm)
 
-	createInput := workitemkit.CreateWorkItemInput{TypeID: "issue", Title: "从详情表单创建", Values: severity, ExpectedConfigRevision: &current.ConfigRevision,
-		InitialLinks: []workitemkit.CreateRecordInitialLink{{RelationID: relationID, Direction: "reverse", RecordID: anchor.ID,
+	createInput := workitemcontract.CreateWorkItemInput{TypeID: "issue", Title: "从详情表单创建", Values: severity, ExpectedConfigRevision: &current.ConfigRevision,
+		InitialLinks: []workitemcontract.CreateRecordInitialLink{{RelationID: relationID, Direction: "reverse", RecordID: anchor.ID,
 			ViewID: viewID, SourceID: sourceID, ExpectedFormID: defaultForm, ExpectedAnchorRevision: current.AnchorRevision}},
 	}
 	_, err = createAPITestRecord(t, repo.WorkItems, ctx, editor, project.ID, createInput, "stale-form")

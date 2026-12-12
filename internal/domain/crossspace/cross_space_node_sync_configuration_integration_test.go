@@ -8,13 +8,13 @@ import (
 
 	"github.com/google/uuid"
 
-	"ones.local/backend/internal/crossspacekit"
-	"ones.local/backend/internal/definitionkit/configengine"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/crossspacecontract"
+	"ones.local/backend/internal/kernel/configengine"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestCrossSpaceNodeSyncConfigurationOnPostgres(t *testing.T) {
@@ -25,7 +25,7 @@ func TestCrossSpaceNodeSyncConfigurationOnPostgres(t *testing.T) {
 	sender := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID}
 	receiver := testworld.Actor{TenantID: sender.TenantID, MemberID: "zhou"}
 	member := testworld.Actor{TenantID: sender.TenantID, MemberID: "chen"}
-	const forward, reverse = crossspacekit.CrossSpaceSyncSourceToTarget, crossspacekit.CrossSpaceSyncTargetToSource
+	const forward, reverse = crossspacecontract.CrossSpaceSyncSourceToTarget, crossspacecontract.CrossSpaceSyncTargetToSource
 	sourceSpace, err := world.Definition.CreateSpace(ctx, definitionActor(sender), "节点同步来源空间")
 	must(t, err)
 	targetSpace, err := world.Definition.CreateSpace(ctx, definitionActor(receiver), "节点同步接收空间")
@@ -56,10 +56,10 @@ func TestCrossSpaceNodeSyncConfigurationOnPostgres(t *testing.T) {
 	must(t, err)
 	targetConfig, err := world.Definition.Config(ctx, definitionActor(receiver), targetProject.ID)
 	must(t, err)
-	relation, err := crossSpace.CreateCrossSpaceRelation(ctx, crossSpaceActor(sender), sourceSpace.ID, crossspacekit.CreateCrossSpaceRelationInput{
+	relation, err := crossSpace.CreateCrossSpaceRelation(ctx, crossSpaceActor(sender), sourceSpace.ID, crossspacecontract.CreateCrossSpaceRelationInput{
 		Name: "交付节点同步", ReverseName: "接收节点更新",
-		Source: crossspacekit.CrossSpaceRelationEndpoint{SpaceID: sourceSpace.ID, ProjectID: sourceProject.ID, TypeID: "delivery", WorkflowIDs: []string{"delivery-flow"}},
-		Target: crossspacekit.CrossSpaceRelationEndpoint{SpaceID: targetSpace.ID, ProjectID: targetProject.ID, TypeID: "delivery", WorkflowIDs: []string{"delivery-flow"}},
+		Source: crossspacecontract.CrossSpaceRelationEndpoint{SpaceID: sourceSpace.ID, ProjectID: sourceProject.ID, TypeID: "delivery", WorkflowIDs: []string{"delivery-flow"}},
+		Target: crossspacecontract.CrossSpaceRelationEndpoint{SpaceID: targetSpace.ID, ProjectID: targetProject.ID, TypeID: "delivery", WorkflowIDs: []string{"delivery-flow"}},
 	})
 	must(t, err)
 	relation, err = crossSpace.AcceptCrossSpaceRelation(ctx, crossSpaceActor(receiver), targetSpace.ID, relation.ID, relation.Revision)
@@ -67,13 +67,13 @@ func TestCrossSpaceNodeSyncConfigurationOnPostgres(t *testing.T) {
 	must(t, world.Definition.RemoveSpaceMember(ctx, definitionActor(sender), sourceSpace.ID, receiver.MemberID))
 	must(t, world.Definition.RemoveSpaceMember(ctx, definitionActor(receiver), targetSpace.ID, sender.MemberID))
 
-	node := func(id string) crossspacekit.CrossSpaceNodeSyncNodeRef {
-		return crossspacekit.CrossSpaceNodeSyncNodeRef{WorkflowID: "delivery-flow", NodeID: id}
+	node := func(id string) crossspacecontract.CrossSpaceNodeSyncNodeRef {
+		return crossspacecontract.CrossSpaceNodeSyncNodeRef{WorkflowID: "delivery-flow", NodeID: id}
 	}
-	grantNode := func(id string, includeSchedule bool) crossspacekit.CrossSpaceNodeSyncGrantNode {
-		return crossspacekit.CrossSpaceNodeSyncGrantNode{CrossSpaceNodeSyncNodeRef: node(id), IncludeSchedule: includeSchedule}
+	grantNode := func(id string, includeSchedule bool) crossspacecontract.CrossSpaceNodeSyncGrantNode {
+		return crossspacecontract.CrossSpaceNodeSyncGrantNode{CrossSpaceNodeSyncNodeRef: node(id), IncludeSchedule: includeSchedule}
 	}
-	state := func(actor testworld.Actor, spaceID, direction string) crossspacekit.CrossSpaceNodeSyncDirection {
+	state := func(actor testworld.Actor, spaceID, direction string) crossspacecontract.CrossSpaceNodeSyncDirection {
 		t.Helper()
 		views, err := crossSpace.ListCrossSpaceNodeSync(ctx, crossSpaceActor(actor), spaceID, relation.ID)
 		must(t, err)
@@ -85,7 +85,7 @@ func TestCrossSpaceNodeSyncConfigurationOnPostgres(t *testing.T) {
 		}
 		return views[1]
 	}
-	assertNodeIDs := func(nodes []crossspacekit.CrossSpaceNodeSyncCatalogNode, want ...string) {
+	assertNodeIDs := func(nodes []crossspacecontract.CrossSpaceNodeSyncCatalogNode, want ...string) {
 		t.Helper()
 		var ids []string
 		for _, item := range nodes {
@@ -119,13 +119,13 @@ func TestCrossSpaceNodeSyncConfigurationOnPostgres(t *testing.T) {
 	if sourceView, targetView := state(sender, sourceSpace.ID, forward), state(receiver, targetSpace.ID, forward); sourceView.DefinitionRevision != originView.DefinitionRevision || targetView.DefinitionRevision != initial.DefinitionRevision {
 		t.Fatalf("editing modules changed definition revisions: sender=%+v receiver=%+v", sourceView, targetView)
 	}
-	grant := crossspacekit.CrossSpaceNodeSyncGrantInput{Enabled: true, ExpectedDefinitionRevision: sourceConfig.Revision, Nodes: []crossspacekit.CrossSpaceNodeSyncGrantNode{
+	grant := crossspacecontract.CrossSpaceNodeSyncGrantInput{Enabled: true, ExpectedDefinitionRevision: sourceConfig.Revision, Nodes: []crossspacecontract.CrossSpaceNodeSyncGrantNode{
 		grantNode("intake", false), grantNode("build", true),
 	}}
 	_, err = crossSpace.SetCrossSpaceNodeSyncGrant(ctx, crossSpaceActor(receiver), targetSpace.ID, relation.ID, forward, grant)
 	requireDomainError(t, err, http.StatusForbidden, "cross_space_node_sync_side_forbidden")
-	_, err = crossSpace.SetCrossSpaceNodeSyncGrant(ctx, crossSpaceActor(sender), sourceSpace.ID, relation.ID, forward, crossspacekit.CrossSpaceNodeSyncGrantInput{
-		Enabled: true, ExpectedDefinitionRevision: sourceConfig.Revision, Nodes: []crossspacekit.CrossSpaceNodeSyncGrantNode{grantNode("verify", false)},
+	_, err = crossSpace.SetCrossSpaceNodeSyncGrant(ctx, crossSpaceActor(sender), sourceSpace.ID, relation.ID, forward, crossspacecontract.CrossSpaceNodeSyncGrantInput{
+		Enabled: true, ExpectedDefinitionRevision: sourceConfig.Revision, Nodes: []crossspacecontract.CrossSpaceNodeSyncGrantNode{grantNode("verify", false)},
 	})
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cross_space_node_sync_grant")
 	granted, err := crossSpace.SetCrossSpaceNodeSyncGrant(ctx, crossSpaceActor(sender), sourceSpace.ID, relation.ID, forward, grant)
@@ -140,8 +140,8 @@ func TestCrossSpaceNodeSyncConfigurationOnPostgres(t *testing.T) {
 		t.Fatalf("direction or per-node schedule consent lost: %+v", incoming)
 	}
 	reverseGrant, err := crossSpace.SetCrossSpaceNodeSyncGrant(ctx, crossSpaceActor(receiver), targetSpace.ID, relation.ID, reverse,
-		crossspacekit.CrossSpaceNodeSyncGrantInput{Enabled: true, ExpectedDefinitionRevision: targetConfig.Revision,
-			Nodes: []crossspacekit.CrossSpaceNodeSyncGrantNode{grantNode("quick", false)}})
+		crossspacecontract.CrossSpaceNodeSyncGrantInput{Enabled: true, ExpectedDefinitionRevision: targetConfig.Revision,
+			Nodes: []crossspacecontract.CrossSpaceNodeSyncGrantNode{grantNode("quick", false)}})
 	must(t, err)
 	grant.ExpectedRevision = granted.Grant.Revision
 	slices.Reverse(grant.Nodes)
@@ -151,37 +151,37 @@ func TestCrossSpaceNodeSyncConfigurationOnPostgres(t *testing.T) {
 		t.Fatal("node order advanced the grant revision")
 	}
 
-	onlyPeople := crossspacekit.CrossSpaceNodeSyncRule{Name: "接收节点负责人", Mode: crossspacekit.CrossSpaceNodeSyncAssignees,
+	onlyPeople := crossspacecontract.CrossSpaceNodeSyncRule{Name: "接收节点负责人", Mode: crossspacecontract.CrossSpaceNodeSyncAssignees,
 		Source: node("intake"), Target: node("intake"), TargetRoleID: "qa"}
-	withSchedule := crossspacekit.CrossSpaceNodeSyncRule{Name: "接收负责人及排期", Mode: crossspacekit.CrossSpaceNodeSyncAssigneesAndSchedule,
+	withSchedule := crossspacecontract.CrossSpaceNodeSyncRule{Name: "接收负责人及排期", Mode: crossspacecontract.CrossSpaceNodeSyncAssigneesAndSchedule,
 		Source: node("build"), Target: node("build")}
-	input := crossspacekit.CrossSpaceNodeSyncRulesInput{ExpectedGrantRevision: granted.Grant.Revision,
+	input := crossspacecontract.CrossSpaceNodeSyncRulesInput{ExpectedGrantRevision: granted.Grant.Revision,
 		ExpectedDefinitionRevision: targetConfig.Revision, Enabled: true}
-	input.Rules = []crossspacekit.CrossSpaceNodeSyncRule{onlyPeople}
+	input.Rules = []crossspacecontract.CrossSpaceNodeSyncRule{onlyPeople}
 	_, err = crossSpace.SetCrossSpaceNodeSyncRules(ctx, crossSpaceActor(sender), sourceSpace.ID, relation.ID, forward, input)
 	requireDomainError(t, err, http.StatusForbidden, "cross_space_node_sync_side_forbidden")
 	for _, bad := range []struct {
 		name   string
-		change func(*crossspacekit.CrossSpaceNodeSyncRule)
+		change func(*crossspacecontract.CrossSpaceNodeSyncRule)
 	}{
-		{"schedule not granted", func(rule *crossspacekit.CrossSpaceNodeSyncRule) {
-			rule.Mode = crossspacekit.CrossSpaceNodeSyncAssigneesAndSchedule
+		{"schedule not granted", func(rule *crossspacecontract.CrossSpaceNodeSyncRule) {
+			rule.Mode = crossspacecontract.CrossSpaceNodeSyncAssigneesAndSchedule
 		}},
-		{"ungranted source", func(rule *crossspacekit.CrossSpaceNodeSyncRule) { rule.Source = node("quick") }},
-		{"unknown target role", func(rule *crossspacekit.CrossSpaceNodeSyncRule) { rule.TargetRoleID = "developer" }},
-		{"missing target role", func(rule *crossspacekit.CrossSpaceNodeSyncRule) { rule.TargetRoleID = "" }},
-		{"role on independently assigned node", func(rule *crossspacekit.CrossSpaceNodeSyncRule) { rule.Target = node("build") }},
+		{"ungranted source", func(rule *crossspacecontract.CrossSpaceNodeSyncRule) { rule.Source = node("quick") }},
+		{"unknown target role", func(rule *crossspacecontract.CrossSpaceNodeSyncRule) { rule.TargetRoleID = "developer" }},
+		{"missing target role", func(rule *crossspacecontract.CrossSpaceNodeSyncRule) { rule.TargetRoleID = "" }},
+		{"role on independently assigned node", func(rule *crossspacecontract.CrossSpaceNodeSyncRule) { rule.Target = node("build") }},
 	} {
 		t.Run(bad.name, func(t *testing.T) {
 			rule := onlyPeople
 			bad.change(&rule)
 			badInput := input
-			badInput.Rules = []crossspacekit.CrossSpaceNodeSyncRule{rule}
+			badInput.Rules = []crossspacecontract.CrossSpaceNodeSyncRule{rule}
 			_, err := crossSpace.SetCrossSpaceNodeSyncRules(ctx, crossSpaceActor(receiver), targetSpace.ID, relation.ID, forward, badInput)
 			requireDomainError(t, err, http.StatusBadRequest, "invalid_cross_space_node_sync_rules")
 		})
 	}
-	input.Rules = []crossspacekit.CrossSpaceNodeSyncRule{onlyPeople, withSchedule}
+	input.Rules = []crossspacecontract.CrossSpaceNodeSyncRule{onlyPeople, withSchedule}
 	configured, err := crossSpace.SetCrossSpaceNodeSyncRules(ctx, crossSpaceActor(receiver), targetSpace.ID, relation.ID, forward, input)
 	must(t, err)
 	if !configured.Effective || configured.Rule.Revision != 1 || configured.Rule.GrantRevision != granted.Grant.Revision || len(configured.Rule.Rules) != 2 {
@@ -226,7 +226,7 @@ func TestCrossSpaceNodeSyncConfigurationOnPostgres(t *testing.T) {
 	_, err = crossSpace.SetCrossSpaceNodeSyncRules(ctx, crossSpaceActor(receiver), targetSpace.ID, relation.ID, forward, resubmit)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cross_space_node_sync_rules")
 	revoked, err := crossSpace.SetCrossSpaceNodeSyncGrant(ctx, crossSpaceActor(sender), sourceSpace.ID, relation.ID, forward,
-		crossspacekit.CrossSpaceNodeSyncGrantInput{ExpectedRevision: downgraded.Grant.Revision})
+		crossspacecontract.CrossSpaceNodeSyncGrantInput{ExpectedRevision: downgraded.Grant.Revision})
 	must(t, err)
 	if read := state(receiver, targetSpace.ID, forward); read.Effective || read.Grant.Current ||
 		len(read.SourceNodes)+len(read.Grant.Nodes)+len(read.Rule.Rules) != 0 {
@@ -284,7 +284,7 @@ func TestCrossSpaceNodeSyncConfigurationOnPostgres(t *testing.T) {
 		t.Fatalf("explicit receiver confirmation did not pin the revised role: %+v", repinned)
 	}
 	for _, saved := range confirmed.Rule.Rules {
-		if !slices.ContainsFunc(repinned.Rule.Rules, func(next crossspacekit.CrossSpaceNodeSyncRule) bool {
+		if !slices.ContainsFunc(repinned.Rule.Rules, func(next crossspacecontract.CrossSpaceNodeSyncRule) bool {
 			return next.ID == saved.ID && next.TargetRoleID == saved.TargetRoleID
 		}) {
 			t.Fatalf("re-pinning changed rule identity or target: %+v", repinned.Rule.Rules)
@@ -325,7 +325,7 @@ func TestCrossSpaceNodeSyncConfigurationOnPostgres(t *testing.T) {
 		t.Fatalf("disabled origin type exposed obsolete node consent: %+v", disabled)
 	}
 	_, err = crossSpace.SetCrossSpaceNodeSyncRules(ctx, crossSpaceActor(receiver), targetSpace.ID, relation.ID, forward,
-		crossspacekit.CrossSpaceNodeSyncRulesInput{ExpectedRevision: repinned.Rule.Revision})
+		crossspacecontract.CrossSpaceNodeSyncRulesInput{ExpectedRevision: repinned.Rule.Revision})
 	must(t, err)
 
 	var audited, unsafe, outbox, jobs int

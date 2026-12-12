@@ -7,12 +7,12 @@ import (
 	"errors"
 	"slices"
 
-	"ones.local/backend/internal/planningkit"
+	"ones.local/backend/internal/contracts/planningcontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/platform/errs"
-	"ones.local/backend/internal/workitemkit"
 )
 
-const maxRecordPlanDateRules = planningkit.MaxRecordPlanDateRules
+const maxRecordPlanDateRules = planningcontract.MaxRecordPlanDateRules
 
 type recordPlanScheduleEdge struct {
 	From string
@@ -27,11 +27,11 @@ func incompleteRecordPlanScheduleScope() error {
 
 // UpdateRecordPlanDateRules replaces or clears a plan's explicit date-rule override.
 func (s *Service) UpdateRecordPlanDateRules(ctx context.Context, actor Actor, projectID, recordID string, input UpdateRecordPlanDateRulesInput) (UpdateRecordPlanDateRulesResult, error) {
-	ctx = planningkit.WithWriter(ctx, s.Writer())
+	ctx = planningcontract.WithWriter(ctx, s.Writer())
 	if !input.RecordRevision.Valid() || !input.Revision.Valid() {
 		return UpdateRecordPlanDateRulesResult{}, invalid("invalid_revision", "须提供有效的工作项和计划表修订号")
 	}
-	rules, err := planningkit.NormalizeRecordPlanDateRules(input.Rules)
+	rules, err := planningcontract.NormalizeRecordPlanDateRules(input.Rules)
 	if err != nil {
 		return UpdateRecordPlanDateRulesResult{}, err
 	}
@@ -113,31 +113,31 @@ func compareRecordPlanRuleEndpoints(a, b RecordPlanDateRule) int {
 		cmp.Compare(a.SourceDate, b.SourceDate), cmp.Compare(a.TargetDate, b.TargetDate))
 }
 
-func requireRecordPlanScheduleRoot(ctx context.Context, access planAccess, rootID string) (workitemkit.Record, error) {
+func requireRecordPlanScheduleRoot(ctx context.Context, access planAccess, rootID string) (workitemcontract.Record, error) {
 	actor, projectID, tx := access.actor, access.projectID, access.tx
 	if actor.IsApplication() {
 		if err := appInstallationAccess(ctx, tx, actor, applicationScopeWorkItemsRead, false); err != nil {
-			return workitemkit.Record{}, err
+			return workitemcontract.Record{}, err
 		}
 	}
 	if err := access.requireRecordVisibility(ctx, rootID, true); err != nil {
-		return workitemkit.Record{}, err
+		return workitemcontract.Record{}, err
 	}
 	root, err := findRecord(ctx, tx, actor.TenantID(), projectID, rootID)
 	if err != nil {
-		return workitemkit.Record{}, err
+		return workitemcontract.Record{}, err
 	}
 	action, err := access.loadRecordActionAccess(ctx, rootID)
 	if err != nil {
-		return workitemkit.Record{}, err
+		return workitemcontract.Record{}, err
 	}
 	if err := action.require(ctx, access, root, action.policy.Update, access.writing); err != nil {
-		return workitemkit.Record{}, err
+		return workitemcontract.Record{}, err
 	}
 	return root, nil
 }
 
-func loadCompleteRecordPlanScheduleRows(ctx context.Context, access planAccess, root workitemkit.Record, settings RecordPlanSettings) ([]RecordPlanRow, *workitemkit.RecordFlowSnapshot, error) {
+func loadCompleteRecordPlanScheduleRows(ctx context.Context, access planAccess, root workitemcontract.Record, settings RecordPlanSettings) ([]RecordPlanRow, *workitemcontract.RecordFlowSnapshot, error) {
 	records, truncated, err := selectRecordPlanRows(ctx, access, root.ID)
 	if err != nil {
 		return nil, nil, err
@@ -176,7 +176,7 @@ const sqlCompleteRecordPlanScheduleTree = `WITH RECURSIVE plan_tree(id) AS (
 func requireCompleteRecordPlanScheduleTree(ctx context.Context, access planAccess, rootID string, visible []RecordPlanRow) error {
 	var total int
 	err := access.tx.QueryRowContext(ctx, `SELECT count(*) FROM (`+sqlCompleteRecordPlanScheduleTree+`) selected`,
-		access.actor.TenantID(), access.projectID, rootID, planningkit.MaxRecordPlanDescendants+2).Scan(&total)
+		access.actor.TenantID(), access.projectID, rootID, planningcontract.MaxRecordPlanDescendants+2).Scan(&total)
 	if err != nil {
 		return err
 	}
@@ -217,9 +217,9 @@ func intrinsicRecordPlanScheduleEdges(rootID string, rows []RecordPlanRow) []rec
 		}
 	}
 	if rootIsTask {
-		rootTaskID := planningkit.RecordPlanRowID(rootID)
+		rootTaskID := planningcontract.RecordPlanRowID(rootID)
 		for _, nodeID := range nodeIDs {
-			node := planningkit.PlanActivityEndpoint{RecordID: rootID, NodeID: nodeID}
+			node := planningcontract.PlanActivityEndpoint{RecordID: rootID, NodeID: nodeID}
 			edges = append(edges, recordPlanScheduleEdge{From: node.ID(), To: rootTaskID, Kind: taskDependencyFinishToFinish})
 		}
 	}
@@ -252,7 +252,7 @@ func loadIncidentRecordPlanScheduleEdges(ctx context.Context, access planAccess,
 				OR (edge.target_record_id=$4 AND edge.target_node_id=ANY($5::text[]))
 				OR (edge.predecessor_record_id=$4 AND edge.predecessor_node_id=ANY($5::text[])))`, access.actor.TenantID(), access.projectID, taskIDs, rootID, nodeIDs)
 	persisted, err := scanRows(_qRows, _qErr, func(row scanner) (recordPlanScheduleEdge, error) {
-		var predecessor, target planningkit.PlanActivityEndpoint
+		var predecessor, target planningcontract.PlanActivityEndpoint
 		var kind string
 		err := row.Scan(&predecessor.RecordID, &predecessor.NodeID, &target.RecordID, &target.NodeID, &kind)
 		return recordPlanScheduleEdge{From: predecessor.ID(), To: target.ID(), Kind: kind}, err
@@ -300,7 +300,7 @@ func requireRecordPlanDateRuleAccess(ctx context.Context, access planAccess, row
 			if byID[rowID].ID != "" || checked[rowID] {
 				continue
 			}
-			endpoint, valid := planningkit.ParseActivityEndpoint(rowID)
+			endpoint, valid := planningcontract.ParseActivityEndpoint(rowID)
 			if !valid {
 				return incompleteRecordPlanScheduleScope()
 			}
@@ -324,7 +324,7 @@ func selectRecordPlanDateRules(inherited []RecordPlanDateRule, override *[]Recor
 	return inherited
 }
 
-func loadEffectiveRecordPlanDateRules(ctx context.Context, tx *sql.Tx, tenantID, projectID, rootID string, flow *workitemkit.RecordFlowSnapshot, override *[]RecordPlanDateRule) ([]RecordPlanDateRule, error) {
+func loadEffectiveRecordPlanDateRules(ctx context.Context, tx *sql.Tx, tenantID, projectID, rootID string, flow *workitemcontract.RecordFlowSnapshot, override *[]RecordPlanDateRule) ([]RecordPlanDateRule, error) {
 	var flowRules []RecordPlanDateRule
 	if flow != nil && flow.NodeFlow != nil {
 		prefix := "node:" + rootID + ":"
@@ -362,14 +362,14 @@ func loadRecordPlanTemplateDateRules(ctx context.Context, tx *sql.Tx, tenantID, 
 		JOIN records target ON (target.tenant_id, target.project_id, target.id) = (rule.tenant_id, rule.project_id, rule.target_id)
 		WHERE (r.tenant_id, r.project_id, r.id) = ($1, $2, $3) AND source.archived_at IS NULL AND target.archived_at IS NULL
 		 AND (rule.flow_key IS NULL OR (rule.flow_key,rule.flow_config_revision,rule.workflow_epoch) =
-			(r.flow_key,r.flow_config_revision,`+planningkit.RecordWorkflowEpochForRecordSQL+`))
+			(r.flow_key,r.flow_config_revision,`+planningcontract.RecordWorkflowEpochForRecordSQL+`))
 		 AND (rule.source_node_id <> '' OR EXISTS (SELECT 1 FROM tasks t
 			WHERE (t.tenant_id,t.project_id,t.id,t.owner_id)=(r.tenant_id,r.project_id,source.id,r.id)))
 		 AND (rule.target_node_id <> '' OR EXISTS (SELECT 1 FROM tasks t
 			WHERE (t.tenant_id,t.project_id,t.id,t.owner_id)=(r.tenant_id,r.project_id,target.id,r.id)))
 		LIMIT $4`, tenantID, projectID, rootID, maxRecordPlanDateRules+1)
 	return scanRows(_qRows, _qErr, func(row scanner) (RecordPlanDateRule, error) {
-		var source, target planningkit.PlanActivityEndpoint
+		var source, target planningcontract.PlanActivityEndpoint
 		var rule RecordPlanDateRule
 		err := row.Scan(&source.RecordID, &source.NodeID, &rule.SourceDate,
 			&target.RecordID, &target.NodeID, &rule.TargetDate, &rule.OffsetWorkdays)
@@ -420,7 +420,7 @@ func requireRecordPlanDateRuleTargetEdits(ctx context.Context, access planAccess
 		}
 		for _, rule := range rules {
 			_, unchanged := otherRules[rule]
-			endpoint, _ := planningkit.ParseActivityEndpoint(rule.TargetRowID)
+			endpoint, _ := planningcontract.ParseActivityEndpoint(rule.TargetRowID)
 			if unchanged || endpoint.NodeID != "" || checked[endpoint.RecordID] {
 				continue
 			}
@@ -458,7 +458,7 @@ func validateRecordPlanDateRuleGraph(ctx context.Context, access planAccess, roo
 	for _, edge := range edges {
 		pairs = append(pairs, [2]string{edge.From, edge.To})
 	}
-	if planningkit.RecordPlanDateRuleCycle(pairs) {
+	if planningcontract.RecordPlanDateRuleCycle(pairs) {
 		return conflict("record_plan_schedule_cycle", "日期规则与计划表依赖组合后不能成环")
 	}
 	return nil

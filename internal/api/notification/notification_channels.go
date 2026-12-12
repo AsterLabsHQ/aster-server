@@ -8,8 +8,8 @@ import (
 	"strconv"
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
-	"ones.local/backend/internal/authz"
 	domain "ones.local/backend/internal/domain/notification"
+	"ones.local/backend/internal/kernel/authz"
 	"ones.local/backend/internal/platform/errs"
 )
 

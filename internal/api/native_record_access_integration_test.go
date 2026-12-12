@@ -8,13 +8,13 @@ import (
 	"strings"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	queryworkitem "ones.local/backend/internal/app/query/workitem"
+	"ones.local/backend/internal/contracts/viewscontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	queryworkitem "ones.local/backend/internal/query/workitem"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/viewskit"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestScopedRecordReadsAndHistoricalFormsOnPostgres(t *testing.T) {
@@ -42,21 +42,21 @@ func TestScopedRecordReadsAndHistoricalFormsOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = repo.Definition.SetProjectMember(ctx, definitionActorForAPITest(t, admin), project.ID, editor.MemberID, "editor")
 	must(t, err)
-	publicInput := workitemkit.CreateWorkItemInput{TypeID: "bug", Title: "公开工作项", AssigneeIDs: []string{editor.MemberID}}
+	publicInput := workitemcontract.CreateWorkItemInput{TypeID: "bug", Title: "公开工作项", AssigneeIDs: []string{editor.MemberID}}
 	public, err := createAPITestRecord(t, repo.WorkItems, ctx, editor, project.ID, publicInput, "access-receipt")
 	must(t, err)
 	if public.Values["evidence"] != nil {
 		t.Fatalf("create exposed the restricted default: %#v", public.Values)
 	}
-	private, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemkit.CreateWorkItemInput{TypeID: "requirement", Title: "参与者工作项"}, "")
+	private, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemcontract.CreateWorkItemInput{TypeID: "requirement", Title: "参与者工作项"}, "")
 	must(t, err)
-	link := workitemkit.Link{RelationID: "issue_requirement", SourceID: public.ID, TargetID: private.ID}
+	link := workitemcontract.Link{RelationID: "issue_requirement", SourceID: public.ID, TargetID: private.ID}
 	_, err = repo.WorkItems.CreateLink(ctx, workItemActorForAPITest(t, admin), project.ID, link)
 	must(t, err)
 
 	_, err = repo.WorkItems.Record(ctx, workItemActorForAPITest(t, editor), project.ID, private.ID)
 	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
-	_, err = repo.WorkItems.RecordHistory(ctx, workItemActorForAPITest(t, editor), project.ID, private.ID, workitemkit.RecordPageQuery{})
+	_, err = repo.WorkItems.RecordHistory(ctx, workItemActorForAPITest(t, editor), project.ID, private.ID, workitemcontract.RecordPageQuery{})
 	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
 	_, err = repo.WorkItems.CreateLink(ctx, workItemActorForAPITest(t, editor), project.ID, link)
 	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
@@ -80,7 +80,7 @@ func TestScopedRecordReadsAndHistoricalFormsOnPostgres(t *testing.T) {
 
 	private, err = repo.WorkItems.SetRecordArchived(ctx, workItemActorForAPITest(t, admin), project.ID, private.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, private.ID), true)
 	must(t, err)
-	archived, err := repo.WorkItems.ArchivedRecords(ctx, workItemActorForAPITest(t, editor), project.ID, workitemkit.RecordPageQuery{Limit: 1})
+	archived, err := repo.WorkItems.ArchivedRecords(ctx, workItemActorForAPITest(t, editor), project.ID, workitemcontract.RecordPageQuery{Limit: 1})
 	must(t, err)
 	if len(archived.Items) != 0 || archived.NextCursor != "" {
 		t.Fatalf("archive pagination exposed a restricted item: %#v", archived)
@@ -89,46 +89,46 @@ func TestScopedRecordReadsAndHistoricalFormsOnPostgres(t *testing.T) {
 	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
 	private, err = repo.WorkItems.SetRecordArchived(ctx, workItemActorForAPITest(t, admin), project.ID, private.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, private.ID), false)
 	must(t, err)
-	private, err = updateAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, private.ID, workitemkit.UpdateRecordTxInput{Revision: private.Revision, AssigneeIDs: []string{editor.MemberID}})
+	private, err = updateAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, private.ID, workitemcontract.UpdateRecordTxInput{Revision: private.Revision, AssigneeIDs: []string{editor.MemberID}})
 	must(t, err)
 	_, err = repo.WorkItems.Record(ctx, workItemActorForAPITest(t, editor), project.ID, private.ID)
 	must(t, err)
-	privateHistory, err := repo.WorkItems.RecordHistory(ctx, workItemActorForAPITest(t, editor), project.ID, private.ID, workitemkit.RecordPageQuery{Limit: 1})
+	privateHistory, err := repo.WorkItems.RecordHistory(ctx, workItemActorForAPITest(t, editor), project.ID, private.ID, workitemcontract.RecordPageQuery{Limit: 1})
 	must(t, err)
 	if len(privateHistory.Items) != 1 || privateHistory.NextCursor == "" {
 		t.Fatalf("assigned member could not page through work item history: %+v", privateHistory)
 	}
-	_, err = updateAPITestRecord(t, repo.WorkItems, ctx, editor, project.ID, private.ID, workitemkit.UpdateRecordTxInput{Revision: private.Revision, AssigneeIDs: []string{}})
+	_, err = updateAPITestRecord(t, repo.WorkItems, ctx, editor, project.ID, private.ID, workitemcontract.UpdateRecordTxInput{Revision: private.Revision, AssigneeIDs: []string{}})
 	must(t, err)
 	_, err = repo.WorkItems.Record(ctx, workItemActorForAPITest(t, editor), project.ID, private.ID)
 	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
-	_, err = repo.WorkItems.RecordHistory(ctx, workItemActorForAPITest(t, editor), project.ID, private.ID, workitemkit.RecordPageQuery{Limit: 1, Cursor: privateHistory.NextCursor})
+	_, err = repo.WorkItems.RecordHistory(ctx, workItemActorForAPITest(t, editor), project.ID, private.ID, workitemcontract.RecordPageQuery{Limit: 1, Cursor: privateHistory.NextCursor})
 	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
-	creatorInput := workitemkit.CreateWorkItemInput{TypeID: "requirement", Title: "创建人可见"}
+	creatorInput := workitemcontract.CreateWorkItemInput{TypeID: "requirement", Title: "创建人可见"}
 	created, err := createAPITestRecord(t, repo.WorkItems, ctx, editor, project.ID, creatorInput, "")
 	must(t, err)
 	_, err = repo.WorkItems.Record(ctx, workItemActorForAPITest(t, editor), project.ID, created.ID)
 	must(t, err)
 
 	secret := map[string]json.RawMessage{"evidence": json.RawMessage(`"internal edit"`)}
-	_, err = updateAPITestRecord(t, repo.WorkItems, ctx, editor, project.ID, public.ID, workitemkit.UpdateRecordTxInput{Revision: public.Revision, Values: secret})
+	_, err = updateAPITestRecord(t, repo.WorkItems, ctx, editor, project.ID, public.ID, workitemcontract.UpdateRecordTxInput{Revision: public.Revision, Values: secret})
 	requireViewStatus(t, err, http.StatusForbidden)
-	public, err = updateAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, public.ID, workitemkit.UpdateRecordTxInput{
+	public, err = updateAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, public.ID, workitemcontract.UpdateRecordTxInput{
 		Revision: public.Revision, RoleAssignments: map[string][]string{"qa": {editor.MemberID}},
 	})
 	must(t, err)
-	public, err = updateAPITestRecord(t, repo.WorkItems, ctx, editor, project.ID, public.ID, workitemkit.UpdateRecordTxInput{Revision: public.Revision, Values: secret})
+	public, err = updateAPITestRecord(t, repo.WorkItems, ctx, editor, project.ID, public.ID, workitemcontract.UpdateRecordTxInput{Revision: public.Revision, Values: secret})
 	must(t, err)
-	history, err := repo.WorkItems.RecordHistory(ctx, workItemActorForAPITest(t, editor), project.ID, public.ID, workitemkit.RecordPageQuery{})
+	history, err := repo.WorkItems.RecordHistory(ctx, workItemActorForAPITest(t, editor), project.ID, public.ID, workitemcontract.RecordPageQuery{})
 	must(t, err)
-	if !slices.ContainsFunc(history.Items, func(entry workitemkit.RecordHistoryEntry) bool {
-		return slices.ContainsFunc(entry.Changes, func(change workitemkit.RecordHistoryChange) bool {
+	if !slices.ContainsFunc(history.Items, func(entry workitemcontract.RecordHistoryEntry) bool {
+		return slices.ContainsFunc(entry.Changes, func(change workitemcontract.RecordHistoryChange) bool {
 			return change.FieldID == "evidence" && string(change.After) == `"internal edit"`
 		})
 	}) {
 		t.Fatalf("assigned QA could not read the protected history change: %#v", history)
 	}
-	public, err = updateAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, public.ID, workitemkit.UpdateRecordTxInput{
+	public, err = updateAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, public.ID, workitemcontract.UpdateRecordTxInput{
 		Revision: public.Revision, RoleAssignments: map[string][]string{},
 	})
 	must(t, err)
@@ -139,14 +139,14 @@ func TestScopedRecordReadsAndHistoricalFormsOnPostgres(t *testing.T) {
 	if result.Values["evidence"] != nil || retry.Values["evidence"] != nil || retry.ID != public.ID || retry.Revision != 1 {
 		t.Fatalf("field projection or creation receipt diverged: record=%#v retry=%#v", result, retry)
 	}
-	items, err := repo.WorkItems.MyWork(ctx, workItemActorForAPITest(t, editor), workitemkit.MyWorkQuery{Limit: 100})
+	items, err := repo.WorkItems.MyWork(ctx, workItemActorForAPITest(t, editor), workitemcontract.MyWorkQuery{Limit: 100})
 	must(t, err)
-	if !slices.ContainsFunc(items.Items, func(item workitemkit.MyWorkItem) bool {
+	if !slices.ContainsFunc(items.Items, func(item workitemcontract.MyWorkItem) bool {
 		return item.Record.ID == public.ID && item.Record.Values["evidence"] == nil
 	}) {
 		t.Fatalf("my work did not project the public item: %#v", items)
 	}
-	history, err = repo.WorkItems.RecordHistory(ctx, workItemActorForAPITest(t, editor), project.ID, public.ID, workitemkit.RecordPageQuery{})
+	history, err = repo.WorkItems.RecordHistory(ctx, workItemActorForAPITest(t, editor), project.ID, public.ID, workitemcontract.RecordPageQuery{})
 	must(t, err)
 	raw, err := json.Marshal(history)
 	must(t, err)
@@ -177,7 +177,7 @@ func exercisePinnedFormHistoryAccess(t *testing.T, ctx context.Context, repo *pr
 	other := testworld.Actor{TenantID: admin.TenantID, MemberID: "chen"}
 	_, err = repo.Definition.SetProjectMember(ctx, definitionActorForAPITest(t, admin), project.ID, other.MemberID, "editor")
 	must(t, err)
-	record, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemkit.CreateWorkItemInput{
+	record, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemcontract.CreateWorkItemInput{
 		TypeID: "bug", Title: "固定旧版表单", WorkflowID: "hotfix",
 		RoleAssignments: map[string][]string{"qa": {editor.MemberID}, "developer": {other.MemberID}},
 	}, "")
@@ -191,7 +191,7 @@ func exercisePinnedFormHistoryAccess(t *testing.T, ctx context.Context, repo *pr
 	must(t, err)
 	closed := "closed"
 	answer := json.RawMessage(`"pinned form answer"`)
-	_, err = updateAPITestRecord(t, repo.WorkItems, ctx, other, project.ID, record.ID, workitemkit.UpdateRecordTxInput{
+	_, err = updateAPITestRecord(t, repo.WorkItems, ctx, other, project.ID, record.ID, workitemcontract.UpdateRecordTxInput{
 		Revision: record.Revision, Status: &closed, Values: map[string]json.RawMessage{"evidence": answer},
 	})
 	requireDomainError(t, err, http.StatusForbidden, "field_write_forbidden")
@@ -203,7 +203,7 @@ func exercisePinnedFormHistoryAccess(t *testing.T, ctx context.Context, repo *pr
 	third := publishViewFixtureTemplate(t, repo, admin, space.ID, updated)
 	config, err = publishViewFixtureTemplateToProject(t, ctx, repo, admin, project.ID, third)
 	must(t, err)
-	record, err = updateAPITestRecord(t, repo.WorkItems, ctx, editor, project.ID, record.ID, workitemkit.UpdateRecordTxInput{
+	record, err = updateAPITestRecord(t, repo.WorkItems, ctx, editor, project.ID, record.ID, workitemcontract.UpdateRecordTxInput{
 		Revision: record.Revision, Status: &closed, TransitionValues: map[string]json.RawMessage{"evidence": answer},
 	})
 	must(t, err)
@@ -211,10 +211,10 @@ func exercisePinnedFormHistoryAccess(t *testing.T, ctx context.Context, repo *pr
 		t.Fatalf("pinned answer entered the active field: %#v", record.Values)
 	}
 	for _, actor := range []testworld.Actor{editor, other} {
-		history, err := repo.WorkItems.RecordHistory(ctx, workItemActorForAPITest(t, actor), project.ID, record.ID, workitemkit.RecordPageQuery{})
+		history, err := repo.WorkItems.RecordHistory(ctx, workItemActorForAPITest(t, actor), project.ID, record.ID, workitemcontract.RecordPageQuery{})
 		must(t, err)
-		found := slices.ContainsFunc(history.Items, func(entry workitemkit.RecordHistoryEntry) bool {
-			return slices.ContainsFunc(entry.Changes, func(change workitemkit.RecordHistoryChange) bool {
+		found := slices.ContainsFunc(history.Items, func(entry workitemcontract.RecordHistoryEntry) bool {
+			return slices.ContainsFunc(entry.Changes, func(change workitemcontract.RecordHistoryChange) bool {
 				return change.FieldID == "evidence" && string(change.After) == string(answer)
 			})
 		})
@@ -223,7 +223,7 @@ func exercisePinnedFormHistoryAccess(t *testing.T, ctx context.Context, repo *pr
 		}
 	}
 
-	inProgress, err := repo.Views.CreateView(ctx, viewFixtureActor(t, admin), project.ID, viewskit.ViewInput{
+	inProgress, err := repo.Views.CreateView(ctx, viewFixtureActor(t, admin), project.ID, viewscontract.ViewInput{
 		Name: "只看进行中", Visibility: "shared", Mode: "list", StatusID: "in_progress",
 	})
 	must(t, err)
@@ -232,9 +232,9 @@ func exercisePinnedFormHistoryAccess(t *testing.T, ctx context.Context, repo *pr
 	if len(oldView.Items) != 0 {
 		t.Fatalf("view used the latest workflow before migration: %+v", oldView.Items)
 	}
-	input := workitemkit.RecordWorkflowMigrationInput{
+	input := workitemcontract.RecordWorkflowMigrationInput{
 		ExpectedConfigRevision: config.Revision,
-		Records: []workitemkit.RecordWorkflowMigrationRecordInput{{
+		Records: []workitemcontract.RecordWorkflowMigrationRecordInput{{
 			RecordID: record.ID, ExpectedRevision: currentWorkItemRevision(t, repo, admin, project.ID, record.ID), TargetStatusID: closed,
 		}},
 	}
@@ -254,15 +254,15 @@ func exercisePinnedFormHistoryAccess(t *testing.T, ctx context.Context, repo *pr
 		t.Fatalf("view did not use the migrated workflow's status category: %+v", newView.Items)
 	}
 	open := "open"
-	reopened, err := updateAPITestRecord(t, repo.WorkItems, ctx, other, project.ID, record.ID, workitemkit.UpdateRecordTxInput{
+	reopened, err := updateAPITestRecord(t, repo.WorkItems, ctx, other, project.ID, record.ID, workitemcontract.UpdateRecordTxInput{
 		Revision: migrated.Items[0].Revision, Status: &open,
 	})
 	must(t, err)
-	_, err = updateAPITestRecord(t, repo.WorkItems, ctx, other, project.ID, record.ID, workitemkit.UpdateRecordTxInput{
+	_, err = updateAPITestRecord(t, repo.WorkItems, ctx, other, project.ID, record.ID, workitemcontract.UpdateRecordTxInput{
 		Revision: reopened.Revision, Status: &closed, TransitionValues: map[string]json.RawMessage{"evidence": json.RawMessage(`42`)},
 	})
 	must(t, err)
-	history, err := repo.WorkItems.RecordHistory(ctx, workItemActorForAPITest(t, other), project.ID, record.ID, workitemkit.RecordPageQuery{})
+	history, err := repo.WorkItems.RecordHistory(ctx, workItemActorForAPITest(t, other), project.ID, record.ID, workitemcontract.RecordPageQuery{})
 	must(t, err)
 	var visibleCurrent bool
 	for _, item := range history.Items {

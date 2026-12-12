@@ -4,15 +4,15 @@ import (
 	"net/http"
 	"testing"
 
-	"ones.local/backend/internal/crossspacekit"
-	"ones.local/backend/internal/definitionkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/crossspacecontract"
+	"ones.local/backend/internal/contracts/definitioncontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/definitionfixture"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/definitionfixture"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestSpaceRecycleDependenciesOnPostgres(t *testing.T) {
@@ -24,7 +24,7 @@ func TestSpaceRecycleDependenciesOnPostgres(t *testing.T) {
 	definition := projectfixture.SampleDefinition()
 	definition.Revision = 1
 	definition.Types = append(definition.Types, configmodel.ProjectWorkItemType{ID: "date-task", Key: "date-task", Name: "排期任务", IsTask: true})
-	createSpace := func(name string) (definitionkit.Space, configmodel.ProjectTemplateRelease) {
+	createSpace := func(name string) (definitioncontract.Space, configmodel.ProjectTemplateRelease) {
 		t.Helper()
 		space, err := repo.Definition.CreateSpace(ctx, definitionActorForTest(owner), name)
 		must(t, err)
@@ -35,14 +35,14 @@ func TestSpaceRecycleDependenciesOnPostgres(t *testing.T) {
 		rootID    string
 		taskID    string
 	}
-	createEndpoint := func(space definitionkit.Space, release configmodel.ProjectTemplateRelease, name string) endpoint {
+	createEndpoint := func(space definitioncontract.Space, release configmodel.ProjectTemplateRelease, name string) endpoint {
 		t.Helper()
 		project, err := repo.Definition.CreateProject(ctx, definitionActorForTest(owner), configmodel.CreateProjectInput{
 			Name: name, SpaceID: space.ID, TemplateID: release.ID, TemplateRevision: release.Revision})
 		must(t, err)
-		root, err := repo.WorkItems.CreateRecord(ctx, workItemActor(owner), project.ID, workitemkit.CreateWorkItemInput{TypeID: "bug", Title: name}, "")
+		root, err := repo.WorkItems.CreateRecord(ctx, workItemActor(owner), project.ID, workitemcontract.CreateWorkItemInput{TypeID: "bug", Title: name}, "")
 		must(t, err)
-		task, err := repo.WorkItems.CreateRecord(ctx, workItemActor(owner), project.ID, workitemkit.CreateWorkItemInput{TypeID: "date-task", Title: name + "排期", OwnerID: root.ID}, "")
+		task, err := repo.WorkItems.CreateRecord(ctx, workItemActor(owner), project.ID, workitemcontract.CreateWorkItemInput{TypeID: "date-task", Title: name + "排期", OwnerID: root.ID}, "")
 		must(t, err)
 		return endpoint{projectID: project.ID, rootID: root.ID, taskID: task.ID}
 	}
@@ -51,10 +51,10 @@ func TestSpaceRecycleDependenciesOnPostgres(t *testing.T) {
 	source := createEndpoint(sourceSpace, sourceRelease, "回收空间起点")
 	internal := createEndpoint(sourceSpace, sourceRelease, "回收空间终点")
 	peer := createEndpoint(peerSpace, peerRelease, "外部空间终点")
-	deleteSpace := func(space definitionkit.Space) (definitionfixture.SpaceRecycleBinEntry, error) {
+	deleteSpace := func(space definitioncontract.Space) (definitionfixture.SpaceRecycleBinEntry, error) {
 		return repo.Definition.DeleteSpace(ctx, definitionActorForTest(owner), space.ID, definitionfixture.DeleteSpaceInput{Revision: 1, ConfirmName: space.Name})
 	}
-	requireBlocked := func(space definitionkit.Space, code string) {
+	requireBlocked := func(space definitioncontract.Space, code string) {
 		t.Helper()
 		_, err := deleteSpace(space)
 		requireDomainError(t, err, http.StatusConflict, code)
@@ -106,17 +106,17 @@ func TestSpaceRecycleDependenciesOnPostgres(t *testing.T) {
 	_, err = db.ExecContext(ctx, `DELETE FROM project_cross_project_date_rule_bindings WHERE (tenant_id,project_id)=($1,$2)`, owner.TenantID, peer.projectID)
 	must(t, err)
 
-	relation, err := crossSpace.CreateCrossSpaceRelation(ctx, crossSpaceActor(owner), sourceSpace.ID, crossspacekit.CreateCrossSpaceRelationInput{
+	relation, err := crossSpace.CreateCrossSpaceRelation(ctx, crossSpaceActor(owner), sourceSpace.ID, crossspacecontract.CreateCrossSpaceRelationInput{
 		Name: "关联缺陷", ReverseName: "被关联缺陷",
-		Source: crossspacekit.CrossSpaceRelationEndpoint{SpaceID: sourceSpace.ID, ProjectID: source.projectID, TypeID: "bug"},
-		Target: crossspacekit.CrossSpaceRelationEndpoint{SpaceID: peerSpace.ID, ProjectID: peer.projectID, TypeID: "bug"},
+		Source: crossspacecontract.CrossSpaceRelationEndpoint{SpaceID: sourceSpace.ID, ProjectID: source.projectID, TypeID: "bug"},
+		Target: crossspacecontract.CrossSpaceRelationEndpoint{SpaceID: peerSpace.ID, ProjectID: peer.projectID, TypeID: "bug"},
 	})
 	must(t, err)
 	requireBlocked(sourceSpace, "space_has_cross_space_relations")
 	requireBlocked(peerSpace, "space_has_cross_space_relations")
 	active, err := crossSpace.AcceptCrossSpaceRelation(ctx, crossSpaceActor(owner), peerSpace.ID, relation.ID, relation.Revision)
 	must(t, err)
-	edge, err := crossSpace.CreateCrossSpaceRecordLink(ctx, crossSpaceActor(owner), source.projectID, source.rootID, crossspacekit.CreateCrossSpaceRecordLinkInput{
+	edge, err := crossSpace.CreateCrossSpaceRecordLink(ctx, crossSpaceActor(owner), source.projectID, source.rootID, crossspacecontract.CreateCrossSpaceRecordLinkInput{
 		RelationID: active.ID, TargetProjectID: peer.projectID, TargetRecordID: peer.rootID,
 	})
 	must(t, err)

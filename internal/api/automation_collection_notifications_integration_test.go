@@ -12,15 +12,15 @@ import (
 	"time"
 
 	"ones.local/backend/internal/api"
-	"ones.local/backend/internal/automationkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
-	"ones.local/backend/internal/notificationkit"
+	"ones.local/backend/internal/contracts/automationcontract"
+	"ones.local/backend/internal/contracts/notificationcontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/notificationfixture"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/notificationfixture"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestAutomationCollectionNotificationsOnPostgres(t *testing.T) {
@@ -56,17 +56,17 @@ func TestAutomationCollectionNotificationsOnPostgres(t *testing.T) {
 	const noRecipients = "automation_notification_no_recipients"
 	day := time.Now().UTC().AddDate(0, 0, 4).Truncate(24 * time.Hour)
 	firstSlot := day.Add(8 * time.Hour)
-	input := automationkit.AutomationRuleInput{
+	input := automationcontract.AutomationRuleInput{
 		Name: "每日未关闭事项提醒", InstallationID: credential.Installation.ID, Enabled: true,
-		Trigger: automationkit.AutomationTrigger{TypeID: "issue", EventType: "automation.collection_scheduled",
-			Collection: &automationkit.AutomationCollectionSchedule{
+		Trigger: automationcontract.AutomationTrigger{TypeID: "issue", EventType: "automation.collection_scheduled",
+			Collection: &automationcontract.AutomationCollectionSchedule{
 				Frequency: "day", Every: 1, StartDate: day.Format(time.DateOnly), LocalTime: "08:00", TimeZone: "UTC",
-				Filters: []automationkit.AutomationCollectionFilter{{Kind: "status", Operator: "not_in", WorkflowID: "issue-flow", StatusIDs: []string{"closed"}}},
+				Filters: []automationcontract.AutomationCollectionFilter{{Kind: "status", Operator: "not_in", WorkflowID: "issue-flow", StatusIDs: []string{"closed"}}},
 			}},
-		Conditions: []automationkit.AutomationCondition{{FieldID: "eligible", Equals: json.RawMessage("true")}},
-		Action: automationkit.AutomationAction{Kind: "send_notification",
-			Recipients:           []automationkit.AutomationNotificationRecipient{{Kind: "record_assignees"}},
-			NotificationTemplate: &notificationkit.NotificationTemplate{Title: message}},
+		Conditions: []automationcontract.AutomationCondition{{FieldID: "eligible", Equals: json.RawMessage("true")}},
+		Action: automationcontract.AutomationAction{Kind: "send_notification",
+			Recipients:           []automationcontract.AutomationNotificationRecipient{{Kind: "record_assignees"}},
+			NotificationTemplate: &notificationcontract.NotificationTemplate{Title: message}},
 	}
 	server := memberTestHandler(t, world, owner, api.Config{})
 	path := "/open/v1/projects/" + project.ID + "/automation-rules/" + ruleID
@@ -89,26 +89,26 @@ func TestAutomationCollectionNotificationsOnPostgres(t *testing.T) {
 		}
 		return response.Body.Bytes()
 	}
-	var rule automationkit.AutomationRule
+	var rule automationcontract.AutomationRule
 	must(t, json.Unmarshal(request(http.MethodPut, "", input), &rule))
 	if rule.Action.Kind != "send_notification" || rule.Action.NotificationTemplate == nil || rule.Action.NotificationTemplate.Title != message {
 		t.Fatalf("collection authoring did not preserve its action: %+v", rule)
 	}
 
-	create := func(title, eligible, sealed string, ids ...string) workitemkit.Record {
+	create := func(title, eligible, sealed string, ids ...string) workitemcontract.Record {
 		t.Helper()
-		item, err := world.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, owner), project.ID, workitemkit.CreateWorkItemInput{
+		item, err := world.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, owner), project.ID, workitemcontract.CreateWorkItemInput{
 			TypeID: "issue", Title: title, AssigneeIDs: ids,
 			Values: map[string]json.RawMessage{"eligible": json.RawMessage(eligible), "sealed": json.RawMessage(sealed)},
 		}, "")
 		must(t, err)
 		return item
 	}
-	closeRecord := func(item workitemkit.Record) {
+	closeRecord := func(item workitemcontract.Record) {
 		t.Helper()
 		for _, status := range []string{"reviewing", "closed"} {
 			updated, err := world.WorkItems.UpdateRecord(ctx, workItemActorForAPITest(t, owner), project.ID, item.ID,
-				workitemkit.UpdateRecordTxInput{Revision: item.Revision, Status: &status})
+				workitemcontract.UpdateRecordTxInput{Revision: item.Revision, Status: &status})
 			must(t, err)
 			item = updated
 		}
@@ -130,7 +130,7 @@ func TestAutomationCollectionNotificationsOnPostgres(t *testing.T) {
 	_, err = world.WorkItems.SetRecordArchived(ctx, workItemActorForAPITest(t, owner), project.ID, archived.ID, lifecycleFixtureRevision(t, world, owner, project.ID, archived.ID), true)
 	must(t, err)
 
-	var preview automationkit.AutomationCollectionPreview
+	var preview automationcontract.AutomationCollectionPreview
 	raw := request(http.MethodGet, "/collection-preview", nil)
 	must(t, json.Unmarshal(raw, &preview))
 	if !preview.Truncated || len(preview.Samples) != 25 || preview.NextScheduledFor == nil || !preview.NextScheduledFor.Equal(firstSlot) {
@@ -153,9 +153,9 @@ func TestAutomationCollectionNotificationsOnPostgres(t *testing.T) {
 		must(t, err)
 		return page
 	}
-	batches := func() []automationkit.AutomationCollectionBatch {
+	batches := func() []automationcontract.AutomationCollectionBatch {
 		t.Helper()
-		page, err := world.Automation.ListAutomationCollectionBatches(ctx, automationActorForAPITest(t, owner), project.ID, ruleID, automationkit.RecordPageQuery{})
+		page, err := world.Automation.ListAutomationCollectionBatches(ctx, automationActorForAPITest(t, owner), project.ID, ruleID, automationcontract.RecordPageQuery{})
 		must(t, err)
 		return page.Items
 	}
@@ -191,7 +191,7 @@ func TestAutomationCollectionNotificationsOnPostgres(t *testing.T) {
 	if _, err := world.Automation.RunNextAutomationCollection(ctx, firstSlot); err == nil {
 		t.Fatal("batch acknowledged a page whose notice write failed")
 	}
-	runs, err := world.Automation.ListAutomationRuns(ctx, automationActorForAPITest(t, owner), project.ID, ruleID, automationkit.RecordPageQuery{Limit: 100})
+	runs, err := world.Automation.ListAutomationRuns(ctx, automationActorForAPITest(t, owner), project.ID, ruleID, automationcontract.RecordPageQuery{Limit: 100})
 	must(t, err)
 	if batches()[0].MatchedCount != 0 || len(runs.Items) != 0 || len(inbox(original).Items) != 0 {
 		t.Fatalf("failed page wrote cursor, receipts or notifications: %+v", runs.Items)
@@ -213,7 +213,7 @@ func TestAutomationCollectionNotificationsOnPostgres(t *testing.T) {
 		firstPage.SkippedCount != 25 || len(inbox(original).Items) != 1 {
 		t.Fatalf("raw page advanced past its configured boundary: %+v", firstPage)
 	}
-	_, err = world.WorkItems.UpdateRecord(ctx, workItemActorForAPITest(t, owner), project.ID, late.ID, workitemkit.UpdateRecordTxInput{
+	_, err = world.WorkItems.UpdateRecord(ctx, workItemActorForAPITest(t, owner), project.ID, late.ID, workitemcontract.UpdateRecordTxInput{
 		Revision: late.Revision, AssigneeIDs: []string{replacement.MemberID},
 	})
 	must(t, err)
@@ -245,9 +245,9 @@ func TestAutomationCollectionNotificationsOnPostgres(t *testing.T) {
 			t.Fatalf("separate work items were not kept separate in the inbox: %+v", originalInbox)
 		}
 	}
-	runs, err = world.Automation.ListAutomationRuns(ctx, automationActorForAPITest(t, owner), project.ID, ruleID, automationkit.RecordPageQuery{Limit: 100})
+	runs, err = world.Automation.ListAutomationRuns(ctx, automationActorForAPITest(t, owner), project.ID, ruleID, automationcontract.RecordPageQuery{Limit: 100})
 	must(t, err)
-	if len(runs.Items) != done.MatchedCount || !slices.ContainsFunc(runs.Items, func(run automationkit.AutomationRun) bool {
+	if len(runs.Items) != done.MatchedCount || !slices.ContainsFunc(runs.Items, func(run automationcontract.AutomationRun) bool {
 		return run.SourceRecordID == unassigned.ID && run.Status == "skipped" && run.ReasonCode == noRecipients
 	}) {
 		t.Fatalf("collection receipt did not agree with preview's skip reason: %+v", runs.Items)

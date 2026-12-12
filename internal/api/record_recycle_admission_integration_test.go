@@ -2,18 +2,18 @@ package api_test
 
 import (
 	"net/http"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/identitycontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	domainworkitem "ones.local/backend/internal/domain/workitem"
-	"ones.local/backend/internal/identitycontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 	"reflect"
 	"testing"
 
-	"ones.local/backend/internal/testworld/workitemfixture"
+	"ones.local/backend/internal/tools/testworld/workitemfixture"
 )
 
 func TestRecordRecycleAdmissionIgnoresHiddenTypePoliciesOnPostgres(t *testing.T) {
@@ -43,12 +43,12 @@ func TestRecordRecycleAdmissionIgnoresHiddenTypePoliciesOnPostgres(t *testing.T)
 	_, err = world.Definition.SetProjectMember(ctx, definitionActorForAPITest(t, admin), project.ID, editor.MemberID, "editor")
 	must(t, err)
 
-	hidden, err := createAPITestRecord(t, world.WorkItems, ctx, admin, project.ID, workitemkit.CreateWorkItemInput{TypeID: privateType, Title: "受限回收项"}, "")
+	hidden, err := createAPITestRecord(t, world.WorkItems, ctx, admin, project.ID, workitemcontract.CreateWorkItemInput{TypeID: privateType, Title: "受限回收项"}, "")
 	must(t, err)
 	_, err = world.WorkItems.Record(ctx, workItemActorForAPITest(t, editor), project.ID, hidden.ID)
 	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
 	must(t, world.WorkItems.DeleteRecord(ctx, workItemActorForAPITest(t, admin), project.ID, hidden.ID, lifecycleFixtureRevision(t, world, admin, project.ID, hidden.ID)))
-	visible, err := createAPITestRecord(t, world.WorkItems, ctx, admin, project.ID, workitemkit.CreateWorkItemInput{TypeID: "delivery", Title: "可见工作项"}, "")
+	visible, err := createAPITestRecord(t, world.WorkItems, ctx, admin, project.ID, workitemcontract.CreateWorkItemInput{TypeID: "delivery", Title: "可见工作项"}, "")
 	must(t, err)
 	visibleRevision := lifecycleFixtureRevision(t, world, editor, project.ID, visible.ID)
 	config, err := world.Definition.Config(ctx, definitionActorForAPITest(t, admin), project.ID)
@@ -56,7 +56,7 @@ func TestRecordRecycleAdmissionIgnoresHiddenTypePoliciesOnPostgres(t *testing.T)
 	recoverRequest := batchRecycleInput(t, world, editor, project.ID, "recover", config.Revision, hidden)
 	read := func() (workitemfixture.RecordRecycleBinPage, domainworkitem.RecordBatchLifecyclePreview) {
 		t.Helper()
-		page, err := world.WorkItems.RecordRecycleBin(ctx, workItemActorForAPITest(t, editor), project.ID, workitemkit.RecordPageQuery{})
+		page, err := world.WorkItems.RecordRecycleBin(ctx, workItemActorForAPITest(t, editor), project.ID, workitemcontract.RecordPageQuery{})
 		must(t, err)
 		if len(page.Items) != 0 || page.NextCursor != "" {
 			t.Fatalf("a protected row appeared in the editor's recycle list: %+v", page)
@@ -83,7 +83,7 @@ func TestRecordRecycleAdmissionIgnoresHiddenTypePoliciesOnPostgres(t *testing.T)
 	if !reflect.DeepEqual(afterPage, beforePage) || !reflect.DeepEqual(afterPreview, beforePreview) {
 		t.Fatalf("a hidden type policy changed the public recycle response: %+v / %+v", afterPage, afterPreview)
 	}
-	adminPage, err := world.WorkItems.RecordRecycleBin(ctx, workItemActorForAPITest(t, admin), project.ID, workitemkit.RecordPageQuery{})
+	adminPage, err := world.WorkItems.RecordRecycleBin(ctx, workItemActorForAPITest(t, admin), project.ID, workitemcontract.RecordPageQuery{})
 	must(t, err)
 	if len(adminPage.Items) != 1 || adminPage.Items[0].ID != hidden.ID {
 		t.Fatalf("the authorized administrator cannot see the tombstone: %+v", adminPage)

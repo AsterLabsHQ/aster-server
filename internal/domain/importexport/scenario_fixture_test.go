@@ -5,18 +5,18 @@ import (
 	"os"
 	"testing"
 
-	"ones.local/backend/internal/authz"
-	"ones.local/backend/internal/automationkit"
-	"ones.local/backend/internal/crossspacekit"
-	"ones.local/backend/internal/definitionkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/automationcontract"
+	"ones.local/backend/internal/contracts/crossspacecontract"
+	"ones.local/backend/internal/contracts/definitioncontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/importexport"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/openplatformfixture"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/testworld/workitemqueryfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/kernel/authz"
+	"ones.local/backend/internal/kernel/configmodel"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/openplatformfixture"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
+	"ones.local/backend/internal/tools/testworld/workitemqueryfixture"
 )
 
 func TestMain(m *testing.M) {
@@ -46,17 +46,17 @@ func importExportActorForTest(t *testing.T, actor testworld.Actor) importexport.
 	return importexport.Actor{Subject: subject, Bearer: bearer, RequestID: actor.RequestID}
 }
 
-func workItemActor(actor testworld.Actor) workitemkit.Actor {
-	return workitemkit.Actor{Subject: testSubject(actor), Bearer: testBearer(actor), RequestID: actor.RequestID}
+func workItemActor(actor testworld.Actor) workitemcontract.Actor {
+	return workitemcontract.Actor{Subject: testSubject(actor), Bearer: testBearer(actor), RequestID: actor.RequestID}
 }
 
-func automationActor(actor testworld.Actor) automationkit.Actor {
-	return automationkit.Actor{TenantID: actor.TenantID, MemberID: actor.MemberID, AppID: actor.AppID,
+func automationActor(actor testworld.Actor) automationcontract.Actor {
+	return automationcontract.Actor{TenantID: actor.TenantID, MemberID: actor.MemberID, AppID: actor.AppID,
 		InstallationID: actor.InstallationID, RequestID: actor.RequestID, TokenDigest: testBearer(actor).TokenDigest()}
 }
 
-func crossSpaceActor(actor testworld.Actor) crossspacekit.Actor {
-	return crossspacekit.Actor{TenantID: actor.TenantID, MemberID: actor.MemberID, AppID: actor.AppID,
+func crossSpaceActor(actor testworld.Actor) crossspacecontract.Actor {
+	return crossspacecontract.Actor{TenantID: actor.TenantID, MemberID: actor.MemberID, AppID: actor.AppID,
 		InstallationID: actor.InstallationID, RequestID: actor.RequestID, TokenDigest: testBearer(actor).TokenDigest()}
 }
 
@@ -93,7 +93,7 @@ func issueEventTestPrincipal(t *testing.T, world *projectfixture.World, credenti
 	return actor
 }
 
-func installLinkTestApplication(t *testing.T, world *projectfixture.World, owner testworld.Actor, project definitionkit.Project,
+func installLinkTestApplication(t *testing.T, world *projectfixture.World, owner testworld.Actor, project definitioncontract.Project,
 	name, role string, scopes []string,
 ) openplatformfixture.ApplicationInstallationCredential {
 	t.Helper()
@@ -118,7 +118,7 @@ func workItemQueryCaller(actor testworld.Actor) workitemqueryfixture.Caller {
 	return workitemqueryfixture.MemberCaller(testSubject(actor))
 }
 
-func lifecycleFixtureRevision(t *testing.T, world *projectfixture.World, actor testworld.Actor, projectID, recordID string) workitemkit.WorkItemRevision {
+func lifecycleFixtureRevision(t *testing.T, world *projectfixture.World, actor testworld.Actor, projectID, recordID string) workitemcontract.WorkItemRevision {
 	t.Helper()
 	ctx := t.Context()
 	current, err := world.WorkItems.Record(ctx, workItemActor(actor), projectID, recordID)
@@ -131,7 +131,7 @@ func lifecycleFixtureRevision(t *testing.T, world *projectfixture.World, actor t
 
 	var cursor string
 	for {
-		page, err := world.WorkItems.ArchivedRecords(ctx, workItemActor(actor), projectID, workitemkit.RecordPageQuery{Cursor: cursor})
+		page, err := world.WorkItems.ArchivedRecords(ctx, workItemActor(actor), projectID, workitemcontract.RecordPageQuery{Cursor: cursor})
 		must(t, err)
 		for _, record := range page.Items {
 			if record.ID == recordID {
@@ -148,7 +148,7 @@ func lifecycleFixtureRevision(t *testing.T, world *projectfixture.World, actor t
 	}
 }
 
-func createApplicationImportProject(t *testing.T, world *projectfixture.World, owner testworld.Actor, name string) definitionkit.Project {
+func createApplicationImportProject(t *testing.T, world *projectfixture.World, owner testworld.Actor, name string) definitioncontract.Project {
 	t.Helper()
 	ctx := t.Context()
 	actor := definitionActorForTest(owner)

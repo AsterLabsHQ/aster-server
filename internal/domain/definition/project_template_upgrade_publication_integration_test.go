@@ -4,13 +4,13 @@ import (
 	"net/http"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/definitioncontract"
+	"ones.local/backend/internal/contracts/viewscontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/viewskit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestProjectTemplateUpgradeOrdinaryDraftPublicationOnPostgres(t *testing.T) {
@@ -33,7 +33,7 @@ func TestProjectTemplateUpgradeOrdinaryDraftPublicationOnPostgres(t *testing.T) 
 	must(t, err)
 	first, err := repo.Definition.PublishTemplateDraft(ctx, definitionActorForTest(owner), template.ID, configmodel.PublishProjectTemplateDraftInput{DraftRevision: firstDraft.DraftRevision})
 	must(t, err)
-	projects := make([]definitionkit.Project, 0, 2)
+	projects := make([]definitioncontract.Project, 0, 2)
 	for _, name := range []string{"确认升级", "担心共享视图变化"} {
 		project, err := repo.Definition.CreateProject(ctx, definitionActorForTest(owner), configmodel.CreateProjectInput{Name: name, SpaceID: space.ID, TemplateID: template.ID})
 		must(t, err)
@@ -123,7 +123,7 @@ func TestProjectTemplateUpgradeOrdinaryDraftPublicationOnPostgres(t *testing.T) 
 	must(t, err)
 	update := savedViews[0].ViewInput
 	update.Name = "项目自行修改了队列"
-	_, err = repo.Views.UpdateView(ctx, viewActor(owner), project.ID, savedViews[0].ID, viewskit.ProjectViewEditInput{ViewInput: update, Revision: savedViews[0].SettingsRevision})
+	_, err = repo.Views.UpdateView(ctx, viewActor(owner), project.ID, savedViews[0].ID, viewscontract.ProjectViewEditInput{ViewInput: update, Revision: savedViews[0].SettingsRevision})
 	must(t, err)
 	_, err = repo.Definition.PublishProjectDefinitionDraft(ctx, definitionActorForTest(owner), project.ID, configmodel.PublishProjectDefinitionDraftInput{
 		Revision: draft.Revision, BaseProjectRevision: draft.BaseProjectRevision, PreviewHash: projectPreview.PreviewHash,

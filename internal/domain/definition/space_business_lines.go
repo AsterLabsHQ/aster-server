@@ -7,13 +7,13 @@ import (
 	"errors"
 	"slices"
 
-	"ones.local/backend/internal/definitionkit"
+	"ones.local/backend/internal/contracts/definitioncontract"
 	"ones.local/backend/internal/platform/errs"
 )
 
-type BusinessLineDefinition = definitionkit.BusinessLineDefinition
-type BusinessLine = definitionkit.BusinessLine
-type BusinessLineDirectory = definitionkit.BusinessLineDirectory
+type BusinessLineDefinition = definitioncontract.BusinessLineDefinition
+type BusinessLine = definitioncontract.BusinessLine
+type BusinessLineDirectory = definitioncontract.BusinessLineDirectory
 
 // ProjectBusinessLineAccess checks the current project's read authorization in the directory's transaction.
 type ProjectBusinessLineAccess func(context.Context, *sql.Tx, Actor, string) error
@@ -59,7 +59,7 @@ func (s *Service) ReplaceSpaceBusinessLines(ctx context.Context, actor Actor, sp
 	if input.Revision < 0 || input.Items == nil {
 		return BusinessLineDirectory{}, invalidBusinessLineDirectory("请提供有效的目录修订号及完整的业务线列表")
 	}
-	items, err := definitionkit.ProjectBusinessLineTree(input.Items)
+	items, err := definitioncontract.ProjectBusinessLineTree(input.Items)
 	if err != nil {
 		return BusinessLineDirectory{}, err
 	}
@@ -143,7 +143,7 @@ func readBusinessLineDirectory(ctx context.Context, tx *sql.Tx, tenantID, spaceI
 	if err != nil {
 		return BusinessLineDirectory{}, err
 	}
-	result.Items, err = definitionkit.ProjectBusinessLineTree(definitions)
+	result.Items, err = definitioncontract.ProjectBusinessLineTree(definitions)
 	return result, err
 }
 

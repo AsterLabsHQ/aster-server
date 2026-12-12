@@ -10,12 +10,12 @@ import (
 	"net/http"
 	"slices"
 
-	"ones.local/backend/internal/definitionkit/configengine"
-	"ones.local/backend/internal/planningkit"
+	"ones.local/backend/internal/contracts/planningcontract"
+	"ones.local/backend/internal/contracts/searchcontract"
+	"ones.local/backend/internal/contracts/viewscontract"
+	"ones.local/backend/internal/kernel/configengine"
 	platformid "ones.local/backend/internal/platform/id"
 	"ones.local/backend/internal/platform/validate"
-	"ones.local/backend/internal/searchkit"
-	"ones.local/backend/internal/viewskit"
 )
 
 const (
@@ -36,21 +36,21 @@ var (
 	errMissingCrossSpaceWriter         = errors.New("definition service has no cross-space writer")
 )
 
-func (s *Service) requireViewsWriter() (viewskit.Writer, error) {
+func (s *Service) requireViewsWriter() (viewscontract.Writer, error) {
 	if s.viewsWriter == nil {
 		return nil, errMissingViewsWriter
 	}
 	return s.viewsWriter, nil
 }
 
-func (s *Service) requireSearchWriter() (searchkit.Writer, error) {
+func (s *Service) requireSearchWriter() (searchcontract.Writer, error) {
 	if s.searchWriter == nil {
 		return nil, errMissingSearchWriter
 	}
 	return s.searchWriter, nil
 }
 
-func (s *Service) requirePlanningWriter() (planningkit.DateRuleBindingsWriter, error) {
+func (s *Service) requirePlanningWriter() (planningcontract.DateRuleBindingsWriter, error) {
 	if s.planningWriter == nil {
 		return nil, errMissingPlanningWriter
 	}
@@ -190,7 +190,7 @@ func (scope configScope) persist(ctx context.Context, previous, next ProjectConf
 // The project lock and definition publication transaction serialize allocation.
 // Unused keys stay reserved as long as the owning type exists.
 func (scope configScope) persistProjectDetailMetricChartIDs(ctx context.Context, definition ProjectDefinition) error {
-	var entries []viewskit.DetailMetricChartIDEntry
+	var entries []viewscontract.DetailMetricChartIDEntry
 	fields := indexBy(definition.Fields, func(field ProjectField) string { return field.ID })
 	for _, kind := range definition.Types {
 		for _, chart := range kind.DetailMetricCharts {
@@ -198,11 +198,11 @@ func (scope configScope) persistProjectDetailMetricChartIDs(ctx context.Context,
 			if err != nil {
 				return err
 			}
-			entry := viewskit.DetailMetricChartIDEntry{
+			entry := viewscontract.DetailMetricChartIDEntry{
 				TypeID: kind.ID, ChartKey: chart.Key, ID: id,
 				ColumnIDs:    configengine.PanoramaMetricColumnIDs(chart.Query),
-				FilterLabels: viewskit.MetricFilterLabels(chart.Query),
-				Bindings:     viewskit.ColumnBindings{},
+				FilterLabels: viewscontract.MetricFilterLabels(chart.Query),
+				Bindings:     viewscontract.ColumnBindings{},
 			}
 			if len(entry.ColumnIDs) > 0 {
 				// Published field-based charts have exactly one source type.
@@ -219,7 +219,7 @@ func (scope configScope) persistProjectDetailMetricChartIDs(ctx context.Context,
 					for _, option := range field.Options {
 						options[option.ID] = option.Label
 					}
-					entry.Bindings.Set(scope.project, targets[0], column, viewskit.BindColumn(field.ID, field.Kind, options, entry.FilterLabels[column]))
+					entry.Bindings.Set(scope.project, targets[0], column, viewscontract.BindColumn(field.ID, field.Kind, options, entry.FilterLabels[column]))
 				}
 			}
 			entries = append(entries, entry)

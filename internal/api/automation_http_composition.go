@@ -5,11 +5,11 @@ import (
 
 	automationapi "ones.local/backend/internal/api/automation"
 	viewsapi "ones.local/backend/internal/api/views"
-	"ones.local/backend/internal/authz"
-	"ones.local/backend/internal/automationkit"
-	"ones.local/backend/internal/definitionkit/configengine"
+	"ones.local/backend/internal/contracts/automationcontract"
+	"ones.local/backend/internal/contracts/notificationcontract"
 	domain "ones.local/backend/internal/domain/automation"
-	"ones.local/backend/internal/notificationkit"
+	"ones.local/backend/internal/kernel/authz"
+	"ones.local/backend/internal/kernel/configengine"
 )
 
 func automationAuthoringValidation() automationapi.AuthoringValidation {
@@ -20,7 +20,7 @@ func automationAuthoringValidation() automationapi.AuthoringValidation {
 		ValidateIdentifierList:   validatePlanningIdentifierList,
 		DecodeMetricChartRef:     viewsapi.DecodeMetricChartRefJSON,
 		ValidateRecipients:       configengine.ValidateAutomationNotificationRecipients,
-		ValidateNotificationTemplate: func(template *notificationkit.NotificationTemplate) error {
+		ValidateNotificationTemplate: func(template *notificationcontract.NotificationTemplate) error {
 			return configengine.ValidateNotificationTemplate(template.Normalized(), nil, false)
 		},
 	}
@@ -35,35 +35,35 @@ type automationHTTPService struct {
 	service *domain.Service
 }
 
-func automationHTTPActor(subject authz.Subject, requestID string) automationkit.Actor {
-	return automationkit.Actor{TenantID: subject.TenantID(), MemberID: subject.MemberID(), RequestID: requestID}
+func automationHTTPActor(subject authz.Subject, requestID string) automationcontract.Actor {
+	return automationcontract.Actor{TenantID: subject.TenantID(), MemberID: subject.MemberID(), RequestID: requestID}
 }
 
-func (s automationHTTPService) ListProjectAutomationTemplates(ctx context.Context, subject authz.Subject, requestID string, projectID string) (automationkit.ProjectAutomationTemplateCatalog, error) {
+func (s automationHTTPService) ListProjectAutomationTemplates(ctx context.Context, subject authz.Subject, requestID string, projectID string) (automationcontract.ProjectAutomationTemplateCatalog, error) {
 	return s.service.ListProjectAutomationTemplates(ctx, automationHTTPActor(subject, requestID), projectID)
 }
 
-func (s automationHTTPService) ListProjectAutomationExecutors(ctx context.Context, subject authz.Subject, requestID string, projectID string) ([]automationkit.ProjectAutomationExecutor, error) {
+func (s automationHTTPService) ListProjectAutomationExecutors(ctx context.Context, subject authz.Subject, requestID string, projectID string) ([]automationcontract.ProjectAutomationExecutor, error) {
 	return s.service.ListProjectAutomationExecutors(ctx, automationHTTPActor(subject, requestID), projectID)
 }
 
-func (s automationHTTPService) ActivateProjectAutomationTemplate(ctx context.Context, subject authz.Subject, requestID string, projectID, presetID string, input automationkit.ActivateProjectAutomationTemplateInput) (automationkit.AutomationRule, error) {
+func (s automationHTTPService) ActivateProjectAutomationTemplate(ctx context.Context, subject authz.Subject, requestID string, projectID, presetID string, input automationcontract.ActivateProjectAutomationTemplateInput) (automationcontract.AutomationRule, error) {
 	return s.service.ActivateProjectAutomationTemplate(ctx, automationHTTPActor(subject, requestID), projectID, presetID, input)
 }
 
-func (s automationHTTPService) ListAutomationRules(ctx context.Context, subject authz.Subject, requestID string, projectID string) ([]automationkit.AutomationRule, error) {
+func (s automationHTTPService) ListAutomationRules(ctx context.Context, subject authz.Subject, requestID string, projectID string) ([]automationcontract.AutomationRule, error) {
 	return s.service.ListAutomationRules(ctx, automationHTTPActor(subject, requestID), projectID)
 }
 
-func (s automationHTTPService) GetAutomationRule(ctx context.Context, subject authz.Subject, requestID string, projectID, ruleID string) (automationkit.AutomationRule, error) {
+func (s automationHTTPService) GetAutomationRule(ctx context.Context, subject authz.Subject, requestID string, projectID, ruleID string) (automationcontract.AutomationRule, error) {
 	return s.service.GetAutomationRule(ctx, automationHTTPActor(subject, requestID), projectID, ruleID)
 }
 
-func (s automationHTTPService) GetAutomationRuleRevision(ctx context.Context, subject authz.Subject, requestID string, projectID, ruleID string, revision int64) (automationkit.AutomationRule, error) {
+func (s automationHTTPService) GetAutomationRuleRevision(ctx context.Context, subject authz.Subject, requestID string, projectID, ruleID string, revision int64) (automationcontract.AutomationRule, error) {
 	return s.service.GetAutomationRuleRevision(ctx, automationHTTPActor(subject, requestID), projectID, ruleID, revision)
 }
 
-func (s automationHTTPService) PutAutomationRule(ctx context.Context, subject authz.Subject, requestID string, projectID, ruleID string, input automationkit.AutomationRuleInput) (automationkit.AutomationRule, error) {
+func (s automationHTTPService) PutAutomationRule(ctx context.Context, subject authz.Subject, requestID string, projectID, ruleID string, input automationcontract.AutomationRuleInput) (automationcontract.AutomationRule, error) {
 	return s.service.PutAutomationRule(ctx, automationHTTPActor(subject, requestID), projectID, ruleID, input)
 }
 
@@ -71,22 +71,22 @@ func (s automationHTTPService) DeleteAutomationRule(ctx context.Context, subject
 	return s.service.DeleteAutomationRule(ctx, automationHTTPActor(subject, requestID), projectID, ruleID, expectedRevision)
 }
 
-func (s automationHTTPService) PauseAutomationRule(ctx context.Context, subject authz.Subject, requestID string, projectID, ruleID string, expectedRevision int64) (automationkit.AutomationRule, error) {
+func (s automationHTTPService) PauseAutomationRule(ctx context.Context, subject authz.Subject, requestID string, projectID, ruleID string, expectedRevision int64) (automationcontract.AutomationRule, error) {
 	return s.service.PauseAutomationRule(ctx, automationHTTPActor(subject, requestID), projectID, ruleID, expectedRevision)
 }
 
-func (s automationHTTPService) PreviewAutomationRule(ctx context.Context, subject authz.Subject, requestID string, projectID, ruleID string, input automationkit.AutomationPreviewInput) (automationkit.AutomationPreview, error) {
+func (s automationHTTPService) PreviewAutomationRule(ctx context.Context, subject authz.Subject, requestID string, projectID, ruleID string, input automationcontract.AutomationPreviewInput) (automationcontract.AutomationPreview, error) {
 	return s.service.PreviewAutomationRule(ctx, automationHTTPActor(subject, requestID), projectID, ruleID, input)
 }
 
-func (s automationHTTPService) ListAutomationRuns(ctx context.Context, subject authz.Subject, requestID string, projectID, ruleID string, input automationkit.RecordPageQuery) (automationkit.AutomationRunPage, error) {
+func (s automationHTTPService) ListAutomationRuns(ctx context.Context, subject authz.Subject, requestID string, projectID, ruleID string, input automationcontract.RecordPageQuery) (automationcontract.AutomationRunPage, error) {
 	return s.service.ListAutomationRuns(ctx, automationHTTPActor(subject, requestID), projectID, ruleID, input)
 }
 
-func (s automationHTTPService) PreviewAutomationCollection(ctx context.Context, subject authz.Subject, requestID string, projectID, ruleID string, expectedRevision *int64) (automationkit.AutomationCollectionPreview, error) {
+func (s automationHTTPService) PreviewAutomationCollection(ctx context.Context, subject authz.Subject, requestID string, projectID, ruleID string, expectedRevision *int64) (automationcontract.AutomationCollectionPreview, error) {
 	return s.service.PreviewAutomationCollection(ctx, automationHTTPActor(subject, requestID), projectID, ruleID, expectedRevision)
 }
 
-func (s automationHTTPService) ListAutomationCollectionBatches(ctx context.Context, subject authz.Subject, requestID string, projectID, ruleID string, input automationkit.RecordPageQuery) (automationkit.AutomationCollectionBatchPage, error) {
+func (s automationHTTPService) ListAutomationCollectionBatches(ctx context.Context, subject authz.Subject, requestID string, projectID, ruleID string, input automationcontract.RecordPageQuery) (automationcontract.AutomationCollectionBatchPage, error) {
 	return s.service.ListAutomationCollectionBatches(ctx, automationHTTPActor(subject, requestID), projectID, ruleID, input)
 }

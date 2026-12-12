@@ -7,11 +7,11 @@ import (
 	"strings"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	queryworkitem "ones.local/backend/internal/app/query/workitem"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	domainimportexport "ones.local/backend/internal/domain/importexport"
-	queryworkitem "ones.local/backend/internal/query/workitem"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/kernel/configmodel"
+	"ones.local/backend/internal/tools/testworld"
 )
 
 func publishAuthzImportRelations(t *testing.T, world authzWorkItemWorld, relations ...configmodel.Relation) {
@@ -100,7 +100,7 @@ func TestAuthorizationImportPreviewBoundedRelationNoninterferenceOnPostgres(t *t
 		}
 	})
 	visibleBefore := captureAuthzWorld(t, "visible export before protected occupancy", visible, http.StatusOK, 1)
-	for _, link := range []workitemkit.Link{
+	for _, link := range []workitemcontract.Link{
 		{RelationID: sourceCap, SourceID: anchor.ID, TargetID: hidden.ID},
 		{RelationID: targetCap, SourceID: hidden.ID, TargetID: anchor.ID},
 	} {
@@ -124,14 +124,14 @@ func TestAuthorizationImportPreviewHierarchyNoninterferenceOnPostgres(t *testing
 	})
 	parent := world.ticket("共同可见父项", "", "1", false)
 	projectPath := "/open/v1/projects/" + world.project.ID
-	var last workitemkit.Record
+	var last workitemcontract.Record
 	// Make a nine-edge chain. The two worlds differ only by its final
 	// attachment to the shared parent, so that its depth becomes ten.
 	for i := range 10 {
 		next := world.ticket("隐私祖先", "", fmt.Sprint(i), true)
 		if i > 0 {
 			world.http.request(http.MethodPost, projectPath+"/links", world.owner,
-				workitemkit.Link{RelationID: hierarchy, SourceID: last.ID, TargetID: next.ID}, http.StatusCreated)
+				workitemcontract.Link{RelationID: hierarchy, SourceID: last.ID, TargetID: next.ID}, http.StatusCreated)
 		}
 		last = next
 	}
@@ -158,7 +158,7 @@ func TestAuthorizationImportPreviewHierarchyNoninterferenceOnPostgres(t *testing
 	})
 	visibleBefore := captureAuthzWorld(t, "visible export before hidden ancestry", visible, http.StatusOK, 1)
 	world.http.request(http.MethodPost, projectPath+"/links", world.owner,
-		workitemkit.Link{RelationID: hierarchy, SourceID: last.ID, TargetID: parent.ID}, http.StatusCreated)
+		workitemcontract.Link{RelationID: hierarchy, SourceID: last.ID, TargetID: parent.ID}, http.StatusCreated)
 	if err := testworld.Equal(visibleBefore, captureAuthzWorld(t, "visible export after hidden ancestry", visible, http.StatusOK, 1)); err != nil {
 		t.Fatalf("hierarchy setup changed the visible export: %v", err)
 	}

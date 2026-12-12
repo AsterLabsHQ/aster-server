@@ -4,13 +4,13 @@ import (
 	"net/http"
 	"testing"
 
-	"ones.local/backend/internal/crossspacekit"
-	"ones.local/backend/internal/definitionkit/configmodel"
-	"ones.local/backend/internal/identitycontract"
+	"ones.local/backend/internal/contracts/crossspacecontract"
+	"ones.local/backend/internal/contracts/identitycontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestCrossSpaceRelationTypeLifecycleOnPostgres(t *testing.T) {
@@ -70,10 +70,10 @@ func TestCrossSpaceRelationTypeLifecycleOnPostgres(t *testing.T) {
 		must(t, err)
 	}
 
-	input := crossspacekit.CreateCrossSpaceRelationInput{
+	input := crossspacecontract.CreateCrossSpaceRelationInput{
 		Name: "关联交付缺陷", ReverseName: "关联研发需求",
-		Source: crossspacekit.CrossSpaceRelationEndpoint{SpaceID: source.ID, ProjectID: sourceProject.ID, TypeID: "requirement"},
-		Target: crossspacekit.CrossSpaceRelationEndpoint{SpaceID: target.ID, ProjectID: targetProject.ID, TypeID: "bug", WorkflowIDs: []string{"regular"}},
+		Source: crossspacecontract.CrossSpaceRelationEndpoint{SpaceID: source.ID, ProjectID: sourceProject.ID, TypeID: "requirement"},
+		Target: crossspacecontract.CrossSpaceRelationEndpoint{SpaceID: target.ID, ProjectID: targetProject.ID, TypeID: "bug", WorkflowIDs: []string{"regular"}},
 	}
 	first, err := crossSpace.CreateCrossSpaceRelation(ctx, crossSpaceActor(sourceAdmin), source.ID, input)
 	must(t, err)

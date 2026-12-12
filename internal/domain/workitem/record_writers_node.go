@@ -7,14 +7,16 @@ import (
 	"errors"
 	"time"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
-	"ones.local/backend/internal/planningkit"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/contracts/planningcontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 )
 
 // recordNodeWriter owns record_node_attempts snapshots and
 // record_node_assignees sets.
-type recordNodeWriter struct{ nodeStarts planningkit.NodeStartWriter }
+type recordNodeWriter struct {
+	nodeStarts planningcontract.NodeStartWriter
+}
 
 // The locked project serializes node commands. Only changed attempts are rewritten;
 // inserting a later attempt never removes or reorders the earlier ones.
@@ -101,7 +103,7 @@ func (recordNodeWriter) ClearRecordNodeAssigneesTx(ctx context.Context, tx *sql.
 // record_node_intent_items payload.
 type recordNodeIntentWriter struct{}
 
-func (recordNodeIntentWriter) InsertNodeIntentTx(ctx context.Context, tx *sql.Tx, row workitemkit.NodeIntentRow) (time.Time, time.Time, error) {
+func (recordNodeIntentWriter) InsertNodeIntentTx(ctx context.Context, tx *sql.Tx, row workitemcontract.NodeIntentRow) (time.Time, time.Time, error) {
 	var acceptedAt time.Time
 	var expiresAt sql.NullTime
 	err := tx.QueryRowContext(ctx, `WITH admission AS (SELECT clock_timestamp() accepted_at)
@@ -169,7 +171,7 @@ func (recordNodeIntentWriter) InsertNodeIntentItemsTx(ctx context.Context, tx *s
 
 // A newly accepted opinion supersedes this member's earlier single
 // opinion as part of the same admission. Replays cannot reverse it.
-func (recordNodeIntentWriter) SupersedeSingleNodeConsentTx(ctx context.Context, tx *sql.Tx, input workitemkit.NodeConsentSupersession) error {
+func (recordNodeIntentWriter) SupersedeSingleNodeConsentTx(ctx context.Context, tx *sql.Tx, input workitemcontract.NodeConsentSupersession) error {
 	_, err := tx.ExecContext(ctx, `WITH superseded AS (
         UPDATE record_node_intents intent SET state='revoked',next_attempt_at=NULL,
             finished_at=clock_timestamp(),diagnostic_code='superseded'
@@ -202,7 +204,7 @@ func (recordNodeIntentWriter) ClearNodeIntentPayloadTx(ctx context.Context, tx *
 	return err
 }
 
-func (writer recordNodeIntentWriter) PersistNodeIntentOutcomeTx(ctx context.Context, tx *sql.Tx, outcome workitemkit.NodeIntentOutcome) error {
+func (writer recordNodeIntentWriter) PersistNodeIntentOutcomeTx(ctx context.Context, tx *sql.Tx, outcome workitemcontract.NodeIntentOutcome) error {
 	result, err := tx.ExecContext(ctx, `UPDATE record_node_intents
         SET state=$4, diagnostic_code=NULLIF($5,''), failures=$6,
             next_attempt_at=CASE WHEN $4='pending' THEN LEAST(expires_at,clock_timestamp()+make_interval(secs=>$7)) END,
@@ -229,7 +231,7 @@ func (writer recordNodeIntentWriter) PersistNodeIntentOutcomeTx(ctx context.Cont
 // record_workflow_migrations receipts.
 type recordWorkflowMigrationWriter struct{ effects RecordWriteCollaborators }
 
-func (writer recordWorkflowMigrationWriter) RepinRecordWorkflowTx(ctx context.Context, tx *sql.Tx, row workitemkit.RecordWorkflowMigrationRow) (string, error) {
+func (writer recordWorkflowMigrationWriter) RepinRecordWorkflowTx(ctx context.Context, tx *sql.Tx, row workitemcontract.RecordWorkflowMigrationRow) (string, error) {
 	var sourceWorkflowID string
 	var pinChanged bool
 	result := tx.QueryRowContext(ctx, `WITH previous AS MATERIALIZED (
@@ -254,7 +256,7 @@ func (writer recordWorkflowMigrationWriter) RepinRecordWorkflowTx(ctx context.Co
 	return sourceWorkflowID, writer.effects.refreshRecordEffects(ctx, tx, row.TenantID, row.ProjectID, row.RecordID, pinChanged, false)
 }
 
-func (recordWorkflowMigrationWriter) InsertRecordWorkflowMigrationTx(ctx context.Context, tx *sql.Tx, row workitemkit.RecordWorkflowMigrationRow, sourceWorkflowID string) error {
+func (recordWorkflowMigrationWriter) InsertRecordWorkflowMigrationTx(ctx context.Context, tx *sql.Tx, row workitemcontract.RecordWorkflowMigrationRow, sourceWorkflowID string) error {
 	_, err := tx.ExecContext(ctx, `INSERT INTO record_workflow_migrations
 		(tenant_id, project_id, record_id, id, type_id, record_revision, source_config_revision, target_config_revision,
 		 source_workflow_id, target_workflow_id, source_status_id, target_status_id, actor_member_id, details)
@@ -266,30 +268,32 @@ func (recordWorkflowMigrationWriter) InsertRecordWorkflowMigrationTx(ctx context
 
 // recordNodeReader exposes transaction-bound reads of pinned node flows,
 // attempts, assignees, role defaults, and business-line node grants owned by workitem.
-type recordNodeReader struct{ nodeStarts planningkit.NodeStartWriter }
+type recordNodeReader struct {
+	nodeStarts planningcontract.NodeStartWriter
+}
 
 // NodeReader exposes transaction-bound node state reads and scoped persistence.
-func NodeReader(nodeStarts planningkit.NodeStartWriter) workitemkit.RecordNodeReader {
+func NodeReader(nodeStarts planningcontract.NodeStartWriter) workitemcontract.RecordNodeReader {
 	return recordNodeReader{nodeStarts: nodeStarts}
 }
 
-func (recordNodeReader) RecordNodeFlowTx(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string) (*workitemkit.RecordFlowSnapshot, error) {
+func (recordNodeReader) RecordNodeFlowTx(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string) (*workitemcontract.RecordFlowSnapshot, error) {
 	return recordNodeFlow(ctx, tx, tenantID, projectID, recordID)
 }
 
-func (recordNodeReader) LoadRequiredRecordNodeFlowTx(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string) (workitemkit.RecordFlowSnapshot, workitemkit.RecordNodeState, error) {
+func (recordNodeReader) LoadRequiredRecordNodeFlowTx(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string) (workitemcontract.RecordFlowSnapshot, workitemcontract.RecordNodeState, error) {
 	return loadRequiredRecordNodeFlow(ctx, tx, tenantID, projectID, recordID)
 }
 
-func (recordNodeReader) LoadRecordNodeStateTx(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string, nodes []configmodel.ProjectWorkflowNode) (workitemkit.RecordNodeState, error) {
+func (recordNodeReader) LoadRecordNodeStateTx(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string, nodes []configmodel.ProjectWorkflowNode) (workitemcontract.RecordNodeState, error) {
 	return loadRecordNodeState(ctx, tx, tenantID, projectID, recordID, nodes)
 }
 
-func (recordNodeReader) LoadActiveRecordNodeAttemptsTx(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string) (workitemkit.RecordNodeState, error) {
+func (recordNodeReader) LoadActiveRecordNodeAttemptsTx(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string) (workitemcontract.RecordNodeState, error) {
 	return loadActiveRecordNodeAttempts(ctx, tx, tenantID, projectID, recordID)
 }
 
-func (reader recordNodeReader) SaveRecordNodeStateTx(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string, state workitemkit.RecordNodeState) error {
+func (reader recordNodeReader) SaveRecordNodeStateTx(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string, state workitemcontract.RecordNodeState) error {
 	return saveRecordNodeState(ctx, tx, reader.nodeStarts, tenantID, projectID, recordID, state)
 }
 
@@ -309,7 +313,7 @@ func (recordNodeReader) ResolveRecordNodeAssigneesTx(ctx context.Context, tx *sq
 	return resolveRecordNodeAssigneesWithReady(ctx, tx, tenantID, projectID, recordID, roles, node, explicit)
 }
 
-func (recordNodeReader) RecordWorkflowMigrationOriginTx(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string) (int64, *workitemkit.RecordFlowSnapshot, error) {
+func (recordNodeReader) RecordWorkflowMigrationOriginTx(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string) (int64, *workitemcontract.RecordFlowSnapshot, error) {
 	return recordWorkflowMigrationOrigin(ctx, tx, tenantID, projectID, recordID)
 }
 
@@ -317,7 +321,7 @@ func (recordNodeReader) ReadHistoricalRecordBusinessLineRoutingKeyTx(ctx context
 	return readHistoricalRecordBusinessLineRoutingKey(ctx, tx, tenantID, projectID, recordID)
 }
 
-func (recordNodeReader) LoadProjectRoleDefaultBindingsTx(ctx context.Context, tx *sql.Tx, tenantID, projectID string) (workitemkit.ProjectRoleDefaultBindings, error) {
+func (recordNodeReader) LoadProjectRoleDefaultBindingsTx(ctx context.Context, tx *sql.Tx, tenantID, projectID string) (workitemcontract.ProjectRoleDefaultBindings, error) {
 	return loadProjectRoleDefaultBindings(ctx, tx, tenantID, projectID)
 }
 
@@ -325,6 +329,6 @@ func (recordNodeReader) ValidateNewFieldMembersTx(ctx context.Context, tx *sql.T
 	return validateNewFieldMembers(ctx, tx, tenantID, projectID, members)
 }
 
-func (recordNodeReader) ResolveBusinessLineNodeGrantTx(ctx context.Context, tx *sql.Tx, access workitemkit.AccessContext, record workitemkit.Record) (string, error) {
+func (recordNodeReader) ResolveBusinessLineNodeGrantTx(ctx context.Context, tx *sql.Tx, access workitemcontract.AccessContext, record workitemcontract.Record) (string, error) {
 	return resolveBusinessLineNodeGrant(ctx, recordAccessFromContext(tx, access), record)
 }

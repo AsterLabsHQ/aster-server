@@ -9,12 +9,12 @@ import (
 	"slices"
 	"strings"
 
-	"ones.local/backend/internal/authzsql"
-	"ones.local/backend/internal/crossspacekit"
-	"ones.local/backend/internal/definitionkit/configmodel"
-	"ones.local/backend/internal/planningkit"
+	"ones.local/backend/internal/contracts/crossspacecontract"
+	"ones.local/backend/internal/contracts/planningcontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/authzsql"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/errs"
-	"ones.local/backend/internal/workitemkit"
 )
 
 const (
@@ -22,7 +22,7 @@ const (
 	formulaFieldKind          = "formula"
 
 	currentPlanDeliverableConclusionPinSQL = `g.conclusion_node_id <> ''
-	AND (r.flow_key,r.flow_config_revision,` + planningkit.RecordWorkflowEpochForRecordSQL + `)
+	AND (r.flow_key,r.flow_config_revision,` + planningcontract.RecordWorkflowEpochForRecordSQL + `)
 		= (g.conclusion_workflow_id,g.conclusion_flow_config_revision,g.conclusion_workflow_epoch)`
 )
 
@@ -175,7 +175,7 @@ func (s *Service) RecordPlanWithOptions(ctx context.Context, actor Actor, projec
 			byID := make(map[string]*Schedule, len(baseline.Rows))
 			for _, baseRow := range baseline.Rows {
 				if baseRow.Schedule != nil {
-					byID[baseRow.ID] = planningkit.CloneSchedule(baseRow.Schedule)
+					byID[baseRow.ID] = planningcontract.CloneSchedule(baseRow.Schedule)
 				}
 			}
 			for i := range rows {
@@ -271,7 +271,7 @@ func planRowsWithVisibleSchedule(rows []RecordPlanRow) []RecordPlanRow {
 	return visible
 }
 
-func projectRecordPlanNodeDateAccess(ctx context.Context, access planAccess, root workitemkit.Record, flow workitemkit.RecordFlowSnapshot, rows []RecordPlanRow) error {
+func projectRecordPlanNodeDateAccess(ctx context.Context, access planAccess, root workitemcontract.Record, flow workitemcontract.RecordFlowSnapshot, rows []RecordPlanRow) error {
 	definitions := indexBy(flow.NodeFlow.Nodes, func(node configmodel.ProjectWorkflowNode) string { return node.ID })
 	var delegated, checkedDelegation bool
 	for i := range rows {
@@ -280,13 +280,13 @@ func projectRecordPlanNodeDateAccess(ctx context.Context, access planAccess, roo
 		if !exists {
 			continue
 		}
-		if node.Completion == workitemkit.AutomaticNodeCompletion {
+		if node.Completion == workitemcontract.AutomaticNodeCompletion {
 			row.nodeScheduleVisible = true
 			row.CanEditActivityDependencies = true
 			continue
 		}
 		allowed := !node.Restricted || access.admin || slices.Contains(row.AssigneeIDs, access.memberID())
-		manualAssignment := !node.Milestone && workitemkit.EffectiveNodeAssigneeMode(node) != workitemkit.NodeAssigneeModeRoleLinked
+		manualAssignment := !node.Milestone && workitemcontract.EffectiveNodeAssigneeMode(node) != workitemcontract.NodeAssigneeModeRoleLinked
 		if node.Restricted && !access.admin && !access.actor.IsApplication() && (!allowed || manualAssignment) {
 			if !checkedDelegation {
 				canManage, err := canManageRestrictedRecordNode(ctx, access, root)
@@ -302,7 +302,7 @@ func projectRecordPlanNodeDateAccess(ctx context.Context, access planAccess, roo
 		row.CanCoverTaskDates = allowed && !node.Milestone
 		row.CanEditMilestoneDue = allowed && node.Milestone
 		row.CanEditDraftAssignees = manualAssignment && !access.actor.IsApplication() &&
-			workitemkit.EditableRecordNodeAssignees(node, root, flow, row.Status, access.admin || delegated)
+			workitemcontract.EditableRecordNodeAssignees(node, root, flow, row.Status, access.admin || delegated)
 	}
 	return nil
 }
@@ -351,7 +351,7 @@ func projectRecordPlanTaskEditAccess(ctx context.Context, access planAccess, row
 	matchGroups := func(groups []string) (bool, error) { return access.matchesGroups(ctx, groups, lockGroups) }
 	for _, item := range metadata {
 		row := &rows[indexes[item.id]]
-		record := workitemkit.Record{AssigneeIDs: row.AssigneeIDs, RoleAssignments: make(map[string][]string, len(item.roles))}
+		record := workitemcontract.Record{AssigneeIDs: row.AssigneeIDs, RoleAssignments: make(map[string][]string, len(item.roles))}
 		for _, role := range item.roles {
 			record.RoleAssignments[role] = []string{access.memberID()}
 		}
@@ -400,12 +400,12 @@ func selectRecordPlanRows(ctx context.Context, access planAccess, rootID string)
 		SELECT status_definition FROM jsonb_array_elements(flow.snapshot->'statuses') AS status_definition
 		WHERE status_definition->>'id'=r.status LIMIT 1
 	) status ON true`, access.tenantID(), access.projectID, rootID,
-		access.memberID(), access.admin, planningkit.MaxRecordPlanDescendants+2)
+		access.memberID(), access.admin, planningcontract.MaxRecordPlanDescendants+2)
 	items, err := scanRows(rows, err, scanRecordPlanRow)
 	if err != nil {
 		return nil, false, err
 	}
-	return items, len(items) > planningkit.MaxRecordPlanDescendants+1, nil
+	return items, len(items) > planningcontract.MaxRecordPlanDescendants+1, nil
 }
 
 func scanRecordPlanRow(row scanner) (RecordPlanRow, error) {
@@ -420,12 +420,12 @@ func scanRecordPlanRow(row scanner) (RecordPlanRow, error) {
 	if err != nil {
 		return RecordPlanRow{}, err
 	}
-	result.ID, result.Kind = planningkit.RecordPlanRowID(result.RecordID), "work_item"
+	result.ID, result.Kind = planningcontract.RecordPlanRowID(result.RecordID), "work_item"
 	if task {
 		result.Kind = "task"
 	}
 	if ownerID.Valid {
-		result.ParentID = planningkit.RecordPlanRowID(ownerID.String)
+		result.ParentID = planningcontract.RecordPlanRowID(ownerID.String)
 	}
 	if minutes.Valid {
 		value := int(minutes.Int32)
@@ -445,12 +445,12 @@ func scanRecordPlanRow(row scanner) (RecordPlanRow, error) {
 		return RecordPlanRow{}, err
 	}
 	for _, dependency := range result.TaskDependencies {
-		result.PredecessorIDs = append(result.PredecessorIDs, planningkit.RecordPlanRowID(dependency.PredecessorID))
+		result.PredecessorIDs = append(result.PredecessorIDs, planningcontract.RecordPlanRowID(dependency.PredecessorID))
 	}
 	return result, nil
 }
 
-func projectRecordPlanActivities(ctx context.Context, access planAccess, root workitemkit.Record, settings RecordPlanSettings) ([]RecordPlanRow, *workitemkit.RecordFlowSnapshot, error) {
+func projectRecordPlanActivities(ctx context.Context, access planAccess, root workitemcontract.Record, settings RecordPlanSettings) ([]RecordPlanRow, *workitemcontract.RecordFlowSnapshot, error) {
 	reader, err := access.requireWorkItemNodeReads()
 	if err != nil {
 		return nil, nil, err
@@ -460,7 +460,7 @@ func projectRecordPlanActivities(ctx context.Context, access planAccess, root wo
 		return nil, nil, err
 	}
 	if flow == nil || flow.NodeFlow == nil {
-		return assembleRecordPlanActivities(root, settings, flow, workitemkit.RecordNodeState{}, nil, nil), flow, nil
+		return assembleRecordPlanActivities(root, settings, flow, workitemcontract.RecordNodeState{}, nil, nil), flow, nil
 	}
 	state, err := reader.LoadRecordNodeStateTx(ctx, access.tx, access.tenantID(), access.projectID, root.ID, flow.NodeFlow.Nodes)
 	if err != nil {
@@ -469,7 +469,7 @@ func projectRecordPlanActivities(ctx context.Context, access planAccess, root wo
 	var explicitAssignees map[string][]string
 	var editors []string
 	if slices.ContainsFunc(flow.NodeFlow.Nodes, func(node configmodel.ProjectWorkflowNode) bool {
-		return node.AssigneeMode == workitemkit.NodeAssigneeModeDirect || node.AssigneeMode == workitemkit.NodeAssigneeModeRoleScope
+		return node.AssigneeMode == workitemcontract.NodeAssigneeModeDirect || node.AssigneeMode == workitemcontract.NodeAssigneeModeRoleScope
 	}) {
 		explicitAssignees, err = reader.LoadRecordNodeAssigneeSetsTx(ctx, access.tx, access.tenantID(), access.projectID, root.ID)
 		if err != nil {
@@ -489,10 +489,10 @@ func projectRecordPlanActivities(ctx context.Context, access planAccess, root wo
 	return assembleRecordPlanActivities(root, settings, flow, state, explicitAssignees, editors), flow, nil
 }
 
-func assembleRecordPlanActivities(root workitemkit.Record, settings RecordPlanSettings, flow *workitemkit.RecordFlowSnapshot,
-	state workitemkit.RecordNodeState, explicitAssignees map[string][]string, editors []string,
+func assembleRecordPlanActivities(root workitemcontract.Record, settings RecordPlanSettings, flow *workitemcontract.RecordFlowSnapshot,
+	state workitemcontract.RecordNodeState, explicitAssignees map[string][]string, editors []string,
 ) []RecordPlanRow {
-	rootKey := planningkit.RecordPlanRowID(root.ID)
+	rootKey := planningcontract.RecordPlanRowID(root.ID)
 	var activities []RecordPlanRow
 	for _, milestone := range settings.Milestones {
 		activities = append(activities, RecordPlanRow{
@@ -505,7 +505,7 @@ func assembleRecordPlanActivities(root workitemkit.Record, settings RecordPlanSe
 		return activities
 	}
 	attempts := state.CurrentAttempts()
-	waiting := workitemkit.RecordNodeWaitingForStart(*flow, state, attempts)
+	waiting := workitemcontract.RecordNodeWaitingForStart(*flow, state, attempts)
 	schedules := indexBy(settings.NodeSchedules, func(item RecordPlanNodeSchedule) string { return item.NodeID })
 	predecessors := make(map[string][]string)
 	nodePrefix := "node:" + root.ID + ":"
@@ -515,7 +515,7 @@ func assembleRecordPlanActivities(root workitemkit.Record, settings RecordPlanSe
 	for _, node := range flow.NodeFlow.Nodes {
 		row := RecordPlanRow{
 			ID: nodePrefix + node.ID, ParentID: rootKey, RecordID: root.ID, NodeID: node.ID,
-			RecordRevision: root.Revision, Kind: "node", Title: node.Name, Status: workitemkit.NodeInactive,
+			RecordRevision: root.Revision, Kind: "node", Title: node.Name, Status: workitemcontract.NodeInactive,
 			BaseDurationWorkdays: node.BaseDurationWorkdays, IsMilestone: node.Milestone,
 		}
 		if item, ok := schedules[node.ID]; ok {
@@ -524,16 +524,16 @@ func assembleRecordPlanActivities(root workitemkit.Record, settings RecordPlanSe
 		if index, ok := attempts[node.ID]; ok {
 			attempt := state.Attempts[index]
 			row.Status = attempt.State
-			if attempt.State != workitemkit.NodeSkipped {
+			if attempt.State != workitemcontract.NodeSkipped {
 				row.ActualStartAt, row.ActualEndAt = &attempt.OpenedAt, attempt.ClosedAt
 			}
 		} else if waiting[node.ID] {
-			row.Status = workitemkit.NodeWaiting
+			row.Status = workitemcontract.NodeWaiting
 		}
 		switch node.AssigneeMode {
-		case workitemkit.NodeAssigneeModeDirect, workitemkit.NodeAssigneeModeRoleScope:
+		case workitemcontract.NodeAssigneeModeDirect, workitemcontract.NodeAssigneeModeRoleScope:
 			if assigned := explicitAssignees[node.ID]; len(assigned) != 0 {
-				row.AssigneeIDs = slices.Sorted(maps.Keys(workitemkit.RecordNodeAssigneesFromEditors(root.RoleAssignments, node, assigned, editors)))
+				row.AssigneeIDs = slices.Sorted(maps.Keys(workitemcontract.RecordNodeAssigneesFromEditors(root.RoleAssignments, node, assigned, editors)))
 			}
 		default:
 			for _, role := range node.RoleIDs {
@@ -550,7 +550,7 @@ func assembleRecordPlanActivities(root workitemkit.Record, settings RecordPlanSe
 }
 
 func orderRecordPlanRows(rootID string, records, extras []RecordPlanRow) []RecordPlanRow {
-	rootKey := planningkit.RecordPlanRowID(rootID)
+	rootKey := planningcontract.RecordPlanRowID(rootID)
 	children := make(map[string][]RecordPlanRow)
 	var root RecordPlanRow
 	for _, record := range records {
@@ -560,10 +560,10 @@ func orderRecordPlanRows(rootID string, records, extras []RecordPlanRow) []Recor
 			children[record.ParentID] = append(children[record.ParentID], record)
 		}
 	}
-	rows := make([]RecordPlanRow, 0, min(len(records), planningkit.MaxRecordPlanDescendants+1)+len(extras))
+	rows := make([]RecordPlanRow, 0, min(len(records), planningcontract.MaxRecordPlanDescendants+1)+len(extras))
 	rows = append(rows, root)
 	rows = append(rows, extras...)
-	remaining := planningkit.MaxRecordPlanDescendants
+	remaining := planningcontract.MaxRecordPlanDescendants
 	var appendChildren func(string)
 	appendChildren = func(parent string) {
 		siblings := children[parent]
@@ -590,7 +590,7 @@ func orderRecordPlanRows(rootID string, records, extras []RecordPlanRow) []Recor
 			return !exists
 		})
 		rows[i].TaskDependencies = slices.DeleteFunc(rows[i].TaskDependencies, func(edge TaskDependency) bool {
-			_, exists := visible[planningkit.RecordPlanRowID(edge.PredecessorID)]
+			_, exists := visible[planningcontract.RecordPlanRowID(edge.PredecessorID)]
 			return !exists
 		})
 	}
@@ -598,13 +598,13 @@ func orderRecordPlanRows(rootID string, records, extras []RecordPlanRow) []Recor
 }
 
 type planDeliverableAnchor struct {
-	record       workitemkit.Record
+	record       workitemcontract.Record
 	config       *configmodel.ProjectPlanDeliverables
 	fieldDefs    map[string]configmodel.Field
 	relationDefs map[string]configmodel.Relation
 }
 
-func loadPlanDeliverableAnchor(ctx context.Context, access planAccess, config *configmodel.ProjectDefinition, root workitemkit.Record, flow *workitemkit.RecordFlowSnapshot, row RecordPlanRow) (planDeliverableAnchor, error) {
+func loadPlanDeliverableAnchor(ctx context.Context, access planAccess, config *configmodel.ProjectDefinition, root workitemcontract.Record, flow *workitemcontract.RecordFlowSnapshot, row RecordPlanRow) (planDeliverableAnchor, error) {
 	var result planDeliverableAnchor
 	if row.Kind != "task" && row.Kind != "node" || row.IsMilestone {
 		return result, nil
@@ -632,7 +632,7 @@ func loadPlanDeliverableAnchor(ctx context.Context, access planAccess, config *c
 		result.config = nil
 		return result, nil
 	}
-	kind, err := workitemkit.ConfiguredProjectType(*config, result.record.TypeID)
+	kind, err := workitemcontract.ConfiguredProjectType(*config, result.record.TypeID)
 	if err != nil {
 		return result, err
 	}
@@ -642,7 +642,7 @@ func loadPlanDeliverableAnchor(ctx context.Context, access planAccess, config *c
 	if result.config == nil {
 		return result, nil
 	}
-	result.fieldDefs = workitemkit.ProjectTypeFields(*config, kind)
+	result.fieldDefs = workitemcontract.ProjectTypeFields(*config, kind)
 	result.relationDefs = indexBy(config.Relations, func(relation configmodel.Relation) string { return relation.ID })
 	return result, nil
 }
@@ -662,7 +662,7 @@ func isUnavailablePlanDeliverable(err error) bool {
 	return errors.As(err, &domain) && (domain.Status == 403 || domain.Status == 404)
 }
 
-func loadVisiblePlanDeliverableTargets(ctx context.Context, access planAccess, anchorID string, port configmodel.ProjectPlanDeliverableRelation) ([]crossspacekit.RecordLinkEndpoint, error) {
+func loadVisiblePlanDeliverableTargets(ctx context.Context, access planAccess, anchorID string, port configmodel.ProjectPlanDeliverableRelation) ([]crossspacecontract.RecordLinkEndpoint, error) {
 	var _qRows *sql.Rows
 	var _qErr error
 	if port.Direction == recordLinkInbound {
@@ -690,15 +690,15 @@ func loadVisiblePlanDeliverableTargets(ctx context.Context, access planAccess, a
 			AND `+authzsql.FieldReadable(authzsql.Table("r"), authzsql.Table("selector"), authzsql.Param(3), authzsql.Param(4))+`)) AND l.relation_id=$6 ORDER BY r.id LIMIT $7`,
 			access.actor.TenantID(), access.projectID, access.memberID(), access.admin, anchorID, port.RelationID, maxPlanDeliverableTargets+1)
 	}
-	return scanRows(_qRows, _qErr, func(row scanner) (crossspacekit.RecordLinkEndpoint, error) {
-		var target crossspacekit.RecordLinkEndpoint
+	return scanRows(_qRows, _qErr, func(row scanner) (crossspacecontract.RecordLinkEndpoint, error) {
+		var target crossspacecontract.RecordLinkEndpoint
 		err := row.Scan(&target.ID, &target.TypeID, &target.Title, &target.Status, &target.Revision)
 		return target, err
 	})
 }
 
-func projectRecordPlanDeliverableOptions(ctx context.Context, access planAccess, revision int64, canEdit bool, root workitemkit.Record,
-	flow *workitemkit.RecordFlowSnapshot, rows []RecordPlanRow,
+func projectRecordPlanDeliverableOptions(ctx context.Context, access planAccess, revision int64, canEdit bool, root workitemcontract.Record,
+	flow *workitemcontract.RecordFlowSnapshot, rows []RecordPlanRow,
 ) error {
 	definition, err := loadProjectDefinitionSnapshot(ctx, access.tx, access.actor.TenantID(), access.projectID, revision)
 	if err != nil {
@@ -809,12 +809,12 @@ func (anchor planDeliverableAnchor) options(ctx context.Context, access planAcce
 	return result, nil
 }
 
-func projectGeneratedPlanDeliverables(ctx context.Context, access planAccess, root workitemkit.Record, flow *workitemkit.RecordFlowSnapshot, rows []RecordPlanRow) error {
+func projectGeneratedPlanDeliverables(ctx context.Context, access planAccess, root workitemcontract.Record, flow *workitemcontract.RecordFlowSnapshot, rows []RecordPlanRow) error {
 	var definitions map[string]configmodel.ProjectWorkflowNode
 	if flow != nil && flow.NodeFlow != nil {
 		definitions = indexBy(flow.NodeFlow.Nodes, func(node configmodel.ProjectWorkflowNode) string { return node.ID })
 	}
-	rowIndexes := make(map[planningkit.PlanActivityEndpoint]int)
+	rowIndexes := make(map[planningcontract.PlanActivityEndpoint]int)
 	sourceIDs := make([]string, 0, len(rows))
 	nodeIDs := make([]string, 0, len(rows))
 	for i, row := range rows {
@@ -830,7 +830,7 @@ func projectGeneratedPlanDeliverables(ctx context.Context, access planAccess, ro
 				return err
 			}
 		}
-		rowIndexes[planningkit.PlanActivityEndpoint{RecordID: row.RecordID, NodeID: row.NodeID}] = i
+		rowIndexes[planningcontract.PlanActivityEndpoint{RecordID: row.RecordID, NodeID: row.NodeID}] = i
 		sourceIDs = append(sourceIDs, row.RecordID)
 		nodeIDs = append(nodeIDs, row.NodeID)
 	}
@@ -838,7 +838,7 @@ func projectGeneratedPlanDeliverables(ctx context.Context, access planAccess, ro
 		return nil
 	}
 	type entry struct {
-		planningkit.PlanActivityEndpoint
+		planningcontract.PlanActivityEndpoint
 		RecordPlanGeneratedDeliverable
 		trimmed             bool
 		visible             bool
@@ -856,7 +856,7 @@ func projectGeneratedPlanDeliverables(ctx context.Context, access planAccess, ro
 			COALESCE(element.conclusion->>'optionId', ''), COALESCE(element_option.definition->>'name', ''),
 			COALESCE(element.conclusion->>'outcome', ''), COALESCE((element.conclusion->>'blocked')::boolean, false)
 		FROM (SELECT r.tenant_id, r.project_id, r.id, selected.node_id, r.config_revision, r.flow_config_revision, r.flow_key,
-			`+planningkit.RecordWorkflowEpochForRecordSQL+` AS workflow_epoch
+			`+planningcontract.RecordWorkflowEpochForRecordSQL+` AS workflow_epoch
 			FROM records r JOIN unnest($3::uuid[],$4::text[]) AS selected(record_id,node_id) ON selected.record_id=r.id
 			WHERE (r.tenant_id,r.project_id)=($1,$2)) source
 		JOIN record_plan_generated_deliverables g ON (g.tenant_id,g.project_id,g.source_id,g.source_node_id)
@@ -968,33 +968,33 @@ func projectGeneratedPlanDeliverables(ctx context.Context, access planAccess, ro
 
 func generatedPlanDeliverableGateState(item RecordPlanGeneratedDeliverable, trimmed, conclusionCompleted bool) string {
 	if trimmed {
-		return planningkit.PlanDeliverableGateTrimmed
+		return planningcontract.PlanDeliverableGateTrimmed
 	}
 	if item.Archived {
-		return planningkit.PlanDeliverableGateUnmet
+		return planningcontract.PlanDeliverableGateUnmet
 	}
 	if item.StatusCategory != "done" {
-		return planningkit.PlanDeliverableGatePending
+		return planningcontract.PlanDeliverableGatePending
 	}
 	if item.RequireConclusion == "" {
-		return planningkit.PlanDeliverableGateSatisfied
+		return planningcontract.PlanDeliverableGateSatisfied
 	}
 	if !conclusionCompleted || item.Conclusion == nil || item.Conclusion.Outcome == "" {
-		return planningkit.PlanDeliverableGatePending
+		return planningcontract.PlanDeliverableGatePending
 	}
 	if planDeliverableConclusionAccepts(item.RequireConclusion, item.Conclusion.Outcome) {
-		return planningkit.PlanDeliverableGateSatisfied
+		return planningcontract.PlanDeliverableGateSatisfied
 	}
-	return planningkit.PlanDeliverableGateUnmet
+	return planningcontract.PlanDeliverableGateUnmet
 }
 
 func summarizeGeneratedPlanDeliverables(row *RecordPlanRow) {
 	total, satisfied, blocking := len(row.GeneratedDeliverables), 0, 0
 	for _, item := range row.GeneratedDeliverables {
 		switch item.GateState {
-		case planningkit.PlanDeliverableGateSatisfied:
+		case planningcontract.PlanDeliverableGateSatisfied:
 			satisfied++
-		case planningkit.PlanDeliverableGatePending, planningkit.PlanDeliverableGateUnmet:
+		case planningcontract.PlanDeliverableGatePending, planningcontract.PlanDeliverableGateUnmet:
 			if item.RequireCompletion {
 				blocking++
 			}

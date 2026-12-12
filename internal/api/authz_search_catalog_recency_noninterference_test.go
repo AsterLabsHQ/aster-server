@@ -6,11 +6,11 @@ import (
 	"testing"
 	"time"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	querysearch "ones.local/backend/internal/app/query/search"
+	"ones.local/backend/internal/contracts/viewscontract"
 	domainsearch "ones.local/backend/internal/domain/search"
-	querysearch "ones.local/backend/internal/query/search"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/viewskit"
+	"ones.local/backend/internal/kernel/configmodel"
+	"ones.local/backend/internal/tools/testworld"
 )
 
 func TestSearchCatalogRecencyIgnoresHiddenViewWritesOnPostgres(t *testing.T) {
@@ -18,14 +18,14 @@ func TestSearchCatalogRecencyIgnoresHiddenViewWritesOnPostgres(t *testing.T) {
 	const term = "目录搜索授权时钟"
 	const panoramaCollection = "/open/v1/panorama-views"
 	viewCollection := "/open/v1/projects/" + world.project.ID + "/views"
-	view := configurationHTTPDecode[viewskit.ProjectViewSettings](world.http, http.MethodPost, viewCollection, world.owner, viewskit.ViewInput{
+	view := configurationHTTPDecode[viewscontract.ProjectViewSettings](world.http, http.MethodPost, viewCollection, world.owner, viewscontract.ViewInput{
 		Name: term + " 项目视图", Visibility: "shared", TypeID: "ticket-world", Mode: "list",
 		Columns: &[]string{"rank-world"},
 	}, http.StatusCreated)
-	visibleSource := viewskit.PanoramaViewSource{ProjectID: world.project.ID, TypeID: "ticket-world"}
-	panorama := configurationHTTPDecode[authzPanoramaSettings](world.http, http.MethodPost, panoramaCollection, world.owner, viewskit.PanoramaViewInput{
+	visibleSource := viewscontract.PanoramaViewSource{ProjectID: world.project.ID, TypeID: "ticket-world"}
+	panorama := configurationHTTPDecode[authzPanoramaSettings](world.http, http.MethodPost, panoramaCollection, world.owner, viewscontract.PanoramaViewInput{
 		Name: term + " 空间全景", SpaceID: world.project.SpaceID, Visibility: "shared",
-		Sources: []viewskit.PanoramaViewSource{visibleSource},
+		Sources: []viewscontract.PanoramaViewSource{visibleSource},
 	}, http.StatusCreated)
 	viewPath, panoramaPath := viewCollection+"/"+view.ID, panoramaCollection+"/"+panorama.ID
 	for _, ref := range []domainsearch.RecentSearchItemRef{
@@ -93,9 +93,9 @@ func TestSearchCatalogRecencyIgnoresHiddenViewWritesOnPostgres(t *testing.T) {
 		t.Fatalf("expected both recent views in access order, got %s (%v)", recentBody, err)
 	}
 
-	edit := viewskit.ProjectViewEditInput{ViewInput: view.ViewInput, Revision: view.Revision, ReplaceCriteria: true}
+	edit := viewscontract.ProjectViewEditInput{ViewInput: view.ViewInput, Revision: view.Revision, ReplaceCriteria: true}
 	edit.Columns = &[]string{"rank-world", "notes-world"}
-	edited := configurationHTTPDecode[viewskit.ProjectViewSettings](world.http, http.MethodPut, viewPath, world.owner, edit, http.StatusOK)
+	edited := configurationHTTPDecode[viewscontract.ProjectViewSettings](world.http, http.MethodPut, viewPath, world.owner, edit, http.StatusOK)
 	if edited.Revision == view.Revision {
 		t.Fatal("owner did not observe the changed column")
 	}
@@ -105,9 +105,9 @@ func TestSearchCatalogRecencyIgnoresHiddenViewWritesOnPostgres(t *testing.T) {
 		workItemDeliveryDefinition("world", "Unshared work item", "Unshared help"))).require(t)
 	world.http.expectProblem(http.MethodGet, "/open/v1/projects/"+hiddenProject.ID+"/record-schema",
 		world.reader, nil, http.StatusNotFound, "project_not_found")
-	newSources := []viewskit.PanoramaViewSource{visibleSource, {ProjectID: hiddenProject.ID, TypeID: "ticket-world"}}
+	newSources := []viewscontract.PanoramaViewSource{visibleSource, {ProjectID: hiddenProject.ID, TypeID: "ticket-world"}}
 	panoramaAfter := configurationHTTPDecode[authzPanoramaSettings](world.http, http.MethodPut, panoramaPath, world.owner,
-		viewskit.PanoramaViewEditInput{Revision: panorama.Revision, Sources: &newSources}, http.StatusOK)
+		viewscontract.PanoramaViewEditInput{Revision: panorama.Revision, Sources: &newSources}, http.StatusOK)
 	if panoramaAfter.Revision == panorama.Revision || len(panoramaAfter.Sources) != 2 {
 		t.Fatal("owner did not observe the added private source")
 	}
@@ -123,7 +123,7 @@ func TestSearchCatalogRecencyIgnoresHiddenViewWritesOnPostgres(t *testing.T) {
 
 	renamed := term + " 公开改名"
 	world.http.request(http.MethodPut, panoramaPath, world.owner,
-		viewskit.PanoramaViewEditInput{Revision: panoramaAfter.Revision, Name: &renamed}, http.StatusOK)
+		viewscontract.PanoramaViewEditInput{Revision: panoramaAfter.Revision, Name: &renamed}, http.StatusOK)
 	afterRename := captureAuthzWorld(t, "public title change advances search clock", search(&cutoff, nil), http.StatusOK, 1)
 	assertGroup(afterRename[0], 1, panorama.ID)
 }

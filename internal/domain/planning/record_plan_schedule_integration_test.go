@@ -5,14 +5,14 @@ import (
 	"reflect"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/planning"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/planningfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/planningfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestRecordPlanScheduleOnPostgres(t *testing.T) {
@@ -39,10 +39,10 @@ func TestRecordPlanScheduleOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = repo.Definition.SetProjectMember(ctx, definitionActorForTest(admin), project.ID, editor.MemberID, "editor")
 	must(t, err)
-	create := func(typeID, ownerID, title string, schedule *planning.Schedule) workitemkit.Record {
+	create := func(typeID, ownerID, title string, schedule *planning.Schedule) workitemcontract.Record {
 		t.Helper()
-		record, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemkit.CreateWorkItemInput{
-			TypeID: typeID, OwnerID: ownerID, Title: title, Schedule: (*workitemkit.Schedule)(schedule),
+		record, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemcontract.CreateWorkItemInput{
+			TypeID: typeID, OwnerID: ownerID, Title: title, Schedule: (*workitemcontract.Schedule)(schedule),
 		}, "")
 		must(t, err)
 		return record

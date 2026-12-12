@@ -13,7 +13,7 @@ import (
 	"golang.org/x/net/html"
 	"golang.org/x/text/unicode/norm"
 
-	"ones.local/backend/internal/searchkit"
+	"ones.local/backend/internal/contracts/searchcontract"
 )
 
 const maxSearchDocumentRunes = 4096
@@ -31,20 +31,20 @@ type searchDocumentWrite struct {
 
 type documentWriter struct{}
 
-var _ searchkit.Writer = documentWriter{}
+var _ searchcontract.Writer = documentWriter{}
 
 func (documentWriter) WriteCatalogTitle(ctx context.Context, tx *sql.Tx, tenantID, projectID, kind, id, title string) error {
 	return writeCatalogSearchTitle(ctx, tx, tenantID, projectID, kind, id, title)
 }
 
 func (documentWriter) SyncRecordText(ctx context.Context, tx *sql.Tx, tenantID, projectID string,
-	record searchkit.RecordTextInput, titleChanged bool, fieldIDs []string,
+	record searchcontract.RecordTextInput, titleChanged bool, fieldIDs []string,
 ) error {
 	return syncRecordSearchText(ctx, tx, tenantID, projectID, record, titleChanged, fieldIDs)
 }
 
 func (documentWriter) SyncRecordComment(ctx context.Context, tx *sql.Tx, tenantID, projectID string,
-	comment searchkit.RecordCommentInput,
+	comment searchcontract.RecordCommentInput,
 ) error {
 	return syncRecordCommentSearchDocument(ctx, tx, tenantID, projectID, comment)
 }

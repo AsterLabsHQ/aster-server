@@ -11,16 +11,16 @@ import (
 
 	"github.com/xuri/excelize/v2"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/importexport"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/identityfixture"
-	"ones.local/backend/internal/testworld/openplatformfixture"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/testworld/workitemqueryfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/identityfixture"
+	"ones.local/backend/internal/tools/testworld/openplatformfixture"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
+	"ones.local/backend/internal/tools/testworld/workitemqueryfixture"
 )
 
 func TestRecordImportTemplateOnPostgres(t *testing.T) {
@@ -197,20 +197,20 @@ func TestRecordExportFormatAndImportableAlignmentOnPostgres(t *testing.T) {
 	_, err = repo.Definition.SetProjectMember(ctx, definitionActorForTest(admin), project.ID, editor.MemberID, "editor")
 	must(t, err)
 
-	visibleReq, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemkit.CreateWorkItemInput{
+	visibleReq, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemcontract.CreateWorkItemInput{
 		TypeID: "requirement", Title: "可见需求", AssigneeIDs: []string{editor.MemberID},
 	}, "")
 	must(t, err)
-	hiddenReq, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemkit.CreateWorkItemInput{
+	hiddenReq, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemcontract.CreateWorkItemInput{
 		TypeID: "requirement", Title: "隐藏需求",
 	}, "")
 	must(t, err)
 
-	bug1, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemkit.CreateWorkItemInput{
+	bug1, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemcontract.CreateWorkItemInput{
 		TypeID:      "bug",
 		Title:       "可导入导出测试",
 		AssigneeIDs: []string{admin.MemberID, editor.MemberID},
-		Schedule:    &workitemkit.Schedule{StartDate: "2026-12-01", DueDate: "2026-12-10"},
+		Schedule:    &workitemcontract.Schedule{StartDate: "2026-12-01", DueDate: "2026-12-10"},
 		Values: map[string]json.RawMessage{
 			"severity":   json.RawMessage(`"s1"`),
 			"modules":    json.RawMessage(`["m1","m2"]`),
@@ -218,7 +218,7 @@ func TestRecordExportFormatAndImportableAlignmentOnPostgres(t *testing.T) {
 			"window":     json.RawMessage(`{"startDate":"2026-12-02","endDate":"2026-12-08"}`),
 			"secret_col": json.RawMessage(`"绝密信息"`),
 		},
-		InitialLinks: []workitemkit.CreateRecordInitialLink{
+		InitialLinks: []workitemcontract.CreateRecordInitialLink{
 			{RelationID: "parent_req", Direction: "reverse", RecordID: visibleReq.ID},
 			{RelationID: "relates_req", Direction: "forward", RecordID: visibleReq.ID},
 			{RelationID: "relates_req", Direction: "forward", RecordID: hiddenReq.ID},

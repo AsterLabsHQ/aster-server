@@ -7,12 +7,12 @@ import (
 	"maps"
 	"slices"
 
-	"ones.local/backend/internal/authzsql"
-	"ones.local/backend/internal/definitionkit/configmodel"
-	"ones.local/backend/internal/eventkit"
-	"ones.local/backend/internal/notificationkit"
+	"ones.local/backend/internal/contracts/notificationcontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/authzsql"
+	"ones.local/backend/internal/kernel/configmodel"
+	"ones.local/backend/internal/kernel/events"
 	"ones.local/backend/internal/platform/validate"
-	"ones.local/backend/internal/workitemkit"
 )
 
 type followerNotificationSource struct {
@@ -20,13 +20,13 @@ type followerNotificationSource struct {
 	commentID  string
 	nodeID     string
 	attempt    int
-	roleChange workitemkit.RecordRolesChangedEventData
+	roleChange workitemcontract.RecordRolesChangedEventData
 }
 
-func followerEventSource(event eventkit.ProjectEvent) (followerNotificationSource, bool) {
+func followerEventSource(event events.ProjectEvent) (followerNotificationSource, bool) {
 	if event.Type == recordCommentCreatedEvent {
-		details, _ := event.Data.(workitemkit.RecordCommentEventData)
-		if event.Resource.Type == "record_comment" && workitemkit.ValidRecordCommentID(event.Resource.ID) && ValidWorkItemID(details.RecordID) {
+		details, _ := event.Data.(workitemcontract.RecordCommentEventData)
+		if event.Resource.Type == "record_comment" && workitemcontract.ValidRecordCommentID(event.Resource.ID) && ValidWorkItemID(details.RecordID) {
 			return followerNotificationSource{recordID: details.RecordID, commentID: event.Resource.ID}, true
 		}
 		return followerNotificationSource{}, false
@@ -41,7 +41,7 @@ func followerEventSource(event eventkit.ProjectEvent) (followerNotificationSourc
 		return source, true
 	case "work_item.workflow_migrated":
 		return followerWorkflowMigrationSource(source, event.Data)
-	case "work_item.node_completed", "work_item.node_returned", eventkit.RecordNodeAssigneesChangedEvent:
+	case "work_item.node_completed", "work_item.node_returned", events.RecordNodeAssigneesChangedEvent:
 		details, _ := event.Data.(map[string]any)
 		source.nodeID, _ = details["nodeId"].(string)
 		source.attempt, _ = details["attempt"].(int)
@@ -50,11 +50,11 @@ func followerEventSource(event eventkit.ProjectEvent) (followerNotificationSourc
 		if event.Resource.Revision < 1 {
 			return source, false
 		}
-		if payload, ok := event.Data.(workitemkit.RecordRolesChangedEventData); ok {
+		if payload, ok := event.Data.(workitemcontract.RecordRolesChangedEventData); ok {
 			source.roleChange = payload
 		} else {
-			roleIDs, _, _ := workitemkit.RoleChangeEventPayload(event.Data)
-			source.roleChange = workitemkit.RecordRolesChangedEventData{RoleIDs: roleIDs}
+			roleIDs, _, _ := workitemcontract.RoleChangeEventPayload(event.Data)
+			source.roleChange = workitemcontract.RecordRolesChangedEventData{RoleIDs: roleIDs}
 		}
 		return source, len(source.roleChange.RoleIDs) != 0
 	default:
@@ -66,7 +66,7 @@ func followerWorkflowMigrationSource(source followerNotificationSource, data any
 	details, _ := data.(map[string]any)
 	previous, _ := details["previousStatus"].(string)
 	current, _ := details["status"].(string)
-	changes, _ := details["nodeChanges"].([]workitemkit.RecordWorkflowMigrationNodeChange)
+	changes, _ := details["nodeChanges"].([]workitemcontract.RecordWorkflowMigrationNodeChange)
 	completed := 0
 	for _, change := range changes {
 		if change.State == nodeCompleted && change.Disposition == migratedNodeComplete && configIdentifier.MatchString(change.TargetNodeID) {
@@ -81,12 +81,12 @@ func followerWorkflowMigrationSource(source followerNotificationSource, data any
 	return source, completed > 0 || (previous != "" && current != "" && previous != current)
 }
 
-func appendFollowerNotificationsForEvent(ctx context.Context, tx *sql.Tx, writer notificationkit.Writer, header notificationkit.NotificationEvent, event eventkit.ProjectEvent) error {
+func appendFollowerNotificationsForEvent(ctx context.Context, tx *sql.Tx, writer notificationcontract.Writer, header notificationcontract.NotificationEvent, event events.ProjectEvent) error {
 	source, supported := followerEventSource(event)
 	if !supported || writer.AppendFollowerNotifications == nil {
 		return nil
 	}
-	input := notificationkit.FollowerWrite{Event: header, RecordID: source.recordID, CommentID: source.commentID, NodeID: source.nodeID, Attempt: source.attempt}
+	input := notificationcontract.FollowerWrite{Event: header, RecordID: source.recordID, CommentID: source.commentID, NodeID: source.nodeID, Attempt: source.attempt}
 	if event.Type == recordRolesChangedEvent {
 		input.RoleChangeCheck = func(ctx context.Context, tx *sql.Tx) (bool, error) {
 			return followerLinkedNodeAssignmentChanged(ctx, tx, event, source)
@@ -95,7 +95,7 @@ func appendFollowerNotificationsForEvent(ctx context.Context, tx *sql.Tx, writer
 	return writer.AppendFollowerNotifications(ctx, tx, input)
 }
 
-func followerLinkedNodeAssignmentChanged(ctx context.Context, tx *sql.Tx, event eventkit.ProjectEvent, source followerNotificationSource) (bool, error) {
+func followerLinkedNodeAssignmentChanged(ctx context.Context, tx *sql.Tx, event events.ProjectEvent, source followerNotificationSource) (bool, error) {
 	flow, err := recordNodeFlow(ctx, tx, event.TenantID, event.ProjectID, source.recordID)
 	if err != nil || flow == nil || flow.NodeFlow == nil {
 		return false, err
@@ -140,7 +140,7 @@ func followerLinkedNodeAssignmentChanged(ctx context.Context, tx *sql.Tx, event 
 	for _, node := range affected {
 		var before map[string]bool
 		if effectiveNodeAssigneeMode(node) == nodeAssigneeModeRoleScope {
-			before = workitemkit.RecordNodeAssigneesFromEditors(beforeRecord.RoleAssignments, node, selected[node.ID], previousScopedEditors)
+			before = workitemcontract.RecordNodeAssigneesFromEditors(beforeRecord.RoleAssignments, node, selected[node.ID], previousScopedEditors)
 		} else {
 			before, _, err = resolveRecordNodeAssigneesWithReady(ctx, tx, event.TenantID, event.ProjectID, source.recordID,
 				beforeRecord.RoleAssignments, node, nil)

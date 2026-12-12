@@ -8,14 +8,14 @@ import (
 	"testing"
 	"time"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/openplatform"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/testworld/workitemfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
+	"ones.local/backend/internal/tools/testworld/workitemfixture"
 )
 
 type ordinaryRecordFixture struct {
@@ -52,10 +52,10 @@ func newOrdinaryRecordFixture(t *testing.T) ordinaryRecordFixture {
 	return ordinaryRecordFixture{db: db, world: world, admin: admin, editor: editor, projectID: project.ID, definition: def}
 }
 
-func (f ordinaryRecordFixture) newRecord(t *testing.T, title string) workitemkit.Record {
+func (f ordinaryRecordFixture) newRecord(t *testing.T, title string) workitemcontract.Record {
 	t.Helper()
 	record, err := createAPITestRecord(t, f.world.WorkItems, t.Context(), f.admin, f.projectID,
-		workitemkit.CreateWorkItemInput{TypeID: "item", Title: title}, "")
+		workitemcontract.CreateWorkItemInput{TypeID: "item", Title: title}, "")
 	must(t, err)
 	return record
 }
@@ -97,10 +97,10 @@ func TestSQ6OrdinaryWorkItemCommandsLockOnlyTheTargetRecordOnPostgres(t *testing
 			defer cancel()
 			first := f.newRecord(t, "第一项")
 			second := f.newRecord(t, "第二项")
-			write := func(record workitemkit.Record) error {
+			write := func(record workitemcontract.Record) error {
 				switch command {
 				case "field":
-					_, err := f.world.WorkItems.UpdateRecord(ctx, actor, f.projectID, record.ID, workitemkit.UpdateRecordTxInput{
+					_, err := f.world.WorkItems.UpdateRecord(ctx, actor, f.projectID, record.ID, workitemcontract.UpdateRecordTxInput{
 						Revision: record.Revision, Values: map[string]json.RawMessage{"brief": json.RawMessage(`"更新概要"`)},
 					})
 					return err
@@ -150,7 +150,7 @@ func TestSQ6OrdinaryWorkItemAuthorizationFollowsCommitOrderOnPostgres(t *testing
 	for _, setup := range []struct {
 		name, revokeSQL, revokerQuery, lockQuery string
 		args                                     []any
-		actor                                    workitemkit.Actor
+		actor                                    workitemcontract.Actor
 		restore                                  func(context.Context) error
 	}{
 		{
@@ -175,7 +175,7 @@ func TestSQ6OrdinaryWorkItemAuthorizationFollowsCommitOrderOnPostgres(t *testing
 		},
 		{
 			name: "application", args: []any{f.admin.TenantID, f.projectID, installation.Installation.ID},
-			actor:        workitemkit.Actor{Subject: bearer.Subject(), Bearer: bearer},
+			actor:        workitemcontract.Actor{Subject: bearer.Subject(), Bearer: bearer},
 			revokeSQL:    `DELETE FROM application_project_grants WHERE (tenant_id,project_id,installation_id)=($1,$2,$3)`,
 			revokerQuery: "DELETE FROM application_project_grants", lockQuery: "FOR SHARE OF grant_role",
 			restore: func(ctx context.Context) error {
@@ -191,10 +191,10 @@ func TestSQ6OrdinaryWorkItemAuthorizationFollowsCommitOrderOnPostgres(t *testing
 			first := f.newRecord(t, "被锁定工作项")
 			second := f.newRecord(t, "独立工作项")
 			revoked := f.newRecord(t, "撤权后的工作项")
-			write := func(record workitemkit.Record) error {
+			write := func(record workitemcontract.Record) error {
 				title := "新标题"
 				_, err := f.world.WorkItems.UpdateRecord(ctx, setup.actor, f.projectID, record.ID,
-					workitemkit.UpdateRecordTxInput{Revision: record.Revision, Title: &title})
+					workitemcontract.UpdateRecordTxInput{Revision: record.Revision, Title: &title})
 				return err
 			}
 
@@ -262,7 +262,7 @@ func TestSQ6OrdinaryWorkItemWritesFencePublicationAndArchiveOnPostgres(t *testin
 			title := "普通写入"
 			ordinary := runOrdinaryCommand(func() error {
 				_, err := f.world.WorkItems.UpdateRecord(ctx, actor, f.projectID, first.ID,
-					workitemkit.UpdateRecordTxInput{Revision: first.Revision, Title: &title})
+					workitemcontract.UpdateRecordTxInput{Revision: first.Revision, Title: &title})
 				return err
 			})
 			writerPID := pgfixture.WaitForBlockedStatement(t, ctx, f.db, blocker, "SELECT r.id FROM records r", ordinary)

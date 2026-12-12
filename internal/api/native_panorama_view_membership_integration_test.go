@@ -9,14 +9,14 @@ import (
 	"testing"
 	"time"
 
-	"ones.local/backend/internal/definitionkit"
+	"ones.local/backend/internal/contracts/definitioncontract"
+	"ones.local/backend/internal/contracts/viewscontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/identity"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/panoramafixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/viewskit"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/panoramafixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestFixedPanoramaViewOnPostgres(t *testing.T) {
@@ -33,7 +33,7 @@ func TestFixedPanoramaViewOnPostgres(t *testing.T) {
 	for _, actor := range []testworld.Actor{collaborator, reader} {
 		_, err = repo.Definition.SetSpaceMember(ctx, definitionActorForAPITest(t, owner), home.ID, actor.MemberID, "member")
 		must(t, err)
-		for _, project := range []definitionkit.Project{first, second} {
+		for _, project := range []definitioncontract.Project{first, second} {
 			_, err = repo.Definition.SetProjectMember(ctx, definitionActorForAPITest(t, owner), project.ID, actor.MemberID, "viewer")
 			must(t, err)
 		}
@@ -42,40 +42,40 @@ func TestFixedPanoramaViewOnPostgres(t *testing.T) {
 		Name: "跨项目评审协作者", MemberIDs: []string{collaborator.MemberID},
 	})
 	must(t, err)
-	issue := func(project definitionkit.Project, title, priority string) viewskit.PanoramaViewRecordRef {
+	issue := func(project definitioncontract.Project, title, priority string) viewscontract.PanoramaViewRecordRef {
 		t.Helper()
-		item, err := createAPITestRecord(t, repo.WorkItems, ctx, owner, project.ID, workitemkit.CreateWorkItemInput{TypeID: "bug", Title: title,
+		item, err := createAPITestRecord(t, repo.WorkItems, ctx, owner, project.ID, workitemcontract.CreateWorkItemInput{TypeID: "bug", Title: title,
 			Values: map[string]json.RawMessage{"priority": json.RawMessage(`"` + priority + `"`)},
 		}, "")
 		must(t, err)
-		return viewskit.PanoramaViewRecordRef{ProjectID: project.ID, RecordID: item.ID}
+		return viewscontract.PanoramaViewRecordRef{ProjectID: project.ID, RecordID: item.ID}
 	}
 	firstItem := issue(first, "A selected first", "urgent")
 	secondItem := issue(second, "B selected second", "urgent")
 	filteredItem := issue(second, "D selected but filtered", "normal")
 	issue(first, "0 not selected", "urgent")
 	replacement := issue(second, "C add later", "urgent")
-	private, err := createAPITestRecord(t, repo.WorkItems, ctx, owner, first.ID, workitemkit.CreateWorkItemInput{TypeID: "private-case", Title: "E hidden selected item"}, "")
+	private, err := createAPITestRecord(t, repo.WorkItems, ctx, owner, first.ID, workitemcontract.CreateWorkItemInput{TypeID: "private-case", Title: "E hidden selected item"}, "")
 	must(t, err)
-	privateRef := viewskit.PanoramaViewRecordRef{ProjectID: first.ID, RecordID: private.ID}
-	wrongType, err := createAPITestRecord(t, repo.WorkItems, ctx, owner, first.ID, workitemkit.CreateWorkItemInput{TypeID: "requirement", Title: "Wrong source type"}, "")
+	privateRef := viewscontract.PanoramaViewRecordRef{ProjectID: first.ID, RecordID: private.ID}
+	wrongType, err := createAPITestRecord(t, repo.WorkItems, ctx, owner, first.ID, workitemcontract.CreateWorkItemInput{TypeID: "requirement", Title: "Wrong source type"}, "")
 	must(t, err)
-	wrongTypeRef := viewskit.PanoramaViewRecordRef{ProjectID: first.ID, RecordID: wrongType.ID}
-	selected := []viewskit.PanoramaViewRecordRef{firstItem, secondItem, filteredItem, privateRef}
-	settings := viewskit.PanoramaViewInput{
+	wrongTypeRef := viewscontract.PanoramaViewRecordRef{ProjectID: first.ID, RecordID: wrongType.ID}
+	selected := []viewscontract.PanoramaViewRecordRef{firstItem, secondItem, filteredItem, privateRef}
+	settings := viewscontract.PanoramaViewInput{
 		Name: "跨项目固定评审集", SpaceID: home.ID, Visibility: "shared", Sort: "title_asc", Scope: "fixed", Records: &selected,
-		Access: &viewskit.ViewAccessSettings{Mode: "space", GroupGrants: []viewskit.ViewAccessGroupGrant{{GroupID: team.ID, Role: "collaborator"}}},
-		Sources: []viewskit.PanoramaViewSource{
+		Access: &viewscontract.ViewAccessSettings{Mode: "space", GroupGrants: []viewscontract.ViewAccessGroupGrant{{GroupID: team.ID, Role: "collaborator"}}},
+		Sources: []viewscontract.PanoramaViewSource{
 			{ProjectID: first.ID, TypeID: "bug"},
-			{ProjectID: second.ID, TypeID: "bug", Filter: &viewskit.RecordQueryFilter{FieldID: "priority", Operator: "eq", Value: json.RawMessage(`"urgent"`)}},
+			{ProjectID: second.ID, TypeID: "bug", Filter: &viewscontract.RecordQueryFilter{FieldID: "priority", Operator: "eq", Value: json.RawMessage(`"urgent"`)}},
 			{ProjectID: first.ID, TypeID: "private-case"},
 		},
-		Columns: []viewskit.PanoramaViewColumn{{ID: "severity", Name: "紧急程度", Mappings: []viewskit.PanoramaViewColumnMapping{
+		Columns: []viewscontract.PanoramaViewColumn{{ID: "severity", Name: "紧急程度", Mappings: []viewscontract.PanoramaViewColumnMapping{
 			{ProjectID: first.ID, TypeID: "bug", FieldID: "priority"}, {ProjectID: second.ID, TypeID: "bug", FieldID: "priority"},
 		}}},
 	}
 	bad := settings
-	wrongSelection := []viewskit.PanoramaViewRecordRef{firstItem, wrongTypeRef}
+	wrongSelection := []viewscontract.PanoramaViewRecordRef{firstItem, wrongTypeRef}
 	bad.Records = &wrongSelection
 	_, err = repo.Views.CreatePanoramaView(ctx, viewFixtureActor(t, owner), bad)
 	requireViewStatus(t, err, http.StatusBadRequest)
@@ -86,7 +86,7 @@ func TestFixedPanoramaViewOnPostgres(t *testing.T) {
 	}
 	view, err := repo.Views.CreatePanoramaView(ctx, viewFixtureActor(t, owner), settings)
 	must(t, err)
-	if view.Scope != "fixed" || !viewskit.ValidPanoramaSettingsRevision(view.Revision) || view.Records != nil {
+	if view.Scope != "fixed" || !viewscontract.ValidPanoramaSettingsRevision(view.Revision) || view.Records != nil {
 		t.Fatalf("fixed view stored or returned an invalid scope: %+v", view)
 	}
 	list, err = repo.Views.PanoramaViews(ctx, viewFixtureActor(t, reader))
@@ -96,13 +96,13 @@ func TestFixedPanoramaViewOnPostgres(t *testing.T) {
 	if len(list) != 1 || list[0].Scope != "fixed" || list[0].CanEdit || strings.Contains(string(metadata), private.ID) || strings.Contains(string(metadata), `"records"`) {
 		t.Fatalf("list exposed unfiltered membership: %s", metadata)
 	}
-	assertQuery := func(actor testworld.Actor, input panoramafixture.ViewQueryInput, want ...viewskit.PanoramaViewRecordRef) panoramafixture.ViewPage {
+	assertQuery := func(actor testworld.Actor, input panoramafixture.ViewQueryInput, want ...viewscontract.PanoramaViewRecordRef) panoramafixture.ViewPage {
 		t.Helper()
 		page, err := repo.Panorama.QueryPanoramaView(ctx, viewFixtureSubject(t, actor), view.ID, input)
 		must(t, err)
-		items := make([]viewskit.PanoramaViewRecordRef, 0, len(page.Items))
+		items := make([]viewscontract.PanoramaViewRecordRef, 0, len(page.Items))
 		for _, item := range page.Items {
-			items = append(items, viewskit.PanoramaViewRecordRef{ProjectID: item.Project.ID, RecordID: item.Record.ID})
+			items = append(items, viewscontract.PanoramaViewRecordRef{ProjectID: item.Project.ID, RecordID: item.Record.ID})
 		}
 		if !slices.Equal(items, want) {
 			t.Fatalf("query for %s returned %+v, want %+v", actor.MemberID, items, want)
@@ -129,22 +129,22 @@ func TestFixedPanoramaViewOnPostgres(t *testing.T) {
 		t.Fatal("operation query counted items outside the fixed data set")
 	}
 
-	retained, err := repo.Views.UpdatePanoramaView(ctx, viewFixtureActor(t, owner), view.ID, viewskit.PanoramaViewEditInput{Revision: view.Revision})
+	retained, err := repo.Views.UpdatePanoramaView(ctx, viewFixtureActor(t, owner), view.ID, viewscontract.PanoramaViewEditInput{Revision: view.Revision})
 	must(t, err)
 	if retained.Scope != "fixed" || retained.Revision != view.Revision {
 		t.Fatalf("editing settings without changes lost the fixed scope: %+v", retained)
 	}
 	collaboratorView, err := repo.Views.PanoramaView(ctx, viewFixtureActor(t, collaborator), view.ID)
 	must(t, err)
-	withoutPrivatePin, err := repo.Views.UpdatePanoramaViewMembership(ctx, viewFixtureActor(t, owner), view.ID, viewskit.PanoramaViewMembershipInput{
-		Revision: view.Revision, RemoveRecords: []viewskit.PanoramaViewRecordRef{privateRef},
+	withoutPrivatePin, err := repo.Views.UpdatePanoramaViewMembership(ctx, viewFixtureActor(t, owner), view.ID, viewscontract.PanoramaViewMembershipInput{
+		Revision: view.Revision, RemoveRecords: []viewscontract.PanoramaViewRecordRef{privateRef},
 	})
 	must(t, err)
 	if withoutPrivatePin.Revision == view.Revision {
 		t.Fatal("owner's visible private pin did not change")
 	}
-	_, err = repo.Views.UpdatePanoramaViewMembership(ctx, viewFixtureActor(t, owner), view.ID, viewskit.PanoramaViewMembershipInput{
-		Revision: withoutPrivatePin.Revision, AddRecords: []viewskit.PanoramaViewRecordRef{privateRef},
+	_, err = repo.Views.UpdatePanoramaViewMembership(ctx, viewFixtureActor(t, owner), view.ID, viewscontract.PanoramaViewMembershipInput{
+		Revision: withoutPrivatePin.Revision, AddRecords: []viewscontract.PanoramaViewRecordRef{privateRef},
 	})
 	must(t, err)
 	secondCollaboratorView, err := repo.Views.PanoramaView(ctx, viewFixtureActor(t, collaborator), view.ID)
@@ -152,16 +152,16 @@ func TestFixedPanoramaViewOnPostgres(t *testing.T) {
 	if secondCollaboratorView.Revision != collaboratorView.Revision {
 		t.Fatal("private pin updates changed the collaborator's membership revision")
 	}
-	change := viewskit.PanoramaViewMembershipInput{Revision: collaboratorView.Revision, AddRecords: []viewskit.PanoramaViewRecordRef{replacement},
-		RemoveRecords: []viewskit.PanoramaViewRecordRef{firstItem}}
+	change := viewscontract.PanoramaViewMembershipInput{Revision: collaboratorView.Revision, AddRecords: []viewscontract.PanoramaViewRecordRef{replacement},
+		RemoveRecords: []viewscontract.PanoramaViewRecordRef{firstItem}}
 	_, err = repo.Views.UpdatePanoramaViewMembership(ctx, viewFixtureActor(t, reader), view.ID, change)
 	requireViewStatus(t, err, http.StatusForbidden)
 	invalid := change
-	invalid.AddRecords = []viewskit.PanoramaViewRecordRef{replacement, {ProjectID: second.ID, RecordID: firstItem.RecordID}}
+	invalid.AddRecords = []viewscontract.PanoramaViewRecordRef{replacement, {ProjectID: second.ID, RecordID: firstItem.RecordID}}
 	_, err = repo.Views.UpdatePanoramaViewMembership(ctx, viewFixtureActor(t, collaborator), view.ID, invalid)
 	requireViewStatus(t, err, http.StatusBadRequest)
 	invalid = change
-	invalid.RemoveRecords = []viewskit.PanoramaViewRecordRef{privateRef}
+	invalid.RemoveRecords = []viewscontract.PanoramaViewRecordRef{privateRef}
 	_, err = repo.Views.UpdatePanoramaViewMembership(ctx, viewFixtureActor(t, collaborator), view.ID, invalid)
 	requireViewStatus(t, err, http.StatusBadRequest)
 	assertQuery(collaborator, base, firstItem, secondItem)
@@ -199,8 +199,8 @@ func TestFixedPanoramaViewOnPostgres(t *testing.T) {
 	assertQuery(reader, base, replacement)
 	ownerAfterArchive, err := repo.Views.PanoramaView(ctx, viewFixtureActor(t, owner), view.ID)
 	must(t, err)
-	_, err = repo.Views.UpdatePanoramaViewMembership(ctx, viewFixtureActor(t, owner), view.ID, viewskit.PanoramaViewMembershipInput{
-		Revision: ownerAfterArchive.Revision, AddRecords: []viewskit.PanoramaViewRecordRef{secondItem},
+	_, err = repo.Views.UpdatePanoramaViewMembership(ctx, viewFixtureActor(t, owner), view.ID, viewscontract.PanoramaViewMembershipInput{
+		Revision: ownerAfterArchive.Revision, AddRecords: []viewscontract.PanoramaViewRecordRef{secondItem},
 	})
 	requireViewStatus(t, err, http.StatusBadRequest)
 	_, err = repo.WorkItems.SetRecordArchived(ctx, workItemActorForAPITest(t, owner), second.ID, secondItem.RecordID, lifecycleFixtureRevision(t, repo, owner, second.ID, secondItem.RecordID), false)
@@ -214,9 +214,9 @@ func TestFixedPanoramaViewOnPostgres(t *testing.T) {
 
 	current, err := repo.Views.PanoramaView(ctx, viewFixtureActor(t, owner), view.ID)
 	must(t, err)
-	reducedSources := []viewskit.PanoramaViewSource{settings.Sources[0], settings.Sources[2]}
-	reducedColumns := []viewskit.PanoramaViewColumn{{ID: "severity", Name: "紧急程度", Mappings: settings.Columns[0].Mappings[:1]}}
-	replacementSettings := viewskit.PanoramaViewEditInput{Revision: current.Revision, Sources: &reducedSources, Columns: &reducedColumns}
+	reducedSources := []viewscontract.PanoramaViewSource{settings.Sources[0], settings.Sources[2]}
+	reducedColumns := []viewscontract.PanoramaViewColumn{{ID: "severity", Name: "紧急程度", Mappings: settings.Columns[0].Mappings[:1]}}
+	replacementSettings := viewscontract.PanoramaViewEditInput{Revision: current.Revision, Sources: &reducedSources, Columns: &reducedColumns}
 	pruned, err := repo.Views.UpdatePanoramaView(ctx, viewFixtureActor(t, owner), view.ID, replacementSettings)
 	must(t, err)
 	assertQuery(owner, base, privateRef)
@@ -247,22 +247,22 @@ func TestFixedPanoramaViewOnPostgres(t *testing.T) {
 	}
 	_, err = repo.Panorama.QueryPanoramaView(ctx, viewFixtureSubject(t, reader), empty.ID, base)
 	requireDomainError(t, err, http.StatusNotFound, "panorama_view_not_found")
-	_, err = repo.Views.UpdatePanoramaViewMembership(ctx, viewFixtureActor(t, owner), empty.ID, viewskit.PanoramaViewMembershipInput{
-		Revision: empty.Revision, AddRecords: []viewskit.PanoramaViewRecordRef{firstItem},
+	_, err = repo.Views.UpdatePanoramaViewMembership(ctx, viewFixtureActor(t, owner), empty.ID, viewscontract.PanoramaViewMembershipInput{
+		Revision: empty.Revision, AddRecords: []viewscontract.PanoramaViewRecordRef{firstItem},
 	})
 	must(t, err)
 	guardedSettings := settings
 	guardedSettings.Name, guardedSettings.Records = "另一来源有独立默认查询", nil
 	guardedSettings.Sources = settings.Sources[:2]
-	guardedSettings.Columns = []viewskit.PanoramaViewColumn{{ID: "second-severity", Name: "第二项目的紧急程度", Mappings: settings.Columns[0].Mappings[1:]}}
-	guardedSettings.DefaultOperations = &viewskit.PanoramaViewOperations{SortColumnID: "second-severity"}
+	guardedSettings.Columns = []viewscontract.PanoramaViewColumn{{ID: "second-severity", Name: "第二项目的紧急程度", Mappings: settings.Columns[0].Mappings[1:]}}
+	guardedSettings.DefaultOperations = &viewscontract.PanoramaViewOperations{SortColumnID: "second-severity"}
 	guarded, err := repo.Views.CreatePanoramaView(ctx, viewFixtureActor(t, owner), guardedSettings)
 	must(t, err)
 	must(t, repo.Definition.RemoveProjectMember(ctx, definitionActorForAPITest(t, owner), second.ID, collaborator.MemberID))
 	collaboratorGuarded, err := repo.Views.PanoramaView(ctx, viewFixtureActor(t, collaborator), guarded.ID)
 	must(t, err)
-	projected, err := repo.Views.UpdatePanoramaViewMembership(ctx, viewFixtureActor(t, collaborator), guarded.ID, viewskit.PanoramaViewMembershipInput{
-		Revision: collaboratorGuarded.Revision, AddRecords: []viewskit.PanoramaViewRecordRef{firstItem},
+	projected, err := repo.Views.UpdatePanoramaViewMembership(ctx, viewFixtureActor(t, collaborator), guarded.ID, viewscontract.PanoramaViewMembershipInput{
+		Revision: collaboratorGuarded.Revision, AddRecords: []viewscontract.PanoramaViewRecordRef{firstItem},
 	})
 	must(t, err)
 	if projected.Revision == collaboratorGuarded.Revision || len(projected.Sources) != 1 ||
@@ -294,8 +294,8 @@ func TestFixedPanoramaViewOnPostgres(t *testing.T) {
 		must(t, err)
 		done := make(chan error, 1)
 		go func() {
-			_, err := repo.Views.UpdatePanoramaViewMembership(ctx, viewFixtureActor(t, collaborator), view.ID, viewskit.PanoramaViewMembershipInput{
-				Revision: current.Revision, AddRecords: []viewskit.PanoramaViewRecordRef{firstItem},
+			_, err := repo.Views.UpdatePanoramaViewMembership(ctx, viewFixtureActor(t, collaborator), view.ID, viewscontract.PanoramaViewMembershipInput{
+				Revision: current.Revision, AddRecords: []viewscontract.PanoramaViewRecordRef{firstItem},
 			})
 			done <- err
 		}()

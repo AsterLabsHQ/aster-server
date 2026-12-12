@@ -7,8 +7,8 @@ import (
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 
-	"ones.local/backend/internal/authz"
-	"ones.local/backend/internal/crossspacekit"
+	"ones.local/backend/internal/contracts/crossspacecontract"
+	"ones.local/backend/internal/kernel/authz"
 )
 
 func (h *Handler) listCrossSpaceNodeSync(ctx kratoshttp.Context, subject authz.Subject, requestID string) error {
@@ -18,12 +18,12 @@ func (h *Handler) listCrossSpaceNodeSync(ctx kratoshttp.Context, subject authz.S
 		return h.handleError(ctx, requestID, err)
 	}
 	return ctx.JSON(http.StatusOK, struct {
-		Items []crossspacekit.CrossSpaceNodeSyncDirection `json:"items"`
+		Items []crossspacecontract.CrossSpaceNodeSyncDirection `json:"items"`
 	}{Items: items})
 }
 
 func (h *Handler) setCrossSpaceNodeSyncGrant(ctx kratoshttp.Context, subject authz.Subject, requestID string) error {
-	input, ok := readJSON[crossspacekit.CrossSpaceNodeSyncGrantInput](h, ctx, h.hooks.JSONBodyLimit, h.hooks.Validation.validateCrossSpaceNodeSyncGrant)
+	input, ok := readJSON[crossspacecontract.CrossSpaceNodeSyncGrantInput](h, ctx, h.hooks.JSONBodyLimit, h.hooks.Validation.validateCrossSpaceNodeSyncGrant)
 	if !ok {
 		return nil
 	}
@@ -36,7 +36,7 @@ func (h *Handler) setCrossSpaceNodeSyncGrant(ctx kratoshttp.Context, subject aut
 }
 
 func (h *Handler) setCrossSpaceNodeSyncRules(ctx kratoshttp.Context, subject authz.Subject, requestID string) error {
-	input, ok := readJSON[crossspacekit.CrossSpaceNodeSyncRulesInput](h, ctx, h.hooks.JSONBodyLimit, h.hooks.Validation.validateCrossSpaceNodeSyncRules)
+	input, ok := readJSON[crossspacecontract.CrossSpaceNodeSyncRulesInput](h, ctx, h.hooks.JSONBodyLimit, h.hooks.Validation.validateCrossSpaceNodeSyncRules)
 	if !ok {
 		return nil
 	}
@@ -106,7 +106,7 @@ func (v JSONValidation) validateCrossSpaceNodeSyncRule(raw json.RawMessage) erro
 			if err := json.Unmarshal(value, &id); err != nil {
 				return err
 			}
-			if !crossspacekit.ValidIdentifier(id) {
+			if !crossspacecontract.ValidIdentifier(id) {
 				return errors.New("expected a non-empty identifier")
 			}
 			return nil

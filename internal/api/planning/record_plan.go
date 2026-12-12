@@ -7,9 +7,9 @@ import (
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 
-	"ones.local/backend/internal/authz"
+	"ones.local/backend/internal/contracts/planningcontract"
 	domainplanning "ones.local/backend/internal/domain/planning"
-	"ones.local/backend/internal/planningkit"
+	"ones.local/backend/internal/kernel/authz"
 	platformid "ones.local/backend/internal/platform/id"
 )
 
@@ -74,7 +74,7 @@ func (h *Handler) RecordPlanDependencyRoutes() []ActorRoute {
 	}
 }
 
-func (h *Handler) getRecordPlan(ctx kratoshttp.Context, actor planningkit.Actor) error {
+func (h *Handler) getRecordPlan(ctx kratoshttp.Context, actor planningcontract.Actor) error {
 	vars := ctx.Vars()
 	projectID, recordID := vars.Get("projectId"), vars.Get("recordId")
 	if !validIdentifier(projectID) || !validIdentifier(recordID) {
@@ -114,7 +114,7 @@ func (h *Handler) getRecordPlan(ctx kratoshttp.Context, actor planningkit.Actor)
 	return ctx.JSON(http.StatusOK, plan)
 }
 
-func (h *Handler) recordPlanActivityRevision(ctx kratoshttp.Context, actor planningkit.Actor) error {
+func (h *Handler) recordPlanActivityRevision(ctx kratoshttp.Context, actor planningcontract.Actor) error {
 	projectID, rootID := ctx.Vars().Get("projectId"), ctx.Vars().Get("recordId")
 	if !validIdentifier(projectID) || !platformid.IsValidUUIDv7(rootID) {
 		return h.writeError(ctx, http.StatusBadRequest, "invalid_identifier", "invalid project or work item identifier", nil)
@@ -134,7 +134,7 @@ func (h *Handler) recordPlanActivityRevision(ctx kratoshttp.Context, actor plann
 	return ctx.JSON(http.StatusOK, result)
 }
 
-func (h *Handler) updateRecordPlan(ctx kratoshttp.Context, actor planningkit.Actor) error {
+func (h *Handler) updateRecordPlan(ctx kratoshttp.Context, actor planningcontract.Actor) error {
 	vars := ctx.Vars()
 	projectID, recordID := vars.Get("projectId"), vars.Get("recordId")
 	if !validIdentifier(projectID) || !validIdentifier(recordID) {
@@ -154,7 +154,7 @@ func (h *Handler) updateRecordPlan(ctx kratoshttp.Context, actor planningkit.Act
 	return ctx.JSON(http.StatusOK, settings)
 }
 
-func (h *Handler) updateRecordPlanTaskDependencies(ctx kratoshttp.Context, actor planningkit.Actor) error {
+func (h *Handler) updateRecordPlanTaskDependencies(ctx kratoshttp.Context, actor planningcontract.Actor) error {
 	vars := ctx.Vars()
 	projectID, rootID, taskID := vars.Get("projectId"), vars.Get("recordId"), vars.Get("taskId")
 	if !validIdentifier(projectID) || !validIdentifier(rootID) || !validIdentifier(taskID) {
@@ -174,7 +174,7 @@ func (h *Handler) updateRecordPlanTaskDependencies(ctx kratoshttp.Context, actor
 	return ctx.JSON(http.StatusOK, result)
 }
 
-func (h *Handler) updateRecordPlanActivityDependencies(ctx kratoshttp.Context, actor planningkit.Actor) error {
+func (h *Handler) updateRecordPlanActivityDependencies(ctx kratoshttp.Context, actor planningcontract.Actor) error {
 	vars := ctx.Vars()
 	projectID, rootID := vars.Get("projectId"), vars.Get("recordId")
 	if !validIdentifier(projectID) || !validIdentifier(rootID) {
@@ -196,7 +196,7 @@ func (h *Handler) updateRecordPlanActivityDependencies(ctx kratoshttp.Context, a
 
 // ValidPlanActivityID reports whether value is a canonical record or workflow-node activity ID.
 func ValidPlanActivityID(value string) bool {
-	return planningkit.ValidPlanActivityID(value)
+	return planningcontract.ValidPlanActivityID(value)
 }
 
 func validateActivityDependencyPatchJSON(raw []byte) error {
@@ -204,8 +204,8 @@ func validateActivityDependencyPatchJSON(raw []byte) error {
 		return err
 	}
 	var input struct {
-		Revision planningkit.PlanActivityRevision `json:"revision"`
-		TargetID string                           `json:"targetId"`
+		Revision planningcontract.PlanActivityRevision `json:"revision"`
+		TargetID string                                `json:"targetId"`
 	}
 	if err := json.Unmarshal(raw, &input); err != nil {
 		return err
@@ -221,7 +221,7 @@ func validateTaskDependencyPatchJSON(raw []byte) error {
 		return err
 	}
 	var fields struct {
-		Revision planningkit.PlanActivityRevision `json:"revision"`
+		Revision planningcontract.PlanActivityRevision `json:"revision"`
 	}
 	if err := json.Unmarshal(raw, &fields); err != nil {
 		return err
@@ -257,9 +257,9 @@ func ValidatePlanDependencyJSON(raw json.RawMessage, validateID func(string) boo
 	if err := validateObjectProperties(raw, "predecessorId", "kind", "scheduleLinked"); err != nil {
 		return err
 	}
-	var edge planningkit.TaskDependency
+	var edge planningcontract.TaskDependency
 	if json.Unmarshal(raw, &edge) != nil || !validateID(edge.PredecessorID) ||
-		(edge.Kind != planningkit.TaskDependencyFinishToStart && edge.Kind != planningkit.TaskDependencyFinishToFinish) {
+		(edge.Kind != planningcontract.TaskDependencyFinishToStart && edge.Kind != planningcontract.TaskDependencyFinishToFinish) {
 		return errors.New("invalid dependency endpoint or kind")
 	}
 	return nil
@@ -273,8 +273,8 @@ func validateRecordPlanJSON(raw []byte) error {
 	if err := json.Unmarshal(raw, &fields); err != nil {
 		return err
 	}
-	var recordRevision planningkit.WorkItemRevision
-	var settingsRevision planningkit.PlanSettingsRevision
+	var recordRevision planningcontract.WorkItemRevision
+	var settingsRevision planningcontract.PlanSettingsRevision
 	if json.Unmarshal(fields["revision"], &settingsRevision) != nil || !settingsRevision.Valid() || json.Unmarshal(fields["recordRevision"], &recordRevision) != nil || !recordRevision.Valid() {
 		return errors.New("plan and record revisions are required")
 	}

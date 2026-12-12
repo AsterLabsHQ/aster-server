@@ -9,16 +9,16 @@ import (
 	"testing"
 	"time"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/identityfixture"
-	"ones.local/backend/internal/testworld/openplatformfixture"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/testworld/workitemfixture"
-	"ones.local/backend/internal/testworld/workitemqueryfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/identityfixture"
+	"ones.local/backend/internal/tools/testworld/openplatformfixture"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
+	"ones.local/backend/internal/tools/testworld/workitemfixture"
+	"ones.local/backend/internal/tools/testworld/workitemqueryfixture"
 )
 
 func TestOrganizationManagerAudienceOnPostgres(t *testing.T) {
@@ -119,9 +119,9 @@ func TestOrganizationManagerAudienceOnPostgres(t *testing.T) {
 		_, err := repo.Definition.SetProjectMember(ctx, definitionActorForTest(owner), project.ID, p.MemberID, "editor")
 		must(t, err)
 	}
-	create := func(kind string, assigned []string, roles map[string][]string, values map[string]json.RawMessage) workitemkit.Record {
+	create := func(kind string, assigned []string, roles map[string][]string, values map[string]json.RawMessage) workitemcontract.Record {
 		t.Helper()
-		item, err := repo.WorkItems.CreateRecord(ctx, workItemActor(owner), project.ID, workitemkit.CreateWorkItemInput{
+		item, err := repo.WorkItems.CreateRecord(ctx, workItemActor(owner), project.ID, workitemcontract.CreateWorkItemInput{
 			TypeID: kind, Title: kind, AssigneeIDs: assigned, RoleAssignments: roles, Values: values,
 		}, "")
 		must(t, err)
@@ -133,13 +133,13 @@ func TestOrganizationManagerAudienceOnPostgres(t *testing.T) {
 	reviewed, restricted := create("reviewed", []string{lead.MemberID}, roles, nil), create("gated", nil, roles, nil)
 	either := create("either", []string{worker.MemberID}, nil, nil)
 	participantOnly := create("participant-only", []string{worker.MemberID}, nil, nil)
-	followUp, err := repo.WorkItems.CreateRecord(ctx, workItemActor(owner), project.ID, workitemkit.CreateWorkItemInput{
-		TypeID: "follow-up", Title: "关联主管权限评审", InitialLinks: []workitemkit.CreateRecordInitialLink{
+	followUp, err := repo.WorkItems.CreateRecord(ctx, workItemActor(owner), project.ID, workitemcontract.CreateWorkItemInput{
+		TypeID: "follow-up", Title: "关联主管权限评审", InitialLinks: []workitemcontract.CreateRecordInitialLink{
 			{RelationID: "review-follow-up", Direction: "reverse", RecordID: reviewed.ID},
 		},
 	}, "")
 	must(t, err)
-	assertRead := func(actor testworld.Actor, row workitemkit.Record, want bool) workitemkit.Record {
+	assertRead := func(actor testworld.Actor, row workitemcontract.Record, want bool) workitemcontract.Record {
 		t.Helper()
 		item, err := repo.WorkItems.Record(ctx, workItemActor(actor), project.ID, row.ID)
 		if want {
@@ -152,7 +152,7 @@ func TestOrganizationManagerAudienceOnPostgres(t *testing.T) {
 	if item := assertRead(lead, assigned, true); len(item.Values["memo"]) == 0 {
 		t.Fatal("allowed manager in field group could not read the field")
 	}
-	for _, row := range []workitemkit.Record{created, participantOnly} {
+	for _, row := range []workitemcontract.Record{created, participantOnly} {
 		assertRead(lead, row, false)
 	}
 	assertRead(lead, either, true)
@@ -179,7 +179,7 @@ func TestOrganizationManagerAudienceOnPostgres(t *testing.T) {
 	if len(initialFeed.Items) != 1 || initialFeed.Items[0].Resource.ID != public.ID {
 		t.Fatalf("unrestricted creation was not visible to its subscriber: %+v", initialFeed)
 	}
-	_, err = repo.WorkItems.UpdateRecord(ctx, workItemActor(owner), project.ID, public.ID, workitemkit.UpdateRecordTxInput{
+	_, err = repo.WorkItems.UpdateRecord(ctx, workItemActor(owner), project.ID, public.ID, workitemcontract.UpdateRecordTxInput{
 		Revision: public.Revision, Values: map[string]json.RawMessage{"confidential": json.RawMessage("true")},
 	})
 	must(t, err)
@@ -201,7 +201,7 @@ func TestOrganizationManagerAudienceOnPostgres(t *testing.T) {
 	must(t, err)
 	creatorPreview, err := repo.WorkItems.PreviewRecordBatchUpdate(ctx, workItemActor(head), project.ID, workitemfixture.RecordBatchUpdateInput{
 		ExpectedConfigRevision: config.Revision, AssigneeIDs: []string{head.MemberID, lead.MemberID},
-		Items: []workitemkit.WorkItemBatchItem{{ID: created.ID, Revision: currentWorkItemRevision(t, repo, head, project.ID, created.ID)}},
+		Items: []workitemcontract.WorkItemBatchItem{{ID: created.ID, Revision: currentWorkItemRevision(t, repo, head, project.ID, created.ID)}},
 	})
 	must(t, err)
 	if !creatorPreview.CanApply || creatorPreview.PreviewHash == "" {
@@ -209,13 +209,13 @@ func TestOrganizationManagerAudienceOnPostgres(t *testing.T) {
 	}
 	preview, err := repo.WorkItems.PreviewRecordBatchUpdate(ctx, workItemActor(lead), project.ID, workitemfixture.RecordBatchUpdateInput{
 		ExpectedConfigRevision: config.Revision, AssigneeIDs: []string{head.MemberID},
-		Items: []workitemkit.WorkItemBatchItem{{ID: assigned.ID, Revision: currentWorkItemRevision(t, repo, lead, project.ID, assigned.ID)}},
+		Items: []workitemcontract.WorkItemBatchItem{{ID: assigned.ID, Revision: currentWorkItemRevision(t, repo, lead, project.ID, assigned.ID)}},
 	})
 	must(t, err)
 	if preview.CanApply || len(preview.Items) != 1 || preview.Items[0].Code != "record_visibility_rule_forbidden" {
 		t.Fatalf("batch preview did not evaluate the proposed assignee change: %+v", preview)
 	}
-	_, err = repo.WorkItems.UpdateRecord(ctx, workItemActor(lead), project.ID, assigned.ID, workitemkit.UpdateRecordTxInput{
+	_, err = repo.WorkItems.UpdateRecord(ctx, workItemActor(lead), project.ID, assigned.ID, workitemcontract.UpdateRecordTxInput{
 		Revision: assigned.Revision, AssigneeIDs: []string{head.MemberID},
 	})
 	requireDomainError(t, err, http.StatusForbidden, "record_visibility_rule_forbidden")
@@ -277,7 +277,7 @@ func TestOrganizationManagerAudienceOnPostgres(t *testing.T) {
 	}) {
 		t.Fatal("query retained the transferred employee's work items at the old manager")
 	}
-	_, err = repo.WorkItems.RecordHistory(ctx, workItemActor(lead), project.ID, assigned.ID, workitemkit.RecordPageQuery{})
+	_, err = repo.WorkItems.RecordHistory(ctx, workItemActor(lead), project.ID, assigned.ID, workitemcontract.RecordPageQuery{})
 	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
 	result, err := repo.WorkItemQuery.ExportRecords(ctx, workItemQueryCaller(lead), project.ID, workitemqueryfixture.RecordExportInput{RecordIDs: []string{assigned.ID}, OmitUnavailable: true})
 	must(t, err)

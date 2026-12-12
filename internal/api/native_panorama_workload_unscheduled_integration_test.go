@@ -6,16 +6,16 @@ import (
 	"slices"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/planningcontract"
+	"ones.local/backend/internal/contracts/viewscontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/identity"
-	"ones.local/backend/internal/planningkit"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/panoramafixture"
-	"ones.local/backend/internal/testworld/planningfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/viewskit"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/panoramafixture"
+	"ones.local/backend/internal/tools/testworld/planningfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestPanoramaUnscheduledWorkloadOnPostgres(t *testing.T) {
@@ -39,7 +39,7 @@ func TestPanoramaUnscheduledWorkloadOnPostgres(t *testing.T) {
 	config := projectfixture.NodeFlowDefinition()
 	config.Roles[0].Multiple = true
 	graph := config.Workflows[0].NodeFlow
-	graph.Nodes[0].DefaultScheduleMode = planningkit.NodeScheduleModePerPerson
+	graph.Nodes[0].DefaultScheduleMode = planningcontract.NodeScheduleModePerPerson
 	graph.Nodes[0].TrackUnscheduled = true
 	graph.Nodes[1].TrackUnscheduled, graph.Nodes[1].Restricted = true, true
 	base := config.Workflows[0]
@@ -80,15 +80,15 @@ func TestPanoramaUnscheduledWorkloadOnPostgres(t *testing.T) {
 		_, err = repo.Definition.SetProjectMember(ctx, definitionActorForAPITest(t, admin), project.ID, actor.MemberID, role)
 		must(t, err)
 	}
-	create := func(input workitemkit.CreateWorkItemInput) workitemkit.Record {
+	create := func(input workitemcontract.CreateWorkItemInput) workitemcontract.Record {
 		t.Helper()
 		item, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, input, "")
 		must(t, err)
 		return item
 	}
-	newFlowItem := func(title, workflow string) workitemkit.Record {
+	newFlowItem := func(title, workflow string) workitemcontract.Record {
 		t.Helper()
-		return create(workitemkit.CreateWorkItemInput{TypeID: "delivery", Title: title, WorkflowID: workflow,
+		return create(workitemcontract.CreateWorkItemInput{TypeID: "delivery", Title: title, WorkflowID: workflow,
 			RoleAssignments: map[string][]string{"lead": {first.MemberID, second.MemberID}, "developer": {first.MemberID}}})
 	}
 	blank := newFlowItem("两名负责人都未填写", "")
@@ -103,34 +103,34 @@ func TestPanoramaUnscheduledWorkloadOnPostgres(t *testing.T) {
 		Schedule: &planningfixture.Schedule{StartDate: tuesday, DueDate: tuesday, EstimateMinutes: &estimate},
 	})
 	must(t, err)
-	newTask := func(title, kind, ownerID, memberID string, schedule *planningkit.Schedule) workitemkit.Record {
+	newTask := func(title, kind, ownerID, memberID string, schedule *planningcontract.Schedule) workitemcontract.Record {
 		t.Helper()
-		return create(workitemkit.CreateWorkItemInput{TypeID: kind, Title: title, OwnerID: ownerID, AssigneeIDs: []string{memberID}, Schedule: (*workitemkit.Schedule)(schedule)})
+		return create(workitemcontract.CreateWorkItemInput{TypeID: kind, Title: title, OwnerID: ownerID, AssigneeIDs: []string{memberID}, Schedule: (*workitemcontract.Schedule)(schedule)})
 	}
 	direct := newTask("直接选入的待排期任务", "pending-task", blank.ID, first.MemberID, nil)
 	expanded := newTask("由父项展开的待排期任务", "pending-task", blank.ID, second.MemberID, nil)
-	partial := newTask("有日期的未完成排期", "pending-task", blank.ID, first.MemberID, &planningkit.Schedule{StartDate: tuesday})
+	partial := newTask("有日期的未完成排期", "pending-task", blank.ID, first.MemberID, &planningcontract.Schedule{StartDate: tuesday})
 	zero := 0
-	newTask("窗口外明确估算为零的任务", "pending-task", blank.ID, first.MemberID, &planningkit.Schedule{StartDate: monday, DueDate: monday, EstimateMinutes: &zero})
+	newTask("窗口外明确估算为零的任务", "pending-task", blank.ID, first.MemberID, &planningcontract.Schedule{StartDate: monday, DueDate: monday, EstimateMinutes: &zero})
 	newTask("不可见的普通任务", "private-task", blank.ID, first.MemberID, nil)
 	closed := newTask("已完成但无排期的任务", "pending-task", blank.ID, first.MemberID, nil)
 	for _, status := range []string{"in_progress", "done"} {
-		closed, err = updateAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, closed.ID, workitemkit.UpdateRecordTxInput{Revision: closed.Revision, Status: &status})
+		closed, err = updateAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, closed.ID, workitemcontract.UpdateRecordTxInput{Revision: closed.Revision, Status: &status})
 		must(t, err)
 	}
-	whole := func(kind, title string) workitemkit.Record {
+	whole := func(kind, title string) workitemcontract.Record {
 		t.Helper()
-		return create(workitemkit.CreateWorkItemInput{TypeID: kind, Title: title, RoleAssignments: map[string][]string{"lead": {first.MemberID}}})
+		return create(workitemcontract.CreateWorkItemInput{TypeID: kind, Title: title, RoleAssignments: map[string][]string{"lead": {first.MemberID}}})
 	}
 	status := whole(workType.ID, "状态流工作项未填写")
 	confidential := whole(privateType.ID, "工作量字段受限的空排期")
-	selection := []viewskit.PanoramaViewRecordRef{
+	selection := []viewscontract.PanoramaViewRecordRef{
 		{ProjectID: project.ID, RecordID: blank.ID}, {ProjectID: project.ID, RecordID: mixed.ID}, {ProjectID: project.ID, RecordID: untracked.ID},
 		{ProjectID: project.ID, RecordID: direct.ID}, {ProjectID: project.ID, RecordID: status.ID}, {ProjectID: project.ID, RecordID: confidential.ID},
 	}
-	view, err := repo.Views.CreatePanoramaView(ctx, viewFixtureActor(t, admin), viewskit.PanoramaViewInput{Name: "个人和团队待排期", Visibility: "shared", SpaceID: space.ID,
+	view, err := repo.Views.CreatePanoramaView(ctx, viewFixtureActor(t, admin), viewscontract.PanoramaViewInput{Name: "个人和团队待排期", Visibility: "shared", SpaceID: space.ID,
 		Scope: "fixed", Records: &selection,
-		Sources: []viewskit.PanoramaViewSource{{ProjectID: project.ID, TypeID: "delivery"}, {ProjectID: project.ID, TypeID: "pending-task"},
+		Sources: []viewscontract.PanoramaViewSource{{ProjectID: project.ID, TypeID: "delivery"}, {ProjectID: project.ID, TypeID: "pending-task"},
 			{ProjectID: project.ID, TypeID: workType.ID}, {ProjectID: project.ID, TypeID: privateType.ID}},
 	})
 	must(t, err)
@@ -186,15 +186,15 @@ func TestPanoramaUnscheduledWorkloadOnPostgres(t *testing.T) {
 	if firstPage.NextCursor == "" {
 		t.Fatal("pending rows did not produce a cursor")
 	}
-	_, err = updateAPITestRecord(t, repo.WorkItems, ctx, first, project.ID, direct.ID, workitemkit.UpdateRecordTxInput{Revision: direct.Revision,
-		Schedule: &workitemkit.Schedule{StartDate: tuesday, DueDate: tuesday, EstimateMinutes: &estimate}})
+	_, err = updateAPITestRecord(t, repo.WorkItems, ctx, first, project.ID, direct.ID, workitemcontract.UpdateRecordTxInput{Revision: direct.Revision,
+		Schedule: &workitemcontract.Schedule{StartDate: tuesday, DueDate: tuesday, EstimateMinutes: &estimate}})
 	must(t, err)
 	limit.Cursor = firstPage.NextCursor
 	_, err = repo.Panorama.QueryPanoramaWorkloadTimeline(ctx, viewFixtureSubject(t, analyst), view.ID, limit)
 	requireDomainError(t, err, http.StatusConflict, "stale_query_cursor")
 	flow, err := repo.Nodes.RecordNodeFlow(ctx, workItemActorForAPITest(t, first), project.ID, blank.ID)
 	must(t, err)
-	_, err = repo.Nodes.ActOnRecordNode(ctx, workItemActorForAPITest(t, first), project.ID, blank.ID, "intake", workitemkit.RecordNodeActionInput{
+	_, err = repo.Nodes.ActOnRecordNode(ctx, workItemActorForAPITest(t, first), project.ID, blank.ID, "intake", workitemcontract.RecordNodeActionInput{
 		Revision: requireNodeState(t, flow, "intake", "active").ActionRevision, Attempt: 1, Action: "confirm", Values: map[string]json.RawMessage{"extended": json.RawMessage(`false`)},
 	})
 	must(t, err)

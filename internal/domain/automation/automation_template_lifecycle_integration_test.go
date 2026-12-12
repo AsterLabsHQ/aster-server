@@ -5,12 +5,12 @@ import (
 	"slices"
 	"testing"
 
-	"ones.local/backend/internal/automationkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/automationcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestAutomationTemplateLifecycleOnPostgres(t *testing.T) {
@@ -25,10 +25,10 @@ func TestAutomationTemplateLifecycleOnPostgres(t *testing.T) {
 	must(t, err)
 	definitions := projectfixture.SampleDefinition()
 	definitions.Revision = 1
-	presets := []automationkit.AutomationTemplate{{
-		ID: "fill-evidence", Name: "记录待验证", Trigger: automationkit.AutomationTrigger{EventType: "work_item.created", TypeID: "bug"},
-		Conditions: []automationkit.AutomationCondition{{FieldID: "priority", Equals: json.RawMessage(`"urgent"`)}},
-		Action:     automationkit.AutomationAction{Kind: "set_fields", Values: map[string]json.RawMessage{"evidence": json.RawMessage(`"待验证"`)}},
+	presets := []automationcontract.AutomationTemplate{{
+		ID: "fill-evidence", Name: "记录待验证", Trigger: automationcontract.AutomationTrigger{EventType: "work_item.created", TypeID: "bug"},
+		Conditions: []automationcontract.AutomationCondition{{FieldID: "priority", Equals: json.RawMessage(`"urgent"`)}},
+		Action:     automationcontract.AutomationAction{Kind: "set_fields", Values: map[string]json.RawMessage{"evidence": json.RawMessage(`"待验证"`)}},
 	}}
 	draft, err := world.Definition.SaveTemplateDraft(ctx, definitionActor(owner), template.ID, configmodel.SaveProjectTemplateDraftInput{
 		DraftRevision: 1, Name: template.Name, Definition: &definitions, AutomationTemplates: &presets,

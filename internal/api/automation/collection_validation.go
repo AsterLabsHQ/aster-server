@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 
-	"ones.local/backend/internal/automationkit"
+	"ones.local/backend/internal/contracts/automationcontract"
 )
 
 func (v AuthoringValidation) collectionFilters(filters []json.RawMessage) error {
@@ -31,8 +31,8 @@ func (v AuthoringValidation) collectionFilters(filters []json.RawMessage) error 
 			if err := v.ValidateObjectProperties(raw, "kind", "operator", "statusIds", "workflowId"); err != nil {
 				return err
 			}
-			if !containsOperator || !validCollectionFilterValues(filter.StatusIDs, 50, automationkit.ValidIdentifier) ||
-				(filter.WorkflowID != nil && !automationkit.ValidIdentifier(*filter.WorkflowID)) {
+			if !containsOperator || !validCollectionFilterValues(filter.StatusIDs, 50, automationcontract.ValidIdentifier) ||
+				(filter.WorkflowID != nil && !automationcontract.ValidIdentifier(*filter.WorkflowID)) {
 				return errors.New("status filter requires an operator and distinct status identifiers")
 			}
 		case "status_category":
@@ -47,7 +47,7 @@ func (v AuthoringValidation) collectionFilters(filters []json.RawMessage) error 
 			if err := v.ValidateObjectProperties(raw, "kind", "workflowId", "nodeIds"); err != nil {
 				return err
 			}
-			if filter.WorkflowID == nil || !automationkit.ValidIdentifier(*filter.WorkflowID) || !validCollectionFilterValues(filter.NodeIDs, 50, automationkit.ValidIdentifier) {
+			if filter.WorkflowID == nil || !automationcontract.ValidIdentifier(*filter.WorkflowID) || !validCollectionFilterValues(filter.NodeIDs, 50, automationcontract.ValidIdentifier) {
 				return errors.New("node filter requires a workflow and distinct node identifiers")
 			}
 		case "date_window":
@@ -69,12 +69,12 @@ func (v AuthoringValidation) collectionDateWindow(raw []byte, source string, fro
 	switch source {
 	case "planned_start_date", "planned_due_date":
 	case "date_field":
-		if fieldID == nil || !automationkit.ValidIdentifier(*fieldID) {
+		if fieldID == nil || !automationcontract.ValidIdentifier(*fieldID) {
 			return errors.New("date field window requires a field identifier")
 		}
 		properties = append(properties, "fieldId")
 	case "node_completed_date", "node_planned_start_date", "node_planned_due_date":
-		if workflowID == nil || nodeID == nil || !automationkit.ValidIdentifier(*workflowID) || !automationkit.ValidIdentifier(*nodeID) {
+		if workflowID == nil || nodeID == nil || !automationcontract.ValidIdentifier(*workflowID) || !automationcontract.ValidIdentifier(*nodeID) {
 			return errors.New("node date window requires workflow and node identifiers")
 		}
 		properties = append(properties, "workflowId", "nodeId")

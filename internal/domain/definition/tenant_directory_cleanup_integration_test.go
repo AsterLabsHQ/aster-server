@@ -8,14 +8,14 @@ import (
 
 	"github.com/google/uuid"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	platformid "ones.local/backend/internal/platform/id"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/identityfixture"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/identityfixture"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestTenantDirectoryDeactivationPreservesProjectHistoryOnPostgres(t *testing.T) {
@@ -106,7 +106,7 @@ func TestTenantDirectoryDeactivationPreservesProjectHistoryOnPostgres(t *testing
 	must(t, err)
 	_, err = publishProjectDefinition(ctx, repo, admin, project.ID, projectfixture.NodeFlowDefinition())
 	must(t, err)
-	item, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemkit.CreateWorkItemInput{
+	item, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemcontract.CreateWorkItemInput{
 		TypeID: "delivery", Title: "人类成员创建的工作项", RoleAssignments: map[string][]string{"lead": {admin.MemberID}},
 	}, "app-test-human-record")
 	must(t, err)
@@ -114,16 +114,16 @@ func TestTenantDirectoryDeactivationPreservesProjectHistoryOnPostgres(t *testing
 	must(t, err)
 	_, err = repo.Definition.SetSpaceMember(ctx, definitionActorForTest(admin), project.SpaceID, member.MemberID, "admin")
 	must(t, err)
-	item, err = repo.WorkItems.UpdateRecord(ctx, workItemActor(admin), project.ID, item.ID, workitemkit.UpdateRecordTxInput{
+	item, err = repo.WorkItems.UpdateRecord(ctx, workItemActor(admin), project.ID, item.ID, workitemcontract.UpdateRecordTxInput{
 		Revision: item.Revision, AssigneeIDs: []string{member.MemberID},
 		RoleAssignments: map[string][]string{"lead": {admin.MemberID}, "developer": {admin.MemberID}, "qa": {admin.MemberID, member.MemberID}},
 	})
 	must(t, err)
-	flow, err := repo.Nodes.ActOnRecordNode(ctx, workItemActor(admin), project.ID, item.ID, "intake", workitemkit.RecordNodeActionInput{
+	flow, err := repo.Nodes.ActOnRecordNode(ctx, workItemActor(admin), project.ID, item.ID, "intake", workitemcontract.RecordNodeActionInput{
 		Revision: nodeActionFixtureRevision(t, repo.Nodes, admin, project.ID, item.ID, "intake"), Attempt: 1, Action: "confirm", Values: map[string]json.RawMessage{"extended": json.RawMessage("true")},
 	})
 	must(t, err)
-	flow, err = repo.Nodes.ActOnRecordNode(ctx, workItemActor(member), project.ID, item.ID, "verify", workitemkit.RecordNodeActionInput{
+	flow, err = repo.Nodes.ActOnRecordNode(ctx, workItemActor(member), project.ID, item.ID, "verify", workitemcontract.RecordNodeActionInput{
 		Revision: nodeActionFixtureRevision(t, repo.Nodes, member, project.ID, item.ID, "verify"), Attempt: 1, Action: "confirm",
 	})
 	must(t, err)
@@ -131,7 +131,7 @@ func TestTenantDirectoryDeactivationPreservesProjectHistoryOnPostgres(t *testing
 	if !slices.Equal(current.ConfirmedMemberIDs, []string{member.MemberID}) {
 		t.Fatalf("expected the member's active confirmation: %+v", current)
 	}
-	work, err := repo.WorkItems.MyWork(ctx, workItemActor(member), workitemkit.MyWorkQuery{})
+	work, err := repo.WorkItems.MyWork(ctx, workItemActor(member), workitemcontract.MyWorkQuery{})
 	must(t, err)
 	if len(work.Items) != 1 || work.Items[0].Record.ID != item.ID {
 		t.Fatalf("expected the member's pending assignment before deactivation: %+v", work.Items)
@@ -190,11 +190,11 @@ func TestTenantDirectoryDeactivationPreservesProjectHistoryOnPostgres(t *testing
 	requireDomainError(t, err, http.StatusConflict, "last_project_admin")
 	_, err = repo.Definition.SetSpaceMember(ctx, definitionActorForTest(admin), project.SpaceID, admin.MemberID, "member")
 	requireDomainError(t, err, http.StatusConflict, "last_space_admin")
-	_, err = repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemkit.CreateWorkItemInput{
+	_, err = repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemcontract.CreateWorkItemInput{
 		TypeID: "delivery", Title: "禁用成员不能接收新指派", AssigneeIDs: []string{member.MemberID},
 	}, "")
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_assignee")
-	_, err = repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemkit.CreateWorkItemInput{
+	_, err = repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemcontract.CreateWorkItemInput{
 		TypeID: "delivery", Title: "禁用成员不能接收流程角色", RoleAssignments: map[string][]string{"lead": {member.MemberID}},
 	}, "")
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_role_member")
@@ -202,7 +202,7 @@ func TestTenantDirectoryDeactivationPreservesProjectHistoryOnPostgres(t *testing
 	must(t, err)
 	spaces, err := repo.Definition.Spaces(ctx, definitionActorForTest(member))
 	must(t, err)
-	work, err = repo.WorkItems.MyWork(ctx, workItemActor(member), workitemkit.MyWorkQuery{})
+	work, err = repo.WorkItems.MyWork(ctx, workItemActor(member), workitemcontract.MyWorkQuery{})
 	must(t, err)
 	if len(projects)+len(spaces)+len(work.Items) != 0 {
 		t.Fatal("disabled member still receives project, space or assignment listings")
@@ -229,9 +229,9 @@ func TestTenantDirectoryDeactivationPreservesProjectHistoryOnPostgres(t *testing
 	if afterDisable.Revision != flow.Revision+1 || len(stage.ConfirmedMemberIDs) != 0 || len(prior.Votes) != 1 || prior.Votes[0].RevokedAt == nil {
 		t.Fatalf("deactivation did not revoke only the live vote while retaining its history: %+v", prior)
 	}
-	history, err := repo.WorkItems.RecordHistory(ctx, workItemActor(admin), project.ID, item.ID, workitemkit.RecordPageQuery{})
+	history, err := repo.WorkItems.RecordHistory(ctx, workItemActor(admin), project.ID, item.ID, workitemcontract.RecordPageQuery{})
 	must(t, err)
-	if !slices.ContainsFunc(history.Items, func(event workitemkit.RecordHistoryEntry) bool {
+	if !slices.ContainsFunc(history.Items, func(event workitemcontract.RecordHistoryEntry) bool {
 		return event.Type == "work_item.node_confirmed" && event.Actor.ID == member.MemberID && event.Actor.Name == created.Name
 	}) {
 		t.Fatal("deactivation removed historical actor attribution")

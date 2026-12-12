@@ -5,14 +5,14 @@ import (
 	"slices"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configengine"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configengine"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/planningfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/planningfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestWorkTimeTrackingConfigurationOnPostgres(t *testing.T) {
@@ -34,9 +34,9 @@ func TestWorkTimeTrackingConfigurationOnPostgres(t *testing.T) {
 	project, err := repo.Definition.CreateProject(ctx, definitionActorForTest(admin), configmodel.CreateProjectInput{
 		Name: "项目工时规则", SpaceID: space.ID, TemplateID: firstRelease.ID, TemplateRevision: firstRelease.Revision})
 	must(t, err)
-	createDelivery := func(projectID, name string) workitemkit.Record {
+	createDelivery := func(projectID, name string) workitemcontract.Record {
 		t.Helper()
-		item, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), projectID, workitemkit.CreateWorkItemInput{TypeID: "delivery", Title: name,
+		item, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), projectID, workitemcontract.CreateWorkItemInput{TypeID: "delivery", Title: name,
 			RoleAssignments: map[string][]string{"lead": {admin.MemberID}, "developer": {admin.MemberID}, "qa": {admin.MemberID}},
 		}, "")
 		must(t, err)
@@ -46,7 +46,7 @@ func TestWorkTimeTrackingConfigurationOnPostgres(t *testing.T) {
 		t.Helper()
 		schema, err := repo.WorkItems.ProjectRecordSchema(ctx, workItemActor(admin), projectID)
 		must(t, err)
-		index := slices.IndexFunc(schema.Types, func(kind workitemkit.RecordSchemaType) bool { return kind.ID == typeID })
+		index := slices.IndexFunc(schema.Types, func(kind workitemcontract.RecordSchemaType) bool { return kind.ID == typeID })
 		if index < 0 || schema.Types[index].WorkTimeTracking != want {
 			t.Fatalf("unexpected published work time schema for %s: %+v", typeID, schema.Types)
 		}
@@ -55,9 +55,9 @@ func TestWorkTimeTrackingConfigurationOnPostgres(t *testing.T) {
 	assertScope(project.ID, "task", configengine.WorkTimeTrackingWorkItem)
 	assertScope(project.ID, "notes", configengine.WorkTimeTrackingDisabled)
 	item := createDelivery(project.ID, "旧流程版本")
-	child, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemkit.CreateWorkItemInput{TypeID: "task", Title: "任务", OwnerID: item.ID}, "")
+	child, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemcontract.CreateWorkItemInput{TypeID: "task", Title: "任务", OwnerID: item.ID}, "")
 	must(t, err)
-	notes, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemkit.CreateWorkItemInput{TypeID: "notes", Title: "资料"}, "")
+	notes, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemcontract.CreateWorkItemInput{TypeID: "notes", Title: "资料"}, "")
 	must(t, err)
 	logTime := func(projectID, recordID, node, key string) (planningfixture.WorkTimeEntry, error) {
 		t.Helper()

@@ -6,17 +6,17 @@ import (
 	"maps"
 	"slices"
 
-	"ones.local/backend/internal/crossspacekit"
+	"ones.local/backend/internal/contracts/crossspacecontract"
 )
 
 // CrossSpaceBindingAccess binds access to published definitions and space directories.
-func CrossSpaceBindingAccess() crossspacekit.BindingCollaborators {
-	return crossspacekit.BindingCollaborators{
+func CrossSpaceBindingAccess() crossspacecontract.BindingCollaborators {
+	return crossspacecontract.BindingCollaborators{
 		LockTenantDirectory:     lockCrossSpaceTenantDirectory,
 		RequireConfigAdmin:      requireCrossSpaceConfigAdmin,
 		LoadFieldBindingTypes:   loadProjectFieldBindingTypes,
 		ReadPublicCandidateType: readPublicFieldCandidateType,
-		ReadCandidateSpaceName: func(ctx context.Context, tx *sql.Tx, actor crossspacekit.Actor, spaceID string) (string, error) {
+		ReadCandidateSpaceName: func(ctx context.Context, tx *sql.Tx, actor crossspacecontract.Actor, spaceID string) (string, error) {
 			space, err := crossSpaceCandidateSpace(ctx, tx, actor, spaceID)
 			return space.Name, err
 		},
@@ -24,38 +24,38 @@ func CrossSpaceBindingAccess() crossspacekit.BindingCollaborators {
 	}
 }
 
-func loadProjectFieldBindingTypes(ctx context.Context, tx *sql.Tx, tenantID, projectID string, revision int64) ([]crossspacekit.FieldBindingType, error) {
+func loadProjectFieldBindingTypes(ctx context.Context, tx *sql.Tx, tenantID, projectID string, revision int64) ([]crossspacecontract.FieldBindingType, error) {
 	definition, err := loadProjectDefinition(ctx, tx, tenantID, projectID, revision)
 	if err != nil {
 		return nil, err
 	}
 	fields := indexBy(definition.Fields, func(field ProjectField) string { return field.ID })
-	types := make([]crossspacekit.FieldBindingType, len(definition.Types))
+	types := make([]crossspacecontract.FieldBindingType, len(definition.Types))
 	for i, kind := range definition.Types {
 		types[i] = fieldBindingType(fields, kind)
 	}
 	return types, nil
 }
 
-func readPublicFieldCandidateType(ctx context.Context, tx *sql.Tx, actor crossspacekit.Actor, endpoint crossspacekit.CrossSpaceRelationEndpoint) (crossspacekit.FieldBindingType, error) {
+func readPublicFieldCandidateType(ctx context.Context, tx *sql.Tx, actor crossspacecontract.Actor, endpoint crossspacecontract.CrossSpaceRelationEndpoint) (crossspacecontract.FieldBindingType, error) {
 	subject, err := crossSpaceDefinitionActor(actor)
 	if err != nil {
-		return crossspacekit.FieldBindingType{}, err
+		return crossspacecontract.FieldBindingType{}, err
 	}
 	if _, _, err := projectAccess(ctx, tx, subject, endpoint.ProjectID, false); err != nil {
-		return crossspacekit.FieldBindingType{}, err
+		return crossspacecontract.FieldBindingType{}, err
 	}
 	// Binding writes hold the relation lock when reading the peer catalog.
 	_, definition, kind, err := readCrossSpaceRelationEndpoint(ctx, tx, actor, endpoint, false)
 	if err != nil {
-		return crossspacekit.FieldBindingType{}, err
+		return crossspacecontract.FieldBindingType{}, err
 	}
 	fields := indexBy(definition.Fields, func(field ProjectField) string { return field.ID })
 	return fieldBindingType(fields, kind), nil
 }
 
-func fieldBindingType(fields map[string]ProjectField, kind ProjectWorkItemType) crossspacekit.FieldBindingType {
-	result := crossspacekit.FieldBindingType{
+func fieldBindingType(fields map[string]ProjectField, kind ProjectWorkItemType) crossspacecontract.FieldBindingType {
+	result := crossspacecontract.FieldBindingType{
 		ID: kind.ID, Name: kind.Name, Disabled: kind.Disabled, WorkflowIDs: kind.WorkflowIDs, Fields: kind.CrossSpaceFields,
 	}
 	for _, binding := range kind.FieldBindings {
@@ -63,14 +63,14 @@ func fieldBindingType(fields map[string]ProjectField, kind ProjectWorkItemType) 
 		if binding.HasReadRestrictions() || (field.Kind != "text" && field.Kind != "select" && field.Kind != "multi_select") {
 			continue
 		}
-		result.PublicCandidateFields = append(result.PublicCandidateFields, crossspacekit.CrossSpaceCandidateField{
+		result.PublicCandidateFields = append(result.PublicCandidateFields, crossspacecontract.CrossSpaceCandidateField{
 			ID: field.ID, Name: field.Name, Kind: field.Kind, Options: field.Options,
 		})
 	}
 	return result
 }
 
-func validateCrossSpaceCandidateBusinessLines(ctx context.Context, tx *sql.Tx, tenantID, projectID string, bindings []crossspacekit.ProjectCrossSpaceFieldBinding) error {
+func validateCrossSpaceCandidateBusinessLines(ctx context.Context, tx *sql.Tx, tenantID, projectID string, bindings []crossspacecontract.ProjectCrossSpaceFieldBinding) error {
 	lineIDs := make(map[string]bool)
 	for _, binding := range bindings {
 		if binding.CandidateScope != nil {
@@ -92,7 +92,7 @@ func validateCrossSpaceCandidateBusinessLines(ctx context.Context, tx *sql.Tx, t
 		return err
 	}
 	if count != len(lineIDs) {
-		return crossspacekit.InvalidCandidateScope("请选择所属空间的业务线")
+		return crossspacecontract.InvalidCandidateScope("请选择所属空间的业务线")
 	}
 	return nil
 }

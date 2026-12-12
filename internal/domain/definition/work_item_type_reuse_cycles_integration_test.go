@@ -3,12 +3,12 @@ package definition_test
 import (
 	"testing"
 
-	"ones.local/backend/internal/definitionkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/definitioncontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestWorkItemTypeReuseIndependentTypeLineagesOnPostgres(t *testing.T) {
@@ -18,7 +18,7 @@ func TestWorkItemTypeReuseIndependentTypeLineagesOnPostgres(t *testing.T) {
 	actor := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID}
 	space, err := repo.Definition.CreateSpace(ctx, definitionActorForTest(actor), "类型复用链")
 	must(t, err)
-	create := func(name string) definitionkit.Project {
+	create := func(name string) definitioncontract.Project {
 		t.Helper()
 		project, err := repo.Definition.CreateProject(ctx, definitionActorForTest(actor), configmodel.CreateProjectInput{Name: name, SpaceID: space.ID})
 		must(t, err)
@@ -27,7 +27,7 @@ func TestWorkItemTypeReuseIndependentTypeLineagesOnPostgres(t *testing.T) {
 		return project
 	}
 	first, second, third := create("A"), create("B"), create("C")
-	reuse := func(target, source definitionkit.Project, typeID string) configmodel.WorkItemTypeReuse {
+	reuse := func(target, source definitioncontract.Project, typeID string) configmodel.WorkItemTypeReuse {
 		t.Helper()
 		link, err := repo.Definition.CreateWorkItemTypeReuse(ctx, definitionActorForTest(actor), target.ID, configmodel.CreateWorkItemTypeReuseInput{
 			SourceProjectID: source.ID, SourceTypeID: typeID,

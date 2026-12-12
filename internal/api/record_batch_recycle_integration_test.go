@@ -3,15 +3,15 @@ package api_test
 import (
 	"fmt"
 	"net/http"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/identitycontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/planning"
 	domainworkitem "ones.local/backend/internal/domain/workitem"
-	"ones.local/backend/internal/identitycontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 	"reflect"
 	"slices"
 	"strings"
@@ -27,7 +27,7 @@ func TestRecordBatchRecycleOnPostgres(t *testing.T) {
 	must(t, err)
 	config, err := world.Definition.Config(ctx, definitionActorForAPITest(t, admin), project.ID)
 	must(t, err)
-	parent, err := createAPITestRecord(t, world.WorkItems, ctx, admin, project.ID, workitemkit.CreateWorkItemInput{TypeID: "requirement", Title: "母工作项"}, "")
+	parent, err := createAPITestRecord(t, world.WorkItems, ctx, admin, project.ID, workitemcontract.CreateWorkItemInput{TypeID: "requirement", Title: "母工作项"}, "")
 	must(t, err)
 	pack, err := world.Planning.ApplyTaskTemplate(ctx, planningActorForAPITest(t, admin), project.ID, parent.ID, "requirement_delivery", planning.ApplyTaskTemplateInput{})
 	must(t, err)
@@ -60,7 +60,7 @@ func TestRecordBatchRecycleOnPostgres(t *testing.T) {
 		input.PreviewHash = plan.PreviewHash
 		return input
 	}
-	assertState := func(deleted bool, records ...workitemkit.Record) {
+	assertState := func(deleted bool, records ...workitemcontract.Record) {
 		t.Helper()
 		for _, item := range records {
 			var revision int64
@@ -72,7 +72,7 @@ func TestRecordBatchRecycleOnPostgres(t *testing.T) {
 			}
 		}
 	}
-	assertFaultRollback := func(input domainworkitem.RecordBatchLifecycleInput, eventType, faultID string, deleted bool, records ...workitemkit.Record) {
+	assertFaultRollback := func(input domainworkitem.RecordBatchLifecycleInput, eventType, faultID string, deleted bool, records ...workitemcontract.Record) {
 		t.Helper()
 		const constraint = "test_fail_second_recycle_row"
 		before := counts()
@@ -103,7 +103,7 @@ func TestRecordBatchRecycleOnPostgres(t *testing.T) {
 		}
 	}
 
-	for _, missing := range []workitemkit.Record{parent, predecessor} {
+	for _, missing := range []workitemcontract.Record{parent, predecessor} {
 		assertBatchRecycleBlock(t, world, admin, project.ID, batchRecycleInput(t, world, admin, project.ID, "delete", config.Revision, missing), missing.ID, "record_delete_blocked")
 	}
 	input := ready(batchRecycleInput(t, world, admin, project.ID, "delete", config.Revision, parent, predecessor, successor), successor.ID, predecessor.ID, parent.ID)
@@ -124,7 +124,7 @@ func TestRecordBatchRecycleOnPostgres(t *testing.T) {
 	requireDomainError(t, err, http.StatusConflict, "stale_config_revision")
 	input = ready(batchRecycleInput(t, world, admin, project.ID, "delete", config.Revision, parent, predecessor, successor), successor.ID, predecessor.ID, parent.ID)
 	title := "预检后更新的母工作项"
-	parent, err = updateAPITestRecord(t, world.WorkItems, ctx, admin, project.ID, parent.ID, workitemkit.UpdateRecordTxInput{Revision: parent.Revision, Title: &title})
+	parent, err = updateAPITestRecord(t, world.WorkItems, ctx, admin, project.ID, parent.ID, workitemcontract.UpdateRecordTxInput{Revision: parent.Revision, Title: &title})
 	must(t, err)
 	assertBatchRecycleBlock(t, world, admin, project.ID, input, parent.ID, "stale_revision")
 	beforeFailure := counts()
@@ -147,7 +147,7 @@ func TestRecordBatchRecycleOnPostgres(t *testing.T) {
 	if counts() != beforeReplay || !reflect.DeepEqual(removed, replay) {
 		t.Fatalf("immutable delete replay changed stored state or receipt: %+v", replay)
 	}
-	for _, item := range []*workitemkit.Record{&parent, &predecessor, &successor} {
+	for _, item := range []*workitemcontract.Record{&parent, &predecessor, &successor} {
 		item.Revision++
 		_, err = world.WorkItems.Record(ctx, workItemActorForAPITest(t, admin), project.ID, item.ID)
 		requireDomainError(t, err, http.StatusNotFound, "record_not_found")
@@ -171,13 +171,13 @@ func TestRecordBatchRecycleOnPostgres(t *testing.T) {
 	if counts() != beforeReplay || !reflect.DeepEqual(recovered, replay) {
 		t.Fatalf("immutable recovery replay changed stored state or receipt: %+v", replay)
 	}
-	archived, err := world.WorkItems.ArchivedRecords(ctx, workItemActorForAPITest(t, admin), project.ID, workitemkit.RecordPageQuery{})
+	archived, err := world.WorkItems.ArchivedRecords(ctx, workItemActorForAPITest(t, admin), project.ID, workitemcontract.RecordPageQuery{})
 	must(t, err)
 	if len(archived.Items) != 1 || archived.Items[0].ID != successor.ID || archived.Items[0].ArchivedAt == nil ||
 		!archived.Items[0].ArchivedAt.Equal(*successor.ArchivedAt) {
 		t.Fatalf("recovery lost the original archived row: %+v", archived.Items)
 	}
-	for _, item := range []*workitemkit.Record{&parent, &predecessor, &successor} {
+	for _, item := range []*workitemcontract.Record{&parent, &predecessor, &successor} {
 		item.Revision++
 		live := archived.Items[0]
 		if item.ArchivedAt == nil {
@@ -193,9 +193,9 @@ func TestRecordBatchRecycleOnPostgres(t *testing.T) {
 
 	t.Run("an owner returns to its archive before an active child can recover", func(t *testing.T) {
 		ctx := t.Context()
-		owner, err := createAPITestRecord(t, world.WorkItems, ctx, admin, project.ID, workitemkit.CreateWorkItemInput{TypeID: "requirement", Title: "被归档的所属工作项"}, "")
+		owner, err := createAPITestRecord(t, world.WorkItems, ctx, admin, project.ID, workitemcontract.CreateWorkItemInput{TypeID: "requirement", Title: "被归档的所属工作项"}, "")
 		must(t, err)
-		child, err := createAPITestRecord(t, world.WorkItems, ctx, admin, project.ID, workitemkit.CreateWorkItemInput{TypeID: "task", Title: "原本活跃的子任务", OwnerID: owner.ID}, "")
+		child, err := createAPITestRecord(t, world.WorkItems, ctx, admin, project.ID, workitemcontract.CreateWorkItemInput{TypeID: "task", Title: "原本活跃的子任务", OwnerID: owner.ID}, "")
 		must(t, err)
 		must(t, world.WorkItems.DeleteRecord(ctx, workItemActorForAPITest(t, admin), project.ID, child.ID, lifecycleFixtureRevision(t, world, admin, project.ID, child.ID)))
 		child.Revision++
@@ -212,7 +212,7 @@ func TestRecordBatchRecycleOnPostgres(t *testing.T) {
 	})
 }
 
-func batchRecycleInput(t *testing.T, world *projectfixture.World, actor testworld.Actor, projectID, action string, configRevision int64, records ...workitemkit.Record) domainworkitem.RecordBatchLifecycleInput {
+func batchRecycleInput(t *testing.T, world *projectfixture.World, actor testworld.Actor, projectID, action string, configRevision int64, records ...workitemcontract.Record) domainworkitem.RecordBatchLifecycleInput {
 	input := domainworkitem.RecordBatchLifecycleInput{Action: action, ExpectedConfigRevision: configRevision}
 	for _, item := range records {
 		revision := unmatchedWorkItemRevision
@@ -282,9 +282,9 @@ func TestRecordBatchRecyclePermissionsOnPostgres(t *testing.T) {
 	must(t, err)
 	config, err := world.Definition.Config(ctx, definitionActorForAPITest(t, admin), project.ID)
 	must(t, err)
-	create := func(kind, title, ownerID string) workitemkit.Record {
+	create := func(kind, title, ownerID string) workitemcontract.Record {
 		t.Helper()
-		item, err := createAPITestRecord(t, world.WorkItems, ctx, admin, project.ID, workitemkit.CreateWorkItemInput{TypeID: kind, Title: title, OwnerID: ownerID}, "")
+		item, err := createAPITestRecord(t, world.WorkItems, ctx, admin, project.ID, workitemcontract.CreateWorkItemInput{TypeID: kind, Title: title, OwnerID: ownerID}, "")
 		must(t, err)
 		return item
 	}
@@ -297,8 +297,8 @@ func TestRecordBatchRecyclePermissionsOnPostgres(t *testing.T) {
 	hiddenChild := create("hidden", "不可见的子任务", hiddenParent.ID)
 	singleChild := create("single-only", "只能单独处理的子任务", singleParent.ID)
 	for _, child := range []struct {
-		owner workitemkit.Record
-		item  workitemkit.Record
+		owner workitemcontract.Record
+		item  workitemcontract.Record
 		code  string
 	}{{hiddenParent, hiddenChild, "record_not_found"}, {singleParent, singleChild, "record_action_forbidden"}} {
 		input := batchRecycleInput(t, world, editor, project.ID, "delete", config.Revision, child.owner, child.item)
@@ -328,7 +328,7 @@ func TestRecordBatchRecyclePermissionsOnPostgres(t *testing.T) {
 		must(t, err)
 		*group = newGroup
 	}
-	prepare := func(op string, record workitemkit.Record) domainworkitem.RecordBatchLifecycleInput {
+	prepare := func(op string, record workitemcontract.Record) domainworkitem.RecordBatchLifecycleInput {
 		t.Helper()
 		input := batchRecycleInput(t, world, editor, project.ID, op, config.Revision, record)
 		preview, err := world.WorkItems.PreviewRecordBatchLifecycle(ctx, workItemActorForAPITest(t, editor), project.ID, input)

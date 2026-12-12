@@ -5,7 +5,7 @@ import (
 	"database/sql"
 	"slices"
 
-	"ones.local/backend/internal/notificationkit"
+	"ones.local/backend/internal/contracts/notificationcontract"
 	platformid "ones.local/backend/internal/platform/id"
 )
 
@@ -32,6 +32,6 @@ func NotifyNodeConsentRevokedTx(ctx context.Context, tx *sql.Tx, tenantID string
 		SELECT member.tenant_id, delivery.id, member.id, $2, statement_timestamp(), statement_timestamp()
 		FROM unnest($3::text[], $4::text[]) delivery(member_id, id)
 		JOIN tenant_members member ON (member.tenant_id, member.id) = ($1, delivery.member_id)`,
-		tenantID, notificationkit.NodeConsentRevokedKind, recipients, ids)
+		tenantID, notificationcontract.NodeConsentRevokedKind, recipients, ids)
 	return err
 }

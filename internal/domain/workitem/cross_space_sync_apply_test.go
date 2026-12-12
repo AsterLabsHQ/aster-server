@@ -5,9 +5,9 @@ import (
 	"encoding/json"
 	"testing"
 
-	"ones.local/backend/internal/authz"
-	"ones.local/backend/internal/crossspacekit"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/crossspacecontract"
+	"ones.local/backend/internal/kernel/authz"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/errs"
 )
 
@@ -47,19 +47,19 @@ func TestCrossSpaceSyncMapValue(t *testing.T) {
 
 func TestCrossSpaceFieldWriteIsBoundToCheckedScopeAndValues(t *testing.T) {
 	tx := &sql.Tx{}
-	job := crossspacekit.SyncJob{
+	job := crossspacecontract.SyncJob{
 		ID: "job", TenantID: "tenant", RelationID: "relation", EdgeID: "edge",
-		Direction: crossspacekit.CrossSpaceSyncSourceToTarget, GrantRevision: 1, RuleRevision: 2, SourceEventID: "event",
+		Direction: crossspacecontract.CrossSpaceSyncSourceToTarget, GrantRevision: 1, RuleRevision: 2, SourceEventID: "event",
 		SourceProjectID: "source", SourceRecordID: "sender", SourceRevision: 3,
 		TargetProjectID: "target", TargetRecordID: "receiver", TargetRevision: 4, FieldIDs: []string{"origin"},
 	}
-	source := crossSpaceSyncRecord{link: crossSpaceLinkRecord{CrossSpaceRecordEndpoint: crossspacekit.CrossSpaceRecordEndpoint{
+	source := crossSpaceSyncRecord{link: crossSpaceLinkRecord{CrossSpaceRecordEndpoint: crossspacecontract.CrossSpaceRecordEndpoint{
 		ProjectID: "source", RecordLinkEndpoint: RecordLinkEndpoint{ID: "sender", Revision: 5},
 	}}}
-	target := crossSpaceSyncRecord{link: crossSpaceLinkRecord{CrossSpaceRecordEndpoint: crossspacekit.CrossSpaceRecordEndpoint{
+	target := crossSpaceSyncRecord{link: crossSpaceLinkRecord{CrossSpaceRecordEndpoint: crossspacecontract.CrossSpaceRecordEndpoint{
 		ProjectID: "target", RecordLinkEndpoint: RecordLinkEndpoint{ID: "receiver", Revision: 6},
 	}}, projectRevision: 7, fields: map[string]configmodel.Field{"allowed": {Kind: "text"}, "unmapped": {Kind: "text"}}}
-	mappings := []crossspacekit.CrossSpaceSyncFieldMapping{{SourceFieldID: "origin", TargetFieldID: "allowed"}}
+	mappings := []crossspacecontract.CrossSpaceSyncFieldMapping{{SourceFieldID: "origin", TargetFieldID: "allowed"}}
 	values := map[string]json.RawMessage{"allowed": json.RawMessage(`"public"`)}
 	write, err := newCrossSpaceFieldWrite(tx, job, source, target, mappings, values)
 	if err != nil {
@@ -92,12 +92,12 @@ func TestCrossSpaceFieldWriteIsBoundToCheckedScopeAndValues(t *testing.T) {
 			t.Fatalf("field command accepted another access: %v", err)
 		}
 	}
-	for _, change := range []func(*crossspacekit.SyncJob){
-		func(other *crossspacekit.SyncJob) { other.EdgeID = "" },
-		func(other *crossspacekit.SyncJob) { other.SourceRecordID = "other-source" },
-		func(other *crossspacekit.SyncJob) { other.TargetRecordID = "other-target" },
-		func(other *crossspacekit.SyncJob) { other.WorkflowRuleID = "transition" },
-		func(other *crossspacekit.SyncJob) { other.NodeSync = &crossspacekit.NodeSyncJobData{} },
+	for _, change := range []func(*crossspacecontract.SyncJob){
+		func(other *crossspacecontract.SyncJob) { other.EdgeID = "" },
+		func(other *crossspacecontract.SyncJob) { other.SourceRecordID = "other-source" },
+		func(other *crossspacecontract.SyncJob) { other.TargetRecordID = "other-target" },
+		func(other *crossspacecontract.SyncJob) { other.WorkflowRuleID = "transition" },
+		func(other *crossspacecontract.SyncJob) { other.NodeSync = &crossspacecontract.NodeSyncJobData{} },
 	} {
 		other := job
 		change(&other)
@@ -145,5 +145,5 @@ func TestCrossSpaceAssigneeRefillAuditPayload(t *testing.T) {
 }
 
 func mapCrossSpaceSyncValue(source, target configmodel.Field, value json.RawMessage, options map[string]string) (json.RawMessage, string) {
-	return crossspacekit.MapCrossSpaceSyncValue(syncWorkerField(source), syncWorkerField(target), value, options)
+	return crossspacecontract.MapCrossSpaceSyncValue(syncWorkerField(source), syncWorkerField(target), value, options)
 }

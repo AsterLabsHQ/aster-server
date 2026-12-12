@@ -10,9 +10,9 @@ import (
 	"slices"
 	"strings"
 
-	"ones.local/backend/internal/authz"
-	"ones.local/backend/internal/authzsql"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/kernel/authz"
+	"ones.local/backend/internal/kernel/authzsql"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/errs"
 )
 

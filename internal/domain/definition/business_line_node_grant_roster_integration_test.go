@@ -5,12 +5,12 @@ import (
 	"slices"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit"
+	"ones.local/backend/internal/contracts/definitioncontract"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/definitionfixture"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/definitionfixture"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestBusinessLineNodeGrantRosterOnPostgres(t *testing.T) {
@@ -25,7 +25,7 @@ func TestBusinessLineNodeGrantRosterOnPostgres(t *testing.T) {
 	const lineID = "editorial"
 	for _, spaceID := range []string{space.ID, other.ID} {
 		_, err := repo.Definition.ReplaceSpaceBusinessLines(ctx, definitionActorForTest(admin), spaceID, definitionfixture.ReplaceBusinessLineDirectoryInput{
-			Items: []definitionkit.BusinessLineDefinition{{ID: lineID, Name: "内容", Active: true}},
+			Items: []definitioncontract.BusinessLineDefinition{{ID: lineID, Name: "内容", Active: true}},
 		})
 		must(t, err)
 	}

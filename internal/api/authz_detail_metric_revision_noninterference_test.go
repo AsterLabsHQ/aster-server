@@ -6,13 +6,13 @@ import (
 	"strings"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	querymetrics "ones.local/backend/internal/app/query/metrics"
+	"ones.local/backend/internal/contracts/viewscontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	domainworkitem "ones.local/backend/internal/domain/workitem"
-	querymetrics "ones.local/backend/internal/query/metrics"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/metricsfixture"
-	"ones.local/backend/internal/viewskit"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/kernel/configmodel"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/metricsfixture"
 )
 
 func TestAuthorizationDetailMetricRevisionNoninterferenceOnPostgres(t *testing.T) {
@@ -27,8 +27,8 @@ func TestAuthorizationDetailMetricRevisionNoninterferenceOnPostgres(t *testing.T
 			draft.Configuration.Types[i].DetailMetricCharts = []configmodel.ProjectDetailMetricChart{{
 				Key: "linked-count", Name: "Linked count",
 				Source:  configmodel.ProjectDetailMetricSource{Kind: "relation", RelationID: relationID, Direction: "forward"},
-				Query:   viewskit.PanoramaMetricQueryInput{Measures: []viewskit.PanoramaMetricMeasure{{ID: "count", Operation: "count"}}},
-				Display: viewskit.MetricChartDisplay{Type: "table"},
+				Query:   viewscontract.PanoramaMetricQueryInput{Measures: []viewscontract.PanoramaMetricMeasure{{ID: "count", Operation: "count"}}},
+				Display: viewscontract.MetricChartDisplay{Type: "table"},
 			}}
 		}
 	}
@@ -40,9 +40,9 @@ func TestAuthorizationDetailMetricRevisionNoninterferenceOnPostgres(t *testing.T
 	anchor := world.ticket("Detail chart anchor", "Private anchor note", "1", false)
 	first := world.ticket("Detail chart candidate", "Private candidate note", "2", false)
 	second := world.ticket("Detail chart second candidate", "", "3", false)
-	for _, candidate := range []workitemkit.Record{first, second} {
+	for _, candidate := range []workitemcontract.Record{first, second} {
 		authzWorldResult(world.workItems.CreateLink(world.ctx, workItemActorForAPITest(t, world.admin), world.project.ID,
-			workitemkit.Link{RelationID: relationID, SourceID: anchor.ID, TargetID: candidate.ID})).require(t)
+			workitemcontract.Link{RelationID: relationID, SourceID: anchor.ID, TargetID: candidate.ID})).require(t)
 	}
 	editorCaller := authzWorldResult(metricsfixture.MemberCaller(world.editor.TenantID, world.editor.MemberID)).require(t)
 	charts := authzWorldResult(metricsfixture.New(world.db).RecordDetailMetricCharts(world.ctx, editorCaller, world.project.ID, anchor.ID)).require(t)
@@ -74,7 +74,7 @@ func TestAuthorizationDetailMetricRevisionNoninterferenceOnPostgres(t *testing.T
 		len(firstPage.Items) != 1 || !firstPage.Items[0].Record.Revision.Valid() {
 		t.Fatalf("invalid drilldown fixture: %v, %s", err, before[0].Body)
 	}
-	for _, record := range []workitemkit.Record{anchor, first} {
+	for _, record := range []workitemcontract.Record{anchor, first} {
 		path := base + record.ID
 		current := configurationHTTPDecode[domainworkitem.WorkItemSnapshot](world.http, http.MethodGet, path, world.owner, nil, http.StatusOK)
 		changed := configurationHTTPDecode[domainworkitem.WorkItemSnapshot](world.http, http.MethodPatch, path, world.owner, map[string]any{

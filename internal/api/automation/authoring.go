@@ -7,8 +7,8 @@ import (
 	"strings"
 	"time"
 
-	"ones.local/backend/internal/automationkit"
-	"ones.local/backend/internal/notificationkit"
+	"ones.local/backend/internal/contracts/automationcontract"
+	"ones.local/backend/internal/contracts/notificationcontract"
 	platformid "ones.local/backend/internal/platform/id"
 )
 
@@ -19,9 +19,9 @@ type AuthoringValidation struct {
 	ValidateObjectMembers        func([]byte, bool, func(string, json.RawMessage) error, ...string) error
 	ValidateFieldAssignments     func([]byte) error
 	ValidateIdentifierList       func(json.RawMessage, int, int, func(string) bool) error
-	DecodeMetricChartRef         func(json.RawMessage) (notificationkit.MetricChartRef, error)
-	ValidateRecipients           func(automationkit.AutomationTrigger, []automationkit.AutomationNotificationRecipient) error
-	ValidateNotificationTemplate func(*notificationkit.NotificationTemplate) error
+	DecodeMetricChartRef         func(json.RawMessage) (notificationcontract.MetricChartRef, error)
+	ValidateRecipients           func(automationcontract.AutomationTrigger, []automationcontract.AutomationNotificationRecipient) error
+	ValidateNotificationTemplate func(*notificationcontract.NotificationTemplate) error
 }
 
 const automationCollectionScheduled = "automation.collection_scheduled"
@@ -173,7 +173,7 @@ func (v AuthoringValidation) metricDigestAction(fields map[string]json.RawMessag
 		return errors.New("metric digests require charts and either memberIds or channelId")
 	}
 	var charts []json.RawMessage
-	if err := json.Unmarshal(fields["charts"], &charts); err != nil || len(charts) < 1 || len(charts) > automationkit.MaxMetricDigestCharts {
+	if err := json.Unmarshal(fields["charts"], &charts); err != nil || len(charts) < 1 || len(charts) > automationcontract.MaxMetricDigestCharts {
 		return errors.New("metric digests require one to ten charts")
 	}
 	seen := make(map[string]struct{}, len(charts))
@@ -191,7 +191,7 @@ func (v AuthoringValidation) metricDigestAction(fields map[string]json.RawMessag
 		seen[ref.ChartID] = struct{}{}
 	}
 	if members != nil {
-		return v.ValidateIdentifierList(members, 1, automationkit.MaxMetricDigestMembers, automationkit.ValidIdentifier)
+		return v.ValidateIdentifierList(members, 1, automationcontract.MaxMetricDigestMembers, automationcontract.ValidIdentifier)
 	}
 	var channelID string
 	if err := json.Unmarshal(channel, &channelID); err != nil || !platformid.IsValidUUIDv7(channelID) {
@@ -210,11 +210,11 @@ func (v AuthoringValidation) recipients(recipientJSON, trigger []byte) error {
 			return err
 		}
 	}
-	var recipients []automationkit.AutomationNotificationRecipient
+	var recipients []automationcontract.AutomationNotificationRecipient
 	if err := json.Unmarshal(recipientJSON, &recipients); err != nil {
 		return err
 	}
-	var source automationkit.AutomationTrigger
+	var source automationcontract.AutomationTrigger
 	if len(trigger) != 0 {
 		decoder := json.NewDecoder(bytes.NewReader(trigger))
 		decoder.UseNumber()
@@ -240,7 +240,7 @@ func (v AuthoringValidation) notificationTemplate(templateJSON []byte) error {
 			return err
 		}
 	}
-	var template notificationkit.NotificationTemplate
+	var template notificationcontract.NotificationTemplate
 	if err := json.Unmarshal(templateJSON, &template); err != nil {
 		return err
 	}
@@ -334,7 +334,7 @@ func (v AuthoringValidation) collectionTrigger(raw, conditions []byte, fields ma
 		return err
 	}
 	var typeID string
-	if json.Unmarshal(fields["typeId"], &typeID) != nil || !automationkit.ValidIdentifier(typeID) {
+	if json.Unmarshal(fields["typeId"], &typeID) != nil || !automationcontract.ValidIdentifier(typeID) {
 		return errors.New("collection schedule requires a valid work item type")
 	}
 	collection := fields["collection"]
@@ -448,7 +448,7 @@ func (v AuthoringValidation) scalarConditions(conditions []json.RawMessage) erro
 		if err := decoder.Decode(&condition); err != nil {
 			return err
 		}
-		if !automationkit.ValidIdentifier(condition.FieldID) {
+		if !automationcontract.ValidIdentifier(condition.FieldID) {
 			return errors.New("automation condition requires a valid fieldId")
 		}
 		switch condition.Equals.(type) {
@@ -495,7 +495,7 @@ func (v AuthoringValidation) nodeIDs(fields map[string]json.RawMessage, eventTyp
 		return errors.New("nodeIds is limited to node date and node dwell triggers")
 	}
 	var workflowID string
-	if json.Unmarshal(fields["workflowId"], &workflowID) != nil || !automationkit.ValidIdentifier(workflowID) {
+	if json.Unmarshal(fields["workflowId"], &workflowID) != nil || !automationcontract.ValidIdentifier(workflowID) {
 		return errors.New("nodeIds requires a valid workflow identifier")
 	}
 	var ids []string
@@ -504,7 +504,7 @@ func (v AuthoringValidation) nodeIDs(fields map[string]json.RawMessage, eventTyp
 	}
 	seen := make(map[string]bool, len(ids))
 	for _, id := range ids {
-		if !automationkit.ValidIdentifier(id) || seen[id] {
+		if !automationcontract.ValidIdentifier(id) || seen[id] {
 			return errors.New("nodeIds requires unique, valid node identifiers")
 		}
 		seen[id] = true
@@ -540,7 +540,7 @@ func (v AuthoringValidation) dwellSelector(fields map[string]json.RawMessage) er
 	for _, name := range allowed {
 		if raw := fields[name]; raw != nil {
 			var id string
-			if json.Unmarshal(raw, &id) != nil || !automationkit.ValidIdentifier(id) {
+			if json.Unmarshal(raw, &id) != nil || !automationcontract.ValidIdentifier(id) {
 				return errors.New("invalid dwell trigger selector identifier")
 			}
 		}

@@ -5,7 +5,7 @@ import (
 	"strconv"
 	"strings"
 
-	"ones.local/backend/internal/crossspacekit"
+	"ones.local/backend/internal/contracts/crossspacecontract"
 )
 
 type relatedFieldPredicate struct {
@@ -21,8 +21,8 @@ type relatedFieldPredicate struct {
 // encodeRelatedFieldPredicate binds the field comparison operands as data. The
 // JSON path contains only numeric leaf IDs and Boolean operators selected by
 // the normalized tree. PostgreSQL evaluates it over the leaf result object.
-func encodeRelatedFieldPredicate(filter *crossspacekit.CrossSpaceRelatedViewFilter,
-	operand func(crossspacekit.CrossSpaceRelatedViewFilter) (string, string, error),
+func encodeRelatedFieldPredicate(filter *crossspacecontract.CrossSpaceRelatedViewFilter,
+	operand func(crossspacecontract.CrossSpaceRelatedViewFilter) (string, string, error),
 ) (any, any, error) {
 	if filter == nil {
 		return nil, nil, nil
@@ -39,8 +39,8 @@ func encodeRelatedFieldPredicate(filter *crossspacekit.CrossSpaceRelatedViewFilt
 	return "$ ? (" + path + ")", string(params), err
 }
 
-func flattenRelatedFieldPredicate(filter crossspacekit.CrossSpaceRelatedViewFilter,
-	operand func(crossspacekit.CrossSpaceRelatedViewFilter) (string, string, error),
+func flattenRelatedFieldPredicate(filter crossspacecontract.CrossSpaceRelatedViewFilter,
+	operand func(crossspacecontract.CrossSpaceRelatedViewFilter) (string, string, error),
 	predicates *[]relatedFieldPredicate,
 ) (string, error) {
 	if filter.All != nil || filter.Any != nil {

@@ -7,12 +7,12 @@ import (
 	"strings"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestPlanDeliverableCompletionOnPostgres(t *testing.T) {
@@ -74,14 +74,14 @@ func TestPlanDeliverableCompletionOnPostgres(t *testing.T) {
 		_, err := repo.Definition.SetProjectMember(ctx, definitionActorForTest(admin), project.ID, member.MemberID, "editor")
 		must(t, err)
 	}
-	source, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemkit.CreateWorkItemInput{TypeID: "review", Title: "双人会签",
+	source, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemcontract.CreateWorkItemInput{TypeID: "review", Title: "双人会签",
 		RoleAssignments: map[string][]string{"reviewer": {first.MemberID, last.MemberID}}}, "")
 	must(t, err)
-	task, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemkit.CreateWorkItemInput{TypeID: "task", OwnerID: source.ID, Title: "提交任务"}, "")
+	task, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemcontract.CreateWorkItemInput{TypeID: "task", OwnerID: source.ID, Title: "提交任务"}, "")
 	must(t, err)
 	plan, err := repo.Planning.RecordPlan(ctx, planningActor(admin), project.ID, source.ID)
 	must(t, err)
-	artifact := func(bindingID string) workitemkit.Record {
+	artifact := func(bindingID string) workitemcontract.Record {
 		t.Helper()
 		for _, row := range plan.Rows {
 			for _, item := range row.GeneratedDeliverables {
@@ -93,11 +93,11 @@ func TestPlanDeliverableCompletionOnPostgres(t *testing.T) {
 			}
 		}
 		t.Fatalf("generated binding %s was not stored", bindingID)
-		return workitemkit.Record{}
+		return workitemcontract.Record{}
 	}
-	transition := func(record workitemkit.Record, status string) workitemkit.Record {
+	transition := func(record workitemcontract.Record, status string) workitemcontract.Record {
 		t.Helper()
-		updated, err := repo.WorkItems.UpdateRecord(ctx, workItemActor(admin), project.ID, record.ID, workitemkit.UpdateRecordTxInput{Revision: record.Revision, Status: &status})
+		updated, err := repo.WorkItems.UpdateRecord(ctx, workItemActor(admin), project.ID, record.ID, workitemcontract.UpdateRecordTxInput{Revision: record.Revision, Status: &status})
 		must(t, err)
 		return updated
 	}
@@ -107,7 +107,7 @@ func TestPlanDeliverableCompletionOnPostgres(t *testing.T) {
 		must(t, db.QueryRowContext(ctx, `SELECT count(*) FROM event_outbox WHERE (tenant_id,project_id)=($1,$2)`, admin.TenantID, project.ID).Scan(&count))
 		return count
 	}
-	assertGateError := func(err error, private workitemkit.Record) {
+	assertGateError := func(err error, private workitemcontract.Record) {
 		t.Helper()
 		requireDomainError(t, err, http.StatusConflict, "plan_deliverable_incomplete")
 		if strings.Contains(err.Error(), private.Title) || strings.Contains(err.Error(), private.ID) {
@@ -125,7 +125,7 @@ func TestPlanDeliverableCompletionOnPostgres(t *testing.T) {
 		return counts
 	}
 	beforeCreation := creationCounts()
-	_, err = repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemkit.CreateWorkItemInput{TypeID: "done-task", OwnerID: source.ID, Title: "初始即完成的任务"}, "")
+	_, err = repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemcontract.CreateWorkItemInput{TypeID: "done-task", OwnerID: source.ID, Title: "初始即完成的任务"}, "")
 	requireDomainError(t, err, http.StatusConflict, "plan_deliverable_incomplete")
 	if after := creationCounts(); after != beforeCreation {
 		t.Fatalf("blocked creation left records, deliverable provenance or events: before=%v after=%v", beforeCreation, after)
@@ -155,7 +155,7 @@ func TestPlanDeliverableCompletionOnPostgres(t *testing.T) {
 	must(t, err)
 	assertHiddenPayload(nodeFlow)
 	started := requireNodeState(t, nodeFlow, "review", "active")
-	confirmed, err := repo.Nodes.ActOnRecordNode(ctx, workItemActor(first), project.ID, source.ID, "review", workitemkit.RecordNodeActionInput{
+	confirmed, err := repo.Nodes.ActOnRecordNode(ctx, workItemActor(first), project.ID, source.ID, "review", workitemcontract.RecordNodeActionInput{
 		Revision: started.ActionRevision, Attempt: started.Attempt, Action: "confirm",
 	})
 	must(t, err)
@@ -164,7 +164,7 @@ func TestPlanDeliverableCompletionOnPostgres(t *testing.T) {
 	if !slices.Equal(partial.ConfirmedMemberIDs, []string{first.MemberID}) {
 		t.Fatalf("partial confirmation did not persist: %+v", partial)
 	}
-	finalVote := workitemkit.RecordNodeActionInput{Revision: nodeActionFixtureRevision(t, repo.Nodes, last, project.ID, source.ID, "review"), Attempt: partial.Attempt, Action: "confirm"}
+	finalVote := workitemcontract.RecordNodeActionInput{Revision: nodeActionFixtureRevision(t, repo.Nodes, last, project.ID, source.ID, "review"), Attempt: partial.Attempt, Action: "confirm"}
 	events := eventCount()
 	_, err = repo.Nodes.ActOnRecordNode(ctx, workItemActor(last), project.ID, source.ID, "review", finalVote)
 	assertGateError(err, nodeArtifact)
@@ -190,7 +190,7 @@ func TestPlanDeliverableCompletionOnPostgres(t *testing.T) {
 		t.Helper()
 		events := eventCount()
 		done := "accepted"
-		_, err := repo.WorkItems.UpdateRecord(ctx, workItemActor(last), project.ID, task.ID, workitemkit.UpdateRecordTxInput{Revision: task.Revision, Status: &done})
+		_, err := repo.WorkItems.UpdateRecord(ctx, workItemActor(last), project.ID, task.ID, workitemcontract.UpdateRecordTxInput{Revision: task.Revision, Status: &done})
 		assertGateError(err, taskArtifact)
 		unchanged, err := repo.WorkItems.Record(ctx, workItemActor(last), project.ID, task.ID)
 		must(t, err)
@@ -218,7 +218,7 @@ func TestPlanDeliverableCompletionOnPostgres(t *testing.T) {
 	must(t, err)
 	assertTaskBlocked()
 
-	nodeTask, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemkit.CreateWorkItemInput{TypeID: "node-task", OwnerID: source.ID, Title: "节点流任务",
+	nodeTask, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemcontract.CreateWorkItemInput{TypeID: "node-task", OwnerID: source.ID, Title: "节点流任务",
 		RoleAssignments: map[string][]string{"reviewer": {last.MemberID}}}, "")
 	must(t, err)
 	plan, err = repo.Planning.RecordPlan(ctx, planningActor(admin), project.ID, source.ID)
@@ -227,7 +227,7 @@ func TestPlanDeliverableCompletionOnPostgres(t *testing.T) {
 	taskFlow, err := repo.Nodes.RecordNodeFlow(ctx, workItemActor(last), project.ID, nodeTask.ID)
 	must(t, err)
 	work := requireNodeState(t, taskFlow, "work", "active")
-	lastTaskVote := workitemkit.RecordNodeActionInput{Revision: work.ActionRevision, Attempt: work.Attempt, Action: "confirm"}
+	lastTaskVote := workitemcontract.RecordNodeActionInput{Revision: work.ActionRevision, Attempt: work.Attempt, Action: "confirm"}
 	events = eventCount()
 	_, err = repo.Nodes.ActOnRecordNode(ctx, workItemActor(last), project.ID, nodeTask.ID, "work", lastTaskVote)
 	assertGateError(err, nodeTaskArtifact)

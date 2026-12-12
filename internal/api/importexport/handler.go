@@ -10,8 +10,8 @@ import (
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 
-	"ones.local/backend/internal/authz"
 	domain "ones.local/backend/internal/domain/importexport"
+	"ones.local/backend/internal/kernel/authz"
 )
 
 // Service is the import surface used by the HTTP adapter.

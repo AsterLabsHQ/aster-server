@@ -5,8 +5,8 @@ import (
 	"reflect"
 	"testing"
 
-	querymetrics "ones.local/backend/internal/query/metrics"
-	"ones.local/backend/internal/viewskit"
+	querymetrics "ones.local/backend/internal/app/query/metrics"
+	"ones.local/backend/internal/contracts/viewscontract"
 )
 
 func TestAuthorizationProjectViewMetricsIgnoreProtectedSettingsOnPostgres(t *testing.T) {
@@ -14,20 +14,20 @@ func TestAuthorizationProjectViewMetricsIgnoreProtectedSettingsOnPostgres(t *tes
 	world.ticket("Metric alpha", "first hidden note", "1", false)
 	world.ticket("Metric beta", "second hidden note", "2", false)
 	projectPath := "/open/v1/projects/" + world.project.ID
-	view := configurationHTTPDecode[viewskit.ProjectViewSettings](world.http, http.MethodPost, projectPath+"/views", world.owner, viewskit.ViewInput{
+	view := configurationHTTPDecode[viewscontract.ProjectViewSettings](world.http, http.MethodPost, projectPath+"/views", world.owner, viewscontract.ViewInput{
 		Name: "Saved metrics", Visibility: "shared", TypeID: "ticket-world", Mode: "metrics", Columns: &[]string{"rank-world"},
 	}, http.StatusCreated)
 	viewPath := projectPath + "/views/" + view.ID
 	const measure = "count"
-	chartInput := viewskit.MetricChartInput{Name: "Count", Display: viewskit.MetricChartDisplay{Type: "table"},
-		Query: viewskit.PanoramaMetricQueryInput{Measures: []viewskit.PanoramaMetricMeasure{{ID: measure, Operation: "count"}}}}
-	chart := configurationHTTPDecode[viewskit.MetricChart](world.http, http.MethodPost, viewPath+"/charts", world.owner, chartInput, http.StatusCreated)
+	chartInput := viewscontract.MetricChartInput{Name: "Count", Display: viewscontract.MetricChartDisplay{Type: "table"},
+		Query: viewscontract.PanoramaMetricQueryInput{Measures: []viewscontract.PanoramaMetricMeasure{{ID: measure, Operation: "count"}}}}
+	chart := configurationHTTPDecode[viewscontract.MetricChart](world.http, http.MethodPost, viewPath+"/charts", world.owner, chartInput, http.StatusCreated)
 	chartPath := viewPath + "/charts/" + chart.ID
-	board := configurationHTTPDecode[viewskit.MetricBoard](world.http, http.MethodPost, projectPath+"/metric-boards", world.owner,
-		viewskit.MetricBoardInput{Name: "Count board", Access: &viewskit.ViewAccessSettings{Mode: "project", Grants: []viewskit.ViewAccessGrant{}}}, http.StatusCreated)
+	board := configurationHTTPDecode[viewscontract.MetricBoard](world.http, http.MethodPost, projectPath+"/metric-boards", world.owner,
+		viewscontract.MetricBoardInput{Name: "Count board", Access: &viewscontract.ViewAccessSettings{Mode: "project", Grants: []viewscontract.ViewAccessGrant{}}}, http.StatusCreated)
 	boardsPath := "/open/v1/metric-boards/" + board.ID + "/charts"
-	boardChart := configurationHTTPDecode[viewskit.MetricBoardChart](world.http, http.MethodPost, boardsPath, world.owner, viewskit.MetricBoardChartInput{
-		MetricChartInput: chartInput, Source: viewskit.MetricBoardChartSource{Kind: "project_view", ProjectID: world.project.ID, ViewID: view.ID},
+	boardChart := configurationHTTPDecode[viewscontract.MetricBoardChart](world.http, http.MethodPost, boardsPath, world.owner, viewscontract.MetricBoardChartInput{
+		MetricChartInput: chartInput, Source: viewscontract.MetricBoardChartSource{Kind: "project_view", ProjectID: world.project.ID, ViewID: view.ID},
 	}, http.StatusCreated)
 	boardChartPath := boardsPath + "/" + boardChart.ID
 	query := func(auth string) querymetrics.ProjectViewMetricResult {
@@ -57,9 +57,9 @@ func TestAuthorizationProjectViewMetricsIgnoreProtectedSettingsOnPostgres(t *tes
 	}
 	drill.Cursor, boardDrill.Cursor = page.NextCursor, boardPage.NextCursor
 
-	edit := viewskit.ProjectViewEditInput{ViewInput: view.ViewInput, Revision: view.Revision, ReplaceCriteria: true}
+	edit := viewscontract.ProjectViewEditInput{ViewInput: view.ViewInput, Revision: view.Revision, ReplaceCriteria: true}
 	edit.Columns = &[]string{"rank-world", "notes-world"}
-	view = configurationHTTPDecode[viewskit.ProjectViewSettings](world.http, http.MethodPut, viewPath, world.owner, edit, http.StatusOK)
+	view = configurationHTTPDecode[viewscontract.ProjectViewSettings](world.http, http.MethodPut, viewPath, world.owner, edit, http.StatusOK)
 	if after := query(world.reader); !reflect.DeepEqual(before, after) {
 		t.Fatalf("protected view settings changed the saved-chart result: before=%+v after=%+v", before, after)
 	}

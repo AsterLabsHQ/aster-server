@@ -6,13 +6,13 @@ import (
 	"slices"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
-	"ones.local/backend/internal/planningkit"
+	"ones.local/backend/internal/contracts/planningcontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestRecordFlowOnPostgres(t *testing.T) {
@@ -44,13 +44,13 @@ func TestRecordFlowOnPostgres(t *testing.T) {
 		t.Fatalf("create form did not preserve the revision, workflow choices and role permissions: %+v", createForm)
 	}
 
-	defaultItem, err := createAPITestRecord(t, world.WorkItems, ctx, editor, project.ID, workitemkit.CreateWorkItemInput{TypeID: "issue", Title: "常规缺陷"}, "")
+	defaultItem, err := createAPITestRecord(t, world.WorkItems, ctx, editor, project.ID, workitemcontract.CreateWorkItemInput{TypeID: "issue", Title: "常规缺陷"}, "")
 	must(t, err)
 	if defaultItem.WorkflowID != "ordinary" || defaultItem.Status != "open" || string(defaultItem.Values["switch"]) != "true" ||
 		string(defaultItem.Values["effort"]) != "8" {
 		t.Fatalf("default workflow or bound field defaults missing: %+v", defaultItem)
 	}
-	input := workitemkit.CreateWorkItemInput{TypeID: "issue", Title: "紧急修复", WorkflowID: "hotfix", RoleAssignments: map[string][]string{"qa": {qa.MemberID}},
+	input := workitemcontract.CreateWorkItemInput{TypeID: "issue", Title: "紧急修复", WorkflowID: "hotfix", RoleAssignments: map[string][]string{"qa": {qa.MemberID}},
 		Values: map[string]json.RawMessage{"switch": json.RawMessage("false"), "effort": json.RawMessage("0"), "memo": json.RawMessage("null")}}
 	_, err = createAPITestRecord(t, world.WorkItems, ctx, editor, project.ID, input, "")
 	requireDomainError(t, err, http.StatusForbidden, "project_admin_required")
@@ -78,7 +78,7 @@ func TestRecordFlowOnPostgres(t *testing.T) {
 	if len(detailForm.Workflows) != 0 || detailForm.DefaultWorkflowID != "" {
 		t.Fatalf("detail form exposed creation-only metadata: %+v", detailForm)
 	}
-	withoutWorkflow, err := createAPITestRecord(t, world.WorkItems, ctx, actor, project.ID, workitemkit.CreateWorkItemInput{
+	withoutWorkflow, err := createAPITestRecord(t, world.WorkItems, ctx, actor, project.ID, workitemcontract.CreateWorkItemInput{
 		TypeID: "task", Title: "支持成员角色的基础任务", RoleAssignments: map[string][]string{"developer": {qa.MemberID, editor.MemberID}},
 	}, "")
 	must(t, err)
@@ -88,16 +88,16 @@ func TestRecordFlowOnPostgres(t *testing.T) {
 	revokeItem, err := createAPITestRecord(t, world.WorkItems, ctx, actor, project.ID, input, "flow-revoke")
 	must(t, err)
 	approved := "approved"
-	_, err = updateAPITestRecord(t, world.WorkItems, ctx, actor, project.ID, first.ID, workitemkit.UpdateRecordTxInput{Revision: first.Revision, Status: &approved})
+	_, err = updateAPITestRecord(t, world.WorkItems, ctx, actor, project.ID, first.ID, workitemcontract.UpdateRecordTxInput{Revision: first.Revision, Status: &approved})
 	requireDomainError(t, err, http.StatusForbidden, "transition_role_required")
-	_, err = updateAPITestRecord(t, world.WorkItems, ctx, editor, project.ID, first.ID, workitemkit.UpdateRecordTxInput{Revision: first.Revision, Status: &approved,
+	_, err = updateAPITestRecord(t, world.WorkItems, ctx, editor, project.ID, first.ID, workitemcontract.UpdateRecordTxInput{Revision: first.Revision, Status: &approved,
 		RoleAssignments: map[string][]string{"qa": {editor.MemberID}}})
 	requireDomainError(t, err, http.StatusBadRequest, "role_status_update_conflict")
-	_, err = updateAPITestRecord(t, world.WorkItems, ctx, editor, project.ID, first.ID, workitemkit.UpdateRecordTxInput{Revision: first.Revision, RoleAssignments: map[string][]string{}})
+	_, err = updateAPITestRecord(t, world.WorkItems, ctx, editor, project.ID, first.ID, workitemcontract.UpdateRecordTxInput{Revision: first.Revision, RoleAssignments: map[string][]string{}})
 	requireDomainError(t, err, http.StatusForbidden, "project_admin_required")
-	_, err = updateAPITestRecord(t, world.WorkItems, ctx, qa, project.ID, first.ID, workitemkit.UpdateRecordTxInput{Revision: first.Revision, Status: &approved})
+	_, err = updateAPITestRecord(t, world.WorkItems, ctx, qa, project.ID, first.ID, workitemcontract.UpdateRecordTxInput{Revision: first.Revision, Status: &approved})
 	requireDomainError(t, err, http.StatusBadRequest, "transition_required_field")
-	_, err = updateAPITestRecord(t, world.WorkItems, ctx, qa, project.ID, first.ID, workitemkit.UpdateRecordTxInput{Revision: first.Revision, Status: &approved,
+	_, err = updateAPITestRecord(t, world.WorkItems, ctx, qa, project.ID, first.ID, workitemcontract.UpdateRecordTxInput{Revision: first.Revision, Status: &approved,
 		TransitionValues: map[string]json.RawMessage{"effort": json.RawMessage("31")}})
 	requireDomainError(t, err, http.StatusBadRequest, "unknown_transition_field")
 
@@ -111,19 +111,19 @@ func TestRecordFlowOnPostgres(t *testing.T) {
 	v2 := publishAPITestTemplate(t, world, actor, space.ID, draft)
 	_, err = publishViewFixtureTemplateToProject(t, ctx, world, actor, project.ID, v2)
 	must(t, err)
-	_, err = updateAPITestRecord(t, world.WorkItems, ctx, qa, project.ID, first.ID, workitemkit.UpdateRecordTxInput{Revision: first.Revision,
+	_, err = updateAPITestRecord(t, world.WorkItems, ctx, qa, project.ID, first.ID, workitemcontract.UpdateRecordTxInput{Revision: first.Revision,
 		Values: map[string]json.RawMessage{"proof": json.RawMessage(`"cannot use ordinary editing"`)}})
 	requireDomainError(t, err, http.StatusBadRequest, "unknown_field")
-	numbered, err := updateAPITestRecord(t, world.WorkItems, ctx, qa, project.ID, first.ID, workitemkit.UpdateRecordTxInput{Revision: first.Revision,
+	numbered, err := updateAPITestRecord(t, world.WorkItems, ctx, qa, project.ID, first.ID, workitemcontract.UpdateRecordTxInput{Revision: first.Revision,
 		Values: map[string]json.RawMessage{"handoff": json.RawMessage("12")}})
 	must(t, err)
-	updated, err := updateAPITestRecord(t, world.WorkItems, ctx, qa, project.ID, first.ID, workitemkit.UpdateRecordTxInput{Revision: numbered.Revision, Status: &approved,
+	updated, err := updateAPITestRecord(t, world.WorkItems, ctx, qa, project.ID, first.ID, workitemcontract.UpdateRecordTxInput{Revision: numbered.Revision, Status: &approved,
 		TransitionValues: map[string]json.RawMessage{"proof": json.RawMessage(`"核对通过"`), "handoff": json.RawMessage(`"historical-only review evidence"`)}})
 	must(t, err)
 	if updated.Status != "approved" || string(updated.Values["proof"]) != `"核对通过"` || string(updated.Values["handoff"]) != "12" {
 		t.Fatalf("history form could not finish without corrupting active field values: %+v", updated)
 	}
-	ordinary, err := updateAPITestRecord(t, world.WorkItems, ctx, editor, project.ID, first.ID, workitemkit.UpdateRecordTxInput{Revision: updated.Revision,
+	ordinary, err := updateAPITestRecord(t, world.WorkItems, ctx, editor, project.ID, first.ID, workitemcontract.UpdateRecordTxInput{Revision: updated.Revision,
 		Values: map[string]json.RawMessage{"effort": json.RawMessage("10")}})
 	must(t, err)
 	if string(ordinary.Values["proof"]) != `"核对通过"` {
@@ -138,7 +138,7 @@ func TestRecordFlowOnPostgres(t *testing.T) {
 		t.Fatalf("historical-only conflicting submission not isolated: private=%d leaked=%d", privateCount, leaked)
 	}
 
-	newItem, err := createAPITestRecord(t, world.WorkItems, ctx, actor, project.ID, workitemkit.CreateWorkItemInput{TypeID: "issue", Title: "采用新版流程", WorkflowID: "hotfix"}, "")
+	newItem, err := createAPITestRecord(t, world.WorkItems, ctx, actor, project.ID, workitemcontract.CreateWorkItemInput{TypeID: "issue", Title: "采用新版流程", WorkflowID: "hotfix"}, "")
 	must(t, err)
 	if newItem.FlowTransitions[0].To != "accepted-v2" || newItem.FlowTransitions[0].Form.Fields[0].Kind != "number" {
 		t.Fatalf("new record did not pin to the adopted v2 graph: %+v", newItem)
@@ -151,7 +151,7 @@ func TestRecordFlowOnPostgres(t *testing.T) {
 	must(t, world.Definition.RemoveProjectMember(ctx, definitionActorForAPITest(t, actor), project.ID, qa.MemberID))
 	_, err = world.Definition.SetProjectMember(ctx, definitionActorForAPITest(t, actor), project.ID, qa.MemberID, "editor")
 	must(t, err)
-	_, err = updateAPITestRecord(t, world.WorkItems, ctx, qa, project.ID, revokeItem.ID, workitemkit.UpdateRecordTxInput{Revision: revokeItem.Revision + 1, Status: &approved})
+	_, err = updateAPITestRecord(t, world.WorkItems, ctx, qa, project.ID, revokeItem.ID, workitemcontract.UpdateRecordTxInput{Revision: revokeItem.Revision + 1, Status: &approved})
 	requireDomainError(t, err, http.StatusForbidden, "transition_role_required")
 	rejoined, err := world.WorkItems.Record(ctx, workItemActorForAPITest(t, qa), project.ID, revokeItem.ID)
 	must(t, err)
@@ -173,26 +173,26 @@ func exerciseTemplateFlowGuards(t *testing.T, world *projectfixture.World, admin
 		}}}
 	config, err = world.Definition.PublishConfig(ctx, definitionActorForAPITest(t, admin), projectID, projectContent(config))
 	must(t, err)
-	application, err := world.Planning.ApplyTaskTemplate(ctx, planningActorForAPITest(t, qa), projectID, parentID, "guarded-pack", planningkit.CreateTaskTemplateApplyInput{})
+	application, err := world.Planning.ApplyTaskTemplate(ctx, planningActorForAPITest(t, qa), projectID, parentID, "guarded-pack", planningcontract.CreateTaskTemplateApplyInput{})
 	must(t, err)
 	if len(application.Items) != 2 || application.Items[1].WorkflowID != "guarded-flow" {
 		t.Fatalf("generated tasks did not use the current adopted definition: %+v", application.Items)
 	}
 	before, after := application.Items[0], application.Items[1]
 	started, done := "started", "done"
-	_, err = updateAPITestRecord(t, world.WorkItems, ctx, qa, projectID, before.ID, workitemkit.UpdateRecordTxInput{Revision: before.Revision, Status: &started})
+	_, err = updateAPITestRecord(t, world.WorkItems, ctx, qa, projectID, before.ID, workitemcontract.UpdateRecordTxInput{Revision: before.Revision, Status: &started})
 	requireDomainError(t, err, http.StatusForbidden, "transition_role_required")
 	assign := map[string][]string{"qa": {qa.MemberID}}
-	before, err = updateAPITestRecord(t, world.WorkItems, ctx, admin, projectID, before.ID, workitemkit.UpdateRecordTxInput{Revision: before.Revision, RoleAssignments: assign})
+	before, err = updateAPITestRecord(t, world.WorkItems, ctx, admin, projectID, before.ID, workitemcontract.UpdateRecordTxInput{Revision: before.Revision, RoleAssignments: assign})
 	must(t, err)
-	after, err = updateAPITestRecord(t, world.WorkItems, ctx, admin, projectID, after.ID, workitemkit.UpdateRecordTxInput{Revision: after.Revision, RoleAssignments: assign})
+	after, err = updateAPITestRecord(t, world.WorkItems, ctx, admin, projectID, after.ID, workitemcontract.UpdateRecordTxInput{Revision: after.Revision, RoleAssignments: assign})
 	must(t, err)
-	_, err = updateAPITestRecord(t, world.WorkItems, ctx, qa, projectID, after.ID, workitemkit.UpdateRecordTxInput{Revision: after.Revision, Status: &started})
+	_, err = updateAPITestRecord(t, world.WorkItems, ctx, qa, projectID, after.ID, workitemcontract.UpdateRecordTxInput{Revision: after.Revision, Status: &started})
 	requireDomainError(t, err, http.StatusConflict, "task_predecessors_incomplete")
-	before, err = updateAPITestRecord(t, world.WorkItems, ctx, qa, projectID, before.ID, workitemkit.UpdateRecordTxInput{Revision: before.Revision, Status: &started})
+	before, err = updateAPITestRecord(t, world.WorkItems, ctx, qa, projectID, before.ID, workitemcontract.UpdateRecordTxInput{Revision: before.Revision, Status: &started})
 	must(t, err)
-	_, err = updateAPITestRecord(t, world.WorkItems, ctx, qa, projectID, before.ID, workitemkit.UpdateRecordTxInput{Revision: before.Revision, Status: &done})
+	_, err = updateAPITestRecord(t, world.WorkItems, ctx, qa, projectID, before.ID, workitemcontract.UpdateRecordTxInput{Revision: before.Revision, Status: &done})
 	must(t, err)
-	_, err = updateAPITestRecord(t, world.WorkItems, ctx, qa, projectID, after.ID, workitemkit.UpdateRecordTxInput{Revision: after.Revision, Status: &started})
+	_, err = updateAPITestRecord(t, world.WorkItems, ctx, qa, projectID, after.ID, workitemcontract.UpdateRecordTxInput{Revision: after.Revision, Status: &started})
 	must(t, err)
 }

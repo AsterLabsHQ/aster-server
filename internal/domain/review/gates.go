@@ -6,17 +6,17 @@ import (
 	"encoding/json"
 	"errors"
 
+	"ones.local/backend/internal/contracts/reviewcontract"
 	platformdb "ones.local/backend/internal/platform/db"
-	"ones.local/backend/internal/reviewkit"
 )
 
 // The source alias is r. An issue keeps its historical origin while a workflow
 // migration can move the gate to an explicitly mapped node and workflow visit.
-const currentReviewIssueSourceSQL = reviewkit.CurrentReviewIssueSourceSQL
+const currentReviewIssueSourceSQL = reviewcontract.CurrentReviewIssueSourceSQL
 
 // issue is the child record. Its current pinned status taxonomy can differ
 // from the project's latest definition or from the source work item's flow.
-const reviewIssueClosedSQL = reviewkit.ReviewIssueClosedSQL
+const reviewIssueClosedSQL = reviewcontract.ReviewIssueClosedSQL
 
 const selectHasOpenReviewIssuesSQL = `SELECT EXISTS (
 	SELECT 1 FROM record_review_issues receipt
@@ -75,15 +75,15 @@ func ClosedIssueSourcesTx(ctx context.Context, tx *sql.Tx, tenantID, projectID s
 }
 
 // LoadClosedReviewGateTx returns the active node gate unblocked by a closed review issue, if any.
-func LoadClosedReviewGateTx(ctx context.Context, tx *sql.Tx, tenantID, projectID, issueRecordID string) (reviewkit.ClosedReviewGate, error) {
-	var gate reviewkit.ClosedReviewGate
+func LoadClosedReviewGateTx(ctx context.Context, tx *sql.Tx, tenantID, projectID, issueRecordID string) (reviewcontract.ClosedReviewGate, error) {
+	var gate reviewcontract.ClosedReviewGate
 	err := tx.QueryRowContext(ctx, selectClosedReviewGateSQL, tenantID, projectID, issueRecordID).
 		Scan(&gate.RecordID, &gate.WorkflowID, &gate.NodeID, &gate.Attempt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return gate, nil
 	}
 	if err != nil {
-		return reviewkit.ClosedReviewGate{}, err
+		return reviewcontract.ClosedReviewGate{}, err
 	}
 	gate.Present = true
 	return gate, nil
@@ -91,7 +91,7 @@ func LoadClosedReviewGateTx(ctx context.Context, tx *sql.Tx, tenantID, projectID
 
 // MoveReviewIssueGatesTx attaches prior workflow-epoch issue gates to their mapped target nodes
 // after the workflow migration receipt has been inserted inside tx.
-func MoveReviewIssueGatesTx(ctx context.Context, tx *sql.Tx, input reviewkit.MoveReviewIssueGatesInput) error {
+func MoveReviewIssueGatesTx(ctx context.Context, tx *sql.Tx, input reviewcontract.MoveReviewIssueGatesInput) error {
 	if len(input.Moves) == 0 {
 		return nil
 	}

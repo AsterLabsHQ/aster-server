@@ -13,15 +13,15 @@ import (
 
 	"context"
 	"database/sql"
-	"ones.local/backend/internal/authz"
-	"ones.local/backend/internal/definitionkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/definitioncontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/openplatform"
+	"ones.local/backend/internal/kernel/authz"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestApplicationIdentityOnPostgres(t *testing.T) {
@@ -167,7 +167,7 @@ func TestApplicationIdentityOnPostgres(t *testing.T) {
 	detailForm, err := world.WorkItems.RecordDetailForm(ctx, workItemActorForAPITest(t, secondActor), otherProject.ID, otherHuman.ID)
 	must(t, err)
 	if detailForm.Context != "detail" || detailForm.CanAssignRoles || len(detailForm.Fields) == 0 ||
-		slices.ContainsFunc(detailForm.Fields, func(field workitemkit.RecordFormField) bool { return !field.ReadOnly }) {
+		slices.ContainsFunc(detailForm.Fields, func(field workitemcontract.RecordFormField) bool { return !field.ReadOnly }) {
 		t.Fatalf("read-only app received edit capabilities: %+v", detailForm)
 	}
 	otherHuman, err = world.WorkItems.SetRecordArchived(ctx, workItemActorForAPITest(t, otherOwner), otherProject.ID, otherHuman.ID, lifecycleFixtureRevision(t, world, otherOwner, otherProject.ID, otherHuman.ID), true)
@@ -176,7 +176,7 @@ func TestApplicationIdentityOnPostgres(t *testing.T) {
 	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
 	otherHuman, err = world.WorkItems.SetRecordArchived(ctx, workItemActorForAPITest(t, otherOwner), otherProject.ID, otherHuman.ID, lifecycleFixtureRevision(t, world, otherOwner, otherProject.ID, otherHuman.ID), false)
 	must(t, err)
-	_, err = createAPITestRecord(t, world.WorkItems, ctx, secondActor, otherProject.ID, workitemkit.CreateWorkItemInput{TypeID: "delivery", Title: "令牌不能新增"}, "app-replay")
+	_, err = createAPITestRecord(t, world.WorkItems, ctx, secondActor, otherProject.ID, workitemcontract.CreateWorkItemInput{TypeID: "delivery", Title: "令牌不能新增"}, "app-replay")
 	requireDomainError(t, err, http.StatusForbidden, "insufficient_scope")
 	_, err = world.OpenPlatform.CreateApplication(ctx, identityTestSubject(t, firstActor), firstActor.RequestID, sharedInput)
 	requireDomainError(t, err, http.StatusForbidden, "tenant_admin_required")
@@ -193,7 +193,7 @@ func TestApplicationIdentityOnPostgres(t *testing.T) {
 	_, err = world.Identity.MemberAccessTokens(ctx, mixed, owner.MemberID)
 	requireDomainError(t, err, http.StatusForbidden, "application_operation_forbidden")
 
-	creation := workitemkit.CreateWorkItemInput{TypeID: "delivery", Title: "应用创建的工作项", WorkflowID: "delivery-flow",
+	creation := workitemcontract.CreateWorkItemInput{TypeID: "delivery", Title: "应用创建的工作项", WorkflowID: "delivery-flow",
 		Values: map[string]json.RawMessage{"extended": json.RawMessage("false")}}
 	const replayKey = "app-test-human-record"
 	created, err := createAPITestRecord(t, world.WorkItems, ctx, firstActor, project.ID, creation, replayKey)
@@ -220,7 +220,7 @@ func TestApplicationIdentityOnPostgres(t *testing.T) {
 	if privateCreated.ID == created.ID || privateCreated.ID == human.ID {
 		t.Fatal("idempotency result crossed an actor boundary inside a granted project")
 	}
-	for _, input := range []workitemkit.CreateWorkItemInput{
+	for _, input := range []workitemcontract.CreateWorkItemInput{
 		{AssigneeIDs: []string{owner.MemberID}}, {RoleAssignments: map[string][]string{"lead": {owner.MemberID}}},
 	} {
 		input.TypeID, input.Title = "delivery", "禁止应用代替成员写入的字段"
@@ -228,29 +228,29 @@ func TestApplicationIdentityOnPostgres(t *testing.T) {
 		requireDomainError(t, err, http.StatusForbidden, "application_operation_forbidden")
 	}
 	title := "应用更新后的标题"
-	updated, err := updateAPITestRecord(t, world.WorkItems, ctx, firstActor, project.ID, created.ID, workitemkit.UpdateRecordTxInput{
+	updated, err := updateAPITestRecord(t, world.WorkItems, ctx, firstActor, project.ID, created.ID, workitemcontract.UpdateRecordTxInput{
 		Revision: created.Revision, Title: &title, Values: map[string]json.RawMessage{"extended": json.RawMessage("true")},
 	})
 	must(t, err)
 	if updated.Title != title || string(updated.Values["extended"]) != "true" || updated.Revision != created.Revision+1 || updated.Status != created.Status {
 		t.Fatalf("ordinary application patch changed state or missed requested fields: %+v", updated)
 	}
-	task, err := createAPITestRecord(t, world.WorkItems, ctx, firstActor, project.ID, workitemkit.CreateWorkItemInput{
-		TypeID: "app-task", Title: "应用排期的子任务", OwnerID: human.ID, Schedule: &workitemkit.Schedule{StartDate: "2026-11-25"},
+	task, err := createAPITestRecord(t, world.WorkItems, ctx, firstActor, project.ID, workitemcontract.CreateWorkItemInput{
+		TypeID: "app-task", Title: "应用排期的子任务", OwnerID: human.ID, Schedule: &workitemcontract.Schedule{StartDate: "2026-11-25"},
 	}, "")
 	must(t, err)
 	if task.OwnerID != human.ID || task.Schedule == nil || task.Schedule.StartDate != "2026-11-25" {
 		t.Fatalf("application task lost its owner or schedule: %+v", task)
 	}
-	task, err = updateAPITestRecord(t, world.WorkItems, ctx, firstActor, project.ID, task.ID, workitemkit.UpdateRecordTxInput{
-		Revision: task.Revision, Schedule: &workitemkit.Schedule{StartDate: "2026-11-26"},
+	task, err = updateAPITestRecord(t, world.WorkItems, ctx, firstActor, project.ID, task.ID, workitemcontract.UpdateRecordTxInput{
+		Revision: task.Revision, Schedule: &workitemcontract.Schedule{StartDate: "2026-11-26"},
 	})
 	must(t, err)
 	if task.Schedule == nil || task.Schedule.StartDate != "2026-11-26" || task.OwnerID != human.ID {
 		t.Fatalf("application schedule update lost its task owner or dates: %+v", task)
 	}
 	status := "released"
-	for _, input := range []workitemkit.UpdateRecordTxInput{
+	for _, input := range []workitemcontract.UpdateRecordTxInput{
 		{Status: &status}, {AssigneeIDs: []string{owner.MemberID}}, {RoleAssignments: map[string][]string{"lead": {owner.MemberID}}},
 		{TransitionValues: map[string]json.RawMessage{"extended": json.RawMessage("true")}},
 	} {
@@ -260,11 +260,11 @@ func TestApplicationIdentityOnPostgres(t *testing.T) {
 	}
 	_, err = world.Nodes.RecordNodeFlow(ctx, workItemActorForAPITest(t, firstActor), project.ID, human.ID)
 	requireDomainError(t, err, http.StatusForbidden, "application_operation_forbidden")
-	_, err = world.Nodes.ActOnRecordNode(ctx, workItemActorForAPITest(t, firstActor), project.ID, human.ID, "intake", workitemkit.RecordNodeActionInput{
+	_, err = world.Nodes.ActOnRecordNode(ctx, workItemActorForAPITest(t, firstActor), project.ID, human.ID, "intake", workitemcontract.RecordNodeActionInput{
 		Revision: mismatchedApplicationNodeRevision, Attempt: 1, Action: "confirm", Values: map[string]json.RawMessage{"extended": json.RawMessage("true")},
 	})
 	requireStatus(t, err, http.StatusForbidden)
-	_, err = world.WorkItems.RecordHistory(ctx, workItemActorForAPITest(t, firstActor), project.ID, human.ID, workitemkit.RecordPageQuery{})
+	_, err = world.WorkItems.RecordHistory(ctx, workItemActorForAPITest(t, firstActor), project.ID, human.ID, workitemcontract.RecordPageQuery{})
 	requireStatus(t, err, http.StatusForbidden)
 	unchanged, err := world.WorkItems.Record(ctx, workItemActorForAPITest(t, owner), project.ID, human.ID)
 	must(t, err)
@@ -369,7 +369,7 @@ func assertApplicationAudit(t *testing.T, db *sql.DB, world *projectfixture.Worl
 	if events != 3 || correctActors != events {
 		t.Fatalf("expected exactly the create, node activation and update events under the installation identity, got %d/%d", correctActors, events)
 	}
-	history, err := world.WorkItems.RecordHistory(ctx, workItemActorForAPITest(t, owner), projectID, recordID, workitemkit.RecordPageQuery{})
+	history, err := world.WorkItems.RecordHistory(ctx, workItemActorForAPITest(t, owner), projectID, recordID, workitemcontract.RecordPageQuery{})
 	must(t, err)
 	if len(history.Items) != events {
 		t.Fatalf("human history cannot see all application writes: %+v", history.Items)
@@ -411,7 +411,7 @@ func assertApplicationCredentialDigests(t *testing.T, db *sql.DB, world *project
 	}
 }
 
-func createApplicationNodeProject(t *testing.T, world *projectfixture.World, owner testworld.Actor, name string) (definitionkit.Project, workitemkit.Record) {
+func createApplicationNodeProject(t *testing.T, world *projectfixture.World, owner testworld.Actor, name string) (definitioncontract.Project, workitemcontract.Record) {
 	t.Helper()
 	ctx := t.Context()
 	space, err := world.Definition.CreateSpace(ctx, definitionActorForAPITest(t, owner), name)
@@ -421,14 +421,14 @@ func createApplicationNodeProject(t *testing.T, world *projectfixture.World, own
 	template := publishAPITestTemplate(t, world, owner, space.ID, config)
 	project, err := createAPITestProjectFromTemplate(t, ctx, world, owner, configmodel.CreateProjectInput{Name: name, SpaceID: space.ID}, template)
 	must(t, err)
-	item, err := createAPITestRecord(t, world.WorkItems, ctx, owner, project.ID, workitemkit.CreateWorkItemInput{
+	item, err := createAPITestRecord(t, world.WorkItems, ctx, owner, project.ID, workitemcontract.CreateWorkItemInput{
 		TypeID: "delivery", Title: "人类成员创建的工作项", RoleAssignments: map[string][]string{"lead": {owner.MemberID}},
 	}, "app-test-human-record")
 	must(t, err)
 	return project, item
 }
 
-const mismatchedApplicationNodeRevision workitemkit.RecordNodeRevision = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+const mismatchedApplicationNodeRevision workitemcontract.RecordNodeRevision = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
 
 func resolveApplicationTestActor(ctx context.Context, service *openplatform.Service, rawToken string) (testworld.Actor, error) {
 	bearer, err := service.ResolveApplicationToken(ctx, rawToken)

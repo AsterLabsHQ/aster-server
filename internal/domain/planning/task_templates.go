@@ -12,19 +12,19 @@ import (
 
 	"github.com/google/uuid"
 
-	"ones.local/backend/internal/authzsql"
-	"ones.local/backend/internal/definitionkit/configmodel"
-	"ones.local/backend/internal/eventkit"
-	"ones.local/backend/internal/planningkit"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/contracts/planningcontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/authzsql"
+	"ones.local/backend/internal/kernel/configmodel"
+	"ones.local/backend/internal/kernel/events"
 )
 
 const taskTemplateTaskBeforeNode = "task_before_node"
 
 type taskTemplateApplicationReceipt struct {
 	ApplyTaskTemplateResult
-	OwnerNodeWorkflow *planningkit.TaskTemplateOwnerNodeWorkflow `json:"ownerNodeWorkflow,omitempty"`
-	ScheduleRuleNodes []string                                   `json:"scheduleRuleNodes,omitempty"`
+	OwnerNodeWorkflow *planningcontract.TaskTemplateOwnerNodeWorkflow `json:"ownerNodeWorkflow,omitempty"`
+	ScheduleRuleNodes []string                                        `json:"scheduleRuleNodes,omitempty"`
 }
 
 func loadTaskTemplatesRaw(ctx context.Context, tx *sql.Tx, tenantID, projectID string, revision int64) ([]byte, error) {
@@ -93,7 +93,7 @@ func loadVisibleTaskTemplates(ctx context.Context, access planAccess, revision i
 	}), nil
 }
 
-func (access planAccess) canReadTaskTemplateSelector(ctx context.Context, parent workitemkit.Record, fieldID string, lock bool) (bool, error) {
+func (access planAccess) canReadTaskTemplateSelector(ctx context.Context, parent workitemcontract.Record, fieldID string, lock bool) (bool, error) {
 	if access.admin {
 		return true, nil
 	}
@@ -108,7 +108,7 @@ func (access planAccess) canReadTaskTemplateSelector(ctx context.Context, parent
 	return access.allowsField(ctx, parent, field.read, lock)
 }
 
-func (access planAccess) projectFieldValues(ctx context.Context, record workitemkit.Record, values map[string]json.RawMessage) (map[string]json.RawMessage, error) {
+func (access planAccess) projectFieldValues(ctx context.Context, record workitemcontract.Record, values map[string]json.RawMessage) (map[string]json.RawMessage, error) {
 	if access.admin || len(values) == 0 {
 		return values, nil
 	}
@@ -152,7 +152,7 @@ func (s *Service) TaskTemplateCatalog(ctx context.Context, actor Actor, projectI
 		var definition *configmodel.ProjectDefinition
 		for i := range items {
 			if condition := items[i].CreateCondition; condition != nil {
-				allowed, err := access.canReadTaskTemplateSelector(ctx, workitemkit.Record{TypeID: items[i].ParentTypeID}, condition.FieldID, false)
+				allowed, err := access.canReadTaskTemplateSelector(ctx, workitemcontract.Record{TypeID: items[i].ParentTypeID}, condition.FieldID, false)
 				if err != nil {
 					return err
 				}
@@ -163,7 +163,7 @@ func (s *Service) TaskTemplateCatalog(ctx context.Context, actor Actor, projectI
 			unavailable := configmodel.HasDisabledTaskTemplateTarget(items[i], disabledTypes)
 			for j := range items[i].Items {
 				entry := &items[i].Items[j]
-				draft := workitemkit.Record{TypeID: entry.TypeID}
+				draft := workitemcontract.Record{TypeID: entry.TypeID}
 				presets := entry.Values
 				if !access.admin {
 					entry.ResourceID = ""
@@ -244,11 +244,11 @@ func definitionRecordForm(config configmodel.ProjectDefinition, formID string) *
 func hasBlockedTaskTemplateInput(definition configmodel.ProjectDefinition, entry configmodel.TaskTemplateItem, presets map[string]json.RawMessage, allowed []string) bool {
 	var formFields map[string]configmodel.ProjectFormField
 	values := make(map[string]json.RawMessage, len(presets))
-	kind, err := workitemkit.ConfiguredProjectType(definition, entry.TypeID)
+	kind, err := workitemcontract.ConfiguredProjectType(definition, entry.TypeID)
 	if err != nil {
 		return true
 	}
-	fields := workitemkit.ProjectTypeFields(definition, kind)
+	fields := workitemcontract.ProjectTypeFields(definition, kind)
 	for _, binding := range kind.FieldBindings {
 		values[binding.FieldID] = binding.DefaultValue
 	}
@@ -265,14 +265,14 @@ func hasBlockedTaskTemplateInput(definition configmodel.ProjectDefinition, entry
 		}
 		field, formField := fields[id], formFields[id]
 		condition := formField.RequiredWhen
-		requiredByCondition := condition != nil && !slices.Contains(allowed, condition.FieldID) && workitemkit.ProjectFormConditionMatches(condition, values)
-		return (field.Required || formField.Required || requiredByCondition) && !workitemkit.RecordFormHasRequiredValue(field, values[id])
+		requiredByCondition := condition != nil && !slices.Contains(allowed, condition.FieldID) && workitemcontract.ProjectFormConditionMatches(condition, values)
+		return (field.Required || formField.Required || requiredByCondition) && !workitemcontract.RecordFormHasRequiredValue(field, values[id])
 	})
 }
 
 // ApplyTaskTemplate instantiates a task template's child tasks, links, dependencies, and date rules under one parent record.
 func (s *Service) ApplyTaskTemplate(ctx context.Context, actor Actor, projectID, recordID, templateID string, input ApplyTaskTemplateInput) (ApplyTaskTemplateResult, error) {
-	ctx = planningkit.WithWriter(ctx, s.Writer())
+	ctx = planningcontract.WithWriter(ctx, s.Writer())
 	input, err := normalizeTaskTemplateInput(actor, input)
 	if err != nil {
 		return ApplyTaskTemplateResult{}, err
@@ -318,7 +318,7 @@ func (s *Service) ApplyTaskTemplate(ctx context.Context, actor Actor, projectID,
 			if err := json.Unmarshal(previousResponse, &previous); err != nil {
 				return err
 			}
-			result.Items = make([]workitemkit.Record, 0, len(previous.Items))
+			result.Items = make([]workitemcontract.Record, 0, len(previous.Items))
 			result.CalendarRevision = previous.CalendarRevision
 			pipeline, err := access.requireWorkItemPipeline()
 			if err != nil {
@@ -409,13 +409,13 @@ func normalizeTaskTemplateItemAssignments(input map[string]TaskTemplateItemAssig
 					return nil, invalid("invalid_assignee", "执行人员标识无效")
 				}
 			}
-			assignees, err := workitemkit.NormalizeAssignees(*assignment.AssigneeIDs)
+			assignees, err := workitemcontract.NormalizeAssignees(*assignment.AssigneeIDs)
 			if err != nil {
 				return nil, err
 			}
 			assignment.AssigneeIDs = &assignees
 		}
-		roles, err := workitemkit.NormalizeRecordRoles(assignment.RoleAssignments)
+		roles, err := workitemcontract.NormalizeRecordRoles(assignment.RoleAssignments)
 		if err != nil {
 			return nil, err
 		}
@@ -438,11 +438,11 @@ func normalizeTaskTemplateInput(actor Actor, input ApplyTaskTemplateInput) (Appl
 	if expected := input.ExpectedBusinessLineDirectoryRevision; expected != nil && *expected < 0 {
 		return ApplyTaskTemplateInput{}, invalid("invalid_revision", "预期业务线目录修订号须为非负整数")
 	}
-	if err := planningkit.ValidateTaskTemplateScheduleOptions(input.AnchorDate, input.ScheduleDirection, input.ExpectedCalendarRevision); err != nil {
+	if err := planningcontract.ValidateTaskTemplateScheduleOptions(input.AnchorDate, input.ScheduleDirection, input.ExpectedCalendarRevision); err != nil {
 		return ApplyTaskTemplateInput{}, err
 	}
 	var err error
-	input.AssigneeIDs, err = workitemkit.NormalizeAssignees(input.AssigneeIDs)
+	input.AssigneeIDs, err = workitemcontract.NormalizeAssignees(input.AssigneeIDs)
 	if err != nil {
 		return ApplyTaskTemplateInput{}, err
 	}
@@ -458,7 +458,7 @@ func normalizeTaskTemplateInput(actor Actor, input ApplyTaskTemplateInput) (Appl
 			return ApplyTaskTemplateInput{}, invalidTaskTemplateItemValues()
 		}
 		for fieldID, value := range fields {
-			if !configIdentifier.MatchString(fieldID) || !workitemkit.ValidFieldJSON(value) || workitemkit.RecordValueCleared(value) {
+			if !configIdentifier.MatchString(fieldID) || !workitemcontract.ValidFieldJSON(value) || workitemcontract.RecordValueCleared(value) {
 				return ApplyTaskTemplateInput{}, invalidTaskTemplateItemValues()
 			}
 		}
@@ -516,10 +516,10 @@ func normalizeSchedule(schedule *Schedule) (*Schedule, error) {
 	if !validSchedule(schedule) {
 		return nil, invalid("invalid_schedule", "计划日期格式须为 YYYY-MM-DD、截止日期不得早于开始日期，预计工时须为 0 至 1000000 分钟")
 	}
-	return planningkit.CloneSchedule(schedule), nil
+	return planningcontract.CloneSchedule(schedule), nil
 }
 
-func applyTaskTemplateInTransaction(ctx context.Context, access planAccess, parent workitemkit.Record, revision int64, template configmodel.TaskTemplate, input ApplyTaskTemplateInput, digest [32]byte, newParent bool) (ApplyTaskTemplateResult, error) {
+func applyTaskTemplateInTransaction(ctx context.Context, access planAccess, parent workitemcontract.Record, revision int64, template configmodel.TaskTemplate, input ApplyTaskTemplateInput, digest [32]byte, newParent bool) (ApplyTaskTemplateResult, error) {
 	tx, actor, projectID := access.tx, access.actor, access.projectID
 	if template.ParentTypeID != parent.TypeID {
 		return ApplyTaskTemplateResult{}, invalid("task_template_parent_type", "此任务模板不适用于该工作项类型")
@@ -594,9 +594,9 @@ func applyTaskTemplateInTransaction(ctx context.Context, access planAccess, pare
 			return ApplyTaskTemplateResult{}, err
 		}
 	}
-	result := ApplyTaskTemplateResult{Items: make([]workitemkit.Record, 0, len(items)), CalendarRevision: calendarRevision}
+	result := ApplyTaskTemplateResult{Items: make([]workitemcontract.Record, 0, len(items)), CalendarRevision: calendarRevision}
 	receipt := taskTemplateApplicationReceipt{ApplyTaskTemplateResult: ApplyTaskTemplateResult{
-		Items: make([]workitemkit.Record, 0, len(items)), CalendarRevision: calendarRevision,
+		Items: make([]workitemcontract.Record, 0, len(items)), CalendarRevision: calendarRevision,
 	}}
 	receipt.ScheduleRuleNodes = configmodel.TaskTemplateScheduleRuleNodeIDs(template.ScheduleRules)
 	if len(receipt.ScheduleRuleNodes) != 0 || slices.ContainsFunc(template.Items, func(item configmodel.TaskTemplateItem) bool { return item.OwnerNodeID != "" }) {
@@ -653,7 +653,7 @@ func applyTaskTemplateInTransaction(ctx context.Context, access planAccess, pare
 	return result, err
 }
 
-func instantiateTaskTemplate(ctx context.Context, access planAccess, parent workitemkit.Record, revision int64, template configmodel.TaskTemplate, input ApplyTaskTemplateInput, schedules []TaskTemplateScheduleItem, newParent bool) ([]workitemkit.Record, error) {
+func instantiateTaskTemplate(ctx context.Context, access planAccess, parent workitemcontract.Record, revision int64, template configmodel.TaskTemplate, input ApplyTaskTemplateInput, schedules []TaskTemplateScheduleItem, newParent bool) ([]workitemcontract.Record, error) {
 	tx, actor, projectID := access.tx, access.actor, access.projectID
 	inherited, err := activeTaskTemplateRoleAssignees(ctx, tx, actor, projectID, parent, template, input)
 	if err != nil {
@@ -664,11 +664,11 @@ func instantiateTaskTemplate(ctx context.Context, access planAccess, parent work
 		return nil, err
 	}
 	accessCtx := access.workItemAccess()
-	items := make([]workitemkit.Record, 0, len(template.Items))
+	items := make([]workitemcontract.Record, 0, len(template.Items))
 	ids := make(map[string]string, len(template.Items))
-	var staged []workitemkit.StagedRecordCreation
+	var staged []workitemcontract.StagedRecordCreation
 	if slices.ContainsFunc(template.Items, func(item configmodel.TaskTemplateItem) bool { return len(item.InitialLinks) != 0 }) {
-		staged = make([]workitemkit.StagedRecordCreation, 0, len(template.Items))
+		staged = make([]workitemcontract.StagedRecordCreation, 0, len(template.Items))
 	}
 	for i, entry := range template.Items {
 		requestedSchedule := Schedule{StartDate: input.AnchorDate, EstimateMinutes: entry.EstimateMinutes}
@@ -689,17 +689,17 @@ func instantiateTaskTemplate(ctx context.Context, access planAccess, parent work
 		} else if members := inherited[entry.AssigneeRoleID]; len(members) != 0 {
 			assignees = members
 		}
-		req := workitemkit.CreateRecordTxRequest{
+		req := workitemcontract.CreateRecordTxRequest{
 			Access:         accessCtx,
 			ConfigRevision: revision,
-			Input: workitemkit.CreateWorkItemInput{
+			Input: workitemcontract.CreateWorkItemInput{
 				TypeID: entry.TypeID, Title: entry.Title, Values: values, OwnerID: parent.ID, OwnerNodeID: entry.OwnerNodeID, WorkflowID: entry.WorkflowID,
 				AssigneeIDs: assignees, RoleAssignments: assignment.RoleAssignments, Schedule: workItemSchedule(schedule),
 			},
 			TaskTemplateBaseDuration: entry.DurationWorkdays,
 			TaskTemplateNewParent:    newParent,
 		}
-		var record workitemkit.Record
+		var record workitemcontract.Record
 		if staged != nil {
 			creation, err := pipeline.StageRecordCreationTx(ctx, tx, req, false)
 			if err != nil {
@@ -742,12 +742,12 @@ func instantiateTaskTemplate(ctx context.Context, access planAccess, parent work
 	return items, nil
 }
 
-func finishLinkedTaskTemplate(ctx context.Context, access planAccess, pipeline workitemkit.RecordPipeline, accessCtx workitemkit.AccessContext, parentID string, newParent bool, items []configmodel.TaskTemplateItem, ids map[string]string, staged []workitemkit.StagedRecordCreation) error {
+func finishLinkedTaskTemplate(ctx context.Context, access planAccess, pipeline workitemcontract.RecordPipeline, accessCtx workitemcontract.AccessContext, parentID string, newParent bool, items []configmodel.TaskTemplateItem, ids map[string]string, staged []workitemcontract.StagedRecordCreation) error {
 	newRecords := make(map[string]struct{}, len(ids))
 	for _, id := range ids {
 		newRecords[id] = struct{}{}
 	}
-	var links []workitemkit.Link
+	var links []workitemcontract.Link
 	for _, item := range items {
 		for _, link := range item.InitialLinks {
 			peer := parentID
@@ -757,7 +757,7 @@ func finishLinkedTaskTemplate(ctx context.Context, access planAccess, pipeline w
 					return invalid("invalid_task_template_initial_links", "工序「"+item.Title+"」关联目标工序不存在")
 				}
 			}
-			links = append(links, workitemkit.DirectedInitialLink(link.RelationID, link.Direction, ids[item.ID], peer))
+			links = append(links, workitemcontract.DirectedInitialLink(link.RelationID, link.Direction, ids[item.ID], peer))
 		}
 	}
 	var newParentID string
@@ -779,7 +779,7 @@ func finishLinkedTaskTemplate(ctx context.Context, access planAccess, pipeline w
 		}
 	}
 	for _, link := range inserted {
-		resourceID := eventkit.RecordLinkResourceID(access.actor.TenantID(), access.projectID, link.RelationID, link.SourceID, link.TargetID)
+		resourceID := events.RecordLinkResourceID(access.actor.TenantID(), access.projectID, link.RelationID, link.SourceID, link.TargetID)
 		if err := access.appendEvent(ctx, "work_item.linked", "record_link", resourceID, 0, link); err != nil {
 			return err
 		}
@@ -787,7 +787,7 @@ func finishLinkedTaskTemplate(ctx context.Context, access planAccess, pipeline w
 	return nil
 }
 
-func activeTaskTemplateRoleAssignees(ctx context.Context, tx *sql.Tx, actor Actor, projectID string, parent workitemkit.Record, template configmodel.TaskTemplate, input ApplyTaskTemplateInput) (map[string][]string, error) {
+func activeTaskTemplateRoleAssignees(ctx context.Context, tx *sql.Tx, actor Actor, projectID string, parent workitemcontract.Record, template configmodel.TaskTemplate, input ApplyTaskTemplateInput) (map[string][]string, error) {
 	if actor.IsApplication() || len(parent.RoleAssignments) == 0 {
 		return nil, nil
 	}
@@ -824,7 +824,7 @@ func activeTaskTemplateRoleAssignees(ctx context.Context, tx *sql.Tx, actor Acto
 	return assignments, rows.Err()
 }
 
-func validateTaskTemplateOwnerNodeAccess(ctx context.Context, access planAccess, parent workitemkit.Record, template configmodel.TaskTemplate) error {
+func validateTaskTemplateOwnerNodeAccess(ctx context.Context, access planAccess, parent workitemcontract.Record, template configmodel.TaskTemplate) error {
 	checked := make(map[string]bool)
 	for _, item := range template.Items {
 		nodeID := item.OwnerNodeID
@@ -839,13 +839,13 @@ func validateTaskTemplateOwnerNodeAccess(ctx context.Context, access planAccess,
 	return nil
 }
 
-func loadTaskTemplateOwnerNodeWorkflow(ctx context.Context, access planAccess, parentID string) (planningkit.TaskTemplateOwnerNodeWorkflow, error) {
-	var pin planningkit.TaskTemplateOwnerNodeWorkflow
-	err := access.tx.QueryRowContext(ctx, `SELECT COALESCE(r.flow_key,''),COALESCE(r.flow_config_revision,0),`+planningkit.RecordWorkflowEpochForRecordSQL+`
+func loadTaskTemplateOwnerNodeWorkflow(ctx context.Context, access planAccess, parentID string) (planningcontract.TaskTemplateOwnerNodeWorkflow, error) {
+	var pin planningcontract.TaskTemplateOwnerNodeWorkflow
+	err := access.tx.QueryRowContext(ctx, `SELECT COALESCE(r.flow_key,''),COALESCE(r.flow_config_revision,0),`+planningcontract.RecordWorkflowEpochForRecordSQL+`
 		FROM records r WHERE (r.tenant_id,r.project_id,r.id)=($1,$2,$3) AND r.archived_at IS NULL`,
 		access.actor.TenantID(), access.projectID, parentID).Scan(&pin.ID, &pin.Revision, &pin.Epoch)
 	if errors.Is(err, sql.ErrNoRows) || (err == nil && (pin.ID == "" || pin.Revision < 1)) {
-		return planningkit.TaskTemplateOwnerNodeWorkflow{}, recordNodeTaskNotFound()
+		return planningcontract.TaskTemplateOwnerNodeWorkflow{}, recordNodeTaskNotFound()
 	}
 	return pin, err
 }
@@ -878,7 +878,7 @@ func checkTaskTemplateReplayNodeAccess(ctx context.Context, access planAccess, p
 	if len(nodeIDs) == 0 && len(scheduleRuleNodes) == 0 && len(rawPin) == 0 {
 		return nil
 	}
-	var original planningkit.TaskTemplateOwnerNodeWorkflow
+	var original planningcontract.TaskTemplateOwnerNodeWorkflow
 	if err := json.Unmarshal(rawPin, &original); err != nil || len(nodeIDs)+len(scheduleRuleNodes) == 0 || original.ID == "" || original.Revision < 1 {
 		return recordNodeTaskNotFound()
 	}
@@ -927,7 +927,7 @@ func checkTaskTemplateReplayNodeAccess(ctx context.Context, access planAccess, p
 	return nil
 }
 
-func validateTaskTemplateParentWorkflow(ctx context.Context, access planAccess, parent workitemkit.Record, template configmodel.TaskTemplate, requireUpdate bool) error {
+func validateTaskTemplateParentWorkflow(ctx context.Context, access planAccess, parent workitemcontract.Record, template configmodel.TaskTemplate, requireUpdate bool) error {
 	if !template.MatchesParentWorkflow(parent.WorkflowID) {
 		return conflict("task_template_parent_workflow_mismatch", "此任务模板不适用于父工作项实际采用的流程")
 	}
@@ -973,18 +973,18 @@ func validateTaskTemplateParentWorkflow(ctx context.Context, access planAccess, 
 	return nil
 }
 
-func authorizeTaskTemplateScheduleRuleNode(ctx context.Context, access planAccess, parent workitemkit.Record, node configmodel.ProjectWorkflowNode) error {
-	if node.Restricted && node.Completion != workitemkit.AutomaticNodeCompletion {
+func authorizeTaskTemplateScheduleRuleNode(ctx context.Context, access planAccess, parent workitemcontract.Record, node configmodel.ProjectWorkflowNode) error {
+	if node.Restricted && node.Completion != workitemcontract.AutomaticNodeCompletion {
 		return validateRecordTaskOwnerNode(ctx, access, parent, node.ID, false)
 	}
 	return nil
 }
 
-func insertTaskTemplateNodeDependencies(ctx context.Context, tx *sql.Tx, tenantID, projectID string, parent workitemkit.Record, template configmodel.TaskTemplate, children []workitemkit.Record, newParent bool) error {
+func insertTaskTemplateNodeDependencies(ctx context.Context, tx *sql.Tx, tenantID, projectID string, parent workitemcontract.Record, template configmodel.TaskTemplate, children []workitemcontract.Record, newParent bool) error {
 	if len(template.NodeDependencies) == 0 {
 		return nil
 	}
-	byItemID := make(map[string]workitemkit.Record, len(children))
+	byItemID := make(map[string]workitemcontract.Record, len(children))
 	for index, item := range template.Items {
 		byItemID[item.ID] = children[index]
 	}
@@ -993,14 +993,14 @@ func insertTaskTemplateNodeDependencies(ctx context.Context, tx *sql.Tx, tenantI
 		if !ok {
 			return invalid("invalid_task_template_node_dependency", "节点依赖所引用的模板子任务不存在")
 		}
-		node := planningkit.PlanActivityEndpoint{RecordID: parent.ID, NodeID: rule.NodeID}
-		task := planningkit.PlanActivityEndpoint{RecordID: child.ID}
+		node := planningcontract.PlanActivityEndpoint{RecordID: parent.ID, NodeID: rule.NodeID}
+		task := planningcontract.PlanActivityEndpoint{RecordID: child.ID}
 		target, predecessor, dependent := task, node, child
 		if rule.Direction == taskTemplateTaskBeforeNode {
 			target, predecessor, dependent = node, task, parent
 		}
 		if !newParent {
-			cycle, err := planDependencyCycle(ctx, tx, tenantID, projectID, target, []planningkit.PlanActivityEndpoint{predecessor})
+			cycle, err := planDependencyCycle(ctx, tx, tenantID, projectID, target, []planningcontract.PlanActivityEndpoint{predecessor})
 			if err != nil {
 				return err
 			}
@@ -1009,7 +1009,7 @@ func insertTaskTemplateNodeDependencies(ctx context.Context, tx *sql.Tx, tenantI
 			}
 		}
 		if err := validatePlanActivityBoundaries(ctx, tx, tenantID, projectID, dependent.ID, statusCategory(dependent.Workflow, dependent.Status), target.NodeID,
-			[]planningkit.PlanActivityEdge{{Predecessor: predecessor, Kind: rule.Kind}}); err != nil {
+			[]planningcontract.PlanActivityEdge{{Predecessor: predecessor, Kind: rule.Kind}}); err != nil {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO record_plan_activity_dependencies
@@ -1022,7 +1022,7 @@ func insertTaskTemplateNodeDependencies(ctx context.Context, tx *sql.Tx, tenantI
 	return nil
 }
 
-func insertTaskTemplateScheduleRules(ctx context.Context, access planAccess, parent workitemkit.Record, template configmodel.TaskTemplate, children []workitemkit.Record) error {
+func insertTaskTemplateScheduleRules(ctx context.Context, access planAccess, parent workitemcontract.Record, template configmodel.TaskTemplate, children []workitemcontract.Record) error {
 	if len(template.ScheduleRules) == 0 {
 		return nil
 	}
@@ -1068,7 +1068,7 @@ func insertTaskTemplateScheduleRules(ctx context.Context, access planAccess, par
 		 target.id, rule.target_node, rule.target_date, rule.offset_workdays,
 		 CASE WHEN rule.source_node <> '' OR rule.target_node <> '' THEN r.flow_key END,
 		 CASE WHEN rule.source_node <> '' OR rule.target_node <> '' THEN r.flow_config_revision END,
-		 CASE WHEN rule.source_node <> '' OR rule.target_node <> '' THEN `+planningkit.RecordWorkflowEpochForRecordSQL+` END
+		 CASE WHEN rule.source_node <> '' OR rule.target_node <> '' THEN `+planningcontract.RecordWorkflowEpochForRecordSQL+` END
 		FROM records r CROSS JOIN jsonb_to_recordset($5::jsonb) AS rule(source_id uuid, source_node text, source_date text,
 		 target_id uuid, target_node text, target_date text, offset_workdays integer)
 		JOIN records source ON (source.tenant_id, source.project_id, source.id) = (r.tenant_id, r.project_id, rule.source_id)

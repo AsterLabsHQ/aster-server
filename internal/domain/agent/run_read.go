@@ -5,14 +5,14 @@ import (
 	"database/sql"
 	"errors"
 
-	"ones.local/backend/internal/authz"
-	"ones.local/backend/internal/authzread"
-	"ones.local/backend/internal/authzsql"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/authz"
+	"ones.local/backend/internal/kernel/authzread"
+	"ones.local/backend/internal/kernel/authzsql"
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/platform/errs"
 	platformid "ones.local/backend/internal/platform/id"
 	"ones.local/backend/internal/platform/validate"
-	"ones.local/backend/internal/workitemkit"
 )
 
 // Select only the triggerer's own instruction. Configuration contents,
@@ -116,7 +116,7 @@ func (s *Service) ListRuns(ctx context.Context, viewer authz.Subject, projectID 
 	if f.Limit < 1 || f.Limit > 200 || (f.Status != "" && !active(f.Status) && !ended(f.Status)) ||
 		(f.AgentID != "" && !validate.ConfigIdentifier(f.AgentID)) ||
 		(f.TriggeredBy != "" && !validate.ConfigIdentifier(f.TriggeredBy)) ||
-		(f.SourceCommentID != "" && !workitemkit.ValidRecordCommentID(f.SourceCommentID)) ||
+		(f.SourceCommentID != "" && !workitemcontract.ValidRecordCommentID(f.SourceCommentID)) ||
 		(f.Cursor != "" && !platformid.IsValidUUIDv7(f.Cursor)) {
 		return RunPage{}, invalidPage()
 	}

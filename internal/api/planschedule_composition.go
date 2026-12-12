@@ -2,9 +2,9 @@ package api
 
 import (
 	planningapi "ones.local/backend/internal/api/planning"
+	"ones.local/backend/internal/app/command/planschedule"
 	"ones.local/backend/internal/domain/planning"
 	platformdb "ones.local/backend/internal/platform/db"
-	"ones.local/backend/internal/usecase/planschedule"
 )
 
 type planningHTTPService struct {

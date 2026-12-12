@@ -5,13 +5,13 @@ import (
 	"strings"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/planning"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestRecordPlanDraftPublishPermissionGuardsLivePathsOnPostgres(t *testing.T) {
@@ -33,12 +33,12 @@ func TestRecordPlanDraftPublishPermissionGuardsLivePathsOnPostgres(t *testing.T)
 		_, err := repo.Definition.SetProjectMember(ctx, definitionActorForTest(admin), project.ID, actor.MemberID, "editor")
 		must(t, err)
 	}
-	root, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemkit.CreateWorkItemInput{TypeID: "delivery", Title: "交付",
+	root, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemcontract.CreateWorkItemInput{TypeID: "delivery", Title: "交付",
 		RoleAssignments: map[string][]string{"lead": {publisher.MemberID}, "developer": {editor.MemberID}}}, "")
 	must(t, err)
-	makeTask := func(owner, title string) workitemkit.Record {
+	makeTask := func(owner, title string) workitemcontract.Record {
 		t.Helper()
-		task, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemkit.CreateWorkItemInput{TypeID: "task", OwnerID: owner, Title: title}, "")
+		task, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemcontract.CreateWorkItemInput{TypeID: "task", OwnerID: owner, Title: title}, "")
 		must(t, err)
 		return task
 	}
@@ -65,7 +65,7 @@ func TestRecordPlanDraftPublishPermissionGuardsLivePathsOnPostgres(t *testing.T)
 	_, err = repo.Planning.UpdateRecordPlanDateRules(ctx, planningActor(editor), project.ID, root.ID, planning.UpdateRecordPlanDateRulesInput{RecordRevision: editOnly.WorkItemRevision,
 		Revision: planSettingsRevisionValueFixture(editOnly), Rules: &[]planning.RecordPlanDateRule{}})
 	requireDomainError(t, err, http.StatusForbidden, "record_plan_settings_admin_required")
-	_, err = repo.WorkItems.UpdateRecord(ctx, workItemActor(editor), project.ID, child.ID, workitemkit.UpdateRecordTxInput{Revision: child.Revision, Schedule: (*workitemkit.Schedule)(&schedule)})
+	_, err = repo.WorkItems.UpdateRecord(ctx, workItemActor(editor), project.ID, child.ID, workitemcontract.UpdateRecordTxInput{Revision: child.Revision, Schedule: (*workitemcontract.Schedule)(&schedule)})
 	requireDomainError(t, err, http.StatusForbidden, "record_plan_draft_publish_forbidden")
 	workdays := 3
 	duration := planning.RecordPlanScheduleInput{Direction: "forward", Change: &planning.RecordPlanScheduleChange{RowID: "record:" + child.ID,
@@ -76,7 +76,7 @@ func TestRecordPlanDraftPublishPermissionGuardsLivePathsOnPostgres(t *testing.T)
 		RecordPlanScheduleInput: duration, PreviewHash: strings.Repeat("0", 64)})
 	requireDomainError(t, err, http.StatusForbidden, "record_plan_schedule_authority_required")
 	title := "普通详情改名"
-	child, err = repo.WorkItems.UpdateRecord(ctx, workItemActor(editor), project.ID, child.ID, workitemkit.UpdateRecordTxInput{Revision: child.Revision, Title: &title})
+	child, err = repo.WorkItems.UpdateRecord(ctx, workItemActor(editor), project.ID, child.ID, workitemcontract.UpdateRecordTxInput{Revision: child.Revision, Title: &title})
 	must(t, err)
 	pred := makeTask(parent.ID, "同层前置任务")
 	dependency := planning.UpdateRecordPlanTaskDependenciesInput{Revision: planActivityRevisionFixture(t, repo, editor, project.ID, parent.ID, "record:"+child.ID),

@@ -5,11 +5,11 @@ import (
 	"database/sql"
 	"errors"
 
-	"ones.local/backend/internal/automationkit"
+	"ones.local/backend/internal/contracts/automationcontract"
 )
 
 func isAutomationNodeDeadline(trigger AutomationTrigger) bool {
-	return automationkit.IsNodeDeadline(trigger)
+	return automationcontract.IsNodeDeadline(trigger)
 }
 
 const automationDeadlineNodePinSQL = `(item.tenant_id, item.project_id, item.id, item.flow_key, item.flow_config_revision) =

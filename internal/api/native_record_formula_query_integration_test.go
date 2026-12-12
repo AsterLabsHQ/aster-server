@@ -11,14 +11,14 @@ import (
 	"strings"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	queryworkitem "ones.local/backend/internal/app/query/workitem"
+	"ones.local/backend/internal/contracts/viewscontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/openplatform"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	queryworkitem "ones.local/backend/internal/query/workitem"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/viewskit"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestRecordFormulaQueryOnPostgres(t *testing.T) {
@@ -62,25 +62,25 @@ func TestRecordFormulaQueryOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = repo.Definition.SetProjectMember(ctx, definitionActorForAPITest(t, admin), project.ID, reader.MemberID, "editor")
 	must(t, err)
-	create := func(input workitemkit.CreateWorkItemInput) workitemkit.Record {
+	create := func(input workitemcontract.CreateWorkItemInput) workitemcontract.Record {
 		t.Helper()
 		record, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, input, "")
 		must(t, err)
 		return record
 	}
-	portfolio := func(title string, values map[string]json.RawMessage) workitemkit.Record {
+	portfolio := func(title string, values map[string]json.RawMessage) workitemcontract.Record {
 		t.Helper()
-		return create(workitemkit.CreateWorkItemInput{TypeID: "portfolio", Title: title, Values: values})
+		return create(workitemcontract.CreateWorkItemInput{TypeID: "portfolio", Title: title, Values: values})
 	}
-	linkAmount := func(root workitemkit.Record, amount string, readable bool) workitemkit.Record {
+	linkAmount := func(root workitemcontract.Record, amount string, readable bool) workitemcontract.Record {
 		t.Helper()
-		input := workitemkit.CreateWorkItemInput{TypeID: "work", Title: "关联金额：" + root.Title,
+		input := workitemcontract.CreateWorkItemInput{TypeID: "work", Title: "关联金额：" + root.Title,
 			Values: map[string]json.RawMessage{"amount": json.RawMessage(amount)}}
 		if readable {
 			input.RoleAssignments = map[string][]string{"finance": {reader.MemberID}}
 		}
 		work := create(input)
-		_, err := repo.WorkItems.CreateLink(ctx, workItemActorForAPITest(t, admin), project.ID, workitemkit.Link{
+		_, err := repo.WorkItems.CreateLink(ctx, workItemActorForAPITest(t, admin), project.ID, workitemcontract.Link{
 			RelationID: "portfolio-work", SourceID: root.ID, TargetID: work.ID,
 		})
 		must(t, err)
@@ -126,8 +126,8 @@ func TestRecordFormulaQueryOnPostgres(t *testing.T) {
 		must(t, err)
 		return page
 	}
-	leaf := func(field, operator, value string) *viewskit.RecordQueryFilter {
-		filter := &viewskit.RecordQueryFilter{FieldID: field, Operator: operator}
+	leaf := func(field, operator, value string) *viewscontract.RecordQueryFilter {
+		filter := &viewscontract.RecordQueryFilter{FieldID: field, Operator: operator}
 		if value != "" {
 			filter.Value = json.RawMessage(value)
 		}
@@ -136,8 +136,8 @@ func TestRecordFormulaQueryOnPostgres(t *testing.T) {
 	scoreOnly := []string{"score"}
 	noFields := []string{}
 	rootQuery := queryworkitem.RecordQueryInput{TypeIDs: []string{"portfolio"}, FieldIDs: &scoreOnly}
-	scoreAsc := &viewskit.RecordFormulaSort{FieldID: "score", Direction: "asc"}
-	filter := func(actor testworld.Actor, criteria *viewskit.RecordQueryFilter) queryworkitem.RecordQueryPage {
+	scoreAsc := &viewscontract.RecordFormulaSort{FieldID: "score", Direction: "asc"}
+	filter := func(actor testworld.Actor, criteria *viewscontract.RecordQueryFilter) queryworkitem.RecordQueryPage {
 		t.Helper()
 		input := rootQuery
 		input.Filter, input.FormulaSort = criteria, scoreAsc
@@ -156,8 +156,8 @@ func TestRecordFormulaQueryOnPostgres(t *testing.T) {
 	checkPage(filter(reader, leaf("score", "ne", "9007199254740993.11")), sameAmount...)
 	ordinary := leaf("marker", "contains", `"chosen"`)
 	scoreLow := leaf("score", "lt", "9007199254740993.12")
-	checkPage(filter(reader, &viewskit.RecordQueryFilter{Any: []viewskit.RecordQueryFilter{*ordinary, *scoreLow}}), low.ID, withheld.ID)
-	checkPage(filter(reader, &viewskit.RecordQueryFilter{All: []viewskit.RecordQueryFilter{*ordinary, *scoreLow}}))
+	checkPage(filter(reader, &viewscontract.RecordQueryFilter{Any: []viewscontract.RecordQueryFilter{*ordinary, *scoreLow}}), low.ID, withheld.ID)
+	checkPage(filter(reader, &viewscontract.RecordQueryFilter{All: []viewscontract.RecordQueryFilter{*ordinary, *scoreLow}}))
 
 	sorted := rootQuery
 	sorted.FormulaSort = scoreAsc
@@ -175,7 +175,7 @@ func TestRecordFormulaQueryOnPostgres(t *testing.T) {
 			t.Fatalf("query values did not preserve exact scores and field projection for %s: %v", item.ID, item.Values)
 		}
 	}
-	sorted.FormulaSort = &viewskit.RecordFormulaSort{FieldID: "score", Direction: "desc"}
+	sorted.FormulaSort = &viewscontract.RecordFormulaSort{FieldID: "score", Direction: "desc"}
 	checkPage(query(reader, sorted), descending...)
 	sorted.FieldIDs = &noFields
 	for _, item := range query(reader, sorted).Items {
@@ -184,7 +184,7 @@ func TestRecordFormulaQueryOnPostgres(t *testing.T) {
 		}
 	}
 	for _, field := range []string{"formula-marker", "formula-enabled", "formula-target-date"} {
-		sorted.FormulaSort = &viewskit.RecordFormulaSort{FieldID: field, Direction: "asc"}
+		sorted.FormulaSort = &viewscontract.RecordFormulaSort{FieldID: field, Direction: "asc"}
 		page := query(reader, sorted)
 		if len(page.Items) != len(ascending) || page.Items[0].ID != high.ID {
 			t.Fatalf("sort %s did not use the formula result kind or place missing values last: %v", field, ids(page))
@@ -242,8 +242,8 @@ func TestRecordFormulaQueryOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = repo.WorkItemQuery.QueryRecords(ctx, viewFixtureWorkItemCaller(t, reader), sibling.ID, paged)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
-	viewInput := viewskit.ViewInput{Name: "公式查询共享视图", TypeID: "portfolio", Mode: "list", Visibility: "shared",
-		Filter: leaf("saved-score", "gte", "9007199254740993.11"), FormulaSort: &viewskit.RecordFormulaSort{FieldID: "saved-score", Direction: "asc"}}
+	viewInput := viewscontract.ViewInput{Name: "公式查询共享视图", TypeID: "portfolio", Mode: "list", Visibility: "shared",
+		Filter: leaf("saved-score", "gte", "9007199254740993.11"), FormulaSort: &viewscontract.RecordFormulaSort{FieldID: "saved-score", Direction: "asc"}}
 	view, err := repo.Views.CreateView(ctx, viewFixtureActor(t, admin), project.ID, viewInput)
 	must(t, err)
 	saved := queryworkitem.RecordQueryInput{ViewID: view.ID, FieldIDs: &scoreOnly}
@@ -259,7 +259,7 @@ func TestRecordFormulaQueryOnPostgres(t *testing.T) {
 	override := saved
 	override.Sort = "created_desc"
 	checkPage(query(reader, override), tie.ID, high.ID, low.ID)
-	override.Sort, override.FormulaSort = "", &viewskit.RecordFormulaSort{FieldID: "score", Direction: "desc"}
+	override.Sort, override.FormulaSort = "", &viewscontract.RecordFormulaSort{FieldID: "score", Direction: "desc"}
 	checkPage(query(reader, override), descending[:3]...)
 	savedExport, err := repo.WorkItemQuery.ExportRecords(ctx, viewFixtureWorkItemCaller(t, reader), project.ID, queryworkitem.RecordExportInput{
 		Query: &queryworkitem.RecordQueryInput{ViewID: view.ID}, Columns: []string{"__id", "score"},
@@ -280,11 +280,11 @@ func TestRecordFormulaQueryOnPostgres(t *testing.T) {
 		t.Fatal("formula view query has no continuation")
 	}
 	viewInput.Name = "已更新的公式查询视图"
-	_, err = repo.Views.UpdateView(ctx, viewFixtureActor(t, admin), project.ID, view.ID, viewskit.ProjectViewEditInput{ViewInput: viewInput, Revision: view.SettingsRevision})
+	_, err = repo.Views.UpdateView(ctx, viewFixtureActor(t, admin), project.ID, view.ID, viewscontract.ProjectViewEditInput{ViewInput: viewInput, Revision: view.SettingsRevision})
 	must(t, err)
 	_, err = repo.WorkItemQuery.QueryRecords(ctx, viewFixtureWorkItemCaller(t, reader), project.ID, viewPage)
 	requireDomainError(t, err, http.StatusConflict, "stale_query_cursor")
-	_, err = updateAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, lowAmount.ID, workitemkit.UpdateRecordTxInput{
+	_, err = updateAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, lowAmount.ID, workitemcontract.UpdateRecordTxInput{
 		Revision: lowAmount.Revision, Values: map[string]json.RawMessage{"amount": json.RawMessage("9007199254740993.13")},
 	})
 	must(t, err)
@@ -316,7 +316,7 @@ func TestRecordFormulaQueryOnPostgres(t *testing.T) {
 	if filtered.Cursor == "" {
 		t.Fatal("formula-only filter has no continuation")
 	}
-	must(t, repo.WorkItems.DeleteLink(ctx, workItemActorForAPITest(t, admin), project.ID, workitemkit.Link{
+	must(t, repo.WorkItems.DeleteLink(ctx, workItemActorForAPITest(t, admin), project.ID, workitemcontract.Link{
 		RelationID: "portfolio-work", SourceID: tie.ID, TargetID: tieAmount.ID,
 	}))
 	_, err = repo.WorkItemQuery.QueryRecords(ctx, viewFixtureWorkItemCaller(t, reader), project.ID, filtered)
@@ -333,7 +333,7 @@ func TestRecordFormulaQueryOnPostgres(t *testing.T) {
 	paged.Limit = 2
 	_, err = repo.WorkItemQuery.QueryRecords(ctx, viewFixtureWorkItemCaller(t, reader), project.ID, paged)
 	requireDomainError(t, err, http.StatusBadRequest, "formula_query_limit")
-	paged.Filter = &viewskit.RecordQueryFilter{All: []viewskit.RecordQueryFilter{
+	paged.Filter = &viewscontract.RecordQueryFilter{All: []viewscontract.RecordQueryFilter{
 		*leaf("marker", "eq", `"alpha"`), *leaf("score", "is_set", ""),
 	}}
 	checkPage(query(reader, paged), high.ID)

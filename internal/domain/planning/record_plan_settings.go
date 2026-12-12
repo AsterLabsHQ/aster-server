@@ -10,10 +10,10 @@ import (
 	"fmt"
 	"slices"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
-	"ones.local/backend/internal/planningkit"
+	"ones.local/backend/internal/contracts/planningcontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/errs"
-	"ones.local/backend/internal/workitemkit"
 )
 
 func completePlanSettingsAuthorityRequired() error {
@@ -68,16 +68,16 @@ func equalSchedule(a, b *Schedule) bool {
 	if a.StartDate != b.StartDate || a.DueDate != b.DueDate {
 		return false
 	}
-	return planningkit.EqualRecordPlanDuration(a.EstimateMinutes, b.EstimateMinutes)
+	return planningcontract.EqualRecordPlanDuration(a.EstimateMinutes, b.EstimateMinutes)
 }
 
 // UpdateRecordPlan replaces a work item's complete plan settings (node schedules and milestones).
 func (s *Service) UpdateRecordPlan(ctx context.Context, actor Actor, projectID, recordID string, input UpdateRecordPlanInput) (RecordPlanSettings, error) {
-	ctx = planningkit.WithWriter(ctx, s.Writer())
+	ctx = planningcontract.WithWriter(ctx, s.Writer())
 	if !input.RecordRevision.Valid() || !input.SettingsRevision.Valid() {
 		return RecordPlanSettings{}, invalid("invalid_revision", "须提供有效的工作项和计划表修订号")
 	}
-	settings, err := planningkit.NormalizeRecordPlanSettings(input.RecordPlanSettings)
+	settings, err := planningcontract.NormalizeRecordPlanSettings(input.RecordPlanSettings)
 	if err != nil {
 		return RecordPlanSettings{}, err
 	}
@@ -139,7 +139,7 @@ func (s *Service) UpdateRecordPlan(ctx context.Context, actor Actor, projectID, 
 	return settings, nil
 }
 
-func requireRecordPlanNodeEdits(ctx context.Context, access planAccess, record workitemkit.Record, previous, next []RecordPlanNodeSchedule) error {
+func requireRecordPlanNodeEdits(ctx context.Context, access planAccess, record workitemcontract.Record, previous, next []RecordPlanNodeSchedule) error {
 	if len(previous) == 0 && len(next) == 0 {
 		return nil
 	}
@@ -307,12 +307,12 @@ func projectRecordPlanPlannedDurations(ctx context.Context, tx *sql.Tx, tenantID
 		ON (r.tenant_id, r.project_id, r.id) = (d.tenant_id, d.project_id, d.record_id)
 		WHERE (d.tenant_id, d.project_id) = ($1, $2) AND d.record_id = ANY($3::uuid[])
 		AND (d.node_id = '' OR (d.flow_config_revision, d.flow_key, d.workflow_epoch) =
-			(r.flow_config_revision, r.flow_key, `+planningkit.RecordWorkflowEpochForRecordSQL+`))`, tenantID, projectID, ids)
+			(r.flow_config_revision, r.flow_key, `+planningcontract.RecordWorkflowEpochForRecordSQL+`))`, tenantID, projectID, ids)
 	values, err := scanRows(_qRows, _qErr, func(row scanner) (RecordPlanRow, error) {
 		var id, node string
 		var days int
 		err := row.Scan(&id, &node, &days)
-		return RecordPlanRow{ID: (planningkit.PlanActivityEndpoint{RecordID: id, NodeID: node}).ID(), PlannedDurationWorkdays: &days}, err
+		return RecordPlanRow{ID: (planningcontract.PlanActivityEndpoint{RecordID: id, NodeID: node}).ID(), PlannedDurationWorkdays: &days}, err
 	})
 	if err != nil {
 		return err
@@ -330,7 +330,7 @@ func saveRecordPlanPlannedDuration(ctx context.Context, tx *sql.Tx, tenantID, pr
 			WHERE (r.tenant_id, r.project_id, r.id) = (d.tenant_id, d.project_id, d.record_id)
 			AND (d.tenant_id, d.project_id, d.record_id, d.node_id) = ($1, $2, $3, $4)
 			AND (d.node_id = '' OR (d.flow_config_revision, d.flow_key, d.workflow_epoch) =
-				(r.flow_config_revision, r.flow_key, `+planningkit.RecordWorkflowEpochForRecordSQL+`))`,
+				(r.flow_config_revision, r.flow_key, `+planningcontract.RecordWorkflowEpochForRecordSQL+`))`,
 			tenantID, projectID, recordID, nodeID)
 		return err
 	}
@@ -339,7 +339,7 @@ func saveRecordPlanPlannedDuration(ctx context.Context, tx *sql.Tx, tenantID, pr
 		SELECT r.tenant_id, r.project_id, r.id, $4,
 			CASE WHEN $4 = '' THEN 0 ELSE r.flow_config_revision END,
 			CASE WHEN $4 = '' THEN '' ELSE r.flow_key END,
-			CASE WHEN $4 = '' THEN 0 ELSE `+planningkit.RecordWorkflowEpochForRecordSQL+` END, $5
+			CASE WHEN $4 = '' THEN 0 ELSE `+planningcontract.RecordWorkflowEpochForRecordSQL+` END, $5
 		FROM records r WHERE (r.tenant_id, r.project_id, r.id) = ($1, $2, $3)
 		ON CONFLICT (tenant_id, project_id, record_id, node_id, flow_config_revision, flow_key, workflow_epoch) DO UPDATE SET workdays = EXCLUDED.workdays`,
 		tenantID, projectID, recordID, nodeID, *days)

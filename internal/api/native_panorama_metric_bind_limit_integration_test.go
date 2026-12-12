@@ -12,14 +12,14 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/viewscontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/metricsfixture"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/viewskit"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/metricsfixture"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestPanoramaMetricBindLimitOnPostgres(t *testing.T) {
@@ -40,27 +40,27 @@ func TestPanoramaMetricBindLimitOnPostgres(t *testing.T) {
 			FieldBindings: []configmodel.ProjectFieldBinding{{FieldID: rank}}})
 	}
 	release := publishViewFixtureTemplate(t, repo, owner, space.ID, definition)
-	filter := func(fieldID string, minimum int) *viewskit.RecordQueryFilter {
+	filter := func(fieldID string, minimum int) *viewscontract.RecordQueryFilter {
 		// One group and 31 comparisons use the supported 32-node budget.
-		group := &viewskit.RecordQueryFilter{All: make([]viewskit.RecordQueryFilter, 31)}
+		group := &viewscontract.RecordQueryFilter{All: make([]viewscontract.RecordQueryFilter, 31)}
 		for i := range group.All {
-			group.All[i] = viewskit.RecordQueryFilter{FieldID: fieldID, Operator: "gte", Value: json.RawMessage(strconv.Itoa(minimum + i))}
+			group.All[i] = viewscontract.RecordQueryFilter{FieldID: fieldID, Operator: "gte", Value: json.RawMessage(strconv.Itoa(minimum + i))}
 		}
 		return group
 	}
-	viewInput := viewskit.PanoramaViewInput{Name: "200 个筛选来源", SpaceID: space.ID, Visibility: "shared",
-		Columns: []viewskit.PanoramaViewColumn{{ID: mappedRank, Name: "归一的级别"}}}
+	viewInput := viewscontract.PanoramaViewInput{Name: "200 个筛选来源", SpaceID: space.ID, Visibility: "shared",
+		Columns: []viewscontract.PanoramaViewColumn{{ID: mappedRank, Name: "归一的级别"}}}
 	var matching []string
 	for p := range projectCount {
 		project, err := createViewFixtureProjectFromTemplate(ctx, repo, definitionActorForAPITest(t, owner), configmodel.CreateProjectInput{Name: fmt.Sprintf("过滤来源项目 %d", p),
 			SpaceID: space.ID}, release)
 		must(t, err)
 		for k, kind := range definition.Types {
-			viewInput.Sources = append(viewInput.Sources, viewskit.PanoramaViewSource{ProjectID: project.ID, TypeID: kind.ID, Filter: filter(rank, 0)})
+			viewInput.Sources = append(viewInput.Sources, viewscontract.PanoramaViewSource{ProjectID: project.ID, TypeID: kind.ID, Filter: filter(rank, 0)})
 			column := &viewInput.Columns[0]
-			column.Mappings = append(column.Mappings, viewskit.PanoramaViewColumnMapping{ProjectID: project.ID, TypeID: kind.ID, FieldID: rank})
+			column.Mappings = append(column.Mappings, viewscontract.PanoramaViewColumnMapping{ProjectID: project.ID, TypeID: kind.ID, FieldID: rank})
 			if (p == 0 && k == 0) || (p == projectCount-1 && k == typesPerProject-1) {
-				item, err := createAPITestRecord(t, repo.WorkItems, ctx, owner, project.ID, workitemkit.CreateWorkItemInput{TypeID: kind.ID, Title: "度量参数验收",
+				item, err := createAPITestRecord(t, repo.WorkItems, ctx, owner, project.ID, workitemcontract.CreateWorkItemInput{TypeID: kind.ID, Title: "度量参数验收",
 					Values: map[string]json.RawMessage{rank: json.RawMessage(strconv.Itoa(31 + 8*p))}}, "")
 				must(t, err)
 				matching = append(matching, item.ID)
@@ -69,9 +69,9 @@ func TestPanoramaMetricBindLimitOnPostgres(t *testing.T) {
 	}
 	view, err := repo.Views.CreatePanoramaView(ctx, viewFixtureActor(t, owner), viewInput)
 	must(t, err)
-	query := viewskit.PanoramaMetricQueryInput{Filter: filter(mappedRank, 0)}
+	query := viewscontract.PanoramaMetricQueryInput{Filter: filter(mappedRank, 0)}
 	for i := range 8 {
-		query.Measures = append(query.Measures, viewskit.PanoramaMetricMeasure{ID: "count-" + strconv.Itoa(i), Operation: "count", Filter: filter(mappedRank, i*5)})
+		query.Measures = append(query.Measures, viewscontract.PanoramaMetricMeasure{ID: "count-" + strconv.Itoa(i), Operation: "count", Filter: filter(mappedRank, i*5)})
 	}
 	started := time.Now()
 	metric, err := repo.Metrics.QueryPanoramaMetrics(ctx, viewFixtureMetricCaller(t, owner), view.ID, query)

@@ -27,14 +27,14 @@ import (
 	viewsapi "ones.local/backend/internal/api/views"
 	workitemapi "ones.local/backend/internal/api/workitem"
 	workitemqueryapi "ones.local/backend/internal/api/workitemquery"
-	"ones.local/backend/internal/authz"
+	"ones.local/backend/internal/contracts/planningcontract"
+	"ones.local/backend/internal/contracts/viewscontract"
 	"ones.local/backend/internal/domain/definition"
 	domainidentity "ones.local/backend/internal/domain/identity"
 	domainworkitem "ones.local/backend/internal/domain/workitem"
-	"ones.local/backend/internal/planningkit"
+	"ones.local/backend/internal/kernel/authz"
 	"ones.local/backend/internal/platform/errs"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/viewskit"
+	"ones.local/backend/internal/tools/testworld"
 )
 
 const testToken = domainidentity.MemberAccessTokenPrefix + "test-only-key-not-for-deployment"
@@ -344,11 +344,11 @@ func workItemActorPrincipal(actor domainworkitem.Actor) testworld.Actor {
 	}
 }
 
-func viewsActorPrincipal(actor viewskit.Actor) testworld.Actor {
+func viewsActorPrincipal(actor viewscontract.Actor) testworld.Actor {
 	return testworld.ObserveActor(actor.Subject, actor.Bearer, actor.RequestID)
 }
 
-func planningActorPrincipal(actor planningkit.Actor) testworld.Actor {
+func planningActorPrincipal(actor planningcontract.Actor) testworld.Actor {
 	result := testworld.ObserveActor(actor.Subject, actor.Bearer, actor.RequestID)
 	result.TenantID = actor.TenantID()
 	return result

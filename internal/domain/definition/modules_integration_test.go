@@ -11,13 +11,13 @@ import (
 
 	"github.com/jackc/pgx/v5/pgconn"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/identityfixture"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/viewskit"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/contracts/viewscontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/identityfixture"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func exerciseModuleVisibilityGroups(t *testing.T, db *sql.DB, repo *projectfixture.World, admin testworld.Actor) {
@@ -52,7 +52,7 @@ func exerciseModuleVisibilityGroups(t *testing.T, db *sql.DB, repo *projectfixtu
 	config.Modules[1].VisibleGroupIDs = []string{group.ID}
 	config, err = repo.Definition.PublishConfig(ctx, definitionActorForTest(admin), project.ID, projectContent(config))
 	must(t, err)
-	item, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemkit.CreateWorkItemInput{TypeID: kind, Title: "数据权限独立"}, "")
+	item, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemcontract.CreateWorkItemInput{TypeID: kind, Title: "数据权限独立"}, "")
 	must(t, err)
 	checkWorkspace := func(actor testworld.Actor, want int) {
 		t.Helper()
@@ -236,7 +236,7 @@ func exerciseModuleDefaultViews(t *testing.T, db *sql.DB, repo *projectfixture.W
 	requireDomainError(t, repo.Views.DeleteView(ctx, viewActor(actor), project.ID, board.ID, board.LifecycleRevision), http.StatusConflict, "view_bound_to_module")
 	move := board.ViewInput
 	move.TypeID, move.GroupFieldID = "bug", ""
-	_, err = repo.Views.UpdateView(ctx, viewActor(actor), project.ID, board.ID, viewskit.ProjectViewEditInput{ViewInput: move, Revision: board.SettingsRevision})
+	_, err = repo.Views.UpdateView(ctx, viewActor(actor), project.ID, board.ID, viewscontract.ProjectViewEditInput{ViewInput: move, Revision: board.SettingsRevision})
 	requireDomainError(t, err, http.StatusConflict, "view_bound_to_module")
 	_, err = db.ExecContext(ctx, `DELETE FROM project_views WHERE tenant_id = $1 AND project_id = $2 AND id = $3`, actor.TenantID, project.ID, board.ID)
 	var pgErr *pgconn.PgError
@@ -248,7 +248,7 @@ func exerciseModuleDefaultViews(t *testing.T, db *sql.DB, repo *projectfixture.W
 	must(t, err)
 	renamed := board.ViewInput
 	renamed.Name = "已经改名的源视图"
-	board, err = repo.Views.UpdateView(ctx, viewActor(actor), project.ID, board.ID, viewskit.ProjectViewEditInput{ViewInput: renamed, Revision: board.SettingsRevision})
+	board, err = repo.Views.UpdateView(ctx, viewActor(actor), project.ID, board.ID, viewscontract.ProjectViewEditInput{ViewInput: renamed, Revision: board.SettingsRevision})
 	must(t, err)
 	clone, err := repo.Definition.CreateProject(ctx, definitionActorForTest(actor), configmodel.CreateProjectInput{Name: "导航副本", SpaceID: project.SpaceID, TemplateID: template.ID})
 	must(t, err)
@@ -259,7 +259,7 @@ func exerciseModuleDefaultViews(t *testing.T, db *sql.DB, repo *projectfixture.W
 	if len(cloned.Modules) != 3 || len(views) != 2 {
 		t.Fatalf("wrong clone modules or views: %+v / %+v", cloned.Modules, views)
 	}
-	var clonedBoard viewskit.SavedView
+	var clonedBoard viewscontract.SavedView
 	for _, view := range views {
 		if view.Name == "优先级看板" {
 			clonedBoard = view
@@ -308,7 +308,7 @@ func exerciseModuleDefaultViews(t *testing.T, db *sql.DB, repo *projectfixture.W
 	must(t, err)
 	move = board.ViewInput
 	move.TypeID, move.GroupFieldID = "", ""
-	board, err = repo.Views.UpdateView(ctx, viewActor(actor), project.ID, board.ID, viewskit.ProjectViewEditInput{ViewInput: move, Revision: board.SettingsRevision})
+	board, err = repo.Views.UpdateView(ctx, viewActor(actor), project.ID, board.ID, viewscontract.ProjectViewEditInput{ViewInput: move, Revision: board.SettingsRevision})
 	must(t, err)
 	must(t, repo.Views.DeleteView(ctx, viewActor(actor), project.ID, board.ID, board.LifecycleRevision))
 

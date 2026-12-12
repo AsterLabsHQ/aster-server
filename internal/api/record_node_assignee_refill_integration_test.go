@@ -7,17 +7,17 @@ import (
 	"slices"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit"
-	"ones.local/backend/internal/definitionkit/configengine"
-	"ones.local/backend/internal/definitionkit/configmodel"
-	"ones.local/backend/internal/planningkit"
+	"ones.local/backend/internal/contracts/definitioncontract"
+	"ones.local/backend/internal/contracts/planningcontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configengine"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/definitionfixture"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/testworld/workitemfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/definitionfixture"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
+	"ones.local/backend/internal/tools/testworld/workitemfixture"
 )
 
 func TestRecordNodeAssigneeRefillOnPostgres(t *testing.T) {
@@ -29,7 +29,7 @@ func TestRecordNodeAssigneeRefillOnPostgres(t *testing.T) {
 	space, err := world.Definition.CreateSpace(ctx, definitionActorForAPITest(t, owner), "空节点负责人补齐")
 	must(t, err)
 	shipmentLine := "shipping-id"
-	_, err = world.Definition.ReplaceSpaceBusinessLines(ctx, definitionActorForAPITest(t, owner), space.ID, definitionfixture.ReplaceBusinessLineDirectoryInput{Items: []definitionkit.BusinessLineDefinition{
+	_, err = world.Definition.ReplaceSpaceBusinessLines(ctx, definitionActorForAPITest(t, owner), space.ID, definitionfixture.ReplaceBusinessLineDirectoryInput{Items: []definitioncontract.BusinessLineDefinition{
 		{ID: shipmentLine, RoutingKey: "shipping", Name: "交付线", Active: true},
 	}})
 	must(t, err)
@@ -50,23 +50,23 @@ func TestRecordNodeAssigneeRefillOnPostgres(t *testing.T) {
 	}}
 	graph := config.Workflows[0].NodeFlow
 	intake, build, verify, ship := &graph.Nodes[0], &graph.Nodes[1], &graph.Nodes[2], &graph.Nodes[4]
-	intake.AssigneeMode, intake.RoleIDs, intake.FormID = workitemkit.NodeAssigneeModeDirect, nil, ""
+	intake.AssigneeMode, intake.RoleIDs, intake.FormID = workitemcontract.NodeAssigneeModeDirect, nil, ""
 	intake.AssigneeDefaults = &configmodel.NodeAssigneeDefaults{
 		Mode:     configengine.NodeAssigneeDefaultsFirstMatch,
 		Rules:    []configmodel.NodeAssigneeDefaultRule{{ID: "extended", BindingKey: "extended", Conditions: conditions(true)}},
 		Fallback: &configmodel.NodeAssigneeDefaultSource{BindingKey: "routine"},
 	}
-	build.AssigneeMode, build.RoleIDs = workitemkit.NodeAssigneeModeDirect, nil
+	build.AssigneeMode, build.RoleIDs = workitemcontract.NodeAssigneeModeDirect, nil
 	build.FormID = "routing-form"
 	build.AssigneeDefaults = &configmodel.NodeAssigneeDefaults{
 		Mode:  configengine.NodeAssigneeDefaultsFirstMatch,
 		Rules: []configmodel.NodeAssigneeDefaultRule{{ID: "shipping", BusinessLineKey: "shipping", BindingKey: "extended"}},
 	}
-	verify.AssigneeMode, verify.RoleIDs = workitemkit.NodeAssigneeModeRoleScope, []string{"qa", "lead"}
+	verify.AssigneeMode, verify.RoleIDs = workitemcontract.NodeAssigneeModeRoleScope, []string{"qa", "lead"}
 	verify.AssigneeDefaults = &configmodel.NodeAssigneeDefaults{
 		Mode: configengine.NodeAssigneeDefaultsFirstMatch, Fallback: &configmodel.NodeAssigneeDefaultSource{RoleIDs: []string{"qa"}},
 	}
-	ship.AssigneeMode, ship.RoleIDs = workitemkit.NodeAssigneeModeDirect, nil
+	ship.AssigneeMode, ship.RoleIDs = workitemcontract.NodeAssigneeModeDirect, nil
 	ship.AssigneeDefaults = &configmodel.NodeAssigneeDefaults{
 		Mode:     configengine.NodeAssigneeDefaultsFirstMatch,
 		Rules:    []configmodel.NodeAssigneeDefaultRule{{ID: "empty", Conditions: conditions(true), BindingKey: "unmapped"}},
@@ -89,24 +89,24 @@ func TestRecordNodeAssigneeRefillOnPostgres(t *testing.T) {
 	_, err = world.Definition.SetProjectMember(ctx, definitionActorForAPITest(t, owner), project.ID, viewer, "viewer")
 	must(t, err)
 
-	create := func(title, evidence, line string, extended bool) workitemkit.Record {
+	create := func(title, evidence, line string, extended bool) workitemcontract.Record {
 		t.Helper()
 		encodedEvidence, _ := json.Marshal(evidence)
 		encodedExtended, _ := json.Marshal(extended)
-		item, err := createAPITestRecord(t, world.WorkItems, ctx, owner, project.ID, workitemkit.CreateWorkItemInput{
+		item, err := createAPITestRecord(t, world.WorkItems, ctx, owner, project.ID, workitemcontract.CreateWorkItemInput{
 			TypeID: "delivery", Title: title, BusinessLineID: line,
 			Values: map[string]json.RawMessage{"extended": encodedExtended, "evidence": encodedEvidence},
 		}, "")
 		must(t, err)
 		return item
 	}
-	readFlow := func(item workitemkit.Record) configmodel.RecordNodeFlow {
+	readFlow := func(item workitemcontract.Record) configmodel.RecordNodeFlow {
 		t.Helper()
 		result, err := world.Nodes.RecordNodeFlow(ctx, workItemActorForAPITest(t, owner), project.ID, item.ID)
 		must(t, err)
 		return result
 	}
-	assertRoster := func(item workitemkit.Record, nodeID, state string, expected ...string) {
+	assertRoster := func(item workitemcontract.Record, nodeID, state string, expected ...string) {
 		t.Helper()
 		current := readFlow(item)
 		projected := requireNodeState(t, current, nodeID, state).AssigneeIDs
@@ -121,37 +121,37 @@ func TestRecordNodeAssigneeRefillOnPostgres(t *testing.T) {
 			t.Fatalf("work item %s node %s: stored %v, projected %v, want %v", item.Title, nodeID, stored, projected, expected)
 		}
 	}
-	setRoster := func(item workitemkit.Record, nodeID string, members ...string) workitemkit.Record {
+	setRoster := func(item workitemcontract.Record, nodeID string, members ...string) workitemcontract.Record {
 		t.Helper()
-		updated, err := world.WorkItems.SetRecordNodeAssignees(ctx, workItemActorForAPITest(t, owner), project.ID, item.ID, nodeID, workitemkit.SetRecordNodeAssigneesInput{
+		updated, err := world.WorkItems.SetRecordNodeAssignees(ctx, workItemActorForAPITest(t, owner), project.ID, item.ID, nodeID, workitemcontract.SetRecordNodeAssigneesInput{
 			Revision: nodeAssigneeFixtureRevision(t, world, owner, project.ID, item.ID, nodeID, ""), MemberIDs: append([]string{}, members...),
 		})
 		must(t, err)
 		item.Revision = updated.Revision
 		return item
 	}
-	update := func(item workitemkit.Record, input workitemkit.UpdateRecordTxInput) workitemkit.Record {
+	update := func(item workitemcontract.Record, input workitemcontract.UpdateRecordTxInput) workitemcontract.Record {
 		t.Helper()
 		input.Revision = item.Revision
 		updated, err := updateAPITestRecord(t, world.WorkItems, ctx, owner, project.ID, item.ID, input)
 		must(t, err)
 		return updated
 	}
-	setFields := func(item workitemkit.Record, fields map[string]json.RawMessage) workitemkit.Record {
+	setFields := func(item workitemcontract.Record, fields map[string]json.RawMessage) workitemcontract.Record {
 		t.Helper()
-		return update(item, workitemkit.UpdateRecordTxInput{Values: fields})
+		return update(item, workitemcontract.UpdateRecordTxInput{Values: fields})
 	}
-	setExtended := func(item workitemkit.Record, value string) workitemkit.Record {
+	setExtended := func(item workitemcontract.Record, value string) workitemcontract.Record {
 		t.Helper()
 		return setFields(item, map[string]json.RawMessage{"extended": json.RawMessage(value)})
 	}
-	setRoles := func(item workitemkit.Record, roles map[string][]string) workitemkit.Record {
+	setRoles := func(item workitemcontract.Record, roles map[string][]string) workitemcontract.Record {
 		t.Helper()
-		return update(item, workitemkit.UpdateRecordTxInput{RoleAssignments: roles})
+		return update(item, workitemcontract.UpdateRecordTxInput{RoleAssignments: roles})
 	}
-	setLine := func(item workitemkit.Record, line string) workitemkit.Record {
+	setLine := func(item workitemcontract.Record, line string) workitemcontract.Record {
 		t.Helper()
-		return update(item, workitemkit.UpdateRecordTxInput{BusinessLineID: &line})
+		return update(item, workitemcontract.UpdateRecordTxInput{BusinessLineID: &line})
 	}
 
 	item := create("旧版本上的交付", "routine", "", false)
@@ -223,7 +223,7 @@ func TestRecordNodeAssigneeRefillOnPostgres(t *testing.T) {
 
 	historic := create("已结束的节点", "routine", shipmentLine, false)
 	historic = setRoster(historic, "intake")
-	finished, err := world.Nodes.ActOnRecordNode(ctx, workItemActorForAPITest(t, owner), project.ID, historic.ID, "intake", workitemkit.RecordNodeActionInput{
+	finished, err := world.Nodes.ActOnRecordNode(ctx, workItemActorForAPITest(t, owner), project.ID, historic.ID, "intake", workitemcontract.RecordNodeActionInput{
 		Revision: batchNodeActionFixtureRevision(t, world, owner, project.ID, historic.ID, "intake"), Attempt: 1, Action: "override_confirm", Reason: "代为完成没有负责人的节点",
 	})
 	must(t, err)
@@ -236,13 +236,13 @@ func TestRecordNodeAssigneeRefillOnPostgres(t *testing.T) {
 	assertRoster(historic, "verify", "skipped")
 
 	waiting := create("等待前置节点", "routine", "", false)
-	_, err = world.Planning.UpdateRecordPlanActivityDependencies(ctx, planningActorForAPITest(t, owner), project.ID, waiting.ID, planningkit.UpdateRecordPlanActivityDependenciesInput{
+	_, err = world.Planning.UpdateRecordPlanActivityDependencies(ctx, planningActorForAPITest(t, owner), project.ID, waiting.ID, planningcontract.UpdateRecordPlanActivityDependenciesInput{
 		Revision: notificationPlanActivityRevision(t, world, owner, project.ID, waiting.ID, "node:"+waiting.ID+":build"), TargetID: "node:" + waiting.ID + ":build",
-		Set: []planningkit.PlanActivityDependency{{PredecessorID: "node:" + waiting.ID + ":quick", Kind: "finish_to_start"}},
+		Set: []planningcontract.PlanActivityDependency{{PredecessorID: "node:" + waiting.ID + ":quick", Kind: "finish_to_start"}},
 	})
 	must(t, err)
 	activated, err := world.Nodes.ActOnRecordNode(ctx, workItemActorForAPITest(t, testworld.Actor{TenantID: owner.TenantID, MemberID: fallback}), project.ID, waiting.ID, "intake",
-		workitemkit.RecordNodeActionInput{Revision: batchNodeActionFixtureRevision(t, world, testworld.Actor{TenantID: owner.TenantID, MemberID: fallback}, project.ID, waiting.ID, "intake"), Attempt: 1, Action: "confirm"})
+		workitemcontract.RecordNodeActionInput{Revision: batchNodeActionFixtureRevision(t, world, testworld.Actor{TenantID: owner.TenantID, MemberID: fallback}, project.ID, waiting.ID, "intake"), Attempt: 1, Action: "confirm"})
 	must(t, err)
 	waiting.Revision = activated.Revision
 	assertRoster(waiting, "build", "waiting")
@@ -251,13 +251,13 @@ func TestRecordNodeAssigneeRefillOnPostgres(t *testing.T) {
 
 	submitted := create("节点表单触发补齐", "routine", "", true)
 	started, err := world.Nodes.ActOnRecordNode(ctx, workItemActorForAPITest(t, testworld.Actor{TenantID: owner.TenantID, MemberID: fallback}), project.ID, submitted.ID, "intake",
-		workitemkit.RecordNodeActionInput{Revision: batchNodeActionFixtureRevision(t, world, testworld.Actor{TenantID: owner.TenantID, MemberID: fallback}, project.ID, submitted.ID, "intake"), Attempt: 1, Action: "confirm"})
+		workitemcontract.RecordNodeActionInput{Revision: batchNodeActionFixtureRevision(t, world, testworld.Actor{TenantID: owner.TenantID, MemberID: fallback}, project.ID, submitted.ID, "intake"), Attempt: 1, Action: "confirm"})
 	must(t, err)
 	submitted.Revision = started.Revision
 	assertRoster(submitted, "ship", "inactive")
 	submitted = setRoster(submitted, "build", matched)
 	completed, err := world.Nodes.ActOnRecordNode(ctx, workItemActorForAPITest(t, testworld.Actor{TenantID: owner.TenantID, MemberID: matched}), project.ID, submitted.ID, "build",
-		workitemkit.RecordNodeActionInput{Revision: batchNodeActionFixtureRevision(t, world, testworld.Actor{TenantID: owner.TenantID, MemberID: matched}, project.ID, submitted.ID, "build"), Attempt: 1, Action: "confirm",
+		workitemcontract.RecordNodeActionInput{Revision: batchNodeActionFixtureRevision(t, world, testworld.Actor{TenantID: owner.TenantID, MemberID: matched}, project.ID, submitted.ID, "build"), Attempt: 1, Action: "confirm",
 			Values: map[string]json.RawMessage{"extended": json.RawMessage(`false`)}})
 	must(t, err)
 	if completed.Revision != submitted.Revision+1 {
@@ -274,7 +274,7 @@ func TestRecordNodeAssigneeRefillOnPostgres(t *testing.T) {
 	archived = setRoster(archived, "intake")
 	archived, err = world.WorkItems.SetRecordArchived(ctx, workItemActorForAPITest(t, owner), project.ID, archived.ID, lifecycleFixtureRevision(t, world, owner, project.ID, archived.ID), true)
 	must(t, err)
-	_, err = updateAPITestRecord(t, world.WorkItems, ctx, owner, project.ID, archived.ID, workitemkit.UpdateRecordTxInput{
+	_, err = updateAPITestRecord(t, world.WorkItems, ctx, owner, project.ID, archived.ID, workitemcontract.UpdateRecordTxInput{
 		Revision: archived.Revision, Values: map[string]json.RawMessage{"extended": json.RawMessage(`true`)},
 	})
 	requireStatus(t, err, http.StatusNotFound)
@@ -292,7 +292,7 @@ func TestBatchUpdatePrechecksNodeAssigneeRefillLimitOnPostgres(t *testing.T) {
 	must(t, err)
 	config := projectfixture.NodeFlowDefinition()
 	node := &config.Workflows[0].NodeFlow.Nodes[0]
-	node.AssigneeMode, node.RoleIDs = workitemkit.NodeAssigneeModeDirect, nil
+	node.AssigneeMode, node.RoleIDs = workitemcontract.NodeAssigneeModeDirect, nil
 	node.AssigneeDefaults = &configmodel.NodeAssigneeDefaults{Mode: configengine.NodeAssigneeDefaultsUnion}
 	for _, id := range []string{"first", "second"} {
 		node.AssigneeDefaults.Rules = append(node.AssigneeDefaults.Rules, configmodel.NodeAssigneeDefaultRule{
@@ -321,10 +321,10 @@ func TestBatchUpdatePrechecksNodeAssigneeRefillLimitOnPostgres(t *testing.T) {
 	}
 	saved, err := world.WorkItems.ReplaceProjectRoleDefaultBindings(ctx, workItemActorForAPITest(t, owner), project.ID, bindings)
 	must(t, err)
-	item, err := createAPITestRecord(t, world.WorkItems, ctx, owner, project.ID, workitemkit.CreateWorkItemInput{TypeID: "delivery", Title: "待补填"}, "")
+	item, err := createAPITestRecord(t, world.WorkItems, ctx, owner, project.ID, workitemcontract.CreateWorkItemInput{TypeID: "delivery", Title: "待补填"}, "")
 	must(t, err)
 	batch := workitemfixture.RecordBatchUpdateInput{ExpectedConfigRevision: saved.ConfigRevision,
-		Items:  []workitemkit.WorkItemBatchItem{{ID: item.ID, Revision: currentWorkItemRevision(t, world, owner, project.ID, item.ID)}},
+		Items:  []workitemcontract.WorkItemBatchItem{{ID: item.ID, Revision: currentWorkItemRevision(t, world, owner, project.ID, item.ID)}},
 		Values: map[string]json.RawMessage{"extended": json.RawMessage(`true`)},
 	}
 	preview, err := world.WorkItems.PreviewRecordBatchUpdate(ctx, workItemActorForAPITest(t, owner), project.ID, batch)
@@ -333,7 +333,7 @@ func TestBatchUpdatePrechecksNodeAssigneeRefillLimitOnPostgres(t *testing.T) {
 		preview.Items[0].Allowed || preview.Items[0].Code != "node_assignee_default_limit" {
 		t.Fatalf("the preview did not reject the 52-member union: %+v", preview)
 	}
-	_, err = updateAPITestRecord(t, world.WorkItems, ctx, owner, project.ID, item.ID, workitemkit.UpdateRecordTxInput{Revision: item.Revision, Values: batch.Values})
+	_, err = updateAPITestRecord(t, world.WorkItems, ctx, owner, project.ID, item.ID, workitemcontract.UpdateRecordTxInput{Revision: item.Revision, Values: batch.Values})
 	requireDomainError(t, err, http.StatusBadRequest, "node_assignee_default_limit")
 	current, err := world.WorkItems.Record(ctx, workItemActorForAPITest(t, owner), project.ID, item.ID)
 	must(t, err)
@@ -377,13 +377,13 @@ func TestPinnedNodeAssigneeDefaultsRespectFieldReadPolicyOnPostgres(t *testing.T
 		flow.Edges[index].Condition, flow.Edges[index].Otherwise = nil, false
 	}
 	node := &flow.Nodes[0]
-	node.AssigneeMode, node.RoleIDs = workitemkit.NodeAssigneeModeDirect, nil
+	node.AssigneeMode, node.RoleIDs = workitemcontract.NodeAssigneeModeDirect, nil
 	node.AssigneeDefaults = &configmodel.NodeAssigneeDefaults{Mode: configengine.NodeAssigneeDefaultsFirstMatch,
 		Rules: []configmodel.NodeAssigneeDefaultRule{{ID: "restricted-later", BindingKey: "review",
 			Conditions: []configmodel.ProjectFormCondition{{FieldID: "extended", Equals: json.RawMessage(`true`)}}}},
 	}
 	release := publishAPITestTemplate(t, world, owner, space.ID, config)
-	createProject := func(name string) definitionkit.Project {
+	createProject := func(name string) definitioncontract.Project {
 		t.Helper()
 		project, err := createAPITestProjectFromTemplate(t, ctx, world, owner, configmodel.CreateProjectInput{Name: name, SpaceID: space.ID}, release)
 		must(t, err)
@@ -396,7 +396,7 @@ func TestPinnedNodeAssigneeDefaultsRespectFieldReadPolicyOnPostgres(t *testing.T
 		Bindings: []workitemfixture.ProjectRoleDefaultBinding{{Key: "review", MemberIDs: []string{editor.MemberID}}},
 	})
 	must(t, err)
-	item, err := createAPITestRecord(t, world.WorkItems, ctx, owner, retained.ID, workitemkit.CreateWorkItemInput{TypeID: "delivery", Title: "历史固定流程实例"}, "")
+	item, err := createAPITestRecord(t, world.WorkItems, ctx, owner, retained.ID, workitemcontract.CreateWorkItemInput{TypeID: "delivery", Title: "历史固定流程实例"}, "")
 	must(t, err)
 
 	ownerActor := definitionActorForAPITest(t, owner)
@@ -429,7 +429,7 @@ func TestPinnedNodeAssigneeDefaultsRespectFieldReadPolicyOnPostgres(t *testing.T
 	_, err = db.ExecContext(ctx, `UPDATE field_defs SET read_role_ids=ARRAY['lead']
 		WHERE (tenant_id,project_id,type_id,id)=($1,$2,'delivery','extended')`, owner.TenantID, retained.ID)
 	must(t, err)
-	_, err = updateAPITestRecord(t, world.WorkItems, ctx, owner, retained.ID, item.ID, workitemkit.UpdateRecordTxInput{
+	_, err = updateAPITestRecord(t, world.WorkItems, ctx, owner, retained.ID, item.ID, workitemcontract.UpdateRecordTxInput{
 		Revision: item.Revision, Values: map[string]json.RawMessage{"extended": json.RawMessage(`true`)},
 	})
 	must(t, err)

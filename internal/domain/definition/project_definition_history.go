@@ -8,8 +8,8 @@ import (
 
 	"github.com/google/uuid"
 
-	"ones.local/backend/internal/authzsql"
-	"ones.local/backend/internal/definitionkit/configengine"
+	"ones.local/backend/internal/kernel/authzsql"
+	"ones.local/backend/internal/kernel/configengine"
 )
 
 // A definition version is a configuration revision that changed the definition: the project's

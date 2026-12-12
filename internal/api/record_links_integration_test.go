@@ -8,19 +8,19 @@ import (
 	"slices"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/definitioncontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/openplatform"
-	"ones.local/backend/internal/eventkit"
+	"ones.local/backend/internal/kernel/configmodel"
+	"ones.local/backend/internal/kernel/events"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	delivery "ones.local/backend/internal/webhook"
-	"ones.local/backend/internal/workitemkit"
+	delivery "ones.local/backend/internal/platform/webhook"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
-func createLinkTestProject(t *testing.T, world *projectfixture.World, owner testworld.Actor, name string) definitionkit.Project {
+func createLinkTestProject(t *testing.T, world *projectfixture.World, owner testworld.Actor, name string) definitioncontract.Project {
 	t.Helper()
 	ctx := t.Context()
 	space, err := world.Definition.CreateSpace(ctx, definitionActorForAPITest(t, owner), name)
@@ -53,9 +53,9 @@ func TestRecordLinkPagesOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = world.Definition.SetProjectMember(ctx, definitionActorForAPITest(t, admin), project.ID, viewer.MemberID, "viewer")
 	must(t, err)
-	makeRecord := func(kind, title string, eligible bool) workitemkit.Record {
+	makeRecord := func(kind, title string, eligible bool) workitemcontract.Record {
 		t.Helper()
-		input := workitemkit.CreateWorkItemInput{Title: title, TypeID: kind}
+		input := workitemcontract.CreateWorkItemInput{Title: title, TypeID: kind}
 		if kind == "requirement" {
 			input.Values = map[string]json.RawMessage{"priority": json.RawMessage(`"urgent"`)}
 		}
@@ -77,9 +77,9 @@ func TestRecordLinkPagesOnPostgres(t *testing.T) {
 	archived := makeRecord("requirement", "归档关联项目标", false)
 	eligible := makeRecord("requirement", "具备筛选字段角色", true)
 	selectorHidden := makeRecord("requirement", "无筛选字段角色", false)
-	link := func(id, source, target string) workitemkit.Link {
+	link := func(id, source, target string) workitemcontract.Link {
 		t.Helper()
-		added, err := world.WorkItems.CreateLink(ctx, workItemActorForAPITest(t, admin), project.ID, workitemkit.CreateLinkInput{RelationID: id, SourceID: source, TargetID: target})
+		added, err := world.WorkItems.CreateLink(ctx, workItemActorForAPITest(t, admin), project.ID, workitemcontract.CreateLinkInput{RelationID: id, SourceID: source, TargetID: target})
 		must(t, err)
 		return added
 	}
@@ -90,9 +90,9 @@ func TestRecordLinkPagesOnPostgres(t *testing.T) {
 	must(t, err)
 	eligibleEdge := link("issue_requirement", anchor.ID, eligible.ID)
 	otherSelector := link("issue_requirement", anchor.ID, selectorHidden.ID)
-	visible := []workitemkit.Link{eligibleEdge, otherSelector, link("yy_related", anchor.ID, peerA.ID),
+	visible := []workitemcontract.Link{eligibleEdge, otherSelector, link("yy_related", anchor.ID, peerA.ID),
 		link("yy_related", anchor.ID, peerB.ID), link("yy_related", peerA.ID, anchor.ID), link("zz_secondary", anchor.ID, peerA.ID)}
-	order := func(a, b workitemkit.Link) int {
+	order := func(a, b workitemcontract.Link) int {
 		if result := cmp.Compare(a.RelationID, b.RelationID); result != 0 {
 			return result
 		}
@@ -106,7 +106,7 @@ func TestRecordLinkPagesOnPostgres(t *testing.T) {
 	credential := installLinkTestApplication(t, world, admin, project, "关联读取应用", "viewer", scopes)
 	app := issueEventTestPrincipal(t, world, credential, nil)
 	writeOnly := issueEventTestPrincipal(t, world, credential, []string{openplatform.ApplicationScopeWorkItemsWrite})
-	read := func(actor testworld.Actor, itemID string, input workitemkit.RecordLinkQueryInput) workitemkit.RecordLinkPage {
+	read := func(actor testworld.Actor, itemID string, input workitemcontract.RecordLinkQueryInput) workitemcontract.RecordLinkPage {
 		t.Helper()
 		page, err := world.WorkItems.ListRecordLinks(ctx, workItemActorForAPITest(t, actor), project.ID, itemID, input)
 		must(t, err)
@@ -115,7 +115,7 @@ func TestRecordLinkPagesOnPostgres(t *testing.T) {
 		}
 		return page
 	}
-	assertItems := func(page workitemkit.RecordLinkPage, want []workitemkit.Link) {
+	assertItems := func(page workitemcontract.RecordLinkPage, want []workitemcontract.Link) {
 		t.Helper()
 		if len(page.Items) != len(want) {
 			t.Fatalf("unexpected number of links: %+v, want %+v", page.Items, want)
@@ -130,32 +130,32 @@ func TestRecordLinkPagesOnPostgres(t *testing.T) {
 			}
 		}
 	}
-	assertItems(read(app, anchor.ID, workitemkit.RecordLinkQueryInput{}), visible)
-	assertItems(read(member, anchor.ID, workitemkit.RecordLinkQueryInput{}), append([]workitemkit.Link{memberOnly}, visible...))
-	assertItems(read(app, anchor.ID, workitemkit.RecordLinkQueryInput{RelationID: "yy_related", Direction: "inbound"}), []workitemkit.Link{
+	assertItems(read(app, anchor.ID, workitemcontract.RecordLinkQueryInput{}), visible)
+	assertItems(read(member, anchor.ID, workitemcontract.RecordLinkQueryInput{}), append([]workitemcontract.Link{memberOnly}, visible...))
+	assertItems(read(app, anchor.ID, workitemcontract.RecordLinkQueryInput{RelationID: "yy_related", Direction: "inbound"}), []workitemcontract.Link{
 		{RelationID: "yy_related", SourceID: peerA.ID, TargetID: anchor.ID},
 	})
-	outbound := slices.DeleteFunc(slices.Clone(visible), func(link workitemkit.Link) bool { return link.TargetID == anchor.ID })
-	assertItems(read(app, anchor.ID, workitemkit.RecordLinkQueryInput{Direction: "outbound"}), outbound)
-	assertItems(read(app, anchor.ID, workitemkit.RecordLinkQueryInput{RelationID: "relation-not-configured"}), nil)
-	_, err = world.WorkItems.ListRecordLinks(ctx, workItemActorForAPITest(t, writeOnly), project.ID, anchor.ID, workitemkit.RecordLinkQueryInput{})
+	outbound := slices.DeleteFunc(slices.Clone(visible), func(link workitemcontract.Link) bool { return link.TargetID == anchor.ID })
+	assertItems(read(app, anchor.ID, workitemcontract.RecordLinkQueryInput{Direction: "outbound"}), outbound)
+	assertItems(read(app, anchor.ID, workitemcontract.RecordLinkQueryInput{RelationID: "relation-not-configured"}), nil)
+	_, err = world.WorkItems.ListRecordLinks(ctx, workItemActorForAPITest(t, writeOnly), project.ID, anchor.ID, workitemcontract.RecordLinkQueryInput{})
 	requireDomainError(t, err, http.StatusForbidden, "insufficient_scope")
-	for _, hidden := range []workitemkit.Record{participating, archived} {
-		_, err = world.WorkItems.ListRecordLinks(ctx, workItemActorForAPITest(t, app), project.ID, hidden.ID, workitemkit.RecordLinkQueryInput{})
+	for _, hidden := range []workitemcontract.Record{participating, archived} {
+		_, err = world.WorkItems.ListRecordLinks(ctx, workItemActorForAPITest(t, app), project.ID, hidden.ID, workitemcontract.RecordLinkQueryInput{})
 		requireDomainError(t, err, http.StatusNotFound, "record_not_found")
 	}
-	if owned := read(member, participating.ID, workitemkit.RecordLinkQueryInput{}); len(owned.Items) != 1 || owned.Items[0].Record.ID != anchor.ID || owned.Items[0].Direction != "inbound" {
+	if owned := read(member, participating.ID, workitemcontract.RecordLinkQueryInput{}); len(owned.Items) != 1 || owned.Items[0].Record.ID != anchor.ID || owned.Items[0].Direction != "inbound" {
 		t.Fatalf("member lost links from an authorized participant-only anchor: %+v", owned)
 	}
 
-	request := workitemkit.RecordLinkQueryInput{Limit: 1, Direction: "both"}
+	request := workitemcontract.RecordLinkQueryInput{Limit: 1, Direction: "both"}
 	first := read(app, anchor.ID, request)
 	assertItems(first, visible[:1])
 	if first.NextCursor == "" {
 		t.Fatal("hidden/archived edges before the limit prevented visible pagination")
 	}
 	for i, cursor := 1, first.NextCursor; i < len(visible); i++ {
-		page := read(app, anchor.ID, workitemkit.RecordLinkQueryInput{Limit: 1, Cursor: cursor})
+		page := read(app, anchor.ID, workitemcontract.RecordLinkQueryInput{Limit: 1, Cursor: cursor})
 		assertItems(page, visible[i:i+1])
 		if (i < len(visible)-1) != (page.NextCursor != "") {
 			t.Fatalf("page cursor did not match the remaining visible links: %+v", page)
@@ -167,7 +167,7 @@ func TestRecordLinkPagesOnPostgres(t *testing.T) {
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
 	_, err = world.WorkItems.ListRecordLinks(ctx, workItemActorForAPITest(t, app), project.ID, peerA.ID, request)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
-	for _, changed := range []workitemkit.RecordLinkQueryInput{
+	for _, changed := range []workitemcontract.RecordLinkQueryInput{
 		{Cursor: first.NextCursor, Direction: "outbound"}, {Cursor: first.NextCursor, RelationID: "yy_related"}, {Cursor: "not-a-valid-cursor"},
 	} {
 		_, err = world.WorkItems.ListRecordLinks(ctx, workItemActorForAPITest(t, app), project.ID, anchor.ID, changed)
@@ -175,7 +175,7 @@ func TestRecordLinkPagesOnPostgres(t *testing.T) {
 	}
 	other := createLinkTestProject(t, world, admin, "相同关联标识的隔离项目")
 	// IDs are local to the project. Make only the cursor's project differ.
-	peer, err := createAPITestRecord(t, world.WorkItems, ctx, admin, other.ID, workitemkit.CreateWorkItemInput{TypeID: "bug", Title: "为隔离项目生成流程快照"}, "")
+	peer, err := createAPITestRecord(t, world.WorkItems, ctx, admin, other.ID, workitemcontract.CreateWorkItemInput{TypeID: "bug", Title: "为隔离项目生成流程快照"}, "")
 	must(t, err)
 	_, err = db.ExecContext(ctx, `INSERT INTO records (tenant_id,project_id,id,type_id,title,status,config_revision,flow_key)
 		SELECT tenant_id,project_id,$3,type_id,'其他项目同一标识',status,config_revision,flow_key FROM records
@@ -187,13 +187,13 @@ func TestRecordLinkPagesOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = world.WorkItems.ListRecordLinks(ctx, workItemActorForAPITest(t, app), other.ID, anchor.ID, request)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
-	isolated, err := world.WorkItems.ListRecordLinks(ctx, workItemActorForAPITest(t, app), other.ID, anchor.ID, workitemkit.RecordLinkQueryInput{})
+	isolated, err := world.WorkItems.ListRecordLinks(ctx, workItemActorForAPITest(t, app), other.ID, anchor.ID, workitemcontract.RecordLinkQueryInput{})
 	must(t, err)
 	if len(isolated.Items) != 0 {
 		t.Fatalf("same local ID exposed another project's links: %+v", isolated)
 	}
 	foreign := otherTenantAdmin(t, db)
-	_, err = world.WorkItems.ListRecordLinks(ctx, workItemActorForAPITest(t, foreign), project.ID, anchor.ID, workitemkit.RecordLinkQueryInput{})
+	_, err = world.WorkItems.ListRecordLinks(ctx, workItemActorForAPITest(t, foreign), project.ID, anchor.ID, workitemcontract.RecordLinkQueryInput{})
 	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
 	config, err := world.Definition.Config(ctx, definitionActorForAPITest(t, admin), project.ID)
 	must(t, err)
@@ -202,16 +202,16 @@ func TestRecordLinkPagesOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = world.WorkItems.ListRecordLinks(ctx, workItemActorForAPITest(t, app), project.ID, anchor.ID, request)
 	requireDomainError(t, err, http.StatusConflict, "stale_query_cursor")
-	if page := read(app, anchor.ID, workitemkit.RecordLinkQueryInput{}); page.ConfigRevision != published.Revision {
+	if page := read(app, anchor.ID, workitemcontract.RecordLinkQueryInput{}); page.ConfigRevision != published.Revision {
 		t.Fatalf("fresh page did not expose new config revision: %+v", page)
 	}
 	// A valid publication refuses protected selectors. Verify fail-closed behavior for a materialized legacy case.
 	_, err = db.ExecContext(ctx, `UPDATE field_defs SET read_role_ids=ARRAY['developer']
 		WHERE (tenant_id,project_id,type_id,id)=($1,$2,'requirement','priority')`, admin.TenantID, project.ID)
 	must(t, err)
-	selectorQuery := workitemkit.RecordLinkQueryInput{RelationID: "issue_requirement", Limit: 1}
+	selectorQuery := workitemcontract.RecordLinkQueryInput{RelationID: "issue_requirement", Limit: 1}
 	assertItems(read(app, anchor.ID, selectorQuery), nil)
-	assertItems(read(member, anchor.ID, selectorQuery), []workitemkit.Link{eligibleEdge})
+	assertItems(read(member, anchor.ID, selectorQuery), []workitemcontract.Link{eligibleEdge})
 	if page := read(member, anchor.ID, selectorQuery); page.NextCursor != "" {
 		t.Fatalf("inaccessible selector edge inflated visible pagination: %+v", page)
 	}
@@ -223,7 +223,7 @@ func TestRecordLinkPagesOnPostgres(t *testing.T) {
 	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
 }
 
-func installLinkTestApplication(t *testing.T, world *projectfixture.World, owner testworld.Actor, project definitionkit.Project, name, role string, scopes []string) openplatform.ApplicationInstallationCredential {
+func installLinkTestApplication(t *testing.T, world *projectfixture.World, owner testworld.Actor, project definitioncontract.Project, name, role string, scopes []string) openplatform.ApplicationInstallationCredential {
 	t.Helper()
 	ctx := t.Context()
 	must(t, world.BootstrapTenantAdmin(ctx, owner.TenantID, owner.MemberID))
@@ -242,9 +242,9 @@ func TestApplicationLinkEventsOnPostgres(t *testing.T) {
 	world := projectfixture.New(db)
 	admin := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID, RequestID: "integration"}
 	project := createLinkTestProject(t, world, admin, "应用关联审计与同步")
-	createRecord := func(typeID, title, priority string) workitemkit.Record {
+	createRecord := func(typeID, title, priority string) workitemcontract.Record {
 		t.Helper()
-		input := workitemkit.CreateWorkItemInput{Title: title, TypeID: typeID}
+		input := workitemcontract.CreateWorkItemInput{Title: title, TypeID: typeID}
 		if priority != "" {
 			value, err := json.Marshal(priority)
 			must(t, err)
@@ -262,8 +262,8 @@ func TestApplicationLinkEventsOnPostgres(t *testing.T) {
 	eligible := createRecord("requirement", "通过筛选的需求", "urgent")
 	eligibleAbsent := createRecord("requirement", "还未关联的需求", "urgent")
 	ineligible := createRecord("requirement", "未通过筛选的需求", "normal")
-	link := func(relationID string, target workitemkit.Record) workitemkit.Link {
-		return workitemkit.Link{RelationID: relationID, SourceID: anchor.ID, TargetID: target.ID}
+	link := func(relationID string, target workitemcontract.Record) workitemcontract.Link {
+		return workitemcontract.Link{RelationID: relationID, SourceID: anchor.ID, TargetID: target.ID}
 	}
 	appLink, humanLink := link("yy_related", peer), link("zz_secondary", peer)
 	privateLink, archivedLink, legacyLink := link("aa_private", private), link("yy_related", archived), link("yy_related", legacy)
@@ -274,13 +274,13 @@ func TestApplicationLinkEventsOnPostgres(t *testing.T) {
 	app := issueEventTestPrincipal(t, world, credential, nil)
 	write := issueEventTestPrincipal(t, world, credential, []string{openplatform.ApplicationScopeWorkItemsWrite})
 	read := issueEventTestPrincipal(t, world, credential, []string{openplatform.ApplicationScopeWorkItemsRead})
-	assertDenied := func(actor testworld.Actor, edge workitemkit.Link, status int, code string) {
+	assertDenied := func(actor testworld.Actor, edge workitemcontract.Link, status int, code string) {
 		t.Helper()
 		_, err := world.WorkItems.CreateLink(ctx, workItemActorForAPITest(t, actor), project.ID, edge)
 		requireDomainError(t, err, status, code)
 		requireDomainError(t, world.WorkItems.DeleteLink(ctx, workItemActorForAPITest(t, actor), project.ID, edge), status, code)
 	}
-	add := func(actor testworld.Actor, edge workitemkit.Link) {
+	add := func(actor testworld.Actor, edge workitemcontract.Link) {
 		t.Helper()
 		got, err := world.WorkItems.CreateLink(ctx, workItemActorForAPITest(t, actor), project.ID, edge)
 		must(t, err)
@@ -355,7 +355,7 @@ func TestApplicationLinkEventsOnPostgres(t *testing.T) {
 	assertDenied(write, selectorLink, http.StatusForbidden, "record_field_read_forbidden")
 	assertDenied(write, link("issue_requirement", eligibleAbsent), http.StatusForbidden, "record_field_read_forbidden")
 
-	assertEvent := func(event eventkit.SubscriptionEvent, edge workitemkit.Link, topic, resourceID string, actor eventkit.SubscriptionEventActor) {
+	assertEvent := func(event events.SubscriptionEvent, edge workitemcontract.Link, topic, resourceID string, actor events.SubscriptionEventActor) {
 		t.Helper()
 		if event.Type != topic || event.TenantID != admin.TenantID || event.ProjectID != project.ID || event.Resource.Type != "record_link" ||
 			event.Resource.ID == "" || event.Resource.Revision != 0 || (resourceID != "" && event.Resource.ID != resourceID) || event.Actor == nil || *event.Actor != actor || len(event.Data) != 3 {
@@ -369,8 +369,8 @@ func TestApplicationLinkEventsOnPostgres(t *testing.T) {
 			}
 		}
 	}
-	appActor := eventkit.SubscriptionEventActor{Kind: "application", ApplicationID: credential.Installation.ApplicationID, InstallationID: credential.Installation.ID}
-	memberActor := eventkit.SubscriptionEventActor{Kind: "member"}
+	appActor := events.SubscriptionEventActor{Kind: "application", ApplicationID: credential.Installation.ApplicationID, InstallationID: credential.Installation.ID}
+	memberActor := events.SubscriptionEventActor{Kind: "member"}
 	assertPublicFeed := func(count int) openplatform.EventFeedPage {
 		t.Helper()
 		page, err := world.OpenPlatform.EventSubscriptionEvents(ctx, testSubscriptionActor(t, app), subscription.ID, openplatform.EventFeedQuery{})
@@ -421,7 +421,7 @@ func TestApplicationLinkEventsOnPostgres(t *testing.T) {
 	_, err = world.OpenPlatform.ActivateVerifiedWebhook(ctx, testSubscriptionActor(t, app), prepared)
 	must(t, err)
 	must(t, world.WorkItems.DeleteLink(ctx, workItemActorForAPITest(t, write), project.ID, selectorLink))
-	_, err = updateAPITestRecord(t, world.WorkItems, ctx, write, project.ID, eligible.ID, workitemkit.UpdateRecordTxInput{
+	_, err = updateAPITestRecord(t, world.WorkItems, ctx, write, project.ID, eligible.ID, workitemcontract.UpdateRecordTxInput{
 		Revision: eligible.Revision, Values: map[string]json.RawMessage{"priority": json.RawMessage(`"normal"`)},
 	})
 	must(t, err)

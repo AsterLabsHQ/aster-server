@@ -4,7 +4,7 @@ import (
 	"context"
 	"database/sql"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/kernel/configmodel"
 )
 
 // A published preset becomes an editable instance edge. Runtime always uses

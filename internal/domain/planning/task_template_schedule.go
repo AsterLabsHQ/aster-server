@@ -6,8 +6,8 @@ import (
 	"errors"
 	"time"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
-	"ones.local/backend/internal/planningkit"
+	"ones.local/backend/internal/contracts/planningcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/errs"
 )
 
@@ -16,7 +16,7 @@ func (s *Service) PreviewTaskTemplateSchedule(ctx context.Context, actor Actor, 
 	if input.ScheduleDirection == "" {
 		return TaskTemplateSchedulePreview{}, invalid("invalid_task_template_schedule", "请选择自动排期方向")
 	}
-	if err := planningkit.ValidateTaskTemplateScheduleOptions(input.AnchorDate, input.ScheduleDirection, nil); err != nil {
+	if err := planningcontract.ValidateTaskTemplateScheduleOptions(input.AnchorDate, input.ScheduleDirection, nil); err != nil {
 		return TaskTemplateSchedulePreview{}, err
 	}
 	var result TaskTemplateSchedulePreview
@@ -411,5 +411,5 @@ func invalidTaskTemplateScheduleDependency() error {
 }
 
 func findTaskTemplateWorkday(ctx context.Context, calendar workCalendarEvaluator, date time.Time, step, count int) (time.Time, error) {
-	return planningkit.FindTaskTemplateWorkday(calendar.isWorking, ctx.Err, date, step, count)
+	return planningcontract.FindTaskTemplateWorkday(calendar.isWorking, ctx.Err, date, step, count)
 }

@@ -5,15 +5,15 @@ import (
 	"net/http"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/definitioncontract"
+	"ones.local/backend/internal/contracts/viewscontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/identity"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/metricsfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/viewskit"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/metricsfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestPanoramaDirectSubtaskWorkloadOnPostgres(t *testing.T) {
@@ -49,7 +49,7 @@ func TestPanoramaDirectSubtaskWorkloadOnPostgres(t *testing.T) {
 			ActionPolicy: &configmodel.WorkItemActionPolicy{TeamWorkload: &configmodel.WorkItemActionRule{RoleIDs: []string{"lead"}}}},
 		configmodel.ProjectWorkItemType{ID: "own-task", Key: "own-task", Name: "仅个人排期的任务", IsTask: true})
 	release := publishViewFixtureTemplate(t, repo, admin, space.ID, config)
-	createProject := func(name string) definitionkit.Project {
+	createProject := func(name string) definitioncontract.Project {
 		t.Helper()
 		project, err := createViewFixtureProjectFromTemplate(ctx, repo, definitionActorForAPITest(t, admin), configmodel.CreateProjectInput{Name: name, SpaceID: space.ID}, release)
 		must(t, err)
@@ -64,9 +64,9 @@ func TestPanoramaDirectSubtaskWorkloadOnPostgres(t *testing.T) {
 		return project
 	}
 	project, otherProject := createProject("第一来源项目"), createProject("另一来源项目")
-	createParent := func(prj definitionkit.Project, kind, title string, include bool) workitemkit.Record {
+	createParent := func(prj definitioncontract.Project, kind, title string, include bool) workitemcontract.Record {
 		t.Helper()
-		input := workitemkit.CreateWorkItemInput{TypeID: kind, Title: title}
+		input := workitemcontract.CreateWorkItemInput{TypeID: kind, Title: title}
 		if kind == "delivery" {
 			value, err := json.Marshal(include)
 			must(t, err)
@@ -82,10 +82,10 @@ func TestPanoramaDirectSubtaskWorkloadOnPostgres(t *testing.T) {
 	hidden := createParent(project, "hidden-parent", "被隐藏的根项", false)
 	other := createParent(otherProject, "delivery", "第二个根项", true)
 	const monday, tuesday, friday = "2026-12-07", "2026-12-08", "2026-12-11"
-	newTask := func(prj definitionkit.Project, owner workitemkit.Record, kind, node, title, start, end string, minutes int, members ...string) workitemkit.Record {
+	newTask := func(prj definitioncontract.Project, owner workitemcontract.Record, kind, node, title, start, end string, minutes int, members ...string) workitemcontract.Record {
 		t.Helper()
-		row, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, prj.ID, workitemkit.CreateWorkItemInput{TypeID: kind, Title: title, OwnerID: owner.ID,
-			OwnerNodeID: node, AssigneeIDs: members, Schedule: &workitemkit.Schedule{StartDate: start, DueDate: end, EstimateMinutes: &minutes}}, "")
+		row, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, prj.ID, workitemcontract.CreateWorkItemInput{TypeID: kind, Title: title, OwnerID: owner.ID,
+			OwnerNodeID: node, AssigneeIDs: members, Schedule: &workitemcontract.Schedule{StartDate: start, DueDate: end, EstimateMinutes: &minutes}}, "")
 		must(t, err)
 		return row
 	}
@@ -103,24 +103,24 @@ func TestPanoramaDirectSubtaskWorkloadOnPostgres(t *testing.T) {
 	newTask(project, unselected, "visible-task", "", "清单外根项的子任务", tuesday, tuesday, 803, first.MemberID)
 	newTask(project, hidden, "visible-task", "", "隐藏根项的可见子任务", tuesday, tuesday, 804, first.MemberID)
 	newTask(otherProject, other, "visible-task", "", "跨项目普通任务", tuesday, tuesday, 35, first.MemberID)
-	selection := []viewskit.PanoramaViewRecordRef{{ProjectID: project.ID, RecordID: parent.ID}, {ProjectID: project.ID, RecordID: filtered.ID},
+	selection := []viewscontract.PanoramaViewRecordRef{{ProjectID: project.ID, RecordID: parent.ID}, {ProjectID: project.ID, RecordID: filtered.ID},
 		{ProjectID: project.ID, RecordID: hidden.ID}, {ProjectID: project.ID, RecordID: direct.ID}, {ProjectID: otherProject.ID, RecordID: other.ID}}
-	view, err := repo.Views.CreatePanoramaView(ctx, viewFixtureActor(t, admin), viewskit.PanoramaViewInput{
+	view, err := repo.Views.CreatePanoramaView(ctx, viewFixtureActor(t, admin), viewscontract.PanoramaViewInput{
 		Name: "固定根项与普通任务", Visibility: "shared", SpaceID: space.ID, Scope: "fixed", Records: &selection,
-		Sources: []viewskit.PanoramaViewSource{
-			{ProjectID: project.ID, TypeID: "delivery", Filter: &viewskit.RecordQueryFilter{FieldID: "extended", Operator: "eq", Value: json.RawMessage(`true`)}},
+		Sources: []viewscontract.PanoramaViewSource{
+			{ProjectID: project.ID, TypeID: "delivery", Filter: &viewscontract.RecordQueryFilter{FieldID: "extended", Operator: "eq", Value: json.RawMessage(`true`)}},
 			{ProjectID: project.ID, TypeID: "hidden-parent"}, {ProjectID: project.ID, TypeID: "visible-task"},
 			{ProjectID: otherProject.ID, TypeID: "delivery"},
 		},
 	})
 	must(t, err)
-	input := viewskit.PanoramaMetricQueryInput{Object: "work_item_team_workload", IncludeDirectSubtasks: true,
-		DateRange:  &viewskit.PanoramaMetricDateRange{StartDate: monday, EndDate: tuesday},
-		Dimensions: []viewskit.PanoramaMetricDimension{{Kind: "project"}, {Kind: "column", ColumnID: "memberId"}},
-		Measures: []viewskit.PanoramaMetricMeasure{{ID: "raw", Operation: "sum", ColumnID: "estimatedMinutes"},
+	input := viewscontract.PanoramaMetricQueryInput{Object: "work_item_team_workload", IncludeDirectSubtasks: true,
+		DateRange:  &viewscontract.PanoramaMetricDateRange{StartDate: monday, EndDate: tuesday},
+		Dimensions: []viewscontract.PanoramaMetricDimension{{Kind: "project"}, {Kind: "column", ColumnID: "memberId"}},
+		Measures: []viewscontract.PanoramaMetricMeasure{{ID: "raw", Operation: "sum", ColumnID: "estimatedMinutes"},
 			{ID: "window", Operation: "sum", ColumnID: "allocatedMinutes"}},
 	}
-	chart, err := repo.Views.CreatePanoramaMetricChart(ctx, viewFixtureActor(t, admin), view.ID, viewskit.MetricChartInput{Display: viewskit.MetricChartDisplay{Type: "table"}, Name: "展开普通任务", Query: input})
+	chart, err := repo.Views.CreatePanoramaMetricChart(ctx, viewFixtureActor(t, admin), view.ID, viewscontract.MetricChartInput{Display: viewscontract.MetricChartDisplay{Type: "table"}, Name: "展开普通任务", Query: input})
 	must(t, err)
 	assertBucket := func(result metricsfixture.PanoramaMetricResult, projectID, memberID string, count int64, raw, window string) {
 		t.Helper()
@@ -210,9 +210,9 @@ func TestPanoramaDirectSubtaskWorkloadOnPostgres(t *testing.T) {
 	newTask(project, parent, "editor-task", "", "编辑者授权的任务", tuesday, tuesday, 20, second.MemberID)
 	createWithRule := func(actor testworld.Actor, kind string, minutes int, roles map[string][]string) {
 		t.Helper()
-		_, err := createAPITestRecord(t, repo.WorkItems, ctx, actor, project.ID, workitemkit.CreateWorkItemInput{
+		_, err := createAPITestRecord(t, repo.WorkItems, ctx, actor, project.ID, workitemcontract.CreateWorkItemInput{
 			TypeID: kind, Title: "限定规则的任务", OwnerID: parent.ID, AssigneeIDs: []string{second.MemberID}, RoleAssignments: roles,
-			Schedule: &workitemkit.Schedule{StartDate: tuesday, DueDate: tuesday, EstimateMinutes: &minutes},
+			Schedule: &workitemcontract.Schedule{StartDate: tuesday, DueDate: tuesday, EstimateMinutes: &minutes},
 		}, "")
 		must(t, err)
 	}

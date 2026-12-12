@@ -4,18 +4,18 @@ import (
 	"cmp"
 	"context"
 	"database/sql"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	domainnotification "ones.local/backend/internal/domain/notification"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 	"slices"
 	"testing"
 	"time"
 
-	"ones.local/backend/internal/notificationkit"
-	"ones.local/backend/internal/testworld/notificationfixture"
-	"ones.local/backend/internal/testworld/workitemfixture"
+	"ones.local/backend/internal/contracts/notificationcontract"
+	"ones.local/backend/internal/tools/testworld/notificationfixture"
+	"ones.local/backend/internal/tools/testworld/workitemfixture"
 )
 
 func TestMemberNotificationWritersAndReadMarksShareRecipientLocksOnPostgres(t *testing.T) {
@@ -176,7 +176,7 @@ func newNotificationLockFixture(t *testing.T, db *sql.DB, repo *projectfixture.W
 		_, err := repo.Definition.SetProjectMember(ctx, definitionActorForAPITest(t, f.admin), f.projectID, member, "viewer")
 		must(t, err)
 	}
-	item, err := createAPITestRecord(t, repo.WorkItems, ctx, f.admin, f.projectID, workitemkit.CreateWorkItemInput{TypeID: "issue", Title: "并发通知锁范围"}, "")
+	item, err := createAPITestRecord(t, repo.WorkItems, ctx, f.admin, f.projectID, workitemcontract.CreateWorkItemInput{TypeID: "issue", Title: "并发通知锁范围"}, "")
 	must(t, err)
 	f.recordID = item.ID
 	// Seed real audit/outbox events before invoking the follower writer on
@@ -210,8 +210,8 @@ func (f notificationLockFixture) beginWriter(t *testing.T) (*sql.Tx, int) {
 
 func (f notificationLockFixture) write(tx *sql.Tx, i int, members ...string) error {
 	source := f.sources[i]
-	return domainnotification.WriteFollowerNotificationsTx(f.ctx, tx, notificationkit.FollowerWrite{
-		Event: notificationkit.NotificationEvent{
+	return domainnotification.WriteFollowerNotificationsTx(f.ctx, tx, notificationcontract.FollowerWrite{
+		Event: notificationcontract.NotificationEvent{
 			TenantID: f.admin.TenantID, ProjectID: f.projectID, ID: source.eventID,
 			Type: "work_item.comment_created", OccurredAt: source.at,
 		},

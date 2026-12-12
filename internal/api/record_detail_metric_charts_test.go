@@ -10,10 +10,10 @@ import (
 	"gopkg.in/yaml.v3"
 
 	contract "ones.local/backend/api"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	querymetrics "ones.local/backend/internal/app/query/metrics"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/errs"
-	querymetrics "ones.local/backend/internal/query/metrics"
-	"ones.local/backend/internal/testworld"
+	"ones.local/backend/internal/tools/testworld"
 )
 
 const testDetailChartRecordID = "019951e3-2c18-7000-8000-000000000041"

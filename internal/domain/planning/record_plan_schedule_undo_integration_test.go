@@ -7,13 +7,13 @@ import (
 	"testing"
 	"time"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/planning"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestRecordPlanScheduleUndoOnPostgres(t *testing.T) {
@@ -34,10 +34,10 @@ func TestRecordPlanScheduleUndoOnPostgres(t *testing.T) {
 	_, err = repo.Definition.SetProjectMember(ctx, definitionActorForTest(admin), project.ID, scheduler.MemberID, "admin")
 	must(t, err)
 
-	create := func(typeID, ownerID, title string, schedule *planning.Schedule) workitemkit.Record {
+	create := func(typeID, ownerID, title string, schedule *planning.Schedule) workitemcontract.Record {
 		t.Helper()
-		record, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemkit.CreateWorkItemInput{
-			TypeID: typeID, OwnerID: ownerID, Title: title, Schedule: (*workitemkit.Schedule)(schedule),
+		record, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemcontract.CreateWorkItemInput{
+			TypeID: typeID, OwnerID: ownerID, Title: title, Schedule: (*workitemcontract.Schedule)(schedule),
 		}, "")
 		must(t, err)
 		return record
@@ -119,7 +119,7 @@ func TestRecordPlanScheduleUndoOnPostgres(t *testing.T) {
 	}
 
 	title := "撤回之前修改前置标题"
-	_, err = repo.WorkItems.UpdateRecord(ctx, workItemActor(admin), project.ID, boundary.ID, workitemkit.UpdateRecordTxInput{
+	_, err = repo.WorkItems.UpdateRecord(ctx, workItemActor(admin), project.ID, boundary.ID, workitemcontract.UpdateRecordTxInput{
 		Revision: boundary.Revision, Title: &title,
 	})
 	must(t, err)
@@ -156,7 +156,7 @@ func TestRecordPlanScheduleUndoOnPostgres(t *testing.T) {
 		!reflect.DeepEqual(restored.Settings.Milestones, before.Settings.Milestones) {
 		t.Fatalf("undo did not restore node schedules and preserve milestones: %+v", restored.Settings)
 	}
-	for _, record := range []workitemkit.Record{partial, unscheduled} {
+	for _, record := range []workitemcontract.Record{partial, unscheduled} {
 		id := "record:" + record.ID
 		beforeRow, restoredRow := findRow(before, id), findRow(restored, id)
 		if !reflect.DeepEqual(restoredRow.Schedule, beforeRow.Schedule) || restoredRow.RecordRevision != beforeRow.RecordRevision+2 {
@@ -198,7 +198,7 @@ func TestRecordPlanScheduleUndoOnPostgres(t *testing.T) {
 	touched := apply()
 	touchedRow := findRow(readPlan(), "record:"+partial.ID)
 	title = "排期后的编辑"
-	_, err = repo.WorkItems.UpdateRecord(ctx, workItemActor(admin), project.ID, partial.ID, workitemkit.UpdateRecordTxInput{
+	_, err = repo.WorkItems.UpdateRecord(ctx, workItemActor(admin), project.ID, partial.ID, workitemcontract.UpdateRecordTxInput{
 		Revision: touchedRow.RecordRevision, Title: &title,
 	})
 	must(t, err)
@@ -213,8 +213,8 @@ func TestRecordPlanScheduleUndoOnPostgres(t *testing.T) {
 	input.Durations = []planning.RecordPlanScheduleDuration{{RowID: "record:" + partial.ID, Workdays: 2}}
 	anchored := apply()
 	boundaryRow := findRow(readPlan(), "record:"+boundary.ID)
-	_, err = repo.WorkItems.UpdateRecord(ctx, workItemActor(admin), project.ID, boundary.ID, workitemkit.UpdateRecordTxInput{
-		Revision: boundaryRow.RecordRevision, Schedule: &workitemkit.Schedule{StartDate: "2026-12-03", DueDate: "2026-12-03"},
+	_, err = repo.WorkItems.UpdateRecord(ctx, workItemActor(admin), project.ID, boundary.ID, workitemcontract.UpdateRecordTxInput{
+		Revision: boundaryRow.RecordRevision, Schedule: &workitemcontract.Schedule{StartDate: "2026-12-03", DueDate: "2026-12-03"},
 	})
 	must(t, err)
 	_, err = undo(scheduler, anchored.ApplicationID)

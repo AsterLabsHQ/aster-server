@@ -6,13 +6,13 @@ import (
 	"slices"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	queryworkitem "ones.local/backend/internal/app/query/workitem"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	queryworkitem "ones.local/backend/internal/query/workitem"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/testworld/workitemfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
+	"ones.local/backend/internal/tools/testworld/workitemfixture"
 )
 
 func TestRecordSoftDeleteVisibilityOnPostgres(t *testing.T) {
@@ -26,13 +26,13 @@ func TestRecordSoftDeleteVisibilityOnPostgres(t *testing.T) {
 	_, err = repo.Definition.SetProjectMember(ctx, definitionActorForAPITest(t, admin), project.ID, editor.MemberID, "editor")
 	must(t, err)
 
-	create := func(typeID, title string) workitemkit.Record {
+	create := func(typeID, title string) workitemcontract.Record {
 		t.Helper()
-		input := workitemkit.CreateWorkItemInput{TypeID: typeID, Title: title}
+		input := workitemcontract.CreateWorkItemInput{TypeID: typeID, Title: title}
 		if typeID == "asset" {
 			minutes := 40
 			input.Values = map[string]json.RawMessage{"asset_class": json.RawMessage(`"character"`)}
-			input.Schedule = &workitemkit.Schedule{StartDate: "2026-11-30", EstimateMinutes: &minutes}
+			input.Schedule = &workitemcontract.Schedule{StartDate: "2026-11-30", EstimateMinutes: &minutes}
 		}
 		record, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, input, "")
 		must(t, err)
@@ -45,13 +45,13 @@ func TestRecordSoftDeleteVisibilityOnPostgres(t *testing.T) {
 	archivedControl := create("asset", "仍在归档中的工作项")
 	deletedArchived := create("asset", "已归档且待删除的工作项")
 
-	outbound := workitemkit.Link{RelationID: "cast", SourceID: liveSource.ID, TargetID: deletedTarget.ID}
-	inbound := workitemkit.Link{RelationID: "cast", SourceID: deletedSource.ID, TargetID: liveTarget.ID}
-	for _, link := range []workitemkit.Link{outbound, inbound} {
+	outbound := workitemcontract.Link{RelationID: "cast", SourceID: liveSource.ID, TargetID: deletedTarget.ID}
+	inbound := workitemcontract.Link{RelationID: "cast", SourceID: deletedSource.ID, TargetID: liveTarget.ID}
+	for _, link := range []workitemcontract.Link{outbound, inbound} {
 		_, err = repo.WorkItems.CreateLink(ctx, workItemActorForAPITest(t, admin), project.ID, link)
 		must(t, err)
 	}
-	for _, record := range []workitemkit.Record{archivedControl, deletedArchived} {
+	for _, record := range []workitemcontract.Record{archivedControl, deletedArchived} {
 		_, err = repo.WorkItems.SetRecordArchived(ctx, workItemActorForAPITest(t, admin), project.ID, record.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, record.ID), true)
 		must(t, err)
 	}
@@ -73,10 +73,10 @@ func TestRecordSoftDeleteVisibilityOnPostgres(t *testing.T) {
 	}
 
 	for _, actor := range []testworld.Actor{admin, editor} {
-		for _, record := range []workitemkit.Record{deletedTarget, deletedSource, deletedArchived} {
+		for _, record := range []workitemcontract.Record{deletedTarget, deletedSource, deletedArchived} {
 			_, err := repo.WorkItems.Record(ctx, workItemActorForAPITest(t, actor), project.ID, record.ID)
 			requireDomainError(t, err, http.StatusNotFound, "record_not_found")
-			_, err = repo.WorkItems.RecordHistory(ctx, workItemActorForAPITest(t, actor), project.ID, record.ID, workitemkit.RecordPageQuery{})
+			_, err = repo.WorkItems.RecordHistory(ctx, workItemActorForAPITest(t, actor), project.ID, record.ID, workitemcontract.RecordPageQuery{})
 			requireDomainError(t, err, http.StatusNotFound, "record_not_found")
 		}
 		page, err := repo.WorkItemQuery.QueryRecords(ctx, viewFixtureWorkItemCaller(t, actor), project.ID, queryworkitem.RecordQueryInput{})
@@ -91,12 +91,12 @@ func TestRecordSoftDeleteVisibilityOnPostgres(t *testing.T) {
 		if !slices.Equal(ids, expected) {
 			t.Fatalf("active query crossed the deletion boundary for %s: got %v, want %v", actor.MemberID, ids, expected)
 		}
-		archived, err := repo.WorkItems.ArchivedRecords(ctx, workItemActorForAPITest(t, actor), project.ID, workitemkit.RecordPageQuery{})
+		archived, err := repo.WorkItems.ArchivedRecords(ctx, workItemActorForAPITest(t, actor), project.ID, workitemcontract.RecordPageQuery{})
 		must(t, err)
 		if len(archived.Items) != 1 || archived.Items[0].ID != archivedControl.ID {
 			t.Fatalf("archived list crossed the deletion boundary for %s: %+v", actor.MemberID, archived.Items)
 		}
-		for _, anchor := range []workitemkit.Record{liveSource, liveTarget} {
+		for _, anchor := range []workitemcontract.Record{liveSource, liveTarget} {
 			links, err := repo.WorkItems.ListRecordLinks(ctx, workItemActorForAPITest(t, actor), project.ID, anchor.ID, workitemfixture.RecordLinkQueryInput{})
 			must(t, err)
 			if len(links.Items) != 0 {
@@ -106,14 +106,14 @@ func TestRecordSoftDeleteVisibilityOnPostgres(t *testing.T) {
 		_, err = repo.WorkItems.ListRecordLinks(ctx, workItemActorForAPITest(t, actor), project.ID, deletedSource.ID, workitemfixture.RecordLinkQueryInput{})
 		requireDomainError(t, err, http.StatusNotFound, "record_not_found")
 		changedTitle := "删除后不能修改名称"
-		_, err = updateAPITestRecord(t, repo.WorkItems, ctx, actor, project.ID, deletedTarget.ID, workitemkit.UpdateRecordTxInput{
+		_, err = updateAPITestRecord(t, repo.WorkItems, ctx, actor, project.ID, deletedTarget.ID, workitemcontract.UpdateRecordTxInput{
 			Revision: deletedTarget.Revision + 1, Title: &changedTitle,
 		})
 		requireDomainError(t, err, http.StatusNotFound, "record_not_found")
 		_, err = repo.WorkItems.CreateLink(ctx, workItemActorForAPITest(t, actor), project.ID, outbound)
 		requireDomainError(t, err, http.StatusNotFound, "record_not_found")
 	}
-	for _, link := range []workitemkit.Link{outbound, inbound} {
+	for _, link := range []workitemcontract.Link{outbound, inbound} {
 		requireDomainError(t, repo.WorkItems.DeleteLink(ctx, workItemActorForAPITest(t, editor), project.ID, link), http.StatusNotFound, "record_not_found")
 	}
 
@@ -146,7 +146,7 @@ func TestRecordSoftDeleteVisibilityOnPostgres(t *testing.T) {
 	if retainedLinks := retainedLinkCount(); retainedLinks != 2 {
 		t.Fatalf("deletion or an ordinary relation command changed retained links: %d", retainedLinks)
 	}
-	for _, link := range []workitemkit.Link{outbound, inbound} {
+	for _, link := range []workitemcontract.Link{outbound, inbound} {
 		must(t, repo.WorkItems.DeleteLink(ctx, workItemActorForAPITest(t, admin), project.ID, link))
 	}
 	if retainedLinks := retainedLinkCount(); retainedLinks != 0 {

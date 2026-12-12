@@ -8,15 +8,15 @@ import (
 	"strings"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
-	"ones.local/backend/internal/planningkit"
+	"ones.local/backend/internal/contracts/planningcontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/errs"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/planningfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/planningfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestPlanScheduleHiddenLocalGraphDoesNotAffectEditorOnPostgres(t *testing.T) {
@@ -40,18 +40,18 @@ func TestPlanScheduleHiddenLocalGraphDoesNotAffectEditorOnPostgres(t *testing.T)
 	must(t, err)
 
 	const day = "2026-12-07"
-	create := func(kind, ownerID, title string) workitemkit.Record {
+	create := func(kind, ownerID, title string) workitemcontract.Record {
 		t.Helper()
-		item, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemkit.CreateWorkItemInput{
+		item, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemcontract.CreateWorkItemInput{
 			TypeID: kind, OwnerID: ownerID, Title: title,
-			Schedule: &workitemkit.Schedule{StartDate: day, DueDate: day},
+			Schedule: &workitemcontract.Schedule{StartDate: day, DueDate: day},
 		}, "")
 		must(t, err)
 		return item
 	}
 	root := create("plan-task", "", "Visible plan")
 	task := create("plan-task", root.ID, "Visible activity")
-	request := planningkit.RecordPlanScheduleInput{
+	request := planningcontract.RecordPlanScheduleInput{
 		Direction: "forward", AnchorDate: day,
 		FixedRowIDs: []string{"record:" + root.ID, "record:" + task.ID},
 	}
@@ -77,9 +77,9 @@ func TestPlanScheduleHiddenLocalGraphDoesNotAffectEditorOnPostgres(t *testing.T)
 		must(t, err)
 		return plan
 	}
-	apply := func(actor testworld.Actor, request planningkit.RecordPlanScheduleInput, proof string) (planningkit.RecordPlanScheduleApplyResult, outcome) {
+	apply := func(actor testworld.Actor, request planningcontract.RecordPlanScheduleInput, proof string) (planningcontract.RecordPlanScheduleApplyResult, outcome) {
 		t.Helper()
-		result, err := repo.Planning.ApplyRecordPlanSchedule(ctx, planningActor(actor), project.ID, root.ID, planningkit.ApplyRecordPlanScheduleInput{
+		result, err := repo.Planning.ApplyRecordPlanSchedule(ctx, planningActor(actor), project.ID, root.ID, planningcontract.ApplyRecordPlanScheduleInput{
 			RecordPlanScheduleInput: request, PreviewHash: proof,
 		})
 		return result, observation(err)
@@ -146,10 +146,10 @@ func TestPlanScheduleHiddenLocalGraphDoesNotAffectEditorOnPostgres(t *testing.T)
 	requireDomainError(t, err, http.StatusForbidden, "record_plan_schedule_authority_required")
 
 	// The complete actor still has the existing single-activity scheduling path.
-	drag := planningkit.RecordPlanScheduleInput{
+	drag := planningcontract.RecordPlanScheduleInput{
 		Direction: "forward",
-		Change: &planningkit.RecordPlanScheduleChange{
-			RowID: "record:" + task.ID, Schedule: &planningkit.Schedule{StartDate: "2026-12-08", DueDate: "2026-12-08"},
+		Change: &planningcontract.RecordPlanScheduleChange{
+			RowID: "record:" + task.ID, Schedule: &planningcontract.Schedule{StartDate: "2026-12-08", DueDate: "2026-12-08"},
 			ExpectedScheduleRevision: planScheduleProofFixture(t, repo, admin, project.ID, root.ID, "record:"+task.ID),
 		},
 	}
@@ -171,8 +171,8 @@ func TestPlanScheduleHiddenLocalGraphDoesNotAffectEditorOnPostgres(t *testing.T)
 	// A member can still edit one authorized activity without running a complete calculation.
 	live, err := repo.WorkItems.Record(ctx, workItemActor(editor), project.ID, task.ID)
 	must(t, err)
-	updated, err := repo.WorkItems.UpdateRecord(ctx, workItemActor(editor), project.ID, task.ID, workitemkit.UpdateRecordTxInput{
-		Revision: live.Revision, Schedule: &workitemkit.Schedule{StartDate: "2026-12-09", DueDate: "2026-12-09"},
+	updated, err := repo.WorkItems.UpdateRecord(ctx, workItemActor(editor), project.ID, task.ID, workitemcontract.UpdateRecordTxInput{
+		Revision: live.Revision, Schedule: &workitemcontract.Schedule{StartDate: "2026-12-09", DueDate: "2026-12-09"},
 	})
 	must(t, err)
 	if updated.Schedule == nil || updated.Schedule.StartDate != "2026-12-09" {

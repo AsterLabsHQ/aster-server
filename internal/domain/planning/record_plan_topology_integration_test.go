@@ -4,14 +4,14 @@ import (
 	"net/http"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/definitioncontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/planning"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestDirectPlanTopologyRequiresCompleteAuthorityOnPostgres(t *testing.T) {
@@ -24,14 +24,14 @@ func TestDirectPlanTopologyRequiresCompleteAuthorityOnPostgres(t *testing.T) {
 	config := projectfixture.NodeFlowDefinition()
 	config.Types = append(config.Types, configmodel.ProjectWorkItemType{ID: "task", Key: "task", Name: "排期任务", IsTask: true})
 	release := publishPlanTemplate(t, repo, admin, space.ID, config)
-	createProject := func(name string) definitionkit.Project {
+	createProject := func(name string) definitioncontract.Project {
 		t.Helper()
 		project, err := repo.Definition.CreateProject(ctx, definitionActorForTest(admin), configmodel.CreateProjectInput{Name: name, SpaceID: space.ID, TemplateID: release.ID, TemplateRevision: release.Revision})
 		must(t, err)
 		return project
 	}
 	local, peer, private := createProject("本地计划"), createProject("可见关联计划"), createProject("受限关联计划")
-	for _, project := range []definitionkit.Project{local, peer} {
+	for _, project := range []definitioncontract.Project{local, peer} {
 		_, err = repo.Definition.SetProjectMember(ctx, definitionActorForTest(admin), project.ID, editor.MemberID, "editor")
 		must(t, err)
 	}
@@ -41,9 +41,9 @@ func TestDirectPlanTopologyRequiresCompleteAuthorityOnPostgres(t *testing.T) {
 	must(t, err)
 	app := issueEventTestPrincipal(t, repo, credential, scopes)
 
-	create := func(project definitionkit.Project, typeID, ownerID, title string) workitemkit.Record {
+	create := func(project definitioncontract.Project, typeID, ownerID, title string) workitemcontract.Record {
 		t.Helper()
-		item, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemkit.CreateWorkItemInput{TypeID: typeID, OwnerID: ownerID, Title: title}, "")
+		item, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemcontract.CreateWorkItemInput{TypeID: typeID, OwnerID: ownerID, Title: title}, "")
 		must(t, err)
 		return item
 	}

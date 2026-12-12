@@ -8,11 +8,11 @@ import (
 	"testing"
 
 	planningapi "ones.local/backend/internal/api/planning"
-	"ones.local/backend/internal/authz"
+	"ones.local/backend/internal/contracts/planningcontract"
 	domainplanning "ones.local/backend/internal/domain/planning"
-	"ones.local/backend/internal/planningkit"
+	"ones.local/backend/internal/kernel/authz"
 	"ones.local/backend/internal/platform/errs"
-	"ones.local/backend/internal/testworld"
+	"ones.local/backend/internal/tools/testworld"
 )
 
 const crossProjectScheduleApplicationID = "96cc5edf-efe1-44f9-b8ff-a0a8fad6c56c"
@@ -30,19 +30,19 @@ type crossProjectScheduleTestStore struct {
 	undoError                error
 }
 
-func (s *crossProjectScheduleTestStore) PreviewCrossProjectPlanSchedule(_ context.Context, _ planningkit.Actor, input domainplanning.CrossProjectPlanScheduleInput) (domainplanning.CrossProjectPlanSchedulePreview, error) {
+func (s *crossProjectScheduleTestStore) PreviewCrossProjectPlanSchedule(_ context.Context, _ planningcontract.Actor, input domainplanning.CrossProjectPlanScheduleInput) (domainplanning.CrossProjectPlanSchedulePreview, error) {
 	s.previewCalls++
 	s.input = input
 	return s.preview, nil
 }
 
-func (s *crossProjectScheduleTestStore) ApplyCrossProjectPlanSchedule(_ context.Context, _ planningkit.Actor, input domainplanning.ApplyCrossProjectPlanScheduleInput) (domainplanning.CrossProjectPlanScheduleApplyResult, error) {
+func (s *crossProjectScheduleTestStore) ApplyCrossProjectPlanSchedule(_ context.Context, _ planningcontract.Actor, input domainplanning.ApplyCrossProjectPlanScheduleInput) (domainplanning.CrossProjectPlanScheduleApplyResult, error) {
 	s.applyCalls++
 	s.apply = input
 	return domainplanning.CrossProjectPlanScheduleApplyResult{CalendarRevision: 2, ChangedCount: 2, ApplicationID: crossProjectScheduleApplicationID}, nil
 }
 
-func (s *crossProjectScheduleTestStore) UndoCrossProjectPlanSchedule(_ context.Context, actor planningkit.Actor, applicationID string) (domainplanning.CrossProjectPlanScheduleApplyResult, error) {
+func (s *crossProjectScheduleTestStore) UndoCrossProjectPlanSchedule(_ context.Context, actor planningcontract.Actor, applicationID string) (domainplanning.CrossProjectPlanScheduleApplyResult, error) {
 	s.undoCalls++
 	s.undoActor, s.undoApplicationID = planningActorPrincipal(actor), applicationID
 	return domainplanning.CrossProjectPlanScheduleApplyResult{CalendarRevision: 2, ChangedCount: 2}, s.undoError

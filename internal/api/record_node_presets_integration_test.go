@@ -6,13 +6,13 @@ import (
 	"slices"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
-	"ones.local/backend/internal/planningkit"
+	"ones.local/backend/internal/contracts/planningcontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestRecordNodePresetsOnPostgres(t *testing.T) {
@@ -36,16 +36,16 @@ func TestRecordNodePresetsOnPostgres(t *testing.T) {
 	first := publishAPITestTemplate(t, world, owner, space.ID, config)
 	project, err := createAPITestProjectFromTemplate(t, ctx, world, owner, configmodel.CreateProjectInput{Name: "预设流程依赖项目", SpaceID: space.ID}, first)
 	must(t, err)
-	create := func(title string) workitemkit.Record {
+	create := func(title string) workitemcontract.Record {
 		t.Helper()
-		row, err := createAPITestRecord(t, world.WorkItems, ctx, owner, project.ID, workitemkit.CreateWorkItemInput{TypeID: "delivery", Title: title,
+		row, err := createAPITestRecord(t, world.WorkItems, ctx, owner, project.ID, workitemcontract.CreateWorkItemInput{TypeID: "delivery", Title: title,
 			RoleAssignments: map[string][]string{"lead": {owner.MemberID}, "qa": {owner.MemberID}}}, "")
 		must(t, err)
 		return row
 	}
-	confirm := func(recordID, nodeID string, revision workitemkit.RecordNodeRevision, attempt int) (configmodel.RecordNodeFlow, error) {
+	confirm := func(recordID, nodeID string, revision workitemcontract.RecordNodeRevision, attempt int) (configmodel.RecordNodeFlow, error) {
 		return world.Nodes.ActOnRecordNode(ctx, workItemActorForAPITest(t, owner), project.ID, recordID, nodeID,
-			workitemkit.RecordNodeActionInput{Revision: revision, Attempt: attempt, Action: "confirm"})
+			workitemcontract.RecordNodeActionInput{Revision: revision, Attempt: attempt, Action: "confirm"})
 	}
 	oldIdle, oldActive := create("待迁移旧实例"), create("已经过启动边界的旧实例")
 	started, err := confirm(oldActive.ID, "intake", batchNodeActionFixtureRevision(t, world, owner, project.ID, oldActive.ID, "intake"), 1)
@@ -78,9 +78,9 @@ func TestRecordNodePresetsOnPostgres(t *testing.T) {
 			if row.NodeID != targetID {
 				continue
 			}
-			var expected []planningkit.PlanActivityDependency
+			var expected []planningcontract.PlanActivityDependency
 			if predecessorID != "" {
-				expected = []planningkit.PlanActivityDependency{{PredecessorID: "node:" + recordID + ":" + predecessorID, Kind: kind, ScheduleLinked: &scheduleLinked}}
+				expected = []planningcontract.PlanActivityDependency{{PredecessorID: "node:" + recordID + ":" + predecessorID, Kind: kind, ScheduleLinked: &scheduleLinked}}
 			}
 			if reflect.DeepEqual(row.ActivityDependencies, expected) {
 				return
@@ -138,7 +138,7 @@ func TestRecordNodePresetsOnPostgres(t *testing.T) {
 	overrideFlow, err := confirm(override.ID, "intake", batchNodeActionFixtureRevision(t, world, owner, project.ID, override.ID, "intake"), 1)
 	must(t, err)
 	patched, err := world.Planning.UpdateRecordPlanActivityDependencies(ctx, planningActorForAPITest(t, owner), project.ID, override.ID,
-		planningkit.UpdateRecordPlanActivityDependenciesInput{TargetID: "node:" + override.ID + ":review", Revision: notificationPlanActivityRevision(t, world, owner, project.ID, override.ID, "node:"+override.ID+":review"),
+		planningcontract.UpdateRecordPlanActivityDependenciesInput{TargetID: "node:" + override.ID + ":review", Revision: notificationPlanActivityRevision(t, world, owner, project.ID, override.ID, "node:"+override.ID+":review"),
 			Remove: []string{"node:" + override.ID + ":finance"}})
 	must(t, err)
 	assertPlanEdge(override.ID, "review", "", "", false)
@@ -148,9 +148,9 @@ func TestRecordNodePresetsOnPostgres(t *testing.T) {
 		t.Fatalf("instance override did not release the preset gate: %+v", overrideFlow)
 	}
 	assertPlanEdge(current.ID, "review", "finance", "finish_to_start", false)
-	migration := func(recordID string) workitemkit.RecordWorkflowMigrationInput {
-		return workitemkit.RecordWorkflowMigrationInput{ExpectedConfigRevision: adopted.Revision,
-			Records: []workitemkit.RecordWorkflowMigrationRecordInput{{RecordID: recordID, ExpectedRevision: currentWorkItemRevision(t, world, owner, project.ID, recordID)}}}
+	migration := func(recordID string) workitemcontract.RecordWorkflowMigrationInput {
+		return workitemcontract.RecordWorkflowMigrationInput{ExpectedConfigRevision: adopted.Revision,
+			Records: []workitemcontract.RecordWorkflowMigrationRecordInput{{RecordID: recordID, ExpectedRevision: currentWorkItemRevision(t, world, owner, project.ID, recordID)}}}
 	}
 	blocked, err := world.WorkItems.PreviewRecordWorkflowMigration(ctx, workItemActorForAPITest(t, owner), project.ID, migration(oldActive.ID))
 	must(t, err)
@@ -164,7 +164,7 @@ func TestRecordNodePresetsOnPostgres(t *testing.T) {
 	waitingInput := migration(oldActive.ID)
 	waitingPreview, err := world.WorkItems.PreviewRecordWorkflowMigration(ctx, workItemActorForAPITest(t, owner), project.ID, waitingInput)
 	must(t, err)
-	if !waitingPreview.CanApply || !slices.ContainsFunc(waitingPreview.Items[0].NodeChanges, func(change workitemkit.RecordWorkflowMigrationNodeChange) bool {
+	if !waitingPreview.CanApply || !slices.ContainsFunc(waitingPreview.Items[0].NodeChanges, func(change workitemcontract.RecordWorkflowMigrationNodeChange) bool {
 		return change.TargetNodeID == "handoff" && change.State == "waiting"
 	}) {
 		t.Fatalf("an unopened new node should wait in migration: %+v", waitingPreview)

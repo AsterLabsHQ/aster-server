@@ -20,7 +20,7 @@ param(
 
     [string]$BackendDir = '.',
     [string]$DatabaseUrl = '',
-    [string]$Pkg = './internal/authz',
+    [string]$Pkg = './internal/kernel/authz',
     [string]$Run = '',
     [string[]]$AllowedSkips = @(
         'ones.local/backend/cmd/ones/TestWebhookArchiveRecoveryFixture',
@@ -608,9 +608,11 @@ RESET ROLE;
 function Run-DocsCheck {
     $docsDir = Join-Path $RepoRoot 'docs'
     $docFiles = @(Get-ChildItem -Path $docsDir -Recurse -Filter '*.md')
-    $readmePath = Join-Path $RepoRoot 'README.md'
-    if (Test-Path -LiteralPath $readmePath -PathType Leaf) {
-        $docFiles += Get-Item -LiteralPath $readmePath
+    foreach ($name in @('README.md', 'ARCHITECTURE.md')) {
+        $docPath = Join-Path $RepoRoot $name
+        if (Test-Path -LiteralPath $docPath -PathType Leaf) {
+            $docFiles += Get-Item -LiteralPath $docPath
+        }
     }
     $tempHits = @(Select-String -Path $docFiles -Encoding UTF8 -Pattern '\]\((\.\./)+\.(?!github/)[a-zA-Z0-9_-][^)]*\)' -AllMatches)
     $wtHits = @(Select-String -Path $docFiles -Encoding UTF8 -Pattern '\]\((\.\./)+backend-(authz|arch|search|perf|import|eng|plan)/[^)]+\)' -AllMatches)
@@ -812,15 +814,15 @@ switch ($Task) {
         try {
             $allPkgs = @(& go list -mod=readonly ./...)
             Assert-LastExitCode 'go list (check-arch)'
-            $archPkgs = @($allPkgs | Where-Object { $_ -match '/internal/archguard$' })
+            $archPkgs = @($allPkgs | Where-Object { $_ -match '/internal/tools/archguard$' })
             if ($archPkgs.Count -eq 0) {
-                throw './internal/archguard package not found'
+                throw './internal/tools/archguard package not found'
             }
             $reqArch = @(
-                'ones.local/backend/internal/archguard/TestArchitecture',
-                'ones.local/backend/internal/archguard/TestPackageGuardRejectsInvalidImports',
-                'ones.local/backend/internal/archguard/TestArchitectureRejectsCrossOwnerSQL',
-                'ones.local/backend/internal/archguard/TestDuplicateHelperDriftGuard'
+                'ones.local/backend/internal/tools/archguard/TestArchitecture',
+                'ones.local/backend/internal/tools/archguard/TestPackageGuardRejectsInvalidImports',
+                'ones.local/backend/internal/tools/archguard/TestArchitectureRejectsCrossOwnerSQL',
+                'ones.local/backend/internal/tools/archguard/TestDuplicateHelperDriftGuard'
             )
             Write-Output "Running architecture guard package(s): $($archPkgs -join ', ')"
             Invoke-GoTestJson $archPkgs @() $true $reqArch @()
@@ -862,7 +864,7 @@ switch ($Task) {
                 $effectiveMode = if ([string]::IsNullOrWhiteSpace($env:ONES_TEST_DB_MODE)) { 'schema' } else { $env:ONES_TEST_DB_MODE.ToLowerInvariant() }
                 $pkgAllowedSkips = @($AllowedSkips)
                 if ($effectiveMode -notin @('template', 'template-wal', 'template-filecopy')) {
-                    $pkgAllowedSkips += 'ones.local/backend/internal/testworld/pgfixture/TestTemplateHarnessLifecycleAndConcurrencyOnPostgres'
+                    $pkgAllowedSkips += 'ones.local/backend/internal/tools/testworld/pgfixture/TestTemplateHarnessLifecycleAndConcurrencyOnPostgres'
                 }
                 $extra = @('-p', '1', '-parallel', '2', '-timeout', '40m')
                 if (-not [string]::IsNullOrWhiteSpace($Run)) {
@@ -907,11 +909,11 @@ switch ($Task) {
                 Write-Output "Running full PostgreSQL regression (ONES_TEST_DB_MODE=$effectiveMode, externalDB=$(-not [string]::IsNullOrWhiteSpace($DatabaseUrl)))..."
 
                 $effectiveAllowedSkips = @($AllowedSkips)
-                $fixtureTests = @('ones.local/backend/internal/testworld/pgfixture/TestSchemaHarnessLifecycleAndResidualAuditOnPostgres')
+                $fixtureTests = @('ones.local/backend/internal/tools/testworld/pgfixture/TestSchemaHarnessLifecycleAndResidualAuditOnPostgres')
                 if ($effectiveMode -in @('template', 'template-wal', 'template-filecopy')) {
-                    $fixtureTests += 'ones.local/backend/internal/testworld/pgfixture/TestTemplateHarnessLifecycleAndConcurrencyOnPostgres'
+                    $fixtureTests += 'ones.local/backend/internal/tools/testworld/pgfixture/TestTemplateHarnessLifecycleAndConcurrencyOnPostgres'
                 } else {
-                    $effectiveAllowedSkips += 'ones.local/backend/internal/testworld/pgfixture/TestTemplateHarnessLifecycleAndConcurrencyOnPostgres'
+                    $effectiveAllowedSkips += 'ones.local/backend/internal/tools/testworld/pgfixture/TestTemplateHarnessLifecycleAndConcurrencyOnPostgres'
                 }
 
                 Push-Location $BackendPath

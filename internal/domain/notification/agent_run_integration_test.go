@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"ones.local/backend/internal/authz"
-	"ones.local/backend/internal/notificationkit"
+	"ones.local/backend/internal/contracts/notificationcontract"
+	"ones.local/backend/internal/kernel/authz"
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/platform/errs"
 	platformid "ones.local/backend/internal/platform/id"
@@ -86,9 +86,9 @@ func TestAgentInboxLifecycleOnPostgres(t *testing.T) {
 		status, kind string
 		seq          int64
 	}{
-		{"waiting_input", notificationkit.AgentQuestionKind, 1},
-		{"completed", notificationkit.AgentCompletedKind, 2},
-		{"failed", notificationkit.AgentFailedKind, 2},
+		{"waiting_input", notificationcontract.AgentQuestionKind, 1},
+		{"completed", notificationcontract.AgentCompletedKind, 2},
+		{"failed", notificationcontract.AgentFailedKind, 2},
 	} {
 		run := send(tc.status, true)
 		item := check(recipient, tc.kind, 1)[0]

@@ -7,10 +7,10 @@ import (
 	"errors"
 	"slices"
 
-	"ones.local/backend/internal/authzsql"
-	"ones.local/backend/internal/crossspacekit"
-	"ones.local/backend/internal/definitionkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/crossspacecontract"
+	"ones.local/backend/internal/contracts/definitioncontract"
+	"ones.local/backend/internal/kernel/authzsql"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/errs"
 )
 
@@ -393,54 +393,54 @@ func projectDetailRelatedViews(views []configmodel.ProjectDetailRelatedView, rec
 	return result
 }
 
-func readBusinessLineDirectory(ctx context.Context, tx *sql.Tx, tenantID, spaceID string) (definitionkit.BusinessLineDirectory, error) {
-	result := definitionkit.BusinessLineDirectory{Items: []definitionkit.BusinessLine{}}
+func readBusinessLineDirectory(ctx context.Context, tx *sql.Tx, tenantID, spaceID string) (definitioncontract.BusinessLineDirectory, error) {
+	result := definitioncontract.BusinessLineDirectory{Items: []definitioncontract.BusinessLine{}}
 	err := tx.QueryRowContext(ctx, `SELECT revision FROM space_business_line_directories WHERE (tenant_id, space_id) = ($1, $2)`,
 		tenantID, spaceID).Scan(&result.Revision)
 	if errors.Is(err, sql.ErrNoRows) {
 		return result, nil
 	}
 	if err != nil {
-		return definitionkit.BusinessLineDirectory{}, err
+		return definitioncontract.BusinessLineDirectory{}, err
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT id, name, COALESCE(parent_id, ''), sort_position, active, COALESCE(routing_key, '')
 		FROM space_business_lines WHERE (tenant_id, space_id) = ($1, $2)`, tenantID, spaceID)
-	definitions, err := scanRows(rows, err, func(row scanner) (definitionkit.BusinessLineDefinition, error) {
-		var item definitionkit.BusinessLineDefinition
+	definitions, err := scanRows(rows, err, func(row scanner) (definitioncontract.BusinessLineDefinition, error) {
+		var item definitioncontract.BusinessLineDefinition
 		err := row.Scan(&item.ID, &item.Name, &item.ParentID, &item.Position, &item.Active, &item.RoutingKey)
 		return item, err
 	})
 	if err != nil {
-		return definitionkit.BusinessLineDirectory{}, err
+		return definitioncontract.BusinessLineDirectory{}, err
 	}
-	result.Items, err = definitionkit.ProjectBusinessLineTree(definitions)
+	result.Items, err = definitioncontract.ProjectBusinessLineTree(definitions)
 	return result, err
 }
 
-func defaultBusinessLine(items []definitionkit.BusinessLine, key string) (definitionkit.BusinessLine, string) {
+func defaultBusinessLine(items []definitioncontract.BusinessLine, key string) (definitioncontract.BusinessLine, string) {
 	if key == "" {
-		return definitionkit.BusinessLine{}, ""
+		return definitioncontract.BusinessLine{}, ""
 	}
-	var match definitionkit.BusinessLine
+	var match definitioncontract.BusinessLine
 	for _, item := range items {
 		if !item.EffectiveActive || item.RoutingKey != key {
 			continue
 		}
 		if match.ID != "" {
-			return definitionkit.BusinessLine{}, businessLineDefaultAmbiguous
+			return definitioncontract.BusinessLine{}, businessLineDefaultAmbiguous
 		}
 		match = item
 	}
 	if match.ID == "" {
-		return definitionkit.BusinessLine{}, businessLineDefaultUnavailable
+		return definitioncontract.BusinessLine{}, businessLineDefaultUnavailable
 	}
 	return match, ""
 }
 
-func businessLineAncestorRoutingKeys(items []definitionkit.BusinessLine, line definitionkit.BusinessLine) []string {
-	byID := indexBy(items, func(item definitionkit.BusinessLine) string { return item.ID })
+func businessLineAncestorRoutingKeys(items []definitioncontract.BusinessLine, line definitioncontract.BusinessLine) []string {
+	byID := indexBy(items, func(item definitioncontract.BusinessLine) string { return item.ID })
 	var keys []string
-	for parentID := line.ParentID; parentID != "" && len(keys) < definitionkit.MaxBusinessLineDepth; {
+	for parentID := line.ParentID; parentID != "" && len(keys) < definitioncontract.MaxBusinessLineDepth; {
 		parent := byID[parentID]
 		keys = append(keys, parent.RoutingKey)
 		parentID = parent.ParentID
@@ -465,7 +465,7 @@ func populateBusinessLineCreateForm(ctx context.Context, access recordAccess, fo
 		return err
 	}
 	result := &RecordBusinessLineCreateForm{
-		CreateMode: policy.CreateMode, DirectoryRevision: directory.Revision, Options: []definitionkit.BusinessLine{},
+		CreateMode: policy.CreateMode, DirectoryRevision: directory.Revision, Options: []definitioncontract.BusinessLine{},
 	}
 	if condition := policy.RequiredWhen; condition != nil && fieldReadableByID(readable, condition.FieldID) {
 		result.RequiredWhen = condition
@@ -655,19 +655,19 @@ func loadVisibleTaskTemplates(ctx context.Context, tx *sql.Tx, actor Actor, proj
 	}), nil
 }
 
-func loadCrossSpaceFieldBindings(ctx context.Context, tx *sql.Tx, tenantID, projectID string) (crossspacekit.ProjectCrossSpaceFieldBindings, error) {
-	result := crossspacekit.ProjectCrossSpaceFieldBindings{
-		Fields:  []crossspacekit.ProjectCrossSpaceField{},
-		Options: []crossspacekit.ProjectCrossSpaceFieldBindingOption{},
+func loadCrossSpaceFieldBindings(ctx context.Context, tx *sql.Tx, tenantID, projectID string) (crossspacecontract.ProjectCrossSpaceFieldBindings, error) {
+	result := crossspacecontract.ProjectCrossSpaceFieldBindings{
+		Fields:  []crossspacecontract.ProjectCrossSpaceField{},
+		Options: []crossspacecontract.ProjectCrossSpaceFieldBindingOption{},
 	}
 	if err := tx.QueryRowContext(ctx, `SELECT COALESCE((SELECT revision FROM project_cross_space_field_binding_revisions
 		WHERE tenant_id = $1 AND project_id = $2), 0)`, tenantID, projectID).Scan(&result.Revision); err != nil {
-		return crossspacekit.ProjectCrossSpaceFieldBindings{}, err
+		return crossspacecontract.ProjectCrossSpaceFieldBindings{}, err
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT type_id, field_id, relation_id, candidate_scope FROM project_cross_space_field_bindings
 		WHERE tenant_id = $1 AND project_id = $2 ORDER BY type_id COLLATE "C", field_id COLLATE "C"`, tenantID, projectID)
-	bindings, err := scanRows(rows, err, func(row scanner) (crossspacekit.ProjectCrossSpaceFieldBinding, error) {
-		var binding crossspacekit.ProjectCrossSpaceFieldBinding
+	bindings, err := scanRows(rows, err, func(row scanner) (crossspacecontract.ProjectCrossSpaceFieldBinding, error) {
+		var binding crossspacecontract.ProjectCrossSpaceFieldBinding
 		var scope []byte
 		if err := row.Scan(&binding.TypeID, &binding.FieldID, &binding.RelationID, &scope); err != nil {
 			return binding, err
@@ -683,7 +683,7 @@ func loadCrossSpaceFieldBindings(ctx context.Context, tx *sql.Tx, tenantID, proj
 	return result, err
 }
 
-func crossSpaceLinkOptionsForAccess(ctx context.Context, tx *sql.Tx, actor Actor, anchor crossSpaceLinkRecord, requireEditor bool) ([]crossspacekit.CrossSpaceRelation, error) {
+func crossSpaceLinkOptionsForAccess(ctx context.Context, tx *sql.Tx, actor Actor, anchor crossSpaceLinkRecord, requireEditor bool) ([]crossspacecontract.CrossSpaceRelation, error) {
 	const head = ` SELECT ` + crossSpaceRelationColumns + `
 		FROM cross_space_relations relation
 		WHERE tenant_id = $1 AND state = 'active'
@@ -713,8 +713,8 @@ func crossSpaceLinkOptionsForAccess(ctx context.Context, tx *sql.Tx, actor Actor
 			authzsql.ActivePermissionGroup(authzsql.Ref("kind.tenant_id"), authzsql.Ref("kind.project_id"), authzsql.Param(2), authzsql.GroupIDsColumn(authzsql.Table("kind")))+tail,
 			actor.TenantID(), actor.MemberID(), anchor.SpaceID, anchor.TypeID, anchor.flowKey, false, requireEditor, anchor.ProjectID)
 	}
-	return scanRows(rows, err, func(row scanner) (crossspacekit.CrossSpaceRelation, error) {
-		return crossspacekit.ScanRelation(row)
+	return scanRows(rows, err, func(row scanner) (crossspacecontract.CrossSpaceRelation, error) {
+		return crossspacecontract.ScanRelation(row)
 	})
 }
 
@@ -730,7 +730,7 @@ func newCrossSpaceFieldAnchor(ctx context.Context, access recordAccess, typeID, 
 
 func populateCrossSpaceRecordForm(ctx context.Context, access recordAccess, result *RecordForm, record Record,
 	kind configmodel.ProjectWorkItemType, create, canEdit bool) error {
-	showsField := func(field crossspacekit.ProjectCrossSpaceFieldDefinition) bool {
+	showsField := func(field crossspacecontract.ProjectCrossSpaceFieldDefinition) bool {
 		return (create && slices.Contains(field.Contexts, crossSpaceFieldCreate)) || (!create && field.Applies(crossSpaceFieldDetail, record.WorkflowID))
 	}
 	if !slices.ContainsFunc(kind.CrossSpaceFields, showsField) {
@@ -741,7 +741,7 @@ func populateCrossSpaceRecordForm(ctx context.Context, access recordAccess, resu
 		return err
 	}
 	result.CrossSpaceFieldBindingsRevision = &snapshot.Revision
-	bindings := crossspacekit.FieldRelationIDs(snapshot.Bindings, kind.ID)
+	bindings := crossspacecontract.FieldRelationIDs(snapshot.Bindings, kind.ID)
 	canReadPeer := record.ArchivedAt == nil
 	if canReadPeer && access.actor.IsApplication() {
 		if err := appInstallationAccess(ctx, access.tx, access.actor, applicationScopeWorkItemsRead, false); err != nil {
@@ -763,8 +763,8 @@ func populateCrossSpaceRecordForm(ctx context.Context, access recordAccess, resu
 			return err
 		}
 	}
-	readOptions := make(map[string]map[string]crossspacekit.CrossSpaceRelation)
-	writeOptions := make(map[string]map[string]crossspacekit.CrossSpaceRelation)
+	readOptions := make(map[string]map[string]crossspacecontract.CrossSpaceRelation)
+	writeOptions := make(map[string]map[string]crossspacecontract.CrossSpaceRelation)
 	for _, field := range kind.CrossSpaceFields {
 		if !showsField(field) {
 			continue
@@ -785,7 +785,7 @@ func populateCrossSpaceRecordForm(ctx context.Context, access recordAccess, resu
 				if err != nil {
 					return err
 				}
-				readOptions[anchor.flowKey] = indexBy(options, func(relation crossspacekit.CrossSpaceRelation) string { return relation.ID })
+				readOptions[anchor.flowKey] = indexBy(options, func(relation crossspacecontract.CrossSpaceRelation) string { return relation.ID })
 			}
 			if relation := readOptions[anchor.flowKey][relationID]; relation.ID != "" {
 				projected.RelationID = relation.ID
@@ -804,7 +804,7 @@ func populateCrossSpaceRecordForm(ctx context.Context, access recordAccess, resu
 						if err != nil {
 							return err
 						}
-						writeOptions[anchor.flowKey] = indexBy(options, func(relation crossspacekit.CrossSpaceRelation) string { return relation.ID })
+						writeOptions[anchor.flowKey] = indexBy(options, func(relation crossspacecontract.CrossSpaceRelation) string { return relation.ID })
 					}
 					projected.ReadOnly = writeOptions[anchor.flowKey][relationID].ID == ""
 				}
@@ -815,7 +815,7 @@ func populateCrossSpaceRecordForm(ctx context.Context, access recordAccess, resu
 	return nil
 }
 
-func crossSpacePathSourceField(kind configmodel.ProjectWorkItemType, projectBindings []crossspacekit.ProjectCrossSpaceFieldBinding, relationIDs map[string]string, fieldID string) string {
+func crossSpacePathSourceField(kind configmodel.ProjectWorkItemType, projectBindings []crossspacecontract.ProjectCrossSpaceFieldBinding, relationIDs map[string]string, fieldID string) string {
 	for _, binding := range projectBindings {
 		if binding.TypeID != kind.ID || binding.FieldID != fieldID || binding.CandidateScope == nil || binding.CandidateScope.SharedPath == nil {
 			continue

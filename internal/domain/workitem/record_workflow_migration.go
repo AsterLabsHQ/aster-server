@@ -11,12 +11,12 @@ import (
 	"slices"
 	"strings"
 
-	"ones.local/backend/internal/authzsql"
-	"ones.local/backend/internal/crossspacekit"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/crossspacecontract"
+	"ones.local/backend/internal/contracts/reviewcontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/authzsql"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/errs"
-	"ones.local/backend/internal/reviewkit"
-	"ones.local/backend/internal/workitemkit"
 )
 
 const (
@@ -28,15 +28,15 @@ const (
 )
 
 type (
-	RecordWorkflowMigrationNodeMapping  = workitemkit.RecordWorkflowMigrationNodeMapping
-	RecordWorkflowMigrationRoleMapping  = workitemkit.RecordWorkflowMigrationRoleMapping
-	RecordWorkflowMigrationRecordInput  = workitemkit.RecordWorkflowMigrationRecordInput
-	RecordWorkflowMigrationGroupMapping = workitemkit.RecordWorkflowMigrationGroupMapping
-	RecordWorkflowMigrationOption       = workitemkit.RecordWorkflowMigrationOption
-	RecordWorkflowMigrationNodeChange   = workitemkit.RecordWorkflowMigrationNodeChange
-	RecordWorkflowMigrationRoleChange   = workitemkit.RecordWorkflowMigrationRoleChange
-	RecordWorkflowMigrationItem         = workitemkit.RecordWorkflowMigrationItem
-	RecordWorkflowMigrationGroup        = workitemkit.RecordWorkflowMigrationGroup
+	RecordWorkflowMigrationNodeMapping  = workitemcontract.RecordWorkflowMigrationNodeMapping
+	RecordWorkflowMigrationRoleMapping  = workitemcontract.RecordWorkflowMigrationRoleMapping
+	RecordWorkflowMigrationRecordInput  = workitemcontract.RecordWorkflowMigrationRecordInput
+	RecordWorkflowMigrationGroupMapping = workitemcontract.RecordWorkflowMigrationGroupMapping
+	RecordWorkflowMigrationOption       = workitemcontract.RecordWorkflowMigrationOption
+	RecordWorkflowMigrationNodeChange   = workitemcontract.RecordWorkflowMigrationNodeChange
+	RecordWorkflowMigrationRoleChange   = workitemcontract.RecordWorkflowMigrationRoleChange
+	RecordWorkflowMigrationItem         = workitemcontract.RecordWorkflowMigrationItem
+	RecordWorkflowMigrationGroup        = workitemcontract.RecordWorkflowMigrationGroup
 )
 
 type recordWorkflowMigrationScope struct {
@@ -55,7 +55,7 @@ type recordWorkflowMigrationEntry struct {
 	sourceRevision       int64
 	flow                 recordFlowSnapshot
 	state                recordNodeState
-	reviewIssueGateMoves []reviewkit.ReviewIssueGateMove
+	reviewIssueGateMoves []reviewcontract.ReviewIssueGateMove
 }
 
 // PreviewRecordWorkflowMigration dry-runs moving records onto another workflow.
@@ -379,7 +379,7 @@ func (scope recordWorkflowMigrationScope) planEntry(ctx context.Context, input R
 		return entry, err
 	}
 	entry.after.SetInactiveRoleIDs(inactiveRoles)
-	availableRoles := workitemkit.ActiveRecordRoles(target.Roles, entry.after.InactiveRoleIDs())
+	availableRoles := workitemcontract.ActiveRecordRoles(target.Roles, entry.after.InactiveRoleIDs())
 	for _, role := range availableRoles {
 		entry.item.AvailableRoles = append(entry.item.AvailableRoles, RecordWorkflowMigrationOption{ID: role.ID, Name: role.Name})
 	}
@@ -387,7 +387,7 @@ func (scope recordWorkflowMigrationScope) planEntry(ctx context.Context, input R
 	entry.item.SourceNodes = workflowMigrationNodeOptions(source)
 	entry.item.TargetNodes = workflowMigrationNodeOptions(&target)
 	// A work item already runs on the current flow when its pinned flow equals the one it would get.
-	if before.WorkflowID == workflowID && workitemkit.SameDefinition(*source, target) {
+	if before.WorkflowID == workflowID && workitemcontract.SameDefinition(*source, target) {
 		if len(input.NodeMappings)+len(input.RoleMappings)+len(input.CompleteNodeIDs) > 0 ||
 			(input.TargetStatusID != "" && input.TargetStatusID != before.Status) {
 			entry.issue("workflow_migration_already_current", "工作项已采用此流程版本，请选择其他流程或清除迁移映射")
@@ -433,7 +433,7 @@ func (scope recordWorkflowMigrationScope) planEntry(ctx context.Context, input R
 		return entry, err
 	}
 	if len(entry.item.Issues) == 0 {
-		if finish && workitemkit.WorkflowStatusCategory(target.Statuses, entry.after.Status) != "done" {
+		if finish && workitemcontract.WorkflowStatusCategory(target.Statuses, entry.after.Status) != "done" {
 			entry.issue("workflow_migration_group_completion_blocked", "升级后仍有节点须处理，无法直接完成此工作项")
 			return entry, nil
 		}
@@ -488,7 +488,7 @@ func (scope recordWorkflowMigrationScope) planEntryState(ctx context.Context, en
 		return entry.validationIssue(err)
 	}
 	for _, nodeID := range input.CompleteNodeIDs {
-		if _, err := checkCrossSpaceFlowPrerequisitesForFlow(ctx, scope.access, entry.before.ID, entry.after.WorkflowID, crossspacekit.CrossSpaceFlowTarget{NodeID: nodeID}, false); err != nil {
+		if _, err := checkCrossSpaceFlowPrerequisitesForFlow(ctx, scope.access, entry.before.ID, entry.after.WorkflowID, crossspacecontract.CrossSpaceFlowTarget{NodeID: nodeID}, false); err != nil {
 			return entry.validationIssue(err)
 		}
 	}
@@ -689,13 +689,13 @@ func (scope recordWorkflowMigrationScope) persistEntry(ctx context.Context, entr
 	return nil
 }
 
-func (scope recordWorkflowMigrationScope) migrationDeliverableSource(entry recordWorkflowMigrationEntry) (workitemkit.DeliverableSource, bool) {
+func (scope recordWorkflowMigrationScope) migrationDeliverableSource(entry recordWorkflowMigrationEntry) (workitemcontract.DeliverableSource, bool) {
 	if entry.flow.NodeFlow == nil || !slices.ContainsFunc(entry.flow.NodeFlow.Nodes, func(node configmodel.ProjectWorkflowNode) bool {
 		return hasRequiredMigrationNodeDeliverables(node) || node.Conclusion.HasElementRules()
 	}) {
-		return workitemkit.DeliverableSource{}, false
+		return workitemcontract.DeliverableSource{}, false
 	}
-	return workitemkit.DeliverableSource{Record: entry.after, ConfigRevision: scope.config, NodeFlow: entry.flow.NodeFlow}, true
+	return workitemcontract.DeliverableSource{Record: entry.after, ConfigRevision: scope.config, NodeFlow: entry.flow.NodeFlow}, true
 }
 
 // A retired source epoch cannot read the child conclusion again. The current
@@ -709,7 +709,7 @@ func hasCurrentReviewElementConclusionBinding(ctx context.Context, tx *sql.Tx, t
 		AND g.binding_state='attached' AND g.conclusion_node_id<>''
 		AND ((g.source_node_id='' AND g.source_config_revision=r.config_revision)
 			OR (g.source_node_id<>'' AND (g.source_config_revision,g.source_workflow_id,g.source_workflow_epoch)
-				=(r.flow_config_revision,r.flow_key,`+workitemkit.RecordWorkflowEpochForRecordSQL+`)))
+				=(r.flow_config_revision,r.flow_key,`+workitemcontract.RecordWorkflowEpochForRecordSQL+`)))
 	)`, tenantID, projectID, recordID).Scan(&pinned)
 	return pinned, err
 }
@@ -725,7 +725,7 @@ func (s *Service) persistRecordWorkflowMigration(ctx context.Context, tx *sql.Tx
 	if err != nil {
 		return err
 	}
-	row := workitemkit.RecordWorkflowMigrationRow{
+	row := workitemcontract.RecordWorkflowMigrationRow{
 		TenantID:             actor.TenantID(),
 		ProjectID:            projectID,
 		RecordID:             before.ID,
@@ -791,7 +791,7 @@ func workflowMigrationInactiveRoles(ctx context.Context, access recordAccess, be
 			if slices.Contains(beforeInactive, id) {
 				inactive = append(inactive, id)
 			}
-		} else if !workitemkit.RoleAppearsByDefault(target.RoleAppearancePolicies[id], key, before.Values) {
+		} else if !workitemcontract.RoleAppearsByDefault(target.RoleAppearancePolicies[id], key, before.Values) {
 			inactive = append(inactive, id)
 		}
 	}
@@ -827,7 +827,7 @@ func (scope recordWorkflowMigrationScope) planReviewIssueGateMoves(ctx context.C
 				return err
 			}
 		}
-		entry.reviewIssueGateMoves = append(entry.reviewIssueGateMoves, reviewkit.ReviewIssueGateMove{
+		entry.reviewIssueGateMoves = append(entry.reviewIssueGateMoves, reviewcontract.ReviewIssueGateMove{
 			SourceNodeID: from, TargetNodeID: to, FromAttempt: fromAttempt,
 		})
 	}
@@ -853,7 +853,7 @@ func (scope recordWorkflowMigrationScope) moveReviewIssueGates(ctx context.Conte
 		}
 		return nil
 	}
-	return move(ctx, scope.access.tx, reviewkit.MoveReviewIssueGatesInput{
+	return move(ctx, scope.access.tx, reviewcontract.MoveReviewIssueGatesInput{
 		TenantID:         scope.access.actor.TenantID(),
 		ProjectID:        scope.access.projectID,
 		SourceRecordID:   entry.before.ID,
@@ -1072,11 +1072,11 @@ func assessWorkflowUpgradeCandidates(ctx context.Context, scope recordWorkflowMi
 				}
 				targets[key] = target
 			}
-			if workitemkit.SameDefinition(candidate.flow, target) {
+			if workitemcontract.SameDefinition(candidate.flow, target) {
 				continue
 			}
 		}
-		if workitemkit.WorkflowStatusCategory(candidate.flow.Statuses, candidate.statusID) == "done" {
+		if workitemcontract.WorkflowStatusCategory(candidate.flow.Statuses, candidate.statusID) == "done" {
 			outcomes = append(outcomes, RecordWorkflowMigrationOutcome{RecordID: candidate.id, Status: "completed", Issues: []configmodel.ConfigurationIssue{}})
 			continue
 		}

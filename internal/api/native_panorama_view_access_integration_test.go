@@ -10,15 +10,15 @@ import (
 	"testing"
 	"time"
 
-	"ones.local/backend/internal/definitionkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/definitioncontract"
+	"ones.local/backend/internal/contracts/viewscontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/identity"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/panoramafixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/viewskit"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/panoramafixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestPanoramaViewAccessOnPostgres(t *testing.T) {
@@ -44,7 +44,7 @@ func TestPanoramaViewAccessOnPostgres(t *testing.T) {
 		Name: "全景查看组", MemberIDs: []string{reader.MemberID, missingHomeMembership.MemberID},
 	})
 	must(t, err)
-	newSource := func(name string) definitionkit.Project {
+	newSource := func(name string) definitioncontract.Project {
 		t.Helper()
 		space, err := repo.Definition.CreateSpace(ctx, definitionActorForAPITest(t, admin), name)
 		must(t, err)
@@ -68,9 +68,9 @@ func TestPanoramaViewAccessOnPostgres(t *testing.T) {
 		Name: "另一空间的组", MemberIDs: []string{outsider.MemberID},
 	})
 	must(t, err)
-	createRecord := func(projectID, title string, reviewers ...string) workitemkit.Record {
+	createRecord := func(projectID, title string, reviewers ...string) workitemcontract.Record {
 		t.Helper()
-		input := workitemkit.CreateWorkItemInput{TypeID: "bug", Title: title,
+		input := workitemcontract.CreateWorkItemInput{TypeID: "bug", Title: title,
 			Values: map[string]json.RawMessage{"evidence": json.RawMessage(`"仅有角色权限可知"`)},
 		}
 		if len(reviewers) != 0 {
@@ -83,19 +83,19 @@ func TestPanoramaViewAccessOnPostgres(t *testing.T) {
 	firstRecord := createRecord(first.ID, "已授权来源甲", reader.MemberID)
 	secondRecord := createRecord(first.ID, "已授权来源乙")
 	createRecord(second.ID, "受限来源数据")
-	access := viewskit.ViewAccessSettings{Mode: "restricted", Grants: []viewskit.ViewAccessGrant{{MemberID: collaborator.MemberID, Role: "viewer"}},
-		GroupGrants: []viewskit.ViewAccessGroupGrant{{GroupID: homeGroup.ID, Role: "collaborator"}, {GroupID: readGroup.ID, Role: "viewer"}}}
-	settings := viewskit.PanoramaViewInput{Name: "跨空间缺陷复盘", SpaceID: home.ID, Visibility: "shared", Access: &access,
-		Sources: []viewskit.PanoramaViewSource{{ProjectID: first.ID, TypeID: "bug"}, {ProjectID: second.ID, TypeID: "bug"}},
-		Columns: []viewskit.PanoramaViewColumn{{ID: "severity", Name: "紧急程度", Mappings: []viewskit.PanoramaViewColumnMapping{
+	access := viewscontract.ViewAccessSettings{Mode: "restricted", Grants: []viewscontract.ViewAccessGrant{{MemberID: collaborator.MemberID, Role: "viewer"}},
+		GroupGrants: []viewscontract.ViewAccessGroupGrant{{GroupID: homeGroup.ID, Role: "collaborator"}, {GroupID: readGroup.ID, Role: "viewer"}}}
+	settings := viewscontract.PanoramaViewInput{Name: "跨空间缺陷复盘", SpaceID: home.ID, Visibility: "shared", Access: &access,
+		Sources: []viewscontract.PanoramaViewSource{{ProjectID: first.ID, TypeID: "bug"}, {ProjectID: second.ID, TypeID: "bug"}},
+		Columns: []viewscontract.PanoramaViewColumn{{ID: "severity", Name: "紧急程度", Mappings: []viewscontract.PanoramaViewColumnMapping{
 			{ProjectID: first.ID, TypeID: "bug", FieldID: "priority"}, {ProjectID: second.ID, TypeID: "bug", FieldID: "priority"},
 		}}},
 	}
 	invalid := settings
-	invalid.Access = &viewskit.ViewAccessSettings{Mode: "restricted", GroupGrants: []viewskit.ViewAccessGroupGrant{{GroupID: wrongSpace.ID, Role: "viewer"}}}
+	invalid.Access = &viewscontract.ViewAccessSettings{Mode: "restricted", GroupGrants: []viewscontract.ViewAccessGroupGrant{{GroupID: wrongSpace.ID, Role: "viewer"}}}
 	_, err = repo.Views.CreatePanoramaView(ctx, viewFixtureActor(t, admin), invalid)
 	requireViewStatus(t, err, http.StatusBadRequest)
-	invalid.Access = &viewskit.ViewAccessSettings{Mode: "restricted", Grants: []viewskit.ViewAccessGrant{{MemberID: missingHomeMembership.MemberID, Role: "viewer"}}}
+	invalid.Access = &viewscontract.ViewAccessSettings{Mode: "restricted", Grants: []viewscontract.ViewAccessGrant{{MemberID: missingHomeMembership.MemberID, Role: "viewer"}}}
 	_, err = repo.Views.CreatePanoramaView(ctx, viewFixtureActor(t, admin), invalid)
 	requireViewStatus(t, err, http.StatusBadRequest)
 	listed, err := repo.Views.PanoramaViews(ctx, viewFixtureActor(t, admin))
@@ -112,7 +112,7 @@ func TestPanoramaViewAccessOnPostgres(t *testing.T) {
 		t.Helper()
 		items, err := repo.Views.PanoramaViews(ctx, viewFixtureActor(t, actor))
 		must(t, err)
-		if slices.ContainsFunc(items, func(item viewskit.PanoramaView) bool { return item.ID == view.ID }) {
+		if slices.ContainsFunc(items, func(item viewscontract.PanoramaView) bool { return item.ID == view.ID }) {
 			t.Fatalf("restricted panorama listed for %s", actor.MemberID)
 		}
 		_, err = repo.Views.PanoramaView(ctx, viewFixtureActor(t, actor), view.ID)
@@ -147,10 +147,10 @@ func TestPanoramaViewAccessOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = repo.Views.PanoramaViewAccess(ctx, viewFixtureActor(t, collaborator), view.ID)
 	requireViewStatus(t, err, http.StatusForbidden)
-	_, err = repo.Views.UpdatePanoramaViewAccess(ctx, viewFixtureActor(t, collaborator), view.ID, viewskit.PanoramaViewAccessInput{Revision: beforeACL.Revision, ViewAccessSettings: access})
+	_, err = repo.Views.UpdatePanoramaViewAccess(ctx, viewFixtureActor(t, collaborator), view.ID, viewscontract.PanoramaViewAccessInput{Revision: beforeACL.Revision, ViewAccessSettings: access})
 	requireViewStatus(t, err, http.StatusForbidden)
 	requireViewStatus(t, repo.Views.DeletePanoramaView(ctx, viewFixtureActor(t, collaborator), view.ID, view.Revision), http.StatusForbidden)
-	readOnlyEdit := viewskit.PanoramaViewEditInput{Revision: editable.Revision, Sources: &settings.Sources}
+	readOnlyEdit := viewscontract.PanoramaViewEditInput{Revision: editable.Revision, Sources: &settings.Sources}
 	_, err = repo.Views.UpdatePanoramaView(ctx, viewFixtureActor(t, reader), view.ID, readOnlyEdit)
 	requireViewStatus(t, err, http.StatusForbidden)
 	_, err = repo.Views.UpdatePanoramaView(ctx, viewFixtureActor(t, collaborator), view.ID, readOnlyEdit)
@@ -166,9 +166,9 @@ func TestPanoramaViewAccessOnPostgres(t *testing.T) {
 			t.Fatalf("query elevated source row permissions or lost the public field: %+v", item)
 		}
 	}
-	protected, err := repo.Views.CreatePanoramaView(ctx, viewFixtureActor(t, admin), viewskit.PanoramaViewInput{
+	protected, err := repo.Views.CreatePanoramaView(ctx, viewFixtureActor(t, admin), viewscontract.PanoramaViewInput{
 		Name: "含角色字段的复盘视图", SpaceID: home.ID, Visibility: "shared", Access: &access, Sources: settings.Sources[:1],
-		Columns: []viewskit.PanoramaViewColumn{{ID: "note", Name: "复盘备注", Mappings: []viewskit.PanoramaViewColumnMapping{
+		Columns: []viewscontract.PanoramaViewColumn{{ID: "note", Name: "复盘备注", Mappings: []viewscontract.PanoramaViewColumnMapping{
 			{ProjectID: first.ID, TypeID: "bug", FieldID: "evidence"},
 		}}},
 	})
@@ -198,7 +198,7 @@ func TestPanoramaViewAccessOnPostgres(t *testing.T) {
 		t.Fatal("expected a resumable panorama view query")
 	}
 	editable.Name = "全景协作者编排"
-	updated, err := repo.Views.UpdatePanoramaView(ctx, viewFixtureActor(t, collaborator), editable.ID, viewskit.PanoramaViewEditInput{Revision: editable.Revision, Name: &editable.Name})
+	updated, err := repo.Views.UpdatePanoramaView(ctx, viewFixtureActor(t, collaborator), editable.ID, viewscontract.PanoramaViewEditInput{Revision: editable.Revision, Name: &editable.Name})
 	must(t, err)
 	if !updated.CanEdit || updated.CanDelete || updated.CanManageAccess || updated.Name != editable.Name || updated.Revision == editable.Revision {
 		t.Fatalf("group role could not rename the view: %+v", updated)
@@ -218,7 +218,7 @@ func TestPanoramaViewAccessOnPostgres(t *testing.T) {
 	if firstPage.NextCursor == "" {
 		t.Fatal("expected a resumable query before the access-only change")
 	}
-	changedPolicy := viewskit.PanoramaViewAccessInput{Revision: beforeACL.Revision, ViewAccessSettings: viewskit.ViewAccessSettings{Mode: "restricted", Grants: []viewskit.ViewAccessGrant{}}}
+	changedPolicy := viewscontract.PanoramaViewAccessInput{Revision: beforeACL.Revision, ViewAccessSettings: viewscontract.ViewAccessSettings{Mode: "restricted", Grants: []viewscontract.ViewAccessGrant{}}}
 	policy, err := repo.Views.UpdatePanoramaViewAccess(ctx, viewFixtureActor(t, admin), view.ID, changedPolicy)
 	must(t, err)
 	if len(policy.Grants) != 0 || len(policy.GroupGrants) != 2 || policy.Revision == beforeACL.Revision {
@@ -229,7 +229,7 @@ func TestPanoramaViewAccessOnPostgres(t *testing.T) {
 	if continued.ViewRevision != firstPage.ViewRevision || len(continued.Items) != 1 {
 		t.Fatalf("an unrelated ACL edit changed the reader's query state: %+v", continued)
 	}
-	policyNoOp, err := repo.Views.UpdatePanoramaViewAccess(ctx, viewFixtureActor(t, admin), view.ID, viewskit.PanoramaViewAccessInput{Revision: policy.Revision, ViewAccessSettings: policy.ViewAccessSettings})
+	policyNoOp, err := repo.Views.UpdatePanoramaViewAccess(ctx, viewFixtureActor(t, admin), view.ID, viewscontract.PanoramaViewAccessInput{Revision: policy.Revision, ViewAccessSettings: policy.ViewAccessSettings})
 	must(t, err)
 	if policyNoOp.Revision != policy.Revision {
 		t.Fatalf("identical policy advanced the view revision: %+v", policyNoOp)
@@ -257,7 +257,7 @@ func TestPanoramaViewAccessOnPostgres(t *testing.T) {
 		current.Name = "并发撤权后拒绝更新"
 		done := make(chan error, 1)
 		go func() {
-			_, err := repo.Views.UpdatePanoramaView(ctx, viewFixtureActor(t, collaborator), view.ID, viewskit.PanoramaViewEditInput{Revision: current.Revision, Name: &current.Name})
+			_, err := repo.Views.UpdatePanoramaView(ctx, viewFixtureActor(t, collaborator), view.ID, viewscontract.PanoramaViewEditInput{Revision: current.Revision, Name: &current.Name})
 			done <- err
 		}()
 		poll := time.NewTicker(20 * time.Millisecond)
@@ -296,8 +296,8 @@ func TestPanoramaViewAccessOnPostgres(t *testing.T) {
 	})
 	must(t, err)
 	assertHidden(reader)
-	clear := viewskit.PanoramaViewAccessInput{
-		Revision: policy.Revision, ViewAccessSettings: viewskit.ViewAccessSettings{Mode: "space", Grants: []viewskit.ViewAccessGrant{}, GroupGrants: []viewskit.ViewAccessGroupGrant{}},
+	clear := viewscontract.PanoramaViewAccessInput{
+		Revision: policy.Revision, ViewAccessSettings: viewscontract.ViewAccessSettings{Mode: "space", Grants: []viewscontract.ViewAccessGrant{}, GroupGrants: []viewscontract.ViewAccessGroupGrant{}},
 	}
 	_, err = db.ExecContext(ctx, `ALTER TABLE space_event_outbox ADD CONSTRAINT test_panorama_acl_rollback
 		CHECK (event_type <> 'space.panorama_view_updated') NOT VALID`)
@@ -324,15 +324,15 @@ func TestPanoramaViewAccessOnPostgres(t *testing.T) {
 		t.Fatalf("space-wide mode did not restore ordinary reader access: %+v", visible)
 	}
 	assertMinimalPanoramaViewEvents(t, db, admin.TenantID, home.ID, view.ID, 4)
-	direct, err := repo.Views.CreatePanoramaView(ctx, viewFixtureActor(t, admin), viewskit.PanoramaViewInput{
+	direct, err := repo.Views.CreatePanoramaView(ctx, viewFixtureActor(t, admin), viewscontract.PanoramaViewInput{
 		Name: "仅人员直接授权", SpaceID: home.ID, Visibility: "shared", Sources: settings.Sources[:1],
-		Access: &viewskit.ViewAccessSettings{Mode: "restricted", Grants: []viewskit.ViewAccessGrant{{MemberID: collaborator.MemberID, Role: "collaborator"}}},
+		Access: &viewscontract.ViewAccessSettings{Mode: "restricted", Grants: []viewscontract.ViewAccessGrant{{MemberID: collaborator.MemberID, Role: "collaborator"}}},
 	})
 	must(t, err)
 	direct, err = repo.Views.PanoramaView(ctx, viewFixtureActor(t, collaborator), direct.ID)
 	must(t, err)
 	direct.Name = "直接授权成员保存配置"
-	_, err = repo.Views.UpdatePanoramaView(ctx, viewFixtureActor(t, collaborator), direct.ID, viewskit.PanoramaViewEditInput{Revision: direct.Revision, Name: &direct.Name})
+	_, err = repo.Views.UpdatePanoramaView(ctx, viewFixtureActor(t, collaborator), direct.ID, viewscontract.PanoramaViewEditInput{Revision: direct.Revision, Name: &direct.Name})
 	must(t, err)
 	must(t, repo.Definition.RemoveSpaceMember(ctx, definitionActorForAPITest(t, admin), home.ID, collaborator.MemberID))
 	_, err = repo.Views.PanoramaView(ctx, viewFixtureActor(t, collaborator), direct.ID)

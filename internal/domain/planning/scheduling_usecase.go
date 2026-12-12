@@ -6,7 +6,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 
-	"ones.local/backend/internal/planningkit"
+	"ones.local/backend/internal/contracts/planningcontract"
 )
 
 // RecordPlanDraftPublication holds the locked draft and evaluated proposal.
@@ -28,7 +28,7 @@ func ValidatePlanDraftPublication(actor Actor, input PublishRecordPlanDraftInput
 func (s *Service) LockPlanDraftPublication(ctx context.Context, tx *sql.Tx, actor Actor, projectID, recordID string,
 	revision RecordPlanDraftRevision,
 ) (context.Context, *RecordPlanDraftPublication, error) {
-	ctx = planningkit.WithWriter(ctx, s.Writer())
+	ctx = planningcontract.WithWriter(ctx, s.Writer())
 	ctx, draft, state, err := s.loadRecordPlanDraftWrite(ctx, tx, actor, projectID, recordID, revision, publishPlanDraft)
 	if err != nil {
 		return ctx, nil, err
@@ -84,7 +84,7 @@ func (p *RecordPlanDraftPublication) CreateBaseline(ctx context.Context, input C
 }
 
 func (p *RecordPlanDraftPublication) AppendEvent(ctx context.Context, result RecordPlanDraftPublishResult) error {
-	return p.access.access.appendEvent(ctx, planningkit.RecordPlanDraftPublishedEvent, "work_item_plan", p.access.root.ID, p.state.head.revision+1, map[string]any{
+	return p.access.access.appendEvent(ctx, planningcontract.RecordPlanDraftPublishedEvent, "work_item_plan", p.access.root.ID, p.state.head.revision+1, map[string]any{
 		"draftRevision": p.state.head.revision, "planRevision": result.PlanRevision, "recordRevision": result.RecordRevision, "changedCount": result.ChangedCount,
 	})
 }
@@ -116,7 +116,7 @@ func (s *Service) PrepareCrossProjectSchedule(input ApplyCrossProjectPlanSchedul
 
 func (p *CrossProjectSchedule) Lock(ctx context.Context, tx *sql.Tx, actor Actor) (context.Context, error) {
 	p.tx, p.actor = tx, actor
-	ctx = planningkit.WithWriter(ctx, p.service.Writer())
+	ctx = planningcontract.WithWriter(ctx, p.service.Writer())
 	txCtx, err := authorizeScheduleTopology(ctx, tx, actor, true)
 	if err != nil {
 		return txCtx, err

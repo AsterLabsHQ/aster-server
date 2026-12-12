@@ -7,13 +7,13 @@ import (
 	"slices"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/viewscontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/testworld/workitemfixture"
-	"ones.local/backend/internal/viewskit"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
+	"ones.local/backend/internal/tools/testworld/workitemfixture"
 )
 
 func TestOrdinaryRelatedViewSourceWorkflowsOnPostgres(t *testing.T) {
@@ -31,7 +31,7 @@ func TestOrdinaryRelatedViewSourceWorkflowsOnPostgres(t *testing.T) {
 		return configmodel.ProjectWorkflow{ID: id, Key: id, Name: name, InitialStatusID: "todo",
 			Statuses: []configmodel.WorkflowStatus{{ID: "todo", Name: "待处理", Category: "todo"}}}
 	}
-	filter := viewskit.RecordQueryFilter{FieldID: "review", Operator: "eq", Value: json.RawMessage(`"include"`)}
+	filter := viewscontract.RecordQueryFilter{FieldID: "review", Operator: "eq", Value: json.RawMessage(`"include"`)}
 	configuration := configmodel.ProjectDefinition{Revision: 1,
 		Types: []configmodel.ProjectWorkItemType{
 			{ID: "request", Key: "request", Name: "需求", DetailFormID: formID},
@@ -68,19 +68,19 @@ func TestOrdinaryRelatedViewSourceWorkflowsOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = repo.Definition.SetProjectMember(ctx, definitionActorForAPITest(t, admin), project.ID, viewer.MemberID, "viewer")
 	must(t, err)
-	anchor, err := createAPITestRecord(t, repo.WorkItems, ctx, editor, project.ID, workitemkit.CreateWorkItemInput{TypeID: "request", Title: "需求"}, "")
+	anchor, err := createAPITestRecord(t, repo.WorkItems, ctx, editor, project.ID, workitemcontract.CreateWorkItemInput{TypeID: "request", Title: "需求"}, "")
 	must(t, err)
-	issue := func(title, workflowID, review string) workitemkit.Record {
+	issue := func(title, workflowID, review string) workitemcontract.Record {
 		t.Helper()
-		item, err := createAPITestRecord(t, repo.WorkItems, ctx, editor, project.ID, workitemkit.CreateWorkItemInput{TypeID: "issue", Title: title, WorkflowID: workflowID,
+		item, err := createAPITestRecord(t, repo.WorkItems, ctx, editor, project.ID, workitemcontract.CreateWorkItemInput{TypeID: "issue", Title: title, WorkflowID: workflowID,
 			Values: map[string]json.RawMessage{"review": json.RawMessage(`"` + review + `"`)}}, "")
 		must(t, err)
 		return item
 	}
 	priorLocal := issue("已关联 常规", ordinary, "include")
 	priorUrgent := issue("已关联 加急", urgent, "include")
-	for _, item := range []workitemkit.Record{priorLocal, priorUrgent} {
-		_, err := repo.WorkItems.CreateLink(ctx, workItemActorForAPITest(t, editor), project.ID, workitemkit.CreateLinkInput{RelationID: relationID, SourceID: anchor.ID, TargetID: item.ID})
+	for _, item := range []workitemcontract.Record{priorLocal, priorUrgent} {
+		_, err := repo.WorkItems.CreateLink(ctx, workItemActorForAPITest(t, editor), project.ID, workitemcontract.CreateLinkInput{RelationID: relationID, SourceID: anchor.ID, TargetID: item.ID})
 		must(t, err)
 	}
 	local := issue("候选 常规", ordinary, "include")
@@ -91,16 +91,16 @@ func TestOrdinaryRelatedViewSourceWorkflowsOnPostgres(t *testing.T) {
 		ExpectedFormID: formID, ExpectedAnchorRevision: currentWorkItemRevision(t, repo, editor, project.ID, anchor.ID)}
 	options, err := repo.WorkItems.LocalRelatedViewCreateOptions(ctx, workItemActorForAPITest(t, editor), project.ID, anchor.ID, viewID, sourceID)
 	must(t, err)
-	expectedLink := workitemkit.CreateRecordInitialLink{RelationID: relationID, Direction: "reverse", RecordID: anchor.ID,
+	expectedLink := workitemcontract.CreateRecordInitialLink{RelationID: relationID, Direction: "reverse", RecordID: anchor.ID,
 		ViewID: viewID, SourceID: sourceID, ExpectedFormID: formID, ExpectedAnchorRevision: guard.ExpectedAnchorRevision}
 	if options.TypeID != "issue" || options.InitialLink != expectedLink || options.ExpectedConfigRevision != guard.ExpectedConfigRevision || options.DefaultWorkflowID != ordinary ||
-		!slices.Equal(options.Workflows, []workitemkit.RecordFormWorkflow{{ID: ordinary, Name: "常规流程"}}) {
+		!slices.Equal(options.Workflows, []workitemcontract.RecordFormWorkflow{{ID: ordinary, Name: "常规流程"}}) {
 		t.Fatalf("source-scoped create options disclosed extra workflows or omitted the permitted default: %+v", options)
 	}
 	options, err = repo.WorkItems.LocalRelatedViewCreateOptions(ctx, workItemActorForAPITest(t, editor), project.ID, anchor.ID, urgentViewID, sourceID)
 	must(t, err)
 	if options.InitialLink.ViewID != urgentViewID || options.DefaultWorkflowID != "" ||
-		!slices.Equal(options.Workflows, []workitemkit.RecordFormWorkflow{{ID: urgent, Name: "加急流程"}}) {
+		!slices.Equal(options.Workflows, []workitemcontract.RecordFormWorkflow{{ID: urgent, Name: "加急流程"}}) {
 		t.Fatalf("create options advertised an out-of-scope default: %+v", options)
 	}
 	_, err = repo.WorkItems.LocalRelatedViewCreateOptions(ctx, workItemActorForAPITest(t, viewer), project.ID, anchor.ID, viewID, sourceID)
@@ -126,7 +126,7 @@ func TestOrdinaryRelatedViewSourceWorkflowsOnPostgres(t *testing.T) {
 	if len(scoped.Items) != 1 || scoped.Items[0].Record.ID != priorLocal.ID {
 		t.Fatalf("source-scoped links ignored the workflow: %+v", scoped)
 	}
-	merged, err := repo.WorkItems.ReadRecordRelatedView(ctx, workItemActorForAPITest(t, editor), project.ID, anchor.ID, viewID, workitemkit.RecordPageQuery{})
+	merged, err := repo.WorkItems.ReadRecordRelatedView(ctx, workItemActorForAPITest(t, editor), project.ID, anchor.ID, viewID, workitemcontract.RecordPageQuery{})
 	must(t, err)
 	assertSingleRead(merged.Items)
 	queried, err := repo.WorkItems.QueryRecordRelatedView(ctx, workItemActorForAPITest(t, editor), project.ID, anchor.ID, viewID, workitemfixture.RecordRelatedViewQuery{SortColumnID: "title"})
@@ -168,10 +168,10 @@ func TestOrdinaryRelatedViewSourceWorkflowsOnPostgres(t *testing.T) {
 	requireDomainError(t, err, http.StatusConflict, "record_link_view_workflow_mismatch")
 	_, err = repo.WorkItems.PreviewLocalRelatedViewAttach(ctx, workItemActorForAPITest(t, editor), project.ID, anchor.ID, guard, []string{adjustable.ID, remoteWorkflow.ID})
 	requireDomainError(t, err, http.StatusConflict, "record_link_view_workflow_mismatch")
-	create := workitemkit.CreateWorkItemInput{TypeID: "issue", Title: "工作流必须在来源范围内", WorkflowID: urgent,
+	create := workitemcontract.CreateWorkItemInput{TypeID: "issue", Title: "工作流必须在来源范围内", WorkflowID: urgent,
 		ExpectedConfigRevision: &guard.ExpectedConfigRevision,
 		Values:                 map[string]json.RawMessage{"review": json.RawMessage(`"include"`), "rush": json.RawMessage(`true`)},
-		InitialLinks: []workitemkit.CreateRecordInitialLink{{RecordID: anchor.ID, ViewID: viewID, SourceID: sourceID, RelationID: relationID,
+		InitialLinks: []workitemcontract.CreateRecordInitialLink{{RecordID: anchor.ID, ViewID: viewID, SourceID: sourceID, RelationID: relationID,
 			Direction: "reverse", ExpectedFormID: formID, ExpectedAnchorRevision: guard.ExpectedAnchorRevision}},
 	}
 	const retry = "guarded-view-create"
@@ -187,7 +187,7 @@ func TestOrdinaryRelatedViewSourceWorkflowsOnPostgres(t *testing.T) {
 	must(t, err)
 	links, err := repo.WorkItems.ConfirmLocalRelatedViewAttach(ctx, workItemActorForAPITest(t, editor), project.ID, anchor.ID, guard, []string{adjustable.ID}, plan.PreviewHash)
 	must(t, err)
-	if !slices.Equal(links, []workitemkit.Link{{RelationID: relationID, SourceID: anchor.ID, TargetID: adjustable.ID}}) {
+	if !slices.Equal(links, []workitemcontract.Link{{RelationID: relationID, SourceID: anchor.ID, TargetID: adjustable.ID}}) {
 		t.Fatalf("matching workflow did not support adjustment and attach: %+v", links)
 	}
 	delete(create.Values, "rush")

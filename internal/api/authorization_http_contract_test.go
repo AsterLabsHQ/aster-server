@@ -11,7 +11,7 @@ import (
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 	"gopkg.in/yaml.v3"
 	contract "ones.local/backend/api"
-	"ones.local/backend/internal/authz"
+	"ones.local/backend/internal/kernel/authz"
 )
 
 type openAPIHTTPAuthorization struct {

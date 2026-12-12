@@ -5,8 +5,8 @@ import (
 	"database/sql"
 	"strings"
 
-	"ones.local/backend/internal/authz"
-	"ones.local/backend/internal/authzread"
+	"ones.local/backend/internal/kernel/authz"
+	"ones.local/backend/internal/kernel/authzread"
 )
 
 // AuthorizeSpaceNotificationChannelsTx checks live effective space authority.

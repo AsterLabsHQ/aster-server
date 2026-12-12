@@ -5,13 +5,13 @@ import (
 	"slices"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/planning"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestRecordPlanActivityDependenciesRestrictNodeEndpointsOnPostgres(t *testing.T) {
@@ -34,12 +34,12 @@ func TestRecordPlanActivityDependenciesRestrictNodeEndpointsOnPostgres(t *testin
 		_, err = repo.Definition.SetProjectMember(ctx, definitionActorForTest(admin), project.ID, member.MemberID, "editor")
 		must(t, err)
 	}
-	root, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemkit.CreateWorkItemInput{TypeID: "delivery", Title: "交付计划",
+	root, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemcontract.CreateWorkItemInput{TypeID: "delivery", Title: "交付计划",
 		RoleAssignments: map[string][]string{"lead": {publisher.MemberID}, "developer": {assignee.MemberID}}}, "")
 	must(t, err)
-	makeTask := func(title string) workitemkit.Record {
+	makeTask := func(title string) workitemcontract.Record {
 		t.Helper()
-		task, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemkit.CreateWorkItemInput{TypeID: "task", OwnerID: root.ID, Title: title}, "")
+		task, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemcontract.CreateWorkItemInput{TypeID: "task", OwnerID: root.ID, Title: title}, "")
 		must(t, err)
 		return task
 	}

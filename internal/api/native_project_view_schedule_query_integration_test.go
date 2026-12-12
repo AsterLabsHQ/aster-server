@@ -6,16 +6,16 @@ import (
 	"slices"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	queryschedule "ones.local/backend/internal/app/query/schedule"
+	queryviews "ones.local/backend/internal/app/query/views"
+	"ones.local/backend/internal/contracts/planningcontract"
+	"ones.local/backend/internal/contracts/viewscontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/planning"
-	"ones.local/backend/internal/planningkit"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	queryschedule "ones.local/backend/internal/query/schedule"
-	queryviews "ones.local/backend/internal/query/views"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/viewskit"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestProjectScheduleQueriesUseDisplayColumnsAndAuthorizedNodeFiltersOnPostgres(t *testing.T) {
@@ -56,7 +56,7 @@ func TestProjectScheduleQueriesUseDisplayColumnsAndAuthorizedNodeFiltersOnPostgr
 	must(t, err)
 
 	const first, last = "2026-12-07", "2026-12-11"
-	root, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemkit.CreateWorkItemInput{
+	root, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemcontract.CreateWorkItemInput{
 		Title: "交付工作项", TypeID: "delivery",
 		RoleAssignments: map[string][]string{"lead": {admin.MemberID}},
 		Values: map[string]json.RawMessage{
@@ -66,37 +66,37 @@ func TestProjectScheduleQueriesUseDisplayColumnsAndAuthorizedNodeFiltersOnPostgr
 		},
 	}, "")
 	must(t, err)
-	plain, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemkit.CreateWorkItemInput{Title: "仅工作项行", TypeID: "plain"}, "")
+	plain, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemcontract.CreateWorkItemInput{Title: "仅工作项行", TypeID: "plain"}, "")
 	must(t, err)
 	estimate := 45
 	_, err = repo.Planning.UpdateRecordPlan(ctx, planningActorForAPITest(t, admin), project.ID, root.ID, planning.UpdateRecordPlanInput{
 		RecordRevision:   viewFixturePlanRootRevision(t, repo, admin, project.ID, root.ID),
 		SettingsRevision: viewFixturePlanSettingsRevision(t, repo, admin, project.ID, root.ID),
-		RecordPlanSettings: planningkit.RecordPlanSettings{NodeSchedules: []planningkit.RecordPlanNodeSchedule{
-			{NodeID: "intake", Schedule: planningkit.Schedule{DueDate: first}},
-			{NodeID: "build", Schedule: planningkit.Schedule{EstimateMinutes: &estimate}},
-			{NodeID: "verify", Schedule: planningkit.Schedule{StartDate: "2026-12-14", DueDate: "2026-12-15"}},
+		RecordPlanSettings: planningcontract.RecordPlanSettings{NodeSchedules: []planningcontract.RecordPlanNodeSchedule{
+			{NodeID: "intake", Schedule: planningcontract.Schedule{DueDate: first}},
+			{NodeID: "build", Schedule: planningcontract.Schedule{EstimateMinutes: &estimate}},
+			{NodeID: "verify", Schedule: planningcontract.Schedule{StartDate: "2026-12-14", DueDate: "2026-12-15"}},
 		}},
 	})
 	must(t, err)
-	task, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemkit.CreateWorkItemInput{
+	task, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemcontract.CreateWorkItemInput{
 		Title: "窗口内任务", TypeID: "step", OwnerID: root.ID,
-		AssigneeIDs: []string{admin.MemberID}, Schedule: &workitemkit.Schedule{StartDate: first, DueDate: last},
+		AssigneeIDs: []string{admin.MemberID}, Schedule: &workitemcontract.Schedule{StartDate: first, DueDate: last},
 	}, "")
 	must(t, err)
 
 	active, disabled := true, false
 	normalColumns, scheduleColumns := []string{"extended"}, []string{"dates"}
-	createView := func(name, typeID string, nodeFilter *viewskit.ProjectViewScheduleNodeFilter, showTasks bool) viewskit.SavedView {
+	createView := func(name, typeID string, nodeFilter *viewscontract.ProjectViewScheduleNodeFilter, showTasks bool) viewscontract.SavedView {
 		t.Helper()
-		view, err := repo.Views.CreateView(ctx, viewFixtureActor(t, admin), project.ID, viewskit.ViewInput{
+		view, err := repo.Views.CreateView(ctx, viewFixtureActor(t, admin), project.ID, viewscontract.ViewInput{
 			Name: name, Visibility: "private", Mode: "list", TypeID: typeID, Columns: &normalColumns,
-			Schedule: &viewskit.ProjectViewScheduleSettings{Columns: &scheduleColumns, NodeFilter: nodeFilter, ShowTasks: showTasks},
+			Schedule: &viewscontract.ProjectViewScheduleSettings{Columns: &scheduleColumns, NodeFilter: nodeFilter, ShowTasks: showTasks},
 		})
 		must(t, err)
 		return view
 	}
-	query := func(view viewskit.SavedView) queryschedule.Page {
+	query := func(view viewscontract.SavedView) queryschedule.Page {
 		t.Helper()
 		page, err := viewsReader.QueryProjectViewSchedule(ctx, admin, project.ID, view.ID, queryschedule.Query{
 			StartDate: first, EndDate: last,
@@ -104,7 +104,7 @@ func TestProjectScheduleQueriesUseDisplayColumnsAndAuthorizedNodeFiltersOnPostgr
 		must(t, err)
 		return page
 	}
-	filtered := createView("仅显示已排期的受理节点", "delivery", &viewskit.ProjectViewScheduleNodeFilter{
+	filtered := createView("仅显示已排期的受理节点", "delivery", &viewscontract.ProjectViewScheduleNodeFilter{
 		ScheduleRequired: &active, Name: "受理", Statuses: []string{"active"}, AssigneeIDs: []string{admin.MemberID}, Scheduled: &active,
 	}, true)
 	page := query(filtered)
@@ -143,9 +143,9 @@ func TestProjectScheduleQueriesUseDisplayColumnsAndAuthorizedNodeFiltersOnPostgr
 			t.Fatalf("expected one bar per kind, got %v", kinds)
 		}
 	}
-	shared, err := repo.Views.CreateView(ctx, viewFixtureActor(t, admin), project.ID, viewskit.ViewInput{
+	shared, err := repo.Views.CreateView(ctx, viewFixtureActor(t, admin), project.ID, viewscontract.ViewInput{
 		Name: "可读整体日期与受限估算", Visibility: "shared", CriteriaAudience: "view_readers", Mode: "list", TypeID: "delivery",
-		Schedule: &viewskit.ProjectViewScheduleSettings{Columns: &scheduleColumns},
+		Schedule: &viewscontract.ProjectViewScheduleSettings{Columns: &scheduleColumns},
 	})
 	must(t, err)
 	viewerPage, err := viewsReader.QueryProjectViewSchedule(ctx, viewer, project.ID, shared.ID, queryschedule.Query{StartDate: first, EndDate: last})
@@ -160,7 +160,7 @@ func TestProjectScheduleQueriesUseDisplayColumnsAndAuthorizedNodeFiltersOnPostgr
 		t.Fatalf("out-of-window bar was returned: %#v", wide.Bars[i])
 	}
 
-	unscheduled := query(createView("带预计工时但尚未排期", "delivery", &viewskit.ProjectViewScheduleNodeFilter{
+	unscheduled := query(createView("带预计工时但尚未排期", "delivery", &viewscontract.ProjectViewScheduleNodeFilter{
 		ScheduleRequired: &active, Name: "实施", Scheduled: &disabled,
 	}, false))
 	if len(unscheduled.Bars) != 2 {
@@ -176,9 +176,9 @@ func TestProjectScheduleQueriesUseDisplayColumnsAndAuthorizedNodeFiltersOnPostgr
 	}
 
 	plainColumns := []string{"__status"}
-	plainView, err := repo.Views.CreateView(ctx, viewFixtureActor(t, admin), project.ID, viewskit.ViewInput{
+	plainView, err := repo.Views.CreateView(ctx, viewFixtureActor(t, admin), project.ID, viewscontract.ViewInput{
 		Name: "无排期类型列表", Visibility: "private", Mode: "list", TypeID: "plain",
-		Schedule: &viewskit.ProjectViewScheduleSettings{Columns: &plainColumns},
+		Schedule: &viewscontract.ProjectViewScheduleSettings{Columns: &plainColumns},
 	})
 	must(t, err)
 	plainPage := query(plainView)
@@ -196,7 +196,7 @@ func TestProjectScheduleQueriesUseDisplayColumnsAndAuthorizedNodeFiltersOnPostgr
 		StartDate: first, EndDate: "2027-12-07",
 	})
 	must(t, err)
-	second, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemkit.CreateWorkItemInput{
+	second, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemcontract.CreateWorkItemInput{
 		Title: "A 排期窗口续页", TypeID: "delivery", RoleAssignments: map[string][]string{"lead": {admin.MemberID}},
 	}, "")
 	must(t, err)
@@ -241,17 +241,17 @@ func TestProjectScheduleTaskWithHiddenOwnerUsesVisiblePlanCoordinatesOnPostgres(
 	must(t, err)
 	_, err = repo.Definition.SetProjectMember(ctx, definitionActorForAPITest(t, admin), project.ID, viewer.MemberID, "viewer")
 	must(t, err)
-	owner, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemkit.CreateWorkItemInput{Title: "隐去的计划", TypeID: "private-owner"}, "")
+	owner, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemcontract.CreateWorkItemInput{Title: "隐去的计划", TypeID: "private-owner"}, "")
 	must(t, err)
 	_, err = repo.WorkItems.Record(ctx, workItemActorForAPITest(t, viewer), project.ID, owner.ID)
 	requireViewStatus(t, err, http.StatusNotFound)
-	task, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemkit.CreateWorkItemInput{
-		Title: "有日期的任务", TypeID: "step", Schedule: &workitemkit.Schedule{StartDate: "2026-12-07", DueDate: "2026-12-08"},
+	task, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemcontract.CreateWorkItemInput{
+		Title: "有日期的任务", TypeID: "step", Schedule: &workitemcontract.Schedule{StartDate: "2026-12-07", DueDate: "2026-12-08"},
 	}, "")
 	must(t, err)
-	view, err := repo.Views.CreateView(ctx, viewFixtureActor(t, admin), project.ID, viewskit.ViewInput{
+	view, err := repo.Views.CreateView(ctx, viewFixtureActor(t, admin), project.ID, viewscontract.ViewInput{
 		Name: "任务排期列表", Visibility: "shared", CriteriaAudience: "view_readers", Mode: "list", TypeID: "step",
-		Schedule: &viewskit.ProjectViewScheduleSettings{ShowTasks: true, ShowDependencies: true},
+		Schedule: &viewscontract.ProjectViewScheduleSettings{ShowTasks: true, ShowDependencies: true},
 	})
 	must(t, err)
 	viewsReader := newTestViewsReader(t, db, repo)
@@ -271,9 +271,9 @@ func TestProjectScheduleTaskWithHiddenOwnerUsesVisiblePlanCoordinatesOnPostgres(
 		return []testworld.Response{{Status: http.StatusOK, ContentType: "application/json", Body: payload}}
 	}
 	baseline := read(task.ID, "")
-	_, err = createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemkit.CreateWorkItemInput{
+	_, err = createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemcontract.CreateWorkItemInput{
 		Title: "可见任务下的受限任务", TypeID: "private-step", OwnerID: task.ID,
-		Schedule: &workitemkit.Schedule{StartDate: "2026-12-09", DueDate: "2026-12-10"},
+		Schedule: &workitemcontract.Schedule{StartDate: "2026-12-09", DueDate: "2026-12-10"},
 	}, "")
 	must(t, err)
 	must(t, testworld.Equal(baseline, read(task.ID, "")))
@@ -284,7 +284,7 @@ func TestProjectScheduleTaskWithHiddenOwnerUsesVisiblePlanCoordinatesOnPostgres(
 	must(t, err)
 	must(t, testworld.Equal(baseline, read(task.ID, "")))
 
-	visibleParent, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemkit.CreateWorkItemInput{
+	visibleParent, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemcontract.CreateWorkItemInput{
 		Title: "可读的中间父任务", TypeID: "parent-step",
 	}, "")
 	must(t, err)

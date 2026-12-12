@@ -6,13 +6,13 @@ import (
 	"slices"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/viewscontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/testworld/workitemfixture"
-	"ones.local/backend/internal/viewskit"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
+	"ones.local/backend/internal/tools/testworld/workitemfixture"
 )
 
 func TestLocalRelatedViewSavedFilterWritesOnPostgres(t *testing.T) {
@@ -29,7 +29,7 @@ func TestLocalRelatedViewSavedFilterWritesOnPostgres(t *testing.T) {
 		Columns:       []configmodel.ProjectRelatedViewColumn{{Kind: "title"}},
 		Collaborators: &configmodel.ProjectRelatedViewCollaborators{AnyMember: true},
 		Sources: []configmodel.ProjectDetailRelatedViewSource{{ID: sourceID, Name: "本地结果", RelationID: relationID, Direction: "outbound",
-			Filter: &viewskit.RecordQueryFilter{FieldID: "review", Operator: "eq", Value: json.RawMessage(`"include"`)}}},
+			Filter: &viewscontract.RecordQueryFilter{FieldID: "review", Operator: "eq", Value: json.RawMessage(`"include"`)}}},
 	}
 	const mergedViewID, preferredRelation = "merged-followups", "preferred-followup"
 	merged := configmodel.ProjectDetailRelatedView{ID: mergedViewID, Name: "汇总跟踪", Collaborators: &configmodel.ProjectRelatedViewCollaborators{},
@@ -64,11 +64,11 @@ func TestLocalRelatedViewSavedFilterWritesOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = repo.Definition.SetProjectMember(ctx, definitionActorForAPITest(t, admin), project.ID, editor.MemberID, "editor")
 	must(t, err)
-	anchor, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemkit.CreateWorkItemInput{TypeID: "request", Title: "发布跟踪"}, "")
+	anchor, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemcontract.CreateWorkItemInput{TypeID: "request", Title: "发布跟踪"}, "")
 	must(t, err)
-	issue := func(title, review string) workitemkit.Record {
+	issue := func(title, review string) workitemcontract.Record {
 		t.Helper()
-		row, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemkit.CreateWorkItemInput{TypeID: "issue", Title: title,
+		row, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemcontract.CreateWorkItemInput{TypeID: "issue", Title: title,
 			Values: map[string]json.RawMessage{"review": json.RawMessage(`"` + review + `"`)},
 		}, "")
 		must(t, err)
@@ -86,9 +86,9 @@ func TestLocalRelatedViewSavedFilterWritesOnPostgres(t *testing.T) {
 	if len(preview.Items) != 1 || len(preview.Items[0].Changes) != 1 {
 		t.Fatalf("source adjustment was not planned: %+v", preview)
 	}
-	_, err = repo.Views.PutRecordRelatedViewSettings(ctx, viewFixtureActor(t, editor), project.ID, anchor.ID, viewID, viewskit.RecordRelatedViewSettingsInput{
+	_, err = repo.Views.PutRecordRelatedViewSettings(ctx, viewFixtureActor(t, editor), project.ID, anchor.ID, viewID, viewscontract.RecordRelatedViewSettingsInput{
 		ExpectedConfigRevision: config.Revision, ExpectedFormID: formID, Operations: &workitemfixture.RecordRelatedViewOperations{
-			Filter: &viewskit.RecordQueryFilter{FieldID: "title", Operator: "contains", Value: json.RawMessage(`"include-title"`)},
+			Filter: &viewscontract.RecordQueryFilter{FieldID: "title", Operator: "contains", Value: json.RawMessage(`"include-title"`)},
 		},
 	})
 	must(t, err)
@@ -128,8 +128,8 @@ func TestLocalRelatedViewSavedFilterWritesOnPostgres(t *testing.T) {
 	if updated.Revision != adjustable.Revision || string(updated.Values["review"]) != `"exclude"` {
 		t.Fatalf("rejected confirmation changed existing fields: %+v", updated)
 	}
-	newIssue := workitemkit.CreateWorkItemInput{TypeID: "issue", Title: "excluded guarded create", ExpectedConfigRevision: &config.Revision,
-		Values: map[string]json.RawMessage{"review": json.RawMessage(`"include"`)}, InitialLinks: []workitemkit.CreateRecordInitialLink{
+	newIssue := workitemcontract.CreateWorkItemInput{TypeID: "issue", Title: "excluded guarded create", ExpectedConfigRevision: &config.Revision,
+		Values: map[string]json.RawMessage{"review": json.RawMessage(`"include"`)}, InitialLinks: []workitemcontract.CreateRecordInitialLink{
 			{RelationID: relationID, Direction: "reverse", RecordID: anchor.ID, ViewID: viewID, SourceID: sourceID,
 				ExpectedFormID: formID, ExpectedAnchorRevision: guard.ExpectedAnchorRevision},
 		},
@@ -142,27 +142,27 @@ func TestLocalRelatedViewSavedFilterWritesOnPostgres(t *testing.T) {
 	created, err := createAPITestRecord(t, repo.WorkItems, ctx, editor, project.ID, newIssue, createKey)
 	must(t, err)
 
-	_, err = repo.WorkItems.CreateLink(ctx, workItemActorForAPITest(t, editor), project.ID, workitemkit.CreateLinkInput{RelationID: relationID, SourceID: anchor.ID, TargetID: blocked.ID})
+	_, err = repo.WorkItems.CreateLink(ctx, workItemActorForAPITest(t, editor), project.ID, workitemcontract.CreateLinkInput{RelationID: relationID, SourceID: anchor.ID, TargetID: blocked.ID})
 	must(t, err)
 	newIssue.Title = "excluded direct create"
-	newIssue.InitialLinks = []workitemkit.CreateRecordInitialLink{{RelationID: relationID, Direction: "reverse", RecordID: anchor.ID}}
+	newIssue.InitialLinks = []workitemcontract.CreateRecordInitialLink{{RelationID: relationID, Direction: "reverse", RecordID: anchor.ID}}
 	_, err = createAPITestRecord(t, repo.WorkItems, ctx, editor, project.ID, newIssue, "")
 	must(t, err)
-	page, err := repo.WorkItems.ReadRecordRelatedView(ctx, workItemActorForAPITest(t, editor), project.ID, anchor.ID, viewID, workitemkit.RecordPageQuery{})
+	page, err := repo.WorkItems.ReadRecordRelatedView(ctx, workItemActorForAPITest(t, editor), project.ID, anchor.ID, viewID, workitemcontract.RecordPageQuery{})
 	must(t, err)
 	if len(page.Items) != 2 || !slices.Equal([]string{page.Items[0].RecordID, page.Items[1].RecordID}, []string{created.ID, good.ID}) {
 		t.Fatalf("saved membership was not enforced by displayed rows: %+v", page)
 	}
 
-	conflicting, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemkit.CreateWorkItemInput{TypeID: "issue", Title: "不同来源给出不同判定",
+	conflicting, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemcontract.CreateWorkItemInput{TypeID: "issue", Title: "不同来源给出不同判定",
 		Values: map[string]json.RawMessage{"review": json.RawMessage(`"include"`), "protected-review": json.RawMessage(`"exclude"`)},
 	}, "")
 	must(t, err)
-	_, err = repo.WorkItems.CreateLink(ctx, workItemActorForAPITest(t, admin), project.ID, workitemkit.CreateLinkInput{RelationID: preferredRelation, SourceID: anchor.ID, TargetID: conflicting.ID})
+	_, err = repo.WorkItems.CreateLink(ctx, workItemActorForAPITest(t, admin), project.ID, workitemcontract.CreateLinkInput{RelationID: preferredRelation, SourceID: anchor.ID, TargetID: conflicting.ID})
 	must(t, err)
-	_, err = repo.Views.PutRecordRelatedViewSettings(ctx, viewFixtureActor(t, admin), project.ID, anchor.ID, mergedViewID, viewskit.RecordRelatedViewSettingsInput{
+	_, err = repo.Views.PutRecordRelatedViewSettings(ctx, viewFixtureActor(t, admin), project.ID, anchor.ID, mergedViewID, viewscontract.RecordRelatedViewSettingsInput{
 		ExpectedConfigRevision: config.Revision, ExpectedFormID: formID, Operations: &workitemfixture.RecordRelatedViewOperations{
-			Filter: &viewskit.RecordQueryFilter{FieldID: "decision", Operator: "eq", Value: json.RawMessage(`"include"`)},
+			Filter: &viewscontract.RecordQueryFilter{FieldID: "decision", Operator: "eq", Value: json.RawMessage(`"include"`)},
 		},
 	})
 	must(t, err)
@@ -179,9 +179,9 @@ func TestLocalRelatedViewSavedFilterWritesOnPostgres(t *testing.T) {
 	writeMismatch(err)
 	_, err = repo.WorkItems.BatchCreateRecordLinksFromView(ctx, workItemActorForAPITest(t, editor), project.ID, anchor.ID, mergedGuard, []string{conflicting.ID})
 	must(t, err)
-	adminPage, err := repo.WorkItems.ReadRecordRelatedView(ctx, workItemActorForAPITest(t, admin), project.ID, anchor.ID, mergedViewID, workitemkit.RecordPageQuery{})
+	adminPage, err := repo.WorkItems.ReadRecordRelatedView(ctx, workItemActorForAPITest(t, admin), project.ID, anchor.ID, mergedViewID, workitemcontract.RecordPageQuery{})
 	must(t, err)
-	viewerPage, err := repo.WorkItems.ReadRecordRelatedView(ctx, workItemActorForAPITest(t, editor), project.ID, anchor.ID, mergedViewID, workitemkit.RecordPageQuery{})
+	viewerPage, err := repo.WorkItems.ReadRecordRelatedView(ctx, workItemActorForAPITest(t, editor), project.ID, anchor.ID, mergedViewID, workitemcontract.RecordPageQuery{})
 	must(t, err)
 	includes := func(page workitemfixture.RecordRelatedViewPage) bool {
 		return slices.ContainsFunc(page.Items, func(row workitemfixture.RecordRelatedViewItem) bool { return row.RecordID == conflicting.ID })

@@ -7,17 +7,17 @@ import (
 	"testing"
 	"time"
 
-	"ones.local/backend/internal/authz"
-	"ones.local/backend/internal/definitionkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
-	"ones.local/backend/internal/planningkit"
+	"ones.local/backend/internal/contracts/definitioncontract"
+	"ones.local/backend/internal/contracts/planningcontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/authz"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/automationfixture"
-	"ones.local/backend/internal/testworld/definitionfixture"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/automationfixture"
+	"ones.local/backend/internal/tools/testworld/definitionfixture"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestSpaceSettingsOnPostgres(t *testing.T) {
@@ -92,7 +92,7 @@ func TestSpaceSettingsOnPostgres(t *testing.T) {
 	}
 	listed, err := repo.Definition.Spaces(ctx, definitionActorForTest(member))
 	must(t, err)
-	if !slices.Contains(listed, definitionkit.Space{ID: space.ID, Name: saved.Name, IconKey: saved.IconKey, Role: "member", LifecycleRevision: 1}) {
+	if !slices.Contains(listed, definitioncontract.Space{ID: space.ID, Name: saved.Name, IconKey: saved.IconKey, Role: "member", LifecycleRevision: 1}) {
 		t.Fatalf("space list did not carry the current name and icon: %+v", listed)
 	}
 	currentDraft, err := repo.Definition.TemplateDraft(ctx, definitionActorForTest(admin), draft.ID)
@@ -156,16 +156,16 @@ func TestProjectNodeLateMarkersOnPostgres(t *testing.T) {
 	project, err := repo.Definition.CreateProject(ctx, definitionActorForTest(admin), configmodel.CreateProjectInput{
 		Name: "延期流程", SpaceID: space.ID, TemplateID: release.ID, TemplateRevision: release.Revision})
 	must(t, err)
-	record, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemkit.CreateWorkItemInput{
+	record, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemcontract.CreateWorkItemInput{
 		TypeID: "delivery", Title: "带排期的流程", RoleAssignments: map[string][]string{
 			"lead": {admin.MemberID}, "qa": {admin.MemberID},
 		},
 	}, "")
 	must(t, err)
 	cutoff := time.Now().UTC().Truncate(24*time.Hour).AddDate(0, 0, -2)
-	_, err = repo.Planning.UpdateRecordPlan(ctx, planningActor(admin), project.ID, record.ID, planningkit.UpdateRecordPlanInput{
-		RecordRevision: planRootRevisionFixture(t, repo, admin, project.ID, record.ID), SettingsRevision: planSettingsRevisionFixture(t, repo, admin, project.ID, record.ID), RecordPlanSettings: planningkit.RecordPlanSettings{
-			NodeSchedules: []planningkit.RecordPlanNodeSchedule{{NodeID: "intake", Schedule: planningkit.Schedule{DueDate: cutoff.Format(time.DateOnly)}}},
+	_, err = repo.Planning.UpdateRecordPlan(ctx, planningActor(admin), project.ID, record.ID, planningcontract.UpdateRecordPlanInput{
+		RecordRevision: planRootRevisionFixture(t, repo, admin, project.ID, record.ID), SettingsRevision: planSettingsRevisionFixture(t, repo, admin, project.ID, record.ID), RecordPlanSettings: planningcontract.RecordPlanSettings{
+			NodeSchedules: []planningcontract.RecordPlanNodeSchedule{{NodeID: "intake", Schedule: planningcontract.Schedule{DueDate: cutoff.Format(time.DateOnly)}}},
 		},
 	})
 	must(t, err)
@@ -189,7 +189,7 @@ func TestProjectNodeLateMarkersOnPostgres(t *testing.T) {
 	if requireNodeState(t, active, "intake", "active").FinishedLate {
 		t.Fatal("an unfinished overdue node was marked completed late")
 	}
-	ready, err := repo.Nodes.ActOnRecordNode(ctx, workItemActor(admin), project.ID, record.ID, "intake", workitemkit.RecordNodeActionInput{
+	ready, err := repo.Nodes.ActOnRecordNode(ctx, workItemActor(admin), project.ID, record.ID, "intake", workitemcontract.RecordNodeActionInput{
 		Revision: nodeActionFixtureRevision(t, repo.Nodes, admin, project.ID, record.ID, "intake"), Attempt: 1, Action: "confirm",
 	})
 	must(t, err)
@@ -216,7 +216,7 @@ func TestProjectNodeLateMarkersOnPostgres(t *testing.T) {
 	}
 	settings.ShowLateNodes = true
 	save()
-	returned, err := repo.Nodes.ActOnRecordNode(ctx, workItemActor(admin), project.ID, record.ID, "review", workitemkit.RecordNodeActionInput{
+	returned, err := repo.Nodes.ActOnRecordNode(ctx, workItemActor(admin), project.ID, record.ID, "review", workitemcontract.RecordNodeActionInput{
 		Revision: nodeActionFixtureRevision(t, repo.Nodes, admin, project.ID, record.ID, "review"), Attempt: 1, Action: "return", TargetNodeID: "intake", Reason: "重新确认",
 	})
 	must(t, err)
@@ -230,24 +230,24 @@ func TestProjectNodeLateMarkersOnPostgres(t *testing.T) {
 		{"wrong JSON type", `20260101`},
 	} {
 		t.Run(legacy.name, func(t *testing.T) {
-			item, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemkit.CreateWorkItemInput{
+			item, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemcontract.CreateWorkItemInput{
 				TypeID: "delivery", Title: legacy.name, RoleAssignments: map[string][]string{
 					"lead": {admin.MemberID}, "qa": {admin.MemberID},
 				},
 			}, "")
 			must(t, err)
-			plan, err := repo.Planning.UpdateRecordPlan(ctx, planningActor(admin), project.ID, item.ID, planningkit.UpdateRecordPlanInput{
-				RecordRevision: planRootRevisionFixture(t, repo, admin, project.ID, item.ID), SettingsRevision: planSettingsRevisionFixture(t, repo, admin, project.ID, item.ID), RecordPlanSettings: planningkit.RecordPlanSettings{
-					NodeSchedules: []planningkit.RecordPlanNodeSchedule{{NodeID: "intake", Schedule: planningkit.Schedule{DueDate: cutoff.Format(time.DateOnly)}}},
+			plan, err := repo.Planning.UpdateRecordPlan(ctx, planningActor(admin), project.ID, item.ID, planningcontract.UpdateRecordPlanInput{
+				RecordRevision: planRootRevisionFixture(t, repo, admin, project.ID, item.ID), SettingsRevision: planSettingsRevisionFixture(t, repo, admin, project.ID, item.ID), RecordPlanSettings: planningcontract.RecordPlanSettings{
+					NodeSchedules: []planningcontract.RecordPlanNodeSchedule{{NodeID: "intake", Schedule: planningcontract.Schedule{DueDate: cutoff.Format(time.DateOnly)}}},
 				},
 			})
 			must(t, err)
 			_, err = db.ExecContext(ctx, `ALTER TABLE audit_events ADD CONSTRAINT reject_node_date_projection
 				CHECK (event_type <> 'work_item.plan_updated') NOT VALID`)
 			must(t, err)
-			if _, err := repo.Planning.UpdateRecordPlan(ctx, planningActor(admin), project.ID, item.ID, planningkit.UpdateRecordPlanInput{
-				RecordRevision: planRootRevisionFixture(t, repo, admin, project.ID, item.ID), SettingsRevision: planSettingsRevisionFixture(t, repo, admin, project.ID, item.ID), RecordPlanSettings: planningkit.RecordPlanSettings{
-					NodeSchedules: []planningkit.RecordPlanNodeSchedule{{NodeID: "intake", Schedule: planningkit.Schedule{DueDate: cutoff.AddDate(0, 0, 2).Format(time.DateOnly)}}},
+			if _, err := repo.Planning.UpdateRecordPlan(ctx, planningActor(admin), project.ID, item.ID, planningcontract.UpdateRecordPlanInput{
+				RecordRevision: planRootRevisionFixture(t, repo, admin, project.ID, item.ID), SettingsRevision: planSettingsRevisionFixture(t, repo, admin, project.ID, item.ID), RecordPlanSettings: planningcontract.RecordPlanSettings{
+					NodeSchedules: []planningcontract.RecordPlanNodeSchedule{{NodeID: "intake", Schedule: planningcontract.Schedule{DueDate: cutoff.AddDate(0, 0, 2).Format(time.DateOnly)}}},
 				},
 			}); err == nil {
 				t.Fatal("node date update succeeded after its audit event was rejected")
@@ -274,7 +274,7 @@ func TestProjectNodeLateMarkersOnPostgres(t *testing.T) {
 			must(t, err)
 			must(t, automationfixture.RefreshPlanNodeDatesTx(ctx, tx, admin.TenantID, project.ID, item.ID, plan.Revision+1))
 			must(t, tx.Commit())
-			action, err := repo.Nodes.ActOnRecordNode(ctx, workItemActor(admin), project.ID, item.ID, "intake", workitemkit.RecordNodeActionInput{
+			action, err := repo.Nodes.ActOnRecordNode(ctx, workItemActor(admin), project.ID, item.ID, "intake", workitemcontract.RecordNodeActionInput{
 				Revision: nodeActionFixtureRevision(t, repo.Nodes, admin, project.ID, item.ID, "intake"), Attempt: 1, Action: "confirm",
 			})
 			must(t, err)

@@ -8,13 +8,13 @@ import (
 	"slices"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
-	"ones.local/backend/internal/planningkit"
+	"ones.local/backend/internal/contracts/planningcontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestNodeFlowPublicationOnPostgres(t *testing.T) {
@@ -88,7 +88,7 @@ func TestRecordNodeFlowOnPostgres(t *testing.T) {
 	viewer := testworld.Actor{TenantID: actor.TenantID, MemberID: "fang"}
 	_, err = world.Definition.SetProjectMember(ctx, definitionActorForAPITest(t, actor), project.ID, viewer.MemberID, "viewer")
 	must(t, err)
-	input := workitemkit.CreateWorkItemInput{TypeID: "delivery", Title: "贯通复杂节点",
+	input := workitemcontract.CreateWorkItemInput{TypeID: "delivery", Title: "贯通复杂节点",
 		RoleAssignments: map[string][]string{"lead": {actor.MemberID}, "developer": {developer.MemberID}, "qa": {qaOne.MemberID, qaTwo.MemberID}}}
 	item, err := createAPITestRecord(t, world.WorkItems, ctx, actor, project.ID, input, "node-flow-item")
 	must(t, err)
@@ -103,7 +103,7 @@ func TestRecordNodeFlowOnPostgres(t *testing.T) {
 	}
 	requireNodeState(t, flow, "ship", "inactive")
 	manualStatus := "released"
-	_, err = updateAPITestRecord(t, world.WorkItems, ctx, actor, project.ID, item.ID, workitemkit.UpdateRecordTxInput{Revision: item.Revision, Status: &manualStatus})
+	_, err = updateAPITestRecord(t, world.WorkItems, ctx, actor, project.ID, item.ID, workitemcontract.UpdateRecordTxInput{Revision: item.Revision, Status: &manualStatus})
 	requireDomainError(t, err, http.StatusConflict, "record_uses_node_flow")
 	otherProject, err := createAPITestProjectInOwnSpace(t, world, actor, configmodel.CreateProjectInput{Name: "同租户另一个项目"})
 	must(t, err)
@@ -112,14 +112,14 @@ func TestRecordNodeFlowOnPostgres(t *testing.T) {
 	foreign := testworld.Actor{TenantID: "node-other-tenant", MemberID: actor.MemberID}
 	_, err = world.Nodes.RecordNodeFlow(ctx, workItemActorForAPITest(t, foreign), project.ID, item.ID)
 	requireStatus(t, err, http.StatusNotFound)
-	first := workitemkit.RecordNodeActionInput{Revision: mismatchedApplicationNodeRevision, Attempt: 1, Action: "confirm", Values: map[string]json.RawMessage{"extended": json.RawMessage("true")}}
+	first := workitemcontract.RecordNodeActionInput{Revision: mismatchedApplicationNodeRevision, Attempt: 1, Action: "confirm", Values: map[string]json.RawMessage{"extended": json.RawMessage("true")}}
 	_, err = world.Nodes.ActOnRecordNode(ctx, workItemActorForAPITest(t, viewer), project.ID, item.ID, "intake", first)
 	requireStatus(t, err, http.StatusForbidden)
 	_, err = world.Nodes.ActOnRecordNode(ctx, workItemActorForAPITest(t, actor), otherProject.ID, item.ID, "intake", first)
 	requireStatus(t, err, http.StatusNotFound)
 	_, err = world.Nodes.ActOnRecordNode(ctx, workItemActorForAPITest(t, foreign), project.ID, item.ID, "intake", first)
 	requireStatus(t, err, http.StatusNotFound)
-	_, err = world.Nodes.ActOnRecordNode(ctx, workItemActorForAPITest(t, actor), project.ID, item.ID, "intake", workitemkit.RecordNodeActionInput{Revision: batchNodeActionFixtureRevision(t, world, actor, project.ID, item.ID, "intake"), Attempt: 1, Action: "confirm"})
+	_, err = world.Nodes.ActOnRecordNode(ctx, workItemActorForAPITest(t, actor), project.ID, item.ID, "intake", workitemcontract.RecordNodeActionInput{Revision: batchNodeActionFixtureRevision(t, world, actor, project.ID, item.ID, "intake"), Attempt: 1, Action: "confirm"})
 	requireStatus(t, err, http.StatusBadRequest)
 	ownerFlow, err := world.Nodes.RecordNodeFlow(ctx, workItemActorForAPITest(t, actor), project.ID, item.ID)
 	must(t, err)
@@ -147,9 +147,9 @@ func TestRecordNodeFlowOnPostgres(t *testing.T) {
 	requireNodeState(t, flow, "ship", "inactive")
 	_, err = world.Nodes.ActOnRecordNode(ctx, workItemActorForAPITest(t, actor), project.ID, item.ID, "intake", first)
 	requireDomainError(t, err, http.StatusConflict, "node_not_active")
-	_, err = world.Nodes.ActOnRecordNode(ctx, workItemActorForAPITest(t, actor), project.ID, item.ID, "verify", workitemkit.RecordNodeActionInput{Revision: mismatchedApplicationNodeRevision, Attempt: verify.Attempt, Action: "confirm"})
+	_, err = world.Nodes.ActOnRecordNode(ctx, workItemActorForAPITest(t, actor), project.ID, item.ID, "verify", workitemcontract.RecordNodeActionInput{Revision: mismatchedApplicationNodeRevision, Attempt: verify.Attempt, Action: "confirm"})
 	requireDomainError(t, err, http.StatusForbidden, "node_role_required")
-	_, err = world.Nodes.ActOnRecordNode(ctx, workItemActorForAPITest(t, qaOne), project.ID, item.ID, "verify", workitemkit.RecordNodeActionInput{Revision: batchNodeActionFixtureRevision(t, world, qaOne, project.ID, item.ID, "verify"), Attempt: verify.Attempt,
+	_, err = world.Nodes.ActOnRecordNode(ctx, workItemActorForAPITest(t, qaOne), project.ID, item.ID, "verify", workitemcontract.RecordNodeActionInput{Revision: batchNodeActionFixtureRevision(t, world, qaOne, project.ID, item.ID, "verify"), Attempt: verify.Attempt,
 		Action: "confirm", Values: map[string]json.RawMessage{"evidence": json.RawMessage(`"提前提交的验证记录"`)}})
 	requireDomainError(t, err, http.StatusBadRequest, "node_values_requires_completion")
 
@@ -172,7 +172,7 @@ func TestRecordNodeFlowOnPostgres(t *testing.T) {
 	}
 
 	beforeVote := flow
-	vote := workitemkit.RecordNodeActionInput{Revision: firstReviewerNode.ActionRevision, Attempt: verify.Attempt, Action: "confirm"}
+	vote := workitemcontract.RecordNodeActionInput{Revision: firstReviewerNode.ActionRevision, Attempt: verify.Attempt, Action: "confirm"}
 	type nodeOutcome struct {
 		flow configmodel.RecordNodeFlow
 		err  error
@@ -213,7 +213,7 @@ func TestRecordNodeFlowOnPostgres(t *testing.T) {
 		t.Helper()
 		current := requireNodeState(t, flow, nodeID, "active")
 		updated, err := world.Nodes.ActOnRecordNode(ctx, workItemActorForAPITest(t, principal), project.ID, item.ID, nodeID,
-			workitemkit.RecordNodeActionInput{Revision: batchNodeActionFixtureRevision(t, world, principal, project.ID, item.ID, nodeID), Attempt: current.Attempt, Action: "confirm", Values: values})
+			workitemcontract.RecordNodeActionInput{Revision: batchNodeActionFixtureRevision(t, world, principal, project.ID, item.ID, nodeID), Attempt: current.Attempt, Action: "confirm", Values: values})
 		must(t, err)
 		if updated.Revision != flow.Revision+1 {
 			t.Fatalf("node command did not advance one revision: %+v", updated)
@@ -222,7 +222,7 @@ func TestRecordNodeFlowOnPostgres(t *testing.T) {
 	}
 	confirm(developer, "build", nil)
 	requireNodeState(t, flow, "ship", "inactive")
-	_, err = world.Nodes.ActOnRecordNode(ctx, workItemActorForAPITest(t, qaTwo), project.ID, item.ID, "verify", workitemkit.RecordNodeActionInput{Revision: batchNodeActionFixtureRevision(t, world, qaTwo, project.ID, item.ID, "verify"), Attempt: verify.Attempt, Action: "confirm"})
+	_, err = world.Nodes.ActOnRecordNode(ctx, workItemActorForAPITest(t, qaTwo), project.ID, item.ID, "verify", workitemcontract.RecordNodeActionInput{Revision: batchNodeActionFixtureRevision(t, world, qaTwo, project.ID, item.ID, "verify"), Attempt: verify.Attempt, Action: "confirm"})
 	requireStatus(t, err, http.StatusBadRequest)
 	confirm(qaTwo, "verify", map[string]json.RawMessage{"evidence": json.RawMessage(`"第二位验证人"`)})
 	ship := requireNodeState(t, flow, "ship", "active")
@@ -235,7 +235,7 @@ func TestRecordNodeFlowOnPostgres(t *testing.T) {
 	if flow.NodeFlow.CompletedStatusID != "released" {
 		t.Fatalf("in-flight record adopted a newer node definition: %+v", flow)
 	}
-	returnInput := workitemkit.RecordNodeActionInput{Revision: ownerShip.ActionRevision, Attempt: ship.Attempt, Action: "return", TargetNodeID: "quick", Reason: "应改走快速验证"}
+	returnInput := workitemcontract.RecordNodeActionInput{Revision: ownerShip.ActionRevision, Attempt: ship.Attempt, Action: "return", TargetNodeID: "quick", Reason: "应改走快速验证"}
 	_, err = world.Nodes.ActOnRecordNode(ctx, workItemActorForAPITest(t, actor), project.ID, item.ID, "ship", returnInput)
 	requireDomainError(t, err, http.StatusConflict, "invalid_node_return")
 	returnInput.TargetNodeID, returnInput.Reason = "intake", " "
@@ -256,7 +256,7 @@ func TestRecordNodeFlowOnPostgres(t *testing.T) {
 		returnedShip.ReturnTargetNodeID != "intake" || returnedShip.ReturnReason != returnInput.Reason || returnedShip.ReturningMemberID != actor.MemberID {
 		t.Fatalf("return erased prior votes or its reason/actor: verify=%+v ship=%+v", oldVerification, returnedShip)
 	}
-	_, err = world.Nodes.ActOnRecordNode(ctx, workItemActorForAPITest(t, actor), project.ID, item.ID, "intake", workitemkit.RecordNodeActionInput{
+	_, err = world.Nodes.ActOnRecordNode(ctx, workItemActorForAPITest(t, actor), project.ID, item.ID, "intake", workitemcontract.RecordNodeActionInput{
 		Revision: batchNodeActionFixtureRevision(t, world, actor, project.ID, item.ID, "intake"), Attempt: 1, Action: "confirm", Values: map[string]json.RawMessage{"extended": json.RawMessage("false")},
 	})
 	requireDomainError(t, err, http.StatusConflict, "node_attempt_conflict")
@@ -292,11 +292,11 @@ func exerciseNodeVoteRevocation(t *testing.T, db *sql.DB, world *projectfixture.
 	ctx := t.Context()
 	flow, err := world.Nodes.RecordNodeFlow(ctx, workItemActorForAPITest(t, owner), projectID, recordID)
 	must(t, err)
-	flow, err = world.Nodes.ActOnRecordNode(ctx, workItemActorForAPITest(t, owner), projectID, recordID, "intake", workitemkit.RecordNodeActionInput{
+	flow, err = world.Nodes.ActOnRecordNode(ctx, workItemActorForAPITest(t, owner), projectID, recordID, "intake", workitemcontract.RecordNodeActionInput{
 		Revision: batchNodeActionFixtureRevision(t, world, owner, projectID, recordID, "intake"), Attempt: 1, Action: "confirm", Values: map[string]json.RawMessage{"extended": json.RawMessage("true")},
 	})
 	must(t, err)
-	vote := workitemkit.RecordNodeActionInput{Revision: batchNodeActionFixtureRevision(t, world, first, projectID, recordID, "verify"), Attempt: 1, Action: "confirm"}
+	vote := workitemcontract.RecordNodeActionInput{Revision: batchNodeActionFixtureRevision(t, world, first, projectID, recordID, "verify"), Attempt: 1, Action: "confirm"}
 	flow, err = world.Nodes.ActOnRecordNode(ctx, workItemActorForAPITest(t, first), projectID, recordID, "verify", vote)
 	must(t, err)
 	confirmedRevision := flow.Revision
@@ -363,7 +363,7 @@ func exerciseBoundedNodeHistory(t *testing.T, db *sql.DB, world *projectfixture.
 	project, err := createAPITestProjectFromTemplate(t, ctx, world, actor, configmodel.CreateProjectInput{
 		Name: "长节点历史验证项目", SpaceID: space.ID}, release)
 	must(t, err)
-	item, err := createAPITestRecord(t, world.WorkItems, ctx, actor, project.ID, workitemkit.CreateWorkItemInput{
+	item, err := createAPITestRecord(t, world.WorkItems, ctx, actor, project.ID, workitemcontract.CreateWorkItemInput{
 		TypeID: "delivery", Title: "长时运行的并行分支",
 		RoleAssignments: map[string][]string{"lead": {actor.MemberID}, "developer": {actor.MemberID}, "qa": {actor.MemberID}},
 	}, "large-node-history-item")
@@ -371,22 +371,22 @@ func exerciseBoundedNodeHistory(t *testing.T, db *sql.DB, world *projectfixture.
 	assertNodeLedgerConstraints(t, db, actor.TenantID, project.ID, item.ID)
 	flow, err := world.Nodes.RecordNodeFlow(ctx, workItemActorForAPITest(t, actor), project.ID, item.ID)
 	must(t, err)
-	act := func(nodeID string, command workitemkit.RecordNodeActionInput) {
+	act := func(nodeID string, command workitemcontract.RecordNodeActionInput) {
 		t.Helper()
 		active := requireNodeState(t, flow, nodeID, "active")
 		command.Revision, command.Attempt = active.ActionRevision, active.Attempt
 		flow, err = world.Nodes.ActOnRecordNode(ctx, workItemActorForAPITest(t, actor), project.ID, item.ID, nodeID, command)
 		must(t, err)
 	}
-	act("intake", workitemkit.RecordNodeActionInput{Action: "confirm", Values: map[string]json.RawMessage{"extended": json.RawMessage("true")}})
-	verify := workitemkit.RecordNodeActionInput{Action: "confirm", Values: map[string]json.RawMessage{"evidence": json.RawMessage(`"验证记录"`)}}
+	act("intake", workitemcontract.RecordNodeActionInput{Action: "confirm", Values: map[string]json.RawMessage{"extended": json.RawMessage("true")}})
+	verify := workitemcontract.RecordNodeActionInput{Action: "confirm", Values: map[string]json.RawMessage{"evidence": json.RawMessage(`"验证记录"`)}}
 	const returns = 52
 	for i := 1; i <= returns; i++ {
 		act("verify", verify)
 		if quick := requireNodeState(t, flow, "quick", "active"); quick.Attempt != i {
 			t.Fatalf("expected quick check attempt %d, got %d", i, quick.Attempt)
 		}
-		act("quick", workitemkit.RecordNodeActionInput{Action: "return", TargetNodeID: "verify", Reason: "再验证一次"})
+		act("quick", workitemcontract.RecordNodeActionInput{Action: "return", TargetNodeID: "verify", Reason: "再验证一次"})
 	}
 	flow, err = world.Nodes.RecordNodeFlow(ctx, workItemActorForAPITest(t, actor), project.ID, item.ID)
 	must(t, err)
@@ -404,10 +404,10 @@ func exerciseBoundedNodeHistory(t *testing.T, db *sql.DB, world *projectfixture.
 	}
 	act("verify", verify)
 	requireNodeState(t, flow, "quick", "active")
-	act("quick", workitemkit.RecordNodeActionInput{Action: "confirm"})
+	act("quick", workitemcontract.RecordNodeActionInput{Action: "confirm"})
 	requireNodeState(t, flow, "ship", "inactive")
-	act("build", workitemkit.RecordNodeActionInput{Action: "confirm"})
-	act("ship", workitemkit.RecordNodeActionInput{Action: "confirm"})
+	act("build", workitemcontract.RecordNodeActionInput{Action: "confirm"})
+	act("ship", workitemcontract.RecordNodeActionInput{Action: "confirm"})
 	if flow.State != "completed" || flow.Status != graph.CompletedStatusID {
 		t.Fatalf("old parallel branch could not complete its join: %s/%s", flow.State, flow.Status)
 	}
@@ -425,21 +425,21 @@ func exerciseNodeTaskPredecessors(t *testing.T, world *projectfixture.World, act
 		}}}
 	config, err = world.Definition.PublishConfig(ctx, definitionActorForAPITest(t, actor), projectID, projectContent(config))
 	must(t, err)
-	application, err := world.Planning.ApplyTaskTemplate(ctx, planningActorForAPITest(t, actor), projectID, parentID, "node-steps", planningkit.CreateTaskTemplateApplyInput{})
+	application, err := world.Planning.ApplyTaskTemplate(ctx, planningActorForAPITest(t, actor), projectID, parentID, "node-steps", planningcontract.CreateTaskTemplateApplyInput{})
 	must(t, err)
 	if len(application.Items) != 2 || application.Items[1].WorkflowID != "step-flow" ||
 		!slices.Equal(application.Items[1].PredecessorIDs, []string{application.Items[0].ID}) {
 		t.Fatalf("template tasks lost node workflow or predecessor links: %+v", application.Items)
 	}
 	for i, item := range application.Items {
-		application.Items[i], err = updateAPITestRecord(t, world.WorkItems, ctx, actor, projectID, item.ID, workitemkit.UpdateRecordTxInput{
+		application.Items[i], err = updateAPITestRecord(t, world.WorkItems, ctx, actor, projectID, item.ID, workitemcontract.UpdateRecordTxInput{
 			Revision: item.Revision, RoleAssignments: map[string][]string{"lead": {actor.MemberID}},
 		})
 		must(t, err)
 	}
 	predecessor, successor := application.Items[0], application.Items[1]
-	confirm := func(item workitemkit.Record) (configmodel.RecordNodeFlow, error) {
-		return world.Nodes.ActOnRecordNode(ctx, workItemActorForAPITest(t, actor), projectID, item.ID, "approve", workitemkit.RecordNodeActionInput{
+	confirm := func(item workitemcontract.Record) (configmodel.RecordNodeFlow, error) {
+		return world.Nodes.ActOnRecordNode(ctx, workItemActorForAPITest(t, actor), projectID, item.ID, "approve", workitemcontract.RecordNodeActionInput{
 			Revision: batchNodeActionFixtureRevision(t, world, actor, projectID, item.ID, "approve"), Attempt: 1, Action: "confirm",
 		})
 	}
@@ -451,7 +451,7 @@ func exerciseNodeTaskPredecessors(t *testing.T, world *projectfixture.World, act
 	if blocked.Revision != successor.Revision || len(asserted.ConfirmedMemberIDs) != 0 {
 		t.Fatalf("blocked node confirmation changed task revision or votes: %+v", blocked)
 	}
-	for _, item := range []workitemkit.Record{predecessor, successor} {
+	for _, item := range []workitemcontract.Record{predecessor, successor} {
 		finished, err := confirm(item)
 		must(t, err)
 		if finished.State != "completed" || finished.Status != "released" {
@@ -460,7 +460,7 @@ func exerciseNodeTaskPredecessors(t *testing.T, world *projectfixture.World, act
 	}
 }
 
-func assertNodeActionRollback(t *testing.T, db *sql.DB, world *projectfixture.World, actor testworld.Actor, projectID string, before configmodel.RecordNodeFlow, command workitemkit.RecordNodeActionInput) {
+func assertNodeActionRollback(t *testing.T, db *sql.DB, world *projectfixture.World, actor testworld.Actor, projectID string, before configmodel.RecordNodeFlow, command workitemcontract.RecordNodeActionInput) {
 	t.Helper()
 	ctx := t.Context()
 	events := func() [2]int {

@@ -8,67 +8,67 @@ import (
 	"maps"
 	"slices"
 
-	"ones.local/backend/internal/planningkit"
+	"ones.local/backend/internal/contracts/planningcontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/platform/errs"
-	"ones.local/backend/internal/workitemkit"
 )
 
 type dateRuleBindingsWriter struct {
-	events planningkit.ProjectEventWriter
-	nodes  workitemkit.RecordNodeReader
+	events planningcontract.ProjectEventWriter
+	nodes  workitemcontract.RecordNodeReader
 }
 
 // NewDateRuleBindingsWriter returns a transaction-bound
 // planningkit.DateRuleBindingsWriter for peer endpoint verification and
 // binding writes inside the caller's *sql.Tx.
-func NewDateRuleBindingsWriter(events planningkit.ProjectEventWriter, nodes workitemkit.RecordNodeReader) planningkit.DateRuleBindingsWriter {
+func NewDateRuleBindingsWriter(events planningcontract.ProjectEventWriter, nodes workitemcontract.RecordNodeReader) planningcontract.DateRuleBindingsWriter {
 	return dateRuleBindingsWriter{events: events, nodes: nodes}
 }
 
 // DateRuleBindingsWriter returns a transaction-bound writer backed by s's
 // configured project event emitter.
-func (s *Service) DateRuleBindingsWriter() planningkit.DateRuleBindingsWriter {
+func (s *Service) DateRuleBindingsWriter() planningcontract.DateRuleBindingsWriter {
 	return NewDateRuleBindingsWriter(s.projectEvents, s.workItemWriter().RecordNodeReads)
 }
 
 // LockPeerProjects locks the tenant directory and all referenced projects in
 // deterministic ID order inside tx, verifying active membership, edit access,
 // and published configuration.
-func (w dateRuleBindingsWriter) LockPeerProjects(ctx context.Context, tx *sql.Tx, actor planningkit.Actor, projectID string, bindings []planningkit.CrossProjectDateRuleBinding) error {
+func (w dateRuleBindingsWriter) LockPeerProjects(ctx context.Context, tx *sql.Tx, actor planningcontract.Actor, projectID string, bindings []planningcontract.CrossProjectDateRuleBinding) error {
 	return lockPeerProjectsTx(ctx, tx, actor, projectID, bindings)
 }
 
 // PersistBindings upserts project_cross_project_date_rule_bindings and emits
 // the project.cross_project_date_rule_bindings_updated event inside tx.
-func (w dateRuleBindingsWriter) PersistBindings(ctx context.Context, tx *sql.Tx, actor planningkit.Actor, projectID string, revision int64, bindings []planningkit.CrossProjectDateRuleBinding) error {
+func (w dateRuleBindingsWriter) PersistBindings(ctx context.Context, tx *sql.Tx, actor planningcontract.Actor, projectID string, revision int64, bindings []planningcontract.CrossProjectDateRuleBinding) error {
 	return persistDateRuleBindingsTx(ctx, tx, w.events, actor, projectID, revision, bindings)
 }
 
 // VerifyEndpoint checks peer project authorization, endpoint existence, and
 // update policy inside tx without performing any SQL writes.
-func (w dateRuleBindingsWriter) VerifyEndpoint(ctx context.Context, tx *sql.Tx, actor planningkit.Actor, endpoint planningkit.CrossProjectPlanEndpoint, write bool) (planningkit.DateRuleBindingVersion, error) {
+func (w dateRuleBindingsWriter) VerifyEndpoint(ctx context.Context, tx *sql.Tx, actor planningcontract.Actor, endpoint planningcontract.CrossProjectPlanEndpoint, write bool) (planningcontract.DateRuleBindingVersion, error) {
 	return verifyCrossProjectDateRuleBindingEndpointTx(ctx, tx, w.nodes, actor, endpoint, write)
 }
 
 // VerifyEndpoint implements planningkit.DateRuleBindingsWriter on Service.
-func (s *Service) VerifyEndpoint(ctx context.Context, tx *sql.Tx, actor planningkit.Actor, endpoint planningkit.CrossProjectPlanEndpoint, write bool) (planningkit.DateRuleBindingVersion, error) {
+func (s *Service) VerifyEndpoint(ctx context.Context, tx *sql.Tx, actor planningcontract.Actor, endpoint planningcontract.CrossProjectPlanEndpoint, write bool) (planningcontract.DateRuleBindingVersion, error) {
 	return verifyCrossProjectDateRuleBindingEndpointTx(ctx, tx, s.workItemWriter().RecordNodeReads, actor, endpoint, write)
 }
 
-func verifyCrossProjectDateRuleBindingEndpointTx(ctx context.Context, tx *sql.Tx, nodes workitemkit.RecordNodeReader, actor planningkit.Actor, ref planningkit.CrossProjectPlanEndpoint, write bool) (planningkit.DateRuleBindingVersion, error) {
-	var result planningkit.DateRuleBindingVersion
-	endpoint, valid := planningkit.ParseActivityEndpoint(ref.ActivityID)
+func verifyCrossProjectDateRuleBindingEndpointTx(ctx context.Context, tx *sql.Tx, nodes workitemcontract.RecordNodeReader, actor planningcontract.Actor, ref planningcontract.CrossProjectPlanEndpoint, write bool) (planningcontract.DateRuleBindingVersion, error) {
+	var result planningcontract.DateRuleBindingVersion
+	endpoint, valid := planningcontract.ParseActivityEndpoint(ref.ActivityID)
 	if !valid {
-		return result, planningkit.ProjectCrossProjectDateRuleBindingUnavailable()
+		return result, planningcontract.ProjectCrossProjectDateRuleBindingUnavailable()
 	}
 	form, err := authorizeRecordFormAccess(ctx, tx, actor, ref.ProjectID, applicationScopeWorkItemsWrite, true)
 	if err != nil {
 		return result, err
 	}
 	if form.revision == 0 {
-		return result, planningkit.ProjectCrossProjectDateRuleBindingUnavailable()
+		return result, planningcontract.ProjectCrossProjectDateRuleBindingUnavailable()
 	}
-	access := newPlanAccess(tx, actor, ref.ProjectID, workitemkit.Writer{RecordNodeReads: nodes}, nil, nil)
+	access := newPlanAccess(tx, actor, ref.ProjectID, workitemcontract.Writer{RecordNodeReads: nodes}, nil, nil)
 	access.admin, access.projectEditor, access.writing = form.role == "admin", form.role == "editor", write
 	if err := requireCrossProjectPlanEndpoint(ctx, access, ref.RootRecordID, endpoint); err != nil {
 		return result, err
@@ -95,7 +95,7 @@ func verifyCrossProjectDateRuleBindingEndpointTx(ctx context.Context, tx *sql.Tx
 	if err != nil {
 		return result, err
 	}
-	return planningkit.DateRuleBindingVersion{
+	return planningcontract.DateRuleBindingVersion{
 		ConfigRevision:   form.revision,
 		RootRevision:     root.Revision,
 		PlanRevision:     plan.Revision,
@@ -104,37 +104,37 @@ func verifyCrossProjectDateRuleBindingEndpointTx(ctx context.Context, tx *sql.Tx
 }
 
 // LockPeerProjects implements planningkit.DateRuleBindingsWriter on Service.
-func (s *Service) LockPeerProjects(ctx context.Context, tx *sql.Tx, actor planningkit.Actor, projectID string, bindings []planningkit.CrossProjectDateRuleBinding) error {
+func (s *Service) LockPeerProjects(ctx context.Context, tx *sql.Tx, actor planningcontract.Actor, projectID string, bindings []planningcontract.CrossProjectDateRuleBinding) error {
 	return lockPeerProjectsTx(ctx, tx, actor, projectID, bindings)
 }
 
 // PersistBindings implements planningkit.DateRuleBindingsWriter on Service.
-func (s *Service) PersistBindings(ctx context.Context, tx *sql.Tx, actor planningkit.Actor, projectID string, revision int64, bindings []planningkit.CrossProjectDateRuleBinding) error {
+func (s *Service) PersistBindings(ctx context.Context, tx *sql.Tx, actor planningcontract.Actor, projectID string, revision int64, bindings []planningcontract.CrossProjectDateRuleBinding) error {
 	return persistDateRuleBindingsTx(ctx, tx, s.projectEvents, actor, projectID, revision, bindings)
 }
 
 // ProjectCrossProjectDateRuleBindings returns the caller's authorized view of
 // a project's cross-project date-rule default bindings and definition slots.
-func (s *Service) ProjectCrossProjectDateRuleBindings(ctx context.Context, actor planningkit.Actor, projectID string) (planningkit.ProjectCrossProjectDateRuleBindings, error) {
+func (s *Service) ProjectCrossProjectDateRuleBindings(ctx context.Context, actor planningcontract.Actor, projectID string) (planningcontract.ProjectCrossProjectDateRuleBindings, error) {
 	if actor.IsApplication() {
-		return planningkit.ProjectCrossProjectDateRuleBindings{}, applicationOperationForbidden()
+		return planningcontract.ProjectCrossProjectDateRuleBindings{}, applicationOperationForbidden()
 	}
 	if s.dateRuleBindings.VerifyEndpoint == nil {
-		return planningkit.ProjectCrossProjectDateRuleBindings{}, errors.New("planning date-rule bindings endpoint verifier is not configured")
+		return planningcontract.ProjectCrossProjectDateRuleBindings{}, errors.New("planning date-rule bindings endpoint verifier is not configured")
 	}
-	var result planningkit.ProjectCrossProjectDateRuleBindings
+	var result planningcontract.ProjectCrossProjectDateRuleBindings
 	err := s.tx.ReadOnly(ctx, func(tx *sql.Tx) error {
 		var err error
 		result, err = readProjectCrossProjectDateRuleBindingsTx(ctx, tx, actor, projectID, false)
 		if err != nil {
 			return err
 		}
-		active := make(map[planningkit.ProjectCrossProjectDateRuleSlot]bool, len(result.Slots))
+		active := make(map[planningcontract.ProjectCrossProjectDateRuleSlot]bool, len(result.Slots))
 		for _, slot := range result.Slots {
 			active[slot] = true
 		}
-		visible := make([]planningkit.CrossProjectDateRuleBinding, 0, len(result.Bindings))
-		availability := make(map[planningkit.CrossProjectPlanEndpoint]bool)
+		visible := make([]planningcontract.CrossProjectDateRuleBinding, 0, len(result.Bindings))
+		availability := make(map[planningcontract.CrossProjectPlanEndpoint]bool)
 		for _, binding := range result.Bindings {
 			slot := binding.Slot()
 			if !active[slot] {
@@ -144,7 +144,7 @@ func (s *Service) ProjectCrossProjectDateRuleBindings(ctx context.Context, actor
 			allowed, cached := availability[binding.CrossProjectPlanEndpoint]
 			if !cached {
 				_, verifyErr := s.dateRuleBindings.VerifyEndpoint(ctx, tx, actor, binding.CrossProjectPlanEndpoint, false)
-				if verifyErr != nil && !planningkit.IsProjectCrossProjectDateRuleBindingUnavailable(verifyErr) {
+				if verifyErr != nil && !planningcontract.IsProjectCrossProjectDateRuleBindingUnavailable(verifyErr) {
 					return verifyErr
 				}
 				allowed = verifyErr == nil
@@ -160,7 +160,7 @@ func (s *Service) ProjectCrossProjectDateRuleBindings(ctx context.Context, actor
 		return nil
 	})
 	if err != nil {
-		return planningkit.ProjectCrossProjectDateRuleBindings{}, err
+		return planningcontract.ProjectCrossProjectDateRuleBindings{}, err
 	}
 	return result, nil
 }
@@ -168,23 +168,23 @@ func (s *Service) ProjectCrossProjectDateRuleBindings(ctx context.Context, actor
 // ReplaceProjectCrossProjectDateRuleBindings validates, locks peer projects in
 // canonical order, verifies endpoints, and replaces a project's cross-project
 // date-rule default bindings atomically.
-func (s *Service) ReplaceProjectCrossProjectDateRuleBindings(ctx context.Context, actor planningkit.Actor, projectID string,
-	input planningkit.ReplaceProjectCrossProjectDateRuleBindingsInput,
-) (planningkit.ProjectCrossProjectDateRuleBindings, error) {
+func (s *Service) ReplaceProjectCrossProjectDateRuleBindings(ctx context.Context, actor planningcontract.Actor, projectID string,
+	input planningcontract.ReplaceProjectCrossProjectDateRuleBindingsInput,
+) (planningcontract.ProjectCrossProjectDateRuleBindings, error) {
 	if actor.IsApplication() {
-		return planningkit.ProjectCrossProjectDateRuleBindings{}, applicationOperationForbidden()
+		return planningcontract.ProjectCrossProjectDateRuleBindings{}, applicationOperationForbidden()
 	}
 	if input.ExpectedRevision < 0 || input.Bindings == nil || (input.ExpectedConfigRevision != nil && *input.ExpectedConfigRevision < 1) {
-		return planningkit.ProjectCrossProjectDateRuleBindings{}, errs.Invalid(planningkit.InvalidProjectCrossProjectDateRuleBindingsCode, "请提供有效的修订号及流程绑定列表")
+		return planningcontract.ProjectCrossProjectDateRuleBindings{}, errs.Invalid(planningcontract.InvalidProjectCrossProjectDateRuleBindingsCode, "请提供有效的修订号及流程绑定列表")
 	}
-	bindings, err := planningkit.NormalizeCrossProjectDateRuleBindings(projectID, input.Bindings)
+	bindings, err := planningcontract.NormalizeCrossProjectDateRuleBindings(projectID, input.Bindings)
 	if err != nil {
-		return planningkit.ProjectCrossProjectDateRuleBindings{}, err
+		return planningcontract.ProjectCrossProjectDateRuleBindings{}, err
 	}
 	if s.dateRuleBindings.VerifyEndpoint == nil {
-		return planningkit.ProjectCrossProjectDateRuleBindings{}, errors.New("planning date-rule bindings endpoint verifier is not configured")
+		return planningcontract.ProjectCrossProjectDateRuleBindings{}, errors.New("planning date-rule bindings endpoint verifier is not configured")
 	}
-	var result planningkit.ProjectCrossProjectDateRuleBindings
+	var result planningcontract.ProjectCrossProjectDateRuleBindings
 	err = s.tx.ReadWrite(ctx, func(tx *sql.Tx) error {
 		// Check the local role before evaluating any peer provided in the request, then
 		// recheck it under the canonical project locks used by record and rule writes.
@@ -205,7 +205,7 @@ func (s *Service) ReplaceProjectCrossProjectDateRuleBindings(ctx context.Context
 		if input.ExpectedRevision != result.Revision {
 			return errs.Conflict("stale_project_cross_project_date_rule_bindings_revision", "项目日期规则绑定已更新，请刷新后重试")
 		}
-		if err := planningkit.ValidateCrossProjectDateRuleBindingSlots(bindings, result.Slots); err != nil {
+		if err := planningcontract.ValidateCrossProjectDateRuleBindingSlots(bindings, result.Slots); err != nil {
 			return err
 		}
 		if err := verifyDateRuleBindingEndpointsTx(ctx, tx, s.dateRuleBindings, actor, bindings, true); err != nil {
@@ -221,33 +221,33 @@ func (s *Service) ReplaceProjectCrossProjectDateRuleBindings(ctx context.Context
 		return nil
 	})
 	if err != nil {
-		return planningkit.ProjectCrossProjectDateRuleBindings{}, err
+		return planningcontract.ProjectCrossProjectDateRuleBindings{}, err
 	}
 	return result, nil
 }
 
-func readProjectCrossProjectDateRuleBindingsTx(ctx context.Context, tx *sql.Tx, actor planningkit.Actor, projectID string, write bool) (planningkit.ProjectCrossProjectDateRuleBindings, error) {
+func readProjectCrossProjectDateRuleBindingsTx(ctx context.Context, tx *sql.Tx, actor planningcontract.Actor, projectID string, write bool) (planningcontract.ProjectCrossProjectDateRuleBindings, error) {
 	configRevision, err := requireConfigAdminTx(ctx, tx, actor, projectID, write)
 	if err != nil {
-		return planningkit.ProjectCrossProjectDateRuleBindings{}, err
+		return planningcontract.ProjectCrossProjectDateRuleBindings{}, err
 	}
 	result, err := loadProjectCrossProjectDateRuleBindingsTx(ctx, tx, actor.TenantID(), projectID)
 	if err != nil {
-		return planningkit.ProjectCrossProjectDateRuleBindings{}, err
+		return planningcontract.ProjectCrossProjectDateRuleBindings{}, err
 	}
 	result.ConfigRevision = configRevision
 	slots, err := loadProjectCrossProjectDateRuleSlotsTx(ctx, tx, actor.TenantID(), projectID, configRevision)
 	if err != nil {
-		return planningkit.ProjectCrossProjectDateRuleBindings{}, err
+		return planningcontract.ProjectCrossProjectDateRuleBindings{}, err
 	}
 	result.Slots = slots
 	return result, nil
 }
 
-func loadProjectCrossProjectDateRuleBindingsTx(ctx context.Context, tx *sql.Tx, tenantID, projectID string) (planningkit.ProjectCrossProjectDateRuleBindings, error) {
-	result := planningkit.ProjectCrossProjectDateRuleBindings{
-		Bindings: []planningkit.CrossProjectDateRuleBinding{},
-		Slots:    []planningkit.ProjectCrossProjectDateRuleSlot{},
+func loadProjectCrossProjectDateRuleBindingsTx(ctx context.Context, tx *sql.Tx, tenantID, projectID string) (planningcontract.ProjectCrossProjectDateRuleBindings, error) {
+	result := planningcontract.ProjectCrossProjectDateRuleBindings{
+		Bindings: []planningcontract.CrossProjectDateRuleBinding{},
+		Slots:    []planningcontract.ProjectCrossProjectDateRuleSlot{},
 	}
 	var data []byte
 	err := tx.QueryRowContext(ctx, `SELECT revision, bindings FROM project_cross_project_date_rule_bindings WHERE (tenant_id, project_id)=($1,$2)`, tenantID, projectID).Scan(&result.Revision, &data)
@@ -255,16 +255,16 @@ func loadProjectCrossProjectDateRuleBindingsTx(ctx context.Context, tx *sql.Tx, 
 		return result, nil
 	}
 	if err != nil {
-		return planningkit.ProjectCrossProjectDateRuleBindings{}, err
+		return planningcontract.ProjectCrossProjectDateRuleBindings{}, err
 	}
 	if err := json.Unmarshal(data, &result.Bindings); err != nil {
-		return planningkit.ProjectCrossProjectDateRuleBindings{}, err
+		return planningcontract.ProjectCrossProjectDateRuleBindings{}, err
 	}
 	result.Bindings = sliceOrEmpty(result.Bindings)
 	return result, nil
 }
 
-func loadProjectCrossProjectDateRuleSlotsTx(ctx context.Context, tx *sql.Tx, tenantID, projectID string, configRevision int64) ([]planningkit.ProjectCrossProjectDateRuleSlot, error) {
+func loadProjectCrossProjectDateRuleSlotsTx(ctx context.Context, tx *sql.Tx, tenantID, projectID string, configRevision int64) ([]planningcontract.ProjectCrossProjectDateRuleSlot, error) {
 	var snapshot []byte
 	err := tx.QueryRowContext(ctx, `SELECT definition FROM project_config_revisions
 		WHERE (tenant_id, project_id, revision) = ($1, $2, $3)`, tenantID, projectID, configRevision).Scan(&snapshot)
@@ -287,19 +287,19 @@ func loadProjectCrossProjectDateRuleSlotsTx(ctx context.Context, tx *sql.Tx, ten
 	if err := json.Unmarshal(snapshot, &definition); err != nil {
 		return nil, err
 	}
-	keys := make(map[planningkit.ProjectCrossProjectDateRuleSlot]bool)
+	keys := make(map[planningcontract.ProjectCrossProjectDateRuleSlot]bool)
 	for _, workflow := range definition.Workflows {
 		if workflow.NodeFlow == nil {
 			continue
 		}
 		for _, preset := range workflow.NodeFlow.CrossProjectDateRulePresets {
-			keys[planningkit.ProjectCrossProjectDateRuleSlot{WorkflowID: workflow.ID, Key: preset.PeerKey}] = true
+			keys[planningcontract.ProjectCrossProjectDateRuleSlot{WorkflowID: workflow.ID, Key: preset.PeerKey}] = true
 		}
 	}
-	return sliceOrEmpty(slices.SortedFunc(maps.Keys(keys), planningkit.CompareCrossProjectDateRuleSlots)), nil
+	return sliceOrEmpty(slices.SortedFunc(maps.Keys(keys), planningcontract.CompareCrossProjectDateRuleSlots)), nil
 }
 
-func lockPeerProjectsTx(ctx context.Context, tx *sql.Tx, actor planningkit.Actor, projectID string, bindings []planningkit.CrossProjectDateRuleBinding) error {
+func lockPeerProjectsTx(ctx context.Context, tx *sql.Tx, actor planningcontract.Actor, projectID string, bindings []planningcontract.CrossProjectDateRuleBinding) error {
 	projects := make(map[string]bool)
 	if projectID != "" {
 		projects[projectID] = true
@@ -311,11 +311,11 @@ func lockPeerProjectsTx(ctx context.Context, tx *sql.Tx, actor planningkit.Actor
 		return nil
 	}
 	if actor.IsApplication() {
-		return planningkit.ProjectCrossProjectDateRuleBindingUnavailable()
+		return planningcontract.ProjectCrossProjectDateRuleBindingUnavailable()
 	}
 	if err := lockTenantDirectoryTx(ctx, tx, actor.TenantID(), false); err != nil {
-		if planningkit.IsProjectCrossProjectDateRuleBindingUnavailable(err) {
-			return planningkit.ProjectCrossProjectDateRuleBindingUnavailable()
+		if planningcontract.IsProjectCrossProjectDateRuleBindingUnavailable(err) {
+			return planningcontract.ProjectCrossProjectDateRuleBindingUnavailable()
 		}
 		return err
 	}
@@ -323,30 +323,30 @@ func lockPeerProjectsTx(ctx context.Context, tx *sql.Tx, actor planningkit.Actor
 	for _, id := range projectIDs {
 		revision, _, err := projectAccessWithRoleTx(ctx, tx, actor, id, true)
 		if err != nil {
-			if planningkit.IsProjectCrossProjectDateRuleBindingUnavailable(err) {
-				return planningkit.ProjectCrossProjectDateRuleBindingUnavailable()
+			if planningcontract.IsProjectCrossProjectDateRuleBindingUnavailable(err) {
+				return planningcontract.ProjectCrossProjectDateRuleBindingUnavailable()
 			}
 			return err
 		}
 		if revision == 0 {
-			return planningkit.ProjectCrossProjectDateRuleBindingUnavailable()
+			return planningcontract.ProjectCrossProjectDateRuleBindingUnavailable()
 		}
 	}
 	return nil
 }
 
-func verifyDateRuleBindingEndpointsTx(ctx context.Context, tx *sql.Tx, collaborators planningkit.DateRuleBindingsCollaborators, actor planningkit.Actor,
-	bindings []planningkit.CrossProjectDateRuleBinding, write bool,
+func verifyDateRuleBindingEndpointsTx(ctx context.Context, tx *sql.Tx, collaborators planningcontract.DateRuleBindingsCollaborators, actor planningcontract.Actor,
+	bindings []planningcontract.CrossProjectDateRuleBinding, write bool,
 ) error {
-	seen := make(map[planningkit.CrossProjectPlanEndpoint]bool, len(bindings))
+	seen := make(map[planningcontract.CrossProjectPlanEndpoint]bool, len(bindings))
 	for _, binding := range bindings {
 		ref := binding.CrossProjectPlanEndpoint
 		if seen[ref] {
 			continue
 		}
 		if _, err := collaborators.VerifyEndpoint(ctx, tx, actor, ref, write); err != nil {
-			if planningkit.IsProjectCrossProjectDateRuleBindingUnavailable(err) {
-				return planningkit.ProjectCrossProjectDateRuleBindingUnavailable()
+			if planningcontract.IsProjectCrossProjectDateRuleBindingUnavailable(err) {
+				return planningcontract.ProjectCrossProjectDateRuleBindingUnavailable()
 			}
 			return err
 		}
@@ -355,8 +355,8 @@ func verifyDateRuleBindingEndpointsTx(ctx context.Context, tx *sql.Tx, collabora
 	return nil
 }
 
-func persistDateRuleBindingsTx(ctx context.Context, tx *sql.Tx, events planningkit.ProjectEventWriter, actor planningkit.Actor, projectID string,
-	revision int64, bindings []planningkit.CrossProjectDateRuleBinding,
+func persistDateRuleBindingsTx(ctx context.Context, tx *sql.Tx, events planningcontract.ProjectEventWriter, actor planningcontract.Actor, projectID string,
+	revision int64, bindings []planningcontract.CrossProjectDateRuleBinding,
 ) error {
 	if events == nil {
 		return errors.New("planning project event writer is not configured")

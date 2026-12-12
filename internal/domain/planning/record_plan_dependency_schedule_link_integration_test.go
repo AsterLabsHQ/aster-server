@@ -4,13 +4,13 @@ import (
 	"net/http"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/planning"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestRecordPlanDependencyScheduleLinkOnPostgres(t *testing.T) {
@@ -26,9 +26,9 @@ func TestRecordPlanDependencyScheduleLinkOnPostgres(t *testing.T) {
 	project, err := repo.Definition.CreateProject(ctx, definitionActorForTest(actor), configmodel.CreateProjectInput{
 		Name: "流程和排期独立配置", SpaceID: space.ID, TemplateID: release.ID, TemplateRevision: release.Revision})
 	must(t, err)
-	create := func(typ, owner, title string) workitemkit.Record {
+	create := func(typ, owner, title string) workitemcontract.Record {
 		t.Helper()
-		row, err := repo.WorkItems.CreateRecord(ctx, workItemActor(actor), project.ID, workitemkit.CreateWorkItemInput{TypeID: typ, OwnerID: owner, Title: title}, "")
+		row, err := repo.WorkItems.CreateRecord(ctx, workItemActor(actor), project.ID, workitemcontract.CreateWorkItemInput{TypeID: typ, OwnerID: owner, Title: title}, "")
 		must(t, err)
 		return row
 	}
@@ -37,7 +37,7 @@ func TestRecordPlanDependencyScheduleLinkOnPostgres(t *testing.T) {
 	taskTarget := create("linked-task", root.ID, "任务依赖后续")
 	mixedTarget := create("linked-task", root.ID, "节点依赖后续")
 	nodeID := "node:" + root.ID + ":build"
-	rowID := func(record workitemkit.Record) string { return "record:" + record.ID }
+	rowID := func(record workitemcontract.Record) string { return "record:" + record.ID }
 	const fs, ff = "finish_to_start", "finish_to_finish"
 	linked, unlinked := true, false
 	setTask := func(kind string, link *bool) int64 {
@@ -92,11 +92,11 @@ func TestRecordPlanDependencyScheduleLinkOnPostgres(t *testing.T) {
 	assertProjected(false, false)
 
 	started, done := "in_progress", "done"
-	_, err = repo.WorkItems.UpdateRecord(ctx, workItemActor(actor), project.ID, taskTarget.ID, workitemkit.UpdateRecordTxInput{Revision: taskTarget.Revision, Status: &started})
+	_, err = repo.WorkItems.UpdateRecord(ctx, workItemActor(actor), project.ID, taskTarget.ID, workitemcontract.UpdateRecordTxInput{Revision: taskTarget.Revision, Status: &started})
 	requireDomainError(t, err, http.StatusConflict, "task_predecessors_incomplete")
-	mixedTarget, err = repo.WorkItems.UpdateRecord(ctx, workItemActor(actor), project.ID, mixedTarget.ID, workitemkit.UpdateRecordTxInput{Revision: mixedTarget.Revision, Status: &started})
+	mixedTarget, err = repo.WorkItems.UpdateRecord(ctx, workItemActor(actor), project.ID, mixedTarget.ID, workitemcontract.UpdateRecordTxInput{Revision: mixedTarget.Revision, Status: &started})
 	must(t, err)
-	_, err = repo.WorkItems.UpdateRecord(ctx, workItemActor(actor), project.ID, mixedTarget.ID, workitemkit.UpdateRecordTxInput{Revision: mixedTarget.Revision, Status: &done})
+	_, err = repo.WorkItems.UpdateRecord(ctx, workItemActor(actor), project.ID, mixedTarget.ID, workitemcontract.UpdateRecordTxInput{Revision: mixedTarget.Revision, Status: &done})
 	requireDomainError(t, err, http.StatusConflict, "plan_activity_predecessors_incomplete_for_finish")
 
 	input := planning.RecordPlanScheduleInput{AnchorDate: "2026-12-07", Direction: "forward"}

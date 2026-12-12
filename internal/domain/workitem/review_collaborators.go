@@ -7,36 +7,36 @@ import (
 	"errors"
 	"slices"
 
-	"ones.local/backend/internal/authz"
-	"ones.local/backend/internal/authzread"
-	"ones.local/backend/internal/authzsql"
-	"ones.local/backend/internal/definitionkit/configmodel"
-	"ones.local/backend/internal/eventkit"
-	"ones.local/backend/internal/reviewkit"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/contracts/reviewcontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/authz"
+	"ones.local/backend/internal/kernel/authzread"
+	"ones.local/backend/internal/kernel/authzsql"
+	"ones.local/backend/internal/kernel/configmodel"
+	"ones.local/backend/internal/kernel/events"
 )
 
 // ReviewCollaborators binds review domain commands and reads directly to this
 // workitem Service's project locks, node review authority, work-item creation,
 // deliverable hooks, and event rules.
-func (s *Service) ReviewCollaborators() reviewkit.Collaborators {
-	return reviewkit.Collaborators{
+func (s *Service) ReviewCollaborators() reviewcontract.Collaborators {
+	return reviewcontract.Collaborators{
 		WithEventHooks: func(ctx context.Context) context.Context {
-			ctx = workitemkit.WithWriter(ctx, s.Writer())
+			ctx = workitemcontract.WithWriter(ctx, s.Writer())
 			if s.reviewWriter.HasOpenReviewIssues != nil || s.reviewWriter.ClosedIssueSources != nil || s.reviewWriter.MoveReviewIssueGates != nil {
-				ctx = reviewkit.WithWriter(ctx, s.reviewWriter)
+				ctx = reviewcontract.WithWriter(ctx, s.reviewWriter)
 			}
 			return ctx
 		},
-		NormalizeTitle:               workitemkit.NormalizeTitle,
-		NormalizeAssignees:           workitemkit.NormalizeAssignees,
+		NormalizeTitle:               workitemcontract.NormalizeTitle,
+		NormalizeAssignees:           workitemcontract.NormalizeAssignees,
 		BeginCompleteReviewNodeWrite: s.beginCompleteReviewNodeWriteTx,
 		BeginReviewIssueWrite:        s.beginReviewIssueWriteTx,
 		AuthorizeReviewIssueRead:     s.authorizeReviewIssueReadTx,
 	}
 }
 
-func reviewActor(actor reviewkit.Actor) (Actor, error) {
+func reviewActor(actor reviewcontract.Actor) (Actor, error) {
 	switch actor.Kind() {
 	case authz.Member:
 		return Actor{Subject: actor.Subject, RequestID: actor.RequestID}, nil
@@ -66,48 +66,48 @@ type recordReviewNodeScope struct {
 	sharedProject      bool
 }
 
-func (s *Service) beginCompleteReviewNodeWriteTx(ctx context.Context, tx *sql.Tx, actor reviewkit.Actor,
-	projectID, recordID, nodeID string, attempt int, purpose reviewkit.RevisionPurpose,
-) (reviewkit.ReviewNodeWriteScope, error) {
+func (s *Service) beginCompleteReviewNodeWriteTx(ctx context.Context, tx *sql.Tx, actor reviewcontract.Actor,
+	projectID, recordID, nodeID string, attempt int, purpose reviewcontract.RevisionPurpose,
+) (reviewcontract.ReviewNodeWriteScope, error) {
 	workItemActor, err := reviewActor(actor)
 	if err != nil {
-		return reviewkit.ReviewNodeWriteScope{}, err
+		return reviewcontract.ReviewNodeWriteScope{}, err
 	}
 	denied := recordLifecycleTopologyAuthorityRequired()
-	if purpose == reviewkit.RevisionPurposeAdd {
+	if purpose == reviewcontract.RevisionPurposeAdd {
 		denied = reviewElementAddAuthorityRequired()
 	}
 	if err := requireCompleteProjectTenantAdmin(ctx, tx, workItemActor, true, denied); err != nil {
-		return reviewkit.ReviewNodeWriteScope{}, err
+		return reviewcontract.ReviewNodeWriteScope{}, err
 	}
 	revision, err := requireCompleteProjectAdmin(ctx, tx, workItemActor, projectID, true, denied)
 	if err != nil {
-		return reviewkit.ReviewNodeWriteScope{}, err
+		return reviewcontract.ReviewNodeWriteScope{}, err
 	}
 	access := newRecordAccess(tx, workItemActor, projectID)
 	access.admin, access.writing = true, true
 	if err := access.lockOrdinaryRecordWrite(ctx, recordID); err != nil {
-		return reviewkit.ReviewNodeWriteScope{}, err
+		return reviewcontract.ReviewNodeWriteScope{}, err
 	}
 	scope, flow, err := s.prepareReviewNodeWrite(ctx, access, recordID, nodeID, attempt, recordNodeRevisionPurpose(purpose))
 	if err != nil {
-		return reviewkit.ReviewNodeWriteScope{}, err
+		return reviewcontract.ReviewNodeWriteScope{}, err
 	}
 	return s.bindReviewNodeWriteScope(scope, flow, revision), nil
 }
 
-func (s *Service) beginReviewIssueWriteTx(ctx context.Context, tx *sql.Tx, actor reviewkit.Actor,
+func (s *Service) beginReviewIssueWriteTx(ctx context.Context, tx *sql.Tx, actor reviewcontract.Actor,
 	projectID, recordID, nodeID string, attempt int, shared bool,
-) (reviewkit.ReviewNodeWriteScope, error) {
+) (reviewcontract.ReviewNodeWriteScope, error) {
 	workItemActor, err := reviewActor(actor)
 	if err != nil {
-		return reviewkit.ReviewNodeWriteScope{}, err
+		return reviewcontract.ReviewNodeWriteScope{}, err
 	}
 	if err := lockTenantDirectory(ctx, tx, workItemActor.TenantID(), false); err != nil {
-		return reviewkit.ReviewNodeWriteScope{}, err
+		return reviewcontract.ReviewNodeWriteScope{}, err
 	}
 	if err := authzread.ShareMemberIdentities(ctx, tx, workItemActor.TenantID(), workItemActor.MemberID()); err != nil {
-		return reviewkit.ReviewNodeWriteScope{}, err
+		return reviewcontract.ReviewNodeWriteScope{}, err
 	}
 	var revision int64
 	if shared {
@@ -116,23 +116,23 @@ func (s *Service) beginReviewIssueWriteTx(ctx context.Context, tx *sql.Tx, actor
 		revision, err = projectRevisionForScope(ctx, tx, workItemActor, projectID, "", true)
 	}
 	if err != nil {
-		return reviewkit.ReviewNodeWriteScope{}, err
+		return reviewcontract.ReviewNodeWriteScope{}, err
 	}
 	if revision == 0 {
-		return reviewkit.ReviewNodeWriteScope{}, conflict("project_unpublished", "项目配置尚未发布")
+		return reviewcontract.ReviewNodeWriteScope{}, conflict("project_unpublished", "项目配置尚未发布")
 	}
 	access, err := loadRecordWriteAccess(ctx, tx, workItemActor, projectID)
 	if err != nil {
-		return reviewkit.ReviewNodeWriteScope{}, err
+		return reviewcontract.ReviewNodeWriteScope{}, err
 	}
 	// Node completion obtains the same source row before inspecting the
 	// review gate. Recheck current visibility and node state after waiting.
 	if err := access.lockOrdinaryRecordWrite(ctx, recordID); err != nil {
-		return reviewkit.ReviewNodeWriteScope{}, err
+		return reviewcontract.ReviewNodeWriteScope{}, err
 	}
 	scope, flow, err := s.prepareReviewNodeWrite(ctx, access, recordID, nodeID, attempt, recordNodeReviewIssueRevision)
 	if err != nil {
-		return reviewkit.ReviewNodeWriteScope{}, err
+		return reviewcontract.ReviewNodeWriteScope{}, err
 	}
 	scope.sharedProject = shared
 	return s.bindReviewNodeWriteScope(scope, flow, revision), nil
@@ -170,7 +170,7 @@ func (s *Service) prepareReviewNodeWrite(ctx context.Context, access recordAcces
 		return scope, recordFlowSnapshot{}, conflict("node_not_active", "只有进行中的节点可执行评审操作")
 	}
 	scope = recordReviewNodeScope{service: s, recordAccess: access, source: record, node: node, attempt: attempt, purpose: purpose}
-	err = tx.QueryRowContext(ctx, `SELECT r.flow_config_revision,`+workitemkit.RecordWorkflowEpochForRecordSQL+`
+	err = tx.QueryRowContext(ctx, `SELECT r.flow_config_revision,`+workitemcontract.RecordWorkflowEpochForRecordSQL+`
 		FROM records r WHERE (r.tenant_id,r.project_id,r.id)=($1,$2,$3)`,
 		tenantID, projectID, recordID).Scan(&scope.flowConfigRevision, &scope.workflowEpoch)
 	return scope, flow, err
@@ -211,16 +211,16 @@ func (access recordAccess) requireReviewNodeAuthority(ctx context.Context, recor
 	return forbidden("review_element_action_forbidden", "只有节点负责人、指定流程角色或项目管理员可调整评审要素")
 }
 
-func (s *Service) bindReviewNodeWriteScope(scope recordReviewNodeScope, flow recordFlowSnapshot, projectRevision int64) reviewkit.ReviewNodeWriteScope {
+func (s *Service) bindReviewNodeWriteScope(scope recordReviewNodeScope, flow recordFlowSnapshot, projectRevision int64) reviewcontract.ReviewNodeWriteScope {
 	tx, actor, tenantID, projectID := scope.tx, scope.actor, scope.actor.TenantID(), scope.projectID
-	var issueConfig *reviewkit.ReviewIssueConfig
+	var issueConfig *reviewcontract.ReviewIssueConfig
 	if scope.node.Issues != nil {
-		issueConfig = &reviewkit.ReviewIssueConfig{
+		issueConfig = &reviewcontract.ReviewIssueConfig{
 			TypeID:     scope.node.Issues.TypeID,
 			RelationID: scope.node.Issues.RelationID,
 		}
 	}
-	return reviewkit.ReviewNodeWriteScope{
+	return reviewcontract.ReviewNodeWriteScope{
 		SourceID:           scope.source.ID,
 		SourceTypeID:       scope.source.TypeID,
 		SourceWorkflowID:   scope.source.WorkflowID,
@@ -239,21 +239,21 @@ func (s *Service) bindReviewNodeWriteScope(scope recordReviewNodeScope, flow rec
 			}
 			return scope.checkRecordVisibility(ctx, targetID, lifecycle)
 		},
-		RequireReviewRevision: func(ctx context.Context, expected reviewkit.RecordNodeRevision) error {
+		RequireReviewRevision: func(ctx context.Context, expected reviewcontract.RecordNodeRevision) error {
 			request := nodeReviewRevisionRequest(scope.node.ID, scope.attempt, scope.purpose)
 			return scope.requireRecordNodeRevision(ctx, scope.source, request, expected)
 		},
-		CurrentReviewRevision: func(ctx context.Context) (reviewkit.RecordNodeRevision, error) {
+		CurrentReviewRevision: func(ctx context.Context) (reviewcontract.RecordNodeRevision, error) {
 			request := nodeReviewRevisionRequest(scope.node.ID, scope.attempt, scope.purpose)
 			revisions, err := scope.loadRecordNodeRevisions(ctx, scope.source, []recordNodeRevisionRequest{request})
 			return revisions[request.recordNodeRevisionKey], err
 		},
-		PrepareTrimDeliverable: func(ctx context.Context, deliverableID string) (reviewkit.PreparedReviewElementTrim, error) {
+		PrepareTrimDeliverable: func(ctx context.Context, deliverableID string) (reviewcontract.PreparedReviewElementTrim, error) {
 			child, err := findFullRecordIncludingArchived(ctx, tx, tenantID, projectID, deliverableID)
 			if err != nil {
-				return reviewkit.PreparedReviewElementTrim{}, err
+				return reviewcontract.PreparedReviewElementTrim{}, err
 			}
-			return reviewkit.PreparedReviewElementTrim{
+			return reviewcontract.PreparedReviewElementTrim{
 				TrimBinding: func(ctx context.Context) error {
 					if trim := s.planningHooks.PlanDeliverableAndSchedule.TrimReviewElementDeliverableBinding; trim != nil {
 						return trim(ctx, tx, tenantID, projectID, deliverableID, scope.attempt)
@@ -269,16 +269,16 @@ func (s *Service) bindReviewNodeWriteScope(scope recordReviewNodeScope, flow rec
 				},
 			}, nil
 		},
-		PrepareAddReviewElement: func(ctx context.Context, elementKey string) (reviewkit.PreparedReviewElementAdd, error) {
+		PrepareAddReviewElement: func(ctx context.Context, elementKey string) (reviewcontract.PreparedReviewElementAdd, error) {
 			prepare := s.planningHooks.PlanDeliverableAndSchedule.PrepareAddReviewElementDeliverable
 			if prepare == nil {
-				return reviewkit.PreparedReviewElementAdd{}, missing("review_element_not_found", "当前工作流版本中没有可用的共享评审要素")
+				return reviewcontract.PreparedReviewElementAdd{}, missing("review_element_not_found", "当前工作流版本中没有可用的共享评审要素")
 			}
 			create, err := prepare(ctx, tx, actor, projectID, scope.admin, scope.writing, scope.source, scope.flowConfigRevision, scope.workflowEpoch, scope.node, elementKey)
 			if err != nil {
-				return reviewkit.PreparedReviewElementAdd{}, err
+				return reviewcontract.PreparedReviewElementAdd{}, err
 			}
-			return reviewkit.PreparedReviewElementAdd{CreateDeliverable: create}, nil
+			return reviewcontract.PreparedReviewElementAdd{CreateDeliverable: create}, nil
 		},
 		FinalizeReviewElementWrite: func(ctx context.Context, eventType, deliverableID string) (json.RawMessage, error) {
 			source := scope.source
@@ -309,17 +309,17 @@ func (s *Service) bindReviewNodeWriteScope(scope recordReviewNodeScope, flow rec
 			}
 			return json.Marshal(projected)
 		},
-		PrepareIssueRecord: func(ctx context.Context, input reviewkit.CreateIssueRecordInput) (reviewkit.PreparedReviewIssueRecord, error) {
+		PrepareIssueRecord: func(ctx context.Context, input reviewcontract.CreateIssueRecordInput) (reviewcontract.PreparedReviewIssueRecord, error) {
 			createInput := CreateWorkItemInput{
 				TypeID: input.TypeID, Title: input.Title, Values: input.Values, AssigneeIDs: input.AssigneeIDs,
 				InitialLinks: []CreateRecordInitialLink{{RelationID: input.RelationID, Direction: input.Direction, RecordID: scope.source.ID}},
 			}
 			creation, err := s.prepareRecordCreation(ctx, tx, scope.recordAccess, actor, projectID, projectRevision, createInput, recordCreationOptions{}, true)
 			if err != nil {
-				return reviewkit.PreparedReviewIssueRecord{}, err
+				return reviewcontract.PreparedReviewIssueRecord{}, err
 			}
 			if creation.isTask {
-				return reviewkit.PreparedReviewIssueRecord{}, conflict("review_issue_type_unavailable", "评审问题类型已不可用于独立工作项")
+				return reviewcontract.PreparedReviewIssueRecord{}, conflict("review_issue_type_unavailable", "评审问题类型已不可用于独立工作项")
 			}
 			if scope.sharedProject {
 				// The new issue can seed reconciliation of its existing review
@@ -327,15 +327,15 @@ func (s *Service) bindReviewNodeWriteScope(scope recordReviewNodeScope, flow rec
 				if slices.ContainsFunc(flow.NodeFlow.Nodes, func(node configmodel.ProjectWorkflowNode) bool {
 					return node.AutoCompleteOnDeliverables
 				}) {
-					return reviewkit.PreparedReviewIssueRecord{}, reviewkit.ErrReviewIssueNeedsExclusiveProject
+					return reviewcontract.PreparedReviewIssueRecord{}, reviewcontract.ErrReviewIssueNeedsExclusiveProject
 				}
 				if err := scope.requireLocalReviewIssue(ctx, creation, projectRevision, input.RelationID); err != nil {
-					return reviewkit.PreparedReviewIssueRecord{}, err
+					return reviewcontract.PreparedReviewIssueRecord{}, err
 				}
 			}
 			var staged recordCreation
 			var initialLinks []Link
-			return reviewkit.PreparedReviewIssueRecord{
+			return reviewcontract.PreparedReviewIssueRecord{
 				StageRecordAndLinks: func(ctx context.Context) (string, error) {
 					var err error
 					staged, err = s.stagePreparedRecordCreation(ctx, tx, scope.recordAccess, actor, projectID, projectRevision, createInput, recordCreationOptions{}, creation)
@@ -358,7 +358,7 @@ func (s *Service) bindReviewNodeWriteScope(scope recordReviewNodeScope, flow rec
 					if err != nil {
 						return err
 					}
-					if err := s.appendProjectEvent(ctx, tx, actor, projectID, eventkit.RecordReviewIssueRaisedEvent, recordResource(source), recordReviewIssueEventData{
+					if err := s.appendProjectEvent(ctx, tx, actor, projectID, events.RecordReviewIssueRaisedEvent, recordResource(source), recordReviewIssueEventData{
 						WorkflowID: source.WorkflowID, NodeID: scope.node.ID, IssueRecordID: staged.Record.ID,
 					}); err != nil {
 						return err
@@ -373,11 +373,11 @@ func (s *Service) bindReviewNodeWriteScope(scope recordReviewNodeScope, flow rec
 
 func (scope recordReviewNodeScope) requireLocalReviewIssue(ctx context.Context, creation recordCreation, projectRevision int64, relationID string) error {
 	if creation.flow == nil || creation.flow.NodeFlow != nil {
-		return reviewkit.ErrReviewIssueNeedsExclusiveProject
+		return reviewcontract.ErrReviewIssueNeedsExclusiveProject
 	}
 	if err := fenceRelatedFieldAudience(ctx, scope.recordAccess); err != nil {
 		if errors.Is(err, errFieldsRequireExclusiveProject) {
-			return reviewkit.ErrReviewIssueNeedsExclusiveProject
+			return reviewcontract.ErrReviewIssueNeedsExclusiveProject
 		}
 		return err
 	}
@@ -388,33 +388,33 @@ func (scope recordReviewNodeScope) requireLocalReviewIssue(ctx context.Context, 
 		return err
 	}
 	if hierarchy {
-		return reviewkit.ErrReviewIssueNeedsExclusiveProject
+		return reviewcontract.ErrReviewIssueNeedsExclusiveProject
 	}
 	shared, err := canShareRecordCreationProjectTx(ctx, scope.tx, scope.actor.TenantID(), scope.projectID, projectRevision, creation.TypeID, true)
 	if err == nil && !shared {
-		return reviewkit.ErrReviewIssueNeedsExclusiveProject
+		return reviewcontract.ErrReviewIssueNeedsExclusiveProject
 	}
 	return err
 }
 
-func (s *Service) authorizeReviewIssueReadTx(ctx context.Context, tx *sql.Tx, actor reviewkit.Actor,
+func (s *Service) authorizeReviewIssueReadTx(ctx context.Context, tx *sql.Tx, actor reviewcontract.Actor,
 	projectID, recordID string,
-) (reviewkit.ReviewIssueReadScope, error) {
+) (reviewcontract.ReviewIssueReadScope, error) {
 	workItemActor, err := reviewActor(actor)
 	if err != nil {
-		return reviewkit.ReviewIssueReadScope{}, err
+		return reviewcontract.ReviewIssueReadScope{}, err
 	}
 	access, revision, err := authorizeRecordResourceRead(ctx, tx, workItemActor, projectID, "review_issue.read")
 	if err != nil {
-		return reviewkit.ReviewIssueReadScope{}, err
+		return reviewcontract.ReviewIssueReadScope{}, err
 	}
 	if revision == 0 {
-		return reviewkit.ReviewIssueReadScope{}, conflict("project_unpublished", "项目尚未发布工作项配置")
+		return reviewcontract.ReviewIssueReadScope{}, conflict("project_unpublished", "项目尚未发布工作项配置")
 	}
 	if err := access.requireVisible(ctx, recordID); err != nil {
-		return reviewkit.ReviewIssueReadScope{}, err
+		return reviewcontract.ReviewIssueReadScope{}, err
 	}
-	return reviewkit.ReviewIssueReadScope{
+	return reviewcontract.ReviewIssueReadScope{
 		MemberID: access.memberID(),
 		Admin:    access.admin,
 		LoadCurrentNodeJSON: func(ctx context.Context, nodeID string) ([]byte, error) {

@@ -9,21 +9,21 @@ import (
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 
-	"ones.local/backend/internal/authz"
+	"ones.local/backend/internal/contracts/planningcontract"
 	domainplanning "ones.local/backend/internal/domain/planning"
-	"ones.local/backend/internal/planningkit"
+	"ones.local/backend/internal/kernel/authz"
 )
 
 // RecordPlanScheduleStore is the narrow domain interface for single-project and
 // cross-project smart scheduling, scope discovery, and undo routes.
 type RecordPlanScheduleStore interface {
-	DiscoverRecordPlanScheduleScope(ctx context.Context, actor planningkit.Actor, projectID, recordID string) (domainplanning.RecordPlanScheduleScope, error)
-	PreviewRecordPlanSchedule(ctx context.Context, actor planningkit.Actor, projectID, recordID string, input domainplanning.RecordPlanScheduleInput) (domainplanning.RecordPlanSchedulePreview, error)
-	ApplyRecordPlanSchedule(ctx context.Context, actor planningkit.Actor, projectID, recordID string, input domainplanning.ApplyRecordPlanScheduleInput) (domainplanning.RecordPlanScheduleApplyResult, error)
-	UndoRecordPlanSchedule(ctx context.Context, actor planningkit.Actor, projectID, recordID, applicationID string) (domainplanning.RecordPlanScheduleApplyResult, error)
-	PreviewCrossProjectPlanSchedule(ctx context.Context, actor planningkit.Actor, input domainplanning.CrossProjectPlanScheduleInput) (domainplanning.CrossProjectPlanSchedulePreview, error)
-	ApplyCrossProjectPlanSchedule(ctx context.Context, actor planningkit.Actor, input domainplanning.ApplyCrossProjectPlanScheduleInput) (domainplanning.CrossProjectPlanScheduleApplyResult, error)
-	UndoCrossProjectPlanSchedule(ctx context.Context, actor planningkit.Actor, applicationID string) (domainplanning.CrossProjectPlanScheduleApplyResult, error)
+	DiscoverRecordPlanScheduleScope(ctx context.Context, actor planningcontract.Actor, projectID, recordID string) (domainplanning.RecordPlanScheduleScope, error)
+	PreviewRecordPlanSchedule(ctx context.Context, actor planningcontract.Actor, projectID, recordID string, input domainplanning.RecordPlanScheduleInput) (domainplanning.RecordPlanSchedulePreview, error)
+	ApplyRecordPlanSchedule(ctx context.Context, actor planningcontract.Actor, projectID, recordID string, input domainplanning.ApplyRecordPlanScheduleInput) (domainplanning.RecordPlanScheduleApplyResult, error)
+	UndoRecordPlanSchedule(ctx context.Context, actor planningcontract.Actor, projectID, recordID, applicationID string) (domainplanning.RecordPlanScheduleApplyResult, error)
+	PreviewCrossProjectPlanSchedule(ctx context.Context, actor planningcontract.Actor, input domainplanning.CrossProjectPlanScheduleInput) (domainplanning.CrossProjectPlanSchedulePreview, error)
+	ApplyCrossProjectPlanSchedule(ctx context.Context, actor planningcontract.Actor, input domainplanning.ApplyCrossProjectPlanScheduleInput) (domainplanning.CrossProjectPlanScheduleApplyResult, error)
+	UndoCrossProjectPlanSchedule(ctx context.Context, actor planningcontract.Actor, applicationID string) (domainplanning.CrossProjectPlanScheduleApplyResult, error)
 }
 
 // ValidRecordPlanPreviewHash reports whether value is a canonical 64-char lowercase hex SHA-256 hash.
@@ -94,7 +94,7 @@ func (h *Handler) RecordPlanScheduleRoutes() []ActorRoute {
 	}
 }
 
-func (h *Handler) discoverRecordPlanScheduleScope(ctx kratoshttp.Context, actor planningkit.Actor) error {
+func (h *Handler) discoverRecordPlanScheduleScope(ctx kratoshttp.Context, actor planningcontract.Actor) error {
 	vars := ctx.Vars()
 	projectID, recordID := vars.Get("projectId"), vars.Get("recordId")
 	if !validIdentifier(projectID) || !validIdentifier(recordID) {
@@ -113,7 +113,7 @@ func (h *Handler) discoverRecordPlanScheduleScope(ctx kratoshttp.Context, actor 
 	return ctx.JSON(http.StatusOK, scope)
 }
 
-func (h *Handler) previewRecordPlanSchedule(ctx kratoshttp.Context, actor planningkit.Actor) error {
+func (h *Handler) previewRecordPlanSchedule(ctx kratoshttp.Context, actor planningcontract.Actor) error {
 	vars := ctx.Vars()
 	projectID, recordID := vars.Get("projectId"), vars.Get("recordId")
 	if !validIdentifier(projectID) || !validIdentifier(recordID) {
@@ -135,7 +135,7 @@ func (h *Handler) previewRecordPlanSchedule(ctx kratoshttp.Context, actor planni
 	return ctx.JSON(http.StatusOK, preview)
 }
 
-func (h *Handler) applyRecordPlanSchedule(ctx kratoshttp.Context, actor planningkit.Actor) error {
+func (h *Handler) applyRecordPlanSchedule(ctx kratoshttp.Context, actor planningcontract.Actor) error {
 	vars := ctx.Vars()
 	projectID, recordID := vars.Get("projectId"), vars.Get("recordId")
 	if !validIdentifier(projectID) || !validIdentifier(recordID) {
@@ -157,7 +157,7 @@ func (h *Handler) applyRecordPlanSchedule(ctx kratoshttp.Context, actor planning
 	return ctx.JSON(http.StatusOK, result)
 }
 
-func (h *Handler) undoRecordPlanSchedule(ctx kratoshttp.Context, actor planningkit.Actor) error {
+func (h *Handler) undoRecordPlanSchedule(ctx kratoshttp.Context, actor planningcontract.Actor) error {
 	vars := ctx.Vars()
 	projectID, recordID := vars.Get("projectId"), vars.Get("recordId")
 	if !validIdentifier(projectID) || !validIdentifier(recordID) {
@@ -264,11 +264,11 @@ func validRecordPlanDate(value string) bool {
 }
 
 type recordPlanScheduleChangeOriginJSON struct {
-	Date                     *string                       `json:"date"`
-	Workdays                 *int                          `json:"workdays"`
-	PlannedDuration          json.RawMessage               `json:"plannedDuration"`
-	Schedule                 json.RawMessage               `json:"schedule"`
-	ExpectedScheduleRevision *planningkit.ScheduleRevision `json:"expectedScheduleRevision"`
+	Date                     *string                            `json:"date"`
+	Workdays                 *int                               `json:"workdays"`
+	PlannedDuration          json.RawMessage                    `json:"plannedDuration"`
+	Schedule                 json.RawMessage                    `json:"schedule"`
+	ExpectedScheduleRevision *planningcontract.ScheduleRevision `json:"expectedScheduleRevision"`
 }
 
 func validateRecordPlanScheduleChangeJSON(raw []byte) error {

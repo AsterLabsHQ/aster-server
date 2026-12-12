@@ -10,13 +10,13 @@ import (
 	"net/http"
 	"slices"
 
-	"ones.local/backend/internal/planningkit"
+	"ones.local/backend/internal/contracts/planningcontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/platform/errs"
-	"ones.local/backend/internal/workitemkit"
 )
 
 type planActivityRevisionCoordinate struct {
-	target, peer          planningkit.PlanActivityEndpoint
+	target, peer          planningcontract.PlanActivityEndpoint
 	peerProject, peerRoot string
 	kind, stamp           string
 	peerAdmin             bool
@@ -29,7 +29,7 @@ func (edge planActivityRevisionCoordinate) isCrossProject() bool {
 type planActivityRevisionVisibility struct {
 	access     planAccess
 	localTasks map[string]bool
-	localNodes map[planningkit.PlanActivityEndpoint]bool
+	localNodes map[planningcontract.PlanActivityEndpoint]bool
 	remote     crossProjectPlanEndpointReader
 }
 
@@ -44,7 +44,7 @@ func (scope planActivityRevisionVisibility) admits(ctx context.Context, rootID s
 	if known, exists := scope.localNodes[edge.peer]; exists {
 		return known, nil
 	}
-	err := scope.access.requirePlanActivityEndpoints(ctx, rootID, []planningkit.PlanActivityEndpoint{edge.peer})
+	err := scope.access.requirePlanActivityEndpoints(ctx, rootID, []planningcontract.PlanActivityEndpoint{edge.peer})
 	var failure *errs.Error
 	if err != nil && (!errors.As(err, &failure) || failure.Status != http.StatusNotFound) {
 		return false, err
@@ -53,10 +53,10 @@ func (scope planActivityRevisionVisibility) admits(ctx context.Context, rootID s
 	return err == nil, nil
 }
 
-func (access planAccess) loadPlanActivityRevisions(ctx context.Context, rootID string, endpoints []planningkit.PlanActivityEndpoint,
+func (access planAccess) loadPlanActivityRevisions(ctx context.Context, rootID string, endpoints []planningcontract.PlanActivityEndpoint,
 	workItems map[string]WorkItemRevision,
-) (map[planningkit.PlanActivityEndpoint]PlanActivityRevision, error) {
-	result := make(map[planningkit.PlanActivityEndpoint]PlanActivityRevision, len(endpoints))
+) (map[planningcontract.PlanActivityEndpoint]PlanActivityRevision, error) {
+	result := make(map[planningcontract.PlanActivityEndpoint]PlanActivityRevision, len(endpoints))
 	if len(endpoints) == 0 {
 		return result, nil
 	}
@@ -68,7 +68,7 @@ func (access planAccess) loadPlanActivityRevisions(ctx context.Context, rootID s
 	}
 	if workItems == nil {
 		var err error
-		workItems, err = access.loadWorkItemRevisions(ctx, workitemkit.NormalizeRecordNodeRevisionIDs(ids), true)
+		workItems, err = access.loadWorkItemRevisions(ctx, workitemcontract.NormalizeRecordNodeRevisionIDs(ids), true)
 		if err != nil {
 			return nil, err
 		}
@@ -85,14 +85,14 @@ func (access planAccess) loadPlanActivityRevisions(ctx context.Context, rootID s
 			localTaskIDs = append(localTaskIDs, edge.peer.RecordID)
 		}
 	}
-	localTasks, err := readAccess.readablePlanTaskEndpoints(ctx, rootID, workitemkit.NormalizeRecordNodeRevisionIDs(localTaskIDs))
+	localTasks, err := readAccess.readablePlanTaskEndpoints(ctx, rootID, workitemcontract.NormalizeRecordNodeRevisionIDs(localTaskIDs))
 	if err != nil {
 		return nil, err
 	}
 	visibility := planActivityRevisionVisibility{
 		access:     readAccess,
 		localTasks: localTasks,
-		localNodes: make(map[planningkit.PlanActivityEndpoint]bool),
+		localNodes: make(map[planningcontract.PlanActivityEndpoint]bool),
 		remote: crossProjectPlanEndpointReader{
 			tx:         access.tx,
 			actor:      access.actor,
@@ -101,7 +101,7 @@ func (access planAccess) loadPlanActivityRevisions(ctx context.Context, rootID s
 			visibility: make(map[CrossProjectPlanEndpoint]bool),
 		},
 	}
-	visibleStamps := make(map[planningkit.PlanActivityEndpoint][]string, len(endpoints))
+	visibleStamps := make(map[planningcontract.PlanActivityEndpoint][]string, len(endpoints))
 	for _, edge := range edges {
 		allowed, err := visibility.admits(ctx, rootID, edge)
 		if err != nil {
@@ -195,12 +195,12 @@ func (access planAccess) planActivityRevisionCoordinates(ctx context.Context, ro
 	})
 }
 
-func (access planAccess) planActivityRevision(ctx context.Context, rootID string, endpoint planningkit.PlanActivityEndpoint) (PlanActivityRevision, error) {
-	revisions, err := access.loadPlanActivityRevisions(ctx, rootID, []planningkit.PlanActivityEndpoint{endpoint}, nil)
+func (access planAccess) planActivityRevision(ctx context.Context, rootID string, endpoint planningcontract.PlanActivityEndpoint) (PlanActivityRevision, error) {
+	revisions, err := access.loadPlanActivityRevisions(ctx, rootID, []planningcontract.PlanActivityEndpoint{endpoint}, nil)
 	return revisions[endpoint], err
 }
 
-func (access planAccess) requirePlanActivityRevision(ctx context.Context, rootID string, endpoint planningkit.PlanActivityEndpoint,
+func (access planAccess) requirePlanActivityRevision(ctx context.Context, rootID string, endpoint planningcontract.PlanActivityEndpoint,
 	expected PlanActivityRevision,
 ) error {
 	revision, err := access.planActivityRevision(ctx, rootID, endpoint)
@@ -215,7 +215,7 @@ func (access planAccess) requirePlanActivityRevision(ctx context.Context, rootID
 
 // RecordPlanActivityRevision computes the caller-scoped revision token of one plan activity.
 func (s *Service) RecordPlanActivityRevision(ctx context.Context, actor Actor, projectID, rootID, activityID string) (RecordPlanActivityRevisionResult, error) {
-	endpoint, valid := planningkit.ParseActivityEndpoint(activityID)
+	endpoint, valid := planningcontract.ParseActivityEndpoint(activityID)
 	if !valid || !validWorkItemID(rootID) {
 		return RecordPlanActivityRevisionResult{}, missingPlanActivityEndpoint()
 	}
@@ -236,7 +236,7 @@ func (s *Service) RecordPlanActivityRevision(ctx context.Context, actor Actor, p
 		if endpoint.NodeID == "" {
 			err = access.requirePlanTaskEndpoints(ctx, rootID, []string{endpoint.RecordID})
 		} else {
-			err = access.requirePlanActivityEndpoints(ctx, rootID, []planningkit.PlanActivityEndpoint{endpoint})
+			err = access.requirePlanActivityEndpoints(ctx, rootID, []planningcontract.PlanActivityEndpoint{endpoint})
 		}
 		if err != nil {
 			return err
@@ -253,13 +253,13 @@ func (s *Service) RecordPlanActivityRevision(ctx context.Context, actor Actor, p
 
 func projectRecordPlanPublicRevisions(ctx context.Context, access planAccess, rootID string, rows []RecordPlanRow) (WorkItemRevision, error) {
 	records := make([]string, 0, len(rows))
-	var targets []planningkit.PlanActivityEndpoint
+	var targets []planningcontract.PlanActivityEndpoint
 	for _, row := range rows {
 		if row.Kind == "work_item" || row.Kind == "task" {
 			records = append(records, row.RecordID)
 		}
 		if row.CanEditActivityDependencies || row.CanEditTaskDependencies {
-			targets = append(targets, planningkit.PlanActivityEndpoint{RecordID: row.RecordID, NodeID: row.NodeID})
+			targets = append(targets, planningcontract.PlanActivityEndpoint{RecordID: row.RecordID, NodeID: row.NodeID})
 		}
 	}
 	workItems, err := access.loadWorkItemRevisions(ctx, records, true)
@@ -278,7 +278,7 @@ func projectRecordPlanPublicRevisions(ctx context.Context, access planAccess, ro
 				return "", invisibleRecord()
 			}
 		}
-		row.ActivityRevision = activityRevisions[planningkit.PlanActivityEndpoint{RecordID: row.RecordID, NodeID: row.NodeID}]
+		row.ActivityRevision = activityRevisions[planningcontract.PlanActivityEndpoint{RecordID: row.RecordID, NodeID: row.NodeID}]
 	}
 	revision := workItems[rootID]
 	if !revision.Valid() {

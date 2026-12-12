@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"ones.local/backend/internal/authz"
-	"ones.local/backend/internal/planningkit"
+	"ones.local/backend/internal/contracts/planningcontract"
+	"ones.local/backend/internal/kernel/authz"
 )
 
 const personalPlanTestRecordRevision = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
@@ -17,9 +17,9 @@ const personalPlanTestRevision = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 
 type recordNodePersonalPlanTestStore struct {
 	testStore
-	actor  planningkit.Actor
+	actor  planningcontract.Actor
 	node   string
-	input  planningkit.UpdateRecordNodePersonalPlanInput
+	input  planningcontract.UpdateRecordNodePersonalPlanInput
 	reads  int
 	writes int
 }
@@ -28,17 +28,17 @@ func (s *recordNodePersonalPlanTestStore) ResolveApplicationToken(ctx context.Co
 	return (&applicationHTTPTestStore{}).ResolveApplicationToken(ctx, token)
 }
 
-func (s *recordNodePersonalPlanTestStore) GetRecordNodePersonalPlan(_ context.Context, actor planningkit.Actor, _, _, node string) (planningkit.RecordNodePersonalPlan, error) {
+func (s *recordNodePersonalPlanTestStore) GetRecordNodePersonalPlan(_ context.Context, actor planningcontract.Actor, _, _, node string) (planningcontract.RecordNodePersonalPlan, error) {
 	s.actor, s.node = actor, node
 	s.reads++
-	return planningkit.RecordNodePersonalPlan{Mode: planningkit.NodeScheduleModePerPerson, RecordRevision: personalPlanTestRecordRevision,
+	return planningcontract.RecordNodePersonalPlan{Mode: planningcontract.NodeScheduleModePerPerson, RecordRevision: personalPlanTestRecordRevision,
 		Revision: personalPlanTestRevision}, nil
 }
 
-func (s *recordNodePersonalPlanTestStore) UpdateRecordNodePersonalPlan(_ context.Context, actor planningkit.Actor, _, _, node string, input planningkit.UpdateRecordNodePersonalPlanInput) (planningkit.RecordNodePersonalPlan, error) {
+func (s *recordNodePersonalPlanTestStore) UpdateRecordNodePersonalPlan(_ context.Context, actor planningcontract.Actor, _, _, node string, input planningcontract.UpdateRecordNodePersonalPlanInput) (planningcontract.RecordNodePersonalPlan, error) {
 	s.actor, s.node, s.input = actor, node, input
 	s.writes++
-	return planningkit.RecordNodePersonalPlan{Mode: planningkit.NodeScheduleModePerPerson, RecordRevision: input.RecordRevision, Revision: input.Revision}, nil
+	return planningcontract.RecordNodePersonalPlan{Mode: planningcontract.NodeScheduleModePerPerson, RecordRevision: input.RecordRevision, Revision: input.Revision}, nil
 }
 
 func TestRecordNodePersonalPlanHTTP(t *testing.T) {
@@ -61,7 +61,7 @@ func TestRecordNodePersonalPlanHTTP(t *testing.T) {
 	if data.reads != 1 || !data.actor.IsApplication() || data.actor.Bearer.TokenDigest() == [32]byte{} || data.node != "review" || response.Header().Get("Cache-Control") != "no-store" {
 		t.Fatalf("unexpected application read: %+v", data)
 	}
-	var plan planningkit.RecordNodePersonalPlan
+	var plan planningcontract.RecordNodePersonalPlan
 	if err := json.Unmarshal(response.Body.Bytes(), &plan); err != nil ||
 		plan.RecordRevision != personalPlanTestRecordRevision || plan.Revision != personalPlanTestRevision {
 		t.Fatalf("GET did not encode the opaque revisions: %s", response.Body)
@@ -98,11 +98,11 @@ func TestRecordNodePersonalPlanHTTP(t *testing.T) {
 		t.Fatalf("zero estimate lost: %+v", data.input)
 	}
 	request(http.MethodPut, testToken, revisions+`,"mode":"node_total"}`, http.StatusOK)
-	if data.input.ScheduleSet || data.input.Mode != planningkit.NodeScheduleModeNodeTotal {
+	if data.input.ScheduleSet || data.input.Mode != planningcontract.NodeScheduleModeNodeTotal {
 		t.Fatalf("mode command changed: %+v", data.input)
 	}
 	request(http.MethodPut, testToken, revisions+`,"mode":"dynamic"}`, http.StatusOK)
-	if data.input.ScheduleSet || data.input.Mode != planningkit.NodeScheduleModeDynamic {
+	if data.input.ScheduleSet || data.input.Mode != planningcontract.NodeScheduleModeDynamic {
 		t.Fatalf("dynamic mode command changed: %+v", data.input)
 	}
 }

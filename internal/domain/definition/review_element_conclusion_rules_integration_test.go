@@ -5,15 +5,15 @@ import (
 	"slices"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configengine"
-	"ones.local/backend/internal/definitionkit/configmodel"
-	"ones.local/backend/internal/planningkit"
+	"ones.local/backend/internal/contracts/planningcontract"
+	"ones.local/backend/internal/contracts/reviewcontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configengine"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/reviewkit"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestReviewElementRulesUsePrivateEvidenceAndResolvedVotesOnPostgres(t *testing.T) {
@@ -59,9 +59,9 @@ func TestReviewElementRulesUsePrivateEvidenceAndResolvedVotesOnPostgres(t *testi
 	_, err = publishProjectDefinition(ctx, repo, admin, project.ID, definition)
 	must(t, err)
 
-	create := func(title string) workitemkit.Record {
+	create := func(title string) workitemcontract.Record {
 		t.Helper()
-		record, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemkit.CreateWorkItemInput{
+		record, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemcontract.CreateWorkItemInput{
 			TypeID: "requirement", Title: title, RoleAssignments: map[string][]string{"pm": {owner.MemberID}},
 		}, "")
 		must(t, err)
@@ -80,14 +80,14 @@ func TestReviewElementRulesUsePrivateEvidenceAndResolvedVotesOnPostgres(t *testi
 		record, err := repo.WorkItems.Record(ctx, workItemActor(admin), project.ID, id)
 		must(t, err)
 		if !slices.Contains(record.RoleAssignments["owner"], admin.MemberID) {
-			_, err = repo.WorkItems.UpdateRecord(ctx, workItemActor(admin), project.ID, id, workitemkit.UpdateRecordTxInput{
+			_, err = repo.WorkItems.UpdateRecord(ctx, workItemActor(admin), project.ID, id, workitemcontract.UpdateRecordTxInput{
 				Revision: record.Revision, RoleAssignments: map[string][]string{"owner": {admin.MemberID}},
 			})
 			must(t, err)
 		}
 		flow, err := repo.Nodes.RecordNodeFlow(ctx, workItemActor(admin), project.ID, id)
 		must(t, err)
-		flow, err = repo.Nodes.ActOnRecordNode(ctx, workItemActor(admin), project.ID, id, "decide", workitemkit.RecordNodeActionInput{
+		flow, err = repo.Nodes.ActOnRecordNode(ctx, workItemActor(admin), project.ID, id, "decide", workitemcontract.RecordNodeActionInput{
 			Revision: requireNodeState(t, flow, "decide", "active").ActionRevision, Attempt: 1, Action: "confirm", ConclusionID: option,
 		})
 		must(t, err)
@@ -102,7 +102,7 @@ func TestReviewElementRulesUsePrivateEvidenceAndResolvedVotesOnPostgres(t *testi
 	confirm := func(id string) configmodel.RecordNodeFlow {
 		t.Helper()
 		current := flowFor(id)
-		flow, err := repo.Nodes.ActOnRecordNode(ctx, workItemActor(owner), project.ID, id, "review", workitemkit.RecordNodeActionInput{
+		flow, err := repo.Nodes.ActOnRecordNode(ctx, workItemActor(owner), project.ID, id, "review", workitemcontract.RecordNodeActionInput{
 			Revision: requireNodeState(t, current, "review", "active").ActionRevision, Attempt: 1, Action: "confirm", ConclusionID: "approved",
 		})
 		must(t, err)
@@ -111,7 +111,7 @@ func TestReviewElementRulesUsePrivateEvidenceAndResolvedVotesOnPostgres(t *testi
 	assertConclusion := func(flow configmodel.RecordNodeFlow, state, option string) {
 		t.Helper()
 		node := requireNodeState(t, flow, "review", state)
-		if node.Conclusion == nil || node.Conclusion.OptionID != option || node.Conclusion.Source != workitemkit.NodeConclusionSourceRule {
+		if node.Conclusion == nil || node.Conclusion.OptionID != option || node.Conclusion.Source != workitemcontract.NodeConclusionSourceRule {
 			t.Fatalf("incorrect aggregate rule result: %+v", node)
 		}
 	}
@@ -134,7 +134,7 @@ func TestReviewElementRulesUsePrivateEvidenceAndResolvedVotesOnPostgres(t *testi
 	plan, err := repo.Planning.RecordPlan(ctx, planningActor(owner), project.ID, subject.ID)
 	must(t, err)
 	for _, row := range plan.Rows {
-		if slices.ContainsFunc(row.GeneratedDeliverables, func(item planningkit.RecordPlanGeneratedDeliverable) bool { return item.RecordID == privateID }) {
+		if slices.ContainsFunc(row.GeneratedDeliverables, func(item planningcontract.RecordPlanGeneratedDeliverable) bool { return item.RecordID == privateID }) {
 			t.Fatalf("the reviewer learned the private evidence: %+v", row)
 		}
 	}
@@ -164,7 +164,7 @@ func TestReviewElementRulesUsePrivateEvidenceAndResolvedVotesOnPostgres(t *testi
 		t.Helper()
 		current, err := repo.Nodes.RecordNodeFlow(ctx, workItemActor(admin), project.ID, id)
 		must(t, err)
-		raw, err := repo.Reviews.TrimRecordReviewElement(ctx, reviewActor(admin), project.ID, id, "review", reviewkit.TrimRecordReviewElementInput{
+		raw, err := repo.Reviews.TrimRecordReviewElement(ctx, reviewActor(admin), project.ID, id, "review", reviewcontract.TrimRecordReviewElementInput{
 			Revision: requireNodeState(t, current, "review", "active").TrimReviewElementRevision, Attempt: 1, DeliverableID: childID(id, "private-proof"),
 		})
 		must(t, err)
@@ -180,7 +180,7 @@ func TestReviewElementRulesUsePrivateEvidenceAndResolvedVotesOnPostgres(t *testi
 	supplemented := create("追加项进入全票计算")
 	decide(childID(supplemented.ID, "published-proof"), "go")
 	flow := trimPrivate(supplemented.ID)
-	_, err = repo.Reviews.AddRecordReviewElement(ctx, reviewActor(admin), project.ID, supplemented.ID, "review", reviewkit.AddRecordReviewElementInput{
+	_, err = repo.Reviews.AddRecordReviewElement(ctx, reviewActor(admin), project.ID, supplemented.ID, "review", reviewcontract.AddRecordReviewElementInput{
 		Revision: requireNodeState(t, flow, "review", "active").AddReviewElementRevision, Attempt: 1, ElementKey: "extra-proof",
 	})
 	must(t, err)

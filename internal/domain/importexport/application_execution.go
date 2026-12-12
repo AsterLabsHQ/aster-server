@@ -8,8 +8,8 @@ import (
 	"maps"
 	"slices"
 
-	"ones.local/backend/internal/authz"
-	"ones.local/backend/internal/importexportkit"
+	"ones.local/backend/internal/contracts/importexportcontract"
+	"ones.local/backend/internal/kernel/authz"
 	"ones.local/backend/internal/platform/errs"
 )
 
@@ -70,10 +70,10 @@ func (proof importInstallationProof) matches(tx *sql.Tx, subject authz.Subject, 
 		subject.InstallationID() != "" && subject == proof.subject
 }
 
-func bindImportApplicationExecution(ctx context.Context, tx *sql.Tx, queued importexportkit.QueuedAuthorization,
+func bindImportApplicationExecution(ctx context.Context, tx *sql.Tx, queued importexportcontract.QueuedAuthorization,
 	actor Actor, projects map[string]bool, proof importInstallationProof,
 ) (context.Context, error) {
-	if importexportkit.ApplicationExecutionFrom(ctx) != nil || !proof.matches(tx, actor.Subject, actor.Bearer.TokenDigest()) ||
+	if importexportcontract.ApplicationExecutionFrom(ctx) != nil || !proof.matches(tx, actor.Subject, actor.Bearer.TokenDigest()) ||
 		queued.MemberID != "" || queued.ApplicationID != proof.subject.ApplicationID() ||
 		queued.InstallationID != proof.subject.InstallationID() || queued.ImportID == "" || !queued.Queued ||
 		(queued.Status != "pending" && queued.Status != "running") {
@@ -95,7 +95,7 @@ func bindImportApplicationExecution(ctx context.Context, tx *sql.Tx, queued impo
 			scopes = append(scopes, scope)
 		}
 	}
-	return importexportkit.WithApplicationExecution(ctx, &importApplicationExecution{
+	return importexportcontract.WithApplicationExecution(ctx, &importApplicationExecution{
 		proof: proof, sessionID: queued.ImportID, projects: maps.Clone(projects), scopes: scopes,
 	}), nil
 }
@@ -104,20 +104,20 @@ func bindImportApplicationExecution(ctx context.Context, tx *sql.Tx, queued impo
 // project grant identity for a newly queued application import.
 func SnapshotApplicationAuthorizationTx(ctx context.Context, tx *sql.Tx, actor Actor, projectID string,
 	liveScopes func(context.Context, *sql.Tx, Actor) ([]string, error),
-) (importexportkit.ApplicationAuthorization, error) {
+) (importexportcontract.ApplicationAuthorization, error) {
 	scopes, err := liveScopes(ctx, tx, actor)
 	if err != nil {
-		return importexportkit.ApplicationAuthorization{}, err
+		return importexportcontract.ApplicationAuthorization{}, err
 	}
 	grantID, err := recordImportApplicationGrantID(ctx, tx, actor, projectID)
 	if err != nil {
-		return importexportkit.ApplicationAuthorization{}, err
+		return importexportcontract.ApplicationAuthorization{}, err
 	}
-	return importexportkit.ApplicationAuthorization{Scopes: scopes, GrantID: grantID}, nil
+	return importexportcontract.ApplicationAuthorization{Scopes: scopes, GrantID: grantID}, nil
 }
 
 // BindApplicationDiscoveryTx admits read-only discovery of currently granted projects.
-func BindApplicationDiscoveryTx(ctx context.Context, tx *sql.Tx, actor Actor, queued importexportkit.QueuedAuthorization) (context.Context, error) {
+func BindApplicationDiscoveryTx(ctx context.Context, tx *sql.Tx, actor Actor, queued importexportcontract.QueuedAuthorization) (context.Context, error) {
 	proof, err := loadImportInstallationProof(ctx, tx, actor, false)
 	if err != nil {
 		return nil, err
@@ -144,18 +144,18 @@ func BindApplicationDiscoveryTx(ctx context.Context, tx *sql.Tx, actor Actor, qu
 
 // LockApplicationInstallationTx takes the installation lock before the worker
 // locks the import session, then permits only the queued authority.
-func LockApplicationInstallationTx(ctx context.Context, tx *sql.Tx, actor Actor) (importexportkit.LockedInstallation, error) {
+func LockApplicationInstallationTx(ctx context.Context, tx *sql.Tx, actor Actor) (importexportcontract.LockedInstallation, error) {
 	proof, err := loadImportInstallationProof(ctx, tx, actor, true)
 	if err != nil {
 		return nil, err
 	}
-	return func(ctx context.Context, tx *sql.Tx, queued importexportkit.QueuedAuthorization, projects map[string]bool) (context.Context, error) {
+	return func(ctx context.Context, tx *sql.Tx, queued importexportcontract.QueuedAuthorization, projects map[string]bool) (context.Context, error) {
 		return bindImportApplicationExecution(ctx, tx, queued, actor, projects, proof)
 	}, nil
 }
 
 func RequireApplicationExecutionSession(ctx context.Context, sessionID string) error {
-	if execution := importexportkit.ApplicationExecutionFrom(ctx); execution != nil && execution.SessionID() != sessionID {
+	if execution := importexportcontract.ApplicationExecutionFrom(ctx); execution != nil && execution.SessionID() != sessionID {
 		return importApplicationTokenInvalid()
 	}
 	return nil

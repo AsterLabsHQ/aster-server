@@ -7,7 +7,7 @@ import (
 	"maps"
 	"slices"
 
-	"ones.local/backend/internal/authzread"
+	"ones.local/backend/internal/kernel/authzread"
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/platform/errs"
 )

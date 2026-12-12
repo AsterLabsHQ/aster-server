@@ -8,13 +8,13 @@ import (
 	"sync"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/definitioncontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/definitionfixture"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/definitionfixture"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestSpaceAccessRequestsOnPostgres(t *testing.T) {
@@ -119,7 +119,7 @@ func TestSpaceAccessRequestsOnPostgres(t *testing.T) {
 	if err == nil {
 		t.Fatal("removed approver still decided a request")
 	}
-	_, err = repo.Definition.SpaceAudit(ctx, definitionActorForTest(reviewer), space.ID, definitionkit.SpaceAuditQuery{})
+	_, err = repo.Definition.SpaceAudit(ctx, definitionActorForTest(reviewer), space.ID, definitioncontract.SpaceAuditQuery{})
 	requireStatus(t, err, http.StatusForbidden)
 	list := func(actor testworld.Actor, spaceID string, query definitionfixture.SpaceAccessRequestQuery) definitionfixture.SpaceAccessRequestPage {
 		t.Helper()
@@ -188,7 +188,7 @@ func TestSpaceAccessRequestsOnPostgres(t *testing.T) {
 	_, err = repo.WorkItems.Workspace(ctx, workItemActor(applicant), project.ID)
 	requireStatus(t, err, http.StatusNotFound)
 
-	log, err := repo.Definition.SpaceAudit(ctx, definitionActorForTest(owner), space.ID, definitionkit.SpaceAuditQuery{})
+	log, err := repo.Definition.SpaceAudit(ctx, definitionActorForTest(owner), space.ID, definitioncontract.SpaceAuditQuery{})
 	must(t, err)
 	counts := map[string]int{}
 	for _, entry := range log.Items {

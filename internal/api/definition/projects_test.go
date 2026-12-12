@@ -14,9 +14,9 @@ import (
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 
-	"ones.local/backend/internal/authz"
+	"ones.local/backend/internal/contracts/identitycontract"
 	domain "ones.local/backend/internal/domain/definition"
-	"ones.local/backend/internal/identitycontract"
+	"ones.local/backend/internal/kernel/authz"
 	"ones.local/backend/internal/platform/errs"
 )
 

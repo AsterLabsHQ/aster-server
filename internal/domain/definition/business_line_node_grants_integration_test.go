@@ -7,15 +7,15 @@ import (
 	"strings"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/definitioncontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/definitionfixture"
-	"ones.local/backend/internal/testworld/openplatformfixture"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/definitionfixture"
+	"ones.local/backend/internal/tools/testworld/openplatformfixture"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestBusinessLineNodeGrantDelegatesWithoutBypassingRecordPoliciesOnPostgres(t *testing.T) {
@@ -29,7 +29,7 @@ func TestBusinessLineNodeGrantDelegatesWithoutBypassingRecordPoliciesOnPostgres(
 	viewer := testworld.Actor{TenantID: owner.TenantID, MemberID: "fang"}
 	space, err := repo.Definition.CreateSpace(ctx, definitionActorForTest(owner), "业务线节点授权")
 	must(t, err)
-	lines := []definitionkit.BusinessLineDefinition{
+	lines := []definitioncontract.BusinessLineDefinition{
 		{ID: "delivery", Name: "交付", Active: true},
 		{ID: "review", Name: "评审", ParentID: "delivery", Active: true},
 		{ID: "independent", Name: "独立协作", Active: true},
@@ -139,9 +139,9 @@ func TestBusinessLineNodeGrantDelegatesWithoutBypassingRecordPoliciesOnPostgres(
 		EventTypes: []string{"work_item.node_completed", "work_item.node_returned"},
 	})
 	must(t, err)
-	create := func(line string) workitemkit.Record {
+	create := func(line string) workitemcontract.Record {
 		t.Helper()
-		item, err := repo.WorkItems.CreateRecord(ctx, workItemActor(owner), project.ID, workitemkit.CreateWorkItemInput{
+		item, err := repo.WorkItems.CreateRecord(ctx, workItemActor(owner), project.ID, workitemcontract.CreateWorkItemInput{
 			TypeID: "issue", Title: "发起评审", BusinessLineID: line,
 			RoleAssignments: map[string][]string{"lead": {owner.MemberID}, "qa": {reviewer.MemberID, owner.MemberID}},
 		}, "")
@@ -160,12 +160,12 @@ func TestBusinessLineNodeGrantDelegatesWithoutBypassingRecordPoliciesOnPostgres(
 		t.Fatalf("no node %s", nodeID)
 		return configmodel.RecordNode{}
 	}
-	act := func(actor testworld.Actor, id, nodeID string, command workitemkit.RecordNodeActionInput) (configmodel.RecordNodeFlow, error) {
+	act := func(actor testworld.Actor, id, nodeID string, command workitemcontract.RecordNodeActionInput) (configmodel.RecordNodeFlow, error) {
 		return repo.Nodes.ActOnRecordNode(ctx, workItemActor(actor), project.ID, id, nodeID, command)
 	}
 	first := create("review")
-	override := workitemkit.RecordNodeActionInput{Revision: unrelatedNodeFixtureRevision, Attempt: 1, Action: "override_confirm", Reason: "值班代办一审"}
-	sealed, err := repo.WorkItems.CreateRecord(ctx, workItemActor(owner), project.ID, workitemkit.CreateWorkItemInput{
+	override := workitemcontract.RecordNodeActionInput{Revision: unrelatedNodeFixtureRevision, Attempt: 1, Action: "override_confirm", Reason: "值班代办一审"}
+	sealed, err := repo.WorkItems.CreateRecord(ctx, workItemActor(owner), project.ID, workitemcontract.CreateWorkItemInput{
 		TypeID: "guarded", Title: "仅创建者流转", BusinessLineID: "review",
 	}, "")
 	must(t, err)
@@ -175,7 +175,7 @@ func TestBusinessLineNodeGrantDelegatesWithoutBypassingRecordPoliciesOnPostgres(
 		t.Fatalf("work-item transition policy did not suppress the delegated capability: %+v", hint)
 	}
 	nextTitle := "业务线管理员尝试改标题"
-	_, err = repo.WorkItems.UpdateRecord(ctx, workItemActor(lineAdmin), project.ID, first.ID, workitemkit.UpdateRecordTxInput{Revision: first.Revision, Title: &nextTitle})
+	_, err = repo.WorkItems.UpdateRecord(ctx, workItemActor(lineAdmin), project.ID, first.ID, workitemcontract.UpdateRecordTxInput{Revision: first.Revision, Title: &nextTitle})
 	requireStatus(t, err, http.StatusForbidden)
 	_, err = act(viewer, first.ID, "prepare", override)
 	requireStatus(t, err, http.StatusForbidden)
@@ -184,7 +184,7 @@ func TestBusinessLineNodeGrantDelegatesWithoutBypassingRecordPoliciesOnPostgres(
 	unrelated := create("independent")
 	_, err = act(lineAdmin, unrelated.ID, "prepare", override)
 	requireDomainError(t, err, http.StatusForbidden, "business_line_node_override_forbidden")
-	_, err = act(lineAdmin, first.ID, "prepare", workitemkit.RecordNodeActionInput{Revision: unrelatedNodeFixtureRevision, Attempt: 1, Action: "confirm"})
+	_, err = act(lineAdmin, first.ID, "prepare", workitemcontract.RecordNodeActionInput{Revision: unrelatedNodeFixtureRevision, Attempt: 1, Action: "confirm"})
 	requireDomainError(t, err, http.StatusForbidden, "node_role_required")
 	if hint := capabilities(lineAdmin, first.ID, "prepare"); !hint.CanSubmitOverride || hint.CanSubmit {
 		t.Fatalf("ancestor administration did not expose explicit override only: %+v", hint)
@@ -195,7 +195,7 @@ func TestBusinessLineNodeGrantDelegatesWithoutBypassingRecordPoliciesOnPostgres(
 	override.Revision = unrelatedNodeFixtureRevision
 	_, err = act(lineAdmin, first.ID, "verify", override)
 	requireDomainError(t, err, http.StatusForbidden, "business_line_node_override_forbidden")
-	returnCommand := workitemkit.RecordNodeActionInput{Revision: unrelatedNodeFixtureRevision, Attempt: 1, Action: "return", TargetNodeID: "prepare", Reason: "上游凭据需要复查"}
+	returnCommand := workitemcontract.RecordNodeActionInput{Revision: unrelatedNodeFixtureRevision, Attempt: 1, Action: "return", TargetNodeID: "prepare", Reason: "上游凭据需要复查"}
 	_, err = act(lineAdmin, first.ID, "verify", returnCommand)
 	requireStatus(t, err, http.StatusForbidden)
 	if hint := capabilities(superAdmin, first.ID, "verify"); !hint.CanSubmitOverride || hint.CanSubmit ||
@@ -208,7 +208,7 @@ func TestBusinessLineNodeGrantDelegatesWithoutBypassingRecordPoliciesOnPostgres(
 	override.Revision, override.Attempt = capabilities(lineAdmin, first.ID, "prepare").ActionRevision, 2
 	_, err = act(lineAdmin, first.ID, "prepare", override)
 	must(t, err)
-	_, err = act(reviewer, first.ID, "verify", workitemkit.RecordNodeActionInput{Revision: capabilities(reviewer, first.ID, "verify").ActionRevision, Attempt: 2, Action: "confirm"})
+	_, err = act(reviewer, first.ID, "verify", workitemcontract.RecordNodeActionInput{Revision: capabilities(reviewer, first.ID, "verify").ActionRevision, Attempt: 2, Action: "confirm"})
 	must(t, err)
 	override.Revision, override.Reason = capabilities(superAdmin, first.ID, "verify").ActionRevision, "当班授权完成"
 	_, err = act(superAdmin, first.ID, "verify", override)
@@ -230,7 +230,7 @@ func TestBusinessLineNodeGrantDelegatesWithoutBypassingRecordPoliciesOnPostgres(
 	}
 
 	for _, reader := range []testworld.Actor{owner, superAdmin, viewer} {
-		history, err := repo.WorkItems.RecordHistory(ctx, workItemActor(reader), project.ID, first.ID, workitemkit.RecordPageQuery{})
+		history, err := repo.WorkItems.RecordHistory(ctx, workItemActor(reader), project.ID, first.ID, workitemcontract.RecordPageQuery{})
 		must(t, err)
 		payload, err := json.Marshal(history)
 		must(t, err)
@@ -255,11 +255,11 @@ func TestBusinessLineNodeGrantDelegatesWithoutBypassingRecordPoliciesOnPostgres(
 	if completed != 3 || returned != 1 {
 		t.Fatalf("unexpected delegated subscription events: %d completions, %d returns", completed, returned)
 	}
-	returnItem, err := repo.WorkItems.CreateRecord(ctx, workItemActor(owner), project.ID, workitemkit.CreateWorkItemInput{
+	returnItem, err := repo.WorkItems.CreateRecord(ctx, workItemActor(owner), project.ID, workitemcontract.CreateWorkItemInput{
 		TypeID: "guarded-return", Title: "回到受限节点", BusinessLineID: "review",
 	}, "")
 	must(t, err)
-	_, err = act(superAdmin, returnItem.ID, "prepare", workitemkit.RecordNodeActionInput{
+	_, err = act(superAdmin, returnItem.ID, "prepare", workitemcontract.RecordNodeActionInput{
 		Revision: capabilities(superAdmin, returnItem.ID, "prepare").ActionRevision, Attempt: 1, Action: "override_confirm", Reason: "完成受限准备",
 	})
 	must(t, err)
@@ -275,7 +275,7 @@ func TestBusinessLineNodeGrantDelegatesWithoutBypassingRecordPoliciesOnPostgres(
 
 	live := create("review")
 	limited := replaceGrants("delivery", inherited.Revision, exact.Grants)
-	override = workitemkit.RecordNodeActionInput{Revision: unrelatedNodeFixtureRevision, Attempt: 1, Action: "override_confirm", Reason: "应拒绝已撤销授权"}
+	override = workitemcontract.RecordNodeActionInput{Revision: unrelatedNodeFixtureRevision, Attempt: 1, Action: "override_confirm", Reason: "应拒绝已撤销授权"}
 	_, err = act(lineAdmin, live.ID, "prepare", override)
 	requireDomainError(t, err, http.StatusForbidden, "business_line_node_override_forbidden")
 	direct := create("delivery")
@@ -290,7 +290,7 @@ func TestBusinessLineNodeGrantDelegatesWithoutBypassingRecordPoliciesOnPostgres(
 	must(t, err)
 	_, err = act(superAdmin, live.ID, "prepare", override)
 	requireDomainError(t, err, http.StatusForbidden, "business_line_node_override_forbidden")
-	flow, err := act(owner, live.ID, "prepare", workitemkit.RecordNodeActionInput{Revision: capabilities(owner, live.ID, "prepare").ActionRevision, Attempt: 1, Action: "confirm"})
+	flow, err := act(owner, live.ID, "prepare", workitemcontract.RecordNodeActionInput{Revision: capabilities(owner, live.ID, "prepare").ActionRevision, Attempt: 1, Action: "confirm"})
 	must(t, err)
 	if flow.Revision == live.Revision {
 		t.Fatal("historical work item stopped accepting its legitimate workflow owner after business line suspension")

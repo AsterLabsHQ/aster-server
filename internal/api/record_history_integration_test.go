@@ -9,12 +9,12 @@ import (
 
 	"github.com/google/uuid"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestRecordHistoryOnPostgres(t *testing.T) {
@@ -34,13 +34,13 @@ func TestRecordHistoryOnPostgres(t *testing.T) {
 	const changedTitle = "private history title after"
 	const beforeValue = `"private history field before"`
 	const afterValue = `"private history field after"`
-	item, err := world.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, workitemkit.CreateWorkItemInput{
+	item, err := world.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, workitemcontract.CreateWorkItemInput{
 		TypeID: "requirement", Title: originalTitle, Values: map[string]json.RawMessage{
 			"requirement_acceptance": json.RawMessage(beforeValue), "requirement_priority": json.RawMessage(`"high"`),
 		},
 	}, "history-create")
 	must(t, err)
-	created, err := world.WorkItems.RecordHistory(ctx, workItemActorForAPITest(t, viewer), project.ID, item.ID, workitemkit.RecordPageQuery{})
+	created, err := world.WorkItems.RecordHistory(ctx, workItemActorForAPITest(t, viewer), project.ID, item.ID, workitemcontract.RecordPageQuery{})
 	must(t, err)
 	if len(created.Items) != 1 || created.Items[0].Type != "work_item.created" ||
 		created.Items[0].Actor.ID != admin.MemberID || created.Items[0].Actor.Name == "" || created.Items[0].OccurredAt.IsZero() ||
@@ -58,33 +58,33 @@ func TestRecordHistoryOnPostgres(t *testing.T) {
 	assertHistoryChange(t, created.Items[0].Changes[1], "value", "requirement_acceptance", "null", beforeValue)
 	assertHistoryChange(t, created.Items[0].Changes[2], "value", "requirement_priority", "null", `"high"`)
 
-	target, err := world.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, workitemkit.CreateWorkItemInput{TypeID: "bug", Title: "关联缺陷"}, "")
+	target, err := world.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, workitemcontract.CreateWorkItemInput{TypeID: "bug", Title: "关联缺陷"}, "")
 	must(t, err)
 	status, title := "review", changedTitle
-	_, err = world.WorkItems.UpdateRecord(ctx, workItemActorForAPITest(t, editor), project.ID, item.ID, workitemkit.UpdateRecordTxInput{
+	_, err = world.WorkItems.UpdateRecord(ctx, workItemActorForAPITest(t, editor), project.ID, item.ID, workitemcontract.UpdateRecordTxInput{
 		Revision: item.Revision, Title: &title, Status: &status, AssigneeIDs: []string{viewer.MemberID},
-		Schedule: &workitemkit.Schedule{StartDate: "2026-12-15"},
+		Schedule: &workitemcontract.Schedule{StartDate: "2026-12-15"},
 		Values: map[string]json.RawMessage{
 			"requirement_acceptance": json.RawMessage(afterValue), "requirement_priority": json.RawMessage("null"),
 		},
 	})
 	must(t, err)
 	must(t, world.Definition.RemoveProjectMember(ctx, definitionActorForAPITest(t, admin), project.ID, editor.MemberID))
-	_, err = world.WorkItems.RecordHistory(ctx, workItemActorForAPITest(t, editor), project.ID, item.ID, workitemkit.RecordPageQuery{})
+	_, err = world.WorkItems.RecordHistory(ctx, workItemActorForAPITest(t, editor), project.ID, item.ID, workitemcontract.RecordPageQuery{})
 	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
-	_, err = world.WorkItems.RecordHistory(ctx, workItemActorForAPITest(t, testworld.Actor{TenantID: "other-tenant", MemberID: viewer.MemberID}), project.ID, item.ID, workitemkit.RecordPageQuery{})
+	_, err = world.WorkItems.RecordHistory(ctx, workItemActorForAPITest(t, testworld.Actor{TenantID: "other-tenant", MemberID: viewer.MemberID}), project.ID, item.ID, workitemcontract.RecordPageQuery{})
 	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
-	_, err = world.WorkItems.RecordHistory(ctx, workItemActorForAPITest(t, viewer), project.ID, "missing-work-item", workitemkit.RecordPageQuery{})
+	_, err = world.WorkItems.RecordHistory(ctx, workItemActorForAPITest(t, viewer), project.ID, "missing-work-item", workitemcontract.RecordPageQuery{})
 	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
 
-	link := workitemkit.Link{SourceID: item.ID, TargetID: target.ID, RelationID: "requirement_bug"}
+	link := workitemcontract.Link{SourceID: item.ID, TargetID: target.ID, RelationID: "requirement_bug"}
 	_, err = world.WorkItems.CreateLink(ctx, workItemActorForAPITest(t, admin), project.ID, link)
 	must(t, err)
 	_, err = world.WorkItems.CreateLink(ctx, workItemActorForAPITest(t, admin), project.ID, link)
 	must(t, err)
 	_, err = world.WorkItems.SetRecordArchived(ctx, workItemActorForAPITest(t, admin), project.ID, item.ID, lifecycleFixtureRevision(t, world, admin, project.ID, item.ID), true)
 	must(t, err)
-	archivePage, err := world.WorkItems.RecordHistory(ctx, workItemActorForAPITest(t, viewer), project.ID, item.ID, workitemkit.RecordPageQuery{Limit: 1})
+	archivePage, err := world.WorkItems.RecordHistory(ctx, workItemActorForAPITest(t, viewer), project.ID, item.ID, workitemcontract.RecordPageQuery{Limit: 1})
 	must(t, err)
 	if len(archivePage.Items) != 1 || archivePage.Items[0].Type != "work_item.archived" ||
 		!strings.Contains(string(archivePage.Items[0].Data), `"archivedAt"`) || archivePage.NextCursor == "" {
@@ -110,7 +110,7 @@ func TestRecordHistoryOnPostgres(t *testing.T) {
 		jsonb_build_object('sourceId',$4::text,'targetId',$5::text,'relationId','requirement_bug'),'2025-03-01 00:00:00+00')`,
 		admin.TenantID, project.ID, admin.MemberID, item.ID, target.ID)
 	must(t, err)
-	all, err := world.WorkItems.RecordHistory(ctx, workItemActorForAPITest(t, viewer), project.ID, item.ID, workitemkit.RecordPageQuery{})
+	all, err := world.WorkItems.RecordHistory(ctx, workItemActorForAPITest(t, viewer), project.ID, item.ID, workitemcontract.RecordPageQuery{})
 	must(t, err)
 	if len(all.Items) != 11 || all.NextCursor != "" || all.Items[len(all.Items)-2].ID != "history-legacy-updated" ||
 		all.Items[len(all.Items)-1].ID != "history-legacy-link" || len(all.Items[len(all.Items)-2].Changes) != 0 {
@@ -143,7 +143,7 @@ func TestRecordHistoryOnPostgres(t *testing.T) {
 			}
 		}
 	}
-	targetHistory, err := world.WorkItems.RecordHistory(ctx, workItemActorForAPITest(t, viewer), project.ID, target.ID, workitemkit.RecordPageQuery{})
+	targetHistory, err := world.WorkItems.RecordHistory(ctx, workItemActorForAPITest(t, viewer), project.ID, target.ID, workitemcontract.RecordPageQuery{})
 	must(t, err)
 	if linkedID == "" || unlinkedID == "" || len(targetHistory.Items) != 4 ||
 		targetHistory.Items[0].ID != unlinkedID || targetHistory.Items[1].ID != linkedID || targetHistory.Items[3].ID != "history-legacy-link" {
@@ -154,7 +154,7 @@ func TestRecordHistoryOnPostgres(t *testing.T) {
 	for _, event := range all.Items {
 		allIDs = append(allIDs, event.ID)
 	}
-	query := workitemkit.RecordPageQuery{Limit: 1}
+	query := workitemcontract.RecordPageQuery{Limit: 1}
 	for range len(all.Items) {
 		page, err := world.WorkItems.RecordHistory(ctx, workItemActorForAPITest(t, viewer), project.ID, item.ID, query)
 		must(t, err)
@@ -167,9 +167,9 @@ func TestRecordHistoryOnPostgres(t *testing.T) {
 	if !slices.Equal(allIDs, pagedIDs) || query.Cursor != "" {
 		t.Fatalf("history cursor lost or repeated IDs: all=%v paged=%v", allIDs, pagedIDs)
 	}
-	_, err = world.WorkItems.RecordHistory(ctx, workItemActorForAPITest(t, viewer), project.ID, target.ID, workitemkit.RecordPageQuery{Cursor: archivePage.NextCursor})
+	_, err = world.WorkItems.RecordHistory(ctx, workItemActorForAPITest(t, viewer), project.ID, target.ID, workitemcontract.RecordPageQuery{Cursor: archivePage.NextCursor})
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
-	_, err = world.WorkItems.RecordHistory(ctx, workItemActorForAPITest(t, viewer), project.ID, item.ID, workitemkit.RecordPageQuery{Limit: 101})
+	_, err = world.WorkItems.RecordHistory(ctx, workItemActorForAPITest(t, viewer), project.ID, item.ID, workitemcontract.RecordPageQuery{Limit: 101})
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_limit")
 
 	var privateCount, leaked, metadataDrift, linkRows int
@@ -187,7 +187,7 @@ func TestRecordHistoryOnPostgres(t *testing.T) {
 		CHECK (event_type <> 'work_item.updated') NOT VALID`)
 	must(t, err)
 	rejectedTitle := "事务失败不得保留"
-	_, updateErr := world.WorkItems.UpdateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, item.ID, workitemkit.UpdateRecordTxInput{Revision: restored.Revision, Title: &rejectedTitle})
+	_, updateErr := world.WorkItems.UpdateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, item.ID, workitemcontract.UpdateRecordTxInput{Revision: restored.Revision, Title: &rejectedTitle})
 	_, err = db.ExecContext(ctx, `ALTER TABLE event_outbox DROP CONSTRAINT test_history_outbox_reject_edit`)
 	must(t, err)
 	if updateErr == nil {
@@ -197,7 +197,7 @@ func TestRecordHistoryOnPostgres(t *testing.T) {
 	var savedRevision int64
 	must(t, db.QueryRowContext(ctx, `SELECT title, revision FROM records WHERE tenant_id=$1 AND project_id=$2 AND id=$3`,
 		admin.TenantID, project.ID, item.ID).Scan(&savedTitle, &savedRevision))
-	retained, err := world.WorkItems.RecordHistory(ctx, workItemActorForAPITest(t, viewer), project.ID, item.ID, workitemkit.RecordPageQuery{})
+	retained, err := world.WorkItems.RecordHistory(ctx, workItemActorForAPITest(t, viewer), project.ID, item.ID, workitemcontract.RecordPageQuery{})
 	must(t, err)
 	if savedTitle != changedTitle || savedRevision != restored.Revision || len(retained.Items) != len(all.Items) {
 		t.Fatalf("rejected outbox event left record or private audit changes: %q rev=%d audit=%d", savedTitle, savedRevision, len(retained.Items))
@@ -219,18 +219,18 @@ func TestRecordHistoryDoesNotExposeFollowerIdentityOnPostgres(t *testing.T) {
 		_, err := world.Definition.SetProjectMember(ctx, definitionActorForAPITest(t, admin), project.ID, member.MemberID, "viewer")
 		must(t, err)
 	}
-	item, err := world.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, workitemkit.CreateWorkItemInput{TypeID: "requirement", Title: "关注动态"}, "")
+	item, err := world.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, workitemcontract.CreateWorkItemInput{TypeID: "requirement", Title: "关注动态"}, "")
 	must(t, err)
 	must(t, world.WorkItems.SetRecordFollower(ctx, workItemActorForAPITest(t, follower), project.ID, item.ID, "", true))
 	title := "更新关注动态"
-	_, err = world.WorkItems.UpdateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, item.ID, workitemkit.UpdateRecordTxInput{Revision: item.Revision, Title: &title})
+	_, err = world.WorkItems.UpdateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, item.ID, workitemcontract.UpdateRecordTxInput{Revision: item.Revision, Title: &title})
 	must(t, err)
 	must(t, world.WorkItems.SetRecordFollower(ctx, workItemActorForAPITest(t, follower), project.ID, item.ID, "", false))
 	must(t, world.WorkItems.SetRecordFollower(ctx, workItemActorForAPITest(t, admin), project.ID, item.ID, follower.MemberID, true))
 	must(t, world.WorkItems.SetRecordFollower(ctx, workItemActorForAPITest(t, admin), project.ID, item.ID, follower.MemberID, false))
 	must(t, world.WorkItems.SetRecordFollower(ctx, workItemActorForAPITest(t, follower), project.ID, item.ID, "", true))
 	must(t, world.Definition.RemoveProjectMember(ctx, definitionActorForAPITest(t, admin), project.ID, follower.MemberID))
-	roster, err := world.WorkItems.RecordFollowers(ctx, workItemActorForAPITest(t, viewer), project.ID, item.ID, workitemkit.RecordPageQuery{})
+	roster, err := world.WorkItems.RecordFollowers(ctx, workItemActorForAPITest(t, viewer), project.ID, item.ID, workitemcontract.RecordPageQuery{})
 	must(t, err)
 	if len(roster.Items) != 0 {
 		t.Fatalf("a follower who lost project access remained in the roster: %+v", roster)
@@ -240,7 +240,7 @@ func TestRecordHistoryDoesNotExposeFollowerIdentityOnPostgres(t *testing.T) {
 	// whose actor would otherwise identify the hidden follower.
 	var cursor string
 	for index, eventType := range []string{"work_item.updated", "work_item.created"} {
-		page, err := world.WorkItems.RecordHistory(ctx, workItemActorForAPITest(t, viewer), project.ID, item.ID, workitemkit.RecordPageQuery{Limit: 1, Cursor: cursor})
+		page, err := world.WorkItems.RecordHistory(ctx, workItemActorForAPITest(t, viewer), project.ID, item.ID, workitemcontract.RecordPageQuery{Limit: 1, Cursor: cursor})
 		must(t, err)
 		if len(page.Items) != 1 || page.Items[0].Type != eventType ||
 			page.Items[0].Actor.ID != admin.MemberID || (page.NextCursor != "") != (index == 0) {
@@ -264,7 +264,7 @@ func TestRecordHistoryDoesNotExposeFollowerIdentityOnPostgres(t *testing.T) {
 	}
 }
 
-func assertHistoryChange(t *testing.T, got workitemkit.RecordHistoryChange, field, fieldID, before, after string) {
+func assertHistoryChange(t *testing.T, got workitemcontract.RecordHistoryChange, field, fieldID, before, after string) {
 	t.Helper()
 	if got.Field != field || got.FieldID != fieldID || string(got.Before) != before || string(got.After) != after {
 		t.Fatalf("wrong history change for %s/%s: before %s, after %s", field, fieldID, got.Before, got.After)

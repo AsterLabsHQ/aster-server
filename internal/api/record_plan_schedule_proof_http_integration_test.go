@@ -5,9 +5,9 @@ import (
 	"net/http"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
 	"ones.local/backend/internal/domain/planning"
 	"ones.local/backend/internal/domain/workitem"
+	"ones.local/backend/internal/kernel/configmodel"
 )
 
 func TestExactScheduleProofHTTPOnPostgres(t *testing.T) {

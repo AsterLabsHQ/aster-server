@@ -7,14 +7,14 @@ import (
 	"slices"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/definitioncontract"
+	"ones.local/backend/internal/contracts/viewscontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/panoramafixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/viewskit"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/panoramafixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 // Publish all versions through the configuration commands. Two independent
@@ -25,7 +25,7 @@ func TestFoundationSavedFieldSemanticsOnPostgres(t *testing.T) {
 	repo := projectfixture.New(db)
 	owner := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID}
 	actor, subject, caller := viewFixtureActor(t, owner), viewFixtureSubject(t, owner), viewFixtureMetricCaller(t, owner)
-	createProject := func(prefix string) definitionkit.Project {
+	createProject := func(prefix string) definitioncontract.Project {
 		t.Helper()
 		space, err := repo.Definition.CreateSpace(ctx, definitionActorForAPITest(t, owner), prefix+"项目空间")
 		must(t, err)
@@ -48,9 +48,9 @@ func TestFoundationSavedFieldSemanticsOnPostgres(t *testing.T) {
 		return project
 	}
 	first, second := createProject("first"), createProject("second")
-	create := func(p definitionkit.Project, title, key, number, choice string) string {
+	create := func(p definitioncontract.Project, title, key, number, choice string) string {
 		t.Helper()
-		record, err := createAPITestRecord(t, repo.WorkItems, ctx, owner, p.ID, workitemkit.CreateWorkItemInput{TypeID: "work", Title: title, Values: map[string]json.RawMessage{
+		record, err := createAPITestRecord(t, repo.WorkItems, ctx, owner, p.ID, workitemcontract.CreateWorkItemInput{TypeID: "work", Title: title, Values: map[string]json.RawMessage{
 			key: json.RawMessage(number), p.Name + "-state": json.RawMessage(`"` + p.Name + "-" + choice + `"`),
 		}}, "")
 		must(t, err)
@@ -59,27 +59,27 @@ func TestFoundationSavedFieldSemanticsOnPostgres(t *testing.T) {
 	a := create(first, "A", "first-time", "7", "ready")
 	b := create(first, "B", "first-time", "101", "other")
 	c := create(second, "C", "second-time", "5", "ready")
-	ready := &viewskit.RecordQueryFilter{FieldID: "phase", Operator: "eq", Value: json.RawMessage(`"已排期"`)}
-	input := viewskit.PanoramaViewInput{
+	ready := &viewscontract.RecordQueryFilter{FieldID: "phase", Operator: "eq", Value: json.RawMessage(`"已排期"`)}
+	input := viewscontract.PanoramaViewInput{
 		Name: "已排期工时", SpaceID: first.SpaceID, Visibility: "shared", Sort: "title_asc",
-		Columns:           []viewskit.PanoramaViewColumn{{ID: "effort", Name: "工时"}, {ID: "phase", Name: "阶段"}},
-		DefaultOperations: &viewskit.PanoramaViewOperations{Filter: ready},
+		Columns:           []viewscontract.PanoramaViewColumn{{ID: "effort", Name: "工时"}, {ID: "phase", Name: "阶段"}},
+		DefaultOperations: &viewscontract.PanoramaViewOperations{Filter: ready},
 	}
-	for _, p := range []definitionkit.Project{first, second} {
-		input.Sources = append(input.Sources, viewskit.PanoramaViewSource{ProjectID: p.ID, TypeID: "work"})
+	for _, p := range []definitioncontract.Project{first, second} {
+		input.Sources = append(input.Sources, viewscontract.PanoramaViewSource{ProjectID: p.ID, TypeID: "work"})
 		for i, suffix := range []string{"-time", "-state"} {
-			input.Columns[i].Mappings = append(input.Columns[i].Mappings, viewskit.PanoramaViewColumnMapping{ProjectID: p.ID, TypeID: "work", FieldID: p.Name + suffix})
+			input.Columns[i].Mappings = append(input.Columns[i].Mappings, viewscontract.PanoramaViewColumnMapping{ProjectID: p.ID, TypeID: "work", FieldID: p.Name + suffix})
 		}
 	}
 	view, err := repo.Views.CreatePanoramaView(ctx, actor, input)
 	must(t, err)
-	chartInput := viewskit.MetricChartInput{Name: "工时汇总", Display: viewskit.MetricChartDisplay{Type: "table"}, Query: viewskit.PanoramaMetricQueryInput{
-		Filter: ready, Measures: []viewskit.PanoramaMetricMeasure{{ID: "sum", Operation: "sum", ColumnID: "effort"}},
+	chartInput := viewscontract.MetricChartInput{Name: "工时汇总", Display: viewscontract.MetricChartDisplay{Type: "table"}, Query: viewscontract.PanoramaMetricQueryInput{
+		Filter: ready, Measures: []viewscontract.PanoramaMetricMeasure{{ID: "sum", Operation: "sum", ColumnID: "effort"}},
 	}}
 	chart, err := repo.Views.CreatePanoramaMetricChart(ctx, actor, view.ID, chartInput)
 	must(t, err)
-	conditionalInput := viewskit.MetricChartInput{Name: "条件汇总", Display: viewskit.MetricChartDisplay{Type: "table"}, Query: viewskit.PanoramaMetricQueryInput{
-		Measures: []viewskit.PanoramaMetricMeasure{{ID: "sum", Operation: "sum", ColumnID: "effort", Filter: ready}},
+	conditionalInput := viewscontract.MetricChartInput{Name: "条件汇总", Display: viewscontract.MetricChartDisplay{Type: "table"}, Query: viewscontract.PanoramaMetricQueryInput{
+		Measures: []viewscontract.PanoramaMetricMeasure{{ID: "sum", Operation: "sum", ColumnID: "effort", Filter: ready}},
 	}}
 	conditional, err := repo.Views.CreatePanoramaMetricChart(ctx, actor, view.ID, conditionalInput)
 	must(t, err)
@@ -109,21 +109,21 @@ func TestFoundationSavedFieldSemanticsOnPostgres(t *testing.T) {
 	}
 	// Test both ways a board can reference the same records. A panorama
 	// source inherits the saved view filter. Explicit mappings use the chart's.
-	board, err := repo.Views.CreateMetricBoard(ctx, actor, viewskit.MetricBoardScope{ProjectID: first.ID}, viewskit.MetricBoardInput{Name: "工时"})
+	board, err := repo.Views.CreateMetricBoard(ctx, actor, viewscontract.MetricBoardScope{ProjectID: first.ID}, viewscontract.MetricBoardInput{Name: "工时"})
 	must(t, err)
 	inheritedInput := chartInput
 	inheritedInput.Query.Filter = nil
-	inheritedChart, err := repo.Views.CreateMetricBoardChart(ctx, actor, board.ID, viewskit.MetricBoardChartInput{
-		MetricChartInput: inheritedInput, Source: viewskit.MetricBoardChartSource{Kind: "panorama_view", ViewID: view.ID},
+	inheritedChart, err := repo.Views.CreateMetricBoardChart(ctx, actor, board.ID, viewscontract.MetricBoardChartInput{
+		MetricChartInput: inheritedInput, Source: viewscontract.MetricBoardChartSource{Kind: "panorama_view", ViewID: view.ID},
 	})
 	must(t, err)
-	directChart, err := repo.Views.CreateMetricBoardChart(ctx, actor, board.ID, viewskit.MetricBoardChartInput{
-		MetricChartInput: chartInput, Source: viewskit.MetricBoardChartSource{Kind: "cross_project", Sources: input.Sources, Columns: input.Columns},
+	directChart, err := repo.Views.CreateMetricBoardChart(ctx, actor, board.ID, viewscontract.MetricBoardChartInput{
+		MetricChartInput: chartInput, Source: viewscontract.MetricBoardChartSource{Kind: "cross_project", Sources: input.Sources, Columns: input.Columns},
 	})
 	must(t, err)
 	checkBoards := func() {
 		t.Helper()
-		for _, saved := range []viewskit.MetricBoardChart{inheritedChart, directChart} {
+		for _, saved := range []viewscontract.MetricBoardChart{inheritedChart, directChart} {
 			result, err := repo.Metrics.QueryMetricBoardChart(ctx, caller, board.ID, saved.ID)
 			must(t, err)
 			if len(result.Buckets) != 1 || result.Buckets[0].Values["sum"] == nil || *result.Buckets[0].Values["sum"] != "12" {
@@ -131,7 +131,7 @@ func TestFoundationSavedFieldSemanticsOnPostgres(t *testing.T) {
 			}
 		}
 	}
-	ref := viewskit.MetricChartRef{Kind: "panorama_view", ViewID: view.ID, ChartID: chart.ID}
+	ref := viewscontract.MetricChartRef{Kind: "panorama_view", ViewID: view.ID, ChartID: chart.ID}
 	checkExport := func() {
 		t.Helper()
 		export, err := repo.Metrics.ExportMetricChartCSV(ctx, caller, ref)
@@ -143,13 +143,13 @@ func TestFoundationSavedFieldSemanticsOnPostgres(t *testing.T) {
 	// Persist a second view whose default depends on the field being retired.
 	filteredInput := input
 	filteredInput.Name = "工时非空"
-	filteredInput.DefaultOperations = &viewskit.PanoramaViewOperations{Filter: &viewskit.RecordQueryFilter{FieldID: "effort", Operator: "is_set"}}
+	filteredInput.DefaultOperations = &viewscontract.PanoramaViewOperations{Filter: &viewscontract.RecordQueryFilter{FieldID: "effort", Operator: "is_set"}}
 	filtered, err := repo.Views.CreatePanoramaView(ctx, actor, filteredInput)
 	must(t, err)
 	native := input
 	native.Name = "来源限定工时"
 	native.Sources = slices.Clone(input.Sources)
-	native.Sources[1].Filter = &viewskit.RecordQueryFilter{FieldID: "second-time", Operator: "is_set"}
+	native.Sources[1].Filter = &viewscontract.RecordQueryFilter{FieldID: "second-time", Operator: "is_set"}
 	nativeView, err := repo.Views.CreatePanoramaView(ctx, actor, native)
 	must(t, err)
 	nativeChart, err := repo.Views.CreatePanoramaMetricChart(ctx, actor, nativeView.ID, chartInput)
@@ -193,14 +193,14 @@ func TestFoundationSavedFieldSemanticsOnPostgres(t *testing.T) {
 	must(t, err)
 	sharedInput := input
 	sharedInput.Name = "局部编辑"
-	sharedInput.Access = &viewskit.ViewAccessSettings{Mode: "space", Grants: []viewskit.ViewAccessGrant{{MemberID: partial.MemberID, Role: "collaborator"}}}
+	sharedInput.Access = &viewscontract.ViewAccessSettings{Mode: "space", Grants: []viewscontract.ViewAccessGrant{{MemberID: partial.MemberID, Role: "collaborator"}}}
 	shared, err := repo.Views.CreatePanoramaView(ctx, actor, sharedInput)
 	must(t, err)
 	snapInput := chartInput
 	snapInput.Name, snapInput.UpdateMode = "绑定快照", "snapshot"
 	snapChart, err := repo.Views.CreatePanoramaMetricChart(ctx, actor, view.ID, snapInput)
 	must(t, err)
-	snapRef := viewskit.MetricChartRef{Kind: "panorama_view", ViewID: view.ID, ChartID: snapChart.ID}
+	snapRef := viewscontract.MetricChartRef{Kind: "panorama_view", ViewID: view.ID, ChartID: snapChart.ID}
 
 	// Swap the two display names. A lookup by the old label would now
 	// select B instead of A. Ad hoc filtering still uses current labels.
@@ -232,7 +232,7 @@ func TestFoundationSavedFieldSemanticsOnPostgres(t *testing.T) {
 	settings := *input.DefaultOperations
 	settings.SortColumnID = "effort"
 	for _, rebind := range []bool{false, true} {
-		projected, err = repo.Views.UpdatePanoramaView(ctx, editor, shared.ID, viewskit.PanoramaViewEditInput{Revision: projected.Revision, DefaultOperations: &settings, RebindFields: rebind})
+		projected, err = repo.Views.UpdatePanoramaView(ctx, editor, shared.ID, viewscontract.PanoramaViewEditInput{Revision: projected.Revision, DefaultOperations: &settings, RebindFields: rebind})
 		must(t, err)
 		ownerPage, err := repo.Panorama.QueryPanoramaView(ctx, subject, shared.ID, panoramafixture.ViewQueryInput{})
 		must(t, err)
@@ -240,7 +240,7 @@ func TestFoundationSavedFieldSemanticsOnPostgres(t *testing.T) {
 			t.Fatalf("partial editor changed hidden filter (rebind %v): %+v", rebind, ownerPage.Items)
 		}
 	}
-	_, err = repo.Views.RefreshMetricChartSnapshot(ctx, actor, viewskit.MetricChartSnapshotRefreshInput{Chart: snapRef, ChartRevision: snapChart.Revision})
+	_, err = repo.Views.RefreshMetricChartSnapshot(ctx, actor, viewscontract.MetricChartSnapshotRefreshInput{Chart: snapRef, ChartRevision: snapChart.Revision})
 	must(t, err)
 	checkSum(snapChart.ID, "12")
 	snapInput.Revision, snapInput.RebindFields = snapChart.Revision, true
@@ -261,7 +261,7 @@ func TestFoundationSavedFieldSemanticsOnPostgres(t *testing.T) {
 		}
 	}
 	newTitle := "工时清单"
-	_, err = repo.Views.UpdatePanoramaView(ctx, actor, view.ID, viewskit.PanoramaViewEditInput{
+	_, err = repo.Views.UpdatePanoramaView(ctx, actor, view.ID, viewscontract.PanoramaViewEditInput{
 		Revision: current.Revision, Name: &newTitle, DefaultOperations: input.DefaultOperations,
 	})
 	must(t, err)
@@ -279,19 +279,19 @@ func TestFoundationSavedFieldSemanticsOnPostgres(t *testing.T) {
 	must(t, err)
 	ordered := *input.DefaultOperations
 	ordered.SortColumnID = "effort"
-	_, err = repo.Views.UpdatePanoramaView(ctx, actor, view.ID, viewskit.PanoramaViewEditInput{
+	_, err = repo.Views.UpdatePanoramaView(ctx, actor, view.ID, viewscontract.PanoramaViewEditInput{
 		Revision: current.Revision, DefaultOperations: &ordered,
 	})
 	must(t, err)
 	checkRows(panoramafixture.ViewQueryInput{}, c, a)
 	current, err = repo.Views.PanoramaView(ctx, actor, view.ID)
 	must(t, err)
-	_, err = repo.Views.UpdatePanoramaView(ctx, actor, view.ID, viewskit.PanoramaViewEditInput{
+	_, err = repo.Views.UpdatePanoramaView(ctx, actor, view.ID, viewscontract.PanoramaViewEditInput{
 		Revision: current.Revision, DefaultOperations: input.DefaultOperations,
 	})
 	must(t, err)
 	chartInput.Revision = chart.Revision
-	chartInput.Query.Measures = append(chartInput.Query.Measures, viewskit.PanoramaMetricMeasure{ID: "count", Operation: "count"})
+	chartInput.Query.Measures = append(chartInput.Query.Measures, viewscontract.PanoramaMetricMeasure{ID: "count", Operation: "count"})
 	chart, err = repo.Views.UpdatePanoramaMetricChart(ctx, actor, view.ID, chart.ID, chartInput)
 	must(t, err)
 	checkSum(chart.ID, "12")
@@ -368,8 +368,8 @@ func TestFoundationSavedFieldSemanticsOnPostgres(t *testing.T) {
 	// projects as sources. Rebinding must not resurrect the removed mapping.
 	damaged, err := repo.Views.PanoramaView(ctx, actor, filtered.ID)
 	must(t, err)
-	remaining := []viewskit.PanoramaViewColumn{{ID: "effort", Mappings: slices.Clone(input.Columns[0].Mappings[:1])}, {ID: "phase"}}
-	repaired, err := repo.Views.UpdatePanoramaView(ctx, actor, filtered.ID, viewskit.PanoramaViewEditInput{
+	remaining := []viewscontract.PanoramaViewColumn{{ID: "effort", Mappings: slices.Clone(input.Columns[0].Mappings[:1])}, {ID: "phase"}}
+	repaired, err := repo.Views.UpdatePanoramaView(ctx, actor, filtered.ID, viewscontract.PanoramaViewEditInput{
 		Revision: damaged.Revision, Columns: &remaining, DefaultOperations: filteredInput.DefaultOperations, RebindFields: true,
 	})
 	must(t, err)
@@ -385,7 +385,7 @@ func TestFoundationSavedFieldSemanticsOnPostgres(t *testing.T) {
 	// the view mapping must never re-interpret an already saved report.
 	current, err = repo.Views.PanoramaView(ctx, actor, view.ID)
 	must(t, err)
-	_, err = repo.Views.UpdatePanoramaView(ctx, actor, view.ID, viewskit.PanoramaViewEditInput{
+	_, err = repo.Views.UpdatePanoramaView(ctx, actor, view.ID, viewscontract.PanoramaViewEditInput{
 		Revision: current.Revision, DefaultOperations: input.DefaultOperations, RebindFields: true,
 	})
 	must(t, err)
@@ -394,8 +394,8 @@ func TestFoundationSavedFieldSemanticsOnPostgres(t *testing.T) {
 	must(t, err)
 	columns := current.Columns
 	columns[0].Name = "费用"
-	columns[0].Mappings = []viewskit.PanoramaViewColumnMapping{{ProjectID: second.ID, TypeID: "work", FieldID: "cost"}}
-	_, err = repo.Views.UpdatePanoramaView(ctx, actor, view.ID, viewskit.PanoramaViewEditInput{Revision: current.Revision, Columns: &columns})
+	columns[0].Mappings = []viewscontract.PanoramaViewColumnMapping{{ProjectID: second.ID, TypeID: "work", FieldID: "cost"}}
+	_, err = repo.Views.UpdatePanoramaView(ctx, actor, view.ID, viewscontract.PanoramaViewEditInput{Revision: current.Revision, Columns: &columns})
 	must(t, err)
 	assertUnavailable()
 	chartInput.Revision = chart.Revision
@@ -415,7 +415,7 @@ func TestFoundationSavedFieldSemanticsOnPostgres(t *testing.T) {
 	spare := input
 	spare.Name = "待分配"
 	spare.Columns = input.Columns[1:]
-	spare.DefaultOperations = &viewskit.PanoramaViewOperations{Filter: &viewskit.RecordQueryFilter{
+	spare.DefaultOperations = &viewscontract.PanoramaViewOperations{Filter: &viewscontract.RecordQueryFilter{
 		FieldID: "phase", Operator: "eq", Value: json.RawMessage(`"待分配"`),
 	}}
 	emptyView, err := repo.Views.CreatePanoramaView(ctx, actor, spare)
@@ -440,7 +440,7 @@ func TestFoundationSavedFieldSemanticsOnPostgres(t *testing.T) {
 	}
 	_, err = repo.Panorama.QueryPanoramaView(ctx, subject, emptyView.ID, panoramafixture.ViewQueryInput{})
 	requireDomainError(t, err, http.StatusConflict, "panorama_view_defaults_unavailable")
-	_, err = repo.Views.UpdatePanoramaView(ctx, actor, emptyView.ID, viewskit.PanoramaViewEditInput{
+	_, err = repo.Views.UpdatePanoramaView(ctx, actor, emptyView.ID, viewscontract.PanoramaViewEditInput{
 		Revision: stale.Revision, DefaultOperations: spare.DefaultOperations, RebindFields: true,
 	})
 	must(t, err)
@@ -463,10 +463,10 @@ func TestFoundationDetailChartFieldSemanticsOnPostgres(t *testing.T) {
 		Revision: 1, Types: []configmodel.ProjectWorkItemType{
 			{ID: "parent", Key: "parent", Name: "父项", DetailMetricCharts: []configmodel.ProjectDetailMetricChart{{
 				Key: "labor", Name: "已排期工时", Source: configmodel.ProjectDetailMetricSource{Kind: "hierarchy_children", TypeID: "child"},
-				Query: viewskit.PanoramaMetricQueryInput{
-					Filter:   &viewskit.RecordQueryFilter{FieldID: "phase", Operator: "eq", Value: json.RawMessage(`"就绪"`)},
-					Measures: []viewskit.PanoramaMetricMeasure{{ID: "sum", Operation: "sum", ColumnID: "time"}},
-				}, Display: viewskit.MetricChartDisplay{Type: "table"},
+				Query: viewscontract.PanoramaMetricQueryInput{
+					Filter:   &viewscontract.RecordQueryFilter{FieldID: "phase", Operator: "eq", Value: json.RawMessage(`"就绪"`)},
+					Measures: []viewscontract.PanoramaMetricMeasure{{ID: "sum", Operation: "sum", ColumnID: "time"}},
+				}, Display: viewscontract.MetricChartDisplay{Type: "table"},
 			}}},
 			{ID: "child", Key: "child", Name: "子项", FieldBindings: []configmodel.ProjectFieldBinding{{FieldID: "phase"}, {FieldID: "time"}}},
 		},
@@ -478,14 +478,14 @@ func TestFoundationDetailChartFieldSemanticsOnPostgres(t *testing.T) {
 	})
 	project, err := createViewFixtureProjectFromTemplate(ctx, repo, definitionActorForAPITest(t, owner), configmodel.CreateProjectInput{Name: "详情图表", SpaceID: space.ID}, template)
 	must(t, err)
-	parent, err := createAPITestRecord(t, repo.WorkItems, ctx, owner, project.ID, workitemkit.CreateWorkItemInput{TypeID: "parent", Title: "上级"}, "")
+	parent, err := createAPITestRecord(t, repo.WorkItems, ctx, owner, project.ID, workitemcontract.CreateWorkItemInput{TypeID: "parent", Title: "上级"}, "")
 	must(t, err)
 	for option, value := range map[string]string{"first": "7", "second": "101"} {
-		child, err := createAPITestRecord(t, repo.WorkItems, ctx, owner, project.ID, workitemkit.CreateWorkItemInput{TypeID: "child", Title: option, Values: map[string]json.RawMessage{
+		child, err := createAPITestRecord(t, repo.WorkItems, ctx, owner, project.ID, workitemcontract.CreateWorkItemInput{TypeID: "child", Title: option, Values: map[string]json.RawMessage{
 			"phase": json.RawMessage(`"` + option + `"`), "time": json.RawMessage(value),
 		}}, "")
 		must(t, err)
-		_, err = repo.WorkItems.CreateLink(ctx, workItemActorForAPITest(t, owner), project.ID, workitemkit.Link{RelationID: "children", SourceID: parent.ID, TargetID: child.ID})
+		_, err = repo.WorkItems.CreateLink(ctx, workItemActorForAPITest(t, owner), project.ID, workitemcontract.Link{RelationID: "children", SourceID: parent.ID, TargetID: child.ID})
 		must(t, err)
 	}
 	charts, err := repo.Metrics.RecordDetailMetricCharts(ctx, caller, project.ID, parent.ID)
@@ -515,7 +515,7 @@ func TestFoundationDetailChartFieldSemanticsOnPostgres(t *testing.T) {
 	must(t, err)
 	check("7")
 	// Editing a different part of the query must keep the original filter.
-	editChart := func(edit func(*viewskit.PanoramaMetricQueryInput), expected string) {
+	editChart := func(edit func(*viewscontract.PanoramaMetricQueryInput), expected string) {
 		t.Helper()
 		_, err := editViewFixtureDefinition(t, ctx, repo, owner, project.ID, func(d *configmodel.ProjectDefinition) {
 			for i := range d.Types {
@@ -529,14 +529,14 @@ func TestFoundationDetailChartFieldSemanticsOnPostgres(t *testing.T) {
 		must(t, err)
 		check(expected)
 	}
-	editChart(func(q *viewskit.PanoramaMetricQueryInput) {
-		q.Measures = append(q.Measures, viewskit.PanoramaMetricMeasure{ID: "total", Operation: "count"})
+	editChart(func(q *viewscontract.PanoramaMetricQueryInput) {
+		q.Measures = append(q.Measures, viewscontract.PanoramaMetricMeasure{ID: "total", Operation: "count"})
 	}, "7")
 	// An intentionally replaced operand binds at the new publication.
-	editChart(func(q *viewskit.PanoramaMetricQueryInput) {
+	editChart(func(q *viewscontract.PanoramaMetricQueryInput) {
 		q.Filter.Value = json.RawMessage(`"待定"`)
 	}, "7")
-	editChart(func(q *viewskit.PanoramaMetricQueryInput) {
+	editChart(func(q *viewscontract.PanoramaMetricQueryInput) {
 		q.Filter.Value = json.RawMessage(`"就绪"`)
 	}, "101")
 }

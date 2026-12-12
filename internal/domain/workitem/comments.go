@@ -11,11 +11,11 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"ones.local/backend/internal/authz"
-	"ones.local/backend/internal/authzsql"
-	"ones.local/backend/internal/automationkit"
-	"ones.local/backend/internal/eventkit"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/contracts/automationcontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/authz"
+	"ones.local/backend/internal/kernel/authzsql"
+	"ones.local/backend/internal/kernel/events"
 )
 
 const (
@@ -401,7 +401,7 @@ func (access recordAccess) checkRecordCommentMentionTargets(ctx context.Context,
 	}
 	// A human's attempt to consult a configured project agent must survive
 	// denial. The mention is not a read grant and cannot deliver a notification.
-	direct := access.actor.Kind() == authz.Member && automationkit.CauseFrom(ctx, access.tx, access.actor.TenantID()) == (automationkit.Cause{})
+	direct := access.actor.Kind() == authz.Member && automationcontract.CauseFrom(ctx, access.tx, access.actor.TenantID()) == (automationcontract.Cause{})
 	var allowed int
 	var excluded []byte
 	err := access.tx.QueryRowContext(ctx, `WITH targets AS MATERIALIZED (
@@ -470,7 +470,7 @@ func (access recordAccess) saveRecordCommentMentions(ctx context.Context, previo
 func (s *Service) appendRecordCommentEvent(ctx context.Context, access recordAccess, kind string, item RecordComment, removed []string) error {
 	resource := ProjectEventResource{Type: "record_comment", ID: item.ID, Revision: item.Revision}
 	return s.appendProjectEvent(ctx, access.tx, access.actor, access.projectID, kind, resource,
-		workitemkit.RecordCommentEventData{RecordID: item.RecordID, CommentID: item.ID, RemovedMemberIDs: removed})
+		workitemcontract.RecordCommentEventData{RecordID: item.RecordID, CommentID: item.ID, RemovedMemberIDs: removed})
 }
 
 func (s *Service) appendRecordCommentMentionEvent(ctx context.Context, access recordAccess, recordID string, data RecordCommentMentionEventData) error {
@@ -482,7 +482,7 @@ func (s *Service) appendRecordCommentMentionEvent(ctx context.Context, access re
 		access.actor.TenantID(), access.projectID, recordID).Scan(&resource.Revision); err != nil {
 		return err
 	}
-	return s.appendProjectEvent(ctx, access.tx, access.actor, access.projectID, eventkit.RecordCommentMentionedEvent, resource, data)
+	return s.appendProjectEvent(ctx, access.tx, access.actor, access.projectID, events.RecordCommentMentionedEvent, resource, data)
 }
 
 func staleRecordCommentRevision() error {

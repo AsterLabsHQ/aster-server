@@ -5,8 +5,8 @@ import (
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 
-	"ones.local/backend/internal/authz"
-	"ones.local/backend/internal/automationkit"
+	"ones.local/backend/internal/contracts/automationcontract"
+	"ones.local/backend/internal/kernel/authz"
 )
 
 func (h *Handler) listProjectAutomationTemplates(ctx kratoshttp.Context, subject authz.Subject, requestID string) error {
@@ -23,12 +23,12 @@ func (h *Handler) listProjectAutomationExecutors(ctx kratoshttp.Context, subject
 		return h.hooks.HandleError(ctx, requestID, err)
 	}
 	return ctx.JSON(http.StatusOK, struct {
-		Items []automationkit.ProjectAutomationExecutor `json:"items"`
+		Items []automationcontract.ProjectAutomationExecutor `json:"items"`
 	}{Items: items})
 }
 
 func (h *Handler) activateProjectAutomationTemplate(ctx kratoshttp.Context, subject authz.Subject, requestID string) error {
-	var input automationkit.ActivateProjectAutomationTemplateInput
+	var input automationcontract.ActivateProjectAutomationTemplateInput
 	if !h.hooks.ReadJSON(ctx, &input, func(raw []byte) error {
 		return h.authoring.ValidateObjectProperties(raw, "expectedConfigRevision", "installationId")
 	}) {

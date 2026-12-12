@@ -5,13 +5,13 @@ import (
 	"slices"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/openplatformfixture"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/openplatformfixture"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestRecordRoleAppearanceAndNodeVotesOnPostgres(t *testing.T) {
@@ -66,13 +66,13 @@ func TestRecordRoleAppearanceAndNodeVotesOnPostgres(t *testing.T) {
 	})
 	must(t, err)
 
-	item, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemkit.CreateWorkItemInput{
+	item, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemcontract.CreateWorkItemInput{
 		TypeID: "issue", Title: "两种角色都有确认资格", RoleAssignments: map[string][]string{
 			"qa": {reviewer.MemberID}, "engineering": {reviewer.MemberID}, "owner": {editor.MemberID},
 		},
 	}, "")
 	must(t, err)
-	confirmation, err := repo.Nodes.ActOnRecordNode(ctx, workItemActor(reviewer), project.ID, item.ID, "check", workitemkit.RecordNodeActionInput{
+	confirmation, err := repo.Nodes.ActOnRecordNode(ctx, workItemActor(reviewer), project.ID, item.ID, "check", workitemcontract.RecordNodeActionInput{
 		Revision: nodeActionFixtureRevision(t, repo.Nodes, reviewer, project.ID, item.ID, "check"), Attempt: 1, Action: "confirm",
 	})
 	must(t, err)
@@ -88,7 +88,7 @@ func TestRecordRoleAppearanceAndNodeVotesOnPostgres(t *testing.T) {
 	must(t, err)
 	options, err := repo.WorkItems.RecordDetailForm(ctx, workItemActor(editor), project.ID, item.ID)
 	must(t, err)
-	if !slices.ContainsFunc(options.RoleAppearanceOptions, func(option workitemkit.RecordRoleAppearanceOption) bool {
+	if !slices.ContainsFunc(options.RoleAppearanceOptions, func(option workitemcontract.RecordRoleAppearanceOption) bool {
 		return option.RoleID == "qa" && option.Active
 	}) {
 		t.Fatalf("adoption changed an existing item's pinned role permissions: %+v", options)
@@ -98,21 +98,21 @@ func TestRecordRoleAppearanceAndNodeVotesOnPostgres(t *testing.T) {
 	if len(appForm.RoleAppearanceOptions) != 0 {
 		t.Fatalf("application received member-only role options: %+v", appForm.RoleAppearanceOptions)
 	}
-	latest, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemkit.CreateWorkItemInput{TypeID: "issue", Title: "新版限制切换"}, "")
+	latest, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemcontract.CreateWorkItemInput{TypeID: "issue", Title: "新版限制切换"}, "")
 	must(t, err)
-	_, err = repo.WorkItems.UpdateRecord(ctx, workItemActor(editor), project.ID, latest.ID, workitemkit.UpdateRecordTxInput{
+	_, err = repo.WorkItems.UpdateRecord(ctx, workItemActor(editor), project.ID, latest.ID, workitemcontract.UpdateRecordTxInput{
 		Revision: latest.Revision, RoleAppearanceOverrides: map[string]bool{"qa": false},
 	})
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_role_appearance_override")
 
-	change := func(actor testworld.Actor, id string, revision int64, roleID string, enable bool) (workitemkit.Record, error) {
-		return repo.WorkItems.UpdateRecord(ctx, workItemActor(actor), project.ID, id, workitemkit.UpdateRecordTxInput{
+	change := func(actor testworld.Actor, id string, revision int64, roleID string, enable bool) (workitemcontract.Record, error) {
+		return repo.WorkItems.UpdateRecord(ctx, workItemActor(actor), project.ID, id, workitemcontract.UpdateRecordTxInput{
 			Revision: revision, RoleAppearanceOverrides: map[string]bool{roleID: enable},
 		})
 	}
 	_, err = change(app, item.ID, confirmation.Revision, "qa", false)
 	requireStatus(t, err, http.StatusForbidden)
-	_, err = repo.WorkItems.UpdateRecord(ctx, workItemActor(admin), project.ID, item.ID, workitemkit.UpdateRecordTxInput{
+	_, err = repo.WorkItems.UpdateRecord(ctx, workItemActor(admin), project.ID, item.ID, workitemcontract.UpdateRecordTxInput{
 		Revision: confirmation.Revision, RoleAppearanceOverrides: map[string]bool{"qa": false},
 		RoleAssignments: map[string][]string{"qa": {reviewer.MemberID}},
 	})
@@ -147,7 +147,7 @@ func TestRecordRoleAppearanceAndNodeVotesOnPostgres(t *testing.T) {
 	_, err = change(editor, item.ID, removed.Revision, "qa", false)
 	requireDomainError(t, err, http.StatusConflict, "stale_revision")
 
-	private, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemkit.CreateWorkItemInput{
+	private, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemcontract.CreateWorkItemInput{
 		TypeID: "private", Title: "撤权事务验收", RoleAssignments: map[string][]string{"qa": {reviewer.MemberID}},
 	}, "")
 	must(t, err)
@@ -158,9 +158,9 @@ func TestRecordRoleAppearanceAndNodeVotesOnPostgres(t *testing.T) {
 	if visible.Revision != private.Revision || !slices.Equal(visible.RoleAssignments["qa"], []string{reviewer.MemberID}) {
 		t.Fatalf("failed self-removal did not roll back role and revision: %+v", visible)
 	}
-	history, err := repo.WorkItems.RecordHistory(ctx, workItemActor(admin), project.ID, private.ID, workitemkit.RecordPageQuery{})
+	history, err := repo.WorkItems.RecordHistory(ctx, workItemActor(admin), project.ID, private.ID, workitemcontract.RecordPageQuery{})
 	must(t, err)
-	if slices.ContainsFunc(history.Items, func(entry workitemkit.RecordHistoryEntry) bool {
+	if slices.ContainsFunc(history.Items, func(entry workitemcontract.RecordHistoryEntry) bool {
 		return entry.Type == "work_item.role_appearance_changed"
 	}) {
 		t.Fatalf("failed self-removal left a role audit event: %+v", history.Items)

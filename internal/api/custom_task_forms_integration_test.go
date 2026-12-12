@@ -6,13 +6,13 @@ import (
 	"slices"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
-	"ones.local/backend/internal/planningkit"
+	"ones.local/backend/internal/contracts/planningcontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestCustomTaskFormsOnPostgres(t *testing.T) {
@@ -49,7 +49,7 @@ func TestCustomTaskFormsOnPostgres(t *testing.T) {
 		form.Fields[1].ID != "finding" || form.Fields[1].RequiredWhen == nil || form.Fields[1].RequiredWhen.FieldID != "evidence-needed" {
 		t.Fatalf("create form did not expose its selected field condition and role requirements: %+v", form)
 	}
-	direct := workitemkit.CreateWorkItemInput{TypeID: "qa-task", Title: "显式创建的审验任务", RoleAssignments: map[string][]string{"reviewer": {reviewer.MemberID}}}
+	direct := workitemcontract.CreateWorkItemInput{TypeID: "qa-task", Title: "显式创建的审验任务", RoleAssignments: map[string][]string{"reviewer": {reviewer.MemberID}}}
 	_, err = createAPITestRecord(t, world.WorkItems, ctx, admin, project.ID, direct, "")
 	requireDomainError(t, err, http.StatusBadRequest, "create_form_required_field")
 	direct.Values = map[string]json.RawMessage{"evidence-needed": json.RawMessage("false")}
@@ -59,12 +59,12 @@ func TestCustomTaskFormsOnPostgres(t *testing.T) {
 		t.Fatalf("an explicitly false condition unexpectedly required or supplied evidence: %+v", withoutEvidence.Values)
 	}
 
-	parent, err := createAPITestRecord(t, world.WorkItems, ctx, admin, project.ID, workitemkit.CreateWorkItemInput{TypeID: "deliverable", Title: "交付件"}, "")
+	parent, err := createAPITestRecord(t, world.WorkItems, ctx, admin, project.ID, workitemcontract.CreateWorkItemInput{TypeID: "deliverable", Title: "交付件"}, "")
 	must(t, err)
 	buildAssignees := []string{builder.MemberID}
 	reviewAssignees := []string{reviewer.MemberID}
-	application := planningkit.CreateTaskTemplateApplyInput{ExpectedConfigRevision: &config.Revision, AnchorDate: "2026-12-10", AssigneeIDs: []string{admin.MemberID},
-		ItemAssignments: map[string]planningkit.TaskTemplateItemAssignments{
+	application := planningcontract.CreateTaskTemplateApplyInput{ExpectedConfigRevision: &config.Revision, AnchorDate: "2026-12-10", AssigneeIDs: []string{admin.MemberID},
+		ItemAssignments: map[string]planningcontract.TaskTemplateItemAssignments{
 			"implement": {AssigneeIDs: &buildAssignees, RoleAssignments: map[string][]string{"builder": {builder.MemberID}}},
 			"inspect":   {AssigneeIDs: &reviewAssignees},
 		},
@@ -88,7 +88,7 @@ func TestCustomTaskFormsOnPostgres(t *testing.T) {
 	if after := counts(); after != before {
 		t.Fatalf("failure on the later task left records, workflow state, receipts or events: before=%v after=%v", before, after)
 	}
-	application.ItemAssignments["inspect"] = planningkit.TaskTemplateItemAssignments{AssigneeIDs: &reviewAssignees,
+	application.ItemAssignments["inspect"] = planningcontract.TaskTemplateItemAssignments{AssigneeIDs: &reviewAssignees,
 		RoleAssignments: map[string][]string{"reviewer": {reviewer.MemberID}}}
 	_, err = world.Planning.ApplyTaskTemplate(ctx, planningActorForAPITest(t, builder), project.ID, parent.ID, "mixed-pack", application)
 	requireDomainError(t, err, http.StatusForbidden, "project_admin_required")
@@ -162,13 +162,13 @@ func TestCustomTaskFormsOnPostgres(t *testing.T) {
 	if len(replayed.Items) != 2 || replayed.Items[1].ID != qa.ID || replayed.Items[1].Status != "review-queue" {
 		t.Fatalf("adoption changed an existing task's pinned workflow or pack replay: %+v", replayed.Items)
 	}
-	newParent, err := createAPITestRecord(t, world.WorkItems, ctx, admin, project.ID, workitemkit.CreateWorkItemInput{TypeID: "deliverable", Title: "后续交付件"}, "")
+	newParent, err := createAPITestRecord(t, world.WorkItems, ctx, admin, project.ID, workitemcontract.CreateWorkItemInput{TypeID: "deliverable", Title: "后续交付件"}, "")
 	must(t, err)
 	application.ExpectedConfigRevision = &adopted.Revision
 	emptyAssignees := []string{}
-	application.ItemAssignments["implement"] = planningkit.TaskTemplateItemAssignments{AssigneeIDs: &emptyAssignees,
+	application.ItemAssignments["implement"] = planningcontract.TaskTemplateItemAssignments{AssigneeIDs: &emptyAssignees,
 		RoleAssignments: map[string][]string{"builder": {builder.MemberID}}}
-	application.ItemAssignments["inspect"] = planningkit.TaskTemplateItemAssignments{
+	application.ItemAssignments["inspect"] = planningcontract.TaskTemplateItemAssignments{
 		RoleAssignments: map[string][]string{"reviewer": {reviewer.MemberID}}}
 	fresh, err := world.Planning.ApplyTaskTemplate(ctx, planningActorForAPITest(t, admin), project.ID, newParent.ID, "mixed-pack", application)
 	must(t, err)

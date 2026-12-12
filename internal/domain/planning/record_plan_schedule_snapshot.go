@@ -9,17 +9,17 @@ import (
 	"errors"
 	"slices"
 
-	"ones.local/backend/internal/authzread"
-	"ones.local/backend/internal/authzsql"
-	"ones.local/backend/internal/planningkit"
+	"ones.local/backend/internal/contracts/planningcontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/authzread"
+	"ones.local/backend/internal/kernel/authzsql"
 	"ones.local/backend/internal/platform/errs"
-	"ones.local/backend/internal/workitemkit"
 )
 
 const recordPlanScheduleAlgorithmVersion = 8
 
 type recordPlanScheduleSnapshot struct {
-	root                      workitemkit.Record
+	root                      workitemcontract.Record
 	settings                  RecordPlanSettings
 	calendar                  TenantWorkCalendar
 	rows                      []RecordPlanRow
@@ -30,7 +30,7 @@ type recordPlanScheduleSnapshot struct {
 	otherMilestones           []*recordPlanNodeContainment
 	milestoneBoundaryTasks    map[string]bool
 	milestoneAuthorityNodeIDs []string
-	scheduleFlow              *workitemkit.RecordFlowSnapshot
+	scheduleFlow              *workitemcontract.RecordFlowSnapshot
 	scheduleParticipants      map[string]bool
 	changeContainment         *recordPlanScheduleChangeContainment
 	hash                      string
@@ -300,7 +300,7 @@ func loadRecordPlanScheduleMilestone(ctx context.Context, access planAccess, sna
 		return nil, err
 	}
 	rows := indexBy(snapshot.rows, func(row RecordPlanRow) string { return row.ID })
-	anchor := (planningkit.PlanActivityEndpoint{RecordID: snapshot.root.ID, NodeID: nodeID}).ID()
+	anchor := (planningcontract.PlanActivityEndpoint{RecordID: snapshot.root.ID, NodeID: nodeID}).ID()
 	if row := rows[anchor]; row.Kind != "node" || !row.IsMilestone {
 		return nil, invalid("invalid_record_milestone_schedule", "请选择当前计划表中的里程碑节点")
 	}
@@ -309,7 +309,7 @@ func loadRecordPlanScheduleMilestone(ctx context.Context, access planAccess, sna
 		return nil, err
 	}
 	for _, task := range milestone.Tasks {
-		if rows[planningkit.RecordPlanRowID(task.ID)].Kind != "task" {
+		if rows[planningcontract.RecordPlanRowID(task.ID)].Kind != "task" {
 			return nil, incompleteRecordPlanScheduleScope()
 		}
 	}
@@ -334,7 +334,7 @@ func loadRecordPlanScheduleOtherMilestones(ctx context.Context, access planAcces
 	}
 	qRows, qErr := access.tx.QueryContext(ctx, `SELECT binding.owner_node_id,task.id,task.revision,
 		COALESCE(to_char(task.planned_start_date,'YYYY-MM-DD'),''),COALESCE(to_char(task.planned_due_date,'YYYY-MM-DD'),'')
-		FROM records r JOIN record_node_task_bindings binding ON `+planningkit.CurrentRecordTaskNodeScopeSQL+`
+		FROM records r JOIN record_node_task_bindings binding ON `+planningcontract.CurrentRecordTaskNodeScopeSQL+`
 		JOIN records task ON (task.tenant_id,task.project_id,task.id)=
 			(binding.tenant_id,binding.project_id,binding.task_id)
 		WHERE (r.tenant_id,r.project_id,r.id)=($1,$2,$3) AND binding.owner_node_id=ANY($4::text[])
@@ -352,7 +352,7 @@ func loadRecordPlanScheduleOtherMilestones(ctx context.Context, access planAcces
 	rows := indexBy(snapshot.rows, func(row RecordPlanRow) string { return row.ID })
 	tasksByNode := make(map[string][]recordPlanNodeContainmentTask, len(nodeIDs))
 	for _, binding := range bindings {
-		if rows[planningkit.RecordPlanRowID(binding.task.ID)].Kind != "task" {
+		if rows[planningcontract.RecordPlanRowID(binding.task.ID)].Kind != "task" {
 			return nil, incompleteRecordPlanScheduleScope()
 		}
 		tasksByNode[binding.nodeID] = append(tasksByNode[binding.nodeID], binding.task)
@@ -402,11 +402,11 @@ func loadRecordPlanSchedulePartWithContainment(ctx context.Context, access planA
 	return snapshot, nil
 }
 
-func loadRecordPlanSchedulePartRows(ctx context.Context, access planAccess, rootID string) (recordPlanScheduleSnapshot, *workitemkit.RecordFlowSnapshot, error) {
+func loadRecordPlanSchedulePartRows(ctx context.Context, access planAccess, rootID string) (recordPlanScheduleSnapshot, *workitemcontract.RecordFlowSnapshot, error) {
 	return loadRecordPlanSchedulePartRowsWithContainment(ctx, access, rootID, "")
 }
 
-func loadRecordPlanSchedulePartRowsWithContainment(ctx context.Context, access planAccess, rootID, nodeID string) (recordPlanScheduleSnapshot, *workitemkit.RecordFlowSnapshot, error) {
+func loadRecordPlanSchedulePartRowsWithContainment(ctx context.Context, access planAccess, rootID, nodeID string) (recordPlanScheduleSnapshot, *workitemcontract.RecordFlowSnapshot, error) {
 	root, err := requireRecordPlanScheduleRoot(ctx, access, rootID)
 	if err != nil {
 		return recordPlanScheduleSnapshot{}, nil, err
@@ -546,11 +546,11 @@ func applyRecordPlanSchedule(ctx context.Context, access planAccess, configRevis
 		if err != nil {
 			return recordPlanScheduleWriteResult{}, err
 		}
-		updated, err := pipeline.UpdateRecordTx(ctx, access.tx, workitemkit.UpdateRecordTxRequest{
+		updated, err := pipeline.UpdateRecordTx(ctx, access.tx, workitemcontract.UpdateRecordTxRequest{
 			Access:         access.workItemAccess(),
 			ConfigRevision: configRevision,
 			RecordID:       row.RecordID,
-			Input: workitemkit.UpdateRecordTxInput{
+			Input: workitemcontract.UpdateRecordTxInput{
 				Revision: row.RecordRevision,
 				Schedule: workItemSchedule(&item.Schedule),
 			},
@@ -576,7 +576,7 @@ func applyRecordPlanSchedule(ctx context.Context, access planAccess, configRevis
 		}
 	}
 	var err error
-	settings, err = planningkit.NormalizeRecordPlanSettings(settings)
+	settings, err = planningcontract.NormalizeRecordPlanSettings(settings)
 	if err != nil {
 		return recordPlanScheduleWriteResult{}, err
 	}
@@ -602,7 +602,7 @@ func (snapshot recordPlanScheduleSnapshot) fingerprint(access planAccess, config
 		Title                   string
 		Kind                    string
 		Revision                int64
-		ScheduleRevision        planningkit.ScheduleRevision `json:",omitempty"`
+		ScheduleRevision        planningcontract.ScheduleRevision `json:",omitempty"`
 		Schedule                *Schedule
 		BaseDurationWorkdays    *int
 		PlannedDurationWorkdays *int `json:",omitempty"`
@@ -684,10 +684,10 @@ func previewContainment(input *recordPlanNodeContainment) *recordPlanNodeContain
 }
 
 func equalRecordPlanDuration(a, b *int) bool {
-	return planningkit.EqualRecordPlanDuration(a, b)
+	return planningcontract.EqualRecordPlanDuration(a, b)
 }
 
-func planSchedule(schedule *workitemkit.Schedule) *Schedule {
+func planSchedule(schedule *workitemcontract.Schedule) *Schedule {
 	if schedule == nil {
 		return nil
 	}

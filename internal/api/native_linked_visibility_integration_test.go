@@ -9,16 +9,16 @@ import (
 	"testing"
 	"time"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/identity"
 	"ones.local/backend/internal/domain/openplatform"
-	"ones.local/backend/internal/eventkit"
+	"ones.local/backend/internal/kernel/configmodel"
+	"ones.local/backend/internal/kernel/events"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/openplatformfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/testworld/workitemfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/openplatformfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
+	"ones.local/backend/internal/tools/testworld/workitemfixture"
 )
 
 func TestLinkedVisibilityOnPostgres(t *testing.T) {
@@ -86,20 +86,20 @@ func TestLinkedVisibilityOnPostgres(t *testing.T) {
 		InstallationID: credential.Installation.ID, ProjectID: project.ID, EventTypes: []string{"work_item.created", "work_item.linked", "work_item.unlinked"},
 	})
 	must(t, err)
-	create := func(actor testworld.Actor, input workitemkit.CreateWorkItemInput, key string) workitemkit.Record {
+	create := func(actor testworld.Actor, input workitemcontract.CreateWorkItemInput, key string) workitemcontract.Record {
 		t.Helper()
 		item, err := createAPITestRecord(t, repo.WorkItems, ctx, actor, project.ID, input, key)
 		must(t, err)
 		return item
 	}
-	first := create(admin, workitemkit.CreateWorkItemInput{TypeID: "request", Title: "保密需求", AssigneeIDs: []string{lin.MemberID},
+	first := create(admin, workitemcontract.CreateWorkItemInput{TypeID: "request", Title: "保密需求", AssigneeIDs: []string{lin.MemberID},
 		Values: map[string]json.RawMessage{"private": json.RawMessage(`true`)}, RoleAssignments: map[string][]string{"owner": {zhou.MemberID, chen.MemberID}}}, "")
-	second := create(admin, workitemkit.CreateWorkItemInput{TypeID: "request", Title: "公开需求", AssigneeIDs: []string{lin.MemberID},
+	second := create(admin, workitemcontract.CreateWorkItemInput{TypeID: "request", Title: "公开需求", AssigneeIDs: []string{lin.MemberID},
 		RoleAssignments: map[string][]string{"owner": {zhou.MemberID, chen.MemberID}}}, "")
-	input := workitemkit.CreateWorkItemInput{TypeID: "task", Title: "授权交付", AssigneeIDs: []string{chen.MemberID}}
+	input := workitemcontract.CreateWorkItemInput{TypeID: "task", Title: "授权交付", AssigneeIDs: []string{chen.MemberID}}
 	_, err = createAPITestRecord(t, repo.WorkItems, ctx, zhou, project.ID, input, "related-create")
 	requireDomainError(t, err, http.StatusForbidden, "record_visibility_rule_forbidden")
-	input.InitialLinks = []workitemkit.CreateRecordInitialLink{{RelationID: "request_tasks", Direction: "reverse", RecordID: first.ID}}
+	input.InitialLinks = []workitemcontract.CreateRecordInitialLink{{RelationID: "request_tasks", Direction: "reverse", RecordID: first.ID}}
 	_, err = createAPITestRecord(t, repo.WorkItems, ctx, lin, project.ID, input, "related-create")
 	requireDomainError(t, err, http.StatusForbidden, "record_visibility_rule_forbidden")
 	_, err = createAPITestRecord(t, repo.WorkItems, ctx, chen, project.ID, input, "related-create")
@@ -116,7 +116,7 @@ func TestLinkedVisibilityOnPostgres(t *testing.T) {
 	if createdCount != 1 || linkedCount != 1 {
 		t.Fatalf("failed or retried creation wrote unexpected state: %d records, %d links", createdCount, linkedCount)
 	}
-	caseRecord := create(zhou, workitemkit.CreateWorkItemInput{TypeID: "test", Title: "覆盖用例", InitialLinks: []workitemkit.CreateRecordInitialLink{
+	caseRecord := create(zhou, workitemcontract.CreateWorkItemInput{TypeID: "test", Title: "覆盖用例", InitialLinks: []workitemcontract.CreateRecordInitialLink{
 		{RelationID: "task_tests", Direction: "reverse", RecordID: task.ID},
 	}}, "")
 	assertRead := func(actor testworld.Actor, id string, allowed bool) {
@@ -168,15 +168,15 @@ func TestLinkedVisibilityOnPostgres(t *testing.T) {
 	assertRead(chen, caseRecord.ID, true)
 	currentSecond, err := repo.WorkItems.Record(ctx, workItemActorForAPITest(t, admin), project.ID, second.ID)
 	must(t, err)
-	_, err = updateAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, second.ID, workitemkit.UpdateRecordTxInput{
+	_, err = updateAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, second.ID, workitemcontract.UpdateRecordTxInput{
 		Revision: currentSecond.Revision, RoleAssignments: map[string][]string{"owner": {zhou.MemberID}},
 	})
 	must(t, err)
 	assertRead(chen, task.ID, false)
 	assertRead(chen, caseRecord.ID, false)
-	loopOne := create(admin, workitemkit.CreateWorkItemInput{TypeID: "loop", Title: "循环一", AssigneeIDs: []string{zhou.MemberID}}, "")
-	loopTwo := create(admin, workitemkit.CreateWorkItemInput{TypeID: "loop", Title: "循环二", AssigneeIDs: []string{zhou.MemberID}}, "")
-	for _, edge := range []workitemkit.Link{{RelationID: "loops", SourceID: loopOne.ID, TargetID: loopTwo.ID}, {RelationID: "loops", SourceID: loopTwo.ID, TargetID: loopOne.ID}} {
+	loopOne := create(admin, workitemcontract.CreateWorkItemInput{TypeID: "loop", Title: "循环一", AssigneeIDs: []string{zhou.MemberID}}, "")
+	loopTwo := create(admin, workitemcontract.CreateWorkItemInput{TypeID: "loop", Title: "循环二", AssigneeIDs: []string{zhou.MemberID}}, "")
+	for _, edge := range []workitemcontract.Link{{RelationID: "loops", SourceID: loopOne.ID, TargetID: loopTwo.ID}, {RelationID: "loops", SourceID: loopTwo.ID, TargetID: loopOne.ID}} {
 		_, err := repo.WorkItems.CreateLink(ctx, workItemActorForAPITest(t, admin), project.ID, edge)
 		must(t, err)
 	}
@@ -184,7 +184,7 @@ func TestLinkedVisibilityOnPostgres(t *testing.T) {
 	assertRead(zhou, loopTwo.ID, false)
 	page, err := repo.OpenPlatform.EventSubscriptionEvents(ctx, testSubscriptionActor(t, app), feed.ID, openplatformfixture.EventFeedQuery{})
 	must(t, err)
-	if len(page.Items) != 1 || page.Items[0].Resource.ID != second.ID || slices.ContainsFunc(page.Items, func(event eventkit.SubscriptionEvent) bool {
+	if len(page.Items) != 1 || page.Items[0].Resource.ID != second.ID || slices.ContainsFunc(page.Items, func(event events.SubscriptionEvent) bool {
 		body, err := json.Marshal(event)
 		must(t, err)
 		return bytes.Contains(body, []byte(task.ID)) || bytes.Contains(body, []byte(caseRecord.ID))

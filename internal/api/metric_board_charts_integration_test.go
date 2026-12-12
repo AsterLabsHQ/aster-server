@@ -3,14 +3,14 @@ package api_test
 import (
 	"encoding/json"
 	"net/http"
-	"ones.local/backend/internal/definitionkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/definitioncontract"
+	"ones.local/backend/internal/contracts/viewscontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/openplatform"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/viewskit"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 	"reflect"
 	"slices"
 	"strings"
@@ -18,8 +18,8 @@ import (
 
 	"github.com/google/uuid"
 
-	"ones.local/backend/internal/testworld/definitionfixture"
-	"ones.local/backend/internal/testworld/metricsfixture"
+	"ones.local/backend/internal/tools/testworld/definitionfixture"
+	"ones.local/backend/internal/tools/testworld/metricsfixture"
 )
 
 func TestMetricBoardChartLifecycleOnPostgres(t *testing.T) {
@@ -31,17 +31,17 @@ func TestMetricBoardChartLifecycleOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = publishAPITestDefinition(ctx, repo.Definition, definitionActorForAPITest(t, admin), project.ID, projectfixture.SampleDefinition())
 	must(t, err)
-	board, err := repo.Views.CreateMetricBoard(ctx, viewsActorForAPITest(t, admin), viewskit.MetricBoardScope{ProjectID: project.ID}, viewskit.MetricBoardInput{Name: "交付度量"})
+	board, err := repo.Views.CreateMetricBoard(ctx, viewsActorForAPITest(t, admin), viewscontract.MetricBoardScope{ProjectID: project.ID}, viewscontract.MetricBoardInput{Name: "交付度量"})
 	must(t, err)
-	input := viewskit.MetricBoardChartInput{
-		MetricChartInput: viewskit.MetricChartInput{Name: "数量", Display: viewskit.MetricChartDisplay{Type: "indicator"},
-			Query: viewskit.PanoramaMetricQueryInput{Measures: []viewskit.PanoramaMetricMeasure{{ID: "count", Operation: "count"}}}},
-		Source: viewskit.MetricBoardChartSource{Kind: "project", ProjectID: project.ID},
+	input := viewscontract.MetricBoardChartInput{
+		MetricChartInput: viewscontract.MetricChartInput{Name: "数量", Display: viewscontract.MetricChartDisplay{Type: "indicator"},
+			Query: viewscontract.PanoramaMetricQueryInput{Measures: []viewscontract.PanoramaMetricMeasure{{ID: "count", Operation: "count"}}}},
+		Source: viewscontract.MetricBoardChartSource{Kind: "project", ProjectID: project.ID},
 		Layout: json.RawMessage(`{"y":1,"x":3,"size":{"width":4,"height":2}}`),
 	}
 	chart, err := repo.Views.CreateMetricBoardChart(ctx, viewsActorForAPITest(t, admin), board.ID, input)
 	must(t, err)
-	owner := viewskit.MetricChartOwner{Kind: "metric_board", ID: board.ID}
+	owner := viewscontract.MetricChartOwner{Kind: "metric_board", ID: board.ID}
 	if !chart.Available || chart.Owner != owner || chart.Source == nil || chart.Source.ProjectID != project.ID {
 		t.Fatalf("incorrect board chart owner or source: %+v", chart)
 	}
@@ -81,7 +81,7 @@ func TestMetricBoardChartLifecycleOnPostgres(t *testing.T) {
 	}
 	must(t, repo.Views.DeleteMetricBoardChart(ctx, viewsActorForAPITest(t, admin), board.ID, chart.ID, changed.Revision))
 	must(t, repo.Views.DeleteMetricBoard(ctx, viewsActorForAPITest(t, admin), board.ID, board.Revision))
-	_, err = repo.Views.MetricBoardChartRecycleBin(ctx, viewsActorForAPITest(t, admin), board.ID, viewskit.RecordPageQuery{})
+	_, err = repo.Views.MetricBoardChartRecycleBin(ctx, viewsActorForAPITest(t, admin), board.ID, viewscontract.RecordPageQuery{})
 	requireMetricSnapshotError(t, err, http.StatusNotFound, "metric_board_not_found")
 	_, err = repo.Views.RestoreMetricBoardFromRecycleBin(ctx, viewsActorForAPITest(t, admin), board.ID, board.Revision+1)
 	must(t, err)
@@ -90,7 +90,7 @@ func TestMetricBoardChartLifecycleOnPostgres(t *testing.T) {
 	if len(listed) != 0 {
 		t.Fatalf("restoring the board revived a deleted chart: %+v", listed)
 	}
-	page, err := repo.Views.MetricBoardChartRecycleBin(ctx, viewsActorForAPITest(t, admin), board.ID, viewskit.RecordPageQuery{})
+	page, err := repo.Views.MetricBoardChartRecycleBin(ctx, viewsActorForAPITest(t, admin), board.ID, viewscontract.RecordPageQuery{})
 	must(t, err)
 	if len(page.Items) != 1 || page.Items[0].Owner != owner || page.Items[0].ID != chart.ID {
 		t.Fatalf("board did not preserve child tombstone: %+v", page)
@@ -127,20 +127,20 @@ func TestSavedPanoramaChartApplicationReadsRequireEverySourceGrantOnPostgres(t *
 	must(t, err)
 	definition := projectfixture.SampleDefinition()
 	definition.Types = append(definition.Types, configmodel.ProjectWorkItemType{ID: "sealed", Key: "sealed", Name: "受限项", Visibility: "participants"})
-	for _, project := range []definitionkit.Project{projectA, projectB} {
+	for _, project := range []definitioncontract.Project{projectA, projectB} {
 		_, err := publishAPITestDefinition(ctx, repo.Definition, definitionActorForAPITest(t, admin), project.ID, definition)
 		must(t, err)
-		_, err = repo.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, workitemkit.CreateWorkItemInput{TypeID: "bug", Title: "公共项"}, "")
+		_, err = repo.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, workitemcontract.CreateWorkItemInput{TypeID: "bug", Title: "公共项"}, "")
 		must(t, err)
 	}
-	_, err = repo.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, admin), projectA.ID, workitemkit.CreateWorkItemInput{TypeID: "sealed", Title: "受限项"}, "")
+	_, err = repo.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, admin), projectA.ID, workitemcontract.CreateWorkItemInput{TypeID: "sealed", Title: "受限项"}, "")
 	must(t, err)
-	view, err := repo.Views.CreatePanoramaView(ctx, viewsActorForAPITest(t, admin), viewskit.PanoramaViewInput{Name: "全景公共汇总", SpaceID: projectA.SpaceID, Visibility: "shared",
-		Sources: []viewskit.PanoramaViewSource{{ProjectID: projectA.ID, TypeID: "bug"}, {ProjectID: projectA.ID, TypeID: "sealed"}, {ProjectID: projectB.ID, TypeID: "bug"}},
+	view, err := repo.Views.CreatePanoramaView(ctx, viewsActorForAPITest(t, admin), viewscontract.PanoramaViewInput{Name: "全景公共汇总", SpaceID: projectA.SpaceID, Visibility: "shared",
+		Sources: []viewscontract.PanoramaViewSource{{ProjectID: projectA.ID, TypeID: "bug"}, {ProjectID: projectA.ID, TypeID: "sealed"}, {ProjectID: projectB.ID, TypeID: "bug"}},
 	})
 	must(t, err)
-	input := viewskit.MetricChartInput{Name: "可见数量", Display: viewskit.MetricChartDisplay{Type: "indicator"},
-		Query: viewskit.PanoramaMetricQueryInput{Measures: []viewskit.PanoramaMetricMeasure{{ID: "count", Operation: "count"}}}}
+	input := viewscontract.MetricChartInput{Name: "可见数量", Display: viewscontract.MetricChartDisplay{Type: "indicator"},
+		Query: viewscontract.PanoramaMetricQueryInput{Measures: []viewscontract.PanoramaMetricMeasure{{ID: "count", Operation: "count"}}}}
 	chart, err := repo.Views.CreatePanoramaMetricChart(ctx, viewsActorForAPITest(t, admin), view.ID, input)
 	must(t, err)
 	scopes := []string{openplatform.ApplicationScopeWorkItemsRead}
@@ -155,11 +155,11 @@ func TestSavedPanoramaChartApplicationReadsRequireEverySourceGrantOnPostgres(t *
 	if len(listed) != 1 || !listed[0].Available || listed[0].Query != nil || listed[0].Display == nil {
 		t.Fatalf("unexpected application panorama chart metadata: %+v", listed)
 	}
-	projectBoard, err := repo.Views.CreateMetricBoard(ctx, viewsActorForAPITest(t, admin), viewskit.MetricBoardScope{ProjectID: projectA.ID}, viewskit.MetricBoardInput{Name: "项目看板"})
+	projectBoard, err := repo.Views.CreateMetricBoard(ctx, viewsActorForAPITest(t, admin), viewscontract.MetricBoardScope{ProjectID: projectA.ID}, viewscontract.MetricBoardInput{Name: "项目看板"})
 	must(t, err)
-	spaceBoard, err := repo.Views.CreateMetricBoard(ctx, viewsActorForAPITest(t, admin), viewskit.MetricBoardScope{SpaceID: projectA.SpaceID}, viewskit.MetricBoardInput{Name: "空间看板"})
+	spaceBoard, err := repo.Views.CreateMetricBoard(ctx, viewsActorForAPITest(t, admin), viewscontract.MetricBoardScope{SpaceID: projectA.SpaceID}, viewscontract.MetricBoardInput{Name: "空间看板"})
 	must(t, err)
-	boardInput := viewskit.MetricBoardChartInput{MetricChartInput: input, Source: viewskit.MetricBoardChartSource{Kind: "panorama_view", ViewID: view.ID}}
+	boardInput := viewscontract.MetricBoardChartInput{MetricChartInput: input, Source: viewscontract.MetricBoardChartSource{Kind: "panorama_view", ViewID: view.ID}}
 	boardChart, err := repo.Views.CreateMetricBoardChart(ctx, viewsActorForAPITest(t, admin), projectBoard.ID, boardInput)
 	must(t, err)
 	_, err = repo.Views.CreateMetricBoardChart(ctx, viewsActorForAPITest(t, admin), spaceBoard.ID, boardInput)
@@ -193,7 +193,7 @@ func TestSavedPanoramaChartApplicationReadsRequireEverySourceGrantOnPostgres(t *
 	viewer := testworld.Actor{TenantID: admin.TenantID, MemberID: "lin"}
 	_, err = repo.Definition.SetSpaceMember(ctx, definitionActorForAPITest(t, admin), projectA.SpaceID, viewer.MemberID, "member")
 	must(t, err)
-	for _, project := range []definitionkit.Project{projectA, projectB} {
+	for _, project := range []definitioncontract.Project{projectA, projectB} {
 		_, err = repo.Definition.SetProjectMember(ctx, definitionActorForAPITest(t, admin), project.ID, viewer.MemberID, "viewer")
 		must(t, err)
 	}
@@ -213,8 +213,8 @@ func TestSavedPanoramaChartApplicationReadsRequireEverySourceGrantOnPostgres(t *
 	snapshotInput.Name, snapshotInput.UpdateMode = "发布来源的快照", "snapshot"
 	snapshotChart, err := repo.Views.CreatePanoramaMetricChart(ctx, viewsActorForAPITest(t, admin), view.ID, snapshotInput)
 	must(t, err)
-	snapshotRef := viewskit.MetricChartRef{Kind: "panorama_view", ViewID: view.ID, ChartID: snapshotChart.ID}
-	captured, err := repo.Views.RefreshMetricChartSnapshot(ctx, viewsActorForAPITest(t, admin), viewskit.MetricChartSnapshotRefreshInput{
+	snapshotRef := viewscontract.MetricChartRef{Kind: "panorama_view", ViewID: view.ID, ChartID: snapshotChart.ID}
+	captured, err := repo.Views.RefreshMetricChartSnapshot(ctx, viewsActorForAPITest(t, admin), viewscontract.MetricChartSnapshotRefreshInput{
 		Chart: snapshotRef, ChartRevision: snapshotChart.Revision,
 	})
 	must(t, err)
@@ -228,10 +228,10 @@ func TestSavedPanoramaChartApplicationReadsRequireEverySourceGrantOnPostgres(t *
 	must(t, err)
 	_, err = publishAPITestDefinition(ctx, repo.Definition, definitionActorForAPITest(t, admin), donor.ID, definition)
 	must(t, err)
-	_, err = repo.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, admin), donor.ID, workitemkit.CreateWorkItemInput{TypeID: "bug", Title: "应用无权查看"}, "")
+	_, err = repo.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, admin), donor.ID, workitemcontract.CreateWorkItemInput{TypeID: "bug", Title: "应用无权查看"}, "")
 	must(t, err)
-	nextSources := append(slices.Clone(view.Sources), viewskit.PanoramaViewSource{ProjectID: donor.ID, TypeID: "bug"})
-	_, err = repo.Views.UpdatePanoramaView(ctx, viewsActorForAPITest(t, admin), view.ID, viewskit.PanoramaViewEditInput{Revision: view.Revision, Sources: &nextSources})
+	nextSources := append(slices.Clone(view.Sources), viewscontract.PanoramaViewSource{ProjectID: donor.ID, TypeID: "bug"})
+	_, err = repo.Views.UpdatePanoramaView(ctx, viewsActorForAPITest(t, admin), view.ID, viewscontract.PanoramaViewEditInput{Revision: view.Revision, Sources: &nextSources})
 	must(t, err)
 
 	liveMember, err := repo.Metrics.QueryPanoramaMetricChart(ctx, viewFixtureMetricCaller(t, admin), view.ID, chart.ID)

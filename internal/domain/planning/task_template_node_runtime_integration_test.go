@@ -6,14 +6,14 @@ import (
 	"slices"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/planning"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/identityfixture"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/identityfixture"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestTaskTemplateNodeDependenciesOnPostgres(t *testing.T) {
@@ -96,20 +96,20 @@ func TestTaskTemplateNodeDependenciesOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = repo.Definition.SetProjectMember(ctx, definitionActorForTest(owner), project.ID, editor.MemberID, "editor")
 	must(t, err)
-	create := func(title, workflow string, selection *workitemkit.CreateRecordTaskTemplateInput, key string) workitemkit.Record {
+	create := func(title, workflow string, selection *workitemcontract.CreateRecordTaskTemplateInput, key string) workitemcontract.Record {
 		t.Helper()
-		record, err := repo.WorkItems.CreateRecord(ctx, workItemActor(owner), project.ID, workitemkit.CreateWorkItemInput{TypeID: "delivery", Title: title, WorkflowID: workflow,
+		record, err := repo.WorkItems.CreateRecord(ctx, workItemActor(owner), project.ID, workitemcontract.CreateWorkItemInput{TypeID: "delivery", Title: title, WorkflowID: workflow,
 			TaskTemplate: selection, RoleAssignments: map[string][]string{"lead": {owner.MemberID}, "qa": {owner.MemberID}}}, key)
 		must(t, err)
 		return record
 	}
-	getFlow := func(record workitemkit.Record) configmodel.RecordNodeFlow {
+	getFlow := func(record workitemcontract.Record) configmodel.RecordNodeFlow {
 		t.Helper()
 		flow, err := repo.Nodes.RecordNodeFlow(ctx, workItemActor(owner), project.ID, record.ID)
 		must(t, err)
 		return flow
 	}
-	assertDependencies := func(record workitemkit.Record, rowID string, expected ...planning.PlanActivityDependency) {
+	assertDependencies := func(record workitemcontract.Record, rowID string, expected ...planning.PlanActivityDependency) {
 		t.Helper()
 		plan, err := repo.Planning.RecordPlan(ctx, planningActor(owner), project.ID, record.ID)
 		must(t, err)
@@ -120,11 +120,11 @@ func TestTaskTemplateNodeDependenciesOnPostgres(t *testing.T) {
 		}
 		t.Fatalf("expected %s dependencies %+v in %+v", rowID, expected, plan)
 	}
-	move := func(recordID, status string) (workitemkit.Record, error) {
+	move := func(recordID, status string) (workitemcontract.Record, error) {
 		t.Helper()
 		record, err := repo.WorkItems.Record(ctx, workItemActor(owner), project.ID, recordID)
 		must(t, err)
-		return repo.WorkItems.UpdateRecord(ctx, workItemActor(owner), project.ID, recordID, workitemkit.UpdateRecordTxInput{Revision: record.Revision, Status: &status})
+		return repo.WorkItems.UpdateRecord(ctx, workItemActor(owner), project.ID, recordID, workitemcontract.UpdateRecordTxInput{Revision: record.Revision, Status: &status})
 	}
 	complete := func(recordID string) {
 		t.Helper()
@@ -133,8 +133,8 @@ func TestTaskTemplateNodeDependenciesOnPostgres(t *testing.T) {
 		_, err = move(recordID, "done")
 		must(t, err)
 	}
-	confirm := func(record workitemkit.Record, node string, revision configmodel.RecordNodeRevision) (configmodel.RecordNodeFlow, error) {
-		return repo.Nodes.ActOnRecordNode(ctx, workItemActor(owner), project.ID, record.ID, node, workitemkit.RecordNodeActionInput{Revision: revision, Attempt: 1, Action: "confirm"})
+	confirm := func(record workitemcontract.Record, node string, revision configmodel.RecordNodeRevision) (configmodel.RecordNodeFlow, error) {
+		return repo.Nodes.ActOnRecordNode(ctx, workItemActor(owner), project.ID, record.ID, node, workitemcontract.RecordNodeActionInput{Revision: revision, Attempt: 1, Action: "confirm"})
 	}
 	parent := create("自动交付工序", "", nil, "s71-create-parent")
 	if parent.Revision != 1 || parent.TaskTemplateApplication == nil || parent.TaskTemplateApplication.TemplateID != "scoped" || len(parent.TaskTemplateApplication.TaskIDs) != 3 {
@@ -177,7 +177,7 @@ func TestTaskTemplateNodeDependenciesOnPostgres(t *testing.T) {
 	if replayed.ID != parent.ID || !slices.Equal(replayed.TaskTemplateApplication.TaskIDs, parent.TaskTemplateApplication.TaskIDs) {
 		t.Fatalf("parent replay created different work: %+v", replayed)
 	}
-	parentForEditor, err := repo.WorkItems.CreateRecord(ctx, workItemActor(editor), project.ID, workitemkit.CreateWorkItemInput{
+	parentForEditor, err := repo.WorkItems.CreateRecord(ctx, workItemActor(editor), project.ID, workitemcontract.CreateWorkItemInput{
 		TypeID: "delivery", Title: "编辑者创建预置节点任务"}, "")
 	must(t, err)
 	if parentForEditor.TaskTemplateApplication == nil || len(parentForEditor.TaskTemplateApplication.TaskIDs) != 3 {
@@ -200,7 +200,7 @@ func TestTaskTemplateNodeDependenciesOnPostgres(t *testing.T) {
 	_, err = move(announce, "in_progress")
 	must(t, err)
 
-	removedParent := create("解除首节点前置", "", &workitemkit.CreateRecordTaskTemplateInput{ID: "scoped"}, "")
+	removedParent := create("解除首节点前置", "", &workitemcontract.CreateRecordTaskTemplateInput{ID: "scoped"}, "")
 	_, err = repo.Planning.UpdateRecordPlanActivityDependencies(ctx, planningActor(owner), project.ID, removedParent.ID, planning.UpdateRecordPlanActivityDependenciesInput{
 		Revision: planActivityRevisionFixture(t, repo, owner, project.ID, removedParent.ID, "node:"+removedParent.ID+":intake"), TargetID: "node:" + removedParent.ID + ":intake",
 		Remove: []string{"record:" + removedParent.TaskTemplateApplication.TaskIDs[0]},
@@ -209,7 +209,7 @@ func TestTaskTemplateNodeDependenciesOnPostgres(t *testing.T) {
 	if opened := getFlow(removedParent); opened.Revision != 2 || requireNodeState(t, opened, "intake", "active").Attempt != 1 {
 		t.Fatalf("removing a fresh parent's last start gate did not activate: %+v", opened)
 	}
-	readyParent := create("前置生成时已完成", "", &workitemkit.CreateRecordTaskTemplateInput{ID: "already-done"}, "")
+	readyParent := create("前置生成时已完成", "", &workitemcontract.CreateRecordTaskTemplateInput{ID: "already-done"}, "")
 	if opened := getFlow(readyParent); opened.Revision != 1 || requireNodeState(t, opened, "intake", "active").Attempt != 1 {
 		t.Fatalf("a satisfied creation preset should start without a second revision: %+v", opened)
 	}
@@ -218,7 +218,7 @@ func TestTaskTemplateNodeDependenciesOnPostgres(t *testing.T) {
 	if other.TaskTemplateApplication == nil || other.TaskTemplateApplication.TemplateID != "generic" {
 		t.Fatalf("wrong workflow's default was not skipped: %+v", other)
 	}
-	visibleFallback, err := repo.WorkItems.CreateRecord(ctx, workItemActor(editor), project.ID, workitemkit.CreateWorkItemInput{TypeID: "delivery", Title: "有可读的通用默认工序", WorkflowID: "hidden-flow"}, "")
+	visibleFallback, err := repo.WorkItems.CreateRecord(ctx, workItemActor(editor), project.ID, workitemcontract.CreateWorkItemInput{TypeID: "delivery", Title: "有可读的通用默认工序", WorkflowID: "hidden-flow"}, "")
 	must(t, err)
 	if visibleFallback.TaskTemplateApplication == nil || visibleFallback.TaskTemplateApplication.TemplateID != "generic" {
 		t.Fatalf("unreadable scoped fallback blocked the readable generic fallback: %+v", visibleFallback)
@@ -230,8 +230,8 @@ func TestTaskTemplateNodeDependenciesOnPostgres(t *testing.T) {
 	_, err = repo.Planning.ApplyTaskTemplate(ctx, planningActor(owner), project.ID, other.ID, "scoped", planning.ApplyTaskTemplateInput{})
 	requireDomainError(t, err, http.StatusConflict, "task_template_parent_workflow_mismatch")
 
-	existing := create("已启动的交付事项", "", &workitemkit.CreateRecordTaskTemplateInput{Skip: true}, "")
-	fresh, err := repo.WorkItems.CreateRecord(ctx, workItemActor(editor), project.ID, workitemkit.CreateWorkItemInput{
+	existing := create("已启动的交付事项", "", &workitemcontract.CreateRecordTaskTemplateInput{Skip: true}, "")
+	fresh, err := repo.WorkItems.CreateRecord(ctx, workItemActor(editor), project.ID, workitemcontract.CreateWorkItemInput{
 		TypeID: "delivery", Title: "编辑者创建带模板的交付事项",
 	}, "")
 	must(t, err)
@@ -325,8 +325,8 @@ func TestTaskTemplateNodeDependenciesOnPostgres(t *testing.T) {
 	}
 
 	key := "s137-create-restricted-node-replay"
-	createRestricted := workitemkit.CreateWorkItemInput{TypeID: "delivery", Title: "创建时套用受限节点工序",
-		TaskTemplate:    &workitemkit.CreateRecordTaskTemplateInput{ID: "restricted-node-owned"},
+	createRestricted := workitemcontract.CreateWorkItemInput{TypeID: "delivery", Title: "创建时套用受限节点工序",
+		TaskTemplate:    &workitemcontract.CreateRecordTaskTemplateInput{ID: "restricted-node-owned"},
 		RoleAssignments: map[string][]string{"lead": {editor.MemberID}},
 	}
 	_, err = repo.Definition.SetProjectMember(ctx, definitionActorForTest(owner), project.ID, editor.MemberID, "admin")
@@ -343,7 +343,7 @@ func TestTaskTemplateNodeDependenciesOnPostgres(t *testing.T) {
 	if stillAuthorized.ID != createdRestricted.ID || !reflect.DeepEqual(stillAuthorized.TaskTemplateApplication, createdRestricted.TaskTemplateApplication) {
 		t.Fatalf("create-only actor lost authorized retry metadata: %+v", stillAuthorized)
 	}
-	_, err = repo.WorkItems.UpdateRecord(ctx, workItemActor(owner), project.ID, createdRestricted.ID, workitemkit.UpdateRecordTxInput{
+	_, err = repo.WorkItems.UpdateRecord(ctx, workItemActor(owner), project.ID, createdRestricted.ID, workitemcontract.UpdateRecordTxInput{
 		Revision: createdRestricted.Revision, RoleAssignments: map[string][]string{"lead": {owner.MemberID}},
 	})
 	must(t, err)

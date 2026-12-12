@@ -9,7 +9,7 @@ import (
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 
-	"ones.local/backend/internal/viewskit"
+	"ones.local/backend/internal/contracts/viewscontract"
 )
 
 type savedViewJSONOperation uint8
@@ -20,8 +20,8 @@ const (
 	savedViewTemplate
 )
 
-func (h *WriteHandler) CreateView(ctx kratoshttp.Context, actor viewskit.Actor) error {
-	var input viewskit.ViewInput
+func (h *WriteHandler) CreateView(ctx kratoshttp.Context, actor viewscontract.Actor) error {
+	var input viewscontract.ViewInput
 	if !h.hooks.ReadJSON(ctx, h.hooks.RecordValueJSONBodyLimit, &input, func(raw []byte) error {
 		return h.hooks.validateSavedViewJSON(raw, savedViewCreate)
 	}) {
@@ -39,14 +39,14 @@ func (h *WriteHandler) CreateView(ctx kratoshttp.Context, actor viewskit.Actor) 
 	return ctx.JSON(http.StatusCreated, result.Settings())
 }
 
-func (h *WriteHandler) UpdateView(ctx kratoshttp.Context, actor viewskit.Actor) error {
-	var input viewskit.ProjectViewEditInput
+func (h *WriteHandler) UpdateView(ctx kratoshttp.Context, actor viewscontract.Actor) error {
+	var input viewscontract.ProjectViewEditInput
 	if !h.hooks.ReadJSON(ctx, h.hooks.JSONBodyLimit, &input, func(raw []byte) error {
 		return h.hooks.validateSavedViewJSON(raw, savedViewUpdate)
 	}) {
 		return nil
 	}
-	if !viewskit.ValidProjectViewSettingsRevision(input.Revision) {
+	if !viewscontract.ValidProjectViewSettingsRevision(input.Revision) {
 		return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_revision", "supply the current view settings revision")
 	}
 	if !h.ensureService(ctx, actor.RequestID) {
@@ -60,14 +60,14 @@ func (h *WriteHandler) UpdateView(ctx kratoshttp.Context, actor viewskit.Actor) 
 	return ctx.JSON(http.StatusOK, result.Settings())
 }
 
-func (h *WriteHandler) UpdateFixedViewMembership(ctx kratoshttp.Context, actor viewskit.Actor) error {
-	var input viewskit.FixedViewMembershipInput
+func (h *WriteHandler) UpdateFixedViewMembership(ctx kratoshttp.Context, actor viewscontract.Actor) error {
+	var input viewscontract.FixedViewMembershipInput
 	if !h.hooks.ReadJSON(ctx, h.hooks.RecordValueJSONBodyLimit, &input, func(raw []byte) error {
 		return h.hooks.ValidateObjectProperties(raw, "revision", "addRecordIds", "removeRecordIds")
 	}) {
 		return nil
 	}
-	if !viewskit.ValidProjectViewMembershipRevision(input.Revision) {
+	if !viewscontract.ValidProjectViewMembershipRevision(input.Revision) {
 		return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_revision", "supply the current fixed membership revision")
 	}
 	if len(input.AddRecordIDs)+len(input.RemoveRecordIDs) == 0 || !h.hooks.validFixedViewRecordIDs(input.AddRecordIDs, input.RemoveRecordIDs) {
@@ -84,13 +84,13 @@ func (h *WriteHandler) UpdateFixedViewMembership(ctx kratoshttp.Context, actor v
 	return ctx.JSON(http.StatusOK, result.Settings())
 }
 
-func (h *WriteHandler) DeleteView(ctx kratoshttp.Context, actor viewskit.Actor) error {
+func (h *WriteHandler) DeleteView(ctx kratoshttp.Context, actor viewscontract.Actor) error {
 	values := ctx.Request().URL.Query()["revision"]
 	if len(values) != 1 {
 		return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_revision", "supply one current view revision")
 	}
-	revision := viewskit.ProjectViewLifecycleRevision(values[0])
-	if !viewskit.ValidProjectViewLifecycleRevision(revision) {
+	revision := viewscontract.ProjectViewLifecycleRevision(values[0])
+	if !viewscontract.ValidProjectViewLifecycleRevision(revision) {
 		return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_revision", "invalid view lifecycle revision")
 	}
 	if !h.ensureService(ctx, actor.RequestID) {
@@ -104,7 +104,7 @@ func (h *WriteHandler) DeleteView(ctx kratoshttp.Context, actor viewskit.Actor) 
 	return nil
 }
 
-func (h *WriteHandler) ProjectViewAccess(ctx kratoshttp.Context, actor viewskit.Actor) error {
+func (h *WriteHandler) ProjectViewAccess(ctx kratoshttp.Context, actor viewscontract.Actor) error {
 	if !h.ensureService(ctx, actor.RequestID) {
 		return nil
 	}
@@ -116,8 +116,8 @@ func (h *WriteHandler) ProjectViewAccess(ctx kratoshttp.Context, actor viewskit.
 	return ctx.JSON(http.StatusOK, access)
 }
 
-func (h *WriteHandler) UpdateProjectViewAccess(ctx kratoshttp.Context, actor viewskit.Actor) error {
-	var input viewskit.ViewAccessInput
+func (h *WriteHandler) UpdateProjectViewAccess(ctx kratoshttp.Context, actor viewscontract.Actor) error {
+	var input viewscontract.ViewAccessInput
 	if !h.hooks.ReadJSON(ctx, h.hooks.JSONBodyLimit, &input, func(raw []byte) error {
 		return h.hooks.validateViewAccessJSON(raw, "project", true)
 	}) {
@@ -137,7 +137,7 @@ func (h *WriteHandler) UpdateProjectViewAccess(ctx kratoshttp.Context, actor vie
 	return ctx.JSON(http.StatusOK, access)
 }
 
-func (h *WriteHandler) ViewRecycleBin(ctx kratoshttp.Context, actor viewskit.Actor) error {
+func (h *WriteHandler) ViewRecycleBin(ctx kratoshttp.Context, actor viewscontract.Actor) error {
 	query, ok := h.hooks.ReadRecycleBinPage(ctx)
 	if !ok {
 		return nil
@@ -150,14 +150,14 @@ func (h *WriteHandler) ViewRecycleBin(ctx kratoshttp.Context, actor viewskit.Act
 		return h.hooks.HandleError(ctx, actor.RequestID, err)
 	}
 	if page.Items == nil {
-		page.Items = []viewskit.ViewRecycleBinEntry{}
+		page.Items = []viewscontract.ViewRecycleBinEntry{}
 	}
 	return ctx.JSON(http.StatusOK, page)
 }
 
-func (h *WriteHandler) RestoreViewFromRecycleBin(ctx kratoshttp.Context, actor viewskit.Actor) error {
+func (h *WriteHandler) RestoreViewFromRecycleBin(ctx kratoshttp.Context, actor viewscontract.Actor) error {
 	var input struct {
-		Revision *viewskit.ProjectViewLifecycleRevision `json:"revision"`
+		Revision *viewscontract.ProjectViewLifecycleRevision `json:"revision"`
 	}
 	if !h.hooks.ReadJSON(ctx, h.hooks.JSONBodyLimit, &input, func(raw []byte) error {
 		return h.hooks.ValidateObjectProperties(raw, "revision")
@@ -168,7 +168,7 @@ func (h *WriteHandler) RestoreViewFromRecycleBin(ctx kratoshttp.Context, actor v
 		h.hooks.WriteJSONError(ctx, errors.New("revision is required"))
 		return nil
 	}
-	if !viewskit.ValidProjectViewLifecycleRevision(*input.Revision) {
+	if !viewscontract.ValidProjectViewLifecycleRevision(*input.Revision) {
 		return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_revision", "supply the current deleted view revision")
 	}
 	if !h.ensureService(ctx, actor.RequestID) {
@@ -205,8 +205,8 @@ func (hooks Hooks) validateSavedViewJSON(raw []byte, operation savedViewJSONOper
 			if name != "revision" || operation != savedViewUpdate {
 				return errors.New("revision can only be specified when updating project view settings")
 			}
-			var revision viewskit.ProjectViewSettingsRevision
-			if json.Unmarshal(value, &revision) != nil || !viewskit.ValidProjectViewSettingsRevision(revision) {
+			var revision viewscontract.ProjectViewSettingsRevision
+			if json.Unmarshal(value, &revision) != nil || !viewscontract.ValidProjectViewSettingsRevision(revision) {
 				return errors.New("invalid project view settings revision")
 			}
 		case strings.EqualFold(name, "replaceCriteria"):

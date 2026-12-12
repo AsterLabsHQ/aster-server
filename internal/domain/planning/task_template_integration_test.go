@@ -10,12 +10,12 @@ import (
 	"reflect"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/planning"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/errs"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func exerciseTaskTemplates(t *testing.T, db *sql.DB, repo *projectfixture.World, actor testworld.Actor) {
@@ -49,7 +49,7 @@ func exerciseTaskTemplates(t *testing.T, db *sql.DB, repo *projectfixture.World,
 	if len(config.TaskTemplates) != 1 {
 		t.Fatalf("publishing with omitted task templates removed the existing template: %+v", config)
 	}
-	parent, err := repo.WorkItems.CreateRecord(ctx, workItemActor(actor), project.ID, workitemkit.CreateWorkItemInput{TypeID: "requirement", Title: "调整账单页面"}, "")
+	parent, err := repo.WorkItems.CreateRecord(ctx, workItemActor(actor), project.ID, workitemcontract.CreateWorkItemInput{TypeID: "requirement", Title: "调整账单页面"}, "")
 	must(t, err)
 	input := planning.ApplyTaskTemplateInput{AnchorDate: "2026-12-10", AssigneeIDs: []string{actor.MemberID}}
 	input.ExpectedConfigRevision = &preview.ConfigRevision
@@ -149,12 +149,12 @@ func exerciseTaskTemplates(t *testing.T, db *sql.DB, repo *projectfixture.World,
 	_, err = repo.Planning.ApplyTaskTemplate(ctx, planningActor(actor), project.ID, parent.ID, templateID, changedInput)
 	requireStatus(t, err, http.StatusConflict)
 	started, done := "in_progress", "done"
-	updateSecond := workitemkit.UpdateRecordTxInput{Revision: second.Revision, Status: &started}
+	updateSecond := workitemcontract.UpdateRecordTxInput{Revision: second.Revision, Status: &started}
 	_, err = repo.WorkItems.UpdateRecord(ctx, workItemActor(actor), project.ID, second.ID, updateSecond)
 	requireStatus(t, err, http.StatusConflict)
-	first, err = repo.WorkItems.UpdateRecord(ctx, workItemActor(actor), project.ID, first.ID, workitemkit.UpdateRecordTxInput{Revision: first.Revision, Status: &started})
+	first, err = repo.WorkItems.UpdateRecord(ctx, workItemActor(actor), project.ID, first.ID, workitemcontract.UpdateRecordTxInput{Revision: first.Revision, Status: &started})
 	must(t, err)
-	_, err = repo.WorkItems.UpdateRecord(ctx, workItemActor(actor), project.ID, first.ID, workitemkit.UpdateRecordTxInput{Revision: first.Revision, Status: &done})
+	_, err = repo.WorkItems.UpdateRecord(ctx, workItemActor(actor), project.ID, first.ID, workitemcontract.UpdateRecordTxInput{Revision: first.Revision, Status: &done})
 	must(t, err)
 	_, err = repo.WorkItems.UpdateRecord(ctx, workItemActor(actor), project.ID, second.ID, updateSecond)
 	must(t, err)
@@ -202,7 +202,7 @@ func exerciseTaskTemplates(t *testing.T, db *sql.DB, repo *projectfixture.World,
 	contentConfig.TaskTemplates[0].Items[0].Values["task_step"] = json.RawMessage(`"not_a_step"`)
 	_, err = repo.Definition.PublishConfig(ctx, definitionActorForTest(actor), content.ID, projectContent(contentConfig))
 	requireStatus(t, err, http.StatusBadRequest)
-	shot, err := repo.WorkItems.CreateRecord(ctx, workItemActor(actor), content.ID, workitemkit.CreateWorkItemInput{TypeID: "shot", Title: "SH010"}, "")
+	shot, err := repo.WorkItems.CreateRecord(ctx, workItemActor(actor), content.ID, workitemcontract.CreateWorkItemInput{TypeID: "shot", Title: "SH010"}, "")
 	must(t, err)
 	production, err := repo.Planning.ApplyTaskTemplate(ctx, planningActor(actor), content.ID, shot.ID, "shot_production", planning.ApplyTaskTemplateInput{})
 	must(t, err)

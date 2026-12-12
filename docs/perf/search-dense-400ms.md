@@ -1,11 +1,11 @@
 # Dense Work-Item Global Search Optimization Report (G-B5 `< 400 ms` p95)
 
-Branch: `perf/search-dense-400ms` (rebased onto `master@9984ddc` after PR #14 `internal/query/search` extraction and PR #15 `internal/query/schedule` extraction).
+Branch: `perf/search-dense-400ms` (rebased onto `master@9984ddc` after PR #14 `internal/app/query/search` extraction and PR #15 `internal/app/query/schedule` extraction).
 
 ## Executive Summary
 
 - **Objective (G-B5)**: Reduce M-scale dense global search p95 latency (`容量密集`, 200,000 records / 200 projects / 100 authorized projects, 5 warmups + 40 timed samples) from the frozen Wave A baseline (`611.26 ms` / `611.46 ms`) to **`< 400 ms`** on both `search_dense_first_page` and `search_dense_work_items_only`, with zero regression on the other 5 search scenarios, zero schema/write-cost regressions, and **zero semantic relaxation**.
-- **Result (100% Pure SQL in `internal/query/search`, ZERO `0001_baseline.sql` or `docs/arch/table-ownership.yaml` changes)**:
+- **Result (100% Pure SQL in `internal/app/query/search`, ZERO `0001_baseline.sql` or `docs/arch/table-ownership.yaml` changes)**:
   - **`search_dense_first_page` (`容量密集`)**: same-host alternating A-B-A-B mean p95 reduced from **`1,097.41 ms`** (`1,291.83 ms` / `902.98 ms`) to **`215.46 ms`** (`199.83 ms` / `231.08 ms`) — **`-80.4%` (`5.1×` faster)** on the same host and **`-64.8%`** below the frozen `611.26 ms` Wave A baseline (**~185 ms margin below 400 ms**, `0` timeouts).
   - **`search_dense_work_items_only` (`容量密集`)**: same-host alternating A-B-A-B mean p95 reduced from **`1,263.40 ms`** (`1,605.32 ms` / `921.48 ms`) to **`211.33 ms`** (`207.98 ms` / `214.68 ms`) — **`-83.3%` (`6.0×` faster)** on the same host and **`-65.4%`** below the frozen `611.46 ms` Wave A baseline (**~189 ms margin below 400 ms**, `0` timeouts).
   - **Non-prefix dense substring (`密集中段词`, Tier 2 GIN)**: p50 **`310.33 ms`** / p95 **`325.73 ms`** / p99 **`339.18 ms`** (`0` timeouts).
@@ -22,7 +22,7 @@ Branch: `perf/search-dense-400ms` (rebased onto `master@9984ddc` after PR #14 `i
   - Reader `search-member-0001` authorized on 100 projects (196,227 title documents, 245,284 description documents, 39,245 comment documents).
   - Dense query `容量密集` matches 25,370 live authorized title rows (`24,552` visible after archive/status/type filters) across the 100 authorized projects.
 - **Alternating Same-Host Protocol (A-B-A-B)**:
-  - Runs alternated between unmodified post-PR-14/PR-15 baseline (`A1` on `5e2e780`, `A2` on `9984ddc`) and the optimized `internal/query/search` implementation (`B1`, `B2` on `d248518`) on the exact same host and container under exclusive host PG17 access:
+  - Runs alternated between unmodified post-PR-14/PR-15 baseline (`A1` on `5e2e780`, `A2` on `9984ddc`) and the optimized `internal/app/query/search` implementation (`B1`, `B2` on `d248518`) on the exact same host and container under exclusive host PG17 access:
     - Read benchmarks: 5 warmups + 40 timed samples per scenario (`TestGlobalSearchRoughPerformanceOnPostgres`), plus 5 warmups + 25 timed samples for unauthorized isolation, Tier-2 dense substring, and pinyin (`TestGlobalSearchUnauthorizedIsolationAndPinyinOnPostgres`).
     - Write benchmarks: 20 warmups + 1,000 timed `CreateRecord` operations (`TestSearchWriteCostOnPostgres`, [search_write_cost_benchmark_test.go](../../internal/api/search_write_cost_benchmark_test.go)).
 
@@ -45,7 +45,7 @@ Baseline `EXPLAIN (ANALYZE, BUFFERS)` of `search_dense_work_items_only` (`容量
 
 ## 3. Pure-SQL Optimization Architecture
 
-All changes are confined strictly to L4 `SQLReadOnly` package `internal/query/search` ([`records_sql.go`](../../internal/query/search/records_sql.go), [`catalog_sql.go`](../../internal/query/search/catalog_sql.go), [`service.go`](../../internal/query/search/service.go)) with 100% static SQL verified by `archguard -StrictArch`:
+All changes are confined strictly to L4 `SQLReadOnly` package `internal/app/query/search` ([`records_sql.go`](../../internal/app/query/search/records_sql.go), [`catalog_sql.go`](../../internal/app/query/search/catalog_sql.go), [`service.go`](../../internal/app/query/search/service.go)) with 100% static SQL verified by `archguard -StrictArch`:
 
 1. **Disjoint Score-Tier Early-Stop (`5/4` → `3` → `2` → `1`)**:
    - Work-item search partitions matching fragments into strictly disjoint score tiers: Tier 1 (`score IN (5,4)`, title exact/prefix), Tier 2 (`score = 3`, title non-prefix contains), Tier 3 (`score = 2`, title pinyin-only), Tier 4 (`score = 1`, description/comment excluding title matches).
@@ -120,5 +120,5 @@ Because `0001_baseline.sql` and all write paths in `internal/store` are complete
 ## 5. Verification Matrix
 
 - **51 Golden Equivalence Tests**: `TestGlobalSearchEquivalenceOnPostgres` (42 cases) + `TestGlobalSearchEquivalenceHighHitCapOnPostgres` (9 high-hit cap cases, full continuation pagination) — **PASS**, zero edits to golden snapshots.
-- **Authorization & Recency Non-Interference**: `TestGlobalSearchAuthorizedPaginationOnPostgres`, `TestSearchRecencyIgnoresHiddenWorkItemEditsOnPostgres`, `TestSearchCatalogRecencyIgnoresHiddenViewWritesOnPostgres`, `TestAuthorizationWorkItemHTTPNoninterferenceOnPostgres`, and standalone `internal/query/search` PG17 integration tests — **PASS**.
+- **Authorization & Recency Non-Interference**: `TestGlobalSearchAuthorizedPaginationOnPostgres`, `TestSearchRecencyIgnoresHiddenWorkItemEditsOnPostgres`, `TestSearchCatalogRecencyIgnoresHiddenViewWritesOnPostgres`, `TestAuthorizationWorkItemHTTPNoninterferenceOnPostgres`, and standalone `internal/app/query/search` PG17 integration tests — **PASS**.
 - **Architecture & Schema Gates**: `check-arch -StrictArch` (M5 static SQL analysis verifying `SQLReadOnly` + registered `authzsql` predicates), `check-schema` (179 tables, 71 functions, A1/B1/A2 identical digest, runtime role), `check-contracts`, `archmap -check`, `docs-check -VerifyDocTargets`, `fmt-check -StrictLF`, `gofmt -l .` empty, `vet`, `staticcheck U1000`, and `test-unit` — **PASS**.

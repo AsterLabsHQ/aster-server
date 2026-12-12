@@ -7,11 +7,11 @@ import (
 	"testing"
 	"time"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestConfigurationOnPostgres(t *testing.T) {
@@ -57,7 +57,7 @@ func TestConfigurationOnPostgres(t *testing.T) {
 	if requirement == nil || requirement.Workflow.InitialStatusID != "backlog" {
 		t.Fatalf("expected requirements workflow: %+v", requirement)
 	}
-	original, err := createAPITestRecord(t, repo.WorkItems, ctx, actor, source.ID, workitemkit.CreateWorkItemInput{TypeID: requirement.ID, Title: "业务原记录"}, "")
+	original, err := createAPITestRecord(t, repo.WorkItems, ctx, actor, source.ID, workitemcontract.CreateWorkItemInput{TypeID: requirement.ID, Title: "业务原记录"}, "")
 	must(t, err)
 	draft, err := repo.Definition.ProjectDefinitionDraft(ctx, definitionActorForAPITest(t, actor), source.ID)
 	must(t, err)
@@ -85,17 +85,17 @@ func TestConfigurationOnPostgres(t *testing.T) {
 		Revision: draft.Revision, BaseProjectRevision: draft.BaseProjectRevision, Configuration: draft.Configuration,
 	})
 	requireViewStatus(t, err, http.StatusConflict)
-	after, err := createAPITestRecord(t, repo.WorkItems, ctx, actor, source.ID, workitemkit.CreateWorkItemInput{TypeID: requirement.ID, Title: "新流程记录"}, "")
+	after, err := createAPITestRecord(t, repo.WorkItems, ctx, actor, source.ID, workitemcontract.CreateWorkItemInput{TypeID: requirement.ID, Title: "新流程记录"}, "")
 	must(t, err)
 	if original.Status != "backlog" || after.Status != "review" {
 		t.Fatalf("workflow initial states were not isolated: %s and %s", original.Status, after.Status)
 	}
 	review, backlog := "review", "backlog"
-	oldMove, err := updateAPITestRecord(t, repo.WorkItems, ctx, actor, source.ID, original.ID, workitemkit.UpdateRecordTxInput{Revision: original.Revision, Status: &review})
+	oldMove, err := updateAPITestRecord(t, repo.WorkItems, ctx, actor, source.ID, original.ID, workitemcontract.UpdateRecordTxInput{Revision: original.Revision, Status: &review})
 	must(t, err)
-	_, err = updateAPITestRecord(t, repo.WorkItems, ctx, actor, source.ID, oldMove.ID, workitemkit.UpdateRecordTxInput{Revision: oldMove.Revision, Status: &backlog})
+	_, err = updateAPITestRecord(t, repo.WorkItems, ctx, actor, source.ID, oldMove.ID, workitemcontract.UpdateRecordTxInput{Revision: oldMove.Revision, Status: &backlog})
 	must(t, err)
-	_, err = updateAPITestRecord(t, repo.WorkItems, ctx, actor, source.ID, after.ID, workitemkit.UpdateRecordTxInput{Revision: after.Revision, Status: &backlog})
+	_, err = updateAPITestRecord(t, repo.WorkItems, ctx, actor, source.ID, after.ID, workitemcontract.UpdateRecordTxInput{Revision: after.Revision, Status: &backlog})
 	requireViewStatus(t, err, http.StatusConflict)
 
 	custom, err := repo.Definition.CreateTemplate(ctx, definitionActorForAPITest(t, actor), configmodel.CreateTemplateInput{ProjectID: source.ID, Name: "研发定制模板"})
@@ -163,20 +163,20 @@ func TestConfigurationOnPostgres(t *testing.T) {
 		}
 		_, err = publishAPITestDefinition(ctx, repo.Definition, definitionActorForAPITest(t, actor), project.ID, definition)
 		must(t, err)
-		order, err := createAPITestRecord(t, repo.WorkItems, ctx, actor, project.ID, workitemkit.CreateWorkItemInput{TypeID: "order", Title: "办公用品"}, "")
+		order, err := createAPITestRecord(t, repo.WorkItems, ctx, actor, project.ID, workitemcontract.CreateWorkItemInput{TypeID: "order", Title: "办公用品"}, "")
 		must(t, err)
 		if order.Status != "draft" {
 			t.Fatalf("purchase order used unexpected initial status %q", order.Status)
 		}
-		supplier, err := createAPITestRecord(t, repo.WorkItems, ctx, actor, project.ID, workitemkit.CreateWorkItemInput{
+		supplier, err := createAPITestRecord(t, repo.WorkItems, ctx, actor, project.ID, workitemcontract.CreateWorkItemInput{
 			TypeID: "supplier", Title: "本地供应商", Values: map[string]json.RawMessage{"region": json.RawMessage(`"华东"`)},
 		}, "")
 		must(t, err)
-		edge := workitemkit.Link{RelationID: "purchase_source", SourceID: order.ID, TargetID: supplier.ID}
+		edge := workitemcontract.Link{RelationID: "purchase_source", SourceID: order.ID, TargetID: supplier.ID}
 		_, err = repo.WorkItems.CreateLink(ctx, workItemActorForAPITest(t, actor), project.ID, edge)
 		must(t, err)
 		received := "received"
-		updated, err := updateAPITestRecord(t, repo.WorkItems, ctx, actor, project.ID, order.ID, workitemkit.UpdateRecordTxInput{Revision: order.Revision, Status: &received})
+		updated, err := updateAPITestRecord(t, repo.WorkItems, ctx, actor, project.ID, order.ID, workitemcontract.UpdateRecordTxInput{Revision: order.Revision, Status: &received})
 		must(t, err)
 		workspace, err := repo.WorkItems.Workspace(ctx, workItemActorForAPITest(t, actor), project.ID)
 		must(t, err)

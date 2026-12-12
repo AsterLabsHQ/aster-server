@@ -7,15 +7,15 @@ import (
 	"strings"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/definitionfixture"
-	"ones.local/backend/internal/testworld/identityfixture"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/planningfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/definitionfixture"
+	"ones.local/backend/internal/tools/testworld/identityfixture"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/planningfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestTeamWorkTimeSummaryOnPostgres(t *testing.T) {
@@ -62,13 +62,13 @@ func TestTeamWorkTimeSummaryOnPostgres(t *testing.T) {
 		_, err = repo.Definition.SetProjectMember(ctx, definitionActorForTest(admin), project.ID, who.MemberID, "viewer")
 		must(t, err)
 	}
-	item, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemkit.CreateWorkItemInput{TypeID: "delivery", Title: "实现阶段",
+	item, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemcontract.CreateWorkItemInput{TypeID: "delivery", Title: "实现阶段",
 		RoleAssignments: map[string][]string{"lead": {author.MemberID, peer.MemberID}, "developer": {author.MemberID}, "qa": {peer.MemberID}},
 	}, "")
 	must(t, err)
-	makeRecord := func(kind, parent string) workitemkit.Record {
+	makeRecord := func(kind, parent string) workitemcontract.Record {
 		t.Helper()
-		record, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemkit.CreateWorkItemInput{TypeID: kind, Title: kind, OwnerID: parent}, "")
+		record, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemcontract.CreateWorkItemInput{TypeID: kind, Title: kind, OwnerID: parent}, "")
 		must(t, err)
 		return record
 	}
@@ -77,7 +77,7 @@ func TestTeamWorkTimeSummaryOnPostgres(t *testing.T) {
 	off := makeRecord("off", "")
 	adminOnly := makeRecord("admin-only", "")
 	const privateNote = "personal-entry-detail-not-for-statistics"
-	register := func(who testworld.Actor, target workitemkit.Record, nodeID, date string, minutes int, key string) planningfixture.WorkTimeEntry {
+	register := func(who testworld.Actor, target workitemcontract.Record, nodeID, date string, minutes int, key string) planningfixture.WorkTimeEntry {
 		t.Helper()
 		entry, err := repo.Planning.CreateWorkTimeEntry(ctx, testSubject(who), who.RequestID, project.ID, target.ID, planningfixture.CreateWorkTimeEntryInput{
 			NodeID: nodeID, WorkDate: date, Minutes: minutes, Description: privateNote,
@@ -101,7 +101,7 @@ func TestTeamWorkTimeSummaryOnPostgres(t *testing.T) {
 	register(admin, off, "", firstDate, 34, "team-disabled")
 	register(admin, adminOnly, "", firstDate, 22, "team-admin-only")
 
-	summary := func(who testworld.Actor, target workitemkit.Record, input planningfixture.WorkTimeSummaryInput) planningfixture.WorkTimeSummary {
+	summary := func(who testworld.Actor, target workitemcontract.Record, input planningfixture.WorkTimeSummaryInput) planningfixture.WorkTimeSummary {
 		t.Helper()
 		value, err := repo.Planning.WorkTimeSummary(ctx, testSubject(who), project.ID, target.ID, input)
 		must(t, err)
@@ -196,7 +196,7 @@ func TestTeamWorkTimeSummaryOnPostgres(t *testing.T) {
 
 	restrictedWindow := window
 	restrictedWindow.NodeID = "intake"
-	_, err = repo.WorkItems.UpdateRecord(ctx, workItemActor(admin), project.ID, item.ID, workitemkit.UpdateRecordTxInput{Revision: item.Revision,
+	_, err = repo.WorkItems.UpdateRecord(ctx, workItemActor(admin), project.ID, item.ID, workitemcontract.UpdateRecordTxInput{Revision: item.Revision,
 		RoleAssignments: map[string][]string{"lead": {peer.MemberID}, "developer": {author.MemberID}, "qa": {peer.MemberID}},
 	})
 	must(t, err)
@@ -207,8 +207,8 @@ func TestTeamWorkTimeSummaryOnPostgres(t *testing.T) {
 	requireDomainError(t, err, http.StatusNotFound, "work_time_entry_node_not_found")
 	current, err := repo.Definition.Config(ctx, definitionActorForTest(admin), project.ID)
 	must(t, err)
-	migration := workitemkit.RecordWorkflowMigrationInput{ExpectedConfigRevision: current.Revision,
-		Records: []workitemkit.RecordWorkflowMigrationRecordInput{{RecordID: item.ID, ExpectedRevision: currentWorkItemRevision(t, repo, admin, project.ID, item.ID), TargetWorkflowID: otherFlow.ID}}}
+	migration := workitemcontract.RecordWorkflowMigrationInput{ExpectedConfigRevision: current.Revision,
+		Records: []workitemcontract.RecordWorkflowMigrationRecordInput{{RecordID: item.ID, ExpectedRevision: currentWorkItemRevision(t, repo, admin, project.ID, item.ID), TargetWorkflowID: otherFlow.ID}}}
 	migrationPreview, err := repo.WorkItems.PreviewRecordWorkflowMigration(ctx, workItemActor(admin), project.ID, migration)
 	must(t, err)
 	_, err = repo.WorkItems.ApplyRecordWorkflowMigration(ctx, workItemActor(admin), project.ID, migration, migrationPreview.PreviewHash)
@@ -218,7 +218,7 @@ func TestTeamWorkTimeSummaryOnPostgres(t *testing.T) {
 		t.Fatalf("old workflow epoch entered the current node statistic: %+v", value)
 	}
 	register(peer, item, "intake", firstDate, 18, "migrated-node")
-	for _, target := range []workitemkit.Record{task, item} {
+	for _, target := range []workitemcontract.Record{task, item} {
 		_, err = repo.WorkItems.Record(ctx, workItemActor(admin), project.ID, target.ID)
 		must(t, err)
 		_, err = repo.WorkItems.SetRecordArchived(ctx, workItemActor(admin), project.ID, target.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, target.ID), true)

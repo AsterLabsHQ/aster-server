@@ -4,13 +4,13 @@ import (
 	"net/http"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/planning"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestRecordPlanDraftReplacesDependenciesAsOneGraphOnPostgres(t *testing.T) {
@@ -24,11 +24,11 @@ func TestRecordPlanDraftReplacesDependenciesAsOneGraphOnPostgres(t *testing.T) {
 	release := publishPlanTemplate(t, repo, actor, space.ID, configuration)
 	project, err := repo.Definition.CreateProject(ctx, definitionActorForTest(actor), configmodel.CreateProjectInput{Name: "草稿依赖", SpaceID: space.ID, TemplateID: release.ID, TemplateRevision: release.Revision})
 	must(t, err)
-	root, err := repo.WorkItems.CreateRecord(ctx, workItemActor(actor), project.ID, workitemkit.CreateWorkItemInput{TypeID: "delivery", Title: "计划"}, "")
+	root, err := repo.WorkItems.CreateRecord(ctx, workItemActor(actor), project.ID, workitemcontract.CreateWorkItemInput{TypeID: "delivery", Title: "计划"}, "")
 	must(t, err)
-	create := func(title string) workitemkit.Record {
+	create := func(title string) workitemcontract.Record {
 		t.Helper()
-		result, err := repo.WorkItems.CreateRecord(ctx, workItemActor(actor), project.ID, workitemkit.CreateWorkItemInput{TypeID: "draft-task", Title: title, OwnerID: root.ID}, "")
+		result, err := repo.WorkItems.CreateRecord(ctx, workItemActor(actor), project.ID, workitemcontract.CreateWorkItemInput{TypeID: "draft-task", Title: title, OwnerID: root.ID}, "")
 		must(t, err)
 		return result
 	}

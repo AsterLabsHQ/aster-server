@@ -4,11 +4,11 @@ import (
 	"context"
 	"slices"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 )
 
-func requireDeliverableFieldPublication(ctx context.Context, access planAccess, revision int64, record workitemkit.Record, fields []string) error {
+func requireDeliverableFieldPublication(ctx context.Context, access planAccess, revision int64, record workitemcontract.Record, fields []string) error {
 	if access.admin || len(fields) == 0 {
 		return nil
 	}
@@ -17,7 +17,7 @@ func requireDeliverableFieldPublication(ctx context.Context, access planAccess, 
 	})
 }
 
-func requireDeliverableLinkPublication(ctx context.Context, access planAccess, revision int64, link workitemkit.Link) error {
+func requireDeliverableLinkPublication(ctx context.Context, access planAccess, revision int64, link workitemcontract.Link) error {
 	if access.admin {
 		return nil
 	}
@@ -36,7 +36,7 @@ func requireDeliverableLinkPublication(ctx context.Context, access planAccess, r
 	return nil
 }
 
-func requireDeliverablePublication(ctx context.Context, access planAccess, revision int64, record workitemkit.Record,
+func requireDeliverablePublication(ctx context.Context, access planAccess, revision int64, record workitemcontract.Record,
 	matches func(*configmodel.ProjectPlanDeliverables) bool) error {
 	if record.HasNodeFlow {
 		reader, err := access.requireWorkItemNodeReads()

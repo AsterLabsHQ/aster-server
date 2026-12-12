@@ -5,14 +5,14 @@ import (
 	"net/http"
 	"testing"
 
-	"ones.local/backend/internal/crossspacekit"
-	"ones.local/backend/internal/definitionkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/crossspacecontract"
+	"ones.local/backend/internal/contracts/definitioncontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestCrossSpaceRelatedViewAttachAdjustmentsOnPostgres(t *testing.T) {
@@ -30,14 +30,14 @@ func TestCrossSpaceRelatedViewAttachAdjustmentsOnPostgres(t *testing.T) {
 	const viewID, sourceID, slotID = "linked-deliveries", "deliveries", "peer-deliveries"
 	mainConfig := configmodel.ProjectDefinition{
 		Types: []configmodel.ProjectWorkItemType{{ID: "bug", Key: "bug", Name: "需求", DetailFormID: "delivery-detail",
-			CrossSpaceFields: []crossspacekit.ProjectCrossSpaceFieldDefinition{{ID: slotID, Name: "交付", Contexts: []string{"detail"}}}}},
+			CrossSpaceFields: []crossspacecontract.ProjectCrossSpaceFieldDefinition{{ID: slotID, Name: "交付", Contexts: []string{"detail"}}}}},
 		Forms: []configmodel.ProjectForm{crossSpaceViewDetailForm("delivery-detail", configmodel.ProjectDetailRelatedView{
 			ID: viewID, Name: "待交付", Columns: []configmodel.ProjectRelatedViewColumn{{Kind: "title"}},
 			Sources: []configmodel.ProjectDetailRelatedViewSource{{ID: sourceID, Name: "待交付", CrossSpaceFieldID: slotID,
-				CrossSpaceFilter: &crossspacekit.CrossSpaceRelatedViewFilter{FieldKey: "progress", FieldKind: "select", Operator: "eq", Value: json.RawMessage(`"可交付"`)}}},
+				CrossSpaceFilter: &crossspacecontract.CrossSpaceRelatedViewFilter{FieldKey: "progress", FieldKind: "select", Operator: "eq", Value: json.RawMessage(`"可交付"`)}}},
 		})},
 	}
-	makeProject := func(spaceID, name string, config configmodel.ProjectDefinition) definitionkit.Project {
+	makeProject := func(spaceID, name string, config configmodel.ProjectDefinition) definitioncontract.Project {
 		t.Helper()
 		project, err := createConfiguredProject(ctx, world.Definition, admin, configmodel.CreateProjectInput{Name: name, SpaceID: spaceID}, config)
 		must(t, err)
@@ -46,7 +46,7 @@ func TestCrossSpaceRelatedViewAttachAdjustmentsOnPostgres(t *testing.T) {
 		return project
 	}
 	mainProject := makeProject(main.ID, "客户需求", mainConfig)
-	makePeer := func(field, suffix string) definitionkit.Project {
+	makePeer := func(field, suffix string) definitioncontract.Project {
 		t.Helper()
 		config := configmodel.ProjectDefinition{
 			Types: []configmodel.ProjectWorkItemType{{ID: "delivery", Key: "delivery", Name: "交付", FieldBindings: []configmodel.ProjectFieldBinding{{FieldID: field}}}},
@@ -58,28 +58,28 @@ func TestCrossSpaceRelatedViewAttachAdjustmentsOnPostgres(t *testing.T) {
 	// A relation connects two projects, so every candidate lives in the one peer project.
 	left := makePeer("phase-a", "a")
 	max := 2
-	invitation, err := crossSpace.CreateCrossSpaceRelation(ctx, crossSpaceActor(admin), main.ID, crossspacekit.CreateCrossSpaceRelationInput{
+	invitation, err := crossSpace.CreateCrossSpaceRelation(ctx, crossSpaceActor(admin), main.ID, crossspacecontract.CreateCrossSpaceRelationInput{
 		Name: "关联交付", ReverseName: "需求来源", SourceMax: &max,
-		Source: crossspacekit.CrossSpaceRelationEndpoint{SpaceID: main.ID, ProjectID: mainProject.ID, TypeID: "bug"},
-		Target: crossspacekit.CrossSpaceRelationEndpoint{SpaceID: peer.ID, ProjectID: left.ID, TypeID: "delivery"},
+		Source: crossspacecontract.CrossSpaceRelationEndpoint{SpaceID: main.ID, ProjectID: mainProject.ID, TypeID: "bug"},
+		Target: crossspacecontract.CrossSpaceRelationEndpoint{SpaceID: peer.ID, ProjectID: left.ID, TypeID: "delivery"},
 	})
 	must(t, err)
 	relation, err := crossSpace.AcceptCrossSpaceRelation(ctx, crossSpaceActor(admin), peer.ID, invitation.ID, invitation.Revision)
 	must(t, err)
 	var bindingRevision int64
-	bind := func(scope *crossspacekit.CrossSpaceCandidateScope) {
+	bind := func(scope *crossspacecontract.CrossSpaceCandidateScope) {
 		t.Helper()
-		result, err := crossSpace.ReplaceProjectCrossSpaceFieldBindings(ctx, crossSpaceActor(admin), mainProject.ID, crossspacekit.ReplaceProjectCrossSpaceFieldBindingsInput{
+		result, err := crossSpace.ReplaceProjectCrossSpaceFieldBindings(ctx, crossSpaceActor(admin), mainProject.ID, crossspacecontract.ReplaceProjectCrossSpaceFieldBindingsInput{
 			ExpectedRevision: bindingRevision,
-			Bindings:         []crossspacekit.ProjectCrossSpaceFieldBinding{{TypeID: "bug", FieldID: slotID, RelationID: relation.ID, CandidateScope: scope}},
+			Bindings:         []crossspacecontract.ProjectCrossSpaceFieldBinding{{TypeID: "bug", FieldID: slotID, RelationID: relation.ID, CandidateScope: scope}},
 		})
 		must(t, err)
 		bindingRevision = result.Revision
 	}
 	bind(nil)
-	create := func(project definitionkit.Project, kind, name string, values map[string]json.RawMessage) workitemkit.Record {
+	create := func(project definitioncontract.Project, kind, name string, values map[string]json.RawMessage) workitemcontract.Record {
 		t.Helper()
-		record, err := world.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemkit.CreateWorkItemInput{TypeID: kind, Title: name, Values: values}, "")
+		record, err := world.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemcontract.CreateWorkItemInput{TypeID: kind, Title: name, Values: values}, "")
 		must(t, err)
 		return record
 	}
@@ -87,10 +87,10 @@ func TestCrossSpaceRelatedViewAttachAdjustmentsOnPostgres(t *testing.T) {
 	a := create(left, "delivery", "第一组结果", map[string]json.RawMessage{"phase-a": json.RawMessage(`"waiting-a"`)})
 	b := create(left, "delivery", "第二组结果", map[string]json.RawMessage{"phase-a": json.RawMessage(`"waiting-a"`)})
 	c := create(left, "delivery", "容量外结果", map[string]json.RawMessage{"phase-a": json.RawMessage(`"waiting-a"`)})
-	targets := []crossspacekit.RelatedViewAttachTarget{{ProjectID: left.ID, RecordID: a.ID}, {ProjectID: left.ID, RecordID: b.ID}}
-	guardFor := func() crossspacekit.CrossSpaceRelatedViewGuard {
+	targets := []crossspacecontract.RelatedViewAttachTarget{{ProjectID: left.ID, RecordID: a.ID}, {ProjectID: left.ID, RecordID: b.ID}}
+	guardFor := func() crossspacecontract.CrossSpaceRelatedViewGuard {
 		t.Helper()
-		page, err := crossSpace.ListCrossSpaceLinkCandidates(ctx, crossSpaceActor(editor), mainProject.ID, anchor.ID, crossspacekit.CrossSpaceCandidateQueryInput{ViewID: viewID, SourceID: sourceID})
+		page, err := crossSpace.ListCrossSpaceLinkCandidates(ctx, crossSpaceActor(editor), mainProject.ID, anchor.ID, crossspacecontract.CrossSpaceCandidateQueryInput{ViewID: viewID, SourceID: sourceID})
 		must(t, err)
 		if page.ViewGuard == nil {
 			t.Fatal("expected a view guard even when no candidate currently matches the view condition")
@@ -98,10 +98,10 @@ func TestCrossSpaceRelatedViewAttachAdjustmentsOnPostgres(t *testing.T) {
 		return *page.ViewGuard
 	}
 	guard := guardFor()
-	preview := func(guard crossspacekit.CrossSpaceRelatedViewGuard, targets ...crossspacekit.RelatedViewAttachTarget) (workitemkit.RelatedViewAttachPreview, error) {
+	preview := func(guard crossspacecontract.CrossSpaceRelatedViewGuard, targets ...crossspacecontract.RelatedViewAttachTarget) (workitemcontract.RelatedViewAttachPreview, error) {
 		return crossSpace.PreviewCrossSpaceRelatedViewAttach(ctx, crossSpaceActor(editor), mainProject.ID, anchor.ID, guard, targets)
 	}
-	confirm := func(hash string, targets ...crossspacekit.RelatedViewAttachTarget) ([]crossspacekit.CrossSpaceRecordLink, error) {
+	confirm := func(hash string, targets ...crossspacecontract.RelatedViewAttachTarget) ([]crossspacecontract.CrossSpaceRecordLink, error) {
 		return crossSpace.ConfirmCrossSpaceRelatedViewAttach(ctx, crossSpaceActor(editor), mainProject.ID, anchor.ID, guard, targets, hash)
 	}
 	assertEffects := func(updated, links int) {
@@ -140,24 +140,24 @@ func TestCrossSpaceRelatedViewAttachAdjustmentsOnPostgres(t *testing.T) {
 			t.Fatalf("preview persisted a proposed change: %+v", record)
 		}
 	}
-	_, err = preview(guard, targets[0], targets[1], crossspacekit.RelatedViewAttachTarget{ProjectID: left.ID, RecordID: c.ID})
+	_, err = preview(guard, targets[0], targets[1], crossspacecontract.RelatedViewAttachTarget{ProjectID: left.ID, RecordID: c.ID})
 	requireDomainError(t, err, http.StatusConflict, "relation_limit")
 	_, err = confirm(plan.PreviewHash, targets[1], targets[0])
 	requireDomainError(t, err, http.StatusConflict, "stale_related_view_attach_preview")
 	assertEffects(0, 0)
 
 	for _, value := range []string{"ready-a", "waiting-a"} {
-		bind(&crossspacekit.CrossSpaceCandidateScope{FieldConditions: []crossspacekit.CrossSpaceCandidateFieldCondition{{FieldID: "phase-a", Kind: "select", Operator: "eq", Value: value}}})
+		bind(&crossspacecontract.CrossSpaceCandidateScope{FieldConditions: []crossspacecontract.CrossSpaceCandidateFieldCondition{{FieldID: "phase-a", Kind: "select", Operator: "eq", Value: value}}})
 		_, err = preview(guardFor(), targets[1])
 		requireDomainError(t, err, http.StatusNotFound, "cross_space_link_not_found")
 		assertEffects(0, 0)
 	}
-	bind(&crossspacekit.CrossSpaceCandidateScope{})
+	bind(&crossspacecontract.CrossSpaceCandidateScope{})
 	guard = guardFor()
 	plan, err = preview(guard, targets...)
 	must(t, err)
 	title := "第二组更新结果"
-	_, err = world.WorkItems.UpdateRecord(ctx, workItemActor(editor), left.ID, b.ID, workitemkit.UpdateRecordTxInput{Revision: b.Revision, Title: &title})
+	_, err = world.WorkItems.UpdateRecord(ctx, workItemActor(editor), left.ID, b.ID, workitemcontract.UpdateRecordTxInput{Revision: b.Revision, Title: &title})
 	must(t, err)
 	_, err = confirm(plan.PreviewHash, targets...)
 	requireDomainError(t, err, http.StatusConflict, "stale_related_view_attach_preview")

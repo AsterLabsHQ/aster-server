@@ -9,7 +9,7 @@ import (
 
 	"github.com/google/uuid"
 
-	"ones.local/backend/internal/notificationkit"
+	"ones.local/backend/internal/contracts/notificationcontract"
 	"ones.local/backend/internal/platform/errs"
 )
 
@@ -52,7 +52,7 @@ func TestQuestionRollbackResumeAndPrivacy(t *testing.T) {
 		t.Fatal(err)
 	}
 	notifyErr := errors.New("inbox unavailable")
-	broken := s.WithNotifications(notificationkit.Writer{NotifyAgentRun: func(context.Context, *sql.Tx, string, string, string, int64, string) error { return notifyErr }})
+	broken := s.WithNotifications(notificationcontract.Writer{NotifyAgentRun: func(context.Context, *sql.Tx, string, string, string, int64, string) error { return notifyErr }})
 	in := AskInput{Question: "日景还是夜景？"}
 	if _, err = broken.Ask(ctx, principal, x.Token, "ask", r.ProjectID, r.ID, in); !errors.Is(err, notifyErr) {
 		t.Fatalf("notify: %v", err)
@@ -140,7 +140,7 @@ func TestPendingQuestionSurvivesSuspensionAndExpiresOnce(t *testing.T) {
 	db, s, cmd, r, x := runningReportFixture(t)
 	ctx := t.Context()
 	var notices []string
-	s = s.WithNotifications(notificationkit.Writer{NotifyAgentRun: func(_ context.Context, _ *sql.Tx, _, _, _ string, _ int64, status string) error {
+	s = s.WithNotifications(notificationcontract.Writer{NotifyAgentRun: func(_ context.Context, _ *sql.Tx, _, _, _ string, _ int64, status string) error {
 		notices = append(notices, status)
 		return nil
 	}})

@@ -6,19 +6,19 @@ import (
 	"slices"
 	"testing"
 
-	"ones.local/backend/internal/automationkit"
-	"ones.local/backend/internal/definitionkit"
-	"ones.local/backend/internal/definitionkit/configengine"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/automationcontract"
+	"ones.local/backend/internal/contracts/definitioncontract"
+	"ones.local/backend/internal/contracts/planningcontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/openplatform"
-	"ones.local/backend/internal/planningkit"
+	"ones.local/backend/internal/kernel/configengine"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/definitionfixture"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/testworld/workitemfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/definitionfixture"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
+	"ones.local/backend/internal/tools/testworld/workitemfixture"
 )
 
 func TestRecordNodeAssigneeDefaultsOnPostgres(t *testing.T) {
@@ -28,7 +28,7 @@ func TestRecordNodeAssigneeDefaultsOnPostgres(t *testing.T) {
 	owner := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID}
 	space, err := world.Definition.CreateSpace(ctx, definitionActorForAPITest(t, owner), "节点默认人员")
 	must(t, err)
-	_, err = world.Definition.ReplaceSpaceBusinessLines(ctx, definitionActorForAPITest(t, owner), space.ID, definitionfixture.ReplaceBusinessLineDirectoryInput{Items: []definitionkit.BusinessLineDefinition{
+	_, err = world.Definition.ReplaceSpaceBusinessLines(ctx, definitionActorForAPITest(t, owner), space.ID, definitionfixture.ReplaceBusinessLineDirectoryInput{Items: []definitioncontract.BusinessLineDefinition{
 		{ID: "shipping-id", RoutingKey: "shipping", Name: "交付线", Active: true},
 	}})
 	must(t, err)
@@ -46,17 +46,17 @@ func TestRecordNodeAssigneeDefaultsOnPostgres(t *testing.T) {
 	graph := config.Workflows[0].NodeFlow
 	for i, mode := range []string{configengine.NodeAssigneeDefaultsFirstMatch, configengine.NodeAssigneeDefaultsUnion} {
 		node := &graph.Nodes[i]
-		node.AssigneeMode, node.RoleIDs = workitemkit.NodeAssigneeModeDirect, nil
+		node.AssigneeMode, node.RoleIDs = workitemcontract.NodeAssigneeModeDirect, nil
 		node.AssigneeDefaults = &configmodel.NodeAssigneeDefaults{Mode: mode, Rules: slices.Clone(rules), Fallback: &configmodel.NodeAssigneeDefaultSource{BindingKey: "normal"}}
 	}
-	graph.Nodes[2].AssigneeMode = workitemkit.NodeAssigneeModeRoleScope
+	graph.Nodes[2].AssigneeMode = workitemcontract.NodeAssigneeModeRoleScope
 	graph.Nodes[2].AssigneeDefaults = &configmodel.NodeAssigneeDefaults{Mode: configengine.NodeAssigneeDefaultsFirstMatch, Fallback: &configmodel.NodeAssigneeDefaultSource{RoleIDs: []string{"qa"}}}
-	graph.Nodes[3].AssigneeMode, graph.Nodes[3].RoleIDs = workitemkit.NodeAssigneeModeDirect, nil
+	graph.Nodes[3].AssigneeMode, graph.Nodes[3].RoleIDs = workitemcontract.NodeAssigneeModeDirect, nil
 	graph.Nodes[3].AssigneeDefaults = &configmodel.NodeAssigneeDefaults{Mode: configengine.NodeAssigneeDefaultsFirstMatch,
 		Rules:    []configmodel.NodeAssigneeDefaultRule{{ID: "empty", BusinessLineKey: "shipping", BindingKey: "empty"}},
 		Fallback: &configmodel.NodeAssigneeDefaultSource{BindingKey: "normal"},
 	}
-	graph.Nodes[4].AssigneeMode, graph.Nodes[4].RoleIDs = workitemkit.NodeAssigneeModeDirect, nil
+	graph.Nodes[4].AssigneeMode, graph.Nodes[4].RoleIDs = workitemcontract.NodeAssigneeModeDirect, nil
 	graph.Nodes[4].AssigneeDefaults = &configmodel.NodeAssigneeDefaults{Mode: configengine.NodeAssigneeDefaultsFirstMatch, Fallback: &configmodel.NodeAssigneeDefaultSource{BindingKey: "normal"}}
 	release := publishAPITestTemplate(t, world, owner, space.ID, config)
 	projectInput := configmodel.CreateProjectInput{Name: "默认负责人项目", SpaceID: space.ID, TemplateID: release.ID, TemplateRevision: release.Revision}
@@ -89,7 +89,7 @@ func TestRecordNodeAssigneeDefaultsOnPostgres(t *testing.T) {
 		},
 	})
 	must(t, err)
-	createInput := workitemkit.CreateWorkItemInput{TypeID: "delivery", Title: "按规则分配", Values: map[string]json.RawMessage{"extended": json.RawMessage(`true`)}, BusinessLineID: "shipping-id"}
+	createInput := workitemcontract.CreateWorkItemInput{TypeID: "delivery", Title: "按规则分配", Values: map[string]json.RawMessage{"extended": json.RawMessage(`true`)}, BusinessLineID: "shipping-id"}
 	staleRevision := bindings.Revision - 1
 	createInput.ExpectedRoleDefaultsRevision = &staleRevision
 	_, err = createAPITestRecord(t, world.WorkItems, ctx, owner, project.ID, createInput, "")
@@ -140,9 +140,9 @@ func TestRecordNodeAssigneeDefaultsOnPostgres(t *testing.T) {
 	if !(created < firstDefault && lastDefault < activated && defaults == 4 && redacted == defaults) {
 		t.Fatalf("default event sequencing or visibility invalid: %d, %d, %d, %d, %d, %d", created, firstDefault, lastDefault, activated, defaults, redacted)
 	}
-	cleared, err := world.WorkItems.SetRecordNodeAssignees(ctx, workItemActorForAPITest(t, owner), project.ID, item.ID, "intake", workitemkit.SetRecordNodeAssigneesInput{Revision: nodeAssigneeFixtureRevision(t, world, owner, project.ID, item.ID, "intake", ""), MemberIDs: []string{}})
+	cleared, err := world.WorkItems.SetRecordNodeAssignees(ctx, workItemActorForAPITest(t, owner), project.ID, item.ID, "intake", workitemcontract.SetRecordNodeAssigneesInput{Revision: nodeAssigneeFixtureRevision(t, world, owner, project.ID, item.ID, "intake", ""), MemberIDs: []string{}})
 	must(t, err)
-	_, err = updateAPITestRecord(t, world.WorkItems, ctx, owner, project.ID, item.ID, workitemkit.UpdateRecordTxInput{Revision: cleared.Revision, Values: map[string]json.RawMessage{"extended": json.RawMessage(`false`)}})
+	_, err = updateAPITestRecord(t, world.WorkItems, ctx, owner, project.ID, item.ID, workitemcontract.UpdateRecordTxInput{Revision: cleared.Revision, Values: map[string]json.RawMessage{"extended": json.RawMessage(`false`)}})
 	must(t, err)
 	assertRoster(item.ID, "intake", "chen", "zhou")
 	assertRoster(item.ID, "build", "chen", "zhou")
@@ -155,7 +155,7 @@ func TestRecordNodeAssigneeDefaultsOnPostgres(t *testing.T) {
 	assertRoster(private.ID, "build", "zhou")
 	assertRoster(private.ID, "verify", "zhou")
 
-	child, err := world.Planning.ApplyTaskTemplate(ctx, planningActorForAPITest(t, owner), project.ID, item.ID, "delivery-pack", planningkit.CreateTaskTemplateApplyInput{})
+	child, err := world.Planning.ApplyTaskTemplate(ctx, planningActorForAPITest(t, owner), project.ID, item.ID, "delivery-pack", planningcontract.CreateTaskTemplateApplyInput{})
 	must(t, err)
 	if len(child.Items) != 1 {
 		t.Fatalf("expected one child task: %+v", child.Items)
@@ -165,16 +165,16 @@ func TestRecordNodeAssigneeDefaultsOnPostgres(t *testing.T) {
 	must(t, world.BootstrapTenantAdmin(ctx, owner.TenantID, owner.MemberID))
 	installation := installLinkTestApplication(t, world, owner, project, "节点默认执行者", "editor",
 		[]string{openplatform.ApplicationScopeEventsRead, openplatform.ApplicationScopeWorkItemsRead, openplatform.ApplicationScopeWorkItemsWrite})
-	_, err = world.Automation.PutAutomationRule(ctx, automationActorForAPITest(t, owner), project.ID, "spawn-delivery", automationkit.AutomationRuleInput{
+	_, err = world.Automation.PutAutomationRule(ctx, automationActorForAPITest(t, owner), project.ID, "spawn-delivery", automationcontract.AutomationRuleInput{
 		Name: "生成默认交付项", InstallationID: installation.Installation.ID, Enabled: true,
-		Trigger: automationkit.AutomationTrigger{EventType: "work_item.created", TypeID: "delivery"},
-		Action:  automationkit.AutomationAction{Kind: "create_record", TypeID: "delivery", Title: "自动生成交付"},
+		Trigger: automationcontract.AutomationTrigger{EventType: "work_item.created", TypeID: "delivery"},
+		Action:  automationcontract.AutomationAction{Kind: "create_record", TypeID: "delivery", Title: "自动生成交付"},
 	})
 	must(t, err)
-	_, err = createAPITestRecord(t, world.WorkItems, ctx, owner, project.ID, workitemkit.CreateWorkItemInput{TypeID: "delivery", Title: "自动化来源"}, "")
+	_, err = createAPITestRecord(t, world.WorkItems, ctx, owner, project.ID, workitemcontract.CreateWorkItemInput{TypeID: "delivery", Title: "自动化来源"}, "")
 	must(t, err)
 	drainAutomation(t, ctx, world)
-	runs, err := world.Automation.ListAutomationRuns(ctx, automationActorForAPITest(t, owner), project.ID, "spawn-delivery", automationkit.RecordPageQuery{})
+	runs, err := world.Automation.ListAutomationRuns(ctx, automationActorForAPITest(t, owner), project.ID, "spawn-delivery", automationcontract.RecordPageQuery{})
 	must(t, err)
 	if len(runs.Items) != 1 || runs.Items[0].Status != "succeeded" || runs.Items[0].ResultRecordID == "" {
 		t.Fatalf("automation did not create a default-assigned work item: %+v", runs.Items)

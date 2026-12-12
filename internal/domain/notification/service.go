@@ -5,20 +5,20 @@ import (
 	"database/sql"
 	"encoding/json"
 
-	"ones.local/backend/internal/authz"
-	"ones.local/backend/internal/notificationkit"
+	"ones.local/backend/internal/contracts/notificationcontract"
+	"ones.local/backend/internal/kernel/authz"
 	platformdb "ones.local/backend/internal/platform/db"
-	"ones.local/backend/internal/webhook"
+	"ones.local/backend/internal/platform/webhook"
 )
 
 type (
-	NotificationContent      = notificationkit.Content
-	NotificationContentField = notificationkit.NotificationContentField
-	NotificationLink         = notificationkit.NotificationLink
-	MetricDigestContent      = notificationkit.MetricDigestContent
-	MetricDigestChart        = notificationkit.MetricDigestChart
-	MetricDigestRequest      = notificationkit.MetricDigestRequest
-	ChannelDelivery          = notificationkit.ChannelDelivery
+	NotificationContent      = notificationcontract.Content
+	NotificationContentField = notificationcontract.NotificationContentField
+	NotificationLink         = notificationcontract.NotificationLink
+	MetricDigestContent      = notificationcontract.MetricDigestContent
+	MetricDigestChart        = notificationcontract.MetricDigestChart
+	MetricDigestRequest      = notificationcontract.MetricDigestRequest
+	ChannelDelivery          = notificationcontract.ChannelDelivery
 )
 
 // ChannelCollaborators supply authority and data owned by legacy packages.

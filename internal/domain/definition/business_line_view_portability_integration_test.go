@@ -4,16 +4,16 @@ import (
 	"reflect"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/definitioncontract"
+	"ones.local/backend/internal/contracts/viewscontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/definitionfixture"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/testworld/workitemqueryfixture"
-	"ones.local/backend/internal/viewskit"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/definitionfixture"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
+	"ones.local/backend/internal/tools/testworld/workitemqueryfixture"
 )
 
 func TestBusinessLineViewFilterSurvivesTemplateImportOnPostgres(t *testing.T) {
@@ -25,11 +25,11 @@ func TestBusinessLineViewFilterSurvivesTemplateImportOnPostgres(t *testing.T) {
 	must(t, err)
 	target, err := repo.Definition.CreateSpace(ctx, definitionActorForTest(admin), "共享视图落地空间")
 	must(t, err)
-	_, err = repo.Definition.ReplaceSpaceBusinessLines(ctx, definitionActorForTest(admin), source.ID, definitionfixture.ReplaceBusinessLineDirectoryInput{Items: []definitionkit.BusinessLineDefinition{
+	_, err = repo.Definition.ReplaceSpaceBusinessLines(ctx, definitionActorForTest(admin), source.ID, definitionfixture.ReplaceBusinessLineDirectoryInput{Items: []definitioncontract.BusinessLineDefinition{
 		{ID: "source-line", Name: "原审批业务", RoutingKey: "review", Active: true},
 	}})
 	must(t, err)
-	_, err = repo.Definition.ReplaceSpaceBusinessLines(ctx, definitionActorForTest(admin), target.ID, definitionfixture.ReplaceBusinessLineDirectoryInput{Items: []definitionkit.BusinessLineDefinition{
+	_, err = repo.Definition.ReplaceSpaceBusinessLines(ctx, definitionActorForTest(admin), target.ID, definitionfixture.ReplaceBusinessLineDirectoryInput{Items: []definitioncontract.BusinessLineDefinition{
 		{ID: "local-department", Name: "目标审批业务", RoutingKey: "review", Active: true},
 		{ID: "child-department", ParentID: "local-department", Name: "后续协作", Active: true},
 		{ID: "source-line", Name: "同名标识的独立业务", RoutingKey: "other", Active: true},
@@ -40,14 +40,14 @@ func TestBusinessLineViewFilterSurvivesTemplateImportOnPostgres(t *testing.T) {
 	project, err := repo.Definition.CreateProject(ctx, definitionActorForTest(admin), configmodel.CreateProjectInput{
 		Name: "来源视图项目", SpaceID: source.ID, TemplateID: release.ID, TemplateRevision: release.Revision})
 	must(t, err)
-	portable := &viewskit.BusinessLineFilter{RoutingKeys: []string{"review"}, IncludeDescendants: true, IncludeUnassigned: true}
+	portable := &viewscontract.BusinessLineFilter{RoutingKeys: []string{"review"}, IncludeDescendants: true, IncludeUnassigned: true}
 	shared, err := repo.Views.CreateView(ctx, viewActor(admin), project.ID, configmodel.ViewInput{
 		Name: "共享审批视图", Visibility: "shared", TypeID: "issue", Mode: "list", BusinessLineFilter: portable,
 	})
 	must(t, err)
 	_, err = repo.Views.CreateView(ctx, viewActor(admin), project.ID, configmodel.ViewInput{
 		Name: "原空间本地视图", Visibility: "shared", TypeID: "issue", Mode: "list",
-		BusinessLineFilter: &viewskit.BusinessLineFilter{LineIDs: []string{"source-line"}},
+		BusinessLineFilter: &viewscontract.BusinessLineFilter{LineIDs: []string{"source-line"}},
 	})
 	must(t, err)
 	_, err = repo.Views.CreateView(ctx, viewActor(admin), project.ID, configmodel.ViewInput{
@@ -90,7 +90,7 @@ func TestBusinessLineViewFilterSurvivesTemplateImportOnPostgres(t *testing.T) {
 		t.Fatalf("destination did not adopt the view as its own configurable shared view: %+v", views)
 	}
 	for _, line := range []string{"local-department", "child-department", "source-line", ""} {
-		_, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), newProject.ID, workitemkit.CreateWorkItemInput{TypeID: "issue", Title: "目标事项", BusinessLineID: line}, "")
+		_, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), newProject.ID, workitemcontract.CreateWorkItemInput{TypeID: "issue", Title: "目标事项", BusinessLineID: line}, "")
 		must(t, err)
 	}
 	hits, err := repo.WorkItemQuery.QueryRecords(ctx, workItemQueryCaller(admin), newProject.ID, workitemqueryfixture.RecordQueryInput{ViewID: views[0].ID})

@@ -7,11 +7,11 @@ import (
 	"testing"
 	"time"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/viewscontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/viewskit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestPanoramaWorkloadViewPinsOnPostgres(t *testing.T) {
@@ -33,11 +33,11 @@ func TestPanoramaWorkloadViewPinsOnPostgres(t *testing.T) {
 	project, err := createViewFixtureProjectFromTemplate(ctx, repo, definitionActorForAPITest(t, owner), configmodel.CreateProjectInput{
 		Name: "收藏验证项目", SpaceID: home.ID}, release)
 	must(t, err)
-	access := viewskit.ViewAccessSettings{Mode: "restricted", Grants: []viewskit.ViewAccessGrant{{MemberID: reader.MemberID, Role: "viewer"}}}
-	input := viewskit.PanoramaViewInput{
+	access := viewscontract.ViewAccessSettings{Mode: "restricted", Grants: []viewscontract.ViewAccessGrant{{MemberID: reader.MemberID, Role: "viewer"}}}
+	input := viewscontract.PanoramaViewInput{
 		Name: "团队排期", SpaceID: home.ID, Visibility: "shared", Access: &access,
-		Sources:                  []viewskit.PanoramaViewSource{{ProjectID: project.ID, TypeID: "delivery"}},
-		WorkloadTimelineDefaults: &viewskit.PanoramaWorkloadTimelineDefaults{Scope: "personal"},
+		Sources:                  []viewscontract.PanoramaViewSource{{ProjectID: project.ID, TypeID: "delivery"}},
+		WorkloadTimelineDefaults: &viewscontract.PanoramaWorkloadTimelineDefaults{Scope: "personal"},
 	}
 	view, err := repo.Views.CreatePanoramaView(ctx, viewFixtureActor(t, owner), input)
 	must(t, err)
@@ -49,13 +49,13 @@ func TestPanoramaWorkloadViewPinsOnPostgres(t *testing.T) {
 	tableInput.Name, tableInput.WorkloadTimelineDefaults = "普通全景列表", nil
 	table, err := repo.Views.CreatePanoramaView(ctx, viewFixtureActor(t, owner), tableInput)
 	must(t, err)
-	list := func(actor testworld.Actor, spaceID string) []viewskit.PanoramaWorkloadViewPin {
+	list := func(actor testworld.Actor, spaceID string) []viewscontract.PanoramaWorkloadViewPin {
 		t.Helper()
 		pins, err := repo.Views.PanoramaWorkloadViewPins(ctx, viewFixtureActor(t, actor), spaceID)
 		must(t, err)
 		return pins
 	}
-	assertIDs := func(pins []viewskit.PanoramaWorkloadViewPin, expected ...string) {
+	assertIDs := func(pins []viewscontract.PanoramaWorkloadViewPin, expected ...string) {
 		t.Helper()
 		ids := make([]string, 0, len(pins))
 		for _, pin := range pins {
@@ -80,7 +80,7 @@ func TestPanoramaWorkloadViewPinsOnPostgres(t *testing.T) {
 	requireDomainError(t, repo.Views.UnpinPanoramaWorkloadView(ctx, viewFixtureActor(t, application), view.ID), http.StatusForbidden, "application_operation_forbidden")
 
 	type pinResult struct {
-		pin viewskit.PanoramaWorkloadViewPin
+		pin viewscontract.PanoramaWorkloadViewPin
 		err error
 	}
 	results := make(chan pinResult, 2)
@@ -115,17 +115,17 @@ func TestPanoramaWorkloadViewPinsOnPostgres(t *testing.T) {
 		t.Fatalf("personal pins emitted shared configuration events: %d", eventCount)
 	}
 
-	setAccess := func(settings viewskit.ViewAccessSettings) viewskit.PanoramaSettingsRevision {
+	setAccess := func(settings viewscontract.ViewAccessSettings) viewscontract.PanoramaSettingsRevision {
 		t.Helper()
 		acl, err := repo.Views.PanoramaViewAccess(ctx, viewFixtureActor(t, owner), view.ID)
 		must(t, err)
-		_, err = repo.Views.UpdatePanoramaViewAccess(ctx, viewFixtureActor(t, owner), view.ID, viewskit.PanoramaViewAccessInput{Revision: acl.Revision, ViewAccessSettings: settings})
+		_, err = repo.Views.UpdatePanoramaViewAccess(ctx, viewFixtureActor(t, owner), view.ID, viewscontract.PanoramaViewAccessInput{Revision: acl.Revision, ViewAccessSettings: settings})
 		must(t, err)
 		current, err := repo.Views.PanoramaView(ctx, viewFixtureActor(t, owner), view.ID)
 		must(t, err)
 		return current.Revision
 	}
-	withdrawn := viewskit.ViewAccessSettings{Mode: "restricted"}
+	withdrawn := viewscontract.ViewAccessSettings{Mode: "restricted"}
 	if ok := t.Run("waiting pin rechecks withdrawn view grant", func(t *testing.T) {
 		ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
 		defer cancel()
@@ -180,7 +180,7 @@ func TestPanoramaWorkloadViewPinsOnPostgres(t *testing.T) {
 		t.Fatalf("restored access lost the original pin timestamp: %+v", restored[1])
 	}
 	name := "已改名的团队排期"
-	edit := viewskit.PanoramaViewEditInput{Revision: revision, Name: &name, WorkloadTimelineDefaults: &viewskit.PanoramaWorkloadTimelineDefaults{}}
+	edit := viewscontract.PanoramaViewEditInput{Revision: revision, Name: &name, WorkloadTimelineDefaults: &viewscontract.PanoramaWorkloadTimelineDefaults{}}
 	cleared, err := repo.Views.UpdatePanoramaView(ctx, viewFixtureActor(t, owner), view.ID, edit)
 	must(t, err)
 	assertIDs(list(reader, home.ID), second.ID)
@@ -207,7 +207,7 @@ func TestPanoramaWorkloadViewPinsOnPostgres(t *testing.T) {
 	if remaining != 1 {
 		t.Fatalf("soft deletion lost the original pin: %d", remaining)
 	}
-	bin, err := repo.Views.PanoramaViewRecycleBin(ctx, viewFixtureActor(t, owner), home.ID, viewskit.RecordPageQuery{})
+	bin, err := repo.Views.PanoramaViewRecycleBin(ctx, viewFixtureActor(t, owner), home.ID, viewscontract.RecordPageQuery{})
 	must(t, err)
 	if len(bin.Items) != 1 || bin.Items[0].ID != view.ID {
 		t.Fatalf("deleted view missing from recycle bin: %+v", bin)

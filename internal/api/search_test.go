@@ -13,9 +13,9 @@ import (
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 
-	"ones.local/backend/internal/authz"
+	querysearch "ones.local/backend/internal/app/query/search"
+	"ones.local/backend/internal/kernel/authz"
 	"ones.local/backend/internal/platform/errs"
-	querysearch "ones.local/backend/internal/query/search"
 )
 
 type globalSearchHTTPStore struct {

@@ -11,12 +11,12 @@ import (
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 
-	"ones.local/backend/internal/viewskit"
+	"ones.local/backend/internal/contracts/viewscontract"
 )
 
 var panoramaMetricDecimalPattern = regexp.MustCompile(`^-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?$`)
 
-func (h *WriteHandler) PanoramaMetricCharts(ctx kratoshttp.Context, actor viewskit.Actor) error {
+func (h *WriteHandler) PanoramaMetricCharts(ctx kratoshttp.Context, actor viewscontract.Actor) error {
 	if !h.ensureService(ctx, actor.RequestID) {
 		return nil
 	}
@@ -25,12 +25,12 @@ func (h *WriteHandler) PanoramaMetricCharts(ctx kratoshttp.Context, actor viewsk
 		return h.hooks.HandleError(ctx, actor.RequestID, err)
 	}
 	if items == nil {
-		items = []viewskit.MetricChart{}
+		items = []viewscontract.MetricChart{}
 	}
-	return ctx.JSON(http.StatusOK, itemList[viewskit.MetricChart]{Items: items})
+	return ctx.JSON(http.StatusOK, itemList[viewscontract.MetricChart]{Items: items})
 }
 
-func (h *WriteHandler) PanoramaMetricChart(ctx kratoshttp.Context, actor viewskit.Actor) error {
+func (h *WriteHandler) PanoramaMetricChart(ctx kratoshttp.Context, actor viewscontract.Actor) error {
 	if !h.ensureService(ctx, actor.RequestID) {
 		return nil
 	}
@@ -42,7 +42,7 @@ func (h *WriteHandler) PanoramaMetricChart(ctx kratoshttp.Context, actor viewski
 	return ctx.JSON(http.StatusOK, chart)
 }
 
-func (h *WriteHandler) CreatePanoramaMetricChart(ctx kratoshttp.Context, actor viewskit.Actor) error {
+func (h *WriteHandler) CreatePanoramaMetricChart(ctx kratoshttp.Context, actor viewscontract.Actor) error {
 	input, ok := h.readMetricChartInput(ctx, false)
 	if !ok {
 		return nil
@@ -59,7 +59,7 @@ func (h *WriteHandler) CreatePanoramaMetricChart(ctx kratoshttp.Context, actor v
 	return ctx.JSON(http.StatusCreated, chart)
 }
 
-func (h *WriteHandler) UpdatePanoramaMetricChart(ctx kratoshttp.Context, actor viewskit.Actor) error {
+func (h *WriteHandler) UpdatePanoramaMetricChart(ctx kratoshttp.Context, actor viewscontract.Actor) error {
 	input, ok := h.readMetricChartInput(ctx, true)
 	if !ok {
 		return nil
@@ -75,7 +75,7 @@ func (h *WriteHandler) UpdatePanoramaMetricChart(ctx kratoshttp.Context, actor v
 	return ctx.JSON(http.StatusOK, chart)
 }
 
-func (h *WriteHandler) DeletePanoramaMetricChart(ctx kratoshttp.Context, actor viewskit.Actor) error {
+func (h *WriteHandler) DeletePanoramaMetricChart(ctx kratoshttp.Context, actor viewscontract.Actor) error {
 	revision, ok := h.readMetricChartDeleteRevision(ctx)
 	if !ok {
 		return nil
@@ -91,7 +91,7 @@ func (h *WriteHandler) DeletePanoramaMetricChart(ctx kratoshttp.Context, actor v
 	return nil
 }
 
-func (h *WriteHandler) PanoramaMetricChartRecycleBin(ctx kratoshttp.Context, actor viewskit.Actor) error {
+func (h *WriteHandler) PanoramaMetricChartRecycleBin(ctx kratoshttp.Context, actor viewscontract.Actor) error {
 	query, ok := h.hooks.ReadRecycleBinPage(ctx)
 	if !ok {
 		return nil
@@ -104,12 +104,12 @@ func (h *WriteHandler) PanoramaMetricChartRecycleBin(ctx kratoshttp.Context, act
 		return h.hooks.HandleError(ctx, actor.RequestID, err)
 	}
 	if page.Items == nil {
-		page.Items = []viewskit.MetricChartRecycleBinEntry{}
+		page.Items = []viewscontract.MetricChartRecycleBinEntry{}
 	}
 	return ctx.JSON(http.StatusOK, page)
 }
 
-func (h *WriteHandler) RestorePanoramaMetricChartFromRecycleBin(ctx kratoshttp.Context, actor viewskit.Actor) error {
+func (h *WriteHandler) RestorePanoramaMetricChartFromRecycleBin(ctx kratoshttp.Context, actor viewscontract.Actor) error {
 	revision, ok := h.hooks.ReadRecycleBinRestoreRev(ctx, "chart")
 	if !ok {
 		return nil
@@ -125,7 +125,7 @@ func (h *WriteHandler) RestorePanoramaMetricChartFromRecycleBin(ctx kratoshttp.C
 	return ctx.JSON(http.StatusOK, entry)
 }
 
-func (h *WriteHandler) ProjectViewMetricCharts(ctx kratoshttp.Context, actor viewskit.Actor) error {
+func (h *WriteHandler) ProjectViewMetricCharts(ctx kratoshttp.Context, actor viewscontract.Actor) error {
 	if !h.ensureService(ctx, actor.RequestID) {
 		return nil
 	}
@@ -135,12 +135,12 @@ func (h *WriteHandler) ProjectViewMetricCharts(ctx kratoshttp.Context, actor vie
 		return h.hooks.HandleError(ctx, actor.RequestID, err)
 	}
 	if items == nil {
-		items = []viewskit.MetricChart{}
+		items = []viewscontract.MetricChart{}
 	}
-	return ctx.JSON(http.StatusOK, itemList[viewskit.MetricChart]{Items: items})
+	return ctx.JSON(http.StatusOK, itemList[viewscontract.MetricChart]{Items: items})
 }
 
-func (h *WriteHandler) ProjectViewMetricChart(ctx kratoshttp.Context, actor viewskit.Actor) error {
+func (h *WriteHandler) ProjectViewMetricChart(ctx kratoshttp.Context, actor viewscontract.Actor) error {
 	if !h.ensureService(ctx, actor.RequestID) {
 		return nil
 	}
@@ -152,7 +152,7 @@ func (h *WriteHandler) ProjectViewMetricChart(ctx kratoshttp.Context, actor view
 	return ctx.JSON(http.StatusOK, chart)
 }
 
-func (h *WriteHandler) CreateProjectViewMetricChart(ctx kratoshttp.Context, actor viewskit.Actor) error {
+func (h *WriteHandler) CreateProjectViewMetricChart(ctx kratoshttp.Context, actor viewscontract.Actor) error {
 	input, ok := h.readMetricChartInput(ctx, false)
 	if !ok {
 		return nil
@@ -170,7 +170,7 @@ func (h *WriteHandler) CreateProjectViewMetricChart(ctx kratoshttp.Context, acto
 	return ctx.JSON(http.StatusCreated, chart)
 }
 
-func (h *WriteHandler) UpdateProjectViewMetricChart(ctx kratoshttp.Context, actor viewskit.Actor) error {
+func (h *WriteHandler) UpdateProjectViewMetricChart(ctx kratoshttp.Context, actor viewscontract.Actor) error {
 	input, ok := h.readMetricChartInput(ctx, true)
 	if !ok {
 		return nil
@@ -186,7 +186,7 @@ func (h *WriteHandler) UpdateProjectViewMetricChart(ctx kratoshttp.Context, acto
 	return ctx.JSON(http.StatusOK, chart)
 }
 
-func (h *WriteHandler) DeleteProjectViewMetricChart(ctx kratoshttp.Context, actor viewskit.Actor) error {
+func (h *WriteHandler) DeleteProjectViewMetricChart(ctx kratoshttp.Context, actor viewscontract.Actor) error {
 	revision, ok := h.readMetricChartDeleteRevision(ctx)
 	if !ok {
 		return nil
@@ -202,7 +202,7 @@ func (h *WriteHandler) DeleteProjectViewMetricChart(ctx kratoshttp.Context, acto
 	return nil
 }
 
-func (h *WriteHandler) ProjectViewMetricChartRecycleBin(ctx kratoshttp.Context, actor viewskit.Actor) error {
+func (h *WriteHandler) ProjectViewMetricChartRecycleBin(ctx kratoshttp.Context, actor viewscontract.Actor) error {
 	query, ok := h.hooks.ReadRecycleBinPage(ctx)
 	if !ok {
 		return nil
@@ -216,12 +216,12 @@ func (h *WriteHandler) ProjectViewMetricChartRecycleBin(ctx kratoshttp.Context, 
 		return h.hooks.HandleError(ctx, actor.RequestID, err)
 	}
 	if page.Items == nil {
-		page.Items = []viewskit.MetricChartRecycleBinEntry{}
+		page.Items = []viewscontract.MetricChartRecycleBinEntry{}
 	}
 	return ctx.JSON(http.StatusOK, page)
 }
 
-func (h *WriteHandler) RestoreProjectViewMetricChartFromRecycleBin(ctx kratoshttp.Context, actor viewskit.Actor) error {
+func (h *WriteHandler) RestoreProjectViewMetricChartFromRecycleBin(ctx kratoshttp.Context, actor viewscontract.Actor) error {
 	revision, ok := h.hooks.ReadRecycleBinRestoreRev(ctx, "chart")
 	if !ok {
 		return nil
@@ -237,7 +237,7 @@ func (h *WriteHandler) RestoreProjectViewMetricChartFromRecycleBin(ctx kratoshtt
 	return ctx.JSON(http.StatusOK, entry)
 }
 
-func (h *WriteHandler) MetricBoardCharts(ctx kratoshttp.Context, actor viewskit.Actor) error {
+func (h *WriteHandler) MetricBoardCharts(ctx kratoshttp.Context, actor viewscontract.Actor) error {
 	if !h.ensureService(ctx, actor.RequestID) {
 		return nil
 	}
@@ -246,12 +246,12 @@ func (h *WriteHandler) MetricBoardCharts(ctx kratoshttp.Context, actor viewskit.
 		return h.hooks.HandleError(ctx, actor.RequestID, err)
 	}
 	if items == nil {
-		items = []viewskit.MetricBoardChart{}
+		items = []viewscontract.MetricBoardChart{}
 	}
-	return ctx.JSON(http.StatusOK, itemList[viewskit.MetricBoardChart]{Items: items})
+	return ctx.JSON(http.StatusOK, itemList[viewscontract.MetricBoardChart]{Items: items})
 }
 
-func (h *WriteHandler) MetricBoardChart(ctx kratoshttp.Context, actor viewskit.Actor) error {
+func (h *WriteHandler) MetricBoardChart(ctx kratoshttp.Context, actor viewscontract.Actor) error {
 	if !h.ensureService(ctx, actor.RequestID) {
 		return nil
 	}
@@ -263,7 +263,7 @@ func (h *WriteHandler) MetricBoardChart(ctx kratoshttp.Context, actor viewskit.A
 	return ctx.JSON(http.StatusOK, chart)
 }
 
-func (h *WriteHandler) CreateMetricBoardChart(ctx kratoshttp.Context, actor viewskit.Actor) error {
+func (h *WriteHandler) CreateMetricBoardChart(ctx kratoshttp.Context, actor viewscontract.Actor) error {
 	input, ok := h.readMetricBoardChartInput(ctx, false)
 	if !ok {
 		return nil
@@ -280,7 +280,7 @@ func (h *WriteHandler) CreateMetricBoardChart(ctx kratoshttp.Context, actor view
 	return ctx.JSON(http.StatusCreated, chart)
 }
 
-func (h *WriteHandler) UpdateMetricBoardChart(ctx kratoshttp.Context, actor viewskit.Actor) error {
+func (h *WriteHandler) UpdateMetricBoardChart(ctx kratoshttp.Context, actor viewscontract.Actor) error {
 	input, ok := h.readMetricBoardChartInput(ctx, true)
 	if !ok {
 		return nil
@@ -296,7 +296,7 @@ func (h *WriteHandler) UpdateMetricBoardChart(ctx kratoshttp.Context, actor view
 	return ctx.JSON(http.StatusOK, chart)
 }
 
-func (h *WriteHandler) DeleteMetricBoardChart(ctx kratoshttp.Context, actor viewskit.Actor) error {
+func (h *WriteHandler) DeleteMetricBoardChart(ctx kratoshttp.Context, actor viewscontract.Actor) error {
 	revision, ok := h.readMetricChartDeleteRevision(ctx)
 	if !ok {
 		return nil
@@ -312,7 +312,7 @@ func (h *WriteHandler) DeleteMetricBoardChart(ctx kratoshttp.Context, actor view
 	return nil
 }
 
-func (h *WriteHandler) MetricBoardChartRecycleBin(ctx kratoshttp.Context, actor viewskit.Actor) error {
+func (h *WriteHandler) MetricBoardChartRecycleBin(ctx kratoshttp.Context, actor viewscontract.Actor) error {
 	query, ok := h.hooks.ReadRecycleBinPage(ctx)
 	if !ok {
 		return nil
@@ -325,12 +325,12 @@ func (h *WriteHandler) MetricBoardChartRecycleBin(ctx kratoshttp.Context, actor 
 		return h.hooks.HandleError(ctx, actor.RequestID, err)
 	}
 	if page.Items == nil {
-		page.Items = []viewskit.MetricChartRecycleBinEntry{}
+		page.Items = []viewscontract.MetricChartRecycleBinEntry{}
 	}
 	return ctx.JSON(http.StatusOK, page)
 }
 
-func (h *WriteHandler) RestoreMetricBoardChartFromRecycleBin(ctx kratoshttp.Context, actor viewskit.Actor) error {
+func (h *WriteHandler) RestoreMetricBoardChartFromRecycleBin(ctx kratoshttp.Context, actor viewscontract.Actor) error {
 	revision, ok := h.hooks.ReadRecycleBinRestoreRev(ctx, "chart")
 	if !ok {
 		return nil
@@ -346,26 +346,26 @@ func (h *WriteHandler) RestoreMetricBoardChartFromRecycleBin(ctx kratoshttp.Cont
 	return ctx.JSON(http.StatusOK, entry)
 }
 
-func (h *WriteHandler) readMetricChartInput(ctx kratoshttp.Context, update bool) (viewskit.MetricChartInput, bool) {
-	var input viewskit.MetricChartInput
+func (h *WriteHandler) readMetricChartInput(ctx kratoshttp.Context, update bool) (viewscontract.MetricChartInput, bool) {
+	var input viewscontract.MetricChartInput
 	ok := h.hooks.ReadJSON(ctx, h.hooks.RecordValueJSONBodyLimit, &input, func(raw []byte) error {
 		return h.hooks.validateMetricChartJSON(raw, update)
 	})
 	if ok && update && input.Revision < 1 {
 		_ = h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_revision", "supply the current chart revision")
-		return viewskit.MetricChartInput{}, false
+		return viewscontract.MetricChartInput{}, false
 	}
 	return input, ok
 }
 
-func (h *WriteHandler) readMetricBoardChartInput(ctx kratoshttp.Context, update bool) (viewskit.MetricBoardChartInput, bool) {
-	var input viewskit.MetricBoardChartInput
+func (h *WriteHandler) readMetricBoardChartInput(ctx kratoshttp.Context, update bool) (viewscontract.MetricBoardChartInput, bool) {
+	var input viewscontract.MetricBoardChartInput
 	ok := h.hooks.ReadJSON(ctx, h.hooks.RecordValueJSONBodyLimit, &input, func(raw []byte) error {
 		return h.hooks.validateMetricBoardChartJSON(raw, update)
 	})
 	if ok && update && input.Revision < 1 {
 		_ = h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_revision", "supply the current chart revision")
-		return viewskit.MetricBoardChartInput{}, false
+		return viewscontract.MetricBoardChartInput{}, false
 	}
 	return input, ok
 }
@@ -481,24 +481,24 @@ func (hooks Hooks) validateFieldDateRangeJSON(raw json.RawMessage) error {
 	return nil
 }
 
-func (hooks Hooks) parsePanoramaMetricDimensionJSON(raw json.RawMessage) (viewskit.PanoramaMetricDimension, error) {
+func (hooks Hooks) parsePanoramaMetricDimensionJSON(raw json.RawMessage) (viewscontract.PanoramaMetricDimension, error) {
 	if err := hooks.ValidateObjectProperties(raw, "kind", "columnId"); err != nil {
-		return viewskit.PanoramaMetricDimension{}, err
+		return viewscontract.PanoramaMetricDimension{}, err
 	}
 	var dimension struct {
 		Kind     string  `json:"kind"`
 		ColumnID *string `json:"columnId"`
 	}
 	if err := json.Unmarshal(raw, &dimension); err != nil {
-		return viewskit.PanoramaMetricDimension{}, err
+		return viewscontract.PanoramaMetricDimension{}, err
 	}
 	if dimension.Kind == "project" && dimension.ColumnID == nil {
-		return viewskit.PanoramaMetricDimension{Kind: dimension.Kind}, nil
+		return viewscontract.PanoramaMetricDimension{Kind: dimension.Kind}, nil
 	}
 	if dimension.Kind == "column" && dimension.ColumnID != nil && hooks.ValidIdentifier(*dimension.ColumnID) {
-		return viewskit.PanoramaMetricDimension{Kind: dimension.Kind, ColumnID: *dimension.ColumnID}, nil
+		return viewscontract.PanoramaMetricDimension{Kind: dimension.Kind, ColumnID: *dimension.ColumnID}, nil
 	}
-	return viewskit.PanoramaMetricDimension{}, errors.New("metric dimensions require project or a readable mapped column identifier")
+	return viewscontract.PanoramaMetricDimension{}, errors.New("metric dimensions require project or a readable mapped column identifier")
 }
 
 func (hooks Hooks) validatePanoramaMetricDimensionsJSON(raw json.RawMessage) error {
@@ -506,7 +506,7 @@ func (hooks Hooks) validatePanoramaMetricDimensionsJSON(raw json.RawMessage) err
 	if json.Unmarshal(raw, &dimensions) != nil || len(dimensions) < 1 || len(dimensions) > maxPanoramaMetricDims {
 		return errors.New("supply 1 to 4 metric dimensions")
 	}
-	seen := make(map[viewskit.PanoramaMetricDimension]struct{}, len(dimensions))
+	seen := make(map[viewscontract.PanoramaMetricDimension]struct{}, len(dimensions))
 	for _, value := range dimensions {
 		dimension, err := hooks.parsePanoramaMetricDimensionJSON(value)
 		if err != nil {
@@ -670,7 +670,7 @@ func (hooks Hooks) validateMetricBoardChartSourceJSON(raw json.RawMessage) error
 		if err := json.Unmarshal(source.Sources, &entries); err != nil || len(entries) == 0 {
 			return errors.New("cross-project charts require at least one source")
 		}
-		if err := visitPanoramaViewArray(source.Sources, viewskit.MaxPanoramaSources, hooks.validatePanoramaViewSourceJSON); err != nil {
+		if err := visitPanoramaViewArray(source.Sources, viewscontract.MaxPanoramaSources, hooks.validatePanoramaViewSourceJSON); err != nil {
 			return err
 		}
 		if len(source.Columns) != 0 {

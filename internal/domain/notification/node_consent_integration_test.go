@@ -6,8 +6,8 @@ import (
 	"encoding/json"
 	"testing"
 
-	"ones.local/backend/internal/authz"
-	"ones.local/backend/internal/notificationkit"
+	"ones.local/backend/internal/contracts/notificationcontract"
+	"ones.local/backend/internal/kernel/authz"
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/platform/errs"
 )
@@ -38,7 +38,7 @@ func TestNodeConsentRevokedPersonalNoticeOnPostgres(t *testing.T) {
 	}
 	list := func(subject authz.Subject, count int) MemberNotificationPage {
 		t.Helper()
-		page, err := service.MemberNotifications(ctx, subject, MemberNotificationQuery{Kind: notificationkit.NodeConsentRevokedKind})
+		page, err := service.MemberNotifications(ctx, subject, MemberNotificationQuery{Kind: notificationcontract.NodeConsentRevokedKind})
 		mustNotification(t, err)
 		if len(page.Items) != count || page.UnreadCount != int64(count) {
 			t.Fatalf("personal inbox = %+v, want %d unread", page, count)
@@ -71,7 +71,7 @@ func TestNodeConsentRevokedPersonalNoticeOnPostgres(t *testing.T) {
 	if ack.ReadAt == nil {
 		t.Fatalf("personal notice acknowledgement did not persist: %+v", ack)
 	}
-	unread, err := service.CountUnreadMemberNotifications(ctx, recipient, "", notificationkit.NodeConsentRevokedKind)
+	unread, err := service.CountUnreadMemberNotifications(ctx, recipient, "", notificationcontract.NodeConsentRevokedKind)
 	mustNotification(t, err)
 	if unread != 0 {
 		t.Fatalf("personal unread count = %d after acknowledgement", unread)

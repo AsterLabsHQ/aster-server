@@ -7,9 +7,9 @@ import (
 	"strings"
 	"testing"
 
-	"ones.local/backend/internal/authz"
 	"ones.local/backend/internal/domain/definition"
 	domain "ones.local/backend/internal/domain/openplatform"
+	"ones.local/backend/internal/kernel/authz"
 )
 
 type projectPermissionPreviewStore struct {

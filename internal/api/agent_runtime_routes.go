@@ -13,8 +13,8 @@ import (
 	"github.com/google/uuid"
 
 	identityapi "ones.local/backend/internal/api/identity"
-	"ones.local/backend/internal/authz"
 	"ones.local/backend/internal/domain/agent"
+	"ones.local/backend/internal/kernel/authz"
 	"ones.local/backend/internal/platform/errs"
 )
 

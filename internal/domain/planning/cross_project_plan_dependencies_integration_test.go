@@ -5,14 +5,14 @@ import (
 	"net/http"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/definitioncontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/planning"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestCrossProjectPlanDependenciesOnPostgres(t *testing.T) {
@@ -36,7 +36,7 @@ func TestCrossProjectPlanDependenciesOnPostgres(t *testing.T) {
 			Nodes: []configmodel.ProjectWorkflowNode{{ID: "check", Name: "检查", Completion: "any", RoleIDs: []string{"lead"}}},
 		}})
 	release := publishPlanTemplate(t, repo, admin, space.ID, config)
-	createProject := func(name string) definitionkit.Project {
+	createProject := func(name string) definitioncontract.Project {
 		t.Helper()
 		project, err := repo.Definition.CreateProject(ctx, definitionActorForTest(admin), configmodel.CreateProjectInput{
 			Name: name, SpaceID: space.ID, TemplateID: release.ID, TemplateRevision: release.Revision})
@@ -44,9 +44,9 @@ func TestCrossProjectPlanDependenciesOnPostgres(t *testing.T) {
 		return project
 	}
 	targetProject, predecessorProject := createProject("下游交付"), createProject("上游实施")
-	create := func(project definitionkit.Project, kind, owner, title string) workitemkit.Record {
+	create := func(project definitioncontract.Project, kind, owner, title string) workitemcontract.Record {
 		t.Helper()
-		input := workitemkit.CreateWorkItemInput{TypeID: kind, OwnerID: owner, Title: title}
+		input := workitemcontract.CreateWorkItemInput{TypeID: kind, OwnerID: owner, Title: title}
 		if kind == "delivery" {
 			input.RoleAssignments = map[string][]string{"lead": {admin.MemberID}, "developer": {admin.MemberID}, "qa": {admin.MemberID}}
 		}
@@ -61,14 +61,14 @@ func TestCrossProjectPlanDependenciesOnPostgres(t *testing.T) {
 	finishTask := create(targetProject, "wbs-task", targetRoot.ID, "下游联调")
 	upstream := create(predecessorProject, "wbs-task", predecessorRoot.ID, "上游任务")
 	hidden := create(predecessorProject, "wbs-private", predecessorRoot.ID, "上游内部任务")
-	nested, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), predecessorProject.ID, workitemkit.CreateWorkItemInput{
+	nested, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), predecessorProject.ID, workitemcontract.CreateWorkItemInput{
 		TypeID: "wbs-flow-task", OwnerID: hidden.ID, Title: "受限分支的子任务", RoleAssignments: map[string][]string{"lead": {admin.MemberID}},
 	}, "")
 	must(t, err)
 	nestedNode := planning.CrossProjectPlanEndpoint{ProjectID: predecessorProject.ID, RootRecordID: nested.ID,
 		ActivityID: "node:" + nested.ID + ":check"}
-	taskID := func(record workitemkit.Record) string { return "record:" + record.ID }
-	intakeID := func(record workitemkit.Record) string { return "node:" + record.ID + ":intake" }
+	taskID := func(record workitemcontract.Record) string { return "record:" + record.ID }
+	intakeID := func(record workitemcontract.Record) string { return "node:" + record.ID + ":intake" }
 	peer := func(activityID string) planning.CrossProjectPlanEndpoint {
 		return planning.CrossProjectPlanEndpoint{ProjectID: predecessorProject.ID, RootRecordID: predecessorRoot.ID, ActivityID: activityID}
 	}
@@ -76,7 +76,7 @@ func TestCrossProjectPlanDependenciesOnPostgres(t *testing.T) {
 		t.Helper()
 		return repo.Planning.UpdateCrossProjectPlanDependency(ctx, planningActor(actor), targetProject.ID, targetRoot.ID, input)
 	}
-	list := func(actor testworld.Actor, project definitionkit.Project, root workitemkit.Record, query planning.CrossProjectPlanDependencyQuery) planning.CrossProjectPlanDependencyPage {
+	list := func(actor testworld.Actor, project definitioncontract.Project, root workitemcontract.Record, query planning.CrossProjectPlanDependencyQuery) planning.CrossProjectPlanDependencyPage {
 		t.Helper()
 		page, err := repo.Planning.ListCrossProjectPlanDependencies(ctx, planningActor(actor), project.ID, root.ID, query)
 		must(t, err)
@@ -123,7 +123,7 @@ func TestCrossProjectPlanDependenciesOnPostgres(t *testing.T) {
 	adminInput.Revision = planActivityRevisionFixture(t, repo, admin, targetProject.ID, targetRoot.ID, input.TargetID)
 	added, err := patch(admin, adminInput)
 	must(t, err)
-	for _, project := range []definitionkit.Project{targetProject, predecessorProject} {
+	for _, project := range []definitioncontract.Project{targetProject, predecessorProject} {
 		_, err = repo.Definition.DeleteProject(ctx, definitionActorForTest(admin), project.ID, 1)
 		requireDomainError(t, err, http.StatusConflict, "project_has_cross_project_plan_dependencies")
 	}
@@ -153,8 +153,8 @@ func TestCrossProjectPlanDependenciesOnPostgres(t *testing.T) {
 	}
 
 	started, done := "in_progress", "done"
-	move := func(actor testworld.Actor, project definitionkit.Project, task workitemkit.Record, status *string) (workitemkit.Record, error) {
-		return repo.WorkItems.UpdateRecord(ctx, workItemActor(actor), project.ID, task.ID, workitemkit.UpdateRecordTxInput{Revision: task.Revision, Status: status})
+	move := func(actor testworld.Actor, project definitioncontract.Project, task workitemcontract.Record, status *string) (workitemcontract.Record, error) {
+		return repo.WorkItems.UpdateRecord(ctx, workItemActor(actor), project.ID, task.ID, workitemcontract.UpdateRecordTxInput{Revision: task.Revision, Status: status})
 	}
 	_, err = move(editor, targetProject, targetTask, &started)
 	requireDomainError(t, err, http.StatusConflict, "plan_activity_predecessors_incomplete_for_start")
@@ -230,8 +230,8 @@ func TestCrossProjectPlanDependenciesOnPostgres(t *testing.T) {
 		t.Fatalf("application retained access after removing grant: %+v", page)
 	}
 
-	confirm := func(project definitionkit.Project, root workitemkit.Record) error {
-		_, err := repo.Nodes.ActOnRecordNode(ctx, workItemActor(admin), project.ID, root.ID, "intake", workitemkit.RecordNodeActionInput{
+	confirm := func(project definitioncontract.Project, root workitemcontract.Record) error {
+		_, err := repo.Nodes.ActOnRecordNode(ctx, workItemActor(admin), project.ID, root.ID, "intake", workitemcontract.RecordNodeActionInput{
 			Revision: nodeActionFixtureRevision(t, repo.Nodes, admin, project.ID, root.ID, "intake"), Attempt: 1, Action: "confirm", Values: map[string]json.RawMessage{"extended": json.RawMessage("false")},
 		})
 		return err

@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"ones.local/backend/internal/authz"
+	"ones.local/backend/internal/contracts/planningcontract"
 	"ones.local/backend/internal/domain/planning"
-	"ones.local/backend/internal/planningkit"
+	"ones.local/backend/internal/kernel/authz"
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/platform/errs"
 	platformid "ones.local/backend/internal/platform/id"
@@ -35,7 +35,7 @@ func TestDateRuleBindingsAndPersonalPlanDomainOnPostgres(t *testing.T) {
 	if _, err := conn.ExecContext(ctx, `INSERT INTO tenants (id, slug, name) VALUES ($1, $1, 'Bindings Tenant')`, tenantID); err != nil {
 		t.Fatal(err)
 	}
-	createMember := func(memberID string) planningkit.Actor {
+	createMember := func(memberID string) planningcontract.Actor {
 		t.Helper()
 		userID, err := platformid.NewString()
 		if err != nil {
@@ -51,7 +51,7 @@ func TestDateRuleBindingsAndPersonalPlanDomainOnPostgres(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		return planningkit.Actor{Subject: sub, RequestID: "req-" + memberID}
+		return planningcontract.Actor{Subject: sub, RequestID: "req-" + memberID}
 	}
 
 	admin := createMember("admin-m")
@@ -104,34 +104,34 @@ func TestDateRuleBindingsAndPersonalPlanDomainOnPostgres(t *testing.T) {
 	}
 
 	var emittedEvents []string
-	events := planningkit.ProjectEventWriterFunc(func(_ context.Context, _ *sql.Tx, _ planningkit.Actor, projectID, eventType, resourceType, resourceID string, revision int64, _ any) error {
+	events := planningcontract.ProjectEventWriterFunc(func(_ context.Context, _ *sql.Tx, _ planningcontract.Actor, projectID, eventType, resourceType, resourceID string, revision int64, _ any) error {
 		emittedEvents = append(emittedEvents, eventType+":"+projectID+":"+resourceType+":"+resourceID)
 		return nil
 	})
 
 	allowPeerEndpoint := true
 	baselineMinutes := 240
-	recRev := planningkit.WorkItemRevision(strings.Repeat("a", 64))
+	recRev := planningcontract.WorkItemRevision(strings.Repeat("a", 64))
 	txManager := platformdb.NewTxManager(conn)
 	svc := planning.NewService(txManager, planning.WorkTimeCollaborators{},
 		planning.WithProjectEvents(events),
-		planning.WithDateRuleBindingsCollaborators(planningkit.DateRuleBindingsCollaborators{
-			VerifyEndpoint: func(_ context.Context, _ *sql.Tx, _ planningkit.Actor, endpoint planningkit.CrossProjectPlanEndpoint, _ bool) (planningkit.DateRuleBindingVersion, error) {
+		planning.WithDateRuleBindingsCollaborators(planningcontract.DateRuleBindingsCollaborators{
+			VerifyEndpoint: func(_ context.Context, _ *sql.Tx, _ planningcontract.Actor, endpoint planningcontract.CrossProjectPlanEndpoint, _ bool) (planningcontract.DateRuleBindingVersion, error) {
 				if !allowPeerEndpoint || endpoint.ProjectID != peerProjectID || endpoint.RootRecordID != peerRecordID {
-					return planningkit.DateRuleBindingVersion{}, planningkit.ProjectCrossProjectDateRuleBindingUnavailable()
+					return planningcontract.DateRuleBindingVersion{}, planningcontract.ProjectCrossProjectDateRuleBindingUnavailable()
 				}
-				return planningkit.DateRuleBindingVersion{ConfigRevision: 1, RootRevision: 1}, nil
+				return planningcontract.DateRuleBindingVersion{ConfigRevision: 1, RootRevision: 1}, nil
 			},
 		}),
-		planning.WithPersonalPlanCollaborators(planningkit.PersonalPlanCollaborators{
-			LoadContext: func(_ context.Context, _ *sql.Tx, actor planningkit.Actor, pID, rID, nID string, _ bool) (planningkit.PersonalPlanContext, error) {
+		planning.WithPersonalPlanCollaborators(planningcontract.PersonalPlanCollaborators{
+			LoadContext: func(_ context.Context, _ *sql.Tx, actor planningcontract.Actor, pID, rID, nID string, _ bool) (planningcontract.PersonalPlanContext, error) {
 				if pID != mainProjectID || rID != localRecordID || nID != "intake" {
-					return planningkit.PersonalPlanContext{}, errs.NotFound("node_personal_plan_not_found", "not found")
+					return planningcontract.PersonalPlanContext{}, errs.NotFound("node_personal_plan_not_found", "not found")
 				}
 				owners := []string{"owner-a", "owner-b"}
 				isOwner := !actor.IsApplication() && slices.Contains(owners, actor.MemberID())
-				return planningkit.PersonalPlanContext{
-					ConfiguredMode:   planningkit.NodeScheduleModePerPerson,
+				return planningcontract.PersonalPlanContext{
+					ConfiguredMode:   planningcontract.NodeScheduleModePerPerson,
 					RecordRevision:   1,
 					WorkItemRevision: recRev,
 					Owners:           owners,
@@ -139,12 +139,12 @@ func TestDateRuleBindingsAndPersonalPlanDomainOnPostgres(t *testing.T) {
 					CanChangeMode: func(_ context.Context, _ string) (bool, error) {
 						return !actor.IsApplication() && (actor.MemberID() == "admin-m" || isOwner), nil
 					},
-					LoadNodeBaseline: func(_ context.Context) (*planningkit.Schedule, error) {
-						return &planningkit.Schedule{StartDate: "2026-12-01", DueDate: "2026-12-05", EstimateMinutes: &baselineMinutes}, nil
+					LoadNodeBaseline: func(_ context.Context) (*planningcontract.Schedule, error) {
+						return &planningcontract.Schedule{StartDate: "2026-12-01", DueDate: "2026-12-05", EstimateMinutes: &baselineMinutes}, nil
 					},
-					ProjectDynamic: func(_ context.Context, baseline *planningkit.Schedule, _ []string) (*planningkit.Schedule, *planningkit.Schedule, planningkit.RecordNodeDynamicPlan, error) {
+					ProjectDynamic: func(_ context.Context, baseline *planningcontract.Schedule, _ []string) (*planningcontract.Schedule, *planningcontract.Schedule, planningcontract.RecordNodeDynamicPlan, error) {
 						bm := int64(baselineMinutes)
-						return baseline, baseline, planningkit.RecordNodeDynamicPlan{BaselineEstimateMinutes: &bm, AllocatedEstimateMinutes: bm}, nil
+						return baseline, baseline, planningcontract.RecordNodeDynamicPlan{BaselineEstimateMinutes: &bm, AllocatedEstimateMinutes: bm}, nil
 					},
 				}, nil
 			},
@@ -152,10 +152,10 @@ func TestDateRuleBindingsAndPersonalPlanDomainOnPostgres(t *testing.T) {
 	)
 
 	// 1. DateRuleBindingsWriter transactional lock + persist (used by CreateProject)
-	binding := planningkit.CrossProjectDateRuleBinding{
+	binding := planningcontract.CrossProjectDateRuleBinding{
 		WorkflowID: "delivery",
 		Key:        "upstream",
-		CrossProjectPlanEndpoint: planningkit.CrossProjectPlanEndpoint{
+		CrossProjectPlanEndpoint: planningcontract.CrossProjectPlanEndpoint{
 			ProjectID:    peerProjectID,
 			RootRecordID: peerRecordID,
 			ActivityID:   "record:" + peerRecordID,
@@ -163,7 +163,7 @@ func TestDateRuleBindingsAndPersonalPlanDomainOnPostgres(t *testing.T) {
 	}
 	writer := svc.DateRuleBindingsWriter()
 	if err := txManager.ReadWrite(ctx, func(tx *sql.Tx) error {
-		if err := writer.LockPeerProjects(ctx, tx, viewer, "", []planningkit.CrossProjectDateRuleBinding{binding}); !errs.HasCode(err, "project_cross_project_date_rule_binding_unavailable") {
+		if err := writer.LockPeerProjects(ctx, tx, viewer, "", []planningcontract.CrossProjectDateRuleBinding{binding}); !errs.HasCode(err, "project_cross_project_date_rule_binding_unavailable") {
 			t.Fatalf("viewer should fail LockPeerProjects as unavailable, got %v", err)
 		}
 		return nil
@@ -171,10 +171,10 @@ func TestDateRuleBindingsAndPersonalPlanDomainOnPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := txManager.ReadWrite(ctx, func(tx *sql.Tx) error {
-		if err := writer.LockPeerProjects(ctx, tx, admin, mainProjectID, []planningkit.CrossProjectDateRuleBinding{binding}); err != nil {
+		if err := writer.LockPeerProjects(ctx, tx, admin, mainProjectID, []planningcontract.CrossProjectDateRuleBinding{binding}); err != nil {
 			return err
 		}
-		return writer.PersistBindings(ctx, tx, admin, mainProjectID, 1, []planningkit.CrossProjectDateRuleBinding{binding})
+		return writer.PersistBindings(ctx, tx, admin, mainProjectID, 1, []planningcontract.CrossProjectDateRuleBinding{binding})
 	}); err != nil {
 		t.Fatalf("DateRuleBindingsWriter persist failed: %v", err)
 	}
@@ -192,16 +192,16 @@ func TestDateRuleBindingsAndPersonalPlanDomainOnPostgres(t *testing.T) {
 	allowPeerEndpoint = true
 
 	// Stale revision rejected
-	_, err = svc.ReplaceProjectCrossProjectDateRuleBindings(ctx, admin, mainProjectID, planningkit.ReplaceProjectCrossProjectDateRuleBindingsInput{
+	_, err = svc.ReplaceProjectCrossProjectDateRuleBindings(ctx, admin, mainProjectID, planningcontract.ReplaceProjectCrossProjectDateRuleBindingsInput{
 		ExpectedRevision: 0,
-		Bindings:         []planningkit.CrossProjectDateRuleBinding{},
+		Bindings:         []planningcontract.CrossProjectDateRuleBinding{},
 	})
 	requireDomainError(t, err, http.StatusConflict, "stale_project_cross_project_date_rule_bindings_revision")
 
 	// Clear bindings increments revision and emits event
-	cleared, err := svc.ReplaceProjectCrossProjectDateRuleBindings(ctx, admin, mainProjectID, planningkit.ReplaceProjectCrossProjectDateRuleBindingsInput{
+	cleared, err := svc.ReplaceProjectCrossProjectDateRuleBindings(ctx, admin, mainProjectID, planningcontract.ReplaceProjectCrossProjectDateRuleBindingsInput{
 		ExpectedRevision: 1,
-		Bindings:         []planningkit.CrossProjectDateRuleBinding{},
+		Bindings:         []planningcontract.CrossProjectDateRuleBinding{},
 	})
 	if err != nil || cleared.Revision != 2 || len(cleared.Bindings) != 0 {
 		t.Fatalf("clear bindings failed: %+v, err=%v", cleared, err)
@@ -209,15 +209,15 @@ func TestDateRuleBindingsAndPersonalPlanDomainOnPostgres(t *testing.T) {
 
 	// 3. RecordNodePersonalPlan read, multi-owner schedule aggregation, mode switch, and epoch isolation
 	initialA, err := svc.GetRecordNodePersonalPlan(ctx, ownerA, mainProjectID, localRecordID, "intake")
-	if err != nil || initialA.Mode != planningkit.NodeScheduleModePerPerson || !initialA.CanEditOwn || !initialA.CanChangeMode {
+	if err != nil || initialA.Mode != planningcontract.NodeScheduleModePerPerson || !initialA.CanEditOwn || !initialA.CanChangeMode {
 		t.Fatalf("unexpected initial personal plan: %+v, err=%v", initialA, err)
 	}
 	minA, minB := 60, 120
-	afterA, err := svc.UpdateRecordNodePersonalPlan(ctx, ownerA, mainProjectID, localRecordID, "intake", planningkit.UpdateRecordNodePersonalPlanInput{
+	afterA, err := svc.UpdateRecordNodePersonalPlan(ctx, ownerA, mainProjectID, localRecordID, "intake", planningcontract.UpdateRecordNodePersonalPlanInput{
 		RecordRevision: initialA.RecordRevision,
 		Revision:       initialA.Revision,
 		ScheduleSet:    true,
-		Schedule:       &planningkit.Schedule{StartDate: "2026-12-03", DueDate: "2026-12-05", EstimateMinutes: &minA},
+		Schedule:       &planningcontract.Schedule{StartDate: "2026-12-03", DueDate: "2026-12-05", EstimateMinutes: &minA},
 	})
 	if err != nil || afterA.ContributorCount != 1 || afterA.OwnSchedule == nil || *afterA.OwnSchedule.EstimateMinutes != 60 {
 		t.Fatalf("ownerA schedule update failed: %+v, err=%v", afterA, err)
@@ -226,11 +226,11 @@ func TestDateRuleBindingsAndPersonalPlanDomainOnPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	afterB, err := svc.UpdateRecordNodePersonalPlan(ctx, ownerB, mainProjectID, localRecordID, "intake", planningkit.UpdateRecordNodePersonalPlanInput{
+	afterB, err := svc.UpdateRecordNodePersonalPlan(ctx, ownerB, mainProjectID, localRecordID, "intake", planningcontract.UpdateRecordNodePersonalPlanInput{
 		RecordRevision: beforeB.RecordRevision,
 		Revision:       beforeB.Revision,
 		ScheduleSet:    true,
-		Schedule:       &planningkit.Schedule{StartDate: "2026-12-01", DueDate: "2026-12-02", EstimateMinutes: &minB},
+		Schedule:       &planningcontract.Schedule{StartDate: "2026-12-01", DueDate: "2026-12-02", EstimateMinutes: &minB},
 	})
 	if err != nil || afterB.ContributorCount != 2 || afterB.Summary == nil ||
 		afterB.Summary.StartDate != "2026-12-01" || afterB.Summary.DueDate != "2026-12-05" || *afterB.Summary.EstimateMinutes != 180 {
@@ -238,10 +238,10 @@ func TestDateRuleBindingsAndPersonalPlanDomainOnPostgres(t *testing.T) {
 	}
 
 	// Another caller's revision token must be rejected as stale (caller-scoped CAS)
-	_, err = svc.UpdateRecordNodePersonalPlan(ctx, admin, mainProjectID, localRecordID, "intake", planningkit.UpdateRecordNodePersonalPlanInput{
+	_, err = svc.UpdateRecordNodePersonalPlan(ctx, admin, mainProjectID, localRecordID, "intake", planningcontract.UpdateRecordNodePersonalPlanInput{
 		RecordRevision: afterB.RecordRevision,
 		Revision:       afterB.Revision,
-		Mode:           planningkit.NodeScheduleModeDynamic,
+		Mode:           planningcontract.NodeScheduleModeDynamic,
 	})
 	requireDomainError(t, err, http.StatusConflict, "stale_node_personal_plan_revision")
 
@@ -250,12 +250,12 @@ func TestDateRuleBindingsAndPersonalPlanDomainOnPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	dynamicPlan, err := svc.UpdateRecordNodePersonalPlan(ctx, admin, mainProjectID, localRecordID, "intake", planningkit.UpdateRecordNodePersonalPlanInput{
+	dynamicPlan, err := svc.UpdateRecordNodePersonalPlan(ctx, admin, mainProjectID, localRecordID, "intake", planningcontract.UpdateRecordNodePersonalPlanInput{
 		RecordRevision: adminBeforeMode.RecordRevision,
 		Revision:       adminBeforeMode.Revision,
-		Mode:           planningkit.NodeScheduleModeDynamic,
+		Mode:           planningcontract.NodeScheduleModeDynamic,
 	})
-	if err != nil || dynamicPlan.Mode != planningkit.NodeScheduleModeDynamic || dynamicPlan.Dynamic == nil || dynamicPlan.CanEditOwn {
+	if err != nil || dynamicPlan.Mode != planningcontract.NodeScheduleModeDynamic || dynamicPlan.Dynamic == nil || dynamicPlan.CanEditOwn {
 		t.Fatalf("mode switch to dynamic failed: %+v, err=%v", dynamicPlan, err)
 	}
 
@@ -264,15 +264,15 @@ func TestDateRuleBindingsAndPersonalPlanDomainOnPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	appActor := planningkit.Actor{Subject: appSub, RequestID: "req-app"}
+	appActor := planningcontract.Actor{Subject: appSub, RequestID: "req-app"}
 	appRead, err := svc.GetRecordNodePersonalPlan(ctx, appActor, mainProjectID, localRecordID, "intake")
 	if err != nil || appRead.CanEditOwn || appRead.CanChangeMode {
 		t.Fatalf("application read mismatch: %+v, err=%v", appRead, err)
 	}
-	_, err = svc.UpdateRecordNodePersonalPlan(ctx, appActor, mainProjectID, localRecordID, "intake", planningkit.UpdateRecordNodePersonalPlanInput{
+	_, err = svc.UpdateRecordNodePersonalPlan(ctx, appActor, mainProjectID, localRecordID, "intake", planningcontract.UpdateRecordNodePersonalPlanInput{
 		RecordRevision: appRead.RecordRevision,
 		Revision:       appRead.Revision,
-		Mode:           planningkit.NodeScheduleModeNodeTotal,
+		Mode:           planningcontract.NodeScheduleModeNodeTotal,
 	})
 	requireDomainError(t, err, http.StatusForbidden, "application_operation_forbidden")
 

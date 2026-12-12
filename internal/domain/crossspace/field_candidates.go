@@ -8,13 +8,13 @@ import (
 	"strconv"
 	"strings"
 
-	"ones.local/backend/internal/automationkit"
-	"ones.local/backend/internal/crossspacekit"
+	"ones.local/backend/internal/contracts/automationcontract"
+	"ones.local/backend/internal/contracts/crossspacecontract"
 	"ones.local/backend/internal/platform/errs"
 )
 
-type CrossSpaceFieldCandidateQueryInput = crossspacekit.CrossSpaceFieldCandidateQueryInput
-type CrossSpaceCandidatePage = crossspacekit.CrossSpaceCandidatePage
+type CrossSpaceFieldCandidateQueryInput = crossspacecontract.CrossSpaceFieldCandidateQueryInput
+type CrossSpaceCandidatePage = crossspacecontract.CrossSpaceCandidatePage
 
 func (s *Service) CrossSpaceFieldCandidates(ctx context.Context, actor actor, projectID, typeID, fieldID string,
 	input CrossSpaceFieldCandidateQueryInput) (CrossSpaceCandidatePage, error) {
@@ -25,18 +25,18 @@ func (s *Service) CrossSpaceFieldCandidates(ctx context.Context, actor actor, pr
 	input.Search = strings.TrimSpace(input.Search)
 	input.SourceTitle = strings.TrimSpace(input.SourceTitle)
 	draftValues, validDraft := s.collaborators.Bindings.NormalizeDraftValues(input.SourceValues)
-	if !crossspacekit.ValidIdentifier(projectID) || !crossspacekit.ValidIdentifier(typeID) || !crossspacekit.ValidIdentifier(fieldID) ||
-		(input.WorkflowID != "" && !crossspacekit.ValidIdentifier(input.WorkflowID)) ||
-		(input.BusinessLineID != "" && !crossspacekit.ValidIdentifier(input.BusinessLineID)) ||
-		!crossspacekit.ValidCandidateSearch(input.Search) || !crossspacekit.ValidCandidateSearch(input.SourceTitle) ||
+	if !crossspacecontract.ValidIdentifier(projectID) || !crossspacecontract.ValidIdentifier(typeID) || !crossspacecontract.ValidIdentifier(fieldID) ||
+		(input.WorkflowID != "" && !crossspacecontract.ValidIdentifier(input.WorkflowID)) ||
+		(input.BusinessLineID != "" && !crossspacecontract.ValidIdentifier(input.BusinessLineID)) ||
+		!crossspacecontract.ValidCandidateSearch(input.Search) || !crossspacecontract.ValidCandidateSearch(input.SourceTitle) ||
 		!validDraft {
 		return CrossSpaceCandidatePage{}, invalid("invalid_cross_space_link_query", "请选择有效的字段、工作流、业务线和搜索条件")
 	}
-	draftLinks, err := crossspacekit.NormalizeFieldValues(projectID, input.SourceLinks)
+	draftLinks, err := crossspacecontract.NormalizeFieldValues(projectID, input.SourceLinks)
 	if err != nil {
 		return CrossSpaceCandidatePage{}, err
 	}
-	if automationkit.InstallationExecutionForActor(ctx, automationkit.Actor{
+	if automationcontract.InstallationExecutionForActor(ctx, automationcontract.Actor{
 		TenantID: actor.TenantID, MemberID: actor.MemberID, RequestID: actor.RequestID,
 		AppID: actor.AppID, InstallationID: actor.InstallationID, TokenDigest: actor.TokenDigest,
 	}) != nil {
@@ -58,7 +58,7 @@ func (s *Service) CrossSpaceFieldCandidates(ctx context.Context, actor actor, pr
 	if workflowID != "" && !slices.Contains(form.WorkflowIDs, workflowID) {
 		return CrossSpaceCandidatePage{}, crossSpaceLinkUnavailable()
 	}
-	if !slices.ContainsFunc(form.Fields, func(field crossspacekit.ProjectCrossSpaceFieldDefinition) bool {
+	if !slices.ContainsFunc(form.Fields, func(field crossspacecontract.ProjectCrossSpaceFieldDefinition) bool {
 		return field.ID == fieldID && field.Applies("create", workflowID)
 	}) {
 		return CrossSpaceCandidatePage{}, crossSpaceLinkUnavailable()
@@ -67,7 +67,7 @@ func (s *Service) CrossSpaceFieldCandidates(ctx context.Context, actor actor, pr
 	if err != nil {
 		return CrossSpaceCandidatePage{}, err
 	}
-	bindings := crossspacekit.FieldRelationIDs(snapshot.Bindings, typeID)
+	bindings := crossspacecontract.FieldRelationIDs(snapshot.Bindings, typeID)
 	relationID := bindings[fieldID]
 	if relationID == "" {
 		return CrossSpaceCandidatePage{}, crossSpaceLinkUnavailable()
@@ -101,8 +101,8 @@ func (s *Service) CrossSpaceFieldCandidates(ctx context.Context, actor actor, pr
 	if err != nil {
 		return CrossSpaceCandidatePage{}, err
 	}
-	scope := crossspacekit.CursorChecksum(payload)
-	position, err := crossspacekit.DecodeCursor(input.Cursor, scope, true)
+	scope := crossspacecontract.CursorChecksum(payload)
+	position, err := crossspacecontract.DecodeCursor(input.Cursor, scope, true)
 	if err != nil {
 		return CrossSpaceCandidatePage{}, err
 	}
@@ -113,10 +113,10 @@ func (s *Service) CrossSpaceFieldCandidates(ctx context.Context, actor actor, pr
 	return page, tx.Commit()
 }
 
-func draftLinkRecord(source crossspacekit.DraftCandidateSource) crossspacekit.LinkRecord {
-	return crossspacekit.LinkRecord{
-		CrossSpaceRecordEndpoint: crossspacekit.CrossSpaceRecordEndpoint{
-			RecordLinkEndpoint: crossspacekit.RecordLinkEndpoint{TypeID: source.TypeID, Title: source.Title, Status: source.Status},
+func draftLinkRecord(source crossspacecontract.DraftCandidateSource) crossspacecontract.LinkRecord {
+	return crossspacecontract.LinkRecord{
+		CrossSpaceRecordEndpoint: crossspacecontract.CrossSpaceRecordEndpoint{
+			RecordLinkEndpoint: crossspacecontract.RecordLinkEndpoint{TypeID: source.TypeID, Title: source.Title, Status: source.Status},
 			ProjectID:          source.ProjectID, SpaceID: source.SpaceID,
 		},
 		FlowKey: source.WorkflowID, BusinessLineID: source.BusinessLineID, DraftValues: source.DraftValues, DraftPathLinks: source.DraftPathLinks,

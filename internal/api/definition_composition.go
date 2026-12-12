@@ -13,24 +13,24 @@ import (
 	identityapi "ones.local/backend/internal/api/identity"
 	planningapi "ones.local/backend/internal/api/planning"
 
-	"ones.local/backend/internal/authz"
-	"ones.local/backend/internal/crossspacekit"
-	"ones.local/backend/internal/definitionkit"
+	"ones.local/backend/internal/contracts/crossspacecontract"
+	"ones.local/backend/internal/contracts/definitioncontract"
+	"ones.local/backend/internal/contracts/identitycontract"
+	"ones.local/backend/internal/contracts/notificationcontract"
+	"ones.local/backend/internal/contracts/planningcontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/definition"
 	domainnotification "ones.local/backend/internal/domain/notification"
 	domainplanning "ones.local/backend/internal/domain/planning"
 	domainsearch "ones.local/backend/internal/domain/search"
 	domainviews "ones.local/backend/internal/domain/views"
 	domainworkitem "ones.local/backend/internal/domain/workitem"
-	"ones.local/backend/internal/identitycontract"
-	"ones.local/backend/internal/notificationkit"
-	"ones.local/backend/internal/planningkit"
+	"ones.local/backend/internal/kernel/authz"
 	platformdb "ones.local/backend/internal/platform/db"
-	"ones.local/backend/internal/workitemkit"
 )
 
 // NewDefinitionService wires definition commands to transaction-bound domain collaborators.
-func NewDefinitionService(tx *platformdb.TxManager, identities definition.SpacePermissionGroupMutations, hooks crossspacekit.Hooks, opts ...definition.Option) *definition.Service {
+func NewDefinitionService(tx *platformdb.TxManager, identities definition.SpacePermissionGroupMutations, hooks crossspacecontract.Hooks, opts ...definition.Option) *definition.Service {
 	workItems := newWorkItemPipelineService(tx, hooks)
 	events := newProjectEvents(hooks)
 	options := []definition.Option{
@@ -41,14 +41,14 @@ func NewDefinitionService(tx *platformdb.TxManager, identities definition.SpaceP
 		definition.WithSearchWriter(domainsearch.Writer()),
 		definition.WithNotificationWriter(domainnotification.Writer()),
 		definition.WithViewsWriter(domainviews.Writer()),
-		definition.WithPlanningWriter(domainplanning.NewDateRuleBindingsWriter(planningkit.ProjectEventWriterFunc(events.appendPlanningEvent), workItems.Writer().RecordNodeReads)),
+		definition.WithPlanningWriter(domainplanning.NewDateRuleBindingsWriter(planningcontract.ProjectEventWriterFunc(events.appendPlanningEvent), workItems.Writer().RecordNodeReads)),
 		definition.WithRecordNumberSeriesWriter(domainworkitem.PersistRecordNumberSeriesTx),
 		definition.WithTemplateSampleSeeder(workItems.TemplateSampleSeeder()),
 		definition.WithProjectRoleDefaultCollaborator(domainworkitem.ProjectRoleDefaultCollaborator()),
 		definition.WithWorkflowUpgradeBatchExecutor(workItems.WorkflowUpgradeBatchExecutor()),
-		definition.WithProjectEventAppender(func(ctx context.Context, tx *sql.Tx, actor definition.Actor, projectID, eventType string, resource definitionkit.SpaceEventResource, data any) error {
+		definition.WithProjectEventAppender(func(ctx context.Context, tx *sql.Tx, actor definition.Actor, projectID, eventType string, resource definitioncontract.SpaceEventResource, data any) error {
 			return events.AppendProjectEvent(ctx, tx, definitionWorkItemActor(actor), projectID, eventType,
-				workitemkit.ProjectEventResource{Type: resource.Type, ID: resource.ID, Revision: resource.Revision}, data)
+				workitemcontract.ProjectEventResource{Type: resource.Type, ID: resource.ID, Revision: resource.Revision}, data)
 		}),
 		definition.WithProjectMemberWorkItemCleanup(definitionProjectMemberCleanup{events: events}),
 		definition.WithCrossSpaceHooks(hooks),
@@ -56,12 +56,12 @@ func NewDefinitionService(tx *platformdb.TxManager, identities definition.SpaceP
 	return definition.NewService(tx, append(options, opts...)...)
 }
 
-func definitionWorkItemActor(actor definition.Actor) workitemkit.Actor {
-	return workitemkit.Actor{Subject: actor.Subject, Bearer: actor.Bearer, RequestID: actor.RequestID}
+func definitionWorkItemActor(actor definition.Actor) workitemcontract.Actor {
+	return workitemcontract.Actor{Subject: actor.Subject, Bearer: actor.Bearer, RequestID: actor.RequestID}
 }
 
 type definitionProjectMemberCleanup struct {
-	events workitemkit.ProjectEventWriter
+	events workitemcontract.ProjectEventWriter
 }
 
 func (c definitionProjectMemberCleanup) ClearInactiveMemberAssignments(ctx context.Context, tx *sql.Tx, actor definition.Actor, projectID, memberID string) error {
@@ -77,7 +77,7 @@ func (c definitionProjectMemberCleanup) ClearMemberNodeAssignees(ctx context.Con
 }
 
 func (c definitionProjectMemberCleanup) InvalidateMemberNodeVotes(ctx context.Context, tx *sql.Tx, actor definition.Actor, projectID, memberID string) error {
-	ctx = notificationkit.WithWriter(ctx, domainnotification.Writer())
+	ctx = notificationcontract.WithWriter(ctx, domainnotification.Writer())
 	return domainworkitem.InvalidateMemberNodeVotesTx(ctx, tx, c.events, domainplanning.NodeStartWriter(), definitionWorkItemActor(actor), projectID, memberID)
 }
 

@@ -7,13 +7,13 @@ import (
 	"strings"
 	"time"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
-	"ones.local/backend/internal/planningkit"
+	"ones.local/backend/internal/contracts/planningcontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/errs"
-	"ones.local/backend/internal/workitemkit"
 )
 
-const applyPendingRecordPlanDateRulesPermission = planningkit.ApplyPendingRecordPlanDateRulesPerm
+const applyPendingRecordPlanDateRulesPermission = planningcontract.ApplyPendingRecordPlanDateRulesPerm
 
 func pendingRecordPlanDateRulesAuthorityRequired() error {
 	return &errs.Error{
@@ -40,7 +40,7 @@ type pendingRecordPlanDateRules struct {
 
 // ApplyRecordPlanPendingDateRules applies pending cross-project date rules created during record creation.
 func (s *Service) ApplyRecordPlanPendingDateRules(ctx context.Context, actor Actor, projectID, recordID string, revision PendingDateRuleRevision) error {
-	ctx = planningkit.WithWriter(ctx, s.Writer())
+	ctx = planningcontract.WithWriter(ctx, s.Writer())
 	if !configIdentifier.MatchString(projectID) || !validWorkItemID(recordID) || !revision.Valid() {
 		return invalid("invalid_record_plan_pending_date_rules", "请提供有效的项目、工作项和待办日期规则版本")
 	}
@@ -100,7 +100,7 @@ func requirePendingRecordPlanDateRuleProjects(ctx context.Context, tx *sql.Tx, a
 		lock = scheduleProjectExclusive
 	}
 	revisions, err := completeScheduleProjectRevisions(ctx, tx, actor, projects, lock)
-	if planningkit.IsProjectCrossProjectDateRuleBindingUnavailable(err) {
+	if planningcontract.IsProjectCrossProjectDateRuleBindingUnavailable(err) {
 		return nil, pendingRecordPlanDateRulesAuthorityRequired()
 	}
 	return revisions, err
@@ -123,16 +123,16 @@ func (s *Service) verifyPendingDateRuleBindingEndpoints(ctx context.Context, tx 
 		if checked[ref] {
 			continue
 		}
-		endpoint, valid := planningkit.ParseActivityEndpoint(ref.ActivityID)
+		endpoint, valid := planningcontract.ParseActivityEndpoint(ref.ActivityID)
 		if !valid {
-			return planningkit.ProjectCrossProjectDateRuleBindingUnavailable()
+			return planningcontract.ProjectCrossProjectDateRuleBindingUnavailable()
 		}
 		form, err := authorizeRecordFormAccess(ctx, tx, actor, ref.ProjectID, "", true)
 		if err != nil {
 			return err
 		}
 		if form.revision == 0 {
-			return planningkit.ProjectCrossProjectDateRuleBindingUnavailable()
+			return planningcontract.ProjectCrossProjectDateRuleBindingUnavailable()
 		}
 		access, err := s.loadPlanAccess(ctx, tx, actor, ref.ProjectID)
 		if err != nil {
@@ -169,14 +169,14 @@ func (s *Service) verifyPendingDateRuleBindingEndpoints(ctx context.Context, tx 
 
 func (s *Service) loadPendingRecordPlanDateRules(ctx context.Context, tx *sql.Tx, actor Actor, seed CrossProjectPlanReference,
 	revision PendingDateRuleRevision, write bool,
-) (planAccess, workitemkit.Record, pendingRecordPlanDateRules, error) {
+) (planAccess, workitemcontract.Record, pendingRecordPlanDateRules, error) {
 	var pending pendingRecordPlanDateRules
 	if _, err := requireCompleteProjectAdmin(ctx, tx, actor, seed.ProjectID, false, pendingRecordPlanDateRulesAuthorityRequired()); err != nil {
-		return planAccess{}, workitemkit.Record{}, pending, err
+		return planAccess{}, workitemcontract.Record{}, pending, err
 	}
 	access, err := s.loadPlanAccess(ctx, tx, actor, seed.ProjectID)
 	if err != nil {
-		return access, workitemkit.Record{}, pending, err
+		return access, workitemcontract.Record{}, pending, err
 	}
 	access.writing = write
 	root, err := requireRecordPlanScheduleRoot(ctx, access, seed.RecordID)
@@ -255,7 +255,7 @@ func (s *Service) discoverPendingRecordPlanDateRuleScope(ctx context.Context, ac
 			return err
 		}
 		visited := make(map[CrossProjectPlanReference]bool)
-		plans = make([]CrossProjectPlanReference, 0, planningkit.MaxCrossProjectSchedulePlans)
+		plans = make([]CrossProjectPlanReference, 0, planningcontract.MaxCrossProjectSchedulePlans)
 		for _, origin := range origins {
 			if visited[origin] {
 				continue
@@ -271,7 +271,7 @@ func (s *Service) discoverPendingRecordPlanDateRuleScope(ctx context.Context, ac
 				if visited[part.ref] {
 					continue
 				}
-				if len(plans) == planningkit.MaxCrossProjectSchedulePlans {
+				if len(plans) == planningcontract.MaxCrossProjectSchedulePlans {
 					return incompleteRecordPlanScheduleScope()
 				}
 				visited[part.ref] = true
@@ -447,12 +447,12 @@ func (snapshot crossProjectPlanScheduleSnapshot) pendingDateRuleTargets(ctx cont
 		return pendingDateRuleScheduleTargets{}, incompleteRecordPlanScheduleScope()
 	}
 	chain := createRecordDateRuleNodeClosure(flow.NodeFlow.Edges, localTargets)
-	var intermediaries []planningkit.PlanActivityEndpoint
+	var intermediaries []planningcontract.PlanActivityEndpoint
 	for _, node := range flow.NodeFlow.Nodes {
 		if !chain[node.ID] || localTargets[node.ID] {
 			continue
 		}
-		endpoint := planningkit.PlanActivityEndpoint{RecordID: seed.RecordID, NodeID: node.ID}
+		endpoint := planningcontract.PlanActivityEndpoint{RecordID: seed.RecordID, NodeID: node.ID}
 		index, exists := graph.positions[crossProjectScheduleRowID(seed.ProjectID, endpoint.ID())]
 		if !exists {
 			return pendingDateRuleScheduleTargets{}, incompleteRecordPlanScheduleScope()
@@ -590,7 +590,7 @@ func (snapshot crossProjectPlanScheduleSnapshot) validatePendingDateRuleMileston
 			if !item.IsMilestone {
 				continue
 			}
-			endpoint, _ := planningkit.ParseActivityEndpoint(item.RowID)
+			endpoint, _ := planningcontract.ParseActivityEndpoint(item.RowID)
 			access := part.access
 			if err := validateRecordMilestoneDue(ctx, access.tx, access.tenantID(), access.projectID,
 				part.ref.RecordID, endpoint.NodeID, item.Schedule.DueDate); err != nil {

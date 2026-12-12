@@ -7,16 +7,16 @@ import (
 	"slices"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	queryworkitem "ones.local/backend/internal/app/query/workitem"
+	"ones.local/backend/internal/contracts/viewscontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/identity"
 	"ones.local/backend/internal/domain/openplatform"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	queryworkitem "ones.local/backend/internal/query/workitem"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/openplatformfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/viewskit"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/openplatformfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestGroupDataReadsWritesAndEventRevocationOnPostgres(t *testing.T) {
@@ -79,14 +79,14 @@ func TestGroupDataReadsWritesAndEventRevocationOnPostgres(t *testing.T) {
 	}
 	createdWebhookID := createWebhook("work_item.created", "https://events.example.test/group-data-created")
 	updatedWebhookID := createWebhook("work_item.updated", "https://events.example.test/group-data-updated")
-	create := func(typeID string, assignees ...string) workitemkit.Record {
+	create := func(typeID string, assignees ...string) workitemcontract.Record {
 		t.Helper()
-		item, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemkit.CreateWorkItemInput{TypeID: typeID, Title: typeID, AssigneeIDs: assignees}, "")
+		item, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemcontract.CreateWorkItemInput{TypeID: typeID, Title: typeID, AssigneeIDs: assignees}, "")
 		must(t, err)
 		return item
 	}
 	shot, asset := create("shot", "zhou", "chen"), create("asset")
-	shotView, err := repo.Views.CreateView(ctx, viewFixtureActor(t, admin), project.ID, viewskit.ViewInput{
+	shotView, err := repo.Views.CreateView(ctx, viewFixtureActor(t, admin), project.ID, viewscontract.ViewInput{
 		Name: "镜头列表", Visibility: "shared", TypeID: "shot", Mode: "list",
 	})
 	must(t, err)
@@ -94,7 +94,7 @@ func TestGroupDataReadsWritesAndEventRevocationOnPostgres(t *testing.T) {
 		t.Helper()
 		views, err := newTestViewsReader(t, db, repo).Views(ctx, member, project.ID)
 		must(t, err)
-		found := slices.ContainsFunc(views, func(view viewskit.SavedView) bool { return view.ID == shotView.ID })
+		found := slices.ContainsFunc(views, func(view viewscontract.SavedView) bool { return view.ID == shotView.ID })
 		if found != expected {
 			t.Fatalf("saved view visibility for %s = %v, want %v", member.MemberID, found, expected)
 		}
@@ -110,17 +110,17 @@ func TestGroupDataReadsWritesAndEventRevocationOnPostgres(t *testing.T) {
 	}
 	shotInMyWork := func(member testworld.Actor, expected bool) {
 		t.Helper()
-		page, err := repo.WorkItems.MyWork(ctx, workItemActorForAPITest(t, member), workitemkit.MyWorkQuery{})
+		page, err := repo.WorkItems.MyWork(ctx, workItemActorForAPITest(t, member), workitemcontract.MyWorkQuery{})
 		must(t, err)
-		found := slices.ContainsFunc(page.Items, func(item workitemkit.MyWorkItem) bool { return item.Record.ID == shot.ID })
+		found := slices.ContainsFunc(page.Items, func(item workitemcontract.MyWorkItem) bool { return item.Record.ID == shot.ID })
 		if found != expected {
 			t.Fatalf("assigned work visibility for %s = %v, want %v", member.MemberID, found, expected)
 		}
 	}
 	shotViewVisible(chen, true)
 	shotInMyWork(chen, true)
-	change := func(member testworld.Actor, record workitemkit.Record, value string) (workitemkit.Record, error) {
-		return updateAPITestRecord(t, repo.WorkItems, ctx, member, project.ID, record.ID, workitemkit.UpdateRecordTxInput{
+	change := func(member testworld.Actor, record workitemcontract.Record, value string) (workitemcontract.Record, error) {
+		return updateAPITestRecord(t, repo.WorkItems, ctx, member, project.ID, record.ID, workitemcontract.UpdateRecordTxInput{
 			Revision: record.Revision, Values: map[string]json.RawMessage{"budget": json.RawMessage(value)},
 		})
 	}
@@ -183,9 +183,9 @@ func TestGroupDataReadsWritesAndEventRevocationOnPostgres(t *testing.T) {
 		_, err := repo.WorkItems.Record(ctx, workItemActorForAPITest(t, member), project.ID, shot.ID)
 		requireViewStatus(t, err, http.StatusNotFound)
 	}
-	_, err = createAPITestRecord(t, repo.WorkItems, ctx, chen, project.ID, workitemkit.CreateWorkItemInput{TypeID: "shot", Title: "越权创建"}, "")
+	_, err = createAPITestRecord(t, repo.WorkItems, ctx, chen, project.ID, workitemcontract.CreateWorkItemInput{TypeID: "shot", Title: "越权创建"}, "")
 	requireViewStatus(t, err, http.StatusForbidden)
-	_, err = repo.Views.CreateView(ctx, viewFixtureActor(t, chen), project.ID, viewskit.ViewInput{
+	_, err = repo.Views.CreateView(ctx, viewFixtureActor(t, chen), project.ID, viewscontract.ViewInput{
 		Name: "越权创建", Visibility: "private", TypeID: "shot", Mode: "list",
 	})
 	requireDomainError(t, err, http.StatusBadRequest, "unknown_view_type")
@@ -214,8 +214,8 @@ func TestGroupDataReadsWritesAndEventRevocationOnPostgres(t *testing.T) {
 	for _, member := range []testworld.Actor{zhou, lin, chen, app} {
 		catalog, err := repo.WorkItems.ProjectRecordSchema(ctx, workItemActorForAPITest(t, member), project.ID)
 		must(t, err)
-		hasShot := slices.ContainsFunc(catalog.Types, func(kind workitemkit.RecordSchemaType) bool { return kind.ID == "shot" })
-		hasBudget := slices.ContainsFunc(catalog.Types, func(kind workitemkit.RecordSchemaType) bool {
+		hasShot := slices.ContainsFunc(catalog.Types, func(kind workitemcontract.RecordSchemaType) bool { return kind.ID == "shot" })
+		hasBudget := slices.ContainsFunc(catalog.Types, func(kind workitemcontract.RecordSchemaType) bool {
 			return kind.ID == "asset" && slices.ContainsFunc(kind.Fields, func(field configmodel.Field) bool { return field.ID == "budget" })
 		})
 		wantShot := member.MemberID == "zhou" || member.MemberID == "lin"
@@ -230,7 +230,7 @@ func TestGroupDataReadsWritesAndEventRevocationOnPostgres(t *testing.T) {
 		t.Fatalf("record query did not apply both group boundaries: %+v", page.Items)
 	}
 	filter := queryworkitem.RecordQueryInput{TypeIDs: []string{"asset"},
-		Filter: &viewskit.RecordQueryFilter{FieldID: "budget", Operator: "eq", Value: json.RawMessage("20")}}
+		Filter: &viewscontract.RecordQueryFilter{FieldID: "budget", Operator: "eq", Value: json.RawMessage("20")}}
 	page, err = repo.WorkItemQuery.QueryRecords(ctx, viewFixtureWorkItemCaller(t, lin), project.ID, filter)
 	must(t, err)
 	if len(page.Items) != 0 {

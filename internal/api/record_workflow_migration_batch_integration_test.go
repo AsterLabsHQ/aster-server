@@ -7,14 +7,14 @@ import (
 	"slices"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/notification"
-	"ones.local/backend/internal/eventkit"
+	"ones.local/backend/internal/kernel/configmodel"
+	"ones.local/backend/internal/kernel/events"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestRecordWorkflowMigrationBatchOnPostgres(t *testing.T) {
@@ -33,17 +33,17 @@ func TestRecordWorkflowMigrationBatchOnPostgres(t *testing.T) {
 	_, err = world.Definition.SetProjectMember(ctx, definitionActorForAPITest(t, owner), project.ID, editor.MemberID, "editor")
 	must(t, err)
 
-	nodeRecord, err := createAPITestRecord(t, world.WorkItems, ctx, owner, project.ID, workitemkit.CreateWorkItemInput{
+	nodeRecord, err := createAPITestRecord(t, world.WorkItems, ctx, owner, project.ID, workitemcontract.CreateWorkItemInput{
 		Title: "正在会签的交付", TypeID: "delivery",
 		Values:          map[string]json.RawMessage{"evidence": json.RawMessage(`"之前已提交的验证记录"`)},
 		RoleAssignments: map[string][]string{"lead": {owner.MemberID}, "qa": {owner.MemberID, editor.MemberID}},
 	}, "")
 	must(t, err)
-	oldFlow, err := world.Nodes.ActOnRecordNode(ctx, workItemActorForAPITest(t, owner), project.ID, nodeRecord.ID, "intake", workitemkit.RecordNodeActionInput{
+	oldFlow, err := world.Nodes.ActOnRecordNode(ctx, workItemActorForAPITest(t, owner), project.ID, nodeRecord.ID, "intake", workitemcontract.RecordNodeActionInput{
 		Revision: batchNodeActionFixtureRevision(t, world, owner, project.ID, nodeRecord.ID, "intake"), Attempt: 1, Action: "confirm",
 	})
 	must(t, err)
-	oldFlow, err = world.Nodes.ActOnRecordNode(ctx, workItemActorForAPITest(t, owner), project.ID, nodeRecord.ID, "review", workitemkit.RecordNodeActionInput{
+	oldFlow, err = world.Nodes.ActOnRecordNode(ctx, workItemActorForAPITest(t, owner), project.ID, nodeRecord.ID, "review", workitemcontract.RecordNodeActionInput{
 		Revision: batchNodeActionFixtureRevision(t, world, owner, project.ID, nodeRecord.ID, "review"), Attempt: 1, Action: "confirm",
 	})
 	must(t, err)
@@ -51,16 +51,16 @@ func TestRecordWorkflowMigrationBatchOnPostgres(t *testing.T) {
 		t.Fatalf("source workflow did not reach a partially signed node: %+v", oldFlow)
 	}
 
-	statusRecord, err := createAPITestRecord(t, world.WorkItems, ctx, owner, project.ID, workitemkit.CreateWorkItemInput{Title: "状态流缺陷", TypeID: "issue"}, "")
+	statusRecord, err := createAPITestRecord(t, world.WorkItems, ctx, owner, project.ID, workitemcontract.CreateWorkItemInput{Title: "状态流缺陷", TypeID: "issue"}, "")
 	must(t, err)
 	reviewing := "reviewing"
-	statusRecord, err = updateAPITestRecord(t, world.WorkItems, ctx, owner, project.ID, statusRecord.ID, workitemkit.UpdateRecordTxInput{
+	statusRecord, err = updateAPITestRecord(t, world.WorkItems, ctx, owner, project.ID, statusRecord.ID, workitemcontract.UpdateRecordTxInput{
 		Revision: statusRecord.Revision, Status: &reviewing,
 	})
 	must(t, err)
-	statusPeer, err := createAPITestRecord(t, world.WorkItems, ctx, owner, project.ID, workitemkit.CreateWorkItemInput{Title: "同组状态流缺陷", TypeID: "issue"}, "")
+	statusPeer, err := createAPITestRecord(t, world.WorkItems, ctx, owner, project.ID, workitemcontract.CreateWorkItemInput{Title: "同组状态流缺陷", TypeID: "issue"}, "")
 	must(t, err)
-	statusPeer, err = updateAPITestRecord(t, world.WorkItems, ctx, owner, project.ID, statusPeer.ID, workitemkit.UpdateRecordTxInput{
+	statusPeer, err = updateAPITestRecord(t, world.WorkItems, ctx, owner, project.ID, statusPeer.ID, workitemcontract.UpdateRecordTxInput{
 		Revision: statusPeer.Revision, Status: &reviewing,
 	})
 	must(t, err)
@@ -79,11 +79,11 @@ func TestRecordWorkflowMigrationBatchOnPostgres(t *testing.T) {
 	adopted, err := publishViewFixtureTemplateToProject(t, ctx, world, owner, project.ID, v2)
 	must(t, err)
 
-	input := workitemkit.RecordWorkflowMigrationInput{
+	input := workitemcontract.RecordWorkflowMigrationInput{
 		ExpectedConfigRevision: adopted.Revision,
-		Records: []workitemkit.RecordWorkflowMigrationRecordInput{
+		Records: []workitemcontract.RecordWorkflowMigrationRecordInput{
 			{RecordID: nodeRecord.ID, ExpectedRevision: currentWorkItemRevision(t, world, owner, project.ID, nodeRecord.ID), CompleteNodeIDs: []string{"validate-evidence"},
-				NodeMappings: []workitemkit.RecordWorkflowMigrationNodeMapping{{SourceNodeID: "review", TargetNodeID: "quality-review"}}},
+				NodeMappings: []workitemcontract.RecordWorkflowMigrationNodeMapping{{SourceNodeID: "review", TargetNodeID: "quality-review"}}},
 			{RecordID: statusRecord.ID, ExpectedRevision: currentWorkItemRevision(t, world, owner, project.ID, statusRecord.ID)},
 		},
 	}
@@ -99,18 +99,18 @@ func TestRecordWorkflowMigrationBatchOnPostgres(t *testing.T) {
 	}
 
 	withPeer := input
-	withPeer.Records = append(slices.Clone(input.Records), workitemkit.RecordWorkflowMigrationRecordInput{
+	withPeer.Records = append(slices.Clone(input.Records), workitemcontract.RecordWorkflowMigrationRecordInput{
 		RecordID: statusPeer.ID, ExpectedRevision: currentWorkItemRevision(t, world, owner, project.ID, statusPeer.ID),
 	})
 	grouped, err := world.WorkItems.PreviewRecordWorkflowMigration(ctx, workItemActorForAPITest(t, owner), project.ID, withPeer)
 	must(t, err)
-	statusGroupIndex := slices.IndexFunc(grouped.Groups, func(group workitemkit.RecordWorkflowMigrationGroup) bool {
+	statusGroupIndex := slices.IndexFunc(grouped.Groups, func(group workitemcontract.RecordWorkflowMigrationGroup) bool {
 		return group.Kind == "deleted_status" && group.SourceID == reviewing
 	})
 	if statusGroupIndex < 0 || !slices.Equal(grouped.Groups[statusGroupIndex].RecordIDs, []string{statusRecord.ID, statusPeer.ID}) {
 		t.Fatalf("expected deleted status group to include both work items: %+v", grouped.Groups)
 	}
-	input.GroupMappings = []workitemkit.RecordWorkflowMigrationGroupMapping{{GroupID: grouped.Groups[statusGroupIndex].ID, TargetID: "validation"}}
+	input.GroupMappings = []workitemcontract.RecordWorkflowMigrationGroupMapping{{GroupID: grouped.Groups[statusGroupIndex].ID, TargetID: "validation"}}
 	withPeer.GroupMappings = input.GroupMappings
 	must(t, world.WorkItems.SetRecordFollower(ctx, workItemActorForAPITest(t, editor), project.ID, statusRecord.ID, "", true))
 	must(t, world.WorkItems.SetRecordFollower(ctx, workItemActorForAPITest(t, editor), project.ID, nodeRecord.ID, "", true))
@@ -125,7 +125,7 @@ func TestRecordWorkflowMigrationBatchOnPostgres(t *testing.T) {
 	staleInput, staleHash := input, preview.PreviewHash
 	staleInput.Records = slices.Clone(input.Records)
 	updatedTitle := "手动更新过的状态流缺陷"
-	edited, err := updateAPITestRecord(t, world.WorkItems, ctx, owner, project.ID, statusRecord.ID, workitemkit.UpdateRecordTxInput{
+	edited, err := updateAPITestRecord(t, world.WorkItems, ctx, owner, project.ID, statusRecord.ID, workitemcontract.UpdateRecordTxInput{
 		Revision: statusRecord.Revision, Title: &updatedTitle,
 	})
 	must(t, err)
@@ -193,7 +193,7 @@ func TestRecordWorkflowMigrationBatchOnPostgres(t *testing.T) {
 	must(t, db.QueryRowContext(ctx, `SELECT customer_payload FROM event_outbox
 		WHERE tenant_id=$1 AND project_id=$2 AND event_type='work_item.workflow_migrated'
 		AND payload #>> '{resource,id}'=$3`, owner.TenantID, project.ID, nodeRecord.ID).Scan(&publicBody))
-	var publicEvent eventkit.SubscriptionEvent
+	var publicEvent events.SubscriptionEvent
 	must(t, json.Unmarshal(publicBody, &publicEvent))
 	if publicEvent.Resource.ID != nodeRecord.ID || publicEvent.Resource.Revision != oldFlow.Revision+1 ||
 		len(publicEvent.Data) != 4 || string(publicEvent.Data["workflowId"]) != `"delivery-flow"` ||
@@ -202,7 +202,7 @@ func TestRecordWorkflowMigrationBatchOnPostgres(t *testing.T) {
 	}
 	verifyWorkflowBatchNodeHistory(t, world, owner, editor, project.ID, nodeRecord.ID)
 	closed := "closed"
-	end, err := updateAPITestRecord(t, world.WorkItems, ctx, owner, project.ID, statusRecord.ID, workitemkit.UpdateRecordTxInput{
+	end, err := updateAPITestRecord(t, world.WorkItems, ctx, owner, project.ID, statusRecord.ID, workitemcontract.UpdateRecordTxInput{
 		Revision: result.Items[0].Revision, Status: &closed,
 	})
 	must(t, err)
@@ -225,20 +225,20 @@ func TestWorkflowMigrationGroupsOnPostgres(t *testing.T) {
 	}, v1)
 	must(t, err)
 
-	var records []workitemkit.RecordWorkflowMigrationRecordInput
+	var records []workitemcontract.RecordWorkflowMigrationRecordInput
 	for _, title := range []string{"可以直接完成一", "可以直接完成二", "目标流程仍有评审", "显式选择已完成事项"} {
-		record, err := createAPITestRecord(t, world.WorkItems, ctx, owner, project.ID, workitemkit.CreateWorkItemInput{
+		record, err := createAPITestRecord(t, world.WorkItems, ctx, owner, project.ID, workitemcontract.CreateWorkItemInput{
 			Title: title, TypeID: "delivery", RoleAssignments: map[string][]string{
 				"lead": {owner.MemberID}, "qa": {owner.MemberID},
 			},
 		}, "")
 		must(t, err)
-		flow, err := world.Nodes.ActOnRecordNode(ctx, workItemActorForAPITest(t, owner), project.ID, record.ID, "intake", workitemkit.RecordNodeActionInput{
+		flow, err := world.Nodes.ActOnRecordNode(ctx, workItemActorForAPITest(t, owner), project.ID, record.ID, "intake", workitemcontract.RecordNodeActionInput{
 			Revision: batchNodeActionFixtureRevision(t, world, owner, project.ID, record.ID, "intake"), Attempt: 1, Action: "confirm",
 		})
 		must(t, err)
 		if len(records) == 3 {
-			flow, err = world.Nodes.ActOnRecordNode(ctx, workItemActorForAPITest(t, owner), project.ID, record.ID, "review", workitemkit.RecordNodeActionInput{
+			flow, err = world.Nodes.ActOnRecordNode(ctx, workItemActorForAPITest(t, owner), project.ID, record.ID, "review", workitemcontract.RecordNodeActionInput{
 				Revision: batchNodeActionFixtureRevision(t, world, owner, project.ID, record.ID, "review"), Attempt: 1, Action: "confirm",
 			})
 			must(t, err)
@@ -246,7 +246,7 @@ func TestWorkflowMigrationGroupsOnPostgres(t *testing.T) {
 				t.Fatalf("completed fixture did not finish: %+v", flow)
 			}
 		}
-		records = append(records, workitemkit.RecordWorkflowMigrationRecordInput{RecordID: record.ID, ExpectedRevision: currentWorkItemRevision(t, world, owner, project.ID, record.ID)})
+		records = append(records, workitemcontract.RecordWorkflowMigrationRecordInput{RecordID: record.ID, ExpectedRevision: currentWorkItemRevision(t, world, owner, project.ID, record.ID)})
 	}
 
 	graph := definition.Workflows[0].NodeFlow
@@ -254,28 +254,28 @@ func TestWorkflowMigrationGroupsOnPostgres(t *testing.T) {
 	definition.Types[0].RoleIDs = []string{"lead"}
 	v2, err := publishAPITestDefinition(ctx, world.Definition, definitionActorForAPITest(t, owner), project.ID, definition)
 	must(t, err)
-	input := workitemkit.RecordWorkflowMigrationInput{
+	input := workitemcontract.RecordWorkflowMigrationInput{
 		ExpectedConfigRevision: v2.Revision,
-		Records:                []workitemkit.RecordWorkflowMigrationRecordInput{records[0], records[1], records[3]},
+		Records:                []workitemcontract.RecordWorkflowMigrationRecordInput{records[0], records[1], records[3]},
 	}
-	withGroupChoices := func(plan workitemkit.RecordWorkflowMigrationPreview) []workitemkit.RecordWorkflowMigrationGroupMapping {
+	withGroupChoices := func(plan workitemcontract.RecordWorkflowMigrationPreview) []workitemcontract.RecordWorkflowMigrationGroupMapping {
 		t.Helper()
 		if len(plan.Groups) != 2 {
 			t.Fatalf("expected one deleted node group and one role group: %+v", plan.Groups)
 		}
-		var choices []workitemkit.RecordWorkflowMigrationGroupMapping
+		var choices []workitemcontract.RecordWorkflowMigrationGroupMapping
 		for _, group := range plan.Groups {
 			switch group.Kind {
 			case "deleted_node":
 				if group.SourceID != "review" || !group.CanComplete {
 					t.Fatalf("missing direct completion choice for deleted node: %+v", group)
 				}
-				choices = append(choices, workitemkit.RecordWorkflowMigrationGroupMapping{GroupID: group.ID, Complete: true})
+				choices = append(choices, workitemcontract.RecordWorkflowMigrationGroupMapping{GroupID: group.ID, Complete: true})
 			case "role":
 				if group.SourceID != "qa" || group.CanComplete || len(group.Targets) != 1 || group.Targets[0].ID != "lead" {
 					t.Fatalf("missing replacement role for the removed assignment: %+v", group)
 				}
-				choices = append(choices, workitemkit.RecordWorkflowMigrationGroupMapping{GroupID: group.ID, TargetID: "lead"})
+				choices = append(choices, workitemcontract.RecordWorkflowMigrationGroupMapping{GroupID: group.ID, TargetID: "lead"})
 			default:
 				t.Fatalf("unexpected group: %+v", group)
 			}
@@ -307,7 +307,7 @@ func TestWorkflowMigrationGroupsOnPostgres(t *testing.T) {
 	graph.Nodes = append(graph.Nodes, configmodel.ProjectWorkflowNode{
 		ID: "new-review", Name: "新增评审", Completion: "any", RoleIDs: []string{"lead"},
 		Conclusion: &configmodel.ProjectNodeConclusion{
-			Comment: workitemkit.NodeConclusionCommentNone,
+			Comment: workitemcontract.NodeConclusionCommentNone,
 			Options: []configmodel.ProjectNodeConclusionOption{
 				{ID: "pass", Name: "通过", Outcome: configmodel.NodeConclusionPassed},
 				{ID: "fail", Name: "未通过", Outcome: configmodel.NodeConclusionFailed},
@@ -318,7 +318,7 @@ func TestWorkflowMigrationGroupsOnPostgres(t *testing.T) {
 	graph.Edges = []configmodel.ProjectNodeEdge{{From: "intake", To: "new-review"}}
 	v3, err := publishAPITestDefinition(ctx, world.Definition, definitionActorForAPITest(t, owner), project.ID, definition)
 	must(t, err)
-	input = workitemkit.RecordWorkflowMigrationInput{ExpectedConfigRevision: v3.Revision, Records: records[2:3]}
+	input = workitemcontract.RecordWorkflowMigrationInput{ExpectedConfigRevision: v3.Revision, Records: records[2:3]}
 	preview, err = world.WorkItems.PreviewRecordWorkflowMigration(ctx, workItemActorForAPITest(t, owner), project.ID, input)
 	must(t, err)
 	input.GroupMappings = withGroupChoices(preview)
@@ -338,7 +338,7 @@ func TestWorkflowMigrationGroupsOnPostgres(t *testing.T) {
 	}
 }
 
-func verifyWorkflowBatchPreview(t *testing.T, preview workitemkit.RecordWorkflowMigrationPreview) {
+func verifyWorkflowBatchPreview(t *testing.T, preview workitemcontract.RecordWorkflowMigrationPreview) {
 	t.Helper()
 	if !preview.CanApply || len(preview.PreviewHash) != 64*(1+len(preview.Items)) ||
 		len(preview.Items) != 2 || preview.Items[0].Action != "migrate" || preview.Items[1].Action != "migrate" ||
@@ -350,7 +350,7 @@ func verifyWorkflowBatchPreview(t *testing.T, preview workitemkit.RecordWorkflow
 		{"quality-review", "active", "restarted"},
 		{"validate-evidence", "completed", "confirmed_by_migration"},
 	} {
-		if !slices.ContainsFunc(preview.Items[0].NodeChanges, func(change workitemkit.RecordWorkflowMigrationNodeChange) bool {
+		if !slices.ContainsFunc(preview.Items[0].NodeChanges, func(change workitemcontract.RecordWorkflowMigrationNodeChange) bool {
 			return change.TargetNodeID == expected.id && change.State == expected.state && change.Disposition == expected.disposition
 		}) {
 			t.Fatalf("preview lacks expected node migration %+v: %+v", expected, preview.Items[0].NodeChanges)
@@ -372,14 +372,14 @@ func verifyWorkflowBatchNodeHistory(t *testing.T, world *projectfixture.World, o
 		carried.MigratedFrom == nil || carried.MigratedFrom.Attempt != 1 || len(carried.Votes) != 0 {
 		t.Fatalf("old approvals or new attempt provenance are incorrect: %+v", flow)
 	}
-	flow, err = world.Nodes.ActOnRecordNode(ctx, workItemActorForAPITest(t, editor), projectID, recordID, current.NodeID, workitemkit.RecordNodeActionInput{
+	flow, err = world.Nodes.ActOnRecordNode(ctx, workItemActorForAPITest(t, editor), projectID, recordID, current.NodeID, workitemcontract.RecordNodeActionInput{
 		Revision: batchNodeActionFixtureRevision(t, world, editor, projectID, recordID, current.NodeID), Attempt: current.Attempt, Action: "confirm",
 	})
 	must(t, err)
 	if flow.Status != "building" {
 		t.Fatalf("historical partial confirmation counted toward the new quorum: %+v", flow)
 	}
-	flow, err = world.Nodes.ActOnRecordNode(ctx, workItemActorForAPITest(t, owner), projectID, recordID, current.NodeID, workitemkit.RecordNodeActionInput{
+	flow, err = world.Nodes.ActOnRecordNode(ctx, workItemActorForAPITest(t, owner), projectID, recordID, current.NodeID, workitemcontract.RecordNodeActionInput{
 		Revision: batchNodeActionFixtureRevision(t, world, owner, projectID, recordID, current.NodeID), Attempt: current.Attempt, Action: "confirm",
 	})
 	must(t, err)

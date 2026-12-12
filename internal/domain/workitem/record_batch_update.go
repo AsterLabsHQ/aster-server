@@ -10,9 +10,9 @@ import (
 	"slices"
 	"strings"
 
-	"ones.local/backend/internal/authzsql"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/authzsql"
 	"ones.local/backend/internal/platform/errs"
-	"ones.local/backend/internal/workitemkit"
 )
 
 const (
@@ -61,7 +61,7 @@ func prepareRecordBatchUpdate(actor Actor, projectID string, input RecordBatchUp
 	if len(input.Values) == 0 {
 		input.Values = nil
 	}
-	update, err := normalizeRecordUpdateInput(actor, workitemkit.UpdateRecordTxInput{
+	update, err := normalizeRecordUpdateInput(actor, workitemcontract.UpdateRecordTxInput{
 		ExpectedConfigRevision: &input.ExpectedConfigRevision,
 		Values:                 input.Values,
 		AssigneeIDs:            input.AssigneeIDs,

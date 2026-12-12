@@ -7,8 +7,8 @@ import (
 	"errors"
 	"time"
 
-	"ones.local/backend/internal/authz"
-	"ones.local/backend/internal/eventkit"
+	"ones.local/backend/internal/kernel/authz"
+	"ones.local/backend/internal/kernel/events"
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/platform/errs"
 )
@@ -53,7 +53,7 @@ const crossSpaceDeliveryMemberAccessSQL = `(d.event_type NOT IN ('work_item.cros
 // The send-time access check starts from the sealed source envelope. The queued
 // projection must still identify the same source event and data.
 const webhookDeliveryCustomerPayloadSQL = `(SELECT subscription_customer_event(
-		o.tenant_id, o.project_id, o.event_type, ` + eventkit.CustomerOutboxSnapshotSQL + `, s.installation_id)
+		o.tenant_id, o.project_id, o.event_type, ` + events.CustomerOutboxSnapshotSQL + `, s.installation_id)
 	FROM event_outbox o
 	WHERE (o.tenant_id, o.project_id, o.event_id, o.position, o.event_type)
 	= (d.tenant_id, s.project_id, d.event_id, d.outbox_position, d.event_type) AND o.customer_visible

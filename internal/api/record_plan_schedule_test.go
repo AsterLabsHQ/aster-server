@@ -8,8 +8,8 @@ import (
 	"testing"
 
 	planningapi "ones.local/backend/internal/api/planning"
+	"ones.local/backend/internal/contracts/planningcontract"
 	domainplanning "ones.local/backend/internal/domain/planning"
-	"ones.local/backend/internal/planningkit"
 )
 
 type recordPlanScheduleTestStore struct {
@@ -22,17 +22,17 @@ type recordPlanScheduleTestStore struct {
 	undoID    string
 }
 
-func (s *recordPlanScheduleTestStore) PreviewRecordPlanSchedule(_ context.Context, _ planningkit.Actor, projectID, recordID string, input domainplanning.RecordPlanScheduleInput) (domainplanning.RecordPlanSchedulePreview, error) {
+func (s *recordPlanScheduleTestStore) PreviewRecordPlanSchedule(_ context.Context, _ planningcontract.Actor, projectID, recordID string, input domainplanning.RecordPlanScheduleInput) (domainplanning.RecordPlanSchedulePreview, error) {
 	s.projectID, s.recordID, s.preview = projectID, recordID, input
 	return domainplanning.RecordPlanSchedulePreview{}, nil
 }
 
-func (s *recordPlanScheduleTestStore) ApplyRecordPlanSchedule(_ context.Context, _ planningkit.Actor, projectID, recordID string, input domainplanning.ApplyRecordPlanScheduleInput) (domainplanning.RecordPlanScheduleApplyResult, error) {
+func (s *recordPlanScheduleTestStore) ApplyRecordPlanSchedule(_ context.Context, _ planningcontract.Actor, projectID, recordID string, input domainplanning.ApplyRecordPlanScheduleInput) (domainplanning.RecordPlanScheduleApplyResult, error) {
 	s.projectID, s.recordID, s.apply = projectID, recordID, input
 	return domainplanning.RecordPlanScheduleApplyResult{}, nil
 }
 
-func (s *recordPlanScheduleTestStore) UndoRecordPlanSchedule(_ context.Context, _ planningkit.Actor, projectID, recordID, applicationID string) (domainplanning.RecordPlanScheduleApplyResult, error) {
+func (s *recordPlanScheduleTestStore) UndoRecordPlanSchedule(_ context.Context, _ planningcontract.Actor, projectID, recordID, applicationID string) (domainplanning.RecordPlanScheduleApplyResult, error) {
 	s.projectID, s.recordID, s.undoID = projectID, recordID, applicationID
 	return domainplanning.RecordPlanScheduleApplyResult{ChangedCount: 2}, nil
 }

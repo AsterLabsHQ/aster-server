@@ -6,22 +6,22 @@ import (
 	"maps"
 	"slices"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
-	"ones.local/backend/internal/formulakit"
+	"ones.local/backend/internal/kernel/configmodel"
+	"ones.local/backend/internal/kernel/formula"
 	"ones.local/backend/internal/platform/validate"
 )
 
 const formulaRollupProjectionPageSize = 100
 
-type formulaRollupRef = formulakit.RollupRef
-type formulaValue = formulakit.Value
+type formulaRollupRef = formula.RollupRef
+type formulaValue = formula.Value
 
 func formulaReadability(fields map[string]configmodel.Field, canRead func(string) bool) func(string) bool {
-	specs := make(map[string]formulakit.FieldSpec, len(fields))
+	specs := make(map[string]formula.FieldSpec, len(fields))
 	for id, field := range fields {
-		specs[id] = formulakit.FieldSpec{ID: field.ID, Kind: field.Kind, Formula: field.Formula}
+		specs[id] = formula.FieldSpec{ID: field.ID, Kind: field.Kind, Formula: field.Formula}
 	}
-	return formulakit.Readability(specs, canRead)
+	return formula.Readability(specs, canRead)
 }
 
 type recordFormulaAccess struct {
@@ -120,10 +120,10 @@ func (access recordAccess) projectFormulaRows(ctx context.Context, rows []record
 	if len(rows) == 0 {
 		return nil
 	}
-	fieldsByType := make(map[string][]formulakit.FieldSpec)
+	fieldsByType := make(map[string][]formula.FieldSpec)
 	for _, row := range rows {
 		if _, ok := fieldsByType[row.typeID]; !ok {
-			fieldsByType[row.typeID] = formulakit.SpecsFromFields(kinds[row.typeID])
+			fieldsByType[row.typeID] = formula.SpecsFromFields(kinds[row.typeID])
 		}
 	}
 	rollups, err := access.projectedFormulaRollups(ctx, rows, fieldsByType)
@@ -136,14 +136,14 @@ func (access recordAccess) projectFormulaRows(ctx context.Context, rows []record
 	return nil
 }
 
-func projectFormulaFields(fields []formulakit.FieldSpec, values map[string]json.RawMessage, canRead func(string) bool,
+func projectFormulaFields(fields []formula.FieldSpec, values map[string]json.RawMessage, canRead func(string) bool,
 	rollups map[formulaRollupRef]formulaValue) {
 	for _, field := range fields {
-		if field.Kind == formulakit.FieldKind {
+		if field.Kind == formula.FieldKind {
 			delete(values, field.ID)
 		}
 	}
-	computed := formulakit.EvaluateFieldsWithRollups(fields, values, canRead, rollups)
+	computed := formula.EvaluateFieldsWithRollups(fields, values, canRead, rollups)
 	maps.Copy(values, computed)
 }
 
@@ -168,13 +168,13 @@ func (access recordAccess) formulaRollupDefinitions(ctx context.Context) (map[st
 	return definitions, nil
 }
 
-func (access recordAccess) projectedFormulaRollups(ctx context.Context, rows []recordFormulaProjectionRow, kinds map[string][]formulakit.FieldSpec) (map[string]map[formulaRollupRef]formulaValue, error) {
+func (access recordAccess) projectedFormulaRollups(ctx context.Context, rows []recordFormulaProjectionRow, kinds map[string][]formula.FieldSpec) (map[string]map[formulaRollupRef]formulaValue, error) {
 	targets := make(map[string]map[string][]formulaRollupRef)
 	for _, row := range rows {
 		if row.archived {
 			continue
 		}
-		for ref := range formulakit.ReadableRollupRefs(kinds[row.typeID], row.canRead, nil) {
+		for ref := range formula.ReadableRollupRefs(kinds[row.typeID], row.canRead, nil) {
 			if targets[ref.ID] == nil {
 				targets[ref.ID] = make(map[string][]formulaRollupRef)
 			}
@@ -208,7 +208,7 @@ func (access recordAccess) projectedFormulaRollups(ctx context.Context, rows []r
 					continue
 				}
 				for _, ref := range byRecord[result.id] {
-					value, available := formulakit.DecodeProjectedRollupJSON(definition.Operation, ref, result.value)
+					value, available := formula.DecodeProjectedRollupJSON(definition.Operation, ref, result.value)
 					if available {
 						if values[result.id] == nil {
 							values[result.id] = make(map[formulaRollupRef]formulaValue)

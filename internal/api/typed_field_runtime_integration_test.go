@@ -6,14 +6,14 @@ import (
 	"slices"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/app/query/workitem"
+	"ones.local/backend/internal/contracts/viewscontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/query/workitem"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/viewskit"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestTypedFieldRuntimeOnPostgres(t *testing.T) {
@@ -56,13 +56,13 @@ func TestTypedFieldRuntimeOnPostgres(t *testing.T) {
 		_, err = repo.Definition.SetProjectMember(ctx, definitionActorForAPITest(t, admin), project.ID, id, "editor")
 		must(t, err)
 	}
-	create := func(input workitemkit.CreateWorkItemInput, key string) workitemkit.Record {
+	create := func(input workitemcontract.CreateWorkItemInput, key string) workitemcontract.Record {
 		t.Helper()
 		record, err := repo.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, input, key)
 		must(t, err)
 		return record
 	}
-	input := workitemkit.CreateWorkItemInput{TypeID: "delivery", Title: "有类型字段", Values: map[string]json.RawMessage{
+	input := workitemcontract.CreateWorkItemInput{TypeID: "delivery", Title: "有类型字段", Values: map[string]json.RawMessage{
 		"contact": json.RawMessage(`"lin"`), "review-team": json.RawMessage(`["zhou","lin"]`), "labels": json.RawMessage(`["alpha","beta"]`),
 		"private-labels": json.RawMessage(`["staff"]`), "due-date": json.RawMessage(`"2026-02-28"`),
 		"window": json.RawMessage(`{"startDate":"2026-02-18","endDate":"2026-02-28"}`), "completion": json.RawMessage(`25.125`),
@@ -72,14 +72,14 @@ func TestTypedFieldRuntimeOnPostgres(t *testing.T) {
 	if len(item.AssigneeIDs) != 0 || len(item.RoleAssignments) != 0 {
 		t.Fatal("descriptive member fields became assignments")
 	}
-	empty := create(workitemkit.CreateWorkItemInput{TypeID: "delivery", Title: "空集合", Values: map[string]json.RawMessage{
+	empty := create(workitemcontract.CreateWorkItemInput{TypeID: "delivery", Title: "空集合", Values: map[string]json.RawMessage{
 		"labels": json.RawMessage(`[]`), "review-team": json.RawMessage(`[]`), "due-date": json.RawMessage(`"2026-02-27"`),
 	}}, "")
-	private := create(workitemkit.CreateWorkItemInput{TypeID: "private-record", Title: "权限记录", Values: map[string]json.RawMessage{"contact": json.RawMessage(`"zhou"`)}}, "")
+	private := create(workitemcontract.CreateWorkItemInput{TypeID: "private-record", Title: "权限记录", Values: map[string]json.RawMessage{"contact": json.RawMessage(`"zhou"`)}}, "")
 	_, err = repo.WorkItems.Record(ctx, workItemActorForAPITest(t, reader), project.ID, private.ID)
 	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
 
-	queryIDs := func(actor testworld.Actor, filter *viewskit.RecordQueryFilter, viewID string, want ...string) {
+	queryIDs := func(actor testworld.Actor, filter *viewscontract.RecordQueryFilter, viewID string, want ...string) {
 		t.Helper()
 		page, err := repo.WorkItemQuery.QueryRecords(ctx, fieldQueryCaller(t, actor), project.ID, workitem.RecordQueryInput{TypeIDs: []string{"delivery"}, Filter: filter, ViewID: viewID})
 		must(t, err)
@@ -91,7 +91,7 @@ func TestTypedFieldRuntimeOnPostgres(t *testing.T) {
 			t.Fatalf("filter %+v, view %s returned %v, wanted %v", filter, viewID, ids, want)
 		}
 	}
-	for _, filter := range []viewskit.RecordQueryFilter{
+	for _, filter := range []viewscontract.RecordQueryFilter{
 		{FieldID: "labels", Operator: "contains", Value: json.RawMessage(`"beta"`)},
 		{FieldID: "labels", Operator: "eq", Value: json.RawMessage(`["alpha","beta"]`)},
 		{FieldID: "labels", Operator: "ne", Value: json.RawMessage(`["beta","alpha"]`)},
@@ -104,13 +104,13 @@ func TestTypedFieldRuntimeOnPostgres(t *testing.T) {
 	} {
 		queryIDs(reader, &filter, "", item.ID)
 	}
-	queryIDs(reader, &viewskit.RecordQueryFilter{FieldID: "labels", Operator: "is_empty"}, "", empty.ID)
-	queryIDs(reader, &viewskit.RecordQueryFilter{FieldID: "review-team", Operator: "is_set"}, "", item.ID)
-	protected := &viewskit.RecordQueryFilter{FieldID: "private-labels", Operator: "contains", Value: json.RawMessage(`"staff"`)}
+	queryIDs(reader, &viewscontract.RecordQueryFilter{FieldID: "labels", Operator: "is_empty"}, "", empty.ID)
+	queryIDs(reader, &viewscontract.RecordQueryFilter{FieldID: "review-team", Operator: "is_set"}, "", item.ID)
+	protected := &viewscontract.RecordQueryFilter{FieldID: "private-labels", Operator: "contains", Value: json.RawMessage(`"staff"`)}
 	queryIDs(admin, protected, "", item.ID)
 	queryIDs(reader, protected, "")
-	queryIDs(reader, &viewskit.RecordQueryFilter{FieldID: "private-labels", Operator: "is_empty"}, "")
-	for _, filter := range []viewskit.RecordQueryFilter{
+	queryIDs(reader, &viewscontract.RecordQueryFilter{FieldID: "private-labels", Operator: "is_empty"}, "")
+	for _, filter := range []viewscontract.RecordQueryFilter{
 		{FieldID: "due-date", Operator: "gte", Value: json.RawMessage(`"2026-02-29"`)},
 		{FieldID: "window", Operator: "eq", Value: json.RawMessage(`{"startDate":"2026-02-18","endDate":"2026-02-28"}false`)},
 		{FieldID: "labels", Operator: "contains", Value: json.RawMessage(`"missing-option"`)},
@@ -121,7 +121,7 @@ func TestTypedFieldRuntimeOnPostgres(t *testing.T) {
 	}
 	view := func(search string) string {
 		t.Helper()
-		result, err := repo.Views.CreateView(ctx, viewsActorForAPITest(t, admin), project.ID, viewskit.ViewInput{Name: search, Search: search, TypeID: "delivery", Mode: "list", Visibility: "shared"})
+		result, err := repo.Views.CreateView(ctx, viewsActorForAPITest(t, admin), project.ID, viewscontract.ViewInput{Name: search, Search: search, TypeID: "delivery", Mode: "list", Visibility: "shared"})
 		must(t, err)
 		return result.ID
 	}
@@ -137,30 +137,30 @@ func TestTypedFieldRuntimeOnPostgres(t *testing.T) {
 	}
 	_, err = repo.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, input, "")
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_member_reference")
-	queryIDs(reader, &viewskit.RecordQueryFilter{FieldID: "review-team", Operator: "contains", Value: json.RawMessage(`"lin"`)}, "", item.ID)
+	queryIDs(reader, &viewscontract.RecordQueryFilter{FieldID: "review-team", Operator: "contains", Value: json.RawMessage(`"lin"`)}, "", item.ID)
 	newMembers, err := json.Marshal([]string{admin.MemberID, removedMember, reader.MemberID})
 	must(t, err)
-	updated, err := repo.WorkItems.UpdateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, item.ID, workitemkit.UpdateRecordTxInput{Revision: item.Revision, Values: map[string]json.RawMessage{
+	updated, err := repo.WorkItems.UpdateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, item.ID, workitemcontract.UpdateRecordTxInput{Revision: item.Revision, Values: map[string]json.RawMessage{
 		"contact": json.RawMessage(`"lin"`), "review-team": newMembers,
 	}})
 	must(t, err)
 	if string(updated.Values["contact"]) != `"lin"` || updated.Revision != item.Revision+1 {
 		t.Fatalf("historical reference did not survive applicable updates: %+v", updated)
 	}
-	historyBefore, err := repo.WorkItems.RecordHistory(ctx, workItemActorForAPITest(t, admin), project.ID, empty.ID, workitemkit.RecordPageQuery{})
+	historyBefore, err := repo.WorkItems.RecordHistory(ctx, workItemActorForAPITest(t, admin), project.ID, empty.ID, workitemcontract.RecordPageQuery{})
 	must(t, err)
-	_, err = repo.WorkItems.UpdateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, empty.ID, workitemkit.UpdateRecordTxInput{Revision: empty.Revision, Values: map[string]json.RawMessage{
+	_, err = repo.WorkItems.UpdateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, empty.ID, workitemcontract.UpdateRecordTxInput{Revision: empty.Revision, Values: map[string]json.RawMessage{
 		"review-team": json.RawMessage(`["lin"]`),
 	}})
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_member_reference")
-	unchanged, err := repo.WorkItems.RecordHistory(ctx, workItemActorForAPITest(t, admin), project.ID, empty.ID, workitemkit.RecordPageQuery{})
+	unchanged, err := repo.WorkItems.RecordHistory(ctx, workItemActorForAPITest(t, admin), project.ID, empty.ID, workitemcontract.RecordPageQuery{})
 	must(t, err)
 	if len(unchanged.Items) != len(historyBefore.Items) || len(unchanged.Items) == 0 || unchanged.Items[0].ID != historyBefore.Items[0].ID {
 		t.Fatalf("rejected update wrote audit: %+v", unchanged.Items)
 	}
 
-	node := create(workitemkit.CreateWorkItemInput{TypeID: "delivery", Title: "人员节点", RoleAssignments: map[string][]string{"lead": {admin.MemberID}}}, "")
-	nodeInput := workitemkit.RecordNodeActionInput{Revision: automationNodeActionRevision(t, repo, admin, project.ID, node.ID, "intake"), Attempt: 1, Action: "confirm", Values: map[string]json.RawMessage{
+	node := create(workitemcontract.CreateWorkItemInput{TypeID: "delivery", Title: "人员节点", RoleAssignments: map[string][]string{"lead": {admin.MemberID}}}, "")
+	nodeInput := workitemcontract.RecordNodeActionInput{Revision: automationNodeActionRevision(t, repo, admin, project.ID, node.ID, "intake"), Attempt: 1, Action: "confirm", Values: map[string]json.RawMessage{
 		"extended": json.RawMessage(`true`), "contact": json.RawMessage(`"lin"`),
 	}}
 	_, err = repo.Nodes.ActOnRecordNode(ctx, workItemActorForAPITest(t, admin), project.ID, node.ID, "intake", nodeInput)
@@ -169,9 +169,9 @@ func TestTypedFieldRuntimeOnPostgres(t *testing.T) {
 	_, err = repo.Nodes.ActOnRecordNode(ctx, workItemActorForAPITest(t, admin), project.ID, node.ID, "intake", nodeInput)
 	must(t, err)
 
-	status := create(workitemkit.CreateWorkItemInput{TypeID: "delivery", Title: "人员状态表单", WorkflowID: "status-flow"}, "")
+	status := create(workitemcontract.CreateWorkItemInput{TypeID: "delivery", Title: "人员状态表单", WorkflowID: "status-flow"}, "")
 	passed := "passed"
-	transition := workitemkit.UpdateRecordTxInput{Revision: status.Revision, Status: &passed, TransitionValues: map[string]json.RawMessage{
+	transition := workitemcontract.UpdateRecordTxInput{Revision: status.Revision, Status: &passed, TransitionValues: map[string]json.RawMessage{
 		"review-team": json.RawMessage(`["lin"]`),
 	}}
 	_, err = repo.WorkItems.UpdateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, status.ID, transition)
@@ -204,7 +204,7 @@ func exerciseLegacyTypedFieldReferences(t *testing.T, repo *projectfixture.World
 	}
 	_, err = publishAPITestDefinition(ctx, repo.Definition, definitionActorForAPITest(t, admin), project.ID, definition)
 	must(t, err)
-	input := workitemkit.CreateWorkItemInput{TypeID: "entry", Title: "旧项目记录", Values: map[string]json.RawMessage{
+	input := workitemcontract.CreateWorkItemInput{TypeID: "entry", Title: "旧项目记录", Values: map[string]json.RawMessage{
 		"contact": json.RawMessage(`"zhou"`), "labels": json.RawMessage(`["tag"]`),
 	}}
 	_, err = repo.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, input, "")
@@ -214,7 +214,7 @@ func exerciseLegacyTypedFieldReferences(t *testing.T, repo *projectfixture.World
 	item, err := repo.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, input, "")
 	must(t, err)
 	must(t, repo.Definition.RemoveProjectMember(ctx, definitionActorForAPITest(t, admin), project.ID, "zhou"))
-	update := workitemkit.UpdateRecordTxInput{Revision: item.Revision, Values: map[string]json.RawMessage{"labels": json.RawMessage(`["unknown"]`)}}
+	update := workitemcontract.UpdateRecordTxInput{Revision: item.Revision, Values: map[string]json.RawMessage{"labels": json.RawMessage(`["unknown"]`)}}
 	_, err = repo.WorkItems.UpdateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, item.ID, update)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_field_option")
 	update.Values["labels"] = json.RawMessage(`[]`)
@@ -250,9 +250,9 @@ func exercisePinnedMemberFieldProvenance(t *testing.T, repo *projectfixture.Worl
 	must(t, err)
 	_, err = repo.Definition.SetProjectMember(ctx, definitionActorForAPITest(t, admin), project.ID, "zhou", "editor")
 	must(t, err)
-	create := func(workflow string) workitemkit.Record {
+	create := func(workflow string) workitemcontract.Record {
 		t.Helper()
-		record, err := repo.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, workitemkit.CreateWorkItemInput{TypeID: "delivery", Title: workflow, WorkflowID: workflow,
+		record, err := repo.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, workitemcontract.CreateWorkItemInput{TypeID: "delivery", Title: workflow, WorkflowID: workflow,
 			RoleAssignments: map[string][]string{"lead": {admin.MemberID}}}, "")
 		must(t, err)
 		return record
@@ -273,24 +273,24 @@ func exercisePinnedMemberFieldProvenance(t *testing.T, repo *projectfixture.Worl
 	second := publishAPITestTemplate(t, repo, admin, space.ID, draft)
 	adopted, err := adoptFieldTemplate(t, ctx, repo, admin, project.ID, 1, second)
 	must(t, err)
-	for _, record := range []*workitemkit.Record{&node, &status, &retired} {
-		*record, err = repo.WorkItems.UpdateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, record.ID, workitemkit.UpdateRecordTxInput{Revision: record.Revision,
+	for _, record := range []*workitemcontract.Record{&node, &status, &retired} {
+		*record, err = repo.WorkItems.UpdateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, record.ID, workitemcontract.UpdateRecordTxInput{Revision: record.Revision,
 			Values: map[string]json.RawMessage{"old-staff": json.RawMessage(`"outside"`)}})
 		must(t, err)
 	}
-	for _, record := range []workitemkit.Record{node, status} {
+	for _, record := range []workitemcontract.Record{node, status} {
 		t.Run(record.WorkflowID, func(t *testing.T) {
 			values := map[string]json.RawMessage{}
 			invoke := func() error {
 				if record.HasNodeFlow {
 					values["extended"] = json.RawMessage(`true`)
 					_, err := repo.Nodes.ActOnRecordNode(t.Context(), workItemActorForAPITest(t, admin), project.ID, record.ID, "intake",
-						workitemkit.RecordNodeActionInput{Revision: automationNodeActionRevision(t, repo, admin, project.ID, record.ID, "intake"), Attempt: 1, Action: "confirm", Values: values})
+						workitemcontract.RecordNodeActionInput{Revision: automationNodeActionRevision(t, repo, admin, project.ID, record.ID, "intake"), Attempt: 1, Action: "confirm", Values: values})
 					return err
 				}
 				passed := "passed"
 				_, err := repo.WorkItems.UpdateRecord(t.Context(), workItemActorForAPITest(t, admin), project.ID, record.ID,
-					workitemkit.UpdateRecordTxInput{Revision: record.Revision, Status: &passed, TransitionValues: values})
+					workitemcontract.UpdateRecordTxInput{Revision: record.Revision, Status: &passed, TransitionValues: values})
 				return err
 			}
 			requireDomainError(t, invoke(), http.StatusBadRequest, "invalid_member_reference")
@@ -303,11 +303,11 @@ func exercisePinnedMemberFieldProvenance(t *testing.T, repo *projectfixture.Worl
 			if live.Revision != record.Revision+1 || string(live.Values["old-staff"]) != `"outside"` || live.Values["old-text"] != nil || live.Values["old-choices"] != nil {
 				t.Fatalf("a cross-kind form wrote live attributes: %+v", live.Values)
 			}
-			history, err := repo.WorkItems.RecordHistory(t.Context(), workItemActorForAPITest(t, admin), project.ID, record.ID, workitemkit.RecordPageQuery{})
+			history, err := repo.WorkItems.RecordHistory(t.Context(), workItemActorForAPITest(t, admin), project.ID, record.ID, workitemcontract.RecordPageQuery{})
 			must(t, err)
 			for _, field := range []string{"old-staff", "old-text", "old-choices"} {
-				if !slices.ContainsFunc(history.Items, func(event workitemkit.RecordHistoryEntry) bool {
-					return slices.ContainsFunc(event.Changes, func(change workitemkit.RecordHistoryChange) bool {
+				if !slices.ContainsFunc(history.Items, func(event workitemcontract.RecordHistoryEntry) bool {
+					return slices.ContainsFunc(event.Changes, func(change workitemcontract.RecordHistoryChange) bool {
 						return change.FieldID == field && string(change.After) == string(values[field])
 					})
 				}) {
@@ -325,7 +325,7 @@ func exercisePinnedMemberFieldProvenance(t *testing.T, repo *projectfixture.Worl
 	third := publishAPITestTemplate(t, repo, admin, space.ID, draft)
 	_, err = adoptFieldTemplate(t, ctx, repo, admin, project.ID, adopted.Revision, third)
 	must(t, err)
-	_, err = repo.Nodes.ActOnRecordNode(ctx, workItemActorForAPITest(t, admin), project.ID, retired.ID, "intake", workitemkit.RecordNodeActionInput{
+	_, err = repo.Nodes.ActOnRecordNode(ctx, workItemActorForAPITest(t, admin), project.ID, retired.ID, "intake", workitemcontract.RecordNodeActionInput{
 		Revision: automationNodeActionRevision(t, repo, admin, project.ID, retired.ID, "intake"), Attempt: 1, Action: "confirm", Values: map[string]json.RawMessage{"extended": json.RawMessage(`true`)},
 	})
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_member_reference")

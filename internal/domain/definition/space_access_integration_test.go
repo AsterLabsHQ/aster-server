@@ -8,7 +8,7 @@ import (
 	"ones.local/backend/internal/domain/definition"
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/platform/errs"
-	"ones.local/backend/internal/testworld/notificationfixture"
+	"ones.local/backend/internal/tools/testworld/notificationfixture"
 )
 
 func TestDefinitionApprovalRollsBackMembershipAndNotificationWithOutboxOnPostgres(t *testing.T) {

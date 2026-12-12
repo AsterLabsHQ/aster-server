@@ -6,12 +6,12 @@ import (
 	"slices"
 	"testing"
 
-	"ones.local/backend/internal/crossspacekit"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/crossspacecontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	domainidentity "ones.local/backend/internal/domain/identity"
 	domain "ones.local/backend/internal/domain/openplatform"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/kernel/configmodel"
+	"ones.local/backend/internal/tools/testworld"
 )
 
 func TestAuthorizationRecordLinkDeleteSelectorOnPostgres(t *testing.T) {
@@ -25,7 +25,7 @@ func TestAuthorizationRecordLinkDeleteSelectorOnPostgres(t *testing.T) {
 	definition := draft.read().Configuration
 	definition.Fields = append(definition.Fields, configmodel.ProjectField{
 		ID: protectedSelector, Key: protectedSelector, Name: "受限解除关联分类", Kind: "select",
-		Options: []crossspacekit.CandidateFieldOption{{ID: "eligible", Label: "匹配"}, {ID: "other", Label: "不匹配"}},
+		Options: []crossspacecontract.CandidateFieldOption{{ID: "eligible", Label: "匹配"}, {ID: "other", Label: "不匹配"}},
 	})
 	kind := &definition.Types[0]
 	kind.FieldBindings = append(kind.FieldBindings, configmodel.ProjectFieldBinding{
@@ -45,7 +45,7 @@ func TestAuthorizationRecordLinkDeleteSelectorOnPostgres(t *testing.T) {
 	draft.publish(draft.save(definition))
 
 	source := world.ticket("解除关联来源", "来源说明", "1", false)
-	target := authzWorldResult(createAPITestRecord(world.http.t, world.workItems, world.ctx, world.admin, world.project.ID, workitemkit.CreateWorkItemInput{
+	target := authzWorldResult(createAPITestRecord(world.http.t, world.workItems, world.ctx, world.admin, world.project.ID, workitemcontract.CreateWorkItemInput{
 		TypeID: kind.ID, Title: "解除关联目标", Values: map[string]json.RawMessage{
 			"state-world": json.RawMessage(`"done-world"`), protectedSelector: json.RawMessage(`"eligible"`),
 		},
@@ -73,9 +73,9 @@ func TestAuthorizationRecordLinkDeleteSelectorOnPostgres(t *testing.T) {
 	appWriter := "Bearer " + token.AccessToken
 
 	project := "/open/v1/projects/" + world.project.ID
-	restricted := workitemkit.Link{RelationID: restrictedRelation, SourceID: source.ID, TargetID: target.ID}
-	public := workitemkit.Link{RelationID: publicRelation, SourceID: source.ID, TargetID: target.ID}
-	remove := func(credential string, link workitemkit.Link) testworld.Query {
+	restricted := workitemcontract.Link{RelationID: restrictedRelation, SourceID: source.ID, TargetID: target.ID}
+	public := workitemcontract.Link{RelationID: publicRelation, SourceID: source.ID, TargetID: target.ID}
+	remove := func(credential string, link workitemcontract.Link) testworld.Query {
 		return world.query(http.MethodDelete, credential, "", func(string) (string, any) {
 			return project + "/links/" + link.RelationID + "/" + link.SourceID + "/" + link.TargetID, nil
 		})

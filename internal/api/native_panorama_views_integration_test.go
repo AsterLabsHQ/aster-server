@@ -7,12 +7,12 @@ import (
 	"testing"
 	"time"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/viewscontract"
 	"ones.local/backend/internal/domain/identity"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/viewskit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestPanoramaViewSettingsOnPostgres(t *testing.T) {
@@ -42,13 +42,13 @@ func TestPanoramaViewSettingsOnPostgres(t *testing.T) {
 		must(t, err)
 	}
 
-	input := viewskit.PanoramaViewInput{Name: "  全部待交付项  ", SpaceID: home.ID, Visibility: "shared",
-		Sources: []viewskit.PanoramaViewSource{
+	input := viewscontract.PanoramaViewInput{Name: "  全部待交付项  ", SpaceID: home.ID, Visibility: "shared",
+		Sources: []viewscontract.PanoramaViewSource{
 			{ProjectID: first.ID, TypeID: "requirement"},
-			{ProjectID: second.ID, TypeID: "bug", Filter: &viewskit.RecordQueryFilter{FieldID: "priority", Operator: "eq", Value: json.RawMessage(`"urgent"`)}},
+			{ProjectID: second.ID, TypeID: "bug", Filter: &viewscontract.RecordQueryFilter{FieldID: "priority", Operator: "eq", Value: json.RawMessage(`"urgent"`)}},
 			{ProjectID: first.ID, TypeID: "private-case"},
 		},
-		Columns: []viewskit.PanoramaViewColumn{{ID: "urgency", Name: "紧急程度", Mappings: []viewskit.PanoramaViewColumnMapping{
+		Columns: []viewscontract.PanoramaViewColumn{{ID: "urgency", Name: "紧急程度", Mappings: []viewscontract.PanoramaViewColumnMapping{
 			{ProjectID: first.ID, TypeID: "requirement", FieldID: "priority"},
 			{ProjectID: second.ID, TypeID: "bug", FieldID: "priority"},
 		}}},
@@ -58,12 +58,12 @@ func TestPanoramaViewSettingsOnPostgres(t *testing.T) {
 	_, err = repo.Views.CreatePanoramaView(ctx, viewFixtureActor(t, editor), input)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_panorama_view_source")
 	invalid := input
-	invalid.Sources = append([]viewskit.PanoramaViewSource{}, input.Sources...)
-	invalid.Sources[1].Filter = &viewskit.RecordQueryFilter{FieldID: "evidence", Operator: "is_set"}
+	invalid.Sources = append([]viewscontract.PanoramaViewSource{}, input.Sources...)
+	invalid.Sources[1].Filter = &viewscontract.RecordQueryFilter{FieldID: "evidence", Operator: "is_set"}
 	_, err = repo.Views.CreatePanoramaView(ctx, viewFixtureActor(t, owner), invalid)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_panorama_view_source")
 	invalid = input
-	invalid.Columns = []viewskit.PanoramaViewColumn{{ID: "mismatch", Name: "不同类型", Mappings: []viewskit.PanoramaViewColumnMapping{
+	invalid.Columns = []viewscontract.PanoramaViewColumn{{ID: "mismatch", Name: "不同类型", Mappings: []viewscontract.PanoramaViewColumnMapping{
 		{ProjectID: first.ID, TypeID: "requirement", FieldID: "priority"},
 		{ProjectID: second.ID, TypeID: "bug", FieldID: "evidence"},
 	}}}
@@ -72,7 +72,7 @@ func TestPanoramaViewSettingsOnPostgres(t *testing.T) {
 
 	view, err := repo.Views.CreatePanoramaView(ctx, viewFixtureActor(t, owner), input)
 	must(t, err)
-	if view.Name != "全部待交付项" || view.Sort != "created_desc" || !viewskit.ValidPanoramaSettingsRevision(view.Revision) || !view.CanEdit {
+	if view.Name != "全部待交付项" || view.Sort != "created_desc" || !viewscontract.ValidPanoramaSettingsRevision(view.Revision) || !view.CanEdit {
 		t.Fatalf("unexpected created view: %+v", view)
 	}
 	var canonical string
@@ -81,7 +81,7 @@ func TestPanoramaViewSettingsOnPostgres(t *testing.T) {
 	if canonical != "select" {
 		t.Fatalf("column shape was not pinned: %q", canonical)
 	}
-	unchanged, err := repo.Views.UpdatePanoramaView(ctx, viewFixtureActor(t, owner), view.ID, viewskit.PanoramaViewEditInput{Revision: view.Revision})
+	unchanged, err := repo.Views.UpdatePanoramaView(ctx, viewFixtureActor(t, owner), view.ID, viewscontract.PanoramaViewEditInput{Revision: view.Revision})
 	must(t, err)
 	if unchanged.Revision != view.Revision {
 		t.Fatalf("no-op update advanced the revision: %+v", unchanged)
@@ -111,7 +111,7 @@ func TestPanoramaViewSettingsOnPostgres(t *testing.T) {
 		t.Fatalf("shared editor saw an inaccessible source: %+v", editable)
 	}
 	newName := "更新可读配置"
-	edit := viewskit.PanoramaViewEditInput{Revision: editable.Revision, Name: &newName, Sources: &editable.Sources, Columns: &editable.Columns}
+	edit := viewscontract.PanoramaViewEditInput{Revision: editable.Revision, Name: &newName, Sources: &editable.Sources, Columns: &editable.Columns}
 	saved, err := repo.Views.UpdatePanoramaView(ctx, viewFixtureActor(t, editor), editable.ID, edit)
 	must(t, err)
 	if saved.Revision == editable.Revision || saved.Name != newName || len(saved.Sources) != 1 {
@@ -127,8 +127,8 @@ func TestPanoramaViewSettingsOnPostgres(t *testing.T) {
 	must(t, err)
 	requireDomainError(t, repo.Views.DeletePanoramaView(ctx, viewFixtureActor(t, viewer), view.ID, viewerCurrent.Revision), http.StatusForbidden, "space_admin_required")
 	must(t, repo.Views.DeletePanoramaView(ctx, viewFixtureActor(t, editor), view.ID, saved.Revision))
-	private, err := repo.Views.CreatePanoramaView(ctx, viewFixtureActor(t, viewer), viewskit.PanoramaViewInput{
-		Name: "我的来源", SpaceID: home.ID, Visibility: "private", Sources: []viewskit.PanoramaViewSource{{ProjectID: first.ID, TypeID: "requirement"}},
+	private, err := repo.Views.CreatePanoramaView(ctx, viewFixtureActor(t, viewer), viewscontract.PanoramaViewInput{
+		Name: "我的来源", SpaceID: home.ID, Visibility: "private", Sources: []viewscontract.PanoramaViewSource{{ProjectID: first.ID, TypeID: "requirement"}},
 	})
 	must(t, err)
 	_, err = repo.Views.PanoramaView(ctx, viewFixtureActor(t, owner), private.ID)
@@ -171,8 +171,8 @@ func TestPanoramaViewOmittedSourcesSerializeRevocationOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = repo.Definition.SetProjectMember(ctx, definitionActorForAPITest(t, owner), first.ID, editor.MemberID, "viewer")
 	must(t, err)
-	view, err := repo.Views.CreatePanoramaView(ctx, viewFixtureActor(t, owner), viewskit.PanoramaViewInput{
-		Name: "两个来源", SpaceID: home.ID, Visibility: "shared", Sources: []viewskit.PanoramaViewSource{
+	view, err := repo.Views.CreatePanoramaView(ctx, viewFixtureActor(t, owner), viewscontract.PanoramaViewInput{
+		Name: "两个来源", SpaceID: home.ID, Visibility: "shared", Sources: []viewscontract.PanoramaViewSource{
 			{ProjectID: first.ID, TypeID: "requirement"}, {ProjectID: second.ID, TypeID: "bug"},
 		},
 	})
@@ -197,7 +197,7 @@ func TestPanoramaViewOmittedSourcesSerializeRevocationOnPostgres(t *testing.T) {
 				t.Fatalf("editor could not access both sources before revocation: %+v", visible)
 			}
 			name, sources := "仅保留第一个来源", visible.Sources[:1]
-			input := viewskit.PanoramaViewEditInput{Revision: visible.Revision, Name: &name, Sources: &sources}
+			input := viewscontract.PanoramaViewEditInput{Revision: visible.Revision, Name: &name, Sources: &sources}
 
 			revocation, err := db.BeginTx(ctx, nil)
 			must(t, err)

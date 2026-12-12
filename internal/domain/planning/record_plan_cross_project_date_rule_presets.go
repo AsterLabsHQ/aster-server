@@ -4,17 +4,17 @@ import (
 	"context"
 	"database/sql"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
-	"ones.local/backend/internal/planningkit"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/contracts/planningcontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 )
 
-const invalidCrossProjectDateRulePresetBindingsCode = planningkit.InvalidCrossProjectDateRulePresetCode
+const invalidCrossProjectDateRulePresetBindingsCode = planningcontract.InvalidCrossProjectDateRulePresetCode
 
 // ApplyRecordPlanCrossProjectDateRulePresets binds and applies preset cross-project date rules for rootID.
 func (s *Service) ApplyRecordPlanCrossProjectDateRulePresets(ctx context.Context, actor Actor, projectID, rootID string,
 	input ApplyRecordPlanCrossProjectDateRulePresetsInput) (RecordPlanCrossProjectDateRulePresetsResult, error) {
-	ctx = planningkit.WithWriter(ctx, s.Writer())
+	ctx = planningcontract.WithWriter(ctx, s.Writer())
 	seed := CrossProjectPlanReference{ProjectID: projectID, RecordID: rootID}
 	plans, projects, err := parseCrossProjectDateRulePresetBindings(seed, input)
 	if err != nil {
@@ -58,7 +58,7 @@ func (s *Service) ApplyRecordPlanCrossProjectDateRulePresets(ctx context.Context
 	return result, err
 }
 
-func (s *Service) applyCrossProjectDateRulePresetsInTransaction(ctx context.Context, access planAccess, root workitemkit.Record, flow *configmodel.ProjectNodeFlow,
+func (s *Service) applyCrossProjectDateRulePresetsInTransaction(ctx context.Context, access planAccess, root workitemcontract.Record, flow *configmodel.ProjectNodeFlow,
 	bindings []RecordPlanCrossProjectDateRulePresetBinding, plans []CrossProjectPlanReference, revisions map[string]int64,
 	expected *WorkItemRevision, requireLockedRuleProjects bool,
 ) (RecordPlanCrossProjectDateRulePresetsResult, error) {
@@ -69,7 +69,7 @@ func (s *Service) applyCrossProjectDateRulePresetsInTransaction(ctx context.Cont
 		if _, seen := checkedNodes[preset.NodeID]; seen {
 			continue
 		}
-		local := planningkit.PlanActivityEndpoint{RecordID: root.ID, NodeID: preset.NodeID}
+		local := planningcontract.PlanActivityEndpoint{RecordID: root.ID, NodeID: preset.NodeID}
 		if err := requireCrossProjectPlanEndpoint(ctx, access, root.ID, local); err != nil {
 			return RecordPlanCrossProjectDateRulePresetsResult{}, maskCrossProjectPlanDateRuleMissing(err)
 		}
@@ -127,8 +127,8 @@ func (s *Service) applyCrossProjectDateRulePresetsInTransaction(ctx context.Cont
 }
 
 func parseCrossProjectDateRulePresetBindings(seed CrossProjectPlanReference, input ApplyRecordPlanCrossProjectDateRulePresetsInput) ([]CrossProjectPlanReference, []string, error) {
-	if !input.Revision.Valid() || len(input.Bindings) == 0 || len(input.Bindings) > planningkit.MaxProjectCrossProjectDateRulePeers ||
-		len(input.Plans) < 2 || len(input.Plans) > planningkit.MaxCrossProjectSchedulePlans {
+	if !input.Revision.Valid() || len(input.Bindings) == 0 || len(input.Bindings) > planningcontract.MaxProjectCrossProjectDateRulePeers ||
+		len(input.Plans) < 2 || len(input.Plans) > planningcontract.MaxCrossProjectSchedulePlans {
 		return nil, nil, invalid(invalidCrossProjectDateRulePresetBindingsCode, "须提供当前工作项修订号、1 至 16 条活动绑定和完整的 2 至 8 个计划")
 	}
 	plans, projects, references, err := orderCrossProjectPlanReferences(input.Plans, invalidCrossProjectDateRulePresetBindingsCode)
@@ -140,7 +140,7 @@ func parseCrossProjectDateRulePresetBindings(seed CrossProjectPlanReference, inp
 	}
 	keys := make(map[string]bool, len(input.Bindings))
 	for _, binding := range input.Bindings {
-		_, valid := planningkit.ParseActivityEndpoint(binding.ActivityID)
+		_, valid := planningcontract.ParseActivityEndpoint(binding.ActivityID)
 		if !valid || !configIdentifier.MatchString(binding.Key) || keys[binding.Key] || !binding.Revision.Valid() ||
 			binding.ProjectID == seed.ProjectID || !references[crossProjectPlanReference(binding.CrossProjectPlanEndpoint)] {
 			return nil, nil, invalid(invalidCrossProjectDateRulePresetBindingsCode, "每个绑定须提供唯一键、所选其他项目中的活动和有效的工作项修订号")
@@ -169,10 +169,10 @@ func bindCrossProjectDateRulePresets(seed CrossProjectPlanReference, flow *confi
 			return nil, invalid(invalidCrossProjectDateRulePresetBindingsCode, "须绑定固定流程预设中的全部对端活动键")
 		}
 		used[preset.PeerKey] = true
-		localNode := planningkit.PlanActivityEndpoint{RecordID: seed.RecordID, NodeID: preset.NodeID}
+		localNode := planningcontract.PlanActivityEndpoint{RecordID: seed.RecordID, NodeID: preset.NodeID}
 		local := CrossProjectPlanEndpoint{ProjectID: seed.ProjectID, RootRecordID: seed.RecordID, ActivityID: localNode.ID()}
 		source, target := peer.CrossProjectPlanEndpoint, local
-		if preset.Direction == planningkit.ProjectCrossProjectDateRuleLocalToPeer {
+		if preset.Direction == planningcontract.ProjectCrossProjectDateRuleLocalToPeer {
 			source, target = target, source
 		}
 		key := ruleKey{source.ProjectID, source.ActivityID, target.ProjectID, target.ActivityID, preset.SourceDate, preset.TargetDate}
@@ -191,13 +191,13 @@ func bindCrossProjectDateRulePresets(seed CrossProjectPlanReference, flow *confi
 	return rules, nil
 }
 
-func (s *Service) loadCrossProjectDateRulePresetRecords(ctx context.Context, tx *sql.Tx, actor Actor, seed CrossProjectPlanReference, root workitemkit.Record,
-	bindings []RecordPlanCrossProjectDateRulePresetBinding) (map[CrossProjectPlanReference]workitemkit.Record, error) {
-	records := map[CrossProjectPlanReference]workitemkit.Record{seed: root}
-	checked := make(map[CrossProjectPlanEndpoint]workitemkit.Record, len(bindings))
+func (s *Service) loadCrossProjectDateRulePresetRecords(ctx context.Context, tx *sql.Tx, actor Actor, seed CrossProjectPlanReference, root workitemcontract.Record,
+	bindings []RecordPlanCrossProjectDateRulePresetBinding) (map[CrossProjectPlanReference]workitemcontract.Record, error) {
+	records := map[CrossProjectPlanReference]workitemcontract.Record{seed: root}
+	checked := make(map[CrossProjectPlanEndpoint]workitemcontract.Record, len(bindings))
 	for _, binding := range bindings {
 		ref := binding.CrossProjectPlanEndpoint
-		endpoint, _ := planningkit.ParseActivityEndpoint(binding.ActivityID)
+		endpoint, _ := planningcontract.ParseActivityEndpoint(binding.ActivityID)
 		record, ok := checked[ref]
 		if !ok {
 			var err error
@@ -221,11 +221,11 @@ func (s *Service) loadCrossProjectDateRulePresetRecords(ctx context.Context, tx 
 	return records, nil
 }
 
-func stageCrossProjectDateRulePresets(ctx context.Context, access planAccess, rules []CrossProjectPlanDateRule) ([]planningkit.StagedCrossProjectDateRuleChange, error) {
-	changes := make([]planningkit.StagedCrossProjectDateRuleChange, 0, len(rules))
+func stageCrossProjectDateRulePresets(ctx context.Context, access planAccess, rules []CrossProjectPlanDateRule) ([]planningcontract.StagedCrossProjectDateRuleChange, error) {
+	changes := make([]planningcontract.StagedCrossProjectDateRuleChange, 0, len(rules))
 	for _, rule := range rules {
-		source, _ := planningkit.ParseActivityEndpoint(rule.Source.ActivityID)
-		target, _ := planningkit.ParseActivityEndpoint(rule.Target.ActivityID)
+		source, _ := planningcontract.ParseActivityEndpoint(rule.Source.ActivityID)
+		target, _ := planningcontract.ParseActivityEndpoint(rule.Target.ActivityID)
 		offset := rule.OffsetWorkdays
 		input := UpdateCrossProjectPlanDateRuleInput{
 			Source: rule.Source, SourceDate: rule.SourceDate,
@@ -238,7 +238,7 @@ func stageCrossProjectDateRulePresets(ctx context.Context, access planAccess, ru
 			return nil, err
 		}
 		if operation == "set" {
-			changes = append(changes, planningkit.StagedCrossProjectDateRuleChange{
+			changes = append(changes, planningcontract.StagedCrossProjectDateRuleChange{
 				Target: CrossProjectPlanReference{ProjectID: rule.Target.ProjectID, RecordID: target.RecordID},
 				Input:  input,
 			})

@@ -1,10 +1,10 @@
 package notification
 
-import "ones.local/backend/internal/notificationkit"
+import "ones.local/backend/internal/contracts/notificationcontract"
 
 // Writer supplies the domain commands used by transactions in the composition roots.
-func Writer() notificationkit.Writer {
-	return notificationkit.Writer{
+func Writer() notificationcontract.Writer {
+	return notificationcontract.Writer{
 		EnqueueChannelDelivery:      EnqueueChannelDeliveryTx,
 		CancelRuleChannelDeliveries: CancelRuleChannelDeliveriesTx,
 		AppendFollowerNotifications: AppendFollowerNotificationsTx,

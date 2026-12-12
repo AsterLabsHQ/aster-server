@@ -7,7 +7,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
 )
 
 func TestAccountScopeConstraintsOnPostgres(t *testing.T) {

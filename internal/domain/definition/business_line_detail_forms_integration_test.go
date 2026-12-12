@@ -7,14 +7,14 @@ import (
 	"slices"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/definitioncontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/definitionfixture"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/definitionfixture"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestBusinessLineDetailFormsThroughImportedTemplateOnPostgres(t *testing.T) {
@@ -30,10 +30,10 @@ func TestBusinessLineDetailFormsThroughImportedTemplateOnPostgres(t *testing.T) 
 	target, err := repo.Definition.CreateSpace(ctx, definitionActorForTest(admin), "采用详情布局的空间")
 	must(t, err)
 	_, err = repo.Definition.ReplaceSpaceBusinessLines(ctx, definitionActorForTest(admin), source.ID, definitionfixture.ReplaceBusinessLineDirectoryInput{
-		Items: []definitionkit.BusinessLineDefinition{{ID: "source-review", Name: "原空间复核", Active: true, RoutingKey: "review"}},
+		Items: []definitioncontract.BusinessLineDefinition{{ID: "source-review", Name: "原空间复核", Active: true, RoutingKey: "review"}},
 	})
 	must(t, err)
-	lines := []definitionkit.BusinessLineDefinition{
+	lines := []definitioncontract.BusinessLineDefinition{
 		{ID: "verification", Name: "目标空间复核", Active: true},
 		{ID: "verification-child", Name: "子业务", Active: true, ParentID: "verification"},
 	}
@@ -94,9 +94,9 @@ func TestBusinessLineDetailFormsThroughImportedTemplateOnPostgres(t *testing.T) 
 	credential := installLinkTestApplication(t, repo, admin, project, "读取工作项详情", "viewer", []string{"work_items:read"})
 	app := issueEventTestPrincipal(t, repo, credential, []string{"work_items:read"})
 
-	create := func(title, lineID string) workitemkit.Record {
+	create := func(title, lineID string) workitemcontract.Record {
 		t.Helper()
-		record, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemkit.CreateWorkItemInput{
+		record, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemcontract.CreateWorkItemInput{
 			TypeID: "issue", Title: title, BusinessLineID: lineID,
 			RoleAssignments: map[string][]string{"qa": {reviewer.MemberID}},
 			Values: map[string]json.RawMessage{
@@ -107,7 +107,7 @@ func TestBusinessLineDetailFormsThroughImportedTemplateOnPostgres(t *testing.T) 
 		must(t, err)
 		return record
 	}
-	assertForm := func(actor testworld.Actor, record workitemkit.Record, formID string, fieldIDs ...string) workitemkit.RecordForm {
+	assertForm := func(actor testworld.Actor, record workitemcontract.Record, formID string, fieldIDs ...string) workitemcontract.RecordForm {
 		t.Helper()
 		form, err := repo.WorkItems.RecordDetailForm(ctx, workItemActor(actor), project.ID, record.ID)
 		must(t, err)
@@ -136,7 +136,7 @@ func TestBusinessLineDetailFormsThroughImportedTemplateOnPostgres(t *testing.T) 
 		t.Fatalf("the editor's line-specific evidence field was not editable and required: %+v", lineForm.Fields[0])
 	}
 	appForm := assertForm(app, routed, "line-detail", "evidence", "summary")
-	wantPublic := &workitemkit.RecordDetailLayout{Tabs: []workitemkit.RecordDetailTab{
+	wantPublic := &workitemcontract.RecordDetailLayout{Tabs: []workitemcontract.RecordDetailTab{
 		{ID: "overview", Name: "概况", Groups: []configmodel.ProjectDetailLayoutGroup{{ID: "main", Name: "摘要", FieldIDs: []string{"summary"}}}},
 		{ID: "verification", Name: "复核", Groups: []configmodel.ProjectDetailLayoutGroup{{ID: "main", Name: "材料", FieldIDs: []string{"evidence"}}}},
 	}}
@@ -152,13 +152,13 @@ func TestBusinessLineDetailFormsThroughImportedTemplateOnPostgres(t *testing.T) 
 	assertForm(reviewer, unassigned, "qa-detail", "summary", "secret")
 	assertForm(editor, unassigned, "default-detail", "summary")
 
-	_, err = repo.WorkItems.UpdateRecord(ctx, workItemActor(editor), project.ID, moving.ID, workitemkit.UpdateRecordTxInput{
+	_, err = repo.WorkItems.UpdateRecord(ctx, workItemActor(editor), project.ID, moving.ID, workitemcontract.UpdateRecordTxInput{
 		Revision: moving.Revision, Values: map[string]json.RawMessage{"secret": json.RawMessage(`"越权写入"`)},
 	})
 	requireDomainError(t, err, http.StatusForbidden, "field_write_forbidden")
 	childID := "verification-child"
 	clearEvidence := map[string]json.RawMessage{"evidence": json.RawMessage("null")}
-	_, err = repo.WorkItems.UpdateRecord(ctx, workItemActor(editor), project.ID, moving.ID, workitemkit.UpdateRecordTxInput{
+	_, err = repo.WorkItems.UpdateRecord(ctx, workItemActor(editor), project.ID, moving.ID, workitemcontract.UpdateRecordTxInput{
 		Revision: moving.Revision, BusinessLineID: &childID, Values: clearEvidence,
 	})
 	requireDomainError(t, err, http.StatusBadRequest, "detail_form_required_field")
@@ -168,12 +168,12 @@ func TestBusinessLineDetailFormsThroughImportedTemplateOnPostgres(t *testing.T) 
 		string(afterFailure.Values["evidence"]) != string(moving.Values["evidence"]) {
 		t.Fatalf("a rejected mixed edit changed the record: %+v", afterFailure)
 	}
-	moved, err := repo.WorkItems.UpdateRecord(ctx, workItemActor(editor), project.ID, moving.ID, workitemkit.UpdateRecordTxInput{
+	moved, err := repo.WorkItems.UpdateRecord(ctx, workItemActor(editor), project.ID, moving.ID, workitemcontract.UpdateRecordTxInput{
 		Revision: moving.Revision, BusinessLineID: &childID,
 	})
 	must(t, err)
 	assertForm(editor, moved, "default-detail", "summary")
-	moved, err = repo.WorkItems.UpdateRecord(ctx, workItemActor(editor), project.ID, moved.ID, workitemkit.UpdateRecordTxInput{
+	moved, err = repo.WorkItems.UpdateRecord(ctx, workItemActor(editor), project.ID, moved.ID, workitemcontract.UpdateRecordTxInput{
 		Revision: moved.Revision, Values: clearEvidence,
 	})
 	must(t, err)

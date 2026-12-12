@@ -8,8 +8,8 @@ import (
 	"testing"
 
 	planningapi "ones.local/backend/internal/api/planning"
+	"ones.local/backend/internal/contracts/planningcontract"
 	domainplanning "ones.local/backend/internal/domain/planning"
-	"ones.local/backend/internal/planningkit"
 )
 
 const updatedPlanActivityRevision = "6666666666666666666666666666666666666666666666666666666666666666"
@@ -24,13 +24,13 @@ type crossProjectPlanDependencyTestStore struct {
 	readCalls     int
 }
 
-func (s *crossProjectPlanDependencyTestStore) ListCrossProjectPlanDependencies(_ context.Context, _ planningkit.Actor, projectID, rootID string, query domainplanning.CrossProjectPlanDependencyQuery) (domainplanning.CrossProjectPlanDependencyPage, error) {
+func (s *crossProjectPlanDependencyTestStore) ListCrossProjectPlanDependencies(_ context.Context, _ planningcontract.Actor, projectID, rootID string, query domainplanning.CrossProjectPlanDependencyQuery) (domainplanning.CrossProjectPlanDependencyPage, error) {
 	s.project, s.root, s.query = projectID, rootID, query
 	s.readCalls++
 	return domainplanning.CrossProjectPlanDependencyPage{Items: []domainplanning.CrossProjectPlanDependency{}}, nil
 }
 
-func (s *crossProjectPlanDependencyTestStore) UpdateCrossProjectPlanDependency(_ context.Context, _ planningkit.Actor, projectID, rootID string, input domainplanning.UpdateCrossProjectPlanDependencyInput) (domainplanning.RecordPlanActivityDependencyResult, error) {
+func (s *crossProjectPlanDependencyTestStore) UpdateCrossProjectPlanDependency(_ context.Context, _ planningcontract.Actor, projectID, rootID string, input domainplanning.UpdateCrossProjectPlanDependencyInput) (domainplanning.RecordPlanActivityDependencyResult, error) {
 	s.project, s.root, s.update = projectID, rootID, input
 	s.writeCalls++
 	return domainplanning.RecordPlanActivityDependencyResult{RecordID: httpTestTaskRecordID, ActivityRevision: updatedPlanActivityRevision}, nil

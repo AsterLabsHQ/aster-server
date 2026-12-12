@@ -3,13 +3,13 @@ package planning_test
 import (
 	"testing"
 
-	"ones.local/backend/internal/automationkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/automationcontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestAutomationGeneratedPlanDeliverableAuthorizationOnPostgres(t *testing.T) {
@@ -35,15 +35,15 @@ func TestAutomationGeneratedPlanDeliverableAuthorizationOnPostgres(t *testing.T)
 	installation := installLinkTestApplication(t, repo, admin, project, "交付物自动化", "editor",
 		[]string{"events:read", "work_items:read", "work_items:write"})
 	const ruleID = "generate-deliverable"
-	_, err = repo.Automation.PutAutomationRule(ctx, automationActor(admin), project.ID, ruleID, automationkit.AutomationRuleInput{
+	_, err = repo.Automation.PutAutomationRule(ctx, automationActor(admin), project.ID, ruleID, automationcontract.AutomationRuleInput{
 		Name: "创建受限交付件的母项", InstallationID: installation.Installation.ID, Enabled: true,
-		Trigger: automationkit.AutomationTrigger{EventType: "work_item.created", TypeID: "trigger"},
-		Action:  automationkit.AutomationAction{Kind: "create_record", TypeID: "delivery", Title: "自动化母项"},
+		Trigger: automationcontract.AutomationTrigger{EventType: "work_item.created", TypeID: "trigger"},
+		Action:  automationcontract.AutomationAction{Kind: "create_record", TypeID: "delivery", Title: "自动化母项"},
 	})
 	must(t, err)
-	source, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemkit.CreateWorkItemInput{TypeID: "trigger", Title: "开始自动化"}, "")
+	source, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemcontract.CreateWorkItemInput{TypeID: "trigger", Title: "开始自动化"}, "")
 	must(t, err)
-	history, err := repo.WorkItems.RecordHistory(ctx, workItemActor(admin), project.ID, source.ID, workitemkit.RecordPageQuery{})
+	history, err := repo.WorkItems.RecordHistory(ctx, workItemActor(admin), project.ID, source.ID, workitemcontract.RecordPageQuery{})
 	must(t, err)
 	if len(history.Items) != 1 || history.Items[0].Type != "work_item.created" {
 		t.Fatalf("unexpected trigger work item history: %+v", history)
@@ -60,14 +60,14 @@ func TestAutomationGeneratedPlanDeliverableAuthorizationOnPostgres(t *testing.T)
 		}
 	}
 	const denied = "record_action_forbidden"
-	preview, err := repo.Automation.PreviewAutomationRule(ctx, automationActor(admin), project.ID, ruleID, automationkit.AutomationPreviewInput{EventID: history.Items[0].ID})
+	preview, err := repo.Automation.PreviewAutomationRule(ctx, automationActor(admin), project.ID, ruleID, automationcontract.AutomationPreviewInput{EventID: history.Items[0].ID})
 	must(t, err)
 	if preview.Status != "failed" || preview.ReasonCode != denied {
 		t.Fatalf("dry run failed to check the generated type's permission: %+v", preview)
 	}
 	assertNoOutput()
 	drainAutomation(t, ctx, repo)
-	runs, err := repo.Automation.ListAutomationRuns(ctx, automationActor(admin), project.ID, ruleID, automationkit.RecordPageQuery{})
+	runs, err := repo.Automation.ListAutomationRuns(ctx, automationActor(admin), project.ID, ruleID, automationcontract.RecordPageQuery{})
 	must(t, err)
 	if len(runs.Items) != 1 || runs.Items[0].Status != "failed" || runs.Items[0].ReasonCode != denied || runs.Items[0].ResultRecordID != "" {
 		t.Fatalf("automation run disagreed with the dry run: %+v", runs)

@@ -10,18 +10,18 @@ import (
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 
-	"ones.local/backend/internal/authz"
+	"ones.local/backend/internal/contracts/planningcontract"
 	domainplanning "ones.local/backend/internal/domain/planning"
-	"ones.local/backend/internal/planningkit"
+	"ones.local/backend/internal/kernel/authz"
 )
 
 // RecordPlanDraftStore is the narrow domain interface for shared plan draft routes.
 type RecordPlanDraftStore interface {
-	RecordPlanDraft(ctx context.Context, actor planningkit.Actor, projectID, recordID string) (domainplanning.RecordPlanDraft, error)
-	SaveRecordPlanDraft(ctx context.Context, actor planningkit.Actor, projectID, recordID string, input domainplanning.SaveRecordPlanDraftInput) (domainplanning.RecordPlanDraft, error)
-	ResetRecordPlanDraft(ctx context.Context, actor planningkit.Actor, projectID, recordID string, input domainplanning.ResetRecordPlanDraftInput) (domainplanning.RecordPlanDraft, error)
-	PreviewRecordPlanDraft(ctx context.Context, actor planningkit.Actor, projectID, recordID string, input domainplanning.PreviewRecordPlanDraftInput) (domainplanning.RecordPlanDraftPreview, error)
-	PublishRecordPlanDraft(ctx context.Context, actor planningkit.Actor, projectID, recordID string, input domainplanning.PublishRecordPlanDraftInput) (domainplanning.RecordPlanDraftPublishResult, error)
+	RecordPlanDraft(ctx context.Context, actor planningcontract.Actor, projectID, recordID string) (domainplanning.RecordPlanDraft, error)
+	SaveRecordPlanDraft(ctx context.Context, actor planningcontract.Actor, projectID, recordID string, input domainplanning.SaveRecordPlanDraftInput) (domainplanning.RecordPlanDraft, error)
+	ResetRecordPlanDraft(ctx context.Context, actor planningcontract.Actor, projectID, recordID string, input domainplanning.ResetRecordPlanDraftInput) (domainplanning.RecordPlanDraft, error)
+	PreviewRecordPlanDraft(ctx context.Context, actor planningcontract.Actor, projectID, recordID string, input domainplanning.PreviewRecordPlanDraftInput) (domainplanning.RecordPlanDraftPreview, error)
+	PublishRecordPlanDraft(ctx context.Context, actor planningcontract.Actor, projectID, recordID string, input domainplanning.PublishRecordPlanDraftInput) (domainplanning.RecordPlanDraftPublishResult, error)
 }
 
 // RecordPlanDraftRoutes returns the 5 shared plan draft routes in exact router registration order.
@@ -77,7 +77,7 @@ func (h *Handler) RecordPlanDraftRoutes() []ActorRoute {
 	}
 }
 
-func (h *Handler) recordPlanDraft(ctx kratoshttp.Context, actor planningkit.Actor) error {
+func (h *Handler) recordPlanDraft(ctx kratoshttp.Context, actor planningcontract.Actor) error {
 	projectID, recordID := ctx.Vars().Get("projectId"), ctx.Vars().Get("recordId")
 	if !validIdentifier(projectID) || !validIdentifier(recordID) {
 		return h.writeError(ctx, http.StatusBadRequest, "invalid_identifier", "invalid project or work item identifier", nil)
@@ -95,8 +95,8 @@ func (h *Handler) recordPlanDraft(ctx kratoshttp.Context, actor planningkit.Acto
 	return ctx.JSON(http.StatusOK, draft)
 }
 
-func recordPlanDraftCommand[Input, Result any](h *Handler, ctx kratoshttp.Context, actor planningkit.Actor,
-	validator func([]byte) error, operation func(context.Context, planningkit.Actor, string, string, Input) (Result, error)) error {
+func recordPlanDraftCommand[Input, Result any](h *Handler, ctx kratoshttp.Context, actor planningcontract.Actor,
+	validator func([]byte) error, operation func(context.Context, planningcontract.Actor, string, string, Input) (Result, error)) error {
 	projectID, recordID := ctx.Vars().Get("projectId"), ctx.Vars().Get("recordId")
 	if !validIdentifier(projectID) || !validIdentifier(recordID) {
 		return h.writeError(ctx, http.StatusBadRequest, "invalid_identifier", "invalid project or work item identifier", nil)
@@ -115,14 +115,14 @@ func recordPlanDraftCommand[Input, Result any](h *Handler, ctx kratoshttp.Contex
 	return ctx.JSON(http.StatusOK, result)
 }
 
-func (h *Handler) saveRecordPlanDraft(ctx kratoshttp.Context, actor planningkit.Actor) error {
+func (h *Handler) saveRecordPlanDraft(ctx kratoshttp.Context, actor planningcontract.Actor) error {
 	if h.planDraft == nil {
 		return h.handleError(ctx, actor.RequestID, errors.New("record plan draft service not configured"))
 	}
 	return recordPlanDraftCommand(h, ctx, actor, validateSaveRecordPlanDraftJSON, h.planDraft.SaveRecordPlanDraft)
 }
 
-func (h *Handler) resetRecordPlanDraft(ctx kratoshttp.Context, actor planningkit.Actor) error {
+func (h *Handler) resetRecordPlanDraft(ctx kratoshttp.Context, actor planningcontract.Actor) error {
 	if h.planDraft == nil {
 		return h.handleError(ctx, actor.RequestID, errors.New("record plan draft service not configured"))
 	}
@@ -132,7 +132,7 @@ func (h *Handler) resetRecordPlanDraft(ctx kratoshttp.Context, actor planningkit
 	}, h.planDraft.ResetRecordPlanDraft)
 }
 
-func (h *Handler) previewRecordPlanDraft(ctx kratoshttp.Context, actor planningkit.Actor) error {
+func (h *Handler) previewRecordPlanDraft(ctx kratoshttp.Context, actor planningcontract.Actor) error {
 	if h.planDraft == nil {
 		return h.handleError(ctx, actor.RequestID, errors.New("record plan draft service not configured"))
 	}
@@ -141,7 +141,7 @@ func (h *Handler) previewRecordPlanDraft(ctx kratoshttp.Context, actor planningk
 	}, h.planDraft.PreviewRecordPlanDraft)
 }
 
-func (h *Handler) publishRecordPlanDraft(ctx kratoshttp.Context, actor planningkit.Actor) error {
+func (h *Handler) publishRecordPlanDraft(ctx kratoshttp.Context, actor planningcontract.Actor) error {
 	if h.planDraft == nil {
 		return h.handleError(ctx, actor.RequestID, errors.New("record plan draft service not configured"))
 	}

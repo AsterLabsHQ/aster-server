@@ -7,16 +7,16 @@ import (
 	"strings"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	queryviews "ones.local/backend/internal/app/query/views"
+	queryworkitem "ones.local/backend/internal/app/query/workitem"
+	"ones.local/backend/internal/contracts/definitioncontract"
+	"ones.local/backend/internal/contracts/viewscontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	queryviews "ones.local/backend/internal/query/views"
-	queryworkitem "ones.local/backend/internal/query/workitem"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/definitionfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/viewskit"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/definitionfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestRecordQueryBusinessLineFiltersAndExportOnPostgres(t *testing.T) {
@@ -29,7 +29,7 @@ func TestRecordQueryBusinessLineFiltersAndExportOnPostgres(t *testing.T) {
 	must(t, err)
 	foreign, err := repo.Definition.CreateSpace(ctx, definitionActorForAPITest(t, admin), "相同标识的其他空间")
 	must(t, err)
-	lines := []definitionkit.BusinessLineDefinition{
+	lines := []definitioncontract.BusinessLineDefinition{
 		{ID: "parent", Name: "主业务线", Active: true, RoutingKey: "delivery"},
 		{ID: "child", Name: "子业务线", ParentID: "parent", Active: true},
 		{ID: "other", Name: "独立业务", Active: true},
@@ -37,7 +37,7 @@ func TestRecordQueryBusinessLineFiltersAndExportOnPostgres(t *testing.T) {
 	directory, err := repo.Definition.ReplaceSpaceBusinessLines(ctx, definitionActorForAPITest(t, admin), space.ID, definitionfixture.ReplaceBusinessLineDirectoryInput{Items: lines})
 	must(t, err)
 	_, err = repo.Definition.ReplaceSpaceBusinessLines(ctx, definitionActorForAPITest(t, admin), foreign.ID, definitionfixture.ReplaceBusinessLineDirectoryInput{
-		Items: []definitionkit.BusinessLineDefinition{{ID: "other", Name: "其他空间相同标识", Active: true, RoutingKey: "delivery"}},
+		Items: []definitioncontract.BusinessLineDefinition{{ID: "other", Name: "其他空间相同标识", Active: true, RoutingKey: "delivery"}},
 	})
 	must(t, err)
 	var config configmodel.ProjectDefinition
@@ -52,7 +52,7 @@ func TestRecordQueryBusinessLineFiltersAndExportOnPostgres(t *testing.T) {
 	must(t, err)
 	create := func(kind, line, title string) string {
 		t.Helper()
-		record, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemkit.CreateWorkItemInput{Title: title, TypeID: kind, BusinessLineID: line}, "")
+		record, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemcontract.CreateWorkItemInput{Title: title, TypeID: kind, BusinessLineID: line}, "")
 		must(t, err)
 		return record.ID
 	}
@@ -64,9 +64,9 @@ func TestRecordQueryBusinessLineFiltersAndExportOnPostgres(t *testing.T) {
 	lines[1].Active = false
 	directory, err = repo.Definition.ReplaceSpaceBusinessLines(ctx, definitionActorForAPITest(t, admin), space.ID, definitionfixture.ReplaceBusinessLineDirectoryInput{Revision: directory.Revision, Items: lines})
 	must(t, err)
-	view, err := repo.Views.CreateView(ctx, viewFixtureActor(t, admin), project.ID, viewskit.ViewInput{
+	view, err := repo.Views.CreateView(ctx, viewFixtureActor(t, admin), project.ID, viewscontract.ViewInput{
 		Name: "主线及未分配", Visibility: "shared", Mode: "list",
-		BusinessLineFilter: &viewskit.BusinessLineFilter{RoutingKeys: []string{"delivery"}, IncludeDescendants: true, IncludeUnassigned: true},
+		BusinessLineFilter: &viewscontract.BusinessLineFilter{RoutingKeys: []string{"delivery"}, IncludeDescendants: true, IncludeUnassigned: true},
 	})
 	must(t, err)
 	check := func(query queryworkitem.RecordQueryInput, expected ...string) {

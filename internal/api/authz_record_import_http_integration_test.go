@@ -15,7 +15,7 @@ import (
 
 	domainimportexport "ones.local/backend/internal/domain/importexport"
 	domain "ones.local/backend/internal/domain/openplatform"
-	"ones.local/backend/internal/testworld"
+	"ones.local/backend/internal/tools/testworld"
 )
 
 type authzImportRequest struct {

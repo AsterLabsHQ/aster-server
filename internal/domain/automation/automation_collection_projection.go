@@ -9,16 +9,16 @@ import (
 
 	"github.com/google/uuid"
 
-	"ones.local/backend/internal/authzsql"
-	"ones.local/backend/internal/automationkit"
+	"ones.local/backend/internal/contracts/automationcontract"
+	"ones.local/backend/internal/kernel/authzsql"
 	"ones.local/backend/internal/platform/clock"
 	platformdb "ones.local/backend/internal/platform/db"
 )
 
-type AutomationCollectionSample = automationkit.AutomationCollectionSample
-type AutomationCollectionPreview = automationkit.AutomationCollectionPreview
-type AutomationCollectionBatch = automationkit.AutomationCollectionBatch
-type AutomationCollectionBatchPage = automationkit.AutomationCollectionBatchPage
+type AutomationCollectionSample = automationcontract.AutomationCollectionSample
+type AutomationCollectionPreview = automationcontract.AutomationCollectionPreview
+type AutomationCollectionBatch = automationcontract.AutomationCollectionBatch
+type AutomationCollectionBatchPage = automationcontract.AutomationCollectionBatchPage
 
 const automationCollectionPreviewSampleLimit = 25
 
@@ -26,7 +26,7 @@ const automationCollectionLastDateSQL = `(SELECT max(previous.occurrence_date) F
 	WHERE (previous.tenant_id, previous.project_id, previous.rule_id, previous.generation) =
 	(r.tenant_id, r.project_id, r.rule_id, r.collection_generation))`
 
-func (s *Service) PreviewAutomationCollection(ctx context.Context, actor automationkit.Actor, projectID, ruleID string,
+func (s *Service) PreviewAutomationCollection(ctx context.Context, actor automationcontract.Actor, projectID, ruleID string,
 	expectedRevision *int64) (AutomationCollectionPreview, error) {
 	if expectedRevision != nil && *expectedRevision < 1 {
 		return AutomationCollectionPreview{}, invalid("invalid_revision", "请提供正整数规则修订号")
@@ -63,7 +63,7 @@ func (s *Service) PreviewAutomationCollection(ctx context.Context, actor automat
 			if previewDomainCode(err) != previewChannelUnavailable {
 				return AutomationCollectionPreview{}, err
 			}
-			result.ActionIssue = &automationkit.AutomationCollectionActionIssue{Code: previewChannelUnavailable, Message: err.Error()}
+			result.ActionIssue = &automationcontract.AutomationCollectionActionIssue{Code: previewChannelUnavailable, Message: err.Error()}
 		}
 	}
 	if rule.Action.Kind == "create_record" {
@@ -74,7 +74,7 @@ func (s *Service) PreviewAutomationCollection(ctx context.Context, actor automat
 			return AutomationCollectionPreview{}, err
 		}
 		if disabled {
-			result.ActionIssue = &automationkit.AutomationCollectionActionIssue{Code: "work_item_type_disabled", Message: "此工作项类型已停用，无法新建工作项"}
+			result.ActionIssue = &automationcontract.AutomationCollectionActionIssue{Code: "work_item_type_disabled", Message: "此工作项类型已停用，无法新建工作项"}
 		}
 	}
 	var scheduledFor sql.NullTime
@@ -164,8 +164,8 @@ func scanAutomationCollectionSample(row scanner) (AutomationCollectionSample, er
 	return result, err
 }
 
-func (s *Service) ListAutomationCollectionBatches(ctx context.Context, actor automationkit.Actor, projectID, ruleID string,
-	input automationkit.RecordPageQuery) (AutomationCollectionBatchPage, error) {
+func (s *Service) ListAutomationCollectionBatches(ctx context.Context, actor automationcontract.Actor, projectID, ruleID string,
+	input automationcontract.RecordPageQuery) (AutomationCollectionBatchPage, error) {
 	limit, err := projectionPageLimit(input.Limit)
 	if err != nil {
 		return AutomationCollectionBatchPage{}, err

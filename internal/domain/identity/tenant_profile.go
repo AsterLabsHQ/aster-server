@@ -6,7 +6,7 @@ import (
 	"errors"
 	"time"
 
-	"ones.local/backend/internal/authz"
+	"ones.local/backend/internal/kernel/authz"
 )
 
 type TenantProfile struct {

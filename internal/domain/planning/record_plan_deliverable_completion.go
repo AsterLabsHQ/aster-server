@@ -7,18 +7,18 @@ import (
 	"errors"
 	"slices"
 
-	"ones.local/backend/internal/automationkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
-	"ones.local/backend/internal/planningkit"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/contracts/automationcontract"
+	"ones.local/backend/internal/contracts/planningcontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 )
 
 func planDeliverableIncomplete() error {
-	return planningkit.PlanDeliverableIncomplete()
+	return planningcontract.PlanDeliverableIncomplete()
 }
 
 func planDeliverableConclusionUnmet() error {
-	return planningkit.PlanDeliverableConclusionUnmet()
+	return planningcontract.PlanDeliverableConclusionUnmet()
 }
 
 func unconditionalRequiredPlanDeliverableIDs(plan *configmodel.ProjectPlanDeliverables) []string {
@@ -35,24 +35,24 @@ func unconditionalRequiredPlanDeliverableIDs(plan *configmodel.ProjectPlanDelive
 }
 
 func checkTaskPlanDeliverablesCompleted(ctx context.Context, tx *sql.Tx, tenantID, projectID string,
-	recordID, typeID string, plannedCategories map[string]string, collectCause bool) (automationkit.Cause, error) {
+	recordID, typeID string, plannedCategories map[string]string, collectCause bool) (automationcontract.Cause, error) {
 	var configRevision int64
 	err := tx.QueryRowContext(ctx, `SELECT r.config_revision FROM records r JOIN tasks t
 		ON (t.tenant_id,t.project_id,t.id)=(r.tenant_id,r.project_id,r.id)
 		WHERE (r.tenant_id,r.project_id,r.id)=($1,$2,$3)`, tenantID, projectID, recordID).Scan(&configRevision)
 	if errors.Is(err, sql.ErrNoRows) {
-		return automationkit.Cause{}, nil
+		return automationcontract.Cause{}, nil
 	}
 	if err != nil {
-		return automationkit.Cause{}, err
+		return automationcontract.Cause{}, err
 	}
 	definition, err := loadProjectDefinitionSnapshot(ctx, tx, tenantID, projectID, configRevision)
 	if err != nil {
-		return automationkit.Cause{}, err
+		return automationcontract.Cause{}, err
 	}
 	index := slices.IndexFunc(definition.Types, func(kind configmodel.ProjectWorkItemType) bool { return kind.ID == typeID })
 	if index < 0 {
-		return automationkit.Cause{}, nil
+		return automationcontract.Cause{}, nil
 	}
 	return checkPlanDeliverablesCompleted(ctx, tx, tenantID, projectID, recordID, "", definition.Types[index].PlanDeliverables, plannedCategories, collectCause)
 }
@@ -67,17 +67,17 @@ const deliverableAutomationStatusOriginSelectSQL = `SELECT COALESCE(audit.caused
 	ORDER BY audit.id LIMIT 1`
 
 func checkPlanDeliverablesCompleted(ctx context.Context, tx *sql.Tx, tenantID, projectID string, recordID string,
-	nodeID string, plan *configmodel.ProjectPlanDeliverables, plannedCategories map[string]string, collectCause bool) (automationkit.Cause, error) {
+	nodeID string, plan *configmodel.ProjectPlanDeliverables, plannedCategories map[string]string, collectCause bool) (automationcontract.Cause, error) {
 	required := unconditionalRequiredPlanDeliverableIDs(plan)
 	planned, err := json.Marshal(plannedCategories)
 	if err != nil {
-		return automationkit.Cause{}, err
+		return automationcontract.Cause{}, err
 	}
 	var complete, concluded bool
-	var cause automationkit.Cause
+	var cause automationcontract.Cause
 	err = tx.QueryRowContext(ctx, `WITH source AS (
 		SELECT r.id, r.config_revision, r.flow_config_revision, r.flow_key,
-			`+workitemkit.RecordWorkflowEpochForRecordSQL+` AS workflow_epoch
+			`+workitemcontract.RecordWorkflowEpochForRecordSQL+` AS workflow_epoch
 		FROM records r WHERE (r.tenant_id,r.project_id,r.id)=($1,$2,$3) AND r.deleted_at IS NULL
 	), generated AS MATERIALIZED (
 			SELECT g.binding_id, g.deliverable_id, g.conclusion_node_id, g.conclusion_workflow_id,
@@ -120,10 +120,10 @@ func checkPlanDeliverablesCompleted(ctx context.Context, tx *sql.Tx, tenantID, p
 	FROM (SELECT 1) base LEFT JOIN first_origin ON true`, tenantID, projectID, recordID, nodeID, required, string(planned), collectCause).
 		Scan(&complete, &concluded, &cause.ProjectID, &cause.RunID)
 	if err == nil && !complete {
-		return automationkit.Cause{}, planDeliverableIncomplete()
+		return automationcontract.Cause{}, planDeliverableIncomplete()
 	}
 	if err == nil && !concluded {
-		return automationkit.Cause{}, planDeliverableConclusionUnmet()
+		return automationcontract.Cause{}, planDeliverableConclusionUnmet()
 	}
 	return cause, err
 }

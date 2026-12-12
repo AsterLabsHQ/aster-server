@@ -6,13 +6,13 @@ import (
 	"net/http"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/openplatform"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestRecordLinkCandidatesOnPostgres(t *testing.T) {
@@ -25,7 +25,7 @@ func TestRecordLinkCandidatesOnPostgres(t *testing.T) {
 	space, err := world.Definition.CreateSpace(ctx, definitionActorForAPITest(t, admin), "关联视图候选空间")
 	must(t, err)
 	const sourceID = "primary"
-	makeForm := func(id, kind, direction string, filter *workitemkit.RecordQueryFilter) configmodel.ProjectForm {
+	makeForm := func(id, kind, direction string, filter *workitemcontract.RecordQueryFilter) configmodel.ProjectForm {
 		return configmodel.ProjectForm{ID: id, Key: id, Name: id, Context: "detail", TypeID: kind,
 			DetailLayout: &configmodel.ProjectDetailLayout{Tabs: []configmodel.ProjectDetailLayoutTab{{ID: "association", Name: "关联", RelatedViews: []configmodel.ProjectDetailRelatedView{{
 				ID: "association", Name: "待跟踪", Columns: []configmodel.ProjectRelatedViewColumn{{Kind: "title"}},
@@ -33,7 +33,7 @@ func TestRecordLinkCandidatesOnPostgres(t *testing.T) {
 			}}}}},
 		}
 	}
-	filter := &workitemkit.RecordQueryFilter{Any: []workitemkit.RecordQueryFilter{
+	filter := &workitemcontract.RecordQueryFilter{Any: []workitemcontract.RecordQueryFilter{
 		{FieldID: "review", Operator: "eq", Value: json.RawMessage(`"include"`)},
 		{FieldID: "private-note", Operator: "eq", Value: json.RawMessage(`"include"`)},
 	}}
@@ -60,17 +60,17 @@ func TestRecordLinkCandidatesOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = world.Definition.SetProjectMember(ctx, definitionActorForAPITest(t, admin), project.ID, viewer.MemberID, "viewer")
 	must(t, err)
-	create := func(input workitemkit.CreateWorkItemInput) workitemkit.Record {
+	create := func(input workitemcontract.CreateWorkItemInput) workitemcontract.Record {
 		t.Helper()
 		record, err := createAPITestRecord(t, world.WorkItems, ctx, admin, project.ID, input, "")
 		must(t, err)
 		return record
 	}
-	anchor := create(workitemkit.CreateWorkItemInput{TypeID: "request", Title: "需求 A"})
-	secondAnchor := create(workitemkit.CreateWorkItemInput{TypeID: "request", Title: "需求 B"})
-	issue := func(title, category, review, private string, visible bool) workitemkit.Record {
+	anchor := create(workitemcontract.CreateWorkItemInput{TypeID: "request", Title: "需求 A"})
+	secondAnchor := create(workitemcontract.CreateWorkItemInput{TypeID: "request", Title: "需求 B"})
+	issue := func(title, category, review, private string, visible bool) workitemcontract.Record {
 		t.Helper()
-		input := workitemkit.CreateWorkItemInput{TypeID: "issue", Title: title, Values: map[string]json.RawMessage{
+		input := workitemcontract.CreateWorkItemInput{TypeID: "issue", Title: title, Values: map[string]json.RawMessage{
 			"category": json.RawMessage(`"` + category + `"`), "review": json.RawMessage(`"` + review + `"`), "private-note": json.RawMessage(`"` + private + `"`),
 		}}
 		if visible {
@@ -85,15 +85,15 @@ func TestRecordLinkCandidatesOnPostgres(t *testing.T) {
 	issue("公开规则不符候选", "open", "exclude", "exclude", true)
 	issue("工作项不可见候选", "open", "include", "ok", false)
 	alreadyLinked := issue("已关联候选", "open", "include", "ok", true)
-	_, err = world.WorkItems.CreateLink(ctx, workItemActorForAPITest(t, admin), project.ID, workitemkit.CreateLinkInput{RelationID: "followup", SourceID: anchor.ID, TargetID: alreadyLinked.ID})
+	_, err = world.WorkItems.CreateLink(ctx, workItemActorForAPITest(t, admin), project.ID, workitemcontract.CreateLinkInput{RelationID: "followup", SourceID: anchor.ID, TargetID: alreadyLinked.ID})
 	must(t, err)
-	list := func(actor testworld.Actor, recordID string, input workitemkit.RecordLinkCandidateQuery) workitemkit.RecordLinkCandidatePage {
+	list := func(actor testworld.Actor, recordID string, input workitemcontract.RecordLinkCandidateQuery) workitemcontract.RecordLinkCandidatePage {
 		t.Helper()
 		page, err := world.WorkItems.ListRecordLinkCandidates(ctx, workItemActorForAPITest(t, actor), project.ID, recordID, input)
 		must(t, err)
 		return page
 	}
-	query := workitemkit.RecordLinkCandidateQuery{ViewID: "association", SourceID: sourceID, Search: "候选", Limit: 1}
+	query := workitemcontract.RecordLinkCandidateQuery{ViewID: "association", SourceID: sourceID, Search: "候选", Limit: 1}
 	page := list(editor, anchor.ID, query)
 	if len(page.Items) != 1 || page.Items[0].ID != second.ID || page.NextCursor == "" || page.AdjustmentSearchAvailable {
 		t.Fatalf("unexpected first candidate page: %+v", page)
@@ -120,29 +120,29 @@ func TestRecordLinkCandidatesOnPostgres(t *testing.T) {
 	if result := list(editor, anchor.ID, changedSearch); len(result.Items) != 0 {
 		t.Fatalf("an unreadable field leaked via candidates: %+v", result)
 	}
-	inbound := list(editor, alreadyLinked.ID, workitemkit.RecordLinkCandidateQuery{ViewID: query.ViewID, SourceID: sourceID})
+	inbound := list(editor, alreadyLinked.ID, workitemcontract.RecordLinkCandidateQuery{ViewID: query.ViewID, SourceID: sourceID})
 	if len(inbound.Items) != 1 || inbound.Items[0].ID != secondAnchor.ID {
 		t.Fatalf("reverse view did not exclude the already linked source: %+v", inbound)
 	}
-	if result := list(editor, wrongCategory.ID, workitemkit.RecordLinkCandidateQuery{ViewID: query.ViewID, SourceID: sourceID}); len(result.Items) != 0 {
+	if result := list(editor, wrongCategory.ID, workitemcontract.RecordLinkCandidateQuery{ViewID: query.ViewID, SourceID: sourceID}); len(result.Items) != 0 {
 		t.Fatalf("reverse view accepted an invalid anchor classification: %+v", result)
 	}
-	_, err = world.WorkItems.ListRecordLinkCandidates(ctx, workItemActorForAPITest(t, viewer), project.ID, anchor.ID, workitemkit.RecordLinkCandidateQuery{ViewID: query.ViewID, SourceID: sourceID})
+	_, err = world.WorkItems.ListRecordLinkCandidates(ctx, workItemActorForAPITest(t, viewer), project.ID, anchor.ID, workitemcontract.RecordLinkCandidateQuery{ViewID: query.ViewID, SourceID: sourceID})
 	requireDomainError(t, err, http.StatusForbidden, "project_read_only")
 	scopes := []string{openplatform.ApplicationScopeWorkItemsRead, openplatform.ApplicationScopeWorkItemsWrite}
 	credential := installLinkTestApplication(t, world, admin, project, "关联候选应用", "editor", scopes)
 	app := issueEventTestPrincipal(t, world, credential, scopes)
 	writeOnly := issueEventTestPrincipal(t, world, credential, []string{openplatform.ApplicationScopeWorkItemsWrite})
-	if result := list(app, anchor.ID, workitemkit.RecordLinkCandidateQuery{ViewID: query.ViewID, SourceID: sourceID}); len(result.Items) != 0 {
+	if result := list(app, anchor.ID, workitemcontract.RecordLinkCandidateQuery{ViewID: query.ViewID, SourceID: sourceID}); len(result.Items) != 0 {
 		t.Fatalf("app editor accessing candidates obtained rows restricted to participants: %+v", result)
 	}
-	_, err = world.WorkItems.ListRecordLinkCandidates(ctx, workItemActorForAPITest(t, writeOnly), project.ID, anchor.ID, workitemkit.RecordLinkCandidateQuery{ViewID: query.ViewID, SourceID: sourceID})
+	_, err = world.WorkItems.ListRecordLinkCandidates(ctx, workItemActorForAPITest(t, writeOnly), project.ID, anchor.ID, workitemcontract.RecordLinkCandidateQuery{ViewID: query.ViewID, SourceID: sourceID})
 	requireDomainError(t, err, http.StatusForbidden, "insufficient_scope")
 	readOnlyApp := issueEventTestPrincipal(t, world, credential, []string{openplatform.ApplicationScopeWorkItemsRead})
-	_, err = world.WorkItems.ListRecordLinkCandidates(ctx, workItemActorForAPITest(t, readOnlyApp), project.ID, anchor.ID, workitemkit.RecordLinkCandidateQuery{ViewID: query.ViewID, SourceID: sourceID})
+	_, err = world.WorkItems.ListRecordLinkCandidates(ctx, workItemActorForAPITest(t, readOnlyApp), project.ID, anchor.ID, workitemcontract.RecordLinkCandidateQuery{ViewID: query.ViewID, SourceID: sourceID})
 	requireDomainError(t, err, http.StatusForbidden, "insufficient_scope")
 	must(t, world.OpenPlatform.RemoveApplicationProjectGrant(ctx, identityTestSubject(t, admin), admin.RequestID, credential.Installation.ID, project.ID))
-	_, err = world.WorkItems.ListRecordLinkCandidates(ctx, workItemActorForAPITest(t, app), project.ID, anchor.ID, workitemkit.RecordLinkCandidateQuery{ViewID: query.ViewID, SourceID: sourceID})
+	_, err = world.WorkItems.ListRecordLinkCandidates(ctx, workItemActorForAPITest(t, app), project.ID, anchor.ID, workitemcontract.RecordLinkCandidateQuery{ViewID: query.ViewID, SourceID: sourceID})
 	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
 	definitionDraft, err := world.Definition.ProjectDefinitionDraft(ctx, definitionActorForAPITest(t, admin), project.ID)
 	must(t, err)
@@ -168,7 +168,7 @@ func TestAdjustableRecordLinkCandidatesOnPostgres(t *testing.T) {
 	space, err := world.Definition.CreateSpace(ctx, definitionActorForAPITest(t, admin), "可调整候选空间")
 	must(t, err)
 	const viewID, sourceID, relationID = "adjustable-issues", "primary", "followup"
-	view := func(id string, filter workitemkit.RecordQueryFilter) configmodel.ProjectDetailRelatedView {
+	view := func(id string, filter workitemcontract.RecordQueryFilter) configmodel.ProjectDetailRelatedView {
 		return configmodel.ProjectDetailRelatedView{ID: id, Name: id, Columns: []configmodel.ProjectRelatedViewColumn{{Kind: "title"}},
 			Sources: []configmodel.ProjectDetailRelatedViewSource{{ID: sourceID, Name: "本项目缺陷", RelationID: relationID, Direction: "outbound", Filter: &filter}}}
 	}
@@ -189,9 +189,9 @@ func TestAdjustableRecordLinkCandidatesOnPostgres(t *testing.T) {
 			TargetFieldID: "category", TargetOptionID: "open"}},
 		Forms: []configmodel.ProjectForm{{ID: "request-detail", Key: "request-detail", Name: "需求详情", Context: "detail", TypeID: "request",
 			DetailLayout: &configmodel.ProjectDetailLayout{Tabs: []configmodel.ProjectDetailLayoutTab{{ID: "related", Name: "关联", RelatedViews: []configmodel.ProjectDetailRelatedView{
-				view(viewID, workitemkit.RecordQueryFilter{FieldID: "review", Operator: "eq", Value: json.RawMessage(`"include"`)}),
-				view("selector-conflict", workitemkit.RecordQueryFilter{FieldID: "category", Operator: "eq", Value: json.RawMessage(`"closed"`)}),
-				view("text-contains", workitemkit.RecordQueryFilter{FieldID: "review", Operator: "contains", Value: json.RawMessage(`"include"`)}),
+				view(viewID, workitemcontract.RecordQueryFilter{FieldID: "review", Operator: "eq", Value: json.RawMessage(`"include"`)}),
+				view("selector-conflict", workitemcontract.RecordQueryFilter{FieldID: "category", Operator: "eq", Value: json.RawMessage(`"closed"`)}),
+				view("text-contains", workitemcontract.RecordQueryFilter{FieldID: "review", Operator: "contains", Value: json.RawMessage(`"include"`)}),
 			}}}},
 		}},
 	}
@@ -200,11 +200,11 @@ func TestAdjustableRecordLinkCandidatesOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = world.Definition.SetProjectMember(ctx, definitionActorForAPITest(t, admin), project.ID, editor.MemberID, "editor")
 	must(t, err)
-	anchor, err := createAPITestRecord(t, world.WorkItems, ctx, admin, project.ID, workitemkit.CreateWorkItemInput{TypeID: "request", Title: "需求"}, "")
+	anchor, err := createAPITestRecord(t, world.WorkItems, ctx, admin, project.ID, workitemcontract.CreateWorkItemInput{TypeID: "request", Title: "需求"}, "")
 	must(t, err)
-	issue := func(title, category, decision string, visible, writable bool) workitemkit.Record {
+	issue := func(title, category, decision string, visible, writable bool) workitemcontract.Record {
 		t.Helper()
-		input := workitemkit.CreateWorkItemInput{TypeID: "issue", Title: title, Values: map[string]json.RawMessage{
+		input := workitemcontract.CreateWorkItemInput{TypeID: "issue", Title: title, Values: map[string]json.RawMessage{
 			"category": json.RawMessage(`"` + category + `"`), "review": json.RawMessage(`"` + decision + `"`),
 		}}
 		if visible {
@@ -222,13 +222,13 @@ func TestAdjustableRecordLinkCandidatesOnPostgres(t *testing.T) {
 	issue("候选 分类不符", "closed", "exclude", true, true)
 	issue("候选 不可见", "open", "include", false, false)
 	alreadyLinked := issue("候选 已关联", "open", "include", true, false)
-	_, err = world.WorkItems.CreateLink(ctx, workItemActorForAPITest(t, admin), project.ID, workitemkit.CreateLinkInput{RelationID: relationID, SourceID: anchor.ID, TargetID: alreadyLinked.ID})
+	_, err = world.WorkItems.CreateLink(ctx, workItemActorForAPITest(t, admin), project.ID, workitemcontract.CreateLinkInput{RelationID: relationID, SourceID: anchor.ID, TargetID: alreadyLinked.ID})
 	must(t, err)
 	for i := range 50 {
 		issue(fmt.Sprintf("候选 不可修改 %d", i), "open", "exclude", true, false)
 	}
-	query := workitemkit.RecordLinkCandidateQuery{ViewID: viewID, SourceID: sourceID, Search: "候选", Limit: 1}
-	list := func(input workitemkit.RecordLinkCandidateQuery) workitemkit.RecordLinkCandidatePage {
+	query := workitemcontract.RecordLinkCandidateQuery{ViewID: viewID, SourceID: sourceID, Search: "候选", Limit: 1}
+	list := func(input workitemcontract.RecordLinkCandidateQuery) workitemcontract.RecordLinkCandidatePage {
 		t.Helper()
 		page, err := world.WorkItems.ListRecordLinkCandidates(ctx, workItemActorForAPITest(t, editor), project.ID, anchor.ID, input)
 		must(t, err)
@@ -261,11 +261,11 @@ func TestAdjustableRecordLinkCandidatesOnPostgres(t *testing.T) {
 	if len(last.Items) != 1 || last.Items[0].ID != matching.ID || last.Items[0].RequiresAdjustment || last.NextCursor != "" {
 		t.Fatalf("a matching candidate was duplicated or lost across adjusted pages: %+v", last)
 	}
-	conflict := list(workitemkit.RecordLinkCandidateQuery{ViewID: "selector-conflict", SourceID: sourceID, Search: "已匹配", Adjustable: true})
+	conflict := list(workitemcontract.RecordLinkCandidateQuery{ViewID: "selector-conflict", SourceID: sourceID, Search: "已匹配", Adjustable: true})
 	if len(conflict.Items) != 0 || conflict.NextCursor != "" {
 		t.Fatalf("candidate search proposed clearing native relation classification: %+v", conflict)
 	}
-	contains := list(workitemkit.RecordLinkCandidateQuery{ViewID: "text-contains", SourceID: sourceID, Search: "已匹配"})
+	contains := list(workitemcontract.RecordLinkCandidateQuery{ViewID: "text-contains", SourceID: sourceID, Search: "已匹配"})
 	if contains.AdjustmentSearchAvailable || len(contains.Items) != 1 || contains.Items[0].ID != matching.ID {
 		t.Fatalf("text containment falsely advertised adjustments or changed normal matching: %+v", contains)
 	}

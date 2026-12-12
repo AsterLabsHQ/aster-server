@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"ones.local/backend/internal/authz"
-	queryviews "ones.local/backend/internal/query/views"
+	queryviews "ones.local/backend/internal/app/query/views"
+	"ones.local/backend/internal/kernel/authz"
 )
 
 type projectTreeHTTPTestStore struct {

@@ -6,18 +6,18 @@ import (
 	"strings"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/definitioncontract"
+	"ones.local/backend/internal/contracts/planningcontract"
+	"ones.local/backend/internal/contracts/viewscontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/identity"
 	"ones.local/backend/internal/domain/planning"
-	"ones.local/backend/internal/planningkit"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/metricsfixture"
-	"ones.local/backend/internal/testworld/planningfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/viewskit"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/metricsfixture"
+	"ones.local/backend/internal/tools/testworld/planningfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestPanoramaMetricActualTimeOnPostgres(t *testing.T) {
@@ -38,7 +38,7 @@ func TestPanoramaMetricActualTimeOnPostgres(t *testing.T) {
 	const alternateFlow = "changed-time-flow"
 	openSummary := &configmodel.WorkItemActionPolicy{TeamWorkTime: &configmodel.WorkItemActionRule{GroupIDs: []string{group.ID}}}
 	adminSummary := &configmodel.WorkItemActionPolicy{TeamWorkTime: &configmodel.WorkItemActionRule{}}
-	newSource := func(name string, policy *configmodel.WorkItemActionPolicy) definitionkit.Project {
+	newSource := func(name string, policy *configmodel.WorkItemActionPolicy) definitioncontract.Project {
 		t.Helper()
 		space, err := repo.Definition.CreateSpace(ctx, definitionActorForAPITest(t, admin), name)
 		must(t, err)
@@ -64,15 +64,15 @@ func TestPanoramaMetricActualTimeOnPostgres(t *testing.T) {
 		return project
 	}
 	first, second := newSource("授权节点来源", openSummary), newSource("仅管理员节点来源", adminSummary)
-	createParent := func(project definitionkit.Project, title string, estimate int) workitemkit.Record {
+	createParent := func(project definitioncontract.Project, title string, estimate int) workitemcontract.Record {
 		t.Helper()
-		parent, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemkit.CreateWorkItemInput{TypeID: "delivery", Title: title,
+		parent, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemcontract.CreateWorkItemInput{TypeID: "delivery", Title: title,
 			RoleAssignments: map[string][]string{"lead": {admin.MemberID, contributor.MemberID}, "developer": {admin.MemberID}, "qa": {admin.MemberID}},
 		}, "")
 		must(t, err)
 		_, err = repo.Planning.UpdateRecordPlan(ctx, planningActorForAPITest(t, admin), project.ID, parent.ID, planning.UpdateRecordPlanInput{
-			RecordRevision: viewFixturePlanRootRevision(t, repo, admin, project.ID, parent.ID), SettingsRevision: viewFixturePlanSettingsRevision(t, repo, admin, project.ID, parent.ID), RecordPlanSettings: planningkit.RecordPlanSettings{NodeSchedules: []planningkit.RecordPlanNodeSchedule{{
-				NodeID: "intake", Schedule: planningkit.Schedule{StartDate: "2026-12-07", DueDate: "2026-12-11", EstimateMinutes: &estimate},
+			RecordRevision: viewFixturePlanRootRevision(t, repo, admin, project.ID, parent.ID), SettingsRevision: viewFixturePlanSettingsRevision(t, repo, admin, project.ID, parent.ID), RecordPlanSettings: planningcontract.RecordPlanSettings{NodeSchedules: []planningcontract.RecordPlanNodeSchedule{{
+				NodeID: "intake", Schedule: planningcontract.Schedule{StartDate: "2026-12-07", DueDate: "2026-12-11", EstimateMinutes: &estimate},
 			}}},
 		})
 		must(t, err)
@@ -82,9 +82,9 @@ func TestPanoramaMetricActualTimeOnPostgres(t *testing.T) {
 	additional := createParent(first, "工时统计 B", 60)
 	private := createParent(second, "工时统计 C", 80)
 	excluded := createParent(first, "固定清单外", 700)
-	createChild := func(project definitionkit.Project, parent workitemkit.Record, kind string) workitemkit.Record {
+	createChild := func(project definitioncontract.Project, parent workitemcontract.Record, kind string) workitemcontract.Record {
 		t.Helper()
-		child, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemkit.CreateWorkItemInput{TypeID: kind, Title: kind, OwnerID: parent.ID}, "")
+		child, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemcontract.CreateWorkItemInput{TypeID: kind, Title: kind, OwnerID: parent.ID}, "")
 		must(t, err)
 		return child
 	}
@@ -94,7 +94,7 @@ func TestPanoramaMetricActualTimeOnPostgres(t *testing.T) {
 	secondChild := createChild(second, private, "measure-task")
 	const workDate = "2026-12-08"
 	const privateNote = "sensitive-note-must-remain-private"
-	logAs := func(actor testworld.Actor, project definitionkit.Project, record workitemkit.Record, nodeID, date string, minutes int, key string) planningfixture.WorkTimeEntry {
+	logAs := func(actor testworld.Actor, project definitioncontract.Project, record workitemcontract.Record, nodeID, date string, minutes int, key string) planningfixture.WorkTimeEntry {
 		t.Helper()
 		entry, err := repo.Planning.CreateWorkTimeEntry(ctx, identityTestSubject(t, actor), actor.RequestID, project.ID, record.ID, planningfixture.CreateWorkTimeEntryInput{
 			NodeID: nodeID, WorkDate: date, Minutes: minutes, Description: privateNote,
@@ -102,7 +102,7 @@ func TestPanoramaMetricActualTimeOnPostgres(t *testing.T) {
 		must(t, err)
 		return entry
 	}
-	logTime := func(project definitionkit.Project, record workitemkit.Record, nodeID, date string, minutes int, key string) planningfixture.WorkTimeEntry {
+	logTime := func(project definitioncontract.Project, record workitemcontract.Record, nodeID, date string, minutes int, key string) planningfixture.WorkTimeEntry {
 		t.Helper()
 		return logAs(admin, project, record, nodeID, date, minutes, key)
 	}
@@ -121,31 +121,31 @@ func TestPanoramaMetricActualTimeOnPostgres(t *testing.T) {
 	logTime(first, noGrant, "", workDate, 800, "no-task-grant")
 	logTime(first, internal, "", workDate, 900, "restricted-task")
 	logAs(contributor, second, secondChild, "", workDate, 16, "task-on-restricted-source")
-	selection := []viewskit.PanoramaViewRecordRef{{ProjectID: first.ID, RecordID: primary.ID}, {ProjectID: first.ID, RecordID: additional.ID},
+	selection := []viewscontract.PanoramaViewRecordRef{{ProjectID: first.ID, RecordID: primary.ID}, {ProjectID: first.ID, RecordID: additional.ID},
 		{ProjectID: second.ID, RecordID: private.ID}}
-	view, err := repo.Views.CreatePanoramaView(ctx, viewFixtureActor(t, admin), viewskit.PanoramaViewInput{
+	view, err := repo.Views.CreatePanoramaView(ctx, viewFixtureActor(t, admin), viewscontract.PanoramaViewInput{
 		Name: "跨项目实际工时", SpaceID: home.ID, Visibility: "shared", Scope: "fixed", Records: &selection,
-		Sources: []viewskit.PanoramaViewSource{{ProjectID: first.ID, TypeID: "delivery"}, {ProjectID: second.ID, TypeID: "delivery"}},
+		Sources: []viewscontract.PanoramaViewSource{{ProjectID: first.ID, TypeID: "delivery"}, {ProjectID: second.ID, TypeID: "delivery"}},
 	})
 	must(t, err)
-	actualMeasures := []viewskit.PanoramaMetricMeasure{
+	actualMeasures := []viewscontract.PanoramaMetricMeasure{
 		{ID: "actual", Operation: "sum", ColumnID: "actualMinutes"},
-		{ID: "with-access", Operation: "count", Filter: &viewskit.RecordQueryFilter{FieldID: "actualMinutes", Operator: "is_set"}},
+		{ID: "with-access", Operation: "count", Filter: &viewscontract.RecordQueryFilter{FieldID: "actualMinutes", Operator: "is_set"}},
 	}
-	nodeQuery := viewskit.PanoramaMetricQueryInput{Object: "node",
-		DateRange:       &viewskit.PanoramaMetricDateRange{StartDate: "2026-12-07", EndDate: "2026-12-07"},
-		ActualDateRange: &viewskit.PanoramaMetricDateRange{StartDate: workDate, EndDate: workDate},
-		Filter:          &viewskit.RecordQueryFilter{FieldID: "name", Operator: "eq", Value: json.RawMessage(`"受理"`)},
-		Dimensions:      []viewskit.PanoramaMetricDimension{{Kind: "project"}},
-		Measures: append(append([]viewskit.PanoramaMetricMeasure{}, actualMeasures...),
-			viewskit.PanoramaMetricMeasure{ID: "planned", Operation: "sum", ColumnID: "allocatedMinutes"},
-			viewskit.PanoramaMetricMeasure{ID: "difference", Operation: "formula", Formula: &viewskit.PanoramaMetricFormula{
-				Operator: "subtract", Left: viewskit.PanoramaMetricFormulaOperand{MeasureID: "actual"}, Right: viewskit.PanoramaMetricFormulaOperand{MeasureID: "planned"},
+	nodeQuery := viewscontract.PanoramaMetricQueryInput{Object: "node",
+		DateRange:       &viewscontract.PanoramaMetricDateRange{StartDate: "2026-12-07", EndDate: "2026-12-07"},
+		ActualDateRange: &viewscontract.PanoramaMetricDateRange{StartDate: workDate, EndDate: workDate},
+		Filter:          &viewscontract.RecordQueryFilter{FieldID: "name", Operator: "eq", Value: json.RawMessage(`"受理"`)},
+		Dimensions:      []viewscontract.PanoramaMetricDimension{{Kind: "project"}},
+		Measures: append(append([]viewscontract.PanoramaMetricMeasure{}, actualMeasures...),
+			viewscontract.PanoramaMetricMeasure{ID: "planned", Operation: "sum", ColumnID: "allocatedMinutes"},
+			viewscontract.PanoramaMetricMeasure{ID: "difference", Operation: "formula", Formula: &viewscontract.PanoramaMetricFormula{
+				Operator: "subtract", Left: viewscontract.PanoramaMetricFormulaOperand{MeasureID: "actual"}, Right: viewscontract.PanoramaMetricFormulaOperand{MeasureID: "planned"},
 			}}),
 	}
-	chart, err := repo.Views.CreatePanoramaMetricChart(ctx, viewFixtureActor(t, admin), view.ID, viewskit.MetricChartInput{Display: viewskit.MetricChartDisplay{Type: "table"}, Name: "计划投入与实际工时", Query: nodeQuery})
+	chart, err := repo.Views.CreatePanoramaMetricChart(ctx, viewFixtureActor(t, admin), view.ID, viewscontract.MetricChartInput{Display: viewscontract.MetricChartDisplay{Type: "table"}, Name: "计划投入与实际工时", Query: nodeQuery})
 	must(t, err)
-	query := func(input viewskit.PanoramaMetricQueryInput) metricsfixture.PanoramaMetricResult {
+	query := func(input viewscontract.PanoramaMetricQueryInput) metricsfixture.PanoramaMetricResult {
 		t.Helper()
 		result, err := repo.Metrics.QueryPanoramaMetrics(ctx, viewFixtureMetricCaller(t, reader), view.ID, input)
 		must(t, err)
@@ -201,7 +201,7 @@ func TestPanoramaMetricActualTimeOnPostgres(t *testing.T) {
 	}
 	plannedOnly := nodeQuery
 	plannedOnly.ActualDateRange = nil
-	plannedOnly.Measures = []viewskit.PanoramaMetricMeasure{{ID: "planned", Operation: "sum", ColumnID: "allocatedMinutes"}}
+	plannedOnly.Measures = []viewscontract.PanoramaMetricMeasure{{ID: "planned", Operation: "sum", ColumnID: "allocatedMinutes"}}
 	plannedPage, err := repo.Metrics.DrilldownPanoramaMetrics(ctx, viewFixtureMetricCaller(t, reader), view.ID, metricsfixture.PanoramaMetricDrilldownInput{
 		Query: metricsQueryInput(plannedOnly), Keys: []*string{&first.ID}, ViewRevision: query(plannedOnly).ViewRevision, MeasureID: "planned",
 	})
@@ -216,26 +216,26 @@ func TestPanoramaMetricActualTimeOnPostgres(t *testing.T) {
 	allDates := nodeQuery
 	allDates.ActualDateRange = nil
 	check(bucket(query(allDates), first.ID), map[string]string{"actual": "100"})
-	subtasks := viewskit.PanoramaMetricQueryInput{Object: "subtask", ActualDateRange: nodeQuery.ActualDateRange,
+	subtasks := viewscontract.PanoramaMetricQueryInput{Object: "subtask", ActualDateRange: nodeQuery.ActualDateRange,
 		Dimensions: nodeQuery.Dimensions, Measures: actualMeasures}
 	check(bucket(query(subtasks), first.ID), map[string]string{"actual": "9", "with-access": "1"})
 	check(bucket(query(subtasks), second.ID), map[string]string{"actual": "16", "with-access": "1"})
 	filterOnly := subtasks
-	filterOnly.Filter = &viewskit.RecordQueryFilter{FieldID: "actualMinutes", Operator: "gt", Value: json.RawMessage("10")}
-	filterOnly.Measures = []viewskit.PanoramaMetricMeasure{{ID: "rows", Operation: "count"}}
+	filterOnly.Filter = &viewscontract.RecordQueryFilter{FieldID: "actualMinutes", Operator: "gt", Value: json.RawMessage("10")}
+	filterOnly.Measures = []viewscontract.PanoramaMetricMeasure{{ID: "rows", Operation: "count"}}
 	filtered := query(filterOnly)
 	if len(filtered.Buckets) != 1 {
 		t.Fatalf("actual minutes filter selected unreadable or out-of-range rows: %+v", filtered)
 	}
 	check(bucket(filtered, second.ID), map[string]string{"rows": "1"})
 	missingReference := subtasks
-	missingReference.Measures = []viewskit.PanoramaMetricMeasure{{ID: "rows", Operation: "count"}}
+	missingReference.Measures = []viewscontract.PanoramaMetricMeasure{{ID: "rows", Operation: "count"}}
 	_, err = repo.Metrics.QueryPanoramaMetrics(ctx, viewFixtureMetricCaller(t, reader), view.ID, missingReference)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_panorama_metric_actual_date_range")
 
-	byMember := viewskit.PanoramaMetricQueryInput{Object: "node_contributor", ActualDateRange: nodeQuery.ActualDateRange,
-		Dimensions: []viewskit.PanoramaMetricDimension{{Kind: "column", ColumnID: "memberId"}},
-		Measures: []viewskit.PanoramaMetricMeasure{{ID: "actual", Operation: "sum", ColumnID: "actualMinutes"},
+	byMember := viewscontract.PanoramaMetricQueryInput{Object: "node_contributor", ActualDateRange: nodeQuery.ActualDateRange,
+		Dimensions: []viewscontract.PanoramaMetricDimension{{Kind: "column", ColumnID: "memberId"}},
+		Measures: []viewscontract.PanoramaMetricMeasure{{ID: "actual", Operation: "sum", ColumnID: "actualMinutes"},
 			{ID: "entries", Operation: "sum", ColumnID: "entryCount"}, {ID: "pairs", Operation: "count"}},
 	}
 	memberResults := query(byMember)
@@ -253,8 +253,8 @@ func TestPanoramaMetricActualTimeOnPostgres(t *testing.T) {
 	}
 	check(bucket(memberResults, contributor.MemberID), map[string]string{"actual": "25", "entries": "2", "pairs": "2"})
 	countsOnly := byMember
-	countsOnly.Measures = []viewskit.PanoramaMetricMeasure{{ID: "pairs", Operation: "count"}}
-	countsOnly.ActualDateRange = &viewskit.PanoramaMetricDateRange{StartDate: "2026-12-09", EndDate: "2026-12-09"}
+	countsOnly.Measures = []viewscontract.PanoramaMetricMeasure{{ID: "pairs", Operation: "count"}}
+	countsOnly.ActualDateRange = &viewscontract.PanoramaMetricDateRange{StartDate: "2026-12-09", EndDate: "2026-12-09"}
 	memberResults = query(countsOnly)
 	if len(memberResults.Buckets) != 1 {
 		t.Fatalf("registration date did not select contributor grain for count-only metrics: %+v", memberResults)
@@ -265,7 +265,7 @@ func TestPanoramaMetricActualTimeOnPostgres(t *testing.T) {
 	_, err = repo.Metrics.QueryPanoramaMetrics(ctx, viewFixtureMetricCaller(t, reader), view.ID, invalidContributor)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_panorama_metric_date_range")
 	invalidContributor.DateRange = nil
-	invalidContributor.Measures = []viewskit.PanoramaMetricMeasure{{ID: "plans", Operation: "sum", ColumnID: "estimatedMinutes"}}
+	invalidContributor.Measures = []viewscontract.PanoramaMetricMeasure{{ID: "plans", Operation: "sum", ColumnID: "estimatedMinutes"}}
 	_, err = repo.Metrics.QueryPanoramaMetrics(ctx, viewFixtureMetricCaller(t, reader), view.ID, invalidContributor)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_panorama_view_column")
 
@@ -301,7 +301,7 @@ func TestPanoramaMetricActualTimeOnPostgres(t *testing.T) {
 	}
 	activePrimary, err := repo.WorkItems.Record(ctx, workItemActorForAPITest(t, admin), first.ID, primary.ID)
 	must(t, err)
-	_, err = updateAPITestRecord(t, repo.WorkItems, ctx, admin, first.ID, primary.ID, workitemkit.UpdateRecordTxInput{Revision: activePrimary.Revision,
+	_, err = updateAPITestRecord(t, repo.WorkItems, ctx, admin, first.ID, primary.ID, workitemcontract.UpdateRecordTxInput{Revision: activePrimary.Revision,
 		RoleAssignments: map[string][]string{"lead": {admin.MemberID}, "developer": {admin.MemberID}, "qa": {admin.MemberID}}})
 	must(t, err)
 	check(bucket(query(byMember), contributor.MemberID), map[string]string{"actual": "40", "entries": "2", "pairs": "1"})
@@ -310,8 +310,8 @@ func TestPanoramaMetricActualTimeOnPostgres(t *testing.T) {
 	must(t, err)
 	current, err := repo.WorkItems.Record(ctx, workItemActorForAPITest(t, admin), first.ID, additional.ID)
 	must(t, err)
-	migration := workitemkit.RecordWorkflowMigrationInput{ExpectedConfigRevision: config.Revision,
-		Records: []workitemkit.RecordWorkflowMigrationRecordInput{{RecordID: additional.ID, ExpectedRevision: current.WorkItemRevision, TargetWorkflowID: alternateFlow}}}
+	migration := workitemcontract.RecordWorkflowMigrationInput{ExpectedConfigRevision: config.Revision,
+		Records: []workitemcontract.RecordWorkflowMigrationRecordInput{{RecordID: additional.ID, ExpectedRevision: current.WorkItemRevision, TargetWorkflowID: alternateFlow}}}
 	preview, err := repo.WorkItems.PreviewRecordWorkflowMigration(ctx, workItemActorForAPITest(t, admin), first.ID, migration)
 	must(t, err)
 	_, err = repo.WorkItems.ApplyRecordWorkflowMigration(ctx, workItemActorForAPITest(t, admin), first.ID, migration, preview.PreviewHash)
@@ -337,10 +337,10 @@ func TestPanoramaMetricActualTimeOnPostgres(t *testing.T) {
 	_, err = repo.Metrics.DrilldownPanoramaMetricChart(ctx, viewFixtureMetricCaller(t, reader), view.ID, chart.ID, drill)
 	requireDomainError(t, err, http.StatusConflict, "stale_query_cursor")
 
-	boundarySelection := []viewskit.PanoramaViewRecordRef{{ProjectID: first.ID, RecordID: excluded.ID}}
-	boundaryView, err := repo.Views.CreatePanoramaView(ctx, viewFixtureActor(t, admin), viewskit.PanoramaViewInput{
+	boundarySelection := []viewscontract.PanoramaViewRecordRef{{ProjectID: first.ID, RecordID: excluded.ID}}
+	boundaryView, err := repo.Views.CreatePanoramaView(ctx, viewFixtureActor(t, admin), viewscontract.PanoramaViewInput{
 		Name: "贡献人规模边界", SpaceID: home.ID, Visibility: "shared", Scope: "fixed", Records: &boundarySelection,
-		Sources: []viewskit.PanoramaViewSource{{ProjectID: first.ID, TypeID: "delivery"}},
+		Sources: []viewscontract.PanoramaViewSource{{ProjectID: first.ID, TypeID: "delivery"}},
 	})
 	must(t, err)
 	_, err = db.ExecContext(ctx, `WITH fixture AS MATERIALIZED (
@@ -359,8 +359,8 @@ func TestPanoramaMetricActualTimeOnPostgres(t *testing.T) {
 		FROM records r JOIN tenant_members member ON member.tenant_id=r.tenant_id AND member.id LIKE 'contributor-boundary-%'
 		WHERE (r.tenant_id,r.project_id,r.id)=($1,$2,$3)`, admin.TenantID, first.ID, excluded.ID)
 	must(t, err)
-	boundary := viewskit.PanoramaMetricQueryInput{Object: "node_contributor", ActualDateRange: nodeQuery.ActualDateRange,
-		Measures: []viewskit.PanoramaMetricMeasure{{ID: "pairs", Operation: "count"}}}
+	boundary := viewscontract.PanoramaMetricQueryInput{Object: "node_contributor", ActualDateRange: nodeQuery.ActualDateRange,
+		Measures: []viewscontract.PanoramaMetricMeasure{{ID: "pairs", Operation: "count"}}}
 	bounded, err := repo.Metrics.QueryPanoramaMetrics(ctx, viewFixtureMetricCaller(t, admin), boundaryView.ID, boundary)
 	must(t, err)
 	if len(bounded.Buckets) != 1 || bounded.Buckets[0].RowCount != 5000 {

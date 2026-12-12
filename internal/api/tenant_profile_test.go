@@ -8,9 +8,9 @@ import (
 	"time"
 
 	identityapi "ones.local/backend/internal/api/identity"
-	"ones.local/backend/internal/authz"
 	domainidentity "ones.local/backend/internal/domain/identity"
-	"ones.local/backend/internal/testworld"
+	"ones.local/backend/internal/kernel/authz"
+	"ones.local/backend/internal/tools/testworld"
 )
 
 type tenantProfileTestStore struct {

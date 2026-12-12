@@ -9,9 +9,9 @@ import (
 
 	"github.com/xuri/excelize/v2"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
 	domainidentity "ones.local/backend/internal/domain/identity"
 	domainimportexport "ones.local/backend/internal/domain/importexport"
+	"ones.local/backend/internal/kernel/configmodel"
 )
 
 func TestAuthorizationRecordImportRevokedMetadataHTTPOnPostgres(t *testing.T) {

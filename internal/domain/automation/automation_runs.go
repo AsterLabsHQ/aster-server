@@ -6,19 +6,19 @@ import (
 	"errors"
 	"time"
 
-	"ones.local/backend/internal/automationkit"
-	"ones.local/backend/internal/eventkit"
+	"ones.local/backend/internal/contracts/automationcontract"
+	"ones.local/backend/internal/kernel/events"
 	"ones.local/backend/internal/platform/clock"
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/platform/errs"
 	platformid "ones.local/backend/internal/platform/id"
 )
 
-type PreviewCollaborators = automationkit.PreviewCollaborators
-type AutomationPreviewInput = automationkit.AutomationPreviewInput
-type AutomationPreview = automationkit.AutomationPreview
-type AutomationRun = automationkit.AutomationRun
-type AutomationRunPage = automationkit.AutomationRunPage
+type PreviewCollaborators = automationcontract.PreviewCollaborators
+type AutomationPreviewInput = automationcontract.AutomationPreviewInput
+type AutomationPreview = automationcontract.AutomationPreview
+type AutomationRun = automationcontract.AutomationRun
+type AutomationRunPage = automationcontract.AutomationRunPage
 
 const (
 	previewDeadlineEvent      = "work_item.date_reached"
@@ -50,17 +50,17 @@ func projectionPageLimit(limit int) (int, error) {
 	return limit, nil
 }
 
-func (s *Service) PreviewAutomationRule(ctx context.Context, actor automationkit.Actor, projectID, ruleID string, input AutomationPreviewInput) (AutomationPreview, error) {
+func (s *Service) PreviewAutomationRule(ctx context.Context, actor automationcontract.Actor, projectID, ruleID string, input AutomationPreviewInput) (AutomationPreview, error) {
 	if input.EventID != "" && input.RecordID != "" {
 		return AutomationPreview{}, invalid("invalid_automation_preview_selector", "请填写一个事件或工作项标识用于预览")
 	}
-	if input.EventID != "" && !automationkit.ValidIdentifier(input.EventID) {
+	if input.EventID != "" && !automationcontract.ValidIdentifier(input.EventID) {
 		return AutomationPreview{}, invalid("invalid_event_id", "请提供有效的触发事件标识")
 	}
 	if input.RecordID != "" && !platformid.IsValidUUIDv7(input.RecordID) {
 		return AutomationPreview{}, invalid("invalid_record_id", "请提供有效的工作项标识")
 	}
-	if input.NodeID != "" && !automationkit.ValidIdentifier(input.NodeID) {
+	if input.NodeID != "" && !automationcontract.ValidIdentifier(input.NodeID) {
 		return AutomationPreview{}, invalid("invalid_node_id", "请提供有效的节点标识")
 	}
 	if input.NodeID != "" && input.RecordID == "" {
@@ -116,7 +116,7 @@ func (s *Service) PreviewAutomationRule(ctx context.Context, actor automationkit
 	if err != nil {
 		return AutomationPreview{}, err
 	}
-	var event eventkit.SubscriptionEvent
+	var event events.SubscriptionEvent
 	sourceID := input.RecordID
 	if !recordTrigger {
 		event, err = loadAutomationPreviewEvent(ctx, tx, rule, input.EventID)
@@ -134,7 +134,7 @@ func (s *Service) PreviewAutomationRule(ctx context.Context, actor automationkit
 	if source.TypeID != rule.Trigger.TypeID ||
 		((nodeDeadline || dwell) && rule.Trigger.WorkflowID != "" && source.WorkflowID != rule.Trigger.WorkflowID) ||
 		(dwell && !nodeDwell && source.Status != rule.Trigger.StatusID) ||
-		(!recordTrigger && !automationkit.TriggerMatchesEvent(rule.Trigger, event)) {
+		(!recordTrigger && !automationcontract.TriggerMatchesEvent(rule.Trigger, event)) {
 		result.ReasonCode = "trigger_mismatch"
 		return result, tx.Commit()
 	}
@@ -203,33 +203,33 @@ func (s *Service) PreviewAutomationRule(ctx context.Context, actor automationkit
 	return result, tx.Commit()
 }
 
-func loadAutomationPreviewEvent(ctx context.Context, tx *sql.Tx, rule automationRuleRevision, eventID string) (eventkit.SubscriptionEvent, error) {
+func loadAutomationPreviewEvent(ctx context.Context, tx *sql.Tx, rule automationRuleRevision, eventID string) (events.SubscriptionEvent, error) {
 	var eventType string
 	var payload []byte
-	err := tx.QueryRowContext(ctx, `SELECT o.event_type, (`+eventkit.CustomerOutboxPayloadSQL+`) FROM event_outbox o
+	err := tx.QueryRowContext(ctx, `SELECT o.event_type, (`+events.CustomerOutboxPayloadSQL+`) FROM event_outbox o
 		JOIN audit_events audit ON audit.id = o.event_id
 		WHERE (o.tenant_id, o.project_id, o.event_id) = ($1,$2,$3) AND o.customer_visible
 			AND `+automationEventOriginSQL,
 		rule.TenantID, rule.ProjectID, eventID).Scan(&eventType, &payload)
 	if errors.Is(err, sql.ErrNoRows) || (err == nil && len(payload) == 0) {
-		return eventkit.SubscriptionEvent{}, missing("automation_event_not_found", "触发事件不存在或无法访问")
+		return events.SubscriptionEvent{}, missing("automation_event_not_found", "触发事件不存在或无法访问")
 	}
 	if err != nil {
-		return eventkit.SubscriptionEvent{}, err
+		return events.SubscriptionEvent{}, err
 	}
-	event, err := eventkit.ProjectScopedSubscriptionEvent(payload, rule.TenantID, rule.ProjectID, eventID, eventType)
+	event, err := events.ProjectScopedSubscriptionEvent(payload, rule.TenantID, rule.ProjectID, eventID, eventType)
 	if err != nil || event.Resource.Type != "work_item" {
-		return eventkit.SubscriptionEvent{}, missing("automation_event_not_found", "触发事件不存在或无法访问")
+		return events.SubscriptionEvent{}, missing("automation_event_not_found", "触发事件不存在或无法访问")
 	}
 	return event, nil
 }
 
-func (s *Service) ListAutomationRuns(ctx context.Context, actor automationkit.Actor, projectID, ruleID string, input automationkit.RecordPageQuery) (AutomationRunPage, error) {
+func (s *Service) ListAutomationRuns(ctx context.Context, actor automationcontract.Actor, projectID, ruleID string, input automationcontract.RecordPageQuery) (AutomationRunPage, error) {
 	limit, err := projectionPageLimit(input.Limit)
 	if err != nil {
 		return AutomationRunPage{}, err
 	}
-	if input.Cursor != "" && !automationkit.ValidIdentifier(input.Cursor) {
+	if input.Cursor != "" && !automationcontract.ValidIdentifier(input.Cursor) {
 		return AutomationRunPage{}, invalid("invalid_cursor", "自动化记录分页标识无效")
 	}
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})

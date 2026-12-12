@@ -11,7 +11,7 @@ import (
 
 	"github.com/google/uuid"
 
-	"ones.local/backend/internal/planningkit"
+	"ones.local/backend/internal/contracts/planningcontract"
 	"ones.local/backend/internal/platform/errs"
 )
 
@@ -92,7 +92,7 @@ func saveRecordPlanScheduleApplication(ctx context.Context, access planAccess, c
 
 // UndoRecordPlanSchedule reverts a previously applied single-project schedule atomically and idempotently.
 func (s *Service) UndoRecordPlanSchedule(ctx context.Context, actor Actor, projectID, recordID, applicationID string) (RecordPlanScheduleApplyResult, error) {
-	ctx = planningkit.WithWriter(ctx, s.Writer())
+	ctx = planningcontract.WithWriter(ctx, s.Writer())
 	id, err := uuid.Parse(applicationID)
 	if err != nil || id.String() != applicationID {
 		return RecordPlanScheduleApplyResult{}, invalid("invalid_record_plan_schedule_application", "须提供有效的排期应用标识")
@@ -316,7 +316,7 @@ func (snapshot recordPlanScheduleSnapshot) milestoneUndoFence(rows map[string]Re
 	if snapshot.milestone == nil {
 		return nil
 	}
-	anchor := (planningkit.PlanActivityEndpoint{RecordID: snapshot.root.ID, NodeID: snapshot.milestone.NodeID}).ID()
+	anchor := (planningcontract.PlanActivityEndpoint{RecordID: snapshot.root.ID, NodeID: snapshot.milestone.NodeID}).ID()
 	return &recordPlanMilestoneUndoFence{
 		DueDate: recordPlanScheduleRowBoundaryDate(rows[anchor], "finish"), Membership: snapshot.milestone,
 	}
@@ -328,14 +328,14 @@ func (snapshot recordPlanScheduleSnapshot) milestoneBoundaryUndoFences(rows map[
 		membership := *milestone
 		membership.Tasks = nil
 		for _, task := range milestone.Tasks {
-			if snapshot.milestoneBoundaryTasks[planningkit.RecordPlanRowID(task.ID)] {
+			if snapshot.milestoneBoundaryTasks[planningcontract.RecordPlanRowID(task.ID)] {
 				membership.Tasks = append(membership.Tasks, task)
 			}
 		}
 		if len(membership.Tasks) == 0 {
 			continue
 		}
-		rowID := (planningkit.PlanActivityEndpoint{RecordID: snapshot.root.ID, NodeID: milestone.NodeID}).ID()
+		rowID := (planningcontract.PlanActivityEndpoint{RecordID: snapshot.root.ID, NodeID: milestone.NodeID}).ID()
 		result = append(result, recordPlanMilestoneUndoFence{
 			DueDate: recordPlanScheduleRowBoundaryDate(rows[rowID], "finish"), Membership: &membership,
 		})
@@ -348,7 +348,7 @@ func recordPlanScheduleAppliedMilestone(milestone *recordPlanNodeContainment, ch
 	applied.Tasks = slices.Clone(milestone.Tasks)
 	for i := range applied.Tasks {
 		task := &applied.Tasks[i]
-		if change, exists := changed[planningkit.RecordPlanRowID(task.ID)]; exists {
+		if change, exists := changed[planningcontract.RecordPlanRowID(task.ID)]; exists {
 			task.StartDate, task.DueDate, _ = change.After.Columns()
 			task.Revision = change.RecordRevision
 		}

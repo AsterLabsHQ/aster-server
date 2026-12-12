@@ -7,15 +7,15 @@ import (
 	"testing"
 	"time"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/app/command/nodecomplete"
+	"ones.local/backend/internal/contracts/reviewcontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/reviewkit"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/usecase/nodecomplete"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestSQ6QueuedNodeCompletionAndReviewIssueShareRootGateOnPostgres(t *testing.T) {
@@ -34,11 +34,11 @@ func TestSQ6QueuedNodeCompletionAndReviewIssueShareRootGateOnPostgres(t *testing
 		t.Run(order, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 			defer cancel()
-			root, err := createAPITestRecord(t, world.WorkItems, ctx, admin, project.ID, workitemkit.CreateWorkItemInput{
+			root, err := createAPITestRecord(t, world.WorkItems, ctx, admin, project.ID, workitemcontract.CreateWorkItemInput{
 				TypeID: "manual", Title: "Review root", RoleAssignments: map[string][]string{"owner": {admin.MemberID}},
 			}, "")
 			must(t, err)
-			unrelated, err := createAPITestRecord(t, world.WorkItems, ctx, admin, project.ID, workitemkit.CreateWorkItemInput{
+			unrelated, err := createAPITestRecord(t, world.WorkItems, ctx, admin, project.ID, workitemcontract.CreateWorkItemInput{
 				TypeID: "issue", Title: "Unrelated item",
 			}, "")
 			must(t, err)
@@ -46,11 +46,11 @@ func TestSQ6QueuedNodeCompletionAndReviewIssueShareRootGateOnPostgres(t *testing
 			must(t, err)
 			node := requireNodeState(t, flow, "review", "active")
 			intent, err := world.WorkItems.EnqueueRecordNodeIntent(ctx, actor, project.ID, root.ID, node.NodeID, root.ID,
-				workitemkit.RecordNodeActionInput{Revision: node.SubmissionRevision, Attempt: node.Attempt, Action: "confirm"})
+				workitemcontract.RecordNodeActionInput{Revision: node.SubmissionRevision, Attempt: node.Attempt, Action: "confirm"})
 			must(t, err)
 			raise := func() error {
 				_, err := world.Reviews.RaiseRecordReviewIssue(ctx, reviewTestActor(t, admin), project.ID, root.ID, node.NodeID,
-					reviewkit.RaiseRecordReviewIssueInput{Revision: node.RaiseReviewIssueRevision, Attempt: node.Attempt, Title: "Blocking review finding"})
+					reviewcontract.RaiseRecordReviewIssueInput{Revision: node.RaiseReviewIssueRevision, Attempt: node.Attempt, Title: "Blocking review finding"})
 				return err
 			}
 			complete := func() error {
@@ -66,7 +66,7 @@ func TestSQ6QueuedNodeCompletionAndReviewIssueShareRootGateOnPostgres(t *testing
 			progress := func() {
 				t.Helper()
 				title := "Updated independently"
-				_, err := world.WorkItems.UpdateRecord(ctx, actor, project.ID, unrelated.ID, workitemkit.UpdateRecordTxInput{
+				_, err := world.WorkItems.UpdateRecord(ctx, actor, project.ID, unrelated.ID, workitemcontract.UpdateRecordTxInput{
 					Revision: unrelated.Revision, Title: &title,
 				})
 				must(t, err)

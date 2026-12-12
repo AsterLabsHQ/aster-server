@@ -4,19 +4,19 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
-	"ones.local/backend/internal/definitionkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/definitioncontract"
+	"ones.local/backend/internal/contracts/viewscontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/openplatform"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/viewskit"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 	"slices"
 	"testing"
 	"time"
 
-	"ones.local/backend/internal/testworld/metricsfixture"
+	"ones.local/backend/internal/tools/testworld/metricsfixture"
 )
 
 func TestMetricBoardSourceIntersectionOnPostgres(t *testing.T) {
@@ -35,7 +35,7 @@ func TestMetricBoardSourceIntersectionOnPostgres(t *testing.T) {
 		configmodel.ProjectField{ID: "amount", Key: "amount", Name: "金额", Kind: "number"},
 		configmodel.ProjectField{ID: "eligible", Key: "eligible", Name: "纳入条件", Kind: "formula",
 			Formula: &configmodel.FormulaDefinition{ResultKind: "boolean", Expression: configmodel.FormulaExpression{Op: "field", FieldID: "extended"}}})
-	makeProject := func(name string) definitionkit.Project {
+	makeProject := func(name string) definitioncontract.Project {
 		t.Helper()
 		space, err := repo.Definition.CreateSpace(ctx, definitionActorForAPITest(t, admin), name)
 		must(t, err)
@@ -53,9 +53,9 @@ func TestMetricBoardSourceIntersectionOnPostgres(t *testing.T) {
 	home, other := makeProject("看板归属项目"), makeProject("跨空间来源项目")
 	from := time.Date(2020, 6, 1, 0, 0, 0, 0, time.UTC)
 	before, within := from.Add(24*time.Hour), from.Add(time.Hour)
-	makeRecord := func(project definitionkit.Project, kind, title, assignee, amount, eligible string, created time.Time) workitemkit.Record {
+	makeRecord := func(project definitioncontract.Project, kind, title, assignee, amount, eligible string, created time.Time) workitemcontract.Record {
 		t.Helper()
-		input := workitemkit.CreateWorkItemInput{TypeID: kind, Title: title, AssigneeIDs: []string{assignee},
+		input := workitemcontract.CreateWorkItemInput{TypeID: kind, Title: title, AssigneeIDs: []string{assignee},
 			Values: map[string]json.RawMessage{"amount": json.RawMessage(amount), "extended": json.RawMessage(eligible)}}
 		if kind == "delivery" {
 			input.RoleAssignments = map[string][]string{"lead": {admin.MemberID}, "developer": {assignee}, "qa": {assignee}}
@@ -79,48 +79,48 @@ func TestMetricBoardSourceIntersectionOnPostgres(t *testing.T) {
 	remote := makeRecord(other, "delivery", "跨空间来源", secondAssignee, "20", "true", within)
 
 	pins := []string{first.ID, second.ID, outdated.ID, atUpperBound.ID, wrongMember.ID, wrongFormula.ID, lowAmount.ID}
-	viewInput := viewskit.ViewInput{Name: "固定范围的公式视图", Visibility: "shared", Mode: "metrics", TypeID: "delivery", Scope: "fixed", RecordIDs: &pins,
-		Filter: &viewskit.RecordQueryFilter{FieldID: "eligible", Operator: "eq", Value: json.RawMessage("true")}}
+	viewInput := viewscontract.ViewInput{Name: "固定范围的公式视图", Visibility: "shared", Mode: "metrics", TypeID: "delivery", Scope: "fixed", RecordIDs: &pins,
+		Filter: &viewscontract.RecordQueryFilter{FieldID: "eligible", Operator: "eq", Value: json.RawMessage("true")}}
 	view, err := repo.Views.CreateView(ctx, viewsActorForAPITest(t, admin), home.ID, viewInput)
 	must(t, err)
-	filters := viewskit.MetricBoardFilters{CreatedFrom: &from, CreatedBefore: &before,
-		AssigneeMemberIDs: []string{secondAssignee, firstAssignee}, WorkItemTypes: []viewskit.MetricBoardTypeFilter{
+	filters := viewscontract.MetricBoardFilters{CreatedFrom: &from, CreatedBefore: &before,
+		AssigneeMemberIDs: []string{secondAssignee, firstAssignee}, WorkItemTypes: []viewscontract.MetricBoardTypeFilter{
 			{ProjectID: home.ID, TypeID: "delivery"}, {ProjectID: other.ID, TypeID: "delivery"},
 		}}
-	board, err := repo.Views.CreateMetricBoard(ctx, viewsActorForAPITest(t, admin), viewskit.MetricBoardScope{ProjectID: home.ID}, viewskit.MetricBoardInput{
+	board, err := repo.Views.CreateMetricBoard(ctx, viewsActorForAPITest(t, admin), viewscontract.MetricBoardScope{ProjectID: home.ID}, viewscontract.MetricBoardInput{
 		Name: "统一筛选", Filters: filters,
 	})
 	must(t, err)
-	createChart := func(name string, source viewskit.MetricBoardChartSource, query viewskit.PanoramaMetricQueryInput) viewskit.MetricBoardChart {
+	createChart := func(name string, source viewscontract.MetricBoardChartSource, query viewscontract.PanoramaMetricQueryInput) viewscontract.MetricBoardChart {
 		t.Helper()
-		chart, err := repo.Views.CreateMetricBoardChart(ctx, viewsActorForAPITest(t, admin), board.ID, viewskit.MetricBoardChartInput{Source: source,
-			MetricChartInput: viewskit.MetricChartInput{Name: name, Query: query, Display: viewskit.MetricChartDisplay{Type: "table"}}})
+		chart, err := repo.Views.CreateMetricBoardChart(ctx, viewsActorForAPITest(t, admin), board.ID, viewscontract.MetricBoardChartInput{Source: source,
+			MetricChartInput: viewscontract.MetricChartInput{Name: name, Query: query, Display: viewscontract.MetricChartDisplay{Type: "table"}}})
 		must(t, err)
 		return chart
 	}
-	projectViewSource := viewskit.MetricBoardChartSource{Kind: "project_view", ProjectID: home.ID, ViewID: view.ID}
-	count := viewskit.PanoramaMetricMeasure{ID: "count", Operation: "count"}
-	amountQuery := func(column string) viewskit.PanoramaMetricQueryInput {
-		return viewskit.PanoramaMetricQueryInput{Filter: &viewskit.RecordQueryFilter{FieldID: column, Operator: "gte", Value: json.RawMessage("10")},
-			Measures: []viewskit.PanoramaMetricMeasure{count, {ID: "total", Operation: "sum", ColumnID: column}}}
+	projectViewSource := viewscontract.MetricBoardChartSource{Kind: "project_view", ProjectID: home.ID, ViewID: view.ID}
+	count := viewscontract.PanoramaMetricMeasure{ID: "count", Operation: "count"}
+	amountQuery := func(column string) viewscontract.PanoramaMetricQueryInput {
+		return viewscontract.PanoramaMetricQueryInput{Filter: &viewscontract.RecordQueryFilter{FieldID: column, Operator: "gte", Value: json.RawMessage("10")},
+			Measures: []viewscontract.PanoramaMetricMeasure{count, {ID: "total", Operation: "sum", ColumnID: column}}}
 	}
 	viewChart := createChart("固定范围金额", projectViewSource, amountQuery("amount"))
-	nodeChart := createChart("固定范围节点数", projectViewSource, viewskit.PanoramaMetricQueryInput{Object: "node",
-		Filter:   &viewskit.RecordQueryFilter{FieldID: "name", Operator: "eq", Value: json.RawMessage(`"受理"`)},
-		Measures: []viewskit.PanoramaMetricMeasure{count}})
-	publicFilter := &viewskit.RecordQueryFilter{FieldID: "extended", Operator: "eq", Value: json.RawMessage("true")}
-	crossSource := viewskit.MetricBoardChartSource{Kind: "cross_project", Sources: []viewskit.PanoramaViewSource{
+	nodeChart := createChart("固定范围节点数", projectViewSource, viewscontract.PanoramaMetricQueryInput{Object: "node",
+		Filter:   &viewscontract.RecordQueryFilter{FieldID: "name", Operator: "eq", Value: json.RawMessage(`"受理"`)},
+		Measures: []viewscontract.PanoramaMetricMeasure{count}})
+	publicFilter := &viewscontract.RecordQueryFilter{FieldID: "extended", Operator: "eq", Value: json.RawMessage("true")}
+	crossSource := viewscontract.MetricBoardChartSource{Kind: "cross_project", Sources: []viewscontract.PanoramaViewSource{
 		{ProjectID: home.ID, TypeID: "delivery", Filter: publicFilter}, {ProjectID: home.ID, TypeID: "support", Filter: publicFilter},
 		{ProjectID: other.ID, TypeID: "delivery", Filter: publicFilter},
-	}, Columns: []viewskit.PanoramaViewColumn{{ID: "effort", Name: "跨项目金额", Mappings: []viewskit.PanoramaViewColumnMapping{
+	}, Columns: []viewscontract.PanoramaViewColumn{{ID: "effort", Name: "跨项目金额", Mappings: []viewscontract.PanoramaViewColumnMapping{
 		{ProjectID: home.ID, TypeID: "delivery", FieldID: "amount"}, {ProjectID: home.ID, TypeID: "support", FieldID: "amount"},
 		{ProjectID: other.ID, TypeID: "delivery", FieldID: "amount"},
 	}}}}
 	crossChart := createChart("跨空间来源金额", crossSource, amountQuery("effort"))
-	spaceBoard, err := repo.Views.CreateMetricBoard(ctx, viewsActorForAPITest(t, admin), viewskit.MetricBoardScope{SpaceID: home.SpaceID}, viewskit.MetricBoardInput{Name: "空间范围看板"})
+	spaceBoard, err := repo.Views.CreateMetricBoard(ctx, viewsActorForAPITest(t, admin), viewscontract.MetricBoardScope{SpaceID: home.SpaceID}, viewscontract.MetricBoardInput{Name: "空间范围看板"})
 	must(t, err)
-	_, err = repo.Views.CreateMetricBoardChart(ctx, viewsActorForAPITest(t, admin), spaceBoard.ID, viewskit.MetricBoardChartInput{Source: crossSource,
-		MetricChartInput: viewskit.MetricChartInput{Name: "跨出空间", Query: amountQuery("effort"), Display: viewskit.MetricChartDisplay{Type: "table"}}})
+	_, err = repo.Views.CreateMetricBoardChart(ctx, viewsActorForAPITest(t, admin), spaceBoard.ID, viewscontract.MetricBoardChartInput{Source: crossSource,
+		MetricChartInput: viewscontract.MetricChartInput{Name: "跨出空间", Query: amountQuery("effort"), Display: viewscontract.MetricChartDisplay{Type: "table"}}})
 	requireMetricSnapshotError(t, err, http.StatusConflict, "metric_chart_unavailable")
 
 	scopes := []string{openplatform.ApplicationScopeWorkItemsRead}
@@ -128,7 +128,7 @@ func TestMetricBoardSourceIntersectionOnPostgres(t *testing.T) {
 	_, err = repo.OpenPlatform.SetApplicationProjectGrant(ctx, identityTestSubject(t, admin), admin.RequestID, credential.Installation.ID, other.ID, "viewer")
 	must(t, err)
 	app := issueViewFixtureApp(t, repo, credential, scopes)
-	verify := func(actor testworld.Actor, chart viewskit.MetricBoardChart, expectedTotal string, want ...string) metricsfixture.MetricBoardChartDrilldownInput {
+	verify := func(actor testworld.Actor, chart viewscontract.MetricBoardChart, expectedTotal string, want ...string) metricsfixture.MetricBoardChartDrilldownInput {
 		t.Helper()
 		result, err := repo.Metrics.QueryMetricBoardChart(ctx, viewFixtureMetricCaller(t, actor), board.ID, chart.ID)
 		must(t, err)
@@ -178,22 +178,22 @@ func TestMetricBoardSourceIntersectionOnPostgres(t *testing.T) {
 	_, err = repo.Metrics.DrilldownMetricBoardChart(ctx, viewFixtureMetricCaller(t, app), board.ID, viewChart.ID, foreignCursor)
 	requireMetricSnapshotError(t, err, http.StatusBadRequest, "invalid_cursor")
 	viewInput.Name, viewInput.RecordIDs = "重命名关联视图", nil
-	_, err = repo.Views.UpdateView(ctx, viewsActorForAPITest(t, admin), home.ID, view.ID, viewskit.ProjectViewEditInput{ViewInput: viewInput, Revision: view.SettingsRevision})
+	_, err = repo.Views.UpdateView(ctx, viewsActorForAPITest(t, admin), home.ID, view.ID, viewscontract.ProjectViewEditInput{ViewInput: viewInput, Revision: view.SettingsRevision})
 	must(t, err)
 	_, err = repo.Metrics.DrilldownMetricBoardChart(ctx, viewFixtureMetricCaller(t, reader), board.ID, viewChart.ID, continuation)
 	requireMetricSnapshotError(t, err, http.StatusConflict, "stale_metric_board_source")
 	continuation.Cursor = ""
 	_, err = repo.Metrics.DrilldownMetricBoardChart(ctx, viewFixtureMetricCaller(t, reader), board.ID, viewChart.ID, continuation)
 	requireMetricSnapshotError(t, err, http.StatusConflict, "stale_metric_board_source")
-	filters.WorkItemTypes = []viewskit.MetricBoardTypeFilter{{ProjectID: home.ID, TypeID: "delivery"}}
-	board, err = repo.Views.UpdateMetricBoard(ctx, viewsActorForAPITest(t, admin), board.ID, viewskit.MetricBoardInput{Name: board.Name, Filters: filters, Revision: board.Revision})
+	filters.WorkItemTypes = []viewscontract.MetricBoardTypeFilter{{ProjectID: home.ID, TypeID: "delivery"}}
+	board, err = repo.Views.UpdateMetricBoard(ctx, viewsActorForAPITest(t, admin), board.ID, viewscontract.MetricBoardInput{Name: board.Name, Filters: filters, Revision: board.Revision})
 	must(t, err)
 	verify(app, crossChart, "80", first.ID, second.ID, outsidePins.ID)
 	must(t, repo.OpenPlatform.RemoveApplicationProjectGrant(ctx, identityTestSubject(t, admin), admin.RequestID, credential.Installation.ID, other.ID))
 	charts, err := repo.Views.MetricBoardCharts(ctx, viewsActorForAPITest(t, app), board.ID)
 	must(t, err)
-	crossIndex := slices.IndexFunc(charts, func(chart viewskit.MetricBoardChart) bool { return chart.ID == crossChart.ID })
-	viewIndex := slices.IndexFunc(charts, func(chart viewskit.MetricBoardChart) bool { return chart.ID == viewChart.ID })
+	crossIndex := slices.IndexFunc(charts, func(chart viewscontract.MetricBoardChart) bool { return chart.ID == crossChart.ID })
+	viewIndex := slices.IndexFunc(charts, func(chart viewscontract.MetricBoardChart) bool { return chart.ID == viewChart.ID })
 	if crossIndex < 0 || charts[crossIndex].Available || charts[crossIndex].Query != nil || charts[crossIndex].Display != nil || charts[crossIndex].Source != nil ||
 		viewIndex < 0 || !charts[viewIndex].Available {
 		t.Fatalf("revoked source affected other charts or leaked its configuration: %+v", charts)
@@ -202,8 +202,8 @@ func TestMetricBoardSourceIntersectionOnPostgres(t *testing.T) {
 	requireMetricSnapshotError(t, err, http.StatusConflict, "metric_chart_unavailable")
 	verify(app, viewChart, "30", first.ID, second.ID)
 
-	_, err = repo.Views.UpdateMetricBoardAccess(ctx, viewsActorForAPITest(t, admin), board.ID, viewskit.ViewAccessInput{Revision: board.Revision,
-		ViewAccessSettings: viewskit.ViewAccessSettings{Mode: "project", Grants: []viewskit.ViewAccessGrant{{MemberID: reader.MemberID, Role: "collaborator"}}},
+	_, err = repo.Views.UpdateMetricBoardAccess(ctx, viewsActorForAPITest(t, admin), board.ID, viewscontract.ViewAccessInput{Revision: board.Revision,
+		ViewAccessSettings: viewscontract.ViewAccessSettings{Mode: "project", Grants: []viewscontract.ViewAccessGrant{{MemberID: reader.MemberID, Role: "collaborator"}}},
 	})
 	must(t, err)
 	must(t, repo.Definition.RemoveProjectMember(ctx, definitionActorForAPITest(t, admin), other.ID, reader.MemberID))
@@ -215,9 +215,9 @@ func TestMetricBoardSourceIntersectionOnPostgres(t *testing.T) {
 		admin.TenantID, other.ID).Scan(&heldProjectID))
 	unauthorizedCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
-	_, err = repo.Views.CreateMetricBoardChart(unauthorizedCtx, viewsActorForAPITest(t, reader), board.ID, viewskit.MetricBoardChartInput{
-		MetricChartInput: viewskit.MetricChartInput{Name: "无权访问的来源", Query: amountQuery("amount"), Display: viewskit.MetricChartDisplay{Type: "table"}},
-		Source:           viewskit.MetricBoardChartSource{Kind: "project", ProjectID: other.ID},
+	_, err = repo.Views.CreateMetricBoardChart(unauthorizedCtx, viewsActorForAPITest(t, reader), board.ID, viewscontract.MetricBoardChartInput{
+		MetricChartInput: viewscontract.MetricChartInput{Name: "无权访问的来源", Query: amountQuery("amount"), Display: viewscontract.MetricChartDisplay{Type: "table"}},
+		Source:           viewscontract.MetricBoardChartSource{Kind: "project", ProjectID: other.ID},
 	})
 	requireMetricSnapshotError(t, err, http.StatusConflict, "metric_chart_unavailable")
 }

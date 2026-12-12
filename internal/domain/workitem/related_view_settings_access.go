@@ -4,43 +4,43 @@ import (
 	"context"
 	"database/sql"
 
+	"ones.local/backend/internal/contracts/viewscontract"
 	"ones.local/backend/internal/platform/validate"
-	"ones.local/backend/internal/viewskit"
 )
 
 // RelatedViewSettingsCommands uses the current anchor and discoverable columns
 // to authorize settings maintained by the views domain.
-func RelatedViewSettingsCommands() viewskit.RelatedViewSettingsCollaborators {
-	return viewskit.RelatedViewSettingsCollaborators{
-		NormalizeOperations: func(input viewskit.RecordRelatedViewOperations) (viewskit.RecordRelatedViewOperations, error) {
+func RelatedViewSettingsCommands() viewscontract.RelatedViewSettingsCollaborators {
+	return viewscontract.RelatedViewSettingsCollaborators{
+		NormalizeOperations: func(input viewscontract.RecordRelatedViewOperations) (viewscontract.RecordRelatedViewOperations, error) {
 			return normalizeRecordRelatedViewOperations(RecordRelatedViewQuery{
 				Filter: input.Filter, SortColumnID: input.SortColumnID, SortDirection: input.SortDirection, GroupColumnID: input.GroupColumnID,
 			})
 		},
-		AuthorizeRead: func(ctx context.Context, tx *sql.Tx, actor viewskit.Actor, projectID, recordID, viewID string) (viewskit.RelatedViewSettingsContext, error) {
+		AuthorizeRead: func(ctx context.Context, tx *sql.Tx, actor viewscontract.Actor, projectID, recordID, viewID string) (viewscontract.RelatedViewSettingsContext, error) {
 			anchor, err := readCrossSpaceLinkAnchorAccess(ctx, tx, relatedViewSettingsActor(actor), projectID, recordID)
 			if err != nil {
-				return viewskit.RelatedViewSettingsContext{}, err
+				return viewscontract.RelatedViewSettingsContext{}, err
 			}
 			return loadRelatedViewSettingsAuthority(ctx, anchor, viewID, "", false)
 		},
-		AuthorizeWrite: func(ctx context.Context, tx *sql.Tx, actor viewskit.Actor, projectID, recordID, viewID string, expectedRevision int64, expectedFormID string) (viewskit.RelatedViewSettingsContext, error) {
+		AuthorizeWrite: func(ctx context.Context, tx *sql.Tx, actor viewscontract.Actor, projectID, recordID, viewID string, expectedRevision int64, expectedFormID string) (viewscontract.RelatedViewSettingsContext, error) {
 			subject := relatedViewSettingsActor(actor)
 			revision, role, err := projectRoleAccess(ctx, tx, subject, projectID, true)
 			if err != nil {
-				return viewskit.RelatedViewSettingsContext{}, err
+				return viewscontract.RelatedViewSettingsContext{}, err
 			}
 			access := newRecordAccess(tx, subject, projectID)
 			access.admin, access.writing = role == "admin", true
 			if err := access.requireRecordVisibility(ctx, recordID, true); err != nil {
-				return viewskit.RelatedViewSettingsContext{}, err
+				return viewscontract.RelatedViewSettingsContext{}, err
 			}
 			if expectedRevision != revision {
-				return viewskit.RelatedViewSettingsContext{}, conflict("stale_config_revision", "项目配置已更新，请重新打开关联视图")
+				return viewscontract.RelatedViewSettingsContext{}, conflict("stale_config_revision", "项目配置已更新，请重新打开关联视图")
 			}
 			record, err := loadCrossSpaceLinkRecord(ctx, tx, actor.TenantID(), projectID, recordID)
 			if err != nil {
-				return viewskit.RelatedViewSettingsContext{}, err
+				return viewscontract.RelatedViewSettingsContext{}, err
 			}
 			anchor := crossSpaceLinkReadAnchor{crossSpaceLinkRecord: record, access: access, configRevision: revision}
 			return loadRelatedViewSettingsAuthority(ctx, anchor, viewID, expectedFormID, true)
@@ -48,30 +48,30 @@ func RelatedViewSettingsCommands() viewskit.RelatedViewSettingsCollaborators {
 	}
 }
 
-func relatedViewSettingsActor(actor viewskit.Actor) Actor {
+func relatedViewSettingsActor(actor viewscontract.Actor) Actor {
 	return Actor{Subject: actor.Subject, Bearer: actor.Bearer, RequestID: actor.RequestID}
 }
 
-func loadRelatedViewSettingsAuthority(ctx context.Context, anchor crossSpaceLinkReadAnchor, viewID, expectedFormID string, write bool) (viewskit.RelatedViewSettingsContext, error) {
+func loadRelatedViewSettingsAuthority(ctx context.Context, anchor crossSpaceLinkReadAnchor, viewID, expectedFormID string, write bool) (viewscontract.RelatedViewSettingsContext, error) {
 	view, err := findConfiguredDetailLinkView(ctx, anchor.access, anchor.ID, anchor.configRevision, viewID)
 	if err != nil {
-		return viewskit.RelatedViewSettingsContext{}, err
+		return viewscontract.RelatedViewSettingsContext{}, err
 	}
 	if write && view.formID != expectedFormID {
-		return viewskit.RelatedViewSettingsContext{}, conflict("stale_related_view_settings", "详情表单或关联视图设置已更改，请重新加载")
+		return viewscontract.RelatedViewSettingsContext{}, conflict("stale_related_view_settings", "详情表单或关联视图设置已更改，请重新加载")
 	}
 	allowed, err := allowsRelatedViewSettingsEdit(ctx, anchor, view)
 	if err != nil {
-		return viewskit.RelatedViewSettingsContext{}, err
+		return viewscontract.RelatedViewSettingsContext{}, err
 	}
 	if write && !allowed {
-		return viewskit.RelatedViewSettingsContext{}, forbidden("related_view_settings_forbidden", "当前成员无权修改此关联视图的设置")
+		return viewscontract.RelatedViewSettingsContext{}, forbidden("related_view_settings_forbidden", "当前成员无权修改此关联视图的设置")
 	}
-	return viewskit.RelatedViewSettingsContext{
+	return viewscontract.RelatedViewSettingsContext{
 		CurrentChoices: view.currentChoices,
 		ViewID:         view.definition.ID, FormID: view.formID, ConfigRevision: anchor.configRevision,
 		HasCollaboratorsPolicy: view.definition.Collaborators != nil, CanEdit: allowed,
-		ValidateOperations: func(ctx context.Context, operations viewskit.RecordRelatedViewOperations) error {
+		ValidateOperations: func(ctx context.Context, operations viewscontract.RecordRelatedViewOperations) error {
 			if !operations.Active() {
 				return nil
 			}

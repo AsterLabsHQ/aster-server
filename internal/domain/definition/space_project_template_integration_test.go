@@ -8,10 +8,10 @@ import (
 	"slices"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func exerciseSpaceProjectTemplates(t *testing.T, db *sql.DB, repo *projectfixture.World, owner, editor, cloner, projectOnly, foreign testworld.Actor) {
@@ -67,13 +67,13 @@ func exerciseSpaceProjectTemplates(t *testing.T, db *sql.DB, repo *projectfixtur
 	}}}
 	sourceConfig, err = repo.Definition.PublishConfig(ctx, definitionActorForTest(owner), source.ID, projectContent(sourceConfig))
 	must(t, err)
-	bug, err := repo.WorkItems.CreateRecord(ctx, workItemActor(owner), source.ID, workitemkit.CreateWorkItemInput{TypeID: "bug", Title: "不可复制的项目数据", WorkflowID: "hotfix",
+	bug, err := repo.WorkItems.CreateRecord(ctx, workItemActor(owner), source.ID, workitemcontract.CreateWorkItemInput{TypeID: "bug", Title: "不可复制的项目数据", WorkflowID: "hotfix",
 		AssigneeIDs: []string{editor.MemberID}, RoleAssignments: map[string][]string{"qa": {editor.MemberID}}}, "")
 	must(t, err)
-	requirement, err := repo.WorkItems.CreateRecord(ctx, workItemActor(owner), source.ID, workitemkit.CreateWorkItemInput{TypeID: "requirement", Title: "已关联的来源记录",
+	requirement, err := repo.WorkItems.CreateRecord(ctx, workItemActor(owner), source.ID, workitemcontract.CreateWorkItemInput{TypeID: "requirement", Title: "已关联的来源记录",
 		Values: map[string]json.RawMessage{"priority": json.RawMessage(`"urgent"`)}}, "")
 	must(t, err)
-	_, err = repo.WorkItems.CreateLink(ctx, workItemActor(owner), source.ID, workitemkit.CreateLinkInput{RelationID: "issue_requirement", SourceID: bug.ID, TargetID: requirement.ID})
+	_, err = repo.WorkItems.CreateLink(ctx, workItemActor(owner), source.ID, workitemcontract.CreateLinkInput{RelationID: "issue_requirement", SourceID: bug.ID, TargetID: requirement.ID})
 	must(t, err)
 
 	sourceRelease, err := repo.Definition.TemplateRelease(ctx, definitionActorForTest(owner), first.ID, first.Revision)
@@ -165,7 +165,7 @@ func exerciseSpaceProjectTemplates(t *testing.T, db *sql.DB, repo *projectfixtur
 	if len(projectRecords) != 0 || len(projectMembers) != 1 || projectMembers[0].ID != cloner.MemberID {
 		t.Fatalf("clone copied source project data or members: records=%+v members=%+v", projectRecords, projectMembers)
 	}
-	clonedRecord, err := repo.WorkItems.CreateRecord(ctx, workItemActor(cloner), clone.ID, workitemkit.CreateWorkItemInput{TypeID: "bug", Title: "新项目中的缺陷", WorkflowID: "hotfix"}, "")
+	clonedRecord, err := repo.WorkItems.CreateRecord(ctx, workItemActor(cloner), clone.ID, workitemcontract.CreateWorkItemInput{TypeID: "bug", Title: "新项目中的缺陷", WorkflowID: "hotfix"}, "")
 	must(t, err)
 	if clonedRecord.WorkflowID != "hotfix" || clonedRecord.Status != "triage" ||
 		string(clonedRecord.Values["priority"]) != `"urgent"` || len(clonedRecord.FlowTransitions) != 1 || clonedRecord.FlowTransitions[0].Form == nil ||

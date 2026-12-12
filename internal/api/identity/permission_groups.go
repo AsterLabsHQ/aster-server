@@ -6,8 +6,8 @@ import (
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 	"github.com/google/uuid"
 
-	"ones.local/backend/internal/authz"
 	domain "ones.local/backend/internal/domain/identity"
+	"ones.local/backend/internal/kernel/authz"
 )
 
 func (h *Handler) tenantPermissionGroups(ctx kratoshttp.Context, actor authz.Subject, requestID string) error {

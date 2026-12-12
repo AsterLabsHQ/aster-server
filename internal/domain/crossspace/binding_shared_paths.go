@@ -7,7 +7,7 @@ import (
 	"maps"
 	"slices"
 
-	"ones.local/backend/internal/crossspacekit"
+	"ones.local/backend/internal/contracts/crossspacecontract"
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/platform/errs"
 )
@@ -77,7 +77,7 @@ func loadCrossSpaceSharedPathCatalog(ctx context.Context, tx *sql.Tx, tenantID, 
 }
 
 func (catalog *crossSpaceSharedPathCatalog) relationOptions(ctx context.Context, tx *sql.Tx, actor actor,
-	spaceID string, relation CrossSpaceRelation, bindings crossspacekit.BindingCollaborators) ([]CrossSpaceCandidateSharedPathOption, error) {
+	spaceID string, relation CrossSpaceRelation, bindings crossspacecontract.BindingCollaborators) ([]CrossSpaceCandidateSharedPathOption, error) {
 	if catalog == nil {
 		return nil, nil
 	}
@@ -131,7 +131,7 @@ func (catalog *crossSpaceSharedPathCatalog) relationOptions(ctx context.Context,
 }
 
 func (catalog *crossSpaceSharedPathCatalog) endpointNames(ctx context.Context, tx *sql.Tx, actor actor,
-	endpoint CrossSpaceRelationEndpoint, bindings crossspacekit.BindingCollaborators) (sharedPathEndpointNames, error) {
+	endpoint CrossSpaceRelationEndpoint, bindings crossspacecontract.BindingCollaborators) (sharedPathEndpointNames, error) {
 	family := sharedPathEndpointFamily(endpoint)
 	if names, ok := catalog.endpoints[family]; ok {
 		return names, nil

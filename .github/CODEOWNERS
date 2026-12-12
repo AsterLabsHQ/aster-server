@@ -5,8 +5,8 @@
 /api/openapi.yaml @dearyangyu
 /docs/arch/ @dearyangyu
 /internal/platform/schema/migrations/ @dearyangyu
-/internal/authz/ @dearyangyu
-/internal/authzsql/ @dearyangyu
-/internal/archguard/ @dearyangyu
+/internal/kernel/authz/ @dearyangyu
+/internal/kernel/authzsql/ @dearyangyu
+/internal/tools/archguard/ @dearyangyu
 /deploy/postgres/ @dearyangyu
 /.github/ @dearyangyu

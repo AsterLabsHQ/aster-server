@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 
-	"ones.local/backend/internal/definitionkit/configengine"
+	"ones.local/backend/internal/kernel/configengine"
 )
 
 func validateDefinitionDetailMetricChartsJSON(raw json.RawMessage) error {

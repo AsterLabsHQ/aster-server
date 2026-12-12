@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
 	domainimportexport "ones.local/backend/internal/domain/importexport"
+	"ones.local/backend/internal/kernel/configmodel"
 )
 
 func TestAuthorizationRecordImportHiddenMappingHTTPNoninterferenceOnPostgres(t *testing.T) {

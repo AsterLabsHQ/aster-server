@@ -15,14 +15,14 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/stdlib"
 
-	"ones.local/backend/internal/authz"
-	"ones.local/backend/internal/definitionkit"
+	"ones.local/backend/internal/contracts/definitioncontract"
+	"ones.local/backend/internal/contracts/viewscontract"
 	domainviews "ones.local/backend/internal/domain/views"
+	"ones.local/backend/internal/kernel/authz"
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/platform/errs"
 	platformid "ones.local/backend/internal/platform/id"
 	platformschema "ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/viewskit"
 )
 
 func openViewsTestDB(t *testing.T) *sql.DB {
@@ -80,8 +80,8 @@ type viewsWorld struct {
 	groupID   string
 	recordA   string
 	recordB   string
-	admin     viewskit.Actor
-	member    viewskit.Actor
+	admin     viewscontract.Actor
+	member    viewscontract.Actor
 	titles    []string
 	audits    []string
 	events    []string
@@ -98,14 +98,14 @@ func seedViewsWorld(t *testing.T, db *sql.DB, prefix string) *viewsWorld {
 	}
 	execViews(t, db, `INSERT INTO tenants (id,name, slug) VALUES ($1, $1, $1)`, w.tenantID)
 
-	seedMember := func(memberID string) viewskit.Actor {
+	seedMember := func(memberID string) viewscontract.Actor {
 		userID, err := platformid.NewString()
 		mustViews(t, err)
 		execViews(t, db, `INSERT INTO users (id,name) VALUES ($1,$2)`, userID, memberID)
 		execViews(t, db, `INSERT INTO tenant_members (tenant_id,id,user_id,name) VALUES ($1,$2,$3,$2)`, w.tenantID, memberID, userID)
 		sub, err := authz.NewMemberSubject(w.tenantID, memberID)
 		mustViews(t, err)
-		return viewskit.Actor{Subject: sub, RequestID: prefix + "-req"}
+		return viewscontract.Actor{Subject: sub, RequestID: prefix + "-req"}
 	}
 	w.admin = seedMember(prefix + "-admin")
 	w.member = seedMember(prefix + "-member")
@@ -134,32 +134,32 @@ func seedViewsWorld(t *testing.T, db *sql.DB, prefix string) *viewsWorld {
 			VALUES ($1,$2,$3,'task',$4,'todo',1,'default')`, w.tenantID, w.projectID, rec.id, rec.title)
 	}
 
-	viewRev := func(seed string) viewskit.ProjectViewSettingsRevision {
+	viewRev := func(seed string) viewscontract.ProjectViewSettingsRevision {
 		sum := sha256.Sum256([]byte(seed))
-		return viewskit.ProjectViewSettingsRevision(hex.EncodeToString(sum[:]))
+		return viewscontract.ProjectViewSettingsRevision(hex.EncodeToString(sum[:]))
 	}
-	panoRev := func(seed string) viewskit.PanoramaSettingsRevision {
+	panoRev := func(seed string) viewscontract.PanoramaSettingsRevision {
 		sum := sha256.Sum256([]byte(seed))
-		return viewskit.PanoramaSettingsRevision(hex.EncodeToString(sum[:]))
+		return viewscontract.PanoramaSettingsRevision(hex.EncodeToString(sum[:]))
 	}
 
-	collaborators := viewskit.Collaborators{
-		SpaceAudit: func(_ context.Context, _ *sql.Tx, ev definitionkit.SpaceEvent) error {
+	collaborators := viewscontract.Collaborators{
+		SpaceAudit: func(_ context.Context, _ *sql.Tx, ev definitioncontract.SpaceEvent) error {
 			w.audits = append(w.audits, ev.SpaceID+":"+ev.Type+":"+ev.Resource.Type+":"+ev.Resource.ID)
 			return nil
 		},
-		CatalogSearchTitle: viewskit.CatalogSearchTitleWriterFunc(func(_ context.Context, _ *sql.Tx, tenantID, projectID, kind, entityID, title string) error {
+		CatalogSearchTitle: viewscontract.CatalogSearchTitleWriterFunc(func(_ context.Context, _ *sql.Tx, tenantID, projectID, kind, entityID, title string) error {
 			w.titles = append(w.titles, tenantID+":"+projectID+":"+kind+":"+entityID+":"+title)
 			return nil
 		}),
-		ProjectEvents: viewskit.ProjectEventWriterFunc(func(_ context.Context, _ *sql.Tx, _ viewskit.Actor, projectID, eventType, resourceType, resourceID string, _ int64, _ any) error {
+		ProjectEvents: viewscontract.ProjectEventWriterFunc(func(_ context.Context, _ *sql.Tx, _ viewscontract.Actor, projectID, eventType, resourceType, resourceID string, _ int64, _ any) error {
 			w.events = append(w.events, projectID+":"+eventType+":"+resourceType+":"+resourceID)
 			return nil
 		}),
-		SnapshotCalculator: viewskit.SnapshotCalculatorFunc(func(_ context.Context, _ *sql.Tx, _ viewskit.Actor, in viewskit.MetricChartSnapshotRefreshInput) (viewskit.SnapshotCalculation, error) {
+		SnapshotCalculator: viewscontract.SnapshotCalculatorFunc(func(_ context.Context, _ *sql.Tx, _ viewscontract.Actor, in viewscontract.MetricChartSnapshotRefreshInput) (viewscontract.SnapshotCalculation, error) {
 			count := "2"
-			return viewskit.SnapshotCalculation{
-				Scope: viewskit.SnapshotScope{
+			return viewscontract.SnapshotCalculation{
+				Scope: viewscontract.SnapshotScope{
 					Ref:       in.Chart,
 					ProjectID: w.projectID,
 					SpaceID:   w.spaceID,
@@ -167,57 +167,57 @@ func seedViewsWorld(t *testing.T, db *sql.DB, prefix string) *viewsWorld {
 				ChartRevision: in.ChartRevision,
 				SourceScope:   "domain-test",
 				QueryScope:    "count",
-				Result: viewskit.MetricChartSnapshotResult{
-					Buckets: []viewskit.PanoramaMetricBucket{{RowCount: 2, Values: map[string]*string{"count": &count}}},
-					Display: viewskit.MetricChartDisplay{Type: "table"},
+				Result: viewscontract.MetricChartSnapshotResult{
+					Buckets: []viewscontract.PanoramaMetricBucket{{RowCount: 2, Values: map[string]*string{"count": &count}}},
+					Display: viewscontract.MetricChartDisplay{Type: "table"},
 				},
 				ProofJSON: json.RawMessage(`{"projectIds":["` + w.projectID + `"],"fields":[],"records":[],"nodes":[]}`),
 			}, nil
 		}),
-		ProjectViews: viewskit.ProjectViewCollaborators{
-			NormalizeView: func(in *viewskit.ViewInput) error {
+		ProjectViews: viewscontract.ProjectViewCollaborators{
+			NormalizeView: func(in *viewscontract.ViewInput) error {
 				if in.Visibility == "shared" && in.CriteriaAudience == "" {
 					in.CriteriaAudience = "view_readers"
 				}
 				return nil
 			},
-			NormalizeStoredView: func(v *viewskit.SavedView) {},
-			PrepareCreate: func(_ context.Context, _ *sql.Tx, _ viewskit.Actor, _ string, _ string, input viewskit.ViewInput, view *viewskit.SavedView) (string, error) {
+			NormalizeStoredView: func(v *viewscontract.SavedView) {},
+			PrepareCreate: func(_ context.Context, _ *sql.Tx, _ viewscontract.Actor, _ string, _ string, input viewscontract.ViewInput, view *viewscontract.SavedView) (string, error) {
 				raw, err := json.Marshal(input)
 				return string(raw), err
 			},
-			PrepareUpdate: func(_ context.Context, _ *sql.Tx, _ viewskit.Actor, _ string, _ string, item viewskit.SavedView, edit viewskit.ProjectViewEditInput) (viewskit.ProjectViewUpdatePlan, error) {
+			PrepareUpdate: func(_ context.Context, _ *sql.Tx, _ viewscontract.Actor, _ string, _ string, item viewscontract.SavedView, edit viewscontract.ProjectViewEditInput) (viewscontract.ProjectViewUpdatePlan, error) {
 				candidate := item
 				candidate.ViewInput = edit.ViewInput
 				raw, err := json.Marshal(edit.ViewInput)
-				return viewskit.ProjectViewUpdatePlan{Candidate: candidate, Visible: candidate, SettingsJSON: string(raw)}, err
+				return viewscontract.ProjectViewUpdatePlan{Candidate: candidate, Visible: candidate, SettingsJSON: string(raw)}, err
 			},
-			ProjectCommandMetadata: func(_ context.Context, _ *sql.Tx, actor viewskit.Actor, projectID string, _ string, view *viewskit.SavedView) error {
+			ProjectCommandMetadata: func(_ context.Context, _ *sql.Tx, actor viewscontract.Actor, projectID string, _ string, view *viewscontract.SavedView) error {
 				view.CanEdit = true
 				view.CanDelete = true
 				view.CanManageAccess = true
 				view.SettingsRevision = viewRev(view.ID + ":settings:" + view.Name)
-				view.MembershipRevision = viewskit.ProjectViewMembershipRevision(viewRev(view.ID + ":membership"))
+				view.MembershipRevision = viewscontract.ProjectViewMembershipRevision(viewRev(view.ID + ":membership"))
 				scope := strings.Join([]string{"project-view-lifecycle:v1", actor.TenantID(), projectID, actor.MemberID(), view.ID,
 					"false", strconv.FormatInt(view.Revision, 10)}, "\x00")
 				sum := sha256.Sum256([]byte(scope))
-				view.LifecycleRevision = viewskit.ProjectViewLifecycleRevision(hex.EncodeToString(sum[:]))
+				view.LifecycleRevision = viewscontract.ProjectViewLifecycleRevision(hex.EncodeToString(sum[:]))
 				return nil
 			},
-			CheckMembershipRevision: func(_ context.Context, _ *sql.Tx, _ viewskit.Actor, _ string, _ string, view viewskit.SavedView, expected viewskit.ProjectViewMembershipRevision) error {
-				if expected != viewskit.ProjectViewMembershipRevision(viewRev(view.ID+":membership")) {
+			CheckMembershipRevision: func(_ context.Context, _ *sql.Tx, _ viewscontract.Actor, _ string, _ string, view viewscontract.SavedView, expected viewscontract.ProjectViewMembershipRevision) error {
+				if expected != viewscontract.ProjectViewMembershipRevision(viewRev(view.ID+":membership")) {
 					return errs.Conflict("stale_view_revision", "stale")
 				}
 				return nil
 			},
-			CheckFixedViewRecords: func(context.Context, *sql.Tx, viewskit.Actor, string, string, string, []string, bool) error {
+			CheckFixedViewRecords: func(context.Context, *sql.Tx, viewscontract.Actor, string, string, string, []string, bool) error {
 				return nil
 			},
-			AuthorizeCompleteWrite: func(context.Context, *sql.Tx, viewskit.Actor, string) error { return nil },
-			ValidateSharedRestore:  func(context.Context, *sql.Tx, viewskit.Actor, string, viewskit.SavedView) error { return nil },
+			AuthorizeCompleteWrite: func(context.Context, *sql.Tx, viewscontract.Actor, string) error { return nil },
+			ValidateSharedRestore:  func(context.Context, *sql.Tx, viewscontract.Actor, string, viewscontract.SavedView) error { return nil },
 		},
-		PanoramaViews: viewskit.PanoramaViewCollaborators{
-			NormalizeCreate: func(in viewskit.PanoramaViewInput) (viewskit.PanoramaViewInput, error) {
+		PanoramaViews: viewscontract.PanoramaViewCollaborators{
+			NormalizeCreate: func(in viewscontract.PanoramaViewInput) (viewscontract.PanoramaViewInput, error) {
 				if in.Scope == "" {
 					in.Scope = "condition"
 				}
@@ -226,107 +226,113 @@ func seedViewsWorld(t *testing.T, db *sql.DB, prefix string) *viewsWorld {
 				}
 				return in, nil
 			},
-			NormalizeEdit: func(in viewskit.PanoramaViewEditInput) (viewskit.PanoramaViewEditInput, error) { return in, nil },
-			NormalizeWorkloadDefault: func(in *viewskit.PanoramaWorkloadTimelineDefaults) (*viewskit.PanoramaWorkloadTimelineDefaults, error) {
+			NormalizeEdit: func(in viewscontract.PanoramaViewEditInput) (viewscontract.PanoramaViewEditInput, error) {
 				return in, nil
 			},
-			ProjectDetail: func(_ context.Context, _ *sql.Tx, _ viewskit.Actor, view viewskit.PanoramaView) (viewskit.PanoramaView, error) {
+			NormalizeWorkloadDefault: func(in *viewscontract.PanoramaWorkloadTimelineDefaults) (*viewscontract.PanoramaWorkloadTimelineDefaults, error) {
+				return in, nil
+			},
+			ProjectDetail: func(_ context.Context, _ *sql.Tx, _ viewscontract.Actor, view viewscontract.PanoramaView) (viewscontract.PanoramaView, error) {
 				view.Revision = panoRev(view.ID + ":" + view.Name)
 				view.CanEdit = true
 				view.CanDelete = true
 				view.CanManageAccess = true
 				return view, nil
 			},
-			Summarize: func(view viewskit.PanoramaView) viewskit.PanoramaView { return view },
-			LockWorkloadDefaultTeams: func(context.Context, *sql.Tx, viewskit.Actor, string, *viewskit.PanoramaWorkloadTimelineDefaults) (bool, error) {
+			Summarize: func(view viewscontract.PanoramaView) viewscontract.PanoramaView { return view },
+			LockWorkloadDefaultTeams: func(context.Context, *sql.Tx, viewscontract.Actor, string, *viewscontract.PanoramaWorkloadTimelineDefaults) (bool, error) {
 				return true, nil
 			},
-			LockProjectsForWrite: func(context.Context, *sql.Tx, viewskit.Actor, []viewskit.PanoramaViewSource, []viewskit.PanoramaViewSource) error {
+			LockProjectsForWrite: func(context.Context, *sql.Tx, viewscontract.Actor, []viewscontract.PanoramaViewSource, []viewscontract.PanoramaViewSource) error {
 				return nil
 			},
-			LockSourceGroupsForWrite: func(context.Context, *sql.Tx, viewskit.Actor, []viewskit.PanoramaViewSource, []viewskit.PanoramaViewSource) error {
+			LockSourceGroupsForWrite: func(context.Context, *sql.Tx, viewscontract.Actor, []viewscontract.PanoramaViewSource, []viewscontract.PanoramaViewSource) error {
 				return nil
 			},
-			VisibleSourcesBeforeLock: func(_ context.Context, _ *sql.Tx, _ viewskit.Actor, view viewskit.PanoramaView) ([]viewskit.PanoramaViewSource, error) {
+			VisibleSourcesBeforeLock: func(_ context.Context, _ *sql.Tx, _ viewscontract.Actor, view viewscontract.PanoramaView) ([]viewscontract.PanoramaViewSource, error) {
 				return view.Sources, nil
 			},
-			BindDefaults: func(context.Context, *sql.Tx, viewskit.Actor, *viewskit.PanoramaView, bool) error { return nil },
-			ValidateSourcesForWrite: func(context.Context, *sql.Tx, viewskit.Actor, viewskit.PanoramaViewInput) (map[string]string, error) {
+			BindDefaults: func(context.Context, *sql.Tx, viewscontract.Actor, *viewscontract.PanoramaView, bool) error {
+				return nil
+			},
+			ValidateSourcesForWrite: func(context.Context, *sql.Tx, viewscontract.Actor, viewscontract.PanoramaViewInput) (map[string]string, error) {
 				return map[string]string{}, nil
 			},
-			ApplySourceAndColumnEdit: func(_ context.Context, _ *sql.Tx, _ viewskit.Actor, stored, _ viewskit.PanoramaView, edit viewskit.PanoramaViewEditInput) (viewskit.PanoramaView, error) {
+			ApplySourceAndColumnEdit: func(_ context.Context, _ *sql.Tx, _ viewscontract.Actor, stored, _ viewscontract.PanoramaView, edit viewscontract.PanoramaViewEditInput) (viewscontract.PanoramaView, error) {
 				if edit.Name != nil {
 					stored.Name = *edit.Name
 				}
 				return stored, nil
 			},
-			ReadableWorkloadDefaults: func(context.Context, *sql.Tx, viewskit.Actor, viewskit.PanoramaView) (bool, error) { return true, nil },
-			CheckViewRecords: func(context.Context, *sql.Tx, viewskit.Actor, []viewskit.PanoramaViewSource, map[string]string, []viewskit.PanoramaViewRecordRef, bool) error {
+			ReadableWorkloadDefaults: func(context.Context, *sql.Tx, viewscontract.Actor, viewscontract.PanoramaView) (bool, error) {
+				return true, nil
+			},
+			CheckViewRecords: func(context.Context, *sql.Tx, viewscontract.Actor, []viewscontract.PanoramaViewSource, map[string]string, []viewscontract.PanoramaViewRecordRef, bool) error {
 				return nil
 			},
 		},
-		Metrics: viewskit.MetricsCollaborators{
-			NormalizeMetricChart: func(in viewskit.MetricChartInput) (viewskit.MetricChart, error) {
+		Metrics: viewscontract.MetricsCollaborators{
+			NormalizeMetricChart: func(in viewscontract.MetricChartInput) (viewscontract.MetricChart, error) {
 				mode := in.UpdateMode
 				if mode == "" {
 					mode = "live"
 				}
 				q := in.Query
 				d := in.Display
-				return viewskit.MetricChart{Name: strings.TrimSpace(in.Name), Query: &q, Display: &d, Available: true, UpdateMode: mode}, nil
+				return viewscontract.MetricChart{Name: strings.TrimSpace(in.Name), Query: &q, Display: &d, Available: true, UpdateMode: mode}, nil
 			},
-			NormalizeMetricQuery: func(in viewskit.PanoramaMetricQueryInput) (viewskit.PanoramaMetricQueryInput, error) {
+			NormalizeMetricQuery: func(in viewscontract.PanoramaMetricQueryInput) (viewscontract.PanoramaMetricQueryInput, error) {
 				return in, nil
 			},
-			NormalizeBoardChartSource: func(in viewskit.MetricBoardChartSource) (viewskit.MetricBoardChartSource, error) {
+			NormalizeBoardChartSource: func(in viewscontract.MetricBoardChartSource) (viewscontract.MetricBoardChartSource, error) {
 				return in, nil
 			},
-			ProjectPanoramaChart: func(context.Context, *sql.Tx, viewskit.Actor, viewskit.PanoramaView, *viewskit.MetricChart, bool) (bool, error) {
+			ProjectPanoramaChart: func(context.Context, *sql.Tx, viewscontract.Actor, viewscontract.PanoramaView, *viewscontract.MetricChart, bool) (bool, error) {
 				return false, nil
 			},
-			CapturePanoramaPublication: func(context.Context, *sql.Tx, viewskit.Actor, viewskit.PanoramaView) (*viewskit.PanoramaMetricSourcePublication, error) {
+			CapturePanoramaPublication: func(context.Context, *sql.Tx, viewscontract.Actor, viewscontract.PanoramaView) (*viewscontract.PanoramaMetricSourcePublication, error) {
 				return nil, nil
 			},
-			ValidatePanoramaMetricQuery: func(context.Context, *sql.Tx, viewskit.Actor, viewskit.PanoramaView, *viewskit.PanoramaMetricQueryInput) error {
+			ValidatePanoramaMetricQuery: func(context.Context, *sql.Tx, viewscontract.Actor, viewscontract.PanoramaView, *viewscontract.PanoramaMetricQueryInput) error {
 				return nil
 			},
-			ProjectProjectViewChart: func(context.Context, *sql.Tx, viewskit.Actor, string, viewskit.SavedView, *viewskit.MetricChart) error {
+			ProjectProjectViewChart: func(context.Context, *sql.Tx, viewscontract.Actor, string, viewscontract.SavedView, *viewscontract.MetricChart) error {
 				return nil
 			},
-			ValidateProjectViewMetricQuery: func(context.Context, *sql.Tx, viewskit.Actor, string, viewskit.SavedView, *viewskit.PanoramaMetricQueryInput) error {
+			ValidateProjectViewMetricQuery: func(context.Context, *sql.Tx, viewscontract.Actor, string, viewscontract.SavedView, *viewscontract.PanoramaMetricQueryInput) error {
 				return nil
 			},
-			ProjectMetricBoardChart: func(_ context.Context, _ *sql.Tx, _ viewskit.Actor, _ viewskit.MetricBoard, chart viewskit.MetricChart) (viewskit.MetricBoardChart, error) {
-				var src *viewskit.MetricBoardChartSource
+			ProjectMetricBoardChart: func(_ context.Context, _ *sql.Tx, _ viewscontract.Actor, _ viewscontract.MetricBoard, chart viewscontract.MetricChart) (viewscontract.MetricBoardChart, error) {
+				var src *viewscontract.MetricBoardChartSource
 				var layout json.RawMessage
 				if chart.BoardSettings != nil {
 					s := chart.BoardSettings.Source
 					src = &s
 					layout = chart.BoardSettings.Layout
 				}
-				return viewskit.MetricBoardChart{MetricChart: chart, Source: src, Layout: layout}, nil
+				return viewscontract.MetricBoardChart{MetricChart: chart, Source: src, Layout: layout}, nil
 			},
-			LockMetricBoardChartSourceProjects: func(context.Context, *sql.Tx, viewskit.Actor, viewskit.MetricBoard, viewskit.MetricBoardChartSource) (*viewskit.PanoramaMetricSourcePublication, error) {
+			LockMetricBoardChartSourceProjects: func(context.Context, *sql.Tx, viewscontract.Actor, viewscontract.MetricBoard, viewscontract.MetricBoardChartSource) (*viewscontract.PanoramaMetricSourcePublication, error) {
 				return nil, nil
 			},
-			ValidateMetricBoardChartPlan: func(context.Context, *sql.Tx, viewskit.Actor, viewskit.MetricBoard, viewskit.MetricBoardChartSource, *viewskit.PanoramaMetricSourcePublication, *viewskit.PanoramaMetricQueryInput) error {
+			ValidateMetricBoardChartPlan: func(context.Context, *sql.Tx, viewscontract.Actor, viewscontract.MetricBoard, viewscontract.MetricBoardChartSource, *viewscontract.PanoramaMetricSourcePublication, *viewscontract.PanoramaMetricQueryInput) error {
 				return nil
 			},
 		},
-		RelatedViewSettings: viewskit.RelatedViewSettingsCollaborators{
-			NormalizeOperations: func(ops viewskit.RecordRelatedViewOperations) (viewskit.RecordRelatedViewOperations, error) {
+		RelatedViewSettings: viewscontract.RelatedViewSettingsCollaborators{
+			NormalizeOperations: func(ops viewscontract.RecordRelatedViewOperations) (viewscontract.RecordRelatedViewOperations, error) {
 				return ops, nil
 			},
-			AuthorizeRead: func(_ context.Context, _ *sql.Tx, _ viewskit.Actor, _, _, viewID string) (viewskit.RelatedViewSettingsContext, error) {
-				return viewskit.RelatedViewSettingsContext{
+			AuthorizeRead: func(_ context.Context, _ *sql.Tx, _ viewscontract.Actor, _, _, viewID string) (viewscontract.RelatedViewSettingsContext, error) {
+				return viewscontract.RelatedViewSettingsContext{
 					ViewID: viewID, FormID: "task-detail", ConfigRevision: 1, HasCollaboratorsPolicy: true, CanEdit: true,
-					ValidateOperations: func(context.Context, viewskit.RecordRelatedViewOperations) error { return nil },
+					ValidateOperations: func(context.Context, viewscontract.RecordRelatedViewOperations) error { return nil },
 				}, nil
 			},
-			AuthorizeWrite: func(_ context.Context, _ *sql.Tx, _ viewskit.Actor, _, _, viewID string, expectedConfig int64, expectedForm string) (viewskit.RelatedViewSettingsContext, error) {
-				return viewskit.RelatedViewSettingsContext{
+			AuthorizeWrite: func(_ context.Context, _ *sql.Tx, _ viewscontract.Actor, _, _, viewID string, expectedConfig int64, expectedForm string) (viewscontract.RelatedViewSettingsContext, error) {
+				return viewscontract.RelatedViewSettingsContext{
 					ViewID: viewID, FormID: expectedForm, ConfigRevision: expectedConfig, HasCollaboratorsPolicy: true, CanEdit: true,
-					ValidateOperations: func(context.Context, viewskit.RecordRelatedViewOperations) error { return nil },
+					ValidateOperations: func(context.Context, viewscontract.RecordRelatedViewOperations) error { return nil },
 				}, nil
 			},
 		},
@@ -390,7 +396,7 @@ func TestViewsDomainEndToEndAndTwoWorldNonInterferenceOnPostgres(t *testing.T) {
 	mustViews(t, err)
 	detailID, err := platformid.NewString()
 	mustViews(t, err)
-	mustViews(t, writer.PersistProjectDetailMetricChartIDs(ctx, tx, worldA.tenantID, worldA.projectID, []viewskit.DetailMetricChartIDEntry{
+	mustViews(t, writer.PersistProjectDetailMetricChartIDs(ctx, tx, worldA.tenantID, worldA.projectID, []viewscontract.DetailMetricChartIDEntry{
 		{ID: detailID, TypeID: "task", ChartKey: "summary-count"},
 	}))
 	mustViews(t, writer.InsertSharedProjectView(ctx, tx, worldA.tenantID, worldA.projectID, "pub-view", worldA.admin.MemberID(), `{"name":"Published","mode":"list","visibility":"shared","criteriaAudience":"view_readers"}`))
@@ -408,13 +414,13 @@ func TestViewsDomainEndToEndAndTwoWorldNonInterferenceOnPostgres(t *testing.T) {
 
 	// 2. Project views: fixed membership, member/group access, recycle bin & restore.
 	seed := []string{worldA.recordA}
-	view, err := worldA.service.CreateView(ctx, worldA.admin, worldA.projectID, viewskit.ViewInput{
+	view, err := worldA.service.CreateView(ctx, worldA.admin, worldA.projectID, viewscontract.ViewInput{
 		Name: "Fixed Delivery", Visibility: "shared", TypeID: "task", Mode: "list", Scope: "fixed",
 		RecordIDs: &seed,
-		Access: &viewskit.ViewAccessSettings{
+		Access: &viewscontract.ViewAccessSettings{
 			Mode:        "restricted",
-			Grants:      []viewskit.ViewAccessGrant{{MemberID: worldA.member.MemberID(), Role: "collaborator"}},
-			GroupGrants: []viewskit.ViewAccessGroupGrant{{GroupID: worldA.groupID, Role: "viewer"}},
+			Grants:      []viewscontract.ViewAccessGrant{{MemberID: worldA.member.MemberID(), Role: "collaborator"}},
+			GroupGrants: []viewscontract.ViewAccessGroupGrant{{GroupID: worldA.groupID, Role: "viewer"}},
 		},
 	})
 	mustViews(t, err)
@@ -423,15 +429,15 @@ func TestViewsDomainEndToEndAndTwoWorldNonInterferenceOnPostgres(t *testing.T) {
 	if access.Mode != "restricted" || len(access.Grants) != 1 || len(access.GroupGrants) != 1 {
 		t.Fatalf("unexpected project view access: %+v", access)
 	}
-	updatedAccess, err := worldA.service.UpdateProjectViewAccess(ctx, worldA.admin, worldA.projectID, view.ID, viewskit.ViewAccessInput{
-		ViewAccessSettings: viewskit.ViewAccessSettings{Mode: "project"},
+	updatedAccess, err := worldA.service.UpdateProjectViewAccess(ctx, worldA.admin, worldA.projectID, view.ID, viewscontract.ViewAccessInput{
+		ViewAccessSettings: viewscontract.ViewAccessSettings{Mode: "project"},
 		Revision:           access.Revision,
 	})
 	mustViews(t, err)
 	if updatedAccess.Mode != "project" || updatedAccess.Revision != access.Revision+1 {
 		t.Fatalf("access update did not advance revision: %+v", updatedAccess)
 	}
-	view, err = worldA.service.UpdateFixedViewMembership(ctx, worldA.admin, worldA.projectID, view.ID, viewskit.FixedViewMembershipInput{
+	view, err = worldA.service.UpdateFixedViewMembership(ctx, worldA.admin, worldA.projectID, view.ID, viewscontract.FixedViewMembershipInput{
 		Revision:        view.MembershipRevision,
 		AddRecordIDs:    []string{worldA.recordB},
 		RemoveRecordIDs: []string{worldA.recordA},
@@ -444,12 +450,12 @@ func TestViewsDomainEndToEndAndTwoWorldNonInterferenceOnPostgres(t *testing.T) {
 		t.Fatalf("fixed membership row count = %d, want 1", fixedCount)
 	}
 	mustViews(t, worldA.service.DeleteView(ctx, worldA.admin, worldA.projectID, view.ID, view.LifecycleRevision))
-	viewBin, err := worldA.service.ViewRecycleBin(ctx, worldA.admin, worldA.projectID, viewskit.RecordPageQuery{})
+	viewBin, err := worldA.service.ViewRecycleBin(ctx, worldA.admin, worldA.projectID, viewscontract.RecordPageQuery{})
 	mustViews(t, err)
 	if len(viewBin.Items) == 0 {
 		t.Fatal("expected deleted view in recycle bin")
 	}
-	var targetBin viewskit.ViewRecycleBinEntry
+	var targetBin viewscontract.ViewRecycleBinEntry
 	for _, item := range viewBin.Items {
 		if item.ID == view.ID {
 			targetBin = item
@@ -462,23 +468,23 @@ func TestViewsDomainEndToEndAndTwoWorldNonInterferenceOnPostgres(t *testing.T) {
 	mustViews(t, err)
 
 	// 3. Panorama views: fixed membership, access grants, pins, navigation, recycle bin & restore.
-	panoSeed := []viewskit.PanoramaViewRecordRef{{ProjectID: worldA.projectID, RecordID: worldA.recordA}}
-	pano, err := worldA.service.CreatePanoramaView(ctx, worldA.admin, viewskit.PanoramaViewInput{
+	panoSeed := []viewscontract.PanoramaViewRecordRef{{ProjectID: worldA.projectID, RecordID: worldA.recordA}}
+	pano, err := worldA.service.CreatePanoramaView(ctx, worldA.admin, viewscontract.PanoramaViewInput{
 		Name: "Space Portfolio", SpaceID: worldA.spaceID, Visibility: "shared", Scope: "fixed",
-		Sources:                  []viewskit.PanoramaViewSource{{ProjectID: worldA.projectID, TypeID: "task"}},
+		Sources:                  []viewscontract.PanoramaViewSource{{ProjectID: worldA.projectID, TypeID: "task"}},
 		Records:                  &panoSeed,
-		WorkloadTimelineDefaults: &viewskit.PanoramaWorkloadTimelineDefaults{},
-		Access: &viewskit.ViewAccessSettings{
+		WorkloadTimelineDefaults: &viewscontract.PanoramaWorkloadTimelineDefaults{},
+		Access: &viewscontract.ViewAccessSettings{
 			Mode:        "restricted",
-			Grants:      []viewskit.ViewAccessGrant{{MemberID: worldA.member.MemberID(), Role: "collaborator"}},
-			GroupGrants: []viewskit.ViewAccessGroupGrant{{GroupID: worldA.groupID, Role: "viewer"}},
+			Grants:      []viewscontract.ViewAccessGrant{{MemberID: worldA.member.MemberID(), Role: "collaborator"}},
+			GroupGrants: []viewscontract.ViewAccessGroupGrant{{GroupID: worldA.groupID, Role: "viewer"}},
 		},
 	})
 	mustViews(t, err)
-	pano, err = worldA.service.UpdatePanoramaViewMembership(ctx, worldA.admin, pano.ID, viewskit.PanoramaViewMembershipInput{
+	pano, err = worldA.service.UpdatePanoramaViewMembership(ctx, worldA.admin, pano.ID, viewscontract.PanoramaViewMembershipInput{
 		Revision:      pano.Revision,
-		AddRecords:    []viewskit.PanoramaViewRecordRef{{ProjectID: worldA.projectID, RecordID: worldA.recordB}},
-		RemoveRecords: []viewskit.PanoramaViewRecordRef{{ProjectID: worldA.projectID, RecordID: worldA.recordA}},
+		AddRecords:    []viewscontract.PanoramaViewRecordRef{{ProjectID: worldA.projectID, RecordID: worldA.recordB}},
+		RemoveRecords: []viewscontract.PanoramaViewRecordRef{{ProjectID: worldA.projectID, RecordID: worldA.recordA}},
 	})
 	mustViews(t, err)
 	pin, err := worldA.service.PinPanoramaWorkloadView(ctx, worldA.admin, pano.ID)
@@ -494,14 +500,14 @@ func TestViewsDomainEndToEndAndTwoWorldNonInterferenceOnPostgres(t *testing.T) {
 	if panoAccess.Mode != "restricted" || len(panoAccess.Grants) != 1 || len(panoAccess.GroupGrants) != 1 {
 		t.Fatalf("unexpected panorama access: %+v", panoAccess)
 	}
-	_, err = worldA.service.UpdatePanoramaViewAccess(ctx, worldA.admin, pano.ID, viewskit.PanoramaViewAccessInput{
-		ViewAccessSettings: viewskit.ViewAccessSettings{Mode: "space"},
+	_, err = worldA.service.UpdatePanoramaViewAccess(ctx, worldA.admin, pano.ID, viewscontract.PanoramaViewAccessInput{
+		ViewAccessSettings: viewscontract.ViewAccessSettings{Mode: "space"},
 		Revision:           panoAccess.Revision,
 	})
 	mustViews(t, err)
 	pano, err = worldA.service.PanoramaView(ctx, worldA.admin, pano.ID)
 	mustViews(t, err)
-	pub, err := worldA.service.SetPanoramaWorkloadNavigation(ctx, worldA.admin, pano.ID, viewskit.PanoramaWorkloadNavigationPublication{
+	pub, err := worldA.service.SetPanoramaWorkloadNavigation(ctx, worldA.admin, pano.ID, viewscontract.PanoramaWorkloadNavigationPublication{
 		Revision: pano.Revision, Published: true,
 	})
 	mustViews(t, err)
@@ -511,7 +517,7 @@ func TestViewsDomainEndToEndAndTwoWorldNonInterferenceOnPostgres(t *testing.T) {
 	pano, err = worldA.service.PanoramaView(ctx, worldA.admin, pano.ID)
 	mustViews(t, err)
 	mustViews(t, worldA.service.DeletePanoramaView(ctx, worldA.admin, pano.ID, pano.Revision))
-	panoBin, err := worldA.service.PanoramaViewRecycleBin(ctx, worldA.admin, worldA.spaceID, viewskit.RecordPageQuery{})
+	panoBin, err := worldA.service.PanoramaViewRecycleBin(ctx, worldA.admin, worldA.spaceID, viewscontract.RecordPageQuery{})
 	mustViews(t, err)
 	if len(panoBin.Items) != 1 || panoBin.Items[0].ID != pano.ID {
 		t.Fatalf("unexpected panorama recycle bin: %+v", panoBin)
@@ -520,27 +526,27 @@ func TestViewsDomainEndToEndAndTwoWorldNonInterferenceOnPostgres(t *testing.T) {
 	mustViews(t, err)
 
 	// 4. Metric boards, board/view charts & snapshot refresh (12-snapshot retention).
-	board, err := worldA.service.CreateMetricBoard(ctx, worldA.admin, viewskit.MetricBoardScope{SpaceID: worldA.spaceID}, viewskit.MetricBoardInput{
+	board, err := worldA.service.CreateMetricBoard(ctx, worldA.admin, viewscontract.MetricBoardScope{SpaceID: worldA.spaceID}, viewscontract.MetricBoardInput{
 		Name: "Space KPI",
-		Access: &viewskit.ViewAccessSettings{
+		Access: &viewscontract.ViewAccessSettings{
 			Mode:        "restricted",
-			Grants:      []viewskit.ViewAccessGrant{{MemberID: worldA.member.MemberID(), Role: "collaborator"}},
-			GroupGrants: []viewskit.ViewAccessGroupGrant{{GroupID: worldA.groupID, Role: "viewer"}},
+			Grants:      []viewscontract.ViewAccessGrant{{MemberID: worldA.member.MemberID(), Role: "collaborator"}},
+			GroupGrants: []viewscontract.ViewAccessGroupGrant{{GroupID: worldA.groupID, Role: "viewer"}},
 		},
 	})
 	mustViews(t, err)
-	boardChart, err := worldA.service.CreateMetricBoardChart(ctx, worldA.admin, board.ID, viewskit.MetricBoardChartInput{
-		MetricChartInput: viewskit.MetricChartInput{
+	boardChart, err := worldA.service.CreateMetricBoardChart(ctx, worldA.admin, board.ID, viewscontract.MetricBoardChartInput{
+		MetricChartInput: viewscontract.MetricChartInput{
 			Name: "Task Count", UpdateMode: "snapshot",
-			Query:   viewskit.PanoramaMetricQueryInput{Measures: []viewskit.PanoramaMetricMeasure{{ID: "count", Operation: "count"}}},
-			Display: viewskit.MetricChartDisplay{Type: "table"},
+			Query:   viewscontract.PanoramaMetricQueryInput{Measures: []viewscontract.PanoramaMetricMeasure{{ID: "count", Operation: "count"}}},
+			Display: viewscontract.MetricChartDisplay{Type: "table"},
 		},
-		Source: viewskit.MetricBoardChartSource{Kind: "project", ProjectID: worldA.projectID},
+		Source: viewscontract.MetricBoardChartSource{Kind: "project", ProjectID: worldA.projectID},
 	})
 	mustViews(t, err)
-	ref := viewskit.MetricChartRef{Kind: "metric_board", ChartID: boardChart.ID, BoardID: board.ID}
+	ref := viewscontract.MetricChartRef{Kind: "metric_board", ChartID: boardChart.ID, BoardID: board.ID}
 	for range 13 {
-		snap, err := worldA.service.RefreshMetricChartSnapshot(ctx, worldA.admin, viewskit.MetricChartSnapshotRefreshInput{
+		snap, err := worldA.service.RefreshMetricChartSnapshot(ctx, worldA.admin, viewscontract.MetricChartSnapshotRefreshInput{
 			Chart: ref, ChartRevision: boardChart.Revision,
 		})
 		mustViews(t, err)
@@ -555,21 +561,21 @@ func TestViewsDomainEndToEndAndTwoWorldNonInterferenceOnPostgres(t *testing.T) {
 	}
 
 	// 5. Record related view settings: save, stale revision, reset.
-	savedRel, err := worldA.service.PutRecordRelatedViewSettings(ctx, worldA.admin, worldA.projectID, worldA.recordA, "deps", viewskit.RecordRelatedViewSettingsInput{
+	savedRel, err := worldA.service.PutRecordRelatedViewSettings(ctx, worldA.admin, worldA.projectID, worldA.recordA, "deps", viewscontract.RecordRelatedViewSettingsInput{
 		ExpectedConfigRevision: 1, ExpectedFormID: "task-detail", ExpectedRevision: 0,
-		Operations: &viewskit.RecordRelatedViewOperations{SortColumnID: "title", SortDirection: "desc"},
+		Operations: &viewscontract.RecordRelatedViewOperations{SortColumnID: "title", SortDirection: "desc"},
 	})
 	mustViews(t, err)
 	if savedRel.Revision != 1 || savedRel.Operations == nil || savedRel.Operations.SortColumnID != "title" {
 		t.Fatalf("unexpected saved related view settings: %+v", savedRel)
 	}
-	_, err = worldA.service.PutRecordRelatedViewSettings(ctx, worldA.admin, worldA.projectID, worldA.recordA, "deps", viewskit.RecordRelatedViewSettingsInput{
+	_, err = worldA.service.PutRecordRelatedViewSettings(ctx, worldA.admin, worldA.projectID, worldA.recordA, "deps", viewscontract.RecordRelatedViewSettingsInput{
 		ExpectedConfigRevision: 1, ExpectedFormID: "task-detail", ExpectedRevision: 0, ResetToDefaults: true,
 	})
 	if !errs.HasCode(err, "stale_related_view_settings") {
 		t.Fatalf("stale related view settings returned %v", err)
 	}
-	resetRel, err := worldA.service.PutRecordRelatedViewSettings(ctx, worldA.admin, worldA.projectID, worldA.recordA, "deps", viewskit.RecordRelatedViewSettingsInput{
+	resetRel, err := worldA.service.PutRecordRelatedViewSettings(ctx, worldA.admin, worldA.projectID, worldA.recordA, "deps", viewscontract.RecordRelatedViewSettingsInput{
 		ExpectedConfigRevision: 1, ExpectedFormID: "task-detail", ExpectedRevision: savedRel.Revision, ResetToDefaults: true,
 	})
 	mustViews(t, err)
@@ -587,7 +593,7 @@ func TestViewsDomainEndToEndAndTwoWorldNonInterferenceOnPostgres(t *testing.T) {
 	if _, err := worldB.service.ProjectViewAccess(ctx, worldB.admin, worldA.projectID, view.ID); !errs.HasCode(err, "project_not_found") {
 		t.Fatalf("world B accessed world A project view: %v", err)
 	}
-	boardsB, err := worldB.service.MetricBoards(ctx, worldB.admin, viewskit.MetricBoardScope{SpaceID: worldB.spaceID})
+	boardsB, err := worldB.service.MetricBoards(ctx, worldB.admin, viewscontract.MetricBoardScope{SpaceID: worldB.spaceID})
 	mustViews(t, err)
 	if len(boardsB) != 0 {
 		t.Fatalf("world B saw boards from world A: %+v", boardsB)

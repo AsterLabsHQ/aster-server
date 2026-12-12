@@ -9,8 +9,8 @@ import (
 	"time"
 
 	notificationapi "ones.local/backend/internal/api/notification"
-	"ones.local/backend/internal/authz"
 	"ones.local/backend/internal/domain/notification"
+	"ones.local/backend/internal/kernel/authz"
 	"ones.local/backend/internal/platform/errs"
 )
 

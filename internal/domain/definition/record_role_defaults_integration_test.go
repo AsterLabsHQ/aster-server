@@ -6,16 +6,16 @@ import (
 	"slices"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/definitioncontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/openplatformfixture"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/planningfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/testworld/workitemfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/openplatformfixture"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/planningfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
+	"ones.local/backend/internal/tools/testworld/workitemfixture"
 )
 
 func TestProjectRoleDefaultsOnPostgres(t *testing.T) {
@@ -57,7 +57,7 @@ func TestProjectRoleDefaultsOnPostgres(t *testing.T) {
 	must(t, err)
 	release, err := repo.Definition.PublishTemplateDraft(ctx, definitionActorForTest(owner), template.ID, configmodel.PublishProjectTemplateDraftInput{DraftRevision: draft.DraftRevision})
 	must(t, err)
-	createProject := func(name string) definitionkit.Project {
+	createProject := func(name string) definitioncontract.Project {
 		t.Helper()
 		project, err := repo.Definition.CreateProject(ctx, definitionActorForTest(owner), configmodel.CreateProjectInput{
 			Name: name, SpaceID: space.ID, TemplateID: template.ID, TemplateRevision: release.Revision,
@@ -97,7 +97,7 @@ func TestProjectRoleDefaultsOnPostgres(t *testing.T) {
 	if otherForm.RoleDefaultsRevision == nil || *otherForm.RoleDefaultsRevision != zero || len(otherForm.RoleDefaultBindings) != 0 {
 		t.Fatalf("a second project inherited mapped people from the same template: %+v", otherForm)
 	}
-	_, err = repo.WorkItems.CreateRecord(ctx, workItemActor(editor), other.ID, workitemkit.CreateWorkItemInput{TypeID: issue.ID, Title: "人员未配置"}, "")
+	_, err = repo.WorkItems.CreateRecord(ctx, workItemActor(editor), other.ID, workitemcontract.CreateWorkItemInput{TypeID: issue.ID, Title: "人员未配置"}, "")
 	requireDomainError(t, err, http.StatusBadRequest, "create_form_required_role")
 
 	counts := func() [3]int {
@@ -111,8 +111,8 @@ func TestProjectRoleDefaultsOnPostgres(t *testing.T) {
 		return values
 	}
 	before := counts()
-	input := workitemkit.CreateWorkItemInput{TypeID: issue.ID, Title: "按条件分配人员", ExpectedRoleDefaultsRevision: &zero,
-		TaskTemplate: &workitemkit.CreateRecordTaskTemplateInput{ID: "quality-pack"}}
+	input := workitemcontract.CreateWorkItemInput{TypeID: issue.ID, Title: "按条件分配人员", ExpectedRoleDefaultsRevision: &zero,
+		TaskTemplate: &workitemcontract.CreateRecordTaskTemplateInput{ID: "quality-pack"}}
 	_, err = repo.WorkItems.CreateRecord(ctx, workItemActor(editor), project.ID, input, "role-defaults-create")
 	requireDomainError(t, err, http.StatusConflict, "stale_role_defaults_revision")
 	input.ExpectedRoleDefaultsRevision = &initial
@@ -146,7 +146,7 @@ func TestProjectRoleDefaultsOnPostgres(t *testing.T) {
 	if detail.RoleDefaultsRevision != nil || len(detail.RoleDefaultRules)+len(detail.RoleDefaultBindings) != 0 {
 		t.Fatalf("detail form received create-only default configuration: %+v", detail)
 	}
-	changed, err := repo.WorkItems.UpdateRecord(ctx, workItemActor(editor), project.ID, first.ID, workitemkit.UpdateRecordTxInput{Revision: first.Revision,
+	changed, err := repo.WorkItems.UpdateRecord(ctx, workItemActor(editor), project.ID, first.ID, workitemcontract.UpdateRecordTxInput{Revision: first.Revision,
 		Values: map[string]json.RawMessage{"switch": json.RawMessage(`false`), "memo": json.RawMessage(`"持有角色后修改"`)},
 	})
 	must(t, err)
@@ -161,12 +161,12 @@ func TestProjectRoleDefaultsOnPostgres(t *testing.T) {
 	if replay.ID != first.ID || !slices.Equal(replay.RoleAssignments["qa"], []string{editor.MemberID}) {
 		t.Fatalf("mapping edit changed a committed idempotent record: %+v", replay)
 	}
-	ordinary, err := repo.WorkItems.CreateRecord(ctx, workItemActor(editor), project.ID, workitemkit.CreateWorkItemInput{TypeID: issue.ID, Title: "手动选择常规流程", WorkflowID: "ordinary"}, "")
+	ordinary, err := repo.WorkItems.CreateRecord(ctx, workItemActor(editor), project.ID, workitemcontract.CreateWorkItemInput{TypeID: issue.ID, Title: "手动选择常规流程", WorkflowID: "ordinary"}, "")
 	must(t, err)
 	if !slices.Equal(ordinary.RoleAssignments["qa"], []string{owner.MemberID}) || len(ordinary.RoleAssignments["developer"]) != 2 {
 		t.Fatalf("manual workflow did not use the appropriate rule fallback and multiple-person assignment: %+v", ordinary)
 	}
-	manuallyAssigned, err := repo.WorkItems.CreateRecord(ctx, workItemActor(owner), project.ID, workitemkit.CreateWorkItemInput{
+	manuallyAssigned, err := repo.WorkItems.CreateRecord(ctx, workItemActor(owner), project.ID, workitemcontract.CreateWorkItemInput{
 		TypeID: issue.ID, Title: "明确覆盖角色默认人员", WorkflowID: "ordinary", RoleAssignments: map[string][]string{"qa": {editor.MemberID}, "developer": {}},
 	}, "")
 	must(t, err)
@@ -206,7 +206,7 @@ func TestProjectRoleDefaultsOnPostgres(t *testing.T) {
 	if appForm.CanAssignRoles || appForm.RoleDefaultsRevision != nil || len(appForm.RoleDefaultBindings)+len(appForm.RoleDefaultRules) != 0 {
 		t.Fatalf("application received project roster mapping metadata: %+v", appForm)
 	}
-	appInput := workitemkit.CreateWorkItemInput{TypeID: issue.ID, Title: "应用创建的缺陷", RoleAssignments: map[string][]string{"qa": {editor.MemberID}}}
+	appInput := workitemcontract.CreateWorkItemInput{TypeID: issue.ID, Title: "应用创建的缺陷", RoleAssignments: map[string][]string{"qa": {editor.MemberID}}}
 	_, err = repo.WorkItems.CreateRecord(ctx, workItemActor(app), project.ID, appInput, "")
 	requireDomainError(t, err, http.StatusForbidden, "application_operation_forbidden")
 	appInput.RoleAssignments = nil
@@ -216,8 +216,8 @@ func TestProjectRoleDefaultsOnPostgres(t *testing.T) {
 		t.Fatalf("the configured role assignment was not applied to the application's record: %+v", appCreated)
 	}
 	must(t, repo.Definition.RemoveProjectMember(ctx, definitionActorForTest(owner), project.ID, "zhou"))
-	_, err = repo.WorkItems.CreateRecord(ctx, workItemActor(editor), project.ID, workitemkit.CreateWorkItemInput{TypeID: issue.ID, Title: "预览成员已退出", ExpectedRoleDefaultsRevision: &latest}, "")
+	_, err = repo.WorkItems.CreateRecord(ctx, workItemActor(editor), project.ID, workitemcontract.CreateWorkItemInput{TypeID: issue.ID, Title: "预览成员已退出", ExpectedRoleDefaultsRevision: &latest}, "")
 	requireDomainError(t, err, http.StatusConflict, "stale_role_defaults_revision")
-	_, err = repo.WorkItems.CreateRecord(ctx, workItemActor(editor), project.ID, workitemkit.CreateWorkItemInput{TypeID: issue.ID, Title: "命中已解绑的规则"}, "")
+	_, err = repo.WorkItems.CreateRecord(ctx, workItemActor(editor), project.ID, workitemcontract.CreateWorkItemInput{TypeID: issue.ID, Title: "命中已解绑的规则"}, "")
 	requireDomainError(t, err, http.StatusBadRequest, "create_form_required_role")
 }

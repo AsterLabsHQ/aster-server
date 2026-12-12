@@ -12,7 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 
-	"ones.local/backend/internal/archmap"
+	"ones.local/backend/internal/tools/archmap"
 )
 
 const frozenBaseline = "0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5"

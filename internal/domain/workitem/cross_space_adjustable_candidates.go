@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 
-	"ones.local/backend/internal/crossspacekit"
+	"ones.local/backend/internal/contracts/crossspacecontract"
 )
 
 type adjustableCrossSpacePeer struct {
@@ -13,8 +13,8 @@ type adjustableCrossSpacePeer struct {
 }
 
 func (s *Service) filterBoundedCrossSpaceViewCandidates(ctx context.Context, anchor crossSpaceLinkReadAnchor, view crossSpaceResolvedRelatedView,
-	input crossspacekit.CrossSpaceCandidateQueryInput, window crossspacekit.CrossSpaceCandidatePage, limit int, scope string,
-	saved relatedViewCandidateFilter, scopes crossspacekit.CandidateScopeEvaluator) (crossspacekit.CrossSpaceCandidatePage, error) {
+	input crossspacecontract.CrossSpaceCandidateQueryInput, window crossspacecontract.CrossSpaceCandidatePage, limit int, scope string,
+	saved relatedViewCandidateFilter, scopes crossspacecontract.CandidateScopeEvaluator) (crossspacecontract.CrossSpaceCandidatePage, error) {
 	planned := make([]relatedViewProspectiveCandidate, 0, len(window.Items))
 	rawPositions := make([]int, 0, len(window.Items))
 	projects := make(map[string]adjustableCrossSpacePeer)
@@ -23,11 +23,11 @@ func (s *Service) filterBoundedCrossSpaceViewCandidates(ctx context.Context, anc
 		if input.Adjustable {
 			peer, err := crossSpaceAdjustablePeer(ctx, anchor.access, candidate.ProjectID, projects)
 			if err != nil {
-				return crossspacekit.CrossSpaceCandidatePage{}, err
+				return crossspacecontract.CrossSpaceCandidatePage{}, err
 			}
 			include, patch, err := s.crossSpaceViewAdjustableCandidate(ctx, anchor, view, peer, candidate.ID, scopes)
 			if err != nil && !skipRelatedViewAdjustmentCandidate(err) {
-				return crossspacekit.CrossSpaceCandidatePage{}, err
+				return crossspacecontract.CrossSpaceCandidatePage{}, err
 			}
 			if err != nil || !include {
 				continue
@@ -45,10 +45,10 @@ func (s *Service) filterBoundedCrossSpaceViewCandidates(ctx context.Context, anc
 	if saved.active() && len(planned) != 0 {
 		matched, err = saved.match(ctx, planned)
 		if err != nil {
-			return crossspacekit.CrossSpaceCandidatePage{}, err
+			return crossspacecontract.CrossSpaceCandidatePage{}, err
 		}
 	}
-	result := crossspacekit.CrossSpaceCandidatePage{Items: make([]crossspacekit.CrossSpaceRecordEndpoint, 0, min(limit, len(planned))), NextCursor: window.NextCursor}
+	result := crossspacecontract.CrossSpaceCandidatePage{Items: make([]crossspacecontract.CrossSpaceRecordEndpoint, 0, min(limit, len(planned))), NextCursor: window.NextCursor}
 	for i, item := range planned {
 		if saved.active() && !matched[item.target] {
 			continue
@@ -59,7 +59,7 @@ func (s *Service) filterBoundedCrossSpaceViewCandidates(ctx context.Context, anc
 		result.Items = append(result.Items, candidate)
 		if len(result.Items) == limit {
 			if index+1 < len(window.Items) || window.NextCursor != "" {
-				result.NextCursor = crossspacekit.EncodeCursor(scope, candidate.ProjectID, candidate.ID)
+				result.NextCursor = crossspacecontract.EncodeCursor(scope, candidate.ProjectID, candidate.ID)
 			}
 			break
 		}
@@ -86,7 +86,7 @@ func crossSpaceAdjustablePeer(ctx context.Context, anchor recordAccess, projectI
 }
 
 func (s *Service) crossSpaceViewAdjustableCandidate(ctx context.Context, anchor crossSpaceLinkReadAnchor, view crossSpaceResolvedRelatedView,
-	peer adjustableCrossSpacePeer, recordID string, scopes crossspacekit.CandidateScopeEvaluator) (include bool, patch []byte, err error) {
+	peer adjustableCrossSpacePeer, recordID string, scopes crossspacecontract.CandidateScopeEvaluator) (include bool, patch []byte, err error) {
 	filter := view.source.CrossSpaceFilter
 	matches, err := crossSpaceRelatedViewFilterMatches(ctx, peer.access, filter, recordID)
 	if err != nil || matches {
@@ -122,8 +122,8 @@ func (s *Service) crossSpaceViewAdjustableCandidate(ctx context.Context, anchor 
 	return allowed, patch, err
 }
 
-func crossSpaceViewAttachEndpoints(anchor, counterpart crossSpaceLinkRecord, relation crossspacekit.CrossSpaceRelation) (crossSpaceLinkRecord, crossSpaceLinkRecord, error) {
-	if relation.State == crossspacekit.RelationActive && !anchor.typeDisabled && !counterpart.typeDisabled {
+func crossSpaceViewAttachEndpoints(anchor, counterpart crossSpaceLinkRecord, relation crossspacecontract.CrossSpaceRelation) (crossSpaceLinkRecord, crossSpaceLinkRecord, error) {
+	if relation.State == crossspacecontract.RelationActive && !anchor.typeDisabled && !counterpart.typeDisabled {
 		switch {
 		case anchor.matches(relation.Source) && counterpart.matches(relation.Target):
 			return anchor, counterpart, nil

@@ -4,24 +4,24 @@ import (
 	"database/sql"
 	"testing"
 
-	"ones.local/backend/internal/authz"
-	"ones.local/backend/internal/crossspacekit"
+	"ones.local/backend/internal/contracts/crossspacecontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/authz"
 	"ones.local/backend/internal/platform/errs"
-	"ones.local/backend/internal/workitemkit"
 )
 
 func TestCrossSpaceNodeAssignmentWriteOwnsItsCheckedRosterAndSchedule(t *testing.T) {
 	tx := &sql.Tx{}
-	job := crossspacekit.SyncJob{
+	job := crossspacecontract.SyncJob{
 		ID: "job", TenantID: "tenant", RelationID: "relation", EdgeID: "edge",
-		Direction: crossspacekit.CrossSpaceSyncSourceToTarget, GrantRevision: 1, RuleRevision: 2,
+		Direction: crossspacecontract.CrossSpaceSyncSourceToTarget, GrantRevision: 1, RuleRevision: 2,
 		SourceEventID: "event", WorkflowRuleID: "rule",
 		SourceProjectID: "source", SourceRecordID: "sender", SourceRevision: 3,
 		TargetProjectID: "target", TargetRecordID: "receiver", TargetRevision: 4,
-		NodeSync: &crossspacekit.NodeSyncJobData{Target: crossspacekit.NodeSyncSnapshot{FlowRevision: 7, Phase: nodeActive, Attempt: 3}},
+		NodeSync: &crossspacecontract.NodeSyncJobData{Target: crossspacecontract.NodeSyncSnapshot{FlowRevision: 7, Phase: nodeActive, Attempt: 3}},
 	}
-	rule := crossspacekit.CrossSpaceNodeSyncRule{ID: "rule", Mode: crossspacekit.CrossSpaceNodeSyncAssigneesAndSchedule,
-		Target: crossspacekit.CrossSpaceNodeSyncNodeRef{WorkflowID: "flow", NodeID: "build"}}
+	rule := crossspacecontract.CrossSpaceNodeSyncRule{ID: "rule", Mode: crossspacecontract.CrossSpaceNodeSyncAssigneesAndSchedule,
+		Target: crossspacecontract.CrossSpaceNodeSyncNodeRef{WorkflowID: "flow", NodeID: "build"}}
 	minutes := 50
 	source := crossSpaceNodeSyncSnapshot{RecordRevision: 4, MemberIDs: []string{"approved"}, Schedule: &Schedule{EstimateMinutes: &minutes}}
 	target := crossSpaceNodeSyncSnapshot{RecordRevision: 5, MemberIDs: []string{"old"}, FlowRevision: 7, Phase: nodeActive, Attempt: 3, PlanRevision: 2}
@@ -64,9 +64,9 @@ func TestCrossSpaceNodeAssignmentWriteOwnsItsCheckedRosterAndSchedule(t *testing
 	receipt := command.audit()
 	resource := ProjectEventResource{Type: "work_item_plan", ID: record.ID, Revision: command.planRevision}
 	planData := map[string]any{"planRevision": int64(3), "recordRevision": int64(6)}
-	if !receipt.Matches(tx, actor, "target", "work_item.plan_updated", resource, planData, nil, workitemkit.AutomationCause{}) ||
-		receipt.Matches(&sql.Tx{}, actor, "target", "work_item.plan_updated", resource, planData, nil, workitemkit.AutomationCause{}) ||
-		receipt.Matches(tx, actor, "source", "work_item.plan_updated", resource, planData, nil, workitemkit.AutomationCause{}) {
+	if !receipt.Matches(tx, actor, "target", "work_item.plan_updated", resource, planData, nil, workitemcontract.AutomationCause{}) ||
+		receipt.Matches(&sql.Tx{}, actor, "target", "work_item.plan_updated", resource, planData, nil, workitemcontract.AutomationCause{}) ||
+		receipt.Matches(tx, actor, "source", "work_item.plan_updated", resource, planData, nil, workitemcontract.AutomationCause{}) {
 		t.Fatal("plan receipt did not enforce the checked transaction and project")
 	}
 }
@@ -78,7 +78,7 @@ func TestCrossSpaceNodeSyncAuditAuthority(t *testing.T) {
 	tx := &sql.Tx{}
 	actor := Actor{SystemTenantID: "tenant"}
 	scope := crossSpaceNodeAssignmentWrite{
-		tx: tx, job: crossspacekit.SyncJob{ID: "job", TenantID: actor.TenantID(), TargetProjectID: "target", TargetRecordID: record.ID},
+		tx: tx, job: crossspacecontract.SyncJob{ID: "job", TenantID: actor.TenantID(), TargetProjectID: "target", TargetRecordID: record.ID},
 		nodeID: "review", workflowID: "workflow", before: []string{"old"}, members: []string{"new"},
 		initialRecordRevision: record.Revision - 1, planRevision: plan.Revision, membersChanged: true,
 	}
@@ -86,7 +86,7 @@ func TestCrossSpaceNodeSyncAuditAuthority(t *testing.T) {
 	audit.revoked = []recordNodeAttemptRef{attempt}
 	check := func(eventType string, resource ProjectEventResource, data any, want bool) {
 		t.Helper()
-		if got := audit.Matches(tx, actor, "target", eventType, resource, data, nil, workitemkit.AutomationCause{}); got != want {
+		if got := audit.Matches(tx, actor, "target", eventType, resource, data, nil, workitemcontract.AutomationCause{}); got != want {
 			t.Errorf("%s scope allowed = %v, want %v", eventType, got, want)
 		}
 	}

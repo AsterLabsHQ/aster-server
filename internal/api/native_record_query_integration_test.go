@@ -6,15 +6,15 @@ import (
 	"slices"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	queryworkitem "ones.local/backend/internal/app/query/workitem"
+	"ones.local/backend/internal/contracts/viewscontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/openplatform"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	queryworkitem "ones.local/backend/internal/query/workitem"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/openplatformfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/viewskit"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/openplatformfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestRecordQueryPaginationAndAuthorizationOnPostgres(t *testing.T) {
@@ -39,9 +39,9 @@ func TestRecordQueryPaginationAndAuthorizationOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = repo.Definition.SetProjectMember(ctx, definitionActorForAPITest(t, admin), project.ID, viewer.MemberID, "viewer")
 	must(t, err)
-	create := func(kind, title string, values map[string]json.RawMessage, qa bool) workitemkit.Record {
+	create := func(kind, title string, values map[string]json.RawMessage, qa bool) workitemcontract.Record {
 		t.Helper()
-		input := workitemkit.CreateWorkItemInput{TypeID: kind, Title: title, Values: values}
+		input := workitemcontract.CreateWorkItemInput{TypeID: kind, Title: title, Values: values}
 		if qa {
 			input.AssigneeIDs = []string{editor.MemberID}
 			input.RoleAssignments = map[string][]string{"qa": {editor.MemberID}}
@@ -83,16 +83,16 @@ func TestRecordQueryPaginationAndAuthorizationOnPostgres(t *testing.T) {
 		t.Fatalf("viewer did not receive the expected read-only rows: %+v", page)
 	}
 	for _, test := range []struct {
-		filter viewskit.RecordQueryFilter
+		filter viewscontract.RecordQueryFilter
 		want   []string
 	}{
-		{viewskit.RecordQueryFilter{FieldID: "evidence", Operator: "eq", Value: json.RawMessage(`"sealed"`)}, nil},
-		{viewskit.RecordQueryFilter{FieldID: "evidence", Operator: "ne", Value: json.RawMessage(`"other"`)}, []string{assigned.ID}},
-		{viewskit.RecordQueryFilter{FieldID: "evidence", Operator: "is_empty"}, []string{empty.ID}},
-		{viewskit.RecordQueryFilter{FieldID: "evidence", Operator: "contains", Value: json.RawMessage(`"%"`)}, []string{assigned.ID}},
-		{viewskit.RecordQueryFilter{All: []viewskit.RecordQueryFilter{
+		{viewscontract.RecordQueryFilter{FieldID: "evidence", Operator: "eq", Value: json.RawMessage(`"sealed"`)}, nil},
+		{viewscontract.RecordQueryFilter{FieldID: "evidence", Operator: "ne", Value: json.RawMessage(`"other"`)}, []string{assigned.ID}},
+		{viewscontract.RecordQueryFilter{FieldID: "evidence", Operator: "is_empty"}, []string{empty.ID}},
+		{viewscontract.RecordQueryFilter{FieldID: "evidence", Operator: "contains", Value: json.RawMessage(`"%"`)}, []string{assigned.ID}},
+		{viewscontract.RecordQueryFilter{All: []viewscontract.RecordQueryFilter{
 			{FieldID: "priority", Operator: "eq", Value: json.RawMessage(`"urgent"`)},
-			{Any: []viewskit.RecordQueryFilter{{FieldID: "score", Operator: "gt", Value: json.RawMessage(`9007199254740992`)},
+			{Any: []viewscontract.RecordQueryFilter{{FieldID: "score", Operator: "gt", Value: json.RawMessage(`9007199254740992`)},
 				{FieldID: "evidence", Operator: "eq", Value: json.RawMessage(`"sealed"`)}}},
 		}}, []string{assigned.ID}},
 	} {
@@ -101,13 +101,13 @@ func TestRecordQueryPaginationAndAuthorizationOnPostgres(t *testing.T) {
 			t.Fatalf("filter %+v returned %v, want %v", test.filter, ids(actual), test.want)
 		}
 	}
-	if page := query(admin, queryworkitem.RecordQueryInput{TypeIDs: []string{"bug"}, Filter: &viewskit.RecordQueryFilter{
+	if page := query(admin, queryworkitem.RecordQueryInput{TypeIDs: []string{"bug"}, Filter: &viewscontract.RecordQueryFilter{
 		FieldID: "evidence", Operator: "eq", Value: json.RawMessage(`"sealed"`),
 	}}); !slices.Equal(ids(page), []string{sealed.ID}) {
 		t.Fatalf("project admin could not query the restricted field: %+v", page)
 	}
 	_, err = repo.WorkItemQuery.QueryRecords(ctx, viewFixtureWorkItemCaller(t, editor), project.ID, queryworkitem.RecordQueryInput{
-		Filter: &viewskit.RecordQueryFilter{FieldID: "evidence", Operator: "is_set"},
+		Filter: &viewscontract.RecordQueryFilter{FieldID: "evidence", Operator: "is_set"},
 	})
 	requireDomainError(t, err, http.StatusBadRequest, "record_filter_requires_type")
 
@@ -132,7 +132,7 @@ func TestRecordQueryPaginationAndAuthorizationOnPostgres(t *testing.T) {
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
 
 	columns := []string{"priority"}
-	viewInput := viewskit.ViewInput{Name: "共享缺陷", TypeID: "bug", Visibility: "shared", Mode: "list", Search: "delta", Columns: &columns}
+	viewInput := viewscontract.ViewInput{Name: "共享缺陷", TypeID: "bug", Visibility: "shared", Mode: "list", Search: "delta", Columns: &columns}
 	shared, err := repo.Views.CreateView(ctx, viewFixtureActor(t, admin), project.ID, viewInput)
 	must(t, err)
 	memberViewInput := viewInput
@@ -148,12 +148,12 @@ func TestRecordQueryPaginationAndAuthorizationOnPostgres(t *testing.T) {
 		t.Fatalf("shared view settings did not apply: %+v", viewPage)
 	}
 	viewInput.Name = "新版视图"
-	_, err = repo.Views.UpdateView(ctx, viewFixtureActor(t, admin), project.ID, shared.ID, viewskit.ProjectViewEditInput{ViewInput: viewInput, Revision: shared.SettingsRevision})
+	_, err = repo.Views.UpdateView(ctx, viewFixtureActor(t, admin), project.ID, shared.ID, viewscontract.ProjectViewEditInput{ViewInput: viewInput, Revision: shared.SettingsRevision})
 	must(t, err)
 	viewQuery.Cursor = viewPage.NextCursor
 	_, err = repo.WorkItemQuery.QueryRecords(ctx, viewFixtureWorkItemCaller(t, editor), project.ID, viewQuery)
 	requireDomainError(t, err, http.StatusConflict, "stale_query_cursor")
-	fieldSearch, err := repo.Views.CreateView(ctx, viewFixtureActor(t, admin), project.ID, viewskit.ViewInput{
+	fieldSearch, err := repo.Views.CreateView(ctx, viewFixtureActor(t, admin), project.ID, viewscontract.ViewInput{
 		Name: "字段内容视图", TypeID: "bug", Visibility: "shared", Mode: "list", Search: "sealed",
 	})
 	must(t, err)
@@ -184,7 +184,7 @@ func TestRecordQueryPaginationAndAuthorizationOnPostgres(t *testing.T) {
 	requireViewStatus(t, err, http.StatusNotFound)
 
 	closed := "closed"
-	_, err = updateAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, assigned.ID, workitemkit.UpdateRecordTxInput{Revision: assigned.Revision, Status: &closed})
+	_, err = updateAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, assigned.ID, workitemcontract.UpdateRecordTxInput{Revision: assigned.Revision, Status: &closed})
 	must(t, err)
 	draft.Workflows[0].Statuses[1].Category = "in_progress"
 	nextRelease := publishViewFixtureTemplate(t, repo, admin, space.ID, draft)
@@ -193,9 +193,9 @@ func TestRecordQueryPaginationAndAuthorizationOnPostgres(t *testing.T) {
 	_, err = repo.WorkItemQuery.QueryRecords(ctx, viewFixtureWorkItemCaller(t, editor), project.ID, limited)
 	requireDomainError(t, err, http.StatusConflict, "stale_query_cursor")
 	current := create("bug", "新版工作项", nil, false)
-	_, err = updateAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, current.ID, workitemkit.UpdateRecordTxInput{Revision: current.Revision, Status: &closed})
+	_, err = updateAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, current.ID, workitemcontract.UpdateRecordTxInput{Revision: current.Revision, Status: &closed})
 	must(t, err)
-	closedView, err := repo.Views.CreateView(ctx, viewFixtureActor(t, admin), project.ID, viewskit.ViewInput{
+	closedView, err := repo.Views.CreateView(ctx, viewFixtureActor(t, admin), project.ID, viewscontract.ViewInput{
 		Name: "已完成", Visibility: "shared", Mode: "list", StatusID: "done",
 	})
 	must(t, err)

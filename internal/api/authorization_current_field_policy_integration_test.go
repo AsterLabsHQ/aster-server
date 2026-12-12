@@ -4,14 +4,14 @@ import (
 	"encoding/json"
 	"maps"
 	"net/http"
-	"ones.local/backend/internal/definitionkit/configmodel"
-	"ones.local/backend/internal/identitycontract"
+	queryworkitem "ones.local/backend/internal/app/query/workitem"
+	"ones.local/backend/internal/contracts/identitycontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	queryworkitem "ones.local/backend/internal/query/workitem"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 	"reflect"
 	"testing"
 )
@@ -71,9 +71,9 @@ func TestCurrentRecordFieldPolicySQLGoParityOnPostgres(t *testing.T) {
 		groupField:   json.RawMessage(`"group-only review"`),
 		privateField: json.RawMessage(`"private review"`),
 	}
-	createRecord := func(title string, roles map[string][]string) workitemkit.Record {
+	createRecord := func(title string, roles map[string][]string) workitemcontract.Record {
 		t.Helper()
-		item, err := createAPITestRecord(t, world.WorkItems, ctx, admin, project.ID, workitemkit.CreateWorkItemInput{
+		item, err := createAPITestRecord(t, world.WorkItems, ctx, admin, project.ID, workitemcontract.CreateWorkItemInput{
 			TypeID: "bug", Title: title, Values: maps.Clone(stored), RoleAssignments: roles,
 		}, "")
 		must(t, err)
@@ -139,7 +139,7 @@ func TestCurrentRecordFieldPolicySQLGoParityOnPostgres(t *testing.T) {
 	// The role field has no write selector. Only the record-specific read
 	// decision can block the editor's exact patch.
 	change := map[string]json.RawMessage{roleField: json.RawMessage(`"edited review"`)}
-	_, err = updateAPITestRecord(t, world.WorkItems, ctx, editor, project.ID, otherRole.ID, workitemkit.UpdateRecordTxInput{
+	_, err = updateAPITestRecord(t, world.WorkItems, ctx, editor, project.ID, otherRole.ID, workitemcontract.UpdateRecordTxInput{
 		Revision: otherRole.Revision, Values: change,
 	})
 	requireDomainError(t, err, http.StatusForbidden, "field_write_forbidden")
@@ -148,7 +148,7 @@ func TestCurrentRecordFieldPolicySQLGoParityOnPostgres(t *testing.T) {
 	if unchanged.Revision != otherRole.Revision || !reflect.DeepEqual(unchanged.Values, stored) {
 		t.Fatalf("read-denied patch changed the stored record: %+v", unchanged)
 	}
-	updated, err := updateAPITestRecord(t, world.WorkItems, ctx, editor, project.ID, withRole.ID, workitemkit.UpdateRecordTxInput{
+	updated, err := updateAPITestRecord(t, world.WorkItems, ctx, editor, project.ID, withRole.ID, workitemcontract.UpdateRecordTxInput{
 		Revision: withRole.Revision, Values: change,
 	})
 	must(t, err)

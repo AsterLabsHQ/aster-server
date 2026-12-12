@@ -10,16 +10,16 @@ import (
 
 	"github.com/xuri/excelize/v2"
 
-	"ones.local/backend/internal/crossspacekit"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/crossspacecontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/importexport"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/identityfixture"
-	"ones.local/backend/internal/testworld/openplatformfixture"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/identityfixture"
+	"ones.local/backend/internal/tools/testworld/openplatformfixture"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func buildTestImportXLSX(t *testing.T, rows [][]any) []byte {
@@ -116,7 +116,7 @@ func TestRecordImportSessionUploadMappingAndFieldTypesOnPostgres(t *testing.T) {
 	_, err = repo.Definition.SetProjectMember(ctx, definitionActorForTest(admin), project.ID, editor.MemberID, "editor")
 	must(t, err)
 
-	reqRecord, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemkit.CreateWorkItemInput{
+	reqRecord, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemcontract.CreateWorkItemInput{
 		TypeID: "requirement", Title: "关联目标需求",
 	}, "")
 	must(t, err)
@@ -310,13 +310,13 @@ func TestRecordImportParentReferencesAndCyclesOnPostgres(t *testing.T) {
 	must(t, err)
 
 	// Build an existing 9-edge hierarchy chain in DB: r0 -> r1 -> ... -> r9 (ancestor depth of r9 is 9).
-	prev, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemkit.CreateWorkItemInput{TypeID: "requirement", Title: "链条节点0"}, "")
+	prev, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemcontract.CreateWorkItemInput{TypeID: "requirement", Title: "链条节点0"}, "")
 	must(t, err)
 	for i := 1; i <= 9; i++ {
-		next, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemkit.CreateWorkItemInput{
+		next, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemcontract.CreateWorkItemInput{
 			TypeID: "requirement",
 			Title:  "链条节点",
-			InitialLinks: []workitemkit.CreateRecordInitialLink{
+			InitialLinks: []workitemcontract.CreateRecordInitialLink{
 				{RelationID: "sub_req", Direction: "reverse", RecordID: prev.ID},
 			},
 		}, "")
@@ -387,7 +387,7 @@ func TestRecordImportParentReferencesAndCyclesOnPostgres(t *testing.T) {
 	}
 
 	// Bug type only allows requirement -> bug (no bug -> bug self-hierarchy): #rowNumber and bug parent ID must fail.
-	existingBug, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemkit.CreateWorkItemInput{TypeID: "bug", Title: "已有缺陷"}, "")
+	existingBug, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemcontract.CreateWorkItemInput{TypeID: "bug", Title: "已有缺陷"}, "")
 	must(t, err)
 	bugCSV := strings.Join([]string{
 		"__title,__parent",
@@ -474,16 +474,16 @@ func TestRecordImportPermissionsAndPrivacyOnPostgres(t *testing.T) {
 	must(t, err)
 
 	// Active cross-space relation + field binding.
-	csRel, err := crossSpace.CreateCrossSpaceRelation(ctx, crossSpaceActor(admin), space.ID, crossspacekit.CreateCrossSpaceRelationInput{
+	csRel, err := crossSpace.CreateCrossSpaceRelation(ctx, crossSpaceActor(admin), space.ID, crossspacecontract.CreateCrossSpaceRelationInput{
 		Name: "交付", ReverseName: "来源",
-		Source: crossspacekit.CrossSpaceRelationEndpoint{SpaceID: space.ID, ProjectID: project.ID, TypeID: "bug", WorkflowIDs: []string{"regular"}},
-		Target: crossspacekit.CrossSpaceRelationEndpoint{SpaceID: peerSpace.ID, ProjectID: peerProject.ID, TypeID: "bug", WorkflowIDs: []string{"regular"}},
+		Source: crossspacecontract.CrossSpaceRelationEndpoint{SpaceID: space.ID, ProjectID: project.ID, TypeID: "bug", WorkflowIDs: []string{"regular"}},
+		Target: crossspacecontract.CrossSpaceRelationEndpoint{SpaceID: peerSpace.ID, ProjectID: peerProject.ID, TypeID: "bug", WorkflowIDs: []string{"regular"}},
 	})
 	must(t, err)
 	csRel, err = crossSpace.AcceptCrossSpaceRelation(ctx, crossSpaceActor(admin), peerSpace.ID, csRel.ID, csRel.Revision)
 	must(t, err)
-	_, err = crossSpace.ReplaceProjectCrossSpaceFieldBindings(ctx, crossSpaceActor(admin), project.ID, crossspacekit.ReplaceProjectCrossSpaceFieldBindingsInput{
-		Bindings: []crossspacekit.ProjectCrossSpaceFieldBinding{{TypeID: "bug", FieldID: "delivery", RelationID: csRel.ID}},
+	_, err = crossSpace.ReplaceProjectCrossSpaceFieldBindings(ctx, crossSpaceActor(admin), project.ID, crossspacecontract.ReplaceProjectCrossSpaceFieldBindingsInput{
+		Bindings: []crossspacecontract.ProjectCrossSpaceFieldBinding{{TypeID: "bug", FieldID: "delivery", RelationID: csRel.ID}},
 	})
 	must(t, err)
 
@@ -527,19 +527,19 @@ func TestRecordImportPermissionsAndPrivacyOnPostgres(t *testing.T) {
 	}
 
 	// 3. Non-disclosure of invisible vs non-existent referenced work items across __parent, __relation, __cross_space.
-	visibleReq, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemkit.CreateWorkItemInput{
+	visibleReq, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemcontract.CreateWorkItemInput{
 		TypeID: "requirement", Title: "可见需求", AssigneeIDs: []string{editor.MemberID},
 	}, "")
 	must(t, err)
-	hiddenReq, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemkit.CreateWorkItemInput{
+	hiddenReq, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemcontract.CreateWorkItemInput{
 		TypeID: "requirement", Title: "不可见需求",
 	}, "")
 	must(t, err)
-	visiblePeer, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), peerProject.ID, workitemkit.CreateWorkItemInput{
+	visiblePeer, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), peerProject.ID, workitemcontract.CreateWorkItemInput{
 		TypeID: "bug", Title: "可见对端", AssigneeIDs: []string{editor.MemberID},
 	}, "")
 	must(t, err)
-	hiddenPeer, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), peerProject.ID, workitemkit.CreateWorkItemInput{
+	hiddenPeer, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), peerProject.ID, workitemcontract.CreateWorkItemInput{
 		TypeID: "bug", Title: "不可见对端",
 	}, "")
 	must(t, err)

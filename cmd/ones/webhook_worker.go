@@ -12,7 +12,7 @@ import (
 	platformconfig "ones.local/backend/internal/platform/config"
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/platform/jobs"
-	"ones.local/backend/internal/webhook"
+	"ones.local/backend/internal/platform/webhook"
 )
 
 func readNotificationChannelConfig(signingKey []byte, urlTemplate string) (notification.ChannelConfig, error) {

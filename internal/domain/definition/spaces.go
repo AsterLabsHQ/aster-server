@@ -7,13 +7,13 @@ import (
 	"strings"
 	"time"
 
-	"ones.local/backend/internal/authz"
-	"ones.local/backend/internal/definitionkit"
+	"ones.local/backend/internal/contracts/definitioncontract"
+	"ones.local/backend/internal/kernel/authz"
 	"ones.local/backend/internal/platform/clock"
 	platformid "ones.local/backend/internal/platform/id"
 )
 
-type Space = definitionkit.Space
+type Space = definitioncontract.Space
 
 type SpaceMember struct {
 	ID   string `json:"id"`

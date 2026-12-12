@@ -4,15 +4,15 @@ import (
 	"context"
 	"time"
 
-	"ones.local/backend/internal/authzsql"
-	"ones.local/backend/internal/planningkit"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/contracts/planningcontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/authzsql"
 )
 
 func loadRecordPlanNodeContainment(ctx context.Context, access planAccess, rootID, nodeID string) (*recordPlanNodeContainment, error) {
 	result := recordPlanNodeContainment{NodeID: nodeID}
 	tenantID := access.tenantID()
-	if err := access.tx.QueryRowContext(ctx, `SELECT r.flow_key,r.flow_config_revision,`+workitemkit.RecordWorkflowEpochForRecordSQL+`
+	if err := access.tx.QueryRowContext(ctx, `SELECT r.flow_key,r.flow_config_revision,`+workitemcontract.RecordWorkflowEpochForRecordSQL+`
 		FROM records r WHERE (r.tenant_id,r.project_id,r.id)=($1,$2,$3)`, tenantID, access.projectID, rootID).
 		Scan(&result.WorkflowID, &result.WorkflowRevision, &result.WorkflowEpoch); err != nil {
 		return nil, err
@@ -20,7 +20,7 @@ func loadRecordPlanNodeContainment(ctx context.Context, access planAccess, rootI
 	qRows, qErr := access.tx.QueryContext(ctx, `SELECT task.id,task.revision,
 		COALESCE(to_char(task.planned_start_date,'YYYY-MM-DD'),''),
 		COALESCE(to_char(task.planned_due_date,'YYYY-MM-DD'),'')
-		FROM records r JOIN record_node_task_bindings binding ON `+planningkit.CurrentRecordTaskNodeScopeSQL+`
+		FROM records r JOIN record_node_task_bindings binding ON `+planningcontract.CurrentRecordTaskNodeScopeSQL+`
 		JOIN records task ON (task.tenant_id,task.project_id,task.id)=(binding.tenant_id,binding.project_id,binding.task_id)
 		WHERE (r.tenant_id,r.project_id,r.id,binding.owner_node_id)=($1,$2,$3,$4)
 		AND task.archived_at IS NULL AND `+authzsql.RowVisible(authzsql.Table("task"), authzsql.Param(5), authzsql.Param(6), authzsql.NotDeleted)+`
@@ -41,7 +41,7 @@ func planRecordNodeContainment(ctx context.Context, calendar TenantWorkCalendar,
 	rowID string, tasks []recordPlanNodeContainmentTask) ([]RecordPlanScheduleItem, error) {
 	row, found := rows[rowID]
 	if !found || row.Kind != "node" {
-		return nil, planningkit.RecordNodeTaskNotFound()
+		return nil, planningcontract.RecordNodeTaskNotFound()
 	}
 	if row.IsMilestone {
 		return nil, invalid("invalid_record_milestone_schedule", "请在计划表编辑里程碑截止日")

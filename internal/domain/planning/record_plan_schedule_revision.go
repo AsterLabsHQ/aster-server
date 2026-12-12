@@ -6,7 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 
-	"ones.local/backend/internal/planningkit"
+	"ones.local/backend/internal/contracts/planningcontract"
 )
 
 // Both the ordinary plan and the scheduling scope use this projection. Hash
@@ -64,7 +64,7 @@ func (access planAccess) projectScheduleRevisions(ctx context.Context, rootID st
 	for i, row := range rows {
 		if row.Kind == "task" || row.Kind == "node" {
 			digest := sha256.Sum256([]byte(prefix + row.ID))
-			rows[i].ScheduleRevision = planningkit.ScheduleRevision(hex.EncodeToString(digest[:]))
+			rows[i].ScheduleRevision = planningcontract.ScheduleRevision(hex.EncodeToString(digest[:]))
 		}
 	}
 	return nil

@@ -14,12 +14,12 @@ import (
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 
 	"ones.local/backend/internal/api"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	queryworkitem "ones.local/backend/internal/app/query/workitem"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	domainidentity "ones.local/backend/internal/domain/identity"
 	domain "ones.local/backend/internal/domain/openplatform"
-	queryworkitem "ones.local/backend/internal/query/workitem"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/kernel/configmodel"
+	"ones.local/backend/internal/tools/testworld"
 )
 
 func TestCrossProjectRecordQueryHTTP200ProjectsOnPostgres(t *testing.T) {
@@ -87,7 +87,7 @@ func TestCrossProjectRecordQueryHTTP200ProjectsOnPostgres(t *testing.T) {
 		if i == projectCount {
 			rank = 0
 		}
-		item, err := createAPITestRecord(t, newWorkItemTestService(db), ctx, admin, project.ID, workitemkit.CreateWorkItemInput{
+		item, err := createAPITestRecord(t, newWorkItemTestService(db), ctx, admin, project.ID, workitemcontract.CreateWorkItemInput{
 			TypeID: typeID, Title: fmt.Sprintf("发布容量验收 %03d", rank), Values: map[string]json.RawMessage{
 				"state-scale": json.RawMessage(`"done-scale"`), rankFieldID: json.RawMessage(strconv.Itoa(rank)),
 			},

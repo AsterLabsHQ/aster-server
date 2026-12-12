@@ -8,10 +8,10 @@ import (
 	"testing"
 
 	workitemapi "ones.local/backend/internal/api/workitem"
+	"ones.local/backend/internal/contracts/viewscontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	domainworkitem "ones.local/backend/internal/domain/workitem"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/viewskit"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
 )
 
 type lifecycleTestStore struct {
@@ -19,9 +19,9 @@ type lifecycleTestStore struct {
 	actor    testworld.Actor
 	project  string
 	record   string
-	revision workitemkit.WorkItemRevision
+	revision workitemcontract.WorkItemRevision
 	archived bool
-	query    viewskit.RecordPageQuery
+	query    viewscontract.RecordPageQuery
 }
 
 func (s *lifecycleTestStore) ArchivedRecords(_ context.Context, actor domainworkitem.Actor, project string, query domainworkitem.RecordPageQuery) (domainworkitem.ArchivedRecordPage, error) {
@@ -29,7 +29,7 @@ func (s *lifecycleTestStore) ArchivedRecords(_ context.Context, actor domainwork
 	return domainworkitem.ArchivedRecordPage{NextCursor: "next-page"}, nil
 }
 
-func (s *lifecycleTestStore) SetRecordArchived(_ context.Context, actor domainworkitem.Actor, project, record string, revision workitemkit.WorkItemRevision, archived bool) (domainworkitem.Record, error) {
+func (s *lifecycleTestStore) SetRecordArchived(_ context.Context, actor domainworkitem.Actor, project, record string, revision workitemcontract.WorkItemRevision, archived bool) (domainworkitem.Record, error) {
 	s.actor, s.project, s.record = workItemActorPrincipal(actor), project, record
 	s.revision, s.archived = revision, archived
 	return domainworkitem.Record{ID: record, WorkItemRevision: "4444444444444444444444444444444444444444444444444444444444444444"}, nil

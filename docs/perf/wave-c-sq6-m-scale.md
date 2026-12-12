@@ -94,7 +94,7 @@ ALTER DATABASE ones_bench_sq6_seed ALLOW_CONNECTIONS false;
 CREATE DATABASE ones_bench TEMPLATE ones_bench_sq6_seed STRATEGY FILE_COPY;
 ```
 
-2. 用固定候选 `428e76f` 构建候选程序。用 `git archive bbff862` 生成基线源码，在该目录覆盖 `cmd/ones/bench_cmd.go`、`cmd/ones/main.go`、`internal/bench/{scale,seed,sq6_fixture,sq6_mixed,sq6_delivery,sq6_reconcile}.go` 和 `internal/domain/openplatform/webhook_delivery_worker.go`，分别执行 `go build -mod=readonly ./cmd/ones`。基线程序在归档目录运行，设置 `ONES_BENCH_COMMIT=bbff862`。对两个程序使用相同的 Go 1.26.12 工具链、`GOMAXPROCS=4` 及数据库连接环境。
+2. 用固定候选 `428e76f` 构建候选程序。用 `git archive bbff862` 生成基线源码，在该目录覆盖 `cmd/ones/bench_cmd.go`、`cmd/ones/main.go`、`internal/tools/bench/{scale,seed,sq6_fixture,sq6_mixed,sq6_delivery,sq6_reconcile}.go` 和 `internal/domain/openplatform/webhook_delivery_worker.go`，分别执行 `go build -mod=readonly ./cmd/ones`。基线程序在归档目录运行，设置 `ONES_BENCH_COMMIT=bbff862`。对两个程序使用相同的 Go 1.26.12 工具链、`GOMAXPROCS=4` 及数据库连接环境。
 3. 每轮在专用 PostgreSQL 容器删除上轮的可写 `ones_bench` 克隆，再从封存库恢复。每个二进制分别执行两个命令，两个二进制的前台负载均为 60 秒，排空上限均为 30 分钟。
 
 ```sh

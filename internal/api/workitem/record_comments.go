@@ -12,8 +12,8 @@ import (
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 	"github.com/google/uuid"
 
+	"ones.local/backend/internal/contracts/workitemcontract"
 	domain "ones.local/backend/internal/domain/workitem"
-	"ones.local/backend/internal/workitemkit"
 )
 
 // A decoded character can take up to six bytes in escaped JSON.
@@ -61,7 +61,7 @@ func (h *Handler) CreateRecordComment(ctx kratoshttp.Context, actor domain.Actor
 	if !ok || !h.normalizeRecordCommentBody(ctx, &input.Body) {
 		return nil
 	}
-	if err := workitemkit.ValidateRecordCommentMentionIDs(actor.MemberID(), input.MentionMemberIDs); err != nil {
+	if err := workitemcontract.ValidateRecordCommentMentionIDs(actor.MemberID(), input.MentionMemberIDs); err != nil {
 		return h.hooks.HandleError(ctx, actor.RequestID, err)
 	}
 	key, ok := h.hooks.ReadIdempotencyKey(ctx)
@@ -93,7 +93,7 @@ func (h *Handler) UpdateRecordComment(ctx kratoshttp.Context, actor domain.Actor
 	if input.Revision < 1 {
 		return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_revision", "supply the current comment revision")
 	}
-	if err := workitemkit.ValidateRecordCommentMentionIDs(actor.MemberID(), input.MentionMemberIDs); err != nil {
+	if err := workitemcontract.ValidateRecordCommentMentionIDs(actor.MemberID(), input.MentionMemberIDs); err != nil {
 		return h.hooks.HandleError(ctx, actor.RequestID, err)
 	}
 	if ok, err := h.requireService(ctx, actor); !ok {
@@ -157,9 +157,9 @@ func (h *Handler) validateRecordCommentJSON(raw []byte, properties ...string) er
 
 func (h *Handler) normalizeRecordCommentBody(ctx kratoshttp.Context, body *string) bool {
 	*body = strings.TrimSpace(*body)
-	if len(*body) == 0 || len(*body) > workitemkit.MaxRecordCommentBodyBytes || strings.ContainsRune(*body, 0) {
+	if len(*body) == 0 || len(*body) > workitemcontract.MaxRecordCommentBodyBytes || strings.ContainsRune(*body, 0) {
 		_ = h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_record_comment_body",
-			fmt.Sprintf("supply 1 to %d UTF-8 bytes of comment text without NUL", workitemkit.MaxRecordCommentBodyBytes))
+			fmt.Sprintf("supply 1 to %d UTF-8 bytes of comment text without NUL", workitemcontract.MaxRecordCommentBodyBytes))
 		return false
 	}
 	return true

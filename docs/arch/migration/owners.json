@@ -1,0 +1,2801 @@
+{
+  "functions": [
+    {
+      "Name": "advance_record_node_attempt_stamps",
+      "Signature": "advance_record_node_attempt_stamps()",
+      "Owner": "workitem",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:1074",
+      "Language": "plpgsql",
+      "DefinitionSHA256": "ee7061fc43021076df77f53ad53da084d6c3438755b40391f7522ca61ebf9018",
+      "Reads": null,
+      "Calls": [
+        "record_node_attempt_shared_facts"
+      ],
+      "Writes": null,
+      "TransitiveWrites": null,
+      "MutatesNew": true,
+      "Dynamic": null
+    },
+    {
+      "Name": "advance_record_node_lifecycle_stamp",
+      "Signature": "advance_record_node_lifecycle_stamp()",
+      "Owner": "workitem",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:1124",
+      "Language": "plpgsql",
+      "DefinitionSHA256": "a166ce75ed93c62b77d91b0e06189adb360e9b248f5f3133aca5eb9ef425f8ee",
+      "Reads": null,
+      "Calls": null,
+      "Writes": null,
+      "TransitiveWrites": null,
+      "MutatesNew": true,
+      "Dynamic": null
+    },
+    {
+      "Name": "advance_record_node_roster_stamp",
+      "Signature": "advance_record_node_roster_stamp()",
+      "Owner": "workitem",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:1102",
+      "Language": "plpgsql",
+      "DefinitionSHA256": "03ba6ef15dfc42e7f416b7115ce45eb83d4e7f1503a8e6cabcd101379d420240",
+      "Reads": [
+        "records"
+      ],
+      "Calls": null,
+      "Writes": [
+        {
+          "Operation": "insert",
+          "Table": "record_node_roster_stamps",
+          "Line": 1114
+        }
+      ],
+      "TransitiveWrites": [
+        "record_node_roster_stamps"
+      ],
+      "MutatesNew": false,
+      "Dynamic": null
+    },
+    {
+      "Name": "audit_user_account_lifecycle",
+      "Signature": "audit_user_account_lifecycle()",
+      "Owner": "identity",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:1265",
+      "Language": "plpgsql",
+      "DefinitionSHA256": "241a02a072be57eaa59c3d0ae7dc7c31d7715d62b1f5bca4e8bff541057adeb7",
+      "Reads": [
+        "tenant_members"
+      ],
+      "Calls": null,
+      "Writes": [
+        {
+          "Operation": "insert",
+          "Table": "user_account_audit_events",
+          "Line": 1277
+        },
+        {
+          "Operation": "insert",
+          "Table": "user_account_audit_events",
+          "Line": 1280
+        }
+      ],
+      "TransitiveWrites": [
+        "user_account_audit_events"
+      ],
+      "MutatesNew": false,
+      "Dynamic": null
+    },
+    {
+      "Name": "automation_active_node_dwell_opened_at",
+      "Signature": "automation_active_node_dwell_opened_at(snapshot jsonb)",
+      "Owner": "automation",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:6",
+      "Language": "sql",
+      "DefinitionSHA256": "ac40701f363fedf5df2015e4ffffe6163820dad02b4d02b0b72c926c019c048a",
+      "Reads": null,
+      "Calls": null,
+      "Writes": null,
+      "TransitiveWrites": null,
+      "MutatesNew": false,
+      "Dynamic": null
+    },
+    {
+      "Name": "automation_collection_occurrence",
+      "Signature": "automation_collection_occurrence(schedule jsonb , active_since timestamp with time zone , observed_at timestamp with time zone , last_date date , upcoming boolean)",
+      "Owner": "automation",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:18",
+      "Language": "plpgsql",
+      "DefinitionSHA256": "fb3faf05fd9753210a0ad7284af96bdc6e8eed10a78068fdd5b73a56c4f765bb",
+      "Reads": null,
+      "Calls": null,
+      "Writes": null,
+      "TransitiveWrites": null,
+      "MutatesNew": false,
+      "Dynamic": null
+    },
+    {
+      "Name": "automation_extract_iso_date_attributes",
+      "Signature": "automation_extract_iso_date_attributes(attributes jsonb)",
+      "Owner": "automation",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:109",
+      "Language": "sql",
+      "DefinitionSHA256": "ab2e6ceb67c3cfdc5912398929c0b84aedd5a7e7750d8c89bc9bb441e96023b8",
+      "Reads": null,
+      "Calls": null,
+      "Writes": null,
+      "TransitiveWrites": null,
+      "MutatesNew": false,
+      "Dynamic": null
+    },
+    {
+      "Name": "automation_extract_node_plan_dates",
+      "Signature": "automation_extract_node_plan_dates(node_schedules jsonb)",
+      "Owner": "automation",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:127",
+      "Language": "sql",
+      "DefinitionSHA256": "b2b39fdf2687fd2385ce8ad8419601203093fdcc9c01b6dd466f9bc2ac8acaea",
+      "Reads": null,
+      "Calls": [
+        "automation_extract_iso_date_attributes"
+      ],
+      "Writes": null,
+      "TransitiveWrites": null,
+      "MutatesNew": false,
+      "Dynamic": null
+    },
+    {
+      "Name": "capture_cross_space_event_authorizations",
+      "Signature": "capture_cross_space_event_authorizations(scope_tenant text , outbox_event_id text , source_project text , target_project text)",
+      "Owner": "crossspace",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:151",
+      "Language": "sql",
+      "DefinitionSHA256": "47c0032aa1631492160931c641db1f492cd0bbdc1bf1b7eb623c78cacc6ce574",
+      "Reads": [
+        "application_installations",
+        "application_project_grants"
+      ],
+      "Calls": null,
+      "Writes": [
+        {
+          "Operation": "update",
+          "Table": "event_outbox",
+          "Line": 155
+        },
+        {
+          "Operation": "insert",
+          "Table": "cross_space_event_authorizations",
+          "Line": 165
+        }
+      ],
+      "TransitiveWrites": [
+        "cross_space_event_authorizations",
+        "event_outbox"
+      ],
+      "MutatesNew": false,
+      "Dynamic": null
+    },
+    {
+      "Name": "check_cross_space_link_project_endpoints",
+      "Signature": "check_cross_space_link_project_endpoints()",
+      "Owner": "crossspace",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:176",
+      "Language": "plpgsql",
+      "DefinitionSHA256": "06c5e5ad57ff83581feda53bf0db3760c48a5c1b051e48c9a3796a2f37342e57",
+      "Reads": [
+        "cross_space_relations"
+      ],
+      "Calls": null,
+      "Writes": null,
+      "TransitiveWrites": null,
+      "MutatesNew": false,
+      "Dynamic": null
+    },
+    {
+      "Name": "cross_space_candidate_field_condition_result",
+      "Signature": "cross_space_candidate_field_condition_result(condition jsonb , record_tenant text , record_project text , record_type text , record_values jsonb)",
+      "Owner": "crossspace",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:191",
+      "Language": "sql",
+      "DefinitionSHA256": "c38469a0e1c70e30559b5ccb859f2427ebade93422dc40948b933dfb78c84926",
+      "Reads": [
+        "field_defs",
+        "field_options"
+      ],
+      "Calls": [
+        "project_public_field_allows"
+      ],
+      "Writes": null,
+      "TransitiveWrites": null,
+      "MutatesNew": false,
+      "Dynamic": null
+    },
+    {
+      "Name": "cross_space_candidate_path_mediators",
+      "Signature": "cross_space_candidate_path_mediators(path_tenant text , hop_id text , endpoint_project text , endpoint_record uuid , endpoint_space text , endpoint_type text , endpoint_workflow text , draft_links jsonb , fresh_endpoint boolean)",
+      "Owner": "crossspace",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:223",
+      "Language": "sql",
+      "DefinitionSHA256": "b400f015298def526e0d7d8f7fa497e545aaf92d86222e0bf3f51835a46cfc68",
+      "Reads": [
+        "cross_space_record_links",
+        "cross_space_relations",
+        "entity_types",
+        "project_cross_space_field_bindings",
+        "projects",
+        "records"
+      ],
+      "Calls": [
+        "parse_work_item_uuid"
+      ],
+      "Writes": null,
+      "TransitiveWrites": null,
+      "MutatesNew": false,
+      "Dynamic": null
+    },
+    {
+      "Name": "cross_space_candidate_scope_allows",
+      "Signature": "cross_space_candidate_scope_allows(scope jsonb , source_line text , target_status text , target_title text , target_tenant text , target_project text , target_type text , target_values jsonb)",
+      "Owner": "crossspace",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:297",
+      "Language": "sql",
+      "DefinitionSHA256": "63733bbd876ff7f90e7a195f5b10d7861e85181e53b60f18cd8a090518bf9353",
+      "Reads": null,
+      "Calls": [
+        "cross_space_candidate_field_condition_result",
+        "cross_space_candidate_scope_allows"
+      ],
+      "Writes": null,
+      "TransitiveWrites": null,
+      "MutatesNew": false,
+      "Dynamic": null
+    },
+    {
+      "Name": "cross_space_candidate_scope_allows",
+      "Signature": "cross_space_candidate_scope_allows(scope jsonb , source_line text , target_status text , target_title text , tenant text , target_project text , target_type text , target_values jsonb , source_project text , source_type text , source_values jsonb)",
+      "Owner": "crossspace",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:318",
+      "Language": "sql",
+      "DefinitionSHA256": "730aae5ea03e636eeeb6765c07b0eee474d4672926bdd8829ef03dfd05d3106c",
+      "Reads": null,
+      "Calls": [
+        "cross_space_candidate_field_condition_result",
+        "cross_space_candidate_scope_allows"
+      ],
+      "Writes": null,
+      "TransitiveWrites": null,
+      "MutatesNew": false,
+      "Dynamic": null
+    },
+    {
+      "Name": "cross_space_candidate_scope_allows",
+      "Signature": "cross_space_candidate_scope_allows(scope jsonb , source_line text , target_status text , target_title text)",
+      "Owner": "crossspace",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:279",
+      "Language": "sql",
+      "DefinitionSHA256": "9c9103eea29acf1a3dcd0b2971e9c8a4f072b521b55d7324fbca3e512cfb8810",
+      "Reads": null,
+      "Calls": null,
+      "Writes": null,
+      "TransitiveWrites": null,
+      "MutatesNew": false,
+      "Dynamic": null
+    },
+    {
+      "Name": "customer_event_project_scopes_active",
+      "Signature": "customer_event_project_scopes_active(scope_tenant text , scope_project text , source_type text , event_payload jsonb)",
+      "Owner": "eventkit",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:342",
+      "Language": "sql",
+      "DefinitionSHA256": "6908c2bf257ef62d0efb994040053b710146190f9459aab77821792c06676327",
+      "Reads": [
+        "projects",
+        "spaces"
+      ],
+      "Calls": null,
+      "Writes": null,
+      "TransitiveWrites": null,
+      "MutatesNew": false,
+      "Dynamic": null
+    },
+    {
+      "Name": "enforce_account_setup_scope",
+      "Signature": "enforce_account_setup_scope()",
+      "Owner": "identity",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:6889",
+      "Language": "plpgsql",
+      "DefinitionSHA256": "d2401ebaf90f3fd4030fddefc1a89264837dfe5db8130a27d086e1f9a591e95f",
+      "Reads": [
+        "users"
+      ],
+      "Calls": null,
+      "Writes": null,
+      "TransitiveWrites": null,
+      "MutatesNew": false,
+      "Dynamic": null
+    },
+    {
+      "Name": "enforce_immutable_account_owner",
+      "Signature": "enforce_immutable_account_owner()",
+      "Owner": "identity",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:6868",
+      "Language": "plpgsql",
+      "DefinitionSHA256": "6ea6e96c9c94fa519297a9b41c74c6b3132275cdbb5407ca981cb2913258514a",
+      "Reads": null,
+      "Calls": null,
+      "Writes": null,
+      "TransitiveWrites": null,
+      "MutatesNew": false,
+      "Dynamic": null
+    },
+    {
+      "Name": "enforce_member_account_scope",
+      "Signature": "enforce_member_account_scope()",
+      "Owner": "identity",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:6877",
+      "Language": "plpgsql",
+      "DefinitionSHA256": "2cc708211affea1e8b7d9b0c7189e7ed5e96363096035386208b4f547cc71f54",
+      "Reads": [
+        "users"
+      ],
+      "Calls": null,
+      "Writes": null,
+      "TransitiveWrites": null,
+      "MutatesNew": false,
+      "Dynamic": null
+    },
+    {
+      "Name": "enqueue_cross_project_node_start_jobs",
+      "Signature": "enqueue_cross_project_node_start_jobs(source_tenant text , source_project text , source_record uuid , source_node text)",
+      "Owner": "planning",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:356",
+      "Language": "sql",
+      "DefinitionSHA256": "dbceaba2cba73735ed38aa2f8e64d0a0da36e3e0591bd5c95135a2d2255ae956",
+      "Reads": [
+        "cross_project_plan_dependencies",
+        "project_record_flows",
+        "records"
+      ],
+      "Calls": null,
+      "Writes": [
+        {
+          "Operation": "insert",
+          "Table": "cross_project_node_start_jobs",
+          "Line": 359
+        }
+      ],
+      "TransitiveWrites": [
+        "cross_project_node_start_jobs"
+      ],
+      "MutatesNew": false,
+      "Dynamic": null
+    },
+    {
+      "Name": "parse_work_item_uuid",
+      "Signature": "parse_work_item_uuid(value text)",
+      "Owner": "platform",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:382",
+      "Language": "sql",
+      "DefinitionSHA256": "56d598392ca027ab5b5a9333de33177661d97441f16352babce867b01a434a52",
+      "Reads": null,
+      "Calls": null,
+      "Writes": null,
+      "TransitiveWrites": null,
+      "MutatesNew": false,
+      "Dynamic": null
+    },
+    {
+      "Name": "permission_group_space_allows",
+      "Signature": "permission_group_space_allows(scope_tenant text , group_space text , scope_project text , scope_space text , viewer text)",
+      "Owner": "authz",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:390",
+      "Language": "sql",
+      "DefinitionSHA256": "2705e6d4cc6ac25bb15daf6e6c53a100c57e0253a72d07337d7372908c573d3d",
+      "Reads": [
+        "projects",
+        "space_effective_members"
+      ],
+      "Calls": null,
+      "Writes": null,
+      "TransitiveWrites": null,
+      "MutatesNew": false,
+      "Dynamic": null
+    },
+    {
+      "Name": "preserve_panorama_view_scope",
+      "Signature": "preserve_panorama_view_scope()",
+      "Owner": "views",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:404",
+      "Language": "plpgsql",
+      "DefinitionSHA256": "ef9d846cb938f33abf2de9fe012d1e972dd6e1daaa97dcd0a6aaebcfca4b16b3",
+      "Reads": null,
+      "Calls": null,
+      "Writes": null,
+      "TransitiveWrites": null,
+      "MutatesNew": false,
+      "Dynamic": null
+    },
+    {
+      "Name": "preserve_project_view_scope",
+      "Signature": "preserve_project_view_scope()",
+      "Owner": "views",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:415",
+      "Language": "plpgsql",
+      "DefinitionSHA256": "8951a7db2873422be6b99827e1a86269bc831de94d013ecd2323ed3d990f9a9d",
+      "Reads": null,
+      "Calls": null,
+      "Writes": null,
+      "TransitiveWrites": null,
+      "MutatesNew": false,
+      "Dynamic": null
+    },
+    {
+      "Name": "project_configuration_audit_allows",
+      "Signature": "project_configuration_audit_allows(event_type text , resource_type text)",
+      "Owner": "definition",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:427",
+      "Language": "sql",
+      "DefinitionSHA256": "ae616fa4e5c5c8479013e19baaf69d41eb0bc6ec493fd70dc6f803c502f06188",
+      "Reads": null,
+      "Calls": null,
+      "Writes": null,
+      "TransitiveWrites": null,
+      "MutatesNew": false,
+      "Dynamic": null
+    },
+    {
+      "Name": "project_cross_space_customer_event",
+      "Signature": "project_cross_space_customer_event(scope_tenant text , scope_project text , source_type text , event_payload jsonb)",
+      "Owner": "eventkit",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:502",
+      "Language": "sql",
+      "DefinitionSHA256": "9545d6bd493cd95e590c59d2115417df73feefa1a2878ce93bf795e2bf5cd9e8",
+      "Reads": [
+        "cross_space_relations",
+        "entity_types",
+        "projects",
+        "records"
+      ],
+      "Calls": [
+        "parse_work_item_uuid",
+        "project_public_record_allows"
+      ],
+      "Writes": null,
+      "TransitiveWrites": null,
+      "MutatesNew": false,
+      "Dynamic": null
+    },
+    {
+      "Name": "project_customer_event",
+      "Signature": "project_customer_event(scope_tenant text , scope_project text , source_type text , event_payload jsonb)",
+      "Owner": "eventkit",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:552",
+      "Language": "sql",
+      "DefinitionSHA256": "2c47aef06a1712351285f282f1f1e8e5ef00d17af2664763c30ffa0719aab9bd",
+      "Reads": null,
+      "Calls": [
+        "project_cross_space_customer_event",
+        "project_customer_record_import_event",
+        "project_customer_record_recycle_event",
+        "project_customer_review_element_event",
+        "project_customer_review_issue_event",
+        "project_customer_single_project_event"
+      ],
+      "Writes": null,
+      "TransitiveWrites": null,
+      "MutatesNew": false,
+      "Dynamic": null
+    },
+    {
+      "Name": "project_customer_non_link_event",
+      "Signature": "project_customer_non_link_event(scope_tenant text , scope_project text , source_type text , event_payload jsonb)",
+      "Owner": "eventkit",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:568",
+      "Language": "sql",
+      "DefinitionSHA256": "008f741d90a10698e04729bcbae02ba5a1721d720d97deb986700685bd94de7b",
+      "Reads": [
+        "project_config_revisions"
+      ],
+      "Calls": [
+        "project_customer_work_item_event"
+      ],
+      "Writes": null,
+      "TransitiveWrites": null,
+      "MutatesNew": false,
+      "Dynamic": null
+    },
+    {
+      "Name": "project_customer_record_import_event",
+      "Signature": "project_customer_record_import_event(scope_tenant text , scope_project text , event_payload jsonb)",
+      "Owner": "eventkit",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:699",
+      "Language": "sql",
+      "DefinitionSHA256": "c61deb7a0ffa80d928f0bf8600b660b933b6d1497e29c42e2d0f30859a0fed13",
+      "Reads": [
+        "entity_types",
+        "record_import_sessions"
+      ],
+      "Calls": [
+        "parse_work_item_uuid",
+        "project_public_record_type_allows"
+      ],
+      "Writes": null,
+      "TransitiveWrites": null,
+      "MutatesNew": false,
+      "Dynamic": null
+    },
+    {
+      "Name": "project_customer_record_recycle_event",
+      "Signature": "project_customer_record_recycle_event(scope_tenant text , scope_project text , source_type text , event_payload jsonb , capturing boolean)",
+      "Owner": "eventkit",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:590",
+      "Language": "sql",
+      "DefinitionSHA256": "2b1e8b6f7a9e0c9257ae086119f05740bda34d0f0e573f5b5485a01a27518152",
+      "Reads": [
+        "entity_types",
+        "records"
+      ],
+      "Calls": [
+        "parse_work_item_uuid",
+        "project_public_record_allows"
+      ],
+      "Writes": null,
+      "TransitiveWrites": null,
+      "MutatesNew": false,
+      "Dynamic": null
+    },
+    {
+      "Name": "project_customer_review_element_event",
+      "Signature": "project_customer_review_element_event(scope_tenant text , scope_project text , source_type text , event_payload jsonb)",
+      "Owner": "eventkit",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:615",
+      "Language": "sql",
+      "DefinitionSHA256": "da1464f5d2a2dd5376f4f717d6d9c9f2277300889ce650d8179837cecf5ede43",
+      "Reads": [
+        "entity_types",
+        "project_record_flows",
+        "record_plan_generated_deliverables",
+        "records"
+      ],
+      "Calls": [
+        "parse_work_item_uuid",
+        "project_public_record_allows"
+      ],
+      "Writes": null,
+      "TransitiveWrites": null,
+      "MutatesNew": false,
+      "Dynamic": null
+    },
+    {
+      "Name": "project_customer_review_issue_event",
+      "Signature": "project_customer_review_issue_event(scope_tenant text , scope_project text , event_payload jsonb)",
+      "Owner": "eventkit",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:658",
+      "Language": "sql",
+      "DefinitionSHA256": "425e4e1539aeac72b5dab0ce992da7c51c7ba39fcfc3152ca71c839f6a90ae6a",
+      "Reads": [
+        "entity_types",
+        "project_record_flows",
+        "record_review_issues",
+        "records"
+      ],
+      "Calls": [
+        "parse_work_item_uuid",
+        "project_public_record_allows"
+      ],
+      "Writes": null,
+      "TransitiveWrites": null,
+      "MutatesNew": false,
+      "Dynamic": null
+    },
+    {
+      "Name": "project_customer_single_project_event",
+      "Signature": "project_customer_single_project_event(scope_tenant text , scope_project text , source_type text , event_payload jsonb)",
+      "Owner": "eventkit",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:722",
+      "Language": "sql",
+      "DefinitionSHA256": "d3a942ef6a1541fb296ace1ecef61d6acc33d30e2bec5961ea93dd375f75e6e7",
+      "Reads": [
+        "entity_types",
+        "field_defs",
+        "records",
+        "relation_defs"
+      ],
+      "Calls": [
+        "parse_work_item_uuid",
+        "project_customer_non_link_event",
+        "project_public_field_allows",
+        "project_public_record_allows"
+      ],
+      "Writes": null,
+      "TransitiveWrites": null,
+      "MutatesNew": false,
+      "Dynamic": null
+    },
+    {
+      "Name": "project_customer_work_item_event",
+      "Signature": "project_customer_work_item_event(scope_tenant text , scope_project text , source_type text , event_payload jsonb)",
+      "Owner": "eventkit",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:760",
+      "Language": "sql",
+      "DefinitionSHA256": "300c51c95b838004373f82846d9534dfa5317b1cb4035985b784ce01ddcbbdfc",
+      "Reads": [
+        "entity_types",
+        "field_defs",
+        "records"
+      ],
+      "Calls": [
+        "parse_work_item_uuid",
+        "project_public_field_allows",
+        "project_public_record_allows"
+      ],
+      "Writes": null,
+      "TransitiveWrites": null,
+      "MutatesNew": false,
+      "Dynamic": null
+    },
+    {
+      "Name": "project_public_field_allows",
+      "Signature": "project_public_field_allows(read_role_ids text [ ] , read_group_ids text [ ])",
+      "Owner": "authz",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:496",
+      "Language": "sql",
+      "DefinitionSHA256": "3b2f6edc63ad48e61efb1857b54ac6abf613d0656576c4c631ce36a255a44dc8",
+      "Reads": null,
+      "Calls": null,
+      "Writes": null,
+      "TransitiveWrites": null,
+      "MutatesNew": false,
+      "Dynamic": null
+    },
+    {
+      "Name": "project_public_record_allows",
+      "Signature": "project_public_record_allows(scope_tenant text , scope_project text , scope_record_id uuid , creator text , attributes jsonb , type_visibility text , type_read_group_ids text [ ] , audience_rules jsonb)",
+      "Owner": "authz",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:488",
+      "Language": "sql",
+      "DefinitionSHA256": "e481b7a8230d0ac19cd37ccdd4b6f70f46a37b29f74e5f18eccd5326ac80cd1a",
+      "Reads": null,
+      "Calls": [
+        "project_public_record_type_allows",
+        "project_record_audience_allows"
+      ],
+      "Writes": null,
+      "TransitiveWrites": null,
+      "MutatesNew": false,
+      "Dynamic": null
+    },
+    {
+      "Name": "project_public_record_type_allows",
+      "Signature": "project_public_record_type_allows(type_visibility text , type_read_group_ids text [ ])",
+      "Owner": "authz",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:482",
+      "Language": "sql",
+      "DefinitionSHA256": "e692584b68a5f45a583b0593c5a8560f44587ce7402bef6b68ca3768d595df8d",
+      "Reads": null,
+      "Calls": null,
+      "Writes": null,
+      "TransitiveWrites": null,
+      "MutatesNew": false,
+      "Dynamic": null
+    },
+    {
+      "Name": "project_record_audience_allows",
+      "Signature": "project_record_audience_allows(scope_tenant text , scope_project text , record_id uuid , creator text , attributes jsonb , audience_rules jsonb , viewer text)",
+      "Owner": "authz",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:798",
+      "Language": "sql",
+      "DefinitionSHA256": "5f7b00e1fe18c31cc2e551403634a41331375cbc3a1a898a2a2999bb4ae27b66",
+      "Reads": null,
+      "Calls": [
+        "project_record_audience_path_allows"
+      ],
+      "Writes": null,
+      "TransitiveWrites": null,
+      "MutatesNew": false,
+      "Dynamic": null
+    },
+    {
+      "Name": "project_record_audience_path_allows",
+      "Signature": "project_record_audience_path_allows(scope_tenant text , scope_project text , scope_record_id uuid , creator text , scope_attributes jsonb , audience_rules jsonb , viewer text , ancestry uuid [ ])",
+      "Owner": "authz",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:805",
+      "Language": "sql",
+      "DefinitionSHA256": "9e7a0940d18c89fedd567c02612ba60ff65c3973b7ae0bd664fe36d258051a0e",
+      "Reads": null,
+      "Calls": [
+        "project_record_audience_path_allows_with_candidate"
+      ],
+      "Writes": null,
+      "TransitiveWrites": null,
+      "MutatesNew": false,
+      "Dynamic": null
+    },
+    {
+      "Name": "project_record_audience_path_allows_with_candidate",
+      "Signature": "project_record_audience_path_allows_with_candidate(scope_tenant text , scope_project text , scope_record_id uuid , creator text , scope_attributes jsonb , audience_rules jsonb , viewer text , ancestry uuid [ ] , candidate_is_participant boolean , candidate_assignee_ids text [ ] , candidate_role_assignments jsonb)",
+      "Owner": "authz",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:812",
+      "Language": "plpgsql",
+      "DefinitionSHA256": "7cf4fa29c5f80e04be110e55dc81c9ac355a4760ca06881181f02d5474bf8004",
+      "Reads": [
+        "entity_types",
+        "record_links",
+        "record_role_assignments",
+        "records",
+        "relation_defs",
+        "tenant_members",
+        "tenant_permission_group_effective_members",
+        "tenant_permission_groups"
+      ],
+      "Calls": [
+        "permission_group_space_allows",
+        "project_record_audience_path_allows",
+        "project_record_is_participant",
+        "project_record_manager_audience_allows",
+        "project_record_visibility_rule_matches"
+      ],
+      "Writes": null,
+      "TransitiveWrites": null,
+      "MutatesNew": false,
+      "Dynamic": null
+    },
+    {
+      "Name": "project_record_is_participant",
+      "Signature": "project_record_is_participant(scope_tenant text , scope_project text , scope_record_id uuid , creator text , viewer text)",
+      "Owner": "authz",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:928",
+      "Language": "sql",
+      "DefinitionSHA256": "86ba18f98cecd003fa6ad8b8dcc7e29d22602cebc3ba3fa29bdf688a00800c40",
+      "Reads": [
+        "record_assignees",
+        "record_role_assignments"
+      ],
+      "Calls": null,
+      "Writes": null,
+      "TransitiveWrites": null,
+      "MutatesNew": false,
+      "Dynamic": null
+    },
+    {
+      "Name": "project_record_manager_audience_allows",
+      "Signature": "project_record_manager_audience_allows(scope_tenant text , scope_project text , scope_record_id uuid , creator text , viewer text , selectors jsonb , candidate_assignee_ids text [ ] , candidate_role_assignments jsonb)",
+      "Owner": "authz",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:940",
+      "Language": "sql",
+      "DefinitionSHA256": "40bd03a204d24b1e0f5267e347c7cb80d60b734770305ac6954084faecf485d6",
+      "Reads": [
+        "record_assignees",
+        "record_role_assignments",
+        "tenant_member_reporting_lines",
+        "tenant_members"
+      ],
+      "Calls": null,
+      "Writes": null,
+      "TransitiveWrites": null,
+      "MutatesNew": false,
+      "Dynamic": null
+    },
+    {
+      "Name": "project_record_visibility_condition",
+      "Signature": "project_record_visibility_condition(attributes jsonb , condition jsonb)",
+      "Owner": "authz",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:982",
+      "Language": "sql",
+      "DefinitionSHA256": "b79721c012e0e918e3ea332a6c1f6a0207a00f8df5c1d883849ff9782c20d5a2",
+      "Reads": null,
+      "Calls": null,
+      "Writes": null,
+      "TransitiveWrites": null,
+      "MutatesNew": false,
+      "Dynamic": null
+    },
+    {
+      "Name": "project_record_visibility_rule_matches",
+      "Signature": "project_record_visibility_rule_matches(attributes jsonb , rule jsonb)",
+      "Owner": "authz",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:996",
+      "Language": "sql",
+      "DefinitionSHA256": "350bf8e67ba3dda2847229eff1cb2b51b4457c58f1187d1195f7f9e3be9f3914",
+      "Reads": null,
+      "Calls": [
+        "project_record_visibility_condition"
+      ],
+      "Writes": null,
+      "TransitiveWrites": null,
+      "MutatesNew": false,
+      "Dynamic": null
+    },
+    {
+      "Name": "project_scope_is_active",
+      "Signature": "project_scope_is_active(scope_tenant text , scope_project text)",
+      "Owner": "authz",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:1007",
+      "Language": "sql",
+      "DefinitionSHA256": "8420482621ecc7a4a7a951b868d72cfe9cfe782e4bfe8c7cffe8cde69681ceb2",
+      "Reads": [
+        "active_projects"
+      ],
+      "Calls": null,
+      "Writes": null,
+      "TransitiveWrites": null,
+      "MutatesNew": false,
+      "Dynamic": null
+    },
+    {
+      "Name": "record_node_attempt_shared_facts",
+      "Signature": "record_node_attempt_shared_facts(value jsonb)",
+      "Owner": "workitem",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:1062",
+      "Language": "sql",
+      "DefinitionSHA256": "b209edb6a2ac94cc1188bf9fe132d78299207d7a366799b9338bb7ae0f784c05",
+      "Reads": null,
+      "Calls": null,
+      "Writes": null,
+      "TransitiveWrites": null,
+      "MutatesNew": false,
+      "Dynamic": null
+    },
+    {
+      "Name": "reject_record_collection_position_change",
+      "Signature": "reject_record_collection_position_change()",
+      "Owner": "workitem",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:1013",
+      "Language": "plpgsql",
+      "DefinitionSHA256": "d1fa2afe46a532ae9f41bddc884f7d28777677b0220cd782b39f5fe5d41a495e",
+      "Reads": null,
+      "Calls": null,
+      "Writes": null,
+      "TransitiveWrites": null,
+      "MutatesNew": false,
+      "Dynamic": null
+    },
+    {
+      "Name": "reject_record_number_series_identity_change",
+      "Signature": "reject_record_number_series_identity_change()",
+      "Owner": "workitem",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:1021",
+      "Language": "plpgsql",
+      "DefinitionSHA256": "62d9e918c9cd2407399948a21f3a64fbfaaf3edab996bec541bc358cf7a215e3",
+      "Reads": null,
+      "Calls": null,
+      "Writes": null,
+      "TransitiveWrites": null,
+      "MutatesNew": false,
+      "Dynamic": null
+    },
+    {
+      "Name": "require_personal_account",
+      "Signature": "require_personal_account()",
+      "Owner": "identity",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:6900",
+      "Language": "plpgsql",
+      "DefinitionSHA256": "4fac5c026dbb88985a199f3f8575f6dd74cd42652d9a9d9d7aaec7f58968098d",
+      "Reads": [
+        "users"
+      ],
+      "Calls": null,
+      "Writes": null,
+      "TransitiveWrites": null,
+      "MutatesNew": false,
+      "Dynamic": null
+    },
+    {
+      "Name": "revoke_credentials_for_disabled_account",
+      "Signature": "revoke_credentials_for_disabled_account()",
+      "Owner": "identity",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:1029",
+      "Language": "plpgsql",
+      "DefinitionSHA256": "4c33ba806a8522a1220cbf956afbd3138f3eca38d0daf0099e1b331ee8bf2428",
+      "Reads": [
+        "tenant_members"
+      ],
+      "Calls": null,
+      "Writes": [
+        {
+          "Operation": "update",
+          "Table": "member_sessions",
+          "Line": 1033
+        },
+        {
+          "Operation": "update",
+          "Table": "member_access_tokens",
+          "Line": 1035
+        },
+        {
+          "Operation": "update",
+          "Table": "account_sessions",
+          "Line": 1039
+        },
+        {
+          "Operation": "update",
+          "Table": "account_setups",
+          "Line": 1041
+        }
+      ],
+      "TransitiveWrites": [
+        "account_sessions",
+        "account_setups",
+        "member_access_tokens",
+        "member_sessions"
+      ],
+      "MutatesNew": false,
+      "Dynamic": null
+    },
+    {
+      "Name": "rotate_node_intent_grant_stamp",
+      "Signature": "rotate_node_intent_grant_stamp()",
+      "Owner": "authz",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:6752",
+      "Language": "plpgsql",
+      "DefinitionSHA256": "00515315b581084c9d510b39ecd13a6422dd199d2152c6658df90c743e97670b",
+      "Reads": null,
+      "Calls": null,
+      "Writes": null,
+      "TransitiveWrites": null,
+      "MutatesNew": true,
+      "Dynamic": null
+    },
+    {
+      "Name": "rotate_plan_edge_mutation_stamp",
+      "Signature": "rotate_plan_edge_mutation_stamp()",
+      "Owner": "planning",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:1792",
+      "Language": "plpgsql",
+      "DefinitionSHA256": "acb583796ad888a4907801f36e5e1cf1c4a17bd593376ca0a8955c3f3d104398",
+      "Reads": null,
+      "Calls": null,
+      "Writes": null,
+      "TransitiveWrites": null,
+      "MutatesNew": true,
+      "Dynamic": null
+    },
+    {
+      "Name": "set_core_entity_updated_at",
+      "Signature": "set_core_entity_updated_at()",
+      "Owner": "platform",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:1047",
+      "Language": "plpgsql",
+      "DefinitionSHA256": "30d23904e351b79f3e94403c63fe1735c1f2cab386cdbeb8d4971c2daed164b2",
+      "Reads": null,
+      "Calls": null,
+      "Writes": null,
+      "TransitiveWrites": null,
+      "MutatesNew": true,
+      "Dynamic": null
+    },
+    {
+      "Name": "set_project_template_draft_updated_at",
+      "Signature": "set_project_template_draft_updated_at()",
+      "Owner": "definition",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:1202",
+      "Language": "plpgsql",
+      "DefinitionSHA256": "6989cdae7c504bdbd955559ea47c137f57ab029975f6dac54d386319da4e6315",
+      "Reads": null,
+      "Calls": null,
+      "Writes": null,
+      "TransitiveWrites": null,
+      "MutatesNew": true,
+      "Dynamic": null
+    },
+    {
+      "Name": "set_tenant_member_updated_at",
+      "Signature": "set_tenant_member_updated_at()",
+      "Owner": "identity",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:1211",
+      "Language": "plpgsql",
+      "DefinitionSHA256": "be0d26496a9644ee8fcaafdca94841ad228c50aa85149c08aaeca702f03490ca",
+      "Reads": null,
+      "Calls": null,
+      "Writes": null,
+      "TransitiveWrites": null,
+      "MutatesNew": true,
+      "Dynamic": null
+    },
+    {
+      "Name": "set_tenant_profile_updated_at",
+      "Signature": "set_tenant_profile_updated_at()",
+      "Owner": "identity",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:1229",
+      "Language": "plpgsql",
+      "DefinitionSHA256": "2e03f41ccca15f9a35420946d873cfc449bae39b382deb20434b9c4d9f14fd49",
+      "Reads": null,
+      "Calls": null,
+      "Writes": null,
+      "TransitiveWrites": null,
+      "MutatesNew": true,
+      "Dynamic": null
+    },
+    {
+      "Name": "set_user_profile_updated_at",
+      "Signature": "set_user_profile_updated_at()",
+      "Owner": "identity",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:1238",
+      "Language": "plpgsql",
+      "DefinitionSHA256": "2726d0242db646c18867bb63ebbdfc1a2aba3598fe25bbc4d802fc9242d4151e",
+      "Reads": null,
+      "Calls": null,
+      "Writes": null,
+      "TransitiveWrites": null,
+      "MutatesNew": true,
+      "Dynamic": null
+    },
+    {
+      "Name": "space_audit_actor_is_local",
+      "Signature": "space_audit_actor_is_local(details jsonb)",
+      "Owner": "definition",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:1313",
+      "Language": "sql",
+      "DefinitionSHA256": "7ef7a43033cf97fdbcdc6224b6a3fcddf1ac226fae90ee5fcdc244d4145f7977",
+      "Reads": null,
+      "Calls": null,
+      "Writes": null,
+      "TransitiveWrites": null,
+      "MutatesNew": false,
+      "Dynamic": null
+    },
+    {
+      "Name": "subscription_customer_event",
+      "Signature": "subscription_customer_event(scope_tenant text , scope_project text , source_type text , event_payload jsonb , consumer_installation text)",
+      "Owner": "eventkit",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:1288",
+      "Language": "sql",
+      "DefinitionSHA256": "3e6042f983a4f7ae75e2e9765e4dbce4dcdd1752b9c6317fe3160041d8f7d862",
+      "Reads": [
+        "application_installations",
+        "application_project_grants",
+        "cross_space_event_authorizations",
+        "event_outbox"
+      ],
+      "Calls": [
+        "customer_event_project_scopes_active",
+        "project_customer_event"
+      ],
+      "Writes": null,
+      "TransitiveWrites": null,
+      "MutatesNew": false,
+      "Dynamic": null
+    },
+    {
+      "Name": "sync_record_assignment_clock",
+      "Signature": "sync_record_assignment_clock()",
+      "Owner": "workitem",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:1177",
+      "Language": "plpgsql",
+      "DefinitionSHA256": "aaf58b330ffd7478f52c48579c8d66a9c235335dbcf1d403e44273ef6a41c00e",
+      "Reads": [
+        "records"
+      ],
+      "Calls": null,
+      "Writes": [
+        {
+          "Operation": "insert",
+          "Table": "record_assignment_clocks",
+          "Line": 1193
+        }
+      ],
+      "TransitiveWrites": [
+        "record_assignment_clocks"
+      ],
+      "MutatesNew": false,
+      "Dynamic": null
+    },
+    {
+      "Name": "sync_record_field_clocks",
+      "Signature": "sync_record_field_clocks()",
+      "Owner": "workitem",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:1148",
+      "Language": "plpgsql",
+      "DefinitionSHA256": "7b6eb9a15fe44435909eeaf252189352c5fb9ebab2a9185f995720bbb1af405a",
+      "Reads": null,
+      "Calls": null,
+      "Writes": [
+        {
+          "Operation": "insert",
+          "Table": "record_field_clocks",
+          "Line": 1163
+        }
+      ],
+      "TransitiveWrites": [
+        "record_field_clocks"
+      ],
+      "MutatesNew": false,
+      "Dynamic": null
+    },
+    {
+      "Name": "touch_record_header_clock",
+      "Signature": "touch_record_header_clock()",
+      "Owner": "workitem",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:1133",
+      "Language": "plpgsql",
+      "DefinitionSHA256": "6a3c9f03c2902ff5ec8736631e65b4b67d1fb6b97fbaf780fe07ec8d2073d579",
+      "Reads": null,
+      "Calls": null,
+      "Writes": null,
+      "TransitiveWrites": null,
+      "MutatesNew": true,
+      "Dynamic": null
+    }
+  ],
+  "tables": [
+    {
+      "Name": "account_contacts",
+      "Owner": "identity",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:3931"
+    },
+    {
+      "Name": "account_credential_audit_events",
+      "Owner": "identity",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:3922"
+    },
+    {
+      "Name": "account_passwords",
+      "Owner": "identity",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:3944"
+    },
+    {
+      "Name": "account_sessions",
+      "Owner": "identity",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:3970"
+    },
+    {
+      "Name": "account_setups",
+      "Owner": "identity",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:3954"
+    },
+    {
+      "Name": "agent_attempts",
+      "Owner": "agent",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:7171"
+    },
+    {
+      "Name": "agent_audits",
+      "Owner": "agent",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:7085"
+    },
+    {
+      "Name": "agent_configs",
+      "Owner": "agent",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:7040"
+    },
+    {
+      "Name": "agent_limits",
+      "Owner": "agent",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:7016"
+    },
+    {
+      "Name": "agent_questions",
+      "Owner": "agent",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:7208"
+    },
+    {
+      "Name": "agent_receipts",
+      "Owner": "agent",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:7073"
+    },
+    {
+      "Name": "agent_run_activities",
+      "Owner": "agent",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:7155"
+    },
+    {
+      "Name": "agent_runs",
+      "Owner": "agent",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:7098"
+    },
+    {
+      "Name": "agent_runtimes",
+      "Owner": "agent",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:7023"
+    },
+    {
+      "Name": "agent_usage",
+      "Owner": "agent",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:7227"
+    },
+    {
+      "Name": "agents",
+      "Owner": "agent",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:7060"
+    },
+    {
+      "Name": "application_access_tokens",
+      "Owner": "openplatform",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:1432"
+    },
+    {
+      "Name": "application_installations",
+      "Owner": "openplatform",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:1444"
+    },
+    {
+      "Name": "application_management_audit",
+      "Owner": "openplatform",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:1458"
+    },
+    {
+      "Name": "application_project_grants",
+      "Owner": "openplatform",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:1481"
+    },
+    {
+      "Name": "applications",
+      "Owner": "openplatform",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:1499"
+    },
+    {
+      "Name": "audit_events",
+      "Owner": "eventkit",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:1511"
+    },
+    {
+      "Name": "automation_collection_batches",
+      "Owner": "automation",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:1554"
+    },
+    {
+      "Name": "automation_deadline_occurrences",
+      "Owner": "automation",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:1584"
+    },
+    {
+      "Name": "automation_deadline_series",
+      "Owner": "automation",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:1597"
+    },
+    {
+      "Name": "automation_dwell_occurrences",
+      "Owner": "automation",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:1611"
+    },
+    {
+      "Name": "automation_record_date_values",
+      "Owner": "automation",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:1624"
+    },
+    {
+      "Name": "automation_record_node_dates",
+      "Owner": "automation",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:1634"
+    },
+    {
+      "Name": "automation_rule_progress",
+      "Owner": "automation",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:1651"
+    },
+    {
+      "Name": "automation_rule_revisions",
+      "Owner": "automation",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:1660"
+    },
+    {
+      "Name": "automation_rules",
+      "Owner": "automation",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:1707"
+    },
+    {
+      "Name": "automation_runs",
+      "Owner": "automation",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:1719"
+    },
+    {
+      "Name": "automation_template_activations",
+      "Owner": "automation",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:1762"
+    },
+    {
+      "Name": "background_job_leases",
+      "Owner": "platform",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:6775"
+    },
+    {
+      "Name": "cross_project_node_start_jobs",
+      "Owner": "planning",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:1773"
+    },
+    {
+      "Name": "cross_project_plan_date_rules",
+      "Owner": "planning",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:1804"
+    },
+    {
+      "Name": "cross_project_plan_dependencies",
+      "Owner": "planning",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:1837"
+    },
+    {
+      "Name": "cross_project_plan_schedule_applications",
+      "Owner": "planning",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:1867"
+    },
+    {
+      "Name": "cross_space_event_authorizations",
+      "Owner": "crossspace",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:1881"
+    },
+    {
+      "Name": "cross_space_flow_directions",
+      "Owner": "crossspace",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:1891"
+    },
+    {
+      "Name": "cross_space_node_sync_directions",
+      "Owner": "crossspace",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:1917"
+    },
+    {
+      "Name": "cross_space_record_links",
+      "Owner": "crossspace",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:1941"
+    },
+    {
+      "Name": "cross_space_relations",
+      "Owner": "crossspace",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:1955"
+    },
+    {
+      "Name": "cross_space_sync_directions",
+      "Owner": "crossspace",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:1983"
+    },
+    {
+      "Name": "cross_space_sync_jobs",
+      "Owner": "crossspace",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:2008"
+    },
+    {
+      "Name": "entity_types",
+      "Owner": "definition",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:2057"
+    },
+    {
+      "Name": "event_outbox",
+      "Owner": "eventkit",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:2087"
+    },
+    {
+      "Name": "event_projection_counts",
+      "Owner": "eventkit",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:2112"
+    },
+    {
+      "Name": "event_projection_inbox",
+      "Owner": "eventkit",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:2124"
+    },
+    {
+      "Name": "event_projection_partition_offsets",
+      "Owner": "eventkit",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:2139"
+    },
+    {
+      "Name": "event_projection_quarantine",
+      "Owner": "eventkit",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:2154"
+    },
+    {
+      "Name": "event_relay_queue",
+      "Owner": "eventkit",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:2170"
+    },
+    {
+      "Name": "event_relay_streams",
+      "Owner": "eventkit",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:2198"
+    },
+    {
+      "Name": "event_subscriptions",
+      "Owner": "openplatform",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:2207"
+    },
+    {
+      "Name": "event_webhook_deliveries",
+      "Owner": "openplatform",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:2236"
+    },
+    {
+      "Name": "event_webhook_dispatch_progress",
+      "Owner": "openplatform",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:2274"
+    },
+    {
+      "Name": "field_defs",
+      "Owner": "definition",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:2282"
+    },
+    {
+      "Name": "field_options",
+      "Owner": "definition",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:2326"
+    },
+    {
+      "Name": "file_objects",
+      "Owner": "platform",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:6974"
+    },
+    {
+      "Name": "file_quotas",
+      "Owner": "platform",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:6922"
+    },
+    {
+      "Name": "file_uploads",
+      "Owner": "platform",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:6932"
+    },
+    {
+      "Name": "idempotency_keys",
+      "Owner": "workitem",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:2336"
+    },
+    {
+      "Name": "job_delivery_scopes",
+      "Owner": "platform",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:6795"
+    },
+    {
+      "Name": "managed_logins",
+      "Owner": "identity",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:3914"
+    },
+    {
+      "Name": "media_runs",
+      "Owner": "platform",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:6982"
+    },
+    {
+      "Name": "media_staging",
+      "Owner": "platform",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:7000"
+    },
+    {
+      "Name": "member_access_tokens",
+      "Owner": "identity",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:2357"
+    },
+    {
+      "Name": "member_agent_notifications",
+      "Owner": "notification",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:7244"
+    },
+    {
+      "Name": "member_automation_notifications",
+      "Owner": "notification",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:2373"
+    },
+    {
+      "Name": "member_comment_mention_notifications",
+      "Owner": "notification",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:2403"
+    },
+    {
+      "Name": "member_follower_notifications",
+      "Owner": "notification",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:2431"
+    },
+    {
+      "Name": "member_metric_digest_notifications",
+      "Owner": "notification",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:2419"
+    },
+    {
+      "Name": "member_notifications",
+      "Owner": "notification",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:2459"
+    },
+    {
+      "Name": "member_record_import_notifications",
+      "Owner": "notification",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:6671"
+    },
+    {
+      "Name": "member_review_issue_notifications",
+      "Owner": "notification",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:6433"
+    },
+    {
+      "Name": "member_sessions",
+      "Owner": "identity",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:2479"
+    },
+    {
+      "Name": "member_space_access_notifications",
+      "Owner": "notification",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:2494"
+    },
+    {
+      "Name": "metric_board_group_grants",
+      "Owner": "views",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:6233"
+    },
+    {
+      "Name": "metric_board_member_grants",
+      "Owner": "views",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:6215"
+    },
+    {
+      "Name": "metric_boards",
+      "Owner": "views",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:6170"
+    },
+    {
+      "Name": "metric_chart_snapshot_streams",
+      "Owner": "views",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:6270"
+    },
+    {
+      "Name": "metric_chart_snapshots",
+      "Owner": "views",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:6303"
+    },
+    {
+      "Name": "metric_charts",
+      "Owner": "views",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:2529"
+    },
+    {
+      "Name": "module_defs",
+      "Owner": "definition",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:2514"
+    },
+    {
+      "Name": "notification_channel_deliveries",
+      "Owner": "notification",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:2956"
+    },
+    {
+      "Name": "notification_channels",
+      "Owner": "notification",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:2918"
+    },
+    {
+      "Name": "panorama_view_group_grants",
+      "Owner": "views",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:2568"
+    },
+    {
+      "Name": "panorama_view_member_grants",
+      "Owner": "views",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:2576"
+    },
+    {
+      "Name": "panorama_view_records",
+      "Owner": "views",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:2584"
+    },
+    {
+      "Name": "panorama_views",
+      "Owner": "views",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:2591"
+    },
+    {
+      "Name": "panorama_workload_view_pins",
+      "Owner": "views",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:2616"
+    },
+    {
+      "Name": "platform_admins",
+      "Owner": "identity",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:6333"
+    },
+    {
+      "Name": "platform_holiday_calendar_days",
+      "Owner": "planning",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:6350"
+    },
+    {
+      "Name": "platform_holiday_calendars",
+      "Owner": "planning",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:6338"
+    },
+    {
+      "Name": "project_config_revisions",
+      "Owner": "definition",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:2623"
+    },
+    {
+      "Name": "project_creation_idempotency",
+      "Owner": "definition",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:2642"
+    },
+    {
+      "Name": "project_cross_project_date_rule_bindings",
+      "Owner": "planning",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:2653"
+    },
+    {
+      "Name": "project_cross_space_field_binding_revisions",
+      "Owner": "crossspace",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:2662"
+    },
+    {
+      "Name": "project_cross_space_field_bindings",
+      "Owner": "crossspace",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:2669"
+    },
+    {
+      "Name": "project_definition_drafts",
+      "Owner": "definition",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:2683"
+    },
+    {
+      "Name": "project_members",
+      "Owner": "definition",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:2696"
+    },
+    {
+      "Name": "project_record_flows",
+      "Owner": "definition",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:2704"
+    },
+    {
+      "Name": "project_record_number_series",
+      "Owner": "workitem",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:2714"
+    },
+    {
+      "Name": "project_role_default_binding_members",
+      "Owner": "workitem",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:2725"
+    },
+    {
+      "Name": "project_role_default_binding_revisions",
+      "Owner": "workitem",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:2733"
+    },
+    {
+      "Name": "project_template_drafts",
+      "Owner": "definition",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:2740"
+    },
+    {
+      "Name": "project_template_lifecycle_audit",
+      "Owner": "definition",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:2759"
+    },
+    {
+      "Name": "project_template_project_bindings",
+      "Owner": "definition",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:5613"
+    },
+    {
+      "Name": "project_template_revisions",
+      "Owner": "definition",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:2771"
+    },
+    {
+      "Name": "project_template_upgrade_drafts",
+      "Owner": "definition",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:5622"
+    },
+    {
+      "Name": "project_templates",
+      "Owner": "definition",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:2793"
+    },
+    {
+      "Name": "project_type_detail_chart_ids",
+      "Owner": "views",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:6249"
+    },
+    {
+      "Name": "project_view_group_grants",
+      "Owner": "views",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:2817"
+    },
+    {
+      "Name": "project_view_member_grants",
+      "Owner": "views",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:2826"
+    },
+    {
+      "Name": "project_view_records",
+      "Owner": "views",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:2835"
+    },
+    {
+      "Name": "project_views",
+      "Owner": "views",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:2843"
+    },
+    {
+      "Name": "project_workflow_upgrade_jobs",
+      "Owner": "definition",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:5481"
+    },
+    {
+      "Name": "project_workflow_upgrade_results",
+      "Owner": "definition",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:5503"
+    },
+    {
+      "Name": "projects",
+      "Owner": "definition",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:1394"
+    },
+    {
+      "Name": "record_assignees",
+      "Owner": "workitem",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:2870"
+    },
+    {
+      "Name": "record_assignment_clocks",
+      "Owner": "workitem",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:3422"
+    },
+    {
+      "Name": "record_comment_mentions",
+      "Owner": "workitem",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:3007"
+    },
+    {
+      "Name": "record_comments",
+      "Owner": "workitem",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:2888"
+    },
+    {
+      "Name": "record_field_clocks",
+      "Owner": "workitem",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:3431"
+    },
+    {
+      "Name": "record_file_bindings",
+      "Owner": "workitem",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:7006"
+    },
+    {
+      "Name": "record_followers",
+      "Owner": "workitem",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:2877"
+    },
+    {
+      "Name": "record_import_rows",
+      "Owner": "importexport",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:6634"
+    },
+    {
+      "Name": "record_import_sessions",
+      "Owner": "importexport",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:6528"
+    },
+    {
+      "Name": "record_links",
+      "Owner": "workitem",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:2906"
+    },
+    {
+      "Name": "record_node_assignees",
+      "Owner": "workitem",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:3021"
+    },
+    {
+      "Name": "record_node_attempts",
+      "Owner": "workitem",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:3033"
+    },
+    {
+      "Name": "record_node_intent_items",
+      "Owner": "workitem",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:6725"
+    },
+    {
+      "Name": "record_node_intents",
+      "Owner": "workitem",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:6694"
+    },
+    {
+      "Name": "record_node_personal_plan_revisions",
+      "Owner": "planning",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:3062"
+    },
+    {
+      "Name": "record_node_review_stamps",
+      "Owner": "review",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:3109"
+    },
+    {
+      "Name": "record_node_roster_stamps",
+      "Owner": "workitem",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:3399"
+    },
+    {
+      "Name": "record_node_task_bindings",
+      "Owner": "planning",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:3095"
+    },
+    {
+      "Name": "record_plan_activity_dependencies",
+      "Owner": "planning",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:3121"
+    },
+    {
+      "Name": "record_plan_activity_durations",
+      "Owner": "planning",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:3149"
+    },
+    {
+      "Name": "record_plan_baselines",
+      "Owner": "planning",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:6362"
+    },
+    {
+      "Name": "record_plan_draft_cells",
+      "Owner": "planning",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:3176"
+    },
+    {
+      "Name": "record_plan_drafts",
+      "Owner": "planning",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:3168"
+    },
+    {
+      "Name": "record_plan_generated_deliverables",
+      "Owner": "planning",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:3205"
+    },
+    {
+      "Name": "record_plan_pending_date_rules",
+      "Owner": "planning",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:3411"
+    },
+    {
+      "Name": "record_plan_revisions",
+      "Owner": "planning",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:3246"
+    },
+    {
+      "Name": "record_plan_schedule_applications",
+      "Owner": "planning",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:3265"
+    },
+    {
+      "Name": "record_plan_template_date_rules",
+      "Owner": "planning",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:3280"
+    },
+    {
+      "Name": "record_related_view_settings",
+      "Owner": "views",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:6147"
+    },
+    {
+      "Name": "record_review_issues",
+      "Owner": "review",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:6389"
+    },
+    {
+      "Name": "record_role_assignments",
+      "Owner": "workitem",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:3310"
+    },
+    {
+      "Name": "record_workflow_migrations",
+      "Owner": "workitem",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:3318"
+    },
+    {
+      "Name": "records",
+      "Owner": "workitem",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:3338"
+    },
+    {
+      "Name": "relation_defs",
+      "Owner": "definition",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:3441"
+    },
+    {
+      "Name": "search_documents",
+      "Owner": "search",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:6476"
+    },
+    {
+      "Name": "search_recent_items",
+      "Owner": "search",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:6509"
+    },
+    {
+      "Name": "sign_in_tickets",
+      "Owner": "identity",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:3989"
+    },
+    {
+      "Name": "sign_in_transactions",
+      "Owner": "identity",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:3982"
+    },
+    {
+      "Name": "space_access_policies",
+      "Owner": "definition",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:3508"
+    },
+    {
+      "Name": "space_access_policy_approvers",
+      "Owner": "definition",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:3515"
+    },
+    {
+      "Name": "space_access_request_recipients",
+      "Owner": "definition",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:3521"
+    },
+    {
+      "Name": "space_access_requests",
+      "Owner": "definition",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:3528"
+    },
+    {
+      "Name": "space_audit_events",
+      "Owner": "definition",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:1320"
+    },
+    {
+      "Name": "space_business_line_directories",
+      "Owner": "definition",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:3547"
+    },
+    {
+      "Name": "space_business_line_node_grant_revisions",
+      "Owner": "definition",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:3554"
+    },
+    {
+      "Name": "space_business_line_node_grants",
+      "Owner": "definition",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:3562"
+    },
+    {
+      "Name": "space_business_lines",
+      "Owner": "definition",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:3572"
+    },
+    {
+      "Name": "space_department_grant_revisions",
+      "Owner": "definition",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:3590"
+    },
+    {
+      "Name": "space_department_grants",
+      "Owner": "definition",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:3597"
+    },
+    {
+      "Name": "space_event_outbox",
+      "Owner": "eventkit",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:1336"
+    },
+    {
+      "Name": "space_members",
+      "Owner": "definition",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:3605"
+    },
+    {
+      "Name": "spaces",
+      "Owner": "definition",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:1358"
+    },
+    {
+      "Name": "task_dependencies",
+      "Owner": "planning",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:3661"
+    },
+    {
+      "Name": "task_template_applications",
+      "Owner": "planning",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:3673"
+    },
+    {
+      "Name": "tasks",
+      "Owner": "planning",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:3686"
+    },
+    {
+      "Name": "tenant_admins",
+      "Owner": "identity",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:3697"
+    },
+    {
+      "Name": "tenant_department_ancestors",
+      "Owner": "identity",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:3613"
+    },
+    {
+      "Name": "tenant_department_members",
+      "Owner": "identity",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:3619"
+    },
+    {
+      "Name": "tenant_departments",
+      "Owner": "identity",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:3704"
+    },
+    {
+      "Name": "tenant_member_audit_events",
+      "Owner": "identity",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:3720"
+    },
+    {
+      "Name": "tenant_member_reporting_lines",
+      "Owner": "identity",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:3734"
+    },
+    {
+      "Name": "tenant_members",
+      "Owner": "identity",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:3625"
+    },
+    {
+      "Name": "tenant_organization_directories",
+      "Owner": "identity",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:3741"
+    },
+    {
+      "Name": "tenant_organization_directory_events",
+      "Owner": "identity",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:3747"
+    },
+    {
+      "Name": "tenant_permission_group_departments",
+      "Owner": "identity",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:3758"
+    },
+    {
+      "Name": "tenant_permission_group_events",
+      "Owner": "identity",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:3783"
+    },
+    {
+      "Name": "tenant_permission_group_members",
+      "Owner": "identity",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:3764"
+    },
+    {
+      "Name": "tenant_permission_groups",
+      "Owner": "identity",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:3797"
+    },
+    {
+      "Name": "tenant_planning_team_departments",
+      "Owner": "planning",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:3811"
+    },
+    {
+      "Name": "tenant_planning_team_events",
+      "Owner": "planning",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:3841"
+    },
+    {
+      "Name": "tenant_planning_team_members",
+      "Owner": "planning",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:3817"
+    },
+    {
+      "Name": "tenant_planning_team_spaces",
+      "Owner": "planning",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:3855"
+    },
+    {
+      "Name": "tenant_planning_teams",
+      "Owner": "planning",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:3861"
+    },
+    {
+      "Name": "tenant_work_calendar_revisions",
+      "Owner": "planning",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:3879"
+    },
+    {
+      "Name": "tenants",
+      "Owner": "identity",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:3903"
+    },
+    {
+      "Name": "user_account_audit_events",
+      "Owner": "identity",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:4059"
+    },
+    {
+      "Name": "users",
+      "Owner": "identity",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:3997"
+    },
+    {
+      "Name": "work_item_type_reuse_components",
+      "Owner": "definition",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:5695"
+    },
+    {
+      "Name": "work_item_type_reuses",
+      "Owner": "definition",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:5645"
+    },
+    {
+      "Name": "work_time_entries",
+      "Owner": "planning",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:4084"
+    }
+  ],
+  "triggers": [
+    {
+      "Name": "account_contact_scope",
+      "Table": "account_contacts",
+      "Owner": "identity",
+      "Function": "require_personal_account",
+      "FunctionOwner": "identity",
+      "Tier": "B",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:6915",
+      "DefinitionSHA256": "a36682c3ad765a17b94f5c55026b36dad67d393a32129605a231e6de29682e1f",
+      "Events": "before insert or update of user_id",
+      "Scope": "row",
+      "MutatesNew": false,
+      "Writes": null
+    },
+    {
+      "Name": "account_owner_immutable",
+      "Table": "users",
+      "Owner": "identity",
+      "Function": "enforce_immutable_account_owner",
+      "FunctionOwner": "identity",
+      "Tier": "A",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:6909",
+      "DefinitionSHA256": "19981564704cd332d10c78244eb49e3d6a04320f22fa6b4037a465b461f73a9a",
+      "Events": "before update of managed_by_tenant_id",
+      "Scope": "row",
+      "MutatesNew": false,
+      "Writes": null
+    },
+    {
+      "Name": "account_session_scope",
+      "Table": "account_sessions",
+      "Owner": "identity",
+      "Function": "require_personal_account",
+      "FunctionOwner": "identity",
+      "Tier": "B",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:6919",
+      "DefinitionSHA256": "7007a9d61ca0d578d6607e260731d868261a90988d4a5fb04dc55f4f62d29657",
+      "Events": "before insert or update of user_id",
+      "Scope": "row",
+      "MutatesNew": false,
+      "Writes": null
+    },
+    {
+      "Name": "cross_project_plan_date_rules_mutation_stamp",
+      "Table": "cross_project_plan_date_rules",
+      "Owner": "planning",
+      "Function": "rotate_plan_edge_mutation_stamp",
+      "FunctionOwner": "planning",
+      "Tier": "B",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:4878",
+      "DefinitionSHA256": "364c7f1b0bbea5ac44a743a0dbe739337c412e5b79326901737daa911d08bb33",
+      "Events": "before update",
+      "Scope": "row",
+      "MutatesNew": true,
+      "Writes": [
+        "cross_project_plan_date_rules"
+      ]
+    },
+    {
+      "Name": "cross_project_plan_dependencies_mutation_stamp",
+      "Table": "cross_project_plan_dependencies",
+      "Owner": "planning",
+      "Function": "rotate_plan_edge_mutation_stamp",
+      "FunctionOwner": "planning",
+      "Tier": "B",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:4877",
+      "DefinitionSHA256": "e71d03290358e122ffeaec23b5716bfa06e949ed8bb3d3daaa3c6afb9806effa",
+      "Events": "before update",
+      "Scope": "row",
+      "MutatesNew": true,
+      "Writes": [
+        "cross_project_plan_dependencies"
+      ]
+    },
+    {
+      "Name": "cross_space_link_project_endpoints",
+      "Table": "cross_space_record_links",
+      "Owner": "crossspace",
+      "Function": "check_cross_space_link_project_endpoints",
+      "FunctionOwner": "crossspace",
+      "Tier": "B",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:5004",
+      "DefinitionSHA256": "34023aed6b427f6e71b8f3297f5c3ffed29e0a213ee7557fd5305acbbac5248f",
+      "Events": "before insert or update of tenant_id , relation_id , source_project_id , target_project_id , source_record_id , target_record_id",
+      "Scope": "row",
+      "MutatesNew": false,
+      "Writes": null
+    },
+    {
+      "Name": "membership_scope",
+      "Table": "tenant_members",
+      "Owner": "identity",
+      "Function": "enforce_member_account_scope",
+      "FunctionOwner": "identity",
+      "Tier": "B",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:6911",
+      "DefinitionSHA256": "5b18a6993be8c04772f23fa93e19e3266c315c5f54aad9bd1b063c874b498186",
+      "Events": "before insert or update of tenant_id , user_id",
+      "Scope": "row",
+      "MutatesNew": false,
+      "Writes": null
+    },
+    {
+      "Name": "metric_boards_touch_updated_at",
+      "Table": "metric_boards",
+      "Owner": "views",
+      "Function": "set_core_entity_updated_at",
+      "FunctionOwner": "platform",
+      "Tier": "A",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:6211",
+      "DefinitionSHA256": "b8f278a5cb243e4aab9ca44fd85393dbd082df9b5c0808b6adc045778c310a96",
+      "Events": "before update of revision",
+      "Scope": "row",
+      "MutatesNew": true,
+      "Writes": [
+        "metric_boards"
+      ]
+    },
+    {
+      "Name": "metric_charts_touch_updated_at",
+      "Table": "metric_charts",
+      "Owner": "views",
+      "Function": "set_core_entity_updated_at",
+      "FunctionOwner": "platform",
+      "Tier": "A",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:5006",
+      "DefinitionSHA256": "43a6c2f01b1c1712dda8b1b0e2857edd5008b6b7acd13ffc266949cc11275f5b",
+      "Events": "before update of revision",
+      "Scope": "row",
+      "MutatesNew": true,
+      "Writes": [
+        "metric_charts"
+      ]
+    },
+    {
+      "Name": "panorama_views_preserve_scope",
+      "Table": "panorama_views",
+      "Owner": "views",
+      "Function": "preserve_panorama_view_scope",
+      "FunctionOwner": "views",
+      "Tier": "A",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:5009",
+      "DefinitionSHA256": "c641db6e49b7f513a6a6597dbf37249707e212d06afb738d85853633cd159663",
+      "Events": "before update of settings",
+      "Scope": "row",
+      "MutatesNew": false,
+      "Writes": null
+    },
+    {
+      "Name": "panorama_views_touch_updated_at",
+      "Table": "panorama_views",
+      "Owner": "views",
+      "Function": "set_core_entity_updated_at",
+      "FunctionOwner": "platform",
+      "Tier": "A",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:5011",
+      "DefinitionSHA256": "646dc88d7dc51def378f6aa06b473818eb7268058e7036bad43b42a5d525090c",
+      "Events": "before update of revision",
+      "Scope": "row",
+      "MutatesNew": true,
+      "Writes": [
+        "panorama_views"
+      ]
+    },
+    {
+      "Name": "platform_admin_scope",
+      "Table": "platform_admins",
+      "Owner": "identity",
+      "Function": "require_personal_account",
+      "FunctionOwner": "identity",
+      "Tier": "B",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:6917",
+      "DefinitionSHA256": "db6d4db5c0a2d2649dc7de6c15d2a8c24d72ea7b2f153988c5fb0f8a3f3acfae",
+      "Events": "before insert or update of user_id",
+      "Scope": "row",
+      "MutatesNew": false,
+      "Writes": null
+    },
+    {
+      "Name": "project_members_rotate_node_intent_grant",
+      "Table": "project_members",
+      "Owner": "definition",
+      "Function": "rotate_node_intent_grant_stamp",
+      "FunctionOwner": "authz",
+      "Tier": "B",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:6765",
+      "DefinitionSHA256": "2249e633cee26c8f01f09f2118cc5e3067040465a692be1c61c13adc25e17a73",
+      "Events": "before update of role",
+      "Scope": "row",
+      "MutatesNew": true,
+      "Writes": [
+        "project_members"
+      ]
+    },
+    {
+      "Name": "project_record_number_series_immutable_identity",
+      "Table": "project_record_number_series",
+      "Owner": "workitem",
+      "Function": "reject_record_number_series_identity_change",
+      "FunctionOwner": "workitem",
+      "Tier": "A",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:5014",
+      "DefinitionSHA256": "42c87c55335b111250e484aa6c002e508ac0ccac1ce844e437928cf290c4b034",
+      "Events": "before update of tenant_id , project_id , id , prefix",
+      "Scope": "row",
+      "MutatesNew": false,
+      "Writes": null
+    },
+    {
+      "Name": "project_template_drafts_touch_updated_at",
+      "Table": "project_template_drafts",
+      "Owner": "definition",
+      "Function": "set_project_template_draft_updated_at",
+      "FunctionOwner": "definition",
+      "Tier": "A",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:5016",
+      "DefinitionSHA256": "241b6b5175b9a52370850bb7813a4c7de6d61bf85a4ae407ceef891980caf6ec",
+      "Events": "before update of draft_revision",
+      "Scope": "row",
+      "MutatesNew": true,
+      "Writes": [
+        "project_template_drafts"
+      ]
+    },
+    {
+      "Name": "project_templates_touch_updated_at",
+      "Table": "project_templates",
+      "Owner": "definition",
+      "Function": "set_core_entity_updated_at",
+      "FunctionOwner": "platform",
+      "Tier": "A",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:5018",
+      "DefinitionSHA256": "3f67a5aecde8bbca2d66eb0978f59b5fc808970dee95a532532c8df5f0935de3",
+      "Events": "before update of current_revision",
+      "Scope": "row",
+      "MutatesNew": true,
+      "Writes": [
+        "project_templates"
+      ]
+    },
+    {
+      "Name": "project_views_preserve_scope",
+      "Table": "project_views",
+      "Owner": "views",
+      "Function": "preserve_project_view_scope",
+      "FunctionOwner": "views",
+      "Tier": "A",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:5020",
+      "DefinitionSHA256": "514c23b8a5babe6194f083e5070a4ff16dee58cc70fece324cde56e24cbcfdf3",
+      "Events": "before update of settings",
+      "Scope": "row",
+      "MutatesNew": false,
+      "Writes": null
+    },
+    {
+      "Name": "project_views_touch_updated_at",
+      "Table": "project_views",
+      "Owner": "views",
+      "Function": "set_core_entity_updated_at",
+      "FunctionOwner": "platform",
+      "Tier": "A",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:5022",
+      "DefinitionSHA256": "1c6ea4cf25be844f6cdf7c48de8f1090c204a877469722958ccdaadcf3cd5074",
+      "Events": "before update of revision",
+      "Scope": "row",
+      "MutatesNew": true,
+      "Writes": [
+        "project_views"
+      ]
+    },
+    {
+      "Name": "projects_touch_updated_at",
+      "Table": "projects",
+      "Owner": "definition",
+      "Function": "set_core_entity_updated_at",
+      "FunctionOwner": "platform",
+      "Tier": "A",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:5025",
+      "DefinitionSHA256": "3bcf533934809864f141b6af23d6cda5e6929e948b83bd0da0d5b78e4bb4bd2f",
+      "Events": "before update of name , space_id , current_config_revision , template_id , template_revision",
+      "Scope": "row",
+      "MutatesNew": true,
+      "Writes": [
+        "projects"
+      ]
+    },
+    {
+      "Name": "record_assignees_sync_assignment_clock",
+      "Table": "record_assignees",
+      "Owner": "workitem",
+      "Function": "sync_record_assignment_clock",
+      "FunctionOwner": "workitem",
+      "Tier": "B",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:5030",
+      "DefinitionSHA256": "e66bda6ca638989edc77a41e67c9355e1a0068e936c4b5bc6a2dcaf14fb30a4e",
+      "Events": "after insert or delete",
+      "Scope": "row",
+      "MutatesNew": false,
+      "Writes": [
+        "record_assignment_clocks"
+      ]
+    },
+    {
+      "Name": "record_node_assignees_advance_stamp",
+      "Table": "record_node_assignees",
+      "Owner": "workitem",
+      "Function": "advance_record_node_roster_stamp",
+      "FunctionOwner": "workitem",
+      "Tier": "B",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:5042",
+      "DefinitionSHA256": "cf9c0bdcd423cf21114ec77b635d780902c4d76444f2fcd9e5bf7d36387e6145",
+      "Events": "after insert or delete",
+      "Scope": "row",
+      "MutatesNew": false,
+      "Writes": [
+        "record_node_roster_stamps"
+      ]
+    },
+    {
+      "Name": "record_node_attempts_advance_stamps",
+      "Table": "record_node_attempts",
+      "Owner": "workitem",
+      "Function": "advance_record_node_attempt_stamps",
+      "FunctionOwner": "workitem",
+      "Tier": "B",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:5039",
+      "DefinitionSHA256": "5b26f77f45e72673c0888272d1ab9c357cd416a3250f3b4a09305ea9b8e3a69c",
+      "Events": "before update of snapshot",
+      "Scope": "row",
+      "MutatesNew": true,
+      "Writes": [
+        "record_node_attempts"
+      ]
+    },
+    {
+      "Name": "record_plan_activity_dependencies_mutation_stamp",
+      "Table": "record_plan_activity_dependencies",
+      "Owner": "planning",
+      "Function": "rotate_plan_edge_mutation_stamp",
+      "FunctionOwner": "planning",
+      "Tier": "B",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:4876",
+      "DefinitionSHA256": "00e9ef2ced8ce41129c738a899e381bacc525642daf513d7f2a7620a5925298a",
+      "Events": "before update",
+      "Scope": "row",
+      "MutatesNew": true,
+      "Writes": [
+        "record_plan_activity_dependencies"
+      ]
+    },
+    {
+      "Name": "record_role_assignments_sync_assignment_clock",
+      "Table": "record_role_assignments",
+      "Owner": "workitem",
+      "Function": "sync_record_assignment_clock",
+      "FunctionOwner": "workitem",
+      "Tier": "B",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:5033",
+      "DefinitionSHA256": "e966459f66baf0f149c8b927fa0355321f08bf755dbfb47bff3eeeca2976bb42",
+      "Events": "after insert or delete",
+      "Scope": "row",
+      "MutatesNew": false,
+      "Writes": [
+        "record_assignment_clocks"
+      ]
+    },
+    {
+      "Name": "records_advance_node_lifecycle_stamp",
+      "Table": "records",
+      "Owner": "workitem",
+      "Function": "advance_record_node_lifecycle_stamp",
+      "FunctionOwner": "workitem",
+      "Tier": "B",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:5045",
+      "DefinitionSHA256": "1fcf91f4c2ea591475339556c63ca606d2accbd03d4046e7b5db9e75b9d67035",
+      "Events": "before update of archived_at , deleted_at",
+      "Scope": "row",
+      "MutatesNew": true,
+      "Writes": [
+        "records"
+      ]
+    },
+    {
+      "Name": "records_immutable_collection_position",
+      "Table": "records",
+      "Owner": "workitem",
+      "Function": "reject_record_collection_position_change",
+      "FunctionOwner": "workitem",
+      "Tier": "A",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:5028",
+      "DefinitionSHA256": "b1bded986c20611c95fa226dbdfcc57d6a85f7b996a1ddc734292fe4b1555218",
+      "Events": "before update of collection_position",
+      "Scope": "row",
+      "MutatesNew": false,
+      "Writes": null
+    },
+    {
+      "Name": "records_rotate_node_intent_grant",
+      "Table": "records",
+      "Owner": "workitem",
+      "Function": "rotate_node_intent_grant_stamp",
+      "FunctionOwner": "authz",
+      "Tier": "B",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:6770",
+      "DefinitionSHA256": "d154a174ae25859e4a542db8f94cab82bea1ff303cb13618cbe82e07d79c1274",
+      "Events": "before update of business_line_id , business_line_space_id , created_by_member_id",
+      "Scope": "row",
+      "MutatesNew": true,
+      "Writes": [
+        "records"
+      ]
+    },
+    {
+      "Name": "records_sync_field_clocks",
+      "Table": "records",
+      "Owner": "workitem",
+      "Function": "sync_record_field_clocks",
+      "FunctionOwner": "workitem",
+      "Tier": "B",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:5036",
+      "DefinitionSHA256": "2c571d27ad02996423e4be16c6756eaa0921235645c5ab899435fcf6b0a02cce",
+      "Events": "after insert or update of attributes",
+      "Scope": "row",
+      "MutatesNew": false,
+      "Writes": [
+        "record_field_clocks"
+      ]
+    },
+    {
+      "Name": "records_touch_header_clock",
+      "Table": "records",
+      "Owner": "workitem",
+      "Function": "touch_record_header_clock",
+      "FunctionOwner": "workitem",
+      "Tier": "B",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:5049",
+      "DefinitionSHA256": "1de72f6b4f131f5aee9be6d8209a5e15ee040a759ab58f07d007802e43f5993e",
+      "Events": "before update of title , type_id , status , flow_key , archived_at , deleted_at , business_line_id , business_line_space_id , planned_start_date , planned_due_date , estimate_minutes , number_series_id , record_number",
+      "Scope": "row",
+      "MutatesNew": true,
+      "Writes": [
+        "records"
+      ]
+    },
+    {
+      "Name": "records_touch_updated_at",
+      "Table": "records",
+      "Owner": "workitem",
+      "Function": "set_core_entity_updated_at",
+      "FunctionOwner": "platform",
+      "Tier": "A",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:5061",
+      "DefinitionSHA256": "22cfaa7800490b17735563d995d9fb0fb74c9834aeaee2df07e52698f0ac3d7b",
+      "Events": "before update of revision",
+      "Scope": "row",
+      "MutatesNew": true,
+      "Writes": [
+        "records"
+      ]
+    },
+    {
+      "Name": "setup_scope",
+      "Table": "account_setups",
+      "Owner": "identity",
+      "Function": "enforce_account_setup_scope",
+      "FunctionOwner": "identity",
+      "Tier": "B",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:6913",
+      "DefinitionSHA256": "929cd43cdd347667514e575078408acf2594b54f9dd24d9547fb8edd0dd74b9c",
+      "Events": "before insert or update of tenant_id , user_id",
+      "Scope": "row",
+      "MutatesNew": false,
+      "Writes": null
+    },
+    {
+      "Name": "space_business_lines_touch_updated_at",
+      "Table": "space_business_lines",
+      "Owner": "definition",
+      "Function": "set_core_entity_updated_at",
+      "FunctionOwner": "platform",
+      "Tier": "A",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:5063",
+      "DefinitionSHA256": "4420f6a6a9a94091be4721e5ac8ca0b219601b1c68cb2923af06c789d7292dcb",
+      "Events": "before update of name , parent_id , sort_position , active , routing_key",
+      "Scope": "row",
+      "MutatesNew": true,
+      "Writes": [
+        "space_business_lines"
+      ]
+    },
+    {
+      "Name": "space_members_rotate_node_intent_grant",
+      "Table": "space_members",
+      "Owner": "definition",
+      "Function": "rotate_node_intent_grant_stamp",
+      "FunctionOwner": "authz",
+      "Tier": "B",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:6768",
+      "DefinitionSHA256": "bbb05c62856cfc9b431e0f8515bcaabd425927a38a05f5fb004c02979d4e683d",
+      "Events": "before update of role",
+      "Scope": "row",
+      "MutatesNew": true,
+      "Writes": [
+        "space_members"
+      ]
+    },
+    {
+      "Name": "spaces_touch_updated_at",
+      "Table": "spaces",
+      "Owner": "definition",
+      "Function": "set_core_entity_updated_at",
+      "FunctionOwner": "platform",
+      "Tier": "A",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:5065",
+      "DefinitionSHA256": "914ed390a0e36e9468a00ae278a7d4c7cf8dbd903ce2f62eea26c97e7a2c62f2",
+      "Events": "before update of name , icon_key , base_time_zone , show_late_nodes , settings_revision",
+      "Scope": "row",
+      "MutatesNew": true,
+      "Writes": [
+        "spaces"
+      ]
+    },
+    {
+      "Name": "task_dependencies_mutation_stamp",
+      "Table": "task_dependencies",
+      "Owner": "planning",
+      "Function": "rotate_plan_edge_mutation_stamp",
+      "FunctionOwner": "planning",
+      "Tier": "B",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:4875",
+      "DefinitionSHA256": "26988bb1e69fb27c28e41be990ddd83ea994e3a0374f90a27d7a57c9dcaabbee",
+      "Events": "before update",
+      "Scope": "row",
+      "MutatesNew": true,
+      "Writes": [
+        "task_dependencies"
+      ]
+    },
+    {
+      "Name": "tenant_departments_touch_updated_at",
+      "Table": "tenant_departments",
+      "Owner": "identity",
+      "Function": "set_core_entity_updated_at",
+      "FunctionOwner": "platform",
+      "Tier": "A",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:5067",
+      "DefinitionSHA256": "28b4341accc8cf77d8536fab673aabccd4368a12146ad3c7fe4e043e38cd16ec",
+      "Events": "before update of name , department_key , parent_id , active",
+      "Scope": "row",
+      "MutatesNew": true,
+      "Writes": [
+        "tenant_departments"
+      ]
+    },
+    {
+      "Name": "tenant_members_rotate_node_intent_grant",
+      "Table": "tenant_members",
+      "Owner": "identity",
+      "Function": "rotate_node_intent_grant_stamp",
+      "FunctionOwner": "authz",
+      "Tier": "B",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:6762",
+      "DefinitionSHA256": "1c3321da52b7d09815a0cbc3e6716c5eda3ff3ef8234eecfe2ee3a337f081ef1",
+      "Events": "before update of disabled_at , left_at , user_id",
+      "Scope": "row",
+      "MutatesNew": true,
+      "Writes": [
+        "tenant_members"
+      ]
+    },
+    {
+      "Name": "tenant_members_touch_updated_at",
+      "Table": "tenant_members",
+      "Owner": "identity",
+      "Function": "set_tenant_member_updated_at",
+      "FunctionOwner": "identity",
+      "Tier": "A",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:5069",
+      "DefinitionSHA256": "af1f6217a048d8537b31f1f46340d4c3042f3ba195190c7d323fc9026da18c9c",
+      "Events": "before insert or update of name , employee_no , job_title , employment_type , work_email , work_phone , disabled_at , left_at",
+      "Scope": "row",
+      "MutatesNew": true,
+      "Writes": [
+        "tenant_members"
+      ]
+    },
+    {
+      "Name": "tenant_permission_groups_touch_updated_at",
+      "Table": "tenant_permission_groups",
+      "Owner": "identity",
+      "Function": "set_core_entity_updated_at",
+      "FunctionOwner": "platform",
+      "Tier": "A",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:5071",
+      "DefinitionSHA256": "c9a6f46fad68bc149986ae8602d1ff5d939da54c1ba2147733b33d482d9b9e71",
+      "Events": "before update of name , revision , active , space_id",
+      "Scope": "row",
+      "MutatesNew": true,
+      "Writes": [
+        "tenant_permission_groups"
+      ]
+    },
+    {
+      "Name": "tenants_update_profile_timestamp",
+      "Table": "tenants",
+      "Owner": "identity",
+      "Function": "set_tenant_profile_updated_at",
+      "FunctionOwner": "identity",
+      "Tier": "A",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:5073",
+      "DefinitionSHA256": "42d480828a9a8e69d023b0d3191b3a234882c528105435f45612ecf116a8dd0a",
+      "Events": "before update of name , slug",
+      "Scope": "row",
+      "MutatesNew": true,
+      "Writes": [
+        "tenants"
+      ]
+    },
+    {
+      "Name": "users_audit_lifecycle",
+      "Table": "users",
+      "Owner": "identity",
+      "Function": "audit_user_account_lifecycle",
+      "FunctionOwner": "identity",
+      "Tier": "B",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:5077",
+      "DefinitionSHA256": "665b4ddf616d9be8b1d063fa5297016dcdb380bd204adaf6c727670a315830d3",
+      "Events": "after insert or update of status",
+      "Scope": "row",
+      "MutatesNew": false,
+      "Writes": [
+        "user_account_audit_events"
+      ]
+    },
+    {
+      "Name": "users_revoke_credentials_on_disable",
+      "Table": "users",
+      "Owner": "identity",
+      "Function": "revoke_credentials_for_disabled_account",
+      "FunctionOwner": "identity",
+      "Tier": "B",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:5075",
+      "DefinitionSHA256": "77dba963c156c830a5686d05a9eeb42d1ef1155c5e6012bfafeb3a6b3dc048d1",
+      "Events": "after update of status",
+      "Scope": "row",
+      "MutatesNew": false,
+      "Writes": [
+        "account_sessions",
+        "account_setups",
+        "member_access_tokens",
+        "member_sessions"
+      ]
+    },
+    {
+      "Name": "users_rotate_node_intent_grant",
+      "Table": "users",
+      "Owner": "identity",
+      "Function": "rotate_node_intent_grant_stamp",
+      "FunctionOwner": "authz",
+      "Tier": "B",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:6760",
+      "DefinitionSHA256": "89e5784d43a13ed834cfc63b4c15831bc09689164de09a16311c364290bc37cb",
+      "Events": "before update of status",
+      "Scope": "row",
+      "MutatesNew": true,
+      "Writes": [
+        "users"
+      ]
+    },
+    {
+      "Name": "users_update_profile_timestamp",
+      "Table": "users",
+      "Owner": "identity",
+      "Function": "set_user_profile_updated_at",
+      "FunctionOwner": "identity",
+      "Tier": "A",
+      "Source": "internal/platform/schema/migrations/0001_baseline.sql:5079",
+      "DefinitionSHA256": "65581011a10c4e728665e4a7964f16a966b35c7953f2691dfc47ecd1788051f0",
+      "Events": "before update",
+      "Scope": "row",
+      "MutatesNew": true,
+      "Writes": [
+        "users"
+      ]
+    }
+  ]
+}

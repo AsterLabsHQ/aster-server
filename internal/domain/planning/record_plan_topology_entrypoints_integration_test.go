@@ -7,15 +7,15 @@ import (
 	"strings"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/definitioncontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/planning"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/errs"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestDirectProjectAdministratorCannotObserveHiddenPlanTopologyOnPostgres(t *testing.T) {
@@ -27,7 +27,7 @@ func TestDirectProjectAdministratorCannotObserveHiddenPlanTopologyOnPostgres(t *
 	definition.Types = append(definition.Types,
 		configmodel.ProjectWorkItemType{ID: "topology-task", Key: "topology-task", Name: "计划任务", IsTask: true},
 	)
-	createProject := func(name string) definitionkit.Project {
+	createProject := func(name string) definitioncontract.Project {
 		t.Helper()
 		space, err := repo.Definition.CreateSpace(ctx, definitionActorForTest(admin), name)
 		must(t, err)
@@ -44,11 +44,11 @@ func TestDirectProjectAdministratorCannotObserveHiddenPlanTopologyOnPostgres(t *
 
 	const day = "2026-12-07"
 	const nextDay = "2026-12-08"
-	create := func(project definitionkit.Project, title, ownerID string) workitemkit.Record {
+	create := func(project definitioncontract.Project, title, ownerID string) workitemcontract.Record {
 		t.Helper()
-		item, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemkit.CreateWorkItemInput{
+		item, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemcontract.CreateWorkItemInput{
 			TypeID: "topology-task", Title: title, OwnerID: ownerID,
-			Schedule: &workitemkit.Schedule{StartDate: day, DueDate: day},
+			Schedule: &workitemcontract.Schedule{StartDate: day, DueDate: day},
 		}, "")
 		must(t, err)
 		return item

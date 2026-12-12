@@ -10,8 +10,8 @@ import (
 	"slices"
 	"time"
 
-	"ones.local/backend/internal/authz"
-	"ones.local/backend/internal/importexportkit"
+	"ones.local/backend/internal/contracts/importexportcontract"
+	"ones.local/backend/internal/kernel/authz"
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/platform/errs"
 	"ones.local/backend/internal/platform/jobs"
@@ -61,8 +61,8 @@ func (row recordImportSessionRow) importActor(tenantID string) (Actor, error) {
 	return Actor{Subject: subject, RequestID: requestID}, nil
 }
 
-func (row recordImportSessionRow) queuedAuthorization() importexportkit.QueuedAuthorization {
-	return importexportkit.QueuedAuthorization{
+func (row recordImportSessionRow) queuedAuthorization() importexportcontract.QueuedAuthorization {
+	return importexportcontract.QueuedAuthorization{
 		ImportID: row.session.ID, ProjectID: row.session.ProjectID, Status: row.session.Status,
 		MemberID: row.actorMemberID, ApplicationID: row.actorApplicationID, InstallationID: row.actorInstallationID,
 		Queued: row.session.QueuedAt != nil, Scopes: row.actorScopes, GrantID: row.actorAuthorizationID,
@@ -258,12 +258,12 @@ func (s *Service) runClaimedRecordImport(ctx context.Context, store *jobs.Store,
 }
 
 func (s *Service) preflightRecordImportBatch(ctx context.Context, tenantID, projectID, importID string, batchSize int) (
-	recordImportSessionRow, map[string]bool, map[int]importexportkit.DateRulePlan, error,
+	recordImportSessionRow, map[string]bool, map[int]importexportcontract.DateRulePlan, error,
 ) {
 	var (
 		row           recordImportSessionRow
 		peerTargets   map[string]bool
-		dateRulePlans map[int]importexportkit.DateRulePlan
+		dateRulePlans map[int]importexportcontract.DateRulePlan
 	)
 	execution := s.collaborators.Execution
 	err := s.tx.ReadOnly(ctx, func(tx *sql.Tx) error {
@@ -335,7 +335,7 @@ func (s *Service) preflightRecordImportBatch(ctx context.Context, tenantID, proj
 		if err != nil {
 			return err
 		}
-		dateRulePlans = make(map[int]importexportkit.DateRulePlan, len(readyRows))
+		dateRulePlans = make(map[int]importexportcontract.DateRulePlan, len(readyRows))
 		for _, item := range readyRows {
 			// A nil plan is a prepared result. A missing entry means this replica
 			// never saw the row in its discovery snapshot.
@@ -358,7 +358,7 @@ func (s *Service) preflightRecordImportBatch(ctx context.Context, tenantID, proj
 }
 
 func (s *Service) executeRecordImportBatch(ctx context.Context, store *jobs.Store, lease *jobs.Lease, tenantID string, sessionRow recordImportSessionRow,
-	peerTargets map[string]bool, dateRuleProjects []string, dateRulePlans map[int]importexportkit.DateRulePlan,
+	peerTargets map[string]bool, dateRuleProjects []string, dateRulePlans map[int]importexportcontract.DateRulePlan,
 	batchSize int, timeBudget time.Duration,
 ) (bool, error) {
 	projectID := sessionRow.session.ProjectID
@@ -670,7 +670,7 @@ func (s *Service) writeRecordImportBatchProjects(ctx context.Context, tenantID s
 		lockAcquiredAt := time.Now()
 
 		var revision int64
-		var proof importexportkit.LockedInstallation
+		var proof importexportcontract.LockedInstallation
 		projectWriteRevision := execution.ProjectWriteRevision
 		if sharedProjectLock {
 			projectWriteRevision = execution.SharedProjectWriteRevision
@@ -722,11 +722,11 @@ func lockRecordImportSessionSkipLocked(ctx context.Context, tx *sql.Tx, tenantID
 	return scanRecordImportSessionRow(tx.QueryRowContext(ctx, query, tenantID, projectID, importID))
 }
 
-func executeSingleImportRow(ctx context.Context, access importexportkit.WriteProjectAccess,
+func executeSingleImportRow(ctx context.Context, access importexportcontract.WriteProjectAccess,
 	importID string, configRevision int64,
 	source recordImportSource, schema recordImportSchemaContext, columns []RecordImportColumn, members recordImportMemberDirectory,
 	selfHierarchyRel *Relation, item queuedImportRow,
-	dateRules importexportkit.DateRulePlan, lockedProjects map[string]bool,
+	dateRules importexportcontract.DateRulePlan, lockedProjects map[string]bool,
 ) (string, string, error) {
 	parsed := source.ParseRow(schema, columns, members, item.rowNumber, item.rawCells)
 	if len(parsed.errors) > 0 {
@@ -785,7 +785,7 @@ func firstPreviewRowError(errs []RecordImportRowError) (code, col, msg string) {
 }
 
 func (s *Service) appendRecordImportCompletedEvent(ctx context.Context, tx *sql.Tx, actor Actor, projectID string, session RecordImportSession) error {
-	return s.collaborators.Execution.AppendCompleted(ctx, tx, actor, projectID, importexportkit.Completion{
+	return s.collaborators.Execution.AppendCompleted(ctx, tx, actor, projectID, importexportcontract.Completion{
 		ImportID: session.ID, TypeID: session.TypeID, Status: session.Status, TotalRows: session.TotalRows,
 		CreatedRows: session.CreatedRows, FailedRows: session.FailedRows, SkippedRows: session.SkippedRows,
 	})

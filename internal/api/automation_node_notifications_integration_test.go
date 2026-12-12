@@ -10,17 +10,17 @@ import (
 	"time"
 
 	"ones.local/backend/internal/api"
-	"ones.local/backend/internal/automationkit"
-	"ones.local/backend/internal/definitionkit/configengine"
-	"ones.local/backend/internal/definitionkit/configmodel"
-	"ones.local/backend/internal/notificationkit"
-	"ones.local/backend/internal/planningkit"
+	"ones.local/backend/internal/contracts/automationcontract"
+	"ones.local/backend/internal/contracts/notificationcontract"
+	"ones.local/backend/internal/contracts/planningcontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configengine"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/notificationfixture"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/notificationfixture"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestNodeAssigneeAutomationNotificationOnPostgres(t *testing.T) {
@@ -72,20 +72,20 @@ func TestNodeAssigneeAutomationNotificationOnPostgres(t *testing.T) {
 	installation := installStatusAutomationApp(t, world, owner, project)
 	const mismatch = "automation_notification_source_node_mismatch"
 	const completed = "work_item.node_completed"
-	planRule := automationkit.AutomationTrigger{EventType: "work_item.date_reached", TypeID: "delivery", WorkflowID: "delivery-flow",
-		NodeIDs: []string{"review"}, Deadline: &automationkit.AutomationDeadline{Source: "node_planned_due", LocalTime: "12:00", TimeZone: "UTC"}}
-	dwellRule := automationkit.AutomationTrigger{EventType: "work_item.dwell_elapsed", TypeID: "delivery", WorkflowID: "delivery-flow",
-		NodeID: "review", Dwell: &automationkit.AutomationDwell{Source: "node", DurationMinutes: 5}}
-	completionRule := automationkit.AutomationTrigger{EventType: completed, TypeID: "delivery", WorkflowID: "delivery-flow", NodeID: "intake"}
-	makeRule := func(trigger automationkit.AutomationTrigger, message string) automationkit.AutomationRuleInput {
-		return automationkit.AutomationRuleInput{
+	planRule := automationcontract.AutomationTrigger{EventType: "work_item.date_reached", TypeID: "delivery", WorkflowID: "delivery-flow",
+		NodeIDs: []string{"review"}, Deadline: &automationcontract.AutomationDeadline{Source: "node_planned_due", LocalTime: "12:00", TimeZone: "UTC"}}
+	dwellRule := automationcontract.AutomationTrigger{EventType: "work_item.dwell_elapsed", TypeID: "delivery", WorkflowID: "delivery-flow",
+		NodeID: "review", Dwell: &automationcontract.AutomationDwell{Source: "node", DurationMinutes: 5}}
+	completionRule := automationcontract.AutomationTrigger{EventType: completed, TypeID: "delivery", WorkflowID: "delivery-flow", NodeID: "intake"}
+	makeRule := func(trigger automationcontract.AutomationTrigger, message string) automationcontract.AutomationRuleInput {
+		return automationcontract.AutomationRuleInput{
 			Name: message, InstallationID: installation.Installation.ID, Enabled: true, Trigger: trigger,
-			Action: automationkit.AutomationAction{Kind: "send_notification",
-				Recipients:           []automationkit.AutomationNotificationRecipient{{Kind: "trigger_node_assignees"}},
-				NotificationTemplate: &notificationkit.NotificationTemplate{Title: message, Paragraphs: []string{"节点：{{node}}"}}},
+			Action: automationcontract.AutomationAction{Kind: "send_notification",
+				Recipients:           []automationcontract.AutomationNotificationRecipient{{Kind: "trigger_node_assignees"}},
+				NotificationTemplate: &notificationcontract.NotificationTemplate{Title: message, Paragraphs: []string{"节点：{{node}}"}}},
 		}
 	}
-	for _, trigger := range []automationkit.AutomationTrigger{
+	for _, trigger := range []automationcontract.AutomationTrigger{
 		{EventType: "work_item.created", TypeID: "delivery"},
 		{EventType: completed, TypeID: "delivery", WorkflowID: "delivery-flow"},
 		{EventType: completed, TypeID: "delivery", WorkflowID: "delivery-flow", NodeID: "publish"},
@@ -95,45 +95,45 @@ func TestNodeAssigneeAutomationNotificationOnPostgres(t *testing.T) {
 	}
 	for _, rule := range []struct {
 		id, message string
-		trigger     automationkit.AutomationTrigger
+		trigger     automationcontract.AutomationTrigger
 	}{{"dwell", "节点已停留一段时间", dwellRule}, {"completed", "受理节点已完成", completionRule}} {
 		_, err := world.Automation.PutAutomationRule(ctx, automationActorForAPITest(t, owner), project.ID, rule.id, makeRule(rule.trigger, rule.message))
 		must(t, err)
 	}
 	planPath := "/open/v1/projects/" + project.ID + "/automation-rules/planned"
-	var saved automationkit.AutomationRule
+	var saved automationcontract.AutomationRule
 	call(owner, http.MethodPut, planPath, makeRule(planRule, "节点即将到期"), &saved)
 	if len(saved.Action.Recipients) != 1 || saved.Action.Recipients[0].Kind != "trigger_node_assignees" ||
 		!slices.Equal(saved.Trigger.NodeIDs, []string{"review"}) {
 		t.Fatalf("HTTP did not preserve node notification authoring: %+v", saved)
 	}
 
-	create := func(title string) workitemkit.Record {
+	create := func(title string) workitemcontract.Record {
 		t.Helper()
-		row, err := world.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, owner), project.ID, workitemkit.CreateWorkItemInput{TypeID: "delivery", Title: title,
+		row, err := world.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, owner), project.ID, workitemcontract.CreateWorkItemInput{TypeID: "delivery", Title: title,
 			AssigneeIDs: []string{itemAssignee.MemberID},
 			RoleAssignments: map[string][]string{
 				"lead": {owner.MemberID}, "qa": {nodeReviewer.MemberID, nextLead.MemberID},
 			}}, "")
 		must(t, err)
-		_, err = world.WorkItems.SetRecordNodeAssignees(ctx, workItemActorForAPITest(t, owner), project.ID, row.ID, "review", workitemkit.SetRecordNodeAssigneesInput{
+		_, err = world.WorkItems.SetRecordNodeAssignees(ctx, workItemActorForAPITest(t, owner), project.ID, row.ID, "review", workitemcontract.SetRecordNodeAssigneesInput{
 			Revision: automationNodeAssigneeRevision(t, world, owner, project.ID, row.ID, "review"), MemberIDs: []string{nodeReviewer.MemberID},
 		})
 		must(t, err)
 		return row
 	}
-	read := func(id string) workitemkit.Record {
+	read := func(id string) workitemcontract.Record {
 		t.Helper()
 		row, err := world.WorkItems.Record(ctx, workItemActorForAPITest(t, owner), project.ID, id)
 		must(t, err)
 		return row
 	}
-	act := func(actor testworld.Actor, id, nodeID, action, target string) workitemkit.RecordNodeFlow {
+	act := func(actor testworld.Actor, id, nodeID, action, target string) workitemcontract.RecordNodeFlow {
 		t.Helper()
 		flow, err := world.Nodes.RecordNodeFlow(ctx, workItemActorForAPITest(t, actor), project.ID, id)
 		must(t, err)
 		node := requireNodeState(t, flow, nodeID, "active")
-		input := workitemkit.RecordNodeActionInput{Revision: node.ActionRevision, Attempt: node.Attempt, Action: action, TargetNodeID: target}
+		input := workitemcontract.RecordNodeActionInput{Revision: node.ActionRevision, Attempt: node.Attempt, Action: action, TargetNodeID: target}
 		if action == "return" {
 			input.Reason = "重新受理"
 		}
@@ -147,7 +147,7 @@ func TestNodeAssigneeAutomationNotificationOnPostgres(t *testing.T) {
 		must(t, err)
 		return page.Items
 	}
-	preview := func(ruleID string, input automationkit.AutomationPreviewInput) automationkit.AutomationPreview {
+	preview := func(ruleID string, input automationcontract.AutomationPreviewInput) automationcontract.AutomationPreview {
 		t.Helper()
 		result, err := world.Automation.PreviewAutomationRule(ctx, automationActorForAPITest(t, owner), project.ID, ruleID, input)
 		must(t, err)
@@ -155,17 +155,17 @@ func TestNodeAssigneeAutomationNotificationOnPostgres(t *testing.T) {
 	}
 	record := create("未启动的会签也能提醒")
 	now := time.Now().UTC().AddDate(0, 0, 3).Truncate(24 * time.Hour).Add(12 * time.Hour)
-	_, err = world.Planning.UpdateRecordPlan(ctx, planningActorForAPITest(t, owner), project.ID, record.ID, planningkit.UpdateRecordPlanInput{
-		RecordRevision: automationPlanRootRevision(t, world, owner, project.ID, record.ID), SettingsRevision: automationPlanSettingsRevision(t, world, owner, project.ID, record.ID), RecordPlanSettings: planningkit.RecordPlanSettings{
-			NodeSchedules: []planningkit.RecordPlanNodeSchedule{{NodeID: "review", Schedule: planningkit.Schedule{DueDate: now.Format(time.DateOnly)}}},
+	_, err = world.Planning.UpdateRecordPlan(ctx, planningActorForAPITest(t, owner), project.ID, record.ID, planningcontract.UpdateRecordPlanInput{
+		RecordRevision: automationPlanRootRevision(t, world, owner, project.ID, record.ID), SettingsRevision: automationPlanSettingsRevision(t, world, owner, project.ID, record.ID), RecordPlanSettings: planningcontract.RecordPlanSettings{
+			NodeSchedules: []planningcontract.RecordPlanNodeSchedule{{NodeID: "review", Schedule: planningcontract.Schedule{DueDate: now.Format(time.DateOnly)}}},
 		},
 	})
 	must(t, err)
 	state, err := world.Nodes.RecordNodeFlow(ctx, workItemActorForAPITest(t, owner), project.ID, record.ID)
 	must(t, err)
 	requireNodeState(t, state, "review", "inactive")
-	var planned automationkit.AutomationPreview
-	call(owner, http.MethodPost, planPath+":preview", automationkit.AutomationPreviewInput{RecordID: record.ID}, &planned)
+	var planned automationcontract.AutomationPreview
+	call(owner, http.MethodPost, planPath+":preview", automationcontract.AutomationPreviewInput{RecordID: record.ID}, &planned)
 	if planned.Status != "would_apply" || planned.SourceNodeID != "review" || planned.SourceNodeAttempt != 1 ||
 		planned.ScheduledFor == nil || !planned.ScheduledFor.Equal(now) || len(inbox(nodeReviewer)) != 0 {
 		t.Fatalf("unopened node preview lost exact plan or wrote a receipt: %+v", planned)
@@ -182,7 +182,7 @@ func TestNodeAssigneeAutomationNotificationOnPostgres(t *testing.T) {
 
 	act(owner, record.ID, "intake", "confirm", "")
 	firstCompletion := statusAutomationEventID(t, db, owner, project, read(record.ID), completed)
-	dwell := preview("dwell", automationkit.AutomationPreviewInput{RecordID: record.ID, NodeID: "review"})
+	dwell := preview("dwell", automationcontract.AutomationPreviewInput{RecordID: record.ID, NodeID: "review"})
 	if dwell.Status != "would_apply" || dwell.ScheduledFor == nil || dwell.SourceNodeID != "review" || dwell.SourceNodeAttempt != 1 {
 		t.Fatalf("active node dwell preview lost exact provenance: %+v", dwell)
 	}
@@ -194,7 +194,7 @@ func TestNodeAssigneeAutomationNotificationOnPostgres(t *testing.T) {
 		t.Fatalf("node dwell did not use the scoped node assignment: %+v", seen)
 	}
 	act(nodeReviewer, record.ID, "review", "return", "intake")
-	if stale := preview("completed", automationkit.AutomationPreviewInput{EventID: firstCompletion}); stale.Status != "skipped" || stale.ReasonCode != mismatch {
+	if stale := preview("completed", automationcontract.AutomationPreviewInput{EventID: firstCompletion}); stale.Status != "skipped" || stale.ReasonCode != mismatch {
 		t.Fatalf("preview did not reject returned node attempt: %+v", stale)
 	}
 	drainAutomation(t, ctx, world)
@@ -204,11 +204,11 @@ func TestNodeAssigneeAutomationNotificationOnPostgres(t *testing.T) {
 
 	act(owner, record.ID, "intake", "confirm", "")
 	currentCompletion := statusAutomationEventID(t, db, owner, project, read(record.ID), completed)
-	_, err = world.WorkItems.UpdateRecord(ctx, workItemActorForAPITest(t, owner), project.ID, record.ID, workitemkit.UpdateRecordTxInput{
+	_, err = world.WorkItems.UpdateRecord(ctx, workItemActorForAPITest(t, owner), project.ID, record.ID, workitemcontract.UpdateRecordTxInput{
 		Revision: read(record.ID).Revision, RoleAssignments: map[string][]string{"lead": {nextLead.MemberID}},
 	})
 	must(t, err)
-	current := preview("completed", automationkit.AutomationPreviewInput{EventID: currentCompletion})
+	current := preview("completed", automationcontract.AutomationPreviewInput{EventID: currentCompletion})
 	if current.Status != "would_apply" || current.SourceNodeID != "intake" || current.SourceNodeAttempt != 2 || len(inbox(nextLead)) != 0 {
 		t.Fatalf("current completion preview did not accept late reassignment: %+v", current)
 	}
@@ -233,7 +233,7 @@ func TestNodeAssigneeAutomationNotificationOnPostgres(t *testing.T) {
 	draft.Workflows[0].NodeFlow.Nodes[0].Name = "新版受理"
 	config, err := publishAPITestDefinition(ctx, world.Definition, definitionActorForAPITest(t, owner), project.ID, draft)
 	must(t, err)
-	migration := workitemkit.RecordWorkflowMigrationInput{ExpectedConfigRevision: config.Revision, Records: []workitemkit.RecordWorkflowMigrationRecordInput{{
+	migration := workitemcontract.RecordWorkflowMigrationInput{ExpectedConfigRevision: config.Revision, Records: []workitemcontract.RecordWorkflowMigrationRecordInput{{
 		RecordID: migrating.ID, ExpectedRevision: currentWorkItemRevision(t, world, owner, project.ID, migrating.ID), TargetWorkflowID: "delivery-flow",
 	}, {
 		RecordID: record.ID, ExpectedRevision: currentWorkItemRevision(t, world, owner, project.ID, record.ID), TargetWorkflowID: "delivery-flow",
@@ -250,14 +250,14 @@ func TestNodeAssigneeAutomationNotificationOnPostgres(t *testing.T) {
 		seen[0].Content.Link.NodeID != "" || seen[0].Content.Link.NodeAttempt != 0 {
 		t.Fatalf("stale node details remained visible after workflow migration: %+v", seen)
 	}
-	if stale := preview("completed", automationkit.AutomationPreviewInput{EventID: oldEvent}); stale.Status != "skipped" || stale.ReasonCode != mismatch {
+	if stale := preview("completed", automationcontract.AutomationPreviewInput{EventID: oldEvent}); stale.Status != "skipped" || stale.ReasonCode != mismatch {
 		t.Fatalf("carried completion incorrectly matched the old workflow attempt: %+v", stale)
 	}
 	drainAutomation(t, ctx, world)
-	page, err := world.Automation.ListAutomationRuns(ctx, automationActorForAPITest(t, owner), project.ID, "completed", automationkit.RecordPageQuery{})
+	page, err := world.Automation.ListAutomationRuns(ctx, automationActorForAPITest(t, owner), project.ID, "completed", automationcontract.RecordPageQuery{})
 	must(t, err)
 	for _, id := range []string{firstCompletion, oldEvent} {
-		if !slices.ContainsFunc(page.Items, func(run automationkit.AutomationRun) bool {
+		if !slices.ContainsFunc(page.Items, func(run automationcontract.AutomationRun) bool {
 			return run.EventID == id && run.Status == "skipped" && run.ReasonCode == mismatch
 		}) {
 			t.Fatalf("worker did not retain stale completion evidence: %+v", page)

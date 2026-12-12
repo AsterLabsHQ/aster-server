@@ -4,7 +4,7 @@ import (
 	"context"
 	"database/sql"
 
-	"ones.local/backend/internal/importexportkit"
+	"ones.local/backend/internal/contracts/importexportcontract"
 	"ones.local/backend/internal/platform/clock"
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/platform/errs"
@@ -13,24 +13,24 @@ import (
 )
 
 type (
-	Actor                            = importexportkit.Actor
-	Collaborators                    = importexportkit.Collaborators
-	CellRules                        = importexportkit.CellRules
-	Field                            = importexportkit.Field
-	Option                           = importexportkit.Option
-	Relation                         = importexportkit.Relation
-	ProjectWorkItemType              = importexportkit.WorkItemType
-	ProjectCrossSpaceFieldDefinition = importexportkit.CrossSpaceField
-	ProjectDefinition                = importexportkit.Definition
-	Record                           = importexportkit.Record
-	Schedule                         = importexportkit.Schedule
-	CreateRecordInput                = importexportkit.CreateRecordInput
-	CreateRecordInitialLink          = importexportkit.CreateRecordInitialLink
-	CrossSpaceFieldValue             = importexportkit.CrossSpaceFieldValue
+	Actor                            = importexportcontract.Actor
+	Collaborators                    = importexportcontract.Collaborators
+	CellRules                        = importexportcontract.CellRules
+	Field                            = importexportcontract.Field
+	Option                           = importexportcontract.Option
+	Relation                         = importexportcontract.Relation
+	ProjectWorkItemType              = importexportcontract.WorkItemType
+	ProjectCrossSpaceFieldDefinition = importexportcontract.CrossSpaceField
+	ProjectDefinition                = importexportcontract.Definition
+	Record                           = importexportcontract.Record
+	Schedule                         = importexportcontract.Schedule
+	CreateRecordInput                = importexportcontract.CreateRecordInput
+	CreateRecordInitialLink          = importexportcontract.CreateRecordInitialLink
+	CrossSpaceFieldValue             = importexportcontract.CrossSpaceFieldValue
 
-	recordAccess         = importexportkit.ProjectAccess
-	CrossSpaceRelation   = importexportkit.CrossSpaceRelation
-	crossSpaceLinkRecord = importexportkit.CrossSpaceEndpoint
+	recordAccess         = importexportcontract.ProjectAccess
+	CrossSpaceRelation   = importexportcontract.CrossSpaceRelation
+	crossSpaceLinkRecord = importexportcontract.CrossSpaceEndpoint
 	Error                = errs.Error
 	scanner              = platformdb.RowScanner
 )

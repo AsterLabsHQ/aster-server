@@ -14,13 +14,13 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"ones.local/backend/internal/authz"
-	"ones.local/backend/internal/authzread"
-	"ones.local/backend/internal/authzsql"
-	"ones.local/backend/internal/definitionkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/definitioncontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/authz"
+	"ones.local/backend/internal/kernel/authzread"
+	"ones.local/backend/internal/kernel/authzsql"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/errs"
-	"ones.local/backend/internal/workitemkit"
 )
 
 const (
@@ -232,7 +232,7 @@ func (s *Service) enqueueRecordNodeIntentBatch(ctx context.Context, actor Actor,
 		}
 		writer := recordNodeIntentWriter{}
 		receipt.ID = id
-		receipt.AcceptedAt, receipt.ExpiresAt, err = writer.InsertNodeIntentTx(ctx, tx, workitemkit.NodeIntentRow{
+		receipt.AcceptedAt, receipt.ExpiresAt, err = writer.InsertNodeIntentTx(ctx, tx, workitemcontract.NodeIntentRow{
 			TenantID: actor.TenantID(), ProjectID: projectID, ID: id, ActorMemberID: actor.MemberID(),
 			Operation: batchNodeIntent, IdempotencyKey: idempotencyKey, RequestDigest: digest[:],
 			ProjectConfigRevision: revision, MemberFence: memberFence[:], ItemCount: len(stored), ExpiresAt: expires,
@@ -749,7 +749,7 @@ func (access recordAccess) nodeIntentItemFence(ctx context.Context, admitted *re
         WHERE (r.tenant_id,r.project_id,r.id)=($1,$2,$3) AND r.deleted_at IS NULL AND r.archived_at IS NULL
             AND attempt.snapshot->>'state'='active'`,
 		access.actor.TenantID(), access.projectID, admitted.record.ID, admitted.node.ID, admitted.input.Attempt,
-		access.actor.MemberID(), admitted.delegationRole != "", groups, definitionkit.MaxBusinessLineDepth).Scan(&facts)
+		access.actor.MemberID(), admitted.delegationRole != "", groups, definitioncontract.MaxBusinessLineDepth).Scan(&facts)
 	if errors.Is(err, sql.ErrNoRows) {
 		return [sha256.Size]byte{}, conflict("node_not_active", "只有进行中的节点可执行此操作")
 	}

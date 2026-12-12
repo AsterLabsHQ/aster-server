@@ -6,16 +6,16 @@ import (
 	"testing"
 	"time"
 
-	"ones.local/backend/internal/definitionkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/definitioncontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/definitionfixture"
-	"ones.local/backend/internal/testworld/openplatformfixture"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/testworld/workitemqueryfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/definitionfixture"
+	"ones.local/backend/internal/tools/testworld/openplatformfixture"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
+	"ones.local/backend/internal/tools/testworld/workitemqueryfixture"
 )
 
 func TestSpaceBusinessLinesOnPostgres(t *testing.T) {
@@ -35,19 +35,19 @@ func TestSpaceBusinessLinesOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = repo.Definition.SetProjectMember(ctx, definitionActorForTest(admin), project.ID, editor.MemberID, "editor")
 	must(t, err)
-	view := func() definitionkit.BusinessLineDirectory {
+	view := func() definitioncontract.BusinessLineDirectory {
 		t.Helper()
 		directory, err := repo.Definition.SpaceBusinessLines(ctx, definitionActorForTest(admin), space.ID)
 		must(t, err)
 		return directory
 	}
-	replace := func(revision int64, lines []definitionkit.BusinessLineDefinition) (definitionkit.BusinessLineDirectory, error) {
+	replace := func(revision int64, lines []definitioncontract.BusinessLineDefinition) (definitioncontract.BusinessLineDirectory, error) {
 		return repo.Definition.ReplaceSpaceBusinessLines(ctx, definitionActorForTest(admin), space.ID, definitionfixture.ReplaceBusinessLineDirectoryInput{Revision: revision, Items: lines})
 	}
 	if empty := view(); empty.Revision != 0 || len(empty.Items) != 0 {
 		t.Fatalf("default space unexpectedly contains business lines: %+v", empty)
 	}
-	lines := []definitionkit.BusinessLineDefinition{
+	lines := []definitioncontract.BusinessLineDefinition{
 		{ID: "studio", Name: "内容制作", Position: 20, Active: true},
 		{ID: "delivery", Name: "产品交付", Position: 10, Active: true},
 		{ID: "planning", Name: "规划", ParentID: "delivery", Position: 7, Active: true},
@@ -55,7 +55,7 @@ func TestSpaceBusinessLinesOnPostgres(t *testing.T) {
 	}
 	first, err := replace(0, lines)
 	must(t, err)
-	ids := func(directory definitionkit.BusinessLineDirectory) []string {
+	ids := func(directory definitioncontract.BusinessLineDirectory) []string {
 		result := make([]string, 0, len(directory.Items))
 		for _, line := range directory.Items {
 			result = append(result, line.ID)
@@ -65,7 +65,7 @@ func TestSpaceBusinessLinesOnPostgres(t *testing.T) {
 	if first.Revision != 1 || !reflect.DeepEqual(ids(first), []string{"delivery", "planning", "execution", "studio"}) {
 		t.Fatalf("nested business lines did not preserve directory order: %+v", first)
 	}
-	if retry, err := replace(first.Revision, []definitionkit.BusinessLineDefinition{lines[3], lines[2], lines[0], lines[1]}); err != nil || !reflect.DeepEqual(first, retry) {
+	if retry, err := replace(first.Revision, []definitioncontract.BusinessLineDefinition{lines[3], lines[2], lines[0], lines[1]}); err != nil || !reflect.DeepEqual(first, retry) {
 		t.Fatalf("reordering identical input rewrote the directory: %+v / %v", retry, err)
 	}
 	_, err = replace(0, lines)
@@ -76,7 +76,7 @@ func TestSpaceBusinessLinesOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = repo.Definition.ReplaceSpaceBusinessLines(ctx, definitionActorForTest(editor), space.ID, definitionfixture.ReplaceBusinessLineDirectoryInput{Revision: first.Revision, Items: lines})
 	requireStatus(t, err, http.StatusForbidden)
-	invalidTree := append([]definitionkit.BusinessLineDefinition(nil), lines...)
+	invalidTree := append([]definitioncontract.BusinessLineDefinition(nil), lines...)
 	invalidTree[1].ParentID = "execution"
 	_, err = replace(first.Revision, invalidTree)
 	requireStatus(t, err, http.StatusBadRequest)
@@ -84,7 +84,7 @@ func TestSpaceBusinessLinesOnPostgres(t *testing.T) {
 	if err == nil || !reflect.DeepEqual(view(), first) {
 		t.Fatal("directory replacement silently removed an existing identity")
 	}
-	_, err = repo.Definition.ReplaceSpaceBusinessLines(ctx, definitionActorForTest(admin), other.ID, definitionfixture.ReplaceBusinessLineDirectoryInput{Items: []definitionkit.BusinessLineDefinition{
+	_, err = repo.Definition.ReplaceSpaceBusinessLines(ctx, definitionActorForTest(admin), other.ID, definitionfixture.ReplaceBusinessLineDirectoryInput{Items: []definitioncontract.BusinessLineDefinition{
 		{ID: "external", Name: "其他空间", Active: true},
 		{ID: "delivery", Name: "另一个交付", Active: true},
 	}})
@@ -110,8 +110,8 @@ func TestSpaceBusinessLinesOnPostgres(t *testing.T) {
 	})
 	must(t, err)
 
-	create := func(title, line, key string) (workitemkit.Record, error) {
-		return repo.WorkItems.CreateRecord(ctx, workItemActor(editor), project.ID, workitemkit.CreateWorkItemInput{TypeID: "issue", Title: title, BusinessLineID: line}, key)
+	create := func(title, line, key string) (workitemcontract.Record, error) {
+		return repo.WorkItems.CreateRecord(ctx, workItemActor(editor), project.ID, workitemcontract.CreateWorkItemInput{TypeID: "issue", Title: title, BusinessLineID: line}, key)
 	}
 	_, err = create("跨空间归属无效", "external", "")
 	requireStatus(t, err, http.StatusBadRequest)
@@ -152,7 +152,7 @@ func TestSpaceBusinessLinesOnPostgres(t *testing.T) {
 	lines[1].Active = false
 	disabled, err := replace(first.Revision, lines)
 	must(t, err)
-	byID := func(dir definitionkit.BusinessLineDirectory, id string) definitionkit.BusinessLine {
+	byID := func(dir definitioncontract.BusinessLineDirectory, id string) definitioncontract.BusinessLine {
 		t.Helper()
 		for _, line := range dir.Items {
 			if line.ID == id {
@@ -160,7 +160,7 @@ func TestSpaceBusinessLinesOnPostgres(t *testing.T) {
 			}
 		}
 		t.Fatalf("business line disappeared: %s", id)
-		return definitionkit.BusinessLine{}
+		return definitioncontract.BusinessLine{}
 	}
 	if child := byID(disabled, "execution"); !child.Active || child.EffectiveActive {
 		t.Fatalf("disabled parent did not stop new assignments across the subtree: %+v", child)
@@ -176,17 +176,17 @@ func TestSpaceBusinessLinesOnPostgres(t *testing.T) {
 		t.Fatalf("archiving the line hid the historical records: %+v", history)
 	}
 	same := item.BusinessLineID
-	if untouched, err := repo.WorkItems.UpdateRecord(ctx, workItemActor(editor), project.ID, item.ID, workitemkit.UpdateRecordTxInput{Revision: item.Revision, BusinessLineID: &same}); err != nil || untouched.Revision != item.Revision {
+	if untouched, err := repo.WorkItems.UpdateRecord(ctx, workItemActor(editor), project.ID, item.ID, workitemcontract.UpdateRecordTxInput{Revision: item.Revision, BusinessLineID: &same}); err != nil || untouched.Revision != item.Revision {
 		t.Fatalf("resubmitting the same historical value changed the record: %+v / %v", untouched, err)
 	}
 	newGroup := "studio"
-	updated, err := repo.WorkItems.UpdateRecord(ctx, workItemActor(editor), project.ID, item.ID, workitemkit.UpdateRecordTxInput{Revision: item.Revision, BusinessLineID: &newGroup})
+	updated, err := repo.WorkItems.UpdateRecord(ctx, workItemActor(editor), project.ID, item.ID, workitemcontract.UpdateRecordTxInput{Revision: item.Revision, BusinessLineID: &newGroup})
 	must(t, err)
 	if updated.BusinessLineID != newGroup || updated.Revision != item.Revision+1 {
 		t.Fatalf("reassignment did not advance the work item: %+v", updated)
 	}
 	clear := ""
-	cleared, err := repo.WorkItems.UpdateRecord(ctx, workItemActor(editor), project.ID, item.ID, workitemkit.UpdateRecordTxInput{Revision: updated.Revision, BusinessLineID: &clear})
+	cleared, err := repo.WorkItems.UpdateRecord(ctx, workItemActor(editor), project.ID, item.ID, workitemcontract.UpdateRecordTxInput{Revision: updated.Revision, BusinessLineID: &clear})
 	must(t, err)
 	if cleared.BusinessLineID != "" || cleared.Revision != updated.Revision+1 {
 		t.Fatalf("clear failed to remove the persisted assignment: %+v", cleared)

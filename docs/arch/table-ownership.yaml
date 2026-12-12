@@ -8572,25 +8572,25 @@ initialization_rebuild_and_dynamic_go_paths:
     operation: delete
     tables:
       - event_projection_inbox
-    source: internal/eventkit/projection_rebuild.go:28
+    source: internal/kernel/events/projection_rebuild.go:28
   - kind: maintenance
     entry: rebuild-event-projection
     function: RebuildBrokerProjection
     operation: delete
     tables:
       - event_projection_counts
-    source: internal/eventkit/projection_rebuild.go:34
+    source: internal/kernel/events/projection_rebuild.go:34
   - kind: maintenance
     entry: rebuild-event-projection
     function: RebuildBrokerProjection
     operation: insert
     tables:
       - event_projection_inbox
-    source: internal/eventkit/projection_rebuild.go:38
+    source: internal/kernel/events/projection_rebuild.go:38
   - kind: maintenance
     entry: rebuild-event-projection
     function: RebuildBrokerProjection
     operation: insert
     tables:
       - event_projection_counts
-    source: internal/eventkit/projection_rebuild.go:46
+    source: internal/kernel/events/projection_rebuild.go:46

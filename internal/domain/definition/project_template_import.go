@@ -9,7 +9,7 @@ import (
 	"errors"
 	"strings"
 
-	"ones.local/backend/internal/definitionkit/configengine"
+	"ones.local/backend/internal/kernel/configengine"
 )
 
 const projectTemplateComponentsImported = "space.project_template_components_imported"

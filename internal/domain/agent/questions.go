@@ -7,7 +7,7 @@ import (
 	"slices"
 	"strconv"
 
-	"ones.local/backend/internal/authz"
+	"ones.local/backend/internal/kernel/authz"
 	"ones.local/backend/internal/platform/errs"
 	"ones.local/backend/internal/platform/jobs"
 )

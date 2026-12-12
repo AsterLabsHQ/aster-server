@@ -5,7 +5,7 @@ import (
 	"database/sql"
 	"strings"
 
-	"ones.local/backend/internal/definitionkit/configengine"
+	"ones.local/backend/internal/kernel/configengine"
 )
 
 func (s *Service) ValidateTemplateDraftPublication(ctx context.Context, actor Actor, templateID string, draftRevision int64) (ProjectTemplatePublicationPreview, error) {

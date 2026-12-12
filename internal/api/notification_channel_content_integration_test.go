@@ -1,14 +1,14 @@
 package api_test
 
 import (
-	"ones.local/backend/internal/automationkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/automationcontract"
+	"ones.local/backend/internal/contracts/notificationcontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/automation"
-	"ones.local/backend/internal/notificationkit"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 
 	"context"
 	"encoding/json"
@@ -16,8 +16,8 @@ import (
 	"slices"
 	"testing"
 
-	"ones.local/backend/internal/testworld/notificationfixture"
-	"ones.local/backend/internal/testworld/openplatformfixture"
+	"ones.local/backend/internal/tools/testworld/notificationfixture"
+	"ones.local/backend/internal/tools/testworld/openplatformfixture"
 )
 
 type channelContentSender func(notificationfixture.NotificationContent) openplatformfixture.WebhookDeliveryResult
@@ -61,23 +61,23 @@ func TestNotificationChannelRendersOnlyLiveProjectPublicValues(t *testing.T) {
 	}, release)
 	must(t, err)
 	installation := installMetricDigestExecutor(t, repo.OpenPlatform, admin, project)
-	template := &notificationkit.NotificationTemplate{
+	template := &notificationcontract.NotificationTemplate{
 		Title:      "{{workItem.title}} {{triggerActor}}",
 		Paragraphs: []string{"节点 {{node}}", "摘要 {{field.public-summary}}", "验证 {{field.evidence}}"},
-		Fields: []notificationkit.NotificationTemplateField{
+		Fields: []notificationcontract.NotificationTemplateField{
 			{Label: "联系人", FieldID: "internal-person"}, {Label: "内部链接", FieldID: "internal-url"},
 			{Label: "验证摘要", FieldID: "derived-evidence"},
 		},
 	}
-	_, err = repo.Automation.PutAutomationRule(ctx, metricDigestAutomationActor(t, admin), project.ID, "notify-channel", automationkit.AutomationRuleInput{
+	_, err = repo.Automation.PutAutomationRule(ctx, metricDigestAutomationActor(t, admin), project.ID, "notify-channel", automationcontract.AutomationRuleInput{
 		Name: "外发通知", Enabled: true, InstallationID: installation.Installation.ID,
-		Trigger: automationkit.AutomationTrigger{EventType: "work_item.created", TypeID: "delivery"},
-		Action:  automationkit.AutomationAction{Kind: "send_channel_message", ChannelID: channel.Channel.ID, NotificationTemplate: template},
+		Trigger: automationcontract.AutomationTrigger{EventType: "work_item.created", TypeID: "delivery"},
+		Action:  automationcontract.AutomationAction{Kind: "send_channel_message", ChannelID: channel.Channel.ID, NotificationTemplate: template},
 	})
 	must(t, err)
 	actor, err := json.Marshal(admin.MemberID)
 	must(t, err)
-	item, err := repo.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, workitemkit.CreateWorkItemInput{
+	item, err := repo.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, workitemcontract.CreateWorkItemInput{
 		TypeID: "delivery", Title: "待交付",
 		RoleAssignments: map[string][]string{"lead": {admin.MemberID}},
 		Values: map[string]json.RawMessage{"public-summary": json.RawMessage(`"项目可见"`),

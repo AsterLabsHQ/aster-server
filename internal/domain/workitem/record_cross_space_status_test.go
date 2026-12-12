@@ -7,26 +7,26 @@ import (
 	"testing"
 	"time"
 
-	"ones.local/backend/internal/authz"
-	"ones.local/backend/internal/automationkit"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/contracts/automationcontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/authz"
 )
 
 func TestCrossSpaceStatusWriteMatchesOnlyCheckedEdge(t *testing.T) {
 	tx := &sql.Tx{}
 	fromStatus, toStatus := "open", "done"
 	configRev := int64(7)
-	cause := automationkit.Cause{ProjectID: "source", RunID: "origin"}
-	write := &workitemkit.CrossSpaceStatusWriteInput{
+	cause := automationcontract.Cause{ProjectID: "source", RunID: "origin"}
+	write := &workitemcontract.CrossSpaceStatusWriteInput{
 		Tx: tx, JobID: "job", TenantID: "tenant", ProjectID: "target", RecordID: "receiver",
 		WorkflowID: "workflow", FromStatus: fromStatus, ToStatus: toStatus,
 		ConfigRevision: configRev, Revision: 6,
-		Cause: workitemkit.AutomationCause{ProjectID: cause.ProjectID, RunID: cause.RunID},
+		Cause: workitemcontract.AutomationCause{ProjectID: cause.ProjectID, RunID: cause.RunID},
 	}
 	actor := Actor{SystemTenantID: "tenant"}
-	ctx := automationkit.WithCause(context.Background(), tx, actor.TenantID(), cause)
+	ctx := automationcontract.WithCause(context.Background(), tx, actor.TenantID(), cause)
 	access := recordAccess{tx: tx, actor: actor, projectID: write.ProjectID, writing: true}
-	update := recordUpdate{UpdateRecordTxInput: workitemkit.UpdateRecordTxInput{
+	update := recordUpdate{UpdateRecordTxInput: workitemcontract.UpdateRecordTxInput{
 		Status: &toStatus, Revision: write.Revision, ExpectedConfigRevision: &configRev,
 	}}
 	if !crossSpaceStatusWriteMatches(write, ctx, access, configRev, write.RecordID, update, false) {
@@ -37,7 +37,7 @@ func TestCrossSpaceStatusWriteMatchesOnlyCheckedEdge(t *testing.T) {
 		crossSpaceStatusWriteMatches(write, ctx, access, configRev, write.RecordID, update, true) {
 		t.Fatal("checked command accepted another target, configuration, or dry-run")
 	}
-	foreign := automationkit.WithCause(ctx, tx, actor.TenantID(), automationkit.Cause{ProjectID: cause.ProjectID, RunID: "other"})
+	foreign := automationcontract.WithCause(ctx, tx, actor.TenantID(), automationcontract.Cause{ProjectID: cause.ProjectID, RunID: "other"})
 	if crossSpaceStatusWriteMatches(write, foreign, access, configRev, write.RecordID, update, false) {
 		t.Fatal("checked command accepted another cause")
 	}

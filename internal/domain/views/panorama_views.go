@@ -11,7 +11,7 @@ import (
 	"slices"
 	"time"
 
-	"ones.local/backend/internal/authz"
+	"ones.local/backend/internal/kernel/authz"
 )
 
 type panoramaViewSettingsData struct {

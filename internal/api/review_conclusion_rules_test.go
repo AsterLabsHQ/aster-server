@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configengine"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/kernel/configengine"
+	"ones.local/backend/internal/kernel/configmodel"
 )
 
 func TestReviewConclusionRuleConfigurationTransport(t *testing.T) {

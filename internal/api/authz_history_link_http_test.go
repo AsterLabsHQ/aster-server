@@ -7,11 +7,11 @@ import (
 	"slices"
 	"testing"
 
-	"ones.local/backend/internal/crossspacekit"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/crossspacecontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	domainworkitem "ones.local/backend/internal/domain/workitem"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/kernel/configmodel"
+	"ones.local/backend/internal/tools/testworld"
 )
 
 func TestAuthorizationRecordHistoryRestrictedRelationSelectorOnPostgres(t *testing.T) {
@@ -22,7 +22,7 @@ func TestAuthorizationRecordHistoryRestrictedRelationSelectorOnPostgres(t *testi
 	definition := draft.read().Configuration
 	definition.Fields = append(definition.Fields, configmodel.ProjectField{
 		ID: selector, Key: selector, Name: "受限关联分类", Kind: "select",
-		Options: []crossspacekit.CandidateFieldOption{{ID: "eligible", Label: "可关联"}},
+		Options: []crossspacecontract.CandidateFieldOption{{ID: "eligible", Label: "可关联"}},
 	})
 	kind := &definition.Types[0]
 	kind.FieldBindings = append(kind.FieldBindings, configmodel.ProjectFieldBinding{FieldID: selector})
@@ -39,7 +39,7 @@ func TestAuthorizationRecordHistoryRestrictedRelationSelectorOnPostgres(t *testi
 	draft.publish(draft.save(definition))
 
 	source := world.ticket("可见来源", "来源记录说明", "1", false)
-	target := authzWorldResult(createAPITestRecord(world.http.t, world.workItems, world.ctx, world.admin, world.project.ID, workitemkit.CreateWorkItemInput{
+	target := authzWorldResult(createAPITestRecord(world.http.t, world.workItems, world.ctx, world.admin, world.project.ID, workitemcontract.CreateWorkItemInput{
 		TypeID: kind.ID, Title: "可见目标", Values: map[string]json.RawMessage{
 			"state-world": json.RawMessage(`"done-world"`), selector: json.RawMessage(`"eligible"`),
 		},
@@ -52,8 +52,8 @@ func TestAuthorizationRecordHistoryRestrictedRelationSelectorOnPostgres(t *testi
 	if changed := authzWorldResult(result.RowsAffected()).require(t); changed != 1 {
 		t.Fatalf("updated %d relation selectors, want 1", changed)
 	}
-	visible := workitemkit.Link{RelationID: publicRelation, SourceID: source.ID, TargetID: target.ID}
-	hidden := workitemkit.Link{RelationID: restrictedRelation, SourceID: source.ID, TargetID: target.ID}
+	visible := workitemcontract.Link{RelationID: publicRelation, SourceID: source.ID, TargetID: target.ID}
+	hidden := workitemcontract.Link{RelationID: restrictedRelation, SourceID: source.ID, TargetID: target.ID}
 	authzWorldResult(world.workItems.CreateLink(world.ctx, workItemActorForAPITest(t, world.admin), world.project.ID, visible)).require(t)
 
 	project := "/open/v1/projects/" + world.project.ID
@@ -108,7 +108,7 @@ func TestAuthorizationRecordHistoryRestrictedRelationSelectorOnPostgres(t *testi
 	adminHistory := authzImportDecode[domainworkitem.RecordHistoryPage](t, world.get(world.owner, path(source.ID)+"/history"), http.StatusOK)
 	for _, kind := range []string{"work_item.linked", "work_item.unlinked"} {
 		if !slices.ContainsFunc(adminHistory.Items, func(item domainworkitem.RecordHistoryEntry) bool {
-			var link workitemkit.Link
+			var link workitemcontract.Link
 			return item.Type == kind && json.Unmarshal(item.Data, &link) == nil && link == hidden
 		}) {
 			t.Fatalf("administrator history is missing %s for the restricted edge: %+v", kind, adminHistory)

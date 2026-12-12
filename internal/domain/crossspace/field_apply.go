@@ -6,7 +6,7 @@ import (
 	"encoding/json"
 	"slices"
 
-	"ones.local/backend/internal/crossspacekit"
+	"ones.local/backend/internal/contracts/crossspacecontract"
 )
 
 func (s *Service) applyCrossSpaceSyncJob(ctx context.Context, tx *sql.Tx, job crossSpaceSyncJob) (status, code string, err error) {
@@ -43,7 +43,7 @@ func (s *Service) applyCrossSpaceSyncJob(ctx context.Context, tx *sql.Tx, job cr
 	if err != nil {
 		return "", "", err
 	}
-	if !crossspacekit.CrossSpaceSyncGrantCurrent(grant, sourceCatalog) || !crossspacekit.CrossSpaceSyncMappingsValid(rule.Mappings, grant.Fields, targetCatalog.Fields) {
+	if !crossspacecontract.CrossSpaceSyncGrantCurrent(grant, sourceCatalog) || !crossspacecontract.CrossSpaceSyncMappingsValid(rule.Mappings, grant.Fields, targetCatalog.Fields) {
 		return crossSpaceSyncSkipped, "definition_unavailable", nil
 	}
 	source, err := s.collaborators.Worker.LoadSyncRecord(ctx, tx, job.TenantID, job.SourceProjectID, job.SourceRecordID, sourceDefinition, true, false)
@@ -95,7 +95,7 @@ func crossSpaceSyncEdgeExists(ctx context.Context, tx *sql.Tx, job crossSpaceSyn
 }
 
 func (s *Service) updateCrossSpaceSyncFields(ctx context.Context, tx *sql.Tx, job crossSpaceSyncJob, grant CrossSpaceSyncGrant, rule CrossSpaceSyncRule,
-	source, target crossspacekit.SyncRecord) (status, code string, err error) {
+	source, target crossspacecontract.SyncRecord) (status, code string, err error) {
 	sourceAgreed := indexDirectionRows(grant.Fields, func(field CrossSpaceSyncField) string { return field.ID })
 	var mappings []CrossSpaceSyncFieldMapping
 	var fieldIDs []string
@@ -138,7 +138,7 @@ func (s *Service) updateCrossSpaceSyncFields(ctx context.Context, tx *sql.Tx, jo
 		if !slices.Contains(job.FieldIDs, mapping.SourceFieldID) {
 			continue
 		}
-		value, rejected := crossspacekit.MapCrossSpaceSyncValue(source.Fields[mapping.SourceFieldID], target.Fields[mapping.TargetFieldID],
+		value, rejected := crossspacecontract.MapCrossSpaceSyncValue(source.Fields[mapping.SourceFieldID], target.Fields[mapping.TargetFieldID],
 			values[mapping.SourceFieldID], mapping.Options)
 		if rejected != "" {
 			blocked = rejected
@@ -186,5 +186,5 @@ func (s *Service) updateCrossSpaceSyncFields(ctx context.Context, tx *sql.Tx, jo
 }
 
 func crossSpaceSyncDomainStatus(err error) int {
-	return crossspacekit.SyncDomainStatus(err)
+	return crossspacecontract.SyncDomainStatus(err)
 }

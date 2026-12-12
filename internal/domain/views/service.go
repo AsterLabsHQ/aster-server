@@ -16,20 +16,20 @@ import (
 	"strings"
 	"time"
 
-	"ones.local/backend/internal/authz"
-	"ones.local/backend/internal/authzread"
-	"ones.local/backend/internal/authzsql"
-	"ones.local/backend/internal/definitionkit"
+	"ones.local/backend/internal/contracts/definitioncontract"
+	"ones.local/backend/internal/contracts/viewscontract"
+	"ones.local/backend/internal/kernel/authz"
+	"ones.local/backend/internal/kernel/authzread"
+	"ones.local/backend/internal/kernel/authzsql"
 	"ones.local/backend/internal/platform/clock"
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/platform/errs"
 	platformid "ones.local/backend/internal/platform/id"
 	"ones.local/backend/internal/platform/validate"
-	"ones.local/backend/internal/viewskit"
 )
 
 const (
-	MaxPanoramaSources         = viewskit.MaxPanoramaSources
+	MaxPanoramaSources         = viewscontract.MaxPanoramaSources
 	maxProjectDefinitionBytes  = 1 << 20
 	viewScopeCondition         = "condition"
 	viewScopeFixed             = "fixed"
@@ -56,116 +56,116 @@ const (
 
 // Type aliases re-export the shared L2 viewskit contracts cleanly on domain/views.
 type (
-	Actor                                 = viewskit.Actor
-	DetailMetricChartIDEntry              = viewskit.DetailMetricChartIDEntry
-	Collaborators                         = viewskit.Collaborators
-	CatalogSearchTitleWriter              = viewskit.CatalogSearchTitleWriter
-	CatalogSearchTitleWriterFunc          = viewskit.CatalogSearchTitleWriterFunc
-	ProjectEventWriter                    = viewskit.ProjectEventWriter
-	ProjectEventWriterFunc                = viewskit.ProjectEventWriterFunc
-	SnapshotScope                         = viewskit.SnapshotScope
-	SnapshotCalculation                   = viewskit.SnapshotCalculation
-	SnapshotCalculator                    = viewskit.SnapshotCalculator
-	SnapshotCalculatorFunc                = viewskit.SnapshotCalculatorFunc
-	ProjectViewUpdatePlan                 = viewskit.ProjectViewUpdatePlan
-	ProjectViewCollaborators              = viewskit.ProjectViewCollaborators
-	PanoramaViewCollaborators             = viewskit.PanoramaViewCollaborators
-	MetricsCollaborators                  = viewskit.MetricsCollaborators
-	RelatedViewSettingsContext            = viewskit.RelatedViewSettingsContext
-	RelatedViewSettingsCollaborators      = viewskit.RelatedViewSettingsCollaborators
-	RecordPageQuery                       = viewskit.RecordPageQuery
-	RecordQueryFilter                     = viewskit.RecordQueryFilter
-	RecordFormulaSort                     = viewskit.RecordFormulaSort
-	BusinessLineFilter                    = viewskit.BusinessLineFilter
-	ProjectTreeViewSettings               = viewskit.ProjectTreeViewSettings
-	ProjectTreeViewLevel                  = viewskit.ProjectTreeViewLevel
-	ProjectViewScheduleSettings           = viewskit.ProjectViewScheduleSettings
-	ProjectViewScheduleLevel              = viewskit.ProjectViewScheduleLevel
-	ProjectViewScheduleNodeFilter         = viewskit.ProjectViewScheduleNodeFilter
-	ProjectViewSettingsRevision           = viewskit.ProjectViewSettingsRevision
-	ProjectViewLifecycleRevision          = viewskit.ProjectViewLifecycleRevision
-	ProjectViewMembershipRevision         = viewskit.ProjectViewMembershipRevision
-	ViewAccessSettings                    = viewskit.ViewAccessSettings
-	ViewAccessInput                       = viewskit.ViewAccessInput
-	ViewAccessGrant                       = viewskit.ViewAccessGrant
-	ViewAccessGroupGrant                  = viewskit.ViewAccessGroupGrant
-	ViewInput                             = viewskit.ViewInput
-	SavedView                             = viewskit.SavedView
-	ProjectViewEditInput                  = viewskit.ProjectViewEditInput
-	ProjectViewSettings                   = viewskit.ProjectViewSettings
-	FixedViewMembershipInput              = viewskit.FixedViewMembershipInput
-	ViewRecycleBinEntry                   = viewskit.ViewRecycleBinEntry
-	ViewRecycleBinPage                    = viewskit.ViewRecycleBinPage
-	ColumnBindings                        = viewskit.ColumnBindings
-	PanoramaViewSource                    = viewskit.PanoramaViewSource
-	PanoramaViewColumnMapping             = viewskit.PanoramaViewColumnMapping
-	PanoramaViewColumn                    = viewskit.PanoramaViewColumn
-	PanoramaViewOperations                = viewskit.PanoramaViewOperations
-	PanoramaWorkloadTimelineNodeFilter    = viewskit.PanoramaWorkloadTimelineNodeFilter
-	PanoramaWorkloadTimelineDefaults      = viewskit.PanoramaWorkloadTimelineDefaults
-	PanoramaSettingsRevision              = viewskit.PanoramaSettingsRevision
-	PanoramaViewAccessRevision            = viewskit.PanoramaViewAccessRevision
-	PanoramaRecycleRevision               = viewskit.PanoramaRecycleRevision
-	PanoramaViewRecordRef                 = viewskit.PanoramaViewRecordRef
-	PanoramaViewInput                     = viewskit.PanoramaViewInput
-	PanoramaView                          = viewskit.PanoramaView
-	PanoramaViewEditInput                 = viewskit.PanoramaViewEditInput
-	PanoramaViewAccessInput               = viewskit.PanoramaViewAccessInput
-	PanoramaViewMembershipInput           = viewskit.PanoramaViewMembershipInput
-	PanoramaViewRecycleBinEntry           = viewskit.PanoramaViewRecycleBinEntry
-	PanoramaViewRecycleBinPage            = viewskit.PanoramaViewRecycleBinPage
-	PanoramaWorkloadViewPin               = viewskit.PanoramaWorkloadViewPin
-	PanoramaWorkloadNavigationPublication = viewskit.PanoramaWorkloadNavigationPublication
-	PanoramaMetricDateRange               = viewskit.PanoramaMetricDateRange
-	PanoramaMetricFormula                 = viewskit.PanoramaMetricFormula
-	PanoramaMetricFormulaOperand          = viewskit.PanoramaMetricFormulaOperand
-	PanoramaMetricDimension               = viewskit.PanoramaMetricDimension
-	PanoramaMetricMeasure                 = viewskit.PanoramaMetricMeasure
-	PanoramaMetricQueryInput              = viewskit.PanoramaMetricQueryInput
-	PanoramaMetricBucket                  = viewskit.PanoramaMetricBucket
-	MetricChartDisplay                    = viewskit.MetricChartDisplay
-	MetricChartSort                       = viewskit.MetricChartSort
-	MetricChartPivot                      = viewskit.MetricChartPivot
-	MetricChartPivotResult                = viewskit.MetricChartPivotResult
-	MetricChartPivotCell                  = viewskit.MetricChartPivotCell
-	MetricChartRef                        = viewskit.MetricChartRef
-	MetricChartSnapshotSummary            = viewskit.MetricChartSnapshotSummary
-	MetricChartOwner                      = viewskit.MetricChartOwner
-	MetricChartInput                      = viewskit.MetricChartInput
-	MetricBoardChartSettings              = viewskit.MetricBoardChartSettings
-	PanoramaMetricSourcePublication       = viewskit.PanoramaMetricSourcePublication
-	MetricChart                           = viewskit.MetricChart
-	MetricChartRecycleBinEntry            = viewskit.MetricChartRecycleBinEntry
-	MetricChartRecycleBinPage             = viewskit.MetricChartRecycleBinPage
-	MetricBoardScope                      = viewskit.MetricBoardScope
-	MetricBoardTypeFilter                 = viewskit.MetricBoardTypeFilter
-	MetricBoardFilters                    = viewskit.MetricBoardFilters
-	MetricBoard                           = viewskit.MetricBoard
-	MetricBoardInput                      = viewskit.MetricBoardInput
-	MetricBoardRecycleBinEntry            = viewskit.MetricBoardRecycleBinEntry
-	MetricBoardRecycleBinPage             = viewskit.MetricBoardRecycleBinPage
-	MetricBoardChartSource                = viewskit.MetricBoardChartSource
-	MetricBoardChartInput                 = viewskit.MetricBoardChartInput
-	MetricBoardChart                      = viewskit.MetricBoardChart
-	MetricChartSnapshotRefreshInput       = viewskit.MetricChartSnapshotRefreshInput
-	MetricChartSnapshotResult             = viewskit.MetricChartSnapshotResult
-	MetricChartSnapshot                   = viewskit.MetricChartSnapshot
-	RecordRelatedViewOperations           = viewskit.RecordRelatedViewOperations
-	RecordRelatedViewSettings             = viewskit.RecordRelatedViewSettings
-	RecordRelatedViewSettingsInput        = viewskit.RecordRelatedViewSettingsInput
+	Actor                                 = viewscontract.Actor
+	DetailMetricChartIDEntry              = viewscontract.DetailMetricChartIDEntry
+	Collaborators                         = viewscontract.Collaborators
+	CatalogSearchTitleWriter              = viewscontract.CatalogSearchTitleWriter
+	CatalogSearchTitleWriterFunc          = viewscontract.CatalogSearchTitleWriterFunc
+	ProjectEventWriter                    = viewscontract.ProjectEventWriter
+	ProjectEventWriterFunc                = viewscontract.ProjectEventWriterFunc
+	SnapshotScope                         = viewscontract.SnapshotScope
+	SnapshotCalculation                   = viewscontract.SnapshotCalculation
+	SnapshotCalculator                    = viewscontract.SnapshotCalculator
+	SnapshotCalculatorFunc                = viewscontract.SnapshotCalculatorFunc
+	ProjectViewUpdatePlan                 = viewscontract.ProjectViewUpdatePlan
+	ProjectViewCollaborators              = viewscontract.ProjectViewCollaborators
+	PanoramaViewCollaborators             = viewscontract.PanoramaViewCollaborators
+	MetricsCollaborators                  = viewscontract.MetricsCollaborators
+	RelatedViewSettingsContext            = viewscontract.RelatedViewSettingsContext
+	RelatedViewSettingsCollaborators      = viewscontract.RelatedViewSettingsCollaborators
+	RecordPageQuery                       = viewscontract.RecordPageQuery
+	RecordQueryFilter                     = viewscontract.RecordQueryFilter
+	RecordFormulaSort                     = viewscontract.RecordFormulaSort
+	BusinessLineFilter                    = viewscontract.BusinessLineFilter
+	ProjectTreeViewSettings               = viewscontract.ProjectTreeViewSettings
+	ProjectTreeViewLevel                  = viewscontract.ProjectTreeViewLevel
+	ProjectViewScheduleSettings           = viewscontract.ProjectViewScheduleSettings
+	ProjectViewScheduleLevel              = viewscontract.ProjectViewScheduleLevel
+	ProjectViewScheduleNodeFilter         = viewscontract.ProjectViewScheduleNodeFilter
+	ProjectViewSettingsRevision           = viewscontract.ProjectViewSettingsRevision
+	ProjectViewLifecycleRevision          = viewscontract.ProjectViewLifecycleRevision
+	ProjectViewMembershipRevision         = viewscontract.ProjectViewMembershipRevision
+	ViewAccessSettings                    = viewscontract.ViewAccessSettings
+	ViewAccessInput                       = viewscontract.ViewAccessInput
+	ViewAccessGrant                       = viewscontract.ViewAccessGrant
+	ViewAccessGroupGrant                  = viewscontract.ViewAccessGroupGrant
+	ViewInput                             = viewscontract.ViewInput
+	SavedView                             = viewscontract.SavedView
+	ProjectViewEditInput                  = viewscontract.ProjectViewEditInput
+	ProjectViewSettings                   = viewscontract.ProjectViewSettings
+	FixedViewMembershipInput              = viewscontract.FixedViewMembershipInput
+	ViewRecycleBinEntry                   = viewscontract.ViewRecycleBinEntry
+	ViewRecycleBinPage                    = viewscontract.ViewRecycleBinPage
+	ColumnBindings                        = viewscontract.ColumnBindings
+	PanoramaViewSource                    = viewscontract.PanoramaViewSource
+	PanoramaViewColumnMapping             = viewscontract.PanoramaViewColumnMapping
+	PanoramaViewColumn                    = viewscontract.PanoramaViewColumn
+	PanoramaViewOperations                = viewscontract.PanoramaViewOperations
+	PanoramaWorkloadTimelineNodeFilter    = viewscontract.PanoramaWorkloadTimelineNodeFilter
+	PanoramaWorkloadTimelineDefaults      = viewscontract.PanoramaWorkloadTimelineDefaults
+	PanoramaSettingsRevision              = viewscontract.PanoramaSettingsRevision
+	PanoramaViewAccessRevision            = viewscontract.PanoramaViewAccessRevision
+	PanoramaRecycleRevision               = viewscontract.PanoramaRecycleRevision
+	PanoramaViewRecordRef                 = viewscontract.PanoramaViewRecordRef
+	PanoramaViewInput                     = viewscontract.PanoramaViewInput
+	PanoramaView                          = viewscontract.PanoramaView
+	PanoramaViewEditInput                 = viewscontract.PanoramaViewEditInput
+	PanoramaViewAccessInput               = viewscontract.PanoramaViewAccessInput
+	PanoramaViewMembershipInput           = viewscontract.PanoramaViewMembershipInput
+	PanoramaViewRecycleBinEntry           = viewscontract.PanoramaViewRecycleBinEntry
+	PanoramaViewRecycleBinPage            = viewscontract.PanoramaViewRecycleBinPage
+	PanoramaWorkloadViewPin               = viewscontract.PanoramaWorkloadViewPin
+	PanoramaWorkloadNavigationPublication = viewscontract.PanoramaWorkloadNavigationPublication
+	PanoramaMetricDateRange               = viewscontract.PanoramaMetricDateRange
+	PanoramaMetricFormula                 = viewscontract.PanoramaMetricFormula
+	PanoramaMetricFormulaOperand          = viewscontract.PanoramaMetricFormulaOperand
+	PanoramaMetricDimension               = viewscontract.PanoramaMetricDimension
+	PanoramaMetricMeasure                 = viewscontract.PanoramaMetricMeasure
+	PanoramaMetricQueryInput              = viewscontract.PanoramaMetricQueryInput
+	PanoramaMetricBucket                  = viewscontract.PanoramaMetricBucket
+	MetricChartDisplay                    = viewscontract.MetricChartDisplay
+	MetricChartSort                       = viewscontract.MetricChartSort
+	MetricChartPivot                      = viewscontract.MetricChartPivot
+	MetricChartPivotResult                = viewscontract.MetricChartPivotResult
+	MetricChartPivotCell                  = viewscontract.MetricChartPivotCell
+	MetricChartRef                        = viewscontract.MetricChartRef
+	MetricChartSnapshotSummary            = viewscontract.MetricChartSnapshotSummary
+	MetricChartOwner                      = viewscontract.MetricChartOwner
+	MetricChartInput                      = viewscontract.MetricChartInput
+	MetricBoardChartSettings              = viewscontract.MetricBoardChartSettings
+	PanoramaMetricSourcePublication       = viewscontract.PanoramaMetricSourcePublication
+	MetricChart                           = viewscontract.MetricChart
+	MetricChartRecycleBinEntry            = viewscontract.MetricChartRecycleBinEntry
+	MetricChartRecycleBinPage             = viewscontract.MetricChartRecycleBinPage
+	MetricBoardScope                      = viewscontract.MetricBoardScope
+	MetricBoardTypeFilter                 = viewscontract.MetricBoardTypeFilter
+	MetricBoardFilters                    = viewscontract.MetricBoardFilters
+	MetricBoard                           = viewscontract.MetricBoard
+	MetricBoardInput                      = viewscontract.MetricBoardInput
+	MetricBoardRecycleBinEntry            = viewscontract.MetricBoardRecycleBinEntry
+	MetricBoardRecycleBinPage             = viewscontract.MetricBoardRecycleBinPage
+	MetricBoardChartSource                = viewscontract.MetricBoardChartSource
+	MetricBoardChartInput                 = viewscontract.MetricBoardChartInput
+	MetricBoardChart                      = viewscontract.MetricBoardChart
+	MetricChartSnapshotRefreshInput       = viewscontract.MetricChartSnapshotRefreshInput
+	MetricChartSnapshotResult             = viewscontract.MetricChartSnapshotResult
+	MetricChartSnapshot                   = viewscontract.MetricChartSnapshot
+	RecordRelatedViewOperations           = viewscontract.RecordRelatedViewOperations
+	RecordRelatedViewSettings             = viewscontract.RecordRelatedViewSettings
+	RecordRelatedViewSettingsInput        = viewscontract.RecordRelatedViewSettingsInput
 )
 
 var (
-	ValidProjectViewSettingsRevision   = viewskit.ValidProjectViewSettingsRevision
-	ValidProjectViewLifecycleRevision  = viewskit.ValidProjectViewLifecycleRevision
-	ValidProjectViewMembershipRevision = viewskit.ValidProjectViewMembershipRevision
-	ValidPanoramaSettingsRevision      = viewskit.ValidPanoramaSettingsRevision
-	ValidPanoramaViewAccessRevision    = viewskit.ValidPanoramaViewAccessRevision
-	ValidPanoramaRecycleRevision       = viewskit.ValidPanoramaRecycleRevision
-	ValidMetricChartID                 = viewskit.ValidMetricChartID
-	ValidMetricBoardID                 = viewskit.ValidMetricBoardID
-	ValidMetricChartSnapshotID         = viewskit.ValidMetricChartSnapshotID
-	ValidWorkItemID                    = viewskit.ValidWorkItemID
+	ValidProjectViewSettingsRevision   = viewscontract.ValidProjectViewSettingsRevision
+	ValidProjectViewLifecycleRevision  = viewscontract.ValidProjectViewLifecycleRevision
+	ValidProjectViewMembershipRevision = viewscontract.ValidProjectViewMembershipRevision
+	ValidPanoramaSettingsRevision      = viewscontract.ValidPanoramaSettingsRevision
+	ValidPanoramaViewAccessRevision    = viewscontract.ValidPanoramaViewAccessRevision
+	ValidPanoramaRecycleRevision       = viewscontract.ValidPanoramaRecycleRevision
+	ValidMetricChartID                 = viewscontract.ValidMetricChartID
+	ValidMetricBoardID                 = viewscontract.ValidMetricBoardID
+	ValidMetricChartSnapshotID         = viewscontract.ValidMetricChartSnapshotID
+	ValidWorkItemID                    = viewscontract.ValidWorkItemID
 )
 
 // Service implements the views bounded context write and configuration surface.
@@ -444,21 +444,21 @@ func (s *Service) appendSpaceEvent(ctx context.Context, tx *sql.Tx, actor Actor,
 	if s.collaborators.SpaceAudit == nil {
 		return errors.New("views space audit writer is not configured")
 	}
-	eventActor := definitionkit.SpaceEventActor{Kind: "member", MemberID: actor.MemberID()}
+	eventActor := definitioncontract.SpaceEventActor{Kind: "member", MemberID: actor.MemberID()}
 	if actor.IsApplication() {
-		eventActor = definitionkit.SpaceEventActor{
+		eventActor = definitioncontract.SpaceEventActor{
 			Kind:           "application",
 			ApplicationID:  actor.ApplicationID(),
 			InstallationID: actor.InstallationID(),
 		}
 	}
-	return s.collaborators.SpaceAudit(ctx, tx, definitionkit.SpaceEvent{
+	return s.collaborators.SpaceAudit(ctx, tx, definitioncontract.SpaceEvent{
 		TenantID:     actor.TenantID(),
 		SpaceID:      spaceID,
 		Type:         eventType,
 		RequestID:    actor.RequestID,
 		Actor:        eventActor,
-		Resource:     definitionkit.SpaceEventResource{Type: resourceType, ID: resourceID, Revision: revision},
+		Resource:     definitioncontract.SpaceEventResource{Type: resourceType, ID: resourceID, Revision: revision},
 		OccurredAt:   s.clock.Now().UTC(),
 		Data:         data,
 		AuditDetails: auditDetails,

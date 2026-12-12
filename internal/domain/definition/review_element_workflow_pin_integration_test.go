@@ -6,13 +6,13 @@ import (
 	"strings"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
-	"ones.local/backend/internal/planningkit"
+	"ones.local/backend/internal/contracts/planningcontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestReviewElementWorkflowPinOnPostgres(t *testing.T) {
@@ -33,10 +33,10 @@ func TestReviewElementWorkflowPinOnPostgres(t *testing.T) {
 	must(t, err)
 	projectConfig, err := repo.Definition.Config(ctx, definitionActorForTest(admin), project.ID)
 	must(t, err)
-	parent, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemkit.CreateWorkItemInput{TypeID: "requirement", Title: "接口发布",
+	parent, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemcontract.CreateWorkItemInput{TypeID: "requirement", Title: "接口发布",
 		RoleAssignments: map[string][]string{"pm": {admin.MemberID}}}, "")
 	must(t, err)
-	generated := func() planningkit.RecordPlanGeneratedDeliverable {
+	generated := func() planningcontract.RecordPlanGeneratedDeliverable {
 		t.Helper()
 		plan, err := repo.Planning.RecordPlan(ctx, planningActor(admin), project.ID, parent.ID)
 		must(t, err)
@@ -50,7 +50,7 @@ func TestReviewElementWorkflowPinOnPostgres(t *testing.T) {
 			}
 		}
 		t.Fatal("expected the API review element in the current parent plan")
-		return planningkit.RecordPlanGeneratedDeliverable{}
+		return planningcontract.RecordPlanGeneratedDeliverable{}
 	}
 	assertPin := func(id string, revision int64) {
 		t.Helper()
@@ -66,10 +66,10 @@ func TestReviewElementWorkflowPinOnPostgres(t *testing.T) {
 	child, err := repo.WorkItems.Record(ctx, workItemActor(admin), project.ID, generated().RecordID)
 	must(t, err)
 	assertPin(child.ID, projectConfig.Revision)
-	_, err = repo.WorkItems.UpdateRecord(ctx, workItemActor(admin), project.ID, child.ID, workitemkit.UpdateRecordTxInput{Revision: child.Revision,
+	_, err = repo.WorkItems.UpdateRecord(ctx, workItemActor(admin), project.ID, child.ID, workitemcontract.UpdateRecordTxInput{Revision: child.Revision,
 		RoleAssignments: map[string][]string{"owner": {admin.MemberID}}})
 	must(t, err)
-	act := func(id, nodeID string, input workitemkit.RecordNodeActionInput) error {
+	act := func(id, nodeID string, input workitemcontract.RecordNodeActionInput) error {
 		t.Helper()
 		flow, err := repo.Nodes.RecordNodeFlow(ctx, workItemActor(admin), project.ID, id)
 		must(t, err)
@@ -79,10 +79,10 @@ func TestReviewElementWorkflowPinOnPostgres(t *testing.T) {
 		return err
 	}
 	confirm := func(id, nodeID, conclusionID string) error {
-		return act(id, nodeID, workitemkit.RecordNodeActionInput{Action: "confirm", ConclusionID: conclusionID})
+		return act(id, nodeID, workitemcontract.RecordNodeActionInput{Action: "confirm", ConclusionID: conclusionID})
 	}
 	must(t, confirm(child.ID, "decide", "go"))
-	must(t, act(child.ID, "signoff", workitemkit.RecordNodeActionInput{Action: "return", TargetNodeID: "decide", Reason: "重新核对接口契约"}))
+	must(t, act(child.ID, "signoff", workitemcontract.RecordNodeActionInput{Action: "return", TargetNodeID: "decide", Reason: "重新核对接口契约"}))
 	if item := generated(); item.Conclusion != nil {
 		t.Fatalf("the rolled-back attempt still supplies a conclusion: %+v", item.Conclusion)
 	}
@@ -90,14 +90,14 @@ func TestReviewElementWorkflowPinOnPostgres(t *testing.T) {
 	must(t, confirm(child.ID, "decide", "go"))
 	must(t, confirm(child.ID, "signoff", "ok"))
 
-	migrationInput := func(id, workflowID string) workitemkit.RecordWorkflowMigrationInput {
+	migrationInput := func(id, workflowID string) workitemcontract.RecordWorkflowMigrationInput {
 		t.Helper()
 		record, err := repo.WorkItems.Record(ctx, workItemActor(admin), project.ID, id)
 		must(t, err)
-		return workitemkit.RecordWorkflowMigrationInput{ExpectedConfigRevision: projectConfig.Revision,
-			Records: []workitemkit.RecordWorkflowMigrationRecordInput{{RecordID: id, ExpectedRevision: record.WorkItemRevision, TargetWorkflowID: workflowID}}}
+		return workitemcontract.RecordWorkflowMigrationInput{ExpectedConfigRevision: projectConfig.Revision,
+			Records: []workitemcontract.RecordWorkflowMigrationRecordInput{{RecordID: id, ExpectedRevision: record.WorkItemRevision, TargetWorkflowID: workflowID}}}
 	}
-	assertBlocked := func(input workitemkit.RecordWorkflowMigrationInput) {
+	assertBlocked := func(input workitemcontract.RecordWorkflowMigrationInput) {
 		t.Helper()
 		preview, err := repo.WorkItems.PreviewRecordWorkflowMigration(ctx, workItemActor(admin), project.ID, input)
 		must(t, err)
@@ -155,7 +155,7 @@ func TestReviewElementWorkflowPinOnPostgres(t *testing.T) {
 	must(t, err)
 	must(t, confirm(parent.ID, "review", "go"))
 
-	apply := func(input workitemkit.RecordWorkflowMigrationInput) {
+	apply := func(input workitemcontract.RecordWorkflowMigrationInput) {
 		t.Helper()
 		preview, err := repo.WorkItems.PreviewRecordWorkflowMigration(ctx, workItemActor(admin), project.ID, input)
 		must(t, err)

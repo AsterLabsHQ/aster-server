@@ -9,8 +9,8 @@ import (
 	"errors"
 	"slices"
 
-	"ones.local/backend/internal/definitionkit/configengine"
-	"ones.local/backend/internal/viewskit"
+	"ones.local/backend/internal/contracts/viewscontract"
+	"ones.local/backend/internal/kernel/configengine"
 )
 
 type projectDefinitionPublication struct {
@@ -21,7 +21,7 @@ type projectDefinitionPublication struct {
 	roleDefaultLimits    map[string]int
 	crossSpaceFields     *crossSpaceFieldAdoption
 	upgrade              *projectTemplateUpgradeDraft
-	upgradePreviousViews []viewskit.SavedView
+	upgradePreviousViews []viewscontract.SavedView
 }
 
 func newProjectDefinitionPublishPreview(draft ProjectDefinitionDraft) *ProjectDefinitionPublishPreview {

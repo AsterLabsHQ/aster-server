@@ -12,14 +12,14 @@ import (
 	"maps"
 	"slices"
 
-	"ones.local/backend/internal/authzsql"
-	"ones.local/backend/internal/automationkit"
-	"ones.local/backend/internal/crossspacekit"
-	"ones.local/backend/internal/definitionkit/configengine"
-	"ones.local/backend/internal/definitionkit/configmodel"
-	"ones.local/backend/internal/eventkit"
-	"ones.local/backend/internal/reviewkit"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/contracts/automationcontract"
+	"ones.local/backend/internal/contracts/crossspacecontract"
+	"ones.local/backend/internal/contracts/reviewcontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/authzsql"
+	"ones.local/backend/internal/kernel/configengine"
+	"ones.local/backend/internal/kernel/configmodel"
+	"ones.local/backend/internal/kernel/events"
 )
 
 const (
@@ -30,8 +30,8 @@ const (
 
 // CrossSpaceWorkerCollaborators returns crossspacekit.WorkerCollaborators
 // backed directly by this workitem Service with zero delegation to store.
-func (s *Service) CrossSpaceWorkerCollaborators() crossspacekit.WorkerCollaborators {
-	return crossspacekit.WorkerCollaborators{
+func (s *Service) CrossSpaceWorkerCollaborators() crossspacecontract.WorkerCollaborators {
+	return crossspacecontract.WorkerCollaborators{
 		RecoveredSinceEnqueue:    crossSpaceWorkItemRecovered,
 		LoadSyncRecord:           loadCrossSpaceWorkerRecord,
 		TargetActionCheck:        crossSpaceTargetActionCheck,
@@ -91,7 +91,7 @@ func newCrossSpaceSyncAccess(tx *sql.Tx, actor Actor, projectID string, writing 
 	return access
 }
 
-func loadCrossSpaceSyncRecord(ctx context.Context, access recordAccess, recordID string, endpoint crossspacekit.CrossSpaceRelationEndpoint, fields bool) (crossSpaceSyncRecord, error) {
+func loadCrossSpaceSyncRecord(ctx context.Context, access recordAccess, recordID string, endpoint crossspacecontract.CrossSpaceRelationEndpoint, fields bool) (crossSpaceSyncRecord, error) {
 	var result crossSpaceSyncRecord
 	if err := access.checkRecordVisibility(ctx, recordID, authzsql.Active); err != nil {
 		return result, err
@@ -147,25 +147,25 @@ func loadCrossSpaceSyncRecord(ctx context.Context, access recordAccess, recordID
 	return result, nil
 }
 
-func syncWorkerField(field configmodel.Field) crossspacekit.SyncFieldValue {
-	return crossspacekit.SyncFieldValue{
+func syncWorkerField(field configmodel.Field) crossspacecontract.SyncFieldValue {
+	return crossspacecontract.SyncFieldValue{
 		Kind:          field.Kind,
 		ValidateValue: func(value json.RawMessage) error { return validateRecordFieldValue(field, value) },
 	}
 }
 
-func loadCrossSpaceWorkerRecord(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string, endpoint crossspacekit.CrossSpaceRelationEndpoint, fields, writing bool) (crossspacekit.SyncRecord, error) {
+func loadCrossSpaceWorkerRecord(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string, endpoint crossspacecontract.CrossSpaceRelationEndpoint, fields, writing bool) (crossspacecontract.SyncRecord, error) {
 	access := newCrossSpaceSyncAccess(tx, Actor{SystemTenantID: tenantID}, projectID, writing)
 	record, err := loadCrossSpaceSyncRecord(ctx, access, recordID, endpoint, fields)
 	if err != nil {
-		return crossspacekit.SyncRecord{}, err
+		return crossspacecontract.SyncRecord{}, err
 	}
-	result := crossspacekit.SyncRecord{
+	result := crossspacecontract.SyncRecord{
 		ID: record.link.ID, ProjectID: record.link.ProjectID, WorkflowID: record.link.flowKey,
 		Status: record.link.Status, Revision: record.link.Revision, ProjectRevision: record.projectRevision,
 	}
 	if fields {
-		result.Fields = make(map[string]crossspacekit.SyncFieldValue, len(record.fields))
+		result.Fields = make(map[string]crossspacecontract.SyncFieldValue, len(record.fields))
 		for id, field := range record.fields {
 			result.Fields[id] = syncWorkerField(field)
 		}
@@ -177,11 +177,11 @@ func loadCrossSpaceWorkerRecord(ctx context.Context, tx *sql.Tx, tenantID, proje
 	return result, nil
 }
 
-func crossSpaceCommandRecord(record crossspacekit.SyncRecord) crossSpaceSyncRecord {
+func crossSpaceCommandRecord(record crossspacecontract.SyncRecord) crossSpaceSyncRecord {
 	return crossSpaceSyncRecord{
 		link: crossSpaceLinkRecord{
-			CrossSpaceRecordEndpoint: crossspacekit.CrossSpaceRecordEndpoint{
-				RecordLinkEndpoint: crossspacekit.RecordLinkEndpoint{ID: record.ID, Status: record.Status, Revision: record.Revision},
+			CrossSpaceRecordEndpoint: crossspacecontract.CrossSpaceRecordEndpoint{
+				RecordLinkEndpoint: crossspacecontract.RecordLinkEndpoint{ID: record.ID, Status: record.Status, Revision: record.Revision},
 				ProjectID:          record.ProjectID,
 			},
 			flowKey: record.WorkflowID,
@@ -190,7 +190,7 @@ func crossSpaceCommandRecord(record crossspacekit.SyncRecord) crossSpaceSyncReco
 	}
 }
 
-func crossSpaceTargetActionCheck(ctx context.Context, tx *sql.Tx, job crossspacekit.SyncJob, transition bool) (func(context.Context) (bool, error), error) {
+func crossSpaceTargetActionCheck(ctx context.Context, tx *sql.Tx, job crossspacecontract.SyncJob, transition bool) (func(context.Context) (bool, error), error) {
 	access := newCrossSpaceSyncAccess(tx, Actor{SystemTenantID: job.TenantID}, job.TargetProjectID, true)
 	action, err := access.loadRecordActionAccess(ctx, job.TargetRecordID)
 	if err != nil {
@@ -205,7 +205,7 @@ func crossSpaceTargetActionCheck(ctx context.Context, tx *sql.Tx, job crossspace
 	}, nil
 }
 
-func readCrossSpaceSyncSource(ctx context.Context, tx *sql.Tx, job crossspacekit.SyncJob, fieldIDs []string) (map[string]json.RawMessage, error) {
+func readCrossSpaceSyncSource(ctx context.Context, tx *sql.Tx, job crossspacecontract.SyncJob, fieldIDs []string) (map[string]json.RawMessage, error) {
 	var raw []byte
 	err := tx.QueryRowContext(ctx, `SELECT COALESCE((SELECT jsonb_object_agg(value.key,value.value)
 		FROM jsonb_each(r.attributes) value WHERE value.key=ANY($4::text[])), '{}'::jsonb)
@@ -219,7 +219,7 @@ func readCrossSpaceSyncSource(ctx context.Context, tx *sql.Tx, job crossspacekit
 	return values, err
 }
 
-func protectCrossSpaceSyncTarget(ctx context.Context, tx *sql.Tx, job crossspacekit.SyncJob, patch map[string]json.RawMessage) (map[string]json.RawMessage, bool, error) {
+func protectCrossSpaceSyncTarget(ctx context.Context, tx *sql.Tx, job crossspacecontract.SyncJob, patch map[string]json.RawMessage) (map[string]json.RawMessage, bool, error) {
 	payload, err := json.Marshal(patch)
 	if err != nil {
 		return nil, false, err
@@ -246,7 +246,7 @@ func protectCrossSpaceSyncTarget(ctx context.Context, tx *sql.Tx, job crossspace
 	return guarded, edited, err
 }
 
-func currentCrossSpaceSyncSourceFields(ctx context.Context, tx *sql.Tx, job crossspacekit.SyncJob) ([]string, error) {
+func currentCrossSpaceSyncSourceFields(ctx context.Context, tx *sql.Tx, job crossspacecontract.SyncJob) ([]string, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT requested.id FROM unnest($6::text[]) requested(id)
 		JOIN records r ON (r.tenant_id, r.project_id, r.id) = ($1, $2, $3)
 		JOIN audit_events origin ON (origin.tenant_id, origin.project_id, origin.id) = ($1, $2, $4)
@@ -271,7 +271,7 @@ func currentCrossSpaceSyncSourceFields(ctx context.Context, tx *sql.Tx, job cros
 	})
 }
 
-func crossSpaceWorkItemRecovered(ctx context.Context, tx *sql.Tx, job crossspacekit.SyncJob) (bool, error) {
+func crossSpaceWorkItemRecovered(ctx context.Context, tx *sql.Tx, job crossspacecontract.SyncJob) (bool, error) {
 	var crossedRecovery bool
 	err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM records r WHERE r.tenant_id=$1
 		AND (((r.project_id,r.id)=($2,$3) AND r.recovered_revision>$4)
@@ -281,7 +281,7 @@ func crossSpaceWorkItemRecovered(ctx context.Context, tx *sql.Tx, job crossspace
 	return crossedRecovery, err
 }
 
-func crossSpaceTargetWorkflowMigrated(ctx context.Context, tx *sql.Tx, job crossspacekit.SyncJob) (bool, error) {
+func crossSpaceTargetWorkflowMigrated(ctx context.Context, tx *sql.Tx, job crossspacecontract.SyncJob) (bool, error) {
 	var migrated bool
 	err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM audit_events
 		WHERE (tenant_id,project_id,resource_id)=($1,$2,$3) AND resource_type='work_item'
@@ -290,7 +290,7 @@ func crossSpaceTargetWorkflowMigrated(ctx context.Context, tx *sql.Tx, job cross
 	return migrated, err
 }
 
-func crossSpaceTargetStatusCurrent(ctx context.Context, tx *sql.Tx, job crossspacekit.SyncJob, transition crossspacekit.CrossSpaceFlowTarget) (bool, error) {
+func crossSpaceTargetStatusCurrent(ctx context.Context, tx *sql.Tx, job crossspacecontract.SyncJob, transition crossspacecontract.CrossSpaceFlowTarget) (bool, error) {
 	var unchanged bool
 	err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM records WHERE (tenant_id,project_id,id)=($1,$2,$3)
 		AND archived_at IS NULL AND deleted_at IS NULL AND status=$4 AND status_entered_revision <= $5)`,
@@ -298,13 +298,13 @@ func crossSpaceTargetStatusCurrent(ctx context.Context, tx *sql.Tx, job crossspa
 	return unchanged, err
 }
 
-func loadCrossSpaceWorkerPin(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID, workflowID, nodeID string) (crossspacekit.SyncWorkflowProjection, error) {
+func loadCrossSpaceWorkerPin(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID, workflowID, nodeID string) (crossspacecontract.SyncWorkflowProjection, error) {
 	_, pin, err := recordWorkflowMigrationOrigin(ctx, tx, tenantID, projectID, recordID)
 	if err != nil || pin == nil {
-		return crossspacekit.SyncWorkflowProjection{}, err
+		return crossspacecontract.SyncWorkflowProjection{}, err
 	}
 	workflow := crossSpaceFlowPinnedDefinition(pin, workflowID)
-	result := crossspacekit.SyncWorkflowProjection{
+	result := crossspacecontract.SyncWorkflowProjection{
 		Present:            true,
 		Source:             configengine.ProjectCrossSpaceFlowWorkflow(workflow, false),
 		Target:             configengine.ProjectCrossSpaceFlowWorkflow(workflow, true),
@@ -322,19 +322,19 @@ func loadCrossSpaceWorkerPin(ctx context.Context, tx *sql.Tx, tenantID, projectI
 
 type crossSpaceFieldWrite struct {
 	tx             *sql.Tx
-	job            crossspacekit.SyncJob
+	job            crossspacecontract.SyncJob
 	configRevision int64
 	recordRevision int64
 	values         map[string]json.RawMessage
 }
 
-func newCrossSpaceFieldWrite(tx *sql.Tx, job crossspacekit.SyncJob, source, target crossSpaceSyncRecord,
-	mappings []crossspacekit.CrossSpaceSyncFieldMapping, values map[string]json.RawMessage,
+func newCrossSpaceFieldWrite(tx *sql.Tx, job crossspacecontract.SyncJob, source, target crossSpaceSyncRecord,
+	mappings []crossspacecontract.CrossSpaceSyncFieldMapping, values map[string]json.RawMessage,
 ) (crossSpaceFieldWrite, error) {
 	if tx == nil || job.ID == "" || job.TenantID == "" || job.EdgeID == "" || job.RelationID == "" || job.SourceEventID == "" ||
 		job.SourceProjectID == "" || job.TargetProjectID == "" || job.SourceProjectID == job.TargetProjectID ||
 		job.SourceRecordID == "" || job.TargetRecordID == "" || job.GrantRevision < 1 || job.RuleRevision < 1 ||
-		(job.Direction != crossspacekit.CrossSpaceSyncSourceToTarget && job.Direction != crossspacekit.CrossSpaceSyncTargetToSource) ||
+		(job.Direction != crossspacecontract.CrossSpaceSyncSourceToTarget && job.Direction != crossspacecontract.CrossSpaceSyncTargetToSource) ||
 		job.WorkflowRuleID != "" || job.NodeSync != nil || job.TargetNodeID != "" || job.TargetNodeAttempt != 0 ||
 		(source.link.ProjectID != job.SourceProjectID || source.link.ID != job.SourceRecordID) ||
 		(target.link.ProjectID != job.TargetProjectID || target.link.ID != job.TargetRecordID) ||
@@ -344,8 +344,8 @@ func newCrossSpaceFieldWrite(tx *sql.Tx, job crossspacekit.SyncJob, source, targ
 	}
 	owned := make(map[string]json.RawMessage, len(values))
 	for fieldID, value := range values {
-		if !crossspacekit.IsSyncFieldKind(target.fields[fieldID].Kind) || !json.Valid(value) ||
-			!slices.ContainsFunc(mappings, func(mapping crossspacekit.CrossSpaceSyncFieldMapping) bool {
+		if !crossspacecontract.IsSyncFieldKind(target.fields[fieldID].Kind) || !json.Valid(value) ||
+			!slices.ContainsFunc(mappings, func(mapping crossspacecontract.CrossSpaceSyncFieldMapping) bool {
 				return mapping.TargetFieldID == fieldID && slices.Contains(job.FieldIDs, mapping.SourceFieldID)
 			}) {
 			return crossSpaceFieldWrite{}, crossSpaceSyncWriteDenied()
@@ -364,8 +364,8 @@ func (write crossSpaceFieldWrite) matches(access recordAccess) bool {
 		access.writing && !access.admin && !access.projectEditor
 }
 
-func (s *Service) prepareCrossSpaceFieldWrite(_ context.Context, tx *sql.Tx, job crossspacekit.SyncJob, source, target crossspacekit.SyncRecord,
-	mappings []crossspacekit.CrossSpaceSyncFieldMapping, patch map[string]json.RawMessage,
+func (s *Service) prepareCrossSpaceFieldWrite(_ context.Context, tx *sql.Tx, job crossspacecontract.SyncJob, source, target crossspacecontract.SyncRecord,
+	mappings []crossspacecontract.CrossSpaceSyncFieldMapping, patch map[string]json.RawMessage,
 ) (func(context.Context) error, error) {
 	targetRecord := crossSpaceCommandRecord(target)
 	targetRecord.fields = make(map[string]configmodel.Field, len(target.Fields))
@@ -407,7 +407,7 @@ func (s *Service) applyCrossSpaceFieldWrite(ctx context.Context, write crossSpac
 	}
 	result := before
 	result.Values, _, err = prepareRecordValues(ctx, tx, actor.TenantID(), projectID, write.configRevision,
-		access.memberID(), before, recordUpdate{UpdateRecordTxInput: workitemkit.UpdateRecordTxInput{Values: write.values}}, nil, nil, access.projectDefinitions)
+		access.memberID(), before, recordUpdate{UpdateRecordTxInput: workitemcontract.UpdateRecordTxInput{Values: write.values}}, nil, nil, access.projectDefinitions)
 	if err != nil {
 		return err
 	}
@@ -418,7 +418,7 @@ func (s *Service) applyCrossSpaceFieldWrite(ctx context.Context, write crossSpac
 	if write.job.SharedProjects {
 		if err := fenceRelatedFieldAudience(ctx, access); err != nil {
 			if errors.Is(err, errFieldsRequireExclusiveProject) {
-				return crossspacekit.ErrFieldSyncNeedsExclusiveProjects
+				return crossspacecontract.ErrFieldSyncNeedsExclusiveProjects
 			}
 			return err
 		}
@@ -440,7 +440,7 @@ func (s *Service) applyCrossSpaceFieldWrite(ctx context.Context, write crossSpac
 			return err
 		}
 		if write.job.SharedProjects && len(plannedRefills) != 0 {
-			return crossspacekit.ErrFieldSyncNeedsExclusiveProjects
+			return crossspacecontract.ErrFieldSyncNeedsExclusiveProjects
 		}
 	}
 	attributes, err := json.Marshal(result.Values)
@@ -477,7 +477,7 @@ func (s *Service) applyCrossSpaceFieldWrite(ctx context.Context, write crossSpac
 			members := refills[nodeID]
 			audit.refill = &crossSpaceAssigneeRefill{nodeID: nodeID, workflowID: result.WorkflowID, revision: result.Revision, memberIDs: members}
 			if err := s.appendProjectEventWithChanges(ctx, tx, Actor{SystemTenantID: audit.tenantID}, audit.projectID,
-				recordNodeAssigneesEvent, audit.record, workitemkit.RecordNodeAssigneesChangedData(result.WorkflowID, nodeID, nil, members), nil, audit); err != nil {
+				recordNodeAssigneesEvent, audit.record, workitemcontract.RecordNodeAssigneesChangedData(result.WorkflowID, nodeID, nil, members), nil, audit); err != nil {
 				return err
 			}
 		}
@@ -499,10 +499,10 @@ type crossSpaceFieldAudit struct {
 func (audit *crossSpaceFieldAudit) SyncJobID() string { return audit.jobID }
 
 func (audit *crossSpaceFieldAudit) Matches(tx *sql.Tx, actor Actor, projectID, eventType string,
-	resource ProjectEventResource, data any, changes []RecordHistoryChange, cause workitemkit.AutomationCause,
+	resource ProjectEventResource, data any, changes []RecordHistoryChange, cause workitemcontract.AutomationCause,
 ) bool {
 	if audit == nil || tx == nil || audit.tx != tx || audit.jobID == "" || audit.tenantID == "" ||
-		!crossSpaceSystemActor(actor, audit.tenantID) || cause != (workitemkit.AutomationCause{}) || audit.projectID != projectID ||
+		!crossSpaceSystemActor(actor, audit.tenantID) || cause != (workitemcontract.AutomationCause{}) || audit.projectID != projectID ||
 		resource != audit.record || resource.Type != "work_item" || resource.ID == "" || resource.Revision < 1 {
 		return false
 	}
@@ -525,20 +525,20 @@ func (audit *crossSpaceFieldAudit) Matches(tx *sql.Tx, actor Actor, projectID, e
 
 type crossSpaceStatusWrite struct {
 	tx                       *sql.Tx
-	job                      crossspacekit.SyncJob
+	job                      crossspacecontract.SyncJob
 	workflowID, from, to     string
 	configRevision, revision int64
-	cause                    automationkit.Cause
+	cause                    automationcontract.Cause
 }
 
-func newCrossSpaceStatusWrite(tx *sql.Tx, job crossspacekit.SyncJob, edge crossspacekit.CrossSpaceFlowTarget,
-	target crossSpaceSyncRecord, cause automationkit.Cause,
+func newCrossSpaceStatusWrite(tx *sql.Tx, job crossspacecontract.SyncJob, edge crossspacecontract.CrossSpaceFlowTarget,
+	target crossSpaceSyncRecord, cause automationcontract.Cause,
 ) (crossSpaceStatusWrite, error) {
 	if tx == nil || job.ID == "" || job.TenantID == "" || job.RelationID == "" || job.EdgeID == "" ||
 		job.WorkflowRuleID == "" || job.SourceEventID == "" || job.TargetEventID != "" ||
 		job.SourceProjectID == "" || job.SourceRecordID == "" || job.SourceProjectID == job.TargetProjectID ||
 		job.GrantRevision < 1 || job.RuleRevision < 1 || job.SourceRevision < 1 || job.TargetRevision < 1 ||
-		(job.Direction != crossspacekit.CrossSpaceSyncSourceToTarget && job.Direction != crossspacekit.CrossSpaceSyncTargetToSource) ||
+		(job.Direction != crossspacecontract.CrossSpaceSyncSourceToTarget && job.Direction != crossspacecontract.CrossSpaceSyncTargetToSource) ||
 		job.NodeSync != nil || len(job.FieldIDs) != 0 || job.TargetNodeID != "" || job.TargetNodeAttempt != 0 ||
 		job.TargetProjectID == "" || job.TargetRecordID == "" || job.TargetProjectID != target.link.ProjectID ||
 		job.TargetRecordID != target.link.ID || target.link.Revision < job.TargetRevision || target.projectRevision < 1 ||
@@ -552,8 +552,8 @@ func newCrossSpaceStatusWrite(tx *sql.Tx, job crossspacekit.SyncJob, edge crosss
 	}, nil
 }
 
-func (s *Service) prepareCrossSpaceStatusTransition(_ context.Context, tx *sql.Tx, job crossspacekit.SyncJob, rule crossspacekit.CrossSpaceFlowTarget,
-	target crossspacekit.SyncRecord, cause automationkit.Cause,
+func (s *Service) prepareCrossSpaceStatusTransition(_ context.Context, tx *sql.Tx, job crossspacecontract.SyncJob, rule crossspacecontract.CrossSpaceFlowTarget,
+	target crossspacecontract.SyncRecord, cause automationcontract.Cause,
 ) (func(context.Context) error, error) {
 	command, err := newCrossSpaceStatusWrite(tx, job, rule, crossSpaceCommandRecord(target), cause)
 	if err != nil {
@@ -563,11 +563,11 @@ func (s *Service) prepareCrossSpaceStatusTransition(_ context.Context, tx *sql.T
 	return func(ctx context.Context) error {
 		configRev := command.configRevision
 		status := command.to
-		input := recordUpdate{UpdateRecordTxInput: workitemkit.UpdateRecordTxInput{
+		input := recordUpdate{UpdateRecordTxInput: workitemcontract.UpdateRecordTxInput{
 			Status:                 &status,
 			Revision:               command.revision,
 			ExpectedConfigRevision: &configRev,
-			CrossSpaceStatus: &workitemkit.CrossSpaceStatusWriteInput{
+			CrossSpaceStatus: &workitemcontract.CrossSpaceStatusWriteInput{
 				Tx:             command.tx,
 				JobID:          command.job.ID,
 				TenantID:       command.job.TenantID,
@@ -578,7 +578,7 @@ func (s *Service) prepareCrossSpaceStatusTransition(_ context.Context, tx *sql.T
 				ToStatus:       command.to,
 				ConfigRevision: command.configRevision,
 				Revision:       command.revision,
-				Cause:          workitemkit.AutomationCause{ProjectID: command.cause.ProjectID, RunID: command.cause.RunID},
+				Cause:          workitemcontract.AutomationCause{ProjectID: command.cause.ProjectID, RunID: command.cause.RunID},
 			},
 		}}
 		_, err := s.updateRecordInTransaction(ctx, access, command.configRevision, command.job.TargetRecordID, input, false)
@@ -590,21 +590,21 @@ func (s *Service) prepareCrossSpaceStatusTransition(_ context.Context, tx *sql.T
 
 type crossSpaceNodeCompletion struct {
 	tx             *sql.Tx
-	job            crossspacekit.SyncJob
+	job            crossspacecontract.SyncJob
 	workflowID     string
 	node           recordNodeAttemptRef
 	recordRevision int64
-	cause          automationkit.Cause
+	cause          automationcontract.Cause
 }
 
-func newCrossSpaceNodeCompletion(tx *sql.Tx, job crossspacekit.SyncJob, target crossspacekit.CrossSpaceFlowTarget, record crossSpaceSyncRecord,
-	cause automationkit.Cause,
+func newCrossSpaceNodeCompletion(tx *sql.Tx, job crossspacecontract.SyncJob, target crossspacecontract.CrossSpaceFlowTarget, record crossSpaceSyncRecord,
+	cause automationcontract.Cause,
 ) (crossSpaceNodeCompletion, error) {
 	if tx == nil || job.ID == "" || job.TenantID == "" || job.RelationID == "" || job.EdgeID == "" ||
 		job.WorkflowRuleID == "" || (job.SourceEventID == "" && job.TargetEventID == "") ||
 		job.SourceProjectID == "" || job.SourceRecordID == "" || job.SourceProjectID == job.TargetProjectID ||
 		job.GrantRevision < 1 || job.RuleRevision < 1 || job.SourceRevision < 1 || job.TargetRevision < 1 ||
-		(job.Direction != crossspacekit.CrossSpaceSyncSourceToTarget && job.Direction != crossspacekit.CrossSpaceSyncTargetToSource) ||
+		(job.Direction != crossspacecontract.CrossSpaceSyncSourceToTarget && job.Direction != crossspacecontract.CrossSpaceSyncTargetToSource) ||
 		job.NodeSync != nil || len(job.FieldIDs) != 0 || job.TargetNodeID == "" || job.TargetNodeAttempt < 1 ||
 		job.TargetProjectID == "" || job.TargetRecordID == "" || job.TargetProjectID != record.link.ProjectID ||
 		job.TargetRecordID != record.link.ID || record.link.Revision < job.TargetRevision ||
@@ -620,12 +620,12 @@ func newCrossSpaceNodeCompletion(tx *sql.Tx, job crossspacekit.SyncJob, target c
 
 func (command crossSpaceNodeCompletion) matches(ctx context.Context, access recordAccess) bool {
 	return command.tx != nil && command.tx == access.tx && command.job.ID != "" && command.job.TenantID != "" &&
-		crossSpaceSystemActor(access.actor, command.job.TenantID) && automationkit.CauseFrom(ctx, access.tx, access.actor.TenantID()) == command.cause &&
+		crossSpaceSystemActor(access.actor, command.job.TenantID) && automationcontract.CauseFrom(ctx, access.tx, access.actor.TenantID()) == command.cause &&
 		access.projectID == command.job.TargetProjectID && access.writing && !access.admin && !access.projectEditor
 }
 
-func (s *Service) prepareCrossSpaceNodeCompletion(_ context.Context, tx *sql.Tx, job crossspacekit.SyncJob, rule crossspacekit.CrossSpaceFlowTarget,
-	target crossspacekit.SyncRecord, cause automationkit.Cause,
+func (s *Service) prepareCrossSpaceNodeCompletion(_ context.Context, tx *sql.Tx, job crossspacecontract.SyncJob, rule crossspacecontract.CrossSpaceFlowTarget,
+	target crossspacecontract.SyncRecord, cause automationcontract.Cause,
 ) (func(context.Context) (bool, error), error) {
 	command, err := newCrossSpaceNodeCompletion(tx, job, rule, crossSpaceCommandRecord(target), cause)
 	if err != nil {
@@ -681,25 +681,25 @@ func (s *Service) completeCrossSpaceNode(ctx context.Context, command crossSpace
 	if err != nil {
 		return false, err
 	}
-	var finishCause automationkit.Cause
+	var finishCause automationcontract.Cause
 	if check := s.planningHooks.PlanDeliverableAndSchedule.CheckPlanActivityPredecessors; check != nil {
 		c, err := check(ctx, tx, actor.TenantID(), projectID, before.ID, command.node.NodeID, false, true, true)
 		if err != nil {
 			return false, err
 		}
-		finishCause = automationkit.Cause{ProjectID: c.ProjectID, RunID: c.RunID}
+		finishCause = automationcontract.Cause{ProjectID: c.ProjectID, RunID: c.RunID}
 	}
-	spaceCause, err := checkCrossSpaceFlowPrerequisites(ctx, access, before.ID, crossspacekit.CrossSpaceFlowTarget{NodeID: command.node.NodeID}, true)
+	spaceCause, err := checkCrossSpaceFlowPrerequisites(ctx, access, before.ID, crossspacecontract.CrossSpaceFlowTarget{NodeID: command.node.NodeID}, true)
 	if err != nil {
 		return false, err
 	}
-	var proofCause automationkit.Cause
+	var proofCause automationcontract.Cause
 	if check := s.planningHooks.PlanDeliverableAndSchedule.CheckPlanDeliverablesCompleted; check != nil {
 		c, err := check(ctx, tx, actor.TenantID(), projectID, before, command.node.NodeID, flow.NodeFlow.Nodes[nodeIndex].PlanDeliverables, true)
 		if err != nil {
 			return false, err
 		}
-		proofCause = automationkit.Cause{ProjectID: c.ProjectID, RunID: c.RunID}
+		proofCause = automationcontract.Cause{ProjectID: c.ProjectID, RunID: c.RunID}
 	}
 	if err := s.requireReviewIssuesClosed(ctx, access, before.ID, flow.NodeFlow.Nodes[nodeIndex], attempt.Attempt); err != nil {
 		return false, err
@@ -708,17 +708,17 @@ func (s *Service) completeCrossSpaceNode(ctx context.Context, command crossSpace
 	if err != nil {
 		return false, err
 	}
-	eventCause := automationkit.CauseFrom(ctx, tx, actor.TenantID())
-	for _, cause := range []automationkit.Cause{startCause, finishCause, spaceCause, proofCause, activationCause} {
-		eventCause = automationkit.MergeCause(eventCause, cause)
+	eventCause := automationcontract.CauseFrom(ctx, tx, actor.TenantID())
+	for _, cause := range []automationcontract.Cause{startCause, finishCause, spaceCause, proofCause, activationCause} {
+		eventCause = automationcontract.MergeCause(eventCause, cause)
 	}
-	ctx = automationkit.WithCause(ctx, tx, actor.TenantID(), eventCause)
+	ctx = automationcontract.WithCause(ctx, tx, actor.TenantID(), eventCause)
 	graph := compileRecordNodeGraph(*flow.NodeFlow)
 	mutation := recordNodeMutation{
 		record: before, openedFrom: len(state.Attempts), collectAutomationCause: true, crossSpaceCompletion: &command,
 	}
 	now := nodeActionTime()
-	workitemkit.FinishRecordNodeAttempt(attempt, graph.Outgoing[command.node.NodeID], before.Values, now)
+	workitemcontract.FinishRecordNodeAttempt(attempt, graph.Outgoing[command.node.NodeID], before.Values, now)
 	mutation.captureCompletion(attempt, false)
 	if err := s.advanceRecordNodeStarts(ctx, tx, actor.TenantID(), projectID, before.ID, graph, &state, current, now, true); err != nil {
 		return false, err
@@ -727,7 +727,7 @@ func (s *Service) completeCrossSpaceNode(ctx context.Context, command crossSpace
 		return false, err
 	}
 	systemActor := Actor{SystemTenantID: actor.TenantID()}
-	ctx = automationkit.WithCause(ctx, tx, systemActor.TenantID(), mutation.automationCause)
+	ctx = automationcontract.WithCause(ctx, tx, systemActor.TenantID(), mutation.automationCause)
 	evidence := deliverableCauseEvidence{
 		collectPrerequisiteCauses: true,
 		inherited:                 completedRecordCause{tx: tx, tenantID: systemActor.TenantID(), projectID: projectID, recordID: recordID, cause: mutation.automationCause},
@@ -740,9 +740,9 @@ type crossSpaceNodeCompletionAudit struct {
 	command    crossSpaceNodeCompletion
 	record     ProjectEventResource
 	successors []string
-	activated  map[recordNodeAttemptRef]automationkit.Cause
+	activated  map[recordNodeAttemptRef]automationcontract.Cause
 	from, to   string
-	cause      automationkit.Cause
+	cause      automationcontract.Cause
 }
 
 func (command crossSpaceNodeCompletion) completionAudit(before, after Record, state recordNodeState,
@@ -762,12 +762,12 @@ func (command crossSpaceNodeCompletion) completionAudit(before, after Record, st
 	}
 	audit := crossSpaceNodeCompletionAudit{
 		command: command, record: recordResource(after), successors: slices.Clone(state.Attempts[completed].SelectedSuccessorIDs),
-		activated: make(map[recordNodeAttemptRef]automationkit.Cause), from: before.Status, to: after.Status, cause: mutation.automationCause,
+		activated: make(map[recordNodeAttemptRef]automationcontract.Cause), from: before.Status, to: after.Status, cause: mutation.automationCause,
 	}
 	for _, attempt := range state.Attempts[mutation.openedFrom:] {
 		if attempt.State == nodeActive {
 			audit.activated[recordNodeAttemptRef{NodeID: attempt.NodeID, Attempt: attempt.Attempt}] =
-				automationkit.MergeCause(audit.cause, automationkit.Cause{ProjectID: attempt.AutomationCause.ProjectID, RunID: attempt.AutomationCause.RunID})
+				automationcontract.MergeCause(audit.cause, automationcontract.Cause{ProjectID: attempt.AutomationCause.ProjectID, RunID: attempt.AutomationCause.RunID})
 		}
 	}
 	return audit, nil
@@ -776,7 +776,7 @@ func (command crossSpaceNodeCompletion) completionAudit(before, after Record, st
 func (audit crossSpaceNodeCompletionAudit) SyncJobID() string { return audit.command.job.ID }
 
 func (audit crossSpaceNodeCompletionAudit) Matches(tx *sql.Tx, actor Actor, projectID, eventType string,
-	resource ProjectEventResource, data any, changes []RecordHistoryChange, cause workitemkit.AutomationCause,
+	resource ProjectEventResource, data any, changes []RecordHistoryChange, cause workitemcontract.AutomationCause,
 ) bool {
 	job := audit.command.job
 	fields, ok := data.(map[string]any)
@@ -785,7 +785,7 @@ func (audit crossSpaceNodeCompletionAudit) Matches(tx *sql.Tx, actor Actor, proj
 		resource.ID != job.TargetRecordID || resource.Revision != audit.command.recordRevision+1 || len(changes) != 0 {
 		return false
 	}
-	gotCause := automationkit.Cause{ProjectID: cause.ProjectID, RunID: cause.RunID}
+	gotCause := automationcontract.Cause{ProjectID: cause.ProjectID, RunID: cause.RunID}
 	switch eventType {
 	case "work_item.node_completed":
 		successors, ok := fields["selectedSuccessorIds"].([]string)
@@ -816,9 +816,9 @@ func (s *Service) appendCrossSpaceNodeCompletionEvents(ctx context.Context, acto
 	}
 	for _, attempt := range attempts {
 		if attempt.State == nodeActive {
-			cause := automationkit.MergeCause(automationkit.CauseFrom(ctx, audit.command.tx, actor.TenantID()),
-				automationkit.Cause{ProjectID: attempt.AutomationCause.ProjectID, RunID: attempt.AutomationCause.RunID})
-			activationContext := automationkit.WithCause(ctx, audit.command.tx, actor.TenantID(), cause)
+			cause := automationcontract.MergeCause(automationcontract.CauseFrom(ctx, audit.command.tx, actor.TenantID()),
+				automationcontract.Cause{ProjectID: attempt.AutomationCause.ProjectID, RunID: attempt.AutomationCause.RunID})
+			activationContext := automationcontract.WithCause(ctx, audit.command.tx, actor.TenantID(), cause)
 			if err := appendEvent(activationContext, "work_item.node_activated", map[string]any{
 				"nodeId": attempt.NodeID, "attempt": attempt.Attempt, "workflowId": audit.command.workflowID,
 			}); err != nil {
@@ -834,11 +834,11 @@ func (s *Service) appendCrossSpaceNodeCompletionEvents(ctx context.Context, acto
 
 // --- Cross-space flow origin & wake ---
 
-func scanCrossSpaceAuditAutomationCause(row scanner) (bool, automationkit.Cause, error) {
-	var cause automationkit.Cause
+func scanCrossSpaceAuditAutomationCause(row scanner) (bool, automationcontract.Cause, error) {
+	var cause automationcontract.Cause
 	err := row.Scan(&cause.ProjectID, &cause.RunID)
 	if errors.Is(err, sql.ErrNoRows) {
-		return false, automationkit.Cause{}, nil
+		return false, automationcontract.Cause{}, nil
 	}
 	return err == nil, cause, err
 }
@@ -865,10 +865,10 @@ const (
 		AND r.archived_at IS NULL AND r.deleted_at IS NULL AND r.revision >= $5 AND r.flow_key=$6 `
 )
 
-func currentCrossSpaceFlowOrigin(ctx context.Context, tx *sql.Tx, job crossspacekit.SyncJob, rule crossspacekit.CrossSpaceFlowRule) (bool, automationkit.Cause, error) {
+func currentCrossSpaceFlowOrigin(ctx context.Context, tx *sql.Tx, job crossspacecontract.SyncJob, rule crossspacecontract.CrossSpaceFlowRule) (bool, automationcontract.Cause, error) {
 	source := rule.Source
-	allowInternalWake := rule.Mode == crossspacekit.CrossSpaceFlowPrerequisite && job.TargetNodeID != ""
-	if source.Kind == crossspacekit.CrossSpaceFlowStatusTransition {
+	allowInternalWake := rule.Mode == crossspacecontract.CrossSpaceFlowPrerequisite && job.TargetNodeID != ""
+	if source.Kind == crossspacecontract.CrossSpaceFlowStatusTransition {
 		return scanCrossSpaceAuditAutomationCause(tx.QueryRowContext(ctx, crossSpaceFlowOriginBaseSQL+`AND origin.event_type='work_item.status_changed'
 			AND origin.details->>'previousStatus'=$7 AND origin.details->>'status'=$8
 			AND r.status=$8 AND r.status_entered_revision=$5`,
@@ -876,7 +876,7 @@ func currentCrossSpaceFlowOrigin(ctx context.Context, tx *sql.Tx, job crossspace
 			source.WorkflowID, source.FromStatusID, source.ToStatusID, allowInternalWake, crossProjectNodeStartActorID, deliverableAutomaticNodeActorID))
 	}
 	eventType := "work_item.node_completed"
-	if source.Kind == crossspacekit.CrossSpaceFlowNodeActivated {
+	if source.Kind == crossspacecontract.CrossSpaceFlowNodeActivated {
 		eventType = "work_item.node_activated"
 	}
 	return scanCrossSpaceAuditAutomationCause(tx.QueryRowContext(ctx, crossSpaceFlowOriginBaseSQL+`AND origin.event_type=$7
@@ -893,7 +893,7 @@ func currentCrossSpaceFlowOrigin(ctx context.Context, tx *sql.Tx, job crossspace
 		source.WorkflowID, eventType, source.NodeID, allowInternalWake, crossProjectNodeStartActorID, deliverableAutomaticNodeActorID))
 }
 
-func currentCrossSpaceFlowTargetWake(ctx context.Context, tx *sql.Tx, job crossspacekit.SyncJob, target crossspacekit.CrossSpaceFlowTarget) (bool, automationkit.Cause, error) {
+func currentCrossSpaceFlowTargetWake(ctx context.Context, tx *sql.Tx, job crossspacecontract.SyncJob, target crossspacecontract.CrossSpaceFlowTarget) (bool, automationcontract.Cause, error) {
 	return scanCrossSpaceAuditAutomationCause(tx.QueryRowContext(ctx, `SELECT `+crossSpaceTriggerAuditCauseSQL+` FROM audit_events trigger
 		WHERE (trigger.tenant_id,trigger.project_id,trigger.id)=($1,$2,$3)
 		AND ((trigger.resource_type='work_item'
@@ -905,19 +905,19 @@ func currentCrossSpaceFlowTargetWake(ctx context.Context, tx *sql.Tx, job crosss
 			AND (($9='source_to_target' AND (trigger.details->>'targetProjectId',trigger.details->>'targetRecordId')=($2,$4))
 				OR ($9='target_to_source' AND (trigger.details->>'sourceProjectId',trigger.details->>'sourceRecordId')=($2,$4))))
 		OR (trigger.resource_type='work_item'
-			AND trigger.event_type IN ('work_item.status_changed','work_item.workflow_migrated','work_item.archived','`+eventkit.RecordDeletedEvent+`')
+			AND trigger.event_type IN ('work_item.status_changed','work_item.workflow_migrated','work_item.archived','`+events.RecordDeletedEvent+`')
 			AND EXISTS (SELECT 1 FROM record_review_issues receipt
 				JOIN records r ON (r.tenant_id,r.project_id,r.id)=(receipt.tenant_id,receipt.project_id,receipt.source_record_id)
 				JOIN records issue ON (issue.tenant_id,issue.project_id,issue.id)=(receipt.tenant_id,receipt.project_id,receipt.issue_record_id)
 				WHERE (receipt.tenant_id,receipt.project_id,receipt.issue_record_id)
 					=(trigger.tenant_id,trigger.project_id,parse_work_item_uuid(trigger.resource_id))
 				AND receipt.source_record_id::text=$4 AND r.flow_key=$6 AND receipt.gate_node_id=$7
-				AND receipt.gate_from_attempt<=$8 AND `+reviewkit.CurrentReviewIssueSourceSQL+` AND `+reviewkit.ReviewIssueClosedSQL+`)))`,
+				AND receipt.gate_from_attempt<=$8 AND `+reviewcontract.CurrentReviewIssueSourceSQL+` AND `+reviewcontract.ReviewIssueClosedSQL+`)))`,
 		job.TenantID, job.TargetProjectID, job.TargetEventID, job.TargetRecordID, job.TargetRevision,
 		target.WorkflowID, job.TargetNodeID, job.TargetNodeAttempt, job.Direction))
 }
 
-func (s *Service) evaluateCrossSpaceDeliverableWake(ctx context.Context, tx *sql.Tx, job crossspacekit.SyncJob) (bool, bool, error) {
+func (s *Service) evaluateCrossSpaceDeliverableWake(ctx context.Context, tx *sql.Tx, job crossspacecontract.SyncJob) (bool, bool, error) {
 	var current bool
 	err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM record_node_attempts attempt
 		WHERE (attempt.tenant_id,attempt.project_id,attempt.record_id,attempt.current_node_id,attempt.attempt)=($1,$2,$3,$4,$5)
@@ -950,16 +950,16 @@ func (s *Service) evaluateCrossSpaceDeliverableWake(ctx context.Context, tx *sql
 // --- Cross-space node assignment & schedule sync ---
 
 type crossSpaceNodeSyncSnapshot struct {
-	FlowRevision    int64                                      `json:"flowRevision"`
-	Phase           string                                     `json:"phase"`
-	Attempt         int                                        `json:"attempt"`
-	MemberDigest    string                                     `json:"memberDigest"`
-	ScheduleDigest  string                                     `json:"scheduleDigest,omitempty"`
-	PlanRevision    int64                                      `json:"planRevision,omitempty"`
-	RecordRevision  int64                                      `json:"-"`
-	MemberIDs       []string                                   `json:"-"`
-	Schedule        *Schedule                                  `json:"-"`
-	Assignment      crossspacekit.CrossSpaceNodeSyncAssignment `json:"-"`
+	FlowRevision    int64                                           `json:"flowRevision"`
+	Phase           string                                          `json:"phase"`
+	Attempt         int                                             `json:"attempt"`
+	MemberDigest    string                                          `json:"memberDigest"`
+	ScheduleDigest  string                                          `json:"scheduleDigest,omitempty"`
+	PlanRevision    int64                                           `json:"planRevision,omitempty"`
+	RecordRevision  int64                                           `json:"-"`
+	MemberIDs       []string                                        `json:"-"`
+	Schedule        *Schedule                                       `json:"-"`
+	Assignment      crossspacecontract.CrossSpaceNodeSyncAssignment `json:"-"`
 	sourceNode      configmodel.ProjectWorkflowNode
 	explicitMembers []string
 }
@@ -996,7 +996,7 @@ func loadRecordPlanNodeSchedules(ctx context.Context, tx *sql.Tx, tenantID, proj
 }
 
 func captureCrossSpaceNodeSyncSnapshot(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string,
-	ref crossspacekit.CrossSpaceNodeSyncNodeRef, targetRoleID string, includeSchedule, target bool,
+	ref crossspacecontract.CrossSpaceNodeSyncNodeRef, targetRoleID string, includeSchedule, target bool,
 ) (crossSpaceNodeSyncSnapshot, error) {
 	var snapshot crossSpaceNodeSyncSnapshot
 	record, err := findFullRecord(ctx, tx, tenantID, projectID, recordID)
@@ -1036,11 +1036,11 @@ func captureCrossSpaceNodeSyncSnapshot(ctx context.Context, tx *sql.Tx, tenantID
 			snapshot.Attempt = state.Attempts[index].Attempt
 		} else {
 			snapshot.Attempt = state.NextAttempt(node.ID) - 1
-			if workitemkit.RecordNodeWaitingForStart(*flow, state, current)[node.ID] {
+			if workitemcontract.RecordNodeWaitingForStart(*flow, state, current)[node.ID] {
 				snapshot.Phase = nodeWaiting
 			}
 		}
-		if !workitemkit.RecordNodeAssigneePhaseEditable(node, record, *flow, snapshot.Phase, false) {
+		if !workitemcontract.RecordNodeAssigneePhaseEditable(node, record, *flow, snapshot.Phase, false) {
 			return snapshot, invisibleRecord()
 		}
 	}
@@ -1058,7 +1058,7 @@ func captureCrossSpaceNodeSyncSnapshot(ctx context.Context, tx *sql.Tx, tenantID
 	}
 	switch {
 	case target && snapshot.Assignment.Mode == nodeAssigneeModeRoleLinked:
-		if !slices.Contains(workitemkit.ActiveNodeAssigneeRoles(node, record), targetRoleID) {
+		if !slices.Contains(workitemcontract.ActiveNodeAssigneeRoles(node, record), targetRoleID) {
 			return snapshot, invisibleRecord()
 		}
 		snapshot.MemberIDs = record.RoleAssignments[targetRoleID]
@@ -1089,14 +1089,14 @@ func captureCrossSpaceNodeSyncSnapshot(ctx context.Context, tx *sql.Tx, tenantID
 	return snapshot, err
 }
 
-func pinnedCrossSpaceNodeSyncAssignment(node configmodel.ProjectWorkflowNode, roles []configmodel.ProjectRoleDefinition) crossspacekit.CrossSpaceNodeSyncAssignment {
-	assignment := crossspacekit.CrossSpaceNodeSyncAssignment{Mode: effectiveNodeAssigneeMode(node), Milestone: node.Milestone}
+func pinnedCrossSpaceNodeSyncAssignment(node configmodel.ProjectWorkflowNode, roles []configmodel.ProjectRoleDefinition) crossspacecontract.CrossSpaceNodeSyncAssignment {
+	assignment := crossspacecontract.CrossSpaceNodeSyncAssignment{Mode: effectiveNodeAssigneeMode(node), Milestone: node.Milestone}
 	for _, role := range roles {
 		if slices.Contains(node.RoleIDs, role.ID) {
-			assignment.Roles = append(assignment.Roles, crossspacekit.CrossSpaceNodeSyncAssignmentRole{ID: role.ID, Multiple: role.Multiple})
+			assignment.Roles = append(assignment.Roles, crossspacecontract.CrossSpaceNodeSyncAssignmentRole{ID: role.ID, Multiple: role.Multiple})
 		}
 	}
-	slices.SortFunc(assignment.Roles, func(a, b crossspacekit.CrossSpaceNodeSyncAssignmentRole) int { return cmp.Compare(a.ID, b.ID) })
+	slices.SortFunc(assignment.Roles, func(a, b crossspacecontract.CrossSpaceNodeSyncAssignmentRole) int { return cmp.Compare(a.ID, b.ID) })
 	return assignment
 }
 
@@ -1118,15 +1118,15 @@ func crossSpaceNodeSyncDigest(value any) (string, error) {
 	return hex.EncodeToString(digest[:]), nil
 }
 
-func nodeSnapshotForWorker(value crossSpaceNodeSyncSnapshot) crossspacekit.NodeSyncSnapshot {
-	return crossspacekit.NodeSyncSnapshot{
+func nodeSnapshotForWorker(value crossSpaceNodeSyncSnapshot) crossspacecontract.NodeSyncSnapshot {
+	return crossspacecontract.NodeSyncSnapshot{
 		FlowRevision: value.FlowRevision, Phase: value.Phase, Attempt: value.Attempt,
 		MemberDigest: value.MemberDigest, ScheduleDigest: value.ScheduleDigest, PlanRevision: value.PlanRevision,
-		RecordRevision: value.RecordRevision, MemberIDs: value.MemberIDs, Schedule: (*crossspacekit.NodeSyncSchedule)(value.Schedule), Assignment: value.Assignment,
+		RecordRevision: value.RecordRevision, MemberIDs: value.MemberIDs, Schedule: (*crossspacecontract.NodeSyncSchedule)(value.Schedule), Assignment: value.Assignment,
 	}
 }
 
-func nodeSnapshotForCommand(value crossspacekit.NodeSyncSnapshot) crossSpaceNodeSyncSnapshot {
+func nodeSnapshotForCommand(value crossspacecontract.NodeSyncSnapshot) crossSpaceNodeSyncSnapshot {
 	return crossSpaceNodeSyncSnapshot{
 		FlowRevision: value.FlowRevision, Phase: value.Phase, Attempt: value.Attempt,
 		MemberDigest: value.MemberDigest, ScheduleDigest: value.ScheduleDigest, PlanRevision: value.PlanRevision,
@@ -1135,10 +1135,10 @@ func nodeSnapshotForCommand(value crossspacekit.NodeSyncSnapshot) crossSpaceNode
 }
 
 func captureCrossSpaceWorkerNode(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string,
-	ref crossspacekit.CrossSpaceNodeSyncNodeRef, roleID string, includeSchedule, target bool,
-) (crossspacekit.WorkerNodeSnapshot, error) {
+	ref crossspacecontract.CrossSpaceNodeSyncNodeRef, roleID string, includeSchedule, target bool,
+) (crossspacecontract.WorkerNodeSnapshot, error) {
 	captured, err := captureCrossSpaceNodeSyncSnapshot(ctx, tx, tenantID, projectID, recordID, ref, roleID, includeSchedule, target)
-	result := crossspacekit.WorkerNodeSnapshot{NodeSyncSnapshot: nodeSnapshotForWorker(captured)}
+	result := crossspacecontract.WorkerNodeSnapshot{NodeSyncSnapshot: nodeSnapshotForWorker(captured)}
 	if err != nil || target {
 		return result, err
 	}
@@ -1157,7 +1157,7 @@ func captureCrossSpaceWorkerNode(ctx context.Context, tx *sql.Tx, tenantID, proj
 	return result, nil
 }
 
-func nodeSyncAssignmentRoleIDs(assignment crossspacekit.CrossSpaceNodeSyncAssignment) []string {
+func nodeSyncAssignmentRoleIDs(assignment crossspacecontract.CrossSpaceNodeSyncAssignment) []string {
 	roles := make([]string, 0, len(assignment.Roles))
 	for _, role := range assignment.Roles {
 		roles = append(roles, role.ID)
@@ -1165,8 +1165,8 @@ func nodeSyncAssignmentRoleIDs(assignment crossspacekit.CrossSpaceNodeSyncAssign
 	return roles
 }
 
-func matchesCrossSpaceNodeSyncOrigin(ctx context.Context, tx *sql.Tx, job crossspacekit.SyncJob, rule crossspacekit.CrossSpaceNodeSyncRule,
-	assignment crossspacekit.CrossSpaceNodeSyncAssignment,
+func matchesCrossSpaceNodeSyncOrigin(ctx context.Context, tx *sql.Tx, job crossspacecontract.SyncJob, rule crossspacecontract.CrossSpaceNodeSyncRule,
+	assignment crossspacecontract.CrossSpaceNodeSyncAssignment,
 ) (bool, error) {
 	var eventType string
 	err := tx.QueryRowContext(ctx, `SELECT origin.event_type FROM audit_events origin
@@ -1182,7 +1182,7 @@ func matchesCrossSpaceNodeSyncOrigin(ctx context.Context, tx *sql.Tx, job crosss
 			AND origin.resource_revision=$11 AND origin.details->'recordRevision'=to_jsonb($5::bigint)))`,
 		job.TenantID, job.SourceProjectID, job.SourceRecordID, job.SourceEventID, job.SourceRevision,
 		rule.Source.NodeID, rule.Source.WorkflowID, assignment.Mode, nodeSyncAssignmentRoleIDs(assignment),
-		rule.Mode == crossspacekit.CrossSpaceNodeSyncAssigneesAndSchedule, job.NodeSync.Source.PlanRevision).Scan(&eventType)
+		rule.Mode == crossspacecontract.CrossSpaceNodeSyncAssigneesAndSchedule, job.NodeSync.Source.PlanRevision).Scan(&eventType)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
@@ -1196,8 +1196,8 @@ func matchesCrossSpaceNodeSyncOrigin(ctx context.Context, tx *sql.Tx, job crosss
 	return true, nil
 }
 
-func crossSpaceNodeSyncTargetHistoryChanged(ctx context.Context, tx *sql.Tx, job crossspacekit.SyncJob,
-	rule crossspacekit.CrossSpaceNodeSyncRule, before, after crossspacekit.NodeSyncSnapshot,
+func crossSpaceNodeSyncTargetHistoryChanged(ctx context.Context, tx *sql.Tx, job crossspacecontract.SyncJob,
+	rule crossspacecontract.CrossSpaceNodeSyncRule, before, after crossspacecontract.NodeSyncSnapshot,
 ) (bool, error) {
 	roles := nodeSyncAssignmentRoleIDs(after.Assignment)
 	if rule.TargetRoleID != "" {
@@ -1212,7 +1212,7 @@ func crossSpaceNodeSyncTargetHistoryChanged(ctx context.Context, tx *sql.Tx, job
 			OR (event_type='work_item.role_appearance_changed' AND
 				(details->'activatedRoleIds' ?| $7::text[] OR details->'deactivatedRoleIds' ?| $7::text[]))))`,
 		job.TenantID, job.TargetProjectID, job.TargetRecordID, job.TargetRevision, rule.Target.NodeID, after.Assignment.Mode, roles).Scan(&changed)
-	if err != nil || changed || rule.Mode != crossspacekit.CrossSpaceNodeSyncAssigneesAndSchedule || after.PlanRevision == before.PlanRevision {
+	if err != nil || changed || rule.Mode != crossspacecontract.CrossSpaceNodeSyncAssigneesAndSchedule || after.PlanRevision == before.PlanRevision {
 		return changed, err
 	}
 	err = tx.QueryRowContext(ctx, `WITH baseline AS (
@@ -1276,7 +1276,7 @@ func changedCrossSpaceNodeSchedules(ctx context.Context, tx *sql.Tx, tenantID, p
 
 type crossSpaceNodeAssignmentWrite struct {
 	tx                    *sql.Tx
-	job                   crossspacekit.SyncJob
+	job                   crossspacecontract.SyncJob
 	nodeID, workflowID    string
 	roleID, phase         string
 	attempt               int
@@ -1299,14 +1299,14 @@ func cloneSchedule(schedule *Schedule) *Schedule {
 	return &copySchedule
 }
 
-func newCrossSpaceNodeAssignmentWrite(access recordAccess, job crossspacekit.SyncJob, rule crossspacekit.CrossSpaceNodeSyncRule,
+func newCrossSpaceNodeAssignmentWrite(access recordAccess, job crossspacecontract.SyncJob, rule crossspacecontract.CrossSpaceNodeSyncRule,
 	source, target crossSpaceNodeSyncSnapshot, record Record, membersChanged, scheduleChanged bool,
 ) (crossSpaceNodeAssignmentWrite, error) {
 	if access.tx == nil || job.NodeSync == nil || job.ID == "" || job.TenantID == "" || job.RelationID == "" || job.EdgeID == "" ||
 		job.WorkflowRuleID == "" || job.WorkflowRuleID != rule.ID || job.SourceEventID == "" || job.TargetEventID != "" ||
 		job.SourceProjectID == "" || job.SourceRecordID == "" || job.SourceProjectID == job.TargetProjectID ||
 		job.TargetProjectID == "" || job.TargetRecordID == "" || job.GrantRevision < 1 || job.RuleRevision < 1 ||
-		(job.Direction != crossspacekit.CrossSpaceSyncSourceToTarget && job.Direction != crossspacekit.CrossSpaceSyncTargetToSource) ||
+		(job.Direction != crossspacecontract.CrossSpaceSyncSourceToTarget && job.Direction != crossspacecontract.CrossSpaceSyncTargetToSource) ||
 		job.SourceRevision < 1 || source.RecordRevision < job.SourceRevision || job.TargetRevision < 1 ||
 		target.RecordRevision < job.TargetRevision || target.RecordRevision != record.Revision ||
 		target.FlowRevision < 1 || target.FlowRevision != job.NodeSync.Target.FlowRevision ||
@@ -1314,7 +1314,7 @@ func newCrossSpaceNodeAssignmentWrite(access recordAccess, job crossspacekit.Syn
 		job.TargetNodeID != "" || job.TargetNodeAttempt != 0 || len(job.FieldIDs) != 0 ||
 		rule.Target.NodeID == "" || rule.Target.WorkflowID == "" || (!membersChanged && !scheduleChanged) ||
 		membersChanged != !slices.Equal(source.MemberIDs, target.MemberIDs) ||
-		(scheduleChanged && (rule.Mode != crossspacekit.CrossSpaceNodeSyncAssigneesAndSchedule || schedulesEqual(source.Schedule, target.Schedule))) {
+		(scheduleChanged && (rule.Mode != crossspacecontract.CrossSpaceNodeSyncAssigneesAndSchedule || schedulesEqual(source.Schedule, target.Schedule))) {
 		return crossSpaceNodeAssignmentWrite{}, crossSpaceSyncWriteDenied()
 	}
 	command := crossSpaceNodeAssignmentWrite{
@@ -1357,7 +1357,7 @@ type crossSpaceNodeAssignmentAudit struct {
 func (audit *crossSpaceNodeAssignmentAudit) SyncJobID() string { return audit.command.job.ID }
 
 func (audit *crossSpaceNodeAssignmentAudit) Matches(tx *sql.Tx, actor Actor, projectID, eventType string,
-	resource ProjectEventResource, data any, changes []RecordHistoryChange, cause workitemkit.AutomationCause,
+	resource ProjectEventResource, data any, changes []RecordHistoryChange, cause workitemcontract.AutomationCause,
 ) bool {
 	if audit == nil {
 		return false
@@ -1365,7 +1365,7 @@ func (audit *crossSpaceNodeAssignmentAudit) Matches(tx *sql.Tx, actor Actor, pro
 	command := audit.command
 	job := command.job
 	if tx == nil || tx != command.tx || job.ID == "" || job.TenantID == "" || !crossSpaceSystemActor(actor, job.TenantID) ||
-		cause != (workitemkit.AutomationCause{}) || projectID != job.TargetProjectID || resource.ID != job.TargetRecordID || resource.ID == "" || len(changes) != 0 {
+		cause != (workitemcontract.AutomationCause{}) || projectID != job.TargetProjectID || resource.ID != job.TargetRecordID || resource.ID == "" || len(changes) != 0 {
 		return false
 	}
 	if eventType == "work_item.plan_updated" {
@@ -1400,22 +1400,22 @@ func (audit *crossSpaceNodeAssignmentAudit) Matches(tx *sql.Tx, actor Actor, pro
 	}
 }
 
-func (s *Service) writeCrossSpaceWorkerAssignments(ctx context.Context, tx *sql.Tx, job crossspacekit.SyncJob, rule crossspacekit.CrossSpaceNodeSyncRule,
-	source, target crossspacekit.NodeSyncSnapshot, membersChanged, scheduleChanged bool,
+func (s *Service) writeCrossSpaceWorkerAssignments(ctx context.Context, tx *sql.Tx, job crossspacecontract.SyncJob, rule crossspacecontract.CrossSpaceNodeSyncRule,
+	source, target crossspacecontract.NodeSyncSnapshot, membersChanged, scheduleChanged bool,
 ) (string, string, error) {
 	access := newCrossSpaceSyncAccess(tx, Actor{SystemTenantID: job.TenantID}, job.TargetProjectID, true)
 	return s.writeCrossSpaceNodeSyncTarget(ctx, access, job, rule, nodeSnapshotForCommand(source), nodeSnapshotForCommand(target), membersChanged, scheduleChanged)
 }
 
 func nodeSyncEndpointOutcome(err error) (status, code string, result error) {
-	if crossspacekit.SyncDomainStatus(err) == 404 {
+	if crossspacecontract.SyncDomainStatus(err) == 404 {
 		return crossSpaceSyncSkipped, "endpoint_unavailable", nil
 	}
 	return "", "", err
 }
 
 func nodeSyncMemberOutcome(err error) (status, code string, result error) {
-	switch domain := crossspacekit.SyncDomainStatus(err); {
+	switch domain := crossspacecontract.SyncDomainStatus(err); {
 	case domain == 403:
 		return crossSpaceSyncSkipped, "target_assignees_unavailable", nil
 	case domain == 404:
@@ -1427,7 +1427,7 @@ func nodeSyncMemberOutcome(err error) (status, code string, result error) {
 	}
 }
 
-func (s *Service) writeCrossSpaceNodeSyncTarget(ctx context.Context, access recordAccess, job crossspacekit.SyncJob, rule crossspacekit.CrossSpaceNodeSyncRule,
+func (s *Service) writeCrossSpaceNodeSyncTarget(ctx context.Context, access recordAccess, job crossspacecontract.SyncJob, rule crossspacecontract.CrossSpaceNodeSyncRule,
 	source, target crossSpaceNodeSyncSnapshot, membersChanged, scheduleChanged bool,
 ) (status, code string, err error) {
 	record, err := findFullRecord(ctx, access.tx, job.TenantID, job.TargetProjectID, job.TargetRecordID)
@@ -1449,7 +1449,7 @@ func (s *Service) writeCrossSpaceNodeSyncTarget(ctx context.Context, access reco
 	}
 	if scheduleChanged {
 		if err := s.applyCrossSpaceNodeAssignmentSchedule(ctx, command, access, record); err != nil {
-			if domain := crossspacekit.SyncDomainStatus(err); domain >= 400 && domain < 500 {
+			if domain := crossspacecontract.SyncDomainStatus(err); domain >= 400 && domain < 500 {
 				return crossSpaceSyncFailed, "target_node_rejected", nil
 			}
 			return "", "", err
@@ -1458,7 +1458,7 @@ func (s *Service) writeCrossSpaceNodeSyncTarget(ctx context.Context, access reco
 	return crossSpaceSyncSucceeded, "applied", nil
 }
 
-func validateCrossSpaceNodeSyncMembers(ctx context.Context, access recordAccess, record Record, rule crossspacekit.CrossSpaceNodeSyncRule,
+func validateCrossSpaceNodeSyncMembers(ctx context.Context, access recordAccess, record Record, rule crossspacecontract.CrossSpaceNodeSyncRule,
 	members []string, phase string,
 ) (*recordFlowSnapshot, error) {
 	tx, actor, projectID := access.tx, access.actor, access.projectID
@@ -1495,7 +1495,7 @@ func validateCrossSpaceNodeSyncMembers(ctx context.Context, access recordAccess,
 	}
 	node := flow.NodeFlow.Nodes[index]
 	if !editableRecordNodeAssignees(node, record, *flow, phase, false) ||
-		len(workitemkit.AssignableRecordNodeMembers(node, record.RoleAssignments, members)) != len(members) {
+		len(workitemcontract.AssignableRecordNodeMembers(node, record.RoleAssignments, members)) != len(members) {
 		return nil, unavailable
 	}
 	return flow, nil
@@ -1576,7 +1576,7 @@ func (s *Service) applyCrossSpaceNodeAssignmentRole(ctx context.Context, command
 		members := refills[nodeID]
 		receipt.refill = &crossSpaceAssigneeRefill{nodeID: nodeID, workflowID: record.WorkflowID, revision: record.Revision, memberIDs: members}
 		if err := s.appendProjectEventWithChanges(ctx, tx, actor, projectID, recordNodeAssigneesEvent, resource,
-			workitemkit.RecordNodeAssigneesChangedData(record.WorkflowID, nodeID, nil, members), nil, &receipt); err != nil {
+			workitemcontract.RecordNodeAssigneesChangedData(record.WorkflowID, nodeID, nil, members), nil, &receipt); err != nil {
 			return err
 		}
 	}
@@ -1596,6 +1596,6 @@ func (s *Service) applyCrossSpaceNodeAssignmentSchedule(ctx context.Context, com
 		return err
 	}
 	return s.appendProjectEventWithChanges(ctx, access.tx, access.actor, access.projectID, "work_item.plan_updated",
-		workitemkit.ProjectEventResource{Type: "work_item_plan", ID: record.ID, Revision: command.planRevision},
+		workitemcontract.ProjectEventResource{Type: "work_item_plan", ID: record.ID, Revision: command.planRevision},
 		map[string]any{"planRevision": command.planRevision, "recordRevision": record.Revision}, nil, &receipt)
 }

@@ -1,0 +1,1779 @@
+{
+  "api": {
+    "imports": [],
+    "test": [],
+    "xtest": []
+  },
+  "cmd/archmap": {
+    "imports": [
+      "internal/tools/archmap"
+    ],
+    "test": [],
+    "xtest": []
+  },
+  "cmd/ones": {
+    "imports": [
+      "internal/api",
+      "internal/app/command/nodecomplete",
+      "internal/app/query/metrics",
+      "internal/app/query/panorama",
+      "internal/app/query/schedule",
+      "internal/app/query/search",
+      "internal/app/query/views",
+      "internal/app/query/workitem",
+      "internal/contracts/automationcontract",
+      "internal/contracts/workitemcontract",
+      "internal/domain/automation",
+      "internal/domain/crossspace",
+      "internal/domain/identity",
+      "internal/domain/notification",
+      "internal/domain/openplatform",
+      "internal/domain/planning",
+      "internal/domain/search",
+      "internal/domain/workitem",
+      "internal/kernel/events",
+      "internal/platform/config",
+      "internal/platform/db",
+      "internal/platform/eventbus",
+      "internal/platform/files",
+      "internal/platform/filestore",
+      "internal/platform/jobs",
+      "internal/platform/kafkaevents",
+      "internal/platform/media",
+      "internal/platform/schema",
+      "internal/platform/telemetry",
+      "internal/platform/webhook",
+      "internal/tools/bench"
+    ],
+    "test": [
+      "internal/api",
+      "internal/domain/definition",
+      "internal/domain/identity",
+      "internal/domain/openplatform",
+      "internal/domain/planning",
+      "internal/domain/workitem",
+      "internal/kernel/authz",
+      "internal/kernel/events",
+      "internal/platform/config",
+      "internal/platform/db",
+      "internal/platform/jobs",
+      "internal/platform/schema",
+      "internal/platform/telemetry",
+      "internal/platform/webhook",
+      "internal/tools/testworld/pgfixture"
+    ],
+    "xtest": []
+  },
+  "cmd/permission-docs": {
+    "imports": [
+      "internal/api"
+    ],
+    "test": [],
+    "xtest": []
+  },
+  "internal/api": {
+    "imports": [
+      "api",
+      "internal/api/automation",
+      "internal/api/crossspace",
+      "internal/api/definition",
+      "internal/api/identity",
+      "internal/api/importexport",
+      "internal/api/metrics",
+      "internal/api/notification",
+      "internal/api/openplatform",
+      "internal/api/panorama",
+      "internal/api/planning",
+      "internal/api/review",
+      "internal/api/schedule",
+      "internal/api/search",
+      "internal/api/views",
+      "internal/api/workitem",
+      "internal/api/workitemquery",
+      "internal/app/command/importsession",
+      "internal/app/command/planschedule",
+      "internal/app/command/projectevents",
+      "internal/app/command/reviewaction",
+      "internal/app/command/workitemcreate",
+      "internal/app/query/metrics",
+      "internal/app/query/panorama",
+      "internal/app/query/schedule",
+      "internal/app/query/search",
+      "internal/app/query/views",
+      "internal/app/query/workitem",
+      "internal/contracts/automationcontract",
+      "internal/contracts/crossspacecontract",
+      "internal/contracts/definitioncontract",
+      "internal/contracts/identitycontract",
+      "internal/contracts/notificationcontract",
+      "internal/contracts/planningcontract",
+      "internal/contracts/reviewcontract",
+      "internal/contracts/searchcontract",
+      "internal/contracts/viewscontract",
+      "internal/contracts/workitemcontract",
+      "internal/domain/agent",
+      "internal/domain/automation",
+      "internal/domain/crossspace",
+      "internal/domain/definition",
+      "internal/domain/identity",
+      "internal/domain/importexport",
+      "internal/domain/notification",
+      "internal/domain/openplatform",
+      "internal/domain/planning",
+      "internal/domain/review",
+      "internal/domain/search",
+      "internal/domain/views",
+      "internal/domain/workitem",
+      "internal/kernel/authz",
+      "internal/kernel/authzread",
+      "internal/kernel/configengine",
+      "internal/kernel/configmodel",
+      "internal/kernel/events",
+      "internal/platform/config",
+      "internal/platform/db",
+      "internal/platform/errs",
+      "internal/platform/id",
+      "internal/platform/telemetry",
+      "internal/platform/validate"
+    ],
+    "test": [
+      "api",
+      "internal/api/automation",
+      "internal/api/crossspace",
+      "internal/api/definition",
+      "internal/api/identity",
+      "internal/api/importexport",
+      "internal/api/metrics",
+      "internal/api/notification",
+      "internal/api/openplatform",
+      "internal/api/panorama",
+      "internal/api/planning",
+      "internal/api/review",
+      "internal/api/schedule",
+      "internal/api/search",
+      "internal/api/views",
+      "internal/api/workitem",
+      "internal/api/workitemquery",
+      "internal/app/query/metrics",
+      "internal/app/query/panorama",
+      "internal/app/query/schedule",
+      "internal/app/query/search",
+      "internal/app/query/views",
+      "internal/app/query/workitem",
+      "internal/contracts/automationcontract",
+      "internal/contracts/crossspacecontract",
+      "internal/contracts/definitioncontract",
+      "internal/contracts/identitycontract",
+      "internal/contracts/notificationcontract",
+      "internal/contracts/planningcontract",
+      "internal/contracts/viewscontract",
+      "internal/contracts/workitemcontract",
+      "internal/domain/agent",
+      "internal/domain/definition",
+      "internal/domain/identity",
+      "internal/domain/importexport",
+      "internal/domain/notification",
+      "internal/domain/openplatform",
+      "internal/domain/planning",
+      "internal/domain/review",
+      "internal/domain/search",
+      "internal/domain/workitem",
+      "internal/kernel/authz",
+      "internal/kernel/configengine",
+      "internal/kernel/configmodel",
+      "internal/platform/config",
+      "internal/platform/errs",
+      "internal/platform/files",
+      "internal/platform/filestore",
+      "internal/platform/telemetry",
+      "internal/tools/testworld"
+    ],
+    "xtest": [
+      "internal/api",
+      "internal/api/identity",
+      "internal/api/notification",
+      "internal/app/command/nodecomplete",
+      "internal/app/query/metrics",
+      "internal/app/query/panorama",
+      "internal/app/query/schedule",
+      "internal/app/query/search",
+      "internal/app/query/views",
+      "internal/app/query/workitem",
+      "internal/contracts/automationcontract",
+      "internal/contracts/crossspacecontract",
+      "internal/contracts/definitioncontract",
+      "internal/contracts/identitycontract",
+      "internal/contracts/notificationcontract",
+      "internal/contracts/planningcontract",
+      "internal/contracts/reviewcontract",
+      "internal/contracts/viewscontract",
+      "internal/contracts/workitemcontract",
+      "internal/domain/agent",
+      "internal/domain/automation",
+      "internal/domain/definition",
+      "internal/domain/identity",
+      "internal/domain/importexport",
+      "internal/domain/notification",
+      "internal/domain/openplatform",
+      "internal/domain/planning",
+      "internal/domain/search",
+      "internal/domain/views",
+      "internal/domain/workitem",
+      "internal/kernel/authz",
+      "internal/kernel/configengine",
+      "internal/kernel/configmodel",
+      "internal/kernel/events",
+      "internal/platform/config",
+      "internal/platform/db",
+      "internal/platform/errs",
+      "internal/platform/files",
+      "internal/platform/filestore",
+      "internal/platform/id",
+      "internal/platform/schema",
+      "internal/platform/webhook",
+      "internal/tools/testworld",
+      "internal/tools/testworld/attachmentfixture",
+      "internal/tools/testworld/automationfixture",
+      "internal/tools/testworld/definitionfixture",
+      "internal/tools/testworld/identityfixture",
+      "internal/tools/testworld/metricsfixture",
+      "internal/tools/testworld/notificationfixture",
+      "internal/tools/testworld/openplatformfixture",
+      "internal/tools/testworld/panoramafixture",
+      "internal/tools/testworld/pgfixture",
+      "internal/tools/testworld/planningfixture",
+      "internal/tools/testworld/projectfixture",
+      "internal/tools/testworld/reviewfixture",
+      "internal/tools/testworld/searchfixture",
+      "internal/tools/testworld/workitemfixture",
+      "internal/tools/testworld/workitemqueryfixture"
+    ]
+  },
+  "internal/api/automation": {
+    "imports": [
+      "internal/contracts/automationcontract",
+      "internal/contracts/notificationcontract",
+      "internal/kernel/authz",
+      "internal/platform/id"
+    ],
+    "test": [],
+    "xtest": []
+  },
+  "internal/api/crossspace": {
+    "imports": [
+      "internal/contracts/crossspacecontract",
+      "internal/kernel/authz",
+      "internal/platform/errs"
+    ],
+    "test": [],
+    "xtest": []
+  },
+  "internal/api/definition": {
+    "imports": [
+      "internal/contracts/identitycontract",
+      "internal/domain/definition",
+      "internal/platform/errs"
+    ],
+    "test": [
+      "internal/contracts/identitycontract",
+      "internal/domain/definition",
+      "internal/kernel/authz",
+      "internal/platform/errs"
+    ],
+    "xtest": []
+  },
+  "internal/api/identity": {
+    "imports": [
+      "internal/domain/identity",
+      "internal/kernel/authz",
+      "internal/platform/config",
+      "internal/platform/errs"
+    ],
+    "test": [
+      "internal/domain/identity",
+      "internal/platform/errs"
+    ],
+    "xtest": []
+  },
+  "internal/api/importexport": {
+    "imports": [
+      "internal/domain/importexport",
+      "internal/kernel/authz"
+    ],
+    "test": [],
+    "xtest": []
+  },
+  "internal/api/metrics": {
+    "imports": [
+      "internal/app/query/metrics",
+      "internal/kernel/authz",
+      "internal/platform/errs"
+    ],
+    "test": [
+      "internal/app/query/metrics",
+      "internal/kernel/authz",
+      "internal/platform/errs"
+    ],
+    "xtest": []
+  },
+  "internal/api/notification": {
+    "imports": [
+      "internal/domain/notification",
+      "internal/kernel/authz",
+      "internal/platform/errs"
+    ],
+    "test": [],
+    "xtest": []
+  },
+  "internal/api/openplatform": {
+    "imports": [
+      "internal/domain/openplatform",
+      "internal/kernel/authz",
+      "internal/platform/errs",
+      "internal/platform/webhook"
+    ],
+    "test": [],
+    "xtest": []
+  },
+  "internal/api/panorama": {
+    "imports": [
+      "internal/app/query/panorama",
+      "internal/kernel/authz",
+      "internal/platform/errs"
+    ],
+    "test": [
+      "internal/app/query/panorama",
+      "internal/kernel/authz",
+      "internal/platform/errs"
+    ],
+    "xtest": []
+  },
+  "internal/api/planning": {
+    "imports": [
+      "internal/contracts/planningcontract",
+      "internal/domain/planning",
+      "internal/kernel/authz",
+      "internal/kernel/configmodel",
+      "internal/platform/errs",
+      "internal/platform/id"
+    ],
+    "test": [
+      "internal/contracts/planningcontract",
+      "internal/domain/planning",
+      "internal/kernel/authz",
+      "internal/platform/errs"
+    ],
+    "xtest": []
+  },
+  "internal/api/review": {
+    "imports": [
+      "internal/domain/review",
+      "internal/kernel/authz"
+    ],
+    "test": [],
+    "xtest": []
+  },
+  "internal/api/schedule": {
+    "imports": [
+      "internal/app/query/schedule",
+      "internal/app/query/views",
+      "internal/kernel/authz",
+      "internal/platform/errs",
+      "internal/platform/id"
+    ],
+    "test": [
+      "internal/app/query/schedule",
+      "internal/app/query/views",
+      "internal/kernel/authz",
+      "internal/platform/errs"
+    ],
+    "xtest": []
+  },
+  "internal/api/search": {
+    "imports": [
+      "internal/app/query/search",
+      "internal/domain/search",
+      "internal/kernel/authz",
+      "internal/platform/errs",
+      "internal/platform/id",
+      "internal/platform/validate"
+    ],
+    "test": [],
+    "xtest": [
+      "internal/api/search",
+      "internal/app/query/search",
+      "internal/domain/search",
+      "internal/kernel/authz",
+      "internal/platform/errs"
+    ]
+  },
+  "internal/api/views": {
+    "imports": [
+      "internal/app/query/views",
+      "internal/contracts/notificationcontract",
+      "internal/contracts/viewscontract",
+      "internal/kernel/authz",
+      "internal/platform/errs",
+      "internal/platform/id"
+    ],
+    "test": [
+      "internal/app/query/views",
+      "internal/contracts/viewscontract",
+      "internal/kernel/authz",
+      "internal/platform/errs"
+    ],
+    "xtest": []
+  },
+  "internal/api/workitem": {
+    "imports": [
+      "internal/contracts/crossspacecontract",
+      "internal/contracts/workitemcontract",
+      "internal/domain/workitem",
+      "internal/platform/errs",
+      "internal/platform/files",
+      "internal/platform/filestore"
+    ],
+    "test": [
+      "internal/contracts/crossspacecontract",
+      "internal/contracts/workitemcontract",
+      "internal/domain/workitem",
+      "internal/kernel/authz",
+      "internal/platform/errs",
+      "internal/platform/filestore"
+    ],
+    "xtest": []
+  },
+  "internal/api/workitemquery": {
+    "imports": [
+      "internal/app/query/workitem",
+      "internal/kernel/authz",
+      "internal/platform/errs"
+    ],
+    "test": [],
+    "xtest": [
+      "internal/api/workitemquery",
+      "internal/app/query/workitem",
+      "internal/kernel/authz",
+      "internal/platform/errs"
+    ]
+  },
+  "internal/app/command/importsession": {
+    "imports": [
+      "internal/contracts/importexportcontract",
+      "internal/contracts/notificationcontract",
+      "internal/contracts/planningcontract",
+      "internal/contracts/workitemcontract",
+      "internal/domain/importexport",
+      "internal/domain/planning",
+      "internal/domain/workitem",
+      "internal/kernel/events",
+      "internal/platform/db"
+    ],
+    "test": [],
+    "xtest": []
+  },
+  "internal/app/command/nodecomplete": {
+    "imports": [
+      "internal/domain/workitem",
+      "internal/platform/db",
+      "internal/platform/jobs"
+    ],
+    "test": [],
+    "xtest": []
+  },
+  "internal/app/command/planschedule": {
+    "imports": [
+      "internal/domain/planning",
+      "internal/platform/db"
+    ],
+    "test": [],
+    "xtest": []
+  },
+  "internal/app/command/projectevents": {
+    "imports": [
+      "internal/contracts/automationcontract",
+      "internal/contracts/crossspacecontract",
+      "internal/contracts/definitioncontract",
+      "internal/contracts/notificationcontract",
+      "internal/contracts/planningcontract",
+      "internal/contracts/workitemcontract",
+      "internal/domain/agent",
+      "internal/domain/importexport",
+      "internal/domain/workitem",
+      "internal/kernel/authz",
+      "internal/kernel/events",
+      "internal/platform/id"
+    ],
+    "test": [
+      "internal/contracts/definitioncontract",
+      "internal/contracts/planningcontract",
+      "internal/contracts/workitemcontract",
+      "internal/kernel/authz",
+      "internal/kernel/events"
+    ],
+    "xtest": []
+  },
+  "internal/app/command/reviewaction": {
+    "imports": [
+      "internal/contracts/reviewcontract",
+      "internal/domain/review",
+      "internal/platform/db"
+    ],
+    "test": [],
+    "xtest": []
+  },
+  "internal/app/command/workitemcreate": {
+    "imports": [
+      "internal/domain/workitem",
+      "internal/platform/db"
+    ],
+    "test": [],
+    "xtest": []
+  },
+  "internal/app/query/metrics": {
+    "imports": [
+      "internal/app/query/panorama",
+      "internal/app/query/views",
+      "internal/contracts/automationcontract",
+      "internal/contracts/notificationcontract",
+      "internal/contracts/viewscontract",
+      "internal/domain/planning",
+      "internal/kernel/authz",
+      "internal/kernel/authzread",
+      "internal/kernel/authzsql",
+      "internal/kernel/configengine",
+      "internal/kernel/formula",
+      "internal/platform/db",
+      "internal/platform/errs",
+      "internal/platform/id",
+      "internal/platform/validate"
+    ],
+    "test": [
+      "internal/app/query/panorama",
+      "internal/contracts/viewscontract",
+      "internal/kernel/configengine",
+      "internal/platform/errs",
+      "internal/platform/id",
+      "internal/platform/schema",
+      "internal/tools/testworld/pgfixture",
+      "internal/tools/testworld/viewsfixture"
+    ],
+    "xtest": []
+  },
+  "internal/app/query/panorama": {
+    "imports": [
+      "internal/contracts/viewscontract",
+      "internal/domain/planning",
+      "internal/kernel/authz",
+      "internal/kernel/authzread",
+      "internal/kernel/authzsql",
+      "internal/kernel/configengine",
+      "internal/kernel/configmodel",
+      "internal/kernel/formula",
+      "internal/platform/db",
+      "internal/platform/errs",
+      "internal/platform/id",
+      "internal/platform/validate"
+    ],
+    "test": [
+      "internal/contracts/viewscontract",
+      "internal/kernel/authz",
+      "internal/kernel/configengine",
+      "internal/kernel/configmodel",
+      "internal/platform/errs",
+      "internal/platform/id"
+    ],
+    "xtest": [
+      "internal/app/query/panorama",
+      "internal/kernel/authz",
+      "internal/platform/db",
+      "internal/platform/errs",
+      "internal/platform/schema"
+    ]
+  },
+  "internal/app/query/schedule": {
+    "imports": [
+      "internal/app/query/views",
+      "internal/domain/planning",
+      "internal/kernel/authz",
+      "internal/kernel/authzsql",
+      "internal/platform/db",
+      "internal/platform/errs",
+      "internal/platform/id",
+      "internal/platform/validate"
+    ],
+    "test": [
+      "internal/app/query/views",
+      "internal/domain/planning",
+      "internal/kernel/authz",
+      "internal/platform/db",
+      "internal/platform/errs"
+    ],
+    "xtest": [
+      "internal/app/query/schedule",
+      "internal/app/query/views",
+      "internal/kernel/authz",
+      "internal/platform/db",
+      "internal/platform/errs",
+      "internal/platform/schema"
+    ]
+  },
+  "internal/app/query/search": {
+    "imports": [
+      "internal/kernel/authz",
+      "internal/kernel/authzsql",
+      "internal/platform/db",
+      "internal/platform/errs",
+      "internal/platform/validate"
+    ],
+    "test": [
+      "internal/kernel/authz",
+      "internal/platform/errs"
+    ],
+    "xtest": [
+      "internal/app/query/search",
+      "internal/kernel/authz",
+      "internal/platform/db",
+      "internal/platform/errs",
+      "internal/platform/schema"
+    ]
+  },
+  "internal/app/query/views": {
+    "imports": [
+      "internal/contracts/viewscontract",
+      "internal/contracts/workitemcontract",
+      "internal/kernel/authz",
+      "internal/kernel/authzread",
+      "internal/kernel/authzsql",
+      "internal/kernel/configengine",
+      "internal/kernel/configmodel",
+      "internal/kernel/formula",
+      "internal/platform/db",
+      "internal/platform/errs",
+      "internal/platform/id",
+      "internal/platform/validate"
+    ],
+    "test": [
+      "internal/kernel/authz",
+      "internal/platform/db",
+      "internal/platform/errs"
+    ],
+    "xtest": [
+      "internal/app/query/views",
+      "internal/kernel/authz",
+      "internal/platform/db",
+      "internal/platform/errs",
+      "internal/platform/schema"
+    ]
+  },
+  "internal/app/query/workitem": {
+    "imports": [
+      "internal/app/query/views",
+      "internal/contracts/notificationcontract",
+      "internal/kernel/authz",
+      "internal/kernel/authzread",
+      "internal/kernel/authzsql",
+      "internal/kernel/configengine",
+      "internal/kernel/configmodel",
+      "internal/kernel/formula",
+      "internal/platform/db",
+      "internal/platform/errs",
+      "internal/platform/id",
+      "internal/platform/validate"
+    ],
+    "test": [
+      "internal/app/query/views",
+      "internal/kernel/authz",
+      "internal/kernel/authzsql",
+      "internal/kernel/configengine",
+      "internal/platform/db",
+      "internal/platform/errs"
+    ],
+    "xtest": [
+      "internal/app/query/workitem",
+      "internal/kernel/authz",
+      "internal/platform/db",
+      "internal/platform/errs",
+      "internal/platform/schema"
+    ]
+  },
+  "internal/contracts/automationcontract": {
+    "imports": [
+      "internal/contracts/notificationcontract",
+      "internal/kernel/authz",
+      "internal/kernel/events",
+      "internal/platform/errs",
+      "internal/platform/id",
+      "internal/platform/validate"
+    ],
+    "test": [],
+    "xtest": []
+  },
+  "internal/contracts/crossspacecontract": {
+    "imports": [
+      "internal/contracts/automationcontract",
+      "internal/kernel/authz",
+      "internal/kernel/events",
+      "internal/platform/errs",
+      "internal/platform/id",
+      "internal/platform/validate"
+    ],
+    "test": [],
+    "xtest": []
+  },
+  "internal/contracts/definitioncontract": {
+    "imports": [
+      "internal/platform/errs",
+      "internal/platform/id",
+      "internal/platform/validate"
+    ],
+    "test": [
+      "internal/platform/errs"
+    ],
+    "xtest": []
+  },
+  "internal/contracts/identitycontract": {
+    "imports": [
+      "internal/platform/errs",
+      "internal/platform/validate"
+    ],
+    "test": [],
+    "xtest": []
+  },
+  "internal/contracts/importexportcontract": {
+    "imports": [
+      "internal/kernel/authz"
+    ],
+    "test": [],
+    "xtest": []
+  },
+  "internal/contracts/notificationcontract": {
+    "imports": [
+      "internal/platform/errs",
+      "internal/platform/validate"
+    ],
+    "test": [],
+    "xtest": []
+  },
+  "internal/contracts/planningcontract": {
+    "imports": [
+      "internal/kernel/authz",
+      "internal/platform/errs",
+      "internal/platform/id",
+      "internal/platform/validate"
+    ],
+    "test": [
+      "internal/platform/errs"
+    ],
+    "xtest": []
+  },
+  "internal/contracts/reviewcontract": {
+    "imports": [
+      "internal/contracts/notificationcontract",
+      "internal/kernel/authz"
+    ],
+    "test": [],
+    "xtest": []
+  },
+  "internal/contracts/searchcontract": {
+    "imports": [],
+    "test": [],
+    "xtest": []
+  },
+  "internal/contracts/viewscontract": {
+    "imports": [
+      "internal/contracts/definitioncontract",
+      "internal/contracts/notificationcontract",
+      "internal/kernel/authz",
+      "internal/platform/id"
+    ],
+    "test": [],
+    "xtest": []
+  },
+  "internal/contracts/workitemcontract": {
+    "imports": [
+      "internal/contracts/crossspacecontract",
+      "internal/contracts/definitioncontract",
+      "internal/contracts/viewscontract",
+      "internal/kernel/authz",
+      "internal/kernel/configmodel",
+      "internal/kernel/events",
+      "internal/platform/errs",
+      "internal/platform/id",
+      "internal/platform/validate"
+    ],
+    "test": [
+      "internal/kernel/configmodel",
+      "internal/platform/errs"
+    ],
+    "xtest": []
+  },
+  "internal/domain/agent": {
+    "imports": [
+      "internal/contracts/notificationcontract",
+      "internal/contracts/workitemcontract",
+      "internal/kernel/authz",
+      "internal/kernel/authzread",
+      "internal/kernel/authzsql",
+      "internal/platform/db",
+      "internal/platform/errs",
+      "internal/platform/id",
+      "internal/platform/jobs",
+      "internal/platform/validate"
+    ],
+    "test": [
+      "internal/contracts/notificationcontract",
+      "internal/kernel/authz",
+      "internal/platform/db",
+      "internal/platform/errs",
+      "internal/platform/id",
+      "internal/platform/jobs",
+      "internal/tools/testworld/pgfixture"
+    ],
+    "xtest": []
+  },
+  "internal/domain/automation": {
+    "imports": [
+      "internal/contracts/automationcontract",
+      "internal/contracts/notificationcontract",
+      "internal/kernel/authz",
+      "internal/kernel/authzread",
+      "internal/kernel/authzsql",
+      "internal/kernel/events",
+      "internal/platform/clock",
+      "internal/platform/db",
+      "internal/platform/errs",
+      "internal/platform/id",
+      "internal/platform/jobs",
+      "internal/platform/telemetry"
+    ],
+    "test": [
+      "internal/contracts/automationcontract",
+      "internal/contracts/notificationcontract",
+      "internal/kernel/authz",
+      "internal/kernel/events",
+      "internal/platform/db",
+      "internal/platform/errs",
+      "internal/platform/id",
+      "internal/platform/schema"
+    ],
+    "xtest": [
+      "internal/contracts/automationcontract",
+      "internal/contracts/crossspacecontract",
+      "internal/contracts/definitioncontract",
+      "internal/contracts/notificationcontract",
+      "internal/contracts/planningcontract",
+      "internal/contracts/viewscontract",
+      "internal/contracts/workitemcontract",
+      "internal/kernel/authz",
+      "internal/kernel/configmodel",
+      "internal/kernel/events",
+      "internal/platform/db",
+      "internal/platform/errs",
+      "internal/platform/schema",
+      "internal/tools/testworld",
+      "internal/tools/testworld/notificationfixture",
+      "internal/tools/testworld/openplatformfixture",
+      "internal/tools/testworld/pgfixture",
+      "internal/tools/testworld/projectfixture"
+    ]
+  },
+  "internal/domain/crossspace": {
+    "imports": [
+      "internal/contracts/automationcontract",
+      "internal/contracts/crossspacecontract",
+      "internal/kernel/authzsql",
+      "internal/kernel/events",
+      "internal/platform/db",
+      "internal/platform/errs",
+      "internal/platform/id",
+      "internal/platform/jobs"
+    ],
+    "test": [
+      "internal/contracts/crossspacecontract",
+      "internal/platform/id",
+      "internal/platform/schema"
+    ],
+    "xtest": [
+      "internal/contracts/crossspacecontract",
+      "internal/contracts/definitioncontract",
+      "internal/contracts/identitycontract",
+      "internal/contracts/planningcontract",
+      "internal/contracts/reviewcontract",
+      "internal/contracts/viewscontract",
+      "internal/contracts/workitemcontract",
+      "internal/domain/definition",
+      "internal/domain/openplatform",
+      "internal/kernel/authz",
+      "internal/kernel/configengine",
+      "internal/kernel/configmodel",
+      "internal/kernel/events",
+      "internal/platform/errs",
+      "internal/platform/schema",
+      "internal/platform/webhook",
+      "internal/tools/testworld",
+      "internal/tools/testworld/pgfixture",
+      "internal/tools/testworld/projectfixture"
+    ]
+  },
+  "internal/domain/definition": {
+    "imports": [
+      "internal/contracts/automationcontract",
+      "internal/contracts/crossspacecontract",
+      "internal/contracts/definitioncontract",
+      "internal/contracts/identitycontract",
+      "internal/contracts/notificationcontract",
+      "internal/contracts/planningcontract",
+      "internal/contracts/searchcontract",
+      "internal/contracts/viewscontract",
+      "internal/contracts/workitemcontract",
+      "internal/kernel/authz",
+      "internal/kernel/authzread",
+      "internal/kernel/authzsql",
+      "internal/kernel/configengine",
+      "internal/kernel/configmodel",
+      "internal/kernel/events",
+      "internal/kernel/formula",
+      "internal/platform/clock",
+      "internal/platform/db",
+      "internal/platform/errs",
+      "internal/platform/id",
+      "internal/platform/jobs",
+      "internal/platform/validate"
+    ],
+    "test": [],
+    "xtest": [
+      "internal/contracts/automationcontract",
+      "internal/contracts/crossspacecontract",
+      "internal/contracts/definitioncontract",
+      "internal/contracts/identitycontract",
+      "internal/contracts/planningcontract",
+      "internal/contracts/reviewcontract",
+      "internal/contracts/viewscontract",
+      "internal/contracts/workitemcontract",
+      "internal/domain/definition",
+      "internal/domain/identity",
+      "internal/kernel/authz",
+      "internal/kernel/configengine",
+      "internal/kernel/configmodel",
+      "internal/platform/db",
+      "internal/platform/errs",
+      "internal/platform/id",
+      "internal/platform/schema",
+      "internal/tools/testworld",
+      "internal/tools/testworld/automationfixture",
+      "internal/tools/testworld/definitionfixture",
+      "internal/tools/testworld/identityfixture",
+      "internal/tools/testworld/notificationfixture",
+      "internal/tools/testworld/openplatformfixture",
+      "internal/tools/testworld/panoramafixture",
+      "internal/tools/testworld/pgfixture",
+      "internal/tools/testworld/planningfixture",
+      "internal/tools/testworld/projectfixture",
+      "internal/tools/testworld/workitemfixture",
+      "internal/tools/testworld/workitemqueryfixture"
+    ]
+  },
+  "internal/domain/identity": {
+    "imports": [
+      "internal/contracts/identitycontract",
+      "internal/kernel/authz",
+      "internal/platform/config",
+      "internal/platform/db",
+      "internal/platform/errs",
+      "internal/platform/id",
+      "internal/platform/validate"
+    ],
+    "test": [
+      "internal/platform/errs"
+    ],
+    "xtest": [
+      "internal/domain/identity",
+      "internal/kernel/authz",
+      "internal/kernel/configmodel",
+      "internal/platform/db",
+      "internal/platform/errs",
+      "internal/platform/id",
+      "internal/platform/schema",
+      "internal/tools/testworld",
+      "internal/tools/testworld/definitionfixture",
+      "internal/tools/testworld/identityfixture",
+      "internal/tools/testworld/pgfixture",
+      "internal/tools/testworld/projectfixture"
+    ]
+  },
+  "internal/domain/importexport": {
+    "imports": [
+      "internal/contracts/importexportcontract",
+      "internal/contracts/notificationcontract",
+      "internal/kernel/authz",
+      "internal/kernel/events",
+      "internal/platform/clock",
+      "internal/platform/db",
+      "internal/platform/errs",
+      "internal/platform/id",
+      "internal/platform/jobs",
+      "internal/platform/validate"
+    ],
+    "test": [
+      "internal/contracts/importexportcontract",
+      "internal/kernel/authz",
+      "internal/platform/db",
+      "internal/platform/id",
+      "internal/platform/schema"
+    ],
+    "xtest": [
+      "internal/contracts/automationcontract",
+      "internal/contracts/crossspacecontract",
+      "internal/contracts/definitioncontract",
+      "internal/contracts/workitemcontract",
+      "internal/domain/importexport",
+      "internal/kernel/authz",
+      "internal/kernel/configmodel",
+      "internal/platform/errs",
+      "internal/platform/jobs",
+      "internal/platform/schema",
+      "internal/tools/testworld",
+      "internal/tools/testworld/identityfixture",
+      "internal/tools/testworld/notificationfixture",
+      "internal/tools/testworld/openplatformfixture",
+      "internal/tools/testworld/pgfixture",
+      "internal/tools/testworld/projectfixture",
+      "internal/tools/testworld/workitemqueryfixture"
+    ]
+  },
+  "internal/domain/notification": {
+    "imports": [
+      "internal/contracts/automationcontract",
+      "internal/contracts/notificationcontract",
+      "internal/kernel/authz",
+      "internal/kernel/authzsql",
+      "internal/kernel/events",
+      "internal/platform/clock",
+      "internal/platform/db",
+      "internal/platform/errs",
+      "internal/platform/id",
+      "internal/platform/jobs",
+      "internal/platform/validate",
+      "internal/platform/webhook"
+    ],
+    "test": [
+      "internal/contracts/notificationcontract",
+      "internal/kernel/authz",
+      "internal/platform/db",
+      "internal/platform/errs",
+      "internal/platform/id",
+      "internal/platform/jobs",
+      "internal/platform/schema",
+      "internal/platform/webhook"
+    ],
+    "xtest": []
+  },
+  "internal/domain/openplatform": {
+    "imports": [
+      "internal/kernel/authz",
+      "internal/kernel/authzread",
+      "internal/kernel/events",
+      "internal/platform/db",
+      "internal/platform/errs",
+      "internal/platform/id",
+      "internal/platform/jobs",
+      "internal/platform/validate",
+      "internal/platform/webhook"
+    ],
+    "test": [
+      "internal/kernel/authz",
+      "internal/platform/errs"
+    ],
+    "xtest": [
+      "internal/domain/openplatform",
+      "internal/kernel/authz",
+      "internal/kernel/events",
+      "internal/platform/db",
+      "internal/platform/errs",
+      "internal/platform/id",
+      "internal/platform/webhook",
+      "internal/tools/testworld/pgfixture"
+    ]
+  },
+  "internal/domain/planning": {
+    "imports": [
+      "internal/contracts/automationcontract",
+      "internal/contracts/crossspacecontract",
+      "internal/contracts/importexportcontract",
+      "internal/contracts/planningcontract",
+      "internal/contracts/workitemcontract",
+      "internal/kernel/authz",
+      "internal/kernel/authzread",
+      "internal/kernel/authzsql",
+      "internal/kernel/configmodel",
+      "internal/kernel/events",
+      "internal/platform/db",
+      "internal/platform/errs",
+      "internal/platform/id",
+      "internal/platform/jobs",
+      "internal/platform/validate"
+    ],
+    "test": [
+      "internal/contracts/planningcontract",
+      "internal/contracts/workitemcontract",
+      "internal/kernel/authz",
+      "internal/kernel/configmodel",
+      "internal/platform/errs"
+    ],
+    "xtest": [
+      "internal/contracts/automationcontract",
+      "internal/contracts/crossspacecontract",
+      "internal/contracts/definitioncontract",
+      "internal/contracts/identitycontract",
+      "internal/contracts/planningcontract",
+      "internal/contracts/workitemcontract",
+      "internal/domain/planning",
+      "internal/kernel/authz",
+      "internal/kernel/configengine",
+      "internal/kernel/configmodel",
+      "internal/platform/db",
+      "internal/platform/errs",
+      "internal/platform/id",
+      "internal/platform/schema",
+      "internal/tools/testworld",
+      "internal/tools/testworld/attachmentfixture",
+      "internal/tools/testworld/definitionfixture",
+      "internal/tools/testworld/identityfixture",
+      "internal/tools/testworld/importexportfixture",
+      "internal/tools/testworld/openplatformfixture",
+      "internal/tools/testworld/pgfixture",
+      "internal/tools/testworld/planningfixture",
+      "internal/tools/testworld/projectfixture",
+      "internal/tools/testworld/workitemfixture"
+    ]
+  },
+  "internal/domain/review": {
+    "imports": [
+      "internal/contracts/reviewcontract",
+      "internal/kernel/authzsql",
+      "internal/kernel/events",
+      "internal/platform/db",
+      "internal/platform/errs",
+      "internal/platform/id"
+    ],
+    "test": [
+      "internal/kernel/authz",
+      "internal/platform/errs"
+    ],
+    "xtest": [
+      "internal/contracts/reviewcontract",
+      "internal/domain/review",
+      "internal/kernel/authz",
+      "internal/platform/db",
+      "internal/platform/errs",
+      "internal/platform/id",
+      "internal/platform/schema",
+      "internal/tools/testworld/reviewfixture"
+    ]
+  },
+  "internal/domain/search": {
+    "imports": [
+      "internal/contracts/searchcontract",
+      "internal/kernel/authz",
+      "internal/kernel/authzsql",
+      "internal/platform/db",
+      "internal/platform/errs",
+      "internal/platform/id",
+      "internal/platform/validate"
+    ],
+    "test": [],
+    "xtest": [
+      "internal/contracts/searchcontract",
+      "internal/domain/search",
+      "internal/kernel/authz",
+      "internal/platform/db",
+      "internal/platform/errs",
+      "internal/platform/schema"
+    ]
+  },
+  "internal/domain/views": {
+    "imports": [
+      "internal/contracts/definitioncontract",
+      "internal/contracts/viewscontract",
+      "internal/kernel/authz",
+      "internal/kernel/authzread",
+      "internal/kernel/authzsql",
+      "internal/kernel/configengine",
+      "internal/kernel/configmodel",
+      "internal/kernel/formula",
+      "internal/platform/clock",
+      "internal/platform/db",
+      "internal/platform/errs",
+      "internal/platform/id",
+      "internal/platform/validate"
+    ],
+    "test": [
+      "internal/kernel/configengine",
+      "internal/platform/errs"
+    ],
+    "xtest": [
+      "internal/contracts/definitioncontract",
+      "internal/contracts/viewscontract",
+      "internal/domain/views",
+      "internal/kernel/authz",
+      "internal/platform/db",
+      "internal/platform/errs",
+      "internal/platform/id",
+      "internal/platform/schema"
+    ]
+  },
+  "internal/domain/workitem": {
+    "imports": [
+      "internal/contracts/automationcontract",
+      "internal/contracts/crossspacecontract",
+      "internal/contracts/definitioncontract",
+      "internal/contracts/importexportcontract",
+      "internal/contracts/notificationcontract",
+      "internal/contracts/planningcontract",
+      "internal/contracts/reviewcontract",
+      "internal/contracts/searchcontract",
+      "internal/contracts/viewscontract",
+      "internal/contracts/workitemcontract",
+      "internal/kernel/authz",
+      "internal/kernel/authzread",
+      "internal/kernel/authzsql",
+      "internal/kernel/configengine",
+      "internal/kernel/configmodel",
+      "internal/kernel/events",
+      "internal/kernel/formula",
+      "internal/platform/db",
+      "internal/platform/errs",
+      "internal/platform/files",
+      "internal/platform/filestore",
+      "internal/platform/id",
+      "internal/platform/jobs",
+      "internal/platform/media",
+      "internal/platform/validate"
+    ],
+    "test": [
+      "internal/contracts/automationcontract",
+      "internal/contracts/crossspacecontract",
+      "internal/contracts/workitemcontract",
+      "internal/kernel/authz",
+      "internal/kernel/configmodel",
+      "internal/kernel/events",
+      "internal/platform/errs"
+    ],
+    "xtest": [
+      "internal/contracts/searchcontract",
+      "internal/contracts/workitemcontract",
+      "internal/domain/workitem",
+      "internal/kernel/authz",
+      "internal/kernel/configengine",
+      "internal/kernel/configmodel",
+      "internal/platform/db",
+      "internal/platform/errs",
+      "internal/platform/id",
+      "internal/platform/schema",
+      "internal/tools/testworld/attachmentfixture",
+      "internal/tools/testworld/workitemfixture"
+    ]
+  },
+  "internal/kernel/authz": {
+    "imports": [],
+    "test": [],
+    "xtest": []
+  },
+  "internal/kernel/authzread": {
+    "imports": [
+      "internal/contracts/definitioncontract",
+      "internal/kernel/authz",
+      "internal/kernel/authzsql",
+      "internal/kernel/configengine",
+      "internal/kernel/configmodel",
+      "internal/kernel/formula",
+      "internal/platform/db",
+      "internal/platform/errs",
+      "internal/platform/validate"
+    ],
+    "test": [
+      "internal/kernel/authz",
+      "internal/kernel/configmodel"
+    ],
+    "xtest": []
+  },
+  "internal/kernel/authzsql": {
+    "imports": [],
+    "test": [],
+    "xtest": []
+  },
+  "internal/kernel/configengine": {
+    "imports": [
+      "internal/contracts/automationcontract",
+      "internal/contracts/crossspacecontract",
+      "internal/contracts/definitioncontract",
+      "internal/contracts/notificationcontract",
+      "internal/contracts/planningcontract",
+      "internal/contracts/viewscontract",
+      "internal/contracts/workitemcontract",
+      "internal/kernel/configmodel",
+      "internal/kernel/formula",
+      "internal/platform/errs",
+      "internal/platform/validate"
+    ],
+    "test": [
+      "internal/contracts/automationcontract",
+      "internal/contracts/crossspacecontract",
+      "internal/contracts/notificationcontract",
+      "internal/contracts/planningcontract",
+      "internal/contracts/viewscontract",
+      "internal/contracts/workitemcontract",
+      "internal/kernel/configmodel",
+      "internal/kernel/formula",
+      "internal/platform/errs"
+    ],
+    "xtest": [
+      "internal/kernel/configengine",
+      "internal/kernel/configmodel"
+    ]
+  },
+  "internal/kernel/configmodel": {
+    "imports": [
+      "internal/contracts/automationcontract",
+      "internal/contracts/crossspacecontract",
+      "internal/contracts/identitycontract",
+      "internal/contracts/notificationcontract",
+      "internal/contracts/planningcontract",
+      "internal/contracts/viewscontract",
+      "internal/kernel/authz",
+      "internal/platform/errs",
+      "internal/platform/validate"
+    ],
+    "test": [],
+    "xtest": []
+  },
+  "internal/kernel/events": {
+    "imports": [
+      "internal/platform/db",
+      "internal/platform/errs",
+      "internal/platform/eventbus",
+      "internal/platform/id",
+      "internal/platform/telemetry",
+      "internal/platform/validate"
+    ],
+    "test": [],
+    "xtest": [
+      "internal/kernel/events",
+      "internal/platform/db",
+      "internal/platform/eventbus",
+      "internal/platform/schema",
+      "internal/platform/telemetry",
+      "internal/tools/testworld/pgfixture"
+    ]
+  },
+  "internal/kernel/formula": {
+    "imports": [
+      "internal/contracts/viewscontract",
+      "internal/kernel/configmodel",
+      "internal/platform/errs",
+      "internal/platform/validate"
+    ],
+    "test": [
+      "internal/contracts/viewscontract",
+      "internal/kernel/configmodel"
+    ],
+    "xtest": []
+  },
+  "internal/platform/clock": {
+    "imports": [],
+    "test": [],
+    "xtest": []
+  },
+  "internal/platform/config": {
+    "imports": [],
+    "test": [],
+    "xtest": []
+  },
+  "internal/platform/db": {
+    "imports": [],
+    "test": [],
+    "xtest": [
+      "internal/platform/db"
+    ]
+  },
+  "internal/platform/errs": {
+    "imports": [],
+    "test": [],
+    "xtest": []
+  },
+  "internal/platform/eventbus": {
+    "imports": [
+      "internal/platform/validate"
+    ],
+    "test": [],
+    "xtest": []
+  },
+  "internal/platform/files": {
+    "imports": [
+      "internal/platform/errs",
+      "internal/platform/filestore",
+      "internal/platform/jobs"
+    ],
+    "test": [
+      "internal/platform/jobs"
+    ],
+    "xtest": [
+      "internal/platform/errs",
+      "internal/platform/files",
+      "internal/platform/filestore",
+      "internal/platform/jobs",
+      "internal/tools/testworld/pgfixture"
+    ]
+  },
+  "internal/platform/filestore": {
+    "imports": [],
+    "test": [],
+    "xtest": []
+  },
+  "internal/platform/id": {
+    "imports": [],
+    "test": [],
+    "xtest": []
+  },
+  "internal/platform/jobs": {
+    "imports": [
+      "internal/platform/telemetry"
+    ],
+    "test": [],
+    "xtest": [
+      "internal/platform/jobs",
+      "internal/tools/testworld/pgfixture"
+    ]
+  },
+  "internal/platform/kafkaevents": {
+    "imports": [
+      "internal/platform/eventbus"
+    ],
+    "test": [
+      "internal/platform/eventbus"
+    ],
+    "xtest": []
+  },
+  "internal/platform/media": {
+    "imports": [
+      "internal/platform/files",
+      "internal/platform/jobs"
+    ],
+    "test": [
+      "internal/platform/files",
+      "internal/platform/jobs",
+      "internal/tools/testworld/mediafixture",
+      "internal/tools/testworld/pgfixture"
+    ],
+    "xtest": []
+  },
+  "internal/platform/schema": {
+    "imports": [],
+    "test": [],
+    "xtest": [
+      "internal/platform/schema",
+      "internal/tools/testworld/pgfixture"
+    ]
+  },
+  "internal/platform/telemetry": {
+    "imports": [],
+    "test": [],
+    "xtest": []
+  },
+  "internal/platform/validate": {
+    "imports": [
+      "internal/platform/errs"
+    ],
+    "test": [],
+    "xtest": []
+  },
+  "internal/platform/webhook": {
+    "imports": [],
+    "test": [],
+    "xtest": []
+  },
+  "internal/tools/archguard": {
+    "imports": [
+      "internal/tools/archmap"
+    ],
+    "test": [
+      "internal/tools/archmap"
+    ],
+    "xtest": []
+  },
+  "internal/tools/archmap": {
+    "imports": [],
+    "test": [],
+    "xtest": []
+  },
+  "internal/tools/bench": {
+    "imports": [
+      "internal/api",
+      "internal/app/command/nodecomplete",
+      "internal/app/query/metrics",
+      "internal/app/query/panorama",
+      "internal/app/query/schedule",
+      "internal/app/query/search",
+      "internal/app/query/views",
+      "internal/app/query/workitem",
+      "internal/contracts/crossspacecontract",
+      "internal/contracts/planningcontract",
+      "internal/contracts/viewscontract",
+      "internal/contracts/workitemcontract",
+      "internal/domain/definition",
+      "internal/domain/identity",
+      "internal/domain/notification",
+      "internal/domain/openplatform",
+      "internal/domain/planning",
+      "internal/domain/search",
+      "internal/domain/workitem",
+      "internal/kernel/authz",
+      "internal/kernel/configmodel",
+      "internal/kernel/events",
+      "internal/platform/config",
+      "internal/platform/db",
+      "internal/platform/errs",
+      "internal/platform/eventbus",
+      "internal/platform/schema",
+      "internal/platform/webhook"
+    ],
+    "test": [
+      "internal/api",
+      "internal/contracts/workitemcontract",
+      "internal/domain/workitem",
+      "internal/kernel/events",
+      "internal/platform/db",
+      "internal/platform/eventbus",
+      "internal/tools/testworld/pgfixture"
+    ],
+    "xtest": []
+  },
+  "internal/tools/testworld": {
+    "imports": [
+      "internal/kernel/authz"
+    ],
+    "test": [],
+    "xtest": []
+  },
+  "internal/tools/testworld/attachmentfixture": {
+    "imports": [
+      "internal/domain/workitem",
+      "internal/platform/files",
+      "internal/platform/filestore"
+    ],
+    "test": [],
+    "xtest": []
+  },
+  "internal/tools/testworld/automationfixture": {
+    "imports": [
+      "internal/contracts/automationcontract",
+      "internal/contracts/notificationcontract",
+      "internal/domain/automation"
+    ],
+    "test": [],
+    "xtest": []
+  },
+  "internal/tools/testworld/crossspacefixture": {
+    "imports": [
+      "internal/contracts/crossspacecontract",
+      "internal/domain/crossspace",
+      "internal/kernel/events"
+    ],
+    "test": [],
+    "xtest": []
+  },
+  "internal/tools/testworld/definitionfixture": {
+    "imports": [
+      "internal/contracts/planningcontract",
+      "internal/domain/definition",
+      "internal/domain/identity",
+      "internal/domain/notification",
+      "internal/domain/planning",
+      "internal/domain/search",
+      "internal/domain/views",
+      "internal/domain/workitem",
+      "internal/platform/db"
+    ],
+    "test": [],
+    "xtest": []
+  },
+  "internal/tools/testworld/identityfixture": {
+    "imports": [
+      "internal/domain/identity",
+      "internal/platform/db"
+    ],
+    "test": [],
+    "xtest": []
+  },
+  "internal/tools/testworld/importexportfixture": {
+    "imports": [
+      "internal/app/command/importsession",
+      "internal/app/command/projectevents",
+      "internal/contracts/importexportcontract",
+      "internal/domain/importexport",
+      "internal/platform/db",
+      "internal/tools/testworld/notificationfixture",
+      "internal/tools/testworld/planningfixture",
+      "internal/tools/testworld/workitemfixture"
+    ],
+    "test": [],
+    "xtest": []
+  },
+  "internal/tools/testworld/mediafixture": {
+    "imports": [
+      "internal/platform/filestore"
+    ],
+    "test": [],
+    "xtest": []
+  },
+  "internal/tools/testworld/metricsfixture": {
+    "imports": [
+      "internal/app/query/metrics",
+      "internal/contracts/notificationcontract",
+      "internal/kernel/authz",
+      "internal/platform/db"
+    ],
+    "test": [],
+    "xtest": []
+  },
+  "internal/tools/testworld/notificationfixture": {
+    "imports": [
+      "internal/contracts/notificationcontract",
+      "internal/domain/notification",
+      "internal/platform/db",
+      "internal/platform/webhook"
+    ],
+    "test": [],
+    "xtest": []
+  },
+  "internal/tools/testworld/openplatformfixture": {
+    "imports": [
+      "internal/domain/openplatform",
+      "internal/platform/db",
+      "internal/platform/webhook"
+    ],
+    "test": [],
+    "xtest": []
+  },
+  "internal/tools/testworld/panoramafixture": {
+    "imports": [
+      "internal/app/query/panorama",
+      "internal/kernel/authz",
+      "internal/platform/db"
+    ],
+    "test": [],
+    "xtest": []
+  },
+  "internal/tools/testworld/pgfixture": {
+    "imports": [
+      "internal/platform/schema",
+      "internal/tools/testworld/searchfixture"
+    ],
+    "test": [
+      "internal/platform/schema"
+    ],
+    "xtest": []
+  },
+  "internal/tools/testworld/planningfixture": {
+    "imports": [
+      "internal/app/command/planschedule",
+      "internal/contracts/planningcontract",
+      "internal/contracts/workitemcontract",
+      "internal/domain/automation",
+      "internal/domain/planning",
+      "internal/kernel/authz",
+      "internal/kernel/configmodel",
+      "internal/platform/db"
+    ],
+    "test": [],
+    "xtest": []
+  },
+  "internal/tools/testworld/projectfixture": {
+    "imports": [
+      "internal/api",
+      "internal/app/command/planschedule",
+      "internal/app/command/reviewaction",
+      "internal/app/query/metrics",
+      "internal/app/query/panorama",
+      "internal/app/query/search",
+      "internal/app/query/views",
+      "internal/app/query/workitem",
+      "internal/domain/automation",
+      "internal/domain/crossspace",
+      "internal/domain/definition",
+      "internal/domain/identity",
+      "internal/domain/importexport",
+      "internal/domain/notification",
+      "internal/domain/openplatform",
+      "internal/domain/planning",
+      "internal/domain/search",
+      "internal/domain/views",
+      "internal/domain/workitem",
+      "internal/kernel/configengine",
+      "internal/kernel/configmodel",
+      "internal/platform/db",
+      "internal/tools/testworld/identityfixture"
+    ],
+    "test": [],
+    "xtest": []
+  },
+  "internal/tools/testworld/reviewfixture": {
+    "imports": [
+      "internal/app/command/reviewaction",
+      "internal/contracts/reviewcontract",
+      "internal/domain/review",
+      "internal/kernel/authz",
+      "internal/platform/db"
+    ],
+    "test": [],
+    "xtest": []
+  },
+  "internal/tools/testworld/searchfixture": {
+    "imports": [
+      "internal/app/query/search",
+      "internal/contracts/searchcontract",
+      "internal/domain/search",
+      "internal/kernel/authz",
+      "internal/platform/db"
+    ],
+    "test": [],
+    "xtest": []
+  },
+  "internal/tools/testworld/viewsfixture": {
+    "imports": [
+      "internal/contracts/viewscontract",
+      "internal/domain/definition",
+      "internal/domain/search",
+      "internal/domain/views",
+      "internal/platform/db"
+    ],
+    "test": [],
+    "xtest": []
+  },
+  "internal/tools/testworld/workitemfixture": {
+    "imports": [
+      "internal/app/command/nodecomplete",
+      "internal/app/command/workitemcreate",
+      "internal/contracts/workitemcontract",
+      "internal/domain/automation",
+      "internal/domain/planning",
+      "internal/domain/search",
+      "internal/domain/workitem",
+      "internal/kernel/authz",
+      "internal/kernel/configmodel",
+      "internal/platform/db"
+    ],
+    "test": [],
+    "xtest": []
+  },
+  "internal/tools/testworld/workitemqueryfixture": {
+    "imports": [
+      "internal/app/query/workitem",
+      "internal/kernel/authz",
+      "internal/platform/db"
+    ],
+    "test": [],
+    "xtest": []
+  }
+}

@@ -5,12 +5,12 @@ import (
 	"database/sql"
 	"slices"
 
-	"ones.local/backend/internal/planningkit"
+	"ones.local/backend/internal/contracts/planningcontract"
 )
 
 // DiscoverRecordPlanScheduleScope discovers the minimal complete local or joint schedule scope for recordID.
 func (s *Service) DiscoverRecordPlanScheduleScope(ctx context.Context, actor Actor, projectID, recordID string) (RecordPlanScheduleScope, error) {
-	ctx = planningkit.WithWriter(ctx, s.Writer())
+	ctx = planningcontract.WithWriter(ctx, s.Writer())
 	if !configIdentifier.MatchString(projectID) || !validWorkItemID(recordID) {
 		return RecordPlanScheduleScope{}, invalid("invalid_record_plan_schedule", "请选择有效的排期计划根")
 	}
@@ -84,6 +84,6 @@ func (snapshot *crossProjectPlanScheduleSnapshot) projectScopeRevisions(ctx cont
 	if err != nil {
 		return err
 	}
-	snapshot.scopeRevision = planningkit.ScheduleRevision(hash)
+	snapshot.scopeRevision = planningcontract.ScheduleRevision(hash)
 	return nil
 }

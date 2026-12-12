@@ -5,13 +5,13 @@ import (
 	"reflect"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/planning"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestRecordPlanNodeContainmentOnPostgres(t *testing.T) {
@@ -34,13 +34,13 @@ func TestRecordPlanNodeContainmentOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = repo.Definition.SetProjectMember(ctx, definitionActorForTest(admin), project.ID, editor.MemberID, "editor")
 	must(t, err)
-	root, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemkit.CreateWorkItemInput{Title: "交付排期", TypeID: "delivery",
+	root, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemcontract.CreateWorkItemInput{Title: "交付排期", TypeID: "delivery",
 		RoleAssignments: map[string][]string{"lead": {editor.MemberID}, "developer": {admin.MemberID}}}, "")
 	must(t, err)
-	createTask := func(kind, title, nodeID, start, due string) workitemkit.Record {
+	createTask := func(kind, title, nodeID, start, due string) workitemcontract.Record {
 		t.Helper()
-		task, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemkit.CreateWorkItemInput{TypeID: kind,
-			Title: title, OwnerID: root.ID, OwnerNodeID: nodeID, Schedule: &workitemkit.Schedule{StartDate: start, DueDate: due}}, "")
+		task, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemcontract.CreateWorkItemInput{TypeID: kind,
+			Title: title, OwnerID: root.ID, OwnerNodeID: nodeID, Schedule: &workitemcontract.Schedule{StartDate: start, DueDate: due}}, "")
 		must(t, err)
 		return task
 	}
@@ -106,7 +106,7 @@ func TestRecordPlanNodeContainmentOnPostgres(t *testing.T) {
 		!reflect.DeepEqual(after.Settings.Milestones, before.Settings.Milestones) {
 		t.Fatalf("apply changed unrelated plan settings: %+v", after.Settings)
 	}
-	for _, child := range []workitemkit.Record{first, second} {
+	for _, child := range []workitemcontract.Record{first, second} {
 		current, err := repo.WorkItems.Record(ctx, workItemActor(editor), project.ID, child.ID)
 		must(t, err)
 		if current.Revision != child.Revision || !reflect.DeepEqual(current.Schedule, child.Schedule) {

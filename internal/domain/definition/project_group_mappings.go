@@ -3,7 +3,7 @@ package definition
 import (
 	"slices"
 
-	"ones.local/backend/internal/definitionkit/configengine"
+	"ones.local/backend/internal/kernel/configengine"
 )
 
 // Group mappings apply once, when a project copies a definition from a template of another

@@ -4,12 +4,12 @@ import (
 	"encoding/json"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestWorkflowUpgradePreviewUsesCandidateDefinitionOnPostgres(t *testing.T) {
@@ -27,7 +27,7 @@ func TestWorkflowUpgradePreviewUsesCandidateDefinitionOnPostgres(t *testing.T) {
 	release := publishDefinitionTemplate(t, repo, actor, space.ID, definition)
 	project, err := repo.Definition.CreateProject(ctx, definitionActorForTest(actor), configmodel.CreateProjectInput{Name: "交付物升级", SpaceID: space.ID, TemplateID: release.ID, TemplateRevision: release.Revision})
 	must(t, err)
-	item, err := repo.WorkItems.CreateRecord(ctx, workItemActor(actor), project.ID, workitemkit.CreateWorkItemInput{TypeID: "delivery", Title: "现有交付",
+	item, err := repo.WorkItems.CreateRecord(ctx, workItemActor(actor), project.ID, workitemcontract.CreateWorkItemInput{TypeID: "delivery", Title: "现有交付",
 		RoleAssignments: map[string][]string{"lead": {actor.MemberID}, "developer": {actor.MemberID}}}, "")
 	must(t, err)
 

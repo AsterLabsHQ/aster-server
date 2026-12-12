@@ -5,13 +5,13 @@ import (
 	"strings"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/workitem"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestWorkItemReferenceListsBatchVisibilityOnPostgres(t *testing.T) {
@@ -34,19 +34,19 @@ func TestWorkItemReferenceListsBatchVisibilityOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = world.Definition.SetProjectMember(ctx, definitionActorForAPITest(t, admin), project.ID, viewer.MemberID, "viewer")
 	must(t, err)
-	create := func(input workitemkit.CreateWorkItemInput) workitemkit.Record {
+	create := func(input workitemcontract.CreateWorkItemInput) workitemcontract.Record {
 		t.Helper()
 		record, err := createAPITestRecord(t, world.WorkItems, ctx, admin, project.ID, input, "")
 		must(t, err)
 		return record
 	}
-	public := create(workitemkit.CreateWorkItemInput{TypeID: "open-parent", Title: "Visible owner"})
-	private := create(workitemkit.CreateWorkItemInput{TypeID: "private-parent", Title: "Hidden owner"})
+	public := create(workitemcontract.CreateWorkItemInput{TypeID: "open-parent", Title: "Visible owner"})
+	private := create(workitemcontract.CreateWorkItemInput{TypeID: "private-parent", Title: "Hidden owner"})
 	owners := map[string]string{}
-	children := make([]workitemkit.Record, 0, 4)
-	for _, parent := range []workitemkit.Record{public, private} {
+	children := make([]workitemcontract.Record, 0, 4)
+	for _, parent := range []workitemcontract.Record{public, private} {
 		for range 2 {
-			child := create(workitemkit.CreateWorkItemInput{
+			child := create(workitemcontract.CreateWorkItemInput{
 				TypeID: "child", Title: "Assigned child", OwnerID: parent.ID, AssigneeIDs: []string{viewer.MemberID},
 			})
 			children = append(children, child)
@@ -58,9 +58,9 @@ func TestWorkItemReferenceListsBatchVisibilityOnPostgres(t *testing.T) {
 		}
 	}
 	actor := workItemActorForAPITest(t, viewer)
-	assertPage := func(t *testing.T, load func() ([]workitemkit.Record, error)) {
+	assertPage := func(t *testing.T, load func() ([]workitemcontract.Record, error)) {
 		t.Helper()
-		var records []workitemkit.Record
+		var records []workitemcontract.Record
 		statements, err := trace.Capture(func() error {
 			var err error
 			records, err = load()
@@ -94,9 +94,9 @@ func TestWorkItemReferenceListsBatchVisibilityOnPostgres(t *testing.T) {
 		}
 	}
 	t.Run("my work", func(t *testing.T) {
-		assertPage(t, func() ([]workitemkit.Record, error) {
+		assertPage(t, func() ([]workitemcontract.Record, error) {
 			result, err := world.WorkItems.MyWork(ctx, actor, workitem.MyWorkQuery{Limit: 100})
-			records := make([]workitemkit.Record, 0, len(result.Items))
+			records := make([]workitemcontract.Record, 0, len(result.Items))
 			for _, item := range result.Items {
 				records = append(records, item.Record)
 			}
@@ -109,7 +109,7 @@ func TestWorkItemReferenceListsBatchVisibilityOnPostgres(t *testing.T) {
 				lifecycleFixtureRevision(t, world, admin, project.ID, child.ID), true)
 			must(t, err)
 		}
-		assertPage(t, func() ([]workitemkit.Record, error) {
+		assertPage(t, func() ([]workitemcontract.Record, error) {
 			result, err := world.WorkItems.ArchivedRecords(ctx, actor, project.ID, workitem.RecordPageQuery{})
 			return result.Items, err
 		})

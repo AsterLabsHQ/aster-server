@@ -11,8 +11,8 @@ import (
 	"strconv"
 	"time"
 
-	"ones.local/backend/internal/authz"
-	"ones.local/backend/internal/definitionkit/configengine"
+	"ones.local/backend/internal/kernel/authz"
+	"ones.local/backend/internal/kernel/configengine"
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/platform/jobs"
 )

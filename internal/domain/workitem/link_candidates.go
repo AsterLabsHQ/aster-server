@@ -10,7 +10,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"ones.local/backend/internal/authzsql"
+	"ones.local/backend/internal/kernel/authzsql"
 )
 
 type recordLinkCandidateRow struct {

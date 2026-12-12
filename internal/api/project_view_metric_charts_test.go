@@ -7,10 +7,10 @@ import (
 	"testing"
 	"time"
 
+	querymetrics "ones.local/backend/internal/app/query/metrics"
+	"ones.local/backend/internal/contracts/viewscontract"
 	"ones.local/backend/internal/platform/errs"
-	querymetrics "ones.local/backend/internal/query/metrics"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/viewskit"
+	"ones.local/backend/internal/tools/testworld"
 )
 
 const testProjectViewChartProjectID = "release"
@@ -23,10 +23,10 @@ type projectViewChartsHTTPStore struct {
 	panoramaMetricsHTTPStore
 	projectID string
 	calls     int
-	page      viewskit.MetricChartRecycleBinPage
-	entry     viewskit.MetricChartRecycleBinEntry
+	page      viewscontract.MetricChartRecycleBinPage
+	entry     viewscontract.MetricChartRecycleBinEntry
 	revision  int64
-	pageQuery viewskit.RecordPageQuery
+	pageQuery viewscontract.RecordPageQuery
 	drilldown querymetrics.ProjectViewMetricDrilldownInput
 	readError error
 }
@@ -36,7 +36,7 @@ func (s *projectViewChartsHTTPStore) captureProjectChart(actor testworld.Actor, 
 	s.calls++
 }
 
-func (s *projectViewChartsHTTPStore) ProjectViewMetricCharts(ctx context.Context, actor viewskit.Actor, projectID, viewID string) ([]viewskit.MetricChart, error) {
+func (s *projectViewChartsHTTPStore) ProjectViewMetricCharts(ctx context.Context, actor viewscontract.Actor, projectID, viewID string) ([]viewscontract.MetricChart, error) {
 	s.captureProjectChart(viewsActorPrincipal(actor), projectID, viewID, "")
 	if s.readError != nil {
 		return nil, s.readError
@@ -44,39 +44,39 @@ func (s *projectViewChartsHTTPStore) ProjectViewMetricCharts(ctx context.Context
 	return s.PanoramaMetricCharts(ctx, actor, viewID)
 }
 
-func (s *projectViewChartsHTTPStore) ProjectViewMetricChart(ctx context.Context, actor viewskit.Actor, projectID, viewID, chartID string) (viewskit.MetricChart, error) {
+func (s *projectViewChartsHTTPStore) ProjectViewMetricChart(ctx context.Context, actor viewscontract.Actor, projectID, viewID, chartID string) (viewscontract.MetricChart, error) {
 	s.captureProjectChart(viewsActorPrincipal(actor), projectID, viewID, chartID)
 	return s.PanoramaMetricChart(ctx, actor, viewID, chartID)
 }
 
-func (s *projectViewChartsHTTPStore) CreateProjectViewMetricChart(ctx context.Context, actor viewskit.Actor, projectID, viewID string, input viewskit.MetricChartInput) (viewskit.MetricChart, error) {
+func (s *projectViewChartsHTTPStore) CreateProjectViewMetricChart(ctx context.Context, actor viewscontract.Actor, projectID, viewID string, input viewscontract.MetricChartInput) (viewscontract.MetricChart, error) {
 	s.captureProjectChart(viewsActorPrincipal(actor), projectID, viewID, "")
 	chart, err := s.CreatePanoramaMetricChart(ctx, actor, viewID, input)
 	if err == nil {
-		chart.Owner = viewskit.MetricChartOwner{Kind: "project_view", ID: viewID, ProjectID: projectID}
+		chart.Owner = viewscontract.MetricChartOwner{Kind: "project_view", ID: viewID, ProjectID: projectID}
 		s.chart = chart
 	}
 	return chart, err
 }
 
-func (s *projectViewChartsHTTPStore) UpdateProjectViewMetricChart(ctx context.Context, actor viewskit.Actor, projectID, viewID, chartID string, input viewskit.MetricChartInput) (viewskit.MetricChart, error) {
+func (s *projectViewChartsHTTPStore) UpdateProjectViewMetricChart(ctx context.Context, actor viewscontract.Actor, projectID, viewID, chartID string, input viewscontract.MetricChartInput) (viewscontract.MetricChart, error) {
 	s.captureProjectChart(viewsActorPrincipal(actor), projectID, viewID, chartID)
 	return s.UpdatePanoramaMetricChart(ctx, actor, viewID, chartID, input)
 }
 
-func (s *projectViewChartsHTTPStore) DeleteProjectViewMetricChart(ctx context.Context, actor viewskit.Actor, projectID, viewID, chartID string, revision int64) error {
+func (s *projectViewChartsHTTPStore) DeleteProjectViewMetricChart(ctx context.Context, actor viewscontract.Actor, projectID, viewID, chartID string, revision int64) error {
 	s.captureProjectChart(viewsActorPrincipal(actor), projectID, viewID, chartID)
 	s.revision = revision
 	return s.DeletePanoramaMetricChart(ctx, actor, viewID, chartID, revision)
 }
 
-func (s *projectViewChartsHTTPStore) ProjectViewMetricChartRecycleBin(_ context.Context, actor viewskit.Actor, projectID, viewID string, query viewskit.RecordPageQuery) (viewskit.MetricChartRecycleBinPage, error) {
+func (s *projectViewChartsHTTPStore) ProjectViewMetricChartRecycleBin(_ context.Context, actor viewscontract.Actor, projectID, viewID string, query viewscontract.RecordPageQuery) (viewscontract.MetricChartRecycleBinPage, error) {
 	s.captureProjectChart(viewsActorPrincipal(actor), projectID, viewID, "")
 	s.pageQuery = query
 	return s.page, nil
 }
 
-func (s *projectViewChartsHTTPStore) RestoreProjectViewMetricChartFromRecycleBin(_ context.Context, actor viewskit.Actor, projectID, viewID, chartID string, revision int64) (viewskit.MetricChartRecycleBinEntry, error) {
+func (s *projectViewChartsHTTPStore) RestoreProjectViewMetricChartFromRecycleBin(_ context.Context, actor viewscontract.Actor, projectID, viewID, chartID string, revision int64) (viewscontract.MetricChartRecycleBinEntry, error) {
 	s.captureProjectChart(viewsActorPrincipal(actor), projectID, viewID, chartID)
 	s.revision = revision
 	return s.entry, nil
@@ -192,12 +192,12 @@ func TestProjectViewMetricChartTransport(t *testing.T) {
 		t.Fatalf("project chart deletion lost the revision or returned a body: %s", body)
 	}
 	assertScope(false, testMetricChartID)
-	deleted := viewskit.MetricChartRecycleBinEntry{ID: testMetricChartID, Name: "Review", Revision: 3,
-		Owner:     viewskit.MetricChartOwner{Kind: "project_view", ID: testProjectViewChartViewID, ProjectID: testProjectViewChartProjectID},
+	deleted := viewscontract.MetricChartRecycleBinEntry{ID: testMetricChartID, Name: "Review", Revision: 3,
+		Owner:     viewscontract.MetricChartOwner{Kind: "project_view", ID: testProjectViewChartViewID, ProjectID: testProjectViewChartProjectID},
 		DeletedAt: time.Date(2026, time.November, 28, 9, 30, 0, 0, time.UTC)}
-	data.page = viewskit.MetricChartRecycleBinPage{Items: []viewskit.MetricChartRecycleBinEntry{deleted}, NextCursor: "next"}
+	data.page = viewscontract.MetricChartRecycleBinPage{Items: []viewscontract.MetricChartRecycleBinEntry{deleted}, NextCursor: "next"}
 	bin := send(http.MethodGet, testProjectViewChartsPath+"/recycle-bin?limit=3&cursor=before", "", testToken, http.StatusOK)
-	if !strings.Contains(bin, owner) || !strings.Contains(bin, `"nextCursor":"next"`) || data.pageQuery != (viewskit.RecordPageQuery{Limit: 3, Cursor: "before"}) {
+	if !strings.Contains(bin, owner) || !strings.Contains(bin, `"nextCursor":"next"`) || data.pageQuery != (viewscontract.RecordPageQuery{Limit: 3, Cursor: "before"}) {
 		t.Fatalf("project chart recycle bin lost details or scope: %s", bin)
 	}
 	assertScope(false, "")

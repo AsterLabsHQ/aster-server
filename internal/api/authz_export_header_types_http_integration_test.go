@@ -8,13 +8,13 @@ import (
 	"strings"
 	"testing"
 
-	"ones.local/backend/internal/crossspacekit"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	queryworkitem "ones.local/backend/internal/app/query/workitem"
+	"ones.local/backend/internal/contracts/crossspacecontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	domainidentity "ones.local/backend/internal/domain/identity"
 	domainimportexport "ones.local/backend/internal/domain/importexport"
-	queryworkitem "ones.local/backend/internal/query/workitem"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/kernel/configmodel"
+	"ones.local/backend/internal/tools/testworld"
 )
 
 func TestAuthorizationExportHeadersIgnoreUnreadableTypesOnPostgres(t *testing.T) {
@@ -42,7 +42,7 @@ func TestAuthorizationExportHeadersIgnoreUnreadableTypesOnPostgres(t *testing.T)
 			configmodel.ProjectField{ID: publicField, Key: publicField, Name: "可读字段标签", Kind: "text"},
 			configmodel.ProjectField{ID: hiddenField, Key: hiddenField, Name: "隐藏字段初始标签", Kind: "text"},
 			configmodel.ProjectField{ID: selector, Key: selector, Name: "公开分类", Kind: "select",
-				Options: []crossspacekit.CandidateFieldOption{{ID: "eligible", Label: "可关联"}}},
+				Options: []crossspacecontract.CandidateFieldOption{{ID: "eligible", Label: "可关联"}}},
 		)
 		definition.Types = append(definition.Types,
 			configmodel.ProjectWorkItemType{ID: publicType, Key: publicType, Name: "公开导出类型",
@@ -59,18 +59,18 @@ func TestAuthorizationExportHeadersIgnoreUnreadableTypesOnPostgres(t *testing.T)
 				SourceTypeID: publicType, TargetTypeID: hiddenType},
 		)
 	})
-	create := func(input workitemkit.CreateWorkItemInput) workitemkit.Record {
+	create := func(input workitemcontract.CreateWorkItemInput) workitemcontract.Record {
 		t.Helper()
 		return authzWorldResult(createAPITestRecord(world.http.t, world.workItems, world.ctx, world.admin, world.project.ID, input, "")).require(t)
 	}
-	anchor := create(workitemkit.CreateWorkItemInput{TypeID: publicType, Title: "公开导出条目",
+	anchor := create(workitemcontract.CreateWorkItemInput{TypeID: publicType, Title: "公开导出条目",
 		Values: map[string]json.RawMessage{publicField: json.RawMessage(`"导出字段值"`)}})
-	peer := create(workitemkit.CreateWorkItemInput{TypeID: publicType, Title: "公开关联条目",
+	peer := create(workitemcontract.CreateWorkItemInput{TypeID: publicType, Title: "公开关联条目",
 		Values: map[string]json.RawMessage{selector: json.RawMessage(`"eligible"`)}})
-	hidden := create(workitemkit.CreateWorkItemInput{TypeID: hiddenType, Title: "不可读导出条目",
+	hidden := create(workitemcontract.CreateWorkItemInput{TypeID: hiddenType, Title: "不可读导出条目",
 		Values: map[string]json.RawMessage{hiddenField: json.RawMessage(`"受限字段值"`)}})
 	authzWorldResult(world.workItems.CreateLink(world.ctx, workItemActorForAPITest(t, world.admin), world.project.ID,
-		workitemkit.CreateLinkInput{RelationID: publicRelation, SourceID: anchor.ID, TargetID: peer.ID})).require(t)
+		workitemcontract.CreateLinkInput{RelationID: publicRelation, SourceID: anchor.ID, TargetID: peer.ID})).require(t)
 
 	project := "/open/v1/projects/" + world.project.ID
 	assertHidden := func() {

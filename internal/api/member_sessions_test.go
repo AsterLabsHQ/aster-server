@@ -12,11 +12,11 @@ import (
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 	identityapi "ones.local/backend/internal/api/identity"
-	"ones.local/backend/internal/authz"
 	"ones.local/backend/internal/domain/definition"
 	domainidentity "ones.local/backend/internal/domain/identity"
+	"ones.local/backend/internal/kernel/authz"
 	"ones.local/backend/internal/platform/errs"
-	"ones.local/backend/internal/testworld"
+	"ones.local/backend/internal/tools/testworld"
 )
 
 const testMemberToken = "ones_member_fixture_only"

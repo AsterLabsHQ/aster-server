@@ -6,10 +6,10 @@ import (
 	"errors"
 	"testing"
 
-	"ones.local/backend/internal/authz"
-	"ones.local/backend/internal/automationkit"
+	"ones.local/backend/internal/contracts/automationcontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/authz"
 	"ones.local/backend/internal/platform/errs"
-	"ones.local/backend/internal/workitemkit"
 )
 
 func TestRequireAutomationFieldUpdateScopesActionToExactTargetAndMode(t *testing.T) {
@@ -20,26 +20,26 @@ func TestRequireAutomationFieldUpdateScopesActionToExactTargetAndMode(t *testing
 	actor := Actor{Subject: subject}
 	tx := new(sql.Tx)
 	values := map[string]json.RawMessage{"evidence": json.RawMessage(`"verified"`)}
-	rule := automationkit.AutomationRuleRevision{
+	rule := automationcontract.AutomationRuleRevision{
 		TenantID: "tenant", AuthorizationID: 7,
-		AutomationRule: automationkit.AutomationRule{
+		AutomationRule: automationcontract.AutomationRule{
 			ID: "set", ProjectID: "project", Revision: 3, InstallationID: "installation",
-			Trigger: automationkit.AutomationTrigger{TypeID: "bug"},
-			Action:  automationkit.AutomationAction{Kind: "set_fields", Values: values},
+			Trigger: automationcontract.AutomationTrigger{TypeID: "bug"},
+			Action:  automationcontract.AutomationAction{Kind: "set_fields", Values: values},
 		},
 	}
 	actionJSON, err := json.Marshal(rule.Action)
 	if err != nil {
 		t.Fatal(err)
 	}
-	execution := &automationkit.InstallationExecution{
+	execution := &automationcontract.InstallationExecution{
 		Tx: tx, Subject: subject, ProjectID: rule.ProjectID, ProjectRevision: 11,
 		AuthorizationID: rule.AuthorizationID, RuleID: rule.ID, RuleRevision: rule.Revision,
 		SourceTypeID: rule.Trigger.TypeID, ActionJSON: actionJSON,
 	}
-	ctx := automationkit.WithInstallationExecution(t.Context(), execution)
+	ctx := automationcontract.WithInstallationExecution(t.Context(), execution)
 	source := Record{ID: "019b76da-a800-7afb-8cc7-19e3a0ae7724", Revision: 5, TypeID: "bug"}
-	command, err := automationkit.PrepareActionExecution(ctx, tx, automationkit.Actor{
+	command, err := automationcontract.PrepareActionExecution(ctx, tx, automationcontract.Actor{
 		TenantID: "tenant", AppID: "app", InstallationID: "installation",
 	}, rule, 11, automationWorkerSourceFromRecord(source), "", true, func() error {
 		t.Fatal("test execution unexpectedly requires a verified receipt")
@@ -48,9 +48,9 @@ func TestRequireAutomationFieldUpdateScopesActionToExactTargetAndMode(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	actionCtx := automationkit.WithActionExecution(ctx, command)
+	actionCtx := automationcontract.WithActionExecution(ctx, command)
 	access := newRecordAccess(tx, actor, rule.ProjectID)
-	input := recordUpdate{UpdateRecordTxInput: workitemkit.UpdateRecordTxInput{Revision: source.Revision, Values: values}}
+	input := recordUpdate{UpdateRecordTxInput: workitemcontract.UpdateRecordTxInput{Revision: source.Revision, Values: values}}
 	if err := requireAutomationFieldUpdate(actionCtx, access, source, input, true); err != nil {
 		t.Fatalf("exact action should preview: %v", err)
 	}

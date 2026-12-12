@@ -4,8 +4,8 @@ import (
 	"context"
 	"database/sql"
 
-	"ones.local/backend/internal/authzsql"
-	"ones.local/backend/internal/notificationkit"
+	"ones.local/backend/internal/contracts/notificationcontract"
+	"ones.local/backend/internal/kernel/authzsql"
 	platformid "ones.local/backend/internal/platform/id"
 )
 
@@ -16,11 +16,11 @@ func notifyAgentRunTx(ctx context.Context, tx *sql.Tx, tenant, project, runID st
 	var kind string
 	switch status {
 	case "waiting_input":
-		kind = notificationkit.AgentQuestionKind
+		kind = notificationcontract.AgentQuestionKind
 	case "completed":
-		kind = notificationkit.AgentCompletedKind
+		kind = notificationcontract.AgentCompletedKind
 	case "failed":
-		kind = notificationkit.AgentFailedKind
+		kind = notificationcontract.AgentFailedKind
 	default:
 		return nil
 	}

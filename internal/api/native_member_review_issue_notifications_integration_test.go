@@ -2,15 +2,15 @@ package api_test
 
 import (
 	"net/http"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 	"testing"
 
-	"ones.local/backend/internal/testworld/notificationfixture"
-	"ones.local/backend/internal/testworld/reviewfixture"
+	"ones.local/backend/internal/tools/testworld/notificationfixture"
+	"ones.local/backend/internal/tools/testworld/reviewfixture"
 )
 
 func TestMemberReviewIssueNotificationsOnPostgres(t *testing.T) {
@@ -29,9 +29,9 @@ func TestMemberReviewIssueNotificationsOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = publishAPITestDefinition(ctx, repo.Definition, definitionActorForAPITest(t, admin), project.ID, notificationReviewIssueDefinition())
 	must(t, err)
-	createSource := func() workitemkit.Record {
+	createSource := func() workitemcontract.Record {
 		t.Helper()
-		source, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemkit.CreateWorkItemInput{TypeID: "requirement", Title: "Review source",
+		source, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemcontract.CreateWorkItemInput{TypeID: "requirement", Title: "Review source",
 			RoleAssignments: map[string][]string{"pm": {admin.MemberID}}}, "")
 		must(t, err)
 		for _, recipient := range []testworld.Actor{assignee, follower} {
@@ -39,7 +39,7 @@ func TestMemberReviewIssueNotificationsOnPostgres(t *testing.T) {
 		}
 		return source
 	}
-	raise := func(source workitemkit.Record) (reviewfixture.RaisedRecordReviewIssue, error) {
+	raise := func(source workitemcontract.Record) (reviewfixture.RaisedRecordReviewIssue, error) {
 		t.Helper()
 		flow, err := repo.Nodes.RecordNodeFlow(ctx, workItemActorForAPITest(t, admin), project.ID, source.ID)
 		must(t, err)

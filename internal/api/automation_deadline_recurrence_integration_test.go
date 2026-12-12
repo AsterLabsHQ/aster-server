@@ -9,14 +9,14 @@ import (
 	"time"
 
 	"ones.local/backend/internal/api"
-	"ones.local/backend/internal/automationkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
-	"ones.local/backend/internal/planningkit"
+	"ones.local/backend/internal/contracts/automationcontract"
+	"ones.local/backend/internal/contracts/planningcontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestRecurringDeadlineAutomationOnPostgres(t *testing.T) {
@@ -40,7 +40,7 @@ func TestRecurringDeadlineAutomationOnPostgres(t *testing.T) {
 		Name: "日期循环验收", SpaceID: space.ID}, definition)
 	must(t, err)
 	must(t, world.BootstrapTenantAdmin(ctx, admin.TenantID, admin.MemberID))
-	scopes := automationkit.ExecutorScopes()
+	scopes := automationcontract.ExecutorScopes()
 	installed := installAutomationApp(t, world, admin, project, "循环日期执行者", "editor", scopes)
 	server := memberTestHandler(t, world, admin, api.Config{})
 	request := func(method, route string, body any, want int) []byte {
@@ -63,34 +63,34 @@ func TestRecurringDeadlineAutomationOnPostgres(t *testing.T) {
 		return response.Body.Bytes()
 	}
 	day := time.Now().UTC().AddDate(0, 0, 5).Truncate(24 * time.Hour)
-	create := func(title string, sourceDate time.Time) workitemkit.Record {
+	create := func(title string, sourceDate time.Time) workitemcontract.Record {
 		t.Helper()
-		record, err := world.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, workitemkit.CreateWorkItemInput{
-			TypeID: "issue", Title: title, Schedule: &workitemkit.Schedule{DueDate: sourceDate.Format(time.DateOnly)},
+		record, err := world.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, workitemcontract.CreateWorkItemInput{
+			TypeID: "issue", Title: title, Schedule: &workitemcontract.Schedule{DueDate: sourceDate.Format(time.DateOnly)},
 		}, "")
 		must(t, err)
 		return record
 	}
 	active := create("启用规则前创建的工作项", day)
 	old := create("启用前已错过首期的工作项", day.AddDate(0, 0, -30))
-	deadline := &automationkit.AutomationDeadline{Source: "planned_due_date", OffsetDays: -2, LocalTime: "08:00", TimeZone: "UTC",
-		Recurrence: &automationkit.AutomationDeadlineRecurrence{EveryDays: 2,
-			StopWhen: []automationkit.AutomationCondition{{FieldID: "stop", Equals: json.RawMessage("true")}}}}
-	input := automationkit.AutomationRuleInput{Name: "临期循环", InstallationID: installed.Installation.ID, Enabled: true,
-		Trigger:    automationkit.AutomationTrigger{EventType: "work_item.date_reached", TypeID: "issue", Deadline: deadline},
-		Conditions: []automationkit.AutomationCondition{{FieldID: "allow_run", Equals: json.RawMessage("true")}},
-		Action:     automationkit.AutomationAction{Kind: "set_fields", Values: map[string]json.RawMessage{"evidence": json.RawMessage(`"已处理日期循环"`)}},
+	deadline := &automationcontract.AutomationDeadline{Source: "planned_due_date", OffsetDays: -2, LocalTime: "08:00", TimeZone: "UTC",
+		Recurrence: &automationcontract.AutomationDeadlineRecurrence{EveryDays: 2,
+			StopWhen: []automationcontract.AutomationCondition{{FieldID: "stop", Equals: json.RawMessage("true")}}}}
+	input := automationcontract.AutomationRuleInput{Name: "临期循环", InstallationID: installed.Installation.ID, Enabled: true,
+		Trigger:    automationcontract.AutomationTrigger{EventType: "work_item.date_reached", TypeID: "issue", Deadline: deadline},
+		Conditions: []automationcontract.AutomationCondition{{FieldID: "allow_run", Equals: json.RawMessage("true")}},
+		Action:     automationcontract.AutomationAction{Kind: "set_fields", Values: map[string]json.RawMessage{"evidence": json.RawMessage(`"已处理日期循环"`)}},
 	}
 	invalid := input
 	invalidTrigger := *deadline
-	invalidTrigger.Recurrence = &automationkit.AutomationDeadlineRecurrence{EveryDays: 2,
-		StopWhen: []automationkit.AutomationCondition{{FieldID: "secret_stop", Equals: json.RawMessage("true")}}}
+	invalidTrigger.Recurrence = &automationcontract.AutomationDeadlineRecurrence{EveryDays: 2,
+		StopWhen: []automationcontract.AutomationCondition{{FieldID: "secret_stop", Equals: json.RawMessage("true")}}}
 	invalid.Trigger.Deadline = &invalidTrigger
 	request(http.MethodPut, "private-stop", invalid, http.StatusBadRequest)
 	const ruleID = "recurring-deadline"
-	put := func() automationkit.AutomationRule {
+	put := func() automationcontract.AutomationRule {
 		t.Helper()
-		var rule automationkit.AutomationRule
+		var rule automationcontract.AutomationRule
 		must(t, json.Unmarshal(request(http.MethodPut, ruleID, input, http.StatusOK), &rule))
 		input.ExpectedRevision = rule.Revision
 		return rule
@@ -99,15 +99,15 @@ func TestRecurringDeadlineAutomationOnPostgres(t *testing.T) {
 	if recurrence := rule.Trigger.Deadline.Recurrence; recurrence == nil || recurrence.EveryDays != 2 || len(recurrence.StopWhen) != 1 {
 		t.Fatalf("rule lost recurrence configuration: %+v", rule.Trigger)
 	}
-	preview := func(id string) automationkit.AutomationPreview {
+	preview := func(id string) automationcontract.AutomationPreview {
 		t.Helper()
-		var result automationkit.AutomationPreview
-		must(t, json.Unmarshal(request(http.MethodPost, ruleID+":preview", automationkit.AutomationPreviewInput{RecordID: id}, http.StatusOK), &result))
+		var result automationcontract.AutomationPreview
+		must(t, json.Unmarshal(request(http.MethodPost, ruleID+":preview", automationcontract.AutomationPreviewInput{RecordID: id}, http.StatusOK), &result))
 		return result
 	}
-	runs := func() []automationkit.AutomationRun {
+	runs := func() []automationcontract.AutomationRun {
 		t.Helper()
-		var result automationkit.AutomationRunPage
+		var result automationcontract.AutomationRunPage
 		must(t, json.Unmarshal(request(http.MethodGet, ruleID+"/runs", nil, http.StatusOK), &result))
 		return result.Items
 	}
@@ -122,7 +122,7 @@ func TestRecurringDeadlineAutomationOnPostgres(t *testing.T) {
 		}
 		t.Fatalf("recurrence queue kept selecting candidates at %v", at)
 	}
-	assertRun := func(count int, at time.Time, phase, status, reason string) automationkit.AutomationRun {
+	assertRun := func(count int, at time.Time, phase, status, reason string) automationcontract.AutomationRun {
 		t.Helper()
 		items := runs()
 		if len(items) != count {
@@ -136,7 +136,7 @@ func TestRecurringDeadlineAutomationOnPostgres(t *testing.T) {
 		}
 		return latest
 	}
-	get := func() workitemkit.Record {
+	get := func() workitemcontract.Record {
 		t.Helper()
 		record, err := world.WorkItems.Record(ctx, workItemActorForAPITest(t, admin), project.ID, active.ID)
 		must(t, err)
@@ -146,7 +146,7 @@ func TestRecurringDeadlineAutomationOnPostgres(t *testing.T) {
 		t.Helper()
 		encoded, err := json.Marshal(value)
 		must(t, err)
-		_, err = world.WorkItems.UpdateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, active.ID, workitemkit.UpdateRecordTxInput{
+		_, err = world.WorkItems.UpdateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, active.ID, workitemcontract.UpdateRecordTxInput{
 			Revision: get().Revision, Values: map[string]json.RawMessage{field: encoded},
 		})
 		must(t, err)
@@ -227,17 +227,17 @@ func TestRecurringDeadlineAutomationOnPostgres(t *testing.T) {
 	assertRun(3, later, "late", "succeeded", "")
 
 	rescheduled := day.AddDate(0, 0, 18)
-	_, err = world.WorkItems.UpdateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, active.ID, workitemkit.UpdateRecordTxInput{
-		Revision: get().Revision, Schedule: &workitemkit.Schedule{DueDate: rescheduled.Format(time.DateOnly)},
+	_, err = world.WorkItems.UpdateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, active.ID, workitemcontract.UpdateRecordTxInput{
+		Revision: get().Revision, Schedule: &workitemcontract.Schedule{DueDate: rescheduled.Format(time.DateOnly)},
 	})
 	must(t, err)
 	terminal := create("已完成的工作项不启动循环", rescheduled)
 	reviewing, closed := "reviewing", "closed"
-	terminal, err = world.WorkItems.UpdateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, terminal.ID, workitemkit.UpdateRecordTxInput{
+	terminal, err = world.WorkItems.UpdateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, terminal.ID, workitemcontract.UpdateRecordTxInput{
 		Revision: terminal.Revision, Status: &reviewing, Values: map[string]json.RawMessage{"allow_run": json.RawMessage("true")},
 	})
 	must(t, err)
-	terminal, err = world.WorkItems.UpdateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, terminal.ID, workitemkit.UpdateRecordTxInput{Revision: terminal.Revision, Status: &closed})
+	terminal, err = world.WorkItems.UpdateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, terminal.ID, workitemcontract.UpdateRecordTxInput{Revision: terminal.Revision, Status: &closed})
 	must(t, err)
 	if result := preview(terminal.ID); result.Status != "skipped" || result.ReasonCode != "recurrence_stopped" {
 		t.Fatalf("completed work item remained eligible: %+v", result)
@@ -260,10 +260,10 @@ func TestRecurringDeadlineAutomationOnPostgres(t *testing.T) {
 		{"pending-clock-earlier", "13:00", "08:00", activationDay.AddDate(0, 0, 1).Add(8 * time.Hour)},
 		{"pending-clock-later", "08:00", "13:00", time.Time{}},
 	} {
-		pendingDeadline := &automationkit.AutomationDeadline{Source: "planned_due_date", LocalTime: test.before, TimeZone: "UTC",
-			Recurrence: &automationkit.AutomationDeadlineRecurrence{EveryDays: 1}}
-		pendingInput := automationkit.AutomationRuleInput{Name: test.id, Enabled: true, InstallationID: installed.Installation.ID,
-			Trigger: automationkit.AutomationTrigger{EventType: "work_item.date_reached", TypeID: "issue", Deadline: pendingDeadline}, Action: input.Action}
+		pendingDeadline := &automationcontract.AutomationDeadline{Source: "planned_due_date", LocalTime: test.before, TimeZone: "UTC",
+			Recurrence: &automationcontract.AutomationDeadlineRecurrence{EveryDays: 1}}
+		pendingInput := automationcontract.AutomationRuleInput{Name: test.id, Enabled: true, InstallationID: installed.Installation.ID,
+			Trigger: automationcontract.AutomationTrigger{EventType: "work_item.date_reached", TypeID: "issue", Deadline: pendingDeadline}, Action: input.Action}
 		before, err := world.Automation.PutAutomationRule(ctx, automationActorForAPITest(t, admin), project.ID, test.id, pendingInput)
 		must(t, err)
 		// Put the activation cutoff between the two clock settings without waiting for the local day.
@@ -275,7 +275,7 @@ func TestRecurringDeadlineAutomationOnPostgres(t *testing.T) {
 		pendingInput.ExpectedRevision = before.Revision
 		after, err := world.Automation.PutAutomationRule(ctx, automationActorForAPITest(t, admin), project.ID, test.id, pendingInput)
 		must(t, err)
-		out, err := world.Automation.PreviewAutomationRule(ctx, automationActorForAPITest(t, admin), project.ID, test.id, automationkit.AutomationPreviewInput{RecordID: pending.ID})
+		out, err := world.Automation.PreviewAutomationRule(ctx, automationActorForAPITest(t, admin), project.ID, test.id, automationcontract.AutomationPreviewInput{RecordID: pending.ID})
 		must(t, err)
 		if test.wantFirst.IsZero() {
 			if out.Status == "would_apply" || out.ScheduledFor != nil {
@@ -289,7 +289,7 @@ func TestRecurringDeadlineAutomationOnPostgres(t *testing.T) {
 			drain(activationDay.Add(13 * time.Hour))
 			drain(test.wantFirst)
 		}
-		page, err := world.Automation.ListAutomationRuns(ctx, automationActorForAPITest(t, admin), project.ID, test.id, automationkit.RecordPageQuery{})
+		page, err := world.Automation.ListAutomationRuns(ctx, automationActorForAPITest(t, admin), project.ID, test.id, automationcontract.RecordPageQuery{})
 		must(t, err)
 		if test.wantFirst.IsZero() {
 			if len(page.Items) != 0 {
@@ -319,16 +319,16 @@ func TestRecurringNodeDeadlineAutomationOnPostgres(t *testing.T) {
 		Name: "节点循环日期验收", SpaceID: space.ID}, definition)
 	must(t, err)
 	must(t, world.BootstrapTenantAdmin(ctx, admin.TenantID, admin.MemberID))
-	scopes := automationkit.ExecutorScopes()
+	scopes := automationcontract.ExecutorScopes()
 	installed := installAutomationApp(t, world, admin, project, "节点循环执行者", "editor", scopes)
 	location, err := time.LoadLocation("America/New_York")
 	must(t, err)
-	rule, err := world.Automation.PutAutomationRule(ctx, automationActorForAPITest(t, admin), project.ID, "recurring-node", automationkit.AutomationRuleInput{
+	rule, err := world.Automation.PutAutomationRule(ctx, automationActorForAPITest(t, admin), project.ID, "recurring-node", automationcontract.AutomationRuleInput{
 		Name: "复核节点日期循环", Enabled: true, InstallationID: installed.Installation.ID,
-		Trigger: automationkit.AutomationTrigger{EventType: "work_item.date_reached", TypeID: "delivery", WorkflowID: "delivery-flow", NodeID: "review",
-			Deadline: &automationkit.AutomationDeadline{Source: "node_planned_due", LocalTime: "08:00", TimeZone: location.String(),
-				Recurrence: &automationkit.AutomationDeadlineRecurrence{EveryDays: 1}}},
-		Action: automationkit.AutomationAction{Kind: "set_fields", Values: map[string]json.RawMessage{"evidence": json.RawMessage(`"节点循环已完成"`)}},
+		Trigger: automationcontract.AutomationTrigger{EventType: "work_item.date_reached", TypeID: "delivery", WorkflowID: "delivery-flow", NodeID: "review",
+			Deadline: &automationcontract.AutomationDeadline{Source: "node_planned_due", LocalTime: "08:00", TimeZone: location.String(),
+				Recurrence: &automationcontract.AutomationDeadlineRecurrence{EveryDays: 1}}},
+		Action: automationcontract.AutomationAction{Kind: "set_fields", Values: map[string]json.RawMessage{"evidence": json.RawMessage(`"节点循环已完成"`)}},
 	})
 	must(t, err)
 	local := time.Now().In(location).AddDate(0, 0, 4)
@@ -343,9 +343,9 @@ func TestRecurringNodeDeadlineAutomationOnPostgres(t *testing.T) {
 	if second.Sub(first) != 23*time.Hour {
 		t.Fatalf("test could not locate the next DST advance: %v to %v", first, second)
 	}
-	create := func(title string) workitemkit.Record {
+	create := func(title string) workitemcontract.Record {
 		t.Helper()
-		record, err := world.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, workitemkit.CreateWorkItemInput{
+		record, err := world.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, workitemcontract.CreateWorkItemInput{
 			TypeID: "delivery", Title: title, RoleAssignments: map[string][]string{"lead": {admin.MemberID}, "qa": {admin.MemberID}},
 		}, "")
 		must(t, err)
@@ -353,17 +353,17 @@ func TestRecurringNodeDeadlineAutomationOnPostgres(t *testing.T) {
 	}
 	setPlan := func(id string, revision int64, day time.Time) {
 		t.Helper()
-		_, err := world.Planning.UpdateRecordPlan(ctx, planningActorForAPITest(t, admin), project.ID, id, planningkit.UpdateRecordPlanInput{
-			RecordRevision: automationPlanRootRevision(t, world, admin, project.ID, id), SettingsRevision: automationPlanSettingsRevision(t, world, admin, project.ID, id), RecordPlanSettings: planningkit.RecordPlanSettings{Revision: revision,
-				NodeSchedules: []planningkit.RecordPlanNodeSchedule{{NodeID: "review", Schedule: planningkit.Schedule{DueDate: day.Format(time.DateOnly)}}}},
+		_, err := world.Planning.UpdateRecordPlan(ctx, planningActorForAPITest(t, admin), project.ID, id, planningcontract.UpdateRecordPlanInput{
+			RecordRevision: automationPlanRootRevision(t, world, admin, project.ID, id), SettingsRevision: automationPlanSettingsRevision(t, world, admin, project.ID, id), RecordPlanSettings: planningcontract.RecordPlanSettings{Revision: revision,
+				NodeSchedules: []planningcontract.RecordPlanNodeSchedule{{NodeID: "review", Schedule: planningcontract.Schedule{DueDate: day.Format(time.DateOnly)}}}},
 		})
 		must(t, err)
 	}
-	act := func(id, node, action string, attempt int) workitemkit.RecordNodeFlow {
+	act := func(id, node, action string, attempt int) workitemcontract.RecordNodeFlow {
 		t.Helper()
 		current, err := world.Nodes.RecordNodeFlow(ctx, workItemActorForAPITest(t, admin), project.ID, id)
 		must(t, err)
-		input := workitemkit.RecordNodeActionInput{Action: action, Revision: requireNodeState(t, current, node, "active").ActionRevision, Attempt: attempt}
+		input := workitemcontract.RecordNodeActionInput{Action: action, Revision: requireNodeState(t, current, node, "active").ActionRevision, Attempt: attempt}
 		if action == "return" {
 			input.TargetNodeID, input.Reason = "intake", "需要重新开始"
 		}
@@ -384,7 +384,7 @@ func TestRecurringNodeDeadlineAutomationOnPostgres(t *testing.T) {
 	}
 	assertLatest := func(count int, recordID string, attempt int, at time.Time, phase string) {
 		t.Helper()
-		page, err := world.Automation.ListAutomationRuns(ctx, automationActorForAPITest(t, admin), project.ID, rule.ID, automationkit.RecordPageQuery{})
+		page, err := world.Automation.ListAutomationRuns(ctx, automationActorForAPITest(t, admin), project.ID, rule.ID, automationcontract.RecordPageQuery{})
 		must(t, err)
 		if len(page.Items) != count {
 			t.Fatalf("got %d node recurrence receipts, want %d: %+v", len(page.Items), count, page.Items)

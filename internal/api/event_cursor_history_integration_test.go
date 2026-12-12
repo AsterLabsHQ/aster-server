@@ -4,13 +4,13 @@ import (
 	"net/http"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/openplatform"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestEventSubscriptionCursorHistoryOnPostgres(t *testing.T) {
@@ -33,9 +33,9 @@ func TestEventSubscriptionCursorHistoryOnPostgres(t *testing.T) {
 		must(t, err)
 		return eventTestInstallation{owner: owner, app: appActor, project: project, credential: credentials}
 	}
-	createRecord := func(t *testing.T, install eventTestInstallation, title string) workitemkit.Record {
+	createRecord := func(t *testing.T, install eventTestInstallation, title string) workitemcontract.Record {
 		t.Helper()
-		record, err := createAPITestRecord(t, world.WorkItems, t.Context(), owner, install.project.ID, workitemkit.CreateWorkItemInput{TypeID: "bug", Title: title}, "")
+		record, err := createAPITestRecord(t, world.WorkItems, t.Context(), owner, install.project.ID, workitemcontract.CreateWorkItemInput{TypeID: "bug", Title: title}, "")
 		must(t, err)
 		return record
 	}
@@ -100,7 +100,7 @@ func TestEventSubscriptionCursorHistoryOnPostgres(t *testing.T) {
 		_, err := world.OpenPlatform.EventSubscriptionEvents(t.Context(), testSubscriptionActor(t, install.app), sub.ID, openplatform.EventFeedQuery{Cursor: cursor})
 		requireDomainError(t, err, http.StatusGone, "event_cursor_history_changed")
 	}
-	assertOnly := func(t *testing.T, page openplatform.EventFeedPage, install eventTestInstallation, record workitemkit.Record) {
+	assertOnly := func(t *testing.T, page openplatform.EventFeedPage, install eventTestInstallation, record workitemcontract.Record) {
 		t.Helper()
 		if page.HasMore || len(page.Items) != 1 {
 			t.Fatalf("expected exactly one scoped work item event, got %+v", page)

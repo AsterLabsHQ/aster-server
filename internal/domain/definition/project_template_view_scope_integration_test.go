@@ -5,12 +5,12 @@ import (
 	"strings"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestProjectTemplateCaptureExcludesFixedViewsOnPostgres(t *testing.T) {
@@ -26,7 +26,7 @@ func TestProjectTemplateCaptureExcludesFixedViewsOnPostgres(t *testing.T) {
 	source, err := repo.Definition.CreateProject(ctx, definitionActorForTest(actor), configmodel.CreateProjectInput{
 		Name: "包含来源清单的项目", SpaceID: space.ID, TemplateID: release.ID, TemplateRevision: release.Revision})
 	must(t, err)
-	record, err := repo.WorkItems.CreateRecord(ctx, workItemActor(actor), source.ID, workitemkit.CreateWorkItemInput{TypeID: "request", Title: "仅在来源项目中的事项"}, "")
+	record, err := repo.WorkItems.CreateRecord(ctx, workItemActor(actor), source.ID, workitemcontract.CreateWorkItemInput{TypeID: "request", Title: "仅在来源项目中的事项"}, "")
 	must(t, err)
 	records := []string{record.ID}
 	fixed, err := repo.Views.CreateView(ctx, viewActor(actor), source.ID, configmodel.ViewInput{

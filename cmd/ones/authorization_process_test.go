@@ -9,7 +9,7 @@ import (
 	"strconv"
 	"testing"
 
-	"ones.local/backend/internal/authz"
+	"ones.local/backend/internal/kernel/authz"
 )
 
 func TestAuthorizationProcessCatalogMatchesCommands(t *testing.T) {

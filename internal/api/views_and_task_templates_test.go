@@ -9,15 +9,15 @@ import (
 	"strings"
 	"testing"
 
-	"ones.local/backend/internal/authz"
+	queryviews "ones.local/backend/internal/app/query/views"
+	"ones.local/backend/internal/contracts/planningcontract"
+	"ones.local/backend/internal/contracts/viewscontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	domainplanning "ones.local/backend/internal/domain/planning"
 	domainworkitem "ones.local/backend/internal/domain/workitem"
-	"ones.local/backend/internal/planningkit"
+	"ones.local/backend/internal/kernel/authz"
 	"ones.local/backend/internal/platform/errs"
-	queryviews "ones.local/backend/internal/query/views"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/viewskit"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
 )
 
 const savedViewSettingsRevisionFixture = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
@@ -26,17 +26,17 @@ type viewsAndTemplatesTestStore struct {
 	viewsWriteTestService
 	workItemTestService
 	taskTemplatesTestStore
-	view             viewskit.ViewInput
-	settingsRevision viewskit.ProjectViewSettingsRevision
+	view             viewscontract.ViewInput
+	settingsRevision viewscontract.ProjectViewSettingsRevision
 	viewID           string
-	viewRevision     viewskit.ProjectViewLifecycleRevision
+	viewRevision     viewscontract.ProjectViewLifecycleRevision
 	actor            testworld.Actor
 	project          string
 	parent           string
 	template         string
 	application      domainplanning.ApplyTaskTemplateInput
 	creation         domainworkitem.CreateWorkItemInput
-	membership       *viewskit.FixedViewMembershipInput
+	membership       *viewscontract.FixedViewMembershipInput
 }
 
 func (s *viewsAndTemplatesTestStore) queryViewSettings() queryviews.ProjectViewSettings {
@@ -53,11 +53,11 @@ func (s *viewsAndTemplatesTestStore) Views(context.Context, authz.Subject, strin
 	return []queryviews.ProjectViewSettings{s.queryViewSettings()}, nil
 }
 
-func (s *viewsAndTemplatesTestStore) viewResponse() viewskit.SavedView {
+func (s *viewsAndTemplatesTestStore) viewResponse() viewscontract.SavedView {
 	view := s.view
 	view.RecordIDs = nil
 	view.Access = nil
-	result := viewskit.SavedView{ViewInput: view, ID: s.viewID, CanEdit: true, CanDelete: true,
+	result := viewscontract.SavedView{ViewInput: view, ID: s.viewID, CanEdit: true, CanDelete: true,
 		SettingsRevision: savedViewSettingsRevisionFixture}
 	if view.Visibility == "shared" {
 		result.AccessMode, result.CanManageAccess = "project", true
@@ -81,12 +81,12 @@ func (s *viewsAndTemplatesTestStore) QueryProjectViewTree(context.Context, query
 	return queryviews.TreePage{}, nil
 }
 
-func (s *viewsAndTemplatesTestStore) CreateView(_ context.Context, actor viewskit.Actor, project string, input viewskit.ViewInput) (viewskit.SavedView, error) {
+func (s *viewsAndTemplatesTestStore) CreateView(_ context.Context, actor viewscontract.Actor, project string, input viewscontract.ViewInput) (viewscontract.SavedView, error) {
 	s.actor, s.project, s.viewID, s.view = viewsActorPrincipal(actor), project, "view-a", input
 	return s.viewResponse(), nil
 }
 
-func (s *viewsAndTemplatesTestStore) UpdateView(_ context.Context, actor viewskit.Actor, project, view string, input viewskit.ProjectViewEditInput) (viewskit.SavedView, error) {
+func (s *viewsAndTemplatesTestStore) UpdateView(_ context.Context, actor viewscontract.Actor, project, view string, input viewscontract.ProjectViewEditInput) (viewscontract.SavedView, error) {
 	s.actor, s.project, s.viewID, s.view = viewsActorPrincipal(actor), project, view, input.ViewInput
 	s.settingsRevision = input.Revision
 	return s.viewResponse(), nil
@@ -95,7 +95,7 @@ func (s *viewsAndTemplatesTestStore) UpdateView(_ context.Context, actor viewski
 const fixedViewMembershipRevisionFixture = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 const updatedFixedViewMembershipRevisionFixture = "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
 
-func (s *viewsAndTemplatesTestStore) UpdateFixedViewMembership(_ context.Context, actor viewskit.Actor, project, view string, input viewskit.FixedViewMembershipInput) (viewskit.SavedView, error) {
+func (s *viewsAndTemplatesTestStore) UpdateFixedViewMembership(_ context.Context, actor viewscontract.Actor, project, view string, input viewscontract.FixedViewMembershipInput) (viewscontract.SavedView, error) {
 	s.actor, s.project, s.viewID, s.membership = viewsActorPrincipal(actor), project, view, &input
 	viewResult := s.viewResponse()
 	viewResult.MembershipRevision = updatedFixedViewMembershipRevisionFixture
@@ -191,19 +191,19 @@ func TestFixedSavedViewTransport(t *testing.T) {
 
 const testViewLifecycleRevision = "9494949494949494949494949494949494949494949494949494949494949494"
 
-func (s *viewsAndTemplatesTestStore) DeleteView(_ context.Context, _ viewskit.Actor, _, view string, revision viewskit.ProjectViewLifecycleRevision) error {
+func (s *viewsAndTemplatesTestStore) DeleteView(_ context.Context, _ viewscontract.Actor, _, view string, revision viewscontract.ProjectViewLifecycleRevision) error {
 	s.viewID, s.viewRevision = view, revision
 	return nil
 }
 
-func (s *viewsAndTemplatesTestStore) TaskTemplateCatalog(_ context.Context, actor planningkit.Actor, project string) (domainplanning.TaskTemplateCatalog, error) {
+func (s *viewsAndTemplatesTestStore) TaskTemplateCatalog(_ context.Context, actor planningcontract.Actor, project string) (domainplanning.TaskTemplateCatalog, error) {
 	s.actor, s.project = planningActorPrincipal(actor), project
 	return domainplanning.TaskTemplateCatalog{ConfigRevision: 7}, nil
 }
 
-func (s *viewsAndTemplatesTestStore) ApplyTaskTemplate(_ context.Context, actor planningkit.Actor, project, parent, template string, input domainplanning.ApplyTaskTemplateInput) (domainplanning.ApplyTaskTemplateResult, error) {
+func (s *viewsAndTemplatesTestStore) ApplyTaskTemplate(_ context.Context, actor planningcontract.Actor, project, parent, template string, input domainplanning.ApplyTaskTemplateInput) (domainplanning.ApplyTaskTemplateResult, error) {
 	s.actor, s.project, s.parent, s.template, s.application = planningActorPrincipal(actor), project, parent, template, input
-	return domainplanning.ApplyTaskTemplateResult{Items: []workitemkit.Record{}}, nil
+	return domainplanning.ApplyTaskTemplateResult{Items: []workitemcontract.Record{}}, nil
 }
 
 func (s *viewsAndTemplatesTestStore) ResolveApplicationToken(ctx context.Context, token string) (authz.InstallationBearer, error) {

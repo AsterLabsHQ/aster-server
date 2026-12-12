@@ -14,39 +14,39 @@ import (
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 
-	"ones.local/backend/internal/authz"
+	"ones.local/backend/internal/contracts/viewscontract"
+	"ones.local/backend/internal/kernel/authz"
 	"ones.local/backend/internal/platform/errs"
-	"ones.local/backend/internal/viewskit"
 )
 
 type stubWriteService struct {
 	WriteService
-	createdView      viewskit.SavedView
-	createdBoard     viewskit.MetricBoard
-	refreshedSnap    viewskit.MetricChartSnapshot
-	relatedSettings  viewskit.RecordRelatedViewSettings
+	createdView      viewscontract.SavedView
+	createdBoard     viewscontract.MetricBoard
+	refreshedSnap    viewscontract.MetricChartSnapshot
+	relatedSettings  viewscontract.RecordRelatedViewSettings
 	lastProjectID    string
 	lastViewID       string
-	lastBoardScope   viewskit.MetricBoardScope
-	lastSnapshotIn   viewskit.MetricChartSnapshotRefreshInput
-	lastRelatedInput viewskit.RecordRelatedViewSettingsInput
+	lastBoardScope   viewscontract.MetricBoardScope
+	lastSnapshotIn   viewscontract.MetricChartSnapshotRefreshInput
+	lastRelatedInput viewscontract.RecordRelatedViewSettingsInput
 	err              error
 }
 
-func (s *stubWriteService) CreateView(_ context.Context, _ viewskit.Actor, projectID string, input viewskit.ViewInput) (viewskit.SavedView, error) {
+func (s *stubWriteService) CreateView(_ context.Context, _ viewscontract.Actor, projectID string, input viewscontract.ViewInput) (viewscontract.SavedView, error) {
 	s.lastProjectID = projectID
 	if s.err != nil {
-		return viewskit.SavedView{}, s.err
+		return viewscontract.SavedView{}, s.err
 	}
 	out := s.createdView
 	out.ViewInput = input
 	return out, nil
 }
 
-func (s *stubWriteService) CreateMetricBoard(_ context.Context, _ viewskit.Actor, scope viewskit.MetricBoardScope, input viewskit.MetricBoardInput) (viewskit.MetricBoard, error) {
+func (s *stubWriteService) CreateMetricBoard(_ context.Context, _ viewscontract.Actor, scope viewscontract.MetricBoardScope, input viewscontract.MetricBoardInput) (viewscontract.MetricBoard, error) {
 	s.lastBoardScope = scope
 	if s.err != nil {
-		return viewskit.MetricBoard{}, s.err
+		return viewscontract.MetricBoard{}, s.err
 	}
 	out := s.createdBoard
 	out.MetricBoardScope = scope
@@ -54,20 +54,20 @@ func (s *stubWriteService) CreateMetricBoard(_ context.Context, _ viewskit.Actor
 	return out, nil
 }
 
-func (s *stubWriteService) RefreshMetricChartSnapshot(_ context.Context, _ viewskit.Actor, input viewskit.MetricChartSnapshotRefreshInput) (viewskit.MetricChartSnapshot, error) {
+func (s *stubWriteService) RefreshMetricChartSnapshot(_ context.Context, _ viewscontract.Actor, input viewscontract.MetricChartSnapshotRefreshInput) (viewscontract.MetricChartSnapshot, error) {
 	s.lastSnapshotIn = input
 	if s.err != nil {
-		return viewskit.MetricChartSnapshot{}, s.err
+		return viewscontract.MetricChartSnapshot{}, s.err
 	}
 	return s.refreshedSnap, nil
 }
 
-func (s *stubWriteService) GetRecordRelatedViewSettings(_ context.Context, _ viewskit.Actor, projectID, _, viewID string) (viewskit.RecordRelatedViewSettings, error) {
+func (s *stubWriteService) GetRecordRelatedViewSettings(_ context.Context, _ viewscontract.Actor, projectID, _, viewID string) (viewscontract.RecordRelatedViewSettings, error) {
 	s.lastProjectID, s.lastViewID = projectID, viewID
 	return s.relatedSettings, s.err
 }
 
-func (s *stubWriteService) PutRecordRelatedViewSettings(_ context.Context, _ viewskit.Actor, projectID, _, viewID string, input viewskit.RecordRelatedViewSettingsInput) (viewskit.RecordRelatedViewSettings, error) {
+func (s *stubWriteService) PutRecordRelatedViewSettings(_ context.Context, _ viewscontract.Actor, projectID, _, viewID string, input viewscontract.RecordRelatedViewSettingsInput) (viewscontract.RecordRelatedViewSettings, error) {
 	s.lastProjectID, s.lastViewID, s.lastRelatedInput = projectID, viewID, input
 	return s.relatedSettings, s.err
 }
@@ -192,7 +192,7 @@ func TestWriteHandlerRoutesValidationAndEnsureService(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	actor := viewskit.Actor{Subject: subject, RequestID: "req-1"}
+	actor := viewscontract.Actor{Subject: subject, RequestID: "req-1"}
 	const (
 		boardID    = "019951e3-2c18-7000-8000-000000000021"
 		chartID    = "019951e3-2c18-7000-8000-000000000011"
@@ -200,13 +200,13 @@ func TestWriteHandlerRoutesValidationAndEnsureService(t *testing.T) {
 		recordID   = "01961409-0ed9-720a-902a-100000000001"
 	)
 	stub := &stubWriteService{
-		createdView:  viewskit.SavedView{ID: "view-1", CanEdit: true, SettingsRevision: viewskit.ProjectViewSettingsRevision(strings.Repeat("a", 64))},
-		createdBoard: viewskit.MetricBoard{ID: boardID, Revision: 1},
-		refreshedSnap: viewskit.MetricChartSnapshot{
-			MetricChartSnapshotSummary: viewskit.MetricChartSnapshotSummary{ID: snapshotID, ChartRevision: 2},
+		createdView:  viewscontract.SavedView{ID: "view-1", CanEdit: true, SettingsRevision: viewscontract.ProjectViewSettingsRevision(strings.Repeat("a", 64))},
+		createdBoard: viewscontract.MetricBoard{ID: boardID, Revision: 1},
+		refreshedSnap: viewscontract.MetricChartSnapshot{
+			MetricChartSnapshotSummary: viewscontract.MetricChartSnapshotSummary{ID: snapshotID, ChartRevision: 2},
 			Available:                  true,
 		},
-		relatedSettings: viewskit.RecordRelatedViewSettings{
+		relatedSettings: viewscontract.RecordRelatedViewSettings{
 			ViewID: "deps", FormID: "detail", ConfigRevision: 3, Revision: 1, CanEdit: true,
 		},
 	}
@@ -260,7 +260,7 @@ func TestWriteHandlerRoutesValidationAndEnsureService(t *testing.T) {
 	// Create space metric board
 	res = httptest.NewRecorder()
 	srv.ServeHTTP(res, httptest.NewRequest(http.MethodPost, "/open/v1/spaces/space-1/metric-boards", strings.NewReader(`{"name":"Delivery KPI"}`)))
-	if res.Code != http.StatusCreated || res.Header().Get("Location") != "/open/v1/metric-boards/"+boardID || stub.lastBoardScope != (viewskit.MetricBoardScope{SpaceID: "space-1"}) {
+	if res.Code != http.StatusCreated || res.Header().Get("Location") != "/open/v1/metric-boards/"+boardID || stub.lastBoardScope != (viewscontract.MetricBoardScope{SpaceID: "space-1"}) {
 		t.Fatalf("CreateMetricBoard failed: %d loc=%q body=%s", res.Code, res.Header().Get("Location"), res.Body)
 	}
 

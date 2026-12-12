@@ -5,19 +5,19 @@ import (
 	"slices"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/definitioncontract"
+	"ones.local/backend/internal/contracts/planningcontract"
+	"ones.local/backend/internal/contracts/viewscontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/identity"
 	"ones.local/backend/internal/domain/planning"
-	"ones.local/backend/internal/planningkit"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/identityfixture"
-	"ones.local/backend/internal/testworld/metricsfixture"
-	"ones.local/backend/internal/testworld/planningfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/viewskit"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/identityfixture"
+	"ones.local/backend/internal/tools/testworld/metricsfixture"
+	"ones.local/backend/internal/tools/testworld/planningfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestPanoramaPlanningTeamsOnPostgres(t *testing.T) {
@@ -47,7 +47,7 @@ func TestPanoramaPlanningTeamsOnPostgres(t *testing.T) {
 	policy := &configmodel.WorkItemActionPolicy{TeamWorkload: &configmodel.WorkItemActionRule{GroupIDs: []string{permissionGroup.ID}}}
 	config.Types[0].ActionPolicy = policy
 	config.Types = append(config.Types, configmodel.ProjectWorkItemType{ID: "planning-task", Key: "planning-task", Name: "排期任务", IsTask: true, ActionPolicy: policy})
-	createSource := func(name string, admitAnalyst bool) (definitionkit.Space, definitionkit.Project) {
+	createSource := func(name string, admitAnalyst bool) (definitioncontract.Space, definitioncontract.Project) {
 		t.Helper()
 		space, err := repo.Definition.CreateSpace(ctx, definitionActorForAPITest(t, admin), name)
 		must(t, err)
@@ -111,14 +111,14 @@ func TestPanoramaPlanningTeamsOnPostgres(t *testing.T) {
 	})
 	requireDomainError(t, err, http.StatusConflict, "organization_department_in_use")
 	const workDate = "2026-12-07"
-	createRecord := func(project definitionkit.Project, title string, minutes int) workitemkit.Record {
+	createRecord := func(project definitioncontract.Project, title string, minutes int) workitemcontract.Record {
 		t.Helper()
-		parent, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemkit.CreateWorkItemInput{TypeID: "delivery", Title: title,
+		parent, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemcontract.CreateWorkItemInput{TypeID: "delivery", Title: title,
 			RoleAssignments: map[string][]string{"lead": {first.MemberID, second.MemberID}}}, "")
 		must(t, err)
-		_, err = createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemkit.CreateWorkItemInput{TypeID: "planning-task", Title: "普通任务",
+		_, err = createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemcontract.CreateWorkItemInput{TypeID: "planning-task", Title: "普通任务",
 			OwnerID: parent.ID, AssigneeIDs: []string{first.MemberID, second.MemberID},
-			Schedule: &workitemkit.Schedule{StartDate: workDate, DueDate: workDate, EstimateMinutes: &minutes}}, "")
+			Schedule: &workitemcontract.Schedule{StartDate: workDate, DueDate: workDate, EstimateMinutes: &minutes}}, "")
 		must(t, err)
 		return parent
 	}
@@ -129,19 +129,19 @@ func TestPanoramaPlanningTeamsOnPostgres(t *testing.T) {
 	createRecord(projectOnly, "未取得所在空间访问权的任务", 900)
 	nodeEstimate := 120
 	_, err = repo.Planning.UpdateRecordPlan(ctx, planningActorForAPITest(t, admin), local.ID, parent.ID, planning.UpdateRecordPlanInput{RecordRevision: viewFixturePlanRootRevision(t, repo, admin, local.ID, parent.ID), SettingsRevision: viewFixturePlanSettingsRevision(t, repo, admin, local.ID, parent.ID),
-		RecordPlanSettings: planningkit.RecordPlanSettings{NodeSchedules: []planningkit.RecordPlanNodeSchedule{{NodeID: "intake",
-			Schedule: planningkit.Schedule{StartDate: workDate, DueDate: workDate, EstimateMinutes: &nodeEstimate}}}},
+		RecordPlanSettings: planningcontract.RecordPlanSettings{NodeSchedules: []planningcontract.RecordPlanNodeSchedule{{NodeID: "intake",
+			Schedule: planningcontract.Schedule{StartDate: workDate, DueDate: workDate, EstimateMinutes: &nodeEstimate}}}},
 	})
 	must(t, err)
-	sources := []viewskit.PanoramaViewSource{{ProjectID: local.ID, TypeID: "delivery"}, {ProjectID: linked.ID, TypeID: "delivery"},
+	sources := []viewscontract.PanoramaViewSource{{ProjectID: local.ID, TypeID: "delivery"}, {ProjectID: linked.ID, TypeID: "delivery"},
 		{ProjectID: external.ID, TypeID: "delivery"}, {ProjectID: projectOnly.ID, TypeID: "delivery"}}
-	view, err := repo.Views.CreatePanoramaView(ctx, viewFixtureActor(t, admin), viewskit.PanoramaViewInput{Name: "人员排期团队筛选", Visibility: "shared", SpaceID: home.ID, Sources: sources})
+	view, err := repo.Views.CreatePanoramaView(ctx, viewFixtureActor(t, admin), viewscontract.PanoramaViewInput{Name: "人员排期团队筛选", Visibility: "shared", SpaceID: home.ID, Sources: sources})
 	must(t, err)
-	query := viewskit.PanoramaMetricQueryInput{Object: "work_item_team_workload", IncludeDirectSubtasks: true, TeamIDs: []string{team.ID},
-		Dimensions: []viewskit.PanoramaMetricDimension{{Kind: "project"}, {Kind: "column", ColumnID: "memberId"}},
-		Measures:   []viewskit.PanoramaMetricMeasure{{ID: "planned", Operation: "sum", ColumnID: "allocatedMinutes"}},
+	query := viewscontract.PanoramaMetricQueryInput{Object: "work_item_team_workload", IncludeDirectSubtasks: true, TeamIDs: []string{team.ID},
+		Dimensions: []viewscontract.PanoramaMetricDimension{{Kind: "project"}, {Kind: "column", ColumnID: "memberId"}},
+		Measures:   []viewscontract.PanoramaMetricMeasure{{ID: "planned", Operation: "sum", ColumnID: "allocatedMinutes"}},
 	}
-	chart, err := repo.Views.CreatePanoramaMetricChart(ctx, viewFixtureActor(t, admin), view.ID, viewskit.MetricChartInput{Display: viewskit.MetricChartDisplay{Type: "table"}, Name: "团队实时计划", Query: query})
+	chart, err := repo.Views.CreatePanoramaMetricChart(ctx, viewFixtureActor(t, admin), view.ID, viewscontract.MetricChartInput{Display: viewscontract.MetricChartDisplay{Type: "table"}, Name: "团队实时计划", Query: query})
 	must(t, err)
 	assertBucket := func(result metricsfixture.PanoramaMetricResult, projectID, memberID string, rows int64, total string) {
 		t.Helper()
@@ -190,7 +190,7 @@ func TestPanoramaPlanningTeamsOnPostgres(t *testing.T) {
 	private.TeamIDs = []string{privateTeam.ID}
 	_, err = repo.Metrics.QueryPanoramaMetrics(ctx, viewFixtureMetricCaller(t, analyst), view.ID, private)
 	requireDomainError(t, err, http.StatusNotFound, "planning_team_unavailable")
-	privateChart, err := repo.Views.CreatePanoramaMetricChart(ctx, viewFixtureActor(t, admin), view.ID, viewskit.MetricChartInput{Display: viewskit.MetricChartDisplay{Type: "table"}, Name: "私有团队图表", Query: private})
+	privateChart, err := repo.Views.CreatePanoramaMetricChart(ctx, viewFixtureActor(t, admin), view.ID, viewscontract.MetricChartInput{Display: viewscontract.MetricChartDisplay{Type: "table"}, Name: "私有团队图表", Query: private})
 	must(t, err)
 	projected, err := repo.Views.PanoramaMetricChart(ctx, viewFixtureActor(t, analyst), view.ID, privateChart.ID)
 	must(t, err)

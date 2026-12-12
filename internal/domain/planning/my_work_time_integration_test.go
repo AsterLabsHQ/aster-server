@@ -4,14 +4,14 @@ import (
 	"net/http"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/definitioncontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/planningfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/planningfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestMyWorkTimeOnPostgres(t *testing.T) {
@@ -63,7 +63,7 @@ func TestMyWorkTimeOnPostgres(t *testing.T) {
 		{ID: "private", Key: "private", Name: "限参与人工作", Visibility: "participants"},
 	}}
 	release := publishPlanTemplate(t, repo, admin, space.ID, config)
-	project := func(name string) definitionkit.Project {
+	project := func(name string) definitioncontract.Project {
 		t.Helper()
 		value, err := repo.Definition.CreateProject(ctx, definitionActorForTest(admin), configmodel.CreateProjectInput{Name: name, SpaceID: space.ID, TemplateID: release.ID, TemplateRevision: release.Revision})
 		must(t, err)
@@ -72,16 +72,16 @@ func TestMyWorkTimeOnPostgres(t *testing.T) {
 		return value
 	}
 	first, second := project("研发一组"), project("研发二组")
-	create := func(projectID, kind, title string, assignees ...string) workitemkit.Record {
+	create := func(projectID, kind, title string, assignees ...string) workitemcontract.Record {
 		t.Helper()
-		value, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), projectID, workitemkit.CreateWorkItemInput{TypeID: kind, Title: title, AssigneeIDs: assignees}, "")
+		value, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), projectID, workitemcontract.CreateWorkItemInput{TypeID: kind, Title: title, AssigneeIDs: assignees}, "")
 		must(t, err)
 		return value
 	}
 	firstItem := create(first.ID, "entry", "第一组事项")
 	secondItem := create(second.ID, "entry", "第二组归档事项")
 	private := create(first.ID, "private", "后来撤权的事项", author.MemberID)
-	log := func(who testworld.Actor, projectID string, record workitemkit.Record, date string, minutes int, key string) planningfixture.WorkTimeEntry {
+	log := func(who testworld.Actor, projectID string, record workitemcontract.Record, date string, minutes int, key string) planningfixture.WorkTimeEntry {
 		t.Helper()
 		value, err := repo.Planning.CreateWorkTimeEntry(ctx, testSubject(who), who.RequestID, projectID, record.ID, planningfixture.CreateWorkTimeEntryInput{
 			WorkDate: date, Minutes: minutes, Description: "条目仅属于登记人",
@@ -91,7 +91,7 @@ func TestMyWorkTimeOnPostgres(t *testing.T) {
 	}
 	const monday, sunday = "2026-12-07", "2026-12-13"
 	wanted := make(map[string]struct{ title, project string })
-	keep := func(entry planningfixture.WorkTimeEntry, record workitemkit.Record, project definitionkit.Project) {
+	keep := func(entry planningfixture.WorkTimeEntry, record workitemcontract.Record, project definitioncontract.Project) {
 		wanted[entry.ID] = struct{ title, project string }{record.Title, project.Name}
 	}
 	keep(log(author, first.ID, firstItem, monday, 120, "monday-first"), firstItem, first)
@@ -105,7 +105,7 @@ func TestMyWorkTimeOnPostgres(t *testing.T) {
 	voided := log(author, first.ID, firstItem, monday, 800, "voided")
 	_, err = repo.Planning.VoidWorkTimeEntry(ctx, testSubject(author), author.RequestID, first.ID, firstItem.ID, voided.ID, voided.Revision)
 	must(t, err)
-	_, err = repo.WorkItems.UpdateRecord(ctx, workItemActor(admin), first.ID, private.ID, workitemkit.UpdateRecordTxInput{Revision: private.Revision, AssigneeIDs: []string{}})
+	_, err = repo.WorkItems.UpdateRecord(ctx, workItemActor(admin), first.ID, private.ID, workitemcontract.UpdateRecordTxInput{Revision: private.Revision, AssigneeIDs: []string{}})
 	must(t, err)
 	_, err = repo.WorkItems.SetRecordArchived(ctx, workItemActor(admin), second.ID, secondItem.ID, lifecycleFixtureRevision(t, repo, admin, second.ID, secondItem.ID), true)
 	must(t, err)

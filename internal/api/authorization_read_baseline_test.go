@@ -9,14 +9,14 @@ import (
 	"time"
 
 	"ones.local/backend/internal/api"
-	"ones.local/backend/internal/definitionkit/configmodel"
-	"ones.local/backend/internal/planningkit"
+	queryworkitem "ones.local/backend/internal/app/query/workitem"
+	"ones.local/backend/internal/contracts/planningcontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/platform/schema"
-	queryworkitem "ones.local/backend/internal/query/workitem"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
 )
 
 type authorizationReadPlan struct {
@@ -71,7 +71,7 @@ func TestAuthorizationReadBaselineOnPostgres(t *testing.T) {
 		configmodel.CreateProjectInput{Name: "Authorization probe", SpaceID: space.ID},
 		configmodel.ProjectDefinition{Types: []configmodel.ProjectWorkItemType{{ID: "probe", Key: "probe", Name: "Probe"}}})
 	must(t, err)
-	_, err = createAPITestRecord(t, workItems, ctx, actor, other.ID, workitemkit.CreateWorkItemInput{TypeID: "probe", Title: "Second source"}, "")
+	_, err = createAPITestRecord(t, workItems, ctx, actor, other.ID, workitemcontract.CreateWorkItemInput{TypeID: "probe", Title: "Second source"}, "")
 	must(t, err)
 
 	for _, scenario := range []struct {
@@ -80,11 +80,11 @@ func TestAuthorizationReadBaselineOnPostgres(t *testing.T) {
 		query    func() error
 	}{
 		{"workspace", "", func() error {
-			_, err := workItems.Workspace(ctx, workitemkit.Actor{Subject: subject}, project)
+			_, err := workItems.Workspace(ctx, workitemcontract.Actor{Subject: subject}, project)
 			return err
 		}},
 		{"detail", "", func() error {
-			_, err := workItems.Record(ctx, workitemkit.Actor{Subject: subject}, project, record.ID)
+			_, err := workItems.Record(ctx, workitemcontract.Actor{Subject: subject}, project, record.ID)
 			return err
 		}},
 		{"list", "WITH selected AS MATERIALIZED", func() error {
@@ -92,7 +92,7 @@ func TestAuthorizationReadBaselineOnPostgres(t *testing.T) {
 			return err
 		}},
 		{"plan", "WITH RECURSIVE plan_tree", func() error {
-			_, err := planning.RecordPlanWithOptions(ctx, planningkit.Actor{Subject: subject}, project, record.ID, planningkit.RecordPlanOptions{CriticalPath: true})
+			_, err := planning.RecordPlanWithOptions(ctx, planningcontract.Actor{Subject: subject}, project, record.ID, planningcontract.RecordPlanOptions{CriticalPath: true})
 			return err
 		}},
 		{"multi_source", "SELECT r.id, r.created_at FROM records r WHERE ", func() error {

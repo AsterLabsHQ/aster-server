@@ -6,14 +6,14 @@ import (
 	"strings"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/planning"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/planningfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/planningfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestRecordPlanSharedDraftPublicationOnPostgres(t *testing.T) {
@@ -40,14 +40,14 @@ func TestRecordPlanSharedDraftPublicationOnPostgres(t *testing.T) {
 	}
 	_, err = repo.Definition.SetProjectMember(ctx, definitionActorForTest(admin), project.ID, reviewAdmin.MemberID, "admin")
 	must(t, err)
-	root, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemkit.CreateWorkItemInput{TypeID: "delivery", Title: "交付计划",
+	root, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemcontract.CreateWorkItemInput{TypeID: "delivery", Title: "交付计划",
 		RoleAssignments: map[string][]string{"lead": {publisher.MemberID}, "developer": {editor.MemberID}}}, "")
 	must(t, err)
 	dates := func(day string) planning.Schedule { return planning.Schedule{StartDate: day, DueDate: day} }
-	createTask := func(title, day string) workitemkit.Record {
+	createTask := func(title, day string) workitemcontract.Record {
 		t.Helper()
 		schedule := dates(day)
-		record, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemkit.CreateWorkItemInput{TypeID: "plan-task", Title: title, OwnerID: root.ID, Schedule: (*workitemkit.Schedule)(&schedule)}, "")
+		record, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemcontract.CreateWorkItemInput{TypeID: "plan-task", Title: title, OwnerID: root.ID, Schedule: (*workitemcontract.Schedule)(&schedule)}, "")
 		must(t, err)
 		return record
 	}
@@ -209,7 +209,7 @@ func TestRecordPlanSharedDraftPublicationOnPostgres(t *testing.T) {
 	must(t, err)
 	newEstimate := dates("2027-01-18")
 	newEstimate.EstimateMinutes = &work
-	_, err = repo.WorkItems.UpdateRecord(ctx, workItemActor(publisher), project.ID, pack.ID, workitemkit.UpdateRecordTxInput{Revision: row(after, task(pack.ID)).RecordRevision, Schedule: (*workitemkit.Schedule)(&newEstimate)})
+	_, err = repo.WorkItems.UpdateRecord(ctx, workItemActor(publisher), project.ID, pack.ID, workitemcontract.UpdateRecordTxInput{Revision: row(after, task(pack.ID)).RecordRevision, Schedule: (*workitemcontract.Schedule)(&newEstimate)})
 	must(t, err)
 	adminStaged := readDraft(admin)
 	_, err = repo.Planning.PreviewRecordPlanDraft(ctx, planningActor(admin), project.ID, root.ID, planning.PreviewRecordPlanDraftInput{Revision: adminStaged.Revision})

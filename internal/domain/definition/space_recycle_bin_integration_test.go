@@ -6,13 +6,13 @@ import (
 	"testing"
 	"time"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/definitionfixture"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/definitionfixture"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestSpaceRecycleBinOnPostgres(t *testing.T) {
@@ -42,7 +42,7 @@ func TestSpaceRecycleBinOnPostgres(t *testing.T) {
 		_, err = repo.Definition.DeleteSpace(ctx, definitionActorForTest(actor), spaceID, input)
 		requireDomainError(t, err, http.StatusNotFound, "space_not_found")
 	}
-	_, err = repo.Definition.SpaceRecycleBin(ctx, definitionActorForTest(testworld.Actor{TenantID: owner.TenantID, AppID: "application"}), definitionfixture.RecordPageQuery(workitemkit.RecordPageQuery{}))
+	_, err = repo.Definition.SpaceRecycleBin(ctx, definitionActorForTest(testworld.Actor{TenantID: owner.TenantID, AppID: "application"}), definitionfixture.RecordPageQuery(workitemcontract.RecordPageQuery{}))
 	requireDomainError(t, err, http.StatusForbidden, "application_operation_forbidden")
 	_, err = repo.Definition.DeleteSpace(ctx, definitionActorForTest(spaceAdmin), spaceID, definitionfixture.DeleteSpaceInput{Revision: 1, ConfirmName: project.Name + " "})
 	requireDomainError(t, err, http.StatusConflict, "space_confirmation_mismatch")
@@ -57,7 +57,7 @@ func TestSpaceRecycleBinOnPostgres(t *testing.T) {
 	must(t, err)
 	parked, err := repo.Definition.DeleteProject(ctx, definitionActorForTest(owner), child.ID, child.LifecycleRevision)
 	must(t, err)
-	item, err := repo.WorkItems.CreateRecord(ctx, workItemActor(owner), project.ID, workitemkit.CreateWorkItemInput{TypeID: "requirement", Title: "保留的工作项"}, "")
+	item, err := repo.WorkItems.CreateRecord(ctx, workItemActor(owner), project.ID, workitemcontract.CreateWorkItemInput{TypeID: "requirement", Title: "保留的工作项"}, "")
 	must(t, err)
 
 	_, err = db.ExecContext(ctx, `CREATE FUNCTION fail_space_recycle_outbox() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -99,19 +99,19 @@ func TestSpaceRecycleBinOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = repo.Definition.DeleteSpace(ctx, definitionActorForTest(tenantAdmin), other.ID, definitionfixture.DeleteSpaceInput{Revision: 1, ConfirmName: other.Name})
 	must(t, err)
-	page, err := repo.Definition.SpaceRecycleBin(ctx, definitionActorForTest(tenantAdmin), definitionfixture.RecordPageQuery(workitemkit.RecordPageQuery{Limit: 1}))
+	page, err := repo.Definition.SpaceRecycleBin(ctx, definitionActorForTest(tenantAdmin), definitionfixture.RecordPageQuery(workitemcontract.RecordPageQuery{Limit: 1}))
 	must(t, err)
 	if len(page.Items) != 1 || page.Items[0].ID != other.ID || page.NextCursor == "" {
 		t.Fatalf("unexpected first recycle bin page: %+v", page)
 	}
-	_, err = repo.Definition.SpaceRecycleBin(ctx, definitionActorForTest(spaceAdmin), definitionfixture.RecordPageQuery(workitemkit.RecordPageQuery{Limit: 1, Cursor: page.NextCursor}))
+	_, err = repo.Definition.SpaceRecycleBin(ctx, definitionActorForTest(spaceAdmin), definitionfixture.RecordPageQuery(workitemcontract.RecordPageQuery{Limit: 1, Cursor: page.NextCursor}))
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
-	page, err = repo.Definition.SpaceRecycleBin(ctx, definitionActorForTest(tenantAdmin), definitionfixture.RecordPageQuery(workitemkit.RecordPageQuery{Limit: 1, Cursor: page.NextCursor}))
+	page, err = repo.Definition.SpaceRecycleBin(ctx, definitionActorForTest(tenantAdmin), definitionfixture.RecordPageQuery(workitemcontract.RecordPageQuery{Limit: 1, Cursor: page.NextCursor}))
 	must(t, err)
 	if len(page.Items) != 1 || page.Items[0].ID != spaceID || page.NextCursor != "" {
 		t.Fatalf("unexpected last recycle bin page: %+v", page)
 	}
-	page, err = repo.Definition.SpaceRecycleBin(ctx, definitionActorForTest(viewer), definitionfixture.RecordPageQuery(workitemkit.RecordPageQuery{}))
+	page, err = repo.Definition.SpaceRecycleBin(ctx, definitionActorForTest(viewer), definitionfixture.RecordPageQuery(workitemcontract.RecordPageQuery{}))
 	must(t, err)
 	if len(page.Items) != 0 {
 		t.Fatalf("ordinary member saw recycle bin data: %+v", page)

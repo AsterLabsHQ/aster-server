@@ -9,18 +9,18 @@ import (
 	"errors"
 	"slices"
 
-	"ones.local/backend/internal/authz"
-	"ones.local/backend/internal/authzsql"
-	"ones.local/backend/internal/definitionkit/configmodel"
-	"ones.local/backend/internal/planningkit"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/contracts/planningcontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/authz"
+	"ones.local/backend/internal/kernel/authzsql"
+	"ones.local/backend/internal/kernel/configmodel"
 )
 
 const (
-	recordTaskNodeChangedEvent           = planningkit.RecordTaskNodeChangedEvent
-	maxListedRecordNodeTasks             = planningkit.MaxListedRecordNodeTasks
-	recordNodeTaskReadPermission         = planningkit.RecordNodeTaskReadPermission
-	recordTaskNodeBindingWritePermission = planningkit.RecordTaskNodeBindingWritePermission
+	recordTaskNodeChangedEvent           = planningcontract.RecordTaskNodeChangedEvent
+	maxListedRecordNodeTasks             = planningcontract.MaxListedRecordNodeTasks
+	recordNodeTaskReadPermission         = planningcontract.RecordNodeTaskReadPermission
+	recordTaskNodeBindingWritePermission = planningcontract.RecordTaskNodeBindingWritePermission
 
 	// The receipt ID identifies the workflow visit without carrying the work-item
 	// revision or exposing earlier changes that preceded a migration.
@@ -61,7 +61,7 @@ func loadRecordTaskNodeBinding(ctx context.Context, access planAccess, parentID,
 		FROM records r
 		JOIN tasks direct_task ON (direct_task.tenant_id,direct_task.project_id,direct_task.owner_id)=(r.tenant_id,r.project_id,r.id)
 		JOIN records task ON (task.tenant_id,task.project_id,task.id)=(direct_task.tenant_id,direct_task.project_id,direct_task.id)
-		LEFT JOIN record_node_task_bindings binding ON `+planningkit.CurrentRecordTaskNodeScopeSQL+` AND binding.task_id=task.id
+		LEFT JOIN record_node_task_bindings binding ON `+planningcontract.CurrentRecordTaskNodeScopeSQL+` AND binding.task_id=task.id
 		WHERE (r.tenant_id,r.project_id,r.id,task.id)=($1,$2,$3,$4)`,
 		access.actor.TenantID(), access.projectID, parentID, taskID).
 		Scan(&state.nodeID, &state.stamp, &state.workflowID, &state.workflowRevision, &state.visitID, &state.parentLifecycle, &state.taskLifecycle)
@@ -93,7 +93,7 @@ func recordNodeTaskNotFound() error {
 	return missing("record_node_task_not_found", "当前流程节点不存在或无法访问")
 }
 
-func validateRecordTaskOwnerNode(ctx context.Context, access planAccess, parent workitemkit.Record, nodeID string, requireUpdate bool) error {
+func validateRecordTaskOwnerNode(ctx context.Context, access planAccess, parent workitemcontract.Record, nodeID string, requireUpdate bool) error {
 	if !configIdentifier.MatchString(nodeID) {
 		return invalid("invalid_task_owner_node", "请选择有效的所属节点")
 	}
@@ -109,7 +109,7 @@ func validateRecordTaskOwnerNode(ctx context.Context, access planAccess, parent 
 		return recordNodeTaskNotFound()
 	}
 	index := slices.IndexFunc(flow.NodeFlow.Nodes, func(node configmodel.ProjectWorkflowNode) bool {
-		return node.ID == nodeID && node.Completion != workitemkit.AutomaticNodeCompletion
+		return node.ID == nodeID && node.Completion != workitemcontract.AutomaticNodeCompletion
 	})
 	if index < 0 {
 		return recordNodeTaskNotFound()
@@ -120,7 +120,7 @@ func validateRecordTaskOwnerNode(ctx context.Context, access planAccess, parent 
 			return recordNodeTaskNotFound()
 		}
 		var explicit []string
-		if workitemkit.EffectiveNodeAssigneeMode(node) != workitemkit.NodeAssigneeModeRoleLinked {
+		if workitemcontract.EffectiveNodeAssigneeMode(node) != workitemcontract.NodeAssigneeModeRoleLinked {
 			sets, err := reader.LoadRecordNodeAssigneeSetsTx(ctx, access.tx, access.actor.TenantID(), access.projectID, parent.ID)
 			if err != nil {
 				return err
@@ -147,7 +147,7 @@ func validateRecordTaskOwnerNode(ctx context.Context, access planAccess, parent 
 	return nil
 }
 
-func requireRecordTaskNodeUpdate(ctx context.Context, access planAccess, record workitemkit.Record) error {
+func requireRecordTaskNodeUpdate(ctx context.Context, access planAccess, record workitemcontract.Record) error {
 	action, err := access.loadRecordActionAccess(ctx, record.ID)
 	if err != nil {
 		return err
@@ -234,7 +234,7 @@ func listRecordNodeTasks(ctx context.Context, access planAccess, recordID, nodeI
 		COALESCE(to_char(task.planned_start_date,'YYYY-MM-DD'),''),COALESCE(to_char(task.planned_due_date,'YYYY-MM-DD'),''),task.estimate_minutes,
 		(SELECT direct_task.node_binding_stamp::text FROM tasks direct_task
 			WHERE (direct_task.tenant_id,direct_task.project_id,direct_task.id)=(task.tenant_id,task.project_id,task.id)),
-		`+recordTaskNodeBindingPinSQL+` FROM records r JOIN record_node_task_bindings binding ON `+planningkit.CurrentRecordTaskNodeScopeSQL+`
+		`+recordTaskNodeBindingPinSQL+` FROM records r JOIN record_node_task_bindings binding ON `+planningcontract.CurrentRecordTaskNodeScopeSQL+`
 	JOIN records task ON (task.tenant_id,task.project_id,task.id)=
 		(binding.tenant_id,binding.project_id,binding.task_id)
 	WHERE (r.tenant_id,r.project_id,r.id,binding.owner_node_id)=($1,$2,$3,$4)
@@ -309,7 +309,7 @@ func (s *Service) GetRecordTaskNodeBinding(ctx context.Context, actor Actor, pro
 
 // SetRecordTaskNode moves or detaches a direct child task's owning workflow node under CAS.
 func (s *Service) SetRecordTaskNode(ctx context.Context, actor Actor, projectID, recordID, taskID string, input SetRecordTaskNodeInput) (RecordTaskNodeBinding, error) {
-	ctx = planningkit.WithWriter(ctx, s.Writer())
+	ctx = planningcontract.WithWriter(ctx, s.Writer())
 	if !input.BindingRevision.Valid() {
 		return RecordTaskNodeBinding{}, invalid("invalid_revision", "须提供任务节点归属的当前修订")
 	}
@@ -414,7 +414,7 @@ func saveRecordTaskNodeBinding(ctx context.Context, access planAccess, recordID,
 	}
 	_, err := tx.ExecContext(ctx, `INSERT INTO record_node_task_bindings
 		(tenant_id,project_id,task_id,owner_id,owner_type_id,owner_flow_revision,owner_flow_key,owner_workflow_epoch,owner_node_id)
-		SELECT r.tenant_id,r.project_id,t.id,r.id,r.type_id,r.flow_config_revision,r.flow_key,`+planningkit.RecordWorkflowEpochForRecordSQL+`,$5
+		SELECT r.tenant_id,r.project_id,t.id,r.id,r.type_id,r.flow_config_revision,r.flow_key,`+planningcontract.RecordWorkflowEpochForRecordSQL+`,$5
 		FROM records r JOIN records t ON (t.tenant_id,t.project_id,t.id)=(r.tenant_id,r.project_id,$4)
 		WHERE (r.tenant_id,r.project_id,r.id)=($1,$2,$3)
 		ON CONFLICT (tenant_id,project_id,task_id) DO UPDATE SET owner_flow_revision=EXCLUDED.owner_flow_revision,
@@ -429,7 +429,7 @@ func saveRecordTaskNodeBinding(ctx context.Context, access planAccess, recordID,
 func appendRecordTaskNodeChanged(ctx context.Context, access planAccess, recordID, taskID string, taskRevision int64, before, after string) error {
 	var workflowID string
 	var workflowRevision, workflowEpoch int64
-	if err := access.tx.QueryRowContext(ctx, `SELECT r.flow_key,r.flow_config_revision,`+planningkit.RecordWorkflowEpochForRecordSQL+`
+	if err := access.tx.QueryRowContext(ctx, `SELECT r.flow_key,r.flow_config_revision,`+planningcontract.RecordWorkflowEpochForRecordSQL+`
 		FROM records r WHERE (r.tenant_id,r.project_id,r.id)=($1,$2,$3)`, access.tenantID(), access.projectID, recordID).
 		Scan(&workflowID, &workflowRevision, &workflowEpoch); err != nil {
 		return err

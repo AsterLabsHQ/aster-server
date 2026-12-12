@@ -6,9 +6,9 @@ import (
 	"errors"
 	"time"
 
-	"ones.local/backend/internal/authz"
-	"ones.local/backend/internal/authzsql"
-	"ones.local/backend/internal/notificationkit"
+	"ones.local/backend/internal/contracts/notificationcontract"
+	"ones.local/backend/internal/kernel/authz"
+	"ones.local/backend/internal/kernel/authzsql"
 )
 
 func memberMetricDigestURL(notificationID string) string {
@@ -51,7 +51,7 @@ func (s *Service) MemberMetricDigest(ctx context.Context, actor authz.Subject, n
 	if err != nil {
 		return NotificationContent{}, err
 	}
-	content, err := s.collaborators.Inbox.RenderMetricDigest(ctx, tx, actor, title, raw, scheduledFor, notificationkit.MetricDigestBaseURL(workItemTemplate))
+	content, err := s.collaborators.Inbox.RenderMetricDigest(ctx, tx, actor, title, raw, scheduledFor, notificationcontract.MetricDigestBaseURL(workItemTemplate))
 	if err != nil {
 		return NotificationContent{}, err
 	}

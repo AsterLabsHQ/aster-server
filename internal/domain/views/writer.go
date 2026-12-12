@@ -6,7 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 
-	"ones.local/backend/internal/viewskit"
+	"ones.local/backend/internal/contracts/viewscontract"
 )
 
 type viewsWriter struct{}
@@ -14,7 +14,7 @@ type viewsWriter struct{}
 // Writer returns the transaction-bound viewskit.Writer implementation that
 // handles definition-publication writes to project_views and
 // project_type_detail_chart_ids inside legacy store transactions.
-func Writer() viewskit.Writer {
+func Writer() viewscontract.Writer {
 	return viewsWriter{}
 }
 

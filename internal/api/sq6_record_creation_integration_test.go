@@ -7,12 +7,12 @@ import (
 	"testing"
 	"time"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestSQ6ConcurrentRecordCreationWaitsOnItsSeriesAndReceiptOnPostgres(t *testing.T) {
@@ -49,8 +49,8 @@ func TestSQ6ConcurrentRecordCreationWaitsOnItsSeriesAndReceiptOnPostgres(t *test
 			must(t, tx.QueryRowContext(ctx, `SELECT pg_backend_pid() FROM project_record_number_series
 				WHERE (tenant_id,project_id,id)=($1,$2,'defects') FOR NO KEY UPDATE`, actor.TenantID, project.ID).Scan(&holder))
 
-			input := workitemkit.CreateWorkItemInput{TypeID: "bug", Title: tc.name, TaskTemplate: &workitemkit.CreateRecordTaskTemplateInput{Skip: true}}
-			var first, duplicate workitemkit.Record
+			input := workitemcontract.CreateWorkItemInput{TypeID: "bug", Title: tc.name, TaskTemplate: &workitemcontract.CreateRecordTaskTemplateInput{Skip: true}}
+			var first, duplicate workitemcontract.Record
 			created := runOrdinaryCommand(func() error {
 				var createErr error
 				first, createErr = createAPITestRecord(t, world.WorkItems, ctx, actor, project.ID, input, tc.key)
@@ -69,7 +69,7 @@ func TestSQ6ConcurrentRecordCreationWaitsOnItsSeriesAndReceiptOnPostgres(t *test
 			})
 			pgfixture.WaitForBlockedStatement(t, ctx, db, creator, "work_item_create_receipt", replayed)
 
-			var sameSeries workitemkit.Record
+			var sameSeries workitemcontract.Record
 			var sameSeriesDone <-chan error
 			if tc.samePayload {
 				sameSeriesInput := input
@@ -81,11 +81,11 @@ func TestSQ6ConcurrentRecordCreationWaitsOnItsSeriesAndReceiptOnPostgres(t *test
 				})
 				pgfixture.WaitForBlockedStatement(t, ctx, db, creator, "UPDATE project_record_number_series", sameSeriesDone)
 
-				var unrelated workitemkit.Record
+				var unrelated workitemcontract.Record
 				must(t, awaitOrdinaryCommand(t, ctx, runOrdinaryCommand(func() error {
 					var createErr error
 					unrelated, createErr = createAPITestRecord(t, world.WorkItems, ctx, actor, project.ID,
-						workitemkit.CreateWorkItemInput{TypeID: "requirement", Title: "独立编号序列", TaskTemplate: input.TaskTemplate}, "independent-create")
+						workitemcontract.CreateWorkItemInput{TypeID: "requirement", Title: "独立编号序列", TaskTemplate: input.TaskTemplate}, "independent-create")
 					return createErr
 				})))
 				if unrelated.DisplayCode != "REQ-1" {
@@ -148,12 +148,12 @@ func TestSQ6ConcurrentRecordCreationWaitsOnItsSeriesAndReceiptOnPostgres(t *test
 		must(t, barrier.QueryRowContext(ctx, `SELECT pg_backend_pid() FROM projects
 			WHERE (tenant_id,id)=($1,$2) FOR SHARE`, actor.TenantID, project.ID).Scan(&holder))
 
-		createWithRoles := func(title string, out *workitemkit.Record) <-chan error {
+		createWithRoles := func(title string, out *workitemcontract.Record) <-chan error {
 			return runOrdinaryCommand(func() error {
 				var createErr error
-				*out, createErr = createAPITestRecord(t, world.WorkItems, ctx, actor, project.ID, workitemkit.CreateWorkItemInput{
+				*out, createErr = createAPITestRecord(t, world.WorkItems, ctx, actor, project.ID, workitemcontract.CreateWorkItemInput{
 					TypeID: "requirement", WorkflowID: "requirement-node-flow", Title: title,
-					TaskTemplate: &workitemkit.CreateRecordTaskTemplateInput{Skip: true},
+					TaskTemplate: &workitemcontract.CreateRecordTaskTemplateInput{Skip: true},
 					RoleAssignments: map[string][]string{
 						"requirement-planner": {actor.MemberID},
 					},
@@ -161,7 +161,7 @@ func TestSQ6ConcurrentRecordCreationWaitsOnItsSeriesAndReceiptOnPostgres(t *test
 				return createErr
 			})
 		}
-		var first, second workitemkit.Record
+		var first, second workitemcontract.Record
 		firstDone := createWithRoles("第一条显式角色工作项", &first)
 		firstPID := pgfixture.WaitForBlockedStatement(t, ctx, db, holder, "FOR UPDATE OF p, m", firstDone)
 		secondDone := createWithRoles("第二条显式角色工作项", &second)
@@ -173,7 +173,7 @@ func TestSQ6ConcurrentRecordCreationWaitsOnItsSeriesAndReceiptOnPostgres(t *test
 		if first.ID == "" || second.ID == "" || first.ID == second.ID {
 			t.Fatalf("expected two committed work items, got %q and %q", first.ID, second.ID)
 		}
-		for _, record := range []workitemkit.Record{first, second} {
+		for _, record := range []workitemcontract.Record{first, second} {
 			if !slices.Equal(record.RoleAssignments["requirement-planner"], []string{actor.MemberID}) {
 				t.Fatalf("work item %s lost its explicit workflow role: %v", record.ID, record.RoleAssignments)
 			}
@@ -201,11 +201,11 @@ func TestSQ6ConcurrentRecordCreationWaitsOnItsSeriesAndReceiptOnPostgres(t *test
 		var holder int
 		must(t, tx.QueryRowContext(ctx, `SELECT pg_backend_pid() FROM projects
 			WHERE (tenant_id,id)=($1,$2) FOR SHARE`, actor.TenantID, project.ID).Scan(&holder))
-		var created workitemkit.Record
+		var created workitemcontract.Record
 		done := runOrdinaryCommand(func() error {
 			var createErr error
 			created, createErr = createAPITestRecord(t, world.WorkItems, ctx, actor, project.ID,
-				workitemkit.CreateWorkItemInput{TypeID: "requirement", Title: "创建并套用默认任务模板"}, "auto-task-template")
+				workitemcontract.CreateWorkItemInput{TypeID: "requirement", Title: "创建并套用默认任务模板"}, "auto-task-template")
 			return createErr
 		})
 		pgfixture.WaitForBlockedStatement(t, ctx, db, holder, "FOR UPDATE OF p, m", done)

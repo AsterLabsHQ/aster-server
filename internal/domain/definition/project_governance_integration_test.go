@@ -12,20 +12,20 @@ import (
 	"testing"
 	"time"
 
-	"ones.local/backend/internal/authz"
-	"ones.local/backend/internal/definitionkit"
+	"ones.local/backend/internal/contracts/definitioncontract"
 	"ones.local/backend/internal/domain/definition"
+	"ones.local/backend/internal/kernel/authz"
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/platform/errs"
 	platformid "ones.local/backend/internal/platform/id"
-	"ones.local/backend/internal/testworld/searchfixture"
-	"ones.local/backend/internal/testworld/viewsfixture"
+	"ones.local/backend/internal/tools/testworld/searchfixture"
+	"ones.local/backend/internal/tools/testworld/viewsfixture"
 )
 
 type recordedProjectEvent struct {
 	projectID string
 	eventType string
-	resource  definitionkit.SpaceEventResource
+	resource  definitioncontract.SpaceEventResource
 }
 
 type recordingWorkItemCleanup struct {
@@ -78,7 +78,7 @@ func TestDefinitionProjectGovernanceOnPostgres(t *testing.T) {
 		platformdb.NewTxManager(db),
 		definition.WithSearchWriter(searchfixture.Writer()),
 		definition.WithViewsWriter(viewsfixture.Writer()),
-		definition.WithProjectEventAppender(func(ctx context.Context, tx *sql.Tx, actor definition.Actor, projectID, eventType string, resource definitionkit.SpaceEventResource, data any) error {
+		definition.WithProjectEventAppender(func(ctx context.Context, tx *sql.Tx, actor definition.Actor, projectID, eventType string, resource definitioncontract.SpaceEventResource, data any) error {
 			events = append(events, recordedProjectEvent{projectID: projectID, eventType: eventType, resource: resource})
 			id, err := platformid.NewString()
 			if err != nil {

@@ -6,9 +6,9 @@ import (
 	"strings"
 	"testing"
 
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/planning"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
 )
 
 func TestAuthorizationPlanDraftHTTPEditorNoninterferenceOnPostgres(t *testing.T) {
@@ -17,7 +17,7 @@ func TestAuthorizationPlanDraftHTTPEditorNoninterferenceOnPostgres(t *testing.T)
 	path := "/open/v1/projects/" + world.project.ID + "/records/" + root.ID + "/plan/draft"
 	createTask := func(kind, title string) string {
 		t.Helper()
-		task := authzWorldResult(createAPITestRecord(world.http.t, world.workItems, world.ctx, world.admin, world.project.ID, workitemkit.CreateWorkItemInput{
+		task := authzWorldResult(createAPITestRecord(world.http.t, world.workItems, world.ctx, world.admin, world.project.ID, workitemcontract.CreateWorkItemInput{
 			TypeID: kind, Title: title, OwnerID: root.ID,
 		}, "")).require(t)
 		return "record:" + task.ID

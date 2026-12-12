@@ -8,9 +8,9 @@ import (
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 
-	"ones.local/backend/internal/authz"
+	"ones.local/backend/internal/contracts/planningcontract"
 	domainplanning "ones.local/backend/internal/domain/planning"
-	"ones.local/backend/internal/planningkit"
+	"ones.local/backend/internal/kernel/authz"
 )
 
 // RecordPlanDateRulesRoute returns the plan date-rules override route.
@@ -25,7 +25,7 @@ func (h *Handler) RecordPlanDateRulesRoute() ActorRoute {
 	}
 }
 
-func (h *Handler) updateRecordPlanDateRules(ctx kratoshttp.Context, actor planningkit.Actor) error {
+func (h *Handler) updateRecordPlanDateRules(ctx kratoshttp.Context, actor planningcontract.Actor) error {
 	vars := ctx.Vars()
 	projectID, recordID := vars.Get("projectId"), vars.Get("recordId")
 	if !validIdentifier(projectID) || !validIdentifier(recordID) {
@@ -57,9 +57,9 @@ func validateRecordPlanDateRulesJSON(raw []byte) error {
 		return err
 	}
 	var input struct {
-		RecordRevision *planningkit.WorkItemRevision     `json:"recordRevision"`
-		Revision       *planningkit.PlanSettingsRevision `json:"revision"`
-		Rules          json.RawMessage                   `json:"rules"`
+		RecordRevision *planningcontract.WorkItemRevision     `json:"recordRevision"`
+		Revision       *planningcontract.PlanSettingsRevision `json:"revision"`
+		Rules          json.RawMessage                        `json:"rules"`
 	}
 	if err := json.Unmarshal(raw, &input); err != nil {
 		return err
@@ -74,7 +74,7 @@ func validateRecordPlanDateRulesJSON(raw []byte) error {
 		if err := validateObjectProperties(raw, "sourceRowId", "sourceDate", "targetRowId", "targetDate", "offsetWorkdays"); err != nil {
 			return err
 		}
-		var rule planningkit.RecordPlanDateRule
+		var rule planningcontract.RecordPlanDateRule
 		if json.Unmarshal(raw, &rule) != nil || !ValidPlanActivityID(rule.SourceRowID) || !ValidPlanActivityID(rule.TargetRowID) ||
 			rule.SourceRowID == rule.TargetRowID || (rule.SourceDate != "start" && rule.SourceDate != "finish") ||
 			(rule.TargetDate != "start" && rule.TargetDate != "finish") || rule.OffsetWorkdays < -366 || rule.OffsetWorkdays > 366 {

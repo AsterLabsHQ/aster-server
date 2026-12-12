@@ -3,11 +3,11 @@ package notification
 import (
 	"context"
 	"database/sql"
-	"ones.local/backend/internal/notificationkit"
+	"ones.local/backend/internal/contracts/notificationcontract"
 )
 
 // WriteAutomationNotificationsTx appends inbox receipts using the caller-owned successful run.
-func WriteAutomationNotificationsTx(ctx context.Context, tx *sql.Tx, input notificationkit.AutomationInboxWrite) error {
+func WriteAutomationNotificationsTx(ctx context.Context, tx *sql.Tx, input notificationcontract.AutomationInboxWrite) error {
 	notificationIDs, actionSeeds, err := newMemberNotificationAddresses(len(input.Recipients), input.NodeID != "")
 	if err != nil {
 		return err

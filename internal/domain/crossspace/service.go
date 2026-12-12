@@ -4,15 +4,15 @@ package crossspace
 import (
 	"database/sql"
 
-	"ones.local/backend/internal/crossspacekit"
+	"ones.local/backend/internal/contracts/crossspacecontract"
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/platform/errs"
 )
 
 type (
-	actor         = crossspacekit.Actor
+	actor         = crossspacecontract.Actor
 	scanner       = platformdb.RowScanner
-	Collaborators = crossspacekit.Collaborators
+	Collaborators = crossspacecontract.Collaborators
 )
 
 type Service struct {

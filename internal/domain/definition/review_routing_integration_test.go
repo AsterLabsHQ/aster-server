@@ -5,13 +5,13 @@ import (
 	"net/http"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configengine"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configengine"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 // reviewRoutingConfiguration routes a failed review to rework and gates it on the API element's
@@ -109,14 +109,14 @@ func TestReviewConclusionRoutingAndElementGateOnPostgres(t *testing.T) {
 	}
 	act := func(id, nodeID, conclusionID string) error {
 		flow := nodeFlow(id)
-		_, err := repo.Nodes.ActOnRecordNode(ctx, workItemActor(admin), project.ID, id, nodeID, workitemkit.RecordNodeActionInput{Revision: nodeActionFixtureRevision(t, repo.Nodes, admin, project.ID, id, nodeID),
+		_, err := repo.Nodes.ActOnRecordNode(ctx, workItemActor(admin), project.ID, id, nodeID, workitemcontract.RecordNodeActionInput{Revision: nodeActionFixtureRevision(t, repo.Nodes, admin, project.ID, id, nodeID),
 			Attempt: requireNodeState(t, flow, nodeID, "active").Attempt, Action: "confirm", ConclusionID: conclusionID})
 		return err
 	}
 	// requirement creates a review whose API element has already concluded with elementConclusion.
-	requirement := func(title, elementConclusion string) workitemkit.Record {
+	requirement := func(title, elementConclusion string) workitemcontract.Record {
 		t.Helper()
-		item, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemkit.CreateWorkItemInput{TypeID: "requirement", Title: title,
+		item, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemcontract.CreateWorkItemInput{TypeID: "requirement", Title: title,
 			Values:          map[string]json.RawMessage{"highload": json.RawMessage("false")},
 			RoleAssignments: map[string][]string{"pm": {admin.MemberID}}}, "")
 		must(t, err)
@@ -132,7 +132,7 @@ func TestReviewConclusionRoutingAndElementGateOnPostgres(t *testing.T) {
 				}
 				record, err := repo.WorkItems.Record(ctx, workItemActor(admin), project.ID, element.RecordID)
 				must(t, err)
-				_, err = repo.WorkItems.UpdateRecord(ctx, workItemActor(admin), project.ID, record.ID, workitemkit.UpdateRecordTxInput{Revision: record.Revision,
+				_, err = repo.WorkItems.UpdateRecord(ctx, workItemActor(admin), project.ID, record.ID, workitemcontract.UpdateRecordTxInput{Revision: record.Revision,
 					RoleAssignments: map[string][]string{"owner": {admin.MemberID}}})
 				must(t, err)
 				must(t, act(record.ID, "decide", elementConclusion))
@@ -141,7 +141,7 @@ func TestReviewConclusionRoutingAndElementGateOnPostgres(t *testing.T) {
 			}
 		}
 		t.Fatalf("API element missing from review plan: %+v", plan.Rows)
-		return workitemkit.Record{}
+		return workitemcontract.Record{}
 	}
 
 	// A completed element whose decision failed keeps the review open even though it is done and

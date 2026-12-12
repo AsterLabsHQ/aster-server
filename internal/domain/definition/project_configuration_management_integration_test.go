@@ -7,12 +7,12 @@ import (
 	"slices"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestProjectConfigurationAndMigrationManagersOnPostgres(t *testing.T) {
@@ -46,7 +46,7 @@ func TestProjectConfigurationAndMigrationManagersOnPostgres(t *testing.T) {
 	if len(release.Configuration.Types) != 2 {
 		t.Fatal("space administrator could not manage this project's own definition")
 	}
-	private, err := repo.WorkItems.CreateRecord(ctx, workItemActor(projectAdmin), project.ID, workitemkit.CreateWorkItemInput{Title: "仅参与人可见", TypeID: "requirement"}, "")
+	private, err := repo.WorkItems.CreateRecord(ctx, workItemActor(projectAdmin), project.ID, workitemcontract.CreateWorkItemInput{Title: "仅参与人可见", TypeID: "requirement"}, "")
 	must(t, err)
 
 	for _, membership := range []string{"none", "viewer", "editor"} {
@@ -57,17 +57,17 @@ func TestProjectConfigurationAndMigrationManagersOnPostgres(t *testing.T) {
 			}
 			_, err := repo.WorkItems.Record(ctx, workItemActor(spaceAdmin), project.ID, private.ID)
 			requireStatus(t, err, http.StatusNotFound)
-			public, err := repo.WorkItems.CreateRecord(ctx, workItemActor(projectAdmin), project.ID, workitemkit.CreateWorkItemInput{
+			public, err := repo.WorkItems.CreateRecord(ctx, workItemActor(projectAdmin), project.ID, workitemcontract.CreateWorkItemInput{
 				Title: "可升级的缺陷", TypeID: "bug",
 				RoleAssignments: map[string][]string{"developer": {projectAdmin.MemberID}},
 				Values:          map[string]json.RawMessage{"evidence": json.RawMessage(`"隐藏内容"`)},
 			}, "")
 			must(t, err)
-			input := workitemkit.RecordWorkflowMigrationInput{
+			input := workitemcontract.RecordWorkflowMigrationInput{
 				ExpectedConfigRevision: config.Revision,
-				Records: []workitemkit.RecordWorkflowMigrationRecordInput{{
+				Records: []workitemcontract.RecordWorkflowMigrationRecordInput{{
 					RecordID: public.ID, TargetWorkflowID: "hotfix",
-					RoleMappings: []workitemkit.RecordWorkflowMigrationRoleMapping{{SourceRoleID: "developer", TargetRoleID: "qa"}},
+					RoleMappings: []workitemcontract.RecordWorkflowMigrationRoleMapping{{SourceRoleID: "developer", TargetRoleID: "qa"}},
 				}},
 			}
 			discovery, err := repo.WorkItems.PreviewRecordWorkflowMigration(ctx, workItemActor(spaceAdmin), project.ID, input)
@@ -91,7 +91,7 @@ func TestProjectConfigurationAndMigrationManagersOnPostgres(t *testing.T) {
 
 			ownerRevision := currentWorkItemRevision(t, repo, projectAdmin, project.ID, public.ID)
 			title := "对空间管理员可见的标题更新"
-			_, err = repo.WorkItems.UpdateWorkItem(ctx, workItemActor(projectAdmin), project.ID, public.ID, workitemkit.UpdateWorkItemInput{
+			_, err = repo.WorkItems.UpdateWorkItem(ctx, workItemActor(projectAdmin), project.ID, public.ID, workitemcontract.UpdateWorkItemInput{
 				Revision: ownerRevision, Title: &title,
 			})
 			must(t, err)
@@ -114,7 +114,7 @@ func TestProjectConfigurationAndMigrationManagersOnPostgres(t *testing.T) {
 				t.Fatalf("refresh did not produce an applicable migration: %+v", preview)
 			}
 			withPrivate := input
-			withPrivate.Records = append(slices.Clone(input.Records), workitemkit.RecordWorkflowMigrationRecordInput{
+			withPrivate.Records = append(slices.Clone(input.Records), workitemcontract.RecordWorkflowMigrationRecordInput{
 				RecordID: private.ID, ExpectedRevision: currentWorkItemRevision(t, repo, projectAdmin, project.ID, private.ID),
 			})
 			blocked, err := repo.WorkItems.PreviewRecordWorkflowMigration(ctx, workItemActor(spaceAdmin), project.ID, withPrivate)
@@ -125,7 +125,7 @@ func TestProjectConfigurationAndMigrationManagersOnPostgres(t *testing.T) {
 				t.Fatalf("preview leaked or authorized the restricted work item: %+v", blocked)
 			}
 			ownerRevision = currentWorkItemRevision(t, repo, projectAdmin, project.ID, public.ID)
-			hiddenEdit, err := repo.WorkItems.UpdateWorkItem(ctx, workItemActor(projectAdmin), project.ID, public.ID, workitemkit.UpdateWorkItemInput{
+			hiddenEdit, err := repo.WorkItems.UpdateWorkItem(ctx, workItemActor(projectAdmin), project.ID, public.ID, workitemcontract.UpdateWorkItemInput{
 				Revision: ownerRevision,
 				Values:   map[string]json.RawMessage{"evidence": json.RawMessage(`"修改后仍隐藏"`)},
 			})

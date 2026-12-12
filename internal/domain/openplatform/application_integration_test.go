@@ -9,12 +9,12 @@ import (
 	"testing"
 	"time"
 
-	"ones.local/backend/internal/authz"
 	"ones.local/backend/internal/domain/openplatform"
+	"ones.local/backend/internal/kernel/authz"
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/platform/errs"
 	platformid "ones.local/backend/internal/platform/id"
-	"ones.local/backend/internal/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
 )
 
 func TestMain(m *testing.M) {

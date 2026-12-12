@@ -5,8 +5,8 @@ import (
 	"database/sql"
 	"encoding/json"
 
-	"ones.local/backend/internal/authzsql"
-	"ones.local/backend/internal/crossspacekit"
+	"ones.local/backend/internal/contracts/crossspacecontract"
+	"ones.local/backend/internal/kernel/authzsql"
 	platformdb "ones.local/backend/internal/platform/db"
 )
 
@@ -88,9 +88,9 @@ const candidateScopeSQL = `) END)
 const candidateScopeEnd = `)), false))
 	AND `
 
-func (s *Service) crossSpaceCandidateItems(ctx context.Context, tx *sql.Tx, actor actor, anchor crossspacekit.LinkRecord, relationID string,
-	target CrossSpaceRelationEndpoint, search string, position crossspacekit.CursorPosition, limit int, scope string, requireEditor bool,
-	excludeLinkedDirection string, filter *crossspacekit.CrossSpaceRelatedViewFilter) (CrossSpaceCandidatePage, error) {
+func (s *Service) crossSpaceCandidateItems(ctx context.Context, tx *sql.Tx, actor actor, anchor crossspacecontract.LinkRecord, relationID string,
+	target CrossSpaceRelationEndpoint, search string, position crossspacecontract.CursorPosition, limit int, scope string, requireEditor bool,
+	excludeLinkedDirection string, filter *crossspacecontract.CrossSpaceRelatedViewFilter) (CrossSpaceCandidatePage, error) {
 	workflowIDs := target.WorkflowIDs
 	if workflowIDs == nil {
 		workflowIDs = []string{}
@@ -132,13 +132,13 @@ func (s *Service) crossSpaceCandidateItems(ctx context.Context, tx *sql.Tx, acto
 	page := CrossSpaceCandidatePage{Items: items[:min(len(items), limit)]}
 	if len(items) > limit {
 		last := items[limit-1]
-		page.NextCursor = crossspacekit.EncodeCursor(scope, last.ProjectID, last.ID)
+		page.NextCursor = crossspacecontract.EncodeCursor(scope, last.ProjectID, last.ID)
 	}
 	return page, nil
 }
 
-func scanCrossSpaceLinkCandidate(row platformdb.RowScanner) (crossspacekit.CrossSpaceRecordEndpoint, error) {
-	var record crossspacekit.CrossSpaceRecordEndpoint
+func scanCrossSpaceLinkCandidate(row platformdb.RowScanner) (crossspacecontract.CrossSpaceRecordEndpoint, error) {
+	var record crossspacecontract.CrossSpaceRecordEndpoint
 	var paths []byte
 	if err := row.Scan(&record.ID, &record.TypeID, &record.Title, &record.Status, &record.Revision,
 		&record.ProjectID, &record.ProjectName, &record.SpaceID, &paths); err != nil {

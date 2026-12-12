@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"ones.local/backend/internal/authz"
 	domainworkitem "ones.local/backend/internal/domain/workitem"
+	"ones.local/backend/internal/kernel/authz"
 	"ones.local/backend/internal/platform/errs"
 )
 

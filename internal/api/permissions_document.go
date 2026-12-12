@@ -6,7 +6,7 @@ import (
 	"slices"
 	"strings"
 
-	"ones.local/backend/internal/authz"
+	"ones.local/backend/internal/kernel/authz"
 )
 
 //go:generate go run -mod=readonly ../../cmd/permission-docs -out ../../api/permissions.md

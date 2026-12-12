@@ -13,9 +13,9 @@ import (
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 
-	"ones.local/backend/internal/authz"
+	queryviews "ones.local/backend/internal/app/query/views"
+	"ones.local/backend/internal/kernel/authz"
 	"ones.local/backend/internal/platform/errs"
-	queryviews "ones.local/backend/internal/query/views"
 )
 
 type stubViewsReader struct {

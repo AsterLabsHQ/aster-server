@@ -10,8 +10,8 @@ import (
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 
-	"ones.local/backend/internal/authz"
-	"ones.local/backend/internal/crossspacekit"
+	"ones.local/backend/internal/contracts/crossspacecontract"
+	"ones.local/backend/internal/kernel/authz"
 )
 
 func (h *Handler) crossSpaceRelations(ctx kratoshttp.Context, subject authz.Subject, requestID string) error {
@@ -20,15 +20,15 @@ func (h *Handler) crossSpaceRelations(ctx kratoshttp.Context, subject authz.Subj
 		return h.handleError(ctx, requestID, err)
 	}
 	if items == nil {
-		items = []crossspacekit.CrossSpaceRelation{}
+		items = []crossspacecontract.CrossSpaceRelation{}
 	}
 	return ctx.JSON(http.StatusOK, struct {
-		Items []crossspacekit.CrossSpaceRelation `json:"items"`
+		Items []crossspacecontract.CrossSpaceRelation `json:"items"`
 	}{Items: items})
 }
 
 func (h *Handler) createCrossSpaceRelation(ctx kratoshttp.Context, subject authz.Subject, requestID string) error {
-	input, ok := readJSON[crossspacekit.CreateCrossSpaceRelationInput](h, ctx, h.hooks.JSONBodyLimit, h.hooks.Validation.validateCrossSpaceRelationJSON)
+	input, ok := readJSON[crossspacecontract.CreateCrossSpaceRelationInput](h, ctx, h.hooks.JSONBodyLimit, h.hooks.Validation.validateCrossSpaceRelationJSON)
 	if !ok {
 		return nil
 	}
@@ -78,7 +78,7 @@ func (h *Handler) revokeCrossSpaceRelation(ctx kratoshttp.Context, subject authz
 }
 
 func (h *Handler) transitionCrossSpaceRelation(ctx kratoshttp.Context, subject authz.Subject, requestID string,
-	transition func(context.Context, authz.Subject, string, string, string, int64) (crossspacekit.CrossSpaceRelation, error)) error {
+	transition func(context.Context, authz.Subject, string, string, string, int64) (crossspacecontract.CrossSpaceRelation, error)) error {
 	input, ok := readJSON[struct {
 		ExpectedRevision int64 `json:"expectedRevision"`
 	}](h, ctx, h.hooks.JSONBodyLimit, func(raw []byte) error {
@@ -98,11 +98,11 @@ func (h *Handler) transitionCrossSpaceRelation(ctx kratoshttp.Context, subject a
 	return ctx.JSON(http.StatusOK, relation)
 }
 
-func (h *Handler) crossSpaceRecordQuery(ctx kratoshttp.Context, candidates bool) (url.Values, crossspacekit.CrossSpaceLinkQueryInput, bool) {
+func (h *Handler) crossSpaceRecordQuery(ctx kratoshttp.Context, candidates bool) (url.Values, crossspacecontract.CrossSpaceLinkQueryInput, bool) {
 	values, err := url.ParseQuery(ctx.Request().URL.RawQuery)
 	if err != nil {
 		_ = h.writeError(ctx, http.StatusBadRequest, "invalid_query", "supply valid query parameters")
-		return nil, crossspacekit.CrossSpaceLinkQueryInput{}, false
+		return nil, crossspacecontract.CrossSpaceLinkQueryInput{}, false
 	}
 	for key, entries := range values {
 		if key == "limit" || key == "cursor" {
@@ -112,10 +112,10 @@ func (h *Handler) crossSpaceRecordQuery(ctx kratoshttp.Context, candidates bool)
 			continue
 		}
 		_ = h.writeError(ctx, http.StatusBadRequest, "invalid_query", "unknown or repeated cross-space link query parameter")
-		return nil, crossspacekit.CrossSpaceLinkQueryInput{}, false
+		return nil, crossspacecontract.CrossSpaceLinkQueryInput{}, false
 	}
 	pagination, ok := h.hooks.ReadPage(ctx, values, 1024)
-	return values, crossspacekit.CrossSpaceLinkQueryInput{Limit: pagination.Limit, Cursor: pagination.Cursor,
+	return values, crossspacecontract.CrossSpaceLinkQueryInput{Limit: pagination.Limit, Cursor: pagination.Cursor,
 		ViewID: values.Get("viewId"), SourceID: values.Get("sourceId")}, ok
 }
 
@@ -147,14 +147,14 @@ func (h *Handler) listCrossSpaceLinkCandidates(ctx kratoshttp.Context, subject a
 		if !h.hooks.ValidViewSource(query) {
 			return h.writeError(ctx, http.StatusBadRequest, "invalid_view_id", "supply a valid viewId and sourceId")
 		}
-	} else if !crossspacekit.ValidIdentifier(query.Get("relationId")) {
+	} else if !crossspacecontract.ValidIdentifier(query.Get("relationId")) {
 		return h.writeError(ctx, http.StatusBadRequest, "invalid_relation_id", "supply a valid relationId")
 	}
 	adjustable, ok := h.hooks.ReadAdjustable(ctx, query)
 	if !ok {
 		return nil
 	}
-	input := crossspacekit.CrossSpaceCandidateQueryInput{RelationID: query.Get("relationId"), ViewID: paging.ViewID, SourceID: paging.SourceID, Search: query.Get("search"),
+	input := crossspacecontract.CrossSpaceCandidateQueryInput{RelationID: query.Get("relationId"), ViewID: paging.ViewID, SourceID: paging.SourceID, Search: query.Get("search"),
 		Adjustable: adjustable, Limit: paging.Limit, Cursor: paging.Cursor}
 	vars := ctx.Vars()
 	result, err := h.service.ListCrossSpaceLinkCandidates(ctx, subject, requestID, vars.Get("projectId"), vars.Get("recordId"), input)
@@ -165,7 +165,7 @@ func (h *Handler) listCrossSpaceLinkCandidates(ctx kratoshttp.Context, subject a
 }
 
 func (h *Handler) createCrossSpaceRecordLink(ctx kratoshttp.Context, subject authz.Subject, requestID string) error {
-	input, ok := readJSON[crossspacekit.CreateCrossSpaceRecordLinkInput](h, ctx, h.hooks.JSONBodyLimit, h.hooks.Validation.validateCreateCrossSpaceRecordLinkJSON)
+	input, ok := readJSON[crossspacecontract.CreateCrossSpaceRecordLinkInput](h, ctx, h.hooks.JSONBodyLimit, h.hooks.Validation.validateCreateCrossSpaceRecordLinkJSON)
 	if !ok {
 		return nil
 	}
@@ -251,11 +251,11 @@ func (h *Handler) deleteCrossSpaceRecordLink(ctx kratoshttp.Context, subject aut
 	return nil
 }
 
-func validCrossSpaceFieldLinkGuard(guard crossspacekit.CrossSpaceFieldLinkGuard) bool {
-	return crossspacekit.ValidIdentifier(guard.FieldID) && guard.ExpectedConfigRevision > 0 && guard.ExpectedCrossSpaceFieldBindingsRevision >= 0
+func validCrossSpaceFieldLinkGuard(guard crossspacecontract.CrossSpaceFieldLinkGuard) bool {
+	return crossspacecontract.ValidIdentifier(guard.FieldID) && guard.ExpectedConfigRevision > 0 && guard.ExpectedCrossSpaceFieldBindingsRevision >= 0
 }
 
-func (h *Handler) readCrossSpaceFieldLinkGuard(ctx kratoshttp.Context) (*crossspacekit.CrossSpaceFieldLinkGuard, bool) {
+func (h *Handler) readCrossSpaceFieldLinkGuard(ctx kratoshttp.Context) (*crossspacecontract.CrossSpaceFieldLinkGuard, bool) {
 	raw := ctx.Request().URL.RawQuery
 	if raw == "" {
 		return nil, true
@@ -271,7 +271,7 @@ func (h *Handler) readCrossSpaceFieldLinkGuard(ctx kratoshttp.Context) (*crosssp
 	}
 	configRevision, configErr := strconv.ParseInt(query.Get("expectedConfigRevision"), 10, 64)
 	bindingsRevision, bindingsErr := strconv.ParseInt(query.Get("expectedCrossSpaceFieldBindingsRevision"), 10, 64)
-	guard := crossspacekit.CrossSpaceFieldLinkGuard{FieldID: query.Get("fieldId"), ExpectedConfigRevision: configRevision,
+	guard := crossspacecontract.CrossSpaceFieldLinkGuard{FieldID: query.Get("fieldId"), ExpectedConfigRevision: configRevision,
 		ExpectedCrossSpaceFieldBindingsRevision: bindingsRevision}
 	if configErr != nil || bindingsErr != nil || !validCrossSpaceFieldLinkGuard(guard) {
 		_ = h.writeError(ctx, http.StatusBadRequest, "invalid_cross_space_field_guard", "supply a valid fieldId and project revisions")

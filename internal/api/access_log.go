@@ -11,8 +11,8 @@ import (
 
 	"github.com/go-kratos/kratos/v3/transport"
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/platform/telemetry"
-	"ones.local/backend/internal/workitemkit"
 )
 
 type requestAccessLogKey struct{}
@@ -187,7 +187,7 @@ func captureAccessLogResources(ctx kratoshttp.Context) {
 	} {
 		state.resources = appendAccessLogIdentifier(state.resources, key.attribute, paths.Get(key.path))
 	}
-	if id := paths.Get("commentId"); workitemkit.ValidRecordCommentID(id) {
+	if id := paths.Get("commentId"); workitemcontract.ValidRecordCommentID(id) {
 		state.resources = append(state.resources, slog.String("comment_id", id))
 	}
 	var other []slog.Attr

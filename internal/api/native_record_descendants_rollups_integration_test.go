@@ -8,15 +8,15 @@ import (
 	"strconv"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	queryworkitem "ones.local/backend/internal/app/query/workitem"
+	"ones.local/backend/internal/contracts/viewscontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/openplatform"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	queryworkitem "ones.local/backend/internal/query/workitem"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/testworld/workitemfixture"
-	"ones.local/backend/internal/viewskit"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
+	"ones.local/backend/internal/tools/testworld/workitemfixture"
 )
 
 func descendantsRollupDefinition() configmodel.ProjectDefinition {
@@ -74,9 +74,9 @@ func TestDescendantsRollupsLiveAndPermissionScopedOnPostgres(t *testing.T) {
 	must(t, err)
 	app := issueViewFixtureApp(t, repo, installViewFixtureApp(t, repo, admin, project, "后代汇总应用", "viewer", []string{openplatform.ApplicationScopeWorkItemsRead}), nil)
 
-	create := func(kind, title, amount string) workitemkit.Record {
+	create := func(kind, title, amount string) workitemcontract.Record {
 		t.Helper()
-		input := workitemkit.CreateWorkItemInput{TypeID: kind, Title: title}
+		input := workitemcontract.CreateWorkItemInput{TypeID: kind, Title: title}
 		if amount != "" {
 			input.Values = map[string]json.RawMessage{"amount": json.RawMessage(amount)}
 		}
@@ -84,11 +84,11 @@ func TestDescendantsRollupsLiveAndPermissionScopedOnPostgres(t *testing.T) {
 		must(t, err)
 		return item
 	}
-	link := func(relation string, a, b workitemkit.Record) {
+	link := func(relation string, a, b workitemcontract.Record) {
 		t.Helper()
 		storeReplacementTestLink(t, repo, admin, project.ID, relation, a.ID, b.ID)
 	}
-	read := func(actor testworld.Actor, root workitemkit.Record, count, sum string) workitemkit.RecordRollups {
+	read := func(actor testworld.Actor, root workitemcontract.Record, count, sum string) workitemcontract.RecordRollups {
 		t.Helper()
 		result, err := repo.WorkItems.RecordRollups(ctx, workItemActorForAPITest(t, actor), project.ID, root.ID)
 		must(t, err)
@@ -122,8 +122,8 @@ func TestDescendantsRollupsLiveAndPermissionScopedOnPostgres(t *testing.T) {
 		fields := []string{"desc-count"}
 		page, err := repo.WorkItemQuery.QueryRecords(ctx, viewFixtureWorkItemCaller(t, actor), project.ID, queryworkitem.RecordQueryInput{
 			TypeIDs: []string{"portfolio"}, FieldIDs: &fields,
-			Filter:      &viewskit.RecordQueryFilter{FieldID: "desc-count", Operator: "gt", Value: json.RawMessage("1")},
-			FormulaSort: &viewskit.RecordFormulaSort{FieldID: "desc-count", Direction: "asc"},
+			Filter:      &viewscontract.RecordQueryFilter{FieldID: "desc-count", Operator: "gt", Value: json.RawMessage("1")},
+			FormulaSort: &viewscontract.RecordFormulaSort{FieldID: "desc-count", Direction: "asc"},
 		})
 		must(t, err)
 		if len(page.Items) != 1 || page.Items[0].ID != root.ID || string(item.Values["desc-count"]) != "\"3\"" ||
@@ -145,7 +145,7 @@ func TestDescendantsRollupsLiveAndPermissionScopedOnPostgres(t *testing.T) {
 	assertRollupStatus(t, read(viewer, root, "3", "13.5"), 3, 0, 0)
 	assertRollupStatus(t, read(admin, root, "5", "1113.5"), 5, 0, 0)
 
-	leaf, err = updateAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, leaf.ID, workitemkit.UpdateRecordTxInput{
+	leaf, err = updateAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, leaf.ID, workitemcontract.UpdateRecordTxInput{
 		Revision: leaf.Revision, Values: map[string]json.RawMessage{"amount": json.RawMessage("4.8")},
 	})
 	must(t, err)
@@ -202,11 +202,11 @@ func TestDescendantsRollupsCapOnlyCountsVisibleUniqueRecordsOnPostgres(t *testin
 	must(t, err)
 	_, err = repo.Definition.SetProjectMember(ctx, definitionActorForAPITest(t, admin), project.ID, viewer.MemberID, "viewer")
 	must(t, err)
-	root, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemkit.CreateWorkItemInput{TypeID: "portfolio", Title: "宽后代汇总"}, "")
+	root, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemcontract.CreateWorkItemInput{TypeID: "portfolio", Title: "宽后代汇总"}, "")
 	must(t, err)
-	sample, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemkit.CreateWorkItemInput{TypeID: "work", Title: "批量样本"}, "")
+	sample, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemcontract.CreateWorkItemInput{TypeID: "work", Title: "批量样本"}, "")
 	must(t, err)
-	hidden, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemkit.CreateWorkItemInput{TypeID: "private-gate", Title: "不计入普通读者的上限"}, "")
+	hidden, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemcontract.CreateWorkItemInput{TypeID: "private-gate", Title: "不计入普通读者的上限"}, "")
 	must(t, err)
 	storeReplacementTestLink(t, repo, admin, project.ID, "private-branch", root.ID, hidden.ID)
 	_, err = db.ExecContext(ctx, `WITH added AS (
@@ -250,11 +250,11 @@ func TestDescendantsRollupsDeduplicateOverlappingPathsAtMaximumDepthOnPostgres(t
 	}
 	_, err = publishAPITestDefinition(ctx, repo.Definition, definitionActorForAPITest(t, admin), project.ID, definition)
 	must(t, err)
-	root, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemkit.CreateWorkItemInput{TypeID: "portfolio", Title: "汇总起点"}, "")
+	root, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemcontract.CreateWorkItemInput{TypeID: "portfolio", Title: "汇总起点"}, "")
 	must(t, err)
-	chain := make([]workitemkit.Record, 11)
+	chain := make([]workitemcontract.Record, 11)
 	for i := range chain {
-		chain[i], err = createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemkit.CreateWorkItemInput{
+		chain[i], err = createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemcontract.CreateWorkItemInput{
 			TypeID: "work", Title: "链工作项 " + strconv.Itoa(i+1),
 		}, "")
 		must(t, err)

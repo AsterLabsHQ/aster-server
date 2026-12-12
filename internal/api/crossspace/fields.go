@@ -8,8 +8,8 @@ import (
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 
-	"ones.local/backend/internal/authz"
-	"ones.local/backend/internal/crossspacekit"
+	"ones.local/backend/internal/contracts/crossspacecontract"
+	"ones.local/backend/internal/kernel/authz"
 )
 
 func (h *Handler) projectCrossSpaceFieldBindings(ctx kratoshttp.Context, subject authz.Subject, requestID string) error {
@@ -22,9 +22,9 @@ func (h *Handler) projectCrossSpaceFieldBindings(ctx kratoshttp.Context, subject
 
 func (h *Handler) replaceProjectCrossSpaceFieldBindings(ctx kratoshttp.Context, subject authz.Subject, requestID string) error {
 	input, ok := readJSON[struct {
-		ExpectedRevision       *int64                                        `json:"expectedRevision"`
-		ExpectedConfigRevision *int64                                        `json:"expectedConfigRevision,omitempty"`
-		Bindings               []crossspacekit.ProjectCrossSpaceFieldBinding `json:"bindings"`
+		ExpectedRevision       *int64                                             `json:"expectedRevision"`
+		ExpectedConfigRevision *int64                                             `json:"expectedConfigRevision,omitempty"`
+		Bindings               []crossspacecontract.ProjectCrossSpaceFieldBinding `json:"bindings"`
 	}](h, ctx, h.hooks.ConfigBodyLimit, h.hooks.Validation.validateProjectCrossSpaceFieldBindingsJSON)
 	if !ok {
 		return nil
@@ -33,7 +33,7 @@ func (h *Handler) replaceProjectCrossSpaceFieldBindings(ctx kratoshttp.Context, 
 		(input.ExpectedConfigRevision != nil && *input.ExpectedConfigRevision < 1) {
 		return h.writeError(ctx, http.StatusBadRequest, "invalid_cross_space_field_bindings", "supply valid revisions and a bindings array")
 	}
-	result, err := h.service.ReplaceProjectCrossSpaceFieldBindings(ctx, subject, requestID, ctx.Vars().Get("projectId"), crossspacekit.ReplaceProjectCrossSpaceFieldBindingsInput{
+	result, err := h.service.ReplaceProjectCrossSpaceFieldBindings(ctx, subject, requestID, ctx.Vars().Get("projectId"), crossspacecontract.ReplaceProjectCrossSpaceFieldBindingsInput{
 		ExpectedRevision: *input.ExpectedRevision, ExpectedConfigRevision: input.ExpectedConfigRevision, Bindings: input.Bindings,
 	})
 	if err != nil {
@@ -139,18 +139,18 @@ func (h *Handler) crossSpaceFieldCandidates(ctx kratoshttp.Context, subject auth
 		return h.writeError(ctx, http.StatusBadRequest, "invalid_query", "unknown or repeated cross-space field query parameter")
 	}
 	workflowID := query.Get("workflowId")
-	if query.Has("workflowId") && !crossspacekit.ValidIdentifier(workflowID) {
+	if query.Has("workflowId") && !crossspacecontract.ValidIdentifier(workflowID) {
 		return h.writeError(ctx, http.StatusBadRequest, "invalid_workflow_id", "supply a valid workflowId")
 	}
 	businessLineID := query.Get("businessLineId")
-	if query.Has("businessLineId") && !crossspacekit.ValidIdentifier(businessLineID) {
+	if query.Has("businessLineId") && !crossspacecontract.ValidIdentifier(businessLineID) {
 		return h.writeError(ctx, http.StatusBadRequest, "invalid_business_line", "supply a valid businessLineId")
 	}
 	paging, ok := h.hooks.ReadPage(ctx, query, 1024)
 	if !ok {
 		return nil
 	}
-	return h.readCrossSpaceFieldCandidates(ctx, subject, requestID, crossspacekit.CrossSpaceFieldCandidateQueryInput{
+	return h.readCrossSpaceFieldCandidates(ctx, subject, requestID, crossspacecontract.CrossSpaceFieldCandidateQueryInput{
 		Search: query.Get("search"), WorkflowID: workflowID, SourceTitle: query.Get("sourceTitle"),
 		BusinessLineID: businessLineID, Limit: paging.Limit, Cursor: paging.Cursor,
 	})
@@ -161,14 +161,14 @@ func (h *Handler) previewCrossSpaceFieldCandidates(ctx kratoshttp.Context, subje
 		return h.writeError(ctx, http.StatusBadRequest, "invalid_query", "supply preview parameters in the JSON body")
 	}
 	input, ok := readJSON[struct {
-		WorkflowID     *string                                         `json:"workflowId"`
-		BusinessLineID *string                                         `json:"businessLineId"`
-		SourceTitle    string                                          `json:"sourceTitle"`
-		SourceValues   map[string]json.RawMessage                      `json:"sourceValues"`
-		SourceLinks    map[string][]crossspacekit.CrossSpaceFieldValue `json:"sourceLinks"`
-		Search         string                                          `json:"search"`
-		Limit          *int                                            `json:"limit"`
-		Cursor         string                                          `json:"cursor"`
+		WorkflowID     *string                                              `json:"workflowId"`
+		BusinessLineID *string                                              `json:"businessLineId"`
+		SourceTitle    string                                               `json:"sourceTitle"`
+		SourceValues   map[string]json.RawMessage                           `json:"sourceValues"`
+		SourceLinks    map[string][]crossspacecontract.CrossSpaceFieldValue `json:"sourceLinks"`
+		Search         string                                               `json:"search"`
+		Limit          *int                                                 `json:"limit"`
+		Cursor         string                                               `json:"cursor"`
 	}](h, ctx, h.hooks.RecordValueBodyLimit, h.hooks.Validation.validateCrossSpaceCandidatePreviewJSON)
 	if !ok {
 		return nil
@@ -176,13 +176,13 @@ func (h *Handler) previewCrossSpaceFieldCandidates(ctx kratoshttp.Context, subje
 	var workflowID, businessLineID string
 	if input.WorkflowID != nil {
 		workflowID = *input.WorkflowID
-		if !crossspacekit.ValidIdentifier(workflowID) {
+		if !crossspacecontract.ValidIdentifier(workflowID) {
 			return h.writeError(ctx, http.StatusBadRequest, "invalid_workflow_id", "supply a valid workflowId")
 		}
 	}
 	if input.BusinessLineID != nil {
 		businessLineID = *input.BusinessLineID
-		if !crossspacekit.ValidIdentifier(businessLineID) {
+		if !crossspacecontract.ValidIdentifier(businessLineID) {
 			return h.writeError(ctx, http.StatusBadRequest, "invalid_business_line", "supply a valid businessLineId")
 		}
 	}
@@ -193,7 +193,7 @@ func (h *Handler) previewCrossSpaceFieldCandidates(ctx kratoshttp.Context, subje
 			return h.writeError(ctx, http.StatusBadRequest, "invalid_limit", "limit must be between 1 and 100")
 		}
 	}
-	return h.readCrossSpaceFieldCandidates(ctx, subject, requestID, crossspacekit.CrossSpaceFieldCandidateQueryInput{
+	return h.readCrossSpaceFieldCandidates(ctx, subject, requestID, crossspacecontract.CrossSpaceFieldCandidateQueryInput{
 		WorkflowID: workflowID, BusinessLineID: businessLineID, SourceTitle: input.SourceTitle,
 		SourceValues: input.SourceValues, SourceLinks: input.SourceLinks, Search: input.Search, Limit: limit, Cursor: input.Cursor,
 	})
@@ -219,7 +219,7 @@ func (v JSONValidation) validateCrossSpaceCandidatePreviewJSON(raw []byte) error
 		}
 		var nullable []string
 		for id, value := range fields {
-			if !crossspacekit.ValidIdentifier(id) {
+			if !crossspacecontract.ValidIdentifier(id) {
 				return errors.New("invalid work item field key")
 			}
 			if string(value) == "null" {
@@ -248,7 +248,7 @@ func (v JSONValidation) validateCrossSpaceCandidatePreviewJSON(raw []byte) error
 	})
 }
 
-func (h *Handler) readCrossSpaceFieldCandidates(ctx kratoshttp.Context, subject authz.Subject, requestID string, input crossspacekit.CrossSpaceFieldCandidateQueryInput) error {
+func (h *Handler) readCrossSpaceFieldCandidates(ctx kratoshttp.Context, subject authz.Subject, requestID string, input crossspacecontract.CrossSpaceFieldCandidateQueryInput) error {
 	vars := ctx.Vars()
 	result, err := h.service.CrossSpaceFieldCandidates(ctx, subject, requestID, vars.Get("projectId"), vars.Get("typeId"), vars.Get("fieldId"), input)
 	if err != nil {

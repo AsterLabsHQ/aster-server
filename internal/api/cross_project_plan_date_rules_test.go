@@ -9,16 +9,16 @@ import (
 	"testing"
 
 	planningapi "ones.local/backend/internal/api/planning"
-	"ones.local/backend/internal/authz"
+	"ones.local/backend/internal/contracts/planningcontract"
 	domainplanning "ones.local/backend/internal/domain/planning"
-	"ones.local/backend/internal/planningkit"
+	"ones.local/backend/internal/kernel/authz"
 	"ones.local/backend/internal/platform/errs"
 )
 
 type crossProjectPlanDateRuleTestStore struct {
 	testStore
 	planningapi.CrossProjectPlanStore
-	actor         planningkit.Actor
+	actor         planningcontract.Actor
 	project, root string
 	query         domainplanning.CrossProjectPlanDateRuleQuery
 	update        domainplanning.UpdateCrossProjectPlanDateRuleInput
@@ -32,25 +32,25 @@ type crossProjectPlanDateRuleTestStore struct {
 	pending       domainplanning.PendingDateRuleRevision
 }
 
-func (s *crossProjectPlanDateRuleTestStore) ListCrossProjectPlanDateRules(_ context.Context, actor planningkit.Actor, projectID, rootID string, query domainplanning.CrossProjectPlanDateRuleQuery) (domainplanning.CrossProjectPlanDateRulePage, error) {
+func (s *crossProjectPlanDateRuleTestStore) ListCrossProjectPlanDateRules(_ context.Context, actor planningcontract.Actor, projectID, rootID string, query domainplanning.CrossProjectPlanDateRuleQuery) (domainplanning.CrossProjectPlanDateRulePage, error) {
 	s.actor, s.project, s.root, s.query = actor, projectID, rootID, query
 	s.readCalls++
 	return s.page, nil
 }
 
-func (s *crossProjectPlanDateRuleTestStore) UpdateCrossProjectPlanDateRule(_ context.Context, actor planningkit.Actor, projectID, rootID string, input domainplanning.UpdateCrossProjectPlanDateRuleInput) (domainplanning.RecordPlanActivityDependencyResult, error) {
+func (s *crossProjectPlanDateRuleTestStore) UpdateCrossProjectPlanDateRule(_ context.Context, actor planningcontract.Actor, projectID, rootID string, input domainplanning.UpdateCrossProjectPlanDateRuleInput) (domainplanning.RecordPlanActivityDependencyResult, error) {
 	s.actor, s.project, s.root, s.update = actor, projectID, rootID, input
 	s.writeCalls++
 	return domainplanning.RecordPlanActivityDependencyResult{RecordID: httpTestTaskRecordID, ActivityRevision: updatedPlanActivityRevision}, s.writeError
 }
 
-func (s *crossProjectPlanDateRuleTestStore) ApplyRecordPlanCrossProjectDateRulePresets(_ context.Context, actor planningkit.Actor, projectID, rootID string, input domainplanning.ApplyRecordPlanCrossProjectDateRulePresetsInput) (domainplanning.RecordPlanCrossProjectDateRulePresetsResult, error) {
+func (s *crossProjectPlanDateRuleTestStore) ApplyRecordPlanCrossProjectDateRulePresets(_ context.Context, actor planningcontract.Actor, projectID, rootID string, input domainplanning.ApplyRecordPlanCrossProjectDateRulePresetsInput) (domainplanning.RecordPlanCrossProjectDateRulePresetsResult, error) {
 	s.actor, s.project, s.root, s.presets = actor, projectID, rootID, input
 	s.presetCalls++
 	return domainplanning.RecordPlanCrossProjectDateRulePresetsResult{RecordID: rootID, WorkItemRevision: updatedPlanActivityRevision, ChangedCount: 2}, s.writeError
 }
 
-func (s *crossProjectPlanDateRuleTestStore) ApplyRecordPlanPendingDateRules(_ context.Context, actor planningkit.Actor, projectID, rootID string, revision domainplanning.PendingDateRuleRevision) error {
+func (s *crossProjectPlanDateRuleTestStore) ApplyRecordPlanPendingDateRules(_ context.Context, actor planningcontract.Actor, projectID, rootID string, revision domainplanning.PendingDateRuleRevision) error {
 	s.actor, s.project, s.root, s.pending = actor, projectID, rootID, revision
 	s.pendingCalls++
 	return s.writeError

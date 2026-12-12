@@ -5,8 +5,8 @@ import (
 	"slices"
 	"testing"
 
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/platform/errs"
-	"ones.local/backend/internal/workitemkit"
 )
 
 func TestRecordPlanScheduleOrdinaryUndoFenceCompatibility(t *testing.T) {
@@ -137,7 +137,7 @@ func TestRecordPlanScheduleMilestoneUndoFencesPostApplyMembership(t *testing.T) 
 	changes := []recordPlanScheduleAppliedChange{{RowID: ownerTaskID, Before: before, After: after, RecordRevision: 8}}
 	prior := recordPlanNodeContainment{NodeID: "review", WorkflowID: "flow", WorkflowRevision: 2, WorkflowEpoch: 3,
 		Tasks: []recordPlanNodeContainmentTask{{ID: "task", Revision: 7, StartDate: before.StartDate, DueDate: before.DueDate}}}
-	preApply := recordPlanScheduleSnapshot{root: workitemkit.Record{ID: "root"}, settings: RecordPlanSettings{Revision: 4},
+	preApply := recordPlanScheduleSnapshot{root: workitemcontract.Record{ID: "root"}, settings: RecordPlanSettings{Revision: 4},
 		calendar: TenantWorkCalendar{Revision: 1}, milestone: &prior,
 		rows: []RecordPlanRow{
 			{ID: anchorID, Kind: "node", IsMilestone: true, Schedule: anchor},
@@ -205,7 +205,7 @@ func TestRecordPlanScheduleMilestoneUndoFencesPostApplyMembership(t *testing.T) 
 func TestRecordPlanScheduleMilestoneUndoFencesOnlySelectedDeadlineBindings(t *testing.T) {
 	const selected = "record:selected"
 	const boundary = "node:root:release"
-	snapshot := recordPlanScheduleSnapshot{root: workitemkit.Record{ID: "root"},
+	snapshot := recordPlanScheduleSnapshot{root: workitemcontract.Record{ID: "root"},
 		otherMilestones: []*recordPlanNodeContainment{{NodeID: "release", WorkflowID: "flow", WorkflowRevision: 2,
 			Tasks: []recordPlanNodeContainmentTask{
 				{ID: "selected", Revision: 1, DueDate: "2026-12-08"},

@@ -9,9 +9,9 @@ import (
 	"testing"
 
 	panoramaapi "ones.local/backend/internal/api/panorama"
-	"ones.local/backend/internal/authz"
+	querypanorama "ones.local/backend/internal/app/query/panorama"
+	"ones.local/backend/internal/kernel/authz"
 	"ones.local/backend/internal/platform/errs"
-	querypanorama "ones.local/backend/internal/query/panorama"
 )
 
 type spaceWorkloadTimelineHTTPStore struct {

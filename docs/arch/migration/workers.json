@@ -1,0 +1,38 @@
+[
+  {
+    "Method": "CleanupExpiredMemberSessions",
+    "Boundary": "Delete only expired member sessions using a bounded maintenance batch"
+  },
+  {
+    "Method": "CleanupExpiredAgentRuns",
+    "Boundary": "Retire expired runtime attempts and time out agent runs in bounded batches"
+  },
+  {
+    "Method": "CleanupExpiredRecordImports",
+    "Boundary": "Release expired imports and remove expired preview payloads using a bounded maintenance batch"
+  },
+  {
+    "Method": "RunNextCrossProjectNodeStart",
+    "Boundary": "Reconcile plan work against current cross-project scheduling authority"
+  },
+  {
+    "Method": "RunNextCrossSpaceSync",
+    "Boundary": "Run approved cross-space synchronization against current grants and queue proof"
+  },
+  {
+    "Method": "RunNextProjectWorkflowUpgrade",
+    "Boundary": "Apply eligible published workflow upgrades using current project state"
+  },
+  {
+    "Method": "RunNextRecordImport",
+    "Boundary": "Recheck the originating member or installation, captured application scopes and current project grants for every batch"
+  },
+  {
+    "Method": "RunNextRecordNodeIntent",
+    "Boundary": "Revalidate each originating member and exact node attempt before an atomic submission group. Keep waiting and worker diagnostics private."
+  },
+  {
+    "Method": "RunNextWorkItemTypeReuse",
+    "Boundary": "Retry pending reuse under current source, target and approval state"
+  }
+]

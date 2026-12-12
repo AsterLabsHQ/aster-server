@@ -9,14 +9,14 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/api"
-	"ones.local/backend/internal/definitionkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/definitioncontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/definitionfixture"
-	"ones.local/backend/internal/testworld/identityfixture"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/definitionfixture"
+	"ones.local/backend/internal/tools/testworld/identityfixture"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestSpacePermissionGroupUsageOnPostgres(t *testing.T) {
@@ -69,7 +69,7 @@ func TestSpacePermissionGroupUsageOnPostgres(t *testing.T) {
 	shared := makeDefinition("共享发布的订单")
 	published := publishAPITestTemplate(t, repo, owner, space.ID, shared)
 
-	createProject := func(name string, mappings map[string]string) definitionkit.Project {
+	createProject := func(name string, mappings map[string]string) definitioncontract.Project {
 		t.Helper()
 		input := configmodel.CreateProjectInput{Name: name, SpaceID: space.ID, TemplateID: published.ID, TemplateRevision: published.Revision}
 		input.GroupMappings = mappings
@@ -88,7 +88,7 @@ func TestSpacePermissionGroupUsageOnPostgres(t *testing.T) {
 	mapped := createProject("已映射权限组的项目", map[string]string{group.ID: alternate.ID})
 	empty, err := repo.Definition.CreateProject(ctx, definitionActorForAPITest(t, owner), configmodel.CreateProjectInput{Name: "空白项目", SpaceID: space.ID})
 	must(t, err)
-	for _, project := range []definitionkit.Project{owned, mapped, empty} {
+	for _, project := range []definitioncontract.Project{owned, mapped, empty} {
 		_, err = repo.Definition.SetProjectMember(ctx, definitionActorForAPITest(t, owner), project.ID, spaceAdmin.MemberID, "admin")
 		must(t, err)
 	}

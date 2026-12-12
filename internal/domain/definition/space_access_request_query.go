@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"ones.local/backend/internal/authz"
+	"ones.local/backend/internal/kernel/authz"
 )
 
 type SpaceAccessRequestQuery struct {

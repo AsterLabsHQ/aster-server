@@ -10,10 +10,10 @@ import (
 	"testing"
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
-	"ones.local/backend/internal/authz"
 	"ones.local/backend/internal/domain/agent"
+	"ones.local/backend/internal/kernel/authz"
 	platformconfig "ones.local/backend/internal/platform/config"
-	"ones.local/backend/internal/testworld"
+	"ones.local/backend/internal/tools/testworld"
 )
 
 func TestAgentTokenDeniedAtEveryNonReadMemberRoute(t *testing.T) {

@@ -10,11 +10,11 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"ones.local/backend/internal/crossspacekit"
-	"ones.local/backend/internal/definitionkit/configengine"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/crossspacecontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configengine"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/validate"
-	"ones.local/backend/internal/workitemkit"
 )
 
 const (
@@ -26,7 +26,7 @@ const (
 
 func invalidRecordFilter(message string) error { return invalid("invalid_record_filter", message) }
 
-func crossSpaceRelatedFilterOperand(filter crossspacekit.CrossSpaceRelatedViewFilter) (string, string, error) {
+func crossSpaceRelatedFilterOperand(filter crossspacecontract.CrossSpaceRelatedViewFilter) (string, string, error) {
 	field := configengine.RecordFilterField{Kind: filter.FieldKind}
 	input := RecordQueryFilter{Operator: filter.Operator, Value: filter.Value}
 	if (field.Kind != "select" && field.Kind != "multi_select") || filter.Operator == "is_empty" || filter.Operator == "is_set" {
@@ -64,14 +64,14 @@ func recordValueCleared(value json.RawMessage) bool {
 
 func validFieldJSON(raw []byte) bool { return validate.ValidFieldJSON(raw) }
 
-func parseTagList(raw json.RawMessage) ([]string, error) { return workitemkit.ParseTagList(raw) }
+func parseTagList(raw json.RawMessage) ([]string, error) { return workitemcontract.ParseTagList(raw) }
 
 func choiceFieldOptions(field configmodel.Field, value json.RawMessage) []string {
-	return workitemkit.ChoiceFieldOptions(field, value)
+	return workitemcontract.ChoiceFieldOptions(field, value)
 }
 
 func parseFieldIDList(raw json.RawMessage) ([]string, error) {
-	return workitemkit.ParseFieldIDList(raw)
+	return workitemcontract.ParseFieldIDList(raw)
 }
 
 type fieldDateRange = validate.FieldDateRange

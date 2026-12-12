@@ -6,13 +6,13 @@ import (
 	"strings"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/planning"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestRecordPlanBaselineConfigAndLifecycleOnPostgres(t *testing.T) {
@@ -109,7 +109,7 @@ func TestRecordPlanBaselineConfigAndLifecycleOnPostgres(t *testing.T) {
 	}
 
 	// Disabled type rejects baseline creation.
-	disabledRec, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemkit.CreateWorkItemInput{
+	disabledRec, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemcontract.CreateWorkItemInput{
 		TypeID: "disabled-item", Title: "普通需求",
 	}, "")
 	must(t, err)
@@ -117,20 +117,20 @@ func TestRecordPlanBaselineConfigAndLifecycleOnPostgres(t *testing.T) {
 	requireDomainError(t, err, http.StatusConflict, "plan_baseline_disabled")
 
 	// Create enabled record with public task + restricted task.
-	root, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemkit.CreateWorkItemInput{
+	root, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemcontract.CreateWorkItemInput{
 		TypeID:          "delivery",
 		Title:           "核心计划需求",
 		RoleAssignments: map[string][]string{"pm": {roleEditor.MemberID}},
 	}, "")
 	must(t, err)
-	openTask, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemkit.CreateWorkItemInput{
+	openTask, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemcontract.CreateWorkItemInput{
 		TypeID: "open-task", OwnerID: root.ID, Title: "原始任务标题",
-		Schedule: &workitemkit.Schedule{StartDate: "2026-06-01", DueDate: "2026-06-03"},
+		Schedule: &workitemcontract.Schedule{StartDate: "2026-06-01", DueDate: "2026-06-03"},
 	}, "")
 	must(t, err)
-	secretTask, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemkit.CreateWorkItemInput{
+	secretTask, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemcontract.CreateWorkItemInput{
 		TypeID: "secret-task", OwnerID: root.ID, Title: "绝密任务标题",
-		Schedule: &workitemkit.Schedule{StartDate: "2026-06-02", DueDate: "2026-06-04"},
+		Schedule: &workitemcontract.Schedule{StartDate: "2026-06-02", DueDate: "2026-06-04"},
 	}, "")
 	must(t, err)
 
@@ -155,7 +155,7 @@ func TestRecordPlanBaselineConfigAndLifecycleOnPostgres(t *testing.T) {
 
 	// Rename openTask and verify live-projected title & live-permission partial filtering for viewer!
 	updatedTitle := "更新后任务标题"
-	_, err = repo.WorkItems.UpdateRecord(ctx, workItemActor(admin), project.ID, openTask.ID, workitemkit.UpdateRecordTxInput{
+	_, err = repo.WorkItems.UpdateRecord(ctx, workItemActor(admin), project.ID, openTask.ID, workitemcontract.UpdateRecordTxInput{
 		Revision: openTask.Revision, Title: &updatedTitle,
 	})
 	must(t, err)
@@ -268,13 +268,13 @@ func TestRecordPlanBaselineDraftPublishAndBatchCreateOnPostgres(t *testing.T) {
 		Name: "草稿与批量基线项目", SpaceID: space.ID, TemplateID: release.ID, TemplateRevision: release.Revision})
 	must(t, err)
 
-	r1, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemkit.CreateWorkItemInput{TypeID: "delivery", Title: "需求一"}, "")
+	r1, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemcontract.CreateWorkItemInput{TypeID: "delivery", Title: "需求一"}, "")
 	must(t, err)
-	r2, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemkit.CreateWorkItemInput{TypeID: "no-baseline", Title: "需求二"}, "")
+	r2, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemcontract.CreateWorkItemInput{TypeID: "no-baseline", Title: "需求二"}, "")
 	must(t, err)
-	t1, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemkit.CreateWorkItemInput{
+	t1, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemcontract.CreateWorkItemInput{
 		TypeID: "sub-task", OwnerID: r1.ID, Title: "任务一",
-		Schedule: &workitemkit.Schedule{StartDate: "2026-06-01", DueDate: "2026-06-02"},
+		Schedule: &workitemcontract.Schedule{StartDate: "2026-06-01", DueDate: "2026-06-02"},
 	}, "")
 	must(t, err)
 
@@ -352,7 +352,7 @@ func TestRecordPlanBaselineDraftPublishAndBatchCreateOnPostgres(t *testing.T) {
 	}
 
 	// Batch create: r3 (ok), r1 (plan_baseline_limit), r2 (plan_baseline_disabled).
-	r3, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemkit.CreateWorkItemInput{TypeID: "delivery", Title: "需求三"}, "")
+	r3, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemcontract.CreateWorkItemInput{TypeID: "delivery", Title: "需求三"}, "")
 	must(t, err)
 	batch, err := repo.Planning.BatchCreateRecordPlanBaselines(ctx, planningActor(admin), project.ID, planning.BatchCreateRecordPlanBaselinesInput{
 		RecordIDs: []string{r3.ID, r1.ID, r2.ID},

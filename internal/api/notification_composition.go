@@ -4,6 +4,9 @@ import (
 	"context"
 	"database/sql"
 
+	querymetrics "ones.local/backend/internal/app/query/metrics"
+	queryworkitem "ones.local/backend/internal/app/query/workitem"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/automation"
 	"ones.local/backend/internal/domain/definition"
 	"ones.local/backend/internal/domain/identity"
@@ -11,14 +14,11 @@ import (
 	"ones.local/backend/internal/domain/planning"
 	"ones.local/backend/internal/domain/workitem"
 	platformdb "ones.local/backend/internal/platform/db"
-	querymetrics "ones.local/backend/internal/query/metrics"
-	queryworkitem "ones.local/backend/internal/query/workitem"
-	"ones.local/backend/internal/workitemkit"
 )
 
 // NewNotificationService connects the notification domain to transaction-bound
 // authority and projection owned by the corresponding domains and queries.
-func NewNotificationService(tx *platformdb.TxManager, config notification.ChannelConfig, holidays func(context.Context, *sql.Tx, string) (*planning.RegionalHolidayLookup, error), workItems workitemkit.RecordPipeline) *notification.Service {
+func NewNotificationService(tx *platformdb.TxManager, config notification.ChannelConfig, holidays func(context.Context, *sql.Tx, string) (*planning.RegionalHolidayLookup, error), workItems workitemcontract.RecordPipeline) *notification.Service {
 	digests := querymetrics.NotificationDigestRenderer{RegionalHolidays: holidays}
 	return notification.NewService(tx, config, notification.ChannelCollaborators{
 		AuthorizeSpace:       definition.AuthorizeSpaceNotificationChannelsTx,

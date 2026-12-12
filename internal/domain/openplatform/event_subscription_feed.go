@@ -4,8 +4,8 @@ import (
 	"context"
 	"database/sql"
 
-	"ones.local/backend/internal/authz"
-	"ones.local/backend/internal/eventkit"
+	"ones.local/backend/internal/kernel/authz"
+	kernelevents "ones.local/backend/internal/kernel/events"
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/platform/errs"
 )
@@ -26,9 +26,9 @@ type EventCheckpoint struct {
 }
 
 const (
-	crossSpaceLinkEventTypesSQL        = eventkit.CrossSpaceLinkEventTypesSQL
+	crossSpaceLinkEventTypesSQL        = kernelevents.CrossSpaceLinkEventTypesSQL
 	subscriptionOutboxPayloadPrefixSQL = `CASE WHEN o.customer_visible THEN subscription_customer_event(
-        o.tenant_id, o.project_id, o.event_type, ` + eventkit.CustomerOutboxSnapshotSQL + `, `
+        o.tenant_id, o.project_id, o.event_type, ` + kernelevents.CustomerOutboxSnapshotSQL + `, `
 	feedSubscriptionOutboxPayloadSQL    = subscriptionOutboxPayloadPrefixSQL + `$5) END`
 	webhookSubscriptionOutboxPayloadSQL = subscriptionOutboxPayloadPrefixSQL + `s.installation_id) END`
 	projectRelayOutboxSQL               = `event_relay_queue q JOIN event_outbox o
@@ -36,11 +36,11 @@ const (
 )
 
 func projectScopedSubscriptionEvent(payload []byte, tenantID, projectID, id, eventType string) (SubscriptionEvent, error) {
-	return eventkit.ProjectScopedSubscriptionEvent(payload, tenantID, projectID, id, eventType)
+	return kernelevents.ProjectScopedSubscriptionEvent(payload, tenantID, projectID, id, eventType)
 }
 
 func projectCustomerSubscriptionEvent(payload []byte, tenantID, projectID, id, eventType string) (SubscriptionEvent, error) {
-	return eventkit.ProjectCustomerSubscriptionEvent(payload, tenantID, projectID, id, eventType)
+	return kernelevents.ProjectCustomerSubscriptionEvent(payload, tenantID, projectID, id, eventType)
 }
 
 // A member inspecting a subscription must not inherit its installation's access

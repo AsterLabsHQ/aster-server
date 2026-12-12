@@ -8,16 +8,16 @@ import (
 	"slices"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/app/command/nodecomplete"
+	"ones.local/backend/internal/contracts/definitioncontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/planning"
+	"ones.local/backend/internal/kernel/configmodel"
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/usecase/nodecomplete"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestRecordNodeIntentAtomicGroupAndGrantABAOnPostgres(t *testing.T) {
@@ -32,7 +32,7 @@ func TestRecordNodeIntentAtomicGroupAndGrantABAOnPostgres(t *testing.T) {
 	definition := projectfixture.NodeFlowDefinition()
 	definition.Types = append(definition.Types, configmodel.ProjectWorkItemType{ID: "wbs-task", Key: "wbs-task", Name: "任务", IsTask: true})
 	release := publishAPITestTemplate(t, world, admin, space.ID, definition)
-	newProject := func(name string) definitionkit.Project {
+	newProject := func(name string) definitioncontract.Project {
 		t.Helper()
 		project, err := createAPITestProjectFromTemplate(t, ctx, world, admin, configmodel.CreateProjectInput{Name: name, SpaceID: space.ID}, release)
 		must(t, err)
@@ -41,9 +41,9 @@ func TestRecordNodeIntentAtomicGroupAndGrantABAOnPostgres(t *testing.T) {
 	target, source := newProject("目标"), newProject("隐藏上游")
 	_, err = world.Definition.SetProjectMember(ctx, definitionActorForAPITest(t, admin), target.ID, owner.MemberID, "editor")
 	must(t, err)
-	newRecord := func(title string) workitemkit.Record {
+	newRecord := func(title string) workitemcontract.Record {
 		t.Helper()
-		record, err := createAPITestRecord(t, world.WorkItems, ctx, admin, target.ID, workitemkit.CreateWorkItemInput{TypeID: "delivery", Title: title,
+		record, err := createAPITestRecord(t, world.WorkItems, ctx, admin, target.ID, workitemcontract.CreateWorkItemInput{TypeID: "delivery", Title: title,
 			RoleAssignments: map[string][]string{"lead": {owner.MemberID}, "developer": {owner.MemberID}, "qa": {owner.MemberID}}}, "")
 		must(t, err)
 		return record
@@ -52,7 +52,7 @@ func TestRecordNodeIntentAtomicGroupAndGrantABAOnPostgres(t *testing.T) {
 	if first.ID > last.ID {
 		first, last = last, first
 	}
-	upstream, err := createAPITestRecord(t, world.WorkItems, ctx, admin, source.ID, workitemkit.CreateWorkItemInput{TypeID: "wbs-task", Title: "前置"}, "")
+	upstream, err := createAPITestRecord(t, world.WorkItems, ctx, admin, source.ID, workitemcontract.CreateWorkItemInput{TypeID: "wbs-task", Title: "前置"}, "")
 	must(t, err)
 	_, err = world.WorkItems.Record(ctx, workItemActorForAPITest(t, owner), source.ID, upstream.ID)
 	requireStatus(t, err, http.StatusNotFound)
@@ -61,7 +61,7 @@ func TestRecordNodeIntentAtomicGroupAndGrantABAOnPostgres(t *testing.T) {
 		Predecessor: planning.CrossProjectPlanEndpoint{ProjectID: source.ID, RootRecordID: upstream.ID, ActivityID: "record:" + upstream.ID},
 	})
 	must(t, err)
-	itemFor := func(record workitemkit.Record) workitemkit.RecordBatchNodeActionItem {
+	itemFor := func(record workitemcontract.Record) workitemcontract.RecordBatchNodeActionItem {
 		t.Helper()
 		flow, err := world.WorkItems.RecordNodeSubmissionFlow(ctx, workItemActorForAPITest(t, owner), target.ID, record.ID)
 		must(t, err)
@@ -69,15 +69,15 @@ func TestRecordNodeIntentAtomicGroupAndGrantABAOnPostgres(t *testing.T) {
 		if !node.CanSubmit || !node.SubmissionRevision.Valid() {
 			t.Fatalf("assigned member lost submission scope: %+v", node)
 		}
-		return workitemkit.RecordBatchNodeActionItem{ID: record.ID, NodeID: node.NodeID, RecordNodeActionInput: workitemkit.RecordNodeActionInput{
+		return workitemcontract.RecordBatchNodeActionItem{ID: record.ID, NodeID: node.NodeID, RecordNodeActionInput: workitemcontract.RecordNodeActionInput{
 			Revision: node.SubmissionRevision, Attempt: node.Attempt, Action: "confirm",
 			Values: map[string]json.RawMessage{"extended": json.RawMessage("false")},
 		}}
 	}
 	config, err := world.Definition.Config(ctx, definitionActorForAPITest(t, admin), target.ID)
 	must(t, err)
-	group := workitemkit.RecordBatchNodeActionInput{ExpectedConfigRevision: config.Revision, IdempotencyKey: "atomic-node-group",
-		Items: []workitemkit.RecordBatchNodeActionItem{itemFor(last), itemFor(first)}}
+	group := workitemcontract.RecordBatchNodeActionInput{ExpectedConfigRevision: config.Revision, IdempotencyKey: "atomic-node-group",
+		Items: []workitemcontract.RecordBatchNodeActionItem{itemFor(last), itemFor(first)}}
 	preview, err := world.WorkItems.PreviewRecordNodeIntentBatch(ctx, workItemActorForAPITest(t, owner), target.ID, group)
 	must(t, err)
 	if !preview.CanApply || preview.PreviewHash == "" || len(preview.Items) != 2 {
@@ -86,7 +86,7 @@ func TestRecordNodeIntentAtomicGroupAndGrantABAOnPostgres(t *testing.T) {
 	group.PreviewHash = preview.PreviewHash
 	accepted, err := world.WorkItems.EnqueueRecordNodeIntentBatch(ctx, workItemActorForAPITest(t, owner), target.ID, group)
 	must(t, err)
-	if !workitemkit.ValidWorkItemID(accepted.ID) || accepted.AcceptedAt.IsZero() || !accepted.ExpiresAt.After(accepted.AcceptedAt) {
+	if !workitemcontract.ValidWorkItemID(accepted.ID) || accepted.AcceptedAt.IsZero() || !accepted.ExpiresAt.After(accepted.AcceptedAt) {
 		t.Fatalf("incomplete receipt: %+v", accepted)
 	}
 	replay := func() {
@@ -102,7 +102,7 @@ func TestRecordNodeIntentAtomicGroupAndGrantABAOnPostgres(t *testing.T) {
 	}
 	assertStates := func(state string) {
 		t.Helper()
-		for _, record := range []workitemkit.Record{first, last} {
+		for _, record := range []workitemcontract.Record{first, last} {
 			flow, err := world.Nodes.RecordNodeFlow(ctx, workItemActorForAPITest(t, owner), target.ID, record.ID)
 			must(t, err)
 			requireNodeState(t, flow, "intake", state)
@@ -142,7 +142,7 @@ func TestRecordNodeIntentAtomicGroupAndGrantABAOnPostgres(t *testing.T) {
 	}
 	replay()
 	for _, status := range []string{"in_progress", "done"} {
-		upstream, err = updateAPITestRecord(t, world.WorkItems, ctx, admin, source.ID, upstream.ID, workitemkit.UpdateRecordTxInput{Revision: upstream.Revision, Status: &status})
+		upstream, err = updateAPITestRecord(t, world.WorkItems, ctx, admin, source.ID, upstream.ID, workitemcontract.UpdateRecordTxInput{Revision: upstream.Revision, Status: &status})
 		must(t, err)
 	}
 

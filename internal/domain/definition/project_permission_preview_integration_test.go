@@ -7,15 +7,15 @@ import (
 	"slices"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/identity"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/definitionfixture"
-	"ones.local/backend/internal/testworld/identityfixture"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/definitionfixture"
+	"ones.local/backend/internal/tools/testworld/identityfixture"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestProjectPermissionPreviewLiveGrantsOnPostgres(t *testing.T) {
@@ -71,7 +71,7 @@ func TestProjectPermissionPreviewLiveGrantsOnPostgres(t *testing.T) {
 	config, err = repo.Definition.PublishConfig(ctx, definitionActorForTest(owner), project.ID, projectContent(config))
 	must(t, err)
 	const confidentialValue = "confidential-preview-evidence"
-	item, err := repo.WorkItems.CreateRecord(ctx, workItemActor(owner), project.ID, workitemkit.CreateWorkItemInput{
+	item, err := repo.WorkItems.CreateRecord(ctx, workItemActor(owner), project.ID, workitemcontract.CreateWorkItemInput{
 		TypeID: "bug", Title: "待复核缺陷", AssigneeIDs: []string{"zhou", "lin", "chen"},
 		RoleAssignments: map[string][]string{"qa": {"zhou"}}, Values: map[string]json.RawMessage{"evidence": json.RawMessage("\"" + confidentialValue + "\"")},
 	}, "")
@@ -154,7 +154,7 @@ func TestProjectPermissionPreviewLiveGrantsOnPostgres(t *testing.T) {
 	if _, exists := view.Values["evidence"]; exists {
 		t.Fatal("working record projection showed a field denied by preview")
 	}
-	_, err = repo.WorkItems.UpdateRecord(ctx, workItemActor(member("lin")), project.ID, item.ID, workitemkit.UpdateRecordTxInput{
+	_, err = repo.WorkItems.UpdateRecord(ctx, workItemActor(member("lin")), project.ID, item.ID, workitemcontract.UpdateRecordTxInput{
 		Revision: item.Revision, Values: map[string]json.RawMessage{"priority": json.RawMessage("\"normal\"")},
 	})
 	requireDomainError(t, err, http.StatusForbidden, "field_write_forbidden")
@@ -187,7 +187,7 @@ func TestProjectPermissionPreviewLiveGrantsOnPostgres(t *testing.T) {
 	})
 	must(t, err)
 	check(preview("lin").Record.Read, "record_type_access_forbidden")
-	item, err = repo.WorkItems.UpdateRecord(ctx, workItemActor(owner), project.ID, item.ID, workitemkit.UpdateRecordTxInput{
+	item, err = repo.WorkItems.UpdateRecord(ctx, workItemActor(owner), project.ID, item.ID, workitemcontract.UpdateRecordTxInput{
 		Revision: item.Revision, AssigneeIDs: []string{"zhou", "chen"},
 	})
 	must(t, err)

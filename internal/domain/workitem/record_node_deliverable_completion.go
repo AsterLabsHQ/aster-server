@@ -8,12 +8,12 @@ import (
 	"slices"
 	"time"
 
-	"ones.local/backend/internal/automationkit"
-	"ones.local/backend/internal/crossspacekit"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/automationcontract"
+	"ones.local/backend/internal/contracts/crossspacecontract"
+	"ones.local/backend/internal/contracts/reviewcontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/errs"
-	"ones.local/backend/internal/reviewkit"
-	"ones.local/backend/internal/workitemkit"
 )
 
 type deliverableReconciliationKey struct{}
@@ -33,13 +33,13 @@ type deliverableCauseEvidence struct {
 type completedRecordCause struct {
 	tx                            *sql.Tx
 	tenantID, projectID, recordID string
-	cause                         automationkit.Cause
+	cause                         automationcontract.Cause
 }
 
 func (origin completedRecordCause) matches(ctx context.Context, tx *sql.Tx, actor Actor, projectID string, records []string) bool {
 	return tx != nil && origin.tx == tx && origin.tenantID != "" && origin.tenantID == actor.TenantID() &&
 		origin.projectID == projectID && origin.recordID != "" && len(records) == 1 && records[0] == origin.recordID &&
-		actor.IsSystem() && actor.SystemTenantID == origin.tenantID && automationkit.CauseFrom(ctx, tx, actor.TenantID()) == origin.cause
+		actor.IsSystem() && actor.SystemTenantID == origin.tenantID && automationcontract.CauseFrom(ctx, tx, actor.TenantID()) == origin.cause
 }
 
 func (s *Service) reconcileDeliverableAutomaticNodes(ctx context.Context, tx *sql.Tx, actor Actor, projectID string,
@@ -72,9 +72,9 @@ func (s *Service) reconcileDeliverableNodesWithCauseEvidence(ctx context.Context
 	system := Actor{SystemTenantID: actor.TenantID()}
 	cause := evidence.inherited.cause
 	if command := automationActionFrom(ctx, actor); command != nil && automationCommandMatchesProject(command, tx, actor, projectID) {
-		cause = automationkit.Cause{ProjectID: projectID, RunID: command.RunID}
+		cause = automationcontract.Cause{ProjectID: projectID, RunID: command.RunID}
 	}
-	ctx = automationkit.WithCause(ctx, tx, actor.TenantID(), cause)
+	ctx = automationcontract.WithCause(ctx, tx, actor.TenantID(), cause)
 	collectCause := evidence.collectPrerequisiteCauses
 	access := recordAccess{tx: tx, actor: system, projectID: projectID}
 	changed := make(map[string]bool)
@@ -110,7 +110,7 @@ func deliverableAutomaticNodeCandidates(ctx context.Context, queue *deliverableR
 		WHERE g.binding_state='attached' AND r.archived_at IS NULL AND r.deleted_at IS NULL
 			AND ((g.source_node_id='' AND g.source_config_revision=r.config_revision) OR
 			(g.source_node_id<>'' AND (g.source_config_revision,g.source_workflow_id,g.source_workflow_epoch)=
-				(r.flow_config_revision,r.flow_key,`+workitemkit.RecordWorkflowEpochForRecordSQL+`)))
+				(r.flow_config_revision,r.flow_key,`+workitemcontract.RecordWorkflowEpochForRecordSQL+`)))
 	), affected(id) AS (
 		SELECT unnest($3::uuid[])
 		UNION SELECT record_id FROM generated
@@ -119,11 +119,11 @@ func deliverableAutomaticNodeCandidates(ctx context.Context, queue *deliverableR
 		JOIN records r ON (r.tenant_id,r.project_id,r.id)=($1,$2,g.source_id)
 		WHERE g.binding_state='attached' AND ((g.source_node_id='' AND g.source_config_revision=r.config_revision) OR
 			(g.source_node_id<>'' AND (g.source_config_revision,g.source_workflow_id,g.source_workflow_epoch)=
-				(r.flow_config_revision,r.flow_key,`+workitemkit.RecordWorkflowEpochForRecordSQL+`)))
+				(r.flow_config_revision,r.flow_key,`+workitemcontract.RecordWorkflowEpochForRecordSQL+`)))
 		UNION SELECT receipt.source_record_id FROM record_review_issues receipt
 		JOIN records r ON (r.tenant_id,r.project_id,r.id)=(receipt.tenant_id,receipt.project_id,receipt.source_record_id)
 		WHERE (receipt.tenant_id,receipt.project_id)=($1,$2) AND receipt.issue_record_id=ANY($3::uuid[])
-			AND `+reviewkit.CurrentReviewIssueSourceSQL+`
+			AND `+reviewcontract.CurrentReviewIssueSourceSQL+`
 		UNION SELECT target_record_id FROM record_plan_activity_dependencies
 		WHERE (tenant_id,project_id)=($1,$2) AND predecessor_record_id=ANY($3::uuid[])
 		UNION SELECT task_id FROM task_dependencies WHERE (tenant_id,project_id)=($1,$2) AND predecessor_id=ANY($3::uuid[])
@@ -188,14 +188,14 @@ type deliverableNodeCompletion struct {
 	tenantID, projectID, recordID, workflowID string
 	recordRevision                            int64
 	attempt                                   recordNodeAttemptRef
-	cause                                     automationkit.Cause
+	cause                                     automationcontract.Cause
 }
 
 func (s *Service) authorizeDeliverableNodeCompletion(ctx context.Context, access recordAccess, before Record, node configmodel.ProjectWorkflowNode,
 	attempt configmodel.RecordNodeAttempt, collectCause bool,
 ) (deliverableNodeCompletion, error) {
 	if access.tx == nil || before.ID == "" || before.WorkflowID == "" || before.Revision < 1 ||
-		!workitemkit.IsDeliverableAutomaticAttempt(node, attempt) {
+		!workitemcontract.IsDeliverableAutomaticAttempt(node, attempt) {
 		return deliverableNodeCompletion{}, invalidDeliverableNodeCompletion()
 	}
 	cause, err := s.checkDeliverableAutomaticNode(ctx, access, before, node, attempt, collectCause)
@@ -216,7 +216,7 @@ func (command deliverableNodeCompletion) finish(access recordAccess, before Reco
 		attempt.State != nodeActive || attempt.InvalidatedAt != nil || attempt.ArchivedByWorkflowMigration || len(attempt.Votes) != 0 {
 		return invalidDeliverableNodeCompletion()
 	}
-	workitemkit.FinishRecordNodeAttempt(attempt, outgoing, before.Values, now)
+	workitemcontract.FinishRecordNodeAttempt(attempt, outgoing, before.Values, now)
 	return nil
 }
 
@@ -224,12 +224,12 @@ func invalidDeliverableNodeCompletion() error {
 	return conflict("node_attempt_conflict", "节点已进入别的流程版本或处理轮次")
 }
 
-func (command deliverableNodeCompletion) auditScope() workitemkit.DeliverableNodeAuditScope {
-	return workitemkit.DeliverableNodeAuditScope{Tx: command.tx, TenantID: command.tenantID, ProjectID: command.projectID}
+func (command deliverableNodeCompletion) auditScope() workitemcontract.DeliverableNodeAuditScope {
+	return workitemcontract.DeliverableNodeAuditScope{Tx: command.tx, TenantID: command.tenantID, ProjectID: command.projectID}
 }
 
-func (command deliverableNodeCompletion) completionAudit(before Record, mutation recordNodeMutation, activated []configmodel.RecordNodeAttempt) workitemkit.DeliverableNodeAudit {
-	audit := workitemkit.NewDeliverableNodeAudit(command.auditScope(), mutation.record, activated)
+func (command deliverableNodeCompletion) completionAudit(before Record, mutation recordNodeMutation, activated []configmodel.RecordNodeAttempt) workitemcontract.DeliverableNodeAudit {
+	audit := workitemcontract.NewDeliverableNodeAudit(command.auditScope(), mutation.record, activated)
 	audit.Resource.Revision++
 	audit.Completed = command.attempt
 	audit.StatusFrom, audit.StatusTo = before.Status, mutation.record.Status
@@ -262,14 +262,14 @@ func (s *Service) completeDeliverableNode(ctx context.Context, command deliverab
 	if err != nil {
 		return err
 	}
-	cause = automationkit.MergeCause(automationkit.MergeCause(automationkit.CauseFrom(ctx, access.tx, command.tenantID), command.cause), cause)
-	ctx = automationkit.WithCause(ctx, access.tx, command.tenantID, cause)
+	cause = automationcontract.MergeCause(automationcontract.MergeCause(automationcontract.CauseFrom(ctx, access.tx, command.tenantID), command.cause), cause)
+	ctx = automationcontract.WithCause(ctx, access.tx, command.tenantID, cause)
 	audit := command.completionAudit(before, mutation, candidate.Attempts[mutation.openedFrom:])
-	if err := s.persistDeliverableNodeCompletion(workitemkit.WithDeliverableNodeAudit(ctx, audit), command, access, before, candidate, &mutation); err != nil {
+	if err := s.persistDeliverableNodeCompletion(workitemcontract.WithDeliverableNodeAudit(ctx, audit), command, access, before, candidate, &mutation); err != nil {
 		return err
 	}
-	ctx = automationkit.WithCause(ctx, access.tx, command.tenantID, mutation.automationCause)
-	wake := workitemkit.WithDeliverableNodeWakeAudit(ctx, command.auditScope())
+	ctx = automationcontract.WithCause(ctx, access.tx, command.tenantID, mutation.automationCause)
+	wake := workitemcontract.WithDeliverableNodeWakeAudit(ctx, command.auditScope())
 	if s.planningHooks.PlanDeliverableAndSchedule.WakePlanNodeStartsForCompletedTask != nil {
 		return s.planningHooks.PlanDeliverableAndSchedule.WakePlanNodeStartsForCompletedTask(
 			wake, access.tx, access.actor, access.projectID, before, mutation.record, collectCause, false)
@@ -294,43 +294,43 @@ func (s *Service) persistDeliverableNodeCompletion(ctx context.Context, command 
 
 func (s *Service) checkDeliverableAutomaticNode(ctx context.Context, access recordAccess, before Record, node configmodel.ProjectWorkflowNode,
 	attempt configmodel.RecordNodeAttempt, collectCause bool,
-) (automationkit.Cause, error) {
+) (automationcontract.Cause, error) {
 	tx, actor, projectID := access.tx, access.actor, access.projectID
 	if err := s.requireReviewIssuesClosed(ctx, access, before.ID, node, attempt.Attempt); err != nil {
-		return automationkit.Cause{}, err
+		return automationcontract.Cause{}, err
 	}
-	var proofCause automationkit.Cause
+	var proofCause automationcontract.Cause
 	if s.planningHooks.PlanDeliverableAndSchedule.CheckPlanDeliverablesCompleted != nil {
 		c, err := s.planningHooks.PlanDeliverableAndSchedule.CheckPlanDeliverablesCompleted(
 			ctx, tx, actor.TenantID(), projectID, before, node.ID, node.PlanDeliverables, collectCause)
 		if err != nil {
-			return automationkit.Cause{}, err
+			return automationcontract.Cause{}, err
 		}
-		proofCause = automationkit.Cause{ProjectID: c.ProjectID, RunID: c.RunID}
+		proofCause = automationcontract.Cause{ProjectID: c.ProjectID, RunID: c.RunID}
 	}
 	startCause, err := s.checkRecordNodeCompletionStart(ctx, access, before, collectCause)
 	if err != nil {
-		return automationkit.Cause{}, err
+		return automationcontract.Cause{}, err
 	}
-	var finishCause automationkit.Cause
+	var finishCause automationcontract.Cause
 	if s.planningHooks.PlanDeliverableAndSchedule.CheckPlanActivityPredecessors != nil {
 		c, err := s.planningHooks.PlanDeliverableAndSchedule.CheckPlanActivityPredecessors(
 			ctx, tx, actor.TenantID(), projectID, before.ID, node.ID, false, true, collectCause)
 		if err != nil {
-			return automationkit.Cause{}, err
+			return automationcontract.Cause{}, err
 		}
-		finishCause = automationkit.Cause{ProjectID: c.ProjectID, RunID: c.RunID}
+		finishCause = automationcontract.Cause{ProjectID: c.ProjectID, RunID: c.RunID}
 	}
-	spaceCause, err := checkCrossSpaceFlowPrerequisites(ctx, access, before.ID, crossspacekit.CrossSpaceFlowTarget{NodeID: node.ID}, collectCause)
+	spaceCause, err := checkCrossSpaceFlowPrerequisites(ctx, access, before.ID, crossspacecontract.CrossSpaceFlowTarget{NodeID: node.ID}, collectCause)
 	if err != nil || !collectCause {
-		return automationkit.Cause{}, err
+		return automationcontract.Cause{}, err
 	}
 	activationCause, err := recordNodeActivationAutomationCause(ctx, tx, actor.TenantID(), projectID, before, attempt)
 	if err != nil {
-		return automationkit.Cause{}, err
+		return automationcontract.Cause{}, err
 	}
-	cause := automationkit.MergeCause(automationkit.MergeCause(startCause, finishCause), spaceCause)
-	return automationkit.MergeCause(automationkit.MergeCause(cause, activationCause), proofCause), nil
+	cause := automationcontract.MergeCause(automationcontract.MergeCause(startCause, finishCause), spaceCause)
+	return automationcontract.MergeCause(automationcontract.MergeCause(cause, activationCause), proofCause), nil
 }
 
 func blockedDeliverableAutomaticCompletion(err error) bool {

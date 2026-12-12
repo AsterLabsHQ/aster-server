@@ -7,17 +7,17 @@ import (
 	"strings"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/definitioncontract"
+	"ones.local/backend/internal/contracts/viewscontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/identity"
 	"ones.local/backend/internal/domain/openplatform"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/definitionfixture"
-	"ones.local/backend/internal/testworld/metricsfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/viewskit"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/definitionfixture"
+	"ones.local/backend/internal/tools/testworld/metricsfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestProjectViewMetricsCombineOwnerFiltersAndReaderScopeOnPostgres(t *testing.T) {
@@ -36,7 +36,7 @@ func TestProjectViewMetricsCombineOwnerFiltersAndReaderScopeOnPostgres(t *testin
 	})
 	must(t, err)
 	_, err = repo.Definition.ReplaceSpaceBusinessLines(ctx, definitionActorForAPITest(t, admin), space.ID, definitionfixture.ReplaceBusinessLineDirectoryInput{
-		Items: []definitionkit.BusinessLineDefinition{
+		Items: []definitioncontract.BusinessLineDefinition{
 			{ID: "delivery", Name: "交付业务", Active: true},
 			{ID: "other", Name: "其他业务", Active: true},
 		},
@@ -80,9 +80,9 @@ func TestProjectViewMetricsCombineOwnerFiltersAndReaderScopeOnPostgres(t *testin
 		_, err := repo.Definition.SetProjectMember(ctx, definitionActorForAPITest(t, admin), project.ID, id, "viewer")
 		must(t, err)
 	}
-	makeIssue := func(title, line string, owners []string, amount, eligible, sealed string) workitemkit.Record {
+	makeIssue := func(title, line string, owners []string, amount, eligible, sealed string) workitemcontract.Record {
 		t.Helper()
-		item, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemkit.CreateWorkItemInput{
+		item, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemcontract.CreateWorkItemInput{
 			TypeID: "issue", Title: title, BusinessLineID: line, AssigneeIDs: owners,
 			Values: map[string]json.RawMessage{
 				"amount": json.RawMessage(amount), "eligible": json.RawMessage(eligible),
@@ -105,26 +105,26 @@ func TestProjectViewMetricsCombineOwnerFiltersAndReaderScopeOnPostgres(t *testin
 	wrongFormula := makeIssue("release delivery wrong view formula", "delivery", owners, "100", "false", "false")
 	wrongStatus := makeIssue("release delivery closed", "delivery", owners, "100", "true", "false")
 	closed := "closed"
-	_, err = updateAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, wrongStatus.ID, workitemkit.UpdateRecordTxInput{Revision: wrongStatus.Revision, Status: &closed})
+	_, err = updateAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, wrongStatus.ID, workitemcontract.UpdateRecordTxInput{Revision: wrongStatus.Revision, Status: &closed})
 	must(t, err)
 	pinned := []string{first.ID, second.ID, hidden.ID, wrongSavedSearch.ID, wrongChartSearch.ID,
 		wrongLine.ID, wrongAssignee.ID, wrongField.ID, wrongFormula.ID, wrongStatus.ID}
-	view, err := repo.Views.CreateView(ctx, viewFixtureActor(t, admin), project.ID, viewskit.ViewInput{
+	view, err := repo.Views.CreateView(ctx, viewFixtureActor(t, admin), project.ID, viewscontract.ViewInput{
 		Name: "交付发布度量", Visibility: "shared", Mode: "metrics", TypeID: "issue", Scope: "fixed", RecordIDs: &pinned,
 		Search: "release", StatusID: "open", AssigneeID: assignee,
-		BusinessLineFilter: &viewskit.BusinessLineFilter{LineIDs: []string{"delivery"}},
-		Filter:             &viewskit.RecordQueryFilter{FieldID: "formula-eligible", Operator: "eq", Value: json.RawMessage("true")},
+		BusinessLineFilter: &viewscontract.BusinessLineFilter{LineIDs: []string{"delivery"}},
+		Filter:             &viewscontract.RecordQueryFilter{FieldID: "formula-eligible", Operator: "eq", Value: json.RawMessage("true")},
 	})
 	must(t, err)
 	reloaded, err := newTestViewsReader(t, db, repo).View(ctx, reader, project.ID, view.ID)
 	must(t, err)
-	if reloaded.Mode != "metrics" || !viewskit.ValidProjectViewSettingsRevision(reloaded.SettingsRevision) {
+	if reloaded.Mode != "metrics" || !viewscontract.ValidProjectViewSettingsRevision(reloaded.SettingsRevision) {
 		t.Fatalf("metrics mode did not persist: %+v", reloaded)
 	}
-	input := viewskit.MetricChartInput{Name: "交付金额", Display: viewskit.MetricChartDisplay{Type: "table"},
-		Query: viewskit.PanoramaMetricQueryInput{Search: "delivery",
-			Filter: &viewskit.RecordQueryFilter{FieldID: "amount", Operator: "gte", Value: json.RawMessage("10")},
-			Measures: []viewskit.PanoramaMetricMeasure{
+	input := viewscontract.MetricChartInput{Name: "交付金额", Display: viewscontract.MetricChartDisplay{Type: "table"},
+		Query: viewscontract.PanoramaMetricQueryInput{Search: "delivery",
+			Filter: &viewscontract.RecordQueryFilter{FieldID: "amount", Operator: "gte", Value: json.RawMessage("10")},
+			Measures: []viewscontract.PanoramaMetricMeasure{
 				{ID: "count", Operation: "count"}, {ID: "total", Operation: "sum", ColumnID: "amount"},
 			},
 		},
@@ -178,7 +178,7 @@ func TestProjectViewMetricsCombineOwnerFiltersAndReaderScopeOnPostgres(t *testin
 	check(app, true, "50", first.ID, second.ID)
 
 	input.Name = "受限字段汇总"
-	input.Query.Measures = []viewskit.PanoramaMetricMeasure{{ID: "private", Operation: "sum", ColumnID: "secret"}}
+	input.Query.Measures = []viewscontract.PanoramaMetricMeasure{{ID: "private", Operation: "sum", ColumnID: "secret"}}
 	restricted, err := repo.Views.CreateProjectViewMetricChart(ctx, viewFixtureActor(t, admin), project.ID, view.ID, input)
 	must(t, err)
 	groupResult, err := repo.Metrics.QueryProjectViewMetricChart(ctx, viewFixtureMetricCaller(t, finance), project.ID, view.ID, restricted.ID)
@@ -195,19 +195,19 @@ func TestProjectViewMetricsCombineOwnerFiltersAndReaderScopeOnPostgres(t *testin
 		_, err = repo.Metrics.QueryProjectViewMetricChart(ctx, viewFixtureMetricCaller(t, actor), project.ID, view.ID, restricted.ID)
 		requireDomainError(t, err, http.StatusConflict, "metric_chart_unavailable")
 	}
-	actualMeasure := viewskit.PanoramaMetricMeasure{ID: "actual", Operation: "sum", ColumnID: "actualMinutes"}
-	countMeasure := viewskit.PanoramaMetricMeasure{ID: "count", Operation: "count"}
-	var memberOnlyCharts []viewskit.MetricChart
+	actualMeasure := viewscontract.PanoramaMetricMeasure{ID: "actual", Operation: "sum", ColumnID: "actualMinutes"}
+	countMeasure := viewscontract.PanoramaMetricMeasure{ID: "count", Operation: "count"}
+	var memberOnlyCharts []viewscontract.MetricChart
 	for _, test := range []struct {
 		object  string
-		measure viewskit.PanoramaMetricMeasure
+		measure viewscontract.PanoramaMetricMeasure
 	}{
 		{"node", actualMeasure}, {"subtask", actualMeasure},
 		{"node_contributor", countMeasure}, {"subtask_contributor", countMeasure},
 	} {
-		saved, err := repo.Views.CreateProjectViewMetricChart(ctx, viewFixtureActor(t, admin), project.ID, view.ID, viewskit.MetricChartInput{
-			Name: test.object, Display: viewskit.MetricChartDisplay{Type: "table"},
-			Query: viewskit.PanoramaMetricQueryInput{Object: test.object, Measures: []viewskit.PanoramaMetricMeasure{test.measure}},
+		saved, err := repo.Views.CreateProjectViewMetricChart(ctx, viewFixtureActor(t, admin), project.ID, view.ID, viewscontract.MetricChartInput{
+			Name: test.object, Display: viewscontract.MetricChartDisplay{Type: "table"},
+			Query: viewscontract.PanoramaMetricQueryInput{Object: test.object, Measures: []viewscontract.PanoramaMetricMeasure{test.measure}},
 		})
 		must(t, err)
 		memberOnlyCharts = append(memberOnlyCharts, saved)
@@ -228,20 +228,20 @@ func TestProjectViewMetricsCombineOwnerFiltersAndReaderScopeOnPostgres(t *testin
 		})
 		requireDomainError(t, err, http.StatusForbidden, "application_operation_forbidden")
 	}
-	publicNodes, err := repo.Views.CreateProjectViewMetricChart(ctx, viewFixtureActor(t, admin), project.ID, view.ID, viewskit.MetricChartInput{
-		Name: "节点数量", Display: viewskit.MetricChartDisplay{Type: "table"},
-		Query: viewskit.PanoramaMetricQueryInput{Object: "node", Measures: []viewskit.PanoramaMetricMeasure{countMeasure}},
+	publicNodes, err := repo.Views.CreateProjectViewMetricChart(ctx, viewFixtureActor(t, admin), project.ID, view.ID, viewscontract.MetricChartInput{
+		Name: "节点数量", Display: viewscontract.MetricChartDisplay{Type: "table"},
+		Query: viewscontract.PanoramaMetricQueryInput{Object: "node", Measures: []viewscontract.PanoramaMetricMeasure{countMeasure}},
 	})
 	must(t, err)
 	appList, err := repo.Views.ProjectViewMetricCharts(ctx, viewFixtureActor(t, app), project.ID, view.ID)
 	must(t, err)
 	for _, saved := range memberOnlyCharts {
-		index := slices.IndexFunc(appList, func(item viewskit.MetricChart) bool { return item.ID == saved.ID })
+		index := slices.IndexFunc(appList, func(item viewscontract.MetricChart) bool { return item.ID == saved.ID })
 		if index < 0 || appList[index].Available || appList[index].Query != nil || appList[index].Display != nil {
 			t.Fatalf("application list exposed member-only chart %s: %+v", saved.ID, appList)
 		}
 	}
-	index := slices.IndexFunc(appList, func(item viewskit.MetricChart) bool { return item.ID == publicNodes.ID })
+	index := slices.IndexFunc(appList, func(item viewscontract.MetricChart) bool { return item.ID == publicNodes.ID })
 	if index < 0 || !appList[index].Available || appList[index].Query != nil || appList[index].Display == nil {
 		t.Fatalf("application list did not project allowed node chart: %+v", appList)
 	}

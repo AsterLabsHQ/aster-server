@@ -10,14 +10,14 @@ import (
 	"time"
 
 	"ones.local/backend/internal/api"
-	"ones.local/backend/internal/automationkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
-	"ones.local/backend/internal/planningkit"
+	"ones.local/backend/internal/contracts/automationcontract"
+	"ones.local/backend/internal/contracts/planningcontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestAutomationNodeSelectionOnPostgres(t *testing.T) {
@@ -37,7 +37,7 @@ func TestAutomationNodeSelectionOnPostgres(t *testing.T) {
 		Name: "节点多选项目", SpaceID: space.ID}, definition)
 	must(t, err)
 	must(t, world.BootstrapTenantAdmin(ctx, admin.TenantID, admin.MemberID))
-	scopes := automationkit.ExecutorScopes()
+	scopes := automationcontract.ExecutorScopes()
 	installed := installAutomationApp(t, world, admin, project, "节点多选执行者", "editor", scopes)
 	server := memberTestHandler(t, world, admin, api.Config{})
 	request := func(method, route string, body any, want int) []byte {
@@ -59,43 +59,43 @@ func TestAutomationNodeSelectionOnPostgres(t *testing.T) {
 		}
 		return response.Body.Bytes()
 	}
-	dates := automationkit.AutomationTrigger{
+	dates := automationcontract.AutomationTrigger{
 		EventType: "work_item.date_reached", TypeID: "delivery", WorkflowID: "delivery-flow", NodeIDs: []string{"review", "handoff"},
-		Deadline: &automationkit.AutomationDeadline{Source: "node_planned_start", LocalTime: "09:00", TimeZone: "UTC"},
+		Deadline: &automationcontract.AutomationDeadline{Source: "node_planned_start", LocalTime: "09:00", TimeZone: "UTC"},
 	}
-	dwell := automationkit.AutomationTrigger{
+	dwell := automationcontract.AutomationTrigger{
 		EventType: "work_item.dwell_elapsed", TypeID: "delivery", WorkflowID: "delivery-flow", NodeIDs: []string{"review", "handoff"},
-		Dwell: &automationkit.AutomationDwell{Source: "node", DurationMinutes: 2},
+		Dwell: &automationcontract.AutomationDwell{Source: "node", DurationMinutes: 2},
 	}
 	selected := []string{"handoff", "review"}
-	input := func(name, value string, trigger automationkit.AutomationTrigger) automationkit.AutomationRuleInput {
+	input := func(name, value string, trigger automationcontract.AutomationTrigger) automationcontract.AutomationRuleInput {
 		encoded, err := json.Marshal(value)
 		must(t, err)
-		return automationkit.AutomationRuleInput{Name: name, Enabled: true, InstallationID: installed.Installation.ID, Trigger: trigger,
-			Action: automationkit.AutomationAction{Kind: "set_fields", Values: map[string]json.RawMessage{"evidence": encoded}}}
+		return automationcontract.AutomationRuleInput{Name: name, Enabled: true, InstallationID: installed.Installation.ID, Trigger: trigger,
+			Action: automationcontract.AutomationAction{Kind: "set_fields", Values: map[string]json.RawMessage{"evidence": encoded}}}
 	}
 	for _, item := range []struct {
 		id      string
-		trigger automationkit.AutomationTrigger
+		trigger automationcontract.AutomationTrigger
 	}{
 		{"subset-dates", dates}, {"subset-dwell", dwell},
 	} {
 		invalid := item.trigger
 		invalid.NodeIDs = []string{"review", "missing"}
 		request(http.MethodPut, "invalid-"+item.id, input("未知节点", "invalid", invalid), http.StatusBadRequest)
-		var saved automationkit.AutomationRule
+		var saved automationcontract.AutomationRule
 		must(t, json.Unmarshal(request(http.MethodPut, item.id, input(item.id, item.id, item.trigger), http.StatusOK), &saved))
 		if !slices.Equal(saved.Trigger.NodeIDs, selected) || saved.Trigger.NodeID != "" {
 			t.Fatalf("rule did not persist the canonical subset: %+v", saved.Trigger)
 		}
 	}
-	record, err := world.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, workitemkit.CreateWorkItemInput{
+	record, err := world.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, workitemcontract.CreateWorkItemInput{
 		Title: "同时到期的并行节点", TypeID: "delivery", RoleAssignments: map[string][]string{"lead": {admin.MemberID}, "qa": {admin.MemberID}},
 	}, "")
 	must(t, err)
 	flow, err := world.Nodes.RecordNodeFlow(ctx, workItemActorForAPITest(t, admin), project.ID, record.ID)
 	must(t, err)
-	flow, err = world.Nodes.ActOnRecordNode(ctx, workItemActorForAPITest(t, admin), project.ID, record.ID, "intake", workitemkit.RecordNodeActionInput{
+	flow, err = world.Nodes.ActOnRecordNode(ctx, workItemActorForAPITest(t, admin), project.ID, record.ID, "intake", workitemcontract.RecordNodeActionInput{
 		Action: "confirm", Attempt: 1, Revision: automationNodeActionRevision(t, world, admin, project.ID, record.ID, "intake"),
 	})
 	must(t, err)
@@ -107,19 +107,19 @@ func TestAutomationNodeSelectionOnPostgres(t *testing.T) {
 	record, err = world.WorkItems.Record(ctx, workItemActorForAPITest(t, admin), project.ID, record.ID)
 	must(t, err)
 	day := time.Now().UTC().AddDate(0, 0, 5).Truncate(24 * time.Hour)
-	plan := []planningkit.RecordPlanNodeSchedule{
-		{NodeID: "audit", Schedule: planningkit.Schedule{StartDate: day.AddDate(0, 0, -1).Format(time.DateOnly)}},
-		{NodeID: "handoff", Schedule: planningkit.Schedule{StartDate: day.Format(time.DateOnly)}},
-		{NodeID: "review", Schedule: planningkit.Schedule{StartDate: day.Format(time.DateOnly)}},
+	plan := []planningcontract.RecordPlanNodeSchedule{
+		{NodeID: "audit", Schedule: planningcontract.Schedule{StartDate: day.AddDate(0, 0, -1).Format(time.DateOnly)}},
+		{NodeID: "handoff", Schedule: planningcontract.Schedule{StartDate: day.Format(time.DateOnly)}},
+		{NodeID: "review", Schedule: planningcontract.Schedule{StartDate: day.Format(time.DateOnly)}},
 	}
-	_, err = world.Planning.UpdateRecordPlan(ctx, planningActorForAPITest(t, admin), project.ID, record.ID, planningkit.UpdateRecordPlanInput{
-		RecordRevision: automationPlanRootRevision(t, world, admin, project.ID, record.ID), SettingsRevision: automationPlanSettingsRevision(t, world, admin, project.ID, record.ID), RecordPlanSettings: planningkit.RecordPlanSettings{NodeSchedules: plan},
+	_, err = world.Planning.UpdateRecordPlan(ctx, planningActorForAPITest(t, admin), project.ID, record.ID, planningcontract.UpdateRecordPlanInput{
+		RecordRevision: automationPlanRootRevision(t, world, admin, project.ID, record.ID), SettingsRevision: automationPlanSettingsRevision(t, world, admin, project.ID, record.ID), RecordPlanSettings: planningcontract.RecordPlanSettings{NodeSchedules: plan},
 	})
 	must(t, err)
-	preview := func(id, node string) automationkit.AutomationPreview {
+	preview := func(id, node string) automationcontract.AutomationPreview {
 		t.Helper()
-		var result automationkit.AutomationPreview
-		must(t, json.Unmarshal(request(http.MethodPost, id+":preview", automationkit.AutomationPreviewInput{RecordID: record.ID, NodeID: node}, http.StatusOK), &result))
+		var result automationcontract.AutomationPreview
+		must(t, json.Unmarshal(request(http.MethodPost, id+":preview", automationcontract.AutomationPreviewInput{RecordID: record.ID, NodeID: node}, http.StatusOK), &result))
 		return result
 	}
 	verifySelection := func(id, reason string, now time.Time, worker func(time.Time) (bool, error)) {
@@ -148,7 +148,7 @@ func TestAutomationNodeSelectionOnPostgres(t *testing.T) {
 				t.Fatalf("occurrence %d: worker advanced=%t", occurrence, advanced)
 			}
 		}
-		var page automationkit.AutomationRunPage
+		var page automationcontract.AutomationRunPage
 		must(t, json.Unmarshal(request(http.MethodGet, id+"/runs", nil, http.StatusOK), &page))
 		var nodes []string
 		for _, run := range page.Items {

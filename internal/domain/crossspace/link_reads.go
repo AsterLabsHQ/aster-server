@@ -7,21 +7,21 @@ import (
 	"strconv"
 	"strings"
 
-	"ones.local/backend/internal/authzsql"
-	"ones.local/backend/internal/crossspacekit"
+	"ones.local/backend/internal/contracts/crossspacecontract"
+	"ones.local/backend/internal/kernel/authzsql"
 	platformdb "ones.local/backend/internal/platform/db"
 )
 
-type CrossSpaceLinkQueryInput = crossspacekit.CrossSpaceLinkQueryInput
-type CrossSpaceCandidateQueryInput = crossspacekit.CrossSpaceCandidateQueryInput
-type CrossSpaceLinkPage = crossspacekit.CrossSpaceLinkPage
-type CrossSpaceRelatedViewCreateOptions = crossspacekit.CrossSpaceRelatedViewCreateOptions
+type CrossSpaceLinkQueryInput = crossspacecontract.CrossSpaceLinkQueryInput
+type CrossSpaceCandidateQueryInput = crossspacecontract.CrossSpaceCandidateQueryInput
+type CrossSpaceLinkPage = crossspacecontract.CrossSpaceLinkPage
+type CrossSpaceRelatedViewCreateOptions = crossspacecontract.CrossSpaceRelatedViewCreateOptions
 
 func validRelatedViewSource(viewID, sourceID string) bool {
-	return viewID == "" && sourceID == "" || crossspacekit.ValidIdentifier(viewID) && crossspacekit.ValidIdentifier(sourceID)
+	return viewID == "" && sourceID == "" || crossspacecontract.ValidIdentifier(viewID) && crossspacecontract.ValidIdentifier(sourceID)
 }
 
-func (s *Service) readCrossSpaceLinkAnchorAccess(ctx context.Context, tx *sql.Tx, actor actor, projectID, recordID string) (crossspacekit.LinkReadAnchor, error) {
+func (s *Service) readCrossSpaceLinkAnchorAccess(ctx context.Context, tx *sql.Tx, actor actor, projectID, recordID string) (crossspacecontract.LinkReadAnchor, error) {
 	return s.collaborators.LinkRead.LoadAnchor(ctx, tx, actor, projectID, recordID)
 }
 
@@ -33,10 +33,10 @@ func (s *Service) ListCrossSpaceRecordLinks(ctx context.Context, actor actor, pr
 	if !validRelatedViewSource(input.ViewID, input.SourceID) {
 		return CrossSpaceLinkPage{}, invalid("invalid_view_id", "请选择有效的关联视图和来源")
 	}
-	scope := crossspacekit.LinkCursorScope(actor, projectID, recordID, "", "")
-	var position crossspacekit.CursorPosition
+	scope := crossspacecontract.LinkCursorScope(actor, projectID, recordID, "", "")
+	var position crossspacecontract.CursorPosition
 	if input.ViewID == "" {
-		position, err = crossspacekit.DecodeCursor(input.Cursor, scope, false)
+		position, err = crossspacecontract.DecodeCursor(input.Cursor, scope, false)
 		if err != nil {
 			return CrossSpaceLinkPage{}, err
 		}
@@ -70,7 +70,7 @@ func (s *Service) ListCrossSpaceRecordLinks(ctx context.Context, actor actor, pr
 	return page, tx.Commit()
 }
 
-func (s *Service) readCrossSpaceRelatedViewPage(ctx context.Context, tx *sql.Tx, actor actor, anchor crossspacekit.LinkReadAnchor,
+func (s *Service) readCrossSpaceRelatedViewPage(ctx context.Context, tx *sql.Tx, actor actor, anchor crossspacecontract.LinkReadAnchor,
 	input CrossSpaceLinkQueryInput, limit int) (CrossSpaceLinkPage, error) {
 	view, err := s.collaborators.LinkRead.ResolveView(ctx, tx, actor, anchor, input.ViewID, input.SourceID)
 	if err != nil {
@@ -80,12 +80,12 @@ func (s *Service) readCrossSpaceRelatedViewPage(ctx context.Context, tx *sql.Tx,
 	if err != nil {
 		return CrossSpaceLinkPage{}, err
 	}
-	position, err := crossspacekit.DecodeCursor(input.Cursor, scope, false)
+	position, err := crossspacecontract.DecodeCursor(input.Cursor, scope, false)
 	if err != nil {
 		return CrossSpaceLinkPage{}, err
 	}
 	page := CrossSpaceLinkPage{
-		Items: []crossspacekit.CrossSpaceRecordLink{}, Relations: []CrossSpaceRelation{}, ConfigRevision: anchor.ConfigRevision,
+		Items: []crossspacecontract.CrossSpaceRecordLink{}, Relations: []CrossSpaceRelation{}, ConfigRevision: anchor.ConfigRevision,
 		SourceID: input.SourceID, ViewColumns: view.Columns,
 	}
 	if view.Direction == "" {
@@ -104,7 +104,7 @@ func (s *Service) readCrossSpaceRelatedViewPage(ctx context.Context, tx *sql.Tx,
 
 func setCrossSpaceLinkContinuation(page *CrossSpaceLinkPage, scope string, limit int) {
 	if len(page.Items) > limit {
-		page.NextCursor = crossspacekit.EncodeCursor(scope, "", page.Items[limit-1].ID)
+		page.NextCursor = crossspacecontract.EncodeCursor(scope, "", page.Items[limit-1].ID)
 		page.Items = page.Items[:limit]
 	}
 }
@@ -137,8 +137,8 @@ const crossSpaceLinkItemsSQL = ` SELECT
 	AND (COALESCE(cardinality($11::text[]),0) = 0 OR r.flow_key = ANY($11::text[]))
 	AND `
 
-func (s *Service) crossSpaceLinkItems(ctx context.Context, tx *sql.Tx, actor actor, anchor crossspacekit.LinkRecord,
-	relationID, direction, afterID string, limit int, workflows []string, filter *crossspacekit.CrossSpaceRelatedViewFilter) ([]crossspacekit.CrossSpaceRecordLink, error) {
+func (s *Service) crossSpaceLinkItems(ctx context.Context, tx *sql.Tx, actor actor, anchor crossspacecontract.LinkRecord,
+	relationID, direction, afterID string, limit int, workflows []string, filter *crossspacecontract.CrossSpaceRelatedViewFilter) ([]crossspacecontract.CrossSpaceRecordLink, error) {
 	path, predicates, err := encodeRelatedFieldPredicate(filter, s.collaborators.LinkRead.FilterOperand)
 	if err != nil {
 		return nil, err
@@ -165,8 +165,8 @@ func (s *Service) crossSpaceLinkItems(ctx context.Context, tx *sql.Tx, actor act
 	return platformdb.ScanRows(rows, scanCrossSpaceLinkItem)
 }
 
-func scanCrossSpaceLinkItem(row platformdb.RowScanner) (crossspacekit.CrossSpaceRecordLink, error) {
-	var link crossspacekit.CrossSpaceRecordLink
+func scanCrossSpaceLinkItem(row platformdb.RowScanner) (crossspacecontract.CrossSpaceRecordLink, error) {
+	var link crossspacecontract.CrossSpaceRecordLink
 	record := &link.Record
 	err := row.Scan(&link.ID, &link.RelationID, &link.SourceProjectID, &link.SourceRecordID,
 		&link.TargetProjectID, &link.TargetRecordID, &link.Direction,
@@ -189,7 +189,7 @@ const crossSpaceLinkOptionsSQL = ` SELECT ` + crossSpaceRelationColumns + `
 		AND ($6 = false OR kind.visibility = 'project')
 		AND (project.admin OR cardinality(kind.read_group_ids) = 0 OR `
 
-func crossSpaceLinkOptionsForAccess(ctx context.Context, tx *sql.Tx, actor actor, anchor crossspacekit.LinkRecord, editor bool) ([]CrossSpaceRelation, error) {
+func crossSpaceLinkOptionsForAccess(ctx context.Context, tx *sql.Tx, actor actor, anchor crossspacecontract.LinkRecord, editor bool) ([]CrossSpaceRelation, error) {
 	identity, member := actor.MemberID, actor.MemberID
 	if actor.IsApplication() {
 		identity, member = actor.InstallationID, ""
@@ -218,14 +218,14 @@ func (s *Service) ListCrossSpaceLinkCandidates(ctx context.Context, actor actor,
 	}
 	input.Search = strings.TrimSpace(input.Search)
 	if (input.RelationID == "") == (input.ViewID == "") ||
-		(input.RelationID != "" && !crossspacekit.ValidIdentifier(input.RelationID)) ||
+		(input.RelationID != "" && !crossspacecontract.ValidIdentifier(input.RelationID)) ||
 		!validRelatedViewSource(input.ViewID, input.SourceID) || (input.Adjustable && input.ViewID == "") {
 		return CrossSpaceCandidatePage{}, invalid("invalid_cross_space_link_query", "请选择有效的跨空间关系和搜索条件")
 	}
-	if input.Adjustable && (input.Search == "" || !crossspacekit.ValidCandidateSearch(input.Search)) {
+	if input.Adjustable && (input.Search == "" || !crossspacecontract.ValidCandidateSearch(input.Search)) {
 		return CrossSpaceCandidatePage{}, invalid("invalid_search", "请输入有效的待调整工作项搜索词")
 	}
-	if !crossspacekit.ValidCandidateSearch(input.Search) {
+	if !crossspacecontract.ValidCandidateSearch(input.Search) {
 		return CrossSpaceCandidatePage{}, invalid("invalid_cross_space_link_query", "请选择有效的跨空间关系和搜索条件")
 	}
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
@@ -267,14 +267,14 @@ func (s *Service) ListCrossSpaceLinkCandidates(ctx context.Context, actor actor,
 		WHERE (tenant_id,project_id) = ($1,$2)),0)`, actor.TenantID, projectID).Scan(&bindingsRevision); err != nil {
 		return CrossSpaceCandidatePage{}, err
 	}
-	scope := crossspacekit.LinkCursorScope(actor, projectID, recordID, relation.ID, input.Search,
+	scope := crossspacecontract.LinkCursorScope(actor, projectID, recordID, relation.ID, input.Search,
 		strconv.FormatInt(anchor.Revision, 10), strconv.FormatInt(bindingsRevision, 10), strconv.FormatInt(relation.Revision, 10))
-	position, err := crossspacekit.DecodeCursor(input.Cursor, scope, true)
+	position, err := crossspacecontract.DecodeCursor(input.Cursor, scope, true)
 	if err != nil {
 		return CrossSpaceCandidatePage{}, err
 	}
 	if anchor.TypeDisabled {
-		return CrossSpaceCandidatePage{Items: []crossspacekit.CrossSpaceRecordEndpoint{}}, tx.Commit()
+		return CrossSpaceCandidatePage{Items: []crossspacecontract.CrossSpaceRecordEndpoint{}}, tx.Commit()
 	}
 	page, err := s.crossSpaceCandidateItems(ctx, tx, actor, anchor.LinkRecord, relation.ID, target, input.Search, position, limit, scope, false, "", nil)
 	if err != nil {
@@ -307,7 +307,7 @@ func (s *Service) listCrossSpaceViewCandidates(ctx context.Context, tx *sql.Tx, 
 	if err != nil {
 		return CrossSpaceCandidatePage{}, err
 	}
-	var bounded crossspacekit.ViewCandidateFilter
+	var bounded crossspacecontract.ViewCandidateFilter
 	if view.Direction != "" && !anchor.TypeDisabled {
 		bounded, err = view.CandidateFilter(ctx, input, scope)
 		if err != nil {
@@ -315,12 +315,12 @@ func (s *Service) listCrossSpaceViewCandidates(ctx context.Context, tx *sql.Tx, 
 		}
 		scope = bounded.Scope
 	}
-	position, err := crossspacekit.DecodeCursor(input.Cursor, scope, true)
+	position, err := crossspacecontract.DecodeCursor(input.Cursor, scope, true)
 	if err != nil {
 		return CrossSpaceCandidatePage{}, err
 	}
 	if view.Direction == "" || anchor.TypeDisabled {
-		return CrossSpaceCandidatePage{Items: []crossspacekit.CrossSpaceRecordEndpoint{}}, nil
+		return CrossSpaceCandidatePage{Items: []crossspacecontract.CrossSpaceRecordEndpoint{}}, nil
 	}
 	if input.Adjustable && !view.AdjustmentSearchAvailable {
 		return CrossSpaceCandidatePage{}, conflict("related_view_adjustment_unsupported", "当前条件无法自动调整，请先手动编辑工作项后再关联")

@@ -8,8 +8,8 @@ import (
 	"testing"
 
 	workitemqueryapi "ones.local/backend/internal/api/workitemquery"
+	queryworkitem "ones.local/backend/internal/app/query/workitem"
 	domainworkitem "ones.local/backend/internal/domain/workitem"
-	queryworkitem "ones.local/backend/internal/query/workitem"
 )
 
 type recordBatchTestStore struct {

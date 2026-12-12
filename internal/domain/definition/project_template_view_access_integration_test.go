@@ -7,13 +7,13 @@ import (
 	"strings"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/viewscontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/identityfixture"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/viewskit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/identityfixture"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestProjectTemplateViewAccessIsolationOnPostgres(t *testing.T) {
@@ -65,7 +65,7 @@ func TestProjectTemplateViewAccessIsolationOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = repo.Definition.SetProjectMember(ctx, definitionActorForTest(admin), project.ID, member.MemberID, "viewer")
 	must(t, err)
-	viewByName := func(projectID, name string) viewskit.SavedView {
+	viewByName := func(projectID, name string) viewscontract.SavedView {
 		t.Helper()
 		items, err := readTemplateViews(ctx, repo, testSubject(admin), projectID)
 		must(t, err)
@@ -75,28 +75,28 @@ func TestProjectTemplateViewAccessIsolationOnPostgres(t *testing.T) {
 			}
 		}
 		t.Fatalf("missing view %q: %+v", name, items)
-		return viewskit.SavedView{}
+		return viewscontract.SavedView{}
 	}
 	restricted := viewByName(project.ID, restrictedName)
 	delegated := viewByName(project.ID, delegatedName)
 	_ = viewByName(project.ID, plainName)
 	grouped := viewByName(project.ID, groupedName)
-	applyAccess := func(view viewskit.SavedView, settings viewskit.ViewAccessSettings) viewskit.ViewAccessInput {
+	applyAccess := func(view viewscontract.SavedView, settings viewscontract.ViewAccessSettings) viewscontract.ViewAccessInput {
 		t.Helper()
 		current, err := repo.Views.ProjectViewAccess(ctx, viewActor(admin), project.ID, view.ID)
 		must(t, err)
-		result, err := repo.Views.UpdateProjectViewAccess(ctx, viewActor(admin), project.ID, view.ID, viewskit.ViewAccessInput{
+		result, err := repo.Views.UpdateProjectViewAccess(ctx, viewActor(admin), project.ID, view.ID, viewscontract.ViewAccessInput{
 			Revision: current.Revision, ViewAccessSettings: settings,
 		})
 		must(t, err)
 		return result
 	}
-	_ = applyAccess(restricted, viewskit.ViewAccessSettings{Mode: "restricted", Grants: []viewskit.ViewAccessGrant{}})
-	editorGrant := viewskit.ViewAccessGrant{MemberID: member.MemberID, Role: "collaborator"}
-	_ = applyAccess(delegated, viewskit.ViewAccessSettings{Mode: "project", Grants: []viewskit.ViewAccessGrant{editorGrant}})
-	groupGrant := viewskit.ViewAccessGroupGrant{GroupID: group.ID, Role: "collaborator"}
-	_ = applyAccess(grouped, viewskit.ViewAccessSettings{
-		Mode: "project", Grants: []viewskit.ViewAccessGrant{}, GroupGrants: []viewskit.ViewAccessGroupGrant{groupGrant},
+	_ = applyAccess(restricted, viewscontract.ViewAccessSettings{Mode: "restricted", Grants: []viewscontract.ViewAccessGrant{}})
+	editorGrant := viewscontract.ViewAccessGrant{MemberID: member.MemberID, Role: "collaborator"}
+	_ = applyAccess(delegated, viewscontract.ViewAccessSettings{Mode: "project", Grants: []viewscontract.ViewAccessGrant{editorGrant}})
+	groupGrant := viewscontract.ViewAccessGroupGrant{GroupID: group.ID, Role: "collaborator"}
+	_ = applyAccess(grouped, viewscontract.ViewAccessSettings{
+		Mode: "project", Grants: []viewscontract.ViewAccessGrant{}, GroupGrants: []viewscontract.ViewAccessGroupGrant{groupGrant},
 	})
 	_, err = readTemplateView(ctx, repo, testSubject(member), project.ID, restricted.ID)
 	requireStatus(t, err, http.StatusNotFound)
@@ -118,7 +118,7 @@ func TestProjectTemplateViewAccessIsolationOnPostgres(t *testing.T) {
 	if len(capture.SharedViews) != 3 || capture.Configuration.Modules[0].DefaultViewID != "" {
 		t.Fatalf("capture discarded portable settings or retained restricted defaults: %+v", capture)
 	}
-	for _, projectView := range []viewskit.SavedView{delegated, grouped} {
+	for _, projectView := range []viewscontract.SavedView{delegated, grouped} {
 		if !slices.ContainsFunc(capture.SharedViews, func(view configmodel.ProjectTemplateSharedView) bool {
 			return view.SourceID == projectView.ID && view.Name == projectView.Name && view.Access == nil
 		}) {
@@ -137,7 +137,7 @@ func TestProjectTemplateViewAccessIsolationOnPostgres(t *testing.T) {
 		Name: "使用可复用设置的新项目", SpaceID: space.ID, TemplateID: capturedTemplate.ID, TemplateRevision: capturedRelease.Revision,
 	})
 	must(t, err)
-	for _, projectView := range []viewskit.SavedView{delegated, grouped} {
+	for _, projectView := range []viewscontract.SavedView{delegated, grouped} {
 		copied := viewByName(copyProject.ID, projectView.Name)
 		copiedAccess, err := repo.Views.ProjectViewAccess(ctx, viewActor(admin), copyProject.ID, copied.ID)
 		must(t, err)

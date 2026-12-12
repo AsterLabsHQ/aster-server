@@ -8,10 +8,10 @@ import (
 	"strings"
 	"testing"
 
-	"ones.local/backend/internal/authz"
+	"ones.local/backend/internal/contracts/viewscontract"
+	"ones.local/backend/internal/kernel/authz"
 	"ones.local/backend/internal/platform/errs"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/viewskit"
+	"ones.local/backend/internal/tools/testworld"
 )
 
 const panoramaACLFirst = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
@@ -20,8 +20,8 @@ const panoramaACLThird = "cccccccccccccccccccccccccccccccccccccccccccccccccccccc
 
 type panoramaAccessHTTPStore struct {
 	panoramaQueryTestStore
-	policy viewskit.PanoramaViewAccessInput
-	update *viewskit.PanoramaViewAccessInput
+	policy viewscontract.PanoramaViewAccessInput
+	update *viewscontract.PanoramaViewAccessInput
 	actor  testworld.Actor
 	reads  int
 }
@@ -30,38 +30,38 @@ func (s *panoramaAccessHTTPStore) ResolveApplicationToken(ctx context.Context, t
 	return (&applicationHTTPTestStore{}).ResolveApplicationToken(ctx, token)
 }
 
-func (s *panoramaAccessHTTPStore) CreatePanoramaView(_ context.Context, actor viewskit.Actor, input viewskit.PanoramaViewInput) (viewskit.PanoramaView, error) {
+func (s *panoramaAccessHTTPStore) CreatePanoramaView(_ context.Context, actor viewscontract.Actor, input viewscontract.PanoramaViewInput) (viewscontract.PanoramaView, error) {
 	s.actor, s.viewInput = viewsActorPrincipal(actor), input
-	s.policy = viewskit.PanoramaViewAccessInput{ViewAccessSettings: viewskit.ViewAccessSettings{
-		Mode: "space", Grants: []viewskit.ViewAccessGrant{}, GroupGrants: []viewskit.ViewAccessGroupGrant{},
+	s.policy = viewscontract.PanoramaViewAccessInput{ViewAccessSettings: viewscontract.ViewAccessSettings{
+		Mode: "space", Grants: []viewscontract.ViewAccessGrant{}, GroupGrants: []viewscontract.ViewAccessGroupGrant{},
 	}, Revision: panoramaACLFirst}
 	if input.Access != nil {
 		s.policy.ViewAccessSettings = *input.Access
 	}
 	input.Access = nil
-	view := viewskit.PanoramaView{PanoramaViewInput: input, ID: "portfolio", Revision: panoramaACLFirst, CanEdit: true, CanDelete: true}
+	view := viewscontract.PanoramaView{PanoramaViewInput: input, ID: "portfolio", Revision: panoramaACLFirst, CanEdit: true, CanDelete: true}
 	if input.Visibility == "shared" {
 		view.AccessMode, view.CanManageAccess = s.policy.Mode, true
 	}
 	return view, nil
 }
 
-func (s *panoramaAccessHTTPStore) PanoramaViewAccess(_ context.Context, actor viewskit.Actor, viewID string) (viewskit.PanoramaViewAccessInput, error) {
+func (s *panoramaAccessHTTPStore) PanoramaViewAccess(_ context.Context, actor viewscontract.Actor, viewID string) (viewscontract.PanoramaViewAccessInput, error) {
 	s.actor = viewsActorPrincipal(actor)
 	s.reads++
 	if viewID != "portfolio" {
-		return viewskit.PanoramaViewAccessInput{}, &errs.Error{Code: "panorama_view_not_found", Status: http.StatusNotFound}
+		return viewscontract.PanoramaViewAccessInput{}, &errs.Error{Code: "panorama_view_not_found", Status: http.StatusNotFound}
 	}
 	return s.policy, nil
 }
 
-func (s *panoramaAccessHTTPStore) UpdatePanoramaViewAccess(_ context.Context, actor viewskit.Actor, viewID string, input viewskit.PanoramaViewAccessInput) (viewskit.PanoramaViewAccessInput, error) {
+func (s *panoramaAccessHTTPStore) UpdatePanoramaViewAccess(_ context.Context, actor viewscontract.Actor, viewID string, input viewscontract.PanoramaViewAccessInput) (viewscontract.PanoramaViewAccessInput, error) {
 	s.actor, s.update = viewsActorPrincipal(actor), &input
 	if viewID != "portfolio" {
-		return viewskit.PanoramaViewAccessInput{}, &errs.Error{Code: "space_admin_required", Status: http.StatusForbidden}
+		return viewscontract.PanoramaViewAccessInput{}, &errs.Error{Code: "space_admin_required", Status: http.StatusForbidden}
 	}
 	if input.Revision != s.policy.Revision {
-		return viewskit.PanoramaViewAccessInput{}, &errs.Error{Code: "stale_panorama_view_revision", Status: http.StatusConflict}
+		return viewscontract.PanoramaViewAccessInput{}, &errs.Error{Code: "stale_panorama_view_revision", Status: http.StatusConflict}
 	}
 	current := input
 	if current.GroupGrants == nil {
@@ -137,7 +137,7 @@ func TestPanoramaViewAccessTransport(t *testing.T) {
 		t.Fatal("unauthorized panorama access request reached storage")
 	}
 	current := send(http.MethodGet, access, "", testToken, http.StatusOK)
-	var policy viewskit.PanoramaViewAccessInput
+	var policy viewscontract.PanoramaViewAccessInput
 	if err := json.Unmarshal(current.Body.Bytes(), &policy); err != nil || policy.Mode != "space" || policy.Revision != panoramaACLFirst || len(policy.Grants) != 1 ||
 		len(policy.GroupGrants) != 1 || data.actor.MemberID != "member" || data.actor.TenantID != "tenant" {
 		t.Fatalf("unexpected panorama access response or actor: %s %+v", current.Body, data.actor)

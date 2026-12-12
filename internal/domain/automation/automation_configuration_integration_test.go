@@ -8,14 +8,14 @@ import (
 	"reflect"
 	"testing"
 
-	"ones.local/backend/internal/automationkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/automationcontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/openplatformfixture"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/openplatformfixture"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestAutomationRuleConfigurationOnPostgres(t *testing.T) {
@@ -61,11 +61,11 @@ func TestAutomationRuleConfigurationOnPostgres(t *testing.T) {
 	full := install("可配置自动化", "editor", scopes)
 	withoutEvents := install("缺少事件权限", "editor", scopes[1:])
 	viewer := install("观察者应用", "viewer", scopes)
-	ruleInput := func() automationkit.AutomationRuleInput {
-		return automationkit.AutomationRuleInput{Name: "交付后写入字段", InstallationID: full,
-			Trigger:    automationkit.AutomationTrigger{EventType: "work_item.created", TypeID: "delivery"},
-			Conditions: []automationkit.AutomationCondition{{FieldID: "extended", Equals: json.RawMessage("true")}},
-			Action:     automationkit.AutomationAction{Kind: "set_fields", Values: map[string]json.RawMessage{"evidence": json.RawMessage(`"已标记"`)}},
+	ruleInput := func() automationcontract.AutomationRuleInput {
+		return automationcontract.AutomationRuleInput{Name: "交付后写入字段", InstallationID: full,
+			Trigger:    automationcontract.AutomationTrigger{EventType: "work_item.created", TypeID: "delivery"},
+			Conditions: []automationcontract.AutomationCondition{{FieldID: "extended", Equals: json.RawMessage("true")}},
+			Action:     automationcontract.AutomationAction{Kind: "set_fields", Values: map[string]json.RawMessage{"evidence": json.RawMessage(`"已标记"`)}},
 		}
 	}
 	const ruleID = "delivery-marking"
@@ -77,30 +77,32 @@ func TestAutomationRuleConfigurationOnPostgres(t *testing.T) {
 	}
 	for _, tc := range []struct {
 		name   string
-		change func(*automationkit.AutomationRuleInput)
+		change func(*automationcontract.AutomationRuleInput)
 	}{
-		{"participants source", func(input *automationkit.AutomationRuleInput) { input.Trigger.TypeID = "participant-only" }},
-		{"restricted condition", func(input *automationkit.AutomationRuleInput) {
-			input.Conditions[0] = automationkit.AutomationCondition{FieldID: "private-field", Equals: json.RawMessage(`"secret"`)}
+		{"participants source", func(input *automationcontract.AutomationRuleInput) { input.Trigger.TypeID = "participant-only" }},
+		{"restricted condition", func(input *automationcontract.AutomationRuleInput) {
+			input.Conditions[0] = automationcontract.AutomationCondition{FieldID: "private-field", Equals: json.RawMessage(`"secret"`)}
 		}},
-		{"wrong condition value kind", func(input *automationkit.AutomationRuleInput) { input.Conditions[0].Equals = json.RawMessage(`"true"`) }},
-		{"restricted write", func(input *automationkit.AutomationRuleInput) {
+		{"wrong condition value kind", func(input *automationcontract.AutomationRuleInput) {
+			input.Conditions[0].Equals = json.RawMessage(`"true"`)
+		}},
+		{"restricted write", func(input *automationcontract.AutomationRuleInput) {
 			input.Action.Values["approval-field"] = json.RawMessage(`"approve"`)
 		}},
-		{"participants target", func(input *automationkit.AutomationRuleInput) {
-			input.Action = automationkit.AutomationAction{Kind: "create_record", TypeID: "participant-only", Title: "仅参与者可见"}
+		{"participants target", func(input *automationcontract.AutomationRuleInput) {
+			input.Action = automationcontract.AutomationAction{Kind: "create_record", TypeID: "participant-only", Title: "仅参与者可见"}
 		}},
-		{"status on creation", func(input *automationkit.AutomationRuleInput) { input.Trigger.StatusID = "verified" }},
-		{"unknown status", func(input *automationkit.AutomationRuleInput) {
+		{"status on creation", func(input *automationcontract.AutomationRuleInput) { input.Trigger.StatusID = "verified" }},
+		{"unknown status", func(input *automationcontract.AutomationRuleInput) {
 			input.Trigger.EventType, input.Trigger.StatusID = "work_item.status_changed", "unavailable"
 		}},
-		{"node on status change", func(input *automationkit.AutomationRuleInput) {
+		{"node on status change", func(input *automationcontract.AutomationRuleInput) {
 			input.Trigger.EventType, input.Trigger.NodeID = "work_item.status_changed", "build"
 		}},
-		{"node on another workflow", func(input *automationkit.AutomationRuleInput) {
+		{"node on another workflow", func(input *automationcontract.AutomationRuleInput) {
 			input.Trigger.EventType, input.Trigger.NodeID, input.Trigger.WorkflowID = "work_item.node_completed", "build", "quick-review"
 		}},
-		{"restricted changed field", func(input *automationkit.AutomationRuleInput) {
+		{"restricted changed field", func(input *automationcontract.AutomationRuleInput) {
 			input.Trigger.EventType, input.Trigger.FieldID = "work_item.updated", "private-field"
 		}},
 	} {
@@ -131,12 +133,12 @@ func TestAutomationRuleConfigurationOnPostgres(t *testing.T) {
 	must(t, db.QueryRowContext(ctx, `SELECT event_id FROM event_outbox
 		WHERE (tenant_id, project_id) = ($1, $2) AND event_type = 'project.config_published' AND customer_payload IS NOT NULL`,
 		admin.TenantID, project.ID).Scan(&configurationEventID))
-	_, err = world.Automation.PreviewAutomationRule(ctx, automationActor(admin), project.ID, ruleID, automationkit.AutomationPreviewInput{EventID: configurationEventID})
+	_, err = world.Automation.PreviewAutomationRule(ctx, automationActor(admin), project.ID, ruleID, automationcontract.AutomationPreviewInput{EventID: configurationEventID})
 	requireDomainError(t, err, http.StatusNotFound, "automation_event_not_found")
 
 	createEvent := func(title string) int64 {
 		t.Helper()
-		_, err := world.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemkit.CreateWorkItemInput{TypeID: "delivery", Title: title}, "")
+		_, err := world.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemcontract.CreateWorkItemInput{TypeID: "delivery", Title: title}, "")
 		must(t, err)
 		var sequence int64
 		must(t, db.QueryRowContext(ctx, `SELECT max(stream_sequence) FROM event_relay_queue
@@ -201,7 +203,7 @@ func TestAutomationRuleConfigurationOnPostgres(t *testing.T) {
 		t.Fatalf("reactivation did not bind new grant epoch and alternate workflow status: %+v", reenabled)
 	}
 	input.ExpectedRevision, input.Enabled = reenabled.Revision, false
-	input.Trigger = automationkit.AutomationTrigger{EventType: "work_item.node_completed", TypeID: "delivery", NodeID: "build", WorkflowID: "delivery-flow"}
+	input.Trigger = automationcontract.AutomationTrigger{EventType: "work_item.node_completed", TypeID: "delivery", NodeID: "build", WorkflowID: "delivery-flow"}
 	_, err = world.Automation.PutAutomationRule(ctx, automationActor(admin), project.ID, ruleID, input)
 	must(t, err)
 	stored, err := world.Automation.GetAutomationRule(ctx, automationActor(admin), project.ID, ruleID)

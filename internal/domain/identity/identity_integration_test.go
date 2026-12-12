@@ -12,11 +12,11 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/stdlib"
 
-	"ones.local/backend/internal/authz"
+	"ones.local/backend/internal/kernel/authz"
 	"ones.local/backend/internal/platform/errs"
 	platformid "ones.local/backend/internal/platform/id"
 	platformschema "ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld/identityfixture"
+	"ones.local/backend/internal/tools/testworld/identityfixture"
 )
 
 func openIdentityTestDB(t *testing.T, ctx context.Context, tracers ...pgx.QueryTracer) *sql.DB {

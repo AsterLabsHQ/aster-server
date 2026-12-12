@@ -7,15 +7,15 @@ import (
 	"math"
 	"time"
 
-	"ones.local/backend/internal/authzsql"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/authzsql"
 )
 
 // recordCommandWriter owns records row mutations executed inside the caller's
 // write transaction by legacy Store commands and cross-domain collaborators.
 type recordCommandWriter struct{ effects RecordWriteCollaborators }
 
-func (writer recordCommandWriter) CreateRecordTx(ctx context.Context, tx *sql.Tx, row workitemkit.CreateRecordRow) error {
+func (writer recordCommandWriter) CreateRecordTx(ctx context.Context, tx *sql.Tx, row workitemcontract.CreateRecordRow) error {
 	_, err := tx.ExecContext(ctx, `INSERT INTO records
 		(tenant_id, project_id, id, type_id, title, status, attributes, config_revision,
 		 planned_start_date, planned_due_date, estimate_minutes, flow_key, created_by_member_id, business_line_id, business_line_space_id, inactive_role_ids,
@@ -34,7 +34,7 @@ func (writer recordCommandWriter) CreateRecordTx(ctx context.Context, tx *sql.Tx
 	return writer.effects.AutomationDates.InsertRecordDatesTx(ctx, tx, row.TenantID, row.ProjectID, row.ID)
 }
 
-func (writer recordCommandWriter) UpdateRecordTx(ctx context.Context, tx *sql.Tx, row workitemkit.UpdateRecordRow) (int64, error) {
+func (writer recordCommandWriter) UpdateRecordTx(ctx context.Context, tx *sql.Tx, row workitemcontract.UpdateRecordRow) (int64, error) {
 	var revision int64
 	var statusChanged, datesChanged bool
 	err := tx.QueryRowContext(ctx, `UPDATE records r SET status = $4, title = $5, attributes = $6, revision = r.revision + 1,
@@ -178,8 +178,8 @@ func (writer recordLifecycleWriter) MarkRecordRecoveredTx(ctx context.Context, t
 // recordNumberingWriter owns project_record_number_series counter issuance.
 type recordNumberingWriter struct{}
 
-func (recordNumberingWriter) IssueRecordNumberTx(ctx context.Context, tx *sql.Tx, tenantID, projectID string, configRevision int64, typeID string) (workitemkit.RecordNumberIssue, error) {
-	var result workitemkit.RecordNumberIssue
+func (recordNumberingWriter) IssueRecordNumberTx(ctx context.Context, tx *sql.Tx, tenantID, projectID string, configRevision int64, typeID string) (workitemcontract.RecordNumberIssue, error) {
+	var result workitemcontract.RecordNumberIssue
 	// The maximum bigint is reserved as the exhausted counter value.
 	err := tx.QueryRowContext(ctx, `WITH assignment AS (
 		SELECT (SELECT series.item
@@ -208,7 +208,7 @@ func (recordNumberingWriter) IssueRecordNumberTx(ctx context.Context, tx *sql.Tx
 // idempotencyReceiptWriter owns idempotency_keys receipts for legacy commands.
 type idempotencyReceiptWriter struct{}
 
-func (idempotencyReceiptWriter) LookupIdempotencyReceiptTx(ctx context.Context, tx *sql.Tx, scope workitemkit.IdempotencyReceiptScope) (*workitemkit.StoredIdempotencyReceipt, error) {
+func (idempotencyReceiptWriter) LookupIdempotencyReceiptTx(ctx context.Context, tx *sql.Tx, scope workitemcontract.IdempotencyReceiptScope) (*workitemcontract.StoredIdempotencyReceipt, error) {
 	receipt, err := lookupIdempotencyReceipt(ctx, tx, idempotencyReceiptScope{
 		tenantID: scope.TenantID, projectID: scope.ProjectID, operation: scope.Operation, key: scope.Key,
 		memberID: scope.MemberID, installationID: scope.InstallationID, recordID: scope.RecordID,
@@ -216,10 +216,10 @@ func (idempotencyReceiptWriter) LookupIdempotencyReceiptTx(ctx context.Context, 
 	if err != nil || receipt == nil {
 		return nil, err
 	}
-	return &workitemkit.StoredIdempotencyReceipt{RequestHash: receipt.requestHash, Response: receipt.response}, nil
+	return &workitemcontract.StoredIdempotencyReceipt{RequestHash: receipt.requestHash, Response: receipt.response}, nil
 }
 
-func (idempotencyReceiptWriter) SaveIdempotencyReceiptTx(ctx context.Context, tx *sql.Tx, receipt workitemkit.IdempotencyReceipt) error {
+func (idempotencyReceiptWriter) SaveIdempotencyReceiptTx(ctx context.Context, tx *sql.Tx, receipt workitemcontract.IdempotencyReceipt) error {
 	scope := idempotencyReceiptScope{
 		tenantID: receipt.TenantID, projectID: receipt.ProjectID, operation: receipt.Operation, key: receipt.Key,
 		memberID: receipt.MemberID, installationID: receipt.InstallationID, recordID: receipt.RecordID,
@@ -268,7 +268,7 @@ func (recordAssignmentWriter) ReplaceRecordRoleAssignmentsTx(ctx context.Context
 	return err
 }
 
-func (recordAssignmentWriter) RemoveMemberRecordRolesTx(ctx context.Context, tx *sql.Tx, tenantID, projectID, memberID string) ([]workitemkit.RecordRoleRemoval, error) {
+func (recordAssignmentWriter) RemoveMemberRecordRolesTx(ctx context.Context, tx *sql.Tx, tenantID, projectID, memberID string) ([]workitemcontract.RecordRoleRemoval, error) {
 	rows, err := tx.QueryContext(ctx, `WITH removed AS (
 		DELETE FROM record_role_assignments WHERE tenant_id = $1 AND project_id = $2 AND member_id = $3
 		RETURNING record_id, role_id
@@ -278,9 +278,9 @@ func (recordAssignmentWriter) RemoveMemberRecordRolesTx(ctx context.Context, tx 
 		return nil, err
 	}
 	defer rows.Close()
-	changes := make([]workitemkit.RecordRoleRemoval, 0)
+	changes := make([]workitemcontract.RecordRoleRemoval, 0)
 	for rows.Next() {
-		var item workitemkit.RecordRoleRemoval
+		var item workitemcontract.RecordRoleRemoval
 		var roleIDs []byte
 		if err := rows.Scan(&item.RecordID, &roleIDs); err != nil {
 			return nil, err

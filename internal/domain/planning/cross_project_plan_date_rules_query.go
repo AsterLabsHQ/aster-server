@@ -5,7 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 
-	"ones.local/backend/internal/planningkit"
+	"ones.local/backend/internal/contracts/planningcontract"
 )
 
 const crossProjectPlanDateRuleIncidentSelectSQL = `, incident AS (
@@ -27,13 +27,13 @@ const crossProjectPlanDateRuleIncidentSelectSQL = `, incident AS (
 
 type crossProjectPlanDateRuleCandidate struct {
 	rule                     CrossProjectPlanDateRule
-	target, source           planningkit.PlanActivityEndpoint
+	target, source           planningcontract.PlanActivityEndpoint
 	targetAdmin, sourceAdmin bool
 }
 
 // ListCrossProjectPlanDateRules lists incident cross-project date rules visible to actor.
 func (s *Service) ListCrossProjectPlanDateRules(ctx context.Context, actor Actor, projectID, rootID string, input CrossProjectPlanDateRuleQuery) (CrossProjectPlanDateRulePage, error) {
-	ctx = planningkit.WithWriter(ctx, s.Writer())
+	ctx = planningcontract.WithWriter(ctx, s.Writer())
 	if automationExecutionForActor(ctx, actor) != nil {
 		return CrossProjectPlanDateRulePage{}, applicationOperationForbidden()
 	}

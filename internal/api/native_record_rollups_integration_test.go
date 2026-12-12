@@ -7,13 +7,13 @@ import (
 	"slices"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/openplatform"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/openplatformfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/openplatformfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestRecordRollupAuthorizationOnPostgres(t *testing.T) {
@@ -49,19 +49,19 @@ func TestRecordRollupAuthorizationOnPostgres(t *testing.T) {
 	member := testworld.Actor{TenantID: admin.TenantID, MemberID: "zhou"}
 	_, err = repo.Definition.SetProjectMember(ctx, definitionActorForAPITest(t, admin), project.ID, member.MemberID, "editor")
 	must(t, err)
-	create := func(input workitemkit.CreateWorkItemInput) workitemkit.Record {
+	create := func(input workitemcontract.CreateWorkItemInput) workitemcontract.Record {
 		t.Helper()
 		record, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, input, "")
 		must(t, err)
 		return record
 	}
-	link := func(relation string, from, to workitemkit.Record) {
+	link := func(relation string, from, to workitemcontract.Record) {
 		t.Helper()
-		_, err := repo.WorkItems.CreateLink(ctx, workItemActorForAPITest(t, admin), project.ID, workitemkit.CreateLinkInput{RelationID: relation, SourceID: from.ID, TargetID: to.ID})
+		_, err := repo.WorkItems.CreateLink(ctx, workItemActorForAPITest(t, admin), project.ID, workitemcontract.CreateLinkInput{RelationID: relation, SourceID: from.ID, TargetID: to.ID})
 		must(t, err)
 	}
-	work := func(title, amount string, finance bool) workitemkit.Record {
-		input := workitemkit.CreateWorkItemInput{TypeID: "work", Title: title}
+	work := func(title, amount string, finance bool) workitemcontract.Record {
+		input := workitemcontract.CreateWorkItemInput{TypeID: "work", Title: title}
 		if amount != "" {
 			input.Values = map[string]json.RawMessage{"amount": json.RawMessage(amount)}
 		}
@@ -70,16 +70,16 @@ func TestRecordRollupAuthorizationOnPostgres(t *testing.T) {
 		}
 		return create(input)
 	}
-	changeStatus := func(record workitemkit.Record, status string) {
+	changeStatus := func(record workitemcontract.Record, status string) {
 		t.Helper()
-		_, err := updateAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, record.ID, workitemkit.UpdateRecordTxInput{Revision: record.Revision, Status: &status})
+		_, err := updateAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, record.ID, workitemcontract.UpdateRecordTxInput{Revision: record.Revision, Status: &status})
 		must(t, err)
 	}
-	root := create(workitemkit.CreateWorkItemInput{TypeID: "portfolio", Title: "汇总起点"})
-	one := create(workitemkit.CreateWorkItemInput{TypeID: "gate", Title: "可见入口一", AssigneeIDs: []string{member.MemberID}})
-	two := create(workitemkit.CreateWorkItemInput{TypeID: "gate", Title: "可见入口二", AssigneeIDs: []string{member.MemberID}})
-	hidden := create(workitemkit.CreateWorkItemInput{TypeID: "gate", Title: "隐藏入口"})
-	for _, gate := range []workitemkit.Record{one, two, hidden} {
+	root := create(workitemcontract.CreateWorkItemInput{TypeID: "portfolio", Title: "汇总起点"})
+	one := create(workitemcontract.CreateWorkItemInput{TypeID: "gate", Title: "可见入口一", AssigneeIDs: []string{member.MemberID}})
+	two := create(workitemcontract.CreateWorkItemInput{TypeID: "gate", Title: "可见入口二", AssigneeIDs: []string{member.MemberID}})
+	hidden := create(workitemcontract.CreateWorkItemInput{TypeID: "gate", Title: "隐藏入口"})
+	for _, gate := range []workitemcontract.Record{one, two, hidden} {
 		link("portfolio-gates", root, gate)
 	}
 	shared := work("从两个入口到达", "9007199254740993.1", true)
@@ -99,10 +99,10 @@ func TestRecordRollupAuthorizationOnPostgres(t *testing.T) {
 	changeStatus(restricted, "finished")
 	_, err = repo.WorkItems.SetRecordArchived(ctx, workItemActorForAPITest(t, admin), project.ID, archived.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, archived.ID), true)
 	must(t, err)
-	task := create(workitemkit.CreateWorkItemInput{TypeID: "task", Title: "选定子任务", OwnerID: root.ID})
-	create(workitemkit.CreateWorkItemInput{TypeID: "other-task", Title: "其他子任务", OwnerID: root.ID})
+	task := create(workitemcontract.CreateWorkItemInput{TypeID: "task", Title: "选定子任务", OwnerID: root.ID})
+	create(workitemcontract.CreateWorkItemInput{TypeID: "other-task", Title: "其他子任务", OwnerID: root.ID})
 
-	get := func(actor testworld.Actor, recordID string) workitemkit.RecordRollups {
+	get := func(actor testworld.Actor, recordID string) workitemcontract.RecordRollups {
 		t.Helper()
 		result, err := repo.WorkItems.RecordRollups(ctx, workItemActorForAPITest(t, actor), project.ID, recordID)
 		must(t, err)
@@ -184,7 +184,7 @@ func TestRecordRollupAuthorizationOnPostgres(t *testing.T) {
 	assertRollupStatus(t, result, 1, 1, 2)
 	assertRollupNumber(t, result, "visible-amount", "9007199254740993.3")
 
-	wide := create(workitemkit.CreateWorkItemInput{TypeID: "portfolio", Title: "超宽子任务路径"})
+	wide := create(workitemcontract.CreateWorkItemInput{TypeID: "portfolio", Title: "超宽子任务路径"})
 	_, err = db.ExecContext(ctx, `WITH added AS (
 		INSERT INTO records (tenant_id, project_id, id, type_id, title, status, config_revision, flow_key)
 		SELECT tenant_id, project_id, ('019232bc-0080-7000-8003-' || lpad(to_hex(number), 12, '0'))::uuid,
@@ -199,7 +199,7 @@ func TestRecordRollupAuthorizationOnPostgres(t *testing.T) {
 	requireDomainError(t, err, http.StatusConflict, "rollup_traversal_limit")
 }
 
-func rollupItem(t *testing.T, result workitemkit.RecordRollups, id string) workitemkit.RecordRollupItem {
+func rollupItem(t *testing.T, result workitemcontract.RecordRollups, id string) workitemcontract.RecordRollupItem {
 	t.Helper()
 	for _, item := range result.Items {
 		if item.ID == id {
@@ -207,10 +207,10 @@ func rollupItem(t *testing.T, result workitemkit.RecordRollups, id string) worki
 		}
 	}
 	t.Fatalf("rollup %q missing: %+v", id, result)
-	return workitemkit.RecordRollupItem{}
+	return workitemcontract.RecordRollupItem{}
 }
 
-func assertRollupNumber(t *testing.T, result workitemkit.RecordRollups, id, expected string) {
+func assertRollupNumber(t *testing.T, result workitemcontract.RecordRollups, id, expected string) {
 	t.Helper()
 	item := rollupItem(t, result, id)
 	raw := string(item.Value)
@@ -227,7 +227,7 @@ func assertRollupNumber(t *testing.T, result workitemkit.RecordRollups, id, expe
 	}
 }
 
-func assertRollupStatus(t *testing.T, result workitemkit.RecordRollups, todo, inProgress, done int) {
+func assertRollupStatus(t *testing.T, result workitemcontract.RecordRollups, todo, inProgress, done int) {
 	t.Helper()
 	var actual map[string]int
 	item := rollupItem(t, result, "visible-status")

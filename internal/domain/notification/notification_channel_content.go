@@ -7,9 +7,9 @@ import (
 	"maps"
 	"strings"
 
-	"ones.local/backend/internal/authz"
-	"ones.local/backend/internal/authzsql"
-	"ones.local/backend/internal/notificationkit"
+	"ones.local/backend/internal/contracts/notificationcontract"
+	"ones.local/backend/internal/kernel/authz"
+	"ones.local/backend/internal/kernel/authzsql"
 )
 
 const recordDisplayCodeSQL = `COALESCE((
@@ -60,7 +60,7 @@ const notificationChannelContentSQL = `SELECT r.title, ` + recordDisplayCodeSQL 
 // work items entirely. Explicitly requested descendant formulas use the same
 // project-public eligibility checks and traversal as public metrics.
 func (s *Service) renderChannelNotification(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID, runID string,
-	audience authz.ProjectPublicAudience, template notificationkit.NotificationTemplate, workItemURL string,
+	audience authz.ProjectPublicAudience, template notificationcontract.NotificationTemplate, workItemURL string,
 ) (NotificationContent, error) {
 	if !audience.Allows(tenantID, projectID) {
 		return NotificationContent{}, sql.ErrNoRows
@@ -93,7 +93,7 @@ func (s *Service) renderChannelNotification(ctx context.Context, tx *sql.Tx, ten
 	}
 	publicValues := make(map[string]string, len(fields))
 	for id, value := range fields {
-		publicValues[id] = notificationkit.FieldText(value)
+		publicValues[id] = notificationcontract.FieldText(value)
 	}
 	content, err := template.Render(func(ref string) string {
 		return source.resolve(ref, publicValues)

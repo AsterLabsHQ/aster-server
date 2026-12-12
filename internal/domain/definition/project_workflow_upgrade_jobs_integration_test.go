@@ -9,12 +9,12 @@ import (
 	"testing"
 	"time"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestProjectWorkflowAutomaticUpgradeOnPostgres(t *testing.T) {
@@ -33,15 +33,15 @@ func TestProjectWorkflowAutomaticUpgradeOnPostgres(t *testing.T) {
 	project, err := repo.Definition.CreateProject(ctx, definitionActorForTest(actor), configmodel.CreateProjectInput{Name: "缺陷流程", SpaceID: space.ID, TemplateID: release.ID, TemplateRevision: release.Revision})
 	must(t, err)
 
-	create := func(title string, completedNodes ...string) workitemkit.Record {
+	create := func(title string, completedNodes ...string) workitemcontract.Record {
 		t.Helper()
-		item, err := repo.WorkItems.CreateRecord(ctx, workItemActor(actor), project.ID, workitemkit.CreateWorkItemInput{
+		item, err := repo.WorkItems.CreateRecord(ctx, workItemActor(actor), project.ID, workitemcontract.CreateWorkItemInput{
 			TypeID: "delivery", Title: title, Values: map[string]json.RawMessage{"evidence": json.RawMessage(`"已提交的验证记录"`)},
 			RoleAssignments: map[string][]string{"lead": {actor.MemberID}, "developer": {actor.MemberID}, "qa": {actor.MemberID}},
 		}, "")
 		must(t, err)
 		for _, node := range completedNodes {
-			flow, err := repo.Nodes.ActOnRecordNode(ctx, workItemActor(actor), project.ID, item.ID, node, workitemkit.RecordNodeActionInput{
+			flow, err := repo.Nodes.ActOnRecordNode(ctx, workItemActor(actor), project.ID, item.ID, node, workitemcontract.RecordNodeActionInput{
 				Revision: nodeActionFixtureRevision(t, repo.Nodes, actor, project.ID, item.ID, node), Attempt: 1, Action: "confirm",
 			})
 			must(t, err)
@@ -140,7 +140,7 @@ func TestProjectWorkflowAutomaticUpgradeOnPostgres(t *testing.T) {
 	for _, item := range append(page.Items, tail.Items...) {
 		results[item.RecordID] = item.Status
 	}
-	for _, item := range []workitemkit.Record{intake, build, verify, completed} {
+	for _, item := range []workitemcontract.Record{intake, build, verify, completed} {
 		wantResult := "upgraded"
 		switch item.ID {
 		case verify.ID:
@@ -154,9 +154,9 @@ func TestProjectWorkflowAutomaticUpgradeOnPostgres(t *testing.T) {
 			string(after.Values["evidence"]) != string(item.Values["evidence"]) {
 			t.Fatalf("unexpected result for %q: %v, %+v", item.Title, results[item.ID], after)
 		}
-		history, err := repo.WorkItems.RecordHistory(ctx, workItemActor(actor), project.ID, item.ID, workitemkit.RecordPageQuery{Limit: 30})
+		history, err := repo.WorkItems.RecordHistory(ctx, workItemActor(actor), project.ID, item.ID, workitemcontract.RecordPageQuery{Limit: 30})
 		must(t, err)
-		migrated := slices.ContainsFunc(history.Items, func(entry workitemkit.RecordHistoryEntry) bool {
+		migrated := slices.ContainsFunc(history.Items, func(entry workitemcontract.RecordHistoryEntry) bool {
 			return entry.Type == "work_item.workflow_migrated" && entry.Actor.ID == actor.MemberID
 		})
 		if migrated != (wantResult == "upgraded") {
@@ -188,7 +188,7 @@ func TestProjectWorkflowUpgradeBlocksAfterConsecutiveFailuresOnPostgres(t *testi
 	template := publishDefinitionTemplate(t, repo, actor, space.ID, definition)
 	project, err := repo.Definition.CreateProject(ctx, definitionActorForTest(actor), configmodel.CreateProjectInput{Name: "重试上限", SpaceID: space.ID, TemplateID: template.ID, TemplateRevision: template.Revision})
 	must(t, err)
-	item, err := repo.WorkItems.CreateRecord(ctx, workItemActor(actor), project.ID, workitemkit.CreateWorkItemInput{TypeID: "bug", Title: "旧流程工作项"}, "")
+	item, err := repo.WorkItems.CreateRecord(ctx, workItemActor(actor), project.ID, workitemcontract.CreateWorkItemInput{TypeID: "bug", Title: "旧流程工作项"}, "")
 	must(t, err)
 	reviseWorkflow(&definition.Workflows[0])
 	current, err := repo.Definition.ProjectDefinitionDraft(ctx, definitionActorForTest(actor), project.ID)

@@ -7,12 +7,12 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"ones.local/backend/internal/authz"
 	"ones.local/backend/internal/domain/identity"
+	"ones.local/backend/internal/kernel/authz"
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/platform/errs"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
 )
 
 func TestMain(m *testing.M) {

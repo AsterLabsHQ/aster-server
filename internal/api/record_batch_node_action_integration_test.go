@@ -4,19 +4,19 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	domainworkitem "ones.local/backend/internal/domain/workitem"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/attachmentfixture"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/attachmentfixture"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 	"reflect"
 	"slices"
 	"testing"
 
-	"ones.local/backend/internal/testworld/workitemfixture"
+	"ones.local/backend/internal/tools/testworld/workitemfixture"
 )
 
 func TestRecordBatchNodeActionOnPostgres(t *testing.T) {
@@ -61,7 +61,7 @@ func TestRecordBatchNodeActionOnPostgres(t *testing.T) {
 			revision = "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
 		}
 		return domainworkitem.RecordBatchNodeActionItem{ID: flow.RecordID, NodeID: nodeID,
-			RecordNodeActionInput: workitemkit.RecordNodeActionInput{Revision: revision, Attempt: node.Attempt, Action: "confirm", Values: values}}
+			RecordNodeActionInput: workitemcontract.RecordNodeActionInput{Revision: revision, Attempt: node.Attempt, Action: "confirm", Values: values}}
 	}
 	confirm := func(actor testworld.Actor, flow configmodel.RecordNodeFlow, nodeID string, values map[string]json.RawMessage) configmodel.RecordNodeFlow {
 		t.Helper()
@@ -72,7 +72,7 @@ func TestRecordBatchNodeActionOnPostgres(t *testing.T) {
 	}
 	create := func(title, developer string, qa []string) configmodel.RecordNodeFlow {
 		t.Helper()
-		record, err := createAPITestRecord(t, world.WorkItems, ctx, owner, project.ID, workitemkit.CreateWorkItemInput{TypeID: "delivery", Title: title,
+		record, err := createAPITestRecord(t, world.WorkItems, ctx, owner, project.ID, workitemcontract.CreateWorkItemInput{TypeID: "delivery", Title: title,
 			RoleAssignments: map[string][]string{"lead": {owner.MemberID}, "developer": {developer}, "qa": qa}}, "")
 		must(t, err)
 		return confirm(owner, load(record.ID), "intake", map[string]json.RawMessage{"extended": json.RawMessage("true")})
@@ -213,7 +213,7 @@ func TestRecordBatchNodeActionOnPostgres(t *testing.T) {
 		current, err := world.WorkItems.Record(ctx, workItemActorForAPITest(t, owner), project.ID, newer.RecordID)
 		must(t, err)
 		current.RoleAssignments["developer"] = []string{memberID}
-		_, err = updateAPITestRecord(t, world.WorkItems, ctx, owner, project.ID, current.ID, workitemkit.UpdateRecordTxInput{
+		_, err = updateAPITestRecord(t, world.WorkItems, ctx, owner, project.ID, current.ID, workitemcontract.UpdateRecordTxInput{
 			Revision: current.Revision, RoleAssignments: current.RoleAssignments,
 		})
 		must(t, err)
@@ -308,16 +308,16 @@ func TestRecordBatchNodeAttachmentClaimsOnPostgres(t *testing.T) {
 	must(t, err)
 	config, err := world.Definition.Config(ctx, definitionActorForAPITest(t, owner), project.ID)
 	must(t, err)
-	create := func(title string) workitemkit.Record {
+	create := func(title string) workitemcontract.Record {
 		t.Helper()
-		record, err := createAPITestRecord(t, world.WorkItems, ctx, owner, project.ID, workitemkit.CreateWorkItemInput{
+		record, err := createAPITestRecord(t, world.WorkItems, ctx, owner, project.ID, workitemcontract.CreateWorkItemInput{
 			TypeID: "delivery", Title: title, RoleAssignments: map[string][]string{"lead": {owner.MemberID}},
 		}, "")
 		must(t, err)
 		return record
 	}
 	left, right := create("第一份交付材料"), create("第二份交付材料")
-	for _, record := range []workitemkit.Record{left, right} {
+	for _, record := range []workitemcontract.Record{left, right} {
 		_, err := db.ExecContext(ctx, `INSERT INTO record_plan_activity_dependencies
 			(tenant_id, project_id, root_record_id, target_record_id, target_node_id, predecessor_record_id, predecessor_node_id, kind)
 			VALUES ($1, $2, $3, $3, '', $3, 'intake', 'finish_to_finish')`, owner.TenantID, project.ID, record.ID)
@@ -330,9 +330,9 @@ func TestRecordBatchNodeAttachmentClaimsOnPostgres(t *testing.T) {
 	makeInput := func(rightID string) domainworkitem.RecordBatchNodeActionInput {
 		t.Helper()
 		return domainworkitem.RecordBatchNodeActionInput{ExpectedConfigRevision: config.Revision, Items: []domainworkitem.RecordBatchNodeActionItem{
-			{ID: left.ID, NodeID: "intake", RecordNodeActionInput: workitemkit.RecordNodeActionInput{Revision: batchNodeActionFixtureRevision(t, world, owner, project.ID, left.ID, "intake"), Attempt: 1, Action: "confirm",
+			{ID: left.ID, NodeID: "intake", RecordNodeActionInput: workitemcontract.RecordNodeActionInput{Revision: batchNodeActionFixtureRevision(t, world, owner, project.ID, left.ID, "intake"), Attempt: 1, Action: "confirm",
 				Values: map[string]json.RawMessage{"evidence": attachmentFieldValue(t, leftFile.ID)}}},
-			{ID: right.ID, NodeID: "intake", RecordNodeActionInput: workitemkit.RecordNodeActionInput{Revision: batchNodeActionFixtureRevision(t, world, owner, project.ID, right.ID, "intake"), Attempt: 1, Action: "confirm",
+			{ID: right.ID, NodeID: "intake", RecordNodeActionInput: workitemcontract.RecordNodeActionInput{Revision: batchNodeActionFixtureRevision(t, world, owner, project.ID, right.ID, "intake"), Attempt: 1, Action: "confirm",
 				Values: map[string]json.RawMessage{"evidence": attachmentFieldValue(t, rightID)}}},
 		}}
 	}
@@ -370,7 +370,7 @@ func TestRecordBatchNodeAttachmentClaimsOnPostgres(t *testing.T) {
 	err = world.Nodes.ApplyNativeBatchNodeActions(ctx, workItemActorForAPITest(t, owner), project.ID, valid)
 	must(t, err)
 	for _, row := range []struct {
-		record workitemkit.Record
+		record workitemcontract.Record
 		file   workitemfixture.WorkItemAttachment
 		body   []byte
 	}{{left, leftFile, leftBody}, {right, rightFile, rightBody}} {
@@ -399,9 +399,9 @@ func TestRecordBatchNodeActionPersistsReconciledStatesOnPostgres(t *testing.T) {
 	must(t, err)
 	config, err := world.Definition.Config(ctx, definitionActorForAPITest(t, owner), project.ID)
 	must(t, err)
-	create := func(title string) workitemkit.Record {
+	create := func(title string) workitemcontract.Record {
 		t.Helper()
-		record, err := createAPITestRecord(t, world.WorkItems, ctx, owner, project.ID, workitemkit.CreateWorkItemInput{TypeID: "delivery", Title: title,
+		record, err := createAPITestRecord(t, world.WorkItems, ctx, owner, project.ID, workitemcontract.CreateWorkItemInput{TypeID: "delivery", Title: title,
 			RoleAssignments: map[string][]string{"lead": {owner.MemberID}, "developer": {owner.MemberID}, "qa": {owner.MemberID}},
 		}, "")
 		must(t, err)
@@ -417,7 +417,7 @@ func TestRecordBatchNodeActionPersistsReconciledStatesOnPostgres(t *testing.T) {
 	must(t, err)
 	step := func(id, node string, values map[string]json.RawMessage) configmodel.RecordNodeFlow {
 		t.Helper()
-		flow, err := world.Nodes.ActOnRecordNode(ctx, workItemActorForAPITest(t, owner), project.ID, id, node, workitemkit.RecordNodeActionInput{
+		flow, err := world.Nodes.ActOnRecordNode(ctx, workItemActorForAPITest(t, owner), project.ID, id, node, workitemcontract.RecordNodeActionInput{
 			Revision: batchNodeActionFixtureRevision(t, world, owner, project.ID, id, node), Attempt: 1, Action: "confirm", Values: values,
 		})
 		must(t, err)
@@ -431,8 +431,8 @@ func TestRecordBatchNodeActionPersistsReconciledStatesOnPostgres(t *testing.T) {
 	bBefore = step(b.ID, "quick", nil)
 	requireNodeState(t, bBefore, "ship", "active")
 	input := domainworkitem.RecordBatchNodeActionInput{ExpectedConfigRevision: config.Revision, Items: []domainworkitem.RecordBatchNodeActionItem{
-		{ID: b.ID, NodeID: "ship", RecordNodeActionInput: workitemkit.RecordNodeActionInput{Revision: requireNodeState(t, bBefore, "ship", "active").ActionRevision, Attempt: 1, Action: "confirm"}},
-		{ID: a.ID, NodeID: "build", RecordNodeActionInput: workitemkit.RecordNodeActionInput{Revision: requireNodeState(t, aBefore, "build", "active").ActionRevision, Attempt: 1, Action: "confirm"}},
+		{ID: b.ID, NodeID: "ship", RecordNodeActionInput: workitemcontract.RecordNodeActionInput{Revision: requireNodeState(t, bBefore, "ship", "active").ActionRevision, Attempt: 1, Action: "confirm"}},
+		{ID: a.ID, NodeID: "build", RecordNodeActionInput: workitemcontract.RecordNodeActionInput{Revision: requireNodeState(t, aBefore, "build", "active").ActionRevision, Attempt: 1, Action: "confirm"}},
 	}}
 	preview, err := world.Nodes.PreviewNativeBatchNodeActions(ctx, workItemActorForAPITest(t, owner), project.ID, input)
 	must(t, err)
@@ -455,7 +455,7 @@ func TestRecordBatchNodeActionPersistsReconciledStatesOnPostgres(t *testing.T) {
 	}
 }
 
-func batchNodeActionFixtureRevision(t *testing.T, world *projectfixture.World, actor testworld.Actor, projectID, recordID, nodeID string) workitemkit.RecordNodeRevision {
+func batchNodeActionFixtureRevision(t *testing.T, world *projectfixture.World, actor testworld.Actor, projectID, recordID, nodeID string) workitemcontract.RecordNodeRevision {
 	t.Helper()
 	flow, err := world.Nodes.RecordNodeFlow(t.Context(), workItemActorForAPITest(t, actor), projectID, recordID)
 	must(t, err)

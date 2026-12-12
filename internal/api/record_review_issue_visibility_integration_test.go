@@ -3,18 +3,18 @@ package api_test
 import (
 	"bytes"
 	"encoding/json"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/reviewcontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/openplatform"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/reviewkit"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 	"slices"
 	"testing"
 
-	"ones.local/backend/internal/eventkit"
+	"ones.local/backend/internal/kernel/events"
 )
 
 func TestReviewIssueEventAndHistoryPrivacyOnPostgres(t *testing.T) {
@@ -50,11 +50,11 @@ func TestReviewIssueEventAndHistoryPrivacyOnPostgres(t *testing.T) {
 
 	raise := func(title string, attach bool) (string, string) {
 		t.Helper()
-		source, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemkit.CreateWorkItemInput{
+		source, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemcontract.CreateWorkItemInput{
 			TypeID: "requirement", Title: title, RoleAssignments: map[string][]string{"pm": {admin.MemberID}},
 		}, "")
 		must(t, err)
-		input := reviewkit.RaiseRecordReviewIssueInput{Revision: reviewNodeFixture(t, repo, admin, project.ID, source.ID, "review").RaiseReviewIssueRevision, Attempt: 1, Title: "Sensitive finding"}
+		input := reviewcontract.RaiseRecordReviewIssueInput{Revision: reviewNodeFixture(t, repo, admin, project.ID, source.ID, "review").RaiseReviewIssueRevision, Attempt: 1, Title: "Sensitive finding"}
 		if attach {
 			must(t, db.QueryRowContext(ctx, `SELECT deliverable_id FROM record_plan_generated_deliverables
 				WHERE (tenant_id,project_id,source_id,binding_id)=($1,$2,$3,'ux')`, admin.TenantID, project.ID, source.ID).Scan(&input.ElementRecordID))
@@ -63,7 +63,7 @@ func TestReviewIssueEventAndHistoryPrivacyOnPostgres(t *testing.T) {
 		must(t, err)
 		return source.ID, raised.Issue.RecordID
 	}
-	feed := func() []eventkit.SubscriptionEvent {
+	feed := func() []events.SubscriptionEvent {
 		t.Helper()
 		page, err := repo.OpenPlatform.EventSubscriptionEvents(ctx, testSubscriptionActor(t, subscriber), subscription.ID, openplatform.EventFeedQuery{Cursor: subscription.StartCursor})
 		must(t, err)
@@ -79,9 +79,9 @@ func TestReviewIssueEventAndHistoryPrivacyOnPostgres(t *testing.T) {
 	}
 	history := func(actor testworld.Actor, sourceID string) json.RawMessage {
 		t.Helper()
-		page, err := repo.WorkItems.RecordHistory(ctx, workItemActorForAPITest(t, actor), project.ID, sourceID, workitemkit.RecordPageQuery{})
+		page, err := repo.WorkItems.RecordHistory(ctx, workItemActorForAPITest(t, actor), project.ID, sourceID, workitemcontract.RecordPageQuery{})
 		must(t, err)
-		index := slices.IndexFunc(page.Items, func(entry workitemkit.RecordHistoryEntry) bool { return entry.Type == eventType })
+		index := slices.IndexFunc(page.Items, func(entry workitemcontract.RecordHistoryEntry) bool { return entry.Type == eventType })
 		if index < 0 {
 			t.Fatalf("issue history missing for %s", sourceID)
 		}

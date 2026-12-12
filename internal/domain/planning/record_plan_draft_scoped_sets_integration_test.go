@@ -6,13 +6,13 @@ import (
 	"slices"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/planning"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestPlanDraftHiddenOnlySetsDoNotChangeScopedSaveOnPostgres(t *testing.T) {
@@ -38,9 +38,9 @@ func TestPlanDraftHiddenOnlySetsDoNotChangeScopedSaveOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = repo.Definition.SetProjectMember(ctx, definitionActorForTest(admin), project.ID, editor.MemberID, "editor")
 	must(t, err)
-	create := func(kind, title, owner string, members ...string) workitemkit.Record {
+	create := func(kind, title, owner string, members ...string) workitemcontract.Record {
 		t.Helper()
-		record, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemkit.CreateWorkItemInput{TypeID: kind, Title: title, OwnerID: owner, AssigneeIDs: members}, "")
+		record, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemcontract.CreateWorkItemInput{TypeID: kind, Title: title, OwnerID: owner, AssigneeIDs: members}, "")
 		must(t, err)
 		return record
 	}
@@ -57,14 +57,14 @@ func TestPlanDraftHiddenOnlySetsDoNotChangeScopedSaveOnPostgres(t *testing.T) {
 		Revision: planActivityRevisionFixture(t, repo, admin, project.ID, root.ID, "record:"+target.ID), Set: []planning.TaskDependency{{PredecessorID: oldTask.ID, Kind: finishStart}, {PredecessorID: hiddenTask.ID, Kind: finishStart}},
 	})
 	must(t, err)
-	relation := func(record workitemkit.Record) workitemkit.Link {
-		return workitemkit.Link{RelationID: port.RelationID, SourceID: root.ID, TargetID: record.ID}
+	relation := func(record workitemcontract.Record) workitemcontract.Link {
+		return workitemcontract.Link{RelationID: port.RelationID, SourceID: root.ID, TargetID: record.ID}
 	}
-	for _, record := range []workitemkit.Record{oldLink, hiddenLink} {
+	for _, record := range []workitemcontract.Record{oldLink, hiddenLink} {
 		_, err := repo.WorkItems.CreateLink(ctx, workItemActor(admin), project.ID, relation(record))
 		must(t, err)
 	}
-	editSets := func(tasks, records []workitemkit.Record) []planning.RecordPlanDraftEdit {
+	editSets := func(tasks, records []workitemcontract.Record) []planning.RecordPlanDraftEdit {
 		dependencies := make([]planning.PlanActivityDependency, 0, len(tasks))
 		for _, record := range tasks {
 			dependencies = append(dependencies, planning.PlanActivityDependency{PredecessorID: "record:" + record.ID, Kind: finishStart})
@@ -92,7 +92,7 @@ func TestPlanDraftHiddenOnlySetsDoNotChangeScopedSaveOnPostgres(t *testing.T) {
 		must(t, err)
 		return result
 	}
-	pending := save(admin, read(admin).Revision, editSets([]workitemkit.Record{oldTask, pendingTask}, []workitemkit.Record{oldLink, pendingLink}))
+	pending := save(admin, read(admin).Revision, editSets([]workitemcontract.Record{oldTask, pendingTask}, []workitemcontract.Record{oldLink, pendingLink}))
 	if len(pending.Changes) != 2 || len(read(editor).Changes) != 0 {
 		t.Fatalf("draft fixture did not stage just concealed differences for the editor: %+v", pending)
 	}
@@ -127,7 +127,7 @@ func TestPlanDraftHiddenOnlySetsDoNotChangeScopedSaveOnPostgres(t *testing.T) {
 	}
 	for _, test := range []struct {
 		name       string
-		task, link workitemkit.Record
+		task, link workitemcontract.Record
 		want       int
 		catchUp    bool
 	}{
@@ -145,7 +145,7 @@ func TestPlanDraftHiddenOnlySetsDoNotChangeScopedSaveOnPostgres(t *testing.T) {
 				_, err = repo.WorkItems.CreateLink(ctx, workItemActor(admin), project.ID, relation(pendingLink))
 				must(t, err)
 			}
-			edits := editSets([]workitemkit.Record{test.task}, []workitemkit.Record{test.link})
+			edits := editSets([]workitemcontract.Record{test.task}, []workitemcontract.Record{test.link})
 			restore(t, []byte("[]"))
 			plain := read(editor)
 			plainSaved := save(editor, plain.Revision, edits)

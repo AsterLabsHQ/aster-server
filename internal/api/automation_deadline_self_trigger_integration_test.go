@@ -10,14 +10,14 @@ import (
 	"time"
 
 	"ones.local/backend/internal/api"
-	"ones.local/backend/internal/automationkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/automationcontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/openplatformfixture"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/openplatformfixture"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestDeadlineAndRecurringAutomationDoNotSelfTriggerOnCreatedItemsOnPostgres(t *testing.T) {
@@ -38,7 +38,7 @@ func TestDeadlineAndRecurringAutomationDoNotSelfTriggerOnCreatedItemsOnPostgres(
 	}, draft)
 	must(t, err)
 
-	scopes := automationkit.ExecutorScopes()
+	scopes := automationcontract.ExecutorScopes()
 	app, err := world.OpenPlatform.CreateApplication(ctx, identityTestSubject(t, admin), admin.RequestID, openplatformfixture.CreateApplicationInput{Name: "定时防自触发应用", Scopes: scopes})
 	must(t, err)
 	credential, err := world.OpenPlatform.InstallApplication(ctx, identityTestSubject(t, admin), admin.RequestID, openplatformfixture.InstallApplicationInput{ApplicationID: app.ID, Scopes: scopes})
@@ -48,7 +48,7 @@ func TestDeadlineAndRecurringAutomationDoNotSelfTriggerOnCreatedItemsOnPostgres(
 	must(t, err)
 
 	server := memberTestHandler(t, world, admin, api.Config{})
-	createRule := func(route string, input automationkit.AutomationRuleInput) {
+	createRule := func(route string, input automationcontract.AutomationRuleInput) {
 		t.Helper()
 		body, err := json.Marshal(input)
 		must(t, err)
@@ -66,17 +66,17 @@ func TestDeadlineAndRecurringAutomationDoNotSelfTriggerOnCreatedItemsOnPostgres(
 	dueAt := time.Date(targetDate.Year(), targetDate.Month(), targetDate.Day(), 9, 0, 0, 0, time.UTC)
 
 	// 1. One-shot deadline rule creating the same work item type with the same due date.
-	createRule("oneshot-self-create", automationkit.AutomationRuleInput{
+	createRule("oneshot-self-create", automationcontract.AutomationRuleInput{
 		Name:           "到期创建同类型项",
 		InstallationID: installationID,
 		Enabled:        true,
-		Trigger: automationkit.AutomationTrigger{
+		Trigger: automationcontract.AutomationTrigger{
 			EventType: "work_item.date_reached",
 			TypeID:    draft.Types[0].ID,
 			FieldID:   "launch",
-			Deadline:  &automationkit.AutomationDeadline{Source: "date_field", OffsetDays: 0, LocalTime: "09:00", TimeZone: "UTC"},
+			Deadline:  &automationcontract.AutomationDeadline{Source: "date_field", OffsetDays: 0, LocalTime: "09:00", TimeZone: "UTC"},
 		},
-		Action: automationkit.AutomationAction{
+		Action: automationcontract.AutomationAction{
 			Kind:   "create_record",
 			TypeID: draft.Types[0].ID,
 			Title:  "规则生成项",
@@ -85,20 +85,20 @@ func TestDeadlineAndRecurringAutomationDoNotSelfTriggerOnCreatedItemsOnPostgres(
 	})
 
 	// 2. Recurring deadline rule creating the same work item type with the same due date.
-	createRule("recurring-self-create", automationkit.AutomationRuleInput{
+	createRule("recurring-self-create", automationcontract.AutomationRuleInput{
 		Name:           "周期到期创建同类型项",
 		InstallationID: installationID,
 		Enabled:        true,
-		Trigger: automationkit.AutomationTrigger{
+		Trigger: automationcontract.AutomationTrigger{
 			EventType: "work_item.date_reached",
 			TypeID:    draft.Types[0].ID,
 			FieldID:   "launch",
-			Deadline: &automationkit.AutomationDeadline{
+			Deadline: &automationcontract.AutomationDeadline{
 				Source: "date_field", OffsetDays: 0, LocalTime: "09:00", TimeZone: "UTC",
-				Recurrence: &automationkit.AutomationDeadlineRecurrence{EveryDays: 1},
+				Recurrence: &automationcontract.AutomationDeadlineRecurrence{EveryDays: 1},
 			},
 		},
-		Action: automationkit.AutomationAction{
+		Action: automationcontract.AutomationAction{
 			Kind:   "create_record",
 			TypeID: draft.Types[0].ID,
 			Title:  "周期生成项",
@@ -107,7 +107,7 @@ func TestDeadlineAndRecurringAutomationDoNotSelfTriggerOnCreatedItemsOnPostgres(
 	})
 
 	// Seed one human-created work item with the due date.
-	_, err = world.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, workitemkit.CreateWorkItemInput{
+	_, err = world.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, workitemcontract.CreateWorkItemInput{
 		TypeID: draft.Types[0].ID,
 		Title:  "人工创建源项",
 		Values: map[string]json.RawMessage{"launch": json.RawMessage(`"` + dateStr + `"`)},
@@ -170,12 +170,12 @@ func TestScheduledAutomationCreatesDifferentWorkItemTypesOnPostgres(t *testing.T
 		Name: "跨类型定时建项", SpaceID: space.ID,
 	}, config)
 	must(t, err)
-	installation := installAutomationApp(t, world, admin, project, "定时建项执行者", "editor", automationkit.ExecutorScopes())
-	publisher := automationkit.Actor{TenantID: admin.TenantID, MemberID: admin.MemberID, RequestID: admin.RequestID}
+	installation := installAutomationApp(t, world, admin, project, "定时建项执行者", "editor", automationcontract.ExecutorScopes())
+	publisher := automationcontract.Actor{TenantID: admin.TenantID, MemberID: admin.MemberID, RequestID: admin.RequestID}
 
 	day := time.Now().UTC().AddDate(0, 0, 2)
 	dueAt := time.Date(day.Year(), day.Month(), day.Day(), 9, 0, 0, 0, time.UTC)
-	_, err = world.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, workitemkit.CreateWorkItemInput{
+	_, err = world.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, workitemcontract.CreateWorkItemInput{
 		TypeID: sourceType, Title: "上线待跟进",
 		Values: map[string]json.RawMessage{"launch": json.RawMessage(`"` + day.Format(time.DateOnly) + `"`)},
 	}, "")
@@ -184,19 +184,19 @@ func TestScheduledAutomationCreatesDifferentWorkItemTypesOnPostgres(t *testing.T
 	for _, tc := range []struct {
 		ruleID     string
 		title      string
-		recurrence *automationkit.AutomationDeadlineRecurrence
+		recurrence *automationcontract.AutomationDeadlineRecurrence
 		run        func(context.Context, time.Time) (bool, error)
 	}{
 		{ruleID: "one-shot-follow-up", title: "上线跟进需求", run: world.Automation.RunNextDeadlineAutomation},
-		{ruleID: "recurring-follow-up", title: "周期跟进需求", recurrence: &automationkit.AutomationDeadlineRecurrence{EveryDays: 1}, run: world.Automation.RunNextRecurringDeadlineAutomation},
+		{ruleID: "recurring-follow-up", title: "周期跟进需求", recurrence: &automationcontract.AutomationDeadlineRecurrence{EveryDays: 1}, run: world.Automation.RunNextRecurringDeadlineAutomation},
 	} {
 		t.Run(tc.ruleID, func(t *testing.T) {
 			ctx := t.Context()
-			_, err := world.Automation.PutAutomationRule(ctx, publisher, project.ID, tc.ruleID, automationkit.AutomationRuleInput{
+			_, err := world.Automation.PutAutomationRule(ctx, publisher, project.ID, tc.ruleID, automationcontract.AutomationRuleInput{
 				Name: tc.title, InstallationID: installation.Installation.ID, Enabled: true,
-				Trigger: automationkit.AutomationTrigger{EventType: "work_item.date_reached", TypeID: sourceType, FieldID: "launch",
-					Deadline: &automationkit.AutomationDeadline{Source: "date_field", LocalTime: "09:00", TimeZone: "UTC", Recurrence: tc.recurrence}},
-				Action: automationkit.AutomationAction{Kind: "create_record", TypeID: targetType, Title: tc.title},
+				Trigger: automationcontract.AutomationTrigger{EventType: "work_item.date_reached", TypeID: sourceType, FieldID: "launch",
+					Deadline: &automationcontract.AutomationDeadline{Source: "date_field", LocalTime: "09:00", TimeZone: "UTC", Recurrence: tc.recurrence}},
+				Action: automationcontract.AutomationAction{Kind: "create_record", TypeID: targetType, Title: tc.title},
 			})
 			must(t, err)
 

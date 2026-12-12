@@ -6,13 +6,13 @@ import (
 	"slices"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
-	"ones.local/backend/internal/planningkit"
+	"ones.local/backend/internal/contracts/planningcontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestReviewElementDeliverablesOnPostgres(t *testing.T) {
@@ -58,15 +58,15 @@ func TestReviewElementDeliverablesOnPostgres(t *testing.T) {
 	release := publishDefinitionTemplate(t, repo, admin, space.ID, projectfixture.ReviewElementDefinition())
 	project, err := repo.Definition.CreateProject(ctx, definitionActorForTest(admin), configmodel.CreateProjectInput{Name: "评审要素项目", SpaceID: space.ID, TemplateID: release.ID, TemplateRevision: release.Revision})
 	must(t, err)
-	create := func(title string, highload bool) workitemkit.Record {
+	create := func(title string, highload bool) workitemcontract.Record {
 		t.Helper()
-		item, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemkit.CreateWorkItemInput{TypeID: "requirement", Title: title,
+		item, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemcontract.CreateWorkItemInput{TypeID: "requirement", Title: title,
 			Values:          map[string]json.RawMessage{"highload": json.RawMessage(map[bool]string{true: "true", false: "false"}[highload])},
 			RoleAssignments: map[string][]string{"pm": {admin.MemberID}}}, "")
 		must(t, err)
 		return item
 	}
-	elements := func(item workitemkit.Record) []planningkit.RecordPlanGeneratedDeliverable {
+	elements := func(item workitemcontract.Record) []planningcontract.RecordPlanGeneratedDeliverable {
 		t.Helper()
 		plan, err := repo.Planning.RecordPlan(ctx, planningActor(admin), project.ID, item.ID)
 		must(t, err)
@@ -78,7 +78,7 @@ func TestReviewElementDeliverablesOnPostgres(t *testing.T) {
 		t.Fatalf("review node row missing from plan: %+v", plan.Rows)
 		return nil
 	}
-	bindings := func(items []planningkit.RecordPlanGeneratedDeliverable) []string {
+	bindings := func(items []planningcontract.RecordPlanGeneratedDeliverable) []string {
 		ids := make([]string, len(items))
 		for i, item := range items {
 			ids[i] = item.BindingID
@@ -101,31 +101,31 @@ func TestReviewElementDeliverablesOnPostgres(t *testing.T) {
 		t.Fatalf("generated element lost its prefilled values: %+v", api)
 	}
 
-	reviewNode := func(item workitemkit.Record) configmodel.RecordNodeFlow {
+	reviewNode := func(item workitemcontract.Record) configmodel.RecordNodeFlow {
 		t.Helper()
 		flow, err := repo.Nodes.RecordNodeFlow(ctx, workItemActor(admin), project.ID, item.ID)
 		must(t, err)
 		return flow
 	}
-	completeReview := func(item workitemkit.Record) error {
+	completeReview := func(item workitemcontract.Record) error {
 		flow := reviewNode(item)
-		_, err := repo.Nodes.ActOnRecordNode(ctx, workItemActor(admin), project.ID, item.ID, "review", workitemkit.RecordNodeActionInput{
+		_, err := repo.Nodes.ActOnRecordNode(ctx, workItemActor(admin), project.ID, item.ID, "review", workitemcontract.RecordNodeActionInput{
 			Revision: nodeActionFixtureRevision(t, repo.Nodes, admin, project.ID, item.ID, "review"), Attempt: requireNodeState(t, flow, "review", "active").Attempt, Action: "confirm"})
 		return err
 	}
 	requireDomainError(t, completeReview(ordinary), http.StatusConflict, "plan_deliverable_incomplete")
 
 	// Each element owner records Go / Not go on the element; the review node reads them from the plan.
-	_, err = repo.WorkItems.UpdateRecord(ctx, workItemActor(admin), project.ID, api.ID, workitemkit.UpdateRecordTxInput{Revision: api.Revision,
+	_, err = repo.WorkItems.UpdateRecord(ctx, workItemActor(admin), project.ID, api.ID, workitemcontract.UpdateRecordTxInput{Revision: api.Revision,
 		RoleAssignments: map[string][]string{"owner": {admin.MemberID}}})
 	must(t, err)
 	elementFlow, err := repo.Nodes.RecordNodeFlow(ctx, workItemActor(admin), project.ID, api.ID)
 	must(t, err)
-	_, err = repo.Nodes.ActOnRecordNode(ctx, workItemActor(admin), project.ID, api.ID, "decide", workitemkit.RecordNodeActionInput{Revision: nodeActionFixtureRevision(t, repo.Nodes, admin, project.ID, api.ID, "decide"),
+	_, err = repo.Nodes.ActOnRecordNode(ctx, workItemActor(admin), project.ID, api.ID, "decide", workitemcontract.RecordNodeActionInput{Revision: nodeActionFixtureRevision(t, repo.Nodes, admin, project.ID, api.ID, "decide"),
 		Attempt: requireNodeState(t, elementFlow, "decide", "active").Attempt, Action: "confirm", ConclusionID: "risk", Comment: "错误码待补充"})
 	must(t, err)
 	ordinaryElements = elements(ordinary)
-	if conclusion := ordinaryElements[0].Conclusion; conclusion == nil || *conclusion != (planningkit.RecordPlanDeliverableConclusion{
+	if conclusion := ordinaryElements[0].Conclusion; conclusion == nil || *conclusion != (planningcontract.RecordPlanDeliverableConclusion{
 		NodeID: "decide", NodeName: "部门结论", OptionID: "risk", OptionName: "Go with risk", Outcome: configmodel.NodeConclusionPassed}) {
 		t.Fatalf("element conclusion = %+v", ordinaryElements[0].Conclusion)
 	}

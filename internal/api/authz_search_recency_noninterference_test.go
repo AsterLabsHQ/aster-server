@@ -7,10 +7,10 @@ import (
 	"testing"
 	"time"
 
+	querysearch "ones.local/backend/internal/app/query/search"
 	domainsearch "ones.local/backend/internal/domain/search"
 	domainworkitem "ones.local/backend/internal/domain/workitem"
-	querysearch "ones.local/backend/internal/query/search"
-	"ones.local/backend/internal/testworld"
+	"ones.local/backend/internal/tools/testworld"
 )
 
 func TestSearchRecencyIgnoresHiddenWorkItemEditsOnPostgres(t *testing.T) {

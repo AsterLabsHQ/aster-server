@@ -9,18 +9,18 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"ones.local/backend/internal/definitionkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/definitioncontract"
+	"ones.local/backend/internal/contracts/planningcontract"
+	"ones.local/backend/internal/contracts/viewscontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/planning"
-	"ones.local/backend/internal/planningkit"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/metricsfixture"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/planningfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/viewskit"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/metricsfixture"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/planningfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestPanoramaPersonalPlanMetricsOnPostgres(t *testing.T) {
@@ -38,7 +38,7 @@ func TestPanoramaPersonalPlanMetricsOnPostgres(t *testing.T) {
 		_, err := repo.Definition.SetSpaceMember(ctx, definitionActorForAPITest(t, admin), home.ID, member.MemberID, "member")
 		must(t, err)
 	}
-	createSource := func(name, mode string, restricted bool) (definitionkit.Project, workitemkit.Record) {
+	createSource := func(name, mode string, restricted bool) (definitioncontract.Project, workitemcontract.Record) {
 		t.Helper()
 		space, err := repo.Definition.CreateSpace(ctx, definitionActorForAPITest(t, admin), name)
 		must(t, err)
@@ -47,7 +47,7 @@ func TestPanoramaPersonalPlanMetricsOnPostgres(t *testing.T) {
 		config.Workflows[0].NodeFlow.Nodes[0].DefaultScheduleMode = mode
 		config.Workflows[0].NodeFlow.Nodes[0].Restricted = restricted
 		if restricted {
-			config.Workflows[0].NodeFlow.Nodes[1].DefaultScheduleMode = planningkit.NodeScheduleModeDynamic
+			config.Workflows[0].NodeFlow.Nodes[1].DefaultScheduleMode = planningcontract.NodeScheduleModeDynamic
 			config.Workflows[0].NodeFlow.Nodes[1].Restricted = true
 		}
 		config.Types = append(config.Types, configmodel.ProjectWorkItemType{ID: "open-task", Key: "open-task", Name: "公开任务", IsTask: true},
@@ -64,21 +64,21 @@ func TestPanoramaPersonalPlanMetricsOnPostgres(t *testing.T) {
 			_, err := repo.Definition.SetProjectMember(ctx, definitionActorForAPITest(t, admin), project.ID, member.MemberID, role)
 			must(t, err)
 		}
-		item, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemkit.CreateWorkItemInput{Title: "实施", TypeID: "delivery",
+		item, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemcontract.CreateWorkItemInput{Title: "实施", TypeID: "delivery",
 			RoleAssignments: map[string][]string{"lead": {first.MemberID, second.MemberID}}}, "")
 		must(t, err)
 		return project, item
 	}
-	manual, manualItem := createSource("手动排期", planningkit.NodeScheduleModePerPerson, true)
-	dynamic, dynamicItem := createSource("动态排期", planningkit.NodeScheduleModeDynamic, false)
+	manual, manualItem := createSource("手动排期", planningcontract.NodeScheduleModePerPerson, true)
+	dynamic, dynamicItem := createSource("动态排期", planningcontract.NodeScheduleModeDynamic, false)
 	minutes := func(value int) *int { return &value }
-	readPlan := func(actor testworld.Actor, project definitionkit.Project, item workitemkit.Record) planningfixture.RecordNodePersonalPlan {
+	readPlan := func(actor testworld.Actor, project definitioncontract.Project, item workitemcontract.Record) planningfixture.RecordNodePersonalPlan {
 		t.Helper()
 		plan, err := repo.Planning.GetRecordNodePersonalPlan(ctx, planningActorForAPITest(t, actor), project.ID, item.ID, "intake")
 		must(t, err)
 		return plan
 	}
-	writeManual := func(actor testworld.Actor, item workitemkit.Record, estimate int, start, due string) {
+	writeManual := func(actor testworld.Actor, item workitemcontract.Record, estimate int, start, due string) {
 		t.Helper()
 		plan := readPlan(actor, manual, item)
 		_, err := repo.Planning.UpdateRecordNodePersonalPlan(ctx, planningActorForAPITest(t, actor), manual.ID, item.ID, "intake", planningfixture.UpdateRecordNodePersonalPlanInput{
@@ -89,22 +89,22 @@ func TestPanoramaPersonalPlanMetricsOnPostgres(t *testing.T) {
 	}
 	writeManual(first, manualItem, 120, "2026-12-07", "2026-12-08")
 	writeManual(second, manualItem, 200, "2026-12-07", "2026-12-11")
-	unselected, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, manual.ID, workitemkit.CreateWorkItemInput{Title: "清单外", TypeID: "delivery",
+	unselected, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, manual.ID, workitemcontract.CreateWorkItemInput{Title: "清单外", TypeID: "delivery",
 		RoleAssignments: map[string][]string{"lead": {first.MemberID}}}, "")
 	must(t, err)
 	writeManual(first, unselected, 999, "2026-12-07", "2026-12-08")
 	_, err = repo.Planning.UpdateRecordPlan(ctx, planningActorForAPITest(t, admin), dynamic.ID, dynamicItem.ID, planning.UpdateRecordPlanInput{
-		RecordRevision: viewFixturePlanRootRevision(t, repo, admin, dynamic.ID, dynamicItem.ID), SettingsRevision: viewFixturePlanSettingsRevision(t, repo, admin, dynamic.ID, dynamicItem.ID), RecordPlanSettings: planningkit.RecordPlanSettings{NodeSchedules: []planningkit.RecordPlanNodeSchedule{
-			{NodeID: "intake", Schedule: planningkit.Schedule{StartDate: "2026-12-07", DueDate: "2026-12-11", EstimateMinutes: minutes(240)}},
-			{NodeID: "build", Schedule: planningkit.Schedule{StartDate: "2026-12-07", DueDate: "2026-12-08", EstimateMinutes: minutes(999)}},
+		RecordRevision: viewFixturePlanRootRevision(t, repo, admin, dynamic.ID, dynamicItem.ID), SettingsRevision: viewFixturePlanSettingsRevision(t, repo, admin, dynamic.ID, dynamicItem.ID), RecordPlanSettings: planningcontract.RecordPlanSettings{NodeSchedules: []planningcontract.RecordPlanNodeSchedule{
+			{NodeID: "intake", Schedule: planningcontract.Schedule{StartDate: "2026-12-07", DueDate: "2026-12-11", EstimateMinutes: minutes(240)}},
+			{NodeID: "build", Schedule: planningcontract.Schedule{StartDate: "2026-12-07", DueDate: "2026-12-08", EstimateMinutes: minutes(999)}},
 		}},
 	})
 	must(t, err)
-	createTask := func(project definitionkit.Project, item workitemkit.Record, nodeID, kind, memberID string, estimate int) workitemkit.Record {
+	createTask := func(project definitioncontract.Project, item workitemcontract.Record, nodeID, kind, memberID string, estimate int) workitemcontract.Record {
 		t.Helper()
-		task, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemkit.CreateWorkItemInput{
+		task, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemcontract.CreateWorkItemInput{
 			Title: kind, TypeID: kind, OwnerID: item.ID, OwnerNodeID: nodeID, AssigneeIDs: []string{memberID},
-			Schedule: &workitemkit.Schedule{StartDate: "2026-12-07", DueDate: "2026-12-08", EstimateMinutes: minutes(estimate)},
+			Schedule: &workitemcontract.Schedule{StartDate: "2026-12-07", DueDate: "2026-12-08", EstimateMinutes: minutes(estimate)},
 		}, "")
 		must(t, err)
 		return task
@@ -114,19 +114,19 @@ func TestPanoramaPersonalPlanMetricsOnPostgres(t *testing.T) {
 	createTask(manual, manualItem, "build", "open-task", participant.MemberID, 500)
 	_, err = repo.Planning.GetRecordNodePersonalPlan(ctx, planningActorForAPITest(t, participant), manual.ID, manualItem.ID, "build")
 	requireDomainError(t, err, http.StatusNotFound, "node_personal_plan_not_found")
-	refs := []viewskit.PanoramaViewRecordRef{{ProjectID: manual.ID, RecordID: manualItem.ID}, {ProjectID: dynamic.ID, RecordID: dynamicItem.ID}}
-	view, err := repo.Views.CreatePanoramaView(ctx, viewFixtureActor(t, admin), viewskit.PanoramaViewInput{
+	refs := []viewscontract.PanoramaViewRecordRef{{ProjectID: manual.ID, RecordID: manualItem.ID}, {ProjectID: dynamic.ID, RecordID: dynamicItem.ID}}
+	view, err := repo.Views.CreatePanoramaView(ctx, viewFixtureActor(t, admin), viewscontract.PanoramaViewInput{
 		Name: "固定范围的个人计划", Visibility: "shared", SpaceID: home.ID, Scope: "fixed", Records: &refs,
-		Sources: []viewskit.PanoramaViewSource{{ProjectID: manual.ID, TypeID: "delivery"}, {ProjectID: dynamic.ID, TypeID: "delivery"}},
+		Sources: []viewscontract.PanoramaViewSource{{ProjectID: manual.ID, TypeID: "delivery"}, {ProjectID: dynamic.ID, TypeID: "delivery"}},
 	})
 	must(t, err)
-	query := viewskit.PanoramaMetricQueryInput{Object: "node_personal_plan",
-		Dimensions: []viewskit.PanoramaMetricDimension{{Kind: "column", ColumnID: "memberId"}},
-		Measures: []viewskit.PanoramaMetricMeasure{{ID: "raw", Operation: "sum", ColumnID: "estimatedMinutes"},
+	query := viewscontract.PanoramaMetricQueryInput{Object: "node_personal_plan",
+		Dimensions: []viewscontract.PanoramaMetricDimension{{Kind: "column", ColumnID: "memberId"}},
+		Measures: []viewscontract.PanoramaMetricMeasure{{ID: "raw", Operation: "sum", ColumnID: "estimatedMinutes"},
 			{ID: "window", Operation: "sum", ColumnID: "allocatedMinutes"}},
-		DateRange: &viewskit.PanoramaMetricDateRange{StartDate: "2026-12-07", EndDate: "2026-12-08"},
+		DateRange: &viewscontract.PanoramaMetricDateRange{StartDate: "2026-12-07", EndDate: "2026-12-08"},
 	}
-	chart, err := repo.Views.CreatePanoramaMetricChart(ctx, viewFixtureActor(t, admin), view.ID, viewskit.MetricChartInput{Display: viewskit.MetricChartDisplay{Type: "table"}, Name: "本人节点投入", Query: query})
+	chart, err := repo.Views.CreatePanoramaMetricChart(ctx, viewFixtureActor(t, admin), view.ID, viewscontract.MetricChartInput{Display: viewscontract.MetricChartDisplay{Type: "table"}, Name: "本人节点投入", Query: query})
 	must(t, err)
 	assertChart := func(actor testworld.Actor, rows int64, raw, window string) {
 		t.Helper()
@@ -196,7 +196,7 @@ func TestPanoramaPersonalPlanMetricsOnPostgres(t *testing.T) {
 	assertChart(first, 2, "210", "156")
 	plan := readPlan(admin, manual, manualItem)
 	_, err = repo.Planning.UpdateRecordNodePersonalPlan(ctx, planningActorForAPITest(t, admin), manual.ID, manualItem.ID, "intake", planningfixture.UpdateRecordNodePersonalPlanInput{
-		RecordRevision: plan.RecordRevision, Revision: plan.Revision, Mode: planningkit.NodeScheduleModeNodeTotal,
+		RecordRevision: plan.RecordRevision, Revision: plan.Revision, Mode: planningcontract.NodeScheduleModeNodeTotal,
 	})
 	must(t, err)
 	assertChart(first, 1, "90", "36")
@@ -205,8 +205,8 @@ func TestPanoramaPersonalPlanMetricsOnPostgres(t *testing.T) {
 	assertChart(first, 0, "", "")
 	_, err = repo.Metrics.DrilldownPanoramaMetricChart(ctx, viewFixtureMetricCaller(t, first), view.ID, chart.ID, drill)
 	requireDomainError(t, err, http.StatusConflict, "stale_panorama_view_revision")
-	_, err = updateAPITestRecord(t, repo.WorkItems, ctx, admin, dynamic.ID, participantTask.ID, workitemkit.UpdateRecordTxInput{
-		Revision: participantTask.Revision, Schedule: &workitemkit.Schedule{StartDate: "2026-12-07", DueDate: "2026-12-08"},
+	_, err = updateAPITestRecord(t, repo.WorkItems, ctx, admin, dynamic.ID, participantTask.ID, workitemcontract.UpdateRecordTxInput{
+		Revision: participantTask.Revision, Schedule: &workitemcontract.Schedule{StartDate: "2026-12-07", DueDate: "2026-12-08"},
 	})
 	must(t, err)
 	dateOnly, err := repo.Metrics.QueryPanoramaMetricChart(ctx, viewFixtureMetricCaller(t, participant), view.ID, chart.ID)

@@ -3,20 +3,20 @@ package api_test
 import (
 	"encoding/json"
 	"net/http"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/identitycontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	domainworkitem "ones.local/backend/internal/domain/workitem"
-	"ones.local/backend/internal/identitycontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 	"reflect"
 	"slices"
 	"strings"
 	"testing"
 
-	"ones.local/backend/internal/testworld/workitemfixture"
+	"ones.local/backend/internal/tools/testworld/workitemfixture"
 )
 
 func TestRecordBatchUpdateOnPostgres(t *testing.T) {
@@ -58,20 +58,20 @@ func TestRecordBatchUpdateOnPostgres(t *testing.T) {
 	}
 	_, err = world.Definition.SetProjectMember(ctx, definitionActorForAPITest(t, owner), project.ID, viewer.MemberID, "viewer")
 	must(t, err)
-	create := func(kind, title string, values map[string]json.RawMessage, assignees []string) workitemkit.Record {
+	create := func(kind, title string, values map[string]json.RawMessage, assignees []string) workitemcontract.Record {
 		t.Helper()
-		item, err := createAPITestRecord(t, world.WorkItems, ctx, owner, project.ID, workitemkit.CreateWorkItemInput{
-			TypeID: kind, Title: title, Values: values, AssigneeIDs: assignees, Schedule: &workitemkit.Schedule{DueDate: "2030-01-02"},
+		item, err := createAPITestRecord(t, world.WorkItems, ctx, owner, project.ID, workitemcontract.CreateWorkItemInput{
+			TypeID: kind, Title: title, Values: values, AssigneeIDs: assignees, Schedule: &workitemcontract.Schedule{DueDate: "2030-01-02"},
 		}, "")
 		must(t, err)
 		return item
 	}
 	notes := map[string]json.RawMessage{"notes": json.RawMessage(`"原值"`)}
-	records := []workitemkit.Record{create("story", "需求甲", notes, []string{ordinary.MemberID}), create("story", "需求乙", notes, []string{editor.MemberID})}
-	slices.SortFunc(records, func(a, b workitemkit.Record) int { return strings.Compare(a.ID, b.ID) })
+	records := []workitemcontract.Record{create("story", "需求甲", notes, []string{ordinary.MemberID}), create("story", "需求乙", notes, []string{editor.MemberID})}
+	slices.SortFunc(records, func(a, b workitemcontract.Record) int { return strings.Compare(a.ID, b.ID) })
 	private := create("private", "仅对参与人可见", nil, []string{editor.MemberID})
 	sensitive := create("sensitive", "字段权限", notes, nil)
-	rows := func(records ...workitemkit.Record) []domainworkitem.WorkItemBatchItem {
+	rows := func(records ...workitemcontract.Record) []domainworkitem.WorkItemBatchItem {
 		result := make([]domainworkitem.WorkItemBatchItem, 0, len(records))
 		for _, item := range records {
 			result = append(result, domainworkitem.WorkItemBatchItem{ID: item.ID, Revision: currentWorkItemRevision(t, world, editor, project.ID, item.ID)})
@@ -96,7 +96,7 @@ func TestRecordBatchUpdateOnPostgres(t *testing.T) {
 	expectBlocked(ordinary, restricted, "record_action_forbidden")
 	_, err = world.WorkItems.PreviewRecordBatchUpdate(ctx, workItemActorForAPITest(t, viewer), project.ID, restricted)
 	requireDomainError(t, err, http.StatusForbidden, "project_read_only")
-	_, err = updateAPITestRecord(t, world.WorkItems, ctx, ordinary, project.ID, records[0].ID, workitemkit.UpdateRecordTxInput{
+	_, err = updateAPITestRecord(t, world.WorkItems, ctx, ordinary, project.ID, records[0].ID, workitemcontract.UpdateRecordTxInput{
 		Revision: records[0].Revision, Values: notes,
 	})
 	must(t, err)
@@ -138,7 +138,7 @@ func TestRecordBatchUpdateOnPostgres(t *testing.T) {
 	}
 	clear.PreviewHash, clear.IdempotencyKey = preview.PreviewHash, "confirmed-batch"
 	changed := "预检后发生编辑"
-	updated, err := updateAPITestRecord(t, world.WorkItems, ctx, owner, project.ID, records[1].ID, workitemkit.UpdateRecordTxInput{Revision: records[1].Revision, Title: &changed})
+	updated, err := updateAPITestRecord(t, world.WorkItems, ctx, owner, project.ID, records[1].ID, workitemcontract.UpdateRecordTxInput{Revision: records[1].Revision, Title: &changed})
 	must(t, err)
 	beforeFailedWrite := getAudit()
 	_, err = world.WorkItems.ApplyRecordBatchUpdate(ctx, workItemActorForAPITest(t, editor), project.ID, clear)
@@ -152,7 +152,7 @@ func TestRecordBatchUpdateOnPostgres(t *testing.T) {
 	preview, err = world.WorkItems.PreviewRecordBatchUpdate(ctx, workItemActorForAPITest(t, editor), project.ID, clear)
 	must(t, err)
 	clear.PreviewHash = preview.PreviewHash
-	var result workitemkit.WorkItemBatchResult
+	var result workitemcontract.WorkItemBatchResult
 	checkDefinitionReads("apply", func() error {
 		var err error
 		result, err = world.WorkItems.ApplyRecordBatchUpdate(ctx, workItemActorForAPITest(t, editor), project.ID, clear)
@@ -179,14 +179,14 @@ func TestRecordBatchUpdateOnPostgres(t *testing.T) {
 		t.Fatalf("idempotent retry changed the receipt or events: %+v", replayed)
 	}
 
-	linked := []workitemkit.Record{create("linked", "关联项一", nil, []string{editor.MemberID}), create("linked", "关联项二", nil, []string{editor.MemberID})}
-	slices.SortFunc(linked, func(a, b workitemkit.Record) int { return strings.Compare(a.ID, b.ID) })
-	dependent, err := updateAPITestRecord(t, world.WorkItems, ctx, owner, project.ID, linked[0].ID, workitemkit.UpdateRecordTxInput{
+	linked := []workitemcontract.Record{create("linked", "关联项一", nil, []string{editor.MemberID}), create("linked", "关联项二", nil, []string{editor.MemberID})}
+	slices.SortFunc(linked, func(a, b workitemcontract.Record) int { return strings.Compare(a.ID, b.ID) })
+	dependent, err := updateAPITestRecord(t, world.WorkItems, ctx, owner, project.ID, linked[0].ID, workitemcontract.UpdateRecordTxInput{
 		Revision: linked[0].Revision, Values: map[string]json.RawMessage{"guarded": json.RawMessage(`true`)},
 	})
 	must(t, err)
 	anchor := linked[1]
-	_, err = world.WorkItems.CreateLink(ctx, workItemActorForAPITest(t, owner), project.ID, workitemkit.CreateLinkInput{RelationID: "anchor", SourceID: dependent.ID, TargetID: anchor.ID})
+	_, err = world.WorkItems.CreateLink(ctx, workItemActorForAPITest(t, owner), project.ID, workitemcontract.CreateLinkInput{RelationID: "anchor", SourceID: dependent.ID, TargetID: anchor.ID})
 	must(t, err)
 	linkedPatch := workitemfixture.RecordBatchUpdateInput{ExpectedConfigRevision: config.Revision, Items: rows(dependent, anchor),
 		AssigneeIDs: []string{}, Schedule: &workitemfixture.Schedule{}}
@@ -199,7 +199,7 @@ func TestRecordBatchUpdateOnPostgres(t *testing.T) {
 	beforeLinked := getAudit()
 	_, err = world.WorkItems.ApplyRecordBatchUpdate(ctx, workItemActorForAPITest(t, editor), project.ID, linkedPatch)
 	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
-	for _, item := range []workitemkit.Record{dependent, anchor} {
+	for _, item := range []workitemcontract.Record{dependent, anchor} {
 		record, err := world.WorkItems.Record(ctx, workItemActorForAPITest(t, editor), project.ID, item.ID)
 		must(t, err)
 		if record.Revision != item.Revision || len(record.AssigneeIDs) != 1 || record.Schedule == nil || getAudit() != beforeLinked {
@@ -207,15 +207,15 @@ func TestRecordBatchUpdateOnPostgres(t *testing.T) {
 		}
 	}
 
-	locked := []workitemkit.Record{create("linked", "待重新指派一", nil, []string{ordinary.MemberID}), create("linked", "待重新指派二", nil, []string{ordinary.MemberID})}
-	slices.SortFunc(locked, func(a, b workitemkit.Record) int { return strings.Compare(a.ID, b.ID) })
+	locked := []workitemcontract.Record{create("linked", "待重新指派一", nil, []string{ordinary.MemberID}), create("linked", "待重新指派二", nil, []string{ordinary.MemberID})}
+	slices.SortFunc(locked, func(a, b workitemcontract.Record) int { return strings.Compare(a.ID, b.ID) })
 	anchor, bridge := locked[0], create("linked", "替代权限来源", nil, []string{editor.MemberID})
-	dependent, err = updateAPITestRecord(t, world.WorkItems, ctx, owner, project.ID, locked[1].ID, workitemkit.UpdateRecordTxInput{
+	dependent, err = updateAPITestRecord(t, world.WorkItems, ctx, owner, project.ID, locked[1].ID, workitemcontract.UpdateRecordTxInput{
 		Revision: locked[1].Revision, Values: map[string]json.RawMessage{"guarded": json.RawMessage(`true`)},
 	})
 	must(t, err)
-	for _, target := range []workitemkit.Record{anchor, bridge} {
-		_, err := world.WorkItems.CreateLink(ctx, workItemActorForAPITest(t, owner), project.ID, workitemkit.CreateLinkInput{RelationID: "anchor", SourceID: dependent.ID, TargetID: target.ID})
+	for _, target := range []workitemcontract.Record{anchor, bridge} {
+		_, err := world.WorkItems.CreateLink(ctx, workItemActorForAPITest(t, owner), project.ID, workitemcontract.CreateLinkInput{RelationID: "anchor", SourceID: dependent.ID, TargetID: target.ID})
 		must(t, err)
 	}
 	grantingPatch := workitemfixture.RecordBatchUpdateInput{ExpectedConfigRevision: config.Revision, Items: rows(anchor, dependent), AssigneeIDs: []string{editor.MemberID}}
@@ -225,7 +225,7 @@ func TestRecordBatchUpdateOnPostgres(t *testing.T) {
 		t.Fatalf("the alternate anchor should make both rows visible during preview: %+v", grantingPreview)
 	}
 	grantingPatch.PreviewHash = grantingPreview.PreviewHash
-	must(t, world.WorkItems.DeleteLink(ctx, workItemActorForAPITest(t, owner), project.ID, workitemkit.Link{RelationID: "anchor", SourceID: dependent.ID, TargetID: bridge.ID}))
+	must(t, world.WorkItems.DeleteLink(ctx, workItemActorForAPITest(t, owner), project.ID, workitemcontract.Link{RelationID: "anchor", SourceID: dependent.ID, TargetID: bridge.ID}))
 	_, err = world.WorkItems.Record(ctx, workItemActorForAPITest(t, editor), project.ID, dependent.ID)
 	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
 	beforeGrant := getAudit()
@@ -236,7 +236,7 @@ func TestRecordBatchUpdateOnPostgres(t *testing.T) {
 	if untouched.Revision != anchor.Revision || !slices.Equal(untouched.AssigneeIDs, anchor.AssigneeIDs) || getAudit() != beforeGrant {
 		t.Fatal("batch wrote a row that could grant access to another initially inaccessible row")
 	}
-	_, err = updateAPITestRecord(t, world.WorkItems, ctx, editor, project.ID, anchor.ID, workitemkit.UpdateRecordTxInput{Revision: anchor.Revision, AssigneeIDs: grantingPatch.AssigneeIDs})
+	_, err = updateAPITestRecord(t, world.WorkItems, ctx, editor, project.ID, anchor.ID, workitemcontract.UpdateRecordTxInput{Revision: anchor.Revision, AssigneeIDs: grantingPatch.AssigneeIDs})
 	must(t, err)
 	_, err = world.WorkItems.Record(ctx, workItemActorForAPITest(t, editor), project.ID, dependent.ID)
 	must(t, err)

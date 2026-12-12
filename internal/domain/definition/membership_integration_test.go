@@ -6,14 +6,14 @@ import (
 	"slices"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/errs"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/definitionfixture"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/definitionfixture"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestProjectMembershipAndRolesOnPostgres(t *testing.T) {
@@ -70,16 +70,16 @@ func TestProjectMembershipAndRolesOnPostgres(t *testing.T) {
 	_, err = repo.Definition.SetProjectMember(ctx, definitionActorForTest(editor), project.ID, "chen", "viewer")
 	requireStatus(t, err, http.StatusForbidden)
 
-	item, err := repo.WorkItems.CreateRecord(ctx, workItemActor(editor), project.ID, workitemkit.CreateWorkItemInput{
+	item, err := repo.WorkItems.CreateRecord(ctx, workItemActor(editor), project.ID, workitemcontract.CreateWorkItemInput{
 		TypeID: "requirement", Title: "后台权限修订", AssigneeIDs: []string{editor.MemberID},
 	}, "")
 	must(t, err)
 	requireStatus(t, repo.Definition.RemoveProjectMember(ctx, definitionActorForTest(admin), project.ID, editor.MemberID), http.StatusConflict)
 	_, err = repo.Definition.SetProjectMember(ctx, definitionActorForTest(admin), project.ID, editor.MemberID, "viewer")
 	must(t, err)
-	_, err = repo.WorkItems.CreateRecord(ctx, workItemActor(editor), project.ID, workitemkit.CreateWorkItemInput{TypeID: "requirement", Title: "只读不能新增"}, "")
+	_, err = repo.WorkItems.CreateRecord(ctx, workItemActor(editor), project.ID, workitemcontract.CreateWorkItemInput{TypeID: "requirement", Title: "只读不能新增"}, "")
 	requireStatus(t, err, http.StatusForbidden)
-	_, err = repo.WorkItems.UpdateRecord(ctx, workItemActor(admin), project.ID, item.ID, workitemkit.UpdateRecordTxInput{
+	_, err = repo.WorkItems.UpdateRecord(ctx, workItemActor(admin), project.ID, item.ID, workitemcontract.UpdateRecordTxInput{
 		Revision: item.Revision, AssigneeIDs: []string{},
 	})
 	must(t, err)

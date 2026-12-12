@@ -6,16 +6,16 @@ import (
 	"slices"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/definitioncontract"
+	"ones.local/backend/internal/contracts/planningcontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/planning"
-	"ones.local/backend/internal/planningkit"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/planningfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/planningfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestCrossProjectPlanScheduleChangeOnPostgres(t *testing.T) {
@@ -34,7 +34,7 @@ func TestCrossProjectPlanScheduleChangeOnPostgres(t *testing.T) {
 			ActionPolicy: &configmodel.WorkItemActionPolicy{Update: &configmodel.WorkItemActionRule{Creator: true}}},
 	)
 	release := publishPlanTemplate(t, repo, admin, space.ID, config)
-	createProject := func(name string) definitionkit.Project {
+	createProject := func(name string) definitioncontract.Project {
 		t.Helper()
 		project, err := repo.Definition.CreateProject(ctx, definitionActorForTest(admin), configmodel.CreateProjectInput{
 			Name: name, SpaceID: space.ID, TemplateID: release.ID, TemplateRevision: release.Revision})
@@ -44,10 +44,10 @@ func TestCrossProjectPlanScheduleChangeOnPostgres(t *testing.T) {
 		return project
 	}
 	source, target := createProject("上游"), createProject("下游")
-	create := func(project definitionkit.Project, kind, owner, title string, dates *planning.Schedule) workitemkit.Record {
+	create := func(project definitioncontract.Project, kind, owner, title string, dates *planning.Schedule) workitemcontract.Record {
 		t.Helper()
-		item, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemkit.CreateWorkItemInput{
-			TypeID: kind, OwnerID: owner, Title: title, Schedule: (*workitemkit.Schedule)(dates),
+		item, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemcontract.CreateWorkItemInput{
+			TypeID: kind, OwnerID: owner, Title: title, Schedule: (*workitemcontract.Schedule)(dates),
 		}, "")
 		must(t, err)
 		return item
@@ -87,7 +87,7 @@ func TestCrossProjectPlanScheduleChangeOnPostgres(t *testing.T) {
 		must(t, err)
 		return plan
 	}
-	readTask := func(project definitionkit.Project, task workitemkit.Record) workitemkit.Record {
+	readTask := func(project definitioncontract.Project, task workitemcontract.Record) workitemcontract.Record {
 		t.Helper()
 		item, err := repo.WorkItems.Record(ctx, workItemActor(editor), project.ID, task.ID)
 		must(t, err)
@@ -142,7 +142,7 @@ func TestCrossProjectPlanScheduleChangeOnPostgres(t *testing.T) {
 	must(t, err)
 	assertForward(first)
 	beforeOrigin := readTask(source, origin)
-	if !reflect.DeepEqual(beforeOrigin.Schedule, (*workitemkit.Schedule)(original)) || !reflect.DeepEqual(readTarget(), beforeTarget) {
+	if !reflect.DeepEqual(beforeOrigin.Schedule, (*workitemcontract.Schedule)(original)) || !reflect.DeepEqual(readTarget(), beforeTarget) {
 		t.Fatal("preview wrote schedule dates")
 	}
 	conflict := input
@@ -187,7 +187,7 @@ func TestCrossProjectPlanScheduleChangeOnPostgres(t *testing.T) {
 	originProof, _ := proof(from)
 	estimateOnly := input
 	minutes := 90
-	estimated := planningkit.Schedule{StartDate: original.StartDate, DueDate: original.DueDate, EstimateMinutes: &minutes}
+	estimated := planningcontract.Schedule{StartDate: original.StartDate, DueDate: original.DueDate, EstimateMinutes: &minutes}
 	estimateOnly.Change = &planning.CrossProjectPlanScheduleChange{CrossProjectPlanEndpoint: from,
 		Schedule: &estimated, ExpectedScheduleRevision: originProof.ScheduleRevision, ExpectedScopeRevision: scope.ScopeRevision,
 	}
@@ -203,7 +203,7 @@ func TestCrossProjectPlanScheduleChangeOnPostgres(t *testing.T) {
 	backward := input
 	backward.Direction = "backward"
 	backward.Change = &planning.CrossProjectPlanScheduleChange{CrossProjectPlanEndpoint: build,
-		Schedule:                 &planningkit.Schedule{StartDate: "2026-12-08", DueDate: "2026-12-08"},
+		Schedule:                 &planningcontract.Schedule{StartDate: "2026-12-08", DueDate: "2026-12-08"},
 		ExpectedScheduleRevision: buildProof.ScheduleRevision, ExpectedScopeRevision: scope.ScopeRevision,
 	}
 	back, err := preview(admin, backward)
@@ -247,7 +247,7 @@ func TestCrossProjectPlanScheduleChangeOnPostgres(t *testing.T) {
 	must(t, err)
 
 	title := "无关联活动已改名"
-	spare, err = repo.WorkItems.UpdateRecord(ctx, workItemActor(admin), source.ID, spare.ID, workitemkit.UpdateRecordTxInput{Revision: spare.Revision, Title: &title})
+	spare, err = repo.WorkItems.UpdateRecord(ctx, workItemActor(admin), source.ID, spare.ID, workitemcontract.UpdateRecordTxInput{Revision: spare.Revision, Title: &title})
 	must(t, err)
 	_, err = apply(input, first.PreviewHash)
 	requireDomainError(t, err, http.StatusConflict, "stale_cross_project_plan_schedule_preview")
@@ -263,7 +263,7 @@ func TestCrossProjectPlanScheduleChangeOnPostgres(t *testing.T) {
 	}
 	undo, err := repo.Planning.UndoCrossProjectPlanSchedule(ctx, planningActor(admin), result.ApplicationID)
 	must(t, err)
-	if undo.ChangedCount != 2 || !reflect.DeepEqual(readTask(source, origin).Schedule, (*workitemkit.Schedule)(original)) ||
+	if undo.ChangedCount != 2 || !reflect.DeepEqual(readTask(source, origin).Schedule, (*workitemcontract.Schedule)(original)) ||
 		!reflect.DeepEqual(readTarget().Settings.NodeSchedules, beforeTarget.Settings.NodeSchedules) {
 		t.Fatal("batch undo failed to restore original cross-project dates")
 	}

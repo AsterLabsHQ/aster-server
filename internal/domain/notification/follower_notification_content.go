@@ -4,9 +4,9 @@ import (
 	"context"
 	"database/sql"
 
-	"ones.local/backend/internal/authz"
-	"ones.local/backend/internal/authzsql"
-	"ones.local/backend/internal/eventkit"
+	"ones.local/backend/internal/kernel/authz"
+	"ones.local/backend/internal/kernel/authzsql"
+	"ones.local/backend/internal/kernel/events"
 	platformdb "ones.local/backend/internal/platform/db"
 )
 
@@ -131,9 +131,9 @@ func followerNotificationTitle(eventType, title string) string {
 		change = "有节点已完成"
 	case "work_item.node_returned":
 		change = "有节点已退回"
-	case eventkit.RecordAssigneesChangedEvent:
+	case events.RecordAssigneesChangedEvent:
 		change = "的负责人已变更"
-	case eventkit.RecordRolesChangedEvent, eventkit.RecordNodeAssigneesChangedEvent:
+	case events.RecordRolesChangedEvent, events.RecordNodeAssigneesChangedEvent:
 		change = "的节点负责人已变更"
 	case "work_item.comment_created":
 		change = "收到新评论"
@@ -141,9 +141,9 @@ func followerNotificationTitle(eventType, title string) string {
 		change = "已归档"
 	case "work_item.restored":
 		change = "已从归档恢复"
-	case eventkit.RecordDeletedEvent:
+	case events.RecordDeletedEvent:
 		change = "已移入回收站"
-	case eventkit.RecordRecoveredEvent:
+	case events.RecordRecoveredEvent:
 		change = "已从回收站恢复"
 	}
 	return "「" + title + "」" + change

@@ -28,22 +28,22 @@ import (
 	viewsapi "ones.local/backend/internal/api/views"
 	workitemapi "ones.local/backend/internal/api/workitem"
 	workitemqueryapi "ones.local/backend/internal/api/workitemquery"
-	"ones.local/backend/internal/authz"
-	"ones.local/backend/internal/authzread"
+	querymetrics "ones.local/backend/internal/app/query/metrics"
+	querypanorama "ones.local/backend/internal/app/query/panorama"
+	queryschedule "ones.local/backend/internal/app/query/schedule"
+	querysearch "ones.local/backend/internal/app/query/search"
+	queryviews "ones.local/backend/internal/app/query/views"
+	queryworkitem "ones.local/backend/internal/app/query/workitem"
 	"ones.local/backend/internal/domain/agent"
 	domainidentity "ones.local/backend/internal/domain/identity"
 	domainopenplatform "ones.local/backend/internal/domain/openplatform"
 	domainsearch "ones.local/backend/internal/domain/search"
 	domainworkitem "ones.local/backend/internal/domain/workitem"
+	"ones.local/backend/internal/kernel/authz"
+	"ones.local/backend/internal/kernel/authzread"
 	platformconfig "ones.local/backend/internal/platform/config"
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/platform/errs"
-	querymetrics "ones.local/backend/internal/query/metrics"
-	querypanorama "ones.local/backend/internal/query/panorama"
-	queryschedule "ones.local/backend/internal/query/schedule"
-	querysearch "ones.local/backend/internal/query/search"
-	queryviews "ones.local/backend/internal/query/views"
-	queryworkitem "ones.local/backend/internal/query/workitem"
 )
 
 // Config holds deployment-specific dependencies and settings for the HTTP surface.
@@ -87,29 +87,29 @@ type Config struct {
 	CrossSpace         crossspaceapi.Service
 	Notifications      notificationapi.Service
 	// Views serves the read-only project views listing, detail, and tree query
-	// routes owned by internal/query/views.
+	// routes owned by internal/app/query/views.
 	Views viewsapi.Reader
 	// ViewsWrite serves the views, panorama views, metric boards/charts/snapshots,
 	// and related-view-settings write domain owned by internal/domain/views.
 	ViewsWrite viewsapi.WriteService
 	// Schedule serves the read-only project view schedule (Gantt) query route
-	// owned by internal/query/schedule.
+	// owned by internal/app/query/schedule.
 	Schedule scheduleapi.Reader
 	// Search serves the read-only global search, suggestion, and recent item
-	// routes owned by internal/query/search.
+	// routes owned by internal/app/query/search.
 	Search searchapi.Reader
 	// SearchWriter serves the mutating recent search item route owned by
 	// internal/domain/search.
 	SearchWriter searchapi.Writer
 	// Panorama serves the read-only panorama view query, workload timeline,
 	// workload navigation, and workload source options routes owned by
-	// internal/query/panorama.
+	// internal/app/query/panorama.
 	Panorama panoramaapi.Reader
 	// Metrics serves the 14 read-only metric query, drilldown, snapshot read,
-	// and CSV export routes owned by internal/query/metrics.
+	// and CSV export routes owned by internal/app/query/metrics.
 	Metrics metricsapi.Reader
 	// WorkItemQuery serves the read-only work-item list, query, cross-project
-	// query, and export routes owned by internal/query/workitem.
+	// query, and export routes owned by internal/app/query/workitem.
 	WorkItemQuery workitemqueryapi.Reader
 	// WorkItem serves the work-item collaboration (comments, followers),
 	// project attachments, project role default bindings, record links, and

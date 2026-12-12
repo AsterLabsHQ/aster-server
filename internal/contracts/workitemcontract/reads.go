@@ -1,0 +1,307 @@
+package workitemcontract
+
+import (
+	"encoding/json"
+	"time"
+
+	"ones.local/backend/internal/contracts/definitioncontract"
+	"ones.local/backend/internal/kernel/configmodel"
+)
+
+// Schedule holds optional planned dates and estimate minutes for a work item.
+type Schedule struct {
+	StartDate       string `json:"startDate,omitempty"`
+	DueDate         string `json:"dueDate,omitempty"`
+	EstimateMinutes *int   `json:"estimateMinutes,omitempty"`
+}
+
+// RecordHierarchyParent identifies a work item's visible hierarchy parent.
+type RecordHierarchyParent struct {
+	ID         string `json:"id"`
+	Title      string `json:"title"`
+	RelationID string `json:"relationId"`
+}
+
+// CreatedTaskTemplateApplication records the task template applied during work-item creation.
+type CreatedTaskTemplateApplication struct {
+	TemplateID string   `json:"templateId"`
+	TaskIDs    []string `json:"taskIds"`
+}
+
+// Record represents a work item returned across domain, read, and write surfaces.
+type Record struct {
+	ID                      string                              `json:"id"`
+	Parent                  *RecordHierarchyParent              `json:"parent,omitempty"`
+	ChildCount              *int64                              `json:"childCount,omitempty"`
+	DisplayCode             string                              `json:"displayCode,omitempty"`
+	TypeID                  string                              `json:"typeId"`
+	BusinessLineID          string                              `json:"businessLineId,omitempty"`
+	Title                   string                              `json:"title"`
+	Status                  string                              `json:"status"`
+	Values                  map[string]json.RawMessage          `json:"values"`
+	WorkItemRevision        WorkItemRevision                    `json:"-"`
+	Revision                int64                               `json:"revision"`
+	OwnerID                 string                              `json:"ownerId,omitempty"`
+	AssigneeIDs             []string                            `json:"assigneeIds"`
+	PredecessorIDs          []string                            `json:"predecessorIds,omitempty"`
+	Workflow                *configmodel.Workflow               `json:"workflow,omitempty"`
+	Schedule                *Schedule                           `json:"schedule,omitempty"`
+	ArchivedAt              *time.Time                          `json:"archivedAt,omitempty"`
+	WorkflowID              string                              `json:"workflowId,omitempty"`
+	RoleAssignments         map[string][]string                 `json:"roleAssignments,omitempty"`
+	FlowTransitions         []configmodel.RecordFlowTransition  `json:"flowTransitions,omitempty"`
+	RoleDefinitions         []configmodel.ProjectRoleDefinition `json:"roleDefinitions,omitempty"`
+	HasNodeFlow             bool                                `json:"hasNodeFlow,omitempty"`
+	HasNewWorkflowVersion   bool                                `json:"hasNewWorkflowVersion"`
+	TaskTemplateApplication *CreatedTaskTemplateApplication     `json:"taskTemplateApplication,omitempty"`
+	inactiveRoleIDs         []string
+	recoveredRevision       int64
+}
+
+// InactiveRoleIDs returns the internal inactive role IDs loaded from persistence.
+func (r Record) InactiveRoleIDs() []string { return r.inactiveRoleIDs }
+
+// SetInactiveRoleIDs updates the internal inactive role IDs on a record.
+func (r *Record) SetInactiveRoleIDs(ids []string) { r.inactiveRoleIDs = ids }
+
+// RecoveredRevision returns the internal recovered revision loaded from persistence.
+func (r Record) RecoveredRevision() int64 { return r.recoveredRevision }
+
+// SetRecoveredRevision updates the internal recovered revision on a record.
+func (r *Record) SetRecoveredRevision(rev int64) { r.recoveredRevision = rev }
+
+// WorkItemSnapshot wraps a Record with its scoped mutation revision for HTTP responses.
+type WorkItemSnapshot struct {
+	Record
+	Revision WorkItemRevision `json:"revision"`
+}
+
+// Workspace holds the project workspace bootstrap payload for an authenticated member.
+type Workspace struct {
+	Project        definitioncontract.Project `json:"project"`
+	Role           string                     `json:"role"`
+	ConfigRevision int64                      `json:"configRevision,omitempty"`
+	Types          []configmodel.Type         `json:"types"`
+	Modules        []configmodel.Module       `json:"modules"`
+	Relations      []configmodel.Relation     `json:"relations"`
+	// Definition is the project's own definition at ConfigRevision.
+	Definition *configmodel.ProjectDefinition `json:"definition,omitempty"`
+}
+
+// MyWorkQuery holds cursor pagination parameters for the caller's assigned work items.
+type MyWorkQuery struct {
+	Limit  int
+	Cursor string
+}
+
+// MyWorkItem represents one assigned work item in the caller's MyWork feed.
+type MyWorkItem struct {
+	Project  definitioncontract.Project `json:"project"`
+	Record   Record                     `json:"record"`
+	TypeName string                     `json:"typeName"`
+}
+
+// MyWorkPage is one cursor-paginated page of assigned work items.
+type MyWorkPage struct {
+	Items      []MyWorkItem `json:"items"`
+	NextCursor string       `json:"nextCursor,omitempty"`
+}
+
+// ProjectRecordSchema represents the caller-visible work-item schema for a project.
+type ProjectRecordSchema struct {
+	ConfigRevision int64                  `json:"configRevision"`
+	Types          []RecordSchemaType     `json:"types"`
+	Relations      []configmodel.Relation `json:"relations"`
+}
+
+// RecordSchemaType describes one caller-visible work-item type in ProjectRecordSchema.
+type RecordSchemaType struct {
+	ID                     string                               `json:"id"`
+	Key                    string                               `json:"key"`
+	Name                   string                               `json:"name"`
+	IsTask                 bool                                 `json:"isTask"`
+	Disabled               bool                                 `json:"disabled,omitempty"`
+	WorkTimeTracking       string                               `json:"workTimeTracking,omitempty"`
+	OverallSchedule        *configmodel.WorkItemOverallSchedule `json:"overallSchedule,omitempty"`
+	Visibility             string                               `json:"visibility"`
+	Fields                 []configmodel.Field                  `json:"fields"`
+	PublicFilterFieldIDs   []string                             `json:"publicFilterFieldIds,omitempty"`
+	Workflows              []RecordSchemaWorkflow               `json:"workflows"`
+	DefaultWorkflowID      string                               `json:"defaultWorkflowId,omitempty"`
+	WorkflowSelectionRules []configmodel.WorkflowSelectionRule  `json:"workflowSelectionRules,omitempty"`
+}
+
+// RecordSchemaWorkflow describes one workflow option in ProjectRecordSchema.
+type RecordSchemaWorkflow struct {
+	ID              string                       `json:"id,omitempty"`
+	Name            string                       `json:"name,omitempty"`
+	InitialStatusID string                       `json:"initialStatusId"`
+	Statuses        []configmodel.WorkflowStatus `json:"statuses"`
+}
+
+// RecordForm represents a projected create or detail form for a work item.
+type RecordForm struct {
+	ID                              string                                      `json:"id,omitempty"`
+	TypeID                          string                                      `json:"typeId"`
+	Context                         string                                      `json:"context"`
+	ConfigRevision                  int64                                       `json:"configRevision"`
+	RecordRevision                  WorkItemRevision                            `json:"recordRevision,omitempty"`
+	SchedulePlanRootID              string                                      `json:"schedulePlanRootId,omitempty"`
+	Fields                          []RecordFormField                           `json:"fields"`
+	DetailLayout                    *RecordDetailLayout                         `json:"detailLayout,omitempty"`
+	ConditionValues                 map[string]json.RawMessage                  `json:"conditionValues,omitempty"`
+	RequiredRoleIDs                 []string                                    `json:"requiredRoleIds"`
+	CanAssignRoles                  bool                                        `json:"canAssignRoles"`
+	RoleDefinitions                 []configmodel.ProjectRoleDefinition         `json:"roleDefinitions,omitempty"`
+	Workflows                       []RecordFormWorkflow                        `json:"workflows,omitempty"`
+	DefaultWorkflowID               string                                      `json:"defaultWorkflowId,omitempty"`
+	WorkflowSelectionRules          []configmodel.WorkflowSelectionRule         `json:"workflowSelectionRules,omitempty"`
+	RoleDefaultRules                []configmodel.RoleDefaultRule               `json:"roleDefaultRules,omitempty"`
+	RoleDefaultBusinessLineModes    map[string]string                           `json:"roleDefaultBusinessLineModes,omitempty"`
+	RoleAppearancePolicies          map[string]configmodel.RoleAppearancePolicy `json:"roleAppearancePolicies,omitempty"`
+	RoleAppearanceOptions           []RecordRoleAppearanceOption                `json:"roleAppearanceOptions,omitempty"`
+	RoleDefaultBindings             []ProjectRoleDefaultBinding                 `json:"roleDefaultBindings,omitempty"`
+	RoleDefaultsRevision            *int64                                      `json:"roleDefaultsRevision,omitempty"`
+	BusinessLine                    *RecordBusinessLineCreateForm               `json:"businessLine,omitempty"`
+	CrossSpaceFields                []RecordFormCrossSpaceField                 `json:"crossSpaceFields,omitempty"`
+	CrossSpaceFieldBindingsRevision *int64                                      `json:"crossSpaceFieldBindingsRevision,omitempty"`
+}
+
+// RecordBusinessLineCreateForm describes business-line selection options on a create form.
+type RecordBusinessLineCreateForm struct {
+	CreateMode                          string                            `json:"createMode"`
+	RequiredWhen                        *configmodel.ProjectFormCondition `json:"requiredWhen,omitempty"`
+	DirectoryRevision                   int64                             `json:"directoryRevision"`
+	DefaultBusinessLineID               string                            `json:"defaultBusinessLineId,omitempty"`
+	EffectiveDefaultRoutingKey          string                            `json:"effectiveDefaultRoutingKey,omitempty"`
+	EffectiveDefaultAncestorRoutingKeys []string                          `json:"effectiveDefaultAncestorRoutingKeys,omitempty"`
+	DefaultIssue                        string                            `json:"defaultIssue,omitempty"`
+	Options                             []definitioncontract.BusinessLine `json:"options"`
+}
+
+// RecordFormField represents one projected field in a create or detail form.
+type RecordFormField struct {
+	configmodel.Field
+	ReadOnly     bool                              `json:"readOnly"`
+	DefaultValue json.RawMessage                   `json:"defaultValue,omitempty"`
+	RequiredWhen *configmodel.ProjectFormCondition `json:"requiredWhen,omitempty"`
+}
+
+// RecordFormCrossSpaceField describes a cross-space relation field on a create or detail form.
+type RecordFormCrossSpaceField struct {
+	ID                string   `json:"id"`
+	Name              string   `json:"name"`
+	Required          bool     `json:"required"`
+	ReadOnly          bool     `json:"readOnly"`
+	RelationID        string   `json:"relationId,omitempty"`
+	Max               *int     `json:"max,omitempty"`
+	WorkflowIDs       []string `json:"workflowIds,omitempty"`
+	PathSourceFieldID string   `json:"pathSourceFieldId,omitempty"`
+}
+
+// RecordRoleAppearanceOption describes an optional role whose appearance can be toggled on a record.
+type RecordRoleAppearanceOption struct {
+	RoleID string `json:"roleId"`
+	Name   string `json:"name"`
+	Active bool   `json:"active"`
+}
+
+// RecordDetailLayout represents the projected detail page layout for a work item.
+type RecordDetailLayout struct {
+	Tabs []RecordDetailTab `json:"tabs"`
+}
+
+// RecordDetailTab represents one visible tab in a projected detail layout.
+type RecordDetailTab struct {
+	ID           string                                 `json:"id"`
+	Name         string                                 `json:"name"`
+	Groups       []configmodel.ProjectDetailLayoutGroup `json:"groups"`
+	RelatedViews []RecordDetailRelatedView              `json:"relatedViews,omitempty"`
+}
+
+// RecordDetailRelatedView describes a related view embedded in a detail tab.
+type RecordDetailRelatedView struct {
+	ID      string                          `json:"id"`
+	Name    string                          `json:"name"`
+	Mode    string                          `json:"mode,omitempty"`
+	Sources []RecordDetailRelatedViewSource `json:"sources"`
+	Columns []RecordDetailRelatedViewColumn `json:"columns"`
+}
+
+// RecordDetailRelatedViewSource describes one relation source in a detail related view.
+type RecordDetailRelatedViewSource struct {
+	ID                string `json:"id"`
+	Name              string `json:"name"`
+	RelationID        string `json:"relationId,omitempty"`
+	Direction         string `json:"direction,omitempty"`
+	CrossSpaceFieldID string `json:"crossSpaceFieldId,omitempty"`
+	ReadOnly          bool   `json:"readOnly,omitempty"`
+}
+
+// RecordDetailRelatedViewColumn describes one built-in column in a detail related view.
+type RecordDetailRelatedViewColumn struct {
+	Kind string `json:"kind"`
+}
+
+// RecordRollups holds the evaluated rollup metrics for one work item.
+type RecordRollups struct {
+	RecordID       string             `json:"recordId"`
+	ConfigRevision int64              `json:"configRevision"`
+	Items          []RecordRollupItem `json:"items"`
+}
+
+// RecordRollupItem represents one evaluated rollup metric on a work item.
+type RecordRollupItem struct {
+	ID         string          `json:"id"`
+	Name       string          `json:"name"`
+	Operation  string          `json:"operation"`
+	Value      json.RawMessage `json:"value"`
+	ExactValue string          `json:"exactValue,omitempty"`
+}
+
+// ArchivedRecordPage is one cursor-paginated page of archived work items.
+type ArchivedRecordPage struct {
+	Items      []Record `json:"items"`
+	NextCursor string   `json:"nextCursor,omitempty"`
+}
+
+// RecordHistoryChange records one before/after field change in work-item history.
+type RecordHistoryChange struct {
+	Field   string          `json:"field"`
+	FieldID string          `json:"fieldId,omitempty"`
+	Before  json.RawMessage `json:"before"`
+	After   json.RawMessage `json:"after"`
+}
+
+// RecordHistoryActor identifies who triggered a work-item history entry.
+type RecordHistoryActor struct {
+	ID              string `json:"id"`
+	Name            string `json:"name"`
+	Kind            string `json:"kind,omitempty"`
+	ApplicationID   string `json:"applicationId,omitempty"`
+	InstallationID  string `json:"installationId,omitempty"`
+	AutomationRunID string `json:"automationRunId,omitempty"`
+}
+
+// RecordHistoryEntry represents one history timeline entry for a work item.
+type RecordHistoryEntry struct {
+	ID         string             `json:"id"`
+	Type       string             `json:"type"`
+	OccurredAt time.Time          `json:"occurredAt"`
+	Actor      RecordHistoryActor `json:"actor"`
+	revision   int64
+	Data       json.RawMessage       `json:"data"`
+	Changes    []RecordHistoryChange `json:"changes,omitempty"`
+}
+
+// Revision returns the internal resource revision for history projection.
+func (e RecordHistoryEntry) Revision() int64 { return e.revision }
+
+// SetRevision stores the internal resource revision for history projection.
+func (e *RecordHistoryEntry) SetRevision(rev int64) { e.revision = rev }
+
+// RecordHistoryPage is one cursor-paginated page of work-item history entries.
+type RecordHistoryPage struct {
+	Items      []RecordHistoryEntry `json:"items"`
+	NextCursor string               `json:"nextCursor,omitempty"`
+}

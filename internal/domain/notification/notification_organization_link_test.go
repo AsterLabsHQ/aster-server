@@ -5,7 +5,7 @@ import (
 	"database/sql"
 	"testing"
 
-	"ones.local/backend/internal/notificationkit"
+	"ones.local/backend/internal/contracts/notificationcontract"
 )
 
 func TestWorkItemLinkUsesDeliveryOrganization(t *testing.T) {
@@ -22,7 +22,7 @@ func TestWorkItemLinkUsesDeliveryOrganization(t *testing.T) {
 			t.Fatal(err)
 		}
 		want := "https://" + slug + ".ones.example.test/projects/project/records/item?view=detail"
-		if got := notificationkit.WorkItemURL(template, "project", "item"); got != want {
+		if got := notificationcontract.WorkItemURL(template, "project", "item"); got != want {
 			t.Fatalf("got %q, want %q", got, want)
 		}
 	}

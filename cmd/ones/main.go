@@ -22,30 +22,30 @@ import (
 	_ "github.com/jackc/pgx/v5/stdlib"
 
 	"ones.local/backend/internal/api"
+	"ones.local/backend/internal/app/command/nodecomplete"
+	querymetrics "ones.local/backend/internal/app/query/metrics"
+	querypanorama "ones.local/backend/internal/app/query/panorama"
+	queryschedule "ones.local/backend/internal/app/query/schedule"
+	querysearch "ones.local/backend/internal/app/query/search"
+	queryviews "ones.local/backend/internal/app/query/views"
+	queryworkitem "ones.local/backend/internal/app/query/workitem"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/crossspace"
 	"ones.local/backend/internal/domain/identity"
 	"ones.local/backend/internal/domain/openplatform"
 	"ones.local/backend/internal/domain/planning"
 	domainsearch "ones.local/backend/internal/domain/search"
 	domainworkitem "ones.local/backend/internal/domain/workitem"
-	"ones.local/backend/internal/eventkit"
-	"ones.local/backend/internal/kafkaevents"
+	kernelevents "ones.local/backend/internal/kernel/events"
 	platformconfig "ones.local/backend/internal/platform/config"
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/platform/files"
 	"ones.local/backend/internal/platform/filestore"
 	"ones.local/backend/internal/platform/jobs"
+	"ones.local/backend/internal/platform/kafkaevents"
 	"ones.local/backend/internal/platform/media"
 	"ones.local/backend/internal/platform/schema"
 	"ones.local/backend/internal/platform/telemetry"
-	querymetrics "ones.local/backend/internal/query/metrics"
-	querypanorama "ones.local/backend/internal/query/panorama"
-	queryschedule "ones.local/backend/internal/query/schedule"
-	querysearch "ones.local/backend/internal/query/search"
-	queryviews "ones.local/backend/internal/query/views"
-	queryworkitem "ones.local/backend/internal/query/workitem"
-	"ones.local/backend/internal/usecase/nodecomplete"
-	"ones.local/backend/internal/workitemkit"
 )
 
 func main() {
@@ -184,7 +184,7 @@ func run(args []string) (runErr error) {
 		return files.WriteLifecycle(ctx, db, cfg.FileUploadTTL, os.Stdout)
 	}
 	txManager := platformdb.NewTxManager(db)
-	events := eventkit.NewService(txManager)
+	events := kernelevents.NewService(txManager)
 	crossSpace := api.NewCrossSpaceService(db)
 	identities := identity.NewService(txManager, identity.WithProjectMemberDeactivation(
 		api.NewDefinitionService(txManager, nil, crossSpace.Hooks()).ApplyProjectMemberDeactivation,
@@ -438,7 +438,7 @@ func serve(txManager *platformdb.TxManager, identities *identity.Service, crossS
 		domainworkitem.WithFileLimits(fileLimits(cfg)))
 	channelConfig = channelConfig.WithOrganizationOrigin(notificationOrganizationOrigin(cfg.HTTP.TenantAddresses))
 	notifications := api.NewNotificationService(txManager, channelConfig, planning.LoadRegionalHolidayLookupTx, workItems.Pipeline())
-	domainworkitem.WithNotificationIntentReader(workitemkit.NotificationIntentReader{
+	domainworkitem.WithNotificationIntentReader(workitemcontract.NotificationIntentReader{
 		Seed:           notifications.NotificationActionSeedTx,
 		CheckCandidate: notifications.CheckNotificationActionCandidateTx,
 	})(workItems)

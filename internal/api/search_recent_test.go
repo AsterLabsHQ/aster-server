@@ -10,10 +10,10 @@ import (
 	"testing"
 	"time"
 
-	"ones.local/backend/internal/authz"
+	querysearch "ones.local/backend/internal/app/query/search"
 	domainsearch "ones.local/backend/internal/domain/search"
+	"ones.local/backend/internal/kernel/authz"
 	"ones.local/backend/internal/platform/errs"
-	querysearch "ones.local/backend/internal/query/search"
 )
 
 const (

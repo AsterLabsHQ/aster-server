@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"ones.local/backend/internal/authz"
-	"ones.local/backend/internal/automationkit"
-	"ones.local/backend/internal/notificationkit"
+	"ones.local/backend/internal/contracts/automationcontract"
+	"ones.local/backend/internal/contracts/notificationcontract"
+	"ones.local/backend/internal/kernel/authz"
 )
 
 const automationChannelRulePath = "/open/v1/projects/project/automation-rules/rule"
@@ -60,38 +60,38 @@ func TestAutomationChannelActionAuthoringJSON(t *testing.T) {
 
 type channelAutomationHTTPStore struct {
 	deadlineAutomationTestStore
-	runs automationkit.AutomationRunPage
+	runs automationcontract.AutomationRunPage
 }
 
-func (s *channelAutomationHTTPStore) ListAutomationRuns(_ context.Context, _ authz.Subject, _ string, _, _ string, _ automationkit.RecordPageQuery) (automationkit.AutomationRunPage, error) {
+func (s *channelAutomationHTTPStore) ListAutomationRuns(_ context.Context, _ authz.Subject, _ string, _, _ string, _ automationcontract.RecordPageQuery) (automationcontract.AutomationRunPage, error) {
 	return s.runs, nil
 }
 
 func TestAutomationChannelPreviewAndReceiptTransport(t *testing.T) {
 	processed := time.Date(2026, time.December, 4, 9, 0, 0, 0, time.UTC)
 	finished := processed.Add(time.Minute)
-	receipt := notificationkit.NotificationChannelDeliveryReceipt{
+	receipt := notificationcontract.NotificationChannelDeliveryReceipt{
 		ID: "delivery", ChannelID: testNotificationChannelID, ChannelKind: "webhook", Status: "failed",
 		AttemptCount: 10, CreatedAt: processed, FinishedAt: &finished, FailureReason: "retry_limit_reached", LastStatusCode: 503,
 	}
-	data := &channelAutomationHTTPStore{runs: automationkit.AutomationRunPage{Items: []automationkit.AutomationRun{{
+	data := &channelAutomationHTTPStore{runs: automationcontract.AutomationRunPage{Items: []automationcontract.AutomationRun{{
 		ID: "run", RuleID: "rule", RuleRevision: 2, EventID: "event", SourceRecordID: httpTestRecordID,
 		Status: "succeeded", ProcessedAt: processed, ChannelDelivery: &receipt,
 	}}}}
-	data.previewResult = automationkit.AutomationPreview{
+	data.previewResult = automationcontract.AutomationPreview{
 		RuleID: "rule", RuleRevision: 2, EventID: "event", SourceRecordID: httpTestRecordID,
 		ActionKind: automationSendChannelMessage, Status: "failed", ReasonCode: "automation_notification_channel_unavailable",
 	}
 	server := testServer(t, data)
 	preview := sendPanoramaMetricRequest(t, server, http.MethodPost, automationChannelRulePath+":preview",
 		`{"eventId":"event","expectedRevision":2}`, testToken, http.StatusOK)
-	var trial automationkit.AutomationPreview
+	var trial automationcontract.AutomationPreview
 	if err := json.Unmarshal(preview.Body.Bytes(), &trial); err != nil || trial.ActionKind != automationSendChannelMessage ||
 		trial.Status != "failed" || trial.ReasonCode != data.previewResult.ReasonCode || data.preview.EventID != "event" {
 		t.Fatalf("channel trial lost its result: %v %s", err, preview.Body)
 	}
 	result := sendPanoramaMetricRequest(t, server, http.MethodGet, automationChannelRulePath+"/runs", "", testToken, http.StatusOK)
-	var page automationkit.AutomationRunPage
+	var page automationcontract.AutomationRunPage
 	if err := json.Unmarshal(result.Body.Bytes(), &page); err != nil || len(page.Items) != 1 ||
 		page.Items[0].Status != "succeeded" || !reflect.DeepEqual(page.Items[0].ChannelDelivery, &receipt) ||
 		strings.Contains(result.Body.String(), "endpointUrl") || strings.Contains(result.Body.String(), "signingSecret") {

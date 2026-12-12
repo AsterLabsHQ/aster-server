@@ -11,13 +11,13 @@ import (
 	"gopkg.in/yaml.v3"
 
 	contract "ones.local/backend/api"
-	"ones.local/backend/internal/authz"
-	"ones.local/backend/internal/automationkit"
+	querymetrics "ones.local/backend/internal/app/query/metrics"
+	"ones.local/backend/internal/contracts/automationcontract"
+	"ones.local/backend/internal/contracts/notificationcontract"
 	"ones.local/backend/internal/domain/notification"
-	"ones.local/backend/internal/notificationkit"
+	"ones.local/backend/internal/kernel/authz"
 	"ones.local/backend/internal/platform/errs"
-	querymetrics "ones.local/backend/internal/query/metrics"
-	"ones.local/backend/internal/testworld"
+	"ones.local/backend/internal/tools/testworld"
 )
 
 const testMetricDigestProjectChart = `{"kind":"project_view","chartId":"` + testMetricChartID + `","projectId":"delivery","viewId":"release"}`
@@ -90,7 +90,7 @@ func TestMetricDigestScheduleTransport(t *testing.T) {
 		t.Fatalf("recurring rule lost notification channel: %+v", got)
 	}
 	scheduled := time.Date(2026, time.December, 1, 1, 0, 0, 0, time.UTC)
-	data.previewResult = automationkit.AutomationPreview{RuleID: "rule", RuleRevision: 2, ActionKind: automationSendMetricDigest,
+	data.previewResult = automationcontract.AutomationPreview{RuleID: "rule", RuleRevision: 2, ActionKind: automationSendMetricDigest,
 		ScheduledFor: &scheduled, OccurrenceDate: "2026-12-01", Status: "would_apply"}
 	for _, body := range []string{`{}`, `{"expectedRevision":2}`} {
 		response := sendPanoramaMetricRequest(t, server, http.MethodPost, rulePath+":preview", body, testToken, http.StatusOK)
@@ -106,7 +106,7 @@ func TestMetricDigestScheduleTransport(t *testing.T) {
 	for _, body := range []string{`{"eventId":""}`, `{"recordId":""}`, `{"nodeId":"review"}`, `{"ExpectedRevision":2}`} {
 		sendPanoramaMetricRequest(t, server, http.MethodPost, rulePath+":preview", body, testToken, http.StatusBadRequest)
 	}
-	data.runs.Items = []automationkit.AutomationRun{{ID: "run", OriginKind: "metric_digest", RuleID: "rule", RuleRevision: 2,
+	data.runs.Items = []automationcontract.AutomationRun{{ID: "run", OriginKind: "metric_digest", RuleID: "rule", RuleRevision: 2,
 		ScheduledFor: &scheduled, OccurrenceDate: "2026-12-01", Status: "succeeded", ProcessedAt: scheduled}}
 	response := sendPanoramaMetricRequest(t, server, http.MethodGet, rulePath+"/runs", "", testToken, http.StatusOK)
 	if text := response.Body.String(); !strings.Contains(text, `"originKind":"metric_digest"`) ||
@@ -120,7 +120,7 @@ type metricDigestHTTPStore struct {
 	metricsReaderStub
 	content     notification.NotificationContent
 	detailID    string
-	chart       notificationkit.MetricChartRef
+	chart       notificationcontract.MetricChartRef
 	exportActor testworld.Actor
 	detailErr   error
 	exportErr   error
@@ -192,7 +192,7 @@ func TestMemberMetricDigestTransport(t *testing.T) {
 	data.content = notification.NotificationContent{Title: "Weekly report", MetricDigest: &notification.MetricDigestContent{
 		ScheduledFor: scheduled,
 		Charts: []notification.MetricDigestChart{
-			{Available: true, Name: "Delivery", Chart: &notificationkit.MetricChartRef{Kind: "project_view", ChartID: testMetricChartID,
+			{Available: true, Name: "Delivery", Chart: &notificationcontract.MetricChartRef{Kind: "project_view", ChartID: testMetricChartID,
 				ProjectID: "delivery", ViewID: "release"}, Columns: []string{"row_count", "metric:effort"}, Rows: [][]*string{{&count, &metric}}},
 			{Available: false, Name: "Unavailable"},
 		},

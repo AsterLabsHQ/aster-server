@@ -8,15 +8,15 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/api"
-	"ones.local/backend/internal/crossspacekit"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/crossspacecontract"
 	"ones.local/backend/internal/domain/importexport"
+	"ones.local/backend/internal/kernel/configmodel"
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/platform/errs"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestRecordImportDiscardsStagedEventWithFailedRowOnPostgres(t *testing.T) {
@@ -39,7 +39,7 @@ func TestRecordImportDiscardsStagedEventWithFailedRowOnPostgres(t *testing.T) {
 	var rejectedOutboxPosition int64
 	hooks := world.CrossSpace.Hooks()
 	original := hooks.OnProjectEvent
-	hooks.OnProjectEvent = func(ctx context.Context, tx *sql.Tx, event crossspacekit.Event, snapshot json.RawMessage, changes []crossspacekit.EventFieldChange) error {
+	hooks.OnProjectEvent = func(ctx context.Context, tx *sql.Tx, event crossspacecontract.Event, snapshot json.RawMessage, changes []crossspacecontract.EventFieldChange) error {
 		if err := original(ctx, tx, event, snapshot, changes); err != nil {
 			return err
 		}

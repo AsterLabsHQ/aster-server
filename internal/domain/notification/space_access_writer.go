@@ -4,12 +4,12 @@ import (
 	"context"
 	"database/sql"
 
-	"ones.local/backend/internal/notificationkit"
+	"ones.local/backend/internal/contracts/notificationcontract"
 	platformid "ones.local/backend/internal/platform/id"
 )
 
 // The caller holds the space lock from the request or decision for the whole transaction.
-func appendSpaceAccessNotificationsTx(ctx context.Context, tx *sql.Tx, input notificationkit.SpaceAccessNotificationWrite) error {
+func appendSpaceAccessNotificationsTx(ctx context.Context, tx *sql.Tx, input notificationcontract.SpaceAccessNotificationWrite) error {
 	ids := make([]string, len(input.Recipients))
 	for index := range ids {
 		id, err := platformid.NewString()

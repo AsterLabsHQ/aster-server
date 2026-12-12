@@ -7,13 +7,13 @@ import (
 	"slices"
 	"time"
 
-	"ones.local/backend/internal/planningkit"
+	"ones.local/backend/internal/contracts/planningcontract"
 	"ones.local/backend/internal/platform/errs"
 )
 
 const (
-	maxRecordPlanScheduleRows = planningkit.MaxRecordPlanScheduleRows
-	maxRecordPlanWorkdays     = planningkit.MaxRecordPlanWorkdays
+	maxRecordPlanScheduleRows = planningcontract.MaxRecordPlanScheduleRows
+	maxRecordPlanWorkdays     = planningcontract.MaxRecordPlanWorkdays
 )
 
 type recordPlanScheduleConstraint struct {
@@ -57,7 +57,7 @@ func normalizeRecordPlanScheduleInput(input RecordPlanScheduleInput) (RecordPlan
 	}
 	if input.Change != nil {
 		change := *input.Change
-		_, validRow := planningkit.ParseActivityEndpoint(change.RowID)
+		_, validRow := planningcontract.ParseActivityEndpoint(change.RowID)
 		if !validRow || input.AnchorDate != "" || len(input.Durations) != 0 || len(input.FixedRowIDs) != 0 {
 			return RecordPlanScheduleInput{}, invalid("invalid_record_plan_schedule", "单项调整须指定活动和有效日期或 1 至 366 工作日的工期，且不能混用全表参数")
 		}
@@ -70,7 +70,7 @@ func normalizeRecordPlanScheduleInput(input RecordPlanScheduleInput) (RecordPlan
 		change.KeepRowIDs = append([]string(nil), change.KeepRowIDs...)
 		slices.Sort(change.KeepRowIDs)
 		for index, id := range change.KeepRowIDs {
-			if _, valid := planningkit.ParseActivityEndpoint(id); !valid || id == change.RowID ||
+			if _, valid := planningcontract.ParseActivityEndpoint(id); !valid || id == change.RowID ||
 				(index > 0 && id == change.KeepRowIDs[index-1]) {
 				return RecordPlanScheduleInput{}, invalid("invalid_record_plan_schedule", "保留日期须引用与发起活动不同且不重复的任务或流程节点")
 			}
@@ -89,13 +89,13 @@ func normalizeRecordPlanBatchOptions(input RecordPlanScheduleInput) (RecordPlanS
 	}
 	seen := make(map[string]bool, len(input.Durations)+len(input.FixedRowIDs))
 	for _, entry := range input.Durations {
-		if _, valid := planningkit.ParseActivityEndpoint(entry.RowID); !valid || seen[entry.RowID] || entry.Workdays < 1 || entry.Workdays > maxRecordPlanWorkdays {
+		if _, valid := planningcontract.ParseActivityEndpoint(entry.RowID); !valid || seen[entry.RowID] || entry.Workdays < 1 || entry.Workdays > maxRecordPlanWorkdays {
 			return RecordPlanScheduleInput{}, invalid("invalid_record_plan_schedule", "每个计划表活动只能设置一个 1 至 366 工作日的工期")
 		}
 		seen[entry.RowID] = true
 	}
 	for _, id := range input.FixedRowIDs {
-		if _, valid := planningkit.ParseActivityEndpoint(id); !valid || seen[id] {
+		if _, valid := planningcontract.ParseActivityEndpoint(id); !valid || seen[id] {
 			return RecordPlanScheduleInput{}, invalid("invalid_record_plan_schedule", "固定日期的活动须唯一且不允许同时指定工期")
 		}
 		seen[id] = true
@@ -279,7 +279,7 @@ func setRecordPlanScheduleDates(item *RecordPlanScheduleItem, dates recordPlanDa
 func (edge recordPlanScheduleEdge) constraint() (recordPlanScheduleConstraint, bool) {
 	if rule := edge.Rule; rule != nil {
 		if rule.SourceRowID != edge.From || rule.TargetRowID != edge.To ||
-			!planningkit.ValidRecordPlanRuleDate(rule.SourceDate) || !planningkit.ValidRecordPlanRuleDate(rule.TargetDate) ||
+			!planningcontract.ValidRecordPlanRuleDate(rule.SourceDate) || !planningcontract.ValidRecordPlanRuleDate(rule.TargetDate) ||
 			rule.OffsetWorkdays < -366 || rule.OffsetWorkdays > 366 {
 			return recordPlanScheduleConstraint{}, false
 		}
@@ -294,9 +294,9 @@ func (edge recordPlanScheduleEdge) constraint() (recordPlanScheduleConstraint, b
 		return recordPlanScheduleConstraint{sourceDate: rule.SourceDate, targetDate: rule.TargetDate, offset: offset}, true
 	}
 	switch edge.Kind {
-	case planningkit.TaskDependencyFinishToStart:
+	case planningcontract.TaskDependencyFinishToStart:
 		return recordPlanScheduleConstraint{sourceDate: "finish", targetDate: "start", offset: 1}, true
-	case planningkit.TaskDependencyFinishToFinish:
+	case planningcontract.TaskDependencyFinishToFinish:
 		return recordPlanScheduleConstraint{sourceDate: "finish", targetDate: "finish"}, true
 	default:
 		return recordPlanScheduleConstraint{}, false

@@ -8,15 +8,15 @@ import (
 	"testing"
 	"time"
 
-	"ones.local/backend/internal/definitionkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/definitioncontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/openplatform"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/openplatformfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/testworld/workitemqueryfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/openplatformfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
+	"ones.local/backend/internal/tools/testworld/workitemqueryfixture"
 )
 
 func TestCrossProjectRecordQueryOnPostgres(t *testing.T) {
@@ -29,7 +29,7 @@ func TestCrossProjectRecordQueryOnPostgres(t *testing.T) {
 	viewer := testworld.Actor{TenantID: admin.TenantID, MemberID: "chen"}
 	must(t, repo.BootstrapTenantAdmin(ctx, admin.TenantID, admin.MemberID))
 
-	createProject := func(name string, restricted bool) definitionkit.Project {
+	createProject := func(name string, restricted bool) definitioncontract.Project {
 		t.Helper()
 		space, err := repo.Definition.CreateSpace(ctx, definitionActorForAPITest(t, admin), name)
 		must(t, err)
@@ -46,7 +46,7 @@ func TestCrossProjectRecordQueryOnPostgres(t *testing.T) {
 	}
 	first := createProject("受限字段项目", true)
 	second := createProject("公开字段项目", false)
-	for _, project := range []definitionkit.Project{first, second} {
+	for _, project := range []definitioncontract.Project{first, second} {
 		role := "viewer"
 		if project.ID == first.ID {
 			role = "editor"
@@ -57,9 +57,9 @@ func TestCrossProjectRecordQueryOnPostgres(t *testing.T) {
 		must(t, err)
 	}
 
-	create := func(project definitionkit.Project, kind, title string, values map[string]json.RawMessage) workitemkit.Record {
+	create := func(project definitioncontract.Project, kind, title string, values map[string]json.RawMessage) workitemcontract.Record {
 		t.Helper()
-		item, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemkit.CreateWorkItemInput{TypeID: kind, Title: title, Values: values}, "")
+		item, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemcontract.CreateWorkItemInput{TypeID: kind, Title: title, Values: values}, "")
 		must(t, err)
 		return item
 	}

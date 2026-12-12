@@ -4,8 +4,8 @@ import (
 	"database/sql"
 	"testing"
 
-	"ones.local/backend/internal/authz"
-	"ones.local/backend/internal/importexportkit"
+	"ones.local/backend/internal/contracts/importexportcontract"
+	"ones.local/backend/internal/kernel/authz"
 )
 
 func TestRecordImportApplicationExecutionIsTransactionAndProjectBound(t *testing.T) {
@@ -48,7 +48,7 @@ func TestRecordImportApplicationExecutionIsTransactionAndProjectBound(t *testing
 		}
 	}
 
-	ctx := importexportkit.WithApplicationExecution(t.Context(), execution)
+	ctx := importexportcontract.WithApplicationExecution(t.Context(), execution)
 	if err := RequireApplicationExecutionSession(ctx, execution.sessionID); err != nil {
 		t.Fatalf("read session authority: %v", err)
 	}

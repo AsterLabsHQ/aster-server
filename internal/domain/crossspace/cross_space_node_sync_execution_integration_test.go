@@ -4,16 +4,16 @@ import (
 	"slices"
 	"testing"
 
-	"ones.local/backend/internal/crossspacekit"
-	"ones.local/backend/internal/definitionkit"
-	"ones.local/backend/internal/definitionkit/configengine"
-	"ones.local/backend/internal/definitionkit/configmodel"
-	"ones.local/backend/internal/planningkit"
+	"ones.local/backend/internal/contracts/crossspacecontract"
+	"ones.local/backend/internal/contracts/definitioncontract"
+	"ones.local/backend/internal/contracts/planningcontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configengine"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestCrossSpaceNodeSyncExecutionOnPostgres(t *testing.T) {
@@ -22,10 +22,10 @@ func TestCrossSpaceNodeSyncExecutionOnPostgres(t *testing.T) {
 	world := projectfixture.New(db)
 	crossSpace := world.CrossSpace
 	owner := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID}
-	const forward, reverse = crossspacekit.CrossSpaceSyncSourceToTarget, crossspacekit.CrossSpaceSyncTargetToSource
+	const forward, reverse = crossspacecontract.CrossSpaceSyncSourceToTarget, crossspacecontract.CrossSpaceSyncTargetToSource
 	const alice, bob, sourceOnly = "chen", "zhou", "fang"
 
-	newProject := func(name string, config configmodel.ProjectDefinition) (definitionkit.Project, int64) {
+	newProject := func(name string, config configmodel.ProjectDefinition) (definitioncontract.Project, int64) {
 		t.Helper()
 		space, err := world.Definition.CreateSpace(ctx, definitionActor(owner), name+"空间")
 		must(t, err)
@@ -52,29 +52,29 @@ func TestCrossSpaceNodeSyncExecutionOnPostgres(t *testing.T) {
 	_, err := world.Definition.SetProjectMember(ctx, definitionActor(owner), source.ID, sourceOnly, "editor")
 	must(t, err)
 
-	node := func(id string) crossspacekit.CrossSpaceNodeSyncNodeRef {
-		return crossspacekit.CrossSpaceNodeSyncNodeRef{WorkflowID: "delivery-flow", NodeID: id}
+	node := func(id string) crossspacecontract.CrossSpaceNodeSyncNodeRef {
+		return crossspacecontract.CrossSpaceNodeSyncNodeRef{WorkflowID: "delivery-flow", NodeID: id}
 	}
-	relation, err := crossSpace.CreateCrossSpaceRelation(ctx, crossSpaceActor(owner), source.SpaceID, crossspacekit.CreateCrossSpaceRelationInput{
+	relation, err := crossSpace.CreateCrossSpaceRelation(ctx, crossSpaceActor(owner), source.SpaceID, crossspacecontract.CreateCrossSpaceRelationInput{
 		Name: "节点资源同步", ReverseName: "节点资源来源",
-		Source: crossspacekit.CrossSpaceRelationEndpoint{SpaceID: source.SpaceID, ProjectID: source.ID, TypeID: "delivery", WorkflowIDs: []string{"delivery-flow"}},
-		Target: crossspacekit.CrossSpaceRelationEndpoint{SpaceID: target.SpaceID, ProjectID: target.ID, TypeID: "delivery", WorkflowIDs: []string{"delivery-flow"}},
+		Source: crossspacecontract.CrossSpaceRelationEndpoint{SpaceID: source.SpaceID, ProjectID: source.ID, TypeID: "delivery", WorkflowIDs: []string{"delivery-flow"}},
+		Target: crossspacecontract.CrossSpaceRelationEndpoint{SpaceID: target.SpaceID, ProjectID: target.ID, TypeID: "delivery", WorkflowIDs: []string{"delivery-flow"}},
 	})
 	must(t, err)
 	relation, err = crossSpace.AcceptCrossSpaceRelation(ctx, crossSpaceActor(owner), target.SpaceID, relation.ID, relation.Revision)
 	must(t, err)
-	grantInput := crossspacekit.CrossSpaceNodeSyncGrantInput{
-		ExpectedDefinitionRevision: sourceRelease, Enabled: true, Nodes: []crossspacekit.CrossSpaceNodeSyncGrantNode{
+	grantInput := crossspacecontract.CrossSpaceNodeSyncGrantInput{
+		ExpectedDefinitionRevision: sourceRelease, Enabled: true, Nodes: []crossspacecontract.CrossSpaceNodeSyncGrantNode{
 			{CrossSpaceNodeSyncNodeRef: node("intake")}, {CrossSpaceNodeSyncNodeRef: node("build"), IncludeSchedule: true},
 		},
 	}
 	grant, err := crossSpace.SetCrossSpaceNodeSyncGrant(ctx, crossSpaceActor(owner), source.SpaceID, relation.ID, forward, grantInput)
 	must(t, err)
-	ruleInput := crossspacekit.CrossSpaceNodeSyncRulesInput{
+	ruleInput := crossspacecontract.CrossSpaceNodeSyncRulesInput{
 		ExpectedGrantRevision: grant.Grant.Revision, ExpectedDefinitionRevision: targetRelease, Enabled: true,
-		Rules: []crossspacekit.CrossSpaceNodeSyncRule{
-			{Name: "接收负责人", Source: node("intake"), Target: node("intake"), TargetRoleID: "qa", Mode: crossspacekit.CrossSpaceNodeSyncAssignees},
-			{Name: "实施资源", Source: node("build"), Target: node("build"), Mode: crossspacekit.CrossSpaceNodeSyncAssigneesAndSchedule},
+		Rules: []crossspacecontract.CrossSpaceNodeSyncRule{
+			{Name: "接收负责人", Source: node("intake"), Target: node("intake"), TargetRoleID: "qa", Mode: crossspacecontract.CrossSpaceNodeSyncAssignees},
+			{Name: "实施资源", Source: node("build"), Target: node("build"), Mode: crossspacecontract.CrossSpaceNodeSyncAssigneesAndSchedule},
 		},
 	}
 	rules, err := crossSpace.SetCrossSpaceNodeSyncRules(ctx, crossSpaceActor(owner), target.SpaceID, relation.ID, forward, ruleInput)
@@ -83,25 +83,25 @@ func TestCrossSpaceNodeSyncExecutionOnPostgres(t *testing.T) {
 		t.Fatalf("fixture receiver rules are not authorized: %+v", rules)
 	}
 	reverseGrant, err := crossSpace.SetCrossSpaceNodeSyncGrant(ctx, crossSpaceActor(owner), target.SpaceID, relation.ID, reverse,
-		crossspacekit.CrossSpaceNodeSyncGrantInput{Enabled: true, ExpectedDefinitionRevision: targetRelease,
-			Nodes: []crossspacekit.CrossSpaceNodeSyncGrantNode{{CrossSpaceNodeSyncNodeRef: node("intake")}}})
+		crossspacecontract.CrossSpaceNodeSyncGrantInput{Enabled: true, ExpectedDefinitionRevision: targetRelease,
+			Nodes: []crossspacecontract.CrossSpaceNodeSyncGrantNode{{CrossSpaceNodeSyncNodeRef: node("intake")}}})
 	must(t, err)
-	_, err = crossSpace.SetCrossSpaceNodeSyncRules(ctx, crossSpaceActor(owner), source.SpaceID, relation.ID, reverse, crossspacekit.CrossSpaceNodeSyncRulesInput{
+	_, err = crossSpace.SetCrossSpaceNodeSyncRules(ctx, crossSpaceActor(owner), source.SpaceID, relation.ID, reverse, crossspacecontract.CrossSpaceNodeSyncRulesInput{
 		ExpectedGrantRevision: reverseGrant.Grant.Revision, ExpectedDefinitionRevision: sourceRelease, Enabled: true,
-		Rules: []crossspacekit.CrossSpaceNodeSyncRule{{Name: "校验反向不回声", Source: node("intake"), Target: node("intake"), Mode: crossspacekit.CrossSpaceNodeSyncAssignees}},
+		Rules: []crossspacecontract.CrossSpaceNodeSyncRule{{Name: "校验反向不回声", Source: node("intake"), Target: node("intake"), Mode: crossspacecontract.CrossSpaceNodeSyncAssignees}},
 	})
 	must(t, err)
-	from, err := world.WorkItems.CreateRecord(ctx, workItemActor(owner), source.ID, workitemkit.CreateWorkItemInput{TypeID: "delivery", Title: "来源"}, "")
+	from, err := world.WorkItems.CreateRecord(ctx, workItemActor(owner), source.ID, workitemcontract.CreateWorkItemInput{TypeID: "delivery", Title: "来源"}, "")
 	must(t, err)
-	to, err := world.WorkItems.CreateRecord(ctx, workItemActor(owner), target.ID, workitemkit.CreateWorkItemInput{TypeID: "delivery", Title: "接收",
+	to, err := world.WorkItems.CreateRecord(ctx, workItemActor(owner), target.ID, workitemcontract.CreateWorkItemInput{TypeID: "delivery", Title: "接收",
 		RoleAssignments: map[string][]string{"lead": {owner.MemberID}}}, "")
 	must(t, err)
-	edge, err := crossSpace.CreateCrossSpaceRecordLink(ctx, crossSpaceActor(owner), source.ID, from.ID, crossspacekit.CreateCrossSpaceRecordLinkInput{
+	edge, err := crossSpace.CreateCrossSpaceRecordLink(ctx, crossSpaceActor(owner), source.ID, from.ID, crossspacecontract.CreateCrossSpaceRecordLinkInput{
 		RelationID: relation.ID, TargetProjectID: target.ID, TargetRecordID: to.ID,
 	})
 	must(t, err)
 
-	record := func(projectID, id string) workitemkit.Record {
+	record := func(projectID, id string) workitemcontract.Record {
 		t.Helper()
 		item, err := world.WorkItems.Record(ctx, workItemActor(owner), projectID, id)
 		must(t, err)
@@ -110,39 +110,39 @@ func TestCrossSpaceNodeSyncExecutionOnPostgres(t *testing.T) {
 	setOwners := func(projectID, id, nodeID string, members ...string) {
 		t.Helper()
 		_, err := world.WorkItems.SetRecordNodeAssignees(ctx, workItemActor(owner), projectID, id, nodeID,
-			workitemkit.SetRecordNodeAssigneesInput{Revision: nodeAssigneeRevision(t, world, owner, projectID, id, nodeID), MemberIDs: append([]string{}, members...)})
+			workitemcontract.SetRecordNodeAssigneesInput{Revision: nodeAssigneeRevision(t, world, owner, projectID, id, nodeID), MemberIDs: append([]string{}, members...)})
 		must(t, err)
 	}
 	setSourceRole := func(memberID string) {
 		t.Helper()
-		_, err := world.WorkItems.UpdateRecord(ctx, workItemActor(owner), source.ID, from.ID, workitemkit.UpdateRecordTxInput{
+		_, err := world.WorkItems.UpdateRecord(ctx, workItemActor(owner), source.ID, from.ID, workitemcontract.UpdateRecordTxInput{
 			Revision: record(source.ID, from.ID).Revision, RoleAssignments: map[string][]string{"developer": {memberID}},
 		})
 		must(t, err)
 	}
 	type planSnapshot struct {
-		workItemRevision planningkit.WorkItemRevision
-		Settings         planningkit.RecordPlanSettingsView
+		workItemRevision planningcontract.WorkItemRevision
+		Settings         planningcontract.RecordPlanSettingsView
 	}
 	plan := func(projectID, id string) planSnapshot {
 		t.Helper()
-		value, err := world.Planning.RecordPlan(ctx, planningkit.Actor{Subject: actorSubject(owner)}, projectID, id)
+		value, err := world.Planning.RecordPlan(ctx, planningcontract.Actor{Subject: actorSubject(owner)}, projectID, id)
 		must(t, err)
 		return planSnapshot{workItemRevision: value.WorkItemRevision, Settings: value.Settings}
 	}
-	savePlan := func(projectID, id string, schedules []planningkit.RecordPlanNodeSchedule, milestones []planningkit.RecordPlanMilestone) {
+	savePlan := func(projectID, id string, schedules []planningcontract.RecordPlanNodeSchedule, milestones []planningcontract.RecordPlanMilestone) {
 		t.Helper()
 		current := plan(projectID, id)
 		current.Settings.NodeSchedules, current.Settings.Milestones = schedules, milestones
-		_, err := world.Planning.UpdateRecordPlan(ctx, planningkit.Actor{Subject: actorSubject(owner)}, projectID, id, planningkit.UpdateRecordPlanInput{
+		_, err := world.Planning.UpdateRecordPlan(ctx, planningcontract.Actor{Subject: actorSubject(owner)}, projectID, id, planningcontract.UpdateRecordPlanInput{
 			RecordRevision: current.workItemRevision, SettingsRevision: *current.Settings.FullRevision, RecordPlanSettings: current.Settings.RecordPlanSettings,
 		})
 		must(t, err)
 	}
-	schedule := func(nodeID, start, due string) planningkit.RecordPlanNodeSchedule {
-		return planningkit.RecordPlanNodeSchedule{NodeID: nodeID, Schedule: planningkit.Schedule{StartDate: start, DueDate: due}}
+	schedule := func(nodeID, start, due string) planningcontract.RecordPlanNodeSchedule {
+		return planningcontract.RecordPlanNodeSchedule{NodeID: nodeID, Schedule: planningcontract.Schedule{StartDate: start, DueDate: due}}
 	}
-	assertPlan := func(projectID, id string, want ...planningkit.RecordPlanNodeSchedule) {
+	assertPlan := func(projectID, id string, want ...planningcontract.RecordPlanNodeSchedule) {
 		t.Helper()
 		current := plan(projectID, id)
 		got := current.Settings.NodeSchedules
@@ -159,9 +159,9 @@ func TestCrossSpaceNodeSyncExecutionOnPostgres(t *testing.T) {
 			t.Fatalf("expected %s assignees %v, got nodes %+v", nodeID, want, flow.Nodes)
 		}
 	}
-	runs := func(spaceID, direction string) []crossspacekit.CrossSpaceSyncRun {
+	runs := func(spaceID, direction string) []crossspacecontract.CrossSpaceSyncRun {
 		t.Helper()
-		page, err := crossSpace.ListCrossSpaceSyncRuns(ctx, crossSpaceActor(owner), spaceID, relation.ID, direction, crossspacekit.ReceiptPageQuery{})
+		page, err := crossSpace.ListCrossSpaceSyncRuns(ctx, crossSpaceActor(owner), spaceID, relation.ID, direction, crossspacecontract.ReceiptPageQuery{})
 		must(t, err)
 		return page.Items
 	}
@@ -173,7 +173,7 @@ func TestCrossSpaceNodeSyncExecutionOnPostgres(t *testing.T) {
 			t.Fatalf("unexpected cross-space job: forward=%+v reverse=%+v", runs(target.SpaceID, forward), runs(source.SpaceID, reverse))
 		}
 	}
-	consume := func(status string) crossspacekit.CrossSpaceSyncRun {
+	consume := func(status string) crossspacecontract.CrossSpaceSyncRun {
 		t.Helper()
 		before := runs(target.SpaceID, forward)
 		if len(before) == 0 || before[0].Status != "pending" {
@@ -189,7 +189,7 @@ func TestCrossSpaceNodeSyncExecutionOnPostgres(t *testing.T) {
 		assertNoWork()
 		return after[0]
 	}
-	assertAudit := func(run crossspacekit.CrossSpaceSyncRun, eventType, nodeID string) {
+	assertAudit := func(run crossspacecontract.CrossSpaceSyncRun, eventType, nodeID string) {
 		t.Helper()
 		var count int
 		must(t, db.QueryRowContext(ctx, `SELECT count(*) FROM audit_events a JOIN event_outbox o ON o.event_id=a.id
@@ -208,9 +208,9 @@ func TestCrossSpaceNodeSyncExecutionOnPostgres(t *testing.T) {
 	}
 
 	tiny := schedule("intake", "2026-11-30", "2026-11-30")
-	savePlan(source.ID, from.ID, []planningkit.RecordPlanNodeSchedule{tiny}, nil)
+	savePlan(source.ID, from.ID, []planningcontract.RecordPlanNodeSchedule{tiny}, nil)
 	assertNoWork()
-	savePlan(source.ID, from.ID, []planningkit.RecordPlanNodeSchedule{tiny}, []planningkit.RecordPlanMilestone{{ID: "marker", Title: "仅进度标记", Date: "2026-12-01"}})
+	savePlan(source.ID, from.ID, []planningcontract.RecordPlanNodeSchedule{tiny}, []planningcontract.RecordPlanMilestone{{ID: "marker", Title: "仅进度标记", Date: "2026-12-01"}})
 	assertNoWork()
 
 	setOwners(source.ID, from.ID, "intake", alice)
@@ -253,14 +253,14 @@ func TestCrossSpaceNodeSyncExecutionOnPostgres(t *testing.T) {
 	assertOwners(target.ID, to.ID, "build", alice)
 	assertAudit(roleRun, "work_item.node_assignees_changed", "build")
 	initialSchedule := schedule("build", "2026-12-02", "2026-12-04")
-	savePlan(source.ID, from.ID, []planningkit.RecordPlanNodeSchedule{initialSchedule, tiny}, nil)
+	savePlan(source.ID, from.ID, []planningcontract.RecordPlanNodeSchedule{initialSchedule, tiny}, nil)
 	scheduleRun := consume("succeeded")
 	assertPlan(target.ID, to.ID, initialSchedule)
 	assertAudit(scheduleRun, "work_item.plan_updated", "")
 
 	t.Run("a role edit that preserves the source roster does not synchronize", func(t *testing.T) {
 		setOwners(target.ID, to.ID, "build", bob)
-		_, err := world.WorkItems.UpdateRecord(ctx, workItemActor(owner), source.ID, from.ID, workitemkit.UpdateRecordTxInput{
+		_, err := world.WorkItems.UpdateRecord(ctx, workItemActor(owner), source.ID, from.ID, workitemcontract.UpdateRecordTxInput{
 			Revision: record(source.ID, from.ID).Revision, RoleAssignments: map[string][]string{
 				"developer": {alice}, "qa": {alice},
 			},
@@ -276,7 +276,7 @@ func TestCrossSpaceNodeSyncExecutionOnPostgres(t *testing.T) {
 
 	t.Run("a later equivalent role edit does not supersede a queued source roster", func(t *testing.T) {
 		setSourceRole(bob)
-		_, err := world.WorkItems.UpdateRecord(ctx, workItemActor(owner), source.ID, from.ID, workitemkit.UpdateRecordTxInput{
+		_, err := world.WorkItems.UpdateRecord(ctx, workItemActor(owner), source.ID, from.ID, workitemcontract.UpdateRecordTxInput{
 			Revision: record(source.ID, from.ID).Revision, RoleAssignments: map[string][]string{
 				"developer": {bob}, "qa": {bob},
 			},
@@ -293,7 +293,7 @@ func TestCrossSpaceNodeSyncExecutionOnPostgres(t *testing.T) {
 		_, err := world.Definition.SetProjectMember(ctx, definitionActor(owner), target.ID, alice, "viewer")
 		must(t, err)
 		assertOwners(target.ID, to.ID, "build")
-		savePlan(source.ID, from.ID, []planningkit.RecordPlanNodeSchedule{schedule("build", "2026-12-03", "2026-12-04"), tiny}, nil)
+		savePlan(source.ID, from.ID, []planningcontract.RecordPlanNodeSchedule{schedule("build", "2026-12-03", "2026-12-04"), tiny}, nil)
 		if run := consume("skipped"); run.Code != "target_assignees_unavailable" {
 			t.Fatalf("expected a roster eligibility guard before schedule write: %+v", run)
 		}
@@ -301,7 +301,7 @@ func TestCrossSpaceNodeSyncExecutionOnPostgres(t *testing.T) {
 		_, err = world.Definition.SetProjectMember(ctx, definitionActor(owner), target.ID, alice, "editor")
 		must(t, err)
 		assertOwners(target.ID, to.ID, "build", alice)
-		savePlan(source.ID, from.ID, []planningkit.RecordPlanNodeSchedule{initialSchedule, tiny}, nil)
+		savePlan(source.ID, from.ID, []planningcontract.RecordPlanNodeSchedule{initialSchedule, tiny}, nil)
 		if run := consume("skipped"); run.Code != "unchanged" {
 			t.Fatalf("equal current data should need no write: %+v", run)
 		}
@@ -310,12 +310,12 @@ func TestCrossSpaceNodeSyncExecutionOnPostgres(t *testing.T) {
 	t.Run("unrelated target plan changes can survive a queued update", func(t *testing.T) {
 		setSourceRole(bob)
 		otherSchedule := schedule("quick", "2026-12-07", "2026-12-08")
-		milestone := planningkit.RecordPlanMilestone{ID: "manual", Title: "本地里程碑", Date: "2026-12-08"}
-		savePlan(target.ID, to.ID, []planningkit.RecordPlanNodeSchedule{initialSchedule, otherSchedule}, []planningkit.RecordPlanMilestone{milestone})
+		milestone := planningcontract.RecordPlanMilestone{ID: "manual", Title: "本地里程碑", Date: "2026-12-08"}
+		savePlan(target.ID, to.ID, []planningcontract.RecordPlanNodeSchedule{initialSchedule, otherSchedule}, []planningcontract.RecordPlanMilestone{milestone})
 		consume("succeeded")
 		assertOwners(target.ID, to.ID, "build", bob)
 		assertPlan(target.ID, to.ID, initialSchedule, otherSchedule)
-		if milestones := plan(target.ID, to.ID).Settings.Milestones; !slices.Equal(milestones, []planningkit.RecordPlanMilestone{milestone}) {
+		if milestones := plan(target.ID, to.ID).Settings.Milestones; !slices.Equal(milestones, []planningcontract.RecordPlanMilestone{milestone}) {
 			t.Fatalf("unrelated target milestone was overwritten: %v", milestones)
 		}
 		setSourceRole(alice)
@@ -325,7 +325,7 @@ func TestCrossSpaceNodeSyncExecutionOnPostgres(t *testing.T) {
 	t.Run("manual target schedule protects both dimensions", func(t *testing.T) {
 		setSourceRole(bob)
 		manual := schedule("build", "2026-12-10", "2026-12-11")
-		savePlan(target.ID, to.ID, []planningkit.RecordPlanNodeSchedule{manual}, nil)
+		savePlan(target.ID, to.ID, []planningcontract.RecordPlanNodeSchedule{manual}, nil)
 		if run := consume("skipped"); run.Code != "target_node_values_changed" {
 			t.Fatalf("unexpected concurrent edit outcome: %+v", run)
 		}
@@ -336,8 +336,8 @@ func TestCrossSpaceNodeSyncExecutionOnPostgres(t *testing.T) {
 	t.Run("changing the target schedule and changing it back still protects it", func(t *testing.T) {
 		setSourceRole(alice)
 		manual := schedule("build", "2026-12-10", "2026-12-11")
-		savePlan(target.ID, to.ID, []planningkit.RecordPlanNodeSchedule{schedule("build", "2026-12-11", "2026-12-14")}, nil)
-		savePlan(target.ID, to.ID, []planningkit.RecordPlanNodeSchedule{manual}, nil)
+		savePlan(target.ID, to.ID, []planningcontract.RecordPlanNodeSchedule{schedule("build", "2026-12-11", "2026-12-14")}, nil)
+		savePlan(target.ID, to.ID, []planningcontract.RecordPlanNodeSchedule{manual}, nil)
 		if run := consume("skipped"); run.Code != "target_node_values_changed" {
 			t.Fatalf("unexpected target schedule history outcome: %+v", run)
 		}
@@ -398,7 +398,7 @@ func TestCrossSpaceNodeSyncExecutionOnPostgres(t *testing.T) {
 	t.Run("revoked grant cannot apply queued changes", func(t *testing.T) {
 		setOwners(source.ID, from.ID, "intake", alice)
 		revoked, err := crossSpace.SetCrossSpaceNodeSyncGrant(ctx, crossSpaceActor(owner), source.SpaceID, relation.ID, forward,
-			crossspacekit.CrossSpaceNodeSyncGrantInput{ExpectedRevision: grant.Grant.Revision, Enabled: false})
+			crossspacecontract.CrossSpaceNodeSyncGrantInput{ExpectedRevision: grant.Grant.Revision, Enabled: false})
 		must(t, err)
 		consume("skipped")
 		if role := record(target.ID, to.ID).RoleAssignments["qa"]; len(role) != 0 {
@@ -414,9 +414,9 @@ func TestCrossSpaceNodeSyncExecutionOnPostgres(t *testing.T) {
 	})
 
 	t.Run("one source event reaches two linked work items", func(t *testing.T) {
-		other, err := world.WorkItems.CreateRecord(ctx, workItemActor(owner), target.ID, workitemkit.CreateWorkItemInput{TypeID: "delivery", Title: "第二接收项"}, "")
+		other, err := world.WorkItems.CreateRecord(ctx, workItemActor(owner), target.ID, workitemcontract.CreateWorkItemInput{TypeID: "delivery", Title: "第二接收项"}, "")
 		must(t, err)
-		otherEdge, err := crossSpace.CreateCrossSpaceRecordLink(ctx, crossSpaceActor(owner), source.ID, from.ID, crossspacekit.CreateCrossSpaceRecordLinkInput{
+		otherEdge, err := crossSpace.CreateCrossSpaceRecordLink(ctx, crossSpaceActor(owner), source.ID, from.ID, crossspacecontract.CreateCrossSpaceRecordLinkInput{
 			RelationID: relation.ID, TargetProjectID: target.ID, TargetRecordID: other.ID,
 		})
 		must(t, err)

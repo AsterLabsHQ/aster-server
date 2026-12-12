@@ -6,16 +6,16 @@ import (
 	"slices"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/definitioncontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/definitionfixture"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/planningfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/testworld/workitemfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/definitionfixture"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/planningfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
+	"ones.local/backend/internal/tools/testworld/workitemfixture"
 )
 
 func TestBusinessLineRoleAppearanceOnPostgres(t *testing.T) {
@@ -30,7 +30,7 @@ func TestBusinessLineRoleAppearanceOnPostgres(t *testing.T) {
 	installLine := func(spaceID, lineID string) {
 		t.Helper()
 		_, err := repo.Definition.ReplaceSpaceBusinessLines(ctx, definitionActorForTest(admin), spaceID, definitionfixture.ReplaceBusinessLineDirectoryInput{
-			Items: []definitionkit.BusinessLineDefinition{{ID: lineID, Name: "审查业务", Active: true, RoutingKey: "review"}},
+			Items: []definitioncontract.BusinessLineDefinition{{ID: lineID, Name: "审查业务", Active: true, RoutingKey: "review"}},
 		})
 		must(t, err)
 	}
@@ -110,11 +110,11 @@ func TestBusinessLineRoleAppearanceOnPostgres(t *testing.T) {
 	cfg, err = repo.Definition.PublishConfig(ctx, definitionActorForTest(admin), project.ID, projectContent(cfg))
 	must(t, err)
 
-	create := func(actor testworld.Actor, input workitemkit.CreateWorkItemInput, key string) (workitemkit.Record, error) {
+	create := func(actor testworld.Actor, input workitemcontract.CreateWorkItemInput, key string) (workitemcontract.Record, error) {
 		input.TypeID, input.Title = "issue", "角色条件验收"
 		return repo.WorkItems.CreateRecord(ctx, workItemActor(actor), project.ID, input, key)
 	}
-	_, err = create(editor, workitemkit.CreateWorkItemInput{BusinessLineID: "target-line"}, "")
+	_, err = create(editor, workitemcontract.CreateWorkItemInput{BusinessLineID: "target-line"}, "")
 	requireDomainError(t, err, http.StatusBadRequest, "create_form_required_role")
 	_, err = repo.WorkItems.ReplaceProjectRoleDefaultBindings(ctx, workItemActor(admin), project.ID, workitemfixture.ReplaceProjectRoleDefaultBindingsInput{
 		Bindings: []workitemfixture.ProjectRoleDefaultBinding{
@@ -128,7 +128,7 @@ func TestBusinessLineRoleAppearanceOnPostgres(t *testing.T) {
 		string(form.ConditionValues[fieldID]) != "true" {
 		t.Fatalf("editor create form omitted its authorized preview inputs: %+v", form)
 	}
-	assertRoles := func(record workitemkit.Record, expected ...string) {
+	assertRoles := func(record workitemcontract.Record, expected ...string) {
 		t.Helper()
 		ids := make([]string, 0, len(record.RoleDefinitions))
 		for _, role := range record.RoleDefinitions {
@@ -140,18 +140,18 @@ func TestBusinessLineRoleAppearanceOnPostgres(t *testing.T) {
 			t.Fatalf("got active roles %v, want %v", ids, expected)
 		}
 	}
-	ordinary, err := create(editor, workitemkit.CreateWorkItemInput{}, "appearance-ordinary")
+	ordinary, err := create(editor, workitemcontract.CreateWorkItemInput{}, "appearance-ordinary")
 	must(t, err)
 	assertRoles(ordinary)
 	if len(ordinary.RoleAssignments) != 0 {
 		t.Fatalf("inactive roles received default people: %+v", ordinary.RoleAssignments)
 	}
-	_, err = create(admin, workitemkit.CreateWorkItemInput{RoleAssignments: map[string][]string{roleID: {"zhou"}}}, "")
+	_, err = create(admin, workitemcontract.CreateWorkItemInput{RoleAssignments: map[string][]string{roleID: {"zhou"}}}, "")
 	requireDomainError(t, err, http.StatusBadRequest, "inactive_record_role")
-	_, err = create(editor, workitemkit.CreateWorkItemInput{RoleAppearanceOverrides: map[string]bool{roleID: true}}, "")
+	_, err = create(editor, workitemcontract.CreateWorkItemInput{RoleAppearanceOverrides: map[string]bool{roleID: true}}, "")
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_role_appearance_override")
 
-	command := workitemkit.CreateWorkItemInput{BusinessLineID: "target-line", RoleAppearanceOverrides: map[string]bool{"developer": true}}
+	command := workitemcontract.CreateWorkItemInput{BusinessLineID: "target-line", RoleAppearanceOverrides: map[string]bool{"developer": true}}
 	routed, err := create(editor, command, "appearance-active")
 	must(t, err)
 	assertRoles(routed, roleID, "developer")
@@ -168,18 +168,18 @@ func TestBusinessLineRoleAppearanceOnPostgres(t *testing.T) {
 	ordinary, err = repo.WorkItems.Record(ctx, workItemActor(admin), project.ID, ordinary.ID)
 	must(t, err)
 	assertRoles(ordinary)
-	_, err = repo.WorkItems.UpdateRecord(ctx, workItemActor(admin), project.ID, ordinary.ID, workitemkit.UpdateRecordTxInput{
+	_, err = repo.WorkItems.UpdateRecord(ctx, workItemActor(admin), project.ID, ordinary.ID, workitemcontract.UpdateRecordTxInput{
 		Revision: ordinary.Revision, RoleAssignments: map[string][]string{roleID: {"zhou"}},
 	})
 	requireStatus(t, err, http.StatusBadRequest)
 
-	manual, err := create(editor, workitemkit.CreateWorkItemInput{RoleAppearanceOverrides: map[string]bool{"developer": true}}, "")
+	manual, err := create(editor, workitemcontract.CreateWorkItemInput{RoleAppearanceOverrides: map[string]bool{"developer": true}}, "")
 	must(t, err)
-	upgrade := workitemkit.RecordWorkflowMigrationInput{
+	upgrade := workitemcontract.RecordWorkflowMigrationInput{
 		ExpectedConfigRevision: cfg.Revision,
-		Records: []workitemkit.RecordWorkflowMigrationRecordInput{{
+		Records: []workitemcontract.RecordWorkflowMigrationRecordInput{{
 			RecordID: manual.ID, ExpectedRevision: currentWorkItemRevision(t, repo, admin, project.ID, manual.ID), TargetWorkflowID: "hotfix", TargetStatusID: "triage",
-			RoleMappings: []workitemkit.RecordWorkflowMigrationRoleMapping{{SourceRoleID: "developer", TargetRoleID: roleID}},
+			RoleMappings: []workitemcontract.RecordWorkflowMigrationRoleMapping{{SourceRoleID: "developer", TargetRoleID: roleID}},
 		}},
 	}
 	migration, err := repo.WorkItems.PreviewRecordWorkflowMigration(ctx, workItemActor(admin), project.ID, upgrade)
@@ -219,7 +219,7 @@ func TestBusinessLineRoleAppearanceOnPostgres(t *testing.T) {
 	app := issueEventTestPrincipal(t, repo, credential, scopes)
 	_, err = create(app, command, "")
 	requireStatus(t, err, http.StatusForbidden)
-	appItem, err := create(app, workitemkit.CreateWorkItemInput{BusinessLineID: "target-line"}, "")
+	appItem, err := create(app, workitemcontract.CreateWorkItemInput{BusinessLineID: "target-line"}, "")
 	must(t, err)
 	appRecord, err := repo.WorkItems.Record(ctx, workItemActor(admin), project.ID, appItem.ID)
 	must(t, err)

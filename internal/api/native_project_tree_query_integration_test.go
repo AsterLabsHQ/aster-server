@@ -6,14 +6,14 @@ import (
 	"slices"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	queryviews "ones.local/backend/internal/app/query/views"
+	queryworkitem "ones.local/backend/internal/app/query/workitem"
+	"ones.local/backend/internal/contracts/viewscontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	queryviews "ones.local/backend/internal/query/views"
-	queryworkitem "ones.local/backend/internal/query/workitem"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/viewskit"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestProjectTreeContextAndSiblingPaginationOnPostgres(t *testing.T) {
@@ -56,7 +56,7 @@ func TestProjectTreeContextAndSiblingPaginationOnPostgres(t *testing.T) {
 	must(t, err)
 	rank := map[string]json.RawMessage{"A both match": json.RawMessage("4"), "B own match": json.RawMessage("7"),
 		"D no match": json.RawMessage("6")}
-	create := func(kind, title string, match bool) workitemkit.Record {
+	create := func(kind, title string, match bool) workitemcontract.Record {
 		t.Helper()
 		raw, err := json.Marshal(match)
 		must(t, err)
@@ -65,14 +65,14 @@ func TestProjectTreeContextAndSiblingPaginationOnPostgres(t *testing.T) {
 			values["category"] = json.RawMessage(`"regular"`)
 			values["rank"] = rank[title]
 		}
-		record, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemkit.CreateWorkItemInput{TypeID: kind, Title: title, Values: values}, "")
+		record, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemcontract.CreateWorkItemInput{TypeID: kind, Title: title, Values: values}, "")
 		must(t, err)
 		return record
 	}
-	link := func(root, child workitemkit.Record) {
+	link := func(root, child workitemcontract.Record) {
 		t.Helper()
 		_, err := repo.WorkItems.CreateLink(ctx, workItemActorForAPITest(t, admin), project.ID,
-			workitemkit.CreateLinkInput{RelationID: "group-work", SourceID: root.ID, TargetID: child.ID})
+			workitemcontract.CreateLinkInput{RelationID: "group-work", SourceID: root.ID, TargetID: child.ID})
 		must(t, err)
 	}
 	a := create("group", "A both match", true)
@@ -82,7 +82,7 @@ func TestProjectTreeContextAndSiblingPaginationOnPostgres(t *testing.T) {
 	link(a, a2)
 	b := create("group", "B own match", true)
 	link(b, create("work", "B1 filtered child", false))
-	c, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemkit.CreateWorkItemInput{
+	c, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemcontract.CreateWorkItemInput{
 		TypeID: "group", Title: "C context", Values: map[string]json.RawMessage{
 			"category": json.RawMessage(`"regular"`), "rank": json.RawMessage("9"),
 		},
@@ -92,16 +92,16 @@ func TestProjectTreeContextAndSiblingPaginationOnPostgres(t *testing.T) {
 	link(c, c1)
 	d := create("group", "D no match", false)
 	link(d, create("work", "D1 filtered child", false))
-	filter := &viewskit.RecordQueryFilter{FieldID: "include", Operator: "eq", Value: json.RawMessage("true")}
+	filter := &viewscontract.RecordQueryFilter{FieldID: "include", Operator: "eq", Value: json.RawMessage("true")}
 	cols := []string{"include"}
-	createView := func(name string, hide bool) viewskit.SavedView {
+	createView := func(name string, hide bool) viewscontract.SavedView {
 		t.Helper()
-		view, err := repo.Views.CreateView(ctx, viewFixtureActor(t, admin), project.ID, viewskit.ViewInput{
+		view, err := repo.Views.CreateView(ctx, viewFixtureActor(t, admin), project.ID, viewscontract.ViewInput{
 			Name: name, Visibility: "private", Mode: "tree", TypeID: "group", Filter: filter, Columns: &cols,
 			GroupFieldID: "category",
-			Tree: &viewskit.ProjectTreeViewSettings{
+			Tree: &viewscontract.ProjectTreeViewSettings{
 				TreeID: "delivery", Depth: 2, HideEmptyAncestors: hide,
-				Levels: []viewskit.ProjectTreeViewLevel{{Level: 2, Filter: filter, Sort: "title_desc", Columns: &cols}},
+				Levels: []viewscontract.ProjectTreeViewLevel{{Level: 2, Filter: filter, Sort: "title_desc", Columns: &cols}},
 			},
 		})
 		must(t, err)
@@ -111,7 +111,7 @@ func TestProjectTreeContextAndSiblingPaginationOnPostgres(t *testing.T) {
 	hideEmpty := createView("隐藏空父项", true)
 	_, err = repo.WorkItemQuery.QueryRecords(ctx, viewFixtureWorkItemCaller(t, admin), project.ID, queryworkitem.RecordQueryInput{ViewID: showEmpty.ID})
 	requireDomainError(t, err, http.StatusBadRequest, "tree_view_query_required")
-	query := func(view viewskit.SavedView, input queryviews.TreeQuery) queryviews.TreePage {
+	query := func(view viewscontract.SavedView, input queryviews.TreeQuery) queryviews.TreePage {
 		t.Helper()
 		path := "/open/v1/projects/" + project.ID + "/views/" + view.ID + "/records:query-tree"
 		raw, err := viewsReader.do(ctx, admin, http.MethodPost, path, input)
@@ -191,12 +191,12 @@ func TestProjectTreeContextAndSiblingPaginationOnPostgres(t *testing.T) {
 		t.Fatalf("search did not retain only the necessary ancestor context: %+v", search.Rows)
 	}
 
-	formulaView, err := repo.Views.CreateView(ctx, viewFixtureActor(t, admin), project.ID, viewskit.ViewInput{
+	formulaView, err := repo.Views.CreateView(ctx, viewFixtureActor(t, admin), project.ID, viewscontract.ViewInput{
 		Name: "公式筛选和排序", Visibility: "private", Mode: "tree", TypeID: "group", Filter: filter,
-		FormulaSort: &viewskit.RecordFormulaSort{FieldID: "rank-formula", Direction: "desc"},
-		Tree: &viewskit.ProjectTreeViewSettings{
+		FormulaSort: &viewscontract.RecordFormulaSort{FieldID: "rank-formula", Direction: "desc"},
+		Tree: &viewscontract.ProjectTreeViewSettings{
 			TreeID: "delivery", Depth: 2,
-			Levels: []viewskit.ProjectTreeViewLevel{{Level: 2, Filter: &viewskit.RecordQueryFilter{
+			Levels: []viewscontract.ProjectTreeViewLevel{{Level: 2, Filter: &viewscontract.RecordQueryFilter{
 				FieldID: "include-formula", Operator: "eq", Value: json.RawMessage("true"),
 			}}},
 		},
@@ -209,21 +209,21 @@ func TestProjectTreeContextAndSiblingPaginationOnPostgres(t *testing.T) {
 	}
 	assertRows(query(formulaView, queryviews.TreeQuery{Limit: 1, ExpandDepth: 2, Cursor: formulaFirst.NextCursor}), b.ID)
 
-	task, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemkit.CreateWorkItemInput{
+	task, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemcontract.CreateWorkItemInput{
 		TypeID: "task", Title: "unique-task-search-token", OwnerID: a1.ID,
 		Values: map[string]json.RawMessage{"include": json.RawMessage("true")},
 	}, "")
 	must(t, err)
-	_, err = createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemkit.CreateWorkItemInput{
+	_, err = createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemcontract.CreateWorkItemInput{
 		TypeID: "task", Title: "Filtered task", OwnerID: c1.ID,
 		Values: map[string]json.RawMessage{"include": json.RawMessage("false")},
 	}, "")
 	must(t, err)
-	deep, err := repo.Views.CreateView(ctx, viewFixtureActor(t, admin), project.ID, viewskit.ViewInput{
+	deep, err := repo.Views.CreateView(ctx, viewFixtureActor(t, admin), project.ID, viewscontract.ViewInput{
 		Name: "保留连续的任务分支", Mode: "tree", Visibility: "private", TypeID: "group", Filter: filter,
-		Tree: &viewskit.ProjectTreeViewSettings{
+		Tree: &viewscontract.ProjectTreeViewSettings{
 			TreeID: "delivery", Depth: 3, HideEmptyAncestors: true,
-			Levels: []viewskit.ProjectTreeViewLevel{{Level: 2, Filter: filter}, {Level: 3, Filter: filter}},
+			Levels: []viewscontract.ProjectTreeViewLevel{{Level: 2, Filter: filter}, {Level: 3, Filter: filter}},
 		},
 	})
 	must(t, err)
@@ -249,7 +249,7 @@ func TestProjectTreeBatchExpansionIsBoundedOnPostgres(t *testing.T) {
 	definition := viewFixtureHierarchyDefinition()
 	_, err = publishAPITestDefinition(ctx, repo.Definition, definitionActorForAPITest(t, admin), project.ID, definition)
 	must(t, err)
-	root, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemkit.CreateWorkItemInput{TypeID: "issue", Title: "宽层级根项"}, "")
+	root, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemcontract.CreateWorkItemInput{TypeID: "issue", Title: "宽层级根项"}, "")
 	must(t, err)
 	_, err = db.ExecContext(ctx, `WITH added AS (
 		INSERT INTO records (tenant_id,project_id,id,type_id,title,status,config_revision,flow_key)
@@ -262,9 +262,9 @@ func TestProjectTreeBatchExpansionIsBoundedOnPostgres(t *testing.T) {
 	INSERT INTO record_links(tenant_id,project_id,relation_id,source_type_id,target_type_id,source_id,target_id,hierarchy)
 	SELECT tenant_id,project_id,'sub-issue',type_id,type_id,$3,id,true FROM added`, admin.TenantID, project.ID, root.ID)
 	must(t, err)
-	view, err := repo.Views.CreateView(ctx, viewFixtureActor(t, admin), project.ID, viewskit.ViewInput{
+	view, err := repo.Views.CreateView(ctx, viewFixtureActor(t, admin), project.ID, viewscontract.ViewInput{
 		Name: "批量展开", Mode: "tree", Visibility: "private", TypeID: "issue",
-		Tree: &viewskit.ProjectTreeViewSettings{TreeID: "delivery", Depth: 2},
+		Tree: &viewscontract.ProjectTreeViewSettings{TreeID: "delivery", Depth: 2},
 	})
 	must(t, err)
 	viewsReader := newTestViewsReader(t, db, repo)

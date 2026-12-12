@@ -6,15 +6,15 @@ import (
 	"slices"
 	"testing"
 
-	"ones.local/backend/internal/crossspacekit"
-	"ones.local/backend/internal/definitionkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/crossspacecontract"
+	"ones.local/backend/internal/contracts/definitioncontract"
+	"ones.local/backend/internal/contracts/viewscontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/testworld/workitemfixture"
-	"ones.local/backend/internal/viewskit"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
+	"ones.local/backend/internal/tools/testworld/workitemfixture"
 )
 
 func TestProjectAggregateFieldsOnPostgres(t *testing.T) {
@@ -40,7 +40,7 @@ func TestProjectAggregateFieldsOnPostgres(t *testing.T) {
 	firstConfig := configmodel.ProjectDefinition{Revision: 1,
 		Types: []configmodel.ProjectWorkItemType{
 			{ID: "request", Key: "request", Name: "需求", DetailFormID: "request-detail",
-				CrossSpaceFields: []crossspacekit.ProjectCrossSpaceFieldDefinition{{ID: crossSlot, Name: "对端交付", Contexts: []string{"detail"}}}},
+				CrossSpaceFields: []crossspacecontract.ProjectCrossSpaceFieldDefinition{{ID: crossSlot, Name: "对端交付", Contexts: []string{"detail"}}}},
 			{ID: "delivery", Key: "delivery", Name: "交付", FieldBindings: []configmodel.ProjectFieldBinding{{FieldID: "local-priority"}, {FieldID: "alternate"}}},
 		},
 		Fields:    []configmodel.ProjectField{makeChoice("local-priority", "local-priority"), makeChoice("alternate", "alternate")},
@@ -81,50 +81,50 @@ func TestProjectAggregateFieldsOnPostgres(t *testing.T) {
 	must(t, err)
 	target, err := createViewFixtureProjectFromTemplate(ctx, repo, definitionActorForAPITest(t, admin), configmodel.CreateProjectInput{Name: "交付项目", SpaceID: peer.ID}, peerRelease)
 	must(t, err)
-	grantMember := func(project definitionkit.Project) {
+	grantMember := func(project definitioncontract.Project) {
 		t.Helper()
 		_, err := repo.Definition.SetProjectMember(ctx, definitionActorForAPITest(t, admin), project.ID, member.MemberID, "viewer")
 		must(t, err)
 	}
 	grantMember(source)
 	grantMember(target)
-	create := func(project definitionkit.Project, typeID, title string, values map[string]json.RawMessage) workitemkit.Record {
+	create := func(project definitioncontract.Project, typeID, title string, values map[string]json.RawMessage) workitemcontract.Record {
 		t.Helper()
-		item, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemkit.CreateWorkItemInput{TypeID: typeID, Title: title, Values: values}, "")
+		item, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemcontract.CreateWorkItemInput{TypeID: typeID, Title: title, Values: values}, "")
 		must(t, err)
 		return item
 	}
-	localRows := func(project definitionkit.Project) (workitemkit.Record, workitemkit.Record) {
+	localRows := func(project definitioncontract.Project) (workitemcontract.Record, workitemcontract.Record) {
 		t.Helper()
 		anchor := create(project, "request", "需求", nil)
 		linked := create(project, "delivery", "项目内交付", map[string]json.RawMessage{"local-priority": json.RawMessage(`"local-priority-urgent"`)})
-		_, err := repo.WorkItems.CreateLink(ctx, workItemActorForAPITest(t, admin), project.ID, workitemkit.CreateLinkInput{RelationID: localLink, SourceID: anchor.ID, TargetID: linked.ID})
+		_, err := repo.WorkItems.CreateLink(ctx, workItemActorForAPITest(t, admin), project.ID, workitemcontract.CreateLinkInput{RelationID: localLink, SourceID: anchor.ID, TargetID: linked.ID})
 		must(t, err)
 		return anchor, linked
 	}
 	anchor, local := localRows(source)
 	remote := create(target, "peer-delivery", "跨空间交付", map[string]json.RawMessage{"peer-priority": json.RawMessage(`"peer-priority-urgent"`)})
-	linkPeer := func(project definitionkit.Project, templateID, anchorID string) {
+	linkPeer := func(project definitioncontract.Project, templateID, anchorID string) {
 		t.Helper()
-		invitation, err := crossSpace.CreateCrossSpaceRelation(ctx, notificationCrossSpaceActor(admin), space.ID, crossspacekit.CreateCrossSpaceRelationInput{
-			Name: "交付", ReverseName: "来源", Source: crossspacekit.CrossSpaceRelationEndpoint{SpaceID: space.ID, ProjectID: project.ID, TypeID: "request"},
-			Target: crossspacekit.CrossSpaceRelationEndpoint{SpaceID: peer.ID, ProjectID: target.ID, TypeID: "peer-delivery"},
+		invitation, err := crossSpace.CreateCrossSpaceRelation(ctx, notificationCrossSpaceActor(admin), space.ID, crossspacecontract.CreateCrossSpaceRelationInput{
+			Name: "交付", ReverseName: "来源", Source: crossspacecontract.CrossSpaceRelationEndpoint{SpaceID: space.ID, ProjectID: project.ID, TypeID: "request"},
+			Target: crossspacecontract.CrossSpaceRelationEndpoint{SpaceID: peer.ID, ProjectID: target.ID, TypeID: "peer-delivery"},
 		})
 		must(t, err)
 		approved, err := crossSpace.AcceptCrossSpaceRelation(ctx, notificationCrossSpaceActor(admin), peer.ID, invitation.ID, invitation.Revision)
 		must(t, err)
-		_, err = crossSpace.ReplaceProjectCrossSpaceFieldBindings(ctx, notificationCrossSpaceActor(admin), project.ID, crossspacekit.ReplaceProjectCrossSpaceFieldBindingsInput{
-			Bindings: []crossspacekit.ProjectCrossSpaceFieldBinding{{TypeID: "request", FieldID: crossSlot, RelationID: approved.ID}},
+		_, err = crossSpace.ReplaceProjectCrossSpaceFieldBindings(ctx, notificationCrossSpaceActor(admin), project.ID, crossspacecontract.ReplaceProjectCrossSpaceFieldBindingsInput{
+			Bindings: []crossspacecontract.ProjectCrossSpaceFieldBinding{{TypeID: "request", FieldID: crossSlot, RelationID: approved.ID}},
 		})
 		must(t, err)
-		_, err = crossSpace.CreateCrossSpaceRecordLink(ctx, notificationCrossSpaceActor(admin), project.ID, anchorID, crossspacekit.CreateCrossSpaceRecordLinkInput{
+		_, err = crossSpace.CreateCrossSpaceRecordLink(ctx, notificationCrossSpaceActor(admin), project.ID, anchorID, crossspacecontract.CreateCrossSpaceRecordLinkInput{
 			RelationID: approved.ID, TargetProjectID: target.ID, TargetRecordID: remote.ID,
 		})
 		must(t, err)
 	}
 	linkPeer(source, "", anchor.ID)
-	query := workitemfixture.RecordRelatedViewQuery{RecordPageQuery: workitemkit.RecordPageQuery{Limit: 1}, GroupColumnID: aggregateID,
-		Filter: &viewskit.RecordQueryFilter{FieldID: aggregateID, Operator: "eq", Value: json.RawMessage(`"加急"`)}}
+	query := workitemfixture.RecordRelatedViewQuery{RecordPageQuery: workitemcontract.RecordPageQuery{Limit: 1}, GroupColumnID: aggregateID,
+		Filter: &viewscontract.RecordQueryFilter{FieldID: aggregateID, Operator: "eq", Value: json.RawMessage(`"加急"`)}}
 	memberPage, err := repo.WorkItems.QueryRecordRelatedView(ctx, workItemActorForAPITest(t, member), source.ID, anchor.ID, viewID, query)
 	must(t, err)
 	if len(memberPage.Items) != 1 || memberPage.Items[0].RecordID != local.ID || memberPage.Items[0].GroupLabel != "加急" || memberPage.NextCursor != "" {
@@ -142,7 +142,7 @@ func TestProjectAggregateFieldsOnPostgres(t *testing.T) {
 	if len(adminSecond.Items) != 1 || adminSecond.Items[0].GroupLabel != "加急" || adminSecond.Items[0].RecordID == adminPage.Items[0].RecordID {
 		t.Fatalf("aggregated peer and local counterpart did not paginate in the same group: %+v", adminSecond)
 	}
-	query.Filter = &viewskit.RecordQueryFilter{FieldID: aggregateID, Operator: "is_empty"}
+	query.Filter = &viewscontract.RecordQueryFilter{FieldID: aggregateID, Operator: "is_empty"}
 	memberEmpty, err := repo.WorkItems.QueryRecordRelatedView(ctx, workItemActorForAPITest(t, member), source.ID, anchor.ID, viewID, query)
 	must(t, err)
 	if len(memberEmpty.Items) != 0 {
@@ -169,7 +169,7 @@ func TestProjectAggregateFieldsOnPostgres(t *testing.T) {
 	updated.AggregateFields[0].Name = "新版优先级"
 	updated.AggregateFields[0].Mappings[0].FieldID = "alternate"
 	newRelease := publishViewFixtureTemplate(t, repo, admin, space.ID, updated)
-	pinned, err := repo.WorkItems.ReadRecordRelatedView(ctx, workItemActorForAPITest(t, member), source.ID, anchor.ID, viewID, workitemkit.RecordPageQuery{})
+	pinned, err := repo.WorkItems.ReadRecordRelatedView(ctx, workItemActorForAPITest(t, member), source.ID, anchor.ID, viewID, workitemcontract.RecordPageQuery{})
 	must(t, err)
 	if len(pinned.Columns) != 2 || pinned.Columns[1].Name != "交付优先级" {
 		t.Fatalf("published space changed existing project's pinned view: %+v", pinned)
@@ -195,7 +195,7 @@ func TestProjectAggregateFieldsOnPostgres(t *testing.T) {
 	grantMember(templateProject)
 	templateAnchor, templateLocal := localRows(templateProject)
 	linkPeer(templateProject, template.ID, templateAnchor.ID)
-	templateResult, err := repo.WorkItems.ReadRecordRelatedView(ctx, workItemActorForAPITest(t, member), templateProject.ID, templateAnchor.ID, viewID, workitemkit.RecordPageQuery{})
+	templateResult, err := repo.WorkItems.ReadRecordRelatedView(ctx, workItemActorForAPITest(t, member), templateProject.ID, templateAnchor.ID, viewID, workitemcontract.RecordPageQuery{})
 	must(t, err)
 	if len(templateResult.Items) != 2 || len(templateResult.Columns) != 2 || templateResult.Columns[1].Name != "交付优先级" ||
 		!slices.ContainsFunc(templateResult.Items, func(item workitemfixture.RecordRelatedViewItem) bool {

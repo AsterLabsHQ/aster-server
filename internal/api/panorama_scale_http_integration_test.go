@@ -13,12 +13,12 @@ import (
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 
 	"ones.local/backend/internal/api"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	querypanorama "ones.local/backend/internal/app/query/panorama"
+	"ones.local/backend/internal/contracts/viewscontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	domainidentity "ones.local/backend/internal/domain/identity"
-	querypanorama "ones.local/backend/internal/query/panorama"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/viewskit"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/kernel/configmodel"
+	"ones.local/backend/internal/tools/testworld"
 )
 
 func TestSavedPanoramaViewHTTP200ProjectsOnPostgres(t *testing.T) {
@@ -78,13 +78,13 @@ func TestSavedPanoramaViewHTTP200ProjectsOnPostgres(t *testing.T) {
 		recordID  string
 		rank      string
 	}
-	sources := make([]viewskit.PanoramaViewSource, 0, sourceCount+1)
-	mappings := make([]viewskit.PanoramaViewColumnMapping, 0, sourceCount+1)
+	sources := make([]viewscontract.PanoramaViewSource, 0, sourceCount+1)
+	mappings := make([]viewscontract.PanoramaViewColumnMapping, 0, sourceCount+1)
 	expected := make([]expectedRecord, 0, sourceCount*2)
-	filter := &viewskit.RecordQueryFilter{FieldID: stateField, Operator: "eq", Value: json.RawMessage(`"done-panorama"`)}
-	seedRecord := func(projectID, rank, state string) workitemkit.Record {
+	filter := &viewscontract.RecordQueryFilter{FieldID: stateField, Operator: "eq", Value: json.RawMessage(`"done-panorama"`)}
+	seedRecord := func(projectID, rank, state string) workitemcontract.Record {
 		t.Helper()
-		record, err := createAPITestRecord(t, newWorkItemTestService(db), ctx, owner, projectID, workitemkit.CreateWorkItemInput{
+		record, err := createAPITestRecord(t, newWorkItemTestService(db), ctx, owner, projectID, workitemcontract.CreateWorkItemInput{
 			TypeID: typeID, Title: "容量发布 " + rank, Values: map[string]json.RawMessage{
 				stateField: json.RawMessage(`"` + state + `"`), rankField: json.RawMessage(rank),
 			},
@@ -101,8 +101,8 @@ func TestSavedPanoramaViewHTTP200ProjectsOnPostgres(t *testing.T) {
 		if err != nil {
 			t.Fatalf("create project %d: %v", i+1, err)
 		}
-		sources = append(sources, viewskit.PanoramaViewSource{ProjectID: project.ID, TypeID: typeID, Filter: filter})
-		mappings = append(mappings, viewskit.PanoramaViewColumnMapping{ProjectID: project.ID, TypeID: typeID, FieldID: rankField})
+		sources = append(sources, viewscontract.PanoramaViewSource{ProjectID: project.ID, TypeID: typeID, Filter: filter})
+		mappings = append(mappings, viewscontract.PanoramaViewColumnMapping{ProjectID: project.ID, TypeID: typeID, FieldID: rankField})
 		if i == sourceCount {
 			seedRecord(project.ID, "0", "done-panorama")
 			continue
@@ -127,24 +127,24 @@ func TestSavedPanoramaViewHTTP200ProjectsOnPostgres(t *testing.T) {
 	defer server.Close()
 	server.Client().Timeout = routeLimit
 	h := configurationHTTP{t, ctx, server}
-	input := viewskit.PanoramaViewInput{
+	input := viewscontract.PanoramaViewInput{
 		Name: "发布全景 200 个来源", SpaceID: home.ID, Visibility: "shared", Scope: "condition", Sort: "created_desc",
 		Sources:           sources[:sourceCount],
-		Columns:           []viewskit.PanoramaViewColumn{{ID: rankColumn, Name: "发布顺序", Mappings: mappings[:sourceCount]}},
-		DefaultOperations: &viewskit.PanoramaViewOperations{SortColumnID: rankColumn, SortDirection: "asc"},
+		Columns:           []viewscontract.PanoramaViewColumn{{ID: rankColumn, Name: "发布顺序", Mappings: mappings[:sourceCount]}},
+		DefaultOperations: &viewscontract.PanoramaViewOperations{SortColumnID: rankColumn, SortDirection: "asc"},
 	}
 	overSources := input
 	overSources.Sources, overSources.Columns, overSources.DefaultOperations = sources, nil, nil
 	h.expectProblem(http.MethodPost, viewsPath, adminAuth, overSources, http.StatusBadRequest, "invalid_json")
 	overMappings := input
-	overMappings.Columns = []viewskit.PanoramaViewColumn{{ID: rankColumn, Name: "发布顺序", Mappings: mappings}}
+	overMappings.Columns = []viewscontract.PanoramaViewColumn{{ID: rankColumn, Name: "发布顺序", Mappings: mappings}}
 	h.expectProblem(http.MethodPost, viewsPath, adminAuth, overMappings, http.StatusBadRequest, "invalid_json")
 	start := time.Now()
-	view := configurationHTTPDecode[viewskit.PanoramaView](h, http.MethodPost, viewsPath, adminAuth, input, http.StatusCreated)
+	view := configurationHTTPDecode[viewscontract.PanoramaView](h, http.MethodPost, viewsPath, adminAuth, input, http.StatusCreated)
 	t.Logf("saved Panorama creation across %d sources: %v", sourceCount, time.Since(start))
 	viewPath := viewsPath + "/" + view.ID
 	queryPath := viewPath + "/records:query"
-	checkDefinition := func(action string, definition viewskit.PanoramaView, count int, direction string) {
+	checkDefinition := func(action string, definition viewscontract.PanoramaView, count int, direction string) {
 		t.Helper()
 		if definition.ID != view.ID || !definition.CanEdit || len(definition.Sources) != count ||
 			len(definition.Columns) != 1 || len(definition.Columns[0].Mappings) != count ||
@@ -169,10 +169,10 @@ func TestSavedPanoramaViewHTTP200ProjectsOnPostgres(t *testing.T) {
 	}
 	checkDefinition("create", view, sourceCount, "asc")
 	start = time.Now()
-	reloaded := configurationHTTPDecode[viewskit.PanoramaView](h, http.MethodGet, viewPath, editorAuth, nil, http.StatusOK)
+	reloaded := configurationHTTPDecode[viewscontract.PanoramaView](h, http.MethodGet, viewPath, editorAuth, nil, http.StatusOK)
 	t.Logf("saved Panorama detail across %d sources: %v", sourceCount, time.Since(start))
 	checkDefinition("reload", reloaded, sourceCount, "asc")
-	if !viewskit.ValidPanoramaSettingsRevision(view.Revision) || !viewskit.ValidPanoramaSettingsRevision(reloaded.Revision) || reloaded.Columns[0].OperationsKind != "number" {
+	if !viewscontract.ValidPanoramaSettingsRevision(view.Revision) || !viewscontract.ValidPanoramaSettingsRevision(reloaded.Revision) || reloaded.Columns[0].OperationsKind != "number" {
 		t.Fatalf("unexpected initial saved view revisions %q and %q or column kind %q",
 			view.Revision, reloaded.Revision, reloaded.Columns[0].OperationsKind)
 	}
@@ -211,13 +211,13 @@ func TestSavedPanoramaViewHTTP200ProjectsOnPostgres(t *testing.T) {
 	}
 	originalCursor, originalReadRevision := read("ascending", expected, 4)
 	name := "发布全景降序"
-	edit := viewskit.PanoramaViewEditInput{Revision: view.Revision, Name: &name,
-		DefaultOperations: &viewskit.PanoramaViewOperations{SortColumnID: rankColumn, SortDirection: "desc"}}
+	edit := viewscontract.PanoramaViewEditInput{Revision: view.Revision, Name: &name,
+		DefaultOperations: &viewscontract.PanoramaViewOperations{SortColumnID: rankColumn, SortDirection: "desc"}}
 	initialEditorRevision := reloaded.Revision
 	start = time.Now()
-	updated := configurationHTTPDecode[viewskit.PanoramaView](h, http.MethodPut, viewPath, adminAuth, edit, http.StatusOK)
+	updated := configurationHTTPDecode[viewscontract.PanoramaView](h, http.MethodPut, viewPath, adminAuth, edit, http.StatusOK)
 	t.Logf("saved Panorama update across %d sources: %v", sourceCount, time.Since(start))
-	reloaded = configurationHTTPDecode[viewskit.PanoramaView](h, http.MethodGet, viewPath, editorAuth, nil, http.StatusOK)
+	reloaded = configurationHTTPDecode[viewscontract.PanoramaView](h, http.MethodGet, viewPath, editorAuth, nil, http.StatusOK)
 	checkDefinition("updated reload", reloaded, sourceCount, "desc")
 	if updated.Revision == view.Revision || reloaded.Revision == initialEditorRevision || reloaded.Name != name {
 		t.Fatalf("saved update was not durably reloaded at its new revision: update=%q reload=%q name=%q", updated.Revision, reloaded.Revision, reloaded.Name)
@@ -231,14 +231,14 @@ func TestSavedPanoramaViewHTTP200ProjectsOnPostgres(t *testing.T) {
 	revoked := sources[sourceCount-1].ProjectID
 	h.request(http.MethodDelete, "/open/v1/projects/"+revoked+"/members/"+member.ID, adminAuth, nil, http.StatusNoContent)
 	h.expectProblem(http.MethodPost, queryPath, editorAuth, preRevoke, http.StatusConflict, "stale_query_cursor")
-	lost := configurationHTTPDecode[viewskit.PanoramaView](h, http.MethodGet, viewPath, editorAuth, nil, http.StatusOK)
+	lost := configurationHTTPDecode[viewscontract.PanoramaView](h, http.MethodGet, viewPath, editorAuth, nil, http.StatusOK)
 	checkDefinition("after source authorization loss", lost, sourceCount-1, "desc")
-	if lost.Revision == reloaded.Revision || slices.ContainsFunc(lost.Sources, func(source viewskit.PanoramaViewSource) bool {
+	if lost.Revision == reloaded.Revision || slices.ContainsFunc(lost.Sources, func(source viewscontract.PanoramaViewSource) bool {
 		return source.ProjectID == revoked
 	}) {
 		t.Fatalf("source authorization loss did not project the reduced settings: revision=%q", lost.Revision)
 	}
-	full := configurationHTTPDecode[viewskit.PanoramaView](h, http.MethodGet, viewPath, adminAuth, nil, http.StatusOK)
+	full := configurationHTTPDecode[viewscontract.PanoramaView](h, http.MethodGet, viewPath, adminAuth, nil, http.StatusOK)
 	checkDefinition("owner after reader authorization loss", full, sourceCount, "desc")
 	if full.Revision != updated.Revision {
 		t.Fatal("changing another actor's source grant changed the owner's settings")

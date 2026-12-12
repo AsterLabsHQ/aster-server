@@ -17,9 +17,9 @@ import (
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 	"github.com/google/uuid"
 
+	"ones.local/backend/internal/contracts/viewscontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	platformid "ones.local/backend/internal/platform/id"
-	"ones.local/backend/internal/viewskit"
-	"ones.local/backend/internal/workitemkit"
 )
 
 const maxJSONBody = 1 << 16
@@ -36,15 +36,15 @@ func validPathIdentifier(name, value string) bool {
 	switch name {
 	case "recordId", "taskId", "sourceId", "targetId":
 		// The link deletion route uses sourceId and targetId for its two work items.
-		return workitemkit.ValidWorkItemID(value)
+		return workitemcontract.ValidWorkItemID(value)
 	case "channelId":
 		return platformid.IsValidUUIDv7(value)
 	case "chartId":
-		return viewskit.ValidMetricChartID(value)
+		return viewscontract.ValidMetricChartID(value)
 	case "boardId":
-		return viewskit.ValidMetricBoardID(value)
+		return viewscontract.ValidMetricBoardID(value)
 	case "snapshotId":
-		return viewskit.ValidMetricChartSnapshotID(value)
+		return viewscontract.ValidMetricChartSnapshotID(value)
 	case "importId", "uploadId", "attachmentId", "runId":
 		return platformid.IsValidUUIDv7(value)
 	default:
@@ -265,16 +265,16 @@ func validatePlanningIdentifierList(raw json.RawMessage, minItems, maxItems int,
 	return nil
 }
 
-func readRecycleBinPage(ctx kratoshttp.Context) (workitemkit.RecordPageQuery, bool) {
+func readRecycleBinPage(ctx kratoshttp.Context) (workitemcontract.RecordPageQuery, bool) {
 	values, err := url.ParseQuery(ctx.Request().URL.RawQuery)
 	if err != nil {
 		_ = writeError(ctx, http.StatusBadRequest, "invalid_query", "supply valid query parameters")
-		return workitemkit.RecordPageQuery{}, false
+		return workitemcontract.RecordPageQuery{}, false
 	}
 	for key := range values {
 		if key != "limit" && key != "cursor" {
 			_ = writeError(ctx, http.StatusBadRequest, "invalid_query", "unknown recycle bin query parameter")
-			return workitemkit.RecordPageQuery{}, false
+			return workitemcontract.RecordPageQuery{}, false
 		}
 	}
 	return readRecordPageValues(ctx, values, 512)
@@ -322,17 +322,17 @@ func readPermissionGroupJSON(ctx kratoshttp.Context, target any) bool {
 	return readJSONInto(ctx, maxRecordValueJSONBody, validateConfigurationJSON, target)
 }
 
-func readRecordPage(ctx kratoshttp.Context) (workitemkit.RecordPageQuery, bool) {
+func readRecordPage(ctx kratoshttp.Context) (workitemcontract.RecordPageQuery, bool) {
 	values, queryErr := url.ParseQuery(ctx.Request().URL.RawQuery)
 	if queryErr != nil {
 		_ = writeError(ctx, http.StatusBadRequest, "invalid_query", "supply valid query parameters")
-		return workitemkit.RecordPageQuery{}, false
+		return workitemcontract.RecordPageQuery{}, false
 	}
 	return readRecordPageValues(ctx, values, 512)
 }
 
-func readRecordPageValues(ctx kratoshttp.Context, values url.Values, cursorLimit int) (workitemkit.RecordPageQuery, bool) {
-	input := workitemkit.RecordPageQuery{Limit: 50, Cursor: values.Get("cursor")}
+func readRecordPageValues(ctx kratoshttp.Context, values url.Values, cursorLimit int) (workitemcontract.RecordPageQuery, bool) {
+	input := workitemcontract.RecordPageQuery{Limit: 50, Cursor: values.Get("cursor")}
 	if len(values["limit"]) > 1 || len(values["cursor"]) > 1 || len(input.Cursor) > cursorLimit {
 		_ = writeError(ctx, http.StatusBadRequest, "invalid_query", "supply a single limit and cursor")
 		return input, false

@@ -7,14 +7,14 @@ import (
 	"slices"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/openplatform"
 	"ones.local/backend/internal/domain/planning"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestRecordNodeTasksOnPostgres(t *testing.T) {
@@ -47,12 +47,12 @@ func TestRecordNodeTasksOnPostgres(t *testing.T) {
 		_, err := world.Definition.SetProjectMember(ctx, definitionActorForAPITest(t, admin), project.ID, actor.MemberID, role)
 		must(t, err)
 	}
-	parent, err := createAPITestRecord(t, world.WorkItems, ctx, admin, project.ID, workitemkit.CreateWorkItemInput{TypeID: "delivery", Title: "带节点的交付",
+	parent, err := createAPITestRecord(t, world.WorkItems, ctx, admin, project.ID, workitemcontract.CreateWorkItemInput{TypeID: "delivery", Title: "带节点的交付",
 		RoleAssignments: map[string][]string{"lead": {owner.MemberID}, "developer": {owner.MemberID}}}, "")
 	must(t, err)
-	makeTask := func(actor testworld.Actor, typ, title, node string, assigneeIDs []string) workitemkit.Record {
+	makeTask := func(actor testworld.Actor, typ, title, node string, assigneeIDs []string) workitemcontract.Record {
 		t.Helper()
-		out, err := createAPITestRecord(t, world.WorkItems, ctx, actor, project.ID, workitemkit.CreateWorkItemInput{TypeID: typ, Title: title,
+		out, err := createAPITestRecord(t, world.WorkItems, ctx, actor, project.ID, workitemcontract.CreateWorkItemInput{TypeID: typ, Title: title,
 			OwnerID: parent.ID, OwnerNodeID: node, AssigneeIDs: assigneeIDs}, "")
 		must(t, err)
 		return out
@@ -77,9 +77,9 @@ func TestRecordNodeTasksOnPostgres(t *testing.T) {
 		return world.Planning.SetRecordTaskNode(ctx, planningActorForAPITest(t, actor), project.ID, parent.ID, taskID,
 			planning.SetRecordTaskNodeInput{BindingRevision: revision, NodeID: node})
 	}
-	_, err = createAPITestRecord(t, world.WorkItems, ctx, admin, project.ID, workitemkit.CreateWorkItemInput{TypeID: "open-task", Title: "缺失所属工作项", OwnerNodeID: "intake"}, "")
+	_, err = createAPITestRecord(t, world.WorkItems, ctx, admin, project.ID, workitemcontract.CreateWorkItemInput{TypeID: "open-task", Title: "缺失所属工作项", OwnerNodeID: "intake"}, "")
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_task_owner_node")
-	_, err = createAPITestRecord(t, world.WorkItems, ctx, worker, project.ID, workitemkit.CreateWorkItemInput{TypeID: "open-task", Title: "不可见源节点", OwnerID: parent.ID, OwnerNodeID: "build"}, "")
+	_, err = createAPITestRecord(t, world.WorkItems, ctx, worker, project.ID, workitemcontract.CreateWorkItemInput{TypeID: "open-task", Title: "不可见源节点", OwnerID: parent.ID, OwnerNodeID: "build"}, "")
 	requireDomainError(t, err, http.StatusNotFound, "record_node_task_not_found")
 	_, err = world.Planning.ListRecordNodeTasks(ctx, planningActorForAPITest(t, viewer), project.ID, parent.ID, "build")
 	requireDomainError(t, err, http.StatusNotFound, "record_node_task_not_found")
@@ -106,7 +106,7 @@ func TestRecordNodeTasksOnPostgres(t *testing.T) {
 	requireDomainError(t, err, http.StatusConflict, "stale_task_node_binding_revision")
 	_, err = move(worker, task.ID, "verify", original.BindingRevision)
 	requireDomainError(t, err, http.StatusConflict, "stale_task_node_binding_revision")
-	hiddenWrite, err := updateAPITestRecord(t, world.WorkItems, ctx, admin, project.ID, parent.ID, workitemkit.UpdateRecordTxInput{
+	hiddenWrite, err := updateAPITestRecord(t, world.WorkItems, ctx, admin, project.ID, parent.ID, workitemcontract.UpdateRecordTxInput{
 		Revision: parent.Revision, Values: map[string]json.RawMessage{"private-note": json.RawMessage(`"private mutation"`)},
 	})
 	must(t, err)
@@ -227,8 +227,8 @@ func TestRecordNodeTasksOnPostgres(t *testing.T) {
 	for _, workflowID := range []string{alternate.ID, config.Workflows[0].ID} {
 		currentParent, err := world.WorkItems.Record(ctx, workItemActorForAPITest(t, admin), project.ID, parent.ID)
 		must(t, err)
-		migration := workitemkit.RecordWorkflowMigrationInput{ExpectedConfigRevision: projectConfig.Revision,
-			Records: []workitemkit.RecordWorkflowMigrationRecordInput{{RecordID: parent.ID, ExpectedRevision: currentParent.WorkItemRevision, TargetWorkflowID: workflowID}},
+		migration := workitemcontract.RecordWorkflowMigrationInput{ExpectedConfigRevision: projectConfig.Revision,
+			Records: []workitemcontract.RecordWorkflowMigrationRecordInput{{RecordID: parent.ID, ExpectedRevision: currentParent.WorkItemRevision, TargetWorkflowID: workflowID}},
 		}
 		preview, err := world.WorkItems.PreviewRecordWorkflowMigration(ctx, workItemActorForAPITest(t, admin), project.ID, migration)
 		must(t, err)

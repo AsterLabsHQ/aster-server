@@ -10,17 +10,17 @@ import (
 	"testing"
 	"time"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/planningcontract"
+	"ones.local/backend/internal/contracts/viewscontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/identity"
 	"ones.local/backend/internal/domain/planning"
-	"ones.local/backend/internal/planningkit"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/panoramafixture"
-	"ones.local/backend/internal/testworld/planningfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/viewskit"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/panoramafixture"
+	"ones.local/backend/internal/tools/testworld/planningfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestPanoramaWorkloadTimelineDefaultsOnPostgres(t *testing.T) {
@@ -37,7 +37,7 @@ func TestPanoramaWorkloadTimelineDefaultsOnPostgres(t *testing.T) {
 	space, err := repo.Definition.CreateSpace(ctx, definitionActorForAPITest(t, admin), "时间轴默认视角验证")
 	must(t, err)
 	config := projectfixture.NodeFlowDefinition()
-	config.Workflows[0].NodeFlow.Nodes[0].DefaultScheduleMode = planningkit.NodeScheduleModeDynamic
+	config.Workflows[0].NodeFlow.Nodes[0].DefaultScheduleMode = planningcontract.NodeScheduleModeDynamic
 	policy := &configmodel.WorkItemActionPolicy{TeamWorkload: &configmodel.WorkItemActionRule{GroupIDs: []string{group.ID}}}
 	config.Types[0].ActionPolicy = policy
 	config.Types = append(config.Types, configmodel.ProjectWorkItemType{ID: "timeline-task", Key: "timeline-task", Name: "排期任务", IsTask: true, ActionPolicy: policy})
@@ -60,22 +60,22 @@ func TestPanoramaWorkloadTimelineDefaultsOnPostgres(t *testing.T) {
 		MemberIDs: []string{scheduledMember, unplannedMember, unusedMember}, SpaceIDs: []string{space.ID}}
 	team, err := repo.Planning.CreatePlanningTeam(ctx, identityTestSubject(t, admin), admin.RequestID, teamInput)
 	must(t, err)
-	parent, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemkit.CreateWorkItemInput{
+	parent, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemcontract.CreateWorkItemInput{
 		TypeID: "delivery", Title: "默认视角交付事项", RoleAssignments: map[string][]string{"lead": {scheduledMember}},
 	}, "")
 	must(t, err)
 	const day = "2026-12-08"
-	plan := func(minutes int) *planningkit.Schedule {
-		return &planningkit.Schedule{StartDate: day, DueDate: day, EstimateMinutes: &minutes}
+	plan := func(minutes int) *planningcontract.Schedule {
+		return &planningcontract.Schedule{StartDate: day, DueDate: day, EstimateMinutes: &minutes}
 	}
 	_, err = repo.Planning.UpdateRecordPlan(ctx, planningActorForAPITest(t, admin), project.ID, parent.ID, planning.UpdateRecordPlanInput{
-		RecordRevision: viewFixturePlanRootRevision(t, repo, admin, project.ID, parent.ID), SettingsRevision: viewFixturePlanSettingsRevision(t, repo, admin, project.ID, parent.ID), RecordPlanSettings: planningkit.RecordPlanSettings{NodeSchedules: []planningkit.RecordPlanNodeSchedule{{NodeID: "intake", Schedule: *plan(30)}}},
+		RecordRevision: viewFixturePlanRootRevision(t, repo, admin, project.ID, parent.ID), SettingsRevision: viewFixturePlanSettingsRevision(t, repo, admin, project.ID, parent.ID), RecordPlanSettings: planningcontract.RecordPlanSettings{NodeSchedules: []planningcontract.RecordPlanNodeSchedule{{NodeID: "intake", Schedule: *plan(30)}}},
 	})
 	must(t, err)
-	createTask := func(node, member, title string, schedule *planningkit.Schedule) workitemkit.Record {
+	createTask := func(node, member, title string, schedule *planningcontract.Schedule) workitemcontract.Record {
 		t.Helper()
-		task, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemkit.CreateWorkItemInput{
-			TypeID: "timeline-task", Title: title, OwnerID: parent.ID, OwnerNodeID: node, AssigneeIDs: []string{member}, Schedule: (*workitemkit.Schedule)(schedule),
+		task, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemcontract.CreateWorkItemInput{
+			TypeID: "timeline-task", Title: title, OwnerID: parent.ID, OwnerNodeID: node, AssigneeIDs: []string{member}, Schedule: (*workitemcontract.Schedule)(schedule),
 		}, "")
 		must(t, err)
 		return task
@@ -83,15 +83,15 @@ func TestPanoramaWorkloadTimelineDefaultsOnPostgres(t *testing.T) {
 	nodeTask := createTask("intake", scheduledMember, "节点计划组件", plan(15))
 	ordinary := createTask("", scheduledMember, "常规排期", plan(35))
 	blank := createTask("", scheduledMember, "有排期人员的空白任务", nil)
-	partial := createTask("", scheduledMember, "有排期人员的部分排期", &planningkit.Schedule{StartDate: day})
+	partial := createTask("", scheduledMember, "有排期人员的部分排期", &planningcontract.Schedule{StartDate: day})
 	otherBlank := createTask("", unplannedMember, "没有完整排期人员的空白任务", nil)
-	otherPartial := createTask("", unplannedMember, "没有完整排期人员的部分排期", &planningkit.Schedule{StartDate: day})
-	defaults := viewskit.PanoramaWorkloadTimelineDefaults{Scope: "team", TeamIDs: []string{team.ID},
+	otherPartial := createTask("", unplannedMember, "没有完整排期人员的部分排期", &planningcontract.Schedule{StartDate: day})
+	defaults := viewscontract.PanoramaWorkloadTimelineDefaults{Scope: "team", TeamIDs: []string{team.ID},
 		MemberIDs: []string{unplannedMember, unusedMember, scheduledMember}, IncludeDirectSubtasks: true, IncludeUnscheduled: true,
 		IncludeNodeTasks: true, OnlyScheduledMembers: true}
-	settings := viewskit.PanoramaViewInput{Name: "默认排期视角", Visibility: "shared", SpaceID: space.ID,
-		Sources:                  []viewskit.PanoramaViewSource{{ProjectID: project.ID, TypeID: "delivery"}},
-		Access:                   &viewskit.ViewAccessSettings{Mode: "restricted", Grants: []viewskit.ViewAccessGrant{{MemberID: viewer.MemberID, Role: "viewer"}}},
+	settings := viewscontract.PanoramaViewInput{Name: "默认排期视角", Visibility: "shared", SpaceID: space.ID,
+		Sources:                  []viewscontract.PanoramaViewSource{{ProjectID: project.ID, TypeID: "delivery"}},
+		Access:                   &viewscontract.ViewAccessSettings{Mode: "restricted", Grants: []viewscontract.ViewAccessGrant{{MemberID: viewer.MemberID, Role: "viewer"}}},
 		WorkloadTimelineDefaults: &defaults}
 	view, err := repo.Views.CreatePanoramaView(ctx, viewFixtureActor(t, admin), settings)
 	must(t, err)
@@ -99,7 +99,7 @@ func TestPanoramaWorkloadTimelineDefaultsOnPostgres(t *testing.T) {
 		t.Fatalf("creation did not return its active saved defaults: %+v", view)
 	}
 	defaults.MemberIDs = slices.Sorted(slices.Values(defaults.MemberIDs))
-	assertVisibleDefaults := func(actor testworld.Actor, want viewskit.PanoramaWorkloadTimelineDefaults) viewskit.PanoramaView {
+	assertVisibleDefaults := func(actor testworld.Actor, want viewscontract.PanoramaWorkloadTimelineDefaults) viewscontract.PanoramaView {
 		t.Helper()
 		detail, err := repo.Views.PanoramaView(ctx, viewFixtureActor(t, actor), view.ID)
 		must(t, err)
@@ -169,7 +169,7 @@ func TestPanoramaWorkloadTimelineDefaultsOnPostgres(t *testing.T) {
 	_, err = repo.Panorama.QueryPanoramaWorkloadTimeline(ctx, viewFixtureSubject(t, viewer), view.ID, wrongMode)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
 	defaults.OnlyScheduledMembers = false
-	edit := viewskit.PanoramaViewEditInput{Revision: view.Revision, WorkloadTimelineDefaults: &defaults}
+	edit := viewscontract.PanoramaViewEditInput{Revision: view.Revision, WorkloadTimelineDefaults: &defaults}
 	_, err = repo.Views.UpdatePanoramaView(ctx, viewFixtureActor(t, viewer), view.ID, edit)
 	requireViewStatus(t, err, http.StatusForbidden)
 	changed, err := repo.Views.UpdatePanoramaView(ctx, viewFixtureActor(t, admin), view.ID, edit)
@@ -206,7 +206,7 @@ func TestPanoramaWorkloadTimelineDefaultsOnPostgres(t *testing.T) {
 	}
 	current, err := repo.Views.PanoramaView(ctx, viewFixtureActor(t, admin), view.ID)
 	must(t, err)
-	invalid := viewskit.PanoramaViewEditInput{Revision: current.Revision, WorkloadTimelineDefaults: &defaults}
+	invalid := viewscontract.PanoramaViewEditInput{Revision: current.Revision, WorkloadTimelineDefaults: &defaults}
 	_, err = repo.Views.UpdatePanoramaView(ctx, viewFixtureActor(t, admin), view.ID, invalid)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_panorama_workload_defaults")
 	_, err = repo.Definition.SetProjectMember(ctx, definitionActorForAPITest(t, admin), project.ID, unusedMember, "viewer")
@@ -239,7 +239,7 @@ func TestPanoramaWorkloadTimelineDefaultsOnPostgres(t *testing.T) {
 	current, err = repo.Views.PanoramaView(ctx, viewFixtureActor(t, admin), view.ID)
 	must(t, err)
 	name := "仅修改视图名称"
-	omitted := viewskit.PanoramaViewEditInput{Revision: current.Revision, Name: &name}
+	omitted := viewscontract.PanoramaViewEditInput{Revision: current.Revision, Name: &name}
 	retained, err := repo.Views.UpdatePanoramaView(ctx, viewFixtureActor(t, admin), view.ID, omitted)
 	must(t, err)
 	if retained.Revision == current.Revision || retained.WorkloadTimelineDefaults != nil ||
@@ -271,7 +271,7 @@ func TestPanoramaWorkloadTimelineDefaultsOnPostgres(t *testing.T) {
 		must(t, retiring.QueryRowContext(ctx, `UPDATE tenant_planning_teams SET active=false, revision=revision+1
 			WHERE (tenant_id,id)=($1,$2::text::uuid) RETURNING pg_backend_pid()`, admin.TenantID, team.ID).Scan(&blocker))
 		pendingName := "等待规划团队状态的视图更新"
-		submitted := viewskit.PanoramaViewEditInput{Revision: authorBeforeRetirement.Revision, Name: &pendingName, WorkloadTimelineDefaults: &defaults}
+		submitted := viewscontract.PanoramaViewEditInput{Revision: authorBeforeRetirement.Revision, Name: &pendingName, WorkloadTimelineDefaults: &defaults}
 		result := make(chan error, 1)
 		go func() {
 			_, err := repo.Views.UpdatePanoramaView(ctx, viewFixtureActor(t, admin), view.ID, submitted)
@@ -307,7 +307,7 @@ func TestPanoramaWorkloadTimelineDefaultsOnPostgres(t *testing.T) {
 			t.Fatalf("rejected concurrent view save changed the settings: %+v", current)
 		}
 	})
-	clear := viewskit.PanoramaViewEditInput{Revision: retained.Revision, WorkloadTimelineDefaults: &viewskit.PanoramaWorkloadTimelineDefaults{}}
+	clear := viewscontract.PanoramaViewEditInput{Revision: retained.Revision, WorkloadTimelineDefaults: &viewscontract.PanoramaWorkloadTimelineDefaults{}}
 	cleared, err := repo.Views.UpdatePanoramaView(ctx, viewFixtureActor(t, admin), view.ID, clear)
 	must(t, err)
 	if cleared.Revision != retained.Revision || cleared.HasWorkloadTimelineDefaults || cleared.WorkloadTimelineDefaults != nil {

@@ -14,8 +14,8 @@ import (
 
 	"github.com/google/uuid"
 
-	"ones.local/backend/internal/authz"
-	"ones.local/backend/internal/authzsql"
+	"ones.local/backend/internal/kernel/authz"
+	"ones.local/backend/internal/kernel/authzsql"
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/platform/errs"
 	platformid "ones.local/backend/internal/platform/id"

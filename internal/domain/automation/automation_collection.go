@@ -7,7 +7,7 @@ import (
 	"errors"
 	"time"
 
-	"ones.local/backend/internal/authzsql"
+	"ones.local/backend/internal/kernel/authzsql"
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/platform/id"
 	"ones.local/backend/internal/platform/jobs"

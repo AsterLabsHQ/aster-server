@@ -6,24 +6,24 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"net/http"
-	"ones.local/backend/internal/crossspacekit"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/app/command/nodecomplete"
+	"ones.local/backend/internal/contracts/crossspacecontract"
+	"ones.local/backend/internal/contracts/notificationcontract"
+	"ones.local/backend/internal/contracts/planningcontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/planning"
 	domainworkitem "ones.local/backend/internal/domain/workitem"
-	"ones.local/backend/internal/notificationkit"
-	"ones.local/backend/internal/planningkit"
+	"ones.local/backend/internal/kernel/configmodel"
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/usecase/nodecomplete"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
-	"ones.local/backend/internal/testworld/notificationfixture"
+	"ones.local/backend/internal/tools/testworld/notificationfixture"
 )
 
 func TestMemberNotificationActionsUseLiveNodeAuthorizationOnPostgres(t *testing.T) {
@@ -31,7 +31,7 @@ func TestMemberNotificationActionsUseLiveNodeAuthorizationOnPostgres(t *testing.
 	db := openViewIntegrationDB(t, ctx)
 	repo := projectfixture.New(db)
 	notifications := repo.Notifications
-	domainworkitem.WithNotificationIntentReader(workitemkit.NotificationIntentReader{
+	domainworkitem.WithNotificationIntentReader(workitemcontract.NotificationIntentReader{
 		Seed: notifications.NotificationActionSeedTx, CheckCandidate: notifications.CheckNotificationActionCandidateTx,
 	})(repo.WorkItems)
 	crossSpace := repo.CrossSpace
@@ -53,7 +53,7 @@ func TestMemberNotificationActionsUseLiveNodeAuthorizationOnPostgres(t *testing.
 	})
 	review := &definition.Workflows[0].NodeFlow.Nodes[1]
 	review.Restricted = true
-	review.AssigneeMode = workitemkit.NodeAssigneeModeRoleScope
+	review.AssigneeMode = workitemcontract.NodeAssigneeModeRoleScope
 	review.ReturnToNodeIDs = []string{"intake"}
 	review.FormID = "evidence-form"
 	review.PlanDeliverables = &configmodel.ProjectPlanDeliverables{Generate: []configmodel.ProjectPlanDeliverableGeneration{{
@@ -67,23 +67,23 @@ func TestMemberNotificationActionsUseLiveNodeAuthorizationOnPostgres(t *testing.
 	originRelease := publishViewFixtureTemplate(t, repo, admin, originSpace.ID, definition)
 	originProject, err := createViewFixtureProjectFromTemplate(ctx, repo, definitionActorForAPITest(t, admin), configmodel.CreateProjectInput{Name: "通知前置项目", SpaceID: originSpace.ID}, originRelease)
 	must(t, err)
-	relation, err := crossSpace.CreateCrossSpaceRelation(ctx, notificationCrossSpaceActor(admin), originSpace.ID, crossspacekit.CreateCrossSpaceRelationInput{
+	relation, err := crossSpace.CreateCrossSpaceRelation(ctx, notificationCrossSpaceActor(admin), originSpace.ID, crossspacecontract.CreateCrossSpaceRelationInput{
 		Name: "通知节点前置", ReverseName: "通知前置项",
-		Source: crossspacekit.CrossSpaceRelationEndpoint{SpaceID: originSpace.ID, ProjectID: originProject.ID, TypeID: "issue", WorkflowIDs: []string{"issue-flow"}},
-		Target: crossspacekit.CrossSpaceRelationEndpoint{SpaceID: space.ID, ProjectID: project.ID, TypeID: "delivery", WorkflowIDs: []string{"delivery-flow"}},
+		Source: crossspacecontract.CrossSpaceRelationEndpoint{SpaceID: originSpace.ID, ProjectID: originProject.ID, TypeID: "issue", WorkflowIDs: []string{"issue-flow"}},
+		Target: crossspacecontract.CrossSpaceRelationEndpoint{SpaceID: space.ID, ProjectID: project.ID, TypeID: "delivery", WorkflowIDs: []string{"delivery-flow"}},
 	})
 	must(t, err)
 	relation, err = crossSpace.AcceptCrossSpaceRelation(ctx, notificationCrossSpaceActor(admin), space.ID, relation.ID, relation.Revision)
 	must(t, err)
-	const direction = crossspacekit.CrossSpaceSyncSourceToTarget
+	const direction = crossspacecontract.CrossSpaceSyncSourceToTarget
 	grant, err := crossSpace.SetCrossSpaceFlowGrant(ctx, notificationCrossSpaceActor(admin), originSpace.ID, relation.ID, direction,
-		crossspacekit.CrossSpaceFlowGrantInput{Enabled: true, WorkflowIDs: []string{"issue-flow"}})
+		crossspacecontract.CrossSpaceFlowGrantInput{Enabled: true, WorkflowIDs: []string{"issue-flow"}})
 	must(t, err)
-	_, err = crossSpace.SetCrossSpaceFlowRules(ctx, notificationCrossSpaceActor(admin), space.ID, relation.ID, direction, crossspacekit.CrossSpaceFlowRulesInput{
-		Enabled: true, ExpectedGrantRevision: grant.Grant.Revision, Rules: []crossspacekit.CrossSpaceFlowRule{{
-			Name: "审批前置", Mode: crossspacekit.CrossSpaceFlowPrerequisite,
-			Source: crossspacekit.CrossSpaceFlowSource{Kind: crossspacekit.CrossSpaceFlowStatusTransition, WorkflowID: "issue-flow", FromStatusID: "reviewing", ToStatusID: "closed"},
-			Target: crossspacekit.CrossSpaceFlowTarget{WorkflowID: "delivery-flow", NodeID: "review"},
+	_, err = crossSpace.SetCrossSpaceFlowRules(ctx, notificationCrossSpaceActor(admin), space.ID, relation.ID, direction, crossspacecontract.CrossSpaceFlowRulesInput{
+		Enabled: true, ExpectedGrantRevision: grant.Grant.Revision, Rules: []crossspacecontract.CrossSpaceFlowRule{{
+			Name: "审批前置", Mode: crossspacecontract.CrossSpaceFlowPrerequisite,
+			Source: crossspacecontract.CrossSpaceFlowSource{Kind: crossspacecontract.CrossSpaceFlowStatusTransition, WorkflowID: "issue-flow", FromStatusID: "reviewing", ToStatusID: "closed"},
+			Target: crossspacecontract.CrossSpaceFlowTarget{WorkflowID: "delivery-flow", NodeID: "review"},
 		}},
 	})
 	must(t, err)
@@ -91,7 +91,7 @@ func TestMemberNotificationActionsUseLiveNodeAuthorizationOnPostgres(t *testing.
 		_, err = repo.Definition.SetProjectMember(ctx, definitionActorForAPITest(t, admin), project.ID, member.MemberID, "editor")
 		must(t, err)
 	}
-	item, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemkit.CreateWorkItemInput{TypeID: "delivery", Title: "节点操作通知记录",
+	item, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemcontract.CreateWorkItemInput{TypeID: "delivery", Title: "节点操作通知记录",
 		RoleAssignments: map[string][]string{"lead": {admin.MemberID}, "qa": {owner.MemberID}},
 		Values:          map[string]json.RawMessage{"evidence": json.RawMessage(`"初始验证记录"`)},
 	}, "")
@@ -99,15 +99,15 @@ func TestMemberNotificationActionsUseLiveNodeAuthorizationOnPostgres(t *testing.
 	intake, err := repo.Nodes.RecordNodeFlow(ctx, workItemActorForAPITest(t, admin), project.ID, item.ID)
 	must(t, err)
 	flow, err := repo.Nodes.ActOnRecordNode(ctx, workItemActorForAPITest(t, admin), project.ID, item.ID, "intake",
-		workitemkit.RecordNodeActionInput{Revision: requireNodeState(t, intake, "intake", "active").ActionRevision, Attempt: 1, Action: "confirm"})
+		workitemcontract.RecordNodeActionInput{Revision: requireNodeState(t, intake, "intake", "active").ActionRevision, Attempt: 1, Action: "confirm"})
 	must(t, err)
 	for _, member := range []testworld.Actor{owner, other} {
 		must(t, repo.WorkItems.SetRecordFollower(ctx, workItemActorForAPITest(t, member), project.ID, item.ID, "", true))
 	}
 	_, err = repo.WorkItems.SetRecordNodeAssignees(ctx, workItemActorForAPITest(t, admin), project.ID, item.ID, "review",
-		workitemkit.SetRecordNodeAssigneesInput{Revision: requireNodeState(t, flow, "review", "active").AssigneeRevision, MemberIDs: []string{owner.MemberID}})
+		workitemcontract.SetRecordNodeAssigneesInput{Revision: requireNodeState(t, flow, "review", "active").AssigneeRevision, MemberIDs: []string{owner.MemberID}})
 	must(t, err)
-	ownerRevision := func() workitemkit.RecordNodeRevision {
+	ownerRevision := func() workitemcontract.RecordNodeRevision {
 		t.Helper()
 		flow, err := repo.Nodes.RecordNodeFlow(ctx, workItemActorForAPITest(t, owner), project.ID, item.ID)
 		must(t, err)
@@ -165,18 +165,18 @@ func TestMemberNotificationActionsUseLiveNodeAuthorizationOnPostgres(t *testing.
 	admit := func(actor testworld.Actor, node configmodel.RecordNode, values map[string]json.RawMessage, batch bool) error {
 		t.Helper()
 		return repo.Nodes.AdmitRecordNodeSubmission(ctx, workItemActorForAPITest(t, actor), project.ID, item.ID, node.NodeID,
-			workitemkit.RecordNodeActionInput{Revision: node.SubmissionRevision, Attempt: node.Attempt, Action: "confirm", Values: values}, batch)
+			workitemcontract.RecordNodeActionInput{Revision: node.SubmissionRevision, Attempt: node.Attempt, Action: "confirm", Values: values}, batch)
 	}
 	submissionNode = submissionActions(blocked)
 	must(t, admit(owner, submissionNode, nil, false))
 	must(t, admit(owner, submissionNode, nil, true))
-	returnSubmission := workitemkit.RecordNodeActionInput{Revision: submissionNode.SubmissionRevision,
+	returnSubmission := workitemcontract.RecordNodeActionInput{Revision: submissionNode.SubmissionRevision,
 		Attempt: submissionNode.Attempt, Action: "return", TargetNodeID: "intake", Reason: "返工"}
 	must(t, repo.Nodes.AdmitRecordNodeSubmission(ctx, workItemActorForAPITest(t, owner), project.ID, item.ID, submissionNode.NodeID, returnSubmission, false))
 	returnSubmission.TargetNodeID = "review"
 	requireDomainError(t, repo.Nodes.AdmitRecordNodeSubmission(ctx, workItemActorForAPITest(t, owner), project.ID, item.ID, submissionNode.NodeID,
 		returnSubmission, false), http.StatusConflict, "invalid_node_return")
-	overrideSubmission := workitemkit.RecordNodeActionInput{Revision: submissionNode.SubmissionRevision,
+	overrideSubmission := workitemcontract.RecordNodeActionInput{Revision: submissionNode.SubmissionRevision,
 		Attempt: submissionNode.Attempt, Action: "override_confirm", Reason: "代办"}
 	requireDomainError(t, repo.Nodes.AdmitRecordNodeSubmission(ctx, workItemActorForAPITest(t, owner), project.ID, item.ID, submissionNode.NodeID,
 		overrideSubmission, false), http.StatusForbidden, "business_line_node_override_forbidden")
@@ -185,7 +185,7 @@ func TestMemberNotificationActionsUseLiveNodeAuthorizationOnPostgres(t *testing.
 		http.StatusForbidden, "field_write_forbidden")
 	requireDomainError(t, admit(owner, submissionNode, map[string]json.RawMessage{"unknown": json.RawMessage(`"guessed"`)}, false),
 		http.StatusForbidden, "field_write_forbidden")
-	confirm := workitemkit.RecordNodeActionInput{Revision: ownerRevision(), Attempt: 1, Action: "confirm"}
+	confirm := workitemcontract.RecordNodeActionInput{Revision: ownerRevision(), Attempt: 1, Action: "confirm"}
 	_, err = repo.Nodes.ActOnRecordNode(ctx, workItemActorForAPITest(t, owner), project.ID, item.ID, "review", confirm)
 	requireDomainError(t, err, http.StatusConflict, "cross_space_flow_prerequisite_unmet")
 	if denied := read(other, ""); denied.Actionable || denied.Content.Link.NodeID != "" || len(denied.Content.Actions) != 0 {
@@ -194,17 +194,17 @@ func TestMemberNotificationActionsUseLiveNodeAuthorizationOnPostgres(t *testing.
 	_, err = repo.Nodes.ActOnRecordNode(ctx, workItemActorForAPITest(t, other), project.ID, item.ID, "review", confirm)
 	requireDomainError(t, err, http.StatusForbidden, "node_assignee_required")
 
-	origin, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, originProject.ID, workitemkit.CreateWorkItemInput{TypeID: "issue", Title: "前置任务"}, "")
+	origin, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, originProject.ID, workitemcontract.CreateWorkItemInput{TypeID: "issue", Title: "前置任务"}, "")
 	must(t, err)
-	_, err = crossSpace.CreateCrossSpaceRecordLink(ctx, notificationCrossSpaceActor(admin), originProject.ID, origin.ID, crossspacekit.CreateCrossSpaceRecordLinkInput{
+	_, err = crossSpace.CreateCrossSpaceRecordLink(ctx, notificationCrossSpaceActor(admin), originProject.ID, origin.ID, crossspacecontract.CreateCrossSpaceRecordLinkInput{
 		RelationID: relation.ID, TargetProjectID: project.ID, TargetRecordID: item.ID,
 	})
 	must(t, err)
-	closeArtifact := func(projectID string, artifact workitemkit.Record) {
+	closeArtifact := func(projectID string, artifact workitemcontract.Record) {
 		t.Helper()
 		for _, status := range []string{"reviewing", "closed"} {
 			artifact, err = updateAPITestRecord(t, repo.WorkItems, ctx, admin, projectID, artifact.ID,
-				workitemkit.UpdateRecordTxInput{Revision: artifact.Revision, Status: &status})
+				workitemcontract.UpdateRecordTxInput{Revision: artifact.Revision, Status: &status})
 			must(t, err)
 		}
 	}
@@ -216,7 +216,7 @@ func TestMemberNotificationActionsUseLiveNodeAuthorizationOnPostgres(t *testing.
 
 	plan, err := repo.Planning.RecordPlan(ctx, planningActorForAPITest(t, admin), project.ID, item.ID)
 	must(t, err)
-	artifactFor := func(bindingID string) workitemkit.Record {
+	artifactFor := func(bindingID string) workitemcontract.Record {
 		t.Helper()
 		for _, row := range plan.Rows {
 			for _, generated := range row.GeneratedDeliverables {
@@ -228,12 +228,12 @@ func TestMemberNotificationActionsUseLiveNodeAuthorizationOnPostgres(t *testing.
 			}
 		}
 		t.Fatalf("missing generated deliverable %q", bindingID)
-		return workitemkit.Record{}
+		return workitemcontract.Record{}
 	}
 	closeArtifact(project.ID, artifactFor("required"))
 	current, err := repo.WorkItems.Record(ctx, workItemActorForAPITest(t, admin), project.ID, item.ID)
 	must(t, err)
-	current, err = updateAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, item.ID, workitemkit.UpdateRecordTxInput{
+	current, err = updateAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, item.ID, workitemcontract.UpdateRecordTxInput{
 		Revision: current.Revision, Values: map[string]json.RawMessage{"evidence": json.RawMessage("null")},
 	})
 	must(t, err)
@@ -251,20 +251,20 @@ func TestMemberNotificationActionsUseLiveNodeAuthorizationOnPostgres(t *testing.
 	must(t, admit(owner, submissionNode, nil, false))
 	title := "节点操作通知记录改名"
 	item, err = updateAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, item.ID,
-		workitemkit.UpdateRecordTxInput{Revision: current.Revision, Title: &title, Values: map[string]json.RawMessage{"evidence": json.RawMessage(`"管理员已补充"`)}})
+		workitemcontract.UpdateRecordTxInput{Revision: current.Revision, Title: &title, Values: map[string]json.RawMessage{"evidence": json.RawMessage(`"管理员已补充"`)}})
 	must(t, err)
 	confirm.Revision = ownerRevision()
 	_, err = repo.Nodes.ActOnRecordNode(ctx, workItemActorForAPITest(t, owner), project.ID, item.ID, "review", confirm)
 	requireDomainError(t, err, http.StatusConflict, "plan_deliverable_incomplete")
 	submissionActions(read(owner, blocked.ID))
 	closeArtifact(project.ID, artifactFor("required-task"))
-	upstream, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, originProject.ID, workitemkit.CreateWorkItemInput{TypeID: "issue", Title: "工作项结束前置"}, "")
+	upstream, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, originProject.ID, workitemcontract.CreateWorkItemInput{TypeID: "issue", Title: "工作项结束前置"}, "")
 	must(t, err)
 	current, err = repo.WorkItems.Record(ctx, workItemActorForAPITest(t, admin), project.ID, item.ID)
 	must(t, err)
 	_, err = repo.Planning.UpdateCrossProjectPlanDependency(ctx, planningActorForAPITest(t, admin), project.ID, item.ID, planning.UpdateCrossProjectPlanDependencyInput{
 		TargetID: "record:" + item.ID, Revision: notificationPlanActivityRevision(t, repo, admin, project.ID, item.ID, "record:"+item.ID), Kind: "finish_to_finish",
-		Predecessor: planningkit.CrossProjectPlanEndpoint{ProjectID: originProject.ID, RootRecordID: upstream.ID, ActivityID: "record:" + upstream.ID},
+		Predecessor: planningcontract.CrossProjectPlanEndpoint{ProjectID: originProject.ID, RootRecordID: upstream.ID, ActivityID: "record:" + upstream.ID},
 	})
 	must(t, err)
 	confirm.Revision = ownerRevision()
@@ -296,7 +296,7 @@ func TestMemberNotificationActionsUseLiveNodeAuthorizationOnPostgres(t *testing.
 		}
 		checkNotificationActionToken(t, action, seed, owner, project.ID, item.ID, active.ID)
 	}
-	if !slices.ContainsFunc(active.Content.Actions, func(action notificationkit.NotificationAction) bool { return action.Action == "confirm" }) {
+	if !slices.ContainsFunc(active.Content.Actions, func(action notificationcontract.NotificationAction) bool { return action.Action == "confirm" }) {
 		t.Fatalf("unblocked confirmation is missing: %+v", active.Content.Actions)
 	}
 	marked, err := notifications.MarkMemberNotificationRead(ctx, notificationSubject(owner), active.ID, active.MergeCount)
@@ -304,14 +304,14 @@ func TestMemberNotificationActionsUseLiveNodeAuthorizationOnPostgres(t *testing.
 	if marked.ReadAt == nil || marked.Content == nil || len(marked.Content.Actions) != 2 {
 		t.Fatalf("read response did not preserve the live CTA projection: %+v", marked)
 	}
-	index := slices.IndexFunc(active.Content.Actions, func(action notificationkit.NotificationAction) bool { return action.Action == "return" })
+	index := slices.IndexFunc(active.Content.Actions, func(action notificationcontract.NotificationAction) bool { return action.Action == "return" })
 	if index < 0 {
 		t.Fatalf("return action is missing: %+v", active.Content.Actions)
 	}
 	action := active.Content.Actions[index]
-	command := workitemkit.RecordNodeActionInput{Revision: action.Revision, Attempt: action.Attempt, Action: action.Action,
+	command := workitemcontract.RecordNodeActionInput{Revision: action.Revision, Attempt: action.Attempt, Action: action.Action,
 		TargetNodeID: action.TargetNodeID, Reason: "返工"}
-	enqueueFrom := func(actor testworld.Actor, key, token string, input workitemkit.RecordNodeActionInput) (workitemkit.RecordNodeIntentReceipt, error) {
+	enqueueFrom := func(actor testworld.Actor, key, token string, input workitemcontract.RecordNodeActionInput) (workitemcontract.RecordNodeIntentReceipt, error) {
 		return repo.WorkItems.EnqueueRecordNodeNotificationIntent(ctx, workItemActorForAPITest(t, actor), project.ID, item.ID, action.NodeID, key, token, input)
 	}
 	_, err = enqueueFrom(other, "from-notification", action.Token, command)
@@ -349,7 +349,7 @@ func TestMemberNotificationActionsUseLiveNodeAuthorizationOnPostgres(t *testing.
 	}
 }
 
-func checkNotificationActionToken(t *testing.T, action notificationkit.NotificationAction, seed []byte, actor testworld.Actor,
+func checkNotificationActionToken(t *testing.T, action notificationcontract.NotificationAction, seed []byte, actor testworld.Actor,
 	projectID, recordID, notificationID string,
 ) {
 	t.Helper()
@@ -367,19 +367,19 @@ func checkNotificationActionToken(t *testing.T, action notificationkit.Notificat
 		t.Fatal("notification token signature did not authenticate the payload")
 	}
 	var claims struct {
-		Version        int                            `json:"version"`
-		Purpose        string                         `json:"purpose"`
-		TenantID       string                         `json:"tenantId"`
-		MemberID       string                         `json:"memberId"`
-		NotificationID string                         `json:"notificationId"`
-		ProjectID      string                         `json:"projectId"`
-		WorkItemID     string                         `json:"workItemId"`
-		NodeID         string                         `json:"nodeId"`
-		Attempt        int                            `json:"attempt"`
-		Revision       workitemkit.RecordNodeRevision `json:"revision"`
-		Action         string                         `json:"action"`
-		TargetNodeID   string                         `json:"targetNodeId"`
-		Expires        int64                          `json:"exp"`
+		Version        int                                 `json:"version"`
+		Purpose        string                              `json:"purpose"`
+		TenantID       string                              `json:"tenantId"`
+		MemberID       string                              `json:"memberId"`
+		NotificationID string                              `json:"notificationId"`
+		ProjectID      string                              `json:"projectId"`
+		WorkItemID     string                              `json:"workItemId"`
+		NodeID         string                              `json:"nodeId"`
+		Attempt        int                                 `json:"attempt"`
+		Revision       workitemcontract.RecordNodeRevision `json:"revision"`
+		Action         string                              `json:"action"`
+		TargetNodeID   string                              `json:"targetNodeId"`
+		Expires        int64                               `json:"exp"`
 	}
 	must(t, json.Unmarshal(payload, &claims))
 	if claims.Version != 3 || claims.Purpose != "ones.notification.node-intent" || claims.TenantID != actor.TenantID ||

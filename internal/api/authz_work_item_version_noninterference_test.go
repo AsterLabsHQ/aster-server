@@ -7,11 +7,11 @@ import (
 	"strings"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	queryworkitem "ones.local/backend/internal/app/query/workitem"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	domainworkitem "ones.local/backend/internal/domain/workitem"
-	queryworkitem "ones.local/backend/internal/query/workitem"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/kernel/configmodel"
+	"ones.local/backend/internal/tools/testworld"
 )
 
 type recordLinkHTTPPage struct {
@@ -44,9 +44,9 @@ func TestWorkItemRevisionCoreHTTPNoninterferenceOnPostgres(t *testing.T) {
 		"revision": ownerView.Revision, "assigneeIds": []string{world.editor.MemberID},
 	}, http.StatusOK)
 	authzWorldResult(world.workItems.CreateLink(world.ctx, workItemActorForAPITest(t, world.admin), world.project.ID,
-		workitemkit.Link{RelationID: relation.ID, SourceID: second.ID, TargetID: first.ID})).require(t)
+		workitemcontract.Link{RelationID: relation.ID, SourceID: second.ID, TargetID: first.ID})).require(t)
 	authzWorldResult(world.workItems.CreateLink(world.ctx, workItemActorForAPITest(t, world.admin), world.project.ID,
-		workitemkit.Link{RelationID: relation.ID, SourceID: first.ID, TargetID: second.ID})).require(t)
+		workitemcontract.Link{RelationID: relation.ID, SourceID: first.ID, TargetID: second.ID})).require(t)
 
 	itemQuery := world.get(world.reader, itemPath)
 	recordsQuery := world.query(http.MethodGet, world.reader, "nextCursor", func(cursor string) (string, any) {

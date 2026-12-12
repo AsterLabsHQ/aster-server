@@ -6,11 +6,11 @@ import (
 	"net/http"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/identityfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/identityfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func exerciseTaskTemplateCreateConditions(t *testing.T, db *sql.DB, repo *projectfixture.World, admin testworld.Actor) {
@@ -111,10 +111,10 @@ func exerciseTaskTemplateCreateConditions(t *testing.T, db *sql.DB, repo *projec
 	assertSelectorProjection(grouped, true)
 	assertSelectorProjection(ungrouped, false)
 	assertSelectorProjection(app, false)
-	create := func(actor testworld.Actor, title, templateID string, values map[string]json.RawMessage, key string) workitemkit.Record {
+	create := func(actor testworld.Actor, title, templateID string, values map[string]json.RawMessage, key string) workitemcontract.Record {
 		t.Helper()
-		record, err := repo.WorkItems.CreateRecord(ctx, workItemActor(actor), project.ID, workitemkit.CreateWorkItemInput{
-			TypeID: "asset", Title: title, Values: values, TaskTemplate: &workitemkit.CreateRecordTaskTemplateInput{ExpectedTemplateID: &templateID},
+		record, err := repo.WorkItems.CreateRecord(ctx, workItemActor(actor), project.ID, workitemcontract.CreateWorkItemInput{
+			TypeID: "asset", Title: title, Values: values, TaskTemplate: &workitemcontract.CreateRecordTaskTemplateInput{ExpectedTemplateID: &templateID},
 		}, key)
 		must(t, err)
 		requireCreatedTaskPack(t, record, templateID, 1)
@@ -126,28 +126,28 @@ func exerciseTaskTemplateCreateConditions(t *testing.T, db *sql.DB, repo *projec
 	create(app, "应用创建角色", "character", nil, "")
 	create(ungrouped, "道具使用专属工序", "prop", map[string]json.RawMessage{"category": json.RawMessage(`"prop"`)}, "")
 	create(ungrouped, "背景使用兜底工序", "fallback", map[string]json.RawMessage{"category": json.RawMessage(`"background"`)}, "")
-	manual := workitemkit.CreateWorkItemInput{TypeID: "asset", Title: "手动覆盖条件", TaskTemplate: &workitemkit.CreateRecordTaskTemplateInput{ID: "prop"}}
+	manual := workitemcontract.CreateWorkItemInput{TypeID: "asset", Title: "手动覆盖条件", TaskTemplate: &workitemcontract.CreateRecordTaskTemplateInput{ID: "prop"}}
 	record, err := repo.WorkItems.CreateRecord(ctx, workItemActor(ungrouped), project.ID, manual, "")
 	must(t, err)
 	requireCreatedTaskPack(t, record, "prop", 1)
-	manual.Title, manual.TaskTemplate = "明确跳过全部工序", &workitemkit.CreateRecordTaskTemplateInput{Skip: true}
+	manual.Title, manual.TaskTemplate = "明确跳过全部工序", &workitemcontract.CreateRecordTaskTemplateInput{Skip: true}
 	record, err = repo.WorkItems.CreateRecord(ctx, workItemActor(grouped), project.ID, manual, "")
 	must(t, err)
 	if record.TaskTemplateApplication != nil {
 		t.Fatal("skip unexpectedly applied a task template")
 	}
 	empty := ""
-	record, err = repo.WorkItems.CreateRecord(ctx, workItemActor(grouped), project.ID, workitemkit.CreateWorkItemInput{
-		TypeID: "task", Title: "预期无自动工序", TaskTemplate: &workitemkit.CreateRecordTaskTemplateInput{ExpectedTemplateID: &empty},
+	record, err = repo.WorkItems.CreateRecord(ctx, workItemActor(grouped), project.ID, workitemcontract.CreateWorkItemInput{
+		TypeID: "task", Title: "预期无自动工序", TaskTemplate: &workitemcontract.CreateRecordTaskTemplateInput{ExpectedTemplateID: &empty},
 	}, "expect-no-pack")
 	must(t, err)
 	if record.TaskTemplateApplication != nil {
 		t.Fatal("empty expectation unexpectedly applied a task template")
 	}
-	hiddenFallback := workitemkit.CreateWorkItemInput{TypeID: "scene", Title: "跳过不可见的默认工序"}
+	hiddenFallback := workitemcontract.CreateWorkItemInput{TypeID: "scene", Title: "跳过不可见的默认工序"}
 	_, err = repo.WorkItems.CreateRecord(ctx, workItemActor(ungrouped), project.ID, hiddenFallback, "")
 	requireDomainError(t, err, http.StatusNotFound, "task_template_not_found")
-	hiddenFallback.TaskTemplate = &workitemkit.CreateRecordTaskTemplateInput{ExpectedTemplateID: &empty}
+	hiddenFallback.TaskTemplate = &workitemcontract.CreateRecordTaskTemplateInput{ExpectedTemplateID: &empty}
 	withoutPack, err := repo.WorkItems.CreateRecord(ctx, workItemActor(ungrouped), project.ID, hiddenFallback, "")
 	must(t, err)
 	if withoutPack.TaskTemplateApplication != nil {
@@ -157,7 +157,7 @@ func exerciseTaskTemplateCreateConditions(t *testing.T, db *sql.DB, repo *projec
 	_, err = repo.WorkItems.CreateRecord(ctx, workItemActor(ungrouped), project.ID, hiddenFallback, "")
 	requireDomainError(t, err, http.StatusNotFound, "task_template_not_found")
 	sceneFallbackID := "scene-fallback"
-	hiddenFallback.TaskTemplate = &workitemkit.CreateRecordTaskTemplateInput{ExpectedTemplateID: &sceneFallbackID}
+	hiddenFallback.TaskTemplate = &workitemcontract.CreateRecordTaskTemplateInput{ExpectedTemplateID: &sceneFallbackID}
 	visibleFallback, err := repo.WorkItems.CreateRecord(ctx, workItemActor(grouped), project.ID, hiddenFallback, "")
 	must(t, err)
 	requireCreatedTaskPack(t, visibleFallback, sceneFallbackID, 1)
@@ -167,7 +167,7 @@ func exerciseTaskTemplateCreateConditions(t *testing.T, db *sql.DB, repo *projec
 	must(t, err)
 	assertSelectorProjection(grouped, false)
 	expected := "secret"
-	request := workitemkit.CreateWorkItemInput{TypeID: "asset", Title: "按授权默认生成", TaskTemplate: &workitemkit.CreateRecordTaskTemplateInput{ExpectedTemplateID: &expected}}
+	request := workitemcontract.CreateWorkItemInput{TypeID: "asset", Title: "按授权默认生成", TaskTemplate: &workitemcontract.CreateRecordTaskTemplateInput{ExpectedTemplateID: &expected}}
 	replayed, err := repo.WorkItems.CreateRecord(ctx, workItemActor(grouped), project.ID, request, "secret-conditioned")
 	must(t, err)
 	if replayed.ID != secret.ID || replayed.TaskTemplateApplication != nil || replayed.Values["clearance"] != nil {

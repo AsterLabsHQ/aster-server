@@ -9,15 +9,15 @@ import (
 	"strings"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/definitioncontract"
+	"ones.local/backend/internal/contracts/viewscontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/identity"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/metricsfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/viewskit"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/metricsfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestPanoramaMetricsOnPostgres(t *testing.T) {
@@ -38,7 +38,7 @@ func TestPanoramaMetricsOnPostgres(t *testing.T) {
 		Name: "指标维护组", MemberIDs: []string{editor.MemberID},
 	})
 	must(t, err)
-	newProject := func(prefix string) definitionkit.Project {
+	newProject := func(prefix string) definitioncontract.Project {
 		t.Helper()
 		space, err := repo.Definition.CreateSpace(ctx, definitionActorForAPITest(t, owner), prefix+"配置空间")
 		must(t, err)
@@ -68,7 +68,7 @@ func TestPanoramaMetricsOnPostgres(t *testing.T) {
 		return project
 	}
 	first, second := newProject("first"), newProject("second")
-	makeRecord := func(project definitionkit.Project, title, phase, amount string, included bool) viewskit.PanoramaViewRecordRef {
+	makeRecord := func(project definitioncontract.Project, title, phase, amount string, included bool) viewscontract.PanoramaViewRecordRef {
 		t.Helper()
 		include, err := json.Marshal(included)
 		must(t, err)
@@ -76,9 +76,9 @@ func TestPanoramaMetricsOnPostgres(t *testing.T) {
 		if amount != "" {
 			values["amount"] = json.RawMessage(amount)
 		}
-		item, err := createAPITestRecord(t, repo.WorkItems, ctx, owner, project.ID, workitemkit.CreateWorkItemInput{TypeID: "work", Title: title, Values: values}, "")
+		item, err := createAPITestRecord(t, repo.WorkItems, ctx, owner, project.ID, workitemcontract.CreateWorkItemInput{TypeID: "work", Title: title, Values: values}, "")
 		must(t, err)
-		return viewskit.PanoramaViewRecordRef{ProjectID: project.ID, RecordID: item.ID}
+		return viewscontract.PanoramaViewRecordRef{ProjectID: project.ID, RecordID: item.ID}
 	}
 	large := makeRecord(first, "Release first", "pending", "9007199254740993", true)
 	negative := makeRecord(first, "Release second", "done", "-2.5", true)
@@ -86,48 +86,48 @@ func TestPanoramaMetricsOnPostgres(t *testing.T) {
 	unfilled := makeRecord(second, "Release fourth", "done", "", true)
 	filtered := makeRecord(second, "Release excluded by source", "pending", "1000", false)
 	makeRecord(first, "Release excluded by fixed scope", "pending", "2000", true)
-	privateRef := func(title string, assignees ...string) viewskit.PanoramaViewRecordRef {
+	privateRef := func(title string, assignees ...string) viewscontract.PanoramaViewRecordRef {
 		t.Helper()
-		item, err := createAPITestRecord(t, repo.WorkItems, ctx, owner, first.ID, workitemkit.CreateWorkItemInput{TypeID: "private", Title: title, AssigneeIDs: assignees}, "")
+		item, err := createAPITestRecord(t, repo.WorkItems, ctx, owner, first.ID, workitemcontract.CreateWorkItemInput{TypeID: "private", Title: title, AssigneeIDs: assignees}, "")
 		must(t, err)
-		return viewskit.PanoramaViewRecordRef{ProjectID: first.ID, RecordID: item.ID}
+		return viewscontract.PanoramaViewRecordRef{ProjectID: first.ID, RecordID: item.ID}
 	}
 	readable := privateRef("Release readable for named reader", reader.MemberID)
 	hidden := privateRef("Release private for owner")
-	selected := []viewskit.PanoramaViewRecordRef{large, negative, small, unfilled, filtered, readable, hidden}
-	column := func(id, label, field string, projects ...definitionkit.Project) viewskit.PanoramaViewColumn {
-		result := viewskit.PanoramaViewColumn{ID: id, Name: label}
+	selected := []viewscontract.PanoramaViewRecordRef{large, negative, small, unfilled, filtered, readable, hidden}
+	column := func(id, label, field string, projects ...definitioncontract.Project) viewscontract.PanoramaViewColumn {
+		result := viewscontract.PanoramaViewColumn{ID: id, Name: label}
 		for _, project := range projects {
-			result.Mappings = append(result.Mappings, viewskit.PanoramaViewColumnMapping{ProjectID: project.ID, TypeID: "work", FieldID: field})
+			result.Mappings = append(result.Mappings, viewscontract.PanoramaViewColumnMapping{ProjectID: project.ID, TypeID: "work", FieldID: field})
 		}
 		return result
 	}
-	view, err := repo.Views.CreatePanoramaView(ctx, viewFixtureActor(t, owner), viewskit.PanoramaViewInput{
+	view, err := repo.Views.CreatePanoramaView(ctx, viewFixtureActor(t, owner), viewscontract.PanoramaViewInput{
 		Name: "发布评审指标", SpaceID: home.ID, Visibility: "shared", Scope: "fixed", Records: &selected,
-		Access: &viewskit.ViewAccessSettings{Mode: "restricted", Grants: []viewskit.ViewAccessGrant{{MemberID: reader.MemberID, Role: "viewer"}},
-			GroupGrants: []viewskit.ViewAccessGroupGrant{{GroupID: team.ID, Role: "collaborator"}}},
-		Sources: []viewskit.PanoramaViewSource{
+		Access: &viewscontract.ViewAccessSettings{Mode: "restricted", Grants: []viewscontract.ViewAccessGrant{{MemberID: reader.MemberID, Role: "viewer"}},
+			GroupGrants: []viewscontract.ViewAccessGroupGrant{{GroupID: team.ID, Role: "collaborator"}}},
+		Sources: []viewscontract.PanoramaViewSource{
 			{ProjectID: first.ID, TypeID: "work"}, {ProjectID: first.ID, TypeID: "private"},
-			{ProjectID: second.ID, TypeID: "work", Filter: &viewskit.RecordQueryFilter{FieldID: "included", Operator: "eq", Value: json.RawMessage("true")}},
+			{ProjectID: second.ID, TypeID: "work", Filter: &viewscontract.RecordQueryFilter{FieldID: "included", Operator: "eq", Value: json.RawMessage("true")}},
 		},
-		Columns: []viewskit.PanoramaViewColumn{
+		Columns: []viewscontract.PanoramaViewColumn{
 			column("effort", "估算投入", "amount", first, second), column("phase", "阶段", "phase", first, second),
 			column("restricted", "保密", "secret", first, second), column("second-effort", "第二来源投入", "amount", second),
 		},
-		DefaultOperations: &viewskit.PanoramaViewOperations{Filter: &viewskit.RecordQueryFilter{FieldID: "phase", Operator: "eq", Value: json.RawMessage(`"完成"`)}},
+		DefaultOperations: &viewscontract.PanoramaViewOperations{Filter: &viewscontract.RecordQueryFilter{FieldID: "phase", Operator: "eq", Value: json.RawMessage(`"完成"`)}},
 	})
 	must(t, err)
-	measure := func(id, operation, columnID string) viewskit.PanoramaMetricMeasure {
-		return viewskit.PanoramaMetricMeasure{ID: id, Operation: operation, ColumnID: columnID}
+	measure := func(id, operation, columnID string) viewscontract.PanoramaMetricMeasure {
+		return viewscontract.PanoramaMetricMeasure{ID: id, Operation: operation, ColumnID: columnID}
 	}
-	input := viewskit.PanoramaMetricQueryInput{
-		Search: "Release", Dimension: &viewskit.PanoramaMetricDimension{Kind: "column", ColumnID: "phase"},
-		Measures: []viewskit.PanoramaMetricMeasure{
+	input := viewscontract.PanoramaMetricQueryInput{
+		Search: "Release", Dimension: &viewscontract.PanoramaMetricDimension{Kind: "column", ColumnID: "phase"},
+		Measures: []viewscontract.PanoramaMetricMeasure{
 			measure("count", "count", ""), measure("sum", "sum", "effort"), measure("avg", "avg", "effort"),
 			measure("min", "min", "effort"), measure("max", "max", "effort"),
 		},
 	}
-	query := func(actor testworld.Actor, in viewskit.PanoramaMetricQueryInput) metricsfixture.PanoramaMetricResult {
+	query := func(actor testworld.Actor, in viewscontract.PanoramaMetricQueryInput) metricsfixture.PanoramaMetricResult {
 		t.Helper()
 		result, err := repo.Metrics.QueryPanoramaMetrics(ctx, viewFixtureMetricCaller(t, actor), view.ID, in)
 		must(t, err)
@@ -174,14 +174,14 @@ func TestPanoramaMetricsOnPostgres(t *testing.T) {
 	value(done, "avg", "-2.5")
 	value(nilBucket, "count", "1")
 	projectQuery := input
-	projectQuery.Dimension = &viewskit.PanoramaMetricDimension{Kind: "project"}
+	projectQuery.Dimension = &viewscontract.PanoramaMetricDimension{Kind: "project"}
 	projects := query(reader, projectQuery)
 	if len(projects.Buckets) != 2 || key(projects, first.ID).RowCount != 3 || key(projects, second.ID).RowCount != 2 {
 		t.Fatalf("project dimension altered record authorization: %+v", projects)
 	}
 	filteredQuery := input
 	filteredQuery.Dimension = nil
-	filteredQuery.Filter = &viewskit.RecordQueryFilter{FieldID: "phase", Operator: "eq", Value: json.RawMessage(`"完成"`)}
+	filteredQuery.Filter = &viewscontract.RecordQueryFilter{FieldID: "phase", Operator: "eq", Value: json.RawMessage(`"完成"`)}
 	filteredResult := query(reader, filteredQuery)
 	if len(filteredResult.Buckets) != 1 || filteredResult.Buckets[0].Key != nil || filteredResult.Buckets[0].RowCount != 2 {
 		t.Fatalf("chart filter or grand total scope is incorrect: %+v", filteredResult)
@@ -193,7 +193,7 @@ func TestPanoramaMetricsOnPostgres(t *testing.T) {
 	}
 	value(empty.Buckets[0], "count", "0")
 	invalid := input
-	invalid.Measures = []viewskit.PanoramaMetricMeasure{measure("private", "sum", "restricted")}
+	invalid.Measures = []viewscontract.PanoramaMetricMeasure{measure("private", "sum", "restricted")}
 	_, err = repo.Metrics.QueryPanoramaMetrics(ctx, viewFixtureMetricCaller(t, owner), view.ID, invalid)
 	requireViewStatus(t, err, http.StatusBadRequest)
 	_, err = repo.Metrics.QueryPanoramaMetrics(ctx, viewFixtureMetricCaller(t, outsider), view.ID, input)
@@ -205,21 +205,21 @@ func TestPanoramaMetricsOnPostgres(t *testing.T) {
 	})
 	t.Run("derived metrics and contributing records", func(t *testing.T) {
 		exercisePanoramaDerivedMetrics(t, repo, owner, reader, view,
-			[2]viewskit.PanoramaViewRecordRef{large, small}, [2]viewskit.PanoramaViewRecordRef{negative, unfilled}, readable)
+			[2]viewscontract.PanoramaViewRecordRef{large, small}, [2]viewscontract.PanoramaViewRecordRef{negative, unfilled}, readable)
 	})
 
-	chartInput := viewskit.MetricChartInput{Display: viewskit.MetricChartDisplay{Type: "table"}, Name: "分阶段估算", Query: input}
+	chartInput := viewscontract.MetricChartInput{Display: viewscontract.MetricChartDisplay{Type: "table"}, Name: "分阶段估算", Query: input}
 	_, err = repo.Views.CreatePanoramaMetricChart(ctx, viewFixtureActor(t, reader), view.ID, chartInput)
 	requireViewStatus(t, err, http.StatusForbidden)
 	chart, err := repo.Views.CreatePanoramaMetricChart(ctx, viewFixtureActor(t, editor), view.ID, chartInput)
 	must(t, err)
 	if !chart.Available || chart.Revision != 1 || chart.Query == nil || chart.Display == nil || chart.Display.Type != "table" ||
-		chart.Owner != (viewskit.MetricChartOwner{Kind: "panorama_view", ID: view.ID}) || !viewskit.ValidMetricChartID(chart.ID) {
+		chart.Owner != (viewscontract.MetricChartOwner{Kind: "panorama_view", ID: view.ID}) || !viewscontract.ValidMetricChartID(chart.ID) {
 		t.Fatalf("unexpected saved metric chart: %+v", chart)
 	}
 	list, err := repo.Views.PanoramaMetricCharts(ctx, viewFixtureActor(t, reader), view.ID)
 	must(t, err)
-	position := slices.IndexFunc(list, func(candidate viewskit.MetricChart) bool { return candidate.ID == chart.ID })
+	position := slices.IndexFunc(list, func(candidate viewscontract.MetricChart) bool { return candidate.ID == chart.ID })
 	if position < 0 || list[position].Owner != chart.Owner || !list[position].Available || list[position].Query != nil ||
 		list[position].Display == nil || list[position].Display.Type != "table" {
 		t.Fatalf("authorized viewer could not list saved metrics: %+v", list)
@@ -230,7 +230,7 @@ func TestPanoramaMetricsOnPostgres(t *testing.T) {
 		t.Fatalf("saved metric response lost either source revision: %+v", saved)
 	}
 	value(key(saved, "待处理"), "sum", "9007199254740993.25")
-	chartInput.Revision, chartInput.Display = chart.Revision, viewskit.MetricChartDisplay{Type: "bar", ShowValues: true}
+	chartInput.Revision, chartInput.Display = chart.Revision, viewscontract.MetricChartDisplay{Type: "bar", ShowValues: true}
 	_, err = db.ExecContext(ctx, `ALTER TABLE space_event_outbox ADD CONSTRAINT test_panorama_metrics_outbox_rollback
 		CHECK(event_type <> 'space.metric_chart_updated') NOT VALID`)
 	must(t, err)
@@ -256,8 +256,8 @@ func TestPanoramaMetricsOnPostgres(t *testing.T) {
 	if viewAgain.Revision != view.Revision {
 		t.Fatalf("editing a chart changed the underlying view revision: %+v", viewAgain)
 	}
-	secondOnly := viewskit.MetricChartInput{Display: viewskit.MetricChartDisplay{Type: "table"}, Name: "第二来源投入", Query: viewskit.PanoramaMetricQueryInput{
-		Measures: []viewskit.PanoramaMetricMeasure{measure("sum", "sum", "second-effort")},
+	secondOnly := viewscontract.MetricChartInput{Display: viewscontract.MetricChartDisplay{Type: "table"}, Name: "第二来源投入", Query: viewscontract.PanoramaMetricQueryInput{
+		Measures: []viewscontract.PanoramaMetricMeasure{measure("sum", "sum", "second-effort")},
 	}}
 	chart2, err := repo.Views.CreatePanoramaMetricChart(ctx, viewFixtureActor(t, owner), view.ID, secondOnly)
 	must(t, err)
@@ -291,7 +291,7 @@ func TestPanoramaMetricsOnPostgres(t *testing.T) {
 		strings.Contains(payloads, "Release") || strings.Contains(payloads, "phase") {
 		t.Fatalf("metric chart events missing or leaked saved criteria: %d %s", entries, payloads)
 	}
-	audit, err := repo.Definition.SpaceAudit(ctx, definitionActorForAPITest(t, owner), home.ID, definitionkit.SpaceAuditQuery{EventType: "space.metric_chart_updated"})
+	audit, err := repo.Definition.SpaceAudit(ctx, definitionActorForAPITest(t, owner), home.ID, definitioncontract.SpaceAuditQuery{EventType: "space.metric_chart_updated"})
 	must(t, err)
 	if len(audit.Items) != 1 || audit.Items[0].Resource == nil || audit.Items[0].Resource.ID != chart.ID {
 		t.Fatalf("shared chart update was not recorded in the space audit: %+v", audit)
@@ -311,13 +311,13 @@ func TestPanoramaMetricsOnPostgres(t *testing.T) {
 	_, err = repo.Views.CreatePanoramaMetricChart(ctx, viewFixtureActor(t, editor), view.ID, secondOnly)
 	requireDomainError(t, err, http.StatusNotFound, "panorama_view_not_found")
 
-	capacity, err := repo.Views.CreatePanoramaView(ctx, viewFixtureActor(t, owner), viewskit.PanoramaViewInput{SpaceID: home.ID, Visibility: "private", Name: "分组边界",
-		Sources: []viewskit.PanoramaViewSource{{ProjectID: first.ID, TypeID: "work"}},
-		Columns: []viewskit.PanoramaViewColumn{column("effort", "估算投入", "amount", first)},
+	capacity, err := repo.Views.CreatePanoramaView(ctx, viewFixtureActor(t, owner), viewscontract.PanoramaViewInput{SpaceID: home.ID, Visibility: "private", Name: "分组边界",
+		Sources: []viewscontract.PanoramaViewSource{{ProjectID: first.ID, TypeID: "work"}},
+		Columns: []viewscontract.PanoramaViewColumn{column("effort", "估算投入", "amount", first)},
 	})
 	must(t, err)
-	capacityInput := viewskit.PanoramaMetricQueryInput{Search: "Metric bucket fixture", Dimension: &viewskit.PanoramaMetricDimension{Kind: "column", ColumnID: "effort"},
-		Measures: []viewskit.PanoramaMetricMeasure{measure("count", "count", "")}}
+	capacityInput := viewscontract.PanoramaMetricQueryInput{Search: "Metric bucket fixture", Dimension: &viewscontract.PanoramaMetricDimension{Kind: "column", ColumnID: "effort"},
+		Measures: []viewscontract.PanoramaMetricMeasure{measure("count", "count", "")}}
 	for i := range 200 {
 		makeRecord(first, "Metric bucket fixture", "pending", strconv.Itoa(i), true)
 	}
@@ -334,7 +334,7 @@ func TestPanoramaMetricsOnPostgres(t *testing.T) {
 	_, err = repo.Metrics.QueryPanoramaMetrics(ctx, viewFixtureMetricCaller(t, owner), capacity.ID, capacityInput)
 	requireDomainError(t, err, http.StatusBadRequest, "panorama_metric_key_limit")
 	capacityInput.Dimension = nil
-	capacityInput.Measures = []viewskit.PanoramaMetricMeasure{measure("sum", "sum", "effort")}
+	capacityInput.Measures = []viewscontract.PanoramaMetricMeasure{measure("sum", "sum", "effort")}
 	_, err = repo.Metrics.QueryPanoramaMetrics(ctx, viewFixtureMetricCaller(t, owner), capacity.ID, capacityInput)
 	requireDomainError(t, err, http.StatusBadRequest, "panorama_metric_value_limit")
 }

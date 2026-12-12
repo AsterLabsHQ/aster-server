@@ -5,7 +5,7 @@ import (
 	"maps"
 	"slices"
 
-	"ones.local/backend/internal/definitionkit/configengine"
+	"ones.local/backend/internal/kernel/configengine"
 )
 
 func projectDefinitionImpact(ctx context.Context, scope configScope, previous, proposed ProjectDefinition) (

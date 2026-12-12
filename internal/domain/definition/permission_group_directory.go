@@ -6,7 +6,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"ones.local/backend/internal/identitycontract"
+	"ones.local/backend/internal/contracts/identitycontract"
 )
 
 type OrganizationDepartmentOption struct {

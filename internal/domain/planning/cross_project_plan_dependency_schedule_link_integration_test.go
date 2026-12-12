@@ -4,13 +4,13 @@ import (
 	"net/http"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/planning"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestCrossProjectPlanDependencyScheduleLinkOnPostgres(t *testing.T) {
@@ -19,13 +19,13 @@ func TestCrossProjectPlanDependencyScheduleLinkOnPostgres(t *testing.T) {
 	repo := projectfixture.New(db)
 	actor := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID}
 
-	createTask := func(name string) (string, workitemkit.Record) {
+	createTask := func(name string) (string, workitemcontract.Record) {
 		t.Helper()
 		space, err := repo.Definition.CreateSpace(ctx, definitionActorForTest(actor), name)
 		must(t, err)
 		project, err := repo.Definition.CreateProject(ctx, definitionActorForTest(actor), configmodel.CreateProjectInput{Name: name, SpaceID: space.ID, TemplateID: "software"})
 		must(t, err)
-		task, err := repo.WorkItems.CreateRecord(ctx, workItemActor(actor), project.ID, workitemkit.CreateWorkItemInput{TypeID: "task", Title: name}, "")
+		task, err := repo.WorkItems.CreateRecord(ctx, workItemActor(actor), project.ID, workitemcontract.CreateWorkItemInput{TypeID: "task", Title: name}, "")
 		must(t, err)
 		return project.ID, task
 	}
@@ -48,8 +48,8 @@ func TestCrossProjectPlanDependencyScheduleLinkOnPostgres(t *testing.T) {
 			}
 		}
 	}
-	changeStatus := func(projectID string, task workitemkit.Record, status string) (workitemkit.Record, error) {
-		return repo.WorkItems.UpdateRecord(ctx, workItemActor(actor), projectID, task.ID, workitemkit.UpdateRecordTxInput{Revision: task.Revision, Status: &status})
+	changeStatus := func(projectID string, task workitemcontract.Record, status string) (workitemcontract.Record, error) {
+		return repo.WorkItems.UpdateRecord(ctx, workItemActor(actor), projectID, task.ID, workitemcontract.UpdateRecordTxInput{Revision: task.Revision, Status: &status})
 	}
 
 	added, err := patch(input)

@@ -7,14 +7,14 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/identityfixture"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/testworld/workitemqueryfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/identityfixture"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
+	"ones.local/backend/internal/tools/testworld/workitemqueryfixture"
 )
 
 func TestOrganizationPermissionGroupsOnPostgres(t *testing.T) {
@@ -136,9 +136,9 @@ func TestOrganizationPermissionGroupsOnPostgres(t *testing.T) {
 		_, err := repo.Definition.SetProjectMember(ctx, definitionActorForTest(owner), project.ID, subject.MemberID, "editor")
 		must(t, err)
 	}
-	create := func(kind string, values map[string]json.RawMessage) workitemkit.Record {
+	create := func(kind string, values map[string]json.RawMessage) workitemcontract.Record {
 		t.Helper()
-		row, err := repo.WorkItems.CreateRecord(ctx, workItemActor(owner), project.ID, workitemkit.CreateWorkItemInput{Title: kind, TypeID: kind, Values: values}, "")
+		row, err := repo.WorkItems.CreateRecord(ctx, workItemActor(owner), project.ID, workitemcontract.CreateWorkItemInput{Title: kind, TypeID: kind, Values: values}, "")
 		must(t, err)
 		return row
 	}
@@ -151,7 +151,7 @@ func TestOrganizationPermissionGroupsOnPostgres(t *testing.T) {
 		t.Helper()
 		page, err := repo.WorkItemQuery.QueryRecords(ctx, workItemQueryCaller(actor), project.ID, workitemqueryfixture.RecordQueryInput{})
 		must(t, err)
-		for _, row := range []workitemkit.Record{restricted, conditional, global} {
+		for _, row := range []workitemcontract.Record{restricted, conditional, global} {
 			want := localAllowed
 			if row.ID == global.ID {
 				want = globalAllowed
@@ -179,7 +179,7 @@ func TestOrganizationPermissionGroupsOnPostgres(t *testing.T) {
 	requireStatus(t, err, http.StatusNotFound)
 
 	values := map[string]json.RawMessage{"private": json.RawMessage(`"继承授权可以写"`)}
-	fieldRow, err = repo.WorkItems.UpdateRecord(ctx, workItemActor(inherited), project.ID, fieldRow.ID, workitemkit.UpdateRecordTxInput{Revision: fieldRow.Revision, Values: values})
+	fieldRow, err = repo.WorkItems.UpdateRecord(ctx, workItemActor(inherited), project.ID, fieldRow.ID, workitemcontract.UpdateRecordTxInput{Revision: fieldRow.Revision, Values: values})
 	must(t, err)
 	_, err = repo.WorkItems.SetRecordArchived(ctx, workItemActor(inherited), project.ID, archiveRow.ID, lifecycleFixtureRevision(t, repo, inherited, project.ID, archiveRow.ID), true)
 	requireDomainError(t, err, http.StatusForbidden, "record_lifecycle_topology_authority_required")
@@ -215,7 +215,7 @@ func TestOrganizationPermissionGroupsOnPostgres(t *testing.T) {
 	}
 	assertAccess(inherited, false, false)
 	assertAccess(explicit, true, false)
-	_, err = repo.WorkItems.UpdateRecord(ctx, workItemActor(inherited), project.ID, fieldRow.ID, workitemkit.UpdateRecordTxInput{Revision: fieldRow.Revision, Values: values})
+	_, err = repo.WorkItems.UpdateRecord(ctx, workItemActor(inherited), project.ID, fieldRow.ID, workitemcontract.UpdateRecordTxInput{Revision: fieldRow.Revision, Values: values})
 	requireStatus(t, err, http.StatusForbidden)
 	_, err = repo.WorkItems.SetRecordArchived(ctx, workItemActor(inherited), project.ID, archived.ID, lifecycleFixtureRevision(t, repo, inherited, project.ID, archived.ID), true)
 	requireDomainError(t, err, http.StatusForbidden, "record_action_forbidden")

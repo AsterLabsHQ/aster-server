@@ -9,16 +9,16 @@ import (
 	"slices"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	queryworkitem "ones.local/backend/internal/app/query/workitem"
+	"ones.local/backend/internal/contracts/viewscontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/identity"
 	"ones.local/backend/internal/domain/openplatform"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	queryworkitem "ones.local/backend/internal/query/workitem"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/openplatformfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/viewskit"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/openplatformfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestRecordExportOnPostgres(t *testing.T) {
@@ -49,20 +49,20 @@ func TestRecordExportOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = repo.Definition.SetProjectMember(ctx, definitionActorForAPITest(t, admin), project.ID, viewer.MemberID, "viewer")
 	must(t, err)
-	create := func(input workitemkit.CreateWorkItemInput) workitemkit.Record {
+	create := func(input workitemcontract.CreateWorkItemInput) workitemcontract.Record {
 		t.Helper()
 		record, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, input, "")
 		must(t, err)
 		return record
 	}
-	review := create(workitemkit.CreateWorkItemInput{TypeID: "bug", Title: "=FORMULA()", RoleAssignments: map[string][]string{"qa": {editor.MemberID}},
-		Schedule: &workitemkit.Schedule{StartDate: "2025-02-01", DueDate: "2025-02-04"},
+	review := create(workitemcontract.CreateWorkItemInput{TypeID: "bug", Title: "=FORMULA()", RoleAssignments: map[string][]string{"qa": {editor.MemberID}},
+		Schedule: &workitemcontract.Schedule{StartDate: "2025-02-01", DueDate: "2025-02-04"},
 		Values:   map[string]json.RawMessage{"evidence": json.RawMessage(`"\t@first,\nsecond"`), "export-score": json.RawMessage(`-9007199254740993.3`)}})
-	assigned := create(workitemkit.CreateWorkItemInput{TypeID: "bug", Title: "指派成员", AssigneeIDs: []string{editor.MemberID},
+	assigned := create(workitemcontract.CreateWorkItemInput{TypeID: "bug", Title: "指派成员", AssigneeIDs: []string{editor.MemberID},
 		Values: map[string]json.RawMessage{"evidence": json.RawMessage(`"不可出现在导出"`)}})
-	denied := create(workitemkit.CreateWorkItemInput{TypeID: "bug", Title: "可见但未授权导出"})
-	hidden := create(workitemkit.CreateWorkItemInput{TypeID: "requirement", Title: "非参与成员不可见"})
-	archived := create(workitemkit.CreateWorkItemInput{TypeID: "bug", Title: "已归档", AssigneeIDs: []string{editor.MemberID}})
+	denied := create(workitemcontract.CreateWorkItemInput{TypeID: "bug", Title: "可见但未授权导出"})
+	hidden := create(workitemcontract.CreateWorkItemInput{TypeID: "requirement", Title: "非参与成员不可见"})
+	archived := create(workitemcontract.CreateWorkItemInput{TypeID: "bug", Title: "已归档", AssigneeIDs: []string{editor.MemberID}})
 	_, err = repo.WorkItems.SetRecordArchived(ctx, workItemActorForAPITest(t, admin), project.ID, archived.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, archived.ID), true)
 	must(t, err)
 	parse := func(result queryworkitem.RecordExportResult) [][]string {
@@ -86,7 +86,7 @@ func TestRecordExportOnPostgres(t *testing.T) {
 	if rows[2][0] != review.ID || rows[2][1] != "'=FORMULA()" || rows[2][2] != "'\t@first,\nsecond" || rows[2][3] != "-9007199254740993.3" {
 		t.Fatalf("formula text, line breaks, or numeric precision were not exported safely: %q", rows[2])
 	}
-	var schedule workitemkit.Schedule
+	var schedule workitemcontract.Schedule
 	must(t, json.Unmarshal([]byte(rows[2][4]), &schedule))
 	if schedule.StartDate != "2025-02-01" || schedule.DueDate != "2025-02-04" {
 		t.Fatalf("unexpected schedule cell: %+v", schedule)
@@ -112,7 +112,7 @@ func TestRecordExportOnPostgres(t *testing.T) {
 			t.Fatalf("permitted subset disclosed an unavailable record: %+v", permitted)
 		}
 	}
-	view, err := repo.Views.CreateView(ctx, viewFixtureActor(t, admin), project.ID, viewskit.ViewInput{Name: "需导出的缺陷", TypeID: "bug", Visibility: "shared", Search: "FORMULA", Mode: "list"})
+	view, err := repo.Views.CreateView(ctx, viewFixtureActor(t, admin), project.ID, viewscontract.ViewInput{Name: "需导出的缺陷", TypeID: "bug", Visibility: "shared", Search: "FORMULA", Mode: "list"})
 	must(t, err)
 	result, err = repo.WorkItemQuery.ExportRecords(ctx, viewFixtureWorkItemCaller(t, editor), project.ID, queryworkitem.RecordExportInput{Query: &queryworkitem.RecordQueryInput{ViewID: view.ID}})
 	must(t, err)

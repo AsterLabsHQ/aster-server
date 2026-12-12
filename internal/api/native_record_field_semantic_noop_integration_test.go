@@ -4,11 +4,11 @@ import (
 	"encoding/json"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestUnchangedStructuredFieldsNoOpPatchOnPostgres(t *testing.T) {
@@ -40,7 +40,7 @@ func TestUnchangedStructuredFieldsNoOpPatchOnPostgres(t *testing.T) {
 	}, release)
 	must(t, err)
 
-	created, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemkit.CreateWorkItemInput{
+	created, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemcontract.CreateWorkItemInput{
 		TypeID: draft.Types[0].ID,
 		Title:  "多值字段原样提交验证",
 		Values: map[string]json.RawMessage{
@@ -57,7 +57,7 @@ func TestUnchangedStructuredFieldsNoOpPatchOnPostgres(t *testing.T) {
 		admin.TenantID, project.ID, created.ID).Scan(&beforeEvents))
 
 	// Submit compact JSON matching PG jsonb semantically.
-	updated, err := updateAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, created.ID, workitemkit.UpdateRecordTxInput{
+	updated, err := updateAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, created.ID, workitemcontract.UpdateRecordTxInput{
 		Revision: created.Revision,
 		Values: map[string]json.RawMessage{
 			"window":  json.RawMessage(`{"startDate":"2026-12-01","endDate":"2026-12-10"}`),

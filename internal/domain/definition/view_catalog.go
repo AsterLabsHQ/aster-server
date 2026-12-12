@@ -5,9 +5,9 @@ import (
 	"database/sql"
 	"slices"
 
-	"ones.local/backend/internal/authz"
-	"ones.local/backend/internal/definitionkit/configengine"
-	"ones.local/backend/internal/viewskit"
+	"ones.local/backend/internal/contracts/viewscontract"
+	"ones.local/backend/internal/kernel/authz"
+	"ones.local/backend/internal/kernel/configengine"
 )
 
 // AuthorizeDetailMetricSnapshotTx locks project configuration authority for
@@ -19,9 +19,9 @@ func AuthorizeDetailMetricSnapshotTx(ctx context.Context, tx *sql.Tx, subject au
 
 // ReadProjectViewCatalogTx loads the definition and current view catalog in
 // the caller's transaction. Historical criteria match statuses used by items.
-func ReadProjectViewCatalogTx(ctx context.Context, tx *sql.Tx, tenantID, projectID string, views []viewskit.SavedView) (configengine.ViewCatalog, error) {
+func ReadProjectViewCatalogTx(ctx context.Context, tx *sql.Tx, tenantID, projectID string, views []viewscontract.SavedView) (configengine.ViewCatalog, error) {
 	var kinds map[string]Type
-	if slices.ContainsFunc(views, func(view viewskit.SavedView) bool { return view.TypeID != "" }) {
+	if slices.ContainsFunc(views, func(view viewscontract.SavedView) bool { return view.TypeID != "" }) {
 		types, err := loadProjectTypes(ctx, tx, tenantID, projectID)
 		if err != nil {
 			return configengine.ViewCatalog{}, err

@@ -5,11 +5,11 @@ import (
 	"errors"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/viewscontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/viewskit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestProjectDetailMetricChartRegistryOnPostgres(t *testing.T) {
@@ -22,8 +22,8 @@ func TestProjectDetailMetricChartRegistryOnPostgres(t *testing.T) {
 	const anchorTypeID = "parent"
 	chart := configmodel.ProjectDetailMetricChart{Key: "children", Name: "直属子项数量",
 		Source:  configmodel.ProjectDetailMetricSource{Kind: "hierarchy_children"},
-		Query:   viewskit.PanoramaMetricQueryInput{Measures: []viewskit.PanoramaMetricMeasure{{ID: "total", Operation: "count"}}},
-		Display: viewskit.MetricChartDisplay{Type: "table"}}
+		Query:   viewscontract.PanoramaMetricQueryInput{Measures: []viewscontract.PanoramaMetricMeasure{{ID: "total", Operation: "count"}}},
+		Display: viewscontract.MetricChartDisplay{Type: "table"}}
 	definition := configmodel.ProjectDefinition{Revision: 1, Types: []configmodel.ProjectWorkItemType{{ID: anchorTypeID, Key: anchorTypeID,
 		Name: "父工作项", DetailMetricCharts: []configmodel.ProjectDetailMetricChart{chart}}}}
 	version := publishViewFixtureTemplate(t, repo, admin, space.ID, definition)
@@ -41,12 +41,12 @@ func TestProjectDetailMetricChartRegistryOnPostgres(t *testing.T) {
 		return id
 	}
 	created := chartID(project.ID, chart.Key)
-	if !viewskit.ValidMetricChartID(created) {
+	if !viewscontract.ValidMetricChartID(created) {
 		t.Fatalf("initial definition did not allocate a UUIDv7 chart identity: %q", created)
 	}
 	other, err := createViewFixtureProjectFromTemplate(ctx, repo, definitionActorForAPITest(t, admin), configmodel.CreateProjectInput{Name: "同模板的独立项目", SpaceID: space.ID}, version)
 	must(t, err)
-	if separate := chartID(other.ID, chart.Key); !viewskit.ValidMetricChartID(separate) || separate == created {
+	if separate := chartID(other.ID, chart.Key); !viewscontract.ValidMetricChartID(separate) || separate == created {
 		t.Fatalf("chart identity was shared across projects: %q / %q", created, separate)
 	}
 
@@ -89,7 +89,7 @@ func TestProjectDetailMetricChartRegistryOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = repo.Definition.PublishProjectDefinitionDraft(ctx, definitionActorForAPITest(t, admin), project.ID, publish)
 	must(t, err)
-	if got := chartID(project.ID, pending.Key); !viewskit.ValidMetricChartID(got) {
+	if got := chartID(project.ID, pending.Key); !viewscontract.ValidMetricChartID(got) {
 		t.Fatalf("successful publication did not allocate the added chart identity: %q", got)
 	}
 }

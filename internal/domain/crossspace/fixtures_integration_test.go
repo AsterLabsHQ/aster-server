@@ -8,23 +8,23 @@ import (
 	"slices"
 	"testing"
 
-	"ones.local/backend/internal/authz"
-	"ones.local/backend/internal/crossspacekit"
-	"ones.local/backend/internal/definitionkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/crossspacecontract"
+	"ones.local/backend/internal/contracts/definitioncontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/definition"
 	"ones.local/backend/internal/domain/openplatform"
+	"ones.local/backend/internal/kernel/authz"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/errs"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestMain(m *testing.M) { os.Exit(pgfixture.Run(m)) }
 
 const primaryCrossSpaceViewSource = "primary"
-const unmatchedReviewNodeRevision workitemkit.RecordNodeRevision = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+const unmatchedReviewNodeRevision workitemcontract.RecordNodeRevision = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
 
 func must(t *testing.T, err error) {
 	t.Helper()
@@ -83,15 +83,15 @@ func definitionActor(actor testworld.Actor) configmodel.Actor {
 	return configmodel.Actor{Subject: actorSubject(actor), RequestID: actor.RequestID}
 }
 
-func crossSpaceActor(actor testworld.Actor) crossspacekit.Actor {
-	return crossspacekit.Actor{
+func crossSpaceActor(actor testworld.Actor) crossspacecontract.Actor {
+	return crossspacecontract.Actor{
 		TenantID: actor.TenantID, MemberID: actor.MemberID, RequestID: actor.RequestID,
 		AppID: actor.AppID, InstallationID: actor.InstallationID, TokenDigest: workItemActor(actor).Bearer.TokenDigest(),
 	}
 }
 
-func workItemActor(actor testworld.Actor) workitemkit.Actor {
-	caller := workitemkit.Actor{Subject: actorSubject(actor), RequestID: actor.RequestID}
+func workItemActor(actor testworld.Actor) workitemcontract.Actor {
+	caller := workitemcontract.Actor{Subject: actorSubject(actor), RequestID: actor.RequestID}
 	if actor.IsApplication() {
 		bearer, err := actor.InstallationBearer()
 		if err != nil {
@@ -104,7 +104,7 @@ func workItemActor(actor testworld.Actor) workitemkit.Actor {
 
 func createConfiguredProject(ctx context.Context, definitions *definition.Service, actor testworld.Actor,
 	input configmodel.CreateProjectInput, config configmodel.ProjectDefinition,
-) (definitionkit.Project, error) {
+) (definitioncontract.Project, error) {
 	return projectfixture.CreateConfiguredProject(ctx, definitions, definitionActor(actor), input, config)
 }
 
@@ -133,7 +133,7 @@ func readProjectDefinition(t *testing.T, world *projectfixture.World, actor test
 	return draft.Configuration
 }
 
-func currentWorkItemRevision(t *testing.T, world *projectfixture.World, actor testworld.Actor, projectID, recordID string) workitemkit.WorkItemRevision {
+func currentWorkItemRevision(t *testing.T, world *projectfixture.World, actor testworld.Actor, projectID, recordID string) workitemcontract.WorkItemRevision {
 	t.Helper()
 	item, err := world.WorkItems.Record(t.Context(), workItemActor(actor), projectID, recordID)
 	must(t, err)
@@ -143,11 +143,11 @@ func currentWorkItemRevision(t *testing.T, world *projectfixture.World, actor te
 	return item.WorkItemRevision
 }
 
-func recycleRevision(t *testing.T, world *projectfixture.World, actor testworld.Actor, projectID, recordID string) workitemkit.WorkItemRevision {
+func recycleRevision(t *testing.T, world *projectfixture.World, actor testworld.Actor, projectID, recordID string) workitemcontract.WorkItemRevision {
 	t.Helper()
 	var cursor string
 	for {
-		page, err := world.WorkItems.RecordRecycleBin(t.Context(), workItemActor(actor), projectID, workitemkit.RecordPageQuery{Cursor: cursor})
+		page, err := world.WorkItems.RecordRecycleBin(t.Context(), workItemActor(actor), projectID, workitemcontract.RecordPageQuery{Cursor: cursor})
 		must(t, err)
 		for _, item := range page.Items {
 			if item.ID == recordID {
@@ -161,7 +161,7 @@ func recycleRevision(t *testing.T, world *projectfixture.World, actor testworld.
 	}
 }
 
-func nodeAssigneeRevision(t *testing.T, world *projectfixture.World, actor testworld.Actor, projectID, recordID, nodeID string) workitemkit.RecordNodeRevision {
+func nodeAssigneeRevision(t *testing.T, world *projectfixture.World, actor testworld.Actor, projectID, recordID, nodeID string) workitemcontract.RecordNodeRevision {
 	t.Helper()
 	flow, err := world.Nodes.RecordNodeFlow(t.Context(), workItemActor(actor), projectID, recordID)
 	must(t, err)
@@ -186,7 +186,7 @@ func linkTestDefinition() configmodel.ProjectDefinition {
 	return draft
 }
 
-func createLinkTestProject(t *testing.T, world *projectfixture.World, owner testworld.Actor, name string) definitionkit.Project {
+func createLinkTestProject(t *testing.T, world *projectfixture.World, owner testworld.Actor, name string) definitioncontract.Project {
 	t.Helper()
 	ctx := t.Context()
 	space, err := world.Definition.CreateSpace(ctx, definitionActor(owner), name)
@@ -196,7 +196,7 @@ func createLinkTestProject(t *testing.T, world *projectfixture.World, owner test
 	return project
 }
 
-func installLinkTestApplication(t *testing.T, world *projectfixture.World, owner testworld.Actor, project definitionkit.Project, name, role string, scopes []string) openplatform.ApplicationInstallationCredential {
+func installLinkTestApplication(t *testing.T, world *projectfixture.World, owner testworld.Actor, project definitioncontract.Project, name, role string, scopes []string) openplatform.ApplicationInstallationCredential {
 	t.Helper()
 	ctx := t.Context()
 	must(t, world.BootstrapTenantAdmin(ctx, owner.TenantID, owner.MemberID))
@@ -245,7 +245,7 @@ func installConfigurationTestApp(t *testing.T, world *projectfixture.World, admi
 	return issueEventTestPrincipal(t, world, credential, nil)
 }
 
-func publishCrossSpaceTestModule(t *testing.T, world *projectfixture.World, actor testworld.Actor, project definitionkit.Project, typeID string) int64 {
+func publishCrossSpaceTestModule(t *testing.T, world *projectfixture.World, actor testworld.Actor, project definitioncontract.Project, typeID string) int64 {
 	t.Helper()
 	ctx, caller := t.Context(), definitionActor(actor)
 	config, err := world.Definition.Config(ctx, caller, project.ID)
@@ -259,7 +259,7 @@ func publishCrossSpaceTestModule(t *testing.T, world *projectfixture.World, acto
 	return published.Revision
 }
 
-func requireNodeState(t *testing.T, flow workitemkit.RecordNodeFlow, nodeID, expected string) configmodel.RecordNode {
+func requireNodeState(t *testing.T, flow workitemcontract.RecordNodeFlow, nodeID, expected string) configmodel.RecordNode {
 	t.Helper()
 	index := slices.IndexFunc(flow.Nodes, func(item configmodel.RecordNode) bool { return item.NodeID == nodeID })
 	if index < 0 || flow.Nodes[index].State != expected {

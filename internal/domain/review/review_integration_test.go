@@ -16,14 +16,14 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/stdlib"
 
-	"ones.local/backend/internal/authz"
+	"ones.local/backend/internal/contracts/reviewcontract"
 	"ones.local/backend/internal/domain/review"
+	"ones.local/backend/internal/kernel/authz"
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/platform/errs"
 	platformid "ones.local/backend/internal/platform/id"
 	platformschema "ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/reviewkit"
-	"ones.local/backend/internal/testworld/reviewfixture"
+	"ones.local/backend/internal/tools/testworld/reviewfixture"
 )
 
 func TestReviewDomainLifecycleGatesAndNonInterferenceOnPostgres(t *testing.T) {
@@ -109,8 +109,8 @@ func TestReviewDomainLifecycleGatesAndNonInterferenceOnPostgres(t *testing.T) {
 	svc := reviewfixture.New(db, review.Collaborators{
 		NormalizeTitle:     func(v string) (string, error) { return strings.TrimSpace(v), nil },
 		NormalizeAssignees: func(ids []string) ([]string, error) { return ids, nil },
-		BeginCompleteReviewNodeWrite: func(ctx context.Context, tx *sql.Tx, actor review.Actor, projID, recID, nodeID string, attempt int, purpose review.RevisionPurpose) (reviewkit.ReviewNodeWriteScope, error) {
-			return reviewkit.ReviewNodeWriteScope{
+		BeginCompleteReviewNodeWrite: func(ctx context.Context, tx *sql.Tx, actor review.Actor, projID, recID, nodeID string, attempt int, purpose review.RevisionPurpose) (reviewcontract.ReviewNodeWriteScope, error) {
+			return reviewcontract.ReviewNodeWriteScope{
 				SourceID: recID, SourceTypeID: sourceType, SourceWorkflowID: sourceFlow,
 				FlowConfigRevision: 1, WorkflowEpoch: 0, MemberID: actor.MemberID(), Admin: true,
 				RequireRecordVisibility: func(context.Context, string, bool) error { return nil },
@@ -128,8 +128,8 @@ func TestReviewDomainLifecycleGatesAndNonInterferenceOnPostgres(t *testing.T) {
 					}
 					return nil
 				},
-				PrepareTrimDeliverable: func(_ context.Context, id string) (reviewkit.PreparedReviewElementTrim, error) {
-					return reviewkit.PreparedReviewElementTrim{
+				PrepareTrimDeliverable: func(_ context.Context, id string) (reviewcontract.PreparedReviewElementTrim, error) {
+					return reviewcontract.PreparedReviewElementTrim{
 						TrimBinding: func(ctx context.Context) error {
 							_, err := tx.ExecContext(ctx, `UPDATE record_plan_generated_deliverables SET binding_state='trimmed',trimmed_node_attempt=$4
 								WHERE (tenant_id,project_id,deliverable_id)=($1,$2,$3)`, actor.TenantID(), projID, id, attempt)
@@ -138,8 +138,8 @@ func TestReviewDomainLifecycleGatesAndNonInterferenceOnPostgres(t *testing.T) {
 						DeleteDeliverable: func(context.Context) error { return trimFailure },
 					}, nil
 				},
-				PrepareAddReviewElement: func(_ context.Context, elementKey string) (reviewkit.PreparedReviewElementAdd, error) {
-					return reviewkit.PreparedReviewElementAdd{
+				PrepareAddReviewElement: func(_ context.Context, elementKey string) (reviewcontract.PreparedReviewElementAdd, error) {
+					return reviewcontract.PreparedReviewElementAdd{
 						CreateDeliverable: func(ctx context.Context) (string, error) {
 							childID, err := platformid.NewString()
 							if err != nil {
@@ -169,7 +169,7 @@ func TestReviewDomainLifecycleGatesAndNonInterferenceOnPostgres(t *testing.T) {
 				},
 			}, nil
 		},
-		BeginReviewIssueWrite: func(ctx context.Context, tx *sql.Tx, actor review.Actor, projID, recID, nodeID string, attempt int, _ bool) (reviewkit.ReviewNodeWriteScope, error) {
+		BeginReviewIssueWrite: func(ctx context.Context, tx *sql.Tx, actor review.Actor, projID, recID, nodeID string, attempt int, _ bool) (reviewcontract.ReviewNodeWriteScope, error) {
 			readStamp := func() (review.RecordNodeRevision, error) {
 				var stamp string
 				err := tx.QueryRowContext(ctx, `SELECT COALESCE((SELECT stamp::text FROM record_node_review_stamps
@@ -181,10 +181,10 @@ func TestReviewDomainLifecycleGatesAndNonInterferenceOnPostgres(t *testing.T) {
 				sum := sha256.Sum256([]byte(string(review.RevisionPurposeIssue) + ":" + stamp))
 				return review.RecordNodeRevision(fmt.Sprintf("%x", sum)), nil
 			}
-			return reviewkit.ReviewNodeWriteScope{
+			return reviewcontract.ReviewNodeWriteScope{
 				SourceID: recID, SourceTypeID: sourceType, SourceWorkflowID: sourceFlow,
 				FlowConfigRevision: 1, WorkflowEpoch: 0, MemberID: actor.MemberID(), Admin: true,
-				IssueConfig:             &reviewkit.ReviewIssueConfig{TypeID: issueType, RelationID: relID},
+				IssueConfig:             &reviewcontract.ReviewIssueConfig{TypeID: issueType, RelationID: relID},
 				RequireRecordVisibility: func(context.Context, string, bool) error { return nil },
 				RequireReviewRevision: func(_ context.Context, expected review.RecordNodeRevision) error {
 					got, err := readStamp()
@@ -197,12 +197,12 @@ func TestReviewDomainLifecycleGatesAndNonInterferenceOnPostgres(t *testing.T) {
 					return nil
 				},
 				CurrentReviewRevision: func(context.Context) (review.RecordNodeRevision, error) { return readStamp() },
-				PrepareIssueRecord: func(_ context.Context, input reviewkit.CreateIssueRecordInput) (reviewkit.PreparedReviewIssueRecord, error) {
+				PrepareIssueRecord: func(_ context.Context, input reviewcontract.CreateIssueRecordInput) (reviewcontract.PreparedReviewIssueRecord, error) {
 					if input.Direction != "forward" {
-						return reviewkit.PreparedReviewIssueRecord{}, fmt.Errorf("expected forward direction, got %q", input.Direction)
+						return reviewcontract.PreparedReviewIssueRecord{}, fmt.Errorf("expected forward direction, got %q", input.Direction)
 					}
 					var issueID string
-					return reviewkit.PreparedReviewIssueRecord{
+					return reviewcontract.PreparedReviewIssueRecord{
 						StageRecordAndLinks: func(ctx context.Context) (string, error) {
 							var err error
 							issueID, err = platformid.NewString()
@@ -233,8 +233,8 @@ func TestReviewDomainLifecycleGatesAndNonInterferenceOnPostgres(t *testing.T) {
 				},
 			}, nil
 		},
-		AuthorizeReviewIssueRead: func(_ context.Context, _ *sql.Tx, actor review.Actor, _, _ string) (reviewkit.ReviewIssueReadScope, error) {
-			return reviewkit.ReviewIssueReadScope{
+		AuthorizeReviewIssueRead: func(_ context.Context, _ *sql.Tx, actor review.Actor, _, _ string) (reviewcontract.ReviewIssueReadScope, error) {
+			return reviewcontract.ReviewIssueReadScope{
 				MemberID: actor.MemberID(),
 				Admin:    actor.MemberID() == adminID,
 				LoadCurrentNodeJSON: func(context.Context, string) ([]byte, error) {

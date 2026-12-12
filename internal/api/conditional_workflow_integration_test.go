@@ -6,13 +6,13 @@ import (
 	"slices"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
-	"ones.local/backend/internal/planningkit"
+	"ones.local/backend/internal/contracts/planningcontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestConditionalWorkflowSelectionOnPostgres(t *testing.T) {
@@ -43,7 +43,7 @@ func TestConditionalWorkflowSelectionOnPostgres(t *testing.T) {
 	must(t, err)
 	schema, err := world.WorkItems.ProjectRecordSchema(ctx, workItemActorForAPITest(t, editor), project.ID)
 	must(t, err)
-	typeIndex := slices.IndexFunc(schema.Types, func(kind workitemkit.RecordSchemaType) bool { return kind.ID == "issue" })
+	typeIndex := slices.IndexFunc(schema.Types, func(kind workitemcontract.RecordSchemaType) bool { return kind.ID == "issue" })
 	if typeIndex < 0 || len(schema.Types[typeIndex].WorkflowSelectionRules) != 2 || len(form.WorkflowSelectionRules) != 2 ||
 		len(form.Fields) != 1 || form.Fields[0].ID != "severity" || string(form.ConditionValues["switch"]) != "true" || form.DefaultWorkflowID != "ordinary" {
 		t.Fatalf("conditional workflow is missing from schema or the creation form's effective defaults: %+v, %+v", schema, form)
@@ -61,7 +61,7 @@ func TestConditionalWorkflowSelectionOnPostgres(t *testing.T) {
 	}
 	before := counts()
 	ordinary, hotfix := "ordinary", "hotfix"
-	input := workitemkit.CreateWorkItemInput{TypeID: "issue", Title: "按默认分类走紧急流程", ExpectedWorkflowID: &ordinary}
+	input := workitemcontract.CreateWorkItemInput{TypeID: "issue", Title: "按默认分类走紧急流程", ExpectedWorkflowID: &ordinary}
 	_, err = createAPITestRecord(t, world.WorkItems, ctx, editor, project.ID, input, "conditional-create")
 	requireDomainError(t, err, http.StatusConflict, "stale_workflow_selection")
 	input.WorkflowID = "hotfix"
@@ -81,18 +81,18 @@ func TestConditionalWorkflowSelectionOnPostgres(t *testing.T) {
 	if len(filteredDetail.WorkflowSelectionRules) != 0 {
 		t.Fatalf("detail form included creation rules: %+v", filteredDetail)
 	}
-	manual, err := createAPITestRecord(t, world.WorkItems, ctx, editor, project.ID, workitemkit.CreateWorkItemInput{TypeID: "issue", Title: "手选常规", WorkflowID: "ordinary"}, "")
+	manual, err := createAPITestRecord(t, world.WorkItems, ctx, editor, project.ID, workitemcontract.CreateWorkItemInput{TypeID: "issue", Title: "手选常规", WorkflowID: "ordinary"}, "")
 	must(t, err)
 	if manual.WorkflowID != "ordinary" {
 		t.Fatalf("explicit choice did not override matching rule: %+v", manual)
 	}
 	override := map[string]json.RawMessage{"switch": json.RawMessage(`false`)}
-	overridden, err := createAPITestRecord(t, world.WorkItems, ctx, editor, project.ID, workitemkit.CreateWorkItemInput{TypeID: "issue", Title: "命中首条规则", Values: override}, "")
+	overridden, err := createAPITestRecord(t, world.WorkItems, ctx, editor, project.ID, workitemcontract.CreateWorkItemInput{TypeID: "issue", Title: "命中首条规则", Values: override}, "")
 	must(t, err)
 	if overridden.WorkflowID != "ordinary" || overridden.Status != "open" {
 		t.Fatalf("first matching compound rule did not win: %+v", overridden)
 	}
-	edited, err := updateAPITestRecord(t, world.WorkItems, ctx, editor, project.ID, first.ID, workitemkit.UpdateRecordTxInput{Revision: first.Revision, Values: override})
+	edited, err := updateAPITestRecord(t, world.WorkItems, ctx, editor, project.ID, first.ID, workitemcontract.UpdateRecordTxInput{Revision: first.Revision, Values: override})
 	must(t, err)
 	if edited.WorkflowID != first.WorkflowID || edited.Status != first.Status {
 		t.Fatalf("editing a selector rerouted an existing record: %+v", edited)
@@ -153,7 +153,7 @@ func TestTaskPredecessorGuardsConditionallySelectedWorkflowOnPostgres(t *testing
 	release := publishAPITestTemplate(t, world, owner, space.ID, definitions)
 	project, err := createAPITestProjectFromTemplate(t, ctx, world, owner, configmodel.CreateProjectInput{Name: "工序条件项目", SpaceID: space.ID}, release)
 	must(t, err)
-	parent, err := createAPITestRecord(t, world.WorkItems, ctx, owner, project.ID, workitemkit.CreateWorkItemInput{TypeID: "issue", Title: "等待工序"}, "")
+	parent, err := createAPITestRecord(t, world.WorkItems, ctx, owner, project.ID, workitemcontract.CreateWorkItemInput{TypeID: "issue", Title: "等待工序"}, "")
 	must(t, err)
 	config, err := world.Definition.Config(ctx, definitionActorForAPITest(t, owner), project.ID)
 	must(t, err)
@@ -168,7 +168,7 @@ func TestTaskPredecessorGuardsConditionallySelectedWorkflowOnPostgres(t *testing
 	config.TaskTemplates[0].Items[1].InputFieldIDs = []string{"switch"}
 	_, err = world.Definition.PublishConfig(ctx, definitionActorForAPITest(t, owner), project.ID, projectContent(config))
 	must(t, err)
-	_, err = world.Planning.ApplyTaskTemplate(ctx, planningActorForAPITest(t, owner), project.ID, parent.ID, "order-pack", planningkit.CreateTaskTemplateApplyInput{
+	_, err = world.Planning.ApplyTaskTemplate(ctx, planningActorForAPITest(t, owner), project.ID, parent.ID, "order-pack", planningcontract.CreateTaskTemplateApplyInput{
 		ItemValues: map[string]map[string]json.RawMessage{"second": selectActive},
 	})
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_task_template_dependency")
@@ -177,7 +177,7 @@ func TestTaskPredecessorGuardsConditionallySelectedWorkflowOnPostgres(t *testing
 	if count != 1 {
 		t.Fatalf("workflow selected by a predecessor task left a partial batch: %d", count)
 	}
-	applied, err := world.Planning.ApplyTaskTemplate(ctx, planningActorForAPITest(t, owner), project.ID, parent.ID, "order-pack", planningkit.CreateTaskTemplateApplyInput{})
+	applied, err := world.Planning.ApplyTaskTemplate(ctx, planningActorForAPITest(t, owner), project.ID, parent.ID, "order-pack", planningcontract.CreateTaskTemplateApplyInput{})
 	must(t, err)
 	if len(applied.Items) != 2 || applied.Items[1].WorkflowID != "guarded-flow" ||
 		!slices.Equal(applied.Items[1].PredecessorIDs, []string{applied.Items[0].ID}) {

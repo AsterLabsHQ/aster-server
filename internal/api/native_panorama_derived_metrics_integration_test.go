@@ -7,31 +7,31 @@ import (
 	"slices"
 	"testing"
 
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/metricsfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/viewskit"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/contracts/viewscontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/metricsfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
-func exercisePanoramaDerivedMetrics(t *testing.T, repo *projectfixture.World, owner, reader testworld.Actor, view viewskit.PanoramaView,
-	effortRecords, completedRecords [2]viewskit.PanoramaViewRecordRef, participant viewskit.PanoramaViewRecordRef,
+func exercisePanoramaDerivedMetrics(t *testing.T, repo *projectfixture.World, owner, reader testworld.Actor, view viewscontract.PanoramaView,
+	effortRecords, completedRecords [2]viewscontract.PanoramaViewRecordRef, participant viewscontract.PanoramaViewRecordRef,
 ) {
 	t.Helper()
 	ctx := t.Context()
 	firstProject, secondProject := effortRecords[0].ProjectID, effortRecords[1].ProjectID
-	ref := func(id string) viewskit.PanoramaMetricFormulaOperand {
-		return viewskit.PanoramaMetricFormulaOperand{MeasureID: id}
+	ref := func(id string) viewscontract.PanoramaMetricFormulaOperand {
+		return viewscontract.PanoramaMetricFormulaOperand{MeasureID: id}
 	}
-	number := func(value string) viewskit.PanoramaMetricFormulaOperand {
-		return viewskit.PanoramaMetricFormulaOperand{Value: &value}
+	number := func(value string) viewscontract.PanoramaMetricFormulaOperand {
+		return viewscontract.PanoramaMetricFormulaOperand{Value: &value}
 	}
-	formula := func(id, op string, left, right viewskit.PanoramaMetricFormulaOperand) viewskit.PanoramaMetricMeasure {
-		return viewskit.PanoramaMetricMeasure{ID: id, Operation: "formula", Formula: &viewskit.PanoramaMetricFormula{Operator: op, Left: left, Right: right}}
+	formula := func(id, op string, left, right viewscontract.PanoramaMetricFormulaOperand) viewscontract.PanoramaMetricMeasure {
+		return viewscontract.PanoramaMetricMeasure{ID: id, Operation: "formula", Formula: &viewscontract.PanoramaMetricFormula{Operator: op, Left: left, Right: right}}
 	}
-	completed := &viewskit.RecordQueryFilter{FieldID: "phase", Operator: "eq", Value: json.RawMessage(`"完成"`)}
-	pending := &viewskit.RecordQueryFilter{FieldID: "phase", Operator: "eq", Value: json.RawMessage(`"待处理"`)}
-	input := viewskit.PanoramaMetricQueryInput{Search: "Release", Measures: []viewskit.PanoramaMetricMeasure{
+	completed := &viewscontract.RecordQueryFilter{FieldID: "phase", Operator: "eq", Value: json.RawMessage(`"完成"`)}
+	pending := &viewscontract.RecordQueryFilter{FieldID: "phase", Operator: "eq", Value: json.RawMessage(`"待处理"`)}
+	input := viewscontract.PanoramaMetricQueryInput{Search: "Release", Measures: []viewscontract.PanoramaMetricMeasure{
 		formula("percent", "multiply", ref("rate"), number("100")),
 		formula("rate", "divide", ref("complete"), ref("all")),
 		{ID: "all", Operation: "count"}, {ID: "complete", Operation: "count", Filter: completed},
@@ -40,7 +40,7 @@ func exercisePanoramaDerivedMetrics(t *testing.T, repo *projectfixture.World, ow
 		formula("effort-per-finished", "divide", ref("effort"), ref("complete")),
 		formula("precise-total", "add", ref("effort"), number("0.000000000000000001")),
 	}}
-	read := func(query viewskit.PanoramaMetricQueryInput) metricsfixture.PanoramaMetricResult {
+	read := func(query viewscontract.PanoramaMetricQueryInput) metricsfixture.PanoramaMetricResult {
 		t.Helper()
 		result, err := repo.Metrics.QueryPanoramaMetrics(ctx, viewFixtureMetricCaller(t, reader), view.ID, query)
 		must(t, err)
@@ -64,7 +64,7 @@ func exercisePanoramaDerivedMetrics(t *testing.T, repo *projectfixture.World, ow
 		"effort-per-finished": "4503599627370496.625", "precise-total": "9007199254740993.250000000000000001",
 	})
 	grouped := input
-	grouped.Dimensions = []viewskit.PanoramaMetricDimension{{Kind: "project"}}
+	grouped.Dimensions = []viewscontract.PanoramaMetricDimension{{Kind: "project"}}
 	groups := read(grouped)
 	index := slices.IndexFunc(groups.Buckets, func(bucket metricsfixture.PanoramaMetricBucket) bool {
 		return len(bucket.Keys) == 1 && bucket.Keys[0] != nil && *bucket.Keys[0] == firstProject
@@ -80,7 +80,7 @@ func exercisePanoramaDerivedMetrics(t *testing.T, repo *projectfixture.World, ow
 		t.Fatalf("empty inputs lost the ungrouped derived bucket: %+v", zero)
 	}
 	assertValues(zero.Buckets[0], map[string]string{"rate": "", "percent": "", "remaining": "0", "effort-per-finished": "", "precise-total": ""})
-	blank.Measures = []viewskit.PanoramaMetricMeasure{
+	blank.Measures = []viewscontract.PanoramaMetricMeasure{
 		formula("literal", "divide", number("7"), number("8")), formula("zero-denominator", "divide", number("7"), number("0")),
 	}
 	constant := read(blank)
@@ -92,18 +92,18 @@ func exercisePanoramaDerivedMetrics(t *testing.T, repo *projectfixture.World, ow
 	if len(constPage.Items) != 0 || constPage.NextCursor != "" {
 		t.Fatalf("constant-only formula fabricated work-item contributions: %+v", constPage)
 	}
-	for _, invalid := range [][]viewskit.PanoramaMetricMeasure{
+	for _, invalid := range [][]viewscontract.PanoramaMetricMeasure{
 		{formula("missing-ref", "add", ref("absent"), number("1"))},
 		{formula("recursive", "add", ref("recursive"), number("1"))},
 		{formula("a", "add", ref("b"), number("1")), formula("b", "divide", ref("a"), number("2"))},
 		{formula("bad-decimal", "add", number("NaN"), number("1"))},
 		{formula("oversized-constant", "add", number("1e10000"), number("1"))},
 	} {
-		_, err := repo.Metrics.QueryPanoramaMetrics(ctx, viewFixtureMetricCaller(t, reader), view.ID, viewskit.PanoramaMetricQueryInput{Measures: invalid})
+		_, err := repo.Metrics.QueryPanoramaMetrics(ctx, viewFixtureMetricCaller(t, reader), view.ID, viewscontract.PanoramaMetricQueryInput{Measures: invalid})
 		requireDomainError(t, err, http.StatusBadRequest, "invalid_panorama_metric_formula")
 	}
 
-	chart, err := repo.Views.CreatePanoramaMetricChart(ctx, viewFixtureActor(t, owner), view.ID, viewskit.MetricChartInput{Display: viewskit.MetricChartDisplay{Type: "table"}, Name: "跨项目完成率", Query: input})
+	chart, err := repo.Views.CreatePanoramaMetricChart(ctx, viewFixtureActor(t, owner), view.ID, viewscontract.MetricChartInput{Display: viewscontract.MetricChartDisplay{Type: "table"}, Name: "跨项目完成率", Query: input})
 	must(t, err)
 	saved, err := repo.Metrics.QueryPanoramaMetricChart(ctx, viewFixtureMetricCaller(t, reader), view.ID, chart.ID)
 	must(t, err)
@@ -178,14 +178,14 @@ func exercisePanoramaDerivedMetrics(t *testing.T, repo *projectfixture.World, ow
 	anchorItem := anchorPage.Items[0]
 	anchor, err := repo.WorkItems.Record(ctx, workItemActorForAPITest(t, owner), anchorItem.Project.ID, anchorItem.Record.ID)
 	must(t, err)
-	updated, err := updateAPITestRecord(t, repo.WorkItems, ctx, owner, anchorItem.Project.ID, anchor.ID, workitemkit.UpdateRecordTxInput{
+	updated, err := updateAPITestRecord(t, repo.WorkItems, ctx, owner, anchorItem.Project.ID, anchor.ID, workitemcontract.UpdateRecordTxInput{
 		Revision: anchor.Revision, Values: map[string]json.RawMessage{"amount": json.RawMessage("8.25")},
 	})
 	must(t, err)
 	anchorRequest.Cursor = anchorPage.NextCursor
 	_, err = repo.Metrics.DrilldownPanoramaMetrics(ctx, viewFixtureMetricCaller(t, reader), view.ID, anchorRequest)
 	requireDomainError(t, err, http.StatusConflict, "stale_query_cursor")
-	_, err = updateAPITestRecord(t, repo.WorkItems, ctx, owner, anchorItem.Project.ID, anchor.ID, workitemkit.UpdateRecordTxInput{
+	_, err = updateAPITestRecord(t, repo.WorkItems, ctx, owner, anchorItem.Project.ID, anchor.ID, workitemcontract.UpdateRecordTxInput{
 		Revision: updated.Revision, Values: map[string]json.RawMessage{"amount": anchor.Values["amount"]},
 	})
 	must(t, err)
@@ -209,7 +209,7 @@ func exercisePanoramaDerivedMetrics(t *testing.T, repo *projectfixture.World, ow
 	noSourceReader := testworld.Actor{TenantID: owner.TenantID, MemberID: "fang"}
 	_, err = repo.Definition.SetSpaceMember(ctx, definitionActorForAPITest(t, owner), view.SpaceID, noSourceReader.MemberID, "member")
 	must(t, err)
-	spaceView, err := repo.Views.CreatePanoramaView(ctx, viewFixtureActor(t, owner), viewskit.PanoramaViewInput{
+	spaceView, err := repo.Views.CreatePanoramaView(ctx, viewFixtureActor(t, owner), viewscontract.PanoramaViewInput{
 		Name: "无来源权限的浏览场景", SpaceID: view.SpaceID, Visibility: "shared", Sources: view.Sources,
 	})
 	must(t, err)

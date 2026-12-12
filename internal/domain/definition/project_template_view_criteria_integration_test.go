@@ -6,14 +6,14 @@ import (
 	"slices"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/viewscontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/testworld/workitemqueryfixture"
-	"ones.local/backend/internal/viewskit"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
+	"ones.local/backend/internal/tools/testworld/workitemqueryfixture"
 )
 
 func TestProjectTemplateViewCriteriaOnPostgres(t *testing.T) {
@@ -46,7 +46,7 @@ func TestProjectTemplateViewCriteriaOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = repo.Definition.SetProjectMember(ctx, definitionActorForTest(admin), source.ID, member.MemberID, "editor")
 	must(t, err)
-	createView := func(name string, filter *viewskit.RecordQueryFilter, sort *viewskit.RecordFormulaSort) viewskit.SavedView {
+	createView := func(name string, filter *viewscontract.RecordQueryFilter, sort *viewscontract.RecordFormulaSort) viewscontract.SavedView {
 		t.Helper()
 		input := configmodel.ViewInput{Name: name, TypeID: "portfolio", Mode: "list", Visibility: "shared", Filter: filter, FormulaSort: sort}
 		if filter != nil && filter.FieldID == "internal-number" {
@@ -56,14 +56,14 @@ func TestProjectTemplateViewCriteriaOnPostgres(t *testing.T) {
 		must(t, err)
 		return view
 	}
-	portableFilter := &viewskit.RecordQueryFilter{All: []viewskit.RecordQueryFilter{
+	portableFilter := &viewscontract.RecordQueryFilter{All: []viewscontract.RecordQueryFilter{
 		{FieldID: "category", Operator: "eq", Value: json.RawMessage(`"ordinary"`)},
 		{FieldID: "score", Operator: "gt", Value: json.RawMessage("1.200")},
 	}}
-	portable := createView("可保存的金额筛选", portableFilter, &viewskit.RecordFormulaSort{FieldID: "score", Direction: "desc"})
-	protected := createView("保护的字段条件", &viewskit.RecordQueryFilter{FieldID: "internal-number", Operator: "eq", Value: json.RawMessage("12345")}, nil)
-	containsMember := createView("绑定来源项目成员", &viewskit.RecordQueryFilter{FieldID: "contact", Operator: "eq", Value: json.RawMessage(`"zhou"`)}, nil)
-	memberPresence := createView("是否具有联系人", &viewskit.RecordQueryFilter{FieldID: "contact", Operator: "is_set"}, nil)
+	portable := createView("可保存的金额筛选", portableFilter, &viewscontract.RecordFormulaSort{FieldID: "score", Direction: "desc"})
+	protected := createView("保护的字段条件", &viewscontract.RecordQueryFilter{FieldID: "internal-number", Operator: "eq", Value: json.RawMessage("12345")}, nil)
+	containsMember := createView("绑定来源项目成员", &viewscontract.RecordQueryFilter{FieldID: "contact", Operator: "eq", Value: json.RawMessage(`"zhou"`)}, nil)
+	memberPresence := createView("是否具有联系人", &viewscontract.RecordQueryFilter{FieldID: "contact", Operator: "is_set"}, nil)
 	sourceConfig, err := repo.Definition.Config(ctx, definitionActorForTest(admin), source.ID)
 	must(t, err)
 	sourceConfig.Modules = []configmodel.Module{{ID: "portfolio-entry", Name: "组合入口", TypeID: "portfolio", DefaultViewID: protected.ID}}
@@ -109,7 +109,7 @@ func TestProjectTemplateViewCriteriaOnPostgres(t *testing.T) {
 	must(t, err)
 	copiedViews, err := readTemplateViews(ctx, repo, testSubject(admin), project.ID)
 	must(t, err)
-	viewIndex := slices.IndexFunc(copiedViews, func(view viewskit.SavedView) bool { return view.Name == portable.Name })
+	viewIndex := slices.IndexFunc(copiedViews, func(view viewscontract.SavedView) bool { return view.Name == portable.Name })
 	if viewIndex < 0 || len(copiedViews) != 3 {
 		t.Fatalf("created project omitted portable shared views: %+v", copiedViews)
 	}
@@ -119,13 +119,13 @@ func TestProjectTemplateViewCriteriaOnPostgres(t *testing.T) {
 	}
 	createAmount := func(title, amount string) string {
 		t.Helper()
-		root, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemkit.CreateWorkItemInput{TypeID: "portfolio", Title: title,
+		root, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemcontract.CreateWorkItemInput{TypeID: "portfolio", Title: title,
 			Values: map[string]json.RawMessage{"category": json.RawMessage(`"ordinary"`)}}, "")
 		must(t, err)
-		work, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemkit.CreateWorkItemInput{TypeID: "work", Title: title + "的交付",
+		work, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemcontract.CreateWorkItemInput{TypeID: "work", Title: title + "的交付",
 			Values: map[string]json.RawMessage{"amount": json.RawMessage(amount)}}, "")
 		must(t, err)
-		_, err = repo.WorkItems.CreateLink(ctx, workItemActor(admin), project.ID, workitemkit.Link{RelationID: "portfolio-work", SourceID: root.ID, TargetID: work.ID})
+		_, err = repo.WorkItems.CreateLink(ctx, workItemActor(admin), project.ID, workitemcontract.Link{RelationID: "portfolio-work", SourceID: root.ID, TargetID: work.ID})
 		must(t, err)
 		return root.ID
 	}
@@ -156,10 +156,10 @@ func TestProjectTemplateViewCriteriaOnPostgres(t *testing.T) {
 		}
 		config, err = repo.Definition.PublishConfig(ctx, definitionActorForTest(admin), project.ID, projectContent(config))
 		must(t, err)
-		extra, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemkit.CreateWorkItemInput{TypeID: "work", Title: "另一个公开交付项",
+		extra, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemcontract.CreateWorkItemInput{TypeID: "work", Title: "另一个公开交付项",
 			Values: map[string]json.RawMessage{"amount": json.RawMessage("0")}}, "")
 		must(t, err)
-		_, err = repo.WorkItems.CreateLink(ctx, workItemActor(admin), project.ID, workitemkit.Link{RelationID: "portfolio-work", SourceID: top, TargetID: extra.ID})
+		_, err = repo.WorkItems.CreateLink(ctx, workItemActor(admin), project.ID, workitemcontract.Link{RelationID: "portfolio-work", SourceID: top, TargetID: extra.ID})
 		must(t, err)
 
 		local, err := repo.Definition.ProjectDefinitionDraft(ctx, definitionActorForTest(admin), project.ID)

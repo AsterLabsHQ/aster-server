@@ -9,13 +9,13 @@ import (
 	"time"
 
 	"ones.local/backend/internal/api"
-	"ones.local/backend/internal/automationkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/automationcontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestAutomationDwellOnPostgres(t *testing.T) {
@@ -34,7 +34,7 @@ func TestAutomationDwellOnPostgres(t *testing.T) {
 		Name: "停留自动化验收", SpaceID: space.ID}, definition)
 	must(t, err)
 	must(t, world.BootstrapTenantAdmin(ctx, admin.TenantID, admin.MemberID))
-	scopes := automationkit.ExecutorScopes()
+	scopes := automationcontract.ExecutorScopes()
 	credential := installAutomationApp(t, world, admin, project, "停留时长执行者", "editor", scopes)
 
 	server := memberTestHandler(t, world, admin, api.Config{})
@@ -57,29 +57,29 @@ func TestAutomationDwellOnPostgres(t *testing.T) {
 		}
 		return response.Body.Bytes()
 	}
-	rule := func(name string, trigger automationkit.AutomationTrigger) automationkit.AutomationRuleInput {
-		return automationkit.AutomationRuleInput{
+	rule := func(name string, trigger automationcontract.AutomationTrigger) automationcontract.AutomationRuleInput {
+		return automationcontract.AutomationRuleInput{
 			Name: name, Enabled: true, InstallationID: credential.Installation.ID, Trigger: trigger,
-			Action: automationkit.AutomationAction{Kind: "set_fields", Values: map[string]json.RawMessage{"evidence": json.RawMessage("\"已达停留时长\"")}},
+			Action: automationcontract.AutomationAction{Kind: "set_fields", Values: map[string]json.RawMessage{"evidence": json.RawMessage("\"已达停留时长\"")}},
 		}
 	}
 	const duration = 2 * time.Minute
-	statusTrigger := automationkit.AutomationTrigger{
+	statusTrigger := automationcontract.AutomationTrigger{
 		EventType: "work_item.dwell_elapsed", TypeID: "issue", StatusID: "reviewing",
-		Dwell: &automationkit.AutomationDwell{Source: "status", DurationMinutes: 2},
+		Dwell: &automationcontract.AutomationDwell{Source: "status", DurationMinutes: 2},
 	}
-	nodeTrigger := automationkit.AutomationTrigger{
+	nodeTrigger := automationcontract.AutomationTrigger{
 		EventType: "work_item.dwell_elapsed", TypeID: "delivery", WorkflowID: "delivery-flow",
-		Dwell: &automationkit.AutomationDwell{Source: "node", DurationMinutes: 2},
+		Dwell: &automationcontract.AutomationDwell{Source: "node", DurationMinutes: 2},
 	}
 	invalid := statusTrigger
 	invalid.StatusID = "closed"
 	request(http.MethodPut, "invalid-terminal", rule("完成状态", invalid), http.StatusBadRequest)
 	request(http.MethodPut, "node-dwell", rule("交付节点停留", nodeTrigger), http.StatusOK)
 
-	create := func(kind, title string) workitemkit.Record {
+	create := func(kind, title string) workitemcontract.Record {
 		t.Helper()
-		input := workitemkit.CreateWorkItemInput{TypeID: kind, Title: title}
+		input := workitemcontract.CreateWorkItemInput{TypeID: kind, Title: title}
 		if kind == "delivery" {
 			input.RoleAssignments = map[string][]string{"lead": {admin.MemberID}, "qa": {admin.MemberID}}
 		}
@@ -87,25 +87,25 @@ func TestAutomationDwellOnPostgres(t *testing.T) {
 		must(t, err)
 		return result
 	}
-	get := func(id string) workitemkit.Record {
+	get := func(id string) workitemcontract.Record {
 		t.Helper()
 		item, err := world.WorkItems.Record(ctx, workItemActorForAPITest(t, admin), project.ID, id)
 		must(t, err)
 		return item
 	}
-	move := func(record workitemkit.Record, status string) workitemkit.Record {
+	move := func(record workitemcontract.Record, status string) workitemcontract.Record {
 		t.Helper()
-		changed, err := world.WorkItems.UpdateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, record.ID, workitemkit.UpdateRecordTxInput{Revision: record.Revision, Status: &status})
+		changed, err := world.WorkItems.UpdateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, record.ID, workitemcontract.UpdateRecordTxInput{Revision: record.Revision, Status: &status})
 		must(t, err)
 		return changed
 	}
-	preview := func(ruleID, recordID, nodeID string) automationkit.AutomationPreview {
+	preview := func(ruleID, recordID, nodeID string) automationcontract.AutomationPreview {
 		t.Helper()
 		params := map[string]string{"recordId": recordID}
 		if nodeID != "" {
 			params["nodeId"] = nodeID
 		}
-		var out automationkit.AutomationPreview
+		var out automationcontract.AutomationPreview
 		must(t, json.Unmarshal(request(http.MethodPost, ruleID+":preview", params, http.StatusOK), &out))
 		return out
 	}
@@ -117,13 +117,13 @@ func TestAutomationDwellOnPostgres(t *testing.T) {
 			t.Fatalf("worker at %s reported %t, want %t", at, didRun, expected)
 		}
 	}
-	runs := func(ruleID string) []automationkit.AutomationRun {
+	runs := func(ruleID string) []automationcontract.AutomationRun {
 		t.Helper()
-		var out automationkit.AutomationRunPage
+		var out automationcontract.AutomationRunPage
 		must(t, json.Unmarshal(request(http.MethodGet, ruleID+"/runs", nil, http.StatusOK), &out))
 		return out.Items
 	}
-	assertPreview := func(out automationkit.AutomationPreview) time.Time {
+	assertPreview := func(out automationcontract.AutomationPreview) time.Time {
 		t.Helper()
 		if out.Status != "would_apply" || out.SourceEnteredAt == nil || out.ScheduledFor == nil ||
 			!out.SourceEnteredAt.Add(duration).Equal(*out.ScheduledFor) || out.EventID != "" {
@@ -156,7 +156,7 @@ func TestAutomationDwellOnPostgres(t *testing.T) {
 		t.Fatalf("status preview exposed incorrect source metadata: %+v", first)
 	}
 	editedTitle := "关闭截止前改名"
-	record, err = world.WorkItems.UpdateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, record.ID, workitemkit.UpdateRecordTxInput{Revision: record.Revision, Title: &editedTitle})
+	record, err = world.WorkItems.UpdateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, record.ID, workitemcontract.UpdateRecordTxInput{Revision: record.Revision, Title: &editedTitle})
 	must(t, err)
 	if unchanged := assertPreview(preview("status-dwell", record.ID, "")); !unchanged.Equal(firstAt) {
 		t.Fatal("editing an unrelated field restarted the status clock")
@@ -199,7 +199,7 @@ func TestAutomationDwellOnPostgres(t *testing.T) {
 		t.Helper()
 		flow, err := world.Nodes.RecordNodeFlow(ctx, workItemActorForAPITest(t, admin), project.ID, nodeRecord.ID)
 		must(t, err)
-		input := workitemkit.RecordNodeActionInput{Revision: requireNodeState(t, flow, node, "active").ActionRevision, Attempt: attempt, Action: action, TargetNodeID: target}
+		input := workitemcontract.RecordNodeActionInput{Revision: requireNodeState(t, flow, node, "active").ActionRevision, Attempt: attempt, Action: action, TargetNodeID: target}
 		if action == "return" {
 			input.Reason = "需要重新核查"
 		}
@@ -248,9 +248,9 @@ func TestAutomationDwellOnPostgres(t *testing.T) {
 	if !assertPreview(preview("status-dwell", record.ID, "")).Equal(secondAt) {
 		t.Fatal("adopting a release restarted an in-flight record's clock")
 	}
-	migration := workitemkit.RecordWorkflowMigrationInput{
+	migration := workitemcontract.RecordWorkflowMigrationInput{
 		ExpectedConfigRevision: adopted.Revision,
-		Records:                []workitemkit.RecordWorkflowMigrationRecordInput{{RecordID: record.ID, ExpectedRevision: currentWorkItemRevision(t, world, admin, project.ID, record.ID)}},
+		Records:                []workitemcontract.RecordWorkflowMigrationRecordInput{{RecordID: record.ID, ExpectedRevision: currentWorkItemRevision(t, world, admin, project.ID, record.ID)}},
 	}
 	proposed, err := world.WorkItems.PreviewRecordWorkflowMigration(ctx, workItemActorForAPITest(t, admin), project.ID, migration)
 	must(t, err)

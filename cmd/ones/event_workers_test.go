@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"ones.local/backend/internal/eventkit"
+	"ones.local/backend/internal/kernel/events"
 	platformdb "ones.local/backend/internal/platform/db"
 )
 
@@ -26,7 +26,7 @@ func TestEventWorkersHasNoLegacyStoreImport(t *testing.T) {
 
 func TestRebuildEventProjectionPropagatesNilDBError(t *testing.T) {
 	var out bytes.Buffer
-	err := rebuildEventProjection(t.Context(), eventkit.NewService(nil), &out)
+	err := rebuildEventProjection(t.Context(), events.NewService(nil), &out)
 	if !errors.Is(err, platformdb.ErrNilDB) {
 		t.Fatalf("rebuildEventProjection(nil) = %v, want ErrNilDB", err)
 	}

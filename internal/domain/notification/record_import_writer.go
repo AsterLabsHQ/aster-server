@@ -5,14 +5,14 @@ import (
 	"database/sql"
 	"errors"
 
-	"ones.local/backend/internal/notificationkit"
+	"ones.local/backend/internal/contracts/notificationcontract"
 	platformid "ones.local/backend/internal/platform/id"
 )
 
 const recordImportNotificationKind = "record_import_completed"
 
 // AppendRecordImportNotificationTx appends a completed import notice for its eligible member operator.
-func AppendRecordImportNotificationTx(ctx context.Context, tx *sql.Tx, input notificationkit.RecordImportWrite) error {
+func AppendRecordImportNotificationTx(ctx context.Context, tx *sql.Tx, input notificationcontract.RecordImportWrite) error {
 	event := input.Event
 	var recipientMemberID string
 	err := tx.QueryRowContext(ctx, `SELECT s.actor_member_id

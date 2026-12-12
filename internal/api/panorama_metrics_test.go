@@ -11,11 +11,11 @@ import (
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 
-	"ones.local/backend/internal/authz"
+	querymetrics "ones.local/backend/internal/app/query/metrics"
+	"ones.local/backend/internal/contracts/viewscontract"
+	"ones.local/backend/internal/kernel/authz"
 	"ones.local/backend/internal/platform/errs"
-	querymetrics "ones.local/backend/internal/query/metrics"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/viewskit"
+	"ones.local/backend/internal/tools/testworld"
 )
 
 type panoramaMetricsHTTPStore struct {
@@ -23,7 +23,7 @@ type panoramaMetricsHTTPStore struct {
 	viewsWriteTestService
 	adHoc      *querymetrics.PanoramaMetricQueryInput
 	adHocError error
-	chart      viewskit.MetricChart
+	chart      viewscontract.MetricChart
 	actor      testworld.Actor
 	viewID     string
 	chartID    string
@@ -125,39 +125,39 @@ func (s *panoramaMetricsHTTPStore) ExportMetricChartCSV(context.Context, queryme
 	return querymetrics.ExportResult{}, nil
 }
 
-func (s *panoramaMetricsHTTPStore) PanoramaMetricCharts(_ context.Context, actor viewskit.Actor, viewID string) ([]viewskit.MetricChart, error) {
+func (s *panoramaMetricsHTTPStore) PanoramaMetricCharts(_ context.Context, actor viewscontract.Actor, viewID string) ([]viewscontract.MetricChart, error) {
 	s.actor, s.viewID = viewsActorPrincipal(actor), viewID
 	if s.chart.ID == "" {
 		return nil, nil
 	}
-	return []viewskit.MetricChart{s.chart}, nil
+	return []viewscontract.MetricChart{s.chart}, nil
 }
 
-func (s *panoramaMetricsHTTPStore) PanoramaMetricChart(_ context.Context, actor viewskit.Actor, viewID, chartID string) (viewskit.MetricChart, error) {
+func (s *panoramaMetricsHTTPStore) PanoramaMetricChart(_ context.Context, actor viewscontract.Actor, viewID, chartID string) (viewscontract.MetricChart, error) {
 	s.actor, s.viewID, s.chartID = viewsActorPrincipal(actor), viewID, chartID
 	if chartID != s.chart.ID {
-		return viewskit.MetricChart{}, &errs.Error{Code: "metric_chart_not_found", Status: http.StatusNotFound}
+		return viewscontract.MetricChart{}, &errs.Error{Code: "metric_chart_not_found", Status: http.StatusNotFound}
 	}
 	return s.chart, nil
 }
 
-func (s *panoramaMetricsHTTPStore) CreatePanoramaMetricChart(_ context.Context, actor viewskit.Actor, viewID string, input viewskit.MetricChartInput) (viewskit.MetricChart, error) {
+func (s *panoramaMetricsHTTPStore) CreatePanoramaMetricChart(_ context.Context, actor viewscontract.Actor, viewID string, input viewscontract.MetricChartInput) (viewscontract.MetricChart, error) {
 	s.actor, s.viewID = viewsActorPrincipal(actor), viewID
-	s.chart = viewskit.MetricChart{ID: testMetricChartID, Name: input.Name, Revision: 1, Query: &input.Query, Display: &input.Display, Available: true,
-		Owner: viewskit.MetricChartOwner{Kind: "panorama_view", ID: viewID}, UpdateMode: input.UpdateMode}
+	s.chart = viewscontract.MetricChart{ID: testMetricChartID, Name: input.Name, Revision: 1, Query: &input.Query, Display: &input.Display, Available: true,
+		Owner: viewscontract.MetricChartOwner{Kind: "panorama_view", ID: viewID}, UpdateMode: input.UpdateMode}
 	if s.chart.UpdateMode == "" {
 		s.chart.UpdateMode = "live"
 	}
 	return s.chart, nil
 }
 
-func (s *panoramaMetricsHTTPStore) UpdatePanoramaMetricChart(ctx context.Context, actor viewskit.Actor, viewID, chartID string, input viewskit.MetricChartInput) (viewskit.MetricChart, error) {
+func (s *panoramaMetricsHTTPStore) UpdatePanoramaMetricChart(ctx context.Context, actor viewscontract.Actor, viewID, chartID string, input viewscontract.MetricChartInput) (viewscontract.MetricChart, error) {
 	chart, err := s.PanoramaMetricChart(ctx, actor, viewID, chartID)
 	if err != nil {
-		return viewskit.MetricChart{}, err
+		return viewscontract.MetricChart{}, err
 	}
 	if chart.Revision != input.Revision {
-		return viewskit.MetricChart{}, &errs.Error{Code: "stale_metric_chart_revision", Status: http.StatusConflict}
+		return viewscontract.MetricChart{}, &errs.Error{Code: "stale_metric_chart_revision", Status: http.StatusConflict}
 	}
 	chart.Name, chart.Query, chart.Display, chart.Revision = input.Name, &input.Query, &input.Display, input.Revision+1
 	chart.UpdateMode = input.UpdateMode
@@ -168,7 +168,7 @@ func (s *panoramaMetricsHTTPStore) UpdatePanoramaMetricChart(ctx context.Context
 	return chart, nil
 }
 
-func (s *panoramaMetricsHTTPStore) DeletePanoramaMetricChart(ctx context.Context, actor viewskit.Actor, viewID, chartID string, revision int64) error {
+func (s *panoramaMetricsHTTPStore) DeletePanoramaMetricChart(ctx context.Context, actor viewscontract.Actor, viewID, chartID string, revision int64) error {
 	chart, err := s.PanoramaMetricChart(ctx, actor, viewID, chartID)
 	if err != nil {
 		return err
@@ -176,12 +176,12 @@ func (s *panoramaMetricsHTTPStore) DeletePanoramaMetricChart(ctx context.Context
 	if chart.Revision != revision {
 		return &errs.Error{Code: "stale_metric_chart_revision", Status: http.StatusConflict}
 	}
-	s.chart = viewskit.MetricChart{}
+	s.chart = viewscontract.MetricChart{}
 	return nil
 }
 
 func (s *panoramaMetricsHTTPStore) QueryPanoramaMetricChart(ctx context.Context, caller querymetrics.Caller, viewID, chartID string) (querymetrics.PanoramaMetricResult, error) {
-	chart, err := s.PanoramaMetricChart(ctx, viewskit.Actor{Subject: caller.Subject}, viewID, chartID)
+	chart, err := s.PanoramaMetricChart(ctx, viewscontract.Actor{Subject: caller.Subject}, viewID, chartID)
 	if err != nil {
 		return querymetrics.PanoramaMetricResult{}, metricsTestErr(err)
 	}

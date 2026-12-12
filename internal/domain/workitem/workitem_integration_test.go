@@ -17,17 +17,17 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/stdlib"
 
-	"ones.local/backend/internal/authz"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/searchcontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/workitem"
+	"ones.local/backend/internal/kernel/authz"
+	"ones.local/backend/internal/kernel/configmodel"
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/platform/errs"
 	platformid "ones.local/backend/internal/platform/id"
 	platformschema "ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/searchkit"
-	"ones.local/backend/internal/testworld/attachmentfixture"
-	"ones.local/backend/internal/testworld/workitemfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld/attachmentfixture"
+	"ones.local/backend/internal/tools/testworld/workitemfixture"
 )
 
 type recordedSearchComment struct {
@@ -46,11 +46,11 @@ func (r *recordingSearchWriter) WriteCatalogTitle(_ context.Context, _ *sql.Tx, 
 	return nil
 }
 
-func (r *recordingSearchWriter) SyncRecordText(_ context.Context, _ *sql.Tx, _, _ string, _ searchkit.RecordTextInput, _ bool, _ []string) error {
+func (r *recordingSearchWriter) SyncRecordText(_ context.Context, _ *sql.Tx, _, _ string, _ searchcontract.RecordTextInput, _ bool, _ []string) error {
 	return nil
 }
 
-func (r *recordingSearchWriter) SyncRecordComment(_ context.Context, _ *sql.Tx, tenantID, projectID string, comment searchkit.RecordCommentInput) error {
+func (r *recordingSearchWriter) SyncRecordComment(_ context.Context, _ *sql.Tx, tenantID, projectID string, comment searchcontract.RecordCommentInput) error {
 	r.comments = append(r.comments, recordedSearchComment{
 		tenantID: tenantID, projectID: projectID, recordID: comment.RecordID,
 		commentID: comment.CommentID, body: comment.Body,
@@ -191,8 +191,8 @@ func TestWorkItemDomainCollabLifecycleOnPostgres(t *testing.T) {
 		platformdb.NewTxManager(db), workitemfixture.RecordWrites(),
 		workitem.WithSearchWriter(searchSpy),
 		workitem.WithFileStore(store),
-		workitem.WithProjectEvents(workitemkit.ProjectEventWriterFunc(func(
-			_ context.Context, _ *sql.Tx, _ workitemkit.Actor, _ string, eventType string, _ workitemkit.ProjectEventResource, _ any,
+		workitem.WithProjectEvents(workitemcontract.ProjectEventWriterFunc(func(
+			_ context.Context, _ *sql.Tx, _ workitemcontract.Actor, _ string, eventType string, _ workitemcontract.ProjectEventResource, _ any,
 		) error {
 			events = append(events, eventType)
 			return nil
@@ -246,7 +246,7 @@ func TestWorkItemDomainCollabLifecycleOnPostgres(t *testing.T) {
 	// 3. Roll back the whole mount (including accounting), then retry and download.
 	payload := []byte("evidence-bytes")
 	att := attachmentfixture.Upload(t, db, store, svc, editor, projectID, "evidence.bin", payload)
-	claim := workitemkit.AttachmentClaimInput{
+	claim := workitemcontract.AttachmentClaimInput{
 		TenantID: tenantID, ProjectID: projectID, RecordID: recordID, FieldID: fieldID,
 		MemberID: editor.MemberID(), AttachmentIDs: []string{att.ID},
 	}
@@ -379,8 +379,8 @@ func TestWorkItemDomainLinksLifecycleOnPostgres(t *testing.T) {
 	var events []string
 	svc := workitem.NewService(
 		platformdb.NewTxManager(db), workitemfixture.RecordWrites(),
-		workitem.WithProjectEvents(workitemkit.ProjectEventWriterFunc(func(
-			_ context.Context, _ *sql.Tx, _ workitemkit.Actor, _ string, eventType string, _ workitemkit.ProjectEventResource, _ any,
+		workitem.WithProjectEvents(workitemcontract.ProjectEventWriterFunc(func(
+			_ context.Context, _ *sql.Tx, _ workitemcontract.Actor, _ string, eventType string, _ workitemcontract.ProjectEventResource, _ any,
 		) error {
 			events = append(events, eventType)
 			return nil
@@ -435,16 +435,16 @@ func TestWorkItemDomainLinksLifecycleOnPostgres(t *testing.T) {
 	mustWI(t, svc.DeleteLink(ctx, admin, projectID, workitem.Link{RelationID: "rel-plain", SourceID: recA, TargetID: recC}))
 	tx, err := db.BeginTx(ctx, nil)
 	mustWI(t, err)
-	inserted, err := workitemfixture.DomainWriter().Links.InsertLink(ctx, tx, workitemkit.InsertLinkInput{
+	inserted, err := workitemfixture.DomainWriter().Links.InsertLink(ctx, tx, workitemcontract.InsertLinkInput{
 		Actor: admin, ProjectID: projectID, Admin: true,
-		Link:         workitemkit.Link{RelationID: "rel-plain", SourceID: recA, TargetID: recB},
+		Link:         workitemcontract.Link{RelationID: "rel-plain", SourceID: recA, TargetID: recB},
 		SourceTypeID: typeID, TargetTypeID: typeID,
 	})
 	mustWI(t, err)
 	if !inserted {
 		t.Fatal("expected LinkWriter.InsertLink to report inserted=true")
 	}
-	mustWI(t, workitemfixture.DomainWriter().Links.DeleteLink(ctx, tx, tenantID, projectID, workitemkit.Link{RelationID: "rel-plain", SourceID: recA, TargetID: recB}))
+	mustWI(t, workitemfixture.DomainWriter().Links.DeleteLink(ctx, tx, tenantID, projectID, workitemcontract.Link{RelationID: "rel-plain", SourceID: recA, TargetID: recB}))
 	mustWI(t, tx.Commit())
 
 	for _, wantEvent := range []string{"work_item.linked", "work_item.unlinked"} {

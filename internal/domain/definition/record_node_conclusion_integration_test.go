@@ -7,15 +7,15 @@ import (
 	"slices"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit"
-	"ones.local/backend/internal/definitionkit/configengine"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/definitioncontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configengine"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/definitionfixture"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/definitionfixture"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestRecordNodeConclusionsOnPostgres(t *testing.T) {
@@ -43,14 +43,14 @@ func TestRecordNodeConclusionsOnPostgres(t *testing.T) {
 		_, err = repo.Definition.SetProjectMember(ctx, definitionActorForTest(admin), project.ID, member.MemberID, "editor")
 		must(t, err)
 	}
-	item, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemkit.CreateWorkItemInput{TypeID: "delivery", Title: "需求评审",
+	item, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemcontract.CreateWorkItemInput{TypeID: "delivery", Title: "需求评审",
 		RoleAssignments: map[string][]string{"lead": {admin.MemberID}, "developer": {lin.MemberID}, "qa": {zhou.MemberID, chen.MemberID, lin.MemberID}}}, "")
 	must(t, err)
-	flow, err := repo.Nodes.ActOnRecordNode(ctx, workItemActor(admin), project.ID, item.ID, "intake", workitemkit.RecordNodeActionInput{
+	flow, err := repo.Nodes.ActOnRecordNode(ctx, workItemActor(admin), project.ID, item.ID, "intake", workitemcontract.RecordNodeActionInput{
 		Revision: nodeActionFixtureRevision(t, repo.Nodes, admin, project.ID, item.ID, "intake"), Attempt: 1, Action: "confirm", Values: map[string]json.RawMessage{"extended": json.RawMessage("true")}})
 	must(t, err)
 	verify := requireNodeState(t, flow, "verify", "active")
-	act := func(actor testworld.Actor, input workitemkit.RecordNodeActionInput) (configmodel.RecordNodeFlow, error) {
+	act := func(actor testworld.Actor, input workitemcontract.RecordNodeActionInput) (configmodel.RecordNodeFlow, error) {
 		input.Revision, input.Attempt = nodeActionFixtureRevision(t, repo.Nodes, actor, project.ID, item.ID, "verify"), verify.Attempt
 		if input.Action == "" {
 			input.Action = "confirm"
@@ -58,7 +58,7 @@ func TestRecordNodeConclusionsOnPostgres(t *testing.T) {
 		return repo.Nodes.ActOnRecordNode(ctx, workItemActor(actor), project.ID, item.ID, "verify", input)
 	}
 
-	if _, err := act(zhou, workitemkit.RecordNodeActionInput{}); err == nil {
+	if _, err := act(zhou, workitemcontract.RecordNodeActionInput{}); err == nil {
 		t.Fatal("a review vote without a conclusion was accepted")
 	} else {
 		requireDomainError(t, err, http.StatusBadRequest, "node_conclusion_required")
@@ -69,9 +69,9 @@ func TestRecordNodeConclusionsOnPostgres(t *testing.T) {
 		t.Fatalf("first reviewer capabilities = %+v", node)
 	}
 
-	flow, err = act(zhou, workitemkit.RecordNodeActionInput{ConclusionID: "nogo", Comment: " \t" + firstComment + "\n"})
+	flow, err = act(zhou, workitemcontract.RecordNodeActionInput{ConclusionID: "nogo", Comment: " \t" + firstComment + "\n"})
 	must(t, err)
-	flow, err = act(chen, workitemkit.RecordNodeActionInput{ConclusionID: "go"})
+	flow, err = act(chen, workitemcontract.RecordNodeActionInput{ConclusionID: "go"})
 	must(t, err)
 	linFlow, err := repo.Nodes.RecordNodeFlow(ctx, workItemActor(lin), project.ID, item.ID)
 	must(t, err)
@@ -81,20 +81,20 @@ func TestRecordNodeConclusionsOnPostgres(t *testing.T) {
 	}
 
 	// Two of three reviewers fail the review, so the node stays active and rejects the completion form.
-	_, err = act(lin, workitemkit.RecordNodeActionInput{ConclusionID: "nogo", Values: map[string]json.RawMessage{"evidence": json.RawMessage(`"x"`)}})
+	_, err = act(lin, workitemcontract.RecordNodeActionInput{ConclusionID: "nogo", Values: map[string]json.RawMessage{"evidence": json.RawMessage(`"x"`)}})
 	requireDomainError(t, err, http.StatusBadRequest, "node_values_requires_completion")
-	flow, err = act(lin, workitemkit.RecordNodeActionInput{ConclusionID: "nogo"})
+	flow, err = act(lin, workitemcontract.RecordNodeActionInput{ConclusionID: "nogo"})
 	must(t, err)
 	blocked := requireNodeState(t, flow, "verify", "active")
 	if blocked.Conclusion == nil || !blocked.Conclusion.Blocked || blocked.Conclusion.OptionID != "nogo" ||
-		blocked.Conclusion.Source != workitemkit.NodeConclusionSourceRule || len(blocked.ConfirmedMemberIDs) != 3 {
+		blocked.Conclusion.Source != workitemcontract.NodeConclusionSourceRule || len(blocked.ConfirmedMemberIDs) != 3 {
 		t.Fatalf("failed review = %+v", blocked)
 	}
 	attempt := requireNodeAttempt(t, flow, "verify", verify.Attempt)
 	if comment := attempt.Votes[0]; comment.ConclusionID != "nogo" || comment.Comment != firstComment {
 		t.Fatalf("first vote = %+v", comment)
 	}
-	_, err = act(lin, workitemkit.RecordNodeActionInput{ConclusionID: "nogo"})
+	_, err = act(lin, workitemcontract.RecordNodeActionInput{ConclusionID: "nogo"})
 	requireDomainError(t, err, http.StatusConflict, "node_conclusion_unchanged")
 
 	// After the contract review, zhou revises their conclusion and the countersign completes.
@@ -106,7 +106,7 @@ func TestRecordNodeConclusionsOnPostgres(t *testing.T) {
 	_, err = db.ExecContext(ctx, `ALTER TABLE event_outbox ADD CONSTRAINT block_revised_opinion_fixture
 		CHECK (event_type <> 'work_item.node_confirmed' OR payload#>>'{data,conclusionRevised}' IS DISTINCT FROM 'true') NOT VALID`)
 	must(t, err)
-	_, rejected := act(zhou, workitemkit.RecordNodeActionInput{ConclusionID: "risk", Comment: failedComment,
+	_, rejected := act(zhou, workitemcontract.RecordNodeActionInput{ConclusionID: "risk", Comment: failedComment,
 		Values: map[string]json.RawMessage{"evidence": json.RawMessage(`"事务失败"`)}})
 	_, err = db.ExecContext(ctx, `ALTER TABLE event_outbox DROP CONSTRAINT block_revised_opinion_fixture`)
 	must(t, err)
@@ -119,7 +119,7 @@ func TestRecordNodeConclusionsOnPostgres(t *testing.T) {
 		previous.ConclusionID != "nogo" || previous.Comment != firstComment {
 		t.Fatalf("failed mutation changed the stored opinion: %+v", previous)
 	}
-	flow, err = act(zhou, workitemkit.RecordNodeActionInput{ConclusionID: "risk", Comment: "  " + revisedComment + "\t ",
+	flow, err = act(zhou, workitemcontract.RecordNodeActionInput{ConclusionID: "risk", Comment: "  " + revisedComment + "\t ",
 		Values: map[string]json.RawMessage{"evidence": json.RawMessage(`"评审纪要"`)}})
 	must(t, err)
 	completed := requireNodeState(t, flow, "verify", "completed")
@@ -133,7 +133,7 @@ func TestRecordNodeConclusionsOnPostgres(t *testing.T) {
 	type event struct {
 		kind    string
 		details map[string]any
-		changes []workitemkit.RecordHistoryChange
+		changes []workitemcontract.RecordHistoryChange
 	}
 	rows, err := db.QueryContext(ctx, `SELECT a.event_type, a.details, COALESCE(a.private_changes, '[]'::jsonb), o.payload, o.customer_payload
 		FROM audit_events a JOIN event_outbox o ON o.event_id=a.id
@@ -194,14 +194,14 @@ func TestRecordNodeConclusionsOnPostgres(t *testing.T) {
 			t.Fatalf("confirmation %d history = %s → %s", index, change.Before, change.After)
 		}
 	}
-	if slices.ContainsFunc(finished.changes, func(change workitemkit.RecordHistoryChange) bool { return change.Field == "node_review_opinion" }) {
+	if slices.ContainsFunc(finished.changes, func(change workitemcontract.RecordHistoryChange) bool { return change.Field == "node_review_opinion" }) {
 		t.Fatalf("completion duplicated the private confirmation: %+v", finished.changes)
 	}
 	for _, reader := range []struct {
 		actor testworld.Actor
 		want  int
 	}{{admin, 4}, {zhou, 2}, {chen, 1}} {
-		history, err := repo.WorkItems.RecordHistory(ctx, workItemActor(reader.actor), project.ID, item.ID, workitemkit.RecordPageQuery{Limit: 100})
+		history, err := repo.WorkItems.RecordHistory(ctx, workItemActor(reader.actor), project.ID, item.ID, workitemcontract.RecordPageQuery{Limit: 100})
 		must(t, err)
 		visible := 0
 		var formPreserved bool
@@ -233,7 +233,7 @@ func TestRecordNodeConclusionsOnPostgres(t *testing.T) {
 		}
 	}
 	must(t, repo.Definition.RemoveProjectMember(ctx, definitionActorForTest(admin), project.ID, zhou.MemberID))
-	if _, err := repo.WorkItems.RecordHistory(ctx, workItemActor(zhou), project.ID, item.ID, workitemkit.RecordPageQuery{}); err == nil {
+	if _, err := repo.WorkItems.RecordHistory(ctx, workItemActor(zhou), project.ID, item.ID, workitemcontract.RecordPageQuery{}); err == nil {
 		t.Fatal("former project member retained private opinion history access")
 	}
 }
@@ -251,7 +251,7 @@ func TestRecordNodeConclusionResourceOverrideAndBatchOnPostgres(t *testing.T) {
 	space, err := repo.Definition.CreateSpace(ctx, definitionActorForTest(owner), "评审资源空间")
 	must(t, err)
 	_, err = repo.Definition.ReplaceSpaceBusinessLines(ctx, definitionActorForTest(owner), space.ID, definitionfixture.ReplaceBusinessLineDirectoryInput{
-		Items: []definitionkit.BusinessLineDefinition{{ID: "review", Name: "评审", Active: true}}})
+		Items: []definitioncontract.BusinessLineDefinition{{ID: "review", Name: "评审", Active: true}}})
 	must(t, err)
 	_, err = repo.Definition.ReplaceSpaceBusinessLineNodeGrants(ctx, definitionActorForTest(owner), space.ID, "review", definitionfixture.ReplaceBusinessLineNodeGrantsInput{
 		Grants: []definitionfixture.BusinessLineNodeGrant{{MemberID: delegate.MemberID, Role: "super_admin"}}})
@@ -292,15 +292,15 @@ func TestRecordNodeConclusionResourceOverrideAndBatchOnPostgres(t *testing.T) {
 	}
 	start := func(title string) configmodel.RecordNodeFlow {
 		t.Helper()
-		item, err := repo.WorkItems.CreateRecord(ctx, workItemActor(owner), project.ID, workitemkit.CreateWorkItemInput{TypeID: "requirement", Title: title, BusinessLineID: "review",
+		item, err := repo.WorkItems.CreateRecord(ctx, workItemActor(owner), project.ID, workitemcontract.CreateWorkItemInput{TypeID: "requirement", Title: title, BusinessLineID: "review",
 			RoleAssignments: map[string][]string{"lead": {owner.MemberID}, "qa": {lin.MemberID, chen.MemberID}}}, "")
 		must(t, err)
-		flow, err := repo.Nodes.ActOnRecordNode(ctx, workItemActor(owner), project.ID, item.ID, "prepare", workitemkit.RecordNodeActionInput{
+		flow, err := repo.Nodes.ActOnRecordNode(ctx, workItemActor(owner), project.ID, item.ID, "prepare", workitemcontract.RecordNodeActionInput{
 			Revision: nodeActionFixtureRevision(t, repo.Nodes, owner, project.ID, item.ID, "prepare"), Attempt: 1, Action: "confirm"})
 		must(t, err)
 		return flow
 	}
-	act := func(actor testworld.Actor, flow configmodel.RecordNodeFlow, input workitemkit.RecordNodeActionInput) (configmodel.RecordNodeFlow, error) {
+	act := func(actor testworld.Actor, flow configmodel.RecordNodeFlow, input workitemcontract.RecordNodeActionInput) (configmodel.RecordNodeFlow, error) {
 		input.Revision = nodeActionFixtureRevision(t, repo.Nodes, actor, project.ID, flow.RecordID, "review")
 		input.Attempt = requireNodeState(t, flow, "review", "active").Attempt
 		if input.Action == "" {
@@ -313,33 +313,33 @@ func TestRecordNodeConclusionResourceOverrideAndBatchOnPostgres(t *testing.T) {
 	if pinned := independent.NodeFlow.Nodes[1].Conclusion; pinned == nil || pinned.Overall != configengine.NodeConclusionOverallIndependent {
 		t.Fatalf("resource conclusion was not pinned on its node: %+v", independent.NodeFlow.Nodes[1])
 	}
-	_, err = act(lin, independent, workitemkit.RecordNodeActionInput{ConclusionID: "go"})
+	_, err = act(lin, independent, workitemcontract.RecordNodeActionInput{ConclusionID: "go"})
 	requireDomainError(t, err, http.StatusBadRequest, "node_conclusion_comment_required")
-	_, err = act(lin, independent, workitemkit.RecordNodeActionInput{ConclusionID: "go", Comment: " \n\t　"})
+	_, err = act(lin, independent, workitemcontract.RecordNodeActionInput{ConclusionID: "go", Comment: " \n\t　"})
 	requireDomainError(t, err, http.StatusBadRequest, "node_conclusion_comment_required")
-	independent, err = act(lin, independent, workitemkit.RecordNodeActionInput{ConclusionID: "go", Comment: "方案可行"})
+	independent, err = act(lin, independent, workitemcontract.RecordNodeActionInput{ConclusionID: "go", Comment: "方案可行"})
 	must(t, err)
 	chenFlow, err := repo.Nodes.RecordNodeFlow(ctx, workItemActor(chen), project.ID, independent.RecordID)
 	must(t, err)
 	if node := requireNodeState(t, chenFlow, "review", "active"); !node.CanSubmit || !node.ConclusionRequired || !node.SubmissionRevision.Valid() {
 		t.Fatalf("final independent reviewer capabilities = %+v", node)
 	}
-	_, err = act(chen, independent, workitemkit.RecordNodeActionInput{ConclusionID: "go", Comment: "同意"})
+	_, err = act(chen, independent, workitemcontract.RecordNodeActionInput{ConclusionID: "go", Comment: "同意"})
 	requireDomainError(t, err, http.StatusBadRequest, "node_overall_conclusion_required")
-	independent, err = act(chen, independent, workitemkit.RecordNodeActionInput{ConclusionID: "go", Comment: "同意", OverallConclusionID: "risk"})
+	independent, err = act(chen, independent, workitemcontract.RecordNodeActionInput{ConclusionID: "go", Comment: "同意", OverallConclusionID: "risk"})
 	must(t, err)
 	if done := requireNodeState(t, independent, "review", "completed"); done.Conclusion == nil || done.Conclusion.OptionID != "risk" ||
-		done.Conclusion.Source != workitemkit.NodeConclusionSourceIndependent {
+		done.Conclusion.Source != workitemcontract.NodeConclusionSourceIndependent {
 		t.Fatalf("independent review conclusion = %+v", done.Conclusion)
 	}
 
 	overridden := start("代确认整体结论")
-	_, err = act(delegate, overridden, workitemkit.RecordNodeActionInput{Action: "override_confirm", Reason: "评审会已线下结论"})
+	_, err = act(delegate, overridden, workitemcontract.RecordNodeActionInput{Action: "override_confirm", Reason: "评审会已线下结论"})
 	requireDomainError(t, err, http.StatusBadRequest, "node_overall_conclusion_required")
-	overridden, err = act(delegate, overridden, workitemkit.RecordNodeActionInput{Action: "override_confirm", Reason: "评审会已线下结论",
+	overridden, err = act(delegate, overridden, workitemcontract.RecordNodeActionInput{Action: "override_confirm", Reason: "评审会已线下结论",
 		OverallConclusionID: "nogo"})
 	must(t, err)
-	if done := requireNodeState(t, overridden, "review", "completed"); done.Conclusion == nil || done.Conclusion.Source != workitemkit.NodeConclusionSourceOverride ||
+	if done := requireNodeState(t, overridden, "review", "completed"); done.Conclusion == nil || done.Conclusion.Source != workitemcontract.NodeConclusionSourceOverride ||
 		done.Conclusion.Outcome != configmodel.NodeConclusionFailed || done.Conclusion.Blocked {
 		t.Fatalf("override conclusion = %+v", done.Conclusion)
 	}
@@ -347,9 +347,9 @@ func TestRecordNodeConclusionResourceOverrideAndBatchOnPostgres(t *testing.T) {
 		actor   testworld.Actor
 		changes int
 	}{{owner, 1}, {delegate, 1}, {lin, 0}} {
-		page, err := repo.WorkItems.RecordHistory(ctx, workItemActor(reader.actor), project.ID, overridden.RecordID, workitemkit.RecordPageQuery{})
+		page, err := repo.WorkItems.RecordHistory(ctx, workItemActor(reader.actor), project.ID, overridden.RecordID, workitemcontract.RecordPageQuery{})
 		must(t, err)
-		index := slices.IndexFunc(page.Items, func(entry workitemkit.RecordHistoryEntry) bool {
+		index := slices.IndexFunc(page.Items, func(entry workitemcontract.RecordHistoryEntry) bool {
 			return entry.Type == "work_item.node_confirmation_overridden"
 		})
 		if index < 0 || len(page.Items[index].Changes) != reader.changes {
@@ -366,25 +366,25 @@ func TestRecordNodeConclusionResourceOverrideAndBatchOnPostgres(t *testing.T) {
 	returned := start("退回后重新评审")
 	projectConfig, err := repo.Definition.Config(ctx, definitionActorForTest(owner), project.ID)
 	must(t, err)
-	preview, err := repo.Nodes.PreviewNativeBatchNodeActions(ctx, workItemActor(lin), project.ID, workitemkit.RecordBatchNodeActionInput{
-		ExpectedConfigRevision: projectConfig.Revision, Items: []workitemkit.RecordBatchNodeActionItem{{ID: returned.RecordID, NodeID: "review",
-			RecordNodeActionInput: workitemkit.RecordNodeActionInput{Revision: nodeActionFixtureRevision(t, repo.Nodes, lin, project.ID, returned.RecordID, "review"), Action: "confirm",
+	preview, err := repo.Nodes.PreviewNativeBatchNodeActions(ctx, workItemActor(lin), project.ID, workitemcontract.RecordBatchNodeActionInput{
+		ExpectedConfigRevision: projectConfig.Revision, Items: []workitemcontract.RecordBatchNodeActionItem{{ID: returned.RecordID, NodeID: "review",
+			RecordNodeActionInput: workitemcontract.RecordNodeActionInput{Revision: nodeActionFixtureRevision(t, repo.Nodes, lin, project.ID, returned.RecordID, "review"), Action: "confirm",
 				Attempt: requireNodeState(t, returned, "review", "active").Attempt, ConclusionID: "go", Comment: "批量"}}}})
 	must(t, err)
 	if preview.CanApply || len(preview.Items) != 1 || preview.Items[0].Code != "node_conclusion_batch_unsupported" {
 		t.Fatalf("batch review preview = %+v", preview)
 	}
-	returned, err = act(lin, returned, workitemkit.RecordNodeActionInput{ConclusionID: "nogo", Comment: "缺少容量评估"})
+	returned, err = act(lin, returned, workitemcontract.RecordNodeActionInput{ConclusionID: "nogo", Comment: "缺少容量评估"})
 	must(t, err)
-	_, err = act(lin, returned, workitemkit.RecordNodeActionInput{Action: "return", TargetNodeID: "prepare", Reason: "补充容量评估", ConclusionID: "nogo"})
+	_, err = act(lin, returned, workitemcontract.RecordNodeActionInput{Action: "return", TargetNodeID: "prepare", Reason: "补充容量评估", ConclusionID: "nogo"})
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_node_return")
-	returned, err = act(lin, returned, workitemkit.RecordNodeActionInput{Action: "return", TargetNodeID: "prepare", Reason: "补充容量评估"})
+	returned, err = act(lin, returned, workitemcontract.RecordNodeActionInput{Action: "return", TargetNodeID: "prepare", Reason: "补充容量评估"})
 	must(t, err)
 	first := requireNodeAttempt(t, returned, "review", 1)
 	if first.InvalidatedAt == nil || len(first.Votes) != 1 || first.Votes[0].ConclusionID != "nogo" || first.Conclusion != nil {
 		t.Fatalf("returned review attempt = %+v", first)
 	}
-	returned, err = repo.Nodes.ActOnRecordNode(ctx, workItemActor(owner), project.ID, returned.RecordID, "prepare", workitemkit.RecordNodeActionInput{
+	returned, err = repo.Nodes.ActOnRecordNode(ctx, workItemActor(owner), project.ID, returned.RecordID, "prepare", workitemcontract.RecordNodeActionInput{
 		Revision: nodeActionFixtureRevision(t, repo.Nodes, owner, project.ID, returned.RecordID, "prepare"), Attempt: requireNodeState(t, returned, "prepare", "active").Attempt, Action: "confirm"})
 	must(t, err)
 	if again := requireNodeState(t, returned, "review", "active"); again.Attempt != 2 || again.Conclusion != nil || len(again.ConfirmedMemberIDs) != 0 {

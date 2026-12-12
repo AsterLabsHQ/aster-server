@@ -4,14 +4,14 @@ import (
 	"net/http"
 	"testing"
 
-	"ones.local/backend/internal/automationkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
-	"ones.local/backend/internal/planningkit"
+	"ones.local/backend/internal/contracts/automationcontract"
+	"ones.local/backend/internal/contracts/planningcontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestAutomationStatusTransitionOnPostgres(t *testing.T) {
@@ -40,9 +40,9 @@ func TestAutomationStatusTransitionOnPostgres(t *testing.T) {
 	must(t, err)
 	credential := installStatusAutomationApp(t, world, admin, project)
 	application := issueEventTestPrincipal(t, world, credential, nil)
-	input := automationkit.AutomationRuleInput{Name: "自动关闭验收事项", InstallationID: credential.Installation.ID, Enabled: true,
-		Trigger: automationkit.AutomationTrigger{EventType: "work_item.status_changed", TypeID: kind},
-		Action:  automationkit.AutomationAction{Kind: "transition_status", WorkflowID: workflow, FromStatusID: "review", ToStatusID: "closed"},
+	input := automationcontract.AutomationRuleInput{Name: "自动关闭验收事项", InstallationID: credential.Installation.ID, Enabled: true,
+		Trigger: automationcontract.AutomationTrigger{EventType: "work_item.status_changed", TypeID: kind},
+		Action:  automationcontract.AutomationAction{Kind: "transition_status", WorkflowID: workflow, FromStatusID: "review", ToStatusID: "closed"},
 	}
 	bad := input
 	bad.Action.FromStatusID = "open"
@@ -53,19 +53,19 @@ func TestAutomationStatusTransitionOnPostgres(t *testing.T) {
 	if !rule.Enabled || rule.Action.Kind != input.Action.Kind || rule.Action.WorkflowID != workflow || rule.Action.FromStatusID != "review" || rule.Action.ToStatusID != "closed" {
 		t.Fatalf("rule did not preserve its configured edge: %+v", rule)
 	}
-	create := func(name, flowID string) workitemkit.Record {
+	create := func(name, flowID string) workitemcontract.Record {
 		t.Helper()
-		row, err := world.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemkit.CreateWorkItemInput{TypeID: kind, Title: name, WorkflowID: flowID}, "")
+		row, err := world.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemcontract.CreateWorkItemInput{TypeID: kind, Title: name, WorkflowID: flowID}, "")
 		must(t, err)
 		return row
 	}
-	status := func(row workitemkit.Record, target string) workitemkit.Record {
+	status := func(row workitemcontract.Record, target string) workitemcontract.Record {
 		t.Helper()
-		updated, err := world.WorkItems.UpdateRecord(ctx, workItemActor(admin), project.ID, row.ID, workitemkit.UpdateRecordTxInput{Revision: row.Revision, Status: &target})
+		updated, err := world.WorkItems.UpdateRecord(ctx, workItemActor(admin), project.ID, row.ID, workitemcontract.UpdateRecordTxInput{Revision: row.Revision, Status: &target})
 		must(t, err)
 		return updated
 	}
-	read := func(id string) workitemkit.Record {
+	read := func(id string) workitemcontract.Record {
 		t.Helper()
 		row, err := world.WorkItems.Record(ctx, workItemActor(admin), project.ID, id)
 		must(t, err)
@@ -74,7 +74,7 @@ func TestAutomationStatusTransitionOnPostgres(t *testing.T) {
 	const changed = "work_item.status_changed"
 	readyTrigger := status(create("保持旧流程定义的事项", workflow), "review")
 	title := "验收期间更新标题"
-	ready, err := world.WorkItems.UpdateRecord(ctx, workItemActor(admin), project.ID, readyTrigger.ID, workitemkit.UpdateRecordTxInput{Revision: readyTrigger.Revision, Title: &title})
+	ready, err := world.WorkItems.UpdateRecord(ctx, workItemActor(admin), project.ID, readyTrigger.ID, workitemcontract.UpdateRecordTxInput{Revision: readyTrigger.Revision, Title: &title})
 	must(t, err)
 	staleTrigger := status(create("处理前离开源状态", workflow), "review")
 	stale := status(staleTrigger, "parked")
@@ -101,7 +101,7 @@ func TestAutomationStatusTransitionOnPostgres(t *testing.T) {
 		t.Fatalf("existing record lost its workflow pin: %+v", actual)
 	}
 	closed := "closed"
-	_, err = world.WorkItems.UpdateRecord(ctx, workItemActor(application), project.ID, ready.ID, workitemkit.UpdateRecordTxInput{Revision: ready.Revision, Status: &closed})
+	_, err = world.WorkItems.UpdateRecord(ctx, workItemActor(application), project.ID, ready.ID, workitemcontract.UpdateRecordTxInput{Revision: ready.Revision, Status: &closed})
 	requireDomainError(t, err, http.StatusForbidden, "application_operation_forbidden")
 	var beforeOutbox int
 	must(t, db.QueryRowContext(ctx, `SELECT count(*) FROM event_outbox WHERE (tenant_id,project_id)=($1,$2)`, admin.TenantID, project.ID).Scan(&beforeOutbox))
@@ -112,13 +112,13 @@ func TestAutomationStatusTransitionOnPostgres(t *testing.T) {
 		{firstEntryEvent, reentered.ID, "skipped", "transition_source_mismatch"},
 		{reenteredEvent, reentered.ID, "would_apply", ""},
 	} {
-		preview, err := world.Automation.PreviewAutomationRule(ctx, automationActor(admin), project.ID, ruleID, automationkit.AutomationPreviewInput{EventID: trial.eventID})
+		preview, err := world.Automation.PreviewAutomationRule(ctx, automationActor(admin), project.ID, ruleID, automationcontract.AutomationPreviewInput{EventID: trial.eventID})
 		must(t, err)
 		if preview.Status != trial.status || preview.ReasonCode != trial.reason || preview.SourceRecordID != trial.recordID || preview.ActionKind != input.Action.Kind {
 			t.Fatalf("unexpected preview for %s: %+v", trial.recordID, preview)
 		}
 	}
-	page, err := world.Automation.ListAutomationRuns(ctx, automationActor(admin), project.ID, ruleID, automationkit.RecordPageQuery{})
+	page, err := world.Automation.ListAutomationRuns(ctx, automationActor(admin), project.ID, ruleID, automationcontract.RecordPageQuery{})
 	must(t, err)
 	var afterOutbox int
 	must(t, db.QueryRowContext(ctx, `SELECT count(*) FROM event_outbox WHERE (tenant_id,project_id)=($1,$2)`, admin.TenantID, project.ID).Scan(&afterOutbox))
@@ -148,12 +148,12 @@ func TestAutomationStatusTransitionOnPostgres(t *testing.T) {
 	if result := read(reentered.ID); result.Status != closed || result.Revision != reentered.Revision+1 {
 		t.Fatalf("new status occurrence was not processed exactly once: %+v", result)
 	}
-	for _, unchanged := range []workitemkit.Record{stale, other} {
+	for _, unchanged := range []workitemcontract.Record{stale, other} {
 		if actual := read(unchanged.ID); actual.Status != unchanged.Status || actual.Revision != unchanged.Revision {
 			t.Fatalf("source-mismatch action changed a record: %+v", actual)
 		}
 	}
-	page, err = world.Automation.ListAutomationRuns(ctx, automationActor(admin), project.ID, ruleID, automationkit.RecordPageQuery{})
+	page, err = world.Automation.ListAutomationRuns(ctx, automationActor(admin), project.ID, ruleID, automationcontract.RecordPageQuery{})
 	must(t, err)
 	if len(page.Items) != 7 {
 		t.Fatalf("expected one run for each of the seven member transitions and no self-reentry: %+v", page.Items)
@@ -192,7 +192,7 @@ func TestAutomationStatusTransitionOnPostgres(t *testing.T) {
 		t.Fatalf("status event lost its installed application actor or leaked private provenance: actor=%s customer=%s previous=%s next=%s safe=%t",
 			internalActor, customerActor, previous, next, safeCustomer)
 	}
-	_, err = world.Automation.PreviewAutomationRule(ctx, automationActor(admin), project.ID, ruleID, automationkit.AutomationPreviewInput{EventID: resultEvent})
+	_, err = world.Automation.PreviewAutomationRule(ctx, automationActor(admin), project.ID, ruleID, automationcontract.AutomationPreviewInput{EventID: resultEvent})
 	requireDomainError(t, err, http.StatusNotFound, "automation_event_not_found")
 }
 
@@ -231,16 +231,16 @@ func TestAutomationStatusTransitionGuardsOnPostgres(t *testing.T) {
 	credential := installStatusAutomationApp(t, world, admin, project)
 	makerule := func(typeID, flowID string) {
 		t.Helper()
-		_, err := world.Automation.PutAutomationRule(ctx, automationActor(admin), project.ID, typeID, automationkit.AutomationRuleInput{Name: "关闭 " + typeID,
+		_, err := world.Automation.PutAutomationRule(ctx, automationActor(admin), project.ID, typeID, automationcontract.AutomationRuleInput{Name: "关闭 " + typeID,
 			InstallationID: credential.Installation.ID, Enabled: true,
-			Trigger: automationkit.AutomationTrigger{EventType: "work_item.updated", TypeID: typeID},
-			Action:  automationkit.AutomationAction{Kind: "transition_status", WorkflowID: flowID, FromStatusID: "open", ToStatusID: "closed"},
+			Trigger: automationcontract.AutomationTrigger{EventType: "work_item.updated", TypeID: typeID},
+			Action:  automationcontract.AutomationAction{Kind: "transition_status", WorkflowID: flowID, FromStatusID: "open", ToStatusID: "closed"},
 		})
 		must(t, err)
 	}
-	create := func(typeID, ownerID, name string) workitemkit.Record {
+	create := func(typeID, ownerID, name string) workitemcontract.Record {
 		t.Helper()
-		input := workitemkit.CreateWorkItemInput{TypeID: typeID, OwnerID: ownerID, Title: name}
+		input := workitemcontract.CreateWorkItemInput{TypeID: typeID, OwnerID: ownerID, Title: name}
 		if typeID == "role-issue" {
 			input.RoleAssignments = map[string][]string{"approver": {admin.MemberID}}
 		}
@@ -253,8 +253,8 @@ func TestAutomationStatusTransitionGuardsOnPostgres(t *testing.T) {
 	root := create("plan", "", "依赖计划")
 	predecessor := create("task", root.ID, "未完成前置")
 	dependent := create("task", root.ID, "等待前置的后续任务")
-	linked, err := world.Planning.UpdateRecordPlanTaskDependencies(ctx, planningkit.Actor{Subject: actorSubject(admin)}, project.ID, root.ID, dependent.ID, planningkit.UpdateRecordPlanTaskDependenciesInput{
-		Revision: planActivityRevision(t, world, admin, project.ID, root.ID, "record:"+dependent.ID), Set: []planningkit.TaskDependency{{PredecessorID: predecessor.ID, Kind: "finish_to_finish"}},
+	linked, err := world.Planning.UpdateRecordPlanTaskDependencies(ctx, planningcontract.Actor{Subject: actorSubject(admin)}, project.ID, root.ID, dependent.ID, planningcontract.UpdateRecordPlanTaskDependenciesInput{
+		Revision: planActivityRevision(t, world, admin, project.ID, root.ID, "record:"+dependent.ID), Set: []planningcontract.TaskDependency{{PredecessorID: predecessor.ID, Kind: "finish_to_finish"}},
 	})
 	must(t, err)
 	dependent.Revision = linked.Revision
@@ -276,7 +276,7 @@ func TestAutomationStatusTransitionGuardsOnPostgres(t *testing.T) {
 	makerule("task", "routine")
 	acl := create("acl-issue", "", "当前操作门禁")
 	checks := []struct {
-		record workitemkit.Record
+		record workitemcontract.Record
 		code   string
 	}{
 		{role, "transition_role_required"}, {form, "transition_required_field"},
@@ -284,11 +284,11 @@ func TestAutomationStatusTransitionGuardsOnPostgres(t *testing.T) {
 	}
 	for i, check := range checks {
 		title := check.record.Title + "待自动化处理"
-		row, err := world.WorkItems.UpdateRecord(ctx, workItemActor(admin), project.ID, check.record.ID, workitemkit.UpdateRecordTxInput{Revision: check.record.Revision, Title: &title})
+		row, err := world.WorkItems.UpdateRecord(ctx, workItemActor(admin), project.ID, check.record.ID, workitemcontract.UpdateRecordTxInput{Revision: check.record.Revision, Title: &title})
 		must(t, err)
 		checks[i].record = row
 		eventID := statusAutomationEventID(t, db, admin, project, row, "work_item.updated")
-		preview, err := world.Automation.PreviewAutomationRule(ctx, automationActor(admin), project.ID, row.TypeID, automationkit.AutomationPreviewInput{EventID: eventID})
+		preview, err := world.Automation.PreviewAutomationRule(ctx, automationActor(admin), project.ID, row.TypeID, automationcontract.AutomationPreviewInput{EventID: eventID})
 		must(t, err)
 		if preview.Status != "failed" || preview.ReasonCode != check.code {
 			t.Fatalf("preview bypassed guard %q: %+v", check.code, preview)
@@ -301,7 +301,7 @@ func TestAutomationStatusTransitionGuardsOnPostgres(t *testing.T) {
 		if row.Status != "open" || row.Revision != check.record.Revision || len(row.Values["note"]) != 0 {
 			t.Fatalf("failed automation modified its source: %+v", row)
 		}
-		page, err := world.Automation.ListAutomationRuns(ctx, automationActor(admin), project.ID, row.TypeID, automationkit.RecordPageQuery{})
+		page, err := world.Automation.ListAutomationRuns(ctx, automationActor(admin), project.ID, row.TypeID, automationcontract.RecordPageQuery{})
 		must(t, err)
 		if len(page.Items) != 1 || page.Items[0].Status != "failed" || page.Items[0].ReasonCode != check.code ||
 			page.Items[0].SourceRecordID != row.ID || page.Items[0].ResultRecordID != "" {
@@ -342,21 +342,21 @@ func TestAutomationStatusTransitionDeliverableCausationOnPostgres(t *testing.T) 
 	must(t, err)
 	credential := installStatusAutomationApp(t, world, admin, project)
 	const transitionRule, downstreamRule = "complete-evidence", "follow-review"
-	_, err = world.Automation.PutAutomationRule(ctx, automationActor(admin), project.ID, transitionRule, automationkit.AutomationRuleInput{
+	_, err = world.Automation.PutAutomationRule(ctx, automationActor(admin), project.ID, transitionRule, automationcontract.AutomationRuleInput{
 		Name: "自动关闭已生成凭证", InstallationID: credential.Installation.ID, Enabled: true,
-		Trigger: automationkit.AutomationTrigger{EventType: "work_item.created", TypeID: evidenceKind},
-		Action:  automationkit.AutomationAction{Kind: "transition_status", WorkflowID: evidenceFlow, FromStatusID: "open", ToStatusID: "closed"},
+		Trigger: automationcontract.AutomationTrigger{EventType: "work_item.created", TypeID: evidenceKind},
+		Action:  automationcontract.AutomationAction{Kind: "transition_status", WorkflowID: evidenceFlow, FromStatusID: "open", ToStatusID: "closed"},
 	})
 	must(t, err)
-	_, err = world.Automation.PutAutomationRule(ctx, automationActor(admin), project.ID, downstreamRule, automationkit.AutomationRuleInput{
+	_, err = world.Automation.PutAutomationRule(ctx, automationActor(admin), project.ID, downstreamRule, automationcontract.AutomationRuleInput{
 		Name: "独立完成评审后建立后续事项", InstallationID: credential.Installation.ID, Enabled: true,
-		Trigger: automationkit.AutomationTrigger{EventType: "work_item.node_completed", TypeID: reviewKind, WorkflowID: reviewFlow, NodeID: proofNode},
-		Action:  automationkit.AutomationAction{Kind: "create_record", TypeID: reviewKind, Title: "后续评审"},
+		Trigger: automationcontract.AutomationTrigger{EventType: "work_item.node_completed", TypeID: reviewKind, WorkflowID: reviewFlow, NodeID: proofNode},
+		Action:  automationcontract.AutomationAction{Kind: "create_record", TypeID: reviewKind, Title: "后续评审"},
 	})
 	must(t, err)
-	source, err := world.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemkit.CreateWorkItemInput{TypeID: reviewKind, Title: "需凭证验证的评审"}, "")
+	source, err := world.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemcontract.CreateWorkItemInput{TypeID: reviewKind, Title: "需凭证验证的评审"}, "")
 	must(t, err)
-	plan, err := world.Planning.RecordPlan(ctx, planningkit.Actor{Subject: actorSubject(admin)}, project.ID, source.ID)
+	plan, err := world.Planning.RecordPlan(ctx, planningcontract.Actor{Subject: actorSubject(admin)}, project.ID, source.ID)
 	must(t, err)
 	var evidenceID string
 	for _, row := range plan.Rows {
@@ -373,7 +373,7 @@ func TestAutomationStatusTransitionDeliverableCausationOnPostgres(t *testing.T) 
 	if node := requireNodeState(t, flow, proofNode, "completed"); flow.Status != "closed" || len(node.ConfirmedMemberIDs) != 0 {
 		t.Fatalf("completing the generated proof did not finish its source with zero votes: %+v", flow)
 	}
-	runs, err := world.Automation.ListAutomationRuns(ctx, automationActor(admin), project.ID, transitionRule, automationkit.RecordPageQuery{})
+	runs, err := world.Automation.ListAutomationRuns(ctx, automationActor(admin), project.ID, transitionRule, automationcontract.RecordPageQuery{})
 	must(t, err)
 	if len(runs.Items) != 1 || runs.Items[0].Status != "succeeded" || runs.Items[0].ResultRecordID != evidenceID {
 		t.Fatalf("unexpected proof transition receipts: %+v", runs.Items)
@@ -389,11 +389,11 @@ func TestAutomationStatusTransitionDeliverableCausationOnPostgres(t *testing.T) 
 	if causedByRun != runs.Items[0].ID || actorKind != "system" || customerTrigger != "deliverables" || !safeActor {
 		t.Fatalf("system node completion lost private causation or public metadata: cause=%s actor=%s trigger=%s safe=%t", causedByRun, actorKind, customerTrigger, safeActor)
 	}
-	downstream, err := world.Automation.ListAutomationRuns(ctx, automationActor(admin), project.ID, downstreamRule, automationkit.RecordPageQuery{})
+	downstream, err := world.Automation.ListAutomationRuns(ctx, automationActor(admin), project.ID, downstreamRule, automationcontract.RecordPageQuery{})
 	must(t, err)
 	if len(downstream.Items) != 0 {
 		t.Fatalf("system-derived event re-entered automation: %+v", downstream.Items)
 	}
-	_, err = world.Automation.PreviewAutomationRule(ctx, automationActor(admin), project.ID, downstreamRule, automationkit.AutomationPreviewInput{EventID: eventID})
+	_, err = world.Automation.PreviewAutomationRule(ctx, automationActor(admin), project.ID, downstreamRule, automationcontract.AutomationPreviewInput{EventID: eventID})
 	requireDomainError(t, err, http.StatusNotFound, "automation_event_not_found")
 }

@@ -7,15 +7,15 @@ import (
 	"strings"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/viewscontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/openplatform"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/testworld/workitemfixture"
-	"ones.local/backend/internal/viewskit"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
+	"ones.local/backend/internal/tools/testworld/workitemfixture"
 )
 
 func TestRecordRelatedViewDefaultsOnPostgres(t *testing.T) {
@@ -36,14 +36,14 @@ func TestRecordRelatedViewDefaultsOnPostgres(t *testing.T) {
 				Mappings: []configmodel.ProjectRelatedViewColumnMapping{{SourceID: "deliveries", FieldID: "secret"}}},
 		},
 		DefaultOperations: &workitemfixture.RecordRelatedViewOperations{SortColumnID: "rank", SortDirection: "desc", GroupColumnID: "secret",
-			Filter: &viewskit.RecordQueryFilter{Any: []viewskit.RecordQueryFilter{
+			Filter: &viewscontract.RecordQueryFilter{Any: []viewscontract.RecordQueryFilter{
 				{FieldID: "stage", Operator: "eq", Value: json.RawMessage(`"Ready"`)},
 				{FieldID: "secret", Operator: "eq", Value: json.RawMessage(`"` + secretToken + `"`)},
 			}}},
 	}
 	hidden := view
 	hidden.ID, hidden.Name = hiddenView, "内部分类为空"
-	hidden.DefaultOperations = &workitemfixture.RecordRelatedViewOperations{Filter: &viewskit.RecordQueryFilter{FieldID: "secret", Operator: "is_empty"}}
+	hidden.DefaultOperations = &workitemfixture.RecordRelatedViewOperations{Filter: &viewscontract.RecordQueryFilter{FieldID: "secret", Operator: "is_empty"}}
 	space, err := repo.Definition.CreateSpace(ctx, definitionActorForAPITest(t, admin), "带默认操作的关联视图")
 	must(t, err)
 	release := publishViewFixtureTemplate(t, repo, admin, space.ID, configmodel.ProjectDefinition{Revision: 1,
@@ -69,11 +69,11 @@ func TestRecordRelatedViewDefaultsOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = repo.Definition.SetProjectMember(ctx, definitionActorForAPITest(t, admin), project.ID, member.MemberID, "viewer")
 	must(t, err)
-	create := func(typeID, title, data string) workitemkit.Record {
+	create := func(typeID, title, data string) workitemcontract.Record {
 		t.Helper()
 		var values map[string]json.RawMessage
 		must(t, json.Unmarshal([]byte(data), &values))
-		record, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemkit.CreateWorkItemInput{TypeID: typeID, Title: title, Values: values}, "")
+		record, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemcontract.CreateWorkItemInput{TypeID: typeID, Title: title, Values: values}, "")
 		must(t, err)
 		return record
 	}
@@ -101,19 +101,19 @@ func TestRecordRelatedViewDefaultsOnPostgres(t *testing.T) {
 		}
 	}
 	trace.reads.Store(0)
-	head, err := repo.WorkItems.ReadRecordRelatedView(ctx, workItemActorForAPITest(t, member), project.ID, anchor.ID, mixedView, workitemkit.RecordPageQuery{Limit: 1})
+	head, err := repo.WorkItems.ReadRecordRelatedView(ctx, workItemActorForAPITest(t, member), project.ID, anchor.ID, mixedView, workitemcontract.RecordPageQuery{Limit: 1})
 	must(t, err)
 	assertPage(head, true, high.ID)
 	if head.NextCursor == "" || len(head.OperationColumns) != 0 || trace.reads.Load() != 0 {
 		t.Fatalf("GET omitted continuation or discovered operation capabilities: %+v", head)
 	}
-	tail := query(member, mixedView, workitemfixture.RecordRelatedViewQuery{RecordPageQuery: workitemkit.RecordPageQuery{Limit: 1, Cursor: head.NextCursor}})
+	tail := query(member, mixedView, workitemfixture.RecordRelatedViewQuery{RecordPageQuery: workitemcontract.RecordPageQuery{Limit: 1, Cursor: head.NextCursor}})
 	assertPage(tail, true, low.ID)
 	if tail.NextCursor != "" || !slices.ContainsFunc(tail.OperationColumns, func(column workitemfixture.RecordRelatedViewColumn) bool { return column.ID == "rank" }) ||
 		slices.ContainsFunc(tail.OperationColumns, func(column workitemfixture.RecordRelatedViewColumn) bool { return column.ID == "secret" }) {
 		t.Fatalf("POST disclosed restricted operation capabilities or lost aggregate mapping: %+v", tail)
 	}
-	withCursor := workitemkit.RecordPageQuery{Cursor: head.NextCursor}
+	withCursor := workitemcontract.RecordPageQuery{Cursor: head.NextCursor}
 	for _, request := range []workitemfixture.RecordRelatedViewQuery{
 		{RecordPageQuery: withCursor, SortColumnID: "rank", SortDirection: "desc"},
 		{RecordPageQuery: withCursor, SkipViewDefaults: true},

@@ -6,13 +6,13 @@ import (
 	"slices"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
-	"ones.local/backend/internal/planningkit"
+	"ones.local/backend/internal/contracts/planningcontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestRecordArchiveOnPostgres(t *testing.T) {
@@ -38,23 +38,23 @@ func TestRecordArchiveOnPostgres(t *testing.T) {
 		}
 	})
 	must(t, err)
-	shot, err := world.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, actor), project.ID, workitemkit.CreateWorkItemInput{TypeID: "shot", Title: "归档角色镜头"}, "")
+	shot, err := world.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, actor), project.ID, workitemcontract.CreateWorkItemInput{TypeID: "shot", Title: "归档角色镜头"}, "")
 	must(t, err)
 	const startDate = "2026-12-05"
-	assetInput := workitemkit.CreateWorkItemInput{TypeID: "asset", Title: "已关联素材",
+	assetInput := workitemcontract.CreateWorkItemInput{TypeID: "asset", Title: "已关联素材",
 		Values:      map[string]json.RawMessage{"asset_class": json.RawMessage(`"character"`)},
-		AssigneeIDs: []string{editor.MemberID, "chen"}, Schedule: &workitemkit.Schedule{StartDate: startDate},
+		AssigneeIDs: []string{editor.MemberID, "chen"}, Schedule: &workitemcontract.Schedule{StartDate: startDate},
 	}
 	asset, err := world.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, actor), project.ID, assetInput, "")
 	must(t, err)
 	assetInput.Title, assetInput.AssigneeIDs = "第二个素材", nil
 	other, err := world.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, actor), project.ID, assetInput, "")
 	must(t, err)
-	task, err := world.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, actor), project.ID, workitemkit.CreateWorkItemInput{
+	task, err := world.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, actor), project.ID, workitemcontract.CreateWorkItemInput{
 		TypeID: "task", Title: "可归档任务", AssigneeIDs: []string{editor.MemberID},
 	}, "")
 	must(t, err)
-	link := workitemkit.Link{RelationID: "cast", SourceID: shot.ID, TargetID: asset.ID}
+	link := workitemcontract.Link{RelationID: "cast", SourceID: shot.ID, TargetID: asset.ID}
 	_, err = world.WorkItems.CreateLink(ctx, workItemActorForAPITest(t, actor), project.ID, link)
 	must(t, err)
 	_, err = world.WorkItems.SetRecordArchived(ctx, workItemActorForAPITest(t, viewer), project.ID, asset.ID, lifecycleFixtureRevision(t, world, viewer, project.ID, asset.ID), true)
@@ -90,36 +90,38 @@ func TestRecordArchiveOnPostgres(t *testing.T) {
 		}
 	}
 	name := "不应允许编辑归档项"
-	_, err = world.WorkItems.UpdateRecord(ctx, workItemActorForAPITest(t, editor), project.ID, asset.ID, workitemkit.UpdateRecordTxInput{Revision: archivedAsset.Revision, Title: &name})
+	_, err = world.WorkItems.UpdateRecord(ctx, workItemActorForAPITest(t, editor), project.ID, asset.ID, workitemcontract.UpdateRecordTxInput{Revision: archivedAsset.Revision, Title: &name})
 	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
 	_, err = world.WorkItems.CreateLink(ctx, workItemActorForAPITest(t, actor), project.ID, link)
 	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
 	requireDomainError(t, world.WorkItems.DeleteLink(ctx, workItemActorForAPITest(t, actor), project.ID, link), http.StatusConflict, "record_link_archived")
-	_, err = world.WorkItems.CreateLink(ctx, workItemActorForAPITest(t, actor), project.ID, workitemkit.Link{RelationID: "cast", SourceID: shot.ID, TargetID: other.ID})
+	_, err = world.WorkItems.CreateLink(ctx, workItemActorForAPITest(t, actor), project.ID, workitemcontract.Link{RelationID: "cast", SourceID: shot.ID, TargetID: other.ID})
 	requireDomainError(t, err, http.StatusConflict, "relation_limit")
 	requireDomainError(t, world.Definition.RemoveProjectMember(ctx, definitionActorForAPITest(t, actor), project.ID, editor.MemberID), http.StatusConflict, "member_has_assignments")
 	archivedTask, err := world.WorkItems.SetRecordArchived(ctx, workItemActorForAPITest(t, actor), project.ID, task.ID, lifecycleFixtureRevision(t, world, actor, project.ID, task.ID), true)
 	must(t, err)
-	myWork, err := world.WorkItems.MyWork(ctx, workItemActorForAPITest(t, editor), workitemkit.MyWorkQuery{})
+	myWork, err := world.WorkItems.MyWork(ctx, workItemActorForAPITest(t, editor), workitemcontract.MyWorkQuery{})
 	must(t, err)
-	if slices.ContainsFunc(myWork.Items, func(item workitemkit.MyWorkItem) bool { return item.Record.ID == asset.ID || item.Record.ID == task.ID }) {
+	if slices.ContainsFunc(myWork.Items, func(item workitemcontract.MyWorkItem) bool {
+		return item.Record.ID == asset.ID || item.Record.ID == task.ID
+	}) {
 		t.Fatal("archived assignments appeared in my work")
 	}
-	page, err := world.WorkItems.ArchivedRecords(ctx, workItemActorForAPITest(t, viewer), project.ID, workitemkit.RecordPageQuery{Limit: 1})
+	page, err := world.WorkItems.ArchivedRecords(ctx, workItemActorForAPITest(t, viewer), project.ID, workitemcontract.RecordPageQuery{Limit: 1})
 	must(t, err)
 	if len(page.Items) != 1 || page.Items[0].ID != task.ID || page.NextCursor == "" {
 		t.Fatalf("wrong archive first page: %+v", page)
 	}
-	page, err = world.WorkItems.ArchivedRecords(ctx, workItemActorForAPITest(t, viewer), project.ID, workitemkit.RecordPageQuery{Limit: 1, Cursor: page.NextCursor})
+	page, err = world.WorkItems.ArchivedRecords(ctx, workItemActorForAPITest(t, viewer), project.ID, workitemcontract.RecordPageQuery{Limit: 1, Cursor: page.NextCursor})
 	must(t, err)
 	if len(page.Items) != 1 || page.Items[0].ID != asset.ID || page.NextCursor != "" {
 		t.Fatalf("wrong archive second page: %+v", page)
 	}
-	_, err = world.WorkItems.ArchivedRecords(ctx, workItemActorForAPITest(t, actor), project.ID, workitemkit.RecordPageQuery{Cursor: "garbage"})
+	_, err = world.WorkItems.ArchivedRecords(ctx, workItemActorForAPITest(t, actor), project.ID, workitemcontract.RecordPageQuery{Cursor: "garbage"})
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
-	_, err = world.WorkItems.ArchivedRecords(ctx, workItemActorForAPITest(t, actor), project.ID, workitemkit.RecordPageQuery{Limit: 101})
+	_, err = world.WorkItems.ArchivedRecords(ctx, workItemActorForAPITest(t, actor), project.ID, workitemcontract.RecordPageQuery{Limit: 101})
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_limit")
-	_, err = world.WorkItems.ArchivedRecords(ctx, workItemActorForAPITest(t, testworld.Actor{TenantID: "another-tenant", MemberID: actor.MemberID}), project.ID, workitemkit.RecordPageQuery{})
+	_, err = world.WorkItems.ArchivedRecords(ctx, workItemActorForAPITest(t, testworld.Actor{TenantID: "another-tenant", MemberID: actor.MemberID}), project.ID, workitemcontract.RecordPageQuery{})
 	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
 	_, err = db.ExecContext(ctx, `ALTER TABLE event_outbox ADD CONSTRAINT test_failed_archived_assignment_cleanup
 		CHECK (event_type <> 'work_item.assignees_changed') NOT VALID`)
@@ -130,14 +132,14 @@ func TestRecordArchiveOnPostgres(t *testing.T) {
 	if removeErr == nil {
 		t.Fatal("forced assignment event failure did not abort member removal")
 	}
-	unchanged, err := world.WorkItems.ArchivedRecords(ctx, workItemActorForAPITest(t, editor), project.ID, workitemkit.RecordPageQuery{})
+	unchanged, err := world.WorkItems.ArchivedRecords(ctx, workItemActorForAPITest(t, editor), project.ID, workitemcontract.RecordPageQuery{})
 	must(t, err)
 	if len(unchanged.Items) != 2 || unchanged.Items[0].Revision != archivedTask.Revision || unchanged.Items[1].Revision != archivedAsset.Revision ||
 		!slices.Equal(unchanged.Items[0].AssigneeIDs, archivedTask.AssigneeIDs) || !slices.Equal(unchanged.Items[1].AssigneeIDs, archivedAsset.AssigneeIDs) {
 		t.Fatalf("failed membership removal changed archived records: %+v", unchanged)
 	}
 	must(t, world.Definition.RemoveProjectMember(ctx, definitionActorForAPITest(t, actor), project.ID, editor.MemberID))
-	_, err = world.WorkItems.ArchivedRecords(ctx, workItemActorForAPITest(t, editor), project.ID, workitemkit.RecordPageQuery{})
+	_, err = world.WorkItems.ArchivedRecords(ctx, workItemActorForAPITest(t, editor), project.ID, workitemcontract.RecordPageQuery{})
 	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
 	var assignmentEvents int
 	must(t, db.QueryRowContext(ctx, `SELECT count(*) FROM audit_events
@@ -174,7 +176,7 @@ func TestRecordArchiveOnPostgres(t *testing.T) {
 	must(t, err)
 	restoredLinks, err := world.ProjectLinks(ctx, workItemActorForAPITest(t, actor), project.ID, restoredItems)
 	must(t, err)
-	if workspace.Role != "admin" || !slices.Equal(restoredLinks, []workitemkit.Link{link}) {
+	if workspace.Role != "admin" || !slices.Equal(restoredLinks, []workitemcontract.Link{link}) {
 		t.Fatalf("restore did not expose the original link: %+v", restoredLinks)
 	}
 	var lifecycleEvents int
@@ -195,20 +197,20 @@ func TestArchivedDependenciesOnPostgres(t *testing.T) {
 	actor := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID}
 	project, err := createAPITestProjectInOwnSpace(t, world, actor, configmodel.CreateProjectInput{Name: "归档前后置依赖", TemplateID: "software"})
 	must(t, err)
-	parent, err := world.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, actor), project.ID, workitemkit.CreateWorkItemInput{TypeID: "requirement", Title: "母工作项"}, "")
+	parent, err := world.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, actor), project.ID, workitemcontract.CreateWorkItemInput{TypeID: "requirement", Title: "母工作项"}, "")
 	must(t, err)
-	pack, err := world.Planning.ApplyTaskTemplate(ctx, planningActorForAPITest(t, actor), project.ID, parent.ID, "requirement_delivery", planningkit.CreateTaskTemplateApplyInput{})
+	pack, err := world.Planning.ApplyTaskTemplate(ctx, planningActorForAPITest(t, actor), project.ID, parent.ID, "requirement_delivery", planningcontract.CreateTaskTemplateApplyInput{})
 	must(t, err)
 	first, second := pack.Items[0], pack.Items[1]
-	archive := func(record workitemkit.Record, archived bool) workitemkit.Record {
+	archive := func(record workitemcontract.Record, archived bool) workitemcontract.Record {
 		t.Helper()
 		updated, err := world.WorkItems.SetRecordArchived(ctx, workItemActorForAPITest(t, actor), project.ID, record.ID, lifecycleFixtureRevision(t, world, actor, project.ID, record.ID), archived)
 		must(t, err)
 		return updated
 	}
-	move := func(record workitemkit.Record, status string) workitemkit.Record {
+	move := func(record workitemcontract.Record, status string) workitemcontract.Record {
 		t.Helper()
-		updated, err := world.WorkItems.UpdateRecord(ctx, workItemActorForAPITest(t, actor), project.ID, record.ID, workitemkit.UpdateRecordTxInput{Revision: record.Revision, Status: &status})
+		updated, err := world.WorkItems.UpdateRecord(ctx, workItemActorForAPITest(t, actor), project.ID, record.ID, workitemcontract.UpdateRecordTxInput{Revision: record.Revision, Status: &status})
 		must(t, err)
 		return updated
 	}
@@ -220,7 +222,7 @@ func TestArchivedDependenciesOnPostgres(t *testing.T) {
 	first = archive(first, true)
 	second = archive(second, false)
 	inProgress := "in_progress"
-	_, err = world.WorkItems.UpdateRecord(ctx, workItemActorForAPITest(t, actor), project.ID, second.ID, workitemkit.UpdateRecordTxInput{Revision: second.Revision, Status: &inProgress})
+	_, err = world.WorkItems.UpdateRecord(ctx, workItemActorForAPITest(t, actor), project.ID, second.ID, workitemcontract.UpdateRecordTxInput{Revision: second.Revision, Status: &inProgress})
 	requireDomainError(t, err, http.StatusConflict, "task_predecessors_incomplete")
 	first = archive(first, false)
 	first = move(move(first, "in_progress"), "done")
@@ -242,7 +244,7 @@ func TestArchivedDependenciesOnPostgres(t *testing.T) {
 		t.Fatalf("dependency or state lost after restoration: %+v", second)
 	}
 
-	parentRace, err := world.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, actor), project.ID, workitemkit.CreateWorkItemInput{TypeID: "requirement", Title: "并发归档"}, "")
+	parentRace, err := world.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, actor), project.ID, workitemcontract.CreateWorkItemInput{TypeID: "requirement", Title: "并发归档"}, "")
 	must(t, err)
 	archiving, creating := make(chan error, 1), make(chan error, 1)
 	go func() {
@@ -250,7 +252,7 @@ func TestArchivedDependenciesOnPostgres(t *testing.T) {
 		archiving <- err
 	}()
 	go func() {
-		_, err := world.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, actor), project.ID, workitemkit.CreateWorkItemInput{TypeID: "task", Title: "并发子任务", OwnerID: parentRace.ID}, "")
+		_, err := world.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, actor), project.ID, workitemcontract.CreateWorkItemInput{TypeID: "task", Title: "并发子任务", OwnerID: parentRace.ID}, "")
 		creating <- err
 	}()
 	archiveErr, createErr := <-archiving, <-creating

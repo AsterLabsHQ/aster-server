@@ -2,13 +2,13 @@ package api_test
 
 import (
 	"net/http"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	domainworkitem "ones.local/backend/internal/domain/workitem"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 	"reflect"
 	"strings"
 	"testing"
@@ -42,11 +42,11 @@ func TestWorkItemLifecycleTopologyNoninterferenceOnPostgres(t *testing.T) {
 	must(t, err)
 	config, err := world.Definition.Config(ctx, definitionActorForAPITest(t, owner), project.ID)
 	must(t, err)
-	item, err := createAPITestRecord(t, world.WorkItems, ctx, owner, project.ID, workitemkit.CreateWorkItemInput{TypeID: "bug", Title: "公开项"}, "")
+	item, err := createAPITestRecord(t, world.WorkItems, ctx, owner, project.ID, workitemcontract.CreateWorkItemInput{TypeID: "bug", Title: "公开项"}, "")
 	must(t, err)
 
 	const authorityRequired = "record_lifecycle_topology_authority_required"
-	preview := func(actor testworld.Actor, action string, revision workitemkit.WorkItemRevision) domainworkitem.RecordBatchLifecyclePreview {
+	preview := func(actor testworld.Actor, action string, revision workitemcontract.WorkItemRevision) domainworkitem.RecordBatchLifecyclePreview {
 		t.Helper()
 		plan, err := world.WorkItems.PreviewRecordBatchLifecycle(ctx, workItemActorForAPITest(t, actor), project.ID, domainworkitem.RecordBatchLifecycleInput{
 			Action: action, ExpectedConfigRevision: config.Revision, Items: []domainworkitem.WorkItemBatchItem{{ID: item.ID, Revision: revision}},
@@ -54,11 +54,11 @@ func TestWorkItemLifecycleTopologyNoninterferenceOnPostgres(t *testing.T) {
 		must(t, err)
 		return plan
 	}
-	statusInput := func(revision workitemkit.WorkItemRevision) domainworkitem.RecordBatchTransitionInput {
+	statusInput := func(revision workitemcontract.WorkItemRevision) domainworkitem.RecordBatchTransitionInput {
 		return domainworkitem.RecordBatchTransitionInput{ExpectedConfigRevision: config.Revision,
 			Items: []domainworkitem.RecordBatchTransitionItem{{ID: item.ID, Revision: revision, Status: "closed"}}}
 	}
-	checkEditor := func(revision workitemkit.WorkItemRevision) []domainworkitem.RecordBatchLifecyclePreview {
+	checkEditor := func(revision workitemcontract.WorkItemRevision) []domainworkitem.RecordBatchLifecyclePreview {
 		t.Helper()
 		_, err := world.WorkItems.SetRecordArchived(ctx, workItemActorForAPITest(t, editor), project.ID, item.ID, revision, true)
 		requireDomainError(t, err, http.StatusForbidden, authorityRequired)
@@ -97,7 +97,7 @@ func TestWorkItemLifecycleTopologyNoninterferenceOnPostgres(t *testing.T) {
 	if plan := preview(owner, "archive", lifecycleFixtureRevision(t, world, owner, project.ID, item.ID)); !plan.CanApply {
 		t.Fatalf("the initial graph should permit the authorized owner to archive: %+v", plan)
 	}
-	child, err := createAPITestRecord(t, world.WorkItems, ctx, owner, project.ID, workitemkit.CreateWorkItemInput{TypeID: "private-step", OwnerID: item.ID, Title: "只有管理员可见的子项"}, "")
+	child, err := createAPITestRecord(t, world.WorkItems, ctx, owner, project.ID, workitemcontract.CreateWorkItemInput{TypeID: "private-step", OwnerID: item.ID, Title: "只有管理员可见的子项"}, "")
 	must(t, err)
 	_, err = world.WorkItems.Record(ctx, workItemActorForAPITest(t, editor), project.ID, child.ID)
 	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
@@ -139,7 +139,7 @@ func TestWorkItemLifecycleTopologyNoninterferenceOnPostgres(t *testing.T) {
 	transition.IdempotencyKey = "topology-status-archive"
 	outcome, err := world.WorkItems.ApplyRecordBatchTransition(ctx, workItemActorForAPITest(t, owner), project.ID, transition)
 	must(t, err)
-	archive, err := world.WorkItems.ArchivedRecords(ctx, workItemActorForAPITest(t, owner), project.ID, workitemkit.RecordPageQuery{})
+	archive, err := world.WorkItems.ArchivedRecords(ctx, workItemActorForAPITest(t, owner), project.ID, workitemcontract.RecordPageQuery{})
 	must(t, err)
 	if len(archive.Items) != 1 || archive.Items[0].ID != item.ID || archive.Items[0].Status != "closed" ||
 		len(outcome.Items) != 1 || outcome.Items[0].Revision != archive.Items[0].WorkItemRevision {

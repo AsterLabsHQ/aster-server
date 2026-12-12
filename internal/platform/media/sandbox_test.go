@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"ones.local/backend/internal/platform/jobs"
-	"ones.local/backend/internal/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
 )
 
 // The VM starts the exact infra systemd service with the production recipe.

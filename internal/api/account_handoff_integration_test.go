@@ -17,7 +17,7 @@ import (
 
 	"ones.local/backend/internal/api"
 	"ones.local/backend/internal/domain/identity"
-	"ones.local/backend/internal/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
 )
 
 func TestPersonalAccountSubdomainSignInAndHandoffOnPostgres(t *testing.T) {

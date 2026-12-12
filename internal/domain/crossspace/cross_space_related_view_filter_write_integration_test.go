@@ -5,15 +5,15 @@ import (
 	"net/http"
 	"testing"
 
-	"ones.local/backend/internal/crossspacekit"
-	"ones.local/backend/internal/definitionkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/crossspacecontract"
+	"ones.local/backend/internal/contracts/definitioncontract"
+	"ones.local/backend/internal/contracts/viewscontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/viewskit"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestCrossSpaceRelatedViewFilterWritesOnPostgres(t *testing.T) {
@@ -27,12 +27,12 @@ func TestCrossSpaceRelatedViewFilterWritesOnPostgres(t *testing.T) {
 	must(t, world.BootstrapTenantAdmin(ctx, admin.TenantID, admin.MemberID))
 	const viewID, slotID = "release-view", "peer-slot"
 	const proofColumnID, proofFieldID = "approval-proof", "proof-id"
-	publicFilter := crossspacekit.CrossSpaceRelatedViewFilter{FieldKey: "peer-ready", FieldKind: "boolean", Operator: "eq", Value: json.RawMessage(`true`)}
-	privateFilter := crossspacekit.CrossSpaceRelatedViewFilter{FieldKey: "peer-review", FieldKind: "boolean", Operator: "eq", Value: json.RawMessage(`true`)}
+	publicFilter := crossspacecontract.CrossSpaceRelatedViewFilter{FieldKey: "peer-ready", FieldKind: "boolean", Operator: "eq", Value: json.RawMessage(`true`)}
+	privateFilter := crossspacecontract.CrossSpaceRelatedViewFilter{FieldKey: "peer-review", FieldKind: "boolean", Operator: "eq", Value: json.RawMessage(`true`)}
 	leftConfig, rightConfig := projectfixture.SampleDefinition(), projectfixture.SampleDefinition()
 	leftConfig.Revision, rightConfig.Revision = 1, 1
 	leftConfig.Types[0].DetailFormID = "bug-detail"
-	leftConfig.Types[0].CrossSpaceFields = []crossspacekit.ProjectCrossSpaceFieldDefinition{{ID: slotID, Name: "发版事项", Contexts: []string{"detail"}}}
+	leftConfig.Types[0].CrossSpaceFields = []crossspacecontract.ProjectCrossSpaceFieldDefinition{{ID: slotID, Name: "发版事项", Contexts: []string{"detail"}}}
 	leftConfig.Forms = append(leftConfig.Forms, crossSpaceViewDetailForm("bug-detail", configmodel.ProjectDetailRelatedView{
 		ID: viewID, Name: "发版视图",
 		Columns: []configmodel.ProjectRelatedViewColumn{{Kind: "title"}, {
@@ -43,12 +43,12 @@ func TestCrossSpaceRelatedViewFilterWritesOnPostgres(t *testing.T) {
 			},
 		}},
 		Collaborators: &configmodel.ProjectRelatedViewCollaborators{},
-		DefaultOperations: &workitemkit.RecordRelatedViewOperations{Filter: &viewskit.RecordQueryFilter{
+		DefaultOperations: &workitemcontract.RecordRelatedViewOperations{Filter: &viewscontract.RecordQueryFilter{
 			FieldID: proofColumnID, Operator: "eq", Value: json.RawMessage(`true`),
 		}},
 		Sources: []configmodel.ProjectDetailRelatedViewSource{
-			{ID: "public", Name: "可发布", CrossSpaceFieldID: slotID, CrossSpaceFilter: &crossspacekit.CrossSpaceRelatedViewFilter{All: []crossspacekit.CrossSpaceRelatedViewFilter{
-				publicFilter, {Any: []crossspacekit.CrossSpaceRelatedViewFilter{publicFilter, privateFilter}},
+			{ID: "public", Name: "可发布", CrossSpaceFieldID: slotID, CrossSpaceFilter: &crossspacecontract.CrossSpaceRelatedViewFilter{All: []crossspacecontract.CrossSpaceRelatedViewFilter{
+				publicFilter, {Any: []crossspacecontract.CrossSpaceRelatedViewFilter{publicFilter, privateFilter}},
 			}}},
 			{ID: "private", Name: "已评审", CrossSpaceFieldID: slotID, CrossSpaceFilter: &privateFilter},
 			{ID: "plans", Name: "发版准备", CrossSpaceFieldID: slotID, CrossSpaceFilter: &publicFilter},
@@ -64,7 +64,7 @@ func TestCrossSpaceRelatedViewFilterWritesOnPostgres(t *testing.T) {
 		configmodel.ProjectFieldBinding{FieldID: "review-id", DefaultValue: json.RawMessage(`true`), ReadRoleIDs: []string{"qa"}},
 		configmodel.ProjectFieldBinding{FieldID: proofFieldID, DefaultValue: json.RawMessage(`true`)},
 	)
-	project := func(name string, config configmodel.ProjectDefinition) definitionkit.Project {
+	project := func(name string, config configmodel.ProjectDefinition) definitioncontract.Project {
 		t.Helper()
 		space, err := world.Definition.CreateSpace(ctx, definitionActor(admin), name+"空间")
 		must(t, err)
@@ -75,21 +75,21 @@ func TestCrossSpaceRelatedViewFilterWritesOnPostgres(t *testing.T) {
 		return item
 	}
 	left, right := project("需求", leftConfig), project("交付", rightConfig)
-	relation, err := crossSpace.CreateCrossSpaceRelation(ctx, crossSpaceActor(admin), left.SpaceID, crossspacekit.CreateCrossSpaceRelationInput{
+	relation, err := crossSpace.CreateCrossSpaceRelation(ctx, crossSpaceActor(admin), left.SpaceID, crossspacecontract.CreateCrossSpaceRelationInput{
 		Name: "发版关系", ReverseName: "归属需求",
-		Source: crossspacekit.CrossSpaceRelationEndpoint{SpaceID: left.SpaceID, ProjectID: left.ID, TypeID: "bug"},
-		Target: crossspacekit.CrossSpaceRelationEndpoint{SpaceID: right.SpaceID, ProjectID: right.ID, TypeID: "bug"},
+		Source: crossspacecontract.CrossSpaceRelationEndpoint{SpaceID: left.SpaceID, ProjectID: left.ID, TypeID: "bug"},
+		Target: crossspacecontract.CrossSpaceRelationEndpoint{SpaceID: right.SpaceID, ProjectID: right.ID, TypeID: "bug"},
 	})
 	must(t, err)
 	relation, err = crossSpace.AcceptCrossSpaceRelation(ctx, crossSpaceActor(admin), right.SpaceID, relation.ID, relation.Revision)
 	must(t, err)
-	_, err = crossSpace.ReplaceProjectCrossSpaceFieldBindings(ctx, crossSpaceActor(admin), left.ID, crossspacekit.ReplaceProjectCrossSpaceFieldBindingsInput{
-		Bindings: []crossspacekit.ProjectCrossSpaceFieldBinding{{TypeID: "bug", FieldID: slotID, RelationID: relation.ID}},
+	_, err = crossSpace.ReplaceProjectCrossSpaceFieldBindings(ctx, crossSpaceActor(admin), left.ID, crossspacecontract.ReplaceProjectCrossSpaceFieldBindingsInput{
+		Bindings: []crossspacecontract.ProjectCrossSpaceFieldBinding{{TypeID: "bug", FieldID: slotID, RelationID: relation.ID}},
 	})
 	must(t, err)
-	anchor, err := world.WorkItems.CreateRecord(ctx, workItemActor(admin), left.ID, workitemkit.CreateWorkItemInput{TypeID: "bug", Title: "需求待发版"}, "")
+	anchor, err := world.WorkItems.CreateRecord(ctx, workItemActor(admin), left.ID, workitemcontract.CreateWorkItemInput{TypeID: "bug", Title: "需求待发版"}, "")
 	must(t, err)
-	peer, err := world.WorkItems.CreateRecord(ctx, workItemActor(admin), right.ID, workitemkit.CreateWorkItemInput{TypeID: "bug", Title: "待选择发布"}, "")
+	peer, err := world.WorkItems.CreateRecord(ctx, workItemActor(admin), right.ID, workitemcontract.CreateWorkItemInput{TypeID: "bug", Title: "待选择发布"}, "")
 	must(t, err)
 	counts := func() [3]int {
 		t.Helper()
@@ -102,17 +102,17 @@ func TestCrossSpaceRelatedViewFilterWritesOnPostgres(t *testing.T) {
 		return result
 	}
 	candidates, err := crossSpace.ListCrossSpaceLinkCandidates(ctx, crossSpaceActor(editor), left.ID, anchor.ID,
-		crossspacekit.CrossSpaceCandidateQueryInput{ViewID: viewID, SourceID: "public"})
+		crossspacecontract.CrossSpaceCandidateQueryInput{ViewID: viewID, SourceID: "public"})
 	must(t, err)
 	if len(candidates.Items) != 1 || candidates.Items[0].ID != peer.ID || candidates.ViewGuard == nil {
 		t.Fatalf("stored default did not qualify for the view: %+v", candidates)
 	}
-	_, err = world.WorkItems.UpdateRecord(ctx, workItemActor(admin), right.ID, peer.ID, workitemkit.UpdateRecordTxInput{Revision: peer.Revision,
+	_, err = world.WorkItems.UpdateRecord(ctx, workItemActor(admin), right.ID, peer.ID, workitemcontract.UpdateRecordTxInput{Revision: peer.Revision,
 		Values: map[string]json.RawMessage{"ready-id": json.RawMessage(`false`)}})
 	must(t, err)
 	before := counts()
-	attach := func(guard *crossspacekit.CrossSpaceRelatedViewGuard, targetRecordID string) error {
-		_, err := crossSpace.CreateCrossSpaceRecordLink(ctx, crossSpaceActor(editor), left.ID, anchor.ID, crossspacekit.CreateCrossSpaceRecordLinkInput{
+	attach := func(guard *crossspacecontract.CrossSpaceRelatedViewGuard, targetRecordID string) error {
+		_, err := crossSpace.CreateCrossSpaceRecordLink(ctx, crossSpaceActor(editor), left.ID, anchor.ID, crossspacecontract.CreateCrossSpaceRecordLinkInput{
 			TargetProjectID: right.ID, TargetRecordID: targetRecordID, View: guard,
 		})
 		return err
@@ -120,7 +120,7 @@ func TestCrossSpaceRelatedViewFilterWritesOnPostgres(t *testing.T) {
 	const mismatch = "cross_space_related_view_filter_mismatch"
 	requireDomainError(t, attach(candidates.ViewGuard, peer.ID), http.StatusConflict, mismatch)
 	restricted, err := crossSpace.ListCrossSpaceLinkCandidates(ctx, crossSpaceActor(editor), left.ID, anchor.ID,
-		crossspacekit.CrossSpaceCandidateQueryInput{ViewID: viewID, SourceID: "private"})
+		crossspacecontract.CrossSpaceCandidateQueryInput{ViewID: viewID, SourceID: "private"})
 	must(t, err)
 	if len(restricted.Items) != 0 || restricted.ViewGuard == nil {
 		t.Fatalf("a candidate became visible through a protected filter: %+v", restricted)
@@ -129,23 +129,23 @@ func TestCrossSpaceRelatedViewFilterWritesOnPostgres(t *testing.T) {
 	if actual := counts(); actual != before {
 		t.Fatalf("rejected edge changed records, edges or events: got %v want %v", actual, before)
 	}
-	_, err = crossSpace.CreateCrossSpaceRecordLink(ctx, crossSpaceActor(editor), left.ID, anchor.ID, crossspacekit.CreateCrossSpaceRecordLinkInput{
+	_, err = crossSpace.CreateCrossSpaceRecordLink(ctx, crossSpaceActor(editor), left.ID, anchor.ID, crossspacecontract.CreateCrossSpaceRecordLinkInput{
 		RelationID: relation.ID, TargetProjectID: right.ID, TargetRecordID: peer.ID,
 	})
 	must(t, err)
-	create := func(sourceID, title string, values map[string]json.RawMessage) (workitemkit.Record, error) {
+	create := func(sourceID, title string, values map[string]json.RawMessage) (workitemcontract.Record, error) {
 		t.Helper()
 		options, err := crossSpace.ListCrossSpaceRelatedViewCreateOptions(ctx, crossSpaceActor(editor), left.ID, anchor.ID,
-			crossspacekit.CrossSpaceLinkQueryInput{ViewID: viewID, SourceID: sourceID})
+			crossspacecontract.CrossSpaceLinkQueryInput{ViewID: viewID, SourceID: sourceID})
 		must(t, err)
 		if options.Guard == nil || len(options.Items) != 1 || options.Items[0].ProjectID != right.ID {
 			t.Fatalf("missing valid target option: %+v", options)
 		}
 		option := options.Items[0]
-		return world.WorkItems.CreateRecord(ctx, workItemActor(editor), right.ID, workitemkit.CreateWorkItemInput{TypeID: "bug", Title: title, Values: values,
+		return world.WorkItems.CreateRecord(ctx, workItemActor(editor), right.ID, workitemcontract.CreateWorkItemInput{TypeID: "bug", Title: title, Values: values,
 			ExpectedConfigRevision:                  &option.ConfigRevision,
 			ExpectedCrossSpaceFieldBindingsRevision: &option.CrossSpaceFieldBindingsRevision,
-			CrossSpaceRelatedView:                   &crossspacekit.CreateRecordCrossSpaceRelatedView{AnchorProjectID: left.ID, AnchorRecordID: anchor.ID, CrossSpaceRelatedViewGuard: *options.Guard},
+			CrossSpaceRelatedView:                   &crossspacecontract.CreateRecordCrossSpaceRelatedView{AnchorProjectID: left.ID, AnchorRecordID: anchor.ID, CrossSpaceRelatedViewGuard: *options.Guard},
 		}, sourceID+"-"+title)
 	}
 	before = counts()
@@ -165,9 +165,9 @@ func TestCrossSpaceRelatedViewFilterWritesOnPostgres(t *testing.T) {
 		t.Fatalf("approved creation did not commit record, edge and events: got %v from %v", actual, before)
 	}
 
-	seed := func(title, ready, proof string) workitemkit.Record {
+	seed := func(title, ready, proof string) workitemcontract.Record {
 		t.Helper()
-		record, err := world.WorkItems.CreateRecord(ctx, workItemActor(admin), right.ID, workitemkit.CreateWorkItemInput{
+		record, err := world.WorkItems.CreateRecord(ctx, workItemActor(admin), right.ID, workitemcontract.CreateWorkItemInput{
 			TypeID: "bug", Title: title, Values: map[string]json.RawMessage{
 				"ready-id": json.RawMessage(ready), proofFieldID: json.RawMessage(proof),
 			},
@@ -178,11 +178,11 @@ func TestCrossSpaceRelatedViewFilterWritesOnPostgres(t *testing.T) {
 	ineligible := seed("待补齐凭证", "true", "false")
 	eligible := seed("凭证已齐", "true", "true")
 	adjustable := seed("调整发版状态", "false", "true")
-	asTarget := func(record workitemkit.Record) crossspacekit.RelatedViewAttachTarget {
-		return crossspacekit.RelatedViewAttachTarget{ProjectID: right.ID, RecordID: record.ID}
+	asTarget := func(record workitemcontract.Record) crossspacecontract.RelatedViewAttachTarget {
+		return crossspacecontract.RelatedViewAttachTarget{ProjectID: right.ID, RecordID: record.ID}
 	}
 	plans, err := crossSpace.ListCrossSpaceLinkCandidates(ctx, crossSpaceActor(editor), left.ID, anchor.ID,
-		crossspacekit.CrossSpaceCandidateQueryInput{ViewID: viewID, SourceID: "plans"})
+		crossspacecontract.CrossSpaceCandidateQueryInput{ViewID: viewID, SourceID: "plans"})
 	must(t, err)
 	if plans.ViewGuard == nil {
 		t.Fatal("missing cross-space view guard")
@@ -192,10 +192,10 @@ func TestCrossSpaceRelatedViewFilterWritesOnPostgres(t *testing.T) {
 	before = counts()
 	requireDomainError(t, attach(&guard, ineligible.ID), http.StatusConflict, savedMismatch)
 	_, err = crossSpace.BatchCreateCrossSpaceLinksFromView(ctx, crossSpaceActor(editor), left.ID, anchor.ID, guard,
-		[]crossspacekit.RelatedViewAttachTarget{asTarget(eligible), asTarget(ineligible)})
+		[]crossspacecontract.RelatedViewAttachTarget{asTarget(eligible), asTarget(ineligible)})
 	requireDomainError(t, err, http.StatusConflict, savedMismatch)
 	_, err = crossSpace.PreviewCrossSpaceRelatedViewAttach(ctx, crossSpaceActor(editor), left.ID, anchor.ID, guard,
-		[]crossspacekit.RelatedViewAttachTarget{asTarget(ineligible)})
+		[]crossspacecontract.RelatedViewAttachTarget{asTarget(ineligible)})
 	requireDomainError(t, err, http.StatusConflict, savedMismatch)
 	_, err = create("plans", "新建缺少凭证", map[string]json.RawMessage{proofFieldID: json.RawMessage(`false`)})
 	requireDomainError(t, err, http.StatusConflict, savedMismatch)
@@ -203,26 +203,26 @@ func TestCrossSpaceRelatedViewFilterWritesOnPostgres(t *testing.T) {
 		t.Fatalf("saved display filter rejection changed records, edges or events: got %v want %v", actual, before)
 	}
 	must(t, attach(&guard, eligible.ID))
-	_, err = crossSpace.CreateCrossSpaceRecordLink(ctx, crossSpaceActor(editor), left.ID, anchor.ID, crossspacekit.CreateCrossSpaceRecordLinkInput{
+	_, err = crossSpace.CreateCrossSpaceRecordLink(ctx, crossSpaceActor(editor), left.ID, anchor.ID, crossspacecontract.CreateCrossSpaceRecordLinkInput{
 		RelationID: relation.ID, TargetProjectID: right.ID, TargetRecordID: ineligible.ID,
 	})
 	must(t, err)
 
-	targets := []crossspacekit.RelatedViewAttachTarget{asTarget(adjustable)}
+	targets := []crossspacecontract.RelatedViewAttachTarget{asTarget(adjustable)}
 	preview, err := crossSpace.PreviewCrossSpaceRelatedViewAttach(ctx, crossSpaceActor(editor), left.ID, anchor.ID, guard, targets)
 	must(t, err)
 	if len(preview.Items) != 1 || len(preview.Items[0].Changes) != 1 || preview.Items[0].Changes[0].FieldID != "ready-id" {
 		t.Fatalf("expected a source-filter adjustment only: %+v", preview)
 	}
-	settings, err := views.GetRecordRelatedViewSettings(ctx, viewskit.Actor{Subject: actorSubject(admin), RequestID: admin.RequestID}, left.ID, anchor.ID, viewID)
+	settings, err := views.GetRecordRelatedViewSettings(ctx, viewscontract.Actor{Subject: actorSubject(admin), RequestID: admin.RequestID}, left.ID, anchor.ID, viewID)
 	must(t, err)
-	settingsInput := viewskit.RecordRelatedViewSettingsInput{
+	settingsInput := viewscontract.RecordRelatedViewSettingsInput{
 		ExpectedConfigRevision: settings.ConfigRevision, ExpectedFormID: settings.FormID, ExpectedRevision: settings.Revision,
-		Operations: &workitemkit.RecordRelatedViewOperations{Filter: &viewskit.RecordQueryFilter{
+		Operations: &workitemcontract.RecordRelatedViewOperations{Filter: &viewscontract.RecordQueryFilter{
 			FieldID: "title", Operator: "contains", Value: json.RawMessage(`"授权通过"`),
 		}},
 	}
-	saved, err := views.PutRecordRelatedViewSettings(ctx, viewskit.Actor{Subject: actorSubject(admin), RequestID: admin.RequestID}, left.ID, anchor.ID, viewID, settingsInput)
+	saved, err := views.PutRecordRelatedViewSettings(ctx, viewscontract.Actor{Subject: actorSubject(admin), RequestID: admin.RequestID}, left.ID, anchor.ID, viewID, settingsInput)
 	must(t, err)
 	before = counts()
 	_, err = crossSpace.ConfirmCrossSpaceRelatedViewAttach(ctx, crossSpaceActor(editor), left.ID, anchor.ID, guard, targets, preview.PreviewHash)
@@ -233,7 +233,7 @@ func TestCrossSpaceRelatedViewFilterWritesOnPostgres(t *testing.T) {
 		t.Fatalf("saved filter rejection persisted the preview's source adjustment, edge or events: counts=%v want=%v record=%+v", actual, before, unchanged)
 	}
 	settingsInput.ExpectedRevision, settingsInput.Operations, settingsInput.ResetToDefaults = saved.Revision, nil, true
-	_, err = views.PutRecordRelatedViewSettings(ctx, viewskit.Actor{Subject: actorSubject(admin), RequestID: admin.RequestID}, left.ID, anchor.ID, viewID, settingsInput)
+	_, err = views.PutRecordRelatedViewSettings(ctx, viewscontract.Actor{Subject: actorSubject(admin), RequestID: admin.RequestID}, left.ID, anchor.ID, viewID, settingsInput)
 	must(t, err)
 	preview, err = crossSpace.PreviewCrossSpaceRelatedViewAttach(ctx, crossSpaceActor(editor), left.ID, anchor.ID, guard, targets)
 	must(t, err)

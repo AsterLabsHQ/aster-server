@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"ones.local/backend/internal/authz"
+	"ones.local/backend/internal/kernel/authz"
 )
 
 func TestWorkItemRevisionBindsSubjectAndVisibleCoordinates(t *testing.T) {

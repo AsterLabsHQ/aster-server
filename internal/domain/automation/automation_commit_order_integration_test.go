@@ -8,16 +8,16 @@ import (
 	"testing"
 	"time"
 
-	"ones.local/backend/internal/automationkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
-	"ones.local/backend/internal/eventkit"
-	"ones.local/backend/internal/notificationkit"
+	"ones.local/backend/internal/contracts/automationcontract"
+	"ones.local/backend/internal/contracts/notificationcontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
+	"ones.local/backend/internal/kernel/events"
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestSQ6AutomationKeepsCommitOrderWithoutBlockingOtherRecordsOnPostgres(t *testing.T) {
@@ -39,18 +39,18 @@ func TestSQ6AutomationKeepsCommitOrderWithoutBlockingOtherRecordsOnPostgres(t *t
 	const firstRule, secondRule = "first-rule", "second-rule"
 	const eventType = "work_item.created"
 	for _, ruleID := range []string{firstRule, secondRule} {
-		_, err := world.Automation.PutAutomationRule(ctx, automationActor(admin), project.ID, ruleID, automationkit.AutomationRuleInput{
+		_, err := world.Automation.PutAutomationRule(ctx, automationActor(admin), project.ID, ruleID, automationcontract.AutomationRuleInput{
 			Name: ruleID, InstallationID: installation.Installation.ID, Enabled: true,
-			Trigger: automationkit.AutomationTrigger{TypeID: "delivery", EventType: eventType},
-			Action: automationkit.AutomationAction{Kind: "send_notification",
-				Recipients:           []automationkit.AutomationNotificationRecipient{{Kind: "record_assignees"}},
-				NotificationTemplate: &notificationkit.NotificationTemplate{Title: "Check your work item"}},
+			Trigger: automationcontract.AutomationTrigger{TypeID: "delivery", EventType: eventType},
+			Action: automationcontract.AutomationAction{Kind: "send_notification",
+				Recipients:           []automationcontract.AutomationNotificationRecipient{{Kind: "record_assignees"}},
+				NotificationTemplate: &notificationcontract.NotificationTemplate{Title: "Check your work item"}},
 		})
 		must(t, err)
 	}
-	create := func(title string) (workitemkit.Record, string) {
+	create := func(title string) (workitemcontract.Record, string) {
 		t.Helper()
-		item, err := world.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemkit.CreateWorkItemInput{
+		item, err := world.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemcontract.CreateWorkItemInput{
 			TypeID: "delivery", Title: title, AssigneeIDs: []string{"zhou"},
 		}, "")
 		must(t, err)
@@ -87,7 +87,7 @@ func TestSQ6AutomationKeepsCommitOrderWithoutBlockingOtherRecordsOnPostgres(t *t
 		t.Fatal("another worker overtook the consumer holding this project stream")
 	}
 	title := "Unrelated title committed"
-	_, err = world.WorkItems.UpdateRecord(probe, workItemActor(admin), project.ID, peer.ID, workitemkit.UpdateRecordTxInput{
+	_, err = world.WorkItems.UpdateRecord(probe, workItemActor(admin), project.ID, peer.ID, workitemcontract.UpdateRecordTxInput{
 		Revision: peer.Revision, Title: &title,
 	})
 	must(t, err)
@@ -240,14 +240,14 @@ func TestAutomationResumesInCommitOrderAcrossRuleActivationOnPostgres(t *testing
 		})
 	must(t, err)
 	source, err := world.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID,
-		workitemkit.CreateWorkItemInput{TypeID: "delivery", Title: "已存在的来源工作项"}, "")
+		workitemcontract.CreateWorkItemInput{TypeID: "delivery", Title: "已存在的来源工作项"}, "")
 	must(t, err)
 	installation := installStatusAutomationApp(t, world, admin, project)
 	const ruleID = "commit-order"
-	input := automationkit.AutomationRuleInput{
+	input := automationcontract.AutomationRuleInput{
 		Name: "按提交顺序处理", Enabled: true, InstallationID: installation.Installation.ID,
-		Trigger: automationkit.AutomationTrigger{EventType: "work_item.created", TypeID: "delivery"},
-		Action:  automationkit.AutomationAction{Kind: "create_record", TypeID: "delivery", Title: "自动化结果"},
+		Trigger: automationcontract.AutomationTrigger{EventType: "work_item.created", TypeID: "delivery"},
+		Action:  automationcontract.AutomationAction{Kind: "create_record", TypeID: "delivery", Title: "自动化结果"},
 	}
 	created, err := world.Automation.PutAutomationRule(ctx, automationActor(admin), project.ID, ruleID, input)
 	must(t, err)
@@ -276,10 +276,10 @@ func TestAutomationResumesInCommitOrderAcrossRuleActivationOnPostgres(t *testing
 		if origin != "" {
 			data["origin"] = origin
 		}
-		event, snapshot, err := eventkit.WriteProjectEventTx(ctx, transaction.Tx, eventkit.ProjectEventWrite{
+		event, snapshot, err := events.WriteProjectEventTx(ctx, transaction.Tx, events.ProjectEventWrite{
 			TenantID: admin.TenantID, ProjectID: project.ID, RequestID: admin.RequestID,
-			Type: input.Trigger.EventType, Actor: eventkit.ProjectEventActor{Kind: "member", MemberID: admin.MemberID},
-			Resource: eventkit.ProjectEventResource{Type: "work_item", ID: source.ID, Revision: source.Revision},
+			Type: input.Trigger.EventType, Actor: events.ProjectEventActor{Kind: "member", MemberID: admin.MemberID},
+			Resource: events.ProjectEventResource{Type: "work_item", ID: source.ID, Revision: source.Revision},
 			Data:     data,
 		})
 		must(t, err)
@@ -384,7 +384,7 @@ func TestAutomationResumesInCommitOrderAcrossRuleActivationOnPostgres(t *testing
 	fence, err := db.BeginTx(raceCtx, nil)
 	must(t, err)
 	defer fence.Rollback()
-	head, err := eventkit.LockProjectStream(raceCtx, fence, admin.TenantID, project.ID)
+	head, err := events.LockProjectStream(raceCtx, fence, admin.TenantID, project.ID)
 	must(t, err)
 	if head != latestPaused.sequence {
 		t.Fatalf("stream fence read sequence %d, want %d", head, latestPaused.sequence)

@@ -12,19 +12,19 @@ import (
 
 	"ones.local/backend/internal/api"
 	notificationapi "ones.local/backend/internal/api/notification"
-	"ones.local/backend/internal/definitionkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/definitioncontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/definition"
 	domainidentity "ones.local/backend/internal/domain/identity"
 	"ones.local/backend/internal/domain/notification"
 	domain "ones.local/backend/internal/domain/openplatform"
 	domainworkitem "ones.local/backend/internal/domain/workitem"
+	"ones.local/backend/internal/kernel/configmodel"
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/identityfixture"
-	"ones.local/backend/internal/testworld/notificationfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/identityfixture"
+	"ones.local/backend/internal/tools/testworld/notificationfixture"
 )
 
 const authzEventVisibleType = "visible-item"
@@ -48,7 +48,7 @@ func TestAuthorizationNotificationNoninterferenceHTTPOnPostgres(t *testing.T) {
 	requireAuthzEventSuccess(t, err)
 	probe := newAuthzEventHTTPProbe(t, db, identity, newOpenPlatformTestService(db), notifications, admin.TenantID, credential.Token)
 
-	notifyFollower := func(typeID, title string) workitemkit.Record {
+	notifyFollower := func(typeID, title string) workitemcontract.Record {
 		t.Helper()
 		record := createAuthzEventRecord(t, workItems, admin, project.ID, typeID, title)
 		requireAuthzEventSuccess(t, workItems.SetRecordFollower(ctx, workItemActorForAPITest(t, viewer), project.ID, record.ID, "", true))
@@ -114,7 +114,7 @@ func TestAuthorizationNotificationNoninterferenceHTTPOnPostgres(t *testing.T) {
 		mark = captureAuthzWorld(t, "hidden personal read mark", testworld.Query{
 			Fetch: probe(http.MethodPost, markPath, map[string]int{"mergeCount": hiddenMergeCount}),
 		}, http.StatusNotFound, 1)
-		for i, record := range []workitemkit.Record{newer, older} {
+		for i, record := range []workitemcontract.Record{newer, older} {
 			var page notification.MemberNotificationPage
 			requireAuthzEventSuccess(t, json.Unmarshal(pages[i].Body, &page))
 			if page.UnreadCount != 2 || len(page.Items) != 1 || page.Items[0].RecordID != record.ID ||
@@ -265,7 +265,7 @@ func TestAuthorizationEventFeedNoninterferenceHTTPOnPostgres(t *testing.T) {
 
 	observe := func() []testworld.Response {
 		t.Helper()
-		want := []workitemkit.Record{first, second, third}
+		want := []workitemcontract.Record{first, second, third}
 		pages := captureAuthzWorld(t, "application event feed and terminal poll", query, http.StatusOK, len(want)+1)
 		for i, record := range want {
 			var page domain.EventFeedPage
@@ -294,7 +294,7 @@ func TestAuthorizationEventFeedNoninterferenceHTTPOnPostgres(t *testing.T) {
 	requireAuthzEventSuccess(t, testworld.Equal(withHidden, observe()))
 }
 
-func newAuthzEventProject(t *testing.T, spaces *definition.Service, name, restrictedVisibility string) (testworld.Actor, definitionkit.Project) {
+func newAuthzEventProject(t *testing.T, spaces *definition.Service, name, restrictedVisibility string) (testworld.Actor, definitioncontract.Project) {
 	t.Helper()
 	admin := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID}
 	adminActor := definitionActorForAPITest(t, admin)
@@ -310,9 +310,9 @@ func newAuthzEventProject(t *testing.T, spaces *definition.Service, name, restri
 	return admin, project
 }
 
-func createAuthzEventRecord(t *testing.T, workItems *domainworkitem.Service, actor testworld.Actor, projectID, typeID, title string) workitemkit.Record {
+func createAuthzEventRecord(t *testing.T, workItems *domainworkitem.Service, actor testworld.Actor, projectID, typeID, title string) workitemcontract.Record {
 	t.Helper()
-	item, err := createAPITestRecord(t, workItems, t.Context(), actor, projectID, workitemkit.CreateWorkItemInput{TypeID: typeID, Title: title}, "")
+	item, err := createAPITestRecord(t, workItems, t.Context(), actor, projectID, workitemcontract.CreateWorkItemInput{TypeID: typeID, Title: title}, "")
 	requireAuthzEventSuccess(t, err)
 	return item
 }

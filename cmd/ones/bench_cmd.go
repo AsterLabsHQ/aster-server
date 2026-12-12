@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"ones.local/backend/internal/bench"
+	"ones.local/backend/internal/tools/bench"
 )
 
 func runBenchSeed(ctx context.Context, dsn string, args []string, out io.Writer) error {

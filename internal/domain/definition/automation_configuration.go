@@ -5,11 +5,11 @@ import (
 	"database/sql"
 	"slices"
 
-	"ones.local/backend/internal/automationkit"
-	"ones.local/backend/internal/definitionkit/configengine"
+	"ones.local/backend/internal/contracts/automationcontract"
+	"ones.local/backend/internal/kernel/configengine"
 )
 
-func AuthorizeAutomationConfigurationTx(ctx context.Context, tx *sql.Tx, actor automationkit.Actor, projectID string, write bool) (int64, error) {
+func AuthorizeAutomationConfigurationTx(ctx context.Context, tx *sql.Tx, actor automationcontract.Actor, projectID string, write bool) (int64, error) {
 	if write && actor.IsApplication() {
 		return 0, applicationOperationForbidden()
 	}
@@ -28,25 +28,25 @@ func AuthorizeAutomationConfigurationTx(ctx context.Context, tx *sql.Tx, actor a
 	return requireConfigAdmin(ctx, scope.Transaction(), caller, scope.ProjectID(), true)
 }
 
-func LoadAutomationTemplatesTx(ctx context.Context, tx *sql.Tx, tenantID, projectID string, revision int64) ([]automationkit.AutomationTemplate, error) {
+func LoadAutomationTemplatesTx(ctx context.Context, tx *sql.Tx, tenantID, projectID string, revision int64) ([]automationcontract.AutomationTemplate, error) {
 	config, err := readConfig(ctx, tx, tenantID, projectID, revision)
 	return config.AutomationTemplates, err
 }
 
 func ValidateAutomationDefinitionTx(ctx context.Context, tx *sql.Tx, tenantID, projectID string, revision int64,
-	trigger automationkit.AutomationTrigger, conditions []automationkit.AutomationCondition, action automationkit.AutomationAction,
+	trigger automationcontract.AutomationTrigger, conditions []automationcontract.AutomationCondition, action automationcontract.AutomationAction,
 ) error {
 	return validateAutomationDefinition(ctx, tx, tenantID, projectID, revision, trigger, conditions, action, false)
 }
 
 func ValidateAutomationExecutionDefinitionTx(ctx context.Context, tx *sql.Tx, tenantID, projectID string, revision int64,
-	trigger automationkit.AutomationTrigger, conditions []automationkit.AutomationCondition, action automationkit.AutomationAction,
+	trigger automationcontract.AutomationTrigger, conditions []automationcontract.AutomationCondition, action automationcontract.AutomationAction,
 ) error {
 	return validateAutomationDefinition(ctx, tx, tenantID, projectID, revision, trigger, conditions, action, true)
 }
 
 func validateAutomationDefinition(ctx context.Context, tx *sql.Tx, tenantID, projectID string, revision int64,
-	trigger automationkit.AutomationTrigger, conditions []automationkit.AutomationCondition, action automationkit.AutomationAction, executing bool,
+	trigger automationcontract.AutomationTrigger, conditions []automationcontract.AutomationCondition, action automationcontract.AutomationAction, executing bool,
 ) error {
 	if err := configengine.ValidateAutomationTriggerShape(trigger, conditions, action); err != nil {
 		return err
@@ -60,7 +60,7 @@ func validateAutomationDefinition(ctx context.Context, tx *sql.Tx, tenantID, pro
 	}
 	// Scheduled node, dwell and collection queries check the pinned workflow.
 	// Node recipients also recheck the pinned source when resolving the event.
-	checkWorkflow := !executing || (!automationkit.IsNodeDeadline(trigger) && trigger.EventType != configengine.AutomationDwellEventType &&
+	checkWorkflow := !executing || (!automationcontract.IsNodeDeadline(trigger) && trigger.EventType != configengine.AutomationDwellEventType &&
 		trigger.EventType != configengine.AutomationCollectionEventType &&
 		!(action.Kind == configengine.AutomationSendNotification && action.IncludesRecipient(configengine.AutomationNotificationTriggerNodeAssignees)))
 	var definition *ProjectDefinition
@@ -81,7 +81,7 @@ func validateAutomationDefinition(ctx context.Context, tx *sql.Tx, tenantID, pro
 	return configengine.ValidateAutomationReferencesWithWorkflowCheck(kinds, definition, trigger, conditions, action, checkWorkflow)
 }
 
-func ValidateAutomationRecurrenceConditionsTx(ctx context.Context, tx *sql.Tx, tenantID, projectID, typeID string, conditions []automationkit.AutomationCondition) error {
+func ValidateAutomationRecurrenceConditionsTx(ctx context.Context, tx *sql.Tx, tenantID, projectID, typeID string, conditions []automationcontract.AutomationCondition) error {
 	types, err := loadProjectTypes(ctx, tx, tenantID, projectID)
 	if err != nil {
 		return err

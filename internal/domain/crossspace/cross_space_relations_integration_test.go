@@ -10,13 +10,13 @@ import (
 
 	"github.com/jackc/pgx/v5/pgconn"
 
-	"ones.local/backend/internal/crossspacekit"
-	"ones.local/backend/internal/definitionkit/configmodel"
-	"ones.local/backend/internal/identitycontract"
+	"ones.local/backend/internal/contracts/crossspacecontract"
+	"ones.local/backend/internal/contracts/identitycontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestCrossSpaceRelationsOnPostgres(t *testing.T) {
@@ -61,10 +61,10 @@ func TestCrossSpaceRelationsOnPostgres(t *testing.T) {
 	must(t, err)
 
 	limit := 2
-	input := crossspacekit.CreateCrossSpaceRelationInput{
+	input := crossspacecontract.CreateCrossSpaceRelationInput{
 		Name: "  交付缺陷  ", ReverseName: "所属需求", SourceMax: &limit,
-		Source: crossspacekit.CrossSpaceRelationEndpoint{SpaceID: source.ID, ProjectID: sourceProject.ID, TypeID: "requirement"},
-		Target: crossspacekit.CrossSpaceRelationEndpoint{SpaceID: target.ID, ProjectID: targetProject.ID, TypeID: "bug", WorkflowIDs: []string{"regular", "hotfix"}},
+		Source: crossspacecontract.CrossSpaceRelationEndpoint{SpaceID: source.ID, ProjectID: sourceProject.ID, TypeID: "requirement"},
+		Target: crossspacecontract.CrossSpaceRelationEndpoint{SpaceID: target.ID, ProjectID: targetProject.ID, TypeID: "bug", WorkflowIDs: []string{"regular", "hotfix"}},
 	}
 	_, err = crossSpace.CreateCrossSpaceRelation(ctx, crossSpaceActor(sourceAdmin), source.ID, input)
 	requireDomainError(t, err, http.StatusNotFound, "cross_space_relation_definition_not_found")

@@ -7,15 +7,15 @@ import (
 	"slices"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/definitioncontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/openplatform"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/definitionfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/testworld/workitemqueryfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/definitionfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
+	"ones.local/backend/internal/tools/testworld/workitemqueryfixture"
 )
 
 func TestCrossProjectRecordTypeQueriesOnPostgres(t *testing.T) {
@@ -24,7 +24,7 @@ func TestCrossProjectRecordTypeQueriesOnPostgres(t *testing.T) {
 	admin := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID}
 	member := testworld.Actor{TenantID: admin.TenantID, MemberID: "zhou"}
 	must(t, repo.BootstrapTenantAdmin(ctx, admin.TenantID, admin.MemberID))
-	makeProject := func(name, role string, configuration configmodel.ProjectDefinition) definitionkit.Project {
+	makeProject := func(name, role string, configuration configmodel.ProjectDefinition) definitioncontract.Project {
 		t.Helper()
 		space, err := repo.Definition.CreateSpace(ctx, definitionActorForAPITest(t, admin), name)
 		must(t, err)
@@ -69,9 +69,9 @@ func TestCrossProjectRecordTypeQueriesOnPostgres(t *testing.T) {
 		Types:  []configmodel.ProjectWorkItemType{{ID: "external-note", Key: "note", Name: "对外说明", FieldBindings: []configmodel.ProjectFieldBinding{{FieldID: "other-stage"}}}},
 		Fields: []configmodel.ProjectField{{ID: "other-stage", Key: "stage", Name: "交付状态", Kind: "select", Options: []configmodel.Option{{ID: "external-ready", Label: "Ready"}}}},
 	})
-	create := func(project definitionkit.Project, typeID, title string, cells map[string]json.RawMessage) workitemkit.Record {
+	create := func(project definitioncontract.Project, typeID, title string, cells map[string]json.RawMessage) workitemcontract.Record {
 		t.Helper()
-		row, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemkit.CreateWorkItemInput{TypeID: typeID, Title: title, Values: cells}, "")
+		row, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemcontract.CreateWorkItemInput{TypeID: typeID, Title: title, Values: cells}, "")
 		must(t, err)
 		return row
 	}
@@ -224,7 +224,7 @@ func TestCrossProjectRecordTypeQueriesOnPostgres(t *testing.T) {
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cross_project_record_query")
 
 	_, err = repo.Definition.ReplaceSpaceBusinessLines(ctx, definitionActorForAPITest(t, admin), first.SpaceID, definitionfixture.ReplaceBusinessLineDirectoryInput{
-		Items: []definitionkit.BusinessLineDefinition{{ID: "release-line", Name: "新发布业务线", RoutingKey: "release", Active: true}},
+		Items: []definitioncontract.BusinessLineDefinition{{ID: "release-line", Name: "新发布业务线", RoutingKey: "release", Active: true}},
 	})
 	must(t, err)
 	stale := input

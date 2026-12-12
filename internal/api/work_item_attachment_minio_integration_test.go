@@ -15,14 +15,14 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/google/uuid"
 
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/workitem"
 	"ones.local/backend/internal/platform/files"
 	"ones.local/backend/internal/platform/filestore"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 // Exercise both persistence boundaries together. Use only a disposable MinIO.
@@ -74,13 +74,13 @@ func TestMultipartRecordOnPostgresAndMinIO(t *testing.T) {
 	data := append(bytes.Repeat([]byte("frame000"), 2<<20), 0xff)
 	a := uploadAPITestAttachment(t, db, store, repo, admin, p.ID, "多片.bin", data)
 	b := uploadAPITestAttachment(t, db, store, repo, admin, p.ID, "单片.bin", []byte("a"))
-	item, err := repo.WorkItems.CreateRecord(ctx, actor, p.ID, workitemkit.CreateWorkItemInput{
+	item, err := repo.WorkItems.CreateRecord(ctx, actor, p.ID, workitemcontract.CreateWorkItemInput{
 		TypeID: attachmentTypeID, Title: "文件回归",
 		Values: map[string]json.RawMessage{requiredAttachmentField: attachmentFieldValue(t, b.ID, a.ID)},
 	}, "create-with-files")
 	must(t, err)
 	assertAttachmentTestDownload(t, repo, admin, p.ID, item.ID, a, data)
-	_, err = repo.WorkItems.UpdateRecord(ctx, actor, p.ID, item.ID, workitemkit.UpdateRecordTxInput{Revision: item.Revision,
+	_, err = repo.WorkItems.UpdateRecord(ctx, actor, p.ID, item.ID, workitemcontract.UpdateRecordTxInput{Revision: item.Revision,
 		Values: map[string]json.RawMessage{requiredAttachmentField: attachmentFieldValue(t, b.ID)}})
 	must(t, err)
 	assertAttachmentTestMissing(t, repo, admin, p.ID, item.ID, a.ID)

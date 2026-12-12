@@ -9,8 +9,8 @@ import (
 	"strings"
 	"time"
 
-	"ones.local/backend/internal/automationkit"
-	"ones.local/backend/internal/eventkit"
+	"ones.local/backend/internal/contracts/automationcontract"
+	"ones.local/backend/internal/kernel/events"
 	platformdb "ones.local/backend/internal/platform/db"
 )
 
@@ -131,7 +131,7 @@ func (s *Service) readAutomationRule(ctx context.Context, actor actor, projectID
 
 func (s *Service) PutAutomationRule(ctx context.Context, actor actor, projectID, ruleID string, input AutomationRuleInput) (AutomationRule, error) {
 	input.Name = strings.TrimSpace(input.Name)
-	if !automationkit.ValidIdentifier(ruleID) || !automationkit.ValidName(input.Name, 120) || !automationkit.ValidIdentifier(input.InstallationID) {
+	if !automationcontract.ValidIdentifier(ruleID) || !automationcontract.ValidName(input.Name, 120) || !automationcontract.ValidIdentifier(input.InstallationID) {
 		return AutomationRule{}, invalidAutomationDefinition("请提供有效的规则标识、名称和应用安装标识")
 	}
 	if input.ExpectedRevision < 0 {
@@ -240,10 +240,10 @@ func (s *Service) saveAutomationRuleRevision(ctx context.Context, tx *sql.Tx, ac
 	if err := assignAutomationSchedule(ctx, tx, &rule, previous); err != nil {
 		return AutomationRule{}, err
 	}
-	if rule.Enabled && !automationkit.IsScheduledTrigger(rule.Trigger) {
+	if rule.Enabled && !automationcontract.IsScheduledTrigger(rule.Trigger) {
 		// Fence activation against commit-tail allocation. Store the latest
 		// customer-visible commit sequence as the rule's starting watermark.
-		head, err := eventkit.LockProjectStream(ctx, tx, rule.TenantID, projectID)
+		head, err := events.LockProjectStream(ctx, tx, rule.TenantID, projectID)
 		if err != nil {
 			return AutomationRule{}, err
 		}
@@ -412,7 +412,7 @@ func persistAutomationRule(ctx context.Context, tx *sql.Tx, memberID string, rul
 		return err
 	}
 	rule.UpdatedAt = rule.UpdatedAt.UTC()
-	if !rule.Enabled || automationkit.IsScheduledTrigger(rule.Trigger) {
+	if !rule.Enabled || automationcontract.IsScheduledTrigger(rule.Trigger) {
 		return nil
 	}
 	_, err = tx.ExecContext(ctx, `INSERT INTO automation_rule_progress (tenant_id, project_id, rule_id, rule_revision, last_position)

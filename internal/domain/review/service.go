@@ -8,32 +8,32 @@ import (
 	"errors"
 	"regexp"
 
+	"ones.local/backend/internal/contracts/reviewcontract"
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/platform/errs"
-	"ones.local/backend/internal/reviewkit"
 )
 
 type (
-	Actor                        = reviewkit.Actor
-	RecordNodeRevision           = reviewkit.RecordNodeRevision
-	RevisionPurpose              = reviewkit.RevisionPurpose
-	TrimRecordReviewElementInput = reviewkit.TrimRecordReviewElementInput
-	AddRecordReviewElementInput  = reviewkit.AddRecordReviewElementInput
-	RaiseRecordReviewIssueInput  = reviewkit.RaiseRecordReviewIssueInput
-	RaisedRecordReviewIssue      = reviewkit.RaisedRecordReviewIssue
-	RecordReviewIssue            = reviewkit.RecordReviewIssue
-	RecordReviewIssuePage        = reviewkit.RecordReviewIssuePage
-	RecordReviewIssueQuery       = reviewkit.RecordReviewIssueQuery
-	ReviewIssueGateMove          = reviewkit.ReviewIssueGateMove
-	MoveReviewIssueGatesInput    = reviewkit.MoveReviewIssueGatesInput
-	ClosedReviewGate             = reviewkit.ClosedReviewGate
-	Collaborators                = reviewkit.Collaborators
+	Actor                        = reviewcontract.Actor
+	RecordNodeRevision           = reviewcontract.RecordNodeRevision
+	RevisionPurpose              = reviewcontract.RevisionPurpose
+	TrimRecordReviewElementInput = reviewcontract.TrimRecordReviewElementInput
+	AddRecordReviewElementInput  = reviewcontract.AddRecordReviewElementInput
+	RaiseRecordReviewIssueInput  = reviewcontract.RaiseRecordReviewIssueInput
+	RaisedRecordReviewIssue      = reviewcontract.RaisedRecordReviewIssue
+	RecordReviewIssue            = reviewcontract.RecordReviewIssue
+	RecordReviewIssuePage        = reviewcontract.RecordReviewIssuePage
+	RecordReviewIssueQuery       = reviewcontract.RecordReviewIssueQuery
+	ReviewIssueGateMove          = reviewcontract.ReviewIssueGateMove
+	MoveReviewIssueGatesInput    = reviewcontract.MoveReviewIssueGatesInput
+	ClosedReviewGate             = reviewcontract.ClosedReviewGate
+	Collaborators                = reviewcontract.Collaborators
 )
 
 const (
-	RevisionPurposeTrim  = reviewkit.RevisionPurposeTrim
-	RevisionPurposeAdd   = reviewkit.RevisionPurposeAdd
-	RevisionPurposeIssue = reviewkit.RevisionPurposeIssue
+	RevisionPurposeTrim  = reviewcontract.RevisionPurposeTrim
+	RevisionPurposeAdd   = reviewcontract.RevisionPurposeAdd
+	RevisionPurposeIssue = reviewcontract.RevisionPurposeIssue
 )
 
 var (
@@ -41,7 +41,7 @@ var (
 	errCollaboratorsRequired = errors.New("review: transactional collaborators are required")
 )
 
-const recordWorkflowEpochForRecordSQL = reviewkit.RecordWorkflowEpochForRecordSQL
+const recordWorkflowEpochForRecordSQL = reviewcontract.RecordWorkflowEpochForRecordSQL
 
 const upsertReviewStampSQL = `INSERT INTO record_node_review_stamps
 	(tenant_id,project_id,record_id,node_id,attempt,member_id,purpose) VALUES ($1,$2,$3,$4,$5,$6,$7)
@@ -51,17 +51,17 @@ const upsertReviewStampSQL = `INSERT INTO record_node_review_stamps
 // Service owns review element actions, review issue lifecycle, and review gate state.
 type Service struct {
 	tx            *platformdb.TxManager
-	collaborators reviewkit.Collaborators
+	collaborators reviewcontract.Collaborators
 }
 
 // NewService constructs a review Service backed by tx and transaction-bound collaborators.
-func NewService(tx *platformdb.TxManager, collaborators reviewkit.Collaborators) *Service {
+func NewService(tx *platformdb.TxManager, collaborators reviewcontract.Collaborators) *Service {
 	return &Service{tx: tx, collaborators: collaborators}
 }
 
 // Writer returns the review domain's transaction-bound hooks for workflow migration and gate queries.
-func Writer() reviewkit.Writer {
-	return reviewkit.Writer{
+func Writer() reviewcontract.Writer {
+	return reviewcontract.Writer{
 		MoveReviewIssueGates: MoveReviewIssueGatesTx,
 		HasOpenReviewIssues:  HasOpenReviewIssuesTx,
 		ClosedIssueSources:   ClosedIssueSourcesTx,
@@ -74,13 +74,13 @@ func (s *Service) EventContext(ctx context.Context) context.Context {
 	if s.collaborators.WithEventHooks != nil {
 		ctx = s.collaborators.WithEventHooks(ctx)
 	}
-	return reviewkit.WithWriter(ctx, Writer())
+	return reviewcontract.WithWriter(ctx, Writer())
 }
 
 // Consume the caller's proof only after admitting the exact command and target.
 // Stamp updates roll back with the command and are intentionally member-specific.
-func consumeReviewRevisionStampTx(ctx context.Context, tx *sql.Tx, scope reviewkit.ReviewNodeWriteScope,
-	tenantID, projectID, nodeID string, attempt int, purpose reviewkit.RevisionPurpose, expected reviewkit.RecordNodeRevision,
+func consumeReviewRevisionStampTx(ctx context.Context, tx *sql.Tx, scope reviewcontract.ReviewNodeWriteScope,
+	tenantID, projectID, nodeID string, attempt int, purpose reviewcontract.RevisionPurpose, expected reviewcontract.RecordNodeRevision,
 ) error {
 	if err := scope.RequireReviewRevision(ctx, expected); err != nil {
 		return err

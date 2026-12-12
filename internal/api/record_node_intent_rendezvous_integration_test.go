@@ -7,14 +7,14 @@ import (
 	"slices"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/app/command/nodecomplete"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/usecase/nodecomplete"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestRecordNodeIntentPrivateReviewRendezvousOnPostgres(t *testing.T) {
@@ -31,7 +31,7 @@ func TestRecordNodeIntentPrivateReviewRendezvousOnPostgres(t *testing.T) {
 	flow := config.Workflows[0].NodeFlow
 	intake := &flow.Nodes[0]
 	intake.Completion, intake.RoleIDs, intake.Conclusion = "all", []string{"lead", "developer"}, flow.Nodes[2].Conclusion
-	intake.Conclusion.Rules[0].Comparison, intake.Conclusion.Rules[0].Percent = workitemkit.NodeConclusionVeto, nil
+	intake.Conclusion.Rules[0].Comparison, intake.Conclusion.Rules[0].Percent = workitemcontract.NodeConclusionVeto, nil
 	flow.Nodes[2].Conclusion = nil
 	config.Types[0].FieldBindings[1].ReadRoleIDs = []string{"lead"}
 	config.Types[0].FieldBindings[1].WriteRoleIDs = []string{"lead"}
@@ -57,12 +57,12 @@ func TestRecordNodeIntentPrivateReviewRendezvousOnPostgres(t *testing.T) {
 		_, err := world.Definition.SetProjectMember(ctx, definitionActorForAPITest(t, admin), project.ID, member.MemberID, "editor")
 		must(t, err)
 	}
-	record, err := createAPITestRecord(t, world.WorkItems, ctx, admin, project.ID, workitemkit.CreateWorkItemInput{TypeID: "delivery", Title: "需要会签",
+	record, err := createAPITestRecord(t, world.WorkItems, ctx, admin, project.ID, workitemcontract.CreateWorkItemInput{TypeID: "delivery", Title: "需要会签",
 		Values:          map[string]json.RawMessage{"extended": json.RawMessage("true")},
 		RoleAssignments: map[string][]string{"lead": {first.MemberID}, "developer": {second.MemberID}, "qa": {second.MemberID}}}, "")
 	must(t, err)
 
-	command := func(member testworld.Actor, conclusion string, values map[string]json.RawMessage) workitemkit.RecordNodeActionInput {
+	command := func(member testworld.Actor, conclusion string, values map[string]json.RawMessage) workitemcontract.RecordNodeActionInput {
 		t.Helper()
 		view, err := world.WorkItems.RecordNodeSubmissionFlow(ctx, workItemActorForAPITest(t, member), project.ID, record.ID)
 		must(t, err)
@@ -70,10 +70,10 @@ func TestRecordNodeIntentPrivateReviewRendezvousOnPostgres(t *testing.T) {
 		if !node.CanSubmit || !node.SubmissionRevision.Valid() {
 			t.Fatalf("owner lacks admission: %+v", node)
 		}
-		return workitemkit.RecordNodeActionInput{Revision: node.SubmissionRevision, Attempt: node.Attempt,
+		return workitemcontract.RecordNodeActionInput{Revision: node.SubmissionRevision, Attempt: node.Attempt,
 			Action: "confirm", ConclusionID: conclusion, Comment: member.MemberID + "-opinion", Values: values}
 	}
-	enqueue := func(member testworld.Actor, key string, input workitemkit.RecordNodeActionInput) workitemkit.RecordNodeIntentReceipt {
+	enqueue := func(member testworld.Actor, key string, input workitemcontract.RecordNodeActionInput) workitemcontract.RecordNodeIntentReceipt {
 		t.Helper()
 		receipt, err := world.WorkItems.EnqueueRecordNodeIntent(ctx, workItemActorForAPITest(t, member), project.ID, record.ID, "intake", key, input)
 		must(t, err)
@@ -125,7 +125,7 @@ func TestRecordNodeIntentPrivateReviewRendezvousOnPostgres(t *testing.T) {
 			t.Fatalf("provisional opinions queued %d node confirmation events", got)
 		}
 	}
-	state := func(receipt workitemkit.RecordNodeIntentReceipt, want, diagnostic string) {
+	state := func(receipt workitemcontract.RecordNodeIntentReceipt, want, diagnostic string) {
 		t.Helper()
 		var got string
 		var code sql.NullString
@@ -184,7 +184,7 @@ func TestRecordNodeIntentPrivateReviewRendezvousOnPostgres(t *testing.T) {
 	must(t, err)
 	node := requireNodeState(t, view, "intake", "completed")
 	if !slices.Equal(node.ConfirmedMemberIDs, []string{second.MemberID, first.MemberID}) ||
-		node.Conclusion == nil || node.Conclusion.Outcome != workitemkit.NodeConclusionPassed || node.Conclusion.DecidedByMemberID != first.MemberID {
+		node.Conclusion == nil || node.Conclusion.Outcome != workitemcontract.NodeConclusionPassed || node.Conclusion.DecidedByMemberID != first.MemberID {
 		t.Fatalf("wrong final reviewer, votes or conclusion: %+v", node)
 	}
 	if got := auditVoters(); !slices.Equal(got, []string{second.MemberID, first.MemberID}) {
@@ -208,7 +208,7 @@ func TestRecordNodeIntentPrivateReviewRendezvousOnPostgres(t *testing.T) {
 	const departingContact = "lin"
 	_, err = world.Definition.SetProjectMember(ctx, definitionActorForAPITest(t, admin), project.ID, departingContact, "editor")
 	must(t, err)
-	record, err = createAPITestRecord(t, world.WorkItems, ctx, admin, project.ID, workitemkit.CreateWorkItemInput{
+	record, err = createAPITestRecord(t, world.WorkItems, ctx, admin, project.ID, workitemcontract.CreateWorkItemInput{
 		TypeID: "delivery", Title: "联系人变更后的会签",
 		RoleAssignments: map[string][]string{"lead": {first.MemberID}, "developer": {second.MemberID}, "qa": {second.MemberID}},
 	}, "")
@@ -238,7 +238,7 @@ func TestRecordNodeIntentPrivateReviewRendezvousOnPostgres(t *testing.T) {
 
 	// The any-owner path can retry a veto without materializing the earlier
 	// negative opinion or needing a peer in the rendezvous.
-	record, err = createAPITestRecord(t, world.WorkItems, ctx, admin, project.ID, workitemkit.CreateWorkItemInput{
+	record, err = createAPITestRecord(t, world.WorkItems, ctx, admin, project.ID, workitemcontract.CreateWorkItemInput{
 		TypeID: "delivery", WorkflowID: single.ID, Title: "任选负责人评审",
 		RoleAssignments: map[string][]string{"lead": {first.MemberID}, "developer": {second.MemberID}, "qa": {second.MemberID}},
 	}, "")
@@ -255,12 +255,12 @@ func TestRecordNodeIntentPrivateReviewRendezvousOnPostgres(t *testing.T) {
 	must(t, err)
 	node = requireNodeState(t, view, "intake", "completed")
 	if !slices.Equal(node.ConfirmedMemberIDs, []string{first.MemberID}) || node.Conclusion == nil ||
-		node.Conclusion.DecidedByMemberID != first.MemberID || node.Conclusion.Outcome != workitemkit.NodeConclusionPassed {
+		node.Conclusion.DecidedByMemberID != first.MemberID || node.Conclusion.Outcome != workitemcontract.NodeConclusionPassed {
 		t.Fatalf("any-owner retry did not complete with the current authorized opinion: %+v", node)
 	}
 
 	for _, recovering := range []testworld.Actor{first, second} {
-		record, err = createAPITestRecord(t, world.WorkItems, ctx, admin, project.ID, workitemkit.CreateWorkItemInput{
+		record, err = createAPITestRecord(t, world.WorkItems, ctx, admin, project.ID, workitemcontract.CreateWorkItemInput{
 			TypeID: "delivery", Title: "恢复已停止的会签 " + recovering.MemberID,
 			RoleAssignments: map[string][]string{"lead": {first.MemberID}, "developer": {second.MemberID}, "qa": {second.MemberID}},
 		}, "")
@@ -362,7 +362,7 @@ func TestRecordNodeIntentUnfencedRecursiveAudiencesFailClosedOnPostgres(t *testi
 			must(t, err)
 			_, err = world.Definition.SetProjectMember(ctx, definitionActorForAPITest(t, admin), project.ID, member.MemberID, "editor")
 			must(t, err)
-			record, err := createAPITestRecord(t, world.WorkItems, ctx, admin, project.ID, workitemkit.CreateWorkItemInput{
+			record, err := createAPITestRecord(t, world.WorkItems, ctx, admin, project.ID, workitemcontract.CreateWorkItemInput{
 				TypeID: "delivery", Title: kind, Values: map[string]json.RawMessage{"extended": json.RawMessage("false")},
 				RoleAssignments: map[string][]string{"lead": {member.MemberID}, "developer": {member.MemberID}, "qa": {member.MemberID}},
 			}, "")
@@ -373,7 +373,7 @@ func TestRecordNodeIntentUnfencedRecursiveAudiencesFailClosedOnPostgres(t *testi
 			if view.SubmissionProfile != "direct_project_administrator" || active.CanSubmit || active.SubmissionRevision.Valid() {
 				t.Fatalf("declared durable profile and issued capability disagree: %+v", view)
 			}
-			input := workitemkit.RecordNodeActionInput{Revision: workitemkit.RecordNodeRevision("ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"),
+			input := workitemcontract.RecordNodeActionInput{Revision: workitemcontract.RecordNodeRevision("ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"),
 				Attempt: active.Attempt, Action: "confirm"}
 			_, err = world.WorkItems.EnqueueRecordNodeIntent(ctx, workItemActorForAPITest(t, member), project.ID, record.ID, "intake", "safe-admission", input)
 			requireDomainError(t, err, http.StatusForbidden, "node_intent_profile_requires_project_admin")
@@ -384,7 +384,7 @@ func TestRecordNodeIntentUnfencedRecursiveAudiencesFailClosedOnPostgres(t *testi
 				t.Fatal("unsupported admission queued work")
 			}
 
-			privileged, err := createAPITestRecord(t, world.WorkItems, ctx, admin, project.ID, workitemkit.CreateWorkItemInput{
+			privileged, err := createAPITestRecord(t, world.WorkItems, ctx, admin, project.ID, workitemcontract.CreateWorkItemInput{
 				TypeID: "delivery", Title: "direct admin",
 				Values:          map[string]json.RawMessage{"extended": json.RawMessage("false")},
 				RoleAssignments: map[string][]string{"lead": {admin.MemberID}, "developer": {admin.MemberID}, "qa": {admin.MemberID}},
@@ -433,27 +433,27 @@ func TestRecordNodeIntentRendezvousDoesNotSplitBatchesOnPostgres(t *testing.T) {
 	}
 	definition, err := world.Definition.Config(ctx, definitionActorForAPITest(t, admin), project.ID)
 	must(t, err)
-	var targets []workitemkit.Record
+	var targets []workitemcontract.Record
 	for _, title := range []string{"批量会签甲", "批量会签乙"} {
-		record, err := createAPITestRecord(t, world.WorkItems, ctx, admin, project.ID, workitemkit.CreateWorkItemInput{TypeID: "delivery", Title: title,
+		record, err := createAPITestRecord(t, world.WorkItems, ctx, admin, project.ID, workitemcontract.CreateWorkItemInput{TypeID: "delivery", Title: title,
 			Values:          map[string]json.RawMessage{"extended": json.RawMessage("false")},
 			RoleAssignments: map[string][]string{"lead": {primary.MemberID}, "developer": {peer.MemberID}, "qa": {peer.MemberID}}},
 			"")
 		must(t, err)
 		targets = append(targets, record)
 	}
-	item := func(actor testworld.Actor, record workitemkit.Record) workitemkit.RecordBatchNodeActionItem {
+	item := func(actor testworld.Actor, record workitemcontract.Record) workitemcontract.RecordBatchNodeActionItem {
 		t.Helper()
 		view, err := world.WorkItems.RecordNodeSubmissionFlow(ctx, workItemActorForAPITest(t, actor), project.ID, record.ID)
 		must(t, err)
 		node := requireNodeState(t, view, "intake", "active")
-		return workitemkit.RecordBatchNodeActionItem{ID: record.ID, NodeID: node.NodeID,
-			RecordNodeActionInput: workitemkit.RecordNodeActionInput{Revision: node.SubmissionRevision, Attempt: node.Attempt, Action: "confirm"}}
+		return workitemcontract.RecordBatchNodeActionItem{ID: record.ID, NodeID: node.NodeID,
+			RecordNodeActionInput: workitemcontract.RecordNodeActionInput{Revision: node.SubmissionRevision, Attempt: node.Attempt, Action: "confirm"}}
 	}
-	batch := func(actor testworld.Actor, key string) workitemkit.RecordNodeIntentReceipt {
+	batch := func(actor testworld.Actor, key string) workitemcontract.RecordNodeIntentReceipt {
 		t.Helper()
-		input := workitemkit.RecordBatchNodeActionInput{ExpectedConfigRevision: definition.Revision, IdempotencyKey: key,
-			Items: []workitemkit.RecordBatchNodeActionItem{item(actor, targets[0]), item(actor, targets[1])}}
+		input := workitemcontract.RecordBatchNodeActionInput{ExpectedConfigRevision: definition.Revision, IdempotencyKey: key,
+			Items: []workitemcontract.RecordBatchNodeActionItem{item(actor, targets[0]), item(actor, targets[1])}}
 		preview, err := world.WorkItems.PreviewRecordNodeIntentBatch(ctx, workItemActorForAPITest(t, actor), project.ID, input)
 		must(t, err)
 		if !preview.CanApply {

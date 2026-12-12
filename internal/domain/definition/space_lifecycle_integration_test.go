@@ -5,9 +5,9 @@ import (
 	"errors"
 	"testing"
 
-	"ones.local/backend/internal/authz"
+	"ones.local/backend/internal/contracts/identitycontract"
 	"ones.local/backend/internal/domain/definition"
-	"ones.local/backend/internal/identitycontract"
+	"ones.local/backend/internal/kernel/authz"
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/platform/errs"
 	platformid "ones.local/backend/internal/platform/id"

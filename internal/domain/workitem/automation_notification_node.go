@@ -7,20 +7,20 @@ import (
 	"math"
 	"slices"
 
-	"ones.local/backend/internal/automationkit"
-	"ones.local/backend/internal/definitionkit/configengine"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/automationcontract"
+	"ones.local/backend/internal/kernel/configengine"
+	"ones.local/backend/internal/kernel/configmodel"
 )
 
 type automationNotificationNodeOrigin struct {
-	trigger    automationkit.AutomationTrigger
+	trigger    automationcontract.AutomationTrigger
 	eventID    string
 	nodeID     string
 	workflowID string
 	attempt    int
 }
 
-func automationNotificationNodeCandidates(ctx context.Context, access recordAccess, source Record, action automationkit.AutomationAction,
+func automationNotificationNodeCandidates(ctx context.Context, access recordAccess, source Record, action automationcontract.AutomationAction,
 	origin automationNotificationNodeOrigin,
 ) (map[string][]string, error) {
 	triggerNode := action.IncludesRecipient(automationNotificationTriggerNodeAssignees)
@@ -149,13 +149,13 @@ func requireAutomationNotificationNodeAttempt(ctx context.Context, access record
 
 func (origin automationNotificationNodeOrigin) matchesAttempt(current, latest int, state string) bool {
 	switch {
-	case automationkit.IsNodeDeadline(origin.trigger):
+	case automationcontract.IsNodeDeadline(origin.trigger):
 		// Match the scheduler's future attempt number for unopened nodes.
 		if current == 0 {
 			return latest < math.MaxInt32 && origin.attempt == latest+1
 		}
 		return origin.attempt == current && (state == nodeInactive || state == nodeWaiting || state == nodeActive)
-	case automationkit.IsNodeDwell(origin.trigger) || origin.trigger.EventType == "work_item.node_activated":
+	case automationcontract.IsNodeDwell(origin.trigger) || origin.trigger.EventType == "work_item.node_activated":
 		return origin.attempt == current && state == nodeActive
 	case origin.trigger.EventType == "work_item.node_completed":
 		return origin.attempt == current && state == nodeCompleted

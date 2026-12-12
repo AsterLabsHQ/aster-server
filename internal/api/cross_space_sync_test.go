@@ -7,36 +7,36 @@ import (
 	"strings"
 	"testing"
 
-	"ones.local/backend/internal/authz"
-	"ones.local/backend/internal/crossspacekit"
+	"ones.local/backend/internal/contracts/crossspacecontract"
+	"ones.local/backend/internal/kernel/authz"
 )
 
 type crossSpaceSyncHTTPTestStore struct {
 	crossSpaceTestService
 	path  [3]string
-	grant crossspacekit.CrossSpaceSyncGrantInput
-	rule  crossspacekit.CrossSpaceSyncRuleInput
-	page  crossspacekit.ReceiptPageQuery
+	grant crossspacecontract.CrossSpaceSyncGrantInput
+	rule  crossspacecontract.CrossSpaceSyncRuleInput
+	page  crossspacecontract.ReceiptPageQuery
 }
 
-func (s *crossSpaceSyncHTTPTestStore) ListCrossSpaceSync(_ context.Context, _ authz.Subject, _ string, spaceID, relationID string) ([]crossspacekit.CrossSpaceSyncDirection, error) {
+func (s *crossSpaceSyncHTTPTestStore) ListCrossSpaceSync(_ context.Context, _ authz.Subject, _ string, spaceID, relationID string) ([]crossspacecontract.CrossSpaceSyncDirection, error) {
 	s.path = [3]string{spaceID, relationID}
-	return []crossspacekit.CrossSpaceSyncDirection{{}}, nil
+	return []crossspacecontract.CrossSpaceSyncDirection{{}}, nil
 }
 
-func (s *crossSpaceSyncHTTPTestStore) ListCrossSpaceSyncRuns(_ context.Context, _ authz.Subject, _ string, spaceID, relationID, direction string, input crossspacekit.ReceiptPageQuery) (crossspacekit.CrossSpaceSyncRunPage, error) {
+func (s *crossSpaceSyncHTTPTestStore) ListCrossSpaceSyncRuns(_ context.Context, _ authz.Subject, _ string, spaceID, relationID, direction string, input crossspacecontract.ReceiptPageQuery) (crossspacecontract.CrossSpaceSyncRunPage, error) {
 	s.path, s.page = [3]string{spaceID, relationID, direction}, input
-	return crossspacekit.CrossSpaceSyncRunPage{Items: []crossspacekit.CrossSpaceSyncRun{}, NextCursor: "next"}, nil
+	return crossspacecontract.CrossSpaceSyncRunPage{Items: []crossspacecontract.CrossSpaceSyncRun{}, NextCursor: "next"}, nil
 }
 
-func (s *crossSpaceSyncHTTPTestStore) SetCrossSpaceSyncGrant(_ context.Context, _ authz.Subject, _ string, spaceID, relationID, direction string, input crossspacekit.CrossSpaceSyncGrantInput) (crossspacekit.CrossSpaceSyncDirection, error) {
+func (s *crossSpaceSyncHTTPTestStore) SetCrossSpaceSyncGrant(_ context.Context, _ authz.Subject, _ string, spaceID, relationID, direction string, input crossspacecontract.CrossSpaceSyncGrantInput) (crossspacecontract.CrossSpaceSyncDirection, error) {
 	s.path, s.grant = [3]string{spaceID, relationID, direction}, input
-	return crossspacekit.CrossSpaceSyncDirection{}, nil
+	return crossspacecontract.CrossSpaceSyncDirection{}, nil
 }
 
-func (s *crossSpaceSyncHTTPTestStore) SetCrossSpaceSyncRule(_ context.Context, _ authz.Subject, _ string, spaceID, relationID, direction string, input crossspacekit.CrossSpaceSyncRuleInput) (crossspacekit.CrossSpaceSyncDirection, error) {
+func (s *crossSpaceSyncHTTPTestStore) SetCrossSpaceSyncRule(_ context.Context, _ authz.Subject, _ string, spaceID, relationID, direction string, input crossspacecontract.CrossSpaceSyncRuleInput) (crossspacecontract.CrossSpaceSyncDirection, error) {
 	s.path, s.rule = [3]string{spaceID, relationID, direction}, input
-	return crossspacekit.CrossSpaceSyncDirection{}, nil
+	return crossspacecontract.CrossSpaceSyncDirection{}, nil
 }
 
 func TestCrossSpaceSyncRequestValidation(t *testing.T) {
@@ -82,7 +82,7 @@ func TestCrossSpaceSyncRequestValidation(t *testing.T) {
 	}
 	response = send(http.MethodGet, direction+"/runs?limit=3&cursor=previous", "")
 	if response.Code != http.StatusOK || data.path != [3]string{"space-a", "relation-a", "source_to_target"} ||
-		data.page != (crossspacekit.ReceiptPageQuery{Limit: 3, Cursor: "previous"}) || !strings.Contains(response.Body.String(), `"nextCursor":"next"`) {
+		data.page != (crossspacecontract.ReceiptPageQuery{Limit: 3, Cursor: "previous"}) || !strings.Contains(response.Body.String(), `"nextCursor":"next"`) {
 		t.Fatalf("receipt list returned %d %s, path %v and page %+v", response.Code, response.Body, data.path, data.page)
 	}
 	response = send(http.MethodGet, direction+"/runs?limit=1&limit=2", "")

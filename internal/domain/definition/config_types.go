@@ -1,9 +1,9 @@
 package definition
 
 import (
-	"ones.local/backend/internal/crossspacekit"
-	"ones.local/backend/internal/definitionkit/configmodel"
-	"ones.local/backend/internal/planningkit"
+	"ones.local/backend/internal/contracts/crossspacecontract"
+	"ones.local/backend/internal/contracts/planningcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 )
 
 type (
@@ -195,16 +195,16 @@ type (
 	ReuseComponentMapping          = configmodel.ReuseComponentMapping
 )
 
-func planningActor(actor Actor) planningkit.Actor {
-	return planningkit.Actor{
+func planningActor(actor Actor) planningcontract.Actor {
+	return planningcontract.Actor{
 		Subject:   actor.Subject,
 		Bearer:    actor.Bearer,
 		RequestID: actor.RequestID,
 	}
 }
 
-func crossSpaceActor(actor Actor) crossspacekit.Actor {
-	return crossspacekit.Actor{
+func crossSpaceActor(actor Actor) crossspacecontract.Actor {
+	return crossspacecontract.Actor{
 		TenantID:       actor.TenantID(),
 		MemberID:       actor.MemberID(),
 		RequestID:      actor.RequestID,

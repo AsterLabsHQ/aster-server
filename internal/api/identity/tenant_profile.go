@@ -5,7 +5,7 @@ import (
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 
-	"ones.local/backend/internal/authz"
+	"ones.local/backend/internal/kernel/authz"
 )
 
 func (h *Handler) tenantProfile(ctx kratoshttp.Context, actor authz.Subject, requestID string) error {

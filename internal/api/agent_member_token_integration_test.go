@@ -4,12 +4,12 @@ import (
 	"net/http"
 	"testing"
 
+	querysearch "ones.local/backend/internal/app/query/search"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/definition"
 	domainidentity "ones.local/backend/internal/domain/identity"
 	"ones.local/backend/internal/domain/workitem"
 	"ones.local/backend/internal/platform/errs"
-	querysearch "ones.local/backend/internal/query/search"
-	"ones.local/backend/internal/workitemkit"
 )
 
 func TestAgentMemberTokenReadOnlyOnPostgres(t *testing.T) {
@@ -71,7 +71,7 @@ func TestAgentMemberTokenReadOnlyOnPostgres(t *testing.T) {
 	// and exclusive project write paths. Neither may trust the editor role alone.
 	subject, err := world.identity.ResolveMemberAccessToken(world.ctx, world.admin.TenantID, issued.Token)
 	must(t, err)
-	actor := workitemkit.Actor{Subject: subject, RequestID: "direct-agent-command"}
+	actor := workitemcontract.Actor{Subject: subject, RequestID: "direct-agent-command"}
 	_, err = world.workItems.CreateRecordComment(world.ctx, actor, world.project.ID, record.ID, comment, "")
 	if problem, ok := errs.As(err); !ok || problem.Code != denial {
 		t.Fatalf("direct agent comment returned %v", err)
@@ -109,7 +109,7 @@ func TestAgentMemberTokenReadOnlyOnPostgres(t *testing.T) {
 		t.Fatalf("agent with admin role changed project membership or returned a different error: %v", err)
 	}
 	_, err = world.workItems.ReplaceProjectRoleDefaultBindings(world.ctx, actor, world.project.ID,
-		workitemkit.ReplaceProjectRoleDefaultBindingsInput{Bindings: []workitemkit.ProjectRoleDefaultBinding{}})
+		workitemcontract.ReplaceProjectRoleDefaultBindingsInput{Bindings: []workitemcontract.ProjectRoleDefaultBinding{}})
 	if problem, ok := errs.As(err); !ok || problem.Code != denial {
 		t.Fatalf("agent with admin role changed role bindings or returned a different error: %v", err)
 	}

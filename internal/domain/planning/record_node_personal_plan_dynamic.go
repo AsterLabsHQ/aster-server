@@ -9,19 +9,19 @@ import (
 	"math"
 	"slices"
 
-	"ones.local/backend/internal/authzsql"
-	"ones.local/backend/internal/planningkit"
+	"ones.local/backend/internal/contracts/planningcontract"
+	"ones.local/backend/internal/kernel/authzsql"
 )
 
 // NodePersonalPlanCollaborators loads work-item authority before reading plan-owned schedules.
-func NodePersonalPlanCollaborators(authorize planningkit.PersonalPlanAuthorizer) planningkit.PersonalPlanCollaborators {
-	return planningkit.PersonalPlanCollaborators{
-		LoadContext: func(ctx context.Context, tx *sql.Tx, actor planningkit.Actor, projectID, recordID, nodeID string, write bool) (planningkit.PersonalPlanContext, error) {
+func NodePersonalPlanCollaborators(authorize planningcontract.PersonalPlanAuthorizer) planningcontract.PersonalPlanCollaborators {
+	return planningcontract.PersonalPlanCollaborators{
+		LoadContext: func(ctx context.Context, tx *sql.Tx, actor planningcontract.Actor, projectID, recordID, nodeID string, write bool) (planningcontract.PersonalPlanContext, error) {
 			scope, err := authorize(ctx, tx, actor, projectID, recordID, nodeID, write)
 			if err != nil {
-				return planningkit.PersonalPlanContext{}, err
+				return planningcontract.PersonalPlanContext{}, err
 			}
-			return planningkit.PersonalPlanContext{
+			return planningcontract.PersonalPlanContext{
 				ConfiguredMode:   scope.ConfiguredMode,
 				RecordRevision:   scope.RecordRevision,
 				WorkItemRevision: scope.WorkItemRevision,
@@ -40,10 +40,10 @@ func NodePersonalPlanCollaborators(authorize planningkit.PersonalPlanAuthorizer)
 					}
 					return nil, nil
 				},
-				ProjectDynamic: func(ctx context.Context, baseline *Schedule, owners []string) (*Schedule, *Schedule, planningkit.RecordNodeDynamicPlan, error) {
+				ProjectDynamic: func(ctx context.Context, baseline *Schedule, owners []string) (*Schedule, *Schedule, planningcontract.RecordNodeDynamicPlan, error) {
 					inputs, err := loadRecordNodeDynamicInputs(ctx, tx, actor, projectID, recordID, nodeID, scope.ProjectAdmin)
 					if err != nil {
-						return nil, nil, planningkit.RecordNodeDynamicPlan{}, err
+						return nil, nil, planningcontract.RecordNodeDynamicPlan{}, err
 					}
 					return inputs.allocate(baseline, owners, actorMemberID(actor))
 				},
@@ -52,7 +52,7 @@ func NodePersonalPlanCollaborators(authorize planningkit.PersonalPlanAuthorizer)
 	}
 }
 
-func loadRecordNodeDynamicInputs(ctx context.Context, tx *sql.Tx, actor planningkit.Actor, projectID, recordID, nodeID string, projectAdmin bool) (recordNodeDynamicInputs, error) {
+func loadRecordNodeDynamicInputs(ctx context.Context, tx *sql.Tx, actor planningcontract.Actor, projectID, recordID, nodeID string, projectAdmin bool) (recordNodeDynamicInputs, error) {
 	query := `SELECT
 		COALESCE(to_char(task.planned_start_date,'YYYY-MM-DD'),''),
 		COALESCE(to_char(task.planned_due_date,'YYYY-MM-DD'),''),task.estimate_minutes,
@@ -63,7 +63,7 @@ func loadRecordNodeDynamicInputs(ctx context.Context, tx *sql.Tx, actor planning
 			WHERE (a.tenant_id,a.project_id,a.record_id)=(task.tenant_id,task.project_id,task.id)
 			AND tm.disabled_at IS NULL), '[]'::jsonb)
 		FROM records r
-		JOIN record_node_task_bindings binding ON ` + planningkit.CurrentRecordTaskNodeScopeSQL + `
+		JOIN record_node_task_bindings binding ON ` + planningcontract.CurrentRecordTaskNodeScopeSQL + `
 		JOIN records task ON (task.tenant_id,task.project_id,task.id)=(binding.tenant_id,binding.project_id,binding.task_id)
 		WHERE (r.tenant_id,r.project_id,r.id,binding.owner_node_id)=($1,$2,$3,$4)
 			AND ` + authzsql.RowVisible(authzsql.Table("task"), authzsql.Param(5), authzsql.Param(6), authzsql.Active)
@@ -155,15 +155,15 @@ func recordNodeTaskShare(minutes int64, index, count int) int64 {
 	return share
 }
 
-func (inputs recordNodeDynamicInputs) allocate(baseline *Schedule, owners []string, callerID string) (*Schedule, *Schedule, planningkit.RecordNodeDynamicPlan, error) {
-	result := planningkit.RecordNodeDynamicPlan{VisibleTaskCount: inputs.visibleTaskCount, TaskEstimateMinutes: inputs.taskMinutes}
+func (inputs recordNodeDynamicInputs) allocate(baseline *Schedule, owners []string, callerID string) (*Schedule, *Schedule, planningcontract.RecordNodeDynamicPlan, error) {
+	result := planningcontract.RecordNodeDynamicPlan{VisibleTaskCount: inputs.visibleTaskCount, TaskEstimateMinutes: inputs.taskMinutes}
 	var summary Schedule
 	if baseline != nil {
 		summary.StartDate, summary.DueDate = baseline.StartDate, baseline.DueDate
 		if baseline.EstimateMinutes != nil {
 			minutes := int64(*baseline.EstimateMinutes)
 			if minutes < 0 {
-				return nil, nil, planningkit.RecordNodeDynamicPlan{}, errors.New("dynamic node baseline estimate must be nonnegative")
+				return nil, nil, planningcontract.RecordNodeDynamicPlan{}, errors.New("dynamic node baseline estimate must be nonnegative")
 			}
 			result.BaselineEstimateMinutes = &minutes
 		}
@@ -174,7 +174,7 @@ func (inputs recordNodeDynamicInputs) allocate(baseline *Schedule, owners []stri
 		result.OverAllocatedEstimateMinutes = total - *result.BaselineEstimateMinutes
 	}
 	if total > int64(math.MaxInt) {
-		return nil, nil, planningkit.RecordNodeDynamicPlan{}, errors.New("dynamic node estimate cannot be represented in a schedule")
+		return nil, nil, planningcontract.RecordNodeDynamicPlan{}, errors.New("dynamic node estimate cannot be represented in a schedule")
 	}
 	if result.BaselineEstimateMinutes != nil || inputs.hasTaskEstimate {
 		minutes := int(total)

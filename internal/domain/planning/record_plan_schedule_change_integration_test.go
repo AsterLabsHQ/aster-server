@@ -6,14 +6,14 @@ import (
 	"slices"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/planning"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/planningfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/planningfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestRecordPlanActivityScheduleChangeOnPostgres(t *testing.T) {
@@ -46,16 +46,16 @@ func TestRecordPlanActivityScheduleChangeOnPostgres(t *testing.T) {
 		},
 	})
 	must(t, err)
-	create := func(kind, owner, title string, schedule *planning.Schedule) workitemkit.Record {
+	create := func(kind, owner, title string, schedule *planning.Schedule) workitemcontract.Record {
 		t.Helper()
-		record, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemkit.CreateWorkItemInput{
-			TypeID: kind, OwnerID: owner, Title: title, Schedule: (*workitemkit.Schedule)(schedule),
+		record, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemcontract.CreateWorkItemInput{
+			TypeID: kind, OwnerID: owner, Title: title, Schedule: (*workitemcontract.Schedule)(schedule),
 		}, "")
 		must(t, err)
 		return record
 	}
 	root := create("delivery", "", "交付计划", nil)
-	createTask := func(kind, title, start, due string, estimate *int) workitemkit.Record {
+	createTask := func(kind, title, start, due string, estimate *int) workitemcontract.Record {
 		return create(kind, root.ID, title, &planning.Schedule{StartDate: start, DueDate: due, EstimateMinutes: estimate})
 	}
 	estimate := 75
@@ -64,8 +64,8 @@ func TestRecordPlanActivityScheduleChangeOnPostgres(t *testing.T) {
 	follower := createTask("public-task", "后续任务", "2026-12-09", "2026-12-09", nil)
 	tail := createTask("public-task", "汇总任务", "2026-12-09", "2026-12-09", nil)
 	unrelated := createTask("locked-task", "无关只读任务", "2026-12-15", "2026-12-15", nil)
-	rowID := func(record workitemkit.Record) string { return "record:" + record.ID }
-	link := func(target, predecessor workitemkit.Record, kind string) {
+	rowID := func(record workitemcontract.Record) string { return "record:" + record.ID }
+	link := func(target, predecessor workitemcontract.Record, kind string) {
 		t.Helper()
 		_, err := repo.Planning.UpdateRecordPlanTaskDependencies(ctx, planningActor(admin), project.ID, root.ID, target.ID,
 			planning.UpdateRecordPlanTaskDependenciesInput{
@@ -98,7 +98,7 @@ func TestRecordPlanActivityScheduleChangeOnPostgres(t *testing.T) {
 			RecordPlanScheduleInput: input, PreviewHash: hash,
 		})
 	}
-	assertItem := func(result planning.RecordPlanSchedulePreview, record workitemkit.Record, workdays int, start, finish, reason string, relativeTo []string) {
+	assertItem := func(result planning.RecordPlanSchedulePreview, record workitemcontract.Record, workdays int, start, finish, reason string, relativeTo []string) {
 		t.Helper()
 		index := slices.IndexFunc(result.Items, func(item planning.RecordPlanScheduleItem) bool { return item.RowID == rowID(record) })
 		if index < 0 {

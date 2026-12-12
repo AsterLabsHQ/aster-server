@@ -6,7 +6,7 @@ import (
 	"reflect"
 	"slices"
 
-	"ones.local/backend/internal/crossspacekit"
+	"ones.local/backend/internal/contracts/crossspacecontract"
 )
 
 type crossSpaceNodeSyncWork struct {
@@ -50,8 +50,8 @@ func (s *Service) loadAuthorizedCrossSpaceNodeSync(ctx context.Context, tx *sql.
 	if sourceCatalog.Revision != job.SourceDefinitionRevision || targetCatalog.Revision != job.TargetDefinitionRevision {
 		return work, "definition_changed", nil
 	}
-	if !crossspacekit.CrossSpaceNodeSyncGrantCurrent(state.Grant, sourceCatalog) ||
-		!crossspacekit.CrossSpaceNodeSyncRulesAllowed(state.Rule.Rules, state.Grant, targetCatalog) {
+	if !crossspacecontract.CrossSpaceNodeSyncGrantCurrent(state.Grant, sourceCatalog) ||
+		!crossspacecontract.CrossSpaceNodeSyncRulesAllowed(state.Rule.Rules, state.Grant, targetCatalog) {
 		return work, "definition_unavailable", nil
 	}
 	rule := state.Rule.Rules[index]

@@ -7,7 +7,7 @@ import (
 	"slices"
 	"strings"
 
-	"ones.local/backend/internal/definitionkit/configengine"
+	"ones.local/backend/internal/kernel/configengine"
 )
 
 // projectTemplateSnapshot is a stored template version: its own definition plus project content.

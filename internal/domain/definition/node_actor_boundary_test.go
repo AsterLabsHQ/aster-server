@@ -4,13 +4,13 @@ import (
 	"net/http"
 	"testing"
 
-	"ones.local/backend/internal/authz"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/authz"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestDirectNodeActionRequiresMemberSubjectOnPostgres(t *testing.T) {
@@ -23,7 +23,7 @@ func TestDirectNodeActionRequiresMemberSubjectOnPostgres(t *testing.T) {
 	definition.Workflows[0].NodeFlow.Nodes[0].PlanDeliverables = nil
 	_, err = publishProjectDefinition(ctx, repo, owner, project.ID, definition)
 	must(t, err)
-	record, err := repo.WorkItems.CreateRecord(ctx, workItemActor(owner), project.ID, workitemkit.CreateWorkItemInput{
+	record, err := repo.WorkItems.CreateRecord(ctx, workItemActor(owner), project.ID, workitemcontract.CreateWorkItemInput{
 		TypeID: "requirement", Title: "Reviewable item", RoleAssignments: map[string][]string{"pm": {owner.MemberID}},
 	}, "")
 	must(t, err)
@@ -39,8 +39,8 @@ func TestDirectNodeActionRequiresMemberSubjectOnPostgres(t *testing.T) {
 	}
 	delegated, err := authz.NewDelegatedSubject(testSubject(installation), testSubject(owner))
 	must(t, err)
-	mixed := workitemkit.Actor{Subject: delegated, Bearer: testBearer(installation)}
-	action := workitemkit.RecordNodeActionInput{Revision: requireNodeState(t, before, "review", "active").ActionRevision, Attempt: attempt, Action: "confirm"}
+	mixed := workitemcontract.Actor{Subject: delegated, Bearer: testBearer(installation)}
+	action := workitemcontract.RecordNodeActionInput{Revision: requireNodeState(t, before, "review", "active").ActionRevision, Attempt: attempt, Action: "confirm"}
 
 	for _, node := range []string{"review", "missing-node"} {
 		_, err = repo.Nodes.ActOnRecordNode(ctx, workItemActor(installation), project.ID, record.ID, node, action)

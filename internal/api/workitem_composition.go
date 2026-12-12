@@ -10,8 +10,11 @@ import (
 	crossspaceapi "ones.local/backend/internal/api/crossspace"
 	planningapi "ones.local/backend/internal/api/planning"
 	workitemapi "ones.local/backend/internal/api/workitem"
-	"ones.local/backend/internal/authz"
-	"ones.local/backend/internal/crossspacekit"
+	"ones.local/backend/internal/app/command/workitemcreate"
+	queryviews "ones.local/backend/internal/app/query/views"
+	"ones.local/backend/internal/contracts/crossspacecontract"
+	"ones.local/backend/internal/contracts/planningcontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/domain/automation"
 	"ones.local/backend/internal/domain/definition"
 	"ones.local/backend/internal/domain/notification"
@@ -19,11 +22,8 @@ import (
 	"ones.local/backend/internal/domain/review"
 	domainsearch "ones.local/backend/internal/domain/search"
 	domainworkitem "ones.local/backend/internal/domain/workitem"
-	"ones.local/backend/internal/planningkit"
+	"ones.local/backend/internal/kernel/authz"
 	platformdb "ones.local/backend/internal/platform/db"
-	queryviews "ones.local/backend/internal/query/views"
-	"ones.local/backend/internal/usecase/workitemcreate"
-	"ones.local/backend/internal/workitemkit"
 )
 
 func workItemRecordWrites() domainworkitem.RecordWriteCollaborators {
@@ -34,24 +34,24 @@ func workItemRecordWrites() domainworkitem.RecordWriteCollaborators {
 }
 
 // WorkItemWriter assembles the transaction-bound work-item commands.
-func WorkItemWriter() workitemkit.Writer {
+func WorkItemWriter() workitemcontract.Writer {
 	return domainworkitem.Writer(workItemRecordWrites())
 }
 
-func newEmbeddedPlanningService(tx *platformdb.TxManager, crossSpace crossspacekit.Hooks) *domainplanning.Service {
+func newEmbeddedPlanningService(tx *platformdb.TxManager, crossSpace crossspacecontract.Hooks) *domainplanning.Service {
 	return domainplanning.NewService(tx, domainplanning.WorkTimeCollaborators{},
-		domainplanning.WithProjectEvents(planningkit.ProjectEventWriterFunc(newProjectEvents(crossSpace).appendPlanningEvent)),
+		domainplanning.WithProjectEvents(planningcontract.ProjectEventWriterFunc(newProjectEvents(crossSpace).appendPlanningEvent)),
 		domainplanning.WithWorkItemWriter(WorkItemWriter()),
 		domainplanning.WithAutomationWriter(automation.Writer()),
 	)
 }
 
 // NewWorkItemService assembles work-item commands and their transaction-bound collaborators.
-func NewWorkItemService(tx *platformdb.TxManager, crossSpace crossspacekit.Hooks, opts ...domainworkitem.Option) *domainworkitem.Service {
+func NewWorkItemService(tx *platformdb.TxManager, crossSpace crossspacecontract.Hooks, opts ...domainworkitem.Option) *domainworkitem.Service {
 	return composeWorkItemService(tx, crossSpace, newEmbeddedPlanningService(tx, crossSpace), opts)
 }
 
-func newWorkItemPipelineService(tx *platformdb.TxManager, crossSpace crossspacekit.Hooks, planningServices ...*domainplanning.Service) *domainworkitem.Service {
+func newWorkItemPipelineService(tx *platformdb.TxManager, crossSpace crossspacecontract.Hooks, planningServices ...*domainplanning.Service) *domainworkitem.Service {
 	var planningSvc *domainplanning.Service
 	if len(planningServices) > 0 {
 		planningSvc = planningServices[0]
@@ -62,7 +62,7 @@ func newWorkItemPipelineService(tx *platformdb.TxManager, crossSpace crossspacek
 	return composeWorkItemService(tx, crossSpace, planningSvc, nil)
 }
 
-func composeWorkItemService(tx *platformdb.TxManager, crossSpace crossspacekit.Hooks, planningSvc *domainplanning.Service,
+func composeWorkItemService(tx *platformdb.TxManager, crossSpace crossspacecontract.Hooks, planningSvc *domainplanning.Service,
 	opts []domainworkitem.Option,
 ) *domainworkitem.Service {
 	options := []domainworkitem.Option{
@@ -71,7 +71,7 @@ func composeWorkItemService(tx *platformdb.TxManager, crossSpace crossspacekit.H
 		domainworkitem.WithRecordFlowWriter(definition.RecordFlowWriter()),
 		domainworkitem.WithReviewWriter(review.Writer()),
 		domainworkitem.WithProjectEvents(newProjectEvents(crossSpace)),
-		domainworkitem.WithLinkCollaborators(workitemkit.LinkCollaborators{
+		domainworkitem.WithLinkCollaborators(workitemcontract.LinkCollaborators{
 			QueryDetailTree:                   queryviews.QueryDetailTreeTx,
 			RequireDeliverableLinkPublication: planningSvc.RequireDeliverableLinkPublication,
 		}),
@@ -88,22 +88,22 @@ type workItemCrossSpaceAttachAdapter struct {
 	service crossspaceapi.Service
 }
 
-func (a workItemCrossSpaceAttachAdapter) credentialContext(ctx kratoshttp.Context, actor workitemkit.Actor) kratoshttp.Context {
+func (a workItemCrossSpaceAttachAdapter) credentialContext(ctx kratoshttp.Context, actor workitemcontract.Actor) kratoshttp.Context {
 	if actor.Kind() == authz.Installation {
 		return crossSpaceHTTPCredentialContext{Context: ctx, digest: actor.Bearer.TokenDigest()}
 	}
 	return ctx
 }
 
-func (a workItemCrossSpaceAttachAdapter) Preview(ctx kratoshttp.Context, actor workitemkit.Actor, projectID, recordID string,
-	guard crossspacekit.CrossSpaceRelatedViewGuard, items []crossspacekit.RelatedViewAttachTarget,
-) (crossspacekit.RelatedViewAttachPreview, error) {
+func (a workItemCrossSpaceAttachAdapter) Preview(ctx kratoshttp.Context, actor workitemcontract.Actor, projectID, recordID string,
+	guard crossspacecontract.CrossSpaceRelatedViewGuard, items []crossspacecontract.RelatedViewAttachTarget,
+) (crossspacecontract.RelatedViewAttachPreview, error) {
 	return a.service.PreviewCrossSpaceRelatedViewAttach(a.credentialContext(ctx, actor), actor.Subject, actor.RequestID, projectID, recordID, guard, items)
 }
 
-func (a workItemCrossSpaceAttachAdapter) Attach(ctx kratoshttp.Context, actor workitemkit.Actor, projectID, recordID string,
-	guard crossspacekit.CrossSpaceRelatedViewGuard, items []crossspacekit.RelatedViewAttachTarget, previewHash string,
-) ([]crossspacekit.CrossSpaceRecordLink, error) {
+func (a workItemCrossSpaceAttachAdapter) Attach(ctx kratoshttp.Context, actor workitemcontract.Actor, projectID, recordID string,
+	guard crossspacecontract.CrossSpaceRelatedViewGuard, items []crossspacecontract.RelatedViewAttachTarget, previewHash string,
+) ([]crossspacecontract.CrossSpaceRecordLink, error) {
 	credCtx := a.credentialContext(ctx, actor)
 	if previewHash == "" {
 		return a.service.BatchCreateCrossSpaceLinksFromView(credCtx, actor.Subject, actor.RequestID, projectID, recordID, guard, items)
@@ -156,13 +156,13 @@ func (svc service) workItemHandler() *workitemapi.Handler {
 }
 
 func (svc service) bindWorkItem(method, path string, credentials authz.CredentialSet,
-	handle func(kratoshttp.Context, workitemkit.Actor) error, scopes ...[]string,
+	handle func(kratoshttp.Context, workitemcontract.Actor) error, scopes ...[]string,
 ) authorizationHTTPBinding {
 	entry := authz.HTTPEntry{Method: method, Path: path, Credentials: credentials, ApplicationScopes: scopes}
 	return authorizationHTTPBinding{
 		entry: entry,
 		handler: svc.authorizeAuthenticated(entry, func(ctx kratoshttp.Context, authenticated authenticatedHTTPRequest, subject authz.Subject) error {
-			return handle(ctx, workitemkit.Actor{
+			return handle(ctx, workitemcontract.Actor{
 				Subject: subject, Bearer: authenticated.bearer, RequestID: authenticated.requestID,
 			})
 		}),

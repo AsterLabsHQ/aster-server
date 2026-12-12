@@ -8,8 +8,8 @@ import (
 
 	"github.com/jackc/pgx/v5/pgconn"
 
-	"ones.local/backend/internal/authz"
-	"ones.local/backend/internal/identitycontract"
+	"ones.local/backend/internal/contracts/identitycontract"
+	"ones.local/backend/internal/kernel/authz"
 )
 
 type SpaceSystemUserGroup struct {

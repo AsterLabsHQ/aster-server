@@ -4,27 +4,27 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"ones.local/backend/internal/crossspacekit"
+	"ones.local/backend/internal/contracts/crossspacecontract"
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/platform/errs"
 	"reflect"
 )
 
 const (
-	CrossSpaceSyncSourceToTarget = crossspacekit.CrossSpaceSyncSourceToTarget
-	CrossSpaceSyncTargetToSource = crossspacekit.CrossSpaceSyncTargetToSource
+	CrossSpaceSyncSourceToTarget = crossspacecontract.CrossSpaceSyncSourceToTarget
+	CrossSpaceSyncTargetToSource = crossspacecontract.CrossSpaceSyncTargetToSource
 )
 
 type (
-	CrossSpaceSyncField        = crossspacekit.CrossSpaceSyncField
-	CrossSpaceSyncWorkflow     = crossspacekit.CrossSpaceSyncWorkflow
-	CrossSpaceSyncFieldMapping = crossspacekit.CrossSpaceSyncFieldMapping
-	CrossSpaceSyncGrantInput   = crossspacekit.CrossSpaceSyncGrantInput
-	CrossSpaceSyncRuleInput    = crossspacekit.CrossSpaceSyncRuleInput
-	CrossSpaceSyncGrant        = crossspacekit.CrossSpaceSyncGrant
-	CrossSpaceSyncRule         = crossspacekit.CrossSpaceSyncRule
-	CrossSpaceSyncDirection    = crossspacekit.CrossSpaceSyncDirection
-	CrossSpaceSyncOption       = crossspacekit.CrossSpaceSyncOption
+	CrossSpaceSyncField        = crossspacecontract.CrossSpaceSyncField
+	CrossSpaceSyncWorkflow     = crossspacecontract.CrossSpaceSyncWorkflow
+	CrossSpaceSyncFieldMapping = crossspacecontract.CrossSpaceSyncFieldMapping
+	CrossSpaceSyncGrantInput   = crossspacecontract.CrossSpaceSyncGrantInput
+	CrossSpaceSyncRuleInput    = crossspacecontract.CrossSpaceSyncRuleInput
+	CrossSpaceSyncGrant        = crossspacecontract.CrossSpaceSyncGrant
+	CrossSpaceSyncRule         = crossspacecontract.CrossSpaceSyncRule
+	CrossSpaceSyncDirection    = crossspacecontract.CrossSpaceSyncDirection
+	CrossSpaceSyncOption       = crossspacecontract.CrossSpaceSyncOption
 )
 
 func (s *Service) ListCrossSpaceSync(ctx context.Context, actor actor, spaceID, relationID string) ([]CrossSpaceSyncDirection, error) {
@@ -72,7 +72,7 @@ func (s *Service) SetCrossSpaceSyncGrant(ctx context.Context, actor actor, space
 				if err != nil {
 					return false, err
 				}
-				next.WorkflowIDs, next.Fields, err = crossspacekit.ResolveCrossSpaceSyncGrant(input, catalog)
+				next.WorkflowIDs, next.Fields, err = crossspacecontract.ResolveCrossSpaceSyncGrant(input, catalog)
 				if err != nil {
 					return false, err
 				}
@@ -91,7 +91,7 @@ func (s *Service) SetCrossSpaceSyncRule(ctx context.Context, actor actor, spaceI
 	if input.ExpectedRevision < 0 || input.ExpectedGrantRevision < 0 {
 		return CrossSpaceSyncDirection{}, invalid("invalid_revision", "请提供有效的同步规则和授权修订号")
 	}
-	mappings, err := crossspacekit.NormalizeCrossSpaceSyncMappings(input.Mappings)
+	mappings, err := crossspacecontract.NormalizeCrossSpaceSyncMappings(input.Mappings)
 	if err != nil {
 		return CrossSpaceSyncDirection{}, err
 	}
@@ -114,14 +114,14 @@ func (s *Service) SetCrossSpaceSyncRule(ctx context.Context, actor actor, spaceI
 				if err != nil {
 					return false, err
 				}
-				if !crossspacekit.CrossSpaceSyncGrantCurrent(state.Grant, sourceCatalog) {
+				if !crossspacecontract.CrossSpaceSyncGrantCurrent(state.Grant, sourceCatalog) {
 					return false, conflict("cross_space_sync_grant_unavailable", "对端尚未提供有效的同步授权")
 				}
 				targetCatalog, err := s.collaborators.Sync.LoadSyncCatalog(ctx, tx, actor.TenantID, target)
 				if err != nil {
 					return false, err
 				}
-				if (input.Enabled && len(mappings) == 0) || !crossspacekit.CrossSpaceSyncMappingsValid(mappings, state.Grant.Fields, targetCatalog.Fields) {
+				if (input.Enabled && len(mappings) == 0) || !crossspacecontract.CrossSpaceSyncMappingsValid(mappings, state.Grant.Fields, targetCatalog.Fields) {
 					return false, invalid("invalid_cross_space_sync_mappings", "请选择已授权且同类型的字段，完整配置选项映射")
 				}
 				next.GrantRevision = state.Grant.Revision
@@ -183,7 +183,7 @@ func (s *Service) changeCrossSpaceSync(ctx context.Context, actor actor, spaceID
 }
 
 func (s *Service) crossSpaceSyncRelation(ctx context.Context, tx *sql.Tx, actor actor, spaceID, relationID string, write bool) (CrossSpaceRelation, error) {
-	if !crossspacekit.ValidIdentifier(spaceID) || !crossspacekit.ValidIdentifier(relationID) {
+	if !crossspacecontract.ValidIdentifier(spaceID) || !crossspacecontract.ValidIdentifier(relationID) {
 		return CrossSpaceRelation{}, crossSpaceRelationNotFound()
 	}
 	if write {
@@ -232,14 +232,14 @@ func crossSpaceSyncRelationInactive() error {
 }
 
 func crossSpaceSyncEndpoints(relation CrossSpaceRelation, direction string) (CrossSpaceRelationEndpoint, CrossSpaceRelationEndpoint) {
-	return crossspacekit.SyncEndpoints(relation, direction)
+	return crossspacecontract.SyncEndpoints(relation, direction)
 }
 
 func (s *Service) projectCrossSpaceSyncDirection(ctx context.Context, tx *sql.Tx, tenantID, spaceID string,
 	relation CrossSpaceRelation, direction string, state CrossSpaceSyncDirection) (CrossSpaceSyncDirection, error) {
 	source, target := crossSpaceSyncEndpoints(relation, direction)
 	state.Direction, state.SourceSpaceID, state.TargetSpaceID = direction, source.SpaceID, target.SpaceID
-	var sourceCatalog, targetCatalog crossspacekit.SyncCatalog
+	var sourceCatalog, targetCatalog crossspacecontract.SyncCatalog
 	if relation.State == crossSpaceRelationActive {
 		if state.Grant.Enabled || spaceID == source.SpaceID {
 			var err error
@@ -256,9 +256,9 @@ func (s *Service) projectCrossSpaceSyncDirection(ctx context.Context, tx *sql.Tx
 			}
 		}
 	}
-	state.Grant.Current = crossspacekit.CrossSpaceSyncGrantCurrent(state.Grant, sourceCatalog)
+	state.Grant.Current = crossspacecontract.CrossSpaceSyncGrantCurrent(state.Grant, sourceCatalog)
 	state.Effective = state.Grant.Current && state.Rule.Enabled && state.Rule.GrantRevision == state.Grant.Revision &&
-		crossspacekit.CrossSpaceSyncMappingsValid(state.Rule.Mappings, state.Grant.Fields, targetCatalog.Fields)
+		crossspacecontract.CrossSpaceSyncMappingsValid(state.Rule.Mappings, state.Grant.Fields, targetCatalog.Fields)
 	if spaceID == source.SpaceID {
 		state.SourceFields, state.SourceWorkflows = sourceCatalog.Fields, sourceCatalog.Workflows
 		state.Rule.Mappings = nil
@@ -268,7 +268,7 @@ func (s *Service) projectCrossSpaceSyncDirection(ctx context.Context, tx *sql.Tx
 			state.Grant.Fields, state.Grant.WorkflowIDs = nil, nil
 			state.Rule.Mappings = nil
 		} else {
-			state.Rule.Mappings = crossspacekit.ProjectCrossSpaceSyncMappings(state.Rule.Mappings, state.Grant.Fields)
+			state.Rule.Mappings = crossspacecontract.ProjectCrossSpaceSyncMappings(state.Rule.Mappings, state.Grant.Fields)
 		}
 	}
 	return state, nil

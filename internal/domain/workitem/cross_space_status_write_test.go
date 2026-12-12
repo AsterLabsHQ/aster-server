@@ -5,37 +5,37 @@ import (
 	"testing"
 	"time"
 
-	"ones.local/backend/internal/automationkit"
-	"ones.local/backend/internal/crossspacekit"
+	"ones.local/backend/internal/contracts/automationcontract"
+	"ones.local/backend/internal/contracts/crossspacecontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	"ones.local/backend/internal/platform/errs"
-	"ones.local/backend/internal/workitemkit"
 )
 
 func TestCrossSpaceStatusCommandOnlyAppliesItsCheckedEdge(t *testing.T) {
 	tx := &sql.Tx{}
-	job := crossspacekit.SyncJob{
+	job := crossspacecontract.SyncJob{
 		ID: "job", TenantID: "tenant", RelationID: "relation", EdgeID: "edge",
-		Direction: crossspacekit.CrossSpaceSyncSourceToTarget, GrantRevision: 1, RuleRevision: 2,
+		Direction: crossspacecontract.CrossSpaceSyncSourceToTarget, GrantRevision: 1, RuleRevision: 2,
 		SourceEventID: "event", WorkflowRuleID: "rule",
 		SourceProjectID: "source", SourceRecordID: "sender", SourceRevision: 3,
 		TargetProjectID: "target", TargetRecordID: "receiver", TargetRevision: 4,
 	}
 	target := crossSpaceSyncRecord{link: crossSpaceLinkRecord{
-		CrossSpaceRecordEndpoint: crossspacekit.CrossSpaceRecordEndpoint{
+		CrossSpaceRecordEndpoint: crossspacecontract.CrossSpaceRecordEndpoint{
 			ProjectID: "target", RecordLinkEndpoint: RecordLinkEndpoint{ID: job.TargetRecordID, Status: "open", Revision: 6},
 		},
 		flowKey: "workflow",
 	}, projectRevision: 7}
-	edge := crossspacekit.CrossSpaceFlowTarget{WorkflowID: "workflow", FromStatusID: "open", ToStatusID: "done"}
-	cause := automationkit.Cause{ProjectID: "source", RunID: "origin"}
+	edge := crossspacecontract.CrossSpaceFlowTarget{WorkflowID: "workflow", FromStatusID: "open", ToStatusID: "done"}
+	cause := automationcontract.Cause{ProjectID: "source", RunID: "origin"}
 	if _, err := newCrossSpaceStatusWrite(tx, job, edge, target, cause); err != nil {
 		t.Fatal(err)
 	}
-	for _, mutate := range []func(*crossspacekit.SyncJob){
-		func(copy *crossspacekit.SyncJob) { copy.EdgeID = "" },
-		func(copy *crossspacekit.SyncJob) { copy.TargetNodeID = "node" },
-		func(copy *crossspacekit.SyncJob) { copy.FieldIDs = []string{"field"} },
-		func(copy *crossspacekit.SyncJob) { copy.TargetRecordID = "different-record" },
+	for _, mutate := range []func(*crossspacecontract.SyncJob){
+		func(copy *crossspacecontract.SyncJob) { copy.EdgeID = "" },
+		func(copy *crossspacecontract.SyncJob) { copy.TargetNodeID = "node" },
+		func(copy *crossspacecontract.SyncJob) { copy.FieldIDs = []string{"field"} },
+		func(copy *crossspacecontract.SyncJob) { copy.TargetRecordID = "different-record" },
 	} {
 		copy := job
 		mutate(&copy)
@@ -48,10 +48,10 @@ func TestCrossSpaceStatusCommandOnlyAppliesItsCheckedEdge(t *testing.T) {
 func TestCrossSpaceStatusAuditOnlyAttestsTheAppliedTransitionAndAutomaticArchive(t *testing.T) {
 	tx := &sql.Tx{}
 	actor := Actor{SystemTenantID: "tenant"}
-	cause := workitemkit.AutomationCause{ProjectID: "source", RunID: "origin"}
+	cause := workitemcontract.AutomationCause{ProjectID: "source", RunID: "origin"}
 	archivedAt := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
 	resource := ProjectEventResource{Type: "work_item", ID: "record", Revision: 7}
-	audit := &workitemkit.CrossSpaceStatusAudit{
+	audit := &workitemcontract.CrossSpaceStatusAudit{
 		Tx: tx, TenantID: "tenant", ProjectID: "project", JobID: "job",
 		RecordID: "record", RecordRevision: 7, FromStatus: "open", ToStatus: "done",
 		ArchivedAt: archivedAt, CauseProjectID: cause.ProjectID, CauseRunID: cause.RunID,
@@ -62,7 +62,7 @@ func TestCrossSpaceStatusAuditOnlyAttestsTheAppliedTransitionAndAutomaticArchive
 		!audit.Matches(tx, actor, "project", "work_item.archived", resource, archive, nil, cause) {
 		t.Fatal("recorded auto-archive or transition lost its audit proof")
 	}
-	noArchive := &workitemkit.CrossSpaceStatusAudit{
+	noArchive := &workitemcontract.CrossSpaceStatusAudit{
 		Tx: tx, TenantID: "tenant", ProjectID: "project", JobID: "job",
 		RecordID: "record", RecordRevision: 7, FromStatus: "open", ToStatus: "done",
 		CauseProjectID: cause.ProjectID, CauseRunID: cause.RunID,
@@ -79,7 +79,7 @@ func TestCrossSpaceStatusAuditOnlyAttestsTheAppliedTransitionAndAutomaticArchive
 		audit.Matches(tx, actor, "project", "work_item.archived", wrongRevision, archive, nil, cause) ||
 		audit.Matches(&sql.Tx{}, actor, "project", "work_item.archived", resource, archive, nil, cause) ||
 		audit.Matches(tx, actor, "other", "work_item.archived", resource, archive, nil, cause) ||
-		audit.Matches(tx, actor, "project", "work_item.archived", resource, archive, nil, workitemkit.AutomationCause{}) ||
+		audit.Matches(tx, actor, "project", "work_item.archived", resource, archive, nil, workitemcontract.AutomationCause{}) ||
 		audit.Matches(tx, actor, "project", "work_item.status_changed", resource, transition, []RecordHistoryChange{{Field: "value"}}, cause) {
 		t.Fatal("the status receipt attested a different event")
 	}

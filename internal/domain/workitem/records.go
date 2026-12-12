@@ -13,12 +13,12 @@ import (
 
 	"github.com/google/uuid"
 
-	"ones.local/backend/internal/authzsql"
-	"ones.local/backend/internal/automationkit"
-	"ones.local/backend/internal/crossspacekit"
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/automationcontract"
+	"ones.local/backend/internal/contracts/crossspacecontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/authzsql"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/errs"
-	"ones.local/backend/internal/workitemkit"
 )
 
 const createRecordOperation = "create_record"
@@ -54,7 +54,7 @@ func (s *Service) normalizeCreateRecordInput(actor Actor, projectID string, inpu
 	if input.ExpectedCrossSpaceFieldBindingsRevision != nil && *input.ExpectedCrossSpaceFieldBindingsRevision < 0 {
 		return CreateWorkItemInput{}, invalid("invalid_revision", "预期跨空间关联字段绑定修订号须为非负整数")
 	}
-	title, err := workitemkit.NormalizeTitle(input.Title)
+	title, err := workitemcontract.NormalizeTitle(input.Title)
 	if err != nil {
 		return CreateWorkItemInput{}, err
 	}
@@ -62,7 +62,7 @@ func (s *Service) normalizeCreateRecordInput(actor Actor, projectID string, inpu
 	if input.Values == nil {
 		input.Values = make(map[string]json.RawMessage)
 	}
-	members, err := workitemkit.NormalizeAssignees(input.AssigneeIDs)
+	members, err := workitemcontract.NormalizeAssignees(input.AssigneeIDs)
 	if err != nil {
 		return CreateWorkItemInput{}, err
 	}
@@ -100,7 +100,7 @@ func (s *Service) normalizeCreateRecordInput(actor Actor, projectID string, inpu
 	if err != nil {
 		return CreateWorkItemInput{}, err
 	}
-	input.CrossSpaceFieldValues, err = crossspacekit.NormalizeFieldValues(projectID, input.CrossSpaceFieldValues)
+	input.CrossSpaceFieldValues, err = crossspacecontract.NormalizeFieldValues(projectID, input.CrossSpaceFieldValues)
 	if err != nil {
 		return CreateWorkItemInput{}, err
 	}
@@ -165,7 +165,7 @@ func (s *Service) createRecordCommand(ctx context.Context, actor Actor, projectI
 	if err != nil {
 		return Record{}, invalid("invalid_fields", "字段值不是有效的 JSON")
 	}
-	var dateRules workitemkit.DateRulePlan
+	var dateRules workitemcontract.DateRulePlan
 	var dateRuleProjects []string
 	if s.planningHooks.RecordPendingDateRuleOnCreate.Plan != nil {
 		dateRules = s.planningHooks.RecordPendingDateRuleOnCreate.Plan(ctx, actor, projectID, input, key)
@@ -252,7 +252,7 @@ type recordCreation struct {
 	flow                     *recordFlowSnapshot
 	taskDeliverables         *configmodel.ProjectPlanDeliverables
 	deliverableBudget        *int
-	crossSpaceLinks          []crossspacekit.CreateCrossSpaceRecordLinkInput
+	crossSpaceLinks          []crossspacecontract.CreateCrossSpaceRecordLinkInput
 	crossSpaceViewAttachment *resolvedCrossSpaceViewAttachment
 	holdInitialNode          bool
 	businessLineSpaceID      string
@@ -261,12 +261,12 @@ type recordCreation struct {
 	importID                 string
 }
 
-func (creation recordCreation) deliverableSource() workitemkit.DeliverableSource {
+func (creation recordCreation) deliverableSource() workitemcontract.DeliverableSource {
 	var nodeFlow *configmodel.ProjectNodeFlow
 	if creation.flow != nil {
 		nodeFlow = creation.flow.NodeFlow
 	}
-	return workitemkit.DeliverableSource{
+	return workitemcontract.DeliverableSource{
 		Record:            creation.Record,
 		IsTask:            creation.isTask,
 		ConfigRevision:    creation.configRevision,
@@ -470,7 +470,7 @@ func (s *Service) finishRecordWithInitialLinks(ctx context.Context, access recor
 		if write == nil {
 			return errMissingCrossSpaceWriter
 		}
-		input := crossspacekit.InitialLinksInput{
+		input := crossspacecontract.InitialLinksInput{
 			ProjectID: projectID, RecordID: creation.ID, Links: creation.crossSpaceLinks,
 		}
 		if attachment := creation.crossSpaceViewAttachment; attachment != nil {
@@ -524,7 +524,7 @@ func (s *Service) stagePreparedRecordCreation(ctx context.Context, tx *sql.Tx, a
 		return recordCreation{}, err
 	}
 	startDate, dueDate, estimateMinutes := scheduleColumns(result.Schedule)
-	if err := (recordCommandWriter{effects: s.recordWrites}).CreateRecordTx(ctx, tx, workitemkit.CreateRecordRow{
+	if err := (recordCommandWriter{effects: s.recordWrites}).CreateRecordTx(ctx, tx, workitemcontract.CreateRecordRow{
 		TenantID: actor.TenantID(), ProjectID: projectID, ID: result.ID, TypeID: result.TypeID, Title: result.Title, Status: result.Status,
 		Attributes: string(attributes), ConfigRevision: configRevision,
 		PlannedStartDate: startDate, PlannedDueDate: dueDate, EstimateMinutes: estimateMinutes, FlowKey: result.WorkflowID,
@@ -638,7 +638,7 @@ func (s *Service) finishRecordCreation(ctx context.Context, access recordAccess,
 }
 
 type recordUpdate struct {
-	workitemkit.UpdateRecordTxInput
+	workitemcontract.UpdateRecordTxInput
 	workItemRevision                WorkItemRevision
 	scheduleProvided                bool
 	batch                           bool
@@ -658,11 +658,11 @@ func (input recordUpdate) ordinaryFieldsOnly() bool {
 		len(input.removedDeliverableLinks) == 0 && !input.deferRecordAudienceCheck && input.CrossSpaceStatus == nil
 }
 
-func normalizeRecordUpdate(actor Actor, input workitemkit.UpdateRecordTxInput) (recordUpdate, error) {
+func normalizeRecordUpdate(actor Actor, input workitemcontract.UpdateRecordTxInput) (recordUpdate, error) {
 	return normalizeRecordUpdateInput(actor, input, input.Revision > 0)
 }
 
-func normalizeRecordUpdateInput(actor Actor, input workitemkit.UpdateRecordTxInput, validRevision bool) (recordUpdate, error) {
+func normalizeRecordUpdateInput(actor Actor, input workitemcontract.UpdateRecordTxInput, validRevision bool) (recordUpdate, error) {
 	if actor.IsApplication() && (input.AssigneeIDs != nil || input.RoleAssignments != nil || input.RoleAppearanceOverrides != nil || input.Status != nil || input.TransitionValues != nil) {
 		return recordUpdate{}, applicationOperationForbidden()
 	}
@@ -693,7 +693,7 @@ func normalizeRecordUpdateInput(actor Actor, input workitemkit.UpdateRecordTxInp
 		return recordUpdate{}, err
 	}
 	if input.AssigneeIDs != nil {
-		input.AssigneeIDs, err = workitemkit.NormalizeAssignees(input.AssigneeIDs)
+		input.AssigneeIDs, err = workitemcontract.NormalizeAssignees(input.AssigneeIDs)
 		if err != nil {
 			return recordUpdate{}, err
 		}
@@ -715,7 +715,7 @@ func normalizeRecordUpdateInput(actor Actor, input workitemkit.UpdateRecordTxInp
 
 // UpdateWorkItem changes one work item guarded by its scoped revision.
 func (s *Service) UpdateWorkItem(ctx context.Context, actor Actor, projectID, recordID string, input UpdateWorkItemInput) (Record, error) {
-	txInput := workitemkit.UpdateRecordTxInput{
+	txInput := workitemcontract.UpdateRecordTxInput{
 		ExpectedConfigRevision:  input.ExpectedConfigRevision,
 		Title:                   input.Title,
 		BusinessLineID:          input.BusinessLineID,
@@ -737,7 +737,7 @@ func (s *Service) UpdateWorkItem(ctx context.Context, actor Actor, projectID, re
 }
 
 // UpdateRecord changes one work item guarded by a numeric revision.
-func (s *Service) UpdateRecord(ctx context.Context, actor Actor, projectID, recordID string, input workitemkit.UpdateRecordTxInput) (Record, error) {
+func (s *Service) UpdateRecord(ctx context.Context, actor Actor, projectID, recordID string, input workitemcontract.UpdateRecordTxInput) (Record, error) {
 	update, err := normalizeRecordUpdate(actor, input)
 	if err != nil {
 		return Record{}, err
@@ -793,8 +793,8 @@ func (s *Service) updateRecordInTransaction(ctx context.Context, access recordAc
 	return s.applyRecordUpdate(ctx, access, configRevision, recordID, input, dryRun, input.CrossSpaceStatus)
 }
 
-func crossSpaceStatusWriteMatches(write *workitemkit.CrossSpaceStatusWriteInput, ctx context.Context, access recordAccess, configRevision int64, recordID string, input recordUpdate, dryRun bool) bool {
-	cause := automationkit.CauseFrom(ctx, access.tx, access.actor.TenantID())
+func crossSpaceStatusWriteMatches(write *workitemcontract.CrossSpaceStatusWriteInput, ctx context.Context, access recordAccess, configRevision int64, recordID string, input recordUpdate, dryRun bool) bool {
+	cause := automationcontract.CauseFrom(ctx, access.tx, access.actor.TenantID())
 	return write.Tx != nil && write.Tx == access.tx && write.JobID != "" && write.TenantID != "" &&
 		access.actor.IsSystem() && access.actor.TenantID() == write.TenantID &&
 		cause.ProjectID == write.Cause.ProjectID && cause.RunID == write.Cause.RunID &&
@@ -808,8 +808,8 @@ func crossSpaceStatusWriteMatches(write *workitemkit.CrossSpaceStatusWriteInput,
 		input.roleAssignmentPatchID == "" && len(input.batchTransitionAttachmentClaims) == 0 && len(input.removedDeliverableLinks) == 0
 }
 
-func crossSpaceStatusAuditFor(write *workitemkit.CrossSpaceStatusWriteInput, archivedAt *time.Time, archiveOnEnter bool, cause automationkit.Cause) *workitemkit.CrossSpaceStatusAudit {
-	audit := &workitemkit.CrossSpaceStatusAudit{
+func crossSpaceStatusAuditFor(write *workitemcontract.CrossSpaceStatusWriteInput, archivedAt *time.Time, archiveOnEnter bool, cause automationcontract.Cause) *workitemcontract.CrossSpaceStatusAudit {
+	audit := &workitemcontract.CrossSpaceStatusAudit{
 		Tx:             write.Tx,
 		TenantID:       write.TenantID,
 		ProjectID:      write.ProjectID,
@@ -828,13 +828,13 @@ func crossSpaceStatusAuditFor(write *workitemkit.CrossSpaceStatusWriteInput, arc
 }
 
 func (s *Service) applyRecordUpdate(ctx context.Context, access recordAccess, configRevision int64, recordID string, input recordUpdate,
-	dryRun bool, crossSpaceStatus *workitemkit.CrossSpaceStatusWriteInput,
+	dryRun bool, crossSpaceStatus *workitemcontract.CrossSpaceStatusWriteInput,
 ) (Record, error) {
 	tx, actor, projectID := access.tx, access.actor, access.projectID
 	if crossSpaceStatus != nil && !crossSpaceStatusWriteMatches(crossSpaceStatus, ctx, access, configRevision, recordID, input, dryRun) {
 		return Record{}, crossSpaceSyncWriteDenied()
 	}
-	eventCause := automationkit.CauseFrom(ctx, tx, actor.TenantID())
+	eventCause := automationcontract.CauseFrom(ctx, tx, actor.TenantID())
 	if err := access.requireVisible(ctx, recordID); err != nil {
 		return Record{}, err
 	}
@@ -922,7 +922,7 @@ func (s *Service) applyRecordUpdate(ctx context.Context, access recordAccess, co
 		result.Schedule = input.Schedule
 	}
 	if input.Title != nil {
-		title, err := workitemkit.NormalizeTitle(*input.Title)
+		title, err := workitemcontract.NormalizeTitle(*input.Title)
 		if err != nil {
 			return Record{}, err
 		}
@@ -1004,7 +1004,7 @@ func (s *Service) applyRecordUpdate(ctx context.Context, access recordAccess, co
 			if err != nil {
 				return Record{}, err
 			}
-			eventCause = automationkit.MergeCause(eventCause, automationkit.Cause{ProjectID: cause.ProjectID, RunID: cause.RunID})
+			eventCause = automationcontract.MergeCause(eventCause, automationcontract.Cause{ProjectID: cause.ProjectID, RunID: cause.RunID})
 		}
 	} else if input.TransitionValues != nil {
 		return Record{}, invalid("unexpected_transition_values", "提交流转表单时须变更工作项状态")
@@ -1021,14 +1021,14 @@ func (s *Service) applyRecordUpdate(ctx context.Context, access recordAccess, co
 			if err != nil {
 				return Record{}, err
 			}
-			eventCause = automationkit.MergeCause(eventCause, automationkit.Cause{ProjectID: cause.ProjectID, RunID: cause.RunID})
+			eventCause = automationcontract.MergeCause(eventCause, automationcontract.Cause{ProjectID: cause.ProjectID, RunID: cause.RunID})
 		}
 		cause, err := checkCrossSpaceFlowPrerequisites(ctx, access, before.ID,
-			crossspacekit.CrossSpaceFlowTarget{FromStatusID: before.Status, ToStatusID: result.Status}, collectCause)
+			crossspacecontract.CrossSpaceFlowTarget{FromStatusID: before.Status, ToStatusID: result.Status}, collectCause)
 		if err != nil {
 			return Record{}, err
 		}
-		eventCause = automationkit.MergeCause(eventCause, cause)
+		eventCause = automationcontract.MergeCause(eventCause, cause)
 	}
 	if archiveOnEnter {
 		if err := checkRecordArchive(ctx, tx, actor.TenantID(), projectID, result); err != nil {
@@ -1139,7 +1139,7 @@ func (s *Service) applyRecordUpdate(ctx context.Context, access recordAccess, co
 		}
 	}
 	startDate, dueDate, estimateMinutes := scheduleColumns(result.Schedule)
-	result.Revision, err = (recordCommandWriter{effects: s.recordWrites}).UpdateRecordTx(ctx, tx, workitemkit.UpdateRecordRow{
+	result.Revision, err = (recordCommandWriter{effects: s.recordWrites}).UpdateRecordTx(ctx, tx, workitemcontract.UpdateRecordRow{
 		TenantID: actor.TenantID(), ProjectID: projectID, RecordID: recordID, Status: result.Status, Title: result.Title,
 		Attributes: string(attributes), Revision: before.Revision,
 		PlannedStartDate: startDate, PlannedDueDate: dueDate, EstimateMinutes: estimateMinutes,
@@ -1177,7 +1177,7 @@ func (s *Service) applyRecordUpdate(ctx context.Context, access recordAccess, co
 			return Record{}, err
 		}
 	}
-	ctx = automationkit.WithCause(ctx, tx, actor.TenantID(), eventCause)
+	ctx = automationcontract.WithCause(ctx, tx, actor.TenantID(), eventCause)
 	if scheduleChanged {
 		if err := s.appendProjectEvent(ctx, tx, actor, projectID, "work_item.schedule_changed", recordResource(result),
 			map[string]any{"previousSchedule": before.Schedule, "schedule": result.Schedule}); err != nil {
@@ -1222,7 +1222,7 @@ func (s *Service) applyRecordUpdate(ctx context.Context, access recordAccess, co
 		}
 	}
 	if statusChanged {
-		var audit workitemkit.CrossSpaceEventAudit
+		var audit workitemcontract.CrossSpaceEventAudit
 		if crossSpaceStatus != nil {
 			audit = crossSpaceStatusAuditFor(crossSpaceStatus, result.ArchivedAt, archiveOnEnter, eventCause)
 		}
@@ -1291,7 +1291,7 @@ type recordPipelineAdapter struct {
 	service *Service
 }
 
-func recordAccessFromContext(tx *sql.Tx, ctxAccess workitemkit.AccessContext) recordAccess {
+func recordAccessFromContext(tx *sql.Tx, ctxAccess workitemcontract.AccessContext) recordAccess {
 	access := newRecordAccess(tx, ctxAccess.Actor, ctxAccess.ProjectID)
 	access.admin = ctxAccess.Admin
 	access.projectEditor = ctxAccess.ProjectEditor
@@ -1299,7 +1299,7 @@ func recordAccessFromContext(tx *sql.Tx, ctxAccess workitemkit.AccessContext) re
 	return access
 }
 
-func creationOptionsFromRequest(req workitemkit.CreateRecordTxRequest) recordCreationOptions {
+func creationOptionsFromRequest(req workitemcontract.CreateRecordTxRequest) recordCreationOptions {
 	opts := recordCreationOptions{
 		importID:                 req.ImportID,
 		taskTemplateBaseDuration: req.TaskTemplateBaseDuration,
@@ -1322,27 +1322,27 @@ func (a recordPipelineAdapter) NormalizeCreateInput(actor Actor, projectID strin
 	return a.service.normalizeCreateRecordInput(actor, projectID, input)
 }
 
-func (a recordPipelineAdapter) CreateRecordTx(ctx context.Context, tx *sql.Tx, req workitemkit.CreateRecordTxRequest) (Record, error) {
+func (a recordPipelineAdapter) CreateRecordTx(ctx context.Context, tx *sql.Tx, req workitemcontract.CreateRecordTxRequest) (Record, error) {
 	access := recordAccessFromContext(tx, req.Access)
 	return a.service.createRecordInTransaction(ctx, tx, access, req.Access.Actor, req.Access.ProjectID, req.ConfigRevision, req.Input, creationOptionsFromRequest(req))
 }
 
-func (a recordPipelineAdapter) CreateRecordWithPipelineTx(ctx context.Context, tx *sql.Tx, req workitemkit.CreateRecordTxRequest, datePlan workitemkit.DateRulePlan, dateRuleProjectsLocked bool) (Record, string, error) {
+func (a recordPipelineAdapter) CreateRecordWithPipelineTx(ctx context.Context, tx *sql.Tx, req workitemcontract.CreateRecordTxRequest, datePlan workitemcontract.DateRulePlan, dateRuleProjectsLocked bool) (Record, string, error) {
 	access := recordAccessFromContext(tx, req.Access)
 	return a.service.runRecordCreation(ctx, access, req.ConfigRevision, req.Input, creationOptionsFromRequest(req), datePlan, dateRuleProjectsLocked)
 }
 
-func (a recordPipelineAdapter) PrepareRecordCreationTx(ctx context.Context, tx *sql.Tx, req workitemkit.CreateRecordTxRequest, write bool) (workitemkit.PreparedRecordCreation, error) {
+func (a recordPipelineAdapter) PrepareRecordCreationTx(ctx context.Context, tx *sql.Tx, req workitemcontract.CreateRecordTxRequest, write bool) (workitemcontract.PreparedRecordCreation, error) {
 	access := recordAccessFromContext(tx, req.Access)
 	creation, err := a.service.prepareRecordCreation(ctx, tx, access, req.Access.Actor, req.Access.ProjectID, req.ConfigRevision, req.Input, creationOptionsFromRequest(req), write)
 	if err != nil {
-		return workitemkit.PreparedRecordCreation{}, err
+		return workitemcontract.PreparedRecordCreation{}, err
 	}
 	var nodeFlow *configmodel.ProjectNodeFlow
 	if creation.flow != nil {
 		nodeFlow = creation.flow.NodeFlow
 	}
-	return workitemkit.PreparedRecordCreation{
+	return workitemcontract.PreparedRecordCreation{
 		Record:           creation.Record,
 		IsTask:           creation.isTask,
 		ConfigRevision:   creation.configRevision,
@@ -1352,24 +1352,24 @@ func (a recordPipelineAdapter) PrepareRecordCreationTx(ctx context.Context, tx *
 	}, nil
 }
 
-func (a recordPipelineAdapter) StagePreparedRecordCreationTx(ctx context.Context, tx *sql.Tx, req workitemkit.CreateRecordTxRequest, prepared workitemkit.PreparedRecordCreation, stageInitialLinks bool) (workitemkit.StagedRecordCreation, error) {
+func (a recordPipelineAdapter) StagePreparedRecordCreationTx(ctx context.Context, tx *sql.Tx, req workitemcontract.CreateRecordTxRequest, prepared workitemcontract.PreparedRecordCreation, stageInitialLinks bool) (workitemcontract.StagedRecordCreation, error) {
 	creation, ok := prepared.Handle.(recordCreation)
 	if !ok {
-		return workitemkit.StagedRecordCreation{}, errors.New("invalid prepared record creation handle")
+		return workitemcontract.StagedRecordCreation{}, errors.New("invalid prepared record creation handle")
 	}
 	access := recordAccessFromContext(tx, req.Access)
 	staged, err := a.service.stagePreparedRecordCreation(ctx, tx, access, req.Access.Actor, req.Access.ProjectID, req.ConfigRevision, req.Input, creationOptionsFromRequest(req), creation)
 	if err != nil {
-		return workitemkit.StagedRecordCreation{}, err
+		return workitemcontract.StagedRecordCreation{}, err
 	}
 	var links []Link
 	if stageInitialLinks {
 		links, err = a.service.stageInitialRecordLinks(ctx, access, req.ConfigRevision, staged, req.Input.InitialLinks)
 		if err != nil {
-			return workitemkit.StagedRecordCreation{}, err
+			return workitemcontract.StagedRecordCreation{}, err
 		}
 	}
-	return workitemkit.StagedRecordCreation{
+	return workitemcontract.StagedRecordCreation{
 		Record:         staged.Record,
 		IsTask:         staged.isTask,
 		ConfigRevision: staged.configRevision,
@@ -1378,7 +1378,7 @@ func (a recordPipelineAdapter) StagePreparedRecordCreationTx(ctx context.Context
 	}, nil
 }
 
-func (a recordPipelineAdapter) StageRecordCreationTx(ctx context.Context, tx *sql.Tx, req workitemkit.CreateRecordTxRequest, stageInitialLinks bool) (workitemkit.StagedRecordCreation, error) {
+func (a recordPipelineAdapter) StageRecordCreationTx(ctx context.Context, tx *sql.Tx, req workitemcontract.CreateRecordTxRequest, stageInitialLinks bool) (workitemcontract.StagedRecordCreation, error) {
 	access := recordAccessFromContext(tx, req.Access)
 	var staged recordCreation
 	var links []Link
@@ -1389,9 +1389,9 @@ func (a recordPipelineAdapter) StageRecordCreationTx(ctx context.Context, tx *sq
 		staged, err = a.service.stageRecordCreation(ctx, tx, access, req.Access.Actor, req.Access.ProjectID, req.ConfigRevision, req.Input, creationOptionsFromRequest(req))
 	}
 	if err != nil {
-		return workitemkit.StagedRecordCreation{}, err
+		return workitemcontract.StagedRecordCreation{}, err
 	}
-	return workitemkit.StagedRecordCreation{
+	return workitemcontract.StagedRecordCreation{
 		Record:         staged.Record,
 		IsTask:         staged.isTask,
 		ConfigRevision: staged.configRevision,
@@ -1400,7 +1400,7 @@ func (a recordPipelineAdapter) StageRecordCreationTx(ctx context.Context, tx *sq
 	}, nil
 }
 
-func (a recordPipelineAdapter) FinishRecordCreationTx(ctx context.Context, tx *sql.Tx, accessCtx workitemkit.AccessContext, staged workitemkit.StagedRecordCreation, withInitialLinks bool) error {
+func (a recordPipelineAdapter) FinishRecordCreationTx(ctx context.Context, tx *sql.Tx, accessCtx workitemcontract.AccessContext, staged workitemcontract.StagedRecordCreation, withInitialLinks bool) error {
 	creation, ok := staged.Handle.(recordCreation)
 	if !ok {
 		return errors.New("invalid staged record creation handle")
@@ -1415,7 +1415,7 @@ func (a recordPipelineAdapter) FinishRecordCreationTx(ctx context.Context, tx *s
 	return a.service.finishRecordCreation(ctx, access, creation, staged.InitialLinks)
 }
 
-func (a recordPipelineAdapter) UpdateRecordTx(ctx context.Context, tx *sql.Tx, req workitemkit.UpdateRecordTxRequest) (Record, error) {
+func (a recordPipelineAdapter) UpdateRecordTx(ctx context.Context, tx *sql.Tx, req workitemcontract.UpdateRecordTxRequest) (Record, error) {
 	access := recordAccessFromContext(tx, req.Access)
 	validRev := req.Input.Revision > 0 || req.Input.WorkItemRevision.Valid()
 	update, err := normalizeRecordUpdateInput(req.Access.Actor, req.Input, validRev)
@@ -1425,7 +1425,7 @@ func (a recordPipelineAdapter) UpdateRecordTx(ctx context.Context, tx *sql.Tx, r
 	return a.service.updateRecordInTransaction(ctx, access, req.ConfigRevision, req.RecordID, update, req.DryRun)
 }
 
-func (a recordPipelineAdapter) ProjectRecordReplayTx(ctx context.Context, tx *sql.Tx, accessCtx workitemkit.AccessContext, receipt Record, useActiveRecord bool, selectorFieldID string) (Record, error) {
+func (a recordPipelineAdapter) ProjectRecordReplayTx(ctx context.Context, tx *sql.Tx, accessCtx workitemcontract.AccessContext, receipt Record, useActiveRecord bool, selectorFieldID string) (Record, error) {
 	access := recordAccessFromContext(tx, accessCtx)
 	return a.service.projectRecordReplay(ctx, tx, access, accessCtx.Actor.TenantID(), accessCtx.ProjectID, receipt, useActiveRecord, selectorFieldID)
 }
@@ -1456,7 +1456,7 @@ func (a recordPipelineAdapter) ResolveProjectCreateBusinessLineRoutingKeyTx(ctx 
 	return selection.routingKey, nil
 }
 
-func (a recordPipelineAdapter) DeleteTrimmedDeliverableTx(ctx context.Context, tx *sql.Tx, accessCtx workitemkit.AccessContext, recordID string) error {
+func (a recordPipelineAdapter) DeleteTrimmedDeliverableTx(ctx context.Context, tx *sql.Tx, accessCtx workitemcontract.AccessContext, recordID string) error {
 	access := recordAccessFromContext(tx, accessCtx)
 	child, err := findFullRecordIncludingArchived(ctx, tx, access.actor.TenantID(), access.projectID, recordID)
 	if err != nil {
@@ -1469,19 +1469,19 @@ func (a recordPipelineAdapter) DeleteTrimmedDeliverableTx(ctx context.Context, t
 	return err
 }
 
-func (a recordPipelineAdapter) PrepareRecordValuesTx(ctx context.Context, tx *sql.Tx, tenantID, projectID string, revision int64, memberID string, before Record, input workitemkit.UpdateRecordTxInput, form *configmodel.RecordTransitionForm, removedLinks []Link) (map[string]json.RawMessage, []RecordHistoryChange, error) {
+func (a recordPipelineAdapter) PrepareRecordValuesTx(ctx context.Context, tx *sql.Tx, tenantID, projectID string, revision int64, memberID string, before Record, input workitemcontract.UpdateRecordTxInput, form *configmodel.RecordTransitionForm, removedLinks []Link) (map[string]json.RawMessage, []RecordHistoryChange, error) {
 	return prepareRecordValues(ctx, tx, tenantID, projectID, revision, memberID, before, recordUpdate{
 		UpdateRecordTxInput:     input,
 		removedDeliverableLinks: removedLinks,
 	}, form, removedLinks, nil)
 }
 
-func (a recordPipelineAdapter) ProjectNodeFlowForAccessTx(ctx context.Context, tx *sql.Tx, accessCtx workitemkit.AccessContext, record Record, flow workitemkit.RecordFlowSnapshot, state workitemkit.RecordNodeState) (RecordNodeFlow, error) {
+func (a recordPipelineAdapter) ProjectNodeFlowForAccessTx(ctx context.Context, tx *sql.Tx, accessCtx workitemcontract.AccessContext, record Record, flow workitemcontract.RecordFlowSnapshot, state workitemcontract.RecordNodeState) (RecordNodeFlow, error) {
 	access := recordAccessFromContext(tx, accessCtx)
 	return a.service.projectNodeFlowForAccess(ctx, access, record, flow, state)
 }
 
-func (a recordPipelineAdapter) ProjectRecordNodeAssigneesTx(ctx context.Context, tx *sql.Tx, accessCtx workitemkit.AccessContext, record Record, flow workitemkit.RecordFlowSnapshot, result *RecordNodeFlow) error {
+func (a recordPipelineAdapter) ProjectRecordNodeAssigneesTx(ctx context.Context, tx *sql.Tx, accessCtx workitemcontract.AccessContext, record Record, flow workitemcontract.RecordFlowSnapshot, result *RecordNodeFlow) error {
 	access := recordAccessFromContext(tx, accessCtx)
 	return a.service.projectRecordNodeAssignees(ctx, access, record, flow, result)
 }
@@ -1490,7 +1490,7 @@ func (a recordPipelineAdapter) ReconcileDeliverableAutomaticNodesTx(ctx context.
 	return a.service.reconcileDeliverableAutomaticNodes(ctx, tx, actor, projectID, recordIDs...)
 }
 
-func (a recordPipelineAdapter) ReconcileDeliverableNodesWithCauseEvidenceTx(ctx context.Context, tx *sql.Tx, actor Actor, projectID string, evidence workitemkit.DeliverableCauseEvidence, recordIDs ...string) (map[string]bool, error) {
+func (a recordPipelineAdapter) ReconcileDeliverableNodesWithCauseEvidenceTx(ctx context.Context, tx *sql.Tx, actor Actor, projectID string, evidence workitemcontract.DeliverableCauseEvidence, recordIDs ...string) (map[string]bool, error) {
 	var inherited completedRecordCause
 	if evidence.InheritedRecordID != "" {
 		inherited = completedRecordCause{
@@ -1498,7 +1498,7 @@ func (a recordPipelineAdapter) ReconcileDeliverableNodesWithCauseEvidenceTx(ctx 
 			tenantID:  actor.TenantID(),
 			projectID: projectID,
 			recordID:  evidence.InheritedRecordID,
-			cause:     automationkit.Cause{ProjectID: evidence.InheritedCause.ProjectID, RunID: evidence.InheritedCause.RunID},
+			cause:     automationcontract.Cause{ProjectID: evidence.InheritedCause.ProjectID, RunID: evidence.InheritedCause.RunID},
 		}
 	}
 	return a.service.reconcileDeliverableNodesWithCauseEvidence(ctx, tx, actor, projectID, deliverableCauseEvidence{
@@ -1507,37 +1507,37 @@ func (a recordPipelineAdapter) ReconcileDeliverableNodesWithCauseEvidenceTx(ctx 
 	}, recordIDs...)
 }
 
-func (a recordPipelineAdapter) InsertInitialRecordLinksTx(ctx context.Context, tx *sql.Tx, accessCtx workitemkit.AccessContext, links []Link, newRecords map[string]struct{}, newParentID string, publicationRevision int64) ([]Link, error) {
+func (a recordPipelineAdapter) InsertInitialRecordLinksTx(ctx context.Context, tx *sql.Tx, accessCtx workitemcontract.AccessContext, links []Link, newRecords map[string]struct{}, newParentID string, publicationRevision int64) ([]Link, error) {
 	access := recordAccessFromContext(tx, accessCtx)
 	return a.service.insertInitialRecordLinks(ctx, access, links, newRecords, newParentID, publicationRevision)
 }
 
-func (a recordPipelineAdapter) InsertRecordLinkWithEventTx(ctx context.Context, tx *sql.Tx, accessCtx workitemkit.AccessContext, link Link, definition configmodel.Relation) error {
+func (a recordPipelineAdapter) InsertRecordLinkWithEventTx(ctx context.Context, tx *sql.Tx, accessCtx workitemcontract.AccessContext, link Link, definition configmodel.Relation) error {
 	access := recordAccessFromContext(tx, accessCtx)
 	return a.service.insertRecordLinkWithEvent(ctx, access, link, definition)
 }
 
-func (a recordPipelineAdapter) DeleteAuthorizedLinkTx(ctx context.Context, tx *sql.Tx, accessCtx workitemkit.AccessContext, link Link, revision int64) error {
+func (a recordPipelineAdapter) DeleteAuthorizedLinkTx(ctx context.Context, tx *sql.Tx, accessCtx workitemcontract.AccessContext, link Link, revision int64) error {
 	access := recordAccessFromContext(tx, accessCtx)
 	return a.service.deleteAuthorizedLinkInTransaction(ctx, access, link, revision)
 }
 
-func (a recordPipelineAdapter) ValidateLinkTx(ctx context.Context, tx *sql.Tx, accessCtx workitemkit.AccessContext, link Link, creating bool) (configmodel.Relation, error) {
+func (a recordPipelineAdapter) ValidateLinkTx(ctx context.Context, tx *sql.Tx, accessCtx workitemcontract.AccessContext, link Link, creating bool) (configmodel.Relation, error) {
 	access := recordAccessFromContext(tx, accessCtx)
 	return validateLink(ctx, access, link, creating)
 }
 
-func (a recordPipelineAdapter) ValidateLinkDefinitionTx(ctx context.Context, tx *sql.Tx, accessCtx workitemkit.AccessContext, link Link, creating bool) (configmodel.Relation, error) {
+func (a recordPipelineAdapter) ValidateLinkDefinitionTx(ctx context.Context, tx *sql.Tx, accessCtx workitemcontract.AccessContext, link Link, creating bool) (configmodel.Relation, error) {
 	access := recordAccessFromContext(tx, accessCtx)
 	return validateLinkDefinition(ctx, access, link, creating)
 }
 
-func (a recordPipelineAdapter) WriteRecordNodeAssigneesTx(ctx context.Context, tx *sql.Tx, accessCtx workitemkit.AccessContext, record *Record, nodeID string, before, members []string, state *workitemkit.RecordNodeState, current int, phase string) error {
+func (a recordPipelineAdapter) WriteRecordNodeAssigneesTx(ctx context.Context, tx *sql.Tx, accessCtx workitemcontract.AccessContext, record *Record, nodeID string, before, members []string, state *workitemcontract.RecordNodeState, current int, phase string) error {
 	access := recordAccessFromContext(tx, accessCtx)
 	return a.service.writeRecordNodeAssignees(ctx, access, record, nodeID, before, members, state, current, phase)
 }
 
-func (a recordPipelineAdapter) LoadWorkItemRevisionsTx(ctx context.Context, tx *sql.Tx, accessCtx workitemkit.AccessContext, recordIDs []string, activeOnly bool) (map[string]WorkItemRevision, error) {
+func (a recordPipelineAdapter) LoadWorkItemRevisionsTx(ctx context.Context, tx *sql.Tx, accessCtx workitemcontract.AccessContext, recordIDs []string, activeOnly bool) (map[string]WorkItemRevision, error) {
 	access := recordAccessFromContext(tx, accessCtx)
 	lifecycle := authzsql.NotDeleted
 	if activeOnly {
@@ -1546,22 +1546,22 @@ func (a recordPipelineAdapter) LoadWorkItemRevisionsTx(ctx context.Context, tx *
 	return access.loadWorkItemRevisions(ctx, recordIDs, lifecycle)
 }
 
-func (a recordPipelineAdapter) RequireWorkItemRevisionTx(ctx context.Context, tx *sql.Tx, accessCtx workitemkit.AccessContext, recordID string, expected WorkItemRevision) error {
+func (a recordPipelineAdapter) RequireWorkItemRevisionTx(ctx context.Context, tx *sql.Tx, accessCtx workitemcontract.AccessContext, recordID string, expected WorkItemRevision) error {
 	access := recordAccessFromContext(tx, accessCtx)
 	return access.requireWorkItemRevision(ctx, recordID, expected)
 }
 
-func (a recordPipelineAdapter) ProjectRecordsTx(ctx context.Context, tx *sql.Tx, accessCtx workitemkit.AccessContext, records []Record) error {
+func (a recordPipelineAdapter) ProjectRecordsTx(ctx context.Context, tx *sql.Tx, accessCtx workitemcontract.AccessContext, records []Record) error {
 	access := recordAccessFromContext(tx, accessCtx)
 	return access.projectRecords(ctx, records)
 }
 
-func (a recordPipelineAdapter) RequireRecordAudienceAfterWriteTx(ctx context.Context, tx *sql.Tx, accessCtx workitemkit.AccessContext, recordID string) error {
+func (a recordPipelineAdapter) RequireRecordAudienceAfterWriteTx(ctx context.Context, tx *sql.Tx, accessCtx workitemcontract.AccessContext, recordID string) error {
 	access := recordAccessFromContext(tx, accessCtx)
 	return access.requireRecordAudienceAfterWrite(ctx, recordID)
 }
 
-func (a recordPipelineAdapter) CheckExpectedRoleDefaultsRevisionTx(ctx context.Context, tx *sql.Tx, accessCtx workitemkit.AccessContext, expected *int64) error {
+func (a recordPipelineAdapter) CheckExpectedRoleDefaultsRevisionTx(ctx context.Context, tx *sql.Tx, accessCtx workitemcontract.AccessContext, expected *int64) error {
 	access := recordAccessFromContext(tx, accessCtx)
 	return access.checkExpectedRoleDefaultsRevision(ctx, expected)
 }

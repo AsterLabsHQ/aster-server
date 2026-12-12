@@ -3,20 +3,20 @@ package planning
 import (
 	"testing"
 
-	"ones.local/backend/internal/authz"
-	"ones.local/backend/internal/definitionkit/configmodel"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/authz"
+	"ones.local/backend/internal/kernel/configmodel"
 )
 
 func TestRecordPlanDraftPermissionsActiveMembers(t *testing.T) {
 	roleIDs := &configmodel.ProjectPlanDraftPermissions{EditRoleIDs: []string{"editor"}, PublishRoleIDs: []string{"publisher"}}
-	flow := &workitemkit.RecordFlowSnapshot{NodeFlow: &configmodel.ProjectNodeFlow{PlanDraftPermissions: roleIDs}}
-	root := workitemkit.Record{RoleAssignments: map[string][]string{"editor": {"editor"}, "publisher": {"publisher", "inactive"}}}
+	flow := &workitemcontract.RecordFlowSnapshot{NodeFlow: &configmodel.ProjectNodeFlow{PlanDraftPermissions: roleIDs}}
+	root := workitemcontract.Record{RoleAssignments: map[string][]string{"editor": {"editor"}, "publisher": {"publisher", "inactive"}}}
 	for _, tc := range []struct {
 		name, member  string
 		admin         bool
 		app           bool
-		flow          *workitemkit.RecordFlowSnapshot
+		flow          *workitemcontract.RecordFlowSnapshot
 		inactiveRoles []string
 		edit, publish bool
 	}{
@@ -27,7 +27,7 @@ func TestRecordPlanDraftPermissionsActiveMembers(t *testing.T) {
 		{name: "inactive role", member: "inactive", flow: flow, inactiveRoles: []string{"publisher"}},
 		{name: "app unconfigured", app: true, edit: true, publish: true},
 		{name: "app configured", app: true, flow: flow},
-		{name: "empty is admin only", member: "editor", flow: &workitemkit.RecordFlowSnapshot{NodeFlow: &configmodel.ProjectNodeFlow{PlanDraftPermissions: &configmodel.ProjectPlanDraftPermissions{}}}},
+		{name: "empty is admin only", member: "editor", flow: &workitemcontract.RecordFlowSnapshot{NodeFlow: &configmodel.ProjectNodeFlow{PlanDraftPermissions: &configmodel.ProjectPlanDraftPermissions{}}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var subject authz.Subject

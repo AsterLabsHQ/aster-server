@@ -5,10 +5,10 @@ import (
 	"net/http"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/contracts/workitemcontract"
 	domainplanning "ones.local/backend/internal/domain/planning"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/kernel/configmodel"
+	"ones.local/backend/internal/tools/testworld"
 )
 
 func TestAuthorizationCriticalPathHiddenDonorNoninterferenceOnPostgres(t *testing.T) {
@@ -22,15 +22,15 @@ func TestAuthorizationCriticalPathHiddenDonorNoninterferenceOnPostgres(t *testin
 	donor := authzWorldResult(createDefinedProject(world.ctx, world.definitions, world.adminActor,
 		configmodel.CreateProjectInput{Name: "外部依赖项目", SpaceID: world.project.SpaceID}, definition)).require(t)
 	root := world.ticket("本地关键路径", "", "1", false)
-	donorRoot := authzWorldResult(createAPITestRecord(world.http.t, world.workItems, world.ctx, world.admin, donor.ID, workitemkit.CreateWorkItemInput{
+	donorRoot := authzWorldResult(createAPITestRecord(world.http.t, world.workItems, world.ctx, world.admin, donor.ID, workitemcontract.CreateWorkItemInput{
 		TypeID: "ticket-donor", Title: "外部计划",
 		Values: map[string]json.RawMessage{"state-donor": json.RawMessage(`"done-donor"`)},
 	}, "")).require(t)
-	createTask := func(projectID, rootID, title, start, due string) workitemkit.Record {
+	createTask := func(projectID, rootID, title, start, due string) workitemcontract.Record {
 		t.Helper()
-		return authzWorldResult(createAPITestRecord(world.http.t, world.workItems, world.ctx, world.admin, projectID, workitemkit.CreateWorkItemInput{
+		return authzWorldResult(createAPITestRecord(world.http.t, world.workItems, world.ctx, world.admin, projectID, workitemcontract.CreateWorkItemInput{
 			TypeID: "public-plan-task", OwnerID: rootID, Title: title,
-			Schedule: &workitemkit.Schedule{StartDate: start, DueDate: due},
+			Schedule: &workitemcontract.Schedule{StartDate: start, DueDate: due},
 		}, "")).require(t)
 	}
 	localTask := createTask(world.project.ID, root.ID, "本地任务", "2026-06-03", "2026-06-05")

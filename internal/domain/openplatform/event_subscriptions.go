@@ -11,13 +11,13 @@ import (
 	"strings"
 	"time"
 
-	"ones.local/backend/internal/authz"
-	"ones.local/backend/internal/authzread"
-	"ones.local/backend/internal/eventkit"
+	"ones.local/backend/internal/kernel/authz"
+	"ones.local/backend/internal/kernel/authzread"
+	"ones.local/backend/internal/kernel/events"
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/platform/errs"
 	platformid "ones.local/backend/internal/platform/id"
-	"ones.local/backend/internal/webhook"
+	"ones.local/backend/internal/platform/webhook"
 )
 
 const (
@@ -33,10 +33,10 @@ type EventActor struct {
 	Bearer  authz.InstallationBearer
 }
 
-type EventType = eventkit.EventType
-type SubscriptionEvent = eventkit.SubscriptionEvent
+type EventType = events.EventType
+type SubscriptionEvent = events.SubscriptionEvent
 
-func EventCatalog() []EventType { return eventkit.EventCatalog() }
+func EventCatalog() []EventType { return events.EventCatalog() }
 
 type EventSubscription struct {
 	ID             string     `json:"id"`
@@ -373,7 +373,7 @@ func eventSubscriptionList(ctx context.Context, tx *sql.Tx, tenantID, projectID,
 }
 
 func (s *Service) CreateEventSubscription(ctx context.Context, actor EventActor, input CreateEventSubscriptionInput) (EventSubscription, error) {
-	eventTypes, err := eventkit.NormalizeSubscriptionEventTypes(input.EventTypes)
+	eventTypes, err := events.NormalizeSubscriptionEventTypes(input.EventTypes)
 	if err != nil {
 		return EventSubscription{}, err
 	}
@@ -424,7 +424,7 @@ func (s *Service) CreateEventSubscription(ctx context.Context, actor EventActor,
 		if input.EndpointURL == "" {
 			state = eventSubscriptionActive
 			input.SigningSeed = nil
-			sequence, err = eventkit.LockProjectStream(ctx, tx, scope.Subject().TenantID(), scope.ProjectID())
+			sequence, err = events.LockProjectStream(ctx, tx, scope.Subject().TenantID(), scope.ProjectID())
 			if err != nil {
 				return err
 			}
@@ -543,7 +543,7 @@ func (s *Service) ActivateVerifiedWebhook(ctx context.Context, actor EventActor,
 			row.EndpointURL != prepared.EndpointURL || !bytes.Equal(row.SigningSeed, prepared.SigningSeed) {
 			return errs.Conflict("webhook_verification_changed", "订阅或 Webhook 凭据已变更，请重新验证")
 		}
-		sequence, err := eventkit.LockProjectStream(ctx, tx, row.TenantID, row.ProjectID)
+		sequence, err := events.LockProjectStream(ctx, tx, row.TenantID, row.ProjectID)
 		if err != nil {
 			return err
 		}

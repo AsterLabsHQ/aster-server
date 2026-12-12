@@ -16,10 +16,10 @@ import (
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 
-	"ones.local/backend/internal/authz"
+	queryviews "ones.local/backend/internal/app/query/views"
+	"ones.local/backend/internal/kernel/authz"
 	"ones.local/backend/internal/platform/errs"
 	platformid "ones.local/backend/internal/platform/id"
-	queryviews "ones.local/backend/internal/query/views"
 )
 
 const (

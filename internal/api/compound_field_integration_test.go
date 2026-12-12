@@ -10,14 +10,14 @@ import (
 	"strings"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/app/query/workitem"
+	"ones.local/backend/internal/contracts/viewscontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 	"ones.local/backend/internal/platform/schema"
-	"ones.local/backend/internal/query/workitem"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/pgfixture"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/viewskit"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/pgfixture"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func TestCompoundFieldCompatibilityOnPostgres(t *testing.T) {
@@ -69,9 +69,9 @@ func TestCompoundFieldCompatibilityOnPostgres(t *testing.T) {
 	fieldValue := func(raw string) map[string]json.RawMessage {
 		return map[string]json.RawMessage{"bids": json.RawMessage(raw)}
 	}
-	create := func(title, raw string) workitemkit.Record {
+	create := func(title, raw string) workitemcontract.Record {
 		t.Helper()
-		item, err := repo.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, workitemkit.CreateWorkItemInput{TypeID: "purchase", Title: title,
+		item, err := repo.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, workitemcontract.CreateWorkItemInput{TypeID: "purchase", Title: title,
 			RoleAssignments: map[string][]string{"lead": {admin.MemberID}}, Values: fieldValue(raw)}, "")
 		must(t, err)
 		return item
@@ -91,7 +91,7 @@ func TestCompoundFieldCompatibilityOnPostgres(t *testing.T) {
 	if read.Values["bids"] != nil || len(read.FlowTransitions) != 1 || len(read.FlowTransitions[0].Form.Fields) != 0 {
 		t.Fatalf("compound field appeared in unauthorized detail or pinned form: %+v", read)
 	}
-	_, err = repo.WorkItems.UpdateRecord(ctx, workItemActorForAPITest(t, outsider), project.ID, item.ID, workitemkit.UpdateRecordTxInput{Revision: item.Revision,
+	_, err = repo.WorkItems.UpdateRecord(ctx, workItemActorForAPITest(t, outsider), project.ID, item.ID, workitemcontract.UpdateRecordTxInput{Revision: item.Revision,
 		Values: fieldValue(`[{"vendor":"未经授权修改"}]`)})
 	requireDomainError(t, err, http.StatusForbidden, "field_write_forbidden")
 	for _, check := range []struct {
@@ -103,7 +103,7 @@ func TestCompoundFieldCompatibilityOnPostgres(t *testing.T) {
 		{"is_set", outsider, nil}, {"is_empty", outsider, nil},
 	} {
 		result, err := repo.WorkItemQuery.QueryRecords(ctx, fieldQueryCaller(t, check.actor), project.ID, workitem.RecordQueryInput{TypeIDs: []string{"purchase"},
-			Filter: &viewskit.RecordQueryFilter{Operator: check.op, FieldID: "bids"}})
+			Filter: &viewscontract.RecordQueryFilter{Operator: check.op, FieldID: "bids"}})
 		must(t, err)
 		var ids []string
 		for _, row := range result.Items {
@@ -207,15 +207,15 @@ func TestCompoundFieldCompatibilityOnPostgres(t *testing.T) {
 	if !reflect.DeepEqual(adopted.Types[0].Fields[0].Children, allowedChildren) {
 		t.Fatalf("adopted field lost child definitions or order: %+v", adopted.Types[0].Fields[0])
 	}
-	for _, old := range []workitemkit.Record{item, implicit} {
-		current, err := repo.WorkItems.UpdateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, old.ID, workitemkit.UpdateRecordTxInput{Revision: old.Revision,
+	for _, old := range []workitemcontract.Record{item, implicit} {
+		current, err := repo.WorkItems.UpdateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, old.ID, workitemcontract.UpdateRecordTxInput{Revision: old.Revision,
 			Values: fieldValue(`[{"vendor":"当前报价","terms":"新版已录入"}]`)})
 		must(t, err)
 		if len(current.FlowTransitions[0].Form.Fields[0].Children) != len(initialChildren) {
 			t.Fatal("adopting the release changed the old instance's pinned form")
 		}
 		done := "done"
-		input := workitemkit.UpdateRecordTxInput{Revision: current.Revision, Status: &done}
+		input := workitemcontract.UpdateRecordTxInput{Revision: current.Revision, Status: &done}
 		if old.ID == item.ID {
 			input.TransitionValues = fieldValue(`[{"vendor":"旧版审批补充"}]`)
 		}
@@ -227,12 +227,12 @@ func TestCompoundFieldCompatibilityOnPostgres(t *testing.T) {
 			t.Fatalf("old flow failed or overwrote values written under the current definition: %+v", completed)
 		}
 	}
-	for _, old := range []workitemkit.Record{newChoiceImplicit, newChoiceExplicit} {
-		current, err := repo.WorkItems.UpdateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, old.ID, workitemkit.UpdateRecordTxInput{Revision: old.Revision,
+	for _, old := range []workitemcontract.Record{newChoiceImplicit, newChoiceExplicit} {
+		current, err := repo.WorkItems.UpdateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, old.ID, workitemcontract.UpdateRecordTxInput{Revision: old.Revision,
 			Values: fieldValue(`[{"vendor":"新选项报价","phase":"bidding"}]`)})
 		must(t, err)
 		done := "done"
-		input := workitemkit.UpdateRecordTxInput{Revision: current.Revision, Status: &done}
+		input := workitemcontract.UpdateRecordTxInput{Revision: current.Revision, Status: &done}
 		if old.ID == newChoiceExplicit.ID {
 			input.TransitionValues = fieldValue(`[{"vendor":"旧版表单不能提交新版选项","phase":"bidding"}]`)
 			_, err = repo.WorkItems.UpdateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, old.ID, input)
@@ -247,17 +247,17 @@ func TestCompoundFieldCompatibilityOnPostgres(t *testing.T) {
 			t.Fatalf("old flow failed or overwrote a new option on a shared child field: %+v", completed)
 		}
 	}
-	review, err := repo.WorkItems.RecordHistory(ctx, workItemActorForAPITest(t, admin), project.ID, newChoiceExplicit.ID, workitemkit.RecordPageQuery{})
+	review, err := repo.WorkItems.RecordHistory(ctx, workItemActorForAPITest(t, admin), project.ID, newChoiceExplicit.ID, workitemcontract.RecordPageQuery{})
 	must(t, err)
-	if !slices.ContainsFunc(review.Items, func(entry workitemkit.RecordHistoryEntry) bool {
-		return slices.ContainsFunc(entry.Changes, func(change workitemkit.RecordHistoryChange) bool {
+	if !slices.ContainsFunc(review.Items, func(entry workitemcontract.RecordHistoryEntry) bool {
+		return slices.ContainsFunc(entry.Changes, func(change workitemcontract.RecordHistoryChange) bool {
 			return change.FieldID == "bids" && strings.Contains(string(change.After), "旧版审批的选项补充")
 		})
 	}) {
 		t.Fatal("the accepted old choice was not retained as a historical submission")
 	}
 	for _, actor := range []testworld.Actor{admin, outsider} {
-		history, err := repo.WorkItems.RecordHistory(ctx, workItemActorForAPITest(t, actor), project.ID, item.ID, workitemkit.RecordPageQuery{})
+		history, err := repo.WorkItems.RecordHistory(ctx, workItemActorForAPITest(t, actor), project.ID, item.ID, workitemcontract.RecordPageQuery{})
 		must(t, err)
 		raw, err := json.Marshal(history)
 		must(t, err)

@@ -4,7 +4,7 @@ import (
 	"embed"
 	"slices"
 
-	"ones.local/backend/internal/definitionkit/configengine"
+	"ones.local/backend/internal/kernel/configengine"
 )
 
 // Built-in templates are stored in the same snapshot format as custom template versions: each

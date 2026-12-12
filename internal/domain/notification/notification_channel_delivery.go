@@ -7,12 +7,12 @@ import (
 	"errors"
 	"time"
 
-	"ones.local/backend/internal/authz"
-	"ones.local/backend/internal/notificationkit"
+	"ones.local/backend/internal/contracts/notificationcontract"
+	"ones.local/backend/internal/kernel/authz"
 	"ones.local/backend/internal/platform/errs"
 	platformid "ones.local/backend/internal/platform/id"
 	"ones.local/backend/internal/platform/jobs"
-	"ones.local/backend/internal/webhook"
+	"ones.local/backend/internal/platform/webhook"
 )
 
 const maxNotificationChannelAttempts = 10
@@ -394,13 +394,13 @@ func (s *Service) renderNotificationChannelDelivery(ctx context.Context, tx *sql
 		return NotificationContent{}, err
 	}
 	if data.renderDigest != nil {
-		return data.renderDigest(notificationkit.MetricDigestBaseURL(workItemTemplate))
+		return data.renderDigest(notificationcontract.MetricDigestBaseURL(workItemTemplate))
 	}
-	var template notificationkit.NotificationTemplate
+	var template notificationcontract.NotificationTemplate
 	if err := json.Unmarshal(data.raw, &template); err != nil {
 		return NotificationContent{}, err
 	}
-	link := notificationkit.WorkItemURL(workItemTemplate, job.projectID, job.recordID)
+	link := notificationcontract.WorkItemURL(workItemTemplate, job.projectID, job.recordID)
 	audience, err := authz.NewProjectPublicAudience(job.tenantID, []string{job.projectID})
 	if err != nil {
 		return NotificationContent{}, err

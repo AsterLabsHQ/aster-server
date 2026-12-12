@@ -10,11 +10,11 @@ import (
 
 	"github.com/jackc/pgx/v5/pgconn"
 
-	"ones.local/backend/internal/definitionkit"
-	"ones.local/backend/internal/definitionkit/configmodel"
-	"ones.local/backend/internal/testworld"
-	"ones.local/backend/internal/testworld/projectfixture"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/contracts/definitioncontract"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
+	"ones.local/backend/internal/tools/testworld"
+	"ones.local/backend/internal/tools/testworld/projectfixture"
 )
 
 func exerciseProjectTemplateParts(t *testing.T, db *sql.DB, repo *projectfixture.World, owner, editor testworld.Actor) {
@@ -44,23 +44,23 @@ func exerciseProjectTemplateParts(t *testing.T, db *sql.DB, repo *projectfixture
 	must(t, err)
 	sourceConfig, err := repo.Definition.Config(ctx, definitionActorForTest(owner), source.ID)
 	must(t, err)
-	bug, err := repo.WorkItems.CreateRecord(ctx, workItemActor(owner), source.ID, workitemkit.CreateWorkItemInput{TypeID: "bug", Title: "来源缺陷",
+	bug, err := repo.WorkItems.CreateRecord(ctx, workItemActor(owner), source.ID, workitemcontract.CreateWorkItemInput{TypeID: "bug", Title: "来源缺陷",
 		AssigneeIDs: []string{editor.MemberID}, RoleAssignments: map[string][]string{"qa": {editor.MemberID}}}, "")
 	must(t, err)
-	requirement, err := repo.WorkItems.CreateRecord(ctx, workItemActor(owner), source.ID, workitemkit.CreateWorkItemInput{TypeID: "requirement", Title: "来源需求",
+	requirement, err := repo.WorkItems.CreateRecord(ctx, workItemActor(owner), source.ID, workitemcontract.CreateWorkItemInput{TypeID: "requirement", Title: "来源需求",
 		Values: map[string]json.RawMessage{"priority": json.RawMessage(`"urgent"`)}}, "")
 	must(t, err)
-	_, err = repo.WorkItems.CreateLink(ctx, workItemActor(owner), source.ID, workitemkit.CreateLinkInput{RelationID: "issue_requirement", SourceID: bug.ID, TargetID: requirement.ID})
+	_, err = repo.WorkItems.CreateLink(ctx, workItemActor(owner), source.ID, workitemcontract.CreateLinkInput{RelationID: "issue_requirement", SourceID: bug.ID, TargetID: requirement.ID})
 	must(t, err)
 	template, err := repo.Definition.CreateTemplate(ctx, definitionActorForTest(owner), configmodel.CreateTemplateInput{ProjectID: source.ID, Name: "选择式模板"})
 	must(t, err)
-	create := func(input configmodel.CreateProjectInput) definitionkit.Project {
+	create := func(input configmodel.CreateProjectInput) definitioncontract.Project {
 		t.Helper()
 		project, err := createDefinitionProject(ctx, repo, owner, input)
 		must(t, err)
 		return project
 	}
-	assertParts := func(project definitionkit.Project, modules, packs, views bool) {
+	assertParts := func(project definitioncontract.Project, modules, packs, views bool) {
 		t.Helper()
 		config, err := repo.Definition.Config(ctx, definitionActorForTest(owner), project.ID)
 		must(t, err)
@@ -131,7 +131,7 @@ func exerciseProjectTemplateParts(t *testing.T, db *sql.DB, repo *projectfixture
 			if value != "[]" {
 				t.Fatalf("empty selection was not recorded explicitly: %q", value)
 			}
-			item, err := repo.WorkItems.CreateRecord(ctx, workItemActor(owner), project.ID, workitemkit.CreateWorkItemInput{TypeID: "bug", Title: "用固定定义新建", WorkflowID: "hotfix"}, "")
+			item, err := repo.WorkItems.CreateRecord(ctx, workItemActor(owner), project.ID, workitemcontract.CreateWorkItemInput{TypeID: "bug", Title: "用固定定义新建", WorkflowID: "hotfix"}, "")
 			must(t, err)
 			if item.WorkflowID != "hotfix" || string(item.Values["priority"]) != `"urgent"` {
 				t.Fatalf("explicit empty selection did not retain the pinned fields and workflows: %+v", item)
@@ -168,7 +168,7 @@ func exerciseProjectTemplateParts(t *testing.T, db *sql.DB, repo *projectfixture
 func exerciseProjectSampleData(t *testing.T, db *sql.DB, repo *projectfixture.World, owner testworld.Actor) {
 	t.Helper()
 	ctx := t.Context()
-	create := func(input configmodel.CreateProjectInput) definitionkit.Project {
+	create := func(input configmodel.CreateProjectInput) definitioncontract.Project {
 		t.Helper()
 		project, err := createDefinitionProject(ctx, repo, owner, input)
 		must(t, err)
@@ -234,7 +234,7 @@ func exerciseProjectSampleData(t *testing.T, db *sql.DB, repo *projectfixture.Wo
 			if len(members) != 1 || members[0].ID != owner.MemberID || len(items) < 5 || len(links) < 2 {
 				t.Fatalf("sample project did not create a useful isolated dataset: records=%d links=%d members=%+v", len(items), len(links), members)
 			}
-			records := make(map[string]workitemkit.Record, len(items))
+			records := make(map[string]workitemcontract.Record, len(items))
 			for _, item := range items {
 				record, err := repo.WorkItems.Record(ctx, workItemActor(owner), project.ID, item.ID)
 				must(t, err)

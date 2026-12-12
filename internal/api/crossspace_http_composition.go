@@ -9,9 +9,9 @@ import (
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 
 	crossspaceapi "ones.local/backend/internal/api/crossspace"
-	"ones.local/backend/internal/authz"
-	"ones.local/backend/internal/crossspacekit"
+	"ones.local/backend/internal/contracts/crossspacecontract"
 	domain "ones.local/backend/internal/domain/crossspace"
+	"ones.local/backend/internal/kernel/authz"
 )
 
 func crossSpaceJSONValidation() crossspaceapi.JSONValidation {
@@ -25,9 +25,9 @@ func newCrossSpaceHTTPHandler(service crossspaceapi.Service) *crossspaceapi.Hand
 	return crossspaceapi.NewHandler(service, crossspaceapi.Hooks{
 		Validation: crossSpaceJSONValidation(),
 		ReadJSON:   readJSONInto,
-		ReadPage: func(ctx kratoshttp.Context, values url.Values, cursorLimit int) (crossspacekit.ReceiptPageQuery, bool) {
+		ReadPage: func(ctx kratoshttp.Context, values url.Values, cursorLimit int) (crossspacecontract.ReceiptPageQuery, bool) {
 			input, ok := readRecordPageValues(ctx, values, cursorLimit)
-			return crossspacekit.ReceiptPageQuery(input), ok
+			return crossspacecontract.ReceiptPageQuery(input), ok
 		},
 		ReadAdjustable:       readAdjustableLinkCandidateQuery,
 		ValidViewSource:      validViewSourceQuery,
@@ -96,107 +96,107 @@ type crossSpaceHTTPService struct {
 	service *domain.Service
 }
 
-func crossSpaceHTTPActor(ctx context.Context, subject authz.Subject, requestID string) crossspacekit.Actor {
+func crossSpaceHTTPActor(ctx context.Context, subject authz.Subject, requestID string) crossspacecontract.Actor {
 	digest, _ := ctx.Value(crossSpaceHTTPProofKey{}).([32]byte)
-	return crossspacekit.Actor{
+	return crossspacecontract.Actor{
 		TenantID: subject.TenantID(), MemberID: subject.MemberID(), RequestID: requestID,
 		AppID: subject.ApplicationID(), InstallationID: subject.InstallationID(), TokenDigest: digest,
 	}
 }
 
-func (s crossSpaceHTTPService) CrossSpaceRelations(ctx context.Context, subject authz.Subject, requestID string, spaceID string) ([]crossspacekit.CrossSpaceRelation, error) {
+func (s crossSpaceHTTPService) CrossSpaceRelations(ctx context.Context, subject authz.Subject, requestID string, spaceID string) ([]crossspacecontract.CrossSpaceRelation, error) {
 	return s.service.CrossSpaceRelations(ctx, crossSpaceHTTPActor(ctx, subject, requestID), spaceID)
 }
 
-func (s crossSpaceHTTPService) CreateCrossSpaceRelation(ctx context.Context, subject authz.Subject, requestID string, spaceID string, input crossspacekit.CreateCrossSpaceRelationInput) (crossspacekit.CrossSpaceRelation, error) {
+func (s crossSpaceHTTPService) CreateCrossSpaceRelation(ctx context.Context, subject authz.Subject, requestID string, spaceID string, input crossspacecontract.CreateCrossSpaceRelationInput) (crossspacecontract.CrossSpaceRelation, error) {
 	return s.service.CreateCrossSpaceRelation(ctx, crossSpaceHTTPActor(ctx, subject, requestID), spaceID, input)
 }
 
-func (s crossSpaceHTTPService) AcceptCrossSpaceRelation(ctx context.Context, subject authz.Subject, requestID string, spaceID, relationID string, expectedRevision int64) (crossspacekit.CrossSpaceRelation, error) {
+func (s crossSpaceHTTPService) AcceptCrossSpaceRelation(ctx context.Context, subject authz.Subject, requestID string, spaceID, relationID string, expectedRevision int64) (crossspacecontract.CrossSpaceRelation, error) {
 	return s.service.AcceptCrossSpaceRelation(ctx, crossSpaceHTTPActor(ctx, subject, requestID), spaceID, relationID, expectedRevision)
 }
 
-func (s crossSpaceHTTPService) RevokeCrossSpaceRelation(ctx context.Context, subject authz.Subject, requestID string, spaceID, relationID string, expectedRevision int64) (crossspacekit.CrossSpaceRelation, error) {
+func (s crossSpaceHTTPService) RevokeCrossSpaceRelation(ctx context.Context, subject authz.Subject, requestID string, spaceID, relationID string, expectedRevision int64) (crossspacecontract.CrossSpaceRelation, error) {
 	return s.service.RevokeCrossSpaceRelation(ctx, crossSpaceHTTPActor(ctx, subject, requestID), spaceID, relationID, expectedRevision)
 }
 
-func (s crossSpaceHTTPService) ListCrossSpaceSync(ctx context.Context, subject authz.Subject, requestID string, spaceID, relationID string) ([]crossspacekit.CrossSpaceSyncDirection, error) {
+func (s crossSpaceHTTPService) ListCrossSpaceSync(ctx context.Context, subject authz.Subject, requestID string, spaceID, relationID string) ([]crossspacecontract.CrossSpaceSyncDirection, error) {
 	return s.service.ListCrossSpaceSync(ctx, crossSpaceHTTPActor(ctx, subject, requestID), spaceID, relationID)
 }
 
-func (s crossSpaceHTTPService) ListCrossSpaceSyncRuns(ctx context.Context, subject authz.Subject, requestID string, spaceID, relationID, direction string, input crossspacekit.ReceiptPageQuery) (crossspacekit.CrossSpaceSyncRunPage, error) {
+func (s crossSpaceHTTPService) ListCrossSpaceSyncRuns(ctx context.Context, subject authz.Subject, requestID string, spaceID, relationID, direction string, input crossspacecontract.ReceiptPageQuery) (crossspacecontract.CrossSpaceSyncRunPage, error) {
 	return s.service.ListCrossSpaceSyncRuns(ctx, crossSpaceHTTPActor(ctx, subject, requestID), spaceID, relationID, direction, input)
 }
 
-func (s crossSpaceHTTPService) ListCrossSpaceFlows(ctx context.Context, subject authz.Subject, requestID string, spaceID, relationID string) ([]crossspacekit.CrossSpaceFlowDirection, error) {
+func (s crossSpaceHTTPService) ListCrossSpaceFlows(ctx context.Context, subject authz.Subject, requestID string, spaceID, relationID string) ([]crossspacecontract.CrossSpaceFlowDirection, error) {
 	return s.service.ListCrossSpaceFlows(ctx, crossSpaceHTTPActor(ctx, subject, requestID), spaceID, relationID)
 }
 
-func (s crossSpaceHTTPService) SetCrossSpaceFlowGrant(ctx context.Context, subject authz.Subject, requestID string, spaceID, relationID, direction string, input crossspacekit.CrossSpaceFlowGrantInput) (crossspacekit.CrossSpaceFlowDirection, error) {
+func (s crossSpaceHTTPService) SetCrossSpaceFlowGrant(ctx context.Context, subject authz.Subject, requestID string, spaceID, relationID, direction string, input crossspacecontract.CrossSpaceFlowGrantInput) (crossspacecontract.CrossSpaceFlowDirection, error) {
 	return s.service.SetCrossSpaceFlowGrant(ctx, crossSpaceHTTPActor(ctx, subject, requestID), spaceID, relationID, direction, input)
 }
 
-func (s crossSpaceHTTPService) SetCrossSpaceFlowRules(ctx context.Context, subject authz.Subject, requestID string, spaceID, relationID, direction string, input crossspacekit.CrossSpaceFlowRulesInput) (crossspacekit.CrossSpaceFlowDirection, error) {
+func (s crossSpaceHTTPService) SetCrossSpaceFlowRules(ctx context.Context, subject authz.Subject, requestID string, spaceID, relationID, direction string, input crossspacecontract.CrossSpaceFlowRulesInput) (crossspacecontract.CrossSpaceFlowDirection, error) {
 	return s.service.SetCrossSpaceFlowRules(ctx, crossSpaceHTTPActor(ctx, subject, requestID), spaceID, relationID, direction, input)
 }
 
-func (s crossSpaceHTTPService) ListCrossSpaceNodeSync(ctx context.Context, subject authz.Subject, requestID string, spaceID, relationID string) ([]crossspacekit.CrossSpaceNodeSyncDirection, error) {
+func (s crossSpaceHTTPService) ListCrossSpaceNodeSync(ctx context.Context, subject authz.Subject, requestID string, spaceID, relationID string) ([]crossspacecontract.CrossSpaceNodeSyncDirection, error) {
 	return s.service.ListCrossSpaceNodeSync(ctx, crossSpaceHTTPActor(ctx, subject, requestID), spaceID, relationID)
 }
 
-func (s crossSpaceHTTPService) SetCrossSpaceNodeSyncGrant(ctx context.Context, subject authz.Subject, requestID string, spaceID, relationID, direction string, input crossspacekit.CrossSpaceNodeSyncGrantInput) (crossspacekit.CrossSpaceNodeSyncDirection, error) {
+func (s crossSpaceHTTPService) SetCrossSpaceNodeSyncGrant(ctx context.Context, subject authz.Subject, requestID string, spaceID, relationID, direction string, input crossspacecontract.CrossSpaceNodeSyncGrantInput) (crossspacecontract.CrossSpaceNodeSyncDirection, error) {
 	return s.service.SetCrossSpaceNodeSyncGrant(ctx, crossSpaceHTTPActor(ctx, subject, requestID), spaceID, relationID, direction, input)
 }
 
-func (s crossSpaceHTTPService) SetCrossSpaceNodeSyncRules(ctx context.Context, subject authz.Subject, requestID string, spaceID, relationID, direction string, input crossspacekit.CrossSpaceNodeSyncRulesInput) (crossspacekit.CrossSpaceNodeSyncDirection, error) {
+func (s crossSpaceHTTPService) SetCrossSpaceNodeSyncRules(ctx context.Context, subject authz.Subject, requestID string, spaceID, relationID, direction string, input crossspacecontract.CrossSpaceNodeSyncRulesInput) (crossspacecontract.CrossSpaceNodeSyncDirection, error) {
 	return s.service.SetCrossSpaceNodeSyncRules(ctx, crossSpaceHTTPActor(ctx, subject, requestID), spaceID, relationID, direction, input)
 }
 
-func (s crossSpaceHTTPService) SetCrossSpaceSyncGrant(ctx context.Context, subject authz.Subject, requestID string, spaceID, relationID, direction string, input crossspacekit.CrossSpaceSyncGrantInput) (crossspacekit.CrossSpaceSyncDirection, error) {
+func (s crossSpaceHTTPService) SetCrossSpaceSyncGrant(ctx context.Context, subject authz.Subject, requestID string, spaceID, relationID, direction string, input crossspacecontract.CrossSpaceSyncGrantInput) (crossspacecontract.CrossSpaceSyncDirection, error) {
 	return s.service.SetCrossSpaceSyncGrant(ctx, crossSpaceHTTPActor(ctx, subject, requestID), spaceID, relationID, direction, input)
 }
 
-func (s crossSpaceHTTPService) SetCrossSpaceSyncRule(ctx context.Context, subject authz.Subject, requestID string, spaceID, relationID, direction string, input crossspacekit.CrossSpaceSyncRuleInput) (crossspacekit.CrossSpaceSyncDirection, error) {
+func (s crossSpaceHTTPService) SetCrossSpaceSyncRule(ctx context.Context, subject authz.Subject, requestID string, spaceID, relationID, direction string, input crossspacecontract.CrossSpaceSyncRuleInput) (crossspacecontract.CrossSpaceSyncDirection, error) {
 	return s.service.SetCrossSpaceSyncRule(ctx, crossSpaceHTTPActor(ctx, subject, requestID), spaceID, relationID, direction, input)
 }
 
-func (s crossSpaceHTTPService) ProjectCrossSpaceFieldBindings(ctx context.Context, subject authz.Subject, requestID string, projectID string) (crossspacekit.ProjectCrossSpaceFieldBindings, error) {
+func (s crossSpaceHTTPService) ProjectCrossSpaceFieldBindings(ctx context.Context, subject authz.Subject, requestID string, projectID string) (crossspacecontract.ProjectCrossSpaceFieldBindings, error) {
 	return s.service.ProjectCrossSpaceFieldBindings(ctx, crossSpaceHTTPActor(ctx, subject, requestID), projectID)
 }
 
-func (s crossSpaceHTTPService) ReplaceProjectCrossSpaceFieldBindings(ctx context.Context, subject authz.Subject, requestID string, projectID string, input crossspacekit.ReplaceProjectCrossSpaceFieldBindingsInput) (crossspacekit.ProjectCrossSpaceFieldBindings, error) {
+func (s crossSpaceHTTPService) ReplaceProjectCrossSpaceFieldBindings(ctx context.Context, subject authz.Subject, requestID string, projectID string, input crossspacecontract.ReplaceProjectCrossSpaceFieldBindingsInput) (crossspacecontract.ProjectCrossSpaceFieldBindings, error) {
 	return s.service.ReplaceProjectCrossSpaceFieldBindings(ctx, crossSpaceHTTPActor(ctx, subject, requestID), projectID, input)
 }
 
-func (s crossSpaceHTTPService) BatchCreateCrossSpaceLinksFromView(ctx context.Context, subject authz.Subject, requestID string, projectID, recordID string, guard crossspacekit.CrossSpaceRelatedViewGuard, targets []crossspacekit.RelatedViewAttachTarget) ([]crossspacekit.CrossSpaceRecordLink, error) {
+func (s crossSpaceHTTPService) BatchCreateCrossSpaceLinksFromView(ctx context.Context, subject authz.Subject, requestID string, projectID, recordID string, guard crossspacecontract.CrossSpaceRelatedViewGuard, targets []crossspacecontract.RelatedViewAttachTarget) ([]crossspacecontract.CrossSpaceRecordLink, error) {
 	return s.service.BatchCreateCrossSpaceLinksFromView(ctx, crossSpaceHTTPActor(ctx, subject, requestID), projectID, recordID, guard, targets)
 }
 
-func (s crossSpaceHTTPService) PreviewCrossSpaceRelatedViewAttach(ctx context.Context, subject authz.Subject, requestID string, projectID, recordID string, guard crossspacekit.CrossSpaceRelatedViewGuard, targets []crossspacekit.RelatedViewAttachTarget) (crossspacekit.RelatedViewAttachPreview, error) {
+func (s crossSpaceHTTPService) PreviewCrossSpaceRelatedViewAttach(ctx context.Context, subject authz.Subject, requestID string, projectID, recordID string, guard crossspacecontract.CrossSpaceRelatedViewGuard, targets []crossspacecontract.RelatedViewAttachTarget) (crossspacecontract.RelatedViewAttachPreview, error) {
 	return s.service.PreviewCrossSpaceRelatedViewAttach(ctx, crossSpaceHTTPActor(ctx, subject, requestID), projectID, recordID, guard, targets)
 }
 
-func (s crossSpaceHTTPService) ConfirmCrossSpaceRelatedViewAttach(ctx context.Context, subject authz.Subject, requestID string, projectID, recordID string, guard crossspacekit.CrossSpaceRelatedViewGuard, targets []crossspacekit.RelatedViewAttachTarget, previewHash string) ([]crossspacekit.CrossSpaceRecordLink, error) {
+func (s crossSpaceHTTPService) ConfirmCrossSpaceRelatedViewAttach(ctx context.Context, subject authz.Subject, requestID string, projectID, recordID string, guard crossspacecontract.CrossSpaceRelatedViewGuard, targets []crossspacecontract.RelatedViewAttachTarget, previewHash string) ([]crossspacecontract.CrossSpaceRecordLink, error) {
 	return s.service.ConfirmCrossSpaceRelatedViewAttach(ctx, crossSpaceHTTPActor(ctx, subject, requestID), projectID, recordID, guard, targets, previewHash)
 }
 
-func (s crossSpaceHTTPService) ListCrossSpaceRecordLinks(ctx context.Context, subject authz.Subject, requestID string, projectID, recordID string, input crossspacekit.CrossSpaceLinkQueryInput) (crossspacekit.CrossSpaceLinkPage, error) {
+func (s crossSpaceHTTPService) ListCrossSpaceRecordLinks(ctx context.Context, subject authz.Subject, requestID string, projectID, recordID string, input crossspacecontract.CrossSpaceLinkQueryInput) (crossspacecontract.CrossSpaceLinkPage, error) {
 	return s.service.ListCrossSpaceRecordLinks(ctx, crossSpaceHTTPActor(ctx, subject, requestID), projectID, recordID, input)
 }
 
-func (s crossSpaceHTTPService) ListCrossSpaceRelatedViewCreateOptions(ctx context.Context, subject authz.Subject, requestID string, projectID, recordID string, input crossspacekit.CrossSpaceLinkQueryInput) (crossspacekit.CrossSpaceRelatedViewCreateOptions, error) {
+func (s crossSpaceHTTPService) ListCrossSpaceRelatedViewCreateOptions(ctx context.Context, subject authz.Subject, requestID string, projectID, recordID string, input crossspacecontract.CrossSpaceLinkQueryInput) (crossspacecontract.CrossSpaceRelatedViewCreateOptions, error) {
 	return s.service.ListCrossSpaceRelatedViewCreateOptions(ctx, crossSpaceHTTPActor(ctx, subject, requestID), projectID, recordID, input)
 }
 
-func (s crossSpaceHTTPService) ListCrossSpaceLinkCandidates(ctx context.Context, subject authz.Subject, requestID string, projectID, recordID string, input crossspacekit.CrossSpaceCandidateQueryInput) (crossspacekit.CrossSpaceCandidatePage, error) {
+func (s crossSpaceHTTPService) ListCrossSpaceLinkCandidates(ctx context.Context, subject authz.Subject, requestID string, projectID, recordID string, input crossspacecontract.CrossSpaceCandidateQueryInput) (crossspacecontract.CrossSpaceCandidatePage, error) {
 	return s.service.ListCrossSpaceLinkCandidates(ctx, crossSpaceHTTPActor(ctx, subject, requestID), projectID, recordID, input)
 }
 
-func (s crossSpaceHTTPService) CrossSpaceFieldCandidates(ctx context.Context, subject authz.Subject, requestID string, projectID, typeID, fieldID string, input crossspacekit.CrossSpaceFieldCandidateQueryInput) (crossspacekit.CrossSpaceCandidatePage, error) {
+func (s crossSpaceHTTPService) CrossSpaceFieldCandidates(ctx context.Context, subject authz.Subject, requestID string, projectID, typeID, fieldID string, input crossspacecontract.CrossSpaceFieldCandidateQueryInput) (crossspacecontract.CrossSpaceCandidatePage, error) {
 	return s.service.CrossSpaceFieldCandidates(ctx, crossSpaceHTTPActor(ctx, subject, requestID), projectID, typeID, fieldID, input)
 }
 
-func (s crossSpaceHTTPService) CreateCrossSpaceRecordLink(ctx context.Context, subject authz.Subject, requestID string, projectID, recordID string, input crossspacekit.CreateCrossSpaceRecordLinkInput) (crossspacekit.CrossSpaceRecordLink, error) {
+func (s crossSpaceHTTPService) CreateCrossSpaceRecordLink(ctx context.Context, subject authz.Subject, requestID string, projectID, recordID string, input crossspacecontract.CreateCrossSpaceRecordLinkInput) (crossspacecontract.CrossSpaceRecordLink, error) {
 	return s.service.CreateCrossSpaceRecordLink(ctx, crossSpaceHTTPActor(ctx, subject, requestID), projectID, recordID, input)
 }
 
@@ -204,6 +204,6 @@ func (s crossSpaceHTTPService) DeleteCrossSpaceRecordLink(ctx context.Context, s
 	return s.service.DeleteCrossSpaceRecordLink(ctx, crossSpaceHTTPActor(ctx, subject, requestID), projectID, recordID, linkID)
 }
 
-func (s crossSpaceHTTPService) DeleteCrossSpaceFieldRecordLink(ctx context.Context, subject authz.Subject, requestID string, projectID, recordID, linkID string, field crossspacekit.CrossSpaceFieldLinkGuard) error {
+func (s crossSpaceHTTPService) DeleteCrossSpaceFieldRecordLink(ctx context.Context, subject authz.Subject, requestID string, projectID, recordID, linkID string, field crossspacecontract.CrossSpaceFieldLinkGuard) error {
 	return s.service.DeleteCrossSpaceFieldRecordLink(ctx, crossSpaceHTTPActor(ctx, subject, requestID), projectID, recordID, linkID, field)
 }

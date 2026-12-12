@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
 	domainreview "ones.local/backend/internal/domain/review"
+	"ones.local/backend/internal/kernel/configmodel"
 )
 
 type recordReviewElementHTTPStore struct {

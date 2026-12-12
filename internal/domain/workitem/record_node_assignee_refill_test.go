@@ -4,8 +4,8 @@ import (
 	"encoding/json"
 	"testing"
 
-	"ones.local/backend/internal/definitionkit/configmodel"
-	"ones.local/backend/internal/workitemkit"
+	"ones.local/backend/internal/contracts/workitemcontract"
+	"ones.local/backend/internal/kernel/configmodel"
 )
 
 func TestNodeAssigneeDefaultInputsChanged(t *testing.T) {
@@ -17,7 +17,7 @@ func TestNodeAssigneeDefaultInputsChanged(t *testing.T) {
 		}},
 		Fallback: &configmodel.NodeAssigneeDefaultSource{RoleIDs: []string{"review"}},
 	}
-	node := configmodel.ProjectWorkflowNode{AssigneeMode: workitemkit.NodeAssigneeModeRoleScope, RoleIDs: []string{"lead", "review", "observer"}, AssigneeDefaults: defaults}
+	node := configmodel.ProjectWorkflowNode{AssigneeMode: workitemcontract.NodeAssigneeModeRoleScope, RoleIDs: []string{"lead", "review", "observer"}, AssigneeDefaults: defaults}
 	before := Record{
 		Values:          map[string]json.RawMessage{"priority": json.RawMessage(`"low"`), "unrelated": json.RawMessage(`true`)},
 		RoleAssignments: map[string][]string{"lead": {"a", "b"}, "review": {"c"}, "observer": {"d"}},
