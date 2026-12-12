@@ -18,7 +18,6 @@ import (
 const (
 	MaxRecordCommentBodyBytes   = domainworkitem.MaxRecordCommentBodyBytes
 	MaxRecordCommentMentions    = domainworkitem.MaxRecordCommentMentions
-	MaxWorkItemAttachmentBytes  = domainworkitem.MaxWorkItemAttachmentBytes
 	MaxRelatedViewAttachTargets = domainworkitem.MaxRelatedViewAttachTargets
 )
 

@@ -71,10 +71,6 @@ func (jobs observedWorkflowJobs) CleanupExpiredMemberSessions(context.Context) (
 	return 0, nil
 }
 
-func (jobs observedWorkflowJobs) CleanupWorkItemAttachments(context.Context) (int64, error) {
-	return 0, nil
-}
-
 func (jobs observedWorkflowJobs) observe(ctx context.Context, name string) (bool, error) {
 	jobs.started <- name
 	<-ctx.Done()
@@ -86,7 +82,7 @@ func TestWorkflowJobsStopJoinsAllWorkers(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	jobs := observedWorkflowJobs{started: make(chan string, 6), stopped: make(chan string, 6)}
-	stop := startWorkflowJobs(ctx, platformconfig.WorkerConfig{ShutdownTimeout: time.Second}, jobs, jobs, jobs, jobs, jobs, jobs, jobs)
+	stop := startWorkflowJobs(ctx, platformconfig.WorkerConfig{ShutdownTimeout: time.Second}, jobs, jobs, jobs, jobs, jobs, jobs)
 	defer stop()
 	started := map[string]bool{}
 	for range 6 {

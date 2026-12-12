@@ -648,3 +648,26 @@ func illegalOpaque(ctx context.Context, tx *sql.Tx, dynamic string) *sql.Row {
 		}
 	})
 }
+
+func TestFileSchemaRetirementRequiresExactOwnerAndConstraint(t *testing.T) {
+	table := archmap.SQLTable{Name: "old_files", Owner: "workitem"}
+	key := archmap.SQLForeignKey{Table: table.Name, Owner: table.Owner, Referenced: "records", OnDelete: "no action"}
+	base := func() archmap.SQLInventory {
+		return archmap.SQLInventory{Tables: []archmap.SQLTable{table}, ForeignKeys: []archmap.SQLForeignKey{key}}
+	}
+	inv := base()
+	delta := activeSchemaRegister{RemovedTables: inv.Tables, RemovedForeignKeys: inv.ForeignKeys}
+	if err := applyStorageSchemaDelta(&inv, delta); err != nil || len(inv.Tables)+len(inv.ForeignKeys) != 0 {
+		t.Fatalf("exact retirement failed: %+v, %v", inv, err)
+	}
+	inv = base()
+	inv.ForeignKeys[0].OnDelete = "cascade"
+	if err := applyStorageSchemaDelta(&inv, delta); err == nil {
+		t.Error("accepted an unregistered referential action")
+	}
+	inv = base()
+	inv.Tables[0].Owner = "planning"
+	if err := applyStorageSchemaDelta(&inv, activeSchemaRegister{RemovedTables: inv.Tables}); err == nil {
+		t.Error("accepted retirement outside the storage owners")
+	}
+}

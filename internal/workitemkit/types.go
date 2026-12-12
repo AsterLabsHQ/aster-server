@@ -13,9 +13,8 @@ import (
 )
 
 const (
-	MaxRecordCommentBodyBytes  = 16000
-	MaxRecordCommentMentions   = 20
-	MaxWorkItemAttachmentBytes = 10 << 20
+	MaxRecordCommentBodyBytes = 16000
+	MaxRecordCommentMentions  = 20
 )
 
 var configIdentifier = validate.ConfigIdentifierPattern
@@ -106,14 +105,12 @@ type FollowedRecordPage struct {
 	NextCursor string           `json:"nextCursor,omitempty"`
 }
 
-// WorkItemAttachment describes an uploaded or attached binary file in a project.
+// WorkItemAttachment describes the immutable bytes mounted in an attachment field.
 type WorkItemAttachment struct {
-	ID          string    `json:"id"`
-	FileName    string    `json:"fileName"`
-	ContentType string    `json:"contentType"`
-	SizeBytes   int64     `json:"sizeBytes"`
-	SHA256      string    `json:"sha256"`
-	ExpiresAt   time.Time `json:"expiresAt"`
+	ID        string `json:"id"`
+	FileName  string `json:"fileName"`
+	SizeBytes int64  `json:"sizeBytes"`
+	SHA256    string `json:"sha256"`
 }
 
 // ProjectRoleDefaultBinding binds one configuration binding key to member IDs.

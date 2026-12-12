@@ -2619,52 +2619,6 @@ CREATE TABLE panorama_workload_view_pins (
     pinned_at timestamp with time zone DEFAULT now() NOT NULL
 );
 
-CREATE TABLE project_attachments (
-    tenant_id text NOT NULL,
-    project_id text NOT NULL,
-    id text NOT NULL,
-    file_name text NOT NULL,
-    size_bytes integer NOT NULL,
-    sha256 bytea NOT NULL,
-    external_file_id text NOT NULL,
-    content_type text NOT NULL,
-    uploader_member_id text,
-    uploader_installation_id text,
-    uploaded_at timestamp with time zone DEFAULT statement_timestamp() NOT NULL,
-    upload_expires_at timestamp with time zone NOT NULL,
-    expires_at timestamp with time zone NOT NULL,
-    confirmed_at timestamp with time zone,
-    detached_at timestamp with time zone,
-    recycle_at timestamp with time zone,
-    record_id uuid,
-    field_id text,
-    CONSTRAINT project_attachments_check1 CHECK ((expires_at > uploaded_at)),
-    CONSTRAINT project_attachments_check2 CHECK (((uploader_member_id IS NULL) <> (uploader_installation_id IS NULL))),
-    CONSTRAINT project_attachments_check3 CHECK (((record_id IS NULL) = (field_id IS NULL))),
-    CONSTRAINT project_attachments_external_file_id_unique UNIQUE (external_file_id),
-    CONSTRAINT project_attachments_external_file_id_check CHECK (external_file_id <> ''),
-    CONSTRAINT project_attachments_content_type_check CHECK (octet_length(content_type) BETWEEN 1 AND 255),
-    CONSTRAINT project_attachments_upload_expiry_check CHECK (
-        upload_expires_at > uploaded_at AND upload_expires_at <= expires_at
-    ),
-    CONSTRAINT project_attachments_confirmation_check CHECK (
-        (record_id IS NULL OR confirmed_at IS NOT NULL) AND
-        (confirmed_at IS NULL OR confirmed_at BETWEEN uploaded_at AND upload_expires_at)
-    ),
-    CONSTRAINT project_attachments_detach_check CHECK (
-        detached_at IS NULL OR (record_id IS NOT NULL AND detached_at >= confirmed_at)
-    ),
-    CONSTRAINT project_attachments_recycle_check CHECK (
-        (recycle_at IS NOT NULL) = (record_id IS NULL OR detached_at IS NOT NULL) AND
-        (recycle_at IS NULL OR (recycle_at >= upload_expires_at AND
-            (detached_at IS NULL OR recycle_at >= detached_at)))
-    ),
-    CONSTRAINT project_attachments_field_id_check CHECK ((field_id ~ '^[A-Za-z0-9_.-]{1,128}$'::text)),
-    CONSTRAINT project_attachments_file_name_check CHECK (((octet_length(file_name) >= 1) AND (octet_length(file_name) <= 255) AND (btrim(file_name) <> ALL (ARRAY[''::text, '.'::text, '..'::text])) AND (strpos(file_name, '/'::text) = 0) AND (strpos(file_name, chr(92)) = 0))),
-    CONSTRAINT project_attachments_sha256_check CHECK ((octet_length(sha256) = 32)),
-    CONSTRAINT project_attachments_size_bytes_check CHECK (((size_bytes >= 1) AND (size_bytes <= 10485760)))
-);
-
 CREATE TABLE project_config_revisions (
     tenant_id text NOT NULL,
     project_id text NOT NULL,
@@ -4390,9 +4344,6 @@ ALTER TABLE ONLY panorama_views
 ALTER TABLE ONLY panorama_workload_view_pins
     ADD CONSTRAINT panorama_workload_view_pins_pkey PRIMARY KEY (tenant_id, member_id, view_id);
 
-ALTER TABLE ONLY project_attachments
-    ADD CONSTRAINT project_attachments_pkey PRIMARY KEY (tenant_id, project_id, id);
-
 ALTER TABLE ONLY project_config_revisions
     ADD CONSTRAINT project_config_revisions_pkey PRIMARY KEY (tenant_id, project_id, revision);
 
@@ -4897,10 +4848,6 @@ CREATE INDEX panorama_views_by_owner ON panorama_views USING btree (tenant_id, c
 CREATE INDEX panorama_views_by_space ON panorama_views USING btree (tenant_id, space_id) WHERE (visibility = 'shared'::text);
 
 CREATE INDEX panorama_workload_view_pins_by_view ON panorama_workload_view_pins USING btree (tenant_id, view_id);
-
-CREATE INDEX project_attachments_active_binding ON project_attachments USING btree (tenant_id, project_id, record_id, field_id) WHERE record_id IS NOT NULL AND detached_at IS NULL;
-
-CREATE INDEX project_attachments_recycle_due ON project_attachments USING btree (recycle_at, tenant_id, project_id, id) WHERE recycle_at IS NOT NULL;
 
 CREATE INDEX project_configuration_audit_by_member ON audit_events USING btree (tenant_id, project_id, actor_member_id, occurred_at DESC, id DESC) WHERE ((actor_member_id IS NOT NULL) AND project_configuration_audit_allows(event_type, resource_type));
 
@@ -5495,18 +5442,6 @@ ALTER TABLE ONLY panorama_workload_view_pins
 
 ALTER TABLE ONLY tenant_permission_groups
     ADD CONSTRAINT permission_group_space_fk FOREIGN KEY (tenant_id, space_id) REFERENCES spaces(tenant_id, id);
-
-ALTER TABLE ONLY project_attachments
-    ADD CONSTRAINT project_attachments_tenant_id_project_id_fkey FOREIGN KEY (tenant_id, project_id) REFERENCES projects(tenant_id, id);
-
-ALTER TABLE ONLY project_attachments
-    ADD CONSTRAINT project_attachments_tenant_id_project_id_record_id_fkey FOREIGN KEY (tenant_id, project_id, record_id) REFERENCES records(tenant_id, project_id, id);
-
-ALTER TABLE ONLY project_attachments
-    ADD CONSTRAINT project_attachments_tenant_id_uploader_installation_id_fkey FOREIGN KEY (tenant_id, uploader_installation_id) REFERENCES application_installations(tenant_id, id);
-
-ALTER TABLE ONLY project_attachments
-    ADD CONSTRAINT project_attachments_tenant_id_uploader_member_id_fkey FOREIGN KEY (tenant_id, uploader_member_id) REFERENCES tenant_members(tenant_id, id);
 
 ALTER TABLE ONLY project_config_revisions
     ADD CONSTRAINT project_config_revisions_tenant_id_project_id_fkey FOREIGN KEY (tenant_id, project_id) REFERENCES projects(tenant_id, id);
@@ -6977,3 +6912,68 @@ CREATE TRIGGER platform_admin_scope BEFORE INSERT OR UPDATE OF user_id ON platfo
     FOR EACH ROW EXECUTE FUNCTION require_personal_account();
 CREATE TRIGGER account_session_scope BEFORE INSERT OR UPDATE OF user_id ON account_sessions
     FOR EACH ROW EXECUTE FUNCTION require_personal_account();
+
+CREATE TABLE file_quotas (
+  tenant_id text NOT NULL, project_id text NOT NULL,
+  reserved_bytes bigint NOT NULL DEFAULT 0, used_bytes bigint NOT NULL DEFAULT 0,
+  derived_bytes bigint NOT NULL DEFAULT 0,
+  PRIMARY KEY (tenant_id,project_id),
+  FOREIGN KEY (tenant_id,project_id) REFERENCES projects(tenant_id,id),
+  CHECK (reserved_bytes>=0 AND used_bytes>=0),
+  CHECK (derived_bytes>=0)
+);
+
+CREATE TABLE file_uploads (
+  tenant_id text NOT NULL, project_id text NOT NULL, id uuid NOT NULL,
+  member_id text, installation_id text, authorization_id bigint,
+  idempotency_key text NOT NULL CHECK (length(idempotency_key) BETWEEN 1 AND 128),
+  UNIQUE NULLS NOT DISTINCT (tenant_id,project_id,member_id,installation_id,authorization_id,idempotency_key),
+  original_name text NOT NULL CHECK (octet_length(original_name) BETWEEN 1 AND 255),
+  object_key text NOT NULL UNIQUE, mpu_id text,
+  size_bytes bigint NOT NULL CHECK (size_bytes>0),
+  sha256 bytea NOT NULL CHECK (octet_length(sha256)=32),
+  part_bytes integer NOT NULL DEFAULT 16777216 CHECK (part_bytes BETWEEN 5242880 AND 1073741824),
+  part_hashes jsonb NOT NULL DEFAULT '{}' CHECK (jsonb_typeof(part_hashes)='object'),
+  sealed_parts jsonb CHECK (jsonb_typeof(sealed_parts)='array'),
+  state text NOT NULL CHECK (state IN ('opening','uploading','sealing','verifying',
+    'verified','committed','discarding','discarded')),
+  charge text NOT NULL DEFAULT 'reserved' CHECK (charge IN ('reserved','used','released')),
+  revision bigint NOT NULL DEFAULT 1 CHECK (revision>0), failure_code text,
+  created_at timestamptz NOT NULL DEFAULT now(), expires_at timestamptz NOT NULL,
+  verified_at timestamptz, delete_after timestamptz, released_at timestamptz,
+  cleanup_derived_bytes bigint NOT NULL DEFAULT 0 CHECK (cleanup_derived_bytes>=0),
+  PRIMARY KEY (tenant_id,project_id,id),
+  FOREIGN KEY (tenant_id,project_id) REFERENCES file_quotas(tenant_id,project_id),
+  FOREIGN KEY (tenant_id,member_id) REFERENCES tenant_members(tenant_id,id),
+  FOREIGN KEY (tenant_id,installation_id) REFERENCES application_installations(tenant_id,id),
+  CHECK ((member_id IS NULL)<>(installation_id IS NULL)),
+  CHECK ((installation_id IS NULL)=(authorization_id IS NULL)),
+  CHECK (expires_at>created_at AND expires_at<=created_at+interval '24 hours'),
+  CHECK (state NOT IN ('uploading','sealing') OR mpu_id IS NOT NULL),
+  CHECK (state NOT IN ('sealing','verifying') OR sealed_parts IS NOT NULL),
+  CHECK (state NOT IN ('verified','committed') OR verified_at IS NOT NULL),
+  CHECK (state NOT IN ('discarding','discarded') OR delete_after IS NOT NULL),
+  CHECK ((state='discarded')=(charge='released') AND (charge='released')=(released_at IS NOT NULL)),
+  CHECK (state IN ('discarding','discarded') OR (state='committed')=(charge='used'))
+);
+CREATE INDEX file_uploads_pending ON file_uploads(state,expires_at,id)
+  WHERE state NOT IN ('committed','discarded');
+CREATE INDEX file_uploads_gc ON file_uploads(delete_after,id) WHERE state='discarding';
+
+CREATE TABLE file_objects (
+  tenant_id text NOT NULL, project_id text NOT NULL, id uuid NOT NULL,
+  use_kind text NOT NULL CHECK (use_kind='attachment'),
+  created_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (tenant_id,project_id,id), UNIQUE (tenant_id,project_id,id,use_kind),
+  FOREIGN KEY (tenant_id,project_id,id) REFERENCES file_uploads(tenant_id,project_id,id)
+);
+
+CREATE TABLE record_file_bindings (
+  tenant_id text NOT NULL, project_id text NOT NULL, record_id uuid NOT NULL, field_id text NOT NULL,
+  file_id uuid NOT NULL, use_kind text NOT NULL DEFAULT 'attachment' CHECK (use_kind='attachment'),
+  PRIMARY KEY (tenant_id,project_id,file_id),
+  FOREIGN KEY (tenant_id,project_id,record_id) REFERENCES records(tenant_id,project_id,id),
+  FOREIGN KEY (tenant_id,project_id,file_id,use_kind)
+    REFERENCES file_objects(tenant_id,project_id,id,use_kind)
+);
+CREATE INDEX record_files_by_field ON record_file_bindings(tenant_id,project_id,record_id,field_id);

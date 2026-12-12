@@ -17,8 +17,7 @@ type AttachmentClaimInput struct {
 	InstallationID string
 }
 
-// AttachmentClaimWriter executes transaction-bound project_attachments claim
-// mutations owned by the workitem domain inside the caller's *sql.Tx.
+// AttachmentClaimWriter replaces record_file_bindings in the record's write transaction.
 type AttachmentClaimWriter interface {
 	ClaimRecordAttachments(ctx context.Context, tx *sql.Tx, input AttachmentClaimInput) error
 }

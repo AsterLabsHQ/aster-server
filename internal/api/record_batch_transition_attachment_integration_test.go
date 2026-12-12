@@ -21,7 +21,8 @@ import (
 func TestRecordBatchTransitionAttachmentClaimsOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := pgfixture.Open(t, ctx)
-	world := projectfixture.New(db, domainworkitem.WithFileStore(attachmentfixture.Open(t, nil)))
+	store := attachmentfixture.Open(t, nil)
+	world := projectfixture.New(db, domainworkitem.WithFileStore(store))
 	owner := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID}
 	qa := testworld.Actor{TenantID: owner.TenantID, MemberID: "zhou"}
 	space, err := world.Definition.CreateSpace(ctx, definitionActorForAPITest(t, owner), "批量流转附件表单空间")
@@ -47,10 +48,10 @@ func TestRecordBatchTransitionAttachmentClaimsOnPostgres(t *testing.T) {
 	const field = "evidence"
 	const status = "closed"
 	leftBody, rightBody := []byte("左侧验证材料"), []byte("右侧验证材料")
-	leftFile := uploadAPITestAttachment(t, world, qa, project.ID, "left.txt", leftBody)
-	differentUploader := uploadAPITestAttachment(t, world, owner, project.ID, "owner.txt", []byte("另一上传人"))
-	expiresBeforeApply := uploadAPITestAttachment(t, world, qa, project.ID, "stale.txt", rightBody)
-	validRight := uploadAPITestAttachment(t, world, qa, project.ID, "right.txt", rightBody)
+	leftFile := uploadAPITestAttachment(t, db, store, world, qa, project.ID, "left.txt", leftBody)
+	differentUploader := uploadAPITestAttachment(t, db, store, world, owner, project.ID, "owner.txt", []byte("另一上传人"))
+	expiresBeforeApply := uploadAPITestAttachment(t, db, store, world, qa, project.ID, "stale.txt", rightBody)
+	validRight := uploadAPITestAttachment(t, db, store, world, qa, project.ID, "right.txt", rightBody)
 	input := func(leftAttachment, rightAttachment string) domainworkitem.RecordBatchTransitionInput {
 		t.Helper()
 		return domainworkitem.RecordBatchTransitionInput{ExpectedConfigRevision: config.Revision, Items: []domainworkitem.RecordBatchTransitionItem{
@@ -62,7 +63,7 @@ func TestRecordBatchTransitionAttachmentClaimsOnPostgres(t *testing.T) {
 		t.Helper()
 		var claims, changes int
 		must(t, db.QueryRowContext(ctx, `SELECT
-			(SELECT count(*) FROM project_attachments WHERE (tenant_id,project_id)=($1,$2) AND record_id IS NOT NULL),
+			(SELECT count(*) FROM record_file_bindings WHERE (tenant_id,project_id)=($1,$2)),
 			(SELECT count(*) FROM event_outbox WHERE (tenant_id,project_id)=($1,$2) AND event_type='work_item.status_changed')`,
 			owner.TenantID, project.ID).Scan(&claims, &changes))
 		if claims != 0 || changes != 0 {
@@ -93,10 +94,8 @@ func TestRecordBatchTransitionAttachmentClaimsOnPostgres(t *testing.T) {
 		t.Fatalf("independent per-row files did not pass preflight: %+v", preview)
 	}
 	assertUnchanged()
-	_, err = db.ExecContext(ctx, `UPDATE project_attachments
-		SET uploaded_at=statement_timestamp()-interval '25 hours', upload_expires_at=statement_timestamp()-interval '24 hours',
-			confirmed_at=statement_timestamp()-interval '25 hours', expires_at=statement_timestamp()-interval '1 hour',
-			recycle_at=statement_timestamp()-interval '1 hour'
+	_, err = db.ExecContext(ctx, `UPDATE file_uploads
+		SET created_at=statement_timestamp()-interval '25 hours', expires_at=statement_timestamp()-interval '1 hour'
 		WHERE (tenant_id,project_id,id)=($1,$2,$3)`, owner.TenantID, project.ID, expiresBeforeApply.ID)
 	must(t, err)
 	stale.PreviewHash, stale.IdempotencyKey = preview.PreviewHash, "expired-batch-attachment"

@@ -20,6 +20,8 @@ HTTP credentials control entry to the handler. Domain policies control which obj
 | deliverable | read | node_attempt | member, installation | work_items:read | Current readable work item and deliverable endpoints, plus conclusion policy | current or retained | omitted | — |
 | event_feed | read | event_subscription | member, installation | events:read | Tenant and direct project administrator or current installation grant. Project the authorized event audience and both link endpoints | retention and grant generation | omitted | — |
 | event_subscription | manage | project | member, installation | events:manage | Both tenant and direct project administrator roles, or the owning installation with a current grant | active grant generation | concealed | — |
+| file_upload | create | project | member, installation | work_items:write | Current project write access and configured file and project limits | reserved for 24 hours | forbidden | Recheck project access on each single or batch item replay |
+| file_upload | manage | project | member, installation | work_items:write | Project write access and original member or installation with unchanged project grant | inspect, sign parts, complete or cancel | concealed | — |
 | follower | list_personal | tenant | member | — | An active member reads their own follows under current project and work item access | active or eligible archived | omitted | — |
 | follower | read | work_item | member | — | Current readable work item and active eligible followers | retained | omitted | — |
 | follower | write | work_item | member | — | Self, or authorized administrator acting for an eligible reader | active | forbidden | — |
@@ -113,7 +115,6 @@ HTTP credentials control entry to the handler. Domain policies control which obj
 | work_item | transition | project | member, installation | work_items:write | Row is readable and actor may perform the current transition | active, current flow revision | forbidden | Use live state, fixed workflow and proposed payload; automatic archive requires live tenant administration and direct project administration |
 | work_item | update | project | member, installation | work_items:read + work_items:write | Current read and write access, action and exact patch policy | active | forbidden | Recheck locked record and evaluate the proposed state |
 | work_item_attachment | download | work_item_field | member, installation | work_items:read | Readable active row, readable field and actual file reference | mounted | concealed | — |
-| work_item_attachment | upload | project | member, installation | work_items:write | Current project write access and the shared 250 MiB project attachment quota | staged for 24 hours | forbidden | — |
 | work_item_field | read | work_item | member, installation | work_items:read | Current, historical or pinned field policy with current group and role facts | current, retained or flow pinned | omitted | — |
 | work_item_field | write | work_item | member, installation | work_items:write | Field is readable and field write policy permits this patch | current or flow pinned | forbidden | Pinned field restrictions compose with current restrictions |
 | work_item_history | read | work_item | member | — | Current readability of row, fields and related endpoints | retained | omitted | — |
@@ -229,8 +230,6 @@ Only entries marked `member-token (human or agent)` accept agent member tokens. 
 | GET | `/open/v1/projects/recycle-bin` | member-only | member-session, member-token (human or agent) | — |
 | POST | `/open/v1/projects/recycle-bin/{projectId}:restore` | member-only | member-session, member-token | — |
 | DELETE | `/open/v1/projects/{projectId}` | member-only | member-session, member-token | — |
-| POST | `/open/v1/projects/{projectId}/attachments` | installation | member-session, member-token, installation-token | work_items:write |
-| POST | `/open/v1/projects/{projectId}/attachments/{attachmentId}:confirm` | installation | member-session, member-token, installation-token | work_items:write |
 | GET | `/open/v1/projects/{projectId}/automation-executors` | member-only | member-session, member-token (human or agent) | — |
 | GET | `/open/v1/projects/{projectId}/automation-rules` | member-only | member-session, member-token (human or agent) | — |
 | DELETE | `/open/v1/projects/{projectId}/automation-rules/{ruleId}` | member-only | member-session, member-token | — |
@@ -263,6 +262,12 @@ Only entries marked `member-token (human or agent)` accept agent member tokens. 
 | GET | `/open/v1/projects/{projectId}/definition-releases/{definitionRevision}/workflow-upgrade` | member-only | member-session, member-token (human or agent) | — |
 | POST | `/open/v1/projects/{projectId}/definition-releases/{definitionRevision}:restore-draft` | member-only | member-session, member-token | — |
 | POST | `/open/v1/projects/{projectId}/definition-releases:compare` | member-only | member-session, member-token | — |
+| POST | `/open/v1/projects/{projectId}/file-uploads` | installation | member-session, member-token, installation-token | work_items:write |
+| DELETE | `/open/v1/projects/{projectId}/file-uploads/{uploadId}` | installation | member-session, member-token, installation-token | work_items:write |
+| GET | `/open/v1/projects/{projectId}/file-uploads/{uploadId}` | installation | member-session, member-token, installation-token | work_items:write |
+| POST | `/open/v1/projects/{projectId}/file-uploads/{uploadId}:complete` | installation | member-session, member-token, installation-token | work_items:write |
+| POST | `/open/v1/projects/{projectId}/file-uploads/{uploadId}:sign-parts` | installation | member-session, member-token, installation-token | work_items:write |
+| POST | `/open/v1/projects/{projectId}/file-uploads:batch` | installation | member-session, member-token, installation-token | work_items:write |
 | GET | `/open/v1/projects/{projectId}/lifecycle` | member-only | member-session, member-token (human or agent) | — |
 | POST | `/open/v1/projects/{projectId}/links` | installation | member-session, member-token, installation-token | work_items:write |
 | DELETE | `/open/v1/projects/{projectId}/links/{relationId}/{sourceId}/{targetId}` | installation | member-session, member-token, installation-token | work_items:write |
@@ -554,6 +559,7 @@ Only entries marked `member-token (human or agent)` accept agent member tokens. 
 | `ones rebuild-event-projection` | operator | Runtime database role. Rebuild internal activity projections from previously published event rows. |
 | `ones relay-events` | worker | Runtime database role and Kafka produce authority over the configured internal topic. |
 | `ones run-automation` | worker | Runtime database role. Run event, deadline, recurring deadline, dwell, collection and metric digest work under current installation and publisher authority. |
+| `ones run-file-jobs` | worker | Runtime database role and private object storage. Process authorized multipart sessions, verify content hashes and reclaim unbound files under fenced leases. |
 | `ones run-workflow-jobs` | worker | Runtime database role. Reconcile cross-project plans, cross-space synchronization, workflow upgrades, type reuse, record imports and member node submissions from queue coordinates. |
 | `ones search-reindex` | operator | Runtime database role with search-document writes. Rebuild all sources or the named project. |
 | `ones seed-demo` | operator | Development database owner or equivalent write role. |
@@ -568,7 +574,6 @@ Only entries marked `member-token (human or agent)` accept agent member tokens. 
 | --- | --- |
 | `CleanupExpiredMemberSessions` | Delete only expired member sessions using a bounded maintenance batch |
 | `CleanupExpiredRecordImports` | Release expired imports and remove expired preview payloads using a bounded maintenance batch |
-| `CleanupWorkItemAttachments` | Recycle expired unbound or detached attachment objects in bounded batches |
 | `RunNextCrossProjectNodeStart` | Reconcile plan work against current cross-project scheduling authority |
 | `RunNextCrossSpaceSync` | Run approved cross-space synchronization against current grants and queue proof |
 | `RunNextProjectWorkflowUpgrade` | Apply eligible published workflow upgrades using current project state |

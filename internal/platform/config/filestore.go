@@ -7,14 +7,9 @@ import (
 	"strings"
 )
 
-const LocalFileStorePath = "/internal/filestore/"
-
-// FileStoreConfig selects the backend for directly uploaded work item attachments.
+// FileStoreConfig selects private S3-compatible multipart storage.
 type FileStoreConfig struct {
 	Driver            string
-	LocalDirectory    string
-	LocalBaseURL      string
-	LocalSigningKey   SecretBytes
 	S3Region          string
 	S3Bucket          string
 	S3Endpoint        string
@@ -30,25 +25,10 @@ func loadFileStoreConfig(cfg *FileStoreConfig, getenv func(string) string, addIs
 	switch cfg.Driver {
 	case "":
 		return
-	case "local":
-		cfg.LocalDirectory = strings.TrimSpace(getenv("ONES_FILESTORE_LOCAL_DIRECTORY"))
-		cfg.LocalBaseURL = strings.TrimSpace(getenv("ONES_FILESTORE_LOCAL_BASE_URL"))
-		if cfg.LocalDirectory == "" {
-			addIssue("ONES_FILESTORE_LOCAL_DIRECTORY", "a filestore directory is required for the local driver")
-		}
-		if endpoint := fileStoreEndpoint(cfg.LocalBaseURL, false); endpoint == nil || endpoint.Path != LocalFileStorePath {
-			addIssue("ONES_FILESTORE_LOCAL_BASE_URL", "use an absolute HTTPS URL ending in /internal/filestore/ or HTTP on loopback")
-		}
-		key, err := ParseWebhookSigningKey(getenv("ONES_FILESTORE_LOCAL_SIGNING_KEY"))
-		if err != nil || len(key) == 0 {
-			addIssue("ONES_FILESTORE_LOCAL_SIGNING_KEY", "a base64 encoded 32-byte key is required for the local driver")
-		} else {
-			cfg.LocalSigningKey = NewSecretBytes(key)
-		}
 	case "s3":
 		loadS3FileStoreConfig(cfg, getenv, addIssue)
 	default:
-		addIssue("ONES_FILESTORE_DRIVER", "ONES_FILESTORE_DRIVER must be local, s3 or unset")
+		addIssue("ONES_FILESTORE_DRIVER", "ONES_FILESTORE_DRIVER must be s3 or unset")
 	}
 }
 

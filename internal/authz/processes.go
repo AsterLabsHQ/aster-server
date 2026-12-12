@@ -17,6 +17,7 @@ const (
 
 var processEntries = []ProcessEntry{
 	{"serve", serviceProcess, "Runtime database role and HTTP credential registry. Inline workflow workers are optional."},
+	{"run-file-jobs", workerProcess, "Runtime database role and private object storage. Process authorized multipart sessions, verify content hashes and reclaim unbound files under fenced leases."},
 	{"run-workflow-jobs", workerProcess, "Runtime database role. Reconcile cross-project plans, cross-space synchronization, workflow upgrades, type reuse, record imports and member node submissions from queue coordinates."},
 	{"run-automation", workerProcess, "Runtime database role. Run event, deadline, recurring deadline, dwell, collection and metric digest work under current installation and publisher authority."},
 	{"deliver-events", workerProcess, "Runtime database role and signing key. Recheck webhook subscription and channel audience at delivery."},
@@ -52,7 +53,6 @@ func WorkflowWorkerEntries() []WorkflowWorkerEntry {
 	return []WorkflowWorkerEntry{
 		{"CleanupExpiredMemberSessions", "Delete only expired member sessions using a bounded maintenance batch"},
 		{"CleanupExpiredRecordImports", "Release expired imports and remove expired preview payloads using a bounded maintenance batch"},
-		{"CleanupWorkItemAttachments", "Recycle expired unbound or detached attachment objects in bounded batches"},
 		{"RunNextCrossProjectNodeStart", "Reconcile plan work against current cross-project scheduling authority"},
 		{"RunNextCrossSpaceSync", "Run approved cross-space synchronization against current grants and queue proof"},
 		{"RunNextProjectWorkflowUpgrade", "Apply eligible published workflow upgrades using current project state"},

@@ -1,6 +1,6 @@
 # SQL 显式锁位点索引
 
-当前源码和建库基线共找到 220 处显式行锁、表锁和 advisory lock。索引由 `cmd/archmap` 生成。事务边界和锁序解释见 [锁序与游标地图](lock-and-cursor-map.md)。
+当前源码和建库基线共找到 222 处显式行锁、表锁和 advisory lock。索引由 `cmd/archmap` 生成。事务边界和锁序解释见 [锁序与游标地图](lock-and-cursor-map.md)。
 
 | 源码 | 函数或常量 | 锁语句片段 |
 |---|---|---|
@@ -186,8 +186,7 @@
 | [internal/domain/workitem/access.go:251](../../internal/domain/workitem/access.go#L251) | `applicationProjectRevisionWithLock` | `FOR SHARE OF grant_role` |
 | [internal/domain/workitem/access.go:460](../../internal/domain/workitem/access.go#L460) | `lockOrdinaryRecordWrite` | `FOR NO KEY UPDATE OF r` |
 | [internal/domain/workitem/access.go:541](../../internal/domain/workitem/access.go#L541) | `lockRecordVisibilityGroups` | `FOR SHARE OF g` |
-| [internal/domain/workitem/attachment_cleanup.go:34](../../internal/domain/workitem/attachment_cleanup.go#L34) | `CleanupWorkItemAttachments` | `FOR UPDATE SKIP LOCKED` |
-| [internal/domain/workitem/attachments.go:43](../../internal/domain/workitem/attachments.go#L43) | `lockStagedRecordAttachments` | `FOR UPDATE` |
+| [internal/domain/workitem/attachments.go:30](../../internal/domain/workitem/attachments.go#L30) | `fileGrantID` | `FOR SHARE` |
 | [internal/domain/workitem/automation_worker_access.go:58](../../internal/domain/workitem/automation_worker_access.go#L58) | `lockSharedAutomationWorkerSource` | `FOR SHARE OF r` |
 | [internal/domain/workitem/cross_space_link_write_access.go:96](../../internal/domain/workitem/cross_space_link_write_access.go#L96) | `lockCrossSpaceLinkWriteProjects` | `FOR UPDATE OF p` |
 | [internal/domain/workitem/history.go:739](../../internal/domain/workitem/history.go#L739) | `resolveBusinessLineNodeGrant` | `FOR SHARE OF directory` |
@@ -214,6 +213,9 @@
 | [internal/eventkit/relay.go:34](../../internal/eventkit/relay.go#L34) | `LeaseEventRelay` | `FOR UPDATE OF q SKIP LOCKED` |
 | [internal/planningkit/schedule_graph_lock.go:12](../../internal/planningkit/schedule_graph_lock.go#L12) | `ScheduleGraphReadLockSQL` | `pg_advisory_xact_lock_shared(key) FROM keys ORDER BY key` |
 | [internal/planningkit/schedule_graph_lock.go:17](../../internal/planningkit/schedule_graph_lock.go#L17) | `ScheduleGraphWriteLockSQL` | `pg_advisory_xact_lock(key) FROM keys ORDER BY key` |
+| [internal/platform/files/bindings.go:24](../../internal/platform/files/bindings.go#L24) | `LockQuotaTx` | `FOR UPDATE` |
+| [internal/platform/files/client.go:235](../../internal/platform/files/client.go#L235) | `load` | `FOR UPDATE` |
+| [internal/platform/files/worker.go:101](../../internal/platform/files/worker.go#L101) | `run` | `FOR UPDATE` |
 | [internal/platform/jobs/delivery.go:26](../../internal/platform/jobs/delivery.go#L26) | `TryLockDeliveryTenantTx` | `pg_try_advisory_xact_lock(hashtextextended(` |
 | [internal/platform/jobs/store.go:185](../../internal/platform/jobs/store.go#L185) | `lockedLease` | `FOR UPDATE` |
 | [internal/platform/schema/migrate.go:40](../../internal/platform/schema/migrate.go#L40) | `Migrate` | `pg_advisory_xact_lock(49464612282)` |
@@ -249,7 +251,7 @@
 | [internal/domain/workitem/link_query.go:238](../../internal/domain/workitem/link_query.go#L238) | `decodeRecordLinkCursor` |
 | [internal/domain/workitem/related_view_read.go:278](../../internal/domain/workitem/related_view_read.go#L278) | `decodeDetailRelatedPosition` |
 | [internal/domain/workitem/related_view_read.go:616](../../internal/domain/workitem/related_view_read.go#L616) | `decodeRelatedViewOperationCursor` |
-| [internal/domain/workitem/service.go:429](../../internal/domain/workitem/service.go#L429) | `decodeRecordHistoryPosition` |
+| [internal/domain/workitem/service.go:435](../../internal/domain/workitem/service.go#L435) | `decodeRecordHistoryPosition` |
 | [internal/query/metrics/drilldown_sql.go:36](../../internal/query/metrics/drilldown_sql.go#L36) | `encodeMetricCursor` |
 | [internal/query/metrics/drilldown_sql.go:41](../../internal/query/metrics/drilldown_sql.go#L41) | `decodeMetricOperationCursor` |
 | [internal/query/panorama/view_operations.go:824](../../internal/query/panorama/view_operations.go#L824) | `encodePanoramaOperationCursor` |

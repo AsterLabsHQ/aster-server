@@ -177,9 +177,11 @@ jobs:
           pwsh -NoProfile -File scripts/task.ps1 -Task check-schema -BackendDir . `
             -DatabaseUrl "postgres://ones:ones_ci_password@127.0.0.1:5432/ones_test?sslmode=disable"
 
-      - name: MinIO signed attachment upload and download contract
+      - name: MinIO multipart contract and PostgreSQL attachment lifecycle
         shell: bash
         env:
+          ONES_TEST_DATABASE_URL: postgres://ones:ones_ci_password@127.0.0.1:5432/ones_test?sslmode=disable
+          ONES_TEST_DB_MODE: template
           ONES_FILESTORE_TEST_S3_ENDPOINT: http://127.0.0.1:9000
           ONES_FILESTORE_TEST_S3_ACCESS_KEY: ones_ci_minio
           ONES_FILESTORE_TEST_S3_SECRET_KEY: ones_ci_minio_password
@@ -201,6 +203,7 @@ jobs:
             exit 1
           fi
           go test -mod=readonly -tags minio -count=1 -run '^TestMinIOAttachmentContract$' -v ./internal/platform/filestore
+          go test -mod=readonly -tags minio -count=1 -run '^TestMultipartRecordOnPostgresAndMinIO$' -v ./internal/api
 
       - name: Full PostgreSQL regression with exact skip guard (exclusive template-filecopy)
         shell: pwsh

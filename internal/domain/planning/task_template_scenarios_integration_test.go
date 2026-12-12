@@ -18,14 +18,15 @@ func TestPlanningTaskTemplateScenariosOnPostgres(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
 	defer cancel()
 	conn := pgfixture.Open(t, ctx)
-	world := projectfixture.New(conn, attachmentfixture.WorkItemOption(t))
+	store := attachmentfixture.Open(t, nil)
+	world := projectfixture.New(conn, store.WorkItemOption())
 	actor := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID, RequestID: "integration"}
 
 	t.Run("task template inheritance and atomic application", func(t *testing.T) {
 		exerciseTaskTemplates(t, conn, world, actor)
 	})
 	t.Run("task template defaults and runtime inputs", func(t *testing.T) {
-		exerciseTaskTemplateDefaults(t, conn, world, actor)
+		exerciseTaskTemplateDefaults(t, conn, world, store, actor)
 	})
 	t.Run("conditional task template selection and authorization", func(t *testing.T) {
 		exerciseTaskTemplateCreateConditions(t, conn, world, actor)

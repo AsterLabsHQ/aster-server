@@ -290,7 +290,8 @@ func TestRecordBatchNodeActionOnPostgres(t *testing.T) {
 func TestRecordBatchNodeAttachmentClaimsOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := pgfixture.Open(t, ctx)
-	world := projectfixture.New(db, domainworkitem.WithFileStore(attachmentfixture.Open(t, nil)))
+	store := attachmentfixture.Open(t, nil)
+	world := projectfixture.New(db, domainworkitem.WithFileStore(store))
 	owner := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID}
 	space, err := world.Definition.CreateSpace(ctx, definitionActorForAPITest(t, owner), "批量节点附件验收")
 	must(t, err)
@@ -323,9 +324,9 @@ func TestRecordBatchNodeAttachmentClaimsOnPostgres(t *testing.T) {
 		must(t, err)
 	}
 	leftBody, rightBody := []byte("第一份交付材料"), []byte("第二份交付材料")
-	leftFile := uploadAPITestAttachment(t, world, owner, project.ID, "a.txt", leftBody)
-	staleFile := uploadAPITestAttachment(t, world, owner, project.ID, "b.txt", rightBody)
-	rightFile := uploadAPITestAttachment(t, world, owner, project.ID, "c.txt", rightBody)
+	leftFile := uploadAPITestAttachment(t, db, store, world, owner, project.ID, "a.txt", leftBody)
+	staleFile := uploadAPITestAttachment(t, db, store, world, owner, project.ID, "b.txt", rightBody)
+	rightFile := uploadAPITestAttachment(t, db, store, world, owner, project.ID, "c.txt", rightBody)
 	makeInput := func(rightID string) domainworkitem.RecordBatchNodeActionInput {
 		t.Helper()
 		return domainworkitem.RecordBatchNodeActionInput{ExpectedConfigRevision: config.Revision, Items: []domainworkitem.RecordBatchNodeActionItem{
@@ -347,10 +348,8 @@ func TestRecordBatchNodeAttachmentClaimsOnPostgres(t *testing.T) {
 	if !ready.CanApply || ready.PreviewHash == "" {
 		t.Fatalf("independent files failed preview: %+v", ready)
 	}
-	_, err = db.ExecContext(ctx, `UPDATE project_attachments
-		SET uploaded_at=statement_timestamp()-interval '25 hours', upload_expires_at=statement_timestamp()-interval '24 hours',
-			confirmed_at=statement_timestamp()-interval '25 hours', expires_at=statement_timestamp()-interval '1 hour',
-			recycle_at=statement_timestamp()-interval '1 hour'
+	_, err = db.ExecContext(ctx, `UPDATE file_uploads
+		SET created_at=statement_timestamp()-interval '25 hours', expires_at=statement_timestamp()-interval '1 hour'
 		WHERE (tenant_id, project_id, id) = ($1, $2, $3)`, owner.TenantID, project.ID, staleFile.ID)
 	must(t, err)
 	stale.PreviewHash = ready.PreviewHash
@@ -358,7 +357,7 @@ func TestRecordBatchNodeAttachmentClaimsOnPostgres(t *testing.T) {
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_attachment_reference")
 	var claims, completions int
 	must(t, db.QueryRowContext(ctx, `SELECT
-		(SELECT count(*) FROM project_attachments WHERE (tenant_id, project_id) = ($1, $2) AND record_id IS NOT NULL),
+		(SELECT count(*) FROM record_file_bindings WHERE (tenant_id, project_id) = ($1, $2)),
 		(SELECT count(*) FROM event_outbox WHERE (tenant_id, project_id) = ($1, $2) AND event_type = 'work_item.node_completed')`,
 		owner.TenantID, project.ID).Scan(&claims, &completions))
 	if claims != 0 || completions != 0 {

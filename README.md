@@ -31,6 +31,13 @@ runtime role its privileges. The command loads the single `0001_baseline.sql`
 and may be rerun against the same baseline. When the baseline changes, initialize
 a fresh development database and regenerate any needed development data.
 
+## File uploads
+
+Configure a private S3-compatible bucket for `ones serve` and run
+`ones run-file-jobs` separately against the same database and bucket. See the
+[file storage guide](docs/attachment-storage.md) for deployment settings,
+multipart uploads, project quotas, lifecycle rules and the fresh database cutover.
+
 ## Public Authentication Limits
 
 Password sign-in and password setup use in-process rate limits by source IP and

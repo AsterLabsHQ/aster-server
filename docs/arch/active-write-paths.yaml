@@ -14,13 +14,117 @@
 version: 1
 baseline: 0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5
 active_schema:
-  sql_sha256: 7ccf05de835e9f4392c821f7628a0c2a21e2e570779e5ee2115a0c53a3d3bb3e
+  sql_sha256: 5135f2afbc88feb2b5b872a31d581d7d5b648ac1a89a2a587c994e42fa568406
+  removed_tables:
+    - name: project_attachments
+      owner: workitem
+  removed_foreign_keys:
+    - table: project_attachments
+      owner: workitem
+      columns: [tenant_id, project_id]
+      constraint: project_attachments_tenant_id_project_id_fkey
+      references: projects
+      referenced_owner: definition
+      referenced_columns: [tenant_id, id]
+      on_delete: no action
+      on_update: no action
+    - table: project_attachments
+      owner: workitem
+      columns: [tenant_id, project_id, record_id]
+      constraint: project_attachments_tenant_id_project_id_record_id_fkey
+      references: records
+      referenced_owner: workitem
+      referenced_columns: [tenant_id, project_id, id]
+      on_delete: no action
+      on_update: no action
+    - table: project_attachments
+      owner: workitem
+      columns: [tenant_id, uploader_installation_id]
+      constraint: project_attachments_tenant_id_uploader_installation_id_fkey
+      references: application_installations
+      referenced_owner: openplatform
+      referenced_columns: [tenant_id, id]
+      on_delete: no action
+      on_update: no action
+    - table: project_attachments
+      owner: workitem
+      columns: [tenant_id, uploader_member_id]
+      constraint: project_attachments_tenant_id_uploader_member_id_fkey
+      references: tenant_members
+      referenced_owner: identity
+      referenced_columns: [tenant_id, id]
+      on_delete: no action
+      on_update: no action
   added_tables:
+    - name: file_quotas
+      owner: platform
+    - name: file_uploads
+      owner: platform
+    - name: file_objects
+      owner: platform
+    - name: record_file_bindings
+      owner: workitem
     - name: background_job_leases
       owner: platform
     - name: job_delivery_scopes
       owner: platform
   added_foreign_keys:
+    - table: file_quotas
+      owner: platform
+      columns: [tenant_id, project_id]
+      references: projects
+      referenced_owner: definition
+      referenced_columns: [tenant_id, id]
+      on_delete: no action
+      on_update: no action
+    - table: file_uploads
+      owner: platform
+      columns: [tenant_id, project_id]
+      references: file_quotas
+      referenced_owner: platform
+      referenced_columns: [tenant_id, project_id]
+      on_delete: no action
+      on_update: no action
+    - table: file_uploads
+      owner: platform
+      columns: [tenant_id, member_id]
+      references: tenant_members
+      referenced_owner: identity
+      referenced_columns: [tenant_id, id]
+      on_delete: no action
+      on_update: no action
+    - table: file_uploads
+      owner: platform
+      columns: [tenant_id, installation_id]
+      references: application_installations
+      referenced_owner: openplatform
+      referenced_columns: [tenant_id, id]
+      on_delete: no action
+      on_update: no action
+    - table: file_objects
+      owner: platform
+      columns: [tenant_id, project_id, id]
+      references: file_uploads
+      referenced_owner: platform
+      referenced_columns: [tenant_id, project_id, id]
+      on_delete: no action
+      on_update: no action
+    - table: record_file_bindings
+      owner: workitem
+      columns: [tenant_id, project_id, record_id]
+      references: records
+      referenced_owner: workitem
+      referenced_columns: [tenant_id, project_id, id]
+      on_delete: no action
+      on_update: no action
+    - table: record_file_bindings
+      owner: workitem
+      columns: [tenant_id, project_id, file_id, use_kind]
+      references: file_objects
+      referenced_owner: platform
+      referenced_columns: [tenant_id, project_id, id, use_kind]
+      on_delete: no action
+      on_update: no action
     - table: background_job_leases
       owner: platform
       columns: [tenant_id]

@@ -9423,17 +9423,18 @@ paths:
         '404': { $ref: '#/components/responses/Error' }
         '409': { $ref: '#/components/responses/Error' }
         default: { $ref: '#/components/responses/Error' }
-  /open/v1/projects/{projectId}/attachments:
+  /open/v1/projects/{projectId}/file-uploads:
     parameters:
       - $ref: '#/components/parameters/ProjectId'
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema: { $ref: '#/components/schemas/Id' }
     post:
-      operationId: initiateWorkItemAttachmentUpload
+      operationId: createFileUpload
       tags: [Records]
-      summary: Reserve an attachment and issue a direct upload URL
-      description: |
-        Project editors can reserve an attachment. Installations also need work_items:write.
-        PUT the exact file bytes to the returned URL with the required headers. The upload URL expires in 15 minutes.
-        Confirm the upload before supplying the attachment ID in a work item field.
+      summary: Reserve a private multipart upload
+      description: Requires current project write access. Supply a display name without a path, byte count and whole-file SHA-256. Reuse the same key and input to recover this session. The reservation lasts 24 hours. Poll until uploading before requesting part URLs.
       security:
         - bearerAuth: []
         - memberSessionCookie: []
@@ -9442,58 +9443,175 @@ paths:
         required: true
         content:
           application/json:
-            schema: { $ref: '#/components/schemas/WorkItemAttachmentUploadInput' }
+            schema: { $ref: '#/components/schemas/FileUploadInput' }
       responses:
-        '201':
-          description: Reserved metadata and a short-lived direct PUT capability. Do not cache or log the capability.
+        '202':
+          description: Accepted for asynchronous processing.
           headers:
             Cache-Control:
               schema: { type: string, const: no-store }
             X-Request-ID: { $ref: '#/components/headers/RequestId' }
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/WorkItemAttachmentUpload' }
-        '400': { $ref: '#/components/responses/Error' }
+              schema: { $ref: '#/components/schemas/FileUpload' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Error' }
-        '404': { $ref: '#/components/responses/Error' }
         '409': { $ref: '#/components/responses/Error' }
-        '413': { $ref: '#/components/responses/Error' }
-        '415': { $ref: '#/components/responses/Error' }
         '503': { $ref: '#/components/responses/Error' }
         default: { $ref: '#/components/responses/Error' }
-  /open/v1/projects/{projectId}/attachments/{attachmentId}:confirm:
+  /open/v1/projects/{projectId}/file-uploads:batch:
     parameters:
       - $ref: '#/components/parameters/ProjectId'
-      - name: attachmentId
+    post:
+      operationId: createFileUploadBatch
+      tags: [Records]
+      summary: Reserve uploads independently
+      description: Individual items use their own idempotency keys. Results follow request order. Retry unfinished items with their original keys after an interrupted response.
+      security:
+        - bearerAuth: []
+        - memberSessionCookie: []
+        - applicationOAuth: ['work_items:write']
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/FileUploadBatchInput' }
+      responses:
+        '200':
+          description: Current upload result.
+          headers:
+            Cache-Control:
+              schema: { type: string, const: no-store }
+            X-Request-ID: { $ref: '#/components/headers/RequestId' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FileUploadBatchResult' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /open/v1/projects/{projectId}/file-uploads/{uploadId}:
+    parameters:
+      - $ref: '#/components/parameters/ProjectId'
+      - name: uploadId
         in: path
         required: true
-        schema: { $ref: '#/components/schemas/Id' }
-    post:
-      operationId: confirmWorkItemAttachmentUpload
+        schema: { $ref: '#/components/schemas/FileUploadId' }
+    get:
+      operationId: getFileUpload
       tags: [Records]
-      summary: Verify a direct upload for use in a work item
-      description: |
-        The original uploader must still have project edit access and confirm before the upload reservation expires.
-        The service verifies the object's length, media type and SHA-256. An absent or mismatched upload returns 409.
-        A confirmed attachment may be bound once, by its uploader in the same project, before the binding deadline.
-        Retrying confirmation for an eligible attachment returns the same metadata.
+      summary: Read upload progress and accepted parts
+      description: Only the original uploader with current project write access can manage this upload. Installations must retain the same project grant. While uploading, missingParts lists the numbers still needed.
       security:
         - bearerAuth: []
         - memberSessionCookie: []
         - applicationOAuth: ['work_items:write']
       responses:
         '200':
-          description: Verified attachment metadata.
+          description: Current upload result.
           headers:
+            Cache-Control:
+              schema: { type: string, const: no-store }
             X-Request-ID: { $ref: '#/components/headers/RequestId' }
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/WorkItemAttachment' }
-        '400': { $ref: '#/components/responses/Error' }
+              schema: { $ref: '#/components/schemas/FileUpload' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Error' }
-        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+    delete:
+      operationId: cancelFileUpload
+      tags: [Records]
+      summary: Discard an unconsumed upload
+      description: Stops further uploads. Quota is released after storage cleanup. Consumed files cannot be canceled.
+      security:
+        - bearerAuth: []
+        - memberSessionCookie: []
+        - applicationOAuth: ['work_items:write']
+      responses:
+        '204':
+          description: Cancellation accepted.
+          headers:
+            Cache-Control:
+              schema: { type: string, const: no-store }
+            X-Request-ID: { $ref: '#/components/headers/RequestId' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /open/v1/projects/{projectId}/file-uploads/{uploadId}:sign-parts:
+    parameters:
+      - $ref: '#/components/parameters/ProjectId'
+      - name: uploadId
+        in: path
+        required: true
+        schema: { $ref: '#/components/schemas/FileUploadId' }
+    post:
+      operationId: signFileUploadParts
+      tags: [Records]
+      summary: Issue short-lived direct PUT URLs for individual parts
+      description: Send the signed headers and exact part bytes to the object store. Only the final part may be shorter than partBytes. A part checksum is fixed at first signing. URLs expire within 15 minutes. Do not cache or log them.
+      security:
+        - bearerAuth: []
+        - memberSessionCookie: []
+        - applicationOAuth: ['work_items:write']
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/FilePartSigningInput' }
+      responses:
+        '200':
+          description: Current upload result.
+          headers:
+            Cache-Control:
+              schema: { type: string, const: no-store }
+            X-Request-ID: { $ref: '#/components/headers/RequestId' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SignedFileParts' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /open/v1/projects/{projectId}/file-uploads/{uploadId}:complete:
+    parameters:
+      - $ref: '#/components/parameters/ProjectId'
+      - name: uploadId
+        in: path
+        required: true
+        schema: { $ref: '#/components/schemas/FileUploadId' }
+    post:
+      operationId: completeFileUpload
+      tags: [Records]
+      summary: Seal the ordered manifest and start verification
+      description: Submit contiguous part numbers with their returned ETags. Retrying the same manifest is safe. Poll until verified before binding the ID to an attachment field. A different manifest conflicts.
+      security:
+        - bearerAuth: []
+        - memberSessionCookie: []
+        - applicationOAuth: ['work_items:write']
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/FileCompletionInput' }
+      responses:
+        '202':
+          description: Accepted for asynchronous processing.
+          headers:
+            Cache-Control:
+              schema: { type: string, const: no-store }
+            X-Request-ID: { $ref: '#/components/headers/RequestId' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FileUpload' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
         '409': { $ref: '#/components/responses/Error' }
         '503': { $ref: '#/components/responses/Error' }
         default: { $ref: '#/components/responses/Error' }
@@ -9507,7 +9625,7 @@ paths:
       - name: attachmentId
         in: path
         required: true
-        schema: { $ref: '#/components/schemas/Id' }
+        schema: { $ref: '#/components/schemas/FileUploadId' }
     get:
       operationId: getWorkItemAttachmentDownload
       tags: [Records]
@@ -20210,30 +20328,138 @@ components:
       else:
         properties:
           options: { maxItems: 0 }
-    WorkItemAttachmentUploadInput:
+    FileUploadId:
+      type: string
+      format: uuid
+      pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+    FileSHA256:
+      type: string
+      pattern: '^[0-9a-f]{64}$'
+    FileUploadInput:
       type: object
       additionalProperties: false
-      required: [fileName, contentType, sizeBytes, sha256]
+      required: [fileName, sizeBytes, sha256]
       properties:
-        fileName: { type: string, minLength: 1, maxLength: 255, description: Original name of up to 255 UTF-8 bytes. }
-        contentType: { type: string, minLength: 1, maxLength: 255, example: application/octet-stream }
-        sizeBytes: { type: integer, format: int64, minimum: 1, maximum: 10485760 }
-        sha256: { type: string, pattern: '^[0-9a-fA-F]{64}$' }
-    WorkItemAttachment:
+        fileName: { type: string, minLength: 1, maxLength: 255, description: Single file name of up to 255 UTF-8 bytes. }
+        sizeBytes: { type: integer, format: int64, minimum: 1, description: Subject to deployment limits and remaining project quota. }
+        sha256: { $ref: '#/components/schemas/FileSHA256' }
+    FileUpload:
       type: object
       additionalProperties: false
-      required: [id, fileName, contentType, sizeBytes, sha256, expiresAt]
+      required: [id, state, fileName, sizeBytes, sha256, partBytes, expiresAt]
       properties:
-        id: { $ref: '#/components/schemas/Id' }
+        id: { $ref: '#/components/schemas/FileUploadId' }
+        state: { type: string, enum: [opening, uploading, sealing, verifying, verified, committed, discarding, discarded] }
         fileName: { type: string }
-        contentType: { type: string }
-        sizeBytes: { type: integer, format: int64, minimum: 1, maximum: 10485760 }
-        sha256: { type: string, pattern: '^[0-9a-f]{64}$' }
-        expiresAt:
-          type: string
-          format: date-time
-          description: Deadline for first binding. A bound attachment remains available under the current work item and field permissions.
-    WorkItemAttachmentSignedRequest:
+        sizeBytes: { type: integer, format: int64, minimum: 1 }
+        sha256: { $ref: '#/components/schemas/FileSHA256' }
+        partBytes: { type: integer, format: int64, minimum: 1 }
+        expiresAt: { type: string, format: date-time }
+        failureCode: { type: string }
+        missingParts:
+          type: array
+          description: Unsent part numbers during upload. May be omitted when all parts are present.
+          items: { type: integer, minimum: 1, maximum: 10000 }
+        parts:
+          type: array
+          items:
+            type: object
+            required: [number, sizeBytes, sha256, etag]
+            properties:
+              number: { type: integer, minimum: 1 }
+              sizeBytes: { type: integer, format: int64, minimum: 1 }
+              sha256: { $ref: '#/components/schemas/FileSHA256' }
+              etag: { type: string }
+    FileUploadBatchInput:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items:
+          type: array
+          minItems: 1
+          maxItems: 100
+          items:
+            type: object
+            additionalProperties: false
+            required: [clientId, idempotencyKey, fileName, sizeBytes, sha256]
+            properties:
+              clientId: { $ref: '#/components/schemas/Id', description: Unique within this request. }
+              idempotencyKey: { $ref: '#/components/schemas/Id' }
+              fileName: { type: string, minLength: 1, maxLength: 255 }
+              sizeBytes: { type: integer, format: int64, minimum: 1 }
+              sha256: { $ref: '#/components/schemas/FileSHA256' }
+    FileUploadBatchResult:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            type: object
+            required: [clientId]
+            oneOf:
+              - required: [upload]
+              - required: [error]
+            properties:
+              clientId: { $ref: '#/components/schemas/Id' }
+              upload: { $ref: '#/components/schemas/FileUpload' }
+              error: { $ref: '#/components/schemas/Error' }
+    FilePartSigningInput:
+      type: object
+      additionalProperties: false
+      required: [parts]
+      properties:
+        parts:
+          type: array
+          minItems: 1
+          maxItems: 16
+          items:
+            type: object
+            additionalProperties: false
+            required: [number, sha256]
+            properties:
+              number: { type: integer, minimum: 1, maximum: 10000 }
+              sha256: { $ref: '#/components/schemas/FileSHA256' }
+    SignedFileParts:
+      type: object
+      required: [parts]
+      properties:
+        parts:
+          type: array
+          items:
+            type: object
+            required: [number, upload]
+            properties:
+              number: { type: integer, minimum: 1 }
+              upload: { $ref: '#/components/schemas/FileSignedRequest' }
+    FileCompletionInput:
+      type: object
+      additionalProperties: false
+      required: [parts]
+      properties:
+        parts:
+          type: array
+          minItems: 1
+          maxItems: 10000
+          items:
+            type: object
+            additionalProperties: false
+            required: [number, etag]
+            properties:
+              number: { type: integer, minimum: 1, maximum: 10000 }
+              etag: { type: string, minLength: 1 }
+    WorkItemAttachmentDownload:
+      type: object
+      additionalProperties: false
+      required: [id, fileName, sizeBytes, sha256, download]
+      properties:
+        id: { $ref: '#/components/schemas/FileUploadId' }
+        fileName: { type: string }
+        sizeBytes: { type: integer, format: int64, minimum: 1 }
+        sha256: { $ref: '#/components/schemas/FileSHA256' }
+        download: { $ref: '#/components/schemas/FileSignedRequest' }
+    FileSignedRequest:
       type: object
       additionalProperties: false
       required: [url, expiresAt]
@@ -20244,20 +20470,6 @@ components:
           description: Exact signed headers to send. Browsers derive Content-Length from the file body.
           additionalProperties: { type: string }
         expiresAt: { type: string, format: date-time }
-    WorkItemAttachmentUpload:
-      type: object
-      additionalProperties: false
-      required: [attachment, upload]
-      properties:
-        attachment: { $ref: '#/components/schemas/WorkItemAttachment' }
-        upload: { $ref: '#/components/schemas/WorkItemAttachmentSignedRequest' }
-    WorkItemAttachmentDownload:
-      type: object
-      additionalProperties: false
-      required: [attachment, download]
-      properties:
-        attachment: { $ref: '#/components/schemas/WorkItemAttachment' }
-        download: { $ref: '#/components/schemas/WorkItemAttachmentSignedRequest' }
     FieldDateRange:
       type: object
       additionalProperties: false
@@ -20270,7 +20482,7 @@ components:
       description: |
         Shape follows the bound field kind. A rich_text value is Markdown source, preserved as a string of up to 32768 UTF-8 bytes.
         A tags value is an ordered array of up to 50 distinct, case-sensitive labels. Each label has 1 to 64 Unicode code points, no control characters, and no leading or trailing whitespace.
-        An attachment value is an ordered array of up to 20 distinct file IDs. The caller must confirm each new upload in the same project before binding it. A bound ID belongs to its original record and field. Removing it schedules the file for recycling. Attachment fields do not accept configuration defaults or task template presets.
+        An attachment value is an ordered array of up to 20 distinct file IDs. Each new ID must be a verified upload created by this caller in the same project. Reusing a consumed upload under a different command key returns 409 upload_consumed to its original uploader. A bound ID belongs to its original record and field. Removing it schedules the file for recycling. Attachment fields do not accept configuration defaults or task template presets.
         A compound value is an ordered list of groups. Each group is an object with cells keyed by the configured child IDs. Reading or replacing the whole value requires the parent's field permission.
         A formula value is computed on read for work item detail, workspaces, queries, panorama views, and CSV exports. It cannot be written. Numeric results use decimal strings rounded to at most 24 fractional digits. Boolean results are JSON booleans, and text and dates are strings. The result is absent when computation cannot produce a value, or when access to any dependency is missing.
         A rollup input includes only accessible, active work items at every hop and counts each terminal record once. A count or status count returns zero when no visible records match. Formula sums require a readable measure on every visible terminal record. An authorized sum with no numeric values is empty and can be handled by coalesce. An unavailable rollup input, including a missing definition, an unreadable measure, or a hop exceeding 10000 visible records, omits dependent formula values.

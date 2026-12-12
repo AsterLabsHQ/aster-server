@@ -3,98 +3,153 @@ package api
 import (
 	"context"
 	"encoding/json"
-	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
 	workitemapi "ones.local/backend/internal/api/workitem"
-	domainworkitem "ones.local/backend/internal/domain/workitem"
+	domain "ones.local/backend/internal/domain/workitem"
+	"ones.local/backend/internal/platform/errs"
+	"ones.local/backend/internal/platform/files"
 	"ones.local/backend/internal/platform/filestore"
 )
 
-type workItemAttachmentHTTPStore struct {
+const uploadHTTPID = "01961409-0ed9-720a-902a-100000000002"
+const uploadDigest = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+
+type fileHTTPStore struct {
 	workitemapi.Service
-	actor     domainworkitem.Actor
-	projectID string
-	recordID  string
-	fileID    string
-	input     domainworkitem.WorkItemAttachmentUploadInput
-	uploads   int
-	confirms  int
+	actor                        domain.Actor
+	projectID, key, id, recordID string
+	input                        files.CreateInput
+	signed                       []files.PartInput
+	completed                    []files.CompletedPart
+	created                      int
+	canceled                     bool
 }
 
-func (s *workItemAttachmentHTTPStore) InitiateWorkItemAttachment(_ context.Context, actor domainworkitem.Actor, projectID string, input domainworkitem.WorkItemAttachmentUploadInput) (domainworkitem.WorkItemAttachmentUpload, error) {
-	s.actor, s.projectID, s.input = actor, projectID, input
-	s.uploads++
-	return domainworkitem.WorkItemAttachmentUpload{
-		Attachment: domainworkitem.WorkItemAttachment{ID: "file", FileName: input.FileName},
-		Upload:     filestore.SignedRequest{URL: "https://objects.example.test/put", Headers: map[string]string{"If-None-Match": "*"}},
-	}, nil
+func (s *fileHTTPStore) CreateFileUpload(_ context.Context, actor domain.Actor, projectID string, input files.CreateInput, key string) (files.Upload, error) {
+	s.created++
+	s.actor, s.projectID, s.input, s.key = actor, projectID, input, key
+	switch key {
+	case "conflict":
+		return files.Upload{}, errs.Conflict("idempotency_conflict", "another file")
+	case "offline":
+		return files.Upload{}, errs.New(503, "multipart_unavailable", "do not expose provider details")
+	}
+	return files.Upload{ID: uploadHTTPID, State: "opening", FileName: input.FileName}, nil
 }
 
-func (s *workItemAttachmentHTTPStore) ConfirmWorkItemAttachment(_ context.Context, actor domainworkitem.Actor, projectID, fileID string) (domainworkitem.WorkItemAttachment, error) {
-	s.actor, s.projectID, s.fileID = actor, projectID, fileID
-	s.confirms++
-	return domainworkitem.WorkItemAttachment{ID: fileID, FileName: s.input.FileName}, nil
+func (s *fileHTTPStore) GetFileUpload(_ context.Context, _ domain.Actor, _, id string) (files.Upload, error) {
+	s.id = id
+	return files.Upload{ID: id, State: "uploading", Parts: []filestore.Part{{Number: 1, ETag: "abc"}}}, nil
 }
 
-func (s *workItemAttachmentHTTPStore) DownloadWorkItemAttachment(_ context.Context, actor domainworkitem.Actor, projectID, recordID, fileID string) (domainworkitem.WorkItemAttachmentDownload, error) {
-	s.actor, s.projectID, s.recordID, s.fileID = actor, projectID, recordID, fileID
-	return domainworkitem.WorkItemAttachmentDownload{
-		Attachment: domainworkitem.WorkItemAttachment{ID: fileID, FileName: s.input.FileName},
-		Download:   filestore.SignedRequest{URL: "https://objects.example.test/get"},
+func (s *fileHTTPStore) SignFileUploadParts(_ context.Context, _ domain.Actor, _, id string, parts []files.PartInput) ([]files.SignedPart, error) {
+	s.id, s.signed = id, parts
+	return []files.SignedPart{{Number: 1, Upload: filestore.SignedRequest{URL: "https://files.example.test/part"}}}, nil
+}
+
+func (s *fileHTTPStore) CompleteFileUpload(_ context.Context, _ domain.Actor, _, id string, parts []files.CompletedPart) (files.Upload, error) {
+	s.id, s.completed = id, parts
+	return files.Upload{ID: id, State: "sealing"}, nil
+}
+
+func (s *fileHTTPStore) CancelFileUpload(_ context.Context, _ domain.Actor, _, id string) error {
+	s.id, s.canceled = id, true
+	return nil
+}
+
+func (s *fileHTTPStore) DownloadWorkItemAttachment(_ context.Context, _ domain.Actor, _, recordID, id string) (domain.WorkItemAttachmentDownload, error) {
+	s.id, s.recordID = id, recordID
+	if id == httpTestRecordID {
+		return domain.WorkItemAttachmentDownload{}, errs.New(503, "attachment_storage_unavailable", "provider details")
+	}
+	return domain.WorkItemAttachmentDownload{
+		Attachment: domain.WorkItemAttachment{ID: id, FileName: "spec.txt", SizeBytes: 3, SHA256: uploadDigest},
+		Download:   filestore.SignedRequest{URL: "https://files.example.test/get"},
 	}, nil
 }
 
 func TestWorkItemAttachmentHTTPContract(t *testing.T) {
-	data := &workItemAttachmentHTTPStore{}
+	data := &fileHTTPStore{}
 	server := signedInTestServer(t, data)
-	const path = "/open/v1/projects/project/attachments"
-	const confirm = path + "/file:confirm"
-	const download = "/open/v1/projects/project/records/" + httpTestRecordID + "/attachments/file"
-	const fileName = "需求 评审.txt"
-	const checksum = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
-	call := func(method, path, mediaType, body string) *httptest.ResponseRecorder {
+	const base = "/open/v1/projects/project/"
+	const create = base + "file-uploads"
+	const upload = create + "/" + uploadHTTPID
+	const meta = `"fileName":"美术 评审.txt","sizeBytes":3,"sha256":"` + uploadDigest + `"`
+	const body = "{" + meta + "}"
+	call := func(method, path, mediaType, body, key string, status int, want string) string {
+		t.Helper()
 		req := httptest.NewRequest(method, path, strings.NewReader(body))
-		req.Header.Set("Content-Type", mediaType)
-		response := httptest.NewRecorder()
-		server.ServeHTTP(response, req)
-		return response
+		if mediaType != "" {
+			req.Header.Set("Content-Type", mediaType)
+		}
+		if key != "" {
+			req.Header.Set("Idempotency-Key", key)
+		}
+		resp := httptest.NewRecorder()
+		server.ServeHTTP(resp, req)
+		if resp.Code != status || !strings.Contains(resp.Body.String(), want) || (status < 300 && resp.Header().Get("Cache-Control") != "no-store") {
+			t.Fatalf("%s %s: got %d %s %v, want %d %q", method, path, resp.Code, resp.Body, resp.Header(), status, want)
+		}
+		return resp.Body.String()
 	}
-	for _, tc := range []struct {
-		name, path, mediaType, body, code string
-		status                            int
-	}{
-		{"binary upload rejected", path, "application/octet-stream", "abc", "unsupported_media_type", 415},
-		{"unknown metadata rejected", path, "application/json", `{"content":"abc"}`, "invalid_json", 400},
-		{"duplicate metadata rejected", path, "application/json", `{"sizeBytes":1,"sizeBytes":2}`, "invalid_json", 400},
-		{"confirmation body rejected", confirm, "application/json", `{}`, "unexpected_request_body", 400},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			response := call(http.MethodPost, tc.path, tc.mediaType, tc.body)
-			if response.Code != tc.status || !strings.Contains(response.Body.String(), tc.code) || data.uploads != 0 || data.confirms != 0 {
-				t.Fatalf("unexpected response %d %s, upload=%d confirm=%d", response.Code, response.Body, data.uploads, data.confirms)
-			}
-		})
+	const mime = "application/json"
+	for _, path := range []string{base + "attachments", base + "attachments/" + uploadHTTPID + ":confirm"} {
+		call("POST", path, mime, body, "", 404, "")
 	}
-
-	response := call(http.MethodPost, path, "application/json", `{"fileName":"`+fileName+`","contentType":"text/plain","sizeBytes":3,"sha256":"`+checksum+`"}`)
-	var issued map[string]json.RawMessage
-	if response.Code != http.StatusCreated || response.Header().Get("Cache-Control") != "no-store" ||
-		json.Unmarshal(response.Body.Bytes(), &issued) != nil || !strings.Contains(string(issued["upload"]), `"url":"https://objects.example.test/put"`) ||
-		data.uploads != 1 || data.actor.MemberID() != "member" || data.actor.RequestID == "" || data.projectID != "project" ||
-		data.input.FileName != fileName || data.input.ContentType != "text/plain" || data.input.SizeBytes != 3 || data.input.SHA256 != checksum {
-		t.Fatalf("unexpected reservation response %d %s", response.Code, response.Body)
+	call("POST", create, "application/octet-stream", "abc", "k", 415, "unsupported_media_type")
+	call("POST", create, mime, body, "", 400, "invalid_idempotency_key")
+	call("POST", create, mime, `{"content":"abc"}`, "k", 400, "invalid_json")
+	call("POST", create, mime, `{"sizeBytes":1,"sizeBytes":2}`, "k", 400, "invalid_json")
+	call("POST", create+":batch", mime, `{"items":[{"clientId":"dup","idempotencyKey":"a"},{"clientId":"dup","idempotencyKey":"b"}]}`, "", 400, "invalid_upload_batch")
+	call("POST", upload+":sign-parts", mime, `{"parts":[{"number":1,"number":2}]}`, "", 400, "invalid_json")
+	call("POST", upload+":complete", mime, `{"parts":[{"number":1,"etag":null}]}`, "", 400, "invalid_json")
+	call("POST", upload+":complete", mime, `{"parts":[{"number":1,"etag":"abc","sha256":"x"}]}`, "", 400, "invalid_json")
+	call("DELETE", upload, mime, "{}", "", 400, "unexpected_request_body")
+	call("GET", upload+"?user=other", "", "", "", 400, "invalid_query")
+	if data.created != 0 || data.canceled || data.signed != nil || data.completed != nil {
+		t.Fatal("invalid request reached service")
 	}
-	response = call(http.MethodPost, confirm, "", "")
-	if response.Code != http.StatusOK || data.confirms != 1 || data.fileID != "file" || !strings.Contains(response.Body.String(), `"id":"file"`) {
-		t.Fatalf("unexpected confirmation response %d %s", response.Code, response.Body)
+	call("POST", create, mime, body, "create-1", 202, `"state":"opening"`)
+	if data.actor.MemberID() != "member" || data.actor.RequestID == "" || data.projectID != "project" || data.key != "create-1" ||
+		data.input.FileName != "美术 评审.txt" || data.input.SizeBytes != 3 || data.input.SHA256 != uploadDigest {
+		t.Fatalf("unexpected reservation %+v", data)
 	}
-	response = call(http.MethodGet, download, "", "")
-	if response.Code != http.StatusOK || response.Header().Get("Cache-Control") != "no-store" ||
-		data.recordID != httpTestRecordID || data.fileID != "file" ||
-		!strings.Contains(response.Body.String(), `"download":{"url":"https://objects.example.test/get"`) {
-		t.Fatalf("unexpected download grant response %d %s", response.Code, response.Body)
+	if value := call("POST", create, mime, body, "offline", 503, "multipart_unavailable"); strings.Contains(value, "provider details") {
+		t.Fatal("leaked provider details")
 	}
+	const batch = `{"items":[{"clientId":"a","idempotencyKey":"conflict",` + meta + `},{"clientId":"b","idempotencyKey":"ok",` + meta + `}]}`
+	payload := call("POST", create+":batch", mime, batch, "", 200, "idempotency_conflict")
+	var result struct {
+		Items []struct {
+			ClientID string `json:"clientId"`
+			Upload   *files.Upload
+			Error    *errs.ResponseBody
+		}
+	}
+	if json.Unmarshal([]byte(payload), &result) != nil || len(result.Items) != 2 || result.Items[0].ClientID != "a" || result.Items[0].Upload != nil ||
+		result.Items[0].Error == nil || result.Items[1].ClientID != "b" || result.Items[1].Upload == nil || result.Items[1].Upload.ID != uploadHTTPID || result.Items[1].Error != nil {
+		t.Fatalf("unexpected per-file results %s", payload)
+	}
+	call("POST", upload+":sign-parts", mime, `{"parts":[{"number":1,"sha256":"`+uploadDigest+`"}]}`, "", 200, "https://files.example.test/part")
+	if data.id != uploadHTTPID || len(data.signed) != 1 || data.signed[0].SHA256 != uploadDigest {
+		t.Fatal("signing input not forwarded")
+	}
+	call("GET", upload, "", "", "", 200, `"etag":"abc"`)
+	call("POST", upload+":complete", mime, `{"parts":[{"number":1,"etag":"abc"}]}`, "", 202, `"state":"sealing"`)
+	if len(data.completed) != 1 || data.completed[0].ETag != "abc" {
+		t.Fatal("manifest not forwarded")
+	}
+	call("DELETE", upload, "", "", "", 204, "")
+	if !data.canceled {
+		t.Fatal("upload was not canceled")
+	}
+	download := call("GET", base+"records/"+httpTestRecordID+"/attachments/"+uploadHTTPID, "", "", "", 200, "https://files.example.test/get")
+	var grant map[string]any
+	if data.recordID != httpTestRecordID || data.id != uploadHTTPID || json.Unmarshal([]byte(download), &grant) != nil || len(grant) != 5 || grant["sha256"] != uploadDigest || grant["id"] != uploadHTTPID || grant["download"] == nil {
+		t.Fatalf("unexpected attachment metadata %s", download)
+	}
+	call("GET", base+"records/"+httpTestRecordID+"/attachments/"+httpTestRecordID, "", "", "", 503, "multipart_unavailable")
 }

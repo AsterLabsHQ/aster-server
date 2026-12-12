@@ -15,6 +15,7 @@ import (
 
 	"ones.local/backend/internal/crossspacekit"
 	domain "ones.local/backend/internal/domain/workitem"
+	"ones.local/backend/internal/platform/files"
 )
 
 // Service is the workitem domain surface used by the HTTP adapter.
@@ -27,8 +28,11 @@ type Service interface {
 	RecordFollowers(context.Context, domain.Actor, string, string, domain.RecordPageQuery) (domain.RecordFollowerPage, error)
 	SetRecordFollower(context.Context, domain.Actor, string, string, string, bool) error
 	FollowedRecords(context.Context, domain.Actor, domain.FollowedRecordQuery) (domain.FollowedRecordPage, error)
-	InitiateWorkItemAttachment(context.Context, domain.Actor, string, domain.WorkItemAttachmentUploadInput) (domain.WorkItemAttachmentUpload, error)
-	ConfirmWorkItemAttachment(context.Context, domain.Actor, string, string) (domain.WorkItemAttachment, error)
+	CreateFileUpload(context.Context, domain.Actor, string, files.CreateInput, string) (files.Upload, error)
+	GetFileUpload(context.Context, domain.Actor, string, string) (files.Upload, error)
+	CancelFileUpload(context.Context, domain.Actor, string, string) error
+	SignFileUploadParts(context.Context, domain.Actor, string, string, []files.PartInput) ([]files.SignedPart, error)
+	CompleteFileUpload(context.Context, domain.Actor, string, string, []files.CompletedPart) (files.Upload, error)
 	DownloadWorkItemAttachment(context.Context, domain.Actor, string, string, string) (domain.WorkItemAttachmentDownload, error)
 	ProjectRoleDefaultBindings(context.Context, domain.Actor, string) (domain.ProjectRoleDefaultBindings, error)
 	ReplaceProjectRoleDefaultBindings(context.Context, domain.Actor, string, domain.ReplaceProjectRoleDefaultBindingsInput) (domain.ProjectRoleDefaultBindings, error)

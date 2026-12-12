@@ -2,6 +2,8 @@
 
 `run-workflow-jobs` 运行节点意图、跨项目节点启动、流程升级、类型复用、跨空间同步、分批导入和定期维护。设为 inline 的 `serve` 使用相同的任务组。`run-automation` 为六个调度队列各开一个循环。`deliver-events` 独立运行 Webhook 和通知渠道，各自使用四个并发循环。
 
+`run-file-jobs` 独立运行 `file_open`、`file_seal`、`file_verify`、`file_expire`、`file_gc` 五个队列。文件任务按项目和上传 ID 认领，存储操作在数据库事务外执行，结算同时检查会话修订和有效租约。文件任务默认单次期限 11 分钟。大文件或带宽较低时，可在该进程上单独提高 `ONES_WORKER_ATTEMPT_TIMEOUT` 以延长整件校验期限。`file_reconcile` 在启动时及其后每 24 小时核对账目和存储清单。技术失败上限四次，清理死信保留用量。详见[附件部署和对账](../attachment-storage.md)。
+
 ## 租约和失败
 
 业务表保存任务内容与终态。`background_job_leases` 按队列、租户、作用域和任务代次登记当前认领令牌、过期时间、重试次数和死信状态。默认租约 45 秒，每 15 秒续期。超时后新 Worker 可认领，原 Worker 的旧令牌无法提交业务结果。

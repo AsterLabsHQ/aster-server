@@ -1,76 +1,100 @@
-// Package attachmentfixture runs a real local filestore for integration tests.
+// Package attachmentfixture drives the real upload commands and job worker
+// against an in-memory multipart store with a loopback HTTP data plane.
 package attachmentfixture
 
 import (
 	"bytes"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"io"
 	"net/http"
-	"net/http/httptest"
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
 	"ones.local/backend/internal/domain/workitem"
+	"ones.local/backend/internal/platform/files"
 	"ones.local/backend/internal/platform/filestore"
 )
 
-const ContentType = "application/octet-stream"
-
-func Open(t *testing.T, now func() time.Time) *filestore.Local {
-	t.Helper()
-	mux := http.NewServeMux()
-	server := httptest.NewServer(mux)
-	t.Cleanup(server.Close)
-	const path = "/files/"
-	store, err := filestore.NewLocal(filestore.LocalConfig{
-		Directory: t.TempDir(), BaseURL: server.URL + path, SigningKey: bytes.Repeat([]byte{0x58}, 32), Now: now,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		server.Close()
-		if err := store.Close(); err != nil {
-			t.Error(err)
-		}
-	})
-	mux.Handle(path, store)
-	return store
-}
-
-func WorkItemOption(t *testing.T) workitem.Option {
-	t.Helper()
-	return workitem.WithFileStore(Open(t, nil))
-}
-
-func Input(name string, content []byte) workitem.WorkItemAttachmentUploadInput {
+func digest(content []byte) string {
 	sum := sha256.Sum256(content)
-	return workitem.WorkItemAttachmentUploadInput{
-		FileName: name, ContentType: ContentType, SizeBytes: int64(len(content)), SHA256: hex.EncodeToString(sum[:]),
-	}
+	return hex.EncodeToString(sum[:])
 }
 
-func Upload(t *testing.T, service *workitem.Service, actor workitem.Actor, projectID, name string, content []byte) workitem.WorkItemAttachment {
+func Input(name string, content []byte) files.CreateInput {
+	return files.CreateInput{FileName: name, SizeBytes: int64(len(content)), SHA256: digest(content)}
+}
+
+func (s *Store) WorkItemOption() workitem.Option {
+	return workitem.WithFileStore(s)
+}
+
+// Upload waits for the actual verification job. No fixture bypasses the actor,
+// project, digest, or quota checks by writing directly into the upload tables.
+func Upload(t *testing.T, db *sql.DB, store filestore.Store, service *workitem.Service, actor workitem.Actor,
+	projectID, name string, content []byte,
+) workitem.WorkItemAttachment {
 	t.Helper()
+	ctx := t.Context()
 	input := Input(name, content)
-	upload, err := service.InitiateWorkItemAttachment(t.Context(), actor, projectID, input)
+	upload, err := service.CreateFileUpload(ctx, actor, projectID, input, uuid.NewString())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if status, body := Request(t, http.MethodPut, upload.Upload, bytes.NewReader(content)); status != http.StatusCreated && status != http.StatusOK {
-		t.Fatalf("PUT attachment returned HTTP %d: %s", status, body)
+	await := func(state string) {
+		t.Helper()
+		for range 20 {
+			if upload.State == state {
+				return
+			}
+			worked, err := (files.Client{Store: store}).RunNext(ctx, db)
+			if err != nil || !worked {
+				t.Fatalf("waiting for %s in state %s (%s): worked=%t err=%v", state, upload.State, upload.FailureCode, worked, err)
+			}
+			upload, err = service.GetFileUpload(ctx, actor, projectID, upload.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		t.Fatalf("upload never reached %s, last state=%s", state, upload.State)
 	}
-	attachment, err := service.ConfirmWorkItemAttachment(t.Context(), actor, projectID, upload.Attachment.ID)
+	await("uploading")
+	var completed []files.CompletedPart
+	for offset := 0; offset < len(content); {
+		end := min(len(content), offset+int(upload.PartBytes))
+		chunk := content[offset:end]
+		number := len(completed) + 1
+		signed, err := service.SignFileUploadParts(ctx, actor, projectID, upload.ID, []files.PartInput{{Number: number, SHA256: digest(chunk)}})
+		if err != nil || len(signed) != 1 || signed[0].Number != number {
+			t.Fatalf("sign part %d: %v", number, err)
+		}
+		tag := Put(t, signed[0].Upload, chunk)
+		completed = append(completed, files.CompletedPart{Number: number, ETag: tag})
+		offset = end
+	}
+	upload, err = service.CompleteFileUpload(ctx, actor, projectID, upload.ID, completed)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if attachment.ID != upload.Attachment.ID || attachment.FileName != name || attachment.ContentType != ContentType ||
-		attachment.SizeBytes != input.SizeBytes || attachment.SHA256 != input.SHA256 ||
-		time.Until(attachment.ExpiresAt) < 23*time.Hour || time.Until(attachment.ExpiresAt) > 25*time.Hour {
-		t.Fatalf("unexpected confirmed attachment: %+v", attachment)
+	await("verified")
+	if upload.FileName != name || upload.SizeBytes != input.SizeBytes || upload.SHA256 != input.SHA256 ||
+		time.Until(upload.ExpiresAt) < 23*time.Hour || time.Until(upload.ExpiresAt) > 25*time.Hour {
+		t.Fatalf("unexpected verified upload: %+v", upload)
 	}
-	return attachment
+	return workitem.WorkItemAttachment{ID: upload.ID, FileName: name, SizeBytes: input.SizeBytes, SHA256: input.SHA256}
+}
+
+func Put(t *testing.T, signed filestore.SignedRequest, content []byte) string {
+	t.Helper()
+	response := send(t, http.MethodPut, signed, bytes.NewReader(content))
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK || response.Header.Get("ETag") == "" {
+		t.Fatalf("upload part returned HTTP %d or no ETag", response.StatusCode)
+	}
+	return response.Header.Get("ETag")
 }
 
 func Download(t *testing.T, signed filestore.SignedRequest) []byte {
@@ -84,6 +108,17 @@ func Download(t *testing.T, signed filestore.SignedRequest) []byte {
 
 func Request(t *testing.T, method string, signed filestore.SignedRequest, body io.Reader) (int, []byte) {
 	t.Helper()
+	response := send(t, method, signed, body)
+	defer response.Body.Close()
+	content, err := io.ReadAll(response.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return response.StatusCode, content
+}
+
+func send(t *testing.T, method string, signed filestore.SignedRequest, body io.Reader) *http.Response {
+	t.Helper()
 	request, err := http.NewRequestWithContext(t.Context(), method, signed.URL, body)
 	if err != nil {
 		t.Fatalf("create signed request: %T", err)
@@ -96,10 +131,5 @@ func Request(t *testing.T, method string, signed filestore.SignedRequest, body i
 	if err != nil {
 		t.Fatalf("send signed request: %T", err)
 	}
-	defer response.Body.Close()
-	content, err := io.ReadAll(response.Body)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return response.StatusCode, content
+	return response
 }

@@ -58,7 +58,8 @@ func (p *Provider) RegisterWorkerBacklogObserver(probe WorkerBacklogProbe) error
 
 func observedWorkerQueue(name string) bool {
 	switch name {
-	case "automation_event", "automation_deadline", "automation_recurring_deadline", "automation_dwell",
+	case "file_open", "file_seal", "file_verify", "file_expire", "file_gc",
+		"automation_event", "automation_deadline", "automation_recurring_deadline", "automation_dwell",
 		"automation_collection", "automation_metric_digest", "workflow_upgrade", "record_node_intent", "cross_space_sync",
 		"cross_project_node_start", "work_item_type_reuse", "record_import", "webhook_delivery", "notification_channel_delivery":
 		return true
