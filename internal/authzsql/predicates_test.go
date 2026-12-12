@@ -95,6 +95,12 @@ func TestFieldAndActionGrantsKeepTheirPredicates(t *testing.T) {
 
 func TestPredicateAliasesCannotShadowOuterReferences(t *testing.T) {
 	for name, scenario := range map[string]func(){
+		"participant tenant": func() {
+			TypeVisibleWithParticipantSet(Table("r"), Table("kind"), Ref("participant_assignee.tenant_id"), Param(2))
+		},
+		"participant member": func() {
+			TypeVisibleWithParticipantSet(Table("r"), Table("kind"), Param(1), Ref("participant_role.member_id"))
+		},
 		"row":           func() { RowVisible(Table("Visibility_Type"), Param(1), Ref("false"), Active) },
 		"group":         func() { FieldReadable(Table("r"), Table("access_group"), Param(1), Ref("false")) },
 		"role":          func() { FieldReadable(Table("r"), Table("role_grant"), Param(1), Ref("false")) },

@@ -686,6 +686,15 @@ func (plan metricPlan) scanBucketRow(row platformdb.RowScanner) (PanoramaMetricB
 	return bucket, nil
 }
 
+// Only member scans with at least one source requiring row authorization
+// benefit from building a participant set. Mixed projects retain their own
+// source-level decisions in SQL.
+func useMetricParticipantSet(caller Caller, specs []metricRecordSourceJSON) bool {
+	return caller.memberID() != "" && slices.ContainsFunc(specs, func(src metricRecordSourceJSON) bool {
+		return !src.PublicOnly && !src.Unrest
+	})
+}
+
 func querySimpleRecordBucketsRowsTx(
 	ctx context.Context,
 	tx *sql.Tx,
@@ -701,10 +710,7 @@ func querySimpleRecordBucketsRowsTx(
 	if err != nil {
 		return nil, err
 	}
-	lifecycle := authzsql.RecordLifecycle(authzsql.Table("r"), authzsql.Active)
-	rowVisible := authzsql.RowVisible(authzsql.Table("r"), authzsql.Param(2), authzsql.Ref("false"), authzsql.Active)
-
-	candidatesCTE := `WITH candidates AS NOT MATERIALIZED (
+	const sources = `WITH candidates AS NOT MATERIALIZED (
 		SELECT ` + sqlRecordDimProjection + `, ` + sqlRecordMeasureValues + `,
 			true AS mc0, true AS mc1, true AS mc2, true AS mc3,
 			true AS mc4, true AS mc5, true AS mc6, true AS mc7
@@ -716,13 +722,16 @@ func querySimpleRecordBucketsRowsTx(
 			d3_mode text, d3_fid text, d3_opts jsonb,
 			m0_fid text, m1_fid text, m2_fid text, m3_fid text,
 			m4_fid text, m5_fid text, m6_fid text, m7_fid text
-		)
+		)`
+	record := authzsql.Table("r")
+	lifecycle := authzsql.RecordLifecycle(record, authzsql.Active)
+	records := `
 		JOIN records r ON r.tenant_id = $1 AND r.project_id = src.project_id AND r.type_id = src.type_id
-		WHERE ` + lifecycle + ` AND ((src.public_only AND ` + authzsql.PublicRowVisible(authzsql.Table("r"), authzsql.Active) + `)
-			OR (NOT src.public_only AND (src.unrestricted OR ` + rowVisible + `)))
+		WHERE ` + lifecycle + ` AND ((src.public_only AND ` + authzsql.PublicRowVisible(record, authzsql.Active) + `)
+			OR (NOT src.public_only AND (src.unrestricted OR `
+	const endCandidates = `)))
 	) `
-	if len(metricDimensions(plan.input)) == 0 {
-		grandQuery := candidatesCTE + `SELECT
+	const grand = `SELECT
 			NULL::text, NULL::text, NULL::text, NULL::text,
 			false,
 			count(*),
@@ -735,9 +744,7 @@ func querySimpleRecordBucketsRowsTx(
 			CASE ($4::text[])[7] WHEN 'count' THEN (count(*) FILTER (WHERE mc6))::text WHEN 'sum' THEN trim_scale(sum(mv6) FILTER (WHERE mc6))::text WHEN 'avg' THEN trim_scale(avg(mv6) FILTER (WHERE mc6))::text WHEN 'min' THEN trim_scale(min(mv6) FILTER (WHERE mc6))::text WHEN 'max' THEN trim_scale(max(mv6) FILTER (WHERE mc6))::text END,
 			CASE ($4::text[])[8] WHEN 'count' THEN (count(*) FILTER (WHERE mc7))::text WHEN 'sum' THEN trim_scale(sum(mv7) FILTER (WHERE mc7))::text WHEN 'avg' THEN trim_scale(avg(mv7) FILTER (WHERE mc7))::text WHEN 'min' THEN trim_scale(min(mv7) FILTER (WHERE mc7))::text WHEN 'max' THEN trim_scale(max(mv7) FILTER (WHERE mc7))::text END
 		FROM candidates`
-		return tx.QueryContext(ctx, grandQuery, caller.tenantID(), caller.memberID(), string(rawSpecs), mOps)
-	}
-	groupedQuery := candidatesCTE + sqlBucketSelectCols + sqlBucketGroupedFromPrefix + `
+	const grouped = sqlBucketSelectCols + sqlBucketGroupedFromPrefix + `
 			CASE ($4::text[])[1] WHEN 'count' THEN (count(*) FILTER (WHERE mc0))::text WHEN 'sum' THEN trim_scale(sum(mv0) FILTER (WHERE mc0))::text WHEN 'avg' THEN trim_scale(avg(mv0) FILTER (WHERE mc0))::text WHEN 'min' THEN trim_scale(min(mv0) FILTER (WHERE mc0))::text WHEN 'max' THEN trim_scale(max(mv0) FILTER (WHERE mc0))::text END AS c0,
 			CASE ($4::text[])[2] WHEN 'count' THEN (count(*) FILTER (WHERE mc1))::text WHEN 'sum' THEN trim_scale(sum(mv1) FILTER (WHERE mc1))::text WHEN 'avg' THEN trim_scale(avg(mv1) FILTER (WHERE mc1))::text WHEN 'min' THEN trim_scale(min(mv1) FILTER (WHERE mc1))::text WHEN 'max' THEN trim_scale(max(mv1) FILTER (WHERE mc1))::text END AS c1,
 			CASE ($4::text[])[3] WHEN 'count' THEN (count(*) FILTER (WHERE mc2))::text WHEN 'sum' THEN trim_scale(sum(mv2) FILTER (WHERE mc2))::text WHEN 'avg' THEN trim_scale(avg(mv2) FILTER (WHERE mc2))::text WHEN 'min' THEN trim_scale(min(mv2) FILTER (WHERE mc2))::text WHEN 'max' THEN trim_scale(max(mv2) FILTER (WHERE mc2))::text END AS c2,
@@ -747,7 +754,25 @@ func querySimpleRecordBucketsRowsTx(
 			CASE ($4::text[])[7] WHEN 'count' THEN (count(*) FILTER (WHERE mc6))::text WHEN 'sum' THEN trim_scale(sum(mv6) FILTER (WHERE mc6))::text WHEN 'avg' THEN trim_scale(avg(mv6) FILTER (WHERE mc6))::text WHEN 'min' THEN trim_scale(min(mv6) FILTER (WHERE mc6))::text WHEN 'max' THEN trim_scale(max(mv6) FILTER (WHERE mc6))::text END AS c6,
 			CASE ($4::text[])[8] WHEN 'count' THEN (count(*) FILTER (WHERE mc7))::text WHEN 'sum' THEN trim_scale(sum(mv7) FILTER (WHERE mc7))::text WHEN 'avg' THEN trim_scale(avg(mv7) FILTER (WHERE mc7))::text WHEN 'min' THEN trim_scale(min(mv7) FILTER (WHERE mc7))::text WHEN 'max' THEN trim_scale(max(mv7) FILTER (WHERE mc7))::text END AS c7` +
 		sqlBucketGroupedTail
-	return tx.QueryContext(ctx, groupedQuery, caller.tenantID(), caller.memberID(), string(rawSpecs), mOps)
+	args := []any{caller.tenantID(), caller.memberID(), string(rawSpecs), mOps}
+	if useMetricParticipantSet(caller, specs) {
+		// Join the current type once per source. A missing type must still
+		// reject restricted rows without dropping unrestricted sources.
+		visible := authzsql.TypeVisibleWithParticipantSet(record, authzsql.Table("kind"), authzsql.Param(1), authzsql.Param(2))
+		candidates := sources + `
+		LEFT JOIN entity_types kind ON (kind.tenant_id,kind.project_id,kind.id) = ($1,src.project_id,src.type_id)` +
+			records + `(kind.id IS NOT NULL AND ` + visible + `)` + endCandidates
+		if len(metricDimensions(plan.input)) == 0 {
+			return tx.QueryContext(ctx, candidates+grand, args...)
+		}
+		return tx.QueryContext(ctx, candidates+grouped, args...)
+	}
+	rowVisible := authzsql.RowVisible(record, authzsql.Param(2), authzsql.Ref("false"), authzsql.Active)
+	candidates := sources + records + rowVisible + endCandidates
+	if len(metricDimensions(plan.input)) == 0 {
+		return tx.QueryContext(ctx, candidates+grand, args...)
+	}
+	return tx.QueryContext(ctx, candidates+grouped, args...)
 }
 
 func buildRecordQuerySpecJSON(plan metricPlan) (metricRecordQuerySpecJSON, error) {

@@ -406,9 +406,13 @@ func authorizeRecordResourceRead(ctx context.Context, tx *sql.Tx, actor Actor, p
 		return access, revision, err
 	}
 	revision, role, err := projectAccessWithRole(ctx, tx, actor, projectID, false)
+	return access.withProjectRole(role), revision, err
+}
+
+func (access recordAccess) withProjectRole(role string) recordAccess {
 	access.admin = role == "admin"
 	access.projectEditor = role == "editor"
-	return access, revision, err
+	return access
 }
 
 func loadRecordAccess(ctx context.Context, tx *sql.Tx, actor Actor, projectID string) (recordAccess, error) {
@@ -418,9 +422,7 @@ func loadRecordAccess(ctx context.Context, tx *sql.Tx, actor Actor, projectID st
 		return access, err
 	}
 	_, role, err := projectAccessWithRole(ctx, tx, actor, projectID, false)
-	access.admin = role == "admin"
-	access.projectEditor = role == "editor"
-	return access, err
+	return access.withProjectRole(role), err
 }
 
 func loadRecordWriteAccess(ctx context.Context, tx *sql.Tx, actor Actor, projectID string) (recordAccess, error) {

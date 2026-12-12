@@ -6,6 +6,8 @@ import (
 	"encoding/base64"
 	"encoding/json"
 
+	"ones.local/backend/internal/authz"
+	"ones.local/backend/internal/authzread"
 	"ones.local/backend/internal/authzsql"
 )
 
@@ -62,7 +64,7 @@ func (s *Service) MyWork(ctx context.Context, actor Actor, input MyWorkQuery) (M
 	}
 	var page MyWorkPage
 	err = s.tx.ReadOnly(ctx, func(tx *sql.Tx) error {
-		rows, err := tx.QueryContext(ctx, myWorkAssignedRecordsSQL+`SELECT `+projectRowColumns+`, kind.name, `+recordColumns+recordFrom+`
+		rows, err := tx.QueryContext(ctx, myWorkAssignedRecordsSQL+`SELECT `+projectRowColumns+`, kind.name, member.role, `+recordColumns+recordFrom+`
 			JOIN assigned_work assigned ON (assigned.project_id, assigned.record_id) = (r.project_id, r.id)
 			JOIN project_members member
 				ON (member.tenant_id, member.project_id, member.member_id) =
@@ -74,7 +76,16 @@ func (s *Service) MyWork(ctx context.Context, actor Actor, input MyWorkQuery) (M
 				AND ($4::uuid IS NULL OR (assigned.project_id, assigned.record_id) > ($3, $4::uuid))
 			ORDER BY assigned.project_id, assigned.record_id LIMIT $5`,
 			actor.TenantID(), actor.MemberID(), projectID, sql.NullString{String: recordID, Valid: recordID != ""}, input.Limit+1)
-		items, err := scanRows(rows, err, scanMyWorkItem)
+		roles := make(map[string]string)
+		items, err := scanRows(rows, err, func(row scanner) (MyWorkItem, error) {
+			var item MyWorkItem
+			var project projectRow
+			var role string
+			record, err := scanFullRecordWithPrefix(row, append(project.targets(), &item.TypeName, &role)...)
+			item.Record, item.Project = record, project.value()
+			roles[item.Project.ID] = role
+			return item, err
+		})
 		if err != nil {
 			return err
 		}
@@ -88,45 +99,98 @@ func (s *Service) MyWork(ctx context.Context, actor Actor, input MyWorkQuery) (M
 			}
 			page.NextCursor = base64.RawURLEncoding.EncodeToString(raw)
 		}
-		for start := 0; start < len(page.Items); {
-			currentProjectID := page.Items[start].Project.ID
-			end := start + 1
-			for end < len(page.Items) && page.Items[end].Project.ID == currentProjectID {
-				end++
-			}
-			access, err := loadRecordAccess(ctx, tx, actor, currentProjectID)
-			if err != nil {
-				return err
-			}
-			projectItems := page.Items[start:end]
-			records := make([]Record, len(projectItems))
-			recordIDs := make([]string, len(projectItems))
-			for i, item := range projectItems {
-				records[i] = item.Record
-				recordIDs[i] = item.Record.ID
-			}
-			if err := access.projectRecords(ctx, records); err != nil {
-				return err
-			}
-			revisions, err := access.loadWorkItemRevisions(ctx, recordIDs, authzsql.Active)
-			if err != nil {
-				return err
-			}
-			for i, record := range records {
-				record.WorkItemRevision = revisions[record.ID]
-				projectItems[i].Record = record
-			}
-			start = end
-		}
-		return nil
+		return projectMyWorkPage(ctx, tx, actor, page.Items, roles)
 	})
 	return page, err
 }
 
-func scanMyWorkItem(row scanner) (MyWorkItem, error) {
-	var item MyWorkItem
-	var project projectRow
-	record, err := scanFullRecordWithPrefix(row, append(project.targets(), &item.TypeName)...)
-	item.Record, item.Project = record, project.value()
-	return item, err
+func projectMyWorkPage(ctx context.Context, tx *sql.Tx, actor Actor, items []MyWorkItem, roles map[string]string) error {
+	if len(items) == 0 {
+		return nil
+	}
+	// The page is ordered by project. Ignore the extra row used to detect
+	// continuation when choosing the single-project path and loading fields.
+	var accesses map[string]recordAccess
+	if items[0].Project.ID != items[len(items)-1].Project.ID {
+		var err error
+		accesses, err = preloadMyWorkAccess(ctx, tx, actor, items, roles)
+		if err != nil {
+			return err
+		}
+	}
+	targets := make([]workItemRevisionTarget, 0, len(items))
+	for start := 0; start < len(items); {
+		projectID := items[start].Project.ID
+		end := start + 1
+		for end < len(items) && items[end].Project.ID == projectID {
+			end++
+		}
+		access, ok := accesses[projectID]
+		if !ok {
+			var err error
+			access, err = loadRecordAccess(ctx, tx, actor, projectID)
+			if err != nil {
+				return err
+			}
+		}
+		records := make([]Record, end-start)
+		for i, item := range items[start:end] {
+			records[i] = item.Record
+			targets = append(targets, workItemRevisionTarget{
+				workItemRevisionKey: workItemRevisionKey{projectID: projectID, recordID: item.Record.ID},
+				admin:               access.admin,
+			})
+		}
+		if err := access.projectRecords(ctx, records); err != nil {
+			return err
+		}
+		for i, record := range records {
+			items[start+i].Record = record
+		}
+		start = end
+	}
+	revisions, err := loadWorkItemRevisionScope(ctx, tx, actor, targets, authzsql.Active)
+	if err != nil {
+		return err
+	}
+	for i, target := range targets {
+		items[i].Record.WorkItemRevision = revisions[target.workItemRevisionKey]
+	}
+	return nil
+}
+
+func preloadMyWorkAccess(ctx context.Context, tx *sql.Tx, actor Actor, items []MyWorkItem, roles map[string]string) (map[string]recordAccess, error) {
+	// Reuse the role from the very membership row used by RowVisible. The
+	// candidate query checks both active_projects and TenantMemberActiveSQL
+	// in this transaction, just like the single-project read.
+	accesses := make(map[string]recordAccess, len(roles))
+	var types []authzread.ProjectType
+	for _, item := range items {
+		id := item.Project.ID
+		access, ok := accesses[id]
+		if !ok {
+			role, found := roles[id]
+			if actor.Kind() != authz.Member || !found {
+				return nil, missing("project_not_found", "项目不存在或无法访问")
+			}
+			access = newRecordAccess(tx, actor, id).withProjectRole(role)
+			accesses[id] = access
+		}
+		if !access.admin {
+			types = append(types, authzread.ProjectType{ProjectID: id, TypeID: item.Record.TypeID})
+		}
+	}
+	if err := preloadFormulaFields(ctx, tx, actor.TenantID(), accesses); err != nil {
+		return nil, err
+	}
+	caches, err := authzread.ActiveFieldPolicyCaches(ctx, tx, actor.TenantID(), types)
+	if err != nil {
+		return nil, err
+	}
+	for id, cache := range caches {
+		access := accesses[id]
+		access.fieldCache = cache
+		accesses[id] = access
+	}
+	return accesses, nil
 }
