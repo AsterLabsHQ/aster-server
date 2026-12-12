@@ -6,7 +6,12 @@ info:
     Credentials determine the caller's tenant and identity. Member operations use an
     active tenant membership and the applicable project permissions. Human members
     can authenticate with a browser session or a personal access token. Agent
-    members authenticate with a member access token issued by a tenant administrator.
+    members authenticate with a read-only member access token issued by a tenant administrator.
+    Existing and newly issued agent tokens can only perform approved reads within the
+    member's permissions, including project lists, record details, search and record queries.
+    Other member bearer operations return 403 agent_token_read_only, including writes,
+    approvals, administrative operations and batch actions. The HTTP method alone does
+    not determine whether an operation is read-only.
     For cookie-authenticated mutations, send X-CSRF-Token from GET /open/v1/auth/session.
     Application operations also require the current installation, a token scope, and
     a project grant.
@@ -758,7 +763,7 @@ paths:
       operationId: issueMemberAccessToken
       tags: [Member Identity]
       summary: Issue a personal or agent member access token
-      description: An active human member issues their own personal token. An active tenant administrator issues tokens for active agent memberships.
+      description: An active human member issues their own personal token. An active tenant administrator issues read-only tokens for active agent memberships.
       security:
         - memberSessionCookie: []
       parameters:
@@ -11584,7 +11589,7 @@ components:
     bearerAuth:
       type: http
       scheme: bearer
-      description: Opaque member access token issued for a single human or agent membership.
+      description: Opaque member access token for a single human or agent membership. Agent tokens are limited to approved read operations.
     memberSessionCookie:
       type: apiKey
       in: cookie

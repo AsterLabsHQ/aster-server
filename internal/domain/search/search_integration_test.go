@@ -106,6 +106,7 @@ func TestSearchDomainWriterRecentAndReindexOnPostgres(t *testing.T) {
 		projectID  = "proj-dsearch"
 		adminID    = "member-admin"
 		readerID   = "member-reader"
+		agentID    = "member-agent"
 		groupID    = "grp-secret"
 		projViewID = "view-proj"
 		panoViewID = "view-pano"
@@ -121,15 +122,20 @@ func TestSearchDomainWriterRecentAndReindexOnPostgres(t *testing.T) {
 	tBase := time.Date(2026, 4, 1, 10, 0, 0, 0, time.UTC)
 
 	execDomainSearchSQL(t, ctx, db, `INSERT INTO tenants (id, name, slug) VALUES ($1, 'Domain Search', 'domain-search')`, tenantID)
-	execDomainSearchSQL(t, ctx, db, `INSERT INTO tenant_members (tenant_id, id, kind, name) VALUES ($1, $2, 'agent', 'Admin'), ($1, $3, 'agent', 'Reader')`,
-		tenantID, adminID, readerID)
+	for i, memberID := range []string{adminID, readerID} {
+		userID := mustDomainUUIDv7(t, byte(7+i))
+		execDomainSearchSQL(t, ctx, db, `INSERT INTO users (id, name) VALUES ($1, $2)`, userID, memberID)
+		execDomainSearchSQL(t, ctx, db, `INSERT INTO tenant_members (tenant_id, id, kind, user_id, name)
+			VALUES ($1, $2, 'human', $3, $2)`, tenantID, memberID, userID)
+	}
+	execDomainSearchSQL(t, ctx, db, `INSERT INTO tenant_members (tenant_id, id, kind, name) VALUES ($1, $2, 'agent', 'Agent')`, tenantID, agentID)
 	execDomainSearchSQL(t, ctx, db, `INSERT INTO spaces (tenant_id, id, name) VALUES ($1, $2, 'Main Space')`, tenantID, spaceID)
-	execDomainSearchSQL(t, ctx, db, `INSERT INTO space_members (tenant_id, space_id, member_id, role) VALUES ($1, $2, $3, 'admin'), ($1, $2, $4, 'member')`,
-		tenantID, spaceID, adminID, readerID)
+	execDomainSearchSQL(t, ctx, db, `INSERT INTO space_members (tenant_id, space_id, member_id, role)
+		VALUES ($1, $2, $3, 'admin'), ($1, $2, $4, 'member'), ($1, $2, $5, 'member')`, tenantID, spaceID, adminID, readerID, agentID)
 	execDomainSearchSQL(t, ctx, db, `INSERT INTO projects (tenant_id, id, name, space_id, created_at, search_metadata_changed_at)
 		VALUES ($1, $2, '搜索写域项目', $3, $4, $4)`, tenantID, projectID, spaceID, tBase)
 	execDomainSearchSQL(t, ctx, db, `INSERT INTO project_members (tenant_id, project_id, member_id, role)
-		VALUES ($1, $2, $3, 'admin'), ($1, $2, $4, 'viewer')`, tenantID, projectID, adminID, readerID)
+		VALUES ($1, $2, $3, 'admin'), ($1, $2, $4, 'viewer'), ($1, $2, $5, 'viewer')`, tenantID, projectID, adminID, readerID, agentID)
 	execDomainSearchSQL(t, ctx, db, `INSERT INTO tenant_permission_groups (tenant_id, id, name, active) VALUES ($1, $2, 'Secret Group', true)`, tenantID, groupID)
 	execDomainSearchSQL(t, ctx, db, `INSERT INTO project_config_revisions (tenant_id, project_id, revision, snapshot, definition)
 		VALUES ($1, $2, $3, '{}'::jsonb, '{}'::jsonb)`, tenantID, projectID, configRev)
@@ -283,6 +289,19 @@ func TestSearchDomainWriterRecentAndReindexOnPostgres(t *testing.T) {
 		tenantID, readerID).Scan(&count); err != nil || count != 5 {
 		t.Fatalf("expected 5 search_recent_items, got %d (err=%v)", count, err)
 	}
+
+	agentSub, err := authz.NewMemberSubject(tenantID, agentID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	visible := domainsearch.RecentSearchItemRef{Kind: "work_item", ProjectID: projectID, ID: recID}
+	requireDomainSearchErr(t, svc.RecordRecentSearchItem(ctx, agentSub, visible), http.StatusForbidden, "agent_token_read_only")
+	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM search_recent_items WHERE (tenant_id, member_id) = ($1, $2)`,
+		tenantID, agentID).Scan(&count); err != nil || count != 0 {
+		t.Fatalf("denied agent write left %d recent items (err=%v)", count, err)
+	}
+	execDomainSearchSQL(t, ctx, db, `UPDATE tenant_members SET disabled_at = clock_timestamp() WHERE (tenant_id, id) = ($1, $2)`, tenantID, agentID)
+	requireDomainSearchErr(t, svc.RecordRecentSearchItem(ctx, agentSub, visible), http.StatusForbidden, errs.CodeTenantMembershipRequired)
 
 	requireDomainSearchErr(t, svc.RecordRecentSearchItem(ctx, readerSub, domainsearch.RecentSearchItemRef{
 		Kind: "work_item", ProjectID: projectID, ID: secretRecID,

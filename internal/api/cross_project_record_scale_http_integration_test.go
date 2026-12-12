@@ -112,7 +112,7 @@ func TestCrossProjectRecordQueryHTTP200ProjectsOnPostgres(t *testing.T) {
 	}
 
 	handler := kratoshttp.NewServer(kratoshttp.Timeout(routeTimeout))
-	if err := api.Register(handler, tenantHTTPConfig(api.Config{
+	if err := api.Register(handler, tenantHTTPConfig(db, api.Config{
 		Identity: identity, Definition: newDefinitionTestService(db, identity),
 		OpenPlatform:  platform,
 		WorkItemQuery: api.NewWorkItemQueryReader(db),

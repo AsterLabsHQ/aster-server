@@ -4,6 +4,7 @@ import (
 	"context"
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
+	"ones.local/backend/internal/authz"
 	platformconfig "ones.local/backend/internal/platform/config"
 )
 
@@ -35,6 +36,9 @@ func registerFixture(server *kratoshttp.Server, cfg Config) error {
 	}
 	if cfg.TenantLookup == nil {
 		cfg.TenantLookup = fixtureTenants{single: "tenant"}
+	}
+	if cfg.MemberTokenIsHuman == nil {
+		cfg.MemberTokenIsHuman = func(context.Context, authz.Subject) (bool, error) { return true, nil }
 	}
 	return Register(server, cfg)
 }

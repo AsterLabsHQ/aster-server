@@ -104,7 +104,7 @@ func newAuthzWorkItemWorld(t *testing.T, options ...kratoshttp.ServerOption) aut
 	handler := kratoshttp.NewServer(serverOptions...)
 	planningTx := platformdb.NewTxManager(db)
 	planningSvc := api.NewPlanningService(planningTx)
-	if err := api.Register(handler, tenantHTTPConfig(api.Config{
+	if err := api.Register(handler, tenantHTTPConfig(db, api.Config{
 		HealthCheck: db.PingContext,
 		Identity:    identity, Definition: definitions,
 		OpenPlatform: platform, Planning: api.NewPlanningHTTPService(planningTx, planningSvc),

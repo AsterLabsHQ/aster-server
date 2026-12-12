@@ -150,7 +150,17 @@ func TestHolidayCalendarMigrationAndHTTPOnPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	handler := kratoshttp.NewServer(kratoshttp.Timeout(10 * time.Second))
-	if err := api.Register(handler, api.Config{Identity: identity, PlainHTTP: true, TenantAddresses: addresses, TenantLookup: identity, PlatformCalendarAuthorization: identity.RequirePlatformAdminSessionTx, HolidayCalendars: planningSvc, Planning: api.NewPlanningHTTPService(platformdb.NewTxManager(db), planningSvc), OpenPlatform: platform}); err != nil {
+	if err := api.Register(handler, api.Config{
+		Identity:                      identity,
+		PlainHTTP:                     true,
+		TenantAddresses:               addresses,
+		TenantLookup:                  identity,
+		MemberTokenIsHuman:            api.NewMemberTokenHumanCheck(db),
+		PlatformCalendarAuthorization: identity.RequirePlatformAdminSessionTx,
+		HolidayCalendars:              planningSvc,
+		Planning:                      api.NewPlanningHTTPService(platformdb.NewTxManager(db), planningSvc),
+		OpenPlatform:                  platform,
+	}); err != nil {
 		t.Fatal(err)
 	}
 	listener.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

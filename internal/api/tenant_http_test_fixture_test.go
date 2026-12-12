@@ -2,6 +2,7 @@ package api_test
 
 import (
 	"context"
+	"database/sql"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -20,9 +21,12 @@ var testOrgAddresses = func() config.TenantAddresses {
 	return addresses
 }()
 
-func tenantHTTPConfig(cfg api.Config, lookup api.TenantLookup) api.Config {
+func tenantHTTPConfig(db *sql.DB, cfg api.Config, lookup api.TenantLookup) api.Config {
 	cfg.TenantAddresses = testOrgAddresses
 	cfg.TenantLookup = lookup
+	if cfg.MemberTokenIsHuman == nil {
+		cfg.MemberTokenIsHuman = api.NewMemberTokenHumanCheck(db)
+	}
 	return cfg
 }
 

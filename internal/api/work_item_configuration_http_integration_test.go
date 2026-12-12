@@ -63,7 +63,7 @@ func TestWorkItemConfigurationHTTPOnPostgres(t *testing.T) {
 	adminAuth := authFor(admin.MemberID)
 	handler := kratoshttp.NewServer(kratoshttp.Timeout(10 * time.Second))
 	planningTx := platformdb.NewTxManager(db)
-	if err := api.Register(handler, tenantHTTPConfig(api.Config{
+	if err := api.Register(handler, tenantHTTPConfig(db, api.Config{
 		Identity: identity, Definition: newDefinitionTestService(db, identity),
 		OpenPlatform:  newOpenPlatformTestService(db),
 		Planning:      api.NewPlanningHTTPService(planningTx, api.NewPlanningService(planningTx)),

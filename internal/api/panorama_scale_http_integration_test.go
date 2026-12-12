@@ -120,7 +120,7 @@ func TestSavedPanoramaViewHTTP200ProjectsOnPostgres(t *testing.T) {
 		}
 	}
 	handler := kratoshttp.NewServer(kratoshttp.Timeout(routeLimit))
-	if err := api.Register(handler, tenantHTTPConfig(api.Config{Identity: identity, Definition: newDefinitionTestService(db, identity), ViewsWrite: newViewsTestService(db), Panorama: api.NewPanoramaReader(db), Metrics: api.NewMetricsReader(db)}, identity)); err != nil {
+	if err := api.Register(handler, tenantHTTPConfig(db, api.Config{Identity: identity, Definition: newDefinitionTestService(db, identity), ViewsWrite: newViewsTestService(db), Panorama: api.NewPanoramaReader(db), Metrics: api.NewMetricsReader(db)}, identity)); err != nil {
 		t.Fatal(err)
 	}
 	server := orgHTTPTestServer(t, handler, identity, tenant.TenantID)
