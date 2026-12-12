@@ -97,12 +97,6 @@ type toolReadAccess struct {
 	agentAdmin, humanAdmin bool
 }
 
-// The first six parameters of all three projections are identical.
-func toolRowVisibleSQL() string {
-	return authzsql.RowVisible(authzsql.Table("r"), authzsql.Param(3), authzsql.Param(4), authzsql.Active) + " AND " +
-		authzsql.RowVisible(authzsql.Table("r"), authzsql.Param(5), authzsql.Param(6), authzsql.Active)
-}
-
 const toolRecordHeader = `r.id,r.type_id,r.title,r.status,r.record_header_generation,` + recordDisplayCodeSQL
 
 func (a toolReadAccess) record(ctx context.Context, recordID string, fields []string) (workitemkit.ToolRecord, error) {
@@ -126,7 +120,8 @@ func (a toolReadAccess) record(ctx context.Context, recordID string, fields []st
 				AND `+authzsql.FieldReadable(authzsql.Table("r"), authzsql.Table("f"), authzsql.Param(3), authzsql.Param(4))+`
 				AND `+authzsql.FieldReadable(authzsql.Table("r"), authzsql.Table("f"), authzsql.Param(5), authzsql.Param(6))+`
 		) visible
-		WHERE (r.tenant_id,r.project_id,r.id)=($1,$2,$7) AND `+toolRowVisibleSQL(),
+		WHERE (r.tenant_id,r.project_id,r.id)=($1,$2,$7) AND `+authzsql.RowVisible(authzsql.Table("r"), authzsql.Param(3), authzsql.Param(4), authzsql.Active)+`
+			AND `+authzsql.RowVisible(authzsql.Table("r"), authzsql.Param(5), authzsql.Param(6), authzsql.Active),
 		s.TenantID(), s.ProjectID(), s.MemberID(), a.agentAdmin, s.RepresentedMemberID(), a.humanAdmin, recordID, fields).
 		Scan(&item.RecordID, &item.TypeID, &item.Title, &item.Status, &item.HeaderRevision, &item.DisplayCode, &values, &clocks, &allowed)
 	if errors.Is(err, sql.ErrNoRows) || err == nil && !allowed {
@@ -167,7 +162,8 @@ func (a toolReadAccess) search(ctx context.Context, in workitemkit.ToolReadInput
 		FROM records r WHERE (r.tenant_id,r.project_id)=($1,$2)
 			AND ($7::timestamptz IS NULL OR (r.created_at,r.id)<($7,NULLIF($8,'')::uuid))
 			AND (strpos(lower(r.title),lower($9))>0 OR strpos(lower(`+recordDisplayCodeSQL+`),lower($9))>0)
-			AND `+toolRowVisibleSQL()+`
+			AND `+authzsql.RowVisible(authzsql.Table("r"), authzsql.Param(3), authzsql.Param(4), authzsql.Active)+`
+			AND `+authzsql.RowVisible(authzsql.Table("r"), authzsql.Param(5), authzsql.Param(6), authzsql.Active)+`
 		ORDER BY r.created_at DESC,r.id DESC LIMIT $10`,
 		s.TenantID(), s.ProjectID(), s.MemberID(), a.agentAdmin, s.RepresentedMemberID(), a.humanAdmin,
 		pos.At, pos.ID, in.Query, in.Limit+1)
@@ -211,7 +207,8 @@ func (a toolReadAccess) comments(ctx context.Context, in workitemkit.ToolReadInp
 				AND ($8::timestamptz IS NULL OR (created_at,id)<($8,NULLIF($9,'')::uuid))
 			ORDER BY created_at DESC,id DESC LIMIT $10
 		) c ON true
-		WHERE (r.tenant_id,r.project_id,r.id)=($1,$2,$7) AND `+toolRowVisibleSQL()+`
+		WHERE (r.tenant_id,r.project_id,r.id)=($1,$2,$7) AND `+authzsql.RowVisible(authzsql.Table("r"), authzsql.Param(3), authzsql.Param(4), authzsql.Active)+`
+			AND `+authzsql.RowVisible(authzsql.Table("r"), authzsql.Param(5), authzsql.Param(6), authzsql.Active)+`
 		ORDER BY c.created_at DESC,c.id DESC`,
 		s.TenantID(), s.ProjectID(), s.MemberID(), a.agentAdmin, s.RepresentedMemberID(), a.humanAdmin,
 		in.RecordID, pos.At, pos.ID, in.Limit+1)
