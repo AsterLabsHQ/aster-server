@@ -45,7 +45,7 @@ func validPathIdentifier(name, value string) bool {
 		return viewskit.ValidMetricBoardID(value)
 	case "snapshotId":
 		return viewskit.ValidMetricChartSnapshotID(value)
-	case "importId":
+	case "importId", "uploadId", "attachmentId":
 		return platformid.IsValidUUIDv7(value)
 	default:
 		return validIdentifier(value)

@@ -72,6 +72,9 @@ type importEdge struct{ target, kind string }
 type packagePair struct{ source, target string }
 
 var sameLayerEdges = map[packagePair]string{
+	{"internal/platform/files", "internal/platform/filestore"}:                    "multipart sessions issue and reconcile signed storage operations",
+	{"internal/platform/files", "internal/platform/jobs"}:                         "file verification and reclamation use durable leases",
+	{"internal/platform/files", "internal/platform/errs"}:                         "file commands return typed validation and admission errors",
 	{"internal/platform/jobs", "internal/platform/telemetry"}:                     "background task execution and delivery circuits emit shared telemetry",
 	{"internal/eventbus", "internal/platform/validate"}:                           "event envelopes validate the same identifier format as their producers",
 	{"internal/platform/validate", "internal/platform/errs"}:                      "shared validation helpers return typed domain validation errors",
@@ -154,7 +157,8 @@ var externalTestEdges = map[packagePair]string{
 
 var buildToolEdges = map[packagePair]string{
 	{"internal/testworld/attachmentfixture", "internal/domain/workitem"}:                 "attachment fixtures exercise the production work-item upload lifecycle",
-	{"internal/testworld/attachmentfixture", "internal/platform/filestore"}:              "attachment fixtures serve signed requests through the local filestore",
+	{"internal/testworld/attachmentfixture", "internal/platform/files"}:                  "attachment fixtures exercise verified upload sessions",
+	{"internal/testworld/attachmentfixture", "internal/platform/filestore"}:              "attachment fixtures simulate S3 multipart transfer",
 	{"internal/testworld/projectfixture", "internal/usecase/reviewaction"}:               "multi-domain integration fixtures execute the review coordinator",
 	{"internal/testworld/projectfixture", "internal/domain/views"}:                       "multi-domain integration fixtures exercise view commands",
 	{"internal/testworld/projectfixture", "internal/query/metrics"}:                      "multi-domain integration fixtures exercise metric projections",

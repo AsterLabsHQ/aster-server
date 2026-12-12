@@ -22,6 +22,7 @@ import (
 )
 
 type stubService struct {
+	Service
 	commentsPage  domain.RecordCommentPage
 	comment       domain.RecordComment
 	followers     domain.RecordFollowerPage
@@ -115,14 +116,6 @@ func (s *stubService) SetRecordFollower(_ context.Context, _ domain.Actor, proje
 
 func (s *stubService) FollowedRecords(_ context.Context, _ domain.Actor, _ domain.FollowedRecordQuery) (domain.FollowedRecordPage, error) {
 	return s.followed, s.err
-}
-
-func (s *stubService) InitiateWorkItemAttachment(context.Context, domain.Actor, string, domain.WorkItemAttachmentUploadInput) (domain.WorkItemAttachmentUpload, error) {
-	return domain.WorkItemAttachmentUpload{Attachment: s.attachment}, s.err
-}
-
-func (s *stubService) ConfirmWorkItemAttachment(context.Context, domain.Actor, string, string) (domain.WorkItemAttachment, error) {
-	return s.attachment, s.err
 }
 
 func (s *stubService) DownloadWorkItemAttachment(_ context.Context, _ domain.Actor, projectID, recordID, attachmentID string) (domain.WorkItemAttachmentDownload, error) {
@@ -484,7 +477,6 @@ func newTestServer(t *testing.T, svc Service, actor domain.Actor) *kratoshttp.Se
 	bind(http.MethodPut, "/api/v1/projects/{projectId}/records/{recordId}/followers/{memberId}", h.FollowRecord)
 	bind(http.MethodDelete, "/api/v1/projects/{projectId}/records/{recordId}/followers/{memberId}", h.UnfollowRecord)
 	bind(http.MethodGet, "/api/v1/me/followed-records", h.FollowedRecords)
-	bind(http.MethodPost, "/api/v1/projects/{projectId}/attachments", h.InitiateWorkItemAttachment)
 	bind(http.MethodGet, "/api/v1/projects/{projectId}/records/{recordId}/attachments/{attachmentId}", h.DownloadWorkItemAttachment)
 	bind(http.MethodGet, "/api/v1/projects/{projectId}/role-default-bindings", h.ProjectRoleDefaultBindings)
 	bind(http.MethodPut, "/api/v1/projects/{projectId}/role-default-bindings", h.ReplaceProjectRoleDefaultBindings)

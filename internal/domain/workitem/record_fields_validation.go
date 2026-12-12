@@ -17,7 +17,7 @@ import (
 )
 
 const (
-	maxRecordAttachments = 20
+	maxRecordAttachments = workitemkit.MaxRecordAttachments
 	maxCompoundChildren  = 16
 	maxCompoundFieldRows = 50
 )
@@ -27,7 +27,7 @@ func readOnlyFormula() error {
 }
 
 func invalidAttachmentReference() error {
-	return invalid("invalid_attachment_reference", "附件不可用于此工作项与字段，请重新上传或选择可用附件")
+	return workitemkit.InvalidAttachmentReference()
 }
 
 func isMemberField(kind string) bool { return kind == "member" || kind == "multi_member" }
@@ -73,11 +73,7 @@ func schedulesEqual(a, b *Schedule) bool {
 }
 
 func parseAttachmentFieldIDs(raw json.RawMessage) ([]string, error) {
-	ids, err := parseFieldIDList(raw)
-	if err != nil || len(ids) > maxRecordAttachments {
-		return nil, invalid("invalid_field_value", "附件字段须为最多 20 个不同附件标识组成的数组")
-	}
-	return ids, nil
+	return workitemkit.ParseAttachmentFieldIDs(raw)
 }
 
 func parseCompoundFieldRows(value json.RawMessage) ([]map[string]json.RawMessage, error) {
@@ -547,8 +543,8 @@ func checkUnavailableAttachmentSubmission(ctx context.Context, tx *sql.Tx, tenan
 			return invalidAttachmentReference()
 		}
 		var claimed int
-		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM project_attachments
-			WHERE (tenant_id, project_id, record_id, field_id) = ($1, $2, $3, $4) AND detached_at IS NULL AND id = ANY($5::text[])`,
+		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM record_file_bindings
+			WHERE (tenant_id, project_id, record_id, field_id) = ($1, $2, $3, $4) AND file_id = ANY($5::uuid[])`,
 			tenantID, projectID, record.ID, field.ID, ids).Scan(&claimed); err != nil {
 			return err
 		}
@@ -813,10 +809,6 @@ func recordContentChanges(before, after Record, fieldIDs []string) []RecordHisto
 	return changes
 }
 
-const previewRecordAttachmentsSQL = `SELECT count(*) FROM project_attachments
-WHERE (tenant_id, project_id) = ($1, $2) AND id = ANY($5::text[])
-	AND (((record_id, field_id) = ($3, $4) AND detached_at IS NULL) OR (` + stagedRecordAttachmentClaimableSQL + `))`
-
 func claimRecordAttachments(ctx context.Context, tx *sql.Tx, actor Actor, projectID string, record Record, changedIDs []string) error {
 	return updateRecordAttachmentClaims(ctx, tx, actor, projectID, record, changedIDs, false, nil)
 }
@@ -843,16 +835,11 @@ func updateRecordAttachmentClaims(ctx context.Context, tx *sql.Tx, actor Actor, 
 	if automationExecutionForActor(ctx, actor) != nil {
 		return invalidAttachmentReference()
 	}
-	memberID, installationID := actor.MemberID(), ""
-	if actor.IsApplication() {
-		memberID, installationID = "", actor.InstallationID()
-	}
 	var rowClaims map[string]string
 	if batchClaims != nil {
 		rowClaims = make(map[string]string)
 	}
-	var claims []workitemkit.AttachmentClaimInput
-	var claimIDs []string
+	claims := make(map[string][]string, len(fields))
 	for _, fieldID := range fields {
 		var ids []string
 		if raw := record.Values[fieldID]; raw != nil && !recordValueCleared(raw) {
@@ -877,34 +864,15 @@ func updateRecordAttachmentClaims(ctx context.Context, tx *sql.Tx, actor Actor, 
 			if len(ids) == 0 {
 				continue
 			}
-			var valid int
-			if err := tx.QueryRowContext(ctx, previewRecordAttachmentsSQL,
-				actor.TenantID(), projectID, record.ID, fieldID, ids, memberID, installationID).Scan(&valid); err != nil {
+			if _, err := previewRecordAttachments(ctx, tx, actor, projectID, record.ID, fieldID, ids); err != nil {
 				return err
 			}
-			if valid != len(ids) {
-				return invalidAttachmentReference()
-			}
 		} else {
-			claimIDs = append(claimIDs, ids...)
-			claims = append(claims, workitemkit.AttachmentClaimInput{
-				TenantID:       actor.TenantID(),
-				ProjectID:      projectID,
-				RecordID:       record.ID,
-				FieldID:        fieldID,
-				AttachmentIDs:  ids,
-				MemberID:       memberID,
-				InstallationID: installationID,
-			})
+			claims[fieldID] = ids
 		}
 	}
-	// Two records can claim staged files by the same uploader. Lock the
-	// whole file set by ID before processing claims in field order.
-	if err := lockStagedRecordAttachments(ctx, tx, actor.TenantID(), projectID, claimIDs, memberID, installationID); err != nil {
-		return err
-	}
-	for _, claim := range claims {
-		if err := ClaimRecordAttachmentsTx(ctx, tx, claim); err != nil {
+	if !preview {
+		if err := replaceRecordAttachments(ctx, tx, actor.TenantID(), projectID, record.ID, actor.MemberID(), actor.InstallationID(), claims); err != nil {
 			return err
 		}
 	}
@@ -931,9 +899,9 @@ func checkPinnedAttachmentForms(ctx context.Context, tx *sql.Tx, tenantID, proje
 				= (r.tenant_id, r.project_id, r.type_id, field.definition->>'id') AND current_field.kind = $6) END)
 		AND NOT (CASE WHEN jsonb_typeof(prefill.ids) = 'array' THEN
 			jsonb_array_length(prefill.ids) BETWEEN 1 AND $7
-			AND jsonb_array_length(prefill.ids) = (SELECT count(*) FROM project_attachments a
+			AND jsonb_array_length(prefill.ids) = (SELECT count(*) FROM record_file_bindings a
 				WHERE (a.tenant_id, a.project_id, a.record_id, a.field_id) = (r.tenant_id, r.project_id, r.id, field.definition->>'id')
-				AND a.detached_at IS NULL AND prefill.ids ? a.id)
+				AND prefill.ids ? a.file_id::text)
 			ELSE false END)
 	) blocked ON blocked.forms IS NOT NULL
 	WHERE (r.tenant_id, r.project_id, r.type_id) = ($1, $2, $3)

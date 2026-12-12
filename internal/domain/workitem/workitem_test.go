@@ -41,15 +41,15 @@ func TestNormalizeRecordCommentBodyAndMentions(t *testing.T) {
 	}
 }
 
-func TestValidAttachmentFilename(t *testing.T) {
-	for _, valid := range []string{"report.pdf", "镜头 甲.bin", "a_b-c.tar.gz"} {
-		if !validAttachmentFilename(valid) {
-			t.Fatalf("expected %q to be valid", valid)
-		}
+func TestAttachmentFieldRequiresCanonicalDistinctFileIDs(t *testing.T) {
+	const id = "01961409-0ed9-720a-a02a-100000000001"
+	ids, err := parseAttachmentFieldIDs(json.RawMessage(`["` + id + `"]`))
+	if err != nil || len(ids) != 1 || ids[0] != id {
+		t.Fatalf("attachment IDs = %v, %v", ids, err)
 	}
-	for _, rejected := range []string{"", "  ", ".", "..", "dir/file.txt", `dir\file.txt`, "bad\x00.txt", "bad\nline.txt", strings.Repeat("a", 256)} {
-		if validAttachmentFilename(rejected) {
-			t.Fatalf("expected %q to be rejected", rejected)
+	for _, raw := range []string{`["legacy-id"]`, `["` + strings.ToUpper(id) + `"]`, `["` + id + `","` + id + `"]`} {
+		if _, err := parseAttachmentFieldIDs(json.RawMessage(raw)); err == nil {
+			t.Fatalf("expected %s to be rejected", raw)
 		}
 	}
 }

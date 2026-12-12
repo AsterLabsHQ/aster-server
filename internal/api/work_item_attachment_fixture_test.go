@@ -2,11 +2,13 @@ package api_test
 
 import (
 	"bytes"
+	"database/sql"
 	"encoding/json"
 	"slices"
 	"testing"
 
 	domainworkitem "ones.local/backend/internal/domain/workitem"
+	"ones.local/backend/internal/platform/filestore"
 	"ones.local/backend/internal/testworld"
 	"ones.local/backend/internal/testworld/attachmentfixture"
 	"ones.local/backend/internal/testworld/projectfixture"
@@ -36,9 +38,9 @@ func assertAttachmentIDs(t *testing.T, record workitemkit.Record, fieldID string
 	}
 }
 
-func uploadAPITestAttachment(t *testing.T, world *projectfixture.World, actor testworld.Actor, projectID, fileName string, content []byte) domainworkitem.WorkItemAttachment {
+func uploadAPITestAttachment(t *testing.T, db *sql.DB, store filestore.Store, world *projectfixture.World, actor testworld.Actor, projectID, fileName string, content []byte) domainworkitem.WorkItemAttachment {
 	t.Helper()
-	return attachmentfixture.Upload(t, world.WorkItems, workItemActorForAPITest(t, actor), projectID, fileName, content)
+	return attachmentfixture.Upload(t, db, store, world.WorkItems, workItemActorForAPITest(t, actor), projectID, fileName, content)
 }
 
 func assertAttachmentTestDownload(t *testing.T, world *projectfixture.World, actor testworld.Actor, projectID, recordID string, file domainworkitem.WorkItemAttachment, content []byte) {

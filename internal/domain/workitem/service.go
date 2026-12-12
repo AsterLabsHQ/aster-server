@@ -1,6 +1,6 @@
 // Package workitem implements the workitem bounded context, owning
 // record_comments, record_comment_mentions, record_followers,
-// project_attachments, project_role_default_binding_members,
+// record_file_bindings, project_role_default_binding_members,
 // project_role_default_binding_revisions, record_links, and idempotency_keys.
 package workitem
 
@@ -19,6 +19,7 @@ import (
 	"ones.local/backend/internal/notificationkit"
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/platform/errs"
+	"ones.local/backend/internal/platform/files"
 	"ones.local/backend/internal/platform/filestore"
 	"ones.local/backend/internal/platform/validate"
 	"ones.local/backend/internal/reviewkit"
@@ -29,7 +30,6 @@ import (
 const (
 	MaxRecordCommentBodyBytes   = workitemkit.MaxRecordCommentBodyBytes
 	MaxRecordCommentMentions    = workitemkit.MaxRecordCommentMentions
-	MaxWorkItemAttachmentBytes  = workitemkit.MaxWorkItemAttachmentBytes
 	MaxRelatedViewAttachTargets = workitemkit.MaxRelatedViewAttachTargets
 )
 
@@ -186,6 +186,11 @@ func WithNotificationWriter(writer notificationkit.Writer) Option {
 	return func(s *Service) { s.notifications = writer }
 }
 
+// WithFileLimits supplies the deployment's upload and project limits.
+func WithFileLimits(limits files.Limits) Option {
+	return func(s *Service) { s.fileLimits = limits }
+}
+
 // WithFileStore connects attachment metadata to its external object store.
 func WithFileStore(store filestore.Store) Option {
 	return func(s *Service) { s.files = store }
@@ -209,6 +214,7 @@ type Service struct {
 	notificationIntent workitemkit.NotificationIntentReader
 	notifications      notificationkit.Writer
 	files              filestore.Store
+	fileLimits         files.Limits
 }
 
 // NewService constructs a workitem Service backed by tx and options.

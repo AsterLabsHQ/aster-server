@@ -86,7 +86,7 @@ var tableOwnership = map[string]string{
 	`,
 }
 
-var activePlatformTables = []string{"background_job_leases", "job_delivery_scopes"}
+var activePlatformTables = []string{"background_job_leases", "job_delivery_scopes", "file_quotas", "file_uploads", "file_objects"}
 
 var activeIdentityTables = strings.Fields(
 	"managed_logins account_contacts account_passwords account_setups account_sessions sign_in_transactions sign_in_tickets account_credential_audit_events",

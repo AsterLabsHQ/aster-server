@@ -19,7 +19,7 @@ import (
 	"ones.local/backend/internal/workitemkit"
 )
 
-func exerciseTaskTemplateDefaults(t *testing.T, db *sql.DB, repo *projectfixture.World, admin testworld.Actor) {
+func exerciseTaskTemplateDefaults(t *testing.T, db *sql.DB, repo *projectfixture.World, store *attachmentfixture.Store, admin testworld.Actor) {
 	t.Helper()
 	ctx := t.Context()
 	project := createTaskTemplateProject(t, repo, admin, "默认任务模板工作区", "")
@@ -112,7 +112,7 @@ func exerciseTaskTemplateDefaults(t *testing.T, db *sql.DB, repo *projectfixture
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_record_task_template")
 
 	const fileText = "需要复核的现场凭证"
-	file := attachmentfixture.Upload(t, repo.WorkItems, workItemActor(admin), project.ID, "凭证.txt", []byte(fileText))
+	file := attachmentfixture.Upload(t, db, store, repo.WorkItems, workItemActor(admin), project.ID, "凭证.txt", []byte(fileText))
 	fileValue, err := json.Marshal([]string{file.ID})
 	must(t, err)
 	create.Title = "交付后复核"
@@ -137,8 +137,9 @@ func exerciseTaskTemplateDefaults(t *testing.T, db *sql.DB, repo *projectfixture
 		t.Fatalf("expected the late template outbox constraint to abort parent creation, got %v", applyErr)
 	}
 	var staged bool
-	must(t, db.QueryRowContext(ctx, `SELECT record_id IS NULL AND field_id IS NULL FROM project_attachments
-		WHERE tenant_id = $1 AND project_id = $2 AND id = $3`, admin.TenantID, project.ID, file.ID).Scan(&staged))
+	must(t, db.QueryRowContext(ctx, `SELECT state='verified' AND charge='reserved' AND NOT EXISTS (
+			SELECT 1 FROM record_file_bindings WHERE (tenant_id,project_id,file_id)=($1,$2,$3)
+		) FROM file_uploads WHERE (tenant_id,project_id,id)=($1,$2,$3)`, admin.TenantID, project.ID, file.ID).Scan(&staged))
 	if after := counts(); !staged || after != before {
 		t.Fatalf("late failure did not restore staged attachment and transaction state: staged=%v before=%v after=%v", staged, before, after)
 	}
@@ -169,7 +170,7 @@ func exerciseTaskTemplateDefaults(t *testing.T, db *sql.DB, repo *projectfixture
 		t.Fatalf("retry did not return the original attachment-bearing children: %+v", replayed)
 	}
 
-	manualFile := attachmentfixture.Upload(t, repo.WorkItems, workItemActor(admin), project.ID, "手工凭证.txt", []byte("另一个凭证"))
+	manualFile := attachmentfixture.Upload(t, db, store, repo.WorkItems, workItemActor(admin), project.ID, "手工凭证.txt", []byte("另一个凭证"))
 	manualValue, err := json.Marshal([]string{manualFile.ID})
 	must(t, err)
 	apply := planning.ApplyTaskTemplateInput{ExpectedConfigRevision: &config.Revision,
@@ -220,7 +221,7 @@ func exerciseTaskTemplateDefaults(t *testing.T, db *sql.DB, repo *projectfixture
 	}
 	_, err = repo.Definition.PublishConfig(ctx, definitionActorForTest(admin), clone.ID, projectContent(clonedConfig))
 	must(t, err)
-	cloneFile := attachmentfixture.Upload(t, repo.WorkItems, workItemActor(admin), clone.ID, "默认凭证.txt", []byte("克隆项目凭证"))
+	cloneFile := attachmentfixture.Upload(t, db, store, repo.WorkItems, workItemActor(admin), clone.ID, "默认凭证.txt", []byte("克隆项目凭证"))
 	cloneValue, err := json.Marshal([]string{cloneFile.ID})
 	must(t, err)
 	cloneWithInputs, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), clone.ID, workitemkit.CreateWorkItemInput{TypeID: "delivery", Title: "默认模板携带凭证",

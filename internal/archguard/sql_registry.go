@@ -35,6 +35,8 @@ type activeSchemaRegister struct {
 	ForeignKeyDeleteActions []foreignKeyDeleteActionChange `yaml:"foreign_key_delete_actions"`
 	AddedTables             []archmap.SQLTable             `yaml:"added_tables"`
 	AddedForeignKeys        []archmap.SQLForeignKey        `yaml:"added_foreign_keys"`
+	RemovedTables           []archmap.SQLTable             `yaml:"removed_tables"`
+	RemovedForeignKeys      []archmap.SQLForeignKey        `yaml:"removed_foreign_keys"`
 	Identity                identitySchemaRegister         `yaml:"identity"`
 }
 
@@ -130,10 +132,19 @@ func applyActiveSchemaRegister(expected *archmap.SQLInventory, schema activeSche
 		return errors.New("active_schema requires a lowercase SHA-256 digest")
 	}
 	expected.SQLSHA256 = schema.SQLSHA256
-	expected.Tables = append(slices.Clone(expected.Tables), schema.AddedTables...)
-	expected.Counts.Tables += len(schema.AddedTables)
-	expected.ForeignKeys = append(slices.Clone(expected.ForeignKeys), schema.AddedForeignKeys...)
-	expected.Counts.ForeignKeys += len(schema.AddedForeignKeys)
+	if err := applyStorageSchemaDelta(expected, schema); err != nil {
+		return fmt.Errorf("active_schema: %w", err)
+	}
+	expected.Counts.Tables = len(expected.Tables)
+	expected.Counts.ForeignKeys = len(expected.ForeignKeys)
+	for _, key := range schema.RemovedForeignKeys {
+		if key.Owner != key.ReferencedOwner {
+			expected.Counts.CrossDomain--
+		}
+		if key.MutatesRows() {
+			expected.Counts.Referential--
+		}
+	}
 	for _, key := range schema.AddedForeignKeys {
 		if key.Owner != key.ReferencedOwner {
 			expected.Counts.CrossDomain++
@@ -157,6 +168,21 @@ func applyActiveSchemaRegister(expected *archmap.SQLInventory, schema activeSche
 		}
 	}
 	return retireTierC(expected)
+}
+
+// Only registered platform or work-item tables can change here. Retirement
+// must describe each removed constraint exactly, including its actions.
+func applyStorageSchemaDelta(expected *archmap.SQLInventory, schema activeSchemaRegister) error {
+	storageOwner := func(owner string) bool { return owner == "platform" || owner == "workitem" }
+	tables := sqlSchemaDelta[archmap.SQLTable]{Added: schema.AddedTables, Removed: schema.RemovedTables}
+	keys := sqlSchemaDelta[archmap.SQLForeignKey]{Added: schema.AddedForeignKeys, Removed: schema.RemovedForeignKeys}
+	return errors.Join(
+		applySQLSchemaDelta("table", &expected.Tables, tables,
+			func(t archmap.SQLTable) string { return t.Name },
+			func(t archmap.SQLTable) bool { return storageOwner(t.Owner) }),
+		applySQLSchemaDelta("foreign key", &expected.ForeignKeys, keys, foreignKeyIdentity,
+			func(k archmap.SQLForeignKey) bool { return storageOwner(k.Owner) }),
+	)
 }
 
 // applyIdentitySchemaRegister applies exact before/after object definitions.

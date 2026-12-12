@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"net/url"
 	"strconv"
 	"strings"
@@ -22,6 +23,7 @@ import (
 )
 
 const (
+	binaryContentType     = "application/octet-stream"
 	pendingUploadTagKey   = "aster-upload"
 	pendingUploadTagValue = "pending"
 	pendingUploadTag      = pendingUploadTagKey + "=" + pendingUploadTagValue
@@ -86,27 +88,213 @@ func NewS3(ctx context.Context, settings S3Config) (*S3, error) {
 	return &S3{bucket: settings.Bucket, client: client, presign: s3.NewPresignClient(presignClient)}, nil
 }
 
-func (store *S3) PresignUpload(ctx context.Context, key string, want Object) (SignedRequest, error) {
-	if err := validateUpload(key, want); err != nil {
+func (store *S3) Create(ctx context.Context, key string) (string, error) {
+	if err := validateKey(key); err != nil {
+		return "", err
+	}
+	res, err := store.client.CreateMultipartUpload(ctx, &s3.CreateMultipartUploadInput{
+		Bucket: aws.String(store.bucket), Key: aws.String(key),
+		Tagging: aws.String(pendingUploadTag), ContentType: aws.String(binaryContentType),
+		ChecksumAlgorithm: types.ChecksumAlgorithmSha256,
+	}, func(o *s3.Options) {
+		// Create has no idempotency token. Reconcile by key before another try.
+		o.RetryMaxAttempts = 1
+	})
+	if err != nil {
+		return "", err
+	}
+	if aws.ToString(res.UploadId) == "" {
+		return "", errors.New("filestore: S3 returned no multipart upload ID")
+	}
+	return *res.UploadId, nil
+}
+
+func (store *S3) ListUploads(ctx context.Context, key string) ([]string, error) {
+	if err := validateKey(key); err != nil {
+		return nil, err
+	}
+	var ids []string
+	err := store.scanUploads(ctx, key, func(items []Source) error {
+		for _, item := range items {
+			if item.Key == key {
+				ids = append(ids, item.MPU)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return ids, nil
+}
+
+func (store *S3) scanUploads(ctx context.Context, prefix string, visit func([]Source) error) error {
+	req := &s3.ListMultipartUploadsInput{Bucket: aws.String(store.bucket), Prefix: aws.String(prefix)}
+	seen := make(map[[2]string]bool)
+	for {
+		page, err := store.client.ListMultipartUploads(ctx, req)
+		if err != nil {
+			return err
+		}
+		if aws.ToBool(page.IsTruncated) {
+			// One key can have several simultaneous uploads across a page boundary.
+			cursor := [2]string{aws.ToString(page.NextKeyMarker), aws.ToString(page.NextUploadIdMarker)}
+			if cursor[0] == "" || seen[cursor] {
+				return errors.New("filestore: non-advancing S3 multipart cursor")
+			}
+			seen[cursor] = true
+		}
+		items := make([]Source, 0, len(page.Uploads))
+		for _, upload := range page.Uploads {
+			if aws.ToString(upload.UploadId) != "" {
+				items = append(items, Source{Key: aws.ToString(upload.Key), MPU: *upload.UploadId})
+			}
+		}
+		if err := visit(items); err != nil || !aws.ToBool(page.IsTruncated) {
+			return err
+		}
+		req.KeyMarker, req.UploadIdMarker = page.NextKeyMarker, page.NextUploadIdMarker
+	}
+}
+
+// ScanSources lists completed objects and prefix-visible uploads. Some MinIO
+// releases list MPUs only for an exact key. Reconcile known keys with ListUploads
+// as well; an empty prefix response cannot establish the absence of an MPU.
+func (store *S3) ScanSources(ctx context.Context, visit func([]Source) error) error {
+	const prefix = "files/"
+	sources := func(items []Source) error {
+		filtered := items[:0]
+		for _, item := range items {
+			segments := strings.Split(item.Key, "/")
+			if len(segments) == 5 && segments[0] == "files" && segments[3] == "source" && validateKey(item.Key) == nil {
+				filtered = append(filtered, item)
+			}
+		}
+		if len(filtered) == 0 {
+			return nil
+		}
+		return visit(filtered)
+	}
+	req := &s3.ListObjectsV2Input{Bucket: aws.String(store.bucket), Prefix: aws.String(prefix)}
+	seen := make(map[string]bool)
+	for {
+		page, err := store.client.ListObjectsV2(ctx, req)
+		if err != nil {
+			return err
+		}
+		if aws.ToBool(page.IsTruncated) {
+			cursor := aws.ToString(page.NextContinuationToken)
+			if cursor == "" || seen[cursor] {
+				return errors.New("filestore: non-advancing S3 object cursor")
+			}
+			seen[cursor] = true
+		}
+		items := make([]Source, 0, len(page.Contents))
+		for _, obj := range page.Contents {
+			items = append(items, Source{Key: aws.ToString(obj.Key)})
+		}
+		if err := sources(items); err != nil {
+			return err
+		}
+		if !aws.ToBool(page.IsTruncated) {
+			break
+		}
+		req.ContinuationToken = page.NextContinuationToken
+	}
+	return store.scanUploads(ctx, prefix, sources)
+}
+
+func (store *S3) PresignPart(ctx context.Context, key, mpu string, part Part, ttl time.Duration) (SignedRequest, error) {
+	if err := validateUpload(key, mpu); err != nil {
 		return SignedRequest{}, err
 	}
-	headers := uploadHeaders(want)
-	// A PUT admitted just before expiry can finish after both database sweeps.
-	// The bucket's tag-filtered lifecycle rule will still remove that object.
-	headers["X-Amz-Tagging"] = pendingUploadTag
-	request, err := store.presign.PresignPutObject(ctx, &s3.PutObjectInput{
-		Bucket:         aws.String(store.bucket),
-		Key:            aws.String(key),
-		ContentLength:  aws.Int64(want.SizeBytes),
-		ContentType:    aws.String(want.ContentType),
-		ChecksumSHA256: aws.String(headers["X-Amz-Checksum-Sha256"]),
-		IfNoneMatch:    aws.String("*"),
-		Tagging:        aws.String(pendingUploadTag),
-	}, s3.WithPresignExpires(UploadTTL))
-	if err != nil {
-		return SignedRequest{}, fmt.Errorf("filestore: sign S3 upload: %w", err)
+	if ttl < time.Second || ttl > UploadTTL {
+		return SignedRequest{}, errors.New("filestore: invalid part lifetime")
 	}
-	return signedS3Request(request, headers, UploadTTL)
+	ttl = ttl.Truncate(time.Second)
+	digest, err := part.checksum()
+	if err != nil {
+		return SignedRequest{}, err
+	}
+	request, err := store.presign.PresignUploadPart(ctx, &s3.UploadPartInput{
+		Bucket: aws.String(store.bucket), Key: aws.String(key), UploadId: aws.String(mpu),
+		PartNumber: aws.Int32(int32(part.Number)), ContentLength: aws.Int64(part.SizeBytes), ChecksumSHA256: aws.String(digest),
+	}, s3.WithPresignExpires(ttl))
+	if err != nil {
+		return SignedRequest{}, fmt.Errorf("filestore: sign S3 part: %w", err)
+	}
+	return signedS3Request(request, map[string]string{
+		"Content-Length": strconv.FormatInt(part.SizeBytes, 10), "X-Amz-Checksum-Sha256": digest,
+	}, ttl)
+}
+
+func (store *S3) ListParts(ctx context.Context, key, mpu string) ([]Part, error) {
+	if err := validateUpload(key, mpu); err != nil {
+		return nil, err
+	}
+	pages := s3.NewListPartsPaginator(store.client, &s3.ListPartsInput{
+		Bucket: aws.String(store.bucket), Key: aws.String(key), UploadId: aws.String(mpu),
+	})
+	var parts []Part
+	for pages.HasMorePages() {
+		page, err := pages.NextPage(ctx)
+		if err != nil {
+			return nil, storageError(err)
+		}
+		for _, p := range page.Parts {
+			sum, err := base64.StdEncoding.DecodeString(aws.ToString(p.ChecksumSHA256))
+			number := int(aws.ToInt32(p.PartNumber))
+			if err != nil || len(sum) != sha256.Size || aws.ToString(p.ETag) == "" ||
+				aws.ToInt64(p.Size) <= 0 || number < 1 || number > 10000 ||
+				(len(parts) > 0 && number <= parts[len(parts)-1].Number) {
+				return nil, ErrIntegrityMismatch
+			}
+			parts = append(parts, Part{Number: number, SizeBytes: *p.Size, SHA256: hex.EncodeToString(sum), ETag: *p.ETag})
+		}
+		if aws.ToBool(page.IsTruncated) && (!pages.HasMorePages() || len(page.Parts) == 0) {
+			return nil, errors.New("filestore: invalid S3 parts cursor")
+		}
+	}
+	return parts, nil
+}
+
+func (store *S3) Complete(ctx context.Context, key, mpu string, parts []Part) error {
+	if err := validateUpload(key, mpu); err != nil {
+		return err
+	}
+	if len(parts) == 0 || len(parts) > 10000 {
+		return ErrIntegrityMismatch
+	}
+	manifest := make([]types.CompletedPart, len(parts))
+	for i, part := range parts {
+		digest, err := part.checksum()
+		if err != nil || part.Number != i+1 || part.ETag == "" {
+			return ErrIntegrityMismatch
+		}
+		manifest[i] = types.CompletedPart{PartNumber: aws.Int32(int32(part.Number)), ETag: aws.String(part.ETag), ChecksumSHA256: aws.String(digest)}
+	}
+	_, err := store.client.CompleteMultipartUpload(ctx, &s3.CompleteMultipartUploadInput{
+		Bucket: aws.String(store.bucket), Key: aws.String(key), UploadId: aws.String(mpu),
+		MultipartUpload: &types.CompletedMultipartUpload{Parts: manifest},
+		IfNoneMatch:     aws.String("*"),
+	}, func(o *s3.Options) {
+		// Leave ambiguous outcomes to Exists and the durable seal job.
+		o.RetryMaxAttempts = 1
+	})
+	return storageError(err)
+}
+
+func (store *S3) Abort(ctx context.Context, key, mpu string) error {
+	if err := validateUpload(key, mpu); err != nil {
+		return err
+	}
+	_, err := store.client.AbortMultipartUpload(ctx, &s3.AbortMultipartUploadInput{
+		Bucket: aws.String(store.bucket), Key: aws.String(key), UploadId: aws.String(mpu),
+	})
+	if s3ErrorCode(err) == "NoSuchUpload" {
+		return nil
+	}
+	return err
 }
 
 func (store *S3) PresignDownload(ctx context.Context, key string) (SignedRequest, error) {
@@ -118,6 +306,7 @@ func (store *S3) PresignDownload(ctx context.Context, key string) (SignedRequest
 		Key:                        aws.String(key),
 		ResponseCacheControl:       aws.String(privateNoStore),
 		ResponseContentDisposition: aws.String(attachmentDisposition),
+		ResponseContentType:        aws.String(binaryContentType),
 		ResponseContentEncoding:    aws.String("identity"),
 	}, s3.WithPresignExpires(DownloadTTL))
 	if err != nil {
@@ -152,54 +341,63 @@ func signedS3Request(request *v4.PresignedHTTPRequest, headers map[string]string
 	return SignedRequest{URL: request.URL, Headers: headers, ExpiresAt: signedAt.Add(ttl)}, nil
 }
 
-func (store *S3) Stat(ctx context.Context, key string) (Object, error) {
+func (store *S3) Exists(ctx context.Context, key string) (bool, error) {
 	if err := validateKey(key); err != nil {
-		return Object{}, err
+		return false, err
 	}
-	result, err := store.client.HeadObject(ctx, &s3.HeadObjectInput{
-		Bucket:       aws.String(store.bucket),
-		Key:          aws.String(key),
-		ChecksumMode: types.ChecksumModeEnabled,
+	_, err := store.client.HeadObject(ctx, &s3.HeadObjectInput{
+		Bucket: aws.String(store.bucket), Key: aws.String(key),
 	})
-	if err != nil {
-		switch s3ErrorCode(err) {
-		case "NotFound", "NoSuchKey":
-			return Object{}, ErrNotFound
-		}
-		return Object{}, fmt.Errorf("filestore: inspect S3 object: %w", err)
+	if errors.Is(storageError(err), ErrNotFound) {
+		return false, nil
 	}
-	// This is the provider-verified checksum, never user-defined x-amz-meta-*
-	// headers or ETag. Multipart composite checksums cannot validate this payload.
-	if result.ChecksumType == types.ChecksumTypeComposite {
-		return Object{}, ErrIntegrityMismatch
-	}
-	digest, err := base64.StdEncoding.DecodeString(aws.ToString(result.ChecksumSHA256))
-	if err != nil || len(digest) != sha256.Size {
-		return Object{}, ErrIntegrityMismatch
-	}
-	object := Object{
-		SizeBytes:   aws.ToInt64(result.ContentLength),
-		ContentType: aws.ToString(result.ContentType),
-		SHA256:      hex.EncodeToString(digest),
-	}
-	if err := validateObject(object); err != nil {
-		return Object{}, err
-	}
-	return object, nil
+	return err == nil, err
 }
 
-func (store *S3) RetainUpload(ctx context.Context, key string) error {
+// Verify hashes the exact bytes before removing the pending lifecycle tag.
+// Multipart ETags and S3 composite checksums are not full-file SHA-256 digests.
+func (store *S3) Verify(ctx context.Context, key string, size int64, sha256Hex string) error {
 	if err := validateKey(key); err != nil {
 		return err
 	}
-	_, err := store.client.DeleteObjectTagging(ctx, &s3.DeleteObjectTaggingInput{
-		Bucket: aws.String(store.bucket),
-		Key:    aws.String(key),
+	if size <= 0 || len(sha256Hex) != sha256.Size*2 {
+		return ErrIntegrityMismatch
+	}
+	res, err := store.client.GetObject(ctx, &s3.GetObjectInput{
+		Bucket: aws.String(store.bucket), Key: aws.String(key),
+	}, func(o *s3.Options) {
+		// This request checks the full digest itself, not the composite header.
+		o.ResponseChecksumValidation = aws.ResponseChecksumValidationWhenRequired
 	})
 	if err != nil {
-		return fmt.Errorf("filestore: retain S3 upload: %w", err)
+		return storageError(err)
 	}
-	return nil
+	defer res.Body.Close()
+	if res.ContentLength != nil && *res.ContentLength != size {
+		return ErrIntegrityMismatch
+	}
+	sum := sha256.New()
+	n, err := io.Copy(sum, io.LimitReader(res.Body, size+1))
+	if err != nil {
+		return err
+	}
+	if n != size || hex.EncodeToString(sum.Sum(nil)) != sha256Hex {
+		return ErrIntegrityMismatch
+	}
+	_, err = store.client.DeleteObjectTagging(ctx, &s3.DeleteObjectTaggingInput{
+		Bucket: aws.String(store.bucket), Key: aws.String(key),
+	})
+	return storageError(err)
+}
+
+func storageError(err error) error {
+	switch s3ErrorCode(err) {
+	case "NotFound", "NoSuchKey", "NoSuchUpload":
+		return ErrNotFound
+	case "BadDigest", "InvalidPart", "InvalidPartOrder", "EntityTooSmall":
+		return ErrIntegrityMismatch
+	}
+	return err
 }
 
 func (store *S3) Delete(ctx context.Context, key string) error {

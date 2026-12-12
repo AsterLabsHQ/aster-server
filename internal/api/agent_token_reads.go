@@ -159,6 +159,8 @@ var agentTokenReadPaths = map[string][]string{
 		agentReadView + "/charts/{chartId}",
 
 		agentReadRecord,
+		// Mounted attachments follow record and field visibility. Even GET on
+		// a file upload requires current project write access.
 		agentReadRecord + "/attachments/{attachmentId}",
 		agentReadRecord + "/charts",
 		agentReadRecord + "/comments",

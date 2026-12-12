@@ -22,6 +22,7 @@ type Role string
 const (
 	RoleServe         Role = "serve"
 	RoleWorkflowJobs  Role = "run-workflow-jobs"
+	RoleFileJobs      Role = "run-file-jobs"
 	RoleAutomation    Role = "run-automation"
 	RoleDeliverEvents Role = "deliver-events"
 	RoleRelayEvents   Role = "relay-events"
@@ -37,6 +38,8 @@ func RoleForCommand(command string) (Role, bool) {
 		return RoleServe, true
 	case "run-workflow-jobs":
 		return RoleWorkflowJobs, true
+	case "run-file-jobs":
+		return RoleFileJobs, true
 	case "run-automation":
 		return RoleAutomation, true
 	case "deliver-events":
@@ -185,15 +188,16 @@ func DefaultTelemetryConfig() TelemetryConfig {
 
 // Config is the validated, role-scoped configuration tree.
 type Config struct {
-	Role      Role
-	Database  DatabaseConfig
-	HTTP      HTTPConfig
-	Serve     ServeConfig
-	Webhook   WebhookConfig
-	Worker    WorkerConfig
-	Migrate   MigrateConfig
-	FileStore FileStoreConfig
-	Telemetry TelemetryConfig
+	Role                                             Role
+	Database                                         DatabaseConfig
+	HTTP                                             HTTPConfig
+	Serve                                            ServeConfig
+	Webhook                                          WebhookConfig
+	Worker                                           WorkerConfig
+	Migrate                                          MigrateConfig
+	FileStore                                        FileStoreConfig
+	FileMaxBytes, FileProjectBytes, FileDerivedBytes int64
+	Telemetry                                        TelemetryConfig
 }
 
 // DefaultDatabaseConfig returns the tuned PostgreSQL pool defaults for role.
@@ -212,7 +216,7 @@ func DefaultDatabaseConfig(role Role) DatabaseConfig {
 	case RoleWorkflowJobs:
 		base.MaxOpenConns = 12
 		base.MaxIdleConns = 6
-	case RoleAutomation, RoleDeliverEvents:
+	case RoleAutomation, RoleDeliverEvents, RoleFileJobs:
 		base.MaxOpenConns = 8
 		base.MaxIdleConns = 4
 	case RoleRelayEvents, RoleProjectEvents:
@@ -257,6 +261,8 @@ func Load(role Role, getenv func(string) string) (Config, error) {
 		}
 	case RoleWorkflowJobs:
 		loadWorkerConfig(&cfg.Worker, 20*time.Second, time.Second, getenv, addIssue)
+	case RoleFileJobs:
+		loadWorkerConfig(&cfg.Worker, 11*time.Minute, time.Second, getenv, addIssue)
 	case RoleMigrate:
 		loadMigrateConfig(&cfg, getenv, addIssue)
 	case RoleDeliverEvents:
@@ -275,8 +281,27 @@ func Load(role Role, getenv func(string) string) (Config, error) {
 		addIssue("ONES_PRIMARY_DOMAIN", addressErr.Error())
 	}
 	switch role {
-	case RoleServe, RoleWorkflowJobs:
+	case RoleServe, RoleFileJobs:
 		loadFileStoreConfig(&cfg.FileStore, getenv, addIssue)
+		for _, limit := range []struct {
+			key      string
+			dest     *int64
+			fallback int64
+		}{
+			{"ONES_FILES_MAX_BYTES", &cfg.FileMaxBytes, 20 << 30},
+			{"ONES_FILES_PROJECT_BYTES", &cfg.FileProjectBytes, 100 << 30},
+			{"ONES_FILES_DERIVED_BYTES", &cfg.FileDerivedBytes, 50 << 30},
+		} {
+			*limit.dest = limit.fallback
+			if raw := strings.TrimSpace(getenv(limit.key)); raw != "" {
+				n, err := strconv.ParseInt(raw, 10, 64)
+				if err != nil || n <= 0 {
+					addIssue(limit.key, limit.key+" must be a positive number of bytes")
+				} else {
+					*limit.dest = n
+				}
+			}
+		}
 	}
 	loadDatabaseConfig(&cfg.Database, getenv, addIssue)
 	loadTelemetryConfig(&cfg.Telemetry, getenv, addIssue)
@@ -710,7 +735,7 @@ func validOTLPHeaders(raw string) bool {
 
 func isKnownRole(role Role) bool {
 	switch role {
-	case RoleServe, RoleWorkflowJobs, RoleAutomation, RoleDeliverEvents,
+	case RoleServe, RoleWorkflowJobs, RoleFileJobs, RoleAutomation, RoleDeliverEvents,
 		RoleRelayEvents, RoleProjectEvents, RoleMigrate, RoleOperator:
 		return true
 	default:

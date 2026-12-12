@@ -1,0 +1,346 @@
+package files
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"time"
+
+	"ones.local/backend/internal/platform/filestore"
+	"ones.local/backend/internal/platform/jobs"
+)
+
+type task struct {
+	deadline                                            time.Time
+	tenant, project, id, state, queue, key, mpu, digest string
+	size, revision                                      int64
+	used                                                bool
+	manifest                                            []byte
+}
+
+const candidateSQL = `SELECT u.tenant_id,u.project_id,u.id,u.state,q.queue,u.object_key,COALESCE(u.mpu_id,''),
+ u.size_bytes,encode(u.sha256,'hex'),u.revision,u.sealed_parts,u.expires_at
+ FROM file_uploads u
+ CROSS JOIN LATERAL (SELECT CASE
+   WHEN u.state='discarding' THEN 'file_gc'
+   WHEN u.expires_at<=statement_timestamp() THEN 'file_expire'
+   WHEN u.state='opening' THEN 'file_open'
+   WHEN u.state='sealing' THEN 'file_seal'
+   WHEN u.state='verifying' THEN 'file_verify' END AS queue) q
+ WHERE u.state NOT IN ('committed','discarded') AND q.queue IS NOT NULL AND ($1='' OR q.queue=$1)
+ AND (q.queue='file_expire' OR u.job_ready_at<=statement_timestamp())
+ AND (u.state<>'discarding' OR u.delete_after<=statement_timestamp())
+ ORDER BY u.created_at,u.id LIMIT 1 FOR UPDATE OF u SKIP LOCKED`
+
+func (t *task) jobKey() jobs.Key {
+	return jobs.Key{Queue: t.queue, TenantID: t.tenant, ScopeID: t.project, ID: t.id}
+}
+
+// The caller holds the upload row. One UUID never re-enters a stage. Closing
+// a generation also settles tokenless retries, while retaining any dead letters.
+// GC is a different generation and must be allowed to retry until confirmed.
+func discardTx(ctx context.Context, tx *sql.Tx, tenant, project, id, reason, current string) error {
+	_, err := tx.ExecContext(ctx, `UPDATE file_uploads SET state='discarding',failure_code=$4,
+ delete_after=greatest(delete_after,clock_timestamp()),job_ready_at=clock_timestamp(),revision=revision+1
+ WHERE tenant_id=$1 AND project_id=$2 AND id=$3`, tenant, project, id, reason)
+	if err != nil {
+		return err
+	}
+	for _, q := range []string{"file_open", "file_seal", "file_verify", "file_expire"} {
+		if q == current {
+			continue
+		} // the worker must fence its own result
+		if err := jobs.SettleTx(ctx, tx, jobs.Key{Queue: q, TenantID: tenant, ScopeID: project, ID: id}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// job_ready_at is a polling hint derived exclusively from jobs results.
+// ClaimTx remains authoritative. Record a deletion grace period before any
+// Create or Complete can leave this process, even if cancellation wins later.
+func (t *task) schedule(ctx context.Context, tx *sql.Tx, ready *time.Time, starting bool) error {
+	_, err := tx.ExecContext(ctx, `UPDATE file_uploads SET job_ready_at=$4,
+ delete_after=CASE WHEN $5 AND state IN ('opening','sealing') THEN clock_timestamp()+interval '2 minutes' ELSE delete_after END
+ WHERE tenant_id=$1 AND project_id=$2 AND id=$3`, t.tenant, t.project, t.id, ready, starting)
+	return err
+}
+
+func (t *task) claim(ctx context.Context, db *sql.DB, store *jobs.Store, queue string) (*jobs.Lease, error) {
+	ctx, cancel := jobs.AdmissionContext(ctx)
+	defer cancel()
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	err = tx.QueryRowContext(ctx, candidateSQL, queue).Scan(&t.tenant, &t.project, &t.id, &t.state, &t.queue, &t.key, &t.mpu, &t.size, &t.digest, &t.revision, &t.manifest, &t.deadline)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if t.queue == "file_expire" || t.queue == "file_gc" {
+		t.deadline = time.Time{}
+	}
+	lease, err := store.ClaimTx(ctx, tx, t.jobKey(), t.deadline)
+	if err != nil || lease == nil {
+		return nil, err
+	}
+	if t.queue == "file_expire" {
+		if err := discardTx(ctx, tx, t.tenant, t.project, t.id, "expired", t.queue); err != nil {
+			return nil, err
+		}
+		if err := store.Complete(ctx, tx, lease); err != nil {
+			return nil, err
+		}
+	} else if err := t.schedule(ctx, tx, &lease.LeasedUntil, true); err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	return lease, nil
+}
+
+func (t *task) renew(ctx context.Context, db *sql.DB, store *jobs.Store, lease *jobs.Lease) error {
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var expires time.Time
+	err = tx.QueryRowContext(ctx, `SELECT expires_at FROM file_uploads
+ WHERE (tenant_id,project_id,id,state,revision)=($1,$2,$3,$4,$5) FOR UPDATE`, t.tenant, t.project, t.id, t.state, t.revision).Scan(&expires)
+	if errors.Is(err, sql.ErrNoRows) {
+		return jobs.ErrLeaseLost
+	}
+	if err != nil {
+		return err
+	}
+	if t.queue == "file_gc" {
+		expires = time.Time{}
+	}
+	until, err := store.RenewTx(ctx, tx, lease, expires)
+	if err != nil {
+		return err
+	}
+	if err = t.schedule(ctx, tx, &until, false); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// Queues keeps long streaming verification independent of short admission jobs.
+func (c Client) Queues(db *sql.DB) []jobs.Queue {
+	var out []jobs.Queue
+	for _, queue := range []string{"file_open", "file_seal", "file_verify", "file_expire", "file_gc"} {
+		out = append(out, jobs.Queue{Name: queue, Run: func(ctx context.Context) (bool, error) { return c.run(ctx, db, queue) }})
+	}
+	if inventory, ok := c.Store.(filestore.Inventory); ok {
+		out = append(out, c.reconciliation(db, inventory))
+	}
+	return out
+}
+
+// RunNext runs one available step, including expiry and garbage collection.
+func (c Client) RunNext(ctx context.Context, db *sql.DB) (bool, error) { return c.run(ctx, db, "") }
+
+func (c Client) run(ctx context.Context, db *sql.DB, queue string) (bool, error) {
+	return c.runWithStore(ctx, db, queue, jobs.NewStore(db, jobs.Policy{MaxAttempts: 4}))
+}
+
+func (c Client) runWithStore(ctx context.Context, db *sql.DB, queue string, store *jobs.Store) (bool, error) {
+	if c.Store == nil {
+		return false, unavailable(nil)
+	}
+	var t task
+	lease, err := t.claim(ctx, db, store, queue)
+	if err != nil || lease == nil {
+		return false, err
+	}
+	if t.queue == "file_expire" {
+		return true, nil
+	}
+	if !t.deadline.IsZero() {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithDeadline(ctx, t.deadline)
+		defer cancel()
+	}
+	attempt, stop := jobs.KeepAlive(ctx, 15*time.Second, func(heartbeat context.Context) error {
+		return t.renew(heartbeat, db, store, lease)
+	})
+	opErr := t.perform(attempt, c.Store)
+	stop()
+	settle, cancel := jobs.SettlementContext(ctx)
+	defer cancel()
+	tx, err := db.BeginTx(settle, nil)
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback()
+	if t.queue == "file_gc" {
+		if err = LockQuotaTx(settle, tx, t.tenant, t.project); err != nil {
+			return false, err
+		}
+	}
+	err = tx.QueryRowContext(settle, `SELECT charge='used' FROM file_uploads
+ WHERE (tenant_id,project_id,id,state,revision)=($1,$2,$3,$4,$5) FOR UPDATE`,
+		t.tenant, t.project, t.id, t.state, t.revision).Scan(&t.used)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, jobs.ErrLeaseLost
+	}
+	if err != nil {
+		return false, err
+	}
+
+	mismatch := t.queue != "file_gc" && errors.Is(opErr, filestore.ErrIntegrityMismatch)
+	if opErr != nil && !mismatch {
+		failure, err := store.FailTx(settle, tx, lease, "file_storage_failed")
+		if err != nil {
+			return false, err
+		}
+		if failure.Blocked && t.queue != "file_gc" {
+			err = discardTx(settle, tx, t.tenant, t.project, t.id, "storage_failed", t.queue)
+		} else {
+			err = t.schedule(settle, tx, failure.NextAttemptAt, false)
+		}
+		if err != nil {
+			return false, err
+		}
+		if err = tx.Commit(); err != nil {
+			return false, err
+		}
+		return true, errors.New("file storage attempt failed")
+	}
+
+	if mismatch {
+		err = discardTx(settle, tx, t.tenant, t.project, t.id, "integrity_mismatch", t.queue)
+	} else {
+		err = t.finish(settle, tx)
+	}
+	if err != nil {
+		return false, err
+	}
+	if err = store.Complete(settle, tx, lease); err != nil {
+		return false, err
+	}
+	if err = tx.Commit(); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+func (t *task) perform(ctx context.Context, store filestore.Store) error {
+	limit := 2 * time.Minute
+	if t.queue == "file_open" {
+		limit = time.Minute
+	}
+	if t.queue == "file_verify" {
+		limit = 10 * time.Minute
+		if deadline, ok := ctx.Deadline(); ok {
+			limit = max(limit, time.Until(deadline))
+		}
+	}
+	ctx, cancel := context.WithTimeout(ctx, limit)
+	defer cancel()
+	switch t.queue {
+	case "file_open":
+		if finder, ok := store.(filestore.UploadFinder); ok {
+			ids, err := finder.ListUploads(ctx, t.key)
+			if err != nil {
+				return err
+			}
+			if len(ids) > 0 {
+				t.mpu = ids[0]
+				// Only a fenced, persisted choice can distinguish a duplicate.
+				// Leave other MPUs to reconciliation after that choice commits.
+				return nil
+			}
+		}
+		id, err := store.Create(ctx, t.key)
+		t.mpu = id
+		return err
+	case "file_seal":
+		var parts []filestore.Part
+		if err := json.Unmarshal(t.manifest, &parts); err != nil {
+			return err
+		}
+		if err := store.Complete(ctx, t.key, t.mpu, parts); err != nil {
+			// Complete may have succeeded before its response was lost. The key
+			// is never reused and the next step still verifies all bytes.
+			if ok, check := store.Exists(ctx, t.key); check == nil && ok {
+				return nil
+			}
+			return err
+		}
+		return nil
+	case "file_verify":
+		return store.Verify(ctx, t.key, t.size, t.digest)
+	case "file_gc":
+		if t.mpu != "" {
+			if err := abortAll(ctx, store, t.key, []string{t.mpu}); err != nil {
+				return err
+			}
+		}
+		if finder, ok := store.(filestore.UploadFinder); ok {
+			ids, err := finder.ListUploads(ctx, t.key)
+			if err != nil {
+				return err
+			}
+			if err = abortAll(ctx, store, t.key, ids); err != nil {
+				return err
+			}
+			if len(ids) != 0 {
+				remaining, err := finder.ListUploads(ctx, t.key)
+				if err != nil {
+					return err
+				}
+				if len(remaining) != 0 {
+					return errors.New("multipart abort not yet visible")
+				}
+			}
+		}
+		if err := store.Delete(ctx, t.key); err != nil && !errors.Is(err, filestore.ErrNotFound) {
+			return err
+		}
+		exists, err := store.Exists(ctx, t.key)
+		if err != nil {
+			return err
+		}
+		if exists {
+			return errors.New("object deletion not yet visible")
+		}
+	}
+	return nil
+}
+
+func abortAll(ctx context.Context, store filestore.Store, key string, ids []string) error {
+	for _, id := range ids {
+		if err := store.Abort(ctx, key, id); err != nil && !errors.Is(err, filestore.ErrNotFound) {
+			return err
+		}
+	}
+	return nil
+}
+
+func (t *task) finish(ctx context.Context, tx *sql.Tx) error {
+	if t.queue == "file_gc" {
+		_, err := tx.ExecContext(ctx, `WITH refund AS (
+ UPDATE file_uploads SET state='discarded',charge='released',released_at=clock_timestamp(),revision=revision+1
+ WHERE tenant_id=$1 AND project_id=$2 AND id=$3 AND state='discarding'
+ RETURNING size_bytes)
+ UPDATE file_quotas q SET reserved_bytes=q.reserved_bytes-CASE WHEN $4 THEN 0 ELSE r.size_bytes END,
+ used_bytes=q.used_bytes-CASE WHEN $4 THEN r.size_bytes ELSE 0 END
+ FROM refund r WHERE q.tenant_id=$1 AND q.project_id=$2`, t.tenant, t.project, t.id, t.used)
+		return err
+	}
+	next := map[string]string{"file_open": "uploading", "file_seal": "verifying", "file_verify": "verified"}[t.queue]
+	_, err := tx.ExecContext(ctx, `UPDATE file_uploads SET state=$4,mpu_id=NULLIF($5,''),job_ready_at=clock_timestamp(),delete_after=NULL,
+ verified_at=CASE WHEN $4='verified' THEN clock_timestamp() ELSE verified_at END,revision=revision+1
+ WHERE tenant_id=$1 AND project_id=$2 AND id=$3`, t.tenant, t.project, t.id, next, t.mpu)
+	return err
+}

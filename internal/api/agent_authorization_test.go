@@ -46,6 +46,49 @@ func TestAgentTokenDeniedAtEveryNonReadMemberRoute(t *testing.T) {
 	}
 }
 
+func TestAgentTokenFileRoutes(t *testing.T) {
+	files := &fileHTTPStore{}
+	server := kratoshttp.NewServer()
+	if err := registerFixture(server, Config{
+		Identity:           &resolvedSubjectHTTPStore{member: testworld.Actor{TenantID: "tenant", MemberID: "agent"}},
+		WorkItem:           files,
+		MemberTokenIsHuman: func(context.Context, authz.Subject) (bool, error) { return false, nil },
+	}); err != nil {
+		t.Fatal(err)
+	}
+	call := func(method, path string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(method, path, nil)
+		req.Header.Set("Authorization", "Bearer "+testToken)
+		resp := httptest.NewRecorder()
+		server.ServeHTTP(resp, req)
+		return resp
+	}
+	const project = "/open/v1/projects/project"
+	const collection = project + "/file-uploads"
+	const upload = collection + "/" + uploadHTTPID
+	for _, route := range []struct{ method, path string }{
+		{http.MethodPost, collection},
+		{http.MethodPost, collection + ":batch"},
+		{http.MethodGet, upload},
+		{http.MethodDelete, upload},
+		{http.MethodPost, upload + ":sign-parts"},
+		{http.MethodPost, upload + ":complete"},
+	} {
+		resp := call(route.method, route.path)
+		if resp.Code != http.StatusForbidden || !strings.Contains(resp.Body.String(), `"code":"agent_token_read_only"`) {
+			t.Errorf("%s %s: HTTP %d %s", route.method, route.path, resp.Code, resp.Body)
+		}
+	}
+	if files.created != 0 || files.id != "" {
+		t.Fatal("agent upload request reached service")
+	}
+	resp := call(http.MethodGet, project+"/records/"+httpTestRecordID+"/attachments/"+uploadHTTPID)
+	if resp.Code != http.StatusOK || files.recordID != httpTestRecordID || files.id != uploadHTTPID ||
+		resp.Header().Get("Cache-Control") != "no-store" || !strings.Contains(resp.Body.String(), "https://files.example.test/get") {
+		t.Fatalf("agent attachment download: HTTP %d %s", resp.Code, resp.Body)
+	}
+}
+
 func TestMemberTokenWriteFailsClosed(t *testing.T) {
 	addresses, err := platformconfig.NewTenantAddresses("single", "example.com", false)
 	if err != nil {

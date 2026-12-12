@@ -32,7 +32,9 @@ import (
 	"ones.local/backend/internal/kafkaevents"
 	platformconfig "ones.local/backend/internal/platform/config"
 	platformdb "ones.local/backend/internal/platform/db"
+	"ones.local/backend/internal/platform/files"
 	"ones.local/backend/internal/platform/filestore"
+	"ones.local/backend/internal/platform/jobs"
 	"ones.local/backend/internal/platform/schema"
 	"ones.local/backend/internal/platform/telemetry"
 	querymetrics "ones.local/backend/internal/query/metrics"
@@ -58,10 +60,10 @@ func run(args []string) (runErr error) {
 	if len(args) != 0 {
 		command = args[0]
 	}
-	usage := operatorInputError("usage: ones [serve|run-workflow-jobs|relay-events|project-events|rebuild-event-projection|inspect-event-pipeline|deliver-events|run-automation|migrate|seed-demo|search-reindex [--project=ID]|bench-seed --scale=S|M|L|SQ6 --seed=N|bench-run --scenarios=... --duration=...|bench-write --duration=60s|bench-fast --seed=42|create-tenant SLUG NAME (--owner-email EMAIL|--owner-login LOGIN) --owner-name NAME|issue-password-setup (--email EMAIL|--phone PHONE|--tenant TENANT --member MEMBER)|create-platform-admin EMAIL NAME|set-account-contact USER_ID (--email EMAIL|--phone PHONE)|import-holidays REGION YEAR FILE_PATH]")
+	usage := operatorInputError("usage: ones [serve|run-workflow-jobs|run-file-jobs|relay-events|project-events|rebuild-event-projection|inspect-event-pipeline|deliver-events|run-automation|migrate|seed-demo|search-reindex [--project=ID]|bench-seed --scale=S|M|L|SQ6 --seed=N|bench-run --scenarios=... --duration=...|bench-write --duration=60s|bench-fast --seed=42|create-tenant SLUG NAME (--owner-email EMAIL|--owner-login LOGIN) --owner-name NAME|issue-password-setup (--email EMAIL|--phone PHONE|--tenant TENANT --member MEMBER)|create-platform-admin EMAIL NAME|set-account-contact USER_ID (--email EMAIL|--phone PHONE)|import-holidays REGION YEAR FILE_PATH]")
 	var reindexProject string
 	switch command {
-	case "serve", "run-workflow-jobs", "relay-events", "project-events", "rebuild-event-projection", "inspect-event-pipeline", "deliver-events", "run-automation", "migrate", "seed-demo":
+	case "serve", "run-workflow-jobs", "run-file-jobs", "relay-events", "project-events", "rebuild-event-projection", "inspect-event-pipeline", "deliver-events", "run-automation", "migrate", "seed-demo":
 		if len(args) > 1 {
 			return usage
 		}
@@ -118,7 +120,7 @@ func run(args []string) (runErr error) {
 
 	processContext := context.Background()
 	switch command {
-	case "run-workflow-jobs", "deliver-events", "run-automation", "relay-events", "project-events", "rebuild-event-projection", "inspect-event-pipeline", "migrate", "search-reindex", "bench-seed", "bench-run", "bench-write", "bench-fast":
+	case "run-workflow-jobs", "run-file-jobs", "deliver-events", "run-automation", "relay-events", "project-events", "rebuild-event-projection", "inspect-event-pipeline", "migrate", "search-reindex", "bench-seed", "bench-run", "bench-write", "bench-fast":
 		var stop context.CancelFunc
 		processContext, stop = signal.NotifyContext(processContext, os.Interrupt, syscall.SIGTERM)
 		defer stop()
@@ -196,7 +198,7 @@ func run(args []string) (runErr error) {
 			}
 		}
 		switch command {
-		case "serve", "run-workflow-jobs", "run-automation", "deliver-events":
+		case "serve", "run-workflow-jobs", "run-file-jobs", "run-automation", "deliver-events":
 			if err := tel.RegisterWorkerBacklogObserver(func(ctx context.Context) ([]telemetry.WorkerBacklogSample, error) {
 				return observeWorkerBacklog(ctx, db)
 			}); err != nil {
@@ -204,11 +206,10 @@ func run(args []string) (runErr error) {
 			}
 		}
 	}
-	fileStore, closeFileStore, err := openFileStore(ctx, cfg.FileStore)
+	fileStore, err := openFileStore(ctx, cfg.FileStore)
 	if err != nil {
 		return processFailure{operation: "configure_filestore", cause: err}
 	}
-	defer closeFileStore()
 
 	switch command {
 	case "migrate":
@@ -285,13 +286,20 @@ func run(args []string) (runErr error) {
 	case "run-automation":
 		runAutomation(processContext, api.NewAutomationService(db), cfg.Worker)
 		return nil
+	case "run-file-jobs":
+		if fileStore == nil {
+			return errors.New("run-file-jobs requires ONES_FILESTORE_DRIVER=s3")
+		}
+		client := files.Client{Store: fileStore}
+		jobs.Start(processContext, workerRunnerConfig(cfg.Worker), client.Queues(db)...).Wait()
+		return nil
 	case "run-workflow-jobs":
 		planningService := api.NewPlanningService(txManager)
 		definitions := api.NewDefinitionService(txManager, identities, crossSpace.Hooks())
-		workItems := api.NewWorkItemService(txManager, crossSpace.Hooks(), domainworkitem.WithFileStore(fileStore))
+		workItems := api.NewWorkItemService(txManager, crossSpace.Hooks())
 		imports := api.NewImportExportService(txManager, workItems, crossSpace.Hooks())
 		planningService.BindWorkItemWriter(workItems.Writer())
-		stopWorkers := startWorkflowJobs(processContext, cfg.Worker, planningService, crossSpace, definitions, imports, nodecomplete.New(txManager, workItems), identities, workItems)
+		stopWorkers := startWorkflowJobs(processContext, cfg.Worker, planningService, crossSpace, definitions, imports, nodecomplete.New(txManager, workItems), identities)
 		<-processContext.Done()
 		stopWorkers()
 		return nil
@@ -355,7 +363,7 @@ func importHolidayCalendarFile(ctx context.Context, importer holidayCalendarImpo
 
 func requiresRuntimeSchema(command string) bool {
 	switch command {
-	case "serve", "run-workflow-jobs", "deliver-events", "run-automation", "relay-events", "project-events", "rebuild-event-projection", "search-reindex":
+	case "serve", "run-workflow-jobs", "run-file-jobs", "deliver-events", "run-automation", "relay-events", "project-events", "rebuild-event-projection", "search-reindex":
 		return true
 	default:
 		return false
@@ -364,7 +372,7 @@ func requiresRuntimeSchema(command string) bool {
 
 func shouldObserveEventBacklog(command string) bool {
 	switch command {
-	case "serve", "run-workflow-jobs", "deliver-events", "run-automation", "relay-events", "project-events":
+	case "serve", "run-workflow-jobs", "run-file-jobs", "deliver-events", "run-automation", "relay-events", "project-events":
 		return true
 	default:
 		return false
@@ -407,7 +415,8 @@ func serve(txManager *platformdb.TxManager, identities *identity.Service, crossS
 	panoramaReader := querypanorama.NewService(txManager)
 	metricsReader := querymetrics.NewService(txManager)
 	workItemQueryReader := queryworkitem.NewService(txManager)
-	workItems := api.NewWorkItemService(txManager, crossSpace.Hooks(), domainworkitem.WithFileStore(fileStore))
+	workItems := api.NewWorkItemService(txManager, crossSpace.Hooks(), domainworkitem.WithFileStore(fileStore),
+		domainworkitem.WithFileLimits(files.Limits{MaxBytes: cfg.FileMaxBytes, ProjectBytes: cfg.FileProjectBytes, DerivedBytes: cfg.FileDerivedBytes}))
 	channelConfig = channelConfig.WithOrganizationOrigin(notificationOrganizationOrigin(cfg.HTTP.TenantAddresses))
 	notifications := api.NewNotificationService(txManager, channelConfig, planning.LoadRegionalHolidayLookupTx, workItems.Pipeline())
 	domainworkitem.WithNotificationIntentReader(workitemkit.NotificationIntentReader{
@@ -444,9 +453,6 @@ func serve(txManager *platformdb.TxManager, identities *identity.Service, crossS
 	server := kratoshttp.NewServer(kratoshttp.Address(cfg.HTTP.Addr), kratoshttp.Timeout(cfg.HTTP.Timeout),
 		kratoshttp.Filter(api.AccessLogFilter(slog.Default().With("component", "api"))))
 	configureHTTPServerTimeouts(server, cfg.HTTP.Timeout)
-	if local, ok := fileStore.(*filestore.Local); ok {
-		server.HandlePrefix(platformconfig.LocalFileStorePath, local)
-	}
 	definitions := api.NewDefinitionService(txManager, identities, crossSpace.Hooks())
 	apiConfig.Definition = definitions
 	imports := api.NewImportExportService(txManager, workItems, crossSpace.Hooks())
@@ -463,7 +469,7 @@ func serve(txManager *platformdb.TxManager, identities *identity.Service, crossS
 		kratos.StopTimeout(gracefulStopTimeout(cfg.HTTP.Timeout)),
 	}
 	if cfg.Serve.InlineWorkflowJobs {
-		stopRaw := startWorkflowJobs(context.Background(), cfg.Worker, planningService, crossSpace, definitions, imports, nodecomplete.New(txManager, workItems), identities, workItems)
+		stopRaw := startWorkflowJobs(context.Background(), cfg.Worker, planningService, crossSpace, definitions, imports, nodecomplete.New(txManager, workItems), identities)
 		var stopOnce sync.Once
 		stopWorkers := func() { stopOnce.Do(stopRaw) }
 		defer stopWorkers()

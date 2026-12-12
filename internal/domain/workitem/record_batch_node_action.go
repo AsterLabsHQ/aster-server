@@ -842,18 +842,9 @@ func (access recordAccess) nodeIntentAttachments(ctx context.Context, admitted *
 			}
 			reserved[id] = slot
 		}
-		var count int
-		var fieldExpiry sql.NullTime
-		err = access.tx.QueryRowContext(ctx, `SELECT count(*),min(expires_at) FILTER (WHERE record_id IS NULL)
-            FROM project_attachments
-            WHERE (tenant_id,project_id)=($1,$2) AND id=ANY($5::text[])
-                AND (((record_id,field_id)=($3,$4) AND detached_at IS NULL) OR (`+stagedRecordAttachmentClaimableSQL+`))`,
-			access.actor.TenantID(), access.projectID, admitted.record.ID, field.ID, ids, access.actor.MemberID(), "").Scan(&count, &fieldExpiry)
+		fieldExpiry, err := previewRecordAttachments(ctx, access.tx, access.actor, access.projectID, admitted.record.ID, field.ID, ids)
 		if err != nil {
 			return sql.NullTime{}, err
-		}
-		if count != len(ids) {
-			return sql.NullTime{}, invalidAttachmentReference()
 		}
 		if fieldExpiry.Valid && (!expiry.Valid || fieldExpiry.Time.Before(expiry.Time)) {
 			expiry = fieldExpiry

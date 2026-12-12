@@ -1,4 +1,4 @@
-// Package filestore provides immutable attachment storage and short-lived object URLs.
+// Package filestore provides private multipart storage and short-lived object URLs.
 package filestore
 
 import (
@@ -7,10 +7,8 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
-	"mime"
 	"net/url"
 	"regexp"
-	"strconv"
 	"strings"
 	"time"
 )
@@ -25,15 +23,16 @@ const (
 
 var (
 	ErrNotFound          = errors.New("filestore: object not found")
-	ErrIntegrityMismatch = errors.New("filestore: object size, content type or checksum does not match")
+	ErrIntegrityMismatch = errors.New("filestore: invalid part, size or checksum")
 	objectKeySegment     = regexp.MustCompile("^[A-Za-z0-9_-][A-Za-z0-9_.-]*$")
 )
 
-// Object describes the full payload. SHA256 is lowercase hex.
-type Object struct {
-	SizeBytes   int64
-	ContentType string
-	SHA256      string
+// Part carries the lowercase hexadecimal SHA-256 and the provider's opaque ETag.
+type Part struct {
+	Number    int    `json:"number"`
+	SizeBytes int64  `json:"sizeBytes"`
+	SHA256    string `json:"sha256"`
+	ETag      string `json:"etag"`
 }
 
 // SignedRequest describes an authorized HTTP request. For a PUT, clients must
@@ -45,12 +44,31 @@ type SignedRequest struct {
 }
 
 type Store interface {
-	PresignUpload(ctx context.Context, key string, want Object) (SignedRequest, error)
+	Create(ctx context.Context, key string) (string, error)
+	PresignPart(ctx context.Context, key, mpu string, part Part, ttl time.Duration) (SignedRequest, error)
+	ListParts(ctx context.Context, key, mpu string) ([]Part, error)
+	Complete(ctx context.Context, key, mpu string, parts []Part) error
+	Abort(ctx context.Context, key, mpu string) error
+	Exists(ctx context.Context, key string) (bool, error)
+	Verify(ctx context.Context, key string, size int64, sha256Hex string) error
 	PresignDownload(ctx context.Context, key string) (SignedRequest, error)
-	Stat(ctx context.Context, key string) (Object, error)
-	// RetainUpload releases a verified upload from the provider's pending-object lifecycle.
-	RetainUpload(ctx context.Context, key string) error
 	Delete(ctx context.Context, key string) error
+}
+
+// UploadFinder lets recovery reconcile an ambiguous Create against an exact key.
+type UploadFinder interface {
+	ListUploads(ctx context.Context, key string) ([]string, error)
+}
+
+// Source identifies an original object or a specific incomplete multipart upload.
+// An empty MPU denotes an object. Both may exist concurrently at the same key.
+type Source struct {
+	Key, MPU string
+}
+
+// Inventory streams source pages for reconciliation; it never removes objects.
+type Inventory interface {
+	ScanSources(ctx context.Context, visit func([]Source) error) error
 }
 
 func validateKey(key string) error {
@@ -65,40 +83,26 @@ func validateKey(key string) error {
 	return nil
 }
 
-func validateObject(object Object) error {
-	if object.SizeBytes <= 0 || len(object.ContentType) > 255 {
-		return ErrIntegrityMismatch
+func validateUpload(key, mpu string) error {
+	if err := validateKey(key); err != nil {
+		return err
 	}
-	if _, _, err := mime.ParseMediaType(object.ContentType); err != nil {
-		return ErrIntegrityMismatch
-	}
-	for _, r := range object.ContentType {
-		if r < 32 || r > 126 {
-			return ErrIntegrityMismatch
-		}
-	}
-	digest, err := hex.DecodeString(object.SHA256)
-	if err != nil || len(digest) != sha256.Size || object.SHA256 != strings.ToLower(object.SHA256) {
-		return ErrIntegrityMismatch
+	if mpu == "" {
+		return errors.New("filestore: missing multipart upload ID")
 	}
 	return nil
 }
 
-func validateUpload(key string, want Object) error {
-	if err := validateKey(key); err != nil {
-		return err
+func (p Part) checksum() (string, error) {
+	if p.Number < 1 || p.Number > 10000 || p.SizeBytes <= 0 || p.SizeBytes > 5<<30 ||
+		len(p.SHA256) != sha256.Size*2 || strings.ToLower(p.SHA256) != p.SHA256 {
+		return "", ErrIntegrityMismatch
 	}
-	return validateObject(want)
-}
-
-func uploadHeaders(want Object) map[string]string {
-	digest, _ := hex.DecodeString(want.SHA256) // Validated by the caller.
-	return map[string]string{
-		"Content-Length":        strconv.FormatInt(want.SizeBytes, 10),
-		"Content-Type":          want.ContentType,
-		"If-None-Match":         "*",
-		"X-Amz-Checksum-Sha256": base64.StdEncoding.EncodeToString(digest),
+	digest, err := hex.DecodeString(p.SHA256)
+	if err != nil {
+		return "", ErrIntegrityMismatch
 	}
+	return base64.StdEncoding.EncodeToString(digest), nil
 }
 
 func parseEndpoint(raw string) (*url.URL, error) {

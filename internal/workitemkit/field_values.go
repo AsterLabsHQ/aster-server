@@ -10,6 +10,7 @@ import (
 
 	"ones.local/backend/internal/definitionkit/configmodel"
 	"ones.local/backend/internal/platform/errs"
+	platformid "ones.local/backend/internal/platform/id"
 	"ones.local/backend/internal/platform/validate"
 )
 
@@ -147,6 +148,11 @@ func ParseAttachmentFieldIDs(raw json.RawMessage) ([]string, error) {
 	ids, err := ParseFieldIDList(raw)
 	if err != nil || len(ids) > MaxRecordAttachments {
 		return nil, errs.Invalid("invalid_field_value", "附件字段须为最多 20 个不同附件标识组成的数组")
+	}
+	for _, id := range ids {
+		if !platformid.IsValidUUIDv7(id) {
+			return nil, InvalidAttachmentReference()
+		}
 	}
 	return ids, nil
 }
