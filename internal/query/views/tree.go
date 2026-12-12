@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"ones.local/backend/internal/authz"
+	"ones.local/backend/internal/authzread"
 	"ones.local/backend/internal/definitionkit/configengine"
 	"ones.local/backend/internal/platform/errs"
 	platformid "ones.local/backend/internal/platform/id"
@@ -53,14 +54,7 @@ func recordQueryFields(view SavedView) *[]string {
 	if view.Columns == nil {
 		return nil
 	}
-	fields := slices.DeleteFunc(slices.Clone(*view.Columns), func(id string) bool {
-		switch id {
-		case "__status", "__assignees", "__schedule", "__type":
-			return true
-		default:
-			return false
-		}
-	})
+	fields := slices.DeleteFunc(slices.Clone(*view.Columns), configengine.ProjectViewSystemColumn)
 	return &fields
 }
 
@@ -783,7 +777,20 @@ func (plan *treePlan) expand(ctx context.Context, page TreePage, level, depth in
 	if err != nil {
 		return TreePage{}, err
 	}
+	var mediaIDs []string
 	for _, node := range all {
+		if configengine.IncludeMediaVersions(plan.layers[node.row.Level-1].view.Columns) {
+			mediaIDs = append(mediaIDs, node.row.Record.ID)
+		}
+	}
+	versions, err := authzread.CurrentMediaVersions(ctx, plan.access.tx, plan.access.caller.Subject, plan.access.projectID, plan.access.admin, mediaIDs)
+	if err != nil {
+		return TreePage{}, err
+	}
+	for _, node := range all {
+		if configengine.IncludeMediaVersions(plan.layers[node.row.Level-1].view.Columns) {
+			node.row.Record.MediaVersions = versions[node.row.Record.ID]
+		}
 		node.row.Record.Revision = revisions[node.row.Record.ID]
 		if node.row.Record.Revision == "" {
 			return TreePage{}, invisibleRecord()

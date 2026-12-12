@@ -105,7 +105,16 @@ type CrossSpaceFieldValue struct {
 	RecordID  string
 }
 
+type ImportVersion struct {
+	RowNumber int    `json:"rowNumber"`
+	Kind      string `json:"kind"`
+	RecordID  string `json:"recordId"`
+	VersionID string `json:"versionId"`
+}
+
 type CreateRecordInput struct {
+	MediaUploadID         string
+	VersionDescription    string
 	TypeID                string
 	Title                 string
 	Values                map[string]json.RawMessage
@@ -156,6 +165,8 @@ type CrossSpaceEndpoint struct {
 // ProjectAccess holds reads and creation checks scoped to one project and
 // bound by the composition root to the supplied transaction and actor.
 type ProjectAccess struct {
+	CheckMediaCreation        func(context.Context, string) error
+	VisibleImportVersions     func(context.Context, string) ([]ImportVersion, error)
 	Admin                     bool
 	CheckCreatable            func(context.Context, string) error
 	Definition                func(context.Context, int64, string) (Definition, error)

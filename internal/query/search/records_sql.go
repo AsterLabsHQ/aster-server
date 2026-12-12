@@ -667,7 +667,7 @@ const (
 	sqlSearchBodyMemberNoExcl = `, matched_search_fragments AS MATERIALIZED (
 		SELECT sd.tenant_id,sd.project_id,sd.object_kind,sd.object_id,sd.fragment_kind,sd.fragment_id,
 			1 AS score,true AS direct
-		FROM search_documents sd
+		FROM accessible_documents sd
 		WHERE sd.tenant_id=$1 AND sd.object_kind='work_item' AND sd.project_id=ANY($22::text[])
 			AND sd.fragment_kind=ANY($23::text[]) AND sd.content LIKE $26 ESCAPE '!'
 	)`
@@ -675,7 +675,7 @@ const (
 	sqlSearchBodyMemberExclTitle = `, matched_search_fragments AS MATERIALIZED (
 		SELECT sd.tenant_id,sd.project_id,sd.object_kind,sd.object_id,sd.fragment_kind,sd.fragment_id,
 			1 AS score,true AS direct
-		FROM search_documents sd
+		FROM accessible_documents sd
 		WHERE sd.tenant_id=$1 AND sd.object_kind='work_item' AND sd.project_id=ANY($22::text[])
 			AND sd.fragment_kind=ANY($23::text[]) AND sd.content LIKE $26 ESCAPE '!'
 			AND NOT EXISTS (
@@ -689,7 +689,7 @@ const (
 	sqlSearchBodyMemberExclTitlePinyin = `, matched_search_fragments AS MATERIALIZED (
 		SELECT sd.tenant_id,sd.project_id,sd.object_kind,sd.object_id,sd.fragment_kind,sd.fragment_id,
 			1 AS score,true AS direct
-		FROM search_documents sd
+		FROM accessible_documents sd
 		WHERE sd.tenant_id=$1 AND sd.object_kind='work_item' AND sd.project_id=ANY($22::text[])
 			AND sd.fragment_kind=ANY($23::text[]) AND sd.content LIKE $26 ESCAPE '!'
 			AND NOT EXISTS (
@@ -703,7 +703,7 @@ const (
 	sqlSearchBodyAppNoExcl = `, matched_search_fragments AS MATERIALIZED (
 		SELECT sd.tenant_id,sd.project_id,sd.object_kind,sd.object_id,sd.fragment_kind,sd.fragment_id,
 			1 AS score,true AS direct
-		FROM search_documents sd
+		FROM accessible_documents sd
 		WHERE sd.tenant_id=$1 AND sd.object_kind='work_item' AND sd.project_id=ANY($22::text[])
 			AND sd.fragment_kind=ANY($23::text[]) AND sd.content LIKE $25 ESCAPE '!'
 	)`
@@ -711,7 +711,7 @@ const (
 	sqlSearchBodyAppExclTitle = `, matched_search_fragments AS MATERIALIZED (
 		SELECT sd.tenant_id,sd.project_id,sd.object_kind,sd.object_id,sd.fragment_kind,sd.fragment_id,
 			1 AS score,true AS direct
-		FROM search_documents sd
+		FROM accessible_documents sd
 		WHERE sd.tenant_id=$1 AND sd.object_kind='work_item' AND sd.project_id=ANY($22::text[])
 			AND sd.fragment_kind=ANY($23::text[]) AND sd.content LIKE $25 ESCAPE '!'
 			AND NOT EXISTS (
@@ -725,7 +725,7 @@ const (
 	sqlSearchBodyAppExclTitlePinyin = `, matched_search_fragments AS MATERIALIZED (
 		SELECT sd.tenant_id,sd.project_id,sd.object_kind,sd.object_id,sd.fragment_kind,sd.fragment_id,
 			1 AS score,true AS direct
-		FROM search_documents sd
+		FROM accessible_documents sd
 		WHERE sd.tenant_id=$1 AND sd.object_kind='work_item' AND sd.project_id=ANY($22::text[])
 			AND sd.fragment_kind=ANY($23::text[]) AND sd.content LIKE $25 ESCAPE '!'
 			AND NOT EXISTS (
@@ -777,7 +777,7 @@ const (
 		) matching_status ON true
 		WHERE (hit.admin OR (visible_type.id IS NOT NULL AND `
 
-	sqlSearchBodyDescMid = `)) AND (($24::boolean AND hit.fragment_kind='description' AND EXISTS (
+	sqlSearchBodyDescMid = `)) AND (hit.fragment_kind IN ('version_filename','version_description') OR ($24::boolean AND hit.fragment_kind='description' AND EXISTS (
 			SELECT 1 FROM field_defs field
 			WHERE (field.tenant_id,field.project_id,field.type_id,field.id)=(r.tenant_id,r.project_id,r.type_id,hit.fragment_id)
 				AND field.kind IN ` + recordSearchTextFieldKinds + ` AND jsonb_typeof(r.attributes->field.id)='string' AND `
@@ -826,7 +826,7 @@ const (
 	),
 	visible_records AS (
 		SELECT DISTINCT ON (` + sqlSearchPageColumns + `) fragment.*,
-			true AS description_matched,
+			bool_or(fragment_kind='description') OVER (PARTITION BY ` + sqlSearchPageColumns + `) AS description_matched,
 			false AS comment_matched
 		FROM visible_body_fragments fragment
 		ORDER BY ` + sqlSearchPageColumns + `,fragment_kind COLLATE "C",fragment_id COLLATE "C"
@@ -1017,14 +1017,14 @@ const (
 
 	sqlCountBodyMemberNoExcl = `, matched_search_fragments AS MATERIALIZED (
 		SELECT sd.tenant_id,sd.project_id,sd.object_id,sd.fragment_kind,sd.fragment_id
-		FROM search_documents sd
+		FROM accessible_documents sd
 		WHERE sd.tenant_id=$1 AND sd.object_kind='work_item' AND sd.project_id=ANY($15::text[])
 			AND sd.fragment_kind=ANY($16::text[]) AND sd.content LIKE $19 ESCAPE '!'
 	)`
 
 	sqlCountBodyMemberExclTitle = `, matched_search_fragments AS MATERIALIZED (
 		SELECT sd.tenant_id,sd.project_id,sd.object_id,sd.fragment_kind,sd.fragment_id
-		FROM search_documents sd
+		FROM accessible_documents sd
 		WHERE sd.tenant_id=$1 AND sd.object_kind='work_item' AND sd.project_id=ANY($15::text[])
 			AND sd.fragment_kind=ANY($16::text[]) AND sd.content LIKE $19 ESCAPE '!'
 			AND NOT EXISTS (
@@ -1037,7 +1037,7 @@ const (
 
 	sqlCountBodyMemberExclTitlePinyin = `, matched_search_fragments AS MATERIALIZED (
 		SELECT sd.tenant_id,sd.project_id,sd.object_id,sd.fragment_kind,sd.fragment_id
-		FROM search_documents sd
+		FROM accessible_documents sd
 		WHERE sd.tenant_id=$1 AND sd.object_kind='work_item' AND sd.project_id=ANY($15::text[])
 			AND sd.fragment_kind=ANY($16::text[]) AND sd.content LIKE $19 ESCAPE '!'
 			AND NOT EXISTS (
@@ -1050,14 +1050,14 @@ const (
 
 	sqlCountBodyAppNoExcl = `, matched_search_fragments AS MATERIALIZED (
 		SELECT sd.tenant_id,sd.project_id,sd.object_id,sd.fragment_kind,sd.fragment_id
-		FROM search_documents sd
+		FROM accessible_documents sd
 		WHERE sd.tenant_id=$1 AND sd.object_kind='work_item' AND sd.project_id=ANY($15::text[])
 			AND sd.fragment_kind=ANY($16::text[]) AND sd.content LIKE $18 ESCAPE '!'
 	)`
 
 	sqlCountBodyAppExclTitle = `, matched_search_fragments AS MATERIALIZED (
 		SELECT sd.tenant_id,sd.project_id,sd.object_id,sd.fragment_kind,sd.fragment_id
-		FROM search_documents sd
+		FROM accessible_documents sd
 		WHERE sd.tenant_id=$1 AND sd.object_kind='work_item' AND sd.project_id=ANY($15::text[])
 			AND sd.fragment_kind=ANY($16::text[]) AND sd.content LIKE $18 ESCAPE '!'
 			AND NOT EXISTS (
@@ -1070,7 +1070,7 @@ const (
 
 	sqlCountBodyAppExclTitlePinyin = `, matched_search_fragments AS MATERIALIZED (
 		SELECT sd.tenant_id,sd.project_id,sd.object_id,sd.fragment_kind,sd.fragment_id
-		FROM search_documents sd
+		FROM accessible_documents sd
 		WHERE sd.tenant_id=$1 AND sd.object_kind='work_item' AND sd.project_id=ANY($15::text[])
 			AND sd.fragment_kind=ANY($16::text[]) AND sd.content LIKE $18 ESCAPE '!'
 			AND NOT EXISTS (
@@ -1119,7 +1119,7 @@ const (
 		) matching_status ON true
 		WHERE (hit.admin OR (visible_type.id IS NOT NULL AND `
 
-	sqlCountBodyDescMid = `)) AND (($17::boolean AND hit.fragment_kind='description' AND EXISTS (
+	sqlCountBodyDescMid = `)) AND (hit.fragment_kind IN ('version_filename','version_description') OR ($17::boolean AND hit.fragment_kind='description' AND EXISTS (
 			SELECT 1 FROM field_defs field
 			WHERE (field.tenant_id,field.project_id,field.type_id,field.id)=(r.tenant_id,r.project_id,r.type_id,hit.fragment_id)
 				AND field.kind IN ` + recordSearchTextFieldKinds + ` AND jsonb_typeof(r.attributes->field.id)='string' AND `
@@ -1180,16 +1180,16 @@ const (
 		COALESCE(bool_or(sd.fragment_kind='title' AND NOT (sd.content LIKE $4 ESCAPE '!')),false),
 		false,
 		COALESCE(bool_or(sd.fragment_kind=ANY($3::text[])),false)
-	FROM search_documents sd
-	WHERE sd.tenant_id=$1 AND sd.object_kind='work_item' AND sd.project_id=ANY($2::text[])
+	FROM accessible_documents sd
+	WHERE sd.tenant_id=$1 AND sd.object_kind='work_item' AND sd.project_id=ANY($7::text[])
 		AND sd.fragment_kind=ANY($5::text[]) AND sd.content LIKE $6 ESCAPE '!'`
 
 	sqlProbeRemainingContainsPinyin = `/* search remaining tiers */ SELECT
 		COALESCE(bool_or(sd.fragment_kind='title' AND sd.content LIKE $6 ESCAPE '!' AND NOT (sd.content LIKE $4 ESCAPE '!')),false),
 		COALESCE(bool_or(sd.fragment_kind='title' AND (sd.pinyin LIKE $7 OR sd.initials LIKE $7) AND NOT (sd.content LIKE $6 ESCAPE '!')),false),
 		COALESCE(bool_or(sd.fragment_kind=ANY($3::text[]) AND sd.content LIKE $6 ESCAPE '!'),false)
-	FROM search_documents sd
-	WHERE sd.tenant_id=$1 AND sd.object_kind='work_item' AND sd.project_id=ANY($2::text[])
+	FROM accessible_documents sd
+	WHERE sd.tenant_id=$1 AND sd.object_kind='work_item' AND sd.project_id=ANY($8::text[])
 		AND sd.fragment_kind=ANY($5::text[])
 		AND ((sd.content LIKE $6 ESCAPE '!') OR (sd.fragment_kind='title' AND (sd.pinyin LIKE $7 OR sd.initials LIKE $7)))`
 
@@ -1280,8 +1280,16 @@ func execWorkItemSearch(
 	includeTitle := slices.Contains(input.MatchScopes, "title")
 	allowDesc := !titleOnly && slices.Contains(input.MatchScopes, "description")
 	allowComment := !titleOnly && !application && slices.Contains(input.MatchScopes, "comment")
-	hasBody := allowDesc || allowComment
-	bodyScopes := make([]string, 0, 2)
+	var versionScopes []string
+	if !titleOnly {
+		for _, scope := range []string{"version_filename", "version_description"} {
+			if slices.Contains(input.MatchScopes, scope) {
+				versionScopes = append(versionScopes, scope)
+			}
+		}
+	}
+	hasBody := allowDesc || allowComment || len(versionScopes) > 0
+	bodyScopes := slices.Clone(versionScopes)
 	if allowDesc {
 		bodyScopes = append(bodyScopes, "description")
 	}
@@ -1379,7 +1387,7 @@ func execWorkItemSearch(
 		}
 		var err error
 		hasTitleContains, hasTitlePinyin, hasBodyDocs, err = probeWorkItemRemainingTiers(
-			ctx, tx, subject.TenantID(), scopedProjectIDs, bodyScopes,
+			ctx, tx, subject, application, scopedProjectIDs, bodyScopes,
 			hasBody, mode == matchContainsPinyin, prefix, contains, pinyinPattern,
 		)
 		return err
@@ -1521,6 +1529,9 @@ func execWorkItemSearch(
 		}
 	}
 
+	if err := projectVersionMatches(ctx, tx, subject, application, collected, versionScopes, contains, exact, prefix); err != nil {
+		return 0, nil, err
+	}
 	return total, collected, nil
 }
 
@@ -1551,7 +1562,7 @@ func execWorkItemSuggest(
 			probed = true
 			var err error
 			hasTitleContains, hasTitlePinyin, _, err = probeWorkItemRemainingTiers(
-				ctx, tx, subject.TenantID(), scopedProjectIDs, nil,
+				ctx, tx, subject, application, scopedProjectIDs, nil,
 				false, true, prefix, contains, pinyinPattern,
 			)
 			if err != nil {
@@ -1581,9 +1592,10 @@ func execWorkItemSuggest(
 }
 
 func probeWorkItemRemainingTiers(
-	ctx context.Context, tx *sql.Tx, tenantID string, scopedProjectIDs, bodyScopes []string,
+	ctx context.Context, tx *sql.Tx, subject authz.Subject, application bool, scopedProjectIDs, bodyScopes []string,
 	hasBody, pinyin bool, prefix, contains, pinyinPattern string,
 ) (bool, bool, bool, error) {
+	tenantID := subject.TenantID()
 	var hasContains, hasPinyin, hasBodyDocs bool
 	var err error
 	if !hasBody {
@@ -1596,15 +1608,32 @@ func probeWorkItemRemainingTiers(
 		return hasContains, hasPinyin, hasBodyDocs, err
 	}
 	allScopes := append([]string{"title"}, bodyScopes...)
-	if pinyin {
-		err = tx.QueryRowContext(ctx, sqlProbeRemainingContainsPinyin,
-			tenantID, scopedProjectIDs, bodyScopes, prefix, allScopes, contains, pinyinPattern,
-		).Scan(&hasContains, &hasPinyin, &hasBodyDocs)
-		return hasContains, hasPinyin, hasBodyDocs, err
+	actorID := subject.MemberID()
+	if application {
+		actorID = subject.InstallationID()
 	}
-	err = tx.QueryRowContext(ctx, sqlProbeRemainingContains,
-		tenantID, scopedProjectIDs, bodyScopes, prefix, allScopes, contains,
-	).Scan(&hasContains, &hasPinyin, &hasBodyDocs)
+	args := []any{tenantID, actorID, bodyScopes, prefix, allScopes, contains}
+	if pinyin {
+		args = append(args, pinyinPattern)
+	}
+	args = append(args, scopedProjectIDs)
+	var row *sql.Row
+	if application {
+		if pinyin {
+			row = tx.QueryRowContext(ctx, sqlScopesAppUnfiltered+sqlVersionDocsApp+sqlProbeRemainingContainsPinyin, args...)
+		} else {
+			row = tx.QueryRowContext(ctx, sqlScopesAppUnfiltered+sqlVersionDocsApp+sqlProbeRemainingContains, args...)
+		}
+	} else {
+		docs := sqlVersionDocs + authzsql.RowVisible(authzsql.Table("r"), authzsql.Param(2), authzsql.Ref("p.admin"), authzsql.Active) +
+			" AND " + authzsql.FieldReadable(authzsql.Table("r"), authzsql.Table("f"), authzsql.Param(2), authzsql.Ref("p.admin")) + "))"
+		if pinyin {
+			row = tx.QueryRowContext(ctx, sqlScopesMemberUnfiltered+docs+sqlProbeRemainingContainsPinyin, args...)
+		} else {
+			row = tx.QueryRowContext(ctx, sqlScopesMemberUnfiltered+docs+sqlProbeRemainingContains, args...)
+		}
+	}
+	err = row.Scan(&hasContains, &hasPinyin, &hasBodyDocs)
 	return hasContains, hasPinyin, hasBodyDocs, err
 }
 
@@ -1940,32 +1969,34 @@ func execWorkItemBodyTierPage(
 			fieldTime + sqlSearchBodyMatSuffix + sqlSearchBodyFooter
 		switch {
 		case !excludeTitle:
-			err = tx.QueryRowContext(ctx, sqlScopesAppFiltered+sqlSearchBodyAppNoExcl+tail,
+			err = tx.QueryRowContext(ctx, sqlScopesAppFiltered+sqlVersionDocsApp+sqlSearchBodyAppNoExcl+tail,
 				append(base, scopedProjectIDs, bodyScopes, allowDesc, contains)...).Scan(&total, &raw)
 		case pinyin:
-			err = tx.QueryRowContext(ctx, sqlScopesAppFiltered+sqlSearchBodyAppExclTitlePinyin+tail,
+			err = tx.QueryRowContext(ctx, sqlScopesAppFiltered+sqlVersionDocsApp+sqlSearchBodyAppExclTitlePinyin+tail,
 				append(base, scopedProjectIDs, bodyScopes, allowDesc, contains, pinyinPattern)...).Scan(&total, &raw)
 		default:
-			err = tx.QueryRowContext(ctx, sqlScopesAppFiltered+sqlSearchBodyAppExclTitle+tail,
+			err = tx.QueryRowContext(ctx, sqlScopesAppFiltered+sqlVersionDocsApp+sqlSearchBodyAppExclTitle+tail,
 				append(base, scopedProjectIDs, bodyScopes, allowDesc, contains)...).Scan(&total, &raw)
 		}
 		return total, raw, err
 	}
 
 	typeVis := authzsql.TypeVisible(authzsql.Table("r"), authzsql.Table("visible_type"), authzsql.Param(2))
+	docs := sqlVersionDocs + authzsql.RowVisible(authzsql.Table("r"), authzsql.Param(2), authzsql.Ref("p.admin"), authzsql.Active) +
+		" AND " + authzsql.FieldReadable(authzsql.Table("r"), authzsql.Table("f"), authzsql.Param(2), authzsql.Ref("p.admin")) + "))"
 	descRead := authzsql.FieldReadable(authzsql.Table("r"), authzsql.Table("field"), authzsql.Param(2), authzsql.Ref("hit.admin"))
 	fieldTime := authzsql.FieldReadable(authzsql.Table("rec"), authzsql.Table("field"), authzsql.Param(2), authzsql.Ref("rec.admin"))
 	tail := sqlSearchBodyVisiblePrefix + typeVis + sqlSearchBodyDescMid + descRead + sqlSearchBodyMemberCommentMid +
 		fieldTime + sqlSearchBodyMatSuffix + sqlSearchBodyFooter
 	switch {
 	case !excludeTitle:
-		err = tx.QueryRowContext(ctx, sqlScopesMemberFiltered+sqlSearchBodyMemberNoExcl+tail,
+		err = tx.QueryRowContext(ctx, sqlScopesMemberFiltered+docs+sqlSearchBodyMemberNoExcl+tail,
 			append(base, scopedProjectIDs, bodyScopes, allowDesc, allowComment, contains)...).Scan(&total, &raw)
 	case pinyin:
-		err = tx.QueryRowContext(ctx, sqlScopesMemberFiltered+sqlSearchBodyMemberExclTitlePinyin+tail,
+		err = tx.QueryRowContext(ctx, sqlScopesMemberFiltered+docs+sqlSearchBodyMemberExclTitlePinyin+tail,
 			append(base, scopedProjectIDs, bodyScopes, allowDesc, allowComment, contains, pinyinPattern)...).Scan(&total, &raw)
 	default:
-		err = tx.QueryRowContext(ctx, sqlScopesMemberFiltered+sqlSearchBodyMemberExclTitle+tail,
+		err = tx.QueryRowContext(ctx, sqlScopesMemberFiltered+docs+sqlSearchBodyMemberExclTitle+tail,
 			append(base, scopedProjectIDs, bodyScopes, allowDesc, allowComment, contains)...).Scan(&total, &raw)
 	}
 	return total, raw, err
@@ -1986,13 +2017,13 @@ func execWorkItemBodyTierCount(
 				sqlCountBodyTimedMid + fieldTime + sqlCountTimedFooter
 			switch {
 			case !excludeTitle:
-				err = tx.QueryRowContext(ctx, sqlScopesAppFiltered+sqlCountBodyAppNoExcl+tail,
+				err = tx.QueryRowContext(ctx, sqlScopesAppFiltered+sqlVersionDocsApp+sqlCountBodyAppNoExcl+tail,
 					append(base, scopedProjectIDs, bodyScopes, allowDesc, contains)...).Scan(&total)
 			case pinyin:
-				err = tx.QueryRowContext(ctx, sqlScopesAppFiltered+sqlCountBodyAppExclTitlePinyin+tail,
+				err = tx.QueryRowContext(ctx, sqlScopesAppFiltered+sqlVersionDocsApp+sqlCountBodyAppExclTitlePinyin+tail,
 					append(base, scopedProjectIDs, bodyScopes, allowDesc, contains, pinyinPattern)...).Scan(&total)
 			default:
-				err = tx.QueryRowContext(ctx, sqlScopesAppFiltered+sqlCountBodyAppExclTitle+tail,
+				err = tx.QueryRowContext(ctx, sqlScopesAppFiltered+sqlVersionDocsApp+sqlCountBodyAppExclTitle+tail,
 					append(base, scopedProjectIDs, bodyScopes, allowDesc, contains)...).Scan(&total)
 			}
 			return total, err
@@ -2000,19 +2031,21 @@ func execWorkItemBodyTierCount(
 		tail := sqlCountBodyVisiblePrefix + typeVis + sqlCountBodyDescMid + descRead + sqlCountBodyAppMid + sqlCountBodyUntimedFooter
 		switch {
 		case !excludeTitle:
-			err = tx.QueryRowContext(ctx, sqlScopesAppFiltered+sqlCountBodyAppNoExcl+tail,
+			err = tx.QueryRowContext(ctx, sqlScopesAppFiltered+sqlVersionDocsApp+sqlCountBodyAppNoExcl+tail,
 				append(base, scopedProjectIDs, bodyScopes, allowDesc, contains)...).Scan(&total)
 		case pinyin:
-			err = tx.QueryRowContext(ctx, sqlScopesAppFiltered+sqlCountBodyAppExclTitlePinyin+tail,
+			err = tx.QueryRowContext(ctx, sqlScopesAppFiltered+sqlVersionDocsApp+sqlCountBodyAppExclTitlePinyin+tail,
 				append(base, scopedProjectIDs, bodyScopes, allowDesc, contains, pinyinPattern)...).Scan(&total)
 		default:
-			err = tx.QueryRowContext(ctx, sqlScopesAppFiltered+sqlCountBodyAppExclTitle+tail,
+			err = tx.QueryRowContext(ctx, sqlScopesAppFiltered+sqlVersionDocsApp+sqlCountBodyAppExclTitle+tail,
 				append(base, scopedProjectIDs, bodyScopes, allowDesc, contains)...).Scan(&total)
 		}
 		return total, err
 	}
 
 	typeVis := authzsql.TypeVisible(authzsql.Table("r"), authzsql.Table("visible_type"), authzsql.Param(2))
+	docs := sqlVersionDocs + authzsql.RowVisible(authzsql.Table("r"), authzsql.Param(2), authzsql.Ref("p.admin"), authzsql.Active) +
+		" AND " + authzsql.FieldReadable(authzsql.Table("r"), authzsql.Table("f"), authzsql.Param(2), authzsql.Ref("p.admin")) + "))"
 	descRead := authzsql.FieldReadable(authzsql.Table("r"), authzsql.Table("field"), authzsql.Param(2), authzsql.Ref("hit.admin"))
 	if timed {
 		fieldTime := authzsql.FieldReadable(authzsql.Table("rec"), authzsql.Table("field"), authzsql.Param(2), authzsql.Ref("rec.admin"))
@@ -2020,13 +2053,13 @@ func execWorkItemBodyTierCount(
 			sqlCountBodyTimedMid + fieldTime + sqlCountTimedFooter
 		switch {
 		case !excludeTitle:
-			err = tx.QueryRowContext(ctx, sqlScopesMemberFiltered+sqlCountBodyMemberNoExcl+tail,
+			err = tx.QueryRowContext(ctx, sqlScopesMemberFiltered+docs+sqlCountBodyMemberNoExcl+tail,
 				append(base, scopedProjectIDs, bodyScopes, allowDesc, allowComment, contains)...).Scan(&total)
 		case pinyin:
-			err = tx.QueryRowContext(ctx, sqlScopesMemberFiltered+sqlCountBodyMemberExclTitlePinyin+tail,
+			err = tx.QueryRowContext(ctx, sqlScopesMemberFiltered+docs+sqlCountBodyMemberExclTitlePinyin+tail,
 				append(base, scopedProjectIDs, bodyScopes, allowDesc, allowComment, contains, pinyinPattern)...).Scan(&total)
 		default:
-			err = tx.QueryRowContext(ctx, sqlScopesMemberFiltered+sqlCountBodyMemberExclTitle+tail,
+			err = tx.QueryRowContext(ctx, sqlScopesMemberFiltered+docs+sqlCountBodyMemberExclTitle+tail,
 				append(base, scopedProjectIDs, bodyScopes, allowDesc, allowComment, contains)...).Scan(&total)
 		}
 		return total, err
@@ -2034,13 +2067,13 @@ func execWorkItemBodyTierCount(
 	tail := sqlCountBodyVisiblePrefix + typeVis + sqlCountBodyDescMid + descRead + sqlCountBodyMemberCommentMid + sqlCountBodyUntimedFooter
 	switch {
 	case !excludeTitle:
-		err = tx.QueryRowContext(ctx, sqlScopesMemberFiltered+sqlCountBodyMemberNoExcl+tail,
+		err = tx.QueryRowContext(ctx, sqlScopesMemberFiltered+docs+sqlCountBodyMemberNoExcl+tail,
 			append(base, scopedProjectIDs, bodyScopes, allowDesc, allowComment, contains)...).Scan(&total)
 	case pinyin:
-		err = tx.QueryRowContext(ctx, sqlScopesMemberFiltered+sqlCountBodyMemberExclTitlePinyin+tail,
+		err = tx.QueryRowContext(ctx, sqlScopesMemberFiltered+docs+sqlCountBodyMemberExclTitlePinyin+tail,
 			append(base, scopedProjectIDs, bodyScopes, allowDesc, allowComment, contains, pinyinPattern)...).Scan(&total)
 	default:
-		err = tx.QueryRowContext(ctx, sqlScopesMemberFiltered+sqlCountBodyMemberExclTitle+tail,
+		err = tx.QueryRowContext(ctx, sqlScopesMemberFiltered+docs+sqlCountBodyMemberExclTitle+tail,
 			append(base, scopedProjectIDs, bodyScopes, allowDesc, allowComment, contains)...).Scan(&total)
 	}
 	return total, err

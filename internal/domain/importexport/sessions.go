@@ -12,6 +12,8 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"ones.local/backend/internal/importexportkit"
 )
 
 const (
@@ -29,6 +31,7 @@ const (
 )
 
 type CreateRecordImportInput struct {
+	Manifest     *MediaManifest
 	TypeID       string
 	SourceFormat string
 	FileFormat   string
@@ -55,11 +58,12 @@ type RecordImportRowError struct {
 }
 
 type RecordImportSession struct {
-	ID                     string `json:"id"`
-	ProjectID              string `json:"projectId"`
-	TypeID                 string `json:"typeId"`
-	SourceFormat           string `json:"sourceFormat"`
-	FileFormat             string `json:"fileFormat"`
+	Versions               []importexportkit.ImportVersion `json:"versions,omitempty"`
+	ID                     string                          `json:"id"`
+	ProjectID              string                          `json:"projectId"`
+	TypeID                 string                          `json:"typeId"`
+	SourceFormat           string                          `json:"sourceFormat"`
+	FileFormat             string                          `json:"fileFormat"`
 	date1904               bool
 	FileName               string               `json:"fileName"`
 	HeaderMode             string               `json:"headerMode"`
@@ -115,9 +119,12 @@ type recordImportSessionRow struct {
 }
 
 type stagedImportRow struct {
-	RowNumber int      `json:"row_number"`
-	RowIndex  int      `json:"row_index"`
-	RawCells  []string `json:"raw_cells"`
+	UploadID     string   `json:"media_upload_id,omitempty"`
+	RelativePath string   `json:"relative_path,omitempty"`
+	Description  *string  `json:"version_description,omitempty"`
+	RowNumber    int      `json:"row_number"`
+	RowIndex     int      `json:"row_index"`
+	RawCells     []string `json:"raw_cells"`
 }
 
 type previewRowUpdatePayload struct {
@@ -307,12 +314,12 @@ func insertRecordImportRowBatch(ctx context.Context, tx *sql.Tx, tenantID, proje
 		return err
 	}
 	_, err = tx.ExecContext(ctx, `INSERT INTO record_import_rows
-		(tenant_id, project_id, import_id, row_number, row_index, raw_cells)
-		SELECT $1, $2, $3::uuid, v.row_number, v.row_index, v.raw_cells
+		(tenant_id, project_id, import_id, row_number, row_index, raw_cells, media_upload_id, relative_path, version_description)
+		SELECT $1, $2, $3::uuid, v.row_number, v.row_index, v.raw_cells, v.media_upload_id, v.relative_path, v.version_description
 		FROM jsonb_to_recordset($4::jsonb) AS v(
 			row_number integer,
 			row_index integer,
-			raw_cells jsonb
+			raw_cells jsonb, media_upload_id uuid, relative_path text, version_description text
 		)`, tenantID, projectID, importID, string(payload))
 	return err
 }
@@ -347,7 +354,14 @@ func (s *Service) CreateRecordImport(ctx context.Context, actor Actor, projectID
 	if !configIdentifier.MatchString(projectID) {
 		return RecordImportSession{}, missing("project_not_found", "项目不存在或无法访问")
 	}
+	if input.Manifest != nil {
+		input.TypeID = input.Manifest.TypeID
+		input.SourceFormat = RecordImportSourceMedia
+	}
 	if !configIdentifier.MatchString(input.TypeID) {
+		if input.Manifest != nil {
+			return RecordImportSession{}, invalidManifest(0, "类型标识无效")
+		}
 		return RecordImportSession{}, invalid("unknown_type", "请选择当前项目的工作项类型")
 	}
 	source, err := resolveRecordImportSource(input.SourceFormat)
@@ -355,16 +369,22 @@ func (s *Service) CreateRecordImport(ctx context.Context, actor Actor, projectID
 		return RecordImportSession{}, err
 	}
 	sourceFormat := source.Name()
-	fileFormat, err := resolveRecordImportFileFormat(input.FileFormat, input.FileName)
-	if err != nil {
-		return RecordImportSession{}, err
-	}
-	fileName, err := normalizeRecordImportFileName(input.FileName, fileFormat)
-	if err != nil {
-		return RecordImportSession{}, err
-	}
-	if input.Content == nil {
-		return RecordImportSession{}, invalid("empty_import_file", "请上传要导入的文件")
+	fileFormat, fileName := "json", "media-manifest.json"
+	if input.Manifest == nil {
+		if sourceFormat == RecordImportSourceMedia {
+			return RecordImportSession{}, invalidManifest(0, "请直接提交 JSON 清单")
+		}
+		fileFormat, err = resolveRecordImportFileFormat(input.FileFormat, input.FileName)
+		if err != nil {
+			return RecordImportSession{}, err
+		}
+		fileName, err = normalizeRecordImportFileName(input.FileName, fileFormat)
+		if err != nil {
+			return RecordImportSession{}, err
+		}
+		if input.Content == nil {
+			return RecordImportSession{}, invalid("empty_import_file", "请上传要导入的文件")
+		}
 	}
 
 	return inTransaction(ctx, s.tx, nil, func(tx *sql.Tx) (RecordImportSession, error) {
@@ -391,6 +411,20 @@ func (s *Service) CreateRecordImport(ctx context.Context, actor Actor, projectID
 			return RecordImportSession{}, err
 		}
 
+		var staged []stagedImportRow
+		var columns []RecordImportColumn
+		if input.Manifest != nil {
+			if err := access.CheckMediaCreation(ctx, input.TypeID); err != nil {
+				return RecordImportSession{}, err
+			}
+			columns, staged, err = input.Manifest.compile(schema)
+			if err != nil {
+				return RecordImportSession{}, err
+			}
+			if err := checkUploads(ctx, tx, actor, projectID, staged); err != nil {
+				return RecordImportSession{}, err
+			}
+		}
 		importID, err := s.ids.NewString()
 		if err != nil {
 			return RecordImportSession{}, err
@@ -423,33 +457,42 @@ func (s *Service) CreateRecordImport(ctx context.Context, actor Actor, projectID
 			return RecordImportSession{}, err
 		}
 
-		batch := make([]stagedImportRow, 0, recordImportInsertBatchSize)
-		rowIndex := 0
+		headerMode, headerRows, totalRows := "id", 1, len(staged)
 		var date1904 bool
-		headerMode, headerRows, columns, totalRows, err := parseRecordImportStreamWithSource(ctx, source, schema, fileFormat, input.Content, &date1904, func(rowNumber int, cells []string) error {
-			rowIndex++
-			rowCells := cells
-			if rowCells == nil {
-				rowCells = []string{}
-			}
-			batch = append(batch, stagedImportRow{
-				RowNumber: rowNumber,
-				RowIndex:  rowIndex,
-				RawCells:  rowCells,
-			})
-			if len(batch) >= recordImportInsertBatchSize {
+		if input.Manifest != nil {
+			for batch := range slices.Chunk(staged, recordImportInsertBatchSize) {
 				if err := insertRecordImportRowBatch(ctx, tx, actor.TenantID(), projectID, importID, batch); err != nil {
-					return err
+					return RecordImportSession{}, err
 				}
-				batch = batch[:0]
 			}
-			return nil
-		})
-		if err != nil {
-			return RecordImportSession{}, err
-		}
-		if err := insertRecordImportRowBatch(ctx, tx, actor.TenantID(), projectID, importID, batch); err != nil {
-			return RecordImportSession{}, err
+		} else {
+			batch := make([]stagedImportRow, 0, recordImportInsertBatchSize)
+			rowIndex := 0
+			headerMode, headerRows, columns, totalRows, err = parseRecordImportStreamWithSource(ctx, source, schema, fileFormat, input.Content, &date1904, func(rowNumber int, cells []string) error {
+				rowIndex++
+				rowCells := cells
+				if rowCells == nil {
+					rowCells = []string{}
+				}
+				batch = append(batch, stagedImportRow{
+					RowNumber: rowNumber,
+					RowIndex:  rowIndex,
+					RawCells:  rowCells,
+				})
+				if len(batch) >= recordImportInsertBatchSize {
+					if err := insertRecordImportRowBatch(ctx, tx, actor.TenantID(), projectID, importID, batch); err != nil {
+						return err
+					}
+					batch = batch[:0]
+				}
+				return nil
+			})
+			if err != nil {
+				return RecordImportSession{}, err
+			}
+			if err := insertRecordImportRowBatch(ctx, tx, actor.TenantID(), projectID, importID, batch); err != nil {
+				return RecordImportSession{}, err
+			}
 		}
 		if columns == nil {
 			columns = []RecordImportColumn{}
@@ -513,7 +556,10 @@ func (s *Service) RecordImport(ctx context.Context, actor Actor, projectID, impo
 		if err != nil {
 			return RecordImportSession{}, err
 		}
-		return session, nil
+		if session.SourceFormat == RecordImportSourceMedia && session.CreatedRows > 0 {
+			session.Versions, err = access.VisibleImportVersions(ctx, session.ID)
+		}
+		return session, err
 	})
 }
 
@@ -568,6 +614,9 @@ func (s *Service) UpdateRecordImportMapping(ctx context.Context, actor Actor, pr
 			return RecordImportSession{}, recordImportNotFound()
 		}
 		if row.session.Status != RecordImportStatusPending || row.session.QueuedAt != nil {
+			return RecordImportSession{}, recordImportNotEditable()
+		}
+		if row.session.SourceFormat == RecordImportSourceMedia {
 			return RecordImportSession{}, recordImportNotEditable()
 		}
 		if input.ExpectedMappingRevision != nil && *input.ExpectedMappingRevision != row.session.MappingRevision {

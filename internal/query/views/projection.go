@@ -629,20 +629,11 @@ func projectSavedViewFieldSettings(input ViewInput, fields map[string]bool) View
 	}
 	if input.Columns != nil {
 		columns := slices.DeleteFunc(slices.Clone(*input.Columns), func(id string) bool {
-			return !projectViewSystemColumn(id) && !fields[id]
+			return !configengine.ProjectViewColumnReadable(id, fields)
 		})
 		input.Columns = &columns
 	}
 	return input
-}
-
-func projectViewSystemColumn(id string) bool {
-	switch id {
-	case "__status", "__assignees", "__schedule", "__type":
-		return true
-	default:
-		return false
-	}
 }
 
 func projectSavedViewFilter(filter *RecordQueryFilter, fields map[string]bool) *RecordQueryFilter {
@@ -1147,7 +1138,7 @@ func validateViewColumns(columns *[]string, fields map[string]fieldDef) error {
 		return nil
 	}
 	for _, id := range *columns {
-		if !projectViewSystemColumn(id) && fields[id].ID == "" {
+		if !configengine.ProjectViewSystemColumn(id) && fields[id].ID == "" {
 			return errs.Invalid("unknown_view_column", "显示列必须属于所选工作项类型")
 		}
 	}

@@ -261,6 +261,37 @@ func buildMultipartImportRequest(t *testing.T, fileFirst bool, typeID, fileName 
 	return req
 }
 
+func TestMediaManifestSessionRoute(t *testing.T) {
+	data := &recordImportTestStore{}
+	server := signedInTestServer(t, data)
+	post := func(body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/open/v1/projects/proj/record-imports", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json; charset=utf-8")
+		res := httptest.NewRecorder()
+		server.ServeHTTP(res, req)
+		return res
+	}
+	for _, bad := range []string{
+		`{}`,
+		`{"typeId":"bug","rows":[]}`,
+		`{"typeId":"bug","rows":[{"uploadId":"u","relativePath":"a","values":{"x":"1","x":"2"}}]}`,
+		`{"typeId":"bug","rows":[{"uploadId":"u","uploadId":"v"}]}`,
+		`{"typeId":"bug","rows":[{"relativePath":null}]}`,
+		`{"typeId":"bug","rows":[{"sourceTaskId":"fake"}]}`,
+		`{"typeId":"bug","rows":[{"values":{"x":123}}]}`,
+		`{"typeId":"bug","rows":[{}],"segmentMappings":[{"segment":1,"extra":true}]}`,
+	} {
+		if res := post(bad); res.Code != http.StatusUnprocessableEntity || data.createdProject != "" {
+			t.Fatalf("%s: %d %s", bad, res.Code, res.Body)
+		}
+	}
+	res := post(`{"typeId":"bug","pathFieldId":"dir","rows":[{"relativePath":"art/name","uploadId":"` + httpTestRecordID + `","values":{"priority":"high"}}]}`)
+	m := data.createdInput.Manifest
+	if res.Code != http.StatusCreated || m == nil || m.TypeID != "bug" || m.PathFieldID != "dir" || len(m.Rows) != 1 || m.Rows[0].UploadID != httpTestRecordID || m.Rows[0].Values["priority"] != "high" {
+		t.Fatalf("manifest not delivered: %d %s %+v", res.Code, res.Body, m)
+	}
+}
+
 func TestRecordImportSessionRoutes(t *testing.T) {
 	data := &recordImportTestStore{}
 	server := signedInTestServer(t, data)
@@ -283,13 +314,13 @@ func TestRecordImportSessionRoutes(t *testing.T) {
 		t.Fatalf("upload (file first) failed: %d body=%s", res.Code, res.Body)
 	}
 
-	// 3. POST upload validation errors: non-multipart 415, missing typeId 400, missing file 400, unknown field 400
+	// 3. POST upload validation errors: unsupported media 415, missing typeId 400, missing file 400, unknown field 400
 	nonMulti := httptest.NewRequest(http.MethodPost, "/open/v1/projects/proj/record-imports", strings.NewReader(`{}`))
-	nonMulti.Header.Set("Content-Type", "application/json")
+	nonMulti.Header.Set("Content-Type", "application/xml")
 	res = httptest.NewRecorder()
 	server.ServeHTTP(res, nonMulti)
 	if res.Code != http.StatusUnsupportedMediaType {
-		t.Fatalf("expected 415 for json upload, got %d %s", res.Code, res.Body)
+		t.Fatalf("expected 415 for XML upload, got %d %s", res.Code, res.Body)
 	}
 
 	for _, bad := range []*http.Request{

@@ -68,6 +68,21 @@ func syncRecordCommentSearchDocument(ctx context.Context, tx *sql.Tx, tenantID, 
 	return upsertSearchDocument(ctx, tx, key, comment.Body, comment.Body != "")
 }
 
+func (documentWriter) SyncRecordVersion(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID, versionID string) error {
+	var name, description string
+	err := tx.QueryRowContext(ctx, `SELECT u.original_name,v.description FROM record_versions v
+		JOIN file_uploads u ON (u.tenant_id,u.project_id,u.id)=(v.tenant_id,v.project_id,v.file_id)
+		WHERE (v.tenant_id,v.project_id,v.record_id,v.id)=($1,$2,$3,$4) AND u.state='committed'`,
+		tenantID, projectID, recordID, versionID).Scan(&name, &description)
+	if err != nil {
+		return err
+	}
+	return upsertSearchDocuments(ctx, tx, []searchDocumentWrite{
+		{key: recordSearchKey(tenantID, projectID, recordID, "version_filename", versionID), raw: name},
+		{key: recordSearchKey(tenantID, projectID, recordID, "version_description", versionID), raw: description},
+	})
+}
+
 func removeRecordSearchDocuments(ctx context.Context, tx *sql.Tx, tenantID, projectID string, recordIDs []string) error {
 	_, err := tx.ExecContext(ctx, `DELETE FROM search_documents
 		WHERE (tenant_id,project_id,object_kind)=($1,$2,'work_item') AND object_id=ANY($3::text[])`,
@@ -124,6 +139,12 @@ func syncRecordSearchDocumentsBatch(ctx context.Context, tx *sql.Tx, tenantID, p
 			SELECT r.id,'comment',comment.id::text,comment.body,true FROM selected r
 			JOIN record_comments comment ON (comment.tenant_id,comment.project_id,comment.record_id)=($1,$2,r.id)
 			WHERE comment.deleted_at IS NULL
+			UNION ALL
+			SELECT r.id,part.kind,v.id::text,part.content,false FROM selected r
+			JOIN record_versions v ON (v.tenant_id,v.project_id,v.record_id)=($1,$2,r.id)
+			JOIN file_uploads u ON (u.tenant_id,u.project_id,u.id)=(v.tenant_id,v.project_id,v.file_id)
+			CROSS JOIN LATERAL (VALUES ('version_filename',u.original_name),('version_description',v.description)) part(kind,content)
+			WHERE u.state='committed'
 		)
 		SELECT fragment.record_id,fragment.kind,fragment.id,fragment.raw,fragment.rich FROM fragments fragment
 		WHERE ($4='' OR (fragment.record_id,fragment.kind COLLATE "C",fragment.id COLLATE "C")>

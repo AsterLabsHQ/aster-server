@@ -754,9 +754,25 @@ func RequireProjectViewCriteriaPolicyChange(projectRole string, prior, target *P
 	return nil
 }
 
+const ThumbnailColumn = "__thumbnail"
+
+// ProjectViewColumnReadable also applies to scoped edits of a saved view:
+// an unreadable column keeps its original slot when visible settings change.
+func ProjectViewColumnReadable(id string, fields map[string]bool) bool {
+	if id == ThumbnailColumn {
+		return fields[MediaFieldID]
+	}
+	return ProjectViewSystemColumn(id) || fields[id]
+}
+
+// Nil means the default projection. A non-nil empty list requests no fields.
+func IncludeMediaVersions(columns *[]string) bool {
+	return columns == nil || slices.Contains(*columns, ThumbnailColumn) || slices.Contains(*columns, MediaFieldID)
+}
+
 func ProjectViewSystemColumn(id string) bool {
 	switch id {
-	case "__status", "__assignees", "__schedule", "__type":
+	case "__status", "__assignees", "__schedule", "__type", ThumbnailColumn:
 		return true
 	default:
 		return false

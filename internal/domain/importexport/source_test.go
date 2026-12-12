@@ -8,10 +8,10 @@ import (
 	"testing"
 )
 
-func TestRecordImportSourceRegistryOnlySupportsOnes(t *testing.T) {
+func TestRecordImportSourceRegistry(t *testing.T) {
 	supported := SupportedRecordImportSources()
-	if !slices.Equal(supported, []string{RecordImportSourceOnes}) {
-		t.Fatalf("expected only [ones] source format, got %v", supported)
+	if !slices.Equal(supported, []string{RecordImportSourceMedia, RecordImportSourceOnes}) {
+		t.Fatalf("expected media_manifest and ones source formats, got %v", supported)
 	}
 
 	for _, raw := range []string{"", "ones", " ONES "} {

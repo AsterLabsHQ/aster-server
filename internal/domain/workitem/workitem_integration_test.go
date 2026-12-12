@@ -50,6 +50,10 @@ func (r *recordingSearchWriter) SyncRecordText(_ context.Context, _ *sql.Tx, _, 
 	return nil
 }
 
+func (r *recordingSearchWriter) SyncRecordVersion(_ context.Context, _ *sql.Tx, _, _, _, _ string) error {
+	return nil
+}
+
 func (r *recordingSearchWriter) SyncRecordComment(_ context.Context, _ *sql.Tx, tenantID, projectID string, comment searchkit.RecordCommentInput) error {
 	r.comments = append(r.comments, recordedSearchComment{
 		tenantID: tenantID, projectID: projectID, recordID: comment.RecordID,

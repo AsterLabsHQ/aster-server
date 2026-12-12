@@ -9619,7 +9619,7 @@ paths:
     post:
       operationId: createRecordImport
       tags: [Records]
-      summary: Upload a CSV or XLSX file to create a work item batch import session
+      summary: Start a work item import from a spreadsheet or verified upload manifest
       description: Streams and parses a UTF-8 CSV or XLSX file (up to 10 MB, 5000 data rows, 200 columns) into row records for the specified creatable work item type without retaining the raw uploaded file. Matches headers by readable field ID (optional 2-row template header) or unique readable field name. Sessions expire after 7 days.
       security:
         - bearerAuth: []
@@ -9628,6 +9628,8 @@ paths:
       requestBody:
         required: true
         content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MediaManifest' }
           multipart/form-data:
             schema:
               type: object
@@ -14735,7 +14737,7 @@ components:
       description: The charts category includes saved charts and metric boards.
     SearchMatchScope:
       type: string
-      enum: [title, description, comment]
+      enum: [title, description, comment, version_filename, version_description]
     SearchFilterIds:
       type: array
       maxItems: 200
@@ -14768,9 +14770,9 @@ components:
         updatedTo: { type: string, format: date-time, description: Inclusive update time upper bound. }
         matchScopes:
           type: array
-          maxItems: 3
+          maxItems: 5
           uniqueItems: true
-          description: An omitted or empty selection uses title, description and comment where applicable.
+          description: An omitted or empty selection searches all permitted scopes.
           items: { $ref: '#/components/schemas/SearchMatchScope' }
         includeCompleted:
           type: boolean
@@ -14859,6 +14861,8 @@ components:
             For work items, the latest change visible to the caller.
             For catalog results, the latest change to the name, direct ownership or lifecycle,
             or the creation time if those details have stayed the same.
+        versionId: { $ref: '#/components/schemas/WorkItemId' }
+        versionNo: { type: integer, minimum: 1, description: Exact matching version. Results count each work item once. }
         matchedScopes:
           type: array
           items: { $ref: '#/components/schemas/SearchMatchScope' }
@@ -24623,6 +24627,7 @@ components:
       type: object
       required: [id, typeId, title, status, values, assigneeIds, createdAt, canEdit]
       properties:
+        mediaVersions: { $ref: '#/components/schemas/MediaVersions' }
         id: { $ref: '#/components/schemas/WorkItemId' }
         displayCode:
           $ref: '#/components/schemas/RecordDisplayCode'
@@ -26259,6 +26264,7 @@ components:
       type: object
       required: [id, typeId, title, status, values, assigneeIds, hasNewWorkflowVersion]
       properties:
+        mediaVersions: { $ref: '#/components/schemas/MediaVersions' }
         id: { $ref: '#/components/schemas/WorkItemId' }
         displayCode:
           $ref: '#/components/schemas/RecordDisplayCode'
@@ -27393,6 +27399,61 @@ components:
         column: { type: string }
         code: { type: string }
         message: { type: string }
+    MediaVersions:
+      type: object
+      required: [current]
+      description: Visible current version only. The __thumbnail view column never substitutes a previous version.
+      properties:
+        current:
+          type: object
+          required: [kind, recordId, versionId, versionNo, runId, state]
+          properties:
+            kind: { const: record_version }
+            recordId: { $ref: '#/components/schemas/WorkItemId' }
+            versionId: { $ref: '#/components/schemas/WorkItemId' }
+            versionNo: { type: integer, minimum: 1 }
+            runId: { type: string, format: uuid }
+            state: { type: string, enum: [queued, ready, failed, unsupported] }
+            failureCode: { type: string }
+            thumbnail:
+              type: object
+              required: [path, name, runId]
+              properties:
+                path: { type: string, description: POST here to authorize the named output. }
+                name: { type: string }
+                runId: { type: string, format: uuid }
+    MediaManifest:
+      type: object
+      additionalProperties: false
+      required: [typeId, rows]
+      description: |
+        One new record per verified upload. Map directories or explicitly ignore them.
+        Preview and apply do not extend upload expiry. Row failures roll back the entire row.
+      properties:
+        typeId: { $ref: '#/components/schemas/Id' }
+        pathFieldId: { $ref: '#/components/schemas/Id' }
+        ignoreDirectories: { type: boolean, default: false }
+        segmentMappings:
+          type: array
+          items:
+            type: object
+            required: [segment, fieldId]
+            properties:
+              segment: { type: integer, minimum: 1, maximum: 2048 }
+              fieldId: { $ref: '#/components/schemas/Id' }
+        rows:
+          type: array
+          minItems: 1
+          maxItems: 5000
+          items:
+            type: object
+            additionalProperties: false
+            required: [relativePath, uploadId]
+            properties:
+              relativePath: { type: string, description: The last component must match the original filename. }
+              uploadId: { $ref: '#/components/schemas/FileUploadId' }
+              description: { type: string, maxLength: 4096 }
+              values: { type: object, additionalProperties: { type: string } }
     RecordImportSession:
       type: object
       additionalProperties: false
@@ -27423,11 +27484,20 @@ components:
         typeId: { $ref: '#/components/schemas/Id' }
         sourceFormat:
           type: string
-          enum: [ones]
-          description: Source format adapter used by this import session (`ones` only in Phase 6).
+          enum: [ones, media_manifest]
         fileFormat:
           type: string
-          enum: [csv, xlsx]
+          enum: [csv, xlsx, json]
+        versions:
+          type: array
+          items:
+            type: object
+            required: [rowNumber, kind, recordId, versionId]
+            properties:
+              rowNumber: { type: integer, minimum: 1 }
+              kind: { const: record_version }
+              recordId: { $ref: '#/components/schemas/WorkItemId' }
+              versionId: { $ref: '#/components/schemas/WorkItemId' }
         fileName: { type: string }
         headerMode:
           type: string

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"ones.local/backend/internal/crossspacekit"
+	"ones.local/backend/internal/definitionkit/configmodel"
 	"ones.local/backend/internal/viewskit"
 )
 
@@ -200,6 +201,7 @@ type RecordTreeQuery struct {
 
 // WorkItemQuerySnapshot is the compact authorized work-item snapshot returned inside tree rows.
 type WorkItemQuerySnapshot struct {
+	MediaVersions         *configmodel.MediaVersions `json:"mediaVersions,omitempty"`
 	ID                    string                     `json:"id"`
 	DisplayCode           string                     `json:"displayCode,omitempty"`
 	TypeID                string                     `json:"typeId"`

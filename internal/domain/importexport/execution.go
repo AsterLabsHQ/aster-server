@@ -142,6 +142,24 @@ func (s *Service) ApplyRecordImport(ctx context.Context, actor Actor, projectID,
 			return RecordImportSession{}, staleRecordImportPreview()
 		}
 
+		if row.session.SourceFormat == RecordImportSourceMedia {
+			if err := access.CheckMediaCreation(ctx, row.session.TypeID); err != nil {
+				return RecordImportSession{}, err
+			}
+			state, err := inspectManifest(ctx, tx, actor, row.session, true)
+			if err != nil {
+				return RecordImportSession{}, err
+			}
+			expected, err := computeRecordImportPreviewHash(actor.TenantID(), projectID, importID, actor, row.session.TypeID,
+				revision, row.session.MappingRevision, row.session.Columns, row.session.TotalRows, row.session.ValidRows, row.session.ErrorRows, state.digest)
+			if err != nil {
+				return RecordImportSession{}, err
+			}
+			if expected != hash {
+				return RecordImportSession{}, staleRecordImportPreview()
+			}
+		}
+
 		var projectActive, tenantActive int
 		if err := tx.QueryRowContext(ctx, `SELECT
 				COUNT(*) FILTER (WHERE s.project_id = $2),

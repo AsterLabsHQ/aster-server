@@ -57,7 +57,8 @@ func QueryDetailTreeTx(ctx context.Context, tx *sql.Tx, actor workitemkit.Actor,
 		result.Rows[i] = workitemkit.RecordTreeRow{
 			Record: workitemkit.WorkItemQuerySnapshot{
 				ID: item.ID, DisplayCode: item.DisplayCode, TypeID: item.TypeID, BusinessLineID: item.BusinessLineID,
-				Title: item.Title, Status: item.Status, Values: item.Values, AssigneeIDs: item.AssigneeIDs,
+				MediaVersions: item.MediaVersions,
+				Title:         item.Title, Status: item.Status, Values: item.Values, AssigneeIDs: item.AssigneeIDs,
 				CreatedAt: item.CreatedAt, CanEdit: item.CanEdit, HasNewWorkflowVersion: item.HasNewWorkflowVersion,
 				Revision: workitemkit.WorkItemRevision(item.Revision),
 			},

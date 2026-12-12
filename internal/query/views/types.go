@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"ones.local/backend/internal/authz"
+	"ones.local/backend/internal/definitionkit/configmodel"
 	"ones.local/backend/internal/viewskit"
 )
 
@@ -260,6 +261,7 @@ type TreeRow struct {
 // WorkItemQuerySnapshot is the compact authorized work item projection returned
 // inside each tree row. Its JSON layout matches api.recordTreeRowResponse.Record.
 type WorkItemQuerySnapshot struct {
+	MediaVersions         *configmodel.MediaVersions `json:"mediaVersions,omitempty"`
 	ID                    string                     `json:"id"`
 	DisplayCode           string                     `json:"displayCode,omitempty"`
 	TypeID                string                     `json:"typeId"`
