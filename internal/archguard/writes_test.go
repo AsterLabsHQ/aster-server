@@ -670,6 +670,32 @@ func TestAgentSchemaOnlyAllowsRegisteredAdditions(t *testing.T) {
 	}
 }
 
+func TestImportMediaForeignKeyRegistration(t *testing.T) {
+	key := archmap.SQLForeignKey{
+		Table: "record_import_rows", Owner: "importexport", Constraint: "record_import_media_upload_fkey",
+		Columns: []string{"tenant_id", "project_id", "media_upload_id"}, Referenced: "file_uploads",
+		ReferencedOwner: "platform", ReferencedColumns: []string{"tenant_id", "project_id", "id"},
+		OnDelete: "no action", OnUpdate: "no action",
+	}
+	delta := activeSchemaRegister{AddedForeignKeys: []archmap.SQLForeignKey{key}}
+	var inv archmap.SQLInventory
+	if err := applyStorageSchemaDelta(&inv, delta); err != nil {
+		t.Fatal(err)
+	}
+	if err := applyStorageSchemaDelta(&inv, activeSchemaRegister{RemovedForeignKeys: delta.AddedForeignKeys}); err == nil {
+		t.Fatal("accepted removal of a manifest reference")
+	}
+	delta.AddedForeignKeys[0].OnDelete = "cascade"
+	if err := applyStorageSchemaDelta(&archmap.SQLInventory{}, delta); err == nil {
+		t.Fatal("accepted cascading deletion of import rows")
+	}
+	delta.AddedForeignKeys[0] = key
+	delta.AddedForeignKeys[0].Table = "record_import_sessions"
+	if err := applyStorageSchemaDelta(&archmap.SQLInventory{}, delta); err == nil {
+		t.Fatal("accepted an unrelated import table")
+	}
+}
+
 func TestFileSchemaRetirementRequiresExactOwnerAndConstraint(t *testing.T) {
 	table := archmap.SQLTable{Name: "old_files", Owner: "workitem"}
 	key := archmap.SQLForeignKey{Table: table.Name, Owner: table.Owner, Referenced: "records", OnDelete: "no action"}

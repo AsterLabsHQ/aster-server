@@ -191,6 +191,11 @@ func applyStorageSchemaDelta(expected *archmap.SQLInventory, schema activeSchema
 	allowed := func(owner, table string) bool {
 		return owner == "platform" || owner == "workitem" || owner == "agent" && archmap.IsActiveAgentTable(table)
 	}
+	// Manifest rows reference existing uploads. Do not admit other import
+	// tables, cross-domain dependencies or destructive actions here.
+	if slices.ContainsFunc(schema.RemovedForeignKeys, func(k archmap.SQLForeignKey) bool { return k.Owner == "importexport" }) {
+		return errors.New("import upload references are additions only")
+	}
 	tables := sqlSchemaDelta[archmap.SQLTable]{Added: schema.AddedTables, Removed: schema.RemovedTables}
 	keys := sqlSchemaDelta[archmap.SQLForeignKey]{Added: schema.AddedForeignKeys, Removed: schema.RemovedForeignKeys}
 	return errors.Join(
@@ -198,7 +203,14 @@ func applyStorageSchemaDelta(expected *archmap.SQLInventory, schema activeSchema
 			func(t archmap.SQLTable) string { return t.Name },
 			func(t archmap.SQLTable) bool { return allowed(t.Owner, t.Name) }),
 		applySQLSchemaDelta("foreign key", &expected.ForeignKeys, keys, foreignKeyIdentity,
-			func(k archmap.SQLForeignKey) bool { return allowed(k.Owner, k.Table) }),
+			func(k archmap.SQLForeignKey) bool {
+				return allowed(k.Owner, k.Table) || (k.Owner == "importexport" &&
+					k.Table == "record_import_rows" && k.Constraint == "record_import_media_upload_fkey" &&
+					k.ReferencedOwner == "platform" && k.Referenced == "file_uploads" &&
+					slices.Equal(k.Columns, []string{"tenant_id", "project_id", "media_upload_id"}) &&
+					slices.Equal(k.ReferencedColumns, []string{"tenant_id", "project_id", "id"}) &&
+					k.OnDelete == "no action" && k.OnUpdate == "no action" && k.Deferrability == "" && len(k.DeleteSets) == 0)
+			}),
 	)
 }
 

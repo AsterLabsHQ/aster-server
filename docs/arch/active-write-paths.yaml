@@ -152,6 +152,7 @@ active_schema:
       on_update: no action
     - table: record_import_rows
       owner: importexport
+      constraint: record_import_media_upload_fkey
       columns: [tenant_id, project_id, media_upload_id]
       references: file_uploads
       referenced_owner: platform
