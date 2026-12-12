@@ -3,6 +3,7 @@ package config
 import (
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestFileLimitsByRole(t *testing.T) {
@@ -28,5 +29,30 @@ func TestFileLimitsByRole(t *testing.T) {
 	}
 	if _, err = Load(RoleWorkflowJobs, envFromMap(env)); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestFileTimingConfig(t *testing.T) {
+	env := map[string]string{"ONES_DATABASE_URL": "postgres://ones:fixture@127.0.0.1:5432/ones_test"}
+	for _, role := range []Role{RoleServe, RoleFileJobs} {
+		for raw, want := range map[string]time.Duration{"": 24 * time.Hour, "1ns": time.Microsecond, "48h30m": 48*time.Hour + 30*time.Minute, "168h": 7 * 24 * time.Hour} {
+			env["ONES_FILES_UPLOAD_TTL"] = raw
+			cfg, err := Load(role, envFromMap(env))
+			if err != nil || cfg.FileUploadTTL != want || cfg.FileVerifyMinBytesPerSecond != 10<<20 {
+				t.Fatalf("role=%s ttl=%q got %v %d %v", role, raw, cfg.FileUploadTTL, cfg.FileVerifyMinBytesPerSecond, err)
+			}
+		}
+		for key, invalid := range map[string][]string{
+			"ONES_FILES_UPLOAD_TTL":                  {"0s", "-1h", "7d", "168h1ns", "9999999999999h"},
+			"ONES_FILES_VERIFY_MIN_BYTES_PER_SECOND": {"0", "-1", "1.5", "4MiB", "9223372036854775808"},
+		} {
+			for _, value := range invalid {
+				env[key] = value
+				if _, err := Load(role, envFromMap(env)); err == nil || !strings.Contains(err.Error(), key) {
+					t.Fatalf("%s accepted %s=%q: %v", role, key, value, err)
+				}
+			}
+			delete(env, key)
+		}
 	}
 }

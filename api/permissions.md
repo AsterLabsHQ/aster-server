@@ -22,7 +22,7 @@ HTTP credentials control entry to the handler. Domain policies control which obj
 | deliverable | read | node_attempt | member, installation | work_items:read | Current readable work item and deliverable endpoints, plus conclusion policy | current or retained | omitted | — |
 | event_feed | read | event_subscription | member, installation | events:read | Tenant and direct project administrator or current installation grant. Project the authorized event audience and both link endpoints | retention and grant generation | omitted | — |
 | event_subscription | manage | project | member, installation | events:manage | Both tenant and direct project administrator roles, or the owning installation with a current grant | active grant generation | concealed | — |
-| file_upload | create | project | member, installation | work_items:write | Current project write access and configured file and project limits | reserved for 24 hours | forbidden | Recheck project access on each single or batch item replay |
+| file_upload | create | project | member, installation | work_items:write | Current project write access and configured file and project limits | fixed expiry at creation (default 24 hours, maximum 7 days) | forbidden | Recheck project access on each single or batch item replay |
 | file_upload | manage | project | member, installation | work_items:write | Project write access and original member or installation with unchanged project grant | inspect, sign parts, complete or cancel | concealed | — |
 | follower | list_personal | tenant | member | — | An active member reads their own follows under current project and work item access | active or eligible archived | omitted | — |
 | follower | read | work_item | member | — | Current readable work item and active eligible followers | retained | omitted | — |
@@ -567,6 +567,7 @@ Only entries marked `member-token (human or agent)` accept agent member tokens. 
 | `ones create-platform-admin` | operator | Operator database write authority. Establishes a personal platform administrator. |
 | `ones create-tenant` | operator | Operator database write authority. Bootstraps the owner of an organization. |
 | `ones deliver-events` | worker | Runtime database role and signing key. Recheck webhook subscription and channel audience at delivery. |
+| `ones file-lifecycle` | operator | Database read access to upload lifetimes. Prints lifecycle rules for an operator to apply separately. |
 | `ones import-holidays` | operator | Operator database write authority and access to the supplied holiday calendar file. |
 | `ones inspect-event-pipeline` | operator | Database read access and Kafka metadata access. Contains internal delivery and projection diagnostics. |
 | `ones issue-password-setup` | operator | Operator database write authority. Issues a personal or managed account password setup credential. |
@@ -576,6 +577,7 @@ Only entries marked `member-token (human or agent)` accept agent member tokens. 
 | `ones relay-events` | worker | Runtime database role and Kafka produce authority over the configured internal topic. |
 | `ones run-automation` | worker | Runtime database role. Run event, deadline, recurring deadline, dwell, collection and metric digest work under current installation and publisher authority. |
 | `ones run-file-jobs` | worker | Runtime database role and private object storage. Process authorized multipart sessions, verify content hashes and reclaim unbound files under fenced leases. |
+| `ones run-media-jobs` | worker | Runtime database role, private storage and coordinator mTLS certificate. Process approved media recipes under fenced leases without direct runtime access. |
 | `ones run-workflow-jobs` | worker | Runtime database role. Reconcile cross-project plans, cross-space synchronization, workflow upgrades, type reuse, record imports and member node submissions from queue coordinates. |
 | `ones search-reindex` | operator | Runtime database role with search-document writes. Rebuild all sources or the named project. |
 | `ones seed-demo` | operator | Development database owner or equivalent write role. |

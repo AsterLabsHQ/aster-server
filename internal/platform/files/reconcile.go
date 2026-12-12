@@ -15,6 +15,8 @@ import (
 
 type sourceOwner struct{ state, mpu string }
 
+const reconciliationInterval = 24 * time.Hour
+
 func (o sourceOwner) orphan(src filestore.Source) bool {
 	if src.MPU == "" {
 		return o.state == "discarded"
@@ -30,13 +32,14 @@ func (o sourceOwner) orphan(src filestore.Source) bool {
 // reconcile never infers ownership from a bucket prefix. An empty or replaced
 // database must not turn a routine inventory scan into a bucket purge.
 func (c Client) reconciliation(db *sql.DB, inventory filestore.Inventory) jobs.Queue {
-	return jobs.Periodic("file_reconcile", 24*time.Hour, func(ctx context.Context) (int64, error) {
+	return jobs.Periodic("file_reconcile", reconciliationInterval, func(ctx context.Context) (int64, error) {
 		var mismatched int64
 		err := db.QueryRowContext(ctx, `SELECT count(*) FROM (
  SELECT q.tenant_id,q.project_id FROM file_quotas q LEFT JOIN file_uploads u USING (tenant_id,project_id)
- GROUP BY q.tenant_id,q.project_id,q.reserved_bytes,q.used_bytes
+ GROUP BY q.tenant_id,q.project_id,q.reserved_bytes,q.used_bytes,q.derived_bytes
  HAVING q.reserved_bytes<>coalesce(sum(u.size_bytes) FILTER (WHERE u.charge='reserved'),0)
  OR q.used_bytes<>coalesce(sum(u.size_bytes) FILTER (WHERE u.charge='used'),0)
+ OR q.derived_bytes<>coalesce(sum(u.derived_bytes+u.cleanup_derived_bytes) FILTER (WHERE u.charge='used'),0)
  ) AS discrepancies`).Scan(&mismatched)
 		if err != nil {
 			return 0, err
@@ -105,8 +108,8 @@ func scanRecentUploads(ctx context.Context, db *sql.DB, finder filestore.UploadF
 	var after string
 	for {
 		rows, err := db.QueryContext(ctx, `SELECT object_key FROM file_uploads
- WHERE object_key>$1 AND created_at>now()-interval '48 hours'
- AND state NOT IN ('opening','discarding') ORDER BY object_key LIMIT 200`, after)
+ WHERE object_key>$1 AND expires_at>=now()-$2::bigint*interval '1 microsecond'
+ AND state NOT IN ('opening','discarding') ORDER BY object_key LIMIT 200`, after, reconciliationInterval.Microseconds())
 		if err != nil {
 			return err
 		}

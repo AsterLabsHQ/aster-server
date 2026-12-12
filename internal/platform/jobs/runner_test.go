@@ -71,3 +71,39 @@ func TestRunnerCancelsInFlightWithinShutdownBudget(t *testing.T) {
 		t.Fatal("shutdown did not reserve room to settle")
 	}
 }
+
+func TestQueueTimeoutIsIndependentAndStillDrains(t *testing.T) {
+	type observation struct {
+		queue string
+		left  time.Duration
+	}
+	deadlines := make(chan observation, 2)
+	canceled := make(chan struct{}, 2)
+	queue := func(name string, timeout time.Duration) Queue {
+		return Queue{Name: name, AttemptTimeout: timeout, Run: func(ctx context.Context) (bool, error) {
+			until, _ := ctx.Deadline()
+			deadlines <- observation{name, time.Until(until)}
+			<-ctx.Done()
+			canceled <- struct{}{}
+			return false, nil
+		}}
+	}
+	group := Start(t.Context(), RunnerConfig{AttemptTimeout: time.Minute, ShutdownTimeout: time.Second},
+		queue("global", 0), queue("override", time.Hour))
+	defer group.Stop()
+	for range 2 {
+		select {
+		case d := <-deadlines:
+			want := map[string]time.Duration{"global": time.Minute, "override": time.Hour}[d.queue]
+			if d.left > want || d.left < want-5*time.Second {
+				t.Fatalf("deadline for %s: %v", d.queue, d.left)
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatal("queue never started")
+		}
+	}
+	group.Stop()
+	if len(canceled) != 2 {
+		t.Fatal("queue ceiling overrode shutdown")
+	}
+}
