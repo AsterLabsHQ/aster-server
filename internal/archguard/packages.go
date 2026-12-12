@@ -72,6 +72,8 @@ type importEdge struct{ target, kind string }
 type packagePair struct{ source, target string }
 
 var sameLayerEdges = map[packagePair]string{
+	{"internal/platform/media", "internal/platform/files"}:                        "previews use only the file platform for storage and accounting",
+	{"internal/platform/media", "internal/platform/jobs"}:                         "the coordinator fences publication with transactional leases",
 	{"internal/platform/files", "internal/platform/filestore"}:                    "multipart sessions issue and reconcile signed storage operations",
 	{"internal/platform/files", "internal/platform/jobs"}:                         "file verification and reclamation use durable leases",
 	{"internal/platform/files", "internal/platform/errs"}:                         "file commands return typed validation and admission errors",
@@ -156,6 +158,7 @@ var externalTestEdges = map[packagePair]string{
 }
 
 var buildToolEdges = map[packagePair]string{
+	{"internal/testworld/mediafixture", "internal/platform/filestore"}:                   "media tests provide a private in-memory object store",
 	{"internal/testworld/attachmentfixture", "internal/domain/workitem"}:                 "attachment fixtures exercise the production work-item upload lifecycle",
 	{"internal/testworld/attachmentfixture", "internal/platform/files"}:                  "attachment fixtures exercise verified upload sessions",
 	{"internal/testworld/attachmentfixture", "internal/platform/filestore"}:              "attachment fixtures simulate S3 multipart transfer",
@@ -364,7 +367,7 @@ func rejectNestedGoModules(root string) error {
 
 func classifyPackage(path string) (packagePolicy, bool) {
 	switch path {
-	case "internal/testworld/projectfixture", "internal/testworld/attachmentfixture":
+	case "internal/testworld/projectfixture", "internal/testworld/attachmentfixture", "internal/testworld/mediafixture":
 		return packagePolicy{role: testSupportPackage, sql: SQLUnmanaged}, true
 	case testSupportPath, "internal/testworld/pgfixture", "internal/testworld/openplatformfixture", "internal/testworld/searchfixture", "internal/testworld/panoramafixture", "internal/testworld/metricsfixture", "internal/testworld/planningfixture", "internal/testworld/reviewfixture", "internal/testworld/workitemqueryfixture", "internal/testworld/workitemfixture", "internal/testworld/notificationfixture", "internal/testworld/identityfixture", "internal/testworld/automationfixture", "internal/testworld/crossspacefixture", "internal/testworld/importexportfixture", "internal/testworld/definitionfixture", "internal/testworld/viewsfixture":
 		return packagePolicy{role: testSupportPackage, sql: SQLUnmanaged}, true

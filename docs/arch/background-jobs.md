@@ -2,7 +2,9 @@
 
 `run-workflow-jobs` 运行节点意图、跨项目节点启动、流程升级、类型复用、跨空间同步、分批导入和定期维护。设为 inline 的 `serve` 使用相同的任务组。`run-automation` 为六个调度队列各开一个循环。`deliver-events` 独立运行 Webhook 和通知渠道，各自使用四个并发循环。
 
-`run-file-jobs` 独立运行 `file_open`、`file_seal`、`file_verify`、`file_expire`、`file_gc` 五个队列。文件任务按项目和上传 ID 认领，存储操作在数据库事务外执行，结算同时检查会话修订和有效租约。文件任务默认单次期限 11 分钟。大文件或带宽较低时，可在该进程上单独提高 `ONES_WORKER_ATTEMPT_TIMEOUT` 以延长整件校验期限。`file_reconcile` 在启动时及其后每 24 小时核对账目和存储清单。技术失败上限四次，清理死信保留用量。详见[附件部署和对账](../attachment-storage.md)。
+`run-file-jobs` 独立运行 `file_open`、`file_seal`、`file_verify`、`file_expire`、`file_gc` 五个队列。存储操作在数据库事务外执行，结算同时检查会话修订和有效租约。整件校验按字节数除以 `ONES_FILES_VERIFY_MIN_BYTES_PER_SECOND`（默认 10 MiB/s）向上取整到秒，再加 30 秒。认领时确定截止时间，以会话到期为上限。续租始终传入同一截止时间，回读提前结束以保留结算时间。其余队列继续使用进程预算。`file_reconcile` 在启动时及其后每 24 小时核对账目和存储清单。技术失败上限四次，清理死信保留用量。详见[附件部署和对账](../attachment-storage.md)。
+
+`run-media-jobs` 独立运行 `media_process` 和 `media_cleanup`。每次尝试通过双向 TLS 访问独立的 gVisor 启动器。提交派生物清单和用量后，在同一事务的最后用 `Complete` 复核令牌。撤销、超时或失租的产物不对外可见。详见[媒体处理与验收](../media-processing.md)。
 
 ## 租约和失败
 

@@ -73,6 +73,54 @@ func TestMinIOAttachmentContract(t *testing.T) {
 		}
 	})
 
+	t.Run("derived", func(t *testing.T) {
+		ctx := t.Context()
+		const body = "0123456789"
+		second := mediaTestRoot + "preview-v1/2/00000000000000000000000000000002/proxy.mp4"
+		t.Cleanup(func() {
+			if err := store.DeleteDerived(context.Background(), mediaTestRoot); err != nil {
+				t.Error(err)
+			}
+		})
+		for _, name := range []string{mediaTestKey, mediaTestKey, second} {
+			if err := store.PutDerived(ctx, name, strings.NewReader(body), int64(len(body)), digestHex(body)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		const bad = "0987654321"
+		if err := store.PutDerived(ctx, mediaTestKey, strings.NewReader(bad), int64(len(bad)), digestHex(bad)); !errors.Is(err, ErrIntegrityMismatch) {
+			t.Fatalf("changed replay: %v", err)
+		}
+		link, err := store.SignDerived(ctx, mediaTestKey, "image/png")
+		if err != nil {
+			t.Fatal(err)
+		}
+		code, headers, data := minioRequest(t, http.MethodGet, link, "")
+		if code != 200 || string(data) != body || headers.Get("Content-Type") != "image/png" || headers.Get("Content-Disposition") != "inline" || headers.Get("Cache-Control") != privateNoStore {
+			t.Fatalf("derived download %d %v", code, headers)
+		}
+		frame, err := store.OpenDerived(ctx, mediaTestKey, 2, 3)
+		if err != nil {
+			t.Fatal(err)
+		}
+		part, err := io.ReadAll(frame)
+		frame.Close()
+		if err != nil || string(part) != "234" {
+			t.Fatalf("frame range: %q %v", part, err)
+		}
+		for range 2 {
+			if err := store.DeleteDerived(ctx, mediaTestAttempt); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if ok, err := store.Exists(ctx, mediaTestKey); ok || err != nil {
+			t.Fatal("deleted key still present", err)
+		}
+		if ok, err := store.Exists(ctx, second); !ok || err != nil {
+			t.Fatal("sibling removed", err)
+		}
+	})
+
 	if _, err := store.client.PutBucketLifecycleConfiguration(t.Context(), &s3.PutBucketLifecycleConfigurationInput{
 		Bucket: aws.String(bucket),
 		LifecycleConfiguration: &types.BucketLifecycleConfiguration{Rules: []types.LifecycleRule{

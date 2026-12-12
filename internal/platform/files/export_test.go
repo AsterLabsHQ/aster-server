@@ -14,7 +14,7 @@ func (c Client) RunWithPolicy(ctx context.Context, db *sql.DB, policy jobs.Polic
 
 func ClaimWithRenewal(ctx context.Context, db *sql.DB, store *jobs.Store, queue string) (*jobs.Lease, func() error, error) {
 	var t task
-	lease, err := t.claim(ctx, db, store, queue)
+	lease, err := t.claim(ctx, db, store, queue, Limits{})
 	if err != nil || lease == nil {
 		return nil, nil, err
 	}

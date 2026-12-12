@@ -16,7 +16,7 @@ import (
 	"ones.local/backend/internal/workitemkit"
 )
 
-const recordPlanScheduleAlgorithmVersion = 7
+const recordPlanScheduleAlgorithmVersion = 8
 
 type recordPlanScheduleSnapshot struct {
 	root                      workitemkit.Record
@@ -227,6 +227,11 @@ func loadRecordPlanScheduleSnapshot(ctx context.Context, access planAccess, conf
 		return recordPlanScheduleSnapshot{}, err
 	}
 	if input.Change != nil {
+		if input.Change.Schedule != nil {
+			if err := snapshot.projectScheduleRevisions(ctx, access); err != nil {
+				return recordPlanScheduleSnapshot{}, err
+			}
+		}
 		if err := snapshot.loadChangeContainment(ctx, access, input.Direction, *input.Change); err != nil {
 			return recordPlanScheduleSnapshot{}, err
 		}
@@ -588,15 +593,16 @@ func applyRecordPlanSchedule(ctx context.Context, access planAccess, configRevis
 }
 
 func (snapshot recordPlanScheduleSnapshot) previewHash(access planAccess, configRevision int64, input RecordPlanScheduleInput) (string, error) {
-	return snapshot.fingerprint(access, configRevision, input, recordPlanScheduleAlgorithmVersion)
+	return snapshot.fingerprint(access, configRevision, input, recordPlanScheduleAlgorithmVersion, false)
 }
 
-func (snapshot recordPlanScheduleSnapshot) fingerprint(access planAccess, configRevision int64, input RecordPlanScheduleInput, algorithmVersion int) (string, error) {
+func (snapshot recordPlanScheduleSnapshot) fingerprint(access planAccess, configRevision int64, input RecordPlanScheduleInput, algorithmVersion int, bindStorageRevisions bool) (string, error) {
 	type scheduleRowFingerprint struct {
 		ID                      string
 		Title                   string
 		Kind                    string
 		Revision                int64
+		ScheduleRevision        planningkit.ScheduleRevision `json:",omitempty"`
 		Schedule                *Schedule
 		BaseDurationWorkdays    *int
 		PlannedDurationWorkdays *int `json:",omitempty"`
@@ -605,11 +611,26 @@ func (snapshot recordPlanScheduleSnapshot) fingerprint(access planAccess, config
 	}
 	rows := make([]scheduleRowFingerprint, 0, len(snapshot.rows))
 	for _, row := range snapshot.rows {
+		if !bindStorageRevisions {
+			row.RecordRevision = 0
+		}
 		rows = append(rows, scheduleRowFingerprint{
 			ID: row.ID, Title: row.Title, Kind: row.Kind, Revision: row.RecordRevision,
-			Schedule: row.Schedule, BaseDurationWorkdays: row.BaseDurationWorkdays, PlannedDurationWorkdays: row.PlannedDurationWorkdays,
+			ScheduleRevision: row.ScheduleRevision,
+			Schedule:         row.Schedule, BaseDurationWorkdays: row.BaseDurationWorkdays, PlannedDurationWorkdays: row.PlannedDurationWorkdays,
 			CanEdit: row.CanEditTaskDependencies, IsMilestone: row.IsMilestone,
 		})
+	}
+	// Keep the stricter storage fences for undo and shared draft publication.
+	// A schedule preview binds the actual graph and intervals instead.
+	if !bindStorageRevisions {
+		snapshot.root.Revision = 0
+		snapshot.containment = previewContainment(snapshot.containment)
+		snapshot.milestone = previewContainment(snapshot.milestone)
+		snapshot.otherMilestones = slices.Clone(snapshot.otherMilestones)
+		for i, other := range snapshot.otherMilestones {
+			snapshot.otherMilestones[i] = previewContainment(other)
+		}
 	}
 	actor := access.actor
 	memberID := actorMemberID(actor)
@@ -648,6 +669,18 @@ func (snapshot recordPlanScheduleSnapshot) fingerprint(access planAccess, config
 	}
 	digest := sha256.Sum256(data)
 	return hex.EncodeToString(digest[:]), nil
+}
+
+func previewContainment(input *recordPlanNodeContainment) *recordPlanNodeContainment {
+	if input == nil {
+		return nil
+	}
+	result := *input
+	result.Tasks = slices.Clone(input.Tasks)
+	for i := range result.Tasks {
+		result.Tasks[i].Revision = 0
+	}
+	return &result
 }
 
 func equalRecordPlanDuration(a, b *int) bool {

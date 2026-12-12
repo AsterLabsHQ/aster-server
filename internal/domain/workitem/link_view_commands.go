@@ -365,6 +365,7 @@ func relatedViewAttachPreviewHash(actor Actor, projectID, recordID string, guard
 type relatedViewAdjustmentLeaf struct {
 	field, kind, operator string
 	value                 json.RawMessage
+	labels                map[string]string
 }
 
 func localAdjustmentLeaves(filter *RecordQueryFilter, leaves *[]relatedViewAdjustmentLeaf) bool {
@@ -393,7 +394,7 @@ func portableAdjustmentLeaves(filter *crossspacekit.CrossSpaceRelatedViewFilter,
 		return false
 	}
 	if filter.All == nil {
-		*leaves = append(*leaves, relatedViewAdjustmentLeaf{field: filter.FieldKey, kind: filter.FieldKind, operator: filter.Operator, value: filter.Value})
+		*leaves = append(*leaves, relatedViewAdjustmentLeaf{field: filter.BoundFieldID, labels: filter.BoundLabels, kind: filter.FieldKind, operator: filter.Operator, value: filter.Value})
 	}
 	for i := range filter.All {
 		if !portableAdjustmentLeaves(&filter.All[i], leaves) {
@@ -546,17 +547,20 @@ func (s *Service) planRelatedViewFieldAdjustments(ctx context.Context, access re
 
 func relatedViewAdjustmentChanges(fields []configmodel.Field, values map[string]json.RawMessage, readable map[string]bool,
 	leaves []relatedViewAdjustmentLeaf, portable bool) ([]RelatedViewFieldAdjustment, error) {
-	lookup := indexBy(fields, func(field configmodel.Field) string {
-		if portable {
-			return field.Key
-		}
-		return field.ID
-	})
+	lookup := indexBy(fields, func(field configmodel.Field) string { return field.ID })
 	planned := make(map[string]json.RawMessage)
 	for _, leaf := range leaves {
 		field, ok := lookup[leaf.field]
 		if !ok || (portable && field.Kind != leaf.kind) || !fieldReadableByID(readable, field.ID) {
 			return nil, fieldWriteForbidden()
+		}
+		// Resolve the original operand only among still-available IDs.
+		// Display values below retain the current authorized option names.
+		if portable && len(field.Options) > 0 {
+			field.Options = slices.Clone(field.Options)
+			for i, option := range field.Options {
+				field.Options[i].Label = leaf.labels[option.ID]
+			}
 		}
 		current, ok := planned[field.ID]
 		if !ok {

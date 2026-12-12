@@ -14,7 +14,7 @@
 version: 1
 baseline: 0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5
 active_schema:
-  sql_sha256: 2f5e5948a88f2fe8ba2bb25e2d197e51f721c75227fd55aea24f3712d3705b83
+  sql_sha256: 42382f145af97984bf2854f94291e984f73ff553320e904a1db37991585ae94f
   removed_tables:
     - name: project_attachments
       owner: workitem
@@ -61,6 +61,10 @@ active_schema:
     - name: file_uploads
       owner: platform
     - name: file_objects
+      owner: platform
+    - name: media_runs
+      owner: platform
+    - name: media_staging
       owner: platform
     - name: record_file_bindings
       owner: workitem
@@ -123,6 +127,14 @@ active_schema:
       owner: platform
       columns: [tenant_id, project_id, id]
       references: file_uploads
+      referenced_owner: platform
+      referenced_columns: [tenant_id, project_id, id]
+      on_delete: no action
+      on_update: no action
+    - table: media_runs
+      owner: platform
+      columns: [tenant_id, project_id, file_id]
+      references: file_objects
       referenced_owner: platform
       referenced_columns: [tenant_id, project_id, id]
       on_delete: no action

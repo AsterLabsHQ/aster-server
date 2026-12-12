@@ -47,7 +47,11 @@ func (s *Service) MemberMetricDigest(ctx context.Context, actor authz.Subject, n
 	if err != nil {
 		return NotificationContent{}, err
 	}
-	content, err := s.collaborators.Inbox.RenderMetricDigest(ctx, tx, actor, title, raw, scheduledFor, notificationkit.MetricDigestBaseURL(s.channels.workItemURL))
+	workItemTemplate, err := s.channels.workItemTemplate(ctx, tx, authorization.TenantID())
+	if err != nil {
+		return NotificationContent{}, err
+	}
+	content, err := s.collaborators.Inbox.RenderMetricDigest(ctx, tx, actor, title, raw, scheduledFor, notificationkit.MetricDigestBaseURL(workItemTemplate))
 	if err != nil {
 		return NotificationContent{}, err
 	}

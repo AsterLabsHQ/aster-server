@@ -2024,7 +2024,7 @@ paths:
       operationId: getMemberMetricDigest
       tags: [Member Identity, Views]
       summary: Read the chart sections of a metric digest notification
-      description: Requires an active member identity and current access to the recipient's project notification. Each chart is evaluated under the recipient's current permissions. Unavailable charts are represented by a placeholder.
+      description: Requires an active member identity and current access to the recipient's project notification. Each chart is evaluated under the recipient's current permissions. Absolute chart links use the recipient's organization address. Unavailable charts are represented by a placeholder.
       responses:
         '200':
           description: Metric digest content for the caller.
@@ -2710,7 +2710,12 @@ paths:
       operationId: queryPanoramaViewRecords
       tags: [Views]
       summary: Read a merged page of currently accessible work items
-      description: Rechecks panorama access and project, type, record and field access in each data source. A fixed view restricts results to its current active work item membership. The view applies the source filters, then applicable saved defaults or explicitly requested mapped-column operations before paginating across sources. Saved defaults that cannot be applied in the current read scope are ignored. Column values are keyed by the panorama column ID.
+      description: |
+        Rechecks panorama access and project, type, record and field access in each data source. A fixed view restricts results to its current active work item membership.
+        Source filters and effective mapped-column operations apply before pagination. Column values are keyed by the panorama column ID.
+        Defaults outside the current read scope are ignored. A stale binding in the authorized scope returns 409 panorama_view_defaults_unavailable. Use skipViewDefaults to inspect authorized rows without those defaults.
+        A source administrator encountering an invalid native source filter receives 409 panorama_view_source_unavailable even when skipping defaults. Inaccessible projects are excluded before checking bindings.
+        Explicit operations override the defaults and compare select operands with current display names.
       requestBody:
         required: true
         content:
@@ -10000,7 +10005,7 @@ paths:
       operationId: createFileUpload
       tags: [Records]
       summary: Reserve a private multipart upload
-      description: Requires current project write access. Supply a display name without a path, byte count and whole-file SHA-256. Reuse the same key and input to recover this session. The reservation lasts 24 hours. Poll until uploading before requesting part URLs.
+      description: Requires current project write access. Supply a display name without a path, byte count and whole-file SHA-256. Reuse the same key and input to recover this session. The server sets a fixed expiresAt at creation (default 24 hours, maximum 7 days). Finish verification and bind the file before that deadline. Poll until uploading before requesting part URLs.
       security:
         - bearerAuth: []
         - memberSessionCookie: []
@@ -17760,7 +17765,8 @@ components:
       type: object
       description: |
         One condition on a cross-space source or a nonempty logical group, with at most four levels and 32 nodes.
-        Each peer project resolves the field key and kind in its current published definition.
+        Resolve field keys and option names using the peer revision pinned when the cross-space slot was bound.
+        Evaluate each resulting field and option ID against the peer's current authorization and active configuration.
         A condition can use a literal or compare an authorized peer field for equality with a field on the current detail work item.
         Both fields in a comparison must have the same supported kind. Missing, incompatible or unreadable values do not satisfy the comparison.
       oneOf:
@@ -17791,8 +17797,11 @@ components:
       additionalProperties: false
       description: |
         One literal field condition or one logical group. A tree may have at most four levels and 32 nodes.
-        Each peer project resolves the field key and kind in its current published definition. A missing,
-        incompatible or unreadable field never satisfies a condition, including is_empty and ne.
+        A configured source resolves field keys, kinds and literal option names in the peer configuration
+        pinned at slot binding. Queries, candidate lists and attachment checks use those field and option IDs.
+        A matching name can identify multiple options. Renames preserve that set. A missing, incompatible
+        or currently unreadable field never satisfies a condition, including is_empty and ne.
+        An automatic adjustment must resolve a unique current ID when assigning an option.
       properties:
         all: { type: array, minItems: 1, maxItems: 32, items: { $ref: '#/components/schemas/CrossSpaceRelatedViewFilter' } }
         any: { type: array, minItems: 1, maxItems: 32, items: { $ref: '#/components/schemas/CrossSpaceRelatedViewFilter' } }
@@ -17848,7 +17857,7 @@ components:
         fieldId: { $ref: '#/components/schemas/Id', description: Field bound to the local counterpart type with the matching field kind. }
         anchorTypeId: { $ref: '#/components/schemas/Id', description: Type of the work item that owns a cross-space related view. }
         crossSpaceFieldId: { $ref: '#/components/schemas/Id', description: Detail-enabled cross-space field on the anchor type. }
-        fieldKey: { $ref: '#/components/schemas/Id', description: Portable peer field key, resolved under current peer permissions at runtime. }
+        fieldKey: { $ref: '#/components/schemas/Id', description: Portable peer field key resolved at slot binding and read under current peer permissions. }
     ProjectRelatedViewColumn:
       type: object
       additionalProperties: false
@@ -17892,7 +17901,12 @@ components:
           description: Field ID from the local counterpart type.
         fieldKey:
           $ref: '#/components/schemas/Id'
-          description: Portable field key of the cross-space counterpart. The authorized peer project resolves its current field definition at runtime.
+          description: |
+            Resolve the portable key and field kind in the peer configuration pinned when the cross-space
+            slot is bound. Only the resulting field ID can populate this column under current permissions.
+            A retired field becomes unavailable even if another field reuses the key. Resubmitting the same
+            binding or changing its candidate scope keeps the pin. Remove and then bind the slot again to
+            resolve the mapping against the current peer configuration.
     ProjectDetailLayoutGroup:
       type: object
       additionalProperties: false
@@ -20816,6 +20830,11 @@ components:
         on the view, including any aggregate field used as a column. Defaults take effect when the project
         publishes this definition. Filters only match readable cells. Missing or unreadable values sort and
         group with empty cells. Restart pagination when a project publishes changed default operations.
+        For local columns, publication binds select and multi-select operands to option IDs. A later
+        publication preserves unchanged operands for the same form, view, source, column, type and field.
+        Remove the condition, publish, then add it again to bind the same name to current options.
+        For cross-space columns, configured default filters resolve option IDs at the slot's pinned peer
+        revision. Display, grouping and ordering always use current readable option names.
         The raw default settings are configuration metadata and are omitted from runtime rows.
       properties:
         filter: { $ref: '#/components/schemas/RecordRelatedViewColumnFilter' }
@@ -20838,7 +20857,10 @@ components:
         expectedRevision: { type: integer, format: int64, minimum: 0 }
         operations:
           $ref: '#/components/schemas/RecordRelatedViewOperations'
-          description: An empty object saves an override with no filter, sort or group.
+          description: |
+            An empty object saves an override with no filter, sort or group. New cross-space choice
+            operands bind to current option IDs on save. Editing other clauses or sorting keeps
+            existing operands bound. Reset and save again to resolve the same names against current IDs.
         resetToDefaults: { type: boolean, description: Remove the override and resume the configured presentation. }
     RecordRelatedViewSettings:
       type: object
@@ -20857,7 +20879,9 @@ components:
       description: |
         One logical column condition or one nonempty group, up to four levels and 32 nodes. A condition
         can only match a readable mapped value. The is_empty operator also matches a readable but
-        empty mapped cell. Match single and multiple choice values by option name, including across projects.
+        empty mapped cell. Supply option names for single and multiple choice values. Explicit query
+        filters use current names. Saved cross-space filters retain their matching IDs through a rename,
+        including for candidate checks and link writes.
       properties:
         all: { type: array, minItems: 1, maxItems: 32, items: { $ref: '#/components/schemas/RecordRelatedViewColumnFilter' } }
         any: { type: array, minItems: 1, maxItems: 32, items: { $ref: '#/components/schemas/RecordRelatedViewColumnFilter' } }
@@ -21503,6 +21527,10 @@ components:
       additionalProperties: false
       required: [projectId, typeId]
       properties:
+        unavailable:
+          type: boolean
+          readOnly: true
+          description: True when an editor who administers the source can repair an invalid native filter. The invalid filter is withheld. Supply sources with a replacement filter or remove the source.
         projectId: { $ref: '#/components/schemas/Id' }
         typeId: { $ref: '#/components/schemas/Id' }
         filter:
@@ -21513,8 +21541,14 @@ components:
       additionalProperties: false
       required: [id, name]
       properties:
-        id: { $ref: '#/components/schemas/Id' }
+        id:
+          $ref: '#/components/schemas/Id'
+          description: Stable logical column ID. Project and work item type mappings use field IDs. Reusing a field key never replaces a retired mapping.
         name: { type: string, minLength: 1, maxLength: 120 }
+        unavailable:
+          type: boolean
+          readOnly: true
+          description: True for an editor administering a source with a broken mapping. Only accessible mappings are returned. Submit a replacement field ID in columns to repair the mapping.
         operationsKind:
           type: string
           enum: [text, number, percentage, date, boolean, select]
@@ -21575,7 +21609,9 @@ components:
             allOf:
               - $ref: '#/components/schemas/PanoramaViewColumn'
               - required: [mappings]
-                not: { required: [operationsKind] }
+                properties:
+                  operationsKind: false
+                  unavailable: false
         defaultOperations:
           $ref: '#/components/schemas/PanoramaViewOperations'
           description: Saved mapped-column operations for readers.
@@ -21592,8 +21628,14 @@ components:
       type: object
       additionalProperties: false
       required: [revision]
+      if: { required: [rebindFields], properties: { rebindFields: { const: true } } }
+      then: { required: [defaultOperations] }
       properties:
         revision: { $ref: '#/components/schemas/PanoramaSettingsRevision' }
+        rebindFields:
+          type: boolean
+          default: false
+          description: Set true with defaultOperations to resolve unchanged operands against current accessible mappings and option names. Hidden mappings retain their bindings. Rebinding a view leaves existing chart bindings unchanged.
         name: { type: string, minLength: 1, maxLength: 120 }
         sort: { $ref: '#/components/schemas/RecordQuerySort' }
         sources:
@@ -21788,6 +21830,11 @@ components:
           description: Visible record summary. Values use panorama column IDs. Open the source project to edit.
     PanoramaViewOperations:
       type: object
+      description: |
+        Saving new defaults resolves logical columns to project, type and field IDs. Select comparisons bind the matching option IDs per source.
+        Renaming options preserves membership in saved filters. Display, grouping and ordering use current labels.
+        Unchanged columns and operands keep their bindings across edits, including changes to sorting and grouping. New operands resolve only in the editor's accessible sources.
+        An operand a partial editor could not resolve requires a rebind by an editor with access to the source. Explicitly mapping an additional source extends the bindings to it.
       additionalProperties: false
       dependentRequired:
         sortDirection: [sortColumnId]
@@ -22783,6 +22830,7 @@ components:
               - required: [mappings]
                 properties:
                   operationsKind: false
+                  unavailable: false
     MetricBoardChartLayout:
       type: object
       description: Opaque chart placement and size settings. The server stores the JSON object without interpreting its properties. The encoded layout is limited to 8 KiB.
@@ -22790,7 +22838,10 @@ components:
       type: object
       additionalProperties: false
       required: [name, source, query, display]
+      dependentRequired:
+        rebindFields: [revision]
       properties:
+        rebindFields: { $ref: '#/components/schemas/MetricChartRebindFields' }
         name: { type: string, minLength: 1, maxLength: 120 }
         source: { $ref: '#/components/schemas/MetricBoardChartSource' }
         query:
@@ -22914,7 +22965,9 @@ components:
                 teamIds: false
                 dateRange: false
                 actualDateRange: false
-          description: Work item metrics over the related work items selected by the source. Column IDs refer to work item fields of the source type. For hierarchy or node subtasks, specify the source type when using custom fields. A relation selects its opposite endpoint type.
+          description: |
+            Work item metrics over the related work items selected by the source. Column IDs refer to field IDs of the source type. For hierarchy or node subtasks, specify the source type when using custom fields. A relation selects its opposite endpoint type.
+            Publication binds select filter values to option IDs within the project. Republishing the same chart key and source type preserves each unchanged operand across label changes and other query edits. New operands bind to the current options. A missing bound option makes the chart unavailable until the filter is changed or removed. Bindings are private and stay in the publishing project.
         display: { $ref: '#/components/schemas/MetricChartDisplay' }
         updateMode:
           $ref: '#/components/schemas/MetricChartUpdateMode'
@@ -23034,11 +23087,21 @@ components:
           then:
             properties:
               id: { $ref: '#/components/schemas/MetricBoardIdentifier' }
+    MetricChartRebindFields:
+      type: boolean
+      default: false
+      description: |
+        Update only. New work item queries bind logical columns to project, type and field IDs and select operands to option IDs, including conditional measures.
+        Edits to the title, search, display or measures preserve existing columns and operands. Added columns and operands are resolved independently. Set true to bind the query again against the current mappings and option names.
+        Stale bindings make the chart unavailable. Reading or exporting its data returns 409 metric_chart_unavailable until repaired.
     MetricChartInput:
       type: object
       additionalProperties: false
       required: [name, query, display]
+      dependentRequired:
+        rebindFields: [revision]
       properties:
+        rebindFields: { $ref: '#/components/schemas/MetricChartRebindFields' }
         name: { type: string, minLength: 1, maxLength: 120 }
         query: { $ref: '#/components/schemas/PanoramaMetricQueryInput' }
         display: { $ref: '#/components/schemas/MetricChartDisplay' }
@@ -24283,6 +24346,27 @@ components:
       type: string
       pattern: '^[a-f0-9]{64}$'
       description: Opaque caller-scoped revision bound to a named plan activity and its visible dependencies.
+    ScheduleRevision:
+      type: string
+      pattern: '^[a-f0-9]{64}$'
+      description: |
+        Opaque proof for an exact task or workflow node edit. Read scheduleRevision from the target
+        activity on the plan or its scheduling scope and send it unchanged as expectedScheduleRevision
+        with the same schedule in preview and apply. It binds the member, tenant, project, plan root,
+        activity, workflow, settings, calendar and the plan's scheduling inputs, including durations,
+        dependencies and task-to-node bindings. Changes to unrelated custom fields do not invalidate it.
+        A stale draft returns 409 stale_record_plan_schedule_draft. Reload before previewing again.
+        This proof grants no permissions. Both preview and apply require current authority.
+    ScheduleScopeRevision:
+      type: string
+      pattern: '^[a-f0-9]{64}$'
+      description: |
+        Caller-bound proof for the complete authorized joint scheduling scope. Read scopeRevision
+        from schedule-scope, then submit it as expectedScopeRevision alongside the target row's
+        expectedScheduleRevision for an exact joint change. It covers all selected plans, including
+        peer schedules and durations, activity links, date rules and the shared calendar. Changes
+        to another plan or to the links between plans require rediscovery and a fresh preview.
+        Single-plan changes do not use this proof.
     UpdateRecordPlanInput:
       type: object
       additionalProperties: false
@@ -24484,26 +24568,19 @@ components:
             anyOf:
               - required: [plannedDuration]
               - required: [schedule]
-              - required: [expectedRecordRevision]
-              - required: [expectedPlanRevision]
+              - required: [expectedScheduleRevision]
         - required: [plannedDuration]
           not:
             anyOf:
               - required: [workdays]
               - required: [schedule]
-              - required: [expectedRecordRevision]
-              - required: [expectedPlanRevision]
-        - required: [schedule, expectedRecordRevision]
+              - required: [expectedScheduleRevision]
+        - required: [schedule, expectedScheduleRevision]
           not:
             anyOf:
               - required: [date]
               - required: [workdays]
               - required: [plannedDuration]
-          if:
-            properties:
-              rowId: { pattern: '^node:' }
-          then:
-            required: [expectedPlanRevision]
       properties:
         rowId: { $ref: '#/components/schemas/PlanActivityId' }
         date:
@@ -24523,12 +24600,7 @@ components:
           description: Other activities in the affected set, including activities reached through configured node and child-task date constraints. Preserve their current start and finish workdays when those dates satisfy the scheduling constraints.
           items: { $ref: '#/components/schemas/PlanActivityId' }
         schedule: { $ref: '#/components/schemas/RecordPlanScheduleExactSchedule' }
-        expectedRecordRevision:
-          $ref: '#/components/schemas/Revision'
-          description: Revision of the edited task or owner of the edited node when the form draft was loaded.
-        expectedPlanRevision:
-          $ref: '#/components/schemas/RecordPlanRevision'
-          description: Required for exact workflow node edits and taken from the original node form. Optional for task edits that also guard against changes since the plan was loaded.
+        expectedScheduleRevision: { $ref: '#/components/schemas/ScheduleRevision' }
     RecordPlanPlannedDurationChange:
       type: object
       additionalProperties: false
@@ -25085,11 +25157,16 @@ components:
       unevaluatedProperties: false
     RecordPlanSchedulePreview:
       type: object
-      required: [previewHash, calendarRevision, recordRevision, planRevision, items]
+      description: |
+        For direct scheduling, previewHash binds the request and scheduling snapshot, including
+        dependencies, durations, settings and calendar. It excludes unrelated storage revisions.
+        Shared draft publication still checks storage revisions. Apply checks authority and
+        recomputes the hash under lock. For 409 stale_record_plan_schedule_preview, read the plan
+        and preview again before submitting.
+      required: [previewHash, calendarRevision, planRevision, items]
       properties:
         previewHash: { type: string, pattern: '^[a-f0-9]{64}$' }
         calendarRevision: { $ref: '#/components/schemas/WorkCalendarRevision' }
-        recordRevision: { $ref: '#/components/schemas/Revision' }
         planRevision: { type: integer, minimum: 0 }
         items:
           type: array
@@ -25124,10 +25201,9 @@ components:
           items: { $ref: '#/components/schemas/PlanActivityId' }
     RecordPlanScheduleApplyResult:
       type: object
-      required: [calendarRevision, recordRevision, planRevision, changedCount]
+      required: [calendarRevision, planRevision, changedCount]
       properties:
         calendarRevision: { $ref: '#/components/schemas/WorkCalendarRevision' }
-        recordRevision: { $ref: '#/components/schemas/Revision' }
         planRevision: { type: integer, minimum: 0 }
         changedCount: { type: integer, minimum: 0, maximum: 551 }
         applicationId:
@@ -25431,26 +25507,21 @@ components:
             anyOf:
               - required: [plannedDuration]
               - required: [schedule]
-              - required: [expectedRecordRevision]
-              - required: [expectedPlanRevision]
+              - required: [expectedScheduleRevision]
+              - required: [expectedScopeRevision]
         - required: [plannedDuration]
           not:
             anyOf:
               - required: [workdays]
               - required: [schedule]
-              - required: [expectedRecordRevision]
-              - required: [expectedPlanRevision]
-        - required: [schedule, expectedRecordRevision]
+              - required: [expectedScheduleRevision]
+              - required: [expectedScopeRevision]
+        - required: [schedule, expectedScheduleRevision, expectedScopeRevision]
           not:
             anyOf:
               - required: [date]
               - required: [workdays]
               - required: [plannedDuration]
-          if:
-            properties:
-              activityId: { pattern: '^node:' }
-          then:
-            required: [expectedPlanRevision]
       properties:
         projectId: { $ref: '#/components/schemas/Id' }
         rootRecordId:
@@ -25474,12 +25545,8 @@ components:
           description: Other activities in the affected set, including activities reached through configured node and child-task date constraints. Preserve their current workday dates when they satisfy the scheduling constraints.
           items: { $ref: '#/components/schemas/CrossProjectPlanEndpoint' }
         schedule: { $ref: '#/components/schemas/RecordPlanScheduleExactSchedule' }
-        expectedRecordRevision:
-          $ref: '#/components/schemas/Revision'
-          description: Revision of the requested task or the owner of the requested workflow node.
-        expectedPlanRevision:
-          $ref: '#/components/schemas/RecordPlanRevision'
-          description: Revision of the selected plan. Required for an exact workflow node edit and optional for an exact task edit.
+        expectedScheduleRevision: { $ref: '#/components/schemas/ScheduleRevision' }
+        expectedScopeRevision: { $ref: '#/components/schemas/ScheduleScopeRevision' }
     CrossProjectPlanScheduleInput:
       allOf:
         - $ref: '#/components/schemas/CrossProjectPlanScheduleOptions'
@@ -25494,11 +25561,10 @@ components:
       unevaluatedProperties: false
     CrossProjectPlanSchedulePlanVersion:
       type: object
-      required: [projectId, recordId, recordRevision, planRevision]
+      required: [projectId, recordId, planRevision]
       properties:
         projectId: { $ref: '#/components/schemas/Id' }
         recordId: { $ref: '#/components/schemas/WorkItemId' }
-        recordRevision: { $ref: '#/components/schemas/Revision' }
         planRevision: { $ref: '#/components/schemas/RecordPlanRevision' }
     RecordPlanScheduleScope:
       type: object
@@ -25508,6 +25574,7 @@ components:
           type: string
           enum: [local, joint]
           description: Selects the local or joint scheduling preview operation.
+        scopeRevision: { $ref: '#/components/schemas/ScheduleScopeRevision' }
         calendarRevision: { $ref: '#/components/schemas/WorkCalendarRevision' }
         plans:
           type: array
@@ -25527,21 +25594,28 @@ components:
                     description: Revisions for exact activity changes in a complete-authority scheduling request.
                     items:
                       type: object
-                      required: [rowId, recordRevision]
+                      required: [rowId, scheduleRevision]
                       properties:
                         rowId: { $ref: '#/components/schemas/PlanActivityId' }
-                        recordRevision: { $ref: '#/components/schemas/Revision' }
+                        scheduleRevision: { $ref: '#/components/schemas/ScheduleRevision' }
       if:
         properties:
           mode: { const: local }
       then:
+        not: { required: [scopeRevision] }
         properties:
           plans: { maxItems: 1 }
       else:
+        required: [scopeRevision]
         properties:
           plans: { minItems: 2 }
     CrossProjectPlanSchedulePreview:
       type: object
+      description: |
+        previewHash covers all selected plans and their cross-project scheduling graph.
+        Unrelated custom fields do not invalidate it. Apply rechecks current authority
+        and the joint snapshot under lock. For 409 stale_cross_project_plan_schedule_preview,
+        rediscover the scope and preview again.
       required: [previewHash, calendarRevision, plans]
       properties:
         previewHash: { type: string, pattern: '^[a-f0-9]{64}$' }
@@ -25680,6 +25754,9 @@ components:
               activityRevision:
                 $ref: '#/components/schemas/PlanActivityRevision'
                 description: Caller-scoped revision used to edit this activity's dependencies and cross-project date rules.
+              scheduleRevision:
+                $ref: '#/components/schemas/ScheduleRevision'
+                description: Issued only for tasks and nodes in a complete plan with full scheduling authority.
               nodeId: { $ref: '#/components/schemas/Id' }
               milestoneId: { $ref: '#/components/schemas/Id' }
               isMilestone: { type: boolean, description: Present as true for a milestone in the pinned workflow. Its row keeps kind node and the node activity ID. }

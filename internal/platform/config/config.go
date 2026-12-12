@@ -23,6 +23,7 @@ const (
 	RoleServe         Role = "serve"
 	RoleWorkflowJobs  Role = "run-workflow-jobs"
 	RoleFileJobs      Role = "run-file-jobs"
+	RoleMediaJobs     Role = "run-media-jobs"
 	RoleAutomation    Role = "run-automation"
 	RoleDeliverEvents Role = "deliver-events"
 	RoleRelayEvents   Role = "relay-events"
@@ -38,7 +39,9 @@ func RoleForCommand(command string) (Role, bool) {
 		return RoleServe, true
 	case "run-workflow-jobs":
 		return RoleWorkflowJobs, true
-	case "run-file-jobs":
+	case "run-media-jobs":
+		return RoleMediaJobs, true
+	case "run-file-jobs", "file-lifecycle":
 		return RoleFileJobs, true
 	case "run-automation":
 		return RoleAutomation, true
@@ -198,6 +201,9 @@ type Config struct {
 	Migrate                                          MigrateConfig
 	FileStore                                        FileStoreConfig
 	FileMaxBytes, FileProjectBytes, FileDerivedBytes int64
+	MediaURL, MediaCA, MediaCert, MediaKey           string
+	FileUploadTTL                                    time.Duration
+	FileVerifyMinBytesPerSecond                      int64
 	Telemetry                                        TelemetryConfig
 }
 
@@ -217,7 +223,7 @@ func DefaultDatabaseConfig(role Role) DatabaseConfig {
 	case RoleWorkflowJobs:
 		base.MaxOpenConns = 12
 		base.MaxIdleConns = 6
-	case RoleAutomation, RoleDeliverEvents, RoleFileJobs:
+	case RoleAutomation, RoleDeliverEvents, RoleFileJobs, RoleMediaJobs:
 		base.MaxOpenConns = 8
 		base.MaxIdleConns = 4
 	case RoleRelayEvents, RoleProjectEvents:
@@ -262,6 +268,15 @@ func Load(role Role, getenv func(string) string) (Config, error) {
 		}
 	case RoleWorkflowJobs:
 		loadWorkerConfig(&cfg.Worker, 20*time.Second, time.Second, getenv, addIssue)
+	case RoleMediaJobs:
+		loadWorkerConfig(&cfg.Worker, 30*time.Minute, time.Second, getenv, addIssue)
+		cfg.MediaURL = getenv("ONES_MEDIA_LAUNCHER_URL")
+		cfg.MediaCA = getenv("ONES_MEDIA_CA")
+		cfg.MediaCert = getenv("ONES_MEDIA_CERT")
+		cfg.MediaKey = getenv("ONES_MEDIA_KEY")
+		if cfg.MediaURL == "" || cfg.MediaCA == "" || cfg.MediaCert == "" || cfg.MediaKey == "" {
+			addIssue("ONES_MEDIA_LAUNCHER_URL", "media launcher HTTPS origin, CA and client certificate pair are required")
+		}
 	case RoleFileJobs:
 		loadWorkerConfig(&cfg.Worker, 11*time.Minute, time.Second, getenv, addIssue)
 	case RoleMigrate:
@@ -282,8 +297,18 @@ func Load(role Role, getenv func(string) string) (Config, error) {
 		addIssue("ONES_PRIMARY_DOMAIN", addressErr.Error())
 	}
 	switch role {
-	case RoleServe, RoleFileJobs:
+	case RoleServe, RoleFileJobs, RoleMediaJobs:
 		loadFileStoreConfig(&cfg.FileStore, getenv, addIssue)
+		cfg.FileUploadTTL = 24 * time.Hour
+		if raw := strings.TrimSpace(getenv("ONES_FILES_UPLOAD_TTL")); raw != "" {
+			ttl, err := time.ParseDuration(raw)
+			if err != nil || ttl <= 0 || ttl > 7*24*time.Hour {
+				addIssue("ONES_FILES_UPLOAD_TTL", "ONES_FILES_UPLOAD_TTL must be a positive Go duration at most 168h")
+			} else {
+				// PostgreSQL timestamps have microsecond precision.
+				cfg.FileUploadTTL = (ttl + time.Microsecond - 1).Truncate(time.Microsecond)
+			}
+		}
 		for _, limit := range []struct {
 			key      string
 			dest     *int64
@@ -292,6 +317,7 @@ func Load(role Role, getenv func(string) string) (Config, error) {
 			{"ONES_FILES_MAX_BYTES", &cfg.FileMaxBytes, 20 << 30},
 			{"ONES_FILES_PROJECT_BYTES", &cfg.FileProjectBytes, 100 << 30},
 			{"ONES_FILES_DERIVED_BYTES", &cfg.FileDerivedBytes, 50 << 30},
+			{"ONES_FILES_VERIFY_MIN_BYTES_PER_SECOND", &cfg.FileVerifyMinBytesPerSecond, 10 << 20},
 		} {
 			*limit.dest = limit.fallback
 			if raw := strings.TrimSpace(getenv(limit.key)); raw != "" {
@@ -752,7 +778,7 @@ func validOTLPHeaders(raw string) bool {
 
 func isKnownRole(role Role) bool {
 	switch role {
-	case RoleServe, RoleWorkflowJobs, RoleFileJobs, RoleAutomation, RoleDeliverEvents,
+	case RoleServe, RoleWorkflowJobs, RoleFileJobs, RoleMediaJobs, RoleAutomation, RoleDeliverEvents,
 		RoleRelayEvents, RoleProjectEvents, RoleMigrate, RoleOperator:
 		return true
 	default:

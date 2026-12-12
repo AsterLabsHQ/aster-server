@@ -19,6 +19,7 @@ import (
 	"ones.local/backend/internal/platform/validate"
 	querypanorama "ones.local/backend/internal/query/panorama"
 	queryviews "ones.local/backend/internal/query/views"
+	"ones.local/backend/internal/viewskit"
 )
 
 type metricPlan struct {
@@ -402,6 +403,10 @@ func resolvePanoramaMetricColumns(input PanoramaMetricQueryInput, kinds map[stri
 	return ids, resolved, nil
 }
 
+func staleChartBinding() error {
+	return errs.Conflict("metric_chart_unavailable", "图表字段或选项的绑定已失效，请重新绑定")
+}
+
 func (plan *metricPlan) resolveSources(
 	ctx context.Context,
 	tx *sql.Tx,
@@ -413,6 +418,9 @@ func (plan *metricPlan) resolveSources(
 	ids, resolvedKinds, err := resolvePanoramaMetricColumns(plan.input, kinds)
 	if err != nil {
 		return err
+	}
+	if !querypanorama.ValidColumnBindings(sources, ids, plan.input.Bindings, viewskit.MetricFilterLabels(plan.input)) {
+		return staleChartBinding()
 	}
 	plan.sources, plan.columnIDs, plan.kinds = sources, ids, resolvedKinds
 	if len(plan.input.TeamIDs) != 0 {

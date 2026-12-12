@@ -250,6 +250,7 @@ func seedViewsWorld(t *testing.T, db *sql.DB, prefix string) *viewsWorld {
 			VisibleSourcesBeforeLock: func(_ context.Context, _ *sql.Tx, _ viewskit.Actor, view viewskit.PanoramaView) ([]viewskit.PanoramaViewSource, error) {
 				return view.Sources, nil
 			},
+			BindDefaults: func(context.Context, *sql.Tx, viewskit.Actor, *viewskit.PanoramaView, bool) error { return nil },
 			ValidateSourcesForWrite: func(context.Context, *sql.Tx, viewskit.Actor, viewskit.PanoramaViewInput) (map[string]string, error) {
 				return map[string]string{}, nil
 			},
@@ -286,13 +287,13 @@ func seedViewsWorld(t *testing.T, db *sql.DB, prefix string) *viewsWorld {
 			CapturePanoramaPublication: func(context.Context, *sql.Tx, viewskit.Actor, viewskit.PanoramaView) (*viewskit.PanoramaMetricSourcePublication, error) {
 				return nil, nil
 			},
-			ValidatePanoramaMetricQuery: func(context.Context, *sql.Tx, viewskit.Actor, viewskit.PanoramaView, viewskit.PanoramaMetricQueryInput) error {
+			ValidatePanoramaMetricQuery: func(context.Context, *sql.Tx, viewskit.Actor, viewskit.PanoramaView, *viewskit.PanoramaMetricQueryInput) error {
 				return nil
 			},
 			ProjectProjectViewChart: func(context.Context, *sql.Tx, viewskit.Actor, string, viewskit.SavedView, *viewskit.MetricChart) error {
 				return nil
 			},
-			ValidateProjectViewMetricQuery: func(context.Context, *sql.Tx, viewskit.Actor, string, viewskit.SavedView, viewskit.PanoramaMetricQueryInput) error {
+			ValidateProjectViewMetricQuery: func(context.Context, *sql.Tx, viewskit.Actor, string, viewskit.SavedView, *viewskit.PanoramaMetricQueryInput) error {
 				return nil
 			},
 			ProjectMetricBoardChart: func(_ context.Context, _ *sql.Tx, _ viewskit.Actor, _ viewskit.MetricBoard, chart viewskit.MetricChart) (viewskit.MetricBoardChart, error) {
@@ -308,7 +309,7 @@ func seedViewsWorld(t *testing.T, db *sql.DB, prefix string) *viewsWorld {
 			LockMetricBoardChartSourceProjects: func(context.Context, *sql.Tx, viewskit.Actor, viewskit.MetricBoard, viewskit.MetricBoardChartSource) (*viewskit.PanoramaMetricSourcePublication, error) {
 				return nil, nil
 			},
-			ValidateMetricBoardChartPlan: func(context.Context, *sql.Tx, viewskit.Actor, viewskit.MetricBoard, viewskit.MetricBoardChartSource, *viewskit.PanoramaMetricSourcePublication, viewskit.PanoramaMetricQueryInput) error {
+			ValidateMetricBoardChartPlan: func(context.Context, *sql.Tx, viewskit.Actor, viewskit.MetricBoard, viewskit.MetricBoardChartSource, *viewskit.PanoramaMetricSourcePublication, *viewskit.PanoramaMetricQueryInput) error {
 				return nil
 			},
 		},

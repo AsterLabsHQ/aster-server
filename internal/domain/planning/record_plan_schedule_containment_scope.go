@@ -69,6 +69,10 @@ func loadRecordPlanAutoContainmentWithParticipants(ctx context.Context, access p
 			taskIDs = append(taskIDs, row.RecordID)
 		}
 	}
+	return loadRecordPlanNodeBindings(ctx, access, rootID, nodeIDs, taskIDs)
+}
+
+func loadRecordPlanNodeBindings(ctx context.Context, access planAccess, rootID string, nodeIDs, taskIDs []string) (*recordPlanAutoContainment, error) {
 	if len(nodeIDs) == 0 || len(taskIDs) == 0 {
 		return nil, nil
 	}

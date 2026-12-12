@@ -121,7 +121,9 @@ func TestCrossProjectPlanScheduleChangeHTTP(t *testing.T) {
 	}
 	const task = `"projectId":"a","rootRecordId":"` + httpTestRecordID + `","activityId":"record:` + httpTestTaskRecordID + `"`
 	const node = `"projectId":"b","rootRecordId":"` + httpTestPeerRecordID + `","activityId":"node:` + httpTestPeerRecordID + `:close"`
-	const exact = `"schedule":{"startDate":"2026-12-07","dueDate":"2026-12-08","estimateMinutes":0},"expectedRecordRevision":5`
+	const originProof = `"schedule":{"startDate":"2026-12-07","dueDate":"2026-12-08","estimateMinutes":0},"expectedScheduleRevision":"1111111111111111111111111111111111111111111111111111111111111111"`
+	const scopeProof = `"expectedScopeRevision":"7777777777777777777777777777777777777777777777777777777777777777"`
+	const exact = originProof + "," + scopeProof
 	const simple = `"change":{` + task + `,"date":"2026-12-07","keep":[{` + node + `}]}`
 	for _, fields := range []string{
 		`"change":null`,
@@ -135,7 +137,10 @@ func TestCrossProjectPlanScheduleChangeHTTP(t *testing.T) {
 		`"change":{` + task + `,"workdays":2,"keep":[{` + node + `,"unknown":1}]}`,
 		`"change":{` + task + `,"workdays":2,"workdays":3}`,
 		`"change":{` + task + `,"workdays":2,"expectedRecordRevision":1}`,
-		`"change":{` + node + `,` + exact + `}`,
+		`"change":{` + node + `,` + exact + `,"expectedPlanRevision":0}`,
+		`"change":{` + node + `,` + originProof + `}`,
+		`"change":{` + node + `,` + originProof + `,"expectedScopeRevision":"bad"}`,
+		`"change":{` + task + `,"workdays":2,` + scopeProof + `}`,
 		`"change":{` + task + `,` + exact + `,"date":"2026-12-07"}`,
 		simple + `,"anchorDate":""`,
 		simple + `,"durations":[]`,
@@ -155,12 +160,12 @@ func TestCrossProjectPlanScheduleChangeHTTP(t *testing.T) {
 		t.Fatalf("unexpected preview: %d %s, captured %+v", response.Code, response.Body, change)
 	}
 	hash := strings.Repeat("a", 64)
-	response = post("apply", `"change":{`+node+`,`+exact+`,"expectedPlanRevision":0},"previewHash":"`+hash+`"`)
+	response = post("apply", `"change":{`+node+`,`+exact+`},"previewHash":"`+hash+`"`)
 	change = data.apply.Change
 	if response.Code != http.StatusOK || data.applyCalls != 1 || data.apply.PreviewHash != hash || change == nil ||
 		change.Schedule == nil || change.Schedule.DueDate != "2026-12-08" ||
-		change.ExpectedRecordRevision == nil || *change.ExpectedRecordRevision != 5 ||
-		change.ExpectedPlanRevision == nil || *change.ExpectedPlanRevision != 0 {
+		change.ExpectedScopeRevision != "7777777777777777777777777777777777777777777777777777777777777777" ||
+		change.ExpectedScheduleRevision != "1111111111111111111111111111111111111111111111111111111111111111" {
 		t.Fatalf("unexpected exact node apply: %d %s, captured %+v", response.Code, response.Body, data.apply)
 	}
 	response = post("preview", `"change":{`+task+`,"plannedDuration":{"workdays":2}}`)

@@ -338,17 +338,41 @@ func (s *Service) persistCrossSpaceFieldBindings(ctx context.Context, tx *sql.Tx
 		actor.TenantID, projectID, result.Revision); err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM project_cross_space_field_bindings WHERE tenant_id = $1 AND project_id = $2`, actor.TenantID, projectID); err != nil {
-		return err
-	}
 	payload, err := json.Marshal(result.Bindings)
 	if err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO project_cross_space_field_bindings (tenant_id, project_id, type_id, field_id, relation_id, candidate_scope)
-		SELECT $1, $2, item->>'typeId', item->>'fieldId', item->>'relationId', item->'candidateScope'
-		FROM jsonb_array_elements($3::jsonb) item`, actor.TenantID, projectID, string(payload)); err != nil {
+	// Free both unique keys before swapping relations. Retained slots keep
+	// their original peer definition even when their candidate scope changes.
+	if _, err := tx.ExecContext(ctx, `DELETE FROM project_cross_space_field_bindings b
+		WHERE (b.tenant_id,b.project_id)=($1,$2) AND NOT EXISTS (
+			SELECT 1 FROM jsonb_array_elements($3::jsonb) item
+			WHERE (b.type_id,b.field_id,b.relation_id)=(item->>'typeId',item->>'fieldId',item->>'relationId')
+		)`, actor.TenantID, projectID, string(payload)); err != nil {
 		return err
+	}
+	// Capture the peer revision in the insert snapshot. Locking the peer
+	// project here would invert lock order on simultaneous opposite writes.
+	written, err := tx.ExecContext(ctx, `INSERT INTO project_cross_space_field_bindings
+		(tenant_id, project_id, type_id, field_id, relation_id, candidate_scope, peer_config_revision)
+		SELECT $1, $2, item->>'typeId', item->>'fieldId', item->>'relationId', item->'candidateScope', peer.current_config_revision
+		FROM jsonb_array_elements($3::jsonb) item
+		JOIN cross_space_relations r ON (r.tenant_id,r.id)=($1,item->>'relationId')
+		JOIN projects peer ON peer.tenant_id=r.tenant_id AND peer.id=CASE
+			WHEN (r.source_project_id,r.source_type_id)=($2,item->>'typeId') THEN r.target_project_id
+			WHEN (r.target_project_id,r.target_type_id)=($2,item->>'typeId') THEN r.source_project_id END
+		WHERE peer.current_config_revision IS NOT NULL
+		ON CONFLICT (tenant_id, project_id, type_id, field_id) DO UPDATE SET candidate_scope = excluded.candidate_scope`,
+		actor.TenantID, projectID, string(payload))
+	if err != nil {
+		return err
+	}
+	count, err := written.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if count != int64(len(result.Bindings)) {
+		return invalid("invalid_cross_space_field_binding", "请选择当前字段可用且已获双边授权的跨空间关系")
 	}
 	return s.collaborators.Bindings.AppendBindingEvent(ctx, tx, actor, projectID, result.Revision)
 }

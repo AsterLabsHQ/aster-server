@@ -36,6 +36,7 @@ import (
 	"ones.local/backend/internal/platform/files"
 	"ones.local/backend/internal/platform/filestore"
 	"ones.local/backend/internal/platform/jobs"
+	"ones.local/backend/internal/platform/media"
 	"ones.local/backend/internal/platform/schema"
 	"ones.local/backend/internal/platform/telemetry"
 	querymetrics "ones.local/backend/internal/query/metrics"
@@ -61,10 +62,10 @@ func run(args []string) (runErr error) {
 	if len(args) != 0 {
 		command = args[0]
 	}
-	usage := operatorInputError("usage: ones [serve|run-workflow-jobs|run-file-jobs|relay-events|project-events|rebuild-event-projection|inspect-event-pipeline|deliver-events|run-automation|migrate|seed-demo|search-reindex [--project=ID]|bench-seed --scale=S|M|M10|L|SQ6 --seed=N|bench-run [--tenant=SLUG] --scenarios=... --duration=...|bench-write [--tenant=SLUG] --duration=60s|bench-fast --seed=42|create-tenant SLUG NAME (--owner-email EMAIL|--owner-login LOGIN) --owner-name NAME|issue-password-setup (--email EMAIL|--phone PHONE|--tenant TENANT --member MEMBER)|create-platform-admin EMAIL NAME|set-account-contact USER_ID (--email EMAIL|--phone PHONE)|import-holidays REGION YEAR FILE_PATH]")
+	usage := operatorInputError("usage: ones [serve|run-workflow-jobs|run-file-jobs|run-media-jobs|file-lifecycle|relay-events|project-events|rebuild-event-projection|inspect-event-pipeline|deliver-events|run-automation|migrate|seed-demo|search-reindex [--project=ID]|bench-seed --scale=S|M|M10|L|SQ6 --seed=N|bench-run [--tenant=SLUG] --scenarios=... --duration=...|bench-write [--tenant=SLUG] --duration=60s|bench-fast --seed=42|create-tenant SLUG NAME (--owner-email EMAIL|--owner-login LOGIN) --owner-name NAME|issue-password-setup (--email EMAIL|--phone PHONE|--tenant TENANT --member MEMBER)|create-platform-admin EMAIL NAME|set-account-contact USER_ID (--email EMAIL|--phone PHONE)|import-holidays REGION YEAR FILE_PATH]")
 	var reindexProject string
 	switch command {
-	case "serve", "run-workflow-jobs", "run-file-jobs", "relay-events", "project-events", "rebuild-event-projection", "inspect-event-pipeline", "deliver-events", "run-automation", "migrate", "seed-demo":
+	case "serve", "run-workflow-jobs", "run-file-jobs", "run-media-jobs", "file-lifecycle", "relay-events", "project-events", "rebuild-event-projection", "inspect-event-pipeline", "deliver-events", "run-automation", "migrate", "seed-demo":
 		if len(args) > 1 {
 			return usage
 		}
@@ -121,7 +122,7 @@ func run(args []string) (runErr error) {
 
 	processContext := context.Background()
 	switch command {
-	case "run-workflow-jobs", "run-file-jobs", "deliver-events", "run-automation", "relay-events", "project-events", "rebuild-event-projection", "inspect-event-pipeline", "migrate", "search-reindex", "bench-seed", "bench-run", "bench-write", "bench-fast":
+	case "run-workflow-jobs", "run-file-jobs", "run-media-jobs", "deliver-events", "run-automation", "relay-events", "project-events", "rebuild-event-projection", "inspect-event-pipeline", "migrate", "search-reindex", "bench-seed", "bench-run", "bench-write", "bench-fast":
 		var stop context.CancelFunc
 		processContext, stop = signal.NotifyContext(processContext, os.Interrupt, syscall.SIGTERM)
 		defer stop()
@@ -180,6 +181,9 @@ func run(args []string) (runErr error) {
 		}
 		return processFailure{operation: "connect_postgres", cause: err}
 	}
+	if command == "file-lifecycle" {
+		return files.WriteLifecycle(ctx, db, cfg.FileUploadTTL, os.Stdout)
+	}
 	txManager := platformdb.NewTxManager(db)
 	events := eventkit.NewService(txManager)
 	crossSpace := api.NewCrossSpaceService(db)
@@ -199,7 +203,7 @@ func run(args []string) (runErr error) {
 			}
 		}
 		switch command {
-		case "serve", "run-workflow-jobs", "run-file-jobs", "run-automation", "deliver-events":
+		case "serve", "run-workflow-jobs", "run-file-jobs", "run-media-jobs", "run-automation", "deliver-events":
 			var tenants []string
 			if !cfg.Worker.MetricTenants.IsEmpty() {
 				tenants = strings.Split(cfg.Worker.MetricTenants.Value(), ",")
@@ -291,11 +295,22 @@ func run(args []string) (runErr error) {
 	case "run-automation":
 		runAutomation(processContext, api.NewAutomationService(db), cfg.Worker)
 		return nil
+	case "run-media-jobs":
+		if fileStore == nil {
+			return errors.New("run-media-jobs requires ONES_FILESTORE_DRIVER=s3")
+		}
+		node, err := media.NewLauncher(cfg.MediaURL, cfg.MediaCA, cfg.MediaCert, cfg.MediaKey)
+		if err != nil {
+			return err
+		}
+		worker := media.Worker{DB: db, Files: files.Client{Store: fileStore, Limits: fileLimits(cfg)}, Node: node, Timeout: cfg.Worker.AttemptTimeout}
+		jobs.Start(processContext, workerRunnerConfig(cfg.Worker), worker.Queues()...).Wait()
+		return nil
 	case "run-file-jobs":
 		if fileStore == nil {
 			return errors.New("run-file-jobs requires ONES_FILESTORE_DRIVER=s3")
 		}
-		client := files.Client{Store: fileStore}
+		client := files.Client{Store: fileStore, Limits: fileLimits(cfg)}
 		jobs.Start(processContext, workerRunnerConfig(cfg.Worker), client.Queues(db)...).Wait()
 		return nil
 	case "run-workflow-jobs":
@@ -368,7 +383,7 @@ func importHolidayCalendarFile(ctx context.Context, importer holidayCalendarImpo
 
 func requiresRuntimeSchema(command string) bool {
 	switch command {
-	case "serve", "run-workflow-jobs", "run-file-jobs", "deliver-events", "run-automation", "relay-events", "project-events", "rebuild-event-projection", "search-reindex":
+	case "serve", "run-workflow-jobs", "run-file-jobs", "run-media-jobs", "deliver-events", "run-automation", "relay-events", "project-events", "rebuild-event-projection", "search-reindex":
 		return true
 	default:
 		return false
@@ -377,7 +392,7 @@ func requiresRuntimeSchema(command string) bool {
 
 func shouldObserveEventBacklog(command string) bool {
 	switch command {
-	case "serve", "run-workflow-jobs", "run-file-jobs", "deliver-events", "run-automation", "relay-events", "project-events":
+	case "serve", "run-workflow-jobs", "run-file-jobs", "run-media-jobs", "deliver-events", "run-automation", "relay-events", "project-events":
 		return true
 	default:
 		return false
@@ -421,7 +436,7 @@ func serve(txManager *platformdb.TxManager, identities *identity.Service, crossS
 	metricsReader := querymetrics.NewService(txManager)
 	workItemQueryReader := queryworkitem.NewService(txManager)
 	workItems := api.NewWorkItemService(txManager, crossSpace.Hooks(), domainworkitem.WithFileStore(fileStore),
-		domainworkitem.WithFileLimits(files.Limits{MaxBytes: cfg.FileMaxBytes, ProjectBytes: cfg.FileProjectBytes, DerivedBytes: cfg.FileDerivedBytes}))
+		domainworkitem.WithFileLimits(fileLimits(cfg)))
 	channelConfig = channelConfig.WithOrganizationOrigin(notificationOrganizationOrigin(cfg.HTTP.TenantAddresses))
 	notifications := api.NewNotificationService(txManager, channelConfig, planning.LoadRegionalHolidayLookupTx, workItems.Pipeline())
 	domainworkitem.WithNotificationIntentReader(workitemkit.NotificationIntentReader{

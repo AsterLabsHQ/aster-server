@@ -78,19 +78,20 @@ func TestRecordScheduleFormTargetAndExactDraftOnPostgres(t *testing.T) {
 	if stale.RecordRevision != staleRecord.WorkItemRevision {
 		t.Fatal("task detail did not issue the same scoped revision as the work item")
 	}
+	oldProof := planScheduleProofFixture(t, repo, admin, project.ID, root.ID, "record:"+child.ID)
 	editedTitle := "同步修改任务"
-	changed, err := repo.WorkItems.UpdateWorkItem(ctx, workItemActor(editor), project.ID, child.ID, workitemkit.UpdateWorkItemInput{
+	_, err = repo.WorkItems.UpdateWorkItem(ctx, workItemActor(editor), project.ID, child.ID, workitemkit.UpdateWorkItemInput{
 		Revision: stale.RecordRevision, Title: &editedTitle,
 	})
 	must(t, err)
 	estimate := 0
 	input := planning.RecordPlanScheduleInput{Direction: "forward", Change: &planning.RecordPlanScheduleChange{
-		RowID: "record:" + child.ID, ExpectedRecordRevision: &staleRecord.Revision,
+		RowID: "record:" + child.ID, ExpectedScheduleRevision: oldProof,
 		Schedule: &planningkit.Schedule{StartDate: "2026-12-04", DueDate: "2026-12-08", EstimateMinutes: &estimate},
 	}}
 	_, err = repo.Planning.PreviewRecordPlanSchedule(ctx, planningActor(admin), project.ID, root.ID, input)
 	requireDomainError(t, err, http.StatusConflict, "stale_record_plan_schedule_draft")
-	input.Change.ExpectedRecordRevision = &changed.Revision
+	input.Change.ExpectedScheduleRevision = planScheduleProofFixture(t, repo, admin, project.ID, root.ID, input.Change.RowID)
 	preview, err := repo.Planning.PreviewRecordPlanSchedule(ctx, planningActor(admin), project.ID, root.ID, input)
 	must(t, err)
 	if len(preview.Items) != 1 || preview.Items[0].Workdays != 3 {
@@ -108,6 +109,8 @@ func TestRecordScheduleFormTargetAndExactDraftOnPostgres(t *testing.T) {
 		t.Fatalf("exact task apply lost draft values: %+v %+v", applied, saved)
 	}
 
+	input.Change.RowID = "node:" + root.ID + ":intake"
+	input.Change.ExpectedScheduleRevision = planScheduleProofFixture(t, repo, admin, project.ID, root.ID, input.Change.RowID)
 	changedPlan, err := repo.Planning.UpdateRecordPlan(ctx, planningActor(admin), project.ID, root.ID, planning.UpdateRecordPlanInput{
 		RecordRevision: planRootRevisionFixture(t, repo, admin, project.ID, root.ID), SettingsRevision: planSettingsRevisionFixture(t, repo, admin, project.ID, root.ID),
 		RecordPlanSettings: planning.RecordPlanSettings{
@@ -115,10 +118,9 @@ func TestRecordScheduleFormTargetAndExactDraftOnPostgres(t *testing.T) {
 		},
 	})
 	must(t, err)
-	stalePlanRevision := changedPlan.Revision - 1
-	input.Change.RowID = "node:" + root.ID + ":intake"
-	input.Change.ExpectedRecordRevision = &root.Revision
-	input.Change.ExpectedPlanRevision = &stalePlanRevision
+	if changedPlan.Revision < 1 || input.Change.ExpectedScheduleRevision == planScheduleProofFixture(t, repo, admin, project.ID, root.ID, input.Change.RowID) {
+		t.Fatal("settings change did not invalidate node schedule revision")
+	}
 	_, err = repo.Planning.PreviewRecordPlanSchedule(ctx, planningActor(admin), project.ID, root.ID, input)
 	requireDomainError(t, err, http.StatusConflict, "stale_record_plan_schedule_draft")
 }

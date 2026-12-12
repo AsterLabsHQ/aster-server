@@ -67,10 +67,11 @@ type RecordQueryFilter = viewskit.RecordQueryFilter
 
 // ViewOperations specifies mapped-column filtering, sorting, and grouping for a panorama view.
 type ViewOperations struct {
-	Filter        *RecordQueryFilter `json:"filter,omitempty"`
-	SortColumnID  string             `json:"sortColumnId,omitempty"`
-	SortDirection string             `json:"sortDirection,omitempty"`
-	GroupColumnID string             `json:"groupColumnId,omitempty"`
+	Bindings      viewskit.ColumnBindings `json:"-"`
+	Filter        *RecordQueryFilter      `json:"filter,omitempty"`
+	SortColumnID  string                  `json:"sortColumnId,omitempty"`
+	SortDirection string                  `json:"sortDirection,omitempty"`
+	GroupColumnID string                  `json:"groupColumnId,omitempty"`
 }
 
 func (operations ViewOperations) active() bool {
@@ -332,6 +333,7 @@ type ViewRecordRef struct {
 type viewRecordRef = ViewRecordRef
 
 type storedPanoramaViewSettings struct {
+	DefaultBindings             viewskit.ColumnBindings   `json:"defaultBindings,omitempty"`
 	Name                        string                    `json:"name"`
 	SpaceID                     string                    `json:"spaceId"`
 	Visibility                  string                    `json:"visibility"`

@@ -14,6 +14,7 @@ import (
 	"ones.local/backend/internal/platform/files"
 	"ones.local/backend/internal/platform/filestore"
 	platformid "ones.local/backend/internal/platform/id"
+	"ones.local/backend/internal/platform/media"
 	"ones.local/backend/internal/workitemkit"
 )
 
@@ -99,6 +100,9 @@ func replaceRecordAttachments(ctx context.Context, tx *sql.Tx, tenant, project, 
 		if field, removed := previous[id]; removed {
 			if _, err := tx.ExecContext(ctx, `DELETE FROM record_file_bindings
 				WHERE (tenant_id,project_id,record_id,field_id,file_id)=($1,$2,$3,$4,$5)`, tenant, project, record, field, id); err != nil {
+				return err
+			}
+			if err := media.RetireTx(ctx, tx, media.File{Tenant: tenant, Project: project, ID: id}); err != nil {
 				return err
 			}
 			if err := files.RetireTx(ctx, tx, tenant, project, id); err != nil {

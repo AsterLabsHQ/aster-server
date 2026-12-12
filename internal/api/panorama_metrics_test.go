@@ -292,6 +292,8 @@ func TestPanoramaMetricChartTransport(t *testing.T) {
 	}
 	for _, invalid := range []string{
 		settings + `,"revision":1}`,
+		settings + `,"rebindFields":true}`,
+		settings + `,"columnBindings":{}}`,
 		`{"name":"","display":{"type":"table"},"query":` + testPanoramaCountQuery + `}`,
 		`{"name":"Missing display","query":` + testPanoramaCountQuery + `}`,
 		`{"name":"Chart"}`,
@@ -313,11 +315,12 @@ func TestPanoramaMetricChartTransport(t *testing.T) {
 		t.Fatalf("saved chart is missing availability: %s", response.Body)
 	}
 	send(http.MethodPut, chart, settings+`}`, http.StatusBadRequest)
+	send(http.MethodPut, chart, settings+`,"revision":1,"columnBindings":{}}`, http.StatusBadRequest)
 	stale := send(http.MethodPut, chart, settings+`,"revision":2}`, http.StatusConflict)
 	if !strings.Contains(stale.Body.String(), `"stale_metric_chart_revision"`) {
 		t.Fatalf("stale chart update was not preserved: %s", stale.Body)
 	}
-	updated := send(http.MethodPut, chart, settings+`,"revision":1}`, http.StatusOK)
+	updated := send(http.MethodPut, chart, settings+`,"revision":1,"rebindFields":true}`, http.StatusOK)
 	if !strings.Contains(updated.Body.String(), `"revision":2`) {
 		t.Fatalf("chart update did not return the new revision: %s", updated.Body)
 	}

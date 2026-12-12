@@ -30,16 +30,17 @@ func compileLocalFilterNodes(filter *RecordQueryFilter, fields map[string]config
 }
 
 type compiledPortableFilterNode struct {
-	Idx       int             `json:"idx"`
-	Parent    int             `json:"parent"`
-	Depth     int             `json:"depth"`
-	Op        string          `json:"op"`
-	FieldKey  string          `json:"fieldKey,omitempty"`
-	FieldKind string          `json:"fieldKind,omitempty"`
-	JSONKind  string          `json:"jsonKind,omitempty"`
-	Operator  string          `json:"operator,omitempty"`
-	Value     json.RawMessage `json:"value,omitempty"`
-	ValueText string          `json:"valueText,omitempty"`
+	Idx       int               `json:"idx"`
+	Parent    int               `json:"parent"`
+	Depth     int               `json:"depth"`
+	Op        string            `json:"op"`
+	FieldID   string            `json:"fieldId,omitempty"`
+	Labels    map[string]string `json:"labels,omitempty"`
+	FieldKind string            `json:"fieldKind,omitempty"`
+	JSONKind  string            `json:"jsonKind,omitempty"`
+	Operator  string            `json:"operator,omitempty"`
+	Value     json.RawMessage   `json:"value,omitempty"`
+	ValueText string            `json:"valueText,omitempty"`
 }
 
 func compilePortableFilterNodes(filter *crossspacekit.CrossSpaceRelatedViewFilter) (any, error) {
@@ -65,7 +66,7 @@ func compilePortableFilterNodes(filter *crossspacekit.CrossSpaceRelatedViewFilte
 			}
 			return nil
 		}
-		if node.AnchorFieldID != "" {
+		if node.AnchorFieldID != "" || node.BoundFieldID == "" {
 			nodes = append(nodes, compiledPortableFilterNode{Idx: idx, Parent: parent, Depth: depth, Op: "false"})
 			return nil
 		}
@@ -75,7 +76,7 @@ func compilePortableFilterNodes(filter *crossspacekit.CrossSpaceRelatedViewFilte
 		}
 		leaf := compiledPortableFilterNode{
 			Idx: idx, Parent: parent, Depth: depth, Op: "leaf",
-			FieldKey: node.FieldKey, FieldKind: node.FieldKind, JSONKind: jsonKind, Operator: node.Operator,
+			FieldID: node.BoundFieldID, Labels: node.BoundLabels, FieldKind: node.FieldKind, JSONKind: jsonKind, Operator: node.Operator,
 		}
 		if node.Operator != "is_empty" && node.Operator != "is_set" {
 			if node.Operator == "contains" || (node.FieldKind == "date" && (node.Operator == "lt" || node.Operator == "lte" || node.Operator == "gt" || node.Operator == "gte")) {
@@ -272,7 +273,7 @@ const (
 			(el->>'parent')::int AS parent,
 			(el->>'depth')::int AS depth,
 			el->>'op' AS op,
-			COALESCE(el->>'fieldKey', '') AS field_key,
+			el->>'fieldId' AS field_id, el->'labels' AS labels,
 			COALESCE(el->>'fieldKind', '') AS field_kind,
 			COALESCE(el->>'jsonKind', '') AS json_kind,
 			COALESCE(el->>'operator', '') AS operator,
@@ -289,7 +290,7 @@ const (
 				EXISTS (
 					SELECT 1 FROM field_defs portable_field
 					WHERE (portable_field.tenant_id, portable_field.project_id, portable_field.type_id) = (r.tenant_id, r.project_id, r.type_id)
-					  AND portable_field.key = n.field_key
+					  AND portable_field.id = n.field_id
 					  AND portable_field.kind = n.field_kind
 					  AND (`
 
@@ -312,8 +313,8 @@ const (
 								  (portable_field.tenant_id, portable_field.project_id, portable_field.type_id, portable_field.id)
 							  AND portable_option.id = (r.attributes->>portable_field.id)
 							  AND CASE n.operator
-								WHEN 'eq' THEN to_jsonb(portable_option.label) = n.val
-								WHEN 'ne' THEN to_jsonb(portable_option.label) <> n.val
+								WHEN 'eq' THEN COALESCE(n.labels->portable_option.id,'""'::jsonb) = n.val
+								WHEN 'ne' THEN COALESCE(n.labels->portable_option.id,'""'::jsonb) <> n.val
 								ELSE false END
 						)
 					  WHEN n.field_kind = 'multi_select' THEN
@@ -321,7 +322,7 @@ const (
 						AND EXISTS (
 							SELECT 1 FROM (
 								SELECT CASE WHEN count(portable_option.id) = count(*) THEN
-									COALESCE(jsonb_agg(portable_option.label ORDER BY selected.ordinality), '[]'::jsonb) END AS labels
+									COALESCE(jsonb_agg(COALESCE(n.labels->>portable_option.id,'') ORDER BY selected.ordinality), '[]'::jsonb) END AS labels
 								FROM jsonb_array_elements(CASE WHEN jsonb_typeof(r.attributes->portable_field.id) = 'array' THEN r.attributes->portable_field.id ELSE '[]'::jsonb END)
 									WITH ORDINALITY selected(value, ordinality)
 								LEFT JOIN field_options portable_option ON
@@ -407,13 +408,19 @@ const (
 					WHEN 'type' THEN kind.name
 					ELSE project.name END)
 			WHEN n.col_kind = 'select' THEN
-				(SELECT to_jsonb(po.label) FROM field_options po
+				(SELECT CASE WHEN mf.bound_options IS NULL THEN to_jsonb(po.label)
+					WHEN (mf.bound_options->(n.val #>> '{}')) ? po.id THEN n.val ELSE '""'::jsonb END
+				 FROM field_options po
 				 WHERE (po.tenant_id, po.project_id, po.type_id, po.field_id) = (mf.tenant_id, mf.project_id, mf.type_id, mf.id)
 				   AND jsonb_typeof(mf.raw) = 'string' AND po.id = (mf.raw #>> '{}'))
 			WHEN n.col_kind = 'multi_select' THEN
 				CASE WHEN jsonb_typeof(mf.raw) = 'array' THEN (
 					SELECT CASE WHEN count(po.id) = count(*) THEN
-						COALESCE(jsonb_agg(po.label ORDER BY sel.ordinality), '[]'::jsonb) END
+						COALESCE(jsonb_agg(CASE
+							WHEN mf.bound_options IS NULL THEN po.label
+							WHEN n.operator = 'contains' THEN CASE WHEN (mf.bound_options->n.val_text) ? po.id THEN n.val_text ELSE '' END
+							WHEN (mf.bound_options->(n.val->>(sel.ordinality::int-1))) ? po.id THEN n.val->>(sel.ordinality::int-1)
+							ELSE '' END ORDER BY sel.ordinality), '[]'::jsonb) END
 					FROM jsonb_array_elements(mf.raw) WITH ORDINALITY sel(value, ordinality)
 					LEFT JOIN field_options po ON
 						(po.tenant_id, po.project_id, po.type_id, po.field_id) = (mf.tenant_id, mf.project_id, mf.type_id, mf.id)
@@ -422,11 +429,11 @@ const (
 			ELSE mf.raw END AS cmp_val
 		FROM mnodes n
 		LEFT JOIN LATERAL (
-			SELECT field.tenant_id, field.project_id, field.type_id, field.id, r.attributes->field.id AS raw
+			SELECT field.tenant_id, field.project_id, field.type_id, field.id, r.attributes->field.id AS raw, mapping.bound_options
 			FROM column_mappings mapping
 			JOIN field_defs field ON (field.tenant_id, field.project_id, field.type_id) = (r.tenant_id, r.project_id, r.type_id)
 				AND field.kind = mapping.field_kind
-				AND ((mapping.field_id <> '' AND field.id = mapping.field_id) OR (mapping.field_key <> '' AND field.key = mapping.field_key))
+				AND field.id = mapping.field_id
 			WHERE n.is_field
 			  AND mapping.column_id = n.col_id
 			  AND mapping.source_id = ANY(linked.source_ids)
