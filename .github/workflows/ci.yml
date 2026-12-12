@@ -211,6 +211,13 @@ jobs:
           pwsh -NoProfile -File scripts/task.ps1 -Task check-schema -BackendDir . `
             -DatabaseUrl "postgres://ones:ones_ci_password@127.0.0.1:5432/ones_test?sslmode=disable"
 
+      - name: Read-only retention inventory on an isolated two-tenant fixture
+        env:
+          PGHOST: 127.0.0.1
+          PGUSER: ones
+          PGPASSWORD: ones_ci_password
+        run: sh scripts/retention/test/run.sh
+
       - name: MinIO multipart contract and PostgreSQL attachment lifecycle
         shell: bash
         env:
