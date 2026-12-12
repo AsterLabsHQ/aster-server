@@ -81,7 +81,7 @@ func requireRecordFollowerTarget(ctx context.Context, tx *sql.Tx, tenantID, proj
 		return missing("record_follower_member_not_found", "关注人不存在或无法读取此工作项")
 	}
 	target := Actor{Subject: subject}
-	_, role, err := authzread.ShareProjectRoleAccess(ctx, tx, target.Subject, projectID)
+	_, role, err := authzread.ShareProjectParticipantRoleAccess(ctx, tx, target.Subject, projectID)
 	if err == nil {
 		access := newRecordAccess(tx, target, projectID)
 		access.admin, access.writing = role == "admin", true

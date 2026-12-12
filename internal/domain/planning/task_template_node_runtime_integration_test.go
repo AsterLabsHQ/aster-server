@@ -22,7 +22,7 @@ func TestTaskTemplateNodeDependenciesOnPostgres(t *testing.T) {
 	repo := projectfixture.New(db)
 	owner := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID}
 	editor := testworld.Actor{TenantID: owner.TenantID, MemberID: "lin"}
-	must(t, repo.Identity.GrantTenantAdmin(ctx, owner.TenantID, owner.MemberID))
+	must(t, repo.BootstrapTenantAdmin(ctx, owner.TenantID, owner.MemberID))
 	group, err := repo.Identity.CreateTenantPermissionGroup(ctx, testSubject(owner), owner.RequestID, identityfixture.CreateTenantPermissionGroupInput{
 		Name: "工序模板访问组", MemberIDs: []string{owner.MemberID},
 	})

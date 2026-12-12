@@ -2,57 +2,78 @@ package identity_test
 
 import (
 	"context"
+	"database/sql"
 	"net/http"
 	"testing"
 	"time"
 
+	"ones.local/backend/internal/authz"
 	"ones.local/backend/internal/domain/identity"
 	platformdb "ones.local/backend/internal/platform/db"
 )
+
+func managedPasswordFixture(t *testing.T, ctx context.Context, db *sql.DB) (*identity.Service, authz.Subject, authz.Subject) {
+	t.Helper()
+	svc := identity.NewService(platformdb.NewTxManager(db))
+	created, err := svc.CreateTenant(ctx, identity.CreateTenantInput{
+		Slug: "password-fixture", Name: "Password fixture", OwnerLogin: "fixture-owner", OwnerName: "Fixture owner",
+	})
+	mustIdentity(t, err)
+	admin, err := authz.NewMemberSubject(created.TenantID, created.MemberID)
+	mustIdentity(t, err)
+	member, err := svc.CreateTenantMember(ctx, admin, "t1-test", identity.CreateTenantMemberInput{
+		Kind: identity.MemberKindHuman, Name: "Managed member", Login: "old-login",
+	})
+	mustIdentity(t, err)
+	subject, err := authz.NewMemberSubject(created.TenantID, member.ID)
+	mustIdentity(t, err)
+	return svc, admin, subject
+}
 
 func TestPasswordLifecycleOnPostgres(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
 	db := openIdentityTestDB(t, ctx)
-	svc := identity.NewService(platformdb.NewTxManager(db))
+	svc, admin, member := managedPasswordFixture(t, ctx, db)
+	tenantID, memberID := member.TenantID(), member.MemberID()
+	const login, password, replacement = "member-login", "correct horse battery", "another staple entirely"
 
-	const tenantID, adminID, memberID = "password-tenant", "password-admin", "password-member"
-	const login, password, replacement = "member@example.test", "correct horse battery", "another staple entirely"
-	seedIdentityTenant(t, ctx, db, tenantID)
-	admin := seedIdentityMember(t, ctx, db, tenantID, adminID, true)
-	member := seedIdentityMember(t, ctx, db, tenantID, memberID, false)
-
-	entry, err := svc.SetTenantMemberLogin(ctx, admin, memberID, " Member@Example.TEST ")
+	_, err := svc.SetTenantMemberLogin(ctx, admin, memberID, "member@example.test")
+	requireIdentityError(t, err, http.StatusBadRequest, "invalid_login")
+	entry, err := svc.SetTenantMemberLogin(ctx, admin, memberID, " Member-Login ")
 	mustIdentity(t, err)
 	if entry.Login == nil || *entry.Login != login || entry.LoginActivated {
-		t.Fatal("setting a login must normalize it without activating a password")
+		t.Fatal("renaming must normalize the login without activating a password")
 	}
 	_, err = svc.IssuePasswordSetup(ctx, member, memberID)
 	requireIdentityError(t, err, http.StatusForbidden, "tenant_admin_required")
-
 	previous, err := svc.IssuePasswordSetup(ctx, admin, memberID)
 	mustIdentity(t, err)
 	setup, err := svc.IssuePasswordSetup(ctx, admin, memberID)
 	mustIdentity(t, err)
-	_, err = svc.PasswordSetupInvitation(ctx, previous.Token)
+	_, err = svc.MemberPasswordSetup(ctx, tenantID, previous.Token)
 	requireIdentityError(t, err, http.StatusNotFound, "invalid_password_setup")
-	invitation, err := svc.PasswordSetupInvitation(ctx, setup.Token)
+	_, err = svc.MemberPasswordSetup(ctx, "another-tenant", setup.Token)
+	requireIdentityError(t, err, http.StatusNotFound, "invalid_password_setup")
+	_, err = svc.AccountPasswordSetup(ctx, setup.Token)
+	requireIdentityError(t, err, http.StatusNotFound, "invalid_password_setup")
+	invitation, err := svc.MemberPasswordSetup(ctx, tenantID, setup.Token)
 	mustIdentity(t, err)
-	if invitation.Login != login || invitation.MemberName != memberID || !invitation.ExpiresAt.Equal(setup.ExpiresAt) {
-		t.Fatal("setup invitation does not match the member and deadline")
+	if invitation.Login != login || invitation.MemberName != "Managed member" || !invitation.ExpiresAt.Equal(setup.ExpiresAt) {
+		t.Fatalf("incorrect setup invitation: %+v", invitation)
 	}
-	_, err = svc.CompletePasswordSetup(ctx, setup.Token, "short")
+	_, err = svc.CompleteMemberPasswordSetup(ctx, tenantID, setup.Token, "short")
 	requireIdentityError(t, err, http.StatusBadRequest, "invalid_password")
-	first, err := svc.CompletePasswordSetup(ctx, setup.Token, password)
+	first, err := svc.CompleteMemberPasswordSetup(ctx, tenantID, setup.Token, password)
 	mustIdentity(t, err)
-	if first.TenantID != tenantID || first.MemberID != memberID {
-		t.Fatal("setup did not sign in the target member")
+	if first.MemberID != memberID || first.TenantID != tenantID {
+		t.Fatal("setup did not issue target member session")
 	}
-	_, err = svc.CompletePasswordSetup(ctx, setup.Token, replacement)
+	_, err = svc.CompleteMemberPasswordSetup(ctx, tenantID, setup.Token, replacement)
 	requireIdentityError(t, err, http.StatusNotFound, "invalid_password_setup")
 
 	signIn := func(secret string) (identity.MemberSessionCredential, error) {
-		return svc.PasswordLogin(ctx, identity.PasswordLoginInput{Login: login, Password: secret, TenantID: tenantID})
+		return svc.PasswordLogin(ctx, tenantID, identity.PasswordLoginInput{Login: login, Password: secret})
 	}
 	for range 5 {
 		_, err := signIn("an incorrect password")
@@ -60,37 +81,37 @@ func TestPasswordLifecycleOnPostgres(t *testing.T) {
 	}
 	_, err = signIn(password)
 	requireIdentityError(t, err, http.StatusUnauthorized, "invalid_login_credentials")
-	execIdentity(t, ctx, db, `UPDATE user_password_logins
-		SET locked_until = clock_timestamp() - interval '1 second' WHERE login = $1`, login)
+	expirePasswordLock(t, ctx, db, tenantID, login)
 	second, err := signIn(password)
 	mustIdentity(t, err)
-	var failures int
-	mustIdentity(t, db.QueryRowContext(ctx, `SELECT failed_attempts FROM user_password_logins WHERE login = $1`, login).Scan(&failures))
-	if failures != 0 {
-		t.Fatalf("successful login left %d recorded failures", failures)
-	}
+	requireNoPasswordFailures(t, ctx, db, tenantID, login)
 
 	unused, err := svc.IssuePasswordSetup(ctx, admin, memberID)
 	mustIdentity(t, err)
-	mustIdentity(t, svc.ChangePassword(ctx, member, second.Token, password, replacement))
-	_, err = svc.PasswordSetupInvitation(ctx, unused.Token)
+	rotated, err := svc.ChangePassword(ctx, member, second.Token, password, replacement)
+	mustIdentity(t, err)
+	_, err = svc.MemberPasswordSetup(ctx, tenantID, unused.Token)
 	requireIdentityError(t, err, http.StatusNotFound, "invalid_password_setup")
-	_, err = svc.ResolveMemberSession(ctx, first.Token)
-	requireIdentityError(t, err, http.StatusUnauthorized, "invalid_member_session")
-	_, err = svc.ResolveMemberSession(ctx, second.Token)
+	for _, token := range []string{first.Token, second.Token} {
+		_, err = svc.ResolveMemberSession(ctx, tenantID, token)
+		requireIdentityError(t, err, http.StatusUnauthorized, "invalid_member_session")
+	}
+	_, err = svc.ResolveMemberSession(ctx, tenantID, rotated.Token)
 	mustIdentity(t, err)
 	_, err = signIn(password)
 	requireIdentityError(t, err, http.StatusUnauthorized, "invalid_login_credentials")
 	_, err = signIn(replacement)
 	mustIdentity(t, err)
-	execIdentity(t, ctx, db, `UPDATE member_sessions SET expires_at=clock_timestamp()-interval '1 minute'
+	execIdentity(t, ctx, db, `UPDATE member_sessions
+		SET authenticated_at=statement_timestamp()-interval '10 hours',
+		created_at=statement_timestamp()-interval '9 hours',expires_at=statement_timestamp()-interval '1 hour'
 		WHERE tenant_id=$1 AND revoked_at IS NOT NULL`, tenantID)
 	cleaned, err := svc.CleanupExpiredMemberSessions(ctx)
 	mustIdentity(t, err)
-	if cleaned != 1 {
+	if cleaned != 2 {
 		t.Fatalf("expired session cleanup touched %d sessions", cleaned)
 	}
-	_, err = svc.ResolveMemberSession(ctx, second.Token)
+	_, err = svc.ResolveMemberSession(ctx, tenantID, rotated.Token)
 	mustIdentity(t, err)
 }
 
@@ -99,37 +120,33 @@ func TestPlatformAdminCredentialBoundaryOnPostgres(t *testing.T) {
 	defer cancel()
 	db := openIdentityTestDB(t, ctx)
 	svc := identity.NewService(platformdb.NewTxManager(db))
-
-	const tenantID, tenantAdminID, platformMemberID = "pa-boundary-tenant", "pa-tenant-admin", "pa-platform-user"
-	seedIdentityTenant(t, ctx, db, tenantID)
-	tenantAdmin := seedIdentityMember(t, ctx, db, tenantID, tenantAdminID, true)
-	seedIdentityMember(t, ctx, db, tenantID, platformMemberID, false)
-
-	// Set login and issue a tenant-admin setup link before granting platform admin.
-	_, err := svc.SetTenantMemberLogin(ctx, tenantAdmin, platformMemberID, "platform.user@example.test")
+	const email = "platform.owner@example.test"
+	created, err := svc.CreateTenant(ctx, identity.CreateTenantInput{
+		Slug: "platform-owner", Name: "Platform owner", OwnerEmail: email, OwnerName: "Personal owner",
+	})
 	mustIdentity(t, err)
-	preGrantSetup, err := svc.IssuePasswordSetup(ctx, tenantAdmin, platformMemberID)
+	owner, err := authz.NewMemberSubject(created.TenantID, created.MemberID)
+	mustIdentity(t, err)
+	_, err = svc.CreatePlatformAdmin(ctx, email, "Personal owner")
 	mustIdentity(t, err)
 
-	// Granting platform admin revokes all outstanding setup links for that account.
-	mustIdentity(t, svc.GrantPlatformAdmin(ctx, tenantID, platformMemberID))
-
-	_, err = svc.PasswordSetupInvitation(ctx, preGrantSetup.Token)
+	_, err = svc.SetTenantMemberLogin(ctx, owner, created.MemberID, "renamed-platform")
+	requireIdentityError(t, err, http.StatusForbidden, "tenant_admin_required")
+	_, err = svc.IssuePasswordSetup(ctx, owner, created.MemberID)
+	requireIdentityError(t, err, http.StatusForbidden, "tenant_admin_required")
+	opSetup, err := svc.OperatorPersonalPasswordSetup(ctx, "email", email)
+	mustIdentity(t, err)
+	_, err = svc.AccountPasswordSetup(ctx, created.Setup.Token)
 	requireIdentityError(t, err, http.StatusNotFound, "invalid_password_setup")
-	_, err = svc.CompletePasswordSetup(ctx, preGrantSetup.Token, "new-secret-password")
-	requireIdentityError(t, err, http.StatusNotFound, "invalid_password_setup")
-
-	// Tenant admin cannot rename login or issue new setup links for a platform admin.
-	_, err = svc.SetTenantMemberLogin(ctx, tenantAdmin, platformMemberID, "renamed.platform@example.test")
-	requireIdentityError(t, err, http.StatusConflict, "account_is_platform_admin")
-	_, err = svc.IssuePasswordSetup(ctx, tenantAdmin, platformMemberID)
-	requireIdentityError(t, err, http.StatusConflict, "account_is_platform_admin")
-
-	// Operator recovery path remains available for platform admin accounts.
-	opSetup, err := svc.OperatorPasswordSetup(ctx, tenantID, platformMemberID)
+	account, err := svc.CompleteAccountPasswordSetup(ctx, opSetup.Token, "operator recovered pass")
 	mustIdentity(t, err)
-	if _, err := svc.CompletePasswordSetup(ctx, opSetup.Token, "operator-recovered-pass"); err != nil {
-		t.Fatalf("operator recovery failed for platform admin: %v", err)
+	tx, err := db.BeginTx(ctx, nil)
+	mustIdentity(t, err)
+	defer tx.Rollback()
+	adminID, err := svc.RequirePlatformAdminSessionTx(ctx, tx, account.Token)
+	mustIdentity(t, err)
+	if adminID.String() != account.UserID {
+		t.Fatal("platform authority does not identify the account")
 	}
 }
 
@@ -137,50 +154,55 @@ func TestAnonymousPasswordRejectionAndAuthenticatedLockoutOnPostgres(t *testing.
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
 	db := openIdentityTestDB(t, ctx)
-	svc := identity.NewService(platformdb.NewTxManager(db))
-
-	const tenantID, adminID, memberID, unconfiguredID = "throttle-tenant", "throttle-admin", "throttle-member", "throttle-unconfigured"
-	const memberLogin, unconfiguredLogin, absentLogin = "active.user@example.test", "unconfigured.user@example.test", "unknown.user@example.test"
-	const password, nextPassword = "correct-horse-battery", "next-staple-password"
-	seedIdentityTenant(t, ctx, db, tenantID)
-	admin := seedIdentityMember(t, ctx, db, tenantID, adminID, true)
-	member := seedIdentityMember(t, ctx, db, tenantID, memberID, false)
-	seedIdentityMember(t, ctx, db, tenantID, unconfiguredID, false)
-
-	_, err := svc.SetTenantMemberLogin(ctx, admin, memberID, memberLogin)
-	mustIdentity(t, err)
+	svc, admin, member := managedPasswordFixture(t, ctx, db)
+	tenantID, memberID := member.TenantID(), member.MemberID()
+	const login, password, replacement = "old-login", "correct horse battery", "another staple entirely"
 	setup, err := svc.IssuePasswordSetup(ctx, admin, memberID)
 	mustIdentity(t, err)
-	session, err := svc.CompletePasswordSetup(ctx, setup.Token, password)
+	session, err := svc.CompleteMemberPasswordSetup(ctx, tenantID, setup.Token, password)
 	mustIdentity(t, err)
-
-	// Unconfigured login (row exists, password_hash is NULL).
-	_, err = svc.SetTenantMemberLogin(ctx, admin, unconfiguredID, unconfiguredLogin)
+	_, err = svc.CreateTenantMember(ctx, admin, "password-lockout-test", identity.CreateTenantMemberInput{
+		Kind: identity.MemberKindHuman, Name: "Unconfigured", Login: "unconfigured-login",
+	})
 	mustIdentity(t, err)
-
-	// ChangePassword shares failed_attempts and locked_until with PasswordLogin.
 	for range 5 {
-		err := svc.ChangePassword(ctx, member, session.Token, "wrong-current-pass", nextPassword)
+		_, err := svc.ChangePassword(ctx, member, session.Token, "wrong-current-pass", replacement)
 		requireIdentityError(t, err, http.StatusForbidden, "invalid_current_password")
 	}
-	err = svc.ChangePassword(ctx, member, session.Token, password, nextPassword)
+	_, err = svc.ChangePassword(ctx, member, session.Token, password, replacement)
 	requireIdentityError(t, err, http.StatusTooManyRequests, "login_temporarily_locked")
-	// Anonymous denials use one contract, including after a service restart.
 	restarted := identity.NewService(platformdb.NewTxManager(db))
-	for _, login := range []string{memberLogin, absentLogin, unconfiguredLogin} {
-		response, err := restarted.PasswordLogin(ctx, identity.PasswordLoginInput{Login: login, Password: password, TenantID: tenantID})
+	for _, candidate := range []string{login, "absent-login", "unconfigured-login"} {
+		response, err := restarted.PasswordLogin(ctx, tenantID, identity.PasswordLoginInput{Login: candidate, Password: password})
 		requireIdentityError(t, err, http.StatusUnauthorized, "invalid_login_credentials")
 		if response.Token != "" {
-			t.Fatal("an anonymous denial returned a session token")
+			t.Fatal("anonymous denial included a session")
 		}
 	}
+	expirePasswordLock(t, ctx, db, tenantID, login)
+	execIdentity(t, ctx, db, `UPDATE member_sessions SET authenticated_at=statement_timestamp()-interval '16 minutes'
+		WHERE tenant_id=$1 AND member_id=$2`, tenantID, memberID)
+	_, err = svc.ChangePassword(ctx, member, session.Token, password, replacement)
+	requireIdentityError(t, err, http.StatusForbidden, "recent_authentication_required")
+	fresh, err := restarted.PasswordLogin(ctx, tenantID, identity.PasswordLoginInput{Login: login, Password: password})
+	mustIdentity(t, err)
+	_, err = svc.ChangePassword(ctx, member, fresh.Token, password, replacement)
+	mustIdentity(t, err)
+	requireNoPasswordFailures(t, ctx, db, tenantID, login)
+}
 
-	// After lockout expires, a valid ChangePassword succeeds and clears failed_attempts.
-	execIdentity(t, ctx, db, `UPDATE user_password_logins SET locked_until = clock_timestamp() - interval '1 second' WHERE login = $1`, memberLogin)
-	mustIdentity(t, svc.ChangePassword(ctx, member, session.Token, password, nextPassword))
+func expirePasswordLock(t *testing.T, ctx context.Context, db *sql.DB, tenantID, login string) {
+	t.Helper()
+	execIdentity(t, ctx, db, `UPDATE account_passwords p SET locked_until=statement_timestamp()-interval '1 second'
+		FROM managed_logins l WHERE l.user_id=p.user_id AND (l.tenant_id,l.login)=($1,$2)`, tenantID, login)
+}
+
+func requireNoPasswordFailures(t *testing.T, ctx context.Context, db *sql.DB, tenantID, login string) {
+	t.Helper()
 	var failures int
-	mustIdentity(t, db.QueryRowContext(ctx, `SELECT failed_attempts FROM user_password_logins WHERE login = $1`, memberLogin).Scan(&failures))
+	mustIdentity(t, db.QueryRowContext(ctx, `SELECT p.failed_attempts FROM account_passwords p
+		JOIN managed_logins l ON l.user_id=p.user_id WHERE (l.tenant_id,l.login)=($1,$2)`, tenantID, login).Scan(&failures))
 	if failures != 0 {
-		t.Fatalf("successful password change left %d recorded failures", failures)
+		t.Fatalf("failed attempts=%d after password success", failures)
 	}
 }

@@ -32,7 +32,7 @@ func (s *stubHolidayCalendarStore) HolidayCalendar(context.Context, authz.Subjec
 	return s.calendar, s.err
 }
 
-func (s *stubHolidayCalendarStore) ReplaceHolidayCalendar(_ context.Context, _ authz.Subject, region string, year int, input domainplanning.ReplaceHolidayCalendarInput) (domainplanning.HolidayCalendar, error) {
+func (s *stubHolidayCalendarStore) ReplaceHolidayCalendar(_ context.Context, _ domainplanning.HolidayCalendarAuthority, region string, year int, input domainplanning.ReplaceHolidayCalendarInput) (domainplanning.HolidayCalendar, error) {
 	if s.err != nil {
 		return domainplanning.HolidayCalendar{}, s.err
 	}
@@ -47,7 +47,7 @@ func (s *stubHolidayCalendarStore) ReplaceHolidayCalendar(_ context.Context, _ a
 	return s.calendar, nil
 }
 
-func (s *stubHolidayCalendarStore) DeleteHolidayCalendar(context.Context, authz.Subject, string, int) error {
+func (s *stubHolidayCalendarStore) DeleteHolidayCalendar(context.Context, domainplanning.HolidayCalendarAuthority, string, int) error {
 	if s.err != nil {
 		return s.err
 	}
@@ -63,11 +63,18 @@ func newTestServer(t *testing.T, store HolidayCalendarStore, opts ...Option) *kr
 	}
 	srv := kratoshttp.NewServer()
 	root := srv.Route("/")
-	for _, route := range NewHandler(store, opts...).Routes() {
+	handler := NewHandler(store, opts...)
+	for _, route := range handler.Routes() {
 		r := route
 		root.Handle(r.Entry.Method, r.Entry.Path, func(ctx kratoshttp.Context) error {
 			ctx.Response().Header().Set("X-Request-ID", "0123456789abcdef0123456789abcdef")
 			return r.Handler(ctx, member, "0123456789abcdef0123456789abcdef")
+		})
+	}
+	for _, route := range handler.AccountRoutes() {
+		root.Handle(route.Entry.Method, route.Entry.Path, func(ctx kratoshttp.Context) error {
+			ctx.Response().Header().Set("X-Request-ID", "0123456789abcdef0123456789abcdef")
+			return route.Handler(ctx, "0123456789abcdef0123456789abcdef", "fixture-account")
 		})
 	}
 	return srv

@@ -20,7 +20,7 @@ func TestGeneratedPermissionDocumentMatchesCatalog(t *testing.T) {
 }
 
 func TestPermissionCatalogHasUnambiguousDecisionPoints(t *testing.T) {
-	const knownSubjects = authz.Member | authz.Installation | authz.Delegated | authz.Process
+	const knownSubjects = authz.Member | authz.Installation | authz.Delegated | authz.Process | authz.Runtime | authz.AgentDelegated
 	seen := make(map[string]bool)
 	for _, point := range authz.Permissions() {
 		id := point.ID()

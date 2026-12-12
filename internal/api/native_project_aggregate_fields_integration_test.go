@@ -23,7 +23,7 @@ func TestProjectAggregateFieldsOnPostgres(t *testing.T) {
 	crossSpace := repo.CrossSpace
 	admin := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID}
 	member := testworld.Actor{TenantID: admin.TenantID, MemberID: "zhou"}
-	must(t, repo.Identity.GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
+	must(t, repo.BootstrapTenantAdmin(ctx, admin.TenantID, admin.MemberID))
 	const (
 		viewID      = "deliveries"
 		aggregateID = "delivery-priority"

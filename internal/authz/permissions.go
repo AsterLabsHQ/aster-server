@@ -14,6 +14,8 @@ const (
 	Installation
 	Delegated
 	Process
+	Runtime
+	AgentDelegated
 )
 
 func (kinds SubjectKinds) Names() []string {
@@ -26,6 +28,8 @@ func (kinds SubjectKinds) Names() []string {
 		{Installation, "installation"},
 		{Delegated, "delegated"},
 		{Process, "process"},
+		{Runtime, "runtime"},
+		{AgentDelegated, "agent-delegated"},
 	} {
 		if kinds&kind.value != 0 {
 			result = append(result, kind.name)
@@ -104,7 +108,6 @@ var permissions = []Permission{
 	{Resource: "tenant", Action: "read", Subjects: Member, Policy: "Active tenant membership", Lifecycle: "active", Denial: Conceal},
 	{Resource: "tenant", Action: "manage", contextTarget: tenantContextTarget, Subjects: Member, Policy: "Direct tenant administrator", Lifecycle: "active", Denial: Forbid, Execution: "Recheck management facts before mutation"},
 	{Resource: "plan_topology", Action: "manage", contextTarget: tenantContextTarget, Parent: "tenant", Subjects: Member, Policy: "Direct tenant administrator may inspect complete plan dependency incidence; the command separately checks access to each named target", Lifecycle: "active", Denial: Forbid, Execution: "Resolve topology authority and keep the grant stable before reading private graph state for a mutation"},
-	{Resource: "platform", Action: "manage", contextTarget: platformContextTarget, Subjects: Member, Policy: "Active member and explicit platform administrator of their global account", Lifecycle: "active", Denial: Forbid},
 	{Resource: "application", Action: "manage", contextTarget: tenantContextTarget, Parent: "tenant", Subjects: Member, Policy: "Current tenant administrator, with separate installation and scope checks", Lifecycle: "active or retained as applicable", Denial: Forbid, Execution: "Registration, installation approval, rotation and uninstall validate current state"},
 	{Resource: "application_project_grant", Action: "manage", contextTarget: projectContextTarget, Parent: "project", Subjects: Member, Policy: "Current tenant and direct project administrator, with the active installation in that tenant", Lifecycle: "active installation and project", Denial: Forbid, Execution: "Lock the directory, linked actor account and tenant grant before the project and installation. Removing access revokes dependent subscriptions"},
 	{Resource: "space", Action: "read", Parent: "tenant", Subjects: Member, Policy: "Effective space membership including department grants", Lifecycle: "active", Denial: Conceal},
@@ -211,7 +214,7 @@ var permissions = []Permission{
 	{Resource: "record_plan_schedule", Action: "preview", Parent: "project", Subjects: Member, Policy: "Live active tenant administrator and direct administrator of each named project with current affected endpoint authority", Lifecycle: "active", Denial: Forbid, Execution: "Evaluate the complete graph within the read snapshot"},
 	{Resource: "record_plan_schedule", Action: "undo", Parent: "project", Subjects: Member, Policy: "Original active tenant administrator who directly administers the initiation project and every named project", Lifecycle: "retained", Denial: Forbid, Execution: "Check receipt anchor before payload, then recheck current endpoint authority before mutation or replay"},
 	{Resource: "review_element", Action: "change", Parent: "node_attempt", Subjects: Member, Policy: "Trim and Add require live tenant administration and direct administration of the named project before evaluating the binding, dependencies or conditions", Lifecycle: "current active attempt", Denial: Forbid},
-	{Resource: "member_access_token", Action: "manage", contextTarget: tenantContextTarget, Parent: "tenant", Subjects: Member, Policy: "Active members manage their own tokens. Active tenant administrators can inspect or revoke other tokens and issue agent tokens", Lifecycle: "active issuance or retained metadata", Denial: Forbid, Execution: "Only the person can issue their own human token. Issuance and revocation recheck the caller under the directory and linked-account locks"},
+	{Resource: "member_access_token", Action: "manage", contextTarget: tenantContextTarget, Parent: "tenant", Subjects: Member, Policy: "Active members manage their own tokens. Active tenant administrators can inspect or revoke other tokens and issue read-only agent tokens", Lifecycle: "active issuance or retained metadata", Denial: Forbid, Execution: "Only the person can issue their own human token. Issuance and revocation recheck the caller under the directory and linked-account locks. Agent tokens are restricted to explicitly approved reads within existing permissions"},
 	{Resource: "follower", Action: "list_personal", contextTarget: tenantContextTarget, Parent: "tenant", Subjects: Member, Policy: "An active member reads their own follows under current project and work item access", Lifecycle: "active or eligible archived", Denial: Omit},
 	{Resource: "work_item_attachment", Action: "upload", Parent: "project", Subjects: humanOrApp, InstallationScope: workItemsWrite, Policy: "Current project write access and the shared 250 MiB project attachment quota", Lifecycle: "staged for 24 hours", Denial: Forbid},
 }

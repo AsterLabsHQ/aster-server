@@ -150,7 +150,7 @@ func TestPanoramaViewOmittedSourcesSerializeRevocationOnPostgres(t *testing.T) {
 	repo := projectfixture.New(db)
 	owner := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID}
 	editor := testworld.Actor{TenantID: owner.TenantID, MemberID: "chen"}
-	must(t, repo.Identity.GrantTenantAdmin(ctx, owner.TenantID, owner.MemberID))
+	must(t, repo.BootstrapTenantAdmin(ctx, owner.TenantID, owner.MemberID))
 	group, err := repo.Identity.CreateTenantPermissionGroup(ctx, identityTestSubject(t, owner), owner.RequestID, identity.CreateTenantPermissionGroupInput{
 		Name: "全景来源权限组", MemberIDs: []string{editor.MemberID},
 	})

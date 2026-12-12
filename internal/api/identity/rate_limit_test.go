@@ -22,23 +22,27 @@ type stubRateLimitIdentityService struct {
 	invitationLogin string
 }
 
-func (s *stubRateLimitIdentityService) PasswordLogin(context.Context, domain.PasswordLoginInput) (domain.MemberSessionCredential, error) {
+func (s *stubRateLimitIdentityService) PasswordLogin(context.Context, string, domain.PasswordLoginInput) (domain.MemberSessionCredential, error) {
 	s.loginCalls++
 	return domain.MemberSessionCredential{}, nil
 }
 
-func (s *stubRateLimitIdentityService) PasswordSetupInvitation(context.Context, string) (domain.PasswordSetupInvitation, error) {
+func (s *stubRateLimitIdentityService) MemberPasswordSetup(context.Context, string, string) (domain.PasswordSetupInvitation, error) {
 	s.inspectCalls++
 	return domain.PasswordSetupInvitation{Login: s.invitationLogin}, nil
 }
 
-func (s *stubRateLimitIdentityService) CompletePasswordSetup(context.Context, string, string) (domain.MemberSessionCredential, error) {
+func (s *stubRateLimitIdentityService) CompleteMemberPasswordSetup(context.Context, string, string, string) (domain.MemberSessionCredential, error) {
 	s.completeCalls++
 	return domain.MemberSessionCredential{}, nil
 }
 
-func newRateLimitTestServer(svc Service, cfg RateLimitConfig) *kratoshttp.Server {
-	h := NewHandler(svc, nil, false, Hooks{
+func newRateLimitTestServer(svc Service, cfg RateLimitConfig, opts ...HandlerOption) *kratoshttp.Server {
+	opts = append([]HandlerOption{WithRateLimitConfig(cfg)}, opts...)
+	h := NewHandler(svc, false, Hooks{
+		ResolveSite: func(context.Context, *http.Request) (Site, error) {
+			return Site{TenantID: "tenant", Account: true, Single: true}, nil
+		},
 		JSONBodyLimit:   1 << 16,
 		ValidIdentifier: func(string) bool { return true },
 		RequestID:       func(kratoshttp.Context) (string, error) { return "req-1", nil },
@@ -55,7 +59,7 @@ func newRateLimitTestServer(svc Service, cfg RateLimitConfig) *kratoshttp.Server
 			}
 			return ctx.JSON(http.StatusInternalServerError, map[string]string{"message": err.Error()})
 		},
-	}, WithRateLimitConfig(cfg))
+	}, opts...)
 
 	srv := kratoshttp.NewServer()
 	root := srv.Route("/")
@@ -105,7 +109,7 @@ func TestAuthSourceKeyUsesOnlyDirectPeer(t *testing.T) {
 	req.Header.Set("Forwarded", "for=192.0.2.20")
 	req.Header.Set("X-Forwarded-For", "192.0.2.21")
 	req.Header.Set("X-Real-IP", "192.0.2.22")
-	if got := clientAddressKey(req); got != "192.0.2.15" {
+	if got := clientAddressKey(req, nil); got != "192.0.2.15" {
 		t.Fatalf("source key = %q, want direct TCP peer", got)
 	}
 }

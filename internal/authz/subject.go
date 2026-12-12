@@ -16,6 +16,10 @@ type Subject struct {
 	applicationID       string
 	installationID      string
 	representedMemberID string
+	runtimeID           string
+	projectID           string
+	runID               string
+	attempt             int
 }
 
 func NewMemberSubject(tenantID, memberID string) (Subject, error) {
@@ -47,6 +51,29 @@ func NewDelegatedSubject(installation, representedMember Subject) (Subject, erro
 	}, nil
 }
 
+// NewRuntimeSubject identifies a daemon independently of any member or run.
+func NewRuntimeSubject(tenantID, runtimeID string) (Subject, error) {
+	if !validScopeID(tenantID) || !validScopeID(runtimeID) {
+		return Subject{}, ErrInvalidSubject
+	}
+	return Subject{kind: Runtime, tenantID: tenantID, runtimeID: runtimeID}, nil
+}
+
+// NewAgentDelegatedSubject binds an executing agent and a represented human
+// to one run attempt. The caller verifies both live membership kinds and grants.
+func NewAgentDelegatedSubject(agent, representedMember Subject, projectID, runID string, attempt int) (Subject, error) {
+	if agent.kind != Member || representedMember.kind != Member ||
+		agent.tenantID != representedMember.tenantID || agent.memberID == representedMember.memberID ||
+		!validScopeID(projectID) || !validScopeID(runID) || attempt < 1 {
+		return Subject{}, ErrInvalidSubject
+	}
+	return Subject{
+		kind: AgentDelegated, tenantID: agent.tenantID,
+		memberID: agent.memberID, representedMemberID: representedMember.memberID,
+		projectID: projectID, runID: runID, attempt: attempt,
+	}, nil
+}
+
 func (subject Subject) Kind() SubjectKinds { return subject.kind }
 func (subject Subject) TenantID() string   { return subject.tenantID }
 
@@ -55,6 +82,10 @@ func (subject Subject) MemberID() string            { return subject.memberID }
 func (subject Subject) ApplicationID() string       { return subject.applicationID }
 func (subject Subject) InstallationID() string      { return subject.installationID }
 func (subject Subject) RepresentedMemberID() string { return subject.representedMemberID }
+func (subject Subject) RuntimeID() string           { return subject.runtimeID }
+func (subject Subject) ProjectID() string           { return subject.projectID }
+func (subject Subject) RunID() string               { return subject.runID }
+func (subject Subject) Attempt() int                { return subject.attempt }
 
 // MatchesCredential checks identity shape against one already authenticated credential.
 func (subject Subject) MatchesCredential(credential CredentialSet) bool {
@@ -63,6 +94,10 @@ func (subject Subject) MatchesCredential(credential CredentialSet) bool {
 		return subject.kind == Member
 	case CredentialInstallationToken:
 		return subject.kind == Installation
+	case CredentialAgentRuntime:
+		return subject.kind == Runtime
+	case CredentialAgentRun:
+		return subject.kind == AgentDelegated
 	default:
 		return false
 	}

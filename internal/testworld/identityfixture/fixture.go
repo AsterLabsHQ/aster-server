@@ -13,15 +13,17 @@ type Service = identity.Service
 type ProjectMemberDeactivation = identity.ProjectMemberDeactivation
 
 type (
+	AccountSession                   = identity.AccountSession
+	AccountSessionCredential         = identity.AccountSessionCredential
+	AccountPasswordSetupInvitation   = identity.AccountPasswordSetupInvitation
+	SignInAttempt                    = identity.SignInAttempt
+	AccountOrganization              = identity.AccountOrganization
 	Member                           = identity.Member
 	MemberAccessToken                = identity.MemberAccessToken
 	IssuedMemberAccessToken          = identity.IssuedMemberAccessToken
 	IssueMemberAccessTokenInput      = identity.IssueMemberAccessTokenInput
-	MemberLoginAttempt               = identity.MemberLoginAttempt
-	MemberLoginChallenge             = identity.MemberLoginChallenge
 	MemberSession                    = identity.MemberSession
 	MemberSessionCredential          = identity.MemberSessionCredential
-	MemberSessionProvider            = identity.MemberSessionProvider
 	PasswordLoginInput               = identity.PasswordLoginInput
 	PasswordSetup                    = identity.PasswordSetup
 	PasswordSetupInvitation          = identity.PasswordSetupInvitation

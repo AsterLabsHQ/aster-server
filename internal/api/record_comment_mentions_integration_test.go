@@ -72,7 +72,7 @@ func TestRecordCommentMentionEditsAndIdempotencyOnPostgres(t *testing.T) {
 	}
 	_, err = create(hidden.ID, []string{first.MemberID})
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_record_comment_mentions")
-	must(t, world.Identity.GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
+	must(t, world.BootstrapTenantAdmin(ctx, admin.TenantID, admin.MemberID))
 	_, err = world.Identity.SetTenantMemberActive(ctx, identityTestSubject(t, admin), admin.RequestID, later.MemberID, false)
 	must(t, err)
 	_, err = create(item.ID, []string{first.MemberID, later.MemberID})

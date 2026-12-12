@@ -23,7 +23,7 @@ type resolvedSubjectHTTPStore struct {
 	session              domainidentity.MemberSession
 }
 
-func (s *resolvedSubjectHTTPStore) ResolveMemberAccessToken(context.Context, string) (authz.Subject, error) {
+func (s *resolvedSubjectHTTPStore) ResolveMemberAccessToken(context.Context, string, string) (authz.Subject, error) {
 	// The typed port cannot represent malformed member coordinates.
 	subject, _ := s.member.AuthorizationSubject()
 	return subject, nil
@@ -39,7 +39,7 @@ func (s *resolvedSubjectHTTPStore) ResolveApplicationToken(_ context.Context, to
 	return bearer, nil
 }
 
-func (s *resolvedSubjectHTTPStore) ResolveMemberSession(context.Context, string) (domainidentity.MemberSession, error) {
+func (s *resolvedSubjectHTTPStore) ResolveMemberSession(context.Context, string, string) (domainidentity.MemberSession, error) {
 	return s.session, nil
 }
 
@@ -62,7 +62,7 @@ func TestAuthorizationHTTPRejectsMismatchedCredentialSubjects(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			data := &resolvedSubjectHTTPStore{member: test.actor, installation: test.actor}
 			server := kratoshttp.NewServer()
-			if err := Register(server, Config{Identity: data, OpenPlatform: testOpenPlatform(data), Definition: data}); err != nil {
+			if err := registerFixture(server, Config{Identity: data, OpenPlatform: testOpenPlatform(data), Definition: data}); err != nil {
 				t.Fatal(err)
 			}
 			req := httptest.NewRequest(http.MethodGet, "/open/v1/projects", nil)
@@ -92,7 +92,7 @@ func TestAuthorizationHTTPPreservesPathCSRFAndSessionOrdering(t *testing.T) {
 		session:      domainidentity.MemberSession{TenantID: "tenant", MemberID: "member"},
 	}
 	server := kratoshttp.NewServer()
-	if err := Register(server, Config{Identity: data, OpenPlatform: testOpenPlatform(data), Definition: data}); err != nil {
+	if err := registerFixture(server, Config{Identity: data, OpenPlatform: testOpenPlatform(data), Definition: data}); err != nil {
 		t.Fatal(err)
 	}
 	const invalidPath = "/open/v1/tenant/members/invalid%20member/access-tokens"

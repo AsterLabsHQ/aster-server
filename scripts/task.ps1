@@ -509,7 +509,7 @@ ROLLBACK;
         if (-not $tablesLine -or [int]($tablesLine -replace 'public_tables=', '') -ne $auditJson.tables.Count -or $auditJson.tables.Count -lt 179) {
             throw "Unexpected public table count: $tablesLine (audit=$($auditJson.tables.Count))"
         }
-        if (-not $funcsLine -or [int]($funcsLine -replace 'public_functions=', '') -ne $auditJson.routines.Count -or $auditJson.routines.Count -ne 61) {
+        if (-not $funcsLine -or [int]($funcsLine -replace 'public_functions=', '') -ne $auditJson.routines.Count -or $auditJson.routines.Count -ne 62) {
             throw "Unexpected public function count: $funcsLine (audit=$($auditJson.routines.Count))"
         }
 
@@ -569,7 +569,7 @@ END
 RESET ROLE;
 "@
         Invoke-Psql $pg $adminDsn $dbA $negPrivSql | Out-Null
-        Write-Output 'Schema, structural fingerprints, 61 function bodies, audit snapshot, and runtime role checks ALL PASSED.'
+        Write-Output 'Schema, structural fingerprints, 62 function bodies, audit snapshot, and runtime role checks ALL PASSED.'
     } catch {
         $mainError = $_
     } finally {

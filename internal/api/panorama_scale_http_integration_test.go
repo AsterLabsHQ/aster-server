@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"net/http/httptest"
 	"slices"
 	"strconv"
 	"testing"
@@ -37,12 +36,12 @@ func TestSavedPanoramaViewHTTP200ProjectsOnPostgres(t *testing.T) {
 	db := workItemConfigurationHTTPDB(t, ctx)
 	identity := newIdentityTestService(db)
 	tenant, err := identity.CreateTenant(ctx, domainidentity.CreateTenantInput{
-		Slug: "panorama-scope", Name: "全景视图容量验收", AdminLogin: "panorama-owner", AdminName: "视图管理员",
+		Slug: "panorama-scope", Name: "全景视图容量验收", OwnerLogin: "panorama-owner", OwnerName: "视图管理员",
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	owner := testworld.Actor{TenantID: tenant.TenantID, MemberID: tenant.Setup.MemberID}
+	owner := testworld.Actor{TenantID: tenant.TenantID, MemberID: tenant.MemberID}
 	member, err := identity.CreateTenantMember(ctx, identityTestSubject(t, owner), owner.RequestID, domainidentity.CreateTenantMemberInput{
 		Kind: "human", Name: "发布协调员", Login: "panorama-coordinator",
 	})
@@ -121,10 +120,10 @@ func TestSavedPanoramaViewHTTP200ProjectsOnPostgres(t *testing.T) {
 		}
 	}
 	handler := kratoshttp.NewServer(kratoshttp.Timeout(routeLimit))
-	if err := api.Register(handler, api.Config{Identity: identity, Definition: newDefinitionTestService(db, identity), ViewsWrite: newViewsTestService(db), Panorama: api.NewPanoramaReader(db), Metrics: api.NewMetricsReader(db)}); err != nil {
+	if err := api.Register(handler, tenantHTTPConfig(db, api.Config{Identity: identity, Definition: newDefinitionTestService(db, identity), ViewsWrite: newViewsTestService(db), Panorama: api.NewPanoramaReader(db), Metrics: api.NewMetricsReader(db)}, identity)); err != nil {
 		t.Fatal(err)
 	}
-	server := httptest.NewServer(handler)
+	server := orgHTTPTestServer(t, handler, identity, tenant.TenantID)
 	defer server.Close()
 	server.Client().Timeout = routeLimit
 	h := configurationHTTP{t, ctx, server}

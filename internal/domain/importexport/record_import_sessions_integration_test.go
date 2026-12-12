@@ -45,8 +45,8 @@ func TestRecordImportSessionUploadMappingAndFieldTypesOnPostgres(t *testing.T) {
 	importer := repo.ImportExport
 	admin := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID}
 	editor := testworld.Actor{TenantID: admin.TenantID, MemberID: "zhou"}
-	must(t, repo.Identity.GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
-	zhouMember, err := repo.Identity.SetTenantMemberLogin(ctx, testSubject(admin), editor.MemberID, "zhou.dev@example.com")
+	must(t, repo.BootstrapTenantAdmin(ctx, admin.TenantID, admin.MemberID))
+	zhouMember, err := repo.Identity.SetTenantMemberLogin(ctx, testSubject(admin), editor.MemberID, "zhou.dev")
 	must(t, err)
 	if zhouMember.Name == "" {
 		t.Fatal("expected demo member zhou to have a display name")
@@ -126,7 +126,7 @@ func TestRecordImportSessionUploadMappingAndFieldTypesOnPostgres(t *testing.T) {
 	xlsxBytes := buildTestImportXLSX(t, [][]any{
 		{"__title", "__assignees", "__schedule", "legacy_note", "imp_desc", "imp_homepage", "imp_score", "imp_progress", "imp_urgent", "imp_found_at", "imp_window", "imp_severity", "imp_modules", "imp_reviewer", "imp_watchers", "imp_labels", "imp_steps", "__relation.relates_req", "imp_calc_score"},
 		{"名称", "执行成员 ID", "排期", "旧备注列", "导入详情", "导入文档链接", "导入评分", "导入进度", "导入紧急", "导入发现日期", "导入窗口期", "导入严重程度", "导入模块", "导入复核人", "导入关注人", "导入标签", "导入步骤", "关联需求", "导入自动总分"},
-		{"全字段有效行", admin.MemberID + "|ZHOU.DEV@EXAMPLE.COM", "2026/12/01 ~ 2026-12-10", "映射备注", "# 详情\n- 行1", "https://ones.example.com/1", "12.5", "85%", "是", time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC), "2026/12/02 ~ 2026/12/08", "致命", "m1|接口", "zhou.dev@example.com", admin.MemberID + "|zhou", "P0|回归", `[{"action":"复现","done":true}]`, reqRecord.ID, "25"},
+		{"全字段有效行", admin.MemberID + "|ZHOU.DEV", "2026/12/01 ~ 2026-12-10", "映射备注", "# 详情\n- 行1", "https://ones.example.com/1", "12.5", "85%", "是", time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC), "2026/12/02 ~ 2026/12/08", "致命", "m1|接口", "zhou.dev", admin.MemberID + "|zhou", "P0|回归", `[{"action":"复现","done":true}]`, reqRecord.ID, "25"},
 		{"错误行校验", zhouMember.Name, "2026-12-10 ~ 2026-12-01", "备注2", "正常详情", "ftp://bad", "badnum", "120%", "maybe", "not-date", "2026-12-10 ~ 2026-12-01", "", "m1|后端", zhouMember.Name, admin.MemberID + "|" + admin.MemberID, "dup|dup", `[{"done":true}]`, "not-uuid", "99"},
 	})
 
@@ -294,7 +294,7 @@ func TestRecordImportParentReferencesAndCyclesOnPostgres(t *testing.T) {
 	repo := projectfixture.New(db)
 	importer := repo.ImportExport
 	admin := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID}
-	must(t, repo.Identity.GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
+	must(t, repo.BootstrapTenantAdmin(ctx, admin.TenantID, admin.MemberID))
 
 	space, err := repo.Definition.CreateSpace(ctx, definitionActorForTest(admin), "导入父子层级空间")
 	must(t, err)
@@ -424,7 +424,7 @@ func TestRecordImportPermissionsAndPrivacyOnPostgres(t *testing.T) {
 	admin := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID}
 	editor := testworld.Actor{TenantID: admin.TenantID, MemberID: "zhou"}
 	editor2 := testworld.Actor{TenantID: admin.TenantID, MemberID: "chen"}
-	must(t, repo.Identity.GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
+	must(t, repo.BootstrapTenantAdmin(ctx, admin.TenantID, admin.MemberID))
 	adminGroup, err := repo.Identity.CreateTenantPermissionGroup(ctx, testSubject(admin), admin.RequestID, identityfixture.CreateTenantPermissionGroupInput{
 		Name: "导入权限机密组", MemberIDs: []string{admin.MemberID},
 	})

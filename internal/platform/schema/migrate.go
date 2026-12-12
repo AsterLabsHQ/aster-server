@@ -73,21 +73,39 @@ func Migrate(ctx context.Context, db *sql.DB, hooks ...SeedHook) error {
 }
 
 func ensureFixtureTenantAdmin(ctx context.Context, tx *sql.Tx, tenantID, memberID string, userID uuid.UUID) error {
-	_, err := tx.ExecContext(ctx, `INSERT INTO tenant_admins (tenant_id, member_id)
-		SELECT tenant_id, id FROM tenant_members WHERE tenant_id = $1 AND id = $2 AND user_id = $3
+	_, err := tx.ExecContext(ctx, `INSERT INTO tenant_admins (tenant_id, member_id, role)
+		SELECT tenant_id, id, 'owner' FROM tenant_members WHERE tenant_id = $1 AND id = $2 AND user_id = $3
 		AND disabled_at IS NULL ON CONFLICT DO NOTHING`,
 		tenantID, memberID, userID)
 	return err
 }
 
 func SeedDemo(ctx context.Context, db *sql.DB, hooks ...SeedHook) error {
+	return seedDemo(ctx, db, false, hooks...)
+}
+
+// SeedDemoForSingleTenant permits the demo bootstrap only when it is the sole organization.
+func SeedDemoForSingleTenant(ctx context.Context, db *sql.DB, hooks ...SeedHook) error {
+	return seedDemo(ctx, db, true, hooks...)
+}
+
+func seedDemo(ctx context.Context, db *sql.DB, singleTenant bool, hooks ...SeedHook) error {
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(49464612283)`); err != nil {
+	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(20261212, 1)`); err != nil {
 		return err
+	}
+	if singleTenant {
+		var hasOtherTenant bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM tenants WHERE id <> $1)`, DemoTenantID).Scan(&hasOtherTenant); err != nil {
+			return err
+		}
+		if hasOtherTenant {
+			return fmt.Errorf("single address mode requires one organization")
+		}
 	}
 	var exists bool
 	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM tenants WHERE id = $1)`, DemoTenantID).Scan(&exists); err != nil {

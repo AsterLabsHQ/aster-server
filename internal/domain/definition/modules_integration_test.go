@@ -190,10 +190,12 @@ func exerciseModuleDefaultViews(t *testing.T, db *sql.DB, repo *projectfixture.W
 		Name: "其他项目共享请求", TypeID: "ticket", Mode: "list", Visibility: "shared",
 	})
 	must(t, err)
-	_, err = db.ExecContext(ctx, `INSERT INTO tenants (id, name) VALUES ('modules-other', '模块隔离测试')`)
+	_, err = db.ExecContext(ctx, `INSERT INTO tenants (id, name, slug) VALUES ('modules-other', '模块隔离测试', 'modules-other')`)
 	must(t, err)
-	_, err = db.ExecContext(ctx, `INSERT INTO tenant_members (tenant_id,id,user_id)
-		SELECT 'modules-other', id, user_id FROM tenant_members WHERE tenant_id = $1 AND id = $2`, actor.TenantID, actor.MemberID)
+	_, err = db.ExecContext(ctx, `WITH account AS (
+			INSERT INTO users (id,name) VALUES ('019c0000-0000-7000-8000-000000000103','Outside creator') RETURNING id
+		)
+		INSERT INTO tenant_members (tenant_id,id,user_id) SELECT 'modules-other', $1, id FROM account`, actor.MemberID)
 	must(t, err)
 	_, err = db.ExecContext(ctx, `INSERT INTO spaces (tenant_id,id,name) VALUES ('modules-other', $1, '隔离测试空间')`, project.ID)
 	must(t, err)

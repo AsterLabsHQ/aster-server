@@ -44,7 +44,7 @@ func TestAutomationRuleConfigurationOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = world.Automation.ListAutomationRules(ctx, automationActor(member), project.ID)
 	requireDomainError(t, err, http.StatusForbidden, "project_admin_required")
-	must(t, world.Identity.GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
+	must(t, world.BootstrapTenantAdmin(ctx, admin.TenantID, admin.MemberID))
 
 	scopes := []string{"events:read", "work_items:read", "work_items:write"}
 	install := func(name, role string, approved []string) string {

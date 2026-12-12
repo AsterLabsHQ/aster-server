@@ -9,6 +9,7 @@ import (
 	"github.com/google/uuid"
 
 	"ones.local/backend/internal/definitionkit/configmodel"
+	platformid "ones.local/backend/internal/platform/id"
 	"ones.local/backend/internal/platform/schema"
 	"ones.local/backend/internal/testworld"
 	"ones.local/backend/internal/testworld/identityfixture"
@@ -23,8 +24,35 @@ func TestTenantDirectoryDeactivationPreservesProjectHistoryOnPostgres(t *testing
 	repo := projectfixture.New(db)
 	admin := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID}
 	otherAdmin := foreignDefinitionAdmin(t, repo)
-	input := identityfixture.CreateTenantMemberInput{Kind: identityfixture.MemberKindHuman, Name: "  租户目录成员  ", Issuer: "https://identity.example.test/ones", Subject: "directory-subject"}
-	created, err := repo.Identity.CreateTenantMember(ctx, testSubject(admin), admin.RequestID, input)
+	managedInput := identityfixture.CreateTenantMemberInput{
+		Kind: identityfixture.MemberKindHuman, Name: "托管目录成员", Login: "managed-directory-member",
+	}
+	_, err := repo.Identity.CreateTenantMember(ctx, testSubject(admin), admin.RequestID, managedInput)
+	must(t, err)
+	_, err = repo.Identity.CreateTenantMember(ctx, testSubject(admin), admin.RequestID, managedInput)
+	requireDomainError(t, err, http.StatusConflict, "login_taken")
+
+	// T1 can attach a personal account to each organization without giving
+	// either organization's administrator control of the account credentials.
+	userID, err := platformid.NewUUIDv7()
+	must(t, err)
+	localID, err := platformid.NewString()
+	must(t, err)
+	foreignID, err := platformid.NewString()
+	must(t, err)
+	_, err = db.ExecContext(ctx, `INSERT INTO users (id,name) VALUES ($1,'租户目录成员')`, userID)
+	must(t, err)
+	_, err = db.ExecContext(ctx, `INSERT INTO tenant_members (tenant_id,id,user_id) VALUES ($1,$2,$5),($3,$4,$5)`,
+		admin.TenantID, localID, otherAdmin.TenantID, foreignID, userID)
+	must(t, err)
+	const email, password = "directory-user@example.test", "directory fixture password"
+	must(t, repo.Identity.SetAccountContact(ctx, userID, "email", email))
+	setup, err := repo.Identity.OperatorPersonalPasswordSetup(ctx, "email", email)
+	must(t, err)
+	_, err = repo.Identity.CompleteAccountPasswordSetup(ctx, setup.Token, password)
+	must(t, err)
+	login := identityfixture.PasswordLoginInput{Login: email, Password: password}
+	created, err := repo.Identity.TenantMember(ctx, testSubject(admin), localID)
 	must(t, err)
 	createdID, err := uuid.Parse(created.ID)
 	must(t, err)
@@ -52,25 +80,21 @@ func TestTenantDirectoryDeactivationPreservesProjectHistoryOnPostgres(t *testing
 	requireDomainError(t, err, http.StatusNotFound, "tenant_member_not_found")
 	_, err = repo.Identity.SetTenantMemberActive(ctx, testSubject(member), member.RequestID, admin.MemberID, false)
 	requireDomainError(t, err, http.StatusForbidden, "tenant_admin_required")
-	_, err = repo.Identity.CreateTenantMember(ctx, testSubject(admin), admin.RequestID, input)
-	requireDomainError(t, err, http.StatusConflict, "tenant_member_already_exists")
-	localAlias := input
-	localAlias.Name = "第二租户试图改名"
-	foreign, err := repo.Identity.CreateTenantMember(ctx, testSubject(otherAdmin), otherAdmin.RequestID, localAlias)
+	foreign, err := repo.Identity.TenantMember(ctx, testSubject(otherAdmin), foreignID)
 	must(t, err)
 	if foreign.ID == created.ID || foreign.Name != created.Name {
-		t.Fatalf("the same subject did not get an independent membership without a global rename: %+v", foreign)
+		t.Fatalf("the personal account did not get an independent membership without a global rename: %+v", foreign)
 	}
-	foreignSession, err := repo.Identity.CreateMemberSession(ctx, otherAdmin.TenantID, input.Issuer, input.Subject, identityfixture.MemberSessionProvider{})
+	foreignSession, err := repo.Identity.PasswordLogin(ctx, otherAdmin.TenantID, login)
 	must(t, err)
 	_, err = repo.Identity.SetTenantMemberActive(ctx, testSubject(otherAdmin), otherAdmin.RequestID, otherAdmin.MemberID, false)
-	requireDomainError(t, err, http.StatusConflict, "last_tenant_admin")
+	requireDomainError(t, err, http.StatusConflict, "last_tenant_owner")
 	_, err = repo.Identity.SetTenantMemberActive(ctx, testSubject(otherAdmin), otherAdmin.RequestID, member.MemberID, false)
 	requireDomainError(t, err, http.StatusNotFound, "tenant_member_not_found")
-	localSession, err := repo.Identity.CreateMemberSession(ctx, admin.TenantID, input.Issuer, input.Subject, identityfixture.MemberSessionProvider{})
+	localSession, err := repo.Identity.PasswordLogin(ctx, admin.TenantID, login)
 	must(t, err)
 	if localSession.MemberID != member.MemberID || foreignSession.MemberID != foreign.ID {
-		t.Fatal("subject did not resolve to its explicitly selected tenant membership")
+		t.Fatal("password did not resolve to its explicitly selected tenant membership")
 	}
 	afterLogin, err := repo.Identity.TenantMember(ctx, testSubject(admin), created.ID)
 	must(t, err)
@@ -121,11 +145,11 @@ func TestTenantDirectoryDeactivationPreservesProjectHistoryOnPostgres(t *testing
 	must(t, err)
 	_, err = repo.Identity.SetTenantMemberActive(ctx, testSubject(admin), admin.RequestID, member.MemberID, false)
 	requireDomainError(t, err, http.StatusConflict, "last_space_admin")
-	_, err = repo.Identity.ResolveMemberSession(ctx, localSession.Token)
+	_, err = repo.Identity.ResolveMemberSession(ctx, admin.TenantID, localSession.Token)
 	must(t, err)
 	_, err = repo.Definition.SetSpaceMember(ctx, definitionActorForTest(member), soleAdminProject.SpaceID, admin.MemberID, "admin")
 	must(t, err)
-	must(t, repo.Identity.GrantTenantAdmin(ctx, admin.TenantID, member.MemberID))
+	must(t, repo.BootstrapTenantAdmin(ctx, admin.TenantID, member.MemberID))
 	_, err = repo.OpenPlatform.Applications(ctx, testSubject(member))
 	must(t, err)
 
@@ -144,11 +168,11 @@ func TestTenantDirectoryDeactivationPreservesProjectHistoryOnPostgres(t *testing
 	}
 	_, err = repo.Identity.Me(ctx, testSubject(member))
 	requireDomainError(t, err, http.StatusForbidden, "tenant_membership_required")
-	_, err = repo.Identity.ResolveMemberSession(ctx, localSession.Token)
+	_, err = repo.Identity.ResolveMemberSession(ctx, admin.TenantID, localSession.Token)
 	requireDomainError(t, err, http.StatusUnauthorized, "invalid_member_session")
-	_, err = repo.Identity.CreateMemberSession(ctx, admin.TenantID, input.Issuer, input.Subject, identityfixture.MemberSessionProvider{})
-	requireDomainError(t, err, http.StatusForbidden, "member_identity_not_bound")
-	_, err = repo.Identity.ResolveMemberSession(ctx, foreignSession.Token)
+	_, err = repo.Identity.PasswordLogin(ctx, admin.TenantID, login)
+	requireDomainError(t, err, http.StatusUnauthorized, "invalid_login_credentials")
+	_, err = repo.Identity.ResolveMemberSession(ctx, otherAdmin.TenantID, foreignSession.Token)
 	must(t, err)
 	_, err = repo.OpenPlatform.Applications(ctx, testSubject(member))
 	requireDomainError(t, err, http.StatusForbidden, "tenant_admin_required")
@@ -220,9 +244,9 @@ func TestTenantDirectoryDeactivationPreservesProjectHistoryOnPostgres(t *testing
 		activated.UpdatedAt == nil || !activated.UpdatedAt.After(*stopped.UpdatedAt) {
 		t.Fatalf("explicit activation did not restore the membership: %+v", activated)
 	}
-	_, err = repo.Identity.ResolveMemberSession(ctx, localSession.Token)
+	_, err = repo.Identity.ResolveMemberSession(ctx, admin.TenantID, localSession.Token)
 	requireDomainError(t, err, http.StatusUnauthorized, "invalid_member_session")
-	newSession, err := repo.Identity.CreateMemberSession(ctx, admin.TenantID, input.Issuer, input.Subject, identityfixture.MemberSessionProvider{})
+	newSession, err := repo.Identity.PasswordLogin(ctx, admin.TenantID, login)
 	must(t, err)
 	if newSession.Token == localSession.Token || newSession.MemberID != created.ID {
 		t.Fatal("reactivation did not require a new member session")

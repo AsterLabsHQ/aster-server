@@ -33,7 +33,7 @@ func TestWorkItemArchiveAndTenantSuspensionLockOrderOnPostgres(t *testing.T) {
 			must(t, err)
 			_, err = world.Definition.SetProjectMember(ctx, definitionActorForAPITest(t, admin), project.ID, operator.MemberID, "admin")
 			must(t, err)
-			must(t, world.Identity.GrantTenantAdmin(ctx, operator.TenantID, operator.MemberID))
+			must(t, world.BootstrapTenantAdmin(ctx, operator.TenantID, operator.MemberID))
 			item, err := createAPITestRecord(t, world.WorkItems, ctx, admin, project.ID, workitemkit.CreateWorkItemInput{TypeID: "bug", Title: "当前活动的工作项"}, "")
 			must(t, err)
 			revision := lifecycleFixtureRevision(t, world, operator, project.ID, item.ID)

@@ -181,7 +181,7 @@ func loadImportExportMemberDirectory(ctx context.Context, tx *sql.Tx, tenantID, 
 	rows, err := tx.QueryContext(ctx, `SELECT pm.member_id, COALESCE(l.login, '')
 		FROM project_members pm
 		JOIN tenant_members tm ON (tm.tenant_id, tm.id) = (pm.tenant_id, pm.member_id)
-		LEFT JOIN user_password_logins l ON l.user_id = tm.user_id
+		LEFT JOIN managed_logins l ON (l.tenant_id, l.user_id) = (tm.tenant_id, tm.user_id)
 		WHERE pm.tenant_id = $1 AND pm.project_id = $2 AND tm.disabled_at IS NULL`, tenantID, projectID)
 	return scanRows(rows, err, func(row scanner) (importexportkit.Member, error) {
 		var member importexportkit.Member

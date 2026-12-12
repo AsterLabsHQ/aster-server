@@ -88,6 +88,35 @@ var tableOwnership = map[string]string{
 
 var activePlatformTables = []string{"background_job_leases", "job_delivery_scopes"}
 
+var activeIdentityTables = strings.Fields(
+	"managed_logins account_contacts account_passwords account_setups account_sessions sign_in_transactions sign_in_tickets account_credential_audit_events",
+)
+
+var retiredIdentityTables = strings.Fields(
+	"user_contacts user_password_logins user_password_setups member_login_attempts member_oidc_identities member_oidc_session_revocations",
+)
+
+var activeIdentityRoutines = strings.Fields(
+	"enforce_immutable_account_owner enforce_member_account_scope enforce_account_setup_scope require_personal_account",
+)
+
+var retiredIdentityRoutines = strings.Fields(
+	"revoke_sessions_for_disabled_oidc_binding touch_member_oidc_identity touch_user_contact",
+)
+
+var retiredIdentityTriggers = strings.Fields(
+	"member_oidc_identities_touch member_oidc_identities_revoke_sessions user_contacts_touch",
+)
+
+var activeIdentityTriggerTiers = map[string]string{
+	"account_owner_immutable": "A",
+	"membership_scope":        "B",
+	"setup_scope":             "B",
+	"account_contact_scope":   "B",
+	"platform_admin_scope":    "B",
+	"account_session_scope":   "B",
+}
+
 func sqlTableOwners() (map[string]string, error) {
 	owners := make(map[string]string)
 	for owner, tables := range tableOwnership {

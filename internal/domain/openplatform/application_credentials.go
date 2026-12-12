@@ -62,20 +62,19 @@ func applicationSecretDigest(installationID string, revision int64, secret strin
 	return sha256.Sum256([]byte("ones-installation-v1\x00" + installationID + "\x00" + strconv.FormatInt(revision, 10) + "\x00" + secret))
 }
 
-func (s *Service) IssueApplicationToken(ctx context.Context, clientID, secret string, requestedScopes []string) (ApplicationAccessToken, error) {
+func (s *Service) IssueApplicationToken(ctx context.Context, tenantID, clientID, secret string, requestedScopes []string) (ApplicationAccessToken, error) {
 	badClient := errs.Unauthorized(errs.CodeInvalidClient, "应用凭据无效")
-	if !configIdentifier.MatchString(clientID) || !validOpaqueCredential(secret, applicationSecretPrefix) {
+	if tenantID == "" || !configIdentifier.MatchString(clientID) || !validOpaqueCredential(secret, applicationSecretPrefix) {
 		return ApplicationAccessToken{}, badClient
 	}
 	db := s.tx.DB()
 	if db == nil {
 		return ApplicationAccessToken{}, platformdb.ErrNilDB
 	}
-	var tenantID string
 	var revision int64
 	var storedDigest []byte
-	err := db.QueryRowContext(ctx, `SELECT tenant_id, credential_revision, secret_digest
-		FROM application_installations WHERE id = $1 AND revoked_at IS NULL`, clientID).Scan(&tenantID, &revision, &storedDigest)
+	err := db.QueryRowContext(ctx, `SELECT credential_revision, secret_digest
+		FROM application_installations WHERE tenant_id = $1 AND id = $2 AND revoked_at IS NULL`, tenantID, clientID).Scan(&revision, &storedDigest)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ApplicationAccessToken{}, badClient
 	}

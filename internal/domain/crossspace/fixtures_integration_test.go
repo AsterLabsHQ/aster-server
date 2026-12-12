@@ -199,7 +199,7 @@ func createLinkTestProject(t *testing.T, world *projectfixture.World, owner test
 func installLinkTestApplication(t *testing.T, world *projectfixture.World, owner testworld.Actor, project definitionkit.Project, name, role string, scopes []string) openplatform.ApplicationInstallationCredential {
 	t.Helper()
 	ctx := t.Context()
-	must(t, world.Identity.GrantTenantAdmin(ctx, owner.TenantID, owner.MemberID))
+	must(t, world.BootstrapTenantAdmin(ctx, owner.TenantID, owner.MemberID))
 	subject := actorSubject(owner)
 	app, err := world.OpenPlatform.CreateApplication(ctx, subject, owner.RequestID, openplatform.CreateApplicationInput{Name: name, Visibility: "private", Scopes: scopes})
 	must(t, err)
@@ -213,7 +213,7 @@ func installLinkTestApplication(t *testing.T, world *projectfixture.World, owner
 func issueEventTestPrincipal(t *testing.T, world *projectfixture.World, credential openplatform.ApplicationInstallationCredential, scopes []string) testworld.Actor {
 	t.Helper()
 	ctx := t.Context()
-	token, err := world.OpenPlatform.IssueApplicationToken(ctx, credential.ClientID, credential.ClientSecret, scopes)
+	token, err := world.OpenPlatform.IssueApplicationToken(ctx, credential.Installation.TenantID, credential.ClientID, credential.ClientSecret, scopes)
 	must(t, err)
 	actor, err := resolveOpenPlatformTestPrincipal(ctx, world, token.AccessToken)
 	must(t, err)

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 
 	"ones.local/backend/internal/api"
+	"ones.local/backend/internal/domain/identity"
 	"ones.local/backend/internal/domain/notification"
 	"ones.local/backend/internal/domain/openplatform"
 	"ones.local/backend/internal/domain/planning"
@@ -22,6 +23,12 @@ func readNotificationChannelConfig(signingKey []byte, urlTemplate string) (notif
 	return config, nil
 }
 
+func notificationOrganizationOrigin(addresses platformconfig.TenantAddresses) func(context.Context, *sql.Tx, string) (string, error) {
+	return func(ctx context.Context, tx *sql.Tx, tenantID string) (string, error) {
+		return identity.OrganizationOriginTx(ctx, tx, addresses, tenantID)
+	}
+}
+
 func deliverEvents(ctx context.Context, db *sql.DB, platform *openplatform.Service, cfg platformconfig.Config) error {
 	key := cfg.Webhook.SigningKey.Bytes()
 	if len(key) == 0 {
@@ -32,6 +39,7 @@ func deliverEvents(ctx context.Context, db *sql.DB, platform *openplatform.Servi
 		return err
 	}
 
+	channelConfig = channelConfig.WithOrganizationOrigin(notificationOrganizationOrigin(cfg.HTTP.TenantAddresses))
 	channels := api.NewNotificationService(platformdb.NewTxManager(db), channelConfig, planning.LoadRegionalHolidayLookupTx, nil)
 	client := webhook.NewClient()
 	channelSender := notification.NewNotificationChannelSender()

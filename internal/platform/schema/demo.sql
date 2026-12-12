@@ -1,16 +1,20 @@
 INSERT INTO tenants (id, name, slug) VALUES ('demo', 'Ones 制作团队', 'demo');
-WITH fixture (member_id, user_id, name) AS (VALUES
-    ('producer', '019b76da-a801-7a87-858d-5ed207400001'::uuid, '制片'),
-    ('zhou', '019b76da-a801-7a87-858d-5ed207400002'::uuid, '小周'),
-    ('chen', '019b76da-a801-7a87-858d-5ed207400003'::uuid, '小陈'),
-    ('lin', '019b76da-a801-7a87-858d-5ed207400004'::uuid, '小林'),
-    ('fang', '019b76da-a801-7a87-858d-5ed207400005'::uuid, '小方')
-), accounts AS (
-    INSERT INTO users (id, name) SELECT user_id, name FROM fixture RETURNING id
-)
-INSERT INTO tenant_members (tenant_id, id, user_id)
-SELECT 'demo', fixture.member_id, accounts.id FROM fixture JOIN accounts ON accounts.id = fixture.user_id;
-INSERT INTO user_password_logins (user_id, login) SELECT user_id, id FROM tenant_members WHERE tenant_id = 'demo';
+INSERT INTO users (id, name, managed_by_tenant_id) VALUES
+    ('019b76da-a801-7a87-858d-5ed207400001', '制片', 'demo'),
+    ('019b76da-a801-7a87-858d-5ed207400002', '小周', 'demo'),
+    ('019b76da-a801-7a87-858d-5ed207400003', '小陈', 'demo'),
+    ('019b76da-a801-7a87-858d-5ed207400004', '小林', 'demo'),
+    ('019b76da-a801-7a87-858d-5ed207400005', '小方', 'demo');
+INSERT INTO tenant_members (tenant_id, id, user_id) VALUES
+    ('demo', 'producer', '019b76da-a801-7a87-858d-5ed207400001'),
+    ('demo', 'zhou', '019b76da-a801-7a87-858d-5ed207400002'),
+    ('demo', 'chen', '019b76da-a801-7a87-858d-5ed207400003'),
+    ('demo', 'lin', '019b76da-a801-7a87-858d-5ed207400004'),
+    ('demo', 'fang', '019b76da-a801-7a87-858d-5ed207400005');
+INSERT INTO managed_logins (tenant_id, login, user_id)
+    SELECT tenant_id, id, user_id FROM tenant_members WHERE tenant_id = 'demo';
+INSERT INTO account_passwords (user_id)
+    SELECT user_id FROM tenant_members WHERE tenant_id = 'demo';
 INSERT INTO spaces (tenant_id, id, name) VALUES ('demo', '019b76da-a800-7afb-8cc7-19e3a0ae7724', '动画试点项目');
 INSERT INTO projects (tenant_id, id, name, space_id) VALUES ('demo', '019b76da-a800-7afb-8cc7-19e3a0ae7724', '动画试点项目', '019b76da-a800-7afb-8cc7-19e3a0ae7724');
 INSERT INTO project_config_revisions (tenant_id, project_id, revision, snapshot, definition)

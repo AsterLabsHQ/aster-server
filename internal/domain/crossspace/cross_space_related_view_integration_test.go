@@ -25,7 +25,7 @@ func TestCrossSpaceRelatedViewOnPostgres(t *testing.T) {
 	admin := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID}
 	reviewer := testworld.Actor{TenantID: admin.TenantID, MemberID: "zhou"}
 	viewer := testworld.Actor{TenantID: admin.TenantID, MemberID: "chen"}
-	must(t, world.Identity.GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
+	must(t, world.BootstrapTenantAdmin(ctx, admin.TenantID, admin.MemberID))
 
 	const viewID, fieldID, restrictedID = "peer-view", "delivery-field", "reviewer-only-peer-view"
 	space, err := world.Definition.CreateSpace(ctx, definitionActor(admin), "跨空间视图来源")
@@ -187,7 +187,7 @@ func TestCrossSpaceRelatedViewOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = world.OpenPlatform.SetApplicationProjectGrant(ctx, actorSubject(admin), admin.RequestID, installation.Installation.ID, source.ID, "viewer")
 	must(t, err)
-	token, err := world.OpenPlatform.IssueApplicationToken(ctx, installation.ClientID, installation.ClientSecret, appDefinition.Scopes)
+	token, err := world.OpenPlatform.IssueApplicationToken(ctx, installation.Installation.TenantID, installation.ClientID, installation.ClientSecret, appDefinition.Scopes)
 	must(t, err)
 	app, err := resolveOpenPlatformTestPrincipal(ctx, world, token.AccessToken)
 	must(t, err)

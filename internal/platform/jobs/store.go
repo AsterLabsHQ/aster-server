@@ -82,9 +82,10 @@ func NewStore(db *sql.DB, policy Policy) *Store {
 }
 
 type Lease struct {
-	Key      Key
-	Token    string
-	Attempts int
+	Key         Key
+	Token       string
+	Attempts    int
+	LeasedUntil time.Time // Database expiry at claim time. Fence checks live ownership.
 }
 
 type Failure struct {
@@ -112,11 +113,11 @@ func (s *Store) DeferFinalization(ctx context.Context, lease *Lease, reason stri
 	if strings.TrimSpace(reason) == "" {
 		reason = "worker_error"
 	}
-	result, err := s.db.ExecContext(settlement, `UPDATE background_job_leases
+	result, err := s.db.ExecContext(settlement, lockedLease+`UPDATE background_job_leases
 		SET attempts=$6, available_at=clock_timestamp()+$7::bigint * interval '1 microsecond',
 			failure_code=CASE WHEN attempts>=$6 THEN failure_code ELSE $8 END,
 			lease_token=NULL, leased_until=NULL
-		WHERE `+leaseMatch+` AND leased_until>clock_timestamp() AND attempts >= $6 - 1`,
+		FROM locked WHERE `+leaseMatch+` AND locked.previous_until>clock_timestamp() AND attempts >= $6 - 1`,
 		append(leaseArgs(lease), s.policy.MaxAttempts, s.policy.RetryBase.Microseconds(), reason)...)
 	return leaseAffected(result, err)
 }
@@ -124,14 +125,28 @@ func (s *Store) DeferFinalization(ctx context.Context, lease *Lease, reason stri
 // FinalizeTx records the dead letter in the same transaction as the domain
 // outcome of an exhausted job.
 func (s *Store) FinalizeTx(ctx context.Context, tx *sql.Tx, lease *Lease) error {
-	result, err := tx.ExecContext(ctx, `UPDATE background_job_leases
+	result, err := tx.ExecContext(ctx, lockedLease+`UPDATE background_job_leases
 		SET blocked_at=clock_timestamp(), lease_token=NULL, leased_until=NULL
-		WHERE `+leaseMatch+` AND leased_until>clock_timestamp() AND attempts >= $6`,
+		FROM locked WHERE `+leaseMatch+` AND locked.previous_until>clock_timestamp() AND attempts >= $6`,
 		append(leaseArgs(lease), s.policy.MaxAttempts)...)
 	return leaseAffected(result, err)
 }
 
+type leaseQueryer interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}
+
 func (s *Store) Claim(ctx context.Context, key Key) (*Lease, error) {
+	return s.claim(ctx, s.db, key, time.Time{})
+}
+
+// ClaimTx acquires a lease in the caller's domain transaction. A zero deadline
+// uses the policy duration alone. An elapsed deadline or busy key returns nil.
+func (s *Store) ClaimTx(ctx context.Context, tx *sql.Tx, key Key, deadline time.Time) (*Lease, error) {
+	return s.claim(ctx, tx, key, deadline)
+}
+
+func (s *Store) claim(ctx context.Context, q leaseQueryer, key Key, deadline time.Time) (*Lease, error) {
 	if key.Queue == "" || key.TenantID == "" || key.ID == "" {
 		return nil, errors.New("background job claim requires queue, tenant and job key")
 	}
@@ -141,15 +156,17 @@ func (s *Store) Claim(ctx context.Context, key Key) (*Lease, error) {
 		return nil, err
 	}
 	lease := Lease{Key: key, Token: uuid.NewString()}
-	err := s.db.QueryRowContext(claim, `INSERT INTO background_job_leases AS current
+	err := q.QueryRowContext(claim, `INSERT INTO background_job_leases AS current
 		(queue_kind,tenant_id,scope_id,job_key,lease_token,leased_until)
-		VALUES ($1,$2,$3,$4,$5,clock_timestamp() + $6::bigint * interval '1 microsecond')
+		SELECT $1,$2,$3,$4,$5,LEAST(clock_timestamp() + $6::bigint * interval '1 microsecond',$7::timestamptz)
+		WHERE $7::timestamptz IS NULL OR $7 > clock_timestamp()
 		ON CONFLICT (queue_kind,tenant_id,scope_id,job_key) DO UPDATE
-		SET lease_token=EXCLUDED.lease_token, leased_until=clock_timestamp() + $6::bigint * interval '1 microsecond'
+		SET lease_token=EXCLUDED.lease_token,
+			leased_until=LEAST(clock_timestamp() + $6::bigint * interval '1 microsecond',$7::timestamptz)
 		WHERE current.blocked_at IS NULL AND current.available_at <= clock_timestamp()
 		AND (current.lease_token IS NULL OR current.leased_until <= clock_timestamp())
-		RETURNING attempts`,
-		key.Queue, key.TenantID, key.ScopeID, key.ID, lease.Token, s.policy.LeaseDuration.Microseconds()).Scan(&lease.Attempts)
+		AND ($7::timestamptz IS NULL OR $7 > clock_timestamp())
+		RETURNING attempts,leased_until`, s.timedLeaseArgs(&lease, deadline)...).Scan(&lease.Attempts, &lease.LeasedUntil)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -161,8 +178,19 @@ func (s *Store) Claim(ctx context.Context, key Key) (*Lease, error) {
 
 const leaseMatch = `(queue_kind,tenant_id,scope_id,job_key,lease_token)=($1,$2,$3,$4,$5)`
 
+// Test expiry outside the locking SELECT. A predicate inside it could pass
+// before waiting on another transaction and admit an already expired owner.
+const lockedLease = `WITH locked AS MATERIALIZED (
+	SELECT leased_until AS previous_until,attempts AS prior_attempts
+	FROM background_job_leases WHERE ` + leaseMatch + ` FOR UPDATE
+) `
+
 func leaseArgs(l *Lease) []any {
 	return []any{l.Key.Queue, l.Key.TenantID, l.Key.ScopeID, l.Key.ID, l.Token}
+}
+
+func (s *Store) timedLeaseArgs(lease *Lease, deadline time.Time) []any {
+	return append(leaseArgs(lease), s.policy.LeaseDuration.Microseconds(), sql.NullTime{Time: deadline, Valid: !deadline.IsZero()})
 }
 
 func leaseAffected(result sql.Result, err error) error {
@@ -180,12 +208,31 @@ func leaseAffected(result sql.Result, err error) error {
 // changes, cancel the attempt; the transaction-tail fence also rejects old owners.
 func (s *Store) KeepAlive(ctx context.Context, lease *Lease) (context.Context, func()) {
 	return KeepAlive(ctx, s.policy.HeartbeatInterval, func(heartbeat context.Context) error {
-		result, err := s.db.ExecContext(heartbeat, `UPDATE background_job_leases
-			SET leased_until=clock_timestamp() + $6::bigint * interval '1 microsecond'
-			WHERE `+leaseMatch+` AND leased_until > clock_timestamp()`,
-			append(leaseArgs(lease), s.policy.LeaseDuration.Microseconds())...)
-		return leaseAffected(result, err)
+		_, err := s.renew(heartbeat, s.db, lease, time.Time{})
+		return err
 	})
+}
+
+// RenewTx returns the database expiry for the current live owner. Pass the
+// effective business deadline on every heartbeat, or zero for uncapped work.
+func (s *Store) RenewTx(ctx context.Context, tx *sql.Tx, lease *Lease, deadline time.Time) (time.Time, error) {
+	return s.renew(ctx, tx, lease, deadline)
+}
+
+func (s *Store) renew(ctx context.Context, q leaseQueryer, lease *Lease, deadline time.Time) (time.Time, error) {
+	if lease == nil || lease.Token == "" {
+		return time.Time{}, ErrLeaseLost
+	}
+	var until time.Time
+	err := q.QueryRowContext(ctx, lockedLease+`UPDATE background_job_leases
+	SET leased_until=LEAST(clock_timestamp() + $6::bigint * interval '1 microsecond',$7::timestamptz)
+	FROM locked WHERE `+leaseMatch+` AND locked.previous_until > clock_timestamp()
+		AND ($7::timestamptz IS NULL OR $7 > clock_timestamp())
+	RETURNING leased_until`, s.timedLeaseArgs(lease, deadline)...).Scan(&until)
+	if errors.Is(err, sql.ErrNoRows) {
+		return time.Time{}, ErrLeaseLost
+	}
+	return until, err
 }
 
 // KeepAlive links a domain-owned lease renewal to the lifetime of an attempt.
@@ -217,21 +264,53 @@ func KeepAlive(ctx context.Context, interval time.Duration, renew func(context.C
 // Fence locks the metadata under the domain's transaction before it applies a
 // critical final change. Complete normally suffices for this at commit time.
 func (s *Store) Fence(ctx context.Context, tx *sql.Tx, lease *Lease) error {
-	var token string
-	err := tx.QueryRowContext(ctx, `SELECT lease_token FROM background_job_leases WHERE `+leaseMatch+
-		` AND leased_until > clock_timestamp() FOR UPDATE`, leaseArgs(lease)...).Scan(&token)
-	if errors.Is(err, sql.ErrNoRows) {
-		return ErrLeaseLost
-	}
+	_, err := lockLiveLease(ctx, tx, lease)
 	return err
+}
+
+func lockLiveLease(ctx context.Context, tx *sql.Tx, lease *Lease) (int, error) {
+	var prior int
+	err := tx.QueryRowContext(ctx, lockedLease+`SELECT prior_attempts FROM locked
+		WHERE previous_until > clock_timestamp()`, leaseArgs(lease)...).Scan(&prior)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, ErrLeaseLost
+	}
+	return prior, err
 }
 
 // Complete removes the current valid lease in the same transaction as the
 // domain result. A rollback retains the claim for recovery.
 func (s *Store) Complete(ctx context.Context, tx *sql.Tx, lease *Lease) error {
-	result, err := tx.ExecContext(ctx, `DELETE FROM background_job_leases WHERE `+leaseMatch+
-		` AND leased_until > clock_timestamp()`, leaseArgs(lease)...)
+	result, err := tx.ExecContext(ctx, lockedLease+`DELETE FROM background_job_leases USING locked
+		WHERE `+leaseMatch+` AND locked.previous_until > clock_timestamp()`, leaseArgs(lease)...)
 	return leaseAffected(result, err)
+}
+
+// RetireTx revokes one exact owner, including an expired owner. The caller
+// must lock and verify the corresponding domain attempt before revocation.
+// A worker committing its own result must use Complete instead.
+func (s *Store) RetireTx(ctx context.Context, tx *sql.Tx, lease *Lease) error {
+	if lease == nil || lease.Token == "" {
+		return ErrLeaseLost
+	}
+	result, err := tx.ExecContext(ctx, `DELETE FROM background_job_leases WHERE `+leaseMatch, leaseArgs(lease)...)
+	return leaseAffected(result, err)
+}
+
+// SettleTx ends a whole, non-reusable generation, including unowned retries.
+// The domain must lock the business row, verify the key and commit its terminal
+// transition in this transaction. For keys reused across attempts use RetireTx.
+// Already settled jobs and retained dead letters need no further action.
+func SettleTx(ctx context.Context, tx *sql.Tx, key Key) error {
+	if key.Queue == "" || key.TenantID == "" || key.ID == "" {
+		return errors.New("background job settlement requires queue, tenant and job key")
+	}
+	// A single DELETE follows a concurrent release to its tokenless retry row
+	// and rechecks blocked_at if a concurrent failure wrote a dead letter.
+	_, err := tx.ExecContext(ctx, `DELETE FROM background_job_leases
+		WHERE (queue_kind,tenant_id,scope_id,job_key)=($1,$2,$3,$4) AND blocked_at IS NULL`,
+		key.Queue, key.TenantID, key.ScopeID, key.ID)
+	return err
 }
 
 // Release makes a normal wait or obsolete candidate available without
@@ -275,13 +354,7 @@ func (s *Store) Fail(ctx context.Context, lease *Lease, reason string) (Failure,
 // needs to persist a terminal domain result, it acquires the same domain locks
 // first, then uses the returned blocked status in that transaction.
 func (s *Store) FailTx(ctx context.Context, tx *sql.Tx, lease *Lease, reason string) (Failure, error) {
-	var prior int
-	args := leaseArgs(lease)
-	err := tx.QueryRowContext(ctx, `SELECT attempts FROM background_job_leases WHERE `+leaseMatch+
-		` AND leased_until > clock_timestamp() FOR UPDATE`, args...).Scan(&prior)
-	if errors.Is(err, sql.ErrNoRows) {
-		return Failure{}, ErrLeaseLost
-	}
+	prior, err := lockLiveLease(ctx, tx, lease)
 	if err != nil {
 		return Failure{}, err
 	}
@@ -293,8 +366,11 @@ func (s *Store) FailTx(ctx context.Context, tx *sql.Tx, lease *Lease, reason str
 	err = tx.QueryRowContext(ctx, `UPDATE background_job_leases
 		SET attempts=$6, available_at=clock_timestamp() + (CASE WHEN $7 THEN 0 ELSE $8::bigint END) * interval '1 microsecond',
 			blocked_at=CASE WHEN $7 THEN clock_timestamp() END, failure_code=$9,lease_token=NULL,leased_until=NULL
-		WHERE `+leaseMatch+` RETURNING available_at`,
-		append(args, outcome.Attempt, outcome.Blocked, s.policy.delay(prior).Microseconds(), reason)...).Scan(&available)
+		WHERE `+leaseMatch+` AND leased_until > clock_timestamp() RETURNING available_at`,
+		append(leaseArgs(lease), outcome.Attempt, outcome.Blocked, s.policy.delay(prior).Microseconds(), reason)...).Scan(&available)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Failure{}, ErrLeaseLost
+	}
 	if err != nil {
 		return Failure{}, err
 	}

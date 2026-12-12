@@ -150,10 +150,13 @@ func TestRecentSearchMarkSharesSessionIssuanceLockOrderOnPostgres(t *testing.T) 
 	repo := projectfixture.New(db)
 	admin := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID}
 	member := testworld.Actor{TenantID: admin.TenantID, MemberID: "zhou"}
-	const issuer, subject = "https://issuer.example.test", "recent-search-member"
-	must(t, repo.Identity.BindMemberOIDC(ctx, member.TenantID, member.MemberID, issuer, subject))
+	const password = "recent search fixture password"
+	setup, err := repo.Identity.OperatorPasswordSetup(ctx, member.TenantID, member.MemberID)
+	must(t, err)
+	_, err = repo.Identity.CompleteMemberPasswordSetup(ctx, member.TenantID, setup.Token, password)
+	must(t, err)
 	project := newSearchAcceptanceProject(t, repo, admin, "最近访问与登录锁顺序", projectfixture.SampleDefinition())
-	_, err := repo.Definition.SetProjectMember(ctx, definitionActorForAPITest(t, admin), project.ID, member.MemberID, "viewer")
+	_, err = repo.Definition.SetProjectMember(ctx, definitionActorForAPITest(t, admin), project.ID, member.MemberID, "viewer")
 	must(t, err)
 	record := searchFixtureRecord(t, repo, admin, project.ID, workitemkit.CreateWorkItemInput{
 		TypeID: "bug", Title: "并发登录下的最近访问",
@@ -169,10 +172,10 @@ func TestRecentSearchMarkSharesSessionIssuanceLockOrderOnPostgres(t *testing.T) 
 		WHERE (member.tenant_id,member.id)=($1,$2) FOR NO KEY UPDATE OF account`, member.TenantID, member.MemberID).Scan(&blocker))
 	login := make(chan error, 1)
 	go func() {
-		_, err := repo.Identity.CreateMemberSession(ctx, member.TenantID, issuer, subject, identityfixture.MemberSessionProvider{})
+		_, err := repo.Identity.PasswordLogin(ctx, member.TenantID, identityfixture.PasswordLoginInput{Login: setup.Login, Password: password})
 		login <- err
 	}()
-	session := pgfixture.WaitForBlockedStatement(t, ctx, db, blocker, "WITH member AS MATERIALIZED", login)
+	session := pgfixture.WaitForBlockedStatement(t, ctx, db, blocker, "FROM users WHERE id=$1 FOR NO KEY UPDATE", login)
 	marked := make(chan error, 1)
 	go func() { marked <- recordRecentSearchItemNative(repo, ctx, member, ref) }()
 	pgfixture.WaitForBlockedStatement(t, ctx, db, session, "FOR SHARE OF member", marked)

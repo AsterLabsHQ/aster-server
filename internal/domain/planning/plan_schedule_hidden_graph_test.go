@@ -139,7 +139,7 @@ func TestPlanScheduleHiddenLocalGraphDoesNotAffectEditorOnPostgres(t *testing.T)
 	_, err = repo.Planning.PreviewRecordPlanSchedule(ctx, planningActor(projectOnly), project.ID, root.ID, request)
 	requireDomainError(t, err, http.StatusForbidden, "record_plan_schedule_authority_required")
 	tenantOnly := testworld.Actor{TenantID: admin.TenantID, MemberID: "zhou"}
-	must(t, repo.Identity.GrantTenantAdmin(ctx, admin.TenantID, tenantOnly.MemberID))
+	must(t, repo.BootstrapTenantAdmin(ctx, admin.TenantID, tenantOnly.MemberID))
 	_, err = repo.Definition.SetProjectMember(ctx, definitionActorForTest(admin), project.ID, tenantOnly.MemberID, "editor")
 	must(t, err)
 	_, err = repo.Planning.PreviewRecordPlanSchedule(ctx, planningActor(tenantOnly), project.ID, root.ID, request)

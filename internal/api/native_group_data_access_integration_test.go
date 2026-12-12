@@ -24,7 +24,7 @@ func TestGroupDataReadsWritesAndEventRevocationOnPostgres(t *testing.T) {
 	db := openViewIntegrationDB(t, ctx)
 	repo := projectfixture.New(db)
 	admin := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID, RequestID: "integration"}
-	must(t, repo.Identity.GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
+	must(t, repo.BootstrapTenantAdmin(ctx, admin.TenantID, admin.MemberID))
 	group := func(name string, members ...string) identity.TenantPermissionGroup {
 		t.Helper()
 		result, err := repo.Identity.CreateTenantPermissionGroup(ctx, identityTestSubject(t, admin), admin.RequestID, identity.CreateTenantPermissionGroupInput{Name: name, MemberIDs: members})

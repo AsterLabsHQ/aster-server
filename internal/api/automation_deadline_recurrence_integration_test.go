@@ -39,7 +39,7 @@ func TestRecurringDeadlineAutomationOnPostgres(t *testing.T) {
 	project, err := projectfixture.CreateConfiguredProject(ctx, world.Definition, definitionActorForAPITest(t, admin), configmodel.CreateProjectInput{
 		Name: "日期循环验收", SpaceID: space.ID}, definition)
 	must(t, err)
-	must(t, world.Identity.GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
+	must(t, world.BootstrapTenantAdmin(ctx, admin.TenantID, admin.MemberID))
 	scopes := automationkit.ExecutorScopes()
 	installed := installAutomationApp(t, world, admin, project, "循环日期执行者", "editor", scopes)
 	server := memberTestHandler(t, world, admin, api.Config{})
@@ -318,7 +318,7 @@ func TestRecurringNodeDeadlineAutomationOnPostgres(t *testing.T) {
 	project, err := projectfixture.CreateConfiguredProject(ctx, world.Definition, definitionActorForAPITest(t, admin), configmodel.CreateProjectInput{
 		Name: "节点循环日期验收", SpaceID: space.ID}, definition)
 	must(t, err)
-	must(t, world.Identity.GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
+	must(t, world.BootstrapTenantAdmin(ctx, admin.TenantID, admin.MemberID))
 	scopes := automationkit.ExecutorScopes()
 	installed := installAutomationApp(t, world, admin, project, "节点循环执行者", "editor", scopes)
 	location, err := time.LoadLocation("America/New_York")

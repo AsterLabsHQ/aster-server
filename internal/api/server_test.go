@@ -118,7 +118,7 @@ func TestHealthCheckUsesInjectedProbe(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			server := kratoshttp.NewServer()
-			if err := Register(server, Config{HealthCheck: tc.probe}); err != nil {
+			if err := registerFixture(server, Config{HealthCheck: tc.probe}); err != nil {
 				t.Fatal(err)
 			}
 			res := httptest.NewRecorder()
@@ -309,7 +309,7 @@ func testServer(t *testing.T, data any, options ...kratoshttp.ServerOption) *kra
 	imports, _ := data.(importexportapi.Service)
 	reviews, _ := data.(reviewapi.Service)
 	definition, _ := data.(definitionapi.Service)
-	if err := Register(server, Config{
+	if err := registerFixture(server, Config{
 		Identity: testIdentity(data), OpenPlatform: testOpenPlatform(data),
 		HolidayCalendars: holidays, WorkCalendars: workCalendars, PlanningTeams: planningTeams, WorkTime: workTime,
 		DateRuleBindings: dateRuleBindings, PersonalPlan: personalPlan,
@@ -404,7 +404,7 @@ func testIdentity(data any) identityapi.Service {
 
 type fixtureMemberIdentity struct{ identityapi.Service }
 
-func (fixtureMemberIdentity) ResolveMemberAccessToken(_ context.Context, token string) (authz.Subject, error) {
+func (fixtureMemberIdentity) ResolveMemberAccessToken(_ context.Context, _, token string) (authz.Subject, error) {
 	if token != testToken {
 		return authz.Subject{}, &errs.Error{Code: "invalid_member_access_token", Message: "invalid member access token", Status: http.StatusUnauthorized}
 	}

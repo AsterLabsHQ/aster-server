@@ -3,47 +3,44 @@ package identity
 import (
 	"context"
 	"database/sql"
-	"errors"
+	"strings"
 
 	"github.com/google/uuid"
-
-	"ones.local/backend/internal/platform/errs"
 )
 
-// GrantPlatformAdmin is a trusted operator command.
-func (s *Service) GrantPlatformAdmin(ctx context.Context, tenantID, memberID string) error {
-	return s.tx.WithTx(ctx, nil, func(tx *sql.Tx) error {
-		if err := lockTenantDirectory(ctx, tx, tenantID, false); err != nil {
-			return err
-		}
-		var userID uuid.NullUUID
-		err := tx.QueryRowContext(ctx, `SELECT m.user_id
-			FROM tenant_members m
-			WHERE m.tenant_id = $1 AND m.id = $2 AND m.disabled_at IS NULL
-			FOR NO KEY UPDATE OF m`,
-			tenantID, memberID).Scan(&userID)
-		if errors.Is(err, sql.ErrNoRows) {
-			return errs.Concealed("tenant_member_not_found", "租户成员不存在")
-		}
+// CreatedPlatformAdmin carries an initial setup invitation only when the personal account is new.
+type CreatedPlatformAdmin struct {
+	UserID uuid.UUID
+	Setup  PasswordSetup
+}
+
+// CreatePlatformAdmin assigns platform authority to a personal account identified by verified email.
+func (s *Service) CreatePlatformAdmin(ctx context.Context, email, name string) (CreatedPlatformAdmin, error) {
+	email, ok := normalizeContact("email", email)
+	if !ok {
+		return CreatedPlatformAdmin{}, invalidAccountContact()
+	}
+	name = strings.TrimSpace(name)
+	if !configText(name, 120) {
+		return CreatedPlatformAdmin{}, invalid("invalid_account_name", "账号姓名不能为空，且不超过 120 个字符")
+	}
+	var result CreatedPlatformAdmin
+	err := s.tx.ReadWrite(ctx, func(tx *sql.Tx) error {
+		userID, created, err := findOrCreateOperatorAccount(ctx, tx, email, name)
 		if err != nil {
 			return err
 		}
-		if !userID.Valid {
-			return errs.Conflict("member_user_required", "该成员未绑定活跃用户账号，无法授予平台管理员权限")
-		}
-		active, err := lockUserAccount(ctx, tx, userID.UUID)
-		if err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO platform_admins (user_id) VALUES ($1) ON CONFLICT DO NOTHING`, userID); err != nil {
 			return err
 		}
-		if !active {
-			return errs.Concealed("tenant_member_not_found", "租户成员不存在")
+		result.UserID = userID
+		if created {
+			result.Setup, err = issueOperatorPersonalSetup(ctx, tx, userID, email)
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO platform_admins (user_id) VALUES ($1) ON CONFLICT DO NOTHING`, userID.UUID); err != nil {
-			return err
-		}
-		// Revoke outstanding password setup links once an account becomes a platform administrator.
-		_, err = tx.ExecContext(ctx, `UPDATE user_password_setups SET revoked_at = clock_timestamp()
-			WHERE user_id = $1 AND consumed_at IS NULL AND revoked_at IS NULL`, userID.UUID)
 		return err
 	})
+	if err != nil {
+		return CreatedPlatformAdmin{}, err
+	}
+	return result, nil
 }

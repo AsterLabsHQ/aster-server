@@ -23,7 +23,7 @@ func TestCurrentRecordFieldPolicySQLGoParityOnPostgres(t *testing.T) {
 	editor := testworld.Actor{TenantID: admin.TenantID, MemberID: "zhou"}
 	otherEditor := testworld.Actor{TenantID: admin.TenantID, MemberID: "chen"}
 	viewer := testworld.Actor{TenantID: admin.TenantID, MemberID: "fang"}
-	must(t, world.Identity.GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
+	must(t, world.BootstrapTenantAdmin(ctx, admin.TenantID, admin.MemberID))
 
 	createGroup := func(name string, members ...string) identitycontract.TenantPermissionGroup {
 		t.Helper()

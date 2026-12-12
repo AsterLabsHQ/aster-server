@@ -17,7 +17,7 @@ func TestRecordImportApplicationGrantEpochAndSecretRotationOnPostgres(t *testing
 	repo := projectfixture.New(db)
 	importer := repo.ImportExport
 	admin := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID}
-	must(t, repo.Identity.GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
+	must(t, repo.BootstrapTenantAdmin(ctx, admin.TenantID, admin.MemberID))
 	project := createApplicationImportProject(t, repo, admin, "应用导入授权代际")
 	scopes := []string{"work_items:write", "work_items:read"}
 	credential := installLinkTestApplication(t, repo, admin, project, "应用导入授权代际", "editor", scopes)

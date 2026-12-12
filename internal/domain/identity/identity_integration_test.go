@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/stdlib"
 
@@ -15,6 +16,7 @@ import (
 	"ones.local/backend/internal/platform/errs"
 	platformid "ones.local/backend/internal/platform/id"
 	platformschema "ones.local/backend/internal/platform/schema"
+	"ones.local/backend/internal/testworld/identityfixture"
 )
 
 func openIdentityTestDB(t *testing.T, ctx context.Context, tracers ...pgx.QueryTracer) *sql.DB {
@@ -88,9 +90,25 @@ func seedIdentityMember(t *testing.T, ctx context.Context, db *sql.DB, tenantID,
 	execIdentity(t, ctx, db, `INSERT INTO users (id,name) VALUES ($1::uuid,$2)`, userID, memberID)
 	execIdentity(t, ctx, db, `INSERT INTO tenant_members (tenant_id,id,user_id,name) VALUES ($1,$2,$3::uuid,$2)`, tenantID, memberID, userID)
 	if admin {
-		execIdentity(t, ctx, db, `INSERT INTO tenant_admins (tenant_id,member_id) VALUES ($1,$2)`, tenantID, memberID)
+		mustIdentity(t, identityfixture.BootstrapTenantAdmin(ctx, db, tenantID, memberID))
 	}
 	subject, err := authz.NewMemberSubject(tenantID, memberID)
 	mustIdentity(t, err)
 	return subject
+}
+
+func seedPersonalTestAccount(t *testing.T, ctx context.Context, db *sql.DB, name, nickname string) uuid.UUID {
+	t.Helper()
+	userID, err := platformid.NewUUIDv7()
+	mustIdentity(t, err)
+	execIdentity(t, ctx, db, `INSERT INTO users (id,name,nickname) VALUES ($1,$2,NULLIF($3,''))`, userID, name, nickname)
+	return userID
+}
+
+func attachPersonalTestMember(t *testing.T, ctx context.Context, db *sql.DB, tenantID string, userID uuid.UUID) string {
+	t.Helper()
+	memberID, err := platformid.NewString()
+	mustIdentity(t, err)
+	execIdentity(t, ctx, db, `INSERT INTO tenant_members (tenant_id,id,user_id) VALUES ($1,$2,$3)`, tenantID, memberID, userID)
+	return memberID
 }

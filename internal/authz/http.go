@@ -10,10 +10,12 @@ const (
 	CredentialMemberToken
 	CredentialInstallationToken
 	CredentialInstallationSecret
-	CredentialOIDCBrowserExchange
-	CredentialOIDCLogoutToken
+	CredentialSignInTicket
+	CredentialAccountSession
 	CredentialPassword
 	CredentialPasswordSetupToken
+	CredentialAgentRuntime
+	CredentialAgentRun
 )
 
 const (
@@ -43,10 +45,16 @@ func (set CredentialSet) Class() string {
 		return "session-only"
 	case CredentialAnonymous | CredentialMemberSession:
 		return "session-optional"
+	case CredentialAccountSession:
+		return "account-session"
 	case MemberCredentials:
 		return "member-only"
 	case CredentialInstallationToken, MemberOrInstallationCredentials:
 		return "installation"
+	case CredentialAgentRuntime:
+		return "agent-runtime"
+	case CredentialAgentRun:
+		return "agent-run"
 	default:
 		return "credential-exchange"
 	}
@@ -63,10 +71,12 @@ func (set CredentialSet) Names() []string {
 		{CredentialMemberToken, "member-token"},
 		{CredentialInstallationToken, "installation-token"},
 		{CredentialInstallationSecret, "installation-secret"},
-		{CredentialOIDCBrowserExchange, "oidc-browser-exchange"},
-		{CredentialOIDCLogoutToken, "oidc-logout-token"},
+		{CredentialSignInTicket, "sign-in-ticket"},
+		{CredentialAccountSession, "account-session"},
 		{CredentialPassword, "password"},
 		{CredentialPasswordSetupToken, "password-setup-token"},
+		{CredentialAgentRuntime, "agent-runtime"},
+		{CredentialAgentRun, "agent-run"},
 	} {
 		if set.Allows(entry.credential) {
 			names = append(names, entry.name)

@@ -170,10 +170,10 @@ func foreignDefinitionAdmin(t *testing.T, world *projectfixture.World) testworld
 	id := uuid.NewString()
 	tenant, err := world.Identity.CreateTenant(t.Context(), identityfixture.CreateTenantInput{
 		Slug: "studio-" + id, Name: "另一家工作室",
-		AdminLogin: "admin-" + id + "@studio.example", AdminName: "另一位管理员",
+		OwnerEmail: "admin-" + id + "@studio.example", OwnerName: "另一位管理员",
 	})
 	must(t, err)
-	return testworld.Actor{TenantID: tenant.TenantID, MemberID: tenant.Setup.MemberID}
+	return testworld.Actor{TenantID: tenant.TenantID, MemberID: tenant.MemberID}
 }
 
 func convertViewSettings(settings projectfixture.ReadViewSettings) (viewskit.SavedView, error) {
@@ -359,7 +359,7 @@ func installConfigurationTestApp(t *testing.T, world *projectfixture.World, admi
 		ApplicationID: app.ID, Scopes: scopes,
 	})
 	must(t, err)
-	token, err := world.OpenPlatform.IssueApplicationToken(ctx, credential.ClientID, credential.ClientSecret, nil)
+	token, err := world.OpenPlatform.IssueApplicationToken(ctx, credential.Installation.TenantID, credential.ClientID, credential.ClientSecret, nil)
 	must(t, err)
 	bearer, err := world.OpenPlatform.ResolveApplicationToken(ctx, token.AccessToken)
 	must(t, err)
@@ -465,7 +465,7 @@ func currentWorkItemRevision(t *testing.T, world *projectfixture.World, actor te
 
 func permissionGroupFixture(t *testing.T, world *projectfixture.World, admin testworld.Actor) testworld.Actor {
 	t.Helper()
-	must(t, world.Identity.GrantTenantAdmin(t.Context(), admin.TenantID, admin.MemberID))
+	must(t, world.BootstrapTenantAdmin(t.Context(), admin.TenantID, admin.MemberID))
 	return foreignDefinitionAdmin(t, world)
 }
 
@@ -485,7 +485,7 @@ func installLinkTestApplication(t *testing.T, world *projectfixture.World, owner
 ) openplatformfixture.ApplicationInstallationCredential {
 	t.Helper()
 	ctx := t.Context()
-	must(t, world.Identity.GrantTenantAdmin(ctx, owner.TenantID, owner.MemberID))
+	must(t, world.BootstrapTenantAdmin(ctx, owner.TenantID, owner.MemberID))
 	app, err := world.OpenPlatform.CreateApplication(ctx, testSubject(owner), owner.RequestID,
 		openplatformfixture.CreateApplicationInput{Name: name, Visibility: "private", Scopes: scopes})
 	must(t, err)
@@ -500,7 +500,7 @@ func installLinkTestApplication(t *testing.T, world *projectfixture.World, owner
 func issueEventTestPrincipal(t *testing.T, world *projectfixture.World, credential openplatformfixture.ApplicationInstallationCredential, scopes []string) testworld.Actor {
 	t.Helper()
 	ctx := t.Context()
-	token, err := world.OpenPlatform.IssueApplicationToken(ctx, credential.ClientID, credential.ClientSecret, scopes)
+	token, err := world.OpenPlatform.IssueApplicationToken(ctx, credential.Installation.TenantID, credential.ClientID, credential.ClientSecret, scopes)
 	must(t, err)
 	bearer, err := world.OpenPlatform.ResolveApplicationToken(ctx, token.AccessToken)
 	must(t, err)

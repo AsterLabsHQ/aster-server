@@ -36,7 +36,7 @@ func TestAutomationNodeSelectionOnPostgres(t *testing.T) {
 	project, err := projectfixture.CreateConfiguredProject(ctx, world.Definition, definitionActorForAPITest(t, admin), configmodel.CreateProjectInput{
 		Name: "节点多选项目", SpaceID: space.ID}, definition)
 	must(t, err)
-	must(t, world.Identity.GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
+	must(t, world.BootstrapTenantAdmin(ctx, admin.TenantID, admin.MemberID))
 	scopes := automationkit.ExecutorScopes()
 	installed := installAutomationApp(t, world, admin, project, "节点多选执行者", "editor", scopes)
 	server := memberTestHandler(t, world, admin, api.Config{})
