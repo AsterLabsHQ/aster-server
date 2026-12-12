@@ -24,7 +24,7 @@ func TestReviewIssueEventAndHistoryPrivacyOnPostgres(t *testing.T) {
 	repo := projectfixture.New(db)
 	admin := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID}
 	viewer := testworld.Actor{TenantID: admin.TenantID, MemberID: "chen"}
-	must(t, repo.Identity.GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
+	must(t, repo.BootstrapTenantAdmin(ctx, admin.TenantID, admin.MemberID))
 	project, err := createAPITestProjectInOwnSpace(t, repo, admin, configmodel.CreateProjectInput{Name: "Review issue signals"})
 	must(t, err)
 	_, err = repo.Definition.SetProjectMember(ctx, definitionActorForAPITest(t, admin), project.ID, viewer.MemberID, "viewer")

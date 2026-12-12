@@ -29,7 +29,7 @@ func TestLinkedVisibilityOnPostgres(t *testing.T) {
 	admin := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID}
 	member := func(id string) testworld.Actor { return testworld.Actor{TenantID: admin.TenantID, MemberID: id} }
 	zhou, lin, chen := member("zhou"), member("lin"), member("chen")
-	must(t, repo.Identity.GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
+	must(t, repo.BootstrapTenantAdmin(ctx, admin.TenantID, admin.MemberID))
 	group, err := repo.Identity.CreateTenantPermissionGroup(ctx, identityTestSubject(t, admin), admin.RequestID, identity.CreateTenantPermissionGroupInput{
 		Name: "需求保密组", MemberIDs: []string{zhou.MemberID, lin.MemberID},
 	})

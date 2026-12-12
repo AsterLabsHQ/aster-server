@@ -37,7 +37,7 @@ func TestNodeDeadlineAutomationOnPostgres(t *testing.T) {
 	}}
 	project, err := projectfixture.CreateConfiguredProject(ctx, world.Definition, definitionActorForAPITest(t, admin), configmodel.CreateProjectInput{Name: "节点排期自动化", SpaceID: space.ID}, definition)
 	must(t, err)
-	must(t, world.Identity.GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
+	must(t, world.BootstrapTenantAdmin(ctx, admin.TenantID, admin.MemberID))
 	scopes := automationkit.ExecutorScopes()
 	app, err := world.OpenPlatform.CreateApplication(ctx, identityTestSubject(t, admin), admin.RequestID, openplatformfixture.CreateApplicationInput{Name: "节点排期执行者", Scopes: scopes})
 	must(t, err)

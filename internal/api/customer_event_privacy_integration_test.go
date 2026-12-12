@@ -45,7 +45,7 @@ func TestCustomerEventPrivacyOnPostgres(t *testing.T) {
 	project, err := createAPITestProjectFromTemplate(t, ctx, world, admin, configmodel.CreateProjectInput{
 		Name: "外发事件可见性验证", SpaceID: space.ID}, v1)
 	must(t, err)
-	must(t, world.Identity.GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
+	must(t, world.BootstrapTenantAdmin(ctx, admin.TenantID, admin.MemberID))
 	scopes := []string{openplatform.ApplicationScopeEventsRead, openplatform.ApplicationScopeEventsManage}
 	app, err := world.OpenPlatform.CreateApplication(ctx, identityTestSubject(t, admin), admin.RequestID, openplatform.CreateApplicationInput{Name: "外发验证应用", Visibility: "private", Scopes: scopes})
 	must(t, err)

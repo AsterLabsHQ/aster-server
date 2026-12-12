@@ -143,7 +143,7 @@ func TestSQ6OrdinaryWorkItemAuthorizationFollowsCommitOrderOnPostgres(t *testing
 	must(t, err)
 	installation, err := platform.InstallApplication(ctx, admin, "", openplatform.InstallApplicationInput{ApplicationID: app.ID, Scopes: scopes})
 	must(t, err)
-	token, err := platform.IssueApplicationToken(ctx, installation.ClientID, installation.ClientSecret, scopes)
+	token, err := platform.IssueApplicationToken(ctx, installation.Installation.TenantID, installation.ClientID, installation.ClientSecret, scopes)
 	must(t, err)
 	bearer, err := platform.ResolveApplicationToken(ctx, token.AccessToken)
 	must(t, err)

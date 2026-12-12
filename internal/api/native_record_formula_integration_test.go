@@ -148,7 +148,7 @@ func TestRecordFormulaProjectionOnPostgres(t *testing.T) {
 	if len(metadata.Types) != 1 || slices.ContainsFunc(metadata.Types[0].Fields, func(field configmodel.Field) bool { return field.ID == "chain" || field.ID == "private" }) {
 		t.Fatalf("formula references a restricted field in a schema: %+v", metadata)
 	}
-	must(t, repo.Identity.GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
+	must(t, repo.BootstrapTenantAdmin(ctx, admin.TenantID, admin.MemberID))
 	scopes := []string{openplatform.ApplicationScopeWorkItemsRead}
 	application, err := repo.OpenPlatform.CreateApplication(ctx, identityTestSubject(t, admin), admin.RequestID, openplatformfixture.CreateApplicationInput{Name: "报价读取", Visibility: "private", Scopes: scopes})
 	must(t, err)
@@ -227,7 +227,7 @@ func TestFormulaIsNotStoredInRecordReceiptsOnPostgres(t *testing.T) {
 	repo := projectfixture.New(db)
 	admin := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID}
 	actor := testworld.Actor{TenantID: admin.TenantID, MemberID: "zhou"}
-	must(t, repo.Identity.GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
+	must(t, repo.BootstrapTenantAdmin(ctx, admin.TenantID, admin.MemberID))
 	group, err := repo.Identity.CreateTenantPermissionGroup(ctx, identityTestSubject(t, admin), admin.RequestID, identity.CreateTenantPermissionGroupInput{Name: "公式参与人", MemberIDs: []string{actor.MemberID}})
 	must(t, err)
 	space, err := repo.Definition.CreateSpace(ctx, definitionActorForAPITest(t, admin), "公式回执空间")

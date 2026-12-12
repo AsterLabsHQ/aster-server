@@ -31,7 +31,7 @@ func TestAutomationGeneratedPlanDeliverableAuthorizationOnPostgres(t *testing.T)
 	release := publishPlanTemplate(t, repo, admin, space.ID, configuration)
 	project, err := repo.Definition.CreateProject(ctx, definitionActorForTest(admin), configmodel.CreateProjectInput{Name: "自动化交付物权限", SpaceID: space.ID, TemplateID: release.ID, TemplateRevision: release.Revision})
 	must(t, err)
-	must(t, repo.Identity.GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
+	must(t, repo.BootstrapTenantAdmin(ctx, admin.TenantID, admin.MemberID))
 	installation := installLinkTestApplication(t, repo, admin, project, "交付物自动化", "editor",
 		[]string{"events:read", "work_items:read", "work_items:write"})
 	const ruleID = "generate-deliverable"

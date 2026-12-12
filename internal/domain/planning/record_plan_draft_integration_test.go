@@ -139,7 +139,7 @@ func TestRecordPlanSharedDraftPublicationOnPostgres(t *testing.T) {
 	otherRequest := planning.PreviewRecordPlanDraftInput{Revision: readDraft(reviewAdmin).Revision, Direction: request.Direction}
 	_, err = repo.Planning.PreviewRecordPlanDraft(ctx, planningActor(reviewAdmin), project.ID, root.ID, otherRequest)
 	requireDomainError(t, err, http.StatusForbidden, "record_plan_draft_edit_forbidden")
-	must(t, repo.Identity.GrantTenantAdmin(ctx, admin.TenantID, reviewAdmin.MemberID))
+	must(t, repo.BootstrapTenantAdmin(ctx, admin.TenantID, reviewAdmin.MemberID))
 	otherRequest.Revision = readDraft(reviewAdmin).Revision
 	otherPreview, err := repo.Planning.PreviewRecordPlanDraft(ctx, planningActor(reviewAdmin), project.ID, root.ID, otherRequest)
 	must(t, err)

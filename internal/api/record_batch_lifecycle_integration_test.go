@@ -28,7 +28,7 @@ func TestRecordBatchLifecycleOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = world.Definition.SetProjectMember(ctx, definitionActorForAPITest(t, owner), project.ID, editor.MemberID, "admin")
 	must(t, err)
-	must(t, world.Identity.GrantTenantAdmin(ctx, editor.TenantID, editor.MemberID))
+	must(t, world.BootstrapTenantAdmin(ctx, editor.TenantID, editor.MemberID))
 	config, err := world.Definition.Config(ctx, definitionActorForAPITest(t, owner), project.ID)
 	must(t, err)
 	parent, err := createAPITestRecord(t, world.WorkItems, ctx, owner, project.ID, workitemkit.CreateWorkItemInput{TypeID: "requirement", Title: "母工作项"}, "")

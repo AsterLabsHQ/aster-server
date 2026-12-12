@@ -21,16 +21,16 @@ func TestSuspendedAccountProjectSourceAdmissionOnPostgres(t *testing.T) {
 	db := openViewIntegrationDB(t, ctx)
 	repo := projectfixture.New(db)
 	owner := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID}
-	must(t, repo.Identity.GrantTenantAdmin(ctx, owner.TenantID, owner.MemberID))
+	must(t, repo.BootstrapTenantAdmin(ctx, owner.TenantID, owner.MemberID))
 	human, err := repo.Identity.CreateTenantMember(ctx, identityTestSubject(t, owner), owner.RequestID, identityfixture.CreateTenantMemberInput{
 		Kind: identityfixture.MemberKindHuman, Name: "Project admission member", Login: "project.admission",
 	})
 	must(t, err)
 	setup, err := repo.Identity.IssuePasswordSetup(ctx, identityTestSubject(t, owner), human.ID)
 	must(t, err)
-	session, err := repo.Identity.CompletePasswordSetup(ctx, setup.Token, "correct horse battery")
+	session, err := repo.Identity.CompleteMemberPasswordSetup(ctx, owner.TenantID, setup.Token, "correct horse battery")
 	must(t, err)
-	resolved, err := repo.Identity.ResolveMemberSession(ctx, session.Token)
+	resolved, err := repo.Identity.ResolveMemberSession(ctx, owner.TenantID, session.Token)
 	must(t, err)
 	member := testworld.Actor{TenantID: resolved.TenantID, MemberID: resolved.MemberID}
 	if member.MemberID != human.ID {
@@ -127,7 +127,7 @@ func TestSuspendedAccountProjectSourceAdmissionOnPostgres(t *testing.T) {
 	if !membershipActive {
 		t.Fatal("fixture must suspend the global account while leaving the tenant membership active")
 	}
-	_, err = repo.Identity.ResolveMemberSession(ctx, session.Token)
+	_, err = repo.Identity.ResolveMemberSession(ctx, owner.TenantID, session.Token)
 	requireDomainError(t, err, http.StatusUnauthorized, "invalid_member_session")
 
 	// Reuse the resolved principal without going through HTTP credential middleware.

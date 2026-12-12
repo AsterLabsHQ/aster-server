@@ -23,7 +23,7 @@ func TestCrossProjectRecordSortOnPostgres(t *testing.T) {
 	repo := projectfixture.New(openViewIntegrationDB(t, ctx))
 	admin := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID}
 	member := testworld.Actor{TenantID: admin.TenantID, MemberID: "zhou"}
-	must(t, repo.Identity.GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
+	must(t, repo.BootstrapTenantAdmin(ctx, admin.TenantID, admin.MemberID))
 	group, err := repo.Identity.CreateTenantPermissionGroup(ctx, identityTestSubject(t, admin), admin.RequestID, identity.CreateTenantPermissionGroupInput{Name: "可以读取排序分数"})
 	must(t, err)
 	makeProject := func(name string, fields []configmodel.ProjectField, types ...configmodel.ProjectWorkItemType) definitionkit.Project {

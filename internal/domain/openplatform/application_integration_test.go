@@ -54,7 +54,7 @@ func seedOpenPlatformMember(t *testing.T, ctx context.Context, db *sql.DB, tenan
 	execOpenPlatform(t, ctx, db, `INSERT INTO users (id,name) VALUES ($1::uuid,$2)`, userID, memberID)
 	execOpenPlatform(t, ctx, db, `INSERT INTO tenant_members (tenant_id,id,user_id,name) VALUES ($1,$2,$3::uuid,$2)`, tenantID, memberID, userID)
 	if admin {
-		execOpenPlatform(t, ctx, db, `INSERT INTO tenant_admins (tenant_id,member_id) VALUES ($1,$2)`, tenantID, memberID)
+		execOpenPlatform(t, ctx, db, `INSERT INTO tenant_admins (tenant_id, member_id, role) VALUES ($1, $2, 'owner')`, tenantID, memberID)
 	}
 	subject, err := authz.NewMemberSubject(tenantID, memberID)
 	mustOpenPlatform(t, err)
@@ -203,9 +203,9 @@ func TestApplicationLifecycleAndGrantRevocationOnPostgres(t *testing.T) {
 	requireSubscriptionStatus(t, "first-subscription", "revoked", epoch)
 	insertSubscription(t, nextEpoch, "second-subscription")
 
-	_, err = service.IssueApplicationToken(ctx, installed.ClientID, installed.ClientSecret, []string{"work_items:write"})
+	_, err = service.IssueApplicationToken(ctx, installed.Installation.TenantID, installed.ClientID, installed.ClientSecret, []string{"work_items:write"})
 	requireOpenPlatformError(t, err, http.StatusBadRequest, "invalid_scope")
-	issued, err := service.IssueApplicationToken(ctx, installed.ClientID, installed.ClientSecret, []string{"events:read"})
+	issued, err := service.IssueApplicationToken(ctx, installed.Installation.TenantID, installed.ClientID, installed.ClientSecret, []string{"events:read"})
 	mustOpenPlatform(t, err)
 	if issued.TokenType != "Bearer" || issued.Scope != "events:read" || issued.ExpiresIn != 900 {
 		t.Fatal("application token changed its approved scope or TTL")
@@ -227,9 +227,9 @@ func TestApplicationLifecycleAndGrantRevocationOnPostgres(t *testing.T) {
 	requireOpenPlatformError(t, err, http.StatusUnauthorized, "invalid_token")
 	_, err = service.ApplicationIdentity(ctx, bearer)
 	requireOpenPlatformError(t, err, http.StatusUnauthorized, "invalid_token")
-	_, err = service.IssueApplicationToken(ctx, installed.ClientID, installed.ClientSecret, nil)
+	_, err = service.IssueApplicationToken(ctx, installed.Installation.TenantID, installed.ClientID, installed.ClientSecret, nil)
 	requireOpenPlatformError(t, err, http.StatusUnauthorized, "invalid_client")
-	newToken, err := service.IssueApplicationToken(ctx, rotated.ClientID, rotated.ClientSecret, nil)
+	newToken, err := service.IssueApplicationToken(ctx, rotated.Installation.TenantID, rotated.ClientID, rotated.ClientSecret, nil)
 	mustOpenPlatform(t, err)
 
 	mustOpenPlatform(t, service.UninstallApplication(ctx, owner, requestID, installationID))

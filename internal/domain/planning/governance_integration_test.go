@@ -45,7 +45,7 @@ func TestPlanningGovernanceAndWorkTimeOnPostgres(t *testing.T) {
 			t.Fatal(err)
 		}
 		if tenantAdmin {
-			if _, err := conn.ExecContext(ctx, `INSERT INTO tenant_admins (tenant_id, member_id) VALUES ($1, $2)`, tenantID, memberID); err != nil {
+			if _, err := conn.ExecContext(ctx, `INSERT INTO tenant_admins (tenant_id, member_id, role) VALUES ($1, $2, 'owner')`, tenantID, memberID); err != nil {
 				t.Fatal(err)
 			}
 		}

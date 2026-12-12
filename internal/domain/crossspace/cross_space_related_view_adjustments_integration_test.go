@@ -22,7 +22,7 @@ func TestCrossSpaceRelatedViewAttachAdjustmentsOnPostgres(t *testing.T) {
 	crossSpace := world.CrossSpace
 	admin := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID}
 	editor := testworld.Actor{TenantID: admin.TenantID, MemberID: "zhou"}
-	must(t, world.Identity.GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
+	must(t, world.BootstrapTenantAdmin(ctx, admin.TenantID, admin.MemberID))
 	main, err := world.Definition.CreateSpace(ctx, definitionActor(admin), "需求空间")
 	must(t, err)
 	peer, err := world.Definition.CreateSpace(ctx, definitionActor(admin), "交付空间")

@@ -2,6 +2,7 @@ package importexport_test
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"net/http"
@@ -11,11 +12,106 @@ import (
 
 	"ones.local/backend/internal/definitionkit/configmodel"
 	"ones.local/backend/internal/domain/importexport"
+	"ones.local/backend/internal/platform/jobs"
 	"ones.local/backend/internal/platform/schema"
 	"ones.local/backend/internal/testworld"
 	"ones.local/backend/internal/testworld/pgfixture"
 	"ones.local/backend/internal/testworld/projectfixture"
 )
+
+func TestRecordImportCancellationSettlesRetryAndRevokesLiveLeaseOnPostgres(t *testing.T) {
+	ctx := t.Context()
+	db := pgfixture.Open(t, ctx)
+	world := projectfixture.New(db)
+	actor, projects := prepareImportJobProjects(t, ctx, world, 1)
+	tenantID, projectID := actor.TenantID(), projects[0]
+
+	// Fail the worker's actual pending -> running transition. The failure
+	// settlement must commit independently of the rolled-back business batch.
+	_, err := db.ExecContext(ctx, `CREATE FUNCTION fixture_import_start_error() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN RAISE EXCEPTION 'fixture import start failure'; END $$;
+		CREATE TRIGGER fixture_import_start_error BEFORE UPDATE OF status ON record_import_sessions
+		FOR EACH ROW WHEN (NEW.status='running') EXECUTE FUNCTION fixture_import_start_error()`)
+	must(t, err)
+	failImport := func(key string) string {
+		t.Helper()
+		session := queueImportJob(t, ctx, world.ImportExport, actor, projectID, key, "Pending")
+		worked, err := world.ImportExport.RunNextRecordImport(ctx)
+		if !worked || err == nil || !strings.Contains(err.Error(), "fixture import start failure") {
+			t.Fatalf("expected a worker failure, worked=%t err=%v", worked, err)
+		}
+		var retrying bool
+		must(t, db.QueryRowContext(ctx, `SELECT j.attempts=1 AND j.lease_token IS NULL AND j.blocked_at IS NULL
+			AND j.available_at = s.available_at AND j.available_at > s.queued_at
+			FROM background_job_leases j JOIN record_import_sessions s
+			ON (j.queue_kind,j.tenant_id,j.scope_id,j.job_key)=('record_import',s.tenant_id,s.project_id,s.id::text)
+			WHERE (s.tenant_id,s.project_id,s.id)=($1,$2,$3::uuid)`,
+			tenantID, projectID, session.ID).Scan(&retrying))
+		if !retrying {
+			t.Fatal("failed import did not enter unowned retry backoff")
+		}
+		return session.ID
+	}
+	cancelTwice := func(id string) {
+		t.Helper()
+		for range 2 {
+			result, err := world.ImportExport.CancelRecordImport(ctx, actor, projectID, id)
+			must(t, err)
+			if result.Status != importexport.RecordImportStatusCanceled || result.SkippedRows != 1 {
+				t.Fatalf("cancel did not return the settled import: %+v", result)
+			}
+			assertImportLeaseAbsent(t, ctx, db, tenantID, projectID, id)
+		}
+	}
+	retryID := failImport("cancel-retry")
+	cancelTwice(retryID)
+
+	session := queueImportJob(t, ctx, world.ImportExport, actor, projectID, "cancel-active", "Running")
+	store := jobs.NewStore(db, jobs.Policy{})
+	lease, err := store.Claim(ctx, jobs.Key{Queue: "record_import", TenantID: tenantID, ScopeID: projectID, ID: session.ID})
+	must(t, err)
+	if lease == nil {
+		t.Fatal("expected active import lease")
+	}
+	cancelTwice(session.ID)
+	tx, err := db.BeginTx(ctx, nil)
+	must(t, err)
+	defer tx.Rollback()
+	if err := store.Complete(ctx, tx, lease); !errors.Is(err, jobs.ErrLeaseLost) {
+		t.Fatalf("late worker completion after cancellation: %v", err)
+	}
+	must(t, tx.Rollback())
+
+	expiredID := failImport("expire-pending")
+	_, err = db.ExecContext(ctx, `UPDATE record_import_sessions
+		SET created_at=clock_timestamp()-interval '8 days',expires_at=clock_timestamp()-interval '1 second'
+		WHERE (tenant_id,project_id,id)=($1,$2,$3::uuid)`, tenantID, projectID, expiredID)
+	must(t, err)
+	_, err = world.ImportExport.CleanupExpiredRecordImports(ctx)
+	must(t, err)
+	assertImportLeaseAbsent(t, ctx, db, tenantID, projectID, expiredID)
+	for _, id := range []string{retryID, session.ID} {
+		assertImportLeaseAbsent(t, ctx, db, tenantID, projectID, id)
+		var completions int
+		must(t, db.QueryRowContext(ctx, `SELECT count(*) FROM audit_events
+			WHERE (tenant_id,project_id,resource_id,event_type)=($1,$2,$3,'work_item.import_completed')`,
+			tenantID, projectID, id).Scan(&completions))
+		if completions != 1 {
+			t.Fatalf("canceled import %s emitted %d completion events, want 1", id, completions)
+		}
+	}
+}
+
+func assertImportLeaseAbsent(t *testing.T, ctx context.Context, db *sql.DB, tenantID, projectID, id string) {
+	t.Helper()
+	var exists bool
+	must(t, db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM background_job_leases
+		WHERE (queue_kind,tenant_id,scope_id,job_key)=('record_import',$1,$2,$3))`,
+		tenantID, projectID, id).Scan(&exists))
+	if exists {
+		t.Fatalf("settled import %s retained a lease or orphan retry", id)
+	}
+}
 
 func TestRecordImportTimeoutSettlesAfterRollbackAndStopsAtLimitOnPostgres(t *testing.T) {
 	ctx := t.Context()
@@ -129,6 +225,13 @@ func TestRecordImportTimeoutSettlesAfterRollbackAndStopsAtLimitOnPostgres(t *tes
 		atEnd.ErrorCode != "import_retry_exhausted" || atEnd.SkippedRows != 1 || completionEvents != 1 {
 		t.Fatalf("maintenance result %+v, second maintenance=%d, completion events=%d", atEnd, cleaned, completionEvents)
 	}
+	var deadLetter bool
+	must(t, db.QueryRowContext(ctx, `SELECT blocked_at IS NOT NULL AND attempts=10 AND failure_code='record_import_batch_error'
+		FROM background_job_leases WHERE (queue_kind,tenant_id,scope_id,job_key)=('record_import',$1,$2,$3)`,
+		actor.TenantID(), projectID, behindLock.ID).Scan(&deadLetter))
+	if !deadLetter {
+		t.Fatal("maintenance did not preserve the exhausted import's dead letter")
+	}
 }
 
 func TestRecordImportMaintenanceReleasesExpiredAndRecycledRunningSlotsOnPostgres(t *testing.T) {
@@ -154,9 +257,12 @@ func TestRecordImportMaintenanceReleasesExpiredAndRecycledRunningSlotsOnPostgres
 			t.Fatalf("batch rotation failed to yield, import %d is %+v", i, view)
 		}
 	}
-	_, err := db.ExecContext(ctx, `UPDATE record_import_sessions
-		SET created_at=clock_timestamp()-interval '8 days',expires_at=clock_timestamp()-interval '1 second'
-		WHERE (tenant_id,project_id,id)=($1,$2,$3::uuid)`, actor.TenantID(), projects[0], sessions[0].ID)
+	_, err := db.ExecContext(ctx, `WITH expired AS (
+		UPDATE record_import_sessions SET attempts=1,created_at=clock_timestamp()-interval '8 days',expires_at=clock_timestamp()-interval '1 second'
+		WHERE (tenant_id,project_id,id)=($1,$2,$3::uuid) RETURNING tenant_id,project_id,id
+	) INSERT INTO background_job_leases (queue_kind,tenant_id,scope_id,job_key,attempts,available_at)
+		SELECT 'record_import',tenant_id,project_id,id::text,1,clock_timestamp()+interval '1 hour' FROM expired`,
+		actor.TenantID(), projects[0], sessions[0].ID)
 	must(t, err)
 	owner := definitionActorForTest(testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID})
 	lifecycle, err := world.Definition.ProjectLifecycle(ctx, owner, projects[1])
@@ -170,6 +276,7 @@ func TestRecordImportMaintenanceReleasesExpiredAndRecycledRunningSlotsOnPostgres
 	if count != 2 {
 		t.Fatalf("maintenance finalized %d abandoned sessions, want 2", count)
 	}
+	assertImportLeaseAbsent(t, ctx, db, actor.TenantID(), projects[0], sessions[0].ID)
 	for i := range 2 {
 		var state, code string
 		var skipped int
@@ -194,7 +301,7 @@ func TestIncompleteRecordImportLimitsAreScopedAndReleasedOnPostgres(t *testing.T
 	db := pgfixture.Open(t, ctx)
 	world := projectfixture.New(db)
 	owner := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID}
-	must(t, world.Identity.GrantTenantAdmin(ctx, owner.TenantID, owner.MemberID))
+	must(t, world.BootstrapTenantAdmin(ctx, owner.TenantID, owner.MemberID))
 	first := createApplicationImportProject(t, world, owner, "Quota first")
 	second := createApplicationImportProject(t, world, owner, "Quota second")
 	third := createApplicationImportProject(t, world, owner, "Quota third")

@@ -388,14 +388,18 @@ func (s *Service) loadNotificationDeliveryAuthority(ctx context.Context, tx *sql
 func (s *Service) renderNotificationChannelDelivery(ctx context.Context, tx *sql.Tx, job notificationChannelDeliveryLease,
 	data notificationChannelDeliveryData,
 ) (NotificationContent, error) {
+	workItemTemplate, err := s.channels.workItemTemplate(ctx, tx, job.tenantID)
+	if err != nil {
+		return NotificationContent{}, err
+	}
 	if data.renderDigest != nil {
-		return data.renderDigest(notificationkit.MetricDigestBaseURL(s.channels.workItemURL))
+		return data.renderDigest(notificationkit.MetricDigestBaseURL(workItemTemplate))
 	}
 	var template notificationkit.NotificationTemplate
 	if err := json.Unmarshal(data.raw, &template); err != nil {
 		return NotificationContent{}, err
 	}
-	link := notificationkit.WorkItemURL(s.channels.workItemURL, job.projectID, job.recordID)
+	link := notificationkit.WorkItemURL(workItemTemplate, job.projectID, job.recordID)
 	audience, err := authz.NewProjectPublicAudience(job.tenantID, []string{job.projectID})
 	if err != nil {
 		return NotificationContent{}, err

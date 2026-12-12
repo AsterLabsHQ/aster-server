@@ -27,6 +27,7 @@ import (
 )
 
 type World struct {
+	db            *sql.DB
 	Automation    *automation.Service
 	CrossSpace    *crossspace.Service
 	Definition    *definition.Service
@@ -48,6 +49,9 @@ type World struct {
 	WorkItemQuery *queryworkitem.Service
 }
 
+// DB returns the database used by this fixture for HTTP service wiring.
+func (w *World) DB() *sql.DB { return w.db }
+
 func New(conn *sql.DB, workItemOptions ...workitem.Option) *World {
 	tx := platformdb.NewTxManager(conn)
 	crossSpace := api.NewCrossSpaceService(conn)
@@ -57,6 +61,7 @@ func New(conn *sql.DB, workItemOptions ...workitem.Option) *World {
 	workItems := api.NewWorkItemService(tx, hooks, workItemOptions...)
 	planningService := api.NewPlanningService(tx)
 	return &World{
+		db:            conn,
 		Automation:    api.NewAutomationService(conn),
 		CrossSpace:    crossSpace,
 		Definition:    api.NewDefinitionService(tx, identities, hooks),

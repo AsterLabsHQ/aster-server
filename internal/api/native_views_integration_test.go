@@ -56,7 +56,11 @@ func TestPrivateAndSharedSavedViewsOnPostgres(t *testing.T) {
 	if len(adminViews) != 1 || adminViews[0].ID != shared.ID {
 		t.Fatalf("private view leaked to project admin: %+v", adminViews)
 	}
-	_, err = viewsReader.Views(ctx, testworld.Actor{TenantID: "another-tenant", MemberID: viewer.MemberID}, project.ID)
+	foreign, err := repo.Identity.CreateTenant(ctx, identity.CreateTenantInput{
+		Slug: "saved-views-foreign", Name: "Foreign organization", OwnerLogin: "foreign-owner", OwnerName: "Foreign owner",
+	})
+	must(t, err)
+	_, err = viewsReader.Views(ctx, testworld.Actor{TenantID: foreign.TenantID, MemberID: foreign.MemberID}, project.ID)
 	requireViewStatus(t, err, http.StatusNotFound)
 	_, err = repo.Views.UpdateView(ctx, viewFixtureActor(t, admin), project.ID, personal.ID, viewskit.ProjectViewEditInput{ViewInput: personal.ViewInput, Revision: personal.SettingsRevision})
 	requireViewStatus(t, err, http.StatusNotFound)

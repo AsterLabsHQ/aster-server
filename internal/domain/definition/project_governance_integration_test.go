@@ -66,7 +66,7 @@ func TestDefinitionProjectGovernanceOnPostgres(t *testing.T) {
 	db := openDefinitionTestDB(t)
 	ctx := t.Context()
 
-	execDefinition(t, db, `INSERT INTO tenants (id, name) VALUES ('tenant-a', 'Tenant A'), ('tenant-b', 'Tenant B')`)
+	execDefinition(t, db, `INSERT INTO tenants (id, name, slug) VALUES ('tenant-a', 'Tenant A', 'tenant-a'), ('tenant-b', 'Tenant B', 'tenant-b')`)
 	admin := seedDefinitionMember(t, db, "tenant-a", "admin-a")
 	editor := seedDefinitionMember(t, db, "tenant-a", "editor-a")
 	candidate := seedDefinitionMember(t, db, "tenant-a", "cand-a")

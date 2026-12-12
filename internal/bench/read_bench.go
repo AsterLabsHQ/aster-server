@@ -26,6 +26,7 @@ import (
 	domainsearch "ones.local/backend/internal/domain/search"
 	domainworkitem "ones.local/backend/internal/domain/workitem"
 	"ones.local/backend/internal/planningkit"
+	platformconfig "ones.local/backend/internal/platform/config"
 	platformdb "ones.local/backend/internal/platform/db"
 	querymetrics "ones.local/backend/internal/query/metrics"
 	querypanorama "ones.local/backend/internal/query/panorama"
@@ -34,6 +35,8 @@ import (
 	queryviews "ones.local/backend/internal/query/views"
 	queryworkitem "ones.local/backend/internal/query/workitem"
 )
+
+const benchHTTPPrimaryDomain = "bench.integration.test"
 
 // ReadBenchOptions controls `ones bench-run`.
 type ReadBenchOptions struct {
@@ -290,26 +293,33 @@ func runReadBenchOnDB(ctx context.Context, db *sql.DB, dsn string, opts ReadBenc
 		platform := openplatform.NewService(tx)
 		searchSvc := querysearch.NewService(tx)
 		searchWriteSvc := domainsearch.NewService(tx)
+		addresses, err := platformconfig.NewTenantAddresses(platformconfig.SubdomainAddressMode, benchHTTPPrimaryDomain, false)
+		if err != nil {
+			return ReadBenchReport{}, err
+		}
 		if err := api.Register(kratosSrv, api.Config{
-			PlainHTTP:        true,
-			HealthCheck:      tx.Ping,
-			HolidayCalendars: planningSvc,
-			Planning:         api.NewPlanningHTTPService(tx, planningSvc),
-			Identity:         identityService,
-			Definition:       api.NewDefinitionService(tx, identityService, hooks),
-			OpenPlatform:     platform,
-			Views:            viewsSvc,
-			Schedule:         scheduleSvc,
-			Search:           searchSvc,
-			SearchWriter:     searchWriteSvc,
-			Panorama:         panoramaSvc,
-			Metrics:          metricsSvc,
-			WorkItemQuery:    workItemSvc,
-			WorkItem:         workItemDomainSvc,
-			Notifications:    notifications,
-			Review:           api.NewReviewService(tx, workItemDomainSvc),
-			Automation:       api.AutomationHTTPService(api.NewAutomationService(db)),
-			CrossSpace:       api.CrossSpaceHTTPService(api.NewCrossSpaceService(db)),
+			PlainHTTP:          true,
+			TenantAddresses:    addresses,
+			TenantLookup:       identityService,
+			MemberTokenIsHuman: api.NewMemberTokenHumanCheck(db),
+			HealthCheck:        tx.Ping,
+			HolidayCalendars:   planningSvc,
+			Planning:           api.NewPlanningHTTPService(tx, planningSvc),
+			Identity:           identityService,
+			Definition:         api.NewDefinitionService(tx, identityService, hooks),
+			OpenPlatform:       platform,
+			Views:              viewsSvc,
+			Schedule:           scheduleSvc,
+			Search:             searchSvc,
+			SearchWriter:       searchWriteSvc,
+			Panorama:           panoramaSvc,
+			Metrics:            metricsSvc,
+			WorkItemQuery:      workItemSvc,
+			WorkItem:           workItemDomainSvc,
+			Notifications:      notifications,
+			Review:             api.NewReviewService(tx, workItemDomainSvc),
+			Automation:         api.AutomationHTTPService(api.NewAutomationService(db)),
+			CrossSpace:         api.CrossSpaceHTTPService(api.NewCrossSpaceService(db)),
 		}); err != nil {
 			return ReadBenchReport{}, fmt.Errorf("register benchmark HTTP API: %w", err)
 		}
@@ -758,6 +768,7 @@ func buildReadScenarios(m Manifest, p10Query queryworkitem.RecordQueryInput, p10
 			if err != nil {
 				return err
 			}
+			req.Host = m.TenantSlug + "." + benchHTTPPrimaryDomain
 			req.Header.Set("Authorization", "Bearer "+token)
 			resp, err := client.Do(req)
 			if err != nil {

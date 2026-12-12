@@ -96,7 +96,7 @@ func seedViewsWorld(t *testing.T, db *sql.DB, prefix string) *viewsWorld {
 		projectID: prefix + "-project",
 		groupID:   prefix + "-group",
 	}
-	execViews(t, db, `INSERT INTO tenants (id,name) VALUES ($1,$1)`, w.tenantID)
+	execViews(t, db, `INSERT INTO tenants (id,name, slug) VALUES ($1, $1, $1)`, w.tenantID)
 
 	seedMember := func(memberID string) viewskit.Actor {
 		userID, err := platformid.NewString()

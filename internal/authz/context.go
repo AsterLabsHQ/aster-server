@@ -17,21 +17,16 @@ const (
 	tenantContextTarget contextTarget = iota + 1
 	spaceContextTarget
 	projectContextTarget
-	platformContextTarget
 )
 
 // Context binds one permission and its executing subject to a transaction and
-// its platform, tenant, space or project boundary. Live grants and command evidence are evaluated by
+// its tenant, space or project boundary. Live grants and command evidence are evaluated by
 // the operation that uses it.
 type Context struct {
 	tx         *sql.Tx
 	subject    Subject
 	targetID   string
 	permission Permission
-}
-
-func NewPlatformContext(tx *sql.Tx, subject Subject, permissionID string) (Context, error) {
-	return newContext(tx, subject, subject.TenantID(), "", permissionID, platformContextTarget)
 }
 
 func NewTenantContext(tx *sql.Tx, subject Subject, tenantID, permissionID string) (Context, error) {
@@ -48,7 +43,7 @@ func NewProjectContext(tx *sql.Tx, subject Subject, tenantID, projectID, permiss
 
 func newContext(tx *sql.Tx, subject Subject, tenantID, targetID, permissionID string, target contextTarget) (Context, error) {
 	if tx == nil || subject.kind == 0 || subject.tenantID != tenantID ||
-		(target != platformContextTarget && !validScopeID(targetID)) {
+		!validScopeID(targetID) {
 		return Context{}, ErrInvalidContext
 	}
 	permission, ok := PermissionByID(permissionID)

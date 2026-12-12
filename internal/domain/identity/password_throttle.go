@@ -72,9 +72,11 @@ func verifyPasswordHash(ctx context.Context, password, hash string) (bool, error
 		return false, err
 	}
 	defer release()
+	// Resolve the dummy inside the gate for either path so initialization
+	// does not add work only to the first unknown or locked account.
+	dummy := dummyPasswordHash()
 	if hash == "" {
-		// Resolve the dummy only after acquiring a slot, including on first use.
-		_, err := argon2id.ComparePasswordAndHash(password, dummyPasswordHash())
+		_, err := argon2id.ComparePasswordAndHash(password, dummy)
 		return false, err
 	}
 	return argon2id.ComparePasswordAndHash(password, hash)

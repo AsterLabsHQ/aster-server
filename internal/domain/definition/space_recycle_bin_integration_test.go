@@ -25,7 +25,7 @@ func TestSpaceRecycleBinOnPostgres(t *testing.T) {
 	tenantAdmin := testworld.Actor{TenantID: owner.TenantID, MemberID: "lin", RequestID: "space-restore-audit"}
 	viewer := testworld.Actor{TenantID: owner.TenantID, MemberID: "zhou"}
 	foreign := foreignDefinitionAdmin(t, repo)
-	must(t, repo.Identity.GrantTenantAdmin(ctx, owner.TenantID, tenantAdmin.MemberID))
+	must(t, repo.BootstrapTenantAdmin(ctx, owner.TenantID, tenantAdmin.MemberID))
 	project, err := createDefinitionProject(ctx, repo, owner, configmodel.CreateProjectInput{Name: "空间回收待验证", TemplateID: "software"})
 	must(t, err)
 	spaceID := project.SpaceID

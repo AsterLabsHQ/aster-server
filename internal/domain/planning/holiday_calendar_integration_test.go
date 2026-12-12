@@ -19,6 +19,7 @@ import (
 	"ones.local/backend/internal/platform/errs"
 	platformid "ones.local/backend/internal/platform/id"
 	platformschema "ones.local/backend/internal/platform/schema"
+	"ones.local/backend/internal/testworld/identityfixture"
 )
 
 func openPlanningTestDB(t *testing.T, ctx context.Context) *sql.DB {
@@ -97,12 +98,12 @@ func TestHolidayCalendarMigrationContractCRUDRBACAndSnapshotOnPostgres(t *testin
 		t.Fatalf("initial migration with seed failed: %v", err)
 	}
 
-	// Seed tenant, ordinary member, tenant admin, and platform admin directly in isolated schema.
+	// Seed tenant readers in the isolated schema. Platform administration uses its actual account entry points.
 	tenantID := "tenant-plan"
 	if _, err := conn.ExecContext(ctx, `INSERT INTO tenants (id, slug, name) VALUES ($1, $1, 'Planning Tenant')`, tenantID); err != nil {
 		t.Fatal(err)
 	}
-	createMember := func(memberID string, tenantAdmin, platformAdmin bool) authz.Subject {
+	createMember := func(memberID string, tenantAdmin bool) authz.Subject {
 		t.Helper()
 		userID, err := platformid.NewString()
 		if err != nil {
@@ -115,12 +116,7 @@ func TestHolidayCalendarMigrationContractCRUDRBACAndSnapshotOnPostgres(t *testin
 			t.Fatal(err)
 		}
 		if tenantAdmin {
-			if _, err := conn.ExecContext(ctx, `INSERT INTO tenant_admins (tenant_id, member_id) VALUES ($1, $2)`, tenantID, memberID); err != nil {
-				t.Fatal(err)
-			}
-		}
-		if platformAdmin {
-			if _, err := conn.ExecContext(ctx, `INSERT INTO platform_admins (user_id) VALUES ($1::uuid)`, userID); err != nil {
+			if _, err := conn.ExecContext(ctx, `INSERT INTO tenant_admins (tenant_id, member_id, role) VALUES ($1, $2, 'owner')`, tenantID, memberID); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -131,9 +127,8 @@ func TestHolidayCalendarMigrationContractCRUDRBACAndSnapshotOnPostgres(t *testin
 		return sub
 	}
 
-	ordinary := createMember("member-ordinary", false, false)
-	tenantAdmin := createMember("member-tenant-admin", true, false)
-	platformAdmin := createMember("member-platform-admin", false, true)
+	ordinary := createMember("member-ordinary", false)
+	tenantAdmin := createMember("member-tenant-admin", true)
 	installation, err := authz.NewInstallationSubject(tenantID, "app-1", "inst-1")
 	if err != nil {
 		t.Fatal(err)
@@ -141,11 +136,48 @@ func TestHolidayCalendarMigrationContractCRUDRBACAndSnapshotOnPostgres(t *testin
 
 	txMgr := platformdb.NewTxManager(conn)
 	svc := planning.NewHolidayCalendarService(txMgr)
+	identities := identityfixture.New(conn)
+	platformAdmin, err := identities.CreatePlatformAdmin(ctx, "holiday-calendar-platform@example.test", "Calendar administrator")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const password = "calendar administrator test password"
+	platformSession, err := identities.CompleteAccountPasswordSetup(ctx, platformAdmin.Setup.Token, password)
+	if err != nil {
+		t.Fatal(err)
+	}
+	authorize := func(token string) planning.HolidayCalendarAuthority {
+		return func(ctx context.Context, tx *sql.Tx) (uuid.UUID, error) {
+			return identities.RequirePlatformAdminSessionTx(ctx, tx, token)
+		}
+	}
+	platformWrite := authorize(platformSession.Token)
+
+	var ordinaryID uuid.UUID
+	if err := conn.QueryRowContext(ctx, `SELECT user_id FROM tenant_members WHERE (tenant_id,id)=($1,$2)`,
+		tenantID, ordinary.MemberID()).Scan(&ordinaryID); err != nil {
+		t.Fatal(err)
+	}
+	const ordinaryContact = "holiday-calendar-ordinary@example.test"
+	if err := identities.SetAccountContact(ctx, ordinaryID, "email", ordinaryContact); err != nil {
+		t.Fatal(err)
+	}
+	ordinarySetup, err := identities.OperatorPersonalPasswordSetup(ctx, "email", ordinaryContact)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ordinarySession, err := identities.CompleteAccountPasswordSetup(ctx, ordinarySetup.Token, password)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	// Built-in calendars are readable by ordinary tenant members; installations are denied.
 	summaries, err := svc.ListHolidayCalendars(ctx, ordinary)
 	if err != nil || len(summaries) < 2 {
 		t.Fatalf("ListHolidayCalendars = (%+v, %v)", summaries, err)
+	}
+	if _, err := svc.ListHolidayCalendars(ctx, tenantAdmin); err != nil {
+		t.Fatal(err)
 	}
 	_, err = svc.ListHolidayCalendars(ctx, installation)
 	requireDomainError(t, err, http.StatusForbidden, errs.CodeApplicationOperationDenied)
@@ -159,7 +191,7 @@ func TestHolidayCalendarMigrationContractCRUDRBACAndSnapshotOnPostgres(t *testin
 	sample := planning.ReplaceHolidayCalendarInput{Days: []planning.HolidayCalendarDay{
 		{Date: "2028-01-01", Working: false, Name: "元旦"},
 	}}
-	for _, denied := range []authz.Subject{ordinary, tenantAdmin, installation} {
+	for _, denied := range []planning.HolidayCalendarAuthority{nil, authorize(ordinarySession.Token)} {
 		_, err = svc.ReplaceHolidayCalendar(ctx, denied, "US", 2028, sample)
 		requireDomainError(t, err, http.StatusForbidden, errs.CodePlatformAdminRequired)
 		err = svc.DeleteHolidayCalendar(ctx, denied, "CN", 2026)
@@ -167,14 +199,14 @@ func TestHolidayCalendarMigrationContractCRUDRBACAndSnapshotOnPostgres(t *testin
 	}
 
 	// Platform admin can create, replace (bumping revision), and delete; CLI operator import works too.
-	created, err := svc.ReplaceHolidayCalendar(ctx, platformAdmin, "US", 2026, planning.ReplaceHolidayCalendarInput{Days: []planning.HolidayCalendarDay{
+	created, err := svc.ReplaceHolidayCalendar(ctx, platformWrite, "US", 2026, planning.ReplaceHolidayCalendarInput{Days: []planning.HolidayCalendarDay{
 		{Date: "2026-07-04", Working: false, Name: "Independence Day"},
 		{Date: "2026-01-01", Working: false, Name: "New Year's Day"},
 	}})
 	if err != nil || created.Revision != 1 || len(created.Days) != 2 || created.Days[0].Date != "2026-01-01" {
 		t.Fatalf("ReplaceHolidayCalendar create = (%+v, %v)", created, err)
 	}
-	replaced, err := svc.ReplaceHolidayCalendar(ctx, platformAdmin, "US", 2026, planning.ReplaceHolidayCalendarInput{Days: []planning.HolidayCalendarDay{
+	replaced, err := svc.ReplaceHolidayCalendar(ctx, platformWrite, "US", 2026, planning.ReplaceHolidayCalendarInput{Days: []planning.HolidayCalendarDay{
 		{Date: "2026-01-01", Working: false, Name: "New Year's Day"},
 	}})
 	if err != nil || replaced.Revision != 2 || len(replaced.Days) != 1 {
@@ -212,7 +244,7 @@ func TestHolidayCalendarMigrationContractCRUDRBACAndSnapshotOnPostgres(t *testin
 			t.Fatalf("snapshot lookup missing Christmas Day: %+v %t", entry, ok)
 		}
 		// Delete US 2026 in a concurrent committed transaction; active repeatable-read snapshot must NOT see deletion.
-		if err := svc.DeleteHolidayCalendar(ctx, platformAdmin, "US", 2026); err != nil {
+		if err := svc.DeleteHolidayCalendar(ctx, platformWrite, "US", 2026); err != nil {
 			return err
 		}
 		after, err := planning.LoadRegionalHolidayLookupTx(ctx, tx, "US")
@@ -228,6 +260,6 @@ func TestHolidayCalendarMigrationContractCRUDRBACAndSnapshotOnPostgres(t *testin
 	}
 
 	// Deleting already-deleted US 2026 returns 404 holiday_calendar_not_found.
-	err = svc.DeleteHolidayCalendar(ctx, platformAdmin, "US", 2026)
+	err = svc.DeleteHolidayCalendar(ctx, platformWrite, "US", 2026)
 	requireDomainError(t, err, http.StatusNotFound, errs.CodeHolidayCalendarNotFound)
 }

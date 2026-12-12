@@ -117,7 +117,7 @@ func TestProjectHierarchyTreesRequireAllRuntimeDependenciesVisibleOnPostgres(t *
 	repo := projectfixture.New(pgfixture.Open(t, ctx))
 	admin := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID}
 	reader := testworld.Actor{TenantID: admin.TenantID, MemberID: "zhou"}
-	must(t, repo.Identity.GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
+	must(t, repo.BootstrapTenantAdmin(ctx, admin.TenantID, admin.MemberID))
 	group, err := repo.Identity.CreateTenantPermissionGroup(ctx, testSubject(admin), admin.RequestID, identityfixture.CreateTenantPermissionGroupInput{
 		Name: "受保护的层级树类型", MemberIDs: []string{admin.MemberID},
 	})

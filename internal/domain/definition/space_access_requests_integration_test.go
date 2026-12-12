@@ -244,7 +244,7 @@ func TestSpaceAccessDecisionConcurrencyOnPostgres(t *testing.T) {
 	reviewer := testworld.Actor{TenantID: owner.TenantID, MemberID: "chen"}
 	applicant := testworld.Actor{TenantID: owner.TenantID, MemberID: "lin"}
 	promoted := testworld.Actor{TenantID: owner.TenantID, MemberID: "zhou"}
-	must(t, repo.Identity.GrantTenantAdmin(ctx, owner.TenantID, owner.MemberID))
+	must(t, repo.BootstrapTenantAdmin(ctx, owner.TenantID, owner.MemberID))
 	space, err := repo.Definition.CreateSpace(ctx, definitionActorForTest(owner), "并发审批空间")
 	must(t, err)
 	_, err = repo.Definition.SetSpaceMember(ctx, definitionActorForTest(owner), space.ID, reviewer.MemberID, "member")

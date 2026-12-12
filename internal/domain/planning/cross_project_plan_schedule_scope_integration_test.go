@@ -115,7 +115,7 @@ func TestCrossProjectPlanScheduleScopeOnPostgres(t *testing.T) {
 	requireDomainError(t, err, http.StatusForbidden, "application_operation_forbidden")
 
 	limited := testworld.Actor{TenantID: admin.TenantID, MemberID: "chen"}
-	must(t, repo.Identity.GrantTenantAdmin(ctx, admin.TenantID, limited.MemberID))
+	must(t, repo.BootstrapTenantAdmin(ctx, admin.TenantID, limited.MemberID))
 	for _, project := range []definitionkit.Project{source, target} {
 		_, err = repo.Definition.SetProjectMember(ctx, definitionActorForTest(admin), project.ID, limited.MemberID, "admin")
 		must(t, err)

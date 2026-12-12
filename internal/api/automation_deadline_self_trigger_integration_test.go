@@ -25,7 +25,7 @@ func TestDeadlineAndRecurringAutomationDoNotSelfTriggerOnCreatedItemsOnPostgres(
 	db := pgfixture.Open(t, ctx)
 	world := projectfixture.New(db)
 	admin := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID}
-	must(t, world.Identity.GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
+	must(t, world.BootstrapTenantAdmin(ctx, admin.TenantID, admin.MemberID))
 
 	space, err := world.Definition.CreateSpace(ctx, definitionActorForAPITest(t, admin), "定时防自触发空间")
 	must(t, err)

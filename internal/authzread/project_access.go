@@ -40,7 +40,7 @@ func NewFieldPolicyCache() *FieldPolicyCache {
 }
 
 // ProjectRoleAccess verifies active project membership for subject in projectID,
-// optionally acquiring FOR UPDATE OF p, m and re-verifying liveness post-lock.
+// optionally acquiring FOR UPDATE OF p, m and rechecking the writer post-lock.
 func ProjectRoleAccess(ctx context.Context, tx *sql.Tx, subject authz.Subject, projectID string, lock bool) (int64, string, error) {
 	if lock {
 		return projectRoleAccess(ctx, tx, subject, projectID, projectRoleExclusive)
@@ -48,9 +48,15 @@ func ProjectRoleAccess(ctx context.Context, tx *sql.Tx, subject authz.Subject, p
 	return projectRoleAccess(ctx, tx, subject, projectID, projectRoleRead)
 }
 
-// ShareProjectRoleAccess holds project and membership facts until a record write commits.
+// ShareProjectRoleAccess verifies the writer under shared project and membership locks.
 func ShareProjectRoleAccess(ctx context.Context, tx *sql.Tx, subject authz.Subject, projectID string) (int64, string, error) {
 	return projectRoleAccess(ctx, tx, subject, projectID, projectRoleShared)
+}
+
+// ShareProjectParticipantRoleAccess pins a command target (such as a new
+// follower). The target need not be able to issue the command themselves.
+func ShareProjectParticipantRoleAccess(ctx context.Context, tx *sql.Tx, participant authz.Subject, projectID string) (int64, string, error) {
+	return projectRoleAccess(ctx, tx, participant, projectID, projectRoleParticipant)
 }
 
 // ShareMemberIdentities pins members and their account bindings before project authorization is checked.
@@ -73,11 +79,15 @@ const (
 	projectRoleRead projectRoleLock = iota
 	projectRoleExclusive
 	projectRoleShared
+	projectRoleParticipant
 )
 
 func projectRoleAccess(ctx context.Context, tx *sql.Tx, subject authz.Subject, projectID string, mode projectRoleLock) (int64, string, error) {
 	if subject.Kind() == authz.Installation {
 		return 0, "", errs.Forbidden("application_operation_forbidden", "应用身份不能执行此操作")
+	}
+	if subject.Kind() != authz.Member {
+		return 0, "", authz.ErrSubjectNotAllowed
 	}
 	var revision int64
 	var role string
@@ -85,30 +95,47 @@ func projectRoleAccess(ctx context.Context, tx *sql.Tx, subject authz.Subject, p
 	switch mode {
 	case projectRoleExclusive:
 		row = tx.QueryRowContext(ctx, authzsql.ProjectRoleAccessLockSQL, subject.TenantID(), subject.MemberID(), projectID)
-	case projectRoleShared:
+	case projectRoleShared, projectRoleParticipant:
 		row = tx.QueryRowContext(ctx, authzsql.ProjectRoleAccessShareSQL, subject.TenantID(), subject.MemberID(), projectID)
 	default:
 		row = tx.QueryRowContext(ctx, authzsql.ProjectRoleAccessReadSQL, subject.TenantID(), subject.MemberID(), projectID)
 	}
 	err := row.Scan(&revision, &role)
 	if err == nil && mode != projectRoleRead {
-		var active bool
-		err = tx.QueryRowContext(ctx, authzsql.ProjectScopeAndMemberActiveSQL,
-			subject.TenantID(), subject.MemberID(), projectID).Scan(&active)
-		if err == nil && !active {
-			err = sql.ErrNoRows
-		}
+		err = recheckLockedProjectMember(ctx, tx, subject, projectID, mode != projectRoleParticipant)
 	}
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, "", errs.NotFound("project_not_found", "项目不存在或无法访问")
 	}
-	return revision, role, err
+	if err != nil {
+		return 0, "", err
+	}
+	return revision, role, nil
+}
+
+func recheckLockedProjectMember(ctx context.Context, tx *sql.Tx, subject authz.Subject, projectID string, writer bool) error {
+	var active, human bool
+	err := tx.QueryRowContext(ctx, authzsql.ProjectScopeAndMemberActiveSQL+", "+activeHumanMemberSQL,
+		subject.TenantID(), subject.MemberID(), projectID).Scan(&active, &human)
+	if err != nil {
+		return err
+	}
+	if !active {
+		return sql.ErrNoRows
+	}
+	if writer && !human {
+		return errs.Forbidden("agent_token_read_only", "智能体成员令牌仅可用于获准的读取操作")
+	}
+	return nil
 }
 
 // ProjectRoleAccessWithProject verifies active project membership and returns the Project summary.
 func ProjectRoleAccessWithProject(ctx context.Context, tx *sql.Tx, subject authz.Subject, projectID string, lock bool) (definitionkit.Project, int64, string, error) {
 	if subject.Kind() == authz.Installation {
 		return definitionkit.Project{}, 0, "", errs.Forbidden("application_operation_forbidden", "应用身份不能执行此操作")
+	}
+	if subject.Kind() != authz.Member {
+		return definitionkit.Project{}, 0, "", authz.ErrSubjectNotAllowed
 	}
 	var project definitionkit.Project
 	var templateID sql.NullString
@@ -126,12 +153,7 @@ func ProjectRoleAccessWithProject(ctx context.Context, tx *sql.Tx, subject authz
 		&revision, &role,
 	)
 	if err == nil && lock {
-		var active bool
-		err = tx.QueryRowContext(ctx, authzsql.ProjectScopeAndMemberActiveSQL,
-			subject.TenantID(), subject.MemberID(), projectID).Scan(&active)
-		if err == nil && !active {
-			err = sql.ErrNoRows
-		}
+		err = recheckLockedProjectMember(ctx, tx, subject, projectID, true)
 	}
 	if errors.Is(err, sql.ErrNoRows) {
 		return definitionkit.Project{}, 0, "", errs.NotFound("project_not_found", "项目不存在或无法访问")
@@ -166,7 +188,7 @@ func RequireConfigAdmin(ctx context.Context, tx *sql.Tx, subject authz.Subject, 
 // ActivePermissionGroupIDs returns the sorted active permission group IDs for memberID
 // allowed within projectID or spaceID.
 func ActivePermissionGroupIDs(ctx context.Context, tx *sql.Tx, subject authz.Subject, projectID, spaceID string) ([]string, error) {
-	if subject.Kind() == authz.Installation || subject.MemberID() == "" {
+	if subject.Kind() != authz.Member {
 		return nil, nil
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT permission_group.id FROM tenant_permission_groups permission_group
@@ -190,7 +212,7 @@ func ActivePermissionGroupIDs(ctx context.Context, tx *sql.Tx, subject authz.Sub
 // MatchesPermissionGroup checks whether subject belongs to at least one active group in ids,
 // optionally acquiring FOR SHARE OF g before re-checking membership.
 func MatchesPermissionGroup(ctx context.Context, tx *sql.Tx, subject authz.Subject, projectID, spaceID string, ids []string, lock bool) (bool, error) {
-	if subject.Kind() == authz.Installation || subject.MemberID() == "" || len(ids) == 0 {
+	if subject.Kind() != authz.Member || len(ids) == 0 {
 		return false, nil
 	}
 	const matchGroups = ` FROM tenant_permission_groups g

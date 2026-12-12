@@ -37,8 +37,8 @@ type testViewsIdentity struct {
 	actor testworld.Actor
 }
 
-func (s testViewsIdentity) ResolveMemberAccessToken(_ context.Context, token string) (authz.Subject, error) {
-	if token == testViewsMemberToken && !s.actor.IsApplication() {
+func (s testViewsIdentity) ResolveMemberAccessToken(_ context.Context, tenantID, token string) (authz.Subject, error) {
+	if token == testViewsMemberToken && tenantID == s.actor.TenantID && !s.actor.IsApplication() {
 		return s.actor.AuthorizationSubject()
 	}
 	return authz.Subject{}, &errs.Error{Code: "unauthenticated", Status: http.StatusUnauthorized}
@@ -70,7 +70,7 @@ func newTestViewsReader(t *testing.T, db *sql.DB, repo *projectfixture.World) te
 
 func (r testViewsReader) do(ctx context.Context, actor testworld.Actor, method, path string, body any) (*httptest.ResponseRecorder, error) {
 	srv := kratoshttp.NewServer()
-	if err := api.Register(srv, api.Config{
+	if err := api.Register(srv, tenantHTTPConfig(r.db, api.Config{
 		PlainHTTP:    true,
 		Identity:     testViewsIdentity{Service: r.repo.Identity, actor: actor},
 		OpenPlatform: testViewsOpenPlatform{Service: r.repo.OpenPlatform, actor: actor},
@@ -79,7 +79,7 @@ func (r testViewsReader) do(ctx context.Context, actor testworld.Actor, method, 
 		Schedule:     api.NewScheduleReader(r.db),
 		Panorama:     api.NewPanoramaReader(r.db),
 		Metrics:      api.NewMetricsReader(r.db),
-	}); err != nil {
+	}, r.repo.Identity)); err != nil {
 		return nil, err
 	}
 	var payload []byte
@@ -91,6 +91,11 @@ func (r testViewsReader) do(ctx context.Context, actor testworld.Actor, method, 
 		}
 	}
 	req := httptest.NewRequestWithContext(ctx, method, path, bytes.NewReader(payload))
+	host, err := orgHostForFixture(ctx, r.repo.Identity, actor.TenantID)
+	if err != nil {
+		return nil, err
+	}
+	req.Host = host
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}

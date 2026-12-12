@@ -13,6 +13,7 @@ import (
 	"ones.local/backend/internal/platform/errs"
 	"ones.local/backend/internal/platform/schema"
 	"ones.local/backend/internal/testworld"
+	"ones.local/backend/internal/testworld/identityfixture"
 	"ones.local/backend/internal/testworld/pgfixture"
 )
 
@@ -64,7 +65,7 @@ func TestApplicationProjectGrantWritesSerializeActorAuthorityOnPostgres(t *testi
 				})
 				must(t, err)
 				actor := testworld.Actor{TenantID: owner.TenantID, MemberID: member.ID}
-				must(t, identities.GrantTenantAdmin(ctx, actor.TenantID, actor.MemberID))
+				must(t, identityfixture.BootstrapTenantAdmin(ctx, db, actor.TenantID, actor.MemberID))
 				space, err := definitions.CreateSpace(ctx, definitionActorForAPITest(t, owner), name)
 				must(t, err)
 				project, err := definitions.CreateProject(ctx, definitionActorForAPITest(t, owner), configmodel.CreateProjectInput{Name: name, SpaceID: space.ID})

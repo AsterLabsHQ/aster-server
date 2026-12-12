@@ -22,8 +22,8 @@ func TestAddReviewElementRequiresCompleteAuthorityBeforeHiddenBindingOnPostgres(
 	assignee := testworld.Actor{TenantID: admin.TenantID, MemberID: "chen"}
 	projectAdmin := testworld.Actor{TenantID: admin.TenantID, MemberID: "lin"}
 	tenantAdmin := testworld.Actor{TenantID: admin.TenantID, MemberID: "zhou"}
-	must(t, repo.Identity.GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
-	must(t, repo.Identity.GrantTenantAdmin(ctx, admin.TenantID, tenantAdmin.MemberID))
+	must(t, repo.BootstrapTenantAdmin(ctx, admin.TenantID, admin.MemberID))
+	must(t, repo.BootstrapTenantAdmin(ctx, admin.TenantID, tenantAdmin.MemberID))
 
 	project, err := createAPITestProjectInOwnSpace(t, repo, admin, configmodel.CreateProjectInput{Name: "Manual review elements"})
 	must(t, err)

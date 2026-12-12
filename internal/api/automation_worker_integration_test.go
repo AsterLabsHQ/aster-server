@@ -31,7 +31,7 @@ func TestAutomationWorkerOnPostgres(t *testing.T) {
 	})
 	project, err := projectfixture.CreateConfiguredProject(ctx, world.Definition, definitionActorForAPITest(t, admin), configmodel.CreateProjectInput{Name: "自动化运行", SpaceID: space.ID}, draft)
 	must(t, err)
-	must(t, world.Identity.GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
+	must(t, world.BootstrapTenantAdmin(ctx, admin.TenantID, admin.MemberID))
 	scopes := []string{"events:read", "work_items:read", "work_items:write"}
 	app, err := world.OpenPlatform.CreateApplication(ctx, identityTestSubject(t, admin), admin.RequestID, openplatformfixture.CreateApplicationInput{Name: "执行身份", Visibility: "private", Scopes: scopes})
 	must(t, err)

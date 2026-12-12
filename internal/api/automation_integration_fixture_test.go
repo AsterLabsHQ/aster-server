@@ -22,7 +22,7 @@ func installAutomationApp(t *testing.T, world *projectfixture.World, owner testw
 ) openplatformfixture.ApplicationInstallationCredential {
 	t.Helper()
 	ctx, subject := t.Context(), identityTestSubject(t, owner)
-	must(t, world.Identity.GrantTenantAdmin(ctx, owner.TenantID, owner.MemberID))
+	must(t, world.BootstrapTenantAdmin(ctx, owner.TenantID, owner.MemberID))
 	app, err := world.OpenPlatform.CreateApplication(ctx, subject, owner.RequestID, openplatformfixture.CreateApplicationInput{Name: name, Visibility: "private", Scopes: scopes})
 	must(t, err)
 	credential, err := world.OpenPlatform.InstallApplication(ctx, subject, owner.RequestID, openplatformfixture.InstallApplicationInput{ApplicationID: app.ID, Scopes: scopes})

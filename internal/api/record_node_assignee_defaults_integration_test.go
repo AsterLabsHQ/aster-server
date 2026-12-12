@@ -162,7 +162,7 @@ func TestRecordNodeAssigneeDefaultsOnPostgres(t *testing.T) {
 	}
 	assertRoster(child.Items[0].ID, "intake", owner.MemberID)
 	assertRoster(child.Items[0].ID, "verify", "zhou")
-	must(t, world.Identity.GrantTenantAdmin(ctx, owner.TenantID, owner.MemberID))
+	must(t, world.BootstrapTenantAdmin(ctx, owner.TenantID, owner.MemberID))
 	installation := installLinkTestApplication(t, world, owner, project, "节点默认执行者", "editor",
 		[]string{openplatform.ApplicationScopeEventsRead, openplatform.ApplicationScopeWorkItemsRead, openplatform.ApplicationScopeWorkItemsWrite})
 	_, err = world.Automation.PutAutomationRule(ctx, automationActorForAPITest(t, owner), project.ID, "spawn-delivery", automationkit.AutomationRuleInput{

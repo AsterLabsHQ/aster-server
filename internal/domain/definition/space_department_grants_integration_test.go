@@ -30,8 +30,8 @@ func TestSpaceDepartmentGrantsOnPostgres(t *testing.T) {
 	admin := testworld.Actor{TenantID: owner.TenantID, MemberID: "zhou", RequestID: "inherited-admin"}
 	member := testworld.Actor{TenantID: owner.TenantID, MemberID: "chen"}
 	foreign := permissionGroupFixture(t, repo, owner)
-	must(t, repo.Identity.GrantTenantAdmin(ctx, owner.TenantID, owner.MemberID))
-	must(t, repo.Identity.GrantTenantAdmin(ctx, foreign.TenantID, foreign.MemberID))
+	must(t, repo.BootstrapTenantAdmin(ctx, owner.TenantID, owner.MemberID))
+	must(t, repo.BootstrapTenantAdmin(ctx, foreign.TenantID, foreign.MemberID))
 	definitions := []identityfixture.OrganizationDepartmentInput{
 		{Key: "leadership", Name: "制作管理", Active: true, MemberIDs: []string{}},
 		{Key: "leadership-west", Name: "西区制作管理", ParentKey: "leadership", Active: true, MemberIDs: []string{admin.MemberID}},
@@ -239,7 +239,7 @@ func TestSpaceDepartmentAdminWriteRechecksRoleAfterLockOnPostgres(t *testing.T) 
 	defer cancel()
 	owner := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID}
 	admin := testworld.Actor{TenantID: owner.TenantID, MemberID: "zhou"}
-	must(t, repo.Identity.GrantTenantAdmin(ctx, owner.TenantID, owner.MemberID))
+	must(t, repo.BootstrapTenantAdmin(ctx, owner.TenantID, owner.MemberID))
 	directory, err := repo.Identity.ReplaceOrganizationDirectory(ctx, testSubject(owner), owner.RequestID, identityfixture.OrganizationDirectoryInput{
 		Departments: []identityfixture.OrganizationDepartmentInput{{Key: "leadership", Name: "管理团队", Active: true, MemberIDs: []string{admin.MemberID}}},
 	})

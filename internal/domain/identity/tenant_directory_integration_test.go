@@ -12,6 +12,7 @@ import (
 	"ones.local/backend/internal/authz"
 	"ones.local/backend/internal/domain/identity"
 	platformdb "ones.local/backend/internal/platform/db"
+	"ones.local/backend/internal/testworld/identityfixture"
 )
 
 func TestIdentityTenantDirectoryOnPostgres(t *testing.T) {
@@ -20,12 +21,12 @@ func TestIdentityTenantDirectoryOnPostgres(t *testing.T) {
 	db := openIdentityTestDB(t, ctx)
 	svc := identity.NewService(platformdb.NewTxManager(db))
 
-	input := identity.CreateTenantInput{Slug: "test-directory", Name: "Directory tenant", AdminLogin: "owner@example.test", AdminName: "Owner"}
+	input := identity.CreateTenantInput{Slug: "test-directory", Name: "Directory tenant", OwnerLogin: "directory-owner", OwnerName: "Owner"}
 	tenant, err := svc.CreateTenant(ctx, input)
 	mustIdentity(t, err)
 	_, err = svc.CreateTenant(ctx, input)
 	requireIdentityError(t, err, http.StatusConflict, "tenant_slug_taken")
-	admin, err := authz.NewMemberSubject(tenant.TenantID, tenant.Setup.MemberID)
+	admin, err := authz.NewMemberSubject(tenant.TenantID, tenant.MemberID)
 	mustIdentity(t, err)
 
 	profile, err := svc.TenantProfile(ctx, admin)
@@ -34,10 +35,10 @@ func TestIdentityTenantDirectoryOnPostgres(t *testing.T) {
 		t.Fatalf("incorrect tenant profile: %+v", profile)
 	}
 	_, err = svc.SetTenantMemberActive(ctx, admin, "same-tenant", admin.MemberID(), false)
-	requireIdentityError(t, err, http.StatusConflict, "last_tenant_admin")
+	requireIdentityError(t, err, http.StatusConflict, "last_tenant_owner")
 
 	member, err := svc.CreateTenantMember(ctx, admin, "create-member", identity.CreateTenantMemberInput{
-		Kind: identity.MemberKindHuman, Name: "Member", Login: "member@example.test",
+		Kind: identity.MemberKindHuman, Name: "Member", Login: "directory-member",
 	})
 	mustIdentity(t, err)
 	members, err := svc.TenantMembers(ctx, admin)
@@ -46,12 +47,12 @@ func TestIdentityTenantDirectoryOnPostgres(t *testing.T) {
 		t.Fatal("new member is missing from the tenant directory")
 	}
 
-	// The spare tenant administrator has an active membership but a suspended account.
-	execIdentity(t, ctx, db, `INSERT INTO tenant_admins (tenant_id,member_id) VALUES ($1,$2)`, tenant.TenantID, member.ID)
+	// The spare tenant owner has an active membership but a suspended account.
+	execIdentity(t, ctx, db, `INSERT INTO tenant_admins (tenant_id,member_id,role) VALUES ($1,$2,'owner')`, tenant.TenantID, member.ID)
 	execIdentity(t, ctx, db, `UPDATE users SET status='suspended',suspended_at=clock_timestamp()
 		WHERE id=(SELECT user_id FROM tenant_members WHERE (tenant_id,id)=($1,$2))`, tenant.TenantID, member.ID)
 	_, err = svc.SetTenantMemberActive(ctx, admin, "suspended-alternative", admin.MemberID(), false)
-	requireIdentityError(t, err, http.StatusConflict, "last_tenant_admin")
+	requireIdentityError(t, err, http.StatusConflict, "last_tenant_owner")
 	execIdentity(t, ctx, db, `DELETE FROM tenant_admins WHERE (tenant_id,member_id)=($1,$2)`, tenant.TenantID, member.ID)
 	execIdentity(t, ctx, db, `UPDATE users SET status='active',suspended_at=NULL
 		WHERE id=(SELECT user_id FROM tenant_members WHERE (tenant_id,id)=($1,$2))`, tenant.TenantID, member.ID)
@@ -82,18 +83,18 @@ func TestIdentityTenantDirectoryOnPostgres(t *testing.T) {
 	if action != "profile_updated" || auditActor != admin.MemberID() {
 		t.Fatalf("incorrect member audit provenance: %q by %q", action, auditActor)
 	}
-	mustIdentity(t, svc.GrantTenantAdmin(ctx, tenant.TenantID, member.ID))
+	mustIdentity(t, identityfixture.BootstrapTenantAdmin(ctx, db, tenant.TenantID, member.ID))
 	updated, err = svc.TenantMember(ctx, memberSubject, member.ID)
 	mustIdentity(t, err)
 	if !updated.TenantAdmin {
-		t.Fatal("operator grant did not authorize the new administrator")
+		t.Fatal("fixture grant did not authorize the new administrator")
 	}
 
 	recovery, err := svc.OperatorPasswordSetup(ctx, tenant.TenantID, admin.MemberID())
 	mustIdentity(t, err)
-	_, err = svc.PasswordSetupInvitation(ctx, tenant.Setup.Token)
+	_, err = svc.MemberPasswordSetup(ctx, tenant.TenantID, tenant.Setup.Token)
 	requireIdentityError(t, err, http.StatusNotFound, "invalid_password_setup")
-	_, err = svc.PasswordSetupInvitation(ctx, recovery.Token)
+	_, err = svc.MemberPasswordSetup(ctx, tenant.TenantID, recovery.Token)
 	mustIdentity(t, err)
 }
 
@@ -104,15 +105,17 @@ func TestIdentityTenantMemberDeactivationOnPostgres(t *testing.T) {
 	txManager := platformdb.NewTxManager(db)
 	plain := identity.NewService(txManager)
 
-	const tenantID, memberID, spaceID = "deactivation", "member", "deactivation-space"
+	const tenantID, spaceID = "deactivation", "deactivation-space"
 	seedIdentityTenant(t, ctx, db, tenantID)
 	admin := seedIdentityMember(t, ctx, db, tenantID, "administrator", true)
-	seedIdentityMember(t, ctx, db, tenantID, memberID, false)
-	_, err := plain.SetTenantMemberLogin(ctx, admin, memberID, "deactivation@example.test")
+	target, err := plain.CreateTenantMember(ctx, admin, "provision-deactivation", identity.CreateTenantMemberInput{
+		Kind: identity.MemberKindHuman, Name: "Deactivate me", Login: "deactivation",
+	})
 	mustIdentity(t, err)
+	memberID := target.ID
 	setup, err := plain.IssuePasswordSetup(ctx, admin, memberID)
 	mustIdentity(t, err)
-	session, err := plain.CompletePasswordSetup(ctx, setup.Token, "temporary test password")
+	session, err := plain.CompleteMemberPasswordSetup(ctx, tenantID, setup.Token, "temporary test password")
 	mustIdentity(t, err)
 
 	execIdentity(t, ctx, db, `INSERT INTO spaces (tenant_id, id, name) VALUES ($1, $2, $2)`, tenantID, spaceID)
@@ -136,7 +139,7 @@ func TestIdentityTenantMemberDeactivationOnPostgres(t *testing.T) {
 	if err == nil {
 		t.Fatal("deactivation succeeded despite missing project cleanup")
 	}
-	_, err = plain.ResolveMemberSession(ctx, session.Token)
+	_, err = plain.ResolveMemberSession(ctx, tenantID, session.Token)
 	mustIdentity(t, err)
 
 	cleanupFailure := errors.New("simulated project cleanup failure")
@@ -178,7 +181,7 @@ func TestIdentityTenantMemberDeactivationOnPostgres(t *testing.T) {
 	if changedProjects != 0 {
 		t.Fatal("project changes escaped the rolled-back identity transaction")
 	}
-	_, err = plain.ResolveMemberSession(ctx, session.Token)
+	_, err = plain.ResolveMemberSession(ctx, tenantID, session.Token)
 	mustIdentity(t, err)
 
 	failCleanup, cleaned = false, nil
@@ -187,13 +190,13 @@ func TestIdentityTenantMemberDeactivationOnPostgres(t *testing.T) {
 	if member.Active || member.DisabledAt == nil || !slices.Equal(cleaned, []string{"a-project", "z-project"}) {
 		t.Fatal("successful deactivation did not commit in project order")
 	}
-	_, err = plain.ResolveMemberSession(ctx, session.Token)
+	_, err = plain.ResolveMemberSession(ctx, tenantID, session.Token)
 	requireIdentityError(t, err, http.StatusUnauthorized, "invalid_member_session")
 	member, err = configured.SetTenantMemberActive(ctx, admin, "resume-member", memberID, true)
 	mustIdentity(t, err)
 	if !member.Active || member.DisabledAt != nil {
 		t.Fatal("resuming a member did not restore membership")
 	}
-	_, err = plain.ResolveMemberSession(ctx, session.Token)
+	_, err = plain.ResolveMemberSession(ctx, tenantID, session.Token)
 	requireIdentityError(t, err, http.StatusUnauthorized, "invalid_member_session")
 }

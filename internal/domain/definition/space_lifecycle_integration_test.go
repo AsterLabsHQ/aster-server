@@ -17,7 +17,7 @@ func TestSpaceLifecycleAndRosterInDomainOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openDefinitionTestDB(t)
 	const tenant = "lifecycle-tenant"
-	execDefinition(t, db, `INSERT INTO tenants (id, name) VALUES ($1, $1)`, tenant)
+	execDefinition(t, db, `INSERT INTO tenants (id, name, slug) VALUES ($1, $1, $1)`, tenant)
 	admin := seedDefinitionMember(t, db, tenant, "space-admin")
 	member := seedDefinitionMember(t, db, tenant, "space-member")
 	manager := platformdb.NewTxManager(db)

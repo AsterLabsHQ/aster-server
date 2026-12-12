@@ -69,7 +69,7 @@ func TestAuthorizationRecordLinkDeleteSelectorOnPostgres(t *testing.T) {
 		ApplicationID: app.ID, Scopes: scopes,
 	})).require(t)
 	authzWorldResult(world.platform.SetApplicationProjectGrant(world.ctx, subject, "link-delete-selector-test", installation.Installation.ID, world.project.ID, "editor")).require(t)
-	token := authzWorldResult(world.platform.IssueApplicationToken(world.ctx, installation.ClientID, installation.ClientSecret, scopes)).require(t)
+	token := authzWorldResult(world.platform.IssueApplicationToken(world.ctx, installation.Installation.TenantID, installation.ClientID, installation.ClientSecret, scopes)).require(t)
 	appWriter := "Bearer " + token.AccessToken
 
 	project := "/open/v1/projects/" + world.project.ID

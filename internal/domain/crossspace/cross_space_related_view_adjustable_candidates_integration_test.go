@@ -25,7 +25,7 @@ func TestCrossSpaceRelatedViewAdjustableCandidatesOnPostgres(t *testing.T) {
 	views := world.Views
 	admin := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID}
 	editor := testworld.Actor{TenantID: admin.TenantID, MemberID: "zhou"}
-	must(t, world.Identity.GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
+	must(t, world.BootstrapTenantAdmin(ctx, admin.TenantID, admin.MemberID))
 	const viewID, sourceID, slotID = "delivery-view", "deliveries", "peer-delivery"
 	const priorityColumn, rejectedTitle = "delivery-priority", "merge-window denied"
 	const siblingViewID, siblingSourceID = "same-edge-view", "selected"

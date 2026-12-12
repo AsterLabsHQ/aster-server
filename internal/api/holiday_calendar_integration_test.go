@@ -7,6 +7,8 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	identityapi "ones.local/backend/internal/api/identity"
+	platformconfig "ones.local/backend/internal/platform/config"
 	"os"
 	"slices"
 	"strings"
@@ -85,25 +87,24 @@ func TestHolidayCalendarMigrationAndHTTPOnPostgres(t *testing.T) {
 	planningSvc := api.NewPlanningService(platformdb.NewTxManager(db))
 
 	tenant, err := identity.CreateTenant(ctx, domainidentity.CreateTenantInput{
-		Slug: "holiday-http", Name: "节假日验证组织", AdminLogin: "holiday-admin", AdminName: "租户管理员",
+		Slug: "holiday-http", Name: "节假日验证组织", OwnerLogin: "holiday-admin", OwnerName: "租户管理员",
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	tenantAdmin := testworld.Actor{TenantID: tenant.TenantID, MemberID: tenant.Setup.MemberID}
+	tenantAdmin := testworld.Actor{TenantID: tenant.TenantID, MemberID: tenant.MemberID}
 	ordinaryMember, err := identity.CreateTenantMember(ctx, identityTestSubject(t, tenantAdmin), tenantAdmin.RequestID, domainidentity.CreateTenantMemberInput{
 		Kind: domainidentity.MemberKindHuman, Name: "Ordinary member", Login: "ordinary.holiday",
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	platformOnlyMember, err := identity.CreateTenantMember(ctx, identityTestSubject(t, tenantAdmin), tenantAdmin.RequestID, domainidentity.CreateTenantMemberInput{
-		Kind: domainidentity.MemberKindHuman, Name: "Platform holiday admin", Login: "platform.holiday",
-	})
+	platformAdmin, err := identity.CreatePlatformAdmin(ctx, "holiday-platform@example.test", "Platform holiday admin")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := identity.GrantPlatformAdmin(ctx, platformOnlyMember.TenantID, platformOnlyMember.ID); err != nil {
+	accountSession, err := identity.CompleteAccountPasswordSetup(ctx, platformAdmin.Setup.Token, "fixture-calendar-password")
+	if err != nil {
 		t.Fatal(err)
 	}
 
@@ -123,7 +124,7 @@ func TestHolidayCalendarMigrationAndHTTPOnPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	appToken, err := platform.IssueApplicationToken(ctx, installed.ClientID, installed.ClientSecret, []string{domain.ApplicationScopeProjectsRead})
+	appToken, err := platform.IssueApplicationToken(ctx, installed.Installation.TenantID, installed.ClientID, installed.ClientSecret, []string{domain.ApplicationScopeProjectsRead})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -139,14 +140,39 @@ func TestHolidayCalendarMigrationAndHTTPOnPostgres(t *testing.T) {
 	}
 	tenantAdminAuth := authFor(tenantAdmin.MemberID)
 	ordinaryAuth := authFor(ordinaryMember.ID)
-	platformOnlyAuth := authFor(platformOnlyMember.ID)
+	const platformOnlyAuth = "fixture-platform-account"
 	appAuth := "Bearer " + appToken.AccessToken
 
-	handler := kratoshttp.NewServer(kratoshttp.Timeout(10 * time.Second))
-	if err := api.Register(handler, api.Config{Identity: identity, HolidayCalendars: planningSvc, Planning: api.NewPlanningHTTPService(platformdb.NewTxManager(db), planningSvc), OpenPlatform: platform}); err != nil {
+	listener := httptest.NewUnstartedServer(nil)
+	publicHost := listener.Listener.Addr().String()
+	addresses, err := platformconfig.NewTenantAddresses("single", publicHost, true)
+	if err != nil {
 		t.Fatal(err)
 	}
-	server := httptest.NewServer(handler)
+	handler := kratoshttp.NewServer(kratoshttp.Timeout(10 * time.Second))
+	if err := api.Register(handler, api.Config{
+		Identity:                      identity,
+		PlainHTTP:                     true,
+		TenantAddresses:               addresses,
+		TenantLookup:                  identity,
+		MemberTokenIsHuman:            api.NewMemberTokenHumanCheck(db),
+		PlatformCalendarAuthorization: identity.RequirePlatformAdminSessionTx,
+		HolidayCalendars:              planningSvc,
+		Planning:                      api.NewPlanningHTTPService(platformdb.NewTxManager(db), planningSvc),
+		OpenPlatform:                  platform,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	listener.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") == platformOnlyAuth {
+			r.Header.Del("Authorization")
+			r.AddCookie(&http.Cookie{Name: identityapi.AccountSessionCookieName(false), Value: accountSession.Token})
+			r.Header.Set("X-CSRF-Token", identityapi.AccountSessionCSRF(accountSession.Token))
+		}
+		handler.ServeHTTP(w, r)
+	})
+	listener.Start()
+	server := listener
 	defer server.Close()
 	h := configurationHTTP{t, ctx, server}
 
@@ -170,15 +196,15 @@ func TestHolidayCalendarMigrationAndHTTPOnPostgres(t *testing.T) {
 		auth string
 		code string
 	}{
-		{ordinaryAuth, "platform_admin_required"},
-		{tenantAdminAuth, "platform_admin_required"},
-		{appAuth, "application_operation_forbidden"},
+		{ordinaryAuth, "unauthenticated"},
+		{tenantAdminAuth, "unauthenticated"},
+		{appAuth, "unauthenticated"},
 	} {
-		putErr := configurationHTTPDecode[struct{ Code string }](h, http.MethodPut, "/open/v1/holiday-calendars/CN/2028", tc.auth, sample, http.StatusForbidden)
+		putErr := configurationHTTPDecode[struct{ Code string }](h, http.MethodPut, "/open/v1/holiday-calendars/CN/2028", tc.auth, sample, http.StatusUnauthorized)
 		if putErr.Code != tc.code {
 			t.Fatalf("PUT holiday calendar error code = %q, want %q", putErr.Code, tc.code)
 		}
-		delErr := configurationHTTPDecode[struct{ Code string }](h, http.MethodDelete, "/open/v1/holiday-calendars/CN/2026", tc.auth, nil, http.StatusForbidden)
+		delErr := configurationHTTPDecode[struct{ Code string }](h, http.MethodDelete, "/open/v1/holiday-calendars/CN/2026", tc.auth, nil, http.StatusUnauthorized)
 		if delErr.Code != tc.code {
 			t.Fatalf("DELETE holiday calendar error code = %q, want %q", delErr.Code, tc.code)
 		}
@@ -187,8 +213,8 @@ func TestHolidayCalendarMigrationAndHTTPOnPostgres(t *testing.T) {
 	// Platform-admin-only member can manage holiday calendars without gaining tenant-admin privileges.
 	configurationHTTPDecode[planning.HolidayCalendar](h, http.MethodPut, "/open/v1/holiday-calendars/ZZ/2028", platformOnlyAuth, sample, http.StatusOK)
 	h.request(http.MethodDelete, "/open/v1/holiday-calendars/ZZ/2028", platformOnlyAuth, nil, http.StatusNoContent)
-	tenantErr := configurationHTTPDecode[struct{ Code string }](h, http.MethodGet, "/open/v1/tenant/members", platformOnlyAuth, nil, http.StatusForbidden)
-	if tenantErr.Code != "tenant_admin_required" {
+	tenantErr := configurationHTTPDecode[struct{ Code string }](h, http.MethodGet, "/open/v1/tenant/members", platformOnlyAuth, nil, http.StatusUnauthorized)
+	if tenantErr.Code != "unauthenticated" {
 		t.Fatalf("platform-admin-only member accessed tenant members: %q", tenantErr.Code)
 	}
 
@@ -306,15 +332,12 @@ func TestRecordPlanScheduleUsesRegionalHolidaysWithoutAutoRescheduleOnPostgres(t
 	planningSvc := api.NewPlanningService(platformdb.NewTxManager(db))
 
 	tenant, err := identity.CreateTenant(ctx, domainidentity.CreateTenantInput{
-		Slug: "holiday-schedule", Name: "节假日排期组织", AdminLogin: "schedule-admin", AdminName: "排期管理员",
+		Slug: "holiday-schedule", Name: "节假日排期组织", OwnerLogin: "schedule-admin", OwnerName: "排期管理员",
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	admin := testworld.Actor{TenantID: tenant.TenantID, MemberID: tenant.Setup.MemberID, RequestID: "holiday-schedule"}
-	if err := identity.GrantPlatformAdmin(ctx, admin.TenantID, admin.MemberID); err != nil {
-		t.Fatal(err)
-	}
+	admin := testworld.Actor{TenantID: tenant.TenantID, MemberID: tenant.MemberID, RequestID: "holiday-schedule"}
 
 	if _, err := planningSvc.UpdateTenantWorkCalendar(ctx, identityTestSubject(t, admin), admin.RequestID, planning.TenantWorkCalendar{
 		Revision:        0,
@@ -437,7 +460,7 @@ func TestRecordPlanScheduleUsesRegionalHolidaysWithoutAutoRescheduleOnPostgres(t
 
 	// Mutating regional holiday data afterwards through planning domain service
 	// does NOT auto-reschedule existing records.
-	if _, err := planningSvc.ReplaceHolidayCalendar(ctx, adminSubject, "CN", 2026, planning.ReplaceHolidayCalendarInput{Days: []planning.HolidayCalendarDay{}}); err != nil {
+	if _, err := planningSvc.OperatorImportHolidayCalendar(ctx, "CN", 2026, planning.ReplaceHolidayCalendarInput{Days: []planning.HolidayCalendarDay{}}); err != nil {
 		t.Fatal(err)
 	}
 	after, err := newWorkItemTestService(db).Record(ctx, workItemActorForAPITest(t, admin), project.ID, task.ID)
