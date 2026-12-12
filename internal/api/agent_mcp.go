@@ -21,6 +21,14 @@ const (
 	mcpProtocol  = "2025-11-25"
 )
 
+// GET has no stream. The common credential guard still rejects an R here.
+func rejectMCPStream(ctx kratoshttp.Context) error {
+	ctx.Response().Header().Set("Allow", http.MethodPost)
+	ctx.Response().Header().Set("Cache-Control", "no-store")
+	ctx.Response().WriteHeader(http.StatusMethodNotAllowed)
+	return nil
+}
+
 type mcpRequest struct {
 	Version string          `json:"jsonrpc"`
 	ID      json.RawMessage `json:"id"`

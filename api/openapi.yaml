@@ -1268,6 +1268,15 @@ paths:
         '409': { $ref: '#/components/responses/Error' }
         default: { $ref: '#/components/responses/Error' }
   /mcp:
+    get:
+      operationId: rejectAgentMCPStream
+      tags: [Agent Runs]
+      security: []
+      responses:
+        '405':
+          description: No SSE stream is available. Use POST for JSON responses.
+        '401':
+          description: Run credentials are only accepted on the POST method.
     post:
       operationId: callAgentMCP
       tags: [Agent Runs]

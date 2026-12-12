@@ -44,6 +44,10 @@ func assertAgentMCP(t *testing.T, tls *httptest.Server, host, token, record, old
 		return string(data)
 	}
 	const ping = `{"jsonrpc":"2.0","id":"p","method":"ping"}`
+	call("", 405, func(r *http.Request) {
+		r.Method = http.MethodGet
+		r.Header.Del("Authorization")
+	})
 	for _, auth := range []string{"Bearer " + oldToken, "Bearer " + runtime, member} {
 		call(ping, 401, func(r *http.Request) { r.Header.Set("Authorization", auth) })
 	}

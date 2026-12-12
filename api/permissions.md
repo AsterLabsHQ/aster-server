@@ -142,6 +142,7 @@ Only entries marked `member-token (human or agent)` accept agent member tokens. 
 | Method | Path | Entry class | Allowed credentials | Installation scope alternatives |
 | --- | --- | --- | --- | --- |
 | GET | `/healthz` | public | anonymous | — |
+| GET | `/mcp` | public | anonymous | — |
 | POST | `/mcp` | agent-run | agent-run | — |
 | POST | `/oauth/token` | credential-exchange | installation-secret | — |
 | GET | `/open/v1/account` | public | anonymous | — |
