@@ -21787,7 +21787,7 @@ components:
       required: [runId, state]
       properties:
         runId: { type: string, format: uuid }
-        state: { type: string, enum: [queued, ready, failed, unsupported] }
+        state: { type: string, enum: [queued, ready, failed, unsupported, unavailable] }
         failureCode: { type: string }
         kind: { type: string }
         metadata:

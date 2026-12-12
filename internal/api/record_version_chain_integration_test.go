@@ -2,6 +2,7 @@ package api_test
 
 import (
 	"fmt"
+	"reflect"
 	"sync"
 	"testing"
 
@@ -91,6 +92,8 @@ func TestVersionChainOnPostgres(t *testing.T) {
 	viewer := workItemActorForAPITest(t, testworld.Actor{TenantID: admin.TenantID, MemberID: "zhou"})
 	hidden, err := repo.WorkItems.CreateWorkItem(ctx, actor, p.ID, workitemkit.CreateWorkItemInput{TypeID: "private", Title: "限制", RoleAssignments: map[string][]string{"artist": {admin.MemberID}}}, "private")
 	must(t, err)
+	previous, err := repo.WorkItems.RecordHistory(ctx, viewer, p.ID, hidden.ID, workitemkit.RecordPageQuery{Limit: 1})
+	must(t, err)
 	before, err := repo.WorkItems.Record(ctx, viewer, p.ID, hidden.ID)
 	must(t, err)
 	_, err = repo.WorkItems.AppendRecordVersion(ctx, actor, p.ID, hidden.ID, upload("hidden"), "hidden")
@@ -102,7 +105,7 @@ func TestVersionChainOnPostgres(t *testing.T) {
 	}
 	page, err := repo.WorkItems.RecordHistory(ctx, viewer, p.ID, hidden.ID, workitemkit.RecordPageQuery{Limit: 1})
 	must(t, err)
-	if len(page.Items) != 1 || page.Items[0].Type != "work_item.created" || page.NextCursor != "" {
+	if len(page.Items) != 1 || !reflect.DeepEqual(page, previous) {
 		t.Fatalf("private history exposed %+v", page)
 	}
 	var total, wrong int

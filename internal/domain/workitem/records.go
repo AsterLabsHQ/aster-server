@@ -190,6 +190,7 @@ func (s *Service) createRecordCommand(ctx context.Context, actor Actor, projectI
 }
 
 type createRecordReceipt struct {
+	FirstVersionGrant *int64 `json:"firstVersionGrant,omitempty"`
 	Record
 	WorkItemRevision            WorkItemRevision `json:"workItemRevision"`
 	TaskTemplateSelectorFieldID string           `json:"taskTemplateSelectorFieldId,omitempty"`
