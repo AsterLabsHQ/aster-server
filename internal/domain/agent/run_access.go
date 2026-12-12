@@ -102,13 +102,15 @@ func (t runTarget) authorizeInitiator(ctx context.Context, tx *sql.Tx, user auth
 	if !visible {
 		return runNotFound()
 	}
-	if manual && role != "editor" && role != "admin" {
+	// Automatic delegations also originate in a write (assignment or
+	// comment). A later downgrade to viewer must stop execution.
+	if role != "editor" && role != "admin" {
 		return triggerDenied()
 	}
 	return nil
 }
 
-func (t runTarget) authorizeAgent(ctx context.Context, tx *sql.Tx, r Run, pin runPin) error {
+func (t runTarget) authorizeParticipant(ctx context.Context, tx *sql.Tx, r Run) error {
 	participant, err := authz.NewMemberSubject(t.tenant, r.AgentID)
 	if err != nil {
 		return err
@@ -135,6 +137,13 @@ func (t runTarget) authorizeAgent(ctx context.Context, tx *sql.Tx, r Run, pin ru
 		if !sole {
 			return triggerDenied()
 		}
+	}
+	return nil
+}
+
+func (t runTarget) authorizeAgent(ctx context.Context, tx *sql.Tx, r Run, pin runPin) error {
+	if err := t.authorizeParticipant(ctx, tx, r); err != nil {
+		return err
 	}
 	current, err := scanAgent(tx.QueryRowContext(ctx, currentAgentSelect+` AND a.agent_id=$2`, t.tenant, r.AgentID))
 	if err != nil {

@@ -60,7 +60,7 @@ func (s *Service) SetLimits(ctx context.Context, cmd Command, input LimitsInput)
 		} else if err != nil {
 			return Result{}, err
 		}
-		return out, nil
+		return out, shortenDeadlines(ctx, tx, tenantID, "", input.MaxSeconds)
 	})
 	return result, err
 }

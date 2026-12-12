@@ -25,6 +25,12 @@ tags:
   - name: Member Identity
   - name: Agent Administration
   - name: Agent Runs
+  - name: Agent Runtime
+    description: |
+      Use HTTPS on the organization Host with one runtime credential (D) and no cookies.
+      The server determines the credential epoch. No query parameters are accepted.
+      POST bodies are strict JSON objects up to 64 KiB. Responses use Cache-Control no-store.
+      Neither D nor a run credential (R) authorizes a member operation.
   - name: Applications
   - name: Events
   - name: Spaces
@@ -959,6 +965,198 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/AgentMutation' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /open/v1/agent-runtime/v1/register:
+    post:
+      operationId: registerAgentRuntime
+      tags: [Agent Runtime]
+      security: [{ agentRuntimeAuth: [] }]
+      description: Bind one instance to the current credential epoch with protocol version 1. Only advertised capabilities compatible with the published configuration can receive work. Rotate D before changing machines.
+      parameters:
+        - $ref: '#/components/parameters/RuntimeInstanceId'
+        - $ref: '#/components/parameters/RuntimeOperationKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RuntimeRegistrationInput' }
+      responses:
+        '200':
+          description: Registration and heartbeat and lease intervals.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RuntimeRegistration' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /open/v1/agent-runtime/v1/heartbeat:
+    post:
+      operationId: heartbeatAgentRuntime
+      tags: [Agent Runtime]
+      security: [{ agentRuntimeAuth: [] }]
+      description: Report held attempts. The last 16 keys per instance and credential epoch are deduplicated. Retries return current stop instructions without refreshing machine liveness. The report cannot acquire, recover or renew a lease. Stop each listed attempt immediately.
+      parameters:
+        - $ref: '#/components/parameters/RuntimeInstanceId'
+        - $ref: '#/components/parameters/RuntimeOperationKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RuntimeHeartbeatInput' }
+      responses:
+        '200':
+          description: Attempts that this instance must stop.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RuntimeHeartbeat' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /open/v1/agent-runtime/v1/claim:
+    post:
+      operationId: claimAgentRun
+      tags: [Agent Runtime]
+      security: [{ agentRuntimeAuth: [] }]
+      description: Use a fresh UUID for each poll as both claimKey and Idempotency-Key. A successful retry only returns the same live claim. An expired claim returns 409 stale_claim. Verify skill digests before starting.
+      parameters:
+        - $ref: '#/components/parameters/RuntimeInstanceId'
+        - $ref: '#/components/parameters/RuntimeOperationKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RuntimeClaimInput' }
+      responses:
+        '200':
+          description: Preparation data for one claimed attempt. No run token or instructions.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RuntimeClaim' }
+        '204':
+          description: No eligible work or organization or agent capacity exhausted. Poll again with a new key after the indicated delay.
+          headers:
+            X-Request-ID: { $ref: '#/components/headers/RequestId' }
+            Date: { schema: { type: string }, description: Server time in HTTP date format. }
+            Retry-After: { schema: { type: integer, minimum: 1 }, description: Seconds before the next poll. }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /open/v1/agent-runtime/v1/projects/{projectId}/runs/{runId}/attempts/{attempt}/start:
+    post:
+      operationId: startAgentAttempt
+      tags: [Agent Runtime]
+      security: [{ agentRuntimeAuth: [] }]
+      description: Return the exact configuration digest from claim. A mismatch returns 409 config_mismatch. Starts a claimed attempt once. On response loss inspect the attempt before requesting rotation with a new key.
+      parameters:
+        - $ref: '#/components/parameters/ProjectId'
+        - $ref: '#/components/parameters/AgentRunId'
+        - $ref: '#/components/parameters/RuntimeAttemptNumber'
+        - $ref: '#/components/parameters/RuntimeInstanceId'
+        - $ref: '#/components/parameters/RuntimeOperationKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RuntimeStartInput' }
+      responses:
+        '200':
+          description: Running attempt and one-time run credential. Replays never return the credential.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RuntimeExecution' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /open/v1/agent-runtime/v1/projects/{projectId}/runs/{runId}/attempts/{attempt}/token:rotate:
+    post:
+      operationId: rotateAgentRunToken
+      tags: [Agent Runtime]
+      security: [{ agentRuntimeAuth: [] }]
+      description: Replace the current run credential without extending the lease. A stale expectation returns 409 token_epoch_conflict. After response loss inspect the current epoch and rotate with a fresh key.
+      parameters:
+        - $ref: '#/components/parameters/ProjectId'
+        - $ref: '#/components/parameters/AgentRunId'
+        - $ref: '#/components/parameters/RuntimeAttemptNumber'
+        - $ref: '#/components/parameters/RuntimeInstanceId'
+        - $ref: '#/components/parameters/RuntimeOperationKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RuntimeRotateInput' }
+      responses:
+        '200':
+          description: Fresh one-time credential and execution input. The prior credential is invalid.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RuntimeExecution' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /open/v1/agent-runtime/v1/projects/{projectId}/runs/{runId}/attempts/{attempt}/heartbeat:
+    post:
+      operationId: renewAgentAttempt
+      tags: [Agent Runtime]
+      security: [{ agentRuntimeAuth: [] }]
+      description: Renew a claimed or running attempt with a strictly increasing sequence. Old or repeated sequences do not extend the lease. Preparation is capped at 90 seconds. Stop on access_revoked or lease_lost.
+      parameters:
+        - $ref: '#/components/parameters/ProjectId'
+        - $ref: '#/components/parameters/AgentRunId'
+        - $ref: '#/components/parameters/RuntimeAttemptNumber'
+        - $ref: '#/components/parameters/RuntimeInstanceId'
+        - $ref: '#/components/parameters/RuntimeOperationKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RuntimeRenewInput' }
+      responses:
+        '200':
+          description: Current status and authoritative lease times.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RuntimeAttemptStatus' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /open/v1/agent-runtime/v1/projects/{projectId}/runs/{runId}/attempts/{attempt}:
+    get:
+      operationId: inspectAgentAttempt
+      tags: [Agent Runtime]
+      security: [{ agentRuntimeAuth: [] }]
+      description: Read the status of this exact attempt without extending its lease. A released attempt exposes no successor information. Other owners cannot inspect it.
+      parameters:
+        - $ref: '#/components/parameters/ProjectId'
+        - $ref: '#/components/parameters/AgentRunId'
+        - $ref: '#/components/parameters/RuntimeAttemptNumber'
+        - $ref: '#/components/parameters/RuntimeInstanceId'
+      responses:
+        '200':
+          description: Attempt status without credentials or execution input.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RuntimeAttemptStatus' }
         '400': { $ref: '#/components/responses/Error' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Error' }
@@ -12081,6 +12279,10 @@ paths:
         default: { $ref: '#/components/responses/Error' }
 components:
   securitySchemes:
+    agentRuntimeAuth:
+      type: http
+      scheme: bearer
+      description: Organization-bound runtime credential (D). Never include this credential in a URL.
     bearerAuth:
       type: http
       scheme: bearer
@@ -12116,6 +12318,24 @@ components:
             'events:read': Pull the installation's authorized subscription events and checkpoints.
             'events:manage': Manage the installation's subscriptions and webhook deliveries.
   parameters:
+    RuntimeInstanceId:
+      name: X-Runtime-Instance-Id
+      in: header
+      required: true
+      description: Stable instance ID bound to the current runtime key epoch at registration.
+      schema: { $ref: '#/components/schemas/RuntimeUUID' }
+    RuntimeOperationKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: Retry a request with the same key and body. For claim this must equal claimKey.
+      schema: { $ref: '#/components/schemas/Id' }
+    RuntimeAttemptNumber:
+      name: attempt
+      in: path
+      required: true
+      description: Attempt number returned by claim, written in decimal without leading zeros.
+      schema: { $ref: '#/components/schemas/AgentLimit' }
     AgentRunId:
       name: runId
       in: path
@@ -12449,6 +12669,140 @@ components:
             properties:
               revision: { $ref: '#/components/schemas/Revision' }
   schemas:
+    RuntimeUUID:
+      type: string
+      format: uuid
+      description: Canonical lowercase nonzero UUID.
+      pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+      not: { const: '00000000-0000-0000-0000-000000000000' }
+    RuntimeMetadata:
+      type: object
+      required: [requestId, serverTime]
+      properties:
+        requestId: { type: string, description: Same as X-Request-ID. }
+        serverTime: { type: string, format: date-time }
+    RuntimeRegistrationInput:
+      type: object
+      additionalProperties: false
+      required: [protocolVersion, profiles, models, tools]
+      properties:
+        protocolVersion: { type: integer, const: 1 }
+        profiles: { type: array, uniqueItems: true, minItems: 1, maxItems: 64, items: { $ref: '#/components/schemas/AgentConfigName' } }
+        models: { type: array, uniqueItems: true, minItems: 1, maxItems: 64, items: { $ref: '#/components/schemas/AgentConfigName' } }
+        tools: { type: array, uniqueItems: true, maxItems: 64, items: { $ref: '#/components/schemas/AgentConfigName' } }
+    RuntimeRegistration:
+      allOf:
+        - $ref: '#/components/schemas/RuntimeMetadata'
+        - type: object
+          required: [runtimeId, keyEpoch, heartbeatSeconds, leaseSeconds]
+          properties:
+            runtimeId: { type: string, format: uuid }
+            keyEpoch: { $ref: '#/components/schemas/Revision' }
+            heartbeatSeconds: { type: integer, minimum: 1 }
+            leaseSeconds: { type: integer, minimum: 1 }
+    RuntimeAttemptRef:
+      type: object
+      required: [projectId, runId, attempt]
+      properties:
+        projectId: { $ref: '#/components/schemas/Id' }
+        runId: { $ref: '#/components/schemas/AgentRunId' }
+        attempt: { $ref: '#/components/schemas/AgentLimit' }
+    RuntimeHeartbeatInput:
+      type: object
+      additionalProperties: false
+      required: [attempts]
+      properties:
+        attempts:
+          type: array
+          maxItems: 128
+          uniqueItems: true
+          items:
+            $ref: '#/components/schemas/RuntimeAttemptRef'
+            unevaluatedProperties: false
+    RuntimeHeartbeat:
+      allOf:
+        - $ref: '#/components/schemas/RuntimeMetadata'
+        - type: object
+          required: [stop]
+          properties:
+            stop: { type: array, items: { $ref: '#/components/schemas/RuntimeAttemptRef' } }
+    RuntimeClaimInput:
+      type: object
+      additionalProperties: false
+      required: [claimKey]
+      properties:
+        claimKey: { $ref: '#/components/schemas/RuntimeUUID' }
+    RuntimeClaim:
+      allOf:
+        - $ref: '#/components/schemas/RuntimeMetadata'
+        - $ref: '#/components/schemas/RuntimeAttemptRef'
+        - type: object
+          required: [configVersion, configDigest, profile, skills, leaseUntil, deadlineAt]
+          properties:
+            configVersion: { $ref: '#/components/schemas/Revision' }
+            configDigest: { $ref: '#/components/schemas/AgentDigest' }
+            profile: { $ref: '#/components/schemas/AgentConfigName' }
+            skills: { type: array, items: { $ref: '#/components/schemas/AgentSkill' } }
+            leaseUntil: { type: string, format: date-time }
+            deadlineAt: { type: string, format: date-time }
+    RuntimeStartInput:
+      type: object
+      additionalProperties: false
+      required: [configDigest]
+      properties:
+        configDigest: { $ref: '#/components/schemas/AgentDigest' }
+    RuntimeRotateInput:
+      type: object
+      additionalProperties: false
+      required: [expectedTokenEpoch]
+      properties:
+        expectedTokenEpoch: { $ref: '#/components/schemas/Revision' }
+    RuntimeRenewInput:
+      type: object
+      additionalProperties: false
+      required: [heartbeatSeq]
+      properties:
+        heartbeatSeq: { $ref: '#/components/schemas/Revision' }
+    RuntimeAttemptStatus:
+      allOf:
+        - $ref: '#/components/schemas/RuntimeMetadata'
+        - $ref: '#/components/schemas/RuntimeAttemptRef'
+        - type: object
+          required: [status, stop, tokenEpoch]
+          properties:
+            status: { type: string, enum: [claimed, running, released] }
+            stop: { type: boolean, description: Stop the local process immediately when true. }
+            tokenEpoch: { type: integer, format: int64, minimum: 0 }
+            leaseUntil: { type: string, format: date-time }
+            deadlineAt: { type: string, format: date-time }
+    RuntimeExecution:
+      allOf:
+        - $ref: '#/components/schemas/RuntimeAttemptStatus'
+        - type: object
+          required: [leaseUntil, deadlineAt, token, tokenExpiresAt, config, recordId, agentId, triggeredBy, mode]
+          properties:
+            status: { const: running }
+            stop: { const: false }
+            tokenEpoch: { $ref: '#/components/schemas/Revision' }
+            token: { type: string, description: One-time run bearer credential (R). Keep in memory only. }
+            tokenExpiresAt: { type: string, format: date-time }
+            recordId: { $ref: '#/components/schemas/WorkItemId' }
+            agentId: { $ref: '#/components/schemas/Id' }
+            triggeredBy: { $ref: '#/components/schemas/Id' }
+            mode: { type: string, enum: [consult, execute] }
+            instruction: { type: string }
+            sourceCommentId: { $ref: '#/components/schemas/RecordCommentId' }
+            commentRevision: { $ref: '#/components/schemas/Revision' }
+            config:
+              type: object
+              required: [runtimeId, profile, model, instructions, skills, mcp]
+              properties:
+                runtimeId: { type: string, format: uuid }
+                profile: { $ref: '#/components/schemas/AgentConfigName' }
+                model: { $ref: '#/components/schemas/AgentConfigName' }
+                instructions: { type: string }
+                skills: { type: array, items: { $ref: '#/components/schemas/AgentSkill' } }
+                mcp: { $ref: '#/components/schemas/AgentTools' }
     AgentMutation:
       type: object
       required: [id, revision]

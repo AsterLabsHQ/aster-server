@@ -18,14 +18,18 @@ import (
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/platform/errs"
 	platformid "ones.local/backend/internal/platform/id"
+	"ones.local/backend/internal/platform/jobs"
 	"ones.local/backend/internal/platform/validate"
 )
 
 type Service struct {
-	tx *platformdb.TxManager
+	tx     *platformdb.TxManager
+	leases *jobs.Store
 }
 
-func NewService(tx *platformdb.TxManager) *Service { return &Service{tx: tx} }
+func NewService(tx *platformdb.TxManager) *Service {
+	return &Service{tx: tx, leases: jobs.NewStore(tx.DB(), jobs.Policy{})}
+}
 
 // Command carries server-resolved coordinates. HTTP management commands require
 // a browser session and CSRF proof before they enter the domain.

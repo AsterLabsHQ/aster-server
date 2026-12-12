@@ -183,11 +183,20 @@ func (s *Service) RotateRuntime(ctx context.Context, cmd Command, runtimeID stri
 		if current.RevokedAt != nil {
 			return Result{}, errs.Conflict("agent_runtime_revoked", "已吊销的运行时无法轮换凭据")
 		}
+		// An expired D must not resurrect queued work by rotating before
+		// the next cleanup pass. Compare with database time under the lock.
+		var expired bool
+		if err = tx.QueryRowContext(ctx, `SELECT $1::timestamptz <= clock_timestamp()`, current.ExpiresAt).Scan(&expired); err != nil {
+			return Result{}, err
+		}
+		if err = cancelRuntimeRuns(ctx, tx, tenantID, runtimeID, expired); err != nil {
+			return Result{}, err
+		}
 		var digest [sha256.Size]byte
 		token, digest = newRuntimeToken(runtimeID)
 		return scanRuntimeResult(tx.QueryRowContext(ctx, `UPDATE agent_runtimes SET key_digest = $3,
 			revision = revision + 1, key_epoch = key_epoch + 1, expires_at = clock_timestamp() + interval '720 hours',
-			instance_id = NULL, last_seen_at = NULL, capabilities = '{}'
+			instance_id = NULL, last_seen_at = NULL, capabilities = '{}', heartbeat_keys = '[]'
 			WHERE tenant_id = $1 AND id = $2 RETURNING `+runtimeResultColumns, tenantID, runtimeID, digest[:]))
 	})
 	return issuedRuntime(result, token, replay, err)
@@ -203,9 +212,12 @@ func (s *Service) RevokeRuntime(ctx context.Context, cmd Command, runtimeID stri
 		if err != nil || current.RevokedAt != nil {
 			return current, err
 		}
+		if err = cancelRuntimeRuns(ctx, tx, tenantID, runtimeID, true); err != nil {
+			return Result{}, err
+		}
 		return scanRuntimeResult(tx.QueryRowContext(ctx, `UPDATE agent_runtimes SET revoked_at = clock_timestamp(),
 			revision = revision + 1, key_epoch = key_epoch + 1,
-			instance_id = NULL, last_seen_at = NULL, capabilities = '{}'
+			instance_id = NULL, last_seen_at = NULL, capabilities = '{}', heartbeat_keys = '[]'
 			WHERE tenant_id = $1 AND id = $2 RETURNING `+runtimeResultColumns, tenantID, runtimeID))
 	})
 	return result, err

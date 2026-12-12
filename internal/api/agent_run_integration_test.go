@@ -16,8 +16,8 @@ import (
 	platformid "ones.local/backend/internal/platform/id"
 )
 
-func TestAgentRunHTTPOnPostgres(t *testing.T) {
-	world := newAuthzWorkItemWorld(t)
+func provisionRunAgent(t *testing.T, world authzWorkItemWorld) (identity.TenantMember, agent.IssuedRuntime) {
+	t.Helper()
 	ctx, projectID := world.ctx, world.project.ID
 	admin := identityTestSubject(t, world.admin)
 	member := authzWorldResult(world.identity.CreateTenantMember(ctx, admin, "assistant", identity.CreateTenantMemberInput{
@@ -25,9 +25,6 @@ func TestAgentRunHTTPOnPostgres(t *testing.T) {
 	})).require(t)
 	authzWorldResult(world.definitions.SetSpaceMember(ctx, world.adminActor, world.project.SpaceID, member.ID, "member")).require(t)
 	authzWorldResult(world.definitions.SetProjectMember(ctx, world.adminActor, projectID, member.ID, "editor")).require(t)
-	legacy := authzWorldResult(world.identity.IssueMemberAccessToken(ctx, admin, member.ID, identity.IssueMemberAccessTokenInput{
-		Name: "Agent read token",
-	})).require(t)
 	agents := agent.NewService(platformdb.NewTxManager(world.db))
 	cmd := agent.Command{Subject: admin, RequestID: "run-fixture", IdempotencyKey: "runtime"}
 	runtime := authzWorldResult(agents.IssueRuntime(ctx, cmd, agent.IssueInput{Name: "Studio"})).require(t)
@@ -36,7 +33,17 @@ func TestAgentRunHTTPOnPostgres(t *testing.T) {
 		Enabled: true, RuntimeID: runtime.ID, Model: "local", Profile: "storyboard",
 		Instructions: "Private configuration.", MCP: agent.MCPConfig{Tools: []string{"record_read"}},
 	})).require(t)
+	return member, runtime
+}
 
+func TestAgentRunHTTPOnPostgres(t *testing.T) {
+	world := newAuthzWorkItemWorld(t)
+	ctx, projectID := world.ctx, world.project.ID
+	admin := identityTestSubject(t, world.admin)
+	member, runtime := provisionRunAgent(t, world)
+	legacy := authzWorldResult(world.identity.IssueMemberAccessToken(ctx, admin, member.ID, identity.IssueMemberAccessTokenInput{
+		Name: "Agent read token",
+	})).require(t)
 	setup := authzWorldResult(world.identity.IssuePasswordSetup(ctx, admin, world.editor.MemberID)).require(t)
 	session := authzWorldResult(world.identity.CompleteMemberPasswordSetup(ctx, world.admin.TenantID,
 		setup.Token, "editor fixture password")).require(t)

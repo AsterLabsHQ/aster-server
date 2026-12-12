@@ -7,6 +7,29 @@ import (
 	"testing"
 )
 
+func TestRuntimePermissionBoundary(t *testing.T) {
+	runtime, _ := NewRuntimeSubject("tenant", "runtime")
+	want := map[string]bool{
+		"agent_runtime.register": true, "agent_runtime.heartbeat": true, "agent_runtime.claim": true,
+		"agent_runtime.execute": true, "agent_runtime.inspect": true,
+	}
+	for _, permission := range Permissions() {
+		if permission.Subjects&Runtime == 0 {
+			continue
+		}
+		if permission.Subjects != Runtime || !want[permission.ID()] {
+			t.Errorf("unexpected runtime permission %s (%v)", permission.ID(), permission.Subjects.Names())
+		}
+		if _, err := NewTenantContext(new(sql.Tx), runtime, "tenant", permission.ID()); err != nil {
+			t.Errorf("%s: %v", permission.ID(), err)
+		}
+		delete(want, permission.ID())
+	}
+	if len(want) != 0 {
+		t.Errorf("missing runtime permissions: %v", want)
+	}
+}
+
 func TestAgentSubjectCoordinates(t *testing.T) {
 	runtime, err := NewRuntimeSubject("tenant", "runtime")
 	if err != nil {
