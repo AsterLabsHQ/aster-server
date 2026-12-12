@@ -129,6 +129,7 @@ type MetricsCollaborators struct {
 // RelatedViewSettingsContext holds authorized work-item and configured detail
 // view facts loaded in the caller's transaction.
 type RelatedViewSettingsContext struct {
+	CurrentChoices         RelatedViewBindings
 	ViewID                 string
 	FormID                 string
 	ConfigRevision         int64

@@ -9,12 +9,13 @@ import (
 )
 
 type relatedFieldPredicate struct {
-	ID        string `json:"id"`
-	FieldKey  string `json:"field_key"`
-	FieldKind string `json:"field_kind"`
-	Operator  string `json:"operator"`
-	JSONKind  string `json:"json_kind"`
-	Operand   string `json:"operand"`
+	ID        string            `json:"id"`
+	FieldID   string            `json:"field_id"`
+	Labels    map[string]string `json:"labels,omitempty"`
+	FieldKind string            `json:"field_kind"`
+	Operator  string            `json:"operator"`
+	JSONKind  string            `json:"json_kind"`
+	Operand   string            `json:"operand"`
 }
 
 // encodeRelatedFieldPredicate binds the field comparison operands as data. The
@@ -57,7 +58,7 @@ func flattenRelatedFieldPredicate(filter crossspacekit.CrossSpaceRelatedViewFilt
 		}
 		return "(" + strings.Join(paths, op) + ")", nil
 	}
-	if filter.AnchorFieldID != "" {
+	if filter.AnchorFieldID != "" || filter.BoundFieldID == "" {
 		return "1 == 0", nil
 	}
 	jsonKind, value, err := operand(filter)
@@ -66,7 +67,7 @@ func flattenRelatedFieldPredicate(filter crossspacekit.CrossSpaceRelatedViewFilt
 	}
 	id := strconv.Itoa(len(*predicates))
 	*predicates = append(*predicates, relatedFieldPredicate{
-		ID: id, FieldKey: filter.FieldKey, FieldKind: filter.FieldKind, Operator: filter.Operator, JSONKind: jsonKind, Operand: value,
+		ID: id, FieldID: filter.BoundFieldID, Labels: filter.BoundLabels, FieldKind: filter.FieldKind, Operator: filter.Operator, JSONKind: jsonKind, Operand: value,
 	})
 	return `@."` + id + `" == true`, nil
 }
@@ -80,7 +81,7 @@ const relatedFieldPredicateStart = `jsonb_path_exists(COALESCE((
 		CROSS JOIN LATERAL (SELECT
 			CASE WHEN leaf.operator IN ('is_empty','is_set') THEN stored.raw
 				WHEN leaf.field_kind = 'select' THEN (
-					SELECT to_jsonb(portable_option.label)
+					SELECT COALESCE(leaf.labels->portable_option.id,'""'::jsonb)
 					FROM field_options portable_option
 					WHERE (portable_option.tenant_id,portable_option.project_id,portable_option.type_id,portable_option.field_id) =
 						(portable_field.tenant_id,portable_field.project_id,portable_field.type_id,portable_field.id)
@@ -88,7 +89,7 @@ const relatedFieldPredicateStart = `jsonb_path_exists(COALESCE((
 					AND portable_option.id = (stored.raw #>> '{}'))
 				WHEN leaf.field_kind = 'multi_select' AND jsonb_typeof(stored.raw) = 'array' THEN (
 					SELECT CASE WHEN count(portable_option.id) = count(*)
-						THEN COALESCE(jsonb_agg(portable_option.label ORDER BY selected.ordinality), '[]'::jsonb) END
+						THEN COALESCE(jsonb_agg(COALESCE(leaf.labels->>portable_option.id,'') ORDER BY selected.ordinality), '[]'::jsonb) END
 					FROM jsonb_array_elements(stored.raw) WITH ORDINALITY selected(value,ordinality)
 					LEFT JOIN field_options portable_option
 						ON (portable_option.tenant_id,portable_option.project_id,portable_option.type_id,portable_option.field_id) =
@@ -103,7 +104,7 @@ const relatedFieldPredicateStart = `jsonb_path_exists(COALESCE((
 			WHEN leaf.json_kind = 'array' THEN '[]'::jsonb END AS raw
 		) empty
 		WHERE (portable_field.tenant_id,portable_field.project_id,portable_field.type_id) = (r.tenant_id,r.project_id,r.type_id)
-		AND portable_field.key = leaf.field_key AND portable_field.kind = leaf.field_kind
+		AND portable_field.id = leaf.field_id AND portable_field.kind = leaf.field_kind
 		AND `
 
 const relatedFieldPredicateCompare = `
@@ -131,5 +132,5 @@ const relatedFieldPredicateCompare = `
 			ELSE false
 		END
 	))
-	FROM jsonb_to_recordset(filter_params.predicates) leaf(id text, field_key text, field_kind text, operator text, json_kind text, operand text)
+	FROM jsonb_to_recordset(filter_params.predicates) leaf(id text, field_id text, labels jsonb, field_kind text, operator text, json_kind text, operand text)
 ), '{}'::jsonb), filter_params.path)`

@@ -160,11 +160,19 @@ func (scope configScope) persist(ctx context.Context, previous, next ProjectConf
 	if len(encodedDefinition) > maxProjectDefinitionBytes {
 		return invalid("project_definition_limit", "项目配置超出 1 MiB 上限")
 	}
+	bindingRevision := previous.Revision
+	if publication.restoredFrom > 0 {
+		bindingRevision = publication.restoredFrom
+	}
+	related, err := scope.localRelatedViewBindings(ctx, definition, bindingRevision)
+	if err != nil {
+		return err
+	}
 	if _, err := scope.tx.ExecContext(ctx, `INSERT INTO project_config_revisions (tenant_id, project_id, revision, snapshot, definition,
-		definition_draft_revision, preview_confirmation_digest, restored_from_revision)
-		VALUES ($1, $2, $3, $4, $5, NULLIF($6::bigint, 0), NULLIF($7, ''), NULLIF($8::bigint, 0))`,
+		definition_draft_revision, preview_confirmation_digest, restored_from_revision, related_view_bindings)
+		VALUES ($1, $2, $3, $4, $5, NULLIF($6::bigint, 0), NULLIF($7, ''), NULLIF($8::bigint, 0), $9)`,
 		scope.args(next.Revision, string(snapshot), string(encodedDefinition),
-			publication.draftRevision, publication.confirmation, publication.restoredFrom)...); err != nil {
+			publication.draftRevision, publication.confirmation, publication.restoredFrom, string(related))...); err != nil {
 		return err
 	}
 	if next.Revision == 1 || publication.draftRevision > 0 {

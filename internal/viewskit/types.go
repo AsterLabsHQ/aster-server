@@ -664,10 +664,11 @@ type MetricChartSnapshot struct {
 }
 
 type RecordRelatedViewOperations struct {
-	Filter        *RecordQueryFilter `json:"filter,omitempty"`
-	SortColumnID  string             `json:"sortColumnId,omitempty"`
-	SortDirection string             `json:"sortDirection,omitempty"`
-	GroupColumnID string             `json:"groupColumnId,omitempty"`
+	Bindings      RelatedViewBindings `json:"-"`
+	Filter        *RecordQueryFilter  `json:"filter,omitempty"`
+	SortColumnID  string              `json:"sortColumnId,omitempty"`
+	SortDirection string              `json:"sortDirection,omitempty"`
+	GroupColumnID string              `json:"groupColumnId,omitempty"`
 }
 
 func (operations RecordRelatedViewOperations) Active() bool {

@@ -14,6 +14,7 @@ import (
 	"ones.local/backend/internal/crossspacekit"
 	"ones.local/backend/internal/definitionkit/configengine"
 	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/viewskit"
 )
 
 const (
@@ -38,6 +39,8 @@ type recordLinkView struct {
 }
 
 type configuredDetailLinkView struct {
+	boundChoices       viewskit.RelatedViewBindings
+	currentChoices     viewskit.RelatedViewBindings
 	formID             string
 	anchorRevision     WorkItemRevision
 	anchorTitle        string
@@ -166,10 +169,17 @@ func findConfiguredDetailLinkView(ctx context.Context, access recordAccess, reco
 				if err != nil {
 					return configuredDetailLinkView{}, err
 				}
-				return configuredDetailLinkView{
+				resolved := configuredDetailLinkView{
 					formID: formID, anchorRevision: anchorRevision, anchorTitle: record.Title, anchorOperandState: operandState,
 					definition: view, config: config, anchorType: kind,
-				}, nil
+				}
+				if err := resolved.pinRelatedColumns(ctx, access); err != nil {
+					return configuredDetailLinkView{}, err
+				}
+				if err := resolved.pinLocalRelatedDefaults(ctx, access); err != nil {
+					return configuredDetailLinkView{}, err
+				}
+				return resolved, nil
 			}
 		}
 	}

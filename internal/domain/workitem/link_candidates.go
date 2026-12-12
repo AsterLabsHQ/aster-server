@@ -296,12 +296,12 @@ type relatedViewProspectiveCandidate struct {
 }
 
 type relatedViewCandidateFilter struct {
-	anchor   crossSpaceLinkReadAnchor
-	view     configuredDetailLinkView
-	sourceID string
-	filter   *RecordQueryFilter
-	sources  []detailRelatedSource
-	stamp    string
+	anchor     crossSpaceLinkReadAnchor
+	view       configuredDetailLinkView
+	sourceID   string
+	operations *RecordRelatedViewOperations
+	sources    []detailRelatedSource
+	stamp      string
 }
 
 func loadRelatedViewCandidateFilter(ctx context.Context, anchor crossSpaceLinkReadAnchor, view configuredDetailLinkView, sourceID string) (relatedViewCandidateFilter, error) {
@@ -317,7 +317,7 @@ func loadRelatedViewCandidateFilter(ctx context.Context, anchor crossSpaceLinkRe
 	if operations == nil || operations.Filter == nil {
 		return filter, nil
 	}
-	filter.filter = operations.Filter
+	filter.operations = operations
 	sources, graph, err := resolveDetailRelatedSources(ctx, anchor, view)
 	if err != nil {
 		return relatedViewCandidateFilter{}, err
@@ -328,7 +328,7 @@ func loadRelatedViewCandidateFilter(ctx context.Context, anchor crossSpaceLinkRe
 }
 
 func (filter relatedViewCandidateFilter) active() bool {
-	return filter.filter != nil
+	return filter.operations != nil
 }
 
 func (filter relatedViewCandidateFilter) cursorScope(base string) string {
@@ -354,7 +354,7 @@ func (filter relatedViewCandidateFilter) match(ctx context.Context, items []rela
 		return matched, nil
 	}
 	rows, err := matchProspectiveRelatedViewCandidatesStatic(ctx, filter.anchor, filter.sources, filter.sources[index],
-		filter.view.definition.Columns, filter.filter, items)
+		filter.view.definition.Columns, *filter.operations, items)
 	if err != nil {
 		return nil, err
 	}
