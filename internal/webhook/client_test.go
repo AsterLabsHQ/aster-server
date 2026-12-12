@@ -9,9 +9,11 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"net/netip"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -83,6 +85,59 @@ func TestWebhookRetryAfterIsBounded(t *testing.T) {
 	if retryAfter("300", now) != 5*time.Minute || retryAfter("9999999999", now) != 24*time.Hour ||
 		retryAfter("-5", now) != 0 || retryAfter(now.Add(time.Hour).Format(http.TimeFormat), now) != time.Hour {
 		t.Fatal("unexpected Retry-After calculation")
+	}
+}
+
+func TestWebhookReceiverDeduplicatesLostResponse(t *testing.T) {
+	const endpoint = "https://receiver.example.test/events"
+	const deliveryID = "a4d0275c-760d-55bb-8974-0135d33c9218"
+	body := []byte(`{"event_id":"one-outbox-event","type":"work_item.created"}`)
+	secret := DeriveSecret(bytes.Repeat([]byte{1}, 32), "subscription", bytes.Repeat([]byte{2}, 32))
+	var mu sync.Mutex
+	var requests, effects int
+	seen := map[string]bool{}
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		id, timestamp := r.Header.Get("Webhook-Id"), r.Header.Get("Webhook-Timestamp")
+		raw, err := io.ReadAll(r.Body)
+		mac := hmac.New(sha256.New, secret)
+		mac.Write([]byte(id + "." + timestamp + "."))
+		mac.Write(raw)
+		if err != nil || !bytes.Equal(raw, body) || id != deliveryID || timestamp == "" ||
+			r.Header.Get("Webhook-Signature") != "v1,"+base64.StdEncoding.EncodeToString(mac.Sum(nil)) {
+			t.Error("invalid signed webhook")
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		requests++
+		if !seen[id] {
+			seen[id] = true
+			effects++
+		}
+		if requests == 1 {
+			panic(http.ErrAbortHandler) // Drop the connection after commit, before any response.
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer server.Close()
+
+	client := NewClient()
+	// Route only this test's signed requests to the local TLS receiver.
+	client.http.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		local := r.Clone(r.Context())
+		local.URL.Host = server.Listener.Addr().String()
+		return server.Client().Transport.RoundTrip(local)
+	})
+	status, _, err := client.Send(t.Context(), endpoint, deliveryID, secret, body)
+	if status != 0 || !errors.Is(err, errRequestFailed) {
+		t.Fatalf("expected a lost response, got status=%d err=%v", status, err)
+	}
+	status, _, err = client.Send(t.Context(), endpoint, deliveryID, secret, body)
+	mu.Lock()
+	defer mu.Unlock()
+	if err != nil || status != http.StatusNoContent || requests != 2 || effects != 1 {
+		t.Fatalf("duplicate delivery: status=%d err=%v requests=%d effects=%d", status, err, requests, effects)
 	}
 }
 
