@@ -140,6 +140,9 @@ func validateCompoundFieldValue(field configmodel.Field, value json.RawMessage) 
 }
 
 func validateFieldValue(field configmodel.Field, raw json.RawMessage) (string, error) {
+	if field.Kind == "media_versions" {
+		return "", invalid("read_only_media_versions", "请通过版本命令追加媒体版本")
+	}
 	if field.Kind == formulaFieldKind {
 		return "", readOnlyFormula()
 	}
@@ -250,6 +253,9 @@ func validateSnapshotFieldValue(field configmodel.Field, value json.RawMessage) 
 }
 
 func validateRecordFieldValue(field configmodel.Field, value json.RawMessage) error {
+	if field.Kind == "media_versions" {
+		return invalid("read_only_media_versions", "请通过版本命令追加媒体版本")
+	}
 	if field.Kind == formulaFieldKind {
 		return readOnlyFormula()
 	}

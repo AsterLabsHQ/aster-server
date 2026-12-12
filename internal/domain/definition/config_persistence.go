@@ -287,14 +287,14 @@ func (scope configScope) saveType(ctx context.Context, kind Type, position int) 
 	if err != nil {
 		return err
 	}
-	_, err = scope.tx.ExecContext(ctx, `INSERT INTO entity_types (tenant_id, project_id, id, key, name, is_task, position, workflow, visibility, action_policy, read_group_ids, visibility_rules, disabled, work_time_tracking, overall_schedule)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, COALESCE(NULLIF($9, ''), 'project'), NULLIF($10::jsonb, 'null'::jsonb), COALESCE($11::text[], '{}'), $12::jsonb, $13, $14, NULLIF($15::jsonb, 'null'::jsonb))
+	_, err = scope.tx.ExecContext(ctx, `INSERT INTO entity_types (tenant_id, project_id, id, key, name, is_task, position, workflow, visibility, action_policy, read_group_ids, visibility_rules, disabled, work_time_tracking, overall_schedule, versioned_media)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, COALESCE(NULLIF($9, ''), 'project'), NULLIF($10::jsonb, 'null'::jsonb), COALESCE($11::text[], '{}'), $12::jsonb, $13, $14, NULLIF($15::jsonb, 'null'::jsonb), $16)
 		ON CONFLICT (tenant_id, project_id, id) DO UPDATE
 		SET name = excluded.name, is_task = excluded.is_task, position = excluded.position, workflow = excluded.workflow,
 			visibility = excluded.visibility, action_policy = excluded.action_policy, read_group_ids = excluded.read_group_ids,
 			visibility_rules = excluded.visibility_rules, disabled = excluded.disabled, work_time_tracking = excluded.work_time_tracking,
-			overall_schedule = excluded.overall_schedule`,
-		scope.args(kind.ID, kind.Key, kind.Name, kind.IsTask, position, string(workflow), kind.Visibility, string(policy), kind.ReadGroupIDs, string(rules), kind.Disabled, kind.WorkTimeTracking, string(schedule))...)
+			overall_schedule = excluded.overall_schedule, versioned_media = excluded.versioned_media`,
+		scope.args(kind.ID, kind.Key, kind.Name, kind.IsTask, position, string(workflow), kind.Visibility, string(policy), kind.ReadGroupIDs, string(rules), kind.Disabled, kind.WorkTimeTracking, string(schedule), kind.VersionedMedia)...)
 	return err
 }
 
@@ -442,7 +442,7 @@ func (scope configScope) removeOldFields(ctx context.Context, typeID string, pre
 	return nil
 }
 
-const projectTypeColumns = `t.id, t.key, t.name, t.is_task, t.disabled, t.work_time_tracking, t.workflow, COALESCE(NULLIF(t.visibility, 'project'), ''),
+const projectTypeColumns = `t.id, t.key, t.name, t.is_task, t.versioned_media, t.disabled, t.work_time_tracking, t.workflow, COALESCE(NULLIF(t.visibility, 'project'), ''),
 		t.action_policy, to_jsonb(t.read_group_ids), t.visibility_rules, t.overall_schedule, COALESCE((
 		SELECT jsonb_agg(jsonb_build_object('id', f.id, 'key', f.key, 'name', f.name, 'kind', f.kind,
 			'required', f.required, 'helpText', f.help_text, 'helpLinks', f.help_links,
@@ -466,7 +466,7 @@ func loadProjectTypes(ctx context.Context, tx *sql.Tx, tenantID, projectID strin
 func scanType(row scanner) (Type, error) {
 	var result Type
 	var fields, workflow, policy, readGroups, visibilityRules, overallSchedule []byte
-	err := row.Scan(&result.ID, &result.Key, &result.Name, &result.IsTask, &result.Disabled, &result.WorkTimeTracking,
+	err := row.Scan(&result.ID, &result.Key, &result.Name, &result.IsTask, &result.VersionedMedia, &result.Disabled, &result.WorkTimeTracking,
 		&workflow, &result.Visibility, &policy, &readGroups, &visibilityRules, &overallSchedule, &fields)
 	if err == nil {
 		err = json.Unmarshal(fields, &result.Fields)

@@ -179,6 +179,15 @@ func visitProjectPublicationIssues(config ProjectDefinition, visit projectPublic
 		if err := ValidateWorkItemActionPolicyBindings(kind.ActionPolicy, boundRoles); err != nil && visit(err, location) {
 			return
 		}
+		if p := kind.MediaFieldPolicy; p != nil {
+			for _, ids := range [][]string{p.ReadRoleIDs, p.WriteRoleIDs} {
+				for _, id := range ids {
+					if !boundRoles[id] && visit(invalid("invalid_field_access_roles", "媒体版本读写角色须绑定到该工作项类型"), projectPublicationItem(location, MediaFieldID, MediaFieldName)) {
+						return
+					}
+				}
+			}
+		}
 		if kind.Baseline != nil {
 			for _, roleID := range kind.Baseline.EditorRoleIDs {
 				if !boundRoles[roleID] && visit(invalid("invalid_baseline_policy_roles", "基线编辑授权角色须绑定到该工作项类型"), projectPublicationItem(location, roleID, "")) {

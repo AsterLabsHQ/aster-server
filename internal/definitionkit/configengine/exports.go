@@ -320,7 +320,7 @@ func materializeProjectDefinition(definition ProjectDefinition) ProjectConfig {
 	workflows := indexBy(definition.Workflows, func(workflow ProjectWorkflow) string { return workflow.ID })
 	config := ProjectConfig{Modules: []Module{}, Types: make([]Type, 0, len(definition.Types)), Relations: slices.Clone(definition.Relations)}
 	for _, kind := range definition.Types {
-		materialized := Type{ID: kind.ID, Key: kind.Key, Name: kind.Name, IsTask: kind.IsTask, Disabled: kind.Disabled, Visibility: kind.Visibility,
+		materialized := Type{ID: kind.ID, Key: kind.Key, Name: kind.Name, IsTask: kind.IsTask, VersionedMedia: kind.VersionedMedia, Disabled: kind.Disabled, Visibility: kind.Visibility,
 			ReadGroupIDs: slices.Clone(kind.ReadGroupIDs), ActionPolicy: kind.ActionPolicy,
 			WorkTimeTracking: kind.WorkTimeTracking,
 			OverallSchedule:  CloneWorkItemOverallSchedule(kind.OverallSchedule),
@@ -328,6 +328,9 @@ func materializeProjectDefinition(definition ProjectDefinition) ProjectConfig {
 			Fields:           make([]Field, 0, len(kind.FieldBindings)), Workflow: defaultWorkflow()}
 		for _, binding := range kind.FieldBindings {
 			materialized.Fields = append(materialized.Fields, binding.AsProjectField(fields[binding.FieldID]))
+		}
+		if kind.VersionedMedia {
+			materialized.Fields = append(materialized.Fields, mediaField(kind))
 		}
 		if kind.DefaultWorkflowID != "" {
 			workflow := workflows[kind.DefaultWorkflowID]

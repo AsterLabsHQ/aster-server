@@ -233,7 +233,11 @@ func NormalizeFields(kind *Type) error {
 	if kind.Fields == nil {
 		kind.Fields = []Field{}
 	}
-	if len(kind.Fields) > 80 {
+	ordinaryCount := len(kind.Fields)
+	if kind.VersionedMedia {
+		ordinaryCount--
+	}
+	if ordinaryCount > 80 {
 		return invalid("invalid_field", "每种工作项类型最多可设置 80 个字段")
 	}
 	fieldIDs := map[string]bool{}
@@ -254,6 +258,17 @@ func NormalizeFields(kind *Type) error {
 		}
 		field.HelpLinks = helpLinks
 		fieldIDs[field.ID], fieldKeys[field.Key] = true, true
+		if field.ID == MediaFieldID || field.Key == MediaFieldID || field.Kind == MediaFieldKind {
+			if !kind.VersionedMedia || field.ID != MediaFieldID || field.Key != MediaFieldID ||
+				field.Kind != MediaFieldKind || field.Name != MediaFieldName || field.Required ||
+				len(field.Options) != 0 || len(field.Children) != 0 || field.Formula != nil || field.CompoundLayout != "" {
+				return reservedMediaField()
+			}
+			continue
+		}
+		if kind.VersionedMedia && field.Name == MediaFieldName {
+			return reservedMediaField()
+		}
 		if err := normalizeFieldKindOptions(field.Kind, field.Options); err != nil {
 			return err
 		}
@@ -263,6 +278,9 @@ func NormalizeFields(kind *Type) error {
 		if err := formulakit.NormalizeField(*field); err != nil {
 			return err
 		}
+	}
+	if kind.VersionedMedia != fieldIDs[MediaFieldID] {
+		return reservedMediaField()
 	}
 	return nil
 }

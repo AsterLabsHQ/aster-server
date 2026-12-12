@@ -331,7 +331,7 @@ func Load(role Role, getenv func(string) string) (Config, error) {
 		}
 	}
 	switch role {
-	case RoleServe, RoleWorkflowJobs, RoleFileJobs, RoleAutomation, RoleDeliverEvents:
+	case RoleServe, RoleWorkflowJobs, RoleFileJobs, RoleMediaJobs, RoleAutomation, RoleDeliverEvents:
 		if raw := strings.TrimSpace(getenv("ONES_WORKER_METRIC_TENANTS")); raw != "" {
 			ids := strings.Split(raw, ",")
 			seen := make(map[string]bool)

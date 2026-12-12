@@ -50,6 +50,8 @@ Webhook 和通知渠道以持久化的上次认领时间轮转租户及端点。
 
 ### 按租户观察队列
 
+`run-media-jobs` 也使用同一份槽位映射。媒体处理队列 `media_process` 按租户和运行 ID 关联租约，从创建或退避到期时计时。清理队列 `media_cleanup` 仅统计到期的临时前缀。前缀独立于已删除文件，不含租户信息，计入全库和 other。
+
 `serve`、`run-workflow-jobs`、`run-file-jobs`、`run-automation` 和 `deliver-events` 通过 OpenTelemetry 导出同一数据库的积压快照。每次采集在一个只读可重复读事务内完成，所有队列共用 PostgreSQL 在首次查询时给出的 `statement_timestamp()`。空队列报告零，探测失败或超过两秒时跳过本次采集。多个进程观测同一数据库时，选定一个实例对账。
 
 | 全库指标 | 按租户槽位的指标 | 含义 |

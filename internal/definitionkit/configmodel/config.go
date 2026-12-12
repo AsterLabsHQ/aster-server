@@ -111,6 +111,7 @@ type FieldHelpLink struct {
 }
 
 type Type struct {
+	VersionedMedia   bool                     `json:"versionedMedia,omitempty"`
 	ID               string                   `json:"id"`
 	Key              string                   `json:"key"`
 	Name             string                   `json:"name"`

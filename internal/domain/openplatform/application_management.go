@@ -19,11 +19,12 @@ import (
 )
 
 const (
-	ApplicationScopeProjectsRead   = "projects:read"
-	ApplicationScopeWorkItemsRead  = "work_items:read"
-	ApplicationScopeWorkItemsWrite = "work_items:write"
-	ApplicationScopeEventsRead     = "events:read"
-	ApplicationScopeEventsManage   = "events:manage"
+	ApplicationScopeProjectsRead      = "projects:read"
+	ApplicationScopeWorkItemsRead     = "work_items:read"
+	ApplicationScopeDownloadOriginals = "work_items:download_originals"
+	ApplicationScopeWorkItemsWrite    = "work_items:write"
+	ApplicationScopeEventsRead        = "events:read"
+	ApplicationScopeEventsManage      = "events:manage"
 )
 
 // Service owns OpenPlatform operations.
@@ -80,7 +81,7 @@ func normalizeApplicationScopes(input []string) ([]string, bool) {
 	for _, scope := range input {
 		switch scope {
 		case ApplicationScopeProjectsRead, ApplicationScopeWorkItemsRead, ApplicationScopeWorkItemsWrite,
-			ApplicationScopeEventsRead, ApplicationScopeEventsManage:
+			ApplicationScopeEventsRead, ApplicationScopeEventsManage, ApplicationScopeDownloadOriginals:
 			if !slices.Contains(scopes, scope) {
 				scopes = append(scopes, scope)
 			}

@@ -116,6 +116,7 @@ type ProjectRecordSchema struct {
 
 // RecordSchemaType describes one caller-visible work-item type in ProjectRecordSchema.
 type RecordSchemaType struct {
+	VersionedMedia         bool                                 `json:"versionedMedia,omitempty"`
 	ID                     string                               `json:"id"`
 	Key                    string                               `json:"key"`
 	Name                   string                               `json:"name"`

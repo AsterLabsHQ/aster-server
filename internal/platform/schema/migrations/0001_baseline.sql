@@ -1438,7 +1438,7 @@ CREATE TABLE application_access_tokens (
     expires_at timestamp with time zone NOT NULL,
     CONSTRAINT application_access_tokens_credential_revision_check CHECK ((credential_revision > 0)),
     CONSTRAINT application_access_tokens_digest_check CHECK ((octet_length(digest) = 32)),
-    CONSTRAINT application_access_tokens_scopes_check CHECK (((cardinality(scopes) >= 1) AND (cardinality(scopes) <= 5) AND (array_position(scopes, NULL::text) IS NULL) AND (scopes <@ ARRAY['projects:read'::text, 'work_items:read'::text, 'work_items:write'::text, 'events:read'::text, 'events:manage'::text])))
+    CONSTRAINT application_access_tokens_scopes_check CHECK (((cardinality(scopes) >= 1) AND (cardinality(scopes) <= 6) AND (array_position(scopes, NULL::text) IS NULL) AND (scopes <@ ARRAY['projects:read'::text, 'work_items:read'::text, 'work_items:write'::text, 'work_items:download_originals'::text, 'events:read'::text, 'events:manage'::text])))
 );
 
 CREATE TABLE application_installations (
@@ -1450,7 +1450,7 @@ CREATE TABLE application_installations (
     secret_digest bytea NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     revoked_at timestamp with time zone,
-    CONSTRAINT application_installations_authorized_scopes_check CHECK (((cardinality(authorized_scopes) >= 1) AND (cardinality(authorized_scopes) <= 5) AND (array_position(authorized_scopes, NULL::text) IS NULL) AND (authorized_scopes <@ ARRAY['projects:read'::text, 'work_items:read'::text, 'work_items:write'::text, 'events:read'::text, 'events:manage'::text]))),
+    CONSTRAINT application_installations_authorized_scopes_check CHECK (((cardinality(authorized_scopes) >= 1) AND (cardinality(authorized_scopes) <= 6) AND (array_position(authorized_scopes, NULL::text) IS NULL) AND (authorized_scopes <@ ARRAY['projects:read'::text, 'work_items:read'::text, 'work_items:write'::text, 'work_items:download_originals'::text, 'events:read'::text, 'events:manage'::text]))),
     CONSTRAINT application_installations_credential_revision_check CHECK ((credential_revision > 0)),
     CONSTRAINT application_installations_secret_digest_check CHECK ((octet_length(secret_digest) = 32))
 );
@@ -1504,7 +1504,7 @@ CREATE TABLE applications (
     scopes text[] NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     CONSTRAINT applications_name_check CHECK (((char_length(btrim(name)) >= 1) AND (char_length(btrim(name)) <= 120))),
-    CONSTRAINT applications_scopes_check CHECK (((cardinality(scopes) >= 1) AND (cardinality(scopes) <= 5) AND (array_position(scopes, NULL::text) IS NULL) AND (scopes <@ ARRAY['projects:read'::text, 'work_items:read'::text, 'work_items:write'::text, 'events:read'::text, 'events:manage'::text]))),
+    CONSTRAINT applications_scopes_check CHECK (((cardinality(scopes) >= 1) AND (cardinality(scopes) <= 6) AND (array_position(scopes, NULL::text) IS NULL) AND (scopes <@ ARRAY['projects:read'::text, 'work_items:read'::text, 'work_items:write'::text, 'work_items:download_originals'::text, 'events:read'::text, 'events:manage'::text]))),
     CONSTRAINT applications_visibility_check CHECK ((visibility = ANY (ARRAY['private'::text, 'shared'::text])))
 );
 
@@ -2055,6 +2055,7 @@ CREATE TABLE cross_space_sync_jobs (
 );
 
 CREATE TABLE entity_types (
+    versioned_media boolean NOT NULL DEFAULT false,
     tenant_id text NOT NULL,
     project_id text NOT NULL,
     id text NOT NULL,
@@ -2316,7 +2317,8 @@ CASE
     WHEN (kind <> 'formula'::text) THEN (formula IS NULL)
     ELSE (COALESCE((jsonb_typeof(formula) = 'object'::text), false) AND (NOT required) AND (cardinality(write_role_ids) = 0) AND (cardinality(write_group_ids) = 0))
 END),
-    CONSTRAINT field_defs_kind_check CHECK ((kind = ANY (ARRAY['text'::text, 'number'::text, 'select'::text, 'boolean'::text, 'multi_select'::text, 'date'::text, 'date_range'::text, 'percentage'::text, 'url'::text, 'member'::text, 'multi_member'::text, 'rich_text'::text, 'tags'::text, 'attachment'::text, 'compound'::text, 'formula'::text]))),
+    CHECK ((kind='media_versions')=(id='sys_media_versions')),
+    CONSTRAINT field_defs_kind_check CHECK ((kind = ANY (ARRAY['text'::text, 'number'::text, 'select'::text, 'boolean'::text, 'multi_select'::text, 'date'::text, 'date_range'::text, 'percentage'::text, 'url'::text, 'member'::text, 'multi_member'::text, 'rich_text'::text, 'tags'::text, 'attachment'::text, 'compound'::text, 'formula'::text, 'media_versions'::text]))),
     CONSTRAINT field_defs_read_group_ids_check CHECK (((cardinality(read_group_ids) <= 80) AND (array_position(read_group_ids, NULL::text) IS NULL))),
     CONSTRAINT field_defs_read_role_ids_check CHECK (((cardinality(read_role_ids) <= 80) AND (array_position(read_role_ids, NULL::text) IS NULL))),
     CONSTRAINT field_defs_write_group_ids_check CHECK (((cardinality(write_group_ids) <= 80) AND (array_position(write_group_ids, NULL::text) IS NULL))),
@@ -3336,6 +3338,8 @@ CREATE TABLE record_workflow_migrations (
 );
 
 CREATE TABLE records (
+    media_version_no bigint NOT NULL DEFAULT 0 CHECK (media_version_no>=0),
+    CONSTRAINT records_no_inline_versions CHECK (NOT (attributes ? 'sys_media_versions')),
     tenant_id text NOT NULL,
     project_id text NOT NULL,
     id uuid NOT NULL,
@@ -3461,7 +3465,7 @@ CREATE TABLE relation_defs (
 CREATE VIEW runtime_table_write_policy AS
  SELECT relation_name,
     update_column
-   FROM ( VALUES ('account_credential_audit_events'::name,NULL::name), ('agent_audits'::name,NULL::name), ('agent_configs'::name,NULL::name), ('agent_receipts'::name,NULL::name), ('agent_run_activities'::name,NULL::name), ('application_management_audit'::name,NULL::name), ('audit_events'::name,NULL::name), ('automation_rule_revisions'::name,NULL::name), ('cross_space_event_authorizations'::name,NULL::name), ('event_outbox'::name,'cross_space_authorizations_captured'::name), ('project_config_revisions'::name,NULL::name), ('project_record_flows'::name,NULL::name), ('project_template_lifecycle_audit'::name,NULL::name), ('project_template_revisions'::name,NULL::name), ('record_node_personal_plan_revisions'::name,NULL::name), ('record_plan_revisions'::name,NULL::name), ('record_workflow_migrations'::name,NULL::name), ('space_audit_events'::name,NULL::name), ('space_event_outbox'::name,NULL::name), ('tenant_member_audit_events'::name,NULL::name), ('tenant_organization_directory_events'::name,NULL::name), ('tenant_permission_group_events'::name,NULL::name), ('tenant_planning_team_events'::name,NULL::name), ('tenant_work_calendar_revisions'::name,NULL::name), ('user_account_audit_events'::name,NULL::name)) policy(relation_name, update_column);
+   FROM ( VALUES ('account_credential_audit_events'::name,NULL::name), ('agent_audits'::name,NULL::name), ('agent_configs'::name,NULL::name), ('agent_receipts'::name,NULL::name), ('agent_run_activities'::name,NULL::name), ('application_management_audit'::name,NULL::name), ('audit_events'::name,NULL::name), ('automation_rule_revisions'::name,NULL::name), ('cross_space_event_authorizations'::name,NULL::name), ('event_outbox'::name,'cross_space_authorizations_captured'::name), ('project_config_revisions'::name,NULL::name), ('project_record_flows'::name,NULL::name), ('project_template_lifecycle_audit'::name,NULL::name), ('project_template_revisions'::name,NULL::name), ('record_node_personal_plan_revisions'::name,NULL::name), ('record_plan_revisions'::name,NULL::name), ('record_versions'::name,NULL::name), ('record_workflow_migrations'::name,NULL::name), ('space_audit_events'::name,NULL::name), ('space_event_outbox'::name,NULL::name), ('tenant_member_audit_events'::name,NULL::name), ('tenant_organization_directory_events'::name,NULL::name), ('tenant_permission_group_events'::name,NULL::name), ('tenant_planning_team_events'::name,NULL::name), ('tenant_work_calendar_revisions'::name,NULL::name), ('user_account_audit_events'::name,NULL::name)) policy(relation_name, update_column);
 
 CREATE VIEW runtime_schema_status WITH (security_barrier='true', security_invoker='false') AS
  WITH ledger AS (
@@ -6973,7 +6977,7 @@ CREATE INDEX file_uploads_ready ON file_uploads(job_ready_at,id)
 
 CREATE TABLE file_objects (
   tenant_id text NOT NULL, project_id text NOT NULL, id uuid NOT NULL,
-  use_kind text NOT NULL CHECK (use_kind='attachment'),
+  use_kind text NOT NULL CHECK (use_kind IN ('attachment','record_version')),
   created_at timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (tenant_id,project_id,id), UNIQUE (tenant_id,project_id,id,use_kind),
   FOREIGN KEY (tenant_id,project_id,id) REFERENCES file_uploads(tenant_id,project_id,id)
@@ -7002,6 +7006,22 @@ CREATE TABLE media_staging (
   prefix text NOT NULL UNIQUE, cleanup_after timestamptz NOT NULL
 );
 CREATE INDEX media_staging_due ON media_staging(cleanup_after);
+
+CREATE TABLE record_versions (
+  tenant_id text NOT NULL, project_id text NOT NULL, record_id uuid NOT NULL, id uuid NOT NULL,
+  version_no bigint NOT NULL CHECK (version_no>0), file_id uuid NOT NULL,
+  use_kind text NOT NULL DEFAULT 'record_version' CHECK (use_kind='record_version'),
+  description text NOT NULL CHECK (char_length(description)<=4096), source_task_id uuid,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (tenant_id,project_id,id), UNIQUE (tenant_id,project_id,record_id,version_no),
+  UNIQUE (tenant_id,project_id,file_id), UNIQUE (tenant_id,project_id,record_id,id,file_id),
+  FOREIGN KEY (tenant_id,project_id,record_id) REFERENCES records(tenant_id,project_id,id),
+  FOREIGN KEY (tenant_id,project_id,source_task_id) REFERENCES tasks(tenant_id,project_id,id),
+  FOREIGN KEY (tenant_id,project_id,file_id,use_kind)
+    REFERENCES file_objects(tenant_id,project_id,id,use_kind)
+);
+CREATE INDEX record_versions_by_source ON record_versions(tenant_id,project_id,source_task_id,created_at)
+  WHERE source_task_id IS NOT NULL;
 
 CREATE TABLE record_file_bindings (
   tenant_id text NOT NULL, project_id text NOT NULL, record_id uuid NOT NULL, field_id text NOT NULL,

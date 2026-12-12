@@ -195,16 +195,9 @@ func validateSpaceActionPolicyGroups(ctx context.Context, tx *sql.Tx, tenantID, 
 
 func validateSpaceReadWriteGroupReferences(ctx context.Context, tx *sql.Tx, tenantID, spaceID string, config ProjectDefinition) error {
 	var ids []string
-	for _, kind := range config.Types {
-		ids = append(ids, kind.ReadGroupIDs...)
-		for _, rule := range kind.VisibilityRules {
-			ids = append(ids, rule.GroupIDs...)
-		}
-		for _, field := range kind.FieldBindings {
-			ids = append(ids, field.ReadGroupIDs...)
-			ids = append(ids, field.WriteGroupIDs...)
-		}
-	}
+	configengine.VisitSpaceReadWriteGroupReferences(config, func(_ ProjectWorkItemType, _, _ string, groups []string) {
+		ids = append(ids, groups...)
+	})
 	valid, err := validatePermissionGroupReferences(ctx, tx, tenantID, spaceID, ids)
 	if err == nil && !valid {
 		return invalid("invalid_permission_group_references", "工作项与字段权限组须为当前租户的全局组或当前空间的自定义组")

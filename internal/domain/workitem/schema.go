@@ -85,7 +85,9 @@ func projectRecordSchema(revision int64, types []configmodel.Type, relations []c
 				Children: field.Children, CompoundLayout: field.CompoundLayout,
 				Formula: field.Formula,
 			})
-			if !field.HasReadRestrictions() && field.Kind != formulaFieldKind {
+			if field.Kind == "media_versions" {
+				projected.VersionedMedia = kind.VersionedMedia
+			} else if !field.HasReadRestrictions() && field.Kind != formulaFieldKind {
 				projected.PublicFilterFieldIDs = append(projected.PublicFilterFieldIDs, field.ID)
 			}
 			readable[field.ID] = true

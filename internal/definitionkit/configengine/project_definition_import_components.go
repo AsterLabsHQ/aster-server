@@ -149,6 +149,16 @@ func rewriteProjectImportDefinition(definition any, id, key, name string, rewrit
 			variant.FormID = rewrite(projectDefinitionForm, variant.FormID)
 			variant.RoleIDs = roles(variant.RoleIDs)
 		}
+		if value.MediaFieldPolicy != nil {
+			p := *value.MediaFieldPolicy
+			p.ReadRoleIDs = roles(p.ReadRoleIDs)
+			p.WriteRoleIDs = roles(p.WriteRoleIDs)
+			slices.Sort(p.ReadRoleIDs)
+			slices.Sort(p.WriteRoleIDs)
+			p.ReadGroupIDs = slices.Clone(p.ReadGroupIDs)
+			p.WriteGroupIDs = slices.Clone(p.WriteGroupIDs)
+			value.MediaFieldPolicy = &p
+		}
 		value.FieldBindings = slices.Clone(value.FieldBindings)
 		for i := range value.FieldBindings {
 			binding := &value.FieldBindings[i]

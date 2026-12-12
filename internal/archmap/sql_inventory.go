@@ -187,6 +187,7 @@ func inspectSQLInventory(sourceRoot string, frozen bool) (SQLInventory, error) {
 	}
 	if !frozen {
 		delete(tableOwners, "project_attachments")
+		tableOwners["record_versions"] = "workitem"
 		tableOwners["record_file_bindings"] = "workitem"
 		for _, name := range activePlatformTables {
 			tableOwners[name] = "platform"
