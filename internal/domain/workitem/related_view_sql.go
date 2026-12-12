@@ -364,6 +364,13 @@ func discoverRelatedViewOperationColumnsStatic(ctx context.Context, anchor cross
 		if err != nil {
 			return nil, err
 		}
+		// High cost estimates for authorization subplans can trigger expensive JIT compilation.
+		// Limit this change to the request's read-only transaction. Settings writes also use discovery.
+		if !anchor.access.writing {
+			if _, err := anchor.access.tx.ExecContext(ctx, `SET LOCAL jit = off`); err != nil {
+				return nil, err
+			}
+		}
 		args := batch.baseArgs(anchor)
 		localRowVis := authzsql.RowVisible(authzsql.Table("r"), authzsql.Param(5), authzsql.Param(6), authzsql.NotDeleted)
 		localSelReadR := authzsql.FieldReadable(authzsql.Table("r"), authzsql.Table("selector"), authzsql.Param(5), authzsql.Param(6))
