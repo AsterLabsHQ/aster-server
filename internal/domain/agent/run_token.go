@@ -54,6 +54,12 @@ func parseRunToken(token string) (AttemptRef, bool) {
 // ResolveRunToken authenticates a delegated subject. A subsequent business
 // operation still needs to recheck authority and fence its own transaction.
 func (s *Service) ResolveRunToken(ctx context.Context, tenantID, token string) (authz.Subject, error) {
+	return s.withRunToken(ctx, tenantID, token, nil)
+}
+
+// Every R command repeats the digest, token epoch, authorization and lease
+// checks in its write transaction. An HTTP subject alone is never authority.
+func (s *Service) withRunToken(ctx context.Context, tenantID, token string, apply func(*sql.Tx, authz.Subject, *attemptLock) error) (authz.Subject, error) {
 	invalid := errs.Unauthorized(errs.CodeUnauthenticated, "执行凭据无效或已过期")
 	ref, ok := parseRunToken(token)
 	if !ok || !validate.ConfigIdentifier(tenantID) {
@@ -62,6 +68,7 @@ func (s *Service) ResolveRunToken(ctx context.Context, tenantID, token string) (
 	digest := sha256.Sum256([]byte(token))
 	var result authz.Subject
 	var revoked bool
+	var authenticated bool
 	err := s.tx.ReadWrite(ctx, func(tx *sql.Tx) error {
 		// Only discover coordinates here. Locking this row first would invert
 		// the lock order used by D rotation and attempt recovery.
@@ -110,9 +117,16 @@ func (s *Service) ResolveRunToken(ctx context.Context, tenantID, token string) (
 			return invalid
 		}
 		result, err = authz.NewAgentDelegatedSubject(agent, human, ref.ProjectID, ref.RunID, ref.Attempt)
+		if err == nil && apply != nil {
+			authenticated = true
+			return apply(tx, result, a)
+		}
 		return err
 	})
 	if err != nil {
+		if authenticated {
+			return authz.Subject{}, err
+		}
 		if e, ok := errs.As(err); ok && e.Status < 500 || errors.Is(err, authz.ErrInvalidSubject) {
 			return authz.Subject{}, invalid
 		}

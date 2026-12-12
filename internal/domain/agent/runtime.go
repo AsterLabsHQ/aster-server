@@ -189,7 +189,7 @@ func (s *Service) RotateRuntime(ctx context.Context, cmd Command, runtimeID stri
 		if err = tx.QueryRowContext(ctx, `SELECT $1::timestamptz <= clock_timestamp()`, current.ExpiresAt).Scan(&expired); err != nil {
 			return Result{}, err
 		}
-		if err = cancelRuntimeRuns(ctx, tx, tenantID, runtimeID, expired); err != nil {
+		if err = s.cancelRuntimeRuns(ctx, tx, tenantID, runtimeID, expired); err != nil {
 			return Result{}, err
 		}
 		var digest [sha256.Size]byte
@@ -212,7 +212,7 @@ func (s *Service) RevokeRuntime(ctx context.Context, cmd Command, runtimeID stri
 		if err != nil || current.RevokedAt != nil {
 			return current, err
 		}
-		if err = cancelRuntimeRuns(ctx, tx, tenantID, runtimeID, true); err != nil {
+		if err = s.cancelRuntimeRuns(ctx, tx, tenantID, runtimeID, true); err != nil {
 			return Result{}, err
 		}
 		return scanRuntimeResult(tx.QueryRowContext(ctx, `UPDATE agent_runtimes SET revoked_at = clock_timestamp(),

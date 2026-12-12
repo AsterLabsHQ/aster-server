@@ -43,6 +43,12 @@ func (s service) agentRoutes() []authorizationHTTPBinding {
 	}
 	return []authorizationHTTPBinding{
 		s.startAgentRunRoute(),
+		s.runAction(agentQuestionsPath, "ask", authz.CredentialAgentRun, "question"),
+		s.runAction(agentQuestionsPath+"/{seq}:answer", "answer", authz.MemberCredentials, "expectedRevision", "answer"),
+		s.runAction(agentRunPath+":cancel", "cancel", authz.MemberCredentials, "expectedRevision"),
+		s.runAction(agentRunPath+":suspend", "suspend", authz.MemberCredentials, "expectedRevision"),
+		s.runAction(agentRunPath+":resume", "resume", authz.MemberCredentials, "expectedRevision"),
+		s.runAction(agentRunPath+"/attempts/{attempt}:confirm-stopped", "confirm-stopped", authz.CredentialMemberSession, "expectedRevision", "reason"),
 		get(agentRunsPath, s.listAgentRuns),
 		get(agentRunPath, func(ctx kratoshttp.Context, subject authz.Subject) (any, error) {
 			return s.agents.Run(ctx, subject, ctx.Vars().Get("projectId"), ctx.Vars().Get("runId"))

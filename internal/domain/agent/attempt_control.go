@@ -30,10 +30,12 @@ type attemptLock struct {
 	tokenExpires   *time.Time
 	now            time.Time
 	loss           string
+	resultCode     string
+	resultSeq      int64
 }
 
 func (a *attemptLock) status() AttemptStatus {
-	status := AttemptStatus{AttemptRef: a.ref, TokenEpoch: a.tokenEpoch}
+	status := AttemptStatus{AttemptRef: a.ref, TokenEpoch: a.tokenEpoch, ResultCode: a.resultCode, ResultSeq: a.resultSeq}
 	if a.released || a.loss != "" {
 		// Do not expose the state or timing of a successor attempt.
 		status.Status, status.Stop = "released", true
@@ -75,14 +77,14 @@ func (s *Service) lockAttempt(ctx context.Context, tx *sql.Tx, cmd RuntimeComman
 	a.lease.Key = runLeaseKey(tenantID, ref.ProjectID, ref.RunID)
 	// A credential may expire while waiting for the Run or lease lock.
 	err = tx.QueryRowContext(ctx, `SELECT a.lease_token,a.claimed_at,a.released_at IS NOT NULL,a.heartbeat_seq,
-		a.token_epoch,a.token_digest,a.token_expires_at,d.expires_at
+		a.token_epoch,a.token_digest,a.token_expires_at,d.expires_at,COALESCE(a.result_code,''),COALESCE(a.result_seq,0)
 		FROM agent_attempts a
 		JOIN agent_runtimes d ON (d.tenant_id,d.id)=(a.tenant_id,a.runtime_id)
 		WHERE a.tenant_id=$1 AND a.project_id=$2 AND a.run_id=$3 AND a.attempt=$4
 		AND a.runtime_id=$5 AND a.instance_id=$6 AND a.key_epoch=$7 FOR UPDATE OF a`,
 		tenantID, ref.ProjectID, ref.RunID, ref.Attempt, cmd.Subject.RuntimeID(), cmd.InstanceID, cmd.KeyEpoch).
 		Scan(&a.lease.Token, &a.claimedAt, &a.released, &a.heartbeatSeq, &a.tokenEpoch,
-			&a.tokenDigest, &a.tokenExpires, &a.runtimeExpires)
+			&a.tokenDigest, &a.tokenExpires, &a.runtimeExpires, &a.resultCode, &a.resultSeq)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, absent
 	}
@@ -287,7 +289,7 @@ func (s *Service) issueRunToken(ctx context.Context, cmd RuntimeCommand, ref Att
 		}
 		tenantID := cmd.Subject.TenantID()
 		if expected == 0 {
-			r, err := transitionTx(ctx, tx, tenantID, a.Run, "running", "")
+			r, err := s.transitionTx(ctx, tx, tenantID, a.Run, "running", "")
 			if err != nil {
 				return err
 			}
@@ -309,7 +311,7 @@ func (s *Service) issueRunToken(ctx context.Context, cmd RuntimeCommand, ref Att
 			Token: token, TokenExpiresAt: expires.UTC(),
 			RecordID: r.RecordID, AgentID: r.AgentID, TriggeredBy: r.TriggeredBy, Mode: r.Mode,
 			Instruction: r.Instruction, SourceCommentID: r.SourceCommentID, CommentRevision: r.CommentRevision,
-			Config: ConfigContent{RuntimeID: c.RuntimeID, Profile: c.Profile, Model: c.Model,
+			Resume: a.resume, Config: ConfigContent{RuntimeID: c.RuntimeID, Profile: c.Profile, Model: c.Model,
 				Instructions: c.Instructions, Skills: c.Skills, MCP: c.MCP},
 		}
 		return nil

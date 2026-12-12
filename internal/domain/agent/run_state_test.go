@@ -50,7 +50,7 @@ func TestRunTransitionsAndActivityCursorOnPostgres(t *testing.T) {
 		var out Run
 		err := s.tx.ReadWrite(ctx, func(tx *sql.Tx) error {
 			var err error
-			out, err = transitionTx(ctx, tx, "demo", previous, to, "")
+			out, err = s.transitionTx(ctx, tx, "demo", previous, to, "")
 			return err
 		})
 		return out, err
@@ -58,7 +58,7 @@ func TestRunTransitionsAndActivityCursorOnPostgres(t *testing.T) {
 	// A rollback must leave neither a reserved sequence nor a state change.
 	rollback := errors.New("outer command rolled back")
 	err = s.tx.ReadWrite(ctx, func(tx *sql.Tx) error {
-		if _, err := transitionTx(ctx, tx, "demo", run, "claimed", ""); err != nil {
+		if _, err := s.transitionTx(ctx, tx, "demo", run, "claimed", ""); err != nil {
 			return err
 		}
 		return rollback
@@ -143,7 +143,7 @@ func TestRunTransitionRaceOnPostgres(t *testing.T) {
 		go func() {
 			<-start
 			results <- s.tx.ReadWrite(ctx, func(tx *sql.Tx) error {
-				_, err := transitionTx(ctx, tx, "demo", run, to, "")
+				_, err := s.transitionTx(ctx, tx, "demo", run, to, "")
 				return err
 			})
 		}()
@@ -189,7 +189,7 @@ func TestRunWithdrawalRechecksFinalAssignmentOnPostgres(t *testing.T) {
 			return err
 		}
 		for range 2 {
-			if err := ApplyWorkItemEventTx(ctx, tx, WorkItemEvent{
+			if err := s.ApplyWorkItemEventTx(ctx, tx, WorkItemEvent{
 				TenantID: "demo", ProjectID: runProjectID, RecordID: runRecordID, Kind: "assignment",
 			}); err != nil {
 				return err

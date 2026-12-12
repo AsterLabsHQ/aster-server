@@ -39,13 +39,17 @@ type Run struct {
 }
 
 type Activity struct {
-	Seq       int64     `json:"seq"`
-	Attempt   int       `json:"attempt"`
-	Kind      string    `json:"kind"`
-	Origin    string    `json:"origin"`
-	Status    string    `json:"status"`
-	Reason    string    `json:"reason,omitempty"`
-	CreatedAt time.Time `json:"createdAt"`
+	Summary     string    `json:"summary,omitempty"`
+	Question    string    `json:"question,omitempty"`
+	Answer      string    `json:"answer,omitempty"`
+	QuestionSeq int64     `json:"questionSeq,omitempty"`
+	Seq         int64     `json:"seq"`
+	Attempt     int       `json:"attempt"`
+	Kind        string    `json:"kind"`
+	Origin      string    `json:"origin"`
+	Status      string    `json:"status,omitempty"`
+	Reason      string    `json:"reason,omitempty"`
+	CreatedAt   time.Time `json:"createdAt"`
 }
 
 type RunFilter struct {
@@ -126,7 +130,7 @@ func appendState(ctx context.Context, tx *sql.Tx, tenantID string, run Run) erro
 // transitionTx is internal. The caller checks authority and any lease in the
 // same transaction. The guarded UPDATE locks and compares the observed state;
 // reserving the activity sequence here makes a rollback gap-free.
-func transitionTx(ctx context.Context, tx *sql.Tx, tenantID string, run Run, to, reason string) (Run, error) {
+func (s *Service) transitionTx(ctx context.Context, tx *sql.Tx, tenantID string, run Run, to, reason string) (Run, error) {
 	invalid := errs.Conflict("invalid_state", "执行状态已变化或不允许该操作")
 	if !canTransition(run.Status, to) || reason == "trigger_denied" {
 		return Run{}, invalid
@@ -144,13 +148,18 @@ func transitionTx(ctx context.Context, tx *sql.Tx, tenantID string, run Run, to,
 		return Run{}, err
 	}
 	if (run.Status == "claimed" || run.Status == "running") && to != "running" {
-		if err = retireAttempt(ctx, tx, tenantID, run, reason); err != nil {
+		if err = s.retireAttempt(ctx, tx, tenantID, run, reason); err != nil {
 			return Run{}, err
 		}
 	}
 	run.Status, run.Reason = to, reason
 	if err = appendState(ctx, tx, tenantID, run); err != nil {
 		return Run{}, err
+	}
+	if to == "failed" || to == "completed" {
+		if err = s.notifyRunTx(ctx, tx, tenantID, run); err != nil {
+			return Run{}, err
+		}
 	}
 	return run, nil
 }

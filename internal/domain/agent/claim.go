@@ -16,7 +16,11 @@ func runLeaseKey(tenant, project, id string) jobs.Key {
 
 func preparation(live executionLock, until time.Time) *ClaimResult {
 	r, c := live.Run, live.Config
-	return &ClaimResult{AttemptRef: AttemptRef{ProjectID: r.ProjectID, RunID: r.ID, Attempt: r.Attempt},
+	var resume *ResumeInfo
+	if live.resume != nil {
+		resume = &ResumeInfo{QuestionSeq: live.resume.QuestionSeq, AnswerSeq: live.resume.AnswerSeq}
+	}
+	return &ClaimResult{Resume: resume, AttemptRef: AttemptRef{ProjectID: r.ProjectID, RunID: r.ID, Attempt: r.Attempt},
 		ConfigVersion: c.Version, ConfigDigest: c.Digest, Profile: c.Profile, Skills: c.Skills,
 		LeaseUntil: until.UTC(), DeadlineAt: live.Deadline.UTC()}
 }
@@ -82,7 +86,7 @@ func (s *Service) Claim(ctx context.Context, cmd RuntimeCommand, in ClaimInput) 
 					AND p.started_at IS NOT NULL AND p.stopped_at IS NULL)
 				ORDER BY r.ready_at,r.id LIMIT 1`, tenant, runtime, skipped).Scan(&ref.ProjectID, &ref.RunID)
 			if errors.Is(err, sql.ErrNoRows) {
-				_, err = lockBinding(ctx, tx, cmd, true)
+				_, err = s.lockBinding(ctx, tx, cmd, true)
 				return err
 			}
 			if err != nil {
@@ -164,7 +168,7 @@ func (s *Service) admit(ctx context.Context, tx *sql.Tx, cmd RuntimeCommand, liv
 	if !now.Before(expires) {
 		return nil, errs.Forbidden("runtime_revoked", "运行时凭据已失效")
 	}
-	if !now.Before(seen.Add(45 * time.Second)) {
+	if !now.Before(seen.Add(s.policy.OfflineAfter)) {
 		return nil, errs.Conflict("runtime_offline", "请先发送机器心跳")
 	}
 	reason := ""
@@ -188,7 +192,7 @@ func (s *Service) admit(ctx context.Context, tx *sql.Tx, cmd RuntimeCommand, liv
 		WHERE tenant_id=$1 AND project_id=$2 AND id=$3 AND deadline_at IS NULL`, tenant, r.ProjectID, r.ID, live.Deadline); err != nil {
 		return nil, err
 	}
-	live.Run, err = transitionTx(ctx, tx, tenant, r, "claimed", "")
+	live.Run, err = s.transitionTx(ctx, tx, tenant, r, "claimed", "")
 	if err != nil {
 		return nil, err
 	}

@@ -260,7 +260,7 @@ func Register(server *kratoshttp.Server, cfg Config) error {
 
 	root := server.Route("/", captureAccessLogRoute)
 	for _, binding := range authorizationHTTPBindings(svc) {
-		root.Handle(binding.entry.Method, binding.entry.Path, binding.handler)
+		root.Handle(binding.entry.Method, binding.entry.Path, restrictRunBearer(binding))
 	}
 	return nil
 }
@@ -281,8 +281,8 @@ func (s service) authorizeAuthenticated(
 			err = identityapi.ErrUnauthenticated
 		}
 		var authenticated authenticatedHTTPRequest
-		if err == nil && entry.Credentials == authz.CredentialAgentRuntime {
-			authenticated, err = s.authenticateRuntime(ctx, ctx.Request(), site.TenantID)
+		if err == nil && (entry.Credentials == authz.CredentialAgentRuntime || allowsRunBearer(entry)) {
+			authenticated, err = s.authenticateAgent(ctx, ctx.Request(), site.TenantID, entry.Credentials)
 		} else if err == nil {
 			authenticated, err = s.authenticate(ctx, ctx.Request(), site.TenantID)
 		}
@@ -292,7 +292,7 @@ func (s service) authorizeAuthenticated(
 		}
 		if errors.Is(err, identityapi.ErrUnauthenticated) {
 			ctx.Response().Header().Set("WWW-Authenticate", "Bearer")
-			if entry.Credentials == authz.CredentialAgentRuntime {
+			if entry.Credentials == authz.CredentialAgentRuntime || allowsRunBearer(entry) {
 				return writeError(ctx, http.StatusUnauthorized, "unauthenticated", "a valid runtime credential is required")
 			}
 			return writeError(ctx, http.StatusUnauthorized, "unauthenticated", "a valid session or bearer credential is required")

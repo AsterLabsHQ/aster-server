@@ -70,6 +70,7 @@ type Writer struct {
 	AppendFollowerNotifications func(context.Context, *sql.Tx, FollowerWrite) error
 	WriteFollowerNotifications  func(context.Context, *sql.Tx, FollowerWrite, []string) error
 	NotifyNodeConsentRevoked    func(context.Context, *sql.Tx, string, []string) error
+	NotifyAgentRun              func(context.Context, *sql.Tx, string, string, string, int64, string) error
 	AppendCommentMention        func(context.Context, *sql.Tx, CommentMentionWrite) error
 	AppendReviewIssue           func(context.Context, *sql.Tx, ReviewIssueWrite) error
 	AppendRecordImport          func(context.Context, *sql.Tx, RecordImportWrite) error

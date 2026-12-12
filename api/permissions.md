@@ -8,6 +8,9 @@ HTTP credentials control entry to the handler. Domain policies control which obj
 
 | Resource | Action | Parent | Subjects | Installation scope | Default policy | Lifecycle | Denial | Preview, apply and replay |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| agent_run | answer | work_item | member | — | Triggering human with current access | active | forbidden | Check revision, open question and delegation before requeueing the same run |
+| agent_run | ask | work_item | agent-delegated | — | Active delegated attempt with the ask_human tool | active | concealed | Revalidate the run credential, current lease, participants and source in the question transaction. Release the attempt on success |
+| agent_run | control | work_item | member | — | Triggering human or direct project administrator with current access | active | forbidden | Check revision, authority and state. Resume only after cleanup and renewed permission checks |
 | agent_run | read | work_item | member | — | Direct human project member with current work item visibility | retained | concealed | Recheck parent visibility on every page. Only the triggering member can see the manual instruction |
 | agent_run | start | work_item | member | — | Direct human project editor or administrator and an eligible agent with work item access | active | forbidden | Recheck permissions on manual retries. Execute requires the agent to be the sole assignee. Record rejected assignments and mentions as failed runs |
 | agent_runtime | claim | tenant | runtime | — | Registered runtime bound to a compatible queued run | active | forbidden | Check organization and agent capacity in the claim transaction. Only replay a still valid claim to the same instance |
@@ -15,6 +18,8 @@ HTTP credentials control entry to the handler. Domain policies control which obj
 | agent_runtime | heartbeat | tenant | runtime | — | Registered runtime instance with current credential | active | forbidden | Recheck the runtime and return stop instructions for reported attempts. Never acquire or renew ownership from a report |
 | agent_runtime | inspect | tenant | runtime | — | Registered owner of this exact attempt | retained | concealed | Recheck the registered instance and key epoch. Return status only, without secrets, business input or successor attempts |
 | agent_runtime | register | tenant | runtime | — | Active runtime credential for this organization | active | forbidden | Lock the runtime and bind one instance to its current key epoch. Registration cannot take over another instance |
+| agent_runtime | report | tenant | runtime | — | Registered owner of the exact attempt | active | concealed | Recheck the lease and current authority for activity, usage and terminal writes. Replay only minimal receipts |
+| agent_runtime | stop | tenant | runtime | — | Registered owner of a released attempt | retained | concealed | Only record process exit for the original instance and attempt |
 | application | manage | tenant | member | — | Current tenant administrator, with separate installation and scope checks | active or retained as applicable | forbidden | Registration, installation approval, rotation and uninstall validate current state |
 | application_project_grant | manage | project | member | — | Current tenant and direct project administrator, with the active installation in that tenant | active installation and project | forbidden | Lock the directory, linked actor account and tenant grant before the project and installation. Removing access revokes dependent subscriptions |
 | automation_rule | manage | project | member | — | Current direct project administrator | active | forbidden | Management identity does not confer runtime installation authority |
@@ -131,7 +136,7 @@ HTTP credentials control entry to the handler. Domain policies control which obj
 
 ## HTTP entries
 
-Only entries marked `member-token (human or agent)` accept agent member tokens. Other `member-token` entries require a human. Agent reads still require normal resource permissions. Runtime credentials are accepted only on the HTTPS runtime control routes. Run credentials have no HTTP entries.
+Only entries marked `member-token (human or agent)` accept agent member tokens. Other `member-token` entries require a human. Agent reads still require normal resource permissions. Runtime credentials are accepted only on the HTTPS runtime control routes. Run credentials are restricted to HTTPS POST on the matching run's questions endpoint.
 
 | Method | Path | Entry class | Allowed credentials | Installation scope alternatives |
 | --- | --- | --- | --- | --- |
@@ -150,9 +155,13 @@ Only entries marked `member-token (human or agent)` accept agent member tokens. 
 | POST | `/open/v1/agent-runtime/v1/claim` | agent-runtime | agent-runtime | — |
 | POST | `/open/v1/agent-runtime/v1/heartbeat` | agent-runtime | agent-runtime | — |
 | GET | `/open/v1/agent-runtime/v1/projects/{projectId}/runs/{runId}/attempts/{attempt}` | agent-runtime | agent-runtime | — |
+| POST | `/open/v1/agent-runtime/v1/projects/{projectId}/runs/{runId}/attempts/{attempt}/activities` | agent-runtime | agent-runtime | — |
+| POST | `/open/v1/agent-runtime/v1/projects/{projectId}/runs/{runId}/attempts/{attempt}/finish` | agent-runtime | agent-runtime | — |
 | POST | `/open/v1/agent-runtime/v1/projects/{projectId}/runs/{runId}/attempts/{attempt}/heartbeat` | agent-runtime | agent-runtime | — |
 | POST | `/open/v1/agent-runtime/v1/projects/{projectId}/runs/{runId}/attempts/{attempt}/start` | agent-runtime | agent-runtime | — |
+| POST | `/open/v1/agent-runtime/v1/projects/{projectId}/runs/{runId}/attempts/{attempt}/stopped` | agent-runtime | agent-runtime | — |
 | POST | `/open/v1/agent-runtime/v1/projects/{projectId}/runs/{runId}/attempts/{attempt}/token:rotate` | agent-runtime | agent-runtime | — |
+| POST | `/open/v1/agent-runtime/v1/projects/{projectId}/runs/{runId}/attempts/{attempt}/usage` | agent-runtime | agent-runtime | — |
 | POST | `/open/v1/agent-runtime/v1/register` | agent-runtime | agent-runtime | — |
 | GET | `/open/v1/application-installations` | member-only | member-session, member-token | — |
 | POST | `/open/v1/application-installations` | member-only | member-session, member-token | — |
@@ -247,6 +256,12 @@ Only entries marked `member-token (human or agent)` accept agent member tokens. 
 | GET | `/open/v1/projects/{projectId}/agent-runs` | member-only | member-session, member-token | — |
 | GET | `/open/v1/projects/{projectId}/agent-runs/{runId}` | member-only | member-session, member-token | — |
 | GET | `/open/v1/projects/{projectId}/agent-runs/{runId}/activities` | member-only | member-session, member-token | — |
+| POST | `/open/v1/projects/{projectId}/agent-runs/{runId}/attempts/{attempt}:confirm-stopped` | session-only | member-session | — |
+| POST | `/open/v1/projects/{projectId}/agent-runs/{runId}/questions` | agent-run | agent-run | — |
+| POST | `/open/v1/projects/{projectId}/agent-runs/{runId}/questions/{seq}:answer` | member-only | member-session, member-token | — |
+| POST | `/open/v1/projects/{projectId}/agent-runs/{runId}:cancel` | member-only | member-session, member-token | — |
+| POST | `/open/v1/projects/{projectId}/agent-runs/{runId}:resume` | member-only | member-session, member-token | — |
+| POST | `/open/v1/projects/{projectId}/agent-runs/{runId}:suspend` | member-only | member-session, member-token | — |
 | GET | `/open/v1/projects/{projectId}/automation-executors` | member-only | member-session, member-token (human or agent) | — |
 | GET | `/open/v1/projects/{projectId}/automation-rules` | member-only | member-session, member-token (human or agent) | — |
 | DELETE | `/open/v1/projects/{projectId}/automation-rules/{ruleId}` | member-only | member-session, member-token | — |

@@ -53,18 +53,18 @@ type runtimeBinding struct {
 
 // Recheck D under the same row lock as the operation. Evaluate the database
 // clock after any lock wait, including a concurrent key rotation.
-func lockRuntimeBinding(ctx context.Context, tx *sql.Tx, cmd RuntimeCommand, permission string) (runtimeBinding, error) {
+func (s *Service) lockRuntimeBinding(ctx context.Context, tx *sql.Tx, cmd RuntimeCommand, permission string) (runtimeBinding, error) {
 	const binding = `WITH binding AS MATERIALIZED (
 		SELECT instance_id,last_seen_at,expires_at,capabilities,heartbeat_keys FROM agent_runtimes
 		WHERE tenant_id=$1 AND id=$2 AND key_epoch=$3 AND revoked_at IS NULL `
-	const active = `) SELECT COALESCE(instance_id::text,''),COALESCE(last_seen_at>clock_timestamp()-interval '45 seconds',false),
+	const active = `) SELECT COALESCE(instance_id::text,''),COALESCE(last_seen_at>clock_timestamp()-$4 * interval '1 microsecond',false),
 		capabilities,heartbeat_keys FROM binding WHERE expires_at>clock_timestamp()`
 	tenant, runtime := cmd.Subject.TenantID(), cmd.Subject.RuntimeID()
 	var row *sql.Row
 	if permission == "agent_runtime.register" || permission == "agent_runtime.heartbeat" {
-		row = tx.QueryRowContext(ctx, binding+`FOR UPDATE`+active, tenant, runtime, cmd.KeyEpoch)
+		row = tx.QueryRowContext(ctx, binding+`FOR UPDATE`+active, tenant, runtime, cmd.KeyEpoch, s.policy.OfflineAfter.Microseconds())
 	} else {
-		row = tx.QueryRowContext(ctx, binding+`FOR SHARE`+active, tenant, runtime, cmd.KeyEpoch)
+		row = tx.QueryRowContext(ctx, binding+`FOR SHARE`+active, tenant, runtime, cmd.KeyEpoch, s.policy.OfflineAfter.Microseconds())
 	}
 	var b runtimeBinding
 	var instance string
@@ -84,8 +84,8 @@ func lockRuntimeBinding(ctx context.Context, tx *sql.Tx, cmd RuntimeCommand, per
 	return b, nil
 }
 
-func lockBinding(ctx context.Context, tx *sql.Tx, cmd RuntimeCommand, online bool) (RegisterInput, error) {
-	b, err := lockRuntimeBinding(ctx, tx, cmd, "")
+func (s *Service) lockBinding(ctx context.Context, tx *sql.Tx, cmd RuntimeCommand, online bool) (RegisterInput, error) {
+	b, err := s.lockRuntimeBinding(ctx, tx, cmd, "")
 	if err != nil {
 		return RegisterInput{}, err
 	}
@@ -132,7 +132,7 @@ func (s *Service) Register(ctx context.Context, cmd RuntimeCommand, in RegisterI
 		if err != nil {
 			return err
 		}
-		if _, err = lockRuntimeBinding(ctx, tx, cmd, permission); err != nil {
+		if _, err = s.lockRuntimeBinding(ctx, tx, cmd, permission); err != nil {
 			return err
 		}
 		// The runtime row serializes first registration and retries. A delayed
@@ -157,7 +157,7 @@ func (s *Service) Register(ctx context.Context, cmd RuntimeCommand, in RegisterI
 			WHERE tenant_id=$1 AND id=$2`, tenant, id, cmd.InstanceID, caps); err != nil {
 			return err
 		}
-		result = Registration{RuntimeID: id, KeyEpoch: cmd.KeyEpoch, HeartbeatSeconds: 15, LeaseSeconds: 45}
+		result = Registration{RuntimeID: id, KeyEpoch: cmd.KeyEpoch, HeartbeatSeconds: s.heartbeatSeconds(), LeaseSeconds: 45}
 		outcome, err = json.Marshal(result)
 		if err != nil {
 			return err
@@ -225,7 +225,7 @@ func (s *Service) Heartbeat(ctx context.Context, cmd RuntimeCommand, in Heartbea
 			}
 			seen[ref] = true
 		}
-		b, err := lockRuntimeBinding(ctx, tx, cmd, permission)
+		b, err := s.lockRuntimeBinding(ctx, tx, cmd, permission)
 		if err != nil {
 			return err
 		}

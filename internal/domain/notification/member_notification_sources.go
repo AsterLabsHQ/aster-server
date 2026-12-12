@@ -31,7 +31,8 @@ const memberNotificationSources = `SELECT notification.id,
 			WHEN 'space_access_result' THEN request.decided_by_member_id END))
 	LEFT JOIN users origin_user ON origin_user.id=origin_member.user_id
 	LEFT JOIN applications origin_app ON origin_app.id=origin.actor_application_id
-	WHERE notification.id=ANY($3::text[]) AND notification.kind NOT IN ('metric_digest','record_import_completed','` + notificationkit.NodeConsentRevokedKind + `') AND `
+	WHERE notification.id=ANY($3::text[]) AND agent.id IS NULL
+		AND notification.kind NOT IN ('metric_digest','record_import_completed','` + notificationkit.NodeConsentRevokedKind + `') AND `
 
 func (s *Service) renderMemberNotifications(ctx context.Context, tx *sql.Tx, actor authz.Subject, items []MemberNotification) error {
 	if len(items) == 0 {

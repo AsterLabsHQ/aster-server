@@ -1,6 +1,6 @@
 # SQL 显式锁位点索引
 
-当前源码和建库基线共找到 256 处显式行锁、表锁和 advisory lock。索引由 `cmd/archmap` 生成。事务边界和锁序解释见 [锁序与游标地图](lock-and-cursor-map.md)。
+当前源码和建库基线共找到 257 处显式行锁、表锁和 advisory lock。索引由 `cmd/archmap` 生成。事务边界和锁序解释见 [锁序与游标地图](lock-and-cursor-map.md)。
 
 | 源码 | 函数或常量 | 锁语句片段 |
 |---|---|---|
@@ -12,18 +12,19 @@
 | [internal/authzsql/project_access.go:20](../../internal/authzsql/project_access.go#L20) | `ProjectRoleAccessLockSQL` | `FOR UPDATE OF p, m` |
 | [internal/authzsql/project_access.go:23](../../internal/authzsql/project_access.go#L23) | `ProjectRoleAccessShareSQL` | `FOR SHARE OF p, m` |
 | [internal/authzsql/project_access.go:33](../../internal/authzsql/project_access.go#L33) | `ProjectRoleAccessWithProjectLockSQL` | `FOR UPDATE OF p, m` |
-| [internal/domain/agent/attempt_control.go:82](../../internal/domain/agent/attempt_control.go#L82) | `lockAttempt` | `FOR UPDATE OF a` |
-| [internal/domain/agent/claim.go:41](../../internal/domain/agent/claim.go#L41) | `Claim` | `pg_advisory_xact_lock(hashtextextended($1,0))` |
+| [internal/domain/agent/attempt_control.go:84](../../internal/domain/agent/attempt_control.go#L84) | `lockAttempt` | `FOR UPDATE OF a` |
+| [internal/domain/agent/claim.go:45](../../internal/domain/agent/claim.go#L45) | `Claim` | `pg_advisory_xact_lock(hashtextextended($1,0))` |
 | [internal/domain/agent/config_store.go:32](../../internal/domain/agent/config_store.go#L32) | `lockAgentMember` | `FOR UPDATE` |
 | [internal/domain/agent/config_store.go:34](../../internal/domain/agent/config_store.go#L34) | `lockAgentMember` | `FOR SHARE` |
 | [internal/domain/agent/config_store.go:47](../../internal/domain/agent/config_store.go#L47) | `lockActiveRuntime` | `FOR SHARE) locked` |
 | [internal/domain/agent/config_store.go:98](../../internal/domain/agent/config_store.go#L98) | `Publish` | `FOR UPDATE` |
 | [internal/domain/agent/config_store.go:230](../../internal/domain/agent/config_store.go#L230) | `LoadPinnedConfigTx` | `FOR SHARE OF a` |
-| [internal/domain/agent/execution_access.go:86](../../internal/domain/agent/execution_access.go#L86) | `lockExecution` | `FOR UPDATE` |
-| [internal/domain/agent/execution_access.go:88](../../internal/domain/agent/execution_access.go#L88) | `lockExecution` | `FOR SHARE` |
-| [internal/domain/agent/execution_access.go:113](../../internal/domain/agent/execution_access.go#L113) | `lockExecution` | `FOR UPDATE SKIP LOCKED` |
-| [internal/domain/agent/execution_access.go:118](../../internal/domain/agent/execution_access.go#L118) | `lockExecution` | `FOR UPDATE` |
-| [internal/domain/agent/execution_access.go:138](../../internal/domain/agent/execution_access.go#L138) | `shortenDeadlines` | `FOR UPDATE OF r)` |
+| [internal/domain/agent/execution_access.go:87](../../internal/domain/agent/execution_access.go#L87) | `lockExecution` | `FOR UPDATE` |
+| [internal/domain/agent/execution_access.go:89](../../internal/domain/agent/execution_access.go#L89) | `lockExecution` | `FOR SHARE` |
+| [internal/domain/agent/execution_access.go:114](../../internal/domain/agent/execution_access.go#L114) | `lockExecution` | `FOR UPDATE SKIP LOCKED` |
+| [internal/domain/agent/execution_access.go:119](../../internal/domain/agent/execution_access.go#L119) | `lockExecution` | `FOR UPDATE` |
+| [internal/domain/agent/execution_access.go:153](../../internal/domain/agent/execution_access.go#L153) | `shortenDeadlines` | `FOR UPDATE OF r)` |
+| [internal/domain/agent/human.go:91](../../internal/domain/agent/human.go#L91) | `ActOnRun` | `FOR UPDATE` |
 | [internal/domain/agent/recovery.go:71](../../internal/domain/agent/recovery.go#L71) | `cancelRuntimeRuns` | `FOR UPDATE` |
 | [internal/domain/agent/recovery.go:116](../../internal/domain/agent/recovery.go#L116) | `CleanupExpiredAgentRuns` | `FOR UPDATE OF r SKIP LOCKED` |
 | [internal/domain/agent/registration.go:65](../../internal/domain/agent/registration.go#L65) | `lockRuntimeBinding` | `FOR UPDATE` |
@@ -32,12 +33,12 @@
 | [internal/domain/agent/run_access.go:46](../../internal/domain/agent/run_access.go#L46) | `lockRecord` | `FOR SHARE OF r` |
 | [internal/domain/agent/run_access.go:59](../../internal/domain/agent/run_access.go#L59) | `lockRecord` | `FOR SHARE OF g` |
 | [internal/domain/agent/run_access.go:77](../../internal/domain/agent/run_access.go#L77) | `pin` | `FOR SHARE OF l,a` |
-| [internal/domain/agent/run_events.go:136](../../internal/domain/agent/run_events.go#L136) | `withdraw` | `FOR UPDATE OF a` |
-| [internal/domain/agent/run_events.go:145](../../internal/domain/agent/run_events.go#L145) | `withdraw` | `FOR UPDATE OF a` |
+| [internal/domain/agent/run_events.go:140](../../internal/domain/agent/run_events.go#L140) | `withdraw` | `FOR UPDATE OF a` |
+| [internal/domain/agent/run_events.go:149](../../internal/domain/agent/run_events.go#L149) | `withdraw` | `FOR UPDATE OF a` |
 | [internal/domain/agent/runtime.go:152](../../internal/domain/agent/runtime.go#L152) | `lockRuntime` | `FOR UPDATE` |
-| [internal/domain/agent/service.go:67](../../internal/domain/agent/service.go#L67) | `requireAdmin` | `FOR SHARE` |
-| [internal/domain/agent/service.go:75](../../internal/domain/agent/service.go#L75) | `requireAdmin` | `FOR SHARE` |
-| [internal/domain/agent/service.go:132](../../internal/domain/agent/service.go#L132) | `write` | `pg_advisory_xact_lock($1)` |
+| [internal/domain/agent/service.go:97](../../internal/domain/agent/service.go#L97) | `requireAdmin` | `FOR SHARE` |
+| [internal/domain/agent/service.go:105](../../internal/domain/agent/service.go#L105) | `requireAdmin` | `FOR SHARE` |
+| [internal/domain/agent/service.go:162](../../internal/domain/agent/service.go#L162) | `write` | `pg_advisory_xact_lock($1)` |
 | [internal/domain/automation/record_projections.go:42](../../internal/domain/automation/record_projections.go#L42) | `RefreshPlanNodeDatesTx` | `FOR NO KEY UPDATE` |
 | [internal/domain/automation/worker.go:67](../../internal/domain/automation/worker.go#L67) | `automationProjectCandidateSQL` | `FOR SHARE OF p SKIP LOCKED` |
 | [internal/domain/automation/worker.go:164](../../internal/domain/automation/worker.go#L164) | `runAutomationEventProject` | `FOR UPDATE OF p SKIP LOCKED` |
@@ -130,10 +131,10 @@
 | [internal/domain/notification/automation_channels.go:29](../../internal/domain/notification/automation_channels.go#L29) | `ProjectAutomationChannelTx` | `FOR SHARE OF c` |
 | [internal/domain/notification/member_notification_actions.go:102](../../internal/domain/notification/member_notification_actions.go#L102) | `NotificationActionSeedTx` | `FOR SHARE OF notification` |
 | [internal/domain/notification/member_notification_merge.go:48](../../internal/domain/notification/member_notification_merge.go#L48) | `LockMemberNotificationRecipientsTx` | `pg_advisory_xact_lock(high, low) FROM keys ORDER BY high, low` |
-| [internal/domain/notification/member_notifications.go:353](../../internal/domain/notification/member_notifications.go#L353) | `lockMemberNotificationWrite` | `FOR SHARE OF project` |
-| [internal/domain/notification/member_notifications.go:366](../../internal/domain/notification/member_notifications.go#L366) | `lockMemberNotificationWrite` | `FOR SHARE OF space` |
-| [internal/domain/notification/member_notifications.go:386](../../internal/domain/notification/member_notifications.go#L386) | `lockMemberNotificationWrite` | `FOR SHARE OF g` |
-| [internal/domain/notification/member_notifications.go:417](../../internal/domain/notification/member_notifications.go#L417) | `markVisibleMemberNotificationsRead` | `FOR UPDATE OF notification` |
+| [internal/domain/notification/member_notifications.go:373](../../internal/domain/notification/member_notifications.go#L373) | `lockMemberNotificationWrite` | `FOR SHARE OF project` |
+| [internal/domain/notification/member_notifications.go:386](../../internal/domain/notification/member_notifications.go#L386) | `lockMemberNotificationWrite` | `FOR SHARE OF space` |
+| [internal/domain/notification/member_notifications.go:406](../../internal/domain/notification/member_notifications.go#L406) | `lockMemberNotificationWrite` | `FOR SHARE OF g` |
+| [internal/domain/notification/member_notifications.go:437](../../internal/domain/notification/member_notifications.go#L437) | `markVisibleMemberNotificationsRead` | `FOR UPDATE OF notification` |
 | [internal/domain/notification/notification_channel_delivery.go:148](../../internal/domain/notification/notification_channel_delivery.go#L148) | `claimNotificationChannelDeliveryTx` | `FOR UPDATE OF d SKIP LOCKED` |
 | [internal/domain/notification/notification_channel_delivery.go:209](../../internal/domain/notification/notification_channel_delivery.go#L209) | `lockNotificationDeliveryChannel` | `FOR SHARE` |
 | [internal/domain/notification/notification_channel_delivery.go:291](../../internal/domain/notification/notification_channel_delivery.go#L291) | `prepareNotificationChannelDeliveryOnce` | `FOR SHARE` |
@@ -272,7 +273,7 @@
 | [internal/domain/definition/permission_group_usage.go:131](../../internal/domain/definition/permission_group_usage.go#L131) | `decodePermissionGroupUsageCursor` |
 | [internal/domain/definition/space_access_request_query.go:115](../../internal/domain/definition/space_access_request_query.go#L115) | `decodeSpaceAccessRequestPosition` |
 | [internal/domain/definition/space_audit.go:112](../../internal/domain/definition/space_audit.go#L112) | `decodeSpaceAuditPosition` |
-| [internal/domain/notification/member_notifications.go:438](../../internal/domain/notification/member_notifications.go#L438) | `decodeMemberNotificationPosition` |
+| [internal/domain/notification/member_notifications.go:458](../../internal/domain/notification/member_notifications.go#L458) | `decodeMemberNotificationPosition` |
 | [internal/domain/openplatform/event_subscription_cursor.go:88](../../internal/domain/openplatform/event_subscription_cursor.go#L88) | `encodeEventCursor` |
 | [internal/domain/openplatform/event_subscription_cursor.go:137](../../internal/domain/openplatform/event_subscription_cursor.go#L137) | `decodeEventCursor` |
 | [internal/domain/planning/cross_project_plan_dependency_query.go:97](../../internal/domain/planning/cross_project_plan_dependency_query.go#L97) | `encodeCrossProjectPlanDependencyPosition` |

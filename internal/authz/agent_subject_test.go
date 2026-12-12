@@ -12,6 +12,7 @@ func TestRuntimePermissionBoundary(t *testing.T) {
 	want := map[string]bool{
 		"agent_runtime.register": true, "agent_runtime.heartbeat": true, "agent_runtime.claim": true,
 		"agent_runtime.execute": true, "agent_runtime.inspect": true,
+		"agent_runtime.report": true, "agent_runtime.stop": true,
 	}
 	for _, permission := range Permissions() {
 		if permission.Subjects&Runtime == 0 {
@@ -27,6 +28,23 @@ func TestRuntimePermissionBoundary(t *testing.T) {
 	}
 	if len(want) != 0 {
 		t.Errorf("missing runtime permissions: %v", want)
+	}
+}
+
+func TestRunPermissionBoundary(t *testing.T) {
+	agent, _ := NewMemberSubject("tenant", "agent")
+	human, _ := NewMemberSubject("tenant", "human")
+	run, _ := NewAgentDelegatedSubject(agent, human, "project", "run", 1)
+	for _, p := range Permissions() {
+		if p.Subjects&AgentDelegated != 0 && (p.Subjects != AgentDelegated || p.ID() != "agent_run.ask") {
+			t.Errorf("unexpected delegated permission %s", p.ID())
+		}
+	}
+	for _, project := range []string{"project", "other"} {
+		_, err := NewProjectContext(new(sql.Tx), run, "tenant", project, "agent_run.ask")
+		if (err == nil) != (project == "project") {
+			t.Fatalf("project %q, unexpected error %v", project, err)
+		}
 	}
 }
 

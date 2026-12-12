@@ -3461,7 +3461,7 @@ CREATE TABLE relation_defs (
 CREATE VIEW runtime_table_write_policy AS
  SELECT relation_name,
     update_column
-   FROM ( VALUES ('account_credential_audit_events'::name,NULL::name), ('agent_audits'::name,NULL::name), ('agent_configs'::name,NULL::name), ('agent_receipts'::name,NULL::name), ('agent_run_activities'::name,NULL::name), ('application_management_audit'::name,NULL::name), ('audit_events'::name,NULL::name), ('automation_rule_revisions'::name,NULL::name), ('cross_space_event_authorizations'::name,NULL::name), ('event_outbox'::name,'cross_space_authorizations_captured'::name), ('project_config_revisions'::name,NULL::name), ('project_record_flows'::name,NULL::name), ('project_template_lifecycle_audit'::name,NULL::name), ('project_template_revisions'::name,NULL::name), ('record_node_personal_plan_revisions'::name,NULL::name), ('record_plan_revisions'::name,NULL::name), ('record_workflow_migrations'::name,NULL::name), ('space_audit_events'::name,NULL::name), ('space_event_outbox'::name,NULL::name), ('tenant_member_audit_events'::name,NULL::name), ('tenant_organization_directory_events'::name,NULL::name), ('tenant_permission_group_events'::name,NULL::name), ('tenant_planning_team_events'::name,NULL::name), ('tenant_work_calendar_revisions'::name,NULL::name), ('user_account_audit_events'::name,NULL::name)) policy(relation_name, update_column);
+   FROM ( VALUES ('account_credential_audit_events'::name,NULL::name), ('agent_audits'::name,NULL::name), ('agent_configs'::name,NULL::name), ('agent_receipts'::name,NULL::name), ('agent_run_activities'::name,NULL::name), ('agent_usage'::name,NULL::name), ('application_management_audit'::name,NULL::name), ('audit_events'::name,NULL::name), ('automation_rule_revisions'::name,NULL::name), ('cross_space_event_authorizations'::name,NULL::name), ('event_outbox'::name,'cross_space_authorizations_captured'::name), ('project_config_revisions'::name,NULL::name), ('project_record_flows'::name,NULL::name), ('project_template_lifecycle_audit'::name,NULL::name), ('project_template_revisions'::name,NULL::name), ('record_node_personal_plan_revisions'::name,NULL::name), ('record_plan_revisions'::name,NULL::name), ('record_workflow_migrations'::name,NULL::name), ('space_audit_events'::name,NULL::name), ('space_event_outbox'::name,NULL::name), ('tenant_member_audit_events'::name,NULL::name), ('tenant_organization_directory_events'::name,NULL::name), ('tenant_permission_group_events'::name,NULL::name), ('tenant_planning_team_events'::name,NULL::name), ('tenant_work_calendar_revisions'::name,NULL::name), ('user_account_audit_events'::name,NULL::name)) policy(relation_name, update_column);
 
 CREATE VIEW runtime_schema_status WITH (security_barrier='true', security_invoker='false') AS
  WITH ledger AS (
@@ -7159,7 +7159,7 @@ CREATE TABLE agent_run_activities (
     seq bigint NOT NULL CHECK (seq > 0),
     attempt integer NOT NULL DEFAULT 0 CHECK (attempt >= 0),
     kind text NOT NULL DEFAULT 'state' CHECK (kind IN
-        ('state','plan','tool','question','answer','result','error','delivery','progress')),
+        ('state','plan','tool','question','answer','result','error','delivery','progress','stop_confirmed')),
     origin text NOT NULL DEFAULT 'server' CHECK (origin IN ('server','daemon','human')),
     payload jsonb NOT NULL CHECK (jsonb_typeof(payload) = 'object'),
     created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
@@ -7183,6 +7183,8 @@ CREATE TABLE agent_attempts (
     released_at timestamptz,
     stopped_at timestamptz,
     release_reason text,
+    result_code text CHECK (result_code IN ('completed','failed','abandoned','prepare_failed')),
+    result_seq bigint,
     heartbeat_seq bigint NOT NULL DEFAULT 0 CHECK (heartbeat_seq >= 0),
     token_epoch bigint NOT NULL DEFAULT 0 CHECK (token_epoch >= 0),
     token_digest bytea UNIQUE,
@@ -7191,6 +7193,9 @@ CREATE TABLE agent_attempts (
     UNIQUE (tenant_id, runtime_id, claim_key),
     FOREIGN KEY (tenant_id, project_id, run_id, runtime_id)
         REFERENCES agent_runs(tenant_id, project_id, id, runtime_id),
+    FOREIGN KEY (tenant_id, project_id, run_id, result_seq)
+        REFERENCES agent_run_activities(tenant_id, project_id, run_id, seq),
+    CHECK ((result_code IS NULL) = (result_seq IS NULL)),
     CHECK ((token_digest IS NULL) = (token_expires_at IS NULL)),
     CHECK (token_digest IS NULL OR (octet_length(token_digest) = 32 AND token_epoch > 0
         AND started_at IS NOT NULL AND released_at IS NULL))
@@ -7199,3 +7204,55 @@ CREATE UNIQUE INDEX agent_one_lease ON agent_attempts(tenant_id, project_id, run
     WHERE released_at IS NULL;
 CREATE INDEX agent_orphans ON agent_attempts(tenant_id, runtime_id, released_at)
     WHERE released_at IS NOT NULL AND started_at IS NOT NULL AND stopped_at IS NULL;
+
+CREATE TABLE agent_questions (
+    tenant_id text NOT NULL,
+    project_id text NOT NULL,
+    run_id uuid NOT NULL,
+    question_seq bigint NOT NULL,
+    answer_seq bigint,
+    answered_by text,
+    PRIMARY KEY (tenant_id, project_id, run_id, question_seq),
+    FOREIGN KEY (tenant_id, project_id, run_id, question_seq)
+        REFERENCES agent_run_activities(tenant_id, project_id, run_id, seq),
+    FOREIGN KEY (tenant_id, project_id, run_id, answer_seq)
+        REFERENCES agent_run_activities(tenant_id, project_id, run_id, seq),
+    FOREIGN KEY (tenant_id, answered_by) REFERENCES tenant_members(tenant_id, id),
+    CHECK ((answer_seq IS NULL) = (answered_by IS NULL)),
+    CHECK (answer_seq > question_seq)
+);
+CREATE UNIQUE INDEX agent_one_question ON agent_questions(tenant_id, project_id, run_id)
+    WHERE answer_seq IS NULL;
+
+CREATE TABLE agent_usage (
+    tenant_id text NOT NULL,
+    project_id text NOT NULL,
+    run_id uuid NOT NULL,
+    attempt integer NOT NULL,
+    sample_no bigint NOT NULL CHECK (sample_no > 0),
+    input_tokens bigint NOT NULL CHECK (input_tokens >= 0),
+    output_tokens bigint NOT NULL CHECK (output_tokens >= 0),
+    cost_micros bigint CHECK (cost_micros >= 0),
+    currency text CHECK (currency COLLATE "C" ~ '^[A-Z]{3}$'),
+    sampled_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    PRIMARY KEY (tenant_id, project_id, run_id, attempt, sample_no),
+    FOREIGN KEY (tenant_id, project_id, run_id, attempt)
+        REFERENCES agent_attempts(tenant_id, project_id, run_id, attempt),
+    CHECK ((cost_micros IS NULL) = (currency IS NULL))
+);
+
+CREATE TABLE member_agent_notifications (
+    tenant_id text NOT NULL,
+    notification_id text NOT NULL,
+    recipient_member_id text NOT NULL,
+    kind text NOT NULL CHECK (kind IN ('agent_question','agent_completed','agent_failed')),
+    project_id text NOT NULL,
+    run_id uuid NOT NULL,
+    activity_seq bigint NOT NULL,
+    PRIMARY KEY (tenant_id, notification_id),
+    UNIQUE (tenant_id, project_id, run_id, activity_seq),
+    FOREIGN KEY (tenant_id, notification_id, recipient_member_id, kind)
+        REFERENCES member_notifications(tenant_id, id, recipient_member_id, kind),
+    FOREIGN KEY (tenant_id, project_id, run_id, activity_seq)
+        REFERENCES agent_run_activities(tenant_id, project_id, run_id, seq)
+);

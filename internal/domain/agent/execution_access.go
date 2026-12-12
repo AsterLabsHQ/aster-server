@@ -11,6 +11,7 @@ import (
 )
 
 type executionLock struct {
+	resume   *ResumeInfo
 	Run      Run
 	Config   Agent
 	Deadline time.Time
@@ -102,7 +103,7 @@ func (s *Service) lockExecution(ctx context.Context, tx *sql.Tx, cmd RuntimeComm
 			return live, decision
 		}
 	}
-	caps, err := lockBinding(ctx, tx, cmd, admission)
+	caps, err := s.lockBinding(ctx, tx, cmd, admission)
 	if err != nil {
 		return live, err
 	}
@@ -121,7 +122,21 @@ func (s *Service) lockExecution(ctx context.Context, tx *sql.Tx, cmd RuntimeComm
 		return live, err
 	}
 	var deadline sql.NullTime
-	err = tx.QueryRowContext(ctx, `SELECT deadline_at FROM agent_runs WHERE tenant_id=$1 AND project_id=$2 AND id=$3`, tenant, r.ProjectID, r.ID).Scan(&deadline)
+	var info ResumeInfo
+	err = tx.QueryRowContext(ctx, `SELECT r.deadline_at,COALESCE(q.question_seq,0),COALESCE(q.answer_seq,0),
+		COALESCE(ask.payload->>'question',''),COALESCE(reply.payload->>'answer','')
+		FROM agent_runs r LEFT JOIN LATERAL (
+			SELECT question_seq,answer_seq FROM agent_questions
+			WHERE tenant_id=$1 AND project_id=$2 AND run_id=$3 AND answer_seq IS NOT NULL
+			ORDER BY question_seq DESC LIMIT 1
+		) q ON true
+		LEFT JOIN agent_run_activities ask ON (ask.tenant_id,ask.project_id,ask.run_id,ask.seq)=($1,$2,$3,q.question_seq)
+		LEFT JOIN agent_run_activities reply ON (reply.tenant_id,reply.project_id,reply.run_id,reply.seq)=($1,$2,$3,q.answer_seq)
+		WHERE r.tenant_id=$1 AND r.project_id=$2 AND r.id=$3`, tenant, r.ProjectID, r.ID).
+		Scan(&deadline, &info.QuestionSeq, &info.AnswerSeq, &info.Question, &info.Answer)
+	if info.AnswerSeq > 0 {
+		live.resume = &info
+	}
 	live.Deadline = deadline.Time
 	return live, err
 }
