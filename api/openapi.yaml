@@ -27428,6 +27428,10 @@ components:
       required: [typeId, rows]
       description: |
         One new record per verified upload. Map directories or explicitly ignore them.
+        Creation, preview, apply and execution require read and write access to sys_media_versions.
+        Applications need both work_items:read and work_items:write for this format.
+        The import receipt omits version references without current row and field read access
+        or when the application lacks work_items:read.
         Preview and apply do not extend upload expiry. Row failures roll back the entire row.
       properties:
         typeId: { $ref: '#/components/schemas/Id' }
