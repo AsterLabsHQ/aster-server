@@ -16,6 +16,7 @@ import (
 	"ones.local/backend/internal/platform/errs"
 	querypanorama "ones.local/backend/internal/query/panorama"
 	queryviews "ones.local/backend/internal/query/views"
+	"ones.local/backend/internal/viewskit"
 )
 
 const (
@@ -52,6 +53,7 @@ const (
 )
 
 type metricChartQueryData struct {
+	Bindings viewskit.ColumnBindings `json:"columnBindings,omitempty"`
 	PanoramaMetricQueryInput
 	PanoramaPublication *panoramaMetricSourcePublication `json:"panoramaPublication,omitempty"`
 }
@@ -115,6 +117,10 @@ func scanMetricChart(row platformdb.RowScanner) (MetricChart, error) {
 		if err := json.Unmarshal(boardSettings, &chart.board); err != nil {
 			return MetricChart{}, err
 		}
+	}
+	query.PanoramaMetricQueryInput.Bindings = query.Bindings
+	if pub := query.PanoramaPublication; pub != nil && pub.DefaultOperations != nil {
+		pub.DefaultOperations.Bindings = pub.DefaultBindings
 	}
 	chart.Query, chart.Display = &query.PanoramaMetricQueryInput, &display
 	chart.panoramaPublication = query.PanoramaPublication
@@ -541,7 +547,7 @@ func (plan metricPlan) applyProjectViewSourceCriteria(
 		}
 		chartOpFilterJSON = string(rawFilter)
 		filterCols := collectFilterFields(*plan.input.Filter, nil)
-		colFields, colOpts := sourceColumnMaps(*source, filterCols)
+		colFields, colOpts := sourceColumnMaps(*source, filterCols, plan.input.Bindings)
 		rawFields, err := json.Marshal(colFields)
 		if err != nil {
 			return projectViewMetricSourceState{}, err
@@ -593,9 +599,9 @@ func (plan metricPlan) applyProjectViewSourceCriteria(
 	}, nil
 }
 
-func sourceColumnMaps(source querypanorama.MetricSource, columnIDs []string) (map[string]string, map[string]map[string]string) {
+func sourceColumnMaps(source querypanorama.MetricSource, columnIDs []string, bindings viewskit.ColumnBindings) (map[string]string, map[string]map[string][]string) {
 	colFields := make(map[string]string, len(columnIDs))
-	colOpts := make(map[string]map[string]string)
+	colOpts := make(map[string]map[string][]string)
 	for _, colID := range columnIDs {
 		fid, kind, opts := source.ColumnFieldSpec(colID)
 		if fid == "" {
@@ -603,7 +609,7 @@ func sourceColumnMaps(source querypanorama.MetricSource, columnIDs []string) (ma
 		}
 		colFields[colID] = fid
 		if kind == "select" && len(opts) > 0 {
-			colOpts[colID] = opts
+			colOpts[colID] = querypanorama.FilterOptionLabels(opts, bindings, source.ProjectID(), source.TypeID(), colID)
 		}
 	}
 	return colFields, colOpts
@@ -790,16 +796,19 @@ func resolveMetricBoardSource(
 		}
 		var effective PanoramaViewOperations
 		if view.DefaultOperations != nil && view.DefaultOperations.Filter != nil {
-			wanted := PanoramaViewOperations{Filter: view.DefaultOperations.Filter}
+			wanted := PanoramaViewOperations{Filter: view.DefaultOperations.Filter, Bindings: view.DefaultOperations.Bindings}
+			filterCols := collectFilterFields(*wanted.Filter, nil)
+			if !querypanorama.ValidColumnBindings(projectedSources, filterCols, wanted.Bindings, viewskit.FilterLabels(wanted.Filter)) {
+				return metricBoardResolvedSource{}, metricBoardSourceUnavailable()
+			}
 			if querypanorama.ValidDefaultOperations(wanted, operationKinds) {
 				effective = wanted
 				rawOpFilter, err := querypanorama.CompileOperationFilter(*wanted.Filter, operationKinds)
 				if err != nil {
 					return metricBoardResolvedSource{}, err
 				}
-				filterCols := collectFilterFields(*wanted.Filter, nil)
 				for i := range projectedSources {
-					colFields, colOpts := sourceColumnMaps(projectedSources[i], filterCols)
+					colFields, colOpts := sourceColumnMaps(projectedSources[i], filterCols, wanted.Bindings)
 					projectedSources[i].ParentFilter.MappedOpFilter = json.RawMessage(rawOpFilter)
 					projectedSources[i].ParentFilter.MappedOpColFields = colFields
 					projectedSources[i].ParentFilter.MappedOpColOpts = colOpts
@@ -955,9 +964,16 @@ func loadRecordDetailMetricContext(ctx context.Context, tx *sql.Tx, caller Calle
 	if err != nil {
 		return recordDetailMetricContext{}, err
 	}
+	chartKeys := make([]string, len(kind.DetailMetricCharts))
+	queries := make(map[string]*PanoramaMetricQueryInput, len(chartKeys))
+	for i := range kind.DetailMetricCharts {
+		chart := &kind.DetailMetricCharts[i]
+		chartKeys[i], queries[chart.Key] = chart.Key, &chart.Query
+	}
 	rows, err := tx.QueryContext(ctx,
-		`SELECT chart_key, id FROM project_type_detail_chart_ids WHERE (tenant_id,project_id,type_id)=($1,$2,$3)`,
-		caller.tenantID(), projectID, kind.ID,
+		`SELECT chart_key, id, bindings FROM project_type_detail_chart_ids
+		 WHERE (tenant_id,project_id,type_id)=($1,$2,$3) AND chart_key=ANY($4::text[])`,
+		caller.tenantID(), projectID, kind.ID, chartKeys,
 	)
 	if err != nil {
 		return recordDetailMetricContext{}, err
@@ -966,7 +982,11 @@ func loadRecordDetailMetricContext(ctx context.Context, tx *sql.Tx, caller Calle
 	chartIDs := make(map[string]string)
 	for rows.Next() {
 		var key, id string
-		if err := rows.Scan(&key, &id); err != nil {
+		var bindings []byte
+		if err := rows.Scan(&key, &id, &bindings); err != nil {
+			return recordDetailMetricContext{}, err
+		}
+		if err := json.Unmarshal(bindings, &queries[key].Bindings); err != nil {
 			return recordDetailMetricContext{}, err
 		}
 		chartIDs[key] = id

@@ -183,13 +183,38 @@ func (scope configScope) persist(ctx context.Context, previous, next ProjectConf
 // Unused keys stay reserved as long as the owning type exists.
 func (scope configScope) persistProjectDetailMetricChartIDs(ctx context.Context, definition ProjectDefinition) error {
 	var entries []viewskit.DetailMetricChartIDEntry
+	fields := indexBy(definition.Fields, func(field ProjectField) string { return field.ID })
 	for _, kind := range definition.Types {
 		for _, chart := range kind.DetailMetricCharts {
 			id, err := platformid.NewString()
 			if err != nil {
 				return err
 			}
-			entries = append(entries, viewskit.DetailMetricChartIDEntry{TypeID: kind.ID, ChartKey: chart.Key, ID: id})
+			entry := viewskit.DetailMetricChartIDEntry{
+				TypeID: kind.ID, ChartKey: chart.Key, ID: id,
+				ColumnIDs:    configengine.PanoramaMetricColumnIDs(chart.Query),
+				FilterLabels: viewskit.MetricFilterLabels(chart.Query),
+				Bindings:     viewskit.ColumnBindings{},
+			}
+			if len(entry.ColumnIDs) > 0 {
+				// Published field-based charts have exactly one source type.
+				targets, err := configengine.ProjectDetailMetricSourceTypeIDs(definition, kind, chart.Source)
+				if err != nil {
+					return err
+				}
+				if len(targets) != 1 {
+					return invalid("invalid_project_detail_metric_field", "使用字段的详情图表须选择一个确定的来源工作项类型")
+				}
+				for _, column := range entry.ColumnIDs {
+					field := fields[column]
+					options := make(map[string]string, len(field.Options))
+					for _, option := range field.Options {
+						options[option.ID] = option.Label
+					}
+					entry.Bindings.Set(scope.project, targets[0], column, viewskit.BindColumn(field.ID, field.Kind, options, entry.FilterLabels[column]))
+				}
+			}
+			entries = append(entries, entry)
 		}
 	}
 	if len(entries) == 0 {

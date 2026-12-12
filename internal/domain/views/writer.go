@@ -3,6 +3,7 @@ package views
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 
 	"ones.local/backend/internal/viewskit"
@@ -27,11 +28,56 @@ func (viewsWriter) PersistProjectDetailMetricChartIDs(ctx context.Context, tx *s
 	for i, entry := range entries {
 		types[i], keys[i], ids[i] = entry.TypeID, entry.ChartKey, entry.ID
 	}
-	_, err := tx.ExecContext(ctx, `INSERT INTO project_type_detail_chart_ids (tenant_id,project_id,type_id,chart_key,id)
-		SELECT $1,$2,chart.type_id,chart.chart_key,chart.id
-		FROM unnest($3::text[],$4::text[],$5::uuid[]) AS chart(type_id,chart_key,id)
-		ON CONFLICT (tenant_id,project_id,type_id,chart_key) DO NOTHING`,
-		tenantID, projectID, types, keys, ids)
+	// The definition publication transaction holds the project lock. Read only
+	// the keys being published, including keys reactivated after retirement.
+	rows, err := tx.QueryContext(ctx, `SELECT requested.pos, saved.bindings
+		FROM unnest($3::text[],$4::text[]) WITH ORDINALITY AS requested(type_id,chart_key,pos)
+		JOIN project_type_detail_chart_ids saved USING (type_id,chart_key)
+		WHERE (saved.tenant_id,saved.project_id)=($1,$2) AND saved.bindings <> '{}'::jsonb`,
+		tenantID, projectID, types, keys)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var pos int
+		var raw []byte
+		if err := rows.Scan(&pos, &raw); err != nil {
+			return err
+		}
+		var previous ColumnBindings
+		if err := json.Unmarshal(raw, &previous); err != nil {
+			return err
+		}
+		entry := entries[pos-1]
+		// A field chart has one resolved source type. A change to that
+		// type starts a fresh binding even if the field IDs overlap.
+		for target := range entry.Bindings[projectID] {
+			if previous[projectID][target] != nil {
+				entry.Bindings.Retain(previous, entry.ColumnIDs, entry.FilterLabels)
+			}
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	bindings := make([]string, len(entries))
+	for i, entry := range entries {
+		if entry.Bindings == nil {
+			entry.Bindings = ColumnBindings{}
+		}
+		raw, err := json.Marshal(entry.Bindings)
+		if err != nil {
+			return err
+		}
+		bindings[i] = string(raw)
+	}
+	_, err = tx.ExecContext(ctx, `INSERT INTO project_type_detail_chart_ids (tenant_id,project_id,type_id,chart_key,id,bindings)
+		SELECT $1,$2,chart.type_id,chart.chart_key,chart.id,chart.bindings::jsonb
+		FROM unnest($3::text[],$4::text[],$5::uuid[],$6::text[]) AS chart(type_id,chart_key,id,bindings)
+		ON CONFLICT (tenant_id,project_id,type_id,chart_key) DO UPDATE SET bindings=EXCLUDED.bindings
+		WHERE project_type_detail_chart_ids.bindings IS DISTINCT FROM EXCLUDED.bindings`,
+		tenantID, projectID, types, keys, ids, bindings)
 	return err
 }
 

@@ -134,11 +134,12 @@ const sqlMetricChartOpFilterEval = `(WITH op_nodes AS (
 			COALESCE(el->>'valText', '') AS val_text
 		FROM jsonb_array_elements($6::jsonb) AS el
 	), resolved AS (
-		SELECT n.idx, n.parent, n.depth, n.op, n.col_kind, n.sql_kind, n.operator, n.val_text,
+		SELECT n.idx, n.parent, n.depth, n.op, n.col_kind, n.sql_kind, n.operator,
+			CASE WHEN n.col_kind = 'select' THEN 'true' ELSE n.val_text END AS val_text,
 			CASE WHEN fid IS NULL THEN NULL::text
 			WHEN n.col_kind = 'select' THEN
 				CASE WHEN jsonb_typeof(r.attributes->fid) = 'string'
-					THEN (($8::jsonb->n.col_id)->>NULLIF(r.attributes->>fid, '')) END
+					THEN (($8::jsonb->n.col_id)->NULLIF(r.attributes->>fid, '') ? n.val_text)::text END
 			WHEN n.sql_kind = 'text' THEN
 				CASE WHEN jsonb_typeof(r.attributes->fid) = 'string'
 					THEN NULLIF(r.attributes->>fid, '') END

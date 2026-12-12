@@ -350,7 +350,7 @@ func newMetricSnapshotChart(
 	if err != nil {
 		return metricSnapshotChart{}, err
 	}
-	query, err := json.Marshal([]any{scope.Ref.Kind, sources, criteria, *chart.Query, *chart.Display})
+	query, err := json.Marshal([]any{scope.Ref.Kind, sources, criteria, *chart.Query, plan.input.Bindings, *chart.Display})
 	if err != nil {
 		return metricSnapshotChart{}, err
 	}

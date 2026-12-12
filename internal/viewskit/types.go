@@ -248,9 +248,10 @@ type ViewRecycleBinPage struct {
 }
 
 type PanoramaViewSource struct {
-	ProjectID string             `json:"projectId"`
-	TypeID    string             `json:"typeId"`
-	Filter    *RecordQueryFilter `json:"filter,omitempty"`
+	Unavailable bool               `json:"unavailable,omitempty"`
+	ProjectID   string             `json:"projectId"`
+	TypeID      string             `json:"typeId"`
+	Filter      *RecordQueryFilter `json:"filter,omitempty"`
 }
 
 type PanoramaViewColumnMapping struct {
@@ -260,13 +261,26 @@ type PanoramaViewColumnMapping struct {
 }
 
 type PanoramaViewColumn struct {
+	Unavailable    bool                        `json:"unavailable,omitempty"`
 	ID             string                      `json:"id"`
 	Name           string                      `json:"name"`
 	Mappings       []PanoramaViewColumnMapping `json:"mappings,omitempty"`
 	OperationsKind string                      `json:"operationsKind,omitempty"`
 }
 
+// ColumnBindings pins logical columns to authorized project/type/field IDs.
+// Only persistence envelopes encode these maps. They are never client inputs.
+type ColumnBindings map[string]map[string]map[string]ColumnBinding
+
+type ColumnBinding struct {
+	FieldID string `json:"fieldId"`
+	Kind    string `json:"kind"`
+	// An operand with no matches is still bound to an empty set.
+	Options map[string][]string `json:"options,omitempty"`
+}
+
 type PanoramaViewOperations struct {
+	Bindings      ColumnBindings     `json:"-"`
 	Filter        *RecordQueryFilter `json:"filter,omitempty"`
 	SortColumnID  string             `json:"sortColumnId,omitempty"`
 	SortDirection string             `json:"sortDirection,omitempty"`
@@ -366,6 +380,7 @@ type PanoramaView struct {
 // Omitted sections keep their existing value. An empty list clears the visible
 // entries in its section, and an empty defaults object explicitly clears it.
 type PanoramaViewEditInput struct {
+	RebindFields             bool                              `json:"rebindFields,omitempty"`
 	Revision                 PanoramaSettingsRevision          `json:"revision"`
 	Name                     *string                           `json:"name,omitempty"`
 	Sort                     *string                           `json:"sort,omitempty"`
@@ -442,6 +457,7 @@ type PanoramaMetricMeasure struct {
 }
 
 type PanoramaMetricQueryInput struct {
+	Bindings              ColumnBindings            `json:"-"`
 	Object                string                    `json:"object,omitempty"`
 	DateRange             *PanoramaMetricDateRange  `json:"dateRange,omitempty"`
 	ActualDateRange       *PanoramaMetricDateRange  `json:"actualDateRange,omitempty"`
@@ -506,11 +522,12 @@ type MetricChartOwner struct {
 }
 
 type MetricChartInput struct {
-	Name       string                   `json:"name"`
-	Query      PanoramaMetricQueryInput `json:"query"`
-	Display    MetricChartDisplay       `json:"display"`
-	Revision   int64                    `json:"revision,omitempty"`
-	UpdateMode string                   `json:"updateMode,omitempty"`
+	RebindFields bool                     `json:"rebindFields,omitempty"`
+	Name         string                   `json:"name"`
+	Query        PanoramaMetricQueryInput `json:"query"`
+	Display      MetricChartDisplay       `json:"display"`
+	Revision     int64                    `json:"revision,omitempty"`
+	UpdateMode   string                   `json:"updateMode,omitempty"`
 }
 
 type MetricBoardChartSettings struct {
@@ -521,6 +538,7 @@ type MetricBoardChartSettings struct {
 // PanoramaMetricSourcePublication freezes the panorama source configuration for
 // published and snapshot-mode metric charts.
 type PanoramaMetricSourcePublication struct {
+	DefaultBindings   ColumnBindings          `json:"defaultBindings,omitempty"`
 	Sort              string                  `json:"sort"`
 	Scope             string                  `json:"scope,omitempty"`
 	Sources           []PanoramaViewSource    `json:"sources"`

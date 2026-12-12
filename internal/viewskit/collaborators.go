@@ -92,6 +92,7 @@ type ProjectViewCollaborators struct {
 // PanoramaViewCollaborators supplies read-only cross-project catalog, workload
 // defaults, and source-lock validation for panorama views.
 type PanoramaViewCollaborators struct {
+	BindDefaults             func(context.Context, *sql.Tx, Actor, *PanoramaView, bool) error
 	NormalizeCreate          func(input PanoramaViewInput) (PanoramaViewInput, error)
 	NormalizeEdit            func(input PanoramaViewEditInput) (PanoramaViewEditInput, error)
 	NormalizeWorkloadDefault func(input *PanoramaWorkloadTimelineDefaults) (*PanoramaWorkloadTimelineDefaults, error)
@@ -117,12 +118,12 @@ type MetricsCollaborators struct {
 	NormalizeBoardChartSource          func(input MetricBoardChartSource) (MetricBoardChartSource, error)
 	ProjectPanoramaChart               func(ctx context.Context, tx *sql.Tx, actor Actor, view PanoramaView, chart *MetricChart, skipUnavailableApp bool) (skip bool, err error)
 	CapturePanoramaPublication         func(ctx context.Context, tx *sql.Tx, actor Actor, view PanoramaView) (*PanoramaMetricSourcePublication, error)
-	ValidatePanoramaMetricQuery        func(ctx context.Context, tx *sql.Tx, actor Actor, view PanoramaView, query PanoramaMetricQueryInput) error
+	ValidatePanoramaMetricQuery        func(ctx context.Context, tx *sql.Tx, actor Actor, view PanoramaView, query *PanoramaMetricQueryInput) error
 	ProjectProjectViewChart            func(ctx context.Context, tx *sql.Tx, actor Actor, projectID string, view SavedView, chart *MetricChart) error
-	ValidateProjectViewMetricQuery     func(ctx context.Context, tx *sql.Tx, actor Actor, projectID string, view SavedView, query PanoramaMetricQueryInput) error
+	ValidateProjectViewMetricQuery     func(ctx context.Context, tx *sql.Tx, actor Actor, projectID string, view SavedView, query *PanoramaMetricQueryInput) error
 	ProjectMetricBoardChart            func(ctx context.Context, tx *sql.Tx, actor Actor, board MetricBoard, chart MetricChart) (MetricBoardChart, error)
 	LockMetricBoardChartSourceProjects func(ctx context.Context, tx *sql.Tx, actor Actor, board MetricBoard, source MetricBoardChartSource) (*PanoramaMetricSourcePublication, error)
-	ValidateMetricBoardChartPlan       func(ctx context.Context, tx *sql.Tx, actor Actor, board MetricBoard, source MetricBoardChartSource, publication *PanoramaMetricSourcePublication, query PanoramaMetricQueryInput) error
+	ValidateMetricBoardChartPlan       func(ctx context.Context, tx *sql.Tx, actor Actor, board MetricBoard, source MetricBoardChartSource, publication *PanoramaMetricSourcePublication, query *PanoramaMetricQueryInput) error
 }
 
 // RelatedViewSettingsContext holds authorized work-item and configured detail

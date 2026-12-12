@@ -227,7 +227,7 @@ func buildOpSourceBatch(sources []panoramaQuerySource, operations ViewOperations
 			return opSourceBatch{}, err
 		}
 		colFields := make(map[string]string, len(filterColumnIDs))
-		colOpts := make(map[string]map[string]string)
+		colOpts := make(map[string]map[string][]string)
 		for _, colID := range filterColumnIDs {
 			field := mappingByCol[colID].field
 			if field.ID == "" {
@@ -239,7 +239,7 @@ func buildOpSourceBatch(sources []panoramaQuerySource, operations ViewOperations
 				for _, opt := range field.Options {
 					optMap[opt.ID] = opt.Label
 				}
-				colOpts[colID] = optMap
+				colOpts[colID] = FilterOptionLabels(optMap, operations.Bindings, source.source.ProjectID, source.source.TypeID, colID)
 			}
 		}
 		colFieldsJSON, err := json.Marshal(colFields)
@@ -302,11 +302,12 @@ const (
 			COALESCE(el->>'valText', '') AS val_text
 		FROM jsonb_array_elements($17::jsonb) AS el
 	), resolved AS (
-		SELECT n.idx, n.parent, n.depth, n.op, n.col_kind, n.sql_kind, n.operator, n.val_text,
+		SELECT n.idx, n.parent, n.depth, n.op, n.col_kind, n.sql_kind, n.operator,
+			CASE WHEN n.col_kind = 'select' THEN 'true' ELSE n.val_text END AS val_text,
 			CASE WHEN fid IS NULL THEN NULL::text
 			WHEN n.col_kind = 'select' THEN
 				CASE WHEN jsonb_typeof(r.attributes->fid) = 'string'
-					THEN ((src.op_col_opts->n.col_id)->>NULLIF(r.attributes->>fid, '')) END
+					THEN ((src.op_col_opts->n.col_id)->NULLIF(r.attributes->>fid, '') ? n.val_text)::text END
 			WHEN n.sql_kind = 'text' THEN
 				CASE WHEN jsonb_typeof(r.attributes->fid) = 'string'
 					THEN NULLIF(r.attributes->>fid, '') END
