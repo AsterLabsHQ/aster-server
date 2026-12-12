@@ -127,6 +127,9 @@ HTTP credentials control entry to the handler. Domain policies control which obj
 | work_item_history | read | work_item | member | — | Current readability of row, fields and related endpoints | retained | omitted | — |
 | work_item_link | read | work_item on both ends | member, installation | work_items:read | Check both endpoints, definition and any authorized cross-scope path | active | omitted | — |
 | work_item_link | write | work_item on both ends | member, installation | work_items:write | Authorized scope and exact endpoints under current relation rules | active | forbidden | Apply cardinality and concurrency rules. Ordinary capped positions require complete authority from a direct project administrator, an endpoint created in this transaction or the known singleton being replaced. A scoped hierarchy write requires an active and readable exact replay or a wholly staged hierarchy. Application replay, replacement and initial hierarchy links require work_items:read |
+| work_item_version | download | work_item_field | member, installation | work_items:download_originals + work_items:read | Version read and explicit original grant for applications | active | concealed | — |
+| work_item_version | read | work_item_field | member, installation | work_items:read | Readable record and current versions field | active | concealed | — |
+| work_item_version | write | work_item_field | member, installation | work_items:read + work_items:write | Editor, update action and readable writable versions field | active | forbidden | — |
 | work_time | write_own | work_item | member | — | Own entry on a visible, editable work item. New entries also require current type and node tracking eligibility | active | forbidden | — |
 
 ## HTTP entries
@@ -409,6 +412,14 @@ Only entries marked `member-token (human or agent)` accept agent member tokens. 
 | GET | `/open/v1/projects/{projectId}/records/{recordId}/time-entries/summary` | member-only | member-session, member-token (human or agent) | — |
 | DELETE | `/open/v1/projects/{projectId}/records/{recordId}/time-entries/{entryId}` | member-only | member-session, member-token | — |
 | PUT | `/open/v1/projects/{projectId}/records/{recordId}/time-entries/{entryId}` | member-only | member-session, member-token | — |
+| GET | `/open/v1/projects/{projectId}/records/{recordId}/versions` | installation | member-session, member-token, installation-token | work_items:read |
+| POST | `/open/v1/projects/{projectId}/records/{recordId}/versions` | installation | member-session, member-token, installation-token | work_items:read + work_items:write |
+| GET | `/open/v1/projects/{projectId}/records/{recordId}/versions/{versionId}` | installation | member-session, member-token, installation-token | work_items:read |
+| GET | `/open/v1/projects/{projectId}/records/{recordId}/versions/{versionId}/frames` | installation | member-session, member-token, installation-token | work_items:read |
+| GET | `/open/v1/projects/{projectId}/records/{recordId}/versions/{versionId}/media` | installation | member-session, member-token, installation-token | work_items:read |
+| POST | `/open/v1/projects/{projectId}/records/{recordId}/versions/{versionId}:download` | installation | member-session, member-token, installation-token | work_items:read + work_items:download_originals |
+| POST | `/open/v1/projects/{projectId}/records/{recordId}/versions/{versionId}:preview` | installation | member-session, member-token, installation-token | work_items:read |
+| POST | `/open/v1/projects/{projectId}/records/{recordId}/versions/{versionId}:retry` | installation | member-session, member-token, installation-token | work_items:read + work_items:write |
 | POST | `/open/v1/projects/{projectId}/records/{recordId}:archive` | member-only | member-session, member-token | — |
 | POST | `/open/v1/projects/{projectId}/records/{recordId}:restore` | member-only | member-session, member-token | — |
 | POST | `/open/v1/projects/{projectId}/records:export` | installation | member-session, member-token (human or agent), installation-token | work_items:read |

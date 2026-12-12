@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -125,6 +126,9 @@ func (s *Service) createRecordCommand(ctx context.Context, actor Actor, projectI
 	input, err = s.normalizeCreateRecordInput(actor, projectID, input)
 	if err != nil {
 		return Record{}, err
+	}
+	if input.FirstVersion != nil && strings.TrimSpace(key) == "" {
+		return Record{}, invalid("invalid_idempotency_key", "带首版建项须提供幂等键")
 	}
 	var viewAnchorProject string
 	if guard := input.CrossSpaceRelatedView; guard != nil {

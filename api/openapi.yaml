@@ -10201,6 +10201,259 @@ paths:
         '409': { $ref: '#/components/responses/Error' }
         '503': { $ref: '#/components/responses/Error' }
         default: { $ref: '#/components/responses/Error' }
+  /open/v1/projects/{projectId}/records/{recordId}/versions:
+    parameters:
+      - $ref: '#/components/parameters/ProjectId'
+      - { name: recordId, in: path, required: true, schema: { $ref: '#/components/schemas/WorkItemId' } }
+    get:
+      operationId: listRecordVersions
+      tags: [Records]
+      summary: list record versions
+      security:
+        - bearerAuth: []
+        - memberSessionCookie: []
+        - applicationOAuth: ['work_items:read']
+      parameters:
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100 } }
+        - { name: cursor, in: query, schema: { type: string, maxLength: 512 } }
+      responses:
+        '200':
+          description: Authorized result for this record and version.
+          headers:
+            Cache-Control: { schema: { type: string, const: no-store } }
+            X-Request-ID: { $ref: '#/components/headers/RequestId' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RecordVersionPage' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
+    post:
+      operationId: appendRecordVersion
+      tags: [Records]
+      summary: append record version
+      security:
+        - bearerAuth: []
+        - memberSessionCookie: []
+        - applicationOAuth: ['work_items:read', 'work_items:write']
+      description: Append using a verified upload. No record revision is required. A replay reads the same version under current authorization.
+      parameters:
+        - { name: Idempotency-Key, in: header, required: true, schema: { type: string, minLength: 1, maxLength: 128 } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/VersionInput' }
+      responses:
+        '201':
+          description: Authorized result for this record and version.
+          headers:
+            Cache-Control: { schema: { type: string, const: no-store } }
+            X-Request-ID: { $ref: '#/components/headers/RequestId' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RecordVersion' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
+  /open/v1/projects/{projectId}/records/{recordId}/versions/{versionId}:
+    parameters:
+      - $ref: '#/components/parameters/ProjectId'
+      - { name: recordId, in: path, required: true, schema: { $ref: '#/components/schemas/WorkItemId' } }
+      - { name: versionId, in: path, required: true, schema: { $ref: '#/components/schemas/WorkItemId' } }
+    get:
+      operationId: getRecordVersion
+      tags: [Records]
+      summary: get record version
+      security:
+        - bearerAuth: []
+        - memberSessionCookie: []
+        - applicationOAuth: ['work_items:read']
+      responses:
+        '200':
+          description: Authorized result for this record and version.
+          headers:
+            Cache-Control: { schema: { type: string, const: no-store } }
+            X-Request-ID: { $ref: '#/components/headers/RequestId' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RecordVersion' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
+  /open/v1/projects/{projectId}/records/{recordId}/versions/{versionId}/media:
+    parameters:
+      - $ref: '#/components/parameters/ProjectId'
+      - { name: recordId, in: path, required: true, schema: { $ref: '#/components/schemas/WorkItemId' } }
+      - { name: versionId, in: path, required: true, schema: { $ref: '#/components/schemas/WorkItemId' } }
+    get:
+      operationId: getRecordVersionMedia
+      tags: [Records]
+      summary: get record version media
+      security:
+        - bearerAuth: []
+        - memberSessionCookie: []
+        - applicationOAuth: ['work_items:read']
+      parameters:
+        - { name: runId, in: query, required: false, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: Authorized result for this record and version.
+          headers:
+            Cache-Control: { schema: { type: string, const: no-store } }
+            X-Request-ID: { $ref: '#/components/headers/RequestId' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/VersionMedia' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
+  /open/v1/projects/{projectId}/records/{recordId}/versions/{versionId}/frames:
+    parameters:
+      - $ref: '#/components/parameters/ProjectId'
+      - { name: recordId, in: path, required: true, schema: { $ref: '#/components/schemas/WorkItemId' } }
+      - { name: versionId, in: path, required: true, schema: { $ref: '#/components/schemas/WorkItemId' } }
+    get:
+      operationId: listRecordVersionFrames
+      tags: [Records]
+      summary: list record version frames
+      security:
+        - bearerAuth: []
+        - memberSessionCookie: []
+        - applicationOAuth: ['work_items:read']
+      parameters:
+        - { name: runId, in: query, required: true, schema: { type: string, format: uuid } }
+        - { name: first, in: query, required: true, schema: { type: integer, minimum: 1 } }
+        - { name: count, in: query, required: true, schema: { type: integer, minimum: 1, maximum: 1000 } }
+      responses:
+        '200':
+          description: Authorized result for this record and version.
+          headers:
+            Cache-Control: { schema: { type: string, const: no-store } }
+            X-Request-ID: { $ref: '#/components/headers/RequestId' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/VersionFrames' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
+  /open/v1/projects/{projectId}/records/{recordId}/versions/{versionId}:preview:
+    parameters:
+      - $ref: '#/components/parameters/ProjectId'
+      - { name: recordId, in: path, required: true, schema: { $ref: '#/components/schemas/WorkItemId' } }
+      - { name: versionId, in: path, required: true, schema: { $ref: '#/components/schemas/WorkItemId' } }
+    post:
+      operationId: signRecordVersionPreview
+      tags: [Records]
+      summary: sign record version preview
+      security:
+        - bearerAuth: []
+        - memberSessionCookie: []
+        - applicationOAuth: ['work_items:read']
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/VersionPreviewInput' }
+      responses:
+        '200':
+          description: Authorized result for this record and version.
+          headers:
+            Cache-Control: { schema: { type: string, const: no-store } }
+            X-Request-ID: { $ref: '#/components/headers/RequestId' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PreviewLink' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
+  /open/v1/projects/{projectId}/records/{recordId}/versions/{versionId}:download:
+    parameters:
+      - $ref: '#/components/parameters/ProjectId'
+      - { name: recordId, in: path, required: true, schema: { $ref: '#/components/schemas/WorkItemId' } }
+      - { name: versionId, in: path, required: true, schema: { $ref: '#/components/schemas/WorkItemId' } }
+    post:
+      operationId: downloadRecordVersion
+      tags: [Records]
+      summary: download record version
+      security:
+        - bearerAuth: []
+        - memberSessionCookie: []
+        - applicationOAuth: ['work_items:read', 'work_items:download_originals']
+      responses:
+        '200':
+          description: Authorized result for this record and version.
+          headers:
+            Cache-Control: { schema: { type: string, const: no-store } }
+            X-Request-ID: { $ref: '#/components/headers/RequestId' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FileSignedRequest' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
+  /open/v1/projects/{projectId}/records/{recordId}/versions/{versionId}:retry:
+    parameters:
+      - $ref: '#/components/parameters/ProjectId'
+      - { name: recordId, in: path, required: true, schema: { $ref: '#/components/schemas/WorkItemId' } }
+      - { name: versionId, in: path, required: true, schema: { $ref: '#/components/schemas/WorkItemId' } }
+    post:
+      operationId: retryRecordVersion
+      tags: [Records]
+      summary: retry record version
+      security:
+        - bearerAuth: []
+        - memberSessionCookie: []
+        - applicationOAuth: ['work_items:read', 'work_items:write']
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/VersionRun' }
+      responses:
+        '202':
+          description: Authorized result for this record and version.
+          headers:
+            Cache-Control: { schema: { type: string, const: no-store } }
+            X-Request-ID: { $ref: '#/components/headers/RequestId' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/VersionRun' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
   /open/v1/projects/{projectId}/records/{recordId}/attachments/{attachmentId}:
     parameters:
       - $ref: '#/components/parameters/ProjectId'
@@ -21493,6 +21746,104 @@ components:
         sizeBytes: { type: integer, format: int64, minimum: 1 }
         sha256: { $ref: '#/components/schemas/FileSHA256' }
         download: { $ref: '#/components/schemas/FileSignedRequest' }
+    VersionInput:
+      type: object
+      additionalProperties: false
+      required: [uploadId]
+      properties:
+        uploadId: { $ref: '#/components/schemas/FileUploadId' }
+        description: { type: string, maxLength: 4096 }
+        sourceTaskId: { $ref: '#/components/schemas/WorkItemId' }
+    RecordVersion:
+      type: object
+      required: [kind, recordId, versionId, versionNo, fileName, sizeBytes, sha256, description, runId, state, createdAt]
+      properties:
+        kind: { const: record_version }
+        recordId: { $ref: '#/components/schemas/WorkItemId' }
+        versionId: { $ref: '#/components/schemas/WorkItemId' }
+        versionNo: { type: integer, minimum: 1 }
+        fileName: { type: string }
+        sizeBytes: { type: integer }
+        sha256: { type: string, pattern: '^[0-9a-f]{64}$' }
+        description: { type: string }
+        sourceTaskId: { $ref: '#/components/schemas/WorkItemId' }
+        runId: { type: string, format: uuid }
+        state: { type: string, enum: [queued, ready, failed, unsupported] }
+        createdAt: { type: string, format: date-time }
+    RecordVersionPage:
+      type: object
+      required: [items]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/RecordVersion' } }
+        nextCursor: { type: string }
+    VersionRun:
+      type: object
+      additionalProperties: false
+      required: [runId]
+      properties:
+        runId: { type: string, format: uuid }
+    VersionMedia:
+      type: object
+      required: [runId, state]
+      properties:
+        runId: { type: string, format: uuid }
+        state: { type: string, enum: [queued, ready, failed, unsupported] }
+        failureCode: { type: string }
+        kind: { type: string }
+        metadata:
+          type: object
+          properties:
+            width: { type: integer }
+            height: { type: integer }
+            displayWidth: { type: integer }
+            displayHeight: { type: integer }
+            orientation: { type: integer }
+            pageCount: { type: integer }
+            durationUs: { type: integer }
+            sampleRate: { type: integer }
+            channels: { type: integer }
+            fpsNum: { type: integer }
+            fpsDen: { type: integer }
+            frameCount: { type: integer }
+            timelineVersion: { type: integer }
+            sourceTimeBaseNum: { type: integer }
+            sourceTimeBaseDen: { type: integer }
+            proxyTimeBaseNum: { type: integer }
+            proxyTimeBaseDen: { type: integer }
+            isVfr: { type: boolean }
+            dropFrame: { type: [boolean, 'null'] }
+            startTimecode: { type: [string, 'null'] }
+            colorSpace: { type: [string, 'null'] }
+            colorPrimaries: { type: [string, 'null'] }
+            colorTransfer: { type: [string, 'null'] }
+        outputs: { type: array, items: { type: string } }
+    VersionPreviewInput:
+      type: object
+      additionalProperties: false
+      required: [runId, name]
+      properties:
+        runId: { type: string, format: uuid }
+        name: { type: string, description: Exact output name from this run. }
+    PreviewLink:
+      type: object
+      required: [url, expiresAt]
+      properties:
+        url: { type: string, format: uri }
+        expiresAt: { type: string, format: date-time }
+    VersionFrames:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            type: object
+            required: [number, sourcePts, proxyPts, keyFrame]
+            properties:
+              number: { type: integer }
+              sourcePts: { type: integer }
+              proxyPts: { type: integer }
+              keyFrame: { type: integer }
     FileSignedRequest:
       type: object
       additionalProperties: false
@@ -26879,6 +27230,9 @@ components:
         roleAssignments: { $ref: '#/components/schemas/RecordRoleAssignments' }
         roleAppearanceOverrides: { $ref: '#/components/schemas/RoleAppearanceOverrides' }
         schedule: { $ref: '#/components/schemas/Schedule' }
+        firstVersion:
+          $ref: '#/components/schemas/VersionInput'
+          description: Requires Idempotency-Key. Consumed only if creation succeeds.
         taskTemplate: { $ref: '#/components/schemas/CreateRecordTaskTemplate' }
         initialLinks:
           type: array

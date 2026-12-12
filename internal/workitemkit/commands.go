@@ -43,8 +43,16 @@ type CreateRecordTaskTemplateInput struct {
 	ItemValues                            map[string]map[string]json.RawMessage  `json:"itemValues,omitempty"`
 }
 
+// VersionInput selects one verified upload. A version never uses a mutable storage URL.
+type VersionInput struct {
+	UploadID     string `json:"uploadId"`
+	Description  string `json:"description,omitempty"`
+	SourceTaskID string `json:"sourceTaskId,omitempty"`
+}
+
 // CreateWorkItemInput is the public work-item creation command.
 type CreateWorkItemInput struct {
+	FirstVersion                            *VersionInput                      `json:"firstVersion,omitempty"`
 	ExpectedConfigRevision                  *int64                             `json:"expectedConfigRevision,omitempty"`
 	ExpectedWorkflowID                      *string                            `json:"expectedWorkflowId,omitempty"`
 	ExpectedRoleDefaultsRevision            *int64                             `json:"expectedRoleDefaultsRevision,omitempty"`

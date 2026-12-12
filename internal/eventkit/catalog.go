@@ -105,6 +105,7 @@ var subscriptionEventTypes = map[string]struct {
 	fields      []string
 }{
 	"project.config_published":             {"项目配置已发布，请重新读取当前配置。", []string{"revision"}},
+	"asset.version.created":                {"工作项在事务中追加了一个媒体版本。", []string{"versionId", "versionNo"}},
 	"work_item.created":                    {"工作项创建完成。", []string{"typeId", "ownerId", "workflowId", "businessLineId", "displayCode", "origin", "importId"}},
 	RecordImportCompletedEvent:             {"工作项批量导入任务执行结束。", []string{"importId", "typeId", "status", "totalRows", "createdRows", "failedRows", "skippedRows"}},
 	RecordBusinessLineChangedEvent:         {"工作项的业务线归属已分配、变更或清除。", []string{"previousBusinessLineId", "businessLineId"}},
@@ -186,6 +187,8 @@ var subscriptionEventFieldSpecs = map[string]struct {
 	"deletedAt":              {eventTimestamp, `"2026-10-20T15:30:00Z"`},
 	"previousDeletedAt":      {eventTimestamp, `"2026-10-20T15:30:00Z"`},
 	"nodeId":                 {eventIdentifier, `"review"`},
+	"versionId":              {eventWorkItemID, `"019b76b1-5d7d-703e-8113-4eba4b56b34c"`},
+	"versionNo":              {eventInteger, `1`},
 	"deliverableId":          {eventWorkItemID, `"019b76b1-5d7d-703e-8113-4eba4b56b34c"`},
 	"issueRecordId":          {eventWorkItemID, `"019b76b1-5d7d-703e-8113-4eba4b56b34d"`},
 	"attempt":                {eventInteger, `1`},
@@ -310,7 +313,7 @@ func subscriptionEventFieldSchema(kind eventFieldKind) map[string]any {
 }
 
 func NormalizeSubscriptionEventTypes(types []string) ([]string, error) {
-	if len(types) == 0 || len(types) > len(subscriptionEventTypes) {
+	if len(types) == 0 || len(types) > 32 || len(types) > len(subscriptionEventTypes) {
 		return nil, errs.Invalid("invalid_event_types", "请选择要订阅的公开事件类型")
 	}
 	eventTypes := slices.Clone(types)
@@ -384,6 +387,9 @@ func ProjectSubscriptionEvent(payload []byte) (SubscriptionEvent, error) {
 		if raw, ok := projectSubscriptionEventField(subscriptionEventFieldKind(event.Type, field), event.Data[field]); ok {
 			public[field] = raw
 		}
+	}
+	if event.Type == "asset.version.created" && len(public) != len(definition.fields) {
+		return SubscriptionEvent{}, errors.New("invalid record version event data")
 	}
 	if event.Type == RecordBusinessLineChangedEvent && len(public) != len(definition.fields) {
 		return SubscriptionEvent{}, errors.New("invalid business line change event data")

@@ -20,6 +20,7 @@ import (
 
 // Service is the workitem domain surface used by the HTTP adapter.
 type Service interface {
+	versionService
 	RecordComments(context.Context, domain.Actor, string, string, domain.RecordPageQuery) (domain.RecordCommentPage, error)
 	RecordComment(context.Context, domain.Actor, string, string, string) (domain.RecordComment, error)
 	CreateRecordComment(context.Context, domain.Actor, string, string, domain.CreateRecordCommentInput, string) (domain.RecordComment, error)
