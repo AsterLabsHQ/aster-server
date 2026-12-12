@@ -14,7 +14,7 @@
 version: 1
 baseline: 0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5
 active_schema:
-  sql_sha256: 3344c5c3706f50310bf636e73ddd5bf74393da3a74137bb3f983ab80755eb850
+  sql_sha256: 24ecbdad047223cc57b3b5d2d48ce373f5801ef2727903c43fa343c9270f7a74
   removed_tables:
     - name: project_attachments
       owner: workitem
@@ -71,6 +71,10 @@ active_schema:
     - name: agent_limits
       owner: agent
     - name: agent_receipts
+      owner: agent
+    - name: agent_run_activities
+      owner: agent
+    - name: agent_runs
       owner: agent
     - name: agent_runtimes
       owner: agent
@@ -191,6 +195,46 @@ active_schema:
       references: tenants
       referenced_owner: identity
       referenced_columns: [id]
+      on_delete: no action
+      on_update: no action
+    - table: agent_run_activities
+      owner: agent
+      columns: [tenant_id, project_id, run_id]
+      references: agent_runs
+      referenced_owner: agent
+      referenced_columns: [tenant_id, project_id, id]
+      on_delete: no action
+      on_update: no action
+    - table: agent_runs
+      owner: agent
+      columns: [tenant_id, agent_id]
+      references: agents
+      referenced_owner: agent
+      referenced_columns: [tenant_id, agent_id]
+      on_delete: no action
+      on_update: no action
+    - table: agent_runs
+      owner: agent
+      columns: [tenant_id, agent_id, config_version, runtime_id]
+      references: agent_configs
+      referenced_owner: agent
+      referenced_columns: [tenant_id, agent_id, version, runtime_id]
+      on_delete: no action
+      on_update: no action
+    - table: agent_runs
+      owner: agent
+      columns: [tenant_id, project_id, record_id]
+      references: records
+      referenced_owner: workitem
+      referenced_columns: [tenant_id, project_id, id]
+      on_delete: no action
+      on_update: no action
+    - table: agent_runs
+      owner: agent
+      columns: [tenant_id, triggered_by]
+      references: tenant_members
+      referenced_owner: identity
+      referenced_columns: [tenant_id, id]
       on_delete: no action
       on_update: no action
     - table: agent_runtimes

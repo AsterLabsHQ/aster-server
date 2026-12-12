@@ -90,7 +90,7 @@ var tableOwnership = map[string]string{
 var activePlatformTables = []string{"background_job_leases", "job_delivery_scopes", "file_quotas", "file_uploads", "file_objects"}
 
 var activeAgentTables = strings.Fields(
-	"agent_audits agent_configs agent_limits agent_receipts agent_runtimes agents",
+	"agent_audits agent_configs agent_limits agent_receipts agent_run_activities agent_runs agent_runtimes agents",
 )
 
 // IsActiveAgentTable checks the same ownership list used by the SQL inventory.

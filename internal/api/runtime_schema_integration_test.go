@@ -171,6 +171,7 @@ func TestRuntimeSchemaReadinessOnPostgres(t *testing.T) {
 			{"agent_audits", "operation"},
 			{"agent_configs", "version"},
 			{"agent_receipts", "outcome"},
+			{"agent_run_activities", "seq"},
 			{"record_workflow_migrations", "record_revision"},
 			{"record_plan_revisions", "revision"},
 			{"record_node_personal_plan_revisions", "revision"},
