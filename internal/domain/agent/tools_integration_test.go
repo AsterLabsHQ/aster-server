@@ -38,7 +38,7 @@ func TestToolReadAuthorizationAndEvidence(t *testing.T) {
 			WorkItemRevision: "opaque", Values: map[string]json.RawMessage{"plot": json.RawMessage(`"private text"`)}}}, nil
 	}))
 	names, err := s.ListTools(ctx, principal, x.Token)
-	if err != nil || !slices.Equal(names, []string{"record_read"}) {
+	if err != nil || !slices.Equal(names, []string{"ask_human", "record_read"}) {
 		t.Fatalf("tool list = %v, %v", names, err)
 	}
 	in := workitemkit.ToolReadInput{Tool: "comment_read", RecordID: r.RecordID}

@@ -7,6 +7,7 @@ import (
 
 	"ones.local/backend/internal/automationkit"
 	"ones.local/backend/internal/planningkit"
+	"ones.local/backend/internal/workitemkit"
 )
 
 // RecordWriteCollaborators are the date and node-start effects that share
@@ -19,7 +20,7 @@ type RecordWriteCollaborators struct {
 var errAutomationDatesRequired = errors.New("automation record date writer not configured")
 
 func (w RecordWriteCollaborators) refreshRecordEffects(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string, statusChanged, datesChanged bool) error {
-	if statusChanged {
+	if statusChanged && !workitemkit.IsToolWrite(ctx) {
 		if err := enqueueDependentNodeStarts(ctx, w.NodeStarts, tx, tenantID, projectID, recordID, ""); err != nil {
 			return err
 		}

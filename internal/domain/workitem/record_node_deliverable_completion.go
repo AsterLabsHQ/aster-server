@@ -51,6 +51,9 @@ func (s *Service) reconcileDeliverableAutomaticNodes(ctx context.Context, tx *sq
 func (s *Service) reconcileDeliverableNodesWithCauseEvidence(ctx context.Context, tx *sql.Tx, actor Actor, projectID string,
 	evidence deliverableCauseEvidence, recordIDs ...string,
 ) (map[string]bool, error) {
+	if workitemkit.IsToolWrite(ctx) {
+		return nil, toolWriteDenied()
+	}
 	if evidence.inherited != (completedRecordCause{}) && !evidence.inherited.matches(ctx, tx, actor, projectID, recordIDs) {
 		return nil, crossSpaceSyncWriteDenied()
 	}
@@ -280,6 +283,9 @@ func (s *Service) completeDeliverableNode(ctx context.Context, command deliverab
 func (s *Service) persistDeliverableNodeCompletion(ctx context.Context, command deliverableNodeCompletion, access recordAccess, before Record,
 	state recordNodeState, mutation *recordNodeMutation,
 ) error {
+	if workitemkit.IsToolWrite(ctx) {
+		return toolWriteDenied()
+	}
 	var err error
 	mutation.record.Revision, err = (recordCommandWriter{effects: s.recordWrites}).UpdateDeliverableNodeStatusTx(ctx, command.tx,
 		command.tenantID, command.projectID, command.recordID, mutation.record.Status, command.recordRevision, command.workflowID)

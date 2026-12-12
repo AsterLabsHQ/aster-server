@@ -14,7 +14,7 @@
 version: 1
 baseline: 0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5
 active_schema:
-  sql_sha256: 0e77fc3df25b828cb2f545e1fbf64e303bf829ad1dc9bad7b7fbe45c8a97e9a3
+  sql_sha256: 5e6909433480fd37d6e8cf55e416c119e9bab344c6f31ecc6a6289c78507a745
   removed_tables:
     - name: project_attachments
       owner: workitem
@@ -75,6 +75,8 @@ active_schema:
     - name: agent_configs
       owner: agent
     - name: agent_limits
+      owner: agent
+    - name: agent_project_policies
       owner: agent
     - name: agent_questions
       owner: agent
@@ -179,6 +181,14 @@ active_schema:
       on_update: no action
     - table: agent_audits
       owner: agent
+      columns: [event_id]
+      references: audit_events
+      referenced_owner: eventkit
+      referenced_columns: [id]
+      on_delete: no action
+      on_update: no action
+    - table: agent_audits
+      owner: agent
       columns: [tenant_id]
       references: tenants
       referenced_owner: identity
@@ -223,6 +233,22 @@ active_schema:
       references: tenants
       referenced_owner: identity
       referenced_columns: [id]
+      on_delete: no action
+      on_update: no action
+    - table: agent_project_policies
+      owner: agent
+      columns: [tenant_id, agent_id]
+      references: agents
+      referenced_owner: agent
+      referenced_columns: [tenant_id, agent_id]
+      on_delete: no action
+      on_update: no action
+    - table: agent_project_policies
+      owner: agent
+      columns: [tenant_id, project_id]
+      references: projects
+      referenced_owner: definition
+      referenced_columns: [tenant_id, id]
       on_delete: no action
       on_update: no action
     - table: agent_questions

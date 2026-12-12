@@ -9,6 +9,7 @@ import (
 	"ones.local/backend/internal/authzread"
 	"ones.local/backend/internal/authzsql"
 	"ones.local/backend/internal/platform/errs"
+	"ones.local/backend/internal/workitemkit"
 )
 
 func triggerDenied() error {
@@ -85,7 +86,19 @@ func (t runTarget) authorizeInitiator(ctx context.Context, tx *sql.Tx, user auth
 			return err
 		}
 	}
-	_, role, err := authzread.ShareProjectRoleAccess(ctx, tx, user, t.project)
+	// Take the write locks before the Run. Two simultaneous tool calls
+	// must never both hold shared locks and wait to upgrade them.
+	var role string
+	var err error
+	if workitemkit.IsToolWrite(ctx) {
+		_, role, err = authzread.ProjectRoleAccess(ctx, tx, user, t.project, true)
+		if err == nil {
+			_, err = tx.ExecContext(ctx, `SELECT id FROM records
+				WHERE (tenant_id,project_id,id)=($1,$2,$3) FOR NO KEY UPDATE`, t.tenant, t.project, t.record)
+		}
+	} else {
+		_, role, err = authzread.ShareProjectRoleAccess(ctx, tx, user, t.project)
+	}
 	if errs.HasCode(err, "project_not_found") {
 		return runNotFound()
 	}

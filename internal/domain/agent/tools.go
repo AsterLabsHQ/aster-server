@@ -29,17 +29,32 @@ func availableTools(a *attemptLock) []string {
 	tools := []string{}
 	for _, name := range a.Config.MCP.Tools {
 		switch name {
-		case "record_read", "record_search", "comment_read":
+		case "record_read", "record_search", "comment_read", "ask_human", "comment_add":
 			tools = append(tools, name)
+		case "record_patch", "record_transition":
+			if a.Run.Mode == "execute" {
+				tools = append(tools, name)
+			}
 		}
 	}
 	return tools
 }
 
 func (s *Service) ListTools(ctx context.Context, subject authz.Subject, token string) ([]string, error) {
-	var tools []string
-	err := s.withTool(ctx, subject, token, "", func(_ *sql.Tx, a *attemptLock) error {
-		tools = availableTools(a)
+	tools := []string{}
+	err := s.withTool(ctx, subject, token, "", func(tx *sql.Tx, a *attemptLock) error {
+		for _, name := range availableTools(a) {
+			switch name {
+			case "comment_add", "record_patch", "record_transition":
+				if _, err := authorizeToolWrite(ctx, tx, subject, name, false); err != nil {
+					if errs.HasCode(err, "agent_write_forbidden") {
+						continue
+					}
+					return err
+				}
+			}
+			tools = append(tools, name)
+		}
 		return nil
 	})
 	if err != nil {
@@ -66,10 +81,20 @@ func (s *Service) withTool(ctx context.Context, subject authz.Subject, token, na
 		if name != "" && !slices.Contains(availableTools(a), name) {
 			return errs.Forbidden("tool_forbidden", "本次执行未启用该工具")
 		}
+		if workitemkit.IsToolWrite(ctx) {
+			if _, err := tx.ExecContext(ctx, `SAVEPOINT agent_tool`); err != nil {
+				return err
+			}
+		}
 		if err := call(tx, a); err != nil {
-			// A denied read has no side effects. Commit the loss of authority
-			// before returning a uniform error for hidden or missing objects.
+			// A late audience check can deny a mutation after SQL has run.
+			// Undo its effects before committing the loss of authority.
 			if e, ok := errs.As(err); ok && (e.Status == 403 || e.Status == 404) {
+				if workitemkit.IsToolWrite(ctx) {
+					if _, err := tx.ExecContext(ctx, `ROLLBACK TO SAVEPOINT agent_tool`); err != nil {
+						return err
+					}
+				}
 				revoked = true
 				return s.loseAttempt(ctx, tx, tenant, a.Run, "access_revoked")
 			}

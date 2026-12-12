@@ -7084,6 +7084,7 @@ CREATE TABLE agent_receipts (
 
 CREATE TABLE agent_audits (
     tenant_id text NOT NULL REFERENCES tenants(id),
+    event_id text UNIQUE REFERENCES audit_events(id),
     id uuid NOT NULL,
     actor_kind text NOT NULL DEFAULT 'member' CHECK (actor_kind = 'member'),
     actor_id text NOT NULL,
@@ -7255,4 +7256,17 @@ CREATE TABLE member_agent_notifications (
         REFERENCES member_notifications(tenant_id, id, recipient_member_id, kind),
     FOREIGN KEY (tenant_id, project_id, run_id, activity_seq)
         REFERENCES agent_run_activities(tenant_id, project_id, run_id, seq)
+);
+
+CREATE TABLE agent_project_policies (
+    tenant_id text NOT NULL,
+    project_id text NOT NULL,
+    agent_id text NOT NULL,
+    revision bigint NOT NULL CHECK (revision > 0),
+    member_stamp uuid NOT NULL,
+    write_groups jsonb NOT NULL CHECK (jsonb_typeof(write_groups) = 'object'),
+    edges jsonb NOT NULL CHECK (jsonb_typeof(edges) = 'array'),
+    PRIMARY KEY (tenant_id, project_id, agent_id),
+    FOREIGN KEY (tenant_id, project_id) REFERENCES projects(tenant_id, id),
+    FOREIGN KEY (tenant_id, agent_id) REFERENCES agents(tenant_id, agent_id)
 );

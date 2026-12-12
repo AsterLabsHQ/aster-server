@@ -51,6 +51,8 @@ type FinishInput struct {
 type StoppedInput struct{}
 
 type ActionResult struct {
+	EventID     string `json:"eventId,omitempty"`
+	CommentID   string `json:"commentId,omitempty"`
 	Status      string `json:"status,omitempty"`
 	Revision    int64  `json:"revision,omitempty"`
 	FirstSeq    int64  `json:"firstSeq,omitempty"`

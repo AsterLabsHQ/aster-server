@@ -9,5 +9,6 @@ import (
 
 // NewAgentService wires the same transactional inbox writer for HTTP and workers.
 func NewAgentService(tx *platformdb.TxManager) *agent.Service {
-	return agent.NewService(tx).WithNotifications(notification.Writer()).WithToolReader(NewWorkItemService(tx, crossspacekit.Hooks{}))
+	items := NewWorkItemService(tx, crossspacekit.Hooks{})
+	return agent.NewService(tx).WithNotifications(notification.Writer()).WithToolReader(items).WithToolWriter(items)
 }

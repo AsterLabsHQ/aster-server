@@ -1,6 +1,6 @@
 # SQL 显式锁位点索引
 
-当前源码和建库基线共找到 257 处显式行锁、表锁和 advisory lock。索引由 `cmd/archmap` 生成。事务边界和锁序解释见 [锁序与游标地图](lock-and-cursor-map.md)。
+当前源码和建库基线共找到 258 处显式行锁、表锁和 advisory lock。索引由 `cmd/archmap` 生成。事务边界和锁序解释见 [锁序与游标地图](lock-and-cursor-map.md)。
 
 | 源码 | 函数或常量 | 锁语句片段 |
 |---|---|---|
@@ -29,16 +29,17 @@
 | [internal/domain/agent/recovery.go:116](../../internal/domain/agent/recovery.go#L116) | `CleanupExpiredAgentRuns` | `FOR UPDATE OF r SKIP LOCKED` |
 | [internal/domain/agent/registration.go:65](../../internal/domain/agent/registration.go#L65) | `lockRuntimeBinding` | `FOR UPDATE` |
 | [internal/domain/agent/registration.go:67](../../internal/domain/agent/registration.go#L67) | `lockRuntimeBinding` | `FOR SHARE` |
-| [internal/domain/agent/run_access.go:34](../../internal/domain/agent/run_access.go#L34) | `lockMembers` | `FOR SHARE` |
-| [internal/domain/agent/run_access.go:46](../../internal/domain/agent/run_access.go#L46) | `lockRecord` | `FOR SHARE OF r` |
-| [internal/domain/agent/run_access.go:59](../../internal/domain/agent/run_access.go#L59) | `lockRecord` | `FOR SHARE OF g` |
-| [internal/domain/agent/run_access.go:77](../../internal/domain/agent/run_access.go#L77) | `pin` | `FOR SHARE OF l,a` |
+| [internal/domain/agent/run_access.go:35](../../internal/domain/agent/run_access.go#L35) | `lockMembers` | `FOR SHARE` |
+| [internal/domain/agent/run_access.go:47](../../internal/domain/agent/run_access.go#L47) | `lockRecord` | `FOR SHARE OF r` |
+| [internal/domain/agent/run_access.go:60](../../internal/domain/agent/run_access.go#L60) | `lockRecord` | `FOR SHARE OF g` |
+| [internal/domain/agent/run_access.go:78](../../internal/domain/agent/run_access.go#L78) | `pin` | `FOR SHARE OF l,a` |
+| [internal/domain/agent/run_access.go:97](../../internal/domain/agent/run_access.go#L97) | `authorizeInitiator` | `FOR NO KEY UPDATE` |
 | [internal/domain/agent/run_events.go:140](../../internal/domain/agent/run_events.go#L140) | `withdraw` | `FOR UPDATE OF a` |
 | [internal/domain/agent/run_events.go:149](../../internal/domain/agent/run_events.go#L149) | `withdraw` | `FOR UPDATE OF a` |
 | [internal/domain/agent/runtime.go:152](../../internal/domain/agent/runtime.go#L152) | `lockRuntime` | `FOR UPDATE` |
-| [internal/domain/agent/service.go:98](../../internal/domain/agent/service.go#L98) | `requireAdmin` | `FOR SHARE` |
-| [internal/domain/agent/service.go:106](../../internal/domain/agent/service.go#L106) | `requireAdmin` | `FOR SHARE` |
-| [internal/domain/agent/service.go:163](../../internal/domain/agent/service.go#L163) | `write` | `pg_advisory_xact_lock($1)` |
+| [internal/domain/agent/service.go:99](../../internal/domain/agent/service.go#L99) | `requireAdmin` | `FOR SHARE` |
+| [internal/domain/agent/service.go:107](../../internal/domain/agent/service.go#L107) | `requireAdmin` | `FOR SHARE` |
+| [internal/domain/agent/service.go:164](../../internal/domain/agent/service.go#L164) | `write` | `pg_advisory_xact_lock($1)` |
 | [internal/domain/automation/record_projections.go:42](../../internal/domain/automation/record_projections.go#L42) | `RefreshPlanNodeDatesTx` | `FOR NO KEY UPDATE` |
 | [internal/domain/automation/worker.go:67](../../internal/domain/automation/worker.go#L67) | `automationProjectCandidateSQL` | `FOR SHARE OF p SKIP LOCKED` |
 | [internal/domain/automation/worker.go:164](../../internal/domain/automation/worker.go#L164) | `runAutomationEventProject` | `FOR UPDATE OF p SKIP LOCKED` |
