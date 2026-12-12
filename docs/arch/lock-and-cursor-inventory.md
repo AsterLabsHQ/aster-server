@@ -211,8 +211,8 @@
 | [internal/domain/workitem/access.go:222](../../internal/domain/workitem/access.go#L222) | `applicationProjectRevisionWithLock` | `FOR SHARE OF p` |
 | [internal/domain/workitem/access.go:224](../../internal/domain/workitem/access.go#L224) | `applicationProjectRevisionWithLock` | `FOR UPDATE OF p` |
 | [internal/domain/workitem/access.go:251](../../internal/domain/workitem/access.go#L251) | `applicationProjectRevisionWithLock` | `FOR SHARE OF grant_role` |
-| [internal/domain/workitem/access.go:460](../../internal/domain/workitem/access.go#L460) | `lockOrdinaryRecordWrite` | `FOR NO KEY UPDATE OF r` |
-| [internal/domain/workitem/access.go:541](../../internal/domain/workitem/access.go#L541) | `lockRecordVisibilityGroups` | `FOR SHARE OF g` |
+| [internal/domain/workitem/access.go:462](../../internal/domain/workitem/access.go#L462) | `lockOrdinaryRecordWrite` | `FOR NO KEY UPDATE OF r` |
+| [internal/domain/workitem/access.go:543](../../internal/domain/workitem/access.go#L543) | `lockRecordVisibilityGroups` | `FOR SHARE OF g` |
 | [internal/domain/workitem/attachments.go:31](../../internal/domain/workitem/attachments.go#L31) | `fileGrantID` | `FOR SHARE` |
 | [internal/domain/workitem/automation_worker_access.go:58](../../internal/domain/workitem/automation_worker_access.go#L58) | `lockSharedAutomationWorkerSource` | `FOR SHARE OF r` |
 | [internal/domain/workitem/cross_space_link_write_access.go:96](../../internal/domain/workitem/cross_space_link_write_access.go#L96) | `lockCrossSpaceLinkWriteProjects` | `FOR UPDATE OF p` |

@@ -266,6 +266,51 @@ func ActiveFieldPolicies(ctx context.Context, tx *sql.Tx, cache *FieldPolicyCach
 	return policies, nil
 }
 
+// ProjectType identifies one type in a tenant-scoped batch.
+type ProjectType struct{ ProjectID, TypeID string }
+
+// ActiveFieldPolicyCaches loads only the requested types, including empty ones.
+// Each project gets a separate cache. EffectiveFieldPolicies still resolves
+// retired fields on demand from that project's own history.
+func ActiveFieldPolicyCaches(ctx context.Context, tx *sql.Tx, tenantID string, targets []ProjectType) (map[string]*FieldPolicyCache, error) {
+	caches := make(map[string]*FieldPolicyCache)
+	var projects, types []string
+	for _, target := range targets {
+		cache := caches[target.ProjectID]
+		if cache == nil {
+			cache = NewFieldPolicyCache()
+			caches[target.ProjectID] = cache
+		}
+		if _, seen := cache.active[target.TypeID]; seen {
+			continue
+		}
+		cache.active[target.TypeID] = make(map[string]FieldPolicy)
+		projects = append(projects, target.ProjectID)
+		types = append(types, target.TypeID)
+	}
+	if len(projects) == 0 {
+		return caches, nil
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT f.project_id, f.type_id, f.id,
+		to_jsonb(f.read_role_ids), to_jsonb(f.write_role_ids), to_jsonb(f.read_group_ids), to_jsonb(f.write_group_ids)
+		FROM unnest($2::text[], $3::text[]) AS target(project_id, type_id)
+		JOIN field_defs f ON (f.tenant_id, f.project_id, f.type_id) = ($1, target.project_id, target.type_id)`,
+		tenantID, projects, types)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var target ProjectType
+		item, err := scanFieldPolicy(rows, &target.ProjectID, &target.TypeID)
+		if err != nil {
+			return nil, err
+		}
+		caches[target.ProjectID].active[target.TypeID][item.id] = item.policy
+	}
+	return caches, rows.Err()
+}
+
 // EffectiveFieldPolicies returns active policies plus on-demand retired policies ONLY for
 // field IDs present in candidateFieldIDs that are absent from active field_defs.
 // This avoids scanning historical project_config_revisions snapshots on the common path.
@@ -361,30 +406,35 @@ func AllEffectiveFieldPolicies(ctx context.Context, tx *sql.Tx, tenantID, projec
 	return scanFieldPolicies(rows)
 }
 
-func scanFieldPolicies(rows *sql.Rows) (map[string]FieldPolicy, error) {
-	type fieldPolicyRow struct {
-		id     string
-		policy FieldPolicy
+type fieldPolicyRow struct {
+	id     string
+	policy FieldPolicy
+}
+
+func scanFieldPolicy(row platformdb.RowScanner, prefix ...any) (fieldPolicyRow, error) {
+	var item fieldPolicyRow
+	var readRoles, writeRoles, readGroups, writeGroups []byte
+	if err := row.Scan(append(prefix, &item.id, &readRoles, &writeRoles, &readGroups, &writeGroups)...); err != nil {
+		return fieldPolicyRow{}, err
 	}
+	if err := json.Unmarshal(readRoles, &item.policy.ReadRoles); err != nil {
+		return fieldPolicyRow{}, err
+	}
+	if err := json.Unmarshal(writeRoles, &item.policy.WriteRoles); err != nil {
+		return fieldPolicyRow{}, err
+	}
+	if err := json.Unmarshal(readGroups, &item.policy.ReadGroups); err != nil {
+		return fieldPolicyRow{}, err
+	}
+	if err := json.Unmarshal(writeGroups, &item.policy.WriteGroups); err != nil {
+		return fieldPolicyRow{}, err
+	}
+	return item, nil
+}
+
+func scanFieldPolicies(rows *sql.Rows) (map[string]FieldPolicy, error) {
 	items, err := platformdb.ScanRows(rows, func(row platformdb.RowScanner) (fieldPolicyRow, error) {
-		var item fieldPolicyRow
-		var readRoles, writeRoles, readGroups, writeGroups []byte
-		if err := row.Scan(&item.id, &readRoles, &writeRoles, &readGroups, &writeGroups); err != nil {
-			return fieldPolicyRow{}, err
-		}
-		if err := json.Unmarshal(readRoles, &item.policy.ReadRoles); err != nil {
-			return fieldPolicyRow{}, err
-		}
-		if err := json.Unmarshal(writeRoles, &item.policy.WriteRoles); err != nil {
-			return fieldPolicyRow{}, err
-		}
-		if err := json.Unmarshal(readGroups, &item.policy.ReadGroups); err != nil {
-			return fieldPolicyRow{}, err
-		}
-		if err := json.Unmarshal(writeGroups, &item.policy.WriteGroups); err != nil {
-			return fieldPolicyRow{}, err
-		}
-		return item, nil
+		return scanFieldPolicy(row)
 	})
 	if err != nil {
 		return nil, err

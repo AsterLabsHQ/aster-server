@@ -2,6 +2,7 @@ package workitem
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"maps"
 	"slices"
@@ -29,30 +30,65 @@ type recordFormulaAccess struct {
 	rollups map[string]configmodel.ProjectRollup
 }
 
+const formulaFieldColumns = `f.type_id, f.id, f.kind, f.formula FROM field_defs f`
+const typeHasFormulaSQL = `EXISTS (
+			SELECT 1 FROM field_defs computed WHERE (computed.tenant_id, computed.project_id, computed.type_id)
+				= (f.tenant_id, f.project_id, f.type_id) AND computed.kind = 'formula')`
+
+type formulaFieldRow struct {
+	typeID string
+	field  configmodel.Field
+}
+
+func scanFormulaField(row scanner, prefix ...any) (formulaFieldRow, error) {
+	var item formulaFieldRow
+	var definition []byte
+	if err := row.Scan(append(prefix, &item.typeID, &item.field.ID, &item.field.Kind, &definition)...); err != nil {
+		return item, err
+	}
+	if len(definition) != 0 {
+		return item, json.Unmarshal(definition, &item.field.Formula)
+	}
+	return item, nil
+}
+
+// preloadFormulaFields primes the same project-local caches as formulaFields,
+// including a non-nil empty map for projects without computed fields.
+func preloadFormulaFields(ctx context.Context, tx *sql.Tx, tenantID string, accesses map[string]recordAccess) error {
+	projects := make([]string, 0, len(accesses))
+	for id, access := range accesses {
+		projects = append(projects, id)
+		access.formulaAccess.byType = make(map[string][]configmodel.Field)
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT f.project_id, `+formulaFieldColumns+`
+		WHERE f.tenant_id = $1 AND f.project_id = ANY($2::text[]) AND `+typeHasFormulaSQL+`
+		ORDER BY f.project_id, f.type_id, f.position`, tenantID, projects)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var projectID string
+		item, err := scanFormulaField(rows, &projectID)
+		if err != nil {
+			return err
+		}
+		byType := accesses[projectID].formulaAccess.byType
+		byType[item.typeID] = append(byType[item.typeID], item.field)
+	}
+	return rows.Err()
+}
+
 func (access recordAccess) formulaFields(ctx context.Context) (map[string][]configmodel.Field, error) {
 	cache := access.formulaAccess
 	if cache != nil && cache.byType != nil {
 		return cache.byType, nil
 	}
-	type formulaField struct {
-		typeID string
-		field  configmodel.Field
-	}
-	rows, err := access.tx.QueryContext(ctx, `SELECT f.type_id, f.id, f.kind, f.formula FROM field_defs f
-		WHERE f.tenant_id = $1 AND f.project_id = $2 AND EXISTS (
-			SELECT 1 FROM field_defs computed WHERE (computed.tenant_id, computed.project_id, computed.type_id)
-				= (f.tenant_id, f.project_id, f.type_id) AND computed.kind = 'formula') ORDER BY f.type_id, f.position`,
+	rows, err := access.tx.QueryContext(ctx, `SELECT `+formulaFieldColumns+`
+		WHERE f.tenant_id = $1 AND f.project_id = $2 AND `+typeHasFormulaSQL+` ORDER BY f.type_id, f.position`,
 		access.actor.TenantID(), access.projectID)
-	fields, err := scanRows(rows, err, func(row scanner) (formulaField, error) {
-		var item formulaField
-		var definition []byte
-		if err := row.Scan(&item.typeID, &item.field.ID, &item.field.Kind, &definition); err != nil {
-			return item, err
-		}
-		if len(definition) != 0 {
-			return item, json.Unmarshal(definition, &item.field.Formula)
-		}
-		return item, nil
+	fields, err := scanRows(rows, err, func(row scanner) (formulaFieldRow, error) {
+		return scanFormulaField(row)
 	})
 	if err != nil {
 		return nil, err

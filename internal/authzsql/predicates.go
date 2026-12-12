@@ -47,12 +47,39 @@ func RowVisible(record Alias, member, admin Value, lifecycle Lifecycle) string {
 // TypeVisible applies the type's group, participant and audience restrictions.
 // The caller must join the record's type in the same tenant and project.
 func TypeVisible(record, entityType Alias, member Value) string {
+	participant := fmt.Sprintf(`project_record_is_participant(
+			%[1]s.tenant_id, %[1]s.project_id, %[1]s.id, %[1]s.created_by_member_id, (%[2]s)::text)`,
+		record.sql(), member.sql())
+	return typeVisible(record, entityType, member, participant)
+}
+
+// TypeVisibleWithParticipantSet is for scans of many records for one tenant
+// and viewer. The caller must bind that tenant on the records and join the
+// current type on tenant, project and type ID. As in project_record_is_participant,
+// creators, assignees and role holders qualify. IN preserves one result per
+// record even if a viewer has several roles and a direct assignment.
+func TypeVisibleWithParticipantSet(record, entityType Alias, tenant, member Value) string {
+	for _, operand := range [...]Value{tenant, member} {
+		preventShadow(operand.alias, "participant_assignee", "participant_role")
+	}
+	participant := fmt.Sprintf(`(NULLIF((%[3]s)::text, '') IS NOT NULL AND (
+		COALESCE(%[1]s.created_by_member_id = (%[3]s)::text, false)
+		OR (%[1]s.tenant_id, %[1]s.project_id, %[1]s.id) IN (
+			SELECT tenant_id, project_id, record_id FROM record_assignees participant_assignee
+			WHERE tenant_id = %[2]s AND member_id = (%[3]s)::text
+			UNION ALL
+			SELECT tenant_id, project_id, record_id FROM record_role_assignments participant_role
+			WHERE tenant_id = %[2]s AND member_id = (%[3]s)::text
+		)))`, record.sql(), tenant.sql(), member.sql())
+	return typeVisible(record, entityType, member, participant)
+}
+
+func typeVisible(record, entityType Alias, member Value, participant string) string {
 	groupGrant := ActivePermissionGroup(Column(record, "tenant_id"), Column(record, "project_id"), member,
 		GroupIDsColumn(entityType))
-	return fmt.Sprintf(`((cardinality(%[2]s.read_group_ids) = 0 OR %[4]s)
-		AND (%[2]s.visibility = 'project' OR project_record_is_participant(
-			%[1]s.tenant_id, %[1]s.project_id, %[1]s.id, %[1]s.created_by_member_id, (%[3]s)::text))
-		AND %[5]s)`, record.sql(), entityType.sql(), member.sql(), groupGrant,
+	return fmt.Sprintf(`((cardinality(%[1]s.read_group_ids) = 0 OR %[2]s)
+		AND (%[1]s.visibility = 'project' OR %[3]s)
+		AND %[4]s)`, entityType.sql(), groupGrant, participant,
 		TypeAudience(record, entityType, member))
 }
 

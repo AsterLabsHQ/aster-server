@@ -16,7 +16,8 @@ const authzSQLImport = "ones.local/backend/internal/authzsql"
 // or a write target. The gate substitutes TRUE to inspect the containing SQL.
 var authzPredicates = map[string]bool{
 	"RowVisible": true, "FieldReadable": true, "RecordLifecycle": true,
-	"TypeVisible": true, "TypeAudience": true, "PublicRowVisible": true, "PublicAudience": true,
+	"TypeVisible": true, "TypeVisibleWithParticipantSet": true, "TypeAudience": true,
+	"PublicRowVisible": true, "PublicAudience": true,
 	"ActivePermissionGroup": true, "ActionRoleGrant": true,
 }
 
