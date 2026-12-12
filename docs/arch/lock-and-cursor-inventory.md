@@ -91,15 +91,16 @@
 | [internal/domain/identity/tenant_roles.go:64](../../internal/domain/identity/tenant_roles.go#L64) | `lockTenantRoleAccounts` | `FOR NO KEY UPDATE OF u` |
 | [internal/domain/importexport/application_execution.go:50](../../internal/domain/importexport/application_execution.go#L50) | `loadImportInstallationProof` | `FOR UPDATE` |
 | [internal/domain/importexport/application_execution.go:167](../../internal/domain/importexport/application_execution.go#L167) | `LockBatchErrorProjectScopeTx` | `FOR UPDATE` |
-| [internal/domain/importexport/execution.go:196](../../internal/domain/importexport/execution.go#L196) | `lockRecordImportAdmission` | `pg_advisory_xact_lock(hashtext('record_import:' \|\| $1))` |
-| [internal/domain/importexport/execution.go:203](../../internal/domain/importexport/execution.go#L203) | `checkIncompleteRecordImportLimit` | `pg_advisory_xact_lock(hashtextextended(` |
-| [internal/domain/importexport/execution.go:210](../../internal/domain/importexport/execution.go#L210) | `checkIncompleteRecordImportLimit` | `pg_advisory_xact_lock(hashtextextended(` |
+| [internal/domain/importexport/execution.go:198](../../internal/domain/importexport/execution.go#L198) | `lockRecordImportAdmission` | `pg_advisory_xact_lock(hashtext('record_import:' \|\| $1))` |
+| [internal/domain/importexport/execution.go:205](../../internal/domain/importexport/execution.go#L205) | `checkIncompleteRecordImportLimit` | `pg_advisory_xact_lock(hashtextextended(` |
+| [internal/domain/importexport/execution.go:212](../../internal/domain/importexport/execution.go#L212) | `checkIncompleteRecordImportLimit` | `pg_advisory_xact_lock(hashtextextended(` |
 | [internal/domain/importexport/sessions.go:290](../../internal/domain/importexport/sessions.go#L290) | `loadRecordImportSessionRow` | `FOR UPDATE` |
 | [internal/domain/importexport/worker.go:87](../../internal/domain/importexport/worker.go#L87) | `loadReadyImportRows` | `FOR UPDATE OF r` |
-| [internal/domain/importexport/worker.go:697](../../internal/domain/importexport/worker.go#L697) | `lockRecordImportSessionSkipLocked` | `FOR UPDATE SKIP LOCKED` |
-| [internal/domain/importexport/worker.go:898](../../internal/domain/importexport/worker.go#L898) | `lockRecordImportMaintenanceProject` | `FOR UPDATE SKIP LOCKED` |
-| [internal/domain/importexport/worker.go:936](../../internal/domain/importexport/worker.go#L936) | `CleanupExpiredRecordImports` | `FOR UPDATE SKIP LOCKED` |
-| [internal/domain/importexport/worker.go:971](../../internal/domain/importexport/worker.go#L971) | `CleanupExpiredRecordImports` | `FOR UPDATE SKIP LOCKED` |
+| [internal/domain/importexport/worker.go:209](../../internal/domain/importexport/worker.go#L209) | `claimRecordImport` | `FOR UPDATE OF s SKIP LOCKED` |
+| [internal/domain/importexport/worker.go:721](../../internal/domain/importexport/worker.go#L721) | `lockRecordImportSessionSkipLocked` | `FOR UPDATE SKIP LOCKED` |
+| [internal/domain/importexport/worker.go:922](../../internal/domain/importexport/worker.go#L922) | `lockRecordImportMaintenanceProject` | `FOR UPDATE SKIP LOCKED` |
+| [internal/domain/importexport/worker.go:955](../../internal/domain/importexport/worker.go#L955) | `CleanupExpiredRecordImports` | `FOR UPDATE SKIP LOCKED` |
+| [internal/domain/importexport/worker.go:993](../../internal/domain/importexport/worker.go#L993) | `CleanupExpiredRecordImports` | `FOR UPDATE SKIP LOCKED` |
 | [internal/domain/notification/automation_channels.go:29](../../internal/domain/notification/automation_channels.go#L29) | `ProjectAutomationChannelTx` | `FOR SHARE OF c` |
 | [internal/domain/notification/member_notification_actions.go:102](../../internal/domain/notification/member_notification_actions.go#L102) | `NotificationActionSeedTx` | `FOR SHARE OF notification` |
 | [internal/domain/notification/member_notification_merge.go:48](../../internal/domain/notification/member_notification_merge.go#L48) | `LockMemberNotificationRecipientsTx` | `pg_advisory_xact_lock(high, low) FROM keys ORDER BY high, low` |
@@ -214,8 +215,7 @@
 | [internal/planningkit/schedule_graph_lock.go:12](../../internal/planningkit/schedule_graph_lock.go#L12) | `ScheduleGraphReadLockSQL` | `pg_advisory_xact_lock_shared(key) FROM keys ORDER BY key` |
 | [internal/planningkit/schedule_graph_lock.go:17](../../internal/planningkit/schedule_graph_lock.go#L17) | `ScheduleGraphWriteLockSQL` | `pg_advisory_xact_lock(key) FROM keys ORDER BY key` |
 | [internal/platform/jobs/delivery.go:26](../../internal/platform/jobs/delivery.go#L26) | `TryLockDeliveryTenantTx` | `pg_try_advisory_xact_lock(hashtextextended(` |
-| [internal/platform/jobs/store.go:222](../../internal/platform/jobs/store.go#L222) | `Fence` | `FOR UPDATE` |
-| [internal/platform/jobs/store.go:281](../../internal/platform/jobs/store.go#L281) | `FailTx` | `FOR UPDATE` |
+| [internal/platform/jobs/store.go:185](../../internal/platform/jobs/store.go#L185) | `lockedLease` | `FOR UPDATE` |
 | [internal/platform/schema/migrate.go:40](../../internal/platform/schema/migrate.go#L40) | `Migrate` | `pg_advisory_xact_lock(49464612282)` |
 | [internal/platform/schema/migrate.go:98](../../internal/platform/schema/migrate.go#L98) | `seedDemo` | `pg_advisory_xact_lock(20261212, 1)` |
 | [internal/query/metrics/notification_digest.go:268](../../internal/query/metrics/notification_digest.go#L268) | `lockDigestInstallationProjects` | `FOR SHARE OF g` |
