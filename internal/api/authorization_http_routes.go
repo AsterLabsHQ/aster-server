@@ -86,6 +86,7 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 	}
 	planningHandler := planningapi.NewHandler(
 		svc.holidayCalendars,
+		planningapi.WithPlatformCalendarAuthorization(svc.platformCalendarAuthorization),
 		planningapi.WithWorkCalendars(svc.workCalendars),
 		planningapi.WithPlanningTeams(svc.planningTeams),
 		planningapi.WithWorkTime(svc.workTime),
@@ -233,6 +234,10 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 	workItemsWrite := []string{domainopenplatform.ApplicationScopeWorkItemsWrite}
 	workItemsReadWrite := []string{domainopenplatform.ApplicationScopeWorkItemsRead, domainopenplatform.ApplicationScopeWorkItemsWrite}
 	platformHandler := openplatformapi.NewHandler(svc.openPlatform, svc.webhookKey, openplatformapi.Hooks{
+		Organization: func(ctx context.Context, request *http.Request) (string, error) {
+			site, err := svc.requestSite(ctx, request)
+			return site.TenantID, err
+		},
 		ReadJSON: func(ctx kratoshttp.Context, target any) bool {
 			return readJSONInto(ctx, maxJSONBody, validateObject, target)
 		},
@@ -246,7 +251,10 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 		},
 		LogFailure: logRequestFailure,
 	})
-	identityHandler := identityapi.NewHandler(svc.identity, svc.memberOIDC, svc.secureCookies, identityapi.Hooks{
+	identityHandler := identityapi.NewHandler(svc.identity, svc.secureCookies, identityapi.Hooks{
+		ResolveSite:             svc.requestSite,
+		OrganizationOrigin:      svc.addresses.OrganizationOrigin,
+		AccountOrigin:           svc.addresses.AccountOrigin(),
 		ReadJSON:                readJSONInto,
 		JSONBodyLimit:           maxJSONBody,
 		ValidateObject:          validateObject,
@@ -375,6 +383,9 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 	}
 	for _, route := range planningHandler.Routes() {
 		bindings = append(bindings, mountPlanning(route))
+	}
+	for _, route := range planningHandler.AccountRoutes() {
+		bindings = append(bindings, authorizationHTTPBinding{entry: route.Entry, handler: svc.authorizeAccount(route.Handler)})
 	}
 	for _, route := range planningHandler.PlanningTeamRoutes() {
 		bindings = append(bindings, mountPlanning(route))

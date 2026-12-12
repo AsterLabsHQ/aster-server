@@ -189,6 +189,24 @@ func inspectSQLInventory(sourceRoot string, frozen bool) (SQLInventory, error) {
 		for _, name := range activePlatformTables {
 			tableOwners[name] = "platform"
 		}
+		for _, name := range activeIdentityTables {
+			tableOwners[name] = "identity"
+		}
+		for _, name := range retiredIdentityTables {
+			delete(tableOwners, name)
+		}
+		for _, name := range activeIdentityRoutines {
+			routineOwners[name] = "identity"
+		}
+		for _, name := range retiredIdentityRoutines {
+			delete(routineOwners, name)
+		}
+		for _, name := range retiredIdentityTriggers {
+			delete(tiers, name)
+		}
+		for name, tier := range activeIdentityTriggerTiers {
+			tiers[name] = tier
+		}
 		for name, tier := range tiers {
 			if tier == "C" {
 				delete(tiers, name)

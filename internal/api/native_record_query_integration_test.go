@@ -162,7 +162,7 @@ func TestRecordQueryPaginationAndAuthorizationOnPostgres(t *testing.T) {
 		t.Fatal("saved view search did not respect readable field values")
 	}
 
-	must(t, repo.Identity.GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
+	must(t, repo.BootstrapTenantAdmin(ctx, admin.TenantID, admin.MemberID))
 	scopes := []string{openplatform.ApplicationScopeWorkItemsRead, openplatform.ApplicationScopeWorkItemsWrite}
 	app, err := repo.OpenPlatform.CreateApplication(ctx, identityTestSubject(t, admin), admin.RequestID, openplatformfixture.CreateApplicationInput{Name: "列表身份", Visibility: "private", Scopes: scopes})
 	must(t, err)

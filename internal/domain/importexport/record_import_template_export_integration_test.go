@@ -31,7 +31,7 @@ func TestRecordImportTemplateOnPostgres(t *testing.T) {
 	admin := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID}
 	editor := testworld.Actor{TenantID: admin.TenantID, MemberID: "zhou"}
 	viewer := testworld.Actor{TenantID: admin.TenantID, MemberID: "chen"}
-	must(t, repo.Identity.GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
+	must(t, repo.BootstrapTenantAdmin(ctx, admin.TenantID, admin.MemberID))
 	adminGroup, err := repo.Identity.CreateTenantPermissionGroup(ctx, testSubject(admin), admin.RequestID, identityfixture.CreateTenantPermissionGroupInput{
 		Name: "管理员专用组", MemberIDs: []string{admin.MemberID},
 	})
@@ -160,7 +160,7 @@ func TestRecordExportFormatAndImportableAlignmentOnPostgres(t *testing.T) {
 	repo := projectfixture.New(db)
 	admin := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID}
 	editor := testworld.Actor{TenantID: admin.TenantID, MemberID: "zhou"}
-	must(t, repo.Identity.GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
+	must(t, repo.BootstrapTenantAdmin(ctx, admin.TenantID, admin.MemberID))
 	adminGroup, err := repo.Identity.CreateTenantPermissionGroup(ctx, testSubject(admin), admin.RequestID, identityfixture.CreateTenantPermissionGroupInput{
 		Name: "导出机密组", MemberIDs: []string{admin.MemberID},
 	})

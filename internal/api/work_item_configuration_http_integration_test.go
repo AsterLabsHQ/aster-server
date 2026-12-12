@@ -45,12 +45,12 @@ func TestWorkItemConfigurationHTTPOnPostgres(t *testing.T) {
 	crossSpace := api.NewCrossSpaceService(db)
 
 	tenant, err := identity.CreateTenant(ctx, domainidentity.CreateTenantInput{
-		Slug: "delivery-acceptance", Name: "软件交付组织", AdminLogin: "delivery-admin", AdminName: "交付管理员",
+		Slug: "delivery-acceptance", Name: "软件交付组织", OwnerLogin: "delivery-admin", OwnerName: "交付管理员",
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	admin := testworld.Actor{TenantID: tenant.TenantID, MemberID: tenant.Setup.MemberID}
+	admin := testworld.Actor{TenantID: tenant.TenantID, MemberID: tenant.MemberID}
 	authFor := func(memberID string) string {
 		t.Helper()
 		principal := testworld.Actor{TenantID: admin.TenantID, MemberID: memberID}
@@ -63,7 +63,7 @@ func TestWorkItemConfigurationHTTPOnPostgres(t *testing.T) {
 	adminAuth := authFor(admin.MemberID)
 	handler := kratoshttp.NewServer(kratoshttp.Timeout(10 * time.Second))
 	planningTx := platformdb.NewTxManager(db)
-	if err := api.Register(handler, api.Config{
+	if err := api.Register(handler, tenantHTTPConfig(api.Config{
 		Identity: identity, Definition: newDefinitionTestService(db, identity),
 		OpenPlatform:  newOpenPlatformTestService(db),
 		Planning:      api.NewPlanningHTTPService(planningTx, api.NewPlanningService(planningTx)),
@@ -71,10 +71,10 @@ func TestWorkItemConfigurationHTTPOnPostgres(t *testing.T) {
 		ViewsWrite:    newViewsTestService(db),
 		WorkItemQuery: api.NewWorkItemQueryReader(db),
 		WorkItem:      newWorkItemTestService(db),
-	}); err != nil {
+	}, identity)); err != nil {
 		t.Fatal(err)
 	}
-	server := httptest.NewServer(handler)
+	server := orgHTTPTestServer(t, handler, identity, tenant.TenantID)
 	defer server.Close()
 	h := configurationHTTP{t, ctx, server}
 	const spaces = "/open/v1/spaces"

@@ -68,7 +68,7 @@ func TestProjectRecordSchemaOnPostgres(t *testing.T) {
 	_, err = world.WorkItems.ProjectRecordSchema(ctx, workItemActorForAPITest(t, member), otherProject.ID)
 	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
 
-	must(t, world.Identity.GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
+	must(t, world.BootstrapTenantAdmin(ctx, admin.TenantID, admin.MemberID))
 	scopes := []string{openplatform.ApplicationScopeWorkItemsRead, openplatform.ApplicationScopeEventsRead, openplatform.ApplicationScopeEventsManage}
 	application, err := world.OpenPlatform.CreateApplication(ctx, identityTestSubject(t, admin), admin.RequestID, openplatform.CreateApplicationInput{Name: "目录订阅应用", Visibility: "private", Scopes: scopes})
 	must(t, err)

@@ -11,6 +11,7 @@ import (
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/platform/schema"
 	"ones.local/backend/internal/testworld"
+	"ones.local/backend/internal/testworld/identityfixture"
 	"ones.local/backend/internal/testworld/pgfixture"
 )
 
@@ -38,7 +39,7 @@ func TestMemberAccessTokenRevocationAndSuspensionLockOrderOnPostgres(t *testing.
 			defer cancel()
 			operator := createAgent(t, ctx, "Token administrator")
 			target := createAgent(t, ctx, "Token owner")
-			mustIdentity(t, identities.GrantTenantAdmin(ctx, operator.TenantID, operator.MemberID))
+			mustIdentity(t, identityfixture.BootstrapTenantAdmin(ctx, db, operator.TenantID, operator.MemberID))
 			token, err := identities.IssueMemberAccessToken(ctx, identitySubjectForTest(admin), target.MemberID, domainidentity.IssueMemberAccessTokenInput{Name: "automation"})
 			mustIdentity(t, err)
 
@@ -106,7 +107,7 @@ func TestMemberAccessTokenRevocationAndSuspensionLockOrderOnPostgres(t *testing.
 				wait(pid, suspended, "FROM tenants")
 			} else {
 				suspended = suspend()
-				pid := wait(blocker, suspended, "UPDATE tenant_members")
+				pid := wait(blocker, suspended, "FOR NO KEY UPDATE OF m")
 				revoked = revoke()
 				wait(pid, revoked, "FROM tenants")
 			}

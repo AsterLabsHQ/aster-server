@@ -1,7 +1,6 @@
 package identity
 
 import (
-	"net"
 	"net/http"
 	"net/netip"
 	"slices"
@@ -145,15 +144,10 @@ func clientAddressKey(req *http.Request, trustedProxies []netip.Prefix) string {
 	if req == nil {
 		return ""
 	}
-	remote := strings.TrimSpace(req.RemoteAddr)
-	if host, _, err := net.SplitHostPort(remote); err == nil && host != "" {
-		remote = host
-	}
-	peer, err := netip.ParseAddr(remote)
-	if err != nil {
+	peer, remote := directAuthPeer(req)
+	if !peer.IsValid() {
 		return remote
 	}
-	peer = peer.WithZone("").Unmap()
 	if !trustedAuthProxy(peer, trustedProxies) {
 		return peer.String()
 	}

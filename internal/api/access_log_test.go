@@ -56,7 +56,7 @@ func TestAccessLogFilterCoversMatchedAndUnmatchedRequests(t *testing.T) {
 		http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusMethodNotAllowed) }),
 	))
 	data := &accessLogHTTPStore{}
-	if err := Register(server, Config{Identity: testIdentity(data), OpenPlatform: data, WorkItem: data}); err != nil {
+	if err := registerFixture(server, Config{Identity: testIdentity(data), OpenPlatform: data, WorkItem: data}); err != nil {
 		t.Fatal(err)
 	}
 	const recordPath = "/open/v1/projects/delivery/records/"
@@ -72,10 +72,10 @@ func TestAccessLogFilterCoversMatchedAndUnmatchedRequests(t *testing.T) {
 		{name: "member", method: http.MethodGet, path: recordPath + httpTestRecordID + "?cursor=hidden-query", credential: testToken,
 			route: recordRoute, actorKind: "member", tenant: "tenant", member: "member", project: "delivery", record: httpTestRecordID, status: http.StatusOK},
 		{name: "application", method: http.MethodGet, path: recordPath + httpTestRecordID, credential: oauthTestAccessToken,
-			route: recordRoute, actorKind: "application", tenant: "installed-tenant", application: "integration", installation: "installation",
+			route: recordRoute, actorKind: "application", tenant: "tenant", application: "integration", installation: "installation",
 			project: "delivery", record: httpTestRecordID, status: http.StatusOK},
 		{name: "application denied", method: http.MethodGet, path: recordPath + httpTestRecordID + "/comments", credential: oauthTestAccessToken,
-			route: commentRoute, code: "application_operation_forbidden", actorKind: "application", tenant: "installed-tenant",
+			route: commentRoute, code: "application_operation_forbidden", actorKind: "application", tenant: "tenant",
 			application: "integration", installation: "installation", status: http.StatusForbidden},
 		{name: "authentication denied", method: http.MethodGet, path: recordPath + httpTestRecordID, credential: "hidden-invalid-token",
 			route: recordRoute, code: "unauthenticated", status: http.StatusUnauthorized},
@@ -149,7 +149,7 @@ func TestAccessLogFilterOAuthRedactsCredentials(t *testing.T) {
 	logger := slog.New(slog.NewJSONHandler(&output, nil))
 	server := kratoshttp.NewServer(kratoshttp.Filter(AccessLogFilter(logger)))
 	data := &applicationHTTPTestStore{}
-	if err := Register(server, Config{OpenPlatform: data}); err != nil {
+	if err := registerFixture(server, Config{OpenPlatform: data}); err != nil {
 		t.Fatal(err)
 	}
 	for _, trial := range []struct {
@@ -191,7 +191,7 @@ func TestAccessLogFilterMemberSession(t *testing.T) {
 	data := &memberSessionTestStore{info: domainidentity.MemberSession{
 		TenantID: "signed-in-tenant", MemberID: "signed-in-member", Name: "hide-session-name", ExpiresAt: time.Now().Add(time.Hour),
 	}}
-	if err := Register(server, Config{Identity: data, MemberOIDC: &testMemberOIDC{}}); err != nil {
+	if err := registerFixture(server, Config{Identity: data, TenantLookup: fixtureTenants{single: data.info.TenantID}}); err != nil {
 		t.Fatal(err)
 	}
 	request := httptest.NewRequest(http.MethodGet, "/open/v1/auth/session", nil)
@@ -214,7 +214,7 @@ func TestAccessLogFilterRecordsKnownNestedResourceIDs(t *testing.T) {
 	var output bytes.Buffer
 	server := kratoshttp.NewServer(kratoshttp.Filter(AccessLogFilter(slog.New(slog.NewJSONHandler(&output, nil)))))
 	data := &accessLogHTTPStore{}
-	if err := Register(server, Config{Identity: testIdentity(data), OpenPlatform: data, Definition: data}); err != nil {
+	if err := registerFixture(server, Config{Identity: testIdentity(data), OpenPlatform: data, Definition: data}); err != nil {
 		t.Fatal(err)
 	}
 	for _, trial := range []struct {
@@ -352,7 +352,7 @@ func TestAccessLogFilterTelemetryTraceCorrelationAndLowCardinalityMetrics(t *tes
 	logger := slog.New(slog.NewJSONHandler(&logOutput, nil))
 	server := kratoshttp.NewServer(kratoshttp.Filter(AccessLogFilter(logger)))
 	traceData := &accessLogHTTPStore{}
-	if err := Register(server, Config{Identity: testIdentity(nil), WorkItem: traceData}); err != nil {
+	if err := registerFixture(server, Config{Identity: testIdentity(nil), WorkItem: traceData}); err != nil {
 		t.Fatal(err)
 	}
 

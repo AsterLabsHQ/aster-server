@@ -48,8 +48,8 @@ func RoleForCommand(command string) (Role, bool) {
 	case "migrate":
 		return RoleMigrate, true
 	case "seed-demo", "search-reindex", "rebuild-event-projection", "inspect-event-pipeline",
-		"create-tenant", "issue-password-setup", "grant-tenant-admin", "grant-platform-admin",
-		"import-holidays", "bind-member-oidc",
+		"create-tenant", "issue-password-setup", "create-platform-admin", "set-account-contact",
+		"import-holidays",
 		"bench-seed", "bench-run", "bench-write", "bench-fast":
 		return RoleOperator, true
 	default:
@@ -105,6 +105,7 @@ type HTTPConfig struct {
 	Timeout               time.Duration
 	PlainHTTP             bool
 	TrustedAuthProxyCIDRs []netip.Prefix
+	TenantAddresses       TenantAddresses
 }
 
 // ServeConfig holds serve-specific execution toggles.
@@ -116,21 +117,6 @@ type ServeConfig struct {
 type WebhookConfig struct {
 	SigningKey                      SecretBytes
 	NotificationWorkItemURLTemplate string
-}
-
-// OIDCConfig holds optional member OIDC provider configuration for serve.
-type OIDCConfig struct {
-	Issuer           string
-	ClientID         string
-	ClientSecret     SecretString
-	RedirectURL      string
-	CAFile           string
-	DiscoveryTimeout time.Duration
-}
-
-// Enabled reports whether any OIDC provider field is configured.
-func (o OIDCConfig) Enabled() bool {
-	return o.Issuer != "" || o.ClientID != "" || !o.ClientSecret.IsEmpty() || o.RedirectURL != "" || o.CAFile != ""
 }
 
 // WorkerConfig holds polling and per-attempt timeout limits for background workers.
@@ -204,7 +190,6 @@ type Config struct {
 	HTTP      HTTPConfig
 	Serve     ServeConfig
 	Webhook   WebhookConfig
-	OIDC      OIDCConfig
 	Worker    WorkerConfig
 	Migrate   MigrateConfig
 	FileStore FileStoreConfig
@@ -280,6 +265,15 @@ func Load(role Role, getenv func(string) string) (Config, error) {
 		loadWorkerConfig(&cfg.Worker, 15*time.Second, time.Second, getenv, addIssue)
 	}
 
+	plainHTTP := cfg.HTTP.PlainHTTP
+	if role != RoleServe {
+		plainHTTP, _ = parseConfigBool(getenv("ONES_PLAIN_HTTP"))
+	}
+	var addressErr error
+	cfg.HTTP.TenantAddresses, addressErr = NewTenantAddresses(getenv("ONES_TENANT_ADDRESS_MODE"), getenv("ONES_PRIMARY_DOMAIN"), plainHTTP)
+	if addressErr != nil {
+		addIssue("ONES_PRIMARY_DOMAIN", addressErr.Error())
+	}
 	switch role {
 	case RoleServe, RoleWorkflowJobs:
 		loadFileStoreConfig(&cfg.FileStore, getenv, addIssue)
@@ -321,7 +315,6 @@ func (c Config) LogAttrs() []slog.Attr {
 			slog.Bool("plain_http", c.HTTP.PlainHTTP),
 			slog.Bool("inline_workflow_jobs", c.Serve.InlineWorkflowJobs),
 			slog.Bool("webhook_signing_key_configured", !c.Webhook.SigningKey.IsEmpty()),
-			slog.Bool("oidc_configured", c.OIDC.Enabled()),
 		)
 	case RoleDeliverEvents:
 		attrs = append(attrs,
@@ -459,22 +452,6 @@ func loadServeConfig(cfg *Config, getenv func(string) string, addIssue func(stri
 	}
 	cfg.Webhook.NotificationWorkItemURLTemplate = getenv("ONES_NOTIFICATION_WORK_ITEM_URL_TEMPLATE")
 
-	cfg.OIDC = OIDCConfig{
-		Issuer:           getenv("ONES_OIDC_ISSUER"),
-		ClientID:         getenv("ONES_OIDC_CLIENT_ID"),
-		ClientSecret:     NewSecretString(getenv("ONES_OIDC_CLIENT_SECRET")),
-		RedirectURL:      getenv("ONES_OIDC_REDIRECT_URL"),
-		CAFile:           getenv("ONES_OIDC_CA_FILE"),
-		DiscoveryTimeout: 10 * time.Second,
-	}
-	if rawDiscovery := strings.TrimSpace(getenv("ONES_OIDC_DISCOVERY_TIMEOUT")); rawDiscovery != "" {
-		timeout, err := time.ParseDuration(rawDiscovery)
-		if err != nil || timeout <= 0 {
-			addIssue("ONES_OIDC_DISCOVERY_TIMEOUT", "ONES_OIDC_DISCOVERY_TIMEOUT must be a positive Go duration")
-		} else {
-			cfg.OIDC.DiscoveryTimeout = timeout
-		}
-	}
 }
 
 func loadMigrateConfig(cfg *Config, getenv func(string) string, addIssue func(string, string)) {

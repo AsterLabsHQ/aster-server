@@ -24,7 +24,7 @@ func TestReviewElementEventsAndHistoryVisibilityOnPostgres(t *testing.T) {
 	db := pgfixture.Open(t, ctx)
 	repo := projectfixture.New(db)
 	admin := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID}
-	must(t, repo.Identity.GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
+	must(t, repo.BootstrapTenantAdmin(ctx, admin.TenantID, admin.MemberID))
 	scopes := []string{openplatform.ApplicationScopeEventsRead, openplatform.ApplicationScopeEventsManage}
 	app, err := repo.OpenPlatform.CreateApplication(ctx, identityTestSubject(t, admin), admin.RequestID, openplatform.CreateApplicationInput{Name: "Review subscriptions", Visibility: "private", Scopes: scopes})
 	must(t, err)

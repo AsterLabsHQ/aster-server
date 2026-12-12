@@ -21,22 +21,22 @@ func TestSuspendedAccountSpaceAdmissionOnPostgres(t *testing.T) {
 	db := pgfixture.Open(t, ctx)
 	repo := projectfixture.New(db)
 	owner := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID}
-	must(t, repo.Identity.GrantTenantAdmin(ctx, owner.TenantID, owner.MemberID))
+	must(t, repo.BootstrapTenantAdmin(ctx, owner.TenantID, owner.MemberID))
 	human, err := repo.Identity.CreateTenantMember(ctx, testSubject(owner), owner.RequestID, identityfixture.CreateTenantMemberInput{
 		Kind: identityfixture.MemberKindHuman, Name: "Space admission member", Login: "space.admission",
 	})
 	must(t, err)
 	setup, err := repo.Identity.IssuePasswordSetup(ctx, testSubject(owner), human.ID)
 	must(t, err)
-	session, err := repo.Identity.CompletePasswordSetup(ctx, setup.Token, "correct horse battery")
+	session, err := repo.Identity.CompleteMemberPasswordSetup(ctx, owner.TenantID, setup.Token, "correct horse battery")
 	must(t, err)
-	resolved, err := repo.Identity.ResolveMemberSession(ctx, session.Token)
+	resolved, err := repo.Identity.ResolveMemberSession(ctx, owner.TenantID, session.Token)
 	must(t, err)
 	member := testworld.Actor{TenantID: resolved.TenantID, MemberID: resolved.MemberID}
 	if member.MemberID != human.ID {
 		t.Fatalf("resolved member %q, expected %q", member.MemberID, human.ID)
 	}
-	must(t, repo.Identity.GrantTenantAdmin(ctx, owner.TenantID, member.MemberID))
+	must(t, repo.BootstrapTenantAdmin(ctx, owner.TenantID, member.MemberID))
 	agent, err := repo.Identity.CreateTenantMember(ctx, testSubject(owner), owner.RequestID, identityfixture.CreateTenantMemberInput{
 		Kind: identityfixture.MemberKindAgent, Name: "Space admission agent",
 	})
@@ -96,7 +96,7 @@ func TestSuspendedAccountSpaceAdmissionOnPostgres(t *testing.T) {
 	if changed != 1 {
 		t.Fatalf("suspended %d user accounts, expected one", changed)
 	}
-	_, err = repo.Identity.ResolveMemberSession(ctx, session.Token)
+	_, err = repo.Identity.ResolveMemberSession(ctx, owner.TenantID, session.Token)
 	requireDomainError(t, err, http.StatusUnauthorized, "invalid_member_session")
 
 	// Internal callers can hold a previously resolved principal after its session is revoked.

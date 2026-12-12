@@ -202,7 +202,7 @@ func TestGlobalSearchAppliesCurrentRecordAndFragmentPermissionsOnPostgres(t *tes
 	repo := projectfixture.New(db)
 	admin := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID}
 	reader := testworld.Actor{TenantID: admin.TenantID, MemberID: "zhou"}
-	must(t, repo.Identity.GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
+	must(t, repo.BootstrapTenantAdmin(ctx, admin.TenantID, admin.MemberID))
 	group, err := repo.Identity.CreateTenantPermissionGroup(ctx, identityTestSubject(t, admin), admin.RequestID, identity.CreateTenantPermissionGroupInput{
 		Name: "搜索可见范围组", MemberIDs: []string{reader.MemberID},
 	})
@@ -306,7 +306,7 @@ func TestGlobalSearchAppliesCurrentRecordAndFragmentPermissionsOnPostgres(t *tes
 	must(t, err)
 	token := func(requested []string) testworld.Actor {
 		t.Helper()
-		credential, err := repo.OpenPlatform.IssueApplicationToken(ctx, installation.ClientID, installation.ClientSecret, requested)
+		credential, err := repo.OpenPlatform.IssueApplicationToken(ctx, installation.Installation.TenantID, installation.ClientID, installation.ClientSecret, requested)
 		must(t, err)
 		actor, err := resolveSearchInstallation(repo, ctx, credential.AccessToken)
 		must(t, err)

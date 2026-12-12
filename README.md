@@ -11,7 +11,7 @@ make lint             # Run pinned staticcheck (U1000 via tools.mod)
 make docs-check       # Verify docs hygiene & live relative links
 make check-contracts  # Verify OpenAPI routes, permissions & CLI catalogs
 make check-arch       # Verify layered imports & table write ownership
-make check-schema     # Verify template0 double empty-DB baseline, 61 function bodies & runtime role
+make check-schema     # Verify template0 double empty-DB baseline, 62 function bodies & runtime role
 make test-unit        # Fast non-DB unit tests
 make test-all         # Full isolated PostgreSQL 17 regression + skip guard + all gates
 make docker-build     # Build pinned-digest multi-stage runtime image (uid=10001)
@@ -48,6 +48,32 @@ Only a trusted direct peer activates `X-Forwarded-For`. The server reads from
 right to left and uses the first address outside the trusted networks. An absent
 header or an unreadable hop before that address falls back to the direct peer.
 The server does not read other forwarding headers for authentication limits.
+
+## Organization Addresses
+
+Set `ONES_TENANT_ADDRESS_MODE` to `single` (the default) or `subdomain`.
+Set `ONES_PRIMARY_DOMAIN` to the public Host, including a nondefault port
+in single mode. The development default is `localhost`. Single mode uses
+one organization, initialized with `create-tenant`. Subdomain mode uses
+`account.<primary-domain>` and `<slug>.<primary-domain>` over HTTPS.
+Configure DNS and TLS for those addresses and preserve the original Host.
+When a trusted direct peer from `ONES_AUTH_TRUSTED_PROXY_CIDRS` sends
+`X-Forwarded-Host`, it must match the preserved Host. Configure the proxy
+to overwrite or clear any inbound `X-Forwarded-Host`.
+
+Organization password sign-in accepts a personal contact or the organization's
+managed login. Platform calendar writes use the separate account center session
+at `/open/v1/account`. Initialize with
+`ones create-tenant SLUG NAME --owner-login LOGIN --owner-name NAME` or
+`--owner-email EMAIL` in place of the managed login. Use
+`ones create-platform-admin EMAIL NAME` for the platform administrator.
+`ones issue-password-setup` accepts `--tenant TENANT --member MEMBER`,
+`--email EMAIL`, or `--phone PHONE` and prints a canonical setup link.
+`ones set-account-contact USER_ID --email EMAIL` (or `--phone PHONE`)
+records a verified personal login identifier. Setup links are secrets.
+
+`ONES_NOTIFICATION_WORK_ITEM_URL_TEMPLATE` continues to define the link path
+and placeholders. Delivery uses the target organization's canonical origin.
 
 ## Related Repositories
 

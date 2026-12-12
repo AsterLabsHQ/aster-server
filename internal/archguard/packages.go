@@ -171,6 +171,7 @@ var buildToolEdges = map[packagePair]string{
 	{"internal/testworld/projectfixture", "internal/domain/automation"}:                  "multi-domain integration fixtures exercise Automation",
 	{"internal/testworld/projectfixture", "internal/domain/crossspace"}:                  "multi-domain integration fixtures exercise CrossSpace",
 	{"internal/testworld/projectfixture", "internal/domain/definition"}:                  "multi-domain integration fixtures exercise Definition",
+	{"internal/testworld/projectfixture", "internal/testworld/identityfixture"}:          "project fixtures bootstrap tenant roles through identity test fixtures",
 	{"internal/testworld/projectfixture", "internal/domain/identity"}:                    "multi-domain integration fixtures exercise Identity",
 	{"internal/testworld/projectfixture", "internal/domain/importexport"}:                "multi-domain integration fixtures exercise ImportExport",
 	{"internal/testworld/projectfixture", "internal/domain/notification"}:                "multi-domain integration fixtures exercise Notification",
@@ -367,7 +368,7 @@ func classifyPackage(path string) (packagePolicy, bool) {
 		return packagePolicy{role: buildToolPackage, sql: SQLUnmanaged}, true
 	case "internal/platform/validate":
 		return packagePolicy{layer: 1, sql: SQLForbidden}, true
-	case "internal/eventbus", "internal/kafkaevents", "internal/memberoidc", "internal/webhook":
+	case "internal/eventbus", "internal/kafkaevents", "internal/webhook":
 		return packagePolicy{layer: 1, sql: SQLForbidden}, true
 	case "api", "internal/formulakit", "internal/notificationkit", "internal/identitycontract", "internal/automationkit", "internal/crossspacekit", "internal/importexportkit", "internal/definitionkit", "internal/definitionkit/configmodel", "internal/definitionkit/configengine", "internal/planningkit", "internal/reviewkit", "internal/searchkit", "internal/viewskit", "internal/workitemkit":
 		return packagePolicy{layer: 2, sql: SQLForbidden}, true

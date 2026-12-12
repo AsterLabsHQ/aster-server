@@ -244,7 +244,7 @@ func seedDatabase(ctx context.Context, db *sql.DB, opts SeedOptions) (SeedReport
 			return err
 		}
 		if _, err := pgxConn.Exec(ctx,
-			`INSERT INTO tenant_admins (tenant_id, member_id, granted_at) VALUES ($1, $2, $3)`,
+			`INSERT INTO tenant_admins (tenant_id, member_id, granted_at, role) VALUES ($1, $2, $3, 'owner')`,
 			tenantID, memberIDs[0], benchBaseTime); err != nil {
 			return fmt.Errorf("insert tenant admin: %w", err)
 		}

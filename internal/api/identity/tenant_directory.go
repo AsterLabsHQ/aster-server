@@ -34,12 +34,6 @@ func (h *Handler) createTenantMember(ctx kratoshttp.Context, actor authz.Subject
 	if !ok {
 		return nil
 	}
-	if input.Subject != "" {
-		if h.memberOIDC == nil {
-			return h.hooks.WriteError(ctx, http.StatusConflict, "member_oidc_unavailable", "enterprise sign-in is not configured")
-		}
-		input.Issuer = h.memberOIDC.Issuer()
-	}
 	member, err := h.service.CreateTenantMember(ctx, actor, requestID, input)
 	if err != nil {
 		return h.hooks.ReportError(ctx, requestID, err)

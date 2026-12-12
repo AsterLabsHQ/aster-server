@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
@@ -64,9 +63,9 @@ func newAuthzWorkItemWorld(t *testing.T, options ...kratoshttp.ServerOption) aut
 	importer := api.NewImportExportService(platformdb.NewTxManager(db), workItems, api.NewCrossSpaceService(db).Hooks())
 	platform := newOpenPlatformTestService(db)
 	tenant := authzWorldResult(identity.CreateTenant(ctx, domainidentity.CreateTenantInput{
-		Slug: "noninterference", Name: "授权观察测试", AdminLogin: "world-admin", AdminName: "测试管理员",
+		Slug: "noninterference", Name: "授权观察测试", OwnerLogin: "world-admin", OwnerName: "测试管理员",
 	})).require(t)
-	admin := testworld.Actor{TenantID: tenant.TenantID, MemberID: tenant.Setup.MemberID}
+	admin := testworld.Actor{TenantID: tenant.TenantID, MemberID: tenant.MemberID}
 	addMember := func(name string) testworld.Actor {
 		t.Helper()
 		member := authzWorldResult(identity.CreateTenantMember(ctx, identityTestSubject(t, admin), admin.RequestID, domainidentity.CreateTenantMemberInput{
@@ -105,7 +104,7 @@ func newAuthzWorkItemWorld(t *testing.T, options ...kratoshttp.ServerOption) aut
 	handler := kratoshttp.NewServer(serverOptions...)
 	planningTx := platformdb.NewTxManager(db)
 	planningSvc := api.NewPlanningService(planningTx)
-	if err := api.Register(handler, api.Config{
+	if err := api.Register(handler, tenantHTTPConfig(api.Config{
 		HealthCheck: db.PingContext,
 		Identity:    identity, Definition: definitions,
 		OpenPlatform: platform, Planning: api.NewPlanningHTTPService(planningTx, planningSvc),
@@ -114,10 +113,10 @@ func newAuthzWorkItemWorld(t *testing.T, options ...kratoshttp.ServerOption) aut
 		Panorama: api.NewPanoramaReader(db), Metrics: api.NewMetricsReader(db),
 		WorkItemQuery: api.NewWorkItemQueryReader(db), WorkItem: workItems, ImportExport: importer,
 		Review: api.NewReviewService(platformdb.NewTxManager(db), workItems),
-	}); err != nil {
+	}, identity)); err != nil {
 		t.Fatal(err)
 	}
-	server := httptest.NewServer(handler)
+	server := orgHTTPTestServer(t, handler, identity, tenant.TenantID)
 	t.Cleanup(server.Close)
 	return authzWorkItemWorld{
 		ctx: ctx, db: db, definitions: definitions, identity: identity, importer: importer, workItems: workItems, planning: planningSvc, platform: platform, admin: admin, adminActor: adminActor, editor: editor, project: project,

@@ -157,7 +157,7 @@ func TestSuggestSearchHTTPTransportAndApplicationIdentity(t *testing.T) {
 	} {
 		res := request(trial.params, oauthTestAccessToken)
 		if res.Code != http.StatusOK || repo.suggestQuery != trial.query || repo.caller.Subject.Kind() != authz.Installation ||
-			repo.caller.Subject.TenantID() != "installed-tenant" || repo.caller.Subject.InstallationID() != "installation" {
+			repo.caller.Subject.TenantID() != "tenant" || repo.caller.Subject.InstallationID() != "installation" {
 			t.Fatalf("suggestion storage received invalid identity or query: %d %s / %+v", res.Code, res.Body, repo.caller)
 		}
 		entry := decodeSingleAccessLog(t, &output)

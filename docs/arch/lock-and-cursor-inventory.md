@@ -1,6 +1,6 @@
 # SQL 显式锁位点索引
 
-当前源码和建库基线共找到 216 处显式行锁、表锁和 advisory lock。索引由 `cmd/archmap` 生成。事务边界和锁序解释见 [锁序与游标地图](lock-and-cursor-map.md)。
+当前源码和建库基线共找到 220 处显式行锁、表锁和 advisory lock。索引由 `cmd/archmap` 生成。事务边界和锁序解释见 [锁序与游标地图](lock-and-cursor-map.md)。
 
 | 源码 | 函数或常量 | 锁语句片段 |
 |---|---|---|
@@ -56,36 +56,39 @@
 | [internal/domain/definition/work_item_type_reuse.go:311](../../internal/domain/definition/work_item_type_reuse.go#L311) | `lockWorkItemTypeReuseEndpoints` | `FOR UPDATE` |
 | [internal/domain/definition/work_item_type_reuse.go:323](../../internal/domain/definition/work_item_type_reuse.go#L323) | `lockWorkItemTypeReuseEndpoints` | `FOR UPDATE` |
 | [internal/domain/definition/work_item_type_reuse_hooks.go:45](../../internal/domain/definition/work_item_type_reuse_hooks.go#L45) | `wakeWorkItemTypeReusesAfterPublication` | `FOR UPDATE` |
+| [internal/domain/identity/account_operator.go:53](../../internal/domain/identity/account_operator.go#L53) | `SetAccountContact` | `FOR NO KEY UPDATE` |
+| [internal/domain/identity/account_operator.go:65](../../internal/domain/identity/account_operator.go#L65) | `lockOperatorContact` | `pg_advisory_xact_lock(20261213,hashtext($1))` |
+| [internal/domain/identity/account_operator.go:75](../../internal/domain/identity/account_operator.go#L75) | `lockPersonalAccountByContact` | `FOR NO KEY UPDATE OF u` |
+| [internal/domain/identity/account_sessions.go:161](../../internal/domain/identity/account_sessions.go#L161) | `RequirePlatformAdminSessionTx` | `FOR SHARE OF s` |
+| [internal/domain/identity/account_sessions.go:165](../../internal/domain/identity/account_sessions.go#L165) | `RequirePlatformAdminSessionTx` | `FOR SHARE` |
 | [internal/domain/identity/authorization.go:72](../../internal/domain/identity/authorization.go#L72) | `RequireTenantAdminTx` | `FOR SHARE OF account` |
 | [internal/domain/identity/authorization.go:77](../../internal/domain/identity/authorization.go#L77) | `RequireTenantAdminTx` | `FOR SHARE` |
 | [internal/domain/identity/authorization.go:111](../../internal/domain/identity/authorization.go#L111) | `lockTenantDirectory` | `FOR NO KEY UPDATE` |
 | [internal/domain/identity/authorization.go:113](../../internal/domain/identity/authorization.go#L113) | `lockTenantDirectory` | `FOR SHARE` |
 | [internal/domain/identity/member_access_tokens.go:133](../../internal/domain/identity/member_access_tokens.go#L133) | `lockMemberAccessTokenActorAccount` | `FOR NO KEY UPDATE OF account` |
-| [internal/domain/identity/member_login.go:54](../../internal/domain/identity/member_login.go#L54) | `StartMemberLogin` | `FOR UPDATE SKIP LOCKED` |
-| [internal/domain/identity/member_login.go:81](../../internal/domain/identity/member_login.go#L81) | `CleanupExpiredMemberSessions` | `FOR UPDATE SKIP LOCKED` |
-| [internal/domain/identity/member_oidc_identities.go:57](../../internal/domain/identity/member_oidc_identities.go#L57) | `lockMemberOIDCIdentity` | `pg_advisory_xact_lock($1::integer,` |
-| [internal/domain/identity/member_oidc_identities.go:65](../../internal/domain/identity/member_oidc_identities.go#L65) | `bindMemberOIDC` | `FOR UPDATE` |
-| [internal/domain/identity/member_oidc_identities.go:73](../../internal/domain/identity/member_oidc_identities.go#L73) | `bindMemberOIDC` | `FOR NO KEY UPDATE` |
-| [internal/domain/identity/member_oidc_identities.go:87](../../internal/domain/identity/member_oidc_identities.go#L87) | `bindMemberOIDC` | `FOR NO KEY UPDATE` |
-| [internal/domain/identity/member_provider_session.go:34](../../internal/domain/identity/member_provider_session.go#L34) | `lockMemberProviderSession` | `pg_advisory_xact_lock($1::integer, $2::integer)` |
-| [internal/domain/identity/member_sessions.go:94](../../internal/domain/identity/member_sessions.go#L94) | `issueMemberOIDCSession` | `FOR NO KEY UPDATE OF m` |
-| [internal/domain/identity/member_sessions.go:97](../../internal/domain/identity/member_sessions.go#L97) | `issueMemberOIDCSession` | `FOR NO KEY UPDATE OF u` |
-| [internal/domain/identity/member_sessions.go:102](../../internal/domain/identity/member_sessions.go#L102) | `issueMemberOIDCSession` | `FOR NO KEY UPDATE OF identity` |
-| [internal/domain/identity/member_sessions.go:139](../../internal/domain/identity/member_sessions.go#L139) | `issuePasswordSession` | `FOR NO KEY UPDATE OF m` |
-| [internal/domain/identity/member_sessions.go:142](../../internal/domain/identity/member_sessions.go#L142) | `issuePasswordSession` | `FOR NO KEY UPDATE OF u` |
+| [internal/domain/identity/member_login.go:102](../../internal/domain/identity/member_login.go#L102) | `IssueSignInTicket` | `FOR SHARE OF s` |
+| [internal/domain/identity/member_login.go:108](../../internal/domain/identity/member_login.go#L108) | `IssueSignInTicket` | `FOR UPDATE` |
+| [internal/domain/identity/member_login.go:171](../../internal/domain/identity/member_login.go#L171) | `RedeemSignInTicket` | `FOR SHARE OF s` |
+| [internal/domain/identity/member_login.go:207](../../internal/domain/identity/member_login.go#L207) | `CleanupExpiredMemberSessions` | `FOR UPDATE SKIP LOCKED` |
+| [internal/domain/identity/member_login.go:216](../../internal/domain/identity/member_login.go#L216) | `CleanupExpiredMemberSessions` | `FOR UPDATE OF sign SKIP LOCKED` |
+| [internal/domain/identity/member_login.go:225](../../internal/domain/identity/member_login.go#L225) | `CleanupExpiredMemberSessions` | `FOR UPDATE OF a SKIP LOCKED` |
+| [internal/domain/identity/member_sessions.go:149](../../internal/domain/identity/member_sessions.go#L149) | `RequireRecentMemberSession` | `FOR SHARE OF session` |
 | [internal/domain/identity/organization_directory.go:356](../../internal/domain/identity/organization_directory.go#L356) | `lockOrganizationDirectorySpaces` | `FOR UPDATE OF space NOWAIT` |
 | [internal/domain/identity/organization_directory.go:372](../../internal/domain/identity/organization_directory.go#L372) | `lockOrganizationDepartmentGroups` | `FOR UPDATE OF permission_group NOWAIT` |
 | [internal/domain/identity/organization_reporting_lines.go:112](../../internal/domain/identity/organization_reporting_lines.go#L112) | `lockOrganizationReportingProjects` | `FOR UPDATE OF project NOWAIT` |
-| [internal/domain/identity/password_logins.go:165](../../internal/domain/identity/password_logins.go#L165) | `passwordLoginMember` | `FOR NO KEY UPDATE` |
-| [internal/domain/identity/password_logins.go:177](../../internal/domain/identity/password_logins.go#L177) | `lockPasswordSessionAccount` | `FOR NO KEY UPDATE` |
-| [internal/domain/identity/password_logins.go:199](../../internal/domain/identity/password_logins.go#L199) | `lockUserAccount` | `FOR NO KEY UPDATE` |
-| [internal/domain/identity/password_logins.go:378](../../internal/domain/identity/password_logins.go#L378) | `lockPasswordSetupIssuer` | `FOR SHARE OF admin, issuer` |
-| [internal/domain/identity/password_logins.go:387](../../internal/domain/identity/password_logins.go#L387) | `lockPasswordSetupIssuer` | `FOR SHARE` |
-| [internal/domain/identity/password_logins.go:563](../../internal/domain/identity/password_logins.go#L563) | `ChangePassword` | `FOR UPDATE` |
-| [internal/domain/identity/platform_admin.go:23](../../internal/domain/identity/platform_admin.go#L23) | `GrantPlatformAdmin` | `FOR NO KEY UPDATE OF m` |
-| [internal/domain/identity/tenant_directory.go:306](../../internal/domain/identity/tenant_directory.go#L306) | `deactivateTenantMember` | `FOR UPDATE OF p` |
-| [internal/domain/identity/tenant_directory.go:323](../../internal/domain/identity/tenant_directory.go#L323) | `deactivateTenantMember` | `FOR UPDATE OF s` |
+| [internal/domain/identity/password_change.go:64](../../internal/domain/identity/password_change.go#L64) | `lockCurrentPassword` | `FOR UPDATE` |
+| [internal/domain/identity/password_change.go:181](../../internal/domain/identity/password_change.go#L181) | `ChangeAccountPassword` | `FOR SHARE OF s` |
+| [internal/domain/identity/password_logins.go:208](../../internal/domain/identity/password_logins.go#L208) | `lockMemberForAccount` | `FOR NO KEY UPDATE` |
+| [internal/domain/identity/password_logins.go:219](../../internal/domain/identity/password_logins.go#L219) | `lockPasswordSessionAccount` | `FOR NO KEY UPDATE` |
+| [internal/domain/identity/password_logins.go:240](../../internal/domain/identity/password_logins.go#L240) | `lockUserAccount` | `FOR NO KEY UPDATE` |
+| [internal/domain/identity/password_setups.go:58](../../internal/domain/identity/password_setups.go#L58) | `passwordLoginMember` | `FOR NO KEY UPDATE OF m` |
+| [internal/domain/identity/password_setups.go:325](../../internal/domain/identity/password_setups.go#L325) | `lockPasswordRow` | `FOR UPDATE` |
+| [internal/domain/identity/tenant_directory.go:249](../../internal/domain/identity/tenant_directory.go#L249) | `deactivateTenantMember` | `FOR UPDATE OF p` |
+| [internal/domain/identity/tenant_directory.go:266](../../internal/domain/identity/tenant_directory.go#L266) | `deactivateTenantMember` | `FOR UPDATE OF s` |
 | [internal/domain/identity/tenant_permission_groups.go:73](../../internal/domain/identity/tenant_permission_groups.go#L73) | `loadTenantPermissionGroup` | `FOR UPDATE` |
+| [internal/domain/identity/tenant_provisioning.go:123](../../internal/domain/identity/tenant_provisioning.go#L123) | `requireUninitializedSingleTenant` | `pg_advisory_xact_lock(20261212,1)` |
+| [internal/domain/identity/tenant_roles.go:58](../../internal/domain/identity/tenant_roles.go#L58) | `lockTenantRoleAccounts` | `FOR NO KEY UPDATE OF m` |
+| [internal/domain/identity/tenant_roles.go:64](../../internal/domain/identity/tenant_roles.go#L64) | `lockTenantRoleAccounts` | `FOR NO KEY UPDATE OF u` |
 | [internal/domain/importexport/application_execution.go:50](../../internal/domain/importexport/application_execution.go#L50) | `loadImportInstallationProof` | `FOR UPDATE` |
 | [internal/domain/importexport/application_execution.go:167](../../internal/domain/importexport/application_execution.go#L167) | `LockBatchErrorProjectScopeTx` | `FOR UPDATE` |
 | [internal/domain/importexport/execution.go:196](../../internal/domain/importexport/execution.go#L196) | `lockRecordImportAdmission` | `pg_advisory_xact_lock(hashtext('record_import:' \|\| $1))` |
@@ -112,7 +115,7 @@
 | [internal/domain/openplatform/application_authorization.go:44](../../internal/domain/openplatform/application_authorization.go#L44) | `lockTenantDirectory` | `FOR SHARE` |
 | [internal/domain/openplatform/application_authorization.go:62](../../internal/domain/openplatform/application_authorization.go#L62) | `lockTenantAdmin` | `FOR SHARE OF account` |
 | [internal/domain/openplatform/application_authorization.go:67](../../internal/domain/openplatform/application_authorization.go#L67) | `lockTenantAdmin` | `FOR SHARE` |
-| [internal/domain/openplatform/application_credentials.go:96](../../internal/domain/openplatform/application_credentials.go#L96) | `IssueApplicationToken` | `FOR UPDATE` |
+| [internal/domain/openplatform/application_credentials.go:95](../../internal/domain/openplatform/application_credentials.go#L95) | `IssueApplicationToken` | `FOR UPDATE` |
 | [internal/domain/openplatform/application_management.go:265](../../internal/domain/openplatform/application_management.go#L265) | `findApplicationInstallation` | `FOR UPDATE OF i` |
 | [internal/domain/openplatform/event_subscriptions.go:112](../../internal/domain/openplatform/event_subscriptions.go#L112) | `loadEventSubscription` | `FOR UPDATE OF s` |
 | [internal/domain/openplatform/event_subscriptions.go:144](../../internal/domain/openplatform/event_subscriptions.go#L144) | `lockEventInstallation` | `FOR UPDATE` |
@@ -214,12 +217,13 @@
 | [internal/platform/jobs/store.go:222](../../internal/platform/jobs/store.go#L222) | `Fence` | `FOR UPDATE` |
 | [internal/platform/jobs/store.go:281](../../internal/platform/jobs/store.go#L281) | `FailTx` | `FOR UPDATE` |
 | [internal/platform/schema/migrate.go:40](../../internal/platform/schema/migrate.go#L40) | `Migrate` | `pg_advisory_xact_lock(49464612282)` |
-| [internal/platform/schema/migrate.go:89](../../internal/platform/schema/migrate.go#L89) | `SeedDemo` | `pg_advisory_xact_lock(49464612283)` |
+| [internal/platform/schema/migrate.go:98](../../internal/platform/schema/migrate.go#L98) | `seedDemo` | `pg_advisory_xact_lock(20261212, 1)` |
 | [internal/query/metrics/notification_digest.go:268](../../internal/query/metrics/notification_digest.go#L268) | `lockDigestInstallationProjects` | `FOR SHARE OF g` |
 | [internal/query/metrics/notification_digest.go:287](../../internal/query/metrics/notification_digest.go#L287) | `lockDigestPublisherProjects` | `FOR SHARE OF m` |
 | [internal/query/panorama/view_commands.go:258](../../internal/query/panorama/view_commands.go#L258) | `lockPanoramaProjectsForWrite` | `FOR UPDATE` |
 | [internal/query/panorama/view_commands.go:288](../../internal/query/panorama/view_commands.go#L288) | `lockPanoramaSourceGroupsForWrite` | `FOR SHARE OF g` |
 | [internal/query/panorama/view_commands.go:813](../../internal/query/panorama/view_commands.go#L813) | `lockPanoramaWorkloadDefaultTeams` | `FOR SHARE OF team` |
+| [internal/testworld/identityfixture/tenant_admin.go:15](../../internal/testworld/identityfixture/tenant_admin.go#L15) | `BootstrapTenantAdmin` | `FOR NO KEY UPDATE` |
 
 ## 命名的游标编解码入口
 

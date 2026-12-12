@@ -33,7 +33,7 @@ func TestDisabledAutomationCollectionTargetPreviewOnPostgres(t *testing.T) {
 	record, err := world.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemkit.CreateWorkItemInput{TypeID: "source", Title: "预览样本",
 		Values: map[string]json.RawMessage{"eligible": json.RawMessage("true")}}, "")
 	must(t, err)
-	must(t, world.Identity.GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
+	must(t, world.BootstrapTenantAdmin(ctx, admin.TenantID, admin.MemberID))
 	scopes := automationkit.ExecutorScopes()
 	installed := installLinkTestApplication(t, world, admin, project, "集合执行者", "editor", scopes)
 

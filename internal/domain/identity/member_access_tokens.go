@@ -220,24 +220,24 @@ func (s *Service) RevokeMemberAccessToken(ctx context.Context, subject authz.Sub
 // ResolveMemberAccessToken enforces membership suspension. Global account
 // suspension revokes human tokens through the database trigger, while pausing
 // an agent keeps its separate credentials.
-func (s *Service) ResolveMemberAccessToken(ctx context.Context, raw string) (authz.Subject, error) {
-	if !validOpaqueCredential(raw, MemberAccessTokenPrefix) {
+func (s *Service) ResolveMemberAccessToken(ctx context.Context, tenantID, raw string) (authz.Subject, error) {
+	if tenantID == "" || !validOpaqueCredential(raw, MemberAccessTokenPrefix) {
 		return authz.Subject{}, invalidMemberAccessToken()
 	}
 	digest := sha256.Sum256([]byte(raw))
-	var tenantID, memberID string
+	var memberID string
 	// last_used_at is advisory, so it is written at most once a minute per token.
 	err := s.tx.DB().QueryRowContext(ctx, `WITH token AS (
 		SELECT t.id, t.tenant_id, t.member_id, t.last_used_at FROM member_access_tokens t
 		JOIN tenant_members m ON (m.tenant_id, m.id) = (t.tenant_id, t.member_id)
 		LEFT JOIN users u ON u.id = m.user_id
-		WHERE t.digest = $1 AND t.revoked_at IS NULL AND (t.expires_at IS NULL OR t.expires_at > clock_timestamp())
+		WHERE t.digest = $1 AND t.tenant_id = $2 AND t.revoked_at IS NULL AND (t.expires_at IS NULL OR t.expires_at > clock_timestamp())
 		AND m.disabled_at IS NULL AND (m.user_id IS NULL OR u.status = 'active')
 	), used AS (
 		UPDATE member_access_tokens t SET last_used_at = clock_timestamp() FROM token
-		WHERE t.id = token.id AND (token.last_used_at IS NULL OR token.last_used_at < clock_timestamp() - interval '1 minute')
+		WHERE (t.tenant_id,t.id) = (token.tenant_id,token.id) AND (token.last_used_at IS NULL OR token.last_used_at < clock_timestamp() - interval '1 minute')
 	)
-	SELECT tenant_id, member_id FROM token`, digest[:]).Scan(&tenantID, &memberID)
+	SELECT member_id FROM token`, digest[:], tenantID).Scan(&memberID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return authz.Subject{}, invalidMemberAccessToken()
 	}

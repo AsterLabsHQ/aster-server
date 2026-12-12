@@ -42,7 +42,7 @@ func TestProjectAutomationTemplateActivationOnPostgres(t *testing.T) {
 		t.Fatalf("expected dormant portable recipe: %+v", catalog)
 	}
 
-	must(t, world.Identity.GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
+	must(t, world.BootstrapTenantAdmin(ctx, admin.TenantID, admin.MemberID))
 	scopes := []string{"events:read", "work_items:read", "work_items:write"}
 	install := func(name, role string, approved []string) string {
 		t.Helper()

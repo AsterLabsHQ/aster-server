@@ -23,26 +23,27 @@ func TestTenantMemberProfileIsolationOnPostgres(t *testing.T) {
 	admin := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID, RequestID: "profile-first-tenant"}
 	otherAdmin := otherTenantAdmin(t, db)
 	otherAdmin.RequestID = "profile-second-tenant"
-	identity := domainidentity.CreateTenantMemberInput{Kind: domainidentity.MemberKindHuman, Name: "Global Account", Nickname: " Global Nickname ", Issuer: "https://profiles.example.test", Subject: "shared-account"}
-	local, err := identities.CreateTenantMember(ctx, identitySubjectForTest(admin), admin.RequestID, identity)
+	const accountName = "Global Account"
+	const contact = "shared-profile@example.test"
+	userID := seedPersonalTestAccount(t, ctx, db, accountName, "Global Nickname")
+	mustIdentity(t, identities.SetAccountContact(ctx, userID, "email", contact))
+	localID := attachPersonalTestMember(t, ctx, db, admin.TenantID, userID)
+	foreignID := attachPersonalTestMember(t, ctx, db, otherAdmin.TenantID, userID)
+	local, err := identities.TenantMember(ctx, identitySubjectForTest(admin), localID)
 	mustIdentity(t, err)
-	_, err = identities.CreateTenantMember(ctx, identitySubjectForTest(otherAdmin), otherAdmin.RequestID, identity)
-	requireIdentityError(t, err, http.StatusConflict, "existing_account_profile")
-	joining := identity
-	joining.Nickname = ""
-	foreign, err := identities.CreateTenantMember(ctx, identitySubjectForTest(otherAdmin), otherAdmin.RequestID, joining)
+	foreign, err := identities.TenantMember(ctx, identitySubjectForTest(otherAdmin), foreignID)
 	mustIdentity(t, err)
 	if local.ID == foreign.ID || local.Revision != 1 || foreign.Revision != 1 || local.Status != "active" || local.JoinedAt == nil || local.LastLoginAt != nil {
 		t.Fatalf("invalid newly provisioned memberships: local=%+v foreign=%+v", local, foreign)
 	}
-	var localAccount, foreignAccount, accountName, nickname string
+	var localAccount, foreignAccount, globalName, nickname string
 	mustIdentity(t, db.QueryRowContext(ctx, `SELECT a.user_id, b.user_id, u.name, u.nickname
 		FROM tenant_members a JOIN users u ON u.id = a.user_id,
 		     tenant_members b WHERE (a.tenant_id, a.id) = ($1, $2) AND (b.tenant_id, b.id) = ($3, $4)`,
-		local.TenantID, local.ID, foreign.TenantID, foreign.ID).Scan(&localAccount, &foreignAccount, &accountName, &nickname))
-	if localAccount != foreignAccount || accountName != identity.Name || nickname != "Global Nickname" ||
+		local.TenantID, local.ID, foreign.TenantID, foreign.ID).Scan(&localAccount, &foreignAccount, &globalName, &nickname))
+	if localAccount != foreignAccount || globalName != accountName || nickname != "Global Nickname" ||
 		local.Name != nickname || foreign.Name != nickname {
-		t.Fatalf("members do not share the expected name and nickname: %q %q %q %q", localAccount, foreignAccount, accountName, nickname)
+		t.Fatalf("members do not share the expected name and nickname: %q %q %q %q", localAccount, foreignAccount, globalName, nickname)
 	}
 
 	value := func(value string) *string { return &value }
@@ -104,14 +105,19 @@ func TestTenantMemberProfileIsolationOnPostgres(t *testing.T) {
 	if unchanged.Revision != updated.Revision || unchanged.UpdatedAt == nil || updated.UpdatedAt == nil || !unchanged.UpdatedAt.Equal(*updated.UpdatedAt) {
 		t.Fatalf("equivalent write changed revision or timestamp: before=%+v after=%+v", updated, unchanged)
 	}
-	otherIdentity := identity
-	otherIdentity.Subject = "another-account"
-	duplicate, err := identities.CreateTenantMember(ctx, identitySubjectForTest(admin), admin.RequestID, otherIdentity)
+	duplicate, err := identities.CreateTenantMember(ctx, identitySubjectForTest(admin), admin.RequestID, domainidentity.CreateTenantMemberInput{
+		Kind: domainidentity.MemberKindHuman, Name: "Other account", Login: "profile-duplicate",
+	})
 	mustIdentity(t, err)
 	_, err = update(admin, duplicate, secondProfile)
 	requireIdentityError(t, err, http.StatusConflict, "tenant_member_employee_no_conflict")
 
-	login, err := identities.CreateMemberSession(ctx, admin.TenantID, identity.Issuer, identity.Subject, domainidentity.MemberSessionProvider{})
+	setup, err := identities.OperatorPersonalPasswordSetup(ctx, "email", contact)
+	mustIdentity(t, err)
+	const password = "a profile isolation test password"
+	_, err = identities.CompleteAccountPasswordSetup(ctx, setup.Token, password)
+	mustIdentity(t, err)
+	login, err := identities.PasswordLogin(ctx, admin.TenantID, domainidentity.PasswordLoginInput{Login: contact, Password: password})
 	mustIdentity(t, err)
 	loggedIn, err := identities.TenantMember(ctx, identitySubjectForTest(admin), local.ID)
 	mustIdentity(t, err)
@@ -130,12 +136,12 @@ func TestTenantMemberProfileIsolationOnPostgres(t *testing.T) {
 		WHERE (tenant_id, member_id) = ($1, $2)`, admin.TenantID, local.ID).Scan(&auditCount))
 	var columns []string
 	mustIdentity(t, json.Unmarshal([]byte(columnsJSON), &columns))
-	if actorID != admin.MemberID || requestID != admin.RequestID || action != "profile_updated" || auditCount != 2 ||
+	if actorID != admin.MemberID || requestID != admin.RequestID || action != "profile_updated" || auditCount != 1 ||
 		!slices.Equal(columns, []string{"name", "employeeNo", "jobTitle", "employmentType", "workEmail", "workPhone"}) {
 		t.Fatalf("invalid member audit: actor=%q request=%q action=%q count=%d changed fields=%s", actorID, requestID, action, auditCount, columnsJSON)
 	}
-	mustIdentity(t, db.QueryRowContext(ctx, `SELECT name FROM users WHERE id = $1`, localAccount).Scan(&accountName))
-	if accountName != identity.Name {
-		t.Fatalf("tenant profile modified the global display name: %q", accountName)
+	mustIdentity(t, db.QueryRowContext(ctx, `SELECT name FROM users WHERE id = $1`, localAccount).Scan(&globalName))
+	if globalName != accountName {
+		t.Fatalf("tenant profile modified the global display name: %q", globalName)
 	}
 }

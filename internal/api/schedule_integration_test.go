@@ -17,9 +17,11 @@ func TestScheduleAndMyWorkOnPostgres(t *testing.T) {
 	db := pgfixture.Open(t, ctx)
 	world := projectfixture.New(db)
 	actor := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID, RequestID: "integration"}
-	_, err := db.ExecContext(ctx, `INSERT INTO tenants (id, name) VALUES ('schedule-tenant', '排期测试租户');
-		INSERT INTO tenant_members (tenant_id, id, user_id)
-		SELECT 'schedule-tenant', id, user_id FROM tenant_members WHERE tenant_id = 'demo' AND id = 'producer'`)
+	_, err := db.ExecContext(ctx, `INSERT INTO tenants (id, name, slug) VALUES ('schedule-tenant', '排期测试租户', 'schedule-tenant');
+		WITH account AS (
+			INSERT INTO users (id,name) VALUES ('019c0000-0000-7000-8000-000000000104','Schedule producer') RETURNING id
+		)
+		INSERT INTO tenant_members (tenant_id, id, user_id) SELECT 'schedule-tenant', 'producer', id FROM account`)
 	must(t, err)
 	actor.TenantID = "schedule-tenant"
 	zero := 0
@@ -77,9 +79,9 @@ func TestScheduleAndMyWorkOnPostgres(t *testing.T) {
 	requireStatus(t, err, http.StatusBadRequest)
 
 	// A same-named member in another tenant cannot see the original assignments.
-	_, err = db.ExecContext(ctx, `INSERT INTO tenants (id, name) VALUES ('schedule-other-tenant', '另一租户');
+	_, err = db.ExecContext(ctx, `INSERT INTO tenants (id, name, slug) VALUES ('schedule-other-tenant', '另一租户', 'schedule-other-tenant');
 		INSERT INTO tenant_members (tenant_id, id, user_id)
-		SELECT 'schedule-other-tenant', id, user_id FROM tenant_members WHERE tenant_id = 'demo' AND id = 'producer'`)
+		SELECT 'schedule-other-tenant', id, user_id FROM tenant_members WHERE tenant_id = 'schedule-tenant' AND id = 'producer'`)
 	must(t, err)
 	other := testworld.Actor{TenantID: "schedule-other-tenant", MemberID: actor.MemberID}
 	isolated, err := world.WorkItems.MyWork(ctx, workItemActorForAPITest(t, other), workitemkit.MyWorkQuery{Cursor: original.NextCursor})

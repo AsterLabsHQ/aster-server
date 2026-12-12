@@ -19,12 +19,12 @@ func TestTenantProvisioningOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := pgfixture.Open(t, ctx)
 	repo := projectfixture.New(db)
-	input := identityfixture.CreateTenantInput{Slug: "north-studio", Name: " 北岸工作室 ", AdminLogin: " Owner@North.Example ", AdminName: "周岚"}
+	input := identityfixture.CreateTenantInput{Slug: "north-studio", Name: " 北岸工作室 ", OwnerLogin: " Owner.North ", OwnerName: "周岚"}
 
 	for code, broken := range map[string]identityfixture.CreateTenantInput{
-		"invalid_tenant_slug": {Slug: "North", Name: input.Name, AdminLogin: input.AdminLogin, AdminName: input.AdminName},
-		"invalid_tenant_name": {Slug: input.Slug, Name: " ", AdminLogin: input.AdminLogin, AdminName: input.AdminName},
-		"invalid_login":       {Slug: input.Slug, Name: input.Name, AdminLogin: "ab", AdminName: input.AdminName},
+		"invalid_tenant_slug": {Slug: "North", Name: input.Name, OwnerLogin: input.OwnerLogin, OwnerName: input.OwnerName},
+		"invalid_tenant_name": {Slug: input.Slug, Name: " ", OwnerLogin: input.OwnerLogin, OwnerName: input.OwnerName},
+		"invalid_login":       {Slug: input.Slug, Name: input.Name, OwnerLogin: "ab", OwnerName: input.OwnerName},
 	} {
 		_, err := repo.Identity.CreateTenant(ctx, broken)
 		requireDomainError(t, err, http.StatusBadRequest, code)
@@ -32,7 +32,7 @@ func TestTenantProvisioningOnPostgres(t *testing.T) {
 
 	created, err := repo.Identity.CreateTenant(ctx, input)
 	must(t, err)
-	admin := testworld.Actor{TenantID: created.TenantID, MemberID: created.Setup.MemberID, RequestID: "tenant-provisioning"}
+	admin := testworld.Actor{TenantID: created.TenantID, MemberID: created.MemberID, RequestID: "tenant-provisioning"}
 	var userID, slug, name string
 	var createdAt, updatedAt time.Time
 	must(t, db.QueryRowContext(ctx, `SELECT m.user_id, t.slug, t.name, t.created_at, t.updated_at
@@ -47,7 +47,7 @@ func TestTenantProvisioningOnPostgres(t *testing.T) {
 		}
 	}
 	if slug != "north-studio" || name != "北岸工作室" || createdAt.IsZero() || !createdAt.Equal(updatedAt) ||
-		created.Setup.Login != "owner@north.example" {
+		created.Setup.Login != "owner.north" {
 		t.Fatalf("unexpected provisioned tenant: %s %s %v %v %+v", slug, name, createdAt, updatedAt, created.Setup)
 	}
 	var operatorOrigin bool
@@ -74,30 +74,33 @@ func TestTenantProvisioningOnPostgres(t *testing.T) {
 		t.Fatalf("renaming did not preserve creation and advance update timestamps: %v %v", createdAfter, updatedAfter)
 	}
 
-	// Neither the slug nor the login may be claimed twice, and a refused attempt leaves nothing behind.
-	_, err = repo.Identity.CreateTenant(ctx, identityfixture.CreateTenantInput{Slug: "north-studio", Name: "冒名", AdminLogin: "second@north.example", AdminName: "冒名者"})
+	// Slug is platform-wide. Managed login names belong to an individual tenant.
+	_, err = repo.Identity.CreateTenant(ctx, identityfixture.CreateTenantInput{Slug: "north-studio", Name: "冒名", OwnerLogin: "second-north", OwnerName: "冒名者"})
 	requireDomainError(t, err, http.StatusConflict, "tenant_slug_taken")
-	_, err = repo.Identity.CreateTenant(ctx, identityfixture.CreateTenantInput{Slug: "south-studio", Name: "南岸", AdminLogin: "OWNER@north.example", AdminName: "冒名者"})
-	requireDomainError(t, err, http.StatusConflict, "login_taken")
+	south, err := repo.Identity.CreateTenant(ctx, identityfixture.CreateTenantInput{Slug: "south-studio", Name: "南岸", OwnerLogin: "OWNER.NORTH", OwnerName: "冒名者"})
+	must(t, err)
+	if south.TenantID == admin.TenantID || south.Setup.Login != created.Setup.Login {
+		t.Fatalf("managed login was not isolated by organization: %+v", south)
+	}
 	var tenants, accounts int
 	must(t, db.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM tenants WHERE slug IN ('north-studio', 'south-studio')),
 		(SELECT count(*) FROM users WHERE name IN ('周岚', '冒名者'))`).Scan(&tenants, &accounts))
-	if tenants != 1 || accounts != 1 {
-		t.Fatalf("refused provisioning left %d tenants and %d accounts", tenants, accounts)
+	if tenants != 2 || accounts != 2 {
+		t.Fatalf("incorrect provisioning left %d tenants and %d accounts", tenants, accounts)
 	}
 
 	// The administrator has no password until the link is used; using it signs them in.
 	const password = "a long enough passphrase"
-	_, err = repo.Identity.PasswordLogin(ctx, identityfixture.PasswordLoginInput{Login: created.Setup.Login, Password: password})
+	_, err = repo.Identity.PasswordLogin(ctx, admin.TenantID, identityfixture.PasswordLoginInput{Login: created.Setup.Login, Password: password})
 	requireDomainError(t, err, http.StatusUnauthorized, "invalid_login_credentials")
-	session, err := repo.Identity.CompletePasswordSetup(ctx, created.Setup.Token, password)
+	session, err := repo.Identity.CompleteMemberPasswordSetup(ctx, admin.TenantID, created.Setup.Token, password)
 	must(t, err)
 	if session.TenantID != admin.TenantID || session.MemberID != admin.MemberID {
 		t.Fatalf("the setup link opened another membership: %+v", session)
 	}
 	members, err := repo.Identity.TenantMembers(ctx, testSubject(admin))
 	must(t, err)
-	if len(members) != 1 || !members[0].TenantAdmin || members[0].Kind != identityfixture.MemberKindHuman || !members[0].LoginActivated {
+	if len(members) != 1 || !members[0].TenantAdmin || members[0].TenantRole != "owner" || members[0].Kind != identityfixture.MemberKindHuman || !members[0].LoginActivated {
 		t.Fatalf("unexpected first administrator: %+v", members)
 	}
 
@@ -112,13 +115,13 @@ func TestTenantProvisioningOnPostgres(t *testing.T) {
 		t.Fatalf("unexpected recovery link: %+v", recovery)
 	}
 	const replacement = "another long passphrase"
-	_, err = repo.Identity.CompletePasswordSetup(ctx, recovery.Token, replacement)
+	_, err = repo.Identity.CompleteMemberPasswordSetup(ctx, admin.TenantID, recovery.Token, replacement)
 	must(t, err)
-	_, err = repo.Identity.ResolveMemberSession(ctx, session.Token)
+	_, err = repo.Identity.ResolveMemberSession(ctx, admin.TenantID, session.Token)
 	requireStatus(t, err, http.StatusUnauthorized)
-	_, err = repo.Identity.PasswordLogin(ctx, identityfixture.PasswordLoginInput{Login: created.Setup.Login, Password: password})
+	_, err = repo.Identity.PasswordLogin(ctx, admin.TenantID, identityfixture.PasswordLoginInput{Login: created.Setup.Login, Password: password})
 	requireDomainError(t, err, http.StatusUnauthorized, "invalid_login_credentials")
-	_, err = repo.Identity.PasswordLogin(ctx, identityfixture.PasswordLoginInput{Login: created.Setup.Login, Password: replacement})
+	_, err = repo.Identity.PasswordLogin(ctx, admin.TenantID, identityfixture.PasswordLoginInput{Login: created.Setup.Login, Password: replacement})
 	must(t, err)
 
 	// A new organization starts empty and is closed to members of every other organization.

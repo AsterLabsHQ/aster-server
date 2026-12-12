@@ -26,7 +26,7 @@ func TestIdempotencyReceiptPreservesOperationAndSubjectScopesOnPostgres(t *testi
 	anotherProject := notificationMergeProject(t, repo, owner, "幂等收据第二项目", projectfixture.BatchWorkflowMigrationDefinition())
 	_, err := repo.Definition.SetProjectMember(ctx, definitionActorForAPITest(t, owner), project.ID, editor.MemberID, "editor")
 	must(t, err)
-	must(t, repo.Identity.GrantTenantAdmin(ctx, owner.TenantID, owner.MemberID))
+	must(t, repo.BootstrapTenantAdmin(ctx, owner.TenantID, owner.MemberID))
 
 	installation := func(name string) testworld.Actor {
 		t.Helper()
@@ -37,7 +37,7 @@ func TestIdempotencyReceiptPreservesOperationAndSubjectScopesOnPostgres(t *testi
 		must(t, err)
 		_, err = repo.OpenPlatform.SetApplicationProjectGrant(ctx, identityTestSubject(t, owner), owner.RequestID, credential.Installation.ID, project.ID, "editor")
 		must(t, err)
-		token, err := repo.OpenPlatform.IssueApplicationToken(ctx, credential.ClientID, credential.ClientSecret, nil)
+		token, err := repo.OpenPlatform.IssueApplicationToken(ctx, credential.Installation.TenantID, credential.ClientID, credential.ClientSecret, nil)
 		must(t, err)
 		actor, err := resolveSearchInstallation(repo, ctx, token.AccessToken)
 		must(t, err)

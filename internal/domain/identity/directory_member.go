@@ -32,6 +32,7 @@ type TenantMember struct {
 	Status      string     `json:"status"`
 	Revision    int64      `json:"revision"`
 	TenantAdmin bool       `json:"tenantAdmin"`
+	TenantRole  string     `json:"tenantRole"`
 	CreatedAt   *time.Time `json:"createdAt"`
 	UpdatedAt   *time.Time `json:"updatedAt"`
 	JoinedAt    *time.Time `json:"joinedAt"`
@@ -49,17 +50,18 @@ const (
 	MemberKindAgent = "agent"
 )
 
-const tenantDirectoryQuery = `SELECT m.id, m.tenant_id, m.kind, COALESCE(m.name, u.nickname, u.name), m.disabled_at IS NULL, a.member_id IS NOT NULL,
+const tenantDirectoryQuery = `SELECT m.id, m.tenant_id, m.kind, COALESCE(m.name, u.nickname, u.name), m.disabled_at IS NULL, a.member_id IS NOT NULL, COALESCE(a.role,'member'),
 	m.status, m.revision, m.created_at, m.updated_at, m.joined_at, m.disabled_at, m.left_at, m.last_login_at,
-	login.login, login.password_hash IS NOT NULL
+	login.login, login.user_id IS NOT NULL AND password.password_hash IS NOT NULL
 	FROM tenant_members m LEFT JOIN users u ON u.id = m.user_id
-	LEFT JOIN user_password_logins login ON login.user_id = m.user_id
+	LEFT JOIN managed_logins login ON (login.tenant_id,login.user_id)=(m.tenant_id,m.user_id)
+	LEFT JOIN account_passwords password ON password.user_id=m.user_id
 	LEFT JOIN tenant_admins a ON (a.tenant_id, a.member_id) = (m.tenant_id, m.id)
 	WHERE m.tenant_id = $1`
 
 func scanTenantDirectoryMember(row platformdb.RowScanner) (TenantMember, error) {
 	var member TenantMember
-	if err := row.Scan(&member.ID, &member.TenantID, &member.Kind, &member.Name, &member.Active, &member.TenantAdmin,
+	if err := row.Scan(&member.ID, &member.TenantID, &member.Kind, &member.Name, &member.Active, &member.TenantAdmin, &member.TenantRole,
 		&member.Status, &member.Revision, &member.CreatedAt, &member.UpdatedAt, &member.JoinedAt,
 		&member.DisabledAt, &member.LeftAt, &member.LastLoginAt, &member.Login, &member.LoginActivated); err != nil {
 		return TenantMember{}, err

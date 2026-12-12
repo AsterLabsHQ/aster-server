@@ -6,8 +6,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/google/uuid"
-
 	"ones.local/backend/internal/platform/errs"
 )
 
@@ -46,7 +44,7 @@ func TestPasswordHashSemaphoreBoundsConcurrencyAndHonorsContext(t *testing.T) {
 		dummyCalled = true
 		return "unused fixture"
 	}
-	_, err = new(Service).verifyStoredPassword(t.Context(), uuid.Nil, "", true, "synthetic candidate")
+	_, err = verifyPasswordHash(t.Context(), "synthetic candidate", "")
 	pub, ok = errs.As(err)
 	if !ok || pub.Code != "auth_busy" || dummyCalled {
 		t.Fatalf("saturated dummy verification used its hash: err=%v, initialized=%t", err, dummyCalled)

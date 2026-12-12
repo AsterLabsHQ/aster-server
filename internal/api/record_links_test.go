@@ -111,7 +111,7 @@ func TestRecordLinkRoutesAcceptApplicationIdentity(t *testing.T) {
 		}
 	}
 	wantLink := workitemkit.Link{RelationID: "rel", SourceID: httpTestRecordID, TargetID: httpTestPeerRecordID}
-	if data.project != "project" || data.record != httpTestRecordID || data.workItemActor.TenantID() != "installed-tenant" ||
+	if data.project != "project" || data.record != httpTestRecordID || data.workItemActor.TenantID() != "tenant" ||
 		data.workItemActor.InstallationID() != "installation" || data.created != wantLink || data.deleted != wantLink ||
 		data.input != (domainworkitem.RecordLinkQueryInput{RelationID: "rel", Direction: "inbound", Limit: 2, Cursor: "cursor"}) {
 		t.Fatalf("link route lost scoped inputs: %+v", data)
@@ -156,7 +156,7 @@ func TestLinkReplacementRouteAndIdempotencyHeader(t *testing.T) {
 	}
 	expected := domainworkitem.ReplaceLinkInput{Direction: "outbound", AnchorID: "source", PreviousID: "old", ReplacementID: "new", ExpectedConfigRevision: 2}
 	if data.project != "project" || data.replacementRelation != "relation" || data.replacement != expected || data.replacementKey != "retry.1" ||
-		data.workItemActor.TenantID() != "installed-tenant" || data.workItemActor.InstallationID() != "installation" {
+		data.workItemActor.TenantID() != "tenant" || data.workItemActor.InstallationID() != "installation" {
 		t.Fatalf("replacement did not forward authorized inputs: %+v", data)
 	}
 }

@@ -14,27 +14,36 @@ import (
 
 	"ones.local/backend/internal/authz"
 	domain "ones.local/backend/internal/domain/identity"
+	"ones.local/backend/internal/platform/errs"
 )
 
 // Service is the Identity operations required by the HTTP adapter.
 type Service interface {
 	Me(context.Context, authz.Subject) (domain.Member, error)
-	ResolveMemberAccessToken(context.Context, string) (authz.Subject, error)
+	ResolveMemberAccessToken(context.Context, string, string) (authz.Subject, error)
 	MemberAccessTokens(context.Context, authz.Subject, string) ([]domain.MemberAccessToken, error)
 	IssueMemberAccessToken(context.Context, authz.Subject, string, domain.IssueMemberAccessTokenInput) (domain.IssuedMemberAccessToken, error)
 	RevokeMemberAccessToken(context.Context, authz.Subject, string, string) error
-	PasswordLogin(context.Context, domain.PasswordLoginInput) (domain.MemberSessionCredential, error)
-	ChangePassword(context.Context, authz.Subject, string, string, string) error
+	PasswordLogin(context.Context, string, domain.PasswordLoginInput) (domain.MemberSessionCredential, error)
+	ChangePassword(context.Context, authz.Subject, string, string, string) (domain.MemberSessionCredential, error)
+	AccountPasswordLogin(context.Context, string, domain.PasswordLoginInput) (domain.AccountSessionCredential, *domain.MemberSessionCredential, error)
+	ResolveAccountSession(context.Context, string) (domain.AccountSession, error)
+	RevokeAccountSession(context.Context, string) error
+	AccountOrganizations(context.Context, string) ([]domain.AccountOrganization, error)
+	ChangeAccountPassword(context.Context, string, string, string) (domain.AccountSessionCredential, error)
+	AccountPasswordSetup(context.Context, string) (domain.AccountPasswordSetupInvitation, error)
+	CompleteAccountPasswordSetup(context.Context, string, string) (domain.AccountSessionCredential, error)
+	StartSignIn(context.Context, string) (domain.SignInAttempt, error)
+	SignInOrganization(context.Context, string) (domain.AccountOrganization, error)
+	IssueSignInTicket(context.Context, string, string) (string, domain.AccountOrganization, error)
+	RedeemSignInTicket(context.Context, string, string, string, string) (domain.MemberSessionCredential, error)
 	SetTenantMemberLogin(context.Context, authz.Subject, string, string) (domain.TenantMember, error)
 	IssuePasswordSetup(context.Context, authz.Subject, string) (domain.PasswordSetup, error)
-	PasswordSetupInvitation(context.Context, string) (domain.PasswordSetupInvitation, error)
-	CompletePasswordSetup(context.Context, string, string) (domain.MemberSessionCredential, error)
-	StartMemberLogin(context.Context, string, string) (domain.MemberLoginAttempt, error)
-	ConsumeMemberLogin(context.Context, string, string) (domain.MemberLoginChallenge, error)
-	CreateMemberSession(context.Context, string, string, string, domain.MemberSessionProvider) (domain.MemberSessionCredential, error)
-	ResolveMemberSession(context.Context, string) (domain.MemberSession, error)
-	RevokeMemberSession(context.Context, string) error
-	RevokeMemberProviderSession(context.Context, string, domain.MemberSessionProvider, string) error
+	MemberPasswordSetup(context.Context, string, string) (domain.PasswordSetupInvitation, error)
+	CompleteMemberPasswordSetup(context.Context, string, string, string) (domain.MemberSessionCredential, error)
+	ResolveMemberSession(context.Context, string, string) (domain.MemberSession, error)
+	RevokeMemberSession(context.Context, string, string) error
+	SetTenantMemberRole(context.Context, authz.Subject, string, string, string, string) (domain.TenantMember, error)
 	TenantProfile(context.Context, authz.Subject) (domain.TenantProfile, error)
 	TenantMembers(context.Context, authz.Subject) ([]domain.TenantMember, error)
 	TenantMember(context.Context, authz.Subject, string) (domain.TenantMember, error)
@@ -53,6 +62,9 @@ var _ Service = (*domain.Service)(nil)
 
 // Hooks connect the adapter to request validation and access reporting.
 type Hooks struct {
+	ResolveSite             func(context.Context, *http.Request) (Site, error)
+	OrganizationOrigin      func(string) (string, error)
+	AccountOrigin           string
 	ReadJSON                func(kratoshttp.Context, int64, func([]byte) error, any) bool
 	JSONBodyLimit           int64
 	ValidateObject          func([]byte) error
@@ -88,16 +100,14 @@ func WithTrustedAuthProxyCIDRs(prefixes []netip.Prefix) HandlerOption {
 type Handler struct {
 	trustedAuthProxyCIDRs []netip.Prefix
 	service               Service
-	memberOIDC            MemberOIDC
 	secureCookies         bool
 	hooks                 Hooks
 	rateLimiter           *authRateLimiter
 }
 
-func NewHandler(service Service, memberOIDC MemberOIDC, secureCookies bool, hooks Hooks, opts ...HandlerOption) *Handler {
+func NewHandler(service Service, secureCookies bool, hooks Hooks, opts ...HandlerOption) *Handler {
 	h := &Handler{
 		service:       service,
-		memberOIDC:    memberOIDC,
 		secureCookies: secureCookies,
 		hooks:         hooks,
 		rateLimiter:   newAuthRateLimiter(defaultRateLimitConfig()),
@@ -118,7 +128,7 @@ type Route struct {
 }
 
 var (
-	ErrUnauthenticated = errors.New("invalid or missing authentication credential")
+	ErrUnauthenticated = errs.Unauthorized("unauthenticated", "invalid or missing authentication credential")
 	errNotConfigured   = errors.New("identity service not configured")
 )
 
@@ -152,9 +162,18 @@ func (h *Handler) Routes() []Route {
 		return gated(method, path, authz.CredentialMemberSession, ignoreSessionToken(handler))
 	}
 	return []Route{
-		raw(http.MethodGet, "/open/v1/auth/oidc/start", authz.CredentialAnonymous, h.startMemberLogin),
-		raw(http.MethodGet, MemberOIDCCallbackPath, authz.CredentialOIDCBrowserExchange, h.completeMemberLogin),
-		raw(http.MethodPost, "/open/v1/auth/oidc/backchannel-logout", authz.CredentialOIDCLogoutToken, h.logoutMemberProviderSession),
+		raw(http.MethodGet, "/open/v1/account", authz.CredentialAnonymous, h.accountPage),
+		raw(http.MethodGet, accountEnterPath, authz.CredentialAnonymous, h.accountEnter),
+		raw(http.MethodPost, "/open/v1/account/session", authz.CredentialPassword, h.accountLogin),
+		raw(http.MethodGet, "/open/v1/account/session", authz.CredentialAccountSession, h.accountSession),
+		raw(http.MethodDelete, "/open/v1/account/session", authz.CredentialAccountSession, h.logoutAccountSession),
+		raw(http.MethodGet, "/open/v1/account/organizations", authz.CredentialAccountSession, h.accountOrganizations),
+		raw(http.MethodPut, "/open/v1/account/password", authz.CredentialAccountSession, h.changeAccountPassword),
+		raw(http.MethodPost, "/open/v1/account/password-setup:inspect", authz.CredentialPasswordSetupToken, h.inspectAccountPasswordSetup),
+		raw(http.MethodPost, "/open/v1/account/password-setup:complete", authz.CredentialPasswordSetupToken, h.completeAccountPasswordSetup),
+		raw(http.MethodPost, "/open/v1/account/enter:issue", authz.CredentialAccountSession, h.issueSignInTicket),
+		raw(http.MethodGet, organizationEnterPath, authz.CredentialAnonymous, h.startSignIn),
+		raw(http.MethodPost, completeEnterPath, authz.CredentialSignInTicket, h.redeemSignInTicket),
 		raw(http.MethodGet, "/open/v1/auth/methods", authz.CredentialAnonymous, h.signInMethods),
 		raw(http.MethodGet, "/open/v1/auth/session", authz.CredentialMemberSession, h.memberSession),
 		raw(http.MethodPost, "/open/v1/auth/session", authz.CredentialPassword, h.passwordLogin),
@@ -168,6 +187,7 @@ func (h *Handler) Routes() []Route {
 		member(http.MethodGet, "/open/v1/tenant/members/{memberId}", h.tenantMember),
 		member(http.MethodPut, "/open/v1/tenant/members/{memberId}/profile", h.updateTenantMemberProfile),
 		member(http.MethodPut, "/open/v1/tenant/members/{memberId}/active", h.setTenantMemberActive),
+		gated(http.MethodPut, "/open/v1/tenant/members/{memberId}/role", authz.CredentialMemberSession, h.setTenantMemberRole),
 		member(http.MethodPut, "/open/v1/tenant/members/{memberId}/login", h.setTenantMemberLogin),
 		session(http.MethodPost, "/open/v1/tenant/members/{memberId}/password-setup", h.issuePasswordSetup),
 		member(http.MethodGet, "/open/v1/tenant/members/{memberId}/access-tokens", h.memberAccessTokens),

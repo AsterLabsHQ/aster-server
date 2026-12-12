@@ -18,7 +18,7 @@ func exerciseTaskTemplateAvailability(t *testing.T, repo *projectfixture.World, 
 	ctx := t.Context()
 	grouped := testworld.Actor{TenantID: admin.TenantID, MemberID: "zhou"}
 	ungrouped := testworld.Actor{TenantID: admin.TenantID, MemberID: "lin"}
-	must(t, repo.Identity.GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
+	must(t, repo.BootstrapTenantAdmin(ctx, admin.TenantID, admin.MemberID))
 	group, err := repo.Identity.CreateTenantPermissionGroup(ctx, testSubject(admin), admin.RequestID, identityfixture.CreateTenantPermissionGroupInput{
 		Name: "任务模板证据组", MemberIDs: []string{grouped.MemberID},
 	})

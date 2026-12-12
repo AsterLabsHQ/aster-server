@@ -18,7 +18,7 @@ func TestTenantWorkCalendarOnPostgres(t *testing.T) {
 	repo := projectfixture.New(db)
 	admin := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID, RequestID: "calendar-publish"}
 	ordinary := testworld.Actor{TenantID: admin.TenantID, MemberID: "chen"}
-	must(t, repo.Identity.GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
+	must(t, repo.BootstrapTenantAdmin(ctx, admin.TenantID, admin.MemberID))
 	foreign := foreignCalendarAdmin(t, repo)
 	baseline, err := repo.Planning.TenantWorkCalendar(ctx, testSubject(ordinary))
 	must(t, err)

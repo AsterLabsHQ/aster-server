@@ -7,102 +7,234 @@ import (
 	"errors"
 	"time"
 
+	"github.com/google/uuid"
+
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/platform/errs"
 )
 
 const (
-	memberLoginStatePrefix   = "ones_lstate_"
-	memberLoginBrowserPrefix = "ones_lbrowser_"
+	signInStatePrefix   = "ones_state_"
+	signInBrowserPrefix = "ones_browser_"
+	signInTicketPrefix  = "ones_ticket_"
 )
 
-type MemberLoginAttempt struct {
-	State        string    `json:"-"`
-	BrowserToken string    `json:"-"`
-	Nonce        string    `json:"-"`
-	PKCEVerifier string    `json:"-"`
-	ExpiresAt    time.Time `json:"expiresAt"`
+type SignInAttempt struct {
+	State        string
+	BrowserToken string
+	ExpiresAt    time.Time
 }
 
-type MemberLoginChallenge struct {
-	TenantID     string `json:"tenantId"`
-	Issuer       string `json:"issuer"`
-	Nonce        string `json:"-"`
-	PKCEVerifier string `json:"-"`
+func hideSignInAuthorityError(err error) error {
+	if _, public := errs.As(err); public {
+		return invalidSignInTicket()
+	}
+	return err
 }
 
-func invalidMemberLogin() error {
-	return errs.Unauthorized("invalid_member_login", "登录请求无效或已过期")
+func invalidSignInTicket() error {
+	return errs.Unauthorized("invalid_sign_in_ticket", "组织登录票据无效或已过期")
 }
 
-func (s *Service) StartMemberLogin(ctx context.Context, tenantID, issuer string) (MemberLoginAttempt, error) {
-	if tenantID == "" || !validMemberOIDCIssuer(issuer) {
-		return MemberLoginAttempt{}, invalidMemberLogin()
+func (s *Service) StartSignIn(ctx context.Context, tenantID string) (SignInAttempt, error) {
+	if tenantID == "" {
+		return SignInAttempt{}, invalidSignInTicket()
 	}
-	db := s.tx.DB()
-	if db == nil {
-		return MemberLoginAttempt{}, platformdb.ErrNilDB
-	}
-	attempt := MemberLoginAttempt{
-		State: newOpaqueCredential(memberLoginStatePrefix), BrowserToken: newOpaqueCredential(memberLoginBrowserPrefix),
-		Nonce: newOpaqueCredential(""), PKCEVerifier: newOpaqueCredential(""),
-	}
-	stateDigest := sha256.Sum256([]byte(attempt.State))
-	browserDigest := sha256.Sum256([]byte(attempt.BrowserToken))
-	err := db.QueryRowContext(ctx, `WITH expired_attempts AS (
-		SELECT state_digest FROM member_login_attempts WHERE expires_at <= statement_timestamp()
-		ORDER BY expires_at LIMIT 100 FOR UPDATE SKIP LOCKED
-	), clean_attempts AS (
-		DELETE FROM member_login_attempts USING expired_attempts
-		WHERE member_login_attempts.state_digest = expired_attempts.state_digest
-	)
-	INSERT INTO member_login_attempts (state_digest, browser_digest, tenant_id, issuer, nonce, pkce_verifier, expires_at)
-	SELECT $1, $2, tenant.id, $4, $5, $6, statement_timestamp() + interval '10 minutes'
-	FROM tenants tenant WHERE tenant.id = $3 RETURNING expires_at`, stateDigest[:], browserDigest[:], tenantID,
-		issuer, attempt.Nonce, attempt.PKCEVerifier).Scan(&attempt.ExpiresAt)
+	result := SignInAttempt{State: newOpaqueCredential(signInStatePrefix), BrowserToken: newOpaqueCredential(signInBrowserPrefix)}
+	state := sha256.Sum256([]byte(result.State))
+	browser := sha256.Sum256([]byte(result.BrowserToken))
+	err := s.tx.DB().QueryRowContext(ctx, `INSERT INTO sign_in_transactions (state_digest,browser_digest,tenant_id,expires_at)
+		SELECT $1,$2,id,statement_timestamp()+interval '10 minutes' FROM tenants WHERE id=$3
+		RETURNING expires_at`, state[:], browser[:], tenantID).Scan(&result.ExpiresAt)
 	if errors.Is(err, sql.ErrNoRows) {
-		return MemberLoginAttempt{}, invalidMemberLogin()
+		return SignInAttempt{}, invalidSignInTicket()
+	}
+	result.ExpiresAt = result.ExpiresAt.UTC()
+	return result, err
+}
+
+func (s *Service) SignInOrganization(ctx context.Context, state string) (AccountOrganization, error) {
+	if !validOpaqueCredential(state, signInStatePrefix) {
+		return AccountOrganization{}, invalidSignInTicket()
+	}
+	digest := sha256.Sum256([]byte(state))
+	var result AccountOrganization
+	err := s.tx.DB().QueryRowContext(ctx, `SELECT t.id,t.slug,t.name FROM sign_in_transactions sign
+		JOIN tenants t ON t.id=sign.tenant_id WHERE sign.state_digest=$1 AND sign.expires_at>statement_timestamp()`,
+		digest[:]).Scan(&result.TenantID, &result.Slug, &result.Name)
+	if errors.Is(err, sql.ErrNoRows) {
+		return AccountOrganization{}, invalidSignInTicket()
+	}
+	return result, err
+}
+
+func (s *Service) IssueSignInTicket(ctx context.Context, accountToken, state string) (string, AccountOrganization, error) {
+	org, err := s.SignInOrganization(ctx, state)
+	if err != nil {
+		return "", AccountOrganization{}, err
+	}
+	account, err := s.ResolveAccountSession(ctx, accountToken)
+	if err != nil {
+		return "", AccountOrganization{}, err
+	}
+	userID, err := uuid.Parse(account.UserID)
+	if err != nil {
+		return "", AccountOrganization{}, err
+	}
+	ticket := newOpaqueCredential(signInTicketPrefix)
+	key := sha256.Sum256([]byte(ticket))
+	stateDigest := sha256.Sum256([]byte(state))
+	accountDigest := sha256.Sum256([]byte(accountToken))
+	err = s.tx.ReadWrite(ctx, func(tx *sql.Tx) error {
+		if err := lockTenantDirectory(ctx, tx, org.TenantID, false); err != nil {
+			return err
+		}
+		id, err := lockMemberForAccount(ctx, tx, org.TenantID, userID)
+		if err != nil {
+			return err
+		}
+		if id == "" {
+			return invalidSignInTicket()
+		}
+		if err := requireActiveUserAccount(ctx, tx, userID); err != nil {
+			return hideSignInAuthorityError(err)
+		}
+		if _, err := scanAccountSession(tx.QueryRowContext(ctx, resolvedAccountSessionSQL+` FOR SHARE OF s`, accountDigest[:])); err != nil {
+			return hideSignInAuthorityError(err)
+		}
+		var liveState []byte
+		err = tx.QueryRowContext(ctx, `SELECT state_digest FROM sign_in_transactions
+			WHERE (state_digest,tenant_id)=($1,$2) AND expires_at>=statement_timestamp()+interval '60 seconds'
+			FOR UPDATE`, stateDigest[:], org.TenantID).Scan(&liveState)
+		if errors.Is(err, sql.ErrNoRows) {
+			return invalidSignInTicket()
+		}
+		if err != nil {
+			return err
+		}
+		result, err := tx.ExecContext(ctx, `INSERT INTO sign_in_tickets (digest,state_digest,account_session_digest,issued_at,expires_at)
+			VALUES ($1,$2,$3,statement_timestamp(),statement_timestamp()+interval '60 seconds')
+			ON CONFLICT (state_digest) DO NOTHING`, key[:], stateDigest[:], accountDigest[:])
+		if err != nil {
+			return err
+		}
+		count, err := result.RowsAffected()
+		if err == nil && count != 1 {
+			return invalidSignInTicket()
+		}
+		return err
+	})
+	if err != nil {
+		return "", AccountOrganization{}, err
+	}
+	return ticket, org, nil
+}
+
+func (s *Service) RedeemSignInTicket(ctx context.Context, tenantID, state, ticket, browserToken string) (MemberSessionCredential, error) {
+	if tenantID == "" || !validOpaqueCredential(state, signInStatePrefix) ||
+		!validOpaqueCredential(ticket, signInTicketPrefix) || !validOpaqueCredential(browserToken, signInBrowserPrefix) {
+		return MemberSessionCredential{}, invalidSignInTicket()
+	}
+	key := sha256.Sum256([]byte(ticket))
+	stateDigest := sha256.Sum256([]byte(state))
+	browser := sha256.Sum256([]byte(browserToken))
+	var userID uuid.UUID
+	var accountDigest []byte
+	err := s.tx.DB().QueryRowContext(ctx, `SELECT a.user_id,a.digest
+		FROM sign_in_transactions sign JOIN sign_in_tickets ticket ON ticket.state_digest=sign.state_digest
+		JOIN account_sessions a ON a.digest=ticket.account_session_digest
+		WHERE (ticket.digest,sign.state_digest,sign.browser_digest,sign.tenant_id)=($1,$2,$3,$4)
+		AND ticket.expires_at>statement_timestamp() AND sign.expires_at>statement_timestamp()
+		AND a.revoked_at IS NULL AND a.expires_at>statement_timestamp()`, key[:], stateDigest[:], browser[:], tenantID).
+		Scan(&userID, &accountDigest)
+	if errors.Is(err, sql.ErrNoRows) {
+		return MemberSessionCredential{}, invalidSignInTicket()
 	}
 	if err != nil {
-		return MemberLoginAttempt{}, err
+		return MemberSessionCredential{}, err
 	}
-	attempt.ExpiresAt = attempt.ExpiresAt.UTC()
-	return attempt, nil
+	var result MemberSessionCredential
+	err = s.tx.ReadWrite(ctx, func(tx *sql.Tx) error {
+		if err := lockTenantDirectory(ctx, tx, tenantID, false); err != nil {
+			return err
+		}
+		memberID, err := lockMemberForAccount(ctx, tx, tenantID, userID)
+		if err != nil {
+			return err
+		}
+		if memberID == "" {
+			return invalidSignInTicket()
+		}
+		if err := requireActiveUserAccount(ctx, tx, userID); err != nil {
+			return hideSignInAuthorityError(err)
+		}
+		account, err := scanAccountSession(tx.QueryRowContext(ctx, resolvedAccountSessionSQL+` FOR SHARE OF s`, accountDigest))
+		if err != nil {
+			return hideSignInAuthorityError(err)
+		}
+		// Delete the state and its dependent ticket atomically. Comparing
+		// all original coordinates again also serializes parallel exchanges.
+		var consumed []byte
+		err = tx.QueryRowContext(ctx, `DELETE FROM sign_in_transactions sign WHERE
+			(sign.state_digest,sign.browser_digest,sign.tenant_id)=($2,$3,$4)
+			AND sign.expires_at>statement_timestamp() AND EXISTS (
+				SELECT 1 FROM sign_in_tickets ticket WHERE
+				(ticket.digest,ticket.state_digest,ticket.account_session_digest)=($1,$2,$5)
+				AND ticket.expires_at>statement_timestamp()
+			) RETURNING sign.state_digest`, key[:], stateDigest[:], browser[:], tenantID, accountDigest).Scan(&consumed)
+		if errors.Is(err, sql.ErrNoRows) {
+			return invalidSignInTicket()
+		}
+		if err != nil {
+			return err
+		}
+		result, err = issueMemberSession(ctx, tx, tenantID, memberID, userID, account.method,
+			&memberSessionOrigin{accountDigest, account.AuthenticatedAt, account.ExpiresAt})
+		return err
+	})
+	return result, err
 }
 
-// CleanupExpiredMemberSessions runs independently of OIDC and password logins.
+// CleanupExpiredMemberSessions keeps a bound on each pass of the existing
+// worker and removes child records before their referenced account sessions.
 func (s *Service) CleanupExpiredMemberSessions(ctx context.Context) (int64, error) {
 	db := s.tx.DB()
 	if db == nil {
 		return 0, platformdb.ErrNilDB
 	}
-	result, err := db.ExecContext(ctx, `WITH expired AS (
-		SELECT digest FROM member_sessions WHERE expires_at <= statement_timestamp()
-		ORDER BY expires_at, digest LIMIT 500 FOR UPDATE SKIP LOCKED
-	)
-	DELETE FROM member_sessions USING expired WHERE member_sessions.digest = expired.digest`)
+	member, err := db.ExecContext(ctx, `WITH expired AS (
+		SELECT digest FROM member_sessions WHERE expires_at<=statement_timestamp()
+		ORDER BY expires_at,digest LIMIT 500 FOR UPDATE SKIP LOCKED
+	) DELETE FROM member_sessions USING expired WHERE member_sessions.digest=expired.digest`)
 	if err != nil {
 		return 0, err
 	}
-	return result.RowsAffected()
-}
-
-func (s *Service) ConsumeMemberLogin(ctx context.Context, state, browser string) (MemberLoginChallenge, error) {
-	if !validOpaqueCredential(state, memberLoginStatePrefix) || !validOpaqueCredential(browser, memberLoginBrowserPrefix) {
-		return MemberLoginChallenge{}, invalidMemberLogin()
+	transactions, err := db.ExecContext(ctx, `WITH expired AS (
+		SELECT sign.state_digest FROM sign_in_transactions sign WHERE sign.expires_at<=statement_timestamp()
+		OR EXISTS (SELECT 1 FROM sign_in_tickets t WHERE t.state_digest=sign.state_digest
+			AND t.expires_at<=statement_timestamp())
+		ORDER BY sign.expires_at,sign.state_digest LIMIT 500 FOR UPDATE OF sign SKIP LOCKED
+	) DELETE FROM sign_in_transactions sign USING expired WHERE sign.state_digest=expired.state_digest`)
+	if err != nil {
+		return 0, err
 	}
-	stateDigest := sha256.Sum256([]byte(state))
-	browserDigest := sha256.Sum256([]byte(browser))
-	db := s.tx.DB()
-	if db == nil {
-		return MemberLoginChallenge{}, platformdb.ErrNilDB
+	accounts, err := db.ExecContext(ctx, `WITH expired AS (
+		SELECT a.digest FROM account_sessions a WHERE a.expires_at<=statement_timestamp()
+		AND NOT EXISTS (SELECT 1 FROM member_sessions m WHERE m.account_session_digest=a.digest)
+		AND NOT EXISTS (SELECT 1 FROM sign_in_tickets t WHERE t.account_session_digest=a.digest)
+		ORDER BY a.expires_at,a.digest LIMIT 500 FOR UPDATE OF a SKIP LOCKED
+	) DELETE FROM account_sessions a USING expired WHERE a.digest=expired.digest`)
+	if err != nil {
+		return 0, err
 	}
-	var challenge MemberLoginChallenge
-	err := db.QueryRowContext(ctx, `DELETE FROM member_login_attempts WHERE state_digest = $1 AND browser_digest = $2
-		AND expires_at > statement_timestamp() RETURNING tenant_id, issuer, nonce, pkce_verifier`, stateDigest[:], browserDigest[:]).
-		Scan(&challenge.TenantID, &challenge.Issuer, &challenge.Nonce, &challenge.PKCEVerifier)
-	if errors.Is(err, sql.ErrNoRows) {
-		return MemberLoginChallenge{}, invalidMemberLogin()
+	n, err := member.RowsAffected()
+	if err != nil {
+		return 0, err
 	}
-	return challenge, err
+	txCount, err := transactions.RowsAffected()
+	if err != nil {
+		return 0, err
+	}
+	acctCount, err := accounts.RowsAffected()
+	return n + txCount + acctCount, err
 }

@@ -34,7 +34,7 @@ func testSubscriptionActor(t *testing.T, actor testworld.Actor) openplatform.Eve
 func issueReviewSubscriber(t *testing.T, platform *openplatform.Service, credential openplatform.ApplicationInstallationCredential, scopes []string) testworld.Actor {
 	t.Helper()
 	ctx := t.Context()
-	token, err := platform.IssueApplicationToken(ctx, credential.ClientID, credential.ClientSecret, scopes)
+	token, err := platform.IssueApplicationToken(ctx, credential.Installation.TenantID, credential.ClientID, credential.ClientSecret, scopes)
 	must(t, err)
 	bearer, err := platform.ResolveApplicationToken(ctx, token.AccessToken)
 	must(t, err)
