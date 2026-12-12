@@ -151,11 +151,11 @@ func TestAgentTokenFileRoutes(t *testing.T) {
 
 func TestAgentMCPWriteArguments(t *testing.T) {
 	for _, params := range []string{
-		`{"name":"comment_add","arguments":{"body":"draft","idempotencyKey":"append"}}`,
-		`{"name":"record_patch","arguments":{"values":{"note":"draft","tags":["a","b"]},"workItemRevision":"r","idempotencyKey":"edit"}}`,
-		`{"name":"record_transition","arguments":{"to":"pending","workItemRevision":"r","idempotencyKey":"move"}}`,
-		`{"name":"record_transition","arguments":{"to":"pending","form":{"review":"ready"},"workItemRevision":"r","idempotencyKey":"move"}}`,
-		`{"name":"ask_human","arguments":{"question":"ok?","idempotencyKey":"ask"}}`,
+		`{"name":"comment_add","arguments":{"body":"draft","operationId":"append"}}`,
+		`{"name":"record_patch","arguments":{"values":{"note":"draft","tags":["a","b"]},"workItemRevision":"r","operationId":"edit"}}`,
+		`{"name":"record_transition","arguments":{"to":"pending","workItemRevision":"r","operationId":"move"}}`,
+		`{"name":"record_transition","arguments":{"to":"pending","form":{"review":"ready"},"workItemRevision":"r","operationId":"move"}}`,
+		`{"name":"ask_human","arguments":{"question":"ok?","operationId":"ask"}}`,
 	} {
 		req := mcpRequest{Params: []byte(params)}
 		if _, ok := req.toolCall(); !ok {
@@ -163,10 +163,10 @@ func TestAgentMCPWriteArguments(t *testing.T) {
 		}
 	}
 	for _, params := range []string{
-		`{"name":"comment_add","arguments":{"body":"x","idempotencyKey":"k","projectId":"other"}}`,
-		`{"name":"record_patch","arguments":{"values":{"state":"x","state":"y"},"workItemRevision":"r","idempotencyKey":"k"}}`,
-		`{"name":"record_transition","arguments":{"to":"x","form":{"state":{"k":1,"k":2}},"workItemRevision":"r","idempotencyKey":"k"}}`,
-		`{"name":"record_transition","arguments":{"to":"x","form":{},"IdempotencyKey":"k","workItemRevision":"r"}}`,
+		`{"name":"comment_add","arguments":{"body":"x","operationId":"k","projectId":"other"}}`,
+		`{"name":"record_patch","arguments":{"values":{"state":"x","state":"y"},"workItemRevision":"r","operationId":"k"}}`,
+		`{"name":"record_transition","arguments":{"to":"x","form":{"state":{"k":1,"k":2}},"workItemRevision":"r","operationId":"k"}}`,
+		`{"name":"record_transition","arguments":{"to":"x","form":{},"OperationId":"k","workItemRevision":"r"}}`,
 		`{"name":"record_transition","arguments":{"to":"x","form":{},"workItemRevision":"r"}}`,
 	} {
 		req := mcpRequest{Params: []byte(params)}
