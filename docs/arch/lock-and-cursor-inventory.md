@@ -36,9 +36,9 @@
 | [internal/domain/agent/run_events.go:140](../../internal/domain/agent/run_events.go#L140) | `withdraw` | `FOR UPDATE OF a` |
 | [internal/domain/agent/run_events.go:149](../../internal/domain/agent/run_events.go#L149) | `withdraw` | `FOR UPDATE OF a` |
 | [internal/domain/agent/runtime.go:152](../../internal/domain/agent/runtime.go#L152) | `lockRuntime` | `FOR UPDATE` |
-| [internal/domain/agent/service.go:97](../../internal/domain/agent/service.go#L97) | `requireAdmin` | `FOR SHARE` |
-| [internal/domain/agent/service.go:105](../../internal/domain/agent/service.go#L105) | `requireAdmin` | `FOR SHARE` |
-| [internal/domain/agent/service.go:162](../../internal/domain/agent/service.go#L162) | `write` | `pg_advisory_xact_lock($1)` |
+| [internal/domain/agent/service.go:98](../../internal/domain/agent/service.go#L98) | `requireAdmin` | `FOR SHARE` |
+| [internal/domain/agent/service.go:106](../../internal/domain/agent/service.go#L106) | `requireAdmin` | `FOR SHARE` |
+| [internal/domain/agent/service.go:163](../../internal/domain/agent/service.go#L163) | `write` | `pg_advisory_xact_lock($1)` |
 | [internal/domain/automation/record_projections.go:42](../../internal/domain/automation/record_projections.go#L42) | `RefreshPlanNodeDatesTx` | `FOR NO KEY UPDATE` |
 | [internal/domain/automation/worker.go:67](../../internal/domain/automation/worker.go#L67) | `automationProjectCandidateSQL` | `FOR SHARE OF p SKIP LOCKED` |
 | [internal/domain/automation/worker.go:164](../../internal/domain/automation/worker.go#L164) | `runAutomationEventProject` | `FOR UPDATE OF p SKIP LOCKED` |

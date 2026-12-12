@@ -344,6 +344,7 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 	})
 	bindings := []authorizationHTTPBinding{
 		raw(http.MethodGet, "/healthz", authz.CredentialAnonymous, svc.health),
+		raw(http.MethodGet, agentMCPPath, authz.CredentialAnonymous, rejectMCPStream),
 		raw(http.MethodGet, "/open/v1/openapi.yaml", authz.CredentialAnonymous, serveOpenAPI),
 		{entry: oauthEntry, handler: oauthHandler},
 	}

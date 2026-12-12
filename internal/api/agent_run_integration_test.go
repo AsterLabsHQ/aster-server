@@ -31,7 +31,7 @@ func provisionRunAgent(t *testing.T, world authzWorkItemWorld) (identity.TenantM
 	cmd.IdempotencyKey = "publish"
 	authzWorldResult(agents.Publish(ctx, cmd, member.ID, agent.ConfigInput{
 		Enabled: true, RuntimeID: runtime.ID, Model: "local", Profile: "storyboard",
-		Instructions: "Private configuration.", MCP: agent.MCPConfig{Tools: []string{"record_read", "ask_human"}},
+		Instructions: "Private configuration.", MCP: agent.MCPConfig{Tools: []string{"record_read", "record_search", "comment_read", "ask_human"}},
 	})).require(t)
 	return member, runtime
 }

@@ -148,7 +148,7 @@ func (c ConfigContent) digest() ([]byte, error) {
 			return nil, errs.Invalid("invalid_agent_config", "平台工具重复或顺序无效")
 		}
 		switch name {
-		case "record_read", "record_search", "comment_add", "record_patch", "record_transition", "ask_human":
+		case "record_read", "record_search", "comment_read", "comment_add", "record_patch", "record_transition", "ask_human":
 		default:
 			return nil, errs.Invalid("invalid_agent_config", "不支持此平台工具")
 		}

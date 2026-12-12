@@ -28,6 +28,7 @@ type Service struct {
 	leases        *jobs.Store
 	notifications notificationkit.Writer
 	policy        RuntimePolicy
+	reader        ToolReader
 }
 
 func NewService(tx *platformdb.TxManager) *Service {

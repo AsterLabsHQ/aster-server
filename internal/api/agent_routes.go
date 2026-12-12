@@ -43,6 +43,7 @@ func (s service) agentRoutes() []authorizationHTTPBinding {
 	}
 	return []authorizationHTTPBinding{
 		s.startAgentRunRoute(),
+		s.agentMCPRoute(),
 		s.runAction(agentQuestionsPath, "ask", authz.CredentialAgentRun, "question"),
 		s.runAction(agentQuestionsPath+"/{seq}:answer", "answer", authz.MemberCredentials, "expectedRevision", "answer"),
 		s.runAction(agentRunPath+":cancel", "cancel", authz.MemberCredentials, "expectedRevision"),

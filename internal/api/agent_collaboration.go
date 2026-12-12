@@ -15,7 +15,8 @@ import (
 const agentQuestionsPath = agentRunPath + "/questions"
 
 func allowsRunBearer(entry authz.HTTPEntry) bool {
-	return entry.Method == http.MethodPost && entry.Path == agentQuestionsPath && entry.Credentials == authz.CredentialAgentRun
+	return entry.Method == http.MethodPost && entry.Credentials == authz.CredentialAgentRun &&
+		(entry.Path == agentQuestionsPath || entry.Path == agentMCPPath)
 }
 
 // Guard all bindings, including public, session and credential-exchange routes
@@ -57,7 +58,7 @@ func (s service) runAction(path, action string, credentials authz.CredentialSet,
 			return writeError(ctx, 400, "invalid_idempotency_key", "supply one Idempotency-Key")
 		}
 		project, run := ctx.Vars().Get("projectId"), ctx.Vars().Get("runId")
-		if allowsRunBearer(entry) {
+		if entry.Path == agentQuestionsPath {
 			if subject.ProjectID() != project || subject.RunID() != run {
 				return writeError(ctx, 404, "agent_run_not_found", "run not found")
 			}

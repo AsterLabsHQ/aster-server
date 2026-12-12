@@ -1267,6 +1267,82 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '409': { $ref: '#/components/responses/Error' }
         default: { $ref: '#/components/responses/Error' }
+  /mcp:
+    get:
+      operationId: rejectAgentMCPStream
+      tags: [Agent Runs]
+      security: []
+      responses:
+        '405':
+          description: No SSE stream is available. Use POST for JSON responses.
+        '401':
+          description: Run credentials are only accepted on the POST method.
+    post:
+      operationId: callAgentMCP
+      tags: [Agent Runs]
+      security: [{ agentRunAuth: [] }]
+      description: |
+        Stateless MCP 2025-11-25 over HTTPS. Send one JSON-RPC 2.0 message.
+        Clients advertise application/json and text/event-stream. This endpoint returns
+        JSON only and does not issue sessions. A supplied Origin must match the tenant.
+        The run fixes the project. Tools/list advertises enabled tools only.
+        Each tools/call rechecks the attempt and the current visibility of both participants.
+        Use record_read(recordId, fields?) for a record with a scoped workItemRevision,
+        record_search(query, cursor?, limit?) for records and comment_read(recordId, cursor?, limit?)
+        for comments. At most 50 fields or 200 query characters are accepted.
+        Page size defaults to 20 and cannot exceed 50. Resume with nextCursor when present.
+        A revoked attempt must stop immediately.
+      parameters:
+        - in: header
+          name: MCP-Protocol-Version
+          description: Required after initialize.
+          schema: { type: string, const: '2025-11-25' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [jsonrpc, method]
+              properties:
+                jsonrpc: { type: string, const: '2.0' }
+                id: { type: [integer, string], description: Omit only for notifications/initialized. }
+                method: { type: string, enum: [initialize, notifications/initialized, ping, tools/list, tools/call] }
+                params: { type: object, description: For tools/call supply name and arguments matching the advertised inputSchema. }
+            example:
+              jsonrpc: '2.0'
+              id: 1
+              method: tools/call
+              params:
+                name: record_search
+                arguments: { query: storyboard, limit: 5 }
+      responses:
+        '200':
+          description: JSON-RPC result or error. Tool results include text, structuredContent and isError. Failed tools expose a stable code only.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [jsonrpc, id]
+                properties:
+                  jsonrpc: { type: string, const: '2.0' }
+                  id: { type: [integer, string, 'null'] }
+                  result: { type: object }
+                  error:
+                    type: object
+                    required: [code, message]
+                    properties:
+                      code: { type: integer }
+                      message: { type: string }
+                oneOf:
+                  - required: [result]
+                  - required: [error]
+        '202': { description: Initialization notification accepted. }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
   /open/v1/projects/{projectId}/agent-runs/{runId}/questions:
     post:
       operationId: askAgentRunQuestion
@@ -12552,7 +12628,7 @@ components:
     agentRunAuth:
       type: http
       scheme: bearer
-      description: HTTPS only. A short-lived R credential is valid only for POST on its own run's questions path. Do not send cookies or other credentials.
+      description: HTTPS only. A short-lived R credential is accepted only on POST /mcp and POST on its own run's questions path. Do not send cookies or other credentials.
     agentRuntimeAuth:
       type: http
       scheme: bearer
@@ -13339,7 +13415,7 @@ components:
           type: array
           uniqueItems: true
           description: An allowlist that can only narrow permissions.
-          items: { type: string, enum: [record_read, record_search, comment_add, record_patch, record_transition, ask_human] }
+          items: { type: string, enum: [record_read, record_search, comment_read, comment_add, record_patch, record_transition, ask_human] }
     AgentConfigInput:
       type: object
       description: Text skills and instructions only. Do not include credentials, scripts, URLs or launch arguments. Skill IDs must be unique. Omitted limits default to one simultaneous run and 86400 seconds.
