@@ -21,12 +21,19 @@ func deterministicBenchToken(prefix, label string) string {
 	return prefix + base64.RawURLEncoding.EncodeToString(sum[:])
 }
 
-var (
-	// Deterministic HTTP tokens seeded for benchmark HTTP control scenarios (valid 32-byte opaque credentials).
-	BenchAdminToken            = deterministicBenchToken(identity.MemberAccessTokenPrefix, "admin")
-	BenchRestrictedMemberToken = deterministicBenchToken(identity.MemberAccessTokenPrefix, "restricted-member")
-	BenchAppAccessToken        = deterministicBenchToken(openplatform.ApplicationTokenPrefix, "app")
-)
+// Derive opaque benchmark credentials from the same tenant key used for
+// addressing. Project and member IDs intentionally repeat across tenants.
+func (m Manifest) AdminToken() string {
+	return deterministicBenchToken(identity.MemberAccessTokenPrefix, m.TenantID+":admin")
+}
+
+func (m Manifest) RestrictedMemberToken() string {
+	return deterministicBenchToken(identity.MemberAccessTokenPrefix, m.TenantID+":restricted-member")
+}
+
+func (m Manifest) AppToken() string {
+	return deterministicBenchToken(openplatform.ApplicationTokenPrefix, m.TenantID+":app")
+}
 
 // Manifest holds the discovered identities and target IDs inside a seeded benchmark database.
 type Manifest struct {
@@ -43,6 +50,7 @@ type Manifest struct {
 	PlanRootRecordID     string
 	DetailRecordID       string
 	PanoramaViewID       string
+	PanoramaSourceCount  int
 	PanoramaChartIDs     []string
 	ProjectViewID        string
 	ProjectViewChartIDs  []string
@@ -55,37 +63,102 @@ type Manifest struct {
 	MemberIDs            []string
 }
 
-// LoadManifest inspects a seeded benchmark database and returns the deterministic benchmark targets.
-func LoadManifest(ctx context.Context, db *sql.DB) (Manifest, error) {
-	var m Manifest
-	if err := db.QueryRowContext(ctx, `SELECT id, slug FROM tenants ORDER BY id LIMIT 1`).Scan(&m.TenantID, &m.TenantSlug); err != nil {
-		return Manifest{}, fmt.Errorf("load bench tenant: %w", err)
+// LoadManifest resolves one organization. A shared fixture requires an
+// explicit slug because project and member IDs are tenant-local.
+func LoadManifest(ctx context.Context, db *sql.DB, slug string) (Manifest, error) {
+	tenants, err := benchmarkTenants(ctx, db)
+	if err != nil {
+		return Manifest{}, err
 	}
-	// Slug format: bench-<scale>-s<seed>
-	parts := strings.Split(m.TenantSlug, "-")
-	if len(parts) >= 3 && parts[0] == "bench" {
-		m.ScaleName = strings.ToUpper(parts[1])
-		if seedText, ok := strings.CutPrefix(parts[2], "s"); ok {
-			if parsed, err := strconv.ParseInt(seedText, 10, 64); err == nil {
-				m.Seed = parsed
-			}
+	if slug == "" && len(tenants) != 1 {
+		return Manifest{}, fmt.Errorf("expected one benchmark tenant, found %d; select a tenant with --tenant=SLUG", len(tenants))
+	}
+	for _, tenant := range tenants {
+		if slug == "" || tenant.TenantSlug == slug {
+			return loadTenantManifest(ctx, db, tenant)
 		}
 	}
+	return Manifest{}, fmt.Errorf("unknown benchmark tenant %q", slug)
+}
 
+// LoadManifests discovers all tenants in seed order, with the hot tenant first.
+func LoadManifests(ctx context.Context, db *sql.DB) ([]Manifest, error) {
+	manifests, err := benchmarkTenants(ctx, db)
+	if err != nil {
+		return nil, err
+	}
+	for i, m := range manifests {
+		manifests[i], err = loadTenantManifest(ctx, db, m)
+		if err != nil {
+			return nil, fmt.Errorf("load benchmark tenant %s: %w", m.TenantSlug, err)
+		}
+	}
+	return manifests, nil
+}
+
+func tenantSlug(scale string, seed int64, index, count int) string {
+	slug := fmt.Sprintf("bench-%s-s%d", strings.ToLower(scale), seed)
+	if count > 1 {
+		slug += fmt.Sprintf("-t%02d", index+1)
+	}
+	return slug
+}
+
+func benchmarkTenants(ctx context.Context, db *sql.DB) ([]Manifest, error) {
+	rows, err := db.QueryContext(ctx, `SELECT id, slug FROM tenants ORDER BY slug COLLATE "C"`)
+	if err != nil {
+		return nil, err
+	}
+	manifests, err := platformdb.ScanRows(rows, func(row platformdb.RowScanner) (Manifest, error) {
+		var m Manifest
+		err := row.Scan(&m.TenantID, &m.TenantSlug)
+		return m, err
+	})
+	if err != nil {
+		return nil, err
+	}
+	if len(manifests) == 0 {
+		return nil, fmt.Errorf("benchmark database contains no tenants")
+	}
+	// Slug format: bench-<scale>-s<signed seed>[-t<ordinal>]. Reject
+	// interrupted M10 seeds before starting a partial benchmark.
+	label, _ := strings.CutPrefix(manifests[0].TenantSlug, "bench-")
+	scale, suffix, _ := strings.Cut(label, "-s")
+	seedText, _, _ := strings.Cut(suffix, "-t")
+	seed, err := strconv.ParseInt(seedText, 10, 64)
+	if scale == "" || err != nil {
+		return nil, fmt.Errorf("invalid benchmark slug %q", manifests[0].TenantSlug)
+	}
+	if spec, err := ParseScale(scale); err == nil && len(manifests) != spec.Tenants {
+		return nil, fmt.Errorf("benchmark %s requires %d tenants, found %d", spec.Name, spec.Tenants, len(manifests))
+	}
+	for i := range manifests {
+		m := &manifests[i]
+		if m.TenantSlug != tenantSlug(scale, seed, i, len(manifests)) {
+			return nil, fmt.Errorf("unexpected benchmark tenant %q at position %d", m.TenantSlug, i+1)
+		}
+		m.ScaleName, m.Seed = strings.ToUpper(scale), seed
+	}
+	return manifests, nil
+}
+
+func scanManifestIDs(rows *sql.Rows) ([]string, error) {
+	return platformdb.ScanRows(rows, func(row platformdb.RowScanner) (string, error) {
+		var id string
+		err := row.Scan(&id)
+		return id, err
+	})
+}
+
+func loadTenantManifest(ctx context.Context, db *sql.DB, m Manifest) (Manifest, error) {
 	// Members: deterministic order by id (mem-00000 = admin, mem-00001 = restricted member).
 	rows, err := db.QueryContext(ctx, `SELECT id FROM tenant_members WHERE tenant_id = $1 ORDER BY id`, m.TenantID)
 	if err != nil {
 		return Manifest{}, fmt.Errorf("load bench members: %w", err)
 	}
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			rows.Close()
-			return Manifest{}, err
-		}
-		m.MemberIDs = append(m.MemberIDs, id)
+	if m.MemberIDs, err = scanManifestIDs(rows); err != nil {
+		return Manifest{}, err
 	}
-	rows.Close()
 	if len(m.MemberIDs) < 2 {
 		return Manifest{}, fmt.Errorf("bench database needs at least 2 members, found %d", len(m.MemberIDs))
 	}
@@ -101,7 +174,7 @@ func LoadManifest(ctx context.Context, db *sql.DB) (Manifest, error) {
 	m.RestrictedMember = workitemkit.Actor{Subject: restricted}
 
 	platform := openplatform.NewService(platformdb.NewTxManager(db))
-	bearer, err := platform.ResolveApplicationToken(ctx, BenchAppAccessToken)
+	bearer, err := platform.ResolveApplicationToken(ctx, m.AppToken())
 	if err != nil {
 		return Manifest{}, fmt.Errorf("resolve bench application token: %w", err)
 	}
@@ -115,30 +188,18 @@ func LoadManifest(ctx context.Context, db *sql.DB) (Manifest, error) {
 	if err != nil {
 		return Manifest{}, err
 	}
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			rows.Close()
-			return Manifest{}, err
-		}
-		m.SpaceIDs = append(m.SpaceIDs, id)
+	if m.SpaceIDs, err = scanManifestIDs(rows); err != nil {
+		return Manifest{}, err
 	}
-	rows.Close()
 
 	// Projects
 	rows, err = db.QueryContext(ctx, `SELECT id FROM projects WHERE tenant_id = $1 AND deleted_at IS NULL ORDER BY id`, m.TenantID)
 	if err != nil {
 		return Manifest{}, err
 	}
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			rows.Close()
-			return Manifest{}, err
-		}
-		m.ProjectIDs = append(m.ProjectIDs, id)
+	if m.ProjectIDs, err = scanManifestIDs(rows); err != nil {
+		return Manifest{}, err
 	}
-	rows.Close()
 	if len(m.ProjectIDs) == 0 {
 		return Manifest{}, fmt.Errorf("no projects found in bench database")
 	}
@@ -157,8 +218,8 @@ func LoadManifest(ctx context.Context, db *sql.DB) (Manifest, error) {
 	}
 
 	// Panorama view and charts
-	if err := db.QueryRowContext(ctx, `SELECT id FROM panorama_views
-		WHERE tenant_id = $1 AND deleted_at IS NULL ORDER BY id LIMIT 1`, m.TenantID).Scan(&m.PanoramaViewID); err != nil {
+	if err := db.QueryRowContext(ctx, `SELECT id, jsonb_array_length(settings->'sources') FROM panorama_views
+		WHERE tenant_id = $1 AND deleted_at IS NULL ORDER BY id LIMIT 1`, m.TenantID).Scan(&m.PanoramaViewID, &m.PanoramaSourceCount); err != nil {
 		return Manifest{}, fmt.Errorf("load panorama view: %w", err)
 	}
 	rows, err = db.QueryContext(ctx, `SELECT id::text FROM metric_charts
@@ -167,15 +228,9 @@ func LoadManifest(ctx context.Context, db *sql.DB) (Manifest, error) {
 	if err != nil {
 		return Manifest{}, err
 	}
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			rows.Close()
-			return Manifest{}, err
-		}
-		m.PanoramaChartIDs = append(m.PanoramaChartIDs, id)
+	if m.PanoramaChartIDs, err = scanManifestIDs(rows); err != nil {
+		return Manifest{}, err
 	}
-	rows.Close()
 
 	// Project view and charts
 	if err := db.QueryRowContext(ctx, `SELECT id FROM project_views
@@ -202,15 +257,9 @@ func LoadManifest(ctx context.Context, db *sql.DB) (Manifest, error) {
 	if err != nil {
 		return Manifest{}, err
 	}
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			rows.Close()
-			return Manifest{}, err
-		}
-		m.ProjectViewChartIDs = append(m.ProjectViewChartIDs, id)
+	if m.ProjectViewChartIDs, err = scanManifestIDs(rows); err != nil {
+		return Manifest{}, err
 	}
-	rows.Close()
 
 	// Metric board and 10 charts
 	if err := db.QueryRowContext(ctx, `SELECT id::text FROM metric_boards
@@ -224,15 +273,9 @@ func LoadManifest(ctx context.Context, db *sql.DB) (Manifest, error) {
 	if err != nil {
 		return Manifest{}, err
 	}
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			rows.Close()
-			return Manifest{}, err
-		}
-		m.MetricBoardChartIDs = append(m.MetricBoardChartIDs, id)
+	if m.MetricBoardChartIDs, err = scanManifestIDs(rows); err != nil {
+		return Manifest{}, err
 	}
-	rows.Close()
 
 	// Automation-enabled projects
 	rows, err = db.QueryContext(ctx, `SELECT DISTINCT project_id FROM automation_rules
@@ -240,15 +283,9 @@ func LoadManifest(ctx context.Context, db *sql.DB) (Manifest, error) {
 	if err != nil {
 		return Manifest{}, err
 	}
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			rows.Close()
-			return Manifest{}, err
-		}
-		m.AutomationProjectIDs = append(m.AutomationProjectIDs, id)
+	if m.AutomationProjectIDs, err = scanManifestIDs(rows); err != nil {
+		return Manifest{}, err
 	}
-	rows.Close()
 
 	return m, nil
 }

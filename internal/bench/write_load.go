@@ -30,6 +30,7 @@ const WriteTargetP95Ms = 300.0
 
 // WriteBenchOptions configures `ones bench-write`.
 type WriteBenchOptions struct {
+	TenantSlug        string        // required for shared fixtures
 	Scenarios         []string      // "single_project_50w", "multi_project_200w", or empty for both
 	Duration          time.Duration // default 60s
 	DrainTimeout      time.Duration // default 120s
@@ -101,6 +102,7 @@ type WriteScenarioResult struct {
 	Operations        []OpLatencyStats     `json:"operations"`
 	Reconciliation    ReconciliationResult `json:"reconciliation"`
 	TopLockWaits      []LockWaitEntry      `json:"topLockWaits,omitempty"`
+	LockSampleScope   string               `json:"lockSampleScope"`
 	LockSampleTicks   int                  `json:"lockSampleTicks"`
 	Passed            bool                 `json:"passed"`
 }
@@ -111,6 +113,8 @@ type WriteBenchReport struct {
 	GitCommit       string                `json:"gitCommit"`
 	Scale           string                `json:"scale"`
 	Seed            int64                 `json:"seed"`
+	TenantID        string                `json:"tenantId"`
+	TenantSlug      string                `json:"tenantSlug"`
 	DurationSeconds float64               `json:"durationSeconds"`
 	Machine         MachineInfo           `json:"machine"`
 	Scenarios       []WriteScenarioResult `json:"scenarios"`
@@ -207,7 +211,7 @@ func runWriteBenchOnDB(ctx context.Context, db *sql.DB, opts WriteBenchOptions) 
 		opts.MultiProjectCount = 50
 	}
 
-	manifest, err := LoadManifest(ctx, db)
+	manifest, err := LoadManifest(ctx, db, opts.TenantSlug)
 	if err != nil {
 		return WriteBenchReport{}, fmt.Errorf("load bench manifest: %w", err)
 	}
@@ -286,6 +290,8 @@ func runWriteBenchOnDB(ctx context.Context, db *sql.DB, opts WriteBenchOptions) 
 		GitCommit:       commit,
 		Scale:           manifest.ScaleName,
 		Seed:            manifest.Seed,
+		TenantID:        manifest.TenantID,
+		TenantSlug:      manifest.TenantSlug,
 		DurationSeconds: time.Since(started).Seconds(),
 		Machine:         machine,
 		Scenarios:       results,
@@ -352,12 +358,13 @@ func countPendingBacklog(ctx context.Context, db *sql.DB, tenantID string, proje
 	if err != nil {
 		return 0, 0, 0, 0, err
 	}
-	err = db.QueryRowContext(ctx, `SELECT count(*) FROM notification_channel_deliveries WHERE tenant_id = $1 AND status IN ('pending','leased')`,
+	// Include future retries. A quiet delivery worker does not imply a drained tenant.
+	err = db.QueryRowContext(ctx, `SELECT count(*) FROM notification_channel_deliveries WHERE tenant_id = $1 AND status IN ('pending','retrying','leased')`,
 		tenantID).Scan(&pendingChan)
 	if err != nil {
 		return 0, 0, 0, 0, err
 	}
-	err = db.QueryRowContext(ctx, `SELECT count(*) FROM event_webhook_deliveries WHERE tenant_id = $1 AND status IN ('pending','leased')`,
+	err = db.QueryRowContext(ctx, `SELECT count(*) FROM event_webhook_deliveries WHERE tenant_id = $1 AND status IN ('pending','retrying','leased')`,
 		tenantID).Scan(&pendingWebhook)
 	if err != nil {
 		return 0, 0, 0, 0, err
@@ -932,6 +939,7 @@ func executeWriteScenario(ctx context.Context, db *sql.DB, m Manifest, name, lab
 			Notes:                        reconNotes,
 		},
 		TopLockWaits:    topLocks,
+		LockSampleScope: "database",
 		LockSampleTicks: ticks,
 		Passed:          passed,
 	}, nil

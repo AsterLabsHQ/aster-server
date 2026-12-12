@@ -15,6 +15,7 @@ func FormatReadBenchMarkdown(r ReadBenchReport) string {
 	fmt.Fprintf(&sb, "# 读取基准报告（%s 档）\n\n", r.Scale)
 	fmt.Fprintf(&sb, "- 生成时间：`%s`\n", r.GeneratedAt.Format("2006-01-02 15:04:05 MST"))
 	fmt.Fprintf(&sb, "- Git 提交：`%s`\n", r.GitCommit)
+	fmt.Fprintf(&sb, "- 租户 `%s`，组织 Host `%s`\n", r.TenantID, r.OrganizationHost)
 	fmt.Fprintf(&sb, "- 数据规模：`%s`（`seed=%d`，总耗时 `%.2fs`）\n", r.Scale, r.Seed, r.DurationSeconds)
 	fmt.Fprintf(&sb, "- 数据库大小：`%s`\n\n", r.Machine.DatabaseSizeHuman)
 
@@ -24,10 +25,11 @@ func FormatReadBenchMarkdown(r ReadBenchReport) string {
 	fmt.Fprintf(&sb, "| CPU 核心数 | `%d` |\n", r.Machine.NumCPU)
 	fmt.Fprintf(&sb, "| Go 版本 | `%s` |\n", r.Machine.GoVersion)
 	fmt.Fprintf(&sb, "| PostgreSQL | `%s` |\n", r.Machine.PostgresVersion)
+	fmt.Fprintf(&sb, "| PostgreSQL jit | `%s` |\n", r.Machine.JIT)
 	fmt.Fprintf(&sb, "| shared_buffers / work_mem / effective_cache_size / max_connections | `%s` / `%s` / `%s` / `%s` |\n\n",
 		r.Machine.SharedBuffers, r.Machine.WorkMem, r.Machine.EffectiveCache, r.Machine.MaxConnections)
 
-	sb.WriteString("## 数据量摘要\n\n")
+	sb.WriteString("## 本租户数据量摘要\n\n")
 	sb.WriteString("| 表 | 行数 |\n|---|---:|\n")
 	for _, tbl := range []string{"tenant_members", "spaces", "projects", "records", "tasks", "task_dependencies", "record_links", "record_hierarchy_links", "record_plan_revisions", "record_comments", "audit_events", "member_notifications", "metric_charts", "automation_rules"} {
 		if n, ok := r.RowCounts[tbl]; ok {

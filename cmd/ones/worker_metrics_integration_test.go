@@ -1,0 +1,218 @@
+package main
+
+import (
+	"os"
+	"testing"
+	"time"
+
+	"ones.local/backend/internal/platform/schema"
+	"ones.local/backend/internal/platform/telemetry"
+	"ones.local/backend/internal/testworld/pgfixture"
+)
+
+func TestMain(m *testing.M) { os.Exit(pgfixture.Run(m)) }
+
+func TestWorkerBacklogOnPostgres(t *testing.T) {
+	ctx := t.Context()
+	db := pgfixture.Open(t, ctx)
+	var start time.Time
+	if err := db.QueryRowContext(ctx, "SELECT statement_timestamp()").Scan(&start); err != nil {
+		t.Fatal(err)
+	}
+	exec := func(statement string, args ...any) {
+		t.Helper()
+		if _, err := db.ExecContext(ctx, statement, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	type key struct {
+		slot         int
+		queue, state string
+	}
+	var samples map[key]telemetry.WorkerBacklogSample
+	var elapsed float64
+	read := func(tenants ...string) {
+		t.Helper()
+		began := time.Now()
+		snapshot, err := observeWorkerBacklog(ctx, db, tenants)
+		t.Logf("worker backlog snapshot (%d configured slots): %s", len(tenants), time.Since(began))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := db.QueryRowContext(ctx, "SELECT extract(epoch FROM statement_timestamp()-$1::timestamptz)::double precision", start).Scan(&elapsed); err != nil {
+			t.Fatal(err)
+		}
+		samples = map[key]telemetry.WorkerBacklogSample{}
+		for _, s := range snapshot {
+			k := key{s.TenantSlot, s.Queue, s.State}
+			if _, dup := samples[k]; dup || len(tenants) == 0 && s.TenantSlot != 0 {
+				t.Fatalf("unexpected worker series: %+v", k)
+			}
+			samples[k] = s
+		}
+	}
+	check := func(slot int, queue, state string, count int64, age float64) {
+		t.Helper()
+		k := key{slot, queue, state}
+		s, ok := samples[k]
+		// Bound the observed age by two PostgreSQL readings. No host clock or sleeps.
+		if !ok || s.Count != count || s.OldestDueAgeSeconds < age || s.OldestDueAgeSeconds > age+elapsed+0.001 ||
+			age == 0 && s.OldestDueAgeSeconds != 0 {
+			t.Fatalf("worker series %+v: got %+v, want count=%d age=%g", k, s, count, age)
+		}
+	}
+	read()
+	for _, q := range telemetry.WorkerBacklogQueues() {
+		check(0, q, "queued", 0, 0)
+	}
+
+	exec(`INSERT INTO tenants(id,name,slug) SELECT id,id,id FROM unnest(ARRAY['worker-b','worker-c','worker-idle']) AS t(id)`)
+	exec(`INSERT INTO spaces(tenant_id,id,name) SELECT id,'s','Worker' FROM tenants WHERE id IN ('worker-b','worker-c')`)
+	exec(`INSERT INTO projects(tenant_id,id,name,space_id) SELECT tenant_id,$1,'Worker','s' FROM spaces WHERE tenant_id IN ('worker-b','worker-c')`, schema.DemoProjectID)
+	exec(`INSERT INTO users(id,name) VALUES
+		('019b76da-a801-7a87-858d-5ed207400101','B'),
+		('019b76da-a801-7a87-858d-5ed207400102','C')`)
+	exec(`INSERT INTO tenant_members(tenant_id,id,user_id) VALUES
+		('worker-b','producer','019b76da-a801-7a87-858d-5ed207400101'),
+		('worker-c','producer','019b76da-a801-7a87-858d-5ed207400102')`)
+	exec(`INSERT INTO job_delivery_scopes(queue_kind,tenant_id,route_key,blocked_until)
+        VALUES ('webhook_delivery','worker-b','endpoint',statement_timestamp()+interval '1 day')`)
+
+	// The verify lease moved the polling hint into the future. Sealing is in
+	// backoff, expired uploads switch queues, and GC observes the deletion grace.
+	exec(`INSERT INTO file_quotas(tenant_id,project_id) VALUES ('demo',$1) ON CONFLICT DO NOTHING`, schema.DemoProjectID)
+	exec(`INSERT INTO file_uploads(tenant_id,project_id,id,member_id,idempotency_key,original_name,object_key,mpu_id,
+		size_bytes,sha256,sealed_parts,state,charge,created_at,expires_at,stage_due_at,job_ready_at,delete_after,released_at)
+		SELECT 'demo',$1,('019b76da-a800-7afb-8cc7-'||lpad(n::text,12,'0'))::uuid,'producer','key-'||n,'test','object-'||n,
+			CASE WHEN state='sealing' THEN 'mpu' END,1,repeat('x',32)::bytea,
+			CASE WHEN state IN ('sealing','verifying') THEN '[]'::jsonb END,state,
+			CASE WHEN state='discarded' THEN 'released' ELSE 'reserved' END,
+			$2::timestamptz-interval '2 hours',$2::timestamptz+expiry*interval '1 second',
+			$2::timestamptz+stage*interval '1 second',$2::timestamptz+ready*interval '1 second',
+			$2::timestamptz+grace*interval '1 second',CASE WHEN state='discarded' THEN $2::timestamptz END
+		FROM (VALUES
+			(1,'opening',-90,-90,3600,NULL),
+			(2,'sealing',-80,600,3600,NULL),
+			(3,'verifying',-70,600,3600,NULL),
+			(4,'opening',-900,600,-60,NULL),
+			(5,'discarding',-900,-900,-700,-50),
+			(6,'discarding',-900,-900,-700,600),
+			(7,'discarding',-900,NULL,-700,-600),
+			(8,'discarded',-900,NULL,-700,-600)
+		) f(n,state,stage,ready,expiry,grace)`, schema.DemoProjectID, start)
+	exec(`INSERT INTO background_job_leases(queue_kind,tenant_id,scope_id,job_key,attempts,available_at,lease_token,leased_until)
+		SELECT q.queue,tenant_id,project_id,id::text||q.suffix,q.attempts,$1::timestamptz+q.delay*interval '1 second',
+			CASE WHEN q.attempts=0 THEN gen_random_uuid() END,CASE WHEN q.attempts=0 THEN job_ready_at END
+		FROM file_uploads JOIN (VALUES
+			('object-2','file_seal','',1,600),
+			('object-3','file_verify','',0,-5),
+			('object-8','file_reconcile','',1,-40),
+			('object-8','file_reconcile','.'||repeat('a',64),1,600)
+		) q(object_key,queue,suffix,attempts,delay) USING (object_key)`, start)
+	read("worker-b", "demo")
+	check(2, "file_open", "queued", 1, 90)
+	check(2, "file_seal", "queued", 1, 0)
+	check(2, "file_seal", "retry_pending", 1, 0)
+	check(2, "file_verify", "queued", 1, 70)
+	check(2, "file_verify", "running", 1, 0)
+	check(2, "file_expire", "queued", 1, 60)
+	check(2, "file_gc", "queued", 1, 50)
+	check(2, "file_reconcile", "queued", 2, 40)
+	check(1, "file_reconcile", "queued", 0, 0)
+	check(0, "file_reconcile", "retry_pending", 2, 0)
+
+	// Only the exact generation's retry can move a due time. Initial claims keep the original wait.
+	exec(`INSERT INTO record_node_intents(tenant_id,project_id,id,actor_member_id,operation,idempotency_key,
+        request_digest,project_config_revision,member_fence,item_count,accepted_at,expires_at,next_attempt_at)
+        SELECT 'demo',$1,id::uuid,'actor','node_action',id,repeat('x',32)::bytea,1,repeat('y',32)::bytea,1,
+            $2::timestamptz-interval '2 hours',$2::timestamptz+interval '2 days',$2::timestamptz-delay
+        FROM (VALUES ('019b76da-a800-7afb-8cc7-19e3a0ae7721',interval '5 minutes'),
+            ('019b76da-a800-7afb-8cc7-19e3a0ae7722',interval '20 minutes'),
+            ('019b76da-a800-7afb-8cc7-19e3a0ae7723',interval '1 hour')) AS f(id,delay)`, schema.DemoProjectID, start)
+	exec(`INSERT INTO background_job_leases(queue_kind,tenant_id,scope_id,job_key,attempts,available_at,lease_token,leased_until,blocked_at)
+        SELECT 'record_node_intent',tenant_id,project_id,id::text,CASE WHEN id::text LIKE '%1' THEN 0 ELSE 1 END,
+            CASE WHEN id::text LIKE '%2' THEN statement_timestamp()+interval '1 day' ELSE statement_timestamp() END,
+            CASE WHEN id::text LIKE '%1' THEN gen_random_uuid() END,
+            CASE WHEN id::text LIKE '%1' THEN statement_timestamp()+interval '1 day' END,
+            CASE WHEN id::text LIKE '%3' THEN statement_timestamp() END FROM record_node_intents WHERE tenant_id='demo'`)
+
+	exec(`INSERT INTO applications(id,tenant_id,name,visibility,scopes) VALUES ('worker-app','demo','Worker','shared',ARRAY['events:read'])`)
+	exec(`INSERT INTO application_installations(tenant_id,id,application_id,authorized_scopes,secret_digest)
+		SELECT id,'worker-install-'||id,'worker-app',ARRAY['events:read'],repeat('x',32)::bytea FROM tenants
+		WHERE id IN ('worker-b','worker-c','demo')`)
+	// Same project, rule and stream numbers across tenants. No worker has claimed any head.
+	exec(`WITH heads AS (
+		INSERT INTO automation_rules(tenant_id,project_id,id,current_revision)
+		SELECT tenant_id,id,'head',1 FROM projects WHERE id=$1 RETURNING tenant_id,project_id,id
+	) INSERT INTO automation_rule_revisions(tenant_id,project_id,rule_id,revision,name,installation_id,authorization_id,
+		enabled,trigger,conditions,action,start_position,created_by_member_id)
+		SELECT tenant_id,project_id,id,1,'Worker','worker-install-'||tenant_id,1,true,
+			'{"eventType":"work_item.created"}','[]','{}',0,'producer' FROM heads`, schema.DemoProjectID)
+	exec(`INSERT INTO automation_rule_progress(tenant_id,project_id,rule_id,rule_revision,last_position)
+		SELECT tenant_id,project_id,id,1,1 FROM automation_rules WHERE id='head'`)
+	exec(`INSERT INTO event_relay_streams(tenant_id,scope_kind,scope_id,last_sequence)
+		SELECT tenant_id,'project',project_id,3 FROM automation_rules WHERE id='head'`)
+	exec(`INSERT INTO event_relay_queue(tenant_id,scope_kind,scope_id,stream_sequence,event_id,event_type,schema_version,occurred_at)
+		SELECT tenant,'project',$1,seq,tenant||'-event-'||seq,'work_item.created',1,
+			$2::timestamptz - CASE seq WHEN 1 THEN interval '1 day' WHEN 2 THEN delay ELSE interval '5 seconds' END
+		FROM (VALUES ('demo',interval '10 seconds'),('worker-b',interval '30 seconds'),('worker-c',interval '20 seconds')) AS f(tenant,delay)
+		CROSS JOIN generate_series(1,3) seq`, schema.DemoProjectID, start)
+	exec(`INSERT INTO event_subscriptions(tenant_id,id,project_id,installation_id,authorization_id,event_types,cursor_key,start_sequence,state,activated_at)
+        VALUES ('demo','worker-sub',$1,'worker-install-demo',1,ARRAY['test'],repeat('x',32)::bytea,0,'active',statement_timestamp())`, schema.DemoProjectID)
+	exec(`INSERT INTO event_webhook_deliveries(tenant_id,subscription_id,id,event_id,event_type,outbox_position,payload,occurred_at,
+        status,attempt_count,cycle_attempts,last_due_at,last_attempt_at,deadline_at,next_attempt_at,lease_token,lease_expires_at,finished_at)
+        SELECT 'demo','worker-sub',state,state,'test',n,'{}',$1::timestamptz-interval '2 days',state,1,1,
+            $1::timestamptz-delay,$1::timestamptz,$1::timestamptz+interval '1 day',
+            CASE WHEN state='retrying' THEN $1::timestamptz+interval '1 day' END,
+            CASE WHEN state='leased' THEN 'test-lease' END,
+            CASE WHEN state='leased' THEN $1::timestamptz+interval '1 hour' END,
+            CASE WHEN state='delivered' THEN $1::timestamptz END
+        FROM (VALUES ('leased',1,interval '45 seconds'),('retrying',2,interval '1 hour'),('delivered',3,interval '1 day')) f(state,n,delay)`, start)
+
+	read("worker-b", "demo", "worker-idle")
+	check(0, "automation_event", "queued", 3, 30)
+	check(1, "automation_event", "queued", 1, 30)
+	check(2, "automation_event", "queued", 1, 10)
+	check(3, "automation_event", "queued", 0, 0)
+	check(-1, "automation_event", "queued", 1, 20)
+	check(1, "webhook_delivery", "circuit_open", 1, 0)
+	check(2, "webhook_delivery", "queued", 2, 45)
+	check(2, "webhook_delivery", "running", 1, 0)
+	check(2, "webhook_delivery", "retry_pending", 1, 0)
+	check(2, "record_node_intent", "queued", 3, 300)
+	check(2, "record_node_intent", "running", 1, 0)
+	check(2, "record_node_intent", "dead_letter", 1, 0)
+	check(2, "record_node_intent", "retry_pending", 1, 0)
+
+	exec(`UPDATE background_job_leases SET available_at=$1::timestamptz-interval '15 seconds'
+        WHERE queue_kind='record_node_intent' AND job_key LIKE '%2'`, start)
+	exec(`UPDATE record_node_intents SET state='applied',next_attempt_at=NULL,finished_at=statement_timestamp() WHERE id::text LIKE '%1'`)
+	exec(`UPDATE event_webhook_deliveries SET status='delivered',lease_token=NULL,lease_expires_at=NULL,finished_at=statement_timestamp()
+        WHERE status='leased'`)
+	read()
+	check(0, "record_node_intent", "queued", 2, 15)
+	check(0, "webhook_delivery", "queued", 1, 0)
+	check(0, "webhook_delivery", "running", 0, 0)
+
+	exec(`INSERT INTO background_job_leases(queue_kind,tenant_id,scope_id,job_key,attempts,available_at)
+		VALUES ('automation_event','worker-b',$1,jsonb_build_object('ruleId','head','revision',1,'sequence',2)::text,1,
+			$2::timestamptz+interval '1 day')`, schema.DemoProjectID, start)
+	read("worker-b", "demo")
+	check(1, "automation_event", "queued", 1, 0)
+	check(1, "automation_event", "retry_pending", 1, 0)
+	check(2, "automation_event", "queued", 1, 10)
+	check(0, "automation_event", "queued", 3, 20)
+	exec(`UPDATE automation_rule_progress SET last_position=2 WHERE tenant_id='worker-b'`)
+	// A running batch still needs settlement after its rule is disabled.
+	exec(`WITH rule AS (
+		INSERT INTO automation_rules(tenant_id,project_id,id,current_revision) VALUES ('demo',$1,'batch',1)
+	) INSERT INTO automation_rule_revisions(tenant_id,project_id,rule_id,revision,name,installation_id,authorization_id,
+		enabled,trigger,conditions,action,start_position,created_by_member_id,collection_generation)
+		VALUES ('demo',$1,'batch',1,'Batch','worker-install-demo',1,false,
+			'{"eventType":"automation.collection_scheduled","collection":{}}','[]','{}',0,'producer',1)`, schema.DemoProjectID)
+	exec(`INSERT INTO automation_collection_batches(tenant_id,project_id,rule_id,generation,rule_revision,occurrence_date,scheduled_for,enrollment_cutoff)
+		VALUES ('demo',$1,'batch',1,1,current_date,$2::timestamptz-interval '1 minute',1)`, schema.DemoProjectID, start)
+	read("worker-b", "demo")
+	check(1, "automation_event", "queued", 1, 5)
+	check(2, "automation_collection", "queued", 1, 60)
+}

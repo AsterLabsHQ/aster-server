@@ -10,6 +10,8 @@ import (
 func TestCompareReadBenchReportsAndMarkdown(t *testing.T) {
 	baseTime := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
 	baseline := ReadBenchReport{
+		TenantID:    "tenant-01",
+		TenantSlug:  "bench-s-s42",
 		GeneratedAt: baseTime,
 		GitCommit:   "aaa1111",
 		Scale:       "S",
@@ -38,6 +40,8 @@ func TestCompareReadBenchReportsAndMarkdown(t *testing.T) {
 		},
 	}
 	current := ReadBenchReport{
+		TenantID:    "tenant-01",
+		TenantSlug:  "bench-s-s42",
 		GeneratedAt: baseTime.Add(time.Hour),
 		GitCommit:   "bbb2222",
 		Scale:       "S",
@@ -79,7 +83,10 @@ func TestCompareReadBenchReportsAndMarkdown(t *testing.T) {
 		t.Fatalf("LoadReadBenchReport: %v", err)
 	}
 
-	comp := CompareReadBenchReports(loaded, current, jsonPath)
+	comp, err := CompareReadBenchReports(loaded, current, jsonPath)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if comp.ImprovedCount != 1 || comp.StableCount != 1 || comp.RegressedCount != 1 {
 		t.Fatalf("unexpected counts: %+v", comp)
 	}
@@ -95,6 +102,22 @@ func TestCompareReadBenchReportsAndMarkdown(t *testing.T) {
 	for _, want := range []string{"## 与基线报告对比", "`aaa1111`", "**REGRESSED**", "IMPROVED", "STABLE"} {
 		if !strings.Contains(md, want) {
 			t.Fatalf("expected markdown comparison to contain %q:\n%s", want, md)
+		}
+	}
+}
+
+func TestCompareReadBenchReportsRejectsOtherFixtures(t *testing.T) {
+	baseline := ReadBenchReport{Scale: "M10", Seed: 42, TenantID: "a", TenantSlug: "bench-m10-s42-t01"}
+	for _, change := range []func(*ReadBenchReport){
+		func(r *ReadBenchReport) { r.TenantID = "b" },
+		func(r *ReadBenchReport) { r.TenantSlug = "bench-m10-s42-t02" },
+		func(r *ReadBenchReport) { r.Seed++ },
+		func(r *ReadBenchReport) { r.Scale = "M" },
+	} {
+		other := baseline
+		change(&other)
+		if _, err := CompareReadBenchReports(baseline, other, ""); err == nil {
+			t.Fatalf("compared mismatched fixture %+v", other)
 		}
 	}
 }

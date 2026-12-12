@@ -44,6 +44,22 @@ func TestNotificationChannelTenantIsolationAndTimeoutCircuitOnPostgres(t *testin
 	slow := seedFairChannel(t, ctx, db, service, slowTenant, slowEndpoint, true)
 	seedFairChannel(t, ctx, db, service, fastTenant, fastEndpoint, false)
 
+	assertDue := func(id string, due time.Time) {
+		t.Helper()
+		var valid bool
+		mustNotification(t, db.QueryRowContext(ctx, `SELECT next_attempt_at IS NULL
+			AND last_due_at IS NOT DISTINCT FROM $3::timestamptz AND last_due_at < last_attempt_at
+			AND lease_expires_at=last_attempt_at+$4::integer*interval '1 second'
+			FROM notification_channel_deliveries WHERE (tenant_id,id)=($1,$2) AND status='leased'`,
+			slowTenant, id, due, int(webhook.DeliveryLeaseDuration/time.Second)).Scan(&valid))
+		if !valid {
+			t.Fatalf("channel delivery %s lost its due time or claim time", id)
+		}
+	}
+	var initialDue time.Time
+	mustNotification(t, db.QueryRowContext(ctx, `UPDATE notification_channel_deliveries
+		SET next_attempt_at=statement_timestamp()-interval '5 minutes'
+		WHERE tenant_id=$1 AND run_id='run' AND status='pending' RETURNING next_attempt_at`, slowTenant).Scan(&initialDue))
 	attempt, cancelAttempt := context.WithCancel(ctx)
 	defer cancelAttempt()
 	started := make(chan string, 1)
@@ -69,6 +85,7 @@ func TestNotificationChannelTenantIsolationAndTimeoutCircuitOnPostgres(t *testin
 	case <-ctx.Done():
 		t.Fatal(ctx.Err())
 	}
+	assertDue(headID, initialDue)
 
 	worked, err := replica.RunNextNotificationChannelDelivery(ctx, channelIntegrationSender(func(_ context.Context,
 		_ string, endpoint string, _ []byte, _ string, _ NotificationContent,
@@ -89,6 +106,7 @@ func TestNotificationChannelTenantIsolationAndTimeoutCircuitOnPostgres(t *testin
 	mustNotification(t, <-done)
 
 	routeKey := notificationChannelRouteKey("space", slow.ID)
+	var retryDue time.Time
 	for attempt := 1; attempt <= 3; attempt++ {
 		var timeouts, attempts int
 		var status string
@@ -101,8 +119,8 @@ func TestNotificationChannelTenantIsolationAndTimeoutCircuitOnPostgres(t *testin
 		if status != "retrying" || attempts != attempt || timeouts != attempt || blocked != (attempt == 3) {
 			t.Fatalf("timeout %d state: %s, attempts=%d timeouts=%d blocked=%t", attempt, status, attempts, timeouts, blocked)
 		}
-		execNotification(t, db, `UPDATE notification_channel_deliveries SET next_attempt_at=clock_timestamp()-interval '1 day'
-			WHERE (tenant_id,id)=($1,$2)`, slowTenant, headID)
+		mustNotification(t, db.QueryRowContext(ctx, `UPDATE notification_channel_deliveries SET next_attempt_at=clock_timestamp()-interval '1 day'
+			WHERE (tenant_id,id)=($1,$2) RETURNING next_attempt_at`, slowTenant, headID).Scan(&retryDue))
 		if attempt == 3 {
 			break
 		}
@@ -129,15 +147,20 @@ func TestNotificationChannelTenantIsolationAndTimeoutCircuitOnPostgres(t *testin
 	if probe.id != headID || probe.attemptCount != 4 {
 		t.Fatalf("first recovery probe did not retain delivery identity: %+v", probe)
 	}
+	assertDue(probe.id, retryDue)
 	if _, err := service.leaseNotificationChannelDelivery(ctx); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatalf("second half-open probe was admitted: %v", err)
 	}
 	mustNotification(t, replica.settleNotificationChannelDelivery(ctx, probe, webhook.DeliveryResult{StatusCode: http.StatusNoContent}, true))
+	var tailDue time.Time
+	mustNotification(t, db.QueryRowContext(ctx, `SELECT next_attempt_at FROM notification_channel_deliveries
+		WHERE tenant_id=$1 AND run_id='run-tail' AND status='pending'`, slowTenant).Scan(&tailDue))
 	tail, err := service.leaseNotificationChannelDelivery(ctx)
 	mustNotification(t, err)
 	if tail.id == headID || tail.tenantID != slowTenant {
 		t.Fatalf("route did not resume following an acknowledged probe: %+v", tail)
 	}
+	assertDue(tail.id, tailDue)
 	for attempt := 2; attempt <= 3; attempt++ {
 		execNotification(t, db, `UPDATE notification_channel_deliveries SET lease_expires_at=clock_timestamp()-interval '1 second'
 			WHERE (tenant_id,id)=($1,$2)`, slowTenant, tail.id)
@@ -146,6 +169,7 @@ func TestNotificationChannelTenantIsolationAndTimeoutCircuitOnPostgres(t *testin
 		if next.id != tail.id || next.token == tail.token || next.attemptCount != attempt {
 			t.Fatalf("worker restart did not fence repeated claim %d: %+v", attempt, next)
 		}
+		assertDue(next.id, tailDue)
 		mustNotification(t, service.settleNotificationChannelDelivery(ctx, tail, webhook.DeliveryResult{StatusCode: http.StatusNoContent}, true))
 		var live bool
 		mustNotification(t, db.QueryRowContext(ctx, `SELECT status='leased' AND lease_token=$3::uuid

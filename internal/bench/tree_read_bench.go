@@ -11,7 +11,7 @@ import (
 )
 
 func benchTreeReadScenarios(m Manifest) []readScenarioDef {
-	shape := benchTreeShapeFor(m.ScaleName)
+	shape := m.treeShape()
 	return []readScenarioDef{
 		{
 			name: "project_tree_page1", label: fmt.Sprintf("树形首屏（%d 个根，显示 2 层）", shape.rootPage),
@@ -71,14 +71,9 @@ func (shape benchTreeShape) scheduleQuery() queryschedule.Query {
 }
 
 func verifyBenchTreeViews(ctx context.Context, views *queryviews.Service, schedule *queryschedule.Service, m Manifest) error {
-	identities := []benchIdentity{
-		{name: "admin", actor: m.Admin, token: BenchAdminToken},
-		{name: "restricted_member", actor: m.RestrictedMember, token: BenchRestrictedMemberToken},
-		{name: "app", actor: m.App, token: BenchAppAccessToken, isApp: true},
-	}
 	scenarios := benchTreeReadScenarios(m)
-	shape := benchTreeShapeFor(m.ScaleName)
-	for _, identity := range identities {
+	shape := m.treeShape()
+	for _, identity := range m.identities() {
 		for _, scenario := range scenarios {
 			if _, _, err := scenario.execute(ctx, nil, nil, nil, views, schedule, nil, nil, nil, nil, "", identity); err != nil {
 				return fmt.Errorf("verify %s as %s: %w", scenario.name, identity.name, err)

@@ -29,7 +29,7 @@ func TestSQ6DeliveryReconcilesRealCursorAndTerminalSinksOnPostgres(t *testing.T)
 	if _, err := seedDatabase(ctx, conn, SeedOptions{Scale: tinyTestScale, Seed: 11, Verify: true}); err != nil {
 		t.Fatal(err)
 	}
-	m, err := LoadManifest(ctx, conn)
+	m, err := LoadManifest(ctx, conn, "")
 	if err != nil {
 		t.Fatal(err)
 	}

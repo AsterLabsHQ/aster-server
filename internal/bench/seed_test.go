@@ -8,12 +8,21 @@ import (
 	"errors"
 	"net/url"
 	"os"
+	"reflect"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 	_ "github.com/jackc/pgx/v5/stdlib"
+
+	"ones.local/backend/internal/testworld/pgfixture"
 )
+
+var tinyMultiTenantScale = Scale{
+	Name: "TEST", Tenants: 2, Members: 24, Spaces: 4, Projects: 8, AutomationProjects: 8,
+	TotalRecords: 480, LargestProjectRecords: 200, PanoramaSources: 8,
+	PlanRows: 40, CommentsMax: 3, NotificationsPerMember: 12,
+}
 
 func TestValidateDSN(t *testing.T) {
 	accepted := []string{
@@ -58,6 +67,7 @@ func TestParseScaleAndProjectRecordCounts(t *testing.T) {
 	}{
 		{"S", "S", 200, 5, 50, 20_000, 5_000, 20, 500, 200},
 		{"m", "M", 1_000, 20, 200, 200_000, 50_000, 100, 2_000, 1_000},
+		{"m10", "M10", 1_000, 20, 200, 200_000, 50_000, 100, 2_000, 1_000},
 		{"", "M", 1_000, 20, 200, 200_000, 50_000, 100, 2_000, 1_000},
 		{"L", "L", 5_000, 50, 1_000, 1_000_000, 100_000, 200, 2_000, 2_000},
 	} {
@@ -195,12 +205,112 @@ func TestSeedDatabaseDeterminismAndVerificationOnPostgres(t *testing.T) {
 	if run1.Checksum != run2.Checksum {
 		t.Fatalf("same seed produced different checksums: %s vs %s", run1.Checksum, run2.Checksum)
 	}
-	if run1.TenantID != run2.TenantID {
-		t.Fatalf("same seed produced different tenant IDs: %s vs %s", run1.TenantID, run2.TenantID)
+	if len(run1.Tenants) != 1 || !reflect.DeepEqual(run1.Tenants, run2.Tenants) {
+		t.Fatalf("same seed produced different tenant reports: %+v vs %+v", run1.Tenants, run2.Tenants)
+	}
+	if run1.Checksum != run1.Tenants[0].Checksum || run1.RowCounts["automation_rules"] != 8 {
+		t.Fatal("single-tenant seed changed the checksum or automation budget")
 	}
 	for tbl, n1 := range run1.RowCounts {
 		if n2 := run2.RowCounts[tbl]; n1 != n2 {
 			t.Fatalf("table %s row count differed across deterministic runs: %d vs %d", tbl, n1, n2)
 		}
+	}
+}
+
+func TestM10PartitionsDatabaseTotals(t *testing.T) {
+	if ScaleM10.Tenants != 10 {
+		t.Fatalf("M10 must use ten tenants, got %d", ScaleM10.Tenants)
+	}
+	counts := ScaleM10.ProjectRecordCounts()
+	for i := range ScaleM10.Tenants {
+		s := ScaleM10.tenantScale(i)
+		if s.Tenants != 1 || s.Projects != 20 || s.AutomationProjects != 5 || s.Members != 100 || s.Spaces != 2 ||
+			s.PlanRows != 200 || s.PanoramaSources != 10 || s.NotificationsPerMember != 1_000 {
+			t.Fatalf("wrong allocation for tenant %d: %+v", i, s)
+		}
+		largest := 5_000
+		if i == 0 {
+			largest = 50_000
+		}
+		if counts[i*20] != largest || s.TotalRecords != largest+10_500 {
+			t.Fatalf("tenant %d has unexpected volume: %+v", i, s)
+		}
+		for j, n := range counts[i*20 : (i+1)*20] {
+			if n <= 0 || (j > 0 && n >= largest) {
+				t.Fatalf("tenant %d project %d has invalid volume %d", i, j, n)
+			}
+		}
+	}
+}
+
+func TestM10TreeAndScheduleTotals(t *testing.T) {
+	single := Manifest{ScaleName: ScaleM.Name}.treeShape()
+	for _, seed := range []int64{42, 137} {
+		var links, revisions int
+		for i := range ScaleM10.Tenants {
+			m := Manifest{ScaleName: ScaleM10.Name, Seed: seed, TenantSlug: tenantSlug(ScaleM10.Name, seed, i, ScaleM10.Tenants)}
+			shape := m.treeShape()
+			want := 120
+			if i == 0 {
+				want = 134
+			}
+			if shape.childCount() != want || shape.wideChildren != 80 || shape.childPage != 50 ||
+				shape.rootPage != 20 || shape.normalChildren != 2 || shape.roots <= shape.rootPage {
+				t.Fatalf("unexpected tree shape for %s: %+v", m.TenantSlug, shape)
+			}
+			links += shape.childCount()
+			revisions += shape.childCount() / 2
+		}
+		if links != 1214 || links != single.childCount() || revisions != 607 {
+			t.Fatalf("M10 totals changed for seed %d: links=%d revisions=%d", seed, links, revisions)
+		}
+	}
+}
+
+func TestMultiTenantSeedAndManifestOnPostgres(t *testing.T) {
+	ctx := t.Context()
+	db := pgfixture.Open(t, ctx)
+	opts := SeedOptions{Scale: tinyMultiTenantScale, Seed: 42, Verify: true}
+	var previous SeedReport
+	for pass := range 2 {
+		report, err := seedDatabase(ctx, db, opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !report.VerificationPassed || len(report.Tenants) != 2 ||
+			report.RowCounts["records"] != 480 || report.RowCounts["projects"] != 8 ||
+			report.RowCounts["record_hierarchy_links"] != 20 || report.RowCounts["record_plan_revisions"] != 10 ||
+			report.RowCounts["member_notifications"] != 288 || report.RowCounts["automation_rules"] != 16 {
+			t.Fatalf("unexpected report: %+v", report)
+		}
+		if pass > 0 && (report.Checksum != previous.Checksum || !reflect.DeepEqual(report.Tenants, previous.Tenants)) {
+			t.Fatalf("same seed changed the tenant data: %+v vs %+v", report.Tenants, previous.Tenants)
+		}
+		previous = report
+	}
+	manifests, err := LoadManifests(ctx, db)
+	if err != nil || len(manifests) != 2 {
+		t.Fatalf("loaded %d manifests, err=%v", len(manifests), err)
+	}
+	for i, m := range manifests {
+		tenant := previous.Tenants[i]
+		if m.Seed != opts.Seed || m.ScaleName != opts.Scale.Name || m.TenantID != tenant.TenantID ||
+			m.TenantSlug != tenant.TenantSlug || m.TenantSlug != []string{"bench-test-s42-t01", "bench-test-s42-t02"}[i] ||
+			m.Admin.TenantID() != m.TenantID || m.RestrictedMember.TenantID() != m.TenantID || m.App.TenantID() != m.TenantID ||
+			len(m.ProjectIDs) != 4 || len(m.AutomationProjectIDs) != 4 || len(m.MemberIDs) != 12 || len(m.SpaceIDs) != 2 || m.PanoramaSourceCount != 4 {
+			t.Fatalf("invalid manifest for tenant %d (%s)", i, m.TenantSlug)
+		}
+		if tenant.RowCounts["records"] != int64(opts.Scale.tenantScale(i).TotalRecords) || tenant.RowCounts["member_notifications"] != 144 {
+			t.Fatalf("wrong tenant counts: %+v", tenant)
+		}
+	}
+	a, b := manifests[0], manifests[1]
+	if a.TenantID == b.TenantID || a.LargestProjectID != b.LargestProjectID || a.DetailRecordID == b.DetailRecordID ||
+		a.AdminToken() == b.AdminToken() || a.RestrictedMemberToken() == b.RestrictedMemberToken() || a.AppToken() == b.AppToken() {
+		t.Fatal("tenant-local targets must use distinct tenant identities, tokens and records")
+	}
+	if _, err := LoadManifest(ctx, db, ""); err == nil {
+		t.Fatal("multi-tenant fixture was implicitly narrowed to one tenant")
 	}
 }

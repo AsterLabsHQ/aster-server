@@ -161,6 +161,7 @@ func claimWebhookDeliveryTx(ctx context.Context, tx *sql.Tx, tenantID string) (*
 		attempt_count = d.attempt_count + (decision.next_status = 'leased')::integer,
 		cycle_attempts = d.cycle_attempts + (decision.next_status = 'leased')::integer,
 		last_attempt_at = CASE WHEN decision.next_status = 'leased' THEN statement_timestamp() ELSE d.last_attempt_at END,
+		last_due_at = CASE WHEN decision.next_status = 'leased' THEN COALESCE(d.next_attempt_at, d.last_due_at) ELSE d.last_due_at END,
 		next_attempt_at = NULL,
 		lease_expires_at = CASE WHEN decision.next_status = 'leased' THEN statement_timestamp() + ($5::integer * interval '1 second') END,
 		lease_token = CASE WHEN decision.next_status = 'leased' THEN $4 END,

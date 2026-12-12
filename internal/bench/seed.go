@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"runtime"
-	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -32,12 +31,19 @@ type SeedOptions struct {
 	Verify bool
 }
 
-// SeedReport summarizes a completed benchmark seed run.
+// TenantSeedReport identifies one isolated workload and its deterministic data.
+type TenantSeedReport struct {
+	TenantID   string           `json:"tenantId"`
+	TenantSlug string           `json:"tenantSlug"`
+	RowCounts  map[string]int64 `json:"rowCounts"`
+	Checksum   string           `json:"checksum"`
+}
+
+// SeedReport summarizes a completed benchmark seed run across all tenants.
 type SeedReport struct {
 	Scale              string             `json:"scale"`
 	Seed               int64              `json:"seed"`
-	TenantID           string             `json:"tenantId"`
-	TenantSlug         string             `json:"tenantSlug"`
+	Tenants            []TenantSeedReport `json:"tenants"`
 	DurationSeconds    float64            `json:"durationSeconds"`
 	PhaseSeconds       map[string]float64 `json:"phaseSeconds,omitempty"`
 	PeakHeapAllocBytes uint64             `json:"peakHeapAllocBytes"`
@@ -138,14 +144,26 @@ func seedDatabase(ctx context.Context, db *sql.DB, opts SeedOptions) (SeedReport
 	phaseStart := started
 	markPhase := func(name string) {
 		now := time.Now()
-		phaseSec[name] = now.Sub(phaseStart).Seconds()
+		phaseSec[name] += now.Sub(phaseStart).Seconds()
 		phaseStart = now
 	}
 	var mem memTracker
 	mem.sample()
 
-	if opts.Scale.Projects < 1 || opts.Scale.Members < 2 || opts.Scale.Spaces < 1 {
-		return SeedReport{}, fmt.Errorf("invalid scale specification: %+v", opts.Scale)
+	scale := opts.Scale
+	n := scale.Tenants
+	if n < 1 || scale.Projects < n || scale.Members < 2*n || scale.Spaces < n ||
+		scale.Projects%n != 0 || scale.Members%n != 0 || scale.Spaces%n != 0 ||
+		scale.AutomationProjects != min(50, scale.Projects) || scale.AutomationProjects%n != 0 ||
+		scale.PanoramaSources%n != 0 || scale.PlanRows%n != 0 {
+		return SeedReport{}, fmt.Errorf("invalid tenant split: %+v", scale)
+	}
+	for i := range n {
+		local := scale.tenantScale(i)
+		if local.LargestProjectRecords < local.PlanRows+2 || local.TotalRecords < local.LargestProjectRecords ||
+			local.TotalRecords > local.Projects*local.LargestProjectRecords {
+			return SeedReport{}, fmt.Errorf("invalid record allocation for tenant %d: %+v", i+1, local)
+		}
 	}
 
 	if opts.Reset {
@@ -165,15 +183,97 @@ func seedDatabase(ctx context.Context, db *sql.DB, opts SeedOptions) (SeedReport
 	mem.sample()
 
 	rng := newSeedRNG(opts.Seed)
-	scale := opts.Scale
+	tenants := make([]Manifest, n)
+	for i := range tenants {
+		m := &tenants[i]
+		m.TenantID = rng.nextUUIDv7(benchBaseTime).String()
+		m.TenantSlug = tenantSlug(scale.Name, opts.Seed, i, n)
+		m.ScaleName, m.Seed = scale.Name, opts.Seed
+		if err := seedTenant(ctx, db, m, scale.tenantScale(i), proto, rng, markPhase, &mem); err != nil {
+			return SeedReport{}, fmt.Errorf("seed tenant %s: %w", m.TenantSlug, err)
+		}
+	}
 
-	tenantID := rng.nextUUIDv7(benchBaseTime).String()
-	tenantSlug := fmt.Sprintf("bench-%s-s%d", strings.ToLower(scale.Name), opts.Seed)
-	tenantName := fmt.Sprintf("Benchmark Workspace (%s)", scale.Name)
+	// Run ANALYZE once, after all tenants share the same planner statistics.
+	if _, err := db.ExecContext(ctx, `ANALYZE`); err != nil {
+		return SeedReport{}, fmt.Errorf("analyze benchmark database: %w", err)
+	}
+	markPhase("analyze")
+	mem.sample()
+
+	report := SeedReport{Scale: scale.Name, Seed: opts.Seed, PhaseSeconds: phaseSec, RowCounts: make(map[string]int64)}
+	h := sha256.New()
+	for i, m := range tenants {
+		counts, err := collectRowCounts(ctx, db, m.TenantID)
+		if err != nil {
+			return SeedReport{}, err
+		}
+		local := scale.tenantScale(i)
+		links := m.treeShape().childCount()
+		for table, want := range map[string]int{
+			"projects":               local.Projects,
+			"spaces":                 local.Spaces,
+			"tenant_members":         local.Members,
+			"automation_rules":       local.AutomationProjects * 2,
+			"records":                local.TotalRecords,
+			"member_notifications":   local.NotificationsPerMember * local.Members,
+			"record_hierarchy_links": links,
+			"record_plan_revisions":  links / 2,
+		} {
+			if counts[table] != int64(want) {
+				return SeedReport{}, fmt.Errorf("tenant %s: seeded %d %s, expected %d", m.TenantSlug, counts[table], table, want)
+			}
+		}
+		checksum, err := computeDatasetChecksum(ctx, db, m.TenantID)
+		if err != nil {
+			return SeedReport{}, err
+		}
+		for table, count := range counts {
+			report.RowCounts[table] += count
+		}
+		report.Tenants = append(report.Tenants, TenantSeedReport{
+			TenantID: m.TenantID, TenantSlug: m.TenantSlug, RowCounts: counts, Checksum: checksum,
+		})
+		if n == 1 {
+			report.Checksum = checksum
+		} else {
+			fmt.Fprintf(h, "%s|%s|%s\n", m.TenantID, m.TenantSlug, checksum)
+		}
+	}
+	if n > 1 {
+		report.Checksum = hex.EncodeToString(h.Sum(nil))
+	}
+	if scale.Name == SQ6SignoffScale.Name {
+		volumes, err := LoadSQ6FixtureVolumes(ctx, db, tenants[0])
+		if err != nil {
+			return SeedReport{}, err
+		}
+		report.SQ6Fixture = &volumes
+	}
+	markPhase("counts_and_checksum")
+
+	if opts.Verify {
+		if err := VerifySeededData(ctx, db); err != nil {
+			return SeedReport{}, fmt.Errorf("post-seed verification failed: %w", err)
+		}
+		report.VerificationPassed = true
+		markPhase("verify")
+	}
+	mem.sample()
+	report.DurationSeconds = time.Since(started).Seconds()
+	report.PeakHeapAllocBytes, report.PeakSysBytes = mem.peakHeap, mem.peakSys
+	return report, nil
+}
+
+func seedTenant(ctx context.Context, db *sql.DB, m *Manifest, scale Scale, proto prototypeProjectConfig,
+	rng *seedRNG, markPhase func(string), mem *memTracker,
+) error {
+	tenantID, tenantSlug := m.TenantID, m.TenantSlug
+	tenantName := "Benchmark Workspace (" + tenantSlug + ")"
 
 	sqlConn, err := db.Conn(ctx)
 	if err != nil {
-		return SeedReport{}, err
+		return err
 	}
 	defer sqlConn.Close()
 
@@ -183,8 +283,8 @@ func seedDatabase(ctx context.Context, db *sql.DB, opts SeedOptions) (SeedReport
 		spaceIDs          = make([]string, scale.Spaces)
 		projectIDs        = make([]string, scale.Projects)
 		projectSpaceIdx   = make([]int, scale.Projects)
-		appID             = fmt.Sprintf("app-bench-%d", opts.Seed)
-		instID            = fmt.Sprintf("inst-bench-%d", opts.Seed)
+		appID             = "app-" + tenantSlug
+		instID            = "inst-" + tenantSlug
 		planRootRecordID  uuid.UUID
 		detailRecordID    uuid.UUID
 		planTaskIDs       []uuid.UUID
@@ -196,7 +296,7 @@ func seedDatabase(ctx context.Context, db *sql.DB, opts SeedOptions) (SeedReport
 		spaceEventPools[i] = make([]notifEventRef, 0, min(spaceEventPoolCap, 256))
 	}
 
-	err = sqlConn.Raw(func(driverConn any) error {
+	return sqlConn.Raw(func(driverConn any) error {
 		pgxConn := driverConn.(*stdlib.Conn).Conn()
 		if _, err := pgxConn.Exec(ctx, `SET synchronous_commit = off`); err != nil {
 			return fmt.Errorf("configure bench seed session: %w", err)
@@ -250,8 +350,8 @@ func seedDatabase(ctx context.Context, db *sql.DB, opts SeedOptions) (SeedReport
 		}
 
 		// Deterministic member access tokens for HTTP benchmark control scenarios
-		adminTokenDigest := sha256.Sum256([]byte(BenchAdminToken))
-		memberTokenDigest := sha256.Sum256([]byte(BenchRestrictedMemberToken))
+		adminTokenDigest := sha256.Sum256([]byte(m.AdminToken()))
+		memberTokenDigest := sha256.Sum256([]byte(m.RestrictedMemberToken()))
 		tokenExpiry := time.Date(2099, 1, 1, 0, 0, 0, 0, time.UTC)
 		if _, err := pgxConn.Exec(ctx,
 			`INSERT INTO member_access_tokens (id, tenant_id, member_id, name, digest, issued_by_member_id, created_at, expires_at)
@@ -265,7 +365,7 @@ func seedDatabase(ctx context.Context, db *sql.DB, opts SeedOptions) (SeedReport
 		// 3. Application, installation, and deterministic access token
 		appScopes := []string{"projects:read", "work_items:read", "work_items:write", "events:read", "events:manage"}
 		appSecretDigest := sha256.Sum256([]byte("bench-app-secret-" + tenantSlug))
-		appTokenDigest := sha256.Sum256([]byte(BenchAppAccessToken))
+		appTokenDigest := sha256.Sum256([]byte(m.AppToken()))
 		if _, err := pgxConn.Exec(ctx,
 			`INSERT INTO applications (id, tenant_id, name, visibility, scopes, created_at)
 			 VALUES ($1, $2, 'Bench Integration App', 'private', $3, $4)`,
@@ -398,6 +498,7 @@ func seedDatabase(ctx context.Context, db *sql.DB, opts SeedOptions) (SeedReport
 		if err := flushProjectTables(); err != nil {
 			return err
 		}
+		m.ProjectIDs, m.LargestProjectID = projectIDs, projectIDs[0]
 		if _, err := pgxConn.Exec(ctx, `UPDATE projects SET current_config_revision = $1 WHERE tenant_id = $2`, proto.activeRev, tenantID); err != nil {
 			return fmt.Errorf("activate project config revisions: %w", err)
 		}
@@ -988,67 +1089,12 @@ func seedDatabase(ctx context.Context, db *sql.DB, opts SeedOptions) (SeedReport
 			return err
 		}
 		markPhase("analytics_and_automation")
-		if err := seedBenchTree(ctx, pgxConn, proto, tenantID, projectIDs[0], memberIDs[0], scale.Name, planRootRecordID, detailRecordID); err != nil {
+		if err := seedBenchTree(ctx, pgxConn, proto, tenantID, projectIDs[0], memberIDs[0], m.treeShape(), planRootRecordID, detailRecordID); err != nil {
 			return fmt.Errorf("seed tree and schedule fixture: %w", err)
 		}
 		markPhase("tree_and_schedule")
 		return nil
 	})
-	if err != nil {
-		return SeedReport{}, err
-	}
-
-	// 10. Refresh planner statistics
-	if _, err := db.ExecContext(ctx, `ANALYZE`); err != nil {
-		return SeedReport{}, fmt.Errorf("analyze benchmark database: %w", err)
-	}
-	markPhase("analyze")
-	mem.sample()
-
-	counts, err := collectRowCounts(ctx, db, tenantID)
-	if err != nil {
-		return SeedReport{}, err
-	}
-	checksum, err := computeDatasetChecksum(ctx, db, tenantID)
-	if err != nil {
-		return SeedReport{}, err
-	}
-	var sq6Fixture *SQ6FixtureVolumes
-	if scale.Name == SQ6SignoffScale.Name {
-		volumes, err := LoadSQ6FixtureVolumes(ctx, db, Manifest{
-			ScaleName: scale.Name, TenantID: tenantID, ProjectIDs: projectIDs, LargestProjectID: projectIDs[0],
-		})
-		if err != nil {
-			return SeedReport{}, err
-		}
-		sq6Fixture = &volumes
-	}
-	markPhase("counts_and_checksum")
-
-	verified := false
-	if opts.Verify {
-		if err := VerifySeededData(ctx, db); err != nil {
-			return SeedReport{}, fmt.Errorf("post-seed verification failed: %w", err)
-		}
-		verified = true
-		markPhase("verify")
-	}
-
-	mem.sample()
-	return SeedReport{
-		Scale:              scale.Name,
-		Seed:               opts.Seed,
-		TenantID:           tenantID,
-		TenantSlug:         tenantSlug,
-		DurationSeconds:    time.Since(started).Seconds(),
-		PhaseSeconds:       phaseSec,
-		PeakHeapAllocBytes: mem.peakHeap,
-		PeakSysBytes:       mem.peakSys,
-		RowCounts:          counts,
-		Checksum:           checksum,
-		SQ6Fixture:         sq6Fixture,
-		VerificationPassed: verified,
-	}, nil
 }
 
 func seedAnalyticsAndAutomation(ctx context.Context, conn *pgx.Conn, rng *seedRNG, tenantID, adminID, instID, space0 string, projectIDs []string, scale Scale) error {
@@ -1339,8 +1385,8 @@ func seedAnalyticsAndAutomation(ctx context.Context, conn *pgx.Conn, rng *seedRN
 		}
 	}
 
-	// D. Automation rules on the first min(50, len(projectIDs)) projects
-	autoCount := min(50, len(projectIDs))
+	// D. Split the database-wide automation budget across tenant-local projects.
+	autoCount := scale.AutomationProjects
 	trigger1 := `{"eventType":"work_item.node_activated","typeId":"requirement","workflowId":"requirement-node-flow"}`
 	action1 := `{"kind":"send_notification","recipients":[{"kind":"trigger_node_assignees"}],"notificationTemplate":{"title":"待处理节点：{{node}}","paragraphs":["{{workItem.title}} 已流转至你负责的节点。"]}}`
 	trigger2 := `{"eventType":"work_item.assignees_changed","typeId":"requirement"}`

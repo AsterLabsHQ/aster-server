@@ -14,6 +14,7 @@ func FormatWriteBenchMarkdown(r WriteBenchReport) string {
 	fmt.Fprintf(&sb, "# 并发写入压测报告（%s 档）\n\n", r.Scale)
 	fmt.Fprintf(&sb, "- 生成时间：`%s`\n", r.GeneratedAt.Format("2006-01-02 15:04:05 MST"))
 	fmt.Fprintf(&sb, "- Git 提交：`%s`\n", r.GitCommit)
+	fmt.Fprintf(&sb, "- 租户 `%s`（`%s`），PostgreSQL jit `%s`\n", r.TenantID, r.TenantSlug, r.Machine.JIT)
 	fmt.Fprintf(&sb, "- 数据规模：`%s`（`seed=%d`，总耗时 `%.2fs`）\n", r.Scale, r.Seed, r.DurationSeconds)
 	fmt.Fprintf(&sb, "- 数据库大小：`%s`（PostgreSQL `max_connections=%s`，压测连接池上限 `48`）\n\n", r.Machine.DatabaseSizeHuman, r.Machine.MaxConnections)
 
@@ -68,7 +69,8 @@ func FormatWriteBenchMarkdown(r WriteBenchReport) string {
 			sb.WriteString("\n")
 		}
 
-		fmt.Fprintf(&sb, "### 锁等待采样 Top 语句（`pg_locks` 采样 %d 次，间隔 100ms）\n\n", sc.LockSampleTicks)
+		fmt.Fprintf(&sb, "### 全库锁等待采样（`pg_locks` 采样 %d 次，间隔 100ms）\n\n", sc.LockSampleTicks)
+		sb.WriteString("本节覆盖当前数据库内所有租户的会话。\n\n")
 		if len(sc.TopLockWaits) == 0 {
 			sb.WriteString("压测期间未采样到显著锁等待。\n\n")
 		} else {

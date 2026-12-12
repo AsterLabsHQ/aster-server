@@ -118,9 +118,9 @@
 | [internal/domain/notification/member_notifications.go:386](../../internal/domain/notification/member_notifications.go#L386) | `lockMemberNotificationWrite` | `FOR SHARE OF g` |
 | [internal/domain/notification/member_notifications.go:417](../../internal/domain/notification/member_notifications.go#L417) | `markVisibleMemberNotificationsRead` | `FOR UPDATE OF notification` |
 | [internal/domain/notification/notification_channel_delivery.go:148](../../internal/domain/notification/notification_channel_delivery.go#L148) | `claimNotificationChannelDeliveryTx` | `FOR UPDATE OF d SKIP LOCKED` |
-| [internal/domain/notification/notification_channel_delivery.go:208](../../internal/domain/notification/notification_channel_delivery.go#L208) | `lockNotificationDeliveryChannel` | `FOR SHARE` |
-| [internal/domain/notification/notification_channel_delivery.go:290](../../internal/domain/notification/notification_channel_delivery.go#L290) | `prepareNotificationChannelDeliveryOnce` | `FOR SHARE` |
-| [internal/domain/notification/notification_channel_delivery.go:369](../../internal/domain/notification/notification_channel_delivery.go#L369) | `loadNotificationDeliveryAuthority` | `FOR UPDATE OF d` |
+| [internal/domain/notification/notification_channel_delivery.go:209](../../internal/domain/notification/notification_channel_delivery.go#L209) | `lockNotificationDeliveryChannel` | `FOR SHARE` |
+| [internal/domain/notification/notification_channel_delivery.go:291](../../internal/domain/notification/notification_channel_delivery.go#L291) | `prepareNotificationChannelDeliveryOnce` | `FOR SHARE` |
+| [internal/domain/notification/notification_channel_delivery.go:370](../../internal/domain/notification/notification_channel_delivery.go#L370) | `loadNotificationDeliveryAuthority` | `FOR UPDATE OF d` |
 | [internal/domain/notification/notification_channels.go:273](../../internal/domain/notification/notification_channels.go#L273) | `lockNotificationChannel` | `FOR UPDATE` |
 | [internal/domain/openplatform/application_authorization.go:44](../../internal/domain/openplatform/application_authorization.go#L44) | `lockTenantDirectory` | `FOR SHARE` |
 | [internal/domain/openplatform/application_authorization.go:62](../../internal/domain/openplatform/application_authorization.go#L62) | `lockTenantAdmin` | `FOR SHARE OF account` |
@@ -133,8 +133,8 @@
 | [internal/domain/openplatform/event_subscriptions.go:258](../../internal/domain/openplatform/event_subscriptions.go#L258) | `lockEventProject` | `FOR UPDATE OF p` |
 | [internal/domain/openplatform/webhook_delivery_enqueue.go:69](../../internal/domain/openplatform/webhook_delivery_enqueue.go#L69) | `EnqueueWebhookDeliveries` | `FOR UPDATE OF s SKIP LOCKED` |
 | [internal/domain/openplatform/webhook_delivery_worker.go:150](../../internal/domain/openplatform/webhook_delivery_worker.go#L150) | `claimWebhookDeliveryTx` | `FOR UPDATE OF d SKIP LOCKED` |
-| [internal/domain/openplatform/webhook_delivery_worker.go:197](../../internal/domain/openplatform/webhook_delivery_worker.go#L197) | `ArchiveWebhookDeliveries` | `FOR UPDATE OF d SKIP LOCKED` |
-| [internal/domain/openplatform/webhook_delivery_worker.go:268](../../internal/domain/openplatform/webhook_delivery_worker.go#L268) | `finishWebhookDelivery` | `FOR UPDATE OF d` |
+| [internal/domain/openplatform/webhook_delivery_worker.go:198](../../internal/domain/openplatform/webhook_delivery_worker.go#L198) | `ArchiveWebhookDeliveries` | `FOR UPDATE OF d SKIP LOCKED` |
+| [internal/domain/openplatform/webhook_delivery_worker.go:269](../../internal/domain/openplatform/webhook_delivery_worker.go#L269) | `finishWebhookDelivery` | `FOR UPDATE OF d` |
 | [internal/domain/planning/cross_project_node_start_worker.go:85](../../internal/domain/planning/cross_project_node_start_worker.go#L85) | `runClaimedCrossProjectNodeStart` | `FOR UPDATE SKIP LOCKED` |
 | [internal/domain/planning/cross_project_node_start_worker.go:95](../../internal/domain/planning/cross_project_node_start_worker.go#L95) | `runClaimedCrossProjectNodeStart` | `FOR UPDATE SKIP LOCKED` |
 | [internal/domain/planning/cross_project_node_start_worker.go:120](../../internal/domain/planning/cross_project_node_start_worker.go#L120) | `runClaimedCrossProjectNodeStart` | `FOR UPDATE` |

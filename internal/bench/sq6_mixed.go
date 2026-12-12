@@ -82,7 +82,7 @@ func RunSQ6Signoff(ctx context.Context, dsn string, opts WriteBenchOptions) (SQ6
 	defer observer.Close()
 	observer.SetMaxOpenConns(1)
 
-	manifest, err := LoadManifest(ctx, db)
+	manifest, err := LoadManifest(ctx, db, opts.TenantSlug)
 	if err != nil {
 		return SQ6SignoffReport{}, err
 	}

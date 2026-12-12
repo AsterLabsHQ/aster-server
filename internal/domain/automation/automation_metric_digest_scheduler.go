@@ -11,13 +11,15 @@ import (
 	"ones.local/backend/internal/platform/jobs"
 )
 
-const automationMetricDigestQueueSQL = `SELECT r.rule_id, slot.local_date, slot.scheduled_for, job.id AS job_id
+const automationMetricDigestCandidatesSQL = `SELECT r.rule_id, slot.local_date, slot.scheduled_for, job.id AS job_id
 	` + automationScheduledGrantedRulesSQL + `
 	JOIN LATERAL automation_collection_occurrence(r.trigger->'schedule',r.schedule_active_since,
 		$1::timestamptz,` + previewScheduleLastDateSQL + `,false) slot ON true
 	CROSS JOIN LATERAL (SELECT '` + automationDigestJobs + `' AS queue_kind,
 		jsonb_build_array(r.rule_id,r.revision,r.schedule_generation,to_char(slot.local_date,'YYYY-MM-DD'))::text AS id) job
-	WHERE (h.tenant_id,h.project_id)=(p.tenant_id,p.id) AND r.enabled AND r.trigger_event_type='automation.recurring_scheduled'
+	WHERE (h.tenant_id,h.project_id)=(p.tenant_id,p.id) AND r.enabled AND r.trigger_event_type='automation.recurring_scheduled'`
+
+const automationMetricDigestQueueSQL = automationMetricDigestCandidatesSQL + `
 	AND ` + scheduledAutomationJobSelectedSQL + `
 	ORDER BY slot.scheduled_for,r.rule_id LIMIT 1`
 

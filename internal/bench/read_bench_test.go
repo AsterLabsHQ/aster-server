@@ -32,6 +32,96 @@ func TestPercentileAndScenarioFilter(t *testing.T) {
 	}
 }
 
+func TestTenantBenchRoutingOnPostgres(t *testing.T) {
+	baseDSN := os.Getenv("ONES_TEST_DATABASE_URL")
+	if baseDSN == "" {
+		t.Skip("set ONES_TEST_DATABASE_URL to run PostgreSQL multi-tenant benchmark integration test")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
+	defer cancel()
+	db := openSeededBenchTestSchema(t, ctx, baseDSN, tinyMultiTenantScale, 42)
+	manifests, err := LoadManifests(ctx, db)
+	if err != nil || len(manifests) != 2 {
+		t.Fatalf("expected two tenant fixtures, got %d: %v", len(manifests), err)
+	}
+	read := ReadBenchOptions{
+		Scenarios: []string{"http_project_list_page1", "http_record_detail_and_history"},
+		MinIters:  1, MaxIters: 1, IncludeHTTP: true, GitCommit: "test",
+	}
+	write := WriteBenchOptions{
+		Scenarios: []string{"single_project_50w"}, Duration: time.Second,
+		SingleWriters: 1, DrainTimeout: 30 * time.Second, GitCommit: "test",
+	}
+	for _, slug := range []string{"", "unknown-tenant"} {
+		read.TenantSlug, write.TenantSlug = slug, slug
+		if _, err := runReadBenchOnDB(ctx, db, "", read); err == nil {
+			t.Fatalf("ambiguous or unknown read tenant %q accepted", slug)
+		}
+		if _, err := runWriteBenchOnDB(ctx, db, write); err == nil {
+			t.Fatalf("ambiguous or unknown write tenant %q accepted", slug)
+		}
+	}
+	count := func(m Manifest) int64 {
+		t.Helper()
+		var n int64
+		if err := db.QueryRowContext(ctx, `SELECT count(*) FROM records WHERE tenant_id = $1`, m.TenantID).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	for _, m := range manifests {
+		read.TenantSlug = m.TenantSlug
+		r, err := runReadBenchOnDB(ctx, db, "", read)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if r.TenantID != m.TenantID || r.TenantSlug != m.TenantSlug || r.OrganizationHost != m.TenantSlug+"."+benchHTTPPrimaryDomain ||
+			r.RowCounts["records"] != count(m) || len(r.Scenarios) != 2 || r.Machine.JIT == "" {
+			t.Fatalf("mismatched report for %s", m.TenantSlug)
+		}
+		for _, sc := range r.Scenarios {
+			if sc.Transport != "http" || len(sc.Identities) != 3 {
+				t.Fatalf("unexpected HTTP control %s", sc.Name)
+			}
+			for _, id := range sc.Identities {
+				if !id.Applicable || id.Errors != 0 || id.Iterations != 1 || id.AvgRows < 1 {
+					t.Fatalf("%s/%s/%s failed or had no rows: %s", m.TenantSlug, sc.Name, id.Identity, id.LastError)
+				}
+			}
+		}
+	}
+	// Keep all credentials and resource IDs intact. Route only the Host to
+	// another seeded organization and require authentication to reject it.
+	wrongHost := manifests[0]
+	wrongHost.TenantSlug = manifests[1].TenantSlug
+	r, err := runTenantReads(ctx, db, "", wrongHost, read)
+	if err != nil || len(r.Scenarios) != 2 {
+		t.Fatalf("cross-organization HTTP run: %v", err)
+	}
+	for _, sc := range r.Scenarios {
+		for _, id := range sc.Identities {
+			if id.Errors != 1 || !strings.HasPrefix(id.LastError, "HTTP 401:") {
+				t.Fatalf("wrong Host allowed %s/%s or failed outside authentication: %s", sc.Name, id.Identity, id.LastError)
+			}
+		}
+	}
+	beforeFirst, beforeSecond := count(manifests[0]), count(manifests[1])
+	write.TenantSlug = manifests[1].TenantSlug
+	w, err := runWriteBenchOnDB(ctx, db, write)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w.TenantID != manifests[1].TenantID || w.TenantSlug != write.TenantSlug || len(w.Scenarios) != 1 ||
+		w.Scenarios[0].TotalSucceeded == 0 || w.Scenarios[0].UnexpectedErrors != 0 || !w.Scenarios[0].Reconciliation.Reconciled ||
+		count(manifests[0]) != beforeFirst || count(manifests[1]) <= beforeSecond {
+		t.Fatalf("write benchmark did not isolate the selected tenant: %+v", w)
+	}
+	if w.Scenarios[0].LockSampleScope != "database" || !strings.Contains(FormatWriteBenchMarkdown(w), "全库锁等待采样") {
+		t.Fatal("lock observations must disclose their database-wide scope")
+	}
+	checkDeliveryRetries(t, db, manifests[0], manifests[1])
+}
+
 func TestRunReadBenchEndToEndOnPostgres(t *testing.T) {
 	baseDSN := os.Getenv("ONES_TEST_DATABASE_URL")
 	if baseDSN == "" {
@@ -133,7 +223,7 @@ func TestRunReadBenchEndToEndOnPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer tracedDB.Close()
-	m, err := LoadManifest(ctx, db)
+	m, err := LoadManifest(ctx, db, "")
 	if err != nil {
 		t.Fatal(err)
 	}

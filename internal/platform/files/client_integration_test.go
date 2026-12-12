@@ -141,6 +141,16 @@ func (f *fixture) create(t *testing.T) string {
 	}
 	return u.ID
 }
+
+func (f *fixture) stageDue(t *testing.T, id, state string) time.Time {
+	t.Helper()
+	var due time.Time
+	if err := f.db.QueryRowContext(t.Context(), `SELECT stage_due_at FROM file_uploads WHERE id=$1 AND state=$2 AND stage_due_at<=clock_timestamp()`, id, state).Scan(&due); err != nil {
+		t.Fatalf("%s stage not due: %v", state, err)
+	}
+	return due
+}
+
 func assertCode(t *testing.T, err error, want string) {
 	t.Helper()
 	var e *errs.Error
@@ -240,13 +250,34 @@ func (f *fixture) seal(t *testing.T) string {
 	_, err := f.Sign(ctx, id, p)
 	assertCode(t, err, "upload_state_conflict")
 	manifest := []files.CompletedPart{{Number: 1, ETag: "a"}}
+	// Give each transition a distinct previous timestamp even on coarse clocks.
+	ageStage := func() time.Time {
+		t.Helper()
+		var now time.Time
+		if err := f.db.QueryRowContext(ctx, `UPDATE file_uploads SET stage_due_at=now()-interval '1 hour' WHERE id=$1 RETURNING clock_timestamp()`, id).Scan(&now); err != nil {
+			t.Fatal(err)
+		}
+		return now
+	}
+	beforeSeal := ageStage()
 	if _, err = f.Complete(ctx, id, manifest); err != nil {
 		t.Fatal(err)
 	}
+	if f.stageDue(t, id, "sealing").Before(beforeSeal) {
+		t.Fatal("sealing inherited the previous stage's due time")
+	}
+	beforeVerify := ageStage()
 	f.step(t)
+	verifying := f.stageDue(t, id, "verifying")
+	if verifying.Before(beforeVerify) {
+		t.Fatal("verifying inherited the previous stage's due time")
+	}
 	u, err := f.Complete(ctx, id, manifest)
 	if err != nil || u.State != "verifying" {
 		t.Fatalf("lost completion response: %v, %s", err, u.State)
+	}
+	if !f.stageDue(t, id, "verifying").Equal(verifying) {
+		t.Fatal("completion replay reset verification due time")
 	}
 	manifest[0].ETag = "b"
 	_, err = f.Complete(ctx, id, manifest)
@@ -451,17 +482,26 @@ func TestFileClaimDeadlineAndCancellationRollbackOnPostgres(t *testing.T) {
 	f := newFixture(t)
 	ctx := t.Context()
 	id := f.create(t)
-	var deadline time.Time
-	if err := f.db.QueryRowContext(ctx, `UPDATE file_uploads SET expires_at=clock_timestamp()+interval '20 seconds' WHERE id=$1 RETURNING expires_at`, id).Scan(&deadline); err != nil {
+	var deadline, created time.Time
+	if err := f.db.QueryRowContext(ctx, `UPDATE file_uploads SET expires_at=clock_timestamp()+interval '20 seconds' WHERE id=$1 RETURNING expires_at,created_at`, id).Scan(&deadline, &created); err != nil {
 		t.Fatal(err)
+	}
+	if !f.stageDue(t, id, "opening").Equal(created) {
+		t.Fatal("opening not due at creation")
 	}
 	store := jobs.NewStore(f.db, jobs.Policy{})
 	lease, renew, err := files.ClaimWithRenewal(ctx, f.db, store, "file_open")
 	if err != nil || lease == nil || !lease.LeasedUntil.Equal(deadline) {
 		t.Fatalf("uncapped claim: %+v %v", lease, err)
 	}
+	if !f.stageDue(t, id, "opening").Equal(created) {
+		t.Fatal("claim reset opening due time")
+	}
 	if err := renew(); err != nil {
 		t.Fatal(err)
+	}
+	if !f.stageDue(t, id, "opening").Equal(created) {
+		t.Fatal("renewal reset opening due time")
 	}
 	var ready time.Time
 	if err := f.db.QueryRowContext(ctx, `SELECT job_ready_at FROM file_uploads WHERE id=$1`, id).Scan(&ready); err != nil || !ready.Equal(deadline) {

@@ -85,6 +85,50 @@ func TestWebhookSubscriptionCapacityReservesPendingVerificationOnPostgres(t *tes
 	mustOpenPlatform(t, err)
 }
 
+func TestWebhookDeliveryDueTimeSurvivesLeaseTakeoverOnPostgres(t *testing.T) {
+	f := newEventTestFixture(t)
+	sub := f.subscribe(t, "https://events.example.test/hooks")
+	f.publish(t, "due-time", true, time.Now().UTC())
+	mustOpenPlatform(t, f.service.EnqueueWebhookDeliveries(f.ctx))
+	tenant := f.owner.TenantID()
+	age := func(status string, minutes int) time.Time {
+		t.Helper()
+		var due time.Time
+		mustOpenPlatform(t, f.db.QueryRowContext(f.ctx, `UPDATE event_webhook_deliveries
+			SET next_attempt_at=statement_timestamp()-$4::integer*interval '1 minute'
+			WHERE (tenant_id,subscription_id,status)=($1,$2,$3) RETURNING next_attempt_at`,
+			tenant, sub.ID, status, minutes).Scan(&due))
+		return due
+	}
+	claim := func(attempt int, due time.Time) *openplatform.WebhookJob {
+		t.Helper()
+		job, err := f.service.LeaseWebhookDelivery(f.ctx)
+		mustOpenPlatform(t, err)
+		if job == nil || job.Attempt != attempt {
+			t.Fatalf("expected lease at attempt %d", attempt)
+		}
+		var valid bool
+		mustOpenPlatform(t, f.db.QueryRowContext(f.ctx, `SELECT next_attempt_at IS NULL
+			AND last_due_at IS NOT DISTINCT FROM $4::timestamptz AND last_due_at < last_attempt_at
+			AND lease_expires_at=last_attempt_at+$5::integer*interval '1 second'
+			FROM event_webhook_deliveries WHERE (tenant_id,subscription_id,id)=($1,$2,$3) AND status='leased'`,
+			tenant, sub.ID, job.ID, due, int(webhook.DeliveryLeaseDuration/time.Second)).Scan(&valid))
+		if !valid {
+			t.Fatalf("attempt %d lost its due time or claim time", attempt)
+		}
+		return job
+	}
+	initialDue := age("pending", 5)
+	first := claim(1, initialDue)
+	execOpenPlatform(t, f.ctx, f.db, `UPDATE event_webhook_deliveries
+		SET lease_expires_at=statement_timestamp()-interval '1 second'
+		WHERE (tenant_id,subscription_id,id)=($1,$2,$3)`, tenant, sub.ID, first.ID)
+	reclaimed := claim(2, initialDue)
+	mustOpenPlatform(t, f.service.FinishWebhookDelivery(f.ctx, *reclaimed, webhook.DeliveryResult{StatusCode: http.StatusTooManyRequests}))
+	retry := claim(3, age("retrying", 1))
+	mustOpenPlatform(t, f.service.FinishWebhookDelivery(f.ctx, *retry, webhook.DeliveryResult{StatusCode: http.StatusNoContent}))
+}
+
 func TestWebhookDeliveryTenantIsolationAndExpiredLeaseRecoveryOnPostgres(t *testing.T) {
 	slow := newEventTestFixture(t)
 	fast := newEventTenantTestFixture(t, slow.ctx, slow.db, "events-tenant-z", "fast-project")

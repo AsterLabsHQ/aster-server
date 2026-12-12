@@ -151,6 +151,7 @@ func claimNotificationChannelDeliveryTx(ctx context.Context, tx *sql.Tx, tenantI
 		status=CASE WHEN due.terminal_reason IS NULL THEN 'leased' ELSE 'failed' END,
 		attempt_count=attempt_count+(due.terminal_reason IS NULL)::integer,
 		last_attempt_at=CASE WHEN due.terminal_reason IS NULL THEN statement_timestamp() ELSE last_attempt_at END,
+		last_due_at=CASE WHEN due.terminal_reason IS NULL THEN COALESCE(d.next_attempt_at,d.last_due_at) ELSE d.last_due_at END,
 		deadline_at=COALESCE(deadline_at,statement_timestamp()+interval '24 hours'),
 		lease_token=CASE WHEN due.terminal_reason IS NULL THEN $4::uuid END,
 		lease_expires_at=CASE WHEN due.terminal_reason IS NULL THEN statement_timestamp()+$5::integer*interval '1 second' END,

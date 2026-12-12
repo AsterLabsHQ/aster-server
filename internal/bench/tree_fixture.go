@@ -32,9 +32,22 @@ type benchTreeShape struct {
 	roots, normalChildren, wideChildren, rootPage, childPage int
 }
 
-func benchTreeShapeFor(scale string) benchTreeShape {
-	if scale == tinyTestScale.Name {
+func (shape benchTreeShape) childCount() int {
+	return (shape.roots-1)*shape.normalChildren + shape.wideChildren
+}
+
+func (m Manifest) treeShape() benchTreeShape {
+	switch m.ScaleName {
+	case tinyTestScale.Name:
 		return benchTreeShape{roots: 3, normalChildren: 2, wideChildren: 6, rootPage: 2, childPage: 4}
+	case ScaleM10.Name:
+		// Keep the wide-parent continuation in every tenant. The hot tenant
+		// takes the seven remaining pairs of children from M's shared budget.
+		shape := benchTreeShape{roots: 21, normalChildren: 2, wideChildren: 80, rootPage: 20, childPage: 50}
+		if m.TenantSlug == tenantSlug(m.ScaleName, m.Seed, 0, ScaleM10.Tenants) {
+			shape.roots += 7
+		}
+		return shape
 	}
 	return benchTreeShape{roots: 64, normalChildren: 18, wideChildren: 80, rootPage: 50, childPage: 50}
 }
@@ -82,7 +95,7 @@ func buildBenchTreeViewSettings(ctx context.Context, db *sql.DB, admin authz.Sub
 	return tree, schedule, err
 }
 
-func seedBenchTree(ctx context.Context, conn *pgx.Conn, proto prototypeProjectConfig, tenantID, projectID, adminID, scale string,
+func seedBenchTree(ctx context.Context, conn *pgx.Conn, proto prototypeProjectConfig, tenantID, projectID, adminID string, shape benchTreeShape,
 	planRoot, detail uuid.UUID,
 ) error {
 	tx, err := conn.Begin(ctx)
@@ -90,7 +103,6 @@ func seedBenchTree(ctx context.Context, conn *pgx.Conn, proto prototypeProjectCo
 		return err
 	}
 	defer tx.Rollback(ctx)
-	shape := benchTreeShapeFor(scale)
 	rows, err := tx.Query(ctx, `SELECT id FROM records
 		WHERE (tenant_id,project_id,type_id)=($1,$2,'iteration') AND archived_at IS NULL AND deleted_at IS NULL
 		ORDER BY created_at DESC,id DESC LIMIT $3`, tenantID, projectID, shape.roots)
@@ -99,7 +111,7 @@ func seedBenchTree(ctx context.Context, conn *pgx.Conn, proto prototypeProjectCo
 		return err
 	}
 	slices.Reverse(roots)
-	childCount := (shape.roots-1)*shape.normalChildren + shape.wideChildren
+	childCount := shape.childCount()
 	readChildren := func(nodeFlow bool) ([]uuid.UUID, error) {
 		rows, err := tx.Query(ctx, `SELECT id FROM records
 			WHERE (tenant_id,project_id,type_id)=($1,$2,'requirement') AND archived_at IS NULL AND deleted_at IS NULL

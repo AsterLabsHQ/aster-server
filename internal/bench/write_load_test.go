@@ -30,7 +30,7 @@ func TestRunWriteBenchEndToEndOnPostgres(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 
-	db := openSeededBenchTestSchema(t, ctx, baseDSN, 11)
+	db := openSeededBenchTestSchema(t, ctx, baseDSN, tinyTestScale, 11)
 
 	report, err := runWriteBenchOnDB(ctx, db, WriteBenchOptions{
 		Duration:          2 * time.Second,
@@ -76,7 +76,56 @@ func TestRunWriteBenchEndToEndOnPostgres(t *testing.T) {
 	}
 }
 
-func openSeededBenchTestSchema(t *testing.T, ctx context.Context, baseDSN string, seed int64) *sql.DB {
+func checkDeliveryRetries(t *testing.T, db *sql.DB, m, other Manifest) {
+	t.Helper()
+	ctx := t.Context()
+	exec := func(query string, args ...any) {
+		t.Helper()
+		res, err := db.ExecContext(ctx, query, args...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n, err := res.RowsAffected(); err != nil || n != 1 {
+			t.Fatalf("expected one delivery fixture change, got %d: %v", n, err)
+		}
+	}
+	exec(`INSERT INTO event_subscriptions(tenant_id,id,project_id,installation_id,authorization_id,event_types,cursor_key,start_sequence,state,activated_at)
+		SELECT tenant_id,'retry-sub',project_id,installation_id,authorization_id,ARRAY['test'],repeat('x',32)::bytea,0,'active',now()
+		FROM application_project_grants WHERE tenant_id=$1 AND project_id=$2 AND installation_id=$3`,
+		m.TenantID, m.LargestProjectID, m.App.Subject.InstallationID())
+	exec(`INSERT INTO event_webhook_deliveries(tenant_id,subscription_id,id,event_id,event_type,outbox_position,payload,occurred_at,
+		status,attempt_count,cycle_attempts,last_attempt_at,deadline_at,next_attempt_at)
+		VALUES ($1,'retry-sub','retry','test-event','test',1,'{}',now(),'retrying',1,1,now(),now()+interval '1 day',now()+interval '1 hour')`, m.TenantID)
+	exec(`INSERT INTO automation_runs(tenant_id,project_id,id,rule_id,rule_revision,scheduled_for,trigger_position,status,source_record_id)
+		SELECT tenant_id,project_id,'retry-run',id,current_revision,now(),1,'succeeded',$3::uuid
+		FROM automation_rules WHERE tenant_id=$1 AND project_id=$2 ORDER BY id LIMIT 1`, m.TenantID, m.LargestProjectID, m.DetailRecordID)
+	const channel = "019b76da-a800-7afb-8cc7-19e3a0ae7721"
+	exec(`INSERT INTO notification_channels(tenant_id,space_id,id,name,kind,endpoint_host,endpoint_ciphertext,enabled,created_by_member_id,updated_by_member_id)
+		SELECT tenant_id,space_id,$3::uuid,'retry','feishu_bot','example.test',repeat('x',32)::bytea,true,$4,$4
+		FROM projects WHERE tenant_id=$1 AND id=$2`, m.TenantID, m.LargestProjectID, channel, m.Admin.MemberID())
+	exec(`INSERT INTO notification_channel_deliveries(tenant_id,project_id,run_id,record_id,space_id,channel_id,channel_kind,channel_generation,
+		id,notification_template,status,attempt_count,last_attempt_at,deadline_at,next_attempt_at)
+		SELECT tenant_id,$2,'retry-run',$3::uuid,space_id,id,kind,generation,'019b76da-a800-7afb-8cc7-19e3a0ae7722',
+			'{}','retrying',1,now(),now()+interval '1 day',now()+interval '1 hour'
+		FROM notification_channels WHERE tenant_id=$1 AND id=$4::uuid`, m.TenantID, m.LargestProjectID, m.DetailRecordID, channel)
+
+	check := func(target Manifest, want int64) {
+		t.Helper()
+		_, channels, hooks, _, err := countPendingBacklog(ctx, db, target.TenantID, target.ProjectIDs)
+		if err != nil || channels != want || hooks != want {
+			t.Fatalf("%s: pending channel=%d webhook=%d, expected %d each: %v", target.TenantSlug, channels, hooks, want, err)
+		}
+	}
+	check(m, 1)
+	check(other, 0)
+	exec(`UPDATE event_webhook_deliveries SET status='delivered',next_attempt_at=NULL,finished_at=now()
+		WHERE tenant_id=$1 AND subscription_id='retry-sub'`, m.TenantID)
+	exec(`UPDATE notification_channel_deliveries SET status='delivered',next_attempt_at=NULL,finished_at=now()
+		WHERE tenant_id=$1 AND run_id='retry-run'`, m.TenantID)
+	check(m, 0)
+}
+
+func openSeededBenchTestSchema(t *testing.T, ctx context.Context, baseDSN string, scale Scale, seed int64) *sql.DB {
 	t.Helper()
 	var suffix [6]byte
 	if _, err := rand.Read(suffix[:]); err != nil {
@@ -114,7 +163,7 @@ func openSeededBenchTestSchema(t *testing.T, ctx context.Context, baseDSN string
 	if err := migrateBenchDB(ctx, db); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := seedDatabase(ctx, db, SeedOptions{Scale: tinyTestScale, Seed: seed, Reset: false, Verify: true}); err != nil {
+	if _, err := seedDatabase(ctx, db, SeedOptions{Scale: scale, Seed: seed, Reset: false, Verify: true}); err != nil {
 		t.Fatalf("seedDatabase failed: %v", err)
 	}
 	return db
