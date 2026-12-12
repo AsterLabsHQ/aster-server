@@ -89,7 +89,7 @@ func readVersionsTx(ctx context.Context, access recordAccess, recordID, versionI
         ) run ON true
         LEFT JOIN records source ON (source.tenant_id,source.project_id,source.id)=(v.tenant_id,v.project_id,v.source_task_id)
             AND ($4::text<>'' OR `+authzsql.PublicRowVisible(authzsql.Table("source"), authzsql.Active)+`)
-            AND `+authzsql.RowVisible(authzsql.Table("source"), authzsql.Param(4), authzsql.Param(5), authzsql.Active)+`
+            AND (`+authzsql.RowVisible(authzsql.Table("source"), authzsql.Param(4), authzsql.Param(5), authzsql.Active)+`)
         WHERE (v.tenant_id,v.project_id,v.record_id)=($1,$2,$3) AND u.state='committed'
             AND ($6='' OR v.id=NULLIF($6,'')::uuid)
             AND ($7::bigint=0 OR v.version_no<$7)
