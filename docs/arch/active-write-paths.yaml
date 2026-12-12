@@ -14,7 +14,7 @@
 version: 1
 baseline: 0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5
 active_schema:
-  sql_sha256: 24ecbdad047223cc57b3b5d2d48ce373f5801ef2727903c43fa343c9270f7a74
+  sql_sha256: 2f5e5948a88f2fe8ba2bb25e2d197e51f721c75227fd55aea24f3712d3705b83
   removed_tables:
     - name: project_attachments
       owner: workitem
@@ -64,6 +64,8 @@ active_schema:
       owner: platform
     - name: record_file_bindings
       owner: workitem
+    - name: agent_attempts
+      owner: agent
     - name: agent_audits
       owner: agent
     - name: agent_configs
@@ -139,6 +141,14 @@ active_schema:
       references: file_objects
       referenced_owner: platform
       referenced_columns: [tenant_id, project_id, id, use_kind]
+      on_delete: no action
+      on_update: no action
+    - table: agent_attempts
+      owner: agent
+      columns: [tenant_id, project_id, run_id, runtime_id]
+      references: agent_runs
+      referenced_owner: agent
+      referenced_columns: [tenant_id, project_id, id, runtime_id]
       on_delete: no action
       on_update: no action
     - table: agent_audits

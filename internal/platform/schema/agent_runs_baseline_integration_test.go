@@ -1,6 +1,7 @@
 package schema_test
 
 import (
+	"database/sql"
 	"errors"
 	"testing"
 
@@ -9,7 +10,8 @@ import (
 	"ones.local/backend/internal/testworld/pgfixture"
 )
 
-func TestAgentRunSourceAndActivityConstraintsOnPostgres(t *testing.T) {
+func agentRunDB(t *testing.T) *sql.DB {
+	t.Helper()
 	ctx := t.Context()
 	db := pgfixture.Open(t, ctx)
 	for _, query := range []string{
@@ -25,6 +27,12 @@ func TestAgentRunSourceAndActivityConstraintsOnPostgres(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	return db
+}
+
+func TestAgentRunSourceAndActivityConstraintsOnPostgres(t *testing.T) {
+	ctx := t.Context()
+	db := agentRunDB(t)
 	// A declined mention retains coordinates even when its source text is unavailable.
 	const mention = `INSERT INTO agent_runs (tenant_id,project_id,id,record_id,agent_id,triggered_by,
 		config_version,runtime_id,config_digest,trigger_kind,source_key,source_event_id,comment_id,comment_revision,
@@ -64,4 +72,53 @@ func TestAgentRunSourceAndActivityConstraintsOnPostgres(t *testing.T) {
 	reject("23514", `UPDATE agent_runs SET source_event_id=NULL`)
 	reject("23514", `UPDATE agent_runs SET ended_at=NULL`)
 	reject("23514", `UPDATE agent_runs SET status='queued',ended_at=NULL`)
+}
+
+func TestAgentAttemptConstraintsOnPostgres(t *testing.T) {
+	ctx := t.Context()
+	db := agentRunDB(t)
+	exec := func(code, query string) {
+		t.Helper()
+		result, err := db.ExecContext(ctx, query)
+		if code != "" {
+			var pg *pgconn.PgError
+			if !errors.As(err, &pg) || pg.Code != code {
+				t.Fatalf("%s: expected SQLSTATE %s, got %v", query, code, err)
+			}
+			return
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n, err := result.RowsAffected(); err != nil || n != 1 {
+			t.Fatalf("expected one row, got %d: %v", n, err)
+		}
+	}
+	exec("", `INSERT INTO agent_runs (tenant_id,project_id,id,record_id,agent_id,triggered_by,
+		config_version,runtime_id,config_digest,trigger_kind,source_key,source_event_id,mode,status,max_seconds,attempt)
+		SELECT r.tenant_id,r.project_id,gen_random_uuid(),r.id,c.agent_id,'producer',c.version,c.runtime_id,c.digest,
+		       'assignment',repeat('b',64),'assigned','execute','claimed',3600,1
+		FROM records r JOIN agent_configs c ON c.tenant_id=r.tenant_id
+		WHERE c.tenant_id='demo' AND c.agent_id='helper' ORDER BY r.id LIMIT 1`)
+	exec("23514", `UPDATE agent_runs SET lost_claims=-1`)
+	const claim = `INSERT INTO agent_attempts (tenant_id,project_id,run_id,attempt,runtime_id,instance_id,
+		key_epoch,claim_key,lease_token)
+		SELECT tenant_id,project_id,id,attempt,runtime_id,gen_random_uuid(),1,gen_random_uuid(),gen_random_uuid()
+		FROM agent_runs`
+	exec("", claim)
+	exec("23503", `UPDATE agent_attempts SET runtime_id=gen_random_uuid()`)
+	exec("23514", `UPDATE agent_attempts SET attempt=0`)
+	exec("23514", `UPDATE agent_attempts SET heartbeat_seq=-1`)
+	exec("23514", `UPDATE agent_attempts SET token_expires_at=now()`)
+	const grant = `UPDATE agent_attempts SET token_epoch=1,token_expires_at=now()+interval '1 minute',
+		token_digest=repeat('z',32)::bytea`
+	exec("23514", grant)
+	exec("", grant+`,started_at=now()`)
+	exec("23514", `UPDATE agent_attempts SET released_at=now()`)
+	exec("", `UPDATE agent_runs SET attempt=2`)
+	exec("23505", claim)
+	exec("", `UPDATE agent_attempts SET released_at=now(),token_digest=NULL,token_expires_at=NULL`)
+	exec("", claim)
+	exec("23505", `UPDATE agent_attempts SET claim_key=(SELECT claim_key FROM agent_attempts WHERE attempt=1)
+		WHERE attempt=2`)
 }

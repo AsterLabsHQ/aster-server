@@ -7003,6 +7003,8 @@ CREATE TABLE agent_runtimes (
     instance_id uuid,
     last_seen_at timestamptz,
     capabilities jsonb NOT NULL DEFAULT '{}' CHECK (jsonb_typeof(capabilities) = 'object'),
+    heartbeat_keys jsonb NOT NULL DEFAULT '[]' CHECK (jsonb_typeof(heartbeat_keys) = 'array'
+        AND jsonb_array_length(heartbeat_keys) <= 16),
     PRIMARY KEY (tenant_id, id)
 );
 
@@ -7088,6 +7090,7 @@ CREATE TABLE agent_runs (
     revision bigint NOT NULL DEFAULT 1 CHECK (revision > 0),
     last_seq bigint NOT NULL DEFAULT 0 CHECK (last_seq >= 0),
     attempt integer NOT NULL DEFAULT 0 CHECK (attempt >= 0),
+    lost_claims integer NOT NULL DEFAULT 0 CHECK (lost_claims >= 0),
     max_seconds integer NOT NULL CHECK (max_seconds > 0),
     created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
     ready_at timestamptz NOT NULL DEFAULT clock_timestamp(),
@@ -7095,6 +7098,7 @@ CREATE TABLE agent_runs (
     deadline_at timestamptz,
     ended_at timestamptz,
     PRIMARY KEY (tenant_id, project_id, id),
+    UNIQUE (tenant_id, project_id, id, runtime_id),
     UNIQUE (tenant_id, project_id, agent_id, trigger_kind, source_key),
     FOREIGN KEY (tenant_id, project_id, record_id) REFERENCES records(tenant_id, project_id, id),
     FOREIGN KEY (tenant_id, triggered_by) REFERENCES tenant_members(tenant_id, id),
@@ -7117,6 +7121,7 @@ CREATE INDEX agent_runs_by_record ON agent_runs(tenant_id, project_id, record_id
 CREATE INDEX agent_runs_active_source ON agent_runs(tenant_id, project_id, record_id, agent_id, comment_id)
     WHERE ended_at IS NULL;
 CREATE INDEX agent_runs_ready ON agent_runs(tenant_id, runtime_id, ready_at, id) WHERE status = 'queued';
+CREATE INDEX agent_runs_busy ON agent_runs(tenant_id, agent_id) WHERE status IN ('claimed','running');
 
 CREATE TABLE agent_run_activities (
     tenant_id text NOT NULL,
@@ -7132,3 +7137,36 @@ CREATE TABLE agent_run_activities (
     PRIMARY KEY (tenant_id, project_id, run_id, seq),
     FOREIGN KEY (tenant_id, project_id, run_id) REFERENCES agent_runs(tenant_id, project_id, id)
 );
+
+-- jobs is the sole owner of lease expiration. An attempt keeps the exact token for fencing.
+CREATE TABLE agent_attempts (
+    tenant_id text NOT NULL,
+    project_id text NOT NULL,
+    run_id uuid NOT NULL,
+    attempt integer NOT NULL CHECK (attempt > 0),
+    runtime_id uuid NOT NULL,
+    instance_id uuid NOT NULL,
+    key_epoch bigint NOT NULL CHECK (key_epoch > 0),
+    claim_key uuid NOT NULL,
+    lease_token uuid NOT NULL UNIQUE,
+    claimed_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    started_at timestamptz,
+    released_at timestamptz,
+    stopped_at timestamptz,
+    release_reason text,
+    heartbeat_seq bigint NOT NULL DEFAULT 0 CHECK (heartbeat_seq >= 0),
+    token_epoch bigint NOT NULL DEFAULT 0 CHECK (token_epoch >= 0),
+    token_digest bytea UNIQUE,
+    token_expires_at timestamptz,
+    PRIMARY KEY (tenant_id, project_id, run_id, attempt),
+    UNIQUE (tenant_id, runtime_id, claim_key),
+    FOREIGN KEY (tenant_id, project_id, run_id, runtime_id)
+        REFERENCES agent_runs(tenant_id, project_id, id, runtime_id),
+    CHECK ((token_digest IS NULL) = (token_expires_at IS NULL)),
+    CHECK (token_digest IS NULL OR (octet_length(token_digest) = 32 AND token_epoch > 0
+        AND started_at IS NOT NULL AND released_at IS NULL))
+);
+CREATE UNIQUE INDEX agent_one_lease ON agent_attempts(tenant_id, project_id, run_id)
+    WHERE released_at IS NULL;
+CREATE INDEX agent_orphans ON agent_attempts(tenant_id, runtime_id, released_at)
+    WHERE released_at IS NOT NULL AND started_at IS NOT NULL AND stopped_at IS NULL;
