@@ -301,12 +301,16 @@ func (store *S3) PresignDownload(ctx context.Context, key string) (SignedRequest
 	if err := validateKey(key); err != nil {
 		return SignedRequest{}, err
 	}
+	return store.signGet(ctx, key, binaryContentType, attachmentDisposition)
+}
+
+func (store *S3) signGet(ctx context.Context, key, mime, disposition string) (SignedRequest, error) {
 	request, err := store.presign.PresignGetObject(ctx, &s3.GetObjectInput{
 		Bucket:                     aws.String(store.bucket),
 		Key:                        aws.String(key),
 		ResponseCacheControl:       aws.String(privateNoStore),
-		ResponseContentDisposition: aws.String(attachmentDisposition),
-		ResponseContentType:        aws.String(binaryContentType),
+		ResponseContentDisposition: aws.String(disposition),
+		ResponseContentType:        aws.String(mime),
 		ResponseContentEncoding:    aws.String("identity"),
 	}, s3.WithPresignExpires(DownloadTTL))
 	if err != nil {

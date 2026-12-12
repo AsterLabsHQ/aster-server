@@ -21,7 +21,11 @@ import (
 	"ones.local/backend/internal/platform/filestore"
 )
 
-type Limits struct{ MaxBytes, ProjectBytes, DerivedBytes int64 }
+type Limits struct {
+	MaxBytes, ProjectBytes, DerivedBytes int64
+	UploadTTL                            time.Duration
+	VerifyMinBytesPerSecond              int64
+}
 
 func (l Limits) Defaults() Limits {
 	if l.MaxBytes == 0 {
@@ -32,6 +36,12 @@ func (l Limits) Defaults() Limits {
 	}
 	if l.DerivedBytes == 0 {
 		l.DerivedBytes = 50 << 30
+	}
+	if l.UploadTTL == 0 {
+		l.UploadTTL = 24 * time.Hour
+	}
+	if l.VerifyMinBytesPerSecond == 0 {
+		l.VerifyMinBytesPerSecond = 10 << 20
 	}
 	return l
 }
@@ -214,8 +224,10 @@ func (c Client) Create(ctx context.Context, input CreateInput, key string) (Uplo
 		objectKey := "files/" + encode([]byte(c.Tenant)) + "/" + encode([]byte(c.Project)) + "/source/" + u.ID
 		return tx.QueryRowContext(ctx, `INSERT INTO file_uploads
  (tenant_id,project_id,id,member_id,installation_id,authorization_id,idempotency_key,original_name,object_key,size_bytes,sha256,part_bytes,state,expires_at)
- VALUES($1,$2,$3,NULLIF($4,''),NULLIF($5,''),NULLIF($6::bigint,0),$7,$8,$9,$10,decode($11,'hex'),$12,'opening',now()+interval '24 hours') RETURNING expires_at`,
-			c.Tenant, c.Project, u.ID, c.Member, c.Installation, grant, key, u.FileName, objectKey, u.SizeBytes, u.SHA256, u.PartBytes).Scan(&u.ExpiresAt)
+ VALUES($1,$2,$3,NULLIF($4,''),NULLIF($5,''),NULLIF($6::bigint,0),$7,$8,$9,$10,decode($11,'hex'),$12,'opening',
+ now()+$13::bigint*interval '1 microsecond') RETURNING expires_at`,
+			c.Tenant, c.Project, u.ID, c.Member, c.Installation, grant, key, u.FileName, objectKey, u.SizeBytes, u.SHA256, u.PartBytes,
+			c.Limits.Defaults().UploadTTL.Microseconds()).Scan(&u.ExpiresAt)
 	})
 	return u, err
 }

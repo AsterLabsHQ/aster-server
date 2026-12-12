@@ -132,6 +132,40 @@ jobs:
         shell: pwsh
         run: pwsh -NoProfile -File scripts/task.ps1 -Task test-unit -BackendDir .
 
+  media-sandbox:
+    name: Media coordinator with gVisor and PostgreSQL
+    needs: [changes]
+    if: github.event_name != 'pull_request' || needs.changes.outputs.backend == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: ones
+          POSTGRES_PASSWORD: ones_ci_password
+          POSTGRES_DB: ones_test
+        ports:
+          - 5432:5432
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: AsterLabsHQ/aster-infra
+          ref: 30a4d4ca0eb0c07db945420161154572c021759a
+          path: .infra
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+      - name: Exercise the pinned launcher over mTLS
+        env:
+          ONES_TEST_DATABASE_URL: postgres://ones:ones_ci_password@127.0.0.1:5432/ones_test?sslmode=disable
+        run: bash scripts/media-test/ci.sh
+
   backend-pg-integration:
     name: Backend PostgreSQL 17 schema and full integration regression
     needs: [changes, backend-fast]
@@ -227,7 +261,7 @@ jobs:
 
   ci-gate:
     name: CI Gate (Required Status Check)
-    needs: [changes, docs-check, backend-fast, backend-pg-integration]
+    needs: [changes, docs-check, backend-fast, backend-pg-integration, media-sandbox]
     if: always()
     runs-on: ubuntu-latest
     steps:
@@ -242,6 +276,7 @@ jobs:
           DOCS_RESULT: ${{ needs.docs-check.result }}
           BACKEND_FAST_RESULT: ${{ needs.backend-fast.result }}
           BACKEND_PG_RESULT: ${{ needs.backend-pg-integration.result }}
+          MEDIA_RESULT: ${{ needs.media-sandbox.result }}
         run: |
           set -euo pipefail
           echo "Event: $EVENT_NAME"
@@ -280,6 +315,7 @@ jobs:
           check_required "docs-check" "$NEED_DOCS" "$DOCS_RESULT" || failed=1
           check_required "backend-fast" "$NEED_BACKEND" "$BACKEND_FAST_RESULT" || failed=1
           check_required "backend-pg-integration" "$NEED_BACKEND" "$BACKEND_PG_RESULT" || failed=1
+          check_required "media-sandbox" "$NEED_BACKEND" "$MEDIA_RESULT" || failed=1
 
           if [ "$failed" -ne 0 ]; then
             exit 1

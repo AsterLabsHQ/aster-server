@@ -6945,6 +6945,7 @@ CREATE TABLE file_uploads (
   verified_at timestamptz, delete_after timestamptz, released_at timestamptz,
   stage_due_at timestamptz NOT NULL DEFAULT now(),
   job_ready_at timestamptz DEFAULT now(),
+  derived_bytes bigint NOT NULL DEFAULT 0 CHECK (derived_bytes>=0 AND (derived_bytes=0 OR state='committed')),
   cleanup_derived_bytes bigint NOT NULL DEFAULT 0 CHECK (cleanup_derived_bytes>=0),
   PRIMARY KEY (tenant_id,project_id,id),
   FOREIGN KEY (tenant_id,project_id) REFERENCES file_quotas(tenant_id,project_id),
@@ -6952,7 +6953,7 @@ CREATE TABLE file_uploads (
   FOREIGN KEY (tenant_id,installation_id) REFERENCES application_installations(tenant_id,id),
   CHECK ((member_id IS NULL)<>(installation_id IS NULL)),
   CHECK ((installation_id IS NULL)=(authorization_id IS NULL)),
-  CHECK (expires_at>created_at AND expires_at<=created_at+interval '24 hours'),
+  CHECK (expires_at>created_at AND expires_at<=created_at+interval '168 hours'),
   CHECK (state NOT IN ('uploading','sealing') OR mpu_id IS NOT NULL),
   CHECK (state NOT IN ('sealing','verifying') OR sealed_parts IS NOT NULL),
   CHECK (state NOT IN ('verified','committed') OR verified_at IS NOT NULL),
@@ -6973,6 +6974,30 @@ CREATE TABLE file_objects (
   PRIMARY KEY (tenant_id,project_id,id), UNIQUE (tenant_id,project_id,id,use_kind),
   FOREIGN KEY (tenant_id,project_id,id) REFERENCES file_uploads(tenant_id,project_id,id)
 );
+
+CREATE TABLE media_runs (
+  tenant_id text NOT NULL, project_id text NOT NULL, file_id uuid NOT NULL, id uuid NOT NULL,
+  recipe text NOT NULL, generation integer NOT NULL CHECK (generation > 0),
+  state text NOT NULL DEFAULT 'queued' CHECK (state IN ('queued','ready','failed','unsupported')),
+  manifest jsonb, output_bytes bigint NOT NULL DEFAULT 0 CHECK (output_bytes>=0),
+  attempt_id text, failure_code text, created_at timestamptz NOT NULL DEFAULT now(),
+  job_ready_at timestamptz NOT NULL DEFAULT now(), finished_at timestamptz,
+  PRIMARY KEY (tenant_id,project_id,id), UNIQUE (tenant_id,project_id,file_id,id),
+  UNIQUE (tenant_id,project_id,file_id,recipe,generation),
+  FOREIGN KEY (tenant_id,project_id,file_id) REFERENCES file_objects(tenant_id,project_id,id),
+  CHECK ((state='queued')=(finished_at IS NULL)),
+  CHECK ((state='ready')=(manifest IS NOT NULL) AND (state='ready')=(output_bytes>0)),
+  CHECK (manifest IS NULL OR (jsonb_typeof(manifest)='object' AND attempt_id IS NOT NULL)),
+  CHECK ((state IN ('failed','unsupported'))=(failure_code IS NOT NULL))
+);
+CREATE INDEX media_runs_pending ON media_runs(job_ready_at,created_at,id) WHERE state='queued';
+
+-- Durable cleanup obligation, independent of the lifetime of the owning file.
+CREATE TABLE media_staging (
+  attempt_id text PRIMARY KEY CHECK (attempt_id ~ '^[a-f0-9]{32}$'),
+  prefix text NOT NULL UNIQUE, cleanup_after timestamptz NOT NULL
+);
+CREATE INDEX media_staging_due ON media_staging(cleanup_after);
 
 CREATE TABLE record_file_bindings (
   tenant_id text NOT NULL, project_id text NOT NULL, record_id uuid NOT NULL, field_id text NOT NULL,

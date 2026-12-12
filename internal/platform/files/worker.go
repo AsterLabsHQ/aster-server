@@ -20,7 +20,7 @@ type task struct {
 }
 
 const candidateSQL = `SELECT u.tenant_id,u.project_id,u.id,u.state,q.queue,u.object_key,COALESCE(u.mpu_id,''),
- u.size_bytes,encode(u.sha256,'hex'),u.revision,u.sealed_parts,u.expires_at
+ u.size_bytes,encode(u.sha256,'hex'),u.revision,u.sealed_parts,u.expires_at,u.charge='used',clock_timestamp()
  FROM file_uploads u
  CROSS JOIN LATERAL (SELECT CASE
    WHEN u.state='discarding' THEN 'file_gc'
@@ -68,23 +68,53 @@ func (t *task) schedule(ctx context.Context, tx *sql.Tx, ready *time.Time, start
 	return err
 }
 
-func (t *task) claim(ctx context.Context, db *sql.DB, store *jobs.Store, queue string) (*jobs.Lease, error) {
+const maxUploadTTL = 7 * 24 * time.Hour
+
+// Round up to whole seconds. Saturate before multiplying: at one byte/s,
+// the largest accepted file would overflow a nanosecond duration.
+func verifyBudget(size, bytesPerSecond int64) time.Duration {
+	const margin = 30 * time.Second
+	seconds := 1 + (size-1)/bytesPerSecond
+	if seconds >= int64((maxUploadTTL-margin)/time.Second) {
+		return maxUploadTTL
+	}
+	return time.Duration(seconds)*time.Second + margin
+}
+
+func (t *task) claim(ctx context.Context, db *sql.DB, store *jobs.Store, queue string, limits Limits) (*jobs.Lease, error) {
+	parentDeadline, bounded := ctx.Deadline()
 	ctx, cancel := jobs.AdmissionContext(ctx)
 	defer cancel()
+	if queue == "file_verify" {
+		var stop context.CancelFunc
+		ctx, stop = context.WithTimeout(ctx, 10*time.Second)
+		defer stop()
+	}
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
 	}
 	defer tx.Rollback()
-	err = tx.QueryRowContext(ctx, candidateSQL, queue).Scan(&t.tenant, &t.project, &t.id, &t.state, &t.queue, &t.key, &t.mpu, &t.size, &t.digest, &t.revision, &t.manifest, &t.deadline)
+	var started time.Time
+	err = tx.QueryRowContext(ctx, candidateSQL, queue).Scan(&t.tenant, &t.project, &t.id, &t.state, &t.queue, &t.key, &t.mpu,
+		&t.size, &t.digest, &t.revision, &t.manifest, &t.deadline, &t.used, &started)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	if t.queue == "file_expire" || t.queue == "file_gc" {
+	switch t.queue {
+	case "file_expire", "file_gc":
 		t.deadline = time.Time{}
+	case "file_verify":
+		end := started.Add(verifyBudget(t.size, limits.Defaults().VerifyMinBytesPerSecond))
+		if bounded && parentDeadline.Before(end) {
+			end = parentDeadline
+		}
+		if end.Before(t.deadline) {
+			t.deadline = end
+		}
 	}
 	lease, err := store.ClaimTx(ctx, tx, t.jobKey(), t.deadline)
 	if err != nil || lease == nil {
@@ -123,6 +153,8 @@ func (t *task) renew(ctx context.Context, db *sql.DB, store *jobs.Store, lease *
 	}
 	if t.queue == "file_gc" {
 		expires = time.Time{}
+	} else if t.deadline.Before(expires) {
+		expires = t.deadline // never slide the attempt budget on heartbeat
 	}
 	until, err := store.RenewTx(ctx, tx, lease, expires)
 	if err != nil {
@@ -138,7 +170,13 @@ func (t *task) renew(ctx context.Context, db *sql.DB, store *jobs.Store, lease *
 func (c Client) Queues(db *sql.DB) []jobs.Queue {
 	var out []jobs.Queue
 	for _, queue := range []string{"file_open", "file_seal", "file_verify", "file_expire", "file_gc"} {
-		out = append(out, jobs.Queue{Name: queue, Run: func(ctx context.Context) (bool, error) { return c.run(ctx, db, queue) }})
+		q := jobs.Queue{Name: queue, Run: func(ctx context.Context) (bool, error) { return c.run(ctx, db, queue) }}
+		if queue == "file_verify" {
+			// The persisted session may predate a TTL or size-limit reduction.
+			// Claim sets the actual, size-dependent attempt deadline.
+			q.AttemptTimeout = maxUploadTTL
+		}
+		out = append(out, q)
 	}
 	if inventory, ok := c.Store.(filestore.Inventory); ok {
 		out = append(out, c.reconciliation(db, inventory))
@@ -158,7 +196,7 @@ func (c Client) runWithStore(ctx context.Context, db *sql.DB, queue string, stor
 		return false, unavailable(nil)
 	}
 	var t task
-	lease, err := t.claim(ctx, db, store, queue)
+	lease, err := t.claim(ctx, db, store, queue, c.Limits)
 	if err != nil || lease == nil {
 		return false, err
 	}
@@ -235,15 +273,23 @@ func (c Client) runWithStore(ctx context.Context, db *sql.DB, queue string, stor
 }
 
 func (t *task) perform(ctx context.Context, store filestore.Store) error {
+	if t.queue == "file_verify" {
+		// FailTx needs a live lease to count a slow read. Reserve four seconds
+		// of the fixed margin, or half the remaining window if cut short.
+		left := time.Until(t.deadline)
+		if left <= 0 {
+			return context.DeadlineExceeded
+		}
+		read, cancel := context.WithDeadline(ctx, t.deadline.Add(-min(4*time.Second, left/2)))
+		defer cancel()
+		if err := store.Verify(read, t.key, t.size, t.digest); err != nil {
+			return err
+		}
+		return read.Err()
+	}
 	limit := 2 * time.Minute
 	if t.queue == "file_open" {
 		limit = time.Minute
-	}
-	if t.queue == "file_verify" {
-		limit = 10 * time.Minute
-		if deadline, ok := ctx.Deadline(); ok {
-			limit = max(limit, time.Until(deadline))
-		}
 	}
 	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
@@ -278,8 +324,6 @@ func (t *task) perform(ctx context.Context, store filestore.Store) error {
 			return err
 		}
 		return nil
-	case "file_verify":
-		return store.Verify(ctx, t.key, t.size, t.digest)
 	case "file_gc":
 		if t.mpu != "" {
 			if err := abortAll(ctx, store, t.key, []string{t.mpu}); err != nil {
@@ -314,6 +358,10 @@ func (t *task) perform(ctx context.Context, store filestore.Store) error {
 		if exists {
 			return errors.New("object deletion not yet visible")
 		}
+		// An uncharged failed attempt can still have written temporary objects.
+		if t.used {
+			return (Client{Store: store}).DeleteDerived(ctx, DerivedPrefix(t.tenant, t.project, t.id))
+		}
 	}
 	return nil
 }
@@ -332,8 +380,9 @@ func (t *task) finish(ctx context.Context, tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx, `WITH refund AS (
  UPDATE file_uploads SET state='discarded',charge='released',released_at=clock_timestamp(),revision=revision+1
  WHERE tenant_id=$1 AND project_id=$2 AND id=$3 AND state='discarding'
- RETURNING size_bytes)
+ RETURNING size_bytes,cleanup_derived_bytes)
  UPDATE file_quotas q SET reserved_bytes=q.reserved_bytes-CASE WHEN $4 THEN 0 ELSE r.size_bytes END,
+ derived_bytes=q.derived_bytes-r.cleanup_derived_bytes,
  used_bytes=q.used_bytes-CASE WHEN $4 THEN r.size_bytes ELSE 0 END
  FROM refund r WHERE q.tenant_id=$1 AND q.project_id=$2`, t.tenant, t.project, t.id, t.used)
 		return err

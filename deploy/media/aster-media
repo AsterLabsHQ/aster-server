@@ -1,0 +1,323 @@
+#!/usr/bin/python3 -I
+"""preview-v1. The launcher provides an immutable root and one private output volume."""
+import hashlib, io, json, os, re, resource, signal, struct, subprocess, sys, time
+from array import array
+from contextlib import contextmanager
+from fractions import Fraction
+from pathlib import Path
+from PIL import Image, ImageCms, ImageOps
+
+SOURCE, OUT = Path("/input/source"), Path("/output")
+LIMITS = {"thumb.png": 4, "page.png": 8, "audio.m4a": 256, "proxy.mp4": 2048,
+          "cover.png": 4, "frames.bin": 64}
+PIXELS, FRAMES = 40_000_000, 2_000_000
+Image.MAX_IMAGE_PIXELS = PIXELS
+START = time.monotonic()
+
+
+class Failure(Exception):
+    pass
+
+
+def require(ok, code="invalid_media"):
+    if not ok:
+        raise Failure(code)
+
+
+def limit(ok):
+    require(ok, "media_limit")
+
+
+def timeout(*_):
+    raise Failure("media_limit")
+
+
+@contextmanager
+def child(args, source=SOURCE, seconds=30):
+    budget = min(seconds, deadline - time.monotonic())
+    limit(budget > 0)
+    with source.open("rb") as stdin, subprocess.Popen(args, stdin=stdin, stdout=subprocess.PIPE,
+                                                      stderr=subprocess.DEVNULL) as p:
+        signal.setitimer(signal.ITIMER_REAL, budget)
+        try:
+            yield p.stdout
+            status = p.wait()
+            limit(status != -signal.SIGXFSZ)
+            if status < 0:
+                raise RuntimeError("media tool terminated")
+            require(status == 0)
+        finally:
+            signal.setitimer(signal.ITIMER_REAL, 0)
+            if p.poll() is None:
+                p.kill()
+    signal.setitimer(signal.ITIMER_REAL, max(0.001, deadline - time.monotonic()))
+
+
+def capture(args, source=SOURCE, cap=65536, seconds=30):
+    with child(args, source, seconds) as stream:
+        data = stream.read(cap + 1)
+        limit(len(data) <= cap)
+        return data
+
+
+def file_info(name):
+    path = OUT / name
+    require(not path.is_symlink() and path.is_file())
+    size = path.stat().st_size
+    limit(0 < size <= LIMITS[name] << 20)
+    with path.open("rb") as f:
+        return dict(name=name, sizeBytes=size, sha256=hashlib.file_digest(f, "sha256").hexdigest())
+
+
+def check_png(name, edge):
+    with Image.open(OUT / name, formats=["PNG"]) as png:
+        limit(max(png.size) <= edge)
+        png.load()
+
+
+def thumbnail():
+    with Image.open(SOURCE, formats=["PNG", "JPEG", "WEBP"]) as img:
+        limit(img.width * img.height <= PIXELS)
+        require(not getattr(img, "is_animated", False), "unsupported")
+        orientation = img.getexif().get(274, 1)
+        require(isinstance(orientation, int) and 1 <= orientation <= 8)
+        view = ImageOps.exif_transpose(img)
+        meta = dict(width=img.width, height=img.height, orientation=orientation, pageCount=1,
+                    displayWidth=view.width, displayHeight=view.height)
+        view.thumbnail((1024, 1024))
+        profile = img.info.get("icc_profile")
+        if profile:
+            view = ImageCms.profileToProfile(view, io.BytesIO(profile), ImageCms.createProfile("sRGB"),
+                                             outputMode="RGBA" if "A" in view.mode else "RGB")
+        else:
+            view = view.convert("RGBA" if "A" in view.mode or "transparency" in view.info else "RGB")
+        view.info.clear()
+        view.save(OUT / "thumb.png")
+    check_png("thumb.png", 1024)
+    return "image", meta, ["thumb.png"]
+
+
+def document():
+    # Inspect expanded object dictionaries, including compressed object streams.
+    data = capture(["qpdf", "--json", "--json-key=qpdf", "--json-key=encrypt", SOURCE], cap=8 << 20)
+    require(not json.loads(data)["encrypt"]["encrypted"], "unsupported")
+    require(not re.search(rb'"/(URI|GoToR|GoToE|Launch|JS|JavaScript|OpenAction|Filespec|EmbeddedFile|'
+                          rb'SubmitForm|ImportData|RichMedia|XFA|Sound|Movie)"|"/F":\s*"', data), "unsupported")
+    info = capture(["pdfinfo", SOURCE])
+    pages = re.findall(rb"^Pages:\s+(\d+)$", info, re.M)
+    require(len(pages) == 1 and int(pages[0]) > 0)
+    capture(["pdftoppm", "-png", "-singlefile", "-scale-to", "2048", "-f", "1", "-l", "1",
+             SOURCE, OUT / "page"], seconds=60)
+    check_png("page.png", 2048)
+    return "pdf", dict(pageCount=int(pages[0])), ["page.png"]
+
+
+def local_tracks(f, end, containers=(b"moov", b"trak", b"mdia", b"minf", b"dinf", b"dref")):
+    while f.tell() < end:
+        start = f.tell()
+        size, tag = struct.unpack(">I4s", f.read(8))
+        if size == 1:
+            size, = struct.unpack(">Q", f.read(8))
+        stop = start + size if size else end
+        require(f.tell() <= stop <= end)
+        if tag == containers[0]:
+            if len(containers) > 1:
+                local_tracks(f, stop, containers[1:])
+            else:
+                # One self-contained data reference, no URL or file alias payload.
+                require(stop - f.tell() == 20 and f.read(20) ==
+                        struct.pack(">III4sI", 0, 1, 12, b"url ", 1), "unsupported")
+        f.seek(stop)
+
+
+def identify(h):
+    if h[4:8] in (b"ftyp", b"moov", b"mdat", b"wide"):
+        if h[4:8] == b"ftyp":
+            require(h[8:12] in (b"isom", b"iso2", b"iso3", b"iso4", b"iso5", b"iso6", b"mp41",
+                                b"mp42", b"qt  ", b"avc1", b"M4A ", b"M4V ", b"MSNV"), "unsupported")
+        with SOURCE.open("rb") as f:
+            local_tracks(f, SOURCE.stat().st_size)
+        return "mov"
+    if h.startswith(b"\x1aE\xdf\xa3") and b"\x42\x82\x84webm" in h:
+        return "matroska"
+    if h.startswith(b"RIFF") and h[8:12] == b"WAVE":
+        return "wav"
+    if h.startswith(b"\xff") and h[1] & 0xf6 == 0xf0:
+        return "aac"
+    if h.startswith(b"ID3") or (h.startswith(b"\xff") and h[1] & 0xe6 == 0xe2):
+        return "mp3"
+    raise Failure("unsupported")
+
+
+def input_flags(fmt):
+    opts = ["-enable_drefs", "0", "-use_absolute_path", "0"] if fmt == "mov" else []
+    return ["-protocol_whitelist", "fd", "-format_whitelist", fmt, "-f", fmt, *opts,
+            "-threads", "2", "-max_pixels", str(PIXELS), "-i", "fd:"]
+
+
+def probe(fmt, path=SOURCE):
+    fields = ("format=duration:stream=codec_name,codec_type,codec_tag_string,profile,width,height,pix_fmt,"
+              "sample_aspect_ratio,time_base,avg_frame_rate,color_space,color_primaries,color_transfer,"
+              "sample_rate,channels:stream_tags=timecode:stream_side_data=rotation:stream_disposition=attached_pic")
+    result = json.loads(capture(["ffprobe", "-v", "error", "-show_entries", fields,
+                                 "-of", "json", *input_flags(fmt)], path))
+    tracks = {}
+    for s in result["streams"]:
+        kind = s["codec_type"]
+        if s.get("disposition", {}).get("attached_pic") or s.get("codec_tag_string") == "tmcd":
+            continue
+        require(kind in ("audio", "video") and kind not in tracks, "unsupported")
+        tracks[kind] = s
+    duration = int(Fraction(result["format"]["duration"]) * 1_000_000)
+    limit(0 < duration <= 7_200_000_000)
+    return tracks.get("video"), tracks.get("audio"), duration
+
+
+def encode(fmt, name, options, path=SOURCE):
+    command = ["ffmpeg", "-v", "error", "-xerror", "-nostdin", "-n", "-filter_threads", "2",
+               *input_flags(fmt), "-map_metadata", "-1", "-map_metadata:s", "-1", "-map_chapters", "-1",
+               *options.split(), "-threads", "2", OUT / name]
+    old, hard = resource.getrlimit(resource.RLIMIT_FSIZE)
+    resource.setrlimit(resource.RLIMIT_FSIZE, (LIMITS[name] << 20, hard))
+    try:
+        capture(command, path, seconds=1200)
+    finally:
+        resource.setrlimit(resource.RLIMIT_FSIZE, (old, hard))
+
+
+def timeline(ok):
+    require(ok, "timeline_invalid")
+
+
+def scan(fmt, path):
+    args = ["ffprobe", "-v", "error", "-select_streams", "V:0", "-show_frames", "-show_entries",
+            "frame=key_frame,pts:frame_side_data=", "-of", "compact", *input_flags(fmt)]
+    last = None
+    count = 0
+    with child(args, path, 1200) as stream:
+        while line := stream.readline(1024):
+            timeline(line.endswith(b"\n"))
+            if not line.startswith(b"frame|"):
+                continue
+            pts = re.search(rb"\|pts=(-?\d+)(?:\||\n)", line)
+            timeline(pts)
+            count += 1
+            limit(count <= FRAMES)
+            value = int(pts[1])
+            timeline(last is None or last < value)
+            last = value
+            yield value, b"|key_frame=1" in line
+    timeline(count)
+
+
+def index(source, proxy, points):
+    try:
+        fps, src, dst = map(Fraction, (source["avg_frame_rate"], source["time_base"], proxy["time_base"]))
+    except (KeyError, ValueError, ZeroDivisionError):
+        raise Failure("timeline_invalid")
+    timeline(min(fps, src, dst) > 0)
+    grid, ratio = 1 / (fps * src), src / dst
+    key, vfr = 0, False
+    with (OUT / "frames.bin").open("xb") as output:
+        for i, (pts, sync) in enumerate(scan("mov", OUT / "proxy.mp4"), 1):
+            timeline(i <= len(points) and (i != 1 or (sync and pts == 0)))
+            delta = points[i - 1] - points[0]
+            timeline(abs(pts * ratio.denominator - delta * ratio.numerator) <= ratio.denominator)
+            vfr |= abs(delta * grid.denominator - (i - 1) * grid.numerator) > grid.denominator
+            if sync:
+                key = i
+            output.write(struct.pack("<qqI", points[i - 1], pts, key))
+    timeline(i == len(points))
+    tc = source.get("tags", {}).get("timecode")
+    timeline(tc is None or re.fullmatch(r"\d{2}:[0-5]\d:[0-5]\d[:;]\d{2,3}", tc))
+    return dict(fpsNum=fps.numerator, fpsDen=fps.denominator, frameCount=i, isVfr=vfr, timelineVersion=1,
+                sourceTimeBaseNum=src.numerator, sourceTimeBaseDen=src.denominator,
+                proxyTimeBaseNum=dst.numerator, proxyTimeBaseDen=dst.denominator,
+                startTimecode=tc, dropFrame=None if tc is None else ";" in tc)
+
+
+def dimensions(video, edge):
+    w, h = video["width"], video["height"]
+    limit(0 < w * h <= PIXELS)
+    aspect = video.get("sample_aspect_ratio", "1:1")
+    w = max(1, round(w * Fraction(aspect.replace(":", "/"))))
+    limit(w * h <= PIXELS)
+    for side in video.get("side_data_list", []):
+        angle = side.get("rotation", 0)
+        require(angle % 90 == 0, "unsupported")
+        if angle % 180:
+            w, h = h, w
+    scale = min(1, edge / max(w, h))
+    return w, h, f"scale={max(2, round(w*scale/2)*2)}:{max(2, round(h*scale/2)*2)},setsar=1"
+
+
+def audiovisual(fmt):
+    global deadline
+    video, audio, duration = probe(fmt)
+    aac = "-map 0:a:0? -c:a aac -profile:a aac_low -b:a 160k -movflags +faststart -write_tmcd 0 -f mp4"
+    if audio:
+        require(audio.get("codec_name") in ("aac", "mp3", "vorbis", "opus", "pcm_s16le", "pcm_s24le",
+                                              "pcm_s32le", "pcm_f32le", "pcm_u8"), "unsupported")
+    if not video:
+        require(audio)
+        deadline = START + 300
+        encode(fmt, "audio.m4a", aac)
+        _, track, _ = probe("mov", OUT / "audio.m4a")
+        require(track and track["codec_name"] == "aac" and track.get("profile") == "LC")
+        return "audio", dict(durationUs=duration, channels=audio["channels"],
+                             sampleRate=int(audio["sample_rate"])), ["audio.m4a"]
+
+    deadline = START + 1200
+    require(video.get("codec_name") in ("h264", "hevc", "mpeg4", "vp8", "vp9"), "unsupported")
+    w, h, scale = dimensions(video, 1920)
+    points = array("q", (pts for pts, _ in scan(fmt, SOURCE)))
+    limit((points[-1] - points[0]) * Fraction(video["time_base"]) <= 7200)
+    encode(fmt, "proxy.mp4", "-map 0:V:0 -c:v libx264 -preset veryfast -crf 23 -pix_fmt yuv420p -g 48 "
+           f"-fps_mode:v passthrough -enc_time_base:v demux -vf setpts=PTS-STARTPTS,{scale} " + aac)
+    proxy, track, _ = probe("mov", OUT / "proxy.mp4")
+    timeline(proxy and proxy["codec_name"] == "h264" and proxy["pix_fmt"] == "yuv420p")
+    timeline(max(proxy["width"], proxy["height"]) <= 1920 and bool(track) == bool(audio))
+    meta = index(video, proxy, points)
+    _, _, cover = dimensions(proxy, 1024)
+    encode("mov", "cover.png", f"-map 0:V:0 -vf {cover} -frames:v 1 -c:v png -f image2pipe", OUT / "proxy.mp4")
+    check_png("cover.png", 1024)
+    meta.update(width=video["width"], height=video["height"], displayWidth=w, displayHeight=h,
+                durationUs=duration, colorSpace=video.get("color_space"), colorPrimaries=video.get("color_primaries"),
+                colorTransfer=video.get("color_transfer"))
+    return "video", meta, ["proxy.mp4", "cover.png", "frames.bin"]
+
+
+def preview():
+    with SOURCE.open("rb") as f:
+        head = f.read(1024)
+    if head.startswith(b"%PDF-"):
+        return document()
+    if head.startswith((b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff")) or head[8:12] == b"WEBP":
+        return thumbnail()
+    require(len(head) >= 12, "unsupported")
+    return audiovisual(identify(head))
+
+
+if sys.argv[1:] != ["preview-v1"] or os.geteuid() != 65532 or any(OUT.iterdir()):
+    sys.exit(2)
+deadline = START + 60
+signal.signal(signal.SIGALRM, timeout)
+signal.setitimer(signal.ITIMER_REAL, 60)
+try:
+    kind, meta, artifacts = preview()
+    result = dict(kind=kind, metadata=meta, files=[file_info(name) for name in artifacts])
+except Failure as err:
+    result = dict(failureCode=str(err))
+except Image.DecompressionBombError:
+    result = dict(failureCode="media_limit")
+except (ValueError, SyntaxError, KeyError, IndexError, ZeroDivisionError, struct.error, ImageCms.PyCMSError):
+    result = dict(failureCode="invalid_media")
+except OSError as err:
+    if err.errno is not None:
+        raise
+    result = dict(failureCode="invalid_media")
+signal.setitimer(signal.ITIMER_REAL, 0)
+if "failureCode" in result:
+    for filename in LIMITS:
+        (OUT / filename).unlink(missing_ok=True)
+(OUT / "manifest.json").write_text(json.dumps(result), encoding="ascii")
