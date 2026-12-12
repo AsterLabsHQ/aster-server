@@ -1826,7 +1826,7 @@ paths:
       operationId: getMemberMetricDigest
       tags: [Member Identity, Views]
       summary: Read the chart sections of a metric digest notification
-      description: Requires an active member identity and current access to the recipient's project notification. Each chart is evaluated under the recipient's current permissions. Unavailable charts are represented by a placeholder.
+      description: Requires an active member identity and current access to the recipient's project notification. Each chart is evaluated under the recipient's current permissions. Absolute chart links use the recipient's organization address. Unavailable charts are represented by a placeholder.
       responses:
         '200':
           description: Metric digest content for the caller.
