@@ -82,6 +82,52 @@ func assertReplacementLinks(t *testing.T, world *projectfixture.World, admin tes
 	}
 }
 
+func TestReplaceLinkRejectsArchivedPreviousEndpointOnPostgres(t *testing.T) {
+	ctx := t.Context()
+	db := pgfixture.Open(t, ctx)
+	world := projectfixture.New(db)
+	admin := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID}
+	actor := workItemActorForAPITest(t, admin)
+	project, revision := createReplacementTestProject(t, world, admin, "归档旧端点", true)
+	for _, direction := range []string{"outbound", "inbound"} {
+		t.Run(direction, func(t *testing.T) {
+			ctx := t.Context()
+			anchor := createReplacementRecord(t, world, admin, project.ID, "bug", "保留的端点", "", "")
+			previous := createReplacementRecord(t, world, admin, project.ID, "bug", "旧端点", "", "")
+			replacement := createReplacementRecord(t, world, admin, project.ID, "bug", "新端点", "", "")
+			sourceID, targetID := anchor.ID, previous.ID
+			if direction == "inbound" {
+				sourceID, targetID = previous.ID, anchor.ID
+			}
+			oldLink := storeReplacementTestLink(t, world, admin, project.ID, replacementInboundRelation, sourceID, targetID)
+			input := workitemkit.ReplaceLinkInput{
+				Direction: direction, AnchorID: anchor.ID, PreviousID: previous.ID,
+				ReplacementID: replacement.ID, ExpectedConfigRevision: revision,
+			}
+
+			_, err := world.WorkItems.SetRecordArchived(ctx, actor, project.ID, previous.ID,
+				lifecycleFixtureRevision(t, world, admin, project.ID, previous.ID), true)
+			must(t, err)
+			requireDomainError(t, world.WorkItems.DeleteLink(ctx, actor, project.ID, oldLink), http.StatusConflict, "record_link_archived")
+			_, err = world.WorkItems.ReplaceLink(ctx, actor, project.ID, replacementInboundRelation, input, direction+"-archived")
+			requireDomainError(t, err, http.StatusConflict, "record_link_archived")
+
+			_, err = world.WorkItems.SetRecordArchived(ctx, actor, project.ID, previous.ID,
+				lifecycleFixtureRevision(t, world, admin, project.ID, previous.ID), false)
+			must(t, err)
+			assertReplacementLinks(t, world, admin, project.ID, anchor.ID, direction, oldLink)
+
+			newLink, err := world.WorkItems.ReplaceLink(ctx, actor, project.ID, replacementInboundRelation, input, direction+"-restored")
+			must(t, err)
+			if direction == "outbound" && newLink.TargetID != replacement.ID ||
+				direction == "inbound" && newLink.SourceID != replacement.ID {
+				t.Fatalf("replacement did not use the new endpoint: %+v", newLink)
+			}
+			assertReplacementLinks(t, world, admin, project.ID, anchor.ID, direction, newLink)
+		})
+	}
+}
+
 func TestCasLinkReplacementOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := pgfixture.Open(t, ctx)
