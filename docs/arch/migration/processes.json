@@ -1,0 +1,117 @@
+[
+  {
+    "Name": "serve",
+    "Class": "service",
+    "Boundary": "Runtime database role and HTTP credential registry. Inline workflow workers are optional."
+  },
+  {
+    "Name": "run-file-jobs",
+    "Class": "worker",
+    "Boundary": "Runtime database role and private object storage. Process authorized multipart sessions, verify content hashes and reclaim unbound files under fenced leases."
+  },
+  {
+    "Name": "run-media-jobs",
+    "Class": "worker",
+    "Boundary": "Runtime database role, private storage and coordinator mTLS certificate. Process approved media recipes under fenced leases without direct runtime access."
+  },
+  {
+    "Name": "run-workflow-jobs",
+    "Class": "worker",
+    "Boundary": "Runtime database role. Reconcile cross-project plans, cross-space synchronization, workflow upgrades, type reuse, record imports and member node submissions from queue coordinates."
+  },
+  {
+    "Name": "run-automation",
+    "Class": "worker",
+    "Boundary": "Runtime database role. Run event, deadline, recurring deadline, dwell, collection and metric digest work under current installation and publisher authority."
+  },
+  {
+    "Name": "deliver-events",
+    "Class": "worker",
+    "Boundary": "Runtime database role and signing key. Recheck webhook subscription and channel audience at delivery."
+  },
+  {
+    "Name": "relay-events",
+    "Class": "worker",
+    "Boundary": "Runtime database role and Kafka produce authority over the configured internal topic."
+  },
+  {
+    "Name": "project-events",
+    "Class": "worker",
+    "Boundary": "Runtime database role and Kafka consume authority over the configured internal topic."
+  },
+  {
+    "Name": "inspect-event-pipeline",
+    "Class": "operator",
+    "Boundary": "Database read access and Kafka metadata access. Contains internal delivery and projection diagnostics."
+  },
+  {
+    "Name": "file-lifecycle",
+    "Class": "operator",
+    "Boundary": "Database read access to upload lifetimes. Prints lifecycle rules for an operator to apply separately."
+  },
+  {
+    "Name": "rebuild-event-projection",
+    "Class": "operator",
+    "Boundary": "Runtime database role. Rebuild internal activity projections from previously published event rows."
+  },
+  {
+    "Name": "migrate",
+    "Class": "operator",
+    "Boundary": "Database migration role with authority to own the application schema."
+  },
+  {
+    "Name": "seed-demo",
+    "Class": "operator",
+    "Boundary": "Development database owner or equivalent write role."
+  },
+  {
+    "Name": "search-reindex",
+    "Class": "operator",
+    "Boundary": "Runtime database role with search-document writes. Rebuild all sources or the named project."
+  },
+  {
+    "Name": "create-tenant",
+    "Class": "operator",
+    "Boundary": "Operator database write authority. Bootstraps the owner of an organization."
+  },
+  {
+    "Name": "issue-password-setup",
+    "Class": "operator",
+    "Boundary": "Operator database write authority. Issues a personal or managed account password setup credential."
+  },
+  {
+    "Name": "set-account-contact",
+    "Class": "operator",
+    "Boundary": "Operator database write authority. Records a verified personal account contact."
+  },
+  {
+    "Name": "create-platform-admin",
+    "Class": "operator",
+    "Boundary": "Operator database write authority. Establishes a personal platform administrator."
+  },
+  {
+    "Name": "import-holidays",
+    "Class": "operator",
+    "Boundary": "Operator database write authority and access to the supplied holiday calendar file."
+  },
+  {
+    "Name": "bench-seed",
+    "Class": "benchmark",
+    "Boundary": "Explicit benchmark database guard. Replaces seeded benchmark content."
+  },
+  {
+    "Name": "bench-run",
+    "Class": "benchmark",
+    "Boundary": "Explicit benchmark database guard. Reads fixture identities and optionally starts a local API."
+  },
+  {
+    "Name": "bench-write",
+    "Class": "benchmark",
+    "Boundary": "Explicit benchmark database guard. Runs benchmark writes and fixture workers."
+  },
+  {
+    "Name": "bench-fast",
+    "Class": "benchmark",
+    "Boundary": "Explicit benchmark database guard. Seeds S-scale fixtures and runs a short comparison."
+  }
+]

@@ -1,6 +1,7 @@
 package archguard
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -11,7 +12,17 @@ import (
 )
 
 func TestArchitectureRejectsCrossOwnerSQL(t *testing.T) {
-	root := copyArchitectureFixture(t)
+	root := fixtureModuleRoot(t, "ones.local/backend")
+	// Exercise discovery, dependency classification and typed SQL together
+	// with the real predicate builders and the repository's verified owners.
+	const authz = "internal/kernel/authzsql"
+	if err := os.CopyFS(filepath.Join(root, authz), os.DirFS(filepath.Join("../../..", authz))); err != nil {
+		t.Fatal(err)
+	}
+	registry, err := checkSQLRegistry("../../..")
+	if err != nil {
+		t.Fatal(err)
+	}
 	const path = "internal/domain/planning/writes.go"
 	writePackageFixture(t, root, path, `package planning
 
@@ -59,12 +70,19 @@ func visible(ctx context.Context, tx *sql.Tx) *sql.Row {
 	return tx.QueryRowContext(ctx, statement, "member", false)
 }
 `)
+	managed, err := fixtureDependencies(t, root)
+	if err != nil {
+		t.Fatal(err)
+	}
 	check := func(wants ...string) {
 		t.Helper()
-		err := CheckArchitecture(t.Context(), root)
+		sites, err := scanSQLPackages(t.Context(), root, managed, registry)
 		if len(wants) == 0 {
 			if err != nil {
 				t.Fatal(err)
+			}
+			if !slices.Equal(sites, []string{path + " insert planning QueryRowContext"}) {
+				t.Fatalf("expected only the authorized owner write, got %v", sites)
 			}
 			return
 		}
@@ -95,39 +113,6 @@ func insert(ctx context.Context, tx *sql.Tx) *sql.Row {
 }
 `)
 	check()
-
-	const pathSQL = archmap.ActiveBaselineSQL
-	migration, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(pathSQL)))
-	if err != nil {
-		t.Fatal(err)
-	}
-	before := "records_sync_field_clocks AFTER INSERT OR UPDATE OF attributes ON records"
-	after := "records_sync_field_clocks BEFORE INSERT OR UPDATE OF attributes ON records"
-	if !strings.Contains(string(migration), before) {
-		t.Fatalf("trigger for drift fixture is missing")
-	}
-	writePackageFixture(t, root, pathSQL, strings.Replace(string(migration), before, after, 1))
-	check("active "+archmap.ActiveBaselineSQL+" differs from the registered schema digest",
-		"active trigger records.records_sync_field_clocks differs from the register")
-}
-
-func copyArchitectureFixture(t *testing.T) string {
-	t.Helper()
-	root := t.TempDir()
-	source := filepath.Join("..", "..", "..")
-	for _, directory := range []string{"api", "cmd", "internal"} {
-		if err := os.CopyFS(filepath.Join(root, directory), os.DirFS(filepath.Join(source, directory))); err != nil {
-			t.Fatal(err)
-		}
-	}
-	for _, file := range []string{"go.mod", "go.sum", tableRegistryPath, activeTableRegistryPath, activeWritePathsPath} {
-		data, err := os.ReadFile(filepath.Join(source, filepath.FromSlash(file)))
-		if err != nil {
-			t.Fatal(err)
-		}
-		writePackageFixture(t, root, file, string(data))
-	}
-	return root
 }
 
 func TestSchemaSQLGuardAcceptsOnlyRegisteredExecutionSites(t *testing.T) {
@@ -136,20 +121,13 @@ func TestSchemaSQLGuardAcceptsOnlyRegisteredExecutionSites(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	root := t.TempDir()
-	for _, file := range []string{"go.mod", "go.sum"} {
-		data, err := os.ReadFile(filepath.Join(repo, file))
-		if err != nil {
-			t.Fatal(err)
-		}
-		writePackageFixture(t, root, file, string(data))
-	}
+	root := fixtureModuleRoot(t, "ones.local/backend")
 	packagePath := filepath.FromSlash(archmap.ActiveSchemaPath)
 	if err := os.CopyFS(filepath.Join(root, packagePath), os.DirFS(filepath.Join(repo, packagePath))); err != nil {
 		t.Fatal(err)
 	}
 	managed := []ManagedPackage{{ImportPath: schemaImport, SQLMode: SQLOwned, Owner: "platform"}}
-	if err := checkPackageWrites(t.Context(), root, managed, registry); err != nil {
+	if _, err := scanSQLPackages(t.Context(), root, managed, registry); err != nil {
 		t.Fatalf("registered schema SQL should pass: %v", err)
 	}
 
@@ -173,7 +151,7 @@ func unrelatedSQL(ctx context.Context, tx *sql.Tx) {
 		t.Fatal(err)
 	}
 	writePackageFixture(t, root, readiness, strings.Replace(string(data), `"runtime_schema_status"`, `"other_view"`, 1))
-	if err := checkPackageWrites(t.Context(), root, managed, registry); err == nil {
+	if _, err := scanSQLPackages(t.Context(), root, managed, registry); err == nil {
 		t.Fatal("unregistered or mutable schema SQL passed the gate")
 	} else {
 		for _, want := range []string{
@@ -188,15 +166,9 @@ func unrelatedSQL(ctx context.Context, tx *sql.Tx) {
 }
 
 func TestSQLGateRecognizesTypedDatabaseEntrypointsAndOpaqueTargets(t *testing.T) {
-	root := t.TempDir()
-	for _, file := range []string{"go.mod", "go.sum"} {
-		data, err := os.ReadFile(filepath.Join("..", "..", "..", file))
-		if err != nil {
-			t.Fatal(err)
-		}
-		writePackageFixture(t, root, file, string(data))
-	}
-	writePackageFixture(t, root, "internal/domain/planning/probes.go", `package planning
+	root := fixtureModuleRoot(t, "ones.local/backend")
+	const path = "internal/domain/planning/probes.go"
+	const probes = `package planning
 
 import (
 	"context"
@@ -249,40 +221,70 @@ func queueRequests(pipeline *pgconn.Pipeline) {
 	pipeline.SendQueryParams("SELECT 1", nil, nil, nil, nil)
 	pipeline.SendQueryPrepared("probe", nil, nil, nil)
 }
-`)
+`
+	writePackageFixture(t, root, path, probes)
 	frozen, err := readSQLRegistry(filepath.Join("..", "..", ".."), activeTableRegistryPath)
 	if err != nil {
 		t.Fatal(err)
 	}
 	registry := indexSQLRegistry(frozen)
-	err = checkPackageWrites(t.Context(), root, []ManagedPackage{{
+	_, err = scanSQLPackages(t.Context(), root, []ManagedPackage{{
 		ImportPath: "ones.local/backend/internal/domain/planning", SQLMode: SQLOwned, Owner: "planning",
 	}}, registry)
 	if err == nil {
 		t.Fatal("typed SQL write fixture unexpectedly passed")
 	}
-	for _, want := range []string{
-		"cannot CopyFrom records (owner workitem, package owner planning)",
-		"opaque CopyFrom table identifier",
-		"cannot routine capture_cross_space_event_authorizations event_outbox",
-		"opaque SQL statement",
-		"opaque SQL method value ExecContext",
-		"cannot update records (owner workitem, package owner planning)",
-		"StartPipeline: opaque SQL execution path",
-		"Conn: opaque SQL execution path",
-		"opaque SQL method value Conn",
-		"SendPrepare: opaque SQL execution path",
-		"SendQueryParams: opaque SQL execution path",
-		"SendQueryPrepared: opaque SQL execution path",
-	} {
-		if !strings.Contains(err.Error(), want) {
-			t.Errorf("wanted %q, got %v", want, err)
-		}
+	// Keep each joined error intact so both indirect writes are attributed
+	// to the routine call, regardless of their ordering or line count.
+	diagnostics := map[string]string{}
+	joined, ok := err.(interface{ Unwrap() []error })
+	if !ok {
+		t.Fatalf("expected SQL site diagnostics, got %v", err)
 	}
-	if count := len(strings.Split(err.Error(), "\n")); count != 13 {
-		// The routine reports both its direct write tables. The authorized method
-		// expression and the connection status check must produce no diagnostics.
-		t.Fatalf("got %d diagnostics, expected 13: %v", count, err)
+	for _, issue := range joined.Unwrap() {
+		location, detail, found := strings.Cut(issue.Error(), ": ")
+		if !found {
+			t.Fatal(issue)
+		}
+		diagnostics[location] += detail
+	}
+	for source, wants := range map[string][]string{
+		"(*sql.Tx).QueryRowContext":    nil,
+		"conn.ParameterStatus":         nil,
+		"CopyFrom(ctx, pgx.Identifier": {"cannot CopyFrom records (owner workitem, package owner planning)"},
+		"CopyFrom(ctx, target":         {"opaque CopyFrom table identifier"},
+		"SELECT capture_cross_space_event_authorizations": {
+			"cannot routine capture_cross_space_event_authorizations event_outbox",
+			"cannot routine capture_cross_space_event_authorizations cross_space_event_authorizations",
+		},
+		"tx.ExecContext(ctx, statement)": {"opaque SQL statement"},
+		"execute := tx.ExecContext":      {"opaque SQL method value ExecContext"},
+		"UPDATE records SET":             {"cannot update records (owner workitem, package owner planning)"},
+		"conn.StartPipeline":             {"StartPipeline: opaque SQL execution path"},
+		"conn.Conn()":                    {"Conn: opaque SQL execution path"},
+		"conn.Conn\n":                    {"opaque SQL method value Conn"},
+		"pipeline.SendPrepare":           {"SendPrepare: opaque SQL execution path"},
+		"pipeline.SendQueryParams":       {"SendQueryParams: opaque SQL execution path"},
+		"pipeline.SendQueryPrepared":     {"SendQueryPrepared: opaque SQL execution path"},
+	} {
+		if strings.Count(probes, source) != 1 {
+			t.Fatalf("ambiguous or missing fixture %q", source)
+		}
+		before, _, _ := strings.Cut(probes, source)
+		location := fmt.Sprintf("%s:%d", path, strings.Count(before, "\n")+1)
+		got := diagnostics[location]
+		if len(wants) == 0 && got != "" {
+			t.Errorf("%s: unexpected %s", location, got)
+		}
+		for _, want := range wants {
+			if !strings.Contains(got, want) {
+				t.Errorf("%s: wanted %q, got %q", location, want, got)
+			}
+		}
+		delete(diagnostics, location)
+	}
+	if len(diagnostics) != 0 {
+		t.Errorf("unexpected diagnostics: %v", diagnostics)
 	}
 }
 
@@ -304,9 +306,55 @@ func TestSQLRegistryDetectsChangedEffectsWithoutCountChanges(t *testing.T) {
 }
 
 func TestActiveWritePathRegisterEnforcesOwnershipAndDetectsDrift(t *testing.T) {
+	// Only these source trees and registers participate in active inventory
+	// validation. Restore each mutation before the next subtest.
+	root := t.TempDir()
+	for _, dir := range []string{archmap.ActiveSchemaPath, "internal/domain", "internal/kernel/events"} {
+		if err := os.CopyFS(filepath.Join(root, dir), os.DirFS(filepath.Join("../../..", dir))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, path := range []string{tableRegistryPath, activeTableRegistryPath, activeWritePathsPath} {
+		body, err := os.ReadFile(filepath.Join("../../..", path))
+		if err != nil {
+			t.Fatal(err)
+		}
+		writePackageFixture(t, root, path, string(body))
+	}
+	if _, err := checkSQLRegistry(root); err != nil {
+		t.Fatalf("unchanged registry fixture: %v", err)
+	}
+	checkDrift := func(t *testing.T, path, before, after string, wants ...string) {
+		t.Helper()
+		raw, err := os.ReadFile(filepath.Join(root, path))
+		if err != nil {
+			t.Fatal(err)
+		}
+		mutated := after
+		if before != "" {
+			mutated = strings.Replace(string(raw), before, after, 1)
+		}
+		if mutated == string(raw) {
+			t.Fatalf("missing mutation in %s", path)
+		}
+		t.Cleanup(func() { writePackageFixture(t, root, path, string(raw)) })
+		writePackageFixture(t, root, path, mutated)
+		_, err = checkSQLRegistry(root)
+		for _, want := range wants {
+			if err == nil || !strings.Contains(err.Error(), want) {
+				t.Errorf("expected %q, got %v", want, err)
+			}
+		}
+	}
+	t.Run("rejects trigger and schema digest drift", func(t *testing.T) {
+		checkDrift(t, archmap.ActiveBaselineSQL,
+			"records_sync_field_clocks AFTER INSERT OR UPDATE OF attributes ON records",
+			"records_sync_field_clocks BEFORE INSERT OR UPDATE OF attributes ON records",
+			"active "+archmap.ActiveBaselineSQL+" differs from the registered schema digest",
+			"active trigger records.records_sync_field_clocks differs from the register")
+	})
 	t.Run("rejects cross-owner target package in active register", func(t *testing.T) {
-		root := copyArchitectureFixture(t)
-		writePackageFixture(t, root, activeWritePathsPath, `version: 1
+		checkDrift(t, activeWritePathsPath, "", `version: 1
 baseline: 0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5
 migrations:
   - kind: maintenance
@@ -319,334 +367,76 @@ migrations:
     from_source: internal/store/platform_holiday_calendar.go
     to_function: SeedBuiltinHolidayCalendars
     to_source: internal/domain/workitem/holiday_calendar.go
-`)
-		err := CheckArchitecture(t.Context(), root)
-		if err == nil || !strings.Contains(err.Error(), `must reside under internal/domain/planning/ for owner "planning"`) {
-			t.Fatalf("wanted cross-owner migration rejection, got %v", err)
-		}
+`, `must reside under internal/domain/planning/ for owner "planning"`)
 	})
-
 	t.Run("rejects undocumented drift when maintenance write path is removed", func(t *testing.T) {
-		root := copyArchitectureFixture(t)
-		const target = "internal/domain/planning/holiday_calendar.go"
-		raw, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(target)))
-		if err != nil {
-			t.Fatal(err)
-		}
-		mutated := strings.Replace(string(raw), "INSERT INTO platform_holiday_calendars (region, year, revision)", "SELECT 1 --", 1)
-		if mutated == string(raw) {
-			t.Fatal("expected SeedBuiltinHolidayCalendars insert statement in fixture")
-		}
-		writePackageFixture(t, root, target, mutated)
-		err = CheckArchitecture(t.Context(), root)
-		if err == nil || !strings.Contains(err.Error(), "maintenance or dynamic Go SQL write paths differ from the register") {
-			t.Fatalf("wanted write-path drift error, got %v", err)
-		}
+		checkDrift(t, "internal/domain/planning/holiday_calendar.go",
+			"INSERT INTO platform_holiday_calendars (region, year, revision)", "SELECT 1 --",
+			"maintenance or dynamic Go SQL write paths differ from the register")
 	})
+}
 
-	t.Run("rejects SQL execution inside SQLForbidden planning HTTP adapter", func(t *testing.T) {
-		root := t.TempDir()
-		for _, file := range []string{"go.mod", "go.sum"} {
-			data, err := os.ReadFile(filepath.Join("..", "..", "..", file))
-			if err != nil {
-				t.Fatal(err)
-			}
-			writePackageFixture(t, root, file, string(data))
-		}
-		writePackageFixture(t, root, "internal/api/planning/sql_probe.go", `package planning
-
-import (
-	"context"
-	"database/sql"
-)
-
-func illegalRead(ctx context.Context, db *sql.DB) *sql.Row {
+func TestSQLAdapterAndQueryPolicies(t *testing.T) {
+	root := fixtureModuleRoot(t, "ones.local/backend")
+	const header = `package %s
+import ("context"; "database/sql")
+`
+	const read = `func illegalRead(ctx context.Context, db *sql.DB) *sql.Row {
 	return db.QueryRowContext(ctx, "SELECT 1")
 }
-`)
-		frozen, err := readSQLRegistry(filepath.Join("..", "..", ".."), activeTableRegistryPath)
-		if err != nil {
-			t.Fatal(err)
-		}
-		err = checkPackageWrites(t.Context(), root, []ManagedPackage{{
-			ImportPath: "ones.local/backend/internal/api/planning", SQLMode: SQLForbidden,
-		}}, indexSQLRegistry(frozen))
-		if err == nil || !strings.Contains(err.Error(), "cannot execute SQL directly") {
-			t.Fatalf("wanted SQLForbidden rejection for internal/api/planning, got %v", err)
-		}
-	})
-
-	t.Run("rejects SQL execution inside SQLForbidden views HTTP adapter", func(t *testing.T) {
-		root := t.TempDir()
-		for _, file := range []string{"go.mod", "go.sum"} {
-			data, err := os.ReadFile(filepath.Join("..", "..", "..", file))
-			if err != nil {
-				t.Fatal(err)
-			}
-			writePackageFixture(t, root, file, string(data))
-		}
-		writePackageFixture(t, root, "internal/api/views/sql_probe.go", `package views
-
-import (
-	"context"
-	"database/sql"
-)
-
-func illegalRead(ctx context.Context, db *sql.DB) *sql.Row {
-	return db.QueryRowContext(ctx, "SELECT 1")
+`
+	const query = `func illegalWrite(ctx context.Context, tx *sql.Tx) (sql.Result, error) {
+	return tx.ExecContext(ctx, %s)
 }
-`)
-		frozen, err := readSQLRegistry(filepath.Join("..", "..", ".."), activeTableRegistryPath)
-		if err != nil {
-			t.Fatal(err)
-		}
-		err = checkPackageWrites(t.Context(), root, []ManagedPackage{{
-			ImportPath: "ones.local/backend/internal/api/views", SQLMode: SQLForbidden,
-		}}, indexSQLRegistry(frozen))
-		if err == nil || !strings.Contains(err.Error(), "cannot execute SQL directly") {
-			t.Fatalf("wanted SQLForbidden rejection for internal/api/views, got %v", err)
-		}
-	})
-
-	t.Run("rejects SQL writes and opaque SQL inside SQLReadOnly views query package", func(t *testing.T) {
-		root := t.TempDir()
-		for _, file := range []string{"go.mod", "go.sum"} {
-			data, err := os.ReadFile(filepath.Join("..", "..", "..", file))
-			if err != nil {
-				t.Fatal(err)
-			}
-			writePackageFixture(t, root, file, string(data))
-		}
-		writePackageFixture(t, root, "internal/app/query/views/write_probe.go", `package views
-
-import (
-	"context"
-	"database/sql"
-)
-
-func illegalUpdate(ctx context.Context, tx *sql.Tx) (sql.Result, error) {
-	return tx.ExecContext(ctx, "UPDATE project_views SET revision = revision + 1 WHERE id = $1", "v1")
-}
-
 func illegalOpaque(ctx context.Context, tx *sql.Tx, dynamic string) *sql.Row {
 	return tx.QueryRowContext(ctx, dynamic)
 }
-`)
-		frozen, err := readSQLRegistry(filepath.Join("..", "..", ".."), activeTableRegistryPath)
-		if err != nil {
-			t.Fatal(err)
+`
+	expected := make(map[string][]string)
+	for _, name := range []string{"planning", "views", "search", "schedule", "workitemquery"} {
+		path := "internal/api/" + name + "/sql_probe.go"
+		writePackageFixture(t, root, path, fmt.Sprintf(header, name)+read)
+		expected[path] = []string{"cannot execute SQL directly"}
+	}
+	for _, tc := range []struct{ name, args, diagnostic string }{
+		{"views", `"UPDATE project_views SET revision = revision + 1 WHERE id = $1", "v1"`, "cannot update owned table project_views"},
+		{"search", `"INSERT INTO search_recent_items (tenant_id, member_id, object_kind, object_id) VALUES ($1, $2, $3, $4)", "t", "m", "view", "v1"`, "cannot insert owned table search_recent_items"},
+		{"schedule", `"UPDATE record_plan_revisions SET revision = revision + 1 WHERE record_id = $1", "r1"`, "cannot update owned table record_plan_revisions"},
+		{"workitem", `"UPDATE records SET title = $1 WHERE id = $2", "x", "r1"`, "cannot update owned table records"},
+	} {
+		path := "internal/app/query/" + tc.name + "/write_probe.go"
+		writePackageFixture(t, root, path, fmt.Sprintf(header+query, tc.name, tc.args))
+		expected[path] = []string{tc.diagnostic, "opaque SQL statement"}
+	}
+	managed, err := fixtureDependencies(t, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	frozen, err := readSQLRegistry("../../..", activeTableRegistryPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = scanSQLPackages(t.Context(), root, managed, indexSQLRegistry(frozen))
+	if err == nil {
+		t.Fatal("invalid SQL passed the gate")
+	}
+	byFile := map[string]string{}
+	for _, line := range strings.Split(err.Error(), "\n") {
+		file, _, _ := strings.Cut(line, ":")
+		if _, ok := expected[file]; !ok {
+			t.Fatalf("unexpected diagnostic: %s", line)
 		}
-		err = checkPackageWrites(t.Context(), root, []ManagedPackage{{
-			ImportPath: "ones.local/backend/internal/app/query/views", SQLMode: SQLReadOnly,
-		}}, indexSQLRegistry(frozen))
-		if err == nil || !strings.Contains(err.Error(), "cannot update owned table project_views") || !strings.Contains(err.Error(), "opaque SQL statement") {
-			t.Fatalf("wanted SQLReadOnly write and opaque SQL rejection for internal/app/query/views, got %v", err)
-		}
-	})
-
-	t.Run("rejects SQL execution inside SQLForbidden search HTTP adapter", func(t *testing.T) {
-		root := t.TempDir()
-		for _, file := range []string{"go.mod", "go.sum"} {
-			data, err := os.ReadFile(filepath.Join("..", "..", "..", file))
-			if err != nil {
-				t.Fatal(err)
+		byFile[file] += line + "\n"
+	}
+	for path, diagnostics := range expected {
+		t.Run(path, func(t *testing.T) {
+			for _, want := range diagnostics {
+				if !strings.Contains(byFile[path], want) {
+					t.Errorf("expected %q, got %q", want, byFile[path])
+				}
 			}
-			writePackageFixture(t, root, file, string(data))
-		}
-		writePackageFixture(t, root, "internal/api/search/sql_probe.go", `package search
-
-import (
-	"context"
-	"database/sql"
-)
-
-func illegalRead(ctx context.Context, db *sql.DB) *sql.Row {
-	return db.QueryRowContext(ctx, "SELECT 1")
-}
-`)
-		frozen, err := readSQLRegistry(filepath.Join("..", "..", ".."), activeTableRegistryPath)
-		if err != nil {
-			t.Fatal(err)
-		}
-		err = checkPackageWrites(t.Context(), root, []ManagedPackage{{
-			ImportPath: "ones.local/backend/internal/api/search", SQLMode: SQLForbidden,
-		}}, indexSQLRegistry(frozen))
-		if err == nil || !strings.Contains(err.Error(), "cannot execute SQL directly") {
-			t.Fatalf("wanted SQLForbidden rejection for internal/api/search, got %v", err)
-		}
-	})
-
-	t.Run("rejects SQL writes and opaque SQL inside SQLReadOnly search query package", func(t *testing.T) {
-		root := t.TempDir()
-		for _, file := range []string{"go.mod", "go.sum"} {
-			data, err := os.ReadFile(filepath.Join("..", "..", "..", file))
-			if err != nil {
-				t.Fatal(err)
-			}
-			writePackageFixture(t, root, file, string(data))
-		}
-		writePackageFixture(t, root, "internal/app/query/search/write_probe.go", `package search
-
-import (
-	"context"
-	"database/sql"
-)
-
-func illegalInsert(ctx context.Context, tx *sql.Tx) (sql.Result, error) {
-	return tx.ExecContext(ctx, "INSERT INTO search_recent_items (tenant_id, member_id, object_kind, object_id) VALUES ($1, $2, $3, $4)", "t", "m", "view", "v1")
-}
-
-func illegalOpaque(ctx context.Context, tx *sql.Tx, dynamic string) *sql.Row {
-	return tx.QueryRowContext(ctx, dynamic)
-}
-`)
-		frozen, err := readSQLRegistry(filepath.Join("..", "..", ".."), activeTableRegistryPath)
-		if err != nil {
-			t.Fatal(err)
-		}
-		err = checkPackageWrites(t.Context(), root, []ManagedPackage{{
-			ImportPath: "ones.local/backend/internal/app/query/search", SQLMode: SQLReadOnly,
-		}}, indexSQLRegistry(frozen))
-		if err == nil || !strings.Contains(err.Error(), "cannot insert owned table search_recent_items") || !strings.Contains(err.Error(), "opaque SQL statement") {
-			t.Fatalf("wanted SQLReadOnly write and opaque SQL rejection for internal/app/query/search, got %v", err)
-		}
-	})
-
-	t.Run("rejects SQL execution inside SQLForbidden schedule HTTP adapter", func(t *testing.T) {
-		root := t.TempDir()
-		for _, file := range []string{"go.mod", "go.sum"} {
-			data, err := os.ReadFile(filepath.Join("..", "..", "..", file))
-			if err != nil {
-				t.Fatal(err)
-			}
-			writePackageFixture(t, root, file, string(data))
-		}
-		writePackageFixture(t, root, "internal/api/schedule/sql_probe.go", `package schedule
-
-import (
-	"context"
-	"database/sql"
-)
-
-func illegalRead(ctx context.Context, db *sql.DB) *sql.Row {
-	return db.QueryRowContext(ctx, "SELECT 1")
-}
-`)
-		frozen, err := readSQLRegistry(filepath.Join("..", "..", ".."), activeTableRegistryPath)
-		if err != nil {
-			t.Fatal(err)
-		}
-		err = checkPackageWrites(t.Context(), root, []ManagedPackage{{
-			ImportPath: "ones.local/backend/internal/api/schedule", SQLMode: SQLForbidden,
-		}}, indexSQLRegistry(frozen))
-		if err == nil || !strings.Contains(err.Error(), "cannot execute SQL directly") {
-			t.Fatalf("wanted SQLForbidden rejection for internal/api/schedule, got %v", err)
-		}
-	})
-
-	t.Run("rejects SQL writes and opaque SQL inside SQLReadOnly schedule query package", func(t *testing.T) {
-		root := t.TempDir()
-		for _, file := range []string{"go.mod", "go.sum"} {
-			data, err := os.ReadFile(filepath.Join("..", "..", "..", file))
-			if err != nil {
-				t.Fatal(err)
-			}
-			writePackageFixture(t, root, file, string(data))
-		}
-		writePackageFixture(t, root, "internal/app/query/schedule/write_probe.go", `package schedule
-
-import (
-	"context"
-	"database/sql"
-)
-
-func illegalUpdate(ctx context.Context, tx *sql.Tx) (sql.Result, error) {
-	return tx.ExecContext(ctx, "UPDATE record_plan_revisions SET revision = revision + 1 WHERE record_id = $1", "r1")
-}
-
-func illegalOpaque(ctx context.Context, tx *sql.Tx, dynamic string) *sql.Row {
-	return tx.QueryRowContext(ctx, dynamic)
-}
-`)
-		frozen, err := readSQLRegistry(filepath.Join("..", "..", ".."), activeTableRegistryPath)
-		if err != nil {
-			t.Fatal(err)
-		}
-		err = checkPackageWrites(t.Context(), root, []ManagedPackage{{
-			ImportPath: "ones.local/backend/internal/app/query/schedule", SQLMode: SQLReadOnly,
-		}}, indexSQLRegistry(frozen))
-		if err == nil || !strings.Contains(err.Error(), "cannot update owned table record_plan_revisions") || !strings.Contains(err.Error(), "opaque SQL statement") {
-			t.Fatalf("wanted SQLReadOnly write and opaque SQL rejection for internal/app/query/schedule, got %v", err)
-		}
-	})
-
-	t.Run("rejects SQL execution inside SQLForbidden workitemquery HTTP adapter", func(t *testing.T) {
-		root := t.TempDir()
-		for _, file := range []string{"go.mod", "go.sum"} {
-			data, err := os.ReadFile(filepath.Join("..", "..", "..", file))
-			if err != nil {
-				t.Fatal(err)
-			}
-			writePackageFixture(t, root, file, string(data))
-		}
-		writePackageFixture(t, root, "internal/api/workitemquery/sql_probe.go", `package workitemquery
-
-import (
-	"context"
-	"database/sql"
-)
-
-func illegalRead(ctx context.Context, db *sql.DB) *sql.Row {
-	return db.QueryRowContext(ctx, "SELECT 1")
-}
-`)
-		frozen, err := readSQLRegistry(filepath.Join("..", "..", ".."), activeTableRegistryPath)
-		if err != nil {
-			t.Fatal(err)
-		}
-		err = checkPackageWrites(t.Context(), root, []ManagedPackage{{
-			ImportPath: "ones.local/backend/internal/api/workitemquery", SQLMode: SQLForbidden,
-		}}, indexSQLRegistry(frozen))
-		if err == nil || !strings.Contains(err.Error(), "cannot execute SQL directly") {
-			t.Fatalf("wanted SQLForbidden rejection for internal/api/workitemquery, got %v", err)
-		}
-	})
-
-	t.Run("rejects SQL writes and opaque SQL inside SQLReadOnly workitem query package", func(t *testing.T) {
-		root := t.TempDir()
-		for _, file := range []string{"go.mod", "go.sum"} {
-			data, err := os.ReadFile(filepath.Join("..", "..", "..", file))
-			if err != nil {
-				t.Fatal(err)
-			}
-			writePackageFixture(t, root, file, string(data))
-		}
-		writePackageFixture(t, root, "internal/app/query/workitem/write_probe.go", `package workitem
-
-import (
-	"context"
-	"database/sql"
-)
-
-func illegalUpdate(ctx context.Context, tx *sql.Tx) (sql.Result, error) {
-	return tx.ExecContext(ctx, "UPDATE records SET title = $1 WHERE id = $2", "x", "r1")
-}
-
-func illegalOpaque(ctx context.Context, tx *sql.Tx, dynamic string) *sql.Row {
-	return tx.QueryRowContext(ctx, dynamic)
-}
-`)
-		frozen, err := readSQLRegistry(filepath.Join("..", "..", ".."), activeTableRegistryPath)
-		if err != nil {
-			t.Fatal(err)
-		}
-		err = checkPackageWrites(t.Context(), root, []ManagedPackage{{
-			ImportPath: "ones.local/backend/internal/app/query/workitem", SQLMode: SQLReadOnly,
-		}}, indexSQLRegistry(frozen))
-		if err == nil || !strings.Contains(err.Error(), "cannot update owned table records") || !strings.Contains(err.Error(), "opaque SQL statement") {
-			t.Fatalf("wanted SQLReadOnly write and opaque SQL rejection for internal/app/query/workitem, got %v", err)
-		}
-	})
+		})
+	}
 }
 
 func TestAgentSchemaOnlyAllowsRegisteredAdditions(t *testing.T) {

@@ -8,6 +8,7 @@ import (
 	"go/types"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"golang.org/x/tools/go/packages"
@@ -15,41 +16,26 @@ import (
 	"ones.local/backend/internal/tools/archmap"
 )
 
-// CheckWrites checks the active PostgreSQL register, then type-checks the
-// managed Go packages and verifies the SQL effects at their database call sites.
-// The scan covers database/sql and pgx entry points, constant SQL, local
-// immutable statement builders and the registered authzsql Boolean fragments.
-// A helper that assembles SQL needs a verifiable statement at the execution site.
-// The registry accounts for frozen database effects. Deployed roles remain
-// responsible for runtime database access.
-func CheckWrites(ctx context.Context, root string, managed []ManagedPackage) error {
-	registry, err := checkSQLRegistry(root)
-	if err != nil {
-		return err
-	}
-	return checkPackageWrites(ctx, root, managed, registry)
-}
-
-func checkPackageWrites(ctx context.Context, root string, managed []ManagedPackage, registry writeRegistry) error {
+// scanSQLPackages checks production call sites against the registry and returns
+// the complete SQL and transaction debt multiset for budget verification.
+func scanSQLPackages(ctx context.Context, root string, managed []ManagedPackage, registry writeRegistry) ([]string, error) {
 	var imports []string
 	policy := make(map[string]ManagedPackage)
 	for _, unit := range managed {
-		if unit.SQLMode == SQLUnmanaged {
-			continue
-		}
 		policy[unit.ImportPath] = unit
 		imports = append(imports, unit.ImportPath)
 	}
 	if len(imports) == 0 {
-		return nil
+		return nil, nil
 	}
 	loaded, err := packages.Load(&packages.Config{
 		Context: ctx, Dir: root, Mode: packages.LoadSyntax, BuildFlags: []string{"-mod=readonly"},
 		Env: append(os.Environ(), "GOWORK=off", "GOFLAGS=", "GOPACKAGESDRIVER=off"),
 	}, imports...)
 	if err != nil {
-		return fmt.Errorf("load typed SQL call sites: %w", err)
+		return nil, fmt.Errorf("load typed SQL call sites: %w", err)
 	}
+	var sites []string
 	var errorsFound []error
 	for _, pkg := range loaded {
 		unit, ok := policy[pkg.PkgPath]
@@ -68,8 +54,13 @@ func checkPackageWrites(ctx context.Context, root string, managed []ManagedPacka
 			errorsFound = append(errorsFound, fmt.Errorf("no typed Go syntax for SQL scan of %s", pkg.PkgPath))
 			continue
 		}
+		scan := sqlScan{entry: entrySQL(pkg.PkgPath), collectTransactions: true}
 		for _, file := range pkg.Syntax {
-			errorsFound = append(errorsFound, checkSQLFile(root, pkg, file, unit, registry)...)
+			errorsFound = append(errorsFound, scan.checkSQLFile(root, pkg, file, unit, registry, nil)...)
+		}
+		sites = append(sites, scan.sites...)
+		for site := range scan.entry {
+			errorsFound = append(errorsFound, fmt.Errorf("unused entry SQL permission: %s", site))
 		}
 	}
 	for _, name := range imports {
@@ -77,47 +68,120 @@ func checkPackageWrites(ctx context.Context, root string, managed []ManagedPacka
 			errorsFound = append(errorsFound, fmt.Errorf("SQL scan did not load managed package %s", name))
 		}
 	}
-	return errors.Join(errorsFound...)
+	slices.Sort(sites) // Retain multiplicity: a copied call consumes a second slot.
+	return sites, errors.Join(errorsFound...)
 }
 
-func checkSQLFile(root string, pkg *packages.Package, file *ast.File, unit ManagedPackage, registry writeRegistry) []error {
+type sqlVisitor func(ast.Node, []ast.Node, *resolvedSQL) error
+
+func checkSQLFile(root string, pkg *packages.Package, file *ast.File, unit ManagedPackage, registry writeRegistry, visit sqlVisitor) []error {
+	return new(sqlScan).checkSQLFile(root, pkg, file, unit, registry, visit)
+}
+
+// A single typed traversal checks SQL and optional target policy in the same
+// lexical scope, including package initializers and nested closures. Only
+// direct calls have a verifiable statement. Capturing the method separately
+// (including passing it through aliases) is rejected at the point of capture.
+func (scan *sqlScan) checkSQLFile(root string, pkg *packages.Package, file *ast.File, unit ManagedPackage, registry writeRegistry, visit sqlVisitor) []error {
+	transactions, err := scan.transactions(root, pkg, file, unit)
+	if err != nil {
+		return []error{err}
+	}
 	var problems []error
 	called := make(map[*ast.SelectorExpr]bool)
 	expressions := localSQLExpressions(pkg.Types, pkg.TypesInfo, file)
-	ast.Inspect(file, func(node ast.Node) bool {
-		call, ok := node.(*ast.CallExpr)
-		if !ok {
-			return true
+	ast.PreorderStack(file, nil, func(node ast.Node, stack []ast.Node) bool {
+		if err := transactions.check(node, stack); err != nil {
+			problems = append(problems, fmt.Errorf("%s: %w", sqlCallLocation(root, pkg, node), err))
 		}
-		selector, ok := ast.Unparen(call.Fun).(*ast.SelectorExpr)
-		if !ok {
-			return true
+		var statement *resolvedSQL
+		switch n := node.(type) {
+		case *ast.TypeSpec:
+			if err := checkRewriterDeclaration(pkg.TypesInfo, n); err != nil {
+				problems = append(problems, fmt.Errorf("%s: %w", sqlCallLocation(root, pkg, n), err))
+			}
+		case *ast.CallExpr:
+			if selector, ok := ast.Unparen(n.Fun).(*ast.SelectorExpr); ok {
+				called[selector] = true
+				sink := resolveSQLSink(pkg.TypesInfo.Selections[selector])
+				if sink.kind != noSQLSink && unit.SQLMode != SQLUnmanaged {
+					var err error
+					statement, err = scan.inspectSQLCall(root, pkg, file, unit, registry, expressions, n, selector, stack, sink, transactions)
+					if err != nil {
+						problems = append(problems, fmt.Errorf("%s: %s: %w", sqlCallLocation(root, pkg, selector), selector.Sel.Name, err))
+					}
+				}
+			}
+		case *ast.SelectorExpr:
+			if unit.SQLMode != SQLUnmanaged && !called[n] && resolveSQLSink(pkg.TypesInfo.Selections[n]).kind != noSQLSink {
+				problems = append(problems, fmt.Errorf("%s: opaque SQL method value %s", sqlCallLocation(root, pkg, n), n.Sel.Name))
+			}
 		}
-		selected := pkg.TypesInfo.Selections[selector]
-		sink := resolveSQLSink(selected)
-		if sink.kind == noSQLSink {
-			return true
-		}
-		called[selector] = true
-		if selected.Kind() == types.MethodExpr {
-			sink.argument++ // Method expressions take the receiver as their first argument.
-		}
-		if approvedSchemaSQL(root, pkg, file, expressions, call, selector, unit, sink) {
-			return true
-		}
-		if err := checkSQLCall(expressions, call, unit, sink, registry); err != nil {
-			problems = append(problems, fmt.Errorf("%s: %s: %w", sqlCallLocation(root, pkg, selector), selector.Sel.Name, err))
-		}
-		return true
-	})
-	ast.Inspect(file, func(node ast.Node) bool {
-		selector, ok := node.(*ast.SelectorExpr)
-		if ok && !called[selector] && resolveSQLSink(pkg.TypesInfo.Selections[selector]).kind != noSQLSink {
-			problems = append(problems, fmt.Errorf("%s: opaque SQL method value %s", sqlCallLocation(root, pkg, selector), selector.Sel.Name))
+		if visit != nil {
+			if err := visit(node, stack, statement); err != nil {
+				problems = append(problems, fmt.Errorf("%s: %w", sqlCallLocation(root, pkg, node), err))
+			}
 		}
 		return true
 	})
 	return problems
+}
+
+func (scan *sqlScan) inspectSQLCall(root string, pkg *packages.Package, file *ast.File, unit ManagedPackage, registry writeRegistry,
+	expressions sqlExpressions, call *ast.CallExpr, selector *ast.SelectorExpr, stack []ast.Node, sink sqlSink, transactions transactionScope) (*resolvedSQL, error) {
+	if err := checkRewriterArguments(pkg.TypesInfo, call); err != nil {
+		return nil, err
+	}
+	site, err := scan.sqlSite(root, pkg, stack, unit, expressions, call, selector.Sel.Name, sink)
+	if err != nil {
+		return nil, err
+	}
+	if site != "" {
+		scan.sites = append(scan.sites, site)
+		if scan.entry[site] {
+			delete(scan.entry, site)
+			return nil, nil
+		}
+	}
+	if approvedSchemaSQL(root, pkg, file, expressions, call, selector, unit, sink) {
+		return nil, nil
+	}
+	if unit.SQLMode == SQLForbidden {
+		return nil, fmt.Errorf("package %s cannot execute SQL directly", unit.ImportPath)
+	}
+	if sink.kind == opaqueSQLSink || sink.argument >= len(call.Args) {
+		return nil, fmt.Errorf("opaque SQL execution path")
+	}
+	statement := call.Args[sink.argument]
+	if sink.kind == sqlCopyTargetSink {
+		target, err := resolveCopyTarget(expressions.info, statement)
+		if err != nil {
+			return nil, err
+		}
+		return nil, registry.verifyWrite(unit, "CopyFrom", target)
+	}
+	source, ok := expressions.resolve(statement)
+	if !ok {
+		return nil, fmt.Errorf("opaque SQL statement; a statically resolved statement is required")
+	}
+	effects, err := archmap.InspectRuntimeSQL(source.text, registry.routines, source.predicates)
+	if err != nil {
+		return nil, err
+	}
+	var problems []error
+	if len(effects.Transaction) != 0 {
+		operation := selector.Sel.Name + ":" + strings.Join(effects.Transaction, "+")
+		problems = append(problems, transactions.record(stack, operation))
+	}
+	for _, write := range effects.Writes {
+		problems = append(problems, registry.verifyWrite(unit, write.Operation, write.Table))
+	}
+	for _, routine := range effects.Routines {
+		for _, table := range registry.writes[routine] {
+			problems = append(problems, registry.verifyWrite(unit, "routine "+routine, table))
+		}
+	}
+	return &source, errors.Join(problems...)
 }
 
 func sqlCallLocation(root string, pkg *packages.Package, node ast.Node) string {
@@ -143,108 +207,6 @@ type sqlSink struct {
 	argument int
 }
 
-const pgxImport = "github.com/jackc/pgx/v5"
-
-func resolveSQLSink(selection *types.Selection) sqlSink {
-	if selection == nil {
-		return sqlSink{}
-	}
-	method, ok := selection.Obj().(*types.Func)
-	if !ok || method.Pkg() == nil {
-		return sqlSink{}
-	}
-	switch method.Pkg().Path() {
-	case "database/sql", "database/sql/driver", pgxImport + "/stdlib":
-		signature := method.Type().(*types.Signature)
-		switch method.Name() {
-		case "Raw", "Stmt", "StmtContext":
-			return sqlSink{kind: opaqueSQLSink}
-		case "Exec", "Query", "QueryRow", "Prepare", "ExecContext", "QueryContext", "QueryRowContext", "PrepareContext":
-			return textParameter(signature, statementArgument(method.Name()))
-		}
-	case pgxImport, pgxImport + "/pgxpool":
-		switch method.Name() {
-		case "Exec", "Query", "QueryRow":
-			return sqlSink{kind: sqlTextSink, argument: 1}
-		case "Prepare":
-			return sqlSink{kind: sqlTextSink, argument: 2}
-		case "Queue":
-			return sqlSink{kind: sqlTextSink, argument: 0}
-		case "CopyFrom":
-			return sqlSink{kind: sqlCopyTargetSink, argument: 1}
-		case "SendBatch", "ExecPrepared":
-			return sqlSink{kind: opaqueSQLSink}
-		}
-	case pgxImport + "/pgconn":
-		switch method.Name() {
-		case "Exec", "ExecParams":
-			signature := method.Type().(*types.Signature)
-			argument := 1
-			if name := namedType(signature.Recv().Type()); name == "Batch" {
-				argument = 0
-			}
-			return sqlSink{kind: sqlTextSink, argument: argument}
-		case "Prepare", "CopyFrom", "CopyTo":
-			return sqlSink{kind: sqlTextSink, argument: 2}
-		case "ExecPrepared", "ExecBatch", "Frontend", "Hijack":
-			return sqlSink{kind: opaqueSQLSink}
-		case "StartPipeline", "SendPrepare", "SendQueryParams", "SendQueryPrepared", "Conn":
-			return sqlSink{kind: opaqueSQLSink}
-		}
-	default:
-		return resolveSQLInterface(method)
-	}
-	return sqlSink{}
-}
-
-// A structural executor interface still has the same database result type.
-// Recognize those interface methods even where their declaration is local.
-func resolveSQLInterface(method *types.Func) sqlSink {
-	signature := method.Type().(*types.Signature)
-	if signature.Recv() == nil {
-		return sqlSink{}
-	}
-	if _, ok := signature.Recv().Type().Underlying().(*types.Interface); !ok || signature.Results().Len() == 0 {
-		return sqlSink{}
-	}
-	result := signature.Results().At(0).Type()
-	switch qualifiedType(result) {
-	case "database/sql.Result", "database/sql.Rows", "database/sql.Row", "database/sql.Stmt":
-		switch method.Name() {
-		case "Exec", "Query", "QueryRow", "Prepare", "ExecContext", "QueryContext", "QueryRowContext", "PrepareContext":
-			return textParameter(signature, statementArgument(method.Name()))
-		}
-	case pgxImport + ".Rows", pgxImport + ".Row", pgxImport + "/pgconn.CommandTag":
-		switch method.Name() {
-		case "Exec", "Query", "QueryRow":
-			return textParameter(signature, 1)
-		}
-	}
-	if method.Name() == "CopyFrom" && signature.Params().Len() > 1 &&
-		qualifiedType(signature.Params().At(1).Type()) == pgxImport+".Identifier" {
-		return sqlSink{kind: sqlCopyTargetSink, argument: 1}
-	}
-	return sqlSink{}
-}
-
-func statementArgument(name string) int {
-	if strings.HasSuffix(name, "Context") {
-		return 1
-	}
-	return 0
-}
-
-func textParameter(signature *types.Signature, argument int) sqlSink {
-	params := signature.Params()
-	if argument >= params.Len() || params.At(argument).Type() != types.Typ[types.String] {
-		return sqlSink{kind: opaqueSQLSink}
-	}
-	if receiver := signature.Recv(); receiver != nil && namedType(receiver.Type()) == "Stmt" {
-		return sqlSink{kind: opaqueSQLSink}
-	}
-	return sqlSink{kind: sqlTextSink, argument: argument}
-}
-
 func namedType(value types.Type) string {
 	if named := unwrapNamedType(value); named != nil {
 		return named.Obj().Name()
@@ -266,41 +228,6 @@ func unwrapNamedType(value types.Type) *types.Named {
 	}
 	named, _ := value.(*types.Named)
 	return named
-}
-
-func checkSQLCall(expressions sqlExpressions, call *ast.CallExpr, unit ManagedPackage, sink sqlSink, registry writeRegistry) error {
-	if unit.SQLMode == SQLForbidden {
-		return fmt.Errorf("package %s cannot execute SQL directly", unit.ImportPath)
-	}
-	if sink.kind == opaqueSQLSink || sink.argument >= len(call.Args) {
-		return fmt.Errorf("opaque SQL execution path")
-	}
-	statement := call.Args[sink.argument]
-	if sink.kind == sqlCopyTargetSink {
-		target, err := resolveCopyTarget(expressions.info, statement)
-		if err != nil {
-			return err
-		}
-		return registry.verifyWrite(unit, "CopyFrom", target)
-	}
-	source, ok := expressions.resolve(statement)
-	if !ok {
-		return fmt.Errorf("opaque SQL statement; a statically resolved statement is required")
-	}
-	effects, err := archmap.InspectRuntimeSQL(source.text, registry.routines, source.predicates)
-	if err != nil {
-		return err
-	}
-	var problems []error
-	for _, write := range effects.Writes {
-		problems = append(problems, registry.verifyWrite(unit, write.Operation, write.Table))
-	}
-	for _, routine := range effects.Routines {
-		for _, table := range registry.writes[routine] {
-			problems = append(problems, registry.verifyWrite(unit, "routine "+routine, table))
-		}
-	}
-	return errors.Join(problems...)
 }
 
 func resolveCopyTarget(info *types.Info, expression ast.Expr) (string, error) {

@@ -5,11 +5,45 @@ import "fmt"
 // RuntimeSQL records the effects the architecture gate can establish from a
 // constant PostgreSQL statement. It is a SQL effect scanner, not an executor.
 type RuntimeSQL struct {
-	Writes   []SQLWrite
-	Routines []string
+	Writes      []SQLWrite
+	Routines    []string
+	Transaction []string
 }
 
 const AuthorizationPredicateMarker = "__ones_archguard_authz_predicate__"
+
+func rowLockAt(tokens []sqlToken, i int) bool {
+	return sqlIs(tokens, i, "for", "update") || sqlIs(tokens, i, "for", "share") ||
+		sqlIs(tokens, i, "for", "key", "share") || sqlIs(tokens, i, "for", "no", "key", "update")
+}
+
+// QueryWriteOrLock identifies legacy projection debt, independently of the
+// target builtin allowlist. Runtime ownership checks still reject all DML,
+// table locks and calls to routines with registered writes in read packages.
+func QueryWriteOrLock(source string) (bool, error) {
+	tokens, err := tokenizeSQL(source, 1)
+	if err != nil {
+		return false, err
+	}
+	if len(sqlWrites(tokens)) > 0 {
+		return true, nil
+	}
+	for i, tok := range tokens {
+		if rowLockAt(tokens, i) || sqlIs(tokens, i, "lock", "table") {
+			return true, nil
+		}
+		if tok.name() && sqlIs(tokens, i+1, "(") {
+			switch tok.value {
+			case "nextval", "setval", "pg_advisory_lock", "pg_advisory_lock_shared",
+				"pg_try_advisory_lock", "pg_try_advisory_lock_shared",
+				"pg_advisory_xact_lock", "pg_advisory_xact_lock_shared",
+				"pg_try_advisory_xact_lock", "pg_try_advisory_xact_lock_shared":
+				return true, nil
+			}
+		}
+	}
+	return false, nil
+}
 
 func InspectRuntimeSQL(source string, knownRoutines map[string]bool, predicatePositions []int) (RuntimeSQL, error) {
 	tokens, err := tokenizeSQL(source, 1)
@@ -35,12 +69,36 @@ func InspectRuntimeSQL(source string, knownRoutines map[string]bool, predicatePo
 		}
 		result.Writes = append(result.Writes, writes...)
 		result.Routines = append(result.Routines, sqlRoutineCalls(statement, knownRoutines)...)
+		result.Transaction = appendTransactionEffects(result.Transaction, statement)
 	}
 	if statementCount == 0 {
 		return RuntimeSQL{}, fmt.Errorf("empty SQL statement")
 	}
 	result.Routines = sortedUnique(result.Routines)
 	return result, nil
+}
+
+// Preserve each operation, including multiple set_config calls in a SELECT.
+// The migration ledger counts execution sites and keeps this ordered list in
+// the key. Quoted literals and comments cannot contribute effects.
+func appendTransactionEffects(ops []string, statement []sqlToken) []string {
+	i := runtimeSQLCommand(statement)
+	switch {
+	case sqlIs(statement, i, "set", "local"):
+		ops = append(ops, "SET_LOCAL")
+	case sqlIs(statement, i, "savepoint"):
+		ops = append(ops, "SAVEPOINT")
+	case sqlIs(statement, i, "release", "savepoint"):
+		ops = append(ops, "RELEASE_SAVEPOINT")
+	case sqlIs(statement, i, "rollback", "to"):
+		ops = append(ops, "ROLLBACK_TO")
+	}
+	for i, tok := range statement {
+		if tok.name() && tok.value == "set_config" && sqlIs(statement, i+1, "(") {
+			ops = append(ops, "set_config")
+		}
+	}
+	return ops
 }
 
 func verifyRuntimePredicates(tokens []sqlToken, positions []int) error {

@@ -5,8 +5,28 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 )
+
+func TestRequiredSQLRoots(t *testing.T) {
+	root := t.TempDir()
+	// Create each required root in scan order, after checking its diagnostic.
+	for _, dir := range []string{"internal/domain", "internal/kernel/events"} {
+		path := filepath.Join(root, dir)
+		_, err := inspectMaintenanceWritePaths(root)
+		if !os.IsNotExist(err) || !strings.Contains(err.Error(), path) {
+			t.Fatalf("expected missing %s, got %v", path, err)
+		}
+		t.Log(err)
+		if err := os.MkdirAll(path, 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := inspectMaintenanceWritePaths(root); err != nil {
+		t.Fatal(err)
+	}
+}
 
 func TestSQLWritesDistinguishesMutationsFromQuotedContentAndLocks(t *testing.T) {
 	source := `/* DELETE FROM hidden; /* nested */ */

@@ -48,7 +48,7 @@ var sqlMaintenanceEntries = map[string][]string{
 
 var sqlMutationKeyword = regexp.MustCompile(`(?i)\b(?:insert\s+into|delete\s+from|update|truncate|merge\s+into|copy)\b`)
 
-func inspectSQLWritePaths(root, schemaPath string) (SQLTable, []SQLWritePath, error) {
+func inspectSchemaWritePaths(root, schemaPath string) (SQLTable, []SQLWritePath, error) {
 	demoPath := schemaPath + "/demo.sql"
 	var ledger SQLTable
 	var paths []SQLWritePath
@@ -87,33 +87,34 @@ func inspectSQLWritePaths(root, schemaPath string) (SQLTable, []SQLWritePath, er
 	if ledger.Name == "" {
 		return ledger, nil, fmt.Errorf("migration ledger not found in Migrate")
 	}
+	return ledger, paths, nil
+}
+
+func inspectMaintenanceWritePaths(root string) ([]SQLWritePath, error) {
+	var paths []SQLWritePath
 	for _, ownedRoot := range []string{
 		filepath.Join(root, "internal", "domain"),
 		filepath.Join(root, "internal", "kernel", "events"),
 	} {
-		if _, err := os.Stat(ownedRoot); err == nil {
-			if err := filepath.WalkDir(ownedRoot, func(fullPath string, entry fs.DirEntry, walkErr error) error {
-				if walkErr != nil || entry.IsDir() || !strings.HasSuffix(entry.Name(), ".go") || strings.HasSuffix(entry.Name(), "_test.go") {
-					return walkErr
-				}
-				rel, err := filepath.Rel(root, fullPath)
-				if err != nil {
-					return err
-				}
-				items, _, err := inspectSQLGoFile(root, filepath.ToSlash(rel), true)
-				if err != nil {
-					return err
-				}
-				paths = append(paths, items...)
-				return nil
-			}); err != nil {
-				return ledger, nil, err
+		if err := filepath.WalkDir(ownedRoot, func(fullPath string, entry fs.DirEntry, walkErr error) error {
+			if walkErr != nil || entry.IsDir() || !strings.HasSuffix(entry.Name(), ".go") || strings.HasSuffix(entry.Name(), "_test.go") {
+				return walkErr
 			}
-		} else if !os.IsNotExist(err) {
-			return ledger, nil, err
+			rel, err := filepath.Rel(root, fullPath)
+			if err != nil {
+				return err
+			}
+			items, _, err := inspectSQLGoFile(root, filepath.ToSlash(rel), true)
+			if err != nil {
+				return err
+			}
+			paths = append(paths, items...)
+			return nil
+		}); err != nil {
+			return nil, err
 		}
 	}
-	return ledger, paths, nil
+	return paths, nil
 }
 
 func inspectSQLGoFile(root, path string, maintenanceOnly bool) ([]SQLWritePath, SQLTable, error) {

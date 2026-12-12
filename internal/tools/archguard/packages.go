@@ -34,6 +34,10 @@ type ManagedPackage struct {
 
 type listedPackage struct {
 	ImportPath   string
+	GoFiles      []string
+	CgoFiles     []string
+	TestGoFiles  []string
+	XTestGoFiles []string
 	Imports      []string
 	TestImports  []string
 	XTestImports []string
@@ -95,13 +99,11 @@ var sameLayerEdges = map[packagePair]string{
 	{"internal/kernel/configmodel", "internal/contracts/notificationcontract"}:           "definition configuration models share node revision tokens",
 	{"internal/kernel/configmodel", "internal/contracts/planningcontract"}:               "definition configuration models include cross-project date-rule bindings and slots",
 	{"internal/kernel/configmodel", "internal/contracts/viewscontract"}:                  "definition configuration models include portable view, tree, filter, and metric chart settings",
-	{"internal/kernel/configengine", "internal/kernel/authz"}:                            "configuration engine validates and normalizes actors and authorization references",
 	{"internal/kernel/configengine", "internal/contracts/automationcontract"}:            "configuration engine normalizes and validates automation templates and rules",
 	{"internal/kernel/configengine", "internal/contracts/crossspacecontract"}:            "configuration engine normalizes and validates cross-space fields and related-view filters",
 	{"internal/kernel/configengine", "internal/contracts/definitioncontract"}:            "configuration engine shares business-line and project summary models",
 	{"internal/kernel/configengine", "internal/kernel/configmodel"}:                      "configuration engine operates on definition configuration models",
 	{"internal/kernel/configengine", "internal/kernel/formula"}:                          "configuration engine validates field and panorama metric formulas",
-	{"internal/kernel/configengine", "internal/contracts/identitycontract"}:              "configuration engine shares permission group summaries",
 	{"internal/kernel/configengine", "internal/contracts/notificationcontract"}:          "configuration engine validates notification templates and chart references",
 	{"internal/kernel/configengine", "internal/contracts/planningcontract"}:              "configuration engine validates schedules, deliverables, and cross-project date-rule slots",
 	{"internal/kernel/configengine", "internal/contracts/viewscontract"}:                 "configuration engine validates views, tree views, schedules, filters, and metric charts",
@@ -223,10 +225,6 @@ var buildToolEdges = map[packagePair]string{
 	{"internal/tools/testworld/crossspacefixture", "internal/kernel/events"}:                         "integration fixtures use the production outbox authorization snapshot statement",
 	{"internal/tools/testworld/crossspacefixture", "internal/domain/crossspace"}:                     "integration fixtures exercise cross-space services",
 	{"internal/tools/testworld/crossspacefixture", "internal/contracts/crossspacecontract"}:          "integration fixtures share cross-space transaction contracts",
-	{"internal/tools/testworld/definitionfixture", "internal/contracts/crossspacecontract"}:          "integration fixtures attach cross-space hooks",
-	{"internal/tools/testworld/definitionfixture", "internal/contracts/definitioncontract"}:          "integration fixtures share definition record-flow and audit contracts",
-	{"internal/tools/testworld/definitionfixture", "internal/kernel/configmodel"}:                    "integration fixtures share definition configuration models and collaborators",
-	{"internal/tools/testworld/definitionfixture", "internal/domain/crossspace"}:                     "integration fixtures attach cross-space field binding writers",
 	{"internal/tools/testworld/definitionfixture", "internal/domain/definition"}:                     "integration fixtures exercise Definition services",
 	{"internal/tools/testworld/definitionfixture", "internal/domain/identity"}:                       "integration fixtures attach Identity permission group commands",
 	{"internal/tools/testworld/definitionfixture", "internal/domain/notification"}:                   "integration fixtures attach space access notification writers",
@@ -236,7 +234,6 @@ var buildToolEdges = map[packagePair]string{
 	{"internal/tools/testworld/definitionfixture", "internal/domain/workitem"}:                       "integration fixtures attach work-item role default binding collaborators",
 	{"internal/tools/testworld/definitionfixture", "internal/contracts/planningcontract"}:            "integration fixtures share planning transaction contracts",
 	{"internal/tools/testworld/definitionfixture", "internal/platform/db"}:                           "integration fixtures use the domain transaction manager",
-	{"internal/tools/testworld/definitionfixture", "internal/contracts/viewscontract"}:               "integration fixtures share views transaction contracts",
 	{"internal/tools/testworld/automationfixture", "internal/domain/automation"}:                     "integration fixtures exercise automation services",
 	{"internal/tools/testworld/automationfixture", "internal/contracts/automationcontract"}:          "integration fixtures share automation contracts",
 	{"internal/tools/testworld/automationfixture", "internal/contracts/notificationcontract"}:        "integration fixtures attach notification writers",
@@ -278,7 +275,6 @@ var buildToolEdges = map[packagePair]string{
 	{"internal/tools/testworld/reviewfixture", "internal/platform/db"}:                               "integration fixtures use the domain transaction manager",
 	{"internal/tools/testworld/reviewfixture", "internal/kernel/authz"}:                              "integration fixtures construct review subjects",
 	{"internal/tools/testworld/workitemqueryfixture", "internal/app/query/workitem"}:                 "integration fixtures exercise the work-item query service",
-	{"internal/tools/testworld/workitemqueryfixture", "internal/app/query/views"}:                    "integration fixtures share query caller and filter types",
 	{"internal/tools/testworld/workitemqueryfixture", "internal/platform/db"}:                        "integration fixtures use the work-item query transaction manager",
 	{"internal/tools/testworld/workitemqueryfixture", "internal/kernel/authz"}:                       "integration fixtures construct work-item query subjects",
 	{"internal/tools/testworld/workitemfixture", "internal/domain/workitem"}:                         "integration fixtures exercise the work-item domain service",
@@ -289,44 +285,25 @@ var buildToolEdges = map[packagePair]string{
 	{"internal/tools/testworld/workitemfixture", "internal/domain/search"}:                           "integration fixtures attach search comment index writers",
 	{"internal/tools/testworld/workitemfixture", "internal/contracts/workitemcontract"}:              "integration fixtures share work-item transaction contracts",
 	{"internal/tools/testworld/workitemfixture", "internal/kernel/configmodel"}:                      "integration fixtures share project definition role default models",
-	{"internal/tools/testworld/workitemfixture", "internal/contracts/searchcontract"}:                "integration fixtures share search writer contracts",
 	{"internal/tools/testworld/workitemfixture", "internal/platform/db"}:                             "integration fixtures use the domain transaction manager",
 	{"internal/tools/testworld/workitemfixture", "internal/kernel/authz"}:                            "integration fixtures construct work-item subjects",
 	{"internal/tools/testworld/viewsfixture", "internal/domain/views"}:                               "integration fixtures exercise the views domain service",
 	{"internal/tools/testworld/viewsfixture", "internal/domain/definition"}:                          "integration fixtures attach Definition space audit writers",
 	{"internal/tools/testworld/viewsfixture", "internal/domain/search"}:                              "integration fixtures attach search catalog title writers",
 	{"internal/tools/testworld/viewsfixture", "internal/contracts/viewscontract"}:                    "integration fixtures share views transaction contracts",
-	{"internal/tools/testworld/viewsfixture", "internal/contracts/definitioncontract"}:               "integration fixtures share space audit contracts",
 	{"internal/tools/testworld/viewsfixture", "internal/platform/db"}:                                "integration fixtures use the domain transaction manager",
-	{"internal/tools/testworld/viewsfixture", "internal/kernel/authz"}:                               "integration fixtures construct views subjects",
 	{"cmd/permission-docs", "internal/api"}:                                                          "permission docs enumerate current routes",
 	{"cmd/archmap", "internal/tools/archmap"}:                                                        "architecture inventory entry point",
 	{"internal/tools/archguard", "internal/tools/archmap"}:                                           "architecture gate reuses the SQL parser",
 }
 
-// CheckArchitecture checks the module's package boundaries before analyzing SQL.
-func CheckArchitecture(ctx context.Context, root string) error {
-	root, err := filepath.Abs(root)
-	if err != nil {
-		return err
-	}
-	module, packages, err := listPackages(ctx, root)
-	if err != nil {
-		return err
-	}
-	managed, err := checkPackageDependencies(module, packages)
-	if err != nil {
-		return err
-	}
-	return CheckWrites(ctx, root, managed)
-}
-
-func listPackages(ctx context.Context, root string) (string, []listedPackage, error) {
+func listPackages(ctx context.Context, root string, flags ...string) (string, []listedPackage, error) {
 	if err := rejectNestedGoModules(root); err != nil {
 		return "", nil, err
 	}
-	fields := "ImportPath,Imports,TestImports,XTestImports,Module"
-	command := exec.CommandContext(ctx, "go", "list", "-mod=readonly", "-json="+fields, "./...")
+	fields := "ImportPath,Imports,TestImports,XTestImports,Module,GoFiles,CgoFiles,TestGoFiles,XTestGoFiles"
+	args := append([]string{"list", "-mod=readonly", "-json=" + fields}, flags...)
+	command := exec.CommandContext(ctx, "go", append(args, "./...")...)
 	command.Dir = root
 	// Evaluate the current Go target without an ambient workspace or custom GOFLAGS.
 	command.Env = append(os.Environ(), "GOWORK=off", "GOFLAGS=")
@@ -371,11 +348,6 @@ func rejectNestedGoModules(root string) error {
 	// go list ./... omits nested modules. Walk only the managed source trees.
 	for _, source := range []string{"internal", "cmd", "api"} {
 		directory := filepath.Join(root, source)
-		if _, err := os.Stat(directory); errors.Is(err, fs.ErrNotExist) {
-			continue
-		} else if err != nil {
-			return err
-		}
 		if err := filepath.WalkDir(directory, func(path string, entry fs.DirEntry, err error) error {
 			if err != nil || entry.IsDir() || entry.Name() != "go.mod" {
 				return err
@@ -392,11 +364,33 @@ func rejectNestedGoModules(root string) error {
 	return nil
 }
 
+// SQLUnmanaged is only for explicitly named tools and test fixtures.
+// A new child of an approved package must be reviewed separately.
+func allowedTool(path string) bool {
+	switch path {
+	case "internal/tools/archguard", "internal/tools/archmap", "internal/tools/bench", testSupportPath:
+		return true
+	}
+	fixture, ok := strings.CutPrefix(path, testSupportPath+"/")
+	if !ok {
+		return false
+	}
+	switch fixture {
+	case "attachmentfixture", "automationfixture", "crossspacefixture", "definitionfixture",
+		"identityfixture", "importexportfixture", "mediafixture", "metricsfixture",
+		"notificationfixture", "openplatformfixture", "panoramafixture", "pgfixture",
+		"planningfixture", "projectfixture", "reviewfixture", "searchfixture",
+		"viewsfixture", "workitemfixture", "workitemqueryfixture":
+		return true
+	}
+	return false
+}
+
 func classifyPackage(path string) (packagePolicy, bool) {
 	switch {
-	case packageBelow(path, testSupportPath):
+	case allowedTool(path) && packageBelow(path, testSupportPath):
 		return packagePolicy{role: testSupportPackage, sql: SQLUnmanaged}, true
-	case packageBelow(path, "internal/tools"), path == "cmd/archmap", path == "cmd/permission-docs":
+	case allowedTool(path), path == "cmd/archmap", path == "cmd/permission-docs":
 		return packagePolicy{role: buildToolPackage, sql: SQLUnmanaged}, true
 	case packageBelow(path, "internal/platform"):
 		return packagePolicy{layer: 1, sql: SQLOwned, owner: "platform"}, true
@@ -413,10 +407,7 @@ func classifyPackage(path string) (packagePolicy, bool) {
 		return packagePolicy{layer: 4, sql: SQLForbidden}, true
 	case packageBelow(path, "internal/app/query"):
 		return packagePolicy{layer: 4, sql: SQLReadOnly}, true
-	case path == httpAdapterRoot, path == "cmd/ones":
-		// The existing composition roots still execute SQL before wiring is split out.
-		return packagePolicy{layer: 5, sql: SQLUnmanaged}, true
-	case packageBelow(path, httpAdapterRoot), packageBelow(path, "internal/wiring"):
+	case path == "cmd/ones", packageBelow(path, httpAdapterRoot), packageBelow(path, "internal/wiring"):
 		return packagePolicy{layer: 5, sql: SQLForbidden}, true
 	default:
 		return packagePolicy{}, false

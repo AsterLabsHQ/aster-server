@@ -356,18 +356,18 @@ func inspectSQLInventory(sourceRoot string, frozen bool) (SQLInventory, error) {
 	slices.SortFunc(inventory.Tables, func(a, b SQLTable) int { return strings.Compare(a.Name, b.Name) })
 	slices.SortFunc(inventory.Functions, func(a, b SQLFunction) int { return strings.Compare(a.Signature, b.Signature) })
 	slices.SortFunc(inventory.Triggers, func(a, b SQLTrigger) int { return strings.Compare(a.Name, b.Name) })
-	inventory.Ledger, inventory.WritePaths, err = inspectSQLWritePaths(sourceRoot, schemaPath)
+	inventory.Ledger, inventory.WritePaths, err = inspectSchemaWritePaths(sourceRoot, schemaPath)
 	if err != nil {
 		return SQLInventory{}, err
 	}
-	for _, path := range inventory.WritePaths {
-		for _, target := range path.Tables {
-			if !knownTables[target] && target != inventory.Ledger.Name {
-				return SQLInventory{}, fmt.Errorf("%s: write path %s has no owner for %q", path.Source, path.Entry, target)
-			}
-		}
-	}
 	if !frozen {
+		// The immutable archive contains all maintenance code in its schema
+		// package. The active inventory also requires both owner trees.
+		maintenance, err := inspectMaintenanceWritePaths(sourceRoot)
+		if err != nil {
+			return SQLInventory{}, err
+		}
+		inventory.WritePaths = append(inventory.WritePaths, maintenance...)
 		files, err := os.ReadDir(filepath.Join(sourceRoot, filepath.Dir(ActiveBaselineSQL)))
 		if err != nil {
 			return SQLInventory{}, err
@@ -375,6 +375,13 @@ func inspectSQLInventory(sourceRoot string, frozen bool) (SQLInventory, error) {
 		for _, file := range files {
 			if !file.IsDir() && filepath.Ext(file.Name()) == ".sql" && file.Name() != filepath.Base(ActiveBaselineSQL) {
 				return SQLInventory{}, fmt.Errorf("unexpected SQL migration %q: define the schema in %s", file.Name(), ActiveBaselineSQL)
+			}
+		}
+	}
+	for _, path := range inventory.WritePaths {
+		for _, target := range path.Tables {
+			if !knownTables[target] && target != inventory.Ledger.Name {
+				return SQLInventory{}, fmt.Errorf("%s: write path %s has no owner for %q", path.Source, path.Entry, target)
 			}
 		}
 	}

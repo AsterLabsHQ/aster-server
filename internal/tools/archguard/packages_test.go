@@ -8,32 +8,41 @@ import (
 )
 
 func TestArchitecture(t *testing.T) {
-	if err := CheckArchitecture(t.Context(), filepath.Join("..", "..", "..")); err != nil {
+	root, err := filepath.Abs("../../..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := checkMigration(t.Context(), root); err != nil {
 		t.Fatal(err)
 	}
 }
 
 func TestPackagePoliciesByPath(t *testing.T) {
 	for path, want := range map[string]packagePolicy{
-		"api":                              {layer: 2, sql: SQLForbidden},
-		"internal/platform/new":            {layer: 1, sql: SQLOwned, owner: "platform"},
-		"internal/kernel/new":              {layer: 2, sql: SQLForbidden},
-		"internal/kernel/events":           {layer: 2, sql: SQLOwned, owner: "eventkit"},
-		"internal/kernel/events/nested":    {layer: 2, sql: SQLForbidden},
-		"internal/kernel/authzread":        {layer: 2, sql: SQLReadOnly},
-		"internal/kernel/authzread/nested": {layer: 2, sql: SQLForbidden},
-		"internal/contracts/new":           {layer: 2, sql: SQLForbidden},
-		"internal/domain/new/nested":       {layer: 3, sql: SQLOwned, owner: "new"},
-		"internal/app/command/new":         {layer: 4, sql: SQLForbidden},
-		"internal/app/query/new":           {layer: 4, sql: SQLReadOnly},
-		"internal/api/new":                 {layer: 5, sql: SQLForbidden},
-		"internal/wiring":                  {layer: 5, sql: SQLForbidden},
-		"cmd/ones":                         {layer: 5, sql: SQLUnmanaged},
-		"internal/tools/new":               {role: buildToolPackage, sql: SQLUnmanaged},
-		"internal/tools/testworld/new":     {role: testSupportPackage, sql: SQLUnmanaged},
+		"api":                                {layer: 2, sql: SQLForbidden},
+		"internal/platform/new":              {layer: 1, sql: SQLOwned, owner: "platform"},
+		"internal/kernel/new":                {layer: 2, sql: SQLForbidden},
+		"internal/kernel/events":             {layer: 2, sql: SQLOwned, owner: "eventkit"},
+		"internal/kernel/events/nested":      {layer: 2, sql: SQLForbidden},
+		"internal/kernel/authzread":          {layer: 2, sql: SQLReadOnly},
+		"internal/kernel/authzread/nested":   {layer: 2, sql: SQLForbidden},
+		"internal/contracts/new":             {layer: 2, sql: SQLForbidden},
+		"internal/domain/new/nested":         {layer: 3, sql: SQLOwned, owner: "new"},
+		"internal/app/command/new":           {layer: 4, sql: SQLForbidden},
+		"internal/app/query/new":             {layer: 4, sql: SQLReadOnly},
+		"internal/api/new":                   {layer: 5, sql: SQLForbidden},
+		"internal/wiring":                    {layer: 5, sql: SQLForbidden},
+		"cmd/ones":                           {layer: 5, sql: SQLForbidden},
+		"internal/tools/bench":               {role: buildToolPackage, sql: SQLUnmanaged},
+		"internal/tools/testworld/pgfixture": {role: testSupportPackage, sql: SQLUnmanaged},
 	} {
 		if got, ok := classifyPackage(path); !ok || got != want {
 			t.Errorf("%s: got %+v (classified=%v), want %+v", path, got, ok, want)
+		}
+	}
+	for _, path := range []string{"internal/tools", "internal/tools/new", "internal/tools/bench/new", "internal/tools/testworld/new"} {
+		if _, ok := classifyPackage(path); ok {
+			t.Errorf("unregistered tool accepted: %s", path)
 		}
 	}
 }
@@ -286,24 +295,30 @@ func TestPackageGuardRejectsInvalidImports(t *testing.T) {
 		},
 	} {
 		t.Run(fixture.name, func(t *testing.T) {
-			root := t.TempDir()
+			root := packageFixtureRoot(t)
 			writePackageFixture(t, root, "go.mod", "module "+fixtureModule+"\n\ngo 1.25.0\n")
 			for path, source := range fixture.files {
 				writePackageFixture(t, root, path, source)
 			}
-			if _, _, err := listPackages(t.Context(), root); err != nil {
-				t.Fatalf("fixture must load before applying architecture rules: %v", err)
-			}
-			if err := CheckArchitecture(t.Context(), root); err == nil || !strings.Contains(err.Error(), fixture.reject) {
+			if _, err := fixtureDependencies(t, root); err == nil || !strings.Contains(err.Error(), fixture.reject) {
 				t.Fatalf("wanted guard error %q, got %v", fixture.reject, err)
 			}
 		})
 	}
 }
 
+func fixtureDependencies(t *testing.T, root string) ([]ManagedPackage, error) {
+	t.Helper()
+	module, packages, err := listPackages(t.Context(), root)
+	if err != nil {
+		t.Fatalf("fixture must load before applying architecture rules: %v", err)
+	}
+	return checkPackageDependencies(module, packages)
+}
+
 func TestPackageGuardKeepsRegisteredCompositionImports(t *testing.T) {
 	const fixtureModule = "example.com/archguard-fixture"
-	root := t.TempDir()
+	root := packageFixtureRoot(t)
 	files := map[string]string{
 		"go.mod":                              "module " + fixtureModule + "\n\ngo 1.25.0\n",
 		"cmd/ones/main.go":                    "package main\nimport _ \"" + fixtureModule + "/internal/api\"\nfunc main() {}\n",
@@ -317,11 +332,7 @@ func TestPackageGuardKeepsRegisteredCompositionImports(t *testing.T) {
 	for path, source := range files {
 		writePackageFixture(t, root, path, source)
 	}
-	module, packages, err := listPackages(t.Context(), root)
-	if err != nil {
-		t.Fatal(err)
-	}
-	managed, err := checkPackageDependencies(module, packages)
+	managed, err := fixtureDependencies(t, root)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -331,10 +342,10 @@ func TestPackageGuardKeepsRegisteredCompositionImports(t *testing.T) {
 	}{
 		"internal/domain/planning":   {SQLOwned, "planning"},
 		"internal/app/query/project": {SQLReadOnly, ""},
-		"internal/api":               {SQLUnmanaged, ""},
+		"internal/api":               {SQLForbidden, ""},
 	}
 	for _, pkg := range managed {
-		name := strings.TrimPrefix(pkg.ImportPath, module+"/")
+		name := strings.TrimPrefix(pkg.ImportPath, fixtureModule+"/")
 		want, ok := expected[name]
 		if !ok {
 			continue
@@ -352,15 +363,43 @@ func TestPackageGuardKeepsRegisteredCompositionImports(t *testing.T) {
 func TestPackageGuardRejectsNestedGoModules(t *testing.T) {
 	for _, location := range []string{"internal/domain/planning", "cmd/extra", "api/tools"} {
 		t.Run(location, func(t *testing.T) {
-			root := t.TempDir()
+			root := packageFixtureRoot(t)
 			writePackageFixture(t, root, "go.mod", "module example.com/archguard-fixture\n\ngo 1.25.0\n")
 			writePackageFixture(t, root, "internal/kernel/authz/authz.go", "package authz\n")
 			writePackageFixture(t, root, location+"/go.mod", "module example.com/nested\n\ngo 1.25.0\n")
 			writePackageFixture(t, root, location+"/nested.go", "package nested\n")
 			want := location + "/go.mod: nested Go modules are forbidden"
-			if err := CheckArchitecture(t.Context(), root); err == nil || !strings.Contains(err.Error(), want) {
+			if _, _, err := listPackages(t.Context(), root); err == nil || !strings.Contains(err.Error(), want) {
 				t.Fatalf("wanted guard error %q, got %v", want, err)
 			}
+		})
+	}
+}
+
+func packageFixtureRoot(t *testing.T) string {
+	t.Helper()
+	root := t.TempDir()
+	for _, dir := range []string{"internal", "cmd", "api"} {
+		if err := os.Mkdir(filepath.Join(root, dir), 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return root
+}
+
+func TestRequiredPackageRoots(t *testing.T) {
+	for _, dir := range []string{"internal", "cmd", "api"} {
+		t.Run(dir, func(t *testing.T) {
+			root := packageFixtureRoot(t)
+			path := filepath.Join(root, dir)
+			if err := os.Remove(path); err != nil {
+				t.Fatal(err)
+			}
+			err := rejectNestedGoModules(root)
+			if !os.IsNotExist(err) || !strings.Contains(err.Error(), path) {
+				t.Fatalf("expected missing %s, got %v", path, err)
+			}
+			t.Log(err)
 		})
 	}
 }
