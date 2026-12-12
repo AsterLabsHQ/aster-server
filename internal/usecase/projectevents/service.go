@@ -50,14 +50,20 @@ func (s *Service) AppendProjectEventWithChanges(ctx context.Context, tx *sql.Tx,
 	if err != nil {
 		return err
 	}
-	change, err := agentChange(actor.Subject, input, event)
-	if err != nil {
-		return err
-	}
-	// Even an indirect addition can end the existing agent's sole assignment.
-	if len(change.Added)+len(change.Removed) > 0 || change.Deleted || event.Type == eventkit.RecordAssigneesChangedEvent {
-		if err := s.agents.ApplyWorkItemEventTx(ctx, tx, change); err != nil {
+	if workitemkit.IsToolWrite(ctx) {
+		if err := agent.AttributeToolEventTx(ctx, tx, input.RequestID, event); err != nil {
 			return err
+		}
+	} else {
+		change, err := agentChange(actor.Subject, input, event)
+		if err != nil {
+			return err
+		}
+		// Even an indirect addition can end the existing agent's sole assignment.
+		if len(change.Added)+len(change.Removed) > 0 || change.Deleted || event.Type == eventkit.RecordAssigneesChangedEvent {
+			if err := s.agents.ApplyWorkItemEventTx(ctx, tx, change); err != nil {
+				return err
+			}
 		}
 	}
 	notifications, exists := notificationkit.WriterFrom(ctx)
@@ -73,6 +79,9 @@ func (s *Service) AppendProjectEventWithChanges(ctx context.Context, tx *sql.Tx,
 	}
 	if err := importexport.AppendCompletionNotificationTx(ctx, tx, notifications, header, event); err != nil {
 		return err
+	}
+	if workitemkit.IsToolWrite(ctx) {
+		return nil
 	}
 	return runCrossSpaceHook(ctx, tx, event, snapshot, changes)
 }

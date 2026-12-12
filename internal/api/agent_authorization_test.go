@@ -88,7 +88,10 @@ func TestAgentRuntimeCredentialBoundaries(t *testing.T) {
 	if len(runRoutes) != 0 {
 		t.Errorf("missing delegation routes: %v", runRoutes)
 	}
-	wantTools := map[string]bool{"record_read": true, "record_search": true, "comment_read": true}
+	wantTools := map[string]bool{
+		"record_read": true, "record_search": true, "comment_read": true,
+		"comment_add": true, "record_patch": true, "record_transition": true, "ask_human": true,
+	}
 	for _, tool := range mcpTools {
 		if !wantTools[tool.Name] {
 			t.Errorf("unexpected delegated MCP tool %q", tool.Name)
@@ -143,6 +146,33 @@ func TestAgentTokenFileRoutes(t *testing.T) {
 	if resp.Code != http.StatusOK || files.recordID != httpTestRecordID || files.id != uploadHTTPID ||
 		resp.Header().Get("Cache-Control") != "no-store" || !strings.Contains(resp.Body.String(), "https://files.example.test/get") {
 		t.Fatalf("agent attachment download: HTTP %d %s", resp.Code, resp.Body)
+	}
+}
+
+func TestAgentMCPWriteArguments(t *testing.T) {
+	for _, params := range []string{
+		`{"name":"comment_add","arguments":{"body":"draft","idempotencyKey":"append"}}`,
+		`{"name":"record_patch","arguments":{"values":{"note":"draft","tags":["a","b"]},"workItemRevision":"r","idempotencyKey":"edit"}}`,
+		`{"name":"record_transition","arguments":{"to":"pending","workItemRevision":"r","idempotencyKey":"move"}}`,
+		`{"name":"record_transition","arguments":{"to":"pending","form":{"review":"ready"},"workItemRevision":"r","idempotencyKey":"move"}}`,
+		`{"name":"ask_human","arguments":{"question":"ok?","idempotencyKey":"ask"}}`,
+	} {
+		req := mcpRequest{Params: []byte(params)}
+		if _, ok := req.toolCall(); !ok {
+			t.Errorf("valid input was rejected: %s", params)
+		}
+	}
+	for _, params := range []string{
+		`{"name":"comment_add","arguments":{"body":"x","idempotencyKey":"k","projectId":"other"}}`,
+		`{"name":"record_patch","arguments":{"values":{"state":"x","state":"y"},"workItemRevision":"r","idempotencyKey":"k"}}`,
+		`{"name":"record_transition","arguments":{"to":"x","form":{"state":{"k":1,"k":2}},"workItemRevision":"r","idempotencyKey":"k"}}`,
+		`{"name":"record_transition","arguments":{"to":"x","form":{},"IdempotencyKey":"k","workItemRevision":"r"}}`,
+		`{"name":"record_transition","arguments":{"to":"x","form":{},"workItemRevision":"r"}}`,
+	} {
+		req := mcpRequest{Params: []byte(params)}
+		if _, ok := req.toolCall(); ok {
+			t.Errorf("accepted invalid input: %s", params)
+		}
 	}
 }
 

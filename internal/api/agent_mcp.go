@@ -11,6 +11,7 @@ import (
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 	"ones.local/backend/internal/authz"
+	"ones.local/backend/internal/domain/agent"
 	"ones.local/backend/internal/platform/errs"
 	"ones.local/backend/internal/platform/validate"
 	"ones.local/backend/internal/workitemkit"
@@ -117,8 +118,15 @@ func (s service) handleMCP(ctx kratoshttp.Context, req authenticatedHTTPRequest,
 		}
 		return r.reply(ctx, map[string]any{"tools": tools})
 	case "tools/call":
-		input, ok := r.readInput()
+		call, ok := r.toolCall()
 		if !ok {
+			return r.invalidParams(ctx)
+		}
+		if call.Name == "ask_human" || call.Name == "comment_add" || call.Name == "record_patch" || call.Name == "record_transition" {
+			return s.mcpWrite(ctx, req.requestID, subject, token, r, call)
+		}
+		input := workitemkit.ToolReadInput{Tool: call.Name}
+		if json.Unmarshal(call.Arguments, &input) != nil {
 			return r.invalidParams(ctx)
 		}
 		result, err := s.agents.ReadTool(ctx, subject, token, input)
@@ -227,18 +235,43 @@ var mcpTools = []mcpTool{
 			"limit":    map[string]any{"type": "integer", "minimum": 1, "maximum": 50, "default": 20},
 		},
 	}},
+	{"comment_add", "Append a comment to this run's work item.", mcpInputSchema{
+		Type: "object", Required: []string{"operationId", "body"}, Properties: map[string]any{
+			"operationId": mcpKeySchema, "body": map[string]string{"type": "string"},
+		},
+	}},
+	{"record_patch", "Set ordinary fields on this run's work item in execute mode.", mcpInputSchema{
+		Type: "object", Required: []string{"operationId", "values", "workItemRevision"}, Properties: map[string]any{
+			"operationId": mcpKeySchema, "values": map[string]any{"type": "object", "minProperties": 1},
+			"workItemRevision": map[string]string{"type": "string"},
+		},
+	}},
+	{"record_transition", "Move this run's work item along a project-approved review edge in execute mode.", mcpInputSchema{
+		Type: "object", Required: []string{"operationId", "to", "workItemRevision"}, Properties: map[string]any{
+			"operationId": mcpKeySchema, "to": map[string]string{"type": "string"}, "form": map[string]string{"type": "object"},
+			"workItemRevision": map[string]string{"type": "string"},
+		},
+	}},
+	{"ask_human", "Ask the triggerer and stop immediately. Success releases this attempt.", mcpInputSchema{
+		Type: "object", Required: []string{"operationId", "question"}, Properties: map[string]any{
+			"operationId": mcpKeySchema, "question": map[string]string{"type": "string"},
+		},
+	}},
+}
+
+var mcpKeySchema = map[string]any{"type": "string", "minLength": 1, "maxLength": 128, "description": "Stable key for one logical operation. Reuse it on retries."}
+
+type mcpCall struct {
+	Name      string
+	Arguments json.RawMessage
 }
 
 // Use the same per-tool property allowlist for discovery and execution.
 // No generic tools/call dispatch to the member HTTP API is permitted.
-func (r mcpRequest) readInput() (workitemkit.ToolReadInput, bool) {
-	var call struct {
-		Name      string
-		Arguments json.RawMessage
-	}
-	var in workitemkit.ToolReadInput
+func (r mcpRequest) toolCall() (mcpCall, bool) {
+	var call mcpCall
 	if !r.validParams("name", "arguments") || json.Unmarshal(r.Params, &call) != nil {
-		return in, false
+		return call, false
 	}
 	for _, tool := range mcpTools {
 		if call.Name != tool.Name {
@@ -247,19 +280,77 @@ func (r mcpRequest) readInput() (workitemkit.ToolReadInput, bool) {
 		schema := tool.InputSchema
 		var args map[string]json.RawMessage
 		if validateObjectProperties(call.Arguments, slices.Collect(maps.Keys(schema.Properties))...) != nil ||
-			json.Unmarshal(call.Arguments, &args) != nil || json.Unmarshal(call.Arguments, &in) != nil {
-			return in, false
+			json.Unmarshal(call.Arguments, &args) != nil {
+			return call, false
 		}
 		for _, key := range schema.Required {
 			if args[key] == nil {
-				return in, false
+				return call, false
 			}
 		}
-		if args["limit"] != nil && (in.Limit < 1 || in.Limit > 50) {
-			return in, false
+		var limit int
+		if raw := args["limit"]; raw != nil && (json.Unmarshal(raw, &limit) != nil || limit < 1 || limit > 50) {
+			return call, false
 		}
-		in.Tool = tool.Name
-		return in, true
+		for _, key := range []string{"values", "form"} {
+			if raw := args[key]; raw != nil && (raw[0] != '{' || !validToolFields(raw, 0)) {
+				return call, false
+			}
+		}
+		return call, true
 	}
-	return in, false
+	return call, false
+}
+
+// Field maps are keyed by project definitions. Reject ambiguous nested
+// objects before a typed field decoder could collapse duplicate keys.
+func validToolFields(raw json.RawMessage, depth int) bool {
+	if depth > 8 {
+		return false
+	}
+	switch raw[0] {
+	case '{':
+		count := 0
+		return validateObjectMembers(raw, true, func(name string, value json.RawMessage) error {
+			count++
+			if depth == 0 && (count > 50 || !validIdentifier(name)) {
+				return errInvalidAgentBody
+			}
+			if !validToolFields(value, depth+1) {
+				return errInvalidAgentBody
+			}
+			return nil
+		}) == nil
+	case '[':
+		var values []json.RawMessage
+		if json.Unmarshal(raw, &values) != nil {
+			return false
+		}
+		for _, value := range values {
+			if !validToolFields(value, depth+1) {
+				return false
+			}
+		}
+	case 'n':
+		return false
+	}
+	return true
+}
+
+func (s service) mcpWrite(ctx kratoshttp.Context, requestID string, subject authz.Subject, token string, r mcpRequest, call mcpCall) error {
+	var input struct {
+		OperationID string
+		Question    string
+		workitemkit.ToolWriteInput
+	}
+	if json.Unmarshal(call.Arguments, &input) != nil || !validIdentifier(input.OperationID) {
+		return r.invalidParams(ctx)
+	}
+	if call.Name == "ask_human" {
+		out, err := s.agents.Ask(ctx, subject, token, input.OperationID, subject.ProjectID(), subject.RunID(), agent.AskInput{Question: input.Question})
+		return s.mcpToolResult(ctx, requestID, r, out, err)
+	}
+	input.Tool = call.Name
+	out, err := s.agents.WriteTool(ctx, subject, token, input.OperationID, input.ToolWriteInput)
+	return s.mcpToolResult(ctx, requestID, r, out, err)
 }

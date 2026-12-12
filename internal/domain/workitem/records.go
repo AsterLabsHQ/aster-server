@@ -639,6 +639,7 @@ func (s *Service) finishRecordCreation(ctx context.Context, access recordAccess,
 
 type recordUpdate struct {
 	workitemkit.UpdateRecordTxInput
+	tool                            *toolMutation
 	workItemRevision                WorkItemRevision
 	scheduleProvided                bool
 	batch                           bool
@@ -831,6 +832,9 @@ func (s *Service) applyRecordUpdate(ctx context.Context, access recordAccess, co
 	dryRun bool, crossSpaceStatus *workitemkit.CrossSpaceStatusWriteInput,
 ) (Record, error) {
 	tx, actor, projectID := access.tx, access.actor, access.projectID
+	if workitemkit.IsToolWrite(ctx) != (input.tool != nil) {
+		return Record{}, toolWriteDenied()
+	}
 	if crossSpaceStatus != nil && !crossSpaceStatusWriteMatches(crossSpaceStatus, ctx, access, configRevision, recordID, input, dryRun) {
 		return Record{}, crossSpaceSyncWriteDenied()
 	}
@@ -866,14 +870,14 @@ func (s *Service) applyRecordUpdate(ctx context.Context, access recordAccess, co
 	if err != nil {
 		return Record{}, err
 	}
-	lockActionGroups := !dryRun || (input.batch && access.writing)
+	lockActionGroups := !dryRun || (input.batch && access.writing) || input.tool != nil
 	if input.batch {
 		if err := action.require(ctx, access, before, action.policy.BatchUpdate, lockActionGroups); err != nil {
 			return Record{}, err
 		}
 	}
 	ordinaryUpdate := input.Title != nil || input.Values != nil || input.scheduleProvided || input.AssigneeIDs != nil || input.RoleAssignments != nil || len(input.RoleAppearanceOverrides) > 0 || input.BusinessLineID != nil
-	if ordinaryUpdate {
+	if ordinaryUpdate || input.tool != nil && len(input.TransitionValues) > 0 {
 		if err := action.require(ctx, access, before, action.policy.Update, lockActionGroups); err != nil {
 			return Record{}, err
 		}
@@ -1105,6 +1109,11 @@ func (s *Service) applyRecordUpdate(ctx context.Context, access recordAccess, co
 			return Record{}, errFieldsRequireExclusiveProject
 		}
 	}
+	if input.tool != nil {
+		if err := input.tool.checkResult(before, result, changedIDs, plannedNodeAssignees, historicalSubmission); err != nil {
+			return Record{}, err
+		}
+	}
 	if input.workItemRevision != "" {
 		if err := access.requireWorkItemRevision(ctx, before.ID, input.workItemRevision); err != nil {
 			return Record{}, err
@@ -1260,7 +1269,7 @@ func (s *Service) applyRecordUpdate(ctx context.Context, access recordAccess, co
 			collectCause, internal = true, true
 			inherited = completedRecordCause{tx: tx, tenantID: actor.TenantID(), projectID: projectID, recordID: result.ID, cause: eventCause}
 		}
-		if s.planningHooks.PlanDeliverableAndSchedule.WakePlanNodeStartsForCompletedTask != nil {
+		if input.tool == nil && s.planningHooks.PlanDeliverableAndSchedule.WakePlanNodeStartsForCompletedTask != nil {
 			if err := s.planningHooks.PlanDeliverableAndSchedule.WakePlanNodeStartsForCompletedTask(ctx, tx, wakeActor, projectID, before, result, collectCause, internal); err != nil {
 				return Record{}, err
 			}

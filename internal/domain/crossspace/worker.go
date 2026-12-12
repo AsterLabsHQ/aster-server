@@ -276,6 +276,15 @@ func (s *Service) runCrossSpaceSyncJob(ctx context.Context, transaction *platfor
 	job crossSpaceSyncJob,
 ) (bool, error) {
 	tx := transaction.Tx
+	var delegated bool
+	err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM agent_audits
+		WHERE tenant_id=$1 AND event_id IN ($2,$3))`, job.TenantID, job.SourceEventID, job.TargetEventID).Scan(&delegated)
+	if err != nil {
+		return false, err
+	}
+	if delegated {
+		return finishCrossSpaceSync(ctx, transaction, store, lease, job, crossSpaceSyncSkipped, "agent_event")
+	}
 	crossedRecovery, err := s.collaborators.Worker.RecoveredSinceEnqueue(ctx, tx, job)
 	if err != nil {
 		return false, err

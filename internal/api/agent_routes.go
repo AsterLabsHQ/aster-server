@@ -10,7 +10,9 @@ import (
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 	"ones.local/backend/internal/authz"
 	"ones.local/backend/internal/domain/agent"
+	"ones.local/backend/internal/platform/errs"
 	"ones.local/backend/internal/platform/validate"
+	"ones.local/backend/internal/workitemkit"
 )
 
 const (
@@ -19,6 +21,7 @@ const (
 	agentsPath        = "/open/v1/tenant/agents"
 	agentPath         = agentsPath + "/{agentId}"
 	agentLimitsPath   = "/open/v1/tenant/agent-limits"
+	agentPolicyPath   = "/open/v1/projects/{projectId}/agents/{agentId}/policy"
 )
 
 type runtimeRevision struct {
@@ -44,6 +47,21 @@ func (s service) agentRoutes() []authorizationHTTPBinding {
 	return []authorizationHTTPBinding{
 		s.startAgentRunRoute(),
 		s.agentMCPRoute(),
+		get(agentPolicyPath, func(ctx kratoshttp.Context, subject authz.Subject) (any, error) {
+			if ctx.Request().URL.RawQuery != "" || requestHasBody(ctx.Request()) {
+				return nil, errs.Invalid("invalid_query", "policy lookup accepts only path parameters")
+			}
+			return s.agents.ProjectPolicy(ctx, subject, ctx.Vars().Get("projectId"), ctx.Vars().Get("agentId"))
+		}),
+		agentCommand(s, http.MethodPut, agentPolicyPath, http.StatusOK, false, validateAgentPolicy,
+			func(ctx kratoshttp.Context, cmd agent.Command, input agentPolicyInput) (agent.ProjectPolicy, error) {
+				if ctx.Request().URL.RawQuery != "" {
+					return agent.ProjectPolicy{}, errs.Invalid("invalid_query", "query parameters are not accepted")
+				}
+				return s.agents.SetProjectPolicy(ctx, cmd, ctx.Vars().Get("projectId"), ctx.Vars().Get("agentId"), agent.ProjectPolicy{
+					Revision: input.ExpectedRevision, WriteGroups: input.WriteGroups, Edges: input.Edges,
+				})
+			}),
 		s.runAction(agentQuestionsPath, "ask", authz.CredentialAgentRun, "question"),
 		s.runAction(agentQuestionsPath+"/{seq}:answer", "answer", authz.MemberCredentials, "expectedRevision", "answer"),
 		s.runAction(agentRunPath+":cancel", "cancel", authz.MemberCredentials, "expectedRevision"),
@@ -146,6 +164,32 @@ func (s service) secureRuntimeTransport(request *http.Request) bool {
 }
 
 var errInvalidAgentBody = errors.New("invalid agent request body")
+
+type agentPolicyInput struct {
+	ExpectedRevision int64                  `json:"expectedRevision"`
+	WriteGroups      map[string][]string    `json:"writeGroups"`
+	Edges            []workitemkit.ToolEdge `json:"edges"`
+}
+
+func validateAgentPolicy(raw []byte) error {
+	var in struct {
+		ExpectedRevision int64
+		WriteGroups      json.RawMessage
+		Edges            []json.RawMessage
+	}
+	if agentFields("expectedRevision", "writeGroups", "edges")(raw) != nil ||
+		json.Unmarshal(raw, &in) != nil || in.ExpectedRevision < 0 ||
+		validateObjectProperties(in.WriteGroups, "comment", "fields", "transition") != nil {
+		return errInvalidAgentBody
+	}
+	check := agentFields("typeId", "flowKey", "flowConfigRevision", "from", "to")
+	for _, edge := range in.Edges {
+		if check(edge) != nil {
+			return errInvalidAgentBody
+		}
+	}
+	return nil
+}
 
 // The standard JSON decoder also accepts case-insensitive aliases. Require
 // exact keys and reject nulls or duplicate properties at each object boundary.

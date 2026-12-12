@@ -1267,6 +1267,58 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '409': { $ref: '#/components/responses/Error' }
         default: { $ref: '#/components/responses/Error' }
+  /open/v1/projects/{projectId}/agents/{agentId}/policy:
+    parameters:
+      - $ref: '#/components/parameters/ProjectId'
+      - $ref: '#/components/parameters/AgentMemberId'
+    get:
+      operationId: getProjectAgentPolicy
+      tags: [Agent Administration]
+      summary: Read the current agent write groups and review edges as a human project administrator
+      responses:
+        '200':
+          description: Empty groups and edges by default. A change in direct project membership invalidates prior grants.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProjectAgentPolicy' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+    put:
+      operationId: setProjectAgentPolicy
+      tags: [Agent Administration]
+      summary: Replace an agent's project write grants as a human project administrator
+      description: Use expectedRevision 0 on first publication. Omitted groups deny the corresponding writes. Each approved edge designates an in-progress, non-archiving review target on a pinned flow.
+      security: [{ memberSessionCookie: [] }]
+      parameters:
+        - $ref: '#/components/parameters/SessionCSRF'
+        - $ref: '#/components/parameters/AgentOrigin'
+        - $ref: '#/components/parameters/AgentOperationKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [expectedRevision, writeGroups, edges]
+              properties:
+                expectedRevision: { type: integer, minimum: 0 }
+                writeGroups: { $ref: '#/components/schemas/AgentWriteGroups' }
+                edges: { $ref: '#/components/schemas/AgentReviewEdges' }
+      responses:
+        '200':
+          description: Committed policy, including on authorized replay.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProjectAgentPolicy' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
   /mcp:
     get:
       operationId: rejectAgentMCPStream
@@ -1291,6 +1343,13 @@ paths:
         record_search(query, cursor?, limit?) for records and comment_read(recordId, cursor?, limit?)
         for comments. At most 50 fields or 200 query characters are accepted.
         Page size defaults to 20 and cannot exceed 50. Resume with nextCursor when present.
+        All writes require arguments.operationId. Retry with the same operationId and arguments.
+        The run fixes the target. comment_add(body) appends plain text. ask_human(question)
+        releases the current attempt and uses the same command as POST on the run's questions path.
+        Only in execute mode, record_patch(values, workItemRevision) updates ordinary fields
+        and record_transition(to, workItemRevision, form?) enters a configured review state.
+        Obtain workItemRevision from record_read on the run record. No tool accepts assignment,
+        approval, submission rounds or delivery lists. Successful writes return minimal receipts.
         A revoked attempt must stop immediately.
       parameters:
         - in: header
@@ -13375,6 +13434,37 @@ components:
       type: integer
       minimum: 1
       maximum: 2147483647
+    ProjectAgentPolicy:
+      type: object
+      additionalProperties: false
+      required: [revision, writeGroups, edges]
+      properties:
+        revision: { type: integer, minimum: 0 }
+        writeGroups: { $ref: '#/components/schemas/AgentWriteGroups' }
+        edges: { $ref: '#/components/schemas/AgentReviewEdges' }
+    AgentWriteGroups:
+      type: object
+      propertyNames: { enum: [comment, fields, transition] }
+      additionalProperties:
+        type: array
+        minItems: 1
+        maxItems: 64
+        uniqueItems: true
+        items: { type: string }
+    AgentReviewEdges:
+      type: array
+      maxItems: 64
+      uniqueItems: true
+      items:
+        type: object
+        additionalProperties: false
+        required: [typeId, flowKey, flowConfigRevision, from, to]
+        properties:
+          typeId: { type: string }
+          flowKey: { type: string, description: Supply an empty string for the default flow. }
+          flowConfigRevision: { type: integer, minimum: 1 }
+          from: { type: string }
+          to: { type: string }
     AgentLimits:
       type: object
       required: [revision, maxParallel, maxSeconds]

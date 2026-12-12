@@ -103,10 +103,11 @@ func nullableActorID(id string) *string {
 	return &id
 }
 
-// EventOriginSQL excludes both direct and system-derived effects of automation runs.
+// EventOriginSQL also prevents delegated mutations from starting automation.
 // An independently triggered system action can still start an automation.
 const EventOriginSQL = `audit.actor_automation_run_id IS NULL
-	AND audit.caused_by_automation_run_id IS NULL AND audit.actor_cross_space_sync_job_id IS NULL`
+	AND audit.caused_by_automation_run_id IS NULL AND audit.actor_cross_space_sync_job_id IS NULL
+	AND NOT EXISTS (SELECT 1 FROM agent_audits aa WHERE aa.event_id=audit.id)`
 
 // SpaceOutboxEntry describes a space event whose audit row has already been
 // written in the same transaction.

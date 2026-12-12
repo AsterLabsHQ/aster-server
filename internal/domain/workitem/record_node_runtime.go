@@ -1075,6 +1075,9 @@ func (s *Service) advanceRecordNodeStarts(ctx context.Context, tx *sql.Tx, tenan
 func (s *Service) commitRecordNodeMutation(ctx context.Context, access recordAccess, before Record, flow recordFlowSnapshot,
 	state recordNodeState, current map[string]int, mutation *recordNodeMutation, confirming bool,
 ) error {
+	if workitemkit.IsToolWrite(ctx) {
+		return toolWriteDenied()
+	}
 	tx, actor, projectID := access.tx, access.actor, access.projectID
 	mutation.record.Status = state.Status(flow, current)
 	cause, err := s.checkRecordNodeMutationFinish(ctx, access, before, *mutation, confirming)

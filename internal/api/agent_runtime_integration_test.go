@@ -29,6 +29,7 @@ func TestAgentRuntimeHTTPOnPostgres(t *testing.T) {
 	world := newAuthzWorkItemWorld(t, kratoshttp.Filter(api.AccessLogFilter(logger)))
 	ctx := world.ctx
 	member, runtime := provisionRunAgent(t, world)
+	assertAgentProjectPolicy(t, world, member.ID)
 	agents := agent.NewService(platformdb.NewTxManager(world.db))
 	tls := httptest.NewTLSServer(world.http.server.Config.Handler)
 	defer tls.Close()
@@ -37,7 +38,7 @@ func TestAgentRuntimeHTTPOnPostgres(t *testing.T) {
 	const (
 		base         = "/open/v1/agent-runtime/v1"
 		instanceName = "X-Runtime-Instance-Id"
-		register     = `{"protocolVersion":1,"profiles":["storyboard"],"models":["local"],"tools":["record_read","record_search","comment_read","ask_human"]}`
+		register     = `{"protocolVersion":1,"profiles":["storyboard"],"models":["local"],"tools":["record_read","record_search","comment_read","ask_human","comment_add","record_patch","record_transition"]}`
 		instruction  = "Private continuity request."
 	)
 	instance := uuid.NewString()
@@ -294,7 +295,7 @@ func TestAgentRuntimeHTTPOnPostgres(t *testing.T) {
 	if !strings.Contains(log.String(), `"actor_kind":"runtime"`) || !strings.Contains(log.String(), `"runtime_id":"`+runtime.ID+`"`) {
 		t.Fatal("runtime identity missing from access log")
 	}
-	for _, secret := range []string{"art1_", "aru1_", instance, claimKey, instruction, "Private configuration.", "Private question?", "Private reply.", "MCP reference", "Breakdown"} {
+	for _, secret := range []string{"art1_", "aru1_", instance, claimKey, instruction, "Private configuration.", "Private question?", "Private reply.", "MCP reference", "Breakdown", "MCP draft"} {
 		if strings.Contains(log.String(), secret) {
 			t.Fatal("access log disclosed private runtime data")
 		}

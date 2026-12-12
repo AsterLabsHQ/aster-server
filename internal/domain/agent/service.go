@@ -24,6 +24,7 @@ import (
 )
 
 type Service struct {
+	writer        ToolWriter
 	tx            *platformdb.TxManager
 	leases        *jobs.Store
 	notifications notificationkit.Writer

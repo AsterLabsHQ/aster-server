@@ -199,30 +199,9 @@ func (s *Service) CreateRecordComment(ctx context.Context, actor Actor, projectI
 				return err
 			}
 		}
-		unreadable, err := access.checkRecordCommentMentionTargets(ctx, recordID, mentions)
+		var err error
+		result, err = s.insertRecordComment(ctx, access, recordID, body, mentions)
 		if err != nil {
-			return err
-		}
-		result, err = scanRecordComment(tx.QueryRowContext(ctx, `INSERT INTO record_comments
-			(tenant_id,project_id,record_id,author_member_id,body)
-			VALUES ($1,$2,$3::uuid,$4,$5)
-			RETURNING `+recordCommentWriteColumns, actor.TenantID(), projectID, recordID, actor.MemberID(), body))
-		if err != nil {
-			return err
-		}
-		if err := s.syncRecordCommentSearchDocument(ctx, tx, actor.TenantID(), projectID, result); err != nil {
-			return err
-		}
-		result.MentionMemberIDs = sliceOrEmpty(mentions)
-		mentionEvent, err := access.saveRecordCommentMentions(ctx, nil, result)
-		if err != nil {
-			return err
-		}
-		mentionEvent.UnreadableMemberIDs = unreadable
-		if err := s.appendRecordCommentEvent(ctx, access, recordCommentCreatedEvent, result, nil); err != nil {
-			return err
-		}
-		if err := s.appendRecordCommentMentionEvent(ctx, access, recordID, mentionEvent); err != nil {
 			return err
 		}
 		if idempotencyKey != "" {
@@ -231,6 +210,37 @@ func (s *Service) CreateRecordComment(ctx context.Context, actor Actor, projectI
 		return nil
 	})
 	if err != nil {
+		return RecordComment{}, err
+	}
+	return result, nil
+}
+
+func (s *Service) insertRecordComment(ctx context.Context, access recordAccess, recordID, body string, mentions []string) (RecordComment, error) {
+	tx, actor, projectID := access.tx, access.actor, access.projectID
+	unreadable, err := access.checkRecordCommentMentionTargets(ctx, recordID, mentions)
+	if err != nil {
+		return RecordComment{}, err
+	}
+	result, err := scanRecordComment(tx.QueryRowContext(ctx, `INSERT INTO record_comments
+		(tenant_id,project_id,record_id,author_member_id,body)
+		VALUES ($1,$2,$3::uuid,$4,$5)
+		RETURNING `+recordCommentWriteColumns, actor.TenantID(), projectID, recordID, actor.MemberID(), body))
+	if err != nil {
+		return RecordComment{}, err
+	}
+	if err := s.syncRecordCommentSearchDocument(ctx, tx, actor.TenantID(), projectID, result); err != nil {
+		return RecordComment{}, err
+	}
+	result.MentionMemberIDs = sliceOrEmpty(mentions)
+	mentionEvent, err := access.saveRecordCommentMentions(ctx, nil, result)
+	if err != nil {
+		return RecordComment{}, err
+	}
+	mentionEvent.UnreadableMemberIDs = unreadable
+	if err := s.appendRecordCommentEvent(ctx, access, recordCommentCreatedEvent, result, nil); err != nil {
+		return RecordComment{}, err
+	}
+	if err := s.appendRecordCommentMentionEvent(ctx, access, recordID, mentionEvent); err != nil {
 		return RecordComment{}, err
 	}
 	return result, nil
