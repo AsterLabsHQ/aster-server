@@ -293,13 +293,15 @@ func (snapshot recordPlanScheduleSnapshot) undoFence(configRevision int64, chang
 	data, err := json.Marshal(struct {
 		ConfigRevision   int64
 		CalendarRevision int64
+		Holidays         *scheduleHolidayFingerprint `json:",omitempty"`
 		Incident         []incidentFence
 		Containment      *recordPlanNodeContainment          `json:",omitempty"`
 		AutoContainment  *recordPlanAutoContainmentUndoFence `json:",omitempty"`
 		Milestone        *recordPlanMilestoneUndoFence       `json:",omitempty"`
 		OtherMilestones  []recordPlanMilestoneUndoFence      `json:",omitempty"`
 	}{
-		configRevision, snapshot.calendar.Revision, incident, snapshot.containment, snapshot.autoContainmentUndoFence(rows, changed),
+		configRevision, snapshot.calendar.Revision, scheduleHolidayContent(snapshot.calendar.Holidays),
+		incident, snapshot.containment, snapshot.autoContainmentUndoFence(rows, changed),
 		snapshot.milestoneUndoFence(rows), snapshot.milestoneBoundaryUndoFences(rows),
 	})
 	if err != nil {
