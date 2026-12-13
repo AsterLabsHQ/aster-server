@@ -819,10 +819,10 @@ func (s *Service) handleRecordImportBatchError(ctx context.Context, store *jobs.
 				return err
 			}
 		} else if store.IsFinalAttempt(lease) {
-			// Only terminal import results emit project events. A transient
-			// timeout on a project lock must be recorded without waiting for it again.
+			// Only terminal results emit project events. Give the canceled
+			// batch a bounded wait to release its project lock during rollback.
 			var err error
-			scopeActive, err = lockRecordImportMaintenanceProject(ctx, tx, tenantID, projectID)
+			scopeActive, err = s.lockRecordImportSettlementProject(ctx, tx, tenantID, projectID)
 			if err != nil {
 				return err
 			}
@@ -867,10 +867,10 @@ func (s *Service) handleRecordImportBatchError(ctx context.Context, store *jobs.
 	if errors.Is(err, jobs.ErrLeaseLost) {
 		return false, nil
 	}
-	if errors.Is(err, sql.ErrNoRows) && !domainFailure && store.IsFinalAttempt(lease) {
-		// The project is still locked after the failed command. Commit its
-		// DLQ entry now; maintenance will finalize the session and its event
-		// when the project is available. Blocked claims release quota immediately.
+	if errors.Is(err, errImportSettlementProjectUnavailable) {
+		// The project is missing or still locked. Record the dead letter
+		// and release quota now. Maintenance can finalize the session and
+		// its event once the project is available.
 		_, err = store.Fail(ctx, lease, "record_import_batch_error")
 		if errors.Is(err, jobs.ErrLeaseLost) {
 			return false, nil
@@ -918,6 +918,27 @@ func (s *Service) finishRecordImportFailedTx(ctx context.Context, tx *sql.Tx, te
 		return err
 	}
 	return s.appendRecordImportCompletedEvent(ctx, tx, actor, projectID, completed)
+}
+
+// Keep this below the settlement budget to leave time for store.Fail after
+// rollback. The wait is independent of jobrunner's other timeouts.
+const recordImportProjectLockTimeout = "2s"
+
+var errImportSettlementProjectUnavailable = errors.New("import settlement project unavailable")
+
+func (s *Service) lockRecordImportSettlementProject(ctx context.Context, tx *sql.Tx, tenantID, projectID string) (bool, error) {
+	if _, err := tx.ExecContext(ctx, `SET LOCAL lock_timeout = '`+recordImportProjectLockTimeout+`'`); err != nil {
+		return false, err
+	}
+	active, err := s.collaborators.Execution.LockBatchErrorProjectScope(ctx, tx, tenantID, projectID)
+	if err != nil {
+		if code, _ := platformdb.SQLState(err); code == "55P03" || errors.Is(err, sql.ErrNoRows) {
+			return false, errImportSettlementProjectUnavailable
+		}
+		return false, err
+	}
+	_, err = tx.ExecContext(ctx, `SET LOCAL lock_timeout TO DEFAULT`)
+	return active, err
 }
 
 func lockRecordImportMaintenanceProject(ctx context.Context, tx *sql.Tx, tenantID, projectID string) (bool, error) {
