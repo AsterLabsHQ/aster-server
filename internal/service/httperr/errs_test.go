@@ -45,7 +45,8 @@ func TestCatalogInvariants(t *testing.T) {
 			if entry.Status < http.StatusInternalServerError || entry.Status >= 600 {
 				t.Errorf("public server error %q must use HTTP 5xx, got %d", entry.Code, entry.Status)
 			}
-			if entry.Code == errs.CodeInternal {
+			switch entry.Code {
+			case errs.CodeInternal, errs.CodeTimeout, errs.CodeCancelled:
 				t.Errorf("code %q must never be marked PublicServerError", entry.Code)
 			}
 		}
@@ -66,13 +67,19 @@ func TestCatalogInvariants(t *testing.T) {
 			}
 		}
 		if entry.Status >= http.StatusInternalServerError && entry.Status < 600 {
-			mapped := MapHTTP(errs.New(entry.Status, entry.Code, "sensitive sample"))
+			mapped := MapHTTP(errs.New(entry.Status, entry.Code, "sensitive sample").WithDetails(map[string]any{"probe": true}))
 			if entry.PublicServerError {
 				if mapped.Status != entry.Status || mapped.Code != entry.Code || mapped.Message != "sensitive sample" || mapped.WWWAuthenticate != "" || mapped.Internal {
 					t.Errorf("MapHTTP mismatch for public 5xx %q: got %+v, want status=%d code=%q", entry.Code, mapped, entry.Status, entry.Code)
 				}
+				if entry.HasDetails && mapped.Details == nil {
+					t.Errorf("MapHTTP stripped details for public 5xx %q with HasDetails=true", entry.Code)
+				}
+				if !entry.HasDetails && mapped.Details != nil {
+					t.Errorf("MapHTTP leaked details for public 5xx %q with HasDetails=false: %+v", entry.Code, mapped.Details)
+				}
 			} else {
-				if !mapped.Internal || mapped.Status != http.StatusInternalServerError || mapped.Code != errs.CodeInternal || strings.Contains(mapped.Message, "sensitive") {
+				if !mapped.Internal || mapped.Status != http.StatusInternalServerError || mapped.Code != errs.CodeInternal || mapped.Details != nil || strings.Contains(mapped.Message, "sensitive") {
 					t.Errorf("MapHTTP did not mask non-public 5xx %q: got %+v", entry.Code, mapped)
 				}
 			}
@@ -141,13 +148,15 @@ func TestMapHTTPHeadersDetailsMaskingAndUnwrap(t *testing.T) {
 	}
 
 	// Registered public 5xx error is exposed verbatim without leaking internal causes
+	// or Details when the catalog entry has HasDetails == false.
 	searchTimeoutDetails := map[string]any{"scope": "global"}
 	searchTimeout := errs.New(http.StatusServiceUnavailable, errs.CodeSearchTimeout, "搜索超时，请缩小搜索范围后重试").
 		WithDetails(searchTimeoutDetails).
 		WithCause(sentinel)
 	mappedTimeout := MapHTTP(fmt.Errorf("search: %w", searchTimeout))
 	if mappedTimeout.Status != http.StatusServiceUnavailable || mappedTimeout.Code != errs.CodeSearchTimeout ||
-		mappedTimeout.Message != "搜索超时，请缩小搜索范围后重试" || mappedTimeout.WWWAuthenticate != "" || mappedTimeout.Internal {
+		mappedTimeout.Message != "搜索超时，请缩小搜索范围后重试" || mappedTimeout.Details != nil ||
+		mappedTimeout.WWWAuthenticate != "" || mappedTimeout.Internal {
 		t.Fatalf("unexpected registered 503 mapping: %+v", mappedTimeout)
 	}
 	rawTimeout, err := json.Marshal(mappedTimeout.Body("req-503"))
@@ -155,8 +164,11 @@ func TestMapHTTPHeadersDetailsMaskingAndUnwrap(t *testing.T) {
 		t.Fatal(err)
 	}
 	timeoutBody := string(rawTimeout)
-	if !strings.Contains(timeoutBody, `"code":"search_timeout"`) || !strings.Contains(timeoutBody, `"requestId":"req-503"`) || !strings.Contains(timeoutBody, `"scope":"global"`) {
+	if !strings.Contains(timeoutBody, `"code":"search_timeout"`) || !strings.Contains(timeoutBody, `"requestId":"req-503"`) {
 		t.Fatalf("unexpected registered 503 JSON body: %s", timeoutBody)
+	}
+	if strings.Contains(timeoutBody, `"details"`) || strings.Contains(timeoutBody, `"scope"`) {
+		t.Fatalf("details leaked into registered 503 body with HasDetails=false: %s", timeoutBody)
 	}
 	if strings.Contains(timeoutBody, "db password leak") {
 		t.Fatalf("internal cause leaked into registered 503 body: %s", timeoutBody)
@@ -170,7 +182,8 @@ func TestMapHTTPHeadersDetailsMaskingAndUnwrap(t *testing.T) {
 		t.Fatalf("registered 503 wrapping deadline exceeded mapped unexpectedly: %+v", mappedWrappedDeadline)
 	}
 
-	// Unregistered 5xx, status-mismatched 5xx, non-public 5xx, or plain errors must ALWAYS be masked as internal
+	// Unregistered 5xx, status-mismatched 5xx, non-public 5xx, out-of-range statuses,
+	// outer unregistered 500 wrapping a public 5xx, or plain errors must ALWAYS be masked as internal.
 	for _, unexpected := range []error{
 		errors.New("raw postgres error: secret"),
 		errs.New(http.StatusInternalServerError, "raw_db", "sensitive sql detail"),
@@ -179,11 +192,16 @@ func TestMapHTTPHeadersDetailsMaskingAndUnwrap(t *testing.T) {
 		errs.New(http.StatusGatewayTimeout, errs.CodeSearchTimeout, "sensitive wrong 5xx status detail"),
 		errs.New(http.StatusInternalServerError, errs.CodeInternal, "含敏感词的消息"),
 		errs.New(0, "zero_status", "unclassified"),
+		errs.New(399, errs.CodeSearchTimeout, "sensitive below-4xx detail"),
+		errs.New(600, errs.CodeSearchTimeout, "sensitive above-5xx detail"),
+		errs.New(http.StatusInternalServerError, "raw_db", "sensitive outer failure").
+			WithCause(errs.New(http.StatusServiceUnavailable, errs.CodeSearchTimeout, "搜索超时，请缩小搜索范围后重试")),
 	} {
 		got := MapHTTP(unexpected)
 		if !got.Internal || got.Status != http.StatusInternalServerError || got.Code != errs.CodeInternal || got.Details != nil ||
 			got.Message != "an internal error occurred" ||
-			strings.Contains(got.Message, "secret") || strings.Contains(got.Message, "sensitive") || strings.Contains(got.Message, "含敏感词") {
+			strings.Contains(got.Message, "secret") || strings.Contains(got.Message, "sensitive") ||
+			strings.Contains(got.Message, "含敏感词") || strings.Contains(got.Message, "搜索超时") {
 			t.Fatalf("internal error was not properly masked for %v: %+v", unexpected, got)
 		}
 	}

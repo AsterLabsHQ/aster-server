@@ -44,10 +44,11 @@ func (r HTTPResponse) Body(requestID string) ResponseBody {
 // *errs.Error values with a 4xx HTTP status are exposed directly to clients.
 // A 5xx *errs.Error is exposed directly (with Internal: false) only when its
 // code is registered in the catalog with PublicServerError: true and its status
-// matches the registered catalog status. All other 5xx or unclassified errors
-// are masked as 500 internal (Internal: true) — except context.DeadlineExceeded
-// (504 timeout) and context.Canceled (503 cancelled) — so internal details and
-// wrapped causes never leak across the HTTP boundary.
+// matches the registered catalog status; Details is forwarded only when the
+// catalog entry also declares HasDetails: true. All other 5xx or unclassified
+// errors are masked as 500 internal (Internal: true) — except
+// context.DeadlineExceeded (504 timeout) and context.Canceled (503 cancelled) —
+// so internal details and wrapped causes never leak across the HTTP boundary.
 func MapHTTP(err error) HTTPResponse {
 	if public, ok := errs.As(err); ok {
 		if public.Status >= http.StatusBadRequest && public.Status < http.StatusInternalServerError {
@@ -62,11 +63,15 @@ func MapHTTP(err error) HTTPResponse {
 		}
 		if public.Status >= http.StatusInternalServerError && public.Status < 600 {
 			if entry, found := Lookup(public.Code); found && entry.PublicServerError && entry.Status == public.Status {
+				var details any
+				if entry.HasDetails {
+					details = public.Details
+				}
 				return HTTPResponse{
 					Status:  public.Status,
 					Code:    public.Code,
 					Message: public.Message,
-					Details: public.Details,
+					Details: details,
 				}
 			}
 		}

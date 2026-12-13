@@ -66,6 +66,8 @@ func (s *stubSearchReader) RecentSearchItems(_ context.Context, caller searchque
 	return s.recentItems, s.err
 }
 
+const testSearchRequestID = "0123456789abcdef0123456789abcdef"
+
 func mountTestSearchServer(t *testing.T, reader searchquery.Reader, writer searchbiz.Repo, caller searchquery.Caller, opts ...searchapi.Option) *kratoshttp.Server {
 	t.Helper()
 	allOpts := append([]searchapi.Option{searchapi.WithWriter(writer)}, opts...)
@@ -80,8 +82,8 @@ func mountTestSearchServer(t *testing.T, reader searchquery.Reader, writer searc
 	} {
 		r := route
 		root.Handle(r.Entry.Method, r.Entry.Path, func(ctx kratoshttp.Context) error {
-			ctx.Response().Header().Set("X-Request-ID", "req-test")
-			return r.Handler(ctx, caller, "req-test")
+			ctx.Response().Header().Set("X-Request-ID", testSearchRequestID)
+			return r.Handler(ctx, caller, testSearchRequestID)
 		})
 	}
 	return srv
@@ -265,23 +267,6 @@ func TestSearchTimeoutReturnsRegistered503(t *testing.T) {
 		t.Fatal(err)
 	}
 	const timeoutMessage = "搜索超时，请缩小搜索范围后重试"
-	reader := &stubSearchReader{
-		err: errs.New(http.StatusServiceUnavailable, errs.CodeSearchTimeout, timeoutMessage),
-	}
-	var observedCodes []string
-	loggedInternal := false
-	srv := mountTestSearchServer(
-		t,
-		reader,
-		nil,
-		searchquery.MemberCaller(subject),
-		searchapi.WithErrorCodeObserver(func(_ context.Context, code string) {
-			observedCodes = append(observedCodes, code)
-		}),
-		searchapi.WithFailureLogger(func(_ context.Context, _ string, _ string, _ error) {
-			loggedInternal = true
-		}),
-	)
 
 	cases := []struct {
 		name   string
@@ -304,6 +289,24 @@ func TestSearchTimeoutReturnsRegistered503(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			reader := &stubSearchReader{
+				err: errs.New(http.StatusServiceUnavailable, errs.CodeSearchTimeout, timeoutMessage),
+			}
+			var observedCodes []string
+			loggedInternal := false
+			srv := mountTestSearchServer(
+				t,
+				reader,
+				nil,
+				searchquery.MemberCaller(subject),
+				searchapi.WithErrorCodeObserver(func(_ context.Context, code string) {
+					observedCodes = append(observedCodes, code)
+				}),
+				searchapi.WithFailureLogger(func(_ context.Context, _ string, _ string, _ error) {
+					loggedInternal = true
+				}),
+			)
+
 			var bodyReader io.Reader
 			if tc.body != "" {
 				bodyReader = strings.NewReader(tc.body)
@@ -328,16 +331,21 @@ func TestSearchTimeoutReturnsRegistered503(t *testing.T) {
 			if payload.Message != timeoutMessage {
 				t.Fatalf("message = %q, want %q", payload.Message, timeoutMessage)
 			}
-			if payload.RequestID == "" || payload.RequestID != res.Header().Get("X-Request-ID") {
-				t.Fatalf("requestId = %q, header = %q", payload.RequestID, res.Header().Get("X-Request-ID"))
+			if payload.Details != nil {
+				t.Fatalf("details = %#v, want nil", payload.Details)
+			}
+			if payload.RequestID != testSearchRequestID {
+				t.Fatalf("requestId = %q, want %q", payload.RequestID, testSearchRequestID)
+			}
+			if gotHeader := res.Result().Header.Get("X-Request-ID"); gotHeader != testSearchRequestID {
+				t.Fatalf("X-Request-ID header = %q, want %q", gotHeader, testSearchRequestID)
+			}
+			if loggedInternal {
+				t.Fatal("registered public 503 search_timeout must not be logged as an internal failure")
+			}
+			if !reflect.DeepEqual(observedCodes, []string{errs.CodeSearchTimeout}) {
+				t.Fatalf("observed error codes = %v, want [%s]", observedCodes, errs.CodeSearchTimeout)
 			}
 		})
-	}
-
-	if loggedInternal {
-		t.Fatal("registered public 503 search_timeout must not be logged as an internal failure")
-	}
-	if !reflect.DeepEqual(observedCodes, []string{errs.CodeSearchTimeout, errs.CodeSearchTimeout}) {
-		t.Fatalf("observed error codes = %v, want [%s %s]", observedCodes, errs.CodeSearchTimeout, errs.CodeSearchTimeout)
 	}
 }

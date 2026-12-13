@@ -1,15 +1,25 @@
 package search
 
 import (
+	"context"
+	"database/sql"
+	"database/sql/driver"
+	"errors"
+	"fmt"
+	"io"
 	"net/http"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/AsterLabsHQ/aster-server/internal/biz/authz"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/errs"
 	searchquery "github.com/AsterLabsHQ/aster-server/internal/biz/query/search"
+	platformdb "github.com/AsterLabsHQ/aster-server/internal/data/db"
 	"github.com/AsterLabsHQ/aster-server/internal/service/httperr"
 )
 
@@ -174,5 +184,206 @@ func TestNilServiceAndRecentItemApplicationGuard(t *testing.T) {
 	}
 	if mapped := httperr.MapHTTP(tenantMembershipRequired()); mapped.Status != http.StatusForbidden {
 		t.Fatalf("unexpected status for tenantMembershipRequired: %+v", mapped)
+	}
+}
+
+type searchTimeoutStubDriver struct{}
+
+func (searchTimeoutStubDriver) Open(string) (driver.Conn, error) {
+	return nil, errors.New("use sql.OpenDB with searchTimeoutStubConnector")
+}
+
+type searchTimeoutStubConnector struct {
+	queryErr      error
+	sawTimeoutSet atomic.Bool
+	sawSearchSQL  atomic.Bool
+}
+
+func (c *searchTimeoutStubConnector) Connect(context.Context) (driver.Conn, error) {
+	return &searchTimeoutStubConn{state: c}, nil
+}
+
+func (c *searchTimeoutStubConnector) Driver() driver.Driver {
+	return searchTimeoutStubDriver{}
+}
+
+type searchTimeoutStubConn struct {
+	state *searchTimeoutStubConnector
+}
+
+func (c *searchTimeoutStubConn) Prepare(string) (driver.Stmt, error) {
+	return nil, errors.New("not implemented")
+}
+
+func (c *searchTimeoutStubConn) Close() error { return nil }
+
+func (c *searchTimeoutStubConn) Begin() (driver.Tx, error) {
+	return searchTimeoutStubTx{}, nil
+}
+
+func (c *searchTimeoutStubConn) BeginTx(context.Context, driver.TxOptions) (driver.Tx, error) {
+	return searchTimeoutStubTx{}, nil
+}
+
+func (c *searchTimeoutStubConn) CheckNamedValue(*driver.NamedValue) error { return nil }
+
+func (c *searchTimeoutStubConn) ExecContext(_ context.Context, query string, _ []driver.NamedValue) (driver.Result, error) {
+	if strings.Contains(query, "statement_timeout") {
+		c.state.sawTimeoutSet.Store(true)
+	}
+	return driver.RowsAffected(0), nil
+}
+
+func (c *searchTimeoutStubConn) QueryContext(_ context.Context, query string, _ []driver.NamedValue) (driver.Rows, error) {
+	if strings.Contains(query, "FROM tenant_members") {
+		return &singleBoolRows{value: true}, nil
+	}
+	c.state.sawSearchSQL.Store(true)
+	return nil, c.state.queryErr
+}
+
+type searchTimeoutStubTx struct{}
+
+func (searchTimeoutStubTx) Commit() error   { return nil }
+func (searchTimeoutStubTx) Rollback() error { return nil }
+
+type singleBoolRows struct {
+	value bool
+	done  bool
+}
+
+func (r *singleBoolRows) Columns() []string { return []string{"exists"} }
+func (r *singleBoolRows) Close() error      { return nil }
+func (r *singleBoolRows) Next(dest []driver.Value) error {
+	if r.done {
+		return io.EOF
+	}
+	r.done = true
+	dest[0] = r.value
+	return nil
+}
+
+func TestSearchTimeoutErrorConversion(t *testing.T) {
+	subject, err := authz.NewMemberSubject("tenant-a", "member-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	caller := searchquery.MemberCaller(subject)
+	const timeoutMessage = "搜索超时，请缩小搜索范围后重试"
+
+	entries := []struct {
+		name string
+		call func(ctx context.Context, svc *Service) error
+	}{
+		{
+			name: "global_search",
+			call: func(ctx context.Context, svc *Service) error {
+				_, err := svc.GlobalSearch(ctx, caller, searchquery.GlobalSearchInput{
+					Query:      "接口",
+					Categories: []string{SearchWorkItems},
+					Limit:      5,
+				})
+				return err
+			},
+		},
+		{
+			name: "suggest_search",
+			call: func(ctx context.Context, svc *Service) error {
+				_, err := svc.SuggestSearch(ctx, caller, "接口")
+				return err
+			},
+		},
+	}
+
+	cases := []struct {
+		name         string
+		queryErr     error
+		wantStatus   int
+		wantCode     string
+		wantMessage  string
+		wantInternal bool
+	}{
+		{
+			name:         "context_deadline_exceeded",
+			queryErr:     context.DeadlineExceeded,
+			wantStatus:   http.StatusServiceUnavailable,
+			wantCode:     errs.CodeSearchTimeout,
+			wantMessage:  timeoutMessage,
+			wantInternal: false,
+		},
+		{
+			name:         "wrapped_deadline_exceeded",
+			queryErr:     fmt.Errorf("search query: %w", context.DeadlineExceeded),
+			wantStatus:   http.StatusServiceUnavailable,
+			wantCode:     errs.CodeSearchTimeout,
+			wantMessage:  timeoutMessage,
+			wantInternal: false,
+		},
+		{
+			name:         "pg_sqlstate_57014",
+			queryErr:     &pgconn.PgError{Code: "57014", Message: "canceling statement due to statement timeout"},
+			wantStatus:   http.StatusServiceUnavailable,
+			wantCode:     errs.CodeSearchTimeout,
+			wantMessage:  timeoutMessage,
+			wantInternal: false,
+		},
+		{
+			name:         "wrapped_pg_sqlstate_57014",
+			queryErr:     fmt.Errorf("search query: %w", &pgconn.PgError{Code: "57014", Message: "canceling statement due to statement timeout"}),
+			wantStatus:   http.StatusServiceUnavailable,
+			wantCode:     errs.CodeSearchTimeout,
+			wantMessage:  timeoutMessage,
+			wantInternal: false,
+		},
+		{
+			name:         "context_canceled_preserved",
+			queryErr:     context.Canceled,
+			wantStatus:   http.StatusServiceUnavailable,
+			wantCode:     errs.CodeCancelled,
+			wantInternal: false,
+		},
+		{
+			name:         "ordinary_db_error_masked",
+			queryErr:     &pgconn.PgError{Code: "42P01", Message: "relation does not exist"},
+			wantStatus:   http.StatusInternalServerError,
+			wantCode:     errs.CodeInternal,
+			wantInternal: true,
+		},
+	}
+
+	for _, entry := range entries {
+		t.Run(entry.name, func(t *testing.T) {
+			for _, tc := range cases {
+				t.Run(tc.name, func(t *testing.T) {
+					connector := &searchTimeoutStubConnector{queryErr: tc.queryErr}
+					conn := sql.OpenDB(connector)
+					t.Cleanup(func() { _ = conn.Close() })
+					svc := NewService(platformdb.NewTxManager(conn))
+
+					err := entry.call(t.Context(), svc)
+					if err == nil {
+						t.Fatal("expected error from search query, got nil")
+					}
+					if !connector.sawTimeoutSet.Load() {
+						t.Fatal("expected SET LOCAL statement_timeout to execute before search query")
+					}
+					if !connector.sawSearchSQL.Load() {
+						t.Fatal("expected injected error to be returned from search SQL execution")
+					}
+
+					mapped := httperr.MapHTTP(err)
+					if mapped.Status != tc.wantStatus || mapped.Code != tc.wantCode || mapped.Internal != tc.wantInternal {
+						t.Fatalf("MapHTTP(%v) = %+v, want status=%d code=%q internal=%t",
+							err, mapped, tc.wantStatus, tc.wantCode, tc.wantInternal)
+					}
+					if tc.wantMessage != "" && mapped.Message != tc.wantMessage {
+						t.Fatalf("MapHTTP(%v).Message = %q, want %q", err, mapped.Message, tc.wantMessage)
+					}
+					if mapped.Details != nil || mapped.WWWAuthenticate != "" {
+						t.Fatalf("unexpected Details/WWWAuthenticate in mapped response: %+v", mapped)
+					}
+				})
+			}
+		})
 	}
 }

@@ -24,6 +24,8 @@ type CatalogEntry struct {
 	HasDetails      bool
 	// PublicServerError reports whether this 5xx error code and its message
 	// may be returned verbatim to clients instead of being masked as 500 internal.
+	// Details are forwarded only when HasDetails is also true; otherwise MapHTTP
+	// strips Details to nil.
 	PublicServerError bool
 	Summary           string
 }
