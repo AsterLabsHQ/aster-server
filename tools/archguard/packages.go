@@ -446,6 +446,9 @@ func dependencyViolation(source, target, kind string, origin, destination packag
 			}
 			return "unregistered service dependency"
 		case "tool":
+			if source == "cmd/archmap" && target == "tools/archguard" {
+				return ""
+			}
 			if source == "cmd/contractpack" && target == "tools/contractpack" {
 				return ""
 			}

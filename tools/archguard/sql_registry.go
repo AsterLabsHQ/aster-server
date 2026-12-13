@@ -82,9 +82,10 @@ type writePathMigration struct {
 }
 
 type writeRegistry struct {
-	owners   map[string]string
-	routines map[string]bool
-	writes   map[string][]string
+	owners      map[string]string
+	routines    map[string]bool
+	writes      map[string][]string
+	recordReads func(importPath string, sources []string)
 }
 
 func checkSQLRegistry(root string) (writeRegistry, error) {

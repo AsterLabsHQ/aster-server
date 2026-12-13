@@ -70,6 +70,9 @@ func checkPackageWrites(ctx context.Context, root string, managed []ManagedPacka
 			continue
 		}
 		for _, file := range pkg.Syntax {
+			if registry.recordReads != nil && pkg.PkgPath == authzSQLImport {
+				errorsFound = append(errorsFound, recordAuthzReads(root, pkg, file, registry.recordReads)...)
+			}
 			errorsFound = append(errorsFound, checkSQLFile(root, pkg, file, unit, registry)...)
 		}
 	}
@@ -104,6 +107,17 @@ func checkSQLFile(root string, pkg *packages.Package, file *ast.File, unit Manag
 			sink.argument++ // Method expressions take the receiver as their first argument.
 		}
 		if approvedSchemaSQL(root, pkg, file, expressions, call, selector, unit, sink) {
+			// An approved bootstrap write can still read another service's table.
+			if registry.recordReads != nil {
+				if sql, ok := constantSQLString(pkg.TypesInfo, call.Args[sink.argument]); ok {
+					reads, err := archmap.SQLFragmentReads(sql)
+					if err != nil {
+						problems = append(problems, fmt.Errorf("%s: %w", sqlCallLocation(root, pkg, selector), err))
+					} else {
+						registry.recordReads(unit.ImportPath, reads)
+					}
+				}
+			}
 			return true
 		}
 		if err := checkSQLCall(expressions, call, unit, sink, registry); err != nil {
@@ -291,6 +305,9 @@ func checkSQLCall(expressions sqlExpressions, call *ast.CallExpr, unit ManagedPa
 	effects, err := archmap.InspectRuntimeSQL(source.text, registry.routines, source.predicates)
 	if err != nil {
 		return err
+	}
+	if registry.recordReads != nil {
+		registry.recordReads(unit.ImportPath, effects.Reads)
 	}
 	if unit.SQLMode == SQLAuthorizationSnapshot {
 		return registry.checkAuthorizationSnapshot(source.text, effects)

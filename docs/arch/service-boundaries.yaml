@@ -1,0 +1,79 @@
+# 目标服务按独立数据库划分。split_from 指当前承载业务入口的服务。
+version: 1
+services:
+  identity: {status: deployed, entry: cmd/identity}
+  project: {status: deployed, entry: cmd/project}
+  workitem: {status: deployed, entry: cmd/workitem}
+  planning: {status: deployed, entry: cmd/planning}
+  insights: {status: deployed, entry: cmd/insights}
+  notification: {status: planned, split_from: project}
+  automation: {status: planned, split_from: project}
+  agent: {status: planned, split_from: identity}
+  openplatform: {status: planned, split_from: identity}
+  # 上传与下载接口在 workitem，文件和媒体表的写入领域为 platform。
+  asset: {status: planned, split_from: workitem}
+
+candidates:
+  crossspace: workitem
+  importexport: workitem
+
+domains:
+  identity: identity
+  definition: project
+  workitem: workitem
+  review: workitem
+  crossspace: workitem
+  importexport: workitem
+  planning: planning
+  views: insights
+  search: insights
+  notification: notification
+  automation: automation
+  agent: agent
+  openplatform: openplatform
+
+# platform 和 eventkit 逐表登记。per_service_infra 由各服务在自己的库中维护。
+tables:
+  file_objects: asset
+  file_quotas: asset
+  file_uploads: asset
+  media_runs: asset
+  media_staging: asset
+  background_job_leases: per_service_infra
+  job_delivery_scopes: per_service_infra
+  audit_events: per_service_infra
+  event_outbox: per_service_infra
+  space_event_outbox: per_service_infra
+  event_relay_queue: per_service_infra
+  event_relay_streams: per_service_infra
+  event_projection_counts: per_service_infra
+  event_projection_inbox: per_service_infra
+  event_projection_partition_offsets: per_service_infra
+  event_projection_quarantine: per_service_infra
+
+jobs:
+  member_session_expiry: identity
+  workflow_upgrade: project
+  work_item_type_reuse: project
+  record_node_intent: workitem
+  cross_space_sync: workitem
+  record_import: workitem
+  record_import_expiry: workitem
+  cross_project_node_start: planning
+  notification_channel_delivery: notification
+  automation_event: automation
+  automation_deadline: automation
+  automation_recurring_deadline: automation
+  automation_dwell: automation
+  automation_collection: automation
+  automation_metric_digest: automation
+  agent_run_expiry: agent
+  webhook_delivery: openplatform
+  file_open: asset
+  file_seal: asset
+  file_verify: asset
+  file_expire: asset
+  file_gc: asset
+  file_reconcile: asset
+  media_process: asset
+  media_cleanup: asset

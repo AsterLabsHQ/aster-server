@@ -45,6 +45,28 @@ go test -mod=readonly -count=1 ./tools/archguard
 
 跨空间授权快照由 [snapshot](../../internal/data/crossspace/snapshot/authorization.go) 在调用方事务内捕获。该适配器只允许执行登记的 `capture_cross_space_event_authorizations` 语句，[负向测试](../../tools/archguard/writes_test.go) 覆盖额外写入和其他语句。
 
+## 服务边界与耦合基线
+
+[服务边界登记](service-boundaries.yaml)按一服务一库的目标维护。已部署服务登记可执行入口，计划中的服务登记当前承载接口的服务。文件上传和下载入口在 `workitem`，文件与媒体表从 `platform` 逐表划给 `asset`。跨空间和导入导出仍归 `workitem`，列为候选服务。网关不持有业务表。
+
+`TestServiceBoundaries` 从工作树重新解析[应用表及写入领域](table-ownership.yaml)。每张应用表只按领域或表名登记一次。迁移账本不计入应用表。`platform` 和 `eventkit` 逐表登记，其中 `per_service_infra` 表示各服务在自己的库中维护的基础设施。
+
+任务检查覆盖直接导入 [jobrunner](../../pkg/jobrunner) 的生产包。按 `Queue` 字面量和 `Periodic` 调用核对名称，支持常量和遍历字符串字面量列表构造的队列。无法静态确定的名称、漏登和多登都会报错。
+
+[耦合基线](service-coupling.yaml)由 [archmap](../../cmd/archmap/main.go) 生成，按目标服务计算，包含以下三类关系。
+
+- **外键**按约束记录来源表、列、引用表、删除动作和两端服务。仅一端属于基础设施的单列在 `infra_foreign_keys`，两端同属基础设施或同一服务的略去。
+- **SQL 读取**按生产包和应用表去重。沿用写归属检查的执行点和表达式解析，按 PostgreSQL 词法提取 `FROM`、`JOIN`、`USING`、逗号分隔的表来源和 `COPY ... TO` 的源表，排除删除目标。授权谓词在调用处保留占位，另从 `authzsql` 的常量和模板提取表名。与表同名的公用表表达式可能多计。计入 Go 中的固定引导语句，略去嵌入的迁移和演示脚本，不展开视图、数据库函数和触发器内部的间接读取。授权包 `authzread`、`authzsql` 和任务积压查询 `backlog` 各自列出。涉及 `per_service_infra` 的读取也保留，统计业务服务之间的读取时排除上述共享来源和基础设施表。
+- **二进制依赖**从每个已部署入口沿 `go list` 的生产导入关系递归查找其他服务的数据实现和查询包。`internal/data` 根包组装多个领域，因而一个入口可能带入全部其他服务的数据包。共享设施、授权包、事务协作接口和测试依赖不计入。包归属按[数据包路径](../../tools/archguard/service_boundaries.go)对应领域，度量、全景和甘特图查询归 `insights`，工作项查询归 `workitem`。
+
+评审按**只减不增**执行。减少耦合时重新生成清单，随改动一起提交。新增关系即使被其他删减抵消，门禁仍逐项报告。确需增加时，在 PR 中逐项说明原因和后续消除办法，经评审确认后更新基线。不要手改生成文件。
+
+```sh
+go run -mod=readonly ./cmd/archmap
+go run -mod=readonly ./cmd/archmap -check
+make check-arch
+```
+
 ## Sync Gate 1 · 统一架构清单（M1）
 
 合仓后由仓库根目录 `docs/arch/` 维护架构文档和表归属。同步调整 `archmap` 的输出位置、`archguard` 的登记读取路径和自测夹具。自测在独立临时目录中按合仓后的父子目录布局建夹具。候选仓从干净检出验证守卫和 `archmap -check`，并确认原冻结提交 `0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5` 仍可按原 SHA 归档。切换完成后移除模块目录副本。
