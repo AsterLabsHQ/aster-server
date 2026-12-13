@@ -1,0 +1,429 @@
+# From the aster-server root, run docker compose up -d --build and docker compose ps -a.
+# See docs/compose.md for private first login, optional media and volume retention.
+name: aster-all
+
+x-backend-build: &backend-build
+  context: .
+  dockerfile: deploy/docker/backend.Dockerfile
+
+x-tools: &tools
+  context: ./deploy
+  dockerfile: all/Dockerfile
+
+x-http-health: &http-health
+  interval: 5s
+  timeout: 3s
+  retries: 12
+  start_period: 10s
+
+x-application: &application
+  # Read only credentials mounted into this process. exec preserves SIGTERM.
+  entrypoint:
+    - /bin/sh
+    - -ec
+    - |
+      set -a
+      for f in /secrets/*/env; do
+        if [ -f "$$f" ]; then . "$$f"; fi
+      done
+      exec /usr/local/bin/ones "$$@"
+    - --
+  command: [serve]
+  networks: [services]
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  read_only: true
+  tmpfs: [/tmp]
+  stop_grace_period: 45s
+  restart: "on-failure:3"
+
+x-discovery: &discovery
+  ONES_DISCOVERY_MODE: dynamic
+  ONES_DISCOVERY_ADDR: nacos:8848
+
+x-domain: &domain
+  ONES_PRIMARY_DOMAIN: localhost:18080
+
+x-store: &store
+  ONES_FILESTORE_DRIVER: s3
+  ONES_FILESTORE_S3_ENDPOINT: http://minio:9000
+  ONES_FILESTORE_S3_PUBLIC_ENDPOINT: http://127.0.0.1:19000
+  ONES_FILESTORE_S3_BUCKET: aster-files
+  ONES_FILESTORE_S3_REGION: us-east-1
+  ONES_FILESTORE_S3_PATH_STYLE: "true"
+
+x-backend: &backend
+  <<: [*domain, *discovery]
+  ONES_AUTH_TRUSTED_PROXY_CIDRS: 172.28.145.10/32,172.28.145.11/32
+  ONES_RPC_CA: /rpc/ca.pem
+  ONES_RPC_CERT: /rpc/rpc.pem
+  ONES_RPC_KEY: /rpc/rpc.key
+
+x-resource: &resource
+  <<: *application
+  depends_on:
+    identity: {condition: service_healthy}
+    tenant: {condition: service_completed_successfully}
+  volumes:
+    - database:/secrets/db:ro
+    - sdk:/secrets/sdk:ro
+    - resource_rpc:/rpc:ro
+    - files:/secrets/files:ro
+
+x-gateway: &gateway
+  <<: *application
+  volumes: [sdk:/secrets/sdk:ro]
+  depends_on:
+    identity: {condition: service_healthy}
+    project: {condition: service_healthy}
+    workitem: {condition: service_healthy}
+    planning: {condition: service_healthy}
+    insights: {condition: service_healthy}
+
+x-worker: &worker
+  <<: *application
+  build: *backend-build
+  depends_on:
+    tenant: {condition: service_completed_successfully}
+  environment: *domain
+  volumes: [database:/secrets/db:ro]
+
+x-event-worker: &event-worker
+  <<: *worker
+  depends_on:
+    tenant: {condition: service_completed_successfully}
+    kafka-init: {condition: service_completed_successfully}
+  environment:
+    <<: *domain
+    ONES_KAFKA_BROKERS: kafka:19092
+    ONES_KAFKA_TOPIC: aster-events
+    ONES_KAFKA_EVENT_CONSUMER_GROUP: aster-projection-v1
+
+services:
+  credentials:
+    build: *tools
+    network_mode: none
+    tmpfs: [/tmp]
+    command: [credentials.sh]
+    volumes:
+      - state:/state
+      - postgres_secret:/postgres
+      - registry_secret:/registry
+      - storage_secret:/storage
+      - seed:/seed
+      - database:/database
+      - sdk:/sdk
+      - files:/files
+      - webhook:/webhook
+      - identity_rpc:/identity
+      - resource_rpc:/resource
+
+  postgres:
+    image: postgres:17-alpine
+    depends_on: &prepared
+      credentials: {condition: service_completed_successfully}
+    networks: [services]
+    command: [postgres, -c, max_connections=200]
+    environment:
+      POSTGRES_USER: ones
+      POSTGRES_DB: ones
+      POSTGRES_PASSWORD_FILE: /credentials/password
+    volumes:
+      - postgres_secret:/credentials:ro
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: [CMD, pg_isready, -h, 127.0.0.1, -U, ones, -d, ones]
+      interval: 3s
+      timeout: 3s
+      retries: 25
+
+  nacos:
+    image: nacos/nacos-server:v2.5.2
+    depends_on: *prepared
+    # The persisted standalone Raft peer includes this IP.
+    networks:
+      services: {ipv4_address: 172.28.145.2}
+    expose: ["8848", "9848"]
+    entrypoint: [sh, -ec, 'set -a; . /credentials/env; exec sh bin/docker-startup.sh']
+    environment:
+      MODE: standalone
+      NACOS_AUTH_ENABLE: "true"
+      JVM_XMS: 256m
+      JVM_XMX: 512m
+      JVM_XMN: 128m
+    volumes:
+      - registry_secret:/credentials:ro
+      - registry_data:/home/nacos/data
+    healthcheck:
+      test: [CMD, bash, -ec, 'curl -fsS --max-time 2 http://127.0.0.1:8848/nacos/v1/console/health/readiness | grep -qx OK && true >/dev/tcp/127.0.0.1/9848']
+      interval: 3s
+      timeout: 4s
+      retries: 30
+      start_period: 15s
+
+  minio:
+    image: docker.io/pgsty/minio:RELEASE.2026-08-04T00-00-00Z@sha256:b6bfe7239bfc83fb90d31612d9704d86039dd714f7904b3f1ad68f211e602372
+    depends_on: *prepared
+    networks: [services, edge]
+    ports: ["127.0.0.1:19000:9000"]
+    entrypoint: [sh, -ec, 'set -a; . /credentials/env; exec minio server /data --quiet']
+    environment:
+      MINIO_BROWSER: "off"
+      # Default 24h session plus the file-lifecycle grace day.
+      MINIO_API_STALE_UPLOADS_EXPIRY: 48h
+      MINIO_API_CORS_ALLOW_ORIGIN: http://localhost:18080
+    volumes:
+      - storage_secret:/credentials:ro
+      - storage_data:/data
+    healthcheck:
+      <<: *http-health
+      test: [CMD, curl, -fsS, http://127.0.0.1:9000/minio/health/ready]
+
+  kafka:
+    image: apache/kafka:4.1.1
+    networks: [services]
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: INTERNAL:PLAINTEXT,CONTROLLER:PLAINTEXT
+      KAFKA_LISTENERS: INTERNAL://:19092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka:19092
+      KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+      KAFKA_HEAP_OPTS: -Xms128m -Xmx512m
+    volumes: [kafka_data:/var/lib/kafka/data]
+    healthcheck:
+      test: [CMD, /opt/kafka/bin/kafka-topics.sh, --bootstrap-server, kafka:19092, --list]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 10s
+
+  kafka-init:
+    image: apache/kafka:4.1.1
+    networks: [services]
+    depends_on:
+      kafka: {condition: service_healthy}
+    entrypoint: [/opt/kafka/bin/kafka-topics.sh]
+    command: [--bootstrap-server, kafka:19092, --create, --if-not-exists, --topic, aster-events, --partitions, "3", --replication-factor, "1"]
+
+  migrate:
+    build: *backend-build
+    networks: [services]
+    depends_on:
+      postgres: {condition: service_healthy}
+    volumes: [seed:/seed]
+    entrypoint: [/bin/sh, -ec]
+    command:
+      - |
+        set -a
+        . /seed/env
+        ones migrate
+        ones file-lifecycle > /seed/lifecycle.json
+
+  provision:
+    build: *tools
+    networks: [services]
+    tmpfs: [/tmp]
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+      nacos: {condition: service_healthy}
+      minio: {condition: service_healthy}
+    command: [provision.sh]
+    volumes: [state:/state:ro, seed:/seed]
+
+  tenant:
+    build: *backend-build
+    networks: [services]
+    depends_on:
+      provision: {condition: service_completed_successfully}
+    volumes: [seed:/seed]
+    environment: *domain
+    entrypoint: [/bin/sh, -ec]
+    command:
+      - |
+        umask 077
+        if [ -s /seed/owner.txt ]; then exit 0; fi
+        set -a
+        . /seed/env
+        if [ ! -s /seed/principal ]; then
+          ones create-tenant local 'Local workspace' --owner-login local-admin --owner-name 'Local owner' > /seed/next
+        else
+          read -r tenant member < /seed/principal
+          ones issue-password-setup --tenant "$$tenant" --member "$$member" > /seed/next
+        fi
+        grep -q '#password-setup=' /seed/next
+        mv /seed/next /seed/owner.txt
+
+  identity:
+    <<: *application
+    build: {<<: *backend-build, args: {ASTER_COMMAND: identity}}
+    depends_on:
+      tenant: {condition: service_completed_successfully}
+    environment:
+      <<: *backend
+      ONES_IDENTITY_ADDR: 0.0.0.0:8101
+      ONES_IDENTITY_GRPC_ADDR: 0.0.0.0:9101
+    volumes:
+      - database:/secrets/db:ro
+      - sdk:/secrets/sdk:ro
+      - identity_rpc:/rpc:ro
+      - webhook:/secrets/webhook:ro
+    healthcheck:
+      <<: *http-health
+      test: [CMD, wget, -q, -O, /dev/null, http://127.0.0.1:8101/healthz]
+
+  project:
+    <<: *resource
+    build: {<<: *backend-build, args: {ASTER_COMMAND: project}}
+    environment:
+      <<: [*backend, *store]
+      ONES_PROJECT_ADDR: 0.0.0.0:8102
+    volumes:
+      - database:/secrets/db:ro
+      - sdk:/secrets/sdk:ro
+      - resource_rpc:/rpc:ro
+      - files:/secrets/files:ro
+      - webhook:/secrets/webhook:ro
+    healthcheck:
+      <<: *http-health
+      test: [CMD, wget, -q, -O, /dev/null, http://127.0.0.1:8102/healthz]
+
+  workitem:
+    <<: *resource
+    build: {<<: *backend-build, args: {ASTER_COMMAND: workitem}}
+    environment:
+      <<: [*backend, *store]
+      ONES_WORKITEM_ADDR: 0.0.0.0:8103
+    healthcheck:
+      <<: *http-health
+      test: [CMD, wget, -q, -O, /dev/null, http://127.0.0.1:8103/healthz]
+
+  planning:
+    <<: *resource
+    build: {<<: *backend-build, args: {ASTER_COMMAND: planning}}
+    environment:
+      <<: [*backend, *store]
+      ONES_PLANNING_ADDR: 0.0.0.0:8104
+    healthcheck:
+      <<: *http-health
+      test: [CMD, wget, -q, -O, /dev/null, http://127.0.0.1:8104/healthz]
+
+  insights:
+    <<: *resource
+    build: {<<: *backend-build, args: {ASTER_COMMAND: insights}}
+    environment:
+      <<: *backend
+      ONES_INSIGHTS_ADDR: 0.0.0.0:8105
+    volumes: [database:/secrets/db:ro, sdk:/secrets/sdk:ro, resource_rpc:/rpc:ro]
+    healthcheck:
+      <<: *http-health
+      test: [CMD, wget, -q, -O, /dev/null, http://127.0.0.1:8105/healthz]
+
+  business-gateway:
+    <<: *gateway
+    build: {<<: *backend-build, args: {ASTER_COMMAND: business-gateway}}
+    environment:
+      <<: *discovery
+      ONES_BUSINESS_GATEWAY_ADDR: 0.0.0.0:8080
+    networks:
+      services: {ipv4_address: 172.28.145.10}
+      edge: {}
+    ports: ["127.0.0.1:18080:8080"]
+    healthcheck:
+      <<: *http-health
+      test: [CMD, wget, -q, -O, /dev/null, http://127.0.0.1:8080/healthz]
+
+  openapi-gateway:
+    <<: *gateway
+    build: {<<: *backend-build, args: {ASTER_COMMAND: openapi-gateway}}
+    environment:
+      <<: *discovery
+      ONES_OPENAPI_GATEWAY_ADDR: 0.0.0.0:8081
+    networks:
+      services: {ipv4_address: 172.28.145.11}
+      edge: {}
+    ports: ["127.0.0.1:18081:8081"]
+    healthcheck:
+      <<: *http-health
+      test: [CMD, wget, -q, -O, /dev/null, http://127.0.0.1:8081/healthz]
+
+  workflow-jobs:
+    <<: *worker
+    command: [run-workflow-jobs]
+  automation:
+    <<: *worker
+    command: [run-automation]
+  deliver-events:
+    <<: *worker
+    command: [deliver-events]
+    networks: [services, edge]
+    volumes: [database:/secrets/db:ro, webhook:/secrets/webhook:ro]
+  file-jobs:
+    <<: *worker
+    command: [run-file-jobs]
+    stop_grace_period: 12m
+    environment:
+      <<: [*domain, *store]
+    volumes: [database:/secrets/db:ro, files:/secrets/files:ro]
+  relay-events:
+    <<: *event-worker
+    command: [relay-events]
+  project-events:
+    <<: *event-worker
+    command: [project-events]
+
+  # Dedicated gVisor launcher with its own mTLS trust root. See docs/media-processing.md.
+  media-jobs:
+    <<: *worker
+    profiles: [media]
+    networks: [services, edge]
+    command: [run-media-jobs]
+    stop_grace_period: 31m
+    environment:
+      <<: [*domain, *store]
+      ONES_MEDIA_LAUNCHER_URL: ${ONES_MEDIA_LAUNCHER_URL:-}
+      ONES_MEDIA_CA: /media/ca.pem
+      ONES_MEDIA_CERT: /media/client.pem
+      ONES_MEDIA_KEY: /media/client.key
+    volumes:
+      - database:/secrets/db:ro
+      - files:/secrets/files:ro
+      - type: bind
+        source: ${ASTER_MEDIA_CERT_DIR:-./.ones-media-local}
+        target: /media
+        read_only: true
+        bind: {create_host_path: false}
+
+networks:
+  services:
+    internal: true
+    ipam:
+      config:
+        - subnet: 172.28.145.0/24
+          ip_range: 172.28.145.128/25
+  edge: {}
+
+volumes:
+  state:
+  postgres_secret:
+  registry_secret:
+  storage_secret:
+  seed:
+  database:
+  sdk:
+  files:
+  webhook:
+  identity_rpc:
+  resource_rpc:
+  postgres_data:
+  registry_data:
+  storage_data:
+  kafka_data:

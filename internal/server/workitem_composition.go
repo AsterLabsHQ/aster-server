@@ -11,6 +11,7 @@ import (
 	crossspacemodel "github.com/AsterLabsHQ/aster-server/internal/biz/crossspace/model"
 	workitembiz "github.com/AsterLabsHQ/aster-server/internal/biz/workitem"
 	workitemmodel "github.com/AsterLabsHQ/aster-server/internal/biz/workitem/model"
+	"github.com/AsterLabsHQ/aster-server/internal/conf"
 	crossspaceapi "github.com/AsterLabsHQ/aster-server/internal/service/crossspace"
 	planningapi "github.com/AsterLabsHQ/aster-server/internal/service/planning"
 	routeauth "github.com/AsterLabsHQ/aster-server/internal/service/route"
@@ -90,6 +91,7 @@ func (svc service) bindWorkItem(method, path string, credentials authz.Credentia
 ) authorizationHTTPBinding {
 	entry := routeauth.HTTPEntry{Method: method, Path: path, Credentials: credentials, ApplicationScopes: scopes}
 	return authorizationHTTPBinding{
+		owner: conf.RoleWorkItem,
 		entry: entry,
 		handler: svc.authorizeAuthenticated(entry, func(ctx kratoshttp.Context, authenticated authenticatedHTTPRequest, subject authz.Subject) error {
 			return handle(ctx, workitemmodel.Actor{

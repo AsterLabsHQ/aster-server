@@ -1,0 +1,12 @@
+{
+  "Listen": "127.0.0.1:9443",
+  "CoordinatorDNS": "coordinator.media.internal",
+  "Recipes": {
+    "video-v1": "REPLACE_WITH_VERIFIED_MANIFEST_SHA256_HEX"
+  },
+  "CPUs": 2,
+  "MemoryMiB": 2048,
+  "OutputMiB": 2200,
+  "InputMiB": 20480,
+  "TimeoutSeconds": 1800
+}

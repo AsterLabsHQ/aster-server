@@ -2,12 +2,13 @@ package server
 
 import (
 	"net/http"
-	"net/netip"
 	"slices"
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 
 	"github.com/AsterLabsHQ/aster-server/internal/biz/authz"
+	"github.com/AsterLabsHQ/aster-server/internal/conf"
+	"github.com/AsterLabsHQ/aster-server/internal/server/httpbase"
 	agentapi "github.com/AsterLabsHQ/aster-server/internal/service/agent"
 )
 
@@ -32,7 +33,7 @@ func (s service) agentRoutes() []authorizationHTTPBinding {
 		handle := s.authorizeAuthenticated(route.Entry, func(ctx kratoshttp.Context, req authenticatedHTTPRequest, subject authz.Subject) error {
 			return route.Handler(ctx, agentapi.Caller{Subject: subject, RequestID: req.requestID, Origin: req.origin, RuntimeEpoch: req.runtimeEpoch})
 		})
-		bindings = append(bindings, authorizationHTTPBinding{entry: route.Entry, handler: handle})
+		bindings = append(bindings, authorizationHTTPBinding{owner: conf.RoleIdentity, entry: route.Entry, handler: handle})
 	}
 	return bindings
 }
@@ -43,10 +44,7 @@ func (s service) secureRuntimeTransport(request *http.Request) bool {
 	if !s.secureCookies {
 		return false
 	}
-	peer, err := netip.ParseAddrPort(request.RemoteAddr)
-	if err == nil && slices.ContainsFunc(s.trustedAuthProxyCIDRs, func(prefix netip.Prefix) bool {
-		return prefix.Contains(peer.Addr().Unmap())
-	}) {
+	if httpbase.TrustedPeer(request, s.trustedAuthProxyCIDRs) {
 		return slices.Equal(request.Header.Values("X-Forwarded-Proto"), []string{"https"})
 	}
 	return request.TLS != nil
