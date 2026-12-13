@@ -13,10 +13,10 @@ import (
 // A single open request path violates the contract. A single closed response
 // path makes adding a field breaking, even if another response is open.
 type Object struct {
-	Request, Response bool
-	OpenRequest       bool
-	ClosedResponse    bool
-	Properties        map[string]bool
+	Request        bool
+	OpenRequest    bool
+	ClosedResponse bool
+	Properties     map[string]bool
 }
 
 var escapeToken = strings.NewReplacer("~", "~0", "/", "~1")
@@ -66,9 +66,17 @@ func AnalyzeObjects(data []byte) (map[string]Object, error) {
 	if err := yaml.Unmarshal(data, &root); err != nil {
 		return nil, err
 	}
+	type branchMode uint8
+	const (
+		normal branchMode = iota
+		branchRoot
+		branchChild
+		branchRef
+	)
 	type visit struct {
 		path                   string
 		request, body, covered bool
+		branch                 branchMode
 	}
 	objects := make(map[string]Object)
 	seen := make(map[visit]bool)
@@ -104,15 +112,19 @@ func AnalyzeObjects(data []byte) (map[string]Object, error) {
 		pending = pending[:last]
 		node := v.node
 		covered := v.covered || node["unevaluatedProperties"] == false
+		childMode, refMode := normal, normal
+		if v.branch != normal {
+			childMode, refMode = branchChild, branchRef
+		}
 		if ref, ok := node["$ref"].(string); ok {
 			ptr, target, err := resolveRef(root, ref)
 			if err != nil {
 				return nil, fmt.Errorf("%s: %w", v.path, err)
 			}
-			add(visit{path: ptr, request: v.request, body: v.body, covered: covered}, target)
+			add(visit{path: ptr, request: v.request, body: v.body, covered: covered, branch: refMode}, target)
 		}
 		child := func(suffix string, value any, covered bool) {
-			add(visit{path: v.path + suffix, request: v.request, covered: covered}, value)
+			add(visit{path: v.path + suffix, request: v.request, covered: covered, branch: childMode}, value)
 		}
 		if v.body {
 			for media, content := range fields(node["content"]) {
@@ -120,23 +132,36 @@ func AnalyzeObjects(data []byte) (map[string]Object, error) {
 			}
 			continue
 		}
-		if props := fields(node["properties"]); props != nil {
+		// Branches refine the current instance without inheriting its closure.
+		// A $ref qualifies its target, but descendants can still be partial.
+		for _, name := range []string{"then", "else"} {
+			add(visit{path: v.path + "/" + name, request: v.request, branch: branchRoot}, node[name])
+		}
+		for name, value := range fields(node["dependentSchemas"]) {
+			add(visit{path: v.path + "/dependentSchemas/" + escapeToken.Replace(name), request: v.request, branch: branchRoot}, value)
+		}
+		props := fields(node["properties"])
+		for name, value := range props {
+			child("/properties/"+escapeToken.Replace(name), value, false)
+		}
+		qualifies := v.branch == normal || v.branch == branchRef || (v.branch == branchChild && node["type"] == "object")
+		if props != nil && qualifies {
 			obj := objects[v.path]
 			closed := covered || node["additionalProperties"] == false
 			obj.Request = obj.Request || v.request
-			obj.Response = obj.Response || !v.request
 			obj.OpenRequest = obj.OpenRequest || (v.request && !closed)
 			obj.ClosedResponse = obj.ClosedResponse || (!v.request && closed)
 			obj.Properties = make(map[string]bool, len(props))
-			for name, value := range props {
+			for name := range props {
 				obj.Properties[name] = true
-				child("/properties/"+escapeToken.Replace(name), value, false)
 			}
 			objects[v.path] = obj
 		}
-		for _, name := range []string{"items", "additionalProperties"} {
-			child("/"+name, node[name], false)
+		child("/items", node["items"], false)
+		if v.branch != normal {
+			continue
 		}
+		child("/additionalProperties", node["additionalProperties"], false)
 		for _, name := range []string{"prefixItems", "allOf", "oneOf", "anyOf"} {
 			items, _ := node[name].([]any)
 			for i, value := range items {

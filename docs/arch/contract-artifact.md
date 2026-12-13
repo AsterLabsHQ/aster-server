@@ -100,7 +100,7 @@ HTTP 响应中的闭合对象表示客户端会整份写回的文档，包括其
 | `permission` | 权限 ID，`added` 或 `removed` | 删除权限 |
 | `event` | 事件名或 `事件名#JSON 指针`。当前每个变化的事件按名称报告一项，取 `added`、`removed`、`schema-breaking`、`schema-changed` | 删除事件或 `schema-breaking`。事件版本、所需权限、已有字段类型或约束发生变化时保守判为破坏性。仅新增可选属性或更新说明归入 `schema-changed` |
 
-打包库独立比较两版 OpenAPI 的闭合响应对象及其属性集合。任一响应路径有效闭合就计入该位置。多个操作引用同一组件时只报告一次，因此沿用 HTTP 文档级条目，指针例如 `/components/schemas/FieldOption`。此规则不依赖 oasdiff 的判定。开放响应新增属性不触发此规则，删除和类型变化由 oasdiff 报告。没有前序制品时，首版差异仍为空，单独的 PR 摘要只包含 oasdiff 结果。
+打包库独立比较两版 OpenAPI 的闭合响应对象及其属性集合。任一响应路径有效闭合就计入该位置。多个操作引用同一组件时只报告一次，因此沿用 HTTP 文档级条目，指针例如 `/components/schemas/FieldOption`。此规则不依赖 oasdiff 的判定。oasdiff 和本地规则对同一事实可能各报一条。开放响应新增属性不触发此规则，删除和类型变化由 oasdiff 报告。没有前序制品时，首版差异仍为空，单独的 PR 摘要只包含 oasdiff 结果。
 
 事件比较只在 schema 节点上将 `description` 视为说明，名为 `description` 的业务字段仍按字段规则比较。
 

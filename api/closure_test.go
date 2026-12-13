@@ -31,6 +31,12 @@ components:
         next: {$ref: '#/components/schemas/Node'}
       additionalProperties: false
     Part: {properties: {id: {}}}
+    Trigger:
+      additionalProperties: false
+      properties:
+        deadline:
+          properties:
+            source: {type: object, properties: {id: {}}}
     Unused: {properties: {ignored: {}}}
 `
 	const (
@@ -65,6 +71,22 @@ components:
 	check("outer does not close nested objects",
 		"{unevaluatedProperties: false, allOf: [{properties: {'a/b~': {items: "+open+"}}}], prefixItems: ["+open+"]}", "{}",
 		req+"/allOf/0/properties/a~1b~0/items: open request object", req+"/prefixItems/0: open request object")
+	check("then response ref", "{}", "{if: {}, then: {properties: {data: "+node+"}}}",
+		"/components/schemas/Node: closed response-only object")
+	check("then response inline", "{}",
+		"{if: {}, then: {properties: {data: {type: object, properties: {id: {}}, additionalProperties: false}}}}",
+		res+"/then/properties/data: closed response-only object")
+	check("then request ref", "{if: {}, then: "+part+", unevaluatedProperties: false}", "{}",
+		"/components/schemas/Part: open request object")
+	check("then partial constraints", "{if: {}, then: {type: object, properties: {resource: "+open+"}}}", "{}")
+	check("partial constraints below then ref", "{if: {}, then: {$ref: '#/components/schemas/Trigger'}}", "{}",
+		"/components/schemas/Trigger/properties/deadline/properties/source: open request object")
+	check("else descends through partial constraints",
+		"{if: false, else: {properties: {resource: {properties: {roles: {items: "+part+"}}}}}}", "{}",
+		"/components/schemas/Part: open request object")
+	check("dependent schema", "{dependentSchemas: {'a/b~': {properties: {data: {type: object, properties: {id: {}}}}}}}", "{}",
+		req+"/dependentSchemas/a~1b~0/properties/data: open request object")
+	check("ignore if and not", "{if: "+part+", not: "+part+"}", "{}")
 	for _, key := range []string{"allOf", "oneOf", "anyOf"} {
 		composed := "{unevaluatedProperties: false, " + key + ": [" + part + "]}"
 		check(key, composed, open)
