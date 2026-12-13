@@ -14,6 +14,7 @@ import (
 	"github.com/AsterLabsHQ/aster-server/internal/conf"
 	"github.com/AsterLabsHQ/aster-server/internal/data/schema"
 	"github.com/AsterLabsHQ/aster-server/pkg/telemetry"
+	"github.com/AsterLabsHQ/aster-server/pkg/telemetry/pglog"
 )
 
 func NewLogger(output io.Writer) *slog.Logger { return process.NewLogger(output) }
@@ -75,6 +76,6 @@ func logProcessFailure(err error) {
 	default:
 		attrs = append(attrs, slog.String("error_code", "unexpected"))
 	}
-	attrs = append(attrs, telemetry.ErrorLogAttrs(err)...)
+	attrs = append(attrs, telemetry.ErrorLogAttrs(err, pglog.Details)...)
 	log.LogAttrs(context.Background(), slog.LevelError, "process stopped", attrs...)
 }

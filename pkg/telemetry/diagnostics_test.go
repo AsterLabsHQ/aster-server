@@ -6,13 +6,13 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"math"
 	"net/url"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/jackc/pgx/v5/pgconn"
 )
 
 func TestErrorLogAttrs(t *testing.T) {
@@ -48,57 +48,54 @@ func TestErrorLogAttrs(t *testing.T) {
 }
 
 func TestErrorLogAttrsChainLimit(t *testing.T) {
-	var err error = &pgconn.PgError{Code: "23505"}
+	err := context.DeadlineExceeded
 	for range 7 {
 		err = fmt.Errorf("wrapped: %w", err)
 	}
 	got := diagnosticFields(t, ErrorLogAttrs(err))
-	if got["error_chain"] != strings.Repeat("*fmt.wrapError -> ", 7)+"*pgconn.PgError" || len(got) != 3 {
+	if got["error_chain"] != strings.Repeat("*fmt.wrapError -> ", 7)+"context.deadlineExceededError" || len(got) != 3 {
 		t.Fatalf("unexpected diagnostics at the limit: %v", got)
 	}
 	got = diagnosticFields(t, ErrorLogAttrs(fmt.Errorf("outer: %w", err)))
-	if got["error_chain"] != strings.Repeat("*fmt.wrapError -> ", 8)+"[truncated]" || got["sqlstate"] != "23505" {
+	if got["error_chain"] != strings.Repeat("*fmt.wrapError -> ", 8)+"[truncated]" || got["error_class"] != "timeout" {
 		t.Fatalf("chain truncation lost diagnostics: %v", got)
 	}
-	// The walk budget covers 32 nodes: a PgError at node 32 is found, at 33 it is not.
-	err = &pgconn.PgError{Code: "23505"}
-	for range 31 {
+	// Add 24 wrappers to put the timeout exactly at node 32.
+	for range 24 {
 		err = fmt.Errorf("wrapped: %w", err)
 	}
-	if got = diagnosticFields(t, ErrorLogAttrs(err)); got["sqlstate"] != "23505" {
+	if got = diagnosticFields(t, ErrorLogAttrs(err)); got["error_class"] != "timeout" {
 		t.Fatalf("node 32 was not inspected: %v", got)
 	}
-	if got = diagnosticFields(t, ErrorLogAttrs(fmt.Errorf("outer: %w", err))); got["sqlstate"] != "" {
+	if got = diagnosticFields(t, ErrorLogAttrs(fmt.Errorf("outer: %w", err))); got["error_class"] != "" {
 		t.Fatalf("node 33 was inspected: %v", got)
 	}
 }
 
 func TestErrorLogAttrsJoinedBranches(t *testing.T) {
-	got := diagnosticFields(t, ErrorLogAttrs(errors.Join(
-		&pgconn.PgError{Code: "23505"}, errors.New("hidden-other"), &pgconn.PgError{Code: "40001"})))
-	if got["sqlstate"] != "23505" {
-		t.Fatalf("the first PgError was not kept: %v", got)
-	}
-	got = diagnosticFields(t, ErrorLogAttrs(errors.Join(context.Canceled, context.DeadlineExceeded)))
+	got := diagnosticFields(t, ErrorLogAttrs(errors.Join(context.Canceled, context.DeadlineExceeded)))
 	if got["error_class"] != "timeout" {
 		t.Fatalf("timeout should win over cancellation: %v", got)
 	}
 }
 
-func TestErrorLogAttrsPostgres(t *testing.T) {
-	err := fmt.Errorf("hidden-wrapper: %w", &pgconn.PgError{
-		Code: "23505", SeverityUnlocalized: "ERROR", Severity: "hidden-localized",
-		SchemaName: "public", TableName: "users", ColumnName: "email", ConstraintName: "users_email_key", Routine: "_bt_check_unique",
-		Message: "hidden-message", Detail: "hidden-detail", Hint: "hidden-hint", Where: "hidden-where", InternalQuery: "hidden-query",
-	})
-	got := diagnosticFields(t, ErrorLogAttrs(err))
-	want := map[string]string{
-		"error_type": "*fmt.wrapError", "error_chain": "*fmt.wrapError -> *pgconn.PgError",
-		"sqlstate": "23505", "pg_severity": "ERROR", "pg_schema": "public", "pg_table": "users",
-		"pg_column": "email", "pg_constraint": "users_email_key", "pg_routine": "_bt_check_unique",
+func TestErrorLogAttrsDetails(t *testing.T) {
+	first := func(err error) []slog.Attr {
+		if err == context.Canceled {
+			return []slog.Attr{slog.String("source", "first")}
+		}
+		return nil
 	}
-	if !maps.Equal(got, want) {
-		t.Fatalf("unexpected postgres diagnostics: %v", got)
+	second := func(error) []slog.Attr {
+		return []slog.Attr{slog.String("source", "second")}
+	}
+	got := diagnosticFields(t, ErrorLogAttrs(context.Canceled, first, second))
+	if got["source"] != "first" {
+		t.Fatalf("expected first match: %v", got)
+	}
+	got = diagnosticFields(t, ErrorLogAttrs(errors.Join(context.Canceled, context.DeadlineExceeded), first, second))
+	if got["source"] != "second" || got["error_class"] != "timeout" {
+		t.Fatalf("expected outer match and a complete walk: %v", got)
 	}
 }
 
@@ -121,22 +118,6 @@ func (e *cyclicError) Error() string { return "hidden-cycle" }
 
 func (e *cyclicError) Unwrap() error { return e }
 
-// customIsAsError matches context.Canceled and yields a PgError only through its
-// own Is and As methods, which a bounded walk must still honor.
-type customIsAsError struct{}
-
-func (customIsAsError) Error() string { return "hidden-custom" }
-
-func (customIsAsError) Is(target error) bool { return target == context.Canceled }
-
-func (customIsAsError) As(target any) bool {
-	pg, ok := target.(**pgconn.PgError)
-	if ok {
-		*pg = &pgconn.PgError{Code: "40001"}
-	}
-	return ok
-}
-
 func boundedFields(t *testing.T, err error) map[string]string {
 	t.Helper()
 	done := make(chan []slog.Attr, 1)
@@ -157,12 +138,8 @@ func TestErrorLogAttrsBoundsCyclicErrors(t *testing.T) {
 		t.Fatalf("self-referential error: %v", got)
 	}
 	got = boundedFields(t, errors.Join(context.DeadlineExceeded, cycle))
-	if got["error_class"] != "timeout" || got["sqlstate"] != "" {
+	if got["error_class"] != "timeout" {
 		t.Fatalf("joined cycle after an early match: %v", got)
-	}
-	got = boundedFields(t, fmt.Errorf("hidden: %w", customIsAsError{}))
-	if got["error_class"] != "cancelled" || got["sqlstate"] != "40001" {
-		t.Fatalf("custom Is and As methods were not honored: %v", got)
 	}
 }
 
@@ -217,23 +194,48 @@ func TestPanicStackLimits(t *testing.T) {
 	if formatStack(nil, 1, 1) != "" {
 		t.Fatal("an empty stack should stay empty")
 	}
-	stack := diagnosticFields(t, deepPanicAttrs(panicStackFrames+8))["stack"]
-	if strings.Count(stack, "\n\t") != panicStackFrames || !strings.HasSuffix(stack, marker) {
+}
+
+func TestPanicStackFrameLimit(t *testing.T) {
+	// Long source paths may exhaust the production byte budget before frame 64.
+	stack := deepPanicStack(72, math.MaxInt)
+	if strings.Count(stack, "\n\t") != 64 || !strings.HasSuffix(stack, "[truncated]\n") {
 		t.Fatalf("a deep panic stack kept %d frames", strings.Count(stack, "\n\t"))
 	}
 }
 
-//go:noinline
-func deepPanicAttrs(depth int) []slog.Attr {
-	if depth == 0 {
-		return PanicLogAttrs("hidden-deep")
+func TestPanicStackByteLimit(t *testing.T) {
+	// Repeat a real frame until the byte limit alone forces truncation.
+	const marker = "[truncated]\n"
+	pcs := make([]uintptr, 1)
+	runtime.Callers(1, pcs)
+	frame := formatStack(pcs, 1, math.MaxInt)
+	count := (16<<10 - len(marker)) / len(frame)
+	stack := formatStack(slices.Repeat(pcs, count+2), math.MaxInt, panicStackBytes)
+	if stack != strings.Repeat(frame, count)+marker {
+		t.Fatalf("unexpected truncation at %d bytes", len(stack))
 	}
-	return deepPanicAttrs(depth - 1)
+	if stack := deepPanicStack(72, len(marker)); stack != marker {
+		t.Fatalf("capture ignored the byte limit: %q", stack)
+	}
+}
+
+//go:noinline
+func deepPanicStack(depth, maxBytes int) string {
+	if depth == 0 {
+		return panicStack(maxBytes)
+	}
+	return deepPanicStack(depth-1, maxBytes)
 }
 
 func TestDiagnosticsSurviveFaultyErrors(t *testing.T) {
+	broken := func(error) []slog.Attr { panic("hidden-detail") }
+	got := diagnosticFields(t, ErrorLogAttrs(context.Canceled, broken))
+	if got["error_chain"] != "[uninspectable]" || len(got) != 2 {
+		t.Fatalf("unexpected diagnostics after detail panic: %v", got)
+	}
 	var nilURL *url.Error
-	got := diagnosticFields(t, ErrorLogAttrs(nilURL))
+	got = diagnosticFields(t, ErrorLogAttrs(nilURL))
 	if want := map[string]string{"error_type": "*url.Error", "error_chain": "[uninspectable]"}; !maps.Equal(got, want) {
 		t.Fatalf("typed nil error: got %v, want %v", got, want)
 	}

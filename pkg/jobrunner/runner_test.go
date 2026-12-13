@@ -10,6 +10,10 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgconn"
+
+	"github.com/AsterLabsHQ/aster-server/test/testworld/logtest"
 )
 
 func TestRunnerIsolatesQueuesAndDrainsWithoutCancelingInFlight(t *testing.T) {
@@ -77,15 +81,15 @@ func TestRunnerCancelsInFlightWithinShutdownBudget(t *testing.T) {
 }
 
 func TestRunAttemptRedactsFailure(t *testing.T) {
-	previous := slog.Default()
-	t.Cleanup(func() { slog.SetDefault(previous) })
+	logtest.PreserveDefault(t)
 	var output bytes.Buffer
 	slog.SetDefault(slog.New(slog.NewJSONHandler(&output, nil)))
 	_, err := runAttempt(t.Context(), time.Second, Queue{Name: "retry", Run: func(context.Context) (bool, error) {
-		return false, fmt.Errorf("hidden-job-message: %w", context.Canceled)
+		pg := &pgconn.PgError{Code: "57014", Message: "hidden-driver-message"}
+		return false, fmt.Errorf("hidden-job-message: %w: %w", context.Canceled, pg)
 	}})
 	if !errors.Is(err, context.Canceled) || !strings.Contains(output.String(), `"error_class":"cancelled"`) ||
-		strings.Contains(output.String(), "hidden-job-message") {
+		!strings.Contains(output.String(), `"sqlstate":"57014"`) || strings.Contains(output.String(), "hidden-") {
 		t.Fatalf("unexpected attempt failure: %v, log: %s", err, &output)
 	}
 }

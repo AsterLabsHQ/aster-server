@@ -2,7 +2,6 @@ package server
 
 import (
 	"context"
-	"fmt"
 	"log/slog"
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
@@ -10,11 +9,12 @@ import (
 	workitemmodel "github.com/AsterLabsHQ/aster-server/internal/biz/workitem/model"
 	"github.com/AsterLabsHQ/aster-server/internal/server/httpbase"
 	"github.com/AsterLabsHQ/aster-server/pkg/telemetry"
+	"github.com/AsterLabsHQ/aster-server/pkg/telemetry/pglog"
 )
 
 // AccessLogFilter records one result for each HTTP request, including unmatched responses.
 func AccessLogFilter(logger *slog.Logger) kratoshttp.FilterFunc {
-	return httpbase.Filter(logger, nil)
+	return httpbase.Filter(logger, nil, pglog.Details)
 }
 
 func captureAccessLogMember(ctx context.Context, tenantID, memberID string) {
@@ -88,15 +88,12 @@ func captureAccessLogErrorCode(ctx context.Context, code string) {
 }
 
 func logRequestFailure(ctx context.Context, message, requestID string, err error) {
-	errorType := fmt.Sprintf("%T", err)
+	attrs := telemetry.ErrorLogAttrs(err, pglog.Details)
 	if state := httpbase.Current(ctx); state != nil {
-		state.ErrorType = errorType
+		state.ErrorAttrs = attrs
 		return
 	}
-	attrs := []slog.Attr{
-		slog.String("request_id", requestID),
-		slog.String("error_type", errorType),
-	}
+	attrs = append(attrs, slog.String("request_id", requestID))
 	attrs = append(attrs, telemetry.TraceLogAttrs(ctx)...)
 	slog.LogAttrs(ctx, slog.LevelError, message, attrs...)
 }

@@ -254,6 +254,28 @@ func TestGatewayIsolationAndUpstreamFailures(t *testing.T) {
 	check(open, "/open/v1/me", oauthTestAccessToken, 502, "upstream_unavailable")
 }
 
+func TestGatewayLogsUpstreamFailure(t *testing.T) {
+	cfg := httpRoleConfig(t, conf.RoleOpenAPIGateway)
+	cfg.Upstreams[conf.RoleIdentity] = &url.URL{Scheme: "hidden-scheme", Host: "hidden-host"}
+	var output bytes.Buffer
+	logger := slog.New(slog.NewJSONHandler(&output, nil))
+	srv, cleanup, err := gateway.NewHTTPServer(cfg, logger, gateway.OpenAPIRoutes(), discovery.Discovery{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cleanup()
+	req := httptest.NewRequest(http.MethodGet, "/open/v1/me", nil)
+	req.Header.Set("Authorization", "Bearer "+oauthTestAccessToken)
+	response := httptest.NewRecorder()
+	srv.ServeHTTP(response, req)
+	entry := decodeSingleAccessLog(t, &output)
+	if response.Code != http.StatusBadGateway || entry["error_code"] != "upstream_unavailable" ||
+		entry["error_type"] == nil || entry["error_chain"] == nil || strings.Count(output.String(), `"error_type"`) != 1 ||
+		strings.Contains(output.String(), "hidden-") || strings.Contains(output.String(), oauthTestAccessToken) {
+		t.Fatalf("unexpected gateway failure log: %s", &output)
+	}
+}
+
 func TestGatewayStreamsBeforeCompletion(t *testing.T) {
 	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")

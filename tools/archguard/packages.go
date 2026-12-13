@@ -412,6 +412,14 @@ func dependencyViolation(source, target, kind string, origin, destination packag
 			return ""
 		}
 	}
+	// Only backend failure logs may opt into driver-specific diagnostics.
+	if target == "pkg/telemetry/pglog" {
+		switch source {
+		case "cmd/internal/cli", "internal/data/eventbus", "internal/server", "pkg/jobrunner":
+			return ""
+		}
+		return "PostgreSQL diagnostics are restricted to backend failure logs"
+	}
 	if origin.layer == destination.layer {
 		switch origin.layer {
 		case "biz", "data":

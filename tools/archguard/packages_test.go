@@ -92,6 +92,13 @@ func TestPackageGuardRejectsInvalidImports(t *testing.T) {
 		reject string
 	}{
 		{
+			name: "shared telemetry to PostgreSQL diagnostics",
+			files: map[string]string{
+				"pkg/telemetry/a.go":       "package telemetry\nimport _ \"" + fixtureModule + "/pkg/telemetry/pglog\"\n",
+				"pkg/telemetry/pglog/b.go": "package pglog\n",
+			}, reject: "pkg/telemetry (imports) -> pkg/telemetry/pglog: PostgreSQL diagnostics are restricted to backend failure logs",
+		},
+		{
 			name: "cmd/openapi-gateway to internal/data",
 			files: map[string]string{
 				"cmd/openapi-gateway/a.go": "package probe\nimport _ \"" + fixtureModule + "/internal/data\"\n",

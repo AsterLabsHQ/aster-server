@@ -15,6 +15,7 @@ import (
 	"github.com/twmb/franz-go/pkg/kerr"
 
 	"github.com/AsterLabsHQ/aster-server/internal/data/schema"
+	"github.com/AsterLabsHQ/aster-server/test/testworld/logtest"
 )
 
 func TestKratosLoggerIncludesContextAndRedactsCredentials(t *testing.T) {
@@ -41,15 +42,14 @@ func TestKratosLoggerIncludesContextAndRedactsCredentials(t *testing.T) {
 }
 
 func TestLogProcessFailureRedactsCause(t *testing.T) {
-	previous := log.Default()
-	t.Cleanup(func() { log.SetDefault(previous) })
+	logtest.PreserveDefault(t)
 	var output bytes.Buffer
 	log.SetDefault(NewLogger(&output))
 	for _, trial := range []struct {
 		cause error
 		code  string
 	}{
-		{&pgconn.PgError{Code: "23505", Message: "hidden-driver-message"}, "postgres"},
+		{&pgconn.PgError{Code: "23505", TableName: "users", Message: "hidden-driver-message"}, "postgres"},
 		{errors.New("hidden-message"), "unexpected"},
 		{context.DeadlineExceeded, "timeout"},
 		{context.Canceled, "cancelled"},
@@ -66,8 +66,9 @@ func TestLogProcessFailureRedactsCause(t *testing.T) {
 			entry["error_chain"] == nil || strings.Contains(output.String(), "hidden-") {
 			t.Fatalf("unexpected process failure log: %s", &output)
 		}
-		if trial.code == "postgres" && (entry["sqlstate"] != "23505" || strings.Count(output.String(), `"sqlstate"`) != 1) {
-			t.Fatalf("expected one SQLSTATE: %s", &output)
+		if trial.code == "postgres" && (entry["pg_table"] != "users" || entry["sqlstate"] != "23505" ||
+			strings.Count(output.String(), `"sqlstate"`) != 1) {
+			t.Fatalf("expected table and one SQLSTATE: %s", &output)
 		}
 		if trial.code == "runtime_schema_not_ready" && entry["reason"] != "behind" ||
 			trial.code == "kafka" && entry["kafka_error_code"] != float64(kerr.UnknownTopicOrPartition.Code) {
@@ -80,8 +81,7 @@ func TestLogProcessFailureRedactsCause(t *testing.T) {
 }
 
 func TestRunnerLogsConfigurationFailureBeforeCreatingApplication(t *testing.T) {
-	previous := log.Default()
-	t.Cleanup(func() { log.SetDefault(previous) })
+	logtest.PreserveDefault(t)
 	var output bytes.Buffer
 	logger := NewLogger(&output)
 	runner := NewRunner(logger, nil)

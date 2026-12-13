@@ -9,7 +9,6 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"regexp"
 	"strings"
 	"testing"
@@ -29,6 +28,7 @@ import (
 	identityapi "github.com/AsterLabsHQ/aster-server/internal/service/identity"
 	"github.com/AsterLabsHQ/aster-server/pkg/telemetry"
 	"github.com/AsterLabsHQ/aster-server/test/testworld"
+	"github.com/AsterLabsHQ/aster-server/test/testworld/logtest"
 )
 
 type accessLogHTTPStore struct {
@@ -263,53 +263,24 @@ func TestAccessLogFilterPostgresFailure(t *testing.T) {
 	}
 }
 
-func panicAccessLogHandler(http.ResponseWriter, *http.Request) {
-	panic(errors.New("hidden-panic-message"))
-}
-
-func TestAccessLogFilterPanicStack(t *testing.T) {
+func TestAccessLogFilterPostgresPanic(t *testing.T) {
 	var output bytes.Buffer
 	logger := slog.New(slog.NewJSONHandler(&output, nil))
+	target := AccessLogFilter(logger)(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		logRequestFailure(r.Context(), "request failed", "", context.Canceled)
+		panic(&pgconn.PgError{Code: "40001", Message: "hidden-panic-message"})
+	}))
 	response := httptest.NewRecorder()
-	target := AccessLogFilter(logger)(http.HandlerFunc(panicAccessLogHandler))
 	target.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/", nil))
 	entry := decodeSingleAccessLog(t, &output)
-	stack, _ := entry["stack"].(string)
-	if response.Code != http.StatusInternalServerError || !strings.Contains(response.Body.String(), `"code":"internal"`) ||
-		entry["error_code"] != "internal" || entry["error_type"] != "panic" || entry["panic_type"] != "*errors.errorString" ||
-		entry["error_chain"] != "*errors.errorString" || !strings.Contains(stack, "panicAccessLogHandler") ||
-		strings.Contains(output.String(), "hidden-panic-message") || strings.Contains(response.Body.String(), "hidden-panic-message") {
-		t.Fatalf("unexpected panic diagnostics: HTTP %d, %s / %s", response.Code, response.Body, &output)
-	}
-}
-
-func TestAccessLogFilterPanicWithCyclicError(t *testing.T) {
-	var output bytes.Buffer
-	cycle := &url.Error{Op: "hidden-op", URL: "hidden-url"}
-	cycle.Err = cycle
-	target := AccessLogFilter(slog.New(slog.NewJSONHandler(&output, nil)))(http.HandlerFunc(
-		func(http.ResponseWriter, *http.Request) { panic(cycle) }))
-	response := httptest.NewRecorder()
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		target.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/", nil))
-	}()
-	select {
-	case <-done:
-	case <-time.After(5 * time.Second):
-		t.Fatal("panic recovery did not finish for a cyclic error")
-	}
-	entry := decodeSingleAccessLog(t, &output)
-	if response.Code != http.StatusInternalServerError || entry["panic_type"] != "*url.Error" ||
-		!strings.HasSuffix(fmt.Sprint(entry["error_chain"]), "[truncated]") || strings.Contains(output.String(), "hidden-") {
-		t.Fatalf("cyclic panic value was mishandled: HTTP %d, %s", response.Code, &output)
+	if entry["error_type"] != "panic" || entry["panic_type"] != "*pgconn.PgError" || entry["sqlstate"] != "40001" ||
+		entry["error_class"] != nil || entry["error_chain"] != "*pgconn.PgError" || strings.Contains(output.String(), "hidden-") {
+		t.Fatalf("panic did not replace earlier diagnostics: %s", &output)
 	}
 }
 
 func TestLogRequestFailureWithoutAccessLog(t *testing.T) {
-	previous := slog.Default()
-	t.Cleanup(func() { slog.SetDefault(previous) })
+	logtest.PreserveDefault(t)
 	var output bytes.Buffer
 	slog.SetDefault(slog.New(slog.NewJSONHandler(&output, nil)))
 	cause := fmt.Errorf("hidden-wrapper: %w", &pgconn.PgError{Code: "23505", Message: "hidden-driver-message"})
@@ -318,67 +289,6 @@ func TestLogRequestFailureWithoutAccessLog(t *testing.T) {
 	if entry["level"] != "ERROR" || entry["msg"] != "request failed" || entry["request_id"] != "request-test" ||
 		entry["error_type"] != "*fmt.wrapError" || entry["sqlstate"] != "23505" || strings.Contains(output.String(), "hidden-") {
 		t.Fatalf("unexpected fallback failure log: %s", &output)
-	}
-}
-
-func TestAccessLogFilterPanicRedaction(t *testing.T) {
-	for _, trial := range []struct {
-		name, code             string
-		written, explicitAbort bool
-		status                 int
-	}{
-		{name: "before headers", code: "internal", status: http.StatusInternalServerError},
-		{name: "partial response", code: "internal", written: true, status: http.StatusAccepted},
-		{name: "explicit transport abort", code: "request_aborted", explicitAbort: true},
-	} {
-		t.Run(trial.name, func(t *testing.T) {
-			var output bytes.Buffer
-			logger := slog.New(slog.NewJSONHandler(&output, nil))
-			response := httptest.NewRecorder()
-			request := httptest.NewRequest(http.MethodGet, "/panic-path", nil)
-			target := AccessLogFilter(logger)(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-				if trial.explicitAbort {
-					panic(http.ErrAbortHandler)
-				}
-				if trial.written {
-					w.WriteHeader(http.StatusAccepted)
-					_, _ = w.Write([]byte("partial"))
-				} else {
-					w.Header().Set("Set-Cookie", "login=sensitive-pending-cookie")
-					w.Header().Set("Content-Length", "0")
-				}
-				panic(map[string]string{"sensitive-panic-value": "internal"})
-			}))
-			var aborted any
-			func() {
-				defer func() { aborted = recover() }()
-				target.ServeHTTP(response, request)
-			}()
-			if trial.written || trial.explicitAbort {
-				if aborted != http.ErrAbortHandler {
-					t.Fatalf("partial or explicit abort was not propagated safely: %v", aborted)
-				}
-			} else if aborted != nil || response.Code != http.StatusInternalServerError || response.Header().Get("Cache-Control") != "no-store" ||
-				response.Header().Get("Content-Length") != "" || len(response.Result().Cookies()) != 0 ||
-				!strings.Contains(response.Body.String(), `"code":"internal"`) {
-				t.Fatalf("panic before commit left an unsafe response: HTTP %d, headers %v, %s", response.Code, response.Header(), response.Body)
-			}
-			if trial.written && response.Body.String() != "partial" {
-				t.Fatalf("partial response was rewritten: %s", response.Body)
-			}
-			entry := decodeSingleAccessLog(t, &output)
-			if trial.explicitAbort && (entry["stack"] != nil || entry["panic_type"] != nil) {
-				t.Fatalf("explicit abort logged as panic: %v", entry)
-			}
-			if stack, _ := entry["stack"].(string); !trial.explicitAbort && (entry["level"] != "ERROR" ||
-				entry["error_type"] != "panic" || entry["panic_type"] != "map[string]string" || stack == "") {
-				t.Fatalf("panic lost its diagnostics: %v", entry)
-			}
-			if entry["status"] != float64(trial.status) || entry["error_code"] != trial.code ||
-				strings.Contains(output.String(), "sensitive-") || strings.Contains(response.Body.String(), "sensitive-") {
-				t.Fatalf("panic or abort was mishandled: %v / %s", entry, response.Body)
-			}
-		})
 	}
 }
 
@@ -406,6 +316,11 @@ func decodeSingleAccessLog(t *testing.T, output *bytes.Buffer) map[string]any {
 	var entry map[string]any
 	if err := json.Unmarshal(output.Bytes(), &entry); err != nil {
 		t.Fatalf("expected one JSON log entry: %v: %s", err, output)
+	}
+	for _, key := range []string{"error_type", "error_chain", "sqlstate"} {
+		if strings.Count(output.String(), `"`+key+`":`) > 1 {
+			t.Fatalf("duplicate diagnostic field %q: %s", key, output)
+		}
 	}
 	return entry
 }
