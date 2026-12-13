@@ -41,6 +41,7 @@
 | --- | --- | --- |
 | 架构 | [分层与 SQL 规则](docs/arch/architecture-guard.md) · [入口约束](tools/archguard/packages_test.go) | 新的依赖规则或架构决策补到架构门禁文档并在本行引用 |
 | 领域 | [上下文地图](docs/arch/context-map.md) · [命令一致性](docs/arch/command-consistency.md) | 新领域在地图登记职责、接口与交互方式，专属规范从对应领域链接 |
+| 契约发布 | [HTTP、权限与事件的 OCI 制品](docs/arch/contract-artifact.md) | 制品格式、差异报告和消费方校验流程在此维护 |
 | 应用基建 | [数据库](internal/data/db) · [文件存储](docs/attachment-storage.md) · [媒体处理](docs/media-processing.md) · [数据保留](docs/retention-inventory.md) · [消息投递](internal/data/delivery.go) · [任务运行器](pkg/jobrunner) · [可观测性](pkg/telemetry) | 新接入的组件在本行补充适配器、配置和验证文档 |
 | 部署与验收 | [后端运行说明](README.md) · [容器构建](deploy/docker/backend.Dockerfile) | Compose、依赖服务及跨仓演练由 `aster-infra` 维护，同级检出时读 `../aster-infra/AGENTS.md` |
 
