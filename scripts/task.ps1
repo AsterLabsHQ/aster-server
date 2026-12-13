@@ -797,11 +797,13 @@ switch ($Task) {
                     "github.com/AsterLabsHQ/aster-server/internal/server/worker/$($cmdTests[1])"
                 )
 
+                Write-Output 'Running OpenAPI YAML and semantic contract tests...'
+                Invoke-GoTestJson @('./api') @('-run', '^TestOpenAPIContract$') $true @('github.com/AsterLabsHQ/aster-server/api/TestOpenAPIContract') @()
                 Write-Output 'Running API OpenAPI / authorization / permission catalog contract tests...'
                 Invoke-GoTestJson @('./internal/server') @('-run', $apiPattern) $true $apiReq @()
                 Write-Output 'Running CLI process & workflow worker catalog contract tests...'
                 Invoke-GoTestJson @('./cmd/internal/cli', './internal/server/worker') @('-run', $cmdPattern) $true $cmdReq @()
-                Write-Output 'Contract checks passed (all 9 required contract tests executed and passed).'
+                Write-Output 'All required contract tests passed.'
             } finally {
                 $env:ONES_TEST_DATABASE_URL = $prevTestDb
             }
