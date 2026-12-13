@@ -1,0 +1,2 @@
+responses:
+  '303': { description: Session issued, continue to the organization }

@@ -2,7 +2,7 @@
 
 ## 上线顺序
 
-先按 [infra #25 的部署说明](https://github.com/AsterLabsHQ/aster-infra/blob/30a4d4ca0eb0c07db945420161154572c021759a/media/README.md) 准备专用 Linux amd64 节点，保持服务托管、无网沙箱和 cgroup v2 限额。协调器不访问 Docker、containerd 或宿主路径。未部署节点或 Windows 本地无 gVisor 时，保留原件，查询端将未处理的预览标为不可用。禁止改走本地解码。
+先按 [本仓启动器部署说明](../deploy/media/launcher/README.md) 准备专用 Linux amd64 节点，保持服务托管、无网沙箱和 cgroup v2 限额。协调器不访问 Docker、containerd 或宿主路径。未部署节点或 Windows 本地无 gVisor 时，保留原件，查询端将未处理的预览标为不可用。禁止改走本地解码。
 
 在 Ubuntu 24.04 构建机安装 [CI 使用的构建依赖](../scripts/media-test/ci.sh)，执行 `bash deploy/media/build-oci.sh /tmp/preview-layout`，将得到单平台 OCI 布局和 SHA-256。通过 `skopeo copy --preserve-digests oci:/tmp/preview-layout:media docker://REGISTRY/REPOSITORY:TAG` 推送经核准的镜像，再按同一摘要安装。部署前核对实际发布摘要与构建输出。镜像构建包含启用 libx264 的 GPL 版 FFmpeg，分发时随附对应源码、构建选项和许可文件。
 
@@ -38,4 +38,4 @@
 
 ## 验收
 
-[媒体 CI](../.github/workflows/ci.yml) 在一次性 Linux runner 上安装固定版本的启动器和 runsc，构建与部署同源的镜像，通过真实 mTLS、PostgreSQL 和挂载夹具运行四类配方。测试包含超大图片、解码膨胀、外部引用、畸形容器、重复时间戳、CFR/VFR 第 72 帧与提交前失租。此任务使用内存对象存储夹具。独立的 MinIO 合同测试覆盖条件写入、完整性校验、按范围读取、短签名和前缀删除。
+[媒体 CI](../.github/workflows/ci.yml) 在一次性 Linux runner 上从本仓构建启动器、安装固定版本的 runsc，构建与部署同源的镜像，通过真实 mTLS、PostgreSQL 和挂载夹具运行四类配方。测试包含超大图片、解码膨胀、外部引用、畸形容器、重复时间戳、CFR/VFR 第 72 帧与提交前失租。此任务使用内存对象存储夹具。独立的 MinIO 合同测试覆盖条件写入、完整性校验、按范围读取、短签名和前缀删除。

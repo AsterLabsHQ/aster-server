@@ -17,8 +17,8 @@ func lockScheduleGraphForApply(ctx context.Context, tx *sql.Tx, tenantID string,
 }
 
 // lockScheduleRecordClosure discovers the candidate records under the project
-// fences and locks their union in coordinate order. Callers must load the
-// schedule snapshot again after the wait and check that it fits this closure.
+// fences, locks their union in coordinate order, then shares the holiday region
+// lock. Callers must reload the schedule snapshot and check it fits this closure.
 func lockScheduleRecordClosure(ctx context.Context, tx *sql.Tx, actor planningbiz.Actor, plans []CrossProjectPlanReference) (scheduleRecordLocks, error) {
 	candidates := make(scheduleRecordLocks, len(plans))
 	for _, ref := range plans {
@@ -61,6 +61,9 @@ func lockScheduleRecordClosure(ctx context.Context, tx *sql.Tx, actor planningbi
 		return ref, err
 	})
 	if err != nil {
+		return nil, err
+	}
+	if err := lockScheduleHolidayRegion(ctx, tx, actor.TenantID()); err != nil {
 		return nil, err
 	}
 	locked := make(scheduleRecordLocks, len(refs))

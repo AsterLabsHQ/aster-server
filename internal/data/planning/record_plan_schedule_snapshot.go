@@ -1,6 +1,7 @@
 package planning
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -19,7 +20,7 @@ import (
 	workitemtx "github.com/AsterLabsHQ/aster-server/internal/data/tx/workitem"
 )
 
-const recordPlanScheduleAlgorithmVersion = 8
+const recordPlanScheduleAlgorithmVersion = 9
 
 type recordPlanScheduleSnapshot struct {
 	root                      workitemmodel.Record
@@ -599,6 +600,38 @@ func (snapshot recordPlanScheduleSnapshot) previewHash(access planAccess, config
 	return snapshot.fingerprint(access, configRevision, input, recordPlanScheduleAlgorithmVersion, false)
 }
 
+type scheduleHolidayFingerprint struct {
+	Years []int
+	Days  []scheduleHolidayDay
+}
+
+type scheduleHolidayDay struct {
+	DayNumber int64
+	Working   bool
+}
+
+// A year with no overrides still counts as covered. Names are display-only.
+func scheduleHolidayContent(lookup *planningbiz.RegionalHolidayLookup) *scheduleHolidayFingerprint {
+	if lookup == nil {
+		return nil
+	}
+	content := &scheduleHolidayFingerprint{
+		Years: make([]int, 0, len(lookup.Years)),
+		Days:  make([]scheduleHolidayDay, 0, len(lookup.Days)),
+	}
+	for year, present := range lookup.Years {
+		if present {
+			content.Years = append(content.Years, year)
+		}
+	}
+	slices.Sort(content.Years)
+	for day, entry := range lookup.Days {
+		content.Days = append(content.Days, scheduleHolidayDay{DayNumber: day, Working: entry.Working})
+	}
+	slices.SortFunc(content.Days, func(a, b scheduleHolidayDay) int { return cmp.Compare(a.DayNumber, b.DayNumber) })
+	return content
+}
+
 func (snapshot recordPlanScheduleSnapshot) fingerprint(access planAccess, configRevision int64, input planningbiz.RecordPlanScheduleInput, algorithmVersion int, bindStorageRevisions bool) (string, error) {
 	type scheduleRowFingerprint struct {
 		ID                      string
@@ -650,6 +683,7 @@ func (snapshot recordPlanScheduleSnapshot) fingerprint(access planAccess, config
 		RecordRevision            int64
 		PlanRevision              int64
 		Calendar                  planningbiz.TenantWorkCalendar
+		Holidays                  *scheduleHolidayFingerprint `json:",omitempty"`
 		Input                     planningbiz.RecordPlanScheduleInput
 		Rows                      []scheduleRowFingerprint
 		Edges                     []recordPlanScheduleEdge
@@ -662,7 +696,8 @@ func (snapshot recordPlanScheduleSnapshot) fingerprint(access planAccess, config
 		Tenant:           access.tenantID(), Project: access.projectID, Root: snapshot.root.ID,
 		Member: memberID, App: appID, Installation: installationID,
 		ConfigRevision: configRevision, RecordRevision: snapshot.root.Revision, PlanRevision: snapshot.settings.Revision,
-		Calendar: snapshot.calendar, Input: input, Rows: rows, Edges: snapshot.edges, Containment: snapshot.containment,
+		Calendar: snapshot.calendar, Holidays: scheduleHolidayContent(snapshot.calendar.Holidays),
+		Input: input, Rows: rows, Edges: snapshot.edges, Containment: snapshot.containment,
 		AutoContainment: snapshot.autoContainment,
 		Milestone:       snapshot.milestone,
 		OtherMilestones: snapshot.otherMilestones,

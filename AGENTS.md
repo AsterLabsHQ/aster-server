@@ -15,6 +15,7 @@
 | [internal/service](internal/service) | 按领域解码、转换调用主体、调用用例、映射响应与错误 | 不直接依赖具体仓储 |
 | [internal/biz](internal/biz) | 按限界上下文组织模型、不变量、用例、仓储接口 | 不依赖 HTTP、Kratos、数据库驱动或具体存储 |
 | [internal/data](internal/data) | 仓储实现、事务、锁、迁移和外部客户端 | 根包提供构造与绑定，SQL 由负责该数据的子包执行 |
+| [internal/infra/discovery](internal/infra/discovery) | Kratos 注册与发现、提供方适配及连接池 | SDK、认证选项和注册键只在此包使用 |
 | [internal/conf](internal/conf) | 各进程的配置加载、校验和脱敏 | 新增配置同步[配置样例](configs/server.env.example)，不提交真实凭据 |
 
 新增包和同层依赖先核对[架构门禁](docs/arch/architecture-guard.md)与[包依赖检查](tools/archguard/packages.go)。只登记实际需要的单向依赖。测试跟随被测包，跨包夹具放 [test/testworld](test/testworld)，通用工具放 [tools](tools)。
@@ -30,10 +31,11 @@
 
 ## 入口、Wire 与日志
 
-- [cmd/server](cmd/server) 只保留 `main.go`、`wire.go`、`wire_gen.go`。[main](cmd/server/main.go) 只调用注入器、运行命令并返回退出码。参数解析和命令调度放 [cmd/internal/cli](cmd/internal/cli)，应用生命周期放 [server.NewApp](internal/server/app.go)。
+- 独立 HTTP 进程的职责、配置和作业归属见[独立服务与双网关](docs/services.md)。在[路由声明](internal/server/authorization_http_routes.go)指定唯一服务归属，在各自的 [Wire 注入器](cmd/project/wire.go)选择依赖集。修改路由或权限后运行 `go generate ./internal/server`，提交更新的权限文档及[网关路由表](internal/server/gateway/routes_gen.go)，并通过双网关隔离与服务分区检查。
+- `cmd` 下每个可执行包在本目录维护 `main.go`、`wire.go` 和 Wire 生成的 `wire_gen.go`，入口调用本包注入器。原 [cmd/server](cmd/server) 只保留 `main.go`、`wire.go`、`wire_gen.go`。[main](cmd/server/main.go) 只调用注入器、运行命令并返回退出码。参数解析和命令调度放 [cmd/internal/cli](cmd/internal/cli)，应用生命周期放 [server.NewApp](internal/server/app.go)。
 - 各层用 `wire.NewSet` 将本层构造函数组织为 `ProviderSet`。[data](internal/data/data.go) 用 `wire.Bind` 绑定仓储接口，[biz](internal/biz/biz.go)、[service](internal/service/service.go)、[server](internal/server/providers.go) 分别提供用例、适配器和服务。[应用注入器](cmd/server/wire.go) 只用 `wire.Build` 组合依赖集，独立命令由 [CLI 注入器](cmd/internal/cli/wire.go) 按需装配。不要在入口手工创建仓储或工作进程。
 - 构造函数显式接收依赖，资源初始化返回对应清理函数。同一命令复用[数据库连接池和事务管理器](internal/data/resources.go)。停止工作进程后再释放资源，启动失败也要清理。
-- [日志 Provider](cmd/internal/cli/log.go) 统一使用 `github.com/go-kratos/kratos/v3/log`。Kratos v3 的 `log.NewLogger` 包装 JSON handler，返回 `*slog.Logger`。CLI 在解析配置前调用 `log.SetDefault`，HTTP 和 `kratos.Logger` 共用该实例。保留请求上下文、链路字段与敏感字段过滤，避免各层自行初始化日志器。
+- [进程日志](cmd/internal/process/process.go)与 [CLI 日志 Provider](cmd/internal/cli/log.go) 统一使用 `github.com/go-kratos/kratos/v3/log`。Kratos v3 的 `log.NewLogger` 包装 JSON handler，返回 `*slog.Logger`。CLI 在解析配置前调用 `log.SetDefault`，HTTP 和 `kratos.Logger` 共用该实例。保留请求上下文、链路字段与敏感字段过滤，避免各层自行初始化日志器。
 
 ## 基建与后续引用
 
@@ -41,13 +43,17 @@
 | --- | --- | --- |
 | 架构 | [分层与 SQL 规则](docs/arch/architecture-guard.md) · [入口约束](tools/archguard/packages_test.go) | 新的依赖规则或架构决策补到架构门禁文档并在本行引用 |
 | 领域 | [上下文地图](docs/arch/context-map.md) · [命令一致性](docs/arch/command-consistency.md) | 新领域在地图登记职责、接口与交互方式，专属规范从对应领域链接 |
+| 服务发现 | [注册适配器](internal/infra/discovery/registry.go) · [身份 RPC](api/identity/v1/identity.proto) · [运行与验证](docs/services.md) | 内部契约变更运行 `make proto check-proto`，检查[依赖边界](docs/arch/architecture-guard.md) |
+| 契约发布 | [HTTP、权限与事件的 OCI 制品](docs/arch/contract-artifact.md) | 制品格式、差异报告和消费方校验流程在此维护 |
 | 应用基建 | [数据库](internal/data/db) · [文件存储](docs/attachment-storage.md) · [媒体处理](docs/media-processing.md) · [数据保留](docs/retention-inventory.md) · [消息投递](internal/data/delivery.go) · [任务运行器](pkg/jobrunner) · [可观测性](pkg/telemetry) | 新接入的组件在本行补充适配器、配置和验证文档 |
-| 部署与验收 | [后端运行说明](README.md) · [容器构建](deploy/docker/backend.Dockerfile) | Compose、依赖服务及跨仓演练由 `aster-infra` 维护，同级检出时读 `../aster-infra/AGENTS.md` |
+| 部署与验收 | [默认 Compose](compose.yaml) · [启动和迁移](docs/compose.md) · [容器构建](deploy/docker/backend.Dockerfile) · [初始化](deploy/all/) | 本仓独立构建、启动和自测。跨仓验收和外部运维由 `aster-infra` 维护 |
+| 专用媒体节点 | [启动器模块](deploy/media/launcher/go.mod) · [部署说明](docs/media-processing.md) · [隔离验收](scripts/media-test/ci.sh) | 独立的 Linux 服务与测试共用本仓启动器源码，保持与业务进程的权限边界 |
 
 ## 按改动验证
 
 从本仓根目录运行。Wire 使用 Go 模块锁定的工具版本。Linux 和 macOS 上执行文档、契约与回归检查需要 PowerShell 7（`pwsh`）。
 
+- 修改 Compose、镜像或初始化逻辑时执行 `bash deploy/all/check.sh`，在单仓隔离环境验证冷启动和保卷重建。修改媒体启动器时执行 `go -C deploy/media/launcher test ./...`，在一次性 Linux 节点运行隔离验收。
 - 修改构造函数、接口绑定或注入器后执行 `make wire` 和 `make check-wire`，一并提交受影响的生成文件，不手改 `wire_gen.go`。
 - 修改领域规则时补齐成功、拒绝与失败路径测试。修改依赖或写入归属时运行 `make check-arch`。涉及数据库结构时加跑 `make check-schema` 和 `go run -mod=readonly ./cmd/archmap -check`。
 - 修改权限后运行 `go generate ./internal/server`。HTTP、权限或 CLI 变更运行 `make check-contracts`。涉及跨仓行为时同步验收场景。

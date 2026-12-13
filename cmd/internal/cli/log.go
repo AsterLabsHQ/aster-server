@@ -10,19 +10,13 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/twmb/franz-go/pkg/kerr"
 
+	"github.com/AsterLabsHQ/aster-server/cmd/internal/process"
 	"github.com/AsterLabsHQ/aster-server/internal/conf"
 	"github.com/AsterLabsHQ/aster-server/internal/data/schema"
 	"github.com/AsterLabsHQ/aster-server/pkg/telemetry"
 )
 
-// NewLogger preserves the JSON log contract and adds Kratos context attributes.
-// Access logs supply their own trace fields, so no additional extractor is needed.
-func NewLogger(output io.Writer) *slog.Logger {
-	return log.NewLogger(
-		slog.NewJSONHandler(output, nil),
-		log.WithFilter(log.FilterKey("password", "token", "authorization", "secret", "dsn")),
-	).With("service", "ones")
-}
+func NewLogger(output io.Writer) *slog.Logger { return process.NewLogger(output) }
 
 // operatorInputError carries a static message approved for the process log.
 type operatorInputError string

@@ -34,6 +34,7 @@ import (
 	viewsbiz "github.com/AsterLabsHQ/aster-server/internal/biz/views"
 	workitembiz "github.com/AsterLabsHQ/aster-server/internal/biz/workitem"
 	"github.com/AsterLabsHQ/aster-server/internal/conf"
+	"github.com/AsterLabsHQ/aster-server/internal/server/httpbase"
 	agentapi "github.com/AsterLabsHQ/aster-server/internal/service/agent"
 	automationapi "github.com/AsterLabsHQ/aster-server/internal/service/automation"
 	crossspaceapi "github.com/AsterLabsHQ/aster-server/internal/service/crossspace"
@@ -115,6 +116,7 @@ type Config struct {
 }
 
 type service struct {
+	remoteIdentity     *identityClient
 	healthCheck        func(context.Context) error
 	holidayCalendars   planningbiz.HolidayCalendarRepo
 	workCalendars      planningbiz.WorkCalendarRepo
@@ -161,10 +163,15 @@ type service struct {
 
 // Register attaches the HTTP contract to a Kratos server.
 func Register(server *kratoshttp.Server, cfg Config) error {
+	return registerHTTP(server, cfg, conf.RoleServe, nil)
+}
+
+func registerHTTP(server *kratoshttp.Server, cfg Config, role conf.Role, remote *identityClient) error {
 	if len(cfg.WebhookSigningKey) != 0 && len(cfg.WebhookSigningKey) != 32 {
 		return errors.New("api webhook signing key must contain 32 bytes")
 	}
 	svc := service{
+		remoteIdentity:     remote,
 		healthCheck:        cfg.HealthCheck,
 		holidayCalendars:   cfg.HolidayCalendars,
 		workCalendars:      cfg.WorkCalendars,
@@ -209,8 +216,14 @@ func Register(server *kratoshttp.Server, cfg Config) error {
 		trustedAuthProxyCIDRs: cfg.TrustedAuthProxyCIDRs,
 	}
 
-	root := server.Route("/", captureAccessLogRoute)
+	root := server.Route("/", httpbase.CaptureRoute)
 	for _, binding := range authorizationHTTPBindings(svc) {
+		if !binding.owner.Backend() {
+			return errors.New("missing HTTP route owner")
+		}
+		if role != conf.RoleServe && binding.owner != role && binding.entry.Path != "/healthz" {
+			continue
+		}
 		root.Handle(binding.entry.Method, binding.entry.Path, restrictRunBearer(binding))
 	}
 	return nil
@@ -234,12 +247,17 @@ func (s service) authorizeAuthenticated(
 		var authenticated authenticatedHTTPRequest
 		if err == nil && (entry.Credentials == authz.CredentialAgentRuntime || agentapi.AllowsRunBearer(entry)) {
 			authenticated, err = s.authenticateAgent(ctx, ctx.Request(), site.TenantID, entry.Credentials)
+		} else if err == nil && s.remoteIdentity != nil {
+			authenticated, err = s.remoteIdentity.authenticate(ctx, ctx.Request(), site.TenantID, s.secureCookies)
 		} else if err == nil {
 			authenticated, err = s.authenticate(ctx, ctx.Request(), site.TenantID)
 		}
 		subject := authenticated.subject
 		if err == nil && (subject.TenantID() != site.TenantID || !subject.MatchesCredential(authenticated.credential)) {
 			err = identityapi.ErrUnauthenticated
+		}
+		if errors.Is(err, errIdentityUnavailable) {
+			return writeError(ctx, http.StatusBadGateway, "upstream_unavailable", "the identity service is unavailable")
 		}
 		if errors.Is(err, identityapi.ErrUnauthenticated) {
 			ctx.Response().Header().Set("WWW-Authenticate", "Bearer")
@@ -315,19 +333,7 @@ func (s service) authenticate(ctx context.Context, request *http.Request, tenant
 		if len(cookies) != 1 {
 			return authenticatedHTTPRequest{}, identityapi.ErrUnauthenticated
 		}
-		session, err := identityapi.ReadMemberSession(ctx, s.identity, tenantID, cookies[0].Value)
-		if err != nil {
-			return authenticatedHTTPRequest{}, err
-		}
-		subject, err := authz.NewMemberSubject(session.TenantID, session.MemberID)
-		if err != nil {
-			return authenticatedHTTPRequest{}, identityapi.ErrUnauthenticated
-		}
-		return authenticatedHTTPRequest{
-			subject:      subject,
-			credential:   authz.CredentialMemberSession,
-			sessionToken: cookies[0].Value,
-		}, nil
+		return s.resolveSession(ctx, tenantID, cookies[0].Value)
 	}
 	if len(values) != 1 {
 		return authenticatedHTTPRequest{}, identityapi.ErrUnauthenticated
@@ -336,6 +342,26 @@ func (s service) authenticate(ctx context.Context, request *http.Request, tenant
 	if !ok || !strings.EqualFold(scheme, "Bearer") {
 		return authenticatedHTTPRequest{}, identityapi.ErrUnauthenticated
 	}
+	return s.resolveBearer(ctx, tenantID, token)
+}
+
+func (s service) resolveSession(ctx context.Context, tenantID, token string) (authenticatedHTTPRequest, error) {
+	session, err := identityapi.ReadMemberSession(ctx, s.identity, tenantID, token)
+	if err != nil {
+		return authenticatedHTTPRequest{}, err
+	}
+	subject, err := authz.NewMemberSubject(session.TenantID, session.MemberID)
+	if err != nil {
+		return authenticatedHTTPRequest{}, identityapi.ErrUnauthenticated
+	}
+	return authenticatedHTTPRequest{
+		subject:      subject,
+		credential:   authz.CredentialMemberSession,
+		sessionToken: token,
+	}, nil
+}
+
+func (s service) resolveBearer(ctx context.Context, tenantID, token string) (authenticatedHTTPRequest, error) {
 	var authenticated authenticatedHTTPRequest
 	var err error
 	switch {

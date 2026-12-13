@@ -11,11 +11,12 @@ import (
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 
 	"github.com/AsterLabsHQ/aster-server/internal/conf"
+	"github.com/AsterLabsHQ/aster-server/internal/server/httpbase"
 )
 
 func TestConfigureHTTPServerTimeouts(t *testing.T) {
 	server := kratoshttp.NewServer(kratoshttp.Address("127.0.0.1:0"), kratoshttp.Timeout(10*time.Second))
-	configureHTTPServerTimeouts(server, 10*time.Second)
+	httpbase.ConfigureTimeouts(server, 10*time.Second)
 	if server.ReadHeaderTimeout != 10*time.Second {
 		t.Fatalf("ReadHeaderTimeout = %v, want 10s", server.ReadHeaderTimeout)
 	}
@@ -28,7 +29,7 @@ func TestConfigureHTTPServerTimeouts(t *testing.T) {
 
 	// Larger configured request timeouts extend ReadTimeout proportionally.
 	serverLong := kratoshttp.NewServer(kratoshttp.Address("127.0.0.1:0"), kratoshttp.Timeout(25*time.Second))
-	configureHTTPServerTimeouts(serverLong, 25*time.Second)
+	httpbase.ConfigureTimeouts(serverLong, 25*time.Second)
 	if serverLong.ReadTimeout != 30*time.Second {
 		t.Fatalf("ReadTimeout for 25s request timeout = %v, want 30s", serverLong.ReadTimeout)
 	}

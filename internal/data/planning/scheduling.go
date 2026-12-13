@@ -26,6 +26,9 @@ func (s *Service) LockPlanDraftPublication(ctx context.Context, tx *sql.Tx, acto
 	if err != nil {
 		return ctx, nil, err
 	}
+	if err := lockScheduleHolidayRegion(ctx, tx, actor.TenantID()); err != nil {
+		return ctx, nil, err
+	}
 	return ctx, &RecordPlanDraftPublication{access: draft, state: state}, nil
 }
 
