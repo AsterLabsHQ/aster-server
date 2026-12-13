@@ -84,11 +84,15 @@ Run `make build-services` to build the existing CLI plus `identity`, `project`,
 upstream addresses, gateway credentials and worker placement. The business
 gateway defaults to port 8080 and the installation API gateway to port 8081.
 Use the same canonical tenant Host on both. Run `ones run-workflow-jobs`
-separately in this mode.
+separately in this mode. Static HTTP origins remain the default. For dynamic
+discovery, set `ONES_DISCOVERY_MODE=dynamic` on the seven split commands and
+configure the registry and internal mTLS files in the [startup guide](docs/services.md).
+Resource services authenticate with [Identity.Authenticate](api/identity/v1/identity.proto).
 
 ## Quick Commands
 
 ```bash
+make proto check-proto # Regenerate and check internal gRPC code with protoc 36.1
 make wire             # Regenerate injectors after provider changes
 make check-wire       # Verify the generated code without rewriting it
 make fmt-check        # Verify gofmt with active Go toolchain

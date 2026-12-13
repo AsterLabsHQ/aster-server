@@ -8,6 +8,7 @@ import (
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 
 	"github.com/AsterLabsHQ/aster-server/internal/conf"
+	"github.com/AsterLabsHQ/aster-server/internal/infra/discovery"
 	"github.com/AsterLabsHQ/aster-server/internal/server/httpbase"
 )
 
@@ -17,13 +18,19 @@ func NewHTTPServer(cfg conf.HTTPConfig, deps Config, logger *slog.Logger) (*krat
 }
 
 // NewBackendHTTPServer mounts just the handlers owned by one service.
-func NewBackendHTTPServer(cfg conf.Config, deps Config, logger *slog.Logger) (*kratoshttp.Server, func(), error) {
+func NewBackendHTTPServer(cfg conf.Config, deps Config, logger *slog.Logger, d discovery.Discovery) (*kratoshttp.Server, func(), error) {
 	if !cfg.Role.Backend() {
 		return nil, nil, errors.New("invalid backend role")
 	}
 	cleanup := func() {}
 	var remote *identityClient
-	if cfg.Role != conf.RoleIdentity {
+	if cfg.Role != conf.RoleIdentity && cfg.Discovery.Dynamic {
+		client, stop, err := newRPCClient(cfg.Discovery, d.GRPC)
+		if err != nil {
+			return nil, nil, err
+		}
+		remote, cleanup = client, stop
+	} else if cfg.Role != conf.RoleIdentity {
 		origin := cfg.Upstreams[conf.RoleIdentity]
 		if origin == nil {
 			return nil, nil, errors.New("missing identity service origin")

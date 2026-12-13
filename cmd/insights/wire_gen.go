@@ -16,6 +16,7 @@ import (
 	"github.com/AsterLabsHQ/aster-server/internal/data/query/search"
 	"github.com/AsterLabsHQ/aster-server/internal/data/query/views"
 	search2 "github.com/AsterLabsHQ/aster-server/internal/data/search"
+	"github.com/AsterLabsHQ/aster-server/internal/infra/discovery"
 	"github.com/AsterLabsHQ/aster-server/internal/server"
 	"github.com/go-kratos/kratos/v3"
 )
@@ -58,18 +59,26 @@ func wireApp(runtime *process.Runtime) (*kratos.App, func(), error) {
 		Metrics:            metricsService,
 	}
 	logger := runtime.Logger
-	httpServer, cleanup2, err := server.NewBackendHTTPServer(config, serverConfig, logger)
+	discoveryDiscovery, cleanup2, err := discovery.New(config)
 	if err != nil {
 		cleanup()
 		return nil, nil, err
 	}
-	app, cleanup3, err := server.NewBackendApp(config, httpServer, identityService, logger)
+	httpServer, cleanup3, err := server.NewBackendHTTPServer(config, serverConfig, logger, discoveryDiscovery)
 	if err != nil {
 		cleanup2()
 		cleanup()
 		return nil, nil, err
 	}
+	app, cleanup4, err := server.NewBackendApp(config, httpServer, serverConfig, logger, discoveryDiscovery)
+	if err != nil {
+		cleanup3()
+		cleanup2()
+		cleanup()
+		return nil, nil, err
+	}
 	return app, func() {
+		cleanup4()
 		cleanup3()
 		cleanup2()
 		cleanup()

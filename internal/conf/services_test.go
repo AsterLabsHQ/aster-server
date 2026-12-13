@@ -53,3 +53,27 @@ func TestGatewayRejectsInvalidOriginsAndTimeout(t *testing.T) {
 		t.Error("gateway accepted zero timeout")
 	}
 }
+
+func TestDiscoveryConfigIsolation(t *testing.T) {
+	env := map[string]string{"ONES_DISCOVERY_MODE": "dynamic", "ONES_IDENTITY_URL": "invalid", "ONES_DATABASE_URL": "postgres://localhost/test"}
+	for _, role := range []Role{RoleBusinessGateway, RoleOpenAPIGateway} {
+		cfg, err := Load(role, envFromMap(env))
+		if err != nil || !cfg.Discovery.Dynamic || len(cfg.Upstreams) != 0 || cfg.Discovery.Key != "" {
+			t.Fatalf("gateway discovery: %v", err)
+		}
+	}
+	if _, err := Load(RoleIdentity, envFromMap(env)); err == nil {
+		t.Fatal("missing mTLS files accepted")
+	}
+	env["ONES_RPC_CA"], env["ONES_RPC_CERT"], env["ONES_RPC_KEY"] = "ca", "cert", "key"
+	for _, role := range backends {
+		cfg, err := Load(role, envFromMap(env))
+		if err != nil || len(cfg.Upstreams) != 0 || !cfg.Discovery.Dynamic || (role == RoleIdentity) != (cfg.Discovery.GRPCAddr != "") {
+			t.Fatalf("backend %s discovery: %v", role, err)
+		}
+	}
+	env["ONES_DISCOVERY_MODE"] = "typo"
+	if _, err := Load(RoleBusinessGateway, envFromMap(env)); err == nil {
+		t.Fatal("invalid mode accepted")
+	}
+}

@@ -194,6 +194,7 @@ func DefaultTelemetryConfig() TelemetryConfig {
 type Config struct {
 	Role                                             Role
 	Upstreams                                        map[Role]*url.URL
+	Discovery                                        DiscoveryConfig
 	Database                                         DatabaseConfig
 	HTTP                                             HTTPConfig
 	Serve                                            ServeConfig

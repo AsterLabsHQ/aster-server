@@ -4,6 +4,7 @@ import (
 	"github.com/google/wire"
 
 	"github.com/AsterLabsHQ/aster-server/internal/conf"
+	"github.com/AsterLabsHQ/aster-server/internal/infra/discovery"
 	"github.com/AsterLabsHQ/aster-server/internal/server/worker"
 )
 
@@ -25,7 +26,7 @@ var ProviderSet = wire.NewSet(
 
 // Keep command-side collaborators in the same transaction, but only provide
 // the HTTP ports for each service. The worker graph belongs to ones alone.
-var backendSet = wire.NewSet(NewBackendHTTPServer, NewBackendApp)
+var backendSet = wire.NewSet(discovery.New, NewBackendHTTPServer, NewBackendApp)
 
 var IdentitySet = wire.NewSet(backendSet, wire.Struct(new(Config),
 	"HealthCheck", "TenantLookup", "MemberTokenIsHuman",

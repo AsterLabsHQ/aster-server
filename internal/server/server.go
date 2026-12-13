@@ -333,19 +333,7 @@ func (s service) authenticate(ctx context.Context, request *http.Request, tenant
 		if len(cookies) != 1 {
 			return authenticatedHTTPRequest{}, identityapi.ErrUnauthenticated
 		}
-		session, err := identityapi.ReadMemberSession(ctx, s.identity, tenantID, cookies[0].Value)
-		if err != nil {
-			return authenticatedHTTPRequest{}, err
-		}
-		subject, err := authz.NewMemberSubject(session.TenantID, session.MemberID)
-		if err != nil {
-			return authenticatedHTTPRequest{}, identityapi.ErrUnauthenticated
-		}
-		return authenticatedHTTPRequest{
-			subject:      subject,
-			credential:   authz.CredentialMemberSession,
-			sessionToken: cookies[0].Value,
-		}, nil
+		return s.resolveSession(ctx, tenantID, cookies[0].Value)
 	}
 	if len(values) != 1 {
 		return authenticatedHTTPRequest{}, identityapi.ErrUnauthenticated
@@ -354,6 +342,26 @@ func (s service) authenticate(ctx context.Context, request *http.Request, tenant
 	if !ok || !strings.EqualFold(scheme, "Bearer") {
 		return authenticatedHTTPRequest{}, identityapi.ErrUnauthenticated
 	}
+	return s.resolveBearer(ctx, tenantID, token)
+}
+
+func (s service) resolveSession(ctx context.Context, tenantID, token string) (authenticatedHTTPRequest, error) {
+	session, err := identityapi.ReadMemberSession(ctx, s.identity, tenantID, token)
+	if err != nil {
+		return authenticatedHTTPRequest{}, err
+	}
+	subject, err := authz.NewMemberSubject(session.TenantID, session.MemberID)
+	if err != nil {
+		return authenticatedHTTPRequest{}, identityapi.ErrUnauthenticated
+	}
+	return authenticatedHTTPRequest{
+		subject:      subject,
+		credential:   authz.CredentialMemberSession,
+		sessionToken: token,
+	}, nil
+}
+
+func (s service) resolveBearer(ctx context.Context, tenantID, token string) (authenticatedHTTPRequest, error) {
 	var authenticated authenticatedHTTPRequest
 	var err error
 	switch {

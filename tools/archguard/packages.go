@@ -253,6 +253,8 @@ func classifyPackage(path string) (packagePolicy, bool) {
 	switch path {
 	case "cmd/business-gateway", "cmd/openapi-gateway":
 		return packagePolicy{layer: "gateway"}, true
+	case "internal/infra/discovery":
+		return packagePolicy{layer: "discovery"}, true
 	case "cmd/internal/process":
 		return packagePolicy{layer: "process"}, true
 	case "cmd/identity", "cmd/project", "cmd/workitem", "cmd/planning", "cmd/insights":
@@ -380,6 +382,9 @@ func checkPackageDependencies(module string, packages []listedPackage) ([]Manage
 // Domain code owns the contracts. Database drivers and transport frameworks
 // are implementation details of the corresponding adapters.
 func forbiddenExternal(layer, target string) bool {
+	if packageBelow(target, "github.com/nacos-group") || packageBelow(target, "github.com/go-kratos/kratos/contrib/registry/nacos") {
+		return layer != "discovery"
+	}
 	if layer != "biz" && layer != "service" && layer != "server" {
 		return false
 	}
@@ -444,13 +449,15 @@ func dependencyViolation(source, target, kind string, origin, destination packag
 	// dispatches benchmarks. Application packages cannot import either command.
 	var allowed []string
 	switch origin.layer {
+	case "discovery":
+		allowed = []string{"conf"}
 	case "backend":
-		allowed = []string{"process", "conf", "biz", "data", "server", "service"}
+		allowed = []string{"discovery", "process", "conf", "biz", "data", "server", "service"}
 	case "gateway":
 		if target == "internal/server/gateway" {
 			return ""
 		}
-		allowed = []string{"process", "conf"}
+		allowed = []string{"process", "conf", "discovery"}
 	case "process":
 		allowed = []string{"conf", "pkg"}
 	case "main":
@@ -462,7 +469,7 @@ func dependencyViolation(source, target, kind string, origin, destination packag
 	case "service":
 		allowed = []string{"biz", "api", "conf"}
 	case "server":
-		allowed = []string{"service", "biz", "api", "conf", "pkg"}
+		allowed = []string{"service", "biz", "api", "conf", "pkg", "discovery"}
 	case "tool":
 		if source == "cmd/permission-docs" && target == "internal/server" {
 			return ""

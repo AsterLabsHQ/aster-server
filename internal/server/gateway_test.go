@@ -20,6 +20,7 @@ import (
 
 	"github.com/AsterLabsHQ/aster-server/internal/biz/authz"
 	"github.com/AsterLabsHQ/aster-server/internal/conf"
+	"github.com/AsterLabsHQ/aster-server/internal/infra/discovery"
 	"github.com/AsterLabsHQ/aster-server/internal/server/gateway"
 )
 
@@ -50,7 +51,7 @@ func gatewayFixture(t *testing.T, cfg conf.Config, upstream string) http.Handler
 	if cfg.Role == conf.RoleOpenAPIGateway {
 		routes = gateway.OpenAPIRoutes()
 	}
-	srv, cleanup, err := gateway.NewHTTPServer(cfg, slog.New(slog.DiscardHandler), routes)
+	srv, cleanup, err := gateway.NewHTTPServer(cfg, slog.New(slog.DiscardHandler), routes, discovery.Discovery{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -62,7 +63,7 @@ func TestBackendRoutePartition(t *testing.T) {
 	owners := map[kratoshttp.RouteInfo]conf.Role{}
 	for _, role := range backendRoles {
 		cfg := httpRoleConfig(t, role)
-		srv, cleanup, err := NewBackendHTTPServer(cfg, Config{}, slog.New(slog.DiscardHandler))
+		srv, cleanup, err := NewBackendHTTPServer(cfg, Config{}, slog.New(slog.DiscardHandler), discovery.Discovery{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -313,7 +314,7 @@ func TestGatewayTrustedEdge(t *testing.T) {
 
 func TestGatewayRejectsOppositeCatalog(t *testing.T) {
 	cfg := httpRoleConfig(t, conf.RoleBusinessGateway)
-	if _, cleanup, err := gateway.NewHTTPServer(cfg, slog.New(slog.DiscardHandler), gateway.OpenAPIRoutes()); err == nil {
+	if _, cleanup, err := gateway.NewHTTPServer(cfg, slog.New(slog.DiscardHandler), gateway.OpenAPIRoutes(), discovery.Discovery{}); err == nil {
 		cleanup()
 		t.Fatal("business gateway accepted the installation catalog")
 	}

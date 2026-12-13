@@ -70,7 +70,7 @@ func TestGatewayDependencies(t *testing.T) {
 		if local, ok := strings.CutPrefix(dep, "github.com/AsterLabsHQ/aster-server/"); ok {
 			switch local {
 			case "cmd/business-gateway", "cmd/openapi-gateway", "cmd/internal/process",
-				"internal/conf", "internal/server/gateway", "internal/server/httpbase",
+				"internal/infra/discovery", "internal/conf", "internal/server/gateway", "internal/server/httpbase",
 				"internal/biz/errs", "internal/biz/id", "internal/service/httperr", "pkg/telemetry":
 			default:
 				t.Errorf("unexpected gateway dependency %s", local)
@@ -533,5 +533,15 @@ func writePackageFixture(t *testing.T, root, path, source string) {
 	}
 	if err := os.WriteFile(filename, []byte(source), 0644); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestRegistryProviderBoundary(t *testing.T) {
+	for _, layer := range []string{"backend", "gateway", "process", "main", "conf", "biz", "server", "service", "data", "api", "pkg", "discovery"} {
+		for _, dep := range []string{"github.com/nacos-group/nacos-sdk-go/v2/clients", "github.com/go-kratos/kratos/contrib/registry/nacos/v3"} {
+			if forbiddenExternal(layer, dep) != (layer != "discovery") {
+				t.Errorf("unexpected %s access to %s", layer, dep)
+			}
+		}
 	}
 }

@@ -48,12 +48,51 @@ func (r Role) listener(getenv func(string) string) (string, string) {
 	return key, "127.0.0.1:" + loopbackPorts[r]
 }
 
-// Load only the destinations this process can call. Each origin is fixed at
-// startup. No request-controlled authority, path prefix or credentials.
+// DiscoveryConfig is limited to process and transport settings. The registry
+// adapter owns its provider configuration and credentials.
+type DiscoveryConfig struct {
+	Dynamic       bool
+	GRPCAddr      string
+	CA, Cert, Key string
+}
+
+func (r Role) ServiceName() string { return "aster." + string(r) }
+
+func loadDiscovery(cfg *Config, getenv func(string) string, addIssue func(string, string)) {
+	switch getenv("ONES_DISCOVERY_MODE") {
+	case "", "static":
+		return
+	case "dynamic":
+		cfg.Discovery.Dynamic = true
+	default:
+		addIssue("ONES_DISCOVERY_MODE", "ONES_DISCOVERY_MODE must be static or dynamic")
+		return
+	}
+	if !cfg.Role.Backend() {
+		return
+	}
+	if cfg.Role == RoleIdentity {
+		cfg.Discovery.GRPCAddr = getenv("ONES_IDENTITY_GRPC_ADDR")
+		if cfg.Discovery.GRPCAddr == "" {
+			cfg.Discovery.GRPCAddr = "127.0.0.1:9101"
+		}
+	}
+	for key, dst := range map[string]*string{
+		"ONES_RPC_CA": &cfg.Discovery.CA, "ONES_RPC_CERT": &cfg.Discovery.Cert, "ONES_RPC_KEY": &cfg.Discovery.Key,
+	} {
+		*dst = getenv(key)
+		if *dst == "" {
+			addIssue(key, key+" must point to an internal mTLS file")
+		}
+	}
+}
+
+// Static origins are never consulted in dynamic mode.
 func loadUpstreams(cfg *Config, getenv func(string) string, addIssue func(string, string)) {
+	loadDiscovery(cfg, getenv, addIssue)
 	cfg.Upstreams = make(map[Role]*url.URL)
 	for _, role := range backends {
-		if !cfg.Role.Gateway() && (cfg.Role == RoleIdentity || role != RoleIdentity) {
+		if cfg.Discovery.Dynamic || !cfg.Role.Gateway() && (cfg.Role == RoleIdentity || role != RoleIdentity) {
 			continue
 		}
 		key := role.envPrefix() + "_URL"

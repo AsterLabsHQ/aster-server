@@ -10,31 +10,28 @@ import (
 	"net/url"
 	"strings"
 
+	pb "github.com/AsterLabsHQ/aster-server/api/identity/v1"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/authz"
 	identitybiz "github.com/AsterLabsHQ/aster-server/internal/biz/identity"
 	openplatformbiz "github.com/AsterLabsHQ/aster-server/internal/biz/openplatform"
+	"github.com/AsterLabsHQ/aster-server/internal/infra/discovery"
 	"github.com/AsterLabsHQ/aster-server/internal/server/httpbase"
 	identityapi "github.com/AsterLabsHQ/aster-server/internal/service/identity"
 )
 
 var errIdentityUnavailable = errors.New("identity service unavailable")
 
-// Other services resolve credentials through the identity service's existing
+// Other services resolve credentials over internal RPC or the static
 // /me contract. Only send the selected credential. Never follow redirects,
 // trust actor headers or cache a previously authenticated subject.
 type identityClient struct {
+	rpc       *discovery.Pool[pb.IdentityClient]
 	origin    *url.URL
 	transport http.RoundTripper
 }
 
 func (c *identityClient) authenticate(ctx context.Context, request *http.Request, tenantID string, secure bool) (authenticatedHTTPRequest, error) {
 	var auth authenticatedHTTPRequest
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.origin.JoinPath("/open/v1/me").String(), nil)
-	if err != nil {
-		return auth, errIdentityUnavailable
-	}
-	req.Host = request.Host
-	httpbase.SetUpstreamContext(ctx, req.Header)
 	var token string
 	switch values := request.Header.Values("Authorization"); len(values) {
 	case 0:
@@ -44,7 +41,6 @@ func (c *identityClient) authenticate(ctx context.Context, request *http.Request
 		}
 		auth.credential = authz.CredentialMemberSession
 		auth.sessionToken = cookies[0].Value
-		req.AddCookie(cookies[0])
 	case 1:
 		var scheme string
 		scheme, token, _ = strings.Cut(values[0], " ")
@@ -59,9 +55,33 @@ func (c *identityClient) authenticate(ctx context.Context, request *http.Request
 		default:
 			return auth, identityapi.ErrUnauthenticated
 		}
-		req.Header.Set("Authorization", values[0])
 	default:
 		return auth, identityapi.ErrUnauthenticated
+	}
+	if c.rpc != nil {
+		sub, err := c.resolveRPC(ctx, request.Host, auth.sessionToken, token)
+		if err != nil {
+			return auth, err
+		}
+		if sub.GetTenantId() != tenantID {
+			return auth, identityapi.ErrUnauthenticated
+		}
+		if auth.credential == authz.CredentialInstallationToken {
+			app := sub.GetInstallation()
+			return installationAuth(auth, tenantID, app.GetApplicationId(), app.GetInstallationId(), token)
+		}
+		return memberAuth(auth, tenantID, sub.GetMemberId())
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.origin.JoinPath("/open/v1/me").String(), nil)
+	if err != nil {
+		return auth, errIdentityUnavailable
+	}
+	req.Host = request.Host
+	httpbase.SetUpstreamContext(ctx, req.Header)
+	if auth.sessionToken != "" {
+		req.AddCookie(&http.Cookie{Name: identityapi.SessionCookieName(secure), Value: auth.sessionToken})
+	} else {
+		req.Header.Set("Authorization", request.Header.Get("Authorization"))
 	}
 	resp, err := c.transport.RoundTrip(req)
 	if err != nil {
@@ -95,16 +115,29 @@ func (c *identityClient) authenticate(ctx context.Context, request *http.Request
 		if app.TenantID != tenantID {
 			return auth, identityapi.ErrUnauthenticated
 		}
-		auth.subject, err = authz.NewInstallationSubject(tenantID, app.ApplicationID, app.InstallationID)
-		if err == nil {
-			auth.bearer, err = authz.NewInstallationBearer(auth.subject, sha256.Sum256([]byte(token)))
-		}
-	} else {
-		var member identitybiz.Member
-		if json.Unmarshal(body, &member) != nil {
-			return auth, errIdentityUnavailable
-		}
-		auth.subject, err = authz.NewMemberSubject(tenantID, member.ID)
+		return installationAuth(auth, tenantID, app.ApplicationID, app.InstallationID, token)
+	}
+	var member identitybiz.Member
+	if json.Unmarshal(body, &member) != nil {
+		return auth, errIdentityUnavailable
+	}
+	return memberAuth(auth, tenantID, member.ID)
+}
+
+func memberAuth(auth authenticatedHTTPRequest, tenantID, id string) (authenticatedHTTPRequest, error) {
+	subject, err := authz.NewMemberSubject(tenantID, id)
+	if err != nil {
+		return auth, errIdentityUnavailable
+	}
+	auth.subject = subject
+	return auth, nil
+}
+
+func installationAuth(auth authenticatedHTTPRequest, tenantID, appID, installationID, token string) (authenticatedHTTPRequest, error) {
+	var err error
+	auth.subject, err = authz.NewInstallationSubject(tenantID, appID, installationID)
+	if err == nil {
+		auth.bearer, err = authz.NewInstallationBearer(auth.subject, sha256.Sum256([]byte(token)))
 	}
 	if err != nil {
 		return auth, errIdentityUnavailable

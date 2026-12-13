@@ -15,6 +15,7 @@ import (
 	"github.com/AsterLabsHQ/aster-server/internal/data"
 	platformdb "github.com/AsterLabsHQ/aster-server/internal/data/db"
 	"github.com/AsterLabsHQ/aster-server/internal/data/schema"
+	"github.com/AsterLabsHQ/aster-server/internal/infra/discovery"
 	api "github.com/AsterLabsHQ/aster-server/internal/server"
 	edge "github.com/AsterLabsHQ/aster-server/internal/server/gateway"
 	identityapi "github.com/AsterLabsHQ/aster-server/internal/service/identity"
@@ -45,7 +46,7 @@ func TestSplitCalendarAuthorizationOnPostgres(t *testing.T) {
 		ports.MemberTokenIsHuman = data.NewMemberTokenHumanCheck(db)
 		local := cfg
 		local.Role = role
-		srv, cleanup, err := api.NewBackendHTTPServer(local, ports, logger)
+		srv, cleanup, err := api.NewBackendHTTPServer(local, ports, logger, discovery.Discovery{})
 		must(t, err)
 		t.Cleanup(cleanup)
 		listener := httptest.NewServer(srv)
@@ -56,7 +57,7 @@ func TestSplitCalendarAuthorizationOnPostgres(t *testing.T) {
 	backend(conf.RoleIdentity, api.Config{Identity: accounts})
 	plans := data.NewPlanningRepo(platformdb.NewTxManager(db), data.NewCrossSpaceService(db).Hooks(), accounts, newWorkItemTestService(db), conf.Config{Role: conf.RolePlanning})
 	backend(conf.RolePlanning, api.Config{Planning: planningbiz.NewUsecase(plans)})
-	gateway, cleanup, err := edge.NewHTTPServer(cfg, logger, edge.BusinessRoutes())
+	gateway, cleanup, err := edge.NewHTTPServer(cfg, logger, edge.BusinessRoutes(), discovery.Discovery{})
 	must(t, err)
 	defer cleanup()
 

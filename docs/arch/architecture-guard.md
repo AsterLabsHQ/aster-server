@@ -8,21 +8,24 @@ go test -mod=readonly -count=1 ./tools/archguard
 
 ## 分层与依赖方向
 
-`aster-server` 采用 [Kratos Layout](https://github.com/go-kratos/kratos-layout) 的顶层结构。`internal` 下面按职责划分五层，`biz`、`service` 和 `data` 内部再按限界上下文划分。依赖方向由 [包检查器](../../tools/archguard/packages.go) 的 `TestArchitecture` 验证。
+`aster-server` 采用 [Kratos Layout](https://github.com/go-kratos/kratos-layout) 的顶层结构。`internal` 下面按职责分层，`biz`、`service` 和 `data` 内部再按限界上下文划分。依赖方向由 [包检查器](../../tools/archguard/packages.go) 的 `TestArchitecture` 验证。
 
 | 目录 | 职责和依赖边界 |
 | --- | --- |
 | [internal/biz](../../internal/biz) | 定义模型、不变量、业务用例和仓储接口。业务包仅依赖登记过的业务包，禁止依赖 HTTP、Kratos、数据库驱动和存储客户端。 |
 | [internal/data](../../internal/data) | 实现 `biz` 定义的接口，持有事务、锁和外部客户端。`data/query` 下为只读投影，`data/tx` 定义只能在事务内使用的协作接口。根包负责组装数据访问对象。 |
 | [internal/service](../../internal/service) | 解析请求、转换主体、调用业务接口、映射响应和错误。禁止引用具体的数据实现。 |
-| [internal/server](../../internal/server) | 创建 Kratos HTTP 服务并注册路由、中间件和凭据检查。通过接口接收已构造的业务能力。 |
+| [internal/infra/discovery](../../internal/infra/discovery) | 服务注册、订阅、实例过滤与连接回收。只允许依赖本仓的 `conf`，禁止 SQL。注册中心 SDK、凭据及协议后缀仅在该包处理。 |
+| [internal/server](../../internal/server) | 创建 Kratos HTTP 和内部 gRPC 服务并注册路由、中间件和凭据检查。通过接口接收已构造的业务能力。 |
 | [internal/conf](../../internal/conf) | 从环境变量加载、校验并脱敏各进程的配置。配置样例放在 [configs](../../configs/server.env.example)。 |
 
 各层在本包的 `ProviderSet` 中声明构造函数。[data](../../internal/data/data.go) 通过 `wire.Bind` 将仓储实现绑定到业务接口，[biz](../../internal/biz/biz.go) 提供用例，[service](../../internal/service/service.go) 提供调用方适配器，[server](../../internal/server/providers.go) 提供 HTTP 服务。[cmd/server/wire.go](../../cmd/server/wire.go) 通过 `wire.Build` 组装 Kratos 应用。[命令行注入入口](../../cmd/internal/cli/wire.go) 选择进程资源、独立工作进程和运维命令需要的依赖。修改依赖后执行 `make wire`，将受影响的 `wire_gen.go` 一并纳入版本控制。`make check-wire` 和 `make check-arch` 都会检查生成文件是否与声明一致。
 
 [程序入口](../../cmd/server/main.go) 调用 Wire 生成的函数构造 [CLI](../../cmd/internal/cli/run.go)，由 CLI 解析命令和管理资源。[日志构造函数](../../cmd/internal/cli/log.go) 使用 Kratos v3 的 `log.NewLogger` 包装 JSON 处理器。CLI、HTTP 中间件和 `kratos.Logger` 使用同一个 `*slog.Logger`。`TestServerEntryPointLayout` 将 `cmd/server` 中的 Go 文件限定为 `main.go`、`wire.go` 和 `wire_gen.go`。测试跟随被测包，压测参数在 [tools/bench](../../tools/bench/command.go) 中解析。
 
-`TestServerEntryPointLayout` 通过 `go list` 发现 `cmd` 下所有可执行包，逐个检查入口和本包的 Wire 文件对。[独立 HTTP 入口](../services.md)共用[进程日志与观测](../../cmd/internal/process/process.go)。网关只装配本侧的生成路由表和转发器，`TestGatewayDependencies` 检查传递依赖。领域服务按[服务依赖集](../../internal/server/providers.go)装配所需端口。所有业务路由在兼容入口与服务入口之间共用声明，归属和网关范围由[路由分区测试](../../internal/server/gateway_test.go)与 OpenAPI 测试共同核对。新增独立入口需在[包检查器](../../tools/archguard/packages.go)登记。
+`TestServerEntryPointLayout` 通过 `go list` 发现 `cmd` 下所有可执行包，逐个检查入口和本包的 Wire 文件对。[独立 HTTP 入口](../services.md)共用[进程日志与观测](../../cmd/internal/process/process.go)。网关只装配本侧的生成路由表、服务发现和转发器，`TestGatewayDependencies` 检查传递依赖。领域服务按[服务依赖集](../../internal/server/providers.go)装配所需端口。所有业务路由在兼容入口与服务入口之间共用声明，归属和网关范围由[路由分区测试](../../internal/server/gateway_test.go)与 OpenAPI 测试共同核对。新增独立入口需在[包检查器](../../tools/archguard/packages.go)登记。
+
+[发现适配器](../../internal/infra/discovery/registry.go)实现 Kratos `registry.Registrar` 和 `registry.Discovery`。应用、网关和 Wire 仅使用通用发现接口、稳定服务名和协议。[包门禁](../../tools/archguard/packages.go)拒绝其他生产包直接导入注册中心 SDK 或其专用适配器。同步认证的 [Protobuf](../../api/identity/v1/identity.proto) 属于内部传输契约，禁止业务包引入 gRPC。验证命令见[服务说明](../services.md)。
 
 同一命令的各个组件共用[数据库连接池和事务管理器](../../internal/data/resources.go)。[Kratos 应用](../../internal/server/app.go) 在租户检查通过后按配置启动内嵌工作进程。Kratos 停机钩子与 Wire 生成的清理函数共用一次关闭操作，确保工作进程退出后再关闭数据库。`api` 保留 OpenAPI 契约，`pkg/telemetry` 提供通用观测能力，`test/testworld` 放置测试夹具，`tools` 存放架构与性能工具。
 

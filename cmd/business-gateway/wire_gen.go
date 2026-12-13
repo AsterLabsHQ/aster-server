@@ -8,6 +8,7 @@ package main
 
 import (
 	"github.com/AsterLabsHQ/aster-server/cmd/internal/process"
+	"github.com/AsterLabsHQ/aster-server/internal/infra/discovery"
 	"github.com/AsterLabsHQ/aster-server/internal/server/gateway"
 	"github.com/go-kratos/kratos/v3"
 )
@@ -18,12 +19,18 @@ func wireApp(runtime *process.Runtime) (*kratos.App, func(), error) {
 	config := runtime.Config
 	logger := runtime.Logger
 	routes := gateway.BusinessRoutes()
-	server, cleanup, err := gateway.NewHTTPServer(config, logger, routes)
+	discoveryDiscovery, cleanup, err := discovery.New(config)
 	if err != nil {
+		return nil, nil, err
+	}
+	server, cleanup2, err := gateway.NewHTTPServer(config, logger, routes, discoveryDiscovery)
+	if err != nil {
+		cleanup()
 		return nil, nil, err
 	}
 	app := gateway.NewApp(config, server, logger)
 	return app, func() {
+		cleanup2()
 		cleanup()
 	}, nil
 }

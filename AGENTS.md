@@ -15,6 +15,7 @@
 | [internal/service](internal/service) | 按领域解码、转换调用主体、调用用例、映射响应与错误 | 不直接依赖具体仓储 |
 | [internal/biz](internal/biz) | 按限界上下文组织模型、不变量、用例、仓储接口 | 不依赖 HTTP、Kratos、数据库驱动或具体存储 |
 | [internal/data](internal/data) | 仓储实现、事务、锁、迁移和外部客户端 | 根包提供构造与绑定，SQL 由负责该数据的子包执行 |
+| [internal/infra/discovery](internal/infra/discovery) | Kratos 注册与发现、提供方适配及连接池 | SDK、认证选项和注册键只在此包使用 |
 | [internal/conf](internal/conf) | 各进程的配置加载、校验和脱敏 | 新增配置同步[配置样例](configs/server.env.example)，不提交真实凭据 |
 
 新增包和同层依赖先核对[架构门禁](docs/arch/architecture-guard.md)与[包依赖检查](tools/archguard/packages.go)。只登记实际需要的单向依赖。测试跟随被测包，跨包夹具放 [test/testworld](test/testworld)，通用工具放 [tools](tools)。
@@ -42,6 +43,7 @@
 | --- | --- | --- |
 | 架构 | [分层与 SQL 规则](docs/arch/architecture-guard.md) · [入口约束](tools/archguard/packages_test.go) | 新的依赖规则或架构决策补到架构门禁文档并在本行引用 |
 | 领域 | [上下文地图](docs/arch/context-map.md) · [命令一致性](docs/arch/command-consistency.md) | 新领域在地图登记职责、接口与交互方式，专属规范从对应领域链接 |
+| 服务发现 | [注册适配器](internal/infra/discovery/registry.go) · [身份 RPC](api/identity/v1/identity.proto) · [运行与验证](docs/services.md) | 内部契约变更运行 `make proto check-proto`，检查[依赖边界](docs/arch/architecture-guard.md) |
 | 应用基建 | [数据库](internal/data/db) · [文件存储](docs/attachment-storage.md) · [媒体处理](docs/media-processing.md) · [数据保留](docs/retention-inventory.md) · [消息投递](internal/data/delivery.go) · [任务运行器](pkg/jobrunner) · [可观测性](pkg/telemetry) | 新接入的组件在本行补充适配器、配置和验证文档 |
 | 部署与验收 | [后端运行说明](README.md) · [容器构建](deploy/docker/backend.Dockerfile) | Compose、依赖服务及跨仓演练由 `aster-infra` 维护，同级检出时读 `../aster-infra/AGENTS.md` |
 
