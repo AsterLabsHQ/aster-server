@@ -9,3 +9,5 @@ bin/
 *.exe
 *.out
 *.test
+.ones-*/
+/deploy/media/launcher/aster-media-launcher

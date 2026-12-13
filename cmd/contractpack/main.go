@@ -12,6 +12,11 @@ import (
 	"github.com/AsterLabsHQ/aster-server/tools/contractpack"
 )
 
+type catalogs struct {
+	Permissions []authz.Permission
+	Events      []event.EventType
+}
+
 func main() {
 	if err := run(os.Args[1:]); err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -55,12 +60,13 @@ func run(args []string) error {
 		return err
 	}
 
+	catalog := wireCatalogs()
 	var permissions []string
-	for _, point := range authz.Permissions() {
+	for _, point := range catalog.Permissions {
 		permissions = append(permissions, point.ID())
 	}
 	var events []contractpack.Event
-	for _, entry := range event.EventCatalog() {
+	for _, entry := range catalog.Events {
 		events = append(events, contractpack.Event{
 			Name:          entry.Type,
 			SchemaVersion: entry.SchemaVersion,

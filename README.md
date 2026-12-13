@@ -2,6 +2,24 @@
 
 Go backend engine, PostgreSQL baseline schema, OpenAPI contract (`api/openapi.yaml`), and architecture guard (`docs/arch/`) for **Aster**.
 
+## Start the complete backend
+
+Run from this checkout with Docker Compose v2 and BuildKit. No other Aster
+repository, local Go installation, environment file or setup script is required.
+
+```bash
+docker compose up -d --build
+docker compose ps -a
+curl -fsS http://localhost:18080/healthz
+curl -fsS -H 'Host: localhost:18080' http://localhost:18081/healthz
+```
+
+Wait for both gateways to become healthy. The [default stack](compose.yaml)
+runs 17 services and five setup jobs. Follow the [first login guide](docs/compose.md#首次登录)
+to set the local administrator password. Use `docker compose down` to keep all
+volumes. See the [migration and media guide](docs/compose.md) before switching
+from an existing deployment. The host commands below are for separate development.
+
 ## Go layout
 
 Read the [development guidelines](AGENTS.md) for layer boundaries, domain ownership, infrastructure references and change-specific checks.
@@ -14,6 +32,7 @@ for compile-time dependency injection. [OpenAPI](api/openapi.yaml) defines the H
 | --- | --- |
 | [api](api) | Versioned HTTP contract, embedded specification and generated permissions |
 | [cmd/server](cmd/server) | Executable entry point and the [Kratos app injector](cmd/server/wire.go) |
+| [Independent HTTP commands](docs/services.md) | Domain services and gateways, each with a local Wire injector |
 | [cmd/internal/cli](cmd/internal/cli) | Parse commands, check database readiness and dispatch the requested operation |
 | [configs](configs) and [internal/conf](internal/conf) | Example environment and validated, role-specific configuration |
 | [internal/server](internal/server) | Kratos lifecycle, HTTP listener, middleware, routes and [worker coordination](internal/server/worker) |
@@ -41,19 +60,23 @@ The [logger provider](cmd/internal/cli/log.go) uses Kratos v3 `log.NewLogger`
 with a JSON handler. The CLI, HTTP middleware and Kratos share one
 `*slog.Logger`. Command errors are logged to stderr even if configuration fails.
 [CLI injectors](cmd/internal/cli/wire.go) select dependencies for resources,
-standalone workers and operator commands. Each command shares a database pool
-and transaction manager. The [application](internal/server/app.go) stops inline
+standalone workers and operator commands. Commands using PostgreSQL share a single pool
+and transaction manager within each process. The [application](internal/server/app.go) stops inline
 workers before the command closes the pool.
 
 Keep `cmd/server` limited to `main.go`, `wire.go` and `wire_gen.go`.
-After changing a provider, run `make wire` and include the affected generated
-[app](cmd/server/wire_gen.go) and [CLI](cmd/internal/cli/wire_gen.go) files.
+Every executable under `cmd` has its own `wire.go` and generated `wire_gen.go`.
+Run `make wire` to regenerate all injectors, including the [CLI](cmd/internal/cli/wire_gen.go).
+After route or permission changes, run `go generate ./internal/server` to update
+the [permission catalog](api/permissions.md) and [gateway routes](internal/server/gateway/routes_gen.go).
+Commit the affected generated files.
 Run `make check-wire` to detect stale generated code. The Go tool dependency in [go.mod](go.mod)
 pins the generator. A normal build uses the generated code directly.
 
 ## Run locally
 
-Start PostgreSQL 17 in the sibling `aster-infra` checkout. Complete
+For a host process, use a separately managed PostgreSQL 17 instance accessible
+from the host. The default stack keeps its database private. Complete
 [database initialization](#database-initialization) once. In the server checkout,
 copy [configs/server.env.example](configs/server.env.example) to `.env.local`
 if you do not already have local settings. Set `ONES_DATABASE_URL` to the
@@ -72,9 +95,23 @@ at `/open/v1/account`. The full web client lives in `aster-web`.
 Build the existing CLI with `go build -mod=readonly -o bin/ones ./cmd/server`.
 The binary still accepts `ones serve`, `ones migrate` and the worker commands.
 
+## Run separate HTTP services
+
+Run `make build-services` to build the existing CLI plus `identity`, `project`,
+`workitem`, `planning`, `insights`, `business-gateway` and `openapi-gateway` in
+`bin/`. See the [service startup guide](docs/services.md) for local commands,
+upstream addresses, gateway credentials and worker placement. The business
+gateway defaults to port 8080 and the installation API gateway to port 8081.
+Use the same canonical tenant Host on both. Run `ones run-workflow-jobs`
+separately in this mode. Static HTTP origins remain the default. For dynamic
+discovery, set `ONES_DISCOVERY_MODE=dynamic` on the seven split commands and
+configure the registry and internal mTLS files in the [startup guide](docs/services.md).
+Resource services authenticate with [Identity.Authenticate](api/identity/v1/identity.proto).
+
 ## Quick Commands
 
 ```bash
+make proto check-proto # Regenerate and check internal gRPC code with protoc 36.1
 make wire             # Regenerate injectors after provider changes
 make check-wire       # Verify the generated code without rewriting it
 make fmt-check        # Verify gofmt with active Go toolchain
@@ -90,6 +127,10 @@ make docker-build     # Build pinned-digest multi-stage runtime image (uid=10001
 ```
 
 ## Architecture Single Source of Truth
+
+The frozen inventory check reads a historical commit from this repository.
+Use a full Git checkout for that check. The backend build and local Compose
+stack also work from a source archive.
 
 - Current table ownership and SQL inventory: `docs/arch/table-ownership.yaml` (verified via `go run -mod=readonly ./cmd/archmap -check`)
 - Architecture guard: `tools/archguard` (enforced via `make check-arch`)
@@ -171,4 +212,4 @@ and placeholders. Delivery uses the target organization's canonical origin.
 ## Related Repositories
 
 - Web client: [AsterLabsHQ/aster-web](https://github.com/AsterLabsHQ/aster-web)
-- Compose stack, observability, acceptance & cross-cutting docs: [AsterLabsHQ/aster-infra](https://github.com/AsterLabsHQ/aster-infra)
+- [AsterLabsHQ/aster-infra](https://github.com/AsterLabsHQ/aster-infra) covers optional operations, observability and cross-repository acceptance.

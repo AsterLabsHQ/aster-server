@@ -87,3 +87,23 @@ func TestAppOwnsInlineWorkerShutdown(t *testing.T) {
 		})
 	}
 }
+
+func TestBackendNeverStartsInlineWorkers(t *testing.T) {
+	previous := log.Default()
+	t.Cleanup(func() { log.SetDefault(previous) })
+	for _, role := range backendRoles {
+		cfg := httpRoleConfig(t, role)
+		cfg.Serve.InlineWorkflowJobs = true
+		app, cleanup, err := NewApp(cfg, kratoshttp.NewServer(), failingTenantLookup{}, func(context.Context) func() {
+			t.Fatalf("%s started inline workers", role)
+			return nil
+		}, slog.New(slog.DiscardHandler))
+		if err != nil {
+			t.Fatal(err)
+		}
+		cleanup()
+		if app.Name() != "ones-"+string(role) {
+			t.Errorf("unexpected process name %s", app.Name())
+		}
+	}
+}

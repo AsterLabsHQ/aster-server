@@ -1,0 +1,5 @@
+**
+!all/credentials.sh
+!all/prepare.sh
+!all/provision.sh
+!postgres/provision-runtime.sql

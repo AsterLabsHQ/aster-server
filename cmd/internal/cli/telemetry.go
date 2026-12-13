@@ -2,12 +2,9 @@ package cli
 
 import (
 	"context"
-	"fmt"
 	"strings"
-	"time"
 
-	"github.com/go-kratos/kratos/v3/log"
-
+	"github.com/AsterLabsHQ/aster-server/cmd/internal/process"
 	"github.com/AsterLabsHQ/aster-server/internal/conf"
 	"github.com/AsterLabsHQ/aster-server/internal/data"
 	platformdb "github.com/AsterLabsHQ/aster-server/internal/data/db"
@@ -33,34 +30,11 @@ func shouldObserveEventBacklog(command string) bool {
 	}
 }
 
-func telemetryConfigFromPlatform(role conf.Role, cfg conf.TelemetryConfig) telemetry.Config {
-	return telemetry.Config{
-		Enabled:             cfg.Enabled,
-		ServiceName:         cfg.ServiceName,
-		ServiceRole:         string(role),
-		OTLPEndpoint:        cfg.OTLPEndpoint,
-		OTLPTracesEndpoint:  cfg.OTLPTracesEndpoint,
-		OTLPMetricsEndpoint: cfg.OTLPMetricsEndpoint,
-		Headers:             cfg.Headers.Value(),
-		Insecure:            cfg.Insecure,
-		MetricInterval:      cfg.MetricInterval,
-		SampleRatio:         cfg.SampleRatio,
-		SlowQueryThreshold:  cfg.SlowQueryThreshold,
-	}
-}
-
 func startTelemetry(processContext context.Context, cfg conf.Config, resources *data.Resources) (*telemetry.Provider, func(), error) {
 	platformdb.SetDefaultSlowTxThreshold(cfg.Telemetry.SlowQueryThreshold)
-	tel, err := telemetry.Init(processContext, telemetryConfigFromPlatform(cfg.Role, cfg.Telemetry))
+	tel, shutdown, err := process.StartTelemetry(processContext, cfg)
 	if err != nil {
 		return nil, nil, processFailure{operation: "init_telemetry", cause: err}
-	}
-	shutdown := func() {
-		shutdownCtx, cancelShutdown := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancelShutdown()
-		if err := tel.Shutdown(shutdownCtx); err != nil {
-			log.Warn("telemetry shutdown failed", "event", "telemetry.shutdown_failed", "error_type", fmt.Sprintf("%T", err))
-		}
 	}
 	if _, err := tel.RegisterDBStats(resources.DB, string(cfg.Role)); err != nil {
 		shutdown()

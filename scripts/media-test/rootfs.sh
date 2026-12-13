@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Disposable Ubuntu CI runner. Use the production OCI layout and the pinned infra installer.
+# Disposable Ubuntu CI runner. Use the production OCI layout and the local launcher installer.
 set -euo pipefail
-[[ $# == 1 && $EUID == 0 ]] || { echo "usage: sudo bash $0 INFRA_ROOT" >&2; exit 2; }
+[[ $# == 0 && $EUID == 0 ]] || { echo "usage: sudo bash $0" >&2; exit 2; }
 here=$(cd -- "$(dirname -- "$0")" && pwd)
 # shellcheck source=/dev/null
-source "$1/media/prepare-rootfs.sh"
+source "$here/../../deploy/media/launcher/prepare-rootfs.sh"
 work=$(mktemp -d /tmp/aster-media-ci.XXXXXXXX)
 trap 'rm -rf -- "$work"' EXIT
 digest=$(bash "$here/../../deploy/media/build-oci.sh" "$work/layout")

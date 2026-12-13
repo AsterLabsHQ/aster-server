@@ -778,6 +778,8 @@ switch ($Task) {
             try {
                 $apiTests = @(
                     'TestOpenAPIMatchesRegisteredRoutes',
+                    'TestBackendRoutePartition',
+                    'TestGatewayContractIsolation',
                     'TestOpenAPIComponentSchemaReferencesResolve',
                     'TestAuthorizationHTTPBoundariesRejectUnacceptedCredentials',
                     'TestGeneratedPermissionDocumentMatchesCatalog',
@@ -817,7 +819,7 @@ switch ($Task) {
     'check-arch' {
         Push-Location $BackendPath
         try {
-            & go tool wire diff ./cmd/server ./cmd/internal/cli
+            & go tool wire diff ./cmd/...
             Assert-LastExitCode 'Generated injectors are stale. Run make wire'
             Write-Output 'Wire injector check passed.'
             $allPkgs = @(& go list -mod=readonly ./...)

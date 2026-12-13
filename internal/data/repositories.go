@@ -46,7 +46,7 @@ func NewHolidayImporter(tx *platformdb.TxManager) *planning.HolidayCalendarServi
 
 func NewPlanningRepo(tx *platformdb.TxManager, hooks crossspacetx.Hooks, identities *identity.Service, items *workitem.Service, cfg conf.Config) *planning.Service {
 	var authorize planning.PlatformCalendarAuthorization
-	if cfg.Role == conf.RoleServe {
+	if cfg.Role == conf.RoleServe || cfg.Role == conf.RolePlanning {
 		authorize = identities.RequirePlatformAdminSessionTx
 	}
 	plans := newPlanningService(tx, authorize, hooks)

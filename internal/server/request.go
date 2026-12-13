@@ -20,6 +20,7 @@ import (
 	platformid "github.com/AsterLabsHQ/aster-server/internal/biz/id"
 	viewsmodel "github.com/AsterLabsHQ/aster-server/internal/biz/views/model"
 	workitemmodel "github.com/AsterLabsHQ/aster-server/internal/biz/workitem/model"
+	"github.com/AsterLabsHQ/aster-server/internal/server/httpbase"
 )
 
 const maxJSONBody = 1 << 16
@@ -71,7 +72,7 @@ func limitRequestBody(ctx kratoshttp.Context, limit int64) io.ReadCloser {
 	response := ctx.Response()
 	// MaxBytesReader tells the server to close an oversized request via a
 	// private writer method that does not follow Unwrap.
-	if wrapped, ok := response.(*accessLogResponseWriter); ok {
+	if wrapped, ok := response.(*httpbase.ResponseWriter); ok {
 		response = wrapped.Unwrap()
 	}
 	return http.MaxBytesReader(response, ctx.Request().Body, limit)
@@ -103,15 +104,15 @@ func newRequestID() (string, error) {
 }
 
 func ensureRequestID(ctx kratoshttp.Context) (string, error) {
-	state := currentRequestAccessLog(ctx)
-	if state != nil && state.requestID != "" {
-		return state.requestID, nil
+	state := httpbase.Current(ctx)
+	if state != nil && state.RequestID != "" {
+		return state.RequestID, nil
 	}
 	id, err := newRequestID()
 	if err == nil {
 		ctx.Response().Header().Set("X-Request-ID", id)
 		if state != nil {
-			state.requestID = id
+			state.RequestID = id
 		}
 	}
 	return id, err
