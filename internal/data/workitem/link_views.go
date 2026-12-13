@@ -13,6 +13,7 @@ import (
 	crossspacemodel "github.com/AsterLabsHQ/aster-server/internal/biz/crossspace/model"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/definition/configengine"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/definition/configmodel"
+	viewsmodel "github.com/AsterLabsHQ/aster-server/internal/biz/views/model"
 	workitembiz "github.com/AsterLabsHQ/aster-server/internal/biz/workitem"
 	"github.com/AsterLabsHQ/aster-server/internal/data/authzsql"
 )
@@ -39,6 +40,8 @@ type recordLinkView struct {
 }
 
 type configuredDetailLinkView struct {
+	boundChoices       viewsmodel.RelatedViewBindings
+	currentChoices     viewsmodel.RelatedViewBindings
 	formID             string
 	anchorRevision     workitembiz.WorkItemRevision
 	anchorTitle        string
@@ -167,10 +170,17 @@ func findConfiguredDetailLinkView(ctx context.Context, access recordAccess, reco
 				if err != nil {
 					return configuredDetailLinkView{}, err
 				}
-				return configuredDetailLinkView{
+				resolved := configuredDetailLinkView{
 					formID: formID, anchorRevision: anchorRevision, anchorTitle: record.Title, anchorOperandState: operandState,
 					definition: view, config: config, anchorType: kind,
-				}, nil
+				}
+				if err := resolved.pinRelatedColumns(ctx, access); err != nil {
+					return configuredDetailLinkView{}, err
+				}
+				if err := resolved.pinLocalRelatedDefaults(ctx, access); err != nil {
+					return configuredDetailLinkView{}, err
+				}
+				return resolved, nil
 			}
 		}
 	}

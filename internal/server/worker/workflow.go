@@ -27,6 +27,7 @@ func NewWorkflowRunner(cfg conf.WorkerConfig, workers workflow.Workers) Workflow
 			jobrunner.Queue{Name: "record_node_intent", Run: workers.NodeCompletion.RunNextRecordNodeIntent},
 			jobrunner.Periodic("record_import_expiry", time.Minute, workers.ImportExport.CleanupExpiredRecordImports),
 			jobrunner.Periodic("member_session_expiry", time.Minute, workers.Identity.CleanupExpiredMemberSessions),
+			jobrunner.Periodic("agent_run_expiry", 5*time.Second, workers.Agent.CleanupExpiredAgentRuns),
 		)
 		return group.Stop
 	}

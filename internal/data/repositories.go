@@ -63,14 +63,12 @@ func NewNotificationIntentReader() workitemtx.NotificationIntentReader {
 
 func NewWorkItemRepo(tx *platformdb.TxManager, hooks crossspacetx.Hooks,
 	creation *workitembiz.CreationUsecase, actions workitemtx.NotificationIntentReader,
-	cfg conf.Config, store filestore.Store,
+	limits filesbiz.Limits, store filestore.Store,
 ) *workitem.Service {
 	return composeWorkItemService(tx, hooks, newEmbeddedPlanningService(tx, hooks), creation, []workitem.Option{
 		workitem.WithNotificationIntentReader(actions),
 		workitem.WithFileStore(store),
-		workitem.WithFileLimits(filesbiz.Limits{
-			MaxBytes: cfg.FileMaxBytes, ProjectBytes: cfg.FileProjectBytes, DerivedBytes: cfg.FileDerivedBytes,
-		}),
+		workitem.WithFileLimits(limits),
 	})
 }
 

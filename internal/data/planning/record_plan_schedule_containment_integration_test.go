@@ -227,7 +227,13 @@ func TestRecordPlanScheduleNodeLinkageOnPostgres(t *testing.T) {
 	}
 
 	stale := preview(forward)
+	exactBeforeUnbind := planningbiz.RecordPlanScheduleInput{Direction: "forward", Change: &planning.RecordPlanScheduleChange{
+		RowID: rowID(early), Schedule: &planningmodel.Schedule{StartDate: "2026-12-09", DueDate: "2026-12-10"},
+		ExpectedScheduleRevision: planScheduleProofFixture(t, repo, admin, project.ID, root.ID, rowID(early)),
+	}}
 	setBinding(late, "")
+	_, err = repo.Planning.PreviewRecordPlanSchedule(ctx, planningActor(admin), project.ID, root.ID, exactBeforeUnbind)
+	requireDomainError(t, err, http.StatusConflict, "stale_record_plan_schedule_draft")
 	_, err = apply(forward, stale)
 	requireDomainError(t, err, http.StatusConflict, "stale_record_plan_schedule_preview")
 	onlyEarly := preview(forward)
@@ -250,7 +256,7 @@ func TestRecordPlanScheduleNodeLinkageOnPostgres(t *testing.T) {
 		minutes := 35
 		estimate := planningmodel.Schedule{StartDate: current.Schedule.StartDate, DueDate: current.Schedule.DueDate, EstimateMinutes: &minutes}
 		exact := planningbiz.RecordPlanScheduleInput{Direction: "forward", Change: &planning.RecordPlanScheduleChange{
-			RowID: rowID(early), Schedule: &estimate, ExpectedRecordRevision: &current.Revision,
+			RowID: rowID(early), Schedule: &estimate, ExpectedScheduleRevision: planScheduleProofFixture(t, repo, admin, project.ID, root.ID, rowID(early)),
 		}}
 		estimatePreview, err := repo.Planning.PreviewRecordPlanSchedule(ctx, planningActor(admin), project.ID, root.ID, exact)
 		must(t, err)

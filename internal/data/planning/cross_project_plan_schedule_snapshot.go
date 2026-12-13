@@ -24,6 +24,7 @@ type crossProjectPlanSchedulePart struct {
 }
 
 type crossProjectPlanScheduleSnapshot struct {
+	scopeRevision              planningmodel.ScheduleRevision
 	parts                      []crossProjectPlanSchedulePart
 	positions                  map[string]int
 	links                      []crossProjectPlanScheduleLink
@@ -406,7 +407,7 @@ func (snapshot crossProjectPlanScheduleSnapshot) fingerprint(input planningbiz.C
 		DateRules []CrossProjectPlanDateRule `json:",omitempty"`
 	}{Version: 1, Input: input, Links: snapshot.links, DateRules: snapshot.dateRules}
 	for _, part := range snapshot.parts {
-		hash, err := part.snapshot.fingerprint(part.access, part.configRevision, planningbiz.RecordPlanScheduleInput{}, algorithmVersion)
+		hash, err := part.snapshot.fingerprint(part.access, part.configRevision, planningbiz.RecordPlanScheduleInput{}, algorithmVersion, algorithmVersion == 0)
 		if err != nil {
 			return "", err
 		}
@@ -456,13 +457,16 @@ func (snapshot *crossProjectPlanScheduleSnapshot) plan(ctx context.Context, inpu
 func (snapshot crossProjectPlanScheduleSnapshot) planRequest(input planningbiz.CrossProjectPlanScheduleInput, rows map[string]planningbiz.RecordPlanRow) (planningbiz.RecordPlanScheduleInput, error) {
 	request := planningbiz.RecordPlanScheduleInput{AnchorDate: input.AnchorDate, Direction: input.Direction}
 	if change := input.Change; change != nil {
-		rowID, part, found := snapshot.locate(change.CrossProjectPlanEndpoint)
+		rowID, _, found := snapshot.locate(change.CrossProjectPlanEndpoint)
 		if !found {
 			return planningbiz.RecordPlanScheduleInput{}, planningbiz.Invalid("invalid_record_plan_schedule", "单项调整须引用本次选择的活动和计划表")
 		}
 		local := crossProjectScheduleChangeToLocal(*change, rowID)
-		if err := requireRecordPlanScheduleChangeOrigin(rows[rowID], snapshot.parts[part].snapshot.settings.Revision, local); err != nil {
+		if err := requireRecordPlanScheduleChangeOrigin(rows[rowID], local); err != nil {
 			return planningbiz.RecordPlanScheduleInput{}, err
+		}
+		if change.Schedule != nil && change.ExpectedScopeRevision != snapshot.scopeRevision {
+			return planningbiz.RecordPlanScheduleInput{}, conflict("stale_record_plan_schedule_draft", "联合排期范围已更新，请重新读取后再预览排期")
 		}
 		for _, endpoint := range change.Keep {
 			key, _, found := snapshot.locate(endpoint)

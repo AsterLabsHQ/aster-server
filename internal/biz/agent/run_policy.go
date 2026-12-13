@@ -14,7 +14,7 @@ func RunEnded(status string) bool {
 	return status == "completed" || status == "failed" || status == "cancelled"
 }
 
-func active(status string) bool {
+func RunActive(status string) bool {
 	switch status {
 	case "queued", "claimed", "running", "waiting_input", "suspended":
 		return true
@@ -26,7 +26,7 @@ func active(status string) bool {
 // is recorded on creation and can never be the result of a later transition.
 func (r Run) CanTransition(to, reason string) bool {
 	from := r.Status
-	if reason == "trigger_denied" || !active(from) {
+	if reason == "trigger_denied" || !RunActive(from) {
 		return false
 	}
 	switch to {
@@ -49,7 +49,7 @@ func (r Run) CanTransition(to, reason string) bool {
 }
 
 // ValidRunStatus accepts both active and terminal states.
-func ValidRunStatus(status string) bool { return active(status) || RunEnded(status) }
+func ValidRunStatus(status string) bool { return RunActive(status) || RunEnded(status) }
 
 // Normalize applies the default mode before hashing the idempotent request.
 func (in *StartRunInput) Normalize() error {
@@ -57,13 +57,13 @@ func (in *StartRunInput) Normalize() error {
 		in.Mode = "consult"
 	}
 	if !validate.ConfigIdentifier(in.AgentID) || (in.Mode != "consult" && in.Mode != "execute") ||
-		!validInstruction(in.Instruction) {
+		!ValidInstruction(in.Instruction) {
 		return errs.Invalid("invalid_run_input", "请提供有效的智能体、模式和本次指令")
 	}
 	return nil
 }
 
-func validInstruction(text string) bool {
+func ValidInstruction(text string) bool {
 	return len(text) <= 8192 && utf8.ValidString(text) && strings.TrimSpace(text) != "" &&
 		!configCredential.MatchString(text) && !strings.ContainsFunc(text, func(r rune) bool {
 		return unicode.IsControl(r) && r != '\t' && r != '\n' && r != '\r'

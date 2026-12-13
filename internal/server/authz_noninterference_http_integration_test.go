@@ -28,7 +28,6 @@ import (
 	viewsmodel "github.com/AsterLabsHQ/aster-server/internal/biz/views/model"
 	workitemmodel "github.com/AsterLabsHQ/aster-server/internal/biz/workitem/model"
 	providers "github.com/AsterLabsHQ/aster-server/internal/data"
-	"github.com/AsterLabsHQ/aster-server/internal/data/agent"
 	platformdb "github.com/AsterLabsHQ/aster-server/internal/data/db"
 	"github.com/AsterLabsHQ/aster-server/internal/data/definition"
 	identitydata "github.com/AsterLabsHQ/aster-server/internal/data/identity"
@@ -114,7 +113,7 @@ func newAuthzWorkItemWorld(t *testing.T, options ...kratoshttp.ServerOption) aut
 	if err := api.Register(handler, tenantHTTPConfig(db, api.Config{
 		HealthCheck: db.PingContext,
 		Identity:    identity, Definition: definitions,
-		Agents:       agent.NewService(planningTx),
+		Agents:       providers.NewAgentService(planningTx),
 		OpenPlatform: platform, Planning: planningbiz.NewUsecase(planningSvc),
 		Views: providers.NewViewsReader(db), ViewsWrite: newViewsTestService(db),
 		Schedule: providers.NewScheduleReader(db), Search: providers.NewSearchReader(db), SearchWriter: providers.NewSearchWriter(db),

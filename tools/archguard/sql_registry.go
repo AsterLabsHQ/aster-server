@@ -170,15 +170,17 @@ func applyActiveSchemaRegister(expected *archmap.SQLInventory, schema activeSche
 	return retireTierC(expected)
 }
 
-// Only platform and work-item tables may be retired. Registered agent
-// tables and their foreign keys are additions to the frozen schema.
+// Only platform and work-item tables may be retired. Agent tables and the
+// associated inbox projection are additions to the frozen schema.
 func applyStorageSchemaDelta(expected *archmap.SQLInventory, schema activeSchemaRegister) error {
-	if slices.ContainsFunc(schema.RemovedTables, func(t archmap.SQLTable) bool { return t.Owner == "agent" }) ||
-		slices.ContainsFunc(schema.RemovedForeignKeys, func(k archmap.SQLForeignKey) bool { return k.Owner == "agent" }) {
-		return errors.New("agent schema changes must be additions")
+	retained := func(owner string) bool { return owner != "platform" && owner != "workitem" }
+	if slices.ContainsFunc(schema.RemovedTables, func(t archmap.SQLTable) bool { return retained(t.Owner) }) ||
+		slices.ContainsFunc(schema.RemovedForeignKeys, func(k archmap.SQLForeignKey) bool { return retained(k.Owner) }) {
+		return errors.New("only platform and work-item storage may be retired")
 	}
 	allowed := func(owner, table string) bool {
-		return owner == "platform" || owner == "workitem" || owner == "agent" && archmap.IsActiveAgentTable(table)
+		return owner == "platform" || owner == "workitem" || owner == "agent" && archmap.IsActiveAgentTable(table) ||
+			owner == "notification" && table == "member_agent_notifications"
 	}
 	tables := sqlSchemaDelta[archmap.SQLTable]{Added: schema.AddedTables, Removed: schema.RemovedTables}
 	keys := sqlSchemaDelta[archmap.SQLForeignKey]{Added: schema.AddedForeignKeys, Removed: schema.RemovedForeignKeys}

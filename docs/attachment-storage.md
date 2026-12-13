@@ -20,12 +20,31 @@
 | `ONES_FILES_MAX_BYTES` | 单件默认 20 GiB，21474836480 字节 |
 | `ONES_FILES_PROJECT_BYTES` | 每项目原件默认 100 GiB，107374182400 字节 |
 | `ONES_FILES_DERIVED_BYTES` | 每项目派生物默认 50 GiB，53687091200 字节。本阶段普通附件只保存原件 |
+| `ONES_FILES_UPLOAD_TTL` | 新会话从申请到挂载的有效期，默认 `24h`。Go 时长须大于零且不超过 `168h`，精度向上取整至微秒 |
+| `ONES_FILES_VERIFY_MIN_BYTES_PER_SECOND` | 整件校验时按持续回读吞吐估算时限，正整数字节每秒，默认 `10485760`（10 MiB/s） |
 
 三个上限都使用正整数字节。各 API 实例应使用一致的值。下调只影响新申请，已有预留仍可完成。项目原件配额包含已绑定用量和待完成、待绑定、待清理的预留。创建时按项目串行预留，挂载时转入已用。每项目最多 200 个活跃上传，同一主体最多 20 个，计入已验证未消费的会话后每项目最多 5000 个。
 
 桶权限按进程分配。API 需要列举已上传分片、签发指定分片写入和原件读取请求。文件任务需要按键列举未完成上传、发起、合并与中止分片上传，读取和删除对象，设置及移除对象标签。授予相应范围内的 `ListBucket`、`ListBucketMultipartUploads`、`ListMultipartUploadParts`、`AbortMultipartUpload`、`PutObject`、`GetObject`、`DeleteObject`、`PutObjectTagging` 和 `DeleteObjectTagging`。如启用 KMS，请同步配置相应密钥权限。
 
-配置生命周期规则，中止一天前发起且未完成的 MPU，另将带 `aster-upload=pending` 标签的对象在一天后过期。后者只匹配该标签，避免删除已校验对象。浏览器直传只允许受信站点的 PUT 与 GET，允许签发的校验头，暴露 `ETag` 和 `X-Amz-Checksum-Sha256`。反向代理需保留签名路径和 Host，禁止缓存，日志须排除签名、凭据、URL 查询串和正文。
+浏览器直传只允许受信站点的 PUT 与 GET，允许签发的校验头，暴露 `ETag` 和 `X-Amz-Checksum-Sha256`。反向代理需保留签名路径和 Host，禁止缓存，日志须排除签名、凭据、URL 查询串和正文。
+
+### 桶生命周期与时限变更
+
+`ones file-lifecycle` 从 `ONES_DATABASE_URL` 指定的数据库读取未过期、未绑定且仍可用的会话。它取现有会话最长原始有效期与新配置的较大值，向上取整至天后再加一天，输出 [S3 生命周期配置](https://docs.aws.amazon.com/cli/latest/reference/s3api/put-bucket-lifecycle-configuration.html)。例如 `96h` 至少保留 5 天。两条规则仅作用于专用桶的 `files/` 前缀，一条中止未完成的 MPU，一条清除仍带 `aster-upload=pending` 标签的对象。应用进程无需修改桶策略的权限。
+
+以下命令使用具备桶管理权限的 AWS CLI 凭据。MinIO 可用 `AWS_ENDPOINT_URL` 指定端点。先核对桶名与数据库，备份已有规则。`put-bucket-lifecycle-configuration` 会替换全部规则，其他规则须先合并并检查是否会提前清除上传。
+
+```sh
+set -eu
+export ONES_FILES_UPLOAD_TTL=96h
+ones file-lifecycle > lifecycle.json
+aws s3api put-bucket-lifecycle-configuration --bucket "$ONES_FILESTORE_S3_BUCKET" \
+  --lifecycle-configuration file://lifecycle.json
+aws s3api get-bucket-lifecycle-configuration --bucket "$ONES_FILESTORE_S3_BUCKET"
+```
+
+延长时先确认桶规则已生效，再部署新配置。缩短时先让所有 API 实例停止接受旧时限的申请，再生成并应用规则。旧会话沿用创建时的 `expiresAt`，全部过期或完成后可再次生成以缩短保留期。切换数据库时须先在旧库执行推导，或新建独立桶。
 
 ## 客户端流程
 
@@ -33,7 +52,7 @@
 
 1. 以 `Idempotency-Key` 请求 `POST file-uploads`，提交单段 `fileName`、正整数 `sizeBytes` 和整件小写十六进制 `sha256`。收到 202 后保存 `id`。同键同参可重试，换参返回 409。批量入口 `POST file-uploads:batch` 每次最多 100 项，每项携带 `clientId` 和 `idempotencyKey`，逐项结算。
 2. 轮询 `GET file-uploads/{id}` 至 `uploading`。按服务器的 `partBytes` 切分，通常为 16 MiB。片号从 1 连续递增，仅末片允许更短。大文件会自动增大分片，最多 10000 片，每片最多 1 GiB。小文件也使用单片 MPU。
-3. `POST file-uploads/{id}:sign-parts` 每次提交至多 16 组 `number` 和小写十六进制 `sha256`。用返回的 URL 和指定请求头直传原始分片字节。浏览器自动生成 `Content-Length`，须与签名一致。签名最长 15 分钟，且不超过会话的 24 小时绝对有效期。同片重签须使用原摘要。
+3. `POST file-uploads/{id}:sign-parts` 每次提交至多 16 组 `number` 和小写十六进制 `sha256`。用返回的 URL 和指定请求头直传原始分片字节。浏览器自动生成 `Content-Length`，须与签名一致。签名最长 15 分钟，且不超过会话剩余时间。同片重签须使用原摘要。续传、完成请求和幂等重放均不延长 `expiresAt`。
 4. 断点续传时重新 GET，按 `parts` 核对存储回执，补传 `missingParts` 中的片号。`POST file-uploads/{id}:complete` 提交有序的 `number`、`etag` 清单，保留 ETag 原值。收到 202 后轮询 `sealing → verifying → verified`。重放必须使用同一清单。合并成功后由独立任务逐字节计算整件 SHA-256 并移除 pending 标签。
 5. 将已验证的 ID 作为字符串放入工作项附件字段并提交。每个字段最多 20 个不同 ID，顺序由字段数组决定。绑定和业务写入同时提交，失败时仍可在过期前重试。仅重排无需重复上传。取消未绑定上传使用 `DELETE file-uploads/{id}`。
 6. `GET records/{recordId}/attachments/{attachmentId}` 校验活跃记录、字段可见性、附件数组和实际挂载关系。使用 `download` 中的签名下载，链接最长有效 60 秒。下载按 `application/octet-stream` 附件处理。失效或断线后重新取签。归档、软删除保留绑定，恢复后重新鉴权。
@@ -44,7 +63,9 @@
 
 取消、过期、摘要不匹配或存储重试耗尽的会话进入 `discarding`。从字段移除附件也会进入该状态，至少等待 120 秒再开始清理，覆盖旧签名窗口和在途宽限。清理任务中止遗留 MPU、删除对象并确认不存在，再将状态改为 `discarded` 并只退还一次额度。技术失败连续四次后查看 `background_job_leases` 中相应队列的死信，排查桶权限、网络与对象状态。清理失败时保留账目，禁止直接清零用量。
 
-文件进程启动时及每 24 小时执行 `file_reconcile`。逐页扫描原件与未完成 MPU，核对数据库配额，并按最近 48 小时的会话精确查键，覆盖 MinIO 按前缀列举 MPU 时的漏项。仅对已有归属记录的重复 MPU 或已回收后迟到的文件补做清理。无归属记录的对象只告警，不自动删除。库外失联的未完成 MPU 依靠桶生命周期中止。大文件或低带宽环境可按预计的整件读取时长增大文件进程的 `ONES_WORKER_ATTEMPT_TIMEOUT`，默认 11 分钟。
+文件进程启动时及每 24 小时执行 `file_reconcile`。逐页扫描原件与未完成 MPU，核对数据库配额。MinIO 精确查键覆盖到每个会话的 `expiresAt` 后一个扫描周期，补足前缀列举 MPU 时的漏项。仅对已有归属记录的重复 MPU 或已回收后迟到的文件补做清理。无归属记录的对象只告警，不自动删除。库外失联的未完成 MPU 依靠桶生命周期中止。
+
+每次整件校验从认领起计算预算，字节数除以最低回读吞吐，向上取整至秒并加 30 秒，再以会话到期时刻为限。按默认吞吐，50 GiB 的预算是 5150 秒，小于 10 MiB 的文件只有 31 秒。心跳不顺延截止时间。`ONES_WORKER_ATTEMPT_TIMEOUT` 不控制整件校验，其他队列和停机预算仍按原配置执行。请按实际可持续的单任务吞吐设置最低值，给传片、排队、重试和业务挂载预留时间。
 
 以下只读查询用于对账。正常结果为空，出现差异应保留现场核查，避免直接依据差额改账。
 

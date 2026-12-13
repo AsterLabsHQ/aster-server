@@ -16,6 +16,7 @@ import (
 	"github.com/AsterLabsHQ/aster-server/internal/biz/authz"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/errs"
 	panoramaquery "github.com/AsterLabsHQ/aster-server/internal/biz/query/panorama"
+	viewsmodel "github.com/AsterLabsHQ/aster-server/internal/biz/views/model"
 	"github.com/AsterLabsHQ/aster-server/internal/data/authzsql"
 	platformdb "github.com/AsterLabsHQ/aster-server/internal/data/db"
 )
@@ -106,10 +107,15 @@ func (s *Service) QueryPanoramaView(ctx context.Context, subject authz.Subject, 
 			return err
 		}
 		order := panoramaQueryOrderFor(view.Sort)
-		sources, err := loadPanoramaQuerySources(ctx, tx, subject, view, true)
+		catalog, err := loadAuthorizedSourceCatalog(ctx, tx, subject, view.Sources, true)
 		if err != nil {
 			return err
 		}
+		catalog, stale := usableSourceCatalog(catalog)
+		if stale {
+			return errs.Conflict("panorama_view_source_unavailable", "来源筛选已失效，请重新绑定")
+		}
+		sources := panoramaQuerySourcesFromCatalog(view, catalog, true)
 		scope, err := panoramaRecordQueryScope(subject, view.ID, search, requested, input.SkipViewDefaults)
 		if err != nil {
 			return err
@@ -119,8 +125,13 @@ func (s *Service) QueryPanoramaView(ctx context.Context, subject authz.Subject, 
 			return err
 		}
 		operations := requested
-		if !requested.active() && !input.SkipViewDefaults && view.DefaultOperations != nil && validPanoramaDefaultOperations(*view.DefaultOperations, kinds) {
-			operations = *view.DefaultOperations
+		if !requested.active() && !input.SkipViewDefaults && view.DefaultOperations != nil {
+			if !ValidColumnBindings(wrapMetricSources(operationSources), panoramaOperationColumnIDs(*view.DefaultOperations), view.DefaultOperations.Bindings, viewsmodel.FilterLabels(view.DefaultOperations.Filter)) {
+				return errs.Conflict("panorama_view_defaults_unavailable", "默认筛选或排序绑定已失效，请重新绑定")
+			}
+			if validPanoramaDefaultOperations(*view.DefaultOperations, kinds) {
+				operations = *view.DefaultOperations
+			}
 		}
 		fixedMembers, err := panoramaVisibleFixedMembers(ctx, tx, subject, sources)
 		if err != nil {
@@ -201,10 +212,11 @@ func panoramaRecordReadRevision(scope string, view storedPanoramaView, sources [
 	raw, err := json.Marshal(struct {
 		Scope, Sort, MembershipMode string
 		Sources                     []panoramaRecordReadSource
+		Bindings                    []readColumnBinding `json:",omitempty"`
 		Operations                  ViewOperations
 		OperationKinds              map[string]string
 		FixedMembers                []viewRecordRef
-	}{scope, view.Sort, view.Scope, sources, operations, kinds, fixedMembers})
+	}{scope, view.Sort, view.Scope, sources, readColumnBindings(operations.Bindings, sources), operations, kinds, fixedMembers})
 	if err != nil {
 		return "", err
 	}

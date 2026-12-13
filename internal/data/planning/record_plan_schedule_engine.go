@@ -58,11 +58,11 @@ func normalizeRecordPlanScheduleInput(input planningbiz.RecordPlanScheduleInput)
 	}
 	if input.Change != nil {
 		change := *input.Change
-		endpoint, validRow := planningmodel.ParseActivityEndpoint(change.RowID)
+		_, validRow := planningmodel.ParseActivityEndpoint(change.RowID)
 		if !validRow || input.AnchorDate != "" || len(input.Durations) != 0 || len(input.FixedRowIDs) != 0 {
 			return planningbiz.RecordPlanScheduleInput{}, planningbiz.Invalid("invalid_record_plan_schedule", "单项调整须指定活动和有效日期或 1 至 366 工作日的工期，且不能混用全表参数")
 		}
-		if err := normalizeRecordPlanChangeOrigin(&change, endpoint); err != nil {
+		if err := normalizeRecordPlanChangeOrigin(&change); err != nil {
 			return planningbiz.RecordPlanScheduleInput{}, err
 		}
 		if len(change.KeepRowIDs) > maxRecordPlanScheduleRows-1 {
@@ -108,10 +108,9 @@ func normalizeRecordPlanBatchOptions(input planningbiz.RecordPlanScheduleInput) 
 	return input, nil
 }
 
-func normalizeRecordPlanChangeOrigin(change *RecordPlanScheduleChange, endpoint planningmodel.PlanActivityEndpoint) error {
+func normalizeRecordPlanChangeOrigin(change *RecordPlanScheduleChange) error {
 	if change.PlannedDuration != nil {
-		if !planningbiz.ValidScheduleDate(change.Date) || change.Workdays != nil || change.Schedule != nil ||
-			change.ExpectedRecordRevision != nil || change.ExpectedPlanRevision != nil {
+		if !planningbiz.ValidScheduleDate(change.Date) || change.Workdays != nil || change.Schedule != nil || change.ExpectedScheduleRevision != "" {
 			return planningbiz.Invalid("invalid_record_plan_schedule", "计划工期可与基准日期一起指定，须与临时工期或完整排期分别提交")
 		}
 		duration := *change.PlannedDuration
@@ -128,7 +127,7 @@ func normalizeRecordPlanChangeOrigin(change *RecordPlanScheduleChange, endpoint 
 	if change.Schedule == nil {
 		if !planningbiz.ValidScheduleDate(change.Date) || (change.Date == "" && change.Workdays == nil) ||
 			(change.Workdays != nil && (*change.Workdays < 1 || *change.Workdays > maxRecordPlanWorkdays)) ||
-			change.ExpectedRecordRevision != nil || change.ExpectedPlanRevision != nil {
+			change.ExpectedScheduleRevision != "" {
 			return planningbiz.Invalid("invalid_record_plan_schedule", "单项调整须指定有效日期或 1 至 366 工作日的工期")
 		}
 		return nil
@@ -136,10 +135,8 @@ func normalizeRecordPlanChangeOrigin(change *RecordPlanScheduleChange, endpoint 
 	if change.Date != "" || change.Workdays != nil || change.Schedule.StartDate == "" || change.Schedule.DueDate == "" {
 		return planningbiz.Invalid("invalid_record_plan_schedule", "按表单排期须指定完整的开始和截止日期，且须单独提交该日期范围")
 	}
-	if change.ExpectedRecordRevision == nil || *change.ExpectedRecordRevision < 1 ||
-		(endpoint.NodeID != "" && change.ExpectedPlanRevision == nil) ||
-		(change.ExpectedPlanRevision != nil && *change.ExpectedPlanRevision < 0) {
-		return planningbiz.Invalid("invalid_record_plan_schedule", "按表单排期须提供有效的工作项或流程节点修订号")
+	if !change.ExpectedScheduleRevision.Valid() {
+		return planningbiz.Invalid("invalid_record_plan_schedule", "精确排期须提供当前活动的排期凭据")
 	}
 	normalized, err := normalizeSchedule(change.Schedule)
 	if err != nil {
@@ -151,12 +148,6 @@ func normalizeRecordPlanChangeOrigin(change *RecordPlanScheduleChange, endpoint 
 		schedule.EstimateMinutes = &minutes
 	}
 	change.Schedule = &schedule
-	recordRevision := *change.ExpectedRecordRevision
-	change.ExpectedRecordRevision = &recordRevision
-	if change.ExpectedPlanRevision != nil {
-		planRevision := *change.ExpectedPlanRevision
-		change.ExpectedPlanRevision = &planRevision
-	}
 	return nil
 }
 

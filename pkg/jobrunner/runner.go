@@ -33,10 +33,11 @@ func RetryDelay(base, limit time.Duration, priorFailures int) time.Duration {
 
 // Queue owns an independent poll loop and backoff budget.
 type Queue struct {
-	Name         string
-	Parallelism  int
-	PollInterval time.Duration
-	Run          func(context.Context) (bool, error)
+	Name           string
+	Parallelism    int
+	PollInterval   time.Duration
+	AttemptTimeout time.Duration // optional per-queue ceiling, independent of shutdown
+	Run            func(context.Context) (bool, error)
 }
 
 // Periodic runs bounded maintenance at its own cadence.
@@ -142,6 +143,9 @@ func AdmissionContext(ctx context.Context) (context.Context, context.CancelFunc)
 
 func runQueue(admission, attempts context.Context, config RunnerConfig, queue Queue) {
 	attempts = context.WithValue(attempts, admissionKey{}, admission)
+	if queue.AttemptTimeout > 0 {
+		config.AttemptTimeout = queue.AttemptTimeout
+	}
 	pollInterval := queue.PollInterval
 	if pollInterval <= 0 {
 		pollInterval = config.PollInterval

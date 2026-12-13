@@ -29,7 +29,12 @@ type Identity interface {
 	CleanupExpiredMemberSessions(context.Context) (int64, error)
 }
 
+type Agent interface {
+	CleanupExpiredAgentRuns(context.Context) (int64, error)
+}
+
 type Workers struct {
+	Agent          Agent
 	Planning       Planning
 	CrossSpace     CrossSpace
 	Definition     Definition

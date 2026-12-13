@@ -17,7 +17,7 @@ import (
 
 func requiresRuntimeSchema(command string) bool {
 	switch command {
-	case "serve", "run-workflow-jobs", "run-file-jobs", "deliver-events", "run-automation", "relay-events", "project-events", "rebuild-event-projection", "search-reindex":
+	case "serve", "run-workflow-jobs", "run-file-jobs", "run-media-jobs", "deliver-events", "run-automation", "relay-events", "project-events", "rebuild-event-projection", "search-reindex":
 		return true
 	default:
 		return false
@@ -26,7 +26,7 @@ func requiresRuntimeSchema(command string) bool {
 
 func shouldObserveEventBacklog(command string) bool {
 	switch command {
-	case "serve", "run-workflow-jobs", "run-file-jobs", "deliver-events", "run-automation", "relay-events", "project-events":
+	case "serve", "run-workflow-jobs", "run-file-jobs", "run-media-jobs", "deliver-events", "run-automation", "relay-events", "project-events":
 		return true
 	default:
 		return false
@@ -77,7 +77,7 @@ func registerBacklogObservers(tel *telemetry.Provider, resources *data.Resources
 		}
 	}
 	switch command {
-	case "serve", "run-workflow-jobs", "run-file-jobs", "run-automation", "deliver-events":
+	case "serve", "run-workflow-jobs", "run-file-jobs", "run-media-jobs", "run-automation", "deliver-events":
 		var tenants []string
 		if !cfg.Worker.MetricTenants.IsEmpty() {
 			tenants = strings.Split(cfg.Worker.MetricTenants.Value(), ",")

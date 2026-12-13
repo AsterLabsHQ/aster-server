@@ -1,6 +1,8 @@
 package authz
 
-import "slices"
+import (
+	"slices"
+)
 
 type ProcessEntry struct {
 	Name     string
@@ -18,12 +20,14 @@ const (
 var processEntries = []ProcessEntry{
 	{"serve", serviceProcess, "Runtime database role and HTTP credential registry. Inline workflow workers are optional."},
 	{"run-file-jobs", workerProcess, "Runtime database role and private object storage. Process authorized multipart sessions, verify content hashes and reclaim unbound files under fenced leases."},
+	{"run-media-jobs", workerProcess, "Runtime database role, private storage and coordinator mTLS certificate. Process approved media recipes under fenced leases without direct runtime access."},
 	{"run-workflow-jobs", workerProcess, "Runtime database role. Reconcile cross-project plans, cross-space synchronization, workflow upgrades, type reuse, record imports and member node submissions from queue coordinates."},
 	{"run-automation", workerProcess, "Runtime database role. Run event, deadline, recurring deadline, dwell, collection and metric digest work under current installation and publisher authority."},
 	{"deliver-events", workerProcess, "Runtime database role and signing key. Recheck webhook subscription and channel audience at delivery."},
 	{"relay-events", workerProcess, "Runtime database role and Kafka produce authority over the configured internal topic."},
 	{"project-events", workerProcess, "Runtime database role and Kafka consume authority over the configured internal topic."},
 	{"inspect-event-pipeline", operator, "Database read access and Kafka metadata access. Contains internal delivery and projection diagnostics."},
+	{"file-lifecycle", operator, "Database read access to upload lifetimes. Prints lifecycle rules for an operator to apply separately."},
 	{"rebuild-event-projection", operator, "Runtime database role. Rebuild internal activity projections from previously published event rows."},
 	{"migrate", operator, "Database migration role with authority to own the application schema."},
 	{"seed-demo", operator, "Development database owner or equivalent write role."},
@@ -52,6 +56,7 @@ type WorkflowWorkerEntry struct {
 func WorkflowWorkerEntries() []WorkflowWorkerEntry {
 	return []WorkflowWorkerEntry{
 		{"CleanupExpiredMemberSessions", "Delete only expired member sessions using a bounded maintenance batch"},
+		{"CleanupExpiredAgentRuns", "Retire expired runtime attempts and time out agent runs in bounded batches"},
 		{"CleanupExpiredRecordImports", "Release expired imports and remove expired preview payloads using a bounded maintenance batch"},
 		{"RunNextCrossProjectNodeStart", "Reconcile plan work against current cross-project scheduling authority"},
 		{"RunNextCrossSpaceSync", "Run approved cross-space synchronization against current grants and queue proof"},

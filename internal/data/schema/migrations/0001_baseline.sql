@@ -2627,6 +2627,7 @@ CREATE TABLE project_config_revisions (
     snapshot jsonb NOT NULL,
     published_at timestamp with time zone DEFAULT now() NOT NULL,
     definition jsonb NOT NULL,
+    related_view_bindings jsonb DEFAULT '{}'::jsonb NOT NULL CHECK (jsonb_typeof(related_view_bindings) = 'object'),
     definition_draft_revision bigint,
     preview_confirmation_digest text,
     restored_from_revision bigint,
@@ -2672,8 +2673,10 @@ CREATE TABLE project_cross_space_field_bindings (
     field_id text NOT NULL,
     relation_id text NOT NULL,
     candidate_scope jsonb,
+    peer_config_revision bigint NOT NULL,
     CONSTRAINT project_cross_space_field_bindings_candidate_scope_check CHECK ((jsonb_typeof(candidate_scope) = 'object'::text)),
     CONSTRAINT project_cross_space_field_bindings_field_id_check CHECK ((field_id ~ '^[A-Za-z0-9_.-]{1,128}$'::text)),
+    CONSTRAINT project_cross_space_field_bindings_peer_config_revision_check CHECK ((peer_config_revision > 0)),
     CONSTRAINT project_cross_space_field_bindings_type_id_check CHECK ((type_id ~ '^[A-Za-z0-9_.-]{1,128}$'::text))
 );
 
@@ -3458,7 +3461,7 @@ CREATE TABLE relation_defs (
 CREATE VIEW runtime_table_write_policy AS
  SELECT relation_name,
     update_column
-   FROM ( VALUES ('account_credential_audit_events'::name,NULL::name), ('agent_audits'::name,NULL::name), ('agent_configs'::name,NULL::name), ('agent_receipts'::name,NULL::name), ('agent_run_activities'::name,NULL::name), ('application_management_audit'::name,NULL::name), ('audit_events'::name,NULL::name), ('automation_rule_revisions'::name,NULL::name), ('cross_space_event_authorizations'::name,NULL::name), ('event_outbox'::name,'cross_space_authorizations_captured'::name), ('project_config_revisions'::name,NULL::name), ('project_record_flows'::name,NULL::name), ('project_template_lifecycle_audit'::name,NULL::name), ('project_template_revisions'::name,NULL::name), ('record_node_personal_plan_revisions'::name,NULL::name), ('record_plan_revisions'::name,NULL::name), ('record_workflow_migrations'::name,NULL::name), ('space_audit_events'::name,NULL::name), ('space_event_outbox'::name,NULL::name), ('tenant_member_audit_events'::name,NULL::name), ('tenant_organization_directory_events'::name,NULL::name), ('tenant_permission_group_events'::name,NULL::name), ('tenant_planning_team_events'::name,NULL::name), ('tenant_work_calendar_revisions'::name,NULL::name), ('user_account_audit_events'::name,NULL::name)) policy(relation_name, update_column);
+   FROM ( VALUES ('account_credential_audit_events'::name,NULL::name), ('agent_audits'::name,NULL::name), ('agent_configs'::name,NULL::name), ('agent_receipts'::name,NULL::name), ('agent_run_activities'::name,NULL::name), ('agent_usage'::name,NULL::name), ('application_management_audit'::name,NULL::name), ('audit_events'::name,NULL::name), ('automation_rule_revisions'::name,NULL::name), ('cross_space_event_authorizations'::name,NULL::name), ('event_outbox'::name,'cross_space_authorizations_captured'::name), ('project_config_revisions'::name,NULL::name), ('project_record_flows'::name,NULL::name), ('project_template_lifecycle_audit'::name,NULL::name), ('project_template_revisions'::name,NULL::name), ('record_node_personal_plan_revisions'::name,NULL::name), ('record_plan_revisions'::name,NULL::name), ('record_workflow_migrations'::name,NULL::name), ('space_audit_events'::name,NULL::name), ('space_event_outbox'::name,NULL::name), ('tenant_member_audit_events'::name,NULL::name), ('tenant_organization_directory_events'::name,NULL::name), ('tenant_permission_group_events'::name,NULL::name), ('tenant_planning_team_events'::name,NULL::name), ('tenant_work_calendar_revisions'::name,NULL::name), ('user_account_audit_events'::name,NULL::name)) policy(relation_name, update_column);
 
 CREATE VIEW runtime_schema_status WITH (security_barrier='true', security_invoker='false') AS
  WITH ledger AS (
@@ -6249,6 +6252,7 @@ CREATE TABLE project_type_detail_chart_ids (
     project_id text NOT NULL,
     type_id text NOT NULL,
     chart_key text NOT NULL,
+    bindings jsonb NOT NULL DEFAULT '{}' CHECK (jsonb_typeof(bindings) = 'object'),
     created_at timestamptz NOT NULL DEFAULT statement_timestamp(),
     PRIMARY KEY (tenant_id, id),
     UNIQUE (tenant_id, project_id, type_id, chart_key),
@@ -6945,6 +6949,7 @@ CREATE TABLE file_uploads (
   verified_at timestamptz, delete_after timestamptz, released_at timestamptz,
   stage_due_at timestamptz NOT NULL DEFAULT now(),
   job_ready_at timestamptz DEFAULT now(),
+  derived_bytes bigint NOT NULL DEFAULT 0 CHECK (derived_bytes>=0 AND (derived_bytes=0 OR state='committed')),
   cleanup_derived_bytes bigint NOT NULL DEFAULT 0 CHECK (cleanup_derived_bytes>=0),
   PRIMARY KEY (tenant_id,project_id,id),
   FOREIGN KEY (tenant_id,project_id) REFERENCES file_quotas(tenant_id,project_id),
@@ -6952,7 +6957,7 @@ CREATE TABLE file_uploads (
   FOREIGN KEY (tenant_id,installation_id) REFERENCES application_installations(tenant_id,id),
   CHECK ((member_id IS NULL)<>(installation_id IS NULL)),
   CHECK ((installation_id IS NULL)=(authorization_id IS NULL)),
-  CHECK (expires_at>created_at AND expires_at<=created_at+interval '24 hours'),
+  CHECK (expires_at>created_at AND expires_at<=created_at+interval '168 hours'),
   CHECK (state NOT IN ('uploading','sealing') OR mpu_id IS NOT NULL),
   CHECK (state NOT IN ('sealing','verifying') OR sealed_parts IS NOT NULL),
   CHECK (state NOT IN ('verified','committed') OR verified_at IS NOT NULL),
@@ -6973,6 +6978,30 @@ CREATE TABLE file_objects (
   PRIMARY KEY (tenant_id,project_id,id), UNIQUE (tenant_id,project_id,id,use_kind),
   FOREIGN KEY (tenant_id,project_id,id) REFERENCES file_uploads(tenant_id,project_id,id)
 );
+
+CREATE TABLE media_runs (
+  tenant_id text NOT NULL, project_id text NOT NULL, file_id uuid NOT NULL, id uuid NOT NULL,
+  recipe text NOT NULL, generation integer NOT NULL CHECK (generation > 0),
+  state text NOT NULL DEFAULT 'queued' CHECK (state IN ('queued','ready','failed','unsupported')),
+  manifest jsonb, output_bytes bigint NOT NULL DEFAULT 0 CHECK (output_bytes>=0),
+  attempt_id text, failure_code text, created_at timestamptz NOT NULL DEFAULT now(),
+  job_ready_at timestamptz NOT NULL DEFAULT now(), finished_at timestamptz,
+  PRIMARY KEY (tenant_id,project_id,id), UNIQUE (tenant_id,project_id,file_id,id),
+  UNIQUE (tenant_id,project_id,file_id,recipe,generation),
+  FOREIGN KEY (tenant_id,project_id,file_id) REFERENCES file_objects(tenant_id,project_id,id),
+  CHECK ((state='queued')=(finished_at IS NULL)),
+  CHECK ((state='ready')=(manifest IS NOT NULL) AND (state='ready')=(output_bytes>0)),
+  CHECK (manifest IS NULL OR (jsonb_typeof(manifest)='object' AND attempt_id IS NOT NULL)),
+  CHECK ((state IN ('failed','unsupported'))=(failure_code IS NOT NULL))
+);
+CREATE INDEX media_runs_pending ON media_runs(job_ready_at,created_at,id) WHERE state='queued';
+
+-- Durable cleanup obligation, independent of the lifetime of the owning file.
+CREATE TABLE media_staging (
+  attempt_id text PRIMARY KEY CHECK (attempt_id ~ '^[a-f0-9]{32}$'),
+  prefix text NOT NULL UNIQUE, cleanup_after timestamptz NOT NULL
+);
+CREATE INDEX media_staging_due ON media_staging(cleanup_after);
 
 CREATE TABLE record_file_bindings (
   tenant_id text NOT NULL, project_id text NOT NULL, record_id uuid NOT NULL, field_id text NOT NULL,
@@ -7003,6 +7032,8 @@ CREATE TABLE agent_runtimes (
     instance_id uuid,
     last_seen_at timestamptz,
     capabilities jsonb NOT NULL DEFAULT '{}' CHECK (jsonb_typeof(capabilities) = 'object'),
+    heartbeat_keys jsonb NOT NULL DEFAULT '[]' CHECK (jsonb_typeof(heartbeat_keys) = 'array'
+        AND jsonb_array_length(heartbeat_keys) <= 16),
     PRIMARY KEY (tenant_id, id)
 );
 
@@ -7088,6 +7119,7 @@ CREATE TABLE agent_runs (
     revision bigint NOT NULL DEFAULT 1 CHECK (revision > 0),
     last_seq bigint NOT NULL DEFAULT 0 CHECK (last_seq >= 0),
     attempt integer NOT NULL DEFAULT 0 CHECK (attempt >= 0),
+    lost_claims integer NOT NULL DEFAULT 0 CHECK (lost_claims >= 0),
     max_seconds integer NOT NULL CHECK (max_seconds > 0),
     created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
     ready_at timestamptz NOT NULL DEFAULT clock_timestamp(),
@@ -7095,6 +7127,7 @@ CREATE TABLE agent_runs (
     deadline_at timestamptz,
     ended_at timestamptz,
     PRIMARY KEY (tenant_id, project_id, id),
+    UNIQUE (tenant_id, project_id, id, runtime_id),
     UNIQUE (tenant_id, project_id, agent_id, trigger_kind, source_key),
     FOREIGN KEY (tenant_id, project_id, record_id) REFERENCES records(tenant_id, project_id, id),
     FOREIGN KEY (tenant_id, triggered_by) REFERENCES tenant_members(tenant_id, id),
@@ -7117,6 +7150,7 @@ CREATE INDEX agent_runs_by_record ON agent_runs(tenant_id, project_id, record_id
 CREATE INDEX agent_runs_active_source ON agent_runs(tenant_id, project_id, record_id, agent_id, comment_id)
     WHERE ended_at IS NULL;
 CREATE INDEX agent_runs_ready ON agent_runs(tenant_id, runtime_id, ready_at, id) WHERE status = 'queued';
+CREATE INDEX agent_runs_busy ON agent_runs(tenant_id, agent_id) WHERE status IN ('claimed','running');
 
 CREATE TABLE agent_run_activities (
     tenant_id text NOT NULL,
@@ -7125,10 +7159,100 @@ CREATE TABLE agent_run_activities (
     seq bigint NOT NULL CHECK (seq > 0),
     attempt integer NOT NULL DEFAULT 0 CHECK (attempt >= 0),
     kind text NOT NULL DEFAULT 'state' CHECK (kind IN
-        ('state','plan','tool','question','answer','result','error','delivery','progress')),
+        ('state','plan','tool','question','answer','result','error','delivery','progress','stop_confirmed')),
     origin text NOT NULL DEFAULT 'server' CHECK (origin IN ('server','daemon','human')),
     payload jsonb NOT NULL CHECK (jsonb_typeof(payload) = 'object'),
     created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
     PRIMARY KEY (tenant_id, project_id, run_id, seq),
     FOREIGN KEY (tenant_id, project_id, run_id) REFERENCES agent_runs(tenant_id, project_id, id)
+);
+
+-- jobs is the sole owner of lease expiration. An attempt keeps the exact token for fencing.
+CREATE TABLE agent_attempts (
+    tenant_id text NOT NULL,
+    project_id text NOT NULL,
+    run_id uuid NOT NULL,
+    attempt integer NOT NULL CHECK (attempt > 0),
+    runtime_id uuid NOT NULL,
+    instance_id uuid NOT NULL,
+    key_epoch bigint NOT NULL CHECK (key_epoch > 0),
+    claim_key uuid NOT NULL,
+    lease_token uuid NOT NULL UNIQUE,
+    claimed_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    started_at timestamptz,
+    released_at timestamptz,
+    stopped_at timestamptz,
+    release_reason text,
+    result_code text CHECK (result_code IN ('completed','failed','abandoned','prepare_failed')),
+    result_seq bigint,
+    heartbeat_seq bigint NOT NULL DEFAULT 0 CHECK (heartbeat_seq >= 0),
+    token_epoch bigint NOT NULL DEFAULT 0 CHECK (token_epoch >= 0),
+    token_digest bytea UNIQUE,
+    token_expires_at timestamptz,
+    PRIMARY KEY (tenant_id, project_id, run_id, attempt),
+    UNIQUE (tenant_id, runtime_id, claim_key),
+    FOREIGN KEY (tenant_id, project_id, run_id, runtime_id)
+        REFERENCES agent_runs(tenant_id, project_id, id, runtime_id),
+    FOREIGN KEY (tenant_id, project_id, run_id, result_seq)
+        REFERENCES agent_run_activities(tenant_id, project_id, run_id, seq),
+    CHECK ((result_code IS NULL) = (result_seq IS NULL)),
+    CHECK ((token_digest IS NULL) = (token_expires_at IS NULL)),
+    CHECK (token_digest IS NULL OR (octet_length(token_digest) = 32 AND token_epoch > 0
+        AND started_at IS NOT NULL AND released_at IS NULL))
+);
+CREATE UNIQUE INDEX agent_one_lease ON agent_attempts(tenant_id, project_id, run_id)
+    WHERE released_at IS NULL;
+CREATE INDEX agent_orphans ON agent_attempts(tenant_id, runtime_id, released_at)
+    WHERE released_at IS NOT NULL AND started_at IS NOT NULL AND stopped_at IS NULL;
+
+CREATE TABLE agent_questions (
+    tenant_id text NOT NULL,
+    project_id text NOT NULL,
+    run_id uuid NOT NULL,
+    question_seq bigint NOT NULL,
+    answer_seq bigint,
+    answered_by text,
+    PRIMARY KEY (tenant_id, project_id, run_id, question_seq),
+    FOREIGN KEY (tenant_id, project_id, run_id, question_seq)
+        REFERENCES agent_run_activities(tenant_id, project_id, run_id, seq),
+    FOREIGN KEY (tenant_id, project_id, run_id, answer_seq)
+        REFERENCES agent_run_activities(tenant_id, project_id, run_id, seq),
+    FOREIGN KEY (tenant_id, answered_by) REFERENCES tenant_members(tenant_id, id),
+    CHECK ((answer_seq IS NULL) = (answered_by IS NULL)),
+    CHECK (answer_seq > question_seq)
+);
+CREATE UNIQUE INDEX agent_one_question ON agent_questions(tenant_id, project_id, run_id)
+    WHERE answer_seq IS NULL;
+
+CREATE TABLE agent_usage (
+    tenant_id text NOT NULL,
+    project_id text NOT NULL,
+    run_id uuid NOT NULL,
+    attempt integer NOT NULL,
+    sample_no bigint NOT NULL CHECK (sample_no > 0),
+    input_tokens bigint NOT NULL CHECK (input_tokens >= 0),
+    output_tokens bigint NOT NULL CHECK (output_tokens >= 0),
+    cost_micros bigint CHECK (cost_micros >= 0),
+    currency text CHECK (currency COLLATE "C" ~ '^[A-Z]{3}$'),
+    sampled_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    PRIMARY KEY (tenant_id, project_id, run_id, attempt, sample_no),
+    FOREIGN KEY (tenant_id, project_id, run_id, attempt)
+        REFERENCES agent_attempts(tenant_id, project_id, run_id, attempt),
+    CHECK ((cost_micros IS NULL) = (currency IS NULL))
+);
+
+CREATE TABLE member_agent_notifications (
+    tenant_id text NOT NULL,
+    notification_id text NOT NULL,
+    recipient_member_id text NOT NULL,
+    kind text NOT NULL CHECK (kind IN ('agent_question','agent_completed','agent_failed')),
+    project_id text NOT NULL,
+    run_id uuid NOT NULL,
+    activity_seq bigint NOT NULL,
+    PRIMARY KEY (tenant_id, notification_id),
+    UNIQUE (tenant_id, project_id, run_id, activity_seq),
+    FOREIGN KEY (tenant_id, notification_id, recipient_member_id, kind)
+        REFERENCES member_notifications(tenant_id, id, recipient_member_id, kind),
+    FOREIGN KEY (tenant_id, project_id, run_id, activity_seq)
+        REFERENCES agent_run_activities(tenant_id, project_id, run_id, seq)
 );

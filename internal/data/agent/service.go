@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+	"time"
 
 	agentbiz "github.com/AsterLabsHQ/aster-server/internal/biz/agent"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/authz"
@@ -18,13 +19,47 @@ import (
 	platformid "github.com/AsterLabsHQ/aster-server/internal/biz/id"
 	"github.com/AsterLabsHQ/aster-server/internal/data/authzread"
 	platformdb "github.com/AsterLabsHQ/aster-server/internal/data/db"
+	"github.com/AsterLabsHQ/aster-server/internal/data/jobs"
+	notificationtx "github.com/AsterLabsHQ/aster-server/internal/data/tx/notification"
 )
 
 type Service struct {
-	tx *platformdb.TxManager
+	tx            *platformdb.TxManager
+	leases        *jobs.Store
+	notifications notificationtx.Writer
+	policy        RuntimePolicy
 }
 
-func NewService(tx *platformdb.TxManager) *Service { return &Service{tx: tx} }
+func NewService(tx *platformdb.TxManager) *Service {
+	return &Service{tx: tx, leases: jobs.NewStore(tx.DB(), jobs.Policy{}), policy: RuntimePolicy{OfflineAfter: 45 * time.Second, PollRetrySeconds: 5}}
+}
+
+type RuntimePolicy struct {
+	OfflineAfter     time.Duration
+	PollRetrySeconds int
+}
+
+func (s Service) WithRuntimePolicy(policy RuntimePolicy) *Service {
+	// Leave room for at least three whole-second machine heartbeats.
+	if policy.OfflineAfter >= 3*time.Second {
+		s.policy.OfflineAfter = policy.OfflineAfter
+	}
+	if policy.PollRetrySeconds > 0 {
+		s.policy.PollRetrySeconds = policy.PollRetrySeconds
+	}
+	return &s
+}
+
+func (s *Service) PollRetrySeconds() int { return s.policy.PollRetrySeconds }
+
+func (s *Service) heartbeatSeconds() int {
+	return min(15, int(s.policy.OfflineAfter/(3*time.Second)))
+}
+
+func (s Service) WithNotifications(writer notificationtx.Writer) *Service {
+	s.notifications = writer
+	return &s
+}
 
 func revisionConflict() error {
 	return errs.Conflict("revision_conflict", "配置版本已变化，请刷新后重试")

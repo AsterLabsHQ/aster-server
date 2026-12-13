@@ -64,6 +64,7 @@ type ProjectViewCollaborators struct {
 // PanoramaViewCollaborators supplies read-only cross-project catalog, workload
 // defaults, and source-lock validation for panorama views.
 type PanoramaViewCollaborators struct {
+	BindDefaults             func(context.Context, *sql.Tx, viewsmodel.Actor, *viewsmodel.PanoramaView, bool) error
 	NormalizeCreate          func(input viewsmodel.PanoramaViewInput) (viewsmodel.PanoramaViewInput, error)
 	NormalizeEdit            func(input viewsmodel.PanoramaViewEditInput) (viewsmodel.PanoramaViewEditInput, error)
 	NormalizeWorkloadDefault func(input *viewsmodel.PanoramaWorkloadTimelineDefaults) (*viewsmodel.PanoramaWorkloadTimelineDefaults, error)
@@ -89,12 +90,12 @@ type MetricsCollaborators struct {
 	NormalizeBoardChartSource          func(input viewsmodel.MetricBoardChartSource) (viewsmodel.MetricBoardChartSource, error)
 	ProjectPanoramaChart               func(ctx context.Context, tx *sql.Tx, actor viewsmodel.Actor, view viewsmodel.PanoramaView, chart *viewsmodel.MetricChart, skipUnavailableApp bool) (skip bool, err error)
 	CapturePanoramaPublication         func(ctx context.Context, tx *sql.Tx, actor viewsmodel.Actor, view viewsmodel.PanoramaView) (*viewsmodel.PanoramaMetricSourcePublication, error)
-	ValidatePanoramaMetricQuery        func(ctx context.Context, tx *sql.Tx, actor viewsmodel.Actor, view viewsmodel.PanoramaView, query viewsmodel.PanoramaMetricQueryInput) error
+	ValidatePanoramaMetricQuery        func(ctx context.Context, tx *sql.Tx, actor viewsmodel.Actor, view viewsmodel.PanoramaView, query *viewsmodel.PanoramaMetricQueryInput) error
 	ProjectProjectViewChart            func(ctx context.Context, tx *sql.Tx, actor viewsmodel.Actor, projectID string, view viewsmodel.SavedView, chart *viewsmodel.MetricChart) error
-	ValidateProjectViewMetricQuery     func(ctx context.Context, tx *sql.Tx, actor viewsmodel.Actor, projectID string, view viewsmodel.SavedView, query viewsmodel.PanoramaMetricQueryInput) error
+	ValidateProjectViewMetricQuery     func(ctx context.Context, tx *sql.Tx, actor viewsmodel.Actor, projectID string, view viewsmodel.SavedView, query *viewsmodel.PanoramaMetricQueryInput) error
 	ProjectMetricBoardChart            func(ctx context.Context, tx *sql.Tx, actor viewsmodel.Actor, board viewsmodel.MetricBoard, chart viewsmodel.MetricChart) (viewsmodel.MetricBoardChart, error)
 	LockMetricBoardChartSourceProjects func(ctx context.Context, tx *sql.Tx, actor viewsmodel.Actor, board viewsmodel.MetricBoard, source viewsmodel.MetricBoardChartSource) (*viewsmodel.PanoramaMetricSourcePublication, error)
-	ValidateMetricBoardChartPlan       func(ctx context.Context, tx *sql.Tx, actor viewsmodel.Actor, board viewsmodel.MetricBoard, source viewsmodel.MetricBoardChartSource, publication *viewsmodel.PanoramaMetricSourcePublication, query viewsmodel.PanoramaMetricQueryInput) error
+	ValidateMetricBoardChartPlan       func(ctx context.Context, tx *sql.Tx, actor viewsmodel.Actor, board viewsmodel.MetricBoard, source viewsmodel.MetricBoardChartSource, publication *viewsmodel.PanoramaMetricSourcePublication, query *viewsmodel.PanoramaMetricQueryInput) error
 }
 
 // RelatedViewSettingsCollaborators supplies read-only anchor work item, detail

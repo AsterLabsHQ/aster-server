@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5"
+	pgx "github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/stdlib"
 
 	"github.com/AsterLabsHQ/aster-server/internal/biz/authz"
@@ -251,6 +251,7 @@ func seedViewsWorld(t *testing.T, db *sql.DB, prefix string) *viewsWorld {
 			VisibleSourcesBeforeLock: func(_ context.Context, _ *sql.Tx, _ viewsmodel.Actor, view viewsmodel.PanoramaView) ([]viewsmodel.PanoramaViewSource, error) {
 				return view.Sources, nil
 			},
+			BindDefaults: func(context.Context, *sql.Tx, viewsmodel.Actor, *viewsmodel.PanoramaView, bool) error { return nil },
 			ValidateSourcesForWrite: func(context.Context, *sql.Tx, viewsmodel.Actor, viewsmodel.PanoramaViewInput) (map[string]string, error) {
 				return map[string]string{}, nil
 			},
@@ -289,13 +290,13 @@ func seedViewsWorld(t *testing.T, db *sql.DB, prefix string) *viewsWorld {
 			CapturePanoramaPublication: func(context.Context, *sql.Tx, viewsmodel.Actor, viewsmodel.PanoramaView) (*viewsmodel.PanoramaMetricSourcePublication, error) {
 				return nil, nil
 			},
-			ValidatePanoramaMetricQuery: func(context.Context, *sql.Tx, viewsmodel.Actor, viewsmodel.PanoramaView, viewsmodel.PanoramaMetricQueryInput) error {
+			ValidatePanoramaMetricQuery: func(context.Context, *sql.Tx, viewsmodel.Actor, viewsmodel.PanoramaView, *viewsmodel.PanoramaMetricQueryInput) error {
 				return nil
 			},
 			ProjectProjectViewChart: func(context.Context, *sql.Tx, viewsmodel.Actor, string, viewsmodel.SavedView, *viewsmodel.MetricChart) error {
 				return nil
 			},
-			ValidateProjectViewMetricQuery: func(context.Context, *sql.Tx, viewsmodel.Actor, string, viewsmodel.SavedView, viewsmodel.PanoramaMetricQueryInput) error {
+			ValidateProjectViewMetricQuery: func(context.Context, *sql.Tx, viewsmodel.Actor, string, viewsmodel.SavedView, *viewsmodel.PanoramaMetricQueryInput) error {
 				return nil
 			},
 			ProjectMetricBoardChart: func(_ context.Context, _ *sql.Tx, _ viewsmodel.Actor, _ viewsmodel.MetricBoard, chart viewsmodel.MetricChart) (viewsmodel.MetricBoardChart, error) {
@@ -311,7 +312,7 @@ func seedViewsWorld(t *testing.T, db *sql.DB, prefix string) *viewsWorld {
 			LockMetricBoardChartSourceProjects: func(context.Context, *sql.Tx, viewsmodel.Actor, viewsmodel.MetricBoard, viewsmodel.MetricBoardChartSource) (*viewsmodel.PanoramaMetricSourcePublication, error) {
 				return nil, nil
 			},
-			ValidateMetricBoardChartPlan: func(context.Context, *sql.Tx, viewsmodel.Actor, viewsmodel.MetricBoard, viewsmodel.MetricBoardChartSource, *viewsmodel.PanoramaMetricSourcePublication, viewsmodel.PanoramaMetricQueryInput) error {
+			ValidateMetricBoardChartPlan: func(context.Context, *sql.Tx, viewsmodel.Actor, viewsmodel.MetricBoard, viewsmodel.MetricBoardChartSource, *viewsmodel.PanoramaMetricSourcePublication, *viewsmodel.PanoramaMetricQueryInput) error {
 				return nil
 			},
 		},

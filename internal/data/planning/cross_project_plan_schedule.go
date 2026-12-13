@@ -146,7 +146,7 @@ func normalizeCrossProjectPlanScheduleInput(input planningbiz.CrossProjectPlanSc
 
 func normalizeCrossProjectPlanScheduleChange(input planningbiz.CrossProjectPlanScheduleInput, plans map[CrossProjectPlanReference]bool) (CrossProjectPlanScheduleChange, error) {
 	change := *input.Change
-	origin, valid := planningmodel.ParseActivityEndpoint(change.ActivityID)
+	_, valid := planningmodel.ParseActivityEndpoint(change.ActivityID)
 	if !valid || !plans[crossProjectPlanReference(change.CrossProjectPlanEndpoint)] ||
 		input.AnchorDate != "" || len(input.Durations) != 0 || len(input.Fixed) != 0 {
 		return CrossProjectPlanScheduleChange{}, planningbiz.Invalid("invalid_cross_project_plan_schedule", "单项调整须指定所选计划中的活动，且不能混用全表参数")
@@ -163,8 +163,12 @@ func normalizeCrossProjectPlanScheduleChange(input planningbiz.CrossProjectPlanS
 			return CrossProjectPlanScheduleChange{}, planningbiz.Invalid("invalid_cross_project_plan_schedule", "保留日期须引用所选计划中与发起活动不同且不重复的任务或流程节点")
 		}
 	}
+	if (change.Schedule != nil && !change.ExpectedScopeRevision.Valid()) ||
+		(change.Schedule == nil && change.ExpectedScopeRevision != "") {
+		return CrossProjectPlanScheduleChange{}, planningbiz.Invalid("invalid_cross_project_plan_schedule", "仅精确联合排期须提供完整范围凭据")
+	}
 	local := crossProjectScheduleChangeToLocal(change, change.ActivityID)
-	if err := normalizeRecordPlanChangeOrigin(&local, origin); err != nil {
+	if err := normalizeRecordPlanChangeOrigin(&local); err != nil {
 		return CrossProjectPlanScheduleChange{}, err
 	}
 	if local.Workdays != nil {
@@ -173,15 +177,13 @@ func normalizeCrossProjectPlanScheduleChange(input planningbiz.CrossProjectPlanS
 	}
 	change.Schedule = local.Schedule
 	change.PlannedDuration = local.PlannedDuration
-	change.ExpectedRecordRevision = local.ExpectedRecordRevision
-	change.ExpectedPlanRevision = local.ExpectedPlanRevision
 	return change, nil
 }
 
 func crossProjectScheduleChangeToLocal(change CrossProjectPlanScheduleChange, rowID string) RecordPlanScheduleChange {
 	return RecordPlanScheduleChange{
 		RowID: rowID, Date: change.Date, Workdays: change.Workdays, Schedule: change.Schedule,
-		PlannedDuration:        change.PlannedDuration,
-		ExpectedRecordRevision: change.ExpectedRecordRevision, ExpectedPlanRevision: change.ExpectedPlanRevision,
+		PlannedDuration:          change.PlannedDuration,
+		ExpectedScheduleRevision: change.ExpectedScheduleRevision,
 	}
 }

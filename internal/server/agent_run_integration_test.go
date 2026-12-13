@@ -18,8 +18,8 @@ import (
 	identityapi "github.com/AsterLabsHQ/aster-server/internal/service/identity"
 )
 
-func TestAgentRunHTTPOnPostgres(t *testing.T) {
-	world := newAuthzWorkItemWorld(t)
+func provisionRunAgent(t *testing.T, world authzWorkItemWorld) (identitybiz.TenantMember, agentbiz.IssuedRuntime) {
+	t.Helper()
 	ctx, projectID := world.ctx, world.project.ID
 	admin := identityTestSubject(t, world.admin)
 	member := authzWorldResult(world.identity.CreateTenantMember(ctx, admin, "assistant", identitybiz.CreateTenantMemberInput{
@@ -27,18 +27,25 @@ func TestAgentRunHTTPOnPostgres(t *testing.T) {
 	})).require(t)
 	authzWorldResult(world.definitions.SetSpaceMember(ctx, world.adminActor, world.project.SpaceID, member.ID, "member")).require(t)
 	authzWorldResult(world.definitions.SetProjectMember(ctx, world.adminActor, projectID, member.ID, "editor")).require(t)
-	legacy := authzWorldResult(world.identity.IssueMemberAccessToken(ctx, admin, member.ID, identitybiz.IssueMemberAccessTokenInput{
-		Name: "Agent read token",
-	})).require(t)
 	agents := agent.NewService(platformdb.NewTxManager(world.db))
 	cmd := agentbiz.Command{Subject: admin, RequestID: "run-fixture", IdempotencyKey: "runtime"}
 	runtime := authzWorldResult(agents.IssueRuntime(ctx, cmd, agentbiz.IssueInput{Name: "Studio"})).require(t)
 	cmd.IdempotencyKey = "publish"
 	authzWorldResult(agents.Publish(ctx, cmd, member.ID, agentbiz.ConfigInput{
 		Enabled: true, RuntimeID: runtime.ID, Model: "local", Profile: "storyboard",
-		Instructions: "Private configuration.", MCP: agentbiz.MCPConfig{Tools: []string{"record_read"}},
+		Instructions: "Private configuration.", MCP: agentbiz.MCPConfig{Tools: []string{"record_read", "ask_human"}},
 	})).require(t)
+	return member, runtime
+}
 
+func TestAgentRunHTTPOnPostgres(t *testing.T) {
+	world := newAuthzWorkItemWorld(t)
+	ctx, projectID := world.ctx, world.project.ID
+	admin := identityTestSubject(t, world.admin)
+	member, runtime := provisionRunAgent(t, world)
+	legacy := authzWorldResult(world.identity.IssueMemberAccessToken(ctx, admin, member.ID, identitybiz.IssueMemberAccessTokenInput{
+		Name: "Agent read token",
+	})).require(t)
 	setup := authzWorldResult(world.identity.IssuePasswordSetup(ctx, admin, world.editor.MemberID)).require(t)
 	session := authzWorldResult(world.identity.CompleteMemberPasswordSetup(ctx, world.admin.TenantID,
 		setup.Token, "editor fixture password")).require(t)

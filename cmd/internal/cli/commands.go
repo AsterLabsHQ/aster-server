@@ -21,10 +21,10 @@ func parseCommand(args []string) (invocation, error) {
 	if len(args) != 0 {
 		command = args[0]
 	}
-	usage := operatorInputError("usage: ones [serve|run-workflow-jobs|run-file-jobs|relay-events|project-events|rebuild-event-projection|inspect-event-pipeline|deliver-events|run-automation|migrate|seed-demo|search-reindex [--project=ID]|bench-seed --scale=S|M|M10|L|SQ6 --seed=N|bench-run [--tenant=SLUG] --scenarios=... --duration=...|bench-write [--tenant=SLUG] --duration=60s|bench-fast --seed=42|create-tenant SLUG NAME (--owner-email EMAIL|--owner-login LOGIN) --owner-name NAME|issue-password-setup (--email EMAIL|--phone PHONE|--tenant TENANT --member MEMBER)|create-platform-admin EMAIL NAME|set-account-contact USER_ID (--email EMAIL|--phone PHONE)|import-holidays REGION YEAR FILE_PATH]")
+	usage := operatorInputError("usage: ones [serve|run-workflow-jobs|run-file-jobs|run-media-jobs|file-lifecycle|relay-events|project-events|rebuild-event-projection|inspect-event-pipeline|deliver-events|run-automation|migrate|seed-demo|search-reindex [--project=ID]|bench-seed --scale=S|M|M10|L|SQ6 --seed=N|bench-run [--tenant=SLUG] --scenarios=... --duration=...|bench-write [--tenant=SLUG] --duration=60s|bench-fast --seed=42|create-tenant SLUG NAME (--owner-email EMAIL|--owner-login LOGIN) --owner-name NAME|issue-password-setup (--email EMAIL|--phone PHONE|--tenant TENANT --member MEMBER)|create-platform-admin EMAIL NAME|set-account-contact USER_ID (--email EMAIL|--phone PHONE)|import-holidays REGION YEAR FILE_PATH]")
 	var reindexProject string
 	switch command {
-	case "serve", "run-workflow-jobs", "run-file-jobs", "relay-events", "project-events", "rebuild-event-projection", "inspect-event-pipeline", "deliver-events", "run-automation", "migrate", "seed-demo":
+	case "serve", "run-workflow-jobs", "run-file-jobs", "run-media-jobs", "file-lifecycle", "relay-events", "project-events", "rebuild-event-projection", "inspect-event-pipeline", "deliver-events", "run-automation", "migrate", "seed-demo":
 		if len(args) > 1 {
 			return invocation{}, usage
 		}

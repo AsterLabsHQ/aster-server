@@ -1,6 +1,8 @@
 package agent
 
-import "time"
+import (
+	"time"
+)
 
 type StartRunInput struct {
 	AgentID     string `json:"agentId"`
@@ -31,13 +33,17 @@ type Run struct {
 }
 
 type Activity struct {
-	Seq       int64     `json:"seq"`
-	Attempt   int       `json:"attempt"`
-	Kind      string    `json:"kind"`
-	Origin    string    `json:"origin"`
-	Status    string    `json:"status"`
-	Reason    string    `json:"reason,omitempty"`
-	CreatedAt time.Time `json:"createdAt"`
+	Summary     string    `json:"summary,omitempty"`
+	Question    string    `json:"question,omitempty"`
+	Answer      string    `json:"answer,omitempty"`
+	QuestionSeq int64     `json:"questionSeq,omitempty"`
+	Seq         int64     `json:"seq"`
+	Attempt     int       `json:"attempt"`
+	Kind        string    `json:"kind"`
+	Origin      string    `json:"origin"`
+	Status      string    `json:"status,omitempty"`
+	Reason      string    `json:"reason,omitempty"`
+	CreatedAt   time.Time `json:"createdAt"`
 }
 
 type RunFilter struct {

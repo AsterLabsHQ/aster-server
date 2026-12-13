@@ -8,8 +8,18 @@ HTTP credentials control entry to the handler. Domain policies control which obj
 
 | Resource | Action | Parent | Subjects | Installation scope | Default policy | Lifecycle | Denial | Preview, apply and replay |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| agent_run | answer | work_item | member | — | Triggering human with current access | active | forbidden | Check revision, open question and delegation before requeueing the same run |
+| agent_run | ask | work_item | agent-delegated | — | Active delegated attempt with the ask_human tool | active | concealed | Revalidate the run credential, current lease, participants and source in the question transaction. Release the attempt on success |
+| agent_run | control | work_item | member | — | Triggering human or direct project administrator with current access | active | forbidden | Check revision, authority and state. Resume only after cleanup and renewed permission checks |
 | agent_run | read | work_item | member | — | Direct human project member with current work item visibility | retained | concealed | Recheck parent visibility on every page. Only the triggering member can see the manual instruction |
 | agent_run | start | work_item | member | — | Direct human project editor or administrator and an eligible agent with work item access | active | forbidden | Recheck permissions on manual retries. Execute requires the agent to be the sole assignee. Record rejected assignments and mentions as failed runs |
+| agent_runtime | claim | tenant | runtime | — | Registered runtime bound to a compatible queued run | active | forbidden | Check organization and agent capacity in the claim transaction. Only replay a still valid claim to the same instance |
+| agent_runtime | execute | tenant | runtime | — | Current owner of a live attempt | active | concealed | Lock and recheck the runtime, attempt and lease before starting, rotating or renewing. Never replay a run credential |
+| agent_runtime | heartbeat | tenant | runtime | — | Registered runtime instance with current credential | active | forbidden | Recheck the runtime and return stop instructions for reported attempts. Never acquire or renew ownership from a report |
+| agent_runtime | inspect | tenant | runtime | — | Registered owner of this exact attempt | retained | concealed | Recheck the registered instance and key epoch. Return status only, without secrets, business input or successor attempts |
+| agent_runtime | register | tenant | runtime | — | Active runtime credential for this organization | active | forbidden | Lock the runtime and bind one instance to its current key epoch. Registration cannot take over another instance |
+| agent_runtime | report | tenant | runtime | — | Registered owner of the exact attempt | active | concealed | Recheck the lease and current authority for activity, usage and terminal writes. Replay only minimal receipts |
+| agent_runtime | stop | tenant | runtime | — | Registered owner of a released attempt | retained | concealed | Only record process exit for the original instance and attempt |
 | application | manage | tenant | member | — | Current tenant administrator, with separate installation and scope checks | active or retained as applicable | forbidden | Registration, installation approval, rotation and uninstall validate current state |
 | application_project_grant | manage | project | member | — | Current tenant and direct project administrator, with the active installation in that tenant | active installation and project | forbidden | Lock the directory, linked actor account and tenant grant before the project and installation. Removing access revokes dependent subscriptions |
 | automation_rule | manage | project | member | — | Current direct project administrator | active | forbidden | Management identity does not confer runtime installation authority |
@@ -22,7 +32,7 @@ HTTP credentials control entry to the handler. Domain policies control which obj
 | deliverable | read | node_attempt | member, installation | work_items:read | Current readable work item and deliverable endpoints, plus conclusion policy | current or retained | omitted | — |
 | event_feed | read | event_subscription | member, installation | events:read | Tenant and direct project administrator or current installation grant. Project the authorized event audience and both link endpoints | retention and grant generation | omitted | — |
 | event_subscription | manage | project | member, installation | events:manage | Both tenant and direct project administrator roles, or the owning installation with a current grant | active grant generation | concealed | — |
-| file_upload | create | project | member, installation | work_items:write | Current project write access and configured file and project limits | reserved for 24 hours | forbidden | Recheck project access on each single or batch item replay |
+| file_upload | create | project | member, installation | work_items:write | Current project write access and configured file and project limits | fixed expiry at creation (default 24 hours, maximum 7 days) | forbidden | Recheck project access on each single or batch item replay |
 | file_upload | manage | project | member, installation | work_items:write | Project write access and original member or installation with unchanged project grant | inspect, sign parts, complete or cancel | concealed | — |
 | follower | list_personal | tenant | member | — | An active member reads their own follows under current project and work item access | active or eligible archived | omitted | — |
 | follower | read | work_item | member | — | Current readable work item and active eligible followers | retained | omitted | — |
@@ -126,7 +136,7 @@ HTTP credentials control entry to the handler. Domain policies control which obj
 
 ## HTTP entries
 
-Only entries marked `member-token (human or agent)` accept agent member tokens. Other `member-token` entries require a human. Agent reads still require normal resource permissions. Runtime and run credentials are reserved and have no HTTP entries.
+Only entries marked `member-token (human or agent)` accept agent member tokens. Other `member-token` entries require a human. Agent reads still require normal resource permissions. Runtime credentials are accepted only on the HTTPS runtime control routes. Run credentials are restricted to HTTPS POST on the matching run's questions endpoint.
 
 | Method | Path | Entry class | Allowed credentials | Installation scope alternatives |
 | --- | --- | --- | --- | --- |
@@ -142,6 +152,17 @@ Only entries marked `member-token (human or agent)` accept agent member tokens. 
 | DELETE | `/open/v1/account/session` | account-session | account-session | — |
 | GET | `/open/v1/account/session` | account-session | account-session | — |
 | POST | `/open/v1/account/session` | credential-exchange | password | — |
+| POST | `/open/v1/agent-runtime/v1/claim` | agent-runtime | agent-runtime | — |
+| POST | `/open/v1/agent-runtime/v1/heartbeat` | agent-runtime | agent-runtime | — |
+| GET | `/open/v1/agent-runtime/v1/projects/{projectId}/runs/{runId}/attempts/{attempt}` | agent-runtime | agent-runtime | — |
+| POST | `/open/v1/agent-runtime/v1/projects/{projectId}/runs/{runId}/attempts/{attempt}/activities` | agent-runtime | agent-runtime | — |
+| POST | `/open/v1/agent-runtime/v1/projects/{projectId}/runs/{runId}/attempts/{attempt}/finish` | agent-runtime | agent-runtime | — |
+| POST | `/open/v1/agent-runtime/v1/projects/{projectId}/runs/{runId}/attempts/{attempt}/heartbeat` | agent-runtime | agent-runtime | — |
+| POST | `/open/v1/agent-runtime/v1/projects/{projectId}/runs/{runId}/attempts/{attempt}/start` | agent-runtime | agent-runtime | — |
+| POST | `/open/v1/agent-runtime/v1/projects/{projectId}/runs/{runId}/attempts/{attempt}/stopped` | agent-runtime | agent-runtime | — |
+| POST | `/open/v1/agent-runtime/v1/projects/{projectId}/runs/{runId}/attempts/{attempt}/token:rotate` | agent-runtime | agent-runtime | — |
+| POST | `/open/v1/agent-runtime/v1/projects/{projectId}/runs/{runId}/attempts/{attempt}/usage` | agent-runtime | agent-runtime | — |
+| POST | `/open/v1/agent-runtime/v1/register` | agent-runtime | agent-runtime | — |
 | GET | `/open/v1/application-installations` | member-only | member-session, member-token | — |
 | POST | `/open/v1/application-installations` | member-only | member-session, member-token | — |
 | DELETE | `/open/v1/application-installations/{installationId}` | member-only | member-session, member-token | — |
@@ -235,6 +256,12 @@ Only entries marked `member-token (human or agent)` accept agent member tokens. 
 | GET | `/open/v1/projects/{projectId}/agent-runs` | member-only | member-session, member-token | — |
 | GET | `/open/v1/projects/{projectId}/agent-runs/{runId}` | member-only | member-session, member-token | — |
 | GET | `/open/v1/projects/{projectId}/agent-runs/{runId}/activities` | member-only | member-session, member-token | — |
+| POST | `/open/v1/projects/{projectId}/agent-runs/{runId}/attempts/{attempt}:confirm-stopped` | session-only | member-session | — |
+| POST | `/open/v1/projects/{projectId}/agent-runs/{runId}/questions` | agent-run | agent-run | — |
+| POST | `/open/v1/projects/{projectId}/agent-runs/{runId}/questions/{seq}:answer` | member-only | member-session, member-token | — |
+| POST | `/open/v1/projects/{projectId}/agent-runs/{runId}:cancel` | member-only | member-session, member-token | — |
+| POST | `/open/v1/projects/{projectId}/agent-runs/{runId}:resume` | member-only | member-session, member-token | — |
+| POST | `/open/v1/projects/{projectId}/agent-runs/{runId}:suspend` | member-only | member-session, member-token | — |
 | GET | `/open/v1/projects/{projectId}/automation-executors` | member-only | member-session, member-token (human or agent) | — |
 | GET | `/open/v1/projects/{projectId}/automation-rules` | member-only | member-session, member-token (human or agent) | — |
 | DELETE | `/open/v1/projects/{projectId}/automation-rules/{ruleId}` | member-only | member-session, member-token | — |
@@ -567,6 +594,7 @@ Only entries marked `member-token (human or agent)` accept agent member tokens. 
 | `ones create-platform-admin` | operator | Operator database write authority. Establishes a personal platform administrator. |
 | `ones create-tenant` | operator | Operator database write authority. Bootstraps the owner of an organization. |
 | `ones deliver-events` | worker | Runtime database role and signing key. Recheck webhook subscription and channel audience at delivery. |
+| `ones file-lifecycle` | operator | Database read access to upload lifetimes. Prints lifecycle rules for an operator to apply separately. |
 | `ones import-holidays` | operator | Operator database write authority and access to the supplied holiday calendar file. |
 | `ones inspect-event-pipeline` | operator | Database read access and Kafka metadata access. Contains internal delivery and projection diagnostics. |
 | `ones issue-password-setup` | operator | Operator database write authority. Issues a personal or managed account password setup credential. |
@@ -576,6 +604,7 @@ Only entries marked `member-token (human or agent)` accept agent member tokens. 
 | `ones relay-events` | worker | Runtime database role and Kafka produce authority over the configured internal topic. |
 | `ones run-automation` | worker | Runtime database role. Run event, deadline, recurring deadline, dwell, collection and metric digest work under current installation and publisher authority. |
 | `ones run-file-jobs` | worker | Runtime database role and private object storage. Process authorized multipart sessions, verify content hashes and reclaim unbound files under fenced leases. |
+| `ones run-media-jobs` | worker | Runtime database role, private storage and coordinator mTLS certificate. Process approved media recipes under fenced leases without direct runtime access. |
 | `ones run-workflow-jobs` | worker | Runtime database role. Reconcile cross-project plans, cross-space synchronization, workflow upgrades, type reuse, record imports and member node submissions from queue coordinates. |
 | `ones search-reindex` | operator | Runtime database role with search-document writes. Rebuild all sources or the named project. |
 | `ones seed-demo` | operator | Development database owner or equivalent write role. |
@@ -588,6 +617,7 @@ Only entries marked `member-token (human or agent)` accept agent member tokens. 
 
 | Worker | Trust boundary |
 | --- | --- |
+| `CleanupExpiredAgentRuns` | Retire expired runtime attempts and time out agent runs in bounded batches |
 | `CleanupExpiredMemberSessions` | Delete only expired member sessions using a bounded maintenance batch |
 | `CleanupExpiredRecordImports` | Release expired imports and remove expired preview payloads using a bounded maintenance batch |
 | `RunNextCrossProjectNodeStart` | Reconcile plan work against current cross-project scheduling authority |

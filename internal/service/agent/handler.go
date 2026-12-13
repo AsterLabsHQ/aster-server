@@ -16,15 +16,18 @@ import (
 
 // Caller contains the identity and origin verified by the server.
 type Caller struct {
-	Subject   authz.Subject
-	RequestID string
-	Origin    string
+	Subject      authz.Subject
+	RequestID    string
+	Origin       string
+	RuntimeEpoch int64
 }
 
 // Hooks apply the common transport and JSON validation rules to agent routes.
 type Hooks struct {
 	ReadJSON                 func(kratoshttp.Context, int64, func([]byte) error, any) bool
 	JSONBodyLimit            int64
+	ConfigBodyLimit          int64
+	RequestHasBody           func(*http.Request) bool
 	RecordBodyLimit          int64
 	ReadIdempotencyKey       func(kratoshttp.Context) (string, bool)
 	ValidateObjectProperties func([]byte, ...string) error
@@ -78,8 +81,14 @@ func (h *Handler) Routes() []Route {
 			},
 		}
 	}
-	return []Route{
+	routes := []Route{
 		h.startRunRoute(),
+		h.runAction(agentQuestionsPath, "ask", authz.CredentialAgentRun, "question"),
+		h.runAction(agentQuestionsPath+"/{seq}:answer", "answer", authz.MemberCredentials, "expectedRevision", "answer"),
+		h.runAction(agentRunPath+":cancel", "cancel", authz.MemberCredentials, "expectedRevision"),
+		h.runAction(agentRunPath+":suspend", "suspend", authz.MemberCredentials, "expectedRevision"),
+		h.runAction(agentRunPath+":resume", "resume", authz.MemberCredentials, "expectedRevision"),
+		h.runAction(agentRunPath+"/attempts/{attempt}:confirm-stopped", "confirm-stopped", authz.CredentialMemberSession, "expectedRevision", "reason"),
 		get(agentRunsPath, h.listRuns),
 		get(agentRunPath, func(ctx kratoshttp.Context, subject authz.Subject) (any, error) {
 			return h.repo.Run(ctx, subject, ctx.Vars().Get("projectId"), ctx.Vars().Get("runId"))
@@ -123,6 +132,7 @@ func (h *Handler) Routes() []Route {
 				return h.repo.SetLimits(ctx, cmd, input)
 			}),
 	}
+	return append(routes, h.runtimeRoutes()...)
 }
 
 func command[T, R any](h *Handler, method, path string, status int, returnsSecret bool, validateBody func([]byte) error,

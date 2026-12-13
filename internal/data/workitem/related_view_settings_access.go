@@ -70,7 +70,8 @@ func loadRelatedViewSettingsAuthority(ctx context.Context, anchor crossSpaceLink
 		return viewsmodel.RelatedViewSettingsContext{}, forbidden("related_view_settings_forbidden", "当前成员无权修改此关联视图的设置")
 	}
 	return viewsmodel.RelatedViewSettingsContext{
-		ViewID: view.definition.ID, FormID: view.formID, ConfigRevision: anchor.configRevision,
+		CurrentChoices: view.currentChoices,
+		ViewID:         view.definition.ID, FormID: view.formID, ConfigRevision: anchor.configRevision,
 		HasCollaboratorsPolicy: view.definition.Collaborators != nil, CanEdit: allowed,
 		ValidateOperations: func(ctx context.Context, operations viewsmodel.RecordRelatedViewOperations) error {
 			if !operations.Active() {

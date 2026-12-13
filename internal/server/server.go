@@ -34,6 +34,7 @@ import (
 	viewsbiz "github.com/AsterLabsHQ/aster-server/internal/biz/views"
 	workitembiz "github.com/AsterLabsHQ/aster-server/internal/biz/workitem"
 	"github.com/AsterLabsHQ/aster-server/internal/conf"
+	agentapi "github.com/AsterLabsHQ/aster-server/internal/service/agent"
 	automationapi "github.com/AsterLabsHQ/aster-server/internal/service/automation"
 	crossspaceapi "github.com/AsterLabsHQ/aster-server/internal/service/crossspace"
 	"github.com/AsterLabsHQ/aster-server/internal/service/httperr"
@@ -210,7 +211,7 @@ func Register(server *kratoshttp.Server, cfg Config) error {
 
 	root := server.Route("/", captureAccessLogRoute)
 	for _, binding := range authorizationHTTPBindings(svc) {
-		root.Handle(binding.entry.Method, binding.entry.Path, binding.handler)
+		root.Handle(binding.entry.Method, binding.entry.Path, restrictRunBearer(binding))
 	}
 	return nil
 }
@@ -231,7 +232,9 @@ func (s service) authorizeAuthenticated(
 			err = identityapi.ErrUnauthenticated
 		}
 		var authenticated authenticatedHTTPRequest
-		if err == nil {
+		if err == nil && (entry.Credentials == authz.CredentialAgentRuntime || agentapi.AllowsRunBearer(entry)) {
+			authenticated, err = s.authenticateAgent(ctx, ctx.Request(), site.TenantID, entry.Credentials)
+		} else if err == nil {
 			authenticated, err = s.authenticate(ctx, ctx.Request(), site.TenantID)
 		}
 		subject := authenticated.subject
@@ -240,6 +243,9 @@ func (s service) authorizeAuthenticated(
 		}
 		if errors.Is(err, identityapi.ErrUnauthenticated) {
 			ctx.Response().Header().Set("WWW-Authenticate", "Bearer")
+			if entry.Credentials == authz.CredentialAgentRuntime || agentapi.AllowsRunBearer(entry) {
+				return writeError(ctx, http.StatusUnauthorized, "unauthenticated", "a valid runtime credential is required")
+			}
 			return writeError(ctx, http.StatusUnauthorized, "unauthenticated", "a valid session or bearer credential is required")
 		}
 		if err != nil {
@@ -247,10 +253,13 @@ func (s service) authorizeAuthenticated(
 		}
 		authenticated.requestID = requestID
 		authenticated.origin = site.Origin
-		if subject.Kind() == authz.Installation {
+		switch subject.Kind() {
+		case authz.Installation:
 			captureAccessLogInstallation(ctx, subject.TenantID(), subject.ApplicationID(), subject.InstallationID())
-		} else {
+		case authz.Member:
 			captureAccessLogMember(ctx, subject.TenantID(), subject.MemberID())
+		case authz.Runtime:
+			captureAccessLogRuntime(ctx, subject.TenantID(), subject.RuntimeID())
 		}
 		allowed := entry.AllowsSubject(subject, authenticated.credential)
 		if !allowed && authenticated.credential == authz.CredentialInstallationToken {
@@ -295,6 +304,7 @@ type authenticatedHTTPRequest struct {
 	bearer       authz.InstallationBearer
 	credential   authz.CredentialSet
 	sessionToken string
+	runtimeEpoch int64
 	requestID    string
 }
 

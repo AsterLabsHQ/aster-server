@@ -52,6 +52,9 @@ func newContext[T any](tx *T, subject Subject, tenantID, targetID, permissionID 
 	if permission.contextTarget != target {
 		return Context[T]{}, fmt.Errorf("%w: wrong target for permission point %q", ErrInvalidContext, permissionID)
 	}
+	if subject.kind == AgentDelegated && (target != projectContextTarget || targetID != subject.projectID) {
+		return Context[T]{}, ErrSubjectNotAllowed
+	}
 	if permission.Subjects&subject.kind == 0 {
 		return Context[T]{}, ErrSubjectNotAllowed
 	}

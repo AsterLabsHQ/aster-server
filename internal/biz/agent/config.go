@@ -99,7 +99,7 @@ func SafeConfigText(value string) bool {
 		}) && !configCredential.MatchString(value) && !configCommand.MatchString(value)
 }
 
-func validConfigName(s string) bool {
+func ValidConfigName(s string) bool {
 	return configName.MatchString(s) && !configCredential.MatchString(s)
 }
 
@@ -128,7 +128,7 @@ func (in *ConfigInput) Normalize() (ConfigContent, []byte, error) {
 func (c ConfigContent) Digest() ([]byte, error) {
 	runtimeID, err := uuid.Parse(c.RuntimeID)
 	if err != nil || runtimeID.String() != c.RuntimeID || runtimeID == uuid.Nil ||
-		!validConfigName(c.Profile) || !validConfigName(c.Model) || !SafeConfigText(c.Instructions) {
+		!ValidConfigName(c.Profile) || !ValidConfigName(c.Model) || !SafeConfigText(c.Instructions) {
 		return nil, errs.Invalid("invalid_agent_config", "运行时、适配器、模型或指令无效")
 	}
 	if c.Skills == nil || c.MCP.Tools == nil {
@@ -137,7 +137,7 @@ func (c ConfigContent) Digest() ([]byte, error) {
 	for i, skill := range c.Skills {
 		sum := sha256.Sum256([]byte(skill.Markdown))
 		data, err := json.Marshal(skill)
-		if err != nil || len(data) > MaxSkillBytes || !validConfigName(skill.ID) || !validConfigName(skill.Version) ||
+		if err != nil || len(data) > MaxSkillBytes || !ValidConfigName(skill.ID) || !ValidConfigName(skill.Version) ||
 			i > 0 && c.Skills[i-1].ID >= skill.ID || !SafeConfigText(skill.Markdown) || skill.SHA256 != hex.EncodeToString(sum[:]) {
 			return nil, errs.Invalid("invalid_agent_config", "技能标识、版本、正文或摘要无效，技能不可重复或超过 64 KiB")
 		}

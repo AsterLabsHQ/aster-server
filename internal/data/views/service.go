@@ -97,6 +97,7 @@ type (
 	FixedViewMembershipInput              = viewsmodel.FixedViewMembershipInput
 	ViewRecycleBinEntry                   = viewsmodel.ViewRecycleBinEntry
 	ViewRecycleBinPage                    = viewsmodel.ViewRecycleBinPage
+	ColumnBindings                        = viewsmodel.ColumnBindings
 	PanoramaViewSource                    = viewsmodel.PanoramaViewSource
 	PanoramaViewColumnMapping             = viewsmodel.PanoramaViewColumnMapping
 	PanoramaViewColumn                    = viewsmodel.PanoramaViewColumn

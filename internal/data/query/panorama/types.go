@@ -13,6 +13,7 @@ import (
 
 // ViewOperations specifies mapped-column filtering, sorting, and grouping for a panorama view.
 type ViewOperations struct {
+	Bindings      viewsmodel.ColumnBindings        `json:"-"`
 	Filter        *panoramaquery.RecordQueryFilter `json:"filter,omitempty"`
 	SortColumnID  string                           `json:"sortColumnId,omitempty"`
 	SortDirection string                           `json:"sortDirection,omitempty"`
@@ -52,6 +53,7 @@ type ViewRecordRef struct {
 type viewRecordRef = ViewRecordRef
 
 type storedPanoramaViewSettings struct {
+	DefaultBindings             viewsmodel.ColumnBindings               `json:"defaultBindings,omitempty"`
 	Name                        string                                  `json:"name"`
 	SpaceID                     string                                  `json:"spaceId"`
 	Visibility                  string                                  `json:"visibility"`

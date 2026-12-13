@@ -124,7 +124,7 @@ func (snapshot recordPlanScheduleSnapshot) plan(ctx context.Context, input plann
 		return planRecordNodeContainment(ctx, snapshot.calendar, rows, snapshot.edges, rowID, snapshot.containment.Tasks)
 	}
 	if change := input.Change; change != nil {
-		if err := requireRecordPlanScheduleChangeOrigin(rows[change.RowID], snapshot.settings.Revision, *change); err != nil {
+		if err := requireRecordPlanScheduleChangeOrigin(rows[change.RowID], *change); err != nil {
 			return nil, err
 		}
 	}
@@ -217,12 +217,11 @@ func (snapshot recordPlanScheduleSnapshot) autoContainmentNodeIDs(changed map[st
 	return slices.Compact(ids)
 }
 
-func requireRecordPlanScheduleChangeOrigin(row planningbiz.RecordPlanRow, planRevision int64, change RecordPlanScheduleChange) error {
+func requireRecordPlanScheduleChangeOrigin(row planningbiz.RecordPlanRow, change RecordPlanScheduleChange) error {
 	if row.Kind == "task" && !row.CanEditTaskDependencies {
 		return recordActionForbidden()
 	}
-	if (change.ExpectedRecordRevision != nil && *change.ExpectedRecordRevision != row.RecordRevision) ||
-		(change.ExpectedPlanRevision != nil && *change.ExpectedPlanRevision != planRevision) {
+	if change.Schedule != nil && (!row.ScheduleRevision.Valid() || change.ExpectedScheduleRevision != row.ScheduleRevision) {
 		return conflict("stale_record_plan_schedule_draft", "工作项或计划表已更新，请重新读取后再预览排期")
 	}
 	return nil

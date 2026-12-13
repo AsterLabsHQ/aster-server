@@ -41,7 +41,8 @@ const memberNotificationColumns = `notification.id, notification.kind, COALESCE(
 	COALESCE(CASE WHEN record_import.notification_id IS NOT NULL THEN import_session.total_rows END,0),
 	COALESCE(CASE WHEN record_import.notification_id IS NOT NULL THEN import_session.created_rows END,0),
 	COALESCE(CASE WHEN record_import.notification_id IS NOT NULL THEN import_session.failed_rows END,0),
-	COALESCE(CASE WHEN record_import.notification_id IS NOT NULL THEN import_session.skipped_rows END,0)`
+	COALESCE(CASE WHEN record_import.notification_id IS NOT NULL THEN import_session.skipped_rows END,0),
+	COALESCE(agent.id::text,''), COALESCE(agent_notice.activity_seq,0)`
 
 const memberNotificationFrom = ` FROM member_notifications notification
 	LEFT JOIN member_space_access_notifications access
@@ -81,9 +82,15 @@ const memberNotificationFrom = ` FROM member_notifications notification
 	LEFT JOIN record_comments mentioned_comment
 		ON (mentioned_comment.tenant_id,mentioned_comment.project_id,mentioned_comment.record_id,mentioned_comment.id)=
 			(mention.tenant_id,mention.project_id,mention.record_id,mention.comment_id) AND mentioned_comment.deleted_at IS NULL
+	LEFT JOIN member_agent_notifications agent_notice
+		ON (agent_notice.tenant_id,agent_notice.notification_id,agent_notice.recipient_member_id,agent_notice.kind)=
+			(notification.tenant_id,notification.id,notification.recipient_member_id,notification.kind)
+	LEFT JOIN agent_runs agent
+		ON (agent.tenant_id,agent.project_id,agent.id,agent.triggered_by)=
+			(agent_notice.tenant_id,agent_notice.project_id,agent_notice.run_id,agent_notice.recipient_member_id)
 	LEFT JOIN records r
-		ON (r.tenant_id,r.project_id,r.id)=(notification.tenant_id,COALESCE(run.project_id,followed.project_id,mention.project_id,review_issue.project_id),
-			COALESCE(run.source_record_id,followed.record_id,mention.record_id,review_issue.issue_record_id))
+		ON (r.tenant_id,r.project_id,r.id)=(notification.tenant_id,COALESCE(run.project_id,followed.project_id,mention.project_id,review_issue.project_id,agent.project_id),
+			COALESCE(run.source_record_id,followed.record_id,mention.record_id,review_issue.issue_record_id,agent.record_id))
 	LEFT JOIN active_projects notification_project
 		ON (notification_project.tenant_id,notification_project.id)=(notification.tenant_id,COALESCE(r.project_id,digest.project_id,record_import.project_id))
 	LEFT JOIN project_members recipient
@@ -109,6 +116,10 @@ const memberNotificationVisibilityStart = `(notification.tenant_id,notification.
 			OR (notification.kind='record_import_completed' AND record_import.notification_id IS NOT NULL AND import_session.id IS NOT NULL)
 			OR (((notification.kind='automation_work_item' AND run.status='succeeded' AND r.archived_at IS NULL)
 				OR notification.kind='followed_work_item'
+				OR (agent.id IS NOT NULL AND EXISTS (
+					SELECT FROM tenant_members m JOIN users u ON u.id=m.user_id
+					WHERE (m.tenant_id,m.id)=(agent.tenant_id,agent.triggered_by)
+						AND m.kind='human' AND m.status='active' AND u.status='active'))
 				OR (notification.kind='comment_mention' AND mentioned_comment.id IS NOT NULL)
 				OR (notification.kind='review_issue' AND review_issue.notification_id IS NOT NULL))
 				AND `
@@ -126,7 +137,8 @@ func scanMemberNotification(row platformdb.RowScanner) (notificationbiz.MemberNo
 	err := row.Scan(&item.ID, &item.Kind, &item.SpaceID, &item.RequestID, &item.Status, &item.ProjectID,
 		&item.RecordID, &item.EventType, &item.Actionable, &item.CreatedAt, &item.LatestAt, &item.MergeCount, &readAt,
 		&commentID, &recordTitle, &archived, &digestTitle,
-		&item.ImportID, &importFileName, &importTotal, &importCreated, &importFailed, &importSkipped)
+		&item.ImportID, &importFileName, &importTotal, &importCreated, &importFailed, &importSkipped,
+		&item.RunID, &item.ActivitySeq)
 	if err == nil {
 		item.CreatedAt = item.CreatedAt.UTC()
 		item.LatestAt = item.LatestAt.UTC()
@@ -149,6 +161,14 @@ func scanMemberNotification(row platformdb.RowScanner) (notificationbiz.MemberNo
 		}
 		if item.Kind == notificationmodel.NodeConsentRevokedKind {
 			item.Content = &notificationbiz.NotificationContent{Title: nodeConsentRevokedTitle}
+		}
+		switch item.Kind {
+		case notificationmodel.AgentQuestionKind:
+			item.Content = &notificationbiz.NotificationContent{Title: "智能体有问题需要你回复"}
+		case notificationmodel.AgentCompletedKind:
+			item.Content = &notificationbiz.NotificationContent{Title: "智能体执行完成"}
+		case notificationmodel.AgentFailedKind:
+			item.Content = &notificationbiz.NotificationContent{Title: "智能体执行失败"}
 		}
 	}
 	return item, err
@@ -378,7 +398,7 @@ func lockMemberNotificationWrite(ctx context.Context, authorization authz.Contex
 			JOIN entity_types kind ON (kind.tenant_id,kind.project_id,kind.id)=(r.tenant_id,r.project_id,r.type_id)
 			JOIN projects project ON (project.tenant_id,project.id)=(r.tenant_id,r.project_id)
 			WHERE (notification.tenant_id,notification.recipient_member_id)=($1,$2)
-				AND notification.kind IN ('automation_work_item','followed_work_item','comment_mention','review_issue') AND `+memberNotificationWriteSelection+`
+				AND (agent.id IS NOT NULL OR notification.kind IN ('automation_work_item','followed_work_item','comment_mention','review_issue')) AND `+memberNotificationWriteSelection+`
 				AND r.project_id=ANY($4::text[]) AND recipient.role<>'admin'
 				AND (g.space_id IS NULL OR g.space_id=project.space_id)
 				AND g.id=ANY(kind.read_group_ids || `+authzsql.RecordAudienceGroupIDsSQL+`))

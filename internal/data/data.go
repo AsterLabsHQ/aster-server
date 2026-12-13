@@ -44,7 +44,7 @@ var ProviderSet = wire.NewSet(
 	NewPlanningRepo, NewWorkItemRepo, NewNotificationIntentReader,
 	NewImportRepo, NewReviewRepo, NewAutomationRepo, NewViewsRepo,
 	NewWebhookKey, NewChannelConfig, NewNotificationRepo,
-	NewHolidayImporter, agent.NewService, openplatform.NewService,
+	NewHolidayImporter, NewAgentService, NewFileLimits, openplatform.NewService,
 	search.NewService, webhook.NewClient, nodecomplete.New,
 	QuerySet,
 
@@ -71,4 +71,5 @@ var ProviderSet = wire.NewSet(
 	wire.Bind(new(workflow.ImportExport), new(*importexport.Service)),
 	wire.Bind(new(workflow.NodeCompletion), new(*nodecomplete.Service)),
 	wire.Bind(new(workflow.Identity), new(*identity.Service)),
+	wire.Bind(new(workflow.Agent), new(*agent.Service)),
 )

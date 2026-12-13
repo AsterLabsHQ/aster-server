@@ -8,6 +8,8 @@ import (
 	"os/signal"
 	"syscall"
 
+	"github.com/AsterLabsHQ/aster-server/internal/data/files"
+
 	"github.com/go-kratos/kratos/v3/log"
 	"github.com/google/wire"
 
@@ -55,7 +57,7 @@ func (r *Runner) run(args []string) (runErr error) {
 
 	processContext := context.Background()
 	switch command {
-	case "run-workflow-jobs", "run-file-jobs", "deliver-events", "run-automation", "relay-events", "project-events", "rebuild-event-projection", "inspect-event-pipeline", "migrate", "search-reindex", "bench-seed", "bench-run", "bench-write", "bench-fast":
+	case "run-workflow-jobs", "run-file-jobs", "run-media-jobs", "deliver-events", "run-automation", "relay-events", "project-events", "rebuild-event-projection", "inspect-event-pipeline", "migrate", "search-reindex", "bench-seed", "bench-run", "bench-write", "bench-fast":
 		var stop context.CancelFunc
 		processContext, stop = signal.NotifyContext(processContext, os.Interrupt, syscall.SIGTERM)
 		defer stop()
@@ -120,7 +122,10 @@ func (r *Runner) execute(processContext context.Context, cmd invocation, cfg con
 			return err
 		}
 	}
-	fileClient, err := wireFileClient(ctx, cfg.FileStore)
+	if command == "file-lifecycle" {
+		return files.WriteLifecycle(ctx, db, cfg.FileUploadTTL, os.Stdout)
+	}
+	fileClient, err := wireFileClient(ctx, cfg)
 	if err != nil {
 		return processFailure{operation: "configure_filestore", cause: err}
 	}
@@ -135,6 +140,12 @@ func (r *Runner) execute(processContext context.Context, cmd invocation, cfg con
 		worker.RunQueues(processContext, cfg.Worker, queues...)
 	case "run-automation":
 		worker.RunAutomation(processContext, wireAutomation(cfg, resources, fileClient.Store), cfg.Worker)
+	case "run-media-jobs":
+		queues, err := wireMediaQueues(cfg, resources, fileClient)
+		if err != nil {
+			return err
+		}
+		worker.RunQueues(processContext, cfg.Worker, queues...)
 	case "run-file-jobs":
 		if fileClient.Store == nil {
 			return errors.New("run-file-jobs requires ONES_FILESTORE_DRIVER=s3")

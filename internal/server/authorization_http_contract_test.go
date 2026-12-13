@@ -172,6 +172,10 @@ func documentedHTTPAuthorization(t *testing.T, operation openAPIHTTPAuthorizatio
 			switch scheme {
 			case "bearerAuth":
 				credentials |= authz.CredentialMemberToken
+			case "agentRuntimeAuth":
+				credentials |= authz.CredentialAgentRuntime
+			case "agentRunAuth":
+				credentials |= authz.CredentialAgentRun
 			case "memberSessionCookie":
 				credentials |= authz.CredentialMemberSession
 			case "applicationClientSecret":

@@ -255,7 +255,7 @@ func (hooks Hooks) validatePanoramaViewJSON(raw []byte, create bool) error {
 	if create {
 		properties = append(properties, "spaceId", "visibility", "scope", "access", "records")
 	} else {
-		properties = append(properties, "revision")
+		properties = append(properties, "revision", "rebindFields")
 	}
 	if err := hooks.ValidateObjectProperties(raw, properties...); err != nil {
 		return err

@@ -77,6 +77,7 @@ func RetireTx(ctx context.Context, tx *sql.Tx, tenant, project, id string) error
 	}
 	var key string
 	err := tx.QueryRowContext(ctx, `UPDATE file_uploads SET state='discarding', revision=revision+1,
+ cleanup_derived_bytes=derived_bytes,derived_bytes=0,
  delete_after=clock_timestamp()+make_interval(secs=>$4)
  WHERE tenant_id=$1 AND project_id=$2 AND id=$3 AND state='committed' RETURNING object_key`,
 		tenant, project, id, (filestore.DownloadTTL + time.Minute).Seconds()).Scan(&key)

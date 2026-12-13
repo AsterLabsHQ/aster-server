@@ -43,7 +43,7 @@ func TestWireCommandGraphs(t *testing.T) {
 	if resources.Tx.DB() != resources.DB || resources.Events == nil || resources.DB.Stats().MaxOpenConnections != 3 {
 		t.Fatal("expected one configured database pool shared with the transaction manager")
 	}
-	client, err := wireFileClient(t.Context(), cfg.FileStore)
+	client, err := wireFileClient(t.Context(), cfg)
 	if err != nil || client.Store != nil {
 		t.Fatalf("unconfigured file client: store=%T err=%v", client.Store, err)
 	}

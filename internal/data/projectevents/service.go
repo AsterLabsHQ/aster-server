@@ -21,11 +21,12 @@ import (
 )
 
 type Service struct {
+	agents        *agent.Service
 	notifications notificationtx.Writer
 }
 
 func New(notifications notificationtx.Writer) *Service {
-	return &Service{notifications: notifications}
+	return &Service{notifications: notifications, agents: agent.NewService(nil).WithNotifications(notifications)}
 }
 
 // AppendProjectEvent records an event with the authority already verified by the command.
@@ -60,7 +61,7 @@ func (s *Service) AppendProjectEventWithChanges(ctx context.Context, tx *sql.Tx,
 	}
 	// Even an indirect addition can end the existing agent's sole assignment.
 	if len(change.Added)+len(change.Removed) > 0 || change.Deleted || event.Type == eventmodel.RecordAssigneesChangedEvent {
-		if err := agent.ApplyWorkItemEventTx(ctx, tx, change); err != nil {
+		if err := s.agents.ApplyWorkItemEventTx(ctx, tx, change); err != nil {
 			return err
 		}
 	}

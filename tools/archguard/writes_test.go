@@ -651,14 +651,17 @@ func illegalOpaque(ctx context.Context, tx *sql.Tx, dynamic string) *sql.Row {
 
 func TestAgentSchemaOnlyAllowsRegisteredAdditions(t *testing.T) {
 	table := archmap.SQLTable{Name: "agent_configs", Owner: "agent"}
+	inbox := archmap.SQLTable{Name: "member_agent_notifications", Owner: "notification"}
 	key := archmap.SQLForeignKey{Table: table.Name, Owner: table.Owner, Referenced: "tenant_members"}
 	var inv archmap.SQLInventory
-	add := activeSchemaRegister{AddedTables: []archmap.SQLTable{table}, AddedForeignKeys: []archmap.SQLForeignKey{key}}
+	add := activeSchemaRegister{AddedTables: []archmap.SQLTable{table, inbox}, AddedForeignKeys: []archmap.SQLForeignKey{key}}
 	if err := applyStorageSchemaDelta(&inv, add); err != nil {
 		t.Fatal(err)
 	}
 	for name, delta := range map[string]activeSchemaRegister{
-		"retire table": {RemovedTables: inv.Tables},
+		"retire table": {RemovedTables: []archmap.SQLTable{table}},
+		"retire inbox": {RemovedTables: []archmap.SQLTable{inbox}},
+		"other inbox":  {AddedTables: []archmap.SQLTable{{Name: "other", Owner: "notification"}}},
 		"retire key":   {RemovedForeignKeys: inv.ForeignKeys},
 		"wrong table":  {AddedTables: []archmap.SQLTable{{Name: "file_objects", Owner: "agent"}}},
 		"wrong key":    {AddedForeignKeys: []archmap.SQLForeignKey{{Table: "file_objects", Owner: "agent"}}},

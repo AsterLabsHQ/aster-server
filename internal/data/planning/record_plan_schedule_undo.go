@@ -17,6 +17,12 @@ import (
 	planningtx "github.com/AsterLabsHQ/aster-server/internal/data/tx/planning"
 )
 
+// Preserve internal counters in the persisted receipt, never in public responses.
+type recordPlanScheduleUndoResult struct {
+	planningbiz.RecordPlanScheduleApplyResult
+	RootRevision int64 `json:"recordRevision"`
+}
+
 func (change recordPlanScheduleAppliedChange) undoItem(row planningbiz.RecordPlanRow) RecordPlanScheduleItem {
 	start, finish, estimate := change.Before.Columns()
 	item := RecordPlanScheduleItem{
@@ -174,7 +180,7 @@ func (s *Service) UndoRecordPlanSchedule(ctx context.Context, actor planningbiz.
 			return err
 		}
 		result = undone.RecordPlanScheduleApplyResult
-		body, err := json.Marshal(result)
+		body, err := json.Marshal(recordPlanScheduleUndoResult{result, result.RecordRevision})
 		if err != nil {
 			return err
 		}
@@ -223,13 +229,15 @@ func loadRecordPlanScheduleApplication(ctx context.Context, access planAccess, r
 	if err := json.Unmarshal(body, &receipt); err != nil {
 		return receipt, nil, err
 	}
-	var replay *planningbiz.RecordPlanScheduleApplyResult
-	if len(result) > 0 {
-		if err := json.Unmarshal(result, &replay); err != nil {
-			return receipt, nil, err
-		}
+	if len(result) == 0 {
+		return receipt, nil, nil
 	}
-	return receipt, replay, nil
+	var replay recordPlanScheduleUndoResult
+	if err := json.Unmarshal(result, &replay); err != nil {
+		return receipt, nil, err
+	}
+	replay.RecordRevision = replay.RootRevision
+	return receipt, &replay.RecordPlanScheduleApplyResult, nil
 }
 
 func (snapshot recordPlanScheduleSnapshot) undoItems(configRevision int64, receipt recordPlanScheduleApplicationReceipt, rows map[string]planningbiz.RecordPlanRow) ([]RecordPlanScheduleItem, error) {

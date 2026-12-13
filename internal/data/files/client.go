@@ -176,8 +176,10 @@ func (c Client) Create(ctx context.Context, input filesbiz.CreateInput, key stri
 		objectKey := "files/" + encode([]byte(c.Tenant)) + "/" + encode([]byte(c.Project)) + "/source/" + u.ID
 		return tx.QueryRowContext(ctx, `INSERT INTO file_uploads
  (tenant_id,project_id,id,member_id,installation_id,authorization_id,idempotency_key,original_name,object_key,size_bytes,sha256,part_bytes,state,expires_at)
- VALUES($1,$2,$3,NULLIF($4,''),NULLIF($5,''),NULLIF($6::bigint,0),$7,$8,$9,$10,decode($11,'hex'),$12,'opening',now()+interval '24 hours') RETURNING expires_at`,
-			c.Tenant, c.Project, u.ID, c.Member, c.Installation, grant, key, u.FileName, objectKey, u.SizeBytes, u.SHA256, u.PartBytes).Scan(&u.ExpiresAt)
+ VALUES($1,$2,$3,NULLIF($4,''),NULLIF($5,''),NULLIF($6::bigint,0),$7,$8,$9,$10,decode($11,'hex'),$12,'opening',
+ now()+$13::bigint*interval '1 microsecond') RETURNING expires_at`,
+			c.Tenant, c.Project, u.ID, c.Member, c.Installation, grant, key, u.FileName, objectKey, u.SizeBytes, u.SHA256, u.PartBytes,
+			c.Limits.Defaults().UploadTTL.Microseconds()).Scan(&u.ExpiresAt)
 	})
 	return u, err
 }

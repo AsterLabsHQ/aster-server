@@ -172,10 +172,11 @@ type metricBoardChartSettings struct {
 }
 
 type panoramaMetricSourcePublication struct {
-	Sort              string                  `json:"sort"`
-	Scope             string                  `json:"scope,omitempty"`
-	Sources           []PanoramaViewSource    `json:"sources"`
-	Columns           []PanoramaViewColumn    `json:"columns,omitempty"`
-	ColumnKinds       map[string]string       `json:"columnKinds,omitempty"`
-	DefaultOperations *PanoramaViewOperations `json:"defaultOperations,omitempty"`
+	DefaultBindings   viewsmodel.ColumnBindings `json:"defaultBindings,omitempty"`
+	Sort              string                    `json:"sort"`
+	Scope             string                    `json:"scope,omitempty"`
+	Sources           []PanoramaViewSource      `json:"sources"`
+	Columns           []PanoramaViewColumn      `json:"columns,omitempty"`
+	ColumnKinds       map[string]string         `json:"columnKinds,omitempty"`
+	DefaultOperations *PanoramaViewOperations   `json:"defaultOperations,omitempty"`
 }

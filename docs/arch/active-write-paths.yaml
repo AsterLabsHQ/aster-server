@@ -14,7 +14,7 @@
 version: 1
 baseline: 0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5
 active_schema:
-  sql_sha256: 24ecbdad047223cc57b3b5d2d48ce373f5801ef2727903c43fa343c9270f7a74
+  sql_sha256: 0e77fc3df25b828cb2f545e1fbf64e303bf829ad1dc9bad7b7fbe45c8a97e9a3
   removed_tables:
     - name: project_attachments
       owner: workitem
@@ -62,13 +62,21 @@ active_schema:
       owner: platform
     - name: file_objects
       owner: platform
+    - name: media_runs
+      owner: platform
+    - name: media_staging
+      owner: platform
     - name: record_file_bindings
       owner: workitem
+    - name: agent_attempts
+      owner: agent
     - name: agent_audits
       owner: agent
     - name: agent_configs
       owner: agent
     - name: agent_limits
+      owner: agent
+    - name: agent_questions
       owner: agent
     - name: agent_receipts
       owner: agent
@@ -78,8 +86,12 @@ active_schema:
       owner: agent
     - name: agent_runtimes
       owner: agent
+    - name: agent_usage
+      owner: agent
     - name: agents
       owner: agent
+    - name: member_agent_notifications
+      owner: notification
     - name: background_job_leases
       owner: platform
     - name: job_delivery_scopes
@@ -125,6 +137,14 @@ active_schema:
       referenced_columns: [tenant_id, project_id, id]
       on_delete: no action
       on_update: no action
+    - table: media_runs
+      owner: platform
+      columns: [tenant_id, project_id, file_id]
+      references: file_objects
+      referenced_owner: platform
+      referenced_columns: [tenant_id, project_id, id]
+      on_delete: no action
+      on_update: no action
     - table: record_file_bindings
       owner: workitem
       columns: [tenant_id, project_id, record_id]
@@ -139,6 +159,22 @@ active_schema:
       references: file_objects
       referenced_owner: platform
       referenced_columns: [tenant_id, project_id, id, use_kind]
+      on_delete: no action
+      on_update: no action
+    - table: agent_attempts
+      owner: agent
+      columns: [tenant_id, project_id, run_id, result_seq]
+      references: agent_run_activities
+      referenced_owner: agent
+      referenced_columns: [tenant_id, project_id, run_id, seq]
+      on_delete: no action
+      on_update: no action
+    - table: agent_attempts
+      owner: agent
+      columns: [tenant_id, project_id, run_id, runtime_id]
+      references: agent_runs
+      referenced_owner: agent
+      referenced_columns: [tenant_id, project_id, id, runtime_id]
       on_delete: no action
       on_update: no action
     - table: agent_audits
@@ -187,6 +223,30 @@ active_schema:
       references: tenants
       referenced_owner: identity
       referenced_columns: [id]
+      on_delete: no action
+      on_update: no action
+    - table: agent_questions
+      owner: agent
+      columns: [tenant_id, answered_by]
+      references: tenant_members
+      referenced_owner: identity
+      referenced_columns: [tenant_id, id]
+      on_delete: no action
+      on_update: no action
+    - table: agent_questions
+      owner: agent
+      columns: [tenant_id, project_id, run_id, answer_seq]
+      references: agent_run_activities
+      referenced_owner: agent
+      referenced_columns: [tenant_id, project_id, run_id, seq]
+      on_delete: no action
+      on_update: no action
+    - table: agent_questions
+      owner: agent
+      columns: [tenant_id, project_id, run_id, question_seq]
+      references: agent_run_activities
+      referenced_owner: agent
+      referenced_columns: [tenant_id, project_id, run_id, seq]
       on_delete: no action
       on_update: no action
     - table: agent_receipts
@@ -245,12 +305,36 @@ active_schema:
       referenced_columns: [id]
       on_delete: no action
       on_update: no action
+    - table: agent_usage
+      owner: agent
+      columns: [tenant_id, project_id, run_id, attempt]
+      references: agent_attempts
+      referenced_owner: agent
+      referenced_columns: [tenant_id, project_id, run_id, attempt]
+      on_delete: no action
+      on_update: no action
     - table: agents
       owner: agent
       columns: [tenant_id, agent_id, current_version]
       references: agent_configs
       referenced_owner: agent
       referenced_columns: [tenant_id, agent_id, version]
+      on_delete: no action
+      on_update: no action
+    - table: member_agent_notifications
+      owner: notification
+      columns: [tenant_id, notification_id, recipient_member_id, kind]
+      references: member_notifications
+      referenced_owner: notification
+      referenced_columns: [tenant_id, id, recipient_member_id, kind]
+      on_delete: no action
+      on_update: no action
+    - table: member_agent_notifications
+      owner: notification
+      columns: [tenant_id, project_id, run_id, activity_seq]
+      references: agent_run_activities
+      referenced_owner: agent
+      referenced_columns: [tenant_id, project_id, run_id, seq]
       on_delete: no action
       on_update: no action
     - table: background_job_leases

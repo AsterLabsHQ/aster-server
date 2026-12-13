@@ -22,6 +22,11 @@ func TestPanoramaViewHTTPValidation(t *testing.T) {
 		method, path, body, code string
 	}{
 		{http.MethodPost, views, `{"sources":[null]}`, "invalid_json"},
+		{http.MethodPost, views, `{"rebindFields":true}`, "invalid_json"},
+		{http.MethodPost, views, `{"defaultOperations":{"bindings":{}}}`, "invalid_json"},
+		{http.MethodPut, views + "/panorama", `{"revision":"` + testPanoramaSettingsToken + `","defaultBindings":{}}`, "invalid_json"},
+		{http.MethodPut, views + "/panorama", `{"revision":"` + testPanoramaSettingsToken + `","columns":[{"id":"c","unavailable":false}]}`, "invalid_json"},
+		{http.MethodPut, views + "/panorama", `{"revision":"` + testPanoramaSettingsToken + `","sources":[{"projectId":"p","typeId":"t","unavailable":true}]}`, "invalid_json"},
 		{http.MethodPost, views, `{"sources":[{"projectId":"p","typeId":"t","filter":{"all":[{"fieldId":"a","fieldId":"b","operator":"is_set"}]}}]}`, "invalid_json"},
 		{http.MethodPost, views, `{"sources":[{"projectId":"p","typeId":"t","filter":{"all":[]}}]}`, "invalid_json"},
 		{http.MethodPost, views, `{"columns":[{"id":"c","name":"Title","mappings":[{"projectId":"p","typeId":"t","fieldID":"a"}]}]}`, "invalid_json"},
@@ -119,6 +124,9 @@ func TestPanoramaViewDefaultOperationsInput(t *testing.T) {
 		check      func(viewsmodel.PanoramaViewEditInput) bool
 	}{
 		{"omit", `{"revision":"` + testPanoramaSettingsToken + `"}`, func(input viewsmodel.PanoramaViewEditInput) bool { return input.DefaultOperations == nil }},
+		{"rebind", `{"revision":"` + testPanoramaSettingsToken + `","rebindFields":true,"defaultOperations":{"sortColumnId":"effort"}}`, func(input viewsmodel.PanoramaViewEditInput) bool {
+			return input.RebindFields && input.DefaultOperations != nil && input.DefaultOperations.SortColumnID == "effort"
+		}},
 		{"clear", `{"revision":"` + testPanoramaSettingsToken + `","defaultOperations":{}}`, func(input viewsmodel.PanoramaViewEditInput) bool {
 			return input.DefaultOperations != nil && input.DefaultOperations.Filter == nil && input.DefaultOperations.GroupColumnID == ""
 		}},

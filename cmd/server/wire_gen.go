@@ -14,7 +14,6 @@ import (
 	"github.com/AsterLabsHQ/aster-server/internal/biz/workitem"
 	"github.com/AsterLabsHQ/aster-server/internal/conf"
 	"github.com/AsterLabsHQ/aster-server/internal/data"
-	"github.com/AsterLabsHQ/aster-server/internal/data/agent"
 	"github.com/AsterLabsHQ/aster-server/internal/data/filestore"
 	"github.com/AsterLabsHQ/aster-server/internal/data/nodecomplete"
 	"github.com/AsterLabsHQ/aster-server/internal/data/openplatform"
@@ -58,9 +57,10 @@ func wireApp(cfg conf.Config, resources *data.Resources, store filestore.Store, 
 	identityService := data.NewIdentityRepo(txManager, projectMemberWorkItemCleanup)
 	db := resources.DB
 	v3 := data.NewMemberTokenHumanCheck(db)
-	agentService := agent.NewService(txManager)
+	agentService := data.NewAgentService(txManager)
 	notificationIntentReader := data.NewNotificationIntentReader()
-	workitemService := data.NewWorkItemRepo(txManager, hooks, creationUsecase, notificationIntentReader, cfg, store)
+	limits := data.NewFileLimits(cfg)
+	workitemService := data.NewWorkItemRepo(txManager, hooks, creationUsecase, notificationIntentReader, limits, store)
 	definitionService := data.NewDefinitionRepo(txManager, identityService, hooks, workitemService, projectMemberWorkItemCleanup)
 	planningService := data.NewPlanningRepo(txManager, hooks, identityService, workitemService, cfg)
 	importexportService := data.NewImportRepo(txManager, workitemService, planningService, hooks)
@@ -118,6 +118,7 @@ func wireApp(cfg conf.Config, resources *data.Resources, store filestore.Store, 
 	workerConfig := cfg.Worker
 	nodecompleteService := nodecomplete.New(txManager, workitemService)
 	workers := workflow.Workers{
+		Agent:          agentService,
 		Planning:       planningService,
 		CrossSpace:     service,
 		Definition:     definitionService,

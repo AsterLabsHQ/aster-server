@@ -27,8 +27,12 @@ func wireResources(cfg conf.DatabaseConfig) (*data.Resources, func(), error) {
 	panic(wire.Build(data.ResourceSet))
 }
 
-func wireFileClient(ctx context.Context, cfg conf.FileStoreConfig) (files.Client, error) {
+func wireFileClient(ctx context.Context, cfg conf.Config) (files.Client, error) {
 	panic(wire.Build(data.FileSet))
+}
+
+func wireMediaQueues(cfg conf.Config, resources *data.Resources, client files.Client) ([]jobrunner.Queue, error) {
+	panic(wire.Build(data.MediaSet))
 }
 
 func wireWorkflowJobs(cfg conf.Config, resources *data.Resources, store filestore.Store) worker.WorkflowRunner {

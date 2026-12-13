@@ -65,14 +65,13 @@ type RecordPlanDraftEstimate struct {
 
 // RecordPlanScheduleChange carries a single-activity requested date or duration change.
 type RecordPlanScheduleChange struct {
-	RowID                  string                     `json:"rowId"`
-	Date                   string                     `json:"date,omitempty"`
-	Workdays               *int                       `json:"workdays,omitempty"`
-	PlannedDuration        *RecordPlanPlannedDuration `json:"plannedDuration,omitempty"`
-	KeepRowIDs             []string                   `json:"keepRowIds,omitempty"`
-	Schedule               *Schedule                  `json:"schedule,omitempty"`
-	ExpectedRecordRevision *int64                     `json:"expectedRecordRevision,omitempty"`
-	ExpectedPlanRevision   *int64                     `json:"expectedPlanRevision,omitempty"`
+	RowID                    string                     `json:"rowId"`
+	Date                     string                     `json:"date,omitempty"`
+	Workdays                 *int                       `json:"workdays,omitempty"`
+	PlannedDuration          *RecordPlanPlannedDuration `json:"plannedDuration,omitempty"`
+	KeepRowIDs               []string                   `json:"keepRowIds,omitempty"`
+	Schedule                 *Schedule                  `json:"schedule,omitempty"`
+	ExpectedScheduleRevision ScheduleRevision           `json:"expectedScheduleRevision,omitempty"`
 }
 
 // RecordPlanScheduleDuration sets an explicit workday duration for one row.
@@ -116,7 +115,7 @@ type RecordPlanSchedulePreview struct {
 	PreviewHash      string                   `json:"previewHash"`
 	Items            []RecordPlanScheduleItem `json:"items"`
 	CalendarRevision int64                    `json:"calendarRevision"`
-	RecordRevision   int64                    `json:"recordRevision"`
+	RecordRevision   int64                    `json:"-"`
 	PlanRevision     int64                    `json:"planRevision"`
 }
 
@@ -124,7 +123,7 @@ type RecordPlanSchedulePreview struct {
 type RecordPlanScheduleApplyResult struct {
 	ApplicationID    string `json:"applicationId,omitempty"`
 	CalendarRevision int64  `json:"calendarRevision"`
-	RecordRevision   int64  `json:"recordRevision"`
+	RecordRevision   int64  `json:"-"`
 	PlanRevision     int64  `json:"planRevision"`
 	ChangedCount     int    `json:"changedCount"`
 }

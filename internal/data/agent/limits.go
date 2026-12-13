@@ -45,7 +45,7 @@ func (s *Service) SetLimits(ctx context.Context, cmd agentbiz.Command, input age
 		} else if err != nil {
 			return agentbiz.Result{}, err
 		}
-		return out, nil
+		return out, shortenDeadlines(ctx, tx, tenantID, "", input.MaxSeconds)
 	})
 	return result, err
 }

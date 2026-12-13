@@ -25,6 +25,12 @@ tags:
   - name: Member Identity
   - name: Agent Administration
   - name: Agent Runs
+  - name: Agent Runtime
+    description: |
+      Use HTTPS on the organization Host with one runtime credential (D) and no cookies.
+      The server determines the credential epoch. No query parameters are accepted.
+      POST bodies are strict JSON objects up to 64 KiB. Responses use Cache-Control no-store.
+      Neither D nor a run credential (R) authorizes a member operation.
   - name: Applications
   - name: Events
   - name: Spaces
@@ -965,6 +971,450 @@ paths:
         '404': { $ref: '#/components/responses/Error' }
         '409': { $ref: '#/components/responses/Error' }
         default: { $ref: '#/components/responses/Error' }
+  /open/v1/agent-runtime/v1/register:
+    post:
+      operationId: registerAgentRuntime
+      tags: [Agent Runtime]
+      security: [{ agentRuntimeAuth: [] }]
+      description: Bind one instance to the current credential epoch with protocol version 1. Only advertised capabilities compatible with the published configuration can receive work. Rotate D before changing machines.
+      parameters:
+        - $ref: '#/components/parameters/RuntimeInstanceId'
+        - $ref: '#/components/parameters/RuntimeOperationKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RuntimeRegistrationInput' }
+      responses:
+        '200':
+          description: Registration and heartbeat and lease intervals.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RuntimeRegistration' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /open/v1/agent-runtime/v1/heartbeat:
+    post:
+      operationId: heartbeatAgentRuntime
+      tags: [Agent Runtime]
+      security: [{ agentRuntimeAuth: [] }]
+      description: Report held attempts. The last 16 keys per instance and credential epoch are deduplicated. Retries return current stop instructions without refreshing machine liveness. The report cannot acquire, recover or renew a lease. Stop each listed attempt immediately.
+      parameters:
+        - $ref: '#/components/parameters/RuntimeInstanceId'
+        - $ref: '#/components/parameters/RuntimeOperationKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RuntimeHeartbeatInput' }
+      responses:
+        '200':
+          description: Attempts that this instance must stop.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RuntimeHeartbeat' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /open/v1/agent-runtime/v1/claim:
+    post:
+      operationId: claimAgentRun
+      tags: [Agent Runtime]
+      security: [{ agentRuntimeAuth: [] }]
+      description: Use a fresh UUID for each poll as both claimKey and Idempotency-Key. A successful retry only returns the same live claim. An expired claim returns 409 stale_claim. Verify skill digests before starting.
+      parameters:
+        - $ref: '#/components/parameters/RuntimeInstanceId'
+        - $ref: '#/components/parameters/RuntimeOperationKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RuntimeClaimInput' }
+      responses:
+        '200':
+          description: Preparation data for one claimed attempt. No run token or instructions.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RuntimeClaim' }
+        '204':
+          description: No eligible work or organization or agent capacity exhausted. Poll again with a new key after the indicated delay.
+          headers:
+            X-Request-ID: { $ref: '#/components/headers/RequestId' }
+            Date: { schema: { type: string }, description: Server time in HTTP date format. }
+            Retry-After: { schema: { type: integer, minimum: 1 }, description: Seconds before the next poll. }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /open/v1/agent-runtime/v1/projects/{projectId}/runs/{runId}/attempts/{attempt}/start:
+    post:
+      operationId: startAgentAttempt
+      tags: [Agent Runtime]
+      security: [{ agentRuntimeAuth: [] }]
+      description: Return the exact configuration digest from claim. A mismatch returns 409 config_mismatch. Starts a claimed attempt once. On response loss inspect the attempt before requesting rotation with a new key.
+      parameters:
+        - $ref: '#/components/parameters/ProjectId'
+        - $ref: '#/components/parameters/AgentRunId'
+        - $ref: '#/components/parameters/RuntimeAttemptNumber'
+        - $ref: '#/components/parameters/RuntimeInstanceId'
+        - $ref: '#/components/parameters/RuntimeOperationKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RuntimeStartInput' }
+      responses:
+        '200':
+          description: Running attempt and one-time run credential. Replays never return the credential.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RuntimeExecution' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /open/v1/agent-runtime/v1/projects/{projectId}/runs/{runId}/attempts/{attempt}/token:rotate:
+    post:
+      operationId: rotateAgentRunToken
+      tags: [Agent Runtime]
+      security: [{ agentRuntimeAuth: [] }]
+      description: Replace the current run credential without extending the lease. A stale expectation returns 409 token_epoch_conflict. After response loss inspect the current epoch and rotate with a fresh key.
+      parameters:
+        - $ref: '#/components/parameters/ProjectId'
+        - $ref: '#/components/parameters/AgentRunId'
+        - $ref: '#/components/parameters/RuntimeAttemptNumber'
+        - $ref: '#/components/parameters/RuntimeInstanceId'
+        - $ref: '#/components/parameters/RuntimeOperationKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RuntimeRotateInput' }
+      responses:
+        '200':
+          description: Fresh one-time credential and execution input. The prior credential is invalid.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RuntimeExecution' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /open/v1/agent-runtime/v1/projects/{projectId}/runs/{runId}/attempts/{attempt}/heartbeat:
+    post:
+      operationId: renewAgentAttempt
+      tags: [Agent Runtime]
+      security: [{ agentRuntimeAuth: [] }]
+      description: Renew a claimed or running attempt with a strictly increasing sequence. Old or repeated sequences do not extend the lease. Preparation is capped at 90 seconds. Stop on access_revoked or lease_lost.
+      parameters:
+        - $ref: '#/components/parameters/ProjectId'
+        - $ref: '#/components/parameters/AgentRunId'
+        - $ref: '#/components/parameters/RuntimeAttemptNumber'
+        - $ref: '#/components/parameters/RuntimeInstanceId'
+        - $ref: '#/components/parameters/RuntimeOperationKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RuntimeRenewInput' }
+      responses:
+        '200':
+          description: Current status and authoritative lease times.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RuntimeAttemptStatus' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /open/v1/agent-runtime/v1/projects/{projectId}/runs/{runId}/attempts/{attempt}:
+    get:
+      operationId: inspectAgentAttempt
+      tags: [Agent Runtime]
+      security: [{ agentRuntimeAuth: [] }]
+      description: Read the status of this exact attempt without extending its lease. A released attempt exposes no successor information. Other owners cannot inspect it.
+      parameters:
+        - $ref: '#/components/parameters/ProjectId'
+        - $ref: '#/components/parameters/AgentRunId'
+        - $ref: '#/components/parameters/RuntimeAttemptNumber'
+        - $ref: '#/components/parameters/RuntimeInstanceId'
+      responses:
+        '200':
+          description: Attempt status without credentials or execution input.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RuntimeAttemptStatus' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /open/v1/agent-runtime/v1/projects/{projectId}/runs/{runId}/attempts/{attempt}/activities:
+    post:
+      operationId: reportAgentActivities
+      tags: [Agent Runtime]
+      security: [{ agentRuntimeAuth: [] }]
+      description: Append an ordered batch of activity summaries for this running attempt. Send at most 50 items and 8192 bytes per summary.
+      parameters:
+        - $ref: '#/components/parameters/ProjectId'
+        - $ref: '#/components/parameters/AgentRunId'
+        - $ref: '#/components/parameters/RuntimeAttemptNumber'
+        - $ref: '#/components/parameters/RuntimeInstanceId'
+        - $ref: '#/components/parameters/RuntimeOperationKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AgentActivitiesInput' }
+      responses:
+        '200':
+          description: Action receipt.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RuntimeActionReceipt' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '409': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /open/v1/agent-runtime/v1/projects/{projectId}/runs/{runId}/attempts/{attempt}/usage:
+    post:
+      operationId: reportAgentUsage
+      tags: [Agent Runtime]
+      security: [{ agentRuntimeAuth: [] }]
+      description: Record cumulative token and optional cost samples for the current running attempt. The same sample number cannot be reused with different values.
+      parameters:
+        - $ref: '#/components/parameters/ProjectId'
+        - $ref: '#/components/parameters/AgentRunId'
+        - $ref: '#/components/parameters/RuntimeAttemptNumber'
+        - $ref: '#/components/parameters/RuntimeInstanceId'
+        - $ref: '#/components/parameters/RuntimeOperationKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AgentUsageInput' }
+      responses:
+        '200':
+          description: Action receipt.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RuntimeActionReceipt' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '409': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /open/v1/agent-runtime/v1/projects/{projectId}/runs/{runId}/attempts/{attempt}/finish:
+    post:
+      operationId: finishAgentAttempt
+      tags: [Agent Runtime]
+      security: [{ agentRuntimeAuth: [] }]
+      description: Report process exit and the final sample. A claimed attempt can report only preparation failure or abandonment. Completion applies to the run alone.
+      parameters:
+        - $ref: '#/components/parameters/ProjectId'
+        - $ref: '#/components/parameters/AgentRunId'
+        - $ref: '#/components/parameters/RuntimeAttemptNumber'
+        - $ref: '#/components/parameters/RuntimeInstanceId'
+        - $ref: '#/components/parameters/RuntimeOperationKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AgentFinishInput' }
+      responses:
+        '200':
+          description: Action receipt.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RuntimeActionReceipt' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '409': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /open/v1/agent-runtime/v1/projects/{projectId}/runs/{runId}/attempts/{attempt}/stopped:
+    post:
+      operationId: stopAgentAttempt
+      tags: [Agent Runtime]
+      security: [{ agentRuntimeAuth: [] }]
+      description: Confirm local process exit for this exact released attempt. Repeating the confirmation is safe.
+      parameters:
+        - $ref: '#/components/parameters/ProjectId'
+        - $ref: '#/components/parameters/AgentRunId'
+        - $ref: '#/components/parameters/RuntimeAttemptNumber'
+        - $ref: '#/components/parameters/RuntimeInstanceId'
+        - $ref: '#/components/parameters/RuntimeOperationKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AgentStoppedInput' }
+      responses:
+        '200':
+          description: Action receipt.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RuntimeActionReceipt' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '409': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /open/v1/projects/{projectId}/agent-runs/{runId}/questions:
+    post:
+      operationId: askAgentRunQuestion
+      tags: [Agent Runs]
+      security: [{ agentRunAuth: [] }]
+      description: Use the current run credential to ask the triggering member a question. Success releases the lease and invalidates R immediately. Stop the process and report exit.
+      parameters:
+        - $ref: '#/components/parameters/ProjectId'
+        - $ref: '#/components/parameters/AgentRunId'
+        - $ref: '#/components/parameters/RuntimeOperationKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AgentAskInput' }
+      responses:
+        '200':
+          description: Action receipt.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RuntimeActionReceipt' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '409': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /open/v1/projects/{projectId}/agent-runs/{runId}/questions/{seq}:answer:
+    post:
+      operationId: answerAgentRunQuestion
+      tags: [Agent Runs]
+      description: Only the triggering member may answer the current open question. The same run queues for a fresh attempt after cleanup.
+      parameters:
+        - $ref: '#/components/parameters/ProjectId'
+        - $ref: '#/components/parameters/AgentRunId'
+        - $ref: '#/components/parameters/RuntimeOperationKey'
+        - { name: seq, in: path, required: true, schema: { $ref: '#/components/schemas/Revision' } }
+        - { name: X-CSRF-Token, in: header, required: false, description: Required for member sessions., schema: { type: string, minLength: 1 } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AgentAnswerInput' }
+      responses:
+        '200':
+          description: Action receipt.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AgentActionReceipt' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '409': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /open/v1/projects/{projectId}/agent-runs/{runId}:cancel:
+    post:
+      operationId: cancelAgentRun
+      tags: [Agent Runs]
+      description: Cancel a live run and revoke its active attempt. Requires the triggering member or a direct project administrator.
+      parameters:
+        - $ref: '#/components/parameters/ProjectId'
+        - $ref: '#/components/parameters/AgentRunId'
+        - $ref: '#/components/parameters/RuntimeOperationKey'
+        - { name: X-CSRF-Token, in: header, required: false, description: Required for member sessions., schema: { type: string, minLength: 1 } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AgentRuntimeRevision' }
+      responses:
+        '200':
+          description: Action receipt.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AgentActionReceipt' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '409': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /open/v1/projects/{projectId}/agent-runs/{runId}:suspend:
+    post:
+      operationId: suspendAgentRun
+      tags: [Agent Runs]
+      description: Suspend execution while keeping any open question. Requires the triggering member or a direct project administrator.
+      parameters:
+        - $ref: '#/components/parameters/ProjectId'
+        - $ref: '#/components/parameters/AgentRunId'
+        - $ref: '#/components/parameters/RuntimeOperationKey'
+        - { name: X-CSRF-Token, in: header, required: false, description: Required for member sessions., schema: { type: string, minLength: 1 } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AgentRuntimeRevision' }
+      responses:
+        '200':
+          description: Action receipt.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AgentActionReceipt' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '409': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /open/v1/projects/{projectId}/agent-runs/{runId}:resume:
+    post:
+      operationId: resumeAgentRun
+      tags: [Agent Runs]
+      description: Restore an eligible suspended run after cleanup. Requires the triggering member or a direct project administrator.
+      parameters:
+        - $ref: '#/components/parameters/ProjectId'
+        - $ref: '#/components/parameters/AgentRunId'
+        - $ref: '#/components/parameters/RuntimeOperationKey'
+        - { name: X-CSRF-Token, in: header, required: false, description: Required for member sessions., schema: { type: string, minLength: 1 } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AgentRuntimeRevision' }
+      responses:
+        '200':
+          description: Action receipt.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AgentActionReceipt' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '409': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /open/v1/projects/{projectId}/agent-runs/{runId}/attempts/{attempt}:confirm-stopped:
+    post:
+      operationId: confirmStoppedAgentAttempt
+      tags: [Agent Runs]
+      security: [{ memberSessionCookie: [] }]
+      description: A direct project administrator confirms exit of a released process after manual verification. Requires a member session, same-origin request, CSRF and a reason.
+      parameters:
+        - $ref: '#/components/parameters/ProjectId'
+        - $ref: '#/components/parameters/AgentRunId'
+        - $ref: '#/components/parameters/RuntimeAttemptNumber'
+        - $ref: '#/components/parameters/RuntimeOperationKey'
+        - { name: X-CSRF-Token, in: header, required: true, description: Required for member sessions., schema: { type: string, minLength: 1 } }
+        - { name: Origin, in: header, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AgentConfirmStoppedInput' }
+      responses:
+        '200':
+          description: Action receipt.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AgentActionReceipt' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '409': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
   /open/v1/projects/{projectId}/records/{recordId}/agent-runs:
     post:
       operationId: startAgentRun
@@ -1076,9 +1526,10 @@ paths:
     get:
       operationId: listAgentRunActivities
       tags: [Agent Runs]
-      summary: Read append-only state changes in ascending sequence order
+      summary: Read append-only run activities in ascending sequence order
       description: |
         Human direct project members must still be able to read the parent work item.
+        Only the triggering member sees question text, replies and reported summaries.
         Only activities with seq greater than after are returned. Use the last sequence
         number as after when polling for new activities.
       parameters:
@@ -1090,7 +1541,7 @@ paths:
         - $ref: '#/components/parameters/AgentRunLimit'
       responses:
         '200':
-          description: An ordered page of server state transitions.
+          description: An ordered page of state transitions, runtime reports and human actions.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/AgentRunActivityPage' }
@@ -1730,6 +2181,9 @@ paths:
         Requires an active member identity in the current tenant. Includes space
         access review and decision notices, automated work item reminders,
         changes to followed work items, comment mentions and scheduled metric digests under current access permissions.
+        For event notifications, the audience at the time of the event is an upper bound.
+        Delivery, retries and inbox reads apply current access checks within that audience.
+        Later grants or follows cannot add recipients, even if notification fan-out runs asynchronously.
         Metric digests include a link to fetch their charts under the recipient's current permissions.
         Results are ordered by latest activity with newest first. The unread count
         covers visible notifications matching the project and kind filters independent of pagination.
@@ -1826,7 +2280,7 @@ paths:
       operationId: getMemberMetricDigest
       tags: [Member Identity, Views]
       summary: Read the chart sections of a metric digest notification
-      description: Requires an active member identity and current access to the recipient's project notification. Each chart is evaluated under the recipient's current permissions. Unavailable charts are represented by a placeholder.
+      description: Requires an active member identity and current access to the recipient's project notification. Each chart is evaluated under the recipient's current permissions. Absolute chart links use the recipient's organization address. Unavailable charts are represented by a placeholder.
       responses:
         '200':
           description: Metric digest content for the caller.
@@ -2111,7 +2565,12 @@ paths:
       operationId: createEventSubscription
       tags: [Events]
       summary: Subscribe an application installation to new project events
-      description: A pull subscription starts on creation. A public HTTPS callback subscription starts when its endpoint is verified.
+      description: |
+        A pull subscription starts on creation. A public HTTPS callback subscription starts when its endpoint is verified.
+        A successful callback response can be lost after the receiver commits its changes.
+        Receivers must verify each request and durably deduplicate event deliveries by the webhook-id header.
+        Commit the delivery ID and business changes or queued work atomically before returning 2xx.
+        For an already committed delivery, return 2xx without repeating the work.
       security:
         - bearerAuth: []
         - memberSessionCookie: []
@@ -2262,6 +2721,10 @@ paths:
       operationId: replayWebhookDelivery
       tags: [Events]
       summary: Requeue a recent failed delivery with the same identifier
+      description: |
+        Only failed deliveries that finished within the last seven days are eligible.
+        The subscription must still be active and authorized for the event.
+        The callback uses the original webhook-id, so the receiver must honor any prior committed result.
       security:
         - bearerAuth: []
         - memberSessionCookie: []
@@ -2512,7 +2975,12 @@ paths:
       operationId: queryPanoramaViewRecords
       tags: [Views]
       summary: Read a merged page of currently accessible work items
-      description: Rechecks panorama access and project, type, record and field access in each data source. A fixed view restricts results to its current active work item membership. The view applies the source filters, then applicable saved defaults or explicitly requested mapped-column operations before paginating across sources. Saved defaults that cannot be applied in the current read scope are ignored. Column values are keyed by the panorama column ID.
+      description: |
+        Rechecks panorama access and project, type, record and field access in each data source. A fixed view restricts results to its current active work item membership.
+        Source filters and effective mapped-column operations apply before pagination. Column values are keyed by the panorama column ID.
+        Defaults outside the current read scope are ignored. A stale binding in the authorized scope returns 409 panorama_view_defaults_unavailable. Use skipViewDefaults to inspect authorized rows without those defaults.
+        A source administrator encountering an invalid native source filter receives 409 panorama_view_source_unavailable even when skipping defaults. Inaccessible projects are excluded before checking bindings.
+        Explicit operations override the defaults and compare select operands with current display names.
       requestBody:
         required: true
         content:
@@ -9802,7 +10270,7 @@ paths:
       operationId: createFileUpload
       tags: [Records]
       summary: Reserve a private multipart upload
-      description: Requires current project write access. Supply a display name without a path, byte count and whole-file SHA-256. Reuse the same key and input to recover this session. The reservation lasts 24 hours. Poll until uploading before requesting part URLs.
+      description: Requires current project write access. Supply a display name without a path, byte count and whole-file SHA-256. Reuse the same key and input to recover this session. The server sets a fixed expiresAt at creation (default 24 hours, maximum 7 days). Finish verification and bind the file before that deadline. Poll until uploading before requesting part URLs.
       security:
         - bearerAuth: []
         - memberSessionCookie: []
@@ -12081,6 +12549,14 @@ paths:
         default: { $ref: '#/components/responses/Error' }
 components:
   securitySchemes:
+    agentRunAuth:
+      type: http
+      scheme: bearer
+      description: HTTPS only. A short-lived R credential is valid only for POST on its own run's questions path. Do not send cookies or other credentials.
+    agentRuntimeAuth:
+      type: http
+      scheme: bearer
+      description: Organization-bound runtime credential (D). Never include this credential in a URL.
     bearerAuth:
       type: http
       scheme: bearer
@@ -12116,6 +12592,24 @@ components:
             'events:read': Pull the installation's authorized subscription events and checkpoints.
             'events:manage': Manage the installation's subscriptions and webhook deliveries.
   parameters:
+    RuntimeInstanceId:
+      name: X-Runtime-Instance-Id
+      in: header
+      required: true
+      description: Stable instance ID bound to the current runtime key epoch at registration.
+      schema: { $ref: '#/components/schemas/RuntimeUUID' }
+    RuntimeOperationKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: Retry a request with the same key and body. For claim this must equal claimKey.
+      schema: { $ref: '#/components/schemas/Id' }
+    RuntimeAttemptNumber:
+      name: attempt
+      in: path
+      required: true
+      description: Attempt number returned by claim, written in decimal without leading zeros.
+      schema: { $ref: '#/components/schemas/AgentLimit' }
     AgentRunId:
       name: runId
       in: path
@@ -12275,7 +12769,7 @@ components:
       description: Scope notifications to one kind.
       schema:
         type: string
-        enum: [space_access_review, space_access_result, automation_work_item, followed_work_item, comment_mention, metric_digest, review_issue, record_import_completed, node_consent_revoked]
+        enum: [space_access_review, space_access_result, automation_work_item, followed_work_item, comment_mention, metric_digest, review_issue, record_import_completed, node_consent_revoked, agent_question, agent_completed, agent_failed]
   headers:
     RequestId:
       description: Server-issued identifier for request correlation.
@@ -12449,6 +12943,232 @@ components:
             properties:
               revision: { $ref: '#/components/schemas/Revision' }
   schemas:
+    RuntimeUUID:
+      type: string
+      format: uuid
+      description: Canonical lowercase nonzero UUID.
+      pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+      not: { const: '00000000-0000-0000-0000-000000000000' }
+    RuntimeMetadata:
+      type: object
+      required: [requestId, serverTime]
+      properties:
+        requestId: { type: string, description: Same as X-Request-ID. }
+        serverTime: { type: string, format: date-time }
+    RuntimeRegistrationInput:
+      type: object
+      additionalProperties: false
+      required: [protocolVersion, profiles, models, tools]
+      properties:
+        protocolVersion: { type: integer, const: 1 }
+        profiles: { type: array, uniqueItems: true, minItems: 1, maxItems: 64, items: { $ref: '#/components/schemas/AgentConfigName' } }
+        models: { type: array, uniqueItems: true, minItems: 1, maxItems: 64, items: { $ref: '#/components/schemas/AgentConfigName' } }
+        tools: { type: array, uniqueItems: true, maxItems: 64, items: { $ref: '#/components/schemas/AgentConfigName' } }
+    RuntimeRegistration:
+      allOf:
+        - $ref: '#/components/schemas/RuntimeMetadata'
+        - type: object
+          required: [runtimeId, keyEpoch, heartbeatSeconds, leaseSeconds]
+          properties:
+            runtimeId: { type: string, format: uuid }
+            keyEpoch: { $ref: '#/components/schemas/Revision' }
+            heartbeatSeconds: { type: integer, minimum: 1 }
+            leaseSeconds: { type: integer, minimum: 1 }
+    RuntimeAttemptRef:
+      type: object
+      required: [projectId, runId, attempt]
+      properties:
+        projectId: { $ref: '#/components/schemas/Id' }
+        runId: { $ref: '#/components/schemas/AgentRunId' }
+        attempt: { $ref: '#/components/schemas/AgentLimit' }
+    RuntimeHeartbeatInput:
+      type: object
+      additionalProperties: false
+      required: [attempts]
+      properties:
+        attempts:
+          type: array
+          maxItems: 128
+          uniqueItems: true
+          items:
+            $ref: '#/components/schemas/RuntimeAttemptRef'
+            unevaluatedProperties: false
+    RuntimeHeartbeat:
+      allOf:
+        - $ref: '#/components/schemas/RuntimeMetadata'
+        - type: object
+          required: [stop]
+          properties:
+            stop: { type: array, items: { $ref: '#/components/schemas/RuntimeAttemptRef' } }
+    RuntimeClaimInput:
+      type: object
+      additionalProperties: false
+      required: [claimKey]
+      properties:
+        claimKey: { $ref: '#/components/schemas/RuntimeUUID' }
+    AgentActionReceipt:
+      type: object
+      properties:
+        status: { type: string }
+        revision: { $ref: '#/components/schemas/Revision' }
+        firstSeq: { $ref: '#/components/schemas/Revision' }
+        lastSeq: { $ref: '#/components/schemas/Revision' }
+        questionSeq: { $ref: '#/components/schemas/Revision' }
+        answerSeq: { $ref: '#/components/schemas/Revision' }
+        resultSeq: { $ref: '#/components/schemas/Revision' }
+        sampleNo: { $ref: '#/components/schemas/Revision' }
+        stop: { type: boolean }
+    RuntimeActionReceipt:
+      allOf:
+        - $ref: '#/components/schemas/RuntimeMetadata'
+        - $ref: '#/components/schemas/AgentActionReceipt'
+    AgentAskInput:
+      type: object
+      additionalProperties: false
+      required: [question]
+      properties:
+        question: { type: string, minLength: 1 }
+    AgentAnswerInput:
+      type: object
+      additionalProperties: false
+      required: [expectedRevision, answer]
+      properties:
+        expectedRevision: { $ref: '#/components/schemas/Revision' }
+        answer: { type: string, minLength: 1 }
+    AgentConfirmStoppedInput:
+      type: object
+      additionalProperties: false
+      required: [expectedRevision, reason]
+      properties:
+        expectedRevision: { $ref: '#/components/schemas/Revision' }
+        reason: { type: string, minLength: 1 }
+    AgentStoppedInput:
+      type: object
+      additionalProperties: false
+    AgentActivitiesInput:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items:
+          type: array
+          minItems: 1
+          maxItems: 50
+          items:
+            type: object
+            additionalProperties: false
+            required: [kind, summary]
+            properties:
+              kind: { type: string, enum: [plan, tool, progress, error] }
+              summary: { type: string, minLength: 1, maxLength: 8192 }
+    AgentUsageInput:
+      type: object
+      additionalProperties: false
+      required: [sampleNo, inputTokens, outputTokens]
+      dependentRequired: { costMicros: [currency], currency: [costMicros] }
+      properties:
+        sampleNo: { $ref: '#/components/schemas/Revision' }
+        inputTokens: { type: integer, format: int64, minimum: 0 }
+        outputTokens: { type: integer, format: int64, minimum: 0 }
+        costMicros: { type: integer, format: int64, minimum: 0 }
+        currency: { type: string, pattern: '^[A-Z]{3}$' }
+    AgentFinishInput:
+      type: object
+      additionalProperties: false
+      required: [status]
+      properties:
+        status: { type: string, enum: [completed, failed, abandoned, prepare_failed] }
+        reason: { type: string }
+        summary: { type: string }
+        usage: { $ref: '#/components/schemas/AgentUsageInput' }
+    AgentResumeInfo:
+      type: object
+      required: [questionSeq, answerSeq]
+      properties:
+        questionSeq: { $ref: '#/components/schemas/Revision' }
+        answerSeq: { $ref: '#/components/schemas/Revision' }
+    RuntimeClaim:
+      allOf:
+        - $ref: '#/components/schemas/RuntimeMetadata'
+        - $ref: '#/components/schemas/RuntimeAttemptRef'
+        - type: object
+          required: [configVersion, configDigest, profile, skills, leaseUntil, deadlineAt]
+          properties:
+            configVersion: { $ref: '#/components/schemas/Revision' }
+            configDigest: { $ref: '#/components/schemas/AgentDigest' }
+            profile: { $ref: '#/components/schemas/AgentConfigName' }
+            skills: { type: array, items: { $ref: '#/components/schemas/AgentSkill' } }
+            resume: { $ref: '#/components/schemas/AgentResumeInfo' }
+            leaseUntil: { type: string, format: date-time }
+            deadlineAt: { type: string, format: date-time }
+    RuntimeStartInput:
+      type: object
+      additionalProperties: false
+      required: [configDigest]
+      properties:
+        configDigest: { $ref: '#/components/schemas/AgentDigest' }
+    RuntimeRotateInput:
+      type: object
+      additionalProperties: false
+      required: [expectedTokenEpoch]
+      properties:
+        expectedTokenEpoch: { $ref: '#/components/schemas/Revision' }
+    RuntimeRenewInput:
+      type: object
+      additionalProperties: false
+      required: [heartbeatSeq]
+      properties:
+        heartbeatSeq: { $ref: '#/components/schemas/Revision' }
+    RuntimeAttemptStatus:
+      allOf:
+        - $ref: '#/components/schemas/RuntimeMetadata'
+        - $ref: '#/components/schemas/RuntimeAttemptRef'
+        - type: object
+          required: [status, stop, tokenEpoch]
+          properties:
+            status: { type: string, enum: [claimed, running, released] }
+            stop: { type: boolean, description: Stop the local process immediately when true. }
+            tokenEpoch: { type: integer, format: int64, minimum: 0 }
+            resultCode: { type: string }
+            resultSeq: { $ref: '#/components/schemas/Revision' }
+            leaseUntil: { type: string, format: date-time }
+            deadlineAt: { type: string, format: date-time }
+    RuntimeExecution:
+      allOf:
+        - $ref: '#/components/schemas/RuntimeAttemptStatus'
+        - type: object
+          required: [leaseUntil, deadlineAt, token, tokenExpiresAt, config, recordId, agentId, triggeredBy, mode]
+          properties:
+            status: { const: running }
+            stop: { const: false }
+            tokenEpoch: { $ref: '#/components/schemas/Revision' }
+            token: { type: string, description: One-time run bearer credential (R). Keep in memory only. }
+            resume:
+              allOf:
+                - $ref: '#/components/schemas/AgentResumeInfo'
+                - type: object
+                  required: [question, answer]
+                  properties:
+                    question: { type: string }
+                    answer: { type: string }
+            tokenExpiresAt: { type: string, format: date-time }
+            recordId: { $ref: '#/components/schemas/WorkItemId' }
+            agentId: { $ref: '#/components/schemas/Id' }
+            triggeredBy: { $ref: '#/components/schemas/Id' }
+            mode: { type: string, enum: [consult, execute] }
+            instruction: { type: string }
+            sourceCommentId: { $ref: '#/components/schemas/RecordCommentId' }
+            commentRevision: { $ref: '#/components/schemas/Revision' }
+            config:
+              type: object
+              required: [runtimeId, profile, model, instructions, skills, mcp]
+              properties:
+                runtimeId: { type: string, format: uuid }
+                profile: { $ref: '#/components/schemas/AgentConfigName' }
+                model: { $ref: '#/components/schemas/AgentConfigName' }
+                instructions: { type: string }
+                skills: { type: array, items: { $ref: '#/components/schemas/AgentSkill' } }
+                mcp: { $ref: '#/components/schemas/AgentTools' }
     AgentMutation:
       type: object
       required: [id, revision]
@@ -12521,12 +13241,16 @@ components:
     AgentRunActivity:
       type: object
       additionalProperties: false
-      required: [seq, attempt, kind, origin, status, createdAt]
+      required: [seq, attempt, kind, origin, createdAt]
       properties:
         seq: { type: integer, format: int64, minimum: 1 }
         attempt: { type: integer, minimum: 0 }
-        kind: { type: string, const: state }
-        origin: { type: string, const: server }
+        kind: { type: string, enum: [state, plan, tool, progress, error, question, answer, result, stop_confirmed] }
+        origin: { type: string, enum: [server, daemon, human] }
+        summary: { type: string }
+        question: { type: string }
+        answer: { type: string }
+        questionSeq: { $ref: '#/components/schemas/Revision' }
         status: { $ref: '#/components/schemas/AgentRunStatus' }
         reason: { type: string }
         createdAt: { type: string, format: date-time }
@@ -13364,6 +14088,7 @@ components:
         - $ref: '#/components/schemas/MemberMetricDigestNotification'
         - $ref: '#/components/schemas/MemberRecordImportNotification'
         - $ref: '#/components/schemas/MemberNodeConsentRevokedNotification'
+        - $ref: '#/components/schemas/MemberAgentNotification'
       discriminator:
         propertyName: kind
         mapping:
@@ -13375,6 +14100,9 @@ components:
           metric_digest: '#/components/schemas/MemberMetricDigestNotification'
           record_import_completed: '#/components/schemas/MemberRecordImportNotification'
           node_consent_revoked: '#/components/schemas/MemberNodeConsentRevokedNotification'
+          agent_question: '#/components/schemas/MemberAgentNotification'
+          agent_completed: '#/components/schemas/MemberAgentNotification'
+          agent_failed: '#/components/schemas/MemberAgentNotification'
     MemberSpaceAccessNotification:
       type: object
       additionalProperties: false
@@ -13510,6 +14238,28 @@ components:
         status: { type: string, enum: [succeeded, partially_succeeded, failed, canceled] }
         eventType: { type: string, const: work_item.import_completed }
         content: { $ref: '#/components/schemas/NotificationContent' }
+        actionable: { type: boolean, const: false }
+        createdAt: { type: string, format: date-time }
+        latestAt: { type: string, format: date-time }
+        mergeCount: { type: integer, const: 1 }
+        readAt: { type: string, format: date-time }
+    MemberAgentNotification:
+      type: object
+      additionalProperties: false
+      required: [id, kind, projectId, recordId, runId, activitySeq, content, actionable, createdAt, latestAt, mergeCount]
+      properties:
+        id: { $ref: '#/components/schemas/Id' }
+        kind: { type: string, enum: [agent_question, agent_completed, agent_failed] }
+        projectId: { $ref: '#/components/schemas/Id' }
+        recordId: { $ref: '#/components/schemas/WorkItemId' }
+        runId: { $ref: '#/components/schemas/AgentRunId' }
+        activitySeq: { $ref: '#/components/schemas/Revision' }
+        content:
+          type: object
+          additionalProperties: false
+          required: [title]
+          properties:
+            title: { type: string }
         actionable: { type: boolean, const: false }
         createdAt: { type: string, format: date-time }
         latestAt: { type: string, format: date-time }
@@ -14859,6 +15609,10 @@ components:
         hasMore: { type: boolean }
     WebhookDelivery:
       type: object
+      description: |
+        The id is the callback's webhook-id and the required receiver deduplication key.
+        Automatic retries and manual redelivery reuse it. The timestamp and signature are computed on each attempt.
+        The eventId identifies the underlying event, which can have distinct deliveries to different subscriptions.
       required: [id, eventId, eventType, status, attemptCount, createdAt, occurredAt]
       properties:
         id: { $ref: '#/components/schemas/Id' }
@@ -16222,7 +16976,9 @@ components:
           description: Current external delivery outcome for a queued channel message. The automation run's success records that it was queued.
     NotificationChannelDeliveryReceipt:
       type: object
-      description: An external provider may receive more than one attempt when its earlier response is lost. Generic Webhook attempts carry the same delivery ID for receiver-side deduplication.
+      description: |
+        An external provider may receive more than one attempt when its earlier response is lost.
+        Generic Webhook receivers must durably deduplicate by the webhook-id header, which carries this receipt's id across retries.
       additionalProperties: false
       required: [id, channelId, channelKind, status, attemptCount, createdAt]
       properties:
@@ -17406,7 +18162,8 @@ components:
       type: object
       description: |
         One condition on a cross-space source or a nonempty logical group, with at most four levels and 32 nodes.
-        Each peer project resolves the field key and kind in its current published definition.
+        Resolve field keys and option names using the peer revision pinned when the cross-space slot was bound.
+        Evaluate each resulting field and option ID against the peer's current authorization and active configuration.
         A condition can use a literal or compare an authorized peer field for equality with a field on the current detail work item.
         Both fields in a comparison must have the same supported kind. Missing, incompatible or unreadable values do not satisfy the comparison.
       oneOf:
@@ -17437,8 +18194,11 @@ components:
       additionalProperties: false
       description: |
         One literal field condition or one logical group. A tree may have at most four levels and 32 nodes.
-        Each peer project resolves the field key and kind in its current published definition. A missing,
-        incompatible or unreadable field never satisfies a condition, including is_empty and ne.
+        A configured source resolves field keys, kinds and literal option names in the peer configuration
+        pinned at slot binding. Queries, candidate lists and attachment checks use those field and option IDs.
+        A matching name can identify multiple options. Renames preserve that set. A missing, incompatible
+        or currently unreadable field never satisfies a condition, including is_empty and ne.
+        An automatic adjustment must resolve a unique current ID when assigning an option.
       properties:
         all: { type: array, minItems: 1, maxItems: 32, items: { $ref: '#/components/schemas/CrossSpaceRelatedViewFilter' } }
         any: { type: array, minItems: 1, maxItems: 32, items: { $ref: '#/components/schemas/CrossSpaceRelatedViewFilter' } }
@@ -17494,7 +18254,7 @@ components:
         fieldId: { $ref: '#/components/schemas/Id', description: Field bound to the local counterpart type with the matching field kind. }
         anchorTypeId: { $ref: '#/components/schemas/Id', description: Type of the work item that owns a cross-space related view. }
         crossSpaceFieldId: { $ref: '#/components/schemas/Id', description: Detail-enabled cross-space field on the anchor type. }
-        fieldKey: { $ref: '#/components/schemas/Id', description: Portable peer field key, resolved under current peer permissions at runtime. }
+        fieldKey: { $ref: '#/components/schemas/Id', description: Portable peer field key resolved at slot binding and read under current peer permissions. }
     ProjectRelatedViewColumn:
       type: object
       additionalProperties: false
@@ -17538,7 +18298,12 @@ components:
           description: Field ID from the local counterpart type.
         fieldKey:
           $ref: '#/components/schemas/Id'
-          description: Portable field key of the cross-space counterpart. The authorized peer project resolves its current field definition at runtime.
+          description: |
+            Resolve the portable key and field kind in the peer configuration pinned when the cross-space
+            slot is bound. Only the resulting field ID can populate this column under current permissions.
+            A retired field becomes unavailable even if another field reuses the key. Resubmitting the same
+            binding or changing its candidate scope keeps the pin. Remove and then bind the slot again to
+            resolve the mapping against the current peer configuration.
     ProjectDetailLayoutGroup:
       type: object
       additionalProperties: false
@@ -20462,6 +21227,11 @@ components:
         on the view, including any aggregate field used as a column. Defaults take effect when the project
         publishes this definition. Filters only match readable cells. Missing or unreadable values sort and
         group with empty cells. Restart pagination when a project publishes changed default operations.
+        For local columns, publication binds select and multi-select operands to option IDs. A later
+        publication preserves unchanged operands for the same form, view, source, column, type and field.
+        Remove the condition, publish, then add it again to bind the same name to current options.
+        For cross-space columns, configured default filters resolve option IDs at the slot's pinned peer
+        revision. Display, grouping and ordering always use current readable option names.
         The raw default settings are configuration metadata and are omitted from runtime rows.
       properties:
         filter: { $ref: '#/components/schemas/RecordRelatedViewColumnFilter' }
@@ -20484,7 +21254,10 @@ components:
         expectedRevision: { type: integer, format: int64, minimum: 0 }
         operations:
           $ref: '#/components/schemas/RecordRelatedViewOperations'
-          description: An empty object saves an override with no filter, sort or group.
+          description: |
+            An empty object saves an override with no filter, sort or group. New cross-space choice
+            operands bind to current option IDs on save. Editing other clauses or sorting keeps
+            existing operands bound. Reset and save again to resolve the same names against current IDs.
         resetToDefaults: { type: boolean, description: Remove the override and resume the configured presentation. }
     RecordRelatedViewSettings:
       type: object
@@ -20503,7 +21276,9 @@ components:
       description: |
         One logical column condition or one nonempty group, up to four levels and 32 nodes. A condition
         can only match a readable mapped value. The is_empty operator also matches a readable but
-        empty mapped cell. Match single and multiple choice values by option name, including across projects.
+        empty mapped cell. Supply option names for single and multiple choice values. Explicit query
+        filters use current names. Saved cross-space filters retain their matching IDs through a rename,
+        including for candidate checks and link writes.
       properties:
         all: { type: array, minItems: 1, maxItems: 32, items: { $ref: '#/components/schemas/RecordRelatedViewColumnFilter' } }
         any: { type: array, minItems: 1, maxItems: 32, items: { $ref: '#/components/schemas/RecordRelatedViewColumnFilter' } }
@@ -21149,6 +21924,10 @@ components:
       additionalProperties: false
       required: [projectId, typeId]
       properties:
+        unavailable:
+          type: boolean
+          readOnly: true
+          description: True when an editor who administers the source can repair an invalid native filter. The invalid filter is withheld. Supply sources with a replacement filter or remove the source.
         projectId: { $ref: '#/components/schemas/Id' }
         typeId: { $ref: '#/components/schemas/Id' }
         filter:
@@ -21159,8 +21938,14 @@ components:
       additionalProperties: false
       required: [id, name]
       properties:
-        id: { $ref: '#/components/schemas/Id' }
+        id:
+          $ref: '#/components/schemas/Id'
+          description: Stable logical column ID. Project and work item type mappings use field IDs. Reusing a field key never replaces a retired mapping.
         name: { type: string, minLength: 1, maxLength: 120 }
+        unavailable:
+          type: boolean
+          readOnly: true
+          description: True for an editor administering a source with a broken mapping. Only accessible mappings are returned. Submit a replacement field ID in columns to repair the mapping.
         operationsKind:
           type: string
           enum: [text, number, percentage, date, boolean, select]
@@ -21221,7 +22006,9 @@ components:
             allOf:
               - $ref: '#/components/schemas/PanoramaViewColumn'
               - required: [mappings]
-                not: { required: [operationsKind] }
+                properties:
+                  operationsKind: false
+                  unavailable: false
         defaultOperations:
           $ref: '#/components/schemas/PanoramaViewOperations'
           description: Saved mapped-column operations for readers.
@@ -21238,8 +22025,14 @@ components:
       type: object
       additionalProperties: false
       required: [revision]
+      if: { required: [rebindFields], properties: { rebindFields: { const: true } } }
+      then: { required: [defaultOperations] }
       properties:
         revision: { $ref: '#/components/schemas/PanoramaSettingsRevision' }
+        rebindFields:
+          type: boolean
+          default: false
+          description: Set true with defaultOperations to resolve unchanged operands against current accessible mappings and option names. Hidden mappings retain their bindings. Rebinding a view leaves existing chart bindings unchanged.
         name: { type: string, minLength: 1, maxLength: 120 }
         sort: { $ref: '#/components/schemas/RecordQuerySort' }
         sources:
@@ -21434,6 +22227,11 @@ components:
           description: Visible record summary. Values use panorama column IDs. Open the source project to edit.
     PanoramaViewOperations:
       type: object
+      description: |
+        Saving new defaults resolves logical columns to project, type and field IDs. Select comparisons bind the matching option IDs per source.
+        Renaming options preserves membership in saved filters. Display, grouping and ordering use current labels.
+        Unchanged columns and operands keep their bindings across edits, including changes to sorting and grouping. New operands resolve only in the editor's accessible sources.
+        An operand a partial editor could not resolve requires a rebind by an editor with access to the source. Explicitly mapping an additional source extends the bindings to it.
       additionalProperties: false
       dependentRequired:
         sortDirection: [sortColumnId]
@@ -22429,6 +23227,7 @@ components:
               - required: [mappings]
                 properties:
                   operationsKind: false
+                  unavailable: false
     MetricBoardChartLayout:
       type: object
       description: Opaque chart placement and size settings. The server stores the JSON object without interpreting its properties. The encoded layout is limited to 8 KiB.
@@ -22436,7 +23235,10 @@ components:
       type: object
       additionalProperties: false
       required: [name, source, query, display]
+      dependentRequired:
+        rebindFields: [revision]
       properties:
+        rebindFields: { $ref: '#/components/schemas/MetricChartRebindFields' }
         name: { type: string, minLength: 1, maxLength: 120 }
         source: { $ref: '#/components/schemas/MetricBoardChartSource' }
         query:
@@ -22560,7 +23362,9 @@ components:
                 teamIds: false
                 dateRange: false
                 actualDateRange: false
-          description: Work item metrics over the related work items selected by the source. Column IDs refer to work item fields of the source type. For hierarchy or node subtasks, specify the source type when using custom fields. A relation selects its opposite endpoint type.
+          description: |
+            Work item metrics over the related work items selected by the source. Column IDs refer to field IDs of the source type. For hierarchy or node subtasks, specify the source type when using custom fields. A relation selects its opposite endpoint type.
+            Publication binds select filter values to option IDs within the project. Republishing the same chart key and source type preserves each unchanged operand across label changes and other query edits. New operands bind to the current options. A missing bound option makes the chart unavailable until the filter is changed or removed. Bindings are private and stay in the publishing project.
         display: { $ref: '#/components/schemas/MetricChartDisplay' }
         updateMode:
           $ref: '#/components/schemas/MetricChartUpdateMode'
@@ -22680,11 +23484,21 @@ components:
           then:
             properties:
               id: { $ref: '#/components/schemas/MetricBoardIdentifier' }
+    MetricChartRebindFields:
+      type: boolean
+      default: false
+      description: |
+        Update only. New work item queries bind logical columns to project, type and field IDs and select operands to option IDs, including conditional measures.
+        Edits to the title, search, display or measures preserve existing columns and operands. Added columns and operands are resolved independently. Set true to bind the query again against the current mappings and option names.
+        Stale bindings make the chart unavailable. Reading or exporting its data returns 409 metric_chart_unavailable until repaired.
     MetricChartInput:
       type: object
       additionalProperties: false
       required: [name, query, display]
+      dependentRequired:
+        rebindFields: [revision]
       properties:
+        rebindFields: { $ref: '#/components/schemas/MetricChartRebindFields' }
         name: { type: string, minLength: 1, maxLength: 120 }
         query: { $ref: '#/components/schemas/PanoramaMetricQueryInput' }
         display: { $ref: '#/components/schemas/MetricChartDisplay' }
@@ -23929,6 +24743,27 @@ components:
       type: string
       pattern: '^[a-f0-9]{64}$'
       description: Opaque caller-scoped revision bound to a named plan activity and its visible dependencies.
+    ScheduleRevision:
+      type: string
+      pattern: '^[a-f0-9]{64}$'
+      description: |
+        Opaque proof for an exact task or workflow node edit. Read scheduleRevision from the target
+        activity on the plan or its scheduling scope and send it unchanged as expectedScheduleRevision
+        with the same schedule in preview and apply. It binds the member, tenant, project, plan root,
+        activity, workflow, settings, calendar and the plan's scheduling inputs, including durations,
+        dependencies and task-to-node bindings. Changes to unrelated custom fields do not invalidate it.
+        A stale draft returns 409 stale_record_plan_schedule_draft. Reload before previewing again.
+        This proof grants no permissions. Both preview and apply require current authority.
+    ScheduleScopeRevision:
+      type: string
+      pattern: '^[a-f0-9]{64}$'
+      description: |
+        Caller-bound proof for the complete authorized joint scheduling scope. Read scopeRevision
+        from schedule-scope, then submit it as expectedScopeRevision alongside the target row's
+        expectedScheduleRevision for an exact joint change. It covers all selected plans, including
+        peer schedules and durations, activity links, date rules and the shared calendar. Changes
+        to another plan or to the links between plans require rediscovery and a fresh preview.
+        Single-plan changes do not use this proof.
     UpdateRecordPlanInput:
       type: object
       additionalProperties: false
@@ -24130,26 +24965,19 @@ components:
             anyOf:
               - required: [plannedDuration]
               - required: [schedule]
-              - required: [expectedRecordRevision]
-              - required: [expectedPlanRevision]
+              - required: [expectedScheduleRevision]
         - required: [plannedDuration]
           not:
             anyOf:
               - required: [workdays]
               - required: [schedule]
-              - required: [expectedRecordRevision]
-              - required: [expectedPlanRevision]
-        - required: [schedule, expectedRecordRevision]
+              - required: [expectedScheduleRevision]
+        - required: [schedule, expectedScheduleRevision]
           not:
             anyOf:
               - required: [date]
               - required: [workdays]
               - required: [plannedDuration]
-          if:
-            properties:
-              rowId: { pattern: '^node:' }
-          then:
-            required: [expectedPlanRevision]
       properties:
         rowId: { $ref: '#/components/schemas/PlanActivityId' }
         date:
@@ -24169,12 +24997,7 @@ components:
           description: Other activities in the affected set, including activities reached through configured node and child-task date constraints. Preserve their current start and finish workdays when those dates satisfy the scheduling constraints.
           items: { $ref: '#/components/schemas/PlanActivityId' }
         schedule: { $ref: '#/components/schemas/RecordPlanScheduleExactSchedule' }
-        expectedRecordRevision:
-          $ref: '#/components/schemas/Revision'
-          description: Revision of the edited task or owner of the edited node when the form draft was loaded.
-        expectedPlanRevision:
-          $ref: '#/components/schemas/RecordPlanRevision'
-          description: Required for exact workflow node edits and taken from the original node form. Optional for task edits that also guard against changes since the plan was loaded.
+        expectedScheduleRevision: { $ref: '#/components/schemas/ScheduleRevision' }
     RecordPlanPlannedDurationChange:
       type: object
       additionalProperties: false
@@ -24731,11 +25554,16 @@ components:
       unevaluatedProperties: false
     RecordPlanSchedulePreview:
       type: object
-      required: [previewHash, calendarRevision, recordRevision, planRevision, items]
+      description: |
+        For direct scheduling, previewHash binds the request and scheduling snapshot, including
+        dependencies, durations, settings and calendar. It excludes unrelated storage revisions.
+        Shared draft publication still checks storage revisions. Apply checks authority and
+        recomputes the hash under lock. For 409 stale_record_plan_schedule_preview, read the plan
+        and preview again before submitting.
+      required: [previewHash, calendarRevision, planRevision, items]
       properties:
         previewHash: { type: string, pattern: '^[a-f0-9]{64}$' }
         calendarRevision: { $ref: '#/components/schemas/WorkCalendarRevision' }
-        recordRevision: { $ref: '#/components/schemas/Revision' }
         planRevision: { type: integer, minimum: 0 }
         items:
           type: array
@@ -24770,10 +25598,9 @@ components:
           items: { $ref: '#/components/schemas/PlanActivityId' }
     RecordPlanScheduleApplyResult:
       type: object
-      required: [calendarRevision, recordRevision, planRevision, changedCount]
+      required: [calendarRevision, planRevision, changedCount]
       properties:
         calendarRevision: { $ref: '#/components/schemas/WorkCalendarRevision' }
-        recordRevision: { $ref: '#/components/schemas/Revision' }
         planRevision: { type: integer, minimum: 0 }
         changedCount: { type: integer, minimum: 0, maximum: 551 }
         applicationId:
@@ -25077,26 +25904,21 @@ components:
             anyOf:
               - required: [plannedDuration]
               - required: [schedule]
-              - required: [expectedRecordRevision]
-              - required: [expectedPlanRevision]
+              - required: [expectedScheduleRevision]
+              - required: [expectedScopeRevision]
         - required: [plannedDuration]
           not:
             anyOf:
               - required: [workdays]
               - required: [schedule]
-              - required: [expectedRecordRevision]
-              - required: [expectedPlanRevision]
-        - required: [schedule, expectedRecordRevision]
+              - required: [expectedScheduleRevision]
+              - required: [expectedScopeRevision]
+        - required: [schedule, expectedScheduleRevision, expectedScopeRevision]
           not:
             anyOf:
               - required: [date]
               - required: [workdays]
               - required: [plannedDuration]
-          if:
-            properties:
-              activityId: { pattern: '^node:' }
-          then:
-            required: [expectedPlanRevision]
       properties:
         projectId: { $ref: '#/components/schemas/Id' }
         rootRecordId:
@@ -25120,12 +25942,8 @@ components:
           description: Other activities in the affected set, including activities reached through configured node and child-task date constraints. Preserve their current workday dates when they satisfy the scheduling constraints.
           items: { $ref: '#/components/schemas/CrossProjectPlanEndpoint' }
         schedule: { $ref: '#/components/schemas/RecordPlanScheduleExactSchedule' }
-        expectedRecordRevision:
-          $ref: '#/components/schemas/Revision'
-          description: Revision of the requested task or the owner of the requested workflow node.
-        expectedPlanRevision:
-          $ref: '#/components/schemas/RecordPlanRevision'
-          description: Revision of the selected plan. Required for an exact workflow node edit and optional for an exact task edit.
+        expectedScheduleRevision: { $ref: '#/components/schemas/ScheduleRevision' }
+        expectedScopeRevision: { $ref: '#/components/schemas/ScheduleScopeRevision' }
     CrossProjectPlanScheduleInput:
       allOf:
         - $ref: '#/components/schemas/CrossProjectPlanScheduleOptions'
@@ -25140,11 +25958,10 @@ components:
       unevaluatedProperties: false
     CrossProjectPlanSchedulePlanVersion:
       type: object
-      required: [projectId, recordId, recordRevision, planRevision]
+      required: [projectId, recordId, planRevision]
       properties:
         projectId: { $ref: '#/components/schemas/Id' }
         recordId: { $ref: '#/components/schemas/WorkItemId' }
-        recordRevision: { $ref: '#/components/schemas/Revision' }
         planRevision: { $ref: '#/components/schemas/RecordPlanRevision' }
     RecordPlanScheduleScope:
       type: object
@@ -25154,6 +25971,7 @@ components:
           type: string
           enum: [local, joint]
           description: Selects the local or joint scheduling preview operation.
+        scopeRevision: { $ref: '#/components/schemas/ScheduleScopeRevision' }
         calendarRevision: { $ref: '#/components/schemas/WorkCalendarRevision' }
         plans:
           type: array
@@ -25173,21 +25991,28 @@ components:
                     description: Revisions for exact activity changes in a complete-authority scheduling request.
                     items:
                       type: object
-                      required: [rowId, recordRevision]
+                      required: [rowId, scheduleRevision]
                       properties:
                         rowId: { $ref: '#/components/schemas/PlanActivityId' }
-                        recordRevision: { $ref: '#/components/schemas/Revision' }
+                        scheduleRevision: { $ref: '#/components/schemas/ScheduleRevision' }
       if:
         properties:
           mode: { const: local }
       then:
+        not: { required: [scopeRevision] }
         properties:
           plans: { maxItems: 1 }
       else:
+        required: [scopeRevision]
         properties:
           plans: { minItems: 2 }
     CrossProjectPlanSchedulePreview:
       type: object
+      description: |
+        previewHash covers all selected plans and their cross-project scheduling graph.
+        Unrelated custom fields do not invalidate it. Apply rechecks current authority
+        and the joint snapshot under lock. For 409 stale_cross_project_plan_schedule_preview,
+        rediscover the scope and preview again.
       required: [previewHash, calendarRevision, plans]
       properties:
         previewHash: { type: string, pattern: '^[a-f0-9]{64}$' }
@@ -25326,6 +26151,9 @@ components:
               activityRevision:
                 $ref: '#/components/schemas/PlanActivityRevision'
                 description: Caller-scoped revision used to edit this activity's dependencies and cross-project date rules.
+              scheduleRevision:
+                $ref: '#/components/schemas/ScheduleRevision'
+                description: Issued only for tasks and nodes in a complete plan with full scheduling authority.
               nodeId: { $ref: '#/components/schemas/Id' }
               milestoneId: { $ref: '#/components/schemas/Id' }
               isMilestone: { type: boolean, description: Present as true for a milestone in the pinned workflow. Its row keeps kind node and the node activity ID. }

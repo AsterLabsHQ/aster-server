@@ -19,6 +19,7 @@ import (
 	metricsquery "github.com/AsterLabsHQ/aster-server/internal/biz/query/metrics"
 	viewsquery "github.com/AsterLabsHQ/aster-server/internal/biz/query/views"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/validate"
+	viewsmodel "github.com/AsterLabsHQ/aster-server/internal/biz/views/model"
 	querypanorama "github.com/AsterLabsHQ/aster-server/internal/data/query/panorama"
 )
 
@@ -403,6 +404,10 @@ func resolvePanoramaMetricColumns(input metricsquery.PanoramaMetricQueryInput, k
 	return ids, resolved, nil
 }
 
+func staleChartBinding() error {
+	return errs.Conflict("metric_chart_unavailable", "图表字段或选项的绑定已失效，请重新绑定")
+}
+
 func (plan *metricPlan) resolveSources(
 	ctx context.Context,
 	tx *sql.Tx,
@@ -414,6 +419,9 @@ func (plan *metricPlan) resolveSources(
 	ids, resolvedKinds, err := resolvePanoramaMetricColumns(plan.input, kinds)
 	if err != nil {
 		return err
+	}
+	if !querypanorama.ValidColumnBindings(sources, ids, plan.input.Bindings, viewsmodel.MetricFilterLabels(plan.input)) {
+		return staleChartBinding()
 	}
 	plan.sources, plan.columnIDs, plan.kinds = sources, ids, resolvedKinds
 	if len(plan.input.TeamIDs) != 0 {

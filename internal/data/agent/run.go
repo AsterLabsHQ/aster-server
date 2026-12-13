@@ -36,7 +36,7 @@ func appendState(ctx context.Context, tx *sql.Tx, tenantID string, run agentbiz.
 // transitionTx is internal. The caller checks authority and any lease in the
 // same transaction. The guarded UPDATE locks and compares the observed state;
 // reserving the activity sequence here makes a rollback gap-free.
-func transitionTx(ctx context.Context, tx *sql.Tx, tenantID string, run agentbiz.Run, to, reason string) (agentbiz.Run, error) {
+func (s *Service) transitionTx(ctx context.Context, tx *sql.Tx, tenantID string, run agentbiz.Run, to, reason string) (agentbiz.Run, error) {
 	invalid := errs.Conflict("invalid_state", "执行状态已变化或不允许该操作")
 	if !run.CanTransition(to, reason) {
 		return agentbiz.Run{}, invalid
@@ -53,9 +53,19 @@ func transitionTx(ctx context.Context, tx *sql.Tx, tenantID string, run agentbiz
 	if err != nil {
 		return agentbiz.Run{}, err
 	}
+	if (run.Status == "claimed" || run.Status == "running") && to != "running" {
+		if err = s.retireAttempt(ctx, tx, tenantID, run, reason); err != nil {
+			return agentbiz.Run{}, err
+		}
+	}
 	run.Status, run.Reason = to, reason
 	if err = appendState(ctx, tx, tenantID, run); err != nil {
 		return agentbiz.Run{}, err
+	}
+	if to == "failed" || to == "completed" {
+		if err = s.notifyRunTx(ctx, tx, tenantID, run); err != nil {
+			return agentbiz.Run{}, err
+		}
 	}
 	return run, nil
 }

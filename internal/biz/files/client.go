@@ -6,7 +6,11 @@ import (
 	"github.com/AsterLabsHQ/aster-server/internal/biz/filestore"
 )
 
-type Limits struct{ MaxBytes, ProjectBytes, DerivedBytes int64 }
+type Limits struct {
+	MaxBytes, ProjectBytes, DerivedBytes int64
+	UploadTTL                            time.Duration
+	VerifyMinBytesPerSecond              int64
+}
 
 func (l Limits) Defaults() Limits {
 	if l.MaxBytes == 0 {
@@ -17,6 +21,12 @@ func (l Limits) Defaults() Limits {
 	}
 	if l.DerivedBytes == 0 {
 		l.DerivedBytes = 50 << 30
+	}
+	if l.UploadTTL == 0 {
+		l.UploadTTL = 24 * time.Hour
+	}
+	if l.VerifyMinBytesPerSecond == 0 {
+		l.VerifyMinBytesPerSecond = 10 << 20
 	}
 	return l
 }

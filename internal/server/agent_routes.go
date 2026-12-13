@@ -15,6 +15,8 @@ func (s service) agentRoutes() []authorizationHTTPBinding {
 	h := agentapi.NewHandler(s.agents, agentapi.Hooks{
 		ReadJSON:                 readJSONInto,
 		JSONBodyLimit:            maxJSONBody,
+		ConfigBodyLimit:          maxConfigJSONBody,
+		RequestHasBody:           requestHasBody,
 		RecordBodyLimit:          maxRecordValueJSONBody,
 		ReadIdempotencyKey:       readIdempotencyKey,
 		ValidIdentifier:          validIdentifier,
@@ -28,7 +30,7 @@ func (s service) agentRoutes() []authorizationHTTPBinding {
 	bindings := make([]authorizationHTTPBinding, 0, len(routes))
 	for _, route := range routes {
 		handle := s.authorizeAuthenticated(route.Entry, func(ctx kratoshttp.Context, req authenticatedHTTPRequest, subject authz.Subject) error {
-			return route.Handler(ctx, agentapi.Caller{Subject: subject, RequestID: req.requestID, Origin: req.origin})
+			return route.Handler(ctx, agentapi.Caller{Subject: subject, RequestID: req.requestID, Origin: req.origin, RuntimeEpoch: req.runtimeEpoch})
 		})
 		bindings = append(bindings, authorizationHTTPBinding{entry: route.Entry, handler: handle})
 	}

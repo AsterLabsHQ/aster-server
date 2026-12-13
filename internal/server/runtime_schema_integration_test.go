@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5"
+	pgx "github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/stdlib"
 
@@ -174,6 +174,7 @@ func TestRuntimeSchemaReadinessOnPostgres(t *testing.T) {
 			{"agent_configs", "version"},
 			{"agent_receipts", "outcome"},
 			{"agent_run_activities", "seq"},
+			{"agent_usage", "sample_no"},
 			{"record_workflow_migrations", "record_revision"},
 			{"record_plan_revisions", "revision"},
 			{"record_node_personal_plan_revisions", "revision"},

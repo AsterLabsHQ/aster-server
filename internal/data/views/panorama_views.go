@@ -15,6 +15,7 @@ import (
 )
 
 type panoramaViewSettingsData struct {
+	DefaultBindings ColumnBindings `json:"defaultBindings,omitempty"`
 	PanoramaViewInput
 	ColumnKinds                 map[string]string `json:"columnKinds,omitempty"`
 	WorkloadNavigationPublished bool              `json:"workloadNavigationPublished,omitempty"`
@@ -138,6 +139,9 @@ func scanPanoramaView(row scanner) (PanoramaView, error) {
 		return PanoramaView{}, err
 	}
 	view.PanoramaViewInput, view.ColumnKinds = stored.PanoramaViewInput, stored.ColumnKinds
+	if view.DefaultOperations != nil {
+		view.DefaultOperations.Bindings = stored.DefaultBindings
+	}
 	view.SpaceID, view.Visibility = spaceID, visibility
 	view.Access, view.Records = nil, nil
 	view.HasWorkloadTimelineDefaults = view.WorkloadTimelineDefaults != nil
@@ -177,7 +181,12 @@ func loadEditablePanoramaView(ctx context.Context, tx *sql.Tx, actor Actor, view
 
 func marshalPanoramaViewSettings(input PanoramaViewInput, kinds map[string]string, workloadNavigationPublished bool) ([]byte, error) {
 	input.Access, input.Records = nil, nil
+	var bindings ColumnBindings
+	if input.DefaultOperations != nil {
+		bindings = input.DefaultOperations.Bindings
+	}
 	return json.Marshal(panoramaViewSettingsData{
+		DefaultBindings:   bindings,
 		PanoramaViewInput: input, ColumnKinds: kinds, WorkloadNavigationPublished: workloadNavigationPublished,
 	})
 }
@@ -301,6 +310,11 @@ func (s *Service) CreatePanoramaView(ctx context.Context, actor Actor, input Pan
 		}
 		if view.WorkloadTimelineDefaults != nil && checked.WorkloadTimelineDefaults == nil {
 			return PanoramaView{}, invalidPanoramaWorkloadTimelineDefaults()
+		}
+		if view.DefaultOperations != nil {
+			if err := s.collaborators.PanoramaViews.BindDefaults(ctx, tx, actor, &view, false); err != nil {
+				return PanoramaView{}, err
+			}
 		}
 		data, err := marshalPanoramaViewSettings(view.PanoramaViewInput, kinds, false)
 		if err != nil {
@@ -427,6 +441,9 @@ func (s *Service) UpdatePanoramaView(ctx context.Context, actor Actor, viewID st
 		if err != nil {
 			return PanoramaView{}, err
 		}
+		if len(data) > maxProjectDefinitionBytes {
+			return PanoramaView{}, invalid("panorama_view_limit", "全景视图配置最多 1 MiB")
+		}
 		previous, err := marshalPanoramaViewSettings(before.PanoramaViewInput, before.ColumnKinds, before.WorkloadNavigationPublished)
 		if err != nil {
 			return PanoramaView{}, err
@@ -464,6 +481,7 @@ func (s *Service) UpdatePanoramaView(ctx context.Context, actor Actor, viewID st
 
 func (s *Service) applyPanoramaDefaultsEdit(ctx context.Context, tx *sql.Tx, actor Actor, next *PanoramaView, visible PanoramaView, edit PanoramaViewEditInput) error {
 	complete := next.Visibility == "private" || next.CanManageAccess
+	old := next.DefaultOperations
 	if edit.DefaultOperations != nil {
 		if !complete && visible.DefaultOperations == nil {
 			return panoramaViewEditForbidden()
@@ -471,6 +489,14 @@ func (s *Service) applyPanoramaDefaultsEdit(ctx context.Context, tx *sql.Tx, act
 		next.DefaultOperations = nil
 		if edit.DefaultOperations.Active() {
 			next.DefaultOperations = edit.DefaultOperations
+			if old != nil {
+				next.DefaultOperations.Bindings = old.Bindings
+			}
+		}
+	}
+	if next.DefaultOperations != nil && (next.DefaultOperations != old || edit.Columns != nil) {
+		if err := s.collaborators.PanoramaViews.BindDefaults(ctx, tx, actor, next, edit.RebindFields); err != nil {
+			return err
 		}
 	}
 	if edit.WorkloadTimelineDefaults != nil {

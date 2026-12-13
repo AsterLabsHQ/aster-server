@@ -49,34 +49,48 @@ func wireResources(cfg conf.DatabaseConfig) (*data.Resources, func(), error) {
 	}, nil
 }
 
-func wireFileClient(ctx context.Context, cfg conf.FileStoreConfig) (files.Client, error) {
-	store, err := data.NewFileStore(ctx, cfg)
+func wireFileClient(ctx context.Context, cfg conf.Config) (files.Client, error) {
+	fileStoreConfig := cfg.FileStore
+	store, err := data.NewFileStore(ctx, fileStoreConfig)
 	if err != nil {
 		return files.Client{}, err
 	}
+	limits := data.NewFileLimits(cfg)
 	client := files.Client{
-		Store: store,
+		Store:  store,
+		Limits: limits,
 	}
 	return client, nil
+}
+
+func wireMediaQueues(cfg conf.Config, resources *data.Resources, client files.Client) ([]jobrunner.Queue, error) {
+	v, err := data.NewMediaQueues(cfg, resources, client)
+	if err != nil {
+		return nil, err
+	}
+	return v, nil
 }
 
 func wireWorkflowJobs(cfg conf.Config, resources *data.Resources, store filestore.Store) worker.WorkflowRunner {
 	workerConfig := cfg.Worker
 	txManager := resources.Tx
+	service := data.NewAgentService(txManager)
 	creationUsecase := workitem.NewCreationUsecase()
-	service := data.NewCrossSpaceRepo(txManager, creationUsecase)
-	hooks := data.NewCrossSpaceHooks(service)
+	crossspaceService := data.NewCrossSpaceRepo(txManager, creationUsecase)
+	hooks := data.NewCrossSpaceHooks(crossspaceService)
 	projectMemberWorkItemCleanup := data.NewProjectMemberCleanup(hooks)
 	identityService := data.NewIdentityRepo(txManager, projectMemberWorkItemCleanup)
 	notificationIntentReader := data.NewNotificationIntentReader()
-	workitemService := data.NewWorkItemRepo(txManager, hooks, creationUsecase, notificationIntentReader, cfg, store)
+	limits := data.NewFileLimits(cfg)
+	workitemService := data.NewWorkItemRepo(txManager, hooks, creationUsecase, notificationIntentReader, limits, store)
 	planningService := data.NewPlanningRepo(txManager, hooks, identityService, workitemService, cfg)
 	definitionService := data.NewDefinitionRepo(txManager, identityService, hooks, workitemService, projectMemberWorkItemCleanup)
 	importexportService := data.NewImportRepo(txManager, workitemService, planningService, hooks)
 	nodecompleteService := nodecomplete.New(txManager, workitemService)
 	workers := workflow.Workers{
+		Agent:          service,
 		Planning:       planningService,
-		CrossSpace:     service,
+		CrossSpace:     crossspaceService,
 		Definition:     definitionService,
 		ImportExport:   importexportService,
 		NodeCompletion: nodecompleteService,
@@ -93,7 +107,8 @@ func wireAutomation(cfg conf.Config, resources *data.Resources, store filestore.
 	service := data.NewCrossSpaceRepo(txManager, creationUsecase)
 	hooks := data.NewCrossSpaceHooks(service)
 	notificationIntentReader := data.NewNotificationIntentReader()
-	workitemService := data.NewWorkItemRepo(txManager, hooks, creationUsecase, notificationIntentReader, cfg, store)
+	limits := data.NewFileLimits(cfg)
+	workitemService := data.NewWorkItemRepo(txManager, hooks, creationUsecase, notificationIntentReader, limits, store)
 	automationService := data.NewAutomationRepo(db, hooks, workitemService)
 	return automationService
 }

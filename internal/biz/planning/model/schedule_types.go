@@ -4,6 +4,11 @@ package model
 // work_item.node_activated audit events emitted by RunNextCrossProjectNodeStart.
 const CrossProjectNodeStartActorID = "cross-project-node-start"
 
+// ScheduleRevision binds a schedule origin to one member and the planning inputs.
+type ScheduleRevision string
+
+func (r ScheduleRevision) Valid() bool { return WorkItemRevision(r).Valid() }
+
 // ApplyRecordPlanScheduleInput applies a previously previewed single-project schedule.
 type ApplyRecordPlanScheduleInput struct {
 	RecordPlanScheduleInput
@@ -13,6 +18,7 @@ type ApplyRecordPlanScheduleInput struct {
 // RecordPlanScheduleScope describes whether a plan root schedules locally or
 // jointly across linked plans.
 type RecordPlanScheduleScope struct {
+	ScopeRevision    ScheduleRevision              `json:"scopeRevision,omitempty"`
 	Mode             string                        `json:"mode"`
 	CalendarRevision int64                         `json:"calendarRevision"`
 	Plans            []RecordPlanScheduleScopePlan `json:"plans"`
@@ -21,7 +27,7 @@ type RecordPlanScheduleScope struct {
 // RecordPlanScheduleScopePlan summarizes one plan in a discovered schedule scope.
 type RecordPlanScheduleScopePlan struct {
 	CrossProjectPlanReference
-	RecordRevision int64                             `json:"recordRevision"`
+	RecordRevision int64                             `json:"-"`
 	PlanRevision   int64                             `json:"planRevision"`
 	ActivityCount  int                               `json:"activityCount"`
 	Activities     []RecordPlanScheduleScopeActivity `json:"activities"`
@@ -29,8 +35,8 @@ type RecordPlanScheduleScopePlan struct {
 
 // RecordPlanScheduleScopeActivity summarizes one activity revision in a discovered scope.
 type RecordPlanScheduleScopeActivity struct {
-	RowID          string `json:"rowId"`
-	RecordRevision int64  `json:"recordRevision"`
+	RowID            string           `json:"rowId"`
+	ScheduleRevision ScheduleRevision `json:"scheduleRevision"`
 }
 
 // CrossProjectPlanScheduleDuration sets an explicit workday duration for one cross-project activity.
@@ -42,13 +48,13 @@ type CrossProjectPlanScheduleDuration struct {
 // CrossProjectPlanScheduleChange carries a single-activity cross-project schedule edit.
 type CrossProjectPlanScheduleChange struct {
 	CrossProjectPlanEndpoint
-	Date                   string                     `json:"date,omitempty"`
-	Workdays               *int                       `json:"workdays,omitempty"`
-	PlannedDuration        *RecordPlanPlannedDuration `json:"plannedDuration,omitempty"`
-	Schedule               *Schedule                  `json:"schedule,omitempty"`
-	ExpectedRecordRevision *int64                     `json:"expectedRecordRevision,omitempty"`
-	ExpectedPlanRevision   *int64                     `json:"expectedPlanRevision,omitempty"`
-	Keep                   []CrossProjectPlanEndpoint `json:"keep,omitempty"`
+	Date                     string                     `json:"date,omitempty"`
+	Workdays                 *int                       `json:"workdays,omitempty"`
+	PlannedDuration          *RecordPlanPlannedDuration `json:"plannedDuration,omitempty"`
+	Schedule                 *Schedule                  `json:"schedule,omitempty"`
+	ExpectedScheduleRevision ScheduleRevision           `json:"expectedScheduleRevision,omitempty"`
+	ExpectedScopeRevision    ScheduleRevision           `json:"expectedScopeRevision,omitempty"`
+	Keep                     []CrossProjectPlanEndpoint `json:"keep,omitempty"`
 }
 
 // CrossProjectPlanScheduleInput carries a joint cross-project schedule calculation request.
@@ -72,7 +78,7 @@ type CrossProjectPlanSchedulePreview struct {
 type CrossProjectPlanSchedulePlanPreview struct {
 	ProjectID      string                         `json:"projectId"`
 	RecordID       string                         `json:"recordId"`
-	RecordRevision int64                          `json:"recordRevision"`
+	RecordRevision int64                          `json:"-"`
 	PlanRevision   int64                          `json:"planRevision"`
 	Items          []CrossProjectPlanScheduleItem `json:"items"`
 }
@@ -101,7 +107,7 @@ type CrossProjectPlanScheduleApplyResult struct {
 type CrossProjectPlanSchedulePlanResult struct {
 	ProjectID      string `json:"projectId"`
 	RecordID       string `json:"recordId"`
-	RecordRevision int64  `json:"recordRevision"`
+	RecordRevision int64  `json:"-"`
 	PlanRevision   int64  `json:"planRevision"`
 	ChangedCount   int    `json:"changedCount"`
 }

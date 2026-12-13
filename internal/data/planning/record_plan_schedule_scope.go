@@ -6,6 +6,7 @@ import (
 	"slices"
 
 	planningbiz "github.com/AsterLabsHQ/aster-server/internal/biz/planning"
+	planningmodel "github.com/AsterLabsHQ/aster-server/internal/biz/planning/model"
 	planningtx "github.com/AsterLabsHQ/aster-server/internal/data/tx/planning"
 )
 
@@ -26,7 +27,11 @@ func (s *Service) DiscoverRecordPlanScheduleScope(ctx context.Context, actor pla
 		if err != nil {
 			return err
 		}
+		if err := snapshot.projectScopeRevisions(txCtx); err != nil {
+			return err
+		}
 		result = planningbiz.RecordPlanScheduleScope{
+			ScopeRevision:    snapshot.scopeRevision,
 			Mode:             "local",
 			CalendarRevision: snapshot.calendar.Revision,
 			Plans:            make([]RecordPlanScheduleScopePlan, 0, len(snapshot.parts)),
@@ -37,8 +42,8 @@ func (s *Service) DiscoverRecordPlanScheduleScope(ctx context.Context, actor pla
 			}
 			activities := make([]RecordPlanScheduleScopeActivity, 0, len(part.snapshot.rows))
 			for _, row := range part.snapshot.rows {
-				if row.RecordRevision > 0 {
-					activities = append(activities, RecordPlanScheduleScopeActivity{RowID: row.ID, RecordRevision: row.RecordRevision})
+				if row.ScheduleRevision.Valid() {
+					activities = append(activities, RecordPlanScheduleScopeActivity{RowID: row.ID, ScheduleRevision: row.ScheduleRevision})
 				}
 			}
 			result.Plans = append(result.Plans, RecordPlanScheduleScopePlan{
@@ -58,4 +63,29 @@ func (s *Service) DiscoverRecordPlanScheduleScope(ctx context.Context, actor pla
 		return nil
 	})
 	return result, err
+}
+
+// Only complete, authorized scopes reach this point. Derive the proof before
+// request-specific containment so discovery and an exact edit agree. Discovery
+// can visit the graph from either end, while a request orders plans by ID.
+func (snapshot *crossProjectPlanScheduleSnapshot) projectScopeRevisions(ctx context.Context) error {
+	for _, part := range snapshot.parts {
+		if err := part.snapshot.projectScheduleRevisions(ctx, part.access); err != nil {
+			return err
+		}
+	}
+	if len(snapshot.parts) < 2 {
+		return nil
+	}
+	canonical := *snapshot
+	canonical.parts = slices.Clone(snapshot.parts)
+	slices.SortFunc(canonical.parts, func(a, b crossProjectPlanSchedulePart) int {
+		return compareCrossProjectPlanReferences(a.ref, b.ref)
+	})
+	hash, err := canonical.previewHash(planningbiz.CrossProjectPlanScheduleInput{})
+	if err != nil {
+		return err
+	}
+	snapshot.scopeRevision = planningmodel.ScheduleRevision(hash)
+	return nil
 }

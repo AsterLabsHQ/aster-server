@@ -104,7 +104,7 @@ var bizPeers = map[string][]string{
 }
 
 var dataPeers = map[string][]string{
-	"agent":          {"authzread", "authzsql", "db"},
+	"agent":          {"authzread", "authzsql", "db", "jobs", "tx/notification"},
 	"authzread":      {"authzsql", "db"},
 	"automation":     {"authzread", "authzsql", "db", "jobs", "outbox", "tx/automation", "tx/notification"},
 	"crossspace":     {"authzsql", "db", "jobs", "tx/automation", "tx/crossspace"},
@@ -113,6 +113,7 @@ var dataPeers = map[string][]string{
 	"identity":       {"db"},
 	"importexport":   {"db", "jobs", "tx/importexport", "tx/notification"},
 	"importsession":  {"db", "importexport", "planning", "tx/importexport", "tx/notification", "tx/workitem", "workitem"},
+	"media":          {"files", "jobs"},
 	"nodecomplete":   {"db", "jobs", "workitem"},
 	"notification":   {"authzsql", "db", "jobs", "tx/notification", "webhook"},
 	"openplatform":   {"authzread", "db", "jobs", "outbox", "webhook"},
@@ -128,7 +129,7 @@ var dataPeers = map[string][]string{
 	"tx/automation":  {"outbox", "tx/notification"},
 	"tx/views":       {"tx/definition"},
 	"views":          {"authzread", "authzsql", "db", "tx/views"},
-	"workitem":       {"authzread", "authzsql", "db", "files", "filestore", "jobs", "tx/automation", "tx/configmodel", "tx/crossspace", "tx/definition", "tx/importexport", "tx/notification", "tx/planning", "tx/review", "tx/search", "tx/views", "tx/workitem"},
+	"workitem":       {"authzread", "authzsql", "db", "files", "filestore", "jobs", "media", "tx/automation", "tx/configmodel", "tx/crossspace", "tx/definition", "tx/importexport", "tx/notification", "tx/planning", "tx/review", "tx/search", "tx/views", "tx/workitem"},
 	"query/backlog":  {"automation"},
 }
 
@@ -274,7 +275,7 @@ func classifyPackage(path string) (packagePolicy, bool) {
 		name, _, _ := strings.Cut(sub, "/")
 		policy := packagePolicy{layer: "data"}
 		switch name {
-		case "db", "files", "filestore", "jobs", "schema":
+		case "db", "files", "filestore", "jobs", "media", "schema":
 			policy.sql, policy.owner = SQLOwned, "platform"
 		case "query", "authzread":
 			policy.sql = SQLReadOnly
