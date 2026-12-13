@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -14,6 +15,8 @@ import (
 	"time"
 
 	_ "github.com/jackc/pgx/v5/stdlib"
+
+	"ones.local/backend/internal/testworld/pgfixture"
 )
 
 func TestRunWriteBenchEndToEndOnPostgres(t *testing.T) {
@@ -118,11 +121,59 @@ func checkDeliveryRetries(t *testing.T, db *sql.DB, m, other Manifest) {
 	}
 	check(m, 1)
 	check(other, 0)
-	exec(`UPDATE event_webhook_deliveries SET status='delivered',next_attempt_at=NULL,finished_at=now()
-		WHERE tenant_id=$1 AND subscription_id='retry-sub'`, m.TenantID)
-	exec(`UPDATE notification_channel_deliveries SET status='delivered',next_attempt_at=NULL,finished_at=now()
-		WHERE tenant_id=$1 AND run_id='retry-run'`, m.TenantID)
+	t.Run("delivery counters share a snapshot", func(t *testing.T) {
+		finishDeliveryRetries(t, db, m)
+	})
 	check(m, 0)
+}
+
+// Finish both retries in a single transaction while the reader waits on the
+// webhook table. A mixed count can only come from reading different snapshots.
+func finishDeliveryRetries(t *testing.T, db *sql.DB, m Manifest) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, "LOCK TABLE event_webhook_deliveries IN ACCESS EXCLUSIVE MODE"); err != nil {
+		t.Fatal(err)
+	}
+	var blocker int
+	if err := tx.QueryRowContext(ctx, "SELECT pg_backend_pid()").Scan(&blocker); err != nil {
+		t.Fatal(err)
+	}
+	for _, update := range []string{
+		`UPDATE event_webhook_deliveries SET status='delivered',next_attempt_at=NULL,finished_at=now()
+			WHERE tenant_id=$1 AND subscription_id='retry-sub'`,
+		`UPDATE notification_channel_deliveries SET status='delivered',next_attempt_at=NULL,finished_at=now()
+			WHERE tenant_id=$1 AND run_id='retry-run'`,
+	} {
+		res, err := tx.ExecContext(ctx, update, m.TenantID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n, err := res.RowsAffected(); err != nil || n != 1 {
+			t.Fatalf("expected one delivery fixture change, got %d: %v", n, err)
+		}
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, channels, hooks, _, err := countPendingBacklog(ctx, db, m.TenantID, m.ProjectIDs)
+		if err == nil && channels != hooks {
+			err = fmt.Errorf("inconsistent backlog snapshot: channel=%d webhook=%d", channels, hooks)
+		}
+		done <- err
+	}()
+	pgfixture.WaitForBlockedStatement(t, ctx, db, blocker, "count(*)", done)
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
 }
 
 func openSeededBenchTestSchema(t *testing.T, ctx context.Context, baseDSN string, scale Scale, seed int64) *sql.DB {

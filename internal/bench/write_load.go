@@ -331,9 +331,18 @@ func snapshotWriteCounters(ctx context.Context, db *sql.DB, tenantID string, pro
 	return snap, nil
 }
 
+// Read all four counters in one PostgreSQL snapshot. Completing a node intent
+// can enqueue automation in the same commit. Separate reads could miss both
+// and stop workers early. Tenant-wide delivery counts include future retries.
 func countPendingBacklog(ctx context.Context, db *sql.DB, tenantID string, projectIDs []string) (pendingAuto, pendingChan, pendingWebhook, pendingNodeIntents int64, err error) {
 	err = db.QueryRowContext(ctx, `
-		SELECT count(*)
+		SELECT count(*),
+			(SELECT count(*) FROM notification_channel_deliveries
+			 WHERE tenant_id = $1 AND status IN ('pending','retrying','leased')),
+			(SELECT count(*) FROM event_webhook_deliveries
+			 WHERE tenant_id = $1 AND status IN ('pending','retrying','leased')),
+			(SELECT count(*) FROM record_node_intents
+			 WHERE tenant_id = $1 AND project_id = ANY($2::text[]) AND state = 'pending')
 		FROM automation_rules rule
 		JOIN automation_rule_revisions r ON (r.tenant_id, r.project_id, r.rule_id, r.revision)
 			= (rule.tenant_id, rule.project_id, rule.id, rule.current_revision)
@@ -354,23 +363,7 @@ func countPendingBacklog(ctx context.Context, db *sql.DB, tenantID string, proje
 			AND (r.trigger_event_type <> 'work_item.created'
 				OR COALESCE((r.trigger->>'includeImported')::boolean, false)
 				OR COALESCE(audit.details->>'origin', '') <> 'import')`,
-		tenantID, projectIDs).Scan(&pendingAuto)
-	if err != nil {
-		return 0, 0, 0, 0, err
-	}
-	// Include future retries. A quiet delivery worker does not imply a drained tenant.
-	err = db.QueryRowContext(ctx, `SELECT count(*) FROM notification_channel_deliveries WHERE tenant_id = $1 AND status IN ('pending','retrying','leased')`,
-		tenantID).Scan(&pendingChan)
-	if err != nil {
-		return 0, 0, 0, 0, err
-	}
-	err = db.QueryRowContext(ctx, `SELECT count(*) FROM event_webhook_deliveries WHERE tenant_id = $1 AND status IN ('pending','retrying','leased')`,
-		tenantID).Scan(&pendingWebhook)
-	if err != nil {
-		return 0, 0, 0, 0, err
-	}
-	err = db.QueryRowContext(ctx, `SELECT count(*) FROM record_node_intents WHERE tenant_id=$1
-        AND project_id=ANY($2::text[]) AND state='pending'`, tenantID, projectIDs).Scan(&pendingNodeIntents)
+		tenantID, projectIDs).Scan(&pendingAuto, &pendingChan, &pendingWebhook, &pendingNodeIntents)
 	return pendingAuto, pendingChan, pendingWebhook, pendingNodeIntents, err
 }
 
@@ -786,6 +779,9 @@ func executeWriteScenario(ctx context.Context, db *sql.DB, m Manifest, name, lab
 
 	stopWorkers()
 	workerWG.Wait()
+	if err != nil {
+		return WriteScenarioResult{}, fmt.Errorf("sample pending backlog: %w", err)
+	}
 
 	afterSnap, err := snapshotWriteCounters(ctx, db, m.TenantID, projectIDs)
 	if err != nil {
