@@ -43,14 +43,21 @@ OCI manifest 的 `org.opencontainers.image.source` 为 `https://github.com/Aster
 
 事件目录的 `version` 首版为 `1`。后续打包时与上一版制品比较规范化后的整个 `events` 数组。相同则沿用上一版的 `version`，不同则加 1，一次发布有多处变化也只加 1。仅调整必填字段顺序不会升版。单个事件的 `schemaVersion` 由事件目录源代码定义，按[事件契约](../../api/events.md)独立演进。修改说明或增加可选字段会提升目录版本，可以保持逐事件版本不变。修改逐事件版本也会提升目录版本。
 
-下面是一条事件的结构示例。
+### 对象闭合与整份写回
+
+HTTP 响应中的闭合对象表示客户端会整份写回的文档，包括其中的嵌套对象。客户端读出后可能重新提交整份配置，旧客户端遇到新字段时可能拒绝文档或在保存时丢失该字段。只在响应中出现的对象保持开放，消费者应忽略未知字段。
+
+[契约测试](../../api/contract_test.go)和差异报告[共用遍历逻辑](../../tools/contractpack/objects.go)。从每个操作的请求体和响应的各媒体类型出发，解析本地 `$ref`，沿 `properties`、`items`、`prefixItems`、映射值 schema 和 `allOf`、`oneOf`、`anyOf` 递归。参数不参与判定。仅约束声明了 `properties` 的对象。每条请求路径都须闭合，共用组件以请求要求为准。自由对象和仅指定值类型的映射保留原有语义。
+
+对象可自行声明 `additionalProperties: false` 或 `unevaluatedProperties: false`。组合成员可由外层的 `unevaluatedProperties: false` 统一闭合，这样不同成员可以声明同一对象的不同字段。直接引用可在 `$ref` 同级闭合。进入属性、数组元素或映射值后重新判断。
+
+公开事件 `dataSchema` 的对象在各层均开放，包括数组中的对象。按[事件契约](../../api/events.md)，同一事件版本可增加可选字段，消费者须忽略各层未知字段。下面是一条事件的结构示例。
 
 ```json
 {
   "events": [
     {
       "dataSchema": {
-        "additionalProperties": false,
         "properties": {
           "revision": {
             "minimum": 1,
@@ -89,10 +96,13 @@ OCI manifest 的 `org.opencontainers.image.source` 为 `https://github.com/Aster
 | category | path 和 kind | 破坏性判定 |
 | --- | --- | --- |
 | `http` | 从 oasdiff changelog 提取方法和路径，如 `GET /open/v1/records`，规则 ID 写入 `kind`，规则文本写入 `detail`。文档级变更保留路径或所属章节，没有操作 ID 时写空字符串 | ERR 进入 `breaking`，WARN 和 INFO 只进入 `changes` |
+| `http` | `closed-response-property-added`，`path` 为解析引用后对象的 JSON 指针，`detail` 标明新增属性名，`operationId` 为空字符串 | 同一位置在前后两版都可从响应到达且有效闭合时，每个新增属性各进入 `changes` 和 `breaking`，包括可选属性 |
 | `permission` | 权限 ID，`added` 或 `removed` | 删除权限 |
 | `event` | 事件名或 `事件名#JSON 指针`。当前每个变化的事件按名称报告一项，取 `added`、`removed`、`schema-breaking`、`schema-changed` | 删除事件或 `schema-breaking`。事件版本、所需权限、已有字段类型或约束发生变化时保守判为破坏性。仅新增可选属性或更新说明归入 `schema-changed` |
 
-事件比较只在 schema 节点上将 `description` 视为说明，名为 `description` 的业务字段仍按字段规则比较。事件对象使用 `additionalProperties: false`，属于闭合对象。按[事件契约](../../api/events.md)的同版本扩展约定，增加可选字段报告为 `schema-changed`。消费者必须容忍未知字段，直接用旧版闭合 schema 严格校验新数据会拒绝这些字段。
+打包库独立比较两版 OpenAPI 的闭合响应对象及其属性集合。任一响应路径有效闭合就计入该位置。多个操作引用同一组件时只报告一次，因此沿用 HTTP 文档级条目，指针例如 `/components/schemas/FieldOption`。此规则不依赖 oasdiff 的判定。开放响应新增属性不触发此规则，删除和类型变化由 oasdiff 报告。没有前序制品时，首版差异仍为空，单独的 PR 摘要只包含 oasdiff 结果。
+
+事件比较只在 schema 节点上将 `description` 视为说明，名为 `description` 的业务字段仍按字段规则比较。
 
 差异只覆盖相邻两版。前端跨版本升级时应比较自己锁定的版本和目标版本，在更新锁定摘要的 PR 中逐项确认，并重新生成 SDK 和执行类型检查。
 

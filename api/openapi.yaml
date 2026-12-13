@@ -1839,14 +1839,12 @@ paths:
             application/json:
               schema:
                 type: object
-                additionalProperties: false
                 required: [items]
                 properties:
                   items:
                     type: array
                     items:
                       $ref: '#/components/schemas/PlanningTeamSummary'
-                      unevaluatedProperties: false
         '400': { $ref: '#/components/responses/Error' }
         '403': { $ref: '#/components/responses/Error' }
         '404': { $ref: '#/components/responses/Error' }
@@ -2053,6 +2051,7 @@ paths:
           application/x-www-form-urlencoded:
             schema:
               type: object
+              additionalProperties: false
               required: [grant_type]
               properties:
                 grant_type: { type: string, const: client_credentials }
@@ -2225,7 +2224,6 @@ paths:
             application/json:
               schema:
                 type: object
-                additionalProperties: false
                 required: [unreadCount]
                 properties:
                   unreadCount: { type: integer, format: int64, minimum: 0 }
@@ -2339,7 +2337,6 @@ paths:
             application/json:
               schema:
                 type: object
-                additionalProperties: false
                 required: [markedCount]
                 properties:
                   markedCount: { type: integer, format: int64, minimum: 0 }
@@ -3574,7 +3571,6 @@ paths:
             application/json:
               schema:
                 type: object
-                additionalProperties: false
                 required: [items]
                 properties:
                   items:
@@ -9884,6 +9880,7 @@ paths:
           multipart/form-data:
             schema:
               type: object
+              additionalProperties: false
               required: [typeId, file]
               properties:
                 typeId: { $ref: '#/components/schemas/Id' }
@@ -10537,7 +10534,6 @@ paths:
             application/json:
               schema:
                 type: object
-                additionalProperties: false
                 required: [items]
                 properties:
                   items: { type: array, maxItems: 50, items: { $ref: '#/components/schemas/RecordDetailMetricChart' } }
@@ -10674,7 +10670,6 @@ paths:
                           properties:
                             rule: { $ref: '#/components/schemas/AutomationRule' }
                             activatedFromConfigRevision: { $ref: '#/components/schemas/Revision' }
-                      unevaluatedProperties: false
         default: { $ref: '#/components/responses/Error' }
   /open/v1/projects/{projectId}/automation-executors:
     parameters:
@@ -13202,7 +13197,6 @@ components:
           description: Nonblank instructions for this run, up to 8192 UTF-8 bytes. Recognized credentials and control characters other than tabs and line breaks are rejected.
     AgentRun:
       type: object
-      additionalProperties: false
       required: [id, projectId, recordId, agentId, triggeredBy, triggerKind, mode, status, configVersion, revision, lastSeq, attempt, createdAt]
       properties:
         id: { $ref: '#/components/schemas/AgentRunId' }
@@ -13226,21 +13220,18 @@ components:
         endedAt: { type: string, format: date-time }
     AgentRunPage:
       type: object
-      additionalProperties: false
       required: [items]
       properties:
         items: { type: array, items: { $ref: '#/components/schemas/AgentRun' } }
         nextCursor: { $ref: '#/components/schemas/AgentRunId' }
     AgentRunActivityPage:
       type: object
-      additionalProperties: false
       required: [items]
       properties:
         items: { type: array, items: { $ref: '#/components/schemas/AgentRunActivity' } }
         nextCursor: { type: integer, format: int64, minimum: 1, description: Pass as after for the next page. }
     AgentRunActivity:
       type: object
-      additionalProperties: false
       required: [seq, attempt, kind, origin, createdAt]
       properties:
         seq: { type: integer, format: int64, minimum: 1 }
@@ -13755,7 +13746,6 @@ components:
     CrossSpaceRelation:
       type: object
       allOf: [{ $ref: '#/components/schemas/CrossSpaceRelationFields' }]
-      unevaluatedProperties: false
       required: [id, state, revision]
       properties:
         id: { $ref: '#/components/schemas/Id' }
@@ -13763,7 +13753,6 @@ components:
         revision: { $ref: '#/components/schemas/Revision' }
     CrossSpaceRecordEndpoint:
       type: object
-      additionalProperties: false
       required: [id, projectId, projectName, spaceId, typeId, title, status, revision]
       properties:
         id: { $ref: '#/components/schemas/WorkItemId' }
@@ -13790,7 +13779,6 @@ components:
           description: True for an adjustable view candidate that requires a field-change preview and confirmation before attaching.
     CrossSpaceRecordLink:
       type: object
-      additionalProperties: false
       required: [id, relationId, sourceProjectId, sourceRecordId, targetProjectId, targetRecordId, direction, record]
       properties:
         id: { $ref: '#/components/schemas/Id' }
@@ -13803,7 +13791,6 @@ components:
         record: { $ref: '#/components/schemas/CrossSpaceRecordEndpoint' }
     CrossSpaceLinkPage:
       type: object
-      additionalProperties: false
       required: [items, relations]
       properties:
         items: { type: array, maxItems: 100, items: { $ref: '#/components/schemas/CrossSpaceRecordLink' } }
@@ -13821,13 +13808,11 @@ components:
           maxItems: 4
           items:
             type: object
-            additionalProperties: false
             required: [kind]
             properties:
               kind: { type: string, enum: [title, status, type, project] }
     CrossSpaceCandidatePage:
       type: object
-      additionalProperties: false
       required: [items, adjustmentSearchAvailable]
       properties:
         items: { type: array, maxItems: 100, items: { $ref: '#/components/schemas/CrossSpaceRecordEndpoint' } }
@@ -13862,7 +13847,6 @@ components:
       enum: [project, template]
     PermissionGroupUsageReference:
       type: object
-      additionalProperties: false
       required: [targetKind, targetId, targetName, permission]
       properties:
         typeId: { $ref: '#/components/schemas/Id' }
@@ -13875,7 +13859,6 @@ components:
           enum: [type_read, conditional_row_visibility, field_read, field_write, module_visibility, create, update, batch_update, export, team_work_time, team_workload, transition, archive, restore, delete, recover]
     PermissionGroupUsageSource:
       type: object
-      additionalProperties: false
       required: [kind, id, name, state, revision, references]
       properties:
         kind: { $ref: '#/components/schemas/PermissionGroupUsageSourceKind' }
@@ -13889,7 +13872,6 @@ components:
           items: { $ref: '#/components/schemas/PermissionGroupUsageReference' }
     PermissionGroupUsagePage:
       type: object
-      additionalProperties: false
       required: [groupId, active, items]
       properties:
         groupId: { $ref: '#/components/schemas/Id' }
@@ -13898,7 +13880,6 @@ components:
         nextCursor: { type: string, minLength: 1, maxLength: 512 }
     PermissionGroupHistoricalReference:
       type: object
-      additionalProperties: false
       required: [kind, configRevision, typeId, fieldId, fieldName, permission, activeRecordCount, archivedRecordCount]
       if:
         properties:
@@ -13971,7 +13952,6 @@ components:
           description: For a retired field, archived records whose current pinned form contains that field. Omission represents zero.
     PermissionGroupHistoricalUsagePage:
       type: object
-      additionalProperties: false
       required: [groupId, active, projectId, currentConfigRevision, items]
       properties:
         groupId: { $ref: '#/components/schemas/Id' }
@@ -14010,7 +13990,6 @@ components:
           items: { $ref: '#/components/schemas/Id' }
     OrganizationDepartmentOption:
       type: object
-      additionalProperties: false
       required: [id, key, name]
       properties:
         id: { $ref: '#/components/schemas/OrganizationDepartmentId' }
@@ -14048,7 +14027,6 @@ components:
                 required: [id]
                 properties:
                   id: { $ref: '#/components/schemas/OrganizationDepartmentId' }
-            unevaluatedProperties: false
         reportingLines: { $ref: '#/components/schemas/OrganizationReportingLines' }
     OrganizationReportingLines:
       type: array
@@ -14105,7 +14083,6 @@ components:
           agent_failed: '#/components/schemas/MemberAgentNotification'
     MemberSpaceAccessNotification:
       type: object
-      additionalProperties: false
       required: [id, kind, spaceId, requestId, status, actionable, createdAt, latestAt, mergeCount]
       properties:
         id: { $ref: '#/components/schemas/Id' }
@@ -14121,7 +14098,6 @@ components:
         readAt: { type: string, format: date-time }
     MemberAutomationWorkItemNotification:
       type: object
-      additionalProperties: false
       required: [id, kind, projectId, recordId, content, actionable, createdAt, latestAt, mergeCount]
       allOf:
         - $ref: '#/components/schemas/MemberWorkItemNotificationActions'
@@ -14140,7 +14116,6 @@ components:
         readAt: { type: string, format: date-time }
     MemberFollowedWorkItemNotification:
       type: object
-      additionalProperties: false
       required: [id, kind, projectId, eventType, content, actionable, createdAt, latestAt, mergeCount]
       allOf:
         - $ref: '#/components/schemas/MemberWorkItemNotificationActions'
@@ -14175,7 +14150,6 @@ components:
         readAt: { type: string, format: date-time }
     MemberCommentMentionNotification:
       type: object
-      additionalProperties: false
       required: [id, kind, projectId, recordId, eventType, content, actionable, createdAt, latestAt, mergeCount]
       description: A mention on a visible work item. The notice is hidden when the work item or comment is deleted or access is lost.
       properties:
@@ -14206,7 +14180,6 @@ components:
         readAt: { type: string, format: date-time }
     MemberMetricDigestNotification:
       type: object
-      additionalProperties: false
       required: [id, kind, projectId, content, actionable, createdAt, latestAt, mergeCount]
       properties:
         id: { $ref: '#/components/schemas/Id' }
@@ -14228,7 +14201,6 @@ components:
         readAt: { type: string, format: date-time }
     MemberRecordImportNotification:
       type: object
-      additionalProperties: false
       required: [id, kind, projectId, importId, status, eventType, content, actionable, createdAt, latestAt, mergeCount]
       properties:
         id: { $ref: '#/components/schemas/Id' }
@@ -14245,7 +14217,6 @@ components:
         readAt: { type: string, format: date-time }
     MemberAgentNotification:
       type: object
-      additionalProperties: false
       required: [id, kind, projectId, recordId, runId, activitySeq, content, actionable, createdAt, latestAt, mergeCount]
       properties:
         id: { $ref: '#/components/schemas/Id' }
@@ -14256,7 +14227,6 @@ components:
         activitySeq: { $ref: '#/components/schemas/Revision' }
         content:
           type: object
-          additionalProperties: false
           required: [title]
           properties:
             title: { type: string }
@@ -14267,14 +14237,12 @@ components:
         readAt: { type: string, format: date-time }
     MemberNodeConsentRevokedNotification:
       type: object
-      additionalProperties: false
       required: [id, kind, content, actionable, createdAt, latestAt, mergeCount]
       properties:
         id: { $ref: '#/components/schemas/Id' }
         kind: { type: string, const: node_consent_revoked }
         content:
           type: object
-          additionalProperties: false
           required: [title]
           properties:
             title: { type: string }
@@ -14285,7 +14253,6 @@ components:
         readAt: { type: string, format: date-time }
     MemberNotificationActor:
       type: object
-      additionalProperties: false
       required: [kind]
       properties:
         kind: { type: string, enum: [member, application, system] }
@@ -14293,7 +14260,6 @@ components:
         name: { type: string }
     MemberNotificationRule:
       type: object
-      additionalProperties: false
       required: [id, name, revision]
       properties:
         id: { $ref: '#/components/schemas/Id' }
@@ -14314,7 +14280,6 @@ components:
             not: { required: [actions] }
     NotificationContent:
       type: object
-      additionalProperties: false
       required: [title]
       description: Inbox content uses the recipient's current permissions. Channel digests use project-wide readable data. Restricted work item field values are masked as "***".
       properties:
@@ -14326,7 +14291,6 @@ components:
           type: array
           items:
             type: object
-            additionalProperties: false
             required: [label, value]
             properties:
               label: { type: string }
@@ -14348,7 +14312,6 @@ components:
           description: Available actions for the referenced active node attempt under the recipient's current permissions.
     NotificationMetricDigest:
       type: object
-      additionalProperties: false
       required: [scheduledFor, charts]
       properties:
         scheduledFor: { type: string, format: date-time }
@@ -14359,7 +14322,6 @@ components:
           items: { $ref: '#/components/schemas/NotificationMetricDigestChart' }
     NotificationMetricDigestChart:
       type: object
-      additionalProperties: false
       required: [available, name]
       properties:
         available: { type: boolean }
@@ -14397,7 +14359,6 @@ components:
           snapshot: false
     NotificationAction:
       type: object
-      additionalProperties: false
       required: [action, nodeId, attempt, revision, token, expiresAt]
       description: |
         Send the action coordinates and this token through actOnRecordNodeFromNotification.
@@ -14422,7 +14383,6 @@ components:
         not: { required: [targetNodeId] }
     NotificationLink:
       type: object
-      additionalProperties: false
       required: [projectId, workItemId]
       dependentRequired:
         nodeId: [nodeAttempt]
@@ -14453,7 +14413,6 @@ components:
           description: The work item link targets the recycle bin.
     MemberNotificationPage:
       type: object
-      additionalProperties: false
       required: [items, unreadCount]
       description: |
         An unread work item notification can absorb another event for the same
@@ -14473,7 +14432,6 @@ components:
       pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
     NotificationChannel:
       type: object
-      additionalProperties: false
       required: [id, spaceId, kind, name, enabled, endpointHost, signingConfigured, revision, createdAt, updatedAt]
       properties:
         id: { $ref: '#/components/schemas/NotificationChannelId' }
@@ -14488,13 +14446,11 @@ components:
         updatedAt: { type: string, format: date-time }
     NotificationChannelList:
       type: object
-      additionalProperties: false
       required: [items]
       properties:
         items: { type: array, items: { $ref: '#/components/schemas/NotificationChannel' } }
     NotificationChannelChoice:
       type: object
-      additionalProperties: false
       required: [id, kind, name]
       properties:
         id: { $ref: '#/components/schemas/NotificationChannelId' }
@@ -14502,7 +14458,6 @@ components:
         name: { type: string, minLength: 1, maxLength: 120 }
     NotificationChannelChoiceList:
       type: object
-      additionalProperties: false
       required: [items]
       properties:
         items: { type: array, items: { $ref: '#/components/schemas/NotificationChannelChoice' } }
@@ -14548,7 +14503,6 @@ components:
           description: Issue a new signing secret for a generic Webhook channel.
     NotificationChannelResult:
       type: object
-      additionalProperties: false
       required: [channel]
       properties:
         channel: { $ref: '#/components/schemas/NotificationChannel' }
@@ -14563,7 +14517,6 @@ components:
       items: { $ref: '#/components/schemas/Id' }
     SpaceAccessPolicy:
       type: object
-      additionalProperties: false
       required: [revision, approverMemberIds]
       properties:
         revision: { type: integer, format: int64, minimum: 0 }
@@ -14580,7 +14533,6 @@ components:
       enum: [pending, approved, rejected, superseded]
     SpaceAccessRequest:
       type: object
-      additionalProperties: false
       required: [id, applicantMemberId, reason, status, createdAt]
       properties:
         id: { $ref: '#/components/schemas/Id' }
@@ -14593,7 +14545,6 @@ components:
         decidedAt: { type: string, format: date-time }
     SpaceAccessRequestPage:
       type: object
-      additionalProperties: false
       required: [items]
       properties:
         items: { type: array, maxItems: 100, items: { $ref: '#/components/schemas/SpaceAccessRequest' } }
@@ -14695,7 +14646,6 @@ components:
         name: { type: string, minLength: 1, maxLength: 120 }
     HolidayCalendarSummary:
       type: object
-      additionalProperties: false
       required: [region, year, revision, dayCount, updatedAt]
       properties:
         region: { $ref: '#/components/schemas/HolidayRegion' }
@@ -14705,7 +14655,6 @@ components:
         updatedAt: { type: string, format: date-time }
     HolidayCalendar:
       type: object
-      additionalProperties: false
       required: [region, year, revision, updatedAt, days]
       properties:
         region: { $ref: '#/components/schemas/HolidayRegion' }
@@ -14767,7 +14716,6 @@ components:
         updatedAt: { type: string, format: date-time }
     PlanningTeam:
       type: object
-      unevaluatedProperties: false
       allOf:
         - $ref: '#/components/schemas/PlanningTeamSummary'
         - required: [memberIds, departmentIds, spaceIds]
@@ -14786,7 +14734,7 @@ components:
               items: { $ref: '#/components/schemas/Id' }
     PlanningTeamInput:
       type: object
-      additionalProperties: false
+      unevaluatedProperties: false
       required: [name, visibility, spaceIds]
       anyOf:
         - required: [memberIds]
@@ -14822,7 +14770,6 @@ components:
         active: { type: boolean }
     TenantWorkCalendar:
       $ref: '#/components/schemas/TenantWorkCalendarSettings'
-      unevaluatedProperties: false
       required: [standardDailyMinutes]
       properties:
         dailyWorkTimeLimitMinutes: { $ref: '#/components/schemas/DailyWorkTimeLimitMinutes' }
@@ -14913,7 +14860,6 @@ components:
           additionalProperties: { type: string, minLength: 1, maxLength: 1024 }
     GlobalSearchResult:
       type: object
-      additionalProperties: false
       required: [groups]
       properties:
         groups:
@@ -14926,7 +14872,6 @@ components:
           items: { $ref: '#/components/schemas/RecentSearchItem' }
     SearchGroup:
       type: object
-      additionalProperties: false
       required: [category, items]
       properties:
         category: { $ref: '#/components/schemas/SearchCategory' }
@@ -14948,7 +14893,6 @@ components:
     SearchItem:
       allOf:
         - $ref: '#/components/schemas/SearchItemFields'
-      unevaluatedProperties: false
     SearchItemFields:
       type: object
       required: [id, kind, spaceId, apiPath, title, createdAt, updatedAt, matchedScopes, snippet]
@@ -14989,7 +14933,6 @@ components:
           items: { $ref: '#/components/schemas/SearchMatchScope' }
         snippet:
           type: object
-          additionalProperties: false
           required: [text, highlights]
           properties:
             text: { type: string, description: A normalized plain-text excerpt of a readable matching fragment. }
@@ -14998,7 +14941,6 @@ components:
               description: Zero-based Unicode code point ranges in text, with an exclusive end.
               items:
                 type: object
-                additionalProperties: false
                 required: [start, end]
                 properties:
                   start: { type: integer, minimum: 0 }
@@ -15035,10 +14977,8 @@ components:
           properties:
             kind: { type: string, enum: [work_item, view, dashboard] }
             accessedAt: { type: string, format: date-time }
-      unevaluatedProperties: false
     RecentSearchItemsResult:
       type: object
-      additionalProperties: false
       required: [items]
       properties:
         items:
@@ -15340,7 +15280,6 @@ components:
               data:
                 type: object
                 required: [roleIds]
-                additionalProperties: false
                 properties:
                   roleIds:
                     type: array
@@ -15460,7 +15399,6 @@ components:
               data:
                 type: object
                 required: [nodeId, workflowId]
-                additionalProperties: false
                 properties:
                   nodeId: { $ref: '#/components/schemas/Id' }
                   workflowId: { $ref: '#/components/schemas/Id' }
@@ -15478,7 +15416,6 @@ components:
               data:
                 type: object
                 required: [workflowId, nodeId, deliverableId]
-                additionalProperties: false
                 description: Review element signals contain only identifiers and require project-wide visibility of the source, element and node.
                 properties:
                   workflowId: { $ref: '#/components/schemas/Id' }
@@ -15498,7 +15435,6 @@ components:
               data:
                 type: object
                 required: [workflowId, nodeId, issueRecordId]
-                additionalProperties: false
                 description: Review issue signals require project-wide visibility of the source, issue, and originating node.
                 properties:
                   workflowId: { $ref: '#/components/schemas/Id' }
@@ -15519,7 +15455,6 @@ components:
               data:
                 type: object
                 required: [importId, typeId, status, totalRows, createdRows, failedRows, skippedRows]
-                additionalProperties: false
                 description: Summary signal emitted when a queued bulk record import terminates. Requires project-wide visibility of the imported work item type.
                 properties:
                   importId: { $ref: '#/components/schemas/WorkItemId' }
@@ -15564,7 +15499,6 @@ components:
           description: Public schema-versioned event data for the catalog entry. Project configuration events provide a revision signal for refreshing the record schema.
     BusinessLineChangedEventData:
       type: object
-      additionalProperties: false
       required: [previousBusinessLineId, businessLineId]
       properties:
         previousBusinessLineId:
@@ -15577,7 +15511,6 @@ components:
             - type: 'null'
     RecordRoleAppearanceChangedEventData:
       type: object
-      additionalProperties: false
       required: [activatedRoleIds, deactivatedRoleIds]
       properties:
         activatedRoleIds:
@@ -15592,7 +15525,6 @@ components:
           items: { $ref: '#/components/schemas/Id' }
     CrossSpaceLinkEventData:
       type: object
-      additionalProperties: false
       required: [relationId, sourceProjectId, sourceRecordId, targetProjectId, targetRecordId]
       properties:
         relationId: { $ref: '#/components/schemas/Id' }
@@ -15759,7 +15691,6 @@ components:
               active: { type: boolean }
     BusinessLineNodeGrants:
       type: object
-      additionalProperties: false
       required: [revision, grants]
       properties:
         revision:
@@ -15809,7 +15740,6 @@ components:
       description: RFC 3339 timestamp with an explicit timezone and up to nine fractional digits.
     SpaceAuditActor:
       type: object
-      additionalProperties: false
       required: [kind]
       properties:
         kind: { type: string, enum: [member, system, cross_space] }
@@ -15817,7 +15747,6 @@ components:
         name: { type: string }
     SpaceAuditResource:
       type: object
-      additionalProperties: false
       required: [type, id]
       properties:
         type: { $ref: '#/components/schemas/Id' }
@@ -15834,7 +15763,6 @@ components:
         resource: { $ref: '#/components/schemas/SpaceAuditResource' }
     SpaceAuditPage:
       type: object
-      additionalProperties: false
       required: [items]
       properties:
         items: { type: array, maxItems: 100, items: { $ref: '#/components/schemas/SpaceAuditEntry' } }
@@ -15849,10 +15777,8 @@ components:
               type: object
               additionalProperties: true
               description: Approved event-specific metadata. Older and unrecognized events may return an empty object.
-      unevaluatedProperties: false
     ProjectConfigurationAuditActor:
       type: object
-      additionalProperties: false
       required: [kind]
       properties:
         kind: { type: string, enum: [member, system] }
@@ -15869,7 +15795,6 @@ components:
         resource: { $ref: '#/components/schemas/SpaceAuditResource' }
     ProjectConfigurationAuditPage:
       type: object
-      additionalProperties: false
       required: [items]
       properties:
         items: { type: array, maxItems: 100, items: { $ref: '#/components/schemas/ProjectConfigurationAuditEntry' } }
@@ -15884,7 +15809,6 @@ components:
               type: object
               additionalProperties: true
               description: Approved metadata specific to the configuration event.
-      unevaluatedProperties: false
     ProjectDefinition:
       allOf:
         - $ref: '#/components/schemas/BusinessDefinitionConfiguration'
@@ -16082,7 +16006,6 @@ components:
                     description: No accessible numeric values contributed to a sum.
                   - type: object
                     required: [todo, inProgress, done]
-                    additionalProperties: false
                     properties:
                       todo: { type: integer, minimum: 0 }
                       inProgress: { type: integer, minimum: 0 }
@@ -16221,6 +16144,7 @@ components:
               schedule: false
     AutomationSchedule:
       $ref: '#/components/schemas/AutomationCollectionSchedule'
+      unevaluatedProperties: false
       properties:
         filters: false
     AutomationCollectionSchedule:
@@ -16704,11 +16628,13 @@ components:
         name: { type: string, minLength: 1, maxLength: 120 }
         trigger:
           $ref: '#/components/schemas/AutomationTrigger'
+          unevaluatedProperties: false
           properties:
             eventType: { not: { const: automation.recurring_scheduled } }
         conditions: { $ref: '#/components/schemas/AutomationConditions' }
         action:
           $ref: '#/components/schemas/AutomationAction'
+          unevaluatedProperties: false
           properties:
             kind: { not: { enum: [send_channel_message, send_metric_digest] } }
     AutomationTemplate:
@@ -16775,7 +16701,7 @@ components:
               kind: { not: { const: send_metric_digest } }
     AutomationPreviewInput:
       type: object
-      additionalProperties: false
+      unevaluatedProperties: false
       oneOf:
         - required: [eventId]
         - required: [recordId]
@@ -16979,7 +16905,6 @@ components:
       description: |
         An external provider may receive more than one attempt when its earlier response is lost.
         Generic Webhook receivers must durably deduplicate by the webhook-id header, which carries this receipt's id across retries.
-      additionalProperties: false
       required: [id, channelId, channelKind, status, attemptCount, createdAt]
       properties:
         id: { $ref: '#/components/schemas/Id' }
@@ -17013,7 +16938,6 @@ components:
           description: More than 25 matching work items are visible to both principals, so the sample is incomplete.
         actionIssue:
           type: object
-          additionalProperties: false
           required: [code, message]
           description: The action is blocked by a disabled creation target or an unavailable notification channel.
           properties:
@@ -17162,7 +17086,7 @@ components:
           description: First matching detail form wins. A selector may use a business-line routing key, any of the listed roles currently assigned to the reader, or both. Roles and routing key must both match when both are configured. Field access is still checked independently.
           items:
             type: object
-            additionalProperties: false
+            unevaluatedProperties: false
             required: [formId]
             anyOf:
               - required: [businessLineKey]
@@ -17204,7 +17128,7 @@ components:
       items: { $ref: '#/components/schemas/WorkItemVisibilityRule' }
     WorkItemVisibilityRule:
       type: object
-      additionalProperties: false
+      unevaluatedProperties: false
       required: [id, name, match, conditions]
       properties:
         id: { $ref: '#/components/schemas/Id' }
@@ -17349,11 +17273,13 @@ components:
           description: Additional gate for CSV export. An active tenant group may authorize a project viewer if the item and field are otherwise readable.
         teamWorkTime:
           $ref: '#/components/schemas/WorkItemActionRule'
+          unevaluatedProperties: false
           description: Enables team work-time summaries for project administrators and eligible members that match this rule. The work item and any selected node must be readable. Omission disables team summaries.
           properties:
             applications: { const: false }
         teamWorkload:
           $ref: '#/components/schemas/WorkItemActionRule'
+          unevaluatedProperties: false
           description: Enables planned team workload for project administrators and eligible members matching the rule. Current project, work item, field, node and task access still apply as applicable. Omission disables team workload for this type, including for project administrators.
           properties:
             applications: { const: false }
@@ -17368,11 +17294,13 @@ components:
           description: Member operation. Applications may not be granted this action.
         delete:
           $ref: '#/components/schemas/WorkItemActionRule'
+          unevaluatedProperties: false
           description: Moves a work item to the recycle bin. The rule can grant the action to project editors with current work item visibility. Omission restricts deletion to project administrators.
           properties:
             applications: { const: false }
         recover:
           $ref: '#/components/schemas/WorkItemActionRule'
+          unevaluatedProperties: false
           description: Restores a deleted work item from the recycle bin. The rule can grant project editors both recovery and visibility of eligible recycle bin entries. Omission restricts recovery to project administrators.
           properties:
             applications: { const: false }
@@ -17664,7 +17592,7 @@ components:
         blocked: { type: boolean, description: A failed overall conclusion that keeps a requirePass node active. }
     ProjectWorkflowNode:
       type: object
-      additionalProperties: false
+      unevaluatedProperties: false
       required: [id, name]
       anyOf:
         - required: [roleIds]
@@ -17814,7 +17742,7 @@ components:
           description: Optional review conclusions for a manual node. A linked node resource's conclusion is authoritative.
     NodeAssigneeDefaults:
       type: object
-      additionalProperties: false
+      unevaluatedProperties: false
       required: [mode]
       anyOf:
         - required: [fallback]
@@ -17845,7 +17773,7 @@ components:
           items: { $ref: '#/components/schemas/Id' }
     NodeAssigneeDefaultRule:
       type: object
-      additionalProperties: false
+      unevaluatedProperties: false
       required: [id]
       oneOf:
         - required: [bindingKey]
@@ -17962,7 +17890,7 @@ components:
           items: { $ref: '#/components/schemas/ProjectDetailLayoutTab' }
     ProjectDetailLayoutTab:
       type: object
-      additionalProperties: false
+      unevaluatedProperties: false
       required: [id, name, groups]
       anyOf:
         - properties: { groups: { minItems: 1 } }
@@ -18257,7 +18185,7 @@ components:
         fieldKey: { $ref: '#/components/schemas/Id', description: Portable peer field key resolved at slot binding and read under current peer permissions. }
     ProjectRelatedViewColumn:
       type: object
-      additionalProperties: false
+      unevaluatedProperties: false
       required: [kind]
       oneOf:
         - properties: { kind: { const: field } }
@@ -18416,7 +18344,7 @@ components:
             description: Required for conditional mode. Any matching group activates the role.
             items:
               type: object
-              additionalProperties: false
+              unevaluatedProperties: false
               anyOf:
                 - required: [businessLineKey]
                 - required: [conditions]
@@ -18503,7 +18431,6 @@ components:
         recordId: { $ref: '#/components/schemas/WorkItemId' }
     CrossSpaceRelatedViewCreateOptions:
       type: object
-      additionalProperties: false
       required: [items]
       properties:
         items:
@@ -18514,7 +18441,6 @@ components:
         nextCursor: { type: string, maxLength: 1024 }
     CrossSpaceRelatedViewCreateOption:
       type: object
-      additionalProperties: false
       required: [projectId, projectName, typeId, typeName, configRevision, crossSpaceFieldBindingsRevision]
       properties:
         projectId: { $ref: '#/components/schemas/Id' }
@@ -18594,7 +18520,7 @@ components:
           maxItems: 12
           items:
             type: object
-            additionalProperties: false
+            unevaluatedProperties: false
             required: [id, when]
             properties:
               id:
@@ -18630,7 +18556,7 @@ components:
       additionalProperties: false
     CrossSpaceCandidateFieldCondition:
       type: object
-      additionalProperties: false
+      unevaluatedProperties: false
       required: [fieldId, kind, operator, value]
       properties:
         fieldId: { $ref: '#/components/schemas/Id' }
@@ -18802,7 +18728,6 @@ components:
           description: Roles whose appearance the requesting member may change on this active work item. Included in detail forms for permitted editors.
           items:
             type: object
-            additionalProperties: false
             required: [roleId, name, active]
             properties:
               roleId: { $ref: '#/components/schemas/Id' }
@@ -18827,7 +18752,6 @@ components:
                   requiredWhen: { $ref: '#/components/schemas/ProjectFormCondition' }
     RecordDetailLayout:
       type: object
-      additionalProperties: false
       required: [tabs]
       properties:
         tabs:
@@ -18836,7 +18760,6 @@ components:
           maxItems: 12
           items:
             type: object
-            additionalProperties: false
             required: [id, name, groups]
             anyOf:
               - properties: { groups: { minItems: 1 } }
@@ -18855,7 +18778,6 @@ components:
                 items: { $ref: '#/components/schemas/RecordDetailRelatedView' }
     RecordDetailRelatedView:
       type: object
-      additionalProperties: false
       required: [id, name, sources, columns]
       if:
         required: [mode]
@@ -18882,13 +18804,11 @@ components:
           maxItems: 4
           items:
             type: object
-            additionalProperties: false
             required: [kind]
             properties:
               kind: { type: string, enum: [title, status, type, project] }
     RecordDetailRelatedViewSource:
       type: object
-      additionalProperties: false
       required: [id, name]
       properties:
         id: { $ref: '#/components/schemas/Id' }
@@ -19168,7 +19088,7 @@ components:
     CreateTemplate:
       type: object
       required: [name]
-      additionalProperties: false
+      unevaluatedProperties: false
       dependentRequired:
         sourceTemplateId: [sourceTemplateRevision]
         sourceTemplateRevision: [sourceTemplateId]
@@ -19278,7 +19198,6 @@ components:
       pattern: '^[0-9a-f]{64}$'
     ProjectTemplateCapturePreview:
       type: object
-      additionalProperties: false
       required: [projectId, sourceProjectConfigRevision, previewHash, spaceId, configuration, definition, sharedViews]
       properties:
         projectId: { $ref: '#/components/schemas/Id' }
@@ -19730,7 +19649,7 @@ components:
       pattern: '^[0-9a-f]{64}$'
     ProjectTemplateSharedView:
       type: object
-      additionalProperties: false
+      unevaluatedProperties: false
       description: Portable project-wide shared condition view settings. Template capture excludes restricted views and fixed views. The source project's access grants and fixed work item membership are omitted.
       required: [sourceId, name, visibility, mode]
       dependentRequired:
@@ -19752,7 +19671,18 @@ components:
           then: { properties: { schedule: false } }
         - if: { properties: { mode: { const: list } }, required: [mode] }
           then: { properties: { schedule: { properties: { levels: { maxItems: 0 } } } } }
-        - properties: { schedule: { properties: { nodeFilter: { properties: { assigneeIds: false } } } } }
+        # Evaluate the full settings for each object before closing the template-specific restrictions.
+        - properties:
+            schedule:
+              if: { type: object }
+              then: { $ref: '#/components/schemas/ProjectViewScheduleSettings' }
+              unevaluatedProperties: false
+              properties:
+                nodeFilter:
+                  if: { type: object }
+                  then: { $ref: '#/components/schemas/ProjectViewScheduleNodeFilter' }
+                  unevaluatedProperties: false
+                  properties: { assigneeIds: false }
         - not:
             required: [tree, formulaSort]
             properties:
@@ -19833,7 +19763,6 @@ components:
           items: { $ref: '#/components/schemas/RecordNumberSeries' }
     ProjectDefinitionTemplateUpgrade:
       type: object
-      additionalProperties: false
       required: [templateId, templateRevision, conflicts]
       properties:
         templateId: { $ref: '#/components/schemas/Id' }
@@ -19886,7 +19815,6 @@ components:
         detachedAt: { type: string, format: date-time }
     ProjectDefinitionDraft:
       type: object
-      additionalProperties: false
       required: [projectId, revision, baseProjectRevision, configuration]
       properties:
         projectId: { $ref: '#/components/schemas/Id' }
@@ -19984,7 +19912,6 @@ components:
               description: Project definition release from which the simulated draft was restored.
     ProjectDefinitionPublishPreview:
       type: object
-      additionalProperties: false
       required: [projectId, draftRevision, baseProjectRevision, canPublish, changes, affectedTypes, issues]
       properties:
         projectId: { $ref: '#/components/schemas/Id' }
@@ -20024,7 +19951,6 @@ components:
           issues: { minItems: 1 }
     ProjectWorkflowUpgradeCounts:
       type: object
-      additionalProperties: false
       required: [eligible, needsConfirmation, completed]
       properties:
         eligible: { type: integer, format: int64, minimum: 0 }
@@ -20036,7 +19962,6 @@ components:
       description: A blocked job has stopped. It may have lost authorization or reached the limit of 10 consecutive failed attempts.
     ProjectWorkflowUpgradeStatus:
       type: object
-      additionalProperties: false
       required: [definitionRevision, state, upgraded, needsConfirmation, completed, items]
       properties:
         definitionRevision: { $ref: '#/components/schemas/Revision' }
@@ -20051,7 +19976,6 @@ components:
           type: array
           items:
             type: object
-            additionalProperties: false
             required: [recordId, status, issues]
             properties:
               recordId: { type: string, format: uuid }
@@ -20062,7 +19986,6 @@ components:
         nextAfter: { type: string, format: uuid }
     ProjectDefinitionPublishChange:
       type: object
-      additionalProperties: false
       required: [kind, id, name, action]
       properties:
         kind: { $ref: '#/components/schemas/ProjectDefinitionChangeKind' }
@@ -20077,7 +20000,6 @@ components:
       enum: [added, updated, removed]
     ProjectDefinitionPublishTypeImpact:
       type: object
-      additionalProperties: false
       required: [typeId, activeRecordCount, archivedRecordCount]
       properties:
         typeId: { $ref: '#/components/schemas/Id' }
@@ -20085,7 +20007,6 @@ components:
         archivedRecordCount: { type: integer, format: int64, minimum: 0 }
     ProjectDefinitionPublishIssue:
       type: object
-      additionalProperties: false
       required: [code, message]
       properties:
         code: { type: string }
@@ -20112,7 +20033,6 @@ components:
         workflowUpgradeState: { $ref: '#/components/schemas/ProjectWorkflowUpgradeState' }
     ProjectDefinitionReleasePage:
       type: object
-      additionalProperties: false
       required: [items]
       properties:
         items:
@@ -20140,7 +20060,6 @@ components:
         toRevision: { $ref: '#/components/schemas/Revision' }
     ProjectDefinitionReleaseComparison:
       type: object
-      additionalProperties: false
       required: [fromRevision, toRevision, changes]
       properties:
         fromRevision: { $ref: '#/components/schemas/Revision' }
@@ -20150,7 +20069,6 @@ components:
           items: { $ref: '#/components/schemas/ProjectDefinitionReleaseChange' }
     ProjectDefinitionReleaseChange:
       type: object
-      additionalProperties: false
       required: [kind, id, name, action]
       properties:
         kind: { $ref: '#/components/schemas/ProjectDefinitionChangeKind' }
@@ -20204,7 +20122,6 @@ components:
     ProjectConfiguration:
       type: object
       required: [revision, types, relations]
-      additionalProperties: false
       description: The project's runtime configuration. Types and relations are materialized from the published project definition.
       properties:
         revision: { $ref: '#/components/schemas/Revision' }
@@ -20610,7 +20527,6 @@ components:
           description: Optional select field to group the board of a single work item type.
     ViewRecycleBinPage:
       type: object
-      additionalProperties: false
       required: [items]
       properties:
         items:
@@ -20620,7 +20536,6 @@ components:
         nextCursor: { type: string, maxLength: 512 }
     ViewRecycleBinEntry:
       type: object
-      additionalProperties: false
       required: [id, name, visibility, revision, deletedAt]
       properties:
         id: { $ref: '#/components/schemas/Id' }
@@ -20645,7 +20560,6 @@ components:
       description: Current deleted view revision from this caller's recycle bin.
     PanoramaViewRecycleBinPage:
       type: object
-      additionalProperties: false
       required: [items]
       properties:
         items:
@@ -20653,7 +20567,6 @@ components:
           maxItems: 100
           items:
             type: object
-            additionalProperties: false
             required: [id, name, visibility, revision, deletedAt]
             properties:
               id: { $ref: '#/components/schemas/Id' }
@@ -20796,7 +20709,7 @@ components:
         - required: [groupGrants]
     FixedViewMembershipInput:
       type: object
-      additionalProperties: false
+      unevaluatedProperties: false
       required: [revision]
       description: Supply 1 to 500 distinct work item IDs total. The add and remove arrays must be disjoint.
       anyOf:
@@ -20920,6 +20833,7 @@ components:
         nextCursor: { type: string }
     FieldOption:
       type: object
+      additionalProperties: false
       required: [id, label]
       properties:
         id: { $ref: '#/components/schemas/Id' }
@@ -20975,7 +20889,6 @@ components:
         - $ref: '#/components/schemas/FormulaFieldMetadataRule'
     ProjectRecordSchema:
       type: object
-      additionalProperties: false
       required: [configRevision, types, relations]
       properties:
         configRevision: { $ref: '#/components/schemas/Revision' }
@@ -20983,7 +20896,6 @@ components:
         relations: { type: array, maxItems: 150, items: { $ref: '#/components/schemas/Relation' } }
     RecordSchemaType:
       type: object
-      additionalProperties: false
       required: [id, key, name, isTask, visibility, fields, workflows]
       properties:
         id: { $ref: '#/components/schemas/Id' }
@@ -21012,7 +20924,6 @@ components:
         workflowSelectionRules: { $ref: '#/components/schemas/WorkflowSelectionRules' }
     RecordSchemaField:
       type: object
-      additionalProperties: false
       required: [id, key, name, kind, required]
       properties:
         id: { $ref: '#/components/schemas/Id' }
@@ -21032,7 +20943,6 @@ components:
         - $ref: '#/components/schemas/FormulaFieldMetadataRule'
     RecordSchemaWorkflow:
       type: object
-      additionalProperties: false
       required: [initialStatusId, statuses]
       properties:
         id:
@@ -21085,7 +20995,6 @@ components:
     Workflow:
       type: object
       required: [initialStatusId, statuses, transitions]
-      additionalProperties: false
       properties:
         initialStatusId:
           $ref: '#/components/schemas/Id'
@@ -21118,12 +21027,12 @@ components:
     WorkflowTransition:
       type: object
       required: [from, to]
-      additionalProperties: false
       properties:
         from: { $ref: '#/components/schemas/Id' }
         to: { $ref: '#/components/schemas/Id' }
     Relation:
       type: object
+      additionalProperties: false
       required: [id, name, reverseName, sourceTypeId, targetTypeId]
       properties:
         id: { $ref: '#/components/schemas/Id' }
@@ -21240,7 +21149,7 @@ components:
         groupColumnId: { $ref: '#/components/schemas/Id' }
     RecordRelatedViewSettingsInput:
       type: object
-      additionalProperties: false
+      unevaluatedProperties: false
       required: [expectedConfigRevision, expectedFormId, expectedRevision]
       oneOf:
         - required: [operations]
@@ -21395,7 +21304,6 @@ components:
         recordId: { $ref: '#/components/schemas/WorkItemId' }
     RecordLinkViewCreateOptions:
       type: object
-      additionalProperties: false
       required: [typeId, workflows, expectedConfigRevision, initialLink]
       properties:
         typeId: { $ref: '#/components/schemas/Id' }
@@ -21404,7 +21312,6 @@ components:
           maxItems: 80
           items:
             type: object
-            additionalProperties: false
             required: [id, name]
             properties:
               id: { $ref: '#/components/schemas/Id' }
@@ -21453,7 +21360,6 @@ components:
             expectedRelationRevision: { $ref: '#/components/schemas/Revision' }
     RecordRelatedViewAttachPreview:
       type: object
-      additionalProperties: false
       required: [previewHash, items]
       properties:
         previewHash: { type: string, pattern: '^[0-9a-f]{64}$' }
@@ -21463,7 +21369,6 @@ components:
           maxItems: 20
           items:
             type: object
-            additionalProperties: false
             required: [projectId, recordId, title, revision, configRevision, changes]
             properties:
               projectId: { $ref: '#/components/schemas/Id' }
@@ -21475,7 +21380,6 @@ components:
                 type: array
                 items:
                   type: object
-                  additionalProperties: false
                   required: [fieldId, fieldName, before, after]
                   properties:
                     fieldId: { $ref: '#/components/schemas/Id' }
@@ -21486,7 +21390,6 @@ components:
                     afterLabel: { type: string }
     RecordRelatedViewAttachments:
       type: object
-      additionalProperties: false
       required: [viewId, sourceId, items]
       properties:
         viewId: { $ref: '#/components/schemas/Id' }
@@ -21497,7 +21400,6 @@ components:
           maxItems: 20
           items:
             type: object
-            additionalProperties: false
             required: [projectId, recordId, relationId]
             properties:
               projectId: { $ref: '#/components/schemas/Id' }
@@ -21531,7 +21433,6 @@ components:
         nextCursor: { type: string }
     RecordLinkPage:
       type: object
-      additionalProperties: false
       required: [items, configRevision]
       properties:
         items: { type: array, maxItems: 100, items: { $ref: '#/components/schemas/RecordLinkItem' } }
@@ -21545,7 +21446,6 @@ components:
           description: Column definitions projected for the selected source and page. The configured column ID keys both field metadata and record values.
           items:
             type: object
-            additionalProperties: false
             required: [kind]
             if: { properties: { kind: { const: field } } }
             then: { required: [field] }
@@ -21554,7 +21454,6 @@ components:
               kind: { type: string, enum: [title, status, type, project, field] }
               field:
                 type: object
-                additionalProperties: false
                 required: [id, name, kind]
                 properties:
                   id: { $ref: '#/components/schemas/Id' }
@@ -21563,7 +21462,6 @@ components:
                   options: { type: array, items: { $ref: '#/components/schemas/FieldOption' } }
     RecordLinkItem:
       type: object
-      additionalProperties: false
       required: [relationId, sourceId, targetId, direction, record]
       properties:
         relationId: { $ref: '#/components/schemas/Id' }
@@ -21572,7 +21470,6 @@ components:
         direction: { type: string, enum: [outbound, inbound] }
         record:
           type: object
-          additionalProperties: false
           required: [id, typeId, title, status, revision]
           properties:
             id: { $ref: '#/components/schemas/WorkItemId' }
@@ -21621,7 +21518,7 @@ components:
         expression: { $ref: '#/components/schemas/FormulaExpression' }
     FormulaExpression:
       type: object
-      additionalProperties: false
+      unevaluatedProperties: false
       required: [op]
       properties:
         op:
@@ -21745,7 +21642,6 @@ components:
         sha256: { $ref: '#/components/schemas/FileSHA256' }
     FileUpload:
       type: object
-      additionalProperties: false
       required: [id, state, fileName, sizeBytes, sha256, partBytes, expiresAt]
       properties:
         id: { $ref: '#/components/schemas/FileUploadId' }
@@ -21851,7 +21747,6 @@ components:
               etag: { type: string, minLength: 1 }
     WorkItemAttachmentDownload:
       type: object
-      additionalProperties: false
       required: [id, fileName, sizeBytes, sha256, download]
       properties:
         id: { $ref: '#/components/schemas/FileUploadId' }
@@ -21861,7 +21756,6 @@ components:
         download: { $ref: '#/components/schemas/FileSignedRequest' }
     FileSignedRequest:
       type: object
-      additionalProperties: false
       required: [url, expiresAt]
       properties:
         url: { type: string, format: uri }
@@ -22003,6 +21897,7 @@ components:
           type: array
           maxItems: 20
           items:
+            unevaluatedProperties: false
             allOf:
               - $ref: '#/components/schemas/PanoramaViewColumn'
               - required: [mappings]
@@ -22126,7 +22021,7 @@ components:
         recordId: { $ref: '#/components/schemas/WorkItemId' }
     PanoramaViewMembershipInput:
       type: object
-      additionalProperties: false
+      unevaluatedProperties: false
       required: [revision]
       description: The combined number of distinct projectId and recordId pairs must be between 1 and 500. The two lists must be disjoint.
       anyOf:
@@ -22242,7 +22137,6 @@ components:
         groupColumnId: { $ref: '#/components/schemas/Id' }
     PanoramaWorkloadSourceOptions:
       type: object
-      additionalProperties: false
       required: [projectId, projectName, configRevision, types]
       if: { properties: { configRevision: { const: 0 } } }
       then: { properties: { types: { maxItems: 0 } } }
@@ -22259,7 +22153,6 @@ components:
           items: { $ref: '#/components/schemas/PanoramaWorkloadSourceOption' }
     PanoramaWorkloadSourceOption:
       type: object
-      additionalProperties: false
       required: [typeId, name, scheduleKinds, teamWorkloadConfigured, nodes]
       properties:
         typeId: { $ref: '#/components/schemas/Id' }
@@ -22278,7 +22171,6 @@ components:
           items: { $ref: '#/components/schemas/PanoramaWorkloadSourceNode' }
     PanoramaWorkloadSourceNode:
       type: object
-      additionalProperties: false
       required: [id, name]
       properties:
         id: { $ref: '#/components/schemas/Id' }
@@ -22292,7 +22184,6 @@ components:
         published: { type: boolean }
     PanoramaWorkloadNavigation:
       type: object
-      additionalProperties: false
       required: [system, personal]
       properties:
         system:
@@ -22303,7 +22194,6 @@ components:
           items: { $ref: '#/components/schemas/PanoramaWorkloadViewPin' }
     PanoramaWorkloadNavigationView:
       type: object
-      additionalProperties: false
       required: [viewId, spaceId, name]
       properties:
         viewId: { $ref: '#/components/schemas/Id' }
@@ -22311,7 +22201,6 @@ components:
         name: { type: string }
     PanoramaWorkloadViewPin:
       type: object
-      additionalProperties: false
       required: [viewId, spaceId, name, pinnedAt]
       properties:
         viewId: { $ref: '#/components/schemas/Id' }
@@ -22354,6 +22243,7 @@ components:
         nodeFilters: { $ref: '#/components/schemas/PanoramaWorkloadTimelineNodeFilters' }
         memberSort: { $ref: '#/components/schemas/PanoramaWorkloadTimelineMemberSort' }
     PanoramaWorkloadTimelineInput:
+      unevaluatedProperties: false
       allOf:
         - $ref: '#/components/schemas/WorkloadTimelineInput'
         - if: { required: [useViewDefaults], properties: { useViewDefaults: { const: true } } }
@@ -22431,6 +22321,7 @@ components:
           maxLength: 512
           description: Opaque cursor from the previous page of the same view or space, date range and query mode or preferences.
     SpaceWorkloadTimelineInput:
+      unevaluatedProperties: false
       allOf:
         - $ref: '#/components/schemas/WorkloadTimelineInput'
         - required: [scope]
@@ -22482,11 +22373,9 @@ components:
         - required: [viewRevision]
           properties:
             viewRevision: { $ref: '#/components/schemas/PanoramaReadRevision' }
-      unevaluatedProperties: false
     SpaceWorkloadTimelinePage:
       allOf:
         - $ref: '#/components/schemas/WorkloadTimelinePage'
-      unevaluatedProperties: false
     WorkloadTimelinePage:
       type: object
       required: [calendarRevision, dateRange, days, members, items]
@@ -22500,7 +22389,6 @@ components:
           description: All calendar dates in the requested range in ascending order.
           items:
             type: object
-            additionalProperties: false
             required: [date, working]
             properties:
               date: { type: string, format: date }
@@ -22517,7 +22405,6 @@ components:
         nextCursor: { type: string, maxLength: 512 }
     PanoramaWorkloadTimelineMember:
       type: object
-      additionalProperties: false
       required: [memberId, name, scheduledCount, scheduledWorkItemCount, incompleteCount, unscheduledCount]
       properties:
         memberId: { $ref: '#/components/schemas/Id' }
@@ -22542,7 +22429,6 @@ components:
           description: Decimal total of known planned minutes in the filtered window. Omitted when no item has a known allocation.
     PanoramaWorkloadTimelineItem:
       type: object
-      additionalProperties: false
       required: [memberId, projectId, projectName, recordId, parentRecordId, recordTitle, recordTypeId, kind, name, status, scheduleStatus, segments]
       if: { properties: { kind: { const: node } } }
       then: { required: [nodeId] }
@@ -22598,7 +22484,6 @@ components:
           items: { $ref: '#/components/schemas/PanoramaWorkloadTimelineNodeTask' }
     PanoramaWorkloadTimelineNodeTask:
       type: object
-      additionalProperties: false
       required: [recordId, recordTypeId, title, status, revision, scheduleStatus]
       dependentRequired:
         displayStartDate: [displayDueDate, plannedStartDate, plannedDueDate]
@@ -22635,7 +22520,6 @@ components:
           description: Decimal planned minutes allocated to this member in the requested window when the task has a complete schedule.
     PanoramaWorkloadTimelineSegment:
       type: object
-      additionalProperties: false
       dependentRequired:
         displayStartDate: [displayDueDate, startDate, dueDate]
         displayDueDate: [displayStartDate, startDate, dueDate]
@@ -22826,7 +22710,6 @@ components:
               description: Exact decimal constant in decimal or exponent notation, sent as a string. The 4096-byte metric value limit applies to the expanded decimal.
     PanoramaMetricResult:
       type: object
-      additionalProperties: false
       required: [viewRevision, buckets]
       properties:
         viewRevision: { $ref: '#/components/schemas/PanoramaReadRevision' }
@@ -22847,7 +22730,6 @@ components:
         snapshot: { $ref: '#/components/schemas/MetricChartSnapshotSummary' }
     ProjectViewMetricResult:
       type: object
-      additionalProperties: false
       required: [viewRevision, buckets]
       properties:
         viewRevision: { $ref: '#/components/schemas/ProjectViewReadRevision' }
@@ -22868,7 +22750,6 @@ components:
         snapshot: { $ref: '#/components/schemas/MetricChartSnapshotSummary' }
     PanoramaMetricBucket:
       type: object
-      additionalProperties: false
       required: [key, rowCount, values]
       dependentSchemas:
         keys:
@@ -22942,7 +22823,6 @@ components:
               items: { required: [project] }
     PanoramaMetricDrilldownPage:
       type: object
-      additionalProperties: false
       required: [items, viewRevision]
       properties:
         viewRevision: { $ref: '#/components/schemas/PanoramaReadRevision' }
@@ -22957,7 +22837,6 @@ components:
           items: { $ref: '#/components/schemas/MetricChartDrilldownItem' }
     ProjectViewMetricDrilldownPage:
       type: object
-      additionalProperties: false
       required: [items, viewRevision]
       properties:
         viewRevision: { $ref: '#/components/schemas/ProjectViewReadRevision' }
@@ -22997,7 +22876,6 @@ components:
               additionalProperties: { type: string, minLength: 1, maxLength: 4096 }
     PanoramaMetricDrilldownObject:
       type: object
-      additionalProperties: false
       required: [kind, id, parentRecordId, name, status]
       allOf:
         - if:
@@ -23122,7 +23000,6 @@ components:
         revision: { $ref: '#/components/schemas/Revision' }
     MetricBoard:
       type: object
-      additionalProperties: false
       required: [id, name, spaceId, revision, accessMode, canEdit, canDelete, canManageAccess]
       if: { required: [projectId] }
       then:
@@ -23150,7 +23027,6 @@ components:
         canManageAccess: { type: boolean }
     MetricBoardList:
       type: object
-      additionalProperties: false
       required: [items]
       properties:
         items: { type: array, items: { $ref: '#/components/schemas/MetricBoard' } }
@@ -23165,7 +23041,6 @@ components:
         revision: { $ref: '#/components/schemas/Revision' }
     MetricBoardRecycleBinEntry:
       type: object
-      additionalProperties: false
       required: [id, name, spaceId, revision, deletedAt]
       properties:
         id: { $ref: '#/components/schemas/MetricBoardIdentifier' }
@@ -23177,14 +23052,13 @@ components:
         deletedByMemberId: { $ref: '#/components/schemas/Id' }
     MetricBoardRecycleBinPage:
       type: object
-      additionalProperties: false
       required: [items]
       properties:
         items: { type: array, maxItems: 100, items: { $ref: '#/components/schemas/MetricBoardRecycleBinEntry' } }
         nextCursor: { type: string, maxLength: 512 }
     MetricBoardChartSource:
       type: object
-      additionalProperties: false
+      unevaluatedProperties: false
       required: [kind]
       oneOf:
         - required: [projectId]
@@ -23222,6 +23096,7 @@ components:
           type: array
           maxItems: 20
           items:
+            unevaluatedProperties: false
             allOf:
               - $ref: '#/components/schemas/PanoramaViewColumn'
               - required: [mappings]
@@ -23251,6 +23126,7 @@ components:
           default: live
         revision: { $ref: '#/components/schemas/Revision' }
     CreateMetricBoardChartInput:
+      unevaluatedProperties: false
       allOf:
         - $ref: '#/components/schemas/MetricBoardChartInput'
         - properties:
@@ -23261,7 +23137,6 @@ components:
         - required: [revision]
     MetricBoardChart:
       type: object
-      additionalProperties: false
       required: [id, name, owner, revision, available, updateMode]
       properties:
         id: { $ref: '#/components/schemas/MetricChartIdentifier' }
@@ -23290,13 +23165,11 @@ components:
           display: false
     MetricBoardChartList:
       type: object
-      additionalProperties: false
       required: [items]
       properties:
         items: { type: array, maxItems: 50, items: { $ref: '#/components/schemas/MetricBoardChart' } }
     MetricBoardChartResult:
       type: object
-      additionalProperties: false
       required: [boardRevision, chartRevision, sourceRevision, buckets]
       properties:
         boardRevision: { $ref: '#/components/schemas/Revision' }
@@ -23332,7 +23205,6 @@ components:
       description: Opaque data source revision from the chart query. Pass it back unchanged with every drilldown request for that result.
     MetricBoardChartDrilldownPage:
       type: object
-      additionalProperties: false
       required: [items, boardRevision, chartRevision, sourceRevision]
       properties:
         boardRevision: { $ref: '#/components/schemas/Revision' }
@@ -23354,6 +23226,7 @@ components:
         name: { type: string, minLength: 1, maxLength: 120 }
         source: { $ref: '#/components/schemas/ProjectDetailMetricSource' }
         query:
+          unevaluatedProperties: false
           allOf:
             - $ref: '#/components/schemas/PanoramaMetricQueryInput'
             - properties:
@@ -23371,7 +23244,7 @@ components:
           default: live
     ProjectDetailMetricSource:
       type: object
-      additionalProperties: false
+      unevaluatedProperties: false
       required: [kind]
       properties:
         kind:
@@ -23416,7 +23289,6 @@ components:
                 kind: { const: work_item_type_detail }
     RecordDetailMetricChartResult:
       type: object
-      additionalProperties: false
       required: [definitionRevision, recordRevision, chartRevision, buckets]
       properties:
         definitionRevision: { $ref: '#/components/schemas/Revision' }
@@ -23446,7 +23318,6 @@ components:
         cursor: { type: string, maxLength: 4096 }
     RecordDetailMetricChartDrilldownPage:
       type: object
-      additionalProperties: false
       required: [items, definitionRevision, recordRevision, chartRevision]
       properties:
         definitionRevision: { $ref: '#/components/schemas/Revision' }
@@ -23470,7 +23341,6 @@ components:
       pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
     MetricChartOwner:
       type: object
-      additionalProperties: false
       required: [kind, id]
       properties:
         kind: { type: string, enum: [panorama_view, project_view, metric_board, work_item_type_detail] }
@@ -23508,7 +23378,6 @@ components:
         revision: { $ref: '#/components/schemas/Revision' }
     MetricChart:
       type: object
-      additionalProperties: false
       required: [id, name, owner, revision, available, updateMode]
       properties:
         id: { $ref: '#/components/schemas/MetricChartIdentifier' }
@@ -23538,7 +23407,7 @@ components:
       description: Live mode calculates the saved query at read time. Snapshot mode returns the latest eligible capture.
     MetricChartRef:
       type: object
-      additionalProperties: false
+      unevaluatedProperties: false
       required: [kind, chartId]
       properties:
         kind: { type: string, enum: [panorama_view, project_view, metric_board, work_item_type_detail] }
@@ -23572,6 +23441,7 @@ components:
             boardId: false
     MetricDigestChartRef:
       $ref: '#/components/schemas/MetricChartRef'
+      unevaluatedProperties: false
       properties:
         kind: { enum: [panorama_view, project_view, metric_board] }
     MetricChartExportInput:
@@ -23599,7 +23469,6 @@ components:
         chart: { $ref: '#/components/schemas/MetricChartRef' }
     MetricChartSnapshotSummary:
       type: object
-      additionalProperties: false
       required: [id, capturedAt, chartRevision]
       properties:
         id: { $ref: '#/components/schemas/MetricChartSnapshotIdentifier' }
@@ -23607,7 +23476,6 @@ components:
         chartRevision: { $ref: '#/components/schemas/Revision' }
     MetricChartSnapshotResult:
       type: object
-      additionalProperties: false
       required: [buckets, display]
       properties:
         buckets: { type: array, maxItems: 200, items: { $ref: '#/components/schemas/PanoramaMetricBucket' } }
@@ -23615,7 +23483,6 @@ components:
         display: { $ref: '#/components/schemas/MetricChartDisplay' }
     MetricChartSnapshot:
       type: object
-      additionalProperties: false
       required: [id, capturedAt, chartRevision, chart, available]
       properties:
         id: { $ref: '#/components/schemas/MetricChartSnapshotIdentifier' }
@@ -23630,7 +23497,6 @@ components:
       then: { properties: { result: false } }
     MetricChartSnapshotHistory:
       type: object
-      additionalProperties: false
       required: [items]
       properties:
         items:
@@ -23710,7 +23576,6 @@ components:
       items: { $ref: '#/components/schemas/MetricChartDimensionIndex' }
     MetricChartPivotResult:
       type: object
-      additionalProperties: false
       required: [rows, columns, cells]
       properties:
         rows:
@@ -23733,7 +23598,6 @@ components:
       items: { type: [string, 'null'], maxLength: 4096 }
     MetricChartPivotCell:
       type: object
-      additionalProperties: false
       required: [row, column, rowCount, values]
       properties:
         row: { type: integer, minimum: 0, maximum: 199, description: Zero-based position in rows. }
@@ -23746,7 +23610,6 @@ components:
           additionalProperties: { type: [string, 'null'], maxLength: 4096 }
     MetricChartRecycleBinPage:
       type: object
-      additionalProperties: false
       required: [items]
       properties:
         items:
@@ -23756,7 +23619,6 @@ components:
         nextCursor: { type: string, maxLength: 512 }
     MetricChartRecycleBinEntry:
       type: object
-      additionalProperties: false
       required: [id, name, owner, revision, deletedAt]
       properties:
         id: { $ref: '#/components/schemas/MetricChartIdentifier' }
@@ -23981,7 +23843,6 @@ components:
               message: { type: string }
     RecordNodeIntentReceipt:
       type: object
-      additionalProperties: false
       required: [id, acceptedAt]
       properties:
         id: { $ref: '#/components/schemas/WorkItemId' }
@@ -24045,7 +23906,6 @@ components:
     WorkItemBatchLifecycleItem:
       type: object
       required: [id]
-      additionalProperties: false
       properties:
         id: { $ref: '#/components/schemas/WorkItemId' }
         revision:
@@ -24090,7 +23950,7 @@ components:
           description: When true, writes row 1 as field IDs, row 2 as display names, and formats multi-values, schedules and date ranges so the exported file can be re-imported directly as new work items.
     BusinessLineFilter:
       type: object
-      additionalProperties: false
+      unevaluatedProperties: false
       description: >
         A list of local line IDs or portable routing keys. Including descendants
         follows the current space hierarchy. Retired lines remain queryable.
@@ -24496,7 +24356,6 @@ components:
       type: object
       allOf:
         - $ref: '#/components/schemas/RecordTreePageFields'
-      unevaluatedProperties: false
     RecordTreePageFields:
       type: object
       required: [rows, truncated, configRevision, viewRevision]
@@ -24522,7 +24381,6 @@ components:
       type: object
       allOf:
         - $ref: '#/components/schemas/RecordTreePageFields'
-      unevaluatedProperties: false
       required: [bars, peerBars, dependencies, criticalPaths]
       properties:
         bars:
@@ -24543,7 +24401,6 @@ components:
           items: { $ref: '#/components/schemas/RecordScheduleCriticalPath' }
     RecordScheduleBar:
       type: object
-      additionalProperties: false
       required: [projectId, recordId, kind, title, scheduled, scheduleRequired]
       properties:
         projectId: { $ref: '#/components/schemas/Id' }
@@ -24567,7 +24424,6 @@ components:
         criticalPath: { $ref: '#/components/schemas/RecordPlanRowCriticalPath' }
     RecordScheduleEndpoint:
       type: object
-      additionalProperties: false
       required: [projectId, planRootId, activityId]
       properties:
         projectId: { $ref: '#/components/schemas/Id' }
@@ -24575,7 +24431,6 @@ components:
         activityId: { $ref: '#/components/schemas/PlanActivityId' }
     RecordScheduleDependency:
       type: object
-      additionalProperties: false
       required: [predecessor, target, kind, source]
       properties:
         predecessor: { $ref: '#/components/schemas/RecordScheduleEndpoint' }
@@ -24586,7 +24441,6 @@ components:
         scheduleLinked: { type: boolean }
     RecordScheduleCriticalPath:
       type: object
-      additionalProperties: false
       required: [projectId, planRootId, partial]
       properties:
         projectId: { $ref: '#/components/schemas/Id' }
@@ -24594,7 +24448,6 @@ components:
         partial: { type: boolean, description: The caller has limited access to the visible plan graph or its calculation was truncated. }
     RecordTreeRow:
       type: object
-      additionalProperties: false
       required: [record, projectId, level, childCount, hasChildren, context]
       properties:
         record:
@@ -24669,7 +24522,6 @@ components:
     RecordHierarchyParent:
       type: object
       readOnly: true
-      additionalProperties: false
       required: [id, title, relationId]
       description: The visible and active parent linked by a hierarchy relation, when present.
       properties:
@@ -24804,7 +24656,6 @@ components:
       then: { required: [dynamic] }
     NodeScheduleProjection:
       type: object
-      additionalProperties: false
       description: Schedule read projection. A calculated estimate can exceed the individual input limit.
       properties:
         startDate: { type: string, format: date }
@@ -24812,7 +24663,6 @@ components:
         estimateMinutes: { type: integer, minimum: 0 }
     RecordNodeDynamicPlan:
       type: object
-      additionalProperties: false
       required: [visibleTaskCount, participantCount, taskEstimateMinutes, allocatedEstimateMinutes, unallocatedEstimateMinutes, overAllocatedEstimateMinutes]
       description: Estimates and counts derived from this caller's visible active node tasks. Values are integer minutes. Present in dynamic mode.
       properties:
@@ -25029,7 +24879,7 @@ components:
       type: object
       properties:
         fieldIds: { type: array, maxItems: 40, uniqueItems: true, items: { $ref: '#/components/schemas/Id' } }
-        relations: { type: array, maxItems: 40, uniqueItems: true, items: { $ref: '#/components/schemas/ProjectPlanDeliverableRelation' } }
+        relations: { type: array, maxItems: 40, uniqueItems: true, items: { $ref: '#/components/schemas/ProjectPlanDeliverableRelation', unevaluatedProperties: false } }
     ProjectWorkflowNodePlanDeliverables:
       description: Bound fields, directed work item relations, and automatic work item generation for a workflow node. An attached node resource contributes its generation bindings before the node's own bindings. Binding IDs and referenced library keys must be unique across both sets.
       allOf:
@@ -25401,7 +25251,6 @@ components:
         description: { type: string, maxLength: 500 }
     RecordPlanBaselineSummary:
       type: object
-      additionalProperties: false
       required: [id, recordId, name, createdAt, updatedAt]
       properties:
         id: { $ref: '#/components/schemas/WorkItemId' }
@@ -25413,7 +25262,6 @@ components:
         updatedAt: { type: string, format: date-time }
     RecordPlanBaselineList:
       type: object
-      additionalProperties: false
       required: [enabled, canEdit, items]
       properties:
         enabled: { type: boolean }
@@ -25424,7 +25272,6 @@ components:
           items: { $ref: '#/components/schemas/RecordPlanBaselineSummary' }
     RecordPlanBaselineRow:
       type: object
-      additionalProperties: false
       required: [id, kind, recordId, title]
       properties:
         id: { type: string }
@@ -25455,7 +25302,6 @@ components:
               description: True when the caller's read scope is permission-filtered or a snapshotted record has been permanently purged.
     BatchCreateRecordPlanBaselineItem:
       type: object
-      additionalProperties: false
       required: [recordId]
       properties:
         recordId: { $ref: '#/components/schemas/WorkItemId' }
@@ -25464,7 +25310,6 @@ components:
         errorMessage: { type: string }
     BatchCreateRecordPlanBaselinesResult:
       type: object
-      additionalProperties: false
       required: [items]
       properties:
         items:
@@ -25489,7 +25334,6 @@ components:
           items: { type: string, enum: [work_item, node, task, milestone] }
     RecordPlanBaselineCompareRow:
       type: object
-      additionalProperties: false
       required: [id, kind, recordId, title, status, assigneesChanged]
       properties:
         id: { type: string }
@@ -25514,7 +25358,6 @@ components:
         targetAssigneeIds: { type: array, items: { $ref: '#/components/schemas/Id' } }
     RecordPlanBaselineCompareSummary:
       type: object
-      additionalProperties: false
       required: [delayedRowCount, aheadRowCount, addedRowCount, removedRowCount, changedRowCount, unchangedRowCount]
       properties:
         delayedRowCount: { type: integer, minimum: 0 }
@@ -25528,7 +25371,6 @@ components:
         projectEndVarianceWorkdays: { type: integer }
     RecordPlanBaselineCompareResult:
       type: object
-      additionalProperties: false
       required: [baseBaseline, summary, rows]
       properties:
         baseBaseline: { $ref: '#/components/schemas/RecordPlanBaselineSummary' }
@@ -25657,7 +25499,6 @@ components:
         activityId: { $ref: '#/components/schemas/PlanActivityId' }
     ProjectCrossProjectDateRuleSlot:
       type: object
-      additionalProperties: false
       required: [workflowId, key]
       properties:
         workflowId: { $ref: '#/components/schemas/Id' }
@@ -25687,7 +25528,6 @@ components:
       description: Revision zero denotes a project that has never saved date rule bindings.
     ProjectCrossProjectDateRuleBindings:
       type: object
-      additionalProperties: false
       required: [revision, configRevision, bindings, slots]
       properties:
         revision: { $ref: '#/components/schemas/ProjectCrossProjectDateRuleBindingsRevision' }
@@ -25710,7 +25550,6 @@ components:
         bindings: { $ref: '#/components/schemas/ProjectCrossProjectDateRuleBindingList' }
     CrossProjectPlanDependency:
       type: object
-      additionalProperties: false
       description: A dependency endpoint uses the top-level plan root for a task or the record that owns a pinned workflow node.
       required: [id, target, predecessor, kind, scheduleLinked]
       properties:
@@ -25749,7 +25588,6 @@ components:
         required: [kind]
     CrossProjectPlanDateRule:
       type: object
-      additionalProperties: false
       required: [id, target, source, sourceDate, targetDate, offsetWorkdays]
       properties:
         id: { type: string, format: uuid }
@@ -25843,7 +25681,6 @@ components:
           description: Current peer activityRevision from its plan.
     RecordPlanCrossProjectDateRulePresetsResult:
       type: object
-      additionalProperties: false
       required: [recordId, revision, changedCount]
       properties:
         recordId: { $ref: '#/components/schemas/WorkItemId' }
@@ -26111,7 +25948,6 @@ components:
         pendingCrossProjectDateRules:
           type: object
           description: Deferred defaults on this work item, visible to an active tenant administrator who is also a direct project administrator.
-          additionalProperties: false
           required: [since, needsReview, revision]
           properties:
             since: { type: string, format: date-time }
@@ -26217,7 +26053,6 @@ components:
               baselineSchedule: { $ref: '#/components/schemas/Schedule' }
     RecordPlanRowCriticalPath:
       type: object
-      additionalProperties: false
       required: [critical]
       properties:
         totalFloatWorkdays:
@@ -26229,7 +26064,6 @@ components:
           description: True when the row has no schedule and did not participate in critical path calculation.
     RecordPlanCriticalEdge:
       type: object
-      additionalProperties: false
       required: [predecessorId, successorId, kind]
       properties:
         predecessorId: { type: string }
@@ -26237,7 +26071,6 @@ components:
         kind: { type: string, enum: [finish_to_start, finish_to_finish] }
     RecordPlanCriticalPath:
       type: object
-      additionalProperties: false
       required: [criticalRowCount, criticalEdges]
       properties:
         projectEndDate: { type: string, format: date }
@@ -26331,7 +26164,6 @@ components:
         taskTemplateApplication:
           type: object
           description: Present on a successful creation response when a task template generated child work items. A retry uses the original batch, rechecks visibility and requires active children for application callers.
-          additionalProperties: false
           required: [templateId, taskIds]
           properties:
             templateId: { $ref: '#/components/schemas/Id' }
@@ -26605,7 +26437,7 @@ components:
           description: One choice for each selected group shared by multiple records.
           items:
             type: object
-            additionalProperties: false
+            unevaluatedProperties: false
             required: [groupId]
             oneOf:
               - required: [targetId]
@@ -26901,7 +26733,6 @@ components:
           description: Omit to preserve the existing mentions. Supply an empty array to clear them. A supplied list replaces the existing mentions and uses the same eligibility rules as creation.
     RecordFollower:
       type: object
-      additionalProperties: false
       required: [memberId, name, followedAt]
       properties:
         memberId: { $ref: '#/components/schemas/Id' }
@@ -26909,7 +26740,6 @@ components:
         followedAt: { type: string, format: date-time }
     RecordFollowerPage:
       type: object
-      additionalProperties: false
       required: [items]
       properties:
         items:
@@ -26919,7 +26749,6 @@ components:
         nextCursor: { type: string, minLength: 1, maxLength: 512 }
     FollowedRecord:
       type: object
-      additionalProperties: false
       required: [projectId, projectName, recordId, title, typeId, typeName, status, followedAt]
       properties:
         projectId: { $ref: '#/components/schemas/Id' }
@@ -26934,7 +26763,6 @@ components:
         archivedAt: { type: string, format: date-time }
     FollowedRecordPage:
       type: object
-      additionalProperties: false
       required: [items]
       properties:
         items:
@@ -27002,7 +26830,6 @@ components:
         description: { type: string, maxLength: 2000 }
     WorkTimeEntry:
       $ref: '#/components/schemas/WorkTimeEntryFields'
-      unevaluatedProperties: false
     WorkTimeEntryFields:
       type: object
       required: [id, projectId, recordId, memberId, workDate, minutes, revision, createdAt, updatedAt]
@@ -27038,14 +26865,12 @@ components:
         voidedAt: { type: string, format: date-time }
     WorkTimeEntryPage:
       type: object
-      additionalProperties: false
       required: [items]
       properties:
         items: { type: array, maxItems: 100, items: { $ref: '#/components/schemas/WorkTimeEntry' } }
         nextCursor: { type: string, maxLength: 512 }
     MyWorkTimeOverview:
       type: object
-      additionalProperties: false
       required: [startDate, endDate, calendarRevision, standardDailyMinutes, totalActualMinutes, totalStandardMinutes, entryCount, days, items]
       properties:
         startDate: { $ref: '#/components/schemas/WorkTimeDate' }
@@ -27062,7 +26887,6 @@ components:
         nextCursor: { type: string, minLength: 1, maxLength: 512 }
     MyWorkTimeDay:
       type: object
-      additionalProperties: false
       required: [workDate, working, actualMinutes, standardMinutes, entryCount]
       properties:
         workDate: { $ref: '#/components/schemas/WorkTimeDate' }
@@ -27077,7 +26901,6 @@ components:
       description: Actual minutes multiplied by 100 and divided by standard minutes. Finite decimals remain exact. Nonterminating decimals are rounded to 12 fractional digits. Omitted when standard minutes are zero.
     MyWorkTimeEntry:
       $ref: '#/components/schemas/WorkTimeEntryFields'
-      unevaluatedProperties: false
       required: [projectName, recordTitle]
       not: { required: [voidedAt] }
       properties:
@@ -27085,7 +26908,6 @@ components:
         recordTitle: { type: string }
     WorkTimeSummary:
       type: object
-      additionalProperties: false
       required: [projectId, recordId, totalMinutes, entryCount, groups]
       dependentRequired:
         nodeId: [workflowId, workflowConfigRevision]
@@ -27106,7 +26928,6 @@ components:
         groups: { type: array, maxItems: 500, items: { $ref: '#/components/schemas/WorkTimeSummaryGroup' } }
     WorkTimeSummaryGroup:
       type: object
-      additionalProperties: false
       required: [totalMinutes, entryCount]
       properties:
         memberId: { $ref: '#/components/schemas/Id' }
@@ -27178,7 +26999,6 @@ components:
               after: { $ref: '#/components/schemas/NullableFieldValue' }
     RecordHistoryReviewOpinion:
       type: object
-      additionalProperties: false
       required: [conclusionId]
       properties:
         conclusionId: { $ref: '#/components/schemas/Id' }
@@ -27360,7 +27180,6 @@ components:
         relations: { type: array, items: { $ref: '#/components/schemas/Relation' } }
     RecordImportColumn:
       type: object
-      additionalProperties: false
       required: [index, rawHeader, status]
       properties:
         index: { type: integer, minimum: 0 }
@@ -27398,7 +27217,6 @@ components:
           items: { $ref: '#/components/schemas/RecordImportColumnMappingInput' }
     RecordImportRowError:
       type: object
-      additionalProperties: false
       required: [rowNumber, code, message]
       properties:
         rowNumber: { type: integer, minimum: 1 }
@@ -27407,7 +27225,6 @@ components:
         message: { type: string }
     RecordImportSession:
       type: object
-      additionalProperties: false
       required:
         - id
         - projectId
@@ -27476,7 +27293,6 @@ components:
         expiresAt: { type: string, format: date-time }
     RecordImportPreviewResult:
       type: object
-      additionalProperties: false
       required:
         - importId
         - configRevision

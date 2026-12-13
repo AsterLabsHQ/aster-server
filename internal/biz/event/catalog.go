@@ -222,7 +222,7 @@ func EventCatalog() []EventType {
 			properties[field] = subscriptionEventFieldSchema(subscriptionEventFieldKind(eventType, field))
 			example[field] = json.RawMessage(spec.example)
 		}
-		dataSchema := map[string]any{"type": "object", "properties": properties, "additionalProperties": false}
+		dataSchema := map[string]any{"type": "object", "properties": properties}
 		if configRevisionField := projectConfigEventRevisionField(eventType); configRevisionField != "" {
 			dataSchema["required"] = []string{configRevisionField}
 		} else if isRecordLinkEvent(eventType) || IsCrossSpaceLinkEvent(eventType) ||
@@ -301,7 +301,7 @@ func subscriptionEventFieldSchema(kind eventFieldKind) map[string]any {
 		return map[string]any{"type": "array", "items": subscriptionEventFieldSchema(eventIdentifier)}
 	case eventAttempts:
 		return map[string]any{"type": "array", "items": map[string]any{
-			"type": "object", "required": []string{"nodeId", "attempt"}, "additionalProperties": false,
+			"type": "object", "required": []string{"nodeId", "attempt"},
 			"properties": map[string]any{"nodeId": subscriptionEventFieldSchema(eventIdentifier), "attempt": subscriptionEventFieldSchema(eventInteger)},
 		}}
 	default:

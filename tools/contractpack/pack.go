@@ -236,8 +236,13 @@ func Pack(opts Options, permissions []string, events []Event) error {
 		if err != nil {
 			return fmt.Errorf("previous artifact: %w", err)
 		}
-		if opts.OASDiff == "" && !bytes.Equal(openapi, base.openapi) {
-			return errors.New("OpenAPI changed without an oasdiff report")
+		if !bytes.Equal(openapi, base.openapi) {
+			if opts.OASDiff == "" {
+				return errors.New("OpenAPI changed without an oasdiff report")
+			}
+			if err := diff.compareClosedResponses(base.openapi, openapi); err != nil {
+				return err
+			}
 		}
 		if opts.OASDiff != "" {
 			changes, breaking, err := readHTTP(opts.OASDiff)
@@ -252,6 +257,8 @@ func Pack(opts Options, permissions []string, events []Event) error {
 			c.Version++
 		}
 		diff.compareCatalogs(base, permissions, c.Events)
+		slices.SortFunc(diff.Changes, compareChange)
+		slices.SortFunc(diff.Breaking, compareChange)
 	}
 	m.EventVersion = c.Version
 	files := map[string][]byte{"openapi.yaml": openapi}

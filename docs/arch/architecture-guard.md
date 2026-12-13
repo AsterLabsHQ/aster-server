@@ -31,7 +31,7 @@ go test -mod=readonly -count=1 ./tools/archguard
 
 以计划发布为例，[HTTP 适配器](../../internal/service/planning/record_plan_draft.go) 解码请求，[业务用例](../../internal/biz/planning/scheduling_usecase.go) 决定预览复核、应用变更、建立基线和发出事件的顺序。[PostgreSQL 适配器](../../internal/data/planning/scheduling.go) 锁定草稿并在同一事务内执行回调。任意一步失败都会回滚。业务测试可以用 [内存替身](../../internal/biz/planning/scheduling_usecase_test.go) 验证执行顺序。
 
-`TestArchitecture` 通过 `go list -json` 检查生产包与测试包，限定同层包之间可用的依赖。测试夹具和集成测试可使用单独登记的依赖。退役路径 `internal/store` 保持删除，禁止直接或传递引用。`internal`、`cmd`、`api`、`pkg`、`test` 和 `tools` 保持在同一个 Go 模块内。检查遵循当前 `GOOS`、`GOARCH`、CGO 和默认构建标签。
+`TestArchitecture` 通过 `go list -json` 检查生产包与测试包，限定同层包之间可用的依赖。测试夹具和集成测试可使用单独登记的依赖。`api` 仅在包内测试中依赖 `tools/contractpack`，与制品差异报告共用 OpenAPI 对象可达性和闭合判定。退役路径 `internal/store` 保持删除，禁止直接或传递引用。`internal`、`cmd`、`api`、`pkg`、`test` 和 `tools` 保持在同一个 Go 模块内。检查遵循当前 `GOOS`、`GOARCH`、CGO 和默认构建标签。
 
 ## SQL 所有权
 

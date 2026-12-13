@@ -1,12 +1,97 @@
 package contractpack
 
 import (
+	"bytes"
 	"encoding/json"
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 )
+
+func TestClosedResponsePropertyChanges(t *testing.T) {
+	const spec = `openapi: 3.1.0
+paths:
+  /config:
+    put:
+      requestBody:
+        content:
+          application/json:
+            schema:
+              additionalProperties: false
+              properties:
+                config: {$ref: '#/components/schemas/Config'}
+                INPUT: {type: string}
+      responses:
+        '200': {$ref: '#/components/responses/Result'}
+    get:
+      responses:
+        '200': {$ref: '#/components/responses/Result'}
+components:
+  responses:
+    Result:
+      description: ok
+      content:
+        application/json:
+          schema:
+            properties:
+              config: {$ref: '#/components/schemas/Config'}
+              OUTPUT: {type: string}
+  schemas:
+    Config:
+      additionalProperties: false
+      properties:
+        fields:
+          type: array
+          items:
+            unevaluatedProperties: false
+            allOf:
+              - properties: {fixed: {}, NESTED: {}}
+        FIELDS
+`
+	o := options(t)
+	build := func(fields, name string) []byte {
+		t.Helper()
+		data := strings.NewReplacer("INPUT", name, "OUTPUT", name, "NESTED", name, "FIELDS", fields).Replace(spec)
+		if err := os.WriteFile(filepath.Join(o.Root, "api", "openapi.yaml"), []byte(data), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := Pack(o, []string{"id"}, []Event{}); err != nil {
+			t.Fatal(err)
+		}
+		if err := Verify(o.Out); err != nil {
+			t.Fatal(err)
+		}
+		return readLayer(t, o.Out, "diff.json")
+	}
+	build("id: {type: string}\n        removed: {}", "old")
+	o.Previous, o.Out = o.Out, t.TempDir()
+	o.PreviousDigest = "sha256:" + strings.Repeat("c", 64)
+	o.OASDiff = writeChangelog(t, "[]")
+	raw := build("id: {type: integer}\n        z: {}\n        a: {}", "new")
+	o.Out = t.TempDir()
+	if !bytes.Equal(raw, build("a: {}\n        id: {type: integer}\n        z: {}", "new")) {
+		t.Fatal("property order changed diff.json")
+	}
+	var diff report
+	if err := json.Unmarshal(raw, &diff); err != nil {
+		t.Fatal(err)
+	}
+	const path = "/components/schemas/Config"
+	want := []Change{
+		{Category: "http", Kind: "closed-response-property-added", Path: path, OperationID: new(string), Detail: `闭合响应对象新增属性 "a"`},
+		{Category: "http", Kind: "closed-response-property-added", Path: path, OperationID: new(string), Detail: `闭合响应对象新增属性 "z"`},
+		{Category: "http", Kind: "closed-response-property-added", Path: path + "/properties/fields/items/allOf/0", OperationID: new(string), Detail: `闭合响应对象新增属性 "new"`},
+	}
+	if !reflect.DeepEqual(diff.Changes, want) || !reflect.DeepEqual(diff.Breaking, want) {
+		t.Fatalf("unexpected response changes: %s", raw)
+	}
+	diff.Breaking = diff.Breaking[1:]
+	if err := diff.validate(&o.PreviousDigest); err == nil {
+		t.Fatal("accepted nonbreaking addition to a closed response")
+	}
+}
 
 func TestReportHTTP(t *testing.T) {
 	data, err := ReportHTTP("testdata/changelog.json")

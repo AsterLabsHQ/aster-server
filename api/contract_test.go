@@ -11,6 +11,8 @@ import (
 	"testing"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/AsterLabsHQ/aster-server/tools/contractpack"
 )
 
 func TestOpenAPIContract(t *testing.T) {
@@ -20,7 +22,26 @@ func TestOpenAPIContract(t *testing.T) {
 	t.Run("YAML", reportIssues(issues))
 	if len(issues) == 0 {
 		t.Run("semantics", reportIssues(semanticIssues(root, descriptionTargets, budget)))
+		t.Run("closure", reportIssues(closureIssues(OpenAPI())))
 	}
+}
+
+func closureIssues(data []byte) []string {
+	objects, err := contractpack.AnalyzeObjects(data)
+	if err != nil {
+		return []string{err.Error()}
+	}
+	var issues []string
+	for path, obj := range objects {
+		switch {
+		case obj.OpenRequest:
+			issues = append(issues, path+": open request object")
+		case !obj.Request && obj.ClosedResponse:
+			issues = append(issues, path+": closed response-only object")
+		}
+	}
+	slices.Sort(issues)
+	return issues
 }
 
 func reportIssues(issues []string) func(*testing.T) {
@@ -291,6 +312,7 @@ func (target descriptionTarget) check(node *yaml.Node, path string) []string {
 }
 
 func testContractFixtures(t *testing.T) {
+	t.Run("closure", testClosureFixtures)
 	read := func(name string) string {
 		t.Helper()
 		data, err := os.ReadFile("testdata/" + name)

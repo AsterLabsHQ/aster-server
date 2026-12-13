@@ -52,8 +52,8 @@ func (c Change) valid() bool {
 	return false
 }
 
-func (c Change) breaksCatalog() bool {
-	return c.Kind == "removed" || c.Kind == "schema-breaking"
+func (c Change) breakingKind() bool {
+	return c.Kind == "removed" || c.Kind == "schema-breaking" || c.Kind == closedResponsePropertyAdded
 }
 
 func (r report) validate(previous *string) error {
@@ -69,8 +69,8 @@ func (r report) validate(previous *string) error {
 			return errors.New("invalid diff.json change")
 		}
 		breaking := len(pending) > 0 && reflect.DeepEqual(c, pending[0])
-		if c.Category != "http" && c.breaksCatalog() != breaking {
-			return errors.New("incorrect catalog change classification in diff.json")
+		if (c.Category != "http" || c.Kind == closedResponsePropertyAdded) && c.breakingKind() != breaking {
+			return errors.New("incorrect change classification in diff.json")
 		}
 		if breaking {
 			pending = pending[1:]
@@ -84,8 +84,11 @@ func (r report) validate(previous *string) error {
 
 func (r *report) add(category, path, kind, detail string) {
 	c := Change{Category: category, Path: path, Kind: kind, Detail: detail}
+	if category == "http" {
+		c.OperationID = new(string) // A resolved document location can span operations.
+	}
 	r.Changes = append(r.Changes, c)
-	if c.breaksCatalog() {
+	if c.breakingKind() {
 		r.Breaking = append(r.Breaking, c)
 	}
 }
@@ -126,8 +129,6 @@ func (r *report) compareCatalogs(base baseline, permissions []string, events []E
 	for name := range old {
 		r.add("event", name, "removed", "删除事件")
 	}
-	slices.SortFunc(r.Changes, compareChange)
-	slices.SortFunc(r.Breaking, compareChange)
 }
 
 // Compare normalized EventCatalog schemas. Only descriptions and additions
