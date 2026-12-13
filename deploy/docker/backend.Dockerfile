@@ -17,7 +17,9 @@ COPY go.mod go.sum ./
 RUN go mod download
 
 COPY . .
-RUN CGO_ENABLED=0 GOOS=linux go build -mod=readonly -trimpath -ldflags="-s -w" -o /out/ones ./cmd/server
+# Build a single role per image. The default keeps the existing ones CLI.
+ARG ASTER_COMMAND=server
+RUN CGO_ENABLED=0 GOOS=linux go build -mod=readonly -trimpath -ldflags="-s -w" -o /out/ones "./cmd/${ASTER_COMMAND}"
 
 FROM ${ALPINE_IMAGE} AS runtime
 

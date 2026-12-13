@@ -10,6 +10,7 @@ import (
 	"github.com/AsterLabsHQ/aster-server/internal/biz/authz"
 	definitionbiz "github.com/AsterLabsHQ/aster-server/internal/biz/definition"
 	identitymodel "github.com/AsterLabsHQ/aster-server/internal/biz/identity/model"
+	"github.com/AsterLabsHQ/aster-server/internal/conf"
 	definitionapi "github.com/AsterLabsHQ/aster-server/internal/service/definition"
 	identityapi "github.com/AsterLabsHQ/aster-server/internal/service/identity"
 	planningapi "github.com/AsterLabsHQ/aster-server/internal/service/planning"
@@ -67,6 +68,7 @@ func (svc service) bindDefinition(method, path string, credentials authz.Credent
 ) authorizationHTTPBinding {
 	entry := routeauth.HTTPEntry{Method: method, Path: path, Credentials: credentials, ApplicationScopes: scopes}
 	return authorizationHTTPBinding{
+		owner: conf.RoleProject,
 		entry: entry,
 		handler: svc.authorizeAuthenticated(entry, func(ctx kratoshttp.Context, authenticated authenticatedHTTPRequest, subject authz.Subject) error {
 			requestID := authenticated.requestID

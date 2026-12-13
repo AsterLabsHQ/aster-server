@@ -22,3 +22,28 @@ var ProviderSet = wire.NewSet(
 	),
 	worker.ProviderSet, NewHTTPServer, NewApp,
 )
+
+// Keep command-side collaborators in the same transaction, but only provide
+// the HTTP ports for each service. The worker graph belongs to ones alone.
+var backendSet = wire.NewSet(NewBackendHTTPServer, NewBackendApp)
+
+var IdentitySet = wire.NewSet(backendSet, wire.Struct(new(Config),
+	"HealthCheck", "TenantLookup", "MemberTokenIsHuman",
+	"Identity", "OpenPlatform", "Agents", "WebhookSigningKey", "WebhookVerifier",
+))
+var ProjectSet = wire.NewSet(backendSet, wire.Struct(new(Config),
+	"HealthCheck", "TenantLookup", "MemberTokenIsHuman",
+	"Definition", "Automation", "Notifications",
+))
+var WorkItemSet = wire.NewSet(backendSet, wire.Struct(new(Config),
+	"HealthCheck", "TenantLookup", "MemberTokenIsHuman",
+	"WorkItem", "WorkItemQuery", "ImportExport", "Review", "CrossSpace",
+))
+var PlanningSet = wire.NewSet(backendSet, wire.Struct(new(Config),
+	"HealthCheck", "TenantLookup", "MemberTokenIsHuman",
+	"HolidayCalendars", "Planning",
+))
+var InsightsSet = wire.NewSet(backendSet, wire.Struct(new(Config),
+	"HealthCheck", "TenantLookup", "MemberTokenIsHuman",
+	"Views", "ViewsWrite", "Schedule", "Search", "SearchWriter", "Panorama", "Metrics",
+))

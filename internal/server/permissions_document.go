@@ -10,7 +10,7 @@ import (
 	routeauth "github.com/AsterLabsHQ/aster-server/internal/service/route"
 )
 
-//go:generate go run -mod=readonly ../../cmd/permission-docs -out ../../api/permissions.md
+//go:generate go run -mod=readonly ../../cmd/permission-docs -out ../../api/permissions.md -gateway-out gateway/routes_gen.go
 func AuthorizationDocument() string {
 	var result strings.Builder
 	result.WriteString("# Authorization catalog\n\n")

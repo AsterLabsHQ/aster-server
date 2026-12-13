@@ -20,11 +20,12 @@ endif
 TASK_SCRIPT := scripts/task.ps1
 COMMON_ARGS := -NoProfile -ExecutionPolicy Bypass -File $(TASK_SCRIPT) -BackendDir "$(BACKEND_DIR)"
 
-.PHONY: help wire check-wire fmt fmt-check vet lint lint-all docs-check check-contracts check-schema check-arch test-unit test-pkg test-all bench-fast docker-build
+.PHONY: help build-services wire check-wire fmt fmt-check vet lint lint-all docs-check check-contracts check-schema check-arch test-unit test-pkg test-all bench-fast docker-build
 
 help:
 	@echo "Ones unified engineering targets:"
-	@echo "  make wire             Regenerate the server and worker injectors"
+	@echo "  make build-services   Build ones, five HTTP services and two gateways into bin/"
+	@echo "  make wire             Regenerate every cmd injector and the CLI worker graph"
 	@echo "  make check-wire       Verify the generated injectors match their provider sets"
 	@echo "  make fmt              Format Go files with active Go toolchain gofmt"
 	@echo "  make fmt-check        Verify Go files are gofmt-clean"
@@ -41,11 +42,15 @@ help:
 	@echo "  make bench-fast       Run S-scale fast performance benchmark against ones_bench"
 	@echo "  make docker-build     Build multi-stage backend Docker image (deploy/docker/backend.Dockerfile)"
 
+build-services:
+	go -C "$(BACKEND_DIR)" build -mod=readonly -o bin/ones ./cmd/server
+	go -C "$(BACKEND_DIR)" build -mod=readonly -o bin/ ./cmd/identity ./cmd/project ./cmd/workitem ./cmd/planning ./cmd/insights ./cmd/business-gateway ./cmd/openapi-gateway
+
 wire:
-	go -C "$(BACKEND_DIR)" tool wire gen ./cmd/server ./cmd/internal/cli
+	go -C "$(BACKEND_DIR)" tool wire gen ./cmd/...
 
 check-wire:
-	go -C "$(BACKEND_DIR)" tool wire diff ./cmd/server ./cmd/internal/cli
+	go -C "$(BACKEND_DIR)" tool wire diff ./cmd/...
 
 fmt:
 	$(PS) $(COMMON_ARGS) -Task fmt

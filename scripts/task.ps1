@@ -778,6 +778,8 @@ switch ($Task) {
             try {
                 $apiTests = @(
                     'TestOpenAPIMatchesRegisteredRoutes',
+                    'TestBackendRoutePartition',
+                    'TestGatewayContractIsolation',
                     'TestOpenAPIComponentSchemaReferencesResolve',
                     'TestAuthorizationHTTPBoundariesRejectUnacceptedCredentials',
                     'TestGeneratedPermissionDocumentMatchesCatalog',
@@ -801,7 +803,7 @@ switch ($Task) {
                 Invoke-GoTestJson @('./internal/server') @('-run', $apiPattern) $true $apiReq @()
                 Write-Output 'Running CLI process & workflow worker catalog contract tests...'
                 Invoke-GoTestJson @('./cmd/internal/cli', './internal/server/worker') @('-run', $cmdPattern) $true $cmdReq @()
-                Write-Output 'Contract checks passed (all 9 required contract tests executed and passed).'
+                Write-Output 'Contract checks passed (all 11 required contract tests executed and passed).'
             } finally {
                 $env:ONES_TEST_DATABASE_URL = $prevTestDb
             }
@@ -815,7 +817,7 @@ switch ($Task) {
     'check-arch' {
         Push-Location $BackendPath
         try {
-            & go tool wire diff ./cmd/server ./cmd/internal/cli
+            & go tool wire diff ./cmd/...
             Assert-LastExitCode 'Generated injectors are stale. Run make wire'
             Write-Output 'Wire injector check passed.'
             $allPkgs = @(& go list -mod=readonly ./...)

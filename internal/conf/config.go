@@ -193,6 +193,7 @@ func DefaultTelemetryConfig() TelemetryConfig {
 // Config is the validated, role-scoped configuration tree.
 type Config struct {
 	Role                                             Role
+	Upstreams                                        map[Role]*url.URL
 	Database                                         DatabaseConfig
 	HTTP                                             HTTPConfig
 	Serve                                            ServeConfig
@@ -217,7 +218,7 @@ func DefaultDatabaseConfig(role Role) DatabaseConfig {
 		ConnectTimeout:  30 * time.Second,
 	}
 	switch role {
-	case RoleServe:
+	case RoleServe, RoleIdentity, RoleProject, RoleWorkItem, RolePlanning, RoleInsights:
 		base.MaxOpenConns = 16
 		base.MaxIdleConns = 8
 	case RoleWorkflowJobs:
@@ -261,6 +262,9 @@ func Load(role Role, getenv func(string) string) (Config, error) {
 	// Validate role-specific settings first so misconfigured role flags fail
 	// cleanly even before database credentials are inspected.
 	switch role {
+	case RoleIdentity, RoleProject, RoleWorkItem, RolePlanning, RoleInsights, RoleBusinessGateway, RoleOpenAPIGateway:
+		loadHTTPConfig(&cfg, getenv, addIssue)
+		loadUpstreams(&cfg, getenv, addIssue)
 	case RoleServe:
 		loadServeConfig(&cfg, getenv, addIssue)
 		if cfg.Serve.InlineWorkflowJobs {
@@ -288,7 +292,7 @@ func Load(role Role, getenv func(string) string) (Config, error) {
 	}
 
 	plainHTTP := cfg.HTTP.PlainHTTP
-	if role != RoleServe {
+	if role != RoleServe && !role.Backend() && !role.Gateway() {
 		plainHTTP, _ = parseConfigBool(getenv("ONES_PLAIN_HTTP"))
 	}
 	var addressErr error
@@ -297,7 +301,7 @@ func Load(role Role, getenv func(string) string) (Config, error) {
 		addIssue("ONES_PRIMARY_DOMAIN", addressErr.Error())
 	}
 	switch role {
-	case RoleServe, RoleFileJobs, RoleMediaJobs:
+	case RoleServe, RoleWorkItem, RoleProject, RolePlanning, RoleFileJobs, RoleMediaJobs:
 		loadFileStoreConfig(&cfg.FileStore, getenv, addIssue)
 		cfg.FileUploadTTL = 24 * time.Hour
 		if raw := strings.TrimSpace(getenv("ONES_FILES_UPLOAD_TTL")); raw != "" {
@@ -346,7 +350,9 @@ func Load(role Role, getenv func(string) string) (Config, error) {
 			cfg.Worker.MetricTenants = NewSecretString(strings.Join(ids, ","))
 		}
 	}
-	loadDatabaseConfig(&cfg.Database, getenv, addIssue)
+	if !role.Gateway() {
+		loadDatabaseConfig(&cfg.Database, getenv, addIssue)
+	}
 	loadTelemetryConfig(&cfg.Telemetry, getenv, addIssue)
 
 	if len(issues) > 0 {
@@ -376,7 +382,7 @@ func (c Config) LogAttrs() []slog.Attr {
 		slog.Duration("db_slow_query_threshold", c.Telemetry.SlowQueryThreshold),
 	}
 	switch c.Role {
-	case RoleServe:
+	case RoleServe, RoleIdentity, RoleProject, RoleWorkItem, RolePlanning, RoleInsights, RoleBusinessGateway, RoleOpenAPIGateway:
 		attrs = append(attrs,
 			slog.String("http_addr", c.HTTP.Addr),
 			slog.Duration("http_timeout", c.HTTP.Timeout),
@@ -474,24 +480,31 @@ func loadServeConfig(cfg *Config, getenv func(string) string, addIssue func(stri
 		cfg.Serve.InlineWorkflowJobs = inline
 	}
 
-	addr := getenv("ONES_HTTP_ADDR")
+	loadHTTPConfig(cfg, getenv, addIssue)
+}
+
+func loadHTTPConfig(cfg *Config, getenv func(string) string, addIssue func(string, string)) {
+	addrKey, addr := cfg.Role.listener(getenv)
 	if addr == "" {
 		addr = "127.0.0.1:8080"
 	}
 	host, _, splitErr := net.SplitHostPort(addr)
 	if splitErr != nil {
-		addIssue("ONES_HTTP_ADDR", "invalid ONES_HTTP_ADDR")
+		addIssue(addrKey, "invalid "+addrKey)
 	} else {
 		cfg.HTTP.Addr = addr
 		plainHTTP, err := ParsePlainHTTP(getenv("ONES_PLAIN_HTTP"), host)
 		if err != nil {
-			addIssue("ONES_PLAIN_HTTP", err.Error())
+			addIssue("ONES_PLAIN_HTTP", strings.ReplaceAll(err.Error(), "ONES_HTTP_ADDR", addrKey))
 		} else {
 			cfg.HTTP.PlainHTTP = plainHTTP
 		}
 	}
 
-	const trustedProxyEnv = "ONES_AUTH_TRUSTED_PROXY_CIDRS"
+	trustedProxyEnv := "ONES_AUTH_TRUSTED_PROXY_CIDRS"
+	if cfg.Role.Gateway() {
+		trustedProxyEnv = "ONES_GATEWAY_TRUSTED_PROXY_CIDRS"
+	}
 	if value := strings.TrimSpace(getenv(trustedProxyEnv)); value != "" {
 		for rawPrefix := range strings.SplitSeq(value, ",") {
 			prefix, err := netip.ParsePrefix(strings.TrimSpace(rawPrefix))
@@ -513,6 +526,9 @@ func loadServeConfig(cfg *Config, getenv func(string) string, addIssue func(stri
 		}
 	}
 
+	if cfg.Role != RoleServe && cfg.Role != RoleIdentity && cfg.Role != RoleProject {
+		return
+	}
 	if key, err := ParseWebhookSigningKey(getenv("ONES_WEBHOOK_SIGNING_KEY")); err != nil {
 		addIssue("ONES_WEBHOOK_SIGNING_KEY", "ONES_WEBHOOK_SIGNING_KEY must be a base64 encoded 32-byte key")
 	} else if len(key) > 0 {
@@ -777,6 +793,9 @@ func validOTLPHeaders(raw string) bool {
 }
 
 func isKnownRole(role Role) bool {
+	if role.Backend() || role.Gateway() {
+		return true
+	}
 	switch role {
 	case RoleServe, RoleWorkflowJobs, RoleFileJobs, RoleMediaJobs, RoleAutomation, RoleDeliverEvents,
 		RoleRelayEvents, RoleProjectEvents, RoleMigrate, RoleOperator:

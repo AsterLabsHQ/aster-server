@@ -30,10 +30,11 @@
 
 ## 入口、Wire 与日志
 
-- [cmd/server](cmd/server) 只保留 `main.go`、`wire.go`、`wire_gen.go`。[main](cmd/server/main.go) 只调用注入器、运行命令并返回退出码。参数解析和命令调度放 [cmd/internal/cli](cmd/internal/cli)，应用生命周期放 [server.NewApp](internal/server/app.go)。
+- 独立 HTTP 进程的职责、配置和作业归属见[独立服务与双网关](docs/services.md)。在[路由声明](internal/server/authorization_http_routes.go)指定唯一服务归属，在各自的 [Wire 注入器](cmd/project/wire.go)选择依赖集。修改路由或权限后运行 `go generate ./internal/server`，提交更新的权限文档及[网关路由表](internal/server/gateway/routes_gen.go)，并通过双网关隔离与服务分区检查。
+- `cmd` 下每个可执行包在本目录维护 `main.go`、`wire.go` 和 Wire 生成的 `wire_gen.go`，入口调用本包注入器。原 [cmd/server](cmd/server) 只保留 `main.go`、`wire.go`、`wire_gen.go`。[main](cmd/server/main.go) 只调用注入器、运行命令并返回退出码。参数解析和命令调度放 [cmd/internal/cli](cmd/internal/cli)，应用生命周期放 [server.NewApp](internal/server/app.go)。
 - 各层用 `wire.NewSet` 将本层构造函数组织为 `ProviderSet`。[data](internal/data/data.go) 用 `wire.Bind` 绑定仓储接口，[biz](internal/biz/biz.go)、[service](internal/service/service.go)、[server](internal/server/providers.go) 分别提供用例、适配器和服务。[应用注入器](cmd/server/wire.go) 只用 `wire.Build` 组合依赖集，独立命令由 [CLI 注入器](cmd/internal/cli/wire.go) 按需装配。不要在入口手工创建仓储或工作进程。
 - 构造函数显式接收依赖，资源初始化返回对应清理函数。同一命令复用[数据库连接池和事务管理器](internal/data/resources.go)。停止工作进程后再释放资源，启动失败也要清理。
-- [日志 Provider](cmd/internal/cli/log.go) 统一使用 `github.com/go-kratos/kratos/v3/log`。Kratos v3 的 `log.NewLogger` 包装 JSON handler，返回 `*slog.Logger`。CLI 在解析配置前调用 `log.SetDefault`，HTTP 和 `kratos.Logger` 共用该实例。保留请求上下文、链路字段与敏感字段过滤，避免各层自行初始化日志器。
+- [进程日志](cmd/internal/process/process.go)与 [CLI 日志 Provider](cmd/internal/cli/log.go) 统一使用 `github.com/go-kratos/kratos/v3/log`。Kratos v3 的 `log.NewLogger` 包装 JSON handler，返回 `*slog.Logger`。CLI 在解析配置前调用 `log.SetDefault`，HTTP 和 `kratos.Logger` 共用该实例。保留请求上下文、链路字段与敏感字段过滤，避免各层自行初始化日志器。
 
 ## 基建与后续引用
 

@@ -14,6 +14,7 @@ for compile-time dependency injection. [OpenAPI](api/openapi.yaml) defines the H
 | --- | --- |
 | [api](api) | Versioned HTTP contract, embedded specification and generated permissions |
 | [cmd/server](cmd/server) | Executable entry point and the [Kratos app injector](cmd/server/wire.go) |
+| [Independent HTTP commands](docs/services.md) | Domain services and gateways, each with a local Wire injector |
 | [cmd/internal/cli](cmd/internal/cli) | Parse commands, check database readiness and dispatch the requested operation |
 | [configs](configs) and [internal/conf](internal/conf) | Example environment and validated, role-specific configuration |
 | [internal/server](internal/server) | Kratos lifecycle, HTTP listener, middleware, routes and [worker coordination](internal/server/worker) |
@@ -41,13 +42,16 @@ The [logger provider](cmd/internal/cli/log.go) uses Kratos v3 `log.NewLogger`
 with a JSON handler. The CLI, HTTP middleware and Kratos share one
 `*slog.Logger`. Command errors are logged to stderr even if configuration fails.
 [CLI injectors](cmd/internal/cli/wire.go) select dependencies for resources,
-standalone workers and operator commands. Each command shares a database pool
-and transaction manager. The [application](internal/server/app.go) stops inline
+standalone workers and operator commands. Commands using PostgreSQL share a single pool
+and transaction manager within each process. The [application](internal/server/app.go) stops inline
 workers before the command closes the pool.
 
 Keep `cmd/server` limited to `main.go`, `wire.go` and `wire_gen.go`.
-After changing a provider, run `make wire` and include the affected generated
-[app](cmd/server/wire_gen.go) and [CLI](cmd/internal/cli/wire_gen.go) files.
+Every executable under `cmd` has its own `wire.go` and generated `wire_gen.go`.
+Run `make wire` to regenerate all injectors, including the [CLI](cmd/internal/cli/wire_gen.go).
+After route or permission changes, run `go generate ./internal/server` to update
+the [permission catalog](api/permissions.md) and [gateway routes](internal/server/gateway/routes_gen.go).
+Commit the affected generated files.
 Run `make check-wire` to detect stale generated code. The Go tool dependency in [go.mod](go.mod)
 pins the generator. A normal build uses the generated code directly.
 
@@ -71,6 +75,16 @@ The OpenAPI document is served at `/open/v1/openapi.yaml`. The account center is
 at `/open/v1/account`. The full web client lives in `aster-web`.
 Build the existing CLI with `go build -mod=readonly -o bin/ones ./cmd/server`.
 The binary still accepts `ones serve`, `ones migrate` and the worker commands.
+
+## Run separate HTTP services
+
+Run `make build-services` to build the existing CLI plus `identity`, `project`,
+`workitem`, `planning`, `insights`, `business-gateway` and `openapi-gateway` in
+`bin/`. See the [service startup guide](docs/services.md) for local commands,
+upstream addresses, gateway credentials and worker placement. The business
+gateway defaults to port 8080 and the installation API gateway to port 8081.
+Use the same canonical tenant Host on both. Run `ones run-workflow-jobs`
+separately in this mode.
 
 ## Quick Commands
 

@@ -5,6 +5,8 @@ import (
 	"net/http"
 	"net/netip"
 	"strings"
+
+	"github.com/AsterLabsHQ/aster-server/internal/conf"
 )
 
 // Site describes the already resolved public address, including its organization.
@@ -31,13 +33,5 @@ func RequestHost(request *http.Request, prefixes []netip.Prefix) (string, bool) 
 	if !peer.IsValid() || !trustedAuthProxy(peer, prefixes) {
 		return request.Host, true
 	}
-	switch values := request.Header.Values("X-Forwarded-Host"); len(values) {
-	case 0:
-		return request.Host, true
-	case 1:
-		value := strings.TrimSpace(values[0])
-		return request.Host, value != "" && !strings.Contains(value, ",") && strings.EqualFold(value, request.Host)
-	default:
-		return "", false
-	}
+	return request.Host, conf.MatchesForwardedHost(request.Host, request.Header.Values("X-Forwarded-Host"))
 }

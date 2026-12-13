@@ -22,6 +22,8 @@ go test -mod=readonly -count=1 ./tools/archguard
 
 [程序入口](../../cmd/server/main.go) 调用 Wire 生成的函数构造 [CLI](../../cmd/internal/cli/run.go)，由 CLI 解析命令和管理资源。[日志构造函数](../../cmd/internal/cli/log.go) 使用 Kratos v3 的 `log.NewLogger` 包装 JSON 处理器。CLI、HTTP 中间件和 `kratos.Logger` 使用同一个 `*slog.Logger`。`TestServerEntryPointLayout` 将 `cmd/server` 中的 Go 文件限定为 `main.go`、`wire.go` 和 `wire_gen.go`。测试跟随被测包，压测参数在 [tools/bench](../../tools/bench/command.go) 中解析。
 
+`TestServerEntryPointLayout` 通过 `go list` 发现 `cmd` 下所有可执行包，逐个检查入口和本包的 Wire 文件对。[独立 HTTP 入口](../services.md)共用[进程日志与观测](../../cmd/internal/process/process.go)。网关只装配本侧的生成路由表和转发器，`TestGatewayDependencies` 检查传递依赖。领域服务按[服务依赖集](../../internal/server/providers.go)装配所需端口。所有业务路由在兼容入口与服务入口之间共用声明，归属和网关范围由[路由分区测试](../../internal/server/gateway_test.go)与 OpenAPI 测试共同核对。新增独立入口需在[包检查器](../../tools/archguard/packages.go)登记。
+
 同一命令的各个组件共用[数据库连接池和事务管理器](../../internal/data/resources.go)。[Kratos 应用](../../internal/server/app.go) 在租户检查通过后按配置启动内嵌工作进程。Kratos 停机钩子与 Wire 生成的清理函数共用一次关闭操作，确保工作进程退出后再关闭数据库。`api` 保留 OpenAPI 契约，`pkg/telemetry` 提供通用观测能力，`test/testworld` 放置测试夹具，`tools` 存放架构与性能工具。
 
 以计划发布为例，[HTTP 适配器](../../internal/service/planning/record_plan_draft.go) 解码请求，[业务用例](../../internal/biz/planning/scheduling_usecase.go) 决定预览复核、应用变更、建立基线和发出事件的顺序。[PostgreSQL 适配器](../../internal/data/planning/scheduling.go) 锁定草稿并在同一事务内执行回调。任意一步失败都会回滚。业务测试可以用 [内存替身](../../internal/biz/planning/scheduling_usecase_test.go) 验证执行顺序。
