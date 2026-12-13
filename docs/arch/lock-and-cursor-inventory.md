@@ -132,9 +132,9 @@
 | [internal/data/importexport/worker.go:91](../../internal/data/importexport/worker.go#L91) | `loadReadyImportRows` | `FOR UPDATE OF r` |
 | [internal/data/importexport/worker.go:213](../../internal/data/importexport/worker.go#L213) | `claimRecordImport` | `FOR UPDATE OF s SKIP LOCKED` |
 | [internal/data/importexport/worker.go:725](../../internal/data/importexport/worker.go#L725) | `lockRecordImportSessionSkipLocked` | `FOR UPDATE SKIP LOCKED` |
-| [internal/data/importexport/worker.go:926](../../internal/data/importexport/worker.go#L926) | `lockRecordImportMaintenanceProject` | `FOR UPDATE SKIP LOCKED` |
-| [internal/data/importexport/worker.go:959](../../internal/data/importexport/worker.go#L959) | `CleanupExpiredRecordImports` | `FOR UPDATE SKIP LOCKED` |
-| [internal/data/importexport/worker.go:997](../../internal/data/importexport/worker.go#L997) | `CleanupExpiredRecordImports` | `FOR UPDATE SKIP LOCKED` |
+| [internal/data/importexport/worker.go:947](../../internal/data/importexport/worker.go#L947) | `lockRecordImportMaintenanceProject` | `FOR UPDATE SKIP LOCKED` |
+| [internal/data/importexport/worker.go:980](../../internal/data/importexport/worker.go#L980) | `CleanupExpiredRecordImports` | `FOR UPDATE SKIP LOCKED` |
+| [internal/data/importexport/worker.go:1018](../../internal/data/importexport/worker.go#L1018) | `CleanupExpiredRecordImports` | `FOR UPDATE SKIP LOCKED` |
 | [internal/data/jobs/delivery.go:26](../../internal/data/jobs/delivery.go#L26) | `TryLockDeliveryTenantTx` | `pg_try_advisory_xact_lock(hashtextextended(` |
 | [internal/data/jobs/store.go:172](../../internal/data/jobs/store.go#L172) | `lockedLease` | `FOR UPDATE` |
 | [internal/data/media/query.go:53](../../internal/data/media/query.go#L53) | `read` | `FOR SHARE` |
