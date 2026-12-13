@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"log/slog"
 	"net/http"
 	"time"
@@ -19,12 +18,13 @@ import (
 type requestAccessLogKey struct{}
 
 type requestAccessLog struct {
-	requestID string
-	route     string
-	errorCode string
-	errorType string
-	actor     []slog.Attr
-	resources []slog.Attr
+	requestID  string
+	route      string
+	errorCode  string
+	panicked   bool
+	errorAttrs []slog.Attr
+	actor      []slog.Attr
+	resources  []slog.Attr
 }
 
 // AccessLogFilter records one result for each HTTP request, including routers'
@@ -73,7 +73,8 @@ func (state *requestAccessLog) handlePanic(ctx context.Context, writer *accessLo
 		state.errorCode = "request_aborted"
 		return true
 	}
-	state.errorCode, state.errorType = "internal", "panic"
+	state.errorCode, state.panicked = "internal", true
+	state.errorAttrs = telemetry.PanicLogAttrs(value)
 	if writer.status != 0 {
 		return true
 	}
@@ -92,7 +93,7 @@ func (state *requestAccessLog) handlePanic(ctx context.Context, writer *accessLo
 
 func (state *requestAccessLog) log(ctx context.Context, logger *slog.Logger, method string, status int, elapsed time.Duration) {
 	level := slog.LevelInfo
-	if status >= http.StatusInternalServerError || state.errorType == "panic" {
+	if status >= http.StatusInternalServerError || state.panicked {
 		level = slog.LevelError
 	}
 	attrs := []slog.Attr{
@@ -109,9 +110,10 @@ func (state *requestAccessLog) log(ctx context.Context, logger *slog.Logger, met
 	if state.errorCode != "" {
 		attrs = append(attrs, slog.String("error_code", state.errorCode))
 	}
-	if state.errorType != "" {
-		attrs = append(attrs, slog.String("error_type", state.errorType))
+	if state.panicked {
+		attrs = append(attrs, slog.String("error_type", "panic"))
 	}
+	attrs = append(attrs, state.errorAttrs...)
 	attrs = append(attrs, state.actor...)
 	attrs = append(attrs, state.resources...)
 	logger.LogAttrs(ctx, level, "HTTP request completed", attrs...)
@@ -218,15 +220,12 @@ func captureAccessLogErrorCode(ctx context.Context, code string) {
 }
 
 func logRequestFailure(ctx context.Context, message, requestID string, err error) {
-	errorType := fmt.Sprintf("%T", err)
+	attrs := telemetry.ErrorLogAttrs(err)
 	if state := currentRequestAccessLog(ctx); state != nil {
-		state.errorType = errorType
+		state.errorAttrs = attrs
 		return
 	}
-	attrs := []slog.Attr{
-		slog.String("request_id", requestID),
-		slog.String("error_type", errorType),
-	}
+	attrs = append(attrs, slog.String("request_id", requestID))
 	attrs = append(attrs, telemetry.TraceLogAttrs(ctx)...)
 	slog.LogAttrs(ctx, slog.LevelError, message, attrs...)
 }

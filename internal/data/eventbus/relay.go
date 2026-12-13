@@ -3,7 +3,6 @@ package eventbus
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log/slog"
 	"sync/atomic"
 	"time"
@@ -16,6 +15,7 @@ import (
 	"go.opentelemetry.io/otel/trace"
 
 	eventbusbiz "github.com/AsterLabsHQ/aster-server/internal/biz/eventbus"
+	"github.com/AsterLabsHQ/aster-server/pkg/telemetry"
 )
 
 const relayInstrumentationScope = "github.com/AsterLabsHQ/aster-server/internal/eventbus"
@@ -95,8 +95,8 @@ func logRelayFailure(ctx context.Context, err error) {
 	if !errors.As(err, &failure) {
 		return
 	}
-	attrs := []slog.Attr{slog.String("event", "event.relay_failed"), slog.String("stage", failure.stage),
-		slog.String("error_type", fmt.Sprintf("%T", failure.cause))}
+	attrs := []slog.Attr{slog.String("event", "event.relay_failed"), slog.String("stage", failure.stage)}
+	attrs = append(attrs, telemetry.ErrorLogAttrs(failure.cause)...)
 	if sc := trace.SpanContextFromContext(ctx); sc.IsValid() {
 		attrs = append(attrs, slog.String("trace_id", sc.TraceID().String()), slog.String("span_id", sc.SpanID().String()))
 	}

@@ -3,7 +3,6 @@ package cli
 import (
 	"context"
 	"errors"
-	"fmt"
 	"io"
 	"log/slog"
 
@@ -13,6 +12,7 @@ import (
 
 	"github.com/AsterLabsHQ/aster-server/internal/conf"
 	"github.com/AsterLabsHQ/aster-server/internal/data/schema"
+	"github.com/AsterLabsHQ/aster-server/pkg/telemetry"
 )
 
 // NewLogger preserves the JSON log contract and adds Kratos context attributes.
@@ -75,11 +75,12 @@ func logProcessFailure(err error) {
 	case errors.As(err, &schema):
 		attrs = append(attrs, slog.String("error_code", "runtime_schema_not_ready"), slog.String("reason", string(schema)))
 	case errors.As(err, &postgres):
-		attrs = append(attrs, slog.String("error_code", "postgres"), slog.String("sqlstate", postgres.Code))
+		attrs = append(attrs, slog.String("error_code", "postgres"))
 	case errors.As(err, &kafka):
 		attrs = append(attrs, slog.String("error_code", "kafka"), slog.Int("kafka_error_code", int(kafka.Code)))
 	default:
-		attrs = append(attrs, slog.String("error_code", "unexpected"), slog.String("error_type", fmt.Sprintf("%T", err)))
+		attrs = append(attrs, slog.String("error_code", "unexpected"))
 	}
+	attrs = append(attrs, telemetry.ErrorLogAttrs(err)...)
 	log.LogAttrs(context.Background(), slog.LevelError, "process stopped", attrs...)
 }

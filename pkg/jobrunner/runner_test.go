@@ -1,8 +1,12 @@
 package jobrunner
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"fmt"
+	"log/slog"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -69,6 +73,20 @@ func TestRunnerCancelsInFlightWithinShutdownBudget(t *testing.T) {
 	case <-settled:
 	default:
 		t.Fatal("shutdown did not reserve room to settle")
+	}
+}
+
+func TestRunAttemptRedactsFailure(t *testing.T) {
+	previous := slog.Default()
+	t.Cleanup(func() { slog.SetDefault(previous) })
+	var output bytes.Buffer
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&output, nil)))
+	_, err := runAttempt(t.Context(), time.Second, Queue{Name: "retry", Run: func(context.Context) (bool, error) {
+		return false, fmt.Errorf("hidden-job-message: %w", context.Canceled)
+	}})
+	if !errors.Is(err, context.Canceled) || !strings.Contains(output.String(), `"error_class":"cancelled"`) ||
+		strings.Contains(output.String(), "hidden-job-message") {
+		t.Fatalf("unexpected attempt failure: %v, log: %s", err, &output)
 	}
 }
 

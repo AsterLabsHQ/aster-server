@@ -1,9 +1,12 @@
 package eventbus
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log/slog"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -107,6 +110,19 @@ func TestRelayRetriesBrokerFailureAndUncertainSettlement(t *testing.T) {
 	attempt(nil)
 	if queue.completed != 2 || queue.retried != 1 || !reflect.DeepEqual(received, []eventbusbiz.Event{event, event, event}) {
 		t.Fatalf("relay altered identity or mishandled settlement: %#v, %#v", queue, received)
+	}
+}
+
+func TestLogRelayFailureRedactsJoinedCause(t *testing.T) {
+	previous := slog.Default()
+	t.Cleanup(func() { slog.SetDefault(previous) })
+	var output bytes.Buffer
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&output, nil)))
+	cause := errors.Join(errors.New("hidden-broker-message"), context.DeadlineExceeded)
+	logRelayFailure(t.Context(), relayFailure{stage: "schedule_retry", cause: cause})
+	if !strings.Contains(output.String(), `"error_type":"*errors.joinError"`) ||
+		!strings.Contains(output.String(), `"error_class":"timeout"`) || strings.Contains(output.String(), "hidden-broker-message") {
+		t.Fatalf("unexpected relay failure log: %s", &output)
 	}
 }
 

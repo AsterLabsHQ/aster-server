@@ -2,12 +2,16 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"log/slog"
 	"strings"
 	"testing"
 
 	"github.com/go-kratos/kratos/v3/log"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 func TestKratosLoggerIncludesContextAndRedactsCredentials(t *testing.T) {
@@ -30,6 +34,39 @@ func TestKratosLoggerIncludesContextAndRedactsCredentials(t *testing.T) {
 	}
 	if record.Token != "***" || record.Credentials.Password != "***" || strings.Contains(output.String(), "not-logged") {
 		t.Fatal("raw credential in process log")
+	}
+}
+
+func TestLogProcessFailureRedactsCause(t *testing.T) {
+	previous := log.Default()
+	t.Cleanup(func() { log.SetDefault(previous) })
+	var output bytes.Buffer
+	log.SetDefault(NewLogger(&output))
+	for _, trial := range []struct {
+		cause error
+		code  string
+	}{
+		{&pgconn.PgError{Code: "23505", Message: "hidden-driver-message"}, "postgres"},
+		{errors.New("hidden-message"), "unexpected"},
+		{context.DeadlineExceeded, "timeout"},
+		{context.Canceled, "cancelled"},
+	} {
+		output.Reset()
+		logProcessFailure(processFailure{operation: "migrate", cause: fmt.Errorf("hidden-wrapper: %w", trial.cause)})
+		var entry map[string]any
+		if err := json.Unmarshal(output.Bytes(), &entry); err != nil {
+			t.Fatal(err)
+		}
+		if entry["error_code"] != trial.code || entry["error_type"] != "*fmt.wrapError" ||
+			entry["error_chain"] == nil || strings.Contains(output.String(), "hidden-") {
+			t.Fatalf("unexpected process failure log: %s", &output)
+		}
+		if trial.code == "postgres" && (entry["sqlstate"] != "23505" || strings.Count(output.String(), `"sqlstate"`) != 1) {
+			t.Fatalf("expected one SQLSTATE: %s", &output)
+		}
+		if (trial.code == "timeout" || trial.code == "cancelled") && entry["error_class"] != trial.code {
+			t.Fatalf("classified failure lost its diagnostics: %s", &output)
+		}
 	}
 }
 
