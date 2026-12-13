@@ -14,6 +14,7 @@ import (
 )
 
 const serviceRegistryPath = "docs/arch/service-boundaries.yaml"
+const retiring = "retiring"
 
 type serviceBoundaries struct {
 	Version    int                     `yaml:"version"`
@@ -22,6 +23,7 @@ type serviceBoundaries struct {
 	Domains    map[string]string       `yaml:"domains"`
 	Tables     map[string]string       `yaml:"tables"`
 	Jobs       map[string]string       `yaml:"jobs"`
+	JobWriters map[string]string       `yaml:"job_writers"`
 }
 
 type serviceEntry struct {
@@ -61,7 +63,7 @@ func (b serviceBoundaries) checkEntries(module string, packages []listedPackage)
 	}
 	for name, service := range b.Services {
 		path := "cmd/" + name
-		if name == "" || name == archmap.PerServiceInfra || strings.Contains(name, "/") {
+		if name == "" || name == archmap.PerServiceInfra || name == retiring || strings.Contains(name, "/") {
 			return fmt.Errorf("invalid service name %q", name)
 		}
 		switch service.Status {
@@ -87,6 +89,11 @@ func (b serviceBoundaries) checkEntries(module string, packages []listedPackage)
 			return fmt.Errorf("job %s names unknown service %q", name, service)
 		}
 	}
+	for name, service := range b.JobWriters {
+		if _, ok := b.Services[service]; !ok {
+			return fmt.Errorf("job %s names unknown writer service %q", name, service)
+		}
+	}
 	return nil
 }
 
@@ -97,7 +104,12 @@ func (b serviceBoundaries) tableServices(tables []archmap.SQLTable) (map[string]
 		domains[table.Owner] = true
 		target, byDomain := b.Domains[table.Owner]
 		override, byTable := b.Tables[table.Name]
-		if byDomain && byTable {
+		// A domain-owned table may become local infrastructure (e.g. receipts).
+		// Keep rejecting competing business owners.
+		if override == retiring {
+			override = archmap.PerServiceInfra
+		}
+		if byDomain && byTable && override != archmap.PerServiceInfra {
 			return nil, fmt.Errorf("table %s registered both individually and through domain %s", table.Name, table.Owner)
 		}
 		if byTable {
@@ -159,6 +171,7 @@ func WriteServiceCoupling(ctx context.Context, root string, output io.Writer) er
 	}
 	report := archmap.ServiceCoupling{Version: 1}
 	report.AddForeignKeys(inventory.ForeignKeys, tables)
+	report.AddDatabaseObjects(inventory, tables)
 	for path, targets := range reads {
 		service := b.dataService(path)
 		if service == "" && len(targets) > 0 {
@@ -167,6 +180,10 @@ func WriteServiceCoupling(ctx context.Context, root string, output io.Writer) er
 		report.AddReads(path, service, targets, tables)
 	}
 	report.BinaryDependencies = b.binaryDependencies(module, packages)
+	report.TransactionCollaborators, err = b.transactionCollaborators(ctx, root, module, packages)
+	if err != nil {
+		return err
+	}
 	return report.Write(output)
 }
 
@@ -185,6 +202,8 @@ func (b serviceBoundaries) dataService(path string) string {
 		return b.Domains["workitem"]
 	case "files", "filestore", "media":
 		return b.Tables["file_objects"]
+	case "webhook":
+		return b.Domains["openplatform"]
 	case "authzread", "authzsql", "backlog":
 		return domain
 	case "db", "jobs", "outbox", "schema":

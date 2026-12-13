@@ -33,6 +33,7 @@ domains:
   openplatform: openplatform
 
 # platform 和 eventkit 逐表登记。per_service_infra 由各服务在自己的库中维护。
+# retiring 随指定阶段退役，不进入服务模板。耦合基线按基础设施统计。
 tables:
   file_objects: asset
   file_quotas: asset
@@ -43,14 +44,16 @@ tables:
   job_delivery_scopes: per_service_infra
   audit_events: per_service_infra
   event_outbox: per_service_infra
-  space_event_outbox: per_service_infra
+  space_event_outbox: project # 只服务于 space_audit_events
+  idempotency_keys: per_service_infra # 本地收据与业务写入、发件箱同事务提交
   event_relay_queue: per_service_infra
   event_relay_streams: per_service_infra
-  event_projection_counts: per_service_infra
+  event_projection_counts: retiring # B4 随 project-events 的 scope-activity-v1 计数投影退役
   event_projection_inbox: per_service_infra
   event_projection_partition_offsets: per_service_infra
   event_projection_quarantine: per_service_infra
 
+# jobs 登记调度方，含直接通过 jobs 认领的租约队列。
 jobs:
   member_session_expiry: identity
   workflow_upgrade: project
@@ -68,6 +71,7 @@ jobs:
   automation_collection: automation
   automation_metric_digest: automation
   agent_run_expiry: agent
+  agent_run: agent
   webhook_delivery: openplatform
   file_open: asset
   file_seal: asset
@@ -77,3 +81,8 @@ jobs:
   file_reconcile: asset
   media_process: asset
   media_cleanup: asset
+
+# 仅在业务写入方与调度方不同时补充说明。
+job_writers:
+  cross_project_node_start: workitem
+  workflow_upgrade: workitem

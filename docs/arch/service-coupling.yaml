@@ -523,24 +523,6 @@ foreign_keys:
     to_service: project
     to_table: projects
     on_delete: no action
-  - from_service: workitem
-    from_table: idempotency_keys
-    from_columns: [tenant_id, installation_id]
-    to_service: openplatform
-    to_table: application_installations
-    on_delete: no action
-  - from_service: workitem
-    from_table: idempotency_keys
-    from_columns: [tenant_id, member_id]
-    to_service: identity
-    to_table: tenant_members
-    on_delete: no action
-  - from_service: workitem
-    from_table: idempotency_keys
-    from_columns: [tenant_id, project_id]
-    to_service: project
-    to_table: projects
-    on_delete: no action
   - from_service: notification
     from_table: member_automation_notifications
     from_columns: [tenant_id, project_id, run_id, run_origin_kind]
@@ -1274,6 +1256,30 @@ infra_foreign_keys:
     to_service: per_service_infra
     to_table: audit_events
     on_delete: no action
+  - from_service: per_service_infra
+    from_table: idempotency_keys
+    from_columns: [tenant_id, installation_id]
+    to_service: openplatform
+    to_table: application_installations
+    on_delete: no action
+  - from_service: per_service_infra
+    from_table: idempotency_keys
+    from_columns: [tenant_id, member_id]
+    to_service: identity
+    to_table: tenant_members
+    on_delete: no action
+  - from_service: per_service_infra
+    from_table: idempotency_keys
+    from_columns: [tenant_id, project_id]
+    to_service: project
+    to_table: projects
+    on_delete: no action
+  - from_service: per_service_infra
+    from_table: idempotency_keys
+    from_columns: [tenant_id, project_id, record_id]
+    to_service: workitem
+    to_table: records
+    on_delete: cascade
   - from_service: notification
     from_table: member_follower_notifications
     from_columns: [tenant_id, project_id, event_id]
@@ -1291,12 +1297,6 @@ infra_foreign_keys:
     from_columns: [tenant_id, project_id, actor_work_item_type_reuse_id]
     to_service: project
     to_table: work_item_type_reuses
-    on_delete: no action
-  - from_service: per_service_infra
-    from_table: space_event_outbox
-    from_columns: [tenant_id, space_id, event_id]
-    to_service: project
-    to_table: space_audit_events
     on_delete: no action
 sql_reads:
   internal/data/agent:
@@ -1523,6 +1523,8 @@ sql_reads:
         - automation_rule_progress
         - automation_rule_revisions
         - automation_rules
+      project:
+        - space_event_outbox
   internal/data/planning:
     service: planning
     tables_by_service:
@@ -1541,6 +1543,7 @@ sql_reads:
       per_service_infra:
         - audit_events
         - background_job_leases
+        - idempotency_keys
       project:
         - entity_types
         - field_defs
@@ -1550,7 +1553,6 @@ sql_reads:
         - projects
         - relation_defs
       workitem:
-        - idempotency_keys
         - project_record_number_series
         - record_assignees
         - record_links
@@ -1854,6 +1856,7 @@ sql_reads:
       per_service_infra:
         - audit_events
         - background_job_leases
+        - idempotency_keys
       planning:
         - cross_project_plan_date_rules
         - cross_project_plan_dependencies
@@ -1903,6 +1906,7 @@ binary_dependencies:
       - internal/data/notification
     openplatform:
       - internal/data/openplatform
+      - internal/data/webhook
     planning:
       - internal/data/planning
     project:
@@ -1931,6 +1935,7 @@ binary_dependencies:
       - internal/data/notification
     openplatform:
       - internal/data/openplatform
+      - internal/data/webhook
     planning:
       - internal/data/planning
     project:
@@ -1967,6 +1972,7 @@ binary_dependencies:
       - internal/data/notification
     openplatform:
       - internal/data/openplatform
+      - internal/data/webhook
     project:
       - internal/data/definition
     workitem:
@@ -2001,6 +2007,7 @@ binary_dependencies:
       - internal/data/notification
     openplatform:
       - internal/data/openplatform
+      - internal/data/webhook
     planning:
       - internal/data/planning
     workitem:
@@ -2035,7 +2042,222 @@ binary_dependencies:
       - internal/data/notification
     openplatform:
       - internal/data/openplatform
+      - internal/data/webhook
     planning:
       - internal/data/planning
     project:
       - internal/data/definition
+transaction_collaborators:
+  assemblies:
+    - function: NewAgentService
+      owner: agent
+      collaborators: [notification]
+    - function: NewAutomationRepo
+      owner: automation
+      collaborators: [insights, notification, project, workitem]
+    - function: NewAutomationService
+      owner: automation
+      collaborators: [insights, notification, project, workitem]
+    - function: NewIdentityRepo
+      owner: identity
+      collaborators: [project]
+    - function: NewViewsRepo
+      owner: insights
+      collaborators: [identity, planning, project, workitem]
+    - function: NewViewsService
+      owner: insights
+      collaborators: [identity, project, workitem]
+    - function: NewChannelConfig
+      owner: notification
+      collaborators: [identity]
+    - function: NewDeliveryChannels
+      owner: notification
+      collaborators: [automation, identity, insights, planning, project, workitem]
+    - function: NewNotificationRepo
+      owner: notification
+      collaborators: [automation, identity, insights, planning, project, workitem]
+    - function: NewNotificationService
+      owner: notification
+      collaborators: [automation, identity, insights, project, workitem]
+    - function: NewPlanningRepo
+      owner: planning
+      collaborators: [automation, identity, workitem]
+    - function: NewPlanningService
+      owner: planning
+      collaborators: [automation, workitem]
+    - function: newEmbeddedPlanningService
+      owner: planning
+      collaborators: [automation, workitem]
+    - function: newPlanningService
+      owner: planning
+      collaborators: [automation, workitem]
+    - function: NewDefinitionRepo
+      owner: project
+      collaborators: [insights, notification, planning, workitem]
+    - function: NewDefinitionService
+      owner: project
+      collaborators: [insights, notification, planning, workitem]
+    - function: NewProjectMemberCleanup
+      owner: project
+      collaborators: [workitem]
+    - function: newDefinitionService
+      owner: project
+      collaborators: [insights, notification, planning, workitem]
+    - function: NewCrossSpaceRepo
+      owner: workitem
+      collaborators: [automation, insights, notification, planning, project]
+    - function: NewCrossSpaceService
+      owner: workitem
+      collaborators: [automation, insights, notification, planning, project]
+    - function: NewImportExportService
+      owner: workitem
+      collaborators: [notification, planning]
+    - function: NewImportRepo
+      owner: workitem
+      collaborators: [notification, planning]
+    - function: NewNotificationIntentReader
+      owner: workitem
+      collaborators: [notification]
+    - function: NewWorkItemRepo
+      owner: workitem
+      collaborators: [asset, automation, insights, notification, planning, project]
+    - function: NewWorkItemService
+      owner: workitem
+      collaborators: [automation, insights, notification, planning, project]
+    - function: WorkItemWriter
+      owner: workitem
+      collaborators: [automation, planning]
+    - function: composeWorkItemService
+      owner: workitem
+      collaborators: [automation, insights, notification, planning, project]
+    - function: newWorkItemPipelineService
+      owner: workitem
+      collaborators: [automation, insights, notification, planning, project]
+    - function: workItemRecordWrites
+      owner: workitem
+      collaborators: [automation, planning]
+  composition:
+    - function: NewDeliveryQueues
+      services: [notification, openplatform]
+    - function: authorizeAutomationMetricDigest
+      services: [insights, notification]
+    - function: definitionProjectMemberCleanup.InvalidateMemberNodeVotes
+      services: [notification, planning, workitem]
+    - function: newProjectEvents
+      services: [notification, workitem]
+    - package: internal/data/projectevents
+      services: [agent, automation, notification, planning, project, workitem]
+  direct_imports:
+    - from_package: internal/data/importsession
+      from_service: workitem
+      to_package: internal/data/planning
+      to_service: planning
+    - from_package: internal/data/notification
+      from_service: notification
+      to_package: internal/data/webhook
+      to_service: openplatform
+    - from_package: internal/data/workitem
+      from_service: workitem
+      to_package: internal/data/files
+      to_service: asset
+    - from_package: internal/data/workitem
+      from_service: workitem
+      to_package: internal/data/filestore
+      to_service: asset
+    - from_package: internal/data/workitem
+      from_service: workitem
+      to_package: internal/data/media
+      to_service: asset
+database_objects:
+  - name: space_effective_members
+    type: view
+    services: [identity, project]
+    tables: [space_department_grants, space_members, tenant_department_ancestors, tenant_department_members, tenant_members, users]
+  - name: tenant_planning_team_effective_members
+    type: view
+    services: [identity, planning]
+    tables: [tenant_department_ancestors, tenant_department_members, tenant_members, tenant_planning_team_members]
+  - name: capture_cross_space_event_authorizations
+    type: function
+    services: [openplatform, workitem]
+    tables: [application_installations, application_project_grants, cross_space_event_authorizations, event_outbox]
+  - name: cross_space_candidate_path_mediators
+    type: function
+    services: [project, workitem]
+    tables: [cross_space_record_links, cross_space_relations, entity_types, project_cross_space_field_bindings, projects, records]
+  - name: enqueue_cross_project_node_start_jobs
+    type: function
+    services: [planning, project, workitem]
+    tables: [cross_project_node_start_jobs, cross_project_plan_dependencies, project_record_flows, records]
+  - name: permission_group_space_allows
+    type: function
+    services: [identity, project]
+    tables: [projects, space_department_grants, space_members, tenant_department_ancestors, tenant_department_members, tenant_members, users]
+  - name: project_cross_space_customer_event
+    type: function
+    services: [identity, project, workitem]
+    tables: [cross_space_relations, entity_types, projects, record_assignees, record_links, record_role_assignments, records, relation_defs, space_department_grants, space_members, tenant_department_ancestors, tenant_department_members, tenant_member_reporting_lines, tenant_members, tenant_permission_group_members, tenant_permission_groups, users]
+  - name: project_customer_event
+    type: function
+    services: [identity, planning, project, workitem]
+    tables: [cross_space_relations, entity_types, field_defs, project_config_revisions, project_record_flows, projects, record_assignees, record_import_sessions, record_links, record_plan_generated_deliverables, record_review_issues, record_role_assignments, records, relation_defs, space_department_grants, space_members, tenant_department_ancestors, tenant_department_members, tenant_member_reporting_lines, tenant_members, tenant_permission_group_members, tenant_permission_groups, users]
+  - name: project_customer_non_link_event
+    type: function
+    services: [identity, project, workitem]
+    tables: [entity_types, field_defs, project_config_revisions, projects, record_assignees, record_links, record_role_assignments, records, relation_defs, space_department_grants, space_members, tenant_department_ancestors, tenant_department_members, tenant_member_reporting_lines, tenant_members, tenant_permission_group_members, tenant_permission_groups, users]
+  - name: project_customer_record_import_event
+    type: function
+    services: [project, workitem]
+    tables: [entity_types, record_import_sessions]
+  - name: project_customer_record_recycle_event
+    type: function
+    services: [identity, project, workitem]
+    tables: [entity_types, projects, record_assignees, record_links, record_role_assignments, records, relation_defs, space_department_grants, space_members, tenant_department_ancestors, tenant_department_members, tenant_member_reporting_lines, tenant_members, tenant_permission_group_members, tenant_permission_groups, users]
+  - name: project_customer_review_element_event
+    type: function
+    services: [identity, planning, project, workitem]
+    tables: [entity_types, project_record_flows, projects, record_assignees, record_links, record_plan_generated_deliverables, record_role_assignments, records, relation_defs, space_department_grants, space_members, tenant_department_ancestors, tenant_department_members, tenant_member_reporting_lines, tenant_members, tenant_permission_group_members, tenant_permission_groups, users]
+  - name: project_customer_review_issue_event
+    type: function
+    services: [identity, project, workitem]
+    tables: [entity_types, project_record_flows, projects, record_assignees, record_links, record_review_issues, record_role_assignments, records, relation_defs, space_department_grants, space_members, tenant_department_ancestors, tenant_department_members, tenant_member_reporting_lines, tenant_members, tenant_permission_group_members, tenant_permission_groups, users]
+  - name: project_customer_single_project_event
+    type: function
+    services: [identity, project, workitem]
+    tables: [entity_types, field_defs, project_config_revisions, projects, record_assignees, record_links, record_role_assignments, records, relation_defs, space_department_grants, space_members, tenant_department_ancestors, tenant_department_members, tenant_member_reporting_lines, tenant_members, tenant_permission_group_members, tenant_permission_groups, users]
+  - name: project_customer_work_item_event
+    type: function
+    services: [identity, project, workitem]
+    tables: [entity_types, field_defs, projects, record_assignees, record_links, record_role_assignments, records, relation_defs, space_department_grants, space_members, tenant_department_ancestors, tenant_department_members, tenant_member_reporting_lines, tenant_members, tenant_permission_group_members, tenant_permission_groups, users]
+  - name: project_public_record_allows
+    type: function
+    services: [identity, project, workitem]
+    tables: [entity_types, projects, record_assignees, record_links, record_role_assignments, records, relation_defs, space_department_grants, space_members, tenant_department_ancestors, tenant_department_members, tenant_member_reporting_lines, tenant_members, tenant_permission_group_members, tenant_permission_groups, users]
+  - name: project_record_audience_allows
+    type: function
+    services: [identity, project, workitem]
+    tables: [entity_types, projects, record_assignees, record_links, record_role_assignments, records, relation_defs, space_department_grants, space_members, tenant_department_ancestors, tenant_department_members, tenant_member_reporting_lines, tenant_members, tenant_permission_group_members, tenant_permission_groups, users]
+  - name: project_record_audience_path_allows
+    type: function
+    services: [identity, project, workitem]
+    tables: [entity_types, projects, record_assignees, record_links, record_role_assignments, records, relation_defs, space_department_grants, space_members, tenant_department_ancestors, tenant_department_members, tenant_member_reporting_lines, tenant_members, tenant_permission_group_members, tenant_permission_groups, users]
+  - name: project_record_audience_path_allows_with_candidate
+    type: function
+    services: [identity, project, workitem]
+    tables: [entity_types, projects, record_assignees, record_links, record_role_assignments, records, relation_defs, space_department_grants, space_members, tenant_department_ancestors, tenant_department_members, tenant_member_reporting_lines, tenant_members, tenant_permission_group_members, tenant_permission_groups, users]
+  - name: project_record_manager_audience_allows
+    type: function
+    services: [identity, workitem]
+    tables: [record_assignees, record_role_assignments, tenant_member_reporting_lines, tenant_members]
+  - name: subscription_customer_event
+    type: function
+    services: [identity, openplatform, planning, project, workitem]
+    tables: [application_installations, application_project_grants, cross_space_event_authorizations, cross_space_relations, entity_types, event_outbox, field_defs, project_config_revisions, project_record_flows, projects, record_assignees, record_import_sessions, record_links, record_plan_generated_deliverables, record_review_issues, record_role_assignments, records, relation_defs, space_department_grants, space_members, spaces, tenant_department_ancestors, tenant_department_members, tenant_member_reporting_lines, tenant_members, tenant_permission_group_members, tenant_permission_groups, users]
+  - name: rotate_node_intent_grant_stamp
+    type: trigger
+    services: [identity, project, workitem]
+    tables: [project_members, records, space_members, tenant_members, users]
+  - name: set_core_entity_updated_at
+    type: trigger
+    services: [identity, insights, project, workitem]
+    tables: [metric_boards, metric_charts, panorama_views, project_templates, project_views, projects, records, space_business_lines, spaces, tenant_departments, tenant_permission_groups]

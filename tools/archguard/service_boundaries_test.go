@@ -119,6 +119,29 @@ import _ "example.com/fixture/internal/data/notification"
 	}
 }
 
+func TestServiceInfrastructureAndJobWriters(t *testing.T) {
+	b := serviceBoundaries{
+		Services:   map[string]serviceEntry{"workitem": {Status: "deployed", Entry: "cmd/workitem"}},
+		Domains:    map[string]string{"workitem": "workitem"},
+		Tables:     map[string]string{"receipts": archmap.PerServiceInfra, "counts": retiring},
+		JobWriters: map[string]string{"upgrade": "workitem"},
+	}
+	owners, err := b.tableServices([]archmap.SQLTable{
+		{Name: "receipts", Owner: "workitem"}, {Name: "counts", Owner: "eventkit"},
+	})
+	if err != nil || owners["receipts"] != archmap.PerServiceInfra || owners["counts"] != archmap.PerServiceInfra {
+		t.Fatalf("expected both tables to count as infrastructure, got %v, %v", owners, err)
+	}
+	packages := []listedPackage{{Name: "main", ImportPath: "example.com/fixture/cmd/workitem"}}
+	if err := b.checkEntries("example.com/fixture", packages); err != nil {
+		t.Fatal(err)
+	}
+	b.JobWriters["upgrade"] = retiring
+	if err := b.checkEntries("example.com/fixture", packages); err == nil || !strings.Contains(err.Error(), "unknown writer service") {
+		t.Fatalf("expected invalid writer service, got %v", err)
+	}
+}
+
 func TestServiceCouplingRejectsDrift(t *testing.T) {
 	root := t.TempDir()
 	tables := map[string]string{"records": "workitem", "users": "identity", "tenants": "identity", "audit_events": archmap.PerServiceInfra}

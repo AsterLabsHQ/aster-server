@@ -18,11 +18,38 @@ const (
 // ServiceCoupling records production dependencies against target ownership.
 // Paths are module-relative, so the inventory is independent of checkout location.
 type ServiceCoupling struct {
-	Version            int                            `yaml:"version"`
-	ForeignKeys        []serviceForeignKey            `yaml:"foreign_keys"`
-	InfraForeignKeys   []serviceForeignKey            `yaml:"infra_foreign_keys"`
-	SQLReads           map[string]serviceReader       `yaml:"sql_reads"`
-	BinaryDependencies map[string]map[string][]string `yaml:"binary_dependencies"`
+	Version                  int                            `yaml:"version"`
+	ForeignKeys              []serviceForeignKey            `yaml:"foreign_keys"`
+	InfraForeignKeys         []serviceForeignKey            `yaml:"infra_foreign_keys"`
+	SQLReads                 map[string]serviceReader       `yaml:"sql_reads"`
+	BinaryDependencies       map[string]map[string][]string `yaml:"binary_dependencies"`
+	TransactionCollaborators TransactionCollaborators       `yaml:"transaction_collaborators"`
+	DatabaseObjects          []databaseObject               `yaml:"database_objects"`
+}
+
+type TransactionCollaborators struct {
+	Assemblies    []ServiceAssembly    `yaml:"assemblies"`
+	Composition   []ServiceComposition `yaml:"composition"`
+	DirectImports []ServiceImport      `yaml:"direct_imports"`
+}
+
+type ServiceAssembly struct {
+	Function      string   `yaml:"function"`
+	Owner         string   `yaml:"owner"`
+	Collaborators []string `yaml:"collaborators,flow"`
+}
+
+type ServiceComposition struct {
+	Function string   `yaml:"function,omitempty"`
+	Package  string   `yaml:"package,omitempty"`
+	Services []string `yaml:"services,flow"`
+}
+
+type ServiceImport struct {
+	FromPackage string `yaml:"from_package"`
+	FromService string `yaml:"from_service"`
+	ToPackage   string `yaml:"to_package"`
+	ToService   string `yaml:"to_service"`
 }
 
 type serviceForeignKey struct {
@@ -113,7 +140,28 @@ func (c ServiceCoupling) edges() []string {
 			}
 		}
 	}
+	for _, item := range c.TransactionCollaborators.Composition {
+		for _, service := range item.Services {
+			edges = append(edges, fmt.Sprintf("composition %s -> %s", item.Function+item.Package, service))
+		}
+	}
+	for _, dep := range c.TransactionCollaborators.DirectImports {
+		edges = append(edges, fmt.Sprintf("direct import %s (%s) -> %s (%s)", dep.FromPackage, dep.FromService, dep.ToPackage, dep.ToService))
+	}
 	slices.Sort(edges)
+	return edges
+}
+
+// Keep every call site in the inventory, but group diagnostics by directed
+// service pair so a shared helper doesn't repeat the same edge for each caller.
+func (c ServiceCoupling) assemblyEdges() map[string][]string {
+	edges := make(map[string][]string)
+	for _, assembly := range c.TransactionCollaborators.Assemblies {
+		for _, service := range assembly.Collaborators {
+			key := assembly.Owner + " -> " + service
+			edges[key] = append(edges[key], assembly.Function)
+		}
+	}
 	return edges
 }
 
@@ -135,7 +183,17 @@ func CheckServiceCoupling(current, generated []byte) error {
 	for _, edge := range old.edges() {
 		remaining[edge]++
 	}
-	var added []string
+	added := next.newDatabaseObjects(old)
+	previous := old.assemblyEdges()
+	assemblies := next.assemblyEdges()
+	for _, pair := range sortedSQLNames(assemblies) {
+		functions := slices.DeleteFunc(assemblies[pair], func(fn string) bool {
+			return slices.Contains(previous[pair], fn)
+		})
+		if len(functions) > 0 {
+			added = append(added, fmt.Sprintf("transaction collaborator %s (%s)", pair, strings.Join(functions, ", ")))
+		}
+	}
 	for _, edge := range next.edges() {
 		if remaining[edge] == 0 {
 			added = append(added, edge)
